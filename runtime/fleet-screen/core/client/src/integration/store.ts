@@ -9,8 +9,6 @@ import type { ClientNotification } from "../../../../features/execution/shared/n
 import type { ObjectiveRuntimeHydration, ObjectiveRuntimeState } from "../../../../features/execution/shared/client-contract.js";
 
 import { buildObjectiveSearchEntries } from "./objective-search.js";
-import { fetchObjectiveRecords, putObjectiveOrder } from "./api.js";
-import { clearLegacyObjectiveOrder, readLegacyObjectiveOrder } from "./legacy-objective-order.js";
 import { getGlobalSettingsStoreState, setGlobalSettingsField, subscribe as subscribeGlobalSettings } from "../../../../features/settings/client/global-settings-store.js";
 import { readCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { theaterFolderName, theaterLabelOf } from "../../../../features/commodore/client/theater-labels.js";
@@ -24,7 +22,6 @@ import type {
   GlobalSettingsState,
   NotificationKind,
   NotificationPreferences,
-  ObjectiveGroup,
   ObjectiveNotification,
   ObjectiveRecord,
   ObserverStatus,
@@ -105,7 +102,6 @@ function createInitialServerScopedState(): ServerScopedConsoleState {
     nestedObjectiveRecords: [],
     nestedBodySelection: {},
     objectiveRecordsHydrated: false,
-    groups: [],
     activeObjectiveId: null,
     activeObjectiveAcknowledged: true,
     selectedObjectiveId: null,
@@ -134,10 +130,6 @@ interface ServerConsoleBucket {
   nestedMembersByParent: ReadonlyMap<string, readonly string[]>;
   pendingUseRequestIds: ReadonlySet<string>;
   commissioningMigrationAttempted: boolean;
-  readonly migratingOrderTheaters: Set<string>;
-  readonly pendingOrders: Map<string, Promise<void>>;
-  readonly orderRevisions: Map<string, number>;
-  readonly suppressedOrders: Set<string>;
   readonly listeners: ReturnType<typeof createListenerSet>;
   cachedSharedRef: SharedChromeState | null;
   cachedSnapshot: ConsoleState | null;
@@ -151,10 +143,6 @@ function createServerConsoleBucket(server: ServerStore | null): ServerConsoleBuc
     nestedMembersByParent: new Map(),
     pendingUseRequestIds: new Set(),
     commissioningMigrationAttempted: false,
-    migratingOrderTheaters: new Set(),
-    pendingOrders: new Map(),
-    orderRevisions: new Map(),
-    suppressedOrders: new Set(),
     listeners: createListenerSet(),
     cachedSharedRef: null,
     cachedSnapshot: null,
@@ -255,10 +243,6 @@ function resetBucketServerState(bucket: ServerConsoleBucket): void {
   bucket.nestedMembersByParent = new Map();
   bucket.pendingUseRequestIds = new Set();
   bucket.commissioningMigrationAttempted = false;
-  bucket.migratingOrderTheaters.clear();
-  bucket.pendingOrders.clear();
-  bucket.orderRevisions.clear();
-  bucket.suppressedOrders.clear();
   bucket.serverState = createInitialServerScopedState();
   bucket.cachedSnapshot = null;
 }
@@ -572,9 +556,6 @@ export function resetConsoleStoreForConnectionSwitch(): void {
 
 function hydrateObjectiveRecordsInBucket(bucket: ServerConsoleBucket, objectiveRecords: readonly ObjectiveRecord[]): void {
   applyPatchToBucket(bucket, { objectiveRecords, objectiveRecordsHydrated: true });
-  if (bucket.server === buckets.activeServer()) {
-    migrateLegacyObjectiveOrders(bucket, objectiveRecords);
-  }
 }
 
 export function hydrateObjectiveRecords(objectiveRecords: readonly ObjectiveRecord[]): void {
@@ -590,9 +571,6 @@ function hydrateInitialObjectiveRecordsInBucket(bucket: ServerConsoleBucket, obj
   const initialIds = new Set(objectiveRecords.map((objectiveRecord) => objectiveRecord.id));
   const launchedBeforeInitialHydration = bucket.serverState.objectiveRecords.filter((objectiveRecord) => !initialIds.has(objectiveRecord.id));
   applyPatchToBucket(bucket, { objectiveRecords: [...objectiveRecords, ...launchedBeforeInitialHydration], objectiveRecordsHydrated: true });
-  if (bucket.server === buckets.activeServer()) {
-    migrateLegacyObjectiveOrders(bucket, objectiveRecords);
-  }
 }
 
 export function hydrateInitialObjectiveRecords(objectiveRecords: readonly ObjectiveRecord[]): void {
@@ -604,32 +582,6 @@ export function hydrateInitialServerObjectiveRecords(store: ServerStore, objecti
   hydrateInitialObjectiveRecordsInBucket(getBucket(store), objectiveRecords);
 }
 
-function migrateLegacyObjectiveOrders(bucket: ServerConsoleBucket, objectiveRecords: readonly ObjectiveRecord[]): void {
-  for (const theaterId of new Set(objectiveRecords.map((objectiveRecord) => objectiveRecord.theaterId))) {
-    if (bucket.migratingOrderTheaters.has(theaterId)) continue;
-    const legacyOrder = readLegacyObjectiveOrder(theaterId);
-    if (legacyOrder.length === 0) continue;
-    const theaterObjectiveRecords = objectiveRecords.filter((objectiveRecord) => objectiveRecord.theaterId === theaterId);
-    if (theaterObjectiveRecords.some((objectiveRecord) => objectiveRecord.order !== undefined)) {
-      clearLegacyObjectiveOrder(theaterId);
-      continue;
-    }
-    const ids = new Set(theaterObjectiveRecords.map((objectiveRecord) => objectiveRecord.id));
-    const retained = legacyOrder.filter((id) => ids.has(id));
-    if (retained.length === 0) {
-      clearLegacyObjectiveOrder(theaterId);
-      continue;
-    }
-    bucket.migratingOrderTheaters.add(theaterId);
-    void putObjectiveOrder(theaterId, retained, bucket.server).then((changed) => {
-      for (const objectiveRecord of changed) applyObjectiveUpdateInBucket(bucket, objectiveRecord);
-      if (bucket.server === buckets.activeServer()) clearLegacyObjectiveOrder(theaterId);
-    }).catch(() => {
-      // 이관 실패 시 로컬 원본을 보존하고 다음 수화에서 다시 시도한다.
-    }).finally(() => bucket.migratingOrderTheaters.delete(theaterId));
-  }
-}
-
 export function objectiveRecordOrderFromNodes(objectiveRecords: readonly ObjectiveRecord[]): readonly string[] {
   return [...objectiveRecords].sort((left, right) => {
     if (left.order !== undefined && right.order !== undefined) return left.order - right.order || compareObjectiveCreatedAt(left, right);
@@ -639,57 +591,7 @@ export function objectiveRecordOrderFromNodes(objectiveRecords: readonly Objecti
   }).map((objectiveRecord) => objectiveRecord.id);
 }
 
-export function setObjectiveOrder(theaterId: string, ids: readonly string[]): void {
-  const bucket = getBucket();
-  const inSection = (objectiveRecord: ObjectiveRecord) => objectiveRecord.commodoreId === theaterId || objectiveRecord.theaterId === theaterId;
-  const theaterObjectiveRecords = bucket.serverState.objectiveRecords.filter(inSection);
-  const valid = new Set(theaterObjectiveRecords.map((objectiveRecord) => objectiveRecord.id));
-  const orderedIds = [...new Set(ids.filter((id) => valid.has(id)))];
-  const positions = new Map(orderedIds.map((id, index) => [id, index]));
-  const revision = (bucket.orderRevisions.get(theaterId) ?? 0) + 1;
-  bucket.orderRevisions.set(theaterId, revision);
-  applyPatchToBucket(bucket, {
-    objectiveRecords: bucket.serverState.objectiveRecords.map((objectiveRecord) => !inSection(objectiveRecord) ? objectiveRecord : {
-      ...objectiveRecord,
-      order: positions.get(objectiveRecord.id),
-    }),
-  });
-  const previous = bucket.pendingOrders.get(theaterId) ?? Promise.resolve();
-  // 같은 Theater의 두 드래그는 직렬 전송하되 화면은 즉시 최신 순서를 그린다.
-  const commit = previous.then(async () => {
-    try {
-      const changed = await putObjectiveOrder(theaterId, orderedIds, bucket.server);
-      if (bucket.orderRevisions.get(theaterId) === revision) {
-        for (const objectiveRecord of changed) applyObjectiveUpdateInBucket(bucket, objectiveRecord, true);
-      }
-    } catch {
-      if (bucket.orderRevisions.get(theaterId) !== revision) return;
-      try {
-        const serverObjectiveRecords = await fetchObjectiveRecords(null, undefined, bucket.server);
-        if (bucket.orderRevisions.get(theaterId) === revision) hydrateObjectiveRecordsInBucket(bucket, serverObjectiveRecords);
-      } catch { /* 연결 복구 후 SSE/다음 조회가 다시 동기화한다. */ }
-    }
-  });
-  bucket.pendingOrders.set(theaterId, commit);
-  void commit.finally(() => {
-    if (bucket.pendingOrders.get(theaterId) !== commit) return;
-    bucket.pendingOrders.delete(theaterId);
-    if (!bucket.suppressedOrders.delete(theaterId)) return;
-    void fetchObjectiveRecords(null, undefined, bucket.server).then((serverObjectiveRecords) => {
-      if (!bucket.pendingOrders.has(theaterId)) hydrateObjectiveRecordsInBucket(bucket, serverObjectiveRecords);
-    }).catch(() => { /* 연결 복구 후 SSE/다음 조회가 다시 동기화한다. */ });
-  });
-}
-
-function applyObjectiveUpdateInBucket(bucket: ServerConsoleBucket, objectiveRecord: ObjectiveRecord, confirmedOrder = false): void {
-  const orderKey = bucket.pendingOrders.has(objectiveRecord.commodoreId)
-    ? objectiveRecord.commodoreId
-    : bucket.pendingOrders.has(objectiveRecord.theaterId) ? objectiveRecord.theaterId : null;
-  const existing = findObjective(objectiveRecord.id, readBucketSnapshot(bucket));
-  if (!confirmedOrder && orderKey !== null && objectiveRecord.order !== existing?.order) {
-    bucket.suppressedOrders.add(orderKey);
-    objectiveRecord = { ...objectiveRecord, order: existing?.order };
-  }
+function applyObjectiveUpdateInBucket(bucket: ServerConsoleBucket, objectiveRecord: ObjectiveRecord): void {
   const index = bucket.serverState.objectiveRecords.findIndex((op) => op.id === objectiveRecord.id);
   const objectiveRecords = [...bucket.serverState.objectiveRecords];
   if (index === -1) objectiveRecords.push(objectiveRecord);
@@ -697,12 +599,12 @@ function applyObjectiveUpdateInBucket(bucket: ServerConsoleBucket, objectiveReco
   applyPatchToBucket(bucket, { objectiveRecords });
 }
 
-export function applyObjectiveUpdate(objectiveRecord: ObjectiveRecord, confirmedOrder = false): void {
-  applyObjectiveUpdateInBucket(getBucket(), objectiveRecord, confirmedOrder);
+export function applyObjectiveUpdate(objectiveRecord: ObjectiveRecord): void {
+  applyObjectiveUpdateInBucket(getBucket(), objectiveRecord);
 }
 
-export function applyServerObjectiveUpdate(store: ServerStore, objectiveRecord: ObjectiveRecord, confirmedOrder = false): void {
-  applyObjectiveUpdateInBucket(getBucket(store), objectiveRecord, confirmedOrder);
+export function applyServerObjectiveUpdate(store: ServerStore, objectiveRecord: ObjectiveRecord): void {
+  applyObjectiveUpdateInBucket(getBucket(store), objectiveRecord);
 }
 
 function applyObjectiveRemovedInBucket(bucket: ServerConsoleBucket, objectiveId: string): void {
@@ -729,43 +631,6 @@ export function applyObjectiveRemoved(objectiveId: string): void {
 
 export function applyServerObjectiveRemoved(store: ServerStore, objectiveId: string): void {
   applyObjectiveRemovedInBucket(getBucket(store), objectiveId);
-}
-
-export function hydrateGroups(groups: readonly ObjectiveGroup[]): void {
-  setState({ groups });
-}
-
-export function hydrateServerGroups(store: ServerStore, groups: readonly ObjectiveGroup[]): void {
-  applyPatchToBucket(getBucket(store), { groups });
-}
-
-function applyGroupUpdateInBucket(bucket: ServerConsoleBucket, group: ObjectiveGroup): void {
-  const index = bucket.serverState.groups.findIndex((item) => item.id === group.id);
-  const groups = [...bucket.serverState.groups];
-  if (index === -1) groups.push(group);
-  else groups[index] = group;
-  applyPatchToBucket(bucket, { groups });
-}
-
-export function applyGroupUpdate(group: ObjectiveGroup): void {
-  applyGroupUpdateInBucket(getBucket(), group);
-}
-
-export function applyServerGroupUpdate(store: ServerStore, group: ObjectiveGroup): void {
-  applyGroupUpdateInBucket(getBucket(store), group);
-}
-
-function applyGroupRemovedInBucket(bucket: ServerConsoleBucket, groupId: string): void {
-  if (!bucket.serverState.groups.some((item) => item.id === groupId)) return;
-  applyPatchToBucket(bucket, { groups: bucket.serverState.groups.filter((item) => item.id !== groupId) });
-}
-
-export function applyGroupRemoved(groupId: string): void {
-  applyGroupRemovedInBucket(getBucket(), groupId);
-}
-
-export function applyServerGroupRemoved(store: ServerStore, groupId: string): void {
-  applyGroupRemovedInBucket(getBucket(store), groupId);
 }
 
 export function setActiveObjective(
@@ -1007,16 +872,6 @@ export function nextObjectiveId(order: readonly string[], currentId: string | nu
   return order[nextIndex] ?? null;
 }
 
-export function resolveObjectiveGroup(
-  objectiveRecord: ObjectiveRecord,
-  groupById: ReadonlyMap<string, ObjectiveGroup>,
-): ObjectiveGroup | null {
-  if (!objectiveRecord.groupId) return null;
-  const group = groupById.get(objectiveRecord.groupId);
-  if (!group || group.theaterId !== objectiveRecord.theaterId) return null;
-  return group;
-}
-
 export function sortObjectiveRecordsByOrder(
   objectiveRecords: readonly ObjectiveRecord[],
   objectiveRecordOrder: readonly string[],
@@ -1033,41 +888,11 @@ export function sortObjectiveRecordsByOrder(
   });
 }
 
-export function flattenGroupedOrder(
-  objectiveRecords: readonly ObjectiveRecord[],
-  groups: readonly ObjectiveGroup[],
-  objectiveRecordOrder: readonly string[],
-  collapsedGroups: readonly string[] = [],
-): readonly ObjectiveRecord[] {
-  const sorted = sortObjectiveRecordsByOrder(objectiveRecords, objectiveRecordOrder);
-  const collapsedSet = new Set(collapsedGroups);
-  const sortedGroups = [...groups].sort((a, b) => a.order - b.order || a.createdAt - b.createdAt);
-  const buckets = new Map<string | null, ObjectiveRecord[]>();
-  for (const group of sortedGroups) buckets.set(group.id, []);
-  buckets.set(null, []);
-  for (const op of sorted) {
-    const gid = op.groupId ?? null;
-    if (gid !== null && buckets.has(gid)) {
-      buckets.get(gid)!.push(op);
-    } else {
-      buckets.get(null)!.push(op);
-    }
-  }
-  return [
-    ...sortedGroups
-      .filter((g) => !collapsedSet.has(g.id))
-      .flatMap((g) => buckets.get(g.id) ?? []),
-    ...(buckets.get(null) ?? []),
-  ];
-}
-
 export function focusCycleObjectiveIds(
   objectiveRecords: readonly ObjectiveRecord[],
-  groups: readonly ObjectiveGroup[],
   objectiveRecordOrder: readonly string[],
-  collapsedGroups: readonly string[],
 ): readonly string[] {
-  return flattenGroupedOrder(objectiveRecords, groups, objectiveRecordOrder, collapsedGroups)
+  return sortObjectiveRecordsByOrder(objectiveRecords, objectiveRecordOrder)
     .map((objectiveRecord) => objectiveRecord.id);
 }
 

@@ -53,35 +53,15 @@ export function rosterCommanderIncluded(input: {
 export interface RosterCommanderSource {
   readonly id: string;
   readonly title: string;
-  readonly createdAt: number;
   readonly activityAt: number;
-  readonly dueDate: string | null;
-  readonly order: number;
-  readonly groupId: string | null;
   readonly done: number;
   readonly total: number;
   readonly run: ConsoleRosterRun;
-  /** 사람의 답을 기다리는 줄 — 정렬의 answerFirst 가 이것을 맨 위에 둔다. */
+  /** 사람의 답을 기다리는 줄 — 고정 정렬이 이것을 맨 위에 둔다. */
   readonly waiting: boolean;
   /** 아바타 책의 목표 얼굴. 없으면 null. 아직 안 읽었으면 생략. */
   readonly look?: ConsoleRosterLook | null;
 }
-
-export interface RosterCommanderGroup {
-  readonly id: string;
-  readonly order: number;
-  readonly createdAt: number;
-}
-
-/** 사이드바 정렬(`general.commanderSort`)과 같은 키. 없으면 최근 활동·답 대기 먼저·그룹 없음. */
-export interface RosterSort {
-  readonly key: "activity" | "progress" | "remaining" | "due" | "created" | "name" | "manual";
-  readonly direction: "asc" | "desc";
-  readonly answerFirst: boolean;
-  readonly grouped: boolean;
-}
-
-export const ROSTER_SORT_DEFAULT: RosterSort = { key: "activity", direction: "desc", answerFirst: true, grouped: false };
 
 function clampCount(value: number): number {
   if (!Number.isSafeInteger(value) || value < 0) return 0;
@@ -123,52 +103,22 @@ export function consoleRosterSections(layout: { readonly sections: readonly { re
   return { sections, ...(layout.unsectionedCollapsed ? { unsectionedCollapsed: true as const } : {}) };
 }
 
-function sortValue(source: RosterCommanderSource, key: RosterSort["key"]): number | string | undefined {
-  switch (key) {
-    case "activity": return source.activityAt;
-    case "progress": return source.total > 0 ? source.done / source.total : undefined;
-    case "remaining": return source.total > 0 ? source.total - source.done : undefined;
-    case "due": return source.dueDate ?? undefined;
-    case "created": return source.createdAt;
-    case "name": return source.title;
-    case "manual": return source.order;
-  }
-}
-
-function compareSources(left: RosterCommanderSource, right: RosterCommanderSource, sort: RosterSort): number {
-  if (sort.answerFirst) {
-    const waiting = Number(right.waiting) - Number(left.waiting);
-    if (waiting !== 0) return waiting;
-  }
-  const sign = sort.direction === "asc" ? 1 : -1;
-  const a = sortValue(left, sort.key);
-  const b = sortValue(right, sort.key);
+function compareSources(left: RosterCommanderSource, right: RosterCommanderSource): number {
+  const waiting = Number(right.waiting) - Number(left.waiting);
+  if (waiting !== 0) return waiting;
+  const a = left.total > 0 ? left.done / left.total : undefined;
+  const b = right.total > 0 ? right.done / right.total : undefined;
   if (a !== undefined && b !== undefined) {
-    const order = typeof a === "string" || typeof b === "string" ? String(a).localeCompare(String(b)) : (a as number) - (b as number);
-    if (order !== 0) return sign * order;
+    if (b !== a) return b - a;
   } else if (a !== undefined || b !== undefined) return a === undefined ? 1 : -1;
   return right.activityAt - left.activityAt;
 }
 
-/** 그룹을 켜면 사이드바처럼 그룹 순서 안에 정렬된 줄을 넣고, 묶이지 않은 줄은 맨 뒤다. */
-function orderSources(sources: readonly RosterCommanderSource[], groups: readonly RosterCommanderGroup[], sort: RosterSort): RosterCommanderSource[] {
-  const sorted = [...sources].sort((left, right) => compareSources(left, right, sort));
-  if (!sort.grouped) return sorted;
-  const known = new Set(groups.map((group) => group.id));
-  const orderedGroups = [...groups].sort((left, right) => left.order - right.order || left.createdAt - right.createdAt);
-  const out: RosterCommanderSource[] = [];
-  for (const group of orderedGroups) for (const source of sorted) if (source.groupId === group.id) out.push(source);
-  for (const source of sorted) if (!source.groupId || !known.has(source.groupId)) out.push(source);
-  return out;
-}
-
-/** 진행 중 지휘관을 사이드바 순서로, 계약 상한까지. 넘는 수는 `moreCommanders`. */
+/** 진행 중 지휘관을 고정 정책(답할 것 우선 + 진행률 내림차순)으로, 계약 상한까지. 넘는 수는 `moreCommanders`. */
 export function consoleRosterCommanders(
   sources: readonly RosterCommanderSource[],
-  groups: readonly RosterCommanderGroup[],
-  sort: RosterSort,
 ): { readonly commanders: readonly ConsoleRosterCommander[]; readonly moreCommanders: number } {
-  const ranked = orderSources(sources, groups, sort).flatMap((source) => {
+  const ranked = [...sources].sort(compareSources).flatMap((source) => {
     const row = publishable(source);
     return row ? [row] : [];
   });

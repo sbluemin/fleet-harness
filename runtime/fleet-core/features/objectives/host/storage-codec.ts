@@ -22,7 +22,7 @@ export interface ObjectiveDocumentContext {
 }
 const executionKeys = ["cwd", "session", "dormantBorn", "restoredDormant", "launchedBy", "consoleUse", "computerUse", "labelSource", "providerTitle", "objectiveLanguage"] as const;
 const sessionKeys = ["harness", "model", "effort", "sessionName", "id", "runtime", "transcriptPath", "source", "capturedAt", "disableAutoMemory", "modelSpeed", "previousSessions"] as const;
-const surfaceKeys = ["title", "groupId", "order", "ts", "sessions", ...executionKeys];
+const surfaceKeys = ["title", "order", "ts", "sessions", ...executionKeys];
 export const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 function pick(value: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> {
   return Object.fromEntries(keys.filter((key) => value[key] !== undefined).map((key) => [key, value[key]]));
@@ -80,27 +80,29 @@ export function documentFromBoard(board: StoredObjective, previous?: ObjectiveDo
   if (previous?.cwd !== undefined) result.cwd = previous.cwd;
   delete result.theaterId;
   delete result.theaterIdExplicit;
+  delete result.groupId;
   if (theaterIdExplicit && typeof theaterId === "string" && theaterId !== "") result.placementTheaterId = theaterId;
   else delete result.placementTheaterId;
   return { title: board.id, ts: { createdAt: 0, updatedAt: 0 }, ...result } as ObjectiveDocument;
 }
 export function boardFromDocument(doc: ObjectiveDocument, context: ObjectiveDocumentContext): StoredObjective {
   const normalized = normalizeObjectiveDocument(doc, context);
-  const placed = typeof normalized.placementTheaterId === "string" && normalized.placementTheaterId !== "" ? normalized.placementTheaterId : undefined;
-  return { ...normalized, id: doc.id, commodoreId: context.commodoreId, theaterId: placed ?? context.theaterIdOf(normalized.cwd as string), ...(placed ? { theaterIdExplicit: true as const } : {}), cwd: normalized.cwd as string,
+  const { groupId: _droppedGroupId, ...clean } = normalized;
+  const placed = typeof clean.placementTheaterId === "string" && clean.placementTheaterId !== "" ? clean.placementTheaterId : undefined;
+  return { ...clean, id: doc.id, commodoreId: context.commodoreId, theaterId: placed ?? context.theaterIdOf(clean.cwd as string), ...(placed ? { theaterIdExplicit: true as const } : {}), cwd: clean.cwd as string,
     rank: typeof doc.rank === "number" ? doc.rank : 0, note: typeof doc.note === "string" ? doc.note : "", missions: (doc.missions ?? []) as StoredObjective["missions"] };
 }
 export function documentFromObjective(node: ObjectiveRecord, previous?: ObjectiveDocument): ObjectiveDocument {
   const board = previous ? { ...previous } : { rank: -(node.ts.createdAt), note: "", missions: [], enlisted: true };
-  for (const key of [...surfaceKeys, "pending"]) delete (board as Record<string, unknown>)[key];
-  return { ...board, id: node.id, title: node.title, ts: node.ts, ...pick(node as unknown as Record<string, unknown>, ["groupId", "order"]), ...execution(node),
+  for (const key of [...surfaceKeys, "pending", "groupId"]) delete (board as Record<string, unknown>)[key];
+  return { ...board, id: node.id, title: node.title, ts: node.ts, ...pick(node as unknown as Record<string, unknown>, ["order"]), ...execution(node),
     ...(previous?.cwd !== undefined ? { cwd: previous.cwd } : {}),
     ...(node.sessions?.length ? { sessions: node.sessions.map((child) => ({ id: child.id, ts: child.ts, ...execution(child) })) } : {}),
   } as ObjectiveDocument;
 }
 export function objectiveRecordFromDocument(doc: ObjectiveDocument, context: ObjectiveDocumentContext): ObjectiveRecord {
   const normalized = normalizeObjectiveDocument(doc, context);
-  const { placementTheaterId: _placed, theaterIdExplicit: _explicit, theaterId: _derived, ...record } = normalized;
+  const { placementTheaterId: _placed, theaterIdExplicit: _explicit, theaterId: _derived, groupId: _droppedGroupId, ...record } = normalized;
   return { ...record, commodoreId: context.commodoreId, theaterId: context.theaterIdOf(normalized.cwd as string) } as ObjectiveRecord;
 }
 const forbidden = new Set(["pluginId", "userQuestions", "resumeAvailable", "cliId", "launchKindId", "cliLabel", "launchProvider", "launchModel", "launchEffort", "providerSession", "launchKey", "geometry", "theaterId", "theaterIdExplicit", "payload", "parentObjectiveId"]);

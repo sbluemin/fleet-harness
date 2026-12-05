@@ -1,21 +1,6 @@
 import type { TaskforceSummary } from "../../commodore/shared/contracts/taskforce.js";
 import type { Objective } from "../../objectives/shared/types.js";
 import type { MongleActivity, MongleLook, MongleState } from "./avatars.js";
-export interface SidebarRemoteGroup {
-  readonly id: string;
-  readonly commodoreId: string;
-  readonly theaterId: string;
-  readonly name: string;
-  readonly color: string;
-  readonly order: number;
-  readonly createdAt: number;
-}
-export interface SidebarSort {
-  readonly key: "activity" | "progress" | "remaining" | "due" | "created" | "name" | "manual";
-  readonly direction: "asc" | "desc";
-  readonly answerFirst: boolean;
-  readonly grouped: boolean;
-}
 
 /** 표시 전용 투영. provider/session 좌표, transcript, 절대 파일 경로는 이 모양에 없다. */
 export interface SidebarRemoteFace {
@@ -54,6 +39,4 @@ export interface SidebarRemotePage {
   readonly next: number | null;
   readonly commodores: readonly SidebarRemoteCommodore[];
   readonly objectives: readonly SidebarRemoteObjective[];
-  readonly groups: readonly SidebarRemoteGroup[];
-  readonly preferences: { readonly sort: SidebarSort; readonly folds: Readonly<Record<"fresh" | "done" | "settled", boolean>>; readonly keepExpanded: boolean; readonly showSettled: boolean };
 }

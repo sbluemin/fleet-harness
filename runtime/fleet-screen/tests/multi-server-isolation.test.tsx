@@ -108,7 +108,6 @@ function makeFakeServer(seed: FakeServerSeed): {
     id: seed.objectiveId,
     commodoreId: seed.commodoreId,
     theaterId: seed.theaterId,
-    groupId: null,
     title: seed.objectiveTitle,
     note: `Note for ${seed.label}`,
     attachments: [],
@@ -232,12 +231,8 @@ function makeFakeServer(seed: FakeServerSeed): {
           || parsed.theaterId === seed.theaterId;
         return new Response(JSON.stringify({
           objectives: matched ? [objectiveBoardItem] : [],
-          groups: [],
           launch: { available: true },
         }), { status: 200 });
-      }
-      if (reqPath === "/api/v1/objectives/records/groups") {
-        return new Response(JSON.stringify({ groups: [] }), { status: 200 });
       }
       if (reqPath === "/api/v1/objectives/records/archive") {
         return new Response(JSON.stringify({ entries: [] }), { status: 200 });

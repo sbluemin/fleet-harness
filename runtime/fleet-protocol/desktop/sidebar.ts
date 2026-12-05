@@ -19,8 +19,6 @@ export const SIDEBAR_OPERATIONS = {
   createCommodore: { method: "POST", path: "commodore/create", read: false },
   deletePreview: { method: "POST", path: "commodore/delete-preview", read: true },
   deleteCommodore: { method: "POST", path: "commodore/delete", read: false },
-  groupCreate: { method: "POST", path: "objectives/records/groups", read: false },
-  saveSettings: { method: "POST", path: "console-roster/preferences", read: false },
   taskforces: { method: "POST", path: "taskforce/list", read: true },
   taskforceCreate: { method: "POST", path: "taskforce/create", read: false },
   taskforceUpdate: { method: "POST", path: "taskforce/update", read: false },

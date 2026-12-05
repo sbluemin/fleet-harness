@@ -87,7 +87,6 @@ export const patchObjectiveSchema = z.object({
   planRequest: z.string().max(MAX_CONTEXT).optional(),
   dueDate: dueDate.optional(),
   today: z.boolean().optional(),
-  groupId: ids.nullable().optional(),
   /** 지휘관 모델·강도 — 지휘관 Objective 에 쓴다. */
   launch: z.object({ model: z.string().max(128).optional(), effort: z.string().max(32).optional() }).strict().optional(),
 }).strict();

@@ -5,7 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { createDurableJsonStore, ensureSafeDirectory, NOFOLLOW_FLAG, type DurableJsonStore } from "@fleet-console/infra";
 import type { ObjectiveRecord } from "./records/objective-records-domain.js";
-import { STATE_VERSION, sanitizeDurableConsoleState, deletionObjectiveRecords, type DurableConsoleState, type DurableDeletionTombstone, type DurableObjectiveGroup } from "../../workspace/host/durable-state.js";
+import { STATE_VERSION, sanitizeDurableConsoleState, deletionObjectiveRecords, type DurableConsoleState, type DurableDeletionTombstone } from "../../workspace/host/durable-state.js";
 import { ObjectiveArchiveError, validateLocations, type ArchivedObjective, type ArchiveLifecycleEvent } from "../../workspace/host/objective-archive-storage.js";
 import type { StoredObjective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { assertMinimal, boardFromDocument, documentFromBoard, documentFromObjective, object, objectiveRecordFromDocument, normalizeObjectiveDocument, type ObjectiveDocumentContext, type ObjectiveDocument } from "./storage-codec.js";
@@ -21,17 +21,11 @@ export interface ObjectiveBoardStorage {
   save(commodoreId: string, board: StoredObjective): void;
   forget(commodoreId: string, id: string): void;
 }
-type Group = Omit<DurableObjectiveGroup, "commodoreId">;
-// 그룹과 사건의 Theater는 표시용 위치 메타데이터이지 소유자가 아니다.
-function minimalGroups(groups: readonly Group[]): readonly object[] {
-  return groups.map(({ theaterId: _location, ...group }) => group);
-}
 
 interface Deletion {
   deletionId: string; targetId: string; deletedAt: number; expiresAt: number;
   kind: "objective" | "theater";
   objectiveIds: readonly string[];
-  groups?: readonly Group[];
   archived?: DurableDeletionTombstone["archived"];
 }
 type EventIndex = Pick<ArchiveLifecycleEvent, "eventId" | "channel" | "objectiveId" | "sessionIds"> & { readonly theaterId?: string };
@@ -47,10 +41,10 @@ interface Archive {
   transaction?: string;
 }
 interface Transaction {
-  documents: readonly ObjectiveDocument[]; groups: readonly Group[]; archive: Archive;
+  documents: readonly ObjectiveDocument[]; archive: Archive;
   state: DurableConsoleState; purgeIds: readonly string[];
 }
-interface Scope { owner: ObjectiveOwner; documents: Map<string, ObjectiveDocument>; groups: readonly Group[]; archive: Archive; unreadable: Set<string>; journalDeferred?: boolean; indexUnread?: boolean; unmerged?: boolean }
+interface Scope { owner: ObjectiveOwner; documents: Map<string, ObjectiveDocument>; archive: Archive; unreadable: Set<string>; journalDeferred?: boolean; indexUnread?: boolean; unmerged?: boolean }
 const emptyArchive = (): Archive => ({ revision: 0, entries: [], deletions: [], events: [] });
 const failure = () => new ObjectiveArchiveError(503, "archive_recovery_required");
 function missing(error: unknown): boolean { return (error as NodeJS.ErrnoException).code === "ENOENT"; }
@@ -106,11 +100,10 @@ function readArchive(value: unknown): Archive {
       || !["objective", "theater"].includes(String(row.kind)) || "objective" in row || "objectives" in row) throw failure();
     const objectiveIds = ids(row.objectiveIds);
     if (row.kind === "objective" && !objectiveIds.includes(row.targetId)) throw failure();
-    if (row.kind === "theater" && !Array.isArray(row.groups)) throw failure();
     if (row.archived !== undefined && (!object(row.archived) || Object.entries(row.archived).some(([id, entry]) => !objectiveIds.includes(id)
       || !object(entry) || typeof entry.archiveId !== "string" || !Number.isFinite(entry.archivedAt) || Object.keys(entry).some((key) => !["archiveId", "archivedAt"].includes(key))))) throw failure();
     return { deletionId: row.deletionId, targetId: row.targetId, deletedAt: row.deletedAt as number, expiresAt: row.expiresAt as number,
-      kind: row.kind as Deletion["kind"], objectiveIds, ...(row.groups ? { groups: row.groups as Group[] } : {}),
+      kind: row.kind as Deletion["kind"], objectiveIds,
       ...(row.archived ? { archived: row.archived as Deletion["archived"] } : {}),
     };
   });
@@ -130,7 +123,6 @@ function readArchive(value: unknown): Archive {
     ...(value.transaction !== undefined ? { transaction: segment(value.transaction) } : {}),
   };
   assertMinimal({ ...archive,
-    deletions: archive.deletions.map((row) => ({ ...row, ...(row.groups ? { groups: minimalGroups(row.groups) } : {}) })),
     events: archive.events.map(({ theaterId: _location, ...row }) => row),
     quarantine: archive.quarantine?.map(({ theaterId: _location, ...row }) => row),
   });
@@ -140,12 +132,11 @@ function readArchive(value: unknown): Archive {
 }
 function readRegistrations(raw: unknown, recovering = false): DurableConsoleState {
   if (!object(raw)) throw failure();
-  const tombstones = Array.isArray(raw.deletionTombstones) ? raw.deletionTombstones.map((row) => object(row) && row.kind === "theater" ? { ...row, objectiveRecords: row.objectiveRecords ?? [], groups: row.groups ?? [] } : row) : [];
+  const tombstones = Array.isArray(raw.deletionTombstones) ? raw.deletionTombstones.map((row) => object(row) && row.kind === "theater" ? { ...row, objectiveRecords: row.objectiveRecords ?? [] } : row) : [];
   const state = sanitizeDurableConsoleState({ ...raw, version: STATE_VERSION, theaters: [], deletionTombstones: tombstones });
   if (state.deletionTombstones?.length !== tombstones.length) throw failure();
   return recovering ? retainRegistrationAliases(raw, state as unknown as Record<string, unknown>) as unknown as DurableConsoleState : state;
 }
-function withoutOwner(group: DurableObjectiveGroup): Group { const { commodoreId: _owner, ...rest } = group; return rest; }
 function inactive(scope: Scope): Set<string> {
   return new Set([...scope.archive.entries.map((row) => row.objectiveId), ...scope.archive.deletions.flatMap((row) => row.objectiveIds),
     ...scope.archive.events.filter((row) => row.channel === "objective:purged").map((row) => row.objectiveId), ...scope.archive.unavailable ?? []]);
@@ -215,13 +206,11 @@ export function createObjectiveStorage(deps: {
     if (exists(dir) && (!fs.lstatSync(dir).isDirectory() || fs.lstatSync(dir).isSymbolicLink() || fs.realpathSync(dir) !== dir)) throw failure();
     return dir;
   }
-  function writeDocuments(scope: Scope, documents: readonly ObjectiveDocument[], groups: readonly Group[]): void {
+  function writeDocuments(scope: Scope, documents: readonly ObjectiveDocument[]): void {
     for (const doc of documents) {
       readDocument(doc, scope.owner);
       writeJson(path.join(objectiveDir(scope, doc.id), "objective.json"), doc);
     }
-    assertMinimal({ groups: minimalGroups(groups) });
-    writeJson(path.join(scope.owner.directory, "groups.json"), { groups });
   }
   function purgeDocuments(scope: Scope, purgeIds: readonly string[]): void {
     for (const id of purgeIds) fs.rmSync(objectiveDir(scope, id), { recursive: true, force: true });
@@ -233,18 +222,18 @@ export function createObjectiveStorage(deps: {
     return id;
   }
   function apply(scope: Scope, tx: Transaction, id: string): void {
-    writeDocuments(scope, tx.documents, tx.groups);
+    writeDocuments(scope, tx.documents);
     // 누락 문서를 추측해 지우지 않는다. 준비 저널이 지정한 영구 삭제만 재실행한다.
     purgeDocuments(scope, tx.purgeIds);
     archiveStore(scope).save(tx.archive);
-    scope.documents = new Map(tx.documents.map((doc) => [doc.id, doc])); scope.groups = tx.groups; scope.archive = tx.archive;
+    scope.documents = new Map(tx.documents.map((doc) => [doc.id, doc])); scope.archive = tx.archive;
     fs.rmSync(journalPath(scope, id), { force: true });
   }
   function recover(scope: Scope): void {
     const id = scope.archive.transaction;
     if (!id) return;
     const value = readJson(journalPath(scope, id));
-    if (!object(value) || !Array.isArray(value.documents) || !Array.isArray(value.groups)) throw failure();
+    if (!object(value) || !Array.isArray(value.documents)) throw failure();
     const archive = readArchive(value.archive);
     if (archive.transaction) throw failure();
     if (object(value.state) && Object.hasOwn(value.state, "theaters") && deps.prepareLegacyRegistry) {
@@ -253,7 +242,7 @@ export function createObjectiveStorage(deps: {
       retirement = deps.prepareLegacyRegistry(value.state, Buffer.from(JSON.stringify(value.state)));
       scope.owner = deps.owners().find((owner) => owner.commodoreId === scope.owner.commodoreId) ?? scope.owner;
     }
-    const tx: Transaction = { documents: value.documents.map((value) => readDocument(value, scope.owner)), groups: value.groups as Group[], archive,
+    const tx: Transaction = { documents: value.documents.map((value) => readDocument(value, scope.owner)), archive,
       state: readRegistrations(value.state, !ready && !!deps.migrateRegistrationAliases), purgeIds: ids(value.purgeIds) };
     const documentIds = new Set(ids(tx.documents.map((doc) => doc.id)));
     const referenced = [...archive.entries.map((row) => row.objectiveId), ...archive.deletions.flatMap((row) => row.objectiveIds)];
@@ -318,7 +307,7 @@ export function createObjectiveStorage(deps: {
     const sourceHash = preserveSource(scope.owner, source);
     if (!object(raw)) throw failure();
     const oldTx = raw.transaction;
-    if (oldTx !== undefined && (!object(oldTx) || !Array.isArray(oldTx.documents) || !Array.isArray(oldTx.groups) || !object(oldTx.state))) throw failure();
+    if (oldTx !== undefined && (!object(oldTx) || !Array.isArray(oldTx.documents) || !object(oldTx.state))) throw failure();
     const target = oldTx === undefined ? raw : (oldTx as Record<string, unknown>).archive;
     if (!object(target) || !Number.isSafeInteger(target.revision) || Number(target.revision) < 0
       || !Array.isArray(target.entries) || !Array.isArray(target.deletions) || !Array.isArray(target.events)) throw failure();
@@ -348,7 +337,7 @@ export function createObjectiveStorage(deps: {
           const docs = bodies.map((value) => readDocument(value, scope.owner));
           const encoded = kind === "entries" ? { archiveId: row.archiveId, archivedAt: row.archivedAt, objectiveId: docs[0]!.id }
             : kind === "events" ? { eventId: row.eventId, channel: row.channel, objectiveId: docs[0]!.id, sessionIds: ids(Array.isArray(docs[0]!.sessions) ? docs[0]!.sessions.map((child) => object(child) ? child.id : undefined) : []), theaterId: scope.owner.theaterIdOf(docs[0]!.cwd as string) }
-              : { deletionId: row.deletionId, kind: row.kind, targetId: row.targetId, deletedAt: row.deletedAt, expiresAt: row.expiresAt, objectiveIds: docs.map((doc) => doc.id), ...(row.groups !== undefined ? { groups: row.groups } : {}), ...(row.archived !== undefined ? { archived: row.archived } : {}) };
+              : { deletionId: row.deletionId, kind: row.kind, targetId: row.targetId, deletedAt: row.deletedAt, expiresAt: row.expiresAt, objectiveIds: docs.map((doc) => doc.id), ...(row.archived !== undefined ? { archived: row.archived } : {}) };
           const checked = readArchive({ ...emptyArchive(), [kind]: [encoded] });
           if (kind !== "events" && docs.some((doc) => located.has(doc.id))) throw failure();
           entries.push(...checked.entries); deletions.push(...checked.deletions); events.push(...checked.events);
@@ -383,7 +372,7 @@ export function createObjectiveStorage(deps: {
       const active = (oldTx.documents as unknown[]).map((value) => readDocument(value, scope.owner));
       const documents = new Map(active.map((doc) => [doc.id, doc]));
       for (const [id, doc] of candidates) documents.set(id, doc);
-      const tx: Transaction = { documents: [...documents.values()], groups: oldTx.groups as Group[], archive, state: oldTx.state as DurableConsoleState,
+      const tx: Transaction = { documents: [...documents.values()], archive, state: oldTx.state as DurableConsoleState,
         purgeIds: [...scope.documents.keys()].filter((id) => !documents.has(id)) };
       readRegistrations(tx.state);
       // 새 색인의 준비 포인터가 생긴 뒤부터는 기존 owner별 복구 규칙을 따른다.
@@ -423,7 +412,7 @@ export function createObjectiveStorage(deps: {
       }
     } catch { /* 자리를 못 열어도 원본 색인은 쓰지 않는다. */ }
     // 읽지 못한 색인을 빈 색인으로 덮지 않는다. 보류는 이 기동 메모리에만 있고, 다음 기동이 원본을 다시 읽는다.
-    return { owner, documents: new Map(), groups: [], archive: emptyArchive(), unreadable, indexUnread: true };
+    return { owner, documents: new Map(), archive: emptyArchive(), unreadable, indexUnread: true };
   }
   function isolateOrphanDeletions(scope: Scope, owner: ObjectiveOwner, archiveFile: string): void {
     const orphans = scope.archive.deletions.flatMap((row, index) => row.kind === "theater"
@@ -521,7 +510,7 @@ export function createObjectiveStorage(deps: {
       try { if (!fs.readdirSync(objectives).length) fs.rmdirSync(objectives); } catch { /* 다음 기동이 다시 정리한다. */ }
     }
   }
-  function importLegacy(scope: Scope): { readonly touched: readonly string[]; readonly groupIds: readonly string[] } {
+  function importLegacy(scope: Scope): { readonly touched: readonly string[] } {
     const known = new Set<string>([...scope.documents.keys(), ...scope.archive.entries.map((row) => row.objectiveId), ...scope.archive.deletions.flatMap((row) => row.objectiveIds),
       ...scope.archive.events.filter((row) => row.channel === "objective:purged").map((row) => row.objectiveId), ...(scope.archive.unavailable ?? []), ...scope.unreadable]);
     const extraFolders = retirement?.foldersFor(scope.owner.commodoreId) ?? [];
@@ -533,15 +522,9 @@ export function createObjectiveStorage(deps: {
       imported = importMissingObjectives({ dataDir: deps.directory, owner, previousRaw, ownerOf: retirement?.ownerOf, known, claimed: legacyClaims(scope.owner.commodoreId), quarantined: scope.archive.quarantine ?? [], prepareDir: safeDir, writeJson, accept: (value) => readDocument(value, owner), warn: (message) => console.warn(message) });
     } catch (error) {
       console.warn(`[objectives] owner ${scope.owner.commodoreId}: ${error instanceof Error ? error.message : "legacy_import_failed"}; original preserved`);
-      return { touched: [], groupIds: [] };
+      return { touched: [] };
     }
     for (const doc of imported.documents) scope.documents.set(doc.id, doc);
-    const present = new Set(scope.groups.map((group) => group.id));
-    const groups = [...scope.groups, ...imported.groups.filter((group) => !present.has(group.id))];
-    if (groups.length !== scope.groups.length) {
-      try { assertMinimal({ groups: minimalGroups(groups) }); scope.groups = groups; writeJson(path.join(scope.owner.directory, "groups.json"), { groups }); }
-      catch (error) { console.warn(`[objectives] owner ${scope.owner.commodoreId}: ${error instanceof Error ? error.message : "legacy_groups_unreadable"}; original preserved`); }
-    }
     const take = <T>(kind: "entries" | "deletions" | "events", rows: readonly T[]): T[] => rows.flatMap((row) => {
       try { readArchive({ ...emptyArchive(), [kind]: [row] }); return [row]; } catch { return []; }
     });
@@ -549,33 +532,21 @@ export function createObjectiveStorage(deps: {
     const deletions = take("deletions", imported.deletions.filter((row) => !scope.archive.deletions.some((prior) => prior.deletionId === row.deletionId)));
     const events = take("events", imported.events);
     const quarantine = [...scope.archive.quarantine ?? [], ...imported.quarantine.filter((row) => !(scope.archive.quarantine ?? []).some((prior) => prior.id === row.id && prior.sourceHash === row.sourceHash && prior.reason === row.reason))];
-    if (!entries.length && !deletions.length && !events.length && quarantine.length === (scope.archive.quarantine?.length ?? 0)) return { touched: imported.touched, groupIds: imported.groupIds };
+    if (!entries.length && !deletions.length && !events.length && quarantine.length === (scope.archive.quarantine?.length ?? 0)) return { touched: imported.touched };
     try {
       scope.archive = readArchive({ ...scope.archive, entries: [...scope.archive.entries, ...entries], deletions: [...scope.archive.deletions, ...deletions], events: [...scope.archive.events, ...events], ...(quarantine.length ? { quarantine } : {}) });
     } catch (error) {
       console.warn(`[objectives] owner ${scope.owner.commodoreId}: ${error instanceof Error ? error.message : "legacy_index_unreadable"}; original preserved`);
       for (const row of deletions) for (const id of row.objectiveIds) scope.unreadable.add(id);
-      return { touched: imported.touched, groupIds: imported.groupIds };
+      return { touched: imported.touched };
     }
-    return { touched: imported.touched, groupIds: imported.groupIds };
+    return { touched: imported.touched };
   }
   function readScope(owner: ObjectiveOwner): Scope {
     const existing = exists(owner.directory);
     safeDir(owner.directory);
-    const groupsFile = path.join(owner.directory, "groups.json"), archiveFile = path.join(owner.directory, "archive.json");
-    let groups: { groups: unknown } = { groups: [] };
-    if (exists(groupsFile)) {
-      try {
-        const raw = readJson(groupsFile);
-        if (!object(raw) || !Array.isArray(raw.groups)) throw failure();
-        assertMinimal({ groups: minimalGroups(raw.groups as Group[]) });
-        groups = raw as { groups: unknown };
-      } catch (error) {
-        if (!(error instanceof SyntaxError) && !(error instanceof ObjectiveArchiveError)) throw error;
-        console.warn(`[objectives] owner ${owner.commodoreId}: groups.json unreadable; original preserved`);
-      }
-    }
-    const scope: Scope = { owner, documents: new Map(), groups: groups.groups as Group[], archive: emptyArchive(), unreadable: new Set() };
+    const archiveFile = path.join(owner.directory, "archive.json");
+    const scope: Scope = { owner, documents: new Map(), archive: emptyArchive(), unreadable: new Set() };
     let persistArchive = true;
     let rebuildIndex = false;
     let loadedArchive: Archive | null = null;
@@ -616,11 +587,6 @@ export function createObjectiveStorage(deps: {
     purgeDocuments(scope, purgeIds.filter((id) => !purgeConflict.has(id)));
     for (const id of purgeIds) if (!purgeConflict.has(id)) scope.documents.delete(id);
     readDocuments(scope, persistentHolds(scope));
-    if (!scope.journalDeferred && owner.legacyTheaterId) {
-      const normalizedGroups = scope.groups.map((group) => group.theaterId === undefined ? { ...group, theaterId: owner.legacyTheaterId } : group);
-      if (!isDeepStrictEqual(normalizedGroups, scope.groups)) { writeJson(groupsFile, { groups: normalizedGroups }); scope.groups = normalizedGroups; }
-      scope.archive = { ...scope.archive, deletions: scope.archive.deletions.map((row) => row.groups ? { ...row, groups: row.groups.map((group) => group.theaterId === undefined ? { ...group, theaterId: owner.legacyTheaterId } : group) } : row) };
-    }
     for (const id of [...scope.archive.entries.map((row) => row.objectiveId), ...scope.archive.deletions.flatMap((row) => row.objectiveIds)]) {
       if (!scope.documents.has(id) && !scope.unreadable.has(id)) scope.archive = { ...scope.archive, unavailable: [...new Set([...scope.archive.unavailable ?? [], id])] };
     }
@@ -629,18 +595,6 @@ export function createObjectiveStorage(deps: {
     const preexisting = !exists(archiveFile) && !rebuildIndex ? new Set(scope.documents.keys()) : new Set<string>();
     const importedLegacy = importLegacy(scope);
     const touched = importedLegacy.touched;
-    // 원장에 그룹 id를 남기기 전에 합친 groups.json을 먼저 쓴다. 쓰기가 실패하면 그 id는 다음 기동이 다시 수입한다.
-    let durableGroupIds: readonly string[] = [];
-    if (importedLegacy.groupIds.length) {
-      try {
-        assertMinimal({ groups: minimalGroups(scope.groups) });
-        writeJson(groupsFile, { groups: scope.groups });
-        const onDisk = new Set(scope.groups.map((group) => group.id));
-        durableGroupIds = importedLegacy.groupIds.filter((id) => onDisk.has(id));
-      } catch (error) {
-        console.warn(`[objectives] owner ${owner.commodoreId}: ${error instanceof Error ? error.message : "legacy_groups_unreadable"}; original preserved`);
-      }
-    }
     isolateOrphanDeletions(scope, owner, archiveFile);
     // rename 뒤 색인 저장 전에 끊긴 id는 pending-index에 있다. 색인 없는 기존 문서로 숨기면 재개 때 목록에서 빠진다.
     const pendingRename = readPendingIndex(owner.directory);
@@ -651,11 +605,10 @@ export function createObjectiveStorage(deps: {
     if (persistArchive) {
       // 읽은 색인과 같으면 다시 쓰지 않는다. 키 순서만 다른 정규화가 재시작마다 archive.json을 바꾸면 안 된다.
       if (!loadedArchive || !isDeepStrictEqual(loadedArchive, scope.archive)) archiveStore(scope).save(scope.archive);
-      if (touched.length || durableGroupIds.length) rememberImported(owner.directory, touched, durableGroupIds);
+      if (touched.length) rememberImported(owner.directory, touched);
       if (touched.length) rememberImported(deps.directory, touched);
       clearPendingIndex(owner.directory, touched);
     }
-    if (!exists(groupsFile)) writeJson(groupsFile, { groups: scope.groups });
     const journals = path.join(owner.directory, ".transactions");
     if (exists(journals)) {
       safeDir(journals);
@@ -695,17 +648,17 @@ export function createObjectiveStorage(deps: {
   function encodeDeletion(row: DurableDeletionTombstone, commodoreId: string): Deletion {
     return { deletionId: row.deletionId, targetId: row.targetId, deletedAt: row.deletedAt, expiresAt: row.expiresAt,
       kind: row.kind === "theater" ? "theater" : "objective", objectiveIds: deletionObjectiveRecords(row).filter((node) => node.commodoreId === commodoreId).map((node) => node.id),
-      ...(row.archived ? { archived: Object.fromEntries(Object.entries(row.archived).filter(([id]) => deletionObjectiveRecords(row).some((node) => node.id === id && node.commodoreId === commodoreId))) } : {}), ...(row.kind === "theater" ? { groups: row.groups.filter((group) => group.commodoreId === commodoreId).map(withoutOwner) } : {}),
+      ...(row.archived ? { archived: Object.fromEntries(Object.entries(row.archived).filter(([id]) => deletionObjectiveRecords(row).some((node) => node.id === id && node.commodoreId === commodoreId))) } : {}),
     };
   }
   function decodeDeletion(row: Deletion, scope: Scope): DurableDeletionTombstone | null {
-    const { objectiveIds, groups, kind, ...base } = row;
+    const { objectiveIds, kind, ...base } = row;
     const decode = (id: string) => recordOf(scope, document(scope, id));
     if (kind === "objective") return { ...base, kind: "objectiveRecord", objectiveRecord: decode(row.targetId),
       ...(objectiveIds.length > 1 ? { descendants: objectiveIds.filter((id) => id !== row.targetId).map(decode) } : {}) };
     const registration = state.deletionTombstones?.find((entry) => entry.kind === "theater" && entry.deletionId === row.deletionId);
     if (!registration || registration.kind !== "theater") return null;
-    return { ...base, kind: "theater", theater: registration.theater, objectiveRecords: objectiveIds.map(decode), groups: (groups ?? []).map((group) => ({ ...group, commodoreId: scope.owner.commodoreId, theaterId: group.theaterId ?? scope.owner.legacyTheaterId })) };
+    return { ...base, kind: "theater", theater: registration.theater, objectiveRecords: objectiveIds.map(decode) };
   }
   function retainHeldAliases(source: Record<string, unknown>, normalized: Record<string, unknown>): Record<string, unknown> {
     const aliasHeld = (theaterId: string) => unavailableOwners.has(ownerOfTheater(theaterId) ?? "") || deferredAliasOwners.has(ownerOfTheater(theaterId) ?? "");
@@ -769,17 +722,16 @@ export function createObjectiveStorage(deps: {
       return typeof owner !== "string" || !scopes.has(object(node) && typeof node.commodoreId === "string" ? node.commodoreId : ownerOfTheater(owner) ?? "") || held.has(owner);
     }) : [];
     const deletions = [...(next.deletionTombstones ?? []).filter((row) => row.kind === "theater" && !held.has(row.targetId)).map((row) => {
-      const { objectiveRecords: _records, groups: _groups, ...registration } = row as Extract<DurableDeletionTombstone, { kind: "theater" }>; return registration;
+      const { objectiveRecords: _records, ...registration } = row as Extract<DurableDeletionTombstone, { kind: "theater" }>; return registration;
     }), ...untouched];
     const { deletionTombstones: _deletions, theaters: _theaters, ...original } = previousRaw;
     return retainHeldAliases(previousRaw, { ...original, version: STATE_VERSION, ...(Object.hasOwn(previousRaw, "theaters") ? { theaters: previousRaw.theaters } : {}), ...(deletions.length ? { deletionTombstones: deletions } : {}) }) as unknown as DurableConsoleState;
   }
   function snapshot(): DurableConsoleState {
-    const objectiveRecords: ObjectiveRecord[] = [], groups: DurableObjectiveGroup[] = [], deletions: DurableDeletionTombstone[] = [];
+    const objectiveRecords: ObjectiveRecord[] = [], deletions: DurableDeletionTombstone[] = [];
     for (const scope of scopes.values()) {
       const hidden = inactive(scope);
       for (const doc of scope.documents.values()) if (!doc.pending && !hidden.has(doc.id)) objectiveRecords.push(recordOf(scope, doc));
-      groups.push(...scope.groups.map((group) => ({ ...group, commodoreId: scope.owner.commodoreId, theaterId: group.theaterId ?? scope.owner.legacyTheaterId })));
       for (const row of scope.archive.deletions.filter((row) => !row.objectiveIds.some((id) => unavailable(scope, id)))) {
         try { const decoded = decodeDeletion(row, scope); if (decoded) deletions.push(decoded); }
         catch (error) { console.warn(`[objectives] ${row.deletionId}: ${error instanceof Error ? error.message : "deletion_unreadable"}; original preserved`); }
@@ -789,11 +741,11 @@ export function createObjectiveStorage(deps: {
     for (const row of deletions) {
       const prior = merged.get(row.deletionId);
       merged.set(row.deletionId, row.kind === "theater" && prior?.kind === "theater"
-        ? { ...row, objectiveRecords: [...prior.objectiveRecords, ...row.objectiveRecords], groups: [...prior.groups, ...row.groups], archived: { ...prior.archived, ...row.archived } } : row);
+        ? { ...row, objectiveRecords: [...prior.objectiveRecords, ...row.objectiveRecords], archived: { ...prior.archived, ...row.archived } } : row);
     }
     const tombstones = [...merged.values()];
     validateLocations(objectiveRecords, entries(), tombstones);
-    return { version: STATE_VERSION, objectiveRecords, groups, deletionTombstones: tombstones };
+    return { version: STATE_VERSION, objectiveRecords, deletionTombstones: tombstones };
   }
   function entries(): readonly ArchivedObjective[] {
     assertReady();
@@ -844,9 +796,9 @@ export function createObjectiveStorage(deps: {
         throw new ObjectiveArchiveError(409, "objective_owner_recovery_required");
       }
     }
-    for (const id of new Set([...next.objectiveRecords.map((node) => node.commodoreId), ...(next.groups ?? []).map((group) => group.commodoreId), ...archived.map((entry) => entry.objectiveRecord.commodoreId), ...(next.deletionTombstones ?? []).flatMap((row) => [...deletionObjectiveRecords(row).map((node) => node.commodoreId), ...(row.kind === "theater" ? [ownerOfTheater(row.targetId)].filter((id): id is string => !!id) : [])])])) scopeOf(id);
+    for (const id of new Set([...next.objectiveRecords.map((node) => node.commodoreId), ...archived.map((entry) => entry.objectiveRecord.commodoreId), ...(next.deletionTombstones ?? []).flatMap((row) => [...deletionObjectiveRecords(row).map((node) => node.commodoreId), ...(row.kind === "theater" ? [ownerOfTheater(row.targetId)].filter((id): id is string => !!id) : [])])])) scopeOf(id);
     const registration = registrationState(next);
-    for (const scope of scopes.values()) if (held(scope) && (next.objectiveRecords.some((node) => node.commodoreId === scope.owner.commodoreId) || (next.groups ?? []).some((group) => group.commodoreId === scope.owner.commodoreId) || archived.some((entry) => entry.objectiveRecord.commodoreId === scope.owner.commodoreId) || (next.deletionTombstones ?? []).some((row) => row.kind === "theater" ? row.targetId === scope.owner.legacyTheaterId || deletionObjectiveRecords(row).some((node) => node.commodoreId === scope.owner.commodoreId) : row.objectiveRecord.commodoreId === scope.owner.commodoreId))) console.warn(`[objectives] owner ${scope.owner.commodoreId}: objective_owner_recovery_required; original preserved`);
+    for (const scope of scopes.values()) if (held(scope) && (next.objectiveRecords.some((node) => node.commodoreId === scope.owner.commodoreId) || archived.some((entry) => entry.objectiveRecord.commodoreId === scope.owner.commodoreId) || (next.deletionTombstones ?? []).some((row) => row.kind === "theater" ? row.targetId === scope.owner.legacyTheaterId || deletionObjectiveRecords(row).some((node) => node.commodoreId === scope.owner.commodoreId) : row.objectiveRecord.commodoreId === scope.owner.commodoreId))) console.warn(`[objectives] owner ${scope.owner.commodoreId}: objective_owner_recovery_required; original preserved`);
     const plans = [...scopes.values()].filter((scope) => !held(scope)).map((scope) => {
       const commodoreId = scope.owner.commodoreId;
       const documents = new Map([...scope.documents].filter(([, doc]) => doc.pending && !unavailable(scope, doc.id)));
@@ -858,7 +810,7 @@ export function createObjectiveStorage(deps: {
       const archiveEntries = [...scope.archive.entries.filter((row) => unavailable(scope, row.objectiveId)), ...archived.filter((entry) => entry.objectiveRecord.commodoreId === commodoreId).map(({ objectiveRecord, ...rest }) => {
         retain(objectiveRecord); return { ...rest, objectiveId: objectiveRecord.id };
       })];
-      const deletions = (next.deletionTombstones ?? []).filter((row) => row.kind === "theater" ? row.targetId === scope.owner.legacyTheaterId || row.objectiveRecords.some((node) => node.commodoreId === commodoreId) || row.groups.some((group) => group.commodoreId === commodoreId) : row.objectiveRecord.commodoreId === commodoreId);
+      const deletions = (next.deletionTombstones ?? []).filter((row) => row.kind === "theater" ? row.targetId === scope.owner.legacyTheaterId || row.objectiveRecords.some((node) => node.commodoreId === commodoreId) : row.objectiveRecord.commodoreId === commodoreId);
       for (const row of deletions) for (const node of deletionObjectiveRecords(row)) if (node.commodoreId === commodoreId) retain(node);
       const archive: Archive = readArchive({ revision: scope.archive.revision + (isDeepStrictEqual(archiveEntries, scope.archive.entries) ? 0 : 1), entries: archiveEntries,
         deletions: [...scope.archive.deletions.filter((row) => row.objectiveIds.some((id) => unavailable(scope, id))), ...deletions.map((row) => encodeDeletion(row, commodoreId))],
@@ -872,10 +824,7 @@ export function createObjectiveStorage(deps: {
         ...scope.archive.entries.map((row) => row.objectiveId),
         ...scope.archive.deletions.flatMap((row) => row.objectiveIds),
       ]);
-      const knownGroupIds = new Set((baseline.groups ?? []).filter((group) => group.commodoreId === commodoreId).map((group) => group.id));
-      const nextGroups = (next.groups ?? []).filter((group) => group.commodoreId === commodoreId).map(withoutOwner);
       const transaction: Transaction = { documents: [...documents.values()],
-        groups: [...nextGroups, ...scope.groups.filter((group) => !knownGroupIds.has(group.id) && !nextGroups.some((nextGroup) => nextGroup.id === group.id))],
         archive, state: registration,
         purgeIds: [...scope.documents.keys()].filter((id) => !documents.has(id) && !unavailable(scope, id) && knownIds.has(id)) };
       return { scope, transaction, id: "" };
@@ -885,9 +834,8 @@ export function createObjectiveStorage(deps: {
       const previous = new Map([...scope.documents].filter(([id]) => !unavailable(scope, id)).map(([id, doc]) => [id,
         doc.pending ? doc : readDocument(documentFromObjective(recordOf(scope, doc), doc), scope.owner),
       ]));
-      const groups = scope.groups.map((group) => ({ ...group, theaterId: group.theaterId ?? scope.owner.legacyTheaterId }));
       return transaction.purgeIds.length > 0 || !isDeepStrictEqual(previous, new Map(transaction.documents.map((doc) => [doc.id, doc])))
-        || !isDeepStrictEqual(groups, transaction.groups) || !isDeepStrictEqual(scope.archive, transaction.archive);
+        || !isDeepStrictEqual(scope.archive, transaction.archive);
     });
     try {
       // owner별 prepare → 등록 → apply → finalize 의미는 유지한다. 본문은 별도 일시 저널에만 담는다.

@@ -22,7 +22,7 @@ import {
   type ResolvedRailEntry,
 } from "./feature-registry-context.js";
 import { quotaClient, installQuotaClient } from "../../../../features/quota/client/index.js";
-import { TasksCommanderList, TasksCommanderSortButton } from "../../../../features/workspace/client/commander-tab/commander-tasks-list.js";
+import { TasksCommanderList } from "../../../../features/workspace/client/commander-tab/commander-tasks-list.js";
 import { openCommanderConversation } from "../../../../features/workspace/client/commander-tab/commander-navigation.js";
 import { currentAvatarFuzz } from "../../../../features/workspace/client/components/mongle-3d-renderer.js";
 import { readCommodoreList, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
@@ -244,7 +244,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
   }
   return {
     install(deps) {
-      const cleanups = [installConsoleExecution(deps), commodore.install({ chat: deps.chat, rail: deps.rail, api: deps.api, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, experiments: deps.experiments, models: deps.models, composer: deps.composer, conversation: deps.conversation, theaterInbox: deps.theaterInbox, objectiveRecords: deps.objectiveRecords, navigate: deps.navigate, mobileSessions: { List: MobileCommodoreSessions, useAttentionCount: useMobileCommodoreAttentionCount }, mobileActions: { commanders: openMobileCommanderSheet, delete: openCommodoreDeleteSheet, editLook: ({ commodoreId, label, alias }) => openCommodoreLookSheet(commodoreId, label, alias) }, tasksList: { List: TasksCommanderList, SortButton: TasksCommanderSortButton } }), objectives.install({ api: deps.api, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, objectiveRecords: deps.objectiveRecords, preferences: deps.preferences, runtime: deps.runtime, rail: deps.rail, conversation: deps.conversation, models: deps.models, navigate: deps.navigate, navigation: deps.navigation, composer: deps.composer, surfaces: deps.surfaces, notifications: deps.notifications }), installQuotaClient({ api: deps.api, settings: createSettingsDocumentApi("/api/v1/settings/quota") })];
+      const cleanups = [installConsoleExecution(deps), commodore.install({ chat: deps.chat, rail: deps.rail, api: deps.api, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, experiments: deps.experiments, models: deps.models, composer: deps.composer, conversation: deps.conversation, theaterInbox: deps.theaterInbox, objectiveRecords: deps.objectiveRecords, navigate: deps.navigate, mobileSessions: { List: MobileCommodoreSessions, useAttentionCount: useMobileCommodoreAttentionCount }, mobileActions: { commanders: openMobileCommanderSheet, delete: openCommodoreDeleteSheet, editLook: ({ commodoreId, label, alias }) => openCommodoreLookSheet(commodoreId, label, alias) }, tasksList: { List: TasksCommanderList } }), objectives.install({ api: deps.api, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, objectiveRecords: deps.objectiveRecords, preferences: deps.preferences, runtime: deps.runtime, rail: deps.rail, conversation: deps.conversation, models: deps.models, navigate: deps.navigate, navigation: deps.navigation, composer: deps.composer, surfaces: deps.surfaces, notifications: deps.notifications }), installQuotaClient({ api: deps.api, settings: createSettingsDocumentApi("/api/v1/settings/quota") })];
       return () => { for (const cleanup of cleanups.reverse()) cleanup(); };
     },
     objectives,

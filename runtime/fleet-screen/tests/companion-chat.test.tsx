@@ -668,10 +668,6 @@ function makeGlobalSettingsState(
     lightMotion: false,
     avatarFuzz: 1.05,
     commodoreComposerChipsExpanded: false,
-    commanderSort: null,
-    commanderFolds: null,
-    commanderKeepExpanded: null,
-    commanderShowSettled: null,
     conversationView: null,
     lowerUnfocusedFrameRate: true,
     taskforceBubbleColor: false,
@@ -986,9 +982,6 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
             commodores: [{ commodoreId: COMMODORE_A, label: "Alpha", theaters: [], run: { phase: "idle" } }],
             order: [COMMODORE_A],
           });
-        }
-        if (path.startsWith("/api/v1/objectives/records/groups")) {
-          return jsonResponse({ groups: [] });
         }
         if (path.startsWith("/api/v1/objectives/records")) {
           return jsonResponse({ records: [] });

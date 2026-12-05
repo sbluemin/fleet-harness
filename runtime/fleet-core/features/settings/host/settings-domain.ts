@@ -39,23 +39,6 @@ export type UiFontSettings =
   | { readonly source: "builtin"; readonly id: ConsoleUiFontId; readonly size: number }
   | { readonly source: "system"; readonly familyName: string; readonly size: number };
 
-/** 지휘관 목록 정렬 키 — commander-tab의 SORTS와 같은 집합이다. */
-export type CommanderSortKey = "activity" | "progress" | "remaining" | "due" | "created" | "name" | "manual";
-
-export interface CommanderSortPreference {
-  readonly key: CommanderSortKey;
-  readonly direction: "asc" | "desc";
-  /** 사람의 답을 기다리는 줄을 정렬과 상관없이 맨 위에 둔다. */
-  readonly answerFirst: boolean;
-  readonly grouped: boolean;
-}
-
-export interface CommanderFolds {
-  readonly fresh: boolean;
-  readonly done: boolean;
-  readonly settled: boolean;
-}
-
 /** 그룹 대화의 가운데 칸 화면 — 그룹채팅이나 원장 분할. */
 export type ConversationViewMode = "chat" | "ledger";
 
@@ -122,24 +105,6 @@ export interface ConsoleGeneralSettings {
    * 한 번 펼친 사람만 그 상태를 이어 받는다. 사령관 대화와 목표 그룹 대화가 이 값 하나를 함께 쓴다.
    */
   readonly commodoreComposerChipsExpanded?: boolean;
-  /**
-   * 지휘관 목록 정렬. 부재는 한 번도 저장된 적 없음이다.
-   * localStorage 키(`fleet-console.commanderTab.sort`)는 같은 origin의 첫 그리기용 캐시로만 쓰고,
-   * 원천은 이 값이다 — Console 포트가 바뀌면 origin이 바뀌어 캐시가 사라지기 때문이다.
-   */
-  readonly commanderSort?: CommanderSortPreference;
-  /**
-   * 시작 전·완료 구역의 접힘. 부재는 한 번도 저장된 적 없음이다.
-   * localStorage 키(`fleet-console.commanderTab.folds`)는 같은 origin의 첫 그리기용 캐시로만 쓴다.
-   */
-  readonly commanderFolds?: CommanderFolds;
-  /**
-   * 사이드바에서 사령관을 옮겨도 이미 펼친 다른 사령관의 지휘관 목록을 펼친 채로 둔다. 부재는 한 번도 저장된 적 없음(꺼짐)이다.
-   * localStorage 키(`fleet-console.commanderTab.keepExpanded`)는 같은 origin의 첫 그리기용 캐시로만 쓴다.
-   */
-  readonly commanderKeepExpanded?: boolean;
-  /** 좌측 사이드바에 시작 전·완료 목표를 보일지. 부재는 기본 켜짐이다. */
-  readonly commanderShowSettled?: boolean;
   /**
    * 그룹 대화(지휘관·구성원)의 가운데 칸 화면 — 그룹채팅(`chat`)이냐 원장 분할(`ledger`)이냐. 모든 지휘관에 공통이다.
    * 부재는 한 번도 저장된 적 없음(그룹채팅)이다. Console 포트가 재시작마다 바뀔 수 있어 localStorage 캐시를 두지 않는다.
@@ -410,10 +375,6 @@ function readConsoleGeneralSettings(value: unknown): ConsoleGeneralSettings | nu
   const calmAvatars = typeof value.calmAvatars === "boolean" ? value.calmAvatars : undefined;
   const avatarFuzz = sanitizeAvatarFuzz(value.avatarFuzz);
   const commodoreComposerChipsExpanded = typeof value.commodoreComposerChipsExpanded === "boolean" ? value.commodoreComposerChipsExpanded : undefined;
-  const commanderSort = readCommanderSortPreference(value.commanderSort);
-  const commanderFolds = readCommanderFolds(value.commanderFolds);
-  const commanderKeepExpanded = typeof value.commanderKeepExpanded === "boolean" ? value.commanderKeepExpanded : undefined;
-  const commanderShowSettled = typeof value.commanderShowSettled === "boolean" ? value.commanderShowSettled : undefined;
   const conversationView = readConversationViewMode(value.conversationView);
   const lowerUnfocusedFrameRate = typeof value.lowerUnfocusedFrameRate === "boolean" ? value.lowerUnfocusedFrameRate : undefined;
   const taskforceBubbleColor = typeof value.taskforceBubbleColor === "boolean" ? value.taskforceBubbleColor : undefined;
@@ -435,10 +396,6 @@ function readConsoleGeneralSettings(value: unknown): ConsoleGeneralSettings | nu
     ...(calmAvatars !== undefined ? { calmAvatars } : {}),
     ...(avatarFuzz !== undefined ? { avatarFuzz } : {}),
     ...(commodoreComposerChipsExpanded !== undefined ? { commodoreComposerChipsExpanded } : {}),
-    ...(commanderSort !== undefined ? { commanderSort } : {}),
-    ...(commanderFolds !== undefined ? { commanderFolds } : {}),
-    ...(commanderKeepExpanded !== undefined ? { commanderKeepExpanded } : {}),
-    ...(commanderShowSettled !== undefined ? { commanderShowSettled } : {}),
     ...(conversationView !== undefined ? { conversationView } : {}),
     ...(lowerUnfocusedFrameRate !== undefined ? { lowerUnfocusedFrameRate } : {}),
     ...(taskforceBubbleColor !== undefined ? { taskforceBubbleColor } : {}),
@@ -450,25 +407,8 @@ function readConsoleGeneralSettings(value: unknown): ConsoleGeneralSettings | nu
   };
 }
 
-const COMMANDER_SORT_KEYS: readonly string[] = ["activity", "progress", "remaining", "due", "created", "name", "manual"];
-
-/** 정렬·접힘 읽기와 PUT 검증이 같은 규칙을 쓴다. 형태가 틀리면 undefined(키 없음과 같다)이다. */
-function readCommanderSortPreference(value: unknown): CommanderSortPreference | undefined {
-  if (!isRecord(value)) return undefined;
-  if (typeof value.key !== "string" || !COMMANDER_SORT_KEYS.includes(value.key)) return undefined;
-  if (value.direction !== "asc" && value.direction !== "desc") return undefined;
-  if (typeof value.answerFirst !== "boolean" || typeof value.grouped !== "boolean") return undefined;
-  return { key: value.key as CommanderSortKey, direction: value.direction, answerFirst: value.answerFirst, grouped: value.grouped };
-}
-
 function readConversationViewMode(value: unknown): ConversationViewMode | undefined {
   return value === "chat" || value === "ledger" ? value : undefined;
-}
-
-function readCommanderFolds(value: unknown): CommanderFolds | undefined {
-  if (!isRecord(value)) return undefined;
-  if (typeof value.fresh !== "boolean" || typeof value.done !== "boolean" || typeof value.settled !== "boolean") return undefined;
-  return { fresh: value.fresh, done: value.done, settled: value.settled };
 }
 
 /**
@@ -598,10 +538,6 @@ interface GlobalSettingsBody {
   readonly lightMotion?: unknown;
   readonly avatarFuzz?: unknown;
   readonly commodoreComposerChipsExpanded?: unknown;
-  readonly commanderSort?: unknown;
-  readonly commanderFolds?: unknown;
-  readonly commanderKeepExpanded?: unknown;
-  readonly commanderShowSettled?: unknown;
   readonly conversationView?: unknown;
   readonly lowerUnfocusedFrameRate?: unknown;
   readonly taskforceBubbleColor?: unknown;
@@ -744,25 +680,6 @@ async function mutateGlobalSettings(
     deps.writeJson(res, 400, { error: "invalid_commodore_composer_chips_expanded" });
     return;
   }
-  // 정렬·접힘도 잘못된 값을 조용히 기본값으로 접지 않는다 — 형태가 틀리면 400이다.
-  const commanderSort = body.commanderSort === undefined ? undefined : readCommanderSortPreference(body.commanderSort);
-  if (body.commanderSort !== undefined && commanderSort === undefined) {
-    deps.writeJson(res, 400, { error: "invalid_commander_sort" });
-    return;
-  }
-  const commanderFolds = body.commanderFolds === undefined ? undefined : readCommanderFolds(body.commanderFolds);
-  if (body.commanderFolds !== undefined && commanderFolds === undefined) {
-    deps.writeJson(res, 400, { error: "invalid_commander_folds" });
-    return;
-  }
-  if (body.commanderKeepExpanded !== undefined && typeof body.commanderKeepExpanded !== "boolean") {
-    deps.writeJson(res, 400, { error: "invalid_commander_keep_expanded" });
-    return;
-  }
-  if (body.commanderShowSettled !== undefined && typeof body.commanderShowSettled !== "boolean") {
-    deps.writeJson(res, 400, { error: "invalid_commander_show_settled" });
-    return;
-  }
   const conversationView = body.conversationView === undefined ? undefined : readConversationViewMode(body.conversationView);
   if (body.conversationView !== undefined && conversationView === undefined) {
     deps.writeJson(res, 400, { error: "invalid_conversation_view" });
@@ -846,10 +763,6 @@ async function mutateGlobalSettings(
         ...(typeof body.lightMotion === "boolean" ? { lightMotion: body.lightMotion } : {}),
         ...(avatarFuzz !== undefined ? { avatarFuzz } : {}),
         ...(typeof body.commodoreComposerChipsExpanded === "boolean" ? { commodoreComposerChipsExpanded: body.commodoreComposerChipsExpanded } : {}),
-        ...(commanderSort !== undefined ? { commanderSort } : {}),
-        ...(commanderFolds !== undefined ? { commanderFolds } : {}),
-        ...(typeof body.commanderKeepExpanded === "boolean" ? { commanderKeepExpanded: body.commanderKeepExpanded } : {}),
-        ...(typeof body.commanderShowSettled === "boolean" ? { commanderShowSettled: body.commanderShowSettled } : {}),
         ...(conversationView !== undefined ? { conversationView } : {}),
         ...(typeof body.lowerUnfocusedFrameRate === "boolean" ? { lowerUnfocusedFrameRate: body.lowerUnfocusedFrameRate } : {}),
         ...(typeof body.taskforceBubbleColor === "boolean" ? { taskforceBubbleColor: body.taskforceBubbleColor } : {}),
@@ -936,13 +849,6 @@ function toGlobalSettingsState(data: ConsoleSettingsData): GlobalSettingsState {
     avatarFuzz: sanitizeAvatarFuzz(general.avatarFuzz) ?? DEFAULT_AVATAR_FUZZ,
     // 키 없음·손상 값은 접힘이다 — 이 선호를 저장한 적 없는 화면은 칩을 물러 두고 시작한다.
     commodoreComposerChipsExpanded: general.commodoreComposerChipsExpanded === true,
-    // 키 없음·손상 값은 null이다 — "한 번도 저장된 적 없음"과 명시 저장을 구분한다.
-    commanderSort: readCommanderSortPreference(general.commanderSort) ?? null,
-    commanderFolds: readCommanderFolds(general.commanderFolds) ?? null,
-    // 키 없음·손상 값은 null이다 — 화면은 꺼짐으로 읽는다.
-    commanderKeepExpanded: typeof general.commanderKeepExpanded === "boolean" ? general.commanderKeepExpanded : null,
-    // 키 없음·손상 값은 null이다 — 화면은 켜짐으로 읽는다.
-    commanderShowSettled: typeof general.commanderShowSettled === "boolean" ? general.commanderShowSettled : null,
     // 키 없음·손상 값은 null이다 — 화면은 그룹채팅으로 읽는다.
     conversationView: readConversationViewMode(general.conversationView) ?? null,
     lowerUnfocusedFrameRate: general.lowerUnfocusedFrameRate ?? true,

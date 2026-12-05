@@ -88,13 +88,10 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/objectives/client/followups.ts", category: "per-server", owner: "feature-a", retainKey: "objectives:followups" },
   { path: "features/objectives/client/objectives-state.ts", category: "per-server", owner: "feature-a", retainKey: "objectives:state" },
   { path: "features/workspace/client/command-board/command-board-store.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:command-board", note: "2층 분리: open·selectedCommodores는 서버별, viewMode는 storage.device" },
-  { path: "features/workspace/client/commander-tab/commander-folds.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:commander-folds" },
-  { path: "features/workspace/client/commander-tab/commander-sort.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:commander-sort" },
   { path: "features/workspace/client/conversation/context-rail/store.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:context-rail" },
   { path: "features/workspace/client/conversation/conversation-surface-store.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:conversation-surface" },
   { path: "features/workspace/client/conversation/workbench/workbench-store.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:workbench" },
   { path: "features/workspace/client/sidebar/commander-expansion.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:commander-expansion" },
-  { path: "features/workspace/client/sidebar/group-collapse-store.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:group-collapse" },
   { path: "features/workspace/client/sidebar/objective-records-side-bar-store.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:sidebar-activity", note: "2층 분리: 폭·수동 접힘은 storage.device, 활동 전이 기준선은 workspace:sidebar-activity" },
   { path: "features/workspace/client/theater-inbox/store.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:theater-inbox" },
 

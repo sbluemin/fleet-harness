@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 
 import type { ConsoleLocale, LocalizedText } from "@fleet-console/i18n";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
@@ -153,72 +153,7 @@ export function clusterRowDateLabel(row: ObjectiveClusterRow, locale: ConsoleLoc
   return row.glyph === "done" ? clusterRowDoneLabel(row, locale) : row.due ? formatDue(row.due.date, locale) : null;
 }
 
-const monthFormats = new Map<ConsoleLocale, Intl.DateTimeFormat>();
-
-/**
- * 시작 전·완료 통합 목록의 작은 상태 표시 — 행 날짜 자리(ClusterRowDate)와 접힌 settled 머리(개수 옆)가 같은 도형을 쓴다.
- * 시작 전은 기한 없는 줄의 점선 빈 원이다. 크기는 쓰는 쪽의 CSS가 정하므로 여기서는 정하지 않는다.
- */
-export function SettledFreshGlyph() {
-  return (
-    <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" strokeWidth="1.3" strokeDasharray="2.2 2.2" /></svg>
-  );
-}
-
-/**
- * 시작 전·완료 통합 목록의 완료 표시 — doneAt 유무와 관계없이 항상 꽉 찬 원에 체크를 투명으로 뚫은 글리프.
- * 줄 hover·active 배경이 바뀌어도 맞도록 체크는 mask 로 뚫는다(배경색 하드코딩 없음). mask id는 안에서 만든다.
- */
-export function SettledDoneGlyph() {
-  const rawId = useId();
-  const maskId = `settled-done-glyph-${rawId.replace(/:/g, "")}`;
-  return (
-    <svg viewBox="0 0 16 16">
-      <mask id={maskId}>
-        <circle cx="8" cy="8" r="5.6" fill="white" />
-        <path d="M5.3 8.1l1.8 1.8 3.6-3.8" fill="none" stroke="black" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-      </mask>
-      <circle cx="8" cy="8" r="5.6" fill="currentColor" mask={`url(#${maskId})`} />
-    </svg>
-  );
-}
-
-/**
- * 시작 전·완료 통합 목록에서 아바타 자리에 서는 날짜·글리프 — 시작 전은 기한 두 줄 날짜(지나면 숫자만 경고색),
- * 기한이 없으면 점선 빈 원, 완료는 doneAt 유무와 관계없이 항상 꽉 찬 원에 체크를 투명으로 뚫은 글리프.
- * 접근 이름은 행이 말하므로 장식이다.
- */
-export function ClusterRowDate({ item }: { readonly item: SideBarRowItem }) {
-  const locale = useConsoleLocale();
-  const { row } = item;
-  if (row.glyph === "done") {
-    return (
-      <span className="side-bar-cluster-row-date is-glyph is-done" aria-hidden="true">
-        <SettledDoneGlyph />
-      </span>
-    );
-  }
-  const iso = row.due?.date ?? null;
-  const day = iso ? new Date(`${iso}T00:00:00`) : null;
-  if (!day || Number.isNaN(day.getTime())) {
-    return (
-      <span className="side-bar-cluster-row-date is-glyph" aria-hidden="true">
-        <SettledFreshGlyph />
-      </span>
-    );
-  }
-  let format = monthFormats.get(locale);
-  if (!format) {
-    format = new Intl.DateTimeFormat(locale === "ko" ? "ko-KR" : "en-US", { month: "short" });
-    monthFormats.set(locale, format);
-  }
-  return (
-    <span className={["side-bar-cluster-row-date", row.due?.overdue ? "is-late" : ""].filter(Boolean).join(" ")} aria-hidden="true">
-      <span className="side-bar-cluster-row-date-month">{format.format(day)}</span>
-      <span className="side-bar-cluster-row-date-day">{day.getDate()}</span>
-    </span>
-  );
-}
+/** 사령관 아바타·진행 게이지·상태 요약이 있는 지휘관 행. */
 
 /** 대화 중심 화면의 제목 줄 끝에 서는 짧은 기한 — 월/일 숫자만 쓴다(요일은 접근 이름의 긴 표기가 말한다). */
 function formatDueShort(date: string): string {
@@ -247,8 +182,6 @@ interface SideBarClusterRowProps {
    * 사이드바 aside 가 빈 영역 우클릭을 새 세션으로 읽으므로, 행은 이벤트를 삼켜야 한다.
    */
   readonly onContextMenu?: (item: SideBarRowItem, anchor: DOMRect, returnFocus: HTMLElement | null, focusFirst?: boolean) => void;
-  /** 시작 전·완료 통합 목록의 줄 — 아바타 대신 날짜, 둘째 줄 없이 제목 한 줄로 선다. */
-  readonly settled?: boolean;
   /**
    * 우측 작업 탭 카드의 행 단추 — 아바타는 지휘관 대화를 여는 단추가 되고, 임무 게이지·분수는 행 본문과 나란한 별도 단추가 되어
    * 임무 팝업을 연다. 없으면 지금 행 그대로다.
@@ -307,7 +240,7 @@ export function clusterRowSummary(item: SideBarRowItem, locale: ConsoleLocale, t
   return { state, label, personNote, conversationLine };
 }
 
-export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onContextMenu, settled = false, popups, rowGlyphs, presentation }: SideBarClusterRowProps) {
+export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onContextMenu, popups, rowGlyphs, presentation }: SideBarClusterRowProps) {
   const t = useT();
   const locale = useConsoleLocale();
   const { layout, row, anchor } = item;
@@ -370,7 +303,7 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
   // 통합 목록의 줄은 기한이 날짜 자리에 서므로 제목 끝에 다시 적지 않는다.
   const progress = row.progress && row.progress.total > 0 ? row.progress : null;
   const headMeta = meta.flatMap((part) => (
-    part.key === "due" && row.due ? (settled ? [] : [{ ...part, text: t("sidebar.row.dueShort", { date: formatDueShort(row.due.date) }) }])
+    part.key === "due" && row.due ? [{ ...part, text: t("sidebar.row.dueShort", { date: formatDueShort(row.due.date) }) }]
       : part.key.startsWith("note-") && part.tone === "warn" ? [part]
         : []
   ));
@@ -412,8 +345,8 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
     }
     : undefined;
   const titleNode = <span className="side-bar-cluster-row-title" onMouseDown={(event) => { if (event.button === 0 && pointerTypeRef.current !== "touch") event.preventDefault(); }} onDoubleClick={renameOnTitleDoubleClick}>{layout.cluster.title}</span>;
-  const hasProgressButton = !!popups && !!progress && !settled;
-  const statusLine = settled ? null : (
+  const hasProgressButton = !!popups && !!progress;
+  const statusLine = (
     <span className="side-bar-cluster-row-line" aria-hidden={hasProgressButton ? undefined : true}>
       {hasProgressButton ? (
         <button
@@ -470,8 +403,6 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
         toolUse ? "is-tool-using" : "",
         active ? "side-bar-cluster-row--active" : "",
         "side-bar-cluster-row--conversation",
-        settled ? "side-bar-cluster-row--settled" : "",
-        settled && state === "done" ? "is-done" : "",
       ].filter(Boolean).join(" ")}
       data-cluster-row-id={layout.cluster.id}
       {...(anchor ? { "data-side-bar-chip-id": anchor.objectiveRecord.id } : {})}
@@ -484,11 +415,7 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
       onPointerUp={onContextMenu ? longPress.onPointerUp : undefined}
       onPointerCancel={onContextMenu ? longPress.onPointerCancel : undefined}
     >
-      {settled ? (
-        <span className="side-bar-cluster-row-glyph">
-          <ClusterRowDate item={item} />
-        </span>
-      ) : popups ? (
+      {popups ? (
         <button
           type="button"
           className="side-bar-cluster-row-glyph is-actionable"

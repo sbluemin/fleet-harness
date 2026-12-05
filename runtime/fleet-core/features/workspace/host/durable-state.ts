@@ -7,21 +7,9 @@ import {
   type DurableJsonStore,
 } from "@fleet-console/infra";
 
-import { DEFAULT_OBJECTIVE_GROUP_COLOR, isObjectiveGroupColor } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
-
 import { createConsoleDataPaths, type ConsoleDataPaths } from "../../../core/host/bootstrap/paths.js";
-import { MAX_GROUP_NAME_LENGTH, type ObjectiveRecord } from "../../objectives/host/records/objective-records-domain.js";
+import { type ObjectiveRecord } from "../../objectives/host/records/objective-records-domain.js";
 import { type TheaterRegistration } from "./theaters/theater-domain.js";
-
-export interface DurableObjectiveGroup {
-  readonly commodoreId: string;
-  readonly id: string;
-  readonly name: string;
-  readonly color: string;
-  readonly order: number;
-  readonly theaterId: string;
-  readonly createdAt: number;
-}
 
 export interface DurableDeletionBase {
   readonly deletionId: string;
@@ -38,14 +26,12 @@ export type DurableDeletionTombstone =
       readonly kind: "theater";
       readonly theater: TheaterRegistration;
       readonly objectiveRecords: readonly ObjectiveRecord[];
-      readonly groups: readonly DurableObjectiveGroup[];
     });
 
 export interface DurableConsoleState {
   readonly version: 6;
   readonly revision?: number;
   readonly objectiveRecords: readonly ObjectiveRecord[];
-  readonly groups?: readonly DurableObjectiveGroup[];
   readonly deletionTombstones?: readonly DurableDeletionTombstone[];
 }
 
@@ -82,13 +68,12 @@ export function sanitizeDurableConsoleState(value: unknown): DurableConsoleState
     version: STATE_VERSION,
     ...(readNonNegativeInteger(upgraded.revision) !== null ? { revision: readNonNegativeInteger(upgraded.revision)! } : {}),
     objectiveRecords: readObjectiveRecords(upgraded.objectiveRecords ?? upgraded.operations),
-    groups: readObjectiveGroups(upgraded.groups),
     deletionTombstones: readDeletionTombstones(upgraded.deletionTombstones),
   };
 }
 
 export function emptyDurableConsoleState(): DurableConsoleState {
-  return { version: STATE_VERSION, objectiveRecords: [], groups: [], deletionTombstones: [] };
+  return { version: STATE_VERSION, objectiveRecords: [], deletionTombstones: [] };
 }
 
 export function readDurableStateVersion(stateFilePath: string): number | null {
@@ -166,7 +151,6 @@ export function sanitizeObjectiveRecord(value: unknown): ObjectiveRecord | null 
   // 흔한 이름을 쓴 남의 플러그인의 Objective이 재시작마다 조용히 지워진다. 예전 `shell`
   // 플러그인 id는 remapTerminalPluginId가 이미 terminal로 옮겨 주므로 옛 상태도 걸린다.
   if (type === "shell" && pluginId === "terminal") return null;
-  const groupId = readOptionalGroupId(value.groupId);
   const order = readNonNegativeInteger(value.order);
   const childRows = value.sessions ?? value.childSessions;
   const sessions = Array.isArray(childRows) ? childRows.flatMap((entry) => {
@@ -175,15 +159,14 @@ export function sanitizeObjectiveRecord(value: unknown): ObjectiveRecord | null 
     const childTs = sanitizeObjectiveTimestamps(entry.ts);
     return childId && childId !== id && childTs ? [{ id: childId, ...(readRecord(entry.payload ?? entry)), ts: childTs }] : [];
   }) : [];
-  // 퇴역한 목표 액센트는 복원하지 않는다 — 저장 파일에 남아도 읽는 시점에 버린다(마이그레이션 없음).
-  const { accent: _droppedAccent, ...rest } = readRecord(value.payload ?? value);
+  // 퇴역한 목표 액센트·그룹은 복원하지 않는다 — 저장 파일에 남아도 읽는 시점에 버린다(마이그레이션 없음).
+  const { accent: _droppedAccent, groupId: _droppedGroupId, ...rest } = readRecord(value.payload ?? value);
   return {
     id,
     theaterId,
     commodoreId: readNonEmptyString(value.commodoreId) ?? "",
     title,
     ...rest,
-    ...(groupId !== undefined ? { groupId } : {}),
     ...(order !== null ? { order } : {}),
     ...(sessions.length ? { sessions } : {}),
     ts,
@@ -238,39 +221,6 @@ function readNonNegativeInteger(value: unknown): number | null {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null;
 }
 
-function readOptionalGroupId(value: unknown): string | null | undefined {
-  if (value === null) return null;
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    return trimmed.length > 0 ? trimmed.slice(0, 64) : undefined;
-  }
-  return undefined;
-}
-
-function readObjectiveGroups(value: unknown): readonly DurableObjectiveGroup[] {
-  if (!Array.isArray(value)) return [];
-  const groups: DurableObjectiveGroup[] = [];
-  for (const item of value) {
-    const group = sanitizeObjectiveGroup(item);
-    if (group) groups.push(group);
-  }
-  return groups;
-}
-
-function sanitizeObjectiveGroup(value: unknown): DurableObjectiveGroup | null {
-  if (!isRecord(value)) return null;
-  const id = readNonEmptyString(value.id);
-  const theaterId = readNonEmptyString(value.theaterId);
-  const rawName = readNonEmptyString(value.name);
-  const rawColor = readNonEmptyString(value.color);
-  const color = isObjectiveGroupColor(rawColor) ? rawColor : DEFAULT_OBJECTIVE_GROUP_COLOR;
-  const order = readNonNegativeInteger(value.order);
-  const createdAt = readFiniteNumber(value.createdAt);
-  if (!id || !theaterId || !rawName || order === null || createdAt === null) return null;
-  if (rawName.length > MAX_GROUP_NAME_LENGTH) return null;
-  return { id, commodoreId: readNonEmptyString(value.commodoreId) ?? "", theaterId, name: rawName, color, order, createdAt };
-}
-
 function readDeletionTombstones(value: unknown): readonly DurableDeletionTombstone[] {
   if (!Array.isArray(value)) return [];
   const tombstones: DurableDeletionTombstone[] = [];
@@ -311,18 +261,13 @@ export function sanitizeDeletionTombstone(value: unknown): DurableDeletionTombst
   if (value.kind === "theater") {
     const theater = sanitizeTheaterRegistration(value.theater);
     const records = value.objectiveRecords ?? value.operations;
-    if (!theater || theater.id !== targetId || !Array.isArray(records) || !Array.isArray(value.groups)) return null;
+    if (!theater || theater.id !== targetId || !Array.isArray(records)) return null;
     const objectiveRecords = records
       .map(sanitizeObjectiveRecord)
       .filter((objectiveRecord): objectiveRecord is ObjectiveRecord => objectiveRecord !== null);
-    const groups = value.groups
-      .map(sanitizeObjectiveGroup)
-      .filter((group): group is DurableObjectiveGroup => group !== null);
     if (objectiveRecords.length !== records.length
-      || groups.length !== value.groups.length
-      || objectiveRecords.some((objectiveRecord) => objectiveRecord.theaterId !== targetId)
-      || groups.some((group) => group.theaterId !== targetId)) return null;
-    return { deletionId, targetId, deletedAt, expiresAt, kind: "theater", theater, objectiveRecords, groups, ...location };
+      || objectiveRecords.some((objectiveRecord) => objectiveRecord.theaterId !== targetId)) return null;
+    return { deletionId, targetId, deletedAt, expiresAt, kind: "theater", theater, objectiveRecords, ...location };
   }
   return null;
 }

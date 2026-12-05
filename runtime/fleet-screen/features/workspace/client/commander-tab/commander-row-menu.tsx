@@ -18,12 +18,8 @@ import type { SideBarRowItem } from "../sidebar/side-bar-cluster-row.js";
  * objective-records 의 죽은 kind="chip" 상태에는 기대지 않는다.
  */
 export function CommanderRowMenuLayer({
-  onSetGroupId,
-  onCreateGroup,
   onArchiveObjective,
 }: {
-  readonly onSetGroupId: (objectiveId: string, groupId: string | null) => void;
-  readonly onCreateGroup: (commodoreId: string, name: string, objectiveId?: string) => void;
   readonly onArchiveObjective: (objectiveId: string) => void;
 }) {
   const request = useCommanderRowMenuRequest();
@@ -59,13 +55,10 @@ export function CommanderRowMenuLayer({
       <GroupContextMenu
         kind="chip"
         objectiveRecord={objective}
-        groups={state.groups.filter((group) => group.commodoreId === objective.commodoreId)}
         anchor={request.anchor}
         actions={{
           onOpen: () => openRow(request.item, objective),
           ...(request.item.row.rename ? { onRename: () => requestSideBarObjectiveAction(objective.id, "rename") } : {}),
-          onSetGroupId: (groupId) => onSetGroupId(objective.id, groupId),
-          onCreateGroup: (name) => onCreateGroup(objective.commodoreId, name, objective.id),
           onCloseObjective: () => onArchiveObjective(objective.id),
         }}
         onClose={close}

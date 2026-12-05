@@ -430,13 +430,12 @@ export interface SidebarCommodore {
 }
 
 /**
- * 목록에 있는 사령관과, 아직 목록에 없는 기록·그룹의 commodoreId.
+ * 목록에 있는 사령관과, 아직 목록에 없는 기록의 commodoreId.
  * 로드 전이나 지연으로 목록이 비어도 기록은 그 id 의 임시 섹션에 남는다.
  */
 export function sidebarCommodores(
   listed: readonly ConsoleCommodoreSummary[],
   records: readonly { readonly commodoreId: string }[],
-  groups: readonly { readonly commodoreId: string }[],
   fallbackLabel: string,
 ): readonly SidebarCommodore[] {
   const byId = new Map<string, SidebarCommodore>();
@@ -450,7 +449,7 @@ export function sidebarCommodores(
     });
   }
   const orphans: string[] = [];
-  for (const row of [...records, ...groups]) {
+  for (const row of records) {
     if (!row.commodoreId || byId.has(row.commodoreId) || orphans.includes(row.commodoreId)) continue;
     orphans.push(row.commodoreId);
   }
@@ -482,10 +481,9 @@ export function useCommodoreListFailed(): boolean {
 /** 목록이 처음 닿기 전에는 섹션을 세우지 않는다 — 기록만으로 세운 섹션은 이름·대화가 없는 기본값으로 보인다. */
 export function useSidebarCommodores(
   records: readonly { readonly commodoreId: string }[],
-  groups: readonly { readonly commodoreId: string }[],
   fallbackLabel: string,
 ): readonly SidebarCommodore[] {
   const listed = useCommodoreList();
   const loaded = useCommodoreListLoaded();
-  return loaded ? sidebarCommodores(listed, records, groups, fallbackLabel) : [];
+  return loaded ? sidebarCommodores(listed, records, fallbackLabel) : [];
 }

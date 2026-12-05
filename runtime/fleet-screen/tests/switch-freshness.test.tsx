@@ -115,7 +115,6 @@ describe("multi-server switch freshness single core path (real App)", () => {
       bootstrapped: false,
       objectiveRecords: [],
       objectiveRecordsHydrated: false,
-      groups: [],
       activeObjectiveId: null,
       connection: "connecting",
       connectionLostAt: null,
@@ -133,7 +132,6 @@ describe("multi-server switch freshness single core path (real App)", () => {
     readonly status: "open" | "closed";
     commodores: ConsoleCommodoreSummary[];
     objectiveRecords?: ReturnType<typeof makeObjectiveRecord>[];
-    groups?: Array<{ id: string; commodoreId: string; theaterId: string; name: string; color: string; order: number; createdAt: number }>;
     archiveTotal?: number;
     interceptCommodores?: () => Promise<Response> | null;
   }): {
@@ -141,7 +139,6 @@ describe("multi-server switch freshness single core path (real App)", () => {
     readonly data: {
       commodores: ConsoleCommodoreSummary[];
       objectiveRecords: ReturnType<typeof makeObjectiveRecord>[];
-      groups: Array<{ id: string; commodoreId: string; theaterId: string; name: string; color: string; order: number; createdAt: number }>;
       archiveTotal: number;
       interceptCommodores?: () => Promise<Response> | null;
     };
@@ -149,7 +146,6 @@ describe("multi-server switch freshness single core path (real App)", () => {
     const data = {
       commodores: options.commodores,
       objectiveRecords: options.objectiveRecords ?? [],
-      groups: options.groups ?? [],
       archiveTotal: options.archiveTotal ?? 0,
       interceptCommodores: options.interceptCommodores,
     };
@@ -186,9 +182,6 @@ describe("multi-server switch freshness single core path (real App)", () => {
             entries: [],
           });
         }
-        if (reqPath.startsWith("/api/v1/objectives/records/groups")) {
-          return jsonResponse({ groups: data.groups });
-        }
         if (reqPath.startsWith("/api/v1/objectives/records")) {
           return jsonResponse({ objectiveRecords: data.objectiveRecords });
         }
@@ -208,7 +201,7 @@ describe("multi-server switch freshness single core path (real App)", () => {
           return jsonResponse({ marketplaces: [], plugins: [] });
         }
         if (reqPath.startsWith("/api/v1/objectives/state")) {
-          return jsonResponse({ objectives: [], groups: [], launch: { available: true } });
+          return jsonResponse({ objectives: [], launch: { available: true } });
         }
         if (reqPath === "/api/v1/console-roster") {
           return jsonResponse({ commodores: [] });
@@ -261,7 +254,6 @@ describe("multi-server switch freshness single core path (real App)", () => {
         makeObjectiveRecord("obj-b-keep", "cmd-b1", "th-b1", "Beta Keep"),
         makeObjectiveRecord("obj-b-delete", "cmd-b1", "th-b1", "Beta Removed While Inactive"),
       ],
-      groups: [{ id: "grp-b-old", commodoreId: "cmd-b1", theaterId: "th-b1", name: "Old Group", color: "teal", order: 0, createdAt: 1 }],
     });
 
     const bundle = createFakeScreenSlots({
@@ -304,7 +296,6 @@ describe("multi-server switch freshness single core path (real App)", () => {
       expect(coldBPaths.filter((p) => p === COMMODORE_ROUTES.list)).toHaveLength(1);
       expect(readCommodoreList().map((row) => row.commodoreId)).toEqual(["cmd-b1"]);
       expect(getServerConsoleState(storeB).objectiveRecords.map((r) => r.id)).toEqual(["obj-b-keep", "obj-b-delete"]);
-      expect(getServerConsoleState(storeB).groups.map((g) => g.id)).toEqual(["grp-b-old"]);
 
       // Seed Criterion 4 state on B: open conversation, unsent draft, scroll memory, and sidebar expansion
       act(() => {
@@ -332,9 +323,6 @@ describe("multi-server switch freshness single core path (real App)", () => {
       }));
       serverB.conn.emitEvent("/api/v1/objectives/events", "objective:removed", JSON.stringify({
         objectiveId: "obj-b-delete",
-      }));
-      serverB.conn.emitEvent("/api/v1/objectives/events", "group:changed", JSON.stringify({
-        group: { id: "grp-b-live", commodoreId: "cmd-b1", theaterId: "th-b1", name: "Live Group", color: "amber", order: 1, createdAt: 2 },
       }));
 
       // Hold B's refresh response in flight across switch so we can verify no-flicker (previous value kept until replaced)
@@ -396,7 +384,6 @@ describe("multi-server switch freshness single core path (real App)", () => {
 
       // Live SSE edits on B were NOT overwritten by t=0 boot snapshots
       expect(getState().objectiveRecords.map((r) => r.id)).toEqual(["obj-b-keep"]);
-      expect(getState().groups.map((g) => g.id)).toEqual(["grp-b-old", "grp-b-live"]);
 
       // Criterion 4 preserved: open conversation, unsent draft, scroll memory, expansion
       expect(getState().activeObjectiveId).toBe("obj-b-keep");

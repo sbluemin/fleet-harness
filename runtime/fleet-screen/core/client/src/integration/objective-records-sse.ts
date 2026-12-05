@@ -4,18 +4,15 @@ import { refreshCommodoreList } from "../../../../features/commodore/client/comm
 import { getActiveServer } from "../runtime/server-bucket.js";
 import { isServerBootAuthorized } from "../runtime/server-boot.js";
 import { isConnectionStoppedError, type ServerStore } from "../runtime/server-store.js";
-import { fetchGroups, fetchObserverStatus, fetchObjectiveRecords } from "./api.js";
+import { fetchObserverStatus, fetchObjectiveRecords } from "./api.js";
 import { markBootSnapshotsHydrated } from "./boot-schedule.js";
 import { applyDesktopShellSnapshot, reconcileDesktopTitleBarOverlay } from "./desktop-shell.js";
 import { applyDesktopShellUpdateSnapshot } from "./desktop-shell-update.js";
 import {
-  applyServerGroupRemoved,
-  applyServerGroupUpdate,
   applyServerObserverStatus,
   applyServerObjectiveRemoved,
   applyServerObjectiveUpdate,
   getServerConsoleState,
-  hydrateServerGroups,
   hydrateServerObjectiveRecords,
   setServerConnectionState,
 } from "./store.js";
@@ -208,33 +205,6 @@ function createServerSseController(store: ServerStore): ServerSseController {
         } catch { /* ignore malformed SSE event */ }
       });
 
-      listen("group:changed", (raw) => {
-        try {
-          const data = JSON.parse(raw) as { readonly group?: unknown };
-          const group = data.group as Record<string, unknown> | undefined;
-          if (isRecord(group) && typeof group.id === "string" && typeof group.name === "string" && typeof group.color === "string" && typeof group.commodoreId === "string" && typeof group.theaterId === "string" && typeof group.order === "number") {
-            applyServerGroupUpdate(store, {
-              id: group.id,
-              commodoreId: group.commodoreId,
-              name: group.name,
-              color: group.color,
-              theaterId: group.theaterId,
-              order: group.order,
-              createdAt: typeof group.createdAt === "number" ? group.createdAt : Date.now(),
-            });
-          }
-        } catch { /* ignore malformed SSE event */ }
-      });
-
-      listen("group:removed", (raw) => {
-        try {
-          const data = JSON.parse(raw) as { readonly groupId?: unknown };
-          if (typeof data.groupId === "string") {
-            applyServerGroupRemoved(store, data.groupId);
-          }
-        } catch { /* ignore malformed SSE event */ }
-      });
-
       for (const event of ["registered", "forgotten", "restored", "updated"] as const) {
         listen(`theater:${event}`, () => {
           if (isActive()) void refreshCommodoreList().catch(() => {});
@@ -367,10 +337,9 @@ function createServerSseController(store: ServerStore): ServerSseController {
       closeActiveStream(controller);
       const attemptGeneration = ++controller.connectionGeneration;
       setConnState("connecting");
-      void Promise.all([fetchObjectiveRecords(null, undefined, store), fetchGroups(null, undefined, store).catch(() => null)])
-        .then(([objectiveRecords, groups]) => {
+      void fetchObjectiveRecords(null, undefined, store)
+        .then((objectiveRecords) => {
           if (attemptGeneration !== controller.connectionGeneration) return;
-          if (groups) hydrateServerGroups(store, groups);
           hydrateServerObjectiveRecords(store, objectiveRecords);
         })
         .catch((error: unknown) => {
@@ -478,11 +447,10 @@ function closeActiveStream(controller: ServerSseController): void {
 
 function refreshSnapshotsAfterReconnect(controller: ServerSseController, generation: number): void {
   const originStore = controller.store;
-  void Promise.all([fetchObjectiveRecords(null, undefined, originStore), fetchGroups(null, undefined, originStore).catch(() => null)])
-    .then(([objectiveRecords, groups]) => {
+  void fetchObjectiveRecords(null, undefined, originStore)
+    .then((objectiveRecords) => {
       if (generation !== controller.connectionGeneration) return;
       markBootSnapshotsHydrated(originStore);
-      if (groups) hydrateServerGroups(originStore, groups);
       hydrateServerObjectiveRecords(originStore, objectiveRecords);
     })
     .catch((error: unknown) => {

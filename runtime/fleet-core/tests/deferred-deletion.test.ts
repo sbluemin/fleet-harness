@@ -39,20 +39,18 @@ describe("deferred deletion coordinator", () => {
     expect(harness.events.filter((event) => event.channel === "objective:deleted")).toHaveLength(1);
   });
 
-  it("restores legacy Theater tombstones as owner Objectives and groups without a registry", async () => {
+  it("restores legacy Theater tombstones as owner Objectives without a registry", async () => {
     const harness = createHarness();
     harness.objectiveRecords.create(makeObjective("op-a"));
     harness.objectiveRecords.create(makeObjective("op-b"));
-    harness.objectiveRecords.createGroup({ id: "group-a", commodoreId: "c1", theaterId: THEATER.id, name: "Alpha", color: "blue" });
-    const deletion = legacyTheaterTombstone(harness.objectiveRecords.list(), harness.objectiveRecords.listAllGroups());
-    harness.objectiveRecords.replace([]); harness.objectiveRecords.replaceGroups([]);
+    const deletion = legacyTheaterTombstone(harness.objectiveRecords.list());
+    harness.objectiveRecords.replace([]);
     harness.coordinator.load([deletion]);
 
     const restored = await harness.coordinator.restore(deletion.deletionId);
 
     expect(restored).toEqual({ ok: true, kind: "theater", targetId: THEATER.id });
     expect(harness.objectiveRecords.listByTheater(THEATER.id).map((objectiveRecord) => objectiveRecord.id)).toEqual(["op-a", "op-b"]);
-    expect(harness.objectiveRecords.listGroupsByTheater(THEATER.id).map((group) => group.id)).toEqual(["group-a"]);
     expect(harness.events.filter((event) => event.channel === "objective:restored")).toHaveLength(2);
   });
 
@@ -394,11 +392,10 @@ describe("Objective archive persistence and deletion", () => {
       const cutOwner = () => [{ directory: cutDir, commodoreId: "c3", legacyTheaterId: THEATER.id, legacyCwd: directory, theaterIdOf: () => THEATER.id }];
       const cut = createObjectiveStorage({ directory, stateStore: pairedStore, owners: cutOwner });
       const cutLoaded = cut.load();
-      cut.save({ ...cutLoaded, objectiveRecords: cutLoaded.objectiveRecords.filter((node) => node.id !== "doomed"), groups: (cutLoaded.groups ?? []).filter((group) => group.id !== "g-cut") });
+      cut.save({ ...cutLoaded, objectiveRecords: cutLoaded.objectiveRecords.filter((node) => node.id !== "doomed") });
       const cutRestart = createObjectiveStorage({ directory, stateStore: pairedStore, owners: cutOwner }).load();
       expect(cutRestart.objectiveRecords.map((node) => node.id)).not.toContain("doomed");
       expect(fs.existsSync(path.join(cutDir, "doomed", "objective.json"))).toBe(false);
-      expect(cutRestart.groups?.some((group) => group.id === "g-cut")).toBe(false);
     });
   });
 
@@ -538,7 +535,7 @@ function createArchiveHarness(directory: string, crossOwner = false) {
   }) as typeof createDurableJsonStore });
   const state = storage.load();
   const objectiveRecords = createObjectiveRecordsStore({ now: () => clock.value, isReserved: (id) => storage.entries().some((entry) => entry.objectiveRecord.id === id || entry.objectiveRecord.sessions?.some((child) => child.id === id)) });
-  objectiveRecords.replace(state.objectiveRecords); objectiveRecords.replaceGroups(state.groups ?? []);
+  objectiveRecords.replace(state.objectiveRecords);
   const events: ArchiveLifecycleEvent[] = [];
   const purged: string[] = [];
   const stopped: string[] = [];
@@ -546,7 +543,7 @@ function createArchiveHarness(directory: string, crossOwner = false) {
   const scheduled: Array<{ delay: number; run: () => void; handle: ReturnType<typeof setTimeout> }> = [];
   const cleared = new Set<unknown>();
   const stopGate: { current: Promise<void> | null } = { current: null };
-  const snapshot = (tombstones = deletion.list()): DurableConsoleState => ({ version: STATE_VERSION, objectiveRecords: objectiveRecords.list(), groups: objectiveRecords.listAllGroups(), deletionTombstones: tombstones });
+  const snapshot = (tombstones = deletion.list()): DurableConsoleState => ({ version: STATE_VERSION, objectiveRecords: objectiveRecords.list(), deletionTombstones: tombstones });
   const save = (tombstones?: readonly DurableDeletionTombstone[], entries?: readonly ArchivedObjective[]) => storage.save(snapshot(tombstones), entries);
   const deletion = createDeferredDeletionCoordinator({ objectiveRecords, archives: storage.entries, save,
     assertMutable: (id) => archive.assertMutable(id),
@@ -619,6 +616,6 @@ function makeExpiredTombstone(): DurableDeletionTombstone {
 }
 
 /** 삭제 writer를 다시 만들지 않고, 이전 호스트가 남긴 미만료 tombstone만 시드한다. */
-function legacyTheaterTombstone(objectiveRecords: readonly ObjectiveRecord[] = [], groups: readonly import("../features/workspace/host/durable-state.js").DurableObjectiveGroup[] = []): Extract<DurableDeletionTombstone, { kind: "theater" }> {
-  return { kind: "theater", deletionId: "legacy-theater", targetId: THEATER.id, deletedAt: 1_000, expiresAt: 10_000, theater: THEATER, objectiveRecords, groups };
+function legacyTheaterTombstone(objectiveRecords: readonly ObjectiveRecord[] = []): Extract<DurableDeletionTombstone, { kind: "theater" }> {
+  return { kind: "theater", deletionId: "legacy-theater", targetId: THEATER.id, deletedAt: 1_000, expiresAt: 10_000, theater: THEATER, objectiveRecords };
 }

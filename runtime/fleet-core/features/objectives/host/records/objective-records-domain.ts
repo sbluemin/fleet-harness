@@ -4,53 +4,22 @@ function executionFields(value: object): Record<string, unknown> {
   return Object.fromEntries(Object.entries(value).filter(([key]) => EXECUTION_FIELDS.includes(key)));
 }
 import type { ObjectiveCatalogPlugin } from "@fleet-console/protocol/features/objectives/shared/records/types";
-import { MESSAGE_CHANNEL_KNOWN_KEY, type ObjectiveRecordCreateInput as SdkObjectiveRecordCreateInput, type ObjectiveGroupedEvent, type ObjectiveGroupRemovedEvent, type ObjectiveRecord as SdkObjectiveRecord, type ObjectiveRecordPatchInput as SdkObjectiveRecordPatchInput, type ChildSession } from "@fleet-console/protocol/features/objectives/shared/records/types";
-
-import { isObjectiveGroupColor } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import { MESSAGE_CHANNEL_KNOWN_KEY, type ObjectiveRecordCreateInput as SdkObjectiveRecordCreateInput, type ObjectiveRecord as SdkObjectiveRecord, type ObjectiveRecordPatchInput as SdkObjectiveRecordPatchInput, type ChildSession } from "@fleet-console/protocol/features/objectives/shared/records/types";
 
 export type { ObjectiveGeometry, ObjectiveTimestamps } from "@fleet-console/protocol/features/objectives/shared/records/types";
 
-export interface ObjectiveGroup {
-  readonly commodoreId: string;
-  readonly id: string;
-  readonly name: string;
-  readonly color: string;
-  readonly order: number;
-  readonly theaterId: string;
-  readonly createdAt: number;
-}
-
-export interface ObjectiveGroupCreateInput {
-  readonly commodoreId: string;
-  readonly id?: string;
-  readonly name: string;
-  readonly color: string;
-  readonly order?: number;
-  readonly theaterId?: string;
-}
-
-export interface ObjectiveGroupPatchInput {
-  readonly name?: string;
-  readonly color?: string;
-  readonly order?: number;
-}
-
 export interface ObjectiveRecord extends SdkObjectiveRecord {
   readonly [key: string]: unknown;
-  readonly groupId?: string | null;
+  /** 기존 기록의 순서 값 — 키보드 포커스 순환 등 읽기 소비자용으로 보존한다(수동 재배치 쓰기 경로 없음). */
   readonly order?: number;
 }
 
 export interface ObjectiveRecordCreateInput extends SdkObjectiveRecordCreateInput {
   readonly [key: string]: unknown;
-  readonly groupId?: string | null;
-  readonly order?: number;
 }
 
 export interface ObjectiveRecordPatchInput extends SdkObjectiveRecordPatchInput {
   readonly [key: string]: unknown;
-  readonly groupId?: string | null;
-  readonly order?: number;
 }
 
 export interface ObjectiveRecordsStore {
@@ -65,20 +34,10 @@ export interface ObjectiveRecordsStore {
   upsert(input: ObjectiveRecordCreateInput): ObjectiveRecord;
   /** keepTimestamps는 사람·에이전트 활동이 아닌 기동 복원 정규화용이다 — 부모·자식의 ts를 그대로 둔다. */
   patch(id: string, input: ObjectiveRecordPatchInput, options?: { readonly keepTimestamps?: boolean }): ObjectiveRecord | null;
-  reorder(theaterId: string, orderedIds: readonly string[], commodoreId?: string): readonly ObjectiveRecord[];
   delete(id: string): boolean;
   replace(nodes: readonly ObjectiveRecord[]): void;
-  createGroup(input: ObjectiveGroupCreateInput): ObjectiveGroup;
-  updateGroup(id: string, input: ObjectiveGroupPatchInput): ObjectiveGroup | null;
-  deleteGroup(id: string): boolean;
-  listGroups(commodoreId: string): readonly ObjectiveGroup[];
-  listGroupsByTheater(theaterId: string): readonly ObjectiveGroup[];
-  listAllGroups(): readonly ObjectiveGroup[];
-  replaceGroups(groups: readonly ObjectiveGroup[]): void;
 }
 
-// 그룹 이름 최대 길이 — durable sanitize(영속 검증)와 store(생성/수정) 양쪽이 공유하는 단일 제한.
-export const MAX_GROUP_NAME_LENGTH = 64;
 export const DELETION_GRACE_MS = 8000;
 
 export interface ObjectiveSanitizeOptions {
@@ -100,7 +59,7 @@ const FIXED_SENSITIVE_OBJECTIVE_FIELDS = new Set([
 ]);
 
 export function createSanitizedOpDto(node: ObjectiveRecord, options: ObjectiveSanitizeOptions = {}): ObjectiveRecord {
-  const keys = ["id", "commodoreId", "theaterId", "title", "groupId", "order", "parentObjectiveId", "ts", "dormantBorn", "restoredDormant", "consoleUse", "computerUse", "labelSource", "session"];
+  const keys = ["id", "commodoreId", "theaterId", "title", "order", "parentObjectiveId", "ts", "dormantBorn", "restoredDormant", "consoleUse", "computerUse", "labelSource", "session"];
   const fields = Object.fromEntries(keys.filter((key) => node[key] !== undefined).map((key) => [key, node[key]]));
   const sensitive = new Set([...FIXED_SENSITIVE_OBJECTIVE_FIELDS, ...(options.sensitiveFields ?? [])]);
   return { ...sanitizeChildPayload(fields, sensitive, options),
@@ -154,29 +113,15 @@ import crypto from "node:crypto";
 
 export interface ObjectiveRecordsStoreDeps {
   readonly now?: () => number;
-  readonly resolveGroupCreation?: (commodoreId: string) => string;
   readonly resolveCreation?: (input: ObjectiveRecordCreateInput) => { readonly commodoreId: string; readonly cwd: string };
   readonly isReserved?: (id: string) => boolean;
   readonly assertRelationMutable?: (id: string) => void;
   readonly assertOwnerMutable?: (commodoreId: string) => void;
-  /**
-   * Objective 의 그룹이 실제로 바뀐 순간 — 모든 이동(HTTP·플러그인 patch·그룹 삭제)이 이 저장소의 쓰기를
-   * 지나므로 여기서 한 번만 알린다. 재수화(replace)는 이동이 아니라 알리지 않는다.
-   */
-  readonly onGroupChanged?: (event: ObjectiveGroupedEvent) => void;
-  /** 그룹이 지워진 뒤 — 멤버를 그룹 밖으로 옮긴 다음 한 번. */
-  readonly onGroupRemoved?: (event: ObjectiveGroupRemovedEvent) => void;
 }
 
 export function createObjectiveRecordsStore(deps: ObjectiveRecordsStoreDeps = {}): ObjectiveRecordsStore {
   const now = deps.now ?? Date.now;
-  const grouped = (before: ObjectiveRecord, after: ObjectiveRecord): void => {
-    const previousGroupId = before.groupId ?? null;
-    const groupId = after.groupId ?? null;
-    if (previousGroupId !== groupId) deps.onGroupChanged?.({ objectiveId: after.id, commodoreId: after.commodoreId, theaterId: after.theaterId, groupId, previousGroupId });
-  };
   const nodes = new Map<string, ObjectiveRecord>();
-  const groups = new Map<string, ObjectiveGroup>();
 
   function list(): readonly ObjectiveRecord[] {
     return Array.from(nodes.values()).sort(compareObjectiveRecords);
@@ -277,7 +222,6 @@ export function createObjectiveRecordsStore(deps: ObjectiveRecordsStoreDeps = {}
     if (!existing) {
       const found = getChild(id);
       if (!found) return null;
-      if (input.groupId !== undefined || input.order !== undefined) throw new Error("invalid_child_patch");
       const at = now();
       const child = { ...patchedFields(found.child, input), id, ts: options?.keepTimestamps ? found.child.ts : { ...found.child.ts, updatedAt: at } };
       nodes.set(found.parent.id, { ...found.parent, sessions: found.parent.sessions!.map((candidate) => candidate.id === id ? child : candidate), ts: options?.keepTimestamps ? found.parent.ts : { ...found.parent.ts, updatedAt: at } });
@@ -285,30 +229,7 @@ export function createObjectiveRecordsStore(deps: ObjectiveRecordsStoreDeps = {}
     }
     const updated = normalizePatch(existing, input, options?.keepTimestamps ? existing.ts.updatedAt : now());
     nodes.set(id, updated);
-    grouped(existing, updated);
     return updated;
-  }
-
-  function reorder(theaterId: string, orderedIds: readonly string[], commodoreId?: string): readonly ObjectiveRecord[] {
-    const inSection = (node: ObjectiveRecord) => commodoreId ? node.commodoreId === commodoreId && node.theaterId === theaterId : node.commodoreId === theaterId;
-    for (const node of nodes.values()) if (inSection(node)) deps.assertOwnerMutable?.(node.commodoreId);
-    const positions = new Map<string, number>();
-    for (const id of orderedIds) {
-      const node = nodes.get(id);
-      if (positions.has(id) || !node || !inSection(node)) continue;
-      positions.set(id, positions.size);
-    }
-    const changed: ObjectiveRecord[] = [];
-    for (const [id, node] of nodes) {
-      if (!inSection(node)) continue;
-      const order = positions.get(id);
-      if (node.order === order) continue;
-      const updated = { ...node, order };
-      if (order === undefined) delete (updated as { order?: number }).order;
-      nodes.set(id, updated);
-      changed.push(updated);
-    }
-    return changed;
   }
 
   function deleteNode(id: string): boolean {
@@ -334,78 +255,7 @@ export function createObjectiveRecordsStore(deps: ObjectiveRecordsStoreDeps = {}
     }
   }
 
-  function createGroup(input: ObjectiveGroupCreateInput): ObjectiveGroup {
-    deps.assertOwnerMutable?.(input.commodoreId);
-    const theaterId = deps.resolveGroupCreation?.(input.commodoreId) ?? input.theaterId ?? `commodore:${input.commodoreId}`;
-    const id = input.id ?? crypto.randomUUID();
-    if (groups.has(id)) throw new Error("group_exists");
-    const order = input.order ?? groups.size;
-    const group: ObjectiveGroup = {
-      id,
-      commodoreId: input.commodoreId,
-      theaterId,
-      name: input.name.trim().slice(0, MAX_GROUP_NAME_LENGTH) || "Group",
-      color: input.color,
-      order,
-      createdAt: now(),
-    };
-    groups.set(id, group);
-    return group;
-  }
-
-  function updateGroup(id: string, input: ObjectiveGroupPatchInput): ObjectiveGroup | null {
-    const existing = groups.get(id);
-    if (!existing) return null;
-    deps.assertOwnerMutable?.(existing.commodoreId);
-    const updated: ObjectiveGroup = {
-      ...existing,
-      ...(input.name !== undefined ? { name: input.name.trim().slice(0, MAX_GROUP_NAME_LENGTH) || existing.name } : {}),
-      ...(input.color !== undefined ? { color: input.color } : {}),
-      ...(input.order !== undefined ? { order: input.order } : {}),
-    };
-    groups.set(id, updated);
-    return updated;
-  }
-
-  function deleteGroup(id: string): boolean {
-    const removed = groups.get(id);
-    if (!removed) return false;
-    deps.assertOwnerMutable?.(removed.commodoreId);
-    groups.delete(id);
-    const ungrouped: [ObjectiveRecord, ObjectiveRecord][] = [];
-    for (const [nodeId, node] of nodes.entries()) {
-      if (node.groupId !== id) continue;
-      const next = { ...node, groupId: null };
-      nodes.set(nodeId, next);
-      ungrouped.push([node, next]);
-    }
-    for (const [before, after] of ungrouped) grouped(before, after);
-    deps.onGroupRemoved?.({ groupId: id, commodoreId: removed.commodoreId, theaterId: removed.theaterId });
-    return true;
-  }
-
-  function listGroupsByTheater(theaterId: string): readonly ObjectiveGroup[] {
-    return Array.from(groups.values())
-      .filter((g) => g.theaterId === theaterId)
-      .sort((a, b) => a.order - b.order || a.createdAt - b.createdAt);
-  }
-
-  function listGroups(commodoreId: string): readonly ObjectiveGroup[] {
-    return listAllGroups().filter((group) => group.commodoreId === commodoreId);
-  }
-
-  function listAllGroups(): readonly ObjectiveGroup[] {
-    return Array.from(groups.values()).sort((a, b) => a.order - b.order || a.createdAt - b.createdAt);
-  }
-
-  function replaceGroups(nextGroups: readonly ObjectiveGroup[]): void {
-    groups.clear();
-    for (const group of nextGroups) {
-      if (!groups.has(group.id)) groups.set(group.id, group);
-    }
-  }
-
-  return { list, listByTheater, get, getChild, listChildren, createChild, deleteChild, create, upsert, patch, reorder, delete: deleteNode, replace, createGroup, updateGroup, deleteGroup, listGroups, listGroupsByTheater, listAllGroups, replaceGroups };
+  return { list, listByTheater, get, getChild, listChildren, createChild, deleteChild, create, upsert, patch, delete: deleteNode, replace };
 }
 
 function normalizeCreateInput(input: ObjectiveRecordCreateInput, id: string, timestamp: number): ObjectiveRecord {
@@ -462,9 +312,6 @@ export interface ObjectiveRecordsRouterDeps {
   readonly isPendingDeletion?: (id: string) => boolean;
   readonly publishRenameEvent?: (event: ObjectiveRenameEvent) => void;
   readonly broadcastObjectiveChanged?: (node: ObjectiveRecord) => void;
-  /** 그룹은 Objective 과 별개의 실체다 — 생성·수정·삭제도 사건으로 흘러야 다른 클라이언트·에이전트의 변경이 새로고침 없이 보인다. */
-  readonly broadcastGroupChanged?: (group: ObjectiveGroup) => void;
-  readonly broadcastGroupRemoved?: (groupId: string, theaterId: string) => void;
   // 요청도 함께 넘긴다 — 구독자가 어느 리스너에서 왔는지에 따라 받을 이벤트가 갈린다.
   readonly subscribeObjectiveSse?: (req: http.IncomingMessage, res: http.ServerResponse) => void;
   readonly sensitiveFields?: readonly string[];
@@ -484,24 +331,16 @@ type ObjectiveRenameEvent = {
 type CreateObjectiveBody = Partial<ObjectiveRecordCreateInput>;
 type PatchObjectiveBody = {
   readonly title?: unknown;
-  readonly groupId?: unknown;
 };
-type CreateGroupBody = Partial<ObjectiveGroupCreateInput>;
-type PatchGroupBody = Partial<ObjectiveGroupPatchInput>;
 
 export const OBJECTIVE_RECORDS_API_CATALOG: readonly ApiCatalogEntry[] = [
   { method: "GET", path: "/api/v1/objectives/records", summary: "List Objectives.", category: "Objectives", gate: "loopback", transport: "http" },
   { method: "POST", path: "/api/v1/objectives/records", summary: "Create an Objective.", category: "Objectives", gate: "origin-write", transport: "http" },
-  { method: "PUT", path: "/api/v1/objectives/records/order", summary: "Reorder Objectives in a Theater.", category: "Objectives", gate: "origin-write", transport: "http" },
   { method: "GET", path: "/api/v1/objectives/records/:objectiveId", summary: "Get an Objective.", category: "Objectives", gate: "loopback", transport: "http" },
   { method: "PATCH", path: "/api/v1/objectives/records/:objectiveId", summary: "Update an Objective.", category: "Objectives", gate: "origin-write", transport: "http" },
   { method: "DELETE", path: "/api/v1/objectives/records/:objectiveId", summary: "Delete an Objective.", category: "Objectives", gate: "origin-write", transport: "http" },
   { method: "GET", path: "/api/v1/objectives/records/catalog", summary: "List available Objective launch kinds.", category: "Objectives", gate: "loopback", transport: "http" },
   { method: "GET", path: "/api/v1/objectives/events", summary: "Stream Objective changes.", category: "Objectives", gate: "loopback", transport: "sse" },
-  { method: "GET", path: "/api/v1/objectives/records/groups", summary: "List Objective groups.", category: "Objectives", gate: "loopback", transport: "http" },
-  { method: "POST", path: "/api/v1/objectives/records/groups", summary: "Create an Objective group.", category: "Objectives", gate: "origin-write", transport: "http" },
-  { method: "PATCH", path: "/api/v1/objectives/records/groups/:groupId", summary: "Update an Objective group.", category: "Objectives", gate: "origin-write", transport: "http" },
-  { method: "DELETE", path: "/api/v1/objectives/records/groups/:groupId", summary: "Delete an Objective group.", category: "Objectives", gate: "origin-write", transport: "http" },
 ];
 
 export function createObjectiveRecordsRouter(deps: ObjectiveRecordsRouterDeps): ObjectiveRecordsRouter {
@@ -526,19 +365,6 @@ export function createObjectiveRecordsRouter(deps: ObjectiveRecordsRouterDeps): 
       deps.subscribeObjectiveSse?.(req, res);
       return true;
     }
-    if (pathname === "/api/v1/objectives/records/order") {
-      await handleObjectiveOrder(req, res, deps);
-      return true;
-    }
-    if (pathname === "/api/v1/objectives/records/groups") {
-      await handleGroupCollection(req, res, deps);
-      return true;
-    }
-    const groupItemMatch = pathname.match(/^\/api\/v1\/objectives\/records\/groups\/([^/]+)$/);
-    if (groupItemMatch) {
-      await handleGroupItem(req, res, decodeURIComponent(groupItemMatch[1] ?? ""), deps);
-      return true;
-    }
     const itemMatch = pathname.match(/^\/api\/v1\/objectives\/records\/([^/]+)$/);
     if (itemMatch) {
       await handleItem(req, res, decodeURIComponent(itemMatch[1] ?? ""), deps);
@@ -546,29 +372,6 @@ export function createObjectiveRecordsRouter(deps: ObjectiveRecordsRouterDeps): 
     }
     return false;
   };
-}
-
-async function handleObjectiveOrder(req: http.IncomingMessage, res: http.ServerResponse, deps: ObjectiveRecordsRouterDeps): Promise<void> {
-  if (req.method !== "PUT") {
-    deps.writeJson(res, 405, { error: "Method not allowed" });
-    return;
-  }
-  if (!deps.isAuthorized(req)) {
-    deps.writeJson(res, 401, { error: "unauthorized" });
-    return;
-  }
-  const body = await deps.readJsonBody<{ readonly theaterId?: unknown; readonly objectiveIds?: unknown }>(req);
-  if (!body || typeof body.theaterId !== "string" || !body.theaterId || !Array.isArray(body.objectiveIds)
-    || !body.objectiveIds.every((id: unknown) => typeof id === "string")) {
-    deps.writeJson(res, 400, { error: "invalid_objectiveRecord_order" });
-    return;
-  }
-  const changed = deps.store.reorder(body.theaterId, body.objectiveIds as string[]);
-  if (changed.length > 0) {
-    deps.persist();
-    for (const node of changed) deps.broadcastObjectiveChanged?.(node);
-  }
-  deps.writeJson(res, 200, { objectiveRecords: changed.map((node) => sanitizeObjectiveRecord(node, deps)) });
 }
 
 async function handleCollection(req: http.IncomingMessage, res: http.ServerResponse, deps: ObjectiveRecordsRouterDeps): Promise<void> {
@@ -643,18 +446,11 @@ async function handleItem(req: http.IncomingMessage, res: http.ServerResponse, i
     deps.writeJson(res, 400, { error: "invalid_child_patch" });
     return;
   }
-  // groupId는 문자열(설정)·null(해제)·생략(무변경)만 허용한다. geometry의 null-clear 계약과 동일하다.
-  if (body.groupId !== undefined && body.groupId !== null && typeof body.groupId !== "string") {
-    deps.writeJson(res, 400, { error: "invalid_objectiveRecord_groupId" });
-    return;
-  }
   try {
     const previousNode = typeof body.title === "string" ? deps.store.get(id) : null;
     const node = deps.store.patch(id, {
       ...(typeof body.title === "string" ? { title: body.title } : {}),
-      ...(typeof body.groupId === "string" || body.groupId === null ? { groupId: body.groupId } : {}),
       ...executionFields(body),
-
     });
     if (!node) {
       deps.writeJson(res, 404, { error: "objectiveRecord_not_found" });
@@ -682,102 +478,6 @@ async function handleItem(req: http.IncomingMessage, res: http.ServerResponse, i
 
 function sanitizeObjectiveRecord(node: ObjectiveRecord, deps: ObjectiveRecordsRouterDeps): ObjectiveRecord {
   return createSanitizedOpDto(node, { sensitiveFields: deps.sensitiveFields ?? [] });
-}
-
-async function handleGroupCollection(req: http.IncomingMessage, res: http.ServerResponse, deps: ObjectiveRecordsRouterDeps): Promise<void> {
-  if (req.method === "GET") {
-    // objectiveRecords 컬렉션(handleCollection)과 동일한 계약: theaterId가 있으면 Theater별, 없으면 전체.
-    // 클라이언트는 모든 Theater의 그룹을 표시하므로 null 호출도 전체 목록을 반환해야 한다.
-    const theaterId = readRequestUrl(req).searchParams.get("theaterId");
-    const commodoreId = readRequestUrl(req).searchParams.get("commodoreId");
-    const groups = commodoreId ? deps.store.listGroups(commodoreId) : theaterId ? deps.store.listGroupsByTheater(theaterId) : deps.store.listAllGroups();
-    deps.writeJson(res, 200, { groups });
-    return;
-  }
-  if (req.method !== "POST") {
-    deps.writeJson(res, 405, { error: "Method not allowed" });
-    return;
-  }
-  if (!deps.isAuthorized(req)) {
-    deps.writeJson(res, 401, { error: "unauthorized" });
-    return;
-  }
-  const body = await deps.readJsonBody<CreateGroupBody>(req);
-  if (!body || typeof body.commodoreId !== "string" || typeof body.name !== "string") {
-    deps.writeJson(res, 400, { error: "invalid_group" });
-    return;
-  }
-  if (!isObjectiveGroupColor(body.color)) {
-    deps.writeJson(res, 400, { error: "invalid_group_color" });
-    return;
-  }
-  try {
-    const group = deps.store.createGroup({
-      commodoreId: body.commodoreId as string,
-      ...(typeof body.theaterId === "string" ? { theaterId: body.theaterId } : {}),
-      name: body.name,
-      color: body.color,
-      ...(typeof body.order === "number" ? { order: body.order } : {}),
-    });
-    deps.persist();
-    deps.broadcastGroupChanged?.(group);
-    deps.writeJson(res, 201, { group });
-  } catch (error) {
-    deps.writeJson(res, 400, { error: error instanceof Error ? error.message : "invalid_group" });
-  }
-}
-
-async function handleGroupItem(req: http.IncomingMessage, res: http.ServerResponse, id: string, deps: ObjectiveRecordsRouterDeps): Promise<void> {
-  if (req.method !== "PATCH" && req.method !== "DELETE") {
-    deps.writeJson(res, 405, { error: "Method not allowed" });
-    return;
-  }
-  if (!deps.isAuthorized(req)) {
-    deps.writeJson(res, 401, { error: "unauthorized" });
-    return;
-  }
-  if (req.method === "DELETE") {
-    const existing = deps.store.listAllGroups().find((group) => group.id === id);
-    const deleted = deps.store.deleteGroup(id);
-    if (deleted) { deps.persist(); if (existing) deps.broadcastGroupRemoved?.(id, existing.theaterId); }
-    deps.writeJson(res, deleted ? 200 : 404, deleted ? { ok: true } : { error: "group_not_found" });
-    return;
-  }
-  const body = await deps.readJsonBody<PatchGroupBody>(req);
-  if (!body) {
-    deps.writeJson(res, 400, { error: "invalid_group_patch" });
-    return;
-  }
-  if (body.color !== undefined && !isObjectiveGroupColor(body.color)) {
-    deps.writeJson(res, 400, { error: "invalid_group_color" });
-    return;
-  }
-  const group: ObjectiveGroup | null = deps.store.updateGroup(id, {
-    ...(typeof body.name === "string" ? { name: body.name } : {}),
-    ...(typeof body.color === "string" ? { color: body.color } : {}),
-    ...(typeof body.order === "number" ? { order: body.order } : {}),
-  });
-  if (!group) {
-    deps.writeJson(res, 404, { error: "group_not_found" });
-    return;
-  }
-  deps.persist();
-  deps.broadcastGroupChanged?.(group);
-  deps.writeJson(res, 200, { group });
-}
-
-function readGeometry(value: Record<string, unknown>) {
-  const x = readFiniteNumber(value.x);
-  const y = readFiniteNumber(value.y);
-  const width = readFiniteNumber(value.width);
-  const height = readFiniteNumber(value.height);
-  const zIndex = readFiniteNumber(value.zIndex);
-  if (x === null || y === null || width === null || height === null || zIndex === null) return null;
-  return { x, y, width, height, zIndex };
-}
-
-function readFiniteNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
 function readRequestUrl(req: http.IncomingMessage): URL {

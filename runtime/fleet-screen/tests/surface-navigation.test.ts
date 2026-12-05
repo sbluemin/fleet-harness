@@ -40,15 +40,14 @@ it("keeps remote title and alias edits in the requesting document across fresh s
   const store = await import("../features/workspace/client/sidebar/remote-sidebar-store.js");
   const transport = await import("../features/remote-access/client/sidebar-transport.js");
   const { RemoteSidebarRow } = await import("../features/workspace/client/sidebar/remote-sidebar-row.js");
-  const source = { id: "objective", commodoreId: "owner", theaterId: "theater", groupId: null, title: "Remote goal", note: "brief", createdAt: 1,
+  const source = { id: "objective", commodoreId: "owner", theaterId: "theater", title: "Remote goal", note: "brief", createdAt: 1,
     commander: { sessionName: null, started: true }, hasSession: true, planning: false, commenced: true, criteriaOpen: false,
     done: null, removed: null, awaitingHandoff: false, awaitingReview: false, handoff: null, stoppedAt: null, dueDate: null, today: false,
     members: [], missions: [], criteria: [], criteriaProposals: [], attachments: [], results: [], extensions: [], extensionActive: false,
     followups: [], followupBatches: [], followupHistory: null, origin: null,
     consultations: [], decisions: [], personHolds: [], addedBy: null, requestSource: null, merged: [] } as Objective;
   const face = { state: "idle" as const, activity: null, look: null };
-  let page: SidebarRemotePage = { v: 1, at: 1, writable: true, autonomous: false, taskforceEnabled: false, next: null, commodores: [], groups: [],
-    preferences: { sort: { key: "name", direction: "asc", answerFirst: true, grouped: false }, folds: { fresh: false, done: false, settled: false }, keepExpanded: false, showSettled: true },
+  let page: SidebarRemotePage = { v: 1, at: 1, writable: true, autonomous: false, taskforceEnabled: false, next: null, commodores: [],
     objectives: [{ objective: source, ownWorking: false, faces: { objective: face }, tool: null }] };
   const read = vi.spyOn(store, "useRemoteSidebar").mockImplementation(() => ({ page, error: null }));
   const refresh = vi.spyOn(store, "refreshRemoteSidebar").mockImplementation(() => {});
@@ -88,14 +87,7 @@ it("keeps remote title and alias edits in the requesting document across fresh s
     expect(document.activeElement).toBe(node.querySelector(".side-bar-theater-alias-input"));
     expect(onOpen).not.toHaveBeenCalled();
     await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
-    const trigger = node.querySelector<HTMLButtonElement>(".commodore-dock-trigger")!;
-    await act(async () => { trigger.focus(); trigger.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 })); });
-    const tools = [...node.querySelectorAll<HTMLButtonElement>(".commodore-dock-strip button")];
-    expect(document.activeElement).toBe(tools[0]);
-    await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })); });
-    expect(document.activeElement).toBe(tools.at(-1));
-    await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
-    expect(document.activeElement).toBe(trigger);
+    expect(node.querySelector(".commodore-dock")).toBeNull();
     expect(onOpen).not.toHaveBeenCalled();
   } finally {
     await act(async () => root.unmount()); node.remove(); read.mockRestore(); refresh.mockRestore(); write.mockRestore(); fetch.mockRestore(); range.mockRestore(); rect.mockRestore(); canvas.mockRestore(); vi.useRealTimers(); vi.unstubAllGlobals();

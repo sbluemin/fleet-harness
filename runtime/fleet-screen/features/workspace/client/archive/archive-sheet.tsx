@@ -235,7 +235,7 @@ export function ArchiveContent({ deps }: { readonly deps: ArchiveContentDeps }) 
   const theaterLabelOf = (cluster: ArchiveCluster) => ownerOf(cluster)?.theaters.find((theater) => theater.theaterId === cluster.root.objectiveRecord.theaterId)?.label;
   const matches = (cluster: ArchiveCluster) => {
     const node = cluster.root.objectiveRecord;
-    const haystack = [node.title, ownerOf(cluster)?.label, theaterLabelOf(cluster), state.groups.find((group) => group.id === node.groupId)?.name, ...cluster.members].filter(Boolean).join(" ");
+    const haystack = [node.title, ownerOf(cluster)?.label, theaterLabelOf(cluster), ...cluster.members].filter(Boolean).join(" ");
     return haystack.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
   };
   const groups = owners.map((owner) => {
@@ -422,9 +422,8 @@ export function ArchiveContent({ deps }: { readonly deps: ArchiveContentDeps }) 
                 <div className="archive-sheet-day-items">
                   {day.clusters.map((cluster) => {
                     const node = cluster.root.objectiveRecord;
-                    const group = state.groups.find((candidate) => candidate.id === node.groupId);
                     const meta = [new Intl.DateTimeFormat(LOCALE_TAG[locale], { hour: "numeric", minute: "2-digit" }).format(cluster.archivedAt),
-                      showTheater ? theaterLabelOf(cluster) : null, group?.name,
+                      showTheater ? theaterLabelOf(cluster) : null,
                       cluster.members.length ? cluster.members.join(", ") : null].filter(Boolean).join(" · ");
                     const isRestored = restoredIds.has(cluster.rootId);
                     const pending = pendingOf(cluster.rootId);

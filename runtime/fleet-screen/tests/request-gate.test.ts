@@ -515,7 +515,7 @@ describe("RequestGate & ServerStoreRegistry request ordering (M1-가)", () => {
       const reqs = [
         store.request("/api/v1/settings/global"),
         store.request("/api/v1/objectives/records"),
-        store.request("/api/v1/objectives/records/groups"),
+        store.request("/api/v1/objectives/records/archive"),
         store.request("/api/v1/commodore/list"),
         store.request("/api/v1/status"),
         store.request("/api/v1/updates/progress"),

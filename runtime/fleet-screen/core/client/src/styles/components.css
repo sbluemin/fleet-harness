@@ -3262,7 +3262,7 @@ html[data-viewport-resizing="true"] .objective-records-side-bar {
   background: linear-gradient(var(--brass), var(--brass)) 0 4px / 2px calc(100% - 8px) no-repeat;
 }
 
-/* 행 안의 Theater 선택 버튼. 남은 자리를 채우고, 오른쪽 끝의 호버 독(commodore-hover-dock.css)은 따로 선다. */
+/* 행 안의 Theater 선택 버튼. 남은 자리를 채운다. */
 .side-bar-theater-activate {
   display: flex;
   align-items: center;
@@ -4078,21 +4078,6 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   color: var(--coral-ink);
 }
 
-.group-context-menu-item--danger.is-armed {
-  background: color-mix(in oklch, var(--coral) 12%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--coral) 30%, transparent);
-  font-weight: var(--weight-bold);
-}
-
-.group-context-menu-item__dot {
-  display: block;
-  flex: none;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--ink-fog);
-}
-
 .group-context-menu-item__name {
   flex: 1;
   overflow: hidden;
@@ -4150,34 +4135,6 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   color: var(--text-tertiary);
   font-family: var(--font-ui);
   font-size: var(--t-2xs);
-}
-
-.group-context-menu-item__plus {
-  flex: none;
-  width: var(--popover-icon);
-  height: var(--popover-icon);
-  margin: 0 -2px;
-  color: var(--popover-icon-ink);
-}
-
-.group-context-menu-new-input {
-  display: block;
-  width: 100%;
-  height: 28px;
-  margin: 2px 0;
-  box-sizing: border-box;
-  padding: 0 9px;
-  border: 1px solid color-mix(in oklch, var(--brass) 60%, transparent);
-  border-radius: var(--radius-xs);
-  background: var(--ink-deep);
-  color: var(--text-primary);
-  font-family: var(--font-ui);
-  font-size: var(--t-md);
-  outline: none;
-}
-
-.group-context-menu-new-input:focus {
-  box-shadow: var(--focus-face);
 }
 
 /* 구분선은 행과 같은 좌우 여백을 둔 반 픽셀 선이다. */

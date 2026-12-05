@@ -48,8 +48,6 @@ export interface ConsoleActionInput {
    * 플러그인 호출자만 싣는다. 없으면 호출자 자신이 출처다.
    */
   readonly rosterSpeaker?: { readonly objectiveId: string; readonly title: string };
-  /** launch 전용 — 태어날 때부터 속할 그룹과 이름. 같은 Theater 의 그룹이어야 한다. */
-  readonly groupId?: string;
   readonly title?: string;
   /** launch 전용 — CLI 세션의 표시 이름. 세션 목록·터미널 제목에 서고, 다른 세션이 이 세션에 메시지를 보낼 주소가 된다. */
   readonly sessionName?: string;

@@ -122,16 +122,6 @@ export interface ObjectiveGeometry {
   readonly zIndex: number;
 }
 
-export interface ObjectiveGroup {
-  readonly commodoreId: string;
-  readonly id: string;
-  readonly name: string;
-  readonly color: string;
-  readonly order: number;
-  readonly theaterId: string;
-  readonly createdAt: number;
-}
-
 export interface ObjectiveRecord {
   readonly commodoreId: string;
   readonly [key: string]: unknown;
@@ -140,8 +130,6 @@ export interface ObjectiveRecord {
   readonly theaterId: string;
   readonly order?: number;
   readonly title: string;
-  // 사용자 지정 그룹 id(서버 영속). null이면 Ungrouped, 미설정 시 부재(Ungrouped와 동일 취급).
-  readonly groupId?: string | null;
   // 부모 sessions에서 만든 자식 표시 뷰에만 있다. 최상위 Objective에는 영속하지 않는다.
   readonly parentObjectiveId?: string;
   readonly ts: {
@@ -154,22 +142,6 @@ export interface ObjectiveRecord {
 export { REMOTE_AUTO_PORT_MIN, REMOTE_AUTO_PORT_MAX, REMOTE_PORT_MIN, REMOTE_PORT_MAX, isWarnableLocalPort, generateRemoteAutoPort, isCommittableRemotePortDraft, isValidRemoteListenAddress, isValidRemoteAdvertisedHost, remoteEffectiveEndpoint, remoteEndpointRequirements, remoteEndpointImpact, buildRemoteEndpointPresentation, remoteAccessStateEquals, isValidRemoteAccessPort, isValidRemoteAccessAcknowledgment, isValidRemoteAccessState, isValidRemoteAccessId, isValidRemoteFingerprint, isValidRemoteTimestamp } from "../../../../features/remote-access/client/contracts.js";
 export type { RemoteAccessPort, RemoteAccessAcknowledgment, RemoteAccessState, RemoteAccessClass, RemoteAccessLinkSummary, RemoteAccessPairedDevice, RemoteAccessInterface, RemoteAccessStatus, RemoteAccessErrorCode, RemoteEndpointRequirement, RemoteEndpointImpact, RemoteForwardRule, RemoteEndpointPresentation, RemoteAccessLink } from "../../../../features/remote-access/client/contracts.js";
 import type { RemoteAccessState } from "../../../../features/remote-access/client/contracts.js";
-
-export type CommanderSortKey = "activity" | "progress" | "remaining" | "due" | "created" | "name" | "manual";
-
-export interface CommanderSortPreference {
-  readonly key: CommanderSortKey;
-  readonly direction: "asc" | "desc";
-  /** 사람의 답을 기다리는 줄을 정렬과 상관없이 맨 위에 둔다. */
-  readonly answerFirst: boolean;
-  readonly grouped: boolean;
-}
-
-export interface CommanderFolds {
-  readonly fresh: boolean;
-  readonly done: boolean;
-  readonly settled: boolean;
-}
 
 /** 그룹 대화(지휘관·구성원)의 가운데 칸 화면 — 그룹채팅이나 원장 분할. */
 export type ConversationViewMode = "chat" | "ledger";
@@ -189,14 +161,6 @@ export interface GlobalSettingsState {
   readonly avatarFuzz: number;
   /** 입력 캡슐의 사령관·지휘관 설정 칩 줄을 펼쳐 둘지. 구서버 응답에는 없고, 그때는 접힘(false)이다. */
   readonly commodoreComposerChipsExpanded: boolean;
-  /** 지휘관 목록 정렬. null은 settings.json에 키 없음(구서버 응답 포함)이다. */
-  readonly commanderSort: CommanderSortPreference | null;
-  /** 시작 전·완료 구역의 접힘. null은 settings.json에 키 없음(구서버 응답 포함)이다. */
-  readonly commanderFolds: CommanderFolds | null;
-  /** 사령관을 옮겨도 펼친 다른 사령관 목록을 유지하는지. null은 settings.json에 키 없음(구서버 응답 포함)이다. */
-  readonly commanderKeepExpanded: boolean | null;
-  /** 좌측 사이드바 사령관 아래에 시작 전·완료 목표를 보일지. null은 settings.json에 키 없음(기본 켜짐)이다. */
-  readonly commanderShowSettled: boolean | null;
   /** 그룹 대화의 가운데 칸 화면(모든 지휘관 공통). null은 settings.json에 키 없음(구서버 응답 포함)이며 그룹채팅으로 읽는다. */
   readonly conversationView: ConversationViewMode | null;
   readonly lowerUnfocusedFrameRate: boolean;
@@ -269,7 +233,6 @@ export interface ConsoleState {
   /** 부모 패널이 지금 어느 구성원의 본문을 보이는가(부모 id → 구성원 id). 세션 안에서만 산다 — 새로 열면 부모 자신이다. */
   readonly nestedBodySelection: Readonly<Record<string, string>>;
   readonly objectiveRecordsHydrated: boolean;
-  readonly groups: readonly ObjectiveGroup[];
   readonly activeObjectiveId: string | null;
   readonly activeObjectiveAcknowledged: boolean;
   /**

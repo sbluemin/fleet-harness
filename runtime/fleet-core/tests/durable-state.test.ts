@@ -40,8 +40,8 @@ function fixture() {
 
 describe("durable console state", () => {
   it("reads legacy shapes independently of reused version numbers and drops malformed fields", () => {
-    expect(sanitizeDurableConsoleState({ version: 1, theaters: [], objectiveRecords: [] })).toEqual({ version: 6, objectiveRecords: [], groups: [], deletionTombstones: [] });
-    expect(sanitizeDurableConsoleState({ version: 2, theaters: [{ id: "" }], objectiveRecords: [{ id: "" }] })).toEqual({ version: 6, objectiveRecords: [], groups: [], deletionTombstones: [] });
+    expect(sanitizeDurableConsoleState({ version: 1, theaters: [], objectiveRecords: [], groups: [{ id: "g1" }] })).toEqual({ version: 6, objectiveRecords: [], deletionTombstones: [] });
+    expect(sanitizeDurableConsoleState({ version: 2, theaters: [{ id: "" }], objectiveRecords: [{ id: "" }] })).toEqual({ version: 6, objectiveRecords: [], deletionTombstones: [] });
   });
 
   // 직전 인라인 형식을 실제 저장소·보드·봉인 증거 경계로 올린다. 더 오래된 위치 이동 시험을 대체한다.
@@ -220,7 +220,6 @@ describe("durable console state", () => {
     const partial = openAll(), partialState = partial.load();
     expect(partial.blocked()).toBe(false);
     expect(partialState.objectiveRecords.map((node) => node.id)).toEqual(["unrelated-active", "live"]);
-    expect(partialState.groups).toEqual([{ ...storedGroup, commodoreId: "healthy", theaterId: "healthy" }]);
     expect(partial.entries().map((row) => row.objectiveRecord.id)).toEqual(["good", "healthy-archived"]);
     expect(partial.board.directory("c1")).toBe(damaged.destination);
     expect(partial.board.directory("broken")).toBe(broken.directory);
@@ -359,12 +358,6 @@ describe("durable console state", () => {
     expect(imported.board.directory("c1")).toBe(legacy.destination);
     expect(importedState.objectiveRecords.map((node) => node.id)).toContain("active");
     expect(imported.entries().map((entry) => entry.objectiveRecord.id)).toContain("archived");
-    expect(importedState.groups?.map((group) => group.id)).toContain("g1");
-    const groupsFile = path.join(legacy.destination, "groups.json");
-    const storedGroups = JSON.parse(fs.readFileSync(groupsFile, "utf8")) as { groups: { id: string }[] };
-    storedGroups.groups = storedGroups.groups.filter((group) => group.id !== "g1");
-    fs.writeFileSync(groupsFile, JSON.stringify(storedGroups));
-    expect(legacy.open().load().groups?.some((group) => group.id === "g1")).toBe(false);
     expect(imported.board.list("c1").map((row) => row.id)).toEqual(expect.arrayContaining(["active", "archived", "unlaunched"]));
     expect(imported.board.list("c1").find((row) => row.id === "unlaunched")).toMatchObject({ pending: true, title: "Before launch" });
     expect(imported.board.list("c1").map((row) => row.id)).not.toContain("stray");
@@ -443,12 +436,11 @@ describe("durable console state", () => {
     fs.writeFileSync(path.join(data, "operations-archive.json"), JSON.stringify({ version: 1, revision: 1, entries: [{ archiveId: "arc-old", archivedAt: 4, operation: freshOperation }], deletions: [], events: [] }));
     const stateStore = createDurableJsonStore<DurableConsoleState>({ filePath: stateFile, lockDir: null, sensitivity: "sensitive", sanitize: sanitizeDurableConsoleState });
     const spelledImport = createObjectiveStorage({ directory: data, stateStore, owners: () => ownership.objectives(), prepareLegacyRegistry: (raw, source) => prepareTheaterRegistryRetirement({ directory: data, raw, source, ownership, workspaceHash }) });
-    const spelledState = spelledImport.load();
+    spelledImport.load();
     expect({
       oldIdIncluded: ownership.objectives()[0]!.legacyTheaterIds.includes(oldId),
       archived: spelledImport.entries().some((entry) => entry.objectiveRecord.id === "fresh"),
-      group: spelledState.groups?.some((group) => group.id === "g-old"),
-    }).toEqual({ oldIdIncluded: true, archived: true, group: true });
+    }).toEqual({ oldIdIncluded: true, archived: true });
   });
 
   it("migrates an explicitly owned legacy objective once when commodores share its Theater", () => {

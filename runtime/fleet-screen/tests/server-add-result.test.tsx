@@ -136,9 +136,6 @@ describe("ServerAddResult reason table & ServerManagement.onExternalAdd (contrac
 
   it("delivers only the latest pre-listener external add result upon attach, selects added server, handles self/cancel, and reports duplicate failures twice", async () => {
     const bootOk = (path: string) => {
-      if (path.startsWith("/api/v1/objectives/records/groups")) {
-        return new Response(JSON.stringify({ groups: [] }), { status: 200, headers: { "content-type": "application/json" } });
-      }
       if (path.startsWith("/api/v1/objectives/records")) {
         return new Response(JSON.stringify({ objectiveRecords: [] }), { status: 200, headers: { "content-type": "application/json" } });
       }

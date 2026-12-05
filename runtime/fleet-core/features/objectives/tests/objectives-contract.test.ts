@@ -5,7 +5,7 @@ import path from "node:path";
 
 import type { ConsoleActionInput } from "@fleet-console/protocol/features/execution/shared/control";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
-import type { ObjectiveGroupedEvent, ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
+import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ObjectivesFeatureDeps } from "../host/deps.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -171,11 +171,10 @@ ts: child.ts};
   const accessCalls: string[] = [];
   let clock = 1_000;
   const add = (id: string, init: Partial<Node> = {}) => {
-    const node: Node = { id, commodoreId: "c1", cwd: theaterPath, theaterId: "t1", type: "agent", pluginId: null, title: id, groupId: null, ...({}), geometry: null, ts: { createdAt: clock++, updatedAt: clock }, ...init };
+    const node: Node = { id, commodoreId: "c1", cwd: theaterPath, theaterId: "t1", type: "agent", pluginId: null, title: id, ...({}), geometry: null, ts: { createdAt: clock++, updatedAt: clock }, ...init };
     objectiveRecords.set(id, node);
     return node;
   };
-  const grouped: ((event: ObjectiveGroupedEvent) => void)[] = [];
   const deleted: string[] = [];
   const sent: { objectiveId: string; text: string }[] = [];
   const deliveries: ConsoleActionInput[] = [];
@@ -186,7 +185,7 @@ ts: child.ts};
   // 떠 있는 세션이 init 에서 광고한 도구 — 없으면 호스트가 아직 모른다(null).
   const advertised = new Map<string, readonly string[]>();
   const interrupted: string[] = [];
-  const launches: { title?: string; sessionName?: string; text?: string; dormant?: boolean; disableAutoMemory?: boolean; groupId?: string }[] = [];
+  const launches: { title?: string; sessionName?: string; text?: string; dormant?: boolean; disableAutoMemory?: boolean }[] = [];
   // 채팅의 다음 프로세스 기동 좌표. 레코드의 session.model 과 따로다 — 미시작 좌표를 거치지 않은 기록 수정은 여기 닿지 않는다.
   const launchCoordinates = new Map<string, { model: string; effort: string | null }>();
   const seedLaunchCoordinate = (id: string, model?: string, effort?: string | null) => {
@@ -204,8 +203,6 @@ ts: child.ts};
   // rejectModel — 호스트가 그 모델의 기동·재개를 거절한다(그새 Gateway 노출이 꺼진 모델). 재개는 세션 좌표의 모델을 읽는다.
   // coordinates — 떠 있는 채팅의 자식이 다음 좌표 변경 하나를 거절한다(호스트가 돌려주는 결과 그대로).
   const hostFault = { afterCreate: 0, sendError: null as string | null, rejectModel: null as string | null, coordinates: null as import("@fleet-console/protocol/features/execution/shared/control").ConsoleCoordinatesResult | null, duringSend: null as (() => void) | null };
-  // 사람이 지운 사이드바 그룹 — 호스트의 groups.get 이 더는 돌려주지 않는다.
-  const removedGroups = new Set<string>();
   const objectiveRecordsHost = {
     create: (input: import("@fleet-console/protocol/features/objectives/shared/records/types").ObjectiveRecordCreateInput) => {
       const id = input.id!;
@@ -251,13 +248,10 @@ title: input.title});
       // 호스트처럼 자식 세션의 payload 패치는 부모 안의 그 자식 기록에 남는다.
       if (node.parentObjectiveId) { const child = objectiveRecords.get(node?.parentObjectiveId)?.sessions?.find((entry) => entry.id === id); if (child) Object.assign(child, input); }
       if (input.title) node.title = input.title;
-      // 호스트처럼 그룹이 실제로 바뀌면 objectiveRecord:grouped 를 낸다.
-      if (input.groupId !== undefined && (node?.groupId ?? null) !== input.groupId) { const previousGroupId = node?.groupId ?? null; node.groupId = input.groupId; for (const listener of grouped) listener({ objectiveId: id, commodoreId: node.commodoreId, theaterId: node?.theaterId, groupId: input.groupId, previousGroupId }); }
       return node;
     },
     delete: (id: string) => { deleted.push(id); return objectiveRecords.delete(id) || archivedObjectiveRecords.delete(id); },
     deleteChild: (id: string) => { if (!objectiveRecords.get(id)?.parentObjectiveId) return false; deleted.push(id); return objectiveRecords.delete(id); },
-    groups: { list: () => [], get: (id: string) => (id.startsWith("g-") && !removedGroups.has(id) ? { id, commodoreId: "c1", theaterId: "t1" } : null), create: () => { throw new Error("unused"); }, patch: () => null, delete: () => false },
   };
   const surfaceOf = (_id: string) => "chat";
   const chatCoordinates = (id: string) => {
@@ -309,14 +303,14 @@ title: input.title});
           return { objectiveId: id };
         }
         if (input.newObjectiveId && (objectiveRecords.has(id) || archivedObjectiveRecords.has(id))) throw new Error("objectiveRecord_id_taken");
-        launches.push({ title: input.title, sessionName: input.sessionName, text: input.text, dormant: input.dormant, disableAutoMemory: input.disableAutoMemory, groupId: input.groupId });
+        launches.push({ title: input.title, sessionName: input.sessionName, text: input.text, dormant: input.dormant, disableAutoMemory: input.disableAutoMemory });
         // 호스트 관측 — 첫 메시지 없이 띄운 세션은 유휴(대기), dormant 로 만든 것은 휴면.
         activity.set(id, input.dormant ? "dormant" : "idle");
         const payload = { session: { harness: "claude-code", ...(input.disableAutoMemory !== undefined ? { disableAutoMemory: input.disableAutoMemory } : {}), ...(input.model ? { model: input.model } : {}), ...(input.effort ? { effort: input.effort } : {}), ...(input.modelSpeed ? { modelSpeed: input.modelSpeed } : {}), ...(input.sessionName ? { sessionName: input.sessionName } : {}) } };
         if (input.childSessionId && input.parentObjectiveId) {
           const parent = objectiveRecords.get(input.parentObjectiveId)!;
           parent.sessions = [...(parent.sessions ?? []), { id, ...payload, ts: { createdAt: clock++, updatedAt: clock } }];
-        } else add(id, { title: input.title ?? id, groupId: input.groupId ?? null, ...payload });
+        } else add(id, { title: input.title ?? id, ...payload });
         if (input.newObjectiveId && hostFault.afterCreate > 0) { hostFault.afterCreate -= 1; throw new Error("request_timeout"); }
         return { objectiveId: id };
       },
@@ -379,7 +373,6 @@ title: input.title});
     watchAgain = () => relaunched.watchReportQuiet();
     return { store: reloaded, launch: relaunched };
   };
-  grouped.push((event) => launch.objectiveRecordGrouped(event));
   const tools = createObjectiveMcpTools(ctx, store, launch);
   // fleet-objectives 는 objectiveId 입력을 받지 않는다. 호출자가 목표를 고르므로, 옛 인자로 남은 키는 도구에 넘기지 않는다.
   const call = async (name: string, args: Record<string, unknown>, objectiveId?: string) => await tools.find((tool) => tool.name === name)!.execute(Object.fromEntries(Object.entries(args).filter(([key]) => key !== "objectiveId")), { cwd: dir, ...(objectiveId ? { caller: { kind: "objectiveRecord" as const, objectiveId } } : {}) }) as { isError: boolean; structuredContent: Record<string, unknown> };
@@ -409,7 +402,7 @@ title: input.title});
   return { ctx, store, events, launch, call, consoleTool, consoleDetail, route, resultFile, objectiveRecords, archivedObjectiveRecords, archiveCalls, accessCalls, objectiveRecordsHost, add, sent, deliveries, launches, woken, deleted, objectivesDir, objectiveFile, savedObjective, savedIds, workspace, activity, outcomes, outputDetails, turnEndListeners, emitTurnEnd: (id: string) => {
     const output = { status: "unavailable" as const, outcome: outcomes.get(id) ?? "unknown", ...outputDetails.get(id) };
     for (const listener of turnEndListeners) listener({ objectiveId: id, output });
-  }, interrupted, resumed, surfaces, hostChat, hostFault, removedGroups, restart, advertised, advanceClock: (ms: number) => { clock += ms; } };
+  }, interrupted, resumed, surfaces, hostChat, hostFault, restart, advertised, advanceClock: (ms: number) => { clock += ms; } };
 }
 
 const PNG = Buffer.from("89504e470d0a1a0a0000000d4948445200000002000000030806000000", "hex");
@@ -426,9 +419,9 @@ describe("Objectives contract", () => {
     expect(preset.status).toBe(200);
     expect(h.objectiveRecords.get("completion-recovery")?.session).toMatchObject({ model: "sonnet[1m]", sessionName: "existing-session" });
     await h.objectiveRecordsHost.archive("completion-recovery");
-    const renamed = await h.route("objective/patch", { objectiveId: "completion-recovery", patch: { title: "Edited after closing", groupId: "g-edit" } });
+    const renamed = await h.route("objective/patch", { objectiveId: "completion-recovery", patch: { title: "Edited after closing" } });
     expect(renamed.status).toBe(200);
-    expect(h.objectiveRecords.get("completion-recovery")).toMatchObject({ title: "Edited after closing", groupId: "g-edit" });
+    expect(h.objectiveRecords.get("completion-recovery")).toMatchObject({ title: "Edited after closing" });
     expect(h.launches).toEqual([]);
     // 완료는 보관하지 않는다 — 지휘관 Objective 은 제자리에 남고 살아 있는 목록에 done 으로 선다.
     await h.launch.complete("completion-recovery");
@@ -475,12 +468,12 @@ describe("Objectives contract", () => {
   it("migrates legacy removed and merged records without losing files across creation response loss, archive failure, ID collision and restart", async () => {
     const h = harness();
     const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const target = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "Legacy target", groupId: null });
-    const source = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "Legacy merged source", groupId: null, note: "original brief" });
+    const target = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "Legacy target" });
+    const source = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "Legacy merged source", note: "original brief" });
     const attached = h.store.attachmentAdd(source.id, { name: "legacy.png", type: "image/png", data: PNG });
     const attachmentFile = h.store.attachmentPath(attached.objective, attached.attachment);
-    const collision = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "Legacy removed", groupId: null });
-    const completed = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "Legacy pending completion", groupId: null, note: "completed without a session" });
+    const collision = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "Legacy removed" });
+    const completed = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "Legacy pending completion", note: "completed without a session" });
     h.store.complete(completed.id);
     const removal = { at: 1, by: "old-agent", reason: "old merge", mergedInto: target.id };
     for (const [id, removed] of [[source.id, removal], [collision.id, { at: 1 }]] as const) {
@@ -630,7 +623,7 @@ describe("Objectives contract", () => {
   it("lets the person extend an objective the commodore handed over for review, with one sentence", async () => {
     const h = harness();
     const { store, launch, route, ctx, sent, events } = h;
-    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Handed review", groupId: null, missions: [{ text: "ship" }], criteria: ["ships"] });
+    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Handed review", missions: [{ text: "ship" }], criteria: ["ships"] });
     const id = objective.id;
     store.missionDone(id, store.find(id)!.missions[0]!.id, ["shipped"]);
     store.criterionMet(id, store.find(id)!.criteria[0]!.id, "evidence");
@@ -688,7 +681,7 @@ describe("Objectives contract", () => {
     const h = harness();
     const { store, launch, sent, hostFault } = h;
     const started = async (title: string) => {
-      const created = await launch.create({ commodoreId: "c1", theaterId: "t1", title, groupId: null, note: "brief" });
+      const created = await launch.create({ commodoreId: "c1", theaterId: "t1", title, note: "brief" });
       store.missionAdd(created.id, { text: "work" });
       await launch.startCommander(created.id);
       return created.id;
@@ -720,7 +713,7 @@ describe("Objectives contract", () => {
   it("switches a launched member's model now or after its turn and keeps one refused member from stopping the muster", async () => {
     const commodoreJudge = { model: "codex--gpt-6.2-sol", effort: "medium" };
     const { store, launch, route, objectiveRecords, objectiveRecordsHost, activity, resumed, hostFault, hostChat, surfaces, events, objectiveFile, objectivesDir } = harness(() => null, { commodoreSession: () => commodoreJudge });
-    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Swap", groupId: null, note: "brief" });
+    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Swap", note: "brief" });
     const reviewer = store.memberAdd(objective.id, { role: "review", launch: { mode: "model", model: "sonnet", effort: "medium" } }, "human").members[0]!;
     // 개시는 임무를 맡은 구성원만 세운다.
     const assign = (memberId: string) => store.missionAdd(objective.id, { text: `work ${memberId}`, member: memberId });
@@ -875,7 +868,7 @@ describe("Objectives contract", () => {
       }
       return new Response("", { status: 404 });
     });
-    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Commander switch", groupId: null, note: "brief" });
+    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Commander switch", note: "brief" });
     const worker = store.memberAdd(objective.id, { role: "worker", launch: SONNET }, "human").members[0]!;
     store.missionAdd(objective.id, { text: "work", member: worker.id });
     await launch.startCommander(objective.id);
@@ -996,11 +989,11 @@ describe("Objectives contract", () => {
   it("creates a pending objective and launches its Commander once on demand", async () => {
     let enabled = false;
     const h = harness(() => null, { commodoreAutoMemoryEnabled: () => enabled });
-    const { ctx, store, events, launch, call, route, resultFile, objectiveRecords, objectiveRecordsHost, archivedObjectiveRecords, archiveCalls, accessCalls, sent, launches, objectiveFile, savedObjective, savedIds, objectivesDir, workspace, activity, interrupted, resumed, hostFault, removedGroups } = h;
-    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Release", groupId: "g-ship", note: "brief", missions: [{ text: "a" }, { text: "b", prerequisites: [1] }, { text: "c", prerequisites: [2] }] });
+    const { ctx, store, events, launch, call, route, resultFile, objectiveRecords, objectiveRecordsHost, archivedObjectiveRecords, archiveCalls, accessCalls, sent, launches, objectiveFile, savedObjective, savedIds, objectivesDir, workspace, activity, interrupted, resumed, hostFault } = h;
+    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Release", note: "brief", missions: [{ text: "a" }, { text: "b", prerequisites: [1] }, { text: "c", prerequisites: [2] }] });
     expect(launches).toEqual([]);
     expect(objectiveRecords.has(objective.id)).toBe(false);
-    expect(store.list("c1")).toContainEqual(expect.objectContaining({ id: objective.id, title: "Release", groupId: "g-ship" }));
+    expect(store.list("c1")).toContainEqual(expect.objectContaining({ id: objective.id, title: "Release" }));
     expect(savedObjective(objective.id).id).toBe(objective.id);
     expect(savedObjective(objective.id)).toHaveProperty("title", "Release");
     // 생성 후 첫 기동 전에 설정을 바꿔도, 재로드한 pending의 고정 정책이 남는다.
@@ -1109,15 +1102,15 @@ describe("Objectives contract", () => {
     expect(saved.id).toBe(objective.id);
     for (const key of ["theaterId", "theaterIdExplicit", "geometry", "pluginId", "slot", "createdAt", "updatedAt", "history", "author", "review"]) expect(saved).not.toHaveProperty(key);
     expect(saved).toHaveProperty("placementTheaterId", "t1");
-    await expect(launch.create({ commodoreId: "c1", theaterId: "other-theater", theaterIdSpecified: true, title: "Rejected theater", groupId: null })).rejects.toThrow("theater_not_owned");
-    const unbound = await launch.create({ commodoreId: "c1", theaterId: "", title: "Unbound theater", groupId: null });
+    await expect(launch.create({ commodoreId: "c1", theaterId: "other-theater", theaterIdSpecified: true, title: "Rejected theater" })).rejects.toThrow("theater_not_owned");
+    const unbound = await launch.create({ commodoreId: "c1", theaterId: "", title: "Unbound theater" });
     expect(savedObjective(unbound.id)).not.toHaveProperty("placementTheaterId");
     expect(savedObjective(unbound.id)).not.toHaveProperty("theaterId");
     fs.rmSync(path.join(objectivesDir, unbound.id), { recursive: true, force: true });
     // 재시작 뒤에도 파일에서 같은 상태를 읽는다 — 제목·그룹은 Objective 에서 온다.
     const reloaded = createObjectiveStore({ documentContext, dirOf: () => path.join(workspace, "objectives"), objectiveRecords: { get: (id) => objectiveRecords.get(id) ?? null, list: () => [...objectiveRecords.values()] }, emit: () => undefined });
     // 행위자를 받지 않은 개시(사람의 화면)는 사람의 개시로 남고, 다시 읽어도 그대로다.
-    expect(reloaded.find(objective.id)).toMatchObject({ title: "Release renamed", groupId: "g-ship", criteriaOpen: false, criteriaProposals: [], commencedBy: "human", actionCounts: { complete: 1, reopen: 1, commence: 1 } });
+    expect(reloaded.find(objective.id)).toMatchObject({ title: "Release renamed", criteriaOpen: false, criteriaProposals: [], commencedBy: "human", actionCounts: { complete: 1, reopen: 1, commence: 1 } });
     expect(reloaded.find(objective.id)!.actions).toContainEqual(expect.objectContaining({ kind: "complete", by: commodore }));
     expect(reloaded.find(objective.id)!.actions).toContainEqual(expect.objectContaining({ kind: "reopen", by: "human" }));
     expect(reloaded.find(objective.id)!.missions[0]!.records.map((record) => [record.kind, record.lines])).toEqual([["done", ["a done"]], ["redone", ["a redone", "fixed the gap"]]]);
@@ -1197,16 +1190,6 @@ describe("Objectives contract", () => {
     launch.objectiveRecordPurged(objective.id);
     expect(fs.existsSync(path.join(objectivesDir, objective.id))).toBe(false);
     expect(savedIds()).toEqual([]);
-    // 그룹 삭제 — 개시 전 목표의 그룹은 레코드에만 있어 코어가 옮겨 주지 않는다. 삭제 사건이 미분류로 비워 영속하고,
-    // 재시작 뒤에도 미분류이며, 그 목표를 개시한 Objective 도 없는 그룹이 아니라 미분류에 선다.
-    const loose = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Loose", groupId: "g-temp" });
-    removedGroups.add("g-temp");
-    expect(store.releaseGroups({ commodoreId: "c1", groupId: "g-temp" })).toBe(1);
-    expect(savedObjective(loose.id)).toHaveProperty("groupId", null);
-    const restarted = createObjectiveStore({ documentContext, dirOf: () => objectivesDir, commodoreIds: () => ["c1"], objectiveRecords: objectiveRecordsHost, emit: () => undefined });
-    expect(restarted.find(loose.id)?.groupId).toBeNull();
-    await launch.startCommander(loose.id);
-    expect(objectiveRecords.get(loose.id)?.groupId).toBeNull();
   });
 
   it("writes one objective's file per change and turns no link, failed write, failed read or failed delete into success", async () => {
@@ -1313,7 +1296,7 @@ describe("Objectives contract", () => {
 
   it("adds an objective from console_objectives with a title and brief only, through the same action gate the host checks", async () => {
     const { store, objectiveRecords, add, savedIds, workspace, launches, consoleTool } = harness();
-    const caller = add("console-caller", { title: "Console caller", groupId: "g-console" });
+    const caller = add("console-caller", { title: "Console caller" });
     // 호스트와 같은 선검사 — Objective 연결의 action 판별·strict 검증을 먼저 지난 뒤, 호스트처럼 검증된 값(call)으로 execute 가 돈다.
     const gate = (args: Record<string, unknown>) => consoleTool.actionSchema!.parse(args, { caller: "objectiveRecord" });
     const use = async (args: unknown) => (await consoleTool.execute(args, { cwd: workspace, caller: { kind: "objectiveRecord" as const, objectiveId: caller.id } })) as { isError: boolean; structuredContent: Record<string, unknown> };
@@ -1326,8 +1309,8 @@ describe("Objectives contract", () => {
     const created = await throughGate({ action: "add", theaterId: "t1", title: "From board add", note: "brief" });
     expect(created.isError).toBe(false);
     const id = created.structuredContent.objectiveId as string;
-    // 브리핑만 들고, 기준·임무·구성원 없이, 호출 Objective 의 그룹과 만든 표시를 들고 태어난다. 저장본을 다시 읽어도 같다.
-    expect(store.find(id)).toMatchObject({ note: "brief", groupId: "g-console", criteria: [], missions: [], members: [], addedBy: { objectiveId: caller.id } });
+    // 브리핑만 들고, 기준·임무·구성원 없이 만든 표시를 들고 태어난다. 저장본을 다시 읽어도 같다.
+    expect(store.find(id)).toMatchObject({ note: "brief", criteria: [], missions: [], members: [], addedBy: { objectiveId: caller.id } });
     const reloaded = createObjectiveStore({ documentContext, dirOf: () => path.join(workspace, "objectives"), objectiveRecords: { get: (oid) => objectiveRecords.get(oid) ?? null, list: () => [...objectiveRecords.values()] }, emit: () => undefined });
     expect(reloaded.find(id)).toMatchObject({ note: "brief", criteria: [] });
     // add 는 title·note 만 받는다 — 달성 기준·편성 키·읽기 전용 키(groupId)는 선검사에서도, 직접 부른 실행에서도
@@ -1346,8 +1329,8 @@ describe("Objectives contract", () => {
     const { ctx, store, launch, add, workspace, consoleTool, consoleDetail, objectiveRecords, archivedObjectiveRecords, route, savedIds, launches, objectiveFile } = harness(() => null, { commodoreAutoMemoryEnabled: () => autoMemoryEnabled });
     const caller = add("tidy-caller", { title: "Tidy caller" });
     const use = async (args: Record<string, unknown>, tool = consoleTool) => (await tool.execute(args, { cwd: workspace, caller: { kind: "objectiveRecord" as const, objectiveId: caller.id } })) as { isError: boolean; structuredContent: Record<string, unknown> };
-    const waiting = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Waiting", groupId: null, note: "long brief ".repeat(100), criteria: ["one", "two"] });
-    const started = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Started", groupId: null });
+    const waiting = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Waiting", note: "long brief ".repeat(100), criteria: ["one", "two"] });
+    const started = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Started" });
     await launch.requestPlan(started.id);
     type Row = { id: string; objectiveRecord: boolean; done: boolean; self?: boolean; brief?: string; briefTruncated?: boolean; criteria?: string[] };
     const rows = async (filter?: string) => ((await use({ action: "list", ...(filter ? { filter } : {}) })).structuredContent.objectives as Row[]);
@@ -1372,9 +1355,9 @@ describe("Objectives contract", () => {
     expect((await use({ action: "archive", objectiveIds: [started.id] })).structuredContent).toMatchObject({ ok: true, archived: [started.id], deleted: [] });
     expect(store.find(started.id)).toMatchObject({ archived: true, done });
 
-    const duplicate = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Duplicate", groupId: null, note: "dup brief", criteria: ["two", "three"] });
-    const planned = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Planned by hand", groupId: null, missions: [{ text: "keep me" }] });
-    const stale = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Stale", groupId: null });
+    const duplicate = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Duplicate", note: "dup brief", criteria: ["two", "three"] });
+    const planned = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Planned by hand", missions: [{ text: "keep me" }] });
+    const stale = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Stale" });
     const before = store.find(waiting.id)!;
     // Objective 이 있는 목표·옮길 수 없는 것을 가진 원본이 하나라도 끼면 아무것도 바꾸지 않고 이유를 하나씩 댄다.
     const refused = await use({ action: "merge", into: waiting.id, from: [duplicate.id, started.id, caller.id, planned.id] });
@@ -1410,7 +1393,7 @@ describe("Objectives contract", () => {
     expect((await use({ action: "restore", objectiveIds: [stale.id] })).structuredContent).toMatchObject({ restored: [stale.id] });
     expect(store.find(stale.id)).toMatchObject({ archived: false, title: "Stale" });
     expect(launches).toHaveLength(launchesBeforeArchive);
-    const live = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Archive me", groupId: null, note: "keep me" });
+    const live = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Archive me", note: "keep me" });
     await launch.requestPlan(live.id);
     expect((await use({ action: "remove", objectiveIds: [live.id] })).structuredContent).toMatchObject({ archived: [live.id], deleted: [] });
     expect(store.find(live.id)).toMatchObject({ archived: true, note: "keep me" });
@@ -1420,7 +1403,7 @@ describe("Objectives contract", () => {
     expect((await use({ action: "restore", objectiveIds: [live.id] })).isError).toBe(false);
     expect(store.find(live.id)).toMatchObject({ archived: false, note: "keep me" });
     // 기동 전 목표의 완료는 레코드만 바꾼다 — Objective 을 만들거나 보관하지 않는다. 사람이 「보관」하면 무기동 지휘관으로 보관되고 복원해도 완료가 남는다.
-    const pendingCompletion = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Finish without launching", groupId: null });
+    const pendingCompletion = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Finish without launching" });
     const launchedBefore = launches.length;
     expect((await route("objective/complete", { objectiveId: pendingCompletion.id })).value.objective).toMatchObject({ archived: false, hasSession: false, done: expect.any(Object) });
     expect(launches).toHaveLength(launchedBefore);
@@ -1433,7 +1416,7 @@ describe("Objectives contract", () => {
     expect(objectiveRecords.get(pendingCompletion.id)?.session).toMatchObject({ disableAutoMemory: false });
     // 사람이 「보관」을 고른 기동 전 목표(restorable)는 지우지 않는다 — 무기동 지휘관 Objective 으로 보관되고, 복원하면 기록과 함께 돌아온다.
     autoMemoryEnabled = false;
-    const shelved = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Shelve before starting", groupId: null, note: "keep the brief" });
+    const shelved = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Shelve before starting", note: "keep the brief" });
     autoMemoryEnabled = true;
     expect(store.pending(shelved.id)?.disableAutoMemory).toBe(true);
     expect((await route("objective/archive", { objectiveId: shelved.id, restorable: true })).value).toMatchObject({ deleted: false, objective: { archived: true, hasSession: true, note: "keep the brief" } });
@@ -1442,7 +1425,7 @@ describe("Objectives contract", () => {
     expect(await launch.restore(shelved.id)).toMatchObject({ archived: false, hasSession: true, note: "keep the brief" });
     expect(objectiveRecords.get(shelved.id)?.session).toMatchObject({ disableAutoMemory: true });
     // 플래그가 없어도 보관만 한다. 영구 삭제는 이 라우트에서 할 수 없다.
-    const discarded = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Archive before starting", groupId: null });
+    const discarded = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Archive before starting" });
     expect((await route("objective/archive", { objectiveId: discarded.id })).value).toMatchObject({ deleted: false });
     expect(store.find(discarded.id)).toMatchObject({ archived: true });
     await launch.restore(discarded.id);
@@ -1505,18 +1488,18 @@ describe("Objectives contract", () => {
 
   it("shows every agent Objective created elsewhere as an objective, including records saved as not enlisted, but not member sessions", async () => {
     const { store, launch, add, savedIds, launches, call, objectiveFile, savedObjective } = harness();
-    add("sidebar", { title: "Made in the sidebar", groupId: "g-a" });
+    add("sidebar", { title: "Made in the sidebar" });
     add("legacy", { title: "Saved outside objectives" });
     fs.mkdirSync(path.dirname(objectiveFile("legacy")), { recursive: true });
     fs.writeFileSync(objectiveFile("legacy"), JSON.stringify({ id: "legacy", rank: 5, note: "kept", enlisted: false, missions: [] }));
-    const made = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Made in Objectives", groupId: null, missions: [{ text: "one" }] });
+    const made = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Made in Objectives", missions: [{ text: "one" }] });
     const madeMember = store.memberAdd(made.id, { role: "build" }, "human").members[0]!;
     await launch.requestPlan(made.id);
     store.setPlanning(made.id, false);
     await launch.muster(made.id);
     // 레코드 없는 Objective 은 빈 목표로 선다 — 구성원(launched-2)과 플러그인 Objective 은 목표가 아니다.
     expect(store.list("c1").map((objective) => objective.id).sort()).toEqual([made.id, "legacy", "sidebar"].sort());
-    expect(store.find("sidebar")).toMatchObject({ title: "Made in the sidebar", groupId: "g-a", note: "", missions: [], awaitingReview: false });
+    expect(store.find("sidebar")).toMatchObject({ title: "Made in the sidebar", note: "", missions: [], awaitingReview: false });
     expect(store.find(madeMember.id)).toBeNull();
     // 첫 편집이 레코드를 만든다 — 목표인 채 그대로다.
     expect(savedIds()).not.toContain("sidebar");
@@ -1543,24 +1526,9 @@ describe("Objectives contract", () => {
     expect(JSON.stringify(helperMine)).not.toMatch(/-cmdr|sessionName/);
   });
 
-  it("keeps the group on the parent without adding group metadata to children", async () => {
-    const { store, launch, objectiveRecords } = harness();
-    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Ship", groupId: "g-review", missions: [{ text: "a" }] });
-    store.memberAdd(objective.id, { role: "build", launch: SONNET }, "human");
-    await launch.requestPlan(objective.id);
-    store.setPlanning(objective.id, false);
-    const worker = (await launch.muster(objective.id))[0]!.objectiveId;
-    expect(objectiveRecords.get(worker)!.groupId).toBeUndefined();
-    expect(objectiveRecords.get(objective.id)!.sessions?.map((child) => child.id)).toEqual([worker]);
-    await launch.regroup(objective.id, "g-done");
-    expect([objectiveRecords.get(objective.id)!.groupId, store.find(objective.id)!.groupId]).toEqual(["g-done", "g-done"]);
-    expect(objectiveRecords.get(worker)!.groupId).toBeUndefined();
-    await expect(launch.regroup(objective.id, "nope")).rejects.toThrow(ObjectiveStoreError);
-  });
-
   it("caps missions, prerequisites and members with separate limits and accepts boards larger than the old 40", async () => {
     const { store, call, launch } = harness(() => "http://console.invalid");
-    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Large", groupId: null });
+    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Large" });
     await launch.requestPlan(objective.id);
     const commander = objective.id;
     store.setPlanning(objective.id, true);
@@ -1582,7 +1550,7 @@ describe("Objectives contract", () => {
 
   it("accepts more than 40 missions through add_mission one at a time", async () => {
     const { store, call, launch } = harness(() => "http://console.invalid");
-    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Growing", groupId: null });
+    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Growing" });
     await launch.requestPlan(objective.id);
     store.setPlanning(objective.id, false);
     for (let index = 0; index < 41; index += 1) expect((await call("add_mission", { title: `a${index}`, text: `added ${index}` }, objective.id)).isError).toBe(false);
@@ -1600,10 +1568,10 @@ describe("Objectives contract", () => {
         { model: "opus[1m]", fast: false, efforts: ["high"], summary: "Opus" },
       ] }) : new Response("", { status: 404 });
     });
-    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Guarded", groupId: null, missions: [{ text: "one" }, { text: "two", prerequisites: [1] }] });
+    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Guarded", missions: [{ text: "one" }, { text: "two", prerequisites: [1] }] });
     await launch.requestPlan(objective.id);
     const commander = objective.id;
-    const other = (await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Other", groupId: null, note: "Pelican rollout brief" })).id;
+    const other = (await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Other", note: "Pelican rollout brief" })).id;
     // 목표는 입력으로 고르지 않는다. 지휘관·구성원 세션이 아닌 호출자는 not_participant 이고, 넘긴 objectiveId 는 다른 목표를 열지 못한다.
     expect((await call("read", {})).structuredContent.error).toBe("not_participant");
     expect((await call("plan", { missions: [{ title: "p", text: "p" }] })).structuredContent.error).toBe("not_participant");
@@ -1806,7 +1774,7 @@ describe("Objectives contract", () => {
   it("records and updates board decisions without a decision request, and keeps legacy decision files readable", async () => {
     const { ctx, store, call, launch, objectiveRecordsHost, objectivesDir, workspace } = harness(() => "http://console.invalid");
     stubEnabledModels();
-    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Ask", groupId: null, missions: [{ text: "ship" }] });
+    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Ask", missions: [{ text: "ship" }] });
     await launch.requestPlan(objective.id);
     const commander = objective.id;
     await call("plan", { objectiveId: commander, missions: [{ title: "ship", text: "ship", member: "build" }], members: [{ role: "build", model: "sonnet" }] }, commander);
@@ -1856,7 +1824,7 @@ describe("Objectives contract", () => {
   it("delivers the person's message verbatim to the chosen session, tells the Commander of a member message in one quoted line, and reports a refused delivery instead of success", async () => {
     const { store, call, launch, route, sent, deliveries, activity, hostFault, objectiveRecords, objectiveRecordsHost } = harness(() => "http://console.invalid");
     stubEnabledModels();
-    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Talk", groupId: null, missions: [{ text: "ship" }] });
+    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Talk", missions: [{ text: "ship" }] });
     await launch.requestPlan(objective.id);
     const commander = objective.id;
     await call("plan", { objectiveId: commander, missions: [{ title: "ship", text: "ship", member: "build" }], members: [{ role: "build", model: "sonnet" }] }, commander);
@@ -2013,7 +1981,7 @@ describe("Objectives contract", () => {
 
   it("keeps criteria proposed until the person decides, then awaits hand-off and reaches review only through hand_off", async () => {
     const { store, call, route, launch, events, savedObjective, launches, objectiveRecords, hostFault } = harness();
-    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Criteria", groupId: null, missions: [{ text: "fix" }] });
+    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Criteria", missions: [{ text: "fix" }] });
     const as = objective.id;
     const first = store.criterionAdd(as, "tests pass", "human").criteria[0]!;
     const second = store.criterionAdd(as, "copy unchanged", "human").criteria[1]!;
@@ -2132,7 +2100,7 @@ describe("Objectives contract", () => {
 
   it("admits observable follow-ups and creates records once after hand-off without launching their Objectives", async () => {
     const { ctx, store, route, call, launch, launches, objectiveRecords, savedObjective, objectiveFile, restart, workspace, objectivesDir, objectiveRecordsHost } = harness();
-    const source = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Source", groupId: "g-a", missions: [{ text: "fix" }] });
+    const source = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Source", missions: [{ text: "fix" }] });
     await launch.requestPlan(source.id);
     const missionId = store.find(source.id)!.missions[0]!.id;
     store.missionDone(source.id, missionId, ["fixed"]);
@@ -2145,7 +2113,7 @@ describe("Objectives contract", () => {
     // 디스크에 남은 옛 criteria 는 후보·배치를 지우지 않고 읽은 뒤 버린다. 도구 execute 직접 호출은 호스트의 스키마 재검사를 거치지 않는다.
     const saved = JSON.parse(fs.readFileSync(objectiveFile(source.id), "utf8")) as { followups: { criteria?: string[] }[]; followupBatches?: unknown[] };
     saved.followups[0]!.criteria = ["Verified"];
-    saved.followupBatches = [{ id: "3f1c8f3e-1111-4a8b-9c0d-000000000009", at: 1, launch: { groupId: null, language: "en" }, items: [{ candidateId: "batch-legacy", rev: 1, state: "failed", attempts: 1, snapshot: { ...body, criteria: ["old"] } }] }];
+    saved.followupBatches = [{ id: "3f1c8f3e-1111-4a8b-9c0d-000000000009", at: 1, launch: { language: "en" }, items: [{ candidateId: "batch-legacy", rev: 1, state: "failed", attempts: 1, snapshot: { ...body, criteria: ["old"] } }] }];
     fs.writeFileSync(objectiveFile(source.id), JSON.stringify(saved));
     const reloaded = restart().store;
     expect(reloaded.find(source.id)!.followups).toHaveLength(MAX_FOLLOWUPS);
@@ -2416,8 +2384,8 @@ describe("Objectives contract", () => {
     const run = boardTools.find((tool) => tool.name === "objective_run")!;
     expect(boardTools.map((tool) => tool.name).sort()).toEqual(["objective_consult", "objective_manage", "objective_review", "objective_run", "objective_view"]);
     const actions = boardTools.flatMap((tool) => tool.actionSchema!.available({ caller: "commodore" }));
-    expect(actions).toHaveLength(30);
-    expect(new Set(actions).size).toBe(30);
+    expect(actions).toHaveLength(29);
+    expect(new Set(actions).size).toBe(29);
     for (const { name, description, inputSchema } of boardTools) expect(JSON.stringify({ name, description, inputSchema }).length).toBeLessThan(2574);
     const board = async (args: Record<string, unknown>) => {
       const result = await commodore.execute(args, { cwd: workspace }) as { isError: boolean; structuredContent: Record<string, unknown> };
@@ -2510,7 +2478,7 @@ describe("Objectives contract", () => {
     expect(await board({ action: "edit", objectiveId: id, dueDate: null })).toMatchObject({ stored: { dueDate: null } });
     expect(reloadObjective()?.dueDate).toBeNull();
     // 운영 구분 없음 — 사람이 만든 목표도 조회에 그대로 서고, 넘김에 맡기기가 필요 없다.
-    const personal = (await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Person's own", groupId: null, note: "brief" })).id;
+    const personal = (await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Person's own", note: "brief" })).id;
     expect((await board({ action: "read", objectiveId: personal })).objective).not.toHaveProperty("operator");
     expect((await board({ action: "list" })).objectives).toContainEqual(expect.objectContaining({ id: personal }));
     expect(createObjectiveStore({ documentContext, dirOf: () => objectivesDir, commodoreIds: () => ["c1"], objectiveRecords: objectiveRecordsHost, emit: () => undefined }).find(personal)).not.toHaveProperty("commodoreOperated");
@@ -2578,13 +2546,13 @@ describe("Objectives contract", () => {
     expect(store.find(personal)).toMatchObject({ archived: false, hasSession: true });
     expect(await refusal(createCommodoreBoardTools(ctx, store, launch, "t2").find((tool) => tool.name === "objective_view")!, { action: "read", objectiveId: id })).toBe("other_theater");
     // 사령관은 사람 메시지 없이 완료 목표를 보관한다. 미기동 완료 목표도 삭제하지 않고 완료 기록과 함께 보관한다.
-    const completed = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Completed before launch", groupId: null });
+    const completed = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Completed before launch" });
     await launch.complete(completed.id);
     const completion = store.find(completed.id)!.done;
     const archiveCompleted = { action: "remove", objectiveIds: [completed.id] };
     expect(await board(archiveCompleted)).toMatchObject({ ok: true, archived: [completed.id], deleted: [] });
     expect(store.find(completed.id)).toMatchObject({ archived: true, hasSession: true, done: completion });
-    const completedLater = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Completed by hand", groupId: null });
+    const completedLater = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Completed by hand" });
     await launch.complete(completedLater.id);
     expect(await board({ action: "remove", objectiveIds: [completedLater.id] })).toMatchObject({ ok: true, archived: [completedLater.id], deleted: [] });
     // 감독자의 관측 없는 서명도 pending과 planned를 구별해야 다음 사건까지 멈추지 않는다.
@@ -2811,7 +2779,7 @@ describe("Objectives contract", () => {
     const largeBrief = '한글🙂\\"\n'.repeat(1_500);
     let largeId = "";
     for (let index = 0; index < 123; index += 1) {
-      const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: `Backlog ${index}`, groupId: null,
+      const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: `Backlog ${index}`,
         note: largeBrief, today: true, dueDate: "2026-10-09", addedBy: id,
         criteria: Array.from({ length: 20 }, (_, n) => `Criterion ${n}: ${"필수 계약 ".repeat(35)}`),
         missions: Array.from({ length: 32 }, (_, n) => ({ text: `Mission ${n}` })) });
@@ -2885,7 +2853,7 @@ describe("Objectives contract", () => {
   it("delivers each failed member turn once without retrying and resolves one failure inbox row on recovery or explicit reissue", async () => {
     const h = harness();
     const { ctx, store, launch, events, activity, outcomes, outputDetails, surfaces, call, sent, launches, resumed, workspace, restart } = h;
-    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Failure delivery", groupId: null });
+    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Failure delivery" });
     const id = objective.id;
     const memberId = store.memberAdd(id, { role: "worker", launch: { mode: "model", model: "opus[1m]", effort: "high" } }, "human").members[0]!.id;
     const mission = launch.missionAdded(id, { text: "Report the result", member: memberId }).missions[0]!;
@@ -3118,7 +3086,7 @@ describe("Objectives contract", () => {
   it("tells the Commander once when a member turn closes without failure but delivers no message, keeping the last response verbatim, and stays silent on normal turns", async () => {
     const h = harness();
     const { ctx, store, launch, activity, outcomes, outputDetails, surfaces, call, sent, launches, resumed, restart, advertised } = h;
-    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Unreported stop", groupId: null });
+    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Unreported stop" });
     const id = objective.id;
     const memberId = store.memberAdd(id, { role: "worker", launch: { mode: "model", model: "opus[1m]", effort: "high" } }, "human").members[0]!.id;
     const mission = launch.missionAdded(id, { text: "Report the result", member: memberId }).missions[0]!;
@@ -3332,7 +3300,7 @@ describe("Objectives contract", () => {
     const reportQuietMs = 25 * 60_000;
     const { store, launch, call, sent, activity, advanceClock, restart } = harness(() => "http://console.invalid", { reportQuietMs });
     stubEnabledModels();
-    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Quiet", groupId: null, missions: [{ text: "report back" }] });
+    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Quiet", missions: [{ text: "report back" }] });
     await launch.requestPlan(objective.id);
     const commander = objective.id;
     expect((await call("enlist", { objectiveId: objective.id, members: [{ role: "worker", model: "sonnet" }] }, commander)).isError).toBe(false);
@@ -3433,7 +3401,7 @@ describe("Objectives contract", () => {
     const h = harness(() => "http://console.invalid");
     stubEnabledModels();
     const { store, launch, call, ctx, sent, activity, surfaces, restart, hostFault } = h;
-    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Held once", groupId: null });
+    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Held once" });
     const id = objective.id;
     await launch.requestPlan(id);
     activity.set(id, "idle");
@@ -3625,7 +3593,7 @@ describe("Objectives contract", () => {
   it("records a consultation without touching decisions, holds, or member tools", async () => {
     const h = harness();
     const { store, launch, call, ctx, sent, savedObjective } = h;
-    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Consult", groupId: null, note: "brief", missions: [{ text: "keep the brief" }] });
+    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Consult", note: "brief", missions: [{ text: "keep the brief" }] });
     const missionId = store.find(objective.id)!.missions[0]!.id;
     const boardForDecision = createCommodoreBoardTools(ctx, store, launch, "c1").find((tool) => tool.name === "objective_consult")!;
     await boardForDecision.execute({ action: "decision_update", objectiveId: objective.id, question: "Keep the brief?", answer: "Yes" }, { cwd: h.workspace });
@@ -3674,7 +3642,7 @@ describe("Objectives contract", () => {
   it("sends a consultation notice at most once and does not retry an uncertain attempt", async () => {
     const h = harness();
     const { store, launch, call, ctx, sent, activity, add, hostFault } = h;
-    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Deliver", groupId: null, note: "brief" });
+    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Deliver", note: "brief" });
     add(objective.id, { title: "Deliver" });
     activity.set(objective.id, "awaiting");
     const asked = await call("consult_ask", { question: "Which constraint still holds?" }, objective.id);
@@ -3781,7 +3749,7 @@ describe("Objectives contract", () => {
     try {
       const h = harness();
       const { store, launch, call, ctx, sent, activity, add, hostFault } = h;
-      const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Retry", groupId: null, note: "brief" });
+      const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Retry", note: "brief" });
       add(objective.id, { title: "Retry" });
       activity.set(objective.id, "idle");
       const asked = await call("consult_ask", { question: "Retry after busy?" }, objective.id);

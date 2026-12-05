@@ -94,8 +94,6 @@ import {
   getCommandBoardState,
   toggleCommandBoardCommodoreFilter,
 } from "../features/workspace/client/command-board/command-board-store.js";
-import { readFolds, setFold } from "../features/workspace/client/commander-tab/commander-folds.js";
-import { readSort, setSort } from "../features/workspace/client/commander-tab/commander-sort.js";
 import "../features/workspace/client/conversation/context-rail/mobile.js";
 import { setContextFlyout, toggleContextDetail } from "../features/workspace/client/conversation/context-rail/store.js";
 import {
@@ -120,8 +118,7 @@ import {
   getWorkbenchKey,
   setWorkbenchConversation,
 } from "../features/workspace/client/conversation/workbench/workbench-store.js";
-import { ensureCommanderExpanded, setCommanderKeepExpanded, readCommanderKeepExpanded } from "../features/workspace/client/sidebar/commander-expansion.js";
-import "../features/workspace/client/sidebar/group-collapse-store.js";
+import { ensureCommanderExpanded } from "../features/workspace/client/sidebar/commander-expansion.js";
 import {
   getSideBarState,
   setSideBarWidth,
@@ -161,11 +158,8 @@ const PROMOTED_RETAINED_KEYS = [
   "objectives:state",
   "workspace:command-board",
   "workspace:commander-expansion",
-  "workspace:commander-folds",
-  "workspace:commander-sort",
   "workspace:context-rail",
   "workspace:conversation-surface",
-  "workspace:group-collapse",
   "workspace:sidebar-activity",
   "workspace:theater-inbox",
   "workspace:unified-sidebar",
@@ -300,9 +294,6 @@ describe("feature-a store isolation across server switches (Batch 0)", () => {
     clearConversationStage();
     setWorkbenchConversation("conv-a");
     toggleCommandBoardCommodoreFilter("c-a");
-    setFold("done", true);
-    setSort({ key: "name", direction: "asc", answerFirst: false, grouped: true });
-    setCommanderKeepExpanded(true);
     ensureCommanderExpanded("c-a");
     setContextFlyout("sess-alpha");
     toggleContextDetail("mcp:alpha");
@@ -362,9 +353,6 @@ describe("feature-a store isolation across server switches (Batch 0)", () => {
     expect(getWorkbenchKey()).toBe("console");
     expect(getCommandBoardState().open).toBe(false);
     expect(getCommandBoardState().selectedCommodores.size).toBe(0);
-    expect(readFolds()).toEqual({ fresh: false, done: false, settled: false });
-    expect(readSort().key).toBe("activity");
-    expect(readCommanderKeepExpanded()).toBe(false);
     expect(readTheaterInbox()).toBeNull();
     expect(getSideBarState().width).toBe(widthBeforeSwitch);
 
@@ -1017,7 +1005,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
         api: {
           fetch: vi.fn(async (path: string) => {
             apiRequests.push(path);
-            return new Response(JSON.stringify({ objectives: [], groups: [], launch: { available: false } }), { status: 200 });
+            return new Response(JSON.stringify({ objectives: [], launch: { available: false } }), { status: 200 });
           }),
         } as unknown as ClientApiCapability,
         consoleEvents: { subscribe: () => () => undefined } as never,

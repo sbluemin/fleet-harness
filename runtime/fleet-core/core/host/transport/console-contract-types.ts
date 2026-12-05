@@ -3,7 +3,7 @@ import type { ConsoleUpdateFailureReason, ConsoleUpdateFailureStage, ConsoleUpda
 import type { ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
 import type { ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import type { ShortcutBindings } from "@fleet-console/protocol/features/settings/shared/shortcuts";
-import type { CommanderFolds, CommanderSortPreference, ConsoleThemeId, ConversationViewMode, UiFontSettings } from "../../../features/settings/host/settings-domain.js";
+import type { ConsoleThemeId, ConversationViewMode, UiFontSettings } from "../../../features/settings/host/settings-domain.js";
 
 export interface ConsoleLockPayload {
   readonly pid: number;
@@ -320,13 +320,6 @@ export interface GlobalSettingsState {
   readonly avatarFuzz: number;
   /** 입력 캡슐의 사령관·지휘관 설정 칩 줄을 펼쳐 둘지. 기본은 접힘(false)이다. */
   readonly commodoreComposerChipsExpanded: boolean;
-  /** 지휘관 목록 정렬. null은 settings.json에 키 없음(한 번도 저장된 적 없음)이다. */
-  readonly commanderSort: CommanderSortPreference | null;
-  /** 시작 전·완료 구역의 접힘. null은 settings.json에 키 없음(한 번도 저장된 적 없음)이다. */
-  readonly commanderFolds: CommanderFolds | null;
-  readonly commanderKeepExpanded: boolean | null;
-  /** 좌측 사이드바의 시작 전·완료 목표 표시. null은 키 없음(기본 켜짐)이다. */
-  readonly commanderShowSettled: boolean | null;
   /** 그룹 대화의 가운데 칸 화면. null은 키 없음(그룹채팅)이다. */
   readonly conversationView: ConversationViewMode | null;
   readonly lowerUnfocusedFrameRate: boolean;

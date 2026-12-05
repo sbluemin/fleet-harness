@@ -63,28 +63,12 @@ import {
   useTheaterInboxState,
 } from "../features/workspace/client/theater-inbox/store.js";
 import {
-  readFolds,
-  setFold,
-  useCommanderFolds,
-} from "../features/workspace/client/commander-tab/commander-folds.js";
-import {
-  readSort,
-  setSort,
-  useSortPreference,
-} from "../features/workspace/client/commander-tab/commander-sort.js";
-import {
   ensureCommanderExpanded,
   noteCommanderNavigated,
   readCommanderExpanded,
-  readCommanderKeepExpanded,
-  setCommanderKeepExpanded,
+  reselectCommander,
   useCommanderExpanded,
-  useCommanderKeepExpanded,
 } from "../features/workspace/client/sidebar/commander-expansion.js";
-import {
-  forgetTheaterGroupCollapse,
-  getTheaterGroupCollapse,
-} from "../features/workspace/client/sidebar/group-collapse-store.js";
 import {
   getSideBarState,
   setSideBarManualCompact,
@@ -337,73 +321,7 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     expect(alphaPuts).toHaveLength(1);
   });
 
-  it("retains workspace:commander-folds and workspace:commander-sort per server in server.storage and syncs per-server global settings without cross-server leakage", () => {
-    const storeA = makeServer("srv-a");
-    const storeB = makeServer("srv-b");
-
-    act(() => {
-      bindActiveServerForTest(storeA);
-    });
-    const foldsProbe = mountProbe(() => useCommanderFolds());
-    const sortProbe = mountProbe(() => useSortPreference());
-
-    const alphaSort = { key: "name" as const, direction: "asc" as const, answerFirst: false, grouped: true };
-    act(() => {
-      setFold("done", true);
-      setSort(alphaSort);
-    });
-
-    expect(foldsProbe.current()).toEqual({ fresh: false, done: true, settled: false });
-    expect(sortProbe.current()).toEqual(alphaSort);
-    expect(storeA.storage.get("fleet-console.commanderTab.folds")).toContain("\"done\":true");
-    expect(storeA.storage.get("fleet-console.commanderTab.sort")).toContain("\"key\":\"name\"");
-    expect(testStorage!.storage.device.get("fleet-console.commanderTab.folds")).toBeNull();
-    expect(testStorage!.storage.device.get("fleet-console.commanderTab.sort")).toBeNull();
-
-    // Switch A -> B: B sees defaults and zero A leakage
-    act(() => {
-      switchTo(storeB);
-    });
-    expect(foldsProbe.current()).toEqual({ fresh: false, done: false, settled: false });
-    expect(sortProbe.current()).toEqual({ key: "activity", direction: "desc", answerFirst: true, grouped: false });
-    expect(storeB.storage.get("fleet-console.commanderTab.folds")).toBeNull();
-    expect(storeB.storage.get("fleet-console.commanderTab.sort")).toBeNull();
-
-    // Hydrating Server B global settings updates only Server B's folds/sort and storage
-    const betaFolds = { fresh: true, done: false, settled: true };
-    const betaSort = { key: "due" as const, direction: "asc" as const, answerFirst: true, grouped: true };
-    act(() => {
-      hydrateGlobalSettings(
-        { commanderFolds: betaFolds, commanderSort: betaSort } as unknown as GlobalSettingsState,
-        storeB,
-      );
-    });
-    expect(foldsProbe.current()).toEqual(betaFolds);
-    expect(sortProbe.current()).toEqual(betaSort);
-    expect(storeB.storage.get("fleet-console.commanderTab.folds")).toContain("\"settled\":true");
-    expect(storeB.storage.get("fleet-console.commanderTab.sort")).toContain("\"key\":\"due\"");
-    expect(readFolds(storeA)).toEqual({ fresh: false, done: true, settled: false });
-    expect(readSort(storeA)).toEqual(alphaSort);
-
-    // Switch B -> A: A's retained folds & sort return immediately
-    act(() => {
-      switchTo(storeA);
-    });
-    expect(foldsProbe.current()).toEqual({ fresh: false, done: true, settled: false });
-    expect(sortProbe.current()).toEqual(alphaSort);
-
-    // Cold reload of Server A on the same ScreenStorage restores A's folds & sort from server.storage
-    storeA.dispose();
-    testStorage!.storage.flush();
-    const storeAReloaded = makeServer("srv-a");
-    act(() => {
-      switchTo(storeAReloaded);
-    });
-    expect(foldsProbe.current()).toEqual({ fresh: false, done: true, settled: false });
-    expect(sortProbe.current()).toEqual(alphaSort);
-  });
-
-  it("retains workspace:commander-expansion open set and keepExpanded per server in server.storage across A -> B -> A and cold reload", () => {
+  it("retains workspace:commander-expansion open set per server in server.storage across A -> B -> A and cold reload", () => {
     const storeA = makeServer("srv-a");
     const storeB = makeServer("srv-b");
     storeA.storage.set("fleet-console.sidebar.commanderSections.collapsed", "[\"legacy\"]");
@@ -411,57 +329,54 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     act(() => {
       bindActiveServerForTest(storeA);
     });
-    const keepProbe = mountProbe(() => useCommanderKeepExpanded());
     const openProbe = mountProbe(() => useCommanderExpanded());
 
     // Creating A's bucket drops the legacy sections key from A's storage
     expect(storeA.storage.get("fleet-console.sidebar.commanderSections.collapsed")).toBeNull();
 
     act(() => {
-      setCommanderKeepExpanded(true);
       ensureCommanderExpanded("cmd-alpha-1");
-      noteCommanderNavigated("cmd-alpha-2", true);
+      noteCommanderNavigated("cmd-alpha-2");
     });
-    expect(keepProbe.current()).toBe(true);
     expect([...openProbe.current()]).toEqual(["cmd-alpha-1", "cmd-alpha-2"]);
-    expect(storeA.storage.get("fleet-console.commanderTab.keepExpanded")).toBe("true");
     expect(storeA.storage.get("fleet-console.sidebar.commanderExpanded")).toContain("cmd-alpha-2");
-    expect(testStorage!.storage.device.get("fleet-console.commanderTab.keepExpanded")).toBeNull();
     expect(testStorage!.storage.device.get("fleet-console.sidebar.commanderExpanded")).toBeNull();
 
-    // Switch A -> B: B starts clean with zero A expansion or keepExpanded leakage
+    // Switch A -> B: B starts clean with zero A expansion leakage
     act(() => {
       switchTo(storeB);
     });
-    expect(keepProbe.current()).toBe(false);
     expect(openProbe.current().size).toBe(0);
 
-    // Mutate distinct expansion on B and hydrate B's settings
+    // Mutate distinct expansion on B
     act(() => {
       ensureCommanderExpanded("cmd-beta-1");
-      hydrateGlobalSettings({ commanderKeepExpanded: true } as unknown as GlobalSettingsState, storeB);
     });
-    expect(keepProbe.current()).toBe(true);
     expect([...openProbe.current()]).toEqual(["cmd-beta-1"]);
     expect([...readCommanderExpanded(storeA)]).toEqual(["cmd-alpha-1", "cmd-alpha-2"]);
 
-    // Switch B -> A: A's retained expansion set & keepExpanded return cleanly
+    // Switch B -> A: A's retained expansion set returns cleanly
     act(() => {
       switchTo(storeA);
     });
-    expect(keepProbe.current()).toBe(true);
     expect([...openProbe.current()]).toEqual(["cmd-alpha-1", "cmd-alpha-2"]);
     expect(openProbe.current().has("cmd-beta-1")).toBe(false);
-    expect(readCommanderKeepExpanded(storeB)).toBe(true);
 
-    // Cold reload of Server A restores both open set & keepExpanded from server.storage
+    // Cold reload of Server A restores open set from server.storage, and reselect still toggles collapse/expand
     storeA.dispose();
     testStorage!.storage.flush();
     const storeAReloaded = makeServer("srv-a");
     act(() => {
       switchTo(storeAReloaded);
     });
-    expect(keepProbe.current()).toBe(true);
+    expect([...openProbe.current()]).toEqual(["cmd-alpha-1", "cmd-alpha-2"]);
+    act(() => {
+      reselectCommander("cmd-alpha-2");
+    });
+    expect([...openProbe.current()]).toEqual(["cmd-alpha-1"]);
+    act(() => {
+      reselectCommander("cmd-alpha-2");
+    });
     expect([...openProbe.current()]).toEqual(["cmd-alpha-1", "cmd-alpha-2"]);
   });
 
@@ -543,47 +458,6 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     })).toEqual(["obj-shared"]);
     expect(getIdleArrivalIds(storeA).has("obj-shared")).toBe(true);
     expect(getIdleArrivalIds(storeB).has("obj-shared")).toBe(false);
-  });
-
-  it("isolates workspace:group-collapse per server in server.storage, lazily ignores legacy minimized field, and scopes forgetTheaterGroupCollapse to the target server", () => {
-    const storeA = makeServer("srv-a");
-    const storeB = makeServer("srv-b");
-
-    storeA.storage.set(
-      "fleet-console.canvas.theater-shared",
-      JSON.stringify({ collapsedGroups: ["grp-alpha-1", "grp-alpha-2"], minimized: true }),
-    );
-    storeB.storage.set(
-      "fleet-console.canvas.theater-shared",
-      JSON.stringify({ collapsedGroups: ["grp-beta-1"], minimized: ["legacy"] }),
-    );
-
-    act(() => {
-      bindActiveServerForTest(storeA);
-    });
-    expect(getTheaterGroupCollapse("theater-shared")).toEqual({
-      collapsedGroups: ["grp-alpha-1", "grp-alpha-2"],
-    });
-
-    // Switch A -> B: same theaterId returns only B's collapsedGroups
-    act(() => {
-      switchTo(storeB);
-    });
-    expect(getTheaterGroupCollapse("theater-shared")).toEqual({
-      collapsedGroups: ["grp-beta-1"],
-    });
-
-    // Forgetting on B clears only B's key and leaves A untouched
-    forgetTheaterGroupCollapse("theater-shared");
-    expect(getTheaterGroupCollapse("theater-shared")).toEqual({ collapsedGroups: [] });
-
-    // Switch B -> A: A's collapsedGroups remain intact
-    act(() => {
-      switchTo(storeA);
-    });
-    expect(getTheaterGroupCollapse("theater-shared")).toEqual({
-      collapsedGroups: ["grp-alpha-1", "grp-alpha-2"],
-    });
   });
 
   it("retains workspace:command-board open & commodore filter per server, keeps viewMode in storage.device, and ignores cross-server conversation-surface switch notifications", () => {
@@ -860,10 +734,6 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
       lightMotion: false,
       avatarFuzz: 1.05,
       commodoreComposerChipsExpanded: false,
-      commanderSort: null,
-      commanderFolds: null,
-      commanderKeepExpanded: null,
-      commanderShowSettled: null,
       conversationView: null,
       lowerUnfocusedFrameRate: true,
       taskforceBubbleColor: false,
@@ -905,79 +775,45 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
       hydrateGlobalSettings(makeBaseSettings(), storeB);
     });
 
-    const sortFirst = { key: "name" as const, direction: "asc" as const, answerFirst: false, grouped: false };
-    const sortSecond = { key: "due" as const, direction: "desc" as const, answerFirst: true, grouped: true };
-
     // Two rapid edits on Server A while the first PUT is still in flight
     act(() => {
-      setSort(sortFirst);
-      setSort(sortSecond);
+      setGroupConversationView("ledger");
+      setGroupConversationView("chat");
     });
     expect(alphaPuts).toHaveLength(1);
-    expect(alphaPuts[0]!.body.commanderSort).toEqual(sortFirst);
-    expect(readSort(storeA)).toEqual(sortSecond);
+    expect(alphaPuts[0]!.body.conversationView).toBe("ledger");
+    expect(readGroupConversationView(storeA)).toBe("chat");
 
     // Switch A -> B BEFORE the first PUT settles
     act(() => {
       switchTo(storeB);
     });
-    expect(readSort()).toEqual({ key: "activity", direction: "desc", answerFirst: true, grouped: false });
+    expect(readGroupConversationView()).toBe("chat");
 
     // Resolve Server A's 1st PUT while Server B is active -> queued 2nd intent MUST flush to Server A (0 PUTs to B)
     await act(async () => {
-      alphaPuts[0]!.resolve(Response.json({ state: makeBaseSettings({ commanderSort: sortFirst }) }));
+      alphaPuts[0]!.resolve(Response.json({ state: makeBaseSettings({ conversationView: "ledger" }) }));
       await Promise.resolve();
       await Promise.resolve();
       await Promise.resolve();
     });
     await vi.waitFor(() => expect(alphaPuts).toHaveLength(2));
-    expect(alphaPuts[1]!.body.commanderSort).toEqual(sortSecond);
+    expect(alphaPuts[1]!.body.conversationView).toBe("chat");
     expect(betaPuts).toHaveLength(0);
 
     // Resolve Server A's 2nd PUT while still on B
     await act(async () => {
-      alphaPuts[1]!.resolve(Response.json({ state: makeBaseSettings({ commanderSort: sortSecond }) }));
+      alphaPuts[1]!.resolve(Response.json({ state: makeBaseSettings({ conversationView: "chat" }) }));
       await Promise.resolve();
       await Promise.resolve();
     });
 
-    // Switch B -> A: Server A retains and persisted the 2nd intent instead of reverting to sortFirst
+    // Switch B -> A: Server A retains and persisted the 2nd intent instead of reverting to ledger
     act(() => {
       switchTo(storeA);
     });
-    expect(readSort()).toEqual(sortSecond);
+    expect(readGroupConversationView()).toBe("chat");
     expect(betaPuts).toHaveLength(0);
-  });
-
-  it("includes fleet-console.commanderTab.sort in LEGACY_SERVER_STORAGE_KEYS and migrates it for home first-paint and legacy migration", () => {
-    expect(LEGACY_SERVER_STORAGE_KEYS).toContain("fleet-console.commanderTab.sort");
-    expect(isLegacyServerStorageKey("fleet-console.commanderTab.sort")).toBe(true);
-
-    const legacySort = JSON.stringify({ key: "due", direction: "asc", answerFirst: false, grouped: true });
-    const backing = new Map<string, string>([
-      ["fleet-console.commanderTab.sort", legacySort],
-    ]);
-    const fakeWebStorage: Storage = {
-      get length() { return backing.size; },
-      clear() { backing.clear(); },
-      getItem(key: string) { return backing.get(key) ?? null; },
-      key(index: number) { return [...backing.keys()][index] ?? null; },
-      removeItem(key: string) { backing.delete(key); },
-      setItem(key: string, value: string) { backing.set(key, value); },
-    };
-
-    const migration = migrateLegacyServerStorage("rem-upgrade", { storage: fakeWebStorage });
-    expect(migration.skipped).toBe(false);
-    expect(migration.migratedKeys).toContain("fleet-console.commanderTab.sort");
-    expect(backing.get(serverStorageKey("rem-upgrade", "fleet-console.commanderTab.sort"))).toBe(legacySort);
-    expect(backing.get("fleet-console.commanderTab.sort")).toBe(legacySort);
-
-    // Home server first-paint read lazily copies legacy commanderTab.sort without flashing default
-    const deviceBackend = createFakeDeviceStorage({ "fleet-console.commanderTab.sort": legacySort });
-    const storage = createScreenStorage({ backend: deviceBackend });
-    cleanups.push(() => storage.dispose());
-    expect(storage.forServer("home-upgrade", true).get("fleet-console.commanderTab.sort")).toBe(legacySort);
-    expect(storage.forServer("rem-fresh", false).get("fleet-console.commanderTab.sort")).toBeNull();
   });
 
   it("retains execution:conversation-view per server across A -> B -> A and syncs per-server global settings without cross-server leakage", async () => {
@@ -990,10 +826,6 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
       lightMotion: false,
       avatarFuzz: 1.05,
       commodoreComposerChipsExpanded: false,
-      commanderSort: null,
-      commanderFolds: null,
-      commanderKeepExpanded: null,
-      commanderShowSettled: null,
       conversationView: null,
       lowerUnfocusedFrameRate: true,
       taskforceBubbleColor: false,

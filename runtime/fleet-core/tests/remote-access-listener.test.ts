@@ -18,7 +18,7 @@ import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR, API_CONTRACT_PATH } from "@flee
 import { CONSOLE_ROSTER_PATH, UNIFIED_SIDEBAR_PATH, isConsoleRosterSummary, isUnifiedSidebarLayout } from "@fleet-console/protocol/desktop/console-section";
 import { CONSOLE_SIDEBAR_PATH, SIDEBAR_OPERATIONS } from "@fleet-console/protocol/desktop/sidebar";
 import { FROZEN_LEGACY_ROSTER_PATH, FROZEN_SIDEBAR_ROUTES } from "../features/remote-access/host/frozen-sidebar-routes.js";
-import { consoleRosterCommanders, consoleRosterLook, consoleRosterPreview, consoleRosterRun, consoleRosterSections, rosterCommanderIncluded, ROSTER_SORT_DEFAULT, type RosterCommanderSource } from "../features/commodore/host/roster.js";
+import { consoleRosterCommanders, consoleRosterLook, consoleRosterPreview, consoleRosterRun, consoleRosterSections, rosterCommanderIncluded, type RosterCommanderSource } from "../features/commodore/host/roster.js";
 import { normalizeFingerprint } from "../features/remote-access/host/remote-identity.js";
 import { parseAccessLink } from "../features/remote-access/host/access-link.js";
 import { createConsoleServer, type ConsoleServer, type ConsoleServerDeps } from "../core/host/bootstrap/server.js";
@@ -403,7 +403,9 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     expect((await remoteRequest(fixture, "POST", `${sidebar}alias`, edit, paired)).status).toBe(200);
     expect(JSON.parse((await remoteRequest(fixture, "GET", `${sidebar}runtime`, undefined, paired)).body).commodores[0].name).toBe("미전환 편집");
     expect((await remoteRequest(fixture, "GET", `${sidebar}runtime`)).status).toBe(401);
-    expect((await remoteRequest(fixture, "POST", `${sidebar}saveSettings`, JSON.stringify({ remoteAccess: { enabled: false } }), paired)).status).toBe(400);
+    const retiredSave = await remoteRequest(fixture, "POST", `${sidebar}saveSettings`, JSON.stringify({ remoteAccess: { enabled: false } }), paired);
+    expect(retiredSave.status).toBe(410);
+    expect(JSON.parse(retiredSave.body)).toMatchObject({ error: "feature_retired_update_required", operation: "saveSettings" });
     // 전체 목록은 예전 40명 cap과 한 페이지 20명을 넘겨도 끝까지 읽힌다. 목표 생성은 허용 경로가 아니다.
     expect((await remoteRequest(fixture, "POST", `${sidebar}create`, JSON.stringify({ commodoreId, title: "금지된 새 목표" }), paired)).status).toBe(401);
     const ownerIds = [commodoreId];
@@ -971,21 +973,23 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
       expect(JSON.parse(response.body), `${method} ${targetPath}`).toEqual({ error: "unauthorized" });
     }
 
-    // 살아 있는 full 세션에서도 console-roster 하위 3개 핸들러가 접두 일치로 /extra를 받지 않아야 한다.
+    // 살아 있는 full 세션에서도 console-roster 하위 2개 핸들러가 접두 일치로 /extra를 받지 않아야 한다.
     for (const [method, targetPath, body] of [
       ["GET", "/api/v1/console-roster/runtime/extra", undefined],
       ["GET", "/api/v1/console-roster/changes/extra", undefined],
-      ["POST", "/api/v1/console-roster/preferences/extra", "{}"],
     ] as const) {
       expect((await remoteRequest(fixture, method, targetPath, body, fullSession, originHeaders)).status, `${method} ${targetPath}`).toBe(404);
     }
   });
 
-  it("matches the frozen 18 sidebar routes exactly against protocol SIDEBAR_OPERATIONS", () => {
+  it("matches the frozen 18 sidebar routes against protocol SIDEBAR_OPERATIONS plus retired compat ops", () => {
     const protocolEntries = Object.entries(SIDEBAR_OPERATIONS);
     expect(FROZEN_SIDEBAR_ROUTES.size).toBe(18);
     expect(FROZEN_LEGACY_ROSTER_PATH).toBe(CONSOLE_ROSTER_PATH);
-    expect(protocolEntries.map(([op]) => `${CONSOLE_SIDEBAR_PATH}${op}`).sort()).toEqual([...FROZEN_SIDEBAR_ROUTES.keys()].sort());
+    const activeFrozen = [...FROZEN_SIDEBAR_ROUTES.entries()].filter(([, spec]) => !spec.retired);
+    const retiredFrozen = [...FROZEN_SIDEBAR_ROUTES.entries()].filter(([, spec]) => spec.retired);
+    expect(activeFrozen.map(([route]) => route).sort()).toEqual(protocolEntries.map(([op]) => `${CONSOLE_SIDEBAR_PATH}${op}`).sort());
+    expect(retiredFrozen.map(([, spec]) => spec.operation).sort()).toEqual(["groupCreate", "saveSettings"]);
     for (const [operation, spec] of protocolEntries) {
       const frozen = FROZEN_SIDEBAR_ROUTES.get(`${CONSOLE_SIDEBAR_PATH}${operation}`);
       expect(frozen, operation).toEqual({
@@ -1517,10 +1521,10 @@ async function bootFixture(dir: string, dataRoot: string, consoleDataDir: string
 
 describe("console roster commanders", () => {
   const source = (patch: Partial<RosterCommanderSource> & Pick<RosterCommanderSource, "id">): RosterCommanderSource => ({
-    title: patch.title ?? patch.id, createdAt: 1, activityAt: 1, dueDate: null, order: 0, groupId: null, done: 1, total: 4, run: "quiet", waiting: false, ...patch,
+    title: patch.title ?? patch.id, activityAt: 1, done: 1, total: 4, run: "quiet", waiting: false, ...patch,
   });
 
-  it("keeps in-progress rows in sidebar order, within the contract", () => {
+  it("keeps in-progress rows in fixed waiting-first progress-desc order, within the contract", () => {
     expect(rosterCommanderIncluded({ removed: false, archived: false, done: false, fresh: true, personWaiting: false })).toBe(false);
     expect(rosterCommanderIncluded({ removed: false, archived: false, done: false, fresh: true, personWaiting: true })).toBe(true);
     expect(rosterCommanderIncluded({ removed: false, archived: false, done: true, fresh: false, personWaiting: false })).toBe(false);
@@ -1532,24 +1536,20 @@ describe("console roster commanders", () => {
     expect(consoleRosterPreview("알\u0000겠어")).toBe("알겠어");
     expect(consoleRosterPreview("\u0000")).toBeUndefined();
 
-    const waiting = source({ id: "old", activityAt: 10, waiting: true, run: "waiting", done: 2, total: 5 });
-    const recent = source({ id: "new", activityAt: 20, title: `줄\n${"가".repeat(200)}` });
-    const ordered = consoleRosterCommanders([recent, waiting], [], ROSTER_SORT_DEFAULT);
-    expect(ordered.commanders.map((row) => row.id)).toEqual(["old", "new"]);
-    expect(ordered.commanders[0]).toMatchObject({ done: 2, total: 5, run: "waiting" });
-    expect(ordered.commanders[1]?.title.length).toBeLessThanOrEqual(120);
-    expect(ordered.commanders[1]?.title).not.toMatch(/[\n\u0000]/u);
+    const waiting = source({ id: "old", activityAt: 10, waiting: true, run: "waiting", done: 1, total: 5 });
+    const higherProgress = source({ id: "high", activityAt: 5, done: 3, total: 4 });
+    const recent = source({ id: "new", activityAt: 20, title: `줄\n${"가".repeat(200)}`, done: 1, total: 4 });
+    const noMissions = source({ id: "none", activityAt: 30, done: 0, total: 0 });
+    const ordered = consoleRosterCommanders([noMissions, recent, higherProgress, waiting]);
+    expect(ordered.commanders.map((row) => row.id)).toEqual(["old", "high", "new", "none"]);
+    expect(ordered.commanders[0]).toMatchObject({ done: 1, total: 5, run: "waiting" });
+    expect(ordered.commanders[2]?.title.length).toBeLessThanOrEqual(120);
+    expect(ordered.commanders[2]?.title).not.toMatch(/[\n\u0000]/u);
 
-    const many = consoleRosterCommanders(Array.from({ length: 9 }, (_, index) => source({ id: `c${index}`, activityAt: index })), [], ROSTER_SORT_DEFAULT);
+    const many = consoleRosterCommanders(Array.from({ length: 9 }, (_, index) => source({ id: `c${index}`, activityAt: index })));
     expect(many.commanders.map((row) => row.id)).toEqual(["c8", "c7", "c6", "c5", "c4", "c3", "c2", "c1"]);
     expect(many.moreCommanders).toBe(1);
-    const grouped = consoleRosterCommanders(
-      [source({ id: "a", groupId: "ga", activityAt: 50 }), source({ id: "b", groupId: "gb", activityAt: 10 })],
-      [{ id: "ga", order: 1, createdAt: 1 }, { id: "gb", order: 0, createdAt: 1 }],
-      { ...ROSTER_SORT_DEFAULT, grouped: true },
-    );
-    expect(grouped.commanders.map((row) => row.id)).toEqual(["b", "a"]);
-    expect(consoleRosterCommanders([source({ id: "face", look: { base: 4, tone: "teal" } })], [], ROSTER_SORT_DEFAULT).commanders[0]?.look).toEqual({ base: 4, tone: "teal" });
+    expect(consoleRosterCommanders([source({ id: "face", look: { base: 4, tone: "teal" } })]).commanders[0]?.look).toEqual({ base: 4, tone: "teal" });
     expect(consoleRosterLook(null)).toBeNull();
     expect(consoleRosterLook({ base: -1, tone: null })).toBeNull();
     expect(consoleRosterSections(undefined)).toEqual({});

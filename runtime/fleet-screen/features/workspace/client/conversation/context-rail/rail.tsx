@@ -15,7 +15,7 @@ import "./context-rail.css";
 export type Translate = ReturnType<typeof useT>;
 
 const EMPTY_EXTRAS: readonly ContextRailExtraItem[] = [];
-const CHILD_MENU_SELECTOR = ".commodore-routines-menu, .commodore-routines-scrim, .commander-tab-menu, .objectives-menu, .avatar-editor-popover";
+const CHILD_MENU_SELECTOR = ".commodore-routines-menu, .commodore-routines-scrim, .objectives-menu, .avatar-editor-popover";
 const NESTED_OVERLAY_SELECTOR = `${CHILD_MENU_SELECTOR}, [role='menu'], [role='dialog'], [data-popup-mode='modal']`;
 
 /**

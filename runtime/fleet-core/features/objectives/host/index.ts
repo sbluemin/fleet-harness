@@ -1,6 +1,6 @@
 export { createObjectiveStorage } from "./storage.js";
 
-import { OBJECTIVE_GROUP_REMOVED_EVENT_CHANNEL, OBJECTIVE_GROUPED_EVENT_CHANNEL, OBJECTIVE_LAUNCH_CHANGED_EVENT_CHANNEL, type ObjectiveGroupedEvent } from "@fleet-console/protocol/features/objectives/shared/records/types";
+import { OBJECTIVE_LAUNCH_CHANGED_EVENT_CHANNEL } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { CommodoreBoardAdapter, CommodoreBoardMemoryEvidence } from "../shared/commodore-board.js";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ObjectivesFeatureDeps } from "./deps.js";
@@ -23,7 +23,7 @@ export { FLEET_COMMANDER_MCP_SERVER, FLEET_MEMBER_MCP_SERVER } from "./objective
  * 목표 — Theater 의 에이전트 Objective 하나하나가 목표다.
  *
  * 목표와 실행 신분은 사령관의 `objectives/<목표>/objective.json`에 함께 산다.
- * Objective은 실행·화면 호환을 위한 메모리 어댑터다. 목록의 그룹은 Objective 그룹 그 자체이고, 변경은 전부 `objectives:objective` 사건으로 브라우저에 닿는다.
+ * Objective은 실행·화면 호환을 위한 메모리 어댑터이고, 변경은 전부 `objectives:objective` 사건으로 브라우저에 닿는다.
  * 목표를 수행하는 세션은 역할 서버 하나만 받는다 — 지휘관은 `fleet-commander` 로, 구성원은 `fleet-member` 로.
  * 보드는 `console_objectives`(목록 화면)·`console_objectives_detail`(목표 화면)로,
  * 사령관 세션은 같은 보드를 `fleet-commodore` 의 성격별 `objective_*` 도구로 쓴다.
@@ -110,21 +110,6 @@ export function createObjectivesFeature(deps: ObjectivesFeatureDeps) {
     on("objective:renamed", (objectiveId) => launch.objectiveRecordChanged(objectiveId));
     // 사람이 채팅 화면에서 모델을 바꾸거나 옛 터미널 목표가 채팅으로 채택·재개돼도 명단은 지금 세션 좌표를 말해야 한다 — 지휘관이든 구성원이든 그 목표를 다시 방송한다.
     on(OBJECTIVE_LAUNCH_CHANGED_EVENT_CHANNEL, (objectiveId) => launch.objectiveRecordChanged(objectiveId));
-    // 목표의 그룹은 지휘관 Objective 의 그룹이다 — 옮겨지면(사이드바·목표 화면) 담당이 따라가고 화면을 다시 방송한다.
-    on(OBJECTIVE_GROUPED_EVENT_CHANNEL, (_objectiveId, payload) => {
-      const event = payload as Partial<ObjectiveGroupedEvent>;
-      if (typeof event.commodoreId !== "string" || typeof event.theaterId !== "string" || (event.groupId !== null && typeof event.groupId !== "string")) return;
-      launch.objectiveRecordGrouped(event as ObjectiveGroupedEvent);
-    });
-    // 개시 전 목표와 후속 배치의 그룹은 저장 레코드에만 있다 — 그룹이 지워지면 미분류로 비우고, 기동 때는 이미 지워진 그룹을 가리키는 옛 레코드를 고쳐 쓴다.
-    registerCleanup(deps.events.subscribe(OBJECTIVE_GROUP_REMOVED_EVENT_CHANNEL, (payload) => {
-      const event = payload as { groupId?: unknown; commodoreId?: unknown };
-      if (typeof event.groupId !== "string" || typeof event.commodoreId !== "string") return;
-      try { store.releaseGroups({ commodoreId: event.commodoreId, groupId: event.groupId }); }
-      catch (error) { console.warn(`[objectives] group release failed: ${error instanceof Error ? error.message : String(error)}`); }
-    }));
-    try { store.releaseGroups(); }
-    catch (error) { console.warn(`[objectives] group heal skipped: ${error instanceof Error ? error.message : String(error)}`); }
 
     migrateRemoved();
     // 기동 시 보관되지 않은 진행 중/대기 목표 세션은 다음 열기에서 새 세션으로 열리도록 표시한다.

@@ -285,7 +285,7 @@ describe("console terminal observability", () => {
         const storage = createObjectiveStorage({ directory, stateStore, owners: () => [{ directory: objectivesDir, commodoreId: ownerId, legacyTheaterId: workspaceHash(cwd), legacyCwd: cwd, theaterIdOf: (value: string) => workspaceHash(value) }] });
         storage.load();
         storage.save({ version: STATE_VERSION, objectiveRecords: [] });
-        storage.board.save(ownerId, { id: "11111111-1111-4111-8111-111111111111", cwd, commodoreId: ownerId, theaterId: workspaceHash(cwd), pending: true, title: "Owned objective", rank: 0, note: "", enlisted: true, missions: [], groupId: null, session: { sessionName: "owned-1-cmdr" }, ts: { createdAt: 1, updatedAt: 1 } });
+        storage.board.save(ownerId, { id: "11111111-1111-4111-8111-111111111111", cwd, commodoreId: ownerId, theaterId: workspaceHash(cwd), pending: true, title: "Owned objective", rank: 0, note: "", enlisted: true, missions: [], session: { sessionName: "owned-1-cmdr" }, ts: { createdAt: 1, updatedAt: 1 } });
       },
     });
     const post = async <T = unknown>(pathname: string, body: unknown): Promise<T> => {
@@ -335,7 +335,6 @@ describe("console terminal observability", () => {
         const storage = createObjectiveStorage({ directory, stateStore, owners: () => [owner, keptOwner].map((id) => ({ commodoreId: id, directory: path.join(entities.dirOf(id)!, "objectives"), legacyCwd: theater, legacyTheaterId: workspaceHash(theater), theaterIdOf: workspaceHash })) });
         storage.load();
         storage.save({ version: STATE_VERSION, objectiveRecords: [active, records(keptId, keptOwner)],
-          groups: [{ id: "owned-group", commodoreId: owner, theaterId: workspaceHash(theater), name: "Owned", color: "blue", order: 0, createdAt: 1 }],
           deletionTombstones: [{ deletionId: "closed-tombstone", kind: "objectiveRecord", targetId: closedId, objectiveRecord: records(closedId), deletedAt: Date.now(), expiresAt: Date.now() + 60_000 }],
         }, [{ archiveId: "archived-entry", archivedAt: 2, objectiveRecord: records(archivedId) }]);
         write(path.join(directory, "settings.json"), { version: 1, commodoreOrder: [owner, keptOwner], commodoreSidebar: { sections: [{ id: activeId, name: "Kept section", collapsed: true }], membership: { [owner]: activeId, [keptOwner]: activeId }, unsectionedCollapsed: false }, agent: { claudeCodeCommodoreSubagents: { [owner]: true, [keptOwner]: true }, commodoreSettingsMigrated: { [owner]: true, [keptOwner]: true } } });
@@ -1178,7 +1177,7 @@ describe("console static and terminal ticket boundary", () => {
     expect(await sessionIds()).toEqual(sessionsBefore);
     expect(JSON.parse(fs.readFileSync(path.join(ownerRoot, ownerId, "objectives/commander-1/objective.json"), "utf8"))).toEqual(saved);
 
-    // 사령관 생성·그룹·다중 작업 범위는 같은 서버 writer를 지나며 기존 목표 위치와 파일을 건드리지 않는다.
+    // 사령관 생성·다중 작업 범위는 같은 서버 writer를 지나며 기존 목표 위치와 파일을 건드리지 않는다.
     const post = async <T = unknown>(route: string, body: unknown): Promise<T> => {
       const response = await fetch(`${origin}/api/v1/${route}`, { method: "POST", headers: { "Content-Type": "application/json", origin }, body: JSON.stringify(body) });
       expect(response.ok).toBe(true);
@@ -1187,10 +1186,6 @@ describe("console static and terminal ticket boundary", () => {
     const fresh = await post<{ commodoreId: string; commodore: { theaters: unknown[] } }>("commodore/create", { alias: "Fresh" });
     expect(fresh.commodore.theaters).toEqual([]);
     const freshId = fresh.commodoreId;
-    const group = await post<{ group: { commodoreId: string } }>("objectives/records/groups", { commodoreId: freshId, name: "Independent", color: "blue" });
-    expect(group.group.commodoreId).toBe(freshId);
-    const groups = await getJson(`${origin}/api/v1/objectives/records/groups?commodoreId=${freshId}`) as { groups: unknown[] };
-    expect(groups.groups).toEqual([group.group]);
     const addFolder = async (cwd: string) => {
       const { folderGrantId } = await post<{ folderGrantId: string }>("theaters/folder-grants", { path: cwd });
       return post<{ commodore: { theaters: unknown[] } }>("commodore/theaters/add", { commodoreId: freshId, folderGrantId });

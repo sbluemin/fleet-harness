@@ -32,16 +32,11 @@ export function MobileCommodoreSessions({ commodoreId, leave }: { readonly commo
   const clusterIndex = useClusterIndex();
   const { rows } = useMobileAttention(state, commodoreId);
   const commanderRows = useCommanderRows(commodoreId, null);
-  // 폰은 두 입구를 나눈다 — 사령관의 직접 질문은 띠에만, 시작 전·완료 목표는 통합 지휘판에서 관리하므로 여기서는 진행·검토 중인 지휘관만 보여 준다.
-  const nonCommodore = commanderRows.sorted.filter((item) => !item.row.commodore);
-  const freshCount = nonCommodore.filter((item) => isNotStartedRow(item.row)).length;
-  const doneCount = nonCommodore.filter((item) => item.row.glyph === "done").length;
-  const sorted = nonCommodore.filter((item) => !isNotStartedRow(item.row) && item.row.glyph !== "done");
+  // 폰은 사령관의 직접 질문만 띠에 두고, 시작 전·진행·검토·완료 지휘관은 고정 정렬 하나의 목록으로 보여 준다.
+  const sorted = commanderRows.sorted.filter((item) => !item.row.commodore);
+  const freshCount = sorted.filter((item) => isNotStartedRow(item.row)).length;
+  const doneCount = sorted.filter((item) => item.row.glyph === "done").length;
   const commanderClusterIds = new Set(sorted.map((item) => item.layout.cluster.id));
-  const sections = commanderRows.sections
-    .filter((section) => section.fold === null)
-    .map((section) => ({ ...section, rows: section.rows.filter((item) => commanderClusterIds.has(item.layout.cluster.id)) }))
-    .filter((section) => section.rows.length > 0);
   const attention = rows.filter((row) => row.kind !== "objectiveRecord")
     .filter((row) => row.kind === "approval" || !row.clusterId || !commanderClusterIds.has(row.clusterId));
   const settledSummary = [
@@ -75,7 +70,7 @@ export function MobileCommodoreSessions({ commodoreId, leave }: { readonly commo
           </MobileMarkedRow>)}
         </div>
       </> : null}
-      <MobileCommanderList key={commodoreId} rows={{ ...commanderRows, sorted, sections }} leave={leave} hasAttention={attention.length > 0} />
+      <MobileCommanderList key={commodoreId} rows={{ sorted }} leave={leave} hasAttention={attention.length > 0} />
       {commandBoardEnabled ? (
         <button
           type="button"

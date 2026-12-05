@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 
-import { deletionObjectiveRecords, type DurableDeletionTombstone, type DurableObjectiveGroup } from "./durable-state.js";
+import { deletionObjectiveRecords, type DurableDeletionTombstone } from "./durable-state.js";
 import type { ArchivedObjective } from "./objective-archive-storage.js";
 import type { ObjectiveRecord, ObjectiveRecordsStore } from "../../objectives/host/records/objective-records-domain.js";
 import { DELETION_GRACE_MS } from "../../objectives/host/records/objective-records-domain.js";
@@ -143,7 +143,6 @@ export function createDeferredDeletionCoordinator(deps: DeferredDeletionCoordina
     const restoredNodes = deletionObjectiveRecords(tombstone);
     const assertOwners = () => {
       for (const node of restoredNodes) deps.assertOwnerMutable?.(node.commodoreId);
-      if (tombstone.kind === "theater") for (const group of tombstone.groups) deps.assertOwnerMutable?.(group.commodoreId);
     };
     assertOwners();
     const archivedIds = new Set(Object.keys(tombstone.archived ?? {}));
@@ -170,20 +169,16 @@ export function createDeferredDeletionCoordinator(deps: DeferredDeletionCoordina
 
     assertOwners();
     if (!tombstones.includes(tombstone)) throw new DeferredDeletionError(409, "restore_conflict");
-    if (tombstone.objectiveRecords.some((objectiveRecord) => deps.objectiveRecords.get(objectiveRecord.id) || archives.some((entry) => entry.objectiveRecord.id === objectiveRecord.id))
-      || hasGroupConflict(tombstone.groups, deps.objectiveRecords.listAllGroups())) {
+    if (tombstone.objectiveRecords.some((objectiveRecord) => deps.objectiveRecords.get(objectiveRecord.id) || archives.some((entry) => entry.objectiveRecord.id === objectiveRecord.id))) {
       throw new DeferredDeletionError(409, "restore_conflict");
     }
     const previousObjectiveRecords = deps.objectiveRecords.list();
-    const previousGroups = deps.objectiveRecords.listAllGroups();
     const nextTombstones = tombstones.filter((item) => item.deletionId !== deletionId);
     deps.objectiveRecords.replace([...previousObjectiveRecords, ...activeRestores]);
-    deps.objectiveRecords.replaceGroups([...previousGroups, ...tombstone.groups]);
     try {
       deps.save(nextTombstones, [...archives, ...restoredArchives]);
     } catch (error) {
       deps.objectiveRecords.replace(previousObjectiveRecords);
-      deps.objectiveRecords.replaceGroups(previousGroups);
       throw error;
     }
     tombstones = nextTombstones;
@@ -300,9 +295,4 @@ function toReceipt(tombstone: DurableDeletionTombstone): DeferredDeletionReceipt
     expiresAt: tombstone.expiresAt,
     archivedObjectiveCount: Object.keys(tombstone.archived ?? {}).length,
   };
-}
-
-function hasGroupConflict(groups: readonly DurableObjectiveGroup[], existing: readonly DurableObjectiveGroup[]): boolean {
-  const existingIds = new Set(existing.map((group) => group.id));
-  return groups.some((group) => existingIds.has(group.id));
 }

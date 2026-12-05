@@ -2,7 +2,7 @@ import { parseConsoleUpdateFailureReason, parseConsoleUpdateOldConsoleEnding } f
 import { parseConsoleLifecycleWait } from "@fleet-console/protocol/lifecycle/wait";
 import { requestServer } from "../runtime/server-bucket.js";
 import type { ServerStore } from "../runtime/server-store.js";
-import type { ConsoleUpdateApplyFailureProgress, ConsoleUpdateApplyAcceptedResponse, ConsoleUpdateProgress, ObjectiveGroup, ObjectiveRecord, ObserverStatus, ReleaseNoteItem, ReleaseNoteProduct, ReleaseNoteSection, ReleaseNotes, ReleaseNotesLocale, ReleaseNotesResponse } from "./types.js";
+import type { ConsoleUpdateApplyFailureProgress, ConsoleUpdateApplyAcceptedResponse, ConsoleUpdateProgress, ObjectiveRecord, ObserverStatus, ReleaseNoteItem, ReleaseNoteProduct, ReleaseNoteSection, ReleaseNotes, ReleaseNotesLocale, ReleaseNotesResponse } from "./types.js";
 
 export interface TheaterFolderListEntry {
   readonly name: string;
@@ -27,20 +27,6 @@ export interface ReleaseNotesFetchOptions {
 
 export interface ObjectivePatchClientInput {
   readonly title?: string;
-  readonly groupId?: string | null;
-}
-
-export interface ObjectiveGroupCreateInput {
-  readonly commodoreId?: string;
-  readonly theaterId?: string;
-  readonly name: string;
-  readonly color: string;
-}
-
-export interface ObjectiveGroupPatchInput {
-  readonly name?: string;
-  readonly color?: string;
-  readonly order?: number;
 }
 
 export interface DeferredDeletionReceipt {
@@ -215,61 +201,6 @@ export async function fetchObjectiveRecords(theaterId?: string | null, signal?: 
   return payload.objectiveRecords.map((objectiveRecord) => assertObjectiveRecord(objectiveRecord, response.status));
 }
 
-export async function putObjectiveOrder(theaterId: string, objectiveIds: readonly string[], targetStore?: ServerStore | null): Promise<readonly ObjectiveRecord[]> {
-  const init: RequestInit = {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ theaterId, objectiveIds }),
-  };
-  const response = await requestServer("/api/v1/objectives/records/order", init, targetStore);
-  await assertOk(response);
-  const payload = await response.json() as { readonly objectiveRecords?: unknown };
-  if (!Array.isArray(payload.objectiveRecords)) throw new ApiError(response.status, "Invalid objectives response");
-  return payload.objectiveRecords.map((objectiveRecord) => assertObjectiveRecord(objectiveRecord, response.status));
-}
-
-export async function fetchGroups(commodoreId?: string | null, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<readonly ObjectiveGroup[]> {
-  const suffix = commodoreId ? `?commodoreId=${encodeURIComponent(commodoreId)}` : "";
-  const path = `/api/v1/objectives/records/groups${suffix}`;
-  const response = await requestServer(path, { signal }, targetStore);
-  await assertOk(response);
-  const payload = await response.json() as { readonly groups?: unknown };
-  if (!Array.isArray(payload.groups)) throw new ApiError(response.status, "Invalid groups response");
-  return payload.groups.map((group) => assertObjectiveGroup(group, response.status));
-}
-
-export async function createGroup(input: ObjectiveGroupCreateInput, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<ObjectiveGroup> {
-  // 그룹은 사령관의 것이다 — 부르는 쪽이 자기 문맥의 사령관을 싣는다. Theater 에서 주인을 찾지 않는다.
-  const commodoreId = input.commodoreId ?? null;
-  if (!commodoreId) throw new Error("commodore_required");
-  const response = await requestServer("/api/v1/objectives/records/groups", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...input, commodoreId }),
-    signal,
-  }, targetStore);
-  await assertOk(response);
-  const payload = await response.json() as { readonly group?: unknown };
-  return assertObjectiveGroup(payload.group, response.status);
-}
-
-export async function updateGroup(groupId: string, patch: ObjectiveGroupPatchInput, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<ObjectiveGroup> {
-  const response = await requestServer(`/api/v1/objectives/records/groups/${encodeURIComponent(groupId)}`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(patch),
-    signal,
-  }, targetStore);
-  await assertOk(response);
-  const payload = await response.json() as { readonly group?: unknown };
-  return assertObjectiveGroup(payload.group, response.status);
-}
-
-export async function deleteGroup(groupId: string, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<void> {
-  const response = await requestServer(`/api/v1/objectives/records/groups/${encodeURIComponent(groupId)}`, { method: "DELETE", signal }, targetStore);
-  await assertOk(response);
-}
-
 export async function renameObjective(objectiveId: string, title: string, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<ObjectiveRecord> {
   return patchObjective(objectiveId, { title }, signal, targetStore);
 }
@@ -334,36 +265,9 @@ function assertObjectiveRecord(value: unknown, status: number): ObjectiveRecord 
     theaterId: payload.theaterId,
     title: payload.title,
     ...(payload),
-    // 서버가 영속한 groupId를 보존한다. null = Ungrouped 명시, undefined = 미설정(Ungrouped와 동일 취급).
-    groupId: payload.groupId === null ? null : typeof payload.groupId === "string" ? payload.groupId : undefined,
     order: typeof payload.order === "number" && Number.isInteger(payload.order) && payload.order >= 0 ? payload.order : undefined,
     ...(Array.isArray(payload.sessions) ? { sessions: payload.sessions.filter((child) => child && typeof child.id === "string" && child.id !== payload.id && child.ts && typeof child.ts.createdAt === "number" && typeof child.ts.updatedAt === "number" && !hasForbiddenBrowserPayloadKey(child)).map((child) => child) } : {}),
     ts: payload.ts,
-  };
-}
-
-function assertObjectiveGroup(value: unknown, status: number): ObjectiveGroup {
-  const payload = value as Partial<ObjectiveGroup>;
-  if (
-    !payload
-    || typeof payload.id !== "string"
-    || typeof payload.commodoreId !== "string"
-    || typeof payload.theaterId !== "string"
-    || typeof payload.name !== "string"
-    || typeof payload.color !== "string"
-    || typeof payload.order !== "number"
-    || typeof payload.createdAt !== "number"
-  ) {
-    throw new ApiError(status, "Invalid group response");
-  }
-  return {
-    id: payload.id,
-    commodoreId: payload.commodoreId,
-    theaterId: payload.theaterId,
-    name: payload.name,
-    color: payload.color,
-    order: payload.order,
-    createdAt: payload.createdAt,
   };
 }
 

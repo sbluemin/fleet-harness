@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { getConsoleAreaRect } from "@fleet-console/ui/console-area";
-import { PopupPortal, getOwnerWindow } from "@fleet-console/ui/popup-layer";
+import { PopupPortal } from "@fleet-console/ui/popup-layer";
 import { CommodoreDeleteFlow, type CommodoreDeleteAdapter } from "../../../commodore/client/commodore-delete-body.js";
 import { CommodoreDeleteDialog } from "../../../commodore/client/commodore-delete-modal.js";
 import { DirectoryBrowserModal } from "../../../../core/client/src/chrome/components/directory-browser-modal.js";
@@ -16,14 +15,12 @@ import { sidebarJson } from "../../../remote-access/client/sidebar-transport.js"
 import { objectiveSidebarRow } from "../../../objectives/client/clusters.js";
 import { indexClusters } from "../objective-clusters.js";
 import { sortCommanderRows } from "../commander-tab/commander-sort.js";
-import { isNotStartedRow, type CommanderSection } from "../commander-tab/commander-rows.js";
-import { CommanderSidebarSections } from "../commander-tab/commander-list.js";
+import { CommanderSidebarRows } from "../commander-tab/commander-list.js";
 import { MongleAvatar } from "../components/mongle-avatar.js";
 import { fallbackMongleBase, objectiveRecordAvatarKey, commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { SideBarClusterRow, type SideBarRowItem } from "./side-bar-cluster-row.js";
 import { TheaterSectionHeader } from "./theater-section-header.js";
 import type { UnifiedStandingFrame } from "./unified-sidebar-sections.js";
-import { CommodoreHoverDock } from "./commodore-hover-dock.js";
 import { SectionMenu, MenuItem } from "./commodore-sidebar-sections.js";
 import { requestSideBarObjectiveAction } from "./interaction.js";
 import { useRemoteSidebar, refreshRemoteSidebar } from "./remote-sidebar-store.js";
@@ -43,8 +40,7 @@ export function RemoteSidebarRow({ row, console, summary, directory, compact, fr
   const [editing, setEditing] = useState(false);
   const [menuSnapshot, setMenu] = useState<Menu | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<"group" | "delete" | "taskforce" | "deleteTaskforce" | "folder" | null>(null);
-  const [draft, setDraft] = useState("");
+  const [dialog, setDialog] = useState<"delete" | "taskforce" | "deleteTaskforce" | "folder" | null>(null);
   const [archive, setArchive] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const pendingOpen = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -57,7 +53,6 @@ export function RemoteSidebarRow({ row, console, summary, directory, compact, fr
   };
   const { page, error: readError } = useRemoteSidebar(!compact && !summary.taskforce ? console : null, row.commodoreId);
   const menu = menuSnapshot?.kind === "objective" ? { ...menuSnapshot, source: page?.objectives.find((entry) => entry.objective.id === menuSnapshot.source.objective.id) ?? menuSnapshot.source } : menuSnapshot;
-  const preferences = page?.preferences ?? directory.preferences;
   const writable = directory.writable && (page?.writable ?? true);
   const close = () => { setMenu(null); if (document.hasFocus()) menu?.opener?.focus({ preventScroll: true }); };
   const mutate = async (operation: Parameters<typeof sidebarJson>[1], body: unknown, query?: Readonly<Record<string, string>>) => {
@@ -77,15 +72,15 @@ export function RemoteSidebarRow({ row, console, summary, directory, compact, fr
         { active: page.autonomous, enabled: true, stalled: [] }, false, page.at, summary.name);
       if (!row) return [];
       // rowOf의 지역 동작은 절대로 실행하지 않는다. 모든 쓰기·review·열기를 대상 Console로 바꾼다.
-      const adapted = { ...row, ...(writable ? { rename: (title: string) => { cancelOpen(); patch(objective.id, { title }); }, moveToGroup: (groupId: string | null) => patch(objective.id, { groupId }) } : { rename: undefined, moveToGroup: undefined }),
+      const adapted = { ...row, ...(writable ? { rename: (title: string) => { cancelOpen(); patch(objective.id, { title }); } } : { rename: undefined }),
         archive: writable ? () => setArchive(objective.id) : undefined, review: undefined };
       return [{ id: `${console}:${objective.id}`, theaterId: objective.theaterId, commodoreId: objective.commodoreId,
         title: objective.title, root: objective.id, members: objective.members.map((member) => ({ objectiveId: member.id, label: member.role, name: member.role, after: [], progress: "open" as const })), row: adapted }];
     });
-    return sortCommanderRows(indexClusters(clusters).rows.map((layout): SideBarRowItem => ({ layout, row: layout.cluster.row!, anchor: null, fold: [] })), preferences.sort)
+    return sortCommanderRows(indexClusters(clusters).rows.map((layout): SideBarRowItem => ({ layout, row: layout.cluster.row!, anchor: null, fold: [] })))
       .flatMap((item) => { const source = sources.get(item.layout.cluster.root!); return source ? [{ item, source }] : []; });
   // patch의 대상은 props의 Console로 고정되고, 갱신 스냅샷마다 다시 만든다.
-  }, [page, preferences.sort, summary.name, console, writable]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [page, summary.name, console, writable]); // eslint-disable-line react-hooks/exhaustive-deps
   const face = (source: SidebarRemoteObjective, state: SidebarRemoteCommodore["state"]) => {
     const root = source.faces[source.objective.id];
     const working = source.objective.members.filter((member) => ["running", "awaiting", "unseen"].includes(source.faces[member.id]?.state ?? "")).slice(0, 3);
@@ -97,26 +92,20 @@ export function RemoteSidebarRow({ row, console, summary, directory, compact, fr
         <MongleAvatar role="member" base={shown.look?.base ?? fallbackMongleBase(objectiveRecordAvatarKey(member.id))} tone={shown.look?.tone} state={shown.state} activity={shown.activity} size={14} label="" decorative />
       </span>; })}</span></span> : avatar;
   };
-  const render = ({ item, source }: (typeof items)[number], settled: boolean) => {
+  const render = ({ item, source }: (typeof items)[number]) => {
     const id = source.objective.id;
     const glyph = item.row.glyph;
     const state = glyph === "fresh" || glyph === "review" ? glyph : source.faces[id]?.state ?? (glyph === "done" ? "done" : "idle");
     const shownState = state === "decision" ? "awaiting" : state === "error" ? "idle" : state;
     const activities = [id, ...source.objective.members.map((member) => member.id)].map((entryId) => source.faces[entryId]?.activity ?? null);
     const rowActivity = activities.find((activity) => activity !== null && activity !== "background") ?? activities.find((activity) => activity !== null) ?? null;
-    return <SideBarClusterRow key={id} item={item} selected={false} settled={settled}
+    return <SideBarClusterRow key={id} item={item} selected={false}
       presentation={{ state: shownState, avatar: face(source, state), activity: rowActivity, toolUse: source.tool }}
       onRenameBegin={cancelOpen} onFocus={(_id, element) => { if (element) openFromClick(id, element); }}
       onContextMenu={(item, anchor, opener, focus = false) => { cancelOpen(); setMenu({ kind: "objective", source, item, anchor, opener, focus }); }} />;
   };
-  const active = items.filter(({ item }) => !isNotStartedRow(item.row) && item.row.glyph !== "done");
   const entryByItem = new Map(items.map((entry) => [entry.item, entry]));
-  const groups = [...(page?.groups ?? [])].filter((group) => group.commodoreId === row.commodoreId).sort((a, b) => a.order - b.order || a.createdAt - b.createdAt);
-  const groupIds = new Set(groups.map((group) => group.id));
-  const sections: readonly CommanderSection[] = preferences.sort.grouped
-    ? [...groups.map((group) => ({ id: group.id, title: group.name, rows: active.filter(({ item }) => item.row.groupId === group.id).map(({ item }) => item), fold: null })),
-      { id: "ungrouped", title: t("commanderTab.ungrouped"), rows: active.filter(({ item }) => !groupIds.has(item.row.groupId ?? "")).map(({ item }) => item), fold: null }].filter((section) => section.rows.length > 0)
-    : active.length ? [{ id: "active", title: null, rows: active.map(({ item }) => item), fold: null }] : [];
+  const rows = items.map(({ item }) => item);
   const header = useRef<HTMLDivElement | null>(null);
   const taskforceAvatar = summary.taskforce ? <span className="side-bar-theater-anchor is-avatar" aria-hidden="true"><span className="taskforce-stack" data-count={Math.min(4, summary.taskforce.members.length)}>
     {summary.taskforce.members.slice(0, 4).map((id) => { const member = directory.commodores.find((row) => row.id === id); return <MongleAvatar key={id} role="commodore" base={member?.look?.base ?? fallbackMongleBase(commodoreAvatarKey(id))} tone={member?.look?.tone} state="idle" size={18} label="" decorative hideBadge />; })}
@@ -127,16 +116,13 @@ export function RemoteSidebarRow({ row, console, summary, directory, compact, fr
   return <>
     <div ref={header} onKeyDownCapture={cancelOpen}>
       <TheaterSectionHeader theater={{ id: `${console}:${row.commodoreId}`, label: summary.name, createdAt: "", lastOpenedAt: "", activeAdmiralCount: 0, commodore: { id: row.commodoreId, alias: summary.name } }}
-        accessory={frame.accessory} avatarOverride={taskforceAvatar} active={false} selectedOverride={false} lastResponse={summary.preview || undefined} dock={!compact && !summary.taskforce}
+        accessory={frame.accessory} avatarOverride={taskforceAvatar} active={false} selectedOverride={false} lastResponse={summary.preview || undefined}
         presentation={{ live: summary.live, browsing: summary.browsing,
           mark: summary.taskforce ? null : <button type="button" className={`objectives-commodore-mark${summary.state === "error" ? " is-warn" : ""}`} onClick={activate} title={summary.name} aria-label={summary.name}>
             <MongleAvatar base={summary.look?.base ?? fallbackMongleBase(commodoreAvatarKey(row.commodoreId))} tone={summary.look?.tone} role="commodore" state={summary.state}
               activity={summary.activity} className="objectives-commodore-mark-glyph" size={18} label={summary.name} decorative figure />
             {summary.decisions ? <span className="objectives-commodore-mark-badge">{summary.decisions}</span> : null}
-          </button>,
-          dock: <CommodoreHoverDock name={summary.name} adapter={{ keepExpanded: preferences.keepExpanded, sort: preferences.sort, disabled: !writable || busy,
-            onSort: (value) => { void mutate("saveSettings", { commanderSort: value }).catch(() => undefined); },
-            onKeep: (value) => { void mutate("saveSettings", { commanderKeepExpanded: value }).catch(() => undefined); } }} /> }}
+          </button> }}
         clampAlias={(value) => [...value].slice(0, 40).join("")} editingAlias={editing}
         onStartAliasEdit={() => { cancelOpen(); if (writable && !summary.taskforce) setEditing(true); }} onFinishAliasEdit={(_id, alias) => { setEditing(false); if (alias !== undefined) void mutate("alias", { commodoreId: row.commodoreId, alias }).catch(() => undefined); }}
         showStatusLiveTick={summary.state === "awaiting" || summary.state === "decision"}
@@ -146,7 +132,7 @@ export function RemoteSidebarRow({ row, console, summary, directory, compact, fr
     </div>
     {!compact && !summary.taskforce ? <div className="side-bar-commander-list" data-keep-objective-active="" onKeyDownCapture={cancelOpen}><div className="commander-tab">
       {readError ? <p role="alert">{readError}</p> : null}
-      <CommanderSidebarSections sections={sections} renderItems={(rows, settled) => rows.map((item) => render(entryByItem.get(item)!, settled))} />
+      <CommanderSidebarRows rows={rows} renderItems={(list) => list.map((item) => render(entryByItem.get(item)!))} />
     </div></div> : null}
     {error ? <p role="alert">{error}</p> : null}
     {menu ? <SectionMenu anchor={menu.anchor} focusFirst={menu.focus} opener={menu.opener} label={summary.name} onClose={close}>
@@ -156,7 +142,7 @@ export function RemoteSidebarRow({ row, console, summary, directory, compact, fr
           <MenuItem icon={null} onClick={() => { close(); setEditing(true); }}>{t("sidebar.commodore.rename")}</MenuItem>
           {directory.taskforceEnabled ? <MenuItem icon={null} onClick={() => { close(); setDialog("taskforce"); }}>{tf("taskforce.fromCommodore")}</MenuItem> : null}
           <MenuItem icon={null} onClick={() => { close(); setDialog("folder"); }}>{t("sidebar.commodore.addTheater")}</MenuItem>
-          <MenuItem icon={null} danger onClick={() => { close(); setDraft(""); setDialog("delete"); }}>{t("sidebar.commodore.delete")}</MenuItem>
+          <MenuItem icon={null} danger onClick={() => { close(); setDialog("delete"); }}>{t("sidebar.commodore.delete")}</MenuItem>
         </> : null}
       </> : <>
         <MenuItem icon={null} onClick={() => { const id = menu.source.objective.id; const element = menu.opener; close(); if (element) onOpen(id, element); }}>{t("sidebar.groupMenu.open")}</MenuItem>
@@ -165,9 +151,6 @@ export function RemoteSidebarRow({ row, console, summary, directory, compact, fr
           {!menu.source.objective.done ? <ObjectiveScheduleMenu objective={menu.source.objective} language={language === "ko" ? "ko" : "en"}
             locked={busy || menu.source.ownWorking}
             patch={(value) => patch(menu.source.objective.id, value)} onClose={close} /> : null}
-          {(page?.groups ?? []).filter((group) => group.commodoreId === row.commodoreId).map((group) => <MenuItem icon={null} key={group.id} checked={menu.source.objective.groupId === group.id} onClick={() => { patch(menu.source.objective.id, { groupId: menu.source.objective.groupId === group.id ? null : group.id }); close(); }}>{group.name}</MenuItem>)}
-          <MenuItem icon={null} onClick={() => { patch(menu.source.objective.id, { groupId: null }); close(); }}>{t("commanderTab.ungrouped")}</MenuItem>
-          <MenuItem icon={null} onClick={() => { setDraft(""); setDialog("group"); }}>{t("sidebar.groupMenu.newGroup")}</MenuItem>
           <MenuItem icon={null} danger onClick={() => { setArchive(menu.source.objective.id); close(); }}>{t("sidebar.groupMenu.archive")}</MenuItem>
         </> : null}
       </>}
@@ -184,26 +167,6 @@ export function RemoteSidebarRow({ row, console, summary, directory, compact, fr
         avatar: <MongleAvatar role="commodore" base={member.look?.base ?? fallbackMongleBase(commodoreAvatarKey(member.id))} tone={member.look?.tone} state="idle" size={28} label="" decorative /> })),
       create: (input) => mutate("taskforceCreate", input),
     }} /> : null}
-    {dialog === "group" ? (() => {
-      const area = getConsoleAreaRect(getOwnerWindow(header.current));
-      return <SectionMenu anchor={new DOMRect(area.left + area.width / 2 - 140, area.top + 100, 280, 0)} focusFirst={false} opener={null} label={summary.name} onClose={() => setDialog(null)}>
-      <form onSubmit={(event) => { event.preventDefault();
-        void mutate("groupCreate", { commodoreId: row.commodoreId, name: draft, color: "teal" }).then(async (result) => {
-          if (menu?.kind === "objective") {
-            const group = (result as { group?: { id?: string } } | undefined)?.group;
-            if (group?.id) {
-              await sidebarJson(console, "patch", { objectiveId: menu.source.objective.id, patch: { groupId: group.id } });
-              refreshRemoteSidebar(console, row.commodoreId);
-            }
-          }
-          setDialog(null); close();
-        }).catch((error: unknown) => setError(String(error)));
-      }}><label>{t("sidebar.groupMenu.newGroup")}
-        <input autoFocus value={draft} maxLength={80} onChange={(event) => setDraft(event.target.value)} /></label>
-        <button type="submit" disabled={busy || !draft.trim()}>{t("chrome.consoles.save")}</button>
-      </form>
-    </SectionMenu>;
-    })() : null}
     {archive ? <ConfirmDialog question={t("sidebar.groupMenu.archive")} cancelLabel={t("common.cancel")} confirmLabel={t("sidebar.groupMenu.archive")} danger busy={busy} error={error}
       onCancel={() => setArchive(null)} onConfirm={() => { void mutate("archive", { objectiveId: archive, restorable: true }).then(() => setArchive(null)).catch(() => undefined); }} /> : null}
   </>;

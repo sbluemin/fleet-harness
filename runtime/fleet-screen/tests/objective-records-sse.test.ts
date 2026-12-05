@@ -12,7 +12,6 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("../core/client/src/integration/api.js", async (importOriginal) => ({
   ApiError: (await importOriginal<typeof import("../core/client/src/integration/api.js")>()).ApiError,
-  fetchGroups: vi.fn(async () => null),
   fetchObserverStatus: mocks.fetchObserverStatus,
   fetchObjectiveRecords: mocks.fetchObjectiveRecords,
 }));
@@ -305,27 +304,14 @@ describe("objectives SSE over ServerConnection.events", () => {
           ts: { createdAt: 1, updatedAt: 1 },
         },
       }));
-      conn.emitEvent("/api/v1/objectives/events", "group:changed", JSON.stringify({
-        group: {
-          id: "bg-grp-a",
-          commodoreId: "c-a",
-          theaterId: "t-a",
-          name: "Group A",
-          color: "teal",
-          order: 0,
-          createdAt: 1,
-        },
-      }));
       conn.emitEvent("/api/v1/objectives/events", "attention:ping", JSON.stringify({ count: 3 }));
 
       expect(readServerState(store).objectiveRecords.map((r) => r.id)).toEqual(["bg-obj-a"]);
-      expect(readServerState(store).groups.map((g) => g.id)).toEqual(["bg-grp-a"]);
       expect(listenerA).toHaveBeenCalled();
       expect(serverChannelA).toHaveBeenCalledWith({ count: 3 });
 
       // Active server B and global subscribers must remain completely untouched
       expect(readServerState(storeB).objectiveRecords).toEqual([]);
-      expect(readServerState(storeB).groups).toEqual([]);
       expect(activeNotified).not.toHaveBeenCalled();
       expect(listenerB).not.toHaveBeenCalled();
       expect(globalChannel).not.toHaveBeenCalled();

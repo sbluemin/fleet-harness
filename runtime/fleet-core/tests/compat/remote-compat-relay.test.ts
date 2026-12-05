@@ -512,12 +512,22 @@ describe.skipIf(REMOTE_HOST === null)("old Desktop 0.33.0-0.49.2 remote attach, 
     expect(addTheaterRes.status, "addTheater").toBe(200);
     const { theaterId } = JSON.parse(addTheaterRes.body) as { readonly theaterId: string };
 
+    const settingsBeforeRetired = await (await fetch(`${fixture.loopbackOrigin}/api/v1/settings/global`)).text();
     const groupRes = await relay(fullPairing, "POST", "/api/v1/console-sidebar/groupCreate", {
       commodoreId: c1,
       name: "Relay Group",
       color: "teal",
     });
-    expect(groupRes.status, "groupCreate").toBe(201);
+    expect(groupRes.status, "groupCreate").toBe(410);
+    expect(JSON.parse(groupRes.body)).toMatchObject({ error: "feature_retired_update_required", operation: "groupCreate" });
+
+    const saveSettingsRes = await relay(fullPairing, "POST", "/api/v1/console-sidebar/saveSettings", {
+      commanderKeepExpanded: false,
+      commanderSort: { key: "name", direction: "asc", answerFirst: false, grouped: true },
+    });
+    expect(saveSettingsRes.status, "saveSettings").toBe(410);
+    expect(JSON.parse(saveSettingsRes.body)).toMatchObject({ error: "feature_retired_update_required", operation: "saveSettings" });
+    expect(await (await fetch(`${fixture.loopbackOrigin}/api/v1/settings/global`)).text()).toBe(settingsBeforeRetired);
 
     // Seed an objective on loopback (creating an objective is intentionally outside the 18 sidebar ops),
     // then patch, complete, and archive it via the frozen sidebar write relays.
@@ -545,11 +555,6 @@ describe.skipIf(REMOTE_HOST === null)("old Desktop 0.33.0-0.49.2 remote attach, 
     });
     expect(archiveRes.status, "archive").toBe(200);
 
-    const saveSettingsRes = await relay(fullPairing, "POST", "/api/v1/console-sidebar/saveSettings", {
-      commanderKeepExpanded: true,
-    });
-    expect(saveSettingsRes.status, "saveSettings").toBe(200);
-
     const tfCreateRes = await relay(fullPairing, "POST", "/api/v1/console-sidebar/taskforceCreate", {
       name: "Relay TF",
       topic: "Verify sidebar relay routing",
@@ -576,7 +581,17 @@ describe.skipIf(REMOTE_HOST === null)("old Desktop 0.33.0-0.49.2 remote attach, 
 
       const runtimeRes = await relay(pairing, "GET", "/api/v1/console-sidebar/runtime");
       expect(runtimeRes.status, `runtime (${label})`).toBe(200);
-      expect(JSON.parse(runtimeRes.body)).toMatchObject({ v: 1, writable: label === "full" });
+      expect(JSON.parse(runtimeRes.body)).toMatchObject({
+        v: 1,
+        writable: label === "full",
+        groups: [],
+        preferences: {
+          sort: { key: "progress", direction: "desc", answerFirst: true, grouped: false },
+          folds: { fresh: false, done: false, settled: false },
+          keepExpanded: true,
+          showSettled: true,
+        },
+      });
 
       // Passing after=999999 triggers immediate reset response instead of waiting 10s on long-poll.
       const changesRes = await relay(pairing, "GET", "/api/v1/console-sidebar/changes?after=999999");
@@ -588,6 +603,15 @@ describe.skipIf(REMOTE_HOST === null)("old Desktop 0.33.0-0.49.2 remote attach, 
       const tfListRes = await relay(pairing, "POST", "/api/v1/console-sidebar/taskforces", {});
       expect(tfListRes.status, `taskforces (${label})`).toBe(200);
     }
+
+    // Current direct runtime route stays clean (no legacy compat groups/preferences injected).
+    const directRuntime = await fetch(`${fixture.loopbackOrigin}/api/v1/console-roster/runtime`, {
+      headers: { Origin: fixture.loopbackOrigin },
+    });
+    expect(directRuntime.status).toBe(200);
+    const directBody = await directRuntime.json() as Record<string, unknown>;
+    expect(directBody).not.toHaveProperty("groups");
+    expect(directBody).not.toHaveProperty("preferences");
 
     // Complete the 13th write op (deleteCommodore) after deletePreview has read c3.
     const deleteRes = await relay(fullPairing, "POST", "/api/v1/console-sidebar/deleteCommodore", {

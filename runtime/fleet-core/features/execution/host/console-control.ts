@@ -28,7 +28,7 @@ const actionObjectSchema = z.object({
   attachmentIds: z.array(z.string().min(1).max(128)).min(1).max(16).optional(),
   display: z.string().max(32_000).optional(), displayFormat: z.enum(["markdown", "text"]).optional(),
   rosterSpeaker: z.object({ objectiveId: z.string().min(1).max(128), title: z.string().trim().min(1).max(80) }).strict().optional(),
-  groupId: z.string().min(1).max(128).optional(), title: z.string().trim().min(1).max(120).optional(),
+  title: z.string().trim().min(1).max(120).optional(),
   sessionName: z.string().trim().min(1).max(64).regex(/^[^\r\n\t\u0000-\u001f]+$/).optional(),
   disableAutoMemory: z.boolean().optional(), disableUserQuestions: z.boolean().optional(), dormant: z.boolean().optional(),
   parentObjectiveId: z.string().min(1).max(128).optional(),
@@ -38,10 +38,10 @@ const actionObjectSchema = z.object({
 export const actionSchema = actionObjectSchema.superRefine((value, ctx) => {
   // launch 는 첫 프롬프트 없이도 선다 — 시스템 지침만 싣고 다른 세션의 메시지를 기다리는 담당 세션이 그렇다.
   if (value.kind === "launch" ? !value.theaterId || value.objectiveId : !value.objectiveId || value.theaterId || (value.kind === "send" && value.text === undefined)) ctx.addIssue({ code: "custom", message: "invalid_action_target" });
-  if (value.kind !== "launch" && (value.commodoreId || value.model || value.effort || value.modelSpeed || value.groupId || value.title || value.sessionName || value.disableAutoMemory !== undefined || value.disableUserQuestions || value.dormant !== undefined || value.parentObjectiveId !== undefined || value.childSessionId !== undefined || value.newObjectiveId !== undefined)) ctx.addIssue({ code: "custom", message: "invalid_launch_option" });
+  if (value.kind !== "launch" && (value.commodoreId || value.model || value.effort || value.modelSpeed || value.title || value.sessionName || value.disableAutoMemory !== undefined || value.disableUserQuestions || value.dormant !== undefined || value.parentObjectiveId !== undefined || value.childSessionId !== undefined || value.newObjectiveId !== undefined)) ctx.addIssue({ code: "custom", message: "invalid_launch_option" });
   if (value.kind !== "send" && (value.liveOnly !== undefined || value.humanInput !== undefined || value.attachmentIds !== undefined || value.rosterSpeaker !== undefined)) ctx.addIssue({ code: "custom", message: "invalid_send_option" });
   if ((value.parentObjectiveId === undefined) !== (value.childSessionId === undefined)) ctx.addIssue({ code: "custom", message: "invalid_launch_option" });
-  if (value.childSessionId && (value.newObjectiveId || value.title || value.groupId)) ctx.addIssue({ code: "custom", message: "invalid_launch_option" });
+  if (value.childSessionId && (value.newObjectiveId || value.title)) ctx.addIssue({ code: "custom", message: "invalid_launch_option" });
   if (value.kind === "launch" && value.dormant && (value.text !== undefined || value.display !== undefined || value.displayFormat !== undefined)) ctx.addIssue({ code: "custom", message: "invalid_launch_option" });
   if (value.kind === "interrupt" && (value.text || value.display !== undefined || value.displayFormat)) ctx.addIssue({ code: "custom", message: "invalid_interrupt" });
   if (value.text !== undefined && !sanitizeLaunchPrompt(value.text) && !(value.kind === "send" && value.attachmentIds?.length)) ctx.addIssue({ code: "custom", message: "empty_prompt" });
@@ -356,8 +356,7 @@ export function createConsoleControl(deps: ConsoleControlDeps) {
         alive.add(op.id);
         const obs = observe(op.id);
         // 사이드바 순서·그룹 소속도 목록의 일부다 — 바뀌면 console_sidebar list 의 waitMs 를 깨운다.
-        const placement = op as ObjectiveRecord & { readonly groupId?: string | null; readonly order?: number };
-        const fingerprint = hash([op.title, op.theaterId, placement.groupId ?? null, placement.order ?? null, obs?.activity, obs?.lifecycle, obs?.output.revision, obs?.output.outcome]);
+        const fingerprint = hash([op.title, op.theaterId, obs?.activity, obs?.lifecycle, obs?.output.revision, obs?.output.outcome]);
         if (observed.get(op.id) !== fingerprint) publish({ kind: "objectiveRecord", objectiveId: op.id, activity: obs?.activity ?? "unknown" });
         if (previousActivity.has(op.id) && previousActivity.get(op.id) !== obs?.activity && obs) changes.set(op.id, obs.activity);
         observed.set(op.id, fingerprint);

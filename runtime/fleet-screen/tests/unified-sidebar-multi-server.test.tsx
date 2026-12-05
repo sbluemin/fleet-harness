@@ -228,10 +228,10 @@ function makeFakeServer(seed: FakeUnifiedServerSeed): {
         return new Response(JSON.stringify({ entries: [], hasMore: false, clearedThrough: 0 }), { status: 200 });
       }
       if (reqPath === "/api/v1/objectives/state") {
-        return new Response(JSON.stringify({ objectives: [], groups: [], launch: { available: true } }), { status: 200 });
+        return new Response(JSON.stringify({ objectives: [], launch: { available: true } }), { status: 200 });
       }
-      if (reqPath === "/api/v1/objectives/records/groups" || reqPath === "/api/v1/objectives/records/archive") {
-        return new Response(JSON.stringify({ groups: [], entries: [] }), { status: 200 });
+      if (reqPath === "/api/v1/objectives/records/archive") {
+        return new Response(JSON.stringify({ entries: [] }), { status: 200 });
       }
       if (reqPath === "/api/v1/objectives/records") {
         return new Response(JSON.stringify({ objectiveRecords: [] }), { status: 200 });
