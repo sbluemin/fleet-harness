@@ -254,11 +254,19 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
   }, [district.id]);
 
   useEffect(() => {
-    activeDistrictPillRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    activeDistrictPillRef.current?.scrollIntoView({ block: "nearest", inline: "center" });
   }, [district.id]);
 
   const siblingDistricts = village?.districts ?? [];
   const showSiblingStrip = Boolean(village && onSelectDistrict && siblingDistricts.length >= 2);
+  const currentSiblingIdx = siblingDistricts.findIndex((item) => item.id === district.id);
+  const stepSiblingDistrict = (delta: -1 | 1) => {
+    if (!village || !onSelectDistrict || siblingDistricts.length < 2) return;
+    const baseIdx = currentSiblingIdx >= 0 ? currentSiblingIdx : 0;
+    const next = siblingDistricts[(baseIdx + delta + siblingDistricts.length) % siblingDistricts.length]!;
+    playDistrictHover();
+    onSelectDistrict(next, village);
+  };
   const isSharedTheater = Boolean(sharedTheater && sharedTheater.isShared && sharedTheater.owners.length >= 2);
   const effectiveSharedObjectives = isSharedTheater
     ? (sharedLinkedObjectives ?? linkedObjectives)
@@ -470,44 +478,73 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
       </header>
 
       {showSiblingStrip && village && onSelectDistrict ? (
-        <nav
-          className="the-world-district-switch-strip"
-          aria-label={t("theWorld.district.switchStripAria", { village: village.label })}
-        >
-          {siblingDistricts.map((item) => {
-            const isCurrent = item.id === district.id;
-            const itemStatus = item.hasError
-              ? "error"
-              : item.needsAttention
-                ? "attention"
-                : item.activeWorkStep
-                  ? "working"
-                  : "idle";
-            return (
-              <button
-                key={item.id}
-                ref={isCurrent ? activeDistrictPillRef : undefined}
-                type="button"
-                className={`the-world-district-switch-pill${isCurrent ? " is-active" : ""}`}
-                data-tone={item.tone}
-                aria-current={isCurrent ? "true" : undefined}
-                aria-label={t("theWorld.district.switchToAria", { name: item.label, tier: item.tier })}
-                onClick={() => {
-                  if (isCurrent) return;
-                  playDistrictHover();
-                  onSelectDistrict(item, village);
-                }}
-              >
-                <span className="the-world-tone-dot" data-tone={item.tone} />
-                <span className="the-world-district-switch-name">{item.label}</span>
-                <span className="the-world-district-switch-tier">T{item.tier}</span>
-                {itemStatus !== "idle" ? (
-                  <span className={`the-world-drawer-switch-dot is-${itemStatus}`} aria-hidden="true" />
-                ) : null}
-              </button>
-            );
-          })}
-        </nav>
+        <div className="the-world-district-switch-bar">
+          <button
+            type="button"
+            className="the-world-district-switch-nav"
+            aria-label={t("theWorld.district.switchPrevAria")}
+            title={t("theWorld.district.switchPrevAria")}
+            onClick={() => stepSiblingDistrict(-1)}
+          >
+            <span aria-hidden="true">‹</span>
+          </button>
+          <nav
+            className="the-world-district-switch-strip"
+            aria-label={t("theWorld.district.switchStripAria", { village: village.label })}
+          >
+            {siblingDistricts.map((item) => {
+              const isCurrent = item.id === district.id;
+              const itemStatus = item.hasError
+                ? "error"
+                : item.needsAttention
+                  ? "attention"
+                  : item.activeWorkStep
+                    ? "working"
+                    : "idle";
+              return (
+                <button
+                  key={item.id}
+                  ref={isCurrent ? activeDistrictPillRef : undefined}
+                  type="button"
+                  className={`the-world-district-switch-pill${isCurrent ? " is-active" : ""}`}
+                  data-tone={item.tone}
+                  aria-current={isCurrent ? "true" : undefined}
+                  aria-label={t("theWorld.district.switchToAria", { name: item.label, tier: item.tier })}
+                  onClick={() => {
+                    if (isCurrent) return;
+                    playDistrictHover();
+                    onSelectDistrict(item, village);
+                  }}
+                >
+                  <span className="the-world-tone-dot" data-tone={item.tone} />
+                  <span className="the-world-district-switch-name">{item.label}</span>
+                  <span className="the-world-district-switch-tier">T{item.tier}</span>
+                  {itemStatus !== "idle" ? (
+                    <span className={`the-world-drawer-switch-dot is-${itemStatus}`} aria-hidden="true" />
+                  ) : null}
+                </button>
+              );
+            })}
+          </nav>
+          <span
+            className="the-world-district-switch-counter"
+            aria-label={t("theWorld.district.switchCounterAria", {
+              current: (currentSiblingIdx >= 0 ? currentSiblingIdx : 0) + 1,
+              total: siblingDistricts.length,
+            })}
+          >
+            {(currentSiblingIdx >= 0 ? currentSiblingIdx : 0) + 1}/{siblingDistricts.length}
+          </span>
+          <button
+            type="button"
+            className="the-world-district-switch-nav"
+            aria-label={t("theWorld.district.switchNextAria")}
+            title={t("theWorld.district.switchNextAria")}
+            onClick={() => stepSiblingDistrict(1)}
+          >
+            <span aria-hidden="true">›</span>
+          </button>
+        </div>
       ) : null}
 
       <div className="the-world-district-body">

@@ -614,6 +614,66 @@ describe("world village 2-ring district clearance and shared-theater projection"
       expect(exclusive?.sharedCoOwnerCount).toBeUndefined();
     }
   });
+
+  it("scopes district activeWorkStep and needsAttention to matched objective clusters instead of leaking commodore-wide state onto idle districts", () => {
+    const commodores: readonly ConsoleCommodoreSummary[] = [
+      makeSummary({
+        commodoreId: "cmd-tori",
+        alias: "토리",
+        run: {
+          phase: "turn",
+          step: "edit",
+          totals: { ...EMPTY_RUN_TOTALS, session: 3 },
+        },
+        theaters: [
+          { theaterId: "th-atlas", label: "starlight-atlas", status: "available" },
+          { theaterId: "th-nebula", label: "nebula-design-kit", status: "available" },
+          { theaterId: "th-orbit", label: "orbit-gateway", status: "available" },
+        ],
+      }),
+    ];
+    const clusters: readonly ObjectiveCluster[] = [
+      {
+        id: "objective:obj-atlas",
+        theaterId: "th-atlas",
+        commodoreId: "cmd-tori",
+        title: "아틀라스 색인",
+        root: "obj-atlas",
+        row: { glyph: "running" } as ObjectiveCluster["row"],
+        members: [{ objectiveId: "mem-1", label: "Run", name: "Worker", after: [], progress: "running" }],
+      },
+      {
+        id: "objective:obj-nebula",
+        theaterId: "th-nebula",
+        commodoreId: "cmd-tori",
+        title: "네뷸라 대비 검수",
+        root: "obj-nebula",
+        row: { glyph: "review", personTurnAt: 1_700_000_000_000 } as ObjectiveCluster["row"],
+        members: [],
+      },
+    ];
+    const asksByCommodoreId = new Map<string, readonly CommodoreAsk[]>([
+      ["cmd-tori", [{ ...makeOpenAsk("ask-atlas"), objectiveId: "obj-atlas" }]],
+    ]);
+    const deps = createWorldDepsFixture({
+      locale: "ko",
+      commodores,
+      asksByCommodoreId,
+      clusters,
+    });
+    const snapshot = buildWorldSnapshot(deps, null, {}, {}, {}, {}, {});
+    const tori = snapshot.villages.find((v) => v.commodoreId === "cmd-tori")!;
+    const atlas = tori.districts.find((d) => d.theaterId === "th-atlas")!;
+    const nebula = tori.districts.find((d) => d.theaterId === "th-nebula")!;
+    const orbit = tori.districts.find((d) => d.theaterId === "th-orbit")!;
+
+    expect(atlas.activeWorkStep).not.toBeNull();
+    expect(atlas.needsAttention).toBe(true);
+    expect(nebula.activeWorkStep).toBeNull();
+    expect(nebula.needsAttention).toBe(true);
+    expect(orbit.activeWorkStep).toBeNull();
+    expect(orbit.needsAttention).toBe(false);
+  });
 });
 
 describe("world 176m multi-ring village placement invariants", () => {

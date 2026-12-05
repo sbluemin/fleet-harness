@@ -84,7 +84,7 @@ import type { WorldLandmarkInteractTarget } from "./use-world-shortcuts.js";
 
 const ONBOARDING_HINT_DISMISSED_KEY = "fleet.theWorld.onboardingHintDismissed.v1";
 
-type FastTravelFilter = "all" | "pinned" | "attention" | "working";
+type FastTravelFilter = "all" | "shared" | "pinned" | "attention" | "working";
 type FastTravelViewMode = "commodores" | "districts";
 
 /**
@@ -614,16 +614,31 @@ export const WorldHud = memo(function WorldHud({
   }, [fastTravelFilter, normalizedQuery, t]);
 
   const fastTravelFilterCounts = useMemo(() => {
+    if (fastTravelViewMode === "districts") {
+      let sharedCount = 0;
+      let pinnedCount = 0;
+      let attentionCount = 0;
+      let workingCount = 0;
+      for (const entry of theaterAggregation.uniqueTheaters) {
+        if (entry.isShared) sharedCount += 1;
+        const hasPinnedOwner = entry.owners.some(
+          (owner) => pinnedSet.has(pinnedDistrictKey(owner.district)) || pinnedSet.has(pinnedVillageKey(owner.village)),
+        );
+        if (hasPinnedOwner) pinnedCount += 1;
+        if (entry.needsAttention || entry.hasError) attentionCount += 1;
+        if (entry.activeWorkStep) workingCount += 1;
+      }
+      return { sharedCount, pinnedCount, attentionCount, workingCount };
+    }
     let pinnedCount = 0;
     let attentionCount = 0;
     let workingCount = 0;
     for (const village of effectiveVillages) {
       const actor = actorByCommodoreId.get(village.commodoreId);
       const actorStatus = actor ? resolveCommodoreStatusFromActor(actor) : null;
-      if (pinnedSet.has(pinnedVillageKey(village))) pinnedCount += 1;
-      for (const district of village.districts) {
-        if (pinnedSet.has(pinnedDistrictKey(district))) pinnedCount += 1;
-      }
+      const villagePinned = pinnedSet.has(pinnedVillageKey(village));
+      const hasPinnedDistrict = village.districts.some((d) => pinnedSet.has(pinnedDistrictKey(d)));
+      if (villagePinned || hasPinnedDistrict) pinnedCount += 1;
       if (
         attentionCommodoreIds?.has(village.commodoreId)
         || actorStatus?.kind === "decision"
@@ -643,11 +658,12 @@ export const WorldHud = memo(function WorldHud({
         workingCount += 1;
       }
     }
-    return { pinnedCount, attentionCount, workingCount };
-  }, [actorByCommodoreId, attentionCommodoreIds, effectiveVillages, pinnedSet]);
+    return { sharedCount: 0, pinnedCount, attentionCount, workingCount };
+  }, [actorByCommodoreId, attentionCommodoreIds, effectiveVillages, fastTravelViewMode, pinnedSet, theaterAggregation.uniqueTheaters]);
 
   const showFastTravelFilters =
-    fastTravelFilterCounts.pinnedCount > 0
+    fastTravelFilterCounts.sharedCount > 0
+    || fastTravelFilterCounts.pinnedCount > 0
     || fastTravelFilterCounts.attentionCount > 0
     || fastTravelFilterCounts.workingCount > 0
     || fastTravelFilter !== "all";
@@ -744,6 +760,7 @@ export const WorldHud = memo(function WorldHud({
       const hasPinnedOwner = entry.owners.some(
         (owner) => pinnedSet.has(pinnedDistrictKey(owner.district)) || pinnedSet.has(pinnedVillageKey(owner.village)),
       );
+      if (fastTravelFilter === "shared" && !entry.isShared) continue;
       if (fastTravelFilter === "pinned" && !hasPinnedOwner) continue;
       if (fastTravelFilter === "attention" && !entry.needsAttention && !entry.hasError) continue;
       if (fastTravelFilter === "working" && !entry.activeWorkStep) continue;
@@ -1378,6 +1395,7 @@ export const WorldHud = memo(function WorldHud({
                   onClick={() => {
                     playDistrictHover();
                     setFastTravelViewMode("commodores");
+                    setFastTravelFilter((prev) => (prev === "shared" ? "all" : prev));
                     setFastTravelActiveIdx(0);
                   }}
                 >
@@ -1419,6 +1437,21 @@ export const WorldHud = memo(function WorldHud({
                 >
                   <span>{t("theWorld.fastTravel.filterAll")}</span>
                 </button>
+                {fastTravelViewMode === "districts" && (fastTravelFilterCounts.sharedCount > 0 || fastTravelFilter === "shared") ? (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={fastTravelFilter === "shared"}
+                    className={`the-world-fast-travel-filter-btn is-shared${fastTravelFilter === "shared" ? " is-active" : ""}`}
+                    onClick={() => {
+                      playDistrictHover();
+                      setFastTravelFilter("shared");
+                    }}
+                  >
+                    <span>{t("theWorld.fastTravel.filterShared")}</span>
+                    <span className="the-world-fast-travel-filter-count">{fastTravelFilterCounts.sharedCount}</span>
+                  </button>
+                ) : null}
                 {fastTravelFilterCounts.pinnedCount > 0 || fastTravelFilter === "pinned" ? (
                   <button
                     type="button"
@@ -1486,14 +1519,18 @@ export const WorldHud = memo(function WorldHud({
                       const arcActive = store.sharedTheaterArcId === entry.theaterId;
                       const ownerNames = entry.owners.map((o) => o.commodoreName).join(" · ");
                       const goalCount = entry.linkedObjectives.length;
-                      const summaryText = goalCount > 0
-                        ? t("theWorld.fastTravel.districtAtlasSummary", {
-                            owners: ownerNames,
-                            goals: goalCount,
-                          })
-                        : t("theWorld.fastTravel.districtAtlasSummaryNoGoals", {
-                            owners: ownerNames,
-                          });
+                      const summaryText = entry.isShared
+                        ? (goalCount > 0
+                            ? t("theWorld.fastTravel.districtAtlasGoalsOnly", { goals: goalCount })
+                            : null)
+                        : (goalCount > 0
+                            ? t("theWorld.fastTravel.districtAtlasSummary", {
+                                owners: ownerNames,
+                                goals: goalCount,
+                              })
+                            : t("theWorld.fastTravel.districtAtlasSummaryNoGoals", {
+                                owners: ownerNames,
+                              }));
                       return (
                         <div
                           key={entry.theaterId}
@@ -1525,15 +1562,22 @@ export const WorldHud = memo(function WorldHud({
                                     </span>
                                   )}
                                 </span>
-                                <span className="the-world-fast-travel-sub">{summaryText}</span>
+                                {summaryText ? (
+                                  <span className="the-world-fast-travel-sub">{summaryText}</span>
+                                ) : null}
                               </span>
-                              {entry.needsAttention ? (
-                                <span className="the-world-fast-travel-status is-attention">
-                                  {t("theWorld.fastTravel.statusAttention")}
-                                </span>
-                              ) : entry.activeWorkStep ? (
-                                <span className="the-world-fast-travel-status is-working">
-                                  {t("theWorld.fastTravel.statusWorking")}
+                              {entry.needsAttention || entry.activeWorkStep ? (
+                                <span className="the-world-fast-travel-status-group">
+                                  {entry.needsAttention ? (
+                                    <span className="the-world-fast-travel-status is-attention">
+                                      {t("theWorld.fastTravel.statusAttention")}
+                                    </span>
+                                  ) : null}
+                                  {entry.activeWorkStep ? (
+                                    <span className="the-world-fast-travel-status is-working">
+                                      {t("theWorld.fastTravel.statusWorking")}
+                                    </span>
+                                  ) : null}
                                 </span>
                               ) : null}
                               <span className="the-world-fast-travel-badge">T{entry.tier}</span>
@@ -1840,13 +1884,18 @@ export const WorldHud = memo(function WorldHud({
                                 >
                                   <span className="the-world-tone-dot" data-tone={district.tone} />
                                   <span className="the-world-fast-travel-district-name">{district.label}</span>
-                                  {district.needsAttention ? (
-                                    <span className="the-world-fast-travel-status is-attention">
-                                      {t("theWorld.fastTravel.statusAttention")}
-                                    </span>
-                                  ) : district.activeWorkStep ? (
-                                    <span className="the-world-fast-travel-status is-working">
-                                      {t("theWorld.fastTravel.statusWorking")}
+                                  {district.needsAttention || district.activeWorkStep ? (
+                                    <span className="the-world-fast-travel-status-group">
+                                      {district.needsAttention ? (
+                                        <span className="the-world-fast-travel-status is-attention">
+                                          {t("theWorld.fastTravel.statusAttention")}
+                                        </span>
+                                      ) : null}
+                                      {district.activeWorkStep ? (
+                                        <span className="the-world-fast-travel-status is-working">
+                                          {t("theWorld.fastTravel.statusWorking")}
+                                        </span>
+                                      ) : null}
                                     </span>
                                   ) : null}
                                   <span className="the-world-fast-travel-badge">T{district.tier}</span>
@@ -1933,10 +1982,12 @@ export const WorldHud = memo(function WorldHud({
                 <kbd className="the-world-keycap">⇧Enter</kbd>
                 <span>{t("theWorld.fastTravel.kbdChat")}</span>
               </span>
-              <span className="the-world-fast-travel-hint-item">
-                <kbd className="the-world-keycap">←→</kbd>
-                <span>{t("theWorld.fastTravel.kbdExpand")}</span>
-              </span>
+              {fastTravelViewMode === "commodores" ? (
+                <span className="the-world-fast-travel-hint-item">
+                  <kbd className="the-world-keycap">←→</kbd>
+                  <span>{t("theWorld.fastTravel.kbdExpand")}</span>
+                </span>
+              ) : null}
             </footer>
           </section>
         ) : null}

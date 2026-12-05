@@ -19748,7 +19748,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-root .the-world-panel.the-world-war-room {
   width: min(716px, calc(100 * var(--console-vw) - 32px));
-  max-height: min(784px, calc(100vh - 112px));
+  max-height: min(856px, calc(100vh - 36px));
 }
 
 .the-world-root .the-world-war-room .the-world-panel-head {
@@ -19774,19 +19774,27 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-root .the-world-war-room .the-world-wr-ranking {
-  max-height: min(192px, 23vh);
+  max-height: min(334px, 38vh);
 }
 
 .the-world-root .the-world-war-room .the-world-wr-targets {
-  gap: 4px 6px;
-  padding: 5px 7px;
+  gap: 5px 6px;
+  padding: 6px 8px;
 }
 
 .the-world-root .the-world-war-room .the-world-wr-shared-targets {
-  flex-direction: row;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 6px 8px;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-shared-targets-head {
+  display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 4px 7px;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
 }
 
 .the-world-root .the-world-war-room .the-world-wr-shared-targets-label {
@@ -19794,9 +19802,117 @@ html[data-window-drag="true"] .the-world-root :is(
   white-space: nowrap;
 }
 
-.the-world-root .the-world-war-room .the-world-wr-shared-target-chips {
+.the-world-root .the-world-war-room .the-world-wr-shared-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--world-read-chip);
+  border: 1px solid var(--world-read-border);
+  font-family: var(--font-code);
+  font-size: 10px;
+  font-weight: var(--weight-semibold);
+  color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-shared-controls {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
   flex: 1 1 auto;
+  min-width: 0;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-shared-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  width: min(196px, 100%);
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--world-read-border);
+  background: var(--world-read-card);
+  color: var(--world-hud-ink);
+  transition: border-color var(--duration-fast) var(--ease-soft), background var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-shared-search:focus-within {
+  border-color: color-mix(in oklch, var(--mongle-cerulean) 56%, var(--world-read-border));
+}
+
+.the-world-root .the-world-war-room .the-world-wr-shared-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--world-hud-ink-strong);
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  outline: none;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-shared-search-input::placeholder {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-shared-toggle,
+.the-world-root .the-world-war-room .the-world-wr-shared-more-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--world-read-border);
+  background: var(--world-read-card);
+  color: var(--world-hud-ink);
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-shared-toggle:hover:not(:disabled),
+.the-world-root .the-world-war-room .the-world-wr-shared-more-chip:hover:not(:disabled) {
+  background: var(--world-read-chip-hover);
+  border-color: color-mix(in oklch, var(--mongle-cerulean) 48%, var(--world-read-border));
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-shared-toggle.is-active {
+  background: color-mix(in oklch, var(--mongle-cerulean) 18%, var(--world-read-card));
+  border-color: color-mix(in oklch, var(--mongle-cerulean) 54%, transparent);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-shared-target-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  overflow-x: visible;
+  overflow-y: visible;
   padding-bottom: 0;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-shared-targets.is-expanded .the-world-wr-shared-target-chips {
+  max-height: 112px;
+  overflow-y: auto;
+  padding-right: 2px;
+  scrollbar-width: thin;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-shared-empty {
+  font-size: var(--t-2xs);
+  color: var(--world-hud-ink-muted);
+  padding: 3px 2px;
 }
 
 .the-world-root .the-world-war-room .the-world-wr-shared-target-chip,
@@ -19812,4 +19928,76 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-root .the-world-war-room .the-world-wr-broadcast-input {
   height: 32px;
+}
+
+/* ── 2-14. [G] 다중 상태 배지 그룹·공유 필터 칩 및 구역 인스펙터 상단 탭 탐색 ── */
+.the-world-fast-travel-status-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.the-world-root .the-world-fast-travel-filter-btn.is-shared.is-active {
+  background: color-mix(in oklch, var(--mongle-cerulean) 20%, var(--world-read-card));
+  border-color: color-mix(in oklch, var(--mongle-cerulean) 56%, transparent);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-district-switch-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--world-read-border-subtle);
+  background: var(--world-read-glass-sub);
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.the-world-root .the-world-district-switch-bar .the-world-district-switch-strip {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0 8px 0 2px;
+  border-bottom: none;
+  background: transparent;
+}
+
+.the-world-root .the-world-district-switch-nav {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--world-read-border);
+  background: var(--world-read-card);
+  color: var(--world-hud-ink);
+  font-size: 13px;
+  line-height: 1;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-root .the-world-district-switch-nav:hover {
+  background: var(--world-read-chip-hover);
+  border-color: color-mix(in oklch, var(--mongle-amber) 48%, var(--world-read-border));
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-district-switch-nav:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.the-world-root .the-world-district-switch-counter {
+  font-family: var(--font-code);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-semibold);
+  color: var(--world-hud-ink-muted);
+  padding: 0 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }

@@ -709,21 +709,59 @@ export function buildWorldSnapshot(
         (cluster) => cluster.theaterId === theater.theaterId || visibleTheaters.length === 1,
       );
       const linkedObjectiveIds = matchedClusters.map((cluster) => cluster.root ?? cluster.id);
-      const hasRunningCluster = matchedClusters.some(
-        (cluster) =>
-          (cluster.root ? recordById.get(cluster.root)?.status === "running" : false)
-          || cluster.members.some((m) => !m.pending && m.progress === "running"),
-      );
+      const matchedObjectiveIdSet = new Set<string>();
+      let hasRunningCluster = false;
+      let clusterLiveStep: string | null = null;
+      for (const cluster of matchedClusters) {
+        if (cluster.root) matchedObjectiveIdSet.add(cluster.root);
+        matchedObjectiveIdSet.add(cluster.id);
+        const rootRec = cluster.root ? recordById.get(cluster.root) : undefined;
+        const rootLive = cluster.root ? deps.getSessionWorkStep?.(cluster.root) : undefined;
+        const clusterRowActive =
+          cluster.row !== undefined
+          && cluster.row.glyph !== "done"
+          && cluster.row.glyph !== "fresh"
+          && cluster.row.glyph !== "review"
+          && cluster.row.personTurnAt === undefined;
+        if (rootRec?.status === "running" || rootLive?.working === true || clusterRowActive) {
+          hasRunningCluster = true;
+          if (!clusterLiveStep && rootLive?.step) {
+            clusterLiveStep = rootLive.step;
+          }
+        }
+        for (const member of cluster.members) {
+          if (member.pending || member.progress === "done") continue;
+          matchedObjectiveIdSet.add(member.objectiveId);
+          const memLive = deps.getSessionWorkStep?.(member.objectiveId);
+          if (member.progress === "running" || memLive?.working === true) {
+            hasRunningCluster = true;
+            if (!clusterLiveStep && memLive?.step) {
+              clusterLiveStep = memLive.step;
+            }
+          }
+        }
+      }
       const clusterNeedsAttention = matchedClusters.some(
         (cluster) =>
           cluster.row?.personTurnAt !== undefined
           || cluster.row?.glyph === "review"
           || cluster.members.some((m) => !m.pending && (m.awaitingInput === true || m.progress === "awaiting")),
       );
+      const askMatchedToDistrict = snap.asks.some(
+        (ask) => Boolean(ask.objectiveId && matchedObjectiveIdSet.has(ask.objectiveId)),
+      );
+      const hasUnscopedAsk = snap.asks.some((ask) => !ask.objectiveId);
       const districtActiveWorkStep: string | null = status === "available"
-        ? (villageWorkStep ?? (hasRunningCluster ? "edit" : null))
+        ? (hasRunningCluster
+            ? (clusterLiveStep ?? sharedCommodore.workStep ?? "edit")
+            : visibleTheaters.length === 1
+              ? sharedCommodore.workStep
+              : null)
         : null;
-      const districtNeedsAttention = clusterNeedsAttention || (hasAsk && (visibleTheaters.length === 1 || tIdx === 0));
+      const districtNeedsAttention =
+        clusterNeedsAttention
+        || askMatchedToDistrict
+        || (hasUnscopedAsk && visibleTheaters.length === 1);
 
       return {
         id: districtId,

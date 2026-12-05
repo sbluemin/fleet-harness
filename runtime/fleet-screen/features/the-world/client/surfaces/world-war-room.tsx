@@ -118,9 +118,12 @@ export const WorldWarRoom = memo(function WorldWarRoom({
   const [sortMode, setSortMode] = useState<WarRoomSortMode>("activity");
   const [broadcastDraft, setBroadcastDraft] = useState("");
   const [selectedTargetIds, setSelectedTargetIds] = useState<readonly string[] | null>(null);
+  const [sharedTargetQuery, setSharedTargetQuery] = useState("");
+  const [sharedTargetsExpanded, setSharedTargetsExpanded] = useState(false);
   const [sending, setSending] = useState(false);
   const [rankingHasMoreBelow, setRankingHasMoreBelow] = useState(false);
   const broadcastInputRef = useRef<HTMLInputElement | null>(null);
+  const sharedSearchInputRef = useRef<HTMLInputElement | null>(null);
   const rankingListRef = useRef<HTMLDivElement | null>(null);
 
   const updateRankingScrollHint = useCallback(() => {
@@ -151,6 +154,10 @@ export const WorldWarRoom = memo(function WorldWarRoom({
       }
       if (reason === "escape") {
         const ownerDoc = panelRef.current?.ownerDocument ?? document;
+        if (ownerDoc.activeElement === sharedSearchInputRef.current && sharedTargetQuery.trim().length > 0) {
+          setSharedTargetQuery("");
+          return;
+        }
         if (ownerDoc.activeElement === broadcastInputRef.current && broadcastDraft.trim().length > 0) {
           setBroadcastDraft("");
           return;
@@ -253,6 +260,23 @@ export const WorldWarRoom = memo(function WorldWarRoom({
     () => (districtScope === "shared" ? theaterSummary.sharedTheaters : theaterSummary.uniqueTheaters),
     [districtScope, theaterSummary.sharedTheaters, theaterSummary.uniqueTheaters],
   );
+
+  const normalizedSharedQuery = sharedTargetQuery.trim().toLowerCase();
+  const filteredSharedTargets = useMemo(() => {
+    if (!normalizedSharedQuery) return theaterSummary.sharedTheaters;
+    return theaterSummary.sharedTheaters.filter(
+      (shared) =>
+        shared.label.toLowerCase().includes(normalizedSharedQuery)
+        || shared.theaterId.toLowerCase().includes(normalizedSharedQuery)
+        || shared.owners.some((o) => o.commodoreName.toLowerCase().includes(normalizedSharedQuery)),
+    );
+  }, [normalizedSharedQuery, theaterSummary.sharedTheaters]);
+  const SHARED_PREVIEW_LIMIT = 4;
+  const isSharedTargetListExpanded = sharedTargetsExpanded || normalizedSharedQuery.length > 0;
+  const displayedSharedTargets = isSharedTargetListExpanded
+    ? filteredSharedTargets
+    : filteredSharedTargets.slice(0, SHARED_PREVIEW_LIMIT);
+  const hiddenSharedTargetCount = Math.max(0, filteredSharedTargets.length - displayedSharedTargets.length);
 
   const selectSharedTheaterBroadcastTargets = useCallback((commodoreIds: readonly string[], focusInput = false) => {
     const validIds = commodoreIds.filter((id) => allCommodoreIdSet.has(id));
@@ -554,13 +578,18 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                                 <span className="the-world-wr-rank-meta">{metaParts.join(" · ")}</span>
                               ) : null}
                             </span>
-                            {entry.needsAttention ? (
-                              <span className="the-world-fast-travel-status is-attention">
-                                {t("theWorld.fastTravel.statusAttention")}
-                              </span>
-                            ) : entry.activeWorkStep ? (
-                              <span className="the-world-fast-travel-status is-working">
-                                {t("theWorld.fastTravel.statusWorking")}
+                            {entry.needsAttention || entry.activeWorkStep ? (
+                              <span className="the-world-fast-travel-status-group">
+                                {entry.needsAttention ? (
+                                  <span className="the-world-fast-travel-status is-attention">
+                                    {t("theWorld.fastTravel.statusAttention")}
+                                  </span>
+                                ) : null}
+                                {entry.activeWorkStep ? (
+                                  <span className="the-world-fast-travel-status is-working">
+                                    {t("theWorld.fastTravel.statusWorking")}
+                                  </span>
+                                ) : null}
                               </span>
                             ) : null}
                             <span className="the-world-district-tier-pill" data-tone={entry.tone}>
@@ -684,12 +713,20 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                           ? t("theWorld.fastTravel.statusError")
                           : t("theWorld.fastTravel.statusIdle");
                   const sharedDistrictCount = theaterSummary.sharedDistrictsByCommodore.get(village.commodoreId) ?? 0;
+                  const totalOpenObjectives = activityRank.activeCount + activityRank.reviewCount;
                   const metaParts = [
                     ...(activityRank.completedCount > 0
                       ? [t("theWorld.warRoom.completedCount", { count: activityRank.completedCount })]
                       : []),
-                    ...(activityRank.activeCount > 0
-                      ? [t("theWorld.warRoom.activeObjectivesCount", { count: activityRank.activeCount })]
+                    ...(totalOpenObjectives > 0
+                      ? [
+                          activityRank.reviewCount > 0
+                            ? t("theWorld.warRoom.objectivesCountWithReview", {
+                                count: totalOpenObjectives,
+                                review: activityRank.reviewCount,
+                              })
+                            : t("theWorld.warRoom.activeObjectivesCount", { count: totalOpenObjectives }),
+                        ]
                       : []),
                     ...(activityRank.openAsksCount > 0
                       ? [t("theWorld.warRoom.asksCount", { count: activityRank.openAsksCount })]
@@ -708,7 +745,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                     level: activityRank.level,
                     score: activityRank.score,
                     completed: activityRank.completedCount,
-                    active: activityRank.activeCount,
+                    active: totalOpenObjectives,
                   });
                   return (
                     <div
@@ -876,48 +913,128 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                 </div>
                 {theaterSummary.sharedTheaters.length > 0 ? (
                   <div
-                    className="the-world-wr-shared-targets"
+                    className={`the-world-wr-shared-targets${isSharedTargetListExpanded ? " is-expanded" : ""}`}
                     role="group"
                     aria-label={t("theWorld.warRoom.targetSharedGroupLabel")}
                   >
-                    <span className="the-world-wr-shared-targets-label">
-                      <WorldIcon name="crew" size={11} tone="indigo" />
-                      <span>{t("theWorld.warRoom.targetSharedGroupLabel")}</span>
-                    </span>
-                    <div className="the-world-wr-shared-target-chips">
-                      {theaterSummary.sharedTheaters.map((shared) => {
-                        const ownerIds = shared.owners.map((o) => o.commodoreId);
-                        const isSharedActive =
-                          !isAllTargetsSelected
-                          && ownerIds.length > 0
-                          && effectiveTargetIds.length === ownerIds.length
-                          && ownerIds.every((id) => effectiveTargetSet.has(id));
-                        return (
+                    <div className="the-world-wr-shared-targets-head">
+                      <span className="the-world-wr-shared-targets-label">
+                        <WorldIcon name="crew" size={11} tone="indigo" />
+                        <span>{t("theWorld.warRoom.targetSharedGroupLabel")}</span>
+                        <span className="the-world-wr-shared-count">{theaterSummary.sharedTheaters.length}</span>
+                      </span>
+                      {theaterSummary.sharedTheaters.length > SHARED_PREVIEW_LIMIT ? (
+                        <div className="the-world-wr-shared-controls">
+                          <div className="the-world-wr-shared-search">
+                            <WorldIcon name="inspect" size={11} tone="cerulean" />
+                            <input
+                              ref={sharedSearchInputRef}
+                              type="text"
+                              className="the-world-wr-shared-search-input"
+                              value={sharedTargetQuery}
+                              disabled={sending}
+                              onChange={(e) => setSharedTargetQuery(e.target.value)}
+                              onKeyDown={(e) => {
+                                e.stopPropagation();
+                                if (e.key === "Escape" && sharedTargetQuery.trim().length > 0) {
+                                  e.preventDefault();
+                                  setSharedTargetQuery("");
+                                }
+                              }}
+                              placeholder={t("theWorld.warRoom.sharedSearchPlaceholder")}
+                              aria-label={t("theWorld.warRoom.sharedSearchAria")}
+                            />
+                            {sharedTargetQuery.length > 0 ? (
+                              <button
+                                type="button"
+                                className="the-world-fast-travel-search-clear"
+                                aria-label={t("theWorld.warRoom.sharedSearchClearAria")}
+                                onClick={() => {
+                                  setSharedTargetQuery("");
+                                  sharedSearchInputRef.current?.focus();
+                                }}
+                              >
+                                <WorldIcon name="close" size={10} />
+                              </button>
+                            ) : null}
+                          </div>
                           <button
-                            key={shared.theaterId}
                             type="button"
-                            className={`the-world-wr-shared-target-chip${isSharedActive ? " is-active" : ""}`}
-                            data-tone={shared.tone}
-                            data-shared-target-theater-id={shared.theaterId}
-                            aria-pressed={isSharedActive}
-                            aria-label={t("theWorld.warRoom.targetSharedChipAria", {
-                              name: shared.label,
-                              count: shared.owners.length,
-                            })}
+                            className={`the-world-wr-shared-toggle${isSharedTargetListExpanded ? " is-active" : ""}`}
+                            aria-expanded={isSharedTargetListExpanded}
                             disabled={sending}
-                            onClick={() => selectSharedTheaterBroadcastTargets(ownerIds)}
+                            onClick={() => {
+                              playDistrictHover();
+                              if (isSharedTargetListExpanded) {
+                                setSharedTargetsExpanded(false);
+                                setSharedTargetQuery("");
+                              } else {
+                                setSharedTargetsExpanded(true);
+                              }
+                            }}
                           >
-                            <span className="the-world-tone-dot" data-tone={shared.tone} />
                             <span>
-                              {t("theWorld.warRoom.targetSharedChip", {
+                              {isSharedTargetListExpanded
+                                ? t("theWorld.warRoom.sharedCollapseBtn")
+                                : t("theWorld.warRoom.sharedExpandBtn", { count: theaterSummary.sharedTheaters.length })}
+                            </span>
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
+                    {displayedSharedTargets.length > 0 ? (
+                      <div className="the-world-wr-shared-target-chips">
+                        {displayedSharedTargets.map((shared) => {
+                          const ownerIds = shared.owners.map((o) => o.commodoreId);
+                          const isSharedActive =
+                            !isAllTargetsSelected
+                            && ownerIds.length > 0
+                            && effectiveTargetIds.length === ownerIds.length
+                            && ownerIds.every((id) => effectiveTargetSet.has(id));
+                          return (
+                            <button
+                              key={shared.theaterId}
+                              type="button"
+                              className={`the-world-wr-shared-target-chip${isSharedActive ? " is-active" : ""}`}
+                              data-tone={shared.tone}
+                              data-shared-target-theater-id={shared.theaterId}
+                              aria-pressed={isSharedActive}
+                              aria-label={t("theWorld.warRoom.targetSharedChipAria", {
                                 name: shared.label,
                                 count: shared.owners.length,
                               })}
-                            </span>
+                              disabled={sending}
+                              onClick={() => selectSharedTheaterBroadcastTargets(ownerIds)}
+                            >
+                              <span className="the-world-tone-dot" data-tone={shared.tone} />
+                              <span>
+                                {t("theWorld.warRoom.targetSharedChip", {
+                                  name: shared.label,
+                                  count: shared.owners.length,
+                                })}
+                              </span>
+                            </button>
+                          );
+                        })}
+                        {hiddenSharedTargetCount > 0 ? (
+                          <button
+                            type="button"
+                            className="the-world-wr-shared-more-chip"
+                            disabled={sending}
+                            onClick={() => {
+                              playDistrictHover();
+                              setSharedTargetsExpanded(true);
+                            }}
+                          >
+                            {t("theWorld.warRoom.sharedMoreBtn", { count: hiddenSharedTargetCount })}
                           </button>
-                        );
-                      })}
-                    </div>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <div className="the-world-wr-shared-empty">
+                        {t("theWorld.warRoom.sharedSearchEmpty", { query: sharedTargetQuery.trim() })}
+                      </div>
+                    )}
                   </div>
                 ) : null}
                 <div className="the-world-wr-target-chips">
