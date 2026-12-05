@@ -1,0 +1,235 @@
+import type { CompanionAppearanceInvalidationKind } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import type { CompanionWorkArea } from "@fleet-console/screen/companion";
+
+import type {
+  CompanionChatTargetChangedPayload,
+  CompanionDisplayChangedPayload,
+  CompanionOverlayBootstrapData,
+  CompanionOverlayBridgeApi,
+  CompanionPointerChangedPayload,
+  CompanionStateChangedPayload,
+} from "../companion-overlay";
+
+export interface HarnessSelectionRecord {
+  readonly seq: number;
+  readonly commodoreId: string;
+  readonly displayLabel: string;
+  readonly anchor: { readonly x: number; readonly y: number };
+  readonly at: number;
+}
+
+export interface HarnessBridgeSnapshot {
+  readonly selectionRequests: readonly HarnessSelectionRecord[];
+  readonly selectionCount: number;
+  readonly lastSelectedCommodoreId: string | null;
+  readonly selectedCommodoreId: string | null;
+  readonly chatAnchor: {
+    readonly commodoreId: string;
+    readonly displayLabel: string;
+    readonly x: number;
+    readonly y: number;
+  } | null;
+  readonly pointerPassthrough: boolean;
+  readonly lastExternalPointer: CompanionPointerChangedPayload | null;
+}
+
+export interface HarnessBridgeOptions {
+  readonly workArea: CompanionWorkArea;
+  readonly theme: "dark" | "light";
+  readonly locale: string;
+  readonly homeConnectionId?: string | undefined;
+}
+
+export interface HarnessBridgeController {
+  readonly bridge: CompanionOverlayBridgeApi;
+  readonly emitPointerChanged: (payload: CompanionPointerChangedPayload) => void;
+  emitDisplayChanged(workArea: CompanionWorkArea): void;
+  emitThemeChanged(theme: "dark" | "light"): void;
+  emitLocaleChanged(locale: string): void;
+  emitChatTargetChanged(payload: CompanionChatTargetChangedPayload): void;
+  emitStateChanged(payload: CompanionStateChangedPayload): void;
+  emitAppearanceInvalidated(kind: CompanionAppearanceInvalidationKind): void;
+  getSnapshot(): HarnessBridgeSnapshot;
+  subscribeSnapshot(listener: (snapshot: HarnessBridgeSnapshot) => void): () => void;
+  resetRecords(): void;
+}
+
+const DEFAULT_HOME_CONNECTION_ID = "companion-harness-local";
+
+function createTopic<T>() {
+  const listeners = new Set<(payload: T) => void>();
+  return {
+    subscribe(listener: (payload: T) => void): () => void {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    emit(payload: T): void {
+      for (const listener of [...listeners]) {
+        listener(payload);
+      }
+    },
+  };
+}
+
+export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridgeController {
+  const homeConnectionId = options.homeConnectionId ?? DEFAULT_HOME_CONNECTION_ID;
+
+  const stateChanged = createTopic<CompanionStateChangedPayload>();
+  const displayChanged = createTopic<CompanionDisplayChangedPayload>();
+  const chatTargetChanged = createTopic<CompanionChatTargetChangedPayload>();
+  const themeChanged = createTopic<{ readonly theme: "dark" | "light" } | "dark" | "light">();
+  const localeChanged = createTopic<{ readonly locale: string } | string>();
+  const appearanceInvalidated = createTopic<{ readonly kind: CompanionAppearanceInvalidationKind }>();
+  const pointerChanged = createTopic<CompanionPointerChangedPayload>();
+
+  const snapshotListeners = new Set<(snapshot: HarnessBridgeSnapshot) => void>();
+
+  let selectionRequests: HarnessSelectionRecord[] = [];
+  let selectedCommodoreId: string | null = null;
+  let chatAnchor: HarnessBridgeSnapshot["chatAnchor"] = null;
+  let pointerPassthrough = true;
+  let lastExternalPointer: CompanionPointerChangedPayload | null = null;
+
+  const getSnapshot = (): HarnessBridgeSnapshot => ({
+    selectionRequests: [...selectionRequests],
+    selectionCount: selectionRequests.length,
+    lastSelectedCommodoreId:
+      selectionRequests.length > 0 ? selectionRequests[selectionRequests.length - 1]!.commodoreId : null,
+    selectedCommodoreId,
+    chatAnchor,
+    pointerPassthrough,
+    lastExternalPointer,
+  });
+
+  const notifySnapshot = (): void => {
+    const snap = getSnapshot();
+    for (const listener of [...snapshotListeners]) {
+      listener(snap);
+    }
+  };
+
+  const bootstrap: CompanionOverlayBootstrapData = {
+    document: "companion-overlay",
+    platform: "darwin",
+    locale: options.locale,
+    theme: options.theme,
+    enabled: true,
+    mainWindowVisible: false,
+    homeConnectionId,
+    workArea: { ...options.workArea },
+    chatOpen: false,
+    selectedCommodoreId: null,
+    overlayVisible: true,
+    commodoreGifts: {},
+  };
+
+  const emitChatTargetChanged = (payload: CompanionChatTargetChangedPayload): void => {
+    selectedCommodoreId = payload.open ? payload.commodoreId : null;
+    if (payload.open && payload.commodoreId && payload.anchor) {
+      chatAnchor = {
+        commodoreId: payload.commodoreId,
+        displayLabel: payload.displayLabel ?? payload.commodoreId,
+        x: Math.round(payload.anchor.x),
+        y: Math.round(payload.anchor.y),
+      };
+    } else if (!payload.open) {
+      chatAnchor = null;
+    }
+    chatTargetChanged.emit(payload);
+    notifySnapshot();
+  };
+
+  const emitPointerChanged = (payload: CompanionPointerChangedPayload): void => {
+    lastExternalPointer = payload;
+    pointerChanged.emit(payload);
+    notifySnapshot();
+  };
+
+  const bridge: CompanionOverlayBridgeApi = {
+    bootstrap,
+    companion: {
+      async setPointerPassthrough(args) {
+        const next = Boolean(args.passthrough);
+        if (pointerPassthrough !== next) {
+          pointerPassthrough = next;
+          notifySnapshot();
+        }
+        return { ok: true, passthrough: next };
+      },
+      async selectCommodore(args) {
+        const seq = selectionRequests.length + 1;
+        const record: HarnessSelectionRecord = {
+          seq,
+          commodoreId: args.commodoreId,
+          displayLabel: args.displayLabel ?? args.commodoreId,
+          anchor: {
+            x: Math.round(args.anchor.x),
+            y: Math.round(args.anchor.y),
+          },
+          at: Date.now(),
+        };
+        selectionRequests = [...selectionRequests, record];
+        emitChatTargetChanged({
+          open: true,
+          commodoreId: args.commodoreId,
+          connectionId: homeConnectionId,
+          anchor: record.anchor,
+          displayLabel: record.displayLabel,
+        });
+        return { ok: true, record };
+      },
+    },
+    on: {
+      companionStateChanged: stateChanged.subscribe,
+      companionDisplayChanged: displayChanged.subscribe,
+      companionChatTargetChanged: chatTargetChanged.subscribe,
+      companionThemeChanged: themeChanged.subscribe,
+      companionLocaleChanged: localeChanged.subscribe,
+      companionAppearanceInvalidated: appearanceInvalidated.subscribe,
+      companionPointerChanged: pointerChanged.subscribe,
+    },
+  };
+
+  return {
+    bridge,
+    emitPointerChanged,
+    emitDisplayChanged(workArea) {
+      displayChanged.emit({ workArea: { ...workArea } });
+    },
+    emitThemeChanged(theme) {
+      themeChanged.emit({ theme });
+    },
+    emitLocaleChanged(locale) {
+      localeChanged.emit({ locale });
+    },
+    emitChatTargetChanged,
+    emitStateChanged(payload) {
+      selectedCommodoreId = payload.chatOpen ? payload.selectedCommodoreId : null;
+      if (!payload.chatOpen) {
+        chatAnchor = null;
+      }
+      stateChanged.emit(payload);
+      notifySnapshot();
+    },
+    emitAppearanceInvalidated(kind) {
+      appearanceInvalidated.emit({ kind });
+    },
+    getSnapshot,
+    subscribeSnapshot(listener) {
+      snapshotListeners.add(listener);
+      return () => {
+        snapshotListeners.delete(listener);
+      };
+    },
+    resetRecords() {
+      selectionRequests = [];
+      selectedCommodoreId = null;
+      chatAnchor = null;
+      pointerPassthrough = true;
+      lastExternalPointer = null;
+      notifySnapshot();
+    },
+  };
+}

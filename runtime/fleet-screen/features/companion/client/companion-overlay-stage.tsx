@@ -18,6 +18,7 @@ import {
   createCompanion3dRuntime,
   type Companion3dRuntimeHandle,
 } from "./companion-3d-runtime.js";
+import type { CompanionRoamConfig } from "./companion-roam-simulation.js";
 import {
   createCompanionCommodoreSource,
   type CompanionCommodoreSource,
@@ -34,6 +35,9 @@ export interface CompanionOverlayStageProps {
   readonly selectedCommodoreId: string | null;
   readonly commodoreGifts?: WorldCommodoreGifts | undefined;
   readonly callbacks?: CompanionOverlayHostCallbacks | undefined;
+  readonly initialRoamDelayMs?: number | undefined;
+  readonly roamConfig?: CompanionRoamConfig | undefined;
+  readonly lockWorkAreaToProps?: boolean | undefined;
   readonly onSourceReady?: ((source: CompanionCommodoreSource | null) => void) | undefined;
   readonly onRuntimeReady?: ((runtime: Companion3dRuntimeHandle | null) => void) | undefined;
 }
@@ -48,6 +52,9 @@ export function CompanionOverlayStage({
   selectedCommodoreId,
   commodoreGifts,
   callbacks,
+  initialRoamDelayMs,
+  roamConfig,
+  lockWorkAreaToProps = false,
   onSourceReady,
   onRuntimeReady,
 }: CompanionOverlayStageProps) {
@@ -63,6 +70,8 @@ export function CompanionOverlayStage({
   onRuntimeReadyRef.current = onRuntimeReady;
   const workAreaRef = useRef<CompanionWorkArea>(workArea);
   workAreaRef.current = workArea;
+  const lockWorkAreaRef = useRef<boolean>(lockWorkAreaToProps);
+  lockWorkAreaRef.current = lockWorkAreaToProps;
 
   const initialPropsRef = useRef({
     homeConnectionId,
@@ -73,6 +82,8 @@ export function CompanionOverlayStage({
     locale,
     selectedCommodoreId,
     commodoreGifts,
+    initialRoamDelayMs,
+    roamConfig,
   });
 
   const [isHoveringActor, setIsHoveringActor] = useState(false);
@@ -89,6 +100,8 @@ export function CompanionOverlayStage({
       theme: initial.theme,
       visible: initial.visible,
       fuzz: DEFAULT_AVATAR_FUZZ,
+      initialRoamDelayMs: initial.initialRoamDelayMs,
+      roamConfig: initial.roamConfig,
       onDragStateChange(dragging) {
         setIsDraggingActor(dragging);
       },
@@ -190,6 +203,7 @@ export function CompanionOverlayStage({
     };
 
     const onWindowResize = (): void => {
+      if (lockWorkAreaRef.current) return;
       const width = Math.max(120, Math.round(window.innerWidth));
       const height = Math.max(120, Math.round(window.innerHeight));
       const dpr = window.devicePixelRatio || workAreaRef.current.scaleFactor || 1;
@@ -289,6 +303,10 @@ export interface CompanionOverlayMountState {
 export interface CompanionOverlayMountOptions {
   readonly transport: CompanionHostTransport;
   readonly callbacks?: CompanionOverlayHostCallbacks | undefined;
+  readonly initialRoamDelayMs?: number | undefined;
+  readonly roamConfig?: CompanionRoamConfig | undefined;
+  readonly lockWorkAreaToProps?: boolean | undefined;
+  readonly onRuntimeReady?: ((runtime: Companion3dRuntimeHandle | null) => void) | undefined;
 }
 
 export interface CompanionOverlayMountHandle {
@@ -329,6 +347,7 @@ export function mountCompanionOverlay(
       pendingExternalPointer = null;
       runtime.syncExternalPointer(pending.value);
     }
+    options.onRuntimeReady?.(runtime);
   };
 
   const render = (): void => {
@@ -344,6 +363,9 @@ export function mountCompanionOverlay(
         selectedCommodoreId={state.selectedCommodoreId}
         commodoreGifts={state.commodoreGifts}
         callbacks={options.callbacks}
+        initialRoamDelayMs={options.initialRoamDelayMs}
+        roamConfig={options.roamConfig}
+        lockWorkAreaToProps={options.lockWorkAreaToProps}
         onSourceReady={handleSourceReady}
         onRuntimeReady={handleRuntimeReady}
       />,
