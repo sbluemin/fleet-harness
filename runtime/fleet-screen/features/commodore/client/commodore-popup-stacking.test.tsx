@@ -1035,6 +1035,12 @@ describe("Feature B mobile sheets on shared MobileSheet PopupPortal (commodore-m
       expect(host.popupRoot.querySelector(".mobile-sheet.is-leaving")).toBeNull();
 
       // 4b. Child popup: MemberPicker stacks above MobileSheet (local z 106 > 51, inside popupRoot z 92 > 89) and closes first on Escape.
+      const openMembersCard = () => {
+        const button = [...host.popupRoot.querySelectorAll<HTMLButtonElement>(".taskforce-sheet-cards button")].find((item) => /^(Members|멤버)$/.test(item.textContent ?? ""));
+        expect(button).toBeDefined();
+        act(() => { button!.click(); });
+      };
+      openMembersCard();
       const addMemberBtn = host.popupRoot.querySelector<HTMLButtonElement>(".taskforce-members-section .commodore-theaters-add");
       expect(addMemberBtn).not.toBeNull();
       act(() => { addMemberBtn!.click(); });
@@ -1071,6 +1077,7 @@ describe("Feature B mobile sheets on shared MobileSheet PopupPortal (commodore-m
 
       // 4d. dismissAllLayers() closes stacked sheet + child popup immediately (0ms).
       act(() => { infoBtn!.click(); });
+      openMembersCard();
       const addBtn2 = host.popupRoot.querySelector<HTMLButtonElement>(".taskforce-members-section .commodore-theaters-add");
       act(() => { addBtn2!.click(); });
       expect(host.popupRoot.querySelector(".taskforce-picker")).not.toBeNull();
