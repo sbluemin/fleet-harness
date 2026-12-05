@@ -6,6 +6,8 @@ A Claude Code session started anywhere in a linked worktree, including its non-r
 
 ## Create
 
+On Windows, apply the [Windows preparation and linked-baseline checks](windows.md) before creating the tree or running the status commands below.
+
 1. Identify the repository and main checkout with `git rev-parse --show-toplevel` and `git worktree list --porcelain`. Apply the entrypoint's name/path rules and relevant `AGENTS.md` instructions. Use a new absolute `<path>` at `<repo-root>/.fleet/worktrees/<worktree-name>`; reject an existing path (including a dangling symlink) or worktree registration. Before creating directories or a checkout, resolve the canonical repository root and the target's existing ancestors (including `.fleet` and `.fleet/worktrees`): stop if symlink traversal places the target outside that root. Confirm the created checkout's canonical path remains within it. Do not create a branch.
 2. Resolve the task's revision to a commit, quoting it as data. If it is unavailable locally, fetch only the intended ref from the known remote and resolve again; do not guess another revision. Record the full result as `<baseline-sha>` and use that SHA thereafter, even if the ref moves.
 
@@ -37,7 +39,7 @@ git config --file <git-dir>/fleet-baseline baseline.commit '<baseline-sha>'
 
 ## Remove
 
-Apply these gates **before any removal command**. If evidence is absent, incomplete, or inconsistent, preserve the checkout and report the blocker; never backfill an ownership record for an old checkout.
+Apply these gates **before any removal command**. If evidence is absent, incomplete, or inconsistent, preserve the checkout and report the blocker; never backfill an ownership record for an old checkout. On Windows, use the [linked-baseline inspection and post-attempt checks](windows.md#detached-linked-baseline) even when Remove reports an error.
 
 1. Re-identify the canonical main/target paths, worktree registration, worktree-specific Git directory, and branch. Stop for the main checkout, a locked/prunable/unavailable worktree, any attached branch (including protected branches), or a target outside the recorded repository. A switched branch does not turn a baseline into the ordinary force-removal route.
 2. Read the record with `git config --file <git-dir>/fleet-baseline --get-regexp '^baseline\.'`. Require exactly one value for each recorded field and match all four to this session's independent creation evidence. Another session's ID, unknown provenance, or missing evidence stops cleanup, even if the checkout is clean. Confirm a targeted removal request or its previously authorized disposable scope. Stop only this task's known processes using the baseline; if another process/session may still be using it, stop cleanup instead.
