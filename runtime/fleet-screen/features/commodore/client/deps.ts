@@ -72,6 +72,8 @@ export interface CommodoreTasksListProps {
   readonly heading: ReactNode;
   readonly showBar?: boolean;
   readonly flat?: boolean;
+  /** 우측 진행 링·분수와 상태색 제목의 컴팩트 목표 카드를 쓴다(사령관 레일 목표 팝업 전용). */
+  readonly compactObjective?: boolean;
   readonly onSelect?: ((selection: CommodoreTasksListSelection) => void) | undefined;
 }
 export interface CommodoreTasksList {

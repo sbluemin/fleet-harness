@@ -142,6 +142,7 @@ export interface ObjectiveClusterRow {
 
 
 export interface ObjectiveClusterRowNote {
+  readonly kind?: "reviewing" | "stalled" | "member-failed" | "member-limited" | "member-rate-limited";
   readonly text: LocalizedText;
   readonly tone?: "accent" | "warn";
 }

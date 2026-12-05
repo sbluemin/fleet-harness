@@ -13,7 +13,7 @@ import type { SideBarRowItem } from "../sidebar/side-bar-cluster-row.js";
  * 행을 누르면 지휘관 대화가 바로 열리고, 아바타를 누르면 목표 팝업, 임무 게이지를 누르면 임무 팝업이 뜬다.
  * 행의 글리프(목표·구성원·증거)는 목표·임무 팝업 또는 증거 뷰어를 연다 — 행 아래로 펼치지 않으며 가운데 대화는 그대로 둔다.
  */
-export function TasksCommanderList({ commodoreId, selectedId, heading, showBar = true, flat = false, onSelect }: CommodoreTasksListProps) {
+export function TasksCommanderList({ commodoreId, selectedId, heading, showBar = true, flat = false, compactObjective = false, onSelect }: CommodoreTasksListProps) {
   const state = useConsoleState();
   const { rowPopups, openTab, dialogs } = useCommanderPopups(commodoreId);
 
@@ -44,6 +44,7 @@ export function TasksCommanderList({ commodoreId, selectedId, heading, showBar =
       selectedId={selectedId}
       card
       flat={flat}
+      compactObjective={compactObjective}
       showBar={showBar}
       heading={heading}
       onSelect={handleSelect}

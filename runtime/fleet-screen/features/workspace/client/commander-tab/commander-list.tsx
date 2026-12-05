@@ -23,7 +23,7 @@ import "./commander-list.css";
  */
 export type CommanderGlyphOpen = (objectiveId: string, tab: CommanderRowGlyphTab, item: SideBarRowItem, opener: HTMLElement) => void;
 
-export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelect, onRowMenu, card = false, flat = false, showBar = true, activeOnly = false, heading, popups, onGlyphTab }: {
+export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelect, onRowMenu, card = false, flat = false, showBar = true, activeOnly = false, compactObjective = false, heading, popups, onGlyphTab }: {
   readonly commodoreId: string;
   readonly selectedId?: string | null;
   readonly onSelect?: (item: SideBarRowItem) => void;
@@ -36,6 +36,8 @@ export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelec
   readonly showBar?: boolean;
   /** 좌측 사이드바처럼 시작 전(사람 차례 제외)·완료를 제외하고 진행 중 행만 그린다. */
   readonly activeOnly?: boolean;
+  /** 대상 목표 행을 우측 진행 링·분수와 제목 상태색 기반 컴팩트 한 줄로 그린다. 기본은 false. */
+  readonly compactObjective?: boolean;
   /** 목록 막대 앞에 서는 섹션 머리 — 개수와 함께 부른다. */
   readonly heading?: ReactNode;
   /** 작업 탭 카드의 행 단추(아바타 대화 열기·임무 게이지 팝업) — 목표 행에만 건넨다. 없으면 지금 행 그대로다. */
@@ -52,6 +54,7 @@ export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelec
     const selected = objectiveId !== null && selectedId === objectiveId;
     return <Fragment key={item.layout.cluster.id}>
       <SideBarClusterRow item={item} selected={selected}
+        compactObjective={compactObjective && objectiveId !== null}
         popups={popups !== undefined && objectiveId !== null ? popups(item, objectiveId) : undefined}
         rowGlyphs={onGlyphTab !== undefined && objectiveId !== null ? (
           <CommanderRowGlyphs commodoreId={commodoreId} objectiveId={objectiveId} title={item.layout.cluster.title} onGlyphTab={(id, tab, opener) => onGlyphTab(id, tab, item, opener)} />

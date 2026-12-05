@@ -21,6 +21,7 @@ export function SidebarCommanderList({ commodoreId, selectedId }: { readonly com
   return <>
     <CommodoreCommanderList
       activeOnly
+      compactObjective
       showBar={false}
       commodoreId={commodoreId}
       selectedId={selectedId}
