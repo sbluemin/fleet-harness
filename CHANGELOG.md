@@ -5,6 +5,31 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.328.0] - 2026-12-05
+
+### fleet-console
+
+#### Added
+- Expand The World meadow with new natural landmarks, a dynamic tactical minimap, and a Shared Theater Atlas view in the Fleet War Room.
+- Show a live work ticker and in-world permission approvals directly inside The World.
+
+#### Changed
+- Open discussion settings, members, and activity from cards in a TaskForce conversation without narrowing the chat.
+- Differentiate all 18 Commodore silhouettes and promoted Quaker caps, refine character ornaments and flight poses, and unify floating HUD surfaces with adaptive glass styling.
+- Improve 18-Commodore morning standup spacing, navigation counts, quick-travel scale, weather atmosphere, and focus recovery.
+- Claude and Antigravity sessions now use the skills, plugins, and MCP servers configured in their own CLI homes, alongside the plugins selected in Fleet. Antigravity chats saved only in the former isolated home stay there; opening one in Fleet starts a new conversation.
+
+#### Fixed
+- Antigravity Commodore and commander chats no longer require the Claude Code CLI to open the message composer.
+
+### fleet-desktop
+
+#### Changed
+- Apply the updated 18 Commodore silhouettes, promoted Quaker caps, ornaments, and animation refinements consistently to Desktop Companion characters.
+
+#### Fixed
+- Desktop updates now install the latest release even when a newer version is published after an earlier update was announced or downloaded.
+
 ## [1.327.0] - 2026-12-05
 
 ### fleet-console
