@@ -485,7 +485,11 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const [nearFishingWater, setNearFishingWater] = useState(false);
   const [pondViewOpen, setPondViewOpen] = useState(false);
   const [approvalDrawerOpen, setApprovalDrawerOpen] = useState(false);
-  const [approvalCardCollapsed, setApprovalCardCollapsed] = useState(false);
+  const [approvalCardManualCollapsed, setApprovalCardManualCollapsed] = useState(false);
+  const [approvalCardAutoCollapsed, setApprovalCardAutoCollapsed] = useState(false);
+  const prevMinimapModeRef = useRef(store.minimapMode);
+  const prevPendingApprovalsCountRef = useRef(0);
+  const approvalCardCollapsed = approvalCardManualCollapsed || approvalCardAutoCollapsed;
   const [stampBookInitialTab, setStampBookInitialTab] = useState<WorldStampBookTab>("stamps");
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
   const [contextLost, setContextLost] = useState(false);
@@ -2023,18 +2027,37 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [questBoardData.asks, questBoardData.reviewMissions]);
 
   useEffect(() => {
-    if (questBoardData.pendingApprovalsCount === 0 && approvalCardCollapsed) {
-      setApprovalCardCollapsed(false);
+    if (questBoardData.pendingApprovalsCount === 0 && (approvalCardManualCollapsed || approvalCardAutoCollapsed)) {
+      setApprovalCardManualCollapsed(false);
+      setApprovalCardAutoCollapsed(false);
     }
-  }, [approvalCardCollapsed, questBoardData.pendingApprovalsCount]);
+  }, [approvalCardAutoCollapsed, approvalCardManualCollapsed, questBoardData.pendingApprovalsCount]);
+
+  // U2: 확장 전술 지도(M)를 펼치면 우상단 승인 카드를 자동 일시 접힘하고, 콤팩트/접힘으로 돌아갈 때 수동 접힘이 아니면 복원한다.
+  useEffect(() => {
+    const prevMode = prevMinimapModeRef.current;
+    const prevCount = prevPendingApprovalsCountRef.current;
+    prevMinimapModeRef.current = store.minimapMode;
+    prevPendingApprovalsCountRef.current = questBoardData.pendingApprovalsCount;
+    if (
+      store.minimapMode === "expanded"
+      && questBoardData.pendingApprovalsCount > 0
+      && (prevMode !== "expanded" || prevCount === 0)
+    ) {
+      setApprovalCardAutoCollapsed(true);
+    } else if (store.minimapMode !== "expanded" && prevMode === "expanded") {
+      setApprovalCardAutoCollapsed(false);
+    }
+  }, [questBoardData.pendingApprovalsCount, store.minimapMode]);
 
   const handleCollapseApprovalCard = useCallback(() => {
-    setApprovalCardCollapsed(true);
+    setApprovalCardManualCollapsed(true);
   }, []);
 
   const handleOpenApprovalChip = useCallback(() => {
     if (approvalCardCollapsed) {
-      setApprovalCardCollapsed(false);
+      setApprovalCardManualCollapsed(false);
+      setApprovalCardAutoCollapsed(false);
       return;
     }
     handleOpenApprovalDrawer();
@@ -4210,6 +4233,17 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     ? questBoardData.activeMissions.length + questBoardData.dormantMissions.length
     : questBoardData.activeMissions.length;
 
+  const minimapVisible =
+    !store.photoMode
+    && !store.cinemaMode
+    && !anyModalOpen
+    && !pondViewOpen
+    && panelMode === null
+    && !approvalDrawerOpen
+    && !roundtableMeetingOpen
+    && selectedDistrict === null;
+  const tacticalMapOpen = minimapVisible && store.minimapMode === "expanded";
+
   return (
     <div
       ref={rootRef}
@@ -4217,6 +4251,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       data-sky-phase={hudSkyPhase}
       data-flying={store.overviewMode ? "true" : undefined}
       data-quality={store.graphicsQuality}
+      data-tactical-map-open={tacticalMapOpen ? "true" : undefined}
       data-motion-scope="independent"
       role="region"
       aria-label={t("theWorld.stage.aria")}
@@ -4898,6 +4933,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             && !store.cinemaMode
             && !anyModalOpen
             && !pondViewOpen
+            && !store.standupOpen
             && panelMode === null
             && !roundtableMeetingOpen
             && store.interactionMode === "closed" ? (() => {
@@ -5148,16 +5184,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           ) : null}
           <WorldMinimap
             ref={minimapRef}
-            visible={
-              !store.photoMode
-              && !store.cinemaMode
-              && !anyModalOpen
-              && !pondViewOpen
-              && panelMode === null
-              && !approvalDrawerOpen
-              && !roundtableMeetingOpen
-              && selectedDistrict === null
-            }
+            visible={minimapVisible}
             mode={store.minimapMode}
             villages={snapshot.villages}
             taskforces={taskforces}

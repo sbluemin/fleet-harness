@@ -85,6 +85,8 @@ export interface WorldChatFeedEntry {
   readonly actorName: string;
   readonly actorRole: MongleRole;
   readonly actorTone: IdentityTone;
+  readonly ownerCommodoreName?: string | undefined;
+  readonly objectiveTitle?: string | undefined;
   readonly targetName?: string | undefined;
   readonly badge?: string | undefined;
   readonly text: string;
@@ -414,8 +416,10 @@ export interface WorldActorSpec extends WorldActorAppearance {
   readonly needsAttention: boolean;
   readonly initialSpeech?: string | undefined;
   readonly commodoreId?: string | undefined;
+  readonly ownerCommodoreName?: string | undefined;
   readonly objectiveId?: string | undefined;
   readonly rootObjectiveId?: string | undefined;
+  readonly objectiveTitle?: string | undefined;
   readonly missions?: readonly WorldMissionItem[] | undefined;
   readonly modelLabel?: string | undefined;
   readonly modelTitle?: string | undefined;

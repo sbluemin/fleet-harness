@@ -589,7 +589,19 @@ const ChatLogLine = memo(function ChatLogLine({
   const isAsk = entry.kind === "ask";
   const isPeer = entry.kind === "peer";
   const avatarSize = ambient ? 20 : 26;
-  const avatarInitial = entry.actorName.trim().slice(0, 1) || "?";
+  const isGenericCommanderLabel = entry.actorName === "지휘관" || entry.actorName === "Commander";
+  const displayActorName =
+    entry.actorRole === "commander" && isGenericCommanderLabel && actor?.name
+      ? actor.name
+      : entry.actorName;
+  const ownerCommodoreName = entry.ownerCommodoreName ?? actor?.ownerCommodoreName;
+  const objectiveTitle = entry.objectiveTitle ?? actor?.objectiveTitle;
+  const senderContextParts =
+    entry.actorRole === "commander" || entry.actorRole === "member"
+      ? [ownerCommodoreName, objectiveTitle].filter((part): part is string => Boolean(part && part.trim()))
+      : [];
+  const senderContextLabel = senderContextParts.length > 0 ? senderContextParts.join(" · ") : null;
+  const avatarInitial = displayActorName.trim().slice(0, 1) || "?";
 
   return (
     <div
@@ -603,7 +615,7 @@ const ChatLogLine = memo(function ChatLogLine({
             type="button"
             className="the-world-chat-avatar-btn"
             data-tone={entry.actorTone}
-            aria-label={t("theWorld.chat.openActorAria", { name: entry.actorName })}
+            aria-label={t("theWorld.chat.openActorAria", { name: displayActorName })}
             onClick={() => onFocusActor(entry.actorId)}
           >
             {actor ? (
@@ -614,7 +626,7 @@ const ChatLogLine = memo(function ChatLogLine({
                 state={actor.state}
                 activity={actor.activity}
                 size={avatarSize}
-                label={entry.actorName}
+                label={displayActorName}
                 decorative
               />
             ) : (
@@ -633,8 +645,13 @@ const ChatLogLine = memo(function ChatLogLine({
               data-tone={entry.actorTone}
               onClick={() => onFocusActor(entry.actorId)}
             >
-              {entry.actorName}
+              {displayActorName}
             </button>
+            {senderContextLabel ? (
+              <span className="the-world-chat-sender-context" title={senderContextLabel}>
+                {senderContextLabel}
+              </span>
+            ) : null}
             {isPeer && entry.targetName ? (
               <span className="the-world-chat-target-pill">→ {entry.targetName}</span>
             ) : null}
@@ -667,7 +684,12 @@ const ChatLogLine = memo(function ChatLogLine({
               {ambient && !grouped ? (
                 <span className="the-world-chat-ambient-head">
                   <span className="the-world-tone-dot" data-tone={entry.actorTone} />
-                  <span className="the-world-chat-ambient-name">{entry.actorName}</span>
+                  <span className="the-world-chat-ambient-name">{displayActorName}</span>
+                  {senderContextLabel ? (
+                    <span className="the-world-chat-sender-context" title={senderContextLabel}>
+                      {senderContextLabel}
+                    </span>
+                  ) : null}
                   <span className="the-world-chat-ask-chip">{t("theWorld.chat.tagAsk")}</span>
                 </span>
               ) : null}
@@ -692,8 +714,13 @@ const ChatLogLine = memo(function ChatLogLine({
                     className="the-world-chat-ambient-name"
                     onClick={() => onFocusActor(entry.actorId)}
                   >
-                    {entry.actorName}
+                    {displayActorName}
                   </button>
+                  {senderContextLabel ? (
+                    <span className="the-world-chat-sender-context" title={senderContextLabel}>
+                      {senderContextLabel}
+                    </span>
+                  ) : null}
                   {isPeer && entry.targetName ? (
                     <span className="the-world-chat-target-pill">→ {entry.targetName}</span>
                   ) : null}
@@ -714,8 +741,8 @@ const ChatLogLine = memo(function ChatLogLine({
             <button
               type="button"
               className="the-world-chat-reply-btn"
-              aria-label={t("theWorld.chat.replyBtnAria", { name: entry.actorName })}
-              title={t("theWorld.chat.replyBtnTitle", { name: entry.actorName })}
+              aria-label={t("theWorld.chat.replyBtnAria", { name: displayActorName })}
+              title={t("theWorld.chat.replyBtnTitle", { name: displayActorName })}
               onClick={(e) => {
                 e.stopPropagation();
                 onReplyActor(actor.id);
@@ -1859,6 +1886,8 @@ export const WorldChatLog = memo(function WorldChatLog({
     return filtered.filter((entry) => {
       if (entry.text.toLowerCase().includes(normalizedSearch)) return true;
       if (entry.actorName.toLowerCase().includes(normalizedSearch)) return true;
+      if (entry.ownerCommodoreName && entry.ownerCommodoreName.toLowerCase().includes(normalizedSearch)) return true;
+      if (entry.objectiveTitle && entry.objectiveTitle.toLowerCase().includes(normalizedSearch)) return true;
       if (entry.targetName && entry.targetName.toLowerCase().includes(normalizedSearch)) return true;
       if (entry.badge && entry.badge.toLowerCase().includes(normalizedSearch)) return true;
       return false;

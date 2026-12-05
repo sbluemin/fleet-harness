@@ -345,6 +345,20 @@ function readLocalized(value: LocalizedText, locale: ConsoleLocale): string {
   return typeof value === "function" ? value(locale) : value;
 }
 
+function resolveGroupActorName(
+  speaker: { readonly kind?: string | undefined; readonly name?: string | undefined } | undefined,
+  matched: WorldActorSpec,
+): string {
+  const raw = speaker?.name?.trim() ?? "";
+  if (speaker?.kind === "commander" && matched.role === "commander" && matched.name.trim()) {
+    return matched.name;
+  }
+  if (!raw || ((raw === "지휘관" || raw === "Commander") && matched.role === "commander" && matched.name.trim())) {
+    return matched.name;
+  }
+  return raw;
+}
+
 function projectGroupEntries(
   rootActorsByObjectiveId: ReadonlyMap<string, WorldActorSpec>,
   fallbackActor: WorldActorSpec,
@@ -366,6 +380,14 @@ function projectGroupEntries(
         const speakerObjId = entry.speaker.objectiveId ?? entry.objectiveId;
         const matched = (speakerObjId ? rootActorsByObjectiveId.get(speakerObjId) : undefined) ?? fallbackActor;
         const isHuman = entry.speaker.kind === "human";
+        const ownerCommodoreName = matched.ownerCommodoreName ?? fallbackActor.ownerCommodoreName;
+        const objectiveTitle = matched.objectiveTitle ?? fallbackActor.objectiveTitle;
+        const recipientMatched = (entry.recipient?.objectiveId
+          ? rootActorsByObjectiveId.get(entry.recipient.objectiveId)
+          : undefined) ?? matched;
+        const targetName = isHuman
+          ? resolveGroupActorName(entry.recipient, recipientMatched)
+          : undefined;
         out.push({
           id: `obj:${fallbackActor.rootObjectiveId ?? fallbackActor.id}:${entry.id}`,
           at,
@@ -374,10 +396,12 @@ function projectGroupEntries(
           openUIOrigin: (entry.speaker.kind === "commander" || entry.speaker.kind === "commodore") && fallbackActor.rootObjectiveId
             ? { kind: "objective", id: fallbackActor.rootObjectiveId } : undefined,
           actorId: matched.id,
-          actorName: isHuman ? admiralName : (entry.speaker.name || matched.name),
+          actorName: isHuman ? admiralName : resolveGroupActorName(entry.speaker, matched),
           actorRole: matched.role,
           actorTone: matched.tone,
-          ...(isHuman ? { targetName: entry.recipient?.name ?? matched.name } : {}),
+          ...(ownerCommodoreName ? { ownerCommodoreName } : {}),
+          ...(objectiveTitle ? { objectiveTitle } : {}),
+          ...(targetName ? { targetName } : {}),
           text: trimmed,
           streaming: entry.streaming,
         });
@@ -386,15 +410,19 @@ function projectGroupEntries(
       case "delegation": {
         const senderActor = (entry.sender.objectiveId ? rootActorsByObjectiveId.get(entry.sender.objectiveId) : undefined) ?? fallbackActor;
         const recipientNames = entry.recipients.map((r) => r.name).filter(Boolean).join(", ");
+        const ownerCommodoreName = senderActor.ownerCommodoreName ?? fallbackActor.ownerCommodoreName;
+        const objectiveTitle = senderActor.objectiveTitle ?? fallbackActor.objectiveTitle;
         out.push({
           id: `obj:${fallbackActor.rootObjectiveId ?? fallbackActor.id}:${entry.id}`,
           at,
           channel: "action",
           kind: "peer",
           actorId: senderActor.id,
-          actorName: entry.sender.name || senderActor.name,
+          actorName: resolveGroupActorName(entry.sender, senderActor),
           actorRole: senderActor.role,
           actorTone: senderActor.tone,
+          ...(ownerCommodoreName ? { ownerCommodoreName } : {}),
+          ...(objectiveTitle ? { objectiveTitle } : {}),
           targetName: recipientNames || undefined,
           badge: entry.received
             ? (isEn ? "Report Received" : "보고 수신")
@@ -408,15 +436,19 @@ function projectGroupEntries(
         const speakerActor = (entry.speaker.objectiveId ? rootActorsByObjectiveId.get(entry.speaker.objectiveId) : undefined) ?? fallbackActor;
         const actionText = readLocalized(entry.action, locale);
         const targetText = entry.target?.label ? readLocalized(entry.target.label, locale) : "";
+        const ownerCommodoreName = speakerActor.ownerCommodoreName ?? fallbackActor.ownerCommodoreName;
+        const objectiveTitle = speakerActor.objectiveTitle ?? fallbackActor.objectiveTitle;
         out.push({
           id: `obj:${fallbackActor.rootObjectiveId ?? fallbackActor.id}:${entry.id}`,
           at,
           channel: "system",
           kind: "system-wake",
           actorId: speakerActor.id,
-          actorName: entry.speaker.name || speakerActor.name,
+          actorName: resolveGroupActorName(entry.speaker, speakerActor),
           actorRole: speakerActor.role,
           actorTone: speakerActor.tone,
+          ...(ownerCommodoreName ? { ownerCommodoreName } : {}),
+          ...(objectiveTitle ? { objectiveTitle } : {}),
           badge: actionText,
           text: [targetText, entry.text.trim()].filter(Boolean).join(" — ") || actionText,
           failed: entry.status?.failed,
@@ -425,6 +457,8 @@ function projectGroupEntries(
       }
       case "plugin-notice": {
         const recActor = (entry.recipient.objectiveId ? rootActorsByObjectiveId.get(entry.recipient.objectiveId) : undefined) ?? fallbackActor;
+        const ownerCommodoreName = recActor.ownerCommodoreName ?? fallbackActor.ownerCommodoreName;
+        const objectiveTitle = recActor.objectiveTitle ?? fallbackActor.objectiveTitle;
         out.push({
           id: `obj:${fallbackActor.rootObjectiveId ?? fallbackActor.id}:${entry.id}`,
           at,
@@ -434,6 +468,8 @@ function projectGroupEntries(
           actorName: recActor.name,
           actorRole: recActor.role,
           actorTone: recActor.tone,
+          ...(ownerCommodoreName ? { ownerCommodoreName } : {}),
+          ...(objectiveTitle ? { objectiveTitle } : {}),
           badge: isEn ? "Watcher Notice" : "감시자 알림",
           text: entry.text.trim(),
         });
@@ -442,6 +478,8 @@ function projectGroupEntries(
       case "member-joined":
       case "member-left": {
         const memActor = (entry.speaker.objectiveId ? rootActorsByObjectiveId.get(entry.speaker.objectiveId) : undefined) ?? fallbackActor;
+        const ownerCommodoreName = memActor.ownerCommodoreName ?? fallbackActor.ownerCommodoreName;
+        const objectiveTitle = memActor.objectiveTitle ?? fallbackActor.objectiveTitle;
         out.push({
           id: `obj:${fallbackActor.rootObjectiveId ?? fallbackActor.id}:${entry.id}`,
           at,
@@ -451,6 +489,8 @@ function projectGroupEntries(
           actorName: entry.speaker.name || memActor.name,
           actorRole: "member",
           actorTone: memActor.tone,
+          ...(ownerCommodoreName ? { ownerCommodoreName } : {}),
+          ...(objectiveTitle ? { objectiveTitle } : {}),
           badge: entry.kind === "member-joined"
             ? (isEn ? "Member Joined" : "구성원 합류")
             : (isEn ? "Member Left" : "구성원 퇴장"),
@@ -464,6 +504,8 @@ function projectGroupEntries(
         const text = entry.answers
           .map((a) => `${a.question} → ${a.declined ? (isEn ? "Deferred" : "보류") : a.answer}`)
           .join(" / ");
+        const ownerCommodoreName = fallbackActor.ownerCommodoreName;
+        const objectiveTitle = fallbackActor.objectiveTitle;
         out.push({
           id: `obj:${fallbackActor.rootObjectiveId ?? fallbackActor.id}:${entry.id}`,
           at,
@@ -473,6 +515,8 @@ function projectGroupEntries(
           actorName: admiralName,
           actorRole: fallbackActor.role,
           actorTone: fallbackActor.tone,
+          ...(ownerCommodoreName ? { ownerCommodoreName } : {}),
+          ...(objectiveTitle ? { objectiveTitle } : {}),
           targetName: fallbackActor.name,
           badge: isEn ? "Decision Reply" : "결정 응답",
           text,

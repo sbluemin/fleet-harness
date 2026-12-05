@@ -1400,12 +1400,25 @@ export function setToolsMenuOpen(open: boolean): void {
   if (open && hasOpenWorldModal(storeRef.state)) {
     return;
   }
-  if (storeRef.state.toolsMenuOpen === open && (!open || (!storeRef.state.quickJumpOpen && !storeRef.state.weatherPopoverOpen && !storeRef.state.debugPopoverOpen))) {
+  if (
+    storeRef.state.toolsMenuOpen === open
+    && (
+      !open
+      || (
+        !storeRef.state.quickJumpOpen
+        && !storeRef.state.weatherPopoverOpen
+        && !storeRef.state.debugPopoverOpen
+        && storeRef.state.selectedDistrictId === null
+        && storeRef.state.districtContextMenu === null
+      )
+    )
+  ) {
     return;
   }
   storeRef.state = {
     ...storeRef.state,
     ...(open ? CLOSED_HUD_POPOVERS : {}),
+    ...(open ? { selectedDistrictId: null, districtContextMenu: null } : {}),
     toolsMenuOpen: open,
   };
   emit();
@@ -1423,12 +1436,25 @@ export function setWeatherPopoverOpen(open: boolean): void {
   if (open && hasOpenWorldModal(storeRef.state)) {
     return;
   }
-  if (storeRef.state.weatherPopoverOpen === open && (!open || (!storeRef.state.quickJumpOpen && !storeRef.state.toolsMenuOpen && !storeRef.state.debugPopoverOpen))) {
+  if (
+    storeRef.state.weatherPopoverOpen === open
+    && (
+      !open
+      || (
+        !storeRef.state.quickJumpOpen
+        && !storeRef.state.toolsMenuOpen
+        && !storeRef.state.debugPopoverOpen
+        && storeRef.state.selectedDistrictId === null
+        && storeRef.state.districtContextMenu === null
+      )
+    )
+  ) {
     return;
   }
   storeRef.state = {
     ...storeRef.state,
     ...(open ? CLOSED_HUD_POPOVERS : {}),
+    ...(open ? { selectedDistrictId: null, districtContextMenu: null } : {}),
     weatherPopoverOpen: open,
   };
   emit();
@@ -1446,12 +1472,25 @@ export function setDebugPopoverOpen(open: boolean): void {
   if (open && hasOpenWorldModal(storeRef.state)) {
     return;
   }
-  if (storeRef.state.debugPopoverOpen === open && (!open || (!storeRef.state.quickJumpOpen && !storeRef.state.toolsMenuOpen && !storeRef.state.weatherPopoverOpen))) {
+  if (
+    storeRef.state.debugPopoverOpen === open
+    && (
+      !open
+      || (
+        !storeRef.state.quickJumpOpen
+        && !storeRef.state.toolsMenuOpen
+        && !storeRef.state.weatherPopoverOpen
+        && storeRef.state.selectedDistrictId === null
+        && storeRef.state.districtContextMenu === null
+      )
+    )
+  ) {
     return;
   }
   storeRef.state = {
     ...storeRef.state,
     ...(open ? CLOSED_HUD_POPOVERS : {}),
+    ...(open ? { selectedDistrictId: null, districtContextMenu: null } : {}),
     debugPopoverOpen: open,
   };
   emit();

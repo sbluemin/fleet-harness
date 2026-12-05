@@ -1043,8 +1043,10 @@ export function buildWorldSnapshot(
       workTicker: cmdrTicker,
       needsAttention: personDecision,
       commodoreId: cluster.commodoreId,
+      ownerCommodoreName: ownerVillage?.label,
       objectiveId: cluster.root,
       rootObjectiveId: cluster.root,
+      objectiveTitle: cluster.title,
       missions,
       summaryLines: [
         `${t("theWorld.bridge.goalsHeading")}: ${cluster.title}`,
@@ -1114,8 +1116,10 @@ export function buildWorldSnapshot(
         workTicker: memTicker,
         needsAttention: awaiting,
         commodoreId: cluster.commodoreId,
+        ownerCommodoreName: ownerVillage?.label,
         objectiveId: member.objectiveId,
         rootObjectiveId: cluster.root,
+        objectiveTitle: cluster.title,
         summaryLines: [
           isEn ? `Mission: ${member.label}` : `임무: ${member.label}`,
           ...(member.result
