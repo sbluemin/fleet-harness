@@ -282,7 +282,8 @@ export function projectCommodoreRoutines(input: ProjectCommodoreRoutinesInput): 
   // 1) 기록이 로드된 경우 `activeRoutineTurn === true` (wake:routine 이후 result 미도착)
   // 2) 기록 미로드 시 `phase === "turn"` + 최근 15분 이내 `lastRunAt`이 기록된 활성 루틴 존재
   const hasRecentRunForTurn =
-    isCommodoreTurning
+    signal === null
+    && isCommodoreTurning
     && latestRunId !== null
     && latestRunAt >= 0
     && (nowMs - latestRunAt) <= ACTIVE_ROUTINE_RUN_WINDOW_MS;
@@ -326,7 +327,7 @@ export function projectCommodoreRoutines(input: ProjectCommodoreRoutinesInput): 
         lastOutcome = "error";
         lastError = signal.lastRoutineError ?? run.reason;
         needsAttention = true;
-      } else if (isCommodoreErrored && isPrimaryTarget && (lastRunAt !== null || signal?.lastRoutineWakeAt !== null)) {
+      } else if (isCommodoreErrored && isPrimaryTarget && (signal ? signal.activeRoutineTurn : lastRunAt !== null)) {
         lastOutcome = "error";
         lastError = run.reason ?? signal?.lastRoutineError;
         needsAttention = true;
@@ -384,7 +385,7 @@ export function projectCommodoreRoutines(input: ProjectCommodoreRoutinesInput): 
   const villageRunning = anyRoutineRunning || activeTurnBySignal;
   const villageNeedsAttention =
     anyRoutineAttention
-    || (totalCount > 0 && (signal?.lastRoutineOutcome === "error" || (isCommodoreErrored && enabledCount > 0)));
+    || (totalCount > 0 && (signal?.lastRoutineOutcome === "error" || (isCommodoreErrored && signal?.activeRoutineTurn === true)));
 
   return {
     items,

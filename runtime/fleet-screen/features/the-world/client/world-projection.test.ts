@@ -645,7 +645,7 @@ describe("world village 2-ring district clearance and shared-theater projection"
         commodoreId: "cmd-tori",
         title: "아틀라스 색인",
         root: "obj-atlas",
-        row: { groupId: null, order: 0, fold: ["obj-atlas"] },
+        row: { order: 0, fold: ["obj-atlas"] },
         members: [{ objectiveId: "mem-1", label: "Run", name: "Worker", after: [], progress: "running" }],
       },
       {
@@ -654,7 +654,7 @@ describe("world village 2-ring district clearance and shared-theater projection"
         commodoreId: "cmd-tori",
         title: "네뷸라 대비 검수",
         root: "obj-nebula",
-        row: { groupId: null, order: 1, fold: ["obj-nebula"], glyph: "review", personTurnAt: 1_700_000_000_000 },
+        row: { order: 1, fold: ["obj-nebula"], glyph: "review", personTurnAt: 1_700_000_000_000 },
         members: [],
       },
     ];
