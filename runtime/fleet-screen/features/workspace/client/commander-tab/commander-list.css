@@ -250,7 +250,7 @@
   padding: 6px 10px 6px 8px;
   transition: background var(--duration-slow) var(--ease-soft), border-color var(--duration-slow) var(--ease-soft);
 }
-.side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective[data-compact-tone="running"] {
+.side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective:is([data-compact-tone="running"], [data-compact-tone="awaiting"]) {
   --compact-title-dim: color-mix(in oklab, var(--aurora-ink) 56%, var(--text-tertiary));
   --compact-title-vivid: var(--aurora-ink);
 }
@@ -262,13 +262,9 @@
   --compact-title-dim: color-mix(in oklab, var(--apex-ink) 56%, var(--text-tertiary));
   --compact-title-vivid: var(--apex-ink);
 }
-.side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective[data-compact-tone="done"] {
+.side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective:is([data-compact-tone="done"], [data-compact-tone="unseen"]) {
   --compact-title-dim: color-mix(in oklab, var(--positive-ink) 56%, var(--text-tertiary));
   --compact-title-vivid: var(--positive-ink);
-}
-.side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective:is([data-compact-tone="awaiting"], [data-compact-tone="unseen"]) {
-  --compact-title-dim: color-mix(in oklab, var(--brass-ink) 40%, var(--text-secondary));
-  --compact-title-vivid: var(--brass-ink);
 }
 .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective.side-bar-cluster-row--active:hover {
   background: var(--wash-selected);
