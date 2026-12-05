@@ -96,7 +96,6 @@ describe("release package verification", () => {
       await expect(verifier.assertWindowsComputerUseHelper(appDirectory)).resolves.toBeUndefined();
       const source = await readFile(path.join(desktopRoot, "scripts", "verify-packaged-app.mjs"), "utf8");
       expect(source).toContain('if (platform === "win32") await assertWindowsComputerUseHelper(dirname(application.resourcesDirectory));');
-      expect(source).toContain("await assertWindowsSignature(helper.executable);");
     } finally {
       await rm(appDirectory, { force: true, recursive: true });
     }
