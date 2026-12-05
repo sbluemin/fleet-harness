@@ -15,7 +15,13 @@ import {
   type WorldVillageActivityRank,
 } from "../../shared/world-activity-rank.js";
 import { aggregateWorldTheaters } from "../../shared/world-theater-aggregation.js";
-import type { WorldActorSpec, WorldQuestBoardData, WorldSnapshot, WorldVillageSpec } from "../../shared/world-types.js";
+import type {
+  WorldActorSpec,
+  WorldDistrictSpec,
+  WorldQuestBoardData,
+  WorldSnapshot,
+  WorldVillageSpec,
+} from "../../shared/world-types.js";
 import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
 import { usePinnedDestinations } from "../world-store.js";
@@ -25,9 +31,12 @@ export interface WorldWarRoomProps {
   readonly snapshot: WorldSnapshot;
   readonly questData?: WorldQuestBoardData | undefined;
   readonly locale: ConsoleLocale | undefined;
+  readonly sharedTheaterArcId?: string | null | undefined;
   readonly onClose: () => void;
   readonly onRallyAll: () => void;
   readonly onVisitVillage: (village: WorldVillageSpec) => void;
+  readonly onVisitDistrict?: ((district: WorldDistrictSpec, village: WorldVillageSpec) => void) | undefined;
+  readonly onToggleSharedArc?: ((theaterId: string) => void) | undefined;
   readonly onChatVillage?: ((village: WorldVillageSpec) => void) | undefined;
   readonly onBroadcastAll: (
     message: string,
@@ -36,6 +45,8 @@ export interface WorldWarRoomProps {
 }
 
 type WarRoomSortMode = "tier" | "activity";
+type WarRoomViewMode = "villages" | "districts";
+type WarRoomDistrictScope = "all" | "shared";
 
 interface RankedVillage {
   readonly village: WorldVillageSpec;
@@ -90,15 +101,20 @@ export const WorldWarRoom = memo(function WorldWarRoom({
   snapshot,
   questData,
   locale,
+  sharedTheaterArcId = null,
   onClose,
   onRallyAll,
   onVisitVillage,
+  onVisitDistrict,
+  onToggleSharedArc,
   onChatVillage,
   onBroadcastAll,
 }: WorldWarRoomProps) {
   const t = getWorldT(locale);
   const pinnedDestinations = usePinnedDestinations();
   const pinnedSet = useMemo(() => new Set(pinnedDestinations), [pinnedDestinations]);
+  const [viewMode, setViewMode] = useState<WarRoomViewMode>("villages");
+  const [districtScope, setDistrictScope] = useState<WarRoomDistrictScope>("all");
   const [sortMode, setSortMode] = useState<WarRoomSortMode>("activity");
   const [broadcastDraft, setBroadcastDraft] = useState("");
   const [selectedTargetIds, setSelectedTargetIds] = useState<readonly string[] | null>(null);
@@ -119,7 +135,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
   useEffect(() => {
     const id = window.requestAnimationFrame(updateRankingScrollHint);
     return () => window.cancelAnimationFrame(id);
-  }, [snapshot.villages.length, sortMode, updateRankingScrollHint]);
+  }, [snapshot.villages.length, sortMode, viewMode, districtScope, updateRankingScrollHint]);
 
   const backdropRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
@@ -232,6 +248,31 @@ export const WorldWarRoom = memo(function WorldWarRoom({
     && activeCommodoreIds.length > 0
     && effectiveTargetIds.length === activeCommodoreIds.length
     && activeCommodoreIds.every((id) => effectiveTargetSet.has(id));
+
+  const visibleAtlasTheaters = useMemo(
+    () => (districtScope === "shared" ? theaterSummary.sharedTheaters : theaterSummary.uniqueTheaters),
+    [districtScope, theaterSummary.sharedTheaters, theaterSummary.uniqueTheaters],
+  );
+
+  const selectSharedTheaterBroadcastTargets = useCallback((commodoreIds: readonly string[], focusInput = false) => {
+    const validIds = commodoreIds.filter((id) => allCommodoreIdSet.has(id));
+    if (validIds.length === 0) return;
+    playDistrictHover();
+    setSelectedTargetIds((prev) => {
+      if (
+        !focusInput
+        && prev !== null
+        && prev.length === validIds.length
+        && validIds.every((id) => prev.includes(id))
+      ) {
+        return null;
+      }
+      return validIds.length === allCommodoreIds.length ? null : validIds;
+    });
+    if (focusInput) {
+      window.requestAnimationFrame(() => broadcastInputRef.current?.focus());
+    }
+  }, [allCommodoreIds.length, allCommodoreIdSet]);
 
   const toggleTargetCommodore = (commodoreId: string) => {
     playDistrictHover();
@@ -351,14 +392,52 @@ export const WorldWarRoom = memo(function WorldWarRoom({
             <span>{t("theWorld.warRoom.rallyBtn")}</span>
           </button>
 
-          {/* 마을 발전도 랭킹 & 실시간 운영 현황 리스트 */}
+          {/* 마을 발전도 랭킹 & 고유 구역 아틀라스 */}
           <section className="the-world-qb-section">
             <div className="the-world-wr-section-head">
-              <h3 className="the-world-qb-section-title">
-                <WorldIcon name="trophy" size={13} tone="amber" />
-                <span>{t("theWorld.warRoom.rankingHeading")}</span>
-              </h3>
-              {rankedVillages.length > 1 ? (
+              <div className="the-world-wr-head-left">
+                <h3 className="the-world-qb-section-title">
+                  <WorldIcon name={viewMode === "districts" ? "compass" : "trophy"} size={13} tone="amber" />
+                  <span>
+                    {viewMode === "districts"
+                      ? t("theWorld.warRoom.districtAtlasHeading")
+                      : t("theWorld.warRoom.rankingHeading")}
+                  </span>
+                </h3>
+                {theaterSummary.uniqueDistrictCount > 0 ? (
+                  <div
+                    className="the-world-wr-view-tabs"
+                    role="tablist"
+                    aria-label={t("theWorld.warRoom.viewModeAria")}
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={viewMode === "villages"}
+                      className={`the-world-wr-sort-btn${viewMode === "villages" ? " is-active" : ""}`}
+                      onClick={() => {
+                        playDistrictHover();
+                        setViewMode("villages");
+                      }}
+                    >
+                      {t("theWorld.warRoom.viewByCommodore")}
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={viewMode === "districts"}
+                      className={`the-world-wr-sort-btn${viewMode === "districts" ? " is-active" : ""}`}
+                      onClick={() => {
+                        playDistrictHover();
+                        setViewMode("districts");
+                      }}
+                    >
+                      {t("theWorld.warRoom.viewByDistrict", { count: theaterSummary.uniqueDistrictCount })}
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+              {viewMode === "villages" && rankedVillages.length > 1 ? (
                 <div className="the-world-wr-sort" role="group" aria-label={t("theWorld.warRoom.sortAria")}>
                   <button
                     type="button"
@@ -383,9 +462,189 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                     {t("theWorld.warRoom.sortTier")}
                   </button>
                 </div>
+              ) : viewMode === "districts" && theaterSummary.sharedTheaterCount > 0 ? (
+                <div className="the-world-wr-sort" role="group" aria-label={t("theWorld.warRoom.districtAtlasHeading")}>
+                  <button
+                    type="button"
+                    className={`the-world-wr-sort-btn${districtScope === "all" ? " is-active" : ""}`}
+                    aria-pressed={districtScope === "all"}
+                    onClick={() => {
+                      playDistrictHover();
+                      setDistrictScope("all");
+                    }}
+                  >
+                    {t("theWorld.warRoom.districtAtlasAll", { count: theaterSummary.uniqueDistrictCount })}
+                  </button>
+                  <button
+                    type="button"
+                    className={`the-world-wr-sort-btn${districtScope === "shared" ? " is-active" : ""}`}
+                    aria-pressed={districtScope === "shared"}
+                    onClick={() => {
+                      playDistrictHover();
+                      setDistrictScope("shared");
+                    }}
+                  >
+                    {t("theWorld.warRoom.districtAtlasSharedOnly", { count: theaterSummary.sharedTheaterCount })}
+                  </button>
+                </div>
               ) : null}
             </div>
-            {rankedVillages.length === 0 ? (
+            {viewMode === "districts" ? (
+              <div className={`the-world-wr-ranking-wrap${rankingHasMoreBelow ? " is-scrollable-bottom" : ""}`}>
+                <div
+                  ref={rankingListRef}
+                  className="the-world-wr-ranking"
+                  onScroll={updateRankingScrollHint}
+                >
+                  {visibleAtlasTheaters.map((entry) => {
+                    const primary = entry.owners[0];
+                    if (!primary) return null;
+                    const arcActive = sharedTheaterArcId === entry.theaterId;
+                    const ownerIds = entry.owners.map((o) => o.commodoreId);
+                    const isTargeted =
+                      !isAllTargetsSelected
+                      && ownerIds.length > 0
+                      && effectiveTargetIds.length === ownerIds.length
+                      && ownerIds.every((id) => effectiveTargetSet.has(id));
+                    const metaParts = [
+                      ...(entry.linkedObjectives.length > 0
+                        ? [t("theWorld.warRoom.activeObjectivesCount", { count: entry.linkedObjectives.length })]
+                        : []),
+                      ...(entry.totalEntries > 0
+                        ? [t("theWorld.warRoom.entriesCount", { count: entry.totalEntries.toLocaleString() })]
+                        : []),
+                    ];
+                    return (
+                      <div
+                        key={entry.theaterId}
+                        className="the-world-wr-atlas-row"
+                        data-tone={entry.tone}
+                        data-warroom-theater-id={entry.theaterId}
+                      >
+                        <div className="the-world-wr-atlas-main">
+                          <button
+                            type="button"
+                            className="the-world-wr-atlas-visit"
+                            onMouseEnter={() => playDistrictHover()}
+                            onClick={() => {
+                              playDistrictSelect();
+                              if (onVisitDistrict) {
+                                onVisitDistrict(primary.district, primary.village);
+                              } else {
+                                onVisitVillage(primary.village);
+                              }
+                              onClose();
+                            }}
+                          >
+                            <span className="the-world-tone-dot" data-tone={entry.tone} />
+                            <span className="the-world-wr-atlas-name-col">
+                              <span className="the-world-wr-atlas-title-line">
+                                <span className="the-world-wr-rank-name">{entry.label}</span>
+                                {entry.isShared ? (
+                                  <span className="the-world-fast-travel-shared-pill">
+                                    {t("theWorld.fastTravel.sharedBadge", { count: entry.owners.length })}
+                                  </span>
+                                ) : (
+                                  <span className="the-world-fast-travel-solo-pill">
+                                    {t("theWorld.fastTravel.soloBadge")}
+                                  </span>
+                                )}
+                              </span>
+                              {metaParts.length > 0 ? (
+                                <span className="the-world-wr-rank-meta">{metaParts.join(" · ")}</span>
+                              ) : null}
+                            </span>
+                            {entry.needsAttention ? (
+                              <span className="the-world-fast-travel-status is-attention">
+                                {t("theWorld.fastTravel.statusAttention")}
+                              </span>
+                            ) : entry.activeWorkStep ? (
+                              <span className="the-world-fast-travel-status is-working">
+                                {t("theWorld.fastTravel.statusWorking")}
+                              </span>
+                            ) : null}
+                            <span className="the-world-district-tier-pill" data-tone={entry.tone}>
+                              T{entry.tier}
+                            </span>
+                          </button>
+
+                          <div className="the-world-wr-atlas-actions">
+                            {entry.isShared && onToggleSharedArc ? (
+                              <button
+                                type="button"
+                                className={`the-world-wr-atlas-btn${arcActive ? " is-active" : ""}`}
+                                aria-pressed={arcActive}
+                                aria-label={t("theWorld.district.sharedArcToggleAria", { name: entry.label })}
+                                onClick={() => {
+                                  playDistrictSelect();
+                                  onToggleSharedArc(entry.theaterId);
+                                }}
+                              >
+                                <WorldIcon name="sparkle" size={11} tone={arcActive ? "amber" : "cerulean"} />
+                                <span>
+                                  {arcActive
+                                    ? t("theWorld.district.sharedArcToggleOff")
+                                    : t("theWorld.district.sharedArcToggleOn")}
+                                </span>
+                              </button>
+                            ) : null}
+                            {entry.isShared ? (
+                              <button
+                                type="button"
+                                className={`the-world-wr-atlas-btn${isTargeted ? " is-active" : ""}`}
+                                aria-pressed={isTargeted}
+                                aria-label={t("theWorld.warRoom.districtAtlasTargetAria", { name: entry.label })}
+                                onClick={() => selectSharedTheaterBroadcastTargets(ownerIds, true)}
+                              >
+                                <WorldIcon name="mail" size={11} tone="amber" />
+                                <span>{t("theWorld.warRoom.districtAtlasTargetBtn")}</span>
+                              </button>
+                            ) : null}
+                          </div>
+                        </div>
+                        <div className="the-world-wr-atlas-owners">
+                          {entry.owners.map((owner) => (
+                            <button
+                              key={owner.commodoreId}
+                              type="button"
+                              className="the-world-fast-travel-owner-chip"
+                              data-tone={owner.villageTone}
+                              aria-label={t("theWorld.fastTravel.districtAtlasVisitOwnerAria", {
+                                commodore: owner.commodoreName,
+                                district: entry.label,
+                              })}
+                              onClick={() => {
+                                playDistrictSelect();
+                                if (onVisitDistrict) {
+                                  onVisitDistrict(owner.district, owner.village);
+                                } else {
+                                  onVisitVillage(owner.village);
+                                }
+                                onClose();
+                              }}
+                            >
+                              <span className="the-world-tone-dot" data-tone={owner.villageTone} />
+                              <span>{owner.commodoreName}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                {rankingHasMoreBelow ? (
+                  <button
+                    type="button"
+                    className="the-world-fast-travel-fade"
+                    onClick={() => {
+                      rankingListRef.current?.scrollBy({ top: 180, behavior: "smooth" });
+                    }}
+                  >
+                    <span>{t("theWorld.fastTravel.moreBelow")} ▾</span>
+                  </button>
+                ) : null}
+              </div>
+            ) : rankedVillages.length === 0 ? (
               <div className="the-world-qb-empty">
                 <WorldIcon name="warRoom" size={20} tone="cerulean" />
                 <span>{t("theWorld.warRoom.broadcastEmpty")}</span>
@@ -615,6 +874,52 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                     </button>
                   ) : null}
                 </div>
+                {theaterSummary.sharedTheaters.length > 0 ? (
+                  <div
+                    className="the-world-wr-shared-targets"
+                    role="group"
+                    aria-label={t("theWorld.warRoom.targetSharedGroupLabel")}
+                  >
+                    <span className="the-world-wr-shared-targets-label">
+                      <WorldIcon name="crew" size={11} tone="indigo" />
+                      <span>{t("theWorld.warRoom.targetSharedGroupLabel")}</span>
+                    </span>
+                    <div className="the-world-wr-shared-target-chips">
+                      {theaterSummary.sharedTheaters.map((shared) => {
+                        const ownerIds = shared.owners.map((o) => o.commodoreId);
+                        const isSharedActive =
+                          !isAllTargetsSelected
+                          && ownerIds.length > 0
+                          && effectiveTargetIds.length === ownerIds.length
+                          && ownerIds.every((id) => effectiveTargetSet.has(id));
+                        return (
+                          <button
+                            key={shared.theaterId}
+                            type="button"
+                            className={`the-world-wr-shared-target-chip${isSharedActive ? " is-active" : ""}`}
+                            data-tone={shared.tone}
+                            data-shared-target-theater-id={shared.theaterId}
+                            aria-pressed={isSharedActive}
+                            aria-label={t("theWorld.warRoom.targetSharedChipAria", {
+                              name: shared.label,
+                              count: shared.owners.length,
+                            })}
+                            disabled={sending}
+                            onClick={() => selectSharedTheaterBroadcastTargets(ownerIds)}
+                          >
+                            <span className="the-world-tone-dot" data-tone={shared.tone} />
+                            <span>
+                              {t("theWorld.warRoom.targetSharedChip", {
+                                name: shared.label,
+                                count: shared.owners.length,
+                              })}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : null}
                 <div className="the-world-wr-target-chips">
                   {rankedVillages.map(({ village }) => {
                     const selected = effectiveTargetSet.has(village.commodoreId);

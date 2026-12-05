@@ -8,7 +8,10 @@ import {
   formatCommodoreStatusLabel,
   resolveCommodoreStatusFromActor,
 } from "../../shared/commodore-status-projection.js";
-import { aggregateWorldTheaters } from "../../shared/world-theater-aggregation.js";
+import {
+  aggregateWorldTheaters,
+  type WorldUniqueTheaterEntry,
+} from "../../shared/world-theater-aggregation.js";
 import {
   WORLD_CAMPFIRE_BENCH_POS,
   WORLD_ROUNDTABLE_POS,
@@ -61,6 +64,7 @@ import {
   toggleOverviewMode,
   togglePhotoMode,
   togglePinnedDestination,
+  toggleSharedTheaterArcId,
   toggleSoundMuted,
   toggleStampBook,
   triggerSkyLanternFestival,
@@ -81,6 +85,7 @@ import type { WorldLandmarkInteractTarget } from "./use-world-shortcuts.js";
 const ONBOARDING_HINT_DISMISSED_KEY = "fleet.theWorld.onboardingHintDismissed.v1";
 
 type FastTravelFilter = "all" | "pinned" | "attention" | "working";
+type FastTravelViewMode = "commodores" | "districts";
 
 /**
  * 마우스·터치 클릭(`detail > 0`) 후 HUD 버튼에 포커스가 남아 글로벌 `Enter`(월드 채팅) 단축키를
@@ -430,6 +435,7 @@ export const WorldHud = memo(function WorldHud({
   const pinnedSet = useMemo(() => new Set(pinnedDestinations), [pinnedDestinations]);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [fastTravelQuery, setFastTravelQuery] = useState("");
+  const [fastTravelViewMode, setFastTravelViewMode] = useState<FastTravelViewMode>("commodores");
   const [fastTravelFilter, setFastTravelFilter] = useState<FastTravelFilter>("all");
   const [fastTravelActiveIdx, setFastTravelActiveIdx] = useState(0);
   const [expandedVillageIds, setExpandedVillageIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -491,10 +497,11 @@ export const WorldHud = memo(function WorldHud({
   const resolvedZoneLabel = currentZoneLabelProp ?? currentZone?.label ?? plazaLabel;
   const resolvedZoneTone = currentZoneToneProp ?? currentZone?.tone ?? "amber";
 
-  const totalDistrictCount = useMemo(
-    () => aggregateWorldTheaters(effectiveVillages).uniqueDistrictCount,
+  const theaterAggregation = useMemo(
+    () => aggregateWorldTheaters(effectiveVillages),
     [effectiveVillages],
   );
+  const totalDistrictCount = theaterAggregation.uniqueDistrictCount;
 
   // Prop-driven fastTravelOpen과 스토어 quickJumpOpen 동기화
   useEffect(() => {
@@ -731,6 +738,33 @@ export const WorldHud = memo(function WorldHud({
     return results;
   }, [actorByCommodoreId, attentionCommodoreIds, effectiveVillages, fastTravelFilter, normalizedQuery, pinnedSet]);
 
+  const filteredUniqueTheaters = useMemo<readonly WorldUniqueTheaterEntry[]>(() => {
+    const out: WorldUniqueTheaterEntry[] = [];
+    for (const entry of theaterAggregation.uniqueTheaters) {
+      const hasPinnedOwner = entry.owners.some(
+        (owner) => pinnedSet.has(pinnedDistrictKey(owner.district)) || pinnedSet.has(pinnedVillageKey(owner.village)),
+      );
+      if (fastTravelFilter === "pinned" && !hasPinnedOwner) continue;
+      if (fastTravelFilter === "attention" && !entry.needsAttention && !entry.hasError) continue;
+      if (fastTravelFilter === "working" && !entry.activeWorkStep) continue;
+      if (normalizedQuery) {
+        const matchesLabel = entry.label.toLowerCase().includes(normalizedQuery);
+        const matchesId = entry.theaterId.toLowerCase().includes(normalizedQuery);
+        const matchesOwner = entry.owners.some((o) => o.commodoreName.toLowerCase().includes(normalizedQuery));
+        if (!matchesLabel && !matchesId && !matchesOwner) continue;
+      }
+      out.push(entry);
+    }
+    if (pinnedSet.size > 0) {
+      out.sort((a, b) => {
+        const aPin = a.owners.some((o) => pinnedSet.has(pinnedDistrictKey(o.district))) ? 1 : 0;
+        const bPin = b.owners.some((o) => pinnedSet.has(pinnedDistrictKey(o.district))) ? 1 : 0;
+        return bPin - aPin;
+      });
+    }
+    return out;
+  }, [fastTravelFilter, normalizedQuery, pinnedSet, theaterAggregation.uniqueTheaters]);
+
   const fastTravelNavItems = useMemo(() => {
     const items: (
       | { readonly key: "plaza"; readonly kind: "plaza" }
@@ -748,7 +782,18 @@ export const WorldHud = memo(function WorldHud({
           readonly village: WorldVillageSpec;
           readonly district: WorldDistrictSpec;
         }
+      | {
+          readonly key: string;
+          readonly kind: "atlasTheater";
+          readonly entry: WorldUniqueTheaterEntry;
+        }
     )[] = [];
+    if (fastTravelViewMode === "districts") {
+      for (const entry of filteredUniqueTheaters) {
+        items.push({ key: `atlas:${entry.theaterId}`, kind: "atlasTheater", entry });
+      }
+      return items;
+    }
     if (showPlazaResult) {
       items.push({ key: "plaza", kind: "plaza" });
     }
@@ -770,7 +815,16 @@ export const WorldHud = memo(function WorldHud({
       }
     }
     return items;
-  }, [expandedVillageIds, fastTravelFilter, filteredLandmarks, filteredVillages, normalizedQuery.length, showPlazaResult]);
+  }, [
+    expandedVillageIds,
+    fastTravelFilter,
+    fastTravelViewMode,
+    filteredLandmarks,
+    filteredUniqueTheaters,
+    filteredVillages,
+    normalizedQuery.length,
+    showPlazaResult,
+  ]);
 
   const fastTravelIndexByKey = useMemo(() => {
     const map = new Map<string, number>();
@@ -843,7 +897,7 @@ export const WorldHud = memo(function WorldHud({
     }
     const id = window.requestAnimationFrame(updateListScrollHint);
     return () => window.cancelAnimationFrame(id);
-  }, [expandedVillageIds, filteredVillages, isFastTravelOpen, updateListScrollHint]);
+  }, [expandedVillageIds, fastTravelViewMode, filteredUniqueTheaters, filteredVillages, isFastTravelOpen, updateListScrollHint]);
 
   const handleWarpDestination = (
     x: number,
@@ -1256,6 +1310,14 @@ export const WorldHud = memo(function WorldHud({
                       handleWarpDestination(0, -1.5, plazaLabel, t("theWorld.stage.warpPlazaToast"));
                     } else if (chosen.kind === "landmark") {
                       handleSelectLandmark(chosen.landmark);
+                    } else if (chosen.kind === "atlasTheater") {
+                      const primary = chosen.entry.owners[0];
+                      if (!primary) return;
+                      if (e.shiftKey) {
+                        handleWarpAndChat(primary.village, primary.district);
+                      } else {
+                        handleWarpDistrict(primary.district, primary.village);
+                      }
                     } else if (chosen.kind === "district") {
                       if (e.shiftKey) {
                         handleWarpAndChat(chosen.village, chosen.district);
@@ -1301,6 +1363,43 @@ export const WorldHud = memo(function WorldHud({
                 </button>
               ) : null}
             </div>
+
+            {theaterAggregation.uniqueDistrictCount > 0 ? (
+              <div
+                className="the-world-fast-travel-view-tabs"
+                role="tablist"
+                aria-label={t("theWorld.fastTravel.viewModeAria")}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={fastTravelViewMode === "commodores"}
+                  className={`the-world-fast-travel-view-tab${fastTravelViewMode === "commodores" ? " is-active" : ""}`}
+                  onClick={() => {
+                    playDistrictHover();
+                    setFastTravelViewMode("commodores");
+                    setFastTravelActiveIdx(0);
+                  }}
+                >
+                  <span>{t("theWorld.fastTravel.viewByCommodore")}</span>
+                  <span className="the-world-fast-travel-filter-count">{effectiveVillages.length}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={fastTravelViewMode === "districts"}
+                  className={`the-world-fast-travel-view-tab${fastTravelViewMode === "districts" ? " is-active" : ""}`}
+                  onClick={() => {
+                    playDistrictHover();
+                    setFastTravelViewMode("districts");
+                    setFastTravelActiveIdx(0);
+                  }}
+                >
+                  <span>{t("theWorld.fastTravel.viewByDistrict")}</span>
+                  <span className="the-world-fast-travel-filter-count">{theaterAggregation.uniqueDistrictCount}</span>
+                </button>
+              </div>
+            ) : null}
 
             {showFastTravelFilters ? (
               <div
@@ -1377,6 +1476,124 @@ export const WorldHud = memo(function WorldHud({
                 aria-label={t("theWorld.hud.fastTravelAria")}
                 onScroll={updateListScrollHint}
               >
+                {fastTravelViewMode === "districts" ? (
+                  <>
+                    {filteredUniqueTheaters.map((entry) => {
+                      const primary = entry.owners[0];
+                      if (!primary) return null;
+                      const aIdx = fastTravelIndexByKey.get(`atlas:${entry.theaterId}`);
+                      const aSelected = aIdx !== undefined && fastTravelActiveIdx === aIdx;
+                      const arcActive = store.sharedTheaterArcId === entry.theaterId;
+                      const ownerNames = entry.owners.map((o) => o.commodoreName).join(" · ");
+                      const goalCount = entry.linkedObjectives.length;
+                      const summaryText = goalCount > 0
+                        ? t("theWorld.fastTravel.districtAtlasSummary", {
+                            owners: ownerNames,
+                            goals: goalCount,
+                          })
+                        : t("theWorld.fastTravel.districtAtlasSummaryNoGoals", {
+                            owners: ownerNames,
+                          });
+                      return (
+                        <div
+                          key={entry.theaterId}
+                          className="the-world-fast-travel-group the-world-fast-travel-atlas-group"
+                          data-atlas-theater-id={entry.theaterId}
+                        >
+                          <div className="the-world-fast-travel-row">
+                            <button
+                              type="button"
+                              role="menuitem"
+                              data-ft-idx={aIdx}
+                              className={`the-world-fast-travel-item${aSelected ? " is-kbd-active" : ""}`}
+                              onMouseEnter={() => {
+                                if (aIdx !== undefined) setFastTravelActiveIdx(aIdx);
+                              }}
+                              onClick={() => handleWarpDistrict(primary.district, primary.village)}
+                            >
+                              <span className="the-world-tone-dot" data-tone={entry.tone} />
+                              <span className="the-world-fast-travel-main">
+                                <span className="the-world-fast-travel-name">
+                                  <span>{entry.label}</span>
+                                  {entry.isShared ? (
+                                    <span className="the-world-fast-travel-shared-pill">
+                                      {t("theWorld.fastTravel.sharedBadge", { count: entry.owners.length })}
+                                    </span>
+                                  ) : (
+                                    <span className="the-world-fast-travel-solo-pill">
+                                      {t("theWorld.fastTravel.soloBadge")}
+                                    </span>
+                                  )}
+                                </span>
+                                <span className="the-world-fast-travel-sub">{summaryText}</span>
+                              </span>
+                              {entry.needsAttention ? (
+                                <span className="the-world-fast-travel-status is-attention">
+                                  {t("theWorld.fastTravel.statusAttention")}
+                                </span>
+                              ) : entry.activeWorkStep ? (
+                                <span className="the-world-fast-travel-status is-working">
+                                  {t("theWorld.fastTravel.statusWorking")}
+                                </span>
+                              ) : null}
+                              <span className="the-world-fast-travel-badge">T{entry.tier}</span>
+                            </button>
+                            {entry.isShared ? (
+                              <button
+                                type="button"
+                                className={`the-world-fast-travel-arc-btn${arcActive ? " is-active" : ""}`}
+                                aria-pressed={arcActive}
+                                aria-label={t("theWorld.district.sharedArcToggleAria", { name: entry.label })}
+                                title={t(arcActive ? "theWorld.district.sharedArcToggleOff" : "theWorld.district.sharedArcToggleOn")}
+                                onClick={() => {
+                                  playDistrictSelect();
+                                  toggleSharedTheaterArcId(entry.theaterId);
+                                }}
+                              >
+                                <WorldIcon name="sparkle" size={12} tone={arcActive ? "amber" : "cerulean"} />
+                              </button>
+                            ) : null}
+                          </div>
+                          {entry.isShared ? (
+                            <div className="the-world-fast-travel-atlas-owners">
+                              {entry.owners.map((owner) => (
+                                <button
+                                  key={owner.commodoreId}
+                                  type="button"
+                                  className="the-world-fast-travel-owner-chip"
+                                  data-tone={owner.villageTone}
+                                  aria-label={t("theWorld.fastTravel.districtAtlasVisitOwnerAria", {
+                                    commodore: owner.commodoreName,
+                                    district: entry.label,
+                                  })}
+                                  onClick={() => handleWarpDistrict(owner.district, owner.village)}
+                                >
+                                  <span className="the-world-tone-dot" data-tone={owner.villageTone} />
+                                  <span>{owner.commodoreName}</span>
+                                </button>
+                              ))}
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                    {filteredUniqueTheaters.length === 0 ? (
+                      <div className="the-world-fast-travel-empty">
+                        <span>{t("theWorld.fastTravel.districtAtlasEmpty")}</span>
+                        {fastTravelFilter !== "all" ? (
+                          <button
+                            type="button"
+                            className="the-world-fast-travel-reset-filter"
+                            onClick={() => setFastTravelFilter("all")}
+                          >
+                            {t("theWorld.fastTravel.showAllBtn")}
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </>
+                ) : (
+                <>
                 {showPlazaResult ? (() => {
                   const plazaIdx = fastTravelIndexByKey.get("plaza") ?? 0;
                   const plazaSelected = fastTravelActiveIdx === plazaIdx;
@@ -1686,6 +1903,8 @@ export const WorldHud = memo(function WorldHud({
                     ) : null}
                   </div>
                 ) : null}
+                </>
+                )}
               </div>
 
               {listHasMoreBelow ? (

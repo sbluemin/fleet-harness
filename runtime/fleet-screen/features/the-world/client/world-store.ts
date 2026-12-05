@@ -817,6 +817,8 @@ export interface WorldStoreSnapshot {
   readonly sidebarFocusRequest: WorldSidebarFocusRequest | null;
   readonly selectedDistrictId: string | null;
   readonly hoveredDistrictId: string | null;
+  /** 현재 3D 하늘 아크 연결선을 표시 중인 공유 극장 `theaterId` (비활성 시 `null`). */
+  readonly sharedTheaterArcId: string | null;
   readonly districtContextMenu: WorldDistrictContextMenu | null;
   readonly companionActorIds: readonly string[];
   readonly emoteWheelOpen: boolean;
@@ -964,6 +966,7 @@ function createInitialWorldState(server: ServerStore | null, prefs: DeviceWorldP
     sidebarFocusRequest: null,
     selectedDistrictId: null,
     hoveredDistrictId: null,
+    sharedTheaterArcId: null,
     districtContextMenu: null,
     companionActorIds: [],
     emoteWheelOpen: false,
@@ -1568,6 +1571,7 @@ export function enterTheWorld(options?: { readonly reducedMotion?: boolean; read
     selectedActorId: null,
     selectedDistrictId: null,
     hoveredDistrictId: null,
+    sharedTheaterArcId: null,
     districtContextMenu: null,
     companionActorIds: [],
     emoteWheelOpen: false,
@@ -1620,6 +1624,7 @@ export function exitTheWorld(options?: { readonly reducedMotion?: boolean; reado
     selectedActorId: null,
     selectedDistrictId: null,
     hoveredDistrictId: null,
+    sharedTheaterArcId: null,
     districtContextMenu: null,
     companionActorIds: [],
     emoteWheelOpen: false,
@@ -1756,6 +1761,19 @@ export function setInspectedObjectiveId(objectiveId: string | null): void {
   if (storeRef.state.inspectedObjectiveId === objectiveId) return;
   storeRef.state = { ...storeRef.state, inspectedObjectiveId: objectiveId };
   emit();
+}
+
+export function setSharedTheaterArcId(theaterId: string | null): void {
+  if (storeRef.state.sharedTheaterArcId === theaterId) return;
+  storeRef.state = { ...storeRef.state, sharedTheaterArcId: theaterId };
+  emit();
+}
+
+export function toggleSharedTheaterArcId(theaterId: string): boolean {
+  const next = storeRef.state.sharedTheaterArcId === theaterId ? null : theaterId;
+  storeRef.state = { ...storeRef.state, sharedTheaterArcId: next };
+  emit();
+  return next !== null;
 }
 
 export function selectDistrict(districtId: string | null): void {

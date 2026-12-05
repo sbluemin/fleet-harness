@@ -82,6 +82,8 @@ import {
   createLivingWorkflowFx,
   type LandingPreviewInput,
   type OperationFlagFxInput,
+  type SharedTheaterArcInput,
+  type SharedTheaterNodeInput,
   type SkyRingPositionOut,
   type WorkingVillageFxInput,
 } from "./living-workflow-fx.js";
@@ -317,6 +319,10 @@ export interface WorldRuntimeHandle {
   setCompanionActors(actorIds: readonly string[]): void;
   triggerWelcomeBriefing(speech: string): void;
   spawnJointMissionArch(fromX: number, fromZ: number, toX: number, toZ: number, colorHex?: number): void;
+  setSharedTheaterArcs(
+    arcs: readonly SharedTheaterArcInput[],
+    nodes?: readonly SharedTheaterNodeInput[],
+  ): void;
   setMailboxUnread(hasUnread: boolean): void;
   pickMailboxAt(clientX: number, clientY: number): boolean;
   setPondView(open: boolean): void;
@@ -704,6 +710,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   const livingWorkflowCtx = {
     nightFactor: 0,
     flightAltitude: 0,
+    reducedMotion: false,
     getActorPosition: getLiveActorPosition,
   };
   const villageAura = createVillageAuraController(scene, meadow.getGroundHeight);
@@ -2133,6 +2140,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     scene.environmentIntensity = 0.42 * (1 - skyLighting.nightFactor * 0.65);
     livingWorkflowCtx.nightFactor = skyLighting.nightFactor;
     livingWorkflowCtx.flightAltitude = playerCtrl.player.flightAlt;
+    livingWorkflowCtx.reducedMotion = config.isReducedMotion();
     livingWorkflowFx.update(dt, elapsed, currentVillages, currentActors, livingWorkflowCtx);
     meadow.update(dt, elapsed, skyLighting.nightFactor, skyLighting.sunDir, camera.quaternion, getLiveActorPosition);
     villageAura.update(dt, elapsed, skyLighting.nightFactor, camera.quaternion, currentVillages, currentActors);
@@ -3564,6 +3572,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     },
     spawnJointMissionArch(fromX, fromZ, toX, toZ, colorHex) {
       livingWorkflowFx.spawnJointMissionArch(fromX, fromZ, toX, toZ, colorHex);
+    },
+    setSharedTheaterArcs(arcs, nodes) {
+      livingWorkflowFx.setSharedTheaterArcs(arcs, nodes);
     },
     setMailboxUnread(hasUnread) {
       meadow.setMailboxUnread(hasUnread);

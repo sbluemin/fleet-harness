@@ -6,6 +6,10 @@ import "../the-world.css";
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import { hasActivityCitadelAchievement } from "../../shared/world-activity-rank.js";
 import {
+  aggregateWorldTheaters,
+  type WorldUniqueTheaterEntry,
+} from "../../shared/world-theater-aggregation.js";
+import {
   WORLD_CAMPFIRE_BENCH_POS,
   WORLD_ROUNDTABLE_POS,
   type WorldActorPanelMode,
@@ -106,6 +110,8 @@ import {
   setNearWorldActor,
   setOperationFlag,
   setOverviewMode,
+  setSharedTheaterArcId,
+  toggleSharedTheaterArcId,
   resetPhotoFov,
   setPhotoFov,
   setPhotoMode,
@@ -3103,6 +3109,105 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     [selectedDistrict, snapshot.actors],
   );
 
+  const theaterAggregation = useMemo(
+    () => aggregateWorldTheaters(snapshot.villages),
+    [snapshot.villages],
+  );
+
+  const selectedSharedTheater = useMemo<WorldUniqueTheaterEntry | null>(() => {
+    if (!selectedDistrict) return null;
+    const key = selectedDistrict.theaterId || selectedDistrict.id;
+    const entry = theaterAggregation.theaterById.get(key) ?? null;
+    return entry && entry.isShared ? entry : null;
+  }, [selectedDistrict, theaterAggregation]);
+
+  const activeSharedArcTheater = useMemo<WorldUniqueTheaterEntry | null>(() => {
+    if (!store.sharedTheaterArcId) return null;
+    const entry = theaterAggregation.theaterById.get(store.sharedTheaterArcId) ?? null;
+    return entry && entry.isShared ? entry : null;
+  }, [store.sharedTheaterArcId, theaterAggregation]);
+
+  useEffect(() => {
+    const rt = runtimeRef.current;
+    if (!rt) return;
+    if (!activeSharedArcTheater || activeSharedArcTheater.owners.length < 2) {
+      rt.setSharedTheaterArcs([], []);
+      return;
+    }
+    const owners = activeSharedArcTheater.owners;
+    const accentHex = TONE_ARCH_HEX[activeSharedArcTheater.tone] ?? 0x60a5fa;
+    const nodes = owners.map((owner) => ({
+      x: owner.district.x,
+      z: owner.district.z,
+      colorHex: TONE_ARCH_HEX[owner.villageTone] ?? accentHex,
+    }));
+    const arcs: { fromX: number; fromZ: number; toX: number; toZ: number; colorHex: number }[] = [];
+    if (owners.length <= 3) {
+      for (let i = 0; i < owners.length; i += 1) {
+        for (let j = i + 1; j < owners.length; j += 1) {
+          const a = owners[i]!;
+          const b = owners[j]!;
+          arcs.push({
+            fromX: a.district.x,
+            fromZ: a.district.z,
+            toX: b.district.x,
+            toZ: b.district.z,
+            colorHex: accentHex,
+          });
+        }
+      }
+    } else {
+      let cx = 0;
+      let cz = 0;
+      for (const o of owners) {
+        cx += o.district.x;
+        cz += o.district.z;
+      }
+      cx /= owners.length;
+      cz /= owners.length;
+      const ordered = [...owners].sort(
+        (a, b) => Math.atan2(a.district.z - cz, a.district.x - cx) - Math.atan2(b.district.z - cz, b.district.x - cx),
+      );
+      for (let i = 0; i < ordered.length; i += 1) {
+        const a = ordered[i]!;
+        const b = ordered[(i + 1) % ordered.length]!;
+        arcs.push({
+          fromX: a.district.x,
+          fromZ: a.district.z,
+          toX: b.district.x,
+          toZ: b.district.z,
+          colorHex: accentHex,
+        });
+      }
+    }
+    rt.setSharedTheaterArcs(arcs, nodes);
+  }, [activeSharedArcTheater, runtimeRetryNonce]);
+
+  const handleToggleSharedArc = useCallback((theaterId: string) => {
+    toggleSharedTheaterArcId(theaterId);
+  }, []);
+
+  const handleClearSharedArc = useCallback(() => {
+    setSharedTheaterArcId(null);
+  }, []);
+
+  const handleOpenCoOwnerRoundtable = useCallback((sharedTheater: WorldUniqueTheaterEntry) => {
+    if (!deps.openCreateTaskforce) return;
+    if (deps.isTaskforceEnabled && !deps.isTaskforceEnabled()) return;
+    const tNow = getWorldT(deps.commodore.language());
+    const memberIds = sharedTheater.owners.map((owner) => owner.commodoreId);
+    if (memberIds.length < 2) return;
+    selectDistrict(null);
+    deps.openCreateTaskforce({
+      preselectedMembers: memberIds,
+      initialName: tNow("theWorld.district.sharedRoundtableDefaultName", { name: sharedTheater.label }),
+      initialTopic: tNow("theWorld.district.sharedRoundtableDefaultTopic", { name: sharedTheater.label }),
+      onCreated: (createdId) => {
+        openRoundtableMeeting(createdId);
+      },
+    });
+  }, [deps]);
+
   const districtLinkedObjectives = useMemo<readonly WorldDistrictLinkedObjective[]>(() => {
     if (!selectedDistrict || selectedDistrict.linkedObjectiveIds.length === 0) return [];
     const records = deps.readObjectiveRecords();
@@ -3133,9 +3238,46 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         id: resolvedId,
         title: rec?.title ?? cluster?.title ?? normalizedId.slice(0, 8),
         status: typeof rec?.status === "string" ? rec.status : clusterStatus,
+        commodoreId: selectedDistrict.commodoreId,
+        commodoreName: selectedDistrict.commodoreName,
       };
     });
   }, [deps, selectedDistrict]);
+
+  const sharedDistrictLinkedObjectives = useMemo<readonly WorldDistrictLinkedObjective[]>(() => {
+    if (!selectedSharedTheater || selectedSharedTheater.linkedObjectives.length === 0) return [];
+    const records = deps.readObjectiveRecords();
+    const byId = new Map(records.map((r) => [r.id, r]));
+    const clusters = deps.clusters.get();
+    const clusterById = new Map<string, (typeof clusters)[number]>();
+    for (const cluster of clusters) {
+      if (cluster.row?.commodore) continue;
+      clusterById.set(cluster.id, cluster);
+      if (cluster.root) clusterById.set(cluster.root, cluster);
+      if (cluster.avatarObjectiveId) clusterById.set(cluster.avatarObjectiveId, cluster);
+    }
+    return selectedSharedTheater.linkedObjectives.map((ref) => {
+      const rec = byId.get(ref.objectiveId);
+      const cluster = clusterById.get(ref.objectiveId) ?? clusterById.get(`objective:${ref.objectiveId}`);
+      const resolvedId = rec?.id ?? cluster?.root ?? cluster?.avatarObjectiveId ?? ref.objectiveId;
+      const clusterStatus = cluster?.row?.glyph === "done"
+        ? "done"
+        : cluster?.row?.glyph === "review" || cluster?.row?.personTurnAt !== undefined
+          ? "review"
+          : cluster?.row?.glyph === "fresh"
+            ? "fresh"
+            : cluster
+              ? "active"
+              : undefined;
+      return {
+        id: resolvedId,
+        title: rec?.title ?? cluster?.title ?? ref.objectiveId.slice(0, 8),
+        status: typeof rec?.status === "string" ? rec.status : clusterStatus,
+        commodoreId: ref.commodoreId,
+        commodoreName: ref.commodoreName,
+      };
+    });
+  }, [deps, selectedSharedTheater]);
 
   const locale = deps.commodore.language();
   const t = getWorldT(locale);
@@ -4750,6 +4892,55 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
                 </div>
               );
             })() : null}
+          {activeSharedArcTheater
+            && !store.photoMode
+            && !store.cinemaMode
+            && !anyModalOpen
+            && !pondViewOpen
+            && panelMode === null
+            && !roundtableMeetingOpen
+            && store.interactionMode === "closed" ? (() => {
+              const slotOffset =
+                (onboardingHintVisible ? 1 : 0)
+                + (focusTimerDocked ? 1 : 0)
+                + (store.operationFlag ? 1 : 0);
+              const slotClass = slotOffset >= 2 ? " is-slot-2" : slotOffset === 1 ? " is-slot-1" : "";
+              const primaryOwner = activeSharedArcTheater.owners[0];
+              return (
+                <div
+                  className={`the-world-opflag-hud the-world-shared-arc-hud${slotClass}`}
+                  role="region"
+                  aria-label={t("theWorld.sharedArcs.hudAria", { name: activeSharedArcTheater.label })}
+                  data-shared-arc-hud-theater-id={activeSharedArcTheater.theaterId}
+                  onPointerDown={(e) => e.stopPropagation()}
+                >
+                  <button
+                    type="button"
+                    className="the-world-opflag-hud-jump"
+                    onClick={() => {
+                      if (!primaryOwner) return;
+                      handleWarpToDistrict(primaryOwner.district, primaryOwner.village);
+                    }}
+                  >
+                    <WorldIcon name="sparkle" size={12} tone="cerulean" />
+                    <span className="the-world-opflag-hud-tag">{t("theWorld.sharedArcs.hudTag")}</span>
+                    <span className="the-world-opflag-hud-target">{activeSharedArcTheater.label}</span>
+                    <span className="the-world-opflag-hud-directive">
+                      · {t("theWorld.sharedArcs.hudMeta", { count: activeSharedArcTheater.owners.length })}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="the-world-opflag-hud-btn"
+                    aria-label={t("theWorld.sharedArcs.hudClearAria")}
+                    title={t("theWorld.sharedArcs.hudClearAria")}
+                    onClick={handleClearSharedArc}
+                  >
+                    <WorldIcon name="close" size={11} />
+                  </button>
+                </div>
+              );
+            })() : null}
           {recapItems.length > 0 && questBoardData.pendingApprovals.length === 0 && !store.photoMode && !store.cinemaMode && !anyModalOpen && panelMode === null && !approvalDrawerOpen && !roundtableMeetingOpen && selectedDistrict === null ? (
             <WorldRecapCard
               items={recapItems}
@@ -5048,9 +5239,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               snapshot={snapshot}
               questData={questBoardData}
               locale={locale}
+              sharedTheaterArcId={store.sharedTheaterArcId}
               onClose={handleCloseWarRoom}
               onRallyAll={handleRallyAll}
               onVisitVillage={handleVisitVillageFromWarRoom}
+              onVisitDistrict={handleWarpToDistrict}
+              onToggleSharedArc={handleToggleSharedArc}
               onChatVillage={handleChatVillageFromWarRoom}
               onBroadcastAll={handleBroadcastAll}
             />
@@ -5086,7 +5280,13 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               district={selectedDistrict}
               village={selectedVillage}
               commodoreActor={districtCommodoreActor}
+              actors={snapshot.actors}
               linkedObjectives={districtLinkedObjectives}
+              sharedTheater={selectedSharedTheater}
+              sharedLinkedObjectives={sharedDistrictLinkedObjectives}
+              sharedArcActive={
+                Boolean(selectedSharedTheater && store.sharedTheaterArcId === selectedSharedTheater.theaterId)
+              }
               locale={locale}
               refreshing={metricsLoading}
               districtNote={store.districtNotes[selectedDistrict.id] ?? ""}
@@ -5095,6 +5295,13 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onMentionCommodore={handleMentionCommodore}
               onTeleportToDistrict={handleTeleportToDistrict}
               onSelectDistrict={handleSelectDistrictFromInspector}
+              onVisitCoOwnerDistrict={handleWarpToDistrict}
+              onOpenCoOwnerRoundtable={
+                deps.openCreateTaskforce && (deps.isTaskforceEnabled?.() ?? true)
+                  ? handleOpenCoOwnerRoundtable
+                  : undefined
+              }
+              onToggleSharedArc={handleToggleSharedArc}
               onOpenDialogue={handleOpenDistrictDialogue}
               onFocusCommodore={handleFocusDistrictCommodore}
               onOpenObjective={handleOpenDistrictObjective}

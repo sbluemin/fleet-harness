@@ -1817,8 +1817,13 @@ export function openTaskforceInConsole(taskforceId: string): void {
   openTaskforce(taskforceId);
 }
 
-export function openCreateTaskforce(options?: { readonly onCreated?: (taskforceId: string) => void }): void {
-  requestTaskforceCreate(options?.onCreated ? { onCreated: options.onCreated } : undefined);
+export function openCreateTaskforce(options?: {
+  readonly preselectedMembers?: readonly string[] | undefined;
+  readonly initialName?: string | undefined;
+  readonly initialTopic?: string | undefined;
+  readonly onCreated?: ((taskforceId: string) => void) | undefined;
+}): void {
+  requestTaskforceCreate(options);
 }
 
 export function openTaskforceSettingsInConsole(): void {

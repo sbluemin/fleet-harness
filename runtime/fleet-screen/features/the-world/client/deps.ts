@@ -113,7 +113,12 @@ export interface TheWorldBridgeDeps {
   }) => ReactNode) | undefined;
   readonly deleteTaskforceInConsole?: ((taskforceId: string) => void) | undefined;
   readonly openTaskforceInConsole?: ((taskforceId: string) => void) | undefined;
-  readonly openCreateTaskforce?: ((options?: { readonly onCreated?: (taskforceId: string) => void }) => void) | undefined;
+  readonly openCreateTaskforce?: ((options?: {
+    readonly preselectedMembers?: readonly string[] | undefined;
+    readonly initialName?: string | undefined;
+    readonly initialTopic?: string | undefined;
+    readonly onCreated?: ((taskforceId: string) => void) | undefined;
+  }) => void) | undefined;
   readonly openTaskforceSettings?: (() => void) | undefined;
   readonly isTaskforceEnabled?: (() => boolean) | undefined;
   readonly syncSelectedCommodoreInConsole?: ((commodoreId: string) => void) | undefined;
