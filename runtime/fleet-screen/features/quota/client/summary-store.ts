@@ -64,12 +64,19 @@ function emitAntigravity(next: AntigravityRefreshState): void {
   for (const listener of listeners) listener();
 }
 
-/** 구버전 Console의 요약에는 수동 조회 공급자가 없을 수 있다. */
+/** 화면용 DTO만 거른다. 수동 갱신과 캐시 병합은 공급자의 원본 창을 유지한다. */
 export function providerDtoOf(
   data: QuotaSummaryDto | null | undefined,
   id: ProviderId,
 ): ProviderDto | undefined {
-  return data?.providers[id];
+  const provider = data?.providers[id];
+  if (id !== "antigravity" || !provider?.windows) return provider;
+  const windows = provider.windows.filter((window) => {
+    if (window.scope?.startsWith("pool:")) return window.scope !== "pool:claude-and-gpt-models";
+    // 단일 그룹 응답에는 풀 scope가 없고, 그룹 이름이 라벨에만 남는다.
+    return !/^Claude and GPT models(?:$| - )/i.test(window.label ?? "");
+  });
+  return windows.length === provider.windows.length ? provider : { ...provider, windows };
 }
 
 function withAntigravityDto(data: QuotaSummaryDto, dto: ProviderDto): QuotaSummaryDto {
@@ -125,7 +132,7 @@ export function reconcileSummaryWithAntigravity(
   if (startedAtRevision < antigravityLatest.seq) {
     return withAntigravityDto(incoming, antigravityLatest.dto);
   }
-  if (providerDtoOf(incoming, "antigravity") === undefined) {
+  if (incoming.providers.antigravity === undefined) {
     return withAntigravityDto(incoming, antigravityLatest.dto);
   }
   antigravityLatest = null;
@@ -253,7 +260,7 @@ export async function refreshAntigravityQuota(explicitApi?: ClientApiCapability)
     const raw = await response.json() as unknown;
     if (capturedGeneration !== switchGeneration || originStore !== getActiveServer()) return;
     if (!isValidProviderDto(raw)) throw new Error("antigravity_invalid_dto");
-    const previous = providerDtoOf(snapshot.data, "antigravity");
+    const previous = snapshot.data?.providers.antigravity;
     const nextDto = mergeAntigravityDto(previous, raw);
     antigravitySeq += 1;
     antigravityLatest = { seq: antigravitySeq, dto: nextDto };
@@ -262,7 +269,7 @@ export async function refreshAntigravityQuota(explicitApi?: ClientApiCapability)
     emit({ ...snapshot, data: nextData });
   } catch {
     if (capturedGeneration !== switchGeneration || originStore !== getActiveServer()) return;
-    const previous = providerDtoOf(snapshot.data, "antigravity");
+    const previous = snapshot.data?.providers.antigravity;
     const fallbackDto = mergeAntigravityDto(previous, undefined);
     antigravitySeq += 1;
     antigravityLatest = { seq: antigravitySeq, dto: fallbackDto };
