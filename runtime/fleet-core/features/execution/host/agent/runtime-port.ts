@@ -24,10 +24,11 @@ import { FLEET_COMPUTER_USE_MCP_SERVER } from "../../../computer-use/host/mcp.js
 import type { AgentToolGroup } from "../../shared/agent.js";
 import type { ConsoleMcpTool } from "../../shared/tools.js";
 import { buildAntigravityRuntimeInputs, type ClaudeSessionInputs } from "../runtime-inputs/antigravity.js";
+import { FLEET_LAZY_MCP_SERVER } from "../runtime-inputs/antigravity-lazy-mcp.js";
 import { userClaudeHome } from "../runtime-inputs/claude-user-layer.js";
 import { chatChildEnv, stripConsoleInternalEnv, withCallerSessionId } from "../terminal/launch-env.js";
 
-export const AGENT_RESERVED_TOOL_GROUPS: readonly string[] = ["fleet-console-use", FLEET_COMPUTER_USE_MCP_SERVER, FLEET_BROWSER_MCP_SERVER];
+export const AGENT_RESERVED_TOOL_GROUPS: readonly string[] = ["fleet-console-use", FLEET_COMPUTER_USE_MCP_SERVER, FLEET_BROWSER_MCP_SERVER, FLEET_LAZY_MCP_SERVER];
 
 /**
  * 포트를 고르는 자리. 호출부(채팅·에이전트·상주 세션)는 여기에 **같은 정책 결과**를 넘기고 Canonical 세션만 돌려받는다.
@@ -239,6 +240,7 @@ export interface RuntimeSessionInputs {
     readonly name: string; readonly server: ClaudeGatewayMcpServer; readonly toolNames: readonly string[];
     /** 같은 도구의 정의 목록 — 프로세스 안 서버를 받지 못하는 런타임에 HTTP로 내준다. */
     readonly tools?: readonly ConsoleMcpTool[];
+    readonly instructions?: string;
   }[];
   /** 호출자가 지목한 외부 MCP 서버. 값의 `${VAR}`는 `env`로 펼친다. */
   readonly externalMcpServers?: Readonly<Record<string, ClaudeGatewayExternalMcpServer>>;
@@ -309,7 +311,7 @@ export async function openAgentRuntime(baseUrl: string, deps: AgentRuntimeDeps, 
         inputs: {
           embeddedToolGroups: [
             ...(inputs.embeddedToolGroups ?? []),
-            ...(inputs.embeddedServers ?? []).flatMap((server) => server.tools?.length ? [{ name: server.name, tools: server.tools }] : []),
+            ...(inputs.embeddedServers ?? []).flatMap((server) => server.tools?.length ? [{ name: server.name, tools: server.tools, ...(server.instructions ? { instructions: server.instructions } : {}) }] : []),
           ],
           ...(inputs.externalMcpServers ? { externalMcpServers: inputs.externalMcpServers } : {}),
           ...(inputs.env ? { env: inputs.env } : {}),

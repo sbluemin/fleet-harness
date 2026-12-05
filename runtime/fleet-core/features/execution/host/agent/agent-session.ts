@@ -291,8 +291,8 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
         tools: group.tools.map((tool) => ({
           ...tool,
           execute: async (args, context) => {
-            if (closed || !active || lifetime.signal.aborted || turnController?.signal.aborted) return { content: [{ type: "text", text: "Agent session is unavailable" }], isError: true };
-            const signal = AbortSignal.any([lifetime.signal, ...(turnController ? [turnController.signal] : [])]);
+            if (closed || !active || lifetime.signal.aborted || turnController?.signal.aborted || context.signal?.aborted) return { content: [{ type: "text", text: "Agent session is unavailable" }], isError: true };
+            const signal = AbortSignal.any([lifetime.signal, ...(turnController ? [turnController.signal] : []), ...(context.signal ? [context.signal] : [])]);
             return await tool.execute(args, { ...context, cwd, signal });
           },
         })),
@@ -314,7 +314,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
           scopeId: options.tools.browser.scopeId,
           enabled: () => !closed && active && !cancelled && !turnController?.signal.aborted,
         });
-        embeddedServers.push({ name: FLEET_BROWSER_MCP_SERVER, server: browserConnection.embeddedServer, toolNames: browserConnection.toolNames, tools: browserConnection.tools });
+        embeddedServers.push({ name: FLEET_BROWSER_MCP_SERVER, server: browserConnection.embeddedServer, toolNames: browserConnection.toolNames, tools: browserConnection.tools, ...(browserConnection.instructions ? { instructions: browserConnection.instructions } : {}) });
       }
       fleetMcpServers = [...(options.tools?.custom ?? []).map((group) => group.name), ...embeddedServers.map((server) => server.name)];
       const request: AgentRuntimeRequest = {

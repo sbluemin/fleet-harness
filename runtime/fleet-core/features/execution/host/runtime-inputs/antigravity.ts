@@ -12,7 +12,7 @@ import { withHidden } from "@fleet-console/process";
 import { staysInside } from "../../../commodore/host/contained-path.js";
 import { COMPONENT_KEYS, pluginMcpServers, pluginNameOf } from "../../../commodore/host/plugins.js";
 import type { AgentToolGroup } from "../../shared/agent.js";
-import { serveToolGroups } from "../admiral-mcp.js";
+import { createAntigravityLazyFleetMcp } from "./antigravity-lazy-mcp.js";
 
 /**
  * Claude 세션에 넘기던 정책 결과 그대로. 무엇을 싣는지는 여기서 정하지 않는다 — 기존 Claude 정책 코드가 정한 값을 받아
@@ -74,10 +74,10 @@ const PLUGIN_SEGMENT = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,126}[A-Za-z0-9_-])?$/;
 /**
  * Claude 세션이 받는 MCP·플러그인·추가 폴더를 agy 세션 입력(`mcp`·`additionalRoots`)으로 바꾼다.
  *
- * - served MCP 는 이미 HTTP 다 — 이름·주소·헤더를 그대로 옮긴다.
- * - 프로세스 안 도구 묶음은 agy 가 받지 못하므로 기존 served 경로로 세션 토큰을 내 HTTP 로 제공한다(`serveToolGroups`).
- * - 외부 MCP 는 stdio·HTTP 를 그대로 옮기고 `${VAR}`를 채운다(agy 는 펼치지 않는다). sse·ws·`headersHelper`는 agy 에 대응이 없어
- *   싣지 않고 남긴다(#2714 와 같은 처리).
+ * - Fleet 소유 서버(`servedMcpServers`·`embeddedToolGroups`)는 등록 출처로 구분해 agy 전용 지연 로딩(`find_tool`/`use_tool`)과
+ *   역할별 작은 직접 도구로 제공한다(`createAntigravityLazyFleetMcp`). 원본 스키마·권한·취소·감사·중복 방지를 보존한다.
+ * - 외부 MCP(`externalMcpServers`)와 Fleet 플러그인 타사 MCP(`plugins` → `pluginMcpServers`)는 원본 pass-through 경로 그대로
+ *   옮기고 `${VAR}`를 채운다(agy 는 펼치지 않는다). sse·ws·`headersHelper`는 agy 에 대응이 없어 싣지 않고 남긴다(#2714 와 같은 처리).
  * - 명시적 Fleet 로컬 플러그인은 agy 자신의 변환기(`agy plugin install`)를 격리된 임시 HOME 에서 원본 경로 그대로 돌려
  *   Fleet 소유 폴더의 `.agents/plugins/<이름>`으로 옮기고, 그 폴더를 추가 폴더로 싣는다(#2714, Gap 17). 사용자 홈 설정은
  *   읽지도 쓰지도 않는다. 플러그인 MCP 는 변환본의 `mcp_config.json` 대신 사령관과 같은 `pluginMcpServers` + `externalEndpoint`
@@ -97,16 +97,20 @@ export async function buildAntigravityRuntimeInputs(request: ClaudeSessionInputs
       taken.add(endpoint.name);
       mcp.push(endpoint);
     };
-    for (const server of inputs.servedMcpServers ?? []) {
-      push({ name: server.name, transport: "http", url: server.url, ...(server.headers?.length ? { headers: Object.fromEntries(server.headers.map(({ name, value }) => [name, value])) } : {}) });
-    }
-    if (inputs.embeddedToolGroups?.length) {
-      const served = await serveToolGroups({
-        transport: deps.transport, groups: inputs.embeddedToolGroups, label: deps.label, cwd: deps.cwd, inputSchema: "antigravity",
-        ...(deps.signal ? { signal: deps.signal } : {}), ...(deps.onFailure ? { onFailure: deps.onFailure } : {}),
+    const reservedExternalNames = new Set<string>(Object.keys(inputs.externalMcpServers ?? {}));
+    if (inputs.servedMcpServers?.length || inputs.embeddedToolGroups?.length) {
+      const lazyFleet = await createAntigravityLazyFleetMcp({
+        transport: deps.transport,
+        ...(inputs.servedMcpServers?.length ? { servedMcpServers: inputs.servedMcpServers } : {}),
+        ...(inputs.embeddedToolGroups?.length ? { embeddedToolGroups: inputs.embeddedToolGroups } : {}),
+        reservedNames: reservedExternalNames,
+        label: deps.label,
+        cwd: deps.cwd,
+        ...(deps.signal ? { signal: deps.signal } : {}),
+        ...(deps.onFailure ? { onFailure: deps.onFailure } : {}),
       });
-      releases.push(served.dispose);
-      for (const server of served.servers) push({ name: server.name, transport: "http", url: server.url, headers: { ...server.headers } });
+      releases.push(lazyFleet.dispose);
+      for (const endpoint of lazyFleet.endpoints) push(endpoint);
     }
     const env = inputs.env ?? {};
     const baseEnv = deps.env ?? process.env;

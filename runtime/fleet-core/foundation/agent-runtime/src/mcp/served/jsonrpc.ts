@@ -30,6 +30,7 @@ export interface McpHttpTransport {
 export type ToolCallArrivedCallback = (
   toolName: string,
   args: Record<string, unknown>,
+  signal?: AbortSignal,
 ) => string;
 
 export interface ServedMcpEndpoint {
@@ -49,6 +50,7 @@ interface PendingToolCall {
   readonly timeout: ReturnType<typeof setTimeout>;
   readonly response?: http.ServerResponse;
   onResponseClose?: () => void;
+  readonly abort?: () => void;
   resolve(result: JsonRpcResponse): void;
   /** Minimal termination with a fixed payload; must not serialize the undelivered result. */
   fail(): void;
@@ -101,6 +103,7 @@ export function createServedMcpEndpoint(deps: CreateServedMcpEndpointDeps = {}):
     const queue = callQueues.get(token);
     if (queue) {
       for (const pending of queue) {
+        pending.abort?.();
         cleanupPendingToolCall(pending);
         pending.resolve(makeResult(null, {
           content: [{ type: "text", text: "Session closed" }],
@@ -259,9 +262,10 @@ export function createServedMcpEndpoint(deps: CreateServedMcpEndpointDeps = {}):
     const previousResults = arrivingResults.get(token);
     const synchronousResults: PendingToolResult[] = [];
     arrivingResults.set(token, synchronousResults);
+    const callAbort = new AbortController();
     let toolCallId: string;
     try {
-      toolCallId = cb(toolName, p.arguments ?? {});
+      toolCallId = cb(toolName, p.arguments ?? {}, callAbort.signal);
     } finally {
       if (arrivingResults.get(token) === synchronousResults) {
         if (previousResults) arrivingResults.set(token, previousResults);
@@ -293,6 +297,7 @@ export function createServedMcpEndpoint(deps: CreateServedMcpEndpointDeps = {}):
         toolCallId,
         timeout: setTimeout(() => {
           if (settled) return;
+          callAbort.abort();
           removePendingToolCall(token, pending);
           const payload = makeResult(id, {
             content: [{ type: "text", text: "Tool call timed out" }],
@@ -301,6 +306,7 @@ export function createServedMcpEndpoint(deps: CreateServedMcpEndpointDeps = {}):
           settle(payload, JSON.stringify(payload));
         }, MCP_TOOL_CALL_TIMEOUT_MS),
         response: options?.response,
+        abort: () => { callAbort.abort(); },
         resolve: (result) => {
           if (settled) return;
           const payload = { ...result, id: id ?? null };
@@ -325,7 +331,8 @@ export function createServedMcpEndpoint(deps: CreateServedMcpEndpointDeps = {}):
       };
       if (options?.response) {
         pending.onResponseClose = () => {
-          if (settled) return;
+          if (settled || options.response?.writableEnded) return;
+          callAbort.abort();
           removePendingToolCall(token, pending);
           options.stopKeepalive?.();
           settle(makeResult(id, {

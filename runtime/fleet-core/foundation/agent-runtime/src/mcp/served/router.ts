@@ -36,13 +36,16 @@ export function installExecutorToolCallRouter(
   sessionToken: string,
   ctx: { cwd: string; sessionLabel?: string; signal?: AbortSignal },
 ): void {
-  runtime.server.setOnToolCallArrived(sessionToken, (toolName, args) => {
+  runtime.server.setOnToolCallArrived(sessionToken, (toolName, args, callSignal) => {
     const toolCallId = crypto.randomUUID();
+    const signal = ctx.signal && callSignal
+      ? AbortSignal.any([ctx.signal, callSignal])
+      : callSignal ?? ctx.signal;
     void runtime.registry.invoke(toolName, args, {
       cwd: ctx.cwd,
       sessionLabel: ctx.sessionLabel,
       toolCallId,
-      signal: ctx.signal,
+      signal,
     })
       .then((result) => runtime.server.resolveToolCall(sessionToken, toolCallId, result), (err) => {
         runtime.server.resolveToolCall(sessionToken, toolCallId, {

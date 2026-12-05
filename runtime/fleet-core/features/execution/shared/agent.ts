@@ -55,6 +55,8 @@ export interface AgentToolGroup {
   readonly tools: readonly ConsoleMcpTool[];
   /** true면 이 묶음의 도구를 도구 검색 뒤로 미루지 않고 첫 턴부터 싣는다. */
   readonly alwaysLoad?: boolean;
+  /** 서버 단위 안내문(MCP initialize instructions). 지연 로딩 카탈로그에서도 보존한다. */
+  readonly instructions?: string;
 }
 
 export interface AgentSessionOptions {
