@@ -411,6 +411,7 @@ function projectPointInto(
 
 const MAX_VISIBLE_VILLAGE_SIGNS = 6;
 const MAX_OVERVIEW_VILLAGE_SIGNS = 5;
+const MAX_VILLAGE_SIGN_SLOTS = Math.max(MAX_VISIBLE_VILLAGE_SIGNS, MAX_OVERVIEW_VILLAGE_SIGNS);
 const MAX_VILLAGE_SIGN_DIST = 86;
 const MAX_OVERVIEW_SIGN_DIST = 260;
 const MAX_ACTOR_LABEL_DIST = 58;
@@ -1091,9 +1092,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   const actorHasSpeechFlags = new Uint8Array(64);
   const actorPriorityFlags = new Uint8Array(64);
   const villagePosPool: WorldFrameVillagePosition[] = [];
-  const topVillageIdx = new Int32Array(MAX_OVERVIEW_VILLAGE_SIGNS);
-  const topVillagePrio = new Int32Array(MAX_OVERVIEW_VILLAGE_SIGNS);
-  const topVillageDist = new Float64Array(MAX_OVERVIEW_VILLAGE_SIGNS);
+  const topVillageIdx = new Int32Array(MAX_VILLAGE_SIGN_SLOTS);
+  const topVillagePrio = new Int32Array(MAX_VILLAGE_SIGN_SLOTS);
+  const topVillageDist = new Float64Array(MAX_VILLAGE_SIGN_SLOTS);
   const companionAnglerPool: { id: string; x: number; y: number; z: number; yaw: number }[] = [
     { id: "", x: 0, y: 0.28, z: 0, yaw: 0 },
     { id: "", x: 0, y: 0.28, z: 0, yaw: 0 },
