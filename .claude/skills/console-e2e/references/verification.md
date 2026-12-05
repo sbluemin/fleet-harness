@@ -41,6 +41,12 @@ EOF
 
 Interpret evidence in this order: page errors/rejections, DOM presence and size, WebSocket churn, console/network symptoms, screenshot. A missing React tree, zero-sized layout, absent xterm, and closed-socket flood are different failures.
 
+## Verify actions after moving an anchor
+
+When a scene object or location serves as an anchor for an action, verify its new rendered position separately from the action's outcome. Trigger each affected action in scope through its supported path and compare the expected new destination or effect location with the one actually reached or used. A screenshot of the moved object can pass while a gathering action still sends characters to the old spot. Record the trigger, expected and observed locations, and evidence for each verdict. For a non-visual outcome such as spatial audio, use evidence from the relevant output during the action (for example, an audio capture from known listener positions); a still image cannot establish it.
+
+Use the old coordinates or value as a search clue to find candidate references. Check what each reference controls; a matching number is not a reason to replace it, and a search result is not runtime evidence.
+
 ## Measure from the source
 
 A reported count, visibility verdict, entered value, or seeded state is only as good as the place it was read from. For each one, record the source (DOM query, accessibility snapshot, API response field, screenshot) and the time, and check it against a second source before reporting.
