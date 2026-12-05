@@ -640,7 +640,7 @@ describe("Antigravity Fleet MCP lazy loading", () => {
       sequence: 1,
       turnId: "t1",
       call: { id: "c1", tool: { source: "mcp", server: FLEET_LAZY_MCP_SERVER, name: "use_tool" } },
-      input: { server: FLEET_COMMANDER_MCP_SERVER, name: "member_message", arguments: { to: "Verifier", text: "Check build" } },
+      input: { server: FLEET_COMMANDER_MCP_SERVER, name: "member_message", arguments: {}, argumentsJson: JSON.stringify({ to: "Verifier", text: "Check build" }) },
     }, built.lazyMcp!);
     const agyChatEvents = chatEventsFromRuntimeEvent(agyUnwrapped);
     expect(agyChatEvents).toEqual([expect.objectContaining({

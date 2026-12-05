@@ -99,27 +99,16 @@ export function unwrapAntigravityLazyRuntimeEvent(
   if (event.kind !== "tool-start" && event.kind !== "history-tool") return event;
   const { tool } = event.call;
   if (tool.source !== "mcp" || tool.server !== binding.serverName || tool.name !== "use_tool") return event;
-  if (!isPlainObject(event.input)) return event;
-  const toolName = typeof event.input.name === "string" ? event.input.name.trim() : "";
-  if (!toolName || !SAFE_SEGMENT.test(toolName)) return event;
-  const rawServer = typeof event.input.server === "string" ? event.input.server.trim() : "";
-  const server = rawServer
-    ? (binding.admittedServers.has(rawServer) ? rawServer : undefined)
-    : binding.resolveUniqueServer(toolName);
-  if (!server) return event;
-  let innerInput: unknown = {};
-  if (isPlainObject(event.input.arguments)) {
-    innerInput = event.input.arguments;
-  } else if (typeof event.input.argumentsJson === "string" && event.input.argumentsJson.trim()) {
-    try {
-      const parsed = JSON.parse(event.input.argumentsJson);
-      if (isPlainObject(parsed)) innerInput = parsed;
-    } catch { /* 잘못된 JSON 문자열은 빈 입력으로 두고 원본 실행 오류로 남긴다. */ }
-  }
+  const parsed = parseUseToolArgs(event.input);
+  if (!parsed.ok) return event;
+  const { name, server: requestedServer, forwardedArgs } = parsed.value;
+  if (!SAFE_SEGMENT.test(name)) return event;
+  const server = requestedServer ?? binding.resolveUniqueServer(name);
+  if (!server || !binding.admittedServers.has(server)) return event;
   return {
     ...event,
-    call: { ...event.call, tool: { source: "mcp", server, name: toolName } },
-    input: innerInput,
+    call: { ...event.call, tool: { source: "mcp", server, name } },
+    input: forwardedArgs,
   };
 }
 
