@@ -417,7 +417,16 @@ function readVendorAgents(response: unknown): readonly ClaudeGatewayAgent[] | nu
   });
 }
 
-export function runVendorSession(input: VendorSessionInput): ClaudeGatewaySession {
+export interface VendorSession extends ClaudeGatewaySession {
+  /**
+   * `dontAsk` 세션에서 CLI가 실제로 활성화해 연 비-SDK(사용자·플러그인) MCP 서버만 flag-tier allow(`mcp__<server>__*`)로 등록한다.
+   * Fleet이 사용자 홈 설정을 파싱·선별하지 않으며, CLI 자체 deny·ask·관리 정책과 비-MCP 권한은 그대로 유지된다.
+   * `excludeServerNames`로 호출자가 붙인 SDK 서버 이름을 명시적으로 제외해 `status.source`가 없는 구버전 CLI에서도 fail-closed를 보장한다.
+   */
+  allowLoadedAmbientMcp(excludeServerNames: ReadonlySet<string>): Promise<void>;
+}
+
+export function runVendorSession(input: VendorSessionInput): VendorSession {
   const queue = new VendorInputQueue();
   const run = vendorQuery({
     prompt: queue,
@@ -434,10 +443,43 @@ export function runVendorSession(input: VendorSessionInput): ClaudeGatewaySessio
     reloadSkills?: () => Promise<unknown>;
     setModel?: (model?: string) => Promise<void>;
     applyFlagSettings?: (settings: Record<string, unknown>) => Promise<void>;
+    mcpServerStatus?: () => Promise<unknown>;
   };
 
   let closed = false;
   return {
+    async allowLoadedAmbientMcp(excludeServerNames: ReadonlySet<string>): Promise<void> {
+      if (closed) return;
+      if (typeof run.mcpServerStatus !== "function" || typeof run.applyFlagSettings !== "function") {
+        throw new TypeError("This Claude Agent SDK build cannot apply ambient MCP permissions in dontAsk mode.");
+      }
+      const statuses = await run.mcpServerStatus();
+      if (closed) return;
+      if (!Array.isArray(statuses)) {
+        throw new TypeError("Unexpected mcpServerStatus response from Claude Agent SDK.");
+      }
+      // Discovery belongs to the CLI. Before granting a tool prefix, compare it in the same
+      // namespace used by permission rules; a raw server name is not an authorization identity.
+      const prefixOf = (name: string) => `mcp__${name.replace(/[^a-zA-Z0-9_-]/g, "_")}__`;
+      const hostPrefixes = new Set([...excludeServerNames].map(prefixOf));
+      const ambientPrefixes = new Set<string>();
+      for (const entry of statuses) {
+        if (!entry || typeof entry !== "object") continue;
+        const { name, status, source } = entry as { name?: unknown; status?: unknown; source?: unknown };
+        if (typeof name !== "string" || !name) continue;
+        if (source === "sdk") hostPrefixes.add(prefixOf(name));
+        else if (status !== "disabled") ambientPrefixes.add(prefixOf(name));
+      }
+      const rules = new Set<string>();
+      for (const prefix of ambientPrefixes) {
+        // An overlapping server stays loaded under normal CLI policy. Do not broaden its
+        // permissions when the rule could also match a host-registered tool.
+        if ([...hostPrefixes].some((host) => host.startsWith(prefix) || prefix.startsWith(host))) continue;
+        rules.add(`${prefix}*`);
+      }
+      if (rules.size === 0 || closed) return;
+      await run.applyFlagSettings({ permissions: { allow: [...rules] } });
+    },
     async setModel(model: string): Promise<void> {
       if (closed) throw new Error("This Claude session is closed.");
       if (typeof run.setModel !== "function") {

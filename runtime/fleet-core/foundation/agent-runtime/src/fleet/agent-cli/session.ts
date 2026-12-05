@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { ClaudeGatewaySystemPrompt } from "../../claude/index.js";
 
 import { buildClaudeDenyRules } from "./claude-agent-rules.js";
-import { GATEWAY_DISABLED_CLAUDE_SKILLS, SDK_CLAUDE_SKILL_OVERRIDES, buildDisabledSkillOverrides, type ClaudeSkillOverride } from "./gateway-skills.js";
+import { GATEWAY_DISABLED_CLAUDE_SKILLS, buildDisabledSkillOverrides, type ClaudeSkillOverride } from "./gateway-skills.js";
 import type { ClaudeSessionCoordinate } from "./types.js";
 
 /**
@@ -32,7 +32,6 @@ export interface ClaudeSessionSdkOptions {
   readonly settingSources: readonly ("user" | "project" | "local")[];
   readonly allowAmbientMcpServers: boolean;
   readonly disableBundledSkills: true;
-  readonly skillOverrides: typeof SDK_CLAUDE_SKILL_OVERRIDES;
   readonly autoMemoryEnabled?: boolean;
 }
 
@@ -144,9 +143,8 @@ export async function prepareClaudeSession(
         // 리포의 `CLAUDE.md`와 사용자 설정을 표면에 따라 잃지 않는다.
         settingSources: ["user", "project", "local"],
         allowAmbientMcpServers: true,
-        // 출처 차단과 vendor 공백의 한 이름 보완을 함께 적용한다.
+        // CLI 자체 번들 스킬·워크플로만 끈다. 동명 사용자 홈 스킬과 충돌할 수 있는 이름별 skillOverrides는 싣지 않는다.
         disableBundledSkills: true,
-        skillOverrides: SDK_CLAUDE_SKILL_OVERRIDES,
         ...(options.disableAutoMemory !== undefined ? { autoMemoryEnabled: !options.disableAutoMemory } : {}),
       },
       request: {

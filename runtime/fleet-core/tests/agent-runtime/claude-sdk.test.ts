@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const runVendorQuery = vi.fn();
 const runVendorSession = vi.fn();
 let vendorClose: () => void = () => {};
+let allowLoadedAmbientMcpImpl: (excludeServerNames: ReadonlySet<string>) => Promise<void> = async () => {};
 vi.mock("../../foundation/agent-runtime/src/claude/vendor-sdk.js", () => ({
   runVendorQuery: (input: unknown) => {
     runVendorQuery(input);
@@ -30,6 +31,7 @@ vi.mock("../../foundation/agent-runtime/src/claude/vendor-sdk.js", () => ({
       stopTask: vi.fn(async () => {}),
       backgroundTasks: vi.fn(async () => true),
       getContextUsage: vi.fn(async () => null),
+      allowLoadedAmbientMcp: (excludeServerNames: ReadonlySet<string>) => allowLoadedAmbientMcpImpl(excludeServerNames),
       close: () => vendorClose(),
     };
   },
@@ -146,6 +148,50 @@ describe("fail-closed refusals", () => {
     await sdk.dispose();
     await refused;
     expect(runVendorSession).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when ambient MCP permission setup fails and closes the live child if disposed mid-RPC", async () => {
+    const closed = vi.fn();
+    vendorClose = closed;
+    let seenExcluded: ReadonlySet<string> | undefined;
+    allowLoadedAmbientMcpImpl = async (excluded) => {
+      seenExcluded = excluded;
+      throw new TypeError("control API unavailable");
+    };
+    const sdk1 = await createClaudeGatewaySdk({ modelPolicy: claudeGatewayModelPolicy, baseUrl: BASE_URL, models: [LUNA], allowAmbientMcpServers: true });
+    try {
+      await expect(sdk1.openSession({
+        model: LUNA,
+        permissionMode: "dontAsk",
+        mcpServers: { "fleet-commodore": { name: "fleet-commodore", __brand: "claude-gateway-mcp-server" } as never },
+      })).rejects.toThrow(/control API unavailable/);
+      expect([...(seenExcluded ?? [])]).toEqual(["fleet-commodore"]);
+      expect(closed).toHaveBeenCalledTimes(1);
+    } finally {
+      allowLoadedAmbientMcpImpl = async () => {};
+      await sdk1.dispose();
+    }
+
+    // openSession이 ambient MCP 제어 RPC를 기다리는 동안 dispose가 들어오면 살아 있는 자식을 즉시 접는다.
+    closed.mockClear();
+    let releaseRpc!: () => void;
+    let enteredRpc!: () => void;
+    const rpcStarted = new Promise<void>((resolve) => { enteredRpc = resolve; });
+    allowLoadedAmbientMcpImpl = async () => {
+      enteredRpc();
+      await new Promise<void>((resolve) => { releaseRpc = resolve; });
+    };
+    const sdk2 = await createClaudeGatewaySdk({ modelPolicy: claudeGatewayModelPolicy, baseUrl: BASE_URL, models: [LUNA], allowAmbientMcpServers: true });
+    try {
+      const opening = expect(sdk2.openSession({ model: LUNA, permissionMode: "dontAsk" })).rejects.toThrow(/disposed/);
+      await rpcStarted;
+      await sdk2.dispose();
+      expect(closed).toHaveBeenCalledTimes(1);
+      releaseRpc();
+      await opening;
+    } finally {
+      allowLoadedAmbientMcpImpl = async () => {};
+    }
   });
 });
 

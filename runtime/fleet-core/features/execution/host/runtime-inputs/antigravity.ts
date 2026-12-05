@@ -9,8 +9,7 @@ import type { ClaudeGatewayExternalMcpServer, ClaudeGatewayLocalPlugin, ClaudeGa
 import type { McpHttpTransport } from "@fleet-console/agent-runtime/mcp";
 import { withHidden } from "@fleet-console/process";
 
-import { stageClaudeHomeOverlay, type ClaudeHomeLocation } from "./claude-user-layer.js";
-import { pluginNameOf } from "../../../commodore/host/plugins.js";
+import { pluginMcpServers, pluginNameOf } from "../../../commodore/host/plugins.js";
 import type { AgentToolGroup } from "../../shared/agent.js";
 import { serveToolGroups } from "../admiral-mcp.js";
 
@@ -27,21 +26,12 @@ export interface ClaudeSessionInputs {
   readonly externalMcpServers?: Readonly<Record<string, ClaudeGatewayExternalMcpServer>>;
   /** `${VAR}`에 채울 값 — `workspace.env` 또는 `pluginEnv`. */
   readonly env?: Readonly<Record<string, string>>;
-  /** 로컬 플러그인(AgentHost `workspace.plugins` 또는 `pluginDirs.map((path) => ({ path }))`). */
+  /**
+   * 명시적 Fleet 관리 로컬 플러그인(AgentHost `workspace.plugins` 또는 `pluginDirs.map((path) => ({ path }))`).
+   * 사용자 CLI 홈(`~/.claude`·`~/.gemini`) 플러그인은 여기에 싣지 않으며 각 CLI가 자기 홈에서 직접 읽는다.
+   */
   readonly plugins?: readonly ClaudeGatewayLocalPlugin[];
   readonly additionalDirectories?: readonly string[];
-  /**
-   * 이 Claude 세션이 사람의 Claude 홈 사용자 층을 읽는다(Chat 세션의 `settingSources: "user"` — 켜 둔 플러그인·`skills/`·사용자 MCP).
-   * agy 는 그 층을 읽지 않으므로, Fleet 이 그 층을 읽는 같은 코드(`stageClaudeHomeOverlay`)로 세워 플러그인·MCP·키를
-   * 함께 넘긴다. 위 `plugins`가 같은 이름의 홈 플러그인·스킬보다 먼저다. 사령관은 agy 자신의 홈을 직접 쓰므로 생략한다.
-   */
-  readonly claudeUserLayer?: { readonly home: ClaudeHomeLocation; readonly reservedGroups?: readonly string[] };
-  /**
-   * 이 Claude 세션이 추가 폴더(`additionalDirectories`)의 `.claude/skills`를 스킬로 싣는다(Chat 세션의 `project` 층 — Theater 프로젝트 스킬).
-   * agy 는 세션 cwd 의 상위 폴더에서만 `.claude/skills`를 찾고 추가 폴더의 것은 싣지 않으므로, 그 스킬들을 Fleet 플러그인 하나로 감싸
-   * 다른 플러그인과 같은 변환으로 넘긴다. 사령관처럼 추가 폴더 스킬을 싣지 않는 세션은 생략한다.
-   */
-  readonly claudeProjectLayer?: boolean;
 }
 
 export interface AntigravityInputDeps {
@@ -71,7 +61,7 @@ export interface AntigravityRuntimeInputs {
 const AGY_PLUGIN_CLI_TIMEOUT_MS = 30_000;
 const PLACEHOLDER = /\$\{([A-Za-z_][A-Za-z0-9_]{0,127})(?::-([^}]*))?\}/g;
 // agy 변환기가 설치본 루트에 남기는 JSON 중 절대 경로(`${CLAUDE_PLUGIN_ROOT}`를 펼친 값)를 품을 수 있는 것.
-const ROOT_JSON_FILES = ["mcp_config.json", "hooks.json"] as const;
+const ROOT_JSON_FILES = ["hooks.json"] as const;
 
 /**
  * Claude 세션이 받는 MCP·플러그인·추가 폴더를 agy 세션 입력(`mcp`·`additionalRoots`)으로 바꾼다.
@@ -80,18 +70,18 @@ const ROOT_JSON_FILES = ["mcp_config.json", "hooks.json"] as const;
  * - 프로세스 안 도구 묶음은 agy 가 받지 못하므로 기존 served 경로로 세션 토큰을 내 HTTP 로 제공한다(`serveToolGroups`).
  * - 외부 MCP 는 stdio·HTTP 를 그대로 옮기고 `${VAR}`를 채운다(agy 는 펼치지 않는다). sse·ws·`headersHelper`는 agy 에 대응이 없어
  *   싣지 않고 남긴다(#2714 와 같은 처리).
- * - 로컬 플러그인은 agy 자신의 변환기(`agy plugin install`)를 임시 HOME 에서 돌려 Fleet 소유 폴더의 `.agents/plugins/<이름>`으로
- *   옮기고, 그 폴더를 추가 폴더로 싣는다(#2714, Gap 17). `skipMcp` 플러그인은 그 MCP 가 외부 MCP 로 따로 오므로 변환본에서 뺀다.
+ * - 명시적 Fleet 로컬 플러그인은 agy 자신의 변환기(`agy plugin install`)를 격리된 임시 HOME 에서 원본 경로 그대로 돌려
+ *   Fleet 소유 폴더의 `.agents/plugins/<이름>`으로 옮기고, 그 폴더를 추가 폴더로 싣는다(#2714, Gap 17). 사용자 홈 설정은
+ *   읽지도 쓰지도 않는다. 플러그인 MCP 는 변환본의 `mcp_config.json` 대신 사령관과 같은 `pluginMcpServers` + `externalEndpoint`
+ *   ACP 경로(`plugin:<플러그인>:<서버>`)로 통합 전달한다(`skipMcp`는 호출자가 이미 `externalMcpServers`로 넘긴 것이므로 중복 추출하지 않는다).
  *   변환에 실패한 플러그인은 건너뛰고 로그에 남긴다 — 세션 시작을 막지 않는다.
  */
 export async function buildAntigravityRuntimeInputs(request: ClaudeSessionInputs, deps: AntigravityInputDeps): Promise<AntigravityRuntimeInputs> {
-  let inputs = request;
+  const inputs = request;
   const releases: (() => Promise<void>)[] = [];
   let disposing: Promise<void> | null = null;
   const dispose = () => disposing ??= Promise.allSettled(releases.splice(0).reverse().map((release) => release())).then(() => undefined);
   try {
-    if (inputs.claudeUserLayer) inputs = await withClaudeUserLayer(inputs, inputs.claudeUserLayer, releases, deps.tempRoot);
-    if (inputs.claudeProjectLayer && inputs.additionalDirectories?.length) inputs = await withProjectSkills(inputs, inputs.additionalDirectories, releases, deps.tempRoot);
     const mcp: RuntimeMcpEndpoint[] = [];
     const taken = new Set<string>();
     const push = (endpoint: RuntimeMcpEndpoint) => {
@@ -111,83 +101,29 @@ export async function buildAntigravityRuntimeInputs(request: ClaudeSessionInputs
       for (const server of served.servers) push({ name: server.name, transport: "http", url: server.url, headers: { ...server.headers } });
     }
     const env = inputs.env ?? {};
+    const baseEnv = deps.env ?? process.env;
     for (const [name, config] of Object.entries(inputs.externalMcpServers ?? {})) {
-      const endpoint = externalEndpoint(name, config, env, deps.env ?? process.env);
+      const endpoint = externalEndpoint(name, config, env, baseEnv);
       if (endpoint) push(endpoint);
     }
     const additionalRoots = [...new Set(inputs.additionalDirectories ?? [])];
     if (inputs.plugins?.length) {
-      const staged = await stagePlugins(inputs.plugins, env, deps);
+      const staged = await stagePlugins(inputs.plugins, deps);
       if (staged) {
         releases.push(staged.release);
         additionalRoots.push(staged.root);
+        for (const { source, folder } of staged.mcpSources) {
+          for (const { name, config } of pluginMcpServers(source, pluginNameOf(source, folder))) {
+            const endpoint = externalEndpoint(name, config, env, baseEnv);
+            if (endpoint) push(endpoint);
+          }
+        }
       }
     }
     return { mcp, additionalRoots, dispose };
   } catch (error) {
     await dispose();
     throw error;
-  }
-}
-
-/**
- * Claude 홈 사용자 층을 채팅 호환용으로 세워 입력에 더한다. 홈 플러그인은 그 MCP 를 외부 MCP 로 따로 싣는 `skipMcp` 사본이고,
- * 홈 MCP 의 글자 그대로 값은 `${키}`로 들어 `env`로 채운다. 세우지 못하면 그 층 없이 연다.
- */
-async function withClaudeUserLayer(inputs: ClaudeSessionInputs, layer: NonNullable<ClaudeSessionInputs["claudeUserLayer"]>, releases: (() => Promise<void>)[], tempRoot?: string): Promise<ClaudeSessionInputs> {
-  try {
-    const fleetPlugins = (inputs.plugins ?? []).map((plugin) => ({ name: pluginNameOf(plugin.path, path.basename(plugin.path)), path: plugin.path, mcpServers: {} }));
-    const reservedGroups = [...(layer.reservedGroups ?? []), ...(inputs.servedMcpServers ?? []).map((server) => server.name), ...(inputs.embeddedToolGroups ?? []).map((group) => group.name), ...Object.keys(inputs.externalMcpServers ?? {})];
-    const home = await stageClaudeHomeOverlay(layer.home, { plugins: fleetPlugins, reservedGroups }, tempRoot);
-    releases.push(home.release);
-    if (home.skipped.length) warn(`Claude home layer skipped ${home.skipped.map(({ kind, name, reason }) => `${kind} ${name}: ${reason}`).join(", ")}`);
-    return {
-      ...inputs,
-      plugins: [...(inputs.plugins ?? []), ...home.plugins],
-      externalMcpServers: { ...home.mcpServers, ...inputs.externalMcpServers },
-      env: { ...home.env, ...inputs.env },
-    };
-  } catch (error) {
-    warn(`Claude home layer unavailable: ${(error as NodeJS.ErrnoException)?.code ?? messageOf(error)}`);
-    return inputs;
-  }
-}
-
-const PROJECT_SKILLS_PLUGIN = "project-skills";
-const SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-
-/**
- * 추가 폴더들의 `.claude/skills/<이름>/SKILL.md`를 플러그인 하나(`project-skills`)로 감싼 사본을 세워 입력 플러그인 뒤에 더한다.
- * 같은 이름은 앞선 폴더의 것이다. 링크는 따라간 실제 파일로 둔다(agy 변환기는 밖을 가리키는 링크를 거절한다). 없으면 그대로 돌려준다.
- */
-async function withProjectSkills(inputs: ClaudeSessionInputs, directories: readonly string[], releases: (() => Promise<void>)[], tempRoot?: string): Promise<ClaudeSessionInputs> {
-  const stage = await fs.mkdtemp(path.join(tempRoot ?? os.tmpdir(), "fleet-antigravity-project-skills-"));
-  const release = () => fs.rm(stage, { recursive: true, force: true });
-  try {
-    const root = path.join(stage, PROJECT_SKILLS_PLUGIN);
-    const taken = new Set<string>();
-    for (const directory of directories) {
-      const skills = path.join(directory, ".claude", "skills");
-      let names: string[];
-      try { names = (await fs.readdir(skills)).sort(); } catch { continue; }
-      for (const name of names) {
-        if (!SKILL_NAME.test(name) || taken.has(name.toLowerCase())) continue;
-        try { if (!(await fs.stat(path.join(skills, name, "SKILL.md"))).isFile()) continue; } catch { continue; }
-        try {
-          await fs.cp(path.join(skills, name), path.join(root, "skills", name), { recursive: true, dereference: true });
-          taken.add(name.toLowerCase());
-        } catch (error) { warn(`project skill ${name} skipped: ${messageOf(error)}`); }
-      }
-    }
-    if (!taken.size) { await release(); return inputs; }
-    await fs.mkdir(path.join(root, ".claude-plugin"), { recursive: true });
-    await fs.writeFile(path.join(root, ".claude-plugin", "plugin.json"), JSON.stringify({ name: PROJECT_SKILLS_PLUGIN, description: "Skills from the session's additional folders (.claude/skills)" }));
-    releases.push(release);
-    return { ...inputs, plugins: [...(inputs.plugins ?? []), { path: root, skipMcp: true }] };
-  } catch (error) {
-    await release().catch(() => undefined);
-    warn(`project skills unavailable: ${messageOf(error)}`);
-    return inputs;
   }
 }
 
@@ -204,8 +140,17 @@ function externalEndpoint(name: string, config: ClaudeGatewayExternalMcpServer, 
   return { name, transport: "http", url: fill(config.url), ...(headers ? { headers } : {}) };
 }
 
-/** 플러그인을 agy 변환본으로 세운 Fleet 소유 폴더. 실을 것이 없으면 null. */
-async function stagePlugins(plugins: readonly ClaudeGatewayLocalPlugin[], keys: Readonly<Record<string, string>>, deps: AntigravityInputDeps): Promise<{ readonly root: string; release(): Promise<void> } | null> {
+/**
+ * 명시적 Fleet 플러그인을 agy 변환본으로 세운 Fleet 소유 폴더. 실을 것이 없으면 null.
+ *
+ * 원본 설치본을 임시 사본·dereference 없이 `agy plugin install`에 직접 넘겨 agy 자체의 링크 경계 검사를 보존하고,
+ * 변환 자식의 HOME/USERPROFILE만 임시 폴더로 격리해 사용자 `~/.gemini` 설정을 오염시키지 않는다.
+ * 플러그인 MCP 는 변환본의 `mcp_config.json`을 제거하고 `mcpSources`로 돌려줘 호출부가 ACP `mcp`로 일관되게 싣는다.
+ */
+async function stagePlugins(
+  plugins: readonly ClaudeGatewayLocalPlugin[],
+  deps: AntigravityInputDeps,
+): Promise<{ readonly root: string; readonly mcpSources: readonly { readonly source: string; readonly folder: string }[]; release(): Promise<void> } | null> {
   const temp = await fs.mkdtemp(path.join(deps.tempRoot ?? os.tmpdir(), "fleet-antigravity-plugins-"));
   const release = () => fs.rm(temp, { recursive: true, force: true });
   try {
@@ -218,31 +163,27 @@ async function stagePlugins(plugins: readonly ClaudeGatewayLocalPlugin[], keys: 
     const target = path.join(root, ".agents", "plugins");
     await fs.mkdir(installed, { recursive: true });
     await fs.mkdir(target, { recursive: true });
-    const baseEnv = deps.env ?? process.env;
-    // 변환 자식의 홈만 임시 폴더로 돌린다(Windows는 USERPROFILE). 설정 폴더를 옮기는 변수는 걷는다.
-    const env: NodeJS.ProcessEnv = { ...baseEnv, HOME: home, USERPROFILE: home };
-    delete env.ANTIGRAVITY_CONFIG_REL_DIR;
+    const env = conversionEnv(deps.env ?? process.env, home);
+    const seenPaths = new Set<string>();
     const taken = new Set<string>();
-    const sources = path.join(base, "sources");
-    for (const [index, plugin] of plugins.entries()) {
+    const mcpSources: { readonly source: string; readonly folder: string }[] = [];
+    for (const plugin of plugins) {
       if (deps.signal?.aborted) break;
-      // agy 변환기는 플러그인 폴더 밖을 가리키는 링크가 있으면 통째로 거절한다(agy 1.5.21: "symlink … points outside"). 사용자 층
-      // 변환은 사람의 설치본을 링크로 비춰 세우므로, 링크를 따라간 실제 파일 사본에서 변환한다 — Claude 자식이 그 링크를 따라
-      // 읽는 것과 같은 내용이다. 무엇을 실을지는 바꾸지 않는다.
-      const source = path.join(sources, `${index}-${path.basename(plugin.path)}`);
-      try {
-        await fs.cp(plugin.path, source, { recursive: true, dereference: true });
-      } catch (error) {
-        warn(`plugin ${path.basename(plugin.path)} skipped: could not copy it for conversion (${messageOf(error)})`);
-        await fs.rm(source, { recursive: true, force: true });
-        continue;
-      }
+      if (!plugin.path.trim()) continue;
+      const source = path.resolve(plugin.path);
+      if (seenPaths.has(source)) continue;
+      seenPaths.add(source);
+      const label = path.basename(source) || source;
       const result = await runAgy(deps, [...(deps.agy.prefixArgs ?? []), "plugin", "install", source], env, home);
-      await fs.rm(source, { recursive: true, force: true });
-      for (const line of converterWarnings(result.output)) warn(`plugin ${path.basename(plugin.path)}: ${line}`);
+      for (const line of converterWarnings(result.output)) warn(`plugin ${label}: ${line}`);
       const produced = await fs.readdir(installed);
       if (!result.ok || produced.length !== 1 || taken.has(produced[0]!)) {
-        warn(`plugin ${path.basename(plugin.path)} skipped: ${result.ok ? "the agy converter produced no usable plugin folder" : `agy plugin conversion failed (${result.reason})`}`);
+        const reason = !result.ok
+          ? `agy plugin conversion failed (${result.reason})`
+          : produced.length === 1 && taken.has(produced[0]!)
+            ? `plugin name "${produced[0]}" already loaded`
+            : "the agy converter produced no usable plugin folder";
+        warn(`plugin ${label} skipped: ${reason}`);
         await Promise.all(produced.map((name) => fs.rm(path.join(installed, name), { recursive: true, force: true })));
         continue;
       }
@@ -250,20 +191,33 @@ async function stagePlugins(plugins: readonly ClaudeGatewayLocalPlugin[], keys: 
       const from = path.join(installed, folder);
       const to = path.join(target, folder);
       await fs.rename(from, to);
-      // Claude 쪽 `skipMcp`와 같은 뜻 — 이 플러그인의 MCP 는 외부 MCP 로 따로 실린다.
-      if (plugin.skipMcp) await fs.rm(path.join(to, "mcp_config.json"), { force: true });
-      await rewriteRootJson(folder, from, to, keys, baseEnv);
+      // Fleet 플러그인 MCP 는 역할과 무관하게 ACP `mcp` 경로로 싣는다 — 변환본의 `mcp_config.json`과 중복되지 않게 비운다.
+      await fs.rm(path.join(to, "mcp_config.json"), { force: true });
+      await rewriteRootJson(from, to);
       taken.add(folder);
+      if (!plugin.skipMcp) mcpSources.push({ source, folder });
     }
     await fs.rm(home, { recursive: true, force: true });
-    await fs.rm(sources, { recursive: true, force: true });
     if (taken.size === 0) { await release(); return null; }
-    return { root, release };
+    return { root, mcpSources, release };
   } catch (error) {
     warn(`plugins skipped: ${messageOf(error)}`);
     await release().catch(() => undefined);
     return null;
   }
+}
+
+/** 변환 자식의 홈만 임시 폴더로 돌린다(Windows 대소문자 환경 키 포함). 설정 폴더를 옮기는 변수는 걷는다. */
+function conversionEnv(base: NodeJS.ProcessEnv, home: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(base)) {
+    const upper = key.toUpperCase();
+    if (upper === "HOME" || upper === "USERPROFILE" || upper === "ANTIGRAVITY_CONFIG_REL_DIR") continue;
+    env[key] = value;
+  }
+  env.HOME = home;
+  env.USERPROFILE = home;
+  return env;
 }
 
 /** agy 보조 명령 하나. 시간 초과·세션 종료(`signal`)에는 끝낸다. 실패는 던지지 않고 결과로 돌려준다. */
@@ -308,31 +262,20 @@ function converterWarnings(output: string): string[] {
     .map((line) => line.replace(/^⚠\s*/, "").slice(0, 300));
 }
 
-/** 변환기가 설치 위치로 펼친 경로를 옮긴 자리로 고쳐 쓰고, MCP 설정의 `${VAR}`를 채운다(agy 는 펼치지 않는다). 0600 으로 쓴다. */
-async function rewriteRootJson(folder: string, from: string, to: string, keys: Readonly<Record<string, string>>, base: NodeJS.ProcessEnv): Promise<void> {
+/** 변환기가 설치 위치로 펼친 경로를 옮긴 자리로 고쳐 쓴다. 0600 으로 쓴다. */
+async function rewriteRootJson(from: string, to: string): Promise<void> {
   for (const file of ROOT_JSON_FILES) {
     const full = path.join(to, file);
     let parsed: unknown;
     try { parsed = JSON.parse(await fs.readFile(full, "utf8")); } catch { continue; }
-    const isMcp = file === "mcp_config.json";
-    const unresolved = new Set<string>();
-    const fill = (text: string): string => text.replace(PLACEHOLDER, (match, name: string, fallback: string | undefined) => {
-      const value = keys[name] ?? base[name] ?? fallback;
-      if (value === undefined) { unresolved.add(name); return match; }
-      return value;
-    });
     const rewrite = (value: unknown): unknown => {
-      if (typeof value === "string") {
-        const moved = value.split(from).join(to);
-        return isMcp ? fill(moved) : moved;
-      }
+      if (typeof value === "string") return value.split(from).join(to);
       if (Array.isArray(value)) return value.map(rewrite);
       if (value !== null && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, rewrite(item)]));
       return value;
     };
     await fs.writeFile(full, `${JSON.stringify(rewrite(parsed), null, 2)}\n`, { mode: 0o600 });
     await fs.chmod(full, 0o600);
-    if (unresolved.size > 0) warn(`plugin ${folder}: MCP values left unfilled (no key set): ${[...unresolved].join(", ")}`);
   }
 }
 

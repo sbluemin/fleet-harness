@@ -12,20 +12,19 @@ import {
   type ClaudeGatewayExternalMcpServer, type ClaudeGatewayLocalPlugin, type ClaudeGatewayMcpServer, type ClaudeGatewaySdkOptions,
   type ClaudeGatewaySdk, type ClaudeGatewayServedMcpServer, type ClaudeProcessSpawner, type ClaudeRuntimeExecution,
 } from "@fleet-console/agent-runtime/claude";
-import { resolveNativeClaudeModelAlias, SDK_CLAUDE_SKILL_OVERRIDES, type ClaudeSessionHandle } from "@fleet-console/agent-runtime/fleet";
+import { resolveNativeClaudeModelAlias, type ClaudeSessionHandle } from "@fleet-console/agent-runtime/fleet";
 import {
   CLAUDE_AUTO_COMPACT_RESERVE, CLAUDE_COMPAT_CONTEXT_WINDOW, CLAUDE_DEFAULT_CONTEXT_WINDOW, claudeAutoCompactTarget, claudeAutoCompactWindowTokens,
   catalogModelRuntime, claudeGatewayModelPolicy, claudeModelAutoCompactWindows, findGatewayModel, GATEWAY_MODELS, hasClaudeOneMillionMarker,
   modelSpeedLaunchEnv, runtimeNativeModel, type CompactCeiling, type ModelSpeedChoice,
 } from "@fleet-console/ai-gateway";
 
-import { pluginNameOf } from "../../../commodore/host/plugins.js";
 import { FLEET_BROWSER_MCP_SERVER } from "../../../browser/host/mcp.js";
 import { FLEET_COMPUTER_USE_MCP_SERVER } from "../../../computer-use/host/mcp.js";
 import type { AgentToolGroup } from "../../shared/agent.js";
 import type { ConsoleMcpTool } from "../../shared/tools.js";
 import { buildAntigravityRuntimeInputs, type ClaudeSessionInputs } from "../runtime-inputs/antigravity.js";
-import { residentHomeMcpNames, userClaudeHome, type ClaudeHomeLocation } from "../runtime-inputs/claude-user-layer.js";
+import { userClaudeHome } from "../runtime-inputs/claude-user-layer.js";
 import { chatChildEnv, stripConsoleInternalEnv, withCallerSessionId } from "../terminal/launch-env.js";
 
 export const AGENT_RESERVED_TOOL_GROUPS: readonly string[] = ["fleet-console-use", FLEET_COMPUTER_USE_MCP_SERVER, FLEET_BROWSER_MCP_SERVER];
@@ -40,8 +39,9 @@ export const AGENT_RESERVED_TOOL_GROUPS: readonly string[] = ["fleet-console-use
  */
 
 /**
- * 설치된 agy를 띄우는 호스트 몫. Claude 실행과 같은 owned spawner로 띄우고, 디스크 쓰기는 Console 데이터 폴더의 고정 자리
- * (`--gemini-dir`) 하나에 둔다. HOME은 바꾸지 않는다 — 로그인한 계정은 사용자 HOME의 키체인에 있다.
+ * 설치된 agy를 띄우는 호스트 몫. Claude 실행과 같은 owned spawner로 띄우고, 비상주 격리 세션의 디스크 쓰기는 Console 데이터
+ * 폴더의 고정 자리(`--gemini-dir`) 하나에 둔다. 사령관·채팅 세션은 사용자 실제 agy 홈(`~/.gemini`)을 직접 쓴다.
+ * HOME은 바꾸지 않는다 — 로그인한 계정은 사용자 HOME의 키체인에 있다.
  */
 export interface AntigravityHost {
   readonly spawnProcess: AgyProcessSpawner;
@@ -63,6 +63,10 @@ export interface RuntimeHosts {
 /** 실행 기능 맥락에서 런타임 호스트 묶음을 세운다. */
 export function consoleRuntimeHosts(ctx: Parameters<typeof antigravityRuntimeHost>[0]): RuntimeHosts {
   return { antigravity: antigravityRuntimeHost(ctx) };
+}
+
+function userAntigravityHome(): string {
+  return path.join(homedir(), ".gemini");
 }
 
 /** 실행 기능 맥락에서 agy 호스트 몫을 세운다. 실행 파일 대체값은 `AGY_BIN`이다(Claude의 `CLAUDE_BIN`과 같은 자리). */
@@ -285,8 +289,8 @@ export async function openAgentRuntime(baseUrl: string, deps: AgentRuntimeDeps, 
     const { inputs } = request;
     const env = { ...stripConsoleInternalEnv(process.env) };
     delete env.FLEET_CONSOLE_SESSION_ID;
-    // 사령관만 실제 agy 홈을 쓴다. Chat·비상주 세션의 저장 좌표는 그대로 둔다.
-    const host = request.resident ? { ...agy, geminiDir: path.join(homedir(), ".gemini") } : agy;
+    // 사령관은 실제 agy 홈을 쓰고, 비상주 격리 세션은 Console 데이터 폴더 아래 고정 자리를 유지한다.
+    const host = request.resident ? { ...agy, geminiDir: userAntigravityHome() } : agy;
     const profile = request.resident
       ? await prepareAgyToolProfile(request.builtins, { prefix: "fleet-resident-", description: "Fleet resident agent tool profile.", inheritMcp: true })
       : request.isolateTools
@@ -380,17 +384,6 @@ async function prepareAgyToolProfile(
 function claudeAgentPort(baseUrl: string, deps: AgentRuntimeDeps, request: AgentRuntimeRequest): RuntimePort {
   const { inputs } = request;
   const servers: Record<string, ClaudeGatewayMcpServer> = {};
-  const allowed = [...agentAllowedTools(request)];
-  if (request.resident) {
-    const reserved = [...AGENT_RESERVED_TOOL_GROUPS, ...(inputs.embeddedToolGroups ?? []).map((g) => g.name),
-      ...(inputs.embeddedServers ?? []).map((s) => s.name), ...Object.keys(inputs.externalMcpServers ?? {})];
-    const fleetPlugins = (inputs.plugins ?? []).map((p) => pluginNameOf(p.path, path.basename(p.path)));
-    for (const name of residentHomeMcpNames(userClaudeHome(), fleetPlugins, reserved)) {
-      const server = mcpToolPrefix(name);
-      // 도구 구분자와 겹치는 이름은 다른 서버의 도구 규칙으로 해석될 수 있으므로 자동 허용하지 않는다.
-      if (!server.includes("__")) allowed.push(`mcp__${server}`);
-    }
-  }
   for (const group of inputs.embeddedToolGroups ?? []) {
     const tools = group.tools.map((tool) => {
       const schema = z.fromJSONSchema(tool.inputSchema as Parameters<typeof z.fromJSONSchema>[0]);
@@ -423,7 +416,7 @@ function claudeAgentPort(baseUrl: string, deps: AgentRuntimeDeps, request: Agent
       return {
         baseUrl, models: [request.model], env, modelPolicy: claudeGatewayModelPolicy,
         ...(deps.spawnProcess === undefined ? {} : { spawnProcess: deps.spawnProcess }),
-        ...(request.resident ? { disableBundledSkills: true as const, skillOverrides: SDK_CLAUDE_SKILL_OVERRIDES } : {}),
+        ...(request.resident ? { disableBundledSkills: true as const } : {}),
         ...(request.autoMemoryEnabled === undefined ? {} : { autoMemoryEnabled: request.autoMemoryEnabled }),
         ...(request.resident ? {
           home: { kind: "shared" as const, configDir: userClaudeHome(env).configDir },
@@ -435,7 +428,7 @@ function claudeAgentPort(baseUrl: string, deps: AgentRuntimeDeps, request: Agent
     },
     session: {
       tools: [...request.builtins],
-      allowedTools: allowed,
+      allowedTools: [...agentAllowedTools(request)],
       mcpServers: servers,
       ...(inputs.externalMcpServers ? { externalMcpServers: { ...inputs.externalMcpServers } } : {}),
       ...(inputs.plugins?.length ? { plugins: inputs.plugins.map((plugin) => ({ ...plugin })) } : {}),
@@ -611,7 +604,7 @@ async function openAntigravityChat(host: ChatRuntimeHost, request: ChatRuntimeRe
   const inputs = await request.inputs({ inputSchema: "antigravity" });
   const prompt = request.policy.sdk?.request?.systemPrompt;
   const saved = request.saved?.runtime === "antigravity" ? request.saved : undefined;
-  return await openAntigravity(agy, executable, {
+  return await openAntigravity({ ...agy, geminiDir: userAntigravityHome() }, executable, {
     model: request.model,
     ...(request.effort ? { effort: request.effort } : {}),
     origin: (port) => !saved ? { mode: "new" }
@@ -624,10 +617,6 @@ async function openAntigravityChat(host: ChatRuntimeHost, request: ChatRuntimeRe
       ...(inputs.env ? { env: inputs.env } : {}),
       ...(inputs.plugins?.length ? { plugins: inputs.plugins } : {}),
       ...(inputs.additionalDirectories ? { additionalDirectories: inputs.additionalDirectories } : {}),
-      // Claude 채팅 자식이 공유 홈에서 받는 사용자 층(사람이 켠 플러그인·스킬·사용자 MCP)을 같은 홈에서 싣는다.
-      claudeUserLayer: { home: chatClaudeHome(host.claudeConfigDir) },
-      // Claude 채팅 자식이 추가 폴더에서 싣는 프로젝트 스킬(`.claude/skills`)도 같은 폴더에서 싣는다.
-      claudeProjectLayer: true,
     },
     label: request.label,
     env: chatChildEnv(process.env),
@@ -654,8 +643,9 @@ export async function loadRuntimeHistory(
   const native = runtimeNativeModel(request.model, request.effort)
     ?? runtimeNativeModel(GATEWAY_MODELS.find((model) => runtimeOfModel(model.id) === "antigravity")?.id ?? "", undefined);
   if (!native) return null;
-  await mkdir(agy.geminiDir, { recursive: true, mode: 0o700 });
-  const port = createAntigravityRuntime({ executable, spawnProcess: agy.spawnProcess, geminiDir: agy.geminiDir, env: chatChildEnv(process.env) });
+  const geminiDir = userAntigravityHome();
+  await mkdir(geminiDir, { recursive: true, mode: 0o700 });
+  const port = createAntigravityRuntime({ executable, spawnProcess: agy.spawnProcess, geminiDir, env: chatChildEnv(process.env) });
   if (port.capabilities.load !== true) return null;
   let opened: RuntimeSession;
   try {
@@ -670,12 +660,6 @@ export async function loadRuntimeHistory(
   } catch { /* 읽은 만큼만 돌려준다. */ }
   finally { await opened.close().catch(() => undefined); }
   return history;
-}
-
-/** 채팅 세션이 쓰는 그 Claude 홈의 위치 — 터미널 CLI가 쓰는 홈과 같으면 그 좌표 그대로다. */
-function chatClaudeHome(configDir: string): ClaudeHomeLocation {
-  const home = userClaudeHome();
-  return home.configDir === configDir ? home : { configDir, configFile: path.join(configDir, ".claude.json") };
 }
 
 /**
