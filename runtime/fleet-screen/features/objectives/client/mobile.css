@@ -114,7 +114,7 @@
 .objectives-m-card { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border: 1px solid var(--m-hairline-strong); border-radius: 16px; background: var(--m-surface); }
 .objectives-m-card-label { margin: 0; font-size: var(--m-fs-caption); font-weight: var(--weight-bold); color: var(--m-text-muted); }
 .objectives-m-brief { margin: 0; font-size: var(--m-fs-secondary); line-height: 22px; overflow-wrap: anywhere; }
-.objectives-m-brief.is-clamped { max-height: calc(22px * 3); overflow: hidden; }
+.objectives-m-brief.is-clamped { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .objectives-m .objectives-m-more { font-size: var(--m-fs-caption); color: var(--m-text-muted); }
 /* 브리핑 첨부 — 데스크톱 띠를 4:3 썸네일 한 줄로 그린다. 넘치면 카드 가장자리까지 가로로 흐르고, × 는 작게 그리되 누름 칸은 넓다. */
 .objectives-m-card .objectives-att { padding: 0; margin: 0 -16px 4px; }

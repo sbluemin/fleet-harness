@@ -330,7 +330,7 @@ span.objectives-row-main { cursor: default; }
 .objectives-detail :is(textarea.objectives-note, .objectives-note.is-read:not(.is-placeholder)) { font-family: var(--font-content); font-size: calc(var(--font-content-size) * 12 / 14); }
 .objectives-detail button.objectives-note.is-read { cursor: text; }
 .objectives-detail .objectives-note.is-read.is-placeholder { color: var(--text-tertiary); }
-.objectives-detail .objectives-note.is-read.is-clamped { overflow: hidden; padding-bottom: 0; margin-bottom: 8px; }
+.objectives-detail .objectives-note.is-read.is-clamped { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; padding-bottom: 0; margin-bottom: 8px; }
 .objectives-read-placeholder { color: var(--text-tertiary); opacity: 0.7; }
 .objectives-read-edit { margin-left: 8px; padding: 0; border: 0; background: transparent; color: var(--text-tertiary); font: inherit; font-size: var(--t-2xs); line-height: inherit; cursor: pointer; vertical-align: baseline; }
 .objectives-read-edit:hover, .objectives-read-edit:focus-visible { color: var(--text-primary); outline: none; text-decoration: underline; text-underline-offset: 3px; }

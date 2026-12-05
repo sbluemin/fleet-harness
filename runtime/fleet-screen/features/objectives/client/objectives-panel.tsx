@@ -1028,18 +1028,13 @@ function BriefSection({ objective, t, language, touchable, readOnly = false, cal
   const fitRead = useCallback(() => {
     const element = readRef.current;
     if (!element) return;
-    const style = getComputedStyle(element);
-    const line = parseFloat(style.lineHeight) || 20;
-    const pad = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
-    const clampAt = line * BRIEF_LINES + pad;
-    const clamped = !noteOpen;
-    element.style.maxHeight = "none";
-    element.style.overflow = "visible";
-    const full = element.scrollHeight;
-    element.style.maxHeight = clamped ? `${Math.ceil(Math.min(full, clampAt))}px` : "none";
-    element.style.overflow = clamped ? "hidden" : "visible";
-    setNoteOverflow(full > clampAt + 1);
-  }, [noteOpen]);
+    // Measure the actual three-line preview, including the spacing between Markdown blocks.
+    const alreadyClamped = element.classList.contains("is-clamped");
+    if (!alreadyClamped) element.classList.add("is-clamped");
+    const overflows = element.scrollHeight > element.clientHeight + 1;
+    if (!alreadyClamped) element.classList.remove("is-clamped");
+    setNoteOverflow(overflows);
+  }, []);
   useLayoutEffect(() => {
     if (briefEditing) {
       const field = noteRef.current;
