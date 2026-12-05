@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type MouseEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type MouseEvent } from "react";
 import type {
   Companion3dRuntimeHandle,
   CompanionRenderPerfStats,
@@ -115,6 +115,20 @@ export function HarnessApp() {
   const [perfStats, setPerfStats] = useState<CompanionRenderPerfStats | null>(null);
   const [replayArmed, setReplayArmed] = useState(false);
   const [replayOutcome, setReplayOutcome] = useState<ReplayOutcome | null>(null);
+
+  const fitAreaRef = useRef<HTMLDivElement>(null);
+  // Scale the preview, not the simulated work area or its framebuffer.
+  useLayoutEffect(() => {
+    const box = fitAreaRef.current;
+    if (!box) return;
+    const fit = () => box.style.setProperty("--stage-fit", String(Math.min(
+      1, box.clientWidth / monitorWidth, box.clientHeight / monitorHeight,
+    )));
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [monitorWidth, monitorHeight]);
 
   const overlayHostRef = useRef<HTMLDivElement | null>(null);
   const overlayHandleRef = useRef<CompanionOverlayDocumentHandle | null>(null);
@@ -503,38 +517,33 @@ export function HarnessApp() {
           </div>
         </header>
 
-        <div
-          className="companion-harness-stage-viewport"
-          data-testid="harness-stage-viewport"
-          data-harness-bg={bgPreset}
-          data-work-area-width={workArea.width}
-          data-work-area-height={workArea.height}
-          data-scale-factor={workArea.scaleFactor}
-          style={{
-            width: `${workArea.width}px`,
-            height: `${workArea.height}px`,
-          }}
-        >
+        <div ref={fitAreaRef} className="companion-harness-fit-area">
           <div
-            key={mountGeneration}
-            ref={overlayHostRef}
-            className="companion-harness-overlay-host"
-            data-testid="harness-overlay-host"
-          />
-
-          {bridgeSnapshot.chatAnchor && (
+            className="companion-harness-stage-viewport"
+            data-testid="harness-stage-viewport"
+            data-harness-bg={bgPreset}
+            data-work-area-width={workArea.width}
+            data-work-area-height={workArea.height}
+            data-scale-factor={workArea.scaleFactor}
+            style={{ width: workArea.width, height: workArea.height }}
+          >
             <div
-              className="companion-harness-chat-anchor"
-              data-testid="harness-chat-anchor"
-              style={{
-                left: `${bridgeSnapshot.chatAnchor.x}px`,
-                top: `${bridgeSnapshot.chatAnchor.y}px`,
-              }}
-            >
-              {bridgeSnapshot.chatAnchor.displayLabel} ({bridgeSnapshot.chatAnchor.commodoreId}) @{" "}
-              {bridgeSnapshot.chatAnchor.x},{bridgeSnapshot.chatAnchor.y}
-            </div>
-          )}
+              key={mountGeneration}
+              ref={overlayHostRef}
+              className="companion-harness-overlay-host"
+              data-testid="harness-overlay-host"
+            />
+            {bridgeSnapshot.chatAnchor && (
+              <div
+                className="companion-harness-chat-anchor"
+                data-testid="harness-chat-anchor"
+                style={{ left: bridgeSnapshot.chatAnchor.x, top: bridgeSnapshot.chatAnchor.y }}
+              >
+                {bridgeSnapshot.chatAnchor.displayLabel} ({bridgeSnapshot.chatAnchor.commodoreId}) @{" "}
+                {bridgeSnapshot.chatAnchor.x},{bridgeSnapshot.chatAnchor.y}
+              </div>
+            )}
+          </div>
         </div>
       </main>
 

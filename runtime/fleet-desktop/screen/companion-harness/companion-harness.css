@@ -34,7 +34,8 @@ body,
   --ch-warn-text: #fcd34d;
 
   display: grid;
-  grid-template-columns: 1fr 360px;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  grid-template-rows: minmax(0, 1fr);
   width: 100%;
   height: 100%;
   background: var(--ch-bg);
@@ -107,9 +108,25 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
-.companion-harness-stage-viewport {
+@media (max-width: 720px) {
+  .companion-harness-shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+.companion-harness-fit-area {
   position: relative;
-  flex-shrink: 0;
+  align-self: stretch;
+  flex: 1;
+  min-height: 0;
+  overflow: clip;
+}
+
+.companion-harness-stage-viewport {
+  position: absolute;
+  transform-origin: top left;
+  transform: scale(var(--stage-fit, 1));
   overflow: hidden;
   border-radius: 10px;
   border: 0;

@@ -45,8 +45,8 @@ export function replayPointerExit(options: ReplayPointerExitOptions): ReplayPoin
     ? target
     : (target.querySelector<HTMLCanvasElement>("canvas") ?? target);
   const rect = canvas.getBoundingClientRect();
-  const clientX = rect.left + normalizedPoint.x;
-  const clientY = rect.top + normalizedPoint.y;
+  const clientX = rect.left + normalizedPoint.x * rect.width / Math.max(1, canvas.clientWidth);
+  const clientY = rect.top + normalizedPoint.y * rect.height / Math.max(1, canvas.clientHeight);
   const doc = canvas.ownerDocument;
   const win = doc.defaultView;
   const steps: ReplayEventStep[] = [];
