@@ -16,6 +16,7 @@ import {
 import {
   formatCommodoreModelLabel,
   formatCommodoreStatusLabel,
+  formatCommodoreStepLabel,
   resolveCommodoreStatus,
 } from "../shared/commodore-status-projection.js";
 import {
@@ -32,6 +33,7 @@ import type {
   WorldVillageEmblem,
   WorldVillageLandmark,
   WorldVillageSpec,
+  WorldWorkTicker,
   WorldZoneSpec,
 } from "../shared/world-types.js";
 import type { TheWorldClientDeps } from "./deps.js";
@@ -55,6 +57,81 @@ import {
  * - 각 구역의 파일+폴더 수(`totalEntries`)에 따라 Tier 0~5 발전도를 산출한다.
  * - 보안 불변식: 원시 파일시스템 절대경로(`path`)는 어떤 스펙에도 싣지 않는다.
  */
+
+const COMMODORE_LIVE_TOOL_LABELS: Readonly<Record<string, { readonly ko: string; readonly en: string }>> = {
+  objective: { ko: "목표 관리", en: "Objective" },
+  objective_view: { ko: "목표 조회", en: "View objective" },
+  objective_manage: { ko: "목표 관리", en: "Manage objective" },
+  objective_run: { ko: "목표 실행", en: "Run objective" },
+  objective_review: { ko: "목표 검토", en: "Review objective" },
+  objective_consult: { ko: "목표 자문", en: "Consult" },
+  description: { ko: "사령관 설명 제안", en: "Propose description" },
+  console_description: { ko: "사령관 설명 제안", en: "Propose description" },
+  memory: { ko: "기억 조회", en: "Memory" },
+  comm: { ko: "사령관 연락", en: "Commodore relay" },
+  commodores: { ko: "사령관 조회", en: "Commodores" },
+  conversation: { ko: "대화 확인", en: "Conversation" },
+  taskforce: { ko: "합동 작전", en: "Taskforce" },
+  ask: { ko: "질문 작성", en: "Asking" },
+  routine: { ko: "루틴 관리", en: "Routine" },
+  routines: { ko: "루틴 관리", en: "Routines" },
+  schedule: { ko: "일정 확인", en: "Schedule" },
+};
+
+const STEP_TO_MONGLE_ACTIVITY: Readonly<Record<string, MongleActivity>> = {
+  think: "think",
+  read: "read",
+  edit: "edit",
+  run: "run",
+  fetch: "fetch",
+  delegate: "delegate",
+  text: "text",
+  compact: "compact",
+};
+
+function latestLiveToolName(live: readonly { readonly kind: string; readonly name?: string }[] | undefined): string | null {
+  if (!live || live.length === 0) return null;
+  for (let i = live.length - 1; i >= 0; i -= 1) {
+    const ev = live[i];
+    if (ev?.kind === "tool-start" && typeof ev.name === "string" && ev.name.trim().length > 0) {
+      return ev.name.trim();
+    }
+  }
+  return null;
+}
+
+function buildCommodoreWorkTicker(
+  statusKind: string,
+  step: string | null,
+  liveTool: string | null,
+  locale: "ko" | "en",
+): WorldWorkTicker | null {
+  if (statusKind !== "running") return null;
+  if (liveTool) {
+    const mapped = COMMODORE_LIVE_TOOL_LABELS[liveTool];
+    const label = mapped ? mapped[locale] : liveTool.replace(/^mcp__[^_]+__/, "");
+    return { step, label, toolName: liveTool };
+  }
+  return { step, label: formatCommodoreStepLabel(step, locale) };
+}
+
+function buildSessionWorkTicker(
+  running: boolean,
+  step: string | null,
+  detail: string | null,
+  locale: "ko" | "en",
+): WorldWorkTicker | null {
+  if (!running) return null;
+  if (detail && detail.trim().length > 0) {
+    const trimmed = detail.trim();
+    const sepIdx = trimmed.indexOf(" · ");
+    const toolName = sepIdx > 0 ? trimmed.slice(0, sepIdx) : trimmed;
+    return { step, label: trimmed, toolName };
+  }
+  return { step, label: formatCommodoreStepLabel(step, locale) };
+}
+
+const NOOP_SUBSCRIBE = () => () => {};
 
 const PLAZA_X = 0;
 const PLAZA_Z = -1.5;
@@ -663,9 +740,12 @@ export function buildWorldSnapshot(
     const statusText = status.kind === "decision" && snap.asks.length > 0
       ? `${statusLabel} (${snap.asks.length})`
       : statusLabel;
+    const commodoreLiveTool = status.kind === "running" ? latestLiveToolName(snap.live) : null;
+    const commodoreTicker = buildCommodoreWorkTicker(status.kind, status.step, commodoreLiveTool, isEn ? "en" : "ko");
 
     actors.push({
       ...sharedCommodore,
+      workTicker: commodoreTicker,
       subtitle: theaterLabels.length > 0 ? `${roleCommodore} · ${theaterLabels[0]}` : roleCommodore,
       zoneId: villageId,
       homeX: npcX,
@@ -758,12 +838,20 @@ export function buildWorldSnapshot(
       active: m.progress === "running" || m.progress === "awaiting",
     }));
 
+    const cmdrLive = cluster.root ? deps.getSessionWorkStep?.(cluster.root) : undefined;
+    const cmdrWorking = cmdrRec?.status === "running" || cmdrLive?.working === true;
     const cmdrState = mongleStateOf({
       session: cluster.root !== undefined,
-      activity: cmdrRec?.status === "running" ? "running" : "idle",
+      activity: cmdrWorking ? "running" : "idle",
       awaitingReview,
       personTurn: personDecision,
     });
+    const cmdrRunning = cmdrState === "running";
+    const cmdrStep = cmdrRunning ? (cmdrLive?.step ?? null) : null;
+    const cmdrActivity: MongleActivity | null = cmdrRunning
+      ? (cmdrStep ? (STEP_TO_MONGLE_ACTIVITY[cmdrStep] ?? null) : null)
+      : null;
+    const cmdrTicker = buildSessionWorkTicker(cmdrRunning, cmdrStep, cmdrLive?.detail ?? null, isEn ? "en" : "ko");
 
     actors.push({
       id: `commander:${cmdrObjId}`,
@@ -779,8 +867,9 @@ export function buildWorldSnapshot(
       quaker: null,
       hat: null,
       state: cmdrState,
-      activity: cmdrState === "running" ? "delegate" : null,
-      workStep: cmdrState === "running" ? "delegate" : null,
+      activity: cmdrActivity,
+      workStep: cmdrStep,
+      workTicker: cmdrTicker,
       needsAttention: personDecision,
       commodoreId: cluster.commodoreId,
       objectiveId: cluster.root,
@@ -818,10 +907,15 @@ export function buildWorldSnapshot(
       const offset = MEMBER_OFFSETS[mIdx]!;
       const memLook = resolveWorldActorAppearance(book, objectiveRecordAvatarKey(member.objectiveId), null);
       const awaiting = member.awaitingInput === true || member.progress === "awaiting";
-      const running = member.progress === "running";
+      const memLive = deps.getSessionWorkStep?.(member.objectiveId);
+      const running = member.progress === "running" || memLive?.working === true;
       const done = member.progress === "done";
       const memState: MongleState = awaiting ? "awaiting" : running ? "running" : done ? "done" : "idle";
-      const memAct: MongleActivity | null = running ? MEMBER_RUNNING_ACTIVITIES[mIdx % MEMBER_RUNNING_ACTIVITIES.length]! : null;
+      const memStep = running ? (memLive?.step ?? null) : null;
+      const memAct: MongleActivity | null = running
+        ? (memStep ? (STEP_TO_MONGLE_ACTIVITY[memStep] ?? null) : MEMBER_RUNNING_ACTIVITIES[mIdx % MEMBER_RUNNING_ACTIVITIES.length]!)
+        : null;
+      const memTicker = buildSessionWorkTicker(running, memStep, memLive?.detail ?? null, isEn ? "en" : "ko");
 
       actors.push({
         id: `member:${member.objectiveId}`,
@@ -838,7 +932,8 @@ export function buildWorldSnapshot(
         hat: null,
         state: memState,
         activity: memAct,
-        workStep: running ? (memAct === "run" ? "run" : memAct === "read" ? "read" : "edit") : null,
+        workStep: memStep,
+        workTicker: memTicker,
         needsAttention: awaiting,
         commodoreId: cluster.commodoreId,
         objectiveId: member.objectiveId,
@@ -896,12 +991,13 @@ export function useWorldSnapshot(deps: TheWorldClientDeps): WorldSnapshot {
       const run = view?.run ?? row.run;
       const phase = run.phase ?? "";
       const step = run.step ?? "";
+      const liveTool = phase === "turn" ? (latestLiveToolName(snap.live) ?? "") : "";
       const routines = view?.state.routines
         ? view.state.routines.filter((r) => r.enabled).length
         : Object.keys(run.routineNextRuns ?? {}).length;
       const model = view?.run.session?.model ?? view?.state.model ?? view?.defaults.model ?? "";
       const effort = view?.run.session?.effort ?? view?.state.effort ?? view?.defaults.effort ?? "";
-      key += `${id}:${phase}:${step}:${snap.asks.length}:${routines}:${model}:${effort}|`;
+      key += `${id}:${phase}:${step}:${liveTool}:${snap.asks.length}:${routines}:${model}:${effort}|`;
     }
     return key;
   }, [deps]);
@@ -910,6 +1006,33 @@ export function useWorldSnapshot(deps: TheWorldClientDeps): WorldSnapshot {
     deps.commodore.subscribe,
     readCoarseCommodoreKey,
     readCoarseCommodoreKey,
+  );
+
+  // 활성 목표(지휘관·구성원)의 실시간 step·도구 요약만 굵은 시그니처로 구독해 불필요한 씬 재투영을 막는다.
+  const readSessionStepsKey = useCallback((): string => {
+    if (!deps.getSessionWorkStep) return "";
+    const list = deps.clusters.get();
+    let key = "";
+    for (let i = 0; i < list.length; i += 1) {
+      const cluster = list[i]!;
+      if (cluster.root) {
+        const s = deps.getSessionWorkStep(cluster.root);
+        if (s.working || s.step || s.detail) key += `${cluster.root}:${s.working ? 1 : 0}:${s.step ?? ""}:${s.detail ?? ""}|`;
+      }
+      for (let j = 0; j < cluster.members.length; j += 1) {
+        const m = cluster.members[j]!;
+        if (m.pending || m.progress === "done") continue;
+        const s = deps.getSessionWorkStep(m.objectiveId);
+        if (s.working || s.step || s.detail) key += `${m.objectiveId}:${s.working ? 1 : 0}:${s.step ?? ""}:${s.detail ?? ""}|`;
+      }
+    }
+    return key;
+  }, [deps]);
+
+  const sessionStepsKey = useSyncExternalStore(
+    deps.subscribeSessionWorkSteps ?? NOOP_SUBSCRIBE,
+    readSessionStepsKey,
+    readSessionStepsKey,
   );
 
   // 더 월드가 열려 있을 때만 Theater 파일·폴더 지표를 서버에서 온디맨드 조회한다.
@@ -931,7 +1054,7 @@ export function useWorldSnapshot(deps: TheWorldClientDeps): WorldSnapshot {
 
   return useMemo(
     () => buildWorldSnapshot(deps, book, villageBiomes, districtStyles, villageLandmarks, villageEmblems, commodoreGifts),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- coarseCommodoreKey와 theaterMetrics가 외부 스토어 변화를 반영한다.
-    [deps, book, villageBiomes, villageLandmarks, villageEmblems, districtStyles, commodoreGifts, coarseCommodoreKey, commodores, clusters, records, theaterMetrics],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- coarseCommodoreKey·sessionStepsKey·theaterMetrics가 외부 스토어 변화를 반영한다.
+    [deps, book, villageBiomes, villageLandmarks, villageEmblems, districtStyles, commodoreGifts, coarseCommodoreKey, sessionStepsKey, commodores, clusters, records, theaterMetrics],
   );
 }

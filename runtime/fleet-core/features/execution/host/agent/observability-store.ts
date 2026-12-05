@@ -71,6 +71,8 @@ interface PendingTerminalSessionState {
   chatActive?: boolean;
   /** Chat 턴 안에서 지금 하는 일의 계열. 턴이 닫히거나 표면이 바뀌면 지운다. */
   step?: AgentWorkStep;
+  /** 실행 중 도구의 정규화·마스킹 1줄 요약. 턴이 닫히거나 도구가 끝나면 지운다. */
+  stepDetail?: string;
   registrationId?: string;
   cliRunId?: string;
   session?: CapturedAgentSession;
@@ -329,6 +331,7 @@ export function createConsoleObservabilityStore(deps: ConsoleObservabilityStoreD
     session.status = "dormant";
     delete session.modelActivity;
     delete session.step;
+    delete session.stepDetail;
     clearTerminalSessionBackgroundPending(session);
     // attentionPending은 보존한다 — dormant 사이드바 "입력 대기" 배지가 Resume 전까지 유지되어야 한다.
     // resume 실패 롤백용 updateTerminalSessionStatus("dormant") 분기는 기존처럼 attention을 지운다.
@@ -358,6 +361,7 @@ export function createConsoleObservabilityStore(deps: ConsoleObservabilityStoreD
     delete session.modelActivity;
     delete session.attentionPending;
     delete session.step;
+    delete session.stepDetail;
     clearTerminalSessionBackgroundPending(session);
     return toTerminalSessionInfo(session);
   }
@@ -376,7 +380,10 @@ export function createConsoleObservabilityStore(deps: ConsoleObservabilityStoreD
     // 뜬 순간 배지가 "작업 중"으로 되돌아간다.
     const clearsAttention = !working && session.attentionPending === true;
     // 지금 하는 일은 턴 안의 사실이다 — 턴이 닫히면 함께 걷는다.
-    if (!working) delete session.step;
+    if (!working) {
+      delete session.step;
+      delete session.stepDetail;
+    }
     if (session.modelActivity === next && !clearsAttention) return toTerminalSessionInfo(session);
     session.modelActivity = next;
     if (clearsAttention) delete session.attentionPending;
@@ -387,13 +394,17 @@ export function createConsoleObservabilityStore(deps: ConsoleObservabilityStoreD
    * Chat 턴 안에서 지금 하는 일의 계열. 바뀌지 않았으면 null 이라 방송하지 않는다. 인수하지 않은 세션이나 도는 턴이 없는
    * 세션에는 서지 않는다 — 늦게 도착한 보고가 닫힌 턴에 계열을 되살리지 않게 한다.
    */
-  function setTerminalSessionChatStep(sessionId: string, step: AgentWorkStep | null): AgentTerminalSessionInfo | null {
+  function setTerminalSessionChatStep(sessionId: string, step: AgentWorkStep | null, detail?: string | null): AgentTerminalSessionInfo | null {
     const session = terminalSessionsById.get(sessionId);
     if (!session || session.chatActive !== true) return null;
-    const next = session.modelActivity === "working" ? step ?? undefined : undefined;
-    if (session.step === next) return null;
+    const isWorking = session.modelActivity === "working";
+    const next = isWorking ? step ?? undefined : undefined;
+    const cleanDetail = isWorking && typeof detail === "string" && detail.trim().length > 0 ? detail.trim().slice(0, 80) : undefined;
+    if (session.step === next && session.stepDetail === cleanDetail) return null;
     if (next) session.step = next;
     else delete session.step;
+    if (cleanDetail) session.stepDetail = cleanDetail;
+    else delete session.stepDetail;
     return toTerminalSessionInfo(session);
   }
 
@@ -585,6 +596,7 @@ function toTerminalSessionInfo(state: PendingTerminalSessionState): AgentTermina
     ...(state.backgroundPending === true ? { backgroundPending: true } : {}),
     ...(state.chatActive === true ? { chatActive: true } : {}),
     ...(state.step ? { step: state.step } : {}),
+    ...(state.stepDetail ? { stepDetail: state.stepDetail } : {}),
     ...(state.workspace ? { workspace: state.workspace } : {}),
     createdAt: state.createdAt,
     theaterId: state.theaterId,

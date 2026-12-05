@@ -312,6 +312,7 @@ export interface WorldHudProps {
   readonly toastKind?: "info" | "celebration" | undefined;
   readonly hideBottom: boolean;
   readonly urgentQuestCount?: number | undefined;
+  readonly pendingApprovalsCount?: number | undefined;
   readonly activeQuestCount?: number | undefined;
   readonly onOpenAttention?: (() => void) | undefined;
   readonly anyModalOpen?: boolean | undefined;
@@ -371,6 +372,7 @@ export const WorldHud = memo(function WorldHud({
   toastKind = "info",
   hideBottom,
   urgentQuestCount,
+  pendingApprovalsCount,
   activeQuestCount,
   onOpenAttention,
   anyModalOpen: anyModalOpenProp,
@@ -440,7 +442,8 @@ export const WorldHud = memo(function WorldHud({
       : store.quickJumpOpen
   );
 
-  const effectiveUrgentCount = urgentQuestCount ?? snapshot.attentionCount;
+  const effectiveApprovalsCount = Math.max(0, pendingApprovalsCount ?? 0);
+  const effectiveUrgentCount = Math.max(urgentQuestCount ?? snapshot.attentionCount, effectiveApprovalsCount);
   const effectiveActiveQuestCount = Math.max(0, activeQuestCount ?? 0);
   const hasSplitMailCounts = pendingMailCount !== undefined || unreadNewsMailCount !== undefined;
   const effectiveUnreadNewsMail = Math.max(
@@ -1718,9 +1721,11 @@ export const WorldHud = memo(function WorldHud({
                 >
                   <WorldIcon name="bell" size={14} tone="amber" />
                   <span>
-                    {attentionActor
-                      ? t("theWorld.hud.attentionActor", { name: attentionActor.name })
-                      : t("theWorld.noticeBoard.urgentBadge", { count: effectiveUrgentCount })}
+                    {effectiveApprovalsCount > 0
+                      ? t("theWorld.approval.hudBadge")
+                      : attentionActor
+                        ? t("theWorld.hud.attentionActor", { name: attentionActor.name })
+                        : t("theWorld.noticeBoard.urgentBadge", { count: effectiveUrgentCount })}
                   </span>
                   <span className="the-world-hud-badge">{effectiveUrgentCount}</span>
                 </button>

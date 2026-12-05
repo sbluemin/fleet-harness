@@ -32,6 +32,7 @@ export interface WorldQuestBoardModalProps {
   readonly onOpenMailbox?: (() => void) | undefined;
   readonly onOpenGazette?: (() => void) | undefined;
   readonly onOpenAttention?: (() => void) | undefined;
+  readonly onOpenApprovals?: (() => void) | undefined;
 }
 
 /**
@@ -65,6 +66,7 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
   onOpenMailbox,
   onOpenGazette,
   onOpenAttention,
+  onOpenApprovals,
 }: WorldQuestBoardModalProps) {
   const t = getWorldT(deps.commodore.language());
   const readCmdCounts = deps.useWorldCommandBoardCounts ?? useFallbackCommandBoardCounts;
@@ -434,9 +436,12 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
                       <button
                         type="button"
                         className="the-world-btn is-attention"
+                        data-testid="world-quest-board-open-approvals"
                         onClick={() => {
+                          playDistrictSelect();
                           onClose();
-                          deps.openApprovals();
+                          if (onOpenApprovals) onOpenApprovals();
+                          else if (onOpenAttention) onOpenAttention();
                         }}
                       >
                         <WorldIcon name="bell" size={13} tone="amber" />

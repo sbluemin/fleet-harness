@@ -49,6 +49,8 @@ export interface SessionInfo {
   readonly chatActive?: boolean;
   /** Chat 턴이 도는 동안 지금 하는 일의 계열. 터미널 세션·턴 밖·모르는 도구에는 없다. 활동축이 아니라 표시용 사실이다. */
   readonly step?: SessionStep;
+  /** 실행 중 도구의 정규화·마스킹 1줄 요약(예: `Bash · pnpm test`). 턴이 닫히거나 도구가 끝나면 비운다. */
+  readonly stepDetail?: string;
   readonly createdAt: number;
   readonly theaterId?: string;
   readonly tenantId?: string;

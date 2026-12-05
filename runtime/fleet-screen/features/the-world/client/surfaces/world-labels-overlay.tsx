@@ -33,6 +33,7 @@ import { resolveVillageAuraState, type VillageAuraWorkState } from "../village-a
 import { resolvePlayerCurrentZone } from "../world-projection.js";
 import { setCurrentZone } from "../world-store.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
+import "./world-live-ticker.css";
 
 /**
  * Direct-DOM 3D 투영 라벨 오버레이 (`translate3d` 0Hz 갱신 + 거리 LOD `opacity`/`scale`).
@@ -55,6 +56,8 @@ const LOD_EPSILON = 0.02;
 const COLLIDE_X_THRESHOLD_PX = 122;
 const COLLIDE_Y_THRESHOLD_PX = 28;
 const INTERACT_EXTRA_HEIGHT_PX = 26;
+const WORK_TICKER_EXTRA_HEIGHT_PX = 24;
+const WORK_TICKER_BOX_WIDTH_PX = 188;
 const SPEECH_EXTRA_HEIGHT_PX = 46;
 const SPEECH_BOX_WIDTH_PX = 210;
 const VILLAGE_BOX_WIDTH_PX = 192;
@@ -134,21 +137,37 @@ const LIVE_STEP_STYLE: Readonly<Record<string, { readonly icon: WorldIconName; r
   compact: { icon: "memory", tone: "cerulean" },
 };
 
-function resolveLiveWorkChip(
-  workStep: string | null | undefined,
+interface ResolvedLiveWorkTicker {
+  readonly step: string | null;
+  readonly icon: WorldIconName;
+  readonly tone: WorldIconTone;
+  readonly label: string;
+}
+
+function resolveLiveWorkTicker(
+  lbl: WorldActorLabelMeta,
+  isEn: boolean,
+): ResolvedLiveWorkTicker | null {
+  if (lbl.state !== "running") return null;
+  const locale = isEn ? "en" : "ko";
+  const rawStep = lbl.workTicker?.step ?? lbl.workStep ?? null;
+  const style = rawStep ? LIVE_STEP_STYLE[rawStep] : undefined;
+  const tickerLabel = lbl.workTicker?.label?.trim();
+  const fallbackLabel = isCommodoreRunStep(rawStep)
+    ? formatCommodoreStepLabel(rawStep, locale)
+    : formatCommodoreStepLabel(null, locale);
+  return {
+    step: rawStep,
+    icon: style?.icon ?? "sparkle",
+    tone: style?.tone ?? "teal",
+    label: tickerLabel && tickerLabel.length > 0 ? tickerLabel : fallbackLabel,
+  };
+}
+
+function resolveReviewBadge(
   state: WorldActorLabelMeta["state"],
   isEn: boolean,
 ): { readonly icon: WorldIconName; readonly tone: WorldIconTone; readonly label: string } | null {
-  const locale = isEn ? "en" : "ko";
-  if (isCommodoreRunStep(workStep)) {
-    const style = LIVE_STEP_STYLE[workStep];
-    if (style) {
-      return { icon: style.icon, tone: style.tone, label: formatCommodoreStepLabel(workStep, locale) };
-    }
-  }
-  if (state === "running") {
-    return { icon: "sparkle", tone: "teal", label: formatCommodoreStepLabel(null, locale) };
-  }
   if (state === "review") {
     return { icon: "scroll", tone: "amber", label: isEn ? "Awaiting Review" : "검토 대기" };
   }
@@ -388,6 +407,7 @@ export const WorldLabelsOverlay = memo(
     const lastActorDistanceRef = useRef<Map<string, number>>(new Map());
     const priorityActorIdsRef = useRef<Set<string>>(new Set());
     const tallBadgeActorIdsRef = useRef<Set<string>>(new Set());
+    const tickerActorIdsRef = useRef<Set<string>>(new Set());
     const speechActorIdsRef = useRef<Set<string>>(new Set());
     const actorRoleMapRef = useRef<Map<string, WorldActorLabelMeta["role"]>>(new Map());
 
@@ -413,6 +433,7 @@ export const WorldLabelsOverlay = memo(
     // Keep priority, role & active-speech actor lookups fresh for 0-GC frame decluttering without adding hook deps.
     priorityActorIdsRef.current.clear();
     tallBadgeActorIdsRef.current.clear();
+    tickerActorIdsRef.current.clear();
     speechActorIdsRef.current.clear();
     actorRoleMapRef.current.clear();
     for (let i = 0; i < labelMetas.length; i += 1) {
@@ -423,6 +444,16 @@ export const WorldLabelsOverlay = memo(
       }
       if (m.isNearPlayer || m.needsAttention) {
         tallBadgeActorIdsRef.current.add(m.actorId);
+      }
+      if (
+        m.state === "running"
+        && !m.speech
+        && !m.needsAttention
+        && !cinemaMode
+        && !photoMode
+        && !standupOpen
+      ) {
+        tickerActorIdsRef.current.add(m.actorId);
       }
       if (m.speech && m.speech.length > 0) {
         speechActorIdsRef.current.add(m.actorId);
@@ -648,6 +679,7 @@ export const WorldLabelsOverlay = memo(
         const distMap = lastActorDistanceRef.current;
         const priorityActors = priorityActorIdsRef.current;
         const tallBadgeActors = tallBadgeActorIdsRef.current;
+        const tickerActors = tickerActorIdsRef.current;
         const speechActors = speechActorIdsRef.current;
         const vw = viewportSizeRef.current.width;
         const vh = viewportSizeRef.current.height;
@@ -794,16 +826,23 @@ export const WorldLabelsOverlay = memo(
                 ? 2
                 : 3;
           const hasTallBadge = tallBadgeActors.has(p.actorId);
+          const hasTicker = !activeSpeech && tickerActors.has(p.actorId);
+          const actorBoxWidth = activeSpeech
+            ? SPEECH_BOX_WIDTH_PX
+            : hasTicker
+              ? WORK_TICKER_BOX_WIDTH_PX
+              : COLLIDE_X_THRESHOLD_PX;
           const actorBoxHeight =
             COLLIDE_Y_THRESHOLD_PX
             + (activeSpeech ? SPEECH_EXTRA_HEIGHT_PX : 0)
-            + (hasTallBadge ? INTERACT_EXTRA_HEIGHT_PX : 0);
+            + (hasTallBadge ? INTERACT_EXTRA_HEIGHT_PX : 0)
+            + (hasTicker ? WORK_TICKER_EXTRA_HEIGHT_PX : 0);
           pushSlot(
             `actor:${p.actorId}`,
             el,
             p.x,
             p.y,
-            activeSpeech ? SPEECH_BOX_WIDTH_PX : COLLIDE_X_THRESHOLD_PX,
+            actorBoxWidth,
             actorBoxHeight,
             COLLIDE_MAX_SHIFT_PX,
             prio,
@@ -1622,15 +1661,34 @@ export const WorldLabelsOverlay = memo(
                 );
               })() : null}
               {(() => {
-                const liveChip = !lbl.speech && !lbl.needsAttention && !cinemaMode && !photoMode
-                  ? resolveLiveWorkChip(lbl.workStep, lbl.state, locale === "en")
-                  : null;
-                if (!liveChip) return null;
+                if (lbl.speech || lbl.needsAttention || cinemaMode || photoMode || standupOpen) {
+                  return null;
+                }
+                const liveTicker = resolveLiveWorkTicker(lbl, locale === "en");
+                if (liveTicker) {
+                  return (
+                    <span
+                      className="the-world-work-ticker"
+                      data-testid="world-work-ticker"
+                      data-actor-id={lbl.actorId}
+                      data-step={liveTicker.step ?? "working"}
+                      data-tone={liveTicker.tone}
+                      title={liveTicker.label}
+                      aria-label={t("theWorld.ticker.aria", { name: lbl.name, label: liveTicker.label })}
+                    >
+                      <span className="the-world-work-ticker-dot" aria-hidden="true" />
+                      <WorldIcon name={liveTicker.icon} size={11} tone={liveTicker.tone} />
+                      <span className="the-world-work-ticker-label">{liveTicker.label}</span>
+                    </span>
+                  );
+                }
+                const reviewBadge = resolveReviewBadge(lbl.state, locale === "en");
+                if (!reviewBadge) return null;
                 return (
-                  <span className="the-world-work-chip" data-tone={liveChip.tone}>
+                  <span className="the-world-work-chip" data-tone={reviewBadge.tone}>
                     <span className="the-world-work-chip-dot" aria-hidden="true" />
-                    <WorldIcon name={liveChip.icon} size={11} tone={liveChip.tone} />
-                    <span>{liveChip.label}</span>
+                    <WorldIcon name={reviewBadge.icon} size={11} tone={reviewBadge.tone} />
+                    <span>{reviewBadge.label}</span>
                   </span>
                 );
               })()}

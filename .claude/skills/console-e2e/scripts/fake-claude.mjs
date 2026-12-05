@@ -8,6 +8,9 @@
 //   ctx              optional context-token count reported to chat (default 1000)
 //   fail_set_model   if present, set_model answers with an error
 //   release          a chat message containing "SLOW" keeps its turn open until this file appears (max 120 s)
+//   tool             optional one-shot JSON {sessionId?: string, name: string, input?: object}: emits a tool_use block
+//                    and holds the turn open until `release` appears (max 120 s), then emits tool_result.
+//   tool-<sessionId> same hold, scoped to this launch's --session-id/--resume (use with a shared directory)
 //   wake             optional JSON with wake options (kind: "peer"|"task", taskId, silenceMs, thinking, first, retry, error: "synthetic"|"result-only")
 //   ask              one-shot ExitPlanMode approval hold on the next turn, or while initialized and idle
 //   ask-<sessionId>  same hold, scoped to this launch's --session-id/--resume (use with a shared directory)
@@ -581,6 +584,22 @@ if (!sdk) {
     if (stdinEnded) exit("stdin-end");
   };
 
+  const takeToolHold = () => {
+    for (const name of [`tool-${sessionId}`, "tool"]) {
+      const file = join(dir, name);
+      try {
+        const parsed = JSON.parse(readFileSync(file, "utf8"));
+        if (!parsed || typeof parsed !== "object" || typeof parsed.name !== "string" || !parsed.name.trim()) continue;
+        if (parsed.sessionId !== undefined && parsed.sessionId !== sessionId) continue;
+        unlinkSync(file);
+        return { name: parsed.name.trim(), input: parsed.input && typeof parsed.input === "object" ? parsed.input : {} };
+      } catch (error) {
+        if (error.code !== "ENOENT") log({ event: "tool-hold-file-error", sessionId, file: name, error: String(error?.message ?? error) });
+      }
+    }
+    return null;
+  };
+
   // The fault branch runs before takeAsk() so an injected child consumes no ask fixture.
   const runTurn = async (text, ask, hostStarted = true) => {
     if (fault && hostStarted && !faultFired) {
@@ -589,6 +608,7 @@ if (!sdk) {
       return;
     }
     const shouldAsk = ask === undefined ? takeAsk() : ask;
+    const toolHold = hostStarted ? takeToolHold() : null;
     turnOpen = true;
     turnAborted = false;
     const turnModel = model;
@@ -606,6 +626,18 @@ if (!sdk) {
       // An interrupt during the calls ends the turn without the canned wait.
     } else if (shouldAsk) {
       interrupted = await holdForAnswer(turnModel, usage);
+    } else if (toolHold) {
+      const toolUseId = `toolu_${randomUUID().replace(/-/g, "")}`;
+      out({ type: "assistant", message: { id: `msg_${randomUUID()}`, type: "message", role: "assistant", model: turnModel, content: [{ type: "tool_use", id: toolUseId, name: toolHold.name, input: toolHold.input }], stop_reason: "tool_use", stop_sequence: null, usage }, ...envelope() });
+      log({ event: "tool-hold-emit", sessionId, name: toolHold.name, toolUseId });
+      const release = join(dir, "release");
+      const deadline = Date.now() + 120_000;
+      while (!turnAborted && !existsSync(release) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 200));
+      try {
+        unlinkSync(release);
+      } catch {}
+      interrupted = turnAborted;
+      out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: toolUseId, content: interrupted ? "interrupted" : "ok", is_error: interrupted }] }, ...envelope() });
     } else if (text.includes("SLOW")) {
       const release = join(dir, "release");
       const deadline = Date.now() + 120_000;

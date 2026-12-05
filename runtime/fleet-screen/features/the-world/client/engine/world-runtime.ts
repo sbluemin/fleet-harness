@@ -61,6 +61,7 @@ import {
   type WorldTimeMode,
   type WorldVillageSpec,
   type WorldWeatherMode,
+  type WorldWorkTicker,
 } from "../../shared/world-types.js";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { PLUSH_VIVID_TONES } from "../../../workspace/shared/mongle-3d-glsl.js";
@@ -164,6 +165,7 @@ export interface WorldActorLabelMeta {
   readonly quaker: WorldScreenLabel["quaker"];
   readonly speech: string;
   readonly workStep?: string | null | undefined;
+  readonly workTicker?: WorldWorkTicker | null | undefined;
   readonly state?: WorldActorSpec["state"] | undefined;
   readonly isNearPlayer: boolean;
   readonly isSelected: boolean;
@@ -2670,7 +2672,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       if (isOpen) {
         // RPG 대화(`dialogue`)·우측 수첩 채팅(`chat`) 중에는 포커스 대상의 3D 머리 위 말풍선 투영을 숨겨 이름표/얼굴 가림을 방지
         const effectiveSpeech = conversingFocus ? "" : m.speech;
-        structSig += `|${m.spec.id}:${m.spec.name}:${m.spec.tone}:${m.spec.quaker ?? ""}:${m.spec.state}:${m.spec.workStep ?? ""}:${isNearPlayer ? 1 : 0}:${isSelected ? 1 : 0}:${m.spec.needsAttention ? 1 : 0}:${effectiveSpeech}`;
+        structSig += `|${m.spec.id}:${m.spec.name}:${m.spec.tone}:${m.spec.quaker ?? ""}:${m.spec.state}:${m.spec.workStep ?? ""}:${m.spec.workTicker?.step ?? ""}:${m.spec.workTicker?.label ?? ""}:${isNearPlayer ? 1 : 0}:${isSelected ? 1 : 0}:${m.spec.needsAttention ? 1 : 0}:${effectiveSpeech}`;
 
         let slot = actorPosPool[actorCount];
         if (!slot) {
@@ -2819,6 +2821,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
             quaker: m.spec.quaker,
             speech: hideSpeech ? "" : m.speech,
             workStep: m.spec.workStep ?? null,
+            workTicker: m.spec.workTicker ?? null,
             state: m.spec.state,
             isNearPlayer: nearId === m.spec.id,
             isSelected: selectedActorId === m.spec.id,

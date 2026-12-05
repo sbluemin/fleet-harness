@@ -329,11 +329,42 @@ export interface WorldQuestAskSummary {
   readonly objectiveId: string | null;
 }
 
+export type WorldApprovalDecision = "approve" | "reject" | "always" | "declined";
+
+export interface WorldWorkTicker {
+  /** 작업 계열 (`think`·`read`·`edit`·`run`·`fetch`·`delegate`·`text`·`compact`). */
+  readonly step: string | null;
+  /** 정규화·마스킹을 마친 1줄 실행 도구·단계 요약 (원시 절대경로 금지). */
+  readonly label: string;
+  /** 실행 중 도구 단축명(보조 분류용, 선택). */
+  readonly toolName?: string | undefined;
+}
+
 export interface WorldQuestApprovalSummary {
   readonly id: string;
   readonly type: string;
   readonly createdAt: number;
   readonly expiresAt?: number | undefined;
+  /** 승인과 연결된 인월드 캐릭터 ID (`commander:<id>` · `commodore:<id>` 등). */
+  readonly actorId?: string | null | undefined;
+  /** 연결된 사령관 ID. */
+  readonly commodoreId?: string | null | undefined;
+  /** 연결된 목표 ID (`computer.use` 등). */
+  readonly objectiveId?: string | null | undefined;
+  /** 요청 주체 또는 대상 표시명(목표 제목 · 사령관 이름). */
+  readonly subjectName?: string | null | undefined;
+  /** `computer.use`: 허용 요청에 포함된 도구 목록. */
+  readonly tools?: readonly string[] | undefined;
+  /** `computer.use`: 요청을 보낸 참여자 표시명 목록. */
+  readonly requestedBy?: readonly string[] | undefined;
+  /** `commodore.description`: 제안자·대상 사령관 ID·이름, 현재/제안 설명, 교체 여부. */
+  readonly proposerId?: string | null | undefined;
+  readonly proposerName?: string | null | undefined;
+  readonly targetId?: string | null | undefined;
+  readonly targetName?: string | null | undefined;
+  readonly currentText?: string | null | undefined;
+  readonly proposedText?: string | null | undefined;
+  readonly replaced?: boolean | undefined;
 }
 
 export interface WorldQuestMissionSummary {
@@ -374,6 +405,8 @@ export interface WorldActorSpec extends WorldActorAppearance {
   readonly state: MongleState;
   readonly activity: MongleActivity | null;
   readonly workStep?: string | null | undefined;
+  /** 작업 중(`running`)일 때만 채워지는 1줄 현장 작업 티커 메타. */
+  readonly workTicker?: WorldWorkTicker | null | undefined;
   readonly needsAttention: boolean;
   readonly initialSpeech?: string | undefined;
   readonly commodoreId?: string | undefined;

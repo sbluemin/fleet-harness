@@ -234,7 +234,7 @@ export interface AgentChatSessionSeed {
    * 열린 턴 안에서 지금 하는 일의 계열을 세션 스냅샷에 싣는다(몽글 아바타의 활동 연기). 계열이 바뀔 때만, 최소 간격을 두고
    * 부른다. 턴이 닫힐 때는 부르지 않는다 — 축이 턴 종료 보고와 함께 지운다.
    */
-  readonly reportStep?: (step: import("./types.js").AgentWorkStep | null) => void;
+  readonly reportStep?: (step: import("./types.js").AgentWorkStep | null, detail?: string | null) => void;
 }
 
 /**

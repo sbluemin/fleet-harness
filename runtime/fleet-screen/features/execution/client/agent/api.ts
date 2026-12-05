@@ -318,6 +318,7 @@ export function assertSessionInfo(value: unknown, status: number): SessionInfo {
     // 활동축에 새 사실을 추가할 때는 반드시 이 목록도 함께 늘려야 한다.
     chatActive: typeof payload.chatActive === "boolean" ? payload.chatActive : undefined,
     ...(isSessionStep(payload.step) ? { step: payload.step } : {}),
+    ...(typeof payload.stepDetail === "string" && payload.stepDetail.trim().length > 0 ? { stepDetail: payload.stepDetail.trim().slice(0, 80) } : {}),
     ...(workspace ? { workspace } : {}),
     createdAt: payload.createdAt,
     theaterId: typeof payload.theaterId === "string" ? payload.theaterId : undefined,

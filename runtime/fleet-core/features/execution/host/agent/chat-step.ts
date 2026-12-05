@@ -50,6 +50,27 @@ export function agentWorkStepOfTool(name: string): AgentWorkStep | null {
 
 export const CHAT_STEP_THINK_AFTER_MS = 1_000;
 export const CHAT_STEP_MIN_INTERVAL_MS = 500;
+export const MAX_STEP_DETAIL_CHARS = 72;
+
+function shortenToolName(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed.startsWith("mcp__")) return trimmed;
+  const parts = trimmed.split("__");
+  return parts.length >= 3 && parts[2] ? parts.slice(2).join("__") : trimmed;
+}
+
+/**
+ * 이미 `chat-events.ts`에서 상대경로화·자격증명 마스킹을 통과한 도구 이벤트에서
+ * 1줄 현장 티커용 요약 문자열을 만든다. 도구명이 비어 있으면 null.
+ */
+export function formatChatStepDetail(name: string, detail?: string): string | null {
+  const shortName = shortenToolName(name).replace(/\s+/gu, " ").trim();
+  if (!shortName) return null;
+  const cleanDetail = (detail ?? "").replace(/\s+/gu, " ").trim();
+  const combined = cleanDetail ? `${shortName} · ${cleanDetail}` : shortName;
+  if (combined.length <= MAX_STEP_DETAIL_CHARS) return combined;
+  return `${combined.slice(0, MAX_STEP_DETAIL_CHARS - 1).trimEnd()}…`;
+}
 
 export interface ChatStepReporter {
   /** 열린 턴 안에서 흐른 이벤트 하나를 본다. */
@@ -61,10 +82,15 @@ export interface ChatStepReporter {
   dispose(): void;
 }
 
-export function createChatStepReporter(report: (step: AgentWorkStep | null) => void, now: () => number = Date.now): ChatStepReporter {
-  const inFlight = new Set<string>();
+export function createChatStepReporter(
+  report: (step: AgentWorkStep | null, detail?: string | null) => void,
+  now: () => number = Date.now,
+): ChatStepReporter {
+  const inFlight = new Map<string, { readonly step: AgentWorkStep | null; readonly detail: string | null }>();
   let desired: AgentWorkStep | null = null;
+  let desiredDetail: string | null = null;
   let sent: AgentWorkStep | null = null;
+  let sentDetail: string | null = null;
   let sentAt = Number.NEGATIVE_INFINITY;
   let open = false;
   let thinkTimer: ReturnType<typeof setTimeout> | null = null;
@@ -80,14 +106,16 @@ export function createChatStepReporter(report: (step: AgentWorkStep | null) => v
   };
   const flush = () => {
     flushTimer = null;
-    if (!open || desired === sent) return;
+    if (!open || (desired === sent && desiredDetail === sentDetail)) return;
     sent = desired;
+    sentDetail = desiredDetail;
     sentAt = now();
-    report(sent);
+    report(sent, sentDetail);
   };
-  const want = (step: AgentWorkStep | null) => {
+  const want = (step: AgentWorkStep | null, detail: string | null = null) => {
     desired = step;
-    if (desired === sent) {
+    desiredDetail = detail;
+    if (desired === sent && desiredDetail === sentDetail) {
       clearFlush();
       return;
     }
@@ -104,7 +132,7 @@ export function createChatStepReporter(report: (step: AgentWorkStep | null) => v
     if (inFlight.size > 0) return;
     thinkTimer = setTimeout(() => {
       thinkTimer = null;
-      if (open && inFlight.size === 0) want("think");
+      if (open && inFlight.size === 0) want("think", null);
     }, CHAT_STEP_THINK_AFTER_MS);
     thinkTimer.unref?.();
   };
@@ -113,7 +141,9 @@ export function createChatStepReporter(report: (step: AgentWorkStep | null) => v
     clearFlush();
     inFlight.clear();
     desired = null;
+    desiredDetail = null;
     sent = null;
+    sentDetail = null;
   };
 
   return {
@@ -125,21 +155,30 @@ export function createChatStepReporter(report: (step: AgentWorkStep | null) => v
           // 질문·계획 카드는 대기 상태가 말한다 — 활동을 바꾸지 않는다.
           if (AGENT_CHAT_ASK_TOOLS.has(event.name)) return;
           clearThink();
-          if (event.id !== undefined) inFlight.add(event.id);
-          want(agentWorkStepOfTool(event.name));
+          const step = agentWorkStepOfTool(event.name);
+          const detail = formatChatStepDetail(event.name, event.kind === "tool" ? event.detail : undefined);
+          if (event.id !== undefined) inFlight.set(event.id, { step, detail });
+          want(step, detail);
           return;
         }
-        case "tool-result":
+        case "tool-result": {
           inFlight.delete(event.id);
-          armThink();
+          if (inFlight.size > 0) {
+            const latest = [...inFlight.values()].at(-1)!;
+            want(latest.step, latest.detail);
+          } else {
+            want(desired, null);
+            armThink();
+          }
           return;
+        }
         case "text-delta":
-          if (inFlight.size === 0) want("text");
+          if (inFlight.size === 0) want("text", null);
           armThink();
           return;
         case "command-progress":
           clearThink();
-          want("compact");
+          want("compact", null);
           return;
         case "request-start":
           armThink();

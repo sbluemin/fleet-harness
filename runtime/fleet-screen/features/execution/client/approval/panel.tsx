@@ -137,7 +137,7 @@ export function ApprovalSidebarEntry({ compact }: { readonly compact: boolean })
 }
 
 /** 목록·도착 피크·알림·낭독. 앱이 살아있는 동안 한 번 붙는다. */
-export function ApprovalHost() {
+export function ApprovalHost({ suppressPassivePopups = false }: { readonly suppressPassivePopups?: boolean } = {}) {
   const t = useT();
   const open = useSyncExternalStore(subscribeApprovals, approvalOpen, approvalOpen);
   const toasts = useSyncExternalStore(subscribeApprovals, approvalToasts, approvalToasts);
@@ -149,8 +149,8 @@ export function ApprovalHost() {
     <>
       <div className="approval-live" aria-live="polite">{live || toastLive}</div>
       {open ? <ApprovalList /> : null}
-      <ApprovalPeekChip />
-      <PopupPortal open={toasts.length > 0} mode="passive">
+      {suppressPassivePopups ? null : <ApprovalPeekChip />}
+      <PopupPortal open={!suppressPassivePopups && toasts.length > 0} mode="passive">
         <div className="approval-toasts" role="status">{toasts.map((toast) => <p key={toast.key}>{toastText(t, toast)}</p>)}</div>
       </PopupPortal>
     </>
