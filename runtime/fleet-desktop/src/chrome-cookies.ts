@@ -47,18 +47,18 @@ export function locateGoogleChrome(input: Partial<Platform> = {}): string | null
     for (const root of roots) { const file = path.join(root, "Google", "Chrome", "Application", "chrome.exe"); if (executable(file)) return file; }
     return null;
   }
-  for (const dir of (env.PATH ?? "").split(path.delimiter)) for (const bin of ["google-chrome", "google-chrome-stable"]) { const file = path.join(dir, bin); if (executable(file)) return file; }
-  return executable("/opt/google/chrome/chrome") ? "/opt/google/chrome/chrome" : null;
+  return null;
 }
 
-export function chromeUserDataDir(input: Partial<Platform> = {}): string {
+export function chromeUserDataDir(input: Partial<Platform> = {}): string | null {
   const { platform, env, home } = { ...here(), ...input };
   if (platform === "darwin") return path.join(home, "Library", "Application Support", "Google", "Chrome");
   if (platform === "win32") return path.join(env.LOCALAPPDATA ?? path.join(home, "AppData", "Local"), "Google", "Chrome", "User Data");
-  return path.join(home, ".config", "google-chrome");
+  return null;
 }
 
-export function listChromeProfiles(userDataDir: string = chromeUserDataDir()): ChromeProfile[] {
+export function listChromeProfiles(userDataDir: string | null = chromeUserDataDir()): ChromeProfile[] {
+  if (!userDataDir) return [];
   let raw: string;
   try { raw = fs.readFileSync(path.join(userDataDir, "Local State"), "utf8"); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
@@ -75,9 +75,10 @@ export function listChromeProfiles(userDataDir: string = chromeUserDataDir()): C
 
 /** 가져올 수 있는 원본 — 이 기계에 Google Chrome 이 있을 때만, 그 Chrome 의 프로필들. */
 export function chromeImportSources(input: Partial<Platform> = {}): ChromeImportSources {
-  if (!locateGoogleChrome(input)) return { available: false, reason: "chrome_required", profiles: [] };
+  const userDataDir = chromeUserDataDir(input);
+  if (!userDataDir || !locateGoogleChrome(input)) return { available: false, reason: "chrome_required", profiles: [] };
   try {
-    const profiles = listChromeProfiles(chromeUserDataDir(input));
+    const profiles = listChromeProfiles(userDataDir);
     return { available: profiles.length > 0, reason: profiles.length > 0 ? null : "no_profiles", profiles };
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
@@ -115,14 +116,14 @@ const LOCKED = new Set(["EBUSY", "EPERM", "EACCES", "ETXTBSY"]);
 /**
  * 프로필의 쿠키를 평문으로 읽는다. 원본은 건드리지 않고 사본만 읽는다.
  *
- * macOS·Linux 는 Chrome 이 떠 있어도 사본을 뜰 수 있지만 Windows 는 아니다: 네트워크 서비스가 `Network/Cookies`
+ * macOS 는 Chrome 이 떠 있어도 사본을 뜰 수 있지만 Windows 는 아니다: 네트워크 서비스가 `Network/Cookies`
  * 를 공유 없이 열어 두어 복사가 EBUSY 로 막힌다. 그때는 "DB 가 없다"가 아니라 "Chrome 을 닫아라"가 참이다.
  */
 export async function readChromeCookies(options: ReadChromeCookiesOptions): Promise<ChromeCookie[]> {
   const chrome = options.executable ?? locateGoogleChrome();
   if (!chrome) throw new Error("chrome_required");
   const source = options.userDataDir ?? chromeUserDataDir();
-  if (!PROFILE_ID.test(options.profileId) || !fs.existsSync(path.join(source, options.profileId))) throw new Error("chrome_profile_not_found");
+  if (!source || !PROFILE_ID.test(options.profileId) || !fs.existsSync(path.join(source, options.profileId))) throw new Error("chrome_profile_not_found");
   const temp = fs.mkdtempSync(path.join(options.tempRoot ?? os.tmpdir(), "fleet-browser-import-"));
   const log = options.log ?? (() => {});
   try {

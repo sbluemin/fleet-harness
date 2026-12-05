@@ -244,11 +244,9 @@ export function createBrowserPasswordVault(deps: BrowserPasswordVaultDeps) {
    * reveal·copy 전용 OS 인증 게이트(크롬 OS별 정책 준수).
    * - macOS: Touch ID 지원 시 promptTouchID, 미지원(Mac mini 등) 시 Mac 암호 창(osAuth)
    * - Windows: Windows Hello / OS 인증(osAuth)
-   * - Linux: 크롬과 같이 추가 OS 암호 창 없이 금고 복호화 허용
    * 존재 여부와 무관하게 먼저 묻는다(열람 없는 판별 금지).
    */
   const requireOsAuth = async (): Promise<void> => {
-    if (platform === "linux") return;
     const useTouchId = touchIdSupported();
     const useFallback = !useTouchId && fallbackOsAuthSupported();
     if (!useTouchId && !useFallback) throw err("os_auth_unavailable");

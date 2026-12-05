@@ -61,8 +61,3 @@ nsis:
   perMachine: false
   allowToChangeInstallationDirectory: true
   differentialPackage: false
-linux:
-  icon: build/icon.png
-  category: Development
-  target:
-    - target: AppImage

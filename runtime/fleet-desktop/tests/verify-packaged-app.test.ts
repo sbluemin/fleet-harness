@@ -10,11 +10,10 @@ import { describe, expect, it } from "vitest";
 const desktopRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 describe("release package verification", () => {
-  it("runs Linux checksum signing and artifact verification only for release verification", async () => {
-    const verifier = await readFile(path.join(desktopRoot, "scripts", "verify-packaged-app.mjs"), "utf8");
-    expect(verifier).toContain('if (requiresReleaseSignature && platform === "linux") await signAndVerifyLinuxRelease(releaseDirectory);');
-    expect(verifier).toContain('"sign-linux-checksums.mjs"');
-    expect(verifier).toContain('"verify-release-artifacts.mjs"');
+  it("rejects unsupported desktop packaging platforms including implicit Linux targets", async () => {
+    const verifier = await import(pathToFileURL(path.join(desktopRoot, "scripts", "verify-packaged-app.mjs")).href);
+    await expect(verifier.verifyPackagedApplication(desktopRoot, "linux")).rejects.toThrow("Unsupported Fleet Console Desktop platform: linux");
+    await expect(verifier.default({ electronPlatformName: "linux", appOutDir: desktopRoot })).rejects.toThrow("Unsupported Fleet Console Desktop platform: linux");
   });
 
   it("targets the macOS Electron Framework binary for fuse apply and assertion", async () => {

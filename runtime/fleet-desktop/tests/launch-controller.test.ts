@@ -436,7 +436,7 @@ describe("launch controller", () => {
               packageName: "@dotobokuri/fleet-console",
               release,
               nodeRuntimeVersion: "22.23.1",
-              platform: "linux",
+              platform: "darwin",
               dependencies: {
                 ...baseDeps,
                 downloadTarball: async () => tarballPath,

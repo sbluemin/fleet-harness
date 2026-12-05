@@ -254,12 +254,13 @@ describe("browser password vault", () => {
     expect(await errorCodeOf(failClosedVault.command({ action: "copy", id: saved.entry.id }))).toBe("os_auth_unavailable");
   });
 
-  it("allows reveal/copy directly on Linux without a separate OS biometric dialog (Chrome parity)", async () => {
+  it("fails closed on unsupported host platforms without bypassing OS auth", async () => {
     const vault = createVault({ platform: "linux" });
     const saved = await vault.command({ action: "save", origin: "https://example.com/", username: "ada", password: "pw" }) as { entry: { id: string } };
     const state = await vault.command({ action: "state" }) as { osAuthSupported: boolean };
     expect(state.osAuthSupported).toBe(false);
-    expect(await vault.command({ action: "reveal", id: saved.entry.id })).toEqual({ password: "pw" });
+    expect(await errorCodeOf(vault.command({ action: "reveal", id: saved.entry.id }))).toBe("os_auth_unavailable");
+    expect(await errorCodeOf(vault.command({ action: "copy", id: saved.entry.id }))).toBe("os_auth_unavailable");
     expect(auth.control.calls).toHaveLength(0);
   });
 

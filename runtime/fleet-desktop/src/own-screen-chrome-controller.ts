@@ -586,7 +586,7 @@ export function createOwnScreenChromeController(
           status: "connected",
           hostLabel: "",
           platform:
-            deps.platform === "darwin" || deps.platform === "win32" || deps.platform === "linux"
+            deps.platform === "darwin" || deps.platform === "win32"
               ? deps.platform
               : null,
           accessPath: null,

@@ -334,7 +334,7 @@ async function boot(): Promise<void> {
   });
   const remotePins = shellNetwork.pins;
   const consoleFetch = shellNetwork.fetch;
-  const browserPlatform: DesktopBrowserPlatform | undefined = process.platform === "darwin" || process.platform === "win32" || process.platform === "linux" ? process.platform : undefined;
+  const browserPlatform: DesktopBrowserPlatform | undefined = process.platform === "darwin" || process.platform === "win32" ? process.platform : undefined;
   const browserHostLabel = (): string => os.hostname().replace(/\.local$/iu, "").replace(/[\u0000-\u001f\u007f]/gu, "").trim().slice(0, 200);
   const computerUseHelper = computerUseHelperConfiguration(environment.serviceEnv, !isPackaged);
   const computerUseHost = browserPlatform ? createComputerUseHost({

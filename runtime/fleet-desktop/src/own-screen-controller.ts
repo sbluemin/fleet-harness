@@ -276,8 +276,8 @@ export interface OwnScreenController {
 }
 
 export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScreenController {
-  const platform: "darwin" | "win32" | "linux" =
-    deps.platform === "darwin" || deps.platform === "win32" ? deps.platform : "linux";
+  const platform: "darwin" | "win32" | "unknown" =
+    deps.platform === "darwin" || deps.platform === "win32" ? deps.platform : "unknown";
 
   let locale = deps.desktopState.locale.load() ?? deps.initialLocale;
   let bandHeight = deps.initialBandHeight ?? CONVERSATION_TOP_ROW;

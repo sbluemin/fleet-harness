@@ -1,7 +1,6 @@
-import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { access, readdir, readFile } from "node:fs/promises";
-import { dirname, extname, join, resolve } from "node:path";
+import { access, readFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { execFile } from "node:child_process";
@@ -16,7 +15,6 @@ const target = assertReleaseEnvironment();
 await assertUpdaterMetadata(releaseDirectory, target.platform);
 if (target.platform === "darwin") await verifyMacRelease();
 if (target.platform === "win32") await verifyWindowsRelease();
-if (target.platform === "linux") await verifyLinuxRelease();
 
 console.log(`release artifact verification passed for ${target.value}`);
 
@@ -35,32 +33,6 @@ async function verifyWindowsRelease() {
   await requireArtifacts([installer]);
   await assertWindowsSignature(join(releaseDirectory, installer));
   await verifyPackagedApplication(findUnpackedDirectory("win", "x64"), "win32");
-}
-
-async function verifyLinuxRelease() {
-  const appImages = (await readdir(releaseDirectory)).filter((name) => name.endsWith(".AppImage")).sort();
-  if (appImages.length !== 1) throw new Error(`Expected exactly one Linux AppImage, found ${appImages.length}`);
-  await requireArtifacts([...appImages, "SHA256SUMS", "SHA256SUMS.asc"]);
-  await verifyLinuxManifest(appImages);
-}
-
-async function verifyLinuxManifest(artifacts) {
-  const keyring = process.env.FLEET_LINUX_GPG_KEYRING;
-  if (!keyring) throw new Error("FLEET_LINUX_GPG_KEYRING is required to verify Linux release signatures");
-  await access(keyring);
-  const checksumPath = join(releaseDirectory, "SHA256SUMS");
-  await execFileAsync("gpgv", ["--keyring", keyring, `${checksumPath}.asc`, checksumPath]);
-  const manifest = new Map();
-  for (const line of (await readFile(checksumPath, "utf8")).trim().split("\n")) {
-    const match = /^([a-f0-9]{64})  (.+)$/.exec(line);
-    if (!match || manifest.has(match[2])) throw new Error("Linux checksum manifest has an invalid or duplicate entry");
-    manifest.set(match[2], match[1]);
-  }
-  if (manifest.size !== artifacts.length || artifacts.some((artifact) => !manifest.has(artifact))) throw new Error("Linux checksum manifest must cover exactly AppImage artifacts");
-  for (const artifact of artifacts) {
-    const actual = createHash("sha256").update(await readFile(join(releaseDirectory, artifact))).digest("hex");
-    if (actual !== manifest.get(artifact)) throw new Error(`Checksum mismatch for ${artifact}`);
-  }
 }
 
 async function assertWindowsSignature(filePath) {
@@ -82,7 +54,6 @@ function findUnpackedDirectory(platform, architecture) {
 /**
  * 갱신 메타데이터는 이제 산출물의 일부다 — 셸이 자기 자신을 이 파일로 갱신한다.
  * 비어 있거나 다른 버전을 가리키는 메타데이터는 없는 것보다 나쁘므로, 이름과 함께 버전도 본다.
- * Linux는 자동 갱신 대상이 아니라 메타데이터를 요구하지 않는다.
  */
 function updaterMetadataFileName(platform) {
   if (platform === "darwin") return "latest-mac.yml";
@@ -104,10 +75,10 @@ async function assertUpdaterMetadata(root, platform) {
 function assertReleaseEnvironment() {
   if (process.env.FLEET_DESKTOP_RELEASE !== "1") throw new Error("FLEET_DESKTOP_RELEASE=1 is required for release artifact verification");
   const value = process.env.FLEET_DESKTOP_TARGET;
-  const match = /^(darwin|linux|win32)-(arm64|x64)$/.exec(value ?? "");
+  const match = /^(darwin|win32)-(arm64|x64)$/.exec(value ?? "");
   if (!match) throw new Error("FLEET_DESKTOP_TARGET must name a supported platform and architecture");
   if (`${process.platform}-${process.arch}` !== value) throw new Error(`Release artifact verification must run on a native ${value} runner`);
-  const credentials = match[1] === "darwin" ? ["CSC_LINK", "CSC_KEY_PASSWORD", "APPLE_ID", "APPLE_APP_SPECIFIC_PASSWORD", "APPLE_TEAM_ID"] : match[1] === "win32" ? ["CSC_LINK", "CSC_KEY_PASSWORD"] : ["FLEET_LINUX_GPG_KEY", "FLEET_LINUX_GPG_KEYRING"];
+  const credentials = match[1] === "darwin" ? ["CSC_LINK", "CSC_KEY_PASSWORD", "APPLE_ID", "APPLE_APP_SPECIFIC_PASSWORD", "APPLE_TEAM_ID"] : ["CSC_LINK", "CSC_KEY_PASSWORD"];
   for (const name of credentials) if (!process.env[name]) throw new Error(`${name} is required for ${value} release artifact verification`);
   return { value, platform: match[1], architecture: match[2] };
 }

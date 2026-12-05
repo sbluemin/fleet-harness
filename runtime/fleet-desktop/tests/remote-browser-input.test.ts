@@ -59,7 +59,7 @@ describe("chrome wheel axis", () => {
 describe("console shortcut guard", () => {
   it("formats the same chord as the execution side", () => {
     expect(formatRemoteChord({ meta: true, ctrl: false, alt: false, shift: true, code: "KeyP" }, "darwin")).toBe("Mod+Shift+KeyP");
-    expect(formatRemoteChord({ meta: false, ctrl: true, alt: false, shift: false, code: "Space" }, "linux")).toBe("Mod+Space");
+    expect(formatRemoteChord({ meta: false, ctrl: true, alt: false, shift: false, code: "Space" }, "win32")).toBe("Mod+Space");
   });
 
   it("does not forward a registered shortcut", () => {
@@ -70,8 +70,8 @@ describe("console shortcut guard", () => {
 
   it("treats AltGr like the execution side", () => {
     const registered = new Set(["Mod+KeyE"]);
-    expect(matchesConsoleShortcut({ meta: false, ctrl: true, alt: true, shift: false, code: "KeyE" }, registered, "linux")).toBe(false);
-    expect(matchesConsoleShortcut({ meta: false, ctrl: true, alt: false, shift: false, code: "Space" }, new Set(["Ctrl+Space"]), "linux")).toBe(true);
+    expect(matchesConsoleShortcut({ meta: false, ctrl: true, alt: true, shift: false, code: "KeyE" }, registered, "win32")).toBe(false);
+    expect(matchesConsoleShortcut({ meta: false, ctrl: true, alt: false, shift: false, code: "Space" }, new Set(["Ctrl+Space"]), "win32")).toBe(true);
   });
 
   it("classifies IME composing keys", () => {

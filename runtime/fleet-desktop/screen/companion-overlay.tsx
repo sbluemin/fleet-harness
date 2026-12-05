@@ -17,7 +17,7 @@ import {
 
 export interface CompanionOverlayBootstrapData {
   readonly document: "companion-overlay";
-  readonly platform: "darwin" | "win32" | "linux";
+  readonly platform: "darwin" | "win32" | "unknown";
   readonly locale: string;
   readonly theme: "dark" | "light";
   readonly enabled: boolean;
