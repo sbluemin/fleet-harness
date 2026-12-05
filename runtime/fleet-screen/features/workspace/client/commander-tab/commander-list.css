@@ -154,3 +154,100 @@
 .commander-row-glyph:focus-visible { outline: none; box-shadow: var(--focus-face); }
 /* 보여 줄 것이 없는 탭 — 흐리고 눌러도 열리지 않는다(disabled). */
 .commander-row-glyph:disabled { opacity: 0.35; cursor: default; background: none; color: var(--text-tertiary); }
+
+/* 좌측 사이드바 지휘관 글자 위계(시안 3) — 선이나 묶음 배경 없이 굵기와 대비로 사령관 행과 구분한다.
+   평소에는 한 단 낮춘 잉크(다크·라이트 모두 본문 AA 4.5:1 이상)로 물러서고, 가리키기·키보드 초점·선택에서
+   대비를 회복한다(라이트는 더 짙은 잉크로 회복). 진입은 --duration-base, 이탈 복귀는 --duration-slow로 부드럽게 잇는다. */
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation {
+  transition: background var(--duration-slow) var(--ease-soft), border-color var(--duration-slow) var(--ease-soft);
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--active:hover {
+  background: var(--wash-selected);
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation .side-bar-cluster-row-title {
+  font-weight: var(--weight-regular);
+  color: color-mix(in oklch, var(--text-secondary) 65%, var(--text-tertiary));
+  transition: color var(--duration-slow) var(--ease-soft);
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation .side-bar-cluster-row-fraction {
+  color: color-mix(in oklch, var(--text-secondary) 45%, var(--text-tertiary));
+  transition: color var(--duration-slow) var(--ease-soft);
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation .side-bar-cluster-row-preview {
+  transition: color var(--duration-slow) var(--ease-soft), opacity var(--duration-fast) ease;
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation .side-bar-cluster-row-preview.is-idle {
+  color: color-mix(in oklch, var(--text-secondary) 45%, var(--text-tertiary));
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation .side-bar-cluster-row-preview:is(.is-running, .side-console-run) {
+  color: color-mix(in oklch, var(--aurora-ink) 62%, var(--text-tertiary));
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation .side-bar-cluster-row-preview.is-done {
+  color: color-mix(in oklch, var(--positive-ink) 62%, var(--text-tertiary));
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation .side-bar-cluster-row-preview.is-review {
+  color: color-mix(in oklch, var(--apex-ink) 62%, var(--text-tertiary));
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation .side-bar-cluster-row-preview:is(.is-awaiting, .is-unseen) {
+  color: color-mix(in oklch, var(--brass-ink) 40%, var(--text-secondary));
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation .side-bar-cluster-row-glyph {
+  opacity: 0.76;
+  transition: opacity var(--duration-slow) var(--ease-soft), background var(--duration-fast) var(--ease-soft);
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation .side-bar-cluster-row-gauge {
+  opacity: 0.78;
+  transition: opacity var(--duration-slow) var(--ease-soft);
+}
+
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:is(:hover, :has(:focus-visible)) {
+  transition-duration: var(--duration-base);
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:is(:hover, :has(:focus-visible)) :is(.side-bar-cluster-row-title, .side-bar-cluster-row-fraction, .side-bar-cluster-row-gauge) {
+  transition-duration: var(--duration-base);
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:is(:hover, :has(:focus-visible)) .side-bar-cluster-row-preview {
+  transition-duration: var(--duration-base), var(--duration-fast);
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:is(:hover, :has(:focus-visible)) .side-bar-cluster-row-glyph {
+  transition-duration: var(--duration-base), var(--duration-fast);
+}
+
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:is(:hover, :has(:focus-visible), .side-bar-cluster-row--active) .side-bar-cluster-row-title {
+  color: var(--text-primary);
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:is(:hover, :has(:focus-visible), .side-bar-cluster-row--active) .side-bar-cluster-row-fraction,
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:is(:hover, :has(:focus-visible), .side-bar-cluster-row--active) .side-bar-cluster-row-preview.is-idle {
+  color: color-mix(in oklch, var(--text-primary) 25%, var(--text-secondary));
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation .side-bar-cluster-row-progress:hover .side-bar-cluster-row-fraction {
+  color: var(--text-primary);
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:is(:hover, :has(:focus-visible), .side-bar-cluster-row--active) .side-bar-cluster-row-preview:is(.is-running, .side-console-run) {
+  color: var(--aurora-ink);
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:is(:hover, :has(:focus-visible), .side-bar-cluster-row--active) .side-bar-cluster-row-preview.is-done {
+  color: var(--positive-ink);
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:is(:hover, :has(:focus-visible), .side-bar-cluster-row--active) .side-bar-cluster-row-preview.is-review {
+  color: var(--apex-ink);
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:is(:hover, :has(:focus-visible), .side-bar-cluster-row--active) .side-bar-cluster-row-preview:is(.is-awaiting, .is-unseen) {
+  color: var(--brass-ink);
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:is(:hover, :has(:focus-visible), .side-bar-cluster-row--active) :is(.side-bar-cluster-row-glyph, .side-bar-cluster-row-gauge) {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation,
+  .side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation :is(.side-bar-cluster-row-title, .side-bar-cluster-row-fraction, .side-bar-cluster-row-preview, .side-bar-cluster-row-glyph, .side-bar-cluster-row-gauge) {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation :is(.side-bar-cluster-row-glyph, .side-bar-cluster-row-gauge) {
+    opacity: 1;
+  }
+}

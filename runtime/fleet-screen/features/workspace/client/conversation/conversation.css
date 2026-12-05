@@ -1928,12 +1928,12 @@ html[data-viewport-resizing="true"] :is(.conversation-band, .conversation-nav-ba
 }
 
 .side-bar-cluster-row-line .side-bar-cluster-row-preview { flex: 0 1 auto; line-height: 1.4; font-weight: var(--weight-regular); }
-/* 라이트에서 고른·가리킨 줄의 면(#eaeaea) 위는 흐린 글자가 4.5:1에 못 미쳐, 쉬는 줄의 상태 문구도 보조 글자색을 쓴다. */
+/* 라이트에서 고른·가리킨 줄의 면(#eaeaea) 위는 흐린 글자가 4.5:1에 못 미쳐, 쉬는 줄의 상태 문구도 보조 글자색을 쓰고 신호 텍스트는 -ink 티어를 쓴다. */
 :root[data-theme="light"] .side-bar-cluster-row-preview.is-idle { color: var(--text-secondary); }
-.side-bar-cluster-row-preview.is-running { color: var(--aurora); }
+.side-bar-cluster-row-preview.is-running { color: var(--aurora-ink); }
 .side-bar-cluster-row-preview:is(.is-awaiting, .is-unseen) { color: var(--brass-ink); }
-.side-bar-cluster-row-preview.is-review { color: var(--apex); }
-.side-bar-cluster-row-preview.is-done { color: var(--positive); }
+.side-bar-cluster-row-preview.is-review { color: var(--apex-ink); }
+.side-bar-cluster-row-preview.is-done { color: var(--positive-ink); }
 .side-bar-cluster-row-gauge { flex: none; width: 56px; height: 3px; border-radius: 2px; background: var(--hairline); overflow: hidden; }
 .side-bar-cluster-row-gauge > span { display: block; height: 100%; border-radius: inherit; background: var(--text-tertiary); }
 .side-bar-cluster-row-gauge.is-complete > span { background: var(--positive); }
