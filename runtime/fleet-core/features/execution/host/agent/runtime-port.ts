@@ -24,6 +24,7 @@ import { FLEET_COMPUTER_USE_MCP_SERVER } from "../../../computer-use/host/mcp.js
 import type { AgentToolGroup } from "../../shared/agent.js";
 import type { ConsoleMcpTool } from "../../shared/tools.js";
 import { buildAntigravityRuntimeInputs, type ClaudeSessionInputs } from "../runtime-inputs/antigravity.js";
+import { unwrapAntigravityLazyRuntimeEvent } from "../runtime-inputs/antigravity-lazy-mcp.js";
 import { userClaudeHome } from "../runtime-inputs/claude-user-layer.js";
 import { chatChildEnv, stripConsoleInternalEnv, withCallerSessionId } from "../terminal/launch-env.js";
 
@@ -83,9 +84,11 @@ export function antigravityRuntimeHost(ctx: {
   };
 }
 
-/** 런타임이 이 세션의 Fleet MCP 도구 정의를 어떤 스키마 계열로 받는가 — 발급 측(served 토큰)이 읽는다. */
+/** 런타임이 이 세션의 Fleet MCP 도구 정의를 어떤 스키마 계열과 취소 경계로 받는가 — 발급 측(served 토큰)이 읽는다. */
 export interface RuntimeInputsTarget {
   readonly inputSchema?: "antigravity";
+  /** agy 세션에 한해 개별 tools/call 단절·타임아웃·세션 종료를 호출별 AbortSignal로 전파한다. */
+  readonly abortOnCallDisconnect?: boolean;
 }
 
 /** 이 모델을 돌리는 런타임 — 모델의 카탈로그 공급자가 정한다. */
@@ -161,11 +164,15 @@ async function openAntigravity(host: AntigravityHost, executable: AgyExecutable,
     throw error;
   }
   let fleetEffort = request.effort;
+  const lazyMcp = built.lazyMcp;
   return delegate(inner, {
     // agy 세션의 좌표는 열릴 때 정해진다 — 그 좌표를 첫 사건으로 알린다.
+    // 이 세션에 실제 발급된 지연 로딩 대리 서버의 use_tool 호출만 agy 경계에서 원본 Fleet 도구로 표시한다.
     events: (async function* (): AsyncIterable<RuntimeEvent> {
       yield { kind: "session", session: inner.id, sequence: 0 };
-      yield* inner.events;
+      for await (const event of inner.events) {
+        yield lazyMcp ? unwrapAntigravityLazyRuntimeEvent(event, lazyMcp) : event;
+      }
     })(),
     async configure(selection: RuntimeModelSelection) {
       if (runtimeOfModel(selection.model) !== "antigravity") throw new RuntimeError("unsupported", "The model runs on another runtime");
@@ -239,6 +246,7 @@ export interface RuntimeSessionInputs {
     readonly name: string; readonly server: ClaudeGatewayMcpServer; readonly toolNames: readonly string[];
     /** 같은 도구의 정의 목록 — 프로세스 안 서버를 받지 못하는 런타임에 HTTP로 내준다. */
     readonly tools?: readonly ConsoleMcpTool[];
+    readonly instructions?: string;
   }[];
   /** 호출자가 지목한 외부 MCP 서버. 값의 `${VAR}`는 `env`로 펼친다. */
   readonly externalMcpServers?: Readonly<Record<string, ClaudeGatewayExternalMcpServer>>;
@@ -309,7 +317,7 @@ export async function openAgentRuntime(baseUrl: string, deps: AgentRuntimeDeps, 
         inputs: {
           embeddedToolGroups: [
             ...(inputs.embeddedToolGroups ?? []),
-            ...(inputs.embeddedServers ?? []).flatMap((server) => server.tools?.length ? [{ name: server.name, tools: server.tools }] : []),
+            ...(inputs.embeddedServers ?? []).flatMap((server) => server.tools?.length ? [{ name: server.name, tools: server.tools, ...(server.instructions ? { instructions: server.instructions } : {}) }] : []),
           ],
           ...(inputs.externalMcpServers ? { externalMcpServers: inputs.externalMcpServers } : {}),
           ...(inputs.env ? { env: inputs.env } : {}),
@@ -601,7 +609,7 @@ async function openAntigravityChat(host: ChatRuntimeHost, request: ChatRuntimeRe
     host.onUnavailable("chat_cli_unavailable");
     throw new Error("chat_cli_unavailable");
   }
-  const inputs = await request.inputs({ inputSchema: "antigravity" });
+  const inputs = await request.inputs({ inputSchema: "antigravity", abortOnCallDisconnect: true });
   const prompt = request.policy.sdk?.request?.systemPrompt;
   const saved = request.saved?.runtime === "antigravity" ? request.saved : undefined;
   return await openAntigravity({ ...agy, geminiDir: userAntigravityHome() }, executable, {

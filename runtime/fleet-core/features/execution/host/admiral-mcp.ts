@@ -206,12 +206,20 @@ export interface ServedToolGroup {
  */
 export async function serveToolGroups(options: {
   readonly transport: McpHttpTransport;
-  readonly groups: readonly { readonly name: string; readonly tools: readonly ConsoleMcpTool[] }[];
+  readonly groups: readonly {
+    readonly name: string;
+    readonly tools: readonly ConsoleMcpTool[];
+    readonly instructions?: string;
+    /** true면 도구 자체가 인자 검증을 수행하므로 바깥에서 `z.fromJSONSchema` 선검사를 중복하지 않는다. */
+    readonly rawArguments?: boolean;
+  }[];
   readonly label: string;
   readonly cwd: string;
   /** 세션 수명 — 걸리면 진행 중 호출이 끊긴다. */
   readonly signal?: AbortSignal;
   readonly inputSchema?: "antigravity";
+  /** true면 이 그룹의 세션 토큰에만 개별 tools/call 단절·타임아웃·세션 종료를 호출별 AbortSignal로 전파한다(agy opt-in). */
+  readonly abortOnCallDisconnect?: boolean;
   readonly onFailure?: (kind: string, error: unknown) => void;
 }): Promise<{ readonly servers: readonly ServedToolGroup[]; dispose(): Promise<void> }> {
   const controller = new AbortController();
@@ -229,25 +237,35 @@ export async function serveToolGroups(options: {
       const registry = createMcpToolRegistry();
       const snapshotStore = createMcpToolSnapshotStore();
       for (const tool of group.tools) {
-        const schema = z.fromJSONSchema(tool.inputSchema as Parameters<typeof z.fromJSONSchema>[0]);
+        const schema = group.rawArguments ? null : z.fromJSONSchema(tool.inputSchema as Parameters<typeof z.fromJSONSchema>[0]);
         registry.registerAgentTool({
           id: tool.name, tag: tool.name, title: tool.name, description: tool.description,
           promptSnippet: "", whenToUse: [], whenNotToUse: [], usageGuidelines: [], parameters: tool.inputSchema,
           ...(tool.antigravityInputSchema ? { antigravityParameters: tool.antigravityInputSchema } : {}),
           execute: async (args, context) => {
             if (lifetime.aborted) return { content: [{ type: "text", text: "Agent session is unavailable" }], isError: true };
-            const parsed = schema.safeParse(args);
-            if (!parsed.success) return { content: [{ type: "text", text: JSON.stringify({ error: "Invalid MCP arguments", issues: inputIssues(parsed.error.issues) }) }], isError: true };
+            let validated: unknown = args;
+            if (schema) {
+              const parsed = schema.safeParse(args);
+              if (!parsed.success) return { content: [{ type: "text", text: JSON.stringify({ error: "Invalid MCP arguments", issues: inputIssues(parsed.error.issues) }) }], isError: true };
+              validated = parsed.data;
+            }
             const signal = context.signal ? AbortSignal.any([context.signal, lifetime]) : lifetime;
-            return tool.execute(parsed.data, { cwd: options.cwd, signal, ...(context.toolCallId ? { toolCallId: context.toolCallId } : {}) });
+            return tool.execute(validated, { cwd: options.cwd, signal, ...(context.toolCallId ? { toolCallId: context.toolCallId } : {}) });
           },
         });
       }
-      const server = createServedMcpEndpoint({ transport: options.transport, serverInfo: { name: group.name }, toolSnapshotStore: snapshotStore });
+      const server = createServedMcpEndpoint({ transport: options.transport, serverInfo: { name: group.name }, toolSnapshotStore: snapshotStore, ...(group.instructions ? { instructions: group.instructions } : {}) });
       const manager = createExecutorSessionManager({ runtimes: [{ name: group.name, runtime: { registry, snapshotStore, server, onFailure: options.onFailure } }] });
       opened.push({ manager, server });
       const url = (await manager.getEndpoint()).servers[0]?.url;
-      const token = manager.issueSessionToken({ label: options.label, cwd: options.cwd, signal: lifetime, ...(options.inputSchema ? { inputSchema: options.inputSchema } : {}) })[0]?.token;
+      const token = manager.issueSessionToken({
+        label: options.label,
+        cwd: options.cwd,
+        signal: lifetime,
+        ...(options.inputSchema ? { inputSchema: options.inputSchema } : {}),
+        ...(options.abortOnCallDisconnect ? { abortOnCallDisconnect: true } : {}),
+      })[0]?.token;
       if (!url || !token) throw new Error(`Served tool group unavailable: ${group.name}`);
       servers.push({ name: group.name, url, headers: { Authorization: `Bearer ${token}` } });
     }

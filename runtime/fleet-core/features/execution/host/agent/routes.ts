@@ -1756,8 +1756,9 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
           const endpoint = await runtime.dedicatedMcpSession.getEndpoint();
           const tokens = await runtime.dedicatedMcpSession.issueSessionToken({
             cwd,
-            // 런타임이 받는 도구 스키마 계열 — 포트를 고르는 자리가 정한다.
+            // 런타임이 받는 도구 스키마 계열·호출별 단절 취소(agy opt-in) — 포트를 고르는 자리가 정한다.
             ...(target?.inputSchema ? { inputSchema: target.inputSchema } : {}),
+            ...(target?.abortOnCallDisconnect ? { abortOnCallDisconnect: true } : {}),
             // PTY 주입과 같은 필터다. 이 세션에 허용된 호스트 도구만 실린다.
             includeTool: (toolId) => isHostSessionToolAllowed(toolId),
             label: mcpTokenLabel,

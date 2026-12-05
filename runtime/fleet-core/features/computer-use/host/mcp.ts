@@ -544,10 +544,10 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
       let closed = false;
       const language = () => options.language?.() ?? deps.language?.() ?? "en";
       // 한 도구의 핸들러는 하나다 — 프로세스 안 서버(Claude)와 HTTP 로 내주는 목록(`tools`)이 같은 함수를 부른다.
-      const handlers: { readonly id: string; readonly description: string; readonly inputSchema: Readonly<Record<string, unknown>>; readonly schema: unknown; readonly run: (args: unknown) => Promise<{ content: readonly Readonly<Record<string, unknown>>[]; isError?: boolean }> }[] = deps.service.specs().map((spec) => {
+      const handlers: { readonly id: string; readonly description: string; readonly inputSchema: Readonly<Record<string, unknown>>; readonly schema: unknown; readonly run: (args: unknown, context?: { readonly signal?: AbortSignal }) => Promise<{ content: readonly Readonly<Record<string, unknown>>[]; isError?: boolean }> }[] = deps.service.specs().map((spec) => {
         const schema = z.fromJSONSchema(spec.parameters as Parameters<typeof z.fromJSONSchema>[0]);
-        const run = async (args: unknown): Promise<{ content: readonly Readonly<Record<string, unknown>>[]; isError?: boolean }> => {
-          if (closed || controller.signal.aborted) return { content: [{ type: "text", text: "Computer Use session unavailable" }], isError: true };
+        const run = async (args: unknown, context?: { readonly signal?: AbortSignal }): Promise<{ content: readonly Readonly<Record<string, unknown>>[]; isError?: boolean }> => {
+          if (closed || controller.signal.aborted || context?.signal?.aborted) return { content: [{ type: "text", text: "Computer Use session unavailable" }], isError: true };
           if (!deps.service.status().supported) return gateResult("computer_use_platform_unsupported");
           const offline = desktopRefusal(deps, language());
           if (offline) return offline;
@@ -559,7 +559,8 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
           const call = new AbortController();
           calls.add(call);
           try {
-            const result = await spec.execute(parsed.data, { cwd: "", sessionLabel: owner, signal: AbortSignal.any([call.signal, controller.signal]) });
+            const signals = [call.signal, controller.signal, ...(context?.signal ? [context.signal] : [])];
+            const result = await spec.execute(parsed.data, { cwd: "", sessionLabel: owner, signal: AbortSignal.any(signals) });
             // 호출 중에 허용이 걷혔으면 이미 모은 결과도 내보내지 않는다 — 거부의 의미가 시간에 따라 새면 안 된다.
             if (!options.enabled()) return refuse("plugin_not_authorized", null, language());
             return result as { content: readonly Readonly<Record<string, unknown>>[]; isError?: boolean };
@@ -572,12 +573,12 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
       const includeFeedback = deps.feedback !== undefined && (options.resident ? status.supported : feedbackEnabled());
       if (includeFeedback) {
         const { name, description, inputSchema } = computerUseFeedbackTool;
-        handlers.push({ id: name, description, inputSchema: inputSchema as Readonly<Record<string, unknown>>, schema: feedbackSchema, run: async (args) => {
-          if (closed || controller.signal.aborted) return refuse("caller_unresolved", null, language());
+        handlers.push({ id: name, description, inputSchema: inputSchema as Readonly<Record<string, unknown>>, schema: feedbackSchema, run: async (args, context) => {
+          if (closed || controller.signal.aborted || context?.signal?.aborted) return refuse("caller_unresolved", null, language());
           return fileFeedback(args, owner, owner);
         } });
       }
-      const embeddedServer = createEmbeddedMcpServer({ name: FLEET_COMPUTER_USE_MCP_SERVER, tools: handlers.map(({ id, description, schema, run }) => defineTool(id, description, schema as unknown as Record<string, unknown>, run)) });
+      const embeddedServer = createEmbeddedMcpServer({ name: FLEET_COMPUTER_USE_MCP_SERVER, tools: handlers.map(({ id, description, schema, run }) => defineTool(id, description, schema as unknown as Record<string, unknown>, (args) => run(args))) });
       const revoke = () => {
         for (const call of calls) call.abort();
         calls.clear();
@@ -585,7 +586,7 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
       };
       const connection: ComputerUsePluginConnection = {
         embeddedServer,
-        tools: handlers.map(({ id, description, inputSchema, run }): ConsoleMcpTool => ({ name: id, description, inputSchema, execute: run })),
+        tools: handlers.map(({ id, description, inputSchema, run }): ConsoleMcpTool => ({ name: id, description, inputSchema, execute: (args, context) => run(args, context) })),
         toolNames: [...deps.service.specs().map((spec) => spec.id), ...(includeFeedback ? [computerUseFeedbackTool.name] : [])],
         revoke,
         dispose: async () => {

@@ -201,23 +201,24 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     thinkingBuffer = "";
   };
   const recordTool = (name: string, input: unknown, ok: boolean | undefined, id?: string) => {
+    const isCommodoreServer = !name.startsWith("mcp__") || name.startsWith(`mcp__${FLEET_COMMODORE_TOOL_GROUP}__`);
     const described = describeTool(name, input, boardWrites);
     if (described.counts && ok !== false) turnActions += 1;
-    const error = ok === false ? (id && toolErrors.get(id)) || toolErrors.get(`name:${described.name}`) : undefined;
+    const error = ok === false ? (id && toolErrors.get(id)) || (isCommodoreServer ? toolErrors.get(`name:${described.name}`) : undefined) : undefined;
     // 성공한 보드 쓰기는 결과의 objectiveId·제목을 잇는다 — `add` 의 id는 결과에만 있다.
     // 이름 일치는 호출 id가 result와 tool-end를 잇지 못하는 경로의 예비라 쓰기 호출에만 쓴다.
-    const writes = boardWrites.get(described.name);
+    const writes = isCommodoreServer ? boardWrites.get(described.name) : undefined;
     const isWrite = !!described.action && (writes?.has(described.action) ?? false);
     const byId = id ? toolResultObjectives.get(id) : undefined;
     const resultInfo = ok !== false ? byId ?? (isWrite ? toolResultObjectives.get(`name:${described.name}`) : undefined) : undefined;
     if (id) toolResultObjectives.delete(id);
-    toolResultObjectives.delete(`name:${described.name}`);
+    if (isCommodoreServer) toolResultObjectives.delete(`name:${described.name}`);
     if (id) toolErrors.delete(id);
-    toolErrors.delete(`name:${described.name}`);
+    if (isCommodoreServer) toolErrors.delete(`name:${described.name}`);
     const objectiveId = described.objectiveId ?? resultInfo?.objectiveId;
     const title = described.title ?? resultInfo?.title;
     const args = input as { action?: unknown; alias?: unknown } | undefined;
-    const createdIndex = COMMODORES_TOOL_NAMES.has(described.name) && args?.action === "create"
+    const createdIndex = isCommodoreServer && COMMODORES_TOOL_NAMES.has(described.name) && args?.action === "create"
       ? createdCommodores.findIndex((created) => created.callId ? created.callId === id : created.alias === args.alias) : -1;
     const created = createdIndex >= 0 ? createdCommodores.splice(createdIndex, 1)[0] : undefined;
     record({ kind: "tool", name: described.name, ...(described.summary ? { summary: described.summary } : {}), ...(ok === undefined ? {} : { ok }), ...(described.action ? { action: described.action } : {}), ...(objectiveId ? { objectiveId } : {}), ...(title ? { title } : {}), ...(created && ok !== false ? { action: "create", commodoreId: created.commodoreId, alias: created.alias } : {}), ...(error ? { error } : {}) });
@@ -477,12 +478,13 @@ interface ToolDescription {
 
 /** 도구 호출을 기록 한 줄로 — 이름과 사람이 읽을 한 조각만. 입력 전체는 싣지 않는다. */
 function describeTool(rawName: string, input: unknown, boardWrites: ReadonlyMap<string, ReadonlySet<string>>): ToolDescription {
+  const isCommodoreServer = !rawName.startsWith("mcp__") || rawName.startsWith(`mcp__${FLEET_COMMODORE_TOOL_GROUP}__`);
   const name = rawName.replace(MCP_PREFIX, "");
   const args = input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : {};
   const str = (key: string) => (typeof args[key] === "string" ? clip(args[key] as string, MAX_SUMMARY) : undefined);
   // 연락은 보드 행위가 아니다. 송수신 원문은 별도 transcript 줄이 소유한다.
-  if (COMMODORES_TOOL_NAMES.has(name) && args.action === "message") return { name, summary: "message", counts: false };
-  const writes = boardWrites.get(name);
+  if (isCommodoreServer && COMMODORES_TOOL_NAMES.has(name) && args.action === "message") return { name, summary: "message", counts: false };
+  const writes = isCommodoreServer ? boardWrites.get(name) : undefined;
   if (writes) {
     const called = str("action");
     const action = called && writes.has(called) ? called : undefined;

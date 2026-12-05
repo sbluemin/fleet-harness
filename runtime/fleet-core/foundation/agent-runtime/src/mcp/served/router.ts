@@ -3,13 +3,13 @@ import crypto from "node:crypto";
 import type { McpToolRegistry } from "../../tools/registry.js";
 import type { McpToolSnapshotStore } from "../../tools/snapshot.js";
 import type { AgentToolSpec, McpCallToolResult, McpTool, ToolInputSchemaVariant } from "../../tools/spec.js";
-import type { ToolCallArrivedCallback } from "./jsonrpc.js";
+import type { ToolCallArrivalOptions, ToolCallArrivedCallback } from "./jsonrpc.js";
 
-export type { ToolCallArrivedCallback } from "./jsonrpc.js";
+export type { ToolCallArrivalOptions, ToolCallArrivedCallback } from "./jsonrpc.js";
 
 export interface McpRouterServer {
   start(): Promise<string>;
-  setOnToolCallArrived(token: string, cb: ToolCallArrivedCallback | null): void;
+  setOnToolCallArrived(token: string, cb: ToolCallArrivedCallback | null, options?: ToolCallArrivalOptions): void;
   resolveToolCall(token: string, toolCallId: string, result: McpCallToolResult): void;
   failToolCall(token: string, toolCallId: string): boolean;
   clearPendingForSession(token: string): void;
@@ -34,15 +34,18 @@ export function specToMcpTool(spec: AgentToolSpec, inputSchema?: ToolInputSchema
 export function installExecutorToolCallRouter(
   runtime: McpRouterRuntime,
   sessionToken: string,
-  ctx: { cwd: string; sessionLabel?: string; signal?: AbortSignal },
+  ctx: { cwd: string; sessionLabel?: string; signal?: AbortSignal; abortOnCallDisconnect?: boolean },
 ): void {
-  runtime.server.setOnToolCallArrived(sessionToken, (toolName, args) => {
+  const dispatch = (toolName: string, args: Record<string, unknown>, callSignal?: AbortSignal) => {
     const toolCallId = crypto.randomUUID();
+    const signal = ctx.abortOnCallDisconnect && callSignal
+      ? (ctx.signal ? AbortSignal.any([ctx.signal, callSignal]) : callSignal)
+      : ctx.signal;
     void runtime.registry.invoke(toolName, args, {
       cwd: ctx.cwd,
       sessionLabel: ctx.sessionLabel,
       toolCallId,
-      signal: ctx.signal,
+      signal,
     })
       .then((result) => runtime.server.resolveToolCall(sessionToken, toolCallId, result), (err) => {
         runtime.server.resolveToolCall(sessionToken, toolCallId, {
@@ -61,7 +64,12 @@ export function installExecutorToolCallRouter(
         catch { /* Logging cannot reject another detached Promise. */ }
       });
     return toolCallId;
-  });
+  };
+  if (ctx.abortOnCallDisconnect) {
+    runtime.server.setOnToolCallArrived(sessionToken, dispatch, { abortOnCallDisconnect: true });
+  } else {
+    runtime.server.setOnToolCallArrived(sessionToken, (toolName, args) => dispatch(toolName, args));
+  }
 }
 
 export function registerExecutorSessionTools(

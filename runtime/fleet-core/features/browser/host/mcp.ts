@@ -171,6 +171,7 @@ export interface BrowserPluginConnection {
   /** `embeddedServer`와 같은 도구·같은 핸들러를 정의 목록으로 — 프로세스 안 서버를 받지 못하는 런타임에 HTTP 로 내줄 때 쓴다. */
   readonly tools: readonly ConsoleMcpTool[];
   readonly toolNames: readonly string[];
+  readonly instructions?: string;
   endTurn(): void;
   dispose(): Promise<void>;
 }
@@ -308,8 +309,8 @@ export function createBrowserMcpHost(deps: BrowserMcpDeps) {
       // 한 도구의 핸들러는 하나다 — 프로세스 안 서버(Claude)와 HTTP 로 내주는 목록(`tools`)이 같은 함수를 부른다.
       const handlers = createBrowserToolSpecs({ ...deps, screenshotDelivery: "inline" }).map((spec) => {
         const schema = z.fromJSONSchema(spec.parameters as Parameters<typeof z.fromJSONSchema>[0]) as z.ZodObject;
-        const run = async (args: unknown) => {
-          if (closed || controller.signal.aborted || !options.enabled()) return refuse("caller_unresolved", null, language());
+        const run = async (args: unknown, context?: { readonly signal?: AbortSignal }) => {
+          if (closed || controller.signal.aborted || context?.signal?.aborted || !options.enabled()) return refuse("caller_unresolved", null, language());
           const availability = deps.service.availability();
           const refusal = refusalForAvailability(availability);
           if (refusal) return refuse(refusal, owner, language());
@@ -320,18 +321,20 @@ export function createBrowserMcpHost(deps: BrowserMcpDeps) {
           calls.add(call);
           try {
             // 호출자는 브라우저나 스페이스를 바꿀 수 없다. 다른 스페이스의 탭은 도구 경계에서 읽기만 허용한다.
-            const toolContext: BrowserToolCtx = { cwd: "", sessionLabel: BROWSER_GLOBAL_ID, participantId, spaceId, ownerId: owner, signal: AbortSignal.any([controller.signal, call.signal]) };
+            const signals = [controller.signal, call.signal, ...(context?.signal ? [context.signal] : [])];
+            const toolContext: BrowserToolCtx = { cwd: "", sessionLabel: BROWSER_GLOBAL_ID, participantId, spaceId, ownerId: owner, signal: AbortSignal.any(signals) };
             const result = await spec.execute(parsed.data, toolContext);
-            if (closed || call.signal.aborted || !options.enabled()) return refuse("caller_unresolved", null, language());
+            if (closed || call.signal.aborted || context?.signal?.aborted || !options.enabled()) return refuse("caller_unresolved", null, language());
             return result as { content: readonly Readonly<Record<string, unknown>>[]; isError?: boolean };
           } finally { calls.delete(call); }
         };
         return { spec, schema, run };
       });
       const connection: BrowserPluginConnection = {
-        embeddedServer: createEmbeddedMcpServer({ name: FLEET_BROWSER_MCP_SERVER, tools: handlers.map(({ spec, schema, run }) => defineTool(spec.id, spec.description, schema.shape, run)), instructions: BROWSER_MCP_INSTRUCTIONS }),
-        tools: handlers.map(({ spec, run }): ConsoleMcpTool => ({ name: spec.id, description: spec.description, inputSchema: spec.parameters as Readonly<Record<string, unknown>>, execute: run })),
+        embeddedServer: createEmbeddedMcpServer({ name: FLEET_BROWSER_MCP_SERVER, tools: handlers.map(({ spec, schema, run }) => defineTool(spec.id, spec.description, schema.shape, (args) => run(args))), instructions: BROWSER_MCP_INSTRUCTIONS }),
+        tools: handlers.map(({ spec, run }): ConsoleMcpTool => ({ name: spec.id, description: spec.description, inputSchema: spec.parameters as Readonly<Record<string, unknown>>, execute: (args, context) => run(args, context) })),
         toolNames: specs.map((spec) => spec.id),
+        instructions: BROWSER_MCP_INSTRUCTIONS,
         endTurn,
         dispose() {
           if (closing) return closing;

@@ -9,6 +9,8 @@ export interface AdmiralMcpSession {
     readonly includeTool?: (toolId: string) => boolean;
     /** 이 세션의 `tools/list`에 낼 스키마 계열 — agy 세션이면 `antigravity`. 생략은 기본 정의다. */
     readonly inputSchema?: "antigravity";
+    /** true면 이 세션 토큰의 개별 tools/call 단절·타임아웃·세션 종료를 호출별 AbortSignal로 전파한다(agy opt-in). */
+    readonly abortOnCallDisconnect?: boolean;
   }): readonly { readonly name: string; readonly token: string }[];
   releaseSessionToken(label: string): void;
   cleanup(): void;
