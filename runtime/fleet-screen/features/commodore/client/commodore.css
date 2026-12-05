@@ -605,6 +605,16 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 .commodore-edge-panel--goals {
   gap: var(--space-2);
 }
+/* 목표 팝업의 컴팩트 카드 — 긴 제목은 말줄임하고 우측 링·분수·호버 글리프가 줄바꿈이나 넘침 없이 폭을 지킨다. */
+.commodore-edge-panel--goals .commander-tab-groups,
+.commodore-edge-panel--goals .commander-tab-list,
+.commodore-edge-panel--goals .side-bar-cluster-row--compact-objective {
+  min-width: 0;
+}
+.commodore-edge-panel--goals .side-bar-cluster-row--compact-objective .side-bar-cluster-row-aside {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
 .commodore-edge-panel .commodore-routines-empty {
   padding: var(--space-4) var(--space-2);
 }

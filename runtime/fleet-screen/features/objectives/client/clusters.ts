@@ -67,15 +67,14 @@ export function originTitleOf(objective: Objective, byId: ReadonlyMap<string, Ob
 }
 
 /** 줄 메모 — 자율 운영 중의 검토와 정체를 말한다. 줄 서명은 메모의 종류로 비교한다. */
-const NOTE_REVIEWING: ObjectiveClusterRowNote = { text: (locale) => getT(locale)("objectives.autonomy.note.reviewing"), tone: "accent" };
-const NOTE_STALLED: ObjectiveClusterRowNote = { text: (locale) => getT(locale)("objectives.autonomy.note.stalled"), tone: "warn" };
+const NOTE_REVIEWING: ObjectiveClusterRowNote = { kind: "reviewing", text: (locale) => getT(locale)("objectives.autonomy.note.reviewing"), tone: "accent" };
+const NOTE_STALLED: ObjectiveClusterRowNote = { kind: "stalled", text: (locale) => getT(locale)("objectives.autonomy.note.stalled"), tone: "warn" };
 /** 사령관이 사람에게 넘긴 항목이 선 줄 — 「내 결정」에 선 까닭(`personNote`). 대화 중심 화면에서도 줄의 상태 문구로 보인다. */
 const HANDED_NOTE = (locale: "en" | "ko") => getT(locale)("objectives.autonomy.note.handed");
 /** 구성원 실패 — 확인하지 않은 실패가 남은 동안만. 자율 운영과 상관없이 사람의 줄에 선다. 사유가 하나로 모이면 그 사유로 말한다. */
-const NOTE_MEMBER_FAILED: ObjectiveClusterRowNote = { text: (locale) => getT(locale)("objectives.note.memberFailed"), tone: "warn" };
-const NOTE_MEMBER_LIMITED: ObjectiveClusterRowNote = { text: (locale) => getT(locale)("objectives.note.memberLimited"), tone: "warn" };
-const NOTE_MEMBER_RATE_LIMITED: ObjectiveClusterRowNote = { text: (locale) => getT(locale)("objectives.note.memberRateLimited"), tone: "warn" };
-const NOTE_KEYS = new Map<ObjectiveClusterRowNote, string>([[NOTE_REVIEWING, "reviewing"], [NOTE_STALLED, "stalled"], [NOTE_MEMBER_FAILED, "member-failed"], [NOTE_MEMBER_LIMITED, "member-limited"], [NOTE_MEMBER_RATE_LIMITED, "member-rate-limited"]]);
+const NOTE_MEMBER_FAILED: ObjectiveClusterRowNote = { kind: "member-failed", text: (locale) => getT(locale)("objectives.note.memberFailed"), tone: "warn" };
+const NOTE_MEMBER_LIMITED: ObjectiveClusterRowNote = { kind: "member-limited", text: (locale) => getT(locale)("objectives.note.memberLimited"), tone: "warn" };
+const NOTE_MEMBER_RATE_LIMITED: ObjectiveClusterRowNote = { kind: "member-rate-limited", text: (locale) => getT(locale)("objectives.note.memberRateLimited"), tone: "warn" };
 const FAILURE_NOTE_TEXT = { limit_exhausted: "objectives.note.memberLimited", rate_limited: "objectives.note.memberRateLimited" } as const;
 type MemberFailureNoteKey = "objectives.note.memberFailed" | (typeof FAILURE_NOTE_TEXT)[keyof typeof FAILURE_NOTE_TEXT];
 
@@ -317,7 +316,7 @@ export function clustersOf(objectives: readonly Objective[], activity: Map<strin
   return out;
 }
 
-const rowSignature = (row: ObjectiveClusterRow | undefined) => (row ? [row.order, row.fold, row.glyph ?? "", row.today === true, row.due ?? null, row.personTurnAt ?? 0, row.personItems ?? 0, row.personNote ? resolveText(row.personNote) : "", row.commodore === true, row.progress ?? null, row.followup ?? null, row.notes?.map((note) => NOTE_KEYS.get(note) ?? "") ?? [], row.selected === true,
+const rowSignature = (row: ObjectiveClusterRow | undefined) => (row ? [row.order, row.fold, row.glyph ?? "", row.today === true, row.due ?? null, row.personTurnAt ?? 0, row.personItems ?? 0, row.personNote ? resolveText(row.personNote) : "", row.commodore === true, row.progress ?? null, row.followup ?? null, row.notes?.map((note) => note.kind ?? "") ?? [], row.selected === true,
   // 출처 글은 영어로 풀어 비교한다 — 손·행위·경과 칸이 바뀌면 글이 바뀐다(로케일 전환은 호스트가 다시 그린다).
   row.provenance?.map((part) => [resolveText(part.text), part.tone ?? ""]) ?? [], row.mark ? [row.mark.square, row.mark.emphasized === true, resolveText(row.mark.label), row.mark.toggle?.pressed ?? null, row.mark.toggle ? resolveText(row.mark.toggle.label) : ""] : null] : null);
 const resolveText = (text: LocalizedText): string => (typeof text === "string" ? text : text("en"));

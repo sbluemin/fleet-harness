@@ -113,6 +113,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
               heading={null}
               showBar={false}
               flat
+              compactObjective
               onSelect={({ objectiveId, open }) => {
                 close();
                 if (objectiveId !== null) openCommanderConversation(commodoreId, objectiveId);

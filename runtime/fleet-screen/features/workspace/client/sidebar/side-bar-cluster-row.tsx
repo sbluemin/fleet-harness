@@ -192,6 +192,23 @@ interface SideBarClusterRowProps {
    * 글리프는 스스로 초점 자리를 가지므로, 있으면 aside를 장식으로 숨기지 않는다.
    */
   readonly rowGlyphs?: ReactNode | undefined;
+  /**
+   * 컴팩트 목표 행 — 진행 막대와 보이는 상태 문구를 걷고 우측 원형 링·분수와 제목 상태색으로 표현한다.
+   * 기본값은 false이며, 사령관 행(`row.commodore`)에는 적용하지 않는다.
+   */
+  readonly compactObjective?: boolean;
+}
+
+/** 컴팩트 목표 행 제목의 시그니처 상태 톤 — 완료·검토·정체·사람 차례·활동·대기 순으로 정한다. */
+function compactObjectiveTone(row: ObjectiveClusterRow, state: ObjectiveClusterRowGlyph | ObjectiveMarkVisual) {
+  if (state === "done") return "done";
+  if (state === "review") return "review";
+  if (row.notes?.some((note) => note.kind === "stalled")) return "stalled";
+  if (row.personTurnAt !== undefined) return "awaiting";
+  if (state === "running") return "running";
+  if (state === "awaiting") return "awaiting";
+  if (state === "unseen") return "unseen";
+  return "idle";
 }
 
 export interface RowPopups {
@@ -240,10 +257,11 @@ export function clusterRowSummary(item: SideBarRowItem, locale: ConsoleLocale, t
   return { state, label, personNote, conversationLine };
 }
 
-export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onContextMenu, popups, rowGlyphs, presentation }: SideBarClusterRowProps) {
+export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onContextMenu, popups, rowGlyphs, presentation, compactObjective = false }: SideBarClusterRowProps) {
   const t = useT();
   const locale = useConsoleLocale();
   const { layout, row, anchor } = item;
+  const compact = compactObjective && !row.commodore;
   // 지휘관이나 구성원이 브라우저·컴퓨터를 쓰는 동안 상태 줄이 그 도구를 말한다.
   const useIds = presentation ? [] : rowUseIds(item);
   const localToolUse = useObjectivesToolUse(useIds);
@@ -253,6 +271,7 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
   const localActivity = useClusterRowActivity(item, presentation !== undefined);
   const activity = presentation ? presentation.activity : localActivity;
   const { state, label, personNote, conversationLine } = clusterRowSummary(item, locale, t, activity, presentation?.state);
+  const compactTone = compact ? compactObjectiveTone(row, state) : null;
   const active = selected;
   // 이름 변경 — 칩과 같은 인라인 편집이다(F2·메뉴·제목 더블클릭). 제목은 플러그인의 것이라 확정은 `row.rename` 이 지고, 선언하지 않은 줄은 편집을 열지 않는다.
   const renameRow = row.rename;
@@ -284,7 +303,7 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
       onDoubleClick={(e) => e.stopPropagation()}
     />
   );
-  const meta: { readonly key: string; readonly text: string; readonly tone?: "req" | "late" | "from" | "accent" | "warn"; readonly prov?: true }[] = [];
+  const meta: { readonly key: string; readonly text: string; readonly tone?: "req" | "late" | "from" | "accent" | "warn"; readonly prov?: true; readonly hideLead?: boolean }[] = [];
   if (personNote) meta.push({ key: "req-note", text: personNote });
   if (row.progress && row.progress.total > 0) meta.push({ key: "progress", text: `${row.progress.done}/${row.progress.total}` });
   if (row.due) meta.push({ key: "due", text: formatDue(row.due.date, locale), ...(row.due.overdue ? { tone: "late" as const } : {}) });
@@ -297,14 +316,14 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
   });
   row.notes?.forEach((note, index) => {
     const text = resolveLocalizedText(note.text, locale);
-    if (text) meta.push({ key: `note-${index}`, text, ...(note.tone ? { tone: note.tone } : {}) });
+    if (text) meta.push({ key: `note-${index}`, text, hideLead: compact && note.kind === "stalled", ...(note.tone ? { tone: note.tone } : {}) });
   });
   // 제목 끝에는 짧은 기한·주의 메모, 둘째 줄에는 게이지·분모·상태가 선다. 나머지 메타는 접근 이름이 보존한다.
   // 통합 목록의 줄은 기한이 날짜 자리에 서므로 제목 끝에 다시 적지 않는다.
   const progress = row.progress && row.progress.total > 0 ? row.progress : null;
   const headMeta = meta.flatMap((part) => (
     part.key === "due" && row.due ? [{ ...part, text: t("sidebar.row.dueShort", { date: formatDueShort(row.due.date) }) }]
-      : part.key.startsWith("note-") && part.tone === "warn" ? [part]
+      : !part.hideLead && part.key.startsWith("note-") && part.tone === "warn" ? [part]
         : []
   ));
   const rowRef = useRef<HTMLLIElement | null>(null);
@@ -346,7 +365,24 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
     : undefined;
   const titleNode = <span className="side-bar-cluster-row-title" onMouseDown={(event) => { if (event.button === 0 && pointerTypeRef.current !== "touch") event.preventDefault(); }} onDoubleClick={renameOnTitleDoubleClick}>{layout.cluster.title}</span>;
   const hasProgressButton = !!popups && !!progress;
-  const statusLine = (
+  const compactProgress = compact && progress ? (
+    hasProgressButton ? (
+      <button
+        type="button"
+        className="side-bar-cluster-row-progress"
+        aria-label={popups.progressLabel(progress.done, progress.total)}
+        aria-haspopup="dialog"
+        onClick={(event: MouseEvent<HTMLButtonElement>) => { event.stopPropagation(); popups.onProgress(event.currentTarget); }}
+      >
+        <ClusterRowProgressRing progress={progress} />
+      </button>
+    ) : (
+      <span className="side-bar-cluster-row-progress-static" aria-hidden="true">
+        <ClusterRowProgressRing progress={progress} />
+      </span>
+    )
+  ) : null;
+  const statusLine = compact ? null : (
     <span className="side-bar-cluster-row-line" aria-hidden={hasProgressButton ? undefined : true}>
       {hasProgressButton ? (
         <button
@@ -372,7 +408,7 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
       {headMeta.map((part) => <span key={part.key} className={["side-bar-cluster-row-lead", part.tone ? `is-${part.tone}` : ""].filter(Boolean).join(" ")} aria-hidden="true">{part.text}</span>)}
     </span>
     {renameLimitReached ? <span className="side-bar-cluster-row-rename-hint" role="status">{t("sidebar.chip.renameLimit", { max: MAX_TITLE })}</span> : null}
-    {hasProgressButton ? null : statusLine}
+    {compact || hasProgressButton ? null : statusLine}
   </>;
   // 편집 입력은 버튼의 자식이 아니다. 두 번째 클릭의 기본 포커스 동작이 막 연 입력을 blur/확정하지 않게 한다.
   const mainButton = rename.renaming ? <div className="side-bar-cluster-row-main">{mainContent}</div> : (
@@ -381,7 +417,14 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
       className="side-bar-cluster-row-main"
       aria-current={active ? "true" : undefined}
       aria-haspopup={onContextMenu ? "menu" : undefined}
-      aria-label={[layout.cluster.title, label, toolUseLabel ?? "", ...meta.map((part) => part.text), row.mark && !row.mark.toggle ? resolveLocalizedText(row.mark.label, locale) : ""].filter(Boolean).join(", ")}
+      aria-label={[
+        layout.cluster.title,
+        label,
+        compact && conversationLine && conversationLine !== label ? conversationLine : "",
+        toolUseLabel ?? "",
+        ...meta.map((part) => part.text),
+        row.mark && !row.mark.toggle ? resolveLocalizedText(row.mark.label, locale) : "",
+      ].filter(Boolean).join(", ")}
       onClick={open}
       onKeyDown={(event) => {
         openFromKey(event);
@@ -403,8 +446,10 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
         toolUse ? "is-tool-using" : "",
         active ? "side-bar-cluster-row--active" : "",
         "side-bar-cluster-row--conversation",
+        compact ? "side-bar-cluster-row--compact-objective" : "",
       ].filter(Boolean).join(" ")}
       data-cluster-row-id={layout.cluster.id}
+      {...(compactTone ? { "data-compact-tone": compactTone } : {})}
       {...(anchor ? { "data-side-bar-chip-id": anchor.objectiveRecord.id } : {})}
       onContextMenu={onContextMenu ? openAtCursor : undefined}
       onPointerDown={(event) => {
@@ -440,12 +485,13 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
         </span>
       )}
       {/* 본문과 상태 줄은 같은 두 행을 공유한다. 임무 단추는 본문 밖에서 상태 문구 바로 뒤에 선다. */}
-      {hasProgressButton ? <div className="workspace-cluster-row-body">{mainButton}{statusLine}</div> : mainButton}
+      {!compact && hasProgressButton ? <div className="workspace-cluster-row-body">{mainButton}{statusLine}</div> : mainButton}
       {/* 표식이 토글이면 칸 안에 버튼이 서므로 칸 전체를 숨기지 않는다 — 장식인 표식만 숨긴다.
-          행 글리프(우측 카드)가 있으면 그 안에 초점 자리가 있으므로 칸을 숨기지 않는다. */}
-      <span className="side-bar-cluster-row-aside" {...(row.mark?.toggle || rowGlyphs || computerOperators.length > 0 ? {} : { "aria-hidden": true })}>
-        {/* rowGlyphs는 :hover/:focus-within에서 display:none→inline-flex로 폭이 늘어난다. 개별 중지 버튼을 뒤에 두어야 클릭 중 가로 이동하지 않는다. */}
+          행 글리프(우측 카드)·컴팩트 임무 단추가 있으면 그 안에 초점 자리가 있으므로 칸을 숨기지 않는다. */}
+      <span className="side-bar-cluster-row-aside" {...(row.mark?.toggle || rowGlyphs || computerOperators.length > 0 || (compact && hasProgressButton) ? {} : { "aria-hidden": true })}>
+        {/* rowGlyphs는 :hover/:focus-within에서 display:none→inline-flex로 폭이 늘어난다. 링·개별 중지 버튼을 뒤에 두어야 클릭 중 가로 이동하지 않는다. */}
         {rowGlyphs}
+        {compactProgress}
         {computerOperators.map((operator) => {
           const target = operatorTargetLabel(item, operator, t);
           return <ComputerUseStopButton key={operator.id} operatorId={operator.id} target={target} {...(computerOperators.length > 1 ? { prefix: target } : {})} />;
@@ -539,6 +585,45 @@ export function ClusterRowProgress({ progress }: { readonly progress: ObjectiveC
   if (!progress || progress.total <= 0) return null;
   return <>
     <span className={`side-bar-cluster-row-gauge${progress.done >= progress.total ? " is-complete" : ""}`}><span style={{ width: `${Math.max(0, Math.min(100, progress.done / progress.total * 100))}%` }} /></span>
+    <span className="side-bar-cluster-row-fraction">{progress.done}/{progress.total}</span>
+  </>;
+}
+
+const COMPACT_RING_RADIUS = 7.5;
+const COMPACT_RING_CIRCUMFERENCE = 2 * Math.PI * COMPACT_RING_RADIUS;
+
+/** 컴팩트 목표 행의 우측 원형 진행 링과 완료/전체 분수 — 쿼터 링과 같은 SVG 호 문법을 따른다. */
+function ClusterRowProgressRing({ progress }: { readonly progress: ObjectiveClusterRow["progress"] | null }) {
+  if (!progress || progress.total <= 0) return null;
+  const ratio = Math.max(0, Math.min(1, progress.done / progress.total));
+  const complete = progress.done >= progress.total;
+  const offset = COMPACT_RING_CIRCUMFERENCE * (1 - ratio);
+  return <>
+    <span
+      className={`side-bar-cluster-row-ring${complete ? " is-complete" : ""}`}
+      aria-hidden="true"
+    >
+      <svg className="side-bar-cluster-row-ring-svg" viewBox="0 0 20 20">
+        <circle
+          className="side-bar-cluster-row-ring-track"
+          cx="10"
+          cy="10"
+          r={COMPACT_RING_RADIUS}
+          strokeWidth="2.1"
+        />
+        {ratio > 0 ? (
+          <circle
+            className="side-bar-cluster-row-ring-arc"
+            cx="10"
+            cy="10"
+            r={COMPACT_RING_RADIUS}
+            strokeWidth="2.2"
+            strokeDasharray={COMPACT_RING_CIRCUMFERENCE.toFixed(2)}
+            strokeDashoffset={offset.toFixed(2)}
+          />
+        ) : null}
+      </svg>
+    </span>
     <span className="side-bar-cluster-row-fraction">{progress.done}/{progress.total}</span>
   </>;
 }
