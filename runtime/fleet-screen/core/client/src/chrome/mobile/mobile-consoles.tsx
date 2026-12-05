@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode, type RefObject } from "react";
-import type { ConsoleRosterCommander, ConsoleRosterCommodore, ConsoleRosterRun } from "@fleet-console/protocol/desktop/console-section";
+import type { ConsoleRosterCommodore, ConsoleRosterRun } from "@fleet-console/protocol/desktop/console-section";
 
 import { commodoreListLoaded, selectMobileCommodore, useCommodoreList } from "../../../../../features/commodore/client/commodore-list.js";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
@@ -39,7 +39,6 @@ import { setMobileDestination, setMobileListTheater, setMobileReturnDestination 
  */
 
 const FOLDED_KEY = "fleet-console.mobile-console-folded";
-const CHIP_LIMIT = 3;
 
 /** 홈 사령관 열기 — 홈 행·서버 간 도착 이동이 같은 길을 쓴다. */
 export function openMobileHomeCommodore(commodore: ConsoleCommodoreSummary): void {
@@ -263,10 +262,6 @@ function rosterMongleState(run: ConsoleRosterRun): MongleState {
   return run === "working" ? "running" : run === "waiting" ? "awaiting" : "idle";
 }
 
-function chipTone(run: ConsoleRosterRun): "awaiting" | "running" | "idle" {
-  return run === "working" ? "running" : run === "waiting" ? "awaiting" : "idle";
-}
-
 function MobileInactiveServerSection({
   store,
   folded,
@@ -286,9 +281,9 @@ function MobileInactiveServerSection({
   const isStopped = status === "closed" || status === "unauthorized" || status === "incompatible";
   const dim = status === "closed" && rows.length > 0;
 
-  const open = (commodore: ConsoleRosterCommodore, commander: ConsoleRosterCommander | null) => {
+  const open = (commodore: ConsoleRosterCommodore) => {
     if (!runtime) return;
-    requestServerJump(runtime.servers, store, { commodoreId: commodore.id, commanderId: commander?.id ?? null });
+    requestServerJump(runtime.servers, store, { commodoreId: commodore.id });
   };
 
   const render = (commodore: ConsoleRosterCommodore) => (
@@ -397,56 +392,29 @@ function MobileRosterSections({ sections, unsectionedCollapsed, rows, render }: 
   </>;
 }
 
-/** 다른 서버의 사령관 한 줄 — 홈 사령관 행과 같은 모양(아바타 외형·run·미리보기·진행 목표 칩). */
+/** 다른 서버의 사령관 한 줄 — 홈 사령관 행과 같은 모양(아바타 외형·run·미리보기). */
 function MobileRosterRow({ consoleId, commodore, onOpen }: {
   readonly consoleId: string;
   readonly commodore: ConsoleRosterCommodore;
-  readonly onOpen: (commodore: ConsoleRosterCommodore, commander: ConsoleRosterCommander | null) => void;
+  readonly onOpen: (commodore: ConsoleRosterCommodore) => void;
 }) {
   const t = useT();
   const look = commodore.look ?? { base: fallbackMongleBase(commodoreAvatarKey(commodore.id)), tone: null };
   const tone = look.tone !== null && isIdentityTone(look.tone) ? look.tone : null;
-  const commanders = commodore.commanders ?? [];
-  const extra = Math.max(0, commanders.length - CHIP_LIMIT) + (commodore.moreCommanders ?? 0);
   return (
-    <div className="mobile-home-commodore-item">
-      <button
-        type="button"
-        data-press="r1"
-        className="mobile-conv-row is-commodore"
-        data-roster-console={consoleId}
-        data-roster-commodore={commodore.id}
-        onClick={() => onOpen(commodore, null)}
-      >
-        <span className="mobile-conv-row-av"><MongleAvatar base={look.base} tone={tone} role="commodore" state={rosterMongleState(commodore.run)} size={52} label="" decorative /></span>
-        <span className="mobile-conv-row-copy">
-          <span className="mobile-conv-row-top"><span className="mobile-conv-row-title">{commodore.name}</span></span>
-          <span className="mobile-conv-row-sub">{commodore.preview?.trim() || t("mobile.home.noMessage")}</span>
-        </span>
-      </button>
-      {commanders.length > 0 ? (
-        <div className="mobile-home-obj-chips">
-          {commanders.slice(0, CHIP_LIMIT).map((commander) => {
-            const chip = chipTone(commander.run);
-            return (
-              <button
-                key={commander.id}
-                type="button"
-                data-press="r1"
-                className="mobile-home-obj-chip"
-                data-tone={chip}
-                data-roster-commander={commander.id}
-                onClick={() => onOpen(commodore, commander)}
-              >
-                <span className={`mobile-home-obj-dot is-${chip}`} aria-hidden="true" />
-                <span className="mobile-home-obj-title">{commander.title}</span>
-                {commander.total > 0 ? <span className="mobile-home-obj-prog">{`${commander.done}/${commander.total}`}</span> : null}
-              </button>
-            );
-          })}
-          {extra > 0 ? <span className="mobile-home-obj-chip is-more">{t("mobile.consoles.moreCommanders", { count: String(extra) })}</span> : null}
-        </div>
-      ) : null}
-    </div>
+    <button
+      type="button"
+      data-press="r1"
+      className="mobile-conv-row is-commodore"
+      data-roster-console={consoleId}
+      data-roster-commodore={commodore.id}
+      onClick={() => onOpen(commodore)}
+    >
+      <span className="mobile-conv-row-av"><MongleAvatar base={look.base} tone={tone} role="commodore" state={rosterMongleState(commodore.run)} size={52} label="" decorative /></span>
+      <span className="mobile-conv-row-copy">
+        <span className="mobile-conv-row-top"><span className="mobile-conv-row-title">{commodore.name}</span></span>
+        <span className="mobile-conv-row-sub">{commodore.preview?.trim() || t("mobile.home.noMessage")}</span>
+      </span>
+    </button>
   );
 }

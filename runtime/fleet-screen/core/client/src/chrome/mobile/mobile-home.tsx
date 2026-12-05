@@ -1,7 +1,7 @@
 import { useMemo, useRef } from "react";
 import { useChromeHeightProperty } from "@fleet-console/ui/react";
 
-import { commodoreListLoaded, commodoreSectionLabel, selectMobileCommodore, useCommodoreList, useSidebarOrder } from "../../../../../features/commodore/client/commodore-list.js";
+import { commodoreListLoaded, commodoreSectionLabel, useCommodoreList, useSidebarOrder } from "../../../../../features/commodore/client/commodore-list.js";
 import { openTaskforce, TaskforceStack } from "../../../../../features/commodore/client/taskforce/taskforce.js";
 import { useTaskforceExperiment, useTaskforces } from "../../../../../features/commodore/client/taskforce/state.js";
 import type { TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
@@ -99,7 +99,7 @@ function liveCommodoreState(chips: readonly HomeObjectiveChip[]): MongleState {
 
 /**
  * 홈 — 통합 지휘 허브(메신저형). 머리(Console 전환 알약 · 설정 · +), 최상단 확인 필요 스트립,
- * 사령관 행(실시간 상태 아바타 · 이름 · 마지막 말 · 1탭 인라인 지휘관 칩), 아래 통합 독(보관함/바로가기 · 통합 검색).
+ * 사령관 행(실시간 상태 아바타 · 이름 · 마지막 말), 아래 통합 독(보관함/바로가기 · 통합 검색).
  */
 export function MobileHome({ state }: { readonly state: ConsoleState }) {
   const t = useT();
@@ -118,7 +118,7 @@ export function MobileHome({ state }: { readonly state: ConsoleState }) {
   const shownDestinations = useMobileDestinationBindings(bindings, mobileHomeCommodoreId());
   const featured = featuredDestinationBinding(shownDestinations);
   const extraShortcuts = shownDestinations.filter((binding) => binding !== featured && isChipDestination(binding)).length + mobilePluginRows(bindings).length;
-  // 사령관별 인라인 목표 칩(시작 전·완료는 지휘판으로 통합하고 진행·검토 중인 지휘관만 표시, 최대 3개).
+  // 아바타 상태에 반영할 진행·검토 중 목표를 사령관별로 모은다.
   const chipsByCommodore = useMemo(() => {
     const map = new Map<string, HomeObjectiveChip[]>();
     for (const cluster of clusters) {
@@ -172,16 +172,6 @@ export function MobileHome({ state }: { readonly state: ConsoleState }) {
           : "reconnecting";
   const fallbackName = t("sidebar.commodore.fallback");
   const open = openMobileHomeCommodore;
-  const openChipObjective = (commodore: ConsoleCommodoreSummary, cluster: ObjectiveCluster) => {
-    setMobileReturnDestination(null);
-    selectMobileCommodore(commodore.commodoreId);
-    if (cluster.root) {
-      setMobileDestination({ kind: "home" });
-      focusObjective(cluster.root);
-    } else {
-      cluster.open?.();
-    }
-  };
   // 머리는 목록 위에 떠 있다 — 목록이 그 높이(`--m-screen-head`)만큼 위를 비운다.
   const listRef = useRef<HTMLElement>(null);
   const headRef = useRef<HTMLElement>(null);
@@ -321,7 +311,6 @@ export function MobileHome({ state }: { readonly state: ConsoleState }) {
                 chips={(chipsByCommodore.get(face.id) ?? []).slice(0, HOME_OBJECTIVE_CHIP_LIMIT)}
                 time={time}
                 onOpen={() => open(face.commodore)}
-                onOpenObjective={(cluster) => openChipObjective(face.commodore, cluster)}
               />
             : <HomeTaskforceRow key={face.id} taskforce={face.taskforce} time={time} onOpen={() => openTaskforce(face.id)} />);
           if (bucket.id === undefined) return rows;
@@ -382,66 +371,45 @@ function HomeTaskforceRow({ taskforce, time, onOpen }: {
 }
 
 /**
- * 사령관 한 줄 — 실시간 상태 아바타, 누르면 그 사령관의 대화, 아래 인라인 지휘관 칩은 1탭으로 해당 목표 직행.
+ * 사령관 한 줄 — 실시간 상태 아바타, 누르면 그 사령관의 대화.
  * 길게 누르면(터치·펜) 그 사령관의 동작 시트(설정 · 이름과 모양 · 섹션 이동 · 삭제)를 연다.
  */
-function HomeCommodoreRow({ commodore, name, chips, time, onOpen, onOpenObjective }: {
+function HomeCommodoreRow({ commodore, name, chips, time, onOpen }: {
   readonly commodore: ConsoleCommodoreSummary;
   readonly name: string;
   readonly chips: readonly HomeObjectiveChip[];
   readonly time: (timestamp: number) => string;
   readonly onOpen: () => void;
-  readonly onOpenObjective: (cluster: ObjectiveCluster) => void;
 }) {
   const t = useT();
   const avatarState = liveCommodoreState(chips);
   const openActions = () => pushMobileSheet({ kind: "custom", render: (dismiss) => <CommodoreRowActions commodoreId={commodore.commodoreId} label={name} alias={commodore.alias ?? ""} onClose={dismiss} /> });
   const longPress = useLongPress<HTMLButtonElement>(openActions);
   return (
-    <div className="mobile-home-commodore-item">
-      <button
-        type="button"
-        data-press="r1"
-        className="mobile-conv-row is-commodore"
-        data-commodore-id={commodore.commodoreId}
-        onPointerDown={longPress.onPointerDown}
-        onPointerMove={longPress.onPointerMove}
-        onPointerUp={longPress.onPointerUp}
-        onPointerCancel={longPress.onPointerCancel}
-        onContextMenu={(event) => {
-          event.preventDefault();
-          if (longPress.claimContextMenu(event)) return;
-          openActions();
-        }}
-        onClick={onOpen}
-      >
-        <span className="mobile-conv-row-av"><KeyedAvatar avatarKey={commodoreAvatarKey(commodore.commodoreId)} role="commodore" state={avatarState} size={52} label="" decorative /></span>
-        <span className="mobile-conv-row-copy">
-          <span className="mobile-conv-row-top">
-            <span className="mobile-conv-row-title">{name}</span>
-            {commodore.last ? <span className="mobile-conv-row-aside">{time(commodore.last.at)}</span> : null}
-          </span>
-          <span className="mobile-conv-row-sub">{commodore.last?.text ?? t("mobile.home.noMessage")}</span>
+    <button
+      type="button"
+      data-press="r1"
+      className="mobile-conv-row is-commodore"
+      data-commodore-id={commodore.commodoreId}
+      onPointerDown={longPress.onPointerDown}
+      onPointerMove={longPress.onPointerMove}
+      onPointerUp={longPress.onPointerUp}
+      onPointerCancel={longPress.onPointerCancel}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        if (longPress.claimContextMenu(event)) return;
+        openActions();
+      }}
+      onClick={onOpen}
+    >
+      <span className="mobile-conv-row-av"><KeyedAvatar avatarKey={commodoreAvatarKey(commodore.commodoreId)} role="commodore" state={avatarState} size={52} label="" decorative /></span>
+      <span className="mobile-conv-row-copy">
+        <span className="mobile-conv-row-top">
+          <span className="mobile-conv-row-title">{name}</span>
+          {commodore.last ? <span className="mobile-conv-row-aside">{time(commodore.last.at)}</span> : null}
         </span>
-      </button>
-      {chips.length > 0 ? (
-        <div className="mobile-home-obj-chips">
-          {chips.map(({ cluster, tone, progress }) => (
-            <button
-              key={cluster.id}
-              type="button"
-              data-press="r1"
-              className="mobile-home-obj-chip"
-              data-tone={tone}
-              onClick={() => onOpenObjective(cluster)}
-            >
-              <span className={`mobile-home-obj-dot is-${tone}`} aria-hidden="true" />
-              <span className="mobile-home-obj-title">{cluster.title}</span>
-              {progress ? <span className="mobile-home-obj-prog">{progress}</span> : null}
-            </button>
-          ))}
-        </div>
-      ) : null}
-    </div>
+        <span className="mobile-conv-row-sub">{commodore.last?.text ?? t("mobile.home.noMessage")}</span>
+      </span>
+    </button>
   );
 }
