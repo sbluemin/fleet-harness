@@ -99,7 +99,10 @@ export function unwrapAntigravityLazyRuntimeEvent(
   if (event.kind !== "tool-start" && event.kind !== "history-tool") return event;
   const { tool } = event.call;
   if (tool.source !== "mcp" || tool.server !== binding.serverName || tool.name !== "use_tool") return event;
-  const parsed = parseUseToolArgs(event.input);
+  if (!isPlainObject(event.input)) return event;
+  // ACP는 도구로 보낸 인자와 별개인 표시용 toolSummary를 rawInput에 함께 돌려준다.
+  const { toolSummary: _summary, ...callArgs } = event.input;
+  const parsed = parseUseToolArgs(callArgs);
   if (!parsed.ok) return event;
   const { name, server: requestedServer, forwardedArgs } = parsed.value;
   if (!SAFE_SEGMENT.test(name)) return event;
