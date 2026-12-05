@@ -35,6 +35,7 @@ export interface CompanionOverlayStageProps {
   readonly commodoreGifts?: WorldCommodoreGifts | undefined;
   readonly callbacks?: CompanionOverlayHostCallbacks | undefined;
   readonly onSourceReady?: ((source: CompanionCommodoreSource | null) => void) | undefined;
+  readonly onRuntimeReady?: ((runtime: Companion3dRuntimeHandle | null) => void) | undefined;
 }
 
 export function CompanionOverlayStage({
@@ -48,6 +49,7 @@ export function CompanionOverlayStage({
   commodoreGifts,
   callbacks,
   onSourceReady,
+  onRuntimeReady,
 }: CompanionOverlayStageProps) {
   const t = getCompanionT(locale);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -57,6 +59,8 @@ export function CompanionOverlayStage({
   callbacksRef.current = callbacks;
   const onSourceReadyRef = useRef<((source: CompanionCommodoreSource | null) => void) | undefined>(onSourceReady);
   onSourceReadyRef.current = onSourceReady;
+  const onRuntimeReadyRef = useRef<((runtime: Companion3dRuntimeHandle | null) => void) | undefined>(onRuntimeReady);
+  onRuntimeReadyRef.current = onRuntimeReady;
   const workAreaRef = useRef<CompanionWorkArea>(workArea);
   workAreaRef.current = workArea;
 
@@ -99,6 +103,7 @@ export function CompanionOverlayStage({
       },
     });
     runtimeRef.current = runtime;
+    onRuntimeReadyRef.current?.(runtime);
 
     const source = createCompanionCommodoreSource({
       homeConnectionId: initial.homeConnectionId,
@@ -217,6 +222,7 @@ export function CompanionOverlayStage({
       canvas.removeEventListener("contextmenu", onCanvasContextMenu);
       releasePointerCaptureSafe(capturedPointerId);
       setIsDraggingActor(false);
+      onRuntimeReadyRef.current?.(null);
       onSourceReadyRef.current?.(null);
       source.dispose();
       sourceRef.current = null;
@@ -288,6 +294,7 @@ export interface CompanionOverlayMountOptions {
 export interface CompanionOverlayMountHandle {
   update(patch: Partial<CompanionOverlayMountState>): void;
   invalidateAppearance(kind: CompanionAppearanceInvalidationKind): void;
+  syncExternalPointer(pointer: { readonly x: number; readonly y: number } | null): void;
   getPerfStats(): CompanionRenderPerfStats | null;
   unmount(): void;
 }
@@ -300,7 +307,9 @@ export function mountCompanionOverlay(
   let state: CompanionOverlayMountState = { ...initialState };
   let unmounted = false;
   let activeSource: CompanionCommodoreSource | null = null;
+  let activeRuntime: Companion3dRuntimeHandle | null = null;
   const pendingInvalidations = new Set<CompanionAppearanceInvalidationKind>();
+  let pendingExternalPointer: { readonly value: { readonly x: number; readonly y: number } | null } | null = null;
   const root: Root = createRoot(container);
 
   const handleSourceReady = (source: CompanionCommodoreSource | null): void => {
@@ -310,6 +319,15 @@ export function mountCompanionOverlay(
         source.invalidateAppearance(kind);
       }
       pendingInvalidations.clear();
+    }
+  };
+
+  const handleRuntimeReady = (runtime: Companion3dRuntimeHandle | null): void => {
+    activeRuntime = runtime;
+    if (runtime && pendingExternalPointer !== null) {
+      const pending = pendingExternalPointer;
+      pendingExternalPointer = null;
+      runtime.syncExternalPointer(pending.value);
     }
   };
 
@@ -327,6 +345,7 @@ export function mountCompanionOverlay(
         commodoreGifts={state.commodoreGifts}
         callbacks={options.callbacks}
         onSourceReady={handleSourceReady}
+        onRuntimeReady={handleRuntimeReady}
       />,
     );
   };
@@ -347,6 +366,14 @@ export function mountCompanionOverlay(
         pendingInvalidations.add(kind);
       }
     },
+    syncExternalPointer(pointer) {
+      if (unmounted) return;
+      if (activeRuntime) {
+        activeRuntime.syncExternalPointer(pointer);
+      } else {
+        pendingExternalPointer = { value: pointer };
+      }
+    },
     getPerfStats() {
       if (typeof window === "undefined") return null;
       return window.__fleetCompanionPerf?.() ?? null;
@@ -355,7 +382,9 @@ export function mountCompanionOverlay(
       if (unmounted) return;
       unmounted = true;
       activeSource = null;
+      activeRuntime = null;
       pendingInvalidations.clear();
+      pendingExternalPointer = null;
       root.unmount();
     },
   };

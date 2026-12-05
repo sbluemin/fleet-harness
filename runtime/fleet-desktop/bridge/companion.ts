@@ -48,6 +48,14 @@ export interface CompanionAnchor {
   readonly y: number;
 }
 
+/**
+ * macOS 비활성 오버레이(`focusable: false`, `setIgnoreMouseEvents(true, { forward: true })`)에
+ * 전달하는 오버레이 로컬 DIP 포인터 위치. 오버레이 영역 밖이거나 대화 창에 가려지면 `inside: false`다.
+ */
+export type CompanionOverlayPointerState =
+  | { readonly inside: true; readonly x: number; readonly y: number }
+  | { readonly inside: false };
+
 export interface CompanionStateSnapshot {
   readonly enabled: boolean;
   readonly overlayVisible: boolean;
@@ -309,6 +317,15 @@ export const COMPANION_BRIDGE_EVENTS = {
     "companionAppearanceInvalidated",
     { readonly kind: CompanionAppearanceInvalidationKind }
   >,
+  "companion.pointerChanged": {
+    topic: "companion.pointerChanged",
+    subscribeMethod: "companionPointerChanged",
+    audience: ["companion-overlay"],
+  } as BridgeEventSpec<
+    "companion.pointerChanged",
+    "companionPointerChanged",
+    CompanionOverlayPointerState
+  >,
 } as const;
 
 /** 오버레이 문서(`companion-overlay.html`)의 `window.fleetDesktop` 축소 표면. */
@@ -329,6 +346,7 @@ export interface CompanionOverlayPreloadApi {
     companionLocaleChanged(listener: (payload: { readonly locale: string }) => void): () => void;
     companionCommodoreGiftsChanged(listener: (payload: { readonly commodoreGifts: WorldCommodoreGifts }) => void): () => void;
     companionAppearanceInvalidated(listener: (payload: { readonly kind: CompanionAppearanceInvalidationKind }) => void): () => void;
+    companionPointerChanged(listener: (payload: CompanionOverlayPointerState) => void): () => void;
   };
 }
 
