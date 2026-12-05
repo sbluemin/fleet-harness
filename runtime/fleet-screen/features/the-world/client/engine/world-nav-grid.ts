@@ -36,17 +36,17 @@ export interface WorldNavGrid {
   hasLineOfSight(ax: number, az: number, bx: number, bz: number, avoidTight?: boolean): boolean;
   /**
    * 0-GC A* 경로 탐색 + String-Pulling 스무딩.
-   * 반환 배열은 호출마다 새로 쓰이는 웨이포인트 목록(최대 24개)이다.
+   * 반환 배열은 호출마다 새로 쓰이는 웨이포인트 목록(최대 40개)이다.
    */
   findPath(startX: number, startZ: number, goalX: number, goalZ: number): NavPoint[];
 }
 
-const HALF_EXTENT = 78.0;
-const CELL_SIZE = 0.85;
-const GRID_DIM = Math.ceil((HALF_EXTENT * 2) / CELL_SIZE); // 184
-const CELL_COUNT = GRID_DIM * GRID_DIM; // 33,856
+const HALF_EXTENT = 174.0;
+const CELL_SIZE = 1.30;
+const GRID_DIM = Math.ceil((HALF_EXTENT * 2) / CELL_SIZE); // 268
+const CELL_COUNT = GRID_DIM * GRID_DIM; // 71,824
 const NPC_NAV_RADIUS = 0.56;
-const MAX_ASTAR_POPS = 4200;
+const MAX_ASTAR_POPS = 9000;
 
 // 8방향 이웃 오프셋 (상하좌우 cost×10, 대각선 cost×14)
 const DIR_DX = [1, -1, 0, 0, 1, 1, -1, -1] as const;
@@ -67,7 +67,7 @@ export function createWorldNavGrid(): WorldNavGrid {
   const closedStamp = new Uint32Array(CELL_COUNT);
   const heapCells = new Int32Array(CELL_COUNT);
   const heapF = new Int32Array(CELL_COUNT);
-  const rawPathCells = new Int32Array(512);
+  const rawPathCells = new Int32Array(1024);
   let stampSeq = 1;
 
   const worldToGrid = (w: number): number => {
@@ -423,7 +423,7 @@ export function createWorldNavGrid(): WorldNavGrid {
       return [{ x: gxW, z: gzW }];
     }
 
-    // 경로 역추적 (최대 512 셀)
+    // 경로 역추적 (최대 1024 셀)
     let rawLen = 0;
     let trace = endIdx;
     while (trace !== -1 && trace !== startIdx && rawLen < rawPathCells.length) {
@@ -441,7 +441,7 @@ export function createWorldNavGrid(): WorldNavGrid {
     let anchorZ = sz;
     // rawPathCells[rawLen - 1] 이 시작점 다음 첫 셀, rawPathCells[0] 이 도착점
     let cursor = rawLen - 1;
-    while (cursor >= 0 && smoothed.length < 22) {
+    while (cursor >= 0 && smoothed.length < 40) {
       // 가장 멀리 직선 시야가 트인 셀을 탐욕적으로 선택
       let furthest = cursor;
       for (let probe = 0; probe < cursor; probe += 1) {

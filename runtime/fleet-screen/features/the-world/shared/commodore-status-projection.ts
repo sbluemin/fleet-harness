@@ -84,6 +84,12 @@ export interface CommodoreStatusInput {
   readonly run?: Pick<CommodoreRunStatus, "phase" | "step"> | null | undefined;
   readonly openAsksCount?: number | undefined;
   readonly hasQueuedMessages?: boolean | undefined;
+  /** 소속 진행 중 목표 또는 라이브 작업 티커가 활성인지 여부 (더 월드 투영 보조). */
+  readonly hasActiveObjective?: boolean | undefined;
+  /** 소속 목표 중 검토·사람 확인 대기 항목이 있는지 여부 (더 월드 투영 보조). */
+  readonly hasObjectiveAttention?: boolean | undefined;
+  /** 소속 진행 중 목표의 라이브 작업 단계 (사령관 자체 `run.step`이 비었을 때 사용). */
+  readonly objectiveWorkStep?: CommodoreRunStep | string | null | undefined;
 }
 
 export interface ResolvedCommodoreStatus {
@@ -101,18 +107,24 @@ export interface ResolvedCommodoreStatus {
 }
 
 /**
- * 사령관 실행 상태(`run`), 열린 질문 수(`openAsksCount`), 대기 메시지 여부(`hasQueuedMessages`)를
- * 단일 진실원 규칙으로 투영한다.
+ * 사령관 실행 상태(`run`), 열린 질문 수(`openAsksCount`), 대기 메시지 여부(`hasQueuedMessages`),
+ * 소속 진행/검토 목표 상태를 단일 진실원 규칙으로 투영한다.
  */
 export function resolveCommodoreStatus(input: CommodoreStatusInput): ResolvedCommodoreStatus {
   const openAsksCount = Math.max(0, input.openAsksCount ?? 0);
   const phase = input.run?.phase ?? "idle";
-  const isRunning = phase === "turn";
+  const isTurnRunning = phase === "turn";
+  const hasActiveObjective = input.hasActiveObjective === true;
+  const isRunning = isTurnRunning || hasActiveObjective;
   const isRetrying = phase === "retrying";
   const isError = phase === "error" || isRetrying;
   const isQueued = input.hasQueuedMessages === true;
-  const needsAttention = openAsksCount > 0;
-  const rawStep = isRunning && isCommodoreRunStep(input.run?.step) ? input.run.step : null;
+  const needsAttention = openAsksCount > 0 || input.hasObjectiveAttention === true;
+  const rawStep = isTurnRunning && isCommodoreRunStep(input.run?.step)
+    ? input.run.step
+    : hasActiveObjective && isCommodoreRunStep(input.objectiveWorkStep)
+      ? input.objectiveWorkStep
+      : null;
 
   let kind: CommodoreStatusKind;
   let mongleState: MongleState;

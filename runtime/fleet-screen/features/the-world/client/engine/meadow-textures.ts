@@ -25,6 +25,10 @@ export interface MeadowTexturePack {
   readonly barkBump: CanvasTexture;
   readonly stoneMap: CanvasTexture;
   readonly stoneBump: CanvasTexture;
+  readonly villageFlagstoneMap: CanvasTexture;
+  readonly villageFlagstoneBump: CanvasTexture;
+  readonly villageGravelMap: CanvasTexture;
+  readonly villageGravelBump: CanvasTexture;
   readonly roofMap: CanvasTexture;
   readonly roofBump: CanvasTexture;
   readonly foliageMap: CanvasTexture;
@@ -455,13 +459,221 @@ function buildFoliagePair(): [CanvasTexture, CanvasTexture] {
   ];
 }
 
+function buildVillageFlagstonePair(): [CanvasTexture, CanvasTexture] {
+  const size = 512;
+  const [cCol, ctxC] = makeCanvas(size);
+  const [cBmp, ctxB] = makeCanvas(size);
+  const rng = mulberry32(911);
+
+  // 따뜻한 다져진 흙·모래 줄눈 바탕 + 은은한 잔자갈·이끼 점묘
+  ctxC.fillStyle = "#9d947f";
+  ctxC.fillRect(0, 0, size, size);
+  ctxB.fillStyle = "#2a2a2a";
+  ctxB.fillRect(0, 0, size, size);
+
+  for (let i = 0; i < 900; i += 1) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const r = 1.2 + rng() * 2.4;
+    const moss = rng() < 0.22;
+    ctxC.fillStyle = moss
+      ? `rgba(104, 134, 84, ${(0.18 + rng() * 0.20).toFixed(2)})`
+      : rng() > 0.5
+        ? "rgba(216, 206, 184, 0.24)"
+        : "rgba(92, 82, 68, 0.24)";
+    ctxC.beginPath();
+    ctxC.arc(x, y, r, 0, Math.PI * 2);
+    ctxC.fill();
+  }
+
+  // 자연스럽게 어긋난 따뜻한 라임스톤·사암 판석 코스 (6행 × 5열)
+  const rows = 6;
+  const rowH = size / rows;
+  const stoneTones = [
+    [214, 205, 186],
+    [204, 196, 178],
+    [194, 188, 174],
+    [220, 211, 192],
+    [186, 182, 170],
+  ] as const;
+
+  for (let r = 0; r < rows; r += 1) {
+    const y0 = r * rowH;
+    const cols = 4 + (r % 2);
+    const baseW = size / cols;
+    const rowShift = ((r * 0.37) % 1) * baseW;
+    for (let c = -1; c <= cols; c += 1) {
+      const jitterW = (rng() - 0.5) * 14;
+      const x0 = c * baseW + rowShift + jitterW * 0.3;
+      const w = baseW - 11 + jitterW * 0.25;
+      const h = rowH - 11 + (rng() - 0.5) * 5;
+      const padX = 5.5;
+      const padY = 5.5;
+      const rad = 10 + rng() * 8;
+      const base = stoneTones[Math.floor(rng() * stoneTones.length)]!;
+      const delta = Math.round((rng() - 0.5) * 18);
+      const cr = Math.min(242, Math.max(150, base[0] + delta));
+      const cg = Math.min(238, Math.max(146, base[1] + delta));
+      const cb = Math.min(226, Math.max(134, base[2] + delta));
+
+      // 판석 어두운 줄눈 그림자
+      ctxC.fillStyle = "rgba(68, 62, 50, 0.42)";
+      ctxC.beginPath();
+      ctxC.roundRect(x0 + padX + 2, y0 + padY + 2.5, Math.max(16, w), Math.max(16, h), rad);
+      ctxC.fill();
+
+      // 판석 본체 (상단 부드러운 햇빛 그라데이션)
+      const g = ctxC.createLinearGradient(x0, y0, x0 + w, y0 + h);
+      g.addColorStop(0, `rgb(${Math.min(248, cr + 10)}, ${Math.min(244, cg + 9)}, ${Math.min(234, cb + 8)})`);
+      g.addColorStop(1, `rgb(${Math.max(132, cr - 12)}, ${Math.max(128, cg - 12)}, ${Math.max(118, cb - 10)})`);
+      ctxC.fillStyle = g;
+      ctxC.beginPath();
+      ctxC.roundRect(x0 + padX, y0 + padY, Math.max(16, w), Math.max(16, h), rad);
+      ctxC.fill();
+
+      // 판석 외곽 부드러운 테두리
+      ctxC.strokeStyle = "rgba(92, 84, 70, 0.36)";
+      ctxC.lineWidth = 2.0;
+      ctxC.stroke();
+
+      // 대응 범프 맵 (높은 판석면 + 깊은 줄눈)
+      const bVal = Math.round(176 + (rng() - 0.5) * 34);
+      ctxB.fillStyle = `rgb(${bVal}, ${bVal}, ${bVal})`;
+      ctxB.beginPath();
+      ctxB.roundRect(x0 + padX, y0 + padY, Math.max(16, w), Math.max(16, h), rad);
+      ctxB.fill();
+    }
+  }
+
+  // 판석 위 미세 석재 결·풍화 점묘
+  for (let i = 0; i < 2200; i += 1) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const bright = rng() > 0.48;
+    ctxC.fillStyle = bright ? "rgba(255, 250, 238, 0.14)" : "rgba(74, 68, 56, 0.14)";
+    ctxC.fillRect(x, y, 2.4, 2.4);
+    ctxB.fillStyle = bright ? "rgba(225, 225, 225, 0.18)" : "rgba(65, 65, 65, 0.20)";
+    ctxB.fillRect(x, y, 2.2, 2.2);
+  }
+
+  return [
+    finalizeTexture(cCol, 1, 1, true),
+    finalizeTexture(cBmp, 1, 1, false),
+  ];
+}
+
+function buildVillageGravelPair(): [CanvasTexture, CanvasTexture] {
+  const size = 512;
+  const [cCol, ctxC] = makeCanvas(size);
+  const [cBmp, ctxB] = makeCanvas(size);
+  const rng = mulberry32(977);
+
+  // 따뜻한 다져진 흙길·강자갈 바탕
+  ctxC.fillStyle = "#c2b497";
+  ctxC.fillRect(0, 0, size, size);
+  ctxB.fillStyle = "#5c5c5c";
+  ctxB.fillRect(0, 0, size, size);
+
+  // 부드러운 흙 톤 얼룩 패치
+  for (let i = 0; i < 95; i += 1) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const r = 18 + rng() * 44;
+    const warm = rng() > 0.45;
+    drawWrapped(size, x, y, r + 4, (px, py) => {
+      const g = ctxC.createRadialGradient(px, py, 2, px, py, r);
+      g.addColorStop(0, warm ? "rgba(182, 162, 128, 0.26)" : "rgba(148, 154, 124, 0.18)");
+      g.addColorStop(1, "rgba(182, 162, 128, 0.0)");
+      ctxC.fillStyle = g;
+      ctxC.beginPath();
+      ctxC.arc(px, py, r, 0, Math.PI * 2);
+      ctxC.fill();
+    });
+  }
+
+  // 크고 작은 강자갈·납작 판석 디딤돌 산포 (시인성 좋은 자갈 질감)
+  const pebblePalette = [
+    [214, 205, 186],
+    [194, 186, 170],
+    [174, 167, 154],
+    [206, 191, 164],
+    [156, 152, 144],
+  ] as const;
+
+  for (let i = 0; i < 42; i += 1) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const rx = 14 + rng() * 18;
+    const ry = 10 + rng() * 13;
+    const rot = rng() * Math.PI;
+    const col = pebblePalette[Math.floor(rng() * pebblePalette.length)]!;
+    drawWrapped(size, x, y, Math.max(rx, ry) + 4, (px, py) => {
+      ctxC.save();
+      ctxC.translate(px, py);
+      ctxC.rotate(rot);
+      ctxC.fillStyle = "rgba(82, 74, 58, 0.34)";
+      ctxC.beginPath();
+      ctxC.ellipse(1.5, 2.0, rx, ry, 0, 0, Math.PI * 2);
+      ctxC.fill();
+      ctxC.fillStyle = `rgb(${col[0]}, ${col[1]}, ${col[2]})`;
+      ctxC.beginPath();
+      ctxC.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctxC.fill();
+      ctxC.strokeStyle = "rgba(96, 86, 70, 0.30)";
+      ctxC.lineWidth = 1.4;
+      ctxC.stroke();
+      ctxC.restore();
+
+      ctxB.save();
+      ctxB.translate(px, py);
+      ctxB.rotate(rot);
+      ctxB.fillStyle = "#c8c8c8";
+      ctxB.beginPath();
+      ctxB.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctxB.fill();
+      ctxB.restore();
+    });
+  }
+
+  // 잘게 깔린 다색 자갈 알갱이 950개
+  for (let i = 0; i < 950; i += 1) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const rx = 2.4 + rng() * 5.2;
+    const ry = 1.8 + rng() * 3.8;
+    const rot = rng() * Math.PI;
+    const col = pebblePalette[Math.floor(rng() * pebblePalette.length)]!;
+    const shift = Math.round((rng() - 0.5) * 26);
+    ctxC.save();
+    ctxC.translate(x, y);
+    ctxC.rotate(rot);
+    ctxC.fillStyle = `rgba(${Math.min(242, Math.max(108, col[0] + shift))}, ${Math.min(238, Math.max(104, col[1] + shift))}, ${Math.min(226, Math.max(96, col[2] + shift))}, 0.82)`;
+    ctxC.beginPath();
+    ctxC.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    ctxC.fill();
+    ctxC.restore();
+
+    ctxB.fillStyle = rng() > 0.45 ? "rgba(210, 210, 210, 0.55)" : "rgba(55, 55, 55, 0.50)";
+    ctxB.beginPath();
+    ctxB.arc(x, y, rx * 0.72, 0, Math.PI * 2);
+    ctxB.fill();
+  }
+
+  return [
+    finalizeTexture(cCol, 1, 1, true),
+    finalizeTexture(cBmp, 1, 1, false),
+  ];
+}
+
 function buildContactShadowMap(): CanvasTexture {
   const size = 128;
   const [canvas, ctx] = makeCanvas(size);
-  const grad = ctx.createRadialGradient(size / 2, size / 2, size * 0.08, size / 2, size / 2, size * 0.5);
-  grad.addColorStop(0, "rgba(18, 36, 26, 0.52)");
-  grad.addColorStop(0.55, "rgba(22, 44, 32, 0.28)");
-  grad.addColorStop(1, "rgba(22, 44, 32, 0.0)");
+  const grad = ctx.createRadialGradient(size / 2, size / 2, size * 0.06, size / 2, size / 2, size * 0.5);
+  grad.addColorStop(0.0, "rgba(18, 30, 22, 0.68)");
+  grad.addColorStop(0.32, "rgba(20, 34, 24, 0.52)");
+  grad.addColorStop(0.62, "rgba(22, 38, 28, 0.24)");
+  grad.addColorStop(0.84, "rgba(22, 40, 30, 0.08)");
+  grad.addColorStop(1.0, "rgba(22, 40, 30, 0.0)");
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
   const tex = new CanvasTexture(canvas);
@@ -1088,6 +1300,8 @@ function ensureCachedMeadowTextures(): CachedMeadowTextures {
   const [woodMap, woodBump] = buildWoodPair();
   const [barkMap, barkBump] = buildBarkPair();
   const [stoneMap, stoneBump] = buildStonePair();
+  const [villageFlagstoneMap, villageFlagstoneBump] = buildVillageFlagstonePair();
+  const [villageGravelMap, villageGravelBump] = buildVillageGravelPair();
   const [roofMap, roofBump] = buildRoofPair();
   const [foliageMap, foliageBump] = buildFoliagePair();
   const contactShadowMap = buildContactShadowMap();
@@ -1109,6 +1323,10 @@ function ensureCachedMeadowTextures(): CachedMeadowTextures {
     barkBump,
     stoneMap,
     stoneBump,
+    villageFlagstoneMap,
+    villageFlagstoneBump,
+    villageGravelMap,
+    villageGravelBump,
     roofMap,
     roofBump,
     foliageMap,
@@ -1135,6 +1353,10 @@ function ensureCachedMeadowTextures(): CachedMeadowTextures {
       barkBump,
       stoneMap,
       stoneBump,
+      villageFlagstoneMap,
+      villageFlagstoneBump,
+      villageGravelMap,
+      villageGravelBump,
       roofMap,
       roofBump,
       foliageMap,

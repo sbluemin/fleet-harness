@@ -3,6 +3,7 @@ import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { memo, useEffect, useRef, useState, type FormEvent } from "react";
 
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
+import type { WorldUniqueTheaterEntry } from "../../shared/world-theater-aggregation.js";
 import type {
   WorldActorSpec,
   WorldDevelopmentTier,
@@ -37,13 +38,22 @@ export interface WorldDistrictLinkedObjective {
   readonly id: string;
   readonly title: string;
   readonly status?: string | undefined;
+  readonly commodoreId?: string | undefined;
+  readonly commodoreName?: string | undefined;
 }
 
 export interface WorldDistrictInspectorProps {
   readonly district: WorldDistrictSpec;
   readonly village: WorldVillageSpec | null;
   readonly commodoreActor: WorldActorSpec | null;
+  readonly actors?: readonly WorldActorSpec[] | undefined;
   readonly linkedObjectives: readonly WorldDistrictLinkedObjective[];
+  /** 동일 `theaterId`를 2명 이상의 사령관이 공유할 때 전달되는 공동 협업 아틀라스 항목. */
+  readonly sharedTheater?: WorldUniqueTheaterEntry | null | undefined;
+  /** 공유 극장 전체 사령관에 걸쳐 통합 집계된 연결 목표 목록. */
+  readonly sharedLinkedObjectives?: readonly WorldDistrictLinkedObjective[] | undefined;
+  /** 이 공유 극장의 3D 하늘 연결선이 현재 켜져 있는지 여부. */
+  readonly sharedArcActive?: boolean | undefined;
   readonly locale: ConsoleLocale | undefined;
   readonly refreshing?: boolean | undefined;
   readonly districtNote?: string | undefined;
@@ -52,6 +62,9 @@ export interface WorldDistrictInspectorProps {
   readonly onMentionCommodore: (actorId: string, districtLabel?: string) => void;
   readonly onTeleportToDistrict: (x: number, z: number, label: string) => void;
   readonly onSelectDistrict?: ((district: WorldDistrictSpec, village: WorldVillageSpec) => void) | undefined;
+  readonly onVisitCoOwnerDistrict?: ((district: WorldDistrictSpec, village: WorldVillageSpec) => void) | undefined;
+  readonly onOpenCoOwnerRoundtable?: ((sharedTheater: WorldUniqueTheaterEntry) => void) | undefined;
+  readonly onToggleSharedArc?: ((theaterId: string) => void) | undefined;
   readonly onOpenDialogue: (actorId: string) => void;
   readonly onFocusCommodore: (actorId: string) => void;
   readonly onOpenObjective: (commodoreActorId: string, objectiveId: string) => void;
@@ -171,7 +184,11 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
   district,
   village,
   commodoreActor,
+  actors = [],
   linkedObjectives,
+  sharedTheater = null,
+  sharedLinkedObjectives,
+  sharedArcActive = false,
   locale,
   refreshing = false,
   districtNote = "",
@@ -180,6 +197,9 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
   onMentionCommodore,
   onTeleportToDistrict,
   onSelectDistrict,
+  onVisitCoOwnerDistrict,
+  onOpenCoOwnerRoundtable,
+  onToggleSharedArc,
   onFocusCommodore,
   onOpenObjective,
   onSelectVillageBiome,
@@ -187,7 +207,7 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
   operationFlag: operationFlagProp,
   onDeployOperationFlag,
   onClearOperationFlag,
-  onStatusBanner,
+  onStatusBanner: _onStatusBanner,
 }: WorldDistrictInspectorProps) {
   const t = getWorldT(locale);
   const worldStore = useWorldStore();
@@ -239,6 +259,16 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
 
   const siblingDistricts = village?.districts ?? [];
   const showSiblingStrip = Boolean(village && onSelectDistrict && siblingDistricts.length >= 2);
+  const isSharedTheater = Boolean(sharedTheater && sharedTheater.isShared && sharedTheater.owners.length >= 2);
+  const effectiveSharedObjectives = isSharedTheater
+    ? (sharedLinkedObjectives ?? linkedObjectives)
+    : linkedObjectives;
+  const actorByCommodoreId = new Map<string, WorldActorSpec>();
+  for (const actor of actors) {
+    if (actor.role === "commodore" && actor.commodoreId) {
+      actorByCommodoreId.set(actor.commodoreId, actor);
+    }
+  }
 
   const cardRef = useRef<HTMLElement | null>(null);
   const opFlagInputRef = useRef<HTMLInputElement | null>(null);
@@ -405,12 +435,7 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
             )}
             onClick={() => {
               playDistrictSelect();
-              const pinned = togglePinnedDestination(districtPinKey);
-              onStatusBanner?.(
-                t(pinned ? "theWorld.fastTravel.pinnedToast" : "theWorld.fastTravel.unpinnedToast", {
-                  name: village ? `${village.label} · ${district.label}` : district.label,
-                }),
-              );
+              togglePinnedDestination(districtPinKey);
             }}
           >
             <WorldIcon name="pin" size={14} tone={isDistrictPinned ? "amber" : "inherit"} />
@@ -523,6 +548,174 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
           <WorldIcon name="approach" size={13} tone="cerulean" />
         </button>
 
+        {/* 공유 구역 공동 협업 섹션 (2명 이상 공동 담당 극장에서만 표시) */}
+        {isSharedTheater && sharedTheater ? (
+          <section
+            className="the-world-district-collab"
+            aria-label={t("theWorld.district.sharedHeading")}
+            data-shared-theater-id={sharedTheater.theaterId}
+          >
+            <div className="the-world-district-collab-head">
+              <div className="the-world-district-collab-title">
+                <WorldIcon name="crew" size={12} tone="indigo" />
+                <span className="the-world-district-section-label">
+                  {t("theWorld.district.sharedHeading")}
+                </span>
+                <span className="the-world-district-collab-badge">
+                  {t("theWorld.district.sharedCountBadge", { count: sharedTheater.owners.length })}
+                </span>
+              </div>
+              {onToggleSharedArc ? (
+                <button
+                  type="button"
+                  className={`the-world-district-arc-btn${sharedArcActive ? " is-active" : ""}`}
+                  aria-pressed={sharedArcActive}
+                  aria-label={t("theWorld.district.sharedArcToggleAria", { name: district.label })}
+                  onClick={() => {
+                    playDistrictSelect();
+                    onToggleSharedArc(sharedTheater.theaterId);
+                  }}
+                >
+                  <WorldIcon name="sparkle" size={11} tone={sharedArcActive ? "amber" : "cerulean"} />
+                  <span>
+                    {sharedArcActive
+                      ? t("theWorld.district.sharedArcToggleOff")
+                      : t("theWorld.district.sharedArcToggleOn")}
+                  </span>
+                </button>
+              ) : null}
+            </div>
+
+            <div
+              className="the-world-district-coowners"
+              role="group"
+              aria-label={t("theWorld.district.sharedOwnersLabel")}
+            >
+              {sharedTheater.owners.map((owner) => {
+                const isCurrentOwner = owner.districtId === district.id;
+                const ownerActor = actorByCommodoreId.get(owner.commodoreId);
+                return (
+                  <button
+                    key={owner.commodoreId}
+                    type="button"
+                    className={`the-world-district-coowner-chip${isCurrentOwner ? " is-current" : ""}`}
+                    data-tone={owner.villageTone}
+                    aria-current={isCurrentOwner ? "true" : undefined}
+                    aria-label={t("theWorld.district.sharedOwnerVisitAria", {
+                      name: owner.commodoreName,
+                      district: district.label,
+                    })}
+                    onClick={() => {
+                      if (isCurrentOwner) return;
+                      playDistrictSelect();
+                      if (onVisitCoOwnerDistrict) {
+                        onVisitCoOwnerDistrict(owner.district, owner.village);
+                      } else if (onSelectDistrict) {
+                        onSelectDistrict(owner.district, owner.village);
+                      }
+                    }}
+                  >
+                    {ownerActor ? (
+                      <MongleAvatar
+                        base={ownerActor.baseId}
+                        tone={ownerActor.tone}
+                        role={ownerActor.role}
+                        state={ownerActor.state}
+                        activity={ownerActor.activity}
+                        size={16}
+                        label={ownerActor.name}
+                        decorative
+                      />
+                    ) : (
+                      <span className="the-world-tone-dot" data-tone={owner.villageTone} />
+                    )}
+                    <span className="the-world-district-coowner-name">{owner.commodoreName}</span>
+                    {isCurrentOwner ? (
+                      <span className="the-world-district-coowner-here">
+                        {t("theWorld.district.sharedOwnerCurrent")}
+                      </span>
+                    ) : (
+                      <WorldIcon name="approach" size={10} tone="cerulean" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="the-world-district-collab-objectives">
+              <div className="the-world-district-objectives-head">
+                <span className="the-world-district-section-label">
+                  {t("theWorld.district.sharedObjectivesHeading")}
+                </span>
+                <span className="the-world-district-objectives-count">
+                  {effectiveSharedObjectives.length}
+                </span>
+              </div>
+              {effectiveSharedObjectives.length === 0 ? (
+                <div className="the-world-district-objectives-empty">
+                  {t("theWorld.district.sharedObjectivesEmpty")}
+                </div>
+              ) : (
+                <div className="the-world-district-objectives-list">
+                  {effectiveSharedObjectives.map((obj) => {
+                    const statusLabel = obj.status === "fresh"
+                      ? t("theWorld.district.objectiveStatusFresh")
+                      : obj.status === "review"
+                        ? t("theWorld.district.objectiveStatusReview")
+                        : obj.status === "done"
+                          ? t("theWorld.district.objectiveStatusDone")
+                          : obj.status === "active"
+                            ? t("theWorld.district.objectiveStatusActive")
+                            : obj.status;
+                    const targetActorId = obj.commodoreId
+                      ? (actorByCommodoreId.get(obj.commodoreId)?.id ?? `commodore:${obj.commodoreId}`)
+                      : commodoreActorId;
+                    return (
+                      <button
+                        key={`${obj.commodoreId ?? ""}:${obj.id}`}
+                        type="button"
+                        className="the-world-district-objective-chip"
+                        aria-label={t("theWorld.district.objectiveAria", { title: obj.title })}
+                        onClick={() => onOpenObjective(targetActorId, obj.id)}
+                      >
+                        <WorldIcon name="questMap" size={12} tone="moss" />
+                        {obj.commodoreName ? (
+                          <span className="the-world-district-objective-owner">
+                            {obj.commodoreName}
+                          </span>
+                        ) : null}
+                        <span className="the-world-district-objective-title">{obj.title}</span>
+                        {statusLabel ? (
+                          <span
+                            className={`the-world-district-objective-status${obj.status ? ` is-${obj.status}` : ""}`}
+                          >
+                            {statusLabel}
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {onOpenCoOwnerRoundtable ? (
+              <button
+                type="button"
+                className="the-world-district-roundtable-btn"
+                aria-label={t("theWorld.district.sharedOpenRoundtableAria", { name: district.label })}
+                onClick={() => {
+                  playDistrictSelect();
+                  onOpenCoOwnerRoundtable(sharedTheater);
+                }}
+              >
+                <WorldIcon name="crew" size={13} tone="amber" />
+                <span>{t("theWorld.district.sharedOpenRoundtable")}</span>
+              </button>
+            ) : null}
+          </section>
+        ) : null}
+
         {/* 1) 규모(파일 · 폴더 · 총 항목) 3열 카드 — 최상단 운영 지표 */}
         <div className="the-world-district-metrics">
           <div className="the-world-district-metric-tile">
@@ -617,7 +810,8 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
           })() : null}
         </div>
 
-        {/* 3) 연결된 목표 목록 (상단 우선 배치) */}
+        {/* 3) 연결된 목표 목록 (단독 구역에서만 별도 표시; 공유 구역은 상단 공동 협업 섹션에 통합) */}
+        {!isSharedTheater ? (
         <div className="the-world-district-objectives">
           <div className="the-world-district-objectives-head">
             <span className="the-world-district-section-label">{t("theWorld.district.objectivesHeading")}</span>
@@ -662,6 +856,7 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
             </div>
           )}
         </div>
+        ) : null}
 
         {/* 4) 제독 메모 (인라인 저장 — localStorage 영속 + 3D 노란 메모핀 연동) */}
         <form className="the-world-district-note-block" onSubmit={handleNoteSubmit}>

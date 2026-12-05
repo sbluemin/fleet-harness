@@ -18,6 +18,8 @@ import {
 
 import { PLUSH_VIVID_TONES } from "../../../workspace/shared/mongle-3d-glsl.js";
 import {
+  WORLD_GUILD_HALL_POS,
+  WORLD_NOTICE_BOARD_POS,
   WORLD_ROUNDTABLE_POS,
   type WorldActorEmote,
   type WorldActorSpec,
@@ -43,8 +45,9 @@ import {
   type ActorEmoteKind,
   type ActorReactionTimers,
 } from "./actor-presentation-policy.js";
-import { BROOK_BRIDGES, brookProfile } from "./brook-geometry.js";
+import { BROOK_BRIDGES, BROOK_SPAN_HALF_X, brookProfile } from "./brook-geometry.js";
 import { MAILBOX_POS, PARADE_BELL_POS, STARLIGHT_POND_POS } from "./meadow-scene.js";
+import { PLAZA_LAYOUT } from "./plaza-layout.js";
 import type { WorldAnimMode, WorldExpression } from "./mongle-actor-rig.js";
 import type { NavPoint, WorldNavGrid } from "./world-nav-grid.js";
 import type { StandupActorPresentationState } from "../standup/standup-choreography-hook.js";
@@ -54,7 +57,7 @@ import type { RoundtableActorPresentationState } from "../roundtable/roundtable-
  * 사령관 · 지휘관 · 구성원 자율 생활 생태계 및 합동 연출 디렉터.
  *
  * - 건물·연못·우물·모닥불 슬라이딩 충돌 회피(`resolveMovement`) + 캐릭터 간 자연스러운 거리 유지(소프트 분리)
- * - 야간 모닥불 집결(광장 모닥불 2.8, 1.0 둘레 반원 착석), 플레이어 근접 시선 마주치기
+ * - 야간 모닥불 집결(광장 모닥불 `PLAZA_LAYOUT.campfire` 둘레 반원 착석), 플레이어 근접 시선 마주치기
  * - 목표 하달 · 전령 보고 하이파이브 · 선후행 바통 터치 · 완수 축포 연출
  */
 
@@ -251,20 +254,20 @@ const BRIDGE_CROSSINGS = BROOK_BRIDGES.map((bridge) => {
 });
 
 const MEADOW_EXCURSION_SPOTS: readonly PatrolWaypoint[] = [
-  // 중앙 길드 회관 앞 광장
-  { x: -0.4, z: -0.9, faceX: 0, faceZ: -5.2, leisureTag: "plaza" },
-  { x: 1.6, z: -1.4, faceX: 0, faceZ: -5.2, leisureTag: "plaza" },
-  // 제독 퀘스트 게시판 구경
-  { x: 3.8, z: -1.8, faceX: 5.5, faceZ: -2.9, leisureTag: "board" },
-  // 중앙 모닥불 & 벤치 휴식 둘레
-  { x: 1.1, z: 1.5, faceX: 2.8, faceZ: 1.0, leisureTag: "campfire" },
-  { x: 2.6, z: 3.85, faceX: 2.8, faceZ: 1.0, leisureTag: "campfire" },
-  { x: 4.5, z: 2.1, faceX: 2.8, faceZ: 1.0, leisureTag: "campfire" },
+  // 중앙 길드 회관 앞 광장 (PLAZA_LAYOUT / WORLD_GUILD_HALL_POS 단일 소스)
+  { x: WORLD_GUILD_HALL_POS.x - 0.6, z: WORLD_GUILD_HALL_POS.z + 4.4, faceX: WORLD_GUILD_HALL_POS.x, faceZ: WORLD_GUILD_HALL_POS.z, leisureTag: "plaza" },
+  { x: WORLD_GUILD_HALL_POS.x + 1.8, z: WORLD_GUILD_HALL_POS.z + 3.9, faceX: WORLD_GUILD_HALL_POS.x, faceZ: WORLD_GUILD_HALL_POS.z, leisureTag: "plaza" },
+  // 제독 퀘스트 게시판 구경 (WORLD_NOTICE_BOARD_POS 단일 소스)
+  { x: WORLD_NOTICE_BOARD_POS.x - 1.9, z: WORLD_NOTICE_BOARD_POS.z + 1.4, faceX: WORLD_NOTICE_BOARD_POS.x, faceZ: WORLD_NOTICE_BOARD_POS.z, leisureTag: "board" },
+  // 중앙 모닥불 & 벤치 휴식 둘레 (PLAZA_LAYOUT.campfire 단일 소스)
+  { x: PLAZA_LAYOUT.campfire.x - 1.85, z: PLAZA_LAYOUT.campfire.z + 0.55, faceX: PLAZA_LAYOUT.campfire.x, faceZ: PLAZA_LAYOUT.campfire.z, leisureTag: "campfire" },
+  { x: PLAZA_LAYOUT.campfire.x - 0.25, z: PLAZA_LAYOUT.campfire.z + 3.05, faceX: PLAZA_LAYOUT.campfire.x, faceZ: PLAZA_LAYOUT.campfire.z, leisureTag: "campfire" },
+  { x: PLAZA_LAYOUT.campfire.x + 1.85, z: PLAZA_LAYOUT.campfire.z + 1.15, faceX: PLAZA_LAYOUT.campfire.x, faceZ: PLAZA_LAYOUT.campfire.z, leisureTag: "campfire" },
   // 별빛 연못 비단잉어 구경 포인트 (연못 테두리 외곽 비충돌)
   { x: STARLIGHT_POND_POS.x - 2.55, z: STARLIGHT_POND_POS.z + 0.45, faceX: STARLIGHT_POND_POS.x, faceZ: STARLIGHT_POND_POS.z, leisureTag: "pond" },
   { x: STARLIGHT_POND_POS.x - 0.15, z: STARLIGHT_POND_POS.z + 2.75, faceX: STARLIGHT_POND_POS.x, faceZ: STARLIGHT_POND_POS.z, leisureTag: "pond" },
-  // 중앙 우물 & 이정표
-  { x: -2.3, z: -1.9, faceX: -3.9, faceZ: -3.5, leisureTag: "plaza" },
+  // 중앙 우물 & 이정표 (PLAZA_LAYOUT.well 단일 소스)
+  { x: PLAZA_LAYOUT.well.x + 1.9, z: PLAZA_LAYOUT.well.z + 0.6, faceX: PLAZA_LAYOUT.well.x, faceZ: PLAZA_LAYOUT.well.z, leisureTag: "plaza" },
   // 시냇물 북안 낚시터·목교 산책로
   { x: 1.35, z: 6.1, faceX: 1.4, faceZ: 9.2, leisureTag: "brook" },
   { x: 5.8, z: 5.5, faceX: 8.2, faceZ: 11.5, leisureTag: "brook" },
@@ -275,19 +278,19 @@ const MEADOW_EXCURSION_SPOTS: readonly PatrolWaypoint[] = [
 ];
 
 const CAMPFIRE_NIGHT_SPOTS: readonly PatrolWaypoint[] = [
-  { x: 1.1, z: 1.3, faceX: 2.8, faceZ: 1.0, leisureTag: "campfire" },
-  { x: 2.55, z: 3.95, faceX: 2.8, faceZ: 1.0, leisureTag: "campfire" },
-  { x: 4.5, z: 2.25, faceX: 2.8, faceZ: 1.0, leisureTag: "campfire" },
-  { x: 1.4, z: -0.5, faceX: 2.8, faceZ: 1.0, leisureTag: "campfire" },
+  { x: PLAZA_LAYOUT.campfire.x - 1.85, z: PLAZA_LAYOUT.campfire.z + 0.35, faceX: PLAZA_LAYOUT.campfire.x, faceZ: PLAZA_LAYOUT.campfire.z, leisureTag: "campfire" },
+  { x: PLAZA_LAYOUT.campfire.x - 0.25, z: PLAZA_LAYOUT.campfire.z + 3.10, faceX: PLAZA_LAYOUT.campfire.x, faceZ: PLAZA_LAYOUT.campfire.z, leisureTag: "campfire" },
+  { x: PLAZA_LAYOUT.campfire.x + 1.85, z: PLAZA_LAYOUT.campfire.z + 1.25, faceX: PLAZA_LAYOUT.campfire.x, faceZ: PLAZA_LAYOUT.campfire.z, leisureTag: "campfire" },
+  { x: PLAZA_LAYOUT.campfire.x - 1.45, z: PLAZA_LAYOUT.campfire.z - 1.55, faceX: PLAZA_LAYOUT.campfire.x, faceZ: PLAZA_LAYOUT.campfire.z, leisureTag: "campfire" },
 ];
 
-/** 모닥불(2.8, 1.0) 북·동·서쪽 카메라 맞은편 동행 합석 좌석(남쪽 벤치 2.8, 2.55 & 카메라 시야 가림 방지). */
+/** 모닥불(`PLAZA_LAYOUT.campfire`) 북·서·북동쪽 카메라 맞은편 동행 합석 좌석(남쪽·동쪽 벤치 콜라이더 완전 이격, 1명 합석 시 정면 북측 우선). */
 const CAMPFIRE_COMPANION_SEATS: readonly { readonly x: number; readonly z: number }[] = [
-  { x: 4.55, z: 0.45 },  // 0: 동북동
-  { x: 3.75, z: -0.75 }, // 1: 북동
-  { x: 2.80, z: -1.15 }, // 2: 북쪽 정면
-  { x: 1.85, z: -0.75 }, // 3: 북서
-  { x: 1.05, z: 0.45 },  // 4: 서북서
+  { x: PLAZA_LAYOUT.campfire.x, z: PLAZA_LAYOUT.campfire.z - 2.15 },        // 0: 북쪽 정면 (카메라·제독 맞은편)
+  { x: PLAZA_LAYOUT.campfire.x - 1.25, z: PLAZA_LAYOUT.campfire.z - 1.75 }, // 1: 북서
+  { x: PLAZA_LAYOUT.campfire.x + 1.15, z: PLAZA_LAYOUT.campfire.z - 1.85 }, // 2: 북동 (동쪽 벤치 북단 1.5m+ 이격)
+  { x: PLAZA_LAYOUT.campfire.x - 2.05, z: PLAZA_LAYOUT.campfire.z - 0.55 }, // 3: 서쪽
+  { x: PLAZA_LAYOUT.campfire.x - 2.05, z: PLAZA_LAYOUT.campfire.z + 0.65 }, // 4: 서남서 (남쪽 벤치 2.2m+ 이격)
 ];
 
 function vividToneHex(tone: keyof typeof PLUSH_VIVID_TONES): number {
@@ -518,6 +521,8 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
   }
   const animStates = new Map<string, ActorAnimState>();
   let standupActive = false;
+  let standupViewerX = -0.15;
+  let standupViewerZ = 4.1;
   const standupParticipants = new Map<
     string,
     { state: StandupActorPresentationState; celebrateTimer: number }
@@ -1396,20 +1401,41 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
       baseRadius + 2.85,
       Math.max(2.6, baseRadius - 1.15),
       baseRadius + 4.2,
+      baseRadius + 5.6,
+      baseRadius + 7.0,
+      baseRadius + 8.4,
     ];
     const picked: Array<{ x: number; z: number; az: number }> = [];
 
-    const tryPickPass = (minClearance: number, minSlotDist: number, minPlayerDist: number, anglePad: number): void => {
-      const minSlotD2 = minSlotDist * minSlotDist;
+    const isFarFromPicked = (x: number, z: number, minDist: number): boolean => {
+      const minD2 = minDist * minDist;
+      for (let pi = 0; pi < picked.length; pi += 1) {
+        const p = picked[pi]!;
+        const dx = x - p.x;
+        const dz = z - p.z;
+        if (dx * dx + dz * dz < minD2) {
+          return false;
+        }
+      }
+      return true;
+    };
+
+    const tryPickPass = (
+      minClearance: number,
+      minSlotDist: number,
+      minPlayerDist: number,
+      anglePad: number,
+      fullCircle = false,
+    ): void => {
       const minPlayerD2 = minPlayerDist * minPlayerDist;
-      const angStart = -anglePad;
-      const angSpan = Math.PI + anglePad * 2;
-      const samplesPerRing = Math.max(18, count * 4);
+      const angStart = fullCircle ? 0 : -anglePad;
+      const angSpan = fullCircle ? Math.PI * 2 : Math.PI + anglePad * 2;
+      const samplesPerRing = Math.max(20, count * 4);
 
       for (let ri = 0; ri < ringRadii.length && picked.length < count; ri += 1) {
         const r = ringRadii[ri]!;
         for (let si = 0; si <= samplesPerRing && picked.length < count; si += 1) {
-          const u = si / samplesPerRing;
+          const u = fullCircle ? si / (samplesPerRing + 1) : si / samplesPerRing;
           const ang = angStart + u * angSpan;
           const cx = centerX + Math.cos(ang) * r;
           const cz = centerZ + Math.sin(ang) * (r * zScale);
@@ -1417,18 +1443,7 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
           const pdx = cx - lastPlayerX;
           const pdz = cz - lastPlayerZ;
           if (pdx * pdx + pdz * pdz < minPlayerD2) continue;
-
-          let tooClose = false;
-          for (let pi = 0; pi < picked.length; pi += 1) {
-            const p = picked[pi]!;
-            const dx = cx - p.x;
-            const dz = cz - p.z;
-            if (dx * dx + dz * dz < minSlotD2) {
-              tooClose = true;
-              break;
-            }
-          }
-          if (!tooClose) {
+          if (isFarFromPicked(cx, cz, minSlotDist)) {
             picked.push({ x: cx, z: cz, az: wrapRallyAzimuth(cx, cz, centerX, centerZ) });
           }
         }
@@ -1439,15 +1454,32 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
     tryPickPass(2, 2.15, 1.85, arcPadRad);
     // 2차: 인원이 많거나 광장이 혼잡할 때 측면 각도 확장 및 간격 소폭 완화
     if (picked.length < count) tryPickPass(2, 1.92, 1.5, arcPadRad + 0.45);
-    if (picked.length < count) tryPickPass(1, 1.80, 1.2, arcPadRad + 0.75);
-    // 최후 폴백: 남은 인원도 최소한 열린 셀에 분산 배치
+    if (picked.length < count) tryPickPass(1, 1.76, 1.2, arcPadRad + 0.75);
+    if (picked.length < count) tryPickPass(1, 1.66, 1.0, 0, true);
+    // 최후 폴백: snapToOpen 결과를 포함해 모든 후보에 기존 슬롯 최소 간격(minSlotDist)을 검사한다.
+    let fallbackStep = 0;
+    const maxFallbackSteps = Math.max(160, count * 16);
+    while (picked.length < count && fallbackStep < maxFallbackSteps) {
+      const ringOffset = Math.floor(fallbackStep / 18);
+      const radius = baseRadius + 2.2 + ringOffset * 1.65;
+      const ang = (fallbackStep % 18) * ((Math.PI * 2) / 18) + ringOffset * 0.23;
+      const rawX = centerX + Math.cos(ang) * radius;
+      const rawZ = centerZ + Math.sin(ang) * (radius * zScale);
+      const s = navGrid ? navGrid.snapToOpen(rawX, rawZ, false) : { x: rawX, z: rawZ };
+      const minFallbackDist = ringOffset < 4 ? 1.62 : 1.44;
+      if (isFarFromPicked(s.x, s.z, minFallbackDist)) {
+        picked.push({ x: s.x, z: s.z, az: wrapRallyAzimuth(s.x, s.z, centerX, centerZ) });
+      }
+      fallbackStep += 1;
+    }
+    // 극단적 혼잡 시에도 동일 좌표 중복을 방지하기 위해 외곽 비겹침 좌표로 보충한다.
     while (picked.length < count) {
       const idx = picked.length;
-      const ang = -arcPadRad + (idx / Math.max(1, count - 1)) * (Math.PI + arcPadRad * 2);
-      const rawX = centerX + Math.cos(ang) * (baseRadius + 2.2);
-      const rawZ = centerZ + Math.sin(ang) * ((baseRadius + 2.2) * zScale);
-      const s = navGrid ? navGrid.snapToOpen(rawX, rawZ, false) : { x: rawX, z: rawZ };
-      picked.push({ x: s.x, z: s.z, az: wrapRallyAzimuth(s.x, s.z, centerX, centerZ) });
+      const ang = idx * 2.399963229728653; // golden angle
+      const radius = baseRadius + 4.5 + Math.sqrt(idx + 1) * 1.45;
+      const rawX = centerX + Math.cos(ang) * radius;
+      const rawZ = centerZ + Math.sin(ang) * (radius * zScale);
+      picked.push({ x: rawX, z: rawZ, az: wrapRallyAzimuth(rawX, rawZ, centerX, centerZ) });
     }
 
     picked.sort((a, b) => a.az - b.az);
@@ -1959,27 +1991,238 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
     }
   }
 
-  function rallyForStandup(viewerX = 0.5, viewerZ = 5.0): void {
+  function allocateExclusiveStandupSlots(
+    commodores: readonly LiveActorMotion[],
+    viewerX: number,
+    viewerZ: number,
+  ): Map<string, { readonly x: number; readonly z: number }> {
+    const count = commodores.length;
+    const allocated = new Map<string, { readonly x: number; readonly z: number }>();
+    if (count === 0) return allocated;
+
+    const arcCenterX = -0.15;
+    const arcCenterZ = 0.65;
+    const picked: Array<{ x: number; z: number; row: number }> = [];
+
+    const isClearOfPlazaProps = (x: number, z: number): boolean => {
+      if (Math.hypot(x - PLAZA_LAYOUT.campfire.x, z - PLAZA_LAYOUT.campfire.z) < 2.25) return false;
+      if (Math.hypot(x - PLAZA_LAYOUT.well.x, z - PLAZA_LAYOUT.well.z) < 1.92) return false;
+      if (Math.hypot(x - MAILBOX_POS.x, z - MAILBOX_POS.z) < 1.48) return false;
+      if (Math.hypot(x - PARADE_BELL_POS.x, z - PARADE_BELL_POS.z) < 2.45) return false;
+      // 소집 종루(PARADE_BELL_POS) 정면 시야 뒤쪽 음영 구역 회피
+      if (x < PARADE_BELL_POS.x + 1.0 && z > PARADE_BELL_POS.z - 2.65 && z < PARADE_BELL_POS.z + 0.7) return false;
+      if (Math.hypot(x - WORLD_NOTICE_BOARD_POS.x, z - WORLD_NOTICE_BOARD_POS.z) < 1.85) return false;
+      if (Math.hypot(x - PLAZA_LAYOUT.guildHall.x, z - (PLAZA_LAYOUT.guildHall.z + 0.15)) < 3.58) return false;
+      if (Math.hypot(x - PLAZA_LAYOUT.windmill.x, z - PLAZA_LAYOUT.windmill.z) < 2.25) return false;
+      if (Math.hypot(x - viewerX, z - viewerZ) < 2.15) return false;
+      return true;
+    };
+
+    const isFarFromPicked = (x: number, z: number, minSlotDist: number): boolean => {
+      const minD2 = minSlotDist * minSlotDist;
+      for (let i = 0; i < picked.length; i += 1) {
+        const p = picked[i]!;
+        const dx = x - p.x;
+        const dz = z - p.z;
+        if (dx * dx + dz * dz < minD2) return false;
+      }
+      return true;
+    };
+
+    const tryAcceptSlot = (
+      rawX: number,
+      rawZ: number,
+      row: number,
+      minClearance: number,
+      minSlotDist: number,
+      allowSnap: boolean,
+    ): boolean => {
+      let x = rawX;
+      let z = rawZ;
+      if (navGrid && !navGrid.isOpen(x, z, minClearance)) {
+        if (!allowSnap) return false;
+        const snapped = navGrid.snapToOpen(x, z, minClearance >= 2);
+        x = snapped.x;
+        z = snapped.z;
+        if (!navGrid.isOpen(x, z, minClearance)) return false;
+      }
+      if (!isClearOfPlazaProps(x, z)) return false;
+      if (!isFarFromPicked(x, z, minSlotDist)) return false;
+      picked.push({ x, z, row });
+      return true;
+    };
+
+    if (count <= 4) {
+      // 소규모(1~4명): 기존 길드 회관 정면 단일 아치 구도를 그대로 유지하되 배타 간격(minSlotDist)을 강제한다.
+      const arcRadius = count <= 3 ? 3.70 : 3.95;
+      const startAngle = (-122 * Math.PI) / 180;
+      const endAngle = (-58 * Math.PI) / 180;
+      for (let i = 0; i < count; i += 1) {
+        const t = count === 1 ? 0.5 : i / (count - 1);
+        const angle = startAngle + (endAngle - startAngle) * t;
+        const rawX = arcCenterX + Math.cos(angle) * arcRadius;
+        const rawZ = arcCenterZ + Math.sin(angle) * arcRadius;
+        if (!tryAcceptSlot(rawX, rawZ, 0, 2, 1.65, true)) {
+          tryAcceptSlot(rawX, rawZ, 0, 1, 1.55, true);
+        }
+      }
+    }
+
+    // 중·대규모(5명+, 예: 18명) 및 소규모 보충:
+    // 점호 도크 상단 가시 구역(z ∈ [-4.8, +0.25], x ∈ [-6.8, +6.8]) 안에서
+    // 앞·중·뒤 엇갈린 완만한 원형극장 다열 대형으로 겹침 없이 배치한다.
+    const rowSpecs: ReadonlyArray<{
+      readonly zBase: number;
+      readonly curve: number;
+      readonly stagger: number;
+      readonly maxHalfX: number;
+      readonly minAbsX?: number;
+    }> = [
+      { zBase: -0.55, curve: 0.032, stagger: 0, maxHalfX: 5.8 },
+      { zBase: -2.18, curve: 0.030, stagger: 0.5, maxHalfX: 6.4 },
+      { zBase: -3.78, curve: 0.022, stagger: 0, maxHalfX: 6.8 },
+      { zBase: -5.25, curve: 0.014, stagger: 0.5, maxHalfX: 7.4, minAbsX: 2.8 },
+      { zBase: 0.85, curve: 0.024, stagger: 0.5, maxHalfX: 7.4, minAbsX: 3.6 },
+    ];
+
+    const fillAmphitheaterPass = (
+      minClearance: number,
+      minSlotDist: number,
+      xStep: number,
+      extraWidth: number,
+    ): void => {
+      for (let ri = 0; ri < rowSpecs.length && picked.length < count; ri += 1) {
+        const spec = rowSpecs[ri]!;
+        const limitX = spec.maxHalfX + extraWidth;
+        const minAbsX = spec.minAbsX ?? 0;
+        const offsets: number[] = [];
+        if (spec.stagger === 0) {
+          if (minAbsX <= 0.01) offsets.push(0);
+          for (let step = 1; step * xStep <= limitX + 0.05; step += 1) {
+            const dx = step * xStep;
+            if (dx >= minAbsX) {
+              offsets.push(-dx, dx);
+            }
+          }
+        } else {
+          for (let step = 0; (step + 0.5) * xStep <= limitX + 0.05; step += 1) {
+            const dx = (step + 0.5) * xStep;
+            if (dx >= minAbsX) {
+              offsets.push(-dx, dx);
+            }
+          }
+        }
+
+        for (let oi = 0; oi < offsets.length && picked.length < count; oi += 1) {
+          const dx = offsets[oi]!;
+          const cx = arcCenterX + dx;
+          const cz = spec.zBase - spec.curve * dx * dx;
+          if (!tryAcceptSlot(cx, cz, ri, minClearance, minSlotDist, false)) {
+            // 소품 가장자리에서 미세 보정(±0.45m)으로 자연스러운 열 정렬 유지
+            const nudges: readonly [number, number][] = [
+              [0, 0.35],
+              [0, -0.35],
+              [dx >= 0 ? 0.38 : -0.38, 0],
+              [dx >= 0 ? -0.38 : 0.38, 0.25],
+            ];
+            for (const [nx, nz] of nudges) {
+              if (tryAcceptSlot(cx + nx, cz + nz, ri, minClearance, minSlotDist, false)) {
+                break;
+              }
+            }
+          }
+        }
+      }
+    };
+
+    if (picked.length < count) fillAmphitheaterPass(2, 1.72, 1.82, 0);
+    if (picked.length < count) fillAmphitheaterPass(1, 1.62, 1.68, 0.8);
+    if (picked.length < count) fillAmphitheaterPass(1, 1.52, 1.56, 2.2);
+
+    // 최후 폴백: navGrid.snapToOpen 결과를 반드시 기존 슬롯 최소 간격과 대조해 중복 배치 차단
+    let fallbackIdx = 0;
+    const maxFallback = Math.max(180, count * 18);
+    while (picked.length < count && fallbackIdx < maxFallback) {
+      const ring = Math.floor(fallbackIdx / 16);
+      const ang = -Math.PI + ((fallbackIdx % 16) / 15) * Math.PI + ring * 0.19;
+      const radius = 5.4 + ring * 1.55;
+      const rawX = arcCenterX + Math.cos(ang) * radius;
+      const rawZ = -0.4 + Math.sin(ang) * (radius * 0.72);
+      const minDist = ring < 4 ? 1.52 : 1.38;
+      tryAcceptSlot(rawX, rawZ, rowSpecs.length + ring, 1, minDist, true);
+      fallbackIdx += 1;
+    }
+    while (picked.length < count) {
+      const idx = picked.length;
+      const ang = -Math.PI * 0.92 + ((idx % 12) / 11) * (Math.PI * 0.84);
+      const radius = 8.4 + Math.floor(idx / 12) * 1.65;
+      picked.push({
+        x: arcCenterX + Math.cos(ang) * radius,
+        z: -0.6 + Math.sin(ang) * (radius * 0.72),
+        row: rowSpecs.length + 6,
+      });
+    }
+
+    if (count <= 4) {
+      picked.sort((a, b) => a.x - b.x);
+      const ordered = [...commodores].sort((a, b) => a.x - b.x);
+      for (let i = 0; i < count; i += 1) {
+        const actor = ordered[i]!;
+        const slot = picked[i]!;
+        allocated.set(actor.spec.id, { x: slot.x, z: slot.z });
+      }
+      return allocated;
+    }
+
+    // 5명+: 안건(포커스·확인 필요·진행 중) 사령관을 앞열 중앙에 배치하고, 나머지는 좌우 대칭으로 정리한다.
+    const standupPriority = (m: LiveActorMotion): number => {
+      const entry = standupParticipants.get(m.spec.id)?.state;
+      if (entry?.isFocused) return 4;
+      if ((entry?.attentionCount ?? 0) > 0 || entry?.status === "decision" || m.spec.needsAttention) return 3;
+      if (entry?.status === "running" || entry?.status === "queued" || entry?.status === "error" || m.spec.state === "running") {
+        return 2;
+      }
+      return 1;
+    };
+
+    const priorityActors = commodores
+      .filter((m) => standupPriority(m) >= 2)
+      .sort((a, b) => standupPriority(b) - standupPriority(a) || a.spec.name.localeCompare(b.spec.name));
+    const idleActors = commodores
+      .filter((m) => standupPriority(m) < 2)
+      .sort((a, b) => a.x - b.x || a.spec.name.localeCompare(b.spec.name));
+
+    const slotsByCenterPriority = [...picked].sort(
+      (a, b) => a.row - b.row || Math.abs(a.x - arcCenterX) - Math.abs(b.x - arcCenterX) || a.x - b.x,
+    );
+    const frontSlots = slotsByCenterPriority.slice(0, priorityActors.length).sort((a, b) => a.x - b.x);
+    const remainingSlots = slotsByCenterPriority.slice(priorityActors.length).sort((a, b) => a.x - b.x);
+
+    for (let i = 0; i < priorityActors.length; i += 1) {
+      const actor = priorityActors[i]!;
+      const slot = frontSlots[i]!;
+      allocated.set(actor.spec.id, { x: slot.x, z: slot.z });
+    }
+    for (let i = 0; i < idleActors.length; i += 1) {
+      const actor = idleActors[i]!;
+      const slot = remainingSlots[i]!;
+      allocated.set(actor.spec.id, { x: slot.x, z: slot.z });
+    }
+    return allocated;
+  }
+
+  function rallyForStandup(viewerX = -0.15, viewerZ = 4.1): void {
     const commodores = motionList.filter((m) => m.spec.role === "commodore");
     if (commodores.length === 0) return;
 
-    // 중앙 길드 회관(0, -7.2) 앞 열린 석재 마당 북쪽 아치에 배치 (우물(-3.8, -1.4)·모닥불(2.8, 1.0) 완전 회피)
-    const count = commodores.length;
-    const arcCenterX = 0.5;
-    const arcCenterZ = 0.8;
-    const arcRadius = count <= 4 ? 3.2 : Math.min(3.9, 3.2 + (count - 4) * 0.22);
-    const startAngle = (-130 * Math.PI) / 180;
-    const endAngle = (-50 * Math.PI) / 180;
+    standupViewerX = viewerX;
+    standupViewerZ = viewerZ;
 
-    // 기존 X 좌표 순으로 정렬해 사령관끼리 동선 교차 없이 매끄럽게 자리 잡도록 한다.
-    const ordered = [...commodores].sort((a, b) => a.x - b.x);
-    for (let i = 0; i < count; i += 1) {
-      const m = ordered[i]!;
-      const t = count === 1 ? 0.5 : i / (count - 1);
-      const angle = startAngle + (endAngle - startAngle) * t;
-      const rawX = arcCenterX + Math.cos(angle) * arcRadius;
-      const rawZ = arcCenterZ + Math.sin(angle) * arcRadius;
-      const slot = navGrid ? navGrid.snapToOpen(rawX, rawZ, true) : { x: rawX, z: rawZ };
+    const slotMap = allocateExclusiveStandupSlots(commodores, viewerX, viewerZ);
+
+    for (let i = 0; i < commodores.length; i += 1) {
+      const m = commodores[i]!;
+      const slot = slotMap.get(m.spec.id) ?? { x: -0.15, z: -2.4 };
 
       const distToSlot = Math.hypot(m.x - slot.x, m.z - slot.z);
       const faceViewerYaw = Math.atan2(viewerX - slot.x, viewerZ - slot.z);
@@ -1999,7 +2242,7 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
       ps.faceX = viewerX;
       ps.faceZ = viewerZ;
       if (distToSlot > 9.0) {
-        // 원거리 사령관은 길드 회관 충돌을 피하고 열린 점호 아치 슬롯으로 별빛 버스트와 함께 즉시 합류해 제독 정면을 바라본다.
+        // 원거리 사령관은 길드 회관 충돌을 피하고 열린 점호 대형 슬롯으로 별빛 버스트와 함께 즉시 합류해 제독 정면을 바라본다.
         m.x = slot.x;
         m.z = slot.z;
         m.tx = slot.x;
@@ -2019,8 +2262,26 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
         ps.rallyArrived = false;
         ps.progressCheckX = m.x;
         ps.progressCheckZ = m.z;
-        m.tx = slot.x;
-        m.tz = slot.z;
+        if (navGrid && !navGrid.hasLineOfSight(m.x, m.z, slot.x, slot.z, true)) {
+          const path = navGrid.findPath(m.x, m.z, slot.x, slot.z);
+          if (path.length > 0) {
+            const first = path.shift()!;
+            m.tx = first.x;
+            m.tz = first.z;
+            ps.route = path.map((pt) => ({
+              x: pt.x,
+              z: pt.z,
+              faceX: viewerX,
+              faceZ: viewerZ,
+            }));
+          } else {
+            m.tx = slot.x;
+            m.tz = slot.z;
+          }
+        } else {
+          m.tx = slot.x;
+          m.tz = slot.z;
+        }
       }
     }
   }
@@ -2038,7 +2299,12 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
     const m = motions.get(actor.actorId);
     if (m) {
       m.hopBoost = Math.max(m.hopBoost, 0.92);
-      m.yaw = Math.atan2(lastPlayerX - m.x, lastPlayerZ - m.z);
+      const useLivePlayer =
+        lastPlayerZ > -0.8
+        && Math.hypot(lastPlayerX - standupViewerX, lastPlayerZ - standupViewerZ) < 11.0;
+      const targetX = useLivePlayer ? lastPlayerX : standupViewerX;
+      const targetZ = useLivePlayer ? lastPlayerZ : standupViewerZ;
+      m.yaw = Math.atan2(targetX - m.x, targetZ - m.z);
     }
   }
 
@@ -2970,8 +3236,10 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
             m.flightRoll *= Math.max(0, 1 - dt * 12);
             m.flightPitch *= Math.max(0, 1 - dt * 12);
 
-            // 6) 모닥불 합석 동행: 모닥불(2.8, 1.0) 기준 북·동·서쪽(남쪽 벤치·카메라 맞은편 호)에 둘러앉아 불멍!
+            // 6) 모닥불 합석 동행: 모닥불(PLAZA_LAYOUT.campfire) 기준 북·동·서쪽(남쪽 벤치·카메라 맞은편 호)에 둘러앉아 불멍!
             if (pCampfire) {
+              const cfX = PLAZA_LAYOUT.campfire.x;
+              const cfZ = PLAZA_LAYOUT.campfire.z;
               let seatX: number;
               let seatZ: number;
               const presetSeat = CAMPFIRE_COMPANION_SEATS[slotIndex];
@@ -2984,18 +3252,38 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
                 const theta = outerCount === 1
                   ? -Math.PI * 0.5
                   : -0.18 - (outerIdx / (outerCount - 1)) * (Math.PI - 0.36);
-                seatX = 2.8 + Math.cos(theta) * 3.25;
-                seatZ = 1.0 + Math.sin(theta) * 3.25;
+                seatX = cfX + Math.cos(theta) * 3.35;
+                seatZ = cfZ + Math.sin(theta) * 3.35;
               }
               const sd = Math.hypot(seatX - m.x, seatZ - m.z);
               if (sd > 0.36) {
+                // 모닥불 반대편에서 직진 시 화덕 콜라이더(r=1.36m)에 걸리지 않도록 외곽 반경 2.28m 원호로 부드럽게 우회
+                let navX = seatX;
+                let navZ = seatZ;
+                const distFromFire = Math.hypot(m.x - cfX, m.z - cfZ);
+                if (distFromFire < 5.5) {
+                  const aCur = Math.atan2(m.z - cfZ, m.x - cfX);
+                  const aSeat = Math.atan2(seatZ - cfZ, seatX - cfX);
+                  let dAng = aSeat - aCur;
+                  while (dAng > Math.PI) dAng -= Math.PI * 2;
+                  while (dAng < -Math.PI) dAng += Math.PI * 2;
+                  if (Math.abs(dAng) > 0.65) {
+                    const aStep = aCur + Math.sign(dAng) * Math.min(Math.abs(dAng), 0.72);
+                    const orbitR = 2.28;
+                    navX = cfX + Math.cos(aStep) * orbitR;
+                    navZ = cfZ + Math.sin(aStep) * orbitR;
+                  }
+                }
+                const nd = Math.hypot(navX - m.x, navZ - m.z);
                 const step = Math.min(sd, 3.6 * dt);
-                const resolved = resolveMovement(m.x, m.z, m.x + ((seatX - m.x) / sd) * step, m.z + ((seatZ - m.z) / sd) * step, 0.44);
+                const dirX = nd > 1e-4 ? (navX - m.x) / nd : (seatX - m.x) / sd;
+                const dirZ = nd > 1e-4 ? (navZ - m.z) / nd : (seatZ - m.z) / sd;
+                const resolved = resolveMovement(m.x, m.z, m.x + dirX * step, m.z + dirZ * step, 0.44);
                 m.x = resolved.x;
                 m.z = resolved.z;
                 m.tx = seatX;
                 m.tz = seatZ;
-                m.yaw = Math.atan2(seatX - m.x, seatZ - m.z);
+                m.yaw = Math.atan2(dirX, dirZ);
                 m.moving = true;
                 m.moveSpeed = 3.2;
                 m.worldAnim = "walk";
@@ -3006,7 +3294,7 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
                 m.tz = m.z;
                 m.moving = false;
                 m.moveSpeed = 0;
-                const fireYaw = Math.atan2(2.8 - m.x, 1.0 - m.z);
+                const fireYaw = Math.atan2(cfX - m.x, cfZ - m.z);
                 let df = fireYaw - m.yaw;
                 while (df > Math.PI) df -= Math.PI * 2;
                 while (df < -Math.PI) df += Math.PI * 2;
@@ -3014,8 +3302,8 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
                 m.worldAnim = isNight ? "doze" : "sit";
                 m.expression = isNight ? "sleepy" : "happy";
                 m.blush = 0.48;
-                m.gazeTargetX = 2.8;
-                m.gazeTargetZ = 1.0;
+                m.gazeTargetX = cfX;
+                m.gazeTargetZ = cfZ;
               }
               continue;
             }
@@ -3354,10 +3642,13 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
             const baseRallySpeed = ps.rallySpeech ? 4.8 : 4.2;
             if (ps.rallyArrived) {
               if (standupActive && standupParticipants.has(m.spec.id)) {
-                // 아침 점호 의식이 열려 있는 동안에는 사령관이 광장 반원 대형을 유지하며 실시간 제독 위치를 바라본다.
+                // 아침 점호 의식이 열려 있는 동안에는 사령관이 광장 반원 대형을 유지하며 제독(관람자) 정면을 바라본다.
                 ps.rallyHoldTimer = Math.max(ps.rallyHoldTimer, 2.0);
-                ps.faceX = playerPos.x;
-                ps.faceZ = playerPos.z;
+                const useLivePlayer =
+                  playerPos.z > -0.8
+                  && Math.hypot(playerPos.x - standupViewerX, playerPos.z - standupViewerZ) < 11.0;
+                ps.faceX = useLivePlayer ? playerPos.x : standupViewerX;
+                ps.faceZ = useLivePlayer ? playerPos.z : standupViewerZ;
               } else {
                 ps.rallyHoldTimer -= dt;
               }
@@ -3379,10 +3670,18 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
               ps.faceZ = nextHop.faceZ;
               ps.stuckTimer = 0;
               moveSpeed = baseRallySpeed;
-            } else if (distToTarget < 0.45 && ps.route.length === 0) {
+            } else if (
+              distToTarget < (standupActive && standupParticipants.has(m.spec.id) ? 0.14 : 0.45)
+              && ps.route.length === 0
+            ) {
               ps.rallyArrived = true;
-              m.tx = m.x;
-              m.tz = m.z;
+              if (standupActive && standupParticipants.has(m.spec.id)) {
+                m.x = m.tx;
+                m.z = m.tz;
+              } else {
+                m.tx = m.x;
+                m.tz = m.z;
+              }
               ps.stuckTimer = 0;
               ps.replanCount = 0;
               m.hopBoost = Math.max(m.hopBoost, 1.68);
@@ -3417,10 +3716,10 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
             patrolFaceZ = playerPos.z;
             const bpPlayer = brookProfile(playerPos.x);
             const playerNearBrook =
-              Math.abs(playerPos.x) <= 86
+              Math.abs(playerPos.x) <= BROOK_SPAN_HALF_X
               && Math.abs(playerPos.z - bpPlayer.centerZ) <= bpPlayer.halfWidth + 3.4;
             const playerNearLandmark =
-              Math.hypot(playerPos.x - 2.8, playerPos.z - 1.0) <= 3.6
+              Math.hypot(playerPos.x - PLAZA_LAYOUT.campfire.x, playerPos.z - PLAZA_LAYOUT.campfire.z) <= 3.6
               || Math.hypot(playerPos.x - PARADE_BELL_POS.x, playerPos.z - PARADE_BELL_POS.z) <= 2.9
               || Math.hypot(playerPos.x - MAILBOX_POS.x, playerPos.z - MAILBOX_POS.z) <= 2.8;
             const attentionStopDist = (playerNearBrook || playerNearLandmark) ? 4.5 : 3.4;
@@ -3795,16 +4094,23 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
                 tr.calloutCooldown = 12.0 + Math.random() * 6.0;
               }
             }
-          } else if (!m.carrying && m.spec.state === "idle" && isNight && Math.hypot(m.spec.homeX - 2.8, m.spec.homeZ - 1.0) < 36) {
-            // 밤이 되면 광장 인근의 유휴(idle) 에이전트들이 모닥불(2.8, 1.0) 둘레 다중 링에 A* 경로로 이동해 둘러앉음
+          } else if (
+            !m.carrying
+            && m.spec.state === "idle"
+            && isNight
+            && Math.hypot(m.spec.homeX - PLAZA_LAYOUT.campfire.x, m.spec.homeZ - PLAZA_LAYOUT.campfire.z) < 68
+          ) {
+            // 밤이 되면 광장 및 1링 인근 유휴(idle) 에이전트들이 모닥불(PLAZA_LAYOUT.campfire) 둘레 다중 링에 A* 경로로 이동해 둘러앉음
+            const cfX = PLAZA_LAYOUT.campfire.x;
+            const cfZ = PLAZA_LAYOUT.campfire.z;
             const seatAngle = idx * 1.15 + 0.4;
             const seatRadius = 2.65 + (idx % 3) * 0.85;
-            const seatX = 2.8 + Math.cos(seatAngle) * seatRadius;
-            const seatZ = 1.0 + Math.sin(seatAngle) * seatRadius;
-            patrolFaceX = 2.8;
-            patrolFaceZ = 1.0;
-            moveSpeed = 2.35;
-            const farFromCampfire = Math.hypot(m.x - 2.8, m.z - 1.0) > 4.4;
+            const seatX = cfX + Math.cos(seatAngle) * seatRadius;
+            const seatZ = cfZ + Math.sin(seatAngle) * seatRadius;
+            patrolFaceX = cfX;
+            patrolFaceZ = cfZ;
+            moveSpeed = 2.55;
+            const farFromCampfire = Math.hypot(m.x - cfX, m.z - cfZ) > 4.4;
             if (crew.mode !== "campfire" && crew.recoverCooldown <= 0 && farFromCampfire) {
               planCrewRoute(m, crew, seatX, seatZ, "campfire", isWalkable);
             } else if (crew.route.length > 0 && Math.hypot(m.tx - m.x, m.tz - m.z) < 0.35) {
@@ -4263,12 +4569,19 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
             }
           : null;
         const standupFaceViewer = shouldStandupActorFaceViewer(standupPolicy, m.moving);
+        let standupTargetX = playerPos.x;
+        let standupTargetZ = playerPos.z;
         if (standupFaceViewer) {
-          const viewerYaw = Math.atan2(playerPos.x - m.x, playerPos.z - m.z);
+          const useLivePlayer =
+            playerPos.z > -0.8
+            && Math.hypot(playerPos.x - standupViewerX, playerPos.z - standupViewerZ) < 11.0;
+          standupTargetX = useLivePlayer ? playerPos.x : standupViewerX;
+          standupTargetZ = useLivePlayer ? playerPos.z : standupViewerZ;
+          const viewerYaw = Math.atan2(standupTargetX - m.x, standupTargetZ - m.z);
           let dStandupYaw = viewerYaw - m.yaw;
           while (dStandupYaw > Math.PI) dStandupYaw -= Math.PI * 2;
           while (dStandupYaw < -Math.PI) dStandupYaw += Math.PI * 2;
-          m.yaw += dStandupYaw * Math.min(1, dt * 12.0);
+          m.yaw += dStandupYaw * Math.min(1, dt * 14.0);
         }
 
         // 최종 애니메이션 모드 · 표정 · 볼터치 · 시선 타깃 결정(단일 캐릭터 연출 정책 호출)
@@ -4294,16 +4607,20 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
           inAttentionRange: distToPlayer < WORLD_ATTENTION_BECKON_RANGE,
         });
 
-        m.gazeTargetX = standupFaceViewer || presentation.attentionBeckon
-          ? playerPos.x
-          : anim.banterTimer > 0
-            ? anim.banterPartnerX
-            : null;
-        m.gazeTargetZ = standupFaceViewer || presentation.attentionBeckon
-          ? playerPos.z
-          : anim.banterTimer > 0
-            ? anim.banterPartnerZ
-            : null;
+        m.gazeTargetX = standupFaceViewer
+          ? standupTargetX
+          : presentation.attentionBeckon
+            ? playerPos.x
+            : anim.banterTimer > 0
+              ? anim.banterPartnerX
+              : null;
+        m.gazeTargetZ = standupFaceViewer
+          ? standupTargetZ
+          : presentation.attentionBeckon
+            ? playerPos.z
+            : anim.banterTimer > 0
+              ? anim.banterPartnerZ
+              : null;
         m.animPhase = presentation.animPhase;
         m.worldAnim = presentation.worldAnim;
         m.expression = presentation.expression;
@@ -4317,12 +4634,15 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
       for (let i = 0; i < motionList.length; i += 1) {
         localCrowdCounts[i] = 0;
       }
+      const isLockedFormationActor = (actorId: string): boolean =>
+        (roundtableActive && roundtableParticipants.has(actorId))
+        || (standupActive && standupParticipants.has(actorId) && patrolStates.get(actorId)?.rallyArrived === true);
       for (let i = 0; i < motionList.length; i += 1) {
         const a = motionList[i]!;
-        if (a.flightAlt > 1.2 || (roundtableActive && roundtableParticipants.has(a.spec.id))) continue;
+        if (a.flightAlt > 1.2 || isLockedFormationActor(a.spec.id)) continue;
         for (let j = i + 1; j < motionList.length; j += 1) {
           const b = motionList[j]!;
-          if (b.flightAlt > 1.2 || (roundtableActive && roundtableParticipants.has(b.spec.id))) continue;
+          if (b.flightAlt > 1.2 || isLockedFormationActor(b.spec.id)) continue;
           const dx = b.x - a.x;
           const dz = b.z - a.z;
           if (dx * dx + dz * dz < 2.4 * 2.4) {
@@ -4334,7 +4654,7 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
 
       for (let i = 0; i < motionList.length; i += 1) {
         const a = motionList[i]!;
-        if (a.flightAlt > 1.2 || (roundtableActive && roundtableParticipants.has(a.spec.id))) continue;
+        if (a.flightAlt > 1.2 || isLockedFormationActor(a.spec.id)) continue;
 
         // NPC ↔ 제독 통행 양보: 제독이 다가가면 NPC가 자연스럽게 옆으로 비켜서고, 뒤가 벽이면 측면(접선)으로 빠져나와 절대 가두지 않는다.
         const pdx = a.x - playerPos.x;
@@ -4377,7 +4697,7 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
 
         for (let j = i + 1; j < motionList.length; j += 1) {
           const b = motionList[j]!;
-          if (b.flightAlt > 1.2 || (roundtableActive && roundtableParticipants.has(b.spec.id))) continue;
+          if (b.flightAlt > 1.2 || isLockedFormationActor(b.spec.id)) continue;
           const dx = b.x - a.x;
           const dz = b.z - a.z;
           const d = Math.hypot(dx, dz);
@@ -4429,10 +4749,10 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
         }
       }
 
-      // 모닥불 불티 (광장 모닥불 2.8, 1.0) — InstancedMesh 풀로 0 할당
+      // 모닥불 불티 (광장 모닥불 PLAZA_LAYOUT.campfire 단일 소스) — InstancedMesh 풀로 0 할당
       if (Math.random() < dt * 5.5) {
-        const fx = 2.8 + (Math.random() - 0.5) * 0.32;
-        const fz = 1.0 + (Math.random() - 0.5) * 0.32;
+        const fx = PLAZA_LAYOUT.campfire.x + (Math.random() - 0.5) * 0.32;
+        const fz = PLAZA_LAYOUT.campfire.z + (Math.random() - 0.5) * 0.32;
         pushParticle({
           x: fx,
           y: 0.72,

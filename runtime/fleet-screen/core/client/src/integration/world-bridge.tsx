@@ -8,7 +8,7 @@ import type { ServerStore } from "../runtime/server-store.js";
 import { CommodoreAskCard } from "../../../../features/commodore/client/commodore-ask.js";
 import { actionWord, errorWord, failureWord, reasonWord } from "../../../../features/commodore/client/commodore-chat.js";
 import { commodoreConversationSurface, commodoreHomeTheater, openCommodoreConversation } from "../../../../features/commodore/client/commodore-conversation.js";
-import { setZoneCommodore } from "../../../../features/commodore/client/commodore-list.js";
+import { readCommodoreList, setZoneCommodore, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { openSettingsSurface } from "../../../../features/settings/client/settings-door.js";
 import { requestCommodoreCreate } from "../../../../features/commodore/client/commodore-create-modal.js";
 import { CommodoreDescription, CommodoreSettings } from "../../../../features/commodore/client/commodore-inbox-section.js";
@@ -44,12 +44,15 @@ import { StreamedMarkdown } from "../../../../features/execution/client/agent/st
 import type { OpenUIOpenPort } from "@fleet-console/markdown/openui";
 import { exitTheWorld } from "../../../../features/the-world/client/world-store.js";
 import { stopAgentChatTurn } from "../../../../features/execution/client/agent/api.js";
+import { getAgentState, getSessionStep, getSessionStepDetail, subscribe as subscribeAgent, subscribeAllSessionSteps } from "../../../../features/execution/client/agent/store.js";
 import { DecisionCard } from "../../../../features/execution/client/agent/chat/group/group-cards.js";
 import { GroupComposer } from "../../../../features/execution/client/agent/chat/group/group-composer.js";
 import { GroupConversation } from "../../../../features/execution/client/agent/chat/group/group-conversation.js";
 import { useLocalizedSnapshot } from "../../../../features/execution/client/agent/chat/group/speaker-mark.js";
 import { demandGroupTimeline, useGroupClusters, useGroupTimeline, useGroupTimelines } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
-import { approvalItems, approvalTick, openApprovalList, subscribeApprovals } from "../../../../features/execution/client/approval/store.js";
+import { ApprovalDiff, LifeRing } from "../../../../features/execution/client/approval/cards.js";
+import { answerApproval, approvalItems, approvalTick, openApprovalList, subscribeApprovals } from "../../../../features/execution/client/approval/store.js";
+import { getState as getConsoleState } from "./store.js";
 import type { ConversationSpeaker, GroupTimelineEntry } from "../../../../features/execution/shared/conversation/types.js";
 import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { bandReason, objectiveBoardActions } from "../../../../features/objectives/client/board-actions.js";
@@ -68,6 +71,7 @@ import type {
   WorldActorConversationState,
   WorldActorPanelMode,
   WorldActorSpec,
+  WorldApprovalDecision,
   WorldChatFeedEntry,
   WorldCommandBoardSummary,
   WorldDistrictSpec,
@@ -1660,6 +1664,57 @@ export function openApprovals(): void {
   openApprovalList();
 }
 
+export function getSessionWorkStep(sessionId: string): {
+  readonly working: boolean;
+  readonly step: string | null;
+  readonly detail: string | null;
+} {
+  const session = getAgentState().sessions[sessionId];
+  return {
+    working: session?.modelActivity === "working",
+    step: getSessionStep(sessionId) ?? null,
+    detail: getSessionStepDetail(sessionId) ?? null,
+  };
+}
+
+export function subscribeSessionWorkSteps(listener: () => void): () => void {
+  const offSteps = subscribeAllSessionSteps(listener);
+  const offAgent = subscribeAgent(listener);
+  return () => {
+    offSteps();
+    offAgent();
+  };
+}
+
+export function answerApprovalInWorld(id: string, decision: WorldApprovalDecision): Promise<void> {
+  return answerApproval(id, decision);
+}
+
+export function renderApprovalDiff(props: {
+  readonly now: string | null;
+  readonly after: string | null;
+  readonly nowLabel: string;
+  readonly afterLabel: string;
+  readonly none: string;
+}): ReactNode {
+  return (
+    <ApprovalDiff
+      now={props.now}
+      after={props.after}
+      nowLabel={props.nowLabel}
+      afterLabel={props.afterLabel}
+      none={props.none}
+    />
+  );
+}
+
+export function renderApprovalLifeRing(props: {
+  readonly seconds?: number | undefined;
+  readonly total?: number | undefined;
+}): ReactNode {
+  return <LifeRing seconds={props.seconds} total={props.total} />;
+}
+
 export function useWorldTaskforces(): readonly WorldTaskforceSummary[] {
   const list = useTaskforces();
   return useMemo<readonly WorldTaskforceSummary[]>(
@@ -1762,8 +1817,13 @@ export function openTaskforceInConsole(taskforceId: string): void {
   openTaskforce(taskforceId);
 }
 
-export function openCreateTaskforce(options?: { readonly onCreated?: (taskforceId: string) => void }): void {
-  requestTaskforceCreate(options?.onCreated ? { onCreated: options.onCreated } : undefined);
+export function openCreateTaskforce(options?: {
+  readonly preselectedMembers?: readonly string[] | undefined;
+  readonly initialName?: string | undefined;
+  readonly initialTopic?: string | undefined;
+  readonly onCreated?: ((taskforceId: string) => void) | undefined;
+}): void {
+  requestTaskforceCreate(options);
 }
 
 export function openTaskforceSettingsInConsole(): void {
@@ -1832,7 +1892,42 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
 
     const asksKey = useSyncExternalStore(subscribeCommodore, readAsksKey, readAsksKey);
     const approvalVer = useSyncExternalStore(subscribeApprovals, approvalTick, approvalTick);
+    const commodoreList = useSyncExternalStore(subscribeCommodoreList, readCommodoreList, readCommodoreList);
     const clusters = useSyncExternalStore(clustersSource.subscribe, clustersSource.get, clustersSource.get);
+
+    // `commodore.description` 승인 대기 시 대상 사령관의 현재 설명을 Diff에 채우기 위해 온디맨드 로드한다.
+    const readApprovalDescKey = useCallback((): string => {
+      const items = approvalItems();
+      let key = "";
+      for (const item of items) {
+        if (item.type !== "commodore.description") continue;
+        const targetId = typeof item.payload.targetId === "string" ? item.payload.targetId : "";
+        if (!targetId) continue;
+        const text = readCommodore(targetId).view?.state.description.text ?? "";
+        key += `${targetId}:${text.length}:${text.slice(0, 24)}|`;
+      }
+      return key;
+    }, []);
+    const approvalDescKey = useSyncExternalStore(subscribeCommodore, readApprovalDescKey, readApprovalDescKey);
+
+    useEffect(() => {
+      for (const row of commodoreList) {
+        if (row.commodoreId && readCommodore(row.commodoreId).view === null) {
+          void loadCommodore(row.commodoreId);
+        }
+      }
+    }, [commodoreList]);
+
+    useEffect(() => {
+      const items = approvalItems();
+      for (const item of items) {
+        if (item.type !== "commodore.description") continue;
+        const targetId = typeof item.payload.targetId === "string" ? item.payload.targetId : "";
+        if (targetId && readCommodore(targetId).view === null) {
+          void loadCommodore(targetId);
+        }
+      }
+    }, [approvalVer]);
 
     return useMemo<WorldQuestBoardData>(() => {
       const commodoreActorById = new Map<string, WorldActorSpec>();
@@ -1859,13 +1954,84 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
       }
       asks.sort((a, b) => b.at - a.at);
 
+      const resolveCommodoreName = (id: string): string => {
+        const listed = commodoreList.find((row) => row.commodoreId === id);
+        if (listed?.alias) return listed.alias;
+        if (listed?.label) return listed.label;
+        const actor = commodoreActorById.get(id);
+        if (actor) return actor.name;
+        return id ? id.slice(0, 8) : "";
+      };
+
+      const objectiveRecords = getConsoleState().objectiveRecords;
       const rawApprovals = approvalItems();
-      const pendingApprovals: WorldQuestApprovalSummary[] = rawApprovals.map((item) => ({
-        id: item.id,
-        type: item.type,
-        createdAt: item.createdAt,
-        ...(item.expiresAt !== undefined ? { expiresAt: item.expiresAt } : {}),
-      }));
+      const pendingApprovals: WorldQuestApprovalSummary[] = rawApprovals.map((item) => {
+        if (item.type === "computer.use") {
+          const objectiveId = typeof item.payload.objectiveId === "string" ? item.payload.objectiveId : null;
+          const tools = Array.isArray(item.payload.tools)
+            ? item.payload.tools.filter((v): v is string => typeof v === "string" && v.length > 0)
+            : [];
+          const requestedByIds = Array.isArray(item.payload.requestedBy)
+            ? item.payload.requestedBy.filter((v): v is string => typeof v === "string" && v.length > 0)
+            : [];
+          const record = objectiveId ? objectiveRecords.find((r) => r.id === objectiveId) : undefined;
+          const commodoreId = record?.commodoreId ?? null;
+          const matchedActor =
+            (objectiveId ? actors.find((a) => a.objectiveId === objectiveId || a.rootObjectiveId === objectiveId) : undefined)
+            ?? (commodoreId ? commodoreActorById.get(commodoreId) : undefined);
+          const requestedBy = requestedByIds.map((rid) => {
+            const found = actors.find((a) => a.objectiveId === rid || a.rootObjectiveId === rid);
+            if (found) return found.name;
+            const rec = objectiveRecords.find((r) => r.id === rid);
+            return rec?.title || rid.slice(0, 8);
+          });
+          return {
+            id: item.id,
+            type: item.type,
+            createdAt: item.createdAt,
+            ...(item.expiresAt !== undefined ? { expiresAt: item.expiresAt } : {}),
+            actorId: matchedActor?.id ?? null,
+            commodoreId,
+            objectiveId,
+            subjectName: record?.title ?? matchedActor?.name ?? null,
+            tools,
+            requestedBy,
+          };
+        }
+        if (item.type === "commodore.description") {
+          const proposerId = typeof item.payload.proposerId === "string" ? item.payload.proposerId : null;
+          const targetId = typeof item.payload.targetId === "string" ? item.payload.targetId : null;
+          const proposedText = typeof item.payload.text === "string" ? item.payload.text : null;
+          const currentText = targetId ? (readCommodore(targetId).view?.state.description.text ?? null) : null;
+          const proposerName = proposerId ? resolveCommodoreName(proposerId) : null;
+          const targetName = targetId ? resolveCommodoreName(targetId) : null;
+          const matchedActor =
+            (targetId ? commodoreActorById.get(targetId) : undefined)
+            ?? (proposerId ? commodoreActorById.get(proposerId) : undefined);
+          return {
+            id: item.id,
+            type: item.type,
+            createdAt: item.createdAt,
+            ...(item.expiresAt !== undefined ? { expiresAt: item.expiresAt } : {}),
+            actorId: matchedActor?.id ?? null,
+            commodoreId: targetId ?? proposerId ?? null,
+            subjectName: targetName ?? proposerName ?? null,
+            proposerId,
+            proposerName,
+            targetId,
+            targetName,
+            currentText,
+            proposedText,
+            replaced: item.payload.replaced === true,
+          };
+        }
+        return {
+          id: item.id,
+          type: item.type,
+          createdAt: item.createdAt,
+          ...(item.expiresAt !== undefined ? { expiresAt: item.expiresAt } : {}),
+        };
+      });
 
       const reviewMissions: WorldQuestMissionSummary[] = [];
       const activeMissions: WorldQuestMissionSummary[] = [];
@@ -1934,7 +2100,7 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
         completedMissions: cappedCompleted,
         totalUrgentCount,
       };
-      // eslint-disable-next-line react-hooks/exhaustive-deps -- asksKey·approvalVer가 외부 스토어 변화를 반영한다.
-    }, [actors, asksKey, approvalVer, clusters]);
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- asksKey·approvalVer·approvalDescKey가 외부 스토어 변화를 반영한다.
+    }, [actors, asksKey, approvalVer, approvalDescKey, commodoreList, clusters]);
   };
 }

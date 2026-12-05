@@ -20,6 +20,7 @@ import {
   Quaternion,
   Scene,
   ShaderMaterial,
+  Sphere,
   SphereGeometry,
   TorusGeometry,
   Vector3,
@@ -99,8 +100,26 @@ export interface LivingWorkflowUpdateContext {
   readonly nightFactor: number;
   /** 플레이어 비행 고도(m, 지상 `0`, 순항 약 `18`). 원거리 항공 비콘 고도 비례 페이드에 사용. */
   readonly flightAltitude: number;
+  /** 모션 축소 환경 여부 (활성 시 공유 아크 펄스·회전 정지). */
+  readonly reducedMotion?: boolean | undefined;
   /** 실시간 액터 좌표 조회 (사령관 부재 시 빈 땅 잔류 방지 및 현재 위치 추종). */
   readonly getActorPosition?: ((actorId: string) => LivingWorkflowActorLivePos | null) | undefined;
+  /** 원거리 FX 거리 컬링용 현재 카메라 수평 좌표(선택). */
+  readonly cameraPos?: { readonly x: number; readonly z: number } | undefined;
+}
+
+export interface SharedTheaterArcInput {
+  readonly fromX: number;
+  readonly fromZ: number;
+  readonly toX: number;
+  readonly toZ: number;
+  readonly colorHex?: number | undefined;
+}
+
+export interface SharedTheaterNodeInput {
+  readonly x: number;
+  readonly z: number;
+  readonly colorHex?: number | undefined;
 }
 
 export interface LivingWorkflowFx {
@@ -124,6 +143,11 @@ export interface LivingWorkflowFx {
   setLandingPreview(position: LandingPreviewInput | null): void;
   /** 두 마을 사이를 잇는 빛나는 포물선 합동 작전 별빛 아치를 6.5초간 연출한다. */
   spawnJointMissionArch(fromX: number, fromZ: number, toX: number, toZ: number, colorHex?: number): void;
+  /** 선택된 공유 구역을 맡은 마을들을 하늘의 은은한 3D 아크로 지속 연결하거나(`[]`로) 해제한다. */
+  setSharedTheaterArcs(
+    arcs: readonly SharedTheaterArcInput[],
+    nodes?: readonly SharedTheaterNodeInput[],
+  ): void;
   /** 그래픽 품질(`auto` / `high` / `eco`)에 맞춰 공방 불꽃·파티클 밀도를 조절한다. */
   setGraphicsQuality(quality: WorldGraphicsQuality): void;
   /** 매 프레임 리빙 워크플로우 FX를 갱신한다 (비활성 FX는 visible=false로 Draw Call 0 유지). */
@@ -152,6 +176,12 @@ const MAX_JOINT_ARCHES = 4;
 const ARCH_SEGMENTS = 36;
 const MAX_ARCH_INSTANCES = MAX_JOINT_ARCHES * ARCH_SEGMENTS;
 const JOINT_ARCH_DURATION_SEC = 8.0;
+const MAX_SHARED_ARCS = 12;
+const SHARED_ARC_SEGMENTS = 44;
+const MAX_SHARED_ARC_INSTANCES = MAX_SHARED_ARCS * SHARED_ARC_SEGMENTS;
+const MAX_SHARED_ARC_NODES = 12;
+const SHARED_ARC_PEARLS_PER_ARC = 3;
+const MAX_SHARED_ARC_PEARLS = MAX_SHARED_ARCS * SHARED_ARC_PEARLS_PER_ARC;
 const MAX_MAILBOX_CRESTS = 16;
 const MAX_WORKING_VILLAGES = 12;
 const WORK_SPARKS_PER_VILLAGE = 5;
@@ -332,6 +362,33 @@ void main() {
   vec3 col = mix(vInstColor, starIvory, 0.48 + coreSoft * 0.24);
   col = min(col, vec3(0.94, 0.88, 0.70));
   float alpha = coreSoft * clamp(vSegFade, 0.0, 1.0) * mix(0.46, 0.64, uNight);
+  if (alpha < 0.006) discard;
+  fragColor = vec4(col, alpha);
+${GLSL3_TONEMAP_AND_COLORSPACE}
+}
+`;
+
+const SHARED_THEATER_ARC_FRAGMENT = /* glsl */ `
+uniform float uNight;
+in vec3 vNormalView;
+in vec3 vViewDir;
+in vec3 vInstColor;
+in float vSegFade;
+out vec4 fragColor;
+
+void main() {
+  if (vSegFade <= 0.004) discard;
+  float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
+  float coreSoft = pow(clamp(ndv, 0.0, 1.0), 0.72);
+  // 낮에는 블룸이 꺼지므로 깊은 하늘-코발트 윤곽 + 부드러운 중심 하이라이트로 은은하면서도 또렷한 가시성 확보
+  vec3 dayEdge = vec3(0.10, 0.23, 0.58);
+  vec3 dayCore = mix(vInstColor * 0.62, vec3(0.32, 0.58, 0.96), 0.52);
+  vec3 dayCol = mix(dayEdge, dayCore, smoothstep(0.12, 0.86, coreSoft));
+  vec3 nightCol = mix(vInstColor, vec3(0.94, 0.96, 1.0), 0.42 + coreSoft * 0.28);
+  vec3 col = mix(dayCol, nightCol, uNight);
+  float dayAlpha = smoothstep(0.06, 0.56, coreSoft) * clamp(vSegFade, 0.0, 1.0) * 0.88;
+  float nightAlpha = coreSoft * clamp(vSegFade, 0.0, 1.0) * 0.72;
+  float alpha = mix(dayAlpha, nightAlpha, uNight);
   if (alpha < 0.006) discard;
   fragColor = vec4(col, alpha);
 ${GLSL3_TONEMAP_AND_COLORSPACE}
@@ -978,6 +1035,105 @@ export function createLivingWorkflowFx(
   archSegInst.renderOrder = 8;
   root.add(archSegInst);
 
+  // 5b. 공유 구역 3D 하늘 연결선 (토글 ON 시 지속 표시, OFF 시 visible=false로 Draw Call 0)
+  const sharedArcSegGeo = new CylinderGeometry(0.185, 0.185, 1.0, 8, 1, true);
+  const sharedArcFadeArray = new Float32Array(MAX_SHARED_ARC_INSTANCES);
+  const sharedArcFadeAttr = new InstancedBufferAttribute(sharedArcFadeArray, 1);
+  sharedArcFadeAttr.setUsage(DynamicDrawUsage);
+  sharedArcSegGeo.setAttribute("aSegFade", sharedArcFadeAttr);
+  const sharedArcSegMat = new ShaderMaterial({
+    glslVersion: GLSL3,
+    transparent: true,
+    depthWrite: false,
+    side: DoubleSide,
+    blending: NormalBlending,
+    uniforms: {
+      uNight: { value: 0 },
+    },
+    vertexShader: STARLIGHT_CURVE_VERTEX,
+    fragmentShader: SHARED_THEATER_ARC_FRAGMENT,
+  });
+  const sharedArcSegInst = new InstancedMesh(sharedArcSegGeo, sharedArcSegMat, MAX_SHARED_ARC_INSTANCES);
+  sharedArcSegInst.instanceMatrix.setUsage(DynamicDrawUsage);
+  sharedArcSegInst.frustumCulled = false;
+  sharedArcSegInst.count = 0;
+  sharedArcSegInst.visible = false;
+  sharedArcSegInst.renderOrder = 8;
+  root.add(sharedArcSegInst);
+
+  const sharedArcNodeGeo = new TorusGeometry(1.52, 0.11, 8, 28);
+  const sharedArcNodeMat = new MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.74,
+    blending: NormalBlending,
+    depthWrite: false,
+  });
+  const sharedArcNodeInst = new InstancedMesh(sharedArcNodeGeo, sharedArcNodeMat, MAX_SHARED_ARC_NODES);
+  sharedArcNodeInst.instanceMatrix.setUsage(DynamicDrawUsage);
+  sharedArcNodeInst.frustumCulled = false;
+  sharedArcNodeInst.count = 0;
+  sharedArcNodeInst.visible = false;
+  sharedArcNodeInst.renderOrder = 8;
+  root.add(sharedArcNodeInst);
+
+  const sharedArcPearlGeo = new SphereGeometry(0.34, 10, 8);
+  const sharedArcPearlMat = new MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.86,
+    blending: NormalBlending,
+    depthWrite: false,
+  });
+  const sharedArcPearlInst = new InstancedMesh(sharedArcPearlGeo, sharedArcPearlMat, MAX_SHARED_ARC_PEARLS);
+  sharedArcPearlInst.instanceMatrix.setUsage(DynamicDrawUsage);
+  sharedArcPearlInst.frustumCulled = false;
+  sharedArcPearlInst.count = 0;
+  sharedArcPearlInst.visible = false;
+  sharedArcPearlInst.renderOrder = 9;
+  root.add(sharedArcPearlInst);
+
+  interface SharedTheaterArcSlot {
+    sx: number;
+    sy: number;
+    sz: number;
+    cx: number;
+    cy: number;
+    cz: number;
+    tx: number;
+    ty: number;
+    tz: number;
+    colorHex: number;
+  }
+  const sharedArcSlots: SharedTheaterArcSlot[] = Array.from({ length: MAX_SHARED_ARCS }, () => ({
+    sx: 0,
+    sy: 0,
+    sz: 0,
+    cx: 0,
+    cy: 0,
+    cz: 0,
+    tx: 0,
+    ty: 0,
+    tz: 0,
+    colorHex: 0x60a5fa,
+  }));
+  let sharedArcSlotCount = 0;
+  let sharedArcFadeAge = 0;
+
+  interface SharedTheaterNodeSlot {
+    x: number;
+    y: number;
+    z: number;
+    colorHex: number;
+  }
+  const sharedNodeSlots: SharedTheaterNodeSlot[] = Array.from({ length: MAX_SHARED_ARC_NODES }, () => ({
+    x: 0,
+    y: 0,
+    z: 0,
+    colorHex: 0x60a5fa,
+  }));
+  let sharedNodeSlotCount = 0;
+
   // 6. 마을 정문 결재/검토 황금 우편함 봉투·왕관 크레스트 비콘 (2 InstancedMesh 풀)
   const mailboxBodyGeo = new BoxGeometry(0.86, 0.56, 0.14);
   const mailboxBodyMat = new MeshBasicMaterial({
@@ -1210,6 +1366,15 @@ export function createLivingWorkflowFx(
   landingPreviewGroup.add(landingRingMesh, landingBeamMesh);
   root.add(landingPreviewGroup);
 
+  // 모든 동적 FX InstancedMesh에 176m 월드 경계 구체를 부여해 frustumCulled=false 낭비를 제거한다.
+  const worldFxBoundSphere = new Sphere(new Vector3(0, 14, 0), 220);
+  root.traverse((obj) => {
+    if (obj instanceof InstancedMesh) {
+      obj.boundingSphere = worldFxBoundSphere;
+      obj.frustumCulled = true;
+    }
+  });
+
   const landingPreviewState = {
     active: false,
     targetX: 0,
@@ -1228,11 +1393,11 @@ export function createLivingWorkflowFx(
 
   const skyRings: SkyRingState[] = Array.from({ length: SKY_RING_COUNT }, (_, idx) => {
     const angle = (idx / SKY_RING_COUNT) * Math.PI * 2;
-    const rx = 50.0;
-    const rz = 44.0;
+    const rx = 88.0;
+    const rz = 78.0;
     const x = Math.cos(angle) * rx;
     const z = Math.sin(angle) * rz;
-    const y = 18.2 + Math.sin(idx * 1.35) * 0.95;
+    const y = 20.4 + Math.sin(idx * 1.35) * 1.4;
     const tangentX = -Math.sin(angle) * rx;
     const tangentZ = Math.cos(angle) * rz;
     return {
@@ -1613,6 +1778,63 @@ export function createLivingWorkflowFx(
     }
   }
 
+  function setSharedTheaterArcs(
+    arcs: readonly SharedTheaterArcInput[],
+    nodes?: readonly SharedTheaterNodeInput[],
+  ): void {
+    let writeArc = 0;
+    for (let i = 0; i < arcs.length && writeArc < MAX_SHARED_ARCS; i += 1) {
+      const item = arcs[i]!;
+      const dist = Math.hypot(item.toX - item.fromX, item.toZ - item.fromZ);
+      if (dist < 1.0) continue;
+      const sy = getGroundHeight(item.fromX, item.fromZ) + 4.35;
+      const ty = getGroundHeight(item.toX, item.toZ) + 4.35;
+      const apexLift = Math.max(12.0, Math.min(27.0, dist * 0.34));
+      const slot = sharedArcSlots[writeArc]!;
+      slot.sx = item.fromX;
+      slot.sy = sy;
+      slot.sz = item.fromZ;
+      slot.tx = item.toX;
+      slot.ty = ty;
+      slot.tz = item.toZ;
+      slot.cx = (item.fromX + item.toX) * 0.5;
+      slot.cy = Math.max(sy, ty) + apexLift;
+      slot.cz = (item.fromZ + item.toZ) * 0.5;
+      slot.colorHex = item.colorHex ?? 0x60a5fa;
+      writeArc += 1;
+    }
+    const wasEmpty = sharedArcSlotCount === 0;
+    sharedArcSlotCount = writeArc;
+    if (writeArc === 0) {
+      sharedArcFadeAge = 0;
+      sharedArcSegInst.count = 0;
+      sharedArcSegInst.visible = false;
+      sharedNodeSlotCount = 0;
+      sharedArcNodeInst.count = 0;
+      sharedArcNodeInst.visible = false;
+      sharedArcPearlInst.count = 0;
+      sharedArcPearlInst.visible = false;
+      return;
+    }
+    if (wasEmpty) {
+      sharedArcFadeAge = 0;
+    }
+
+    let writeNode = 0;
+    if (nodes && nodes.length > 0) {
+      for (let i = 0; i < nodes.length && writeNode < MAX_SHARED_ARC_NODES; i += 1) {
+        const node = nodes[i]!;
+        const slot = sharedNodeSlots[writeNode]!;
+        slot.x = node.x;
+        slot.y = getGroundHeight(node.x, node.z) + 4.35;
+        slot.z = node.z;
+        slot.colorHex = node.colorHex ?? 0x60a5fa;
+        writeNode += 1;
+      }
+    }
+    sharedNodeSlotCount = writeNode;
+  }
+
   function pushTrailBead(x: number, y: number, z: number, colorHex: number, scale = 0.85): void {
     const slot = trails[trailWriteCursor]!;
     trailWriteCursor = (trailWriteCursor + 1) % MAX_TRAIL_BEADS;
@@ -1734,6 +1956,12 @@ export function createLivingWorkflowFx(
 
     const pushGroundAttentionFx = (ax: number, az: number, phaseSeed: number, scaleMul: number) => {
       if (groundHaloCount >= MAX_PILLARS) return;
+      if (context?.cameraPos) {
+        const dx = ax - context.cameraPos.x;
+        const dz = az - context.cameraPos.z;
+        const maxFxDist = flightAltitude > 5.0 ? 96 : 120;
+        if (dx * dx + dz * dz > maxFxDist * maxFxDist) return;
+      }
       const gy = getGroundHeight(ax, az);
       const breath = 1.0 + Math.sin(elapsed * 2.1 + phaseSeed) * 0.055;
       tmpPos.set(ax, gy + 0.08, az);
@@ -2218,6 +2446,138 @@ export function createLivingWorkflowFx(
       if (archSegInst.instanceColor) archSegInst.instanceColor.needsUpdate = true;
     }
 
+    // 5b) 공유 구역 3D 하늘 연결선 갱신 (토글 ON 시 지속 표시, OFF 시 Draw Call 0)
+    if (sharedArcSlotCount > 0) {
+      const reducedMotion = context?.reducedMotion === true;
+      sharedArcFadeAge = reducedMotion ? 1.0 : Math.min(1.0, sharedArcFadeAge + safeDt / 0.45);
+      const fadeIn = sharedArcFadeAge;
+      // 낮(블룸 OFF)에는 굵기를 부드럽게 보정해 하늘 위에서도 또렷이 읽히고, 밤(블룸 ON)에는 가늘고 은은하게 유지
+      const dayWidthBoost = 1.0 + (1.0 - nightFactor) * 0.42;
+      let sharedSegCount = 0;
+      let sharedPearlCount = 0;
+      for (let ai = 0; ai < sharedArcSlotCount; ai += 1) {
+        const arc = sharedArcSlots[ai]!;
+        for (let s = 0; s < SHARED_ARC_SEGMENTS && sharedSegCount < MAX_SHARED_ARC_INSTANCES; s += 1) {
+          const u0 = s / SHARED_ARC_SEGMENTS;
+          const u1 = (s + 1) / SHARED_ARC_SEGMENTS;
+          const inv0 = 1 - u0;
+          const inv1 = 1 - u1;
+          tmpPrev.set(
+            inv0 * inv0 * arc.sx + 2 * inv0 * u0 * arc.cx + u0 * u0 * arc.tx,
+            inv0 * inv0 * arc.sy + 2 * inv0 * u0 * arc.cy + u0 * u0 * arc.ty,
+            inv0 * inv0 * arc.sz + 2 * inv0 * u0 * arc.cz + u0 * u0 * arc.tz,
+          );
+          tmpNext.set(
+            inv1 * inv1 * arc.sx + 2 * inv1 * u1 * arc.cx + u1 * u1 * arc.tx,
+            inv1 * inv1 * arc.sy + 2 * inv1 * u1 * arc.cy + u1 * u1 * arc.ty,
+            inv1 * inv1 * arc.sz + 2 * inv1 * u1 * arc.cz + u1 * u1 * arc.tz,
+          );
+          tmpDir.subVectors(tmpNext, tmpPrev);
+          const segLen = tmpDir.length();
+          if (segLen < 1e-4) continue;
+          tmpDir.multiplyScalar(1 / segLen);
+          tmpPos.addVectors(tmpPrev, tmpNext).multiplyScalar(0.5);
+          tmpQuat.setFromUnitVectors(tmpUp, tmpDir);
+
+          const uMid = (u0 + u1) * 0.5;
+          const arcSin = Math.sin(uMid * Math.PI);
+          const endFade = Math.pow(Math.max(0, arcSin), 0.78);
+          const shimmer = reducedMotion
+            ? 0.94
+            : 0.82 + 0.18 * Math.sin(uMid * 9.0 - elapsed * 1.9 + ai * 1.4);
+          const radScale = (0.46 + arcSin * 0.64) * dayWidthBoost * (0.9 + fadeIn * 0.1);
+          tmpScale.set(radScale, segLen * 1.03, radScale);
+          tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+          sharedArcSegInst.setMatrixAt(sharedSegCount, tmpMat);
+
+          tmpColor.setHex(arc.colorHex);
+          tmpColorB.setHex(0xe0f2fe);
+          const waveTint = reducedMotion
+            ? 0.24
+            : 0.18 + Math.max(0, Math.sin(uMid * 8.0 - elapsed * 1.8 + ai)) * 0.28;
+          tmpColor.lerp(tmpColorB, waveTint);
+          sharedArcSegInst.setColorAt(sharedSegCount, tmpColor);
+          sharedArcFadeArray[sharedSegCount] = endFade * shimmer * fadeIn;
+          sharedSegCount += 1;
+        }
+
+        // 곡선을 따라 잔잔히 흐르는 은은한 빛 구슬 (낮·밤 연결 방향성 강조, reducedMotion 시 정지)
+        tmpQuat.identity();
+        for (let pi = 0; pi < SHARED_ARC_PEARLS_PER_ARC && sharedPearlCount < MAX_SHARED_ARC_PEARLS; pi += 1) {
+          const baseU = (pi + 0.5) / SHARED_ARC_PEARLS_PER_ARC;
+          const u = reducedMotion ? baseU : ((baseU + elapsed * 0.11 + ai * 0.23) % 1 + 1) % 1;
+          const inv = 1 - u;
+          const px = inv * inv * arc.sx + 2 * inv * u * arc.cx + u * u * arc.tx;
+          const py = inv * inv * arc.sy + 2 * inv * u * arc.cy + u * u * arc.ty;
+          const pz = inv * inv * arc.sz + 2 * inv * u * arc.cz + u * u * arc.tz;
+          const env = Math.sin(u * Math.PI);
+          const pearlScale = Math.max(0.01, (0.55 + env * 0.72) * fadeIn * (1.0 + (1.0 - nightFactor) * 0.22));
+          tmpPos.set(px, py, pz);
+          tmpScale.setScalar(pearlScale);
+          tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+          sharedArcPearlInst.setMatrixAt(sharedPearlCount, tmpMat);
+          if (nightFactor < 0.5) {
+            tmpColor.setHex(pi % 2 === 0 ? 0x1d4ed8 : 0x0284c7).lerp(tmpColorB.setHex(0xe0f2fe), 0.25);
+          } else {
+            tmpColor.setHex(pi % 2 === 0 ? 0xfef3c7 : 0x93c5fd);
+          }
+          sharedArcPearlInst.setColorAt(sharedPearlCount, tmpColor);
+          sharedPearlCount += 1;
+        }
+      }
+      sharedArcSegMat.uniforms["uNight"]!.value = nightFactor;
+      sharedArcSegInst.count = sharedSegCount;
+      sharedArcSegInst.visible = sharedSegCount > 0;
+      if (sharedSegCount > 0) {
+        sharedArcSegInst.instanceMatrix.needsUpdate = true;
+        if (sharedArcSegInst.instanceColor) sharedArcSegInst.instanceColor.needsUpdate = true;
+        sharedArcFadeAttr.needsUpdate = true;
+      }
+
+      sharedArcPearlMat.opacity = (0.84 - nightFactor * 0.08) * fadeIn;
+      sharedArcPearlInst.count = sharedPearlCount;
+      sharedArcPearlInst.visible = sharedPearlCount > 0;
+      if (sharedPearlCount > 0) {
+        sharedArcPearlInst.instanceMatrix.needsUpdate = true;
+        if (sharedArcPearlInst.instanceColor) sharedArcPearlInst.instanceColor.needsUpdate = true;
+      }
+
+      if (sharedNodeSlotCount > 0) {
+        for (let ni = 0; ni < sharedNodeSlotCount; ni += 1) {
+          const node = sharedNodeSlots[ni]!;
+          const bob = reducedMotion ? 0 : Math.sin(elapsed * 1.6 + ni * 1.1) * 0.16;
+          const pulse = reducedMotion ? 1.0 : 0.96 + Math.sin(elapsed * 2.2 + ni) * 0.06;
+          tmpPos.set(node.x, node.y + bob, node.z);
+          tmpEuler.set(Math.PI * 0.5, 0, reducedMotion ? 0 : elapsed * 0.45 + ni);
+          tmpQuat.setFromEuler(tmpEuler);
+          tmpScale.setScalar(pulse * fadeIn);
+          tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+          sharedArcNodeInst.setMatrixAt(ni, tmpMat);
+          if (nightFactor < 0.5) {
+            tmpColor.setHex(0x1d4ed8).lerp(tmpColorB.setHex(node.colorHex), 0.35);
+          } else {
+            tmpColor.setHex(node.colorHex).lerp(tmpColorB.setHex(0x93c5fd), 0.35);
+          }
+          sharedArcNodeInst.setColorAt(ni, tmpColor);
+        }
+        sharedArcNodeMat.opacity = (0.76 - nightFactor * 0.10) * fadeIn;
+        sharedArcNodeInst.count = sharedNodeSlotCount;
+        sharedArcNodeInst.visible = true;
+        sharedArcNodeInst.instanceMatrix.needsUpdate = true;
+        if (sharedArcNodeInst.instanceColor) sharedArcNodeInst.instanceColor.needsUpdate = true;
+      } else {
+        sharedArcNodeInst.count = 0;
+        sharedArcNodeInst.visible = false;
+      }
+    } else if (sharedArcSegInst.visible || sharedArcNodeInst.visible || sharedArcPearlInst.visible) {
+      sharedArcSegInst.count = 0;
+      sharedArcSegInst.visible = false;
+      sharedArcNodeInst.count = 0;
+      sharedArcNodeInst.visible = false;
+      sharedArcPearlInst.count = 0;
+      sharedArcPearlInst.visible = false;
+    }
+
     // 6) 마을 결재/검토 대기 황금 우편함 봉투·왕관 크레스트 비콘 갱신
     let mailboxCount = 0;
     for (let i = 0; i < villages.length && mailboxCount < MAX_MAILBOX_CRESTS; i += 1) {
@@ -2520,6 +2880,9 @@ export function createLivingWorkflowFx(
     skyRingCoreInst.dispose();
     skyRingRuneInst.dispose();
     archSegInst.dispose();
+    sharedArcSegInst.dispose();
+    sharedArcNodeInst.dispose();
+    sharedArcPearlInst.dispose();
     mailboxBodyInst.dispose();
     mailboxSealInst.dispose();
     workHoloRingInst.dispose();
@@ -2551,6 +2914,12 @@ export function createLivingWorkflowFx(
     skyRingRuneMat.dispose();
     archSegGeo.dispose();
     archSegMat.dispose();
+    sharedArcSegGeo.dispose();
+    sharedArcSegMat.dispose();
+    sharedArcNodeGeo.dispose();
+    sharedArcNodeMat.dispose();
+    sharedArcPearlGeo.dispose();
+    sharedArcPearlMat.dispose();
     mailboxBodyGeo.dispose();
     mailboxBodyMat.dispose();
     mailboxSealGeo.dispose();
@@ -2591,6 +2960,7 @@ export function createLivingWorkflowFx(
     setOperationFlag,
     setLandingPreview,
     spawnJointMissionArch,
+    setSharedTheaterArcs,
     setGraphicsQuality(quality) {
       currentGraphicsQuality = quality;
     },

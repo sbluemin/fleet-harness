@@ -27,12 +27,12 @@ export interface PlazaLayoutSpec {
 
 // PLAZA_LAYOUT_DATA_START
 export const PLAZA_LAYOUT: PlazaLayoutSpec = {
-  guildHall: { x: 0.0, z: -7.2, rotationY: 0.0 },
-  windmill: { x: 6.2, z: -7.5, rotationY: 0.0 },
-  well: { x: -3.8, z: -1.4, rotationY: 0.0 },
-  campfire: { x: 2.8, z: 1.0, rotationY: 0.0 },
-  benchEast: { x: 4.75, z: 0.85, rotationY: -1.4137 },
-  benchSouth: { x: 2.55, z: 2.95, rotationY: 3.1416 },
-  signpost: { x: -2.6, z: 5.4, rotationY: 0.25 },
+  guildHall: { x: 0.0, z: -10.8, rotationY: 0.0 },
+  windmill: { x: 9.8, z: -10.4, rotationY: 0.0 },
+  well: { x: -6.2, z: -2.0, rotationY: 0.0 },
+  campfire: { x: 5.4, z: 1.6, rotationY: 0.0 },
+  benchEast: { x: 7.45, z: 1.45, rotationY: -1.4137 },
+  benchSouth: { x: 5.15, z: 3.65, rotationY: 3.1416 },
+  signpost: { x: -3.8, z: 5.2, rotationY: 0.28 },
 };
 // PLAZA_LAYOUT_DATA_END

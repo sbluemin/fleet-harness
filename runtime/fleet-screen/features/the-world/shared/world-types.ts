@@ -168,6 +168,10 @@ export interface WorldDistrictSpec {
   readonly activeWorkStep: string | null;
   readonly needsAttention: boolean;
   readonly hasError: boolean;
+  /** 같은 Theater를 공동 소유한 사령관 수(2 이상이면 공유 구역). */
+  readonly sharedCoOwnerCount?: number | undefined;
+  /** 공유 구역의 공동 소속 사령관 톤 목록(본인 톤 우선, 중복 제거). 원시 경로는 싣지 않는다. */
+  readonly sharedCoOwnerTones?: readonly IdentityTone[] | undefined;
 }
 
 /** 사령관 마을 분위기(바이옴) 테마. */
@@ -234,34 +238,34 @@ export interface WorldMissionItem {
   readonly active: boolean;
 }
 
-/** 중앙 길드 광장 북동쪽(길드 회관·풍차와 2.2m+ 개방 통로 확보) 3D 퀘스트 게시판 좌표 및 피킹 반경. */
+/** 중앙 길드 광장 북동쪽(길드 회관·풍차와 개방 통로 확보) 3D 퀘스트 게시판 좌표 및 피킹 반경. */
 export const WORLD_NOTICE_BOARD_POS = {
-  x: 5.5,
-  z: -2.9,
-  radius: 1.8,
+  x: 8.6,
+  z: -4.4,
+  radius: 1.95,
 } as const;
 
 /** 중앙 길드 회관(함대 통합 상황실 진입점) 좌표 및 피킹 반경. */
 export const WORLD_GUILD_HALL_POS = {
   x: 0,
-  z: -5.4,
-  radius: 3.1,
+  z: -8.8,
+  radius: 3.4,
 } as const;
 
 /** 중앙 광장 모닥불 벤치(불멍 착석 시점) 좌표 및 시선 목표. */
 export const WORLD_CAMPFIRE_BENCH_POS = {
-  x: 2.8,
-  z: 2.55,
-  faceX: 2.8,
-  faceZ: 1.0,
-  radius: 2.1,
+  x: 5.4,
+  z: 3.25,
+  faceX: 5.4,
+  faceZ: 1.6,
+  radius: 2.3,
 } as const;
 
 /** 중앙 광장 서북쪽 「합동 작전 원탁 파빌리온 (Taskforce Roundtable)」 좌표 및 피킹 반경. */
 export const WORLD_ROUNDTABLE_POS = {
-  x: -7.8,
-  z: -5.4,
-  radius: 2.4,
+  x: -11.8,
+  z: -7.2,
+  radius: 2.6,
   frameYaw: 0.35,
   stoolCount: 6,
   stoolRadius: 1.34,
@@ -329,11 +333,42 @@ export interface WorldQuestAskSummary {
   readonly objectiveId: string | null;
 }
 
+export type WorldApprovalDecision = "approve" | "reject" | "always" | "declined";
+
+export interface WorldWorkTicker {
+  /** 작업 계열 (`think`·`read`·`edit`·`run`·`fetch`·`delegate`·`text`·`compact`). */
+  readonly step: string | null;
+  /** 정규화·마스킹을 마친 1줄 실행 도구·단계 요약 (원시 절대경로 금지). */
+  readonly label: string;
+  /** 실행 중 도구 단축명(보조 분류용, 선택). */
+  readonly toolName?: string | undefined;
+}
+
 export interface WorldQuestApprovalSummary {
   readonly id: string;
   readonly type: string;
   readonly createdAt: number;
   readonly expiresAt?: number | undefined;
+  /** 승인과 연결된 인월드 캐릭터 ID (`commander:<id>` · `commodore:<id>` 등). */
+  readonly actorId?: string | null | undefined;
+  /** 연결된 사령관 ID. */
+  readonly commodoreId?: string | null | undefined;
+  /** 연결된 목표 ID (`computer.use` 등). */
+  readonly objectiveId?: string | null | undefined;
+  /** 요청 주체 또는 대상 표시명(목표 제목 · 사령관 이름). */
+  readonly subjectName?: string | null | undefined;
+  /** `computer.use`: 허용 요청에 포함된 도구 목록. */
+  readonly tools?: readonly string[] | undefined;
+  /** `computer.use`: 요청을 보낸 참여자 표시명 목록. */
+  readonly requestedBy?: readonly string[] | undefined;
+  /** `commodore.description`: 제안자·대상 사령관 ID·이름, 현재/제안 설명, 교체 여부. */
+  readonly proposerId?: string | null | undefined;
+  readonly proposerName?: string | null | undefined;
+  readonly targetId?: string | null | undefined;
+  readonly targetName?: string | null | undefined;
+  readonly currentText?: string | null | undefined;
+  readonly proposedText?: string | null | undefined;
+  readonly replaced?: boolean | undefined;
 }
 
 export interface WorldQuestMissionSummary {
@@ -374,6 +409,8 @@ export interface WorldActorSpec extends WorldActorAppearance {
   readonly state: MongleState;
   readonly activity: MongleActivity | null;
   readonly workStep?: string | null | undefined;
+  /** 작업 중(`running`)일 때만 채워지는 1줄 현장 작업 티커 메타. */
+  readonly workTicker?: WorldWorkTicker | null | undefined;
   readonly needsAttention: boolean;
   readonly initialSpeech?: string | undefined;
   readonly commodoreId?: string | undefined;

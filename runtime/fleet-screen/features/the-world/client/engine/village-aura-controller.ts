@@ -154,14 +154,16 @@ export interface VillageAuraController {
     cameraQuat: Quaternion | null,
     villages: readonly WorldVillageSpec[],
     actors: readonly WorldActorSpec[],
+    cameraPos?: Vector3 | null,
+    flightAlt?: number,
   ): void;
   getPerfStats(): VillageAuraPerfStats;
   dispose(): void;
 }
 
-const MAX_LANTERN_AURA_INSTANCES = 64;
-const MAX_WINDOW_AURA_INSTANCES = 96;
-const MAX_SMOKE_AURA_INSTANCES = 144;
+const MAX_LANTERN_AURA_INSTANCES = 128;
+const MAX_WINDOW_AURA_INSTANCES = 192;
+const MAX_SMOKE_AURA_INSTANCES = 240;
 
 function createSoftGlowTexture(): CanvasTexture | null {
   if (typeof document === "undefined") return null;
@@ -264,7 +266,7 @@ export function createVillageAuraController(
   });
   const lanternInstanced = new InstancedMesh(lanternGeo, lanternMat, MAX_LANTERN_AURA_INSTANCES);
   lanternInstanced.instanceMatrix.setUsage(DynamicDrawUsage);
-  lanternInstanced.frustumCulled = false;
+  lanternInstanced.frustumCulled = true;
   lanternInstanced.renderOrder = 4;
   lanternInstanced.count = 0;
   lanternInstanced.visible = false;
@@ -283,7 +285,7 @@ export function createVillageAuraController(
   });
   const windowInstanced = new InstancedMesh(windowGeo, windowMat, MAX_WINDOW_AURA_INSTANCES);
   windowInstanced.instanceMatrix.setUsage(DynamicDrawUsage);
-  windowInstanced.frustumCulled = false;
+  windowInstanced.frustumCulled = true;
   windowInstanced.renderOrder = 4;
   windowInstanced.count = 0;
   windowInstanced.visible = false;
@@ -301,7 +303,7 @@ export function createVillageAuraController(
   });
   const smokeInstanced = new InstancedMesh(smokeGeo, smokeMat, MAX_SMOKE_AURA_INSTANCES);
   smokeInstanced.instanceMatrix.setUsage(DynamicDrawUsage);
-  smokeInstanced.frustumCulled = false;
+  smokeInstanced.frustumCulled = true;
   smokeInstanced.renderOrder = 3;
   smokeInstanced.count = 0;
   smokeInstanced.visible = false;
@@ -328,7 +330,7 @@ export function createVillageAuraController(
       graphicsQuality = quality;
     },
 
-    update(_dt, elapsed, nightFactor, cameraQuat, villages, actors) {
+    update(_dt, elapsed, nightFactor, cameraQuat, villages, actors, cameraPos, flightAlt = 0) {
       frameTick += 1;
       const isEco = graphicsQuality === "eco";
       const isHigh = graphicsQuality === "high";
@@ -344,6 +346,10 @@ export function createVillageAuraController(
       let activeAuraVillages = 0;
 
       const clampedNight = Math.max(0, Math.min(1, nightFactor));
+      const hasCam = cameraPos !== null && cameraPos !== undefined;
+      const camX = hasCam ? cameraPos.x : 0;
+      const camZ = hasCam ? cameraPos.z : 0;
+      const maxAuraDist = flightAlt > 5.0 ? 105 : 124;
 
       for (let vi = 0; vi < villages.length; vi += 1) {
         const village = villages[vi]!;
@@ -353,6 +359,9 @@ export function createVillageAuraController(
 
         if (!isIdle) {
           activeAuraVillages += 1;
+        }
+        if (hasCam && Math.hypot(village.x - camX, village.z - camZ) - village.radius > maxAuraDist) {
+          continue;
         }
 
         // ─── ① 마을 등불 색 · 맥동 (`meadow-scene.ts` 정문 가로등·아치 상단 랜턴 좌표 일치) ───
@@ -493,6 +502,9 @@ export function createVillageAuraController(
 
       lanternInstanced.count = lanternIdx;
       lanternInstanced.visible = lanternIdx > 0;
+      if (lanternIdx > 0 && frameTick % 8 === 1) {
+        lanternInstanced.computeBoundingSphere();
+      }
       if (lanternIdx > 0) {
         lanternInstanced.instanceMatrix.needsUpdate = true;
         if (lanternInstanced.instanceColor) lanternInstanced.instanceColor.needsUpdate = true;
@@ -500,6 +512,9 @@ export function createVillageAuraController(
 
       windowInstanced.count = windowIdx;
       windowInstanced.visible = windowIdx > 0;
+      if (windowIdx > 0 && frameTick % 8 === 2) {
+        windowInstanced.computeBoundingSphere();
+      }
       if (windowIdx > 0) {
         windowInstanced.instanceMatrix.needsUpdate = true;
         if (windowInstanced.instanceColor) windowInstanced.instanceColor.needsUpdate = true;
@@ -507,6 +522,9 @@ export function createVillageAuraController(
 
       smokeInstanced.count = smokeIdx;
       smokeInstanced.visible = smokeIdx > 0;
+      if (smokeIdx > 0 && frameTick % 8 === 3) {
+        smokeInstanced.computeBoundingSphere();
+      }
       if (smokeIdx > 0) {
         smokeInstanced.instanceMatrix.needsUpdate = true;
         if (smokeInstanced.instanceColor) smokeInstanced.instanceColor.needsUpdate = true;

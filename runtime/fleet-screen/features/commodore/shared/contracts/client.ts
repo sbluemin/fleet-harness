@@ -1,4 +1,4 @@
-import type { CommodoreAsk, CommodoreStateView } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import type { CommodoreAsk, CommodoreLiveEvent, CommodoreStateView } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 export interface CommodoreClientSnapshot {
   readonly commodoreId: string | null;
   readonly active: boolean;
@@ -7,6 +7,7 @@ export interface CommodoreClientSnapshot {
   readonly peek: boolean;
   readonly view: CommodoreStateView | null;
   readonly asks: readonly CommodoreAsk[];
+  readonly live?: readonly CommodoreLiveEvent[];
 }
 
 export interface CommodoreClientHost {

@@ -9,6 +9,7 @@ import type {
   WorldActorConversationState,
   WorldActorPanelMode,
   WorldActorSpec,
+  WorldApprovalDecision,
   WorldChatFeedEntry,
   WorldCommandBoardSummary,
   WorldDistrictSpec,
@@ -76,6 +77,28 @@ export interface TheWorldBridgeDeps {
   readonly useActorConversation: (actor: WorldActorSpec) => WorldActorConversationState;
   readonly openCreateCommodore: () => void;
   readonly openApprovals: () => void;
+  /** 세션별 실시간 작업 여부·계열(`step`)과 정규화·마스킹 1줄 도구 요약(`detail`) 조회·구독. */
+  readonly getSessionWorkStep?: ((sessionId: string) => {
+    readonly working: boolean;
+    readonly step: string | null;
+    readonly detail: string | null;
+  }) | undefined;
+  readonly subscribeSessionWorkSteps?: ((listener: () => void) => () => void) | undefined;
+  /** 인월드 원클릭 권한 승인 응답(`POST /api/v1/approvals/answer`). */
+  readonly answerApproval?: ((id: string, decision: WorldApprovalDecision) => Promise<void>) | undefined;
+  /** 기존 2D 승인 카드의 단어 단위 Diff 뷰 재사용 포트. */
+  readonly renderApprovalDiff?: ((props: {
+    readonly now: string | null;
+    readonly after: string | null;
+    readonly nowLabel: string;
+    readonly afterLabel: string;
+    readonly none: string;
+  }) => ReactNode) | undefined;
+  /** 기존 2D 승인 카드의 카운트다운 링 재사용 포트. */
+  readonly renderApprovalLifeRing?: ((props: {
+    readonly seconds?: number | undefined;
+    readonly total?: number | undefined;
+  }) => ReactNode) | undefined;
   readonly useWorldTaskforces?: (() => readonly WorldTaskforceSummary[]) | undefined;
   readonly useWorldTaskforceLive?: ((taskforceId: string | null) => WorldTaskforceLiveSnapshot | null) | undefined;
   readonly renderTaskforceConversation?: ((props: {
@@ -90,7 +113,12 @@ export interface TheWorldBridgeDeps {
   }) => ReactNode) | undefined;
   readonly deleteTaskforceInConsole?: ((taskforceId: string) => void) | undefined;
   readonly openTaskforceInConsole?: ((taskforceId: string) => void) | undefined;
-  readonly openCreateTaskforce?: ((options?: { readonly onCreated?: (taskforceId: string) => void }) => void) | undefined;
+  readonly openCreateTaskforce?: ((options?: {
+    readonly preselectedMembers?: readonly string[] | undefined;
+    readonly initialName?: string | undefined;
+    readonly initialTopic?: string | undefined;
+    readonly onCreated?: ((taskforceId: string) => void) | undefined;
+  }) => void) | undefined;
   readonly openTaskforceSettings?: (() => void) | undefined;
   readonly isTaskforceEnabled?: (() => boolean) | undefined;
   readonly syncSelectedCommodoreInConsole?: ((commodoreId: string) => void) | undefined;

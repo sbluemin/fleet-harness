@@ -112,6 +112,11 @@ export interface AgentTerminalSessionInfo {
    * 활동축(`modelActivity` 등)을 바꾸지 않는 표시용 사실이다 — 플러그인 계약 `ObjectiveRuntimeState` 에는 싣지 않는다.
    */
   readonly step?: AgentWorkStep;
+  /**
+   * 실행 중 도구의 정규화·마스킹 1줄 요약(예: `Bash · pnpm test`, `Edit · world-hud.tsx`).
+   * 원시 절대경로·자격증명은 포함하지 않으며, 턴이 닫히거나 도구가 끝나면 비운다.
+   */
+  readonly stepDetail?: string;
   readonly createdAt: number;
   readonly theaterId: string;
   readonly registrationId?: string;

@@ -1,0 +1,95 @@
+/*
+ * 「더 월드 (The World)」 3D 현장 작업 티커 전용 스타일시트.
+ *
+ * `.the-world-root[data-sky-phase]`가 제공하는 `--world-hud-*` 글래스 토큰만 소비해
+ * 낮·노을·밤 전 시간대에서 은은한 반투명 1줄 필 대비를 유지하고, `the-world.css` 기존 규칙은 건드리지 않는다.
+ */
+
+@keyframes the-world-ticker-pulse {
+  0%,
+  100% {
+    opacity: 0.52;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 0.96;
+    transform: scale(1.06);
+  }
+}
+
+.the-world-work-ticker {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 196px;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--world-hud-glass, var(--surface-glass));
+  backdrop-filter: blur(10px) saturate(1.15);
+  -webkit-backdrop-filter: blur(10px) saturate(1.15);
+  border: 1px solid var(--world-hud-border, var(--surface-rim));
+  box-shadow:
+    inset 0 1px 0 var(--world-hud-border-highlight, var(--hairline)),
+    var(--world-hud-shadow, var(--shadow-soft));
+  color: var(--world-hud-ink, var(--text-primary));
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  line-height: 1.35;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.the-world-work-ticker-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--world-hud-working-ink, var(--mongle-teal));
+  animation: the-world-ticker-pulse 2.2s var(--ease-soft) infinite;
+}
+
+.the-world-work-ticker[data-tone="amber"] .the-world-work-ticker-dot {
+  background: color-mix(in oklch, var(--mongle-amber) 76%, var(--world-hud-ink, var(--text-primary)));
+}
+
+.the-world-work-ticker[data-tone="cerulean"] .the-world-work-ticker-dot {
+  background: color-mix(in oklch, var(--mongle-cerulean) 74%, var(--world-hud-ink, var(--text-primary)));
+}
+
+.the-world-work-ticker .the-world-icon {
+  flex-shrink: 0;
+  color: var(--world-hud-working-ink, var(--mongle-teal));
+}
+
+.the-world-work-ticker[data-tone="amber"] .the-world-icon {
+  color: color-mix(in oklch, var(--mongle-amber) 76%, var(--world-hud-ink, var(--text-primary)));
+}
+
+.the-world-work-ticker[data-tone="cerulean"] .the-world-icon {
+  color: color-mix(in oklch, var(--mongle-cerulean) 74%, var(--world-hud-ink, var(--text-primary)));
+}
+
+.the-world-work-ticker-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--world-hud-ink, var(--text-primary));
+}
+
+.the-world-actor-anchor.is-distant .the-world-work-ticker {
+  opacity: 0.82;
+  color: var(--world-hud-ink-muted, var(--text-secondary));
+}
+
+.the-world-actor-anchor.is-distant .the-world-work-ticker-label {
+  color: var(--world-hud-ink-muted, var(--text-secondary));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .the-world-work-ticker-dot {
+    animation: none;
+  }
+}

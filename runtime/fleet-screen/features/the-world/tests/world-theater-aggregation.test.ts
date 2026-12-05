@@ -101,4 +101,72 @@ describe("world-theater-aggregation", () => {
       "11111111-2222-3333-4444-555555555555",
     );
   });
+
+  it("builds unique theater atlas entries with co-owners and cross-commodore linked objectives", () => {
+    const tori = makeVillage("cmd-tori", [
+      makeDistrict({
+        id: "d-t-nebula",
+        theaterId: "th-nebula",
+        label: "nebula-design-kit",
+        commodoreId: "cmd-tori",
+        commodoreName: "토리",
+        totalEntries: 746,
+        tier: 4,
+        needsAttention: true,
+        linkedObjectiveIds: ["objective:obj-wcag"],
+      }),
+      makeDistrict({
+        id: "d-t-solo",
+        theaterId: "th-atlas",
+        label: "starlight-atlas",
+        commodoreId: "cmd-tori",
+        commodoreName: "토리",
+        totalEntries: 2575,
+        tier: 5,
+      }),
+    ]);
+    const bori = makeVillage("cmd-bori", [
+      makeDistrict({
+        id: "d-b-nebula",
+        theaterId: "th-nebula",
+        label: "nebula-design-kit",
+        commodoreId: "cmd-bori",
+        commodoreName: "보리",
+        totalEntries: 746,
+        tier: 4,
+        activeWorkStep: "edit",
+        linkedObjectiveIds: ["obj-tokens", "objective:obj-tokens"],
+      }),
+    ]);
+    const kkoti = makeVillage("cmd-kkoti", [
+      makeDistrict({
+        id: "d-k-nebula",
+        theaterId: "th-nebula",
+        label: "nebula-design-kit",
+        commodoreId: "cmd-kkoti",
+        commodoreName: "꽃이",
+        totalEntries: 746,
+        tier: 4,
+      }),
+    ]);
+
+    const result = aggregateWorldTheaters([tori, bori, kkoti]);
+    expect(result.uniqueTheaters).toHaveLength(2);
+    expect(result.sharedTheaters).toHaveLength(1);
+
+    const nebula = result.theaterById.get("th-nebula");
+    expect(nebula).toBeDefined();
+    expect(nebula?.isShared).toBe(true);
+    expect(nebula?.owners.map((o) => o.commodoreName)).toEqual(["토리", "보리", "꽃이"]);
+    expect(nebula?.needsAttention).toBe(true);
+    expect(nebula?.activeWorkStep).toBe("edit");
+    expect(nebula?.linkedObjectives).toEqual([
+      { commodoreId: "cmd-tori", commodoreName: "토리", objectiveId: "obj-wcag" },
+      { commodoreId: "cmd-bori", commodoreName: "보리", objectiveId: "obj-tokens" },
+    ]);
+
+    const solo = result.theaterById.get("th-atlas");
+    expect(solo?.isShared).toBe(false);
+    expect(solo?.owners).toHaveLength(1);
+  });
 });

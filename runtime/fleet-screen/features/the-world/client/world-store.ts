@@ -808,6 +808,8 @@ export interface WorldSidebarFocusRequest {
   readonly taskforceId?: string | null | undefined;
 }
 
+export type WorldMinimapMode = "compact" | "expanded" | "collapsed";
+
 export interface WorldStoreSnapshot {
   readonly lifecycle: WorldLifecycleState;
   readonly selectedActorId: string | null;
@@ -817,6 +819,8 @@ export interface WorldStoreSnapshot {
   readonly sidebarFocusRequest: WorldSidebarFocusRequest | null;
   readonly selectedDistrictId: string | null;
   readonly hoveredDistrictId: string | null;
+  /** 현재 3D 하늘 아크 연결선을 표시 중인 공유 극장 `theaterId` (비활성 시 `null`). */
+  readonly sharedTheaterArcId: string | null;
   readonly districtContextMenu: WorldDistrictContextMenu | null;
   readonly companionActorIds: readonly string[];
   readonly emoteWheelOpen: boolean;
@@ -860,6 +864,7 @@ export interface WorldStoreSnapshot {
   readonly chatActive: boolean;
   readonly ambientChatCollapsed: boolean;
   readonly minimapCollapsed: boolean;
+  readonly minimapMode: WorldMinimapMode;
   readonly photoMode: boolean;
   readonly photoFov: number;
   readonly sittingAtCampfire: boolean;
@@ -889,7 +894,14 @@ export interface WorldStoreSnapshot {
   readonly choreography: WorldChoreographyCommand | null;
   readonly emoteCommand: { readonly nonce: number; readonly actorId: string; readonly emote: WorldActorEmote } | null;
   readonly approachRequest: { readonly nonce: number; readonly actorId: string } | null;
-  readonly teleportRequest: { readonly nonce: number; readonly x: number; readonly z: number } | null;
+  readonly teleportRequest: {
+    readonly nonce: number;
+    readonly x: number;
+    readonly z: number;
+    readonly lookAtX?: number | undefined;
+    readonly lookAtZ?: number | undefined;
+    readonly exactLanding?: boolean | undefined;
+  } | null;
   readonly localSpeeches: Readonly<Record<string, { readonly text: string; readonly nonce: number }>>;
 }
 
@@ -957,6 +969,7 @@ function createInitialWorldState(server: ServerStore | null, prefs: DeviceWorldP
     sidebarFocusRequest: null,
     selectedDistrictId: null,
     hoveredDistrictId: null,
+    sharedTheaterArcId: null,
     districtContextMenu: null,
     companionActorIds: [],
     emoteWheelOpen: false,
@@ -985,6 +998,7 @@ function createInitialWorldState(server: ServerStore | null, prefs: DeviceWorldP
     chatActive: false,
     ambientChatCollapsed: prefs.ambientChatCollapsed,
     minimapCollapsed: prefs.minimapCollapsed,
+    minimapMode: prefs.minimapCollapsed ? "collapsed" : "compact",
     photoMode: false,
     photoFov: DEFAULT_PHOTO_FOV,
     sittingAtCampfire: false,
@@ -1079,6 +1093,11 @@ function syncDevicePrefsIntoBucket(bucket: WorldBucket): void {
     auroraEnabled: prefs.auroraEnabled,
     ambientChatCollapsed: prefs.ambientChatCollapsed,
     minimapCollapsed: prefs.minimapCollapsed,
+    minimapMode: prefs.minimapCollapsed
+      ? "collapsed"
+      : s.minimapMode === "expanded"
+        ? "expanded"
+        : "compact",
     graphicsQuality: prefs.graphicsQuality,
   };
 }
@@ -1470,6 +1489,10 @@ export function dismissTopOverlayLayer(): boolean {
     setQuickJumpOpen(false);
     return true;
   }
+  if (storeRef.state.minimapMode === "expanded") {
+    setMinimapMode("compact");
+    return true;
+  }
   if (storeRef.state.photoMode) {
     setPhotoMode(false);
     return true;
@@ -1561,6 +1584,7 @@ export function enterTheWorld(options?: { readonly reducedMotion?: boolean; read
     selectedActorId: null,
     selectedDistrictId: null,
     hoveredDistrictId: null,
+    sharedTheaterArcId: null,
     districtContextMenu: null,
     companionActorIds: [],
     emoteWheelOpen: false,
@@ -1613,6 +1637,7 @@ export function exitTheWorld(options?: { readonly reducedMotion?: boolean; reado
     selectedActorId: null,
     selectedDistrictId: null,
     hoveredDistrictId: null,
+    sharedTheaterArcId: null,
     districtContextMenu: null,
     companionActorIds: [],
     emoteWheelOpen: false,
@@ -1749,6 +1774,19 @@ export function setInspectedObjectiveId(objectiveId: string | null): void {
   if (storeRef.state.inspectedObjectiveId === objectiveId) return;
   storeRef.state = { ...storeRef.state, inspectedObjectiveId: objectiveId };
   emit();
+}
+
+export function setSharedTheaterArcId(theaterId: string | null): void {
+  if (storeRef.state.sharedTheaterArcId === theaterId) return;
+  storeRef.state = { ...storeRef.state, sharedTheaterArcId: theaterId };
+  emit();
+}
+
+export function toggleSharedTheaterArcId(theaterId: string): boolean {
+  const next = storeRef.state.sharedTheaterArcId === theaterId ? null : theaterId;
+  storeRef.state = { ...storeRef.state, sharedTheaterArcId: next };
+  emit();
+  return next !== null;
 }
 
 export function selectDistrict(districtId: string | null): void {
@@ -2869,12 +2907,27 @@ export function requestApproachActor(actorId: string): void {
   emit();
 }
 
-export function requestWorldTeleport(x: number, z: number): void {
+export function requestWorldTeleport(
+  x: number,
+  z: number,
+  options?: {
+    readonly lookAtX?: number | undefined;
+    readonly lookAtZ?: number | undefined;
+    readonly exactLanding?: boolean | undefined;
+  },
+): void {
   storeRef.state = {
     ...storeRef.state,
     overviewMode: false,
     sittingAtCampfire: false,
-    teleportRequest: { nonce: nextNonce(), x, z },
+    teleportRequest: {
+      nonce: nextNonce(),
+      x,
+      z,
+      ...(options?.lookAtX !== undefined ? { lookAtX: options.lookAtX } : {}),
+      ...(options?.lookAtZ !== undefined ? { lookAtZ: options.lookAtZ } : {}),
+      ...(options?.exactLanding !== undefined ? { exactLanding: options.exactLanding } : {}),
+    },
   };
   emit();
 }
@@ -2970,11 +3023,29 @@ export function toggleAmbientChatCollapsed(): void {
   setAmbientChatCollapsed(!storeRef.state.ambientChatCollapsed);
 }
 
-export function setMinimapCollapsed(collapsed: boolean): void {
-  if (storeRef.state.minimapCollapsed === collapsed) return;
-  persistMinimapCollapsed(collapsed);
-  storeRef.state = { ...storeRef.state, minimapCollapsed: collapsed };
+export function setMinimapMode(mode: WorldMinimapMode): void {
+  const collapsed = mode === "collapsed";
+  if (storeRef.state.minimapMode === mode && storeRef.state.minimapCollapsed === collapsed) return;
+  if (storeRef.state.minimapCollapsed !== collapsed) {
+    persistMinimapCollapsed(collapsed);
+  }
+  storeRef.state = { ...storeRef.state, minimapMode: mode, minimapCollapsed: collapsed };
   emit();
+}
+
+export function cycleMinimapMode(): void {
+  const current = storeRef.state.minimapMode;
+  const next: WorldMinimapMode =
+    current === "compact"
+      ? "expanded"
+      : current === "expanded"
+        ? "collapsed"
+        : "compact";
+  setMinimapMode(next);
+}
+
+export function setMinimapCollapsed(collapsed: boolean): void {
+  setMinimapMode(collapsed ? "collapsed" : "compact");
 }
 
 export function toggleMinimapCollapsed(): void {

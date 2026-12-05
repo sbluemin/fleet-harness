@@ -11,6 +11,7 @@ export const AGENT_STORE_RETAIN_KEY = "execution:agent";
 interface AgentStoreBucket {
   state: AgentClientState;
   readonly steps: Map<string, SessionStep>;
+  readonly stepDetails: Map<string, string>;
 }
 
 function createInitialState(): AgentClientState {
@@ -29,11 +30,13 @@ function createBucket(): AgentStoreBucket {
   return {
     state: createInitialState(),
     steps: new Map(),
+    stepDetails: new Map(),
   };
 }
 
 function disposeBucket(bucket: AgentStoreBucket): void {
   bucket.steps.clear();
+  bucket.stepDetails.clear();
   bucket.state = createInitialState();
 }
 
@@ -49,6 +52,7 @@ function getBucket(targetStore?: ServerStore | null): AgentStoreBucket {
 
 const listeners = new Set<Listener>();
 const stepListeners = new Map<string, Set<Listener>>();
+const allStepListeners = new Set<Listener>();
 
 function emit(): void {
   for (const listener of [...listeners]) listener();
@@ -58,6 +62,7 @@ function emitAllSteps(): void {
   for (const set of [...stepListeners.values()]) {
     for (const listener of [...set]) listener();
   }
+  for (const listener of [...allStepListeners]) listener();
 }
 
 // 활성 서버가 바뀌면 비-React 구독자(group-timeline-store, avatar-activity 등)가
@@ -106,8 +111,8 @@ export function hydrateSessions(sessions: readonly SessionInfo[], targetStore?: 
     const session = splitSessionStep(bucket, incoming);
     byId[session.sessionId] = session;
   }
-  for (const existingId of [...bucket.steps.keys()]) {
-    if (!nextIds.has(existingId)) setBucketSessionStep(bucket, existingId, undefined);
+  for (const existingId of new Set([...bucket.steps.keys(), ...bucket.stepDetails.keys()])) {
+    if (!nextIds.has(existingId)) setBucketSessionStep(bucket, existingId, undefined, undefined);
   }
   setAgentState({
     sessions: byId,
@@ -132,7 +137,7 @@ export function applySessionUpdate(incoming: SessionInfo, targetStore?: ServerSt
 
 export function removeSession(sessionId: string, targetStore?: ServerStore | null): void {
   const bucket = getBucket(targetStore);
-  setBucketSessionStep(bucket, sessionId, undefined);
+  setBucketSessionStep(bucket, sessionId, undefined, undefined);
   const { [sessionId]: _removed, ...sessions } = bucket.state.sessions;
   const { [sessionId]: _turnRemoved, ...turnState } = bucket.state.turnState;
   setAgentState({
@@ -149,23 +154,37 @@ export function selectSession(sessionId: string | null, targetStore?: ServerStor
 
 // ── 지금 하는 일(step) — 세션 목록과 따로 산다. 몽글 아바타만 Objective 하나씩 구독한다. ──
 
-function setBucketSessionStep(bucket: AgentStoreBucket, sessionId: string, step: SessionStep | undefined): void {
-  if (bucket.steps.get(sessionId) === step) return;
+function setBucketSessionStep(
+  bucket: AgentStoreBucket,
+  sessionId: string,
+  step: SessionStep | undefined,
+  detail: string | undefined,
+): void {
+  const prevStep = bucket.steps.get(sessionId);
+  const prevDetail = bucket.stepDetails.get(sessionId);
+  if (prevStep === step && prevDetail === detail) return;
   if (step) bucket.steps.set(sessionId, step);
   else bucket.steps.delete(sessionId);
+  if (detail) bucket.stepDetails.set(sessionId, detail);
+  else bucket.stepDetails.delete(sessionId);
   for (const listener of [...(stepListeners.get(sessionId) ?? [])]) listener();
+  for (const listener of [...allStepListeners]) listener();
 }
 
-/** 세션 정보에서 step 을 떼어 계열 상점에 싣고, 나머지를 돌려준다. */
+/** 세션 정보에서 step·stepDetail 을 떼어 계열 상점에 싣고, 나머지를 돌려준다. */
 function splitSessionStep(bucket: AgentStoreBucket, incoming: SessionInfo): SessionInfo {
-  setBucketSessionStep(bucket, incoming.sessionId, incoming.step);
-  if (incoming.step === undefined) return incoming;
-  const { step: _step, ...session } = incoming;
+  setBucketSessionStep(bucket, incoming.sessionId, incoming.step, incoming.stepDetail);
+  if (incoming.step === undefined && incoming.stepDetail === undefined) return incoming;
+  const { step: _step, stepDetail: _stepDetail, ...session } = incoming;
   return session;
 }
 
 export function getSessionStep(sessionId: string, targetStore?: ServerStore | null): SessionStep | undefined {
   return getBucket(targetStore).steps.get(sessionId);
+}
+
+export function getSessionStepDetail(sessionId: string, targetStore?: ServerStore | null): string | undefined {
+  return getBucket(targetStore).stepDetails.get(sessionId);
 }
 
 export function subscribeSessionStep(sessionId: string, listener: Listener): () => void {
@@ -175,6 +194,13 @@ export function subscribeSessionStep(sessionId: string, listener: Listener): () 
   return () => {
     set.delete(listener);
     if (set.size === 0) stepListeners.delete(sessionId);
+  };
+}
+
+export function subscribeAllSessionSteps(listener: Listener): () => void {
+  allStepListeners.add(listener);
+  return () => {
+    allStepListeners.delete(listener);
   };
 }
 

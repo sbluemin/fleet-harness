@@ -26,8 +26,13 @@ import {
   buildWorldActorRigSignature,
   type WorldCommodoreActorSpec,
 } from "../shared/world-actor-identity.js";
+import { distanceToBrookEdge } from "./engine/brook-geometry.js";
 import type { TheWorldClientDeps } from "./deps.js";
-import { buildWorldSnapshot } from "./world-projection.js";
+import {
+  buildWorldSnapshot,
+  MAX_WORLD_PLACE_RADIUS,
+  PLAZA_ZONE_RADIUS,
+} from "./world-projection.js";
 
 function makeSummary(overrides: Partial<ConsoleCommodoreSummary> & { readonly commodoreId: string }): ConsoleCommodoreSummary {
   return {
@@ -252,14 +257,17 @@ describe("world and companion shared commodore projection", () => {
       workStep: null,
     });
 
-    // World-only entities remain exclusively in The World snapshot with hat: null.
-    const worldOnlyRoles = worldSnapshot.actors
-      .filter((actor) => actor.role !== "commodore")
-      .map((actor) => ({ role: actor.role, hat: actor.hat }));
-    expect(worldOnlyRoles).toEqual([
+    // World-only entities remain exclusively in The World snapshot with hat: null,
+    // and objective commander names never collide with any commodore or default 18-avatar name.
+    const worldOnlyActors = worldSnapshot.actors.filter((actor) => actor.role !== "commodore");
+    expect(worldOnlyActors.map((actor) => ({ role: actor.role, hat: actor.hat }))).toEqual([
       { role: "commander", hat: null },
       { role: "member", hat: null },
     ]);
+    const commodoreNameSet = new Set(worldCommodores.map((a) => a.name.toLowerCase()));
+    const commanderActor = worldOnlyActors.find((a) => a.role === "commander")!;
+    expect(commodoreNameSet.has(commanderActor.name.toLowerCase())).toBe(false);
+    expect(commanderActor.name).toBe("World-only Cmdr");
   });
 
   it("hydrates cold-start open asks, avatarFuzz, and live commodoreGifts without redundant emissions", async () => {
@@ -554,5 +562,106 @@ describe("world and companion shared commodore projection", () => {
     });
 
     source.dispose();
+  });
+});
+
+describe("world village 2-ring district clearance and shared-theater projection", () => {
+  it("keeps 7-to-12 two-ring districts non-overlapping and tags shared districts with co-owner tones", () => {
+    for (const count of [7, 8, 9, 10, 12] as const) {
+      const theaters = Array.from({ length: count }, (_, idx) => ({
+        theaterId: idx === 0 ? "th-shared" : `th-${count}-${idx}`,
+        label: idx === 0 ? "nebula-design-kit" : `district-${idx}`,
+        status: "available" as const,
+      }));
+      const commodores: readonly ConsoleCommodoreSummary[] = [
+        makeSummary({ commodoreId: "cmd-tori", alias: "토리", theaters }),
+        makeSummary({
+          commodoreId: "cmd-bori",
+          alias: "보리",
+          theaters: [{ theaterId: "th-shared", label: "nebula-design-kit", status: "available" }],
+        }),
+      ];
+      const avatarBook: AvatarBook = {
+        [commodoreAvatarKey("cmd-tori")]: { base: 16, tone: null, origin: 2 },
+        [commodoreAvatarKey("cmd-bori")]: { base: 17, tone: null, origin: 2 },
+      };
+      const deps = createWorldDepsFixture({
+        locale: "ko",
+        commodores,
+        asksByCommodoreId: new Map(),
+      });
+      const snapshot = buildWorldSnapshot(deps, avatarBook, {}, {}, {}, {}, {});
+      const tori = snapshot.villages.find((v) => v.commodoreId === "cmd-tori");
+      expect(tori).toBeDefined();
+      expect(tori!.districts).toHaveLength(count);
+      let minPairDist = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < tori!.districts.length; i += 1) {
+        const a = tori!.districts[i]!;
+        for (let j = i + 1; j < tori!.districts.length; j += 1) {
+          const b = tori!.districts[j]!;
+          const dist = Math.hypot(a.x - b.x, a.z - b.z);
+          if (dist < minPairDist) minPairDist = dist;
+        }
+      }
+      // 2중 동심원 배치에서 소형 마차·2층 건물 외벽이 관통하지 않는 최소 중심 간격 보장(기존 3.84m 대비 대폭 확장)
+      expect(minPairDist).toBeGreaterThanOrEqual(count === 7 ? 5.6 : 4.6);
+
+      const shared = tori!.districts.find((d) => d.theaterId === "th-shared");
+      const exclusive = tori!.districts.find((d) => d.theaterId !== "th-shared");
+      expect(shared?.sharedCoOwnerCount).toBe(2);
+      expect(shared?.sharedCoOwnerTones).toHaveLength(2);
+      expect(shared?.sharedCoOwnerTones?.[0]).toBe(tori!.tone);
+      expect(exclusive?.sharedCoOwnerCount).toBeUndefined();
+    }
+  });
+});
+
+describe("world 176m multi-ring village placement invariants", () => {
+  it("keeps 18, 30, and 36 commodore villages non-overlapping, clear of plaza and brook, and within MAX_WORLD_PLACE_RADIUS", () => {
+    for (const count of [18, 30, 36] as const) {
+      const commodores: ConsoleCommodoreSummary[] = Array.from({ length: count }, (_, idx) => {
+        // Mix small, medium, and large (up to 9-district, r=12.7m) villages to stress-test clearance.
+        const theaterCount = idx % 5 === 0 ? 9 : idx % 3 === 0 ? 5 : 2;
+        const theaters = Array.from({ length: theaterCount }, (__, tIdx) => ({
+          theaterId: `th-${count}-${idx}-${tIdx}`,
+          label: `proj-${idx}-${tIdx}`,
+          status: "available" as const,
+        }));
+        return makeSummary({
+          commodoreId: `cmd-${count}-${idx}`,
+          alias: `사령관-${idx + 1}`,
+          theaters,
+        });
+      });
+
+      const deps = createWorldDepsFixture({
+        locale: "ko",
+        commodores,
+        asksByCommodoreId: new Map(),
+      });
+      const snapshot = buildWorldSnapshot(deps, null, {}, {}, {}, {}, {});
+      expect(snapshot.villages).toHaveLength(count);
+
+      let minPairClearance = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < snapshot.villages.length; i += 1) {
+        const a = snapshot.villages[i]!;
+        const radial = Math.hypot(a.x, a.z);
+        expect(radial).toBeLessThanOrEqual(MAX_WORLD_PLACE_RADIUS);
+
+        const plazaClearance = Math.hypot(a.x - 0, a.z - -1.5) - (PLAZA_ZONE_RADIUS + a.radius);
+        expect(plazaClearance).toBeGreaterThanOrEqual(4.0);
+
+        const brookClearance = distanceToBrookEdge(a.x, a.z) - a.radius;
+        expect(brookClearance).toBeGreaterThanOrEqual(2.0);
+
+        for (let j = i + 1; j < snapshot.villages.length; j += 1) {
+          const b = snapshot.villages[j]!;
+          const clearance = Math.hypot(a.x - b.x, a.z - b.z) - (a.radius + b.radius);
+          if (clearance < minPairClearance) minPairClearance = clearance;
+        }
+      }
+
+      expect(minPairClearance).toBeGreaterThanOrEqual(6.0);
+    }
   });
 });

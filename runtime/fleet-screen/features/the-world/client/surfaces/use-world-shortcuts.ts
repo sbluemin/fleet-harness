@@ -1,6 +1,8 @@
 import { usePopupLayer } from "@fleet-console/ui/popup-layer";
 import { useEffect, type RefObject } from "react";
 
+import type { WorldActiveInteractTarget } from "./world-labels-overlay.js";
+
 import {
   playDistrictSelect,
   playMongleChirp,
@@ -44,18 +46,82 @@ import {
  */
 
 /** 모닥불 벤치 `E` 키 우선 판정 반경 (`world-stage.tsx` 근접 칩과 단일 기준 공유). */
-export const CAMPFIRE_F_PRIORITY_RADIUS = 3.2;
+export const CAMPFIRE_F_PRIORITY_RADIUS = 2.65;
+
+/** 합동 작전 원탁 `E` 키 근접 판정 반경 (`world-hud.tsx` 랜드마크 착지점과 단일 기준 공유). */
+export const ROUNDTABLE_INTERACT_RADIUS = 4.2;
+
+export type WorldLandmarkInteractTarget = Exclude<WorldActiveInteractTarget, null>;
+
+export interface WorldInteractCandidateInput {
+  readonly nearMailbox: boolean;
+  readonly nearParadeBell: boolean;
+  readonly nearRoundtable?: boolean | undefined;
+  readonly nearCampfire: boolean;
+  readonly nearPond: boolean;
+  readonly nearActor: boolean;
+  readonly nearFishingWater: boolean;
+  readonly mailboxDist: number;
+  readonly paradeBellDist: number;
+  readonly roundtableDist?: number | undefined;
+  readonly campfireDist: number;
+  readonly pondEdgeDist: number;
+  readonly actorDist: number;
+  readonly brookEdgeDist: number;
+  readonly preferredTarget?: WorldLandmarkInteractTarget | null | undefined;
+}
+
+/**
+ * `E` 상호작용 대상과 좌하단 근접 칩이 공유하는 단일 우선순위 해석기.
+ *
+ * 1. `[G]` 빠른 이동 직후 목적지 랜드마크 의도(`preferredTarget`)가 유효 범위 안이면 최우선.
+ * 2. 그 외에는 범위 내 후보 중 실제 최근접 대상(연못·시냇물은 수변 가장자리 기준)을 선택한다.
+ */
+export function resolveActiveInteractTarget(
+  input: WorldInteractCandidateInput,
+): WorldActiveInteractTarget {
+  const pref = input.preferredTarget ?? null;
+  if (pref === "mailbox" && input.nearMailbox) return "mailbox";
+  if (pref === "paradeBell" && input.nearParadeBell) return "paradeBell";
+  if (pref === "roundtable" && input.nearRoundtable === true) return "roundtable";
+  if (pref === "campfire" && input.nearCampfire) return "campfire";
+  if (pref === "pond" && input.nearPond) return "pond";
+  if (pref === "fishing" && input.nearFishingWater) return "fishing";
+  if (pref === "actor" && input.nearActor) return "actor";
+
+  let bestTarget: WorldActiveInteractTarget = null;
+  let bestDist = Number.POSITIVE_INFINITY;
+
+  const consider = (
+    active: boolean,
+    target: Exclude<WorldActiveInteractTarget, null>,
+    dist: number,
+  ) => {
+    if (!active) return;
+    const effective = Number.isFinite(dist) ? dist : Number.POSITIVE_INFINITY - 1;
+    if (effective < bestDist) {
+      bestDist = effective;
+      bestTarget = target;
+    }
+  };
+
+  consider(input.nearMailbox, "mailbox", input.mailboxDist);
+  consider(input.nearParadeBell, "paradeBell", input.paradeBellDist);
+  consider(input.nearRoundtable === true, "roundtable", input.roundtableDist ?? Number.POSITIVE_INFINITY);
+  consider(input.nearPond, "pond", input.pondEdgeDist);
+  consider(input.nearCampfire, "campfire", input.campfireDist);
+  consider(input.nearFishingWater, "fishing", input.brookEdgeDist);
+  consider(input.nearActor, "actor", input.actorDist);
+
+  return bestTarget;
+}
 
 export interface UseWorldShortcutsOptions {
   readonly rootRef: RefObject<HTMLDivElement | null>;
   readonly controlsGuideOpenRef: RefObject<boolean>;
   readonly fastTravelOpenRef: RefObject<boolean>;
   readonly pondViewOpenRef: RefObject<boolean>;
-  readonly nearMailboxRef: RefObject<boolean>;
-  readonly nearParadeBellRef: RefObject<boolean>;
-  readonly nearCampfireRef: RefObject<boolean>;
-  readonly nearPondRef: RefObject<boolean>;
-  readonly nearFishingWaterRef: RefObject<boolean>;
+  readonly activeInteractTargetRef: RefObject<WorldActiveInteractTarget>;
   readonly onToggleControlsGuide: () => void;
   readonly onCloseControlsGuide: () => void;
   readonly onToggleFastTravel: () => void;
@@ -67,6 +133,7 @@ export interface UseWorldShortcutsOptions {
   readonly onFocusNextUrgentActor: () => void;
   readonly onOpenMailbox: () => void;
   readonly onRingParadeBell: () => void;
+  readonly onOpenRoundtable?: (() => void) | undefined;
   readonly onStartFishing: () => void;
   readonly onReelFishing: () => void;
   readonly onCancelFishing: () => void;
@@ -112,9 +179,25 @@ function hasExternalConsoleSurface(rootEl: HTMLElement | null, popupDoc: Documen
   return false;
 }
 
-function blurStrandedHudControl(rootEl: HTMLElement | null): void {
+export function isHiddenBehindTheWorld(el: HTMLElement, rootEl: HTMLElement | null): boolean {
+  if (!rootEl || rootEl.contains(el)) return false;
+  if (el.closest(".standalone-cli-layer.is-open, [data-standalone-cli='open'], .standalone-cli-palette-overlay")) {
+    return false;
+  }
+  if (el.closest(EXTERNAL_CONSOLE_SURFACE_SELECTOR)) return false;
+  const stage = rootEl.closest(".conversation-stage");
+  if (stage?.contains(el)) return true;
+  if (el.classList.contains("fc-composer-input")) return true;
+  return false;
+}
+
+export function blurStrandedHudControl(rootEl: HTMLElement | null): void {
   const active = document.activeElement;
   if (!(active instanceof HTMLElement)) return;
+  if (isHiddenBehindTheWorld(active, rootEl)) {
+    active.blur();
+    return;
+  }
   if (!rootEl?.contains(active)) return;
   if (
     active.closest(".the-world-hud-top, .the-world-zone-badge, .the-world-quick-bar, .the-world-minimap, .the-world-cinema-pill, .the-world-opflag-hud")
@@ -128,11 +211,7 @@ export function useWorldShortcuts({
   controlsGuideOpenRef,
   fastTravelOpenRef,
   pondViewOpenRef,
-  nearMailboxRef,
-  nearParadeBellRef,
-  nearCampfireRef,
-  nearPondRef,
-  nearFishingWaterRef,
+  activeInteractTargetRef,
   onToggleControlsGuide,
   onCloseControlsGuide,
   onToggleFastTravel,
@@ -144,6 +223,7 @@ export function useWorldShortcuts({
   onFocusNextUrgentActor,
   onOpenMailbox,
   onRingParadeBell,
+  onOpenRoundtable,
   onStartFishing,
   onReelFishing,
   onCancelFishing,
@@ -157,34 +237,42 @@ export function useWorldShortcuts({
       if (event.target instanceof HTMLElement) {
         const tag = event.target.tagName;
         if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || event.target.isContentEditable) {
-          if (event.key === "Escape") {
-            if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-            if (hasExternalConsoleSurface(rootRef.current, popupDoc())) return;
-            event.preventDefault();
-            event.stopPropagation();
-            const inDrawerOrInspector = Boolean(
-              event.target.closest(".the-world-drawer, .the-world-district-card"),
-            );
+          // .the-world-root 뒤에 숨은 콘솔 입력창(textarea.fc-composer-input 등)에 포커스가 남아 있으면 즉시 해제해 월드 단축키를 복구한다.
+          if (
+            isHiddenBehindTheWorld(event.target, rootRef.current)
+            && !hasExternalConsoleSurface(rootRef.current, popupDoc())
+          ) {
             event.target.blur();
-            // 드로어(사령관 채팅·설정·프로필)·구역 인스펙터 입력창에서 첫 Esc는 포커스만 해제해 작성 컨텍스트를 보호한다.
-            if (inDrawerOrInspector) {
-              return;
+          } else {
+            if (event.key === "Escape") {
+              if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+              if (hasExternalConsoleSurface(rootRef.current, popupDoc())) return;
+              event.preventDefault();
+              event.stopPropagation();
+              const inDrawerOrInspector = Boolean(
+                event.target.closest(".the-world-drawer, .the-world-district-card"),
+              );
+              event.target.blur();
+              // 드로어(사령관 채팅·설정·프로필)·구역 인스펙터 입력창에서 첫 Esc는 포커스만 해제해 작성 컨텍스트를 보호한다.
+              if (inDrawerOrInspector) {
+                return;
+              }
+              const current = getWorldStoreSnapshot();
+              if (current.fishingPhase !== "idle") {
+                onCancelFishing();
+              } else if (pondViewOpenRef.current) {
+                onClosePondView();
+              } else if (hasOpenHudPopover(current)) {
+                dismissTopOverlayLayer();
+              } else if (controlsGuideOpenRef.current) {
+                onCloseControlsGuide();
+              } else {
+                dismissTopOverlayLayer();
+              }
+              blurStrandedHudControl(rootRef.current);
             }
-            const current = getWorldStoreSnapshot();
-            if (current.fishingPhase !== "idle") {
-              onCancelFishing();
-            } else if (pondViewOpenRef.current) {
-              onClosePondView();
-            } else if (hasOpenHudPopover(current)) {
-              dismissTopOverlayLayer();
-            } else if (controlsGuideOpenRef.current) {
-              onCloseControlsGuide();
-            } else {
-              dismissTopOverlayLayer();
-            }
-            blurStrandedHudControl(rootRef.current);
+            return;
           }
-          return;
         }
       }
 
@@ -537,34 +625,40 @@ export function useWorldShortcuts({
             setSittingAtCampfire(false);
             return;
           }
-          if (nearMailboxRef.current) {
+          const target = activeInteractTargetRef.current;
+          if (target === "mailbox") {
             event.preventDefault();
             onOpenMailbox();
             return;
           }
-          if (nearParadeBellRef.current) {
+          if (target === "paradeBell") {
             event.preventDefault();
             onRingParadeBell();
             return;
           }
-          if (nearCampfireRef.current) {
+          if (target === "roundtable" && onOpenRoundtable) {
+            event.preventDefault();
+            onOpenRoundtable();
+            return;
+          }
+          if (target === "campfire") {
             event.preventDefault();
             playDistrictSelect();
             setSittingAtCampfire(true);
             return;
           }
-          if (nearPondRef.current) {
+          if (target === "pond") {
             event.preventDefault();
             onTogglePondView();
             return;
           }
-          if (snap.nearActorId) {
+          if (target === "actor" && snap.nearActorId) {
             event.preventDefault();
             playMongleChirp();
             openActorRadialMenu(snap.nearActorId);
             return;
           }
-          if (nearFishingWaterRef.current) {
+          if (target === "fishing") {
             event.preventDefault();
             onStartFishing();
             return;
@@ -648,19 +742,16 @@ export function useWorldShortcuts({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
+    activeInteractTargetRef,
     controlsGuideOpenRef,
     fastTravelOpenRef,
-    nearCampfireRef,
-    nearFishingWaterRef,
-    nearMailboxRef,
-    nearParadeBellRef,
-    nearPondRef,
     onCancelFishing,
     onCloseControlsGuide,
     onCloseFastTravel,
     onClosePondView,
     onFocusNextUrgentActor,
     onOpenMailbox,
+    onOpenRoundtable,
     onReelFishing,
     onRingParadeBell,
     onStartFishing,

@@ -219,12 +219,12 @@ export const WorldRoundtableDrawer = memo(function WorldRoundtableDrawer({
           ) : null}
           <button
             type="button"
-            className="the-world-btn the-world-roundtable-wrapup-btn"
-            aria-label={t("theWorld.roundtable.drawer.wrapUpAria")}
+            className="the-world-btn is-icon-only"
+            aria-label={t("theWorld.panel.closeAria")}
+            title={t("theWorld.panel.closeAria")}
             onClick={onClose}
           >
-            <WorldIcon name="close" size={12} />
-            <span>{t("theWorld.roundtable.drawer.wrapUp")}</span>
+            <WorldIcon name="close" size={14} />
           </button>
         </div>
       </header>

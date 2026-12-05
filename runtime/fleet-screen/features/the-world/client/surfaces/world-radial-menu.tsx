@@ -64,7 +64,7 @@ export function WorldRadialMenu({
   anchorLabel,
   isNear,
   deps,
-  onStatusBanner,
+  onStatusBanner: _onStatusBanner,
   onOpenGiftTab,
 }: {
   readonly actor: WorldActorSpec;
@@ -110,11 +110,9 @@ export function WorldRadialMenu({
             if (isCompanion) {
               removeCompanionActorId(actor.id);
               playDistrictSelect();
-              onStatusBanner(t("theWorld.companion.leftToast", { name: actor.name }));
             } else {
               addCompanionActorId(actor.id);
               playCompanionCall();
-              onStatusBanner(t("theWorld.companion.joinedToast", { name: actor.name }));
             }
             closeActorInteraction();
           },
@@ -168,7 +166,6 @@ export function WorldRadialMenu({
             run: () => {
               requestActorEmote(actor.id, "greet");
               closeActorInteraction();
-              onStatusBanner(t("theWorld.radial.greetToast", { name: actor.name }));
             },
           }
           : approachAction,
@@ -207,7 +204,6 @@ export function WorldRadialMenu({
           run: () => {
             triggerWorldChoreography("delegate", actor.zoneId);
             closeActorInteraction();
-            onStatusBanner(t("theWorld.radial.rallyToast", { name: actor.name }));
           },
         },
         isNear
@@ -219,7 +215,6 @@ export function WorldRadialMenu({
             run: () => {
               requestActorEmote(actor.id, "cheer");
               closeActorInteraction();
-              onStatusBanner(t("theWorld.radial.cheerToast", { name: actor.name }));
             },
           }
           : approachAction,
@@ -258,12 +253,11 @@ export function WorldRadialMenu({
           run: () => {
             requestActorEmote(actor.id, "highfive");
             closeActorInteraction();
-            onStatusBanner(t("theWorld.radial.highfiveToast", { name: actor.name }));
           },
         }
         : approachAction,
     ];
-  }, [actor, isCompanion, isNear, onOpenGiftTab, onStatusBanner, t]);
+  }, [actor, isCompanion, isNear, onOpenGiftTab, t]);
 
   useEffect(() => {
     setActiveIndex(0);

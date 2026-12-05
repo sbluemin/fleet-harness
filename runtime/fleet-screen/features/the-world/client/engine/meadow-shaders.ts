@@ -52,10 +52,13 @@ void main() {
   float halfWidth = max(1.35, 1.55 + eastPond + westPond + gentleBreath);
   vShore = clamp(abs(wp.z - centerZ) / halfWidth, 0.0, 1.5);
 
-  // 중앙 2기 + 외곽 순환 2기 = 총 4개 목교 교각 부근 물결 거품 근접도
+  // 중앙 2기 + 중외곽 2기 + 외곽 2기 = 총 6개 목교 교각 부근 물결 거품 근접도
   float dMin = min(
     min(abs(wp.x - 8.6), abs(wp.x + 11.5)),
-    min(abs(wp.x - 47.0), abs(wp.x + 46.5))
+    min(
+      min(abs(wp.x - 64.0), abs(wp.x + 64.0)),
+      min(abs(wp.x - 126.0), abs(wp.x + 126.0))
+    )
   );
   vBridgeProx = smoothstep(1.90, 0.72, dMin) * smoothstep(0.92, 0.15, vShore);
 
@@ -118,8 +121,8 @@ void main() {
   vec3 nightShallow = vec3(0.024, 0.072, 0.155);
   vec3 nightDeep = vec3(0.010, 0.028, 0.078);
 
-  // 시냇물 양끝(±73..84.5m) 수로 폭 자연 테이퍼링 (직사각형 절단 제거)
-  float endNarrow = smoothstep(73.0, 84.5, abs(vWorldPos.x)) * 0.72;
+  // 시냇물 양끝(±156..170.5m) 수로 폭 자연 테이퍼링 (직사각형 절단 제거)
+  float endNarrow = smoothstep(156.0, 170.5, abs(vWorldPos.x)) * 0.72;
   float effShore = vShore + endNarrow;
 
   float depthT = smoothstep(0.18, 0.92, effShore);
@@ -184,7 +187,7 @@ void main() {
   }
 
   float bankAlpha = 1.0 - smoothstep(0.92, 1.08, effShore);
-  float channelFade = 1.0 - smoothstep(72.0, 84.5, abs(vWorldPos.x));
+  float channelFade = 1.0 - smoothstep(156.0, 170.5, abs(vWorldPos.x));
   float waterAlpha = mix(0.88, 0.95, foamMask) * bankAlpha * channelFade;
   if (waterAlpha < 0.02) discard;
 

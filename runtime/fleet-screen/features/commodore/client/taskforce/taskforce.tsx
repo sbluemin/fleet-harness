@@ -47,7 +47,15 @@ const SURFACE = "taskforce";
 /** 좌측 목록이 TF 행을 사령관 행과 같은 자리에 세울 때 쓰는 표면 id. */
 export const TASKFORCE_SURFACE_ID = SURFACE;
 let conversation: ClientConversationCapability | undefined;
-let createRequest: { readonly preselected?: string; readonly onCreated?: (id: string) => void } | null = null;
+export interface TaskforceCreateRequestOptions {
+  readonly preselected?: string | undefined;
+  readonly preselectedMembers?: readonly string[] | undefined;
+  readonly initialName?: string | undefined;
+  readonly initialTopic?: string | undefined;
+  readonly onCreated?: ((id: string) => void) | undefined;
+}
+
+let createRequest: TaskforceCreateRequestOptions | null = null;
 /** 삭제 확인 — 우클릭 메뉴는 항목을 누르면 먼저 닫히므로 확인 대화상자는 메뉴 밖 호스트가 띄운다. */
 let deleteRequest: string | null = null;
 let mobileId: string | null = null;
@@ -70,7 +78,7 @@ export function connectTaskforceConversation(port: ClientConversationCapability 
   return () => { if (conversation === port) conversation = undefined; };
 }
 export function requestTaskforceCreate(
-  preselectedOrOptions?: string | { readonly preselected?: string; readonly onCreated?: (id: string) => void },
+  preselectedOrOptions?: string | TaskforceCreateRequestOptions,
 ): void {
   // 실험이 꺼져 있으면 만들지 않는다 — 보이는 입구는 숨고, 남은 요청 경로는 여기서 막힌다.
   const experiment = readTaskforceExperiment();
@@ -80,6 +88,11 @@ export function requestTaskforceCreate(
   } else if (preselectedOrOptions) {
     createRequest = {
       ...(preselectedOrOptions.preselected ? { preselected: preselectedOrOptions.preselected } : {}),
+      ...(preselectedOrOptions.preselectedMembers?.length
+        ? { preselectedMembers: preselectedOrOptions.preselectedMembers }
+        : {}),
+      ...(preselectedOrOptions.initialName ? { initialName: preselectedOrOptions.initialName } : {}),
+      ...(preselectedOrOptions.initialTopic ? { initialTopic: preselectedOrOptions.initialTopic } : {}),
       ...(preselectedOrOptions.onCreated ? { onCreated: preselectedOrOptions.onCreated } : {}),
     };
   } else {
@@ -202,17 +215,36 @@ function Dialog({ title, onClose, children }: { readonly title: string; readonly
   );
 }
 
-export function TaskforceCreateDialog({ preselected, onCreated, onClose, adapter }: { readonly preselected?: string; readonly onCreated?: (id: string) => void; readonly onClose: () => void; readonly adapter?: {
-  readonly candidates: readonly MemberPickerCandidate[];
-  readonly create: (input: { readonly topic: string; readonly name: string; readonly members: readonly string[] }) => Promise<unknown>;
-} }) {
+export function TaskforceCreateDialog({ preselected, preselectedMembers, initialName, initialTopic, onCreated, onClose, adapter }: {
+  readonly preselected?: string | undefined;
+  readonly preselectedMembers?: readonly string[] | undefined;
+  readonly initialName?: string | undefined;
+  readonly initialTopic?: string | undefined;
+  readonly onCreated?: ((id: string) => void) | undefined;
+  readonly onClose: () => void;
+  readonly adapter?: {
+    readonly candidates: readonly MemberPickerCandidate[];
+    readonly create: (input: { readonly topic: string; readonly name: string; readonly members: readonly string[] }) => Promise<unknown>;
+  };
+}) {
   const language = useConsoleLocale(); const t = taskforceT(language);
   const localCommodores = useCommodoreList();
   const commodores: readonly MemberPickerCandidate[] = adapter?.candidates ?? localCommodores.map((row) => ({ id: row.commodoreId, name: memberName(row.commodoreId, language) }));
   const person = (id: string) => commodores.find((row) => row.id === id);
   const avatar = (id: string) => person(id)?.avatar ?? <CommodoreAvatar commodoreId={id} state="idle" size={28} label="" decorative />;
-  const [topic, setTopic] = useState(""); const [name, setName] = useState(""); const [editedName, setEditedName] = useState(false);
-  const [members, setMembers] = useState<readonly string[]>(preselected ? [preselected] : []);
+  const resolvedInitialTopic = (initialTopic ?? "").slice(0, MAX_TASKFORCE_TOPIC);
+  const resolvedInitialName = (
+    initialName ?? (resolvedInitialTopic ? resolvedInitialTopic.trim().split("\n")[0] ?? "" : "")
+  ).slice(0, MAX_TASKFORCE_NAME);
+  const [topic, setTopic] = useState(resolvedInitialTopic); const [name, setName] = useState(resolvedInitialName); const [editedName, setEditedName] = useState(Boolean(initialName));
+  const [members, setMembers] = useState<readonly string[]>(() => {
+    const seeded = preselectedMembers?.length
+      ? preselectedMembers
+      : preselected
+        ? [preselected]
+        : [];
+    return [...new Set(seeded)].slice(0, MAX_TASKFORCE_MEMBERS);
+  });
   const [picking, setPicking] = useState(false);
   const addRef = useRef<HTMLButtonElement | null>(null);
   const [busy, setBusy] = useState(false); const [failed, setFailed] = useState(false);

@@ -19,6 +19,19 @@
 | `bush.glb` | 수풀/바위 클러스터 | 약 `0.9m` | — |
 | `bench.glb` | 통나무 벤치 | 약 `0.65m` | — |
 | `streetlamp.glb` | 가로등 | 약 `2.8m` | `lamp_anchor` (야간 불빛 위치) |
+| `plaza-pergola.glb` | 중앙 광장 목조 덩굴 파고라 아치 | 약 `3.2m` (폭 `3.1m`) | — |
+| `road-milestone.glb` | 이끼 낀 석조 길가 이정표 | 약 `1.25m` | — |
+| `tree-birch.glb` | 자작나무 | 약 `3.3m` (스케일 배율 자동 적용) | — |
+| `tree-cypress.glb` | 측백나무 | 약 `3.8m` (스케일 배율 자동 적용) | — |
+| `mossy-boulder.glb` | 이끼·고사리 초원 바위 군집 | 약 `1.2m` | — |
+| `wildflower-cluster.glb` | 크림·연보라·연노랑 들꽃 군락 | 약 `0.55m` | — |
+| `tree-willow.glb` | 수변 수양버들 | 약 `3.5m` (스케일 배율 자동 적용) | — |
+| `stepping-stones.glb` | 수변 징검다리 강돌 열 | 약 `0.22m` (길이 `2.8m`) | — |
+| `foothill-crag.glb` | 산기슭 층상 암반 | 약 `3.4m` (폭 `4.2m`) | — |
+| `ruin-arch.glb` | 이끼 낀 고대 석조 아치 | 약 `3.2m` (폭 `3.4m`) | — |
+| `fallen-log.glb` | 이끼·버섯 쓰러진 고목 | 약 `0.8m` (길이 `2.76m`) | — |
+| `fern-cluster.glb` | 숲속·바위 옆 양치·고사리 군락 | 약 `0.72m` (폭 `1.33m`) | — |
+| `hay-bale.glb` | 외곽 목초지 건초 더미 묶음 | 약 `0.95m` (폭 `1.43m`) | — |
 
 ## Blender 내보내기 규칙 (glTF 2.0 `.glb`)
 1. **축 & 정면:** `+Y Up` (Blender glTF 기본 체크), 정면이 `+Z`를 향하도록 정렬합니다.
