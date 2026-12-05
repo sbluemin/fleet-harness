@@ -33,6 +33,7 @@ import {
   openActorRadialMenu,
   openWarRoom,
   closeWarRoom,
+  selectDistrict,
   setFocusTimerOpen,
   setOverviewMode,
   setQuickJumpOpen,
@@ -1212,8 +1213,11 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         vi.useRealTimers();
       }
 
-      // Tools popover: single Escape closes, stacked external modal 2x Escape LIFO, dismissAllLayers closes.
+      // Tools popover: opening closes an open District Inspector, single Escape closes, stacked external modal 2x Escape LIFO, dismissAllLayers closes.
+      act(() => { selectDistrict(SAMPLE_DISTRICT.id); });
+      expect(getWorldStoreSnapshot().selectedDistrictId).toBe(SAMPLE_DISTRICT.id);
       act(() => { setToolsMenuOpen(true); });
+      expect(getWorldStoreSnapshot().selectedDistrictId).toBeNull();
       expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
       pressKey(document, "Escape");
       expect(mountNode!.querySelector(".the-world-tools-popover")).toBeNull();

@@ -220,6 +220,7 @@ function createThreeCompanionRendererAdapter(
 
   const rigs = new Map<string, RigEntry>();
   const sunDir = new Vector3(0.42, 0.86, 0.56).normalize();
+  const warmLightDir = new Vector3(0.68, 0.45, 0.58).normalize();
   const worldTint = new Vector3(1, 1, 1);
   const viewProj = new Matrix4();
   const rayScratch = new Vector3();
@@ -332,6 +333,9 @@ function createThreeCompanionRendererAdapter(
         const depthZ = ((pose.y / height) - 0.5) * 0.45;
         const worldPos = screenToWorldOnDepthPlane(pose.x, pose.y, width, height, depthZ);
         const scaledLiftY = pose.liftY * actorScale;
+        const camElev = Math.atan2(CAMERA_POS_Y - worldPos.wy, Math.max(0.5, CAMERA_POS_Z - worldPos.wz));
+        const contactTilt = Math.max(0, 0.44 - camElev);
+        const isDarkTheme = context.theme === "dark";
 
         entry.rig.updatePose({
           x: worldPos.wx,
@@ -346,7 +350,11 @@ function createThreeCompanionRendererAdapter(
           isSelected: pose.isSelected,
           isNearPlayer: false,
           isHovered: pose.isHovered || pose.dragging,
-          sceneNight: context.theme === "dark" ? 0.85 : 0,
+          sceneNight: isDarkTheme ? 0.38 : 0,
+          warmLightDir,
+          warmLightStrength: isDarkTheme ? 0.24 : 0,
+          contactTilt,
+          contactOffsetY: 0.014 * actorScale,
           elapsed: context.elapsedSec,
           fuzz: context.fuzz,
           sunDir,

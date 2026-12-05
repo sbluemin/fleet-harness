@@ -810,6 +810,16 @@ export interface WorldSidebarFocusRequest {
 
 export type WorldMinimapMode = "compact" | "expanded" | "collapsed";
 
+export type WorldCinemaStopStatus = "attention" | "working" | "idle" | "landmark";
+
+export interface WorldCinemaStopItem {
+  readonly key: string;
+  readonly label: string;
+  readonly actorId: string | null;
+  readonly commodoreId: string | null;
+  readonly status: WorldCinemaStopStatus;
+}
+
 export interface WorldStoreSnapshot {
   readonly lifecycle: WorldLifecycleState;
   readonly selectedActorId: string | null;
@@ -855,10 +865,14 @@ export interface WorldStoreSnapshot {
   readonly unlockedStamps: readonly WorldStampId[];
   readonly cinemaMode: boolean;
   readonly cinemaPaused: boolean;
+  readonly cinemaActiveOnly: boolean;
+  readonly cinemaActiveCount: number;
+  readonly cinemaPickerOpen: boolean;
   readonly cinemaSpotlight: string;
   readonly cinemaSpotlightActorId: string | null;
   readonly cinemaSpotlightIndex: number;
   readonly cinemaSpotlightTotal: number;
+  readonly cinemaStops: readonly WorldCinemaStopItem[];
   readonly bgmEnabled: boolean;
   readonly commodoreGifts: Readonly<Record<string, WorldAdmiralHat>>;
   readonly chatActive: boolean;
@@ -916,13 +930,19 @@ const CLOSED_HUD_POPOVERS = {
   debugPopoverOpen: false,
 } as const;
 
+const EMPTY_CINEMA_STOPS: readonly WorldCinemaStopItem[] = [];
+
 const CINEMA_RESET = {
   cinemaMode: false,
   cinemaPaused: false,
+  cinemaActiveOnly: false,
+  cinemaActiveCount: 0,
+  cinemaPickerOpen: false,
   cinemaSpotlight: "",
   cinemaSpotlightActorId: null,
   cinemaSpotlightIndex: 0,
   cinemaSpotlightTotal: 0,
+  cinemaStops: EMPTY_CINEMA_STOPS,
 } as const;
 
 const STANDUP_RESET = {
@@ -1400,12 +1420,25 @@ export function setToolsMenuOpen(open: boolean): void {
   if (open && hasOpenWorldModal(storeRef.state)) {
     return;
   }
-  if (storeRef.state.toolsMenuOpen === open && (!open || (!storeRef.state.quickJumpOpen && !storeRef.state.weatherPopoverOpen && !storeRef.state.debugPopoverOpen))) {
+  if (
+    storeRef.state.toolsMenuOpen === open
+    && (
+      !open
+      || (
+        !storeRef.state.quickJumpOpen
+        && !storeRef.state.weatherPopoverOpen
+        && !storeRef.state.debugPopoverOpen
+        && storeRef.state.selectedDistrictId === null
+        && storeRef.state.districtContextMenu === null
+      )
+    )
+  ) {
     return;
   }
   storeRef.state = {
     ...storeRef.state,
     ...(open ? CLOSED_HUD_POPOVERS : {}),
+    ...(open ? { selectedDistrictId: null, districtContextMenu: null } : {}),
     toolsMenuOpen: open,
   };
   emit();
@@ -1423,12 +1456,25 @@ export function setWeatherPopoverOpen(open: boolean): void {
   if (open && hasOpenWorldModal(storeRef.state)) {
     return;
   }
-  if (storeRef.state.weatherPopoverOpen === open && (!open || (!storeRef.state.quickJumpOpen && !storeRef.state.toolsMenuOpen && !storeRef.state.debugPopoverOpen))) {
+  if (
+    storeRef.state.weatherPopoverOpen === open
+    && (
+      !open
+      || (
+        !storeRef.state.quickJumpOpen
+        && !storeRef.state.toolsMenuOpen
+        && !storeRef.state.debugPopoverOpen
+        && storeRef.state.selectedDistrictId === null
+        && storeRef.state.districtContextMenu === null
+      )
+    )
+  ) {
     return;
   }
   storeRef.state = {
     ...storeRef.state,
     ...(open ? CLOSED_HUD_POPOVERS : {}),
+    ...(open ? { selectedDistrictId: null, districtContextMenu: null } : {}),
     weatherPopoverOpen: open,
   };
   emit();
@@ -1446,12 +1492,25 @@ export function setDebugPopoverOpen(open: boolean): void {
   if (open && hasOpenWorldModal(storeRef.state)) {
     return;
   }
-  if (storeRef.state.debugPopoverOpen === open && (!open || (!storeRef.state.quickJumpOpen && !storeRef.state.toolsMenuOpen && !storeRef.state.weatherPopoverOpen))) {
+  if (
+    storeRef.state.debugPopoverOpen === open
+    && (
+      !open
+      || (
+        !storeRef.state.quickJumpOpen
+        && !storeRef.state.toolsMenuOpen
+        && !storeRef.state.weatherPopoverOpen
+        && storeRef.state.selectedDistrictId === null
+        && storeRef.state.districtContextMenu === null
+      )
+    )
+  ) {
     return;
   }
   storeRef.state = {
     ...storeRef.state,
     ...(open ? CLOSED_HUD_POPOVERS : {}),
+    ...(open ? { selectedDistrictId: null, districtContextMenu: null } : {}),
     debugPopoverOpen: open,
   };
   emit();
@@ -1495,6 +1554,10 @@ export function dismissTopOverlayLayer(): boolean {
   }
   if (storeRef.state.photoMode) {
     setPhotoMode(false);
+    return true;
+  }
+  if (storeRef.state.cinemaPickerOpen) {
+    setCinemaPickerOpen(false);
     return true;
   }
   if (storeRef.state.cinemaMode) {
@@ -2168,6 +2231,8 @@ export function setCinemaMode(enabled: boolean): void {
           ...CLOSED_HUD_POPOVERS,
           cinemaMode: true,
           cinemaPaused: false,
+          cinemaActiveOnly: false,
+          cinemaPickerOpen: false,
           selectedActorId: null,
           interactionMode: "closed" as const,
           inspectedObjectiveId: null,
@@ -2209,23 +2274,53 @@ export function toggleCinemaPaused(): void {
   setCinemaPaused(!storeRef.state.cinemaPaused);
 }
 
+export function setCinemaActiveOnly(activeOnly: boolean): void {
+  if (!storeRef.state.cinemaMode || storeRef.state.cinemaActiveOnly === activeOnly) return;
+  storeRef.state = { ...storeRef.state, cinemaActiveOnly: activeOnly };
+  emit();
+}
+
+export function toggleCinemaActiveOnly(): void {
+  setCinemaActiveOnly(!storeRef.state.cinemaActiveOnly);
+}
+
+export function setCinemaPickerOpen(open: boolean): void {
+  if (!storeRef.state.cinemaMode && open) return;
+  if (storeRef.state.cinemaPickerOpen === open) return;
+  storeRef.state = { ...storeRef.state, cinemaPickerOpen: open };
+  emit();
+}
+
+export function toggleCinemaPickerOpen(): void {
+  setCinemaPickerOpen(!storeRef.state.cinemaPickerOpen);
+}
+
 export function setCinemaSpotlight(
   info: {
     readonly label: string;
     readonly actorId: string | null;
     readonly index: number;
     readonly total: number;
+    readonly activeOnly?: boolean | undefined;
+    readonly activeCount?: number | undefined;
+    readonly stops?: readonly WorldCinemaStopItem[] | undefined;
   } | null,
 ): void {
   const nextLabel = info?.label ?? "";
   const nextActorId = info?.actorId ?? null;
   const nextIndex = info?.index ?? 0;
   const nextTotal = info?.total ?? 0;
+  const nextActiveOnly = info?.activeOnly ?? false;
+  const nextActiveCount = info?.activeCount ?? 0;
+  const nextStops = info?.stops ?? EMPTY_CINEMA_STOPS;
   if (
     storeRef.state.cinemaSpotlight === nextLabel
     && storeRef.state.cinemaSpotlightActorId === nextActorId
     && storeRef.state.cinemaSpotlightIndex === nextIndex
     && storeRef.state.cinemaSpotlightTotal === nextTotal
+    && storeRef.state.cinemaActiveOnly === nextActiveOnly
+    && storeRef.state.cinemaActiveCount === nextActiveCount
+    && storeRef.state.cinemaStops === nextStops
   ) {
     return;
   }
@@ -2235,6 +2330,9 @@ export function setCinemaSpotlight(
     cinemaSpotlightActorId: nextActorId,
     cinemaSpotlightIndex: nextIndex,
     cinemaSpotlightTotal: nextTotal,
+    cinemaActiveOnly: nextActiveOnly,
+    cinemaActiveCount: nextActiveCount,
+    cinemaStops: nextStops,
   };
   emit();
 }

@@ -1,6 +1,7 @@
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import {
   memo,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -98,9 +99,13 @@ export const WorldPanelModal = memo(function WorldPanelModal({
   const t = getWorldT(deps.commodore.language());
   const store = useWorldStore();
   const isCompanion = store.companionActorIds.includes(actor.id);
-  const [subObjectiveTab, setSubObjectiveTab] = useState<"goal" | "crew">("goal");
+  const [subObjectiveTab, setSubObjectiveTab] = useState<"live" | "goal" | "crew">("live");
   const drawerRef = useRef<HTMLElement | null>(null);
   const drawerResize = useWorldDrawerResize(drawerRef);
+
+  useEffect(() => {
+    setSubObjectiveTab("live");
+  }, [inspectedObjectiveId]);
 
   const handleCloseDrawer = () => {
     const worldRoot = drawerRef.current?.closest<HTMLElement>(".the-world-root") ?? null;
@@ -136,7 +141,18 @@ export const WorldPanelModal = memo(function WorldPanelModal({
     () => (actors ?? []).filter((a) => a.role === "commodore" && Boolean(a.commodoreId)),
     [actors],
   );
-  const showQuickSwitch = commodoreActors.length >= 2;
+  const isCommodore = actor.role === "commodore" && Boolean(actor.commodoreId);
+  const showQuickSwitch = isCommodore && commodoreActors.length >= 2;
+
+  const handleStepCommodore = useCallback((delta: -1 | 1) => {
+    if (!showQuickSwitch) return;
+    const idx = commodoreActors.findIndex((a) => a.id === actor.id);
+    if (idx < 0) return;
+    const next = commodoreActors[(idx + delta + commodoreActors.length) % commodoreActors.length]!;
+    playDistrictHover();
+    if (onSwitchActor) onSwitchActor(next, mode);
+    else openActorPanel(next.id, mode, null);
+  }, [actor.id, commodoreActors, mode, onSwitchActor, showQuickSwitch]);
 
   useEffect(() => {
     if (!showQuickSwitch) return;
@@ -155,17 +171,12 @@ export const WorldPanelModal = memo(function WorldPanelModal({
       if (idx < 0) return;
       event.preventDefault();
       event.stopPropagation();
-      const delta = event.key === "ArrowRight" ? 1 : -1;
-      const next = commodoreActors[(idx + delta + commodoreActors.length) % commodoreActors.length]!;
-      playDistrictHover();
-      if (onSwitchActor) onSwitchActor(next, mode);
-      else openActorPanel(next.id, mode, null);
+      handleStepCommodore(event.key === "ArrowRight" ? 1 : -1);
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [actor.id, commodoreActors, mode, onSwitchActor, showQuickSwitch]);
+  }, [actor.id, commodoreActors, handleStepCommodore, showQuickSwitch]);
 
-  const isCommodore = actor.role === "commodore" && Boolean(actor.commodoreId);
   const activeObjectiveId = inspectedObjectiveId
     ?? (!isCommodore ? (actor.rootObjectiveId ?? actor.objectiveId ?? null) : null);
 
@@ -191,10 +202,10 @@ export const WorldPanelModal = memo(function WorldPanelModal({
     : t(STATE_LABEL_KEY[actor.state]);
 
   const tabs = isCommodore ? COMMODORE_TABS : OBJECTIVE_ACTOR_TABS;
-  const effectiveObjectiveTab: "goal" | "crew" = mode === "info" ? "crew" : "goal";
+  const effectiveObjectiveTab: "live" | "goal" | "crew" = mode === "info" ? "crew" : subObjectiveTab;
 
   const handleOpenObjectiveFromChat = (objectiveId: string) => {
-    setSubObjectiveTab("goal");
+    setSubObjectiveTab("live");
     openActorPanel(actor.id, "goals", objectiveId);
   };
 
@@ -280,6 +291,35 @@ export const WorldPanelModal = memo(function WorldPanelModal({
         </div>
 
         <div className="the-world-drawer-controls">
+          {showQuickSwitch ? (
+            <div
+              className="the-world-drawer-switcher"
+              role="group"
+              aria-label={t("theWorld.drawer.switchStripAria")}
+              data-testid="world-drawer-commodore-switcher"
+            >
+              <button
+                type="button"
+                className="the-world-drawer-switch-btn"
+                data-testid="world-drawer-prev-commodore"
+                aria-label={t("theWorld.drawer.prevCommodoreAria")}
+                title={t("theWorld.drawer.prevCommodoreAria")}
+                onClick={() => handleStepCommodore(-1)}
+              >
+                <span aria-hidden="true">‹</span>
+              </button>
+              <button
+                type="button"
+                className="the-world-drawer-switch-btn"
+                data-testid="world-drawer-next-commodore"
+                aria-label={t("theWorld.drawer.nextCommodoreAria")}
+                title={t("theWorld.drawer.nextCommodoreAria")}
+                onClick={() => handleStepCommodore(1)}
+              >
+                <span aria-hidden="true">›</span>
+              </button>
+            </div>
+          ) : null}
           {isCommodore ? (
             <button
               type="button"
@@ -429,7 +469,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
               commodoreId: actor.commodoreId,
               tab: mode,
               onOpenObjective: (objectiveId) => {
-                setSubObjectiveTab("goal");
+                setSubObjectiveTab("live");
                 setInspectedObjectiveId(objectiveId);
               },
               onRequestRoutine: () => openActorPanel(actor.id, "chat", null),
@@ -442,11 +482,14 @@ export const WorldPanelModal = memo(function WorldPanelModal({
             commodoreId: actor.commodoreId,
             objectiveId: activeObjectiveId,
             tab: effectiveObjectiveTab,
-            onSwitchTab: (nextTab) => openActorPanel(
-              actor.id,
-              nextTab === "crew" ? "info" : "goals",
-              activeObjectiveId,
-            ),
+            onSwitchTab: (nextTab) => {
+              setSubObjectiveTab(nextTab);
+              openActorPanel(
+                actor.id,
+                nextTab === "crew" ? "info" : "goals",
+                activeObjectiveId,
+              );
+            },
             onOpenObjective: (nextId) => setInspectedObjectiveId(nextId),
           })
         ) : (

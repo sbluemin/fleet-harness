@@ -59,9 +59,19 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
   const t = getWorldT(locale);
   const rosterRef = useRef<HTMLDivElement | null>(null);
   const pillRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const asksSlotRef = useRef<HTMLDivElement | null>(null);
+  const reviewsSlotRef = useRef<HTMLUListElement | null>(null);
   const [scrollHints, setScrollHints] = useState<{ readonly left: boolean; readonly right: boolean }>({
     left: false,
     right: false,
+  });
+  const [stageOverflow, setStageOverflow] = useState<{
+    readonly hasMoreBelow: boolean;
+    readonly reviewsBelowFold: boolean;
+  }>({
+    hasMoreBelow: false,
+    reviewsBelowFold: false,
   });
 
   const syncScrollHints = useCallback(() => {
@@ -140,7 +150,101 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
     0,
     entries.findIndex((e) => e.commodoreId === focusedCommodoreId),
   );
-  const activeCommodoreId = entries[focusedIndexForEffect]?.commodoreId ?? entries[0]?.commodoreId ?? null;
+  const activeCommodoreEntry = entries[focusedIndexForEffect] ?? entries[0] ?? null;
+  const activeCommodoreId = activeCommodoreEntry?.commodoreId ?? null;
+  const activeAsksCount = activeCommodoreEntry?.openAsksCount ?? 0;
+  const activeReviewCount = activeCommodoreEntry?.reviewObjectives.length ?? 0;
+
+  const syncStageOverflow = useCallback(() => {
+    const stageEl = stageRef.current;
+    if (!stageEl) {
+      setStageOverflow((prev) =>
+        prev.hasMoreBelow || prev.reviewsBelowFold
+          ? { hasMoreBelow: false, reviewsBelowFold: false }
+          : prev,
+      );
+      return;
+    }
+    const remainingBelow = stageEl.scrollHeight - stageEl.clientHeight - stageEl.scrollTop;
+    const nextHasMoreBelow = remainingBelow > 8;
+    let nextReviewsBelowFold = false;
+    const reviewsEl = reviewsSlotRef.current;
+    if (reviewsEl && nextHasMoreBelow) {
+      const stageRect = stageEl.getBoundingClientRect();
+      const reviewsRect = reviewsEl.getBoundingClientRect();
+      nextReviewsBelowFold = reviewsRect.top >= stageRect.bottom - 14;
+    }
+    setStageOverflow((prev) =>
+      prev.hasMoreBelow === nextHasMoreBelow && prev.reviewsBelowFold === nextReviewsBelowFold
+        ? prev
+        : { hasMoreBelow: nextHasMoreBelow, reviewsBelowFold: nextReviewsBelowFold },
+    );
+  }, []);
+
+  const scrollToStageTarget = useCallback((target: "asks" | "reviews" | "more") => {
+    const stageEl = stageRef.current;
+    if (!stageEl) return;
+    const prefersReduced =
+      typeof window !== "undefined"
+      && typeof window.matchMedia === "function"
+      && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const behavior: ScrollBehavior = prefersReduced ? "auto" : "smooth";
+
+    if (target === "more") {
+      stageEl.scrollBy({
+        top: Math.max(120, Math.round(stageEl.clientHeight * 0.72)),
+        behavior,
+      });
+      return;
+    }
+
+    const node = target === "asks" ? asksSlotRef.current : reviewsSlotRef.current;
+    if (!node) return;
+    const stageRect = stageEl.getBoundingClientRect();
+    const nodeRect = node.getBoundingClientRect();
+    const nextTop = Math.max(0, stageEl.scrollTop + (nodeRect.top - stageRect.top) - 6);
+    stageEl.scrollTo({ top: nextTop, behavior });
+  }, []);
+
+  useEffect(() => {
+    if (!open || !activeCommodoreId) return;
+    const stageEl = stageRef.current;
+    if (stageEl) {
+      stageEl.scrollTop = 0;
+    }
+    syncStageOverflow();
+    const rafId = window.requestAnimationFrame(syncStageOverflow);
+    const timerId = window.setTimeout(syncStageOverflow, 180);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(timerId);
+    };
+  }, [activeAsksCount, activeCommodoreId, activeReviewCount, open, syncStageOverflow]);
+
+  useEffect(() => {
+    if (!open) return;
+    const stageEl = stageRef.current;
+    if (!stageEl) return;
+    syncStageOverflow();
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(syncStageOverflow);
+      ro.observe(stageEl);
+    }
+    let mo: MutationObserver | null = null;
+    if (typeof MutationObserver !== "undefined") {
+      mo = new MutationObserver(syncStageOverflow);
+      mo.observe(stageEl, { childList: true, subtree: true });
+    }
+    stageEl.addEventListener("scroll", syncStageOverflow, { passive: true });
+    window.addEventListener("resize", syncStageOverflow);
+    return () => {
+      ro?.disconnect();
+      mo?.disconnect();
+      stageEl.removeEventListener("scroll", syncStageOverflow);
+      window.removeEventListener("resize", syncStageOverflow);
+    };
+  }, [activeCommodoreId, open, syncStageOverflow]);
 
   const scrollFocusedTabIntoView = useCallback(
     (instant = false) => {
@@ -433,94 +537,159 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
         </div>
       ) : focused ? (
         <>
-          <div className="the-world-standup-stage">
-          <div className="the-world-standup-stage-head">
-            <div className="the-world-standup-actor-meta">
-              <span className="the-world-tone-dot" data-tone={focused.tone} />
-              <strong className="the-world-standup-actor-name">{focused.name}</strong>
-              <span className={`the-world-standup-status-pill is-${focused.status}${focusedCleared ? " is-cleared" : ""}`}>
-                {focusedCleared ? t("theWorld.standup.clearedBadge") : focused.statusLabel}
-              </span>
-              {focused.modelDisplayLabel ? (
-                <span
-                  className="the-world-standup-inline-metrics"
-                  title={focused.modelRawTitle ?? undefined}
-                >
-                  {focused.modelDisplayLabel}
+          <div className="the-world-standup-stage-head-bar">
+            <div className="the-world-standup-stage-head">
+              <div className="the-world-standup-actor-meta">
+                <span className="the-world-tone-dot" data-tone={focused.tone} />
+                <strong className="the-world-standup-actor-name">{focused.name}</strong>
+                <span className={`the-world-standup-status-pill is-${focused.status}${focusedCleared ? " is-cleared" : ""}`}>
+                  {focusedCleared ? t("theWorld.standup.clearedBadge") : focused.statusLabel}
                 </span>
-              ) : null}
-              <span className="the-world-standup-inline-metrics">
-                {t("theWorld.standup.inlineMetrics", {
-                  done: focused.doneCount,
-                  inProgress: focused.inProgressCount,
-                  attention: focused.attentionCount,
-                })}
-              </span>
+                {focused.modelDisplayLabel ? (
+                  <span
+                    className="the-world-standup-inline-metrics"
+                    title={focused.modelRawTitle ?? undefined}
+                  >
+                    {focused.modelDisplayLabel}
+                  </span>
+                ) : null}
+                <span className="the-world-standup-inline-metrics">
+                  {t("theWorld.standup.inlineMetrics", {
+                    done: focused.doneCount,
+                    inProgress: focused.inProgressCount,
+                    attention: focused.attentionCount,
+                  })}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="the-world-standup-secondary-btn"
+                onClick={() => onOpenChat(focused.actorId)}
+              >
+                <WorldIcon name="chat" size={12} tone="cerulean" />
+                <span>{t("theWorld.standup.openChatBtn")}</span>
+              </button>
             </div>
-            <button
-              type="button"
-              className="the-world-standup-secondary-btn"
-              onClick={() => onOpenChat(focused.actorId)}
-            >
-              <WorldIcon name="chat" size={12} tone="cerulean" />
-              <span>{t("theWorld.standup.openChatBtn")}</span>
-            </button>
-          </div>
 
-          {focused.openAsksCount > 0 ? (
-            <div className="the-world-standup-asks-slot">
-              {deps.renderCommodoreAsks(focused.commodoreId)}
-            </div>
-          ) : null}
-
-          {focused.reviewObjectives.length > 0 ? (
-            <ul className="the-world-standup-reviews">
-              {focused.reviewObjectives.slice(0, 2).map((obj) => (
-                <li key={obj.objectiveId} className="the-world-standup-review-row">
-                  <div className="the-world-standup-review-copy">
-                    <WorldIcon name="scroll" size={12} tone="amber" />
-                    <span className="the-world-standup-review-title">{obj.title}</span>
-                    {obj.progressTotal > 0 ? (
-                      <span className="the-world-standup-review-progress">
-                        {obj.progressDone}/{obj.progressTotal}
-                      </span>
-                    ) : null}
-                  </div>
+            {focused.openAsksCount > 0 || focused.reviewObjectives.length > 0 ? (
+              <div
+                className="the-world-standup-agenda-bar"
+                role="group"
+                aria-label={t("theWorld.standup.agendaSummaryAria")}
+              >
+                {focused.openAsksCount > 0 ? (
                   <button
                     type="button"
-                    className="the-world-standup-link-btn"
-                    onClick={() => onOpenObjective(focused.commodoreId, obj.objectiveId)}
+                    className="the-world-standup-agenda-chip is-ask"
+                    data-standup-agenda-chip="asks"
+                    onClick={() => scrollToStageTarget("asks")}
                   >
-                    {t("theWorld.standup.reviewObjectiveBtn")}
+                    <WorldIcon name="bell" size={11} tone="cerulean" />
+                    <span>{t("theWorld.standup.agendaAsksChip", { count: focused.openAsksCount })}</span>
                   </button>
-                </li>
-              ))}
-            </ul>
-          ) : null}
+                ) : null}
+                {focused.openAsksCount > 0 && focused.reviewObjectives.length > 0 ? (
+                  <span className="the-world-standup-agenda-sep" aria-hidden="true">·</span>
+                ) : null}
+                {focused.reviewObjectives.length > 0 ? (
+                  <button
+                    type="button"
+                    className={`the-world-standup-agenda-chip is-review${stageOverflow.reviewsBelowFold ? " is-below-fold" : ""}`}
+                    data-standup-agenda-chip="reviews"
+                    onClick={() => scrollToStageTarget("reviews")}
+                  >
+                    <WorldIcon name="scroll" size={11} tone="amber" />
+                    <span>{t("theWorld.standup.agendaReviewsChip", { count: focused.reviewObjectives.length })}</span>
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
 
-          {focused.openAsksCount === 0 && focused.reviewObjectives.length === 0 ? (
-            <p className="the-world-standup-summary">{focused.summaryLine}</p>
-          ) : null}
+          <div className={`the-world-standup-stage-wrap${stageOverflow.hasMoreBelow ? " has-overflow-below" : ""}`}>
+            <div ref={stageRef} className="the-world-standup-stage">
+              {focused.openAsksCount > 0 ? (
+                <div ref={asksSlotRef} className="the-world-standup-asks-slot">
+                  {deps.renderCommodoreAsks(focused.commodoreId)}
+                </div>
+              ) : null}
+
+              {focused.reviewObjectives.length > 0 ? (
+                <ul ref={reviewsSlotRef} className="the-world-standup-reviews">
+                  {focused.reviewObjectives.map((obj) => (
+                    <li key={obj.objectiveId} className="the-world-standup-review-row">
+                      <div className="the-world-standup-review-copy">
+                        <WorldIcon name="scroll" size={12} tone="amber" />
+                        <span className="the-world-standup-review-title">{obj.title}</span>
+                        {obj.progressTotal > 0 ? (
+                          <span className="the-world-standup-review-progress">
+                            {obj.progressDone}/{obj.progressTotal}
+                          </span>
+                        ) : null}
+                      </div>
+                      <button
+                        type="button"
+                        className="the-world-standup-link-btn"
+                        onClick={() => onOpenObjective(focused.commodoreId, obj.objectiveId)}
+                      >
+                        {t("theWorld.standup.reviewObjectiveBtn")}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+
+              {focused.openAsksCount === 0 && focused.reviewObjectives.length === 0 ? (
+                <p className="the-world-standup-summary">{focused.summaryLine}</p>
+              ) : null}
+            </div>
+
+            {stageOverflow.hasMoreBelow ? (
+              <div className="the-world-standup-scroll-fade">
+                <button
+                  type="button"
+                  className="the-world-standup-scroll-hint"
+                  data-standup-scroll-hint={stageOverflow.reviewsBelowFold ? "reviews" : "more"}
+                  onClick={() => scrollToStageTarget(stageOverflow.reviewsBelowFold ? "reviews" : "more")}
+                >
+                  {stageOverflow.reviewsBelowFold && focused.reviewObjectives.length > 0
+                    ? t("theWorld.standup.scrollHintReviews", { count: focused.reviewObjectives.length })
+                    : t("theWorld.standup.scrollHintMore")}
+                </button>
+              </div>
+            ) : null}
           </div>
 
           <footer className="the-world-standup-footer">
             <span className="the-world-standup-order-hint">
               {focusedIndex + 1} / {totalCount}
             </span>
-            <button
-              type="button"
-              className="the-world-standup-primary-btn"
-              onClick={() => onCheckOffCommodore(focused.commodoreId)}
-            >
-              <WorldIcon name="cheer" size={13} tone="inherit" />
-              <span>
-                {focusedCleared
-                  ? t("theWorld.standup.nextBtn")
-                  : remainingAfterCurrent === 0
-                    ? t("theWorld.standup.finishBtn")
-                    : t("theWorld.standup.checkOffNextBtn")}
-              </span>
-            </button>
+            <div className="the-world-standup-footer-actions">
+              {!focusedCleared && (focused.openAsksCount + focused.reviewObjectives.length) > 0 ? (
+                <span
+                  className="the-world-standup-remaining-hint"
+                  data-standup-pending-count={focused.openAsksCount + focused.reviewObjectives.length}
+                >
+                  {t("theWorld.standup.pendingRemainHint", {
+                    count: focused.openAsksCount + focused.reviewObjectives.length,
+                  })}
+                </span>
+              ) : null}
+              <button
+                type="button"
+                className="the-world-standup-primary-btn"
+                onClick={() => onCheckOffCommodore(focused.commodoreId)}
+              >
+                <WorldIcon name="cheer" size={13} tone="inherit" />
+                <span>
+                  {focusedCleared
+                    ? t("theWorld.standup.nextBtn")
+                    : remainingAfterCurrent === 0
+                      ? t("theWorld.standup.finishBtn")
+                      : t("theWorld.standup.checkOffNextBtn")}
+                </span>
+              </button>
+            </div>
           </footer>
         </>
       ) : null}

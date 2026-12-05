@@ -1,4 +1,5 @@
 import type { MongleActivity, MongleRole, MongleState, QuakerMorph } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import type { RoutineSchedule } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import type {
   WorldDevelopmentTier,
@@ -85,6 +86,8 @@ export interface WorldChatFeedEntry {
   readonly actorName: string;
   readonly actorRole: MongleRole;
   readonly actorTone: IdentityTone;
+  readonly ownerCommodoreName?: string | undefined;
+  readonly objectiveTitle?: string | undefined;
   readonly targetName?: string | undefined;
   readonly badge?: string | undefined;
   readonly text: string;
@@ -217,8 +220,14 @@ export interface WorldVillageSpec {
   readonly totalFiles: number;
   readonly totalDirs: number;
   readonly totalEntries: number;
-  /** 활성 등록 루틴 수 (1 이상이면 마을에 회전 루틴 풍차 배치). */
+  /** 활성 등록 루틴 수 (기존 랭킹·호환 유지). */
   readonly routineCount: number;
+  /** 전체 등록 루틴 수(활성 + 일시정지). 1 이상이면 마을에 루틴 풍차 배치. */
+  readonly routineTotalCount?: number | undefined;
+  /** 현재 루틴 실행 중 여부(마을 풍차 날개 가속·등불 오라 트리거). */
+  readonly routineRunning?: boolean | undefined;
+  /** 최근 루틴 실행에 확인 필요(오류·재시도 등) 여부(풍차 알림 표식 트리거). */
+  readonly routineNeedsAttention?: boolean | undefined;
   /** 완료된 목표 수 (1 이상이면 마을 입구에 황금 업적 기념비 배치). */
   readonly completedObjectiveCount: number;
   /** 현재 진행 중 목표 수. */
@@ -414,8 +423,10 @@ export interface WorldActorSpec extends WorldActorAppearance {
   readonly needsAttention: boolean;
   readonly initialSpeech?: string | undefined;
   readonly commodoreId?: string | undefined;
+  readonly ownerCommodoreName?: string | undefined;
   readonly objectiveId?: string | undefined;
   readonly rootObjectiveId?: string | undefined;
+  readonly objectiveTitle?: string | undefined;
   readonly missions?: readonly WorldMissionItem[] | undefined;
   readonly modelLabel?: string | undefined;
   readonly modelTitle?: string | undefined;
@@ -448,12 +459,72 @@ export interface WorldPlayerScreenLabel {
   readonly label: string;
 }
 
+/** 마을 루틴 풍차 근접 상호작용 반경 및 3D 좌표 계산 단일 소스 (`meadow-scene`·`world-runtime`·`world-stage` 공유). */
+export const WORLD_WINDMILL_INTERACT_RADIUS = 3.35;
+
+export function computeVillageWindmillPos(
+  village: Pick<WorldVillageSpec, "x" | "z" | "radius" | "gateAngle">,
+): { readonly x: number; readonly z: number; readonly angle: number } {
+  const angle = village.gateAngle - 0.58;
+  const dist = village.radius + 1.55;
+  return {
+    x: village.x + Math.cos(angle) * dist,
+    z: village.z + Math.sin(angle) * dist,
+    angle,
+  };
+}
+
+export type WorldRoutineSchedule = RoutineSchedule;
+
+export type WorldRoutineOutcome = "ok" | "error" | "cancelled" | null;
+
+export type WorldRoutineRuntimeState = "running" | "scheduled" | "paused" | "attention";
+
+export interface WorldRoutineTranscriptSignal {
+  /** 최근 로드된 기록에서 `routine` 사유가 포함된 `wake` 시각. */
+  readonly lastRoutineWakeAt: number | null;
+  /** 가장 최근 `wake`에 `routine`이 포함됐고 아직 대응 `result`가 없는 진행 중 턴 여부. */
+  readonly activeRoutineTurn: boolean;
+  /** 최근 `routine` 턴의 종료 결과. */
+  readonly lastRoutineOutcome: WorldRoutineOutcome;
+  /** 최근 `routine` 턴 결과 기록 시각. */
+  readonly lastRoutineResultAt: number | null;
+  /** 최근 `routine` 턴이 오류로 끝난 경우 정규화 오류 코드. */
+  readonly lastRoutineError?: string | undefined;
+}
+
+export interface WorldRoutineItem {
+  readonly id: string;
+  readonly commodoreId: string;
+  readonly commodoreActorId: string;
+  readonly commodoreName: string;
+  readonly commodoreTone: IdentityTone;
+  readonly villageId: string;
+  readonly name: string;
+  readonly task: string;
+  readonly schedule: WorldRoutineSchedule;
+  readonly enabled: boolean;
+  readonly pausedBy?: "person" | undefined;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly lastRunAt: number | null;
+  readonly nextRunAt: number | null;
+  readonly timeZone?: string | undefined;
+  readonly runtimeState: WorldRoutineRuntimeState;
+  readonly lastOutcome: WorldRoutineOutcome;
+  readonly lastError?: string | undefined;
+  readonly isRunning: boolean;
+  readonly needsAttention: boolean;
+  readonly isScheduledToday: boolean;
+}
+
 export type WorldGraphicsQuality = "auto" | "high" | "eco";
 
 export interface WorldSnapshot {
   readonly zones: readonly WorldZoneSpec[];
   readonly villages: readonly WorldVillageSpec[];
   readonly actors: readonly WorldActorSpec[];
+  readonly routines?: readonly WorldRoutineItem[] | undefined;
   readonly activeCount: number;
   readonly totalPopulation: number;
   readonly attentionCount: number;

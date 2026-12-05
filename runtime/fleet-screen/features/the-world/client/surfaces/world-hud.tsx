@@ -6,6 +6,8 @@ import type { IdentityTone } from "@fleet-console/protocol/features/workspace/sh
 import { getOptionalScreenStorage } from "../../../../core/client/src/runtime/screen-runtime.js";
 import {
   formatCommodoreStatusLabel,
+  formatCommodoreStepLabel,
+  isCommodoreActivelyWorking,
   resolveCommodoreStatusFromActor,
 } from "../../shared/commodore-status-projection.js";
 import {
@@ -48,6 +50,7 @@ import {
   requestWorldTeleport,
   resetWorldProgressData,
   selectDistrict,
+  setCinemaPickerOpen,
   setDebugPopoverOpen,
   setQuickJumpOpen,
   setToolsMenuOpen,
@@ -57,7 +60,9 @@ import {
   setWorldTimeMode,
   toggleAuroraEnabled,
   toggleBgm,
+  toggleCinemaActiveOnly,
   toggleCinemaMode,
+  toggleCinemaPickerOpen,
   toggleEmoteWheel,
   toggleFocusTimer,
   toggleGazette,
@@ -84,7 +89,7 @@ import type { WorldLandmarkInteractTarget } from "./use-world-shortcuts.js";
 
 const ONBOARDING_HINT_DISMISSED_KEY = "fleet.theWorld.onboardingHintDismissed.v1";
 
-type FastTravelFilter = "all" | "pinned" | "attention" | "working";
+type FastTravelFilter = "all" | "shared" | "pinned" | "attention" | "working";
 type FastTravelViewMode = "commodores" | "districts";
 
 /**
@@ -345,6 +350,8 @@ export interface WorldHudProps {
   readonly onToggleCinemaMode?: (() => void) | undefined;
   readonly onStepCinemaSpotlight?: ((delta: -1 | 1) => void) | undefined;
   readonly onToggleCinemaPaused?: (() => void) | undefined;
+  readonly onToggleCinemaActiveOnly?: (() => void) | undefined;
+  readonly onSelectCinemaSpotlight?: ((key: string) => void) | undefined;
   readonly onChatCinemaSpotlight?: ((actorId: string) => void) | undefined;
   readonly onToggleBgm?: (() => void) | undefined;
   readonly unreadMailCount?: number | undefined;
@@ -409,6 +416,8 @@ export const WorldHud = memo(function WorldHud({
   onToggleCinemaMode,
   onStepCinemaSpotlight,
   onToggleCinemaPaused,
+  onToggleCinemaActiveOnly,
+  onSelectCinemaSpotlight,
   onChatCinemaSpotlight,
   onToggleBgm,
   unreadMailCount = 0,
@@ -443,6 +452,19 @@ export const WorldHud = memo(function WorldHud({
   const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(readOnboardingHintDismissed);
   const zoneAnchorRef = useRef<HTMLDivElement | null>(null);
   const hudTopRef = useRef<HTMLDivElement | null>(null);
+  const cinemaPillRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!store.cinemaPickerOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (cinemaPillRef.current && event.target instanceof Node && cinemaPillRef.current.contains(event.target)) {
+        return;
+      }
+      setCinemaPickerOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+  }, [store.cinemaPickerOpen]);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const fastTravelListRef = useRef<HTMLDivElement | null>(null);
   const workingCycleIdxRef = useRef(0);
@@ -484,9 +506,24 @@ export const WorldHud = memo(function WorldHud({
     }
     return map;
   }, [snapshot.actors]);
+  const villageByCommodoreId = useMemo(() => {
+    const map = new Map<string, WorldVillageSpec>();
+    for (const village of effectiveVillages) {
+      map.set(village.commodoreId, village);
+    }
+    return map;
+  }, [effectiveVillages]);
   const workingActors = useMemo(
-    () => snapshot.actors.filter((a) => a.role === "commodore" && a.state === "running"),
-    [snapshot.actors],
+    () => snapshot.actors.filter((a) => {
+      if (a.role !== "commodore") return false;
+      const village = a.commodoreId ? villageByCommodoreId.get(a.commodoreId) : undefined;
+      return isCommodoreActivelyWorking({
+        actor: a,
+        villageWorkStep: village?.workStep,
+        districtActiveWorkSteps: village?.districts.map((d) => d.activeWorkStep),
+      });
+    }),
+    [snapshot.actors, villageByCommodoreId],
   );
 
   const activeWeather = weatherModeProp ?? store.weatherMode;
@@ -614,16 +651,31 @@ export const WorldHud = memo(function WorldHud({
   }, [fastTravelFilter, normalizedQuery, t]);
 
   const fastTravelFilterCounts = useMemo(() => {
+    if (fastTravelViewMode === "districts") {
+      let sharedCount = 0;
+      let pinnedCount = 0;
+      let attentionCount = 0;
+      let workingCount = 0;
+      for (const entry of theaterAggregation.uniqueTheaters) {
+        if (entry.isShared) sharedCount += 1;
+        const hasPinnedOwner = entry.owners.some(
+          (owner) => pinnedSet.has(pinnedDistrictKey(owner.district)) || pinnedSet.has(pinnedVillageKey(owner.village)),
+        );
+        if (hasPinnedOwner) pinnedCount += 1;
+        if (entry.needsAttention || entry.hasError) attentionCount += 1;
+        if (entry.activeWorkStep) workingCount += 1;
+      }
+      return { sharedCount, pinnedCount, attentionCount, workingCount };
+    }
     let pinnedCount = 0;
     let attentionCount = 0;
     let workingCount = 0;
     for (const village of effectiveVillages) {
       const actor = actorByCommodoreId.get(village.commodoreId);
       const actorStatus = actor ? resolveCommodoreStatusFromActor(actor) : null;
-      if (pinnedSet.has(pinnedVillageKey(village))) pinnedCount += 1;
-      for (const district of village.districts) {
-        if (pinnedSet.has(pinnedDistrictKey(district))) pinnedCount += 1;
-      }
+      const villagePinned = pinnedSet.has(pinnedVillageKey(village));
+      const hasPinnedDistrict = village.districts.some((d) => pinnedSet.has(pinnedDistrictKey(d)));
+      if (villagePinned || hasPinnedDistrict) pinnedCount += 1;
       if (
         attentionCommodoreIds?.has(village.commodoreId)
         || actorStatus?.kind === "decision"
@@ -636,18 +688,21 @@ export const WorldHud = memo(function WorldHud({
         attentionCount += 1;
       }
       if (
-        actorStatus?.isRunning
-        || Boolean(village.workStep)
-        || village.districts.some((d) => Boolean(d.activeWorkStep))
+        isCommodoreActivelyWorking({
+          actor,
+          villageWorkStep: village.workStep,
+          districtActiveWorkSteps: village.districts.map((d) => d.activeWorkStep),
+        })
       ) {
         workingCount += 1;
       }
     }
-    return { pinnedCount, attentionCount, workingCount };
-  }, [actorByCommodoreId, attentionCommodoreIds, effectiveVillages, pinnedSet]);
+    return { sharedCount: 0, pinnedCount, attentionCount, workingCount };
+  }, [actorByCommodoreId, attentionCommodoreIds, effectiveVillages, fastTravelViewMode, pinnedSet, theaterAggregation.uniqueTheaters]);
 
   const showFastTravelFilters =
-    fastTravelFilterCounts.pinnedCount > 0
+    fastTravelFilterCounts.sharedCount > 0
+    || fastTravelFilterCounts.pinnedCount > 0
     || fastTravelFilterCounts.attentionCount > 0
     || fastTravelFilterCounts.workingCount > 0
     || fastTravelFilter !== "all";
@@ -684,10 +739,11 @@ export const WorldHud = memo(function WorldHud({
         || village.needsAttention
         || village.openAsksCount > 0
         || village.districts.some((d) => d.needsAttention);
-      const villageWorking =
-        actorStatus?.isRunning === true
-        || Boolean(village.workStep)
-        || village.districts.some((d) => Boolean(d.activeWorkStep));
+      const villageWorking = isCommodoreActivelyWorking({
+        actor,
+        villageWorkStep: village.workStep,
+        districtActiveWorkSteps: village.districts.map((d) => d.activeWorkStep),
+      });
 
       if (fastTravelFilter === "pinned" && !villagePinned && !hasPinnedDistrict) continue;
       if (fastTravelFilter === "attention" && !villageAttention) continue;
@@ -744,6 +800,7 @@ export const WorldHud = memo(function WorldHud({
       const hasPinnedOwner = entry.owners.some(
         (owner) => pinnedSet.has(pinnedDistrictKey(owner.district)) || pinnedSet.has(pinnedVillageKey(owner.village)),
       );
+      if (fastTravelFilter === "shared" && !entry.isShared) continue;
       if (fastTravelFilter === "pinned" && !hasPinnedOwner) continue;
       if (fastTravelFilter === "attention" && !entry.needsAttention && !entry.hasError) continue;
       if (fastTravelFilter === "working" && !entry.activeWorkStep) continue;
@@ -1378,6 +1435,7 @@ export const WorldHud = memo(function WorldHud({
                   onClick={() => {
                     playDistrictHover();
                     setFastTravelViewMode("commodores");
+                    setFastTravelFilter((prev) => (prev === "shared" ? "all" : prev));
                     setFastTravelActiveIdx(0);
                   }}
                 >
@@ -1419,6 +1477,21 @@ export const WorldHud = memo(function WorldHud({
                 >
                   <span>{t("theWorld.fastTravel.filterAll")}</span>
                 </button>
+                {fastTravelViewMode === "districts" && (fastTravelFilterCounts.sharedCount > 0 || fastTravelFilter === "shared") ? (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={fastTravelFilter === "shared"}
+                    className={`the-world-fast-travel-filter-btn is-shared${fastTravelFilter === "shared" ? " is-active" : ""}`}
+                    onClick={() => {
+                      playDistrictHover();
+                      setFastTravelFilter("shared");
+                    }}
+                  >
+                    <span>{t("theWorld.fastTravel.filterShared")}</span>
+                    <span className="the-world-fast-travel-filter-count">{fastTravelFilterCounts.sharedCount}</span>
+                  </button>
+                ) : null}
                 {fastTravelFilterCounts.pinnedCount > 0 || fastTravelFilter === "pinned" ? (
                   <button
                     type="button"
@@ -1486,14 +1559,18 @@ export const WorldHud = memo(function WorldHud({
                       const arcActive = store.sharedTheaterArcId === entry.theaterId;
                       const ownerNames = entry.owners.map((o) => o.commodoreName).join(" · ");
                       const goalCount = entry.linkedObjectives.length;
-                      const summaryText = goalCount > 0
-                        ? t("theWorld.fastTravel.districtAtlasSummary", {
-                            owners: ownerNames,
-                            goals: goalCount,
-                          })
-                        : t("theWorld.fastTravel.districtAtlasSummaryNoGoals", {
-                            owners: ownerNames,
-                          });
+                      const summaryText = entry.isShared
+                        ? (goalCount > 0
+                            ? t("theWorld.fastTravel.districtAtlasGoalsOnly", { goals: goalCount })
+                            : null)
+                        : (goalCount > 0
+                            ? t("theWorld.fastTravel.districtAtlasSummary", {
+                                owners: ownerNames,
+                                goals: goalCount,
+                              })
+                            : t("theWorld.fastTravel.districtAtlasSummaryNoGoals", {
+                                owners: ownerNames,
+                              }));
                       return (
                         <div
                           key={entry.theaterId}
@@ -1525,15 +1602,22 @@ export const WorldHud = memo(function WorldHud({
                                     </span>
                                   )}
                                 </span>
-                                <span className="the-world-fast-travel-sub">{summaryText}</span>
+                                {summaryText ? (
+                                  <span className="the-world-fast-travel-sub">{summaryText}</span>
+                                ) : null}
                               </span>
-                              {entry.needsAttention ? (
-                                <span className="the-world-fast-travel-status is-attention">
-                                  {t("theWorld.fastTravel.statusAttention")}
-                                </span>
-                              ) : entry.activeWorkStep ? (
-                                <span className="the-world-fast-travel-status is-working">
-                                  {t("theWorld.fastTravel.statusWorking")}
+                              {entry.needsAttention || entry.activeWorkStep ? (
+                                <span className="the-world-fast-travel-status-group">
+                                  {entry.needsAttention ? (
+                                    <span className="the-world-fast-travel-status is-attention">
+                                      {t("theWorld.fastTravel.statusAttention")}
+                                    </span>
+                                  ) : null}
+                                  {entry.activeWorkStep ? (
+                                    <span className="the-world-fast-travel-status is-working">
+                                      {t("theWorld.fastTravel.statusWorking")}
+                                    </span>
+                                  ) : null}
                                 </span>
                               ) : null}
                               <span className="the-world-fast-travel-badge">T{entry.tier}</span>
@@ -1840,13 +1924,18 @@ export const WorldHud = memo(function WorldHud({
                                 >
                                   <span className="the-world-tone-dot" data-tone={district.tone} />
                                   <span className="the-world-fast-travel-district-name">{district.label}</span>
-                                  {district.needsAttention ? (
-                                    <span className="the-world-fast-travel-status is-attention">
-                                      {t("theWorld.fastTravel.statusAttention")}
-                                    </span>
-                                  ) : district.activeWorkStep ? (
-                                    <span className="the-world-fast-travel-status is-working">
-                                      {t("theWorld.fastTravel.statusWorking")}
+                                  {district.needsAttention || district.activeWorkStep ? (
+                                    <span className="the-world-fast-travel-status-group">
+                                      {district.needsAttention ? (
+                                        <span className="the-world-fast-travel-status is-attention">
+                                          {t("theWorld.fastTravel.statusAttention")}
+                                        </span>
+                                      ) : null}
+                                      {district.activeWorkStep ? (
+                                        <span className="the-world-fast-travel-status is-working">
+                                          {t("theWorld.fastTravel.statusWorking")}
+                                        </span>
+                                      ) : null}
                                     </span>
                                   ) : null}
                                   <span className="the-world-fast-travel-badge">T{district.tier}</span>
@@ -1933,10 +2022,12 @@ export const WorldHud = memo(function WorldHud({
                 <kbd className="the-world-keycap">⇧Enter</kbd>
                 <span>{t("theWorld.fastTravel.kbdChat")}</span>
               </span>
-              <span className="the-world-fast-travel-hint-item">
-                <kbd className="the-world-keycap">←→</kbd>
-                <span>{t("theWorld.fastTravel.kbdExpand")}</span>
-              </span>
+              {fastTravelViewMode === "commodores" ? (
+                <span className="the-world-fast-travel-hint-item">
+                  <kbd className="the-world-keycap">←→</kbd>
+                  <span>{t("theWorld.fastTravel.kbdExpand")}</span>
+                </span>
+              ) : null}
             </footer>
           </section>
         ) : null}
@@ -2045,7 +2136,15 @@ export const WorldHud = memo(function WorldHud({
                   <span className="the-world-working-dot" aria-hidden="true" />
                   <span>
                     {workingActors.length === 1
-                      ? `${workingActors[0]!.name} · ${formatCommodoreStatusLabel(resolveCommodoreStatusFromActor(workingActors[0]!), locale)}`
+                      ? (() => {
+                          const sole = workingActors[0]!;
+                          const status = resolveCommodoreStatusFromActor(sole);
+                          const village = sole.commodoreId ? villageByCommodoreId.get(sole.commodoreId) : undefined;
+                          const label = status.kind === "running"
+                            ? formatCommodoreStatusLabel(status, locale)
+                            : formatCommodoreStepLabel(village?.workStep ?? sole.workStep, locale);
+                          return `${sole.name} · ${label}`;
+                        })()
                       : t("theWorld.hud.workingMulti", { count: workingActors.length })}
                   </span>
                 </button>
@@ -2802,16 +2901,78 @@ export const WorldHud = memo(function WorldHud({
       {store.cinemaMode ? (() => {
         const spotlightLabel = store.cinemaSpotlight || t("theWorld.cinema.defaultSpotlight");
         const canStep = store.cinemaSpotlightTotal > 1 && Boolean(onStepCinemaSpotlight);
+        const canPick = store.cinemaStops.length > 0 && Boolean(onSelectCinemaSpotlight);
+        const activeFilterDisabled = store.cinemaActiveCount === 0 && !store.cinemaActiveOnly;
+        const activeFilterAria = activeFilterDisabled
+          ? t("theWorld.cinema.activeOnlyEmptyAria")
+          : t("theWorld.cinema.activeOnlyAria");
         const pauseAria = store.cinemaPaused
           ? t("theWorld.cinema.resumeAria")
           : t("theWorld.cinema.pauseAria");
+        const statusLabelFor = (status: "attention" | "working" | "idle" | "landmark"): string => {
+          switch (status) {
+            case "attention":
+              return t("theWorld.cinema.statusAttention");
+            case "working":
+              return t("theWorld.cinema.statusWorking");
+            case "landmark":
+              return t("theWorld.cinema.statusLandmark");
+            default:
+              return t("theWorld.cinema.statusIdle");
+          }
+        };
         return (
           <div
+            ref={cinemaPillRef}
             className="the-world-cinema-pill"
             role="region"
             aria-label={t("theWorld.cinema.badge")}
             onPointerDown={(e) => e.stopPropagation()}
           >
+            {store.cinemaPickerOpen && canPick ? (
+              <div
+                className="the-world-cinema-picker"
+                role="listbox"
+                aria-label={t("theWorld.cinema.pickerAria")}
+                onPointerDown={(e) => e.stopPropagation()}
+                onWheel={(e) => e.stopPropagation()}
+              >
+                <div className="the-world-cinema-picker-head">
+                  <span className="the-world-cinema-picker-title">{t("theWorld.cinema.pickerTitle")}</span>
+                  <span className="the-world-cinema-picker-meta">
+                    {store.cinemaSpotlightIndex + 1}/{store.cinemaStops.length}
+                  </span>
+                </div>
+                <div className="the-world-cinema-picker-list">
+                  {store.cinemaStops.map((stop, idx) => {
+                    const isCurrent = idx === store.cinemaSpotlightIndex;
+                    return (
+                      <button
+                        key={stop.key}
+                        type="button"
+                        role="option"
+                        aria-selected={isCurrent}
+                        className={`the-world-cinema-picker-item${isCurrent ? " is-current" : ""}`}
+                        onClick={(e) => {
+                          blurIfPointerClick(e);
+                          onSelectCinemaSpotlight?.(stop.key);
+                        }}
+                      >
+                        <span
+                          className={`the-world-cinema-picker-dot is-${stop.status}`}
+                          aria-hidden="true"
+                        />
+                        <span className="the-world-cinema-picker-name">{stop.label}</span>
+                        <span className={`the-world-cinema-picker-status is-${stop.status}`}>
+                          {statusLabelFor(stop.status)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+
             <span className="the-world-cinema-badge">
               <span
                 className={`the-world-cinema-dot${store.cinemaPaused ? " is-paused" : ""}`}
@@ -2828,7 +2989,10 @@ export const WorldHud = memo(function WorldHud({
                   className="the-world-cinema-icon-btn"
                   aria-label={t("theWorld.cinema.prevAria")}
                   title={t("theWorld.cinema.prevAria")}
-                  onClick={() => onStepCinemaSpotlight?.(-1)}
+                  onClick={(e) => {
+                    blurIfPointerClick(e);
+                    onStepCinemaSpotlight?.(-1);
+                  }}
                 >
                   <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
                     <path d="M7.5 2.5L4 6l3.5 3.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
@@ -2836,16 +3000,51 @@ export const WorldHud = memo(function WorldHud({
                 </button>
               ) : null}
 
-              <div className="the-world-cinema-spotlight-wrap">
-                <span className="the-world-cinema-spotlight" aria-live="polite">
-                  {spotlightLabel}
-                </span>
-                {store.cinemaSpotlightTotal > 1 ? (
-                  <span className="the-world-cinema-count">
-                    {store.cinemaSpotlightIndex + 1}/{store.cinemaSpotlightTotal}
+              {canPick ? (
+                <button
+                  type="button"
+                  className={`the-world-cinema-spotlight-btn${store.cinemaPickerOpen ? " is-open" : ""}`}
+                  aria-label={t("theWorld.cinema.pickerAria")}
+                  aria-haspopup="listbox"
+                  aria-expanded={store.cinemaPickerOpen}
+                  title={t("theWorld.cinema.pickerAria")}
+                  onClick={(e) => {
+                    blurIfPointerClick(e);
+                    playDistrictHover();
+                    toggleCinemaPickerOpen();
+                  }}
+                >
+                  <span className="the-world-cinema-spotlight" aria-live="polite">
+                    {spotlightLabel}
                   </span>
-                ) : null}
-              </div>
+                  {store.cinemaSpotlightTotal > 1 ? (
+                    <span className="the-world-cinema-count">
+                      {store.cinemaSpotlightIndex + 1}/{store.cinemaSpotlightTotal}
+                    </span>
+                  ) : null}
+                  <svg
+                    className={`the-world-cinema-chevron${store.cinemaPickerOpen ? " is-open" : ""}`}
+                    width="10"
+                    height="10"
+                    viewBox="0 0 10 10"
+                    fill="none"
+                    aria-hidden="true"
+                  >
+                    <path d="M2.2 6.2L5 3.4l2.8 2.8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </button>
+              ) : (
+                <div className="the-world-cinema-spotlight-wrap">
+                  <span className="the-world-cinema-spotlight" aria-live="polite">
+                    {spotlightLabel}
+                  </span>
+                  {store.cinemaSpotlightTotal > 1 ? (
+                    <span className="the-world-cinema-count">
+                      {store.cinemaSpotlightIndex + 1}/{store.cinemaSpotlightTotal}
+                    </span>
+                  ) : null}
+                </div>
+              )}
 
               {canStep ? (
                 <button
@@ -2853,13 +3052,36 @@ export const WorldHud = memo(function WorldHud({
                   className="the-world-cinema-icon-btn"
                   aria-label={t("theWorld.cinema.nextAria")}
                   title={t("theWorld.cinema.nextAria")}
-                  onClick={() => onStepCinemaSpotlight?.(1)}
+                  onClick={(e) => {
+                    blurIfPointerClick(e);
+                    onStepCinemaSpotlight?.(1);
+                  }}
                 >
                   <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
                     <path d="M4.5 2.5L8 6l-3.5 3.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>
                 </button>
               ) : null}
+
+              <button
+                type="button"
+                className={`the-world-cinema-filter-btn${store.cinemaActiveOnly ? " is-active" : ""}`}
+                aria-label={activeFilterAria}
+                aria-pressed={store.cinemaActiveOnly}
+                title={activeFilterAria}
+                disabled={activeFilterDisabled}
+                onClick={(e) => {
+                  blurIfPointerClick(e);
+                  if (onToggleCinemaActiveOnly) onToggleCinemaActiveOnly();
+                  else toggleCinemaActiveOnly();
+                }}
+              >
+                <span className="the-world-cinema-filter-dot" aria-hidden="true" />
+                <span>{t("theWorld.cinema.activeOnly")}</span>
+                {store.cinemaActiveCount > 0 ? (
+                  <span className="the-world-cinema-filter-count">{store.cinemaActiveCount}</span>
+                ) : null}
+              </button>
 
               {onToggleCinemaPaused ? (
                 <button
@@ -2868,7 +3090,10 @@ export const WorldHud = memo(function WorldHud({
                   aria-label={pauseAria}
                   aria-pressed={store.cinemaPaused}
                   title={pauseAria}
-                  onClick={onToggleCinemaPaused}
+                  onClick={(e) => {
+                    blurIfPointerClick(e);
+                    onToggleCinemaPaused();
+                  }}
                 >
                   {store.cinemaPaused ? (
                     <svg width="11" height="11" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">

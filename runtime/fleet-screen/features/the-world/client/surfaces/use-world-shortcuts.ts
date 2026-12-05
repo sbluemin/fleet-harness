@@ -1,7 +1,7 @@
 import { usePopupLayer } from "@fleet-console/ui/popup-layer";
 import { useEffect, type RefObject } from "react";
 
-import type { WorldActiveInteractTarget } from "./world-labels-overlay.js";
+import type { WorldActiveInteractTarget as WorldOverlayActiveInteractTarget } from "./world-labels-overlay.js";
 
 import {
   playDistrictSelect,
@@ -51,12 +51,15 @@ export const CAMPFIRE_F_PRIORITY_RADIUS = 2.65;
 /** 합동 작전 원탁 `E` 키 근접 판정 반경 (`world-hud.tsx` 랜드마크 착지점과 단일 기준 공유). */
 export const ROUNDTABLE_INTERACT_RADIUS = 4.2;
 
+export type WorldActiveInteractTarget = WorldOverlayActiveInteractTarget | "windmill";
+
 export type WorldLandmarkInteractTarget = Exclude<WorldActiveInteractTarget, null>;
 
 export interface WorldInteractCandidateInput {
   readonly nearMailbox: boolean;
   readonly nearParadeBell: boolean;
   readonly nearRoundtable?: boolean | undefined;
+  readonly nearWindmill?: boolean | undefined;
   readonly nearCampfire: boolean;
   readonly nearPond: boolean;
   readonly nearActor: boolean;
@@ -64,6 +67,7 @@ export interface WorldInteractCandidateInput {
   readonly mailboxDist: number;
   readonly paradeBellDist: number;
   readonly roundtableDist?: number | undefined;
+  readonly windmillDist?: number | undefined;
   readonly campfireDist: number;
   readonly pondEdgeDist: number;
   readonly actorDist: number;
@@ -78,12 +82,22 @@ export interface WorldInteractCandidateInput {
  * 2. 그 외에는 범위 내 후보 중 실제 최근접 대상(연못·시냇물은 수변 가장자리 기준)을 선택한다.
  */
 export function resolveActiveInteractTarget(
+  input: Omit<WorldInteractCandidateInput, "nearWindmill" | "windmillDist"> & {
+    readonly nearWindmill?: undefined;
+    readonly windmillDist?: undefined;
+  },
+): WorldOverlayActiveInteractTarget;
+export function resolveActiveInteractTarget(
+  input: WorldInteractCandidateInput,
+): WorldActiveInteractTarget;
+export function resolveActiveInteractTarget(
   input: WorldInteractCandidateInput,
 ): WorldActiveInteractTarget {
   const pref = input.preferredTarget ?? null;
   if (pref === "mailbox" && input.nearMailbox) return "mailbox";
   if (pref === "paradeBell" && input.nearParadeBell) return "paradeBell";
   if (pref === "roundtable" && input.nearRoundtable === true) return "roundtable";
+  if (pref === "windmill" && input.nearWindmill === true) return "windmill";
   if (pref === "campfire" && input.nearCampfire) return "campfire";
   if (pref === "pond" && input.nearPond) return "pond";
   if (pref === "fishing" && input.nearFishingWater) return "fishing";
@@ -108,6 +122,7 @@ export function resolveActiveInteractTarget(
   consider(input.nearMailbox, "mailbox", input.mailboxDist);
   consider(input.nearParadeBell, "paradeBell", input.paradeBellDist);
   consider(input.nearRoundtable === true, "roundtable", input.roundtableDist ?? Number.POSITIVE_INFINITY);
+  consider(input.nearWindmill === true, "windmill", input.windmillDist ?? Number.POSITIVE_INFINITY);
   consider(input.nearPond, "pond", input.pondEdgeDist);
   consider(input.nearCampfire, "campfire", input.campfireDist);
   consider(input.nearFishingWater, "fishing", input.brookEdgeDist);
@@ -134,6 +149,7 @@ export interface UseWorldShortcutsOptions {
   readonly onOpenMailbox: () => void;
   readonly onRingParadeBell: () => void;
   readonly onOpenRoundtable?: (() => void) | undefined;
+  readonly onOpenWindmill?: (() => void) | undefined;
   readonly onStartFishing: () => void;
   readonly onReelFishing: () => void;
   readonly onCancelFishing: () => void;
@@ -224,6 +240,7 @@ export function useWorldShortcuts({
   onOpenMailbox,
   onRingParadeBell,
   onOpenRoundtable,
+  onOpenWindmill,
   onStartFishing,
   onReelFishing,
   onCancelFishing,
@@ -359,9 +376,10 @@ export function useWorldShortcuts({
         }
       }
 
-      // 시네마 관전 중: ← / → 스포트라이트 전환, Space 자동 순회 일시정지/재개
+      // 시네마 관전 중: ← / → 스포트라이트 전환, Space 자동 순회 일시정지/재개 (빠른 선택 팝오버가 열려 있으면 충돌 방지)
       if (
         snap.cinemaMode
+        && !snap.cinemaPickerOpen
         && !anyModalOpen
         && !snap.chatActive
         && !snap.photoMode
@@ -388,7 +406,7 @@ export function useWorldShortcuts({
         }
       }
 
-      // M: 원형 플릿 레이더 미니맵 접기/펼치기
+      // M: 원형 플릿 레이더 미니맵 접기/펼치기 (사령관/지휘관 드로어 오픈 중에는 백그라운드 순환 차단)
       if (
         event.code === "KeyM"
         && !event.isComposing
@@ -397,7 +415,14 @@ export function useWorldShortcuts({
         && !event.altKey
         && !event.shiftKey
       ) {
-        if (onToggleMinimap && !anyModalOpen && !snap.chatActive && !snap.photoMode && !snap.cinemaMode) {
+        if (
+          onToggleMinimap
+          && !anyModalOpen
+          && snap.interactionMode === "closed"
+          && !snap.chatActive
+          && !snap.photoMode
+          && !snap.cinemaMode
+        ) {
           event.preventDefault();
           playDistrictSelect();
           onToggleMinimap();
@@ -641,6 +666,11 @@ export function useWorldShortcuts({
             onOpenRoundtable();
             return;
           }
+          if (target === "windmill" && onOpenWindmill) {
+            event.preventDefault();
+            onOpenWindmill();
+            return;
+          }
           if (target === "campfire") {
             event.preventDefault();
             playDistrictSelect();
@@ -699,7 +729,9 @@ export function useWorldShortcuts({
           return;
         }
         if (snap.cinemaMode) {
-          playOverviewToggle(false);
+          if (!snap.cinemaPickerOpen) {
+            playOverviewToggle(false);
+          }
           dismissTopOverlayLayer();
           blurStrandedHudControl(rootRef.current);
           return;
@@ -752,6 +784,7 @@ export function useWorldShortcuts({
     onFocusNextUrgentActor,
     onOpenMailbox,
     onOpenRoundtable,
+    onOpenWindmill,
     onReelFishing,
     onRingParadeBell,
     onStartFishing,

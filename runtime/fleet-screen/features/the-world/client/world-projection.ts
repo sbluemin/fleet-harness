@@ -32,6 +32,7 @@ import type {
   WorldActorSpec,
   WorldDistrictSpec,
   WorldMissionItem,
+  WorldRoutineItem,
   WorldSnapshot,
   WorldVillageBiome,
   WorldVillageEmblem,
@@ -40,6 +41,7 @@ import type {
   WorldWorkTicker,
   WorldZoneSpec,
 } from "../shared/world-types.js";
+import { projectCommodoreRoutines } from "../shared/world-routine-commands.js";
 import type { TheWorldClientDeps } from "./deps.js";
 import { BROOK_SPAN_HALF_X, brookProfile, distanceToBrookEdge } from "./engine/brook-geometry.js";
 import { getWorldT } from "./i18n/index.js";
@@ -572,6 +574,8 @@ export function buildWorldSnapshot(
   const villages: WorldVillageSpec[] = [];
   const villageByCommodoreId = new Map<string, WorldVillageSpec>();
   const actors: WorldActorSpec[] = [];
+  const projectedRoutines: WorldRoutineItem[] = [];
+  const nowMs = Date.now();
 
   // 1. 사령관별 마을(Village) + Theater 구역(District) + 사령관 NPC 투영
   commodores.forEach((row, idx) => {
@@ -646,16 +650,32 @@ export function buildWorldSnapshot(
     const modelTitle = formattedModel?.rawTitle;
     const theaterLabels = row.theaters.map((th) => th.label);
 
-    const stateRoutines = view?.state.routines;
-    const routineCount = stateRoutines
-      ? stateRoutines.filter((r) => r.enabled).length
+    const stateRoutines = view?.state.routines ?? [];
+    const routineSignal = deps.getCommodoreRoutineSignal?.(row.commodoreId) ?? null;
+    const villageId = `village:${row.commodoreId}`;
+    const routineProj = projectCommodoreRoutines({
+      commodoreId: row.commodoreId,
+      commodoreActorId: sharedCommodore.id,
+      commodoreName,
+      commodoreTone: sharedCommodore.tone,
+      villageId,
+      routines: stateRoutines,
+      run,
+      signal: routineSignal,
+      nowMs,
+    });
+    const routineCount = stateRoutines.length > 0
+      ? routineProj.enabledCount
       : Object.keys(run.routineNextRuns ?? {}).length;
+    const routineTotalCount = stateRoutines.length > 0 ? routineProj.totalCount : routineCount;
+    for (const item of routineProj.items) {
+      projectedRoutines.push(item);
+    }
 
     const estRadius = estimateVillageRadius(row.theaters.length);
     const anchor = resolveVillageAnchor(idx, estRadius, villages);
     const gateAngle = Math.atan2(PLAZA_Z - anchor.z, PLAZA_X - anchor.x);
     const { villageRadius, placements } = computeVillageLayout(row.theaters.length, anchor.x, anchor.z, gateAngle);
-    const villageId = `village:${row.commodoreId}`;
 
     const villageNeedsAttention = hasAsk || anyClusterNeedsAttention;
     const villageWorkStep: string | null = sharedCommodore.workStep ?? objectiveLiveStep ?? (hasRunningObjective ? "delegate" : null);
@@ -709,21 +729,59 @@ export function buildWorldSnapshot(
         (cluster) => cluster.theaterId === theater.theaterId || visibleTheaters.length === 1,
       );
       const linkedObjectiveIds = matchedClusters.map((cluster) => cluster.root ?? cluster.id);
-      const hasRunningCluster = matchedClusters.some(
-        (cluster) =>
-          (cluster.root ? recordById.get(cluster.root)?.status === "running" : false)
-          || cluster.members.some((m) => !m.pending && m.progress === "running"),
-      );
+      const matchedObjectiveIdSet = new Set<string>();
+      let hasRunningCluster = false;
+      let clusterLiveStep: string | null = null;
+      for (const cluster of matchedClusters) {
+        if (cluster.root) matchedObjectiveIdSet.add(cluster.root);
+        matchedObjectiveIdSet.add(cluster.id);
+        const rootRec = cluster.root ? recordById.get(cluster.root) : undefined;
+        const rootLive = cluster.root ? deps.getSessionWorkStep?.(cluster.root) : undefined;
+        const clusterRowActive =
+          cluster.row !== undefined
+          && cluster.row.glyph !== "done"
+          && cluster.row.glyph !== "fresh"
+          && cluster.row.glyph !== "review"
+          && cluster.row.personTurnAt === undefined;
+        if (rootRec?.status === "running" || rootLive?.working === true || clusterRowActive) {
+          hasRunningCluster = true;
+          if (!clusterLiveStep && rootLive?.step) {
+            clusterLiveStep = rootLive.step;
+          }
+        }
+        for (const member of cluster.members) {
+          if (member.pending || member.progress === "done") continue;
+          matchedObjectiveIdSet.add(member.objectiveId);
+          const memLive = deps.getSessionWorkStep?.(member.objectiveId);
+          if (member.progress === "running" || memLive?.working === true) {
+            hasRunningCluster = true;
+            if (!clusterLiveStep && memLive?.step) {
+              clusterLiveStep = memLive.step;
+            }
+          }
+        }
+      }
       const clusterNeedsAttention = matchedClusters.some(
         (cluster) =>
           cluster.row?.personTurnAt !== undefined
           || cluster.row?.glyph === "review"
           || cluster.members.some((m) => !m.pending && (m.awaitingInput === true || m.progress === "awaiting")),
       );
+      const askMatchedToDistrict = snap.asks.some(
+        (ask) => Boolean(ask.objectiveId && matchedObjectiveIdSet.has(ask.objectiveId)),
+      );
+      const hasUnscopedAsk = snap.asks.some((ask) => !ask.objectiveId);
       const districtActiveWorkStep: string | null = status === "available"
-        ? (villageWorkStep ?? (hasRunningCluster ? "edit" : null))
+        ? (hasRunningCluster
+            ? (clusterLiveStep ?? sharedCommodore.workStep ?? "edit")
+            : visibleTheaters.length === 1
+              ? sharedCommodore.workStep
+              : null)
         : null;
-      const districtNeedsAttention = clusterNeedsAttention || (hasAsk && (visibleTheaters.length === 1 || tIdx === 0));
+      const districtNeedsAttention =
+        clusterNeedsAttention
+        || askMatchedToDistrict
+        || (hasUnscopedAsk && visibleTheaters.length === 1);
 
       return {
         id: districtId,
@@ -779,6 +837,9 @@ export function buildWorldSnapshot(
       totalDirs,
       totalEntries,
       routineCount,
+      routineTotalCount,
+      routineRunning: routineProj.villageRunning,
+      routineNeedsAttention: routineProj.villageNeedsAttention,
       completedObjectiveCount,
       activeObjectiveCount,
       workStep: villageWorkStep,
@@ -1005,8 +1066,10 @@ export function buildWorldSnapshot(
       workTicker: cmdrTicker,
       needsAttention: personDecision,
       commodoreId: cluster.commodoreId,
+      ownerCommodoreName: ownerVillage?.label,
       objectiveId: cluster.root,
       rootObjectiveId: cluster.root,
+      objectiveTitle: cluster.title,
       missions,
       summaryLines: [
         `${t("theWorld.bridge.goalsHeading")}: ${cluster.title}`,
@@ -1076,8 +1139,10 @@ export function buildWorldSnapshot(
         workTicker: memTicker,
         needsAttention: awaiting,
         commodoreId: cluster.commodoreId,
+        ownerCommodoreName: ownerVillage?.label,
         objectiveId: member.objectiveId,
         rootObjectiveId: cluster.root,
+        objectiveTitle: cluster.title,
         summaryLines: [
           isEn ? `Mission: ${member.label}` : `임무: ${member.label}`,
           ...(member.result
@@ -1095,6 +1160,7 @@ export function buildWorldSnapshot(
     zones,
     villages,
     actors,
+    routines: projectedRoutines,
     activeCount,
     totalPopulation: actors.length,
     attentionCount,
@@ -1131,13 +1197,22 @@ export function useWorldSnapshot(deps: TheWorldClientDeps): WorldSnapshot {
       const run = view?.run ?? row.run;
       const phase = run.phase ?? "";
       const step = run.step ?? "";
+      const reason = run.reason ?? "";
       const liveTool = phase === "turn" ? (latestLiveToolName(snap.live) ?? "") : "";
-      const routines = view?.state.routines
-        ? view.state.routines.filter((r) => r.enabled).length
-        : Object.keys(run.routineNextRuns ?? {}).length;
+      const stateRoutines = view?.state.routines;
+      const nextRuns = run.routineNextRuns ?? {};
+      const routinesKey = stateRoutines
+        ? stateRoutines
+            .map((r) => `${r.id}:${r.enabled ? 1 : 0}:${r.updatedAt}:${r.lastRunAt ?? 0}:${nextRuns[r.id] ?? 0}`)
+            .join(",")
+        : String(Object.keys(nextRuns).length);
+      const rSig = deps.getCommodoreRoutineSignal?.(id);
+      const rSigKey = rSig
+        ? `${rSig.activeRoutineTurn ? 1 : 0}:${rSig.lastRoutineOutcome ?? ""}:${rSig.lastRoutineWakeAt ?? 0}:${rSig.lastRoutineResultAt ?? 0}`
+        : "";
       const model = view?.run.session?.model ?? view?.state.model ?? view?.defaults.model ?? "";
       const effort = view?.run.session?.effort ?? view?.state.effort ?? view?.defaults.effort ?? "";
-      key += `${id}:${phase}:${step}:${liveTool}:${snap.asks.length}:${routines}:${model}:${effort}|`;
+      key += `${id}:${phase}:${step}:${reason}:${liveTool}:${snap.asks.length}:${routinesKey}:${rSigKey}:${model}:${effort}|`;
     }
     return key;
   }, [deps]);

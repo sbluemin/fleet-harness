@@ -40,6 +40,19 @@ export interface WorldDistrictLinkedObjective {
   readonly status?: string | undefined;
   readonly commodoreId?: string | undefined;
   readonly commodoreName?: string | undefined;
+  readonly progressDone?: number | undefined;
+  readonly progressTotal?: number | undefined;
+  readonly pendingCriteria?: number | undefined;
+}
+
+export interface WorldDistrictOrderInput {
+  readonly commodoreId: string;
+  readonly commodoreName: string;
+  readonly theaterId: string;
+  readonly districtLabel: string;
+  readonly title: string;
+  readonly brief: string;
+  readonly autoStart: boolean;
 }
 
 export interface WorldDistrictInspectorProps {
@@ -68,6 +81,7 @@ export interface WorldDistrictInspectorProps {
   readonly onOpenDialogue: (actorId: string) => void;
   readonly onFocusCommodore: (actorId: string) => void;
   readonly onOpenObjective: (commodoreActorId: string, objectiveId: string) => void;
+  readonly onOrderObjective?: ((input: WorldDistrictOrderInput) => Promise<{ readonly ok: boolean; readonly error?: string | undefined }>) | undefined;
   readonly onSelectVillageBiome?: ((commodoreId: string, biome: WorldVillageBiome) => void) | undefined;
   readonly onChangeNote?: ((districtId: string, note: string) => void) | undefined;
   readonly operationFlag?: WorldOperationFlag | null | undefined;
@@ -202,6 +216,7 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
   onToggleSharedArc,
   onFocusCommodore,
   onOpenObjective,
+  onOrderObjective,
   onSelectVillageBiome,
   onChangeNote,
   operationFlag: operationFlagProp,
@@ -235,6 +250,15 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
   const [noteDraft, setNoteDraft] = useState(districtNote);
   const [opFlagFormOpen, setOpFlagFormOpen] = useState(false);
   const [opFlagDirective, setOpFlagDirective] = useState("");
+  const [orderFormOpen, setOrderFormOpen] = useState(false);
+  const [orderCommodoreId, setOrderCommodoreId] = useState(district.commodoreId);
+  const [orderTitle, setOrderTitle] = useState("");
+  const [orderBrief, setOrderBrief] = useState("");
+  const [orderAutoStart, setOrderAutoStart] = useState(true);
+  const [orderBusy, setOrderBusy] = useState(false);
+  const [orderError, setOrderError] = useState<string | null>(null);
+  const orderFormRef = useRef<HTMLFormElement | null>(null);
+  const orderTitleRef = useRef<HTMLInputElement | null>(null);
   const [biomeExpanded, setBiomeExpanded] = useState(false);
   const biomeSectionRef = useRef<HTMLDivElement | null>(null);
   const activeDistrictPillRef = useRef<HTMLButtonElement | null>(null);
@@ -245,20 +269,44 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
   }, [biomeExpanded]);
 
   useEffect(() => {
+    if (!orderFormOpen) return;
+    const rafId = window.requestAnimationFrame(() => {
+      orderFormRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+      orderTitleRef.current?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [orderFormOpen]);
+
+  useEffect(() => {
     setNoteDraft(districtNote);
   }, [district.id, districtNote]);
 
   useEffect(() => {
     setOpFlagFormOpen(false);
     setOpFlagDirective("");
-  }, [district.id]);
+    setOrderFormOpen(false);
+    setOrderCommodoreId(district.commodoreId);
+    setOrderTitle("");
+    setOrderBrief("");
+    setOrderAutoStart(true);
+    setOrderBusy(false);
+    setOrderError(null);
+  }, [district.commodoreId, district.id]);
 
   useEffect(() => {
-    activeDistrictPillRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    activeDistrictPillRef.current?.scrollIntoView({ block: "nearest", inline: "center" });
   }, [district.id]);
 
   const siblingDistricts = village?.districts ?? [];
   const showSiblingStrip = Boolean(village && onSelectDistrict && siblingDistricts.length >= 2);
+  const currentSiblingIdx = siblingDistricts.findIndex((item) => item.id === district.id);
+  const stepSiblingDistrict = (delta: -1 | 1) => {
+    if (!village || !onSelectDistrict || siblingDistricts.length < 2) return;
+    const baseIdx = currentSiblingIdx >= 0 ? currentSiblingIdx : 0;
+    const next = siblingDistricts[(baseIdx + delta + siblingDistricts.length) % siblingDistricts.length]!;
+    playDistrictHover();
+    onSelectDistrict(next, village);
+  };
   const isSharedTheater = Boolean(sharedTheater && sharedTheater.isShared && sharedTheater.owners.length >= 2);
   const effectiveSharedObjectives = isSharedTheater
     ? (sharedLinkedObjectives ?? linkedObjectives)
@@ -374,6 +422,106 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
     setOpFlagFormOpen(false);
   };
 
+  const renderLinkedObjectiveChip = (obj: WorldDistrictLinkedObjective, showOwner: boolean) => {
+    const statusLabel = obj.status === "criteria"
+      ? t("theWorld.district.objectiveStatusCriteria")
+      : obj.status === "fresh"
+        ? t("theWorld.district.objectiveStatusFresh")
+        : obj.status === "review"
+          ? t("theWorld.district.objectiveStatusReview")
+          : obj.status === "done"
+            ? t("theWorld.district.objectiveStatusDone")
+            : obj.status === "active"
+              ? t("theWorld.district.objectiveStatusActive")
+              : obj.status;
+    const actionCue = obj.status === "review"
+      ? t("theWorld.district.objectiveOpenReview")
+      : obj.status === "criteria"
+        ? t("theWorld.district.objectiveOpenCriteria")
+        : null;
+    const targetActorId = obj.commodoreId
+      ? (actorByCommodoreId.get(obj.commodoreId)?.id ?? `commodore:${obj.commodoreId}`)
+      : commodoreActorId;
+    const needsDecision = obj.status === "review" || obj.status === "criteria";
+    return (
+      <button
+        key={`${obj.commodoreId ?? ""}:${obj.id}`}
+        type="button"
+        className={`the-world-district-objective-chip${needsDecision ? " is-decision" : ""}`}
+        data-objective-id={obj.id}
+        data-objective-status={obj.status ?? ""}
+        aria-label={t("theWorld.district.objectiveAria", { title: obj.title })}
+        onClick={() => onOpenObjective(targetActorId, obj.id)}
+      >
+        <WorldIcon name="questMap" size={12} tone={needsDecision ? "amber" : "moss"} />
+        {showOwner && obj.commodoreName ? (
+          <span className="the-world-district-objective-owner">
+            {obj.commodoreName}
+          </span>
+        ) : null}
+        <span className="the-world-district-objective-title">{obj.title}</span>
+        {typeof obj.progressTotal === "number" && obj.progressTotal > 0 ? (
+          <span className="the-world-district-objective-progress">
+            {obj.progressDone ?? 0}/{obj.progressTotal}
+          </span>
+        ) : null}
+        {statusLabel ? (
+          <span
+            className={`the-world-district-objective-status${obj.status ? ` is-${obj.status}` : ""}`}
+          >
+            {statusLabel}
+          </span>
+        ) : null}
+        {actionCue ? (
+          <span className="the-world-district-objective-cta" aria-hidden="true">
+            {actionCue} ›
+          </span>
+        ) : null}
+      </button>
+    );
+  };
+
+  const handleOrderSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!onOrderObjective || orderBusy) return;
+    const trimmedTitle = orderTitle.trim();
+    if (!trimmedTitle) {
+      setOrderError(t("theWorld.district.orderErrorEmpty"));
+      orderTitleRef.current?.focus();
+      return;
+    }
+    const chosenOwner = isSharedTheater && sharedTheater
+      ? (sharedTheater.owners.find((o) => o.commodoreId === orderCommodoreId) ?? sharedTheater.owners[0])
+      : null;
+    const targetCommodoreId = chosenOwner?.commodoreId ?? district.commodoreId;
+    const targetCommodoreName = chosenOwner?.commodoreName ?? district.commodoreName;
+    setOrderBusy(true);
+    setOrderError(null);
+    try {
+      const res = await onOrderObjective({
+        commodoreId: targetCommodoreId,
+        commodoreName: targetCommodoreName,
+        theaterId: district.theaterId,
+        districtLabel: district.label,
+        title: trimmedTitle,
+        brief: orderBrief.trim(),
+        autoStart: orderAutoStart,
+      });
+      if (!res.ok) {
+        setOrderError(t("theWorld.district.orderErrorFailed", { reason: res.error ?? "failed" }));
+        return;
+      }
+      setOrderTitle("");
+      setOrderBrief("");
+      setOrderFormOpen(false);
+    } catch (caught) {
+      const reason = caught instanceof Error && caught.message ? caught.message : "failed";
+      setOrderError(t("theWorld.district.orderErrorFailed", { reason }));
+    } finally {
+      setOrderBusy(false);
+    }
+  };
+
   const handleClearUnifiedFlag = () => {
     if (isOpFlagHere) {
       if (onClearOperationFlag) onClearOperationFlag();
@@ -470,44 +618,73 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
       </header>
 
       {showSiblingStrip && village && onSelectDistrict ? (
-        <nav
-          className="the-world-district-switch-strip"
-          aria-label={t("theWorld.district.switchStripAria", { village: village.label })}
-        >
-          {siblingDistricts.map((item) => {
-            const isCurrent = item.id === district.id;
-            const itemStatus = item.hasError
-              ? "error"
-              : item.needsAttention
-                ? "attention"
-                : item.activeWorkStep
-                  ? "working"
-                  : "idle";
-            return (
-              <button
-                key={item.id}
-                ref={isCurrent ? activeDistrictPillRef : undefined}
-                type="button"
-                className={`the-world-district-switch-pill${isCurrent ? " is-active" : ""}`}
-                data-tone={item.tone}
-                aria-current={isCurrent ? "true" : undefined}
-                aria-label={t("theWorld.district.switchToAria", { name: item.label, tier: item.tier })}
-                onClick={() => {
-                  if (isCurrent) return;
-                  playDistrictHover();
-                  onSelectDistrict(item, village);
-                }}
-              >
-                <span className="the-world-tone-dot" data-tone={item.tone} />
-                <span className="the-world-district-switch-name">{item.label}</span>
-                <span className="the-world-district-switch-tier">T{item.tier}</span>
-                {itemStatus !== "idle" ? (
-                  <span className={`the-world-drawer-switch-dot is-${itemStatus}`} aria-hidden="true" />
-                ) : null}
-              </button>
-            );
-          })}
-        </nav>
+        <div className="the-world-district-switch-bar">
+          <button
+            type="button"
+            className="the-world-district-switch-nav"
+            aria-label={t("theWorld.district.switchPrevAria")}
+            title={t("theWorld.district.switchPrevAria")}
+            onClick={() => stepSiblingDistrict(-1)}
+          >
+            <span aria-hidden="true">‹</span>
+          </button>
+          <nav
+            className="the-world-district-switch-strip"
+            aria-label={t("theWorld.district.switchStripAria", { village: village.label })}
+          >
+            {siblingDistricts.map((item) => {
+              const isCurrent = item.id === district.id;
+              const itemStatus = item.hasError
+                ? "error"
+                : item.needsAttention
+                  ? "attention"
+                  : item.activeWorkStep
+                    ? "working"
+                    : "idle";
+              return (
+                <button
+                  key={item.id}
+                  ref={isCurrent ? activeDistrictPillRef : undefined}
+                  type="button"
+                  className={`the-world-district-switch-pill${isCurrent ? " is-active" : ""}`}
+                  data-tone={item.tone}
+                  aria-current={isCurrent ? "true" : undefined}
+                  aria-label={t("theWorld.district.switchToAria", { name: item.label, tier: item.tier })}
+                  onClick={() => {
+                    if (isCurrent) return;
+                    playDistrictHover();
+                    onSelectDistrict(item, village);
+                  }}
+                >
+                  <span className="the-world-tone-dot" data-tone={item.tone} />
+                  <span className="the-world-district-switch-name">{item.label}</span>
+                  <span className="the-world-district-switch-tier">T{item.tier}</span>
+                  {itemStatus !== "idle" ? (
+                    <span className={`the-world-drawer-switch-dot is-${itemStatus}`} aria-hidden="true" />
+                  ) : null}
+                </button>
+              );
+            })}
+          </nav>
+          <span
+            className="the-world-district-switch-counter"
+            aria-label={t("theWorld.district.switchCounterAria", {
+              current: (currentSiblingIdx >= 0 ? currentSiblingIdx : 0) + 1,
+              total: siblingDistricts.length,
+            })}
+          >
+            {(currentSiblingIdx >= 0 ? currentSiblingIdx : 0) + 1}/{siblingDistricts.length}
+          </span>
+          <button
+            type="button"
+            className="the-world-district-switch-nav"
+            aria-label={t("theWorld.district.switchNextAria")}
+            title={t("theWorld.district.switchNextAria")}
+            onClick={() => stepSiblingDistrict(1)}
+          >
+            <span aria-hidden="true">›</span>
+          </button>
+        </div>
       ) : null}
 
       <div className="the-world-district-body">
@@ -657,44 +834,7 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
                 </div>
               ) : (
                 <div className="the-world-district-objectives-list">
-                  {effectiveSharedObjectives.map((obj) => {
-                    const statusLabel = obj.status === "fresh"
-                      ? t("theWorld.district.objectiveStatusFresh")
-                      : obj.status === "review"
-                        ? t("theWorld.district.objectiveStatusReview")
-                        : obj.status === "done"
-                          ? t("theWorld.district.objectiveStatusDone")
-                          : obj.status === "active"
-                            ? t("theWorld.district.objectiveStatusActive")
-                            : obj.status;
-                    const targetActorId = obj.commodoreId
-                      ? (actorByCommodoreId.get(obj.commodoreId)?.id ?? `commodore:${obj.commodoreId}`)
-                      : commodoreActorId;
-                    return (
-                      <button
-                        key={`${obj.commodoreId ?? ""}:${obj.id}`}
-                        type="button"
-                        className="the-world-district-objective-chip"
-                        aria-label={t("theWorld.district.objectiveAria", { title: obj.title })}
-                        onClick={() => onOpenObjective(targetActorId, obj.id)}
-                      >
-                        <WorldIcon name="questMap" size={12} tone="moss" />
-                        {obj.commodoreName ? (
-                          <span className="the-world-district-objective-owner">
-                            {obj.commodoreName}
-                          </span>
-                        ) : null}
-                        <span className="the-world-district-objective-title">{obj.title}</span>
-                        {statusLabel ? (
-                          <span
-                            className={`the-world-district-objective-status${obj.status ? ` is-${obj.status}` : ""}`}
-                          >
-                            {statusLabel}
-                          </span>
-                        ) : null}
-                      </button>
-                    );
-                  })}
+                  {effectiveSharedObjectives.map((obj) => renderLinkedObjectiveChip(obj, true))}
                 </div>
               )}
             </div>
@@ -823,39 +963,152 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
             </div>
           ) : (
             <div className="the-world-district-objectives-list">
-              {linkedObjectives.map((obj) => {
-                const statusLabel = obj.status === "fresh"
-                  ? t("theWorld.district.objectiveStatusFresh")
-                  : obj.status === "review"
-                    ? t("theWorld.district.objectiveStatusReview")
-                    : obj.status === "done"
-                      ? t("theWorld.district.objectiveStatusDone")
-                      : obj.status === "active"
-                        ? t("theWorld.district.objectiveStatusActive")
-                        : obj.status;
-                return (
-                  <button
-                    key={obj.id}
-                    type="button"
-                    className="the-world-district-objective-chip"
-                    aria-label={t("theWorld.district.objectiveAria", { title: obj.title })}
-                    onClick={() => onOpenObjective(commodoreActorId, obj.id)}
-                  >
-                    <WorldIcon name="questMap" size={12} tone="moss" />
-                    <span className="the-world-district-objective-title">{obj.title}</span>
-                    {statusLabel ? (
-                      <span
-                        className={`the-world-district-objective-status${obj.status ? ` is-${obj.status}` : ""}`}
-                      >
-                        {statusLabel}
-                      </span>
-                    ) : null}
-                  </button>
-                );
-              })}
+              {linkedObjectives.map((obj) => renderLinkedObjectiveChip(obj, false))}
             </div>
           )}
         </div>
+        ) : null}
+
+        {/* 3.5) 구역 기반 빠른 목표 발주 (대상 극장 theaterId 자동 지정) */}
+        {onOrderObjective ? (
+          <section className="the-world-district-order-block" data-testid="world-district-order-block">
+            {!orderFormOpen ? (
+              <button
+                type="button"
+                className="the-world-district-order-trigger"
+                data-testid="world-district-order-open"
+                aria-label={t("theWorld.district.orderTriggerAria", { name: district.label })}
+                aria-expanded={false}
+                onClick={() => {
+                  playDistrictSelect();
+                  setOrderFormOpen(true);
+                  setOrderError(null);
+                }}
+              >
+                <WorldIcon name="sparkle" size={13} tone="amber" />
+                <span>{t("theWorld.district.orderTrigger")}</span>
+                <span className="the-world-district-order-theater-tag">#{shortTheaterId}</span>
+              </button>
+            ) : (
+              <form
+                ref={orderFormRef}
+                className="the-world-district-order-form"
+                data-testid="world-district-order-form"
+                onSubmit={(event) => { void handleOrderSubmit(event); }}
+              >
+                <div className="the-world-district-order-head">
+                  <span className="the-world-district-section-label">{t("theWorld.district.orderHeading")}</span>
+                  <span className="the-world-district-order-theater-tag">
+                    {district.label} · #{shortTheaterId}
+                  </span>
+                </div>
+                {isSharedTheater && sharedTheater && sharedTheater.owners.length >= 2 ? (
+                  <div className="the-world-district-order-owners" role="radiogroup" aria-label={t("theWorld.district.orderOwnerLabel")}>
+                    {sharedTheater.owners.map((owner) => {
+                      const active = orderCommodoreId === owner.commodoreId;
+                      return (
+                        <button
+                          key={owner.commodoreId}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          className={`the-world-district-order-owner-pill${active ? " is-active" : ""}`}
+                          onClick={() => setOrderCommodoreId(owner.commodoreId)}
+                        >
+                          <span className="the-world-tone-dot" data-tone={owner.villageTone} />
+                          <span>{owner.commodoreName}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
+                <input
+                  ref={orderTitleRef}
+                  type="text"
+                  className="the-world-district-note-input"
+                  data-testid="world-district-order-title"
+                  value={orderTitle}
+                  disabled={orderBusy}
+                  maxLength={120}
+                  placeholder={t("theWorld.district.orderTitlePlaceholder", { name: district.label })}
+                  aria-label={t("theWorld.district.orderTitleLabel")}
+                  onKeyDown={(e) => {
+                    e.stopPropagation();
+                    if (e.key === "Escape" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                      setOrderFormOpen(false);
+                    }
+                  }}
+                  onChange={(e) => {
+                    setOrderTitle(e.target.value);
+                    if (orderError) setOrderError(null);
+                  }}
+                />
+                <textarea
+                  className="the-world-district-order-textarea"
+                  data-testid="world-district-order-brief"
+                  rows={2}
+                  value={orderBrief}
+                  disabled={orderBusy}
+                  maxLength={1000}
+                  placeholder={t("theWorld.district.orderBriefPlaceholder")}
+                  aria-label={t("theWorld.district.orderBriefLabel")}
+                  onKeyDown={(e) => {
+                    e.stopPropagation();
+                    if (e.key === "Escape" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                      setOrderFormOpen(false);
+                    }
+                  }}
+                  onChange={(e) => setOrderBrief(e.target.value)}
+                />
+                <div className="the-world-district-order-foot">
+                  <div className="the-world-district-order-modes" role="group">
+                    <button
+                      type="button"
+                      className={`the-world-district-order-mode-btn${orderAutoStart ? " is-active" : ""}`}
+                      aria-pressed={orderAutoStart}
+                      disabled={orderBusy}
+                      onClick={() => setOrderAutoStart(true)}
+                    >
+                      {t("theWorld.district.orderModeStart")}
+                    </button>
+                    <button
+                      type="button"
+                      className={`the-world-district-order-mode-btn${!orderAutoStart ? " is-active" : ""}`}
+                      aria-pressed={!orderAutoStart}
+                      disabled={orderBusy}
+                      onClick={() => setOrderAutoStart(false)}
+                    >
+                      {t("theWorld.district.orderModeRegister")}
+                    </button>
+                  </div>
+                  <div className="the-world-district-order-actions">
+                    <button
+                      type="button"
+                      className="the-world-district-note-btn"
+                      disabled={orderBusy}
+                      onClick={() => {
+                        setOrderFormOpen(false);
+                        setOrderError(null);
+                      }}
+                    >
+                      {t("theWorld.district.orderCancel")}
+                    </button>
+                    <button
+                      type="submit"
+                      className="the-world-district-note-btn is-save"
+                      data-testid="world-district-order-submit"
+                      disabled={orderBusy || !orderTitle.trim()}
+                    >
+                      {orderBusy ? t("theWorld.district.orderSubmitting") : t("theWorld.district.orderSubmit")}
+                    </button>
+                  </div>
+                </div>
+                {orderError ? (
+                  <p className="the-world-objective-review-error" role="alert">{orderError}</p>
+                ) : null}
+              </form>
+            )}
+          </section>
         ) : null}
 
         {/* 4) 제독 메모 (인라인 저장 — localStorage 영속 + 3D 노란 메모핀 연동) */}

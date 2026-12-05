@@ -296,7 +296,7 @@ export interface WorldApprovalCardProps {
 }
 
 /**
- * 3D 초원 시야를 가리지 않는 우상단 플로팅 현장 미니 권한 승인 카드.
+ * 3D 초원 시야와 사령관 말풍선을 가리지 않는 플로팅 현장 미니 권한 승인 카드.
  *
  * 허용 버튼을 누르기 전에 대상·요청 도구·요청자(`computer.use`) 또는 전/후 Diff(`commodore.description`)를
  * 반드시 표시하고 원클릭으로 허용·거부할 수 있다.

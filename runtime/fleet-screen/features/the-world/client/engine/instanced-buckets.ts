@@ -223,7 +223,20 @@ export function getUnitGeometries(): Readonly<Record<UnitGeometryKey, BufferGeom
   const cylinderTapered = new CylinderGeometry(0.36, 0.5, 1, 10);
   const cone = new ConeGeometry(0.5, 1, 8);
   const sphere = new SphereGeometry(0.5, 10, 8);
-  const dodecaSmooth = new DodecahedronGeometry(0.5, 1);
+  // 유기적 부드러운 수관·덤불용 경량 스무스 지오메트리(64삼각형, 기존 Dodecahedron detail=1 144삼각형 대비 -55.6%)
+  const dodecaSmooth = new SphereGeometry(0.5, 8, 5);
+  const dsPos = dodecaSmooth.attributes["position"];
+  if (dsPos) {
+    for (let i = 0; i < dsPos.count; i += 1) {
+      const vx = dsPos.getX(i);
+      const vy = dsPos.getY(i);
+      const vz = dsPos.getZ(i);
+      const wobble = 1.0 + 0.065 * Math.sin(vx * 7.4 + vz * 5.2) * Math.cos(vy * 6.6 - vx * 3.8);
+      dsPos.setXYZ(i, vx * wobble, vy * wobble, vz * wobble);
+    }
+    dsPos.needsUpdate = true;
+    dodecaSmooth.computeVertexNormals();
+  }
   const dodecaFlat = new DodecahedronGeometry(0.5, 0);
   const octahedron = new OctahedronGeometry(0.5, 0);
 
