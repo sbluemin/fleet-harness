@@ -376,8 +376,8 @@ export interface WorldRuntimeHandle {
   spawnCourierBetweenVillages(fromVillage: WorldVillageSpec, toVillage: WorldVillageSpec): void;
   runChoreography(cmd: WorldChoreographyCommand): boolean;
   playEmote(actorId: string, emote: WorldActorEmote): void;
-  approachActor(actorId: string): void;
-  teleport(x: number, z: number, options?: LandingTargetOptions): void;
+  approachActor(actorId: string, options?: { readonly animate?: boolean | undefined }): boolean;
+  teleport(x: number, z: number, options?: LandingTargetOptions): boolean;
   teleportToVillage(village: WorldVillageSpec): void;
   spawnAtVillage(village: WorldVillageSpec): void;
   diveToPoint(x: number, z: number, options?: LandingTargetOptions): void;
@@ -4369,10 +4369,27 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       playerPosVec.set(playerCtrl.player.x, playerCtrl.player.y, playerCtrl.player.z);
       director.playEmote(actorId, emote, playerPosVec);
     },
-    approachActor(actorId) {
+    approachActor(actorId, options) {
       const targetMotion = director.motions.get(actorId);
-      if (!targetMotion) return;
-      playerCtrl.approachPoint(targetMotion.x, targetMotion.z, meadow.getGroundHeight, meadow.resolveMovement);
+      if (!targetMotion) return false;
+      const fromSkyFlight =
+        playerCtrl.isOverviewMode()
+        || playerCtrl.player.flying
+        || (playerCtrl.player.diving && lastDiveFromSky);
+      const startedDive = playerCtrl.approachPoint(
+        targetMotion.x,
+        targetMotion.z,
+        meadow.getGroundHeight,
+        meadow.resolveMovement,
+        options?.animate ? { animate: true, reducedMotion: config.isReducedMotion() } : undefined,
+      );
+      if (startedDive) {
+        lastDiveFromSky = fromSkyFlight;
+        if (landingPreviewActive) {
+          livingWorkflowFx.setLandingPreview(null);
+          landingPreviewActive = false;
+        }
+      }
       director.spawnBurst(
         playerCtrl.player.x,
         meadow.getGroundHeight(playerCtrl.player.x, playerCtrl.player.z) + 0.9,
@@ -4380,10 +4397,22 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         0x38bdf8,
         12,
       );
+      return startedDive;
     },
     teleport(x, z, options) {
-      lastDiveFromSky = playerCtrl.isOverviewMode() || playerCtrl.player.flying || playerCtrl.player.flightAlt > 1.5;
-      playerCtrl.teleportTo(x, z, meadow.getGroundHeight, meadow.resolveMovement, options);
+      const fromSkyFlight =
+        playerCtrl.isOverviewMode()
+        || playerCtrl.player.flying
+        || (playerCtrl.player.diving && lastDiveFromSky);
+      const startedDive = playerCtrl.teleportTo(x, z, meadow.getGroundHeight, meadow.resolveMovement, {
+        ...options,
+        reducedMotion: options?.reducedMotion ?? config.isReducedMotion(),
+      });
+      lastDiveFromSky = startedDive ? fromSkyFlight : false;
+      if (startedDive && landingPreviewActive) {
+        livingWorkflowFx.setLandingPreview(null);
+        landingPreviewActive = false;
+      }
       director.spawnBurst(
         playerCtrl.player.x,
         meadow.getGroundHeight(playerCtrl.player.x, playerCtrl.player.z) + 1.0,
@@ -4391,6 +4420,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         0x38bdf8,
         14,
       );
+      return startedDive;
     },
     teleportToVillage(village) {
       lastDiveFromSky = playerCtrl.isOverviewMode() || playerCtrl.player.flying || playerCtrl.player.flightAlt > 1.5;

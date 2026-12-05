@@ -98,6 +98,8 @@ export interface LandingTargetOptions {
   readonly camPitch?: number | undefined;
   /** 워프 도착 카메라 거리 덮어쓰기(m). */
   readonly camDist?: number | undefined;
+  /** true이면 모션 축소 설정에 따라 포물선 점프 대신 즉시 배치한다. */
+  readonly reducedMotion?: boolean | undefined;
 }
 
 export type CameraFocusFraming = "none" | "drawer" | "customizer" | "cinema";
@@ -173,13 +175,17 @@ export interface PlayerAndCameraController {
     getGroundHeight: (x: number, z: number) => number,
     resolveMovement: (curX: number, curZ: number, nextX: number, nextZ: number, radius?: number) => { x: number; z: number },
     options?: LandingTargetOptions,
-  ): void;
+  ): boolean;
   approachPoint(
     targetX: number,
     targetZ: number,
     getGroundHeight: (x: number, z: number) => number,
     resolveMovement: (curX: number, curZ: number, nextX: number, nextZ: number, radius?: number) => { x: number; z: number },
-  ): void;
+    options?: {
+      readonly animate?: boolean | undefined;
+      readonly reducedMotion?: boolean | undefined;
+    },
+  ): boolean;
   focusOrbitOn(x: number, z: number, getGroundHeight: (x: number, z: number) => number): void;
   /** 심시티 스타일 구역 선택 포커스 — 부드럽게 정면 3/4 쿼터뷰로 정렬·줌하며 WASD 이동 또는 해제 시 복귀한다. */
   focusDistrict(
@@ -280,6 +286,8 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   let prevFocusActorZ = Number.NaN;
   let lastCinemaCutNonce = -1;
   let autoDialogueYaw: number | null = null;
+  let drawerResolvedDist = 9.0;
+  let drawerResolvedPitch = 0.30;
   let customizerFaceTargetYaw: number | null = null;
   let prevCustomizerTargetId: string | null = null;
   let photoFovOverride: number | null = null;
@@ -296,7 +304,12 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     readonly dist: number;
     timer: number;
   } | null = null;
-  const FOCUS_YAW_OFFSETS_DIALOGUE = [0, -1.84, 0.55, -0.55, 1.15, -1.15, 2.35, -2.35, Math.PI] as const;
+  const FOCUS_YAW_OFFSETS_DIALOGUE = [0, -1.84, 0.45, -1.39, -0.45, -2.29, 0.95, -0.95, 1.55, -1.55, 2.25, -2.25, Math.PI] as const;
+  const DRAWER_VIEW_PASSES: ReadonlyArray<readonly [number, number]> = [
+    [9.0, 0.30],
+    [7.4, 0.38],
+    [6.2, 0.46],
+  ];
   const FOCUS_YAW_OFFSETS_CUSTOMIZER = [0, 0.62, -0.62, 1.25, -1.25, 1.95, -1.95, Math.PI] as const;
   const FOCUS_YAW_OFFSETS_DISTRICT = [0, -0.44, 0.44, -0.92, 0.92, -1.48, 1.48, Math.PI] as const;
   let autoWarpCam: {
@@ -788,6 +801,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         }
       }
       const snapCam = options?.snapCamera === true;
+      const reduceMotion = options?.reducedMotion === true || mediaReducedMotion;
       autoWarpCam = {
         yaw: warpCamYaw,
         pitch: warpPitch,
@@ -797,13 +811,16 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         gateYaw: warpGateYaw,
         snapOnClear: snapCam,
       };
-      if (!snapCam && (overviewMode || player.flying || player.flightAlt > 1.5 || dist > 3.5)) {
+      let startedDive = false;
+      if (!snapCam && !reduceMotion && (overviewMode || player.flying || player.diving || player.flightAlt > 1.5 || dist > 3.5)) {
         beginMeteorDiveTo(landing.x, landing.z, landing.endGy, landing.faceYaw, warpCamYaw);
+        startedDive = true;
       } else {
         districtFocus = null;
         overviewMode = false;
         sittingAtCampfire = false;
         diveState = null;
+        pendingLandDive = false;
         skyBoostBurstTimer = 0;
         player.flying = false;
         player.diving = false;
@@ -842,8 +859,43 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         Math.max(0.5, getGroundHeight(landing.orbitX, landing.orbitZ)) + 0.8,
         Math.max(-ORBIT_CLAMP, Math.min(ORBIT_CLAMP, landing.orbitZ)),
       );
+      return startedDive;
     },
-    approachPoint(targetX, targetZ, getGroundHeight, resolveMovement) {
+    approachPoint(targetX, targetZ, getGroundHeight, resolveMovement, options) {
+      const dx = player.x - targetX;
+      const dz = player.z - targetZ;
+      const d = Math.hypot(dx, dz);
+      const dirX = d > 0.25 ? dx / d : 0;
+      const dirZ = d > 0.25 ? dz / d : 1;
+      const desiredX = targetX + dirX * 2.15;
+      const desiredZ = targetZ + dirZ * 2.15;
+      const safe = resolveMovement(targetX, targetZ, desiredX, desiredZ, 0.52);
+      const endGy = Math.max(0.05, getGroundHeight(safe.x, safe.z));
+      const faceYaw = Math.atan2(targetX - safe.x, targetZ - safe.z);
+      const reduceMotion = options?.reducedMotion === true || mediaReducedMotion;
+      const shouldDive =
+        options?.animate === true
+        && !reduceMotion
+        && (overviewMode || player.flying || player.diving || player.flightAlt > 1.5 || d > 3.5);
+
+      if (shouldDive) {
+        autoWarpCam = null;
+        panelCamSnapshot = null;
+        panelCamRestore = null;
+        pondFocus = null;
+        autoDialogueYaw = null;
+        prevFocusFraming = "none";
+        prevFocusActorX = Number.NaN;
+        prevFocusActorZ = Number.NaN;
+        beginMeteorDiveTo(safe.x, safe.z, endGy, faceYaw, normalizeAngle(faceYaw + Math.PI));
+        orbitAnchor.set(
+          Math.max(-ORBIT_CLAMP, Math.min(ORBIT_CLAMP, targetX)),
+          Math.max(0.5, getGroundHeight(targetX, targetZ)) + 0.9,
+          Math.max(-ORBIT_CLAMP, Math.min(ORBIT_CLAMP, targetZ)),
+        );
+        return true;
+      }
+
       districtFocus = null;
       overviewMode = false;
       sittingAtCampfire = false;
@@ -864,19 +916,11 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       player.flightAlt = 0;
       player.flightRoll = 0;
       player.flightPitch = 0;
-      const dx = player.x - targetX;
-      const dz = player.z - targetZ;
-      const d = Math.hypot(dx, dz);
-      const dirX = d > 0.25 ? dx / d : 0;
-      const dirZ = d > 0.25 ? dz / d : 1;
-      const desiredX = targetX + dirX * 2.15;
-      const desiredZ = targetZ + dirZ * 2.15;
-      const safe = resolveMovement(targetX, targetZ, desiredX, desiredZ, 0.52);
       player.x = safe.x;
       player.z = safe.z;
       player.vx = 0;
       player.vz = 0;
-      player.y = Math.max(0.05, getGroundHeight(player.x, player.z)) + 0.15;
+      player.y = endGy + 0.15;
       player.vy = 0;
       player.playerJumpY = 0;
       player.jumpVel = 0;
@@ -884,12 +928,13 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       player.moveSpeed = 0;
       player.campfireSitSec = 0;
       jumpedFromGround = false;
-      player.yaw = Math.atan2(targetX - player.x, targetZ - player.z);
+      player.yaw = faceYaw;
       orbitAnchor.set(
         Math.max(-ORBIT_CLAMP, Math.min(ORBIT_CLAMP, targetX)),
         Math.max(0.5, getGroundHeight(targetX, targetZ)) + 0.9,
         Math.max(-ORBIT_CLAMP, Math.min(ORBIT_CLAMP, targetZ)),
       );
+      return false;
     },
     focusOrbitOn(x, z, getGroundHeight) {
       orbitAnchor.set(
@@ -1206,7 +1251,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       if (diveState) {
         // 별똥별 유성 급강하 포물선 아크 (~0.72초)
         diveState.elapsed += opts.dt;
-        const rawT = opts.reducedMotion ? 1 : Math.min(1, diveState.elapsed / diveState.duration);
+        const rawT = reduceMotion ? 1 : Math.min(1, diveState.elapsed / diveState.duration);
         const xzEase = 1 - Math.pow(1 - rawT, 2.15);
         const prevX = player.x;
         const prevY = player.y;
@@ -1624,7 +1669,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       if (pondFocus && pondFocus.manualOrbitTimer > 0) {
         pondFocus.manualOrbitTimer = Math.max(0, pondFocus.manualOrbitTimer - opts.dt);
       }
-      const hasFocusActor = !customizerFraming && !cinemaFraming && !pondFraming && !overviewMode && !districtFocus && !sittingAtCampfire && opts.focusActorPos !== null;
+      const hasFocusActor = !customizerFraming && !cinemaFraming && !pondFraming && !overviewMode && !districtFocus && !sittingAtCampfire && !player.diving && opts.focusActorPos !== null;
       const focusDistToPlayer = hasFocusActor && opts.focusActorPos
         ? Math.hypot(opts.focusActorPos.x - player.x, opts.focusActorPos.z - player.z)
         : Infinity;
@@ -1787,6 +1832,42 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         return bestYaw;
       };
 
+      const resolveDrawerTwoShotView = (
+        midX: number,
+        midY: number,
+        midZ: number,
+        preferredYaw: number,
+      ): { readonly yaw: number; readonly dist: number; readonly pitch: number } => {
+        let bestYaw = preferredYaw;
+        let bestDist = 7.4;
+        let bestPitch = 0.38;
+        let bestScore = -1;
+        for (let pi = 0; pi < DRAWER_VIEW_PASSES.length; pi += 1) {
+          const [passDist, passPitch] = DRAWER_VIEW_PASSES[pi]!;
+          const clearThreshold = passDist * 0.90;
+          const latShift = Math.min(1.85, Math.max(0.95, passDist * 0.195));
+          for (let oi = 0; oi < FOCUS_YAW_OFFSETS_DIALOGUE.length; oi += 1) {
+            const offset = FOCUS_YAW_OFFSETS_DIALOGUE[oi]!;
+            const candYaw = normalizeAngle(preferredYaw + offset);
+            const tx = midX + Math.cos(candYaw) * latShift;
+            const tz = midZ - Math.sin(candYaw) * latShift;
+            const clear = measureYawClearance(candYaw, passPitch, tx, midY, tz, passDist);
+            const behindActorPenalty = Math.abs(offset) > 1.9 ? 0.72 : 1.0;
+            if (clear >= clearThreshold && behindActorPenalty === 1.0) {
+              return { yaw: candYaw, dist: passDist, pitch: passPitch };
+            }
+            const score = Math.min(clear, passDist) * behindActorPenalty;
+            if (score > bestScore) {
+              bestScore = score;
+              bestYaw = candYaw;
+              bestDist = Math.max(5.4, Math.min(passDist, clear));
+              bestPitch = passPitch;
+            }
+          }
+        }
+        return { yaw: bestYaw, dist: bestDist, pitch: bestPitch };
+      };
+
       const CINEMA_YAW_OFFSETS = [0, 0.55, -0.55, 1.15, -1.15, 1.85, -1.85, Math.PI] as const;
       if (cinemaFraming && opts.cinemaTarget) {
         const cutNonce = opts.cinemaTarget.cutNonce;
@@ -1868,26 +1949,21 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       }
       if (focusFraming !== prevFocusFraming || focusActorJumped) {
         if (drawerFraming && opts.focusActorPos) {
-          const dDist = 9.4;
           const isNear = focusDistToPlayer > 0.25 && focusDistToPlayer < 12.0;
           const baseYaw = isNear
             ? Math.atan2(player.x - opts.focusActorPos.x, player.z - opts.focusActorPos.z) + 0.92
             : camYaw;
-          const blendT = isNear ? 0.62 : 1.0;
+          const blendT = isNear ? 0.50 : 1.0;
           const midX = player.x + (opts.focusActorPos.x - player.x) * blendT;
           const midZ = player.z + (opts.focusActorPos.z - player.z) * blendT;
           const midY = Math.max(-0.05, opts.getGroundHeight(midX, midZ)) + 1.05;
-          autoDialogueYaw = pickClearFocusYaw(
-            baseYaw,
-            FOCUS_YAW_OFFSETS_DIALOGUE,
-            midX,
-            midY,
-            midZ,
-            dDist,
-            0.29,
-          );
+          const resolved = resolveDrawerTwoShotView(midX, midY, midZ, baseYaw);
+          autoDialogueYaw = resolved.yaw;
+          drawerResolvedDist = resolved.dist;
+          drawerResolvedPitch = resolved.pitch;
           focusManualOrbitTimer = 0;
           autoWarpCam = null;
+          autoLandingCamYaw = null;
           if (focusActorJumped) {
             snapSpringArmOnNextFrame = true;
           }
@@ -2249,15 +2325,16 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         desiredTargetY = districtFocus.y;
         desiredTargetZ = districtFocus.z;
       } else if (drawerFraming && opts.focusActorPos) {
-        // 우측 사령관 드로어 2샷 프레이밍: 카메라 우측 벡터(+cos*1.85, -sin*1.85)로 타깃을 밀어
-        // 제독과 사령관이 열린 좌측 55% 초원 정중앙에 나란히 가려짐 없이 잡히도록 배치
-        const blendT = focusDistToPlayer < 12.0 ? 0.62 : 1.0;
+        // 우측 사령관 드로어 2샷 프레이밍: 실제 카메라 거리에 비례한 우측 오프셋으로 타깃을 밀어
+        // 좁은 광장에서 스프링암이 당겨져도 제독과 사령관이 좌측 55% 열린 시야에 나란히 가려짐 없이 잡히도록 배치
+        const blendT = focusDistToPlayer < 12.0 ? 0.50 : 1.0;
         const baseX = player.x + (opts.focusActorPos.x - player.x) * blendT;
         const baseZ = player.z + (opts.focusActorPos.z - player.z) * blendT;
         const baseGy = Math.max(-0.05, opts.getGroundHeight(baseX, baseZ));
-        desiredTargetX = baseX + Math.cos(camYaw) * 1.85;
+        const drawerLatShift = Math.min(1.85, Math.max(0.75, Math.min(smoothedEffDist, springArmDist) * 0.195));
+        desiredTargetX = baseX + Math.cos(camYaw) * drawerLatShift;
         desiredTargetY = baseGy + 1.05;
-        desiredTargetZ = baseZ - Math.sin(camYaw) * 1.85;
+        desiredTargetZ = baseZ - Math.sin(camYaw) * drawerLatShift;
       } else if (sittingAtCampfire && !opts.inputLocked) {
         desiredTargetX = (CAMPFIRE_BENCH_X + CAMPFIRE_FIRE_X) * 0.5;
         desiredTargetY = gy + (campfireWithCompanions ? 0.85 : 0.92);
@@ -2309,7 +2386,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
                       : districtFraming && districtFocus
                         ? districtFocus.dist
                         : drawerFraming
-                          ? 9.4
+                          ? drawerResolvedDist
                           : sittingAtCampfire && !opts.inputLocked
                               ? (campfireWithCompanions ? 4.9 + Math.min(3.3, (opts.companionCount ?? 0) * 0.44) : 4.45)
                               : opts.cameraMode === "orbit"
@@ -2333,7 +2410,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
                       : districtFraming && districtFocus
                         ? districtFocus.pitch
                         : drawerFraming
-                          ? 0.29
+                          ? drawerResolvedPitch
                           : sittingAtCampfire && !opts.inputLocked
                               ? (campfireWithCompanions ? 0.37 : 0.26)
                               : opts.cameraMode === "orbit"
@@ -2620,27 +2697,42 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           (drawerFraming || customizerFraming)
           && focusManualOrbitTimer <= 0
           && autoDialogueYaw === null
-          && (minAllowedDist < effDist * 0.74 || customizerFoliageBlocked)
+          && (minAllowedDist < effDist * 0.78 || customizerFoliageBlocked)
         ) {
-          const checkX = customizerFraming && opts.customizerTarget ? opts.customizerTarget.x : customizerFraming ? player.x : cameraTarget.x;
-          const checkY = customizerFraming
-            ? (opts.customizerTarget ? Math.max(-0.05, opts.getGroundHeight(opts.customizerTarget.x, opts.customizerTarget.z)) : player.y) + 0.85
-            : cameraTarget.y;
-          const checkZ = customizerFraming && opts.customizerTarget ? opts.customizerTarget.z : customizerFraming ? player.z : cameraTarget.z;
-          const fallbackYaw = pickClearFocusYaw(
-            effYaw,
-            drawerFraming ? FOCUS_YAW_OFFSETS_DIALOGUE : FOCUS_YAW_OFFSETS_CUSTOMIZER,
-            checkX,
-            checkY,
-            checkZ,
-            effDist,
-            effPitch,
-            customizerFraming,
-          );
-          if (Math.abs(normalizeAngle(fallbackYaw - effYaw)) > 0.12) {
-            autoDialogueYaw = fallbackYaw;
-            if (customizerFraming && !opts.customizerTarget) {
-              customizerFaceTargetYaw = normalizeAngle(fallbackYaw - 0.14);
+          if (drawerFraming && opts.focusActorPos) {
+            const isNear = focusDistToPlayer > 0.25 && focusDistToPlayer < 12.0;
+            const baseYaw = isNear
+              ? Math.atan2(player.x - opts.focusActorPos.x, player.z - opts.focusActorPos.z) + 0.92
+              : effYaw;
+            const blendT = isNear ? 0.50 : 1.0;
+            const midX = player.x + (opts.focusActorPos.x - player.x) * blendT;
+            const midZ = player.z + (opts.focusActorPos.z - player.z) * blendT;
+            const midY = Math.max(-0.05, opts.getGroundHeight(midX, midZ)) + 1.05;
+            const resolved = resolveDrawerTwoShotView(midX, midY, midZ, baseYaw);
+            if (Math.abs(normalizeAngle(resolved.yaw - effYaw)) > 0.12 || Math.abs(resolved.dist - drawerResolvedDist) > 0.4) {
+              autoDialogueYaw = resolved.yaw;
+              drawerResolvedDist = resolved.dist;
+              drawerResolvedPitch = resolved.pitch;
+            }
+          } else {
+            const checkX = opts.customizerTarget ? opts.customizerTarget.x : player.x;
+            const checkY = (opts.customizerTarget ? Math.max(-0.05, opts.getGroundHeight(opts.customizerTarget.x, opts.customizerTarget.z)) : player.y) + 0.85;
+            const checkZ = opts.customizerTarget ? opts.customizerTarget.z : player.z;
+            const fallbackYaw = pickClearFocusYaw(
+              effYaw,
+              FOCUS_YAW_OFFSETS_CUSTOMIZER,
+              checkX,
+              checkY,
+              checkZ,
+              effDist,
+              effPitch,
+              true,
+            );
+            if (Math.abs(normalizeAngle(fallbackYaw - effYaw)) > 0.12) {
+              autoDialogueYaw = fallbackYaw;
+              if (!opts.customizerTarget) {
+                customizerFaceTargetYaw = normalizeAngle(fallbackYaw - 0.14);
+              }
             }
           }
         }

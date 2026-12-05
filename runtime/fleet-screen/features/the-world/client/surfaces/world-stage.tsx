@@ -969,7 +969,25 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     selectDistrict(district.id);
   }, [dismissFishCatch]);
 
+  const LANDING_DRAWER_BEAT_MS = 180;
+  const pendingDiveArrivalRef = useRef<{
+    readonly token: number;
+    readonly onImpact: () => void;
+    readonly onOpenDrawer: () => void;
+  } | null>(null);
+  const diveArrivalTokenRef = useRef(0);
+  const diveDrawerTimerRef = useRef<number | null>(null);
+  const clearPendingDiveArrival = useCallback(() => {
+    diveArrivalTokenRef.current += 1;
+    pendingDiveArrivalRef.current = null;
+    if (diveDrawerTimerRef.current !== null) {
+      window.clearTimeout(diveDrawerTimerRef.current);
+      diveDrawerTimerRef.current = null;
+    }
+  }, []);
+
   const handleWarpAndChat = useCallback((village: WorldVillageSpec, district?: WorldDistrictSpec) => {
+    clearPendingDiveArrival();
     closeQuickJump();
     dismissFishCatch();
     setPondViewOpen(false);
@@ -980,18 +998,54 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       runtimeRef.current?.setLandingPreview(null);
       setOverviewMode(false);
     }
-    const targetX = district
-      ? district.x
-      : village.x + Math.cos(village.gateAngle) * Math.max(2.0, village.radius * 0.45);
-    const targetZ = district
-      ? district.z
-      : village.z + Math.sin(village.gateAngle) * Math.max(2.0, village.radius * 0.45);
-    requestWorldTeleport(targetX, targetZ);
     const actor = actorsRef.current.find(
       (a) => a.role === "commodore" && a.commodoreId === village.commodoreId,
     );
-    openActorPanel(actor?.id ?? `commodore:${village.commodoreId}`, "chat", null);
-  }, [dismissFishCatch]);
+    const actorId = actor?.id ?? `commodore:${village.commodoreId}`;
+    deps.ensureCommodoreTranscript(village.commodoreId);
+    const rt = runtimeRef.current;
+    let startedDive = false;
+    if (rt) {
+      if (!district && actor) {
+        startedDive = rt.approachActor(actor.id, { animate: true });
+      } else {
+        const targetX = district
+          ? district.x
+          : village.x + Math.cos(village.gateAngle) * Math.max(2.0, village.radius * 0.45);
+        const targetZ = district
+          ? district.z
+          : village.z + Math.sin(village.gateAngle) * Math.max(2.0, village.radius * 0.45);
+        startedDive = rt.teleport(targetX, targetZ);
+      }
+    } else {
+      const targetX = district
+        ? district.x
+        : village.x + Math.cos(village.gateAngle) * Math.max(2.0, village.radius * 0.45);
+      const targetZ = district
+        ? district.z
+        : village.z + Math.sin(village.gateAngle) * Math.max(2.0, village.radius * 0.45);
+      requestWorldTeleport(targetX, targetZ);
+    }
+    if (startedDive) {
+      closeActorInteraction();
+      const token = diveArrivalTokenRef.current + 1;
+      diveArrivalTokenRef.current = token;
+      pendingDiveArrivalRef.current = {
+        token,
+        onImpact: () => {
+          playDistrictSelect();
+          if (actor) {
+            runtimeRef.current?.playEmote(actor.id, "greet");
+          }
+        },
+        onOpenDrawer: () => {
+          openActorPanel(actorId, "chat", null);
+        },
+      };
+    } else {
+      openActorPanel(actorId, "chat", null);
+    }
+  }, [clearPendingDiveArrival, deps, dismissFishCatch]);
 
   const handleResetWorldLocalData = useCallback(() => {
     resetWorldProgressData();
@@ -1023,6 +1077,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [store.bgmEnabled]);
 
   useEffect(() => () => {
+    clearPendingDiveArrival();
     setBgmEnabled(false);
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
     if (celebrationTimerRef.current !== null) window.clearTimeout(celebrationTimerRef.current);
@@ -1161,6 +1216,23 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           setRingComboHud(null);
           if (fromSky) {
             triggerStamp("first_dive");
+          }
+          const pending = pendingDiveArrivalRef.current;
+          if (pending) {
+            pendingDiveArrivalRef.current = null;
+            if (getWorldStoreSnapshot().lifecycle === "open" && pending.token === diveArrivalTokenRef.current) {
+              pending.onImpact();
+              const arrivalToken = pending.token;
+              if (diveDrawerTimerRef.current !== null) {
+                window.clearTimeout(diveDrawerTimerRef.current);
+              }
+              diveDrawerTimerRef.current = window.setTimeout(() => {
+                diveDrawerTimerRef.current = null;
+                if (getWorldStoreSnapshot().lifecycle === "open" && arrivalToken === diveArrivalTokenRef.current) {
+                  pending.onOpenDrawer();
+                }
+              }, LANDING_DRAWER_BEAT_MS);
+            }
           }
         },
         onSkyRingPass: (combo, boostTrigger) => {
@@ -1588,11 +1660,42 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     runtimeRef.current?.setDistrictHighlight(hoveredDistrict, selectedDistrict);
   }, [hoveredDistrict, selectedDistrict]);
 
+  useEffect(() => {
+    const snapNow = getWorldStoreSnapshot();
+    if (
+      snapNow.lifecycle !== "open"
+      || snapNow.overviewMode
+      || snapNow.selectedDistrictId !== null
+      || snapNow.questBoardOpen
+      || snapNow.warRoomOpen
+      || snapNow.roundtableOpen
+      || snapNow.mailboxOpen
+      || snapNow.gazetteOpen
+      || snapNow.admiralCustomizerOpen
+      || snapNow.standupOpen
+    ) {
+      clearPendingDiveArrival();
+    }
+  }, [
+    clearPendingDiveArrival,
+    store.admiralCustomizerOpen,
+    store.gazetteOpen,
+    store.lifecycle,
+    store.mailboxOpen,
+    store.overviewMode,
+    store.questBoardOpen,
+    store.roundtableOpen,
+    store.selectedDistrictId,
+    store.standupOpen,
+    store.warRoomOpen,
+  ]);
+
   const lastTeleportNonceRef = useRef(0);
   useEffect(() => {
     const req = store.teleportRequest;
     if (!req || req.nonce === lastTeleportNonceRef.current) return;
     lastTeleportNonceRef.current = req.nonce;
+    clearPendingDiveArrival();
     playWarp();
     const opts = req.exactLanding || req.lookAtX !== undefined || req.lookAtZ !== undefined
       ? {
@@ -1602,7 +1705,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         }
       : undefined;
     runtimeRef.current?.teleport(req.x, req.z, opts);
-  }, [store.teleportRequest]);
+  }, [clearPendingDiveArrival, store.teleportRequest]);
 
   const focusedDistrictIdRef = useRef<string | null>(null);
   useEffect(() => {
@@ -2405,11 +2508,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     }
   }, []);
 
-  // 좌측 콘솔 사이드바에서 사령관/지휘관 클릭 시 더 월드 내부 3D 포커스 + 인사 리액션 + 작전 수첩 열기
+  // 좌측 콘솔 사이드바에서 사령관/지휘관 클릭 시 더 월드 내부 3D 포커스 + 포물선 점프 착지 후 인사 리액션 + 작전 수첩 열기
   useEffect(() => {
     const req = store.sidebarFocusRequest;
     if (!req || store.lifecycle !== "open") return;
     clearSidebarFocusRequest();
+    clearPendingDiveArrival();
     closeQuestBoard();
     closeWarRoom();
     setStampBookOpen(false);
@@ -2442,10 +2546,19 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
     const rt = runtimeRef.current;
     const tNow = getWorldT(deps.commodore.language());
-    if (rt) {
-      if (targetActor) {
-        rt.approachActor(targetActor.id);
-        rt.playEmote(targetActor.id, req.kind === "objective" ? "cheer" : "greet");
+    if (targetActor) {
+      if (targetActor.role === "commodore" && targetActor.commodoreId) {
+        deps.ensureCommodoreTranscript(targetActor.commodoreId);
+      } else {
+        const timelineId = targetActor.rootObjectiveId ?? targetActor.objectiveId ?? null;
+        if (timelineId) deps.ensureObjectiveTimeline(timelineId);
+      }
+    }
+    const triggerArrivalReaction = () => {
+      if (!targetActor) return;
+      const liveRt = runtimeRef.current;
+      if (liveRt) {
+        liveRt.playEmote(targetActor.id, req.kind === "objective" ? "cheer" : "greet");
         const greeting = req.kind === "objective"
           ? tNow("theWorld.sidebarFocus.greetingObjective")
           : targetActor.state === "error"
@@ -2455,20 +2568,50 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               : targetActor.state === "running"
                 ? tNow("theWorld.sidebarFocus.greetingWorking")
                 : tNow("theWorld.sidebarFocus.greetingIdle");
-        rt.pushSpeech(targetActor.id, greeting);
-      } else if (targetVillage) {
-        rt.teleportToVillage(targetVillage);
+        liveRt.pushSpeech(targetActor.id, greeting);
       }
-    }
-    playDistrictSelect();
-    if (targetActor) {
+    };
+    const openArrivalDrawer = () => {
+      if (!targetActor) return;
       if (req.kind === "objective" && req.objectiveId) {
         openActorPanel(targetActor.id, "goals", req.objectiveId);
       } else {
         openActorDialogue(targetActor.id);
       }
+    };
+
+    if (rt && targetActor) {
+      const startedDive = rt.approachActor(targetActor.id, { animate: true });
+      if (startedDive) {
+        closeActorInteraction();
+        playWarp();
+        const token = diveArrivalTokenRef.current + 1;
+        diveArrivalTokenRef.current = token;
+        pendingDiveArrivalRef.current = {
+          token,
+          onImpact: () => {
+            playDistrictSelect();
+            triggerArrivalReaction();
+          },
+          onOpenDrawer: () => {
+            openArrivalDrawer();
+          },
+        };
+      } else {
+        playDistrictSelect();
+        triggerArrivalReaction();
+        openArrivalDrawer();
+      }
+    } else if (rt && targetVillage) {
+      closeActorInteraction();
+      rt.teleportToVillage(targetVillage);
+      playWarp();
+    } else if (targetActor) {
+      playDistrictSelect();
+      triggerArrivalReaction();
+      openArrivalDrawer();
     }
-  }, [deps, store.lifecycle, store.sidebarFocusRequest]);
+  }, [clearPendingDiveArrival, deps, store.lifecycle, store.sidebarFocusRequest]);
 
   // 캔버스 클릭 & 구역/제독 호버 피킹 (드래그 회전과 구분)
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
