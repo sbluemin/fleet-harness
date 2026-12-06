@@ -1,5 +1,25 @@
 import type { SideBarRowItem } from "../sidebar/side-bar-cluster-row.js";
 
+/** 시작 전 행 — fresh 글리프이고 사람에게 넘긴 항목이 없는 목표. */
+export function isNotStartedRow(row: { readonly glyph?: string; readonly personTurnAt?: number } | undefined): boolean {
+  return row?.glyph === "fresh" && row.personTurnAt === undefined;
+}
+
+/** 목표 카드만 진행 중 → 시작 전 → 완료로 나눈다. 열린 행끼리는 기존 고정 정렬을 보존한다. */
+export function groupObjectiveCardRows(sorted: readonly SideBarRowItem[]) {
+  const active: SideBarRowItem[] = [];
+  const fresh: SideBarRowItem[] = [];
+  const completed: SideBarRowItem[] = [];
+  for (const item of sorted) {
+    if (item.row.glyph === "done") completed.push(item);
+    else if (isNotStartedRow(item.row)) fresh.push(item);
+    else active.push(item);
+  }
+  const completedAt = (item: SideBarRowItem) => item.row.doneAt ?? activityOf(item) ?? 0;
+  completed.sort((a, b) => completedAt(b) - completedAt(a));
+  return { open: active.concat(fresh), completed };
+}
+
 function entriesOf(item: SideBarRowItem) {
   return item.anchor ? [item.anchor, ...item.fold] : item.fold;
 }

@@ -1,4 +1,6 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, useMemo, type ReactNode } from "react";
+
+import { groupObjectiveCardRows } from "./commander-sort.js";
 
 import { useT } from "../../../../core/client/src/i18n/index.js";
 import { useViewMode } from "../../../../core/client/src/integration/view-mode-store.js";
@@ -48,7 +50,8 @@ export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelec
   const t = useT();
   const desktop = useViewMode().effective !== "mobile";
   const { sorted } = useCommanderRows(commodoreId, selectedId);
-  const rows = activeOnly ? sorted.filter((item) => isActiveSidebarRow(item.row)) : sorted;
+  const groups = useMemo(() => card && compactObjective && !activeOnly ? groupObjectiveCardRows(sorted) : null, [card, compactObjective, activeOnly, sorted]);
+  const rows = groups?.open ?? (activeOnly ? sorted.filter((item) => isActiveSidebarRow(item.row)) : sorted);
   const renderItems = (items: readonly SideBarRowItem[]) => items.map((item) => {
     const objectiveId = commanderObjectiveId(item.layout.cluster);
     const selected = objectiveId !== null && selectedId === objectiveId;
@@ -69,21 +72,22 @@ export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelec
       {showBar && heading ? <div className="commander-tab-bar">
         <span className="commander-tab-heading">{heading}</span>
       </div> : null}
-      {rows.length === 0 ? null : (
-        <CommanderSidebarRows rows={rows} renderItems={renderItems} />
-      )}
+      <CommanderSidebarRows rows={rows} completed={groups?.completed} renderItems={renderItems} />
     </section>
   );
 }
 
-/** 같은 Console과 미전환 Console이 같은 단일 목록 래퍼를 쓴다. 데이터와 쓰기는 명시적 입력이다. */
-export function CommanderSidebarRows({ rows, renderItems }: {
+function CommanderSidebarRows({ rows, completed = [], renderItems }: {
   readonly rows: readonly SideBarRowItem[];
+  readonly completed?: readonly SideBarRowItem[] | undefined;
   readonly renderItems: (rows: readonly SideBarRowItem[]) => ReactNode;
 }) {
-  if (rows.length === 0) return null;
+  if (!rows.length && !completed.length) return null;
+  const list = (items: readonly SideBarRowItem[]) => items.length > 0 && <ol className="commander-tab-list side-bar-group-chips">{renderItems(items)}</ol>;
   return <div className="commander-tab-groups">
-    <ol className="commander-tab-list side-bar-group-chips">{renderItems(rows)}</ol>
+    {list(rows)}
+    {rows.length > 0 && completed.length > 0 && <div role="separator" className="commander-tab-settled-rule" />}
+    {list(completed)}
   </div>;
 }
 

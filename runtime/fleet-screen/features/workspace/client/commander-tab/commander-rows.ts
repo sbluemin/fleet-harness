@@ -6,12 +6,9 @@ import { getIdleArrivalIds, subscribeIdleArrival } from "../../../execution/clie
 import { commanderObjectiveId, indexClusters, useClusterIndex } from "../objective-clusters.js";
 import type { ObjectiveCluster } from "../../../objectives/shared/objective-clusters.js";
 import { buildTheaterEntries, sideBarRowItems } from "../sidebar/side-bar-cluster-row.js";
-import { sortCommanderRows } from "./commander-sort.js";
+import { isNotStartedRow, sortCommanderRows } from "./commander-sort.js";
 
-/** 시작 전 행 — fresh 글리프이고 사람에게 넘긴 항목이 없는 목표. */
-export function isNotStartedRow(row: { readonly glyph?: string; readonly personTurnAt?: number } | undefined): boolean {
-  return row?.glyph === "fresh" && row.personTurnAt === undefined;
-}
+export { isNotStartedRow };
 
 /** 좌측 사이드바(로컬·원격)에 남길 진행 중 행 — 시작 전(사람 차례 제외)과 완료는 뺀다. */
 export function isActiveSidebarRow(row: { readonly glyph?: string; readonly personTurnAt?: number } | undefined): boolean {
