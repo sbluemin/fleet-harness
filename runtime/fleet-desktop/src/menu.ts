@@ -46,6 +46,8 @@ export interface NativeMenuLabels {
   readonly diagnostics: string;
   readonly quit: string;
   readonly view: string;
+  readonly window: string;
+  readonly closeWindow: string;
   readonly reloadConsole: string;
   readonly zoomIn: string;
   readonly zoomOut: string;
@@ -76,6 +78,8 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
       diagnostics: "진단 로그",
       quit: "종료",
       view: "보기",
+      window: "창",
+      closeWindow: "창 닫기",
       reloadConsole: "콘솔 새로고침",
       zoomIn: "확대",
       zoomOut: "축소",
@@ -100,6 +104,8 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
     diagnostics: "Diagnostics",
     quit: "Quit",
     view: "View",
+    window: "Window",
+    closeWindow: "Close Window",
     reloadConsole: "Reload Console",
     zoomIn: "Zoom In",
     zoomOut: "Zoom Out",
@@ -188,7 +194,11 @@ export function installApplicationMenu(MenuCtor: typeof Menu, actions: Applicati
   if (platform !== "darwin") {
     const menu = MenuCtor.buildFromTemplate([{
       label: "Fleet Console",
-      submenu: nonDarwinConsoleActions(actions, labels),
+      submenu: [
+        ...nonDarwinConsoleActions(actions, labels),
+        { type: "separator" },
+        { label: labels.closeWindow, role: "close" },
+      ],
     }]);
     MenuCtor.setApplicationMenu(menu);
     window?.setMenu?.(menu);
@@ -211,6 +221,13 @@ export function installApplicationMenu(MenuCtor: typeof Menu, actions: Applicati
     },
     { role: "editMenu" },
     { label: labels.view, submenu: darwinConsoleActions(actions, labels) },
+    {
+      label: labels.window,
+      role: "windowMenu",
+      submenu: [
+        { label: labels.closeWindow, role: "close" },
+      ],
+    },
   ];
   MenuCtor.setApplicationMenu(MenuCtor.buildFromTemplate(template));
 }

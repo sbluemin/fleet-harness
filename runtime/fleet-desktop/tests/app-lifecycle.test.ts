@@ -1,6 +1,8 @@
+import type { MenuItemConstructorOptions } from "electron";
 import { describe, expect, it, vi } from "vitest";
 
 import { createDesktopLifecycle } from "../src/app-lifecycle.js";
+import { installApplicationMenu } from "../src/menu.js";
 import { createQuitFarewell } from "../src/quit-farewell.js";
 
 describe("desktop lifecycle", () => {
@@ -176,5 +178,57 @@ describe("desktop lifecycle", () => {
     } finally {
       Object.defineProperty(process, "platform", { value: originalPlatform, configurable: true });
     }
+  });
+
+  it("installs standard OS role:close window shortcuts on macOS and hidden-menubar Windows without gating on consoleReady", () => {
+    const actions = {
+      show: vi.fn(),
+      quit: vi.fn(),
+      diagnostics: vi.fn(),
+      zoomIn: vi.fn(),
+      zoomOut: vi.fn(),
+      actualSize: vi.fn(),
+      reloadConsole: vi.fn(),
+      consoleReady: () => false,
+      updates: { enabled: () => false, stage: () => "idle" as const, version: () => null, check: vi.fn(), download: vi.fn(), restart: vi.fn() },
+    };
+
+    let darwinTemplate: MenuItemConstructorOptions[] = [];
+    const darwinMenu = {
+      buildFromTemplate: vi.fn((template: MenuItemConstructorOptions[]) => {
+        darwinTemplate = template;
+        return { template };
+      }),
+      setApplicationMenu: vi.fn(),
+    };
+    installApplicationMenu(darwinMenu as never, actions, "darwin");
+    const windowMenu = darwinTemplate.find((item) => item.role === "windowMenu");
+    const darwinClose = Array.isArray(windowMenu?.submenu)
+      ? windowMenu.submenu.find((item) => item.role === "close")
+      : undefined;
+    expect(darwinClose).toBeDefined();
+    expect(darwinClose?.enabled).not.toBe(false);
+    expect(darwinClose?.click).toBeUndefined();
+    const appMenu = darwinTemplate.find((item) => item.role === "appMenu");
+    expect(Array.isArray(appMenu?.submenu) && appMenu.submenu.some((item) => item.role === "quit")).toBe(true);
+
+    let winTemplate: MenuItemConstructorOptions[] = [];
+    const winMenu = {
+      buildFromTemplate: vi.fn((template: MenuItemConstructorOptions[]) => {
+        winTemplate = template;
+        return { template };
+      }),
+      setApplicationMenu: vi.fn(),
+    };
+    const winHost = { setMenu: vi.fn(), setMenuBarVisibility: vi.fn() };
+    installApplicationMenu(winMenu as never, actions, "win32", winHost);
+    const winSubmenu = Array.isArray(winTemplate[0]?.submenu) ? winTemplate[0].submenu : [];
+    const winClose = winSubmenu.find((item) => item.role === "close");
+    expect(winClose).toBeDefined();
+    expect(winClose?.enabled).not.toBe(false);
+    expect(winClose?.click).toBeUndefined();
+    expect(winMenu.setApplicationMenu).toHaveBeenCalledOnce();
+    expect(winHost.setMenu).toHaveBeenCalledOnce();
+    expect(winHost.setMenuBarVisibility).toHaveBeenCalledWith(false);
   });
 });
