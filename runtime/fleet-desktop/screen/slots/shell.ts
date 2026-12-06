@@ -282,6 +282,11 @@ export function createShellSlot(
         },
       );
     },
+    onFocusCommodore(listener) {
+      return bridge.on.companionFocusCommodore(({ commodoreId }) => {
+        listener(commodoreId);
+      });
+    },
   };
 
   const slot: ShellSlot = {

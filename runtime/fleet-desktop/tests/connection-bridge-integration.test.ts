@@ -661,6 +661,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.chatTargetChanged",
       "companion.commodoreGiftsChanged",
       "companion.displayChanged",
+      "companion.focusCommodore",
       "companion.localeChanged",
       "companion.pointerChanged",
       "companion.stateChanged",
@@ -720,7 +721,9 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.closeChat",
       "companion.enter",
       "companion.getState",
+      "companion.openExternal",
       "companion.openMainWindow",
+      "companion.saveActorPosition",
       "companion.selectCommodore",
       "companion.setEnabled",
       "companion.setPointerPassthrough",
@@ -1373,6 +1376,22 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       { passthrough: false },
     );
     documentBoundSamples.push({ label: "action:companion.setPointerPassthrough", value: passthroughResult });
+    exercisedActions.add("companion.saveActorPosition");
+    const savePosResult = await ipc.invokeCall(
+      companionOverlayDoc.contents,
+      companionOverlayDoc.mainFrame,
+      "companion.saveActorPosition",
+      { commodoreId: "f2878677-5f2f-4c08-859f-06731367fe32", xRatio: 0.85, yRatio: 0.4, snappedEdge: "right" },
+    );
+    documentBoundSamples.push({ label: "action:companion.saveActorPosition", value: savePosResult });
+    exercisedActions.add("companion.openExternal");
+    const companionExternalResult = await ipc.invokeCall(
+      companionChatDoc.contents,
+      companionChatDoc.mainFrame,
+      "companion.openExternal",
+      { url: "https://example.com/pr/1" },
+    );
+    documentBoundSamples.push({ label: "action:companion.openExternal", value: companionExternalResult });
     await callAction("companion.selectCommodore", {
       commodoreId: "f2878677-5f2f-4c08-859f-06731367fe32",
       anchor: { x: 240, y: 180 },
@@ -1403,6 +1422,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     bridge.emit("companion.commodoreGiftsChanged", { commodoreGifts: { "comm-1": "crown" } });
     bridge.emit("companion.appearanceInvalidated", { kind: "avatarFuzz" });
     bridge.emit("companion.pointerChanged", { inside: true, x: 240, y: 180 });
+    bridge.emit("companion.focusCommodore", { commodoreId: "f2878677-5f2f-4c08-859f-06731367fe32" });
 
     // Trigger remaining shell push topics: shell.insetsChanged, shell.windowStateChanged, shell.titleBarCutoutsChanged, connections.wake(resume).
     bridge.emit("shell.insetsChanged", { top: 0, right: 0, bottom: 0, left: 0 });

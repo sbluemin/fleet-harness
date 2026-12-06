@@ -72,6 +72,8 @@ export interface CompanionChatBridgeClient {
   readonly companion: {
     closeChat(): Promise<{ readonly ok: true }>;
     readonly openMainWindow?: (args?: { readonly commodoreId?: string | null }) => Promise<{ readonly ok: true }>;
+    readonly openExternal?: (args: { readonly url: string }) => Promise<unknown>;
+    readonly selectCommodore?: (args: { readonly commodoreId: string; readonly displayLabel?: string | null }) => Promise<unknown>;
   };
   readonly on: {
     companionChatTargetChanged(listener: (payload: CompanionChatTargetChangedEvent) => void): () => void;
@@ -79,6 +81,8 @@ export interface CompanionChatBridgeClient {
     companionLocaleChanged(listener: (payload: { readonly locale: string }) => void): () => void;
   };
 }
+
+export type CompanionChatBridgeApi = CompanionChatBridgeClient;
 
 export interface ResolvedCompanionChatBridge {
   readonly mode: "preload" | "memory-fallback";
@@ -187,6 +191,8 @@ export interface MemoryCompanionChatBridge {
   readonly bridge: CompanionChatBridgeClient;
   readonly closeCalls: number;
   readonly openMainWindowCalls: ReadonlyArray<{ readonly commodoreId?: string | null }>;
+  readonly openExternalCalls: ReadonlyArray<{ readonly url: string }>;
+  readonly selectCommodoreCalls: ReadonlyArray<{ readonly commodoreId: string; readonly displayLabel?: string | null }>;
   emitTargetChanged(payload: CompanionChatTargetChangedEvent): void;
   emitThemeChanged(theme: CompanionChatTheme): void;
   emitLocaleChanged(locale: string): void;
@@ -194,7 +200,11 @@ export interface MemoryCompanionChatBridge {
 
 export function createMemoryCompanionChatBridge(
   overrides: Partial<CompanionChatBootstrapData> = {},
-  options: { readonly includeOpenMainWindow?: boolean } = {},
+  options: {
+    readonly includeOpenMainWindow?: boolean;
+    readonly includeOpenExternal?: boolean;
+    readonly includeSelectCommodore?: boolean;
+  } = {},
 ): MemoryCompanionChatBridge {
   const bootstrap: CompanionChatBootstrapData = {
     schemaVersion: 1,
@@ -213,6 +223,8 @@ export function createMemoryCompanionChatBridge(
 
   let closeCalls = 0;
   const openMainWindowCalls: Array<{ readonly commodoreId?: string | null }> = [];
+  const openExternalCalls: Array<{ readonly url: string }> = [];
+  const selectCommodoreCalls: Array<{ readonly commodoreId: string; readonly displayLabel?: string | null }> = [];
   const targetListeners = new Set<(payload: CompanionChatTargetChangedEvent) => void>();
   const themeListeners = new Set<(payload: { readonly theme: CompanionChatTheme }) => void>();
   const localeListeners = new Set<(payload: { readonly locale: string }) => void>();
@@ -226,6 +238,22 @@ export function createMemoryCompanionChatBridge(
       ? {
           async openMainWindow(args?: { readonly commodoreId?: string | null }) {
             openMainWindowCalls.push(args ?? {});
+            return { ok: true };
+          },
+        }
+      : {}),
+    ...(options.includeOpenExternal !== false
+      ? {
+          async openExternal(args: { readonly url: string }) {
+            openExternalCalls.push(args);
+            return { ok: true };
+          },
+        }
+      : {}),
+    ...(options.includeSelectCommodore !== false
+      ? {
+          async selectCommodore(args: { readonly commodoreId: string; readonly displayLabel?: string | null }) {
+            selectCommodoreCalls.push(args);
             return { ok: true };
           },
         }
@@ -257,6 +285,8 @@ export function createMemoryCompanionChatBridge(
       return closeCalls;
     },
     openMainWindowCalls,
+    openExternalCalls,
+    selectCommodoreCalls,
     emitTargetChanged(payload) {
       for (const listener of [...targetListeners]) listener(payload);
     },
@@ -311,6 +341,14 @@ export function resolveCompanionChatBridge(
     ? (rawCompanion.openMainWindow as (args?: { readonly commodoreId?: string | null }) => Promise<{ readonly ok: true }>)
     : undefined;
 
+  const openExternalFn = typeof rawCompanion.openExternal === "function"
+    ? (rawCompanion.openExternal as (args: { readonly url: string }) => Promise<unknown>)
+    : undefined;
+
+  const selectCommodoreFn = typeof rawCompanion.selectCommodore === "function"
+    ? (rawCompanion.selectCommodore as (args: { readonly commodoreId: string; readonly displayLabel?: string | null }) => Promise<unknown>)
+    : undefined;
+
   const subscribeTopic = <T,>(
     methodName: "companionChatTargetChanged" | "companionThemeChanged" | "companionLocaleChanged",
   ): ((listener: (payload: T) => void) => () => void) => {
@@ -329,6 +367,8 @@ export function resolveCompanionChatBridge(
         ? () => closeChatFn()
         : () => Promise.reject(bridgeRejectionError("unknown_action")),
       ...(openMainWindowFn ? { openMainWindow: (args) => openMainWindowFn(args) } : {}),
+      ...(openExternalFn ? { openExternal: (args) => openExternalFn(args) } : {}),
+      ...(selectCommodoreFn ? { selectCommodore: (args) => selectCommodoreFn(args) } : {}),
     },
     on: {
       companionChatTargetChanged: subscribeTopic<CompanionChatTargetChangedEvent>("companionChatTargetChanged"),
@@ -708,9 +748,30 @@ function createNoopPopupLayerSlot(): PopupLayerSlot {
   };
 }
 
+export interface CompanionChatSlotsOptions extends CompanionHomeRelayOptions {
+  readonly openExternal?: (url: string) => void;
+}
+
+const COMPANION_THEME_FALLBACK_BG: Readonly<Record<CompanionChatTheme, string>> = {
+  dark: "#121212",
+  light: "#fcfcfc",
+};
+
+function applyCompanionDocumentTheme(theme: CompanionChatTheme): void {
+  if (typeof document === "undefined") return;
+  const resolved: CompanionChatTheme = theme === "light" ? "light" : "dark";
+  const bg = `var(--canvas-abyss, ${COMPANION_THEME_FALLBACK_BG[resolved]})`;
+  document.documentElement.dataset.theme = resolved;
+  document.documentElement.style.colorScheme = resolved;
+  document.documentElement.style.backgroundColor = bg;
+  if (document.body) {
+    document.body.style.backgroundColor = bg;
+  }
+}
+
 export function createCompanionChatSlots(
   bootstrap: CompanionChatBootstrapData,
-  options: CompanionHomeRelayOptions = {},
+  options: CompanionChatSlotsOptions = {},
 ): { readonly slots: ScreenSlots; readonly dispose: () => void } {
   const homeHandle = bootstrap.homeConnectionId !== null && isValidConnectionId(bootstrap.homeConnectionId)
     ? createCompanionHomeRelayConnection(bootstrap.homeConnectionId, bootstrap.platform, bootstrap.locale, options)
@@ -737,7 +798,9 @@ export function createCompanionChatSlots(
     systemBars: null,
     preferences: null,
     storage: createVolatileDeviceStorage(),
-    openExternal: () => undefined,
+    openExternal: (url) => {
+      options.openExternal?.(url);
+    },
     window: null,
     back: null,
     managed: null,
@@ -781,7 +844,13 @@ export function mountDesktopCompanionChat(
   options: MountDesktopCompanionChatOptions = {},
 ): CompanionChatHandle {
   const { bootstrap } = bridge;
-  const slotsHandle = createCompanionChatSlots(bootstrap, options);
+  applyCompanionDocumentTheme(bootstrap.theme);
+  const slotsHandle = createCompanionChatSlots(bootstrap, {
+    ...options,
+    openExternal: (url) => {
+      void bridge.companion.openExternal?.({ url })?.catch(() => undefined);
+    },
+  });
   const mountFn = options.mountCompanionChat ?? defaultMountCompanionChat;
 
   // Recover initial selection from bootstrap even if the first target event fired before mount.
@@ -806,6 +875,15 @@ export function mountDesktopCompanionChat(
       }
     : null;
 
+  const selectCommodore = typeof bridge.companion.selectCommodore === "function"
+    ? (commodoreId: string, displayLabel: string | null): void => {
+        void bridge.companion.selectCommodore?.({
+          commodoreId,
+          ...(displayLabel !== null ? { displayLabel } : {}),
+        })?.catch(() => undefined);
+      }
+    : null;
+
   const handle = mountFn(rootEl, slotsHandle.slots, {
     initialTarget,
     initialTheme: bootstrap.theme,
@@ -814,6 +892,7 @@ export function mountDesktopCompanionChat(
       void bridge.companion.closeChat().catch(() => undefined);
     },
     ...(openMainWindow ? { onOpenMainWindow: openMainWindow } : {}),
+    ...(selectCommodore ? { onSelectCommodore: selectCommodore } : {}),
   });
 
   const unsubTarget = bridge.on.companionChatTargetChanged((rawPayload) => {
@@ -837,6 +916,7 @@ export function mountDesktopCompanionChat(
 
   const unsubTheme = bridge.on.companionThemeChanged((payload) => {
     if (payload && (payload.theme === "dark" || payload.theme === "light")) {
+      applyCompanionDocumentTheme(payload.theme);
       handle.setTheme(payload.theme);
     }
   });
@@ -855,6 +935,7 @@ export function mountDesktopCompanionChat(
     },
     setTheme(theme) {
       if (unmounted) return;
+      applyCompanionDocumentTheme(theme);
       handle.setTheme(theme);
     },
     setLocale(locale) {

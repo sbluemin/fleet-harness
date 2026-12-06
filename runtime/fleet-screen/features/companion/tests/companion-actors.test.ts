@@ -58,13 +58,17 @@ import {
   COMMODORE_CHANNEL,
   EMPTY_RUN_TOTALS,
 } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { OBJECTIVE_CHANNEL, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 
 import { createChoreographyDirector } from "../../the-world/client/engine/choreography-director.js";
 import { buildWorldActorRigSignature } from "../../the-world/shared/world-actor-identity.js";
 import type { WorldActorSpec } from "../../the-world/shared/world-types.js";
 import {
+  COMPANION_ACTIVE_TARGET_FPS,
   COMPANION_DRAG_THRESHOLD_PX,
   COMPANION_EDGE_SNAP_THRESHOLD_PX,
+  COMPANION_IDLE_FRAME_INTERVAL_MS,
+  COMPANION_IDLE_TARGET_FPS,
   createCompanion3dRuntime,
   createCompanionCommodoreSource,
   createCompanionRoamSimulation,
@@ -75,6 +79,7 @@ import {
   resolveCompanionActorSizePx,
   type Companion3dRuntimeHandle,
   type CompanionActorPoseState,
+  type CompanionActorPositionChange,
   type CompanionActorProjection,
   type CompanionActorSelection,
   type CompanionActorSpec,
@@ -488,6 +493,149 @@ describe("desktop companion 3D actors", () => {
     source.dispose();
   });
 
+  it("projects active objective workStep and review/hold attention onto companion actors in real time", async () => {
+    const encoder = new TextEncoder();
+    const sse: { push: ((chunk: string) => void) | null; close: (() => void) | null } = {
+      push: null,
+      close: null,
+    };
+
+    const summary: ConsoleCommodoreSummary = {
+      commodoreId: "comm-obj-1",
+      alias: "도리",
+      label: "Dori",
+      theaters: [{ theaterId: "th-1", label: "fleet-harness", status: "available" }],
+      active: true,
+      run: {
+        phase: "idle",
+        totals: { ...EMPTY_RUN_TOTALS, session: 1 },
+      },
+    };
+
+    const makeObjective = (overrides: Partial<Objective> = {}): Objective => ({
+      id: "obj-1",
+      commodoreId: "comm-obj-1",
+      theaterId: "th-1",
+      title: "Track B",
+      createdAt: 1_700_000_000_000,
+      commander: { sessionName: "cmd-1", started: true },
+      note: "",
+      attachments: [],
+      results: [],
+      planning: true,
+      criteriaOpen: false,
+      stoppedAt: null,
+      dueDate: null,
+      today: false,
+      addedBy: null,
+      requestSource: null,
+      done: null,
+      awaitingHandoff: false,
+      awaitingReview: false,
+      handoff: null,
+      extensions: [],
+      extensionActive: false,
+      criteria: [],
+      criteriaProposals: [],
+      members: [],
+      missions: [],
+      followups: [],
+      followupBatches: [],
+      followupHistory: null,
+      origin: null,
+      consultations: [],
+      decisions: [],
+      personHolds: [],
+      commenced: true,
+      removed: null,
+      merged: [],
+      ...overrides,
+    });
+
+    const transport: CompanionHostTransport = {
+      request: vi.fn(async (_connectionId: string, contractPath: string): Promise<Response> => {
+        if (contractPath === COMMODORE_ROUTES.list) {
+          return new Response(JSON.stringify({ commodores: [summary], order: [summary.commodoreId] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (contractPath === "/api/v1/objectives/state") {
+          return new Response(JSON.stringify({ objectives: [makeObjective()], launch: { available: true } }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (contractPath === "/api/v1/objectives/events") {
+          const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+              sse.push = (chunk: string) => controller.enqueue(encoder.encode(chunk));
+              sse.close = () => {
+                try { controller.close(); } catch { /* ignore */ }
+              };
+            },
+          });
+          return new Response(stream, {
+            status: 200,
+            headers: { "Content-Type": "text/event-stream" },
+          });
+        }
+        return new Response("not found", { status: 404 });
+      }) as CompanionHostTransport["request"],
+    };
+
+    const source = createCompanionCommodoreSource({
+      homeConnectionId: "home-1",
+      transport,
+      locale: "ko",
+    });
+
+    // Hydrated active planning objective projects running + think workStep even when commodore run is idle.
+    await vi.waitFor(() => {
+      const actor = source.getActors()[0];
+      expect(actor?.state).toBe("running");
+      expect(actor?.workStep).toBe("think");
+      expect(actor?.needsAttention).toBe(false);
+    });
+
+    // Live SSE objective update to awaitingReview flips actor to decision + needsAttention.
+    await vi.waitFor(() => {
+      expect(sse.push).not.toBeNull();
+    });
+    sse.push!(
+      `event: ${OBJECTIVE_CHANNEL}\n`
+        + `data: ${JSON.stringify({
+          op: "update",
+          objectiveId: "obj-1",
+          commodoreId: "comm-obj-1",
+          objective: makeObjective({ planning: false, awaitingReview: true }),
+        })}\n\n`,
+    );
+    await vi.waitFor(() => {
+      const actor = source.getActors()[0];
+      expect(actor?.state).toBe("decision");
+      expect(actor?.needsAttention).toBe(true);
+    });
+
+    // Removing the objective returns the idle commodore back to idle state.
+    sse.push!(
+      `event: ${OBJECTIVE_CHANNEL}\n`
+        + `data: ${JSON.stringify({
+          op: "remove",
+          objectiveId: "obj-1",
+          commodoreId: "comm-obj-1",
+        })}\n\n`,
+    );
+    await vi.waitFor(() => {
+      const actor = source.getActors()[0];
+      expect(actor?.state).toBe("idle");
+      expect(actor?.needsAttention).toBe(false);
+    });
+
+    sse.close?.();
+    source.dispose();
+  });
+
   it("toggles pointer passthrough only on hit transitions and emits local DIP selection anchor", () => {
     const clock = createFakeClock();
     const { adapter } = createMockRendererAdapter();
@@ -582,19 +730,45 @@ describe("desktop companion 3D actors", () => {
     runtime.syncActors([spec]);
     clock.flushRaf(16);
     expect(runtime.getPerfStats().renderState).toBe("idle-animating");
+    expect(runtime.getPerfStats().idleThrottled).toBe(true);
+    expect(runtime.getPerfStats().targetFps).toBe(COMPANION_IDLE_TARGET_FPS);
     const { x, y } = runtime.getPerfStats().actors[0]!;
+    const framesBeforeIdleBurst = runtime.getPerfStats().framesRendered;
+    const rafTicksBeforeIdleBurst = runtime.getPerfStats().rafTicks;
     for (let i = 0; i < 30; i += 1) {
       expect(clock.flushRaf(16)).toBe(1);
       expect(runtime.getPerfStats().actors[0]).toMatchObject({ x, y, moving: false });
-      expect(rigTimes.at(-1)! - rigTimes.at(-2)!).toBeCloseTo(0.016);
       expect(clock.pendingRafCount()).toBe(1);
       expect(clock.pendingTimerCount()).toBe(1);
     }
-    // Thirty idle frames must not push back the original 500 ms deadline.
-    expect(clock.advanceTimers(19)).toBe(0);
+    const idlePerf = runtime.getPerfStats();
+    const idleFrames = idlePerf.framesRendered - framesBeforeIdleBurst;
+    const idleTicks = idlePerf.rafTicks - rafTicksBeforeIdleBurst;
+    expect(idleTicks).toBe(30);
+    // P2: 유휴 호흡 구간은 60fps 대신 저FPS(~12fps)로 WebGL 렌더 횟수를 줄이고 시계는 실경과를 유지한다.
+    expect(idleFrames).toBeGreaterThanOrEqual(4);
+    expect(idleFrames).toBeLessThanOrEqual(8);
+    expect(idlePerf.idleThrottled).toBe(true);
+    expect(idlePerf.targetFps).toBe(COMPANION_IDLE_TARGET_FPS);
+    expect(rigTimes.at(-1)! - rigTimes.at(-2)!).toBeGreaterThanOrEqual(COMPANION_IDLE_FRAME_INTERVAL_MS / 1000 - 0.005);
+    // 호버 시 즉시 60fps 풀 반응으로 복귀한다.
+    const actorBeforeHover = idlePerf.actors[0]!;
+    runtime.handlePointerMove(actorBeforeHover.hitX, actorBeforeHover.hitY);
+    clock.flushRaf(16);
+    expect(runtime.getPerfStats().idleThrottled).toBe(false);
+    expect(runtime.getPerfStats().targetFps).toBe(COMPANION_ACTIVE_TARGET_FPS);
+    const framesAtHover = runtime.getPerfStats().framesRendered;
+    clock.flushRaf(16);
+    expect(runtime.getPerfStats().framesRendered).toBe(framesAtHover + 1);
+    runtime.handlePointerMove(10, 10);
+    clock.flushRaf(16);
+    expect(runtime.getPerfStats().idleThrottled).toBe(true);
+    // Idle frames and hover check (30*16 + 3*16 = 528ms) already crossed the 500ms roam deadline.
     expect(clock.advanceTimers(1)).toBe(1);
     clock.flushRaf(50);
     expect(runtime.getPerfStats().renderState).toBe("moving");
+    expect(runtime.getPerfStats().idleThrottled).toBe(false);
+    expect(runtime.getPerfStats().targetFps).toBe(COMPANION_ACTIVE_TARGET_FPS);
     advanceUntilRest(clock, runtime);
     runtime.stopRoamNow();
     expect(clock.flushRaf(16)).toBe(1);
@@ -977,7 +1151,7 @@ describe("desktop companion 3D actors", () => {
       expect(runtime.getPerfStats().rafActive).toBe(true);
       expect(runtime.getPerfStats().renderState).toBe("idle-animating");
       const framesAtRest = runtime.getPerfStats().framesRendered;
-      expect(clock.flushRaf(16)).toBe(1);
+      expect(clock.flushRaf(COMPANION_IDLE_FRAME_INTERVAL_MS + 10)).toBe(1);
       expect(runtime.getPerfStats().framesRendered).toBe(framesAtRest + 1);
     }
 
@@ -1525,5 +1699,222 @@ describe("desktop companion 3D actors", () => {
       (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = prevActEnv;
       container.remove();
     }
+  });
+
+  it("projects attention badge only for needsAttention and hover nametag only on hover without breaking click-through (P1)", async () => {
+    const workArea: CompanionWorkArea = { x: 0, y: 0, width: 1280, height: 720, scaleFactor: 1 };
+    let runtimeHandle: Companion3dRuntimeHandle | null = null;
+    const rafQueue: FrameRequestCallback[] = [];
+    let rafNow = 0;
+
+    const origRaf = window.requestAnimationFrame;
+    const origCancelRaf = window.cancelAnimationFrame;
+    const prevActEnv = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+    const flushFrame = (dtMs = 16): void => {
+      rafNow += dtMs;
+      const batch = rafQueue.splice(0, rafQueue.length);
+      act(() => {
+        for (const cb of batch) cb(rafNow);
+      });
+    };
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+
+    try {
+      window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+        rafQueue.push(cb);
+        return rafQueue.length;
+      }) as typeof window.requestAnimationFrame;
+      window.cancelAnimationFrame = (() => {}) as typeof window.cancelAnimationFrame;
+
+      const transport: CompanionHostTransport = {
+        async request() {
+          return new Response(JSON.stringify({ commodores: [], order: [] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        },
+      };
+
+      let mounted!: ReturnType<typeof mountCompanionOverlay>;
+      await act(async () => {
+        mounted = mountCompanionOverlay(
+          container,
+          {
+            homeConnectionId: null,
+            workArea,
+            visible: true,
+            theme: "dark",
+            locale: "ko",
+            selectedCommodoreId: null,
+          },
+          {
+            transport,
+            initialRoamDelayMs: 60_000,
+            onRuntimeReady(rt) {
+              runtimeHandle = rt;
+            },
+          },
+        );
+      });
+
+      // 평소(주의 대기 없음·호버 없음)에는 배지·이름표 DOM을 전혀 렌더하지 않는다.
+      runtimeHandle!.syncActors([
+        makeActorSpec({ commodoreId: "cmd-quiet", name: "토리", needsAttention: false }),
+        makeActorSpec({ commodoreId: "cmd-ask", name: "도리", state: "decision", needsAttention: true, askCount: 1 }),
+      ]);
+      flushFrame(16);
+
+      expect(container.querySelector('[data-companion-attention-badge="cmd-quiet"]')).toBeNull();
+      expect(container.querySelector('[data-companion-attention-badge="cmd-ask"]')).not.toBeNull();
+      expect(container.querySelector('[data-companion-nametag="cmd-quiet"]')).toBeNull();
+      expect(container.querySelector('[data-companion-nametag="cmd-ask"]')).toBeNull();
+
+      // 호버 시에만 해당 사령관 이름표(이름만)가 표시되고 이탈 시 즉시 사라진다.
+      const quietActor = runtimeHandle!.getPerfStats().actors.find((a) => a.commodoreId === "cmd-quiet")!;
+      act(() => {
+        mounted.syncExternalPointer({ x: quietActor.hitX, y: quietActor.hitY });
+      });
+      flushFrame(16);
+      const nametag = container.querySelector<HTMLElement>('[data-companion-nametag="cmd-quiet"]');
+      expect(nametag?.textContent).toBe("토리");
+      expect(container.querySelector('[data-companion-nametag="cmd-ask"]')).toBeNull();
+
+      act(() => {
+        mounted.syncExternalPointer(null);
+      });
+      flushFrame(16);
+      expect(container.querySelector('[data-companion-nametag="cmd-quiet"]')).toBeNull();
+
+      await act(async () => {
+        mounted.unmount();
+      });
+    } finally {
+      window.requestAnimationFrame = origRaf;
+      window.cancelAnimationFrame = origCancelRaf;
+      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+      container.remove();
+    }
+  });
+
+  it("distributes 18 commodores across perimeter lanes without overlap or center crowding (V2)", () => {
+    const names = [
+      "토리", "보리", "도리", "몽이", "구름이", "떡이",
+      "솜이", "콩이", "방울이", "꽃이", "돌이", "사탕이",
+      "알이", "만두", "젤리", "찰떡", "콩콩", "꽃잎",
+    ];
+    const specs: CompanionActorSpec[] = names.map((name, idx) =>
+      makeActorSpec({ commodoreId: `cmd-${idx + 1}`, name, baseId: (idx % 18) + 1 }),
+    );
+
+    for (const area of [
+      { x: 0, y: 0, width: 960, height: 540, scaleFactor: 1 },
+      { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 2 },
+    ] as const) {
+      let seed = 0.41;
+      const rand = (): number => {
+        seed = (seed * 9301 + 49297) % 233280;
+        return seed / 233280;
+      };
+      const sim = createCompanionRoamSimulation(area, { random: rand });
+      sim.syncActors(specs);
+      const poses = sim.getActorPoses();
+      const bounds = sim.getSafeBounds();
+      expect(poses).toHaveLength(18);
+
+      // 모든 18명이 안전 경계 안에 위치하고 서로 최소 간격 이상 분리된다.
+      let minPairDist = Number.POSITIVE_INFINITY;
+      let centerIntruders = 0;
+      const centerMinX = bounds.minX + (bounds.maxX - bounds.minX) * 0.16;
+      const centerMaxX = bounds.minX + (bounds.maxX - bounds.minX) * 0.84;
+      const centerMinY = bounds.minY + (bounds.maxY - bounds.minY) * 0.12;
+      const centerMaxY = bounds.minY + (bounds.maxY - bounds.minY) * 0.72;
+
+      for (let i = 0; i < poses.length; i += 1) {
+        const a = poses[i]!;
+        expect(a.x).toBeGreaterThanOrEqual(bounds.minX);
+        expect(a.x).toBeLessThanOrEqual(bounds.maxX);
+        expect(a.y).toBeGreaterThanOrEqual(bounds.minY);
+        expect(a.y).toBeLessThanOrEqual(bounds.maxY);
+        if (a.x > centerMinX && a.x < centerMaxX && a.y > centerMinY && a.y < centerMaxY) {
+          centerIntruders += 1;
+        }
+        for (let j = i + 1; j < poses.length; j += 1) {
+          const b = poses[j]!;
+          const d = Math.hypot(a.x - b.x, a.y - b.y);
+          if (d < minPairDist) minPairDist = d;
+        }
+      }
+      expect(minPairDist).toBeGreaterThanOrEqual(bounds.hitRadiusPx * 2.0);
+      expect(centerIntruders).toBe(0);
+
+      // 배회 목적지도 작업 영역 중앙 침범을 억제한다.
+      expect(sim.startRoamCycle()).toBe(true);
+      const roamingCenterTargets = sim.getActorPoses().filter(
+        (p) => p.targetX > centerMinX && p.targetX < centerMaxX && p.targetY > centerMinY && p.targetY < centerMaxY,
+      );
+      expect(roamingCenterTargets.length).toBe(0);
+    }
+  });
+
+  it("persists normalized drag/snap position via onActorPositionChange and restores across workArea switches (P3)", () => {
+    const clock = createFakeClock();
+    const { adapter } = createMockRendererAdapter();
+    const savedChanges: CompanionActorPositionChange[] = [];
+
+    const runtime = createCompanion3dRuntime({
+      canvas: makeFakeCanvas(),
+      workArea: { x: 0, y: 0, width: 1200, height: 800, scaleFactor: 1 },
+      visible: true,
+      initialRoamDelayMs: 60_000,
+      roamConfig: {
+        initialActorPositions: {
+          "cmd-restored": { xRatio: 0.99, yRatio: 0.4, snappedEdge: "right" },
+        },
+      },
+      createRendererAdapter: () => adapter,
+      requestAnimationFrameImpl: clock.requestAnimationFrameImpl,
+      cancelAnimationFrameImpl: clock.cancelAnimationFrameImpl,
+      setTimeoutImpl: clock.setTimeoutImpl,
+      clearTimeoutImpl: clock.clearTimeoutImpl,
+      nowImpl: clock.nowImpl,
+      exposeWindowPerf: false,
+      callbacks: {
+        onActorPositionChange: (change) => savedChanges.push(change),
+      },
+    });
+
+    runtime.syncActors([makeActorSpec({ commodoreId: "cmd-restored", name: "보리" })]);
+    clock.flushRaf(16);
+
+    const restored = runtime.getPerfStats().actors[0]!;
+    expect(restored.snappedEdge).toBe("right");
+    expect(Math.abs(restored.y - 800 * 0.4)).toBeLessThanOrEqual(2);
+
+    // 다중 모니터 전환(workArea 변경) 시 저장 비율과 스냅 가장자리를 유지한다.
+    runtime.setWorkArea({ x: 1200, y: 0, width: 1920, height: 1080, scaleFactor: 1 });
+    clock.flushRaf(16);
+    const afterMonitorSwitch = runtime.getPerfStats().actors[0]!;
+    expect(afterMonitorSwitch.snappedEdge).toBe("right");
+    expect(afterMonitorSwitch.x).toBeGreaterThan(1800);
+    expect(Math.abs(afterMonitorSwitch.y - 1080 * 0.4)).toBeLessThanOrEqual(2);
+
+    // 사용자가 드래그 후 놓으면 정규화 좌표와 스냅 가장자리를 콜백으로 저장한다.
+    runtime.handlePointerDown(afterMonitorSwitch.hitX, afterMonitorSwitch.hitY, 7);
+    runtime.handlePointerMove(480, 1080 - Math.round(COMPANION_EDGE_SNAP_THRESHOLD_PX * 0.4), 7);
+    clock.flushRaf(16);
+    runtime.handlePointerUp(480, 1080 - Math.round(COMPANION_EDGE_SNAP_THRESHOLD_PX * 0.4), 7);
+
+    expect(savedChanges).toHaveLength(1);
+    expect(savedChanges[0]?.commodoreId).toBe("cmd-restored");
+    expect(savedChanges[0]?.snappedEdge).toBe("bottom");
+    expect(savedChanges[0]!.xRatio).toBeGreaterThan(0.15);
+    expect(savedChanges[0]!.xRatio).toBeLessThan(0.4);
+    expect(savedChanges[0]!.yRatio).toBeGreaterThan(0.9);
+
+    runtime.dispose();
   });
 });

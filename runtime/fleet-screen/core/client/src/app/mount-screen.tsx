@@ -44,6 +44,7 @@ import { bindDesktopShellUpdateSlot } from "../integration/desktop-shell-update.
 import { FeatureRegistryProvider, loadFeatureRegistry, type FeatureRegistry } from "../integration/feature-registry.js";
 import { bindMobileAppearanceSlots, installMobileAppearance, useMobileAppearance } from "../integration/mobile-appearance-store.js";
 import { dismissPopupsForStopOverlay, installModalOpenMarker } from "../integration/modal-open-marker.js";
+import { syncSelectedCommodoreInConsole } from "../integration/world-bridge.js";
 import { ScreenPopupLayerProvider } from "../integration/screen-popup-layer.js";
 import { ensureServerObjectiveArchiveInstalled, notifyObjectiveArchiveActiveServerChanged } from "../integration/objective-archive.js";
 import { cancelPendingSwitchGlobalReconnect, ensureServerSseConnected, notifySseActiveServerChanged } from "../integration/objective-records-sse.js";
@@ -1033,6 +1034,15 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMo
   installMobileAppearance();
   installModalOpenMarker();
   cleanups.push(syncTitleBarToDocument(slots.shell.window?.titleBar ?? null));
+  if (slots.shell.companion?.onFocusCommodore) {
+    cleanups.push(slots.shell.companion.onFocusCommodore((commodoreId) => {
+      const home = slots.connections.home;
+      if (home && serverRegistry.activeId.get() !== home.id) {
+        serverRegistry.select(home.id);
+      }
+      syncSelectedCommodoreInConsole(commodoreId);
+    }));
+  }
 
   let boundActiveStore = serverRegistry.getActive();
   if (boundActiveStore !== null) {

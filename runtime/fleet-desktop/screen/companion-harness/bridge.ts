@@ -3,7 +3,10 @@ import {
   type CompanionAppearanceInvalidationKind,
   type WorldCommodoreGifts,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import type { CompanionWorkArea } from "@fleet-console/screen/companion";
+import type {
+  CompanionSavedActorPosition,
+  CompanionWorkArea,
+} from "@fleet-console/screen/companion";
 
 import type {
   CompanionChatTargetChangedPayload,
@@ -36,6 +39,7 @@ export interface HarnessBridgeSnapshot {
   readonly pointerPassthrough: boolean;
   readonly lastExternalPointer: CompanionPointerChangedPayload | null;
   readonly commodoreGifts: WorldCommodoreGifts;
+  readonly actorPositions: Readonly<Record<string, CompanionSavedActorPosition>>;
 }
 
 export interface HarnessBridgeOptions {
@@ -99,6 +103,7 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
   let pointerPassthrough = true;
   let lastExternalPointer: CompanionPointerChangedPayload | null = null;
   let commodoreGifts: WorldCommodoreGifts = {};
+  let actorPositions: Readonly<Record<string, CompanionSavedActorPosition>> = {};
 
   const getSnapshot = (): HarnessBridgeSnapshot => ({
     selectionRequests: [...selectionRequests],
@@ -110,6 +115,7 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
     pointerPassthrough,
     lastExternalPointer,
     commodoreGifts,
+    actorPositions,
   });
 
   const notifySnapshot = (): void => {
@@ -189,6 +195,18 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
         });
         return { ok: true, record };
       },
+      async saveActorPosition(args) {
+        actorPositions = {
+          ...actorPositions,
+          [args.commodoreId]: {
+            xRatio: args.xRatio,
+            yRatio: args.yRatio,
+            snappedEdge: args.snappedEdge,
+          },
+        };
+        notifySnapshot();
+        return { ok: true };
+      },
     },
     on: {
       companionStateChanged: stateChanged.subscribe,
@@ -246,6 +264,7 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
       pointerPassthrough = true;
       lastExternalPointer = null;
       commodoreGifts = {};
+      actorPositions = {};
       commodoreGiftsChanged.emit({ commodoreGifts: {} });
       notifySnapshot();
     },

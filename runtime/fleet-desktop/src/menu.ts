@@ -2,6 +2,15 @@ import type { Menu, MenuItemConstructorOptions } from "electron";
 
 import type { NativeUpdateActions } from "./update-controller.js";
 
+export interface NativeCompanionMenuActions {
+  readonly isEnabled: () => boolean;
+  readonly isOverlayVisible: () => boolean;
+  readonly toggleEnabled: () => void;
+  readonly toggleSession: () => void;
+  readonly listDisplays?: () => readonly { readonly id: number; readonly label: string; readonly active: boolean }[];
+  readonly selectDisplay?: (displayId: number) => void;
+}
+
 export interface ApplicationMenuActions {
   readonly show: () => void;
   readonly quit: () => void;
@@ -12,6 +21,40 @@ export interface ApplicationMenuActions {
   readonly reloadConsole: () => void;
   readonly consoleReady: () => boolean;
   readonly updates: NativeUpdateActions;
+  readonly companion?: NativeCompanionMenuActions;
+}
+
+export function buildCompanionMenuItems(companion?: NativeCompanionMenuActions): MenuItemConstructorOptions[] {
+  if (!companion) return [];
+  const enabled = companion.isEnabled();
+  const overlayVisible = companion.isOverlayVisible();
+  const items: MenuItemConstructorOptions[] = [
+    {
+      label: "Desktop Companion",
+      type: "checkbox",
+      checked: enabled,
+      click: companion.toggleEnabled,
+    },
+  ];
+  if (enabled) {
+    items.push({
+      label: overlayVisible ? "Return to Fleet Console" : "Enter Desktop Companion",
+      click: companion.toggleSession,
+    });
+    const displays = companion.listDisplays?.() ?? [];
+    if (displays.length > 1 && companion.selectDisplay) {
+      items.push({
+        label: "Companion Display",
+        submenu: displays.map((display) => ({
+          label: display.label,
+          type: "radio" as const,
+          checked: display.active,
+          click: () => companion.selectDisplay?.(display.id),
+        })),
+      });
+    }
+  }
+  return items;
 }
 
 interface MenuBarHost {
@@ -30,11 +73,13 @@ export function installApplicationMenu(MenuCtor: typeof Menu, actions: Applicati
     window?.setMenuBarVisibility?.(false);
     return;
   }
+  const companionItems = buildCompanionMenuItems(actions.companion);
   const template: MenuItemConstructorOptions[] = [
     {
       role: "appMenu",
       submenu: [
         { label: "Show", click: actions.show },
+        ...(companionItems.length > 0 ? [{ type: "separator" as const }, ...companionItems] : []),
         { type: "separator" },
         ...buildUpdateMenuItems(actions),
         { type: "separator" },

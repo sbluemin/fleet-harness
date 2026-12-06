@@ -43,6 +43,25 @@ export type CompanionRenderState =
 
 export type CompanionSnapEdge = "left" | "right" | "top" | "bottom";
 
+export interface CompanionSavedActorPosition {
+  readonly xRatio: number;
+  readonly yRatio: number;
+  readonly snappedEdge: CompanionSnapEdge | null;
+}
+
+export interface CompanionActorPositionChange extends CompanionSavedActorPosition {
+  readonly commodoreId: string;
+}
+
+export interface CompanionOverlayMarker {
+  readonly commodoreId: string;
+  readonly name: string;
+  readonly xRatio: number;
+  readonly yRatio: number;
+  readonly needsAttention: boolean;
+  readonly isHovered: boolean;
+}
+
 export type CompanionBehaviorKind =
   | "idle"
   | "walk"
@@ -95,6 +114,8 @@ export interface CompanionRenderPerfStats {
   readonly rafTicks: number;
   readonly rafActive: boolean;
   readonly renderState: CompanionRenderState;
+  readonly idleThrottled: boolean;
+  readonly targetFps: number;
   readonly visible: boolean;
   readonly paused: boolean;
   readonly actorCount: number;
@@ -142,4 +163,5 @@ export interface CompanionHostTransport {
 export interface CompanionOverlayHostCallbacks {
   readonly onPointerPassthroughChange?: ((passthrough: boolean) => void) | undefined;
   readonly onSelectCommodore?: ((selection: CompanionActorSelection) => void) | undefined;
+  readonly onActorPositionChange?: ((change: CompanionActorPositionChange) => void) | undefined;
 }

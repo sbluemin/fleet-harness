@@ -10,6 +10,8 @@ import {
   type CompanionOpenMainWindowInput,
   type CompanionOverlayBootstrapData,
   type CompanionOverlayPointerState,
+  type CompanionSaveActorPositionInput,
+  type CompanionSavedActorPosition,
   type CompanionSelectCommodoreInput,
   type CompanionStateSnapshot,
   type CompanionWorkArea,
@@ -18,6 +20,7 @@ import {
 import { DESKTOP_COMPANION_CHAT_URL, DESKTOP_COMPANION_OVERLAY_URL } from "./app-scheme.js";
 import type { CompanionStateStore } from "./desktop-state.js";
 import type { BridgeWebContents, ScreenBridge } from "./screen-bridge.js";
+import { resolveCompanionChatBackgroundColor } from "./window-policy.js";
 
 /**
  * 데스크톱 컴패니언 창·수명주기·클릭 통과·채팅 포커스 제어기 (`src/companion-controller.ts`).
@@ -77,6 +80,7 @@ export interface CompanionChatWindowLike {
   getBounds(): CompanionBounds;
   setMinimumSize(width: number, height: number): void;
   setBounds(bounds: CompanionBounds): void;
+  setBackgroundColor?(color: string): void;
   setAlwaysOnTop(flag: boolean, level?: "floating" | "screen-saver"): void;
   setVisibleOnAllWorkspaces?(
     visible: boolean,
@@ -92,8 +96,17 @@ export interface CompanionChatWindowLike {
   once(event: string, listener: (...args: unknown[]) => void): unknown;
 }
 
+export interface CompanionDisplayInfo {
+  readonly id: number;
+  readonly label?: string;
+  readonly primary: boolean;
+  readonly workArea: CompanionWorkArea;
+}
+
 export interface CompanionDisplaySource {
   getPrimaryWorkArea(): CompanionWorkArea;
+  getAllDisplays?(): readonly CompanionDisplayInfo[];
+  getDisplayMatching?(bounds: CompanionBounds): CompanionDisplayInfo | null;
   getCursorScreenPoint?(): { readonly x: number; readonly y: number };
   subscribe(listener: () => void): () => void;
 }
@@ -109,10 +122,12 @@ export interface CompanionControllerDeps {
   readonly readHomeCommodoreGifts?: (homeConnectionId: string | null) => WorldCommodoreGifts;
   readonly displays: CompanionDisplaySource;
   readonly createOverlayWindow: (workArea: CompanionWorkArea) => CompanionOverlayWindowLike;
-  readonly createChatWindow: (bounds: CompanionBounds) => CompanionChatWindowLike;
+  readonly createChatWindow: (bounds: CompanionBounds, theme: "dark" | "light") => CompanionChatWindowLike;
   readonly hideMainWindow: () => void;
   readonly showMainWindow: (commodoreId?: string) => void | Promise<unknown>;
+  readonly getMainWindowBounds?: () => CompanionBounds | null;
   readonly getBridge: () => ScreenBridge | null;
+  readonly onStateChanged?: () => void;
   readonly pointerPollIntervalMs?: number;
   readonly log?: (message: string) => void;
 }
@@ -123,9 +138,13 @@ export interface CompanionController {
   getOverlayBootstrapData(): CompanionOverlayBootstrapData;
   getChatBootstrapData(): CompanionChatBootstrapData;
   setEnabled(enabled: boolean): CompanionStateSnapshot;
+  toggleEnabled(): CompanionStateSnapshot;
   enter(): { readonly ok: true };
   setPointerPassthrough(passthrough: boolean): { readonly ok: true };
   selectCommodore(input: CompanionSelectCommodoreInput): { readonly ok: true };
+  saveActorPosition(input: CompanionSaveActorPositionInput): { readonly ok: true };
+  listDisplays(): readonly { readonly id: number; readonly label: string; readonly active: boolean }[];
+  selectDisplay(displayId: number): { readonly ok: true };
   closeChat(): { readonly ok: true };
   openMainWindow(input?: CompanionOpenMainWindowInput): { readonly ok: true };
   setMainWindowVisible(visible: boolean): void;
@@ -223,7 +242,18 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   // 허용은 영속하지만 진입은 현재 실행에서만 유효하다.
   let sessionActive = false;
   let preferredSize = prefs.chatSize ?? { width: COMPANION_CHAT_DEFAULT_WIDTH, height: COMPANION_CHAT_DEFAULT_HEIGHT };
-  const savePrefs = (): void => deps.store.save({ enabled, chatSize: preferredSize });
+  let pinnedDisplayId: number | undefined = prefs.displayId;
+  let activeDisplayId: number | undefined = prefs.displayId;
+  const actorPositions: Record<string, CompanionSavedActorPosition> = { ...(prefs.actorPositions ?? {}) };
+  const savePrefs = (): void => {
+    const hasPositions = Object.keys(actorPositions).length > 0;
+    deps.store.save({
+      enabled,
+      chatSize: preferredSize,
+      ...(pinnedDisplayId !== undefined ? { displayId: pinnedDisplayId } : {}),
+      ...(hasPositions ? { actorPositions: { ...actorPositions } } : {}),
+    });
+  };
   let locale = deps.initialLocale;
   let theme: "dark" | "light" = deps.initialTheme;
   let homeConnectionId = deps.initialHomeConnectionId;
@@ -231,7 +261,41 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let commodoreGifts: WorldCommodoreGifts = sanitizeWorldCommodoreGifts(
     deps.initialCommodoreGifts ?? deps.readHomeCommodoreGifts?.(homeConnectionId) ?? {},
   );
-  let workArea = normalizeWorkArea(deps.displays.getPrimaryWorkArea());
+
+  const resolveActiveWorkArea = (preferMainWindowDisplay = false): CompanionWorkArea => {
+    const allDisplays = deps.displays.getAllDisplays?.() ?? [];
+    if (allDisplays.length > 0) {
+      if (pinnedDisplayId !== undefined) {
+        const pinned = allDisplays.find((d) => d.id === pinnedDisplayId);
+        if (pinned) {
+          activeDisplayId = pinned.id;
+          return normalizeWorkArea(pinned.workArea);
+        }
+      }
+      if (preferMainWindowDisplay && deps.getMainWindowBounds && deps.displays.getDisplayMatching) {
+        const mainBounds = deps.getMainWindowBounds();
+        if (mainBounds) {
+          const matched = deps.displays.getDisplayMatching(mainBounds);
+          if (matched) {
+            activeDisplayId = matched.id;
+            return normalizeWorkArea(matched.workArea);
+          }
+        }
+      }
+      if (activeDisplayId !== undefined) {
+        const current = allDisplays.find((d) => d.id === activeDisplayId);
+        if (current) {
+          return normalizeWorkArea(current.workArea);
+        }
+      }
+      const primary = allDisplays.find((d) => d.primary) ?? allDisplays[0]!;
+      activeDisplayId = primary.id;
+      return normalizeWorkArea(primary.workArea);
+    }
+    return normalizeWorkArea(deps.displays.getPrimaryWorkArea());
+  };
+
+  let workArea = resolveActiveWorkArea(false);
 
   let overlayWindow: CompanionOverlayWindowLike | null = null;
   let detachOverlayBridge: (() => void) | null = null;
@@ -271,6 +335,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   const emitStateChanged = (): void => {
     deps.getBridge()?.emit("companion.stateChanged", currentState());
+    deps.onStateChanged?.();
   };
 
   const emitChatTargetChanged = (): void => {
@@ -386,27 +451,30 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   const handleDisplayMetricsChanged = (): void => {
-    const next = normalizeWorkArea(deps.displays.getPrimaryWorkArea());
-    if (sameWorkArea(workArea, next)) return;
-    workArea = next;
-    if (overlayWindow && !overlayWindow.isDestroyed()) {
-      overlayWindow.setBounds({
-        x: workArea.x,
-        y: workArea.y,
-        width: workArea.width,
-        height: workArea.height,
-      });
+    const next = resolveActiveWorkArea(false);
+    const changed = !sameWorkArea(workArea, next);
+    if (changed) {
+      workArea = next;
+      if (overlayWindow && !overlayWindow.isDestroyed()) {
+        overlayWindow.setBounds({
+          x: workArea.x,
+          y: workArea.y,
+          width: workArea.width,
+          height: workArea.height,
+        });
+      }
+      if (chatWindow && !chatWindow.isDestroyed() && chatOpen) {
+        const bounds = computeCompanionChatBounds(workArea, selectedAnchor, preferredSize);
+        chatWindow.setMinimumSize(Math.min(bounds.width, COMPANION_CHAT_MIN_WIDTH), Math.min(bounds.height, COMPANION_CHAT_MIN_HEIGHT));
+        chatWindow.setBounds(bounds);
+      }
+      emitDisplayChanged();
+      if (overlayPointerTimer !== null) {
+        lastEmittedPointer = null;
+        pollOverlayPointer();
+      }
     }
-    if (chatWindow && !chatWindow.isDestroyed() && chatOpen) {
-      const bounds = computeCompanionChatBounds(workArea, selectedAnchor, preferredSize);
-      chatWindow.setMinimumSize(Math.min(bounds.width, COMPANION_CHAT_MIN_WIDTH), Math.min(bounds.height, COMPANION_CHAT_MIN_HEIGHT));
-      chatWindow.setBounds(bounds);
-    }
-    emitDisplayChanged();
-    if (overlayPointerTimer !== null) {
-      lastEmittedPointer = null;
-      pollOverlayPointer();
-    }
+    deps.onStateChanged?.();
   };
 
   const ensureDisplaySubscription = (): void => {
@@ -465,7 +533,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   const ensureOverlayWindow = (): void => {
     if (!sessionActive || quitting || disposed) return;
-    workArea = normalizeWorkArea(deps.displays.getPrimaryWorkArea());
+    workArea = resolveActiveWorkArea(true);
     ensureDisplaySubscription();
 
     if (overlayWindow && !overlayWindow.isDestroyed()) {
@@ -576,11 +644,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   const ensureAndShowChatWindow = (): void => {
     if (!sessionActive || quitting || disposed || !chatOpen || !selectedCommodoreId) return;
-    workArea = normalizeWorkArea(deps.displays.getPrimaryWorkArea());
+    workArea = resolveActiveWorkArea(false);
     const bounds = computeCompanionChatBounds(workArea, selectedAnchor, preferredSize);
 
     if (!chatWindow || chatWindow.isDestroyed()) {
-      const created = deps.createChatWindow(bounds);
+      const created = deps.createChatWindow(bounds, theme);
       chatWindow = created;
       chatLoaded = false;
 
@@ -641,6 +709,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         deps.log?.(`companion chat load failed: ${error instanceof Error ? error.message : String(error)}`);
       });
     } else {
+      chatWindow.setBackgroundColor?.(resolveCompanionChatBackgroundColor(theme));
       chatWindow.setBounds(bounds);
     }
 
@@ -692,6 +761,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         chatOpen,
         selectedCommodoreId,
         commodoreGifts: { ...commodoreGifts },
+        ...(Object.keys(actorPositions).length > 0 ? { actorPositions: { ...actorPositions } } : {}),
       };
     },
 
@@ -726,6 +796,30 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       return currentState();
     },
 
+    toggleEnabled(): CompanionStateSnapshot {
+      if (enabled) {
+        enabled = false;
+        savePrefs();
+        sessionActive = false;
+        teardownWindowsForDisableOrQuit(true);
+        return currentState();
+      }
+      enabled = true;
+      savePrefs();
+      if (!mainWindowVisible && !sessionActive && !disposed && !quitting) {
+        sessionActive = true;
+        try {
+          ensureOverlayWindow();
+        } catch (error) {
+          sessionActive = false;
+          teardownWindowsForDisableOrQuit(true);
+          throw error;
+        }
+      }
+      emitStateChanged();
+      return currentState();
+    },
+
     enter() {
       if (enabled && !sessionActive && !disposed && !quitting) {
         sessionActive = true;
@@ -756,12 +850,68 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (!sessionActive || quitting || disposed) {
         return { ok: true };
       }
+      const hadOpenChat = chatOpen && chatWindow !== null && !chatWindow.isDestroyed() && chatWindow.isVisible();
       // 창 생성/로드 전에 권위 상태를 먼저 갱신해 첫 선택·재선택 부트스트랩 경합을 제거한다.
       chatOpen = true;
       selectedCommodoreId = input.commodoreId;
-      selectedAnchor = { x: input.anchor.x, y: input.anchor.y };
+      if (input.anchor) {
+        selectedAnchor = { x: input.anchor.x, y: input.anchor.y };
+      } else if (!hadOpenChat) {
+        selectedAnchor = null;
+      }
       selectedDisplayLabel = input.displayLabel ?? null;
+      if (hadOpenChat && !input.anchor) {
+        // 채팅창 헤더 스위처 전환 시 창 위치를 튀기지 않고 대상만 즉시 바꾼다.
+        emitChatTargetChanged();
+        emitStateChanged();
+        return { ok: true };
+      }
       ensureAndShowChatWindow();
+      return { ok: true };
+    },
+
+    saveActorPosition(input: CompanionSaveActorPositionInput): { readonly ok: true } {
+      actorPositions[input.commodoreId] = {
+        xRatio: Math.min(1, Math.max(0, input.xRatio)),
+        yRatio: Math.min(1, Math.max(0, input.yRatio)),
+        snappedEdge: input.snappedEdge,
+      };
+      // 상한(64) 초과 시 가장 오래된 항목부터 정리한다.
+      const keys = Object.keys(actorPositions);
+      if (keys.length > 64) {
+        for (const staleKey of keys.slice(0, keys.length - 64)) {
+          delete actorPositions[staleKey];
+        }
+      }
+      savePrefs();
+      return { ok: true };
+    },
+
+    listDisplays(): readonly { readonly id: number; readonly label: string; readonly active: boolean }[] {
+      const allDisplays = deps.displays.getAllDisplays?.() ?? [];
+      if (allDisplays.length === 0) return [];
+      const currentId = activeDisplayId ?? pinnedDisplayId ?? allDisplays.find((d) => d.primary)?.id ?? allDisplays[0]!.id;
+      return allDisplays.map((display, index) => {
+        const suffix = display.primary ? " (Primary)" : "";
+        const baseLabel = display.label && display.label.trim().length > 0
+          ? display.label.trim()
+          : `Display ${index + 1}`;
+        return {
+          id: display.id,
+          label: `${baseLabel}${suffix} — ${Math.round(display.workArea.width)}×${Math.round(display.workArea.height)}`,
+          active: display.id === currentId,
+        };
+      });
+    },
+
+    selectDisplay(displayId: number): { readonly ok: true } {
+      const allDisplays = deps.displays.getAllDisplays?.() ?? [];
+      const matched = allDisplays.find((d) => d.id === displayId);
+      if (!matched) return { ok: true };
+      pinnedDisplayId = matched.id;
+      activeDisplayId = matched.id;
+      savePrefs();
+      handleDisplayMetricsChanged();
       return { ok: true };
     },
 
@@ -809,6 +959,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     setTheme(nextTheme: "dark" | "light"): void {
       if (theme === nextTheme) return;
       theme = nextTheme;
+      if (chatWindow && !chatWindow.isDestroyed()) {
+        chatWindow.setBackgroundColor?.(resolveCompanionChatBackgroundColor(theme));
+      }
       deps.getBridge()?.emit("companion.themeChanged", { theme });
     },
 
@@ -856,20 +1009,41 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
 export function createElectronCompanionDisplaySource(
   screenApi: Pick<Screen, "getPrimaryDisplay" | "on" | "removeListener">
-    & Partial<Pick<Screen, "getCursorScreenPoint">>,
+    & Partial<Pick<Screen, "getCursorScreenPoint" | "getAllDisplays" | "getDisplayMatching">>,
 ): CompanionDisplaySource {
-  const readPrimary = (): CompanionWorkArea => {
-    const display: Display = screenApi.getPrimaryDisplay();
-    return {
-      x: display.workArea.x,
-      y: display.workArea.y,
-      width: display.workArea.width,
-      height: display.workArea.height,
-      scaleFactor: display.scaleFactor,
-    };
-  };
+  const toWorkArea = (display: Display): CompanionWorkArea => ({
+    x: display.workArea.x,
+    y: display.workArea.y,
+    width: display.workArea.width,
+    height: display.workArea.height,
+    scaleFactor: display.scaleFactor,
+  });
+  const toInfo = (display: Display, primaryId: number): CompanionDisplayInfo => ({
+    id: display.id,
+    ...(typeof display.label === "string" && display.label.length > 0 ? { label: display.label } : {}),
+    primary: display.id === primaryId,
+    workArea: toWorkArea(display),
+  });
+  const readPrimary = (): CompanionWorkArea => toWorkArea(screenApi.getPrimaryDisplay());
   return {
     getPrimaryWorkArea: readPrimary,
+    ...(typeof screenApi.getAllDisplays === "function"
+      ? {
+          getAllDisplays: () => {
+            const primaryId = screenApi.getPrimaryDisplay().id;
+            return screenApi.getAllDisplays!().map((display) => toInfo(display, primaryId));
+          },
+        }
+      : {}),
+    ...(typeof screenApi.getDisplayMatching === "function"
+      ? {
+          getDisplayMatching: (bounds: CompanionBounds) => {
+            const primaryId = screenApi.getPrimaryDisplay().id;
+            const matched = screenApi.getDisplayMatching!(bounds);
+            return matched ? toInfo(matched, primaryId) : null;
+          },
+        }
+      : {}),
     ...(typeof screenApi.getCursorScreenPoint === "function"
       ? {
           getCursorScreenPoint: () => {

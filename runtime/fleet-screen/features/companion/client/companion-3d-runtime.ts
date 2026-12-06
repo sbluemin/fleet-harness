@@ -31,9 +31,11 @@ import type {
   CompanionActorSelection,
   CompanionActorSpec,
   CompanionOverlayHostCallbacks,
+  CompanionOverlayMarker,
   CompanionRendererInfoSnapshot,
   CompanionRenderPerfStats,
   CompanionRenderState,
+  CompanionSavedActorPosition,
   CompanionWorkArea,
 } from "../shared/companion-types.js";
 import {
@@ -67,6 +69,9 @@ const MAX_DPR = 2;
 const MIN_ACTOR_SCALE = 0.32 / COMPANION_SIZE_DIVISOR;
 const MAX_ACTOR_SCALE = 0.88 / COMPANION_SIZE_DIVISOR;
 export const COMPANION_DRAG_THRESHOLD_PX = 6;
+export const COMPANION_IDLE_TARGET_FPS = 12;
+export const COMPANION_IDLE_FRAME_INTERVAL_MS = Math.round(1000 / COMPANION_IDLE_TARGET_FPS);
+export const COMPANION_ACTIVE_TARGET_FPS = 60;
 
 /**
  * 작업 영역 크기에 대응하는 3D 몽글 리그 실제 배율(1차 기준의 선형 약 1/2.5).
@@ -84,6 +89,7 @@ export interface CompanionActorProjection {
   readonly hitX: number;
   readonly hitY: number;
   readonly hitRadius: number;
+  readonly topY?: number | undefined;
 }
 
 export interface CompanionSceneRendererAdapter {
@@ -116,6 +122,7 @@ export interface Companion3dRuntimeOptions {
   readonly roamConfig?: CompanionRoamConfig | undefined;
   readonly callbacks?: CompanionOverlayHostCallbacks | undefined;
   readonly onDragStateChange?: ((dragging: boolean) => void) | undefined;
+  readonly onOverlayMarkersChange?: ((markers: readonly CompanionOverlayMarker[]) => void) | undefined;
   /** 테스트에서 WebGL 없는 Node 환경으로 동일 스케줄러·카운터를 검증할 때만 주입한다. */
   readonly createRendererAdapter?: ((canvas: HTMLCanvasElement, initialArea: CompanionWorkArea) => CompanionSceneRendererAdapter) | undefined;
   readonly requestAnimationFrameImpl?: ((cb: FrameRequestCallback) => number) | undefined;
@@ -129,6 +136,7 @@ export interface Companion3dRuntimeOptions {
 export interface Companion3dRuntimeHandle {
   syncActors(specs: readonly CompanionActorSpec[]): void;
   setWorkArea(area: CompanionWorkArea): void;
+  setSavedActorPositions(positions: Readonly<Record<string, CompanionSavedActorPosition>> | undefined): void;
   setTheme(theme: "dark" | "light"): void;
   setFuzz(fuzz: number): void;
   setVisible(visible: boolean): void;
@@ -380,7 +388,7 @@ function createThreeCompanionRendererAdapter(
         const topY = (-topScratch.y * 0.5 + 0.5) * height;
         const halfH = Math.abs(hitY - topY);
         const hitRadius = Math.max(22, Math.min(30, Math.round(halfH * 1.3)));
-        projections.set(pose.spec.commodoreId, { hitX, hitY, hitRadius });
+        projections.set(pose.spec.commodoreId, { hitX, hitY, hitRadius, topY });
       }
 
       renderer.info.reset();
@@ -448,6 +456,8 @@ export function createCompanion3dRuntime(
   let framesRendered = 0;
   let rafTicks = 0;
   let lastRenderAt = 0;
+  let idleThrottled = false;
+  let lastHasActiveTransition = false;
   let renderState: CompanionRenderState = hostVisible && !documentHidden && !paused ? "empty-stopped" : "hidden-stopped";
   let lastRendererInfo: CompanionRendererInfoSnapshot = {
     calls: 0,
@@ -457,6 +467,7 @@ export function createCompanion3dRuntime(
     programs: 0,
   };
   let projectedHitMap: ReadonlyMap<string, CompanionActorProjection> = new Map();
+  let lastEmittedMarkersKey = "";
 
   let pointerPassthrough = true;
   let lastPointerPos: { readonly x: number; readonly y: number } | null = null;
@@ -494,7 +505,49 @@ export function createCompanion3dRuntime(
       hitX: pose.hitX,
       hitY: pose.hitY,
       hitRadius: pose.hitRadius,
+      topY: pose.hitY - pose.hitRadius * 0.85,
     };
+  };
+
+  const emitOverlayMarkers = (clear = false): void => {
+    if (!options.onOverlayMarkersChange) return;
+    if (clear || !isEffectivelyVisible()) {
+      if (lastEmittedMarkersKey !== "") {
+        lastEmittedMarkersKey = "";
+        options.onOverlayMarkersChange([]);
+      }
+      return;
+    }
+    const poses = simulation.getActorPoses();
+    const width = Math.max(1, simulation.workArea.width);
+    const height = Math.max(1, simulation.workArea.height);
+    const markers: CompanionOverlayMarker[] = [];
+    let key = "";
+    for (let i = 0; i < poses.length; i += 1) {
+      const pose = poses[i]!;
+      const isHovered = pose.isHovered && !pose.dragging;
+      const needsAttention = pose.spec.needsAttention;
+      if (!needsAttention && !isHovered) continue;
+      const proj = resolveProjectedHit(pose);
+      const rawTopY = proj.topY ?? (proj.hitY - proj.hitRadius * 0.85);
+      const qx = Math.round(Math.max(0, Math.min(width, proj.hitX)) * 2) / 2;
+      const qy = Math.round(Math.max(0, Math.min(height, rawTopY)) * 2) / 2;
+      const xRatio = qx / width;
+      const yRatio = qy / height;
+      markers.push({
+        commodoreId: pose.spec.commodoreId,
+        name: pose.spec.name,
+        xRatio,
+        yRatio,
+        needsAttention,
+        isHovered,
+      });
+      key += `${pose.spec.commodoreId}:${pose.spec.name}:${qx}:${qy}:${needsAttention ? 1 : 0}:${isHovered ? 1 : 0}|`;
+    }
+    if (key !== lastEmittedMarkersKey) {
+      lastEmittedMarkersKey = key;
+      options.onOverlayMarkersChange(markers);
+    }
   };
 
   const pickPoseAt = (clientX: number, clientY: number): CompanionActorPoseState | null => {
@@ -523,6 +576,7 @@ export function createCompanion3dRuntime(
     const nextHoverId = hitPose ? hitPose.spec.commodoreId : null;
     if (simulation.setHoveredCommodore(nextHoverId)) {
       dirty = true;
+      emitOverlayMarkers();
       if (scheduleOnChange) {
         ensureFrameScheduled();
       }
@@ -590,8 +644,28 @@ export function createCompanion3dRuntime(
     });
     lastRendererInfo = result.info;
     projectedHitMap = result.projections;
+    lastHasActiveTransition = result.hasActiveTransition === true;
     framesRendered += 1;
     lastRenderAt = nowMs;
+    emitOverlayMarkers();
+  };
+
+  const canThrottleIdle = (): boolean =>
+    !dirty
+    && !simulation.hasActiveMotion()
+    && activeGesture === null
+    && simulation.getHoveredCommodoreId() === null
+    && !lastHasActiveTransition;
+
+  const ensureIdleRoamTimerScheduled = (): void => {
+    if (roamTimer === null && activeGesture === null) {
+      if (!hasStartedFirstRoam) {
+        hasStartedFirstRoam = true;
+        scheduleRoamTimer(initialRoamDelayMs, true);
+      } else {
+        scheduleRoamTimer(simulation.nextRestDelayMs(), false);
+      }
+    }
   };
 
   const tick = (frameTimeMs: number): void => {
@@ -600,7 +674,9 @@ export function createCompanion3dRuntime(
 
     if (!isEffectivelyVisible()) {
       clearRoamTimer();
+      idleThrottled = false;
       renderState = "hidden-stopped";
+      emitOverlayMarkers(true);
       return;
     }
 
@@ -613,13 +689,27 @@ export function createCompanion3dRuntime(
       if (dirty) renderSingleFrame(sampleMs); // Clear the last silhouette and release its rig.
       dirty = false;
       lastTickMs = 0;
+      idleThrottled = false;
+      lastHasActiveTransition = false;
       clearRoamTimer();
       renderState = "empty-stopped";
+      emitOverlayMarkers(true);
       return;
     }
 
-    // Body animation follows the display clock, not the (much slower) next-behavior timer.
-    // A stationary World rig still breathes, blinks and interpolates its current pose.
+    // 모든 몽글이 정지·호흡만 하는 유휴 구간에서는 저FPS(COMPANION_IDLE_FRAME_INTERVAL_MS)로
+    // WebGL 렌더 횟수를 줄이고, 이동·호버·드래그·전환·데이터 변경 시 즉시 60fps로 복귀한다.
+    if (canThrottleIdle() && framesRendered > 0 && lastRenderAt > 0) {
+      const sinceLastRenderMs = sampleMs - lastRenderAt;
+      if (sinceLastRenderMs >= 0 && sinceLastRenderMs < COMPANION_IDLE_FRAME_INTERVAL_MS) {
+        idleThrottled = true;
+        renderState = "idle-animating";
+        ensureIdleRoamTimerScheduled();
+        ensureFrameScheduled();
+        return;
+      }
+    }
+
     const stepped = dtSec > 0 && simulation.hasActiveMotion() && simulation.step(dtSec);
     const updateHit = stepped || dirty;
     dirty = false;
@@ -628,18 +718,17 @@ export function createCompanion3dRuntime(
       updatePointerHitAt(lastPointerPos.x, lastPointerPos.y, false);
     }
     if (simulation.hasActiveMotion()) {
+      idleThrottled = false;
       renderState = simulation.getMovingCount() > 0 ? "moving" : "transition";
       clearRoamTimer();
+    } else if (lastHasActiveTransition) {
+      idleThrottled = false;
+      renderState = "transition";
+      ensureIdleRoamTimerScheduled();
     } else {
+      idleThrottled = canThrottleIdle();
       renderState = "idle-animating";
-      if (roamTimer === null && activeGesture === null) {
-        if (!hasStartedFirstRoam) {
-          hasStartedFirstRoam = true;
-          scheduleRoamTimer(initialRoamDelayMs, true);
-        } else {
-          scheduleRoamTimer(simulation.nextRestDelayMs(), false);
-        }
-      }
+      ensureIdleRoamTimerScheduled();
     }
     ensureFrameScheduled();
   };
@@ -677,8 +766,10 @@ export function createCompanion3dRuntime(
       abortActiveGesture(false);
       stopRaf();
       clearRoamTimer();
+      idleThrottled = false;
       renderState = "hidden-stopped";
       setPassthrough(true);
+      emitOverlayMarkers(true);
       return;
     }
     dirty = true;
@@ -738,11 +829,20 @@ export function createCompanion3dRuntime(
       };
     });
 
+    const targetFps =
+      renderState === "hidden-stopped" || renderState === "empty-stopped"
+        ? 0
+        : idleThrottled
+          ? COMPANION_IDLE_TARGET_FPS
+          : COMPANION_ACTIVE_TARGET_FPS;
+
     return {
       framesRendered,
       rafTicks,
       rafActive: rafId !== 0,
       renderState,
+      idleThrottled,
+      targetFps,
       visible: hostVisible && !documentHidden,
       paused,
       actorCount: simulation.getActorCount(),
@@ -791,6 +891,13 @@ export function createCompanion3dRuntime(
         dirty = true;
         ensureFrameScheduled();
       }
+    },
+
+    setSavedActorPositions(positions) {
+      if (disposed) return;
+      if (!simulation.setSavedActorPositions(positions)) return;
+      dirty = true;
+      ensureFrameScheduled();
     },
 
     setTheme(nextTheme) {
@@ -912,8 +1019,16 @@ export function createCompanion3dRuntime(
       lastPointerPos = { x: clientX, y: clientY };
 
       if (gesture.dragging) {
-        simulation.endDrag(gesture.commodoreId);
+        const dragResult = simulation.endDrag(gesture.commodoreId);
         options.onDragStateChange?.(false);
+        if (dragResult) {
+          options.callbacks?.onActorPositionChange?.({
+            commodoreId: dragResult.commodoreId,
+            xRatio: dragResult.xRatio,
+            yRatio: dragResult.yRatio,
+            snappedEdge: dragResult.snappedEdge,
+          });
+        }
         dirty = true;
         ensureFrameScheduled();
         updatePointerHitAt(clientX, clientY, false);
@@ -956,6 +1071,7 @@ export function createCompanion3dRuntime(
       lastPointerPos = null;
       if (simulation.setHoveredCommodore(null)) {
         dirty = true;
+        emitOverlayMarkers();
         ensureFrameScheduled();
       }
       setPassthrough(true);
@@ -978,6 +1094,7 @@ export function createCompanion3dRuntime(
         lastPointerPos = null;
         if (simulation.setHoveredCommodore(null)) {
           dirty = true;
+          emitOverlayMarkers();
           ensureFrameScheduled();
         }
         setPassthrough(true);
@@ -1081,7 +1198,9 @@ export function createCompanion3dRuntime(
       activeGesture = null;
       stopRaf();
       clearRoamTimer();
+      idleThrottled = false;
       setPassthrough(true);
+      emitOverlayMarkers(true);
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", onVisibilityChange);
       }

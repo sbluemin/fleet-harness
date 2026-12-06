@@ -27,3 +27,107 @@
 .companion-overlay-stage[data-companion-dragging="true"] .companion-overlay-canvas {
   cursor: grabbing;
 }
+
+/* P1: 주의 시그널 초소형 배지 및 호버 이름표 레이어 (항상 클릭 통과 유지). */
+.companion-overlay-markers {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.companion-overlay-marker {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  transform: translate(-50%, -100%);
+  margin-top: -4px;
+  pointer-events: none;
+  will-change: left, right, top;
+}
+
+.companion-overlay-marker[data-edge-x="left"] {
+  align-items: flex-start;
+  transform: translate(0, -100%);
+}
+
+.companion-overlay-marker[data-edge-x="right"] {
+  align-items: flex-end;
+  transform: translate(0, -100%);
+}
+
+.companion-overlay-marker[data-edge-y="below"] {
+  flex-direction: column-reverse;
+  margin-top: 4px;
+  transform: translate(-50%, 0);
+}
+
+.companion-overlay-marker[data-edge-x="left"][data-edge-y="below"] {
+  transform: translate(0, 0);
+}
+
+.companion-overlay-marker[data-edge-x="right"][data-edge-y="below"] {
+  transform: translate(0, 0);
+}
+
+.companion-overlay-nametag {
+  max-width: 120px;
+  padding: 2px 7px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(20, 20, 22, 0.86);
+  color: #ffffff;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 0.6875em;
+  font-weight: bold;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.34);
+  pointer-events: none;
+}
+
+.companion-overlay-stage[data-companion-theme="light"] .companion-overlay-nametag {
+  border-color: rgba(20, 20, 22, 0.22);
+  background: rgba(255, 255, 255, 0.92);
+  color: #141416;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+}
+
+.companion-overlay-attention-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.5px solid #141416;
+  background: #ffffff;
+  color: #141416;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 0.6875em;
+  font-weight: bold;
+  line-height: 1;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
+.companion-overlay-stage[data-companion-theme="light"] .companion-overlay-attention-badge {
+  border-color: #ffffff;
+  background: #141416;
+  color: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.36);
+}
+
+@media (forced-colors: active) {
+  .companion-overlay-nametag,
+  .companion-overlay-attention-badge {
+    border-color: CanvasText;
+    background: Canvas;
+    color: CanvasText;
+    box-shadow: none;
+  }
+}

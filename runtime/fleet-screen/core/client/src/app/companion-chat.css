@@ -28,11 +28,164 @@
 }
 
 .companion-chat-identity {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
   flex: 1 1 auto;
+}
+
+.companion-chat-switcher {
+  min-width: 0;
+}
+
+.companion-chat-switcher-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-1);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  transition: background var(--duration-fast) var(--ease-soft);
+}
+
+.companion-chat-switcher-trigger:hover,
+.companion-chat-switcher-trigger[aria-expanded="true"] {
+  background: var(--wash-hover);
+}
+
+.companion-chat-switcher-trigger:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.companion-chat-name-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.companion-chat-switcher-caret {
+  flex: none;
+  display: block;
+  width: 14px;
+  height: 14px;
+  color: var(--text-secondary);
+  transition: transform var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft);
+}
+
+.companion-chat-switcher-trigger:hover .companion-chat-switcher-caret,
+.companion-chat-switcher-trigger[aria-expanded="true"] .companion-chat-switcher-caret {
+  color: var(--text-primary);
+}
+
+.companion-chat-switcher-trigger[aria-expanded="true"] .companion-chat-switcher-caret {
+  transform: rotate(180deg);
+}
+
+.companion-chat-attention-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--warn);
+}
+
+.companion-chat-switcher-menu {
+  position: absolute;
+  top: calc(100% + var(--space-1));
+  left: 0;
+  z-index: 40;
+  min-width: 220px;
+  max-width: min(320px, calc(100vw - var(--space-6)));
+  max-height: 280px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-1);
+  border: 1px solid var(--surface-rim);
+  border-radius: var(--radius-md);
+  background: var(--surface-panel);
+  box-shadow: var(--shadow-floating);
+  -webkit-app-region: no-drag;
+}
+
+.companion-chat-switcher-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-soft);
+}
+
+.companion-chat-switcher-item:hover {
+  background: var(--wash-hover);
+}
+
+.companion-chat-switcher-item.is-current {
+  background: var(--wash-selected);
+}
+
+.companion-chat-switcher-item:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.companion-chat-switcher-item-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+  gap: 1px;
+}
+
+.companion-chat-switcher-item-name {
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  line-height: 1.25;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.companion-chat-switcher-item-status {
+  font-size: var(--t-xs);
+  font-weight: var(--weight-regular);
+  line-height: 1.2;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.companion-chat-switcher-item-status[data-tone="live"] {
+  color: var(--aurora);
+}
+
+.companion-chat-switcher-item-status[data-tone="warn"] {
+  color: var(--warn);
+}
+
+.companion-chat-switcher-item-status[data-tone="error"] {
+  color: var(--coral);
 }
 
 .companion-chat-titles {
@@ -195,7 +348,9 @@
 
 @media (forced-colors: active) {
   .companion-chat-head-btn:focus-visible,
-  .companion-chat-action-btn:focus-visible {
+  .companion-chat-action-btn:focus-visible,
+  .companion-chat-switcher-trigger:focus-visible,
+  .companion-chat-switcher-item:focus-visible {
     outline: 2px solid CanvasText;
     outline-offset: 2px;
   }
@@ -203,7 +358,9 @@
 
 @media (prefers-reduced-motion: reduce) {
   .companion-chat-head-btn,
-  .companion-chat-action-btn {
+  .companion-chat-action-btn,
+  .companion-chat-switcher-trigger,
+  .companion-chat-switcher-item {
     transition: none;
   }
 }

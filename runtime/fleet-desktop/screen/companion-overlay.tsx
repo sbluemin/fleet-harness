@@ -9,9 +9,11 @@ import {
 import {
   mountCompanionOverlay,
   type Companion3dRuntimeHandle,
+  type CompanionActorPositionChange,
   type CompanionHostTransport,
   type CompanionOverlayMountHandle,
   type CompanionRoamConfig,
+  type CompanionSavedActorPosition,
   type CompanionWorkArea,
 } from "@fleet-console/screen/companion";
 
@@ -28,6 +30,7 @@ export interface CompanionOverlayBootstrapData {
   readonly selectedCommodoreId: string | null;
   readonly overlayVisible?: boolean | undefined;
   readonly commodoreGifts?: WorldCommodoreGifts | undefined;
+  readonly actorPositions?: Readonly<Record<string, CompanionSavedActorPosition>> | undefined;
 }
 
 export interface CompanionStateChangedPayload {
@@ -64,6 +67,7 @@ export interface CompanionOverlayBridgeApi {
       readonly anchor: { readonly x: number; readonly y: number };
       readonly displayLabel?: string | undefined;
     }) => Promise<unknown>;
+    readonly saveActorPosition?: ((args: CompanionActorPositionChange) => Promise<unknown>) | undefined;
   };
   readonly on: {
     readonly companionStateChanged?: ((listener: (payload: CompanionStateChangedPayload) => void) => () => void) | undefined;
@@ -193,6 +197,7 @@ export function mountCompanionOverlayDocument(
       locale: initialLocale,
       selectedCommodoreId: initialSelectedId,
       commodoreGifts: initialCommodoreGifts,
+      actorPositions: bootstrap.actorPositions,
     },
     {
       transport,
@@ -208,6 +213,14 @@ export function mountCompanionOverlayDocument(
             commodoreId: selection.commodoreId,
             anchor: { x: selection.anchor.x, y: selection.anchor.y },
             displayLabel: selection.displayLabel,
+          }).catch(() => {});
+        },
+        onActorPositionChange(change) {
+          void bridge.companion.saveActorPosition?.({
+            commodoreId: change.commodoreId,
+            xRatio: change.xRatio,
+            yRatio: change.yRatio,
+            snappedEdge: change.snappedEdge,
           }).catch(() => {});
         },
       },

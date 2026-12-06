@@ -216,6 +216,8 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "companion.selectCommodore": () => ({ ok: true }),
     "companion.closeChat": () => ({ ok: true }),
     "companion.openMainWindow": () => ({ ok: true }),
+    "companion.openExternal": () => ({ ok: true }),
+    "companion.saveActorPosition": () => ({ ok: true }),
   };
 }
 

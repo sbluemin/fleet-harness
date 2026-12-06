@@ -1571,11 +1571,18 @@ async function boot(): Promise<void> {
         : {}),
       log: (message) => logger.info(message),
     });
+    const storedThemeHint = ownScreenDeviceStorage.get("fleet-console.theme-hint");
+    const initialCompanionTheme: "dark" | "light" =
+      entryPalette?.scheme
+      ?? (storedThemeHint === "light" || storedThemeHint === "whites" || storedThemeHint === "daywatch" || storedThemeHint === "drydock"
+        ? "light"
+        : "dark");
+    let pendingCompanionFocusCommodoreId: string | null = null;
     const companionController = createCompanionController({
       platform: process.platform,
       store: desktopState.companion,
       initialLocale: desktopState.locale.load() ?? entryLanguage,
-      initialTheme: entryPalette?.scheme ?? "dark",
+      initialTheme: initialCompanionTheme,
       initialHomeConnectionId: ownScreenRegistry.homeId(),
       initialMainWindowVisible: true,
       readHomeCommodoreGifts: (homeId) => readHomeCommodoreGiftsFromStorage(ownScreenDeviceStorage, homeId),
@@ -1591,11 +1598,12 @@ async function boot(): Promise<void> {
             logger.info(`companion overlay permission ${phase} denied permission=${permission}`);
           },
         }) as unknown as CompanionOverlayWindowLike,
-      createChatWindow: (bounds) =>
+      createChatWindow: (bounds, chatTheme) =>
         createSecureCompanionChatWindow(BrowserWindow, {
           bounds,
           minWidth: Math.min(bounds.width, COMPANION_CHAT_MIN_WIDTH),
           minHeight: Math.min(bounds.height, COMPANION_CHAT_MIN_HEIGHT),
+          theme: chatTheme,
           iconPath: desktopResources.iconPath,
           platform: process.platform,
           screenPreloadPath: desktopResources.screenPreloadPath,
@@ -1605,8 +1613,21 @@ async function boot(): Promise<void> {
           },
         }) as unknown as CompanionChatWindowLike,
       hideMainWindow: () => window?.hide(),
-      showMainWindow: () => lifecycle.show(),
+      showMainWindow: async (commodoreId) => {
+        if (commodoreId) {
+          pendingCompanionFocusCommodoreId = commodoreId;
+        }
+        await lifecycle.show();
+        if (commodoreId && consoleShown) {
+          pendingCompanionFocusCommodoreId = null;
+          screenBridge?.emit("companion.focusCommodore", { commodoreId });
+        }
+      },
+      getMainWindowBounds: () => (window && !window.isDestroyed() ? window.base.getBounds() : null),
       getBridge: () => screenBridge,
+      onStateChanged: () => {
+        refreshNativeUpdateActions?.();
+      },
       log: (message) => logger.info(message),
     });
     companionControllerRef = companionController;
@@ -1896,6 +1917,11 @@ async function boot(): Promise<void> {
         createdWindow.consoleContents.on("did-finish-load", () => {
           refreshNativeChrome();
           ownScreenController.notifyCutoutsChanged();
+          if (pendingCompanionFocusCommodoreId) {
+            const targetId = pendingCompanionFocusCommodoreId;
+            pendingCompanionFocusCommodoreId = null;
+            screenBridge?.emit("companion.focusCommodore", { commodoreId: targetId });
+          }
           if (ownScreenChrome) {
             detachMainChromeTarget?.();
             detachMainChromeTarget = ownScreenChrome.attachMainWindow(ownScreenMainWindowId, (_topic, snapshot) => {
@@ -1957,7 +1983,18 @@ async function boot(): Promise<void> {
         void syncManagedBrowsers(origin);
       },
       // 프로그램이 건 줌은 zoom-changed를 내지 않는다 — 저장 줌을 건 뒤 신호등을 실제 줌에 다시 맞춘다(Windows 오버레이는 손대지 않는다).
-      onConsoleLoaded: () => { consoleShown = true; controls.onConsoleLoaded(); placeTrafficLights(); ownScreenController.notifyCutoutsChanged(); ownScreenExternalAdd.markDocumentReady(); },
+      onConsoleLoaded: () => {
+        consoleShown = true;
+        controls.onConsoleLoaded();
+        placeTrafficLights();
+        ownScreenController.notifyCutoutsChanged();
+        ownScreenExternalAdd.markDocumentReady();
+        if (pendingCompanionFocusCommodoreId) {
+          const targetId = pendingCompanionFocusCommodoreId;
+          pendingCompanionFocusCommodoreId = null;
+          screenBridge?.emit("companion.focusCommodore", { commodoreId: targetId });
+        }
+      },
       onFirstRunFailure: async () => showFirstRunFailure(),
       onWindowReady: (push) => { pushRuntimeProgress = push; },
       pushEntry: pushEntrySnapshot,
@@ -2064,6 +2101,11 @@ async function boot(): Promise<void> {
     await Promise.all([computerUseHost?.stop(), supervisor.stop(), wslConsoles?.stopAll(), persistOpenProfileSessionCookies()]);
   }), {
     shouldKeepAliveOnWindowAllClosed: () => companionControllerRef?.getState().overlayVisible === true,
+    onMainWindowHiddenByClose: () => {
+      if (companionControllerRef?.isEnabled()) {
+        companionControllerRef.enter();
+      }
+    },
     onBeforeQuit: () => {
       companionControllerRef?.prepareForQuit();
     },
@@ -2119,8 +2161,35 @@ async function boot(): Promise<void> {
     reloadConsole: () => controls.reloadConsole(),
     consoleReady: () => controls.consoleReady(),
     updates,
+    companion: {
+      isEnabled: () => companionControllerRef?.isEnabled() ?? desktopState.companion.load().enabled,
+      isOverlayVisible: () => companionControllerRef?.getState().overlayVisible ?? false,
+      toggleEnabled: () => {
+        if (companionControllerRef) {
+          companionControllerRef.toggleEnabled();
+        } else {
+          const prev = desktopState.companion.load();
+          desktopState.companion.save({ ...prev, enabled: !prev.enabled });
+        }
+        refreshNativeUpdateActions?.();
+      },
+      toggleSession: () => {
+        if (!companionControllerRef || !companionControllerRef.isEnabled()) return;
+        if (companionControllerRef.getState().overlayVisible) {
+          void lifecycle.show();
+        } else {
+          companionControllerRef.enter();
+        }
+        refreshNativeUpdateActions?.();
+      },
+      listDisplays: () => companionControllerRef?.listDisplays() ?? [],
+      selectDisplay: (displayId: number) => {
+        companionControllerRef?.selectDisplay(displayId);
+        refreshNativeUpdateActions?.();
+      },
+    },
   };
-  trayHolder.current = createDesktopTray(process.platform, Tray, desktopResources, actions);
+  trayHolder.current = createDesktopTray(process.platform, Tray, desktopResources, actions, Menu);
   refreshNativeUpdateActions = () => {
     installApplicationMenu(Menu, actions, process.platform, window && !window.isDestroyed() ? window.base : undefined);
     // macOS에서는 context menu가 좌클릭을 가로채므로, 클릭으로 창을 표시하는 트레이에 메뉴를 절대 붙이지 않는다.

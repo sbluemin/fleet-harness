@@ -220,6 +220,8 @@ export interface DesktopCompanionControls {
   setEnabled(enabled: boolean): void;
   /** Enter Desktop Companion (minimizes Fleet Desktop to tray and activates the overlay). */
   enter(): void;
+  /** Subscribe to commodore focus requests sent when opening the main window from Desktop Companion. */
+  readonly onFocusCommodore?: ((listener: (commodoreId: string) => void) => () => void) | null;
 }
 
 export interface WindowControls {

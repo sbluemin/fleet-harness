@@ -225,6 +225,7 @@ export type OwnScreenCompanionPort = Pick<
   | "setEnabled"
   | "setPointerPassthrough"
   | "selectCommodore"
+  | "saveActorPosition"
   | "closeChat"
   | "openMainWindow"
   | "setTheme"
@@ -758,6 +759,22 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
 
     "companion.openMainWindow": (args) => {
       if (deps.companion) return deps.companion.openMainWindow(args);
+      return { ok: true as const };
+    },
+
+    "companion.openExternal": async ({ url }) => {
+      try {
+        await deps.openExternal(url);
+        return { ok: true as const };
+      } catch (error: unknown) {
+        const reason = error instanceof Error ? error.message : "open_external_failed";
+        deps.log?.(`companion openExternal failed: ${reason}`);
+        return { ok: false as const, reason };
+      }
+    },
+
+    "companion.saveActorPosition": (args) => {
+      if (deps.companion) return deps.companion.saveActorPosition(args);
       return { ok: true as const };
     },
   };

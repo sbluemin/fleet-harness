@@ -127,9 +127,18 @@ export interface SecureCompanionWindowOptions {
   readonly onPermissionDenied?: (permission: string, phase: "check" | "request") => void;
 }
 
+export const COMPANION_CHAT_BACKGROUND_DARK = "#141416";
+export const COMPANION_CHAT_BACKGROUND_LIGHT = "#fcfcfc";
+
+export function resolveCompanionChatBackgroundColor(theme: "dark" | "light"): string {
+  return theme === "light" ? COMPANION_CHAT_BACKGROUND_LIGHT : COMPANION_CHAT_BACKGROUND_DARK;
+}
+
 export interface SecureCompanionChatWindowOptions extends SecureCompanionWindowOptions {
   readonly minWidth: number;
   readonly minHeight: number;
+  readonly theme?: "dark" | "light";
+  readonly backgroundColor?: string;
 }
 
 /**
@@ -197,7 +206,7 @@ export function createSecureCompanionChatWindow(
     transparent: false,
     hasShadow: true,
     roundedCorners: true,
-    backgroundColor: "#141416",
+    backgroundColor: options.backgroundColor ?? resolveCompanionChatBackgroundColor(options.theme ?? "dark"),
     resizable: true,
     movable: true,
     minimizable: false,

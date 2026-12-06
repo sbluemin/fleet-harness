@@ -47,7 +47,9 @@ import {
 import { createShellUpdater } from "../src/shell-update.js";
 import { createConsoleRelaunchController } from "../src/update-controller.js";
 import { createDesktopLifecycle } from "../src/app-lifecycle.js";
-import { applyOwnScreenWindowPolicy } from "../src/window-policy.js";
+import { applyOwnScreenWindowPolicy, createSecureCompanionChatWindow, resolveCompanionChatBackgroundColor } from "../src/window-policy.js";
+import { createDesktopState } from "../src/desktop-state.js";
+import { configureTray } from "../src/tray.js";
 import type { WebContents } from "electron";
 
 interface FakeWebContents extends CompanionWebContentsLike {
@@ -921,10 +923,12 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "closeChat",
       "getState",
       "openMainWindow",
+      "saveActorPosition",
       "selectCommodore",
       "setPointerPassthrough",
     ]);
     expect("setEnabled" in overlayApi.companion!).toBe(false);
+    expect("openExternal" in overlayApi.companion!).toBe(false);
     expect(Object.keys(overlayApi.on!).sort()).toEqual([
       "companionAppearanceInvalidated",
       "companionChatTargetChanged",
@@ -941,10 +945,12 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(Object.keys(chatApi.companion!).sort()).toEqual([
       "closeChat",
       "getState",
+      "openExternal",
       "openMainWindow",
+      "selectCommodore",
     ]);
     expect("setPointerPassthrough" in chatApi.companion!).toBe(false);
-    expect("selectCommodore" in chatApi.companion!).toBe(false);
+    expect("saveActorPosition" in chatApi.companion!).toBe(false);
     expect("setEnabled" in chatApi.companion!).toBe(false);
     expect(Object.keys(chatApi.on!).sort()).toEqual([
       "companionChatTargetChanged",
@@ -984,10 +990,14 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       .rejects.toThrow("bridge_rejected:unauthorized_frame");
     await expect(ipc.invokeCall(overlayDoc, "shell.storageSet", { entries: [{ key: "k", value: "v" }] }))
       .rejects.toThrow("bridge_rejected:unauthorized_frame");
+    await expect(ipc.invokeCall(overlayDoc, COMPANION_BRIDGE_ACTIONS.openExternal.name, { url: "https://example.com" }))
+      .rejects.toThrow("bridge_rejected:unauthorized_frame");
     await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.setPointerPassthrough.name, { passthrough: false }))
       .rejects.toThrow("bridge_rejected:unauthorized_frame");
-    await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.selectCommodore.name, { commodoreId: "c1", anchor: { x: 1, y: 1 } }))
+    await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.saveActorPosition.name, { commodoreId: "c1", xRatio: 0.5, yRatio: 0.5, snappedEdge: null }))
       .rejects.toThrow("bridge_rejected:unauthorized_frame");
+    await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.openExternal.name, { url: "file:///etc/passwd" }))
+      .rejects.toThrow("bridge_rejected:invalid_args");
     await expect(ipc.invokeCall(chatDoc, "connections.add", { accessLink: "fleet://join?code=abc" }))
       .rejects.toThrow("bridge_rejected:unauthorized_frame");
     await expect(ipc.invokeCall(detachedDoc, COMPANION_BRIDGE_ACTIONS.getState.name, {}))
@@ -998,7 +1008,13 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     // Allowed role-scoped calls succeed:
     await expect(ipc.invokeCall(overlayDoc, COMPANION_BRIDGE_ACTIONS.setPointerPassthrough.name, { passthrough: false }))
       .resolves.toEqual({ ok: true });
+    await expect(ipc.invokeCall(overlayDoc, COMPANION_BRIDGE_ACTIONS.saveActorPosition.name, { commodoreId: "c1", xRatio: 0.8, yRatio: 0.4, snappedEdge: "right" }))
+      .resolves.toEqual({ ok: true });
     await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.closeChat.name, {}))
+      .resolves.toEqual({ ok: true });
+    await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.selectCommodore.name, { commodoreId: "c1" }))
+      .resolves.toEqual({ ok: true });
+    await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.openExternal.name, { url: "https://github.com/sbluemin/fleet-harness" }))
       .resolves.toEqual({ ok: true });
 
     // Event audience isolation: displayChanged, commodoreGiftsChanged & appearanceInvalidated reach ONLY companion-overlay; main topics never reach companion docs.
@@ -1214,5 +1230,179 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     const navToOverlay = { preventDefault: vi.fn() };
     listeners.get("will-navigate")?.(navToOverlay, DESKTOP_COMPANION_OVERLAY_URL);
     expect(navToOverlay.preventDefault).not.toHaveBeenCalled();
+  });
+
+  it("auto-enters companion on main window close-to-hide when enabled and supports tray toggle and multi-monitor/position persistence", () => {
+    let saved: CompanionPrefs = { enabled: true };
+    const store: CompanionStateStore = {
+      load: () => saved,
+      save: (next) => { saved = next; },
+    };
+    const primaryWorkArea: CompanionWorkArea = { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 2 };
+    const secondaryWorkArea: CompanionWorkArea = { x: 1440, y: 0, width: 1920, height: 1080, scaleFactor: 1 };
+    const displaysList = [
+      { id: 1, label: "Built-in", primary: true, workArea: primaryWorkArea },
+      { id: 2, label: "External", primary: false, workArea: secondaryWorkArea },
+    ];
+    let displayListener: (() => void) | null = null;
+    const displays: CompanionDisplaySource = {
+      getPrimaryWorkArea: () => primaryWorkArea,
+      getAllDisplays: () => displaysList,
+      getDisplayMatching: (bounds) => (bounds.x >= 1440 ? displaysList[1]! : displaysList[0]!),
+      subscribe: (listener) => {
+        displayListener = listener;
+        return () => { displayListener = null; };
+      },
+    };
+    const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
+    const chats: Array<ReturnType<typeof createFakeChatWindow> & { readonly bgCalls: string[]; readonly createdTheme: "dark" | "light" }> = [];
+    const hideMain = vi.fn();
+    const showMain = vi.fn();
+    const stateChangeSpy = vi.fn();
+    const controller = createCompanionController({
+      platform: "darwin",
+      store,
+      initialLocale: "ko",
+      initialTheme: "light",
+      initialHomeConnectionId: "home-1",
+      displays,
+      getMainWindowBounds: () => ({ x: 1600, y: 100, width: 1200, height: 800 }),
+      createOverlayWindow: (wa) => {
+        const fake = createFakeOverlayWindow(wa);
+        overlays.push(fake);
+        return fake.win;
+      },
+      createChatWindow: (bounds, theme) => {
+        const fake = createFakeChatWindow(bounds);
+        const bgCalls: string[] = [];
+        fake.win.setBackgroundColor = (color: string) => { bgCalls.push(color); };
+        const wrapped = { ...fake, bgCalls, createdTheme: theme };
+        chats.push(wrapped);
+        return fake.win;
+      },
+      hideMainWindow: hideMain,
+      showMainWindow: showMain,
+      getBridge: () => null,
+      onStateChanged: stateChangeSpy,
+    });
+
+    // D1: close-to-hide auto-enters companion on the monitor where main window lived (P3).
+    let closeHandler: ((event: { preventDefault(): void }) => void) | undefined;
+    const mainWin = {
+      base: { on: vi.fn((ev: string, fn: typeof closeHandler) => { if (ev === "close") closeHandler = fn; }) },
+      isDestroyed: () => false,
+      show: vi.fn(),
+      focus: vi.fn(),
+      hide: vi.fn(),
+    };
+    const lifecycle = createDesktopLifecycle(
+      { on: vi.fn(), quit: vi.fn() } as never,
+      async () => mainWin as never,
+      async () => undefined,
+      { onMainWindowHiddenByClose: () => { if (controller.isEnabled()) controller.enter(); } },
+    );
+    lifecycle.attachWindow(mainWin as never);
+    closeHandler?.({ preventDefault: vi.fn() });
+    expect(mainWin.hide).toHaveBeenCalledOnce();
+    expect(controller.getState().overlayVisible).toBe(true);
+    expect(overlays[0]?.getBounds()).toEqual({ x: 1440, y: 0, width: 1920, height: 1080 });
+
+    // P3: save actor position and confirm it round-trips in bootstrap & store.
+    controller.saveActorPosition({ commodoreId: "comm-1", xRatio: 0.92, yRatio: 0.45, snappedEdge: "right" });
+    expect(controller.getOverlayBootstrapData().actorPositions?.["comm-1"]).toEqual({
+      xRatio: 0.92,
+      yRatio: 0.45,
+      snappedEdge: "right",
+    });
+
+    // V1 + fix 3: chat opens in light theme and updates backgroundColor live on dark switch.
+    controller.selectCommodore({ commodoreId: "comm-1", anchor: { x: 400, y: 300 }, displayLabel: "Tori" });
+    expect(chats[0]?.createdTheme).toBe("light");
+    const beforeSwitchBounds = chats[0]?.win.getBounds();
+
+    // F1: switching commodore from chat without anchor keeps chat window position stable.
+    controller.selectCommodore({ commodoreId: "comm-2", displayLabel: "Bori" });
+    expect(controller.getChatBootstrapData().commodoreId).toBe("comm-2");
+    expect(chats[0]?.win.getBounds()).toEqual(beforeSwitchBounds);
+
+    controller.setTheme("dark");
+    expect(chats[0]?.bgCalls).toContain(resolveCompanionChatBackgroundColor("dark"));
+
+    // P3: explicit monitor switch updates overlay bounds and persists displayId.
+    controller.selectDisplay(1);
+    expect(overlays[0]?.getBounds()).toEqual({ x: 0, y: 0, width: 1440, height: 900 });
+    expect(saved.displayId).toBe(1);
+    expect(displayListener).not.toBeNull();
+
+    // D1: tray toggle builds companion menu items and disables cleanly.
+    const trayTemplates: unknown[] = [];
+    const fakeMenu = { buildFromTemplate: vi.fn((tpl: unknown) => { trayTemplates.push(tpl); return tpl; }) };
+    const fakeTray = { setContextMenu: vi.fn() };
+    configureTray(fakeTray as never, fakeMenu as never, {
+      show: vi.fn(),
+      quit: vi.fn(),
+      diagnostics: vi.fn(),
+      zoomIn: vi.fn(),
+      zoomOut: vi.fn(),
+      actualSize: vi.fn(),
+      reloadConsole: vi.fn(),
+      consoleReady: () => true,
+      updates: { enabled: () => false, stage: () => "idle", version: () => null, check: vi.fn(), download: vi.fn(), restart: vi.fn() },
+      companion: {
+        isEnabled: () => controller.isEnabled(),
+        isOverlayVisible: () => controller.getState().overlayVisible,
+        toggleEnabled: () => { controller.toggleEnabled(); },
+        toggleSession: () => { controller.enter(); },
+        listDisplays: () => controller.listDisplays(),
+        selectDisplay: (id) => { controller.selectDisplay(id); },
+      },
+    });
+    const labels = (trayTemplates[0] as Array<{ label?: string }>).map((item) => item.label).filter(Boolean);
+    expect(labels).toContain("Desktop Companion");
+    expect(labels).toContain("Return to Fleet Console");
+    expect(labels).toContain("Companion Display");
+
+    controller.toggleEnabled();
+    expect(controller.isEnabled()).toBe(false);
+    expect(controller.getState().overlayVisible).toBe(false);
+
+    // V1 window-policy: createSecureCompanionChatWindow applies light backgroundColor from first frame.
+    const capturedOpts: Array<Record<string, unknown>> = [];
+    const bwCtor = vi.fn(function BrowserWindow(this: Record<string, unknown>, opts: Record<string, unknown>) {
+      capturedOpts.push(opts);
+      this.webContents = { on: vi.fn(), setWindowOpenHandler: vi.fn(), session: {} };
+    });
+    createSecureCompanionChatWindow(bwCtor as never, {
+      bounds: { x: 0, y: 0, width: 460, height: 620 },
+      minWidth: 320,
+      minHeight: 360,
+      theme: "light",
+      iconPath: "/icon.png",
+      screenPreloadPath: "/preload.cjs",
+      screenSession: {} as never,
+    });
+    expect(capturedOpts[0]?.backgroundColor).toBe(resolveCompanionChatBackgroundColor("light"));
+
+    // P3 desktop-state persistence round-trip for displayId + actorPositions.
+    let persistedJson = "";
+    const memFs = {
+      readFileSync: () => persistedJson,
+      mkdirSync: () => undefined,
+      writeFileSync: (_p: string, data: string) => { persistedJson = data; },
+      renameSync: () => undefined,
+    };
+    const state = createDesktopState("/tmp/desktop-state.json", memFs);
+    state.companion.save({
+      enabled: true,
+      displayId: 2,
+      actorPositions: { "comm-1": { xRatio: 0.85, yRatio: 0.4, snappedEdge: "right" } },
+    });
+    expect(state.companion.load()).toEqual({
+      enabled: true,
+      displayId: 2,
+      actorPositions: { "comm-1": { xRatio: 0.85, yRatio: 0.4, snappedEdge: "right" } },
+    });
+
+    controller.dispose();
   });
 });

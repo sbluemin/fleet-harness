@@ -5,4 +5,14 @@ body,
   width: 100%;
   height: 100%;
   overflow: hidden;
+  background: var(--canvas-abyss);
+  color: var(--text-primary);
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
 }

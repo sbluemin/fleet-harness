@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import {
   DEFAULT_AVATAR_FUZZ,
@@ -8,10 +8,13 @@ import {
 import "./companion-overlay.css";
 import type { WorldCommodoreGifts } from "../../the-world/shared/world-actor-identity.js";
 import type {
+  CompanionActorPositionChange,
   CompanionActorSelection,
   CompanionHostTransport,
   CompanionOverlayHostCallbacks,
+  CompanionOverlayMarker,
   CompanionRenderPerfStats,
+  CompanionSavedActorPosition,
   CompanionWorkArea,
 } from "../shared/companion-types.js";
 import {
@@ -25,6 +28,70 @@ import {
 } from "./companion-commodore-source.js";
 import { getCompanionT } from "./i18n.js";
 
+const OVERLAY_MARKER_EDGE_MARGIN_PX = 8;
+const OVERLAY_MARKER_EDGE_ALIGN_ZONE_PX = 76;
+const OVERLAY_MARKER_EDGE_RATIO_ZONE = 0.08;
+const OVERLAY_MARKER_HEAD_ANCHOR_OFFSET_PX = 14;
+const OVERLAY_MARKER_TOP_FLIP_ZONE_PX = 54;
+const OVERLAY_MARKER_TOP_FLIP_RATIO_ZONE = 0.07;
+const OVERLAY_MARKER_BELOW_ACTOR_OFFSET_PX = 48;
+
+export interface CompanionOverlayMarkerLayout {
+  readonly edgeX: "left" | "center" | "right";
+  readonly edgeY: "above" | "below";
+  readonly style: CSSProperties;
+}
+
+/**
+ * 화면 가장자리(특히 좌/우/상/하 스냅 상태)에서도 호버 이름표와 `!` 배지가 뷰포트 밖으로 잘리지 않도록
+ * 정렬 축과 안전 여백을 계산한다.
+ */
+export function computeOverlayMarkerLayout(
+  marker: Pick<CompanionOverlayMarker, "xRatio" | "yRatio">,
+  workArea: Pick<CompanionWorkArea, "width" | "height">,
+): CompanionOverlayMarkerLayout {
+  const width = Math.max(1, workArea.width);
+  const height = Math.max(1, workArea.height);
+  const clampedXRatio = Math.min(1, Math.max(0, marker.xRatio));
+  const clampedYRatio = Math.min(1, Math.max(0, marker.yRatio));
+  const xPx = clampedXRatio * width;
+  const yPx = clampedYRatio * height;
+
+  let edgeX: "left" | "center" | "right" = "center";
+  if (xPx < OVERLAY_MARKER_EDGE_ALIGN_ZONE_PX || clampedXRatio < OVERLAY_MARKER_EDGE_RATIO_ZONE) {
+    edgeX = "left";
+  } else if (xPx > width - OVERLAY_MARKER_EDGE_ALIGN_ZONE_PX || clampedXRatio > 1 - OVERLAY_MARKER_EDGE_RATIO_ZONE) {
+    edgeX = "right";
+  }
+
+  const edgeY: "above" | "below" = (yPx < OVERLAY_MARKER_TOP_FLIP_ZONE_PX || clampedYRatio < OVERLAY_MARKER_TOP_FLIP_RATIO_ZONE)
+    ? "below"
+    : "above";
+
+  const horizontalStyle: CSSProperties = edgeX === "left"
+    ? { left: `max(${OVERLAY_MARKER_EDGE_MARGIN_PX}px, calc(${clampedXRatio * 100}% - ${OVERLAY_MARKER_HEAD_ANCHOR_OFFSET_PX}px))` }
+    : edgeX === "right"
+      ? { right: `max(${OVERLAY_MARKER_EDGE_MARGIN_PX}px, calc(${(1 - clampedXRatio) * 100}% - ${OVERLAY_MARKER_HEAD_ANCHOR_OFFSET_PX}px))` }
+      : { left: `${clampedXRatio * 100}%` };
+
+  const verticalStyle: CSSProperties = edgeY === "below"
+    ? {
+        top: `clamp(${OVERLAY_MARKER_EDGE_MARGIN_PX}px, calc(${clampedYRatio * 100}% + ${OVERLAY_MARKER_BELOW_ACTOR_OFFSET_PX}px), calc(100% - ${OVERLAY_MARKER_EDGE_MARGIN_PX}px))`,
+      }
+    : {
+        top: `min(calc(100% - ${OVERLAY_MARKER_EDGE_MARGIN_PX}px), ${clampedYRatio * 100}%)`,
+      };
+
+  return {
+    edgeX,
+    edgeY,
+    style: {
+      ...horizontalStyle,
+      ...verticalStyle,
+    },
+  };
+}
+
 export interface CompanionOverlayStageProps {
   readonly homeConnectionId: string | null;
   readonly transport: CompanionHostTransport;
@@ -34,6 +101,7 @@ export interface CompanionOverlayStageProps {
   readonly locale: string;
   readonly selectedCommodoreId: string | null;
   readonly commodoreGifts?: WorldCommodoreGifts | undefined;
+  readonly actorPositions?: Readonly<Record<string, CompanionSavedActorPosition>> | undefined;
   readonly callbacks?: CompanionOverlayHostCallbacks | undefined;
   readonly initialRoamDelayMs?: number | undefined;
   readonly roamConfig?: CompanionRoamConfig | undefined;
@@ -50,6 +118,7 @@ export function CompanionOverlayStage({
   locale,
   selectedCommodoreId,
   commodoreGifts,
+  actorPositions,
   callbacks,
   initialRoamDelayMs,
   roamConfig,
@@ -78,18 +147,23 @@ export function CompanionOverlayStage({
     locale,
     selectedCommodoreId,
     commodoreGifts,
+    actorPositions,
     initialRoamDelayMs,
     roamConfig,
   });
 
   const [isHoveringActor, setIsHoveringActor] = useState(false);
   const [isDraggingActor, setIsDraggingActor] = useState(false);
+  const [overlayMarkers, setOverlayMarkers] = useState<readonly CompanionOverlayMarker[]>([]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return undefined;
 
     const initial = initialPropsRef.current;
+    const mergedRoamConfig: CompanionRoamConfig | undefined = initial.actorPositions
+      ? { ...initial.roamConfig, initialActorPositions: initial.actorPositions }
+      : initial.roamConfig;
     const runtime = createCompanion3dRuntime({
       canvas,
       workArea: initial.workArea,
@@ -97,9 +171,12 @@ export function CompanionOverlayStage({
       visible: initial.visible,
       fuzz: DEFAULT_AVATAR_FUZZ,
       initialRoamDelayMs: initial.initialRoamDelayMs,
-      roamConfig: initial.roamConfig,
+      roamConfig: mergedRoamConfig,
       onDragStateChange(dragging) {
         setIsDraggingActor(dragging);
+      },
+      onOverlayMarkersChange(markers) {
+        setOverlayMarkers(markers);
       },
       callbacks: {
         onPointerPassthroughChange(passthrough) {
@@ -108,6 +185,9 @@ export function CompanionOverlayStage({
         },
         onSelectCommodore(selection: CompanionActorSelection) {
           callbacksRef.current?.onSelectCommodore?.(selection);
+        },
+        onActorPositionChange(change: CompanionActorPositionChange) {
+          callbacksRef.current?.onActorPositionChange?.(change);
         },
       },
     });
@@ -221,6 +301,7 @@ export function CompanionOverlayStage({
       canvas.removeEventListener("contextmenu", onCanvasContextMenu);
       releasePointerCaptureSafe(capturedPointerId);
       setIsDraggingActor(false);
+      setOverlayMarkers([]);
       onRuntimeReadyRef.current?.(null);
       onSourceReadyRef.current?.(null);
       source.dispose();
@@ -259,18 +340,59 @@ export function CompanionOverlayStage({
     sourceRef.current?.setCommodoreGifts(commodoreGifts);
   }, [commodoreGifts]);
 
+  useEffect(() => {
+    if (actorPositions !== undefined) {
+      runtimeRef.current?.setSavedActorPositions(actorPositions);
+    }
+  }, [actorPositions]);
+
   return (
     <div
       className="companion-overlay-stage"
       data-companion-hover={isHoveringActor ? "true" : "false"}
       data-companion-dragging={isDraggingActor ? "true" : "false"}
       data-companion-visible={visible ? "true" : "false"}
+      data-companion-theme={theme}
     >
       <canvas
         ref={canvasRef}
         className="companion-overlay-canvas"
         aria-label={t("companion.overlay.canvasAria")}
       />
+      {visible && overlayMarkers.length > 0 && (
+        <div className="companion-overlay-markers" aria-hidden="true">
+          {overlayMarkers.map((marker) => {
+            const layout = computeOverlayMarkerLayout(marker, workArea);
+            return (
+              <div
+                key={marker.commodoreId}
+                className="companion-overlay-marker"
+                data-companion-marker={marker.commodoreId}
+                data-edge-x={layout.edgeX}
+                data-edge-y={layout.edgeY}
+                style={layout.style}
+              >
+                {marker.isHovered && (
+                  <span
+                    className="companion-overlay-nametag"
+                    data-companion-nametag={marker.commodoreId}
+                  >
+                    {marker.name}
+                  </span>
+                )}
+                {marker.needsAttention && (
+                  <span
+                    className="companion-overlay-attention-badge"
+                    data-companion-attention-badge={marker.commodoreId}
+                  >
+                    !
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -283,6 +405,7 @@ export interface CompanionOverlayMountState {
   readonly locale: string;
   readonly selectedCommodoreId: string | null;
   readonly commodoreGifts?: WorldCommodoreGifts | undefined;
+  readonly actorPositions?: Readonly<Record<string, CompanionSavedActorPosition>> | undefined;
 }
 
 export interface CompanionOverlayMountOptions {
@@ -346,6 +469,7 @@ export function mountCompanionOverlay(
         locale={state.locale}
         selectedCommodoreId={state.selectedCommodoreId}
         commodoreGifts={state.commodoreGifts}
+        actorPositions={state.actorPositions}
         callbacks={options.callbacks}
         initialRoamDelayMs={options.initialRoamDelayMs}
         roamConfig={options.roamConfig}

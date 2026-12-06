@@ -125,6 +125,7 @@ export function HarnessApp() {
     pointerPassthrough: true,
     lastExternalPointer: null,
     commodoreGifts: {},
+    actorPositions: {},
   });
   const [perfStats, setPerfStats] = useState<CompanionRenderPerfStats | null>(null);
   const [replayArmed, setReplayArmed] = useState(false);
@@ -676,6 +677,24 @@ export function HarnessApp() {
               </span>
               <span className="companion-harness-stat-value" data-testid="harness-passthrough">
                 {String(perfStats?.pointerPassthrough ?? bridgeSnapshot.pointerPassthrough)}
+              </span>
+            </div>
+            <div className="companion-harness-stat">
+              <span className="companion-harness-stat-label">
+                {isKo ? "목표 FPS / 절전" : "Target FPS / Idle"}
+              </span>
+              <span className="companion-harness-stat-value" data-testid="harness-target-fps">
+                {perfStats
+                  ? `${perfStats.targetFps}fps${perfStats.idleThrottled ? " (idle)" : ""}`
+                  : "-"}
+              </span>
+            </div>
+            <div className="companion-harness-stat">
+              <span className="companion-harness-stat-label">
+                {isKo ? "렌더 / rAF" : "Rendered / rAF"}
+              </span>
+              <span className="companion-harness-stat-value" data-testid="harness-render-ratio">
+                {perfStats ? `${perfStats.framesRendered} / ${perfStats.rafTicks}` : "-"}
               </span>
             </div>
           </div>

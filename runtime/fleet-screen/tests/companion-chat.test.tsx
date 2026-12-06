@@ -8,6 +8,7 @@ import type {
   CommodoreStateView,
   CommodoreTranscriptEntry,
 } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 
 import {
   DEFAULT_EXPERIMENT_SETTINGS,
@@ -536,6 +537,202 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     await flushUi(80);
     expect(root.textContent).not.toContain("Approve 460 DIP companion popup?");
     expect(root.textContent).toContain("Beta standing by.");
+  });
+
+  it("wires lightweight commodore board (inbox quick approve), attention-first header switcher, and external links", async () => {
+    const approvedCalls: Array<Record<string, unknown>> = [];
+    const objectiveB: Objective = {
+      id: "obj-beta-1",
+      commodoreId: COMMODORE_B,
+      theaterId: THEATER_B,
+      title: "Ship companion board",
+      createdAt: 1_700_000_000_000,
+      commander: { sessionName: "cmd-b", started: true },
+      note: "Verify https://example.com/pr/42",
+      attachments: [],
+      results: [],
+      planning: false,
+      criteriaOpen: true,
+      stoppedAt: null,
+      dueDate: null,
+      today: false,
+      addedBy: null,
+      requestSource: null,
+      done: null,
+      awaitingHandoff: false,
+      awaitingReview: false,
+      handoff: null,
+      extensions: [],
+      extensionActive: false,
+      criteria: [],
+      criteriaProposals: [
+        {
+          id: "prop-1",
+          kind: "add",
+          text: "Approve via companion chat",
+        },
+      ],
+      members: [],
+      missions: [],
+      followups: [],
+      followupBatches: [],
+      followupHistory: null,
+      origin: null,
+      consultations: [],
+      decisions: [],
+      personHolds: [
+        {
+          target: "criteria",
+          at: 1_700_000_011_000,
+          reason: "Ready for approval https://example.com/pr/42",
+          by: { kind: "commodore", commodoreId: COMMODORE_B },
+          requestId: null,
+          settled: null,
+        },
+      ],
+      commenced: true,
+      removed: null,
+      merged: [],
+    };
+
+    const views: Record<string, CommodoreStateView> = {
+      [COMMODORE_A]: makeCommodoreView(COMMODORE_A, "Alpha Commodore", THEATER_A),
+      [COMMODORE_B]: makeCommodoreView(COMMODORE_B, "Beta Commodore", THEATER_B),
+    };
+    let currentObjB: Objective = objectiveB;
+
+    const connection = createFakeServerConnection({
+      id: "home",
+      kind: "home",
+      label: "Local Console",
+      status: "open",
+      access: "full",
+      onRequest: async (path, init) => {
+        const parsedBody = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+        if (path === "/api/v1/commodore/list") {
+          return jsonResponse({
+            commodores: [
+              {
+                commodoreId: COMMODORE_A,
+                label: "Alpha",
+                alias: "Alpha Commodore",
+                theaters: [{ theaterId: THEATER_A, label: "Alpha Theater", status: "available" }],
+              },
+              {
+                commodoreId: COMMODORE_B,
+                label: "Beta",
+                alias: "Beta Commodore",
+                theaters: [{ theaterId: THEATER_B, label: "Beta Theater", status: "available" }],
+              },
+            ],
+          });
+        }
+        if (path === "/api/v1/commodore/state") {
+          const view = views[String(parsedBody.commodoreId ?? "")];
+          return view ? jsonResponse(view) : jsonResponse({ error: "unknown_commodore" }, 404);
+        }
+        if (path === "/api/v1/commodore/transcript") {
+          return jsonResponse({
+            entries: [
+              { seq: 1, at: 1_700_000_001_000, kind: "text", text: "See https://example.com/pr/42" },
+            ],
+            hasMore: false,
+            clearedThrough: 0,
+          });
+        }
+        if (path === "/api/v1/commodore/cli-status") {
+          return jsonResponse({ status: "ready" });
+        }
+        if (path === "/api/v1/objectives/state") {
+          const id = String(parsedBody.commodoreId ?? "");
+          return jsonResponse({
+            objectives: id === COMMODORE_B ? [currentObjB] : [],
+            launch: { available: true },
+          });
+        }
+        if (path === "/api/v1/objectives/criterion/approve") {
+          approvedCalls.push(parsedBody);
+          currentObjB = {
+            ...currentObjB,
+            criteriaProposals: [],
+            personHolds: [
+              {
+                ...currentObjB.personHolds[0]!,
+                settled: { at: Date.now(), by: "human", outcome: "answered" },
+              },
+            ],
+          };
+          return jsonResponse({ objective: currentObjB });
+        }
+        return jsonResponse({ error: "not_found" }, 404);
+      },
+    });
+
+    const bundle = createFakeScreenSlots({
+      connections: [connection],
+      home: connection,
+      preferred: "home",
+      layout: "wide",
+    });
+    const openExternalSpy = vi.spyOn(bundle.slots.shell, "openExternal");
+    const onSelectCommodore = vi.fn();
+
+    act(() => {
+      handle = mountCompanionChat(root, bundle.slots, {
+        initialTarget: { open: true, commodoreId: COMMODORE_A },
+        initialTheme: "light",
+        initialLocale: "en",
+        onClose: () => undefined,
+        onSelectCommodore,
+      });
+    });
+    await flushUi(100);
+
+    // V1: theme synced synchronously on documentElement.
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(document.documentElement.style.colorScheme).toBe("light");
+
+    // F1: switcher shows attention indicator for Beta while viewing Alpha, and sorts Beta first.
+    const trigger = root.querySelector<HTMLButtonElement>('[data-companion-switcher-trigger="true"]');
+    expect(trigger).not.toBeNull();
+    expect(root.querySelector('[data-companion-switcher-attention="true"]')).not.toBeNull();
+
+    act(() => {
+      trigger?.click();
+    });
+    await flushUi(40);
+    const items = [...root.querySelectorAll<HTMLButtonElement>("[data-companion-switcher-item]")];
+    expect(items.map((el) => el.getAttribute("data-companion-switcher-item"))).toEqual([
+      COMMODORE_B,
+      COMMODORE_A,
+    ]);
+    expect(items[0]?.getAttribute("data-needs-attention")).toBe("true");
+
+    // Clicking Beta switches immediately and notifies host bridge callback.
+    act(() => {
+      items[0]?.click();
+    });
+    await flushUi(100);
+    expect(onSelectCommodore).toHaveBeenCalledWith(COMMODORE_B, "Beta Commodore");
+    expect(root.querySelector("[data-companion-chat-title]")?.textContent).toBe("Beta Commodore");
+
+    // D2: inbox quick approve renders and posts to /api/v1/objectives/criterion/approve.
+    const quickBtn = root.querySelector<HTMLButtonElement>("button.commodore-decision-quick");
+    expect(quickBtn).not.toBeNull();
+    act(() => {
+      quickBtn?.click();
+    });
+    await flushUi(80);
+    expect(approvedCalls).toHaveLength(1);
+    expect(approvedCalls[0]).toMatchObject({ objectiveId: "obj-beta-1", proposalId: "prop-1" });
+
+    // Fix 2: clicking an external https:// link routes through slots.shell.openExternal.
+    const externalAnchor = root.querySelector<HTMLAnchorElement>('a[href="https://example.com/pr/42"]');
+    expect(externalAnchor).not.toBeNull();
+    act(() => {
+      externalAnchor?.click();
+    });
+    expect(openExternalSpy).toHaveBeenCalledWith("https://example.com/pr/42");
   });
 });
 

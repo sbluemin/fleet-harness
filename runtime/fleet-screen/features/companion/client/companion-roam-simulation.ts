@@ -21,6 +21,7 @@ import type {
   CompanionActorSpec,
   CompanionAnchorPoint,
   CompanionBehaviorKind,
+  CompanionSavedActorPosition,
   CompanionSnapEdge,
   CompanionWorkArea,
 } from "../shared/companion-types.js";
@@ -43,6 +44,8 @@ export interface CompanionDragEndResult {
   readonly commodoreId: string;
   readonly x: number;
   readonly y: number;
+  readonly xRatio: number;
+  readonly yRatio: number;
   readonly snappedEdge: CompanionSnapEdge | null;
 }
 
@@ -65,6 +68,8 @@ export interface CompanionRoamConfig {
   readonly settleDurationSec?: number | undefined;
   /** 드래그 놓기 시 가장자리 자석 스냅 반경(CSS px). */
   readonly edgeSnapThresholdPx?: number | undefined;
+  /** 저장된 사령관 정규화 위치·스냅 가장자리(초기 복원 및 workArea 전환용). */
+  readonly initialActorPositions?: Readonly<Record<string, CompanionSavedActorPosition>> | undefined;
   /** 결정론적 테스트용 난수 함수(0..1). */
   readonly random?: (() => number) | undefined;
 }
@@ -117,6 +122,34 @@ const LOOK_AROUND_DURATION_SEC = 1.65;
 const DRAG_CARRY_LIFT_Y = 0.18;
 const ARRIVAL_EPSILON_PX = 3.0;
 const YAW_EPSILON_RAD = 0.02;
+const LARGE_ROSTER_THRESHOLD = 6;
+
+function isCompanionSnapEdge(value: unknown): value is CompanionSnapEdge {
+  return value === "left" || value === "right" || value === "top" || value === "bottom";
+}
+
+function sanitizeSavedActorPosition(raw: unknown): CompanionSavedActorPosition | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const candidate = raw as Partial<CompanionSavedActorPosition>;
+  if (
+    typeof candidate.xRatio !== "number"
+    || !Number.isFinite(candidate.xRatio)
+    || typeof candidate.yRatio !== "number"
+    || !Number.isFinite(candidate.yRatio)
+  ) {
+    return null;
+  }
+  const snappedEdge = candidate.snappedEdge === null || candidate.snappedEdge === undefined
+    ? null
+    : isCompanionSnapEdge(candidate.snappedEdge)
+      ? candidate.snappedEdge
+      : null;
+  return {
+    xRatio: clamp(candidate.xRatio, 0, 1),
+    yRatio: clamp(candidate.yRatio, 0, 1),
+    snappedEdge,
+  };
+}
 
 function clamp(value: number, min: number, max: number): number {
   if (max < min) return min;
@@ -232,6 +265,7 @@ export function pickCompanionHitTarget<T>(
 export interface CompanionRoamSimulation {
   readonly workArea: CompanionWorkArea;
   setWorkArea(area: CompanionWorkArea): boolean;
+  setSavedActorPositions(positions: Readonly<Record<string, CompanionSavedActorPosition>> | undefined): boolean;
   syncActors(specs: readonly CompanionActorSpec[]): boolean;
   setSelectedCommodore(commodoreId: string | null): boolean;
   setHoveredCommodore(commodoreId: string | null): boolean;
@@ -295,13 +329,41 @@ export function createCompanionRoamSimulation(
   };
   let bounds = computeSafeRoamBounds(workArea.width, workArea.height);
   const actors = new Map<string, InternalActorState>();
+  const savedPositions = new Map<string, CompanionSavedActorPosition>();
+  if (config.initialActorPositions) {
+    for (const [id, rawPos] of Object.entries(config.initialActorPositions)) {
+      const sanitized = sanitizeSavedActorPosition(rawPos);
+      if (sanitized) savedPositions.set(id, sanitized);
+    }
+  }
   let actorOrder: string[] = [];
   let selectedCommodoreId: string | null = null;
   let hoveredCommodoreId: string | null = null;
   let draggingCommodoreId: string | null = null;
 
-  const getMinActorSeparation = (): number =>
-    Math.max(bounds.actorSizePx * 1.8, bounds.hitRadiusPx * 2.4);
+  const getMinActorSeparation = (): number => {
+    const baseSep = Math.max(bounds.actorSizePx * 1.8, bounds.hitRadiusPx * 2.4);
+    if (actors.size <= LARGE_ROSTER_THRESHOLD) return baseSep;
+    // 18명 규모에서도 몸통·조작 반경이 겹치지 않도록 최소 간격을 유지한다.
+    return Math.max(bounds.actorSizePx * 1.65, bounds.hitRadiusPx * 2.15);
+  };
+
+  const toNormalizedRatio = (x: number, y: number): { readonly xRatio: number; readonly yRatio: number } => ({
+    xRatio: Math.round(clamp(x / Math.max(1, workArea.width), 0, 1) * 10_000) / 10_000,
+    yRatio: Math.round(clamp(y / Math.max(1, workArea.height), 0, 1) * 10_000) / 10_000,
+  });
+
+  const resolveSavedCoordinates = (
+    saved: CompanionSavedActorPosition,
+  ): { readonly x: number; readonly y: number; readonly snappedEdge: CompanionSnapEdge | null } => {
+    let x = clamp(saved.xRatio * workArea.width, bounds.minX, bounds.maxX);
+    let y = clamp(saved.yRatio * workArea.height, bounds.minY, bounds.maxY);
+    if (saved.snappedEdge === "left") x = bounds.minX;
+    else if (saved.snappedEdge === "right") x = bounds.maxX;
+    else if (saved.snappedEdge === "top") y = bounds.minY;
+    else if (saved.snappedEdge === "bottom") y = bounds.maxY;
+    return { x, y, snappedEdge: saved.snappedEdge };
+  };
 
   const updateHitBox = (actor: InternalActorState): void => {
     // 3D 리그의 몸통 중심은 접지점(y)보다 위로 `0.62 / 1.45 ≈ 0.43 * actorSizePx`에 위치한다.
@@ -326,6 +388,100 @@ export function createCompanionRoamSimulation(
     const spanY = Math.max(0, bounds.maxY - bounds.minY);
     const minSep = getMinActorSeparation();
 
+    const minDistToExisting = (pt: { readonly x: number; readonly y: number }): number => {
+      let closest = Number.POSITIVE_INFINITY;
+      for (const existing of actors.values()) {
+        const d = Math.hypot(pt.x - existing.x, pt.y - existing.y);
+        if (d < closest) closest = d;
+      }
+      return closest;
+    };
+
+    // 다수 사령관(7명 이상, 18명 기준)은 하단 2레인 + 좌·우 가장자리로 분산해
+    // 작업 영역 중앙을 비우고 한 줄 뭉침·겹침을 방지한다.
+    if (total > LARGE_ROSTER_THRESHOLD) {
+      const leftCount = Math.max(1, Math.round(total * 0.17));
+      const rightCount = Math.max(1, Math.round(total * 0.17));
+      const bottomTotal = Math.max(2, total - leftCount - rightCount);
+      const bottomFrontCount = Math.ceil(bottomTotal * 0.58);
+      const bottomBackCount = Math.max(1, bottomTotal - bottomFrontCount);
+
+      const jitterX = ((hashSeed(commodoreId) % 1000) / 1000 - 0.5) * 0.025;
+      const jitterY = ((hashSeed(`${commodoreId}:y`) % 1000) / 1000 - 0.5) * 0.025;
+
+      const makePerimeterSlot = (slotIdx: number, count: number): { readonly x: number; readonly y: number } => {
+        const clampedIdx = ((slotIdx % count) + count) % count;
+        if (clampedIdx < bottomFrontCount) {
+          const frac = (clampedIdx + 0.5) / bottomFrontCount;
+          const xFrac = clamp(0.08 + frac * 0.84 + jitterX, 0.04, 0.96);
+          const yFrac = clamp(0.94 + jitterY, 0.88, 0.98);
+          return {
+            x: clamp(bounds.minX + spanX * xFrac, bounds.minX, bounds.maxX),
+            y: clamp(bounds.minY + spanY * yFrac, bounds.minY, bounds.maxY),
+          };
+        }
+        if (clampedIdx < bottomFrontCount + bottomBackCount) {
+          const local = clampedIdx - bottomFrontCount;
+          const frac = (local + 0.5) / bottomBackCount;
+          const xFrac = clamp(0.12 + frac * 0.76 + jitterX, 0.06, 0.94);
+          const yFrac = clamp(0.79 + jitterY, 0.74, 0.85);
+          return {
+            x: clamp(bounds.minX + spanX * xFrac, bounds.minX, bounds.maxX),
+            y: clamp(bounds.minY + spanY * yFrac, bounds.minY, bounds.maxY),
+          };
+        }
+        if (clampedIdx < bottomFrontCount + bottomBackCount + leftCount) {
+          const local = clampedIdx - bottomFrontCount - bottomBackCount;
+          const frac = (local + 0.5) / leftCount;
+          const xFrac = clamp(0.03 + (local % 2) * 0.05 + jitterX * 0.5, 0.0, 0.12);
+          const yFrac = clamp(0.18 + frac * 0.52 + jitterY, 0.12, 0.72);
+          return {
+            x: clamp(bounds.minX + spanX * xFrac, bounds.minX, bounds.maxX),
+            y: clamp(bounds.minY + spanY * yFrac, bounds.minY, bounds.maxY),
+          };
+        }
+        const local = clampedIdx - bottomFrontCount - bottomBackCount - leftCount;
+        const frac = (local + 0.5) / Math.max(1, rightCount);
+        const xFrac = clamp(0.97 - (local % 2) * 0.05 + jitterX * 0.5, 0.88, 1.0);
+        const yFrac = clamp(0.18 + frac * 0.52 + jitterY, 0.12, 0.72);
+        return {
+          x: clamp(bounds.minX + spanX * xFrac, bounds.minX, bounds.maxX),
+          y: clamp(bounds.minY + spanY * yFrac, bounds.minY, bounds.maxY),
+        };
+      };
+
+      const primary = makePerimeterSlot(index, total);
+      if (actors.size === 0 || minDistToExisting(primary) >= minSep) return primary;
+
+      let best = primary;
+      let bestMinDist = minDistToExisting(primary);
+      for (let offset = 1; offset < total; offset += 1) {
+        const cand = makePerimeterSlot(index + offset, total);
+        const d = minDistToExisting(cand);
+        if (d >= minSep) return cand;
+        if (d > bestMinDist) {
+          bestMinDist = d;
+          best = cand;
+        }
+      }
+      // 상단 가장자리 보조 프로브(좁은 화면에서 하단·좌우가 모두 찼을 때)
+      const topProbes = Math.max(4, Math.ceil(total / 3));
+      for (let i = 0; i < topProbes; i += 1) {
+        const xFrac = 0.1 + ((i + 0.5) / topProbes) * 0.8;
+        const cand = {
+          x: clamp(bounds.minX + spanX * xFrac, bounds.minX, bounds.maxX),
+          y: clamp(bounds.minY + spanY * 0.06, bounds.minY, bounds.maxY),
+        };
+        const d = minDistToExisting(cand);
+        if (d >= minSep) return cand;
+        if (d > bestMinDist) {
+          bestMinDist = d;
+          best = cand;
+        }
+      }
+      return best;
+    }
+
     const makeCandidate = (slotFrac: number, yShift = 0): { readonly x: number; readonly y: number } => {
       const jitter = ((hashSeed(commodoreId) % 1000) / 1000 - 0.5) * 0.06;
       const x = clamp(bounds.minX + spanX * clamp(slotFrac + jitter, 0.08, 0.92), bounds.minX, bounds.maxX);
@@ -337,15 +493,6 @@ export function createCompanionRoamSimulation(
     const baseFrac = total <= 1 ? 0.5 : (index + 0.5) / total;
     const primary = makeCandidate(baseFrac);
     if (actors.size === 0) return primary;
-
-    const minDistToExisting = (pt: { readonly x: number; readonly y: number }): number => {
-      let closest = Number.POSITIVE_INFINITY;
-      for (const existing of actors.values()) {
-        const d = Math.hypot(pt.x - existing.x, pt.y - existing.y);
-        if (d < closest) closest = d;
-      }
-      return closest;
-    };
 
     if (minDistToExisting(primary) >= minSep) return primary;
 
@@ -447,12 +594,35 @@ export function createCompanionRoamSimulation(
     let bestY = actor.y;
     let bestScore = Number.NEGATIVE_INFINITY;
 
-    for (let attempt = 0; attempt < 16; attempt += 1) {
-      // 작업 영역 전역 배회(하단 65%에 자연스러운 가중치)
-      const rx = bounds.minX + rand() * spanX;
-      const rawY = rand();
-      const biasedY = rawY < 0.7 ? 0.35 + (rawY / 0.7) * 0.65 : ((rawY - 0.7) / 0.3) * 0.35;
-      const ry = clamp(bounds.minY + biasedY * spanY, bounds.minY, bounds.maxY);
+    const largeRoster = actors.size > LARGE_ROSTER_THRESHOLD;
+    const attempts = largeRoster ? 24 : 16;
+
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      let rx: number;
+      let ry: number;
+      if (largeRoster) {
+        // 다수 사령관(7명 이상)은 하단·좌·우 가장자리 띠를 우선 배회해 작업 영역 중앙 침범을 줄인다.
+        const zoneRoll = rand();
+        if (zoneRoll < 0.56) {
+          rx = bounds.minX + (0.04 + rand() * 0.92) * spanX;
+          ry = bounds.minY + (0.76 + rand() * 0.22) * spanY;
+        } else if (zoneRoll < 0.75) {
+          rx = bounds.minX + rand() * 0.13 * spanX;
+          ry = bounds.minY + (0.14 + rand() * 0.62) * spanY;
+        } else if (zoneRoll < 0.94) {
+          rx = bounds.minX + (0.87 + rand() * 0.13) * spanX;
+          ry = bounds.minY + (0.14 + rand() * 0.62) * spanY;
+        } else {
+          rx = bounds.minX + (0.08 + rand() * 0.84) * spanX;
+          ry = bounds.minY + rand() * 0.1 * spanY;
+        }
+      } else {
+        // 소수 사령관은 작업 영역 전역 배회(하단 65%에 자연스러운 가중치)
+        rx = bounds.minX + rand() * spanX;
+        const rawY = rand();
+        const biasedY = rawY < 0.7 ? 0.35 + (rawY / 0.7) * 0.65 : ((rawY - 0.7) / 0.3) * 0.35;
+        ry = clamp(bounds.minY + biasedY * spanY, bounds.minY, bounds.maxY);
+      }
 
       const dSelf = Math.hypot(rx - actor.x, ry - actor.y);
       if (dSelf < minDistFromSelf * 0.5) continue;
@@ -812,16 +982,84 @@ export function createCompanionRoamSimulation(
       };
       bounds = computeSafeRoamBounds(nextW, nextH);
       for (const actor of actors.values()) {
-        actor.x = clamp(actor.x, bounds.minX, bounds.maxX);
-        actor.y = clamp(actor.y, bounds.minY, bounds.maxY);
-        if (!actor.dragging) {
-          applySnappedEdgeCoordinate(actor);
+        const saved = !actor.dragging && !actor.moving ? savedPositions.get(actor.spec.commodoreId) : undefined;
+        if (saved) {
+          const restored = resolveSavedCoordinates(saved);
+          actor.x = restored.x;
+          actor.y = restored.y;
+          actor.targetX = restored.x;
+          actor.targetY = restored.y;
+          actor.snappedEdge = restored.snappedEdge;
+        } else {
+          actor.x = clamp(actor.x, bounds.minX, bounds.maxX);
+          actor.y = clamp(actor.y, bounds.minY, bounds.maxY);
+          if (!actor.dragging) {
+            applySnappedEdgeCoordinate(actor);
+          }
+          actor.targetX = clamp(actor.targetX, bounds.minX, bounds.maxX);
+          actor.targetY = clamp(actor.targetY, bounds.minY, bounds.maxY);
         }
-        actor.targetX = clamp(actor.targetX, bounds.minX, bounds.maxX);
-        actor.targetY = clamp(actor.targetY, bounds.minY, bounds.maxY);
         updateHitBox(actor);
       }
       return true;
+    },
+
+    setSavedActorPositions(positions) {
+      const nextMap = new Map<string, CompanionSavedActorPosition>();
+      if (positions) {
+        for (const [id, rawPos] of Object.entries(positions)) {
+          const sanitized = sanitizeSavedActorPosition(rawPos);
+          if (sanitized) nextMap.set(id, sanitized);
+        }
+      }
+      let changed = nextMap.size !== savedPositions.size;
+      if (!changed) {
+        for (const [id, nextPos] of nextMap.entries()) {
+          const prev = savedPositions.get(id);
+          if (
+            !prev
+            || prev.xRatio !== nextPos.xRatio
+            || prev.yRatio !== nextPos.yRatio
+            || prev.snappedEdge !== nextPos.snappedEdge
+          ) {
+            changed = true;
+            break;
+          }
+        }
+      }
+      if (!changed) return false;
+      savedPositions.clear();
+      for (const [id, pos] of nextMap.entries()) {
+        savedPositions.set(id, pos);
+      }
+      let movedAny = false;
+      for (const [id, actor] of actors.entries()) {
+        if (actor.dragging) continue;
+        const saved = savedPositions.get(id);
+        if (!saved) continue;
+        const restored = resolveSavedCoordinates(saved);
+        if (
+          Math.abs(actor.x - restored.x) > 0.5
+          || Math.abs(actor.y - restored.y) > 0.5
+          || actor.snappedEdge !== restored.snappedEdge
+        ) {
+          actor.x = restored.x;
+          actor.y = restored.y;
+          actor.targetX = restored.x;
+          actor.targetY = restored.y;
+          actor.snappedEdge = restored.snappedEdge;
+          actor.moving = false;
+          actor.sprinting = false;
+          actor.snapGliding = false;
+          actor.stepAsideActive = false;
+          actor.moveSpeed = 0;
+          updateHitBox(actor);
+          syncLift(actor);
+          syncPresentation(actor);
+          movedAny = true;
+        }
+      }
+      return movedAny;
     },
 
     syncActors(specs) {
@@ -837,7 +1075,9 @@ export function createCompanionRoamSimulation(
 
         const existing = actors.get(spec.commodoreId);
         if (!existing) {
-          const spawn = computeSpawnPosition(spec.commodoreId, i, specs.length);
+          const saved = savedPositions.get(spec.commodoreId);
+          const restored = saved ? resolveSavedCoordinates(saved) : null;
+          const spawn = restored ?? { ...computeSpawnPosition(spec.commodoreId, i, specs.length), snappedEdge: null };
           const reactionTimers = createActorReactionTimers();
           const created: InternalActorState = {
             spec,
@@ -853,7 +1093,7 @@ export function createCompanionRoamSimulation(
             stepAsideActive: false,
             stepAsideSkips: 0,
             dragging: false,
-            snappedEdge: null,
+            snappedEdge: spawn.snappedEdge,
             moveSpeed: 0,
             liftY: 0,
             jumpVel: 0,
@@ -1212,10 +1452,18 @@ export function createCompanionRoamSimulation(
           syncLift(actor);
           syncPresentation(actor);
         }
+        const normalized = toNormalizedRatio(actor.targetX, actor.targetY);
+        savedPositions.set(commodoreId, {
+          xRatio: normalized.xRatio,
+          yRatio: normalized.yRatio,
+          snappedEdge: actor.snappedEdge,
+        });
         return {
           commodoreId,
           x: actor.targetX,
           y: actor.targetY,
+          xRatio: normalized.xRatio,
+          yRatio: normalized.yRatio,
           snappedEdge: actor.snappedEdge,
         };
       }
@@ -1229,10 +1477,18 @@ export function createCompanionRoamSimulation(
       updateHitBox(actor);
       syncLift(actor);
       syncPresentation(actor);
+      const normalized = toNormalizedRatio(actor.x, actor.y);
+      savedPositions.set(commodoreId, {
+        xRatio: normalized.xRatio,
+        yRatio: normalized.yRatio,
+        snappedEdge: null,
+      });
       return {
         commodoreId,
         x: actor.x,
         y: actor.y,
+        xRatio: normalized.xRatio,
+        yRatio: normalized.yRatio,
         snappedEdge: null,
       };
     },
@@ -1429,6 +1685,7 @@ export function createCompanionRoamSimulation(
 
       // 2. 이동 중인 사령관끼리 겹치지 않도록 소프트 분리(스냅 글라이드·드래그 제외)
       const minSep = Math.max(bounds.actorSizePx * 1.15, bounds.hitRadiusPx * 1.9);
+      const pushStrength = list.length > LARGE_ROSTER_THRESHOLD ? 72 : 48;
       for (let i = 0; i < list.length; i += 1) {
         const a = list[i]!;
         if (!a.moving || a.snapGliding || a.dragging) continue;
@@ -1439,7 +1696,7 @@ export function createCompanionRoamSimulation(
           const dy = a.y - b.y;
           const dist = Math.hypot(dx, dy);
           if (dist > 0.01 && dist < minSep) {
-            const push = ((minSep - dist) / minSep) * 48 * dt;
+            const push = ((minSep - dist) / minSep) * pushStrength * dt;
             a.x = clamp(a.x + (dx / dist) * push, bounds.minX, bounds.maxX);
             a.y = clamp(a.y + (dy / dist) * push, bounds.minY, bounds.maxY);
             if (a.snappedEdge !== null && !a.stepAsideActive) {

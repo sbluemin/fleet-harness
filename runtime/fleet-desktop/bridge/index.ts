@@ -262,7 +262,10 @@ export type DesktopBridgeHandlers = {
 type SpecArgs<S> = S extends BridgeActionSpec<string, infer A, unknown> ? A : never;
 type SpecResult<S> = S extends BridgeActionSpec<string, unknown, infer R> ? R : never;
 
-type NonMainActionName = "companion.setPointerPassthrough";
+type NonMainActionName =
+  | "companion.setPointerPassthrough"
+  | "companion.openExternal"
+  | "companion.saveActorPosition";
 type NonMainEventTopic =
   | "companion.displayChanged"
   | "companion.chatTargetChanged"

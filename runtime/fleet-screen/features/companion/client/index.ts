@@ -10,15 +10,18 @@ export type {
 export type {
   CompanionActorPerfEntry,
   CompanionActorPoseState,
+  CompanionActorPositionChange,
   CompanionActorSelection,
   CompanionActorSpec,
   CompanionAnchorPoint,
   CompanionBehaviorKind,
   CompanionHostTransport,
   CompanionOverlayHostCallbacks,
+  CompanionOverlayMarker,
   CompanionRendererInfoSnapshot,
   CompanionRenderPerfStats,
   CompanionRenderState,
+  CompanionSavedActorPosition,
   CompanionSnapEdge,
   CompanionWorkArea,
 } from "../shared/companion-types.js";
@@ -54,7 +57,10 @@ export {
 } from "./i18n.js";
 
 export {
+  COMPANION_ACTIVE_TARGET_FPS,
   COMPANION_DRAG_THRESHOLD_PX,
+  COMPANION_IDLE_FRAME_INTERVAL_MS,
+  COMPANION_IDLE_TARGET_FPS,
   createCompanion3dRuntime,
   resolveCompanionActorScale,
   type Companion3dRuntimeHandle,

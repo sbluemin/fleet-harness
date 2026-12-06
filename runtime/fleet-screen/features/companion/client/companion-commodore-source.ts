@@ -6,7 +6,16 @@ import {
 import {
   COMMODORE_CHANNEL,
   type CommodoreEvent,
+  type CommodoreRunStep,
 } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import { OBJECTIVE_PURGED_EVENT } from "@fleet-console/protocol/features/objectives/shared/records/archive";
+import {
+  OBJECTIVE_CHANNEL,
+  PERSON_HOLD_TARGETS,
+  type Objective,
+  type ObjectiveEvent,
+} from "@fleet-console/protocol/features/objectives/shared/types";
 import {
   AVATARS_API_PATH,
   DEFAULT_AVATAR_FUZZ,
@@ -37,6 +46,7 @@ import type {
  */
 
 const OBJECTIVES_EVENTS_PATH = "/api/v1/objectives/events";
+const OBJECTIVES_STATE_API_PATH = "/api/v1/objectives/state";
 const COMMODORE_STATE_API_PATH = "/api/v1/commodore/state";
 const GLOBAL_SETTINGS_API_PATH = "/api/v1/settings/global";
 const AVATAR_STALE_MS = 60_000;
@@ -69,6 +79,58 @@ export interface CompanionCommodoreSource {
   dispose(): void;
 }
 
+export interface CompanionObjectiveSignal {
+  readonly hasActiveObjective: boolean;
+  readonly hasObjectiveAttention: boolean;
+  readonly objectiveWorkStep: CommodoreRunStep | null;
+}
+
+const EMPTY_OBJECTIVE_SIGNAL: CompanionObjectiveSignal = {
+  hasActiveObjective: false,
+  hasObjectiveAttention: false,
+  objectiveWorkStep: null,
+};
+
+function deriveObjectiveSignal(objectives: Iterable<Objective>): CompanionObjectiveSignal {
+  let hasActiveObjective = false;
+  let hasObjectiveAttention = false;
+  let objectiveWorkStep: CommodoreRunStep | null = null;
+
+  for (const obj of objectives) {
+    if (!obj || obj.removed || obj.archived) continue;
+    const hasHold = Array.isArray(obj.personHolds)
+      && PERSON_HOLD_TARGETS.some((target) => livePersonHold(obj, target) !== null);
+    if (hasHold || (!obj.done && (obj.awaitingReview || obj.awaitingHandoff))) {
+      hasObjectiveAttention = true;
+    }
+    const isRunning = !obj.done
+      && obj.stoppedAt === null
+      && obj.commander?.started === true
+      && !obj.awaitingReview
+      && !obj.awaitingHandoff;
+    if (isRunning) {
+      hasActiveObjective = true;
+      if (!objectiveWorkStep) {
+        if (obj.planning) {
+          objectiveWorkStep = "think";
+        } else if (Array.isArray(obj.missions) && obj.missions.some((m) => m && !m.done && !m.removed)) {
+          objectiveWorkStep = "delegate";
+        }
+      }
+    }
+  }
+
+  return { hasActiveObjective, hasObjectiveAttention, objectiveWorkStep };
+}
+
+function objectiveSignalsEqual(a: CompanionObjectiveSignal, b: CompanionObjectiveSignal): boolean {
+  return (
+    a.hasActiveObjective === b.hasActiveObjective
+    && a.hasObjectiveAttention === b.hasObjectiveAttention
+    && a.objectiveWorkStep === b.objectiveWorkStep
+  );
+}
+
 export function projectCommodoresToCompanionActors(
   connectionId: string,
   commodores: readonly ConsoleCommodoreSummary[],
@@ -76,16 +138,21 @@ export function projectCommodoresToCompanionActors(
   openAsksByCommodoreId: ReadonlyMap<string, number>,
   locale: string,
   commodoreGifts: WorldCommodoreGifts = {},
+  objectiveSignalsByCommodoreId?: ReadonlyMap<string, CompanionObjectiveSignal>,
 ): readonly CompanionActorSpec[] {
   const actors: CompanionActorSpec[] = [];
   for (let i = 0; i < commodores.length; i += 1) {
     const row = commodores[i]!;
+    const signal = objectiveSignalsByCommodoreId?.get(row.commodoreId);
     const shared = projectWorldCommodoreActor({
       commodore: row,
       avatarBook,
       openAsksCount: openAsksByCommodoreId.get(row.commodoreId) ?? 0,
       locale,
       commodoreGifts,
+      hasActiveObjective: signal?.hasActiveObjective,
+      hasObjectiveAttention: signal?.hasObjectiveAttention,
+      objectiveWorkStep: signal?.objectiveWorkStep,
     });
     actors.push({
       ...shared,
@@ -134,6 +201,37 @@ function parseCommodoreEvent(raw: string): CommodoreEvent | null {
   }
 }
 
+function parseObjectiveEvent(raw: string): ObjectiveEvent | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) return null;
+    const rec = parsed as Record<string, unknown>;
+    if (typeof rec.op !== "string" || typeof rec.objectiveId !== "string" || typeof rec.commodoreId !== "string") {
+      return null;
+    }
+    return parsed as ObjectiveEvent;
+  } catch {
+    return null;
+  }
+}
+
+function parseObjectiveIdPayload(raw: string): string | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) return null;
+    const id = (parsed as { readonly objectiveId?: unknown }).objectiveId;
+    return typeof id === "string" && id.length > 0 ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+function isObjectiveLike(value: unknown): value is Objective {
+  if (typeof value !== "object" || value === null) return false;
+  const rec = value as Record<string, unknown>;
+  return typeof rec.id === "string" && rec.id.length > 0 && typeof rec.commodoreId === "string";
+}
+
 export function createCompanionCommodoreSource(
   options: CompanionCommodoreSourceOptions,
 ): CompanionCommodoreSource {
@@ -157,6 +255,9 @@ export function createCompanionCommodoreSource(
   let commodoreGifts: WorldCommodoreGifts = sanitizeWorldCommodoreGifts(options.commodoreGifts);
   const openAsksByCommodoreId = new Map<string, number>();
   const asksSseVersionByCommodoreId = new Map<string, number>();
+  const objectivesByCommodoreId = new Map<string, Map<string, Objective>>();
+  const objectiveSignalsByCommodoreId = new Map<string, CompanionObjectiveSignal>();
+  const objectivesSseVersionByCommodoreId = new Map<string, number>();
   let currentActors: readonly CompanionActorSpec[] = [];
 
   let listRefreshInFlight: Promise<void> | null = null;
@@ -180,6 +281,19 @@ export function createCompanionCommodoreSource(
     }
   };
 
+  const recomputeObjectiveSignal = (commodoreId: string): boolean => {
+    const map = objectivesByCommodoreId.get(commodoreId);
+    const next = map && map.size > 0 ? deriveObjectiveSignal(map.values()) : EMPTY_OBJECTIVE_SIGNAL;
+    const prev = objectiveSignalsByCommodoreId.get(commodoreId) ?? EMPTY_OBJECTIVE_SIGNAL;
+    if (objectiveSignalsEqual(prev, next)) return false;
+    if (next === EMPTY_OBJECTIVE_SIGNAL) {
+      objectiveSignalsByCommodoreId.delete(commodoreId);
+    } else {
+      objectiveSignalsByCommodoreId.set(commodoreId, next);
+    }
+    return true;
+  };
+
   const emitActors = (): void => {
     const next = connectionId
       ? projectCommodoresToCompanionActors(
@@ -189,6 +303,7 @@ export function createCompanionCommodoreSource(
         openAsksByCommodoreId,
         locale,
         commodoreGifts,
+        objectiveSignalsByCommodoreId,
       )
       : [];
     currentActors = next;
@@ -281,6 +396,55 @@ export function createCompanionCommodoreSource(
     }
   };
 
+  const hydrateObjectivesForCommodores = async (
+    connId: string,
+    gen: number,
+    list: readonly ConsoleCommodoreSummary[],
+  ): Promise<void> => {
+    if (list.length === 0) return;
+    let changed = false;
+    await Promise.all(
+      list.map(async (row) => {
+        const startVersion = objectivesSseVersionByCommodoreId.get(row.commodoreId) ?? 0;
+        try {
+          const response = await transport.request(connId, OBJECTIVES_STATE_API_PATH, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Accept: "application/json",
+            },
+            body: JSON.stringify({ commodoreId: row.commodoreId }),
+          });
+          if (disposed || gen !== generation || connId !== connectionId) return;
+          if (!response.ok || response.headers.get(RELAY_ERROR_HEADER)) return;
+          const payload = (await response.json()) as { readonly objectives?: unknown };
+          if (disposed || gen !== generation || connId !== connectionId) return;
+          if ((objectivesSseVersionByCommodoreId.get(row.commodoreId) ?? 0) !== startVersion) return;
+          if (!Array.isArray(payload?.objectives)) return;
+          const map = new Map<string, Objective>();
+          for (const candidate of payload.objectives) {
+            if (isObjectiveLike(candidate) && !candidate.archived && !candidate.removed) {
+              map.set(candidate.id, candidate);
+            }
+          }
+          if (map.size > 0) {
+            objectivesByCommodoreId.set(row.commodoreId, map);
+          } else {
+            objectivesByCommodoreId.delete(row.commodoreId);
+          }
+          if (recomputeObjectiveSignal(row.commodoreId)) {
+            changed = true;
+          }
+        } catch {
+          // 개별 사령관 목표 상태 조회 실패 시 기존 목표 투영 값을 유지한다.
+        }
+      }),
+    );
+    if (changed && !disposed && gen === generation && connId === connectionId) {
+      emitActors();
+    }
+  };
+
   const fetchCommodoreListNow = (connId: string, gen: number): Promise<void> => {
     if (listRefreshInFlight) {
       listRefreshAgain = true;
@@ -312,8 +476,18 @@ export function createCompanionCommodoreSource(
               asksSseVersionByCommodoreId.delete(key);
             }
           }
+          for (const key of [...objectivesByCommodoreId.keys()]) {
+            if (!validIds.has(key)) {
+              objectivesByCommodoreId.delete(key);
+              objectiveSignalsByCommodoreId.delete(key);
+              objectivesSseVersionByCommodoreId.delete(key);
+            }
+          }
           emitActors();
-          await hydrateOpenAsksForCommodores(connId, gen, commodores);
+          await Promise.all([
+            hydrateOpenAsksForCommodores(connId, gen, commodores),
+            hydrateObjectivesForCommodores(connId, gen, commodores),
+          ]);
         } catch {
           // 일시적 연결 오류 시 마지막 정상 목록을 유지하고 SSE 재연결 시 재조회한다.
         }
@@ -334,6 +508,9 @@ export function createCompanionCommodoreSource(
       commodores = commodores.filter((row) => row.commodoreId !== ev.commodoreId);
       openAsksByCommodoreId.delete(ev.commodoreId);
       asksSseVersionByCommodoreId.delete(ev.commodoreId);
+      objectivesByCommodoreId.delete(ev.commodoreId);
+      objectiveSignalsByCommodoreId.delete(ev.commodoreId);
+      objectivesSseVersionByCommodoreId.delete(ev.commodoreId);
       if (commodores.length !== prevLen) emitActors();
       return;
     }
@@ -380,6 +557,45 @@ export function createCompanionCommodoreSource(
         void fetchCommodoreListNow(connId, gen);
       }
     }
+  };
+
+  const handleObjectiveEvent = (ev: ObjectiveEvent, connId: string, gen: number): void => {
+    if (disposed || gen !== generation || connId !== connectionId) return;
+    objectivesSseVersionByCommodoreId.set(
+      ev.commodoreId,
+      (objectivesSseVersionByCommodoreId.get(ev.commodoreId) ?? 0) + 1,
+    );
+    let map = objectivesByCommodoreId.get(ev.commodoreId);
+    if (ev.op === "remove" || ev.objective?.removed || ev.objective?.archived) {
+      map?.delete(ev.objectiveId);
+      if (map && map.size === 0) objectivesByCommodoreId.delete(ev.commodoreId);
+    } else if (ev.objective && isObjectiveLike(ev.objective)) {
+      if (!map) {
+        map = new Map<string, Objective>();
+        objectivesByCommodoreId.set(ev.commodoreId, map);
+      }
+      map.set(ev.objective.id, ev.objective);
+    } else {
+      return;
+    }
+    if (recomputeObjectiveSignal(ev.commodoreId) && commodores.some((row) => row.commodoreId === ev.commodoreId)) {
+      emitActors();
+    }
+  };
+
+  const handleObjectiveRemovedById = (objectiveId: string, connId: string, gen: number): void => {
+    if (disposed || gen !== generation || connId !== connectionId) return;
+    let changed = false;
+    for (const [commodoreId, map] of [...objectivesByCommodoreId.entries()]) {
+      if (!map.delete(objectiveId)) continue;
+      objectivesSseVersionByCommodoreId.set(
+        commodoreId,
+        (objectivesSseVersionByCommodoreId.get(commodoreId) ?? 0) + 1,
+      );
+      if (map.size === 0) objectivesByCommodoreId.delete(commodoreId);
+      if (recomputeObjectiveSignal(commodoreId)) changed = true;
+    }
+    if (changed) emitActors();
   };
 
   const scheduleSseReconnect = (connId: string, gen: number): void => {
@@ -442,6 +658,16 @@ export function createCompanionCommodoreSource(
           if (name === COMMODORE_CHANNEL) {
             const parsed = parseCommodoreEvent(payload);
             if (parsed) handleCommodoreEvent(parsed, connId, gen);
+          } else if (name === OBJECTIVE_CHANNEL) {
+            const parsed = parseObjectiveEvent(payload);
+            if (parsed) handleObjectiveEvent(parsed, connId, gen);
+          } else if (name === "objective:archived" || name === OBJECTIVE_PURGED_EVENT) {
+            const objectiveId = parseObjectiveIdPayload(payload);
+            if (objectiveId) handleObjectiveRemovedById(objectiveId, connId, gen);
+          } else if (name === "objective:restored") {
+            if (commodores.length > 0) {
+              void hydrateObjectivesForCommodores(connId, gen, commodores);
+            }
           }
         };
 
@@ -501,6 +727,9 @@ export function createCompanionCommodoreSource(
     settingsFetchSeq += 1;
     openAsksByCommodoreId.clear();
     asksSseVersionByCommodoreId.clear();
+    objectivesByCommodoreId.clear();
+    objectiveSignalsByCommodoreId.clear();
+    objectivesSseVersionByCommodoreId.clear();
 
     if (!connId) {
       emitAvatarFuzz(DEFAULT_AVATAR_FUZZ);
@@ -612,6 +841,9 @@ export function createCompanionCommodoreSource(
       avatarBook = null;
       openAsksByCommodoreId.clear();
       asksSseVersionByCommodoreId.clear();
+      objectivesByCommodoreId.clear();
+      objectiveSignalsByCommodoreId.clear();
+      objectivesSseVersionByCommodoreId.clear();
       currentActors = [];
     },
   };

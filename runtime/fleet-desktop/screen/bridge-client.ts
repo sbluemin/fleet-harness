@@ -268,6 +268,7 @@ export interface DesktopBridgeClient {
     chromeSnapshot(listener: (snapshot: ChromeSnapshot) => void): BridgeUnsubscribe;
     updatesStateChanged(listener: (payload: BridgeAppUpdateState) => void): BridgeUnsubscribe;
     companionStateChanged(listener: (payload: CompanionStateSnapshot) => void): BridgeUnsubscribe;
+    companionFocusCommodore(listener: (payload: { readonly commodoreId: string }) => void): BridgeUnsubscribe;
   };
 }
 
@@ -484,6 +485,7 @@ export const PRELOAD_ON_TOPIC_MAPPINGS: readonly PreloadOnTopicMapping[] = Objec
   { clientMethod: "chromeSnapshot", preloadMethod: "chromeSnapshot" },
   { clientMethod: "updatesStateChanged", preloadMethod: "updatesStateChanged" },
   { clientMethod: "companionStateChanged", preloadMethod: "companionStateChanged" },
+  { clientMethod: "companionFocusCommodore", preloadMethod: "companionFocusCommodore" },
 ]);
 
 const NOOP_UNSUBSCRIBE: BridgeUnsubscribe = () => {};
@@ -1026,6 +1028,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
   const chromeSnapshot = createTopicEmitter<ChromeSnapshot>();
   const updatesStateChanged = createTopicEmitter<BridgeAppUpdateState>();
   const companionStateChanged = createTopicEmitter<CompanionStateSnapshot>();
+  const companionFocusCommodore = createTopicEmitter<{ readonly commodoreId: string }>();
   let companionState: CompanionStateSnapshot = {
     enabled: bootstrap.companion.enabled,
     overlayVisible: false,
@@ -1670,6 +1673,9 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
           overlayVisible: false, chatOpen: false, selectedCommodoreId: null,
         };
         companionStateChanged.emit(companionState);
+        if (input?.commodoreId) {
+          companionFocusCommodore.emit({ commodoreId: input.commodoreId });
+        }
         return { ok: true };
       },
     },
@@ -1692,6 +1698,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       chromeSnapshot: chromeSnapshot.subscribe,
       updatesStateChanged: updatesStateChanged.subscribe,
       companionStateChanged: companionStateChanged.subscribe,
+      companionFocusCommodore: companionFocusCommodore.subscribe,
     },
   };
 

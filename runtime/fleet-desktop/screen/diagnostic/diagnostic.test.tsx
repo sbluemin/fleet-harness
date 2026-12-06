@@ -407,6 +407,7 @@ describe("Diagnostic screen", () => {
         chromeSnapshot: () => () => {},
         updatesStateChanged: () => () => {},
         companionStateChanged: () => () => {},
+        companionFocusCommodore: () => () => {},
       },
     };
 

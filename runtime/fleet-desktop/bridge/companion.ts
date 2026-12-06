@@ -20,7 +20,12 @@ import {
   type WorldCommodoreGifts,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
-import type { BridgeActionSpec, BridgeEventSpec } from "./shell.js";
+import {
+  isAllowedExternalUrl,
+  type BridgeActionSpec,
+  type BridgeEventSpec,
+  type BridgeOpenExternalResult,
+} from "./shell.js";
 
 export {
   areWorldCommodoreGiftsEqual,
@@ -46,6 +51,19 @@ export interface CompanionWorkArea {
 export interface CompanionAnchor {
   readonly x: number;
   readonly y: number;
+}
+
+export type CompanionSnapEdge = "left" | "right" | "top" | "bottom";
+
+/** 작업 영역 대비 정규화(0..1)된 사령관 드래그/스냅 위치 영속 레코드. */
+export interface CompanionSavedActorPosition {
+  readonly xRatio: number;
+  readonly yRatio: number;
+  readonly snappedEdge: CompanionSnapEdge | null;
+}
+
+export interface CompanionSaveActorPositionInput extends CompanionSavedActorPosition {
+  readonly commodoreId: string;
 }
 
 /**
@@ -75,7 +93,7 @@ export interface CompanionChatTarget {
 
 export interface CompanionSelectCommodoreInput {
   readonly commodoreId: string;
-  readonly anchor: CompanionAnchor;
+  readonly anchor?: CompanionAnchor;
   readonly displayLabel?: string;
 }
 
@@ -99,6 +117,8 @@ export interface CompanionOverlayBootstrapData {
   readonly selectedCommodoreId: string | null;
   /** 홈 서버 스코프 사령관 선물 모자 선호(읽기 전용, 전역 storage dump 금지). */
   readonly commodoreGifts: WorldCommodoreGifts;
+  /** 사령관별 저장된 드래그/스냅 위치(정규화 비율 0..1). */
+  readonly actorPositions?: Readonly<Record<string, CompanionSavedActorPosition>>;
 }
 
 /** 별도 컴패니언 대화 창 문서(`fleet-desktop://app/companion-chat.html`) 전용 최소 부트스트랩. */
@@ -171,8 +191,12 @@ function validateAnchor(raw: unknown): CompanionAnchor | null {
 function validateSelectCommodoreArgs(raw: unknown): CompanionSelectCommodoreInput | null {
   if (!isPlainRecord(raw)) return null;
   if (!isValidCompanionCommodoreId(raw.commodoreId)) return null;
-  const anchor = validateAnchor(raw.anchor);
-  if (!anchor) return null;
+  let anchor: CompanionAnchor | undefined;
+  if (raw.anchor !== undefined) {
+    const validated = validateAnchor(raw.anchor);
+    if (!validated) return null;
+    anchor = validated;
+  }
   if (raw.displayLabel !== undefined) {
     if (typeof raw.displayLabel !== "string" || CONTROL_CHAR_PATTERN.test(raw.displayLabel)) {
       return null;
@@ -181,9 +205,49 @@ function validateSelectCommodoreArgs(raw: unknown): CompanionSelectCommodoreInpu
     if (trimmed.length === 0 || trimmed.length > MAX_DISPLAY_LABEL_LENGTH) {
       return null;
     }
-    return { commodoreId: raw.commodoreId, anchor, displayLabel: trimmed };
+    return {
+      commodoreId: raw.commodoreId,
+      ...(anchor ? { anchor } : {}),
+      displayLabel: trimmed,
+    };
   }
-  return { commodoreId: raw.commodoreId, anchor };
+  return {
+    commodoreId: raw.commodoreId,
+    ...(anchor ? { anchor } : {}),
+  };
+}
+
+export function isValidCompanionSnapEdge(value: unknown): value is CompanionSnapEdge {
+  return value === "left" || value === "right" || value === "top" || value === "bottom";
+}
+
+function validateSaveActorPositionArgs(raw: unknown): CompanionSaveActorPositionInput | null {
+  if (!isPlainRecord(raw)) return null;
+  if (!isValidCompanionCommodoreId(raw.commodoreId)) return null;
+  const { xRatio, yRatio, snappedEdge } = raw;
+  if (
+    typeof xRatio !== "number"
+    || typeof yRatio !== "number"
+    || !Number.isFinite(xRatio)
+    || !Number.isFinite(yRatio)
+  ) {
+    return null;
+  }
+  if (snappedEdge !== null && !isValidCompanionSnapEdge(snappedEdge)) {
+    return null;
+  }
+  return {
+    commodoreId: raw.commodoreId,
+    xRatio: Math.min(1, Math.max(0, xRatio)),
+    yRatio: Math.min(1, Math.max(0, yRatio)),
+    snappedEdge,
+  };
+}
+
+function validateCompanionOpenExternalArgs(raw: unknown): { readonly url: string } | null {
+  if (!isPlainRecord(raw) || typeof raw.url !== "string") return null;
+  if (!isAllowedExternalUrl(raw.url)) return null;
+  return { url: raw.url };
 }
 
 function validateOpenMainWindowArgs(raw: unknown): CompanionOpenMainWindowInput | null {
@@ -246,7 +310,7 @@ export const COMPANION_BRIDGE_ACTIONS = {
     name: "companion.selectCommodore",
     budget: { capacity: 20, refillPerSecond: 5 },
     detachedAllowed: false,
-    allowedRoles: ["companion-overlay", "main"],
+    allowedRoles: ["companion-overlay", "companion-chat", "main"],
     validate: validateSelectCommodoreArgs,
   }),
   closeChat: defineCompanionAction<"companion.closeChat", Record<string, never>, { readonly ok: true }>({
@@ -266,6 +330,28 @@ export const COMPANION_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     allowedRoles: ["companion-overlay", "companion-chat", "main"],
     validate: validateOpenMainWindowArgs,
+  }),
+  openExternal: defineCompanionAction<
+    "companion.openExternal",
+    { readonly url: string },
+    BridgeOpenExternalResult
+  >({
+    name: "companion.openExternal",
+    budget: { capacity: 5, refillPerSecond: 2 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-chat"],
+    validate: validateCompanionOpenExternalArgs,
+  }),
+  saveActorPosition: defineCompanionAction<
+    "companion.saveActorPosition",
+    CompanionSaveActorPositionInput,
+    { readonly ok: true }
+  >({
+    name: "companion.saveActorPosition",
+    budget: { capacity: 30, refillPerSecond: 10 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-overlay"],
+    validate: validateSaveActorPositionArgs,
   }),
 } as const;
 
@@ -326,6 +412,15 @@ export const COMPANION_BRIDGE_EVENTS = {
     "companionPointerChanged",
     CompanionOverlayPointerState
   >,
+  "companion.focusCommodore": {
+    topic: "companion.focusCommodore",
+    subscribeMethod: "companionFocusCommodore",
+    audience: ["main"],
+  } as BridgeEventSpec<
+    "companion.focusCommodore",
+    "companionFocusCommodore",
+    { readonly commodoreId: string }
+  >,
 } as const;
 
 /** 오버레이 문서(`companion-overlay.html`)의 `window.fleetDesktop` 축소 표면. */
@@ -337,6 +432,7 @@ export interface CompanionOverlayPreloadApi {
     selectCommodore(args: CompanionSelectCommodoreInput): Promise<{ readonly ok: true }>;
     closeChat(): Promise<{ readonly ok: true }>;
     openMainWindow(args?: CompanionOpenMainWindowInput): Promise<{ readonly ok: true }>;
+    saveActorPosition(args: CompanionSaveActorPositionInput): Promise<{ readonly ok: true }>;
   };
   readonly on: {
     companionStateChanged(listener: (payload: CompanionStateSnapshot) => void): () => void;
@@ -355,8 +451,10 @@ export interface CompanionChatPreloadApi {
   readonly bootstrap: CompanionChatBootstrapData;
   readonly companion: {
     getState(): Promise<CompanionStateSnapshot>;
+    selectCommodore(args: CompanionSelectCommodoreInput): Promise<{ readonly ok: true }>;
     closeChat(): Promise<{ readonly ok: true }>;
     openMainWindow(args?: CompanionOpenMainWindowInput): Promise<{ readonly ok: true }>;
+    openExternal(args: { readonly url: string }): Promise<BridgeOpenExternalResult>;
   };
   readonly on: {
     companionStateChanged(listener: (payload: CompanionStateSnapshot) => void): () => void;
