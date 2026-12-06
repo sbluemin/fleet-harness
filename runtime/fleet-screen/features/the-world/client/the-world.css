@@ -10823,7 +10823,6 @@ html[data-window-drag="true"] .the-world-root :is(
   padding: 6px 8px;
   flex: 1 1 auto;
   min-height: 0;
-  max-height: calc(100dvh - 240px);
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: oklch(54% 0.018 258 / 60%) transparent;
@@ -10869,10 +10868,13 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-fast-travel-scroll-wrap.is-scrollable-bottom .the-world-fast-travel-list {
-  padding-bottom: 8px;
+  padding-bottom: 18px;
+  mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 26px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 26px), transparent 100%);
 }
 
 .the-world-fast-travel-fade {
+  flex-shrink: 0;
   width: 100%;
   height: 28px;
   display: flex;
@@ -11188,6 +11190,7 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-fast-travel-footer {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -15681,6 +15684,20 @@ html[data-window-drag="true"] .the-world-root :is(
   font-weight: var(--weight-bold);
 }
 
+.the-world-hud-top[data-hud-hover-suppressed="true"] .the-world-btn:not(.is-active):hover {
+  background: transparent;
+  border-color: transparent;
+  color: var(--world-hud-ink);
+}
+
+.the-world-hud-top[data-hud-hover-suppressed="true"] .the-world-btn.is-attention:not(.is-active):hover {
+  color: var(--world-hud-attention-ink);
+}
+
+.the-world-hud-top[data-hud-hover-suppressed="true"] .the-world-btn.is-working:not(.is-active):hover {
+  color: var(--world-hud-working-ink);
+}
+
 .the-world-hud-top .the-world-keycap,
 .the-world-zone-badge .the-world-keycap,
 .the-world-quick-bar .the-world-keycap {
@@ -18338,6 +18355,23 @@ html[data-window-drag="true"] .the-world-root :is(
   background: var(--world-read-glass-sub);
   border-color: var(--world-read-border-subtle);
   color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-drawer-district-chip {
+  border-color: var(--world-read-border-subtle);
+  background: var(--world-read-chip);
+  color: var(--world-hud-ink-strong);
+  box-shadow: inset 0 1px 0 var(--world-read-highlight);
+}
+
+.the-world-root .the-world-drawer-district-chip:hover {
+  background: var(--world-read-chip-hover);
+  border-color: color-mix(in oklch, var(--mongle-amber) 48%, var(--world-read-border));
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-drawer-district-tier {
+  color: var(--world-hud-ink-muted);
 }
 
 .the-world-root .the-world-objective-status-pill {

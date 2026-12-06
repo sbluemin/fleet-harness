@@ -4679,6 +4679,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     && !approvalDrawerOpen
     && !anyModalOpen
     && !store.quickJumpOpen
+    && !store.toolsMenuOpen
+    && !store.weatherPopoverOpen
+    && !store.debugPopoverOpen
+    && store.interactionMode === "closed"
     && panelMode === null
     && !roundtableMeetingOpen
     && selectedDistrict === null
@@ -5598,6 +5602,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               || store.standupOpen
               || pondViewOpen
               || store.interactionMode === "radial"
+              || (store.quickJumpOpen && !store.chatActive)
               || (store.sittingAtCampfire && !store.chatActive)
               || (store.fishingPhase !== "idle" && !store.chatActive)
               || (store.overviewMode && !store.chatActive)

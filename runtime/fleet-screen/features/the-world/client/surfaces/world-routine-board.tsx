@@ -186,7 +186,25 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
   const [subtleNoteByKey, setSubtleNoteByKey] = useState<Readonly<Record<string, string>>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
   const formNameRef = useRef<HTMLInputElement | null>(null);
+
+  // 인라인 루틴 생성·수정 폼이 열려 있는 동안 Escape는 상위 모달(퀘스트 게시판·상황실·풍차)을 닫지 않고
+  // 이 인라인 폼만 먼저 닫는다(폼 내부 Select 팝업은 자식 층이라 Select가 먼저 소비한다).
+  usePopupDismiss({
+    open: formOpen,
+    surfaceRef: formRef,
+    dismissOnOutsidePointer: false,
+    dismissOnEscape: true,
+    outsidePolicy: "topmost",
+    onDismiss: (reason) => {
+      if (reason === "escape") {
+        setFormOpen(false);
+        setEditingRoutine(null);
+        setFormError(null);
+      }
+    },
+  });
 
   useEffect(() => {
     if (initialCommodoreId) {
@@ -711,6 +729,7 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
       {/* 1클릭 루틴 생성 · 수정 폼 */}
       {formOpen ? (
         <form
+          ref={formRef}
           className="the-world-rh-form"
           data-testid="world-routine-form"
           onSubmit={(e) => void handleSubmitForm(e)}

@@ -486,6 +486,41 @@ export const WorldHud = memo(function WorldHud({
       : store.quickJumpOpen
   );
 
+  // 상단 HUD 버튼으로 모달·팝오버를 열었다가 Escape 등으로 닫은 뒤 포인터가 버튼 위에
+  // 그대로 머물러 있어 :hover 흰색 강조 잔상이 남는 현상을 다음 실제 포인터 이동 전까지 억제한다.
+  const hudOverlayActive = modalBlocked || toolsOpen || envOpen || debugOpen;
+  const prevHudOverlayActiveRef = useRef(hudOverlayActive);
+  const lastHudPointerRef = useRef<{ x: number; y: number } | null>(null);
+  const [hudHoverSuppressed, setHudHoverSuppressed] = useState(false);
+
+  useEffect(() => {
+    const wasActive = prevHudOverlayActiveRef.current;
+    prevHudOverlayActiveRef.current = hudOverlayActive;
+    if (wasActive && !hudOverlayActive) {
+      setHudHoverSuppressed(true);
+      const activeEl = document.activeElement;
+      if (activeEl instanceof HTMLElement && hudTopRef.current?.contains(activeEl)) {
+        activeEl.blur();
+      }
+    }
+  }, [hudOverlayActive]);
+
+  useEffect(() => {
+    if (!hudHoverSuppressed) return;
+    let origin = lastHudPointerRef.current;
+    const onPointerMove = (event: PointerEvent) => {
+      if (!origin) {
+        origin = { x: event.clientX, y: event.clientY };
+        return;
+      }
+      if (Math.hypot(event.clientX - origin.x, event.clientY - origin.y) >= 3) {
+        setHudHoverSuppressed(false);
+      }
+    };
+    window.addEventListener("pointermove", onPointerMove, { passive: true });
+    return () => window.removeEventListener("pointermove", onPointerMove);
+  }, [hudHoverSuppressed]);
+
   const effectiveApprovalsCount = Math.max(0, pendingApprovalsCount ?? 0);
   const effectiveAttentionCount = attentionItemsCount !== undefined
     ? Math.max(0, attentionItemsCount)
@@ -2056,7 +2091,17 @@ export const WorldHud = memo(function WorldHud({
         </div>
       ) : null}
 
-      <div ref={hudTopRef} className="the-world-hud-top">
+      <div
+        ref={hudTopRef}
+        className="the-world-hud-top"
+        data-hud-hover-suppressed={hudHoverSuppressed ? "true" : undefined}
+        onPointerDown={(e) => {
+          lastHudPointerRef.current = { x: e.clientX, y: e.clientY };
+        }}
+        onPointerMove={(e) => {
+          lastHudPointerRef.current = { x: e.clientX, y: e.clientY };
+        }}
+      >
         <div className="the-world-hud-cluster">
           {/* 묶음 1: 상태·알림(승인 대기 · 확인 필요 직행 · 작업 중 순환) — 필요 시에만 노출 */}
           {(effectiveApprovalsCount > 0 || effectiveAttentionCount > 0 || (workingActors.length > 0 && onFocusWorkingActor)) ? (
