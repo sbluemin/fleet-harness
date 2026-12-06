@@ -1590,12 +1590,14 @@ async function boot(): Promise<void> {
           encoding: "utf8",
           timeout: 250,
           stdio: ["ignore", "pipe", "ignore"],
+          windowsHide: true,
         }).trim();
         if (!asn) return null;
         const info = execFileSync("lsappinfo", ["info", "-only", "pid", "-app", asn], {
           encoding: "utf8",
           timeout: 250,
           stdio: ["ignore", "pipe", "ignore"],
+          windowsHide: true,
         });
         const match = /\bpid\s*=\s*(\d+)/u.exec(info);
         if (!match) return null;
@@ -1620,7 +1622,7 @@ async function boot(): Promise<void> {
       execFile(
         "osascript",
         ["-l", "JavaScript", "-e", script, "--", String(pid)],
-        { timeout: 1_500 },
+        { timeout: 1_500, windowsHide: true },
         () => undefined,
       );
     };
