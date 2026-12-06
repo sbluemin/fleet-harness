@@ -5,6 +5,54 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.330.0] - 2026-12-06
+
+### fleet-console
+
+#### Added
+- Follow mission dependencies and progress without leaving Commander chat: dock the live graph beside or below the conversation and drag its edge to resize it.
+- Fleet Browser agents can stop a batch when a condition fails and compare two work tabs in one request.
+- On the managing Desktop, only the Commodore's chat shows live Fleet Browser previews. See who is using each tab across the Commodore's objectives and click a preview to open that tab.
+- Search memory text in the Neural Map and jump to a result, or follow a memory's source directly to its objective conversation.
+- Filter the map to recently updated memories or those due for review, and draft a review request in chat from a memory's details.
+- Browse, compare, and quote commodore memories across shared theaters in The World's Fleet Memory Archive, with quick consolidation controls and draft preservation.
+- Jump directly between commodores from the drawer header picker, filter chat `@mention` targets by status or shared theater group, and launch War Room, shared-theater roundtable, and routine workflows together.
+- Inspect theater Git branch, dirty change count, and worktree status in The World with War Room dirty filtering, quick Git inspection drafts, and 3D flag pennants.
+
+#### Changed
+- Follow simultaneous Computer Use sessions in their Commodore's chat, with a separate preview and operator label for each. Previews appear only in Commodore chats, not in standalone objectives.
+- Status labels beside objective names make it easier to spot which objectives need a reply or review in the sidebar and goals list, and progress rings line up across rows.
+- Gemini and Anthropic API budgets no longer reset weekly. Saving a budget starts its spending total at zero, even if the amount stays the same.
+- TaskForce is now available to everyone. Bring Commodores together without first turning on an experiment.
+- Unify instant village and commodore jumps in The World into smooth parabolic arc movement and update objective outposts and village trophies incrementally as objectives change.
+- Default The World weather to snow, refine the village gate mailbox beacon into a subtle 3D medallion, and harmonize sunset water, snow roads, plazas, and customizer framing.
+
+#### Fixed
+- Fix HUD and flight-banner overlaps during active chat, duplicate `@mention` sends, jump picker working-status filtering, drawer draft guards, standup labels, roundtable modal layout, and controls guide readability in The World.
+- Release memory held by completed objectives and idle agent sessions without interrupting ongoing work or losing objective conversations.
+- In Commodore chat, the Goals card keeps work in progress above goals that have not started and separates completed goals at the bottom.
+
+#### Removed
+- Commander chats no longer offer a side-by-side ledger view. You can still open each participant's ledger from the conversation.
+- Removed built-in terminal sessions, the standalone Claude Code CLI launcher, terminal settings, and legacy compatibility relay APIs; chat sessions with Claude Agent SDK and AGY CLI continue to work as before, and chat reading width and history auto-fold remain available in Settings.
+
+### fleet-desktop
+
+#### Added
+- Enter Desktop Companion automatically when closing the main window while enabled, toggle or temporarily hide companions from the tray, menu, or a customizable global shortcut (`Alt+Shift+M` by default), and gather or reset their screen positions across multiple monitors.
+- Review objectives, sealed evidence, follow-up handoffs, inline criteria approvals, and pending tool permission prompts directly inside Desktop Companion chat, across local, remote, and WSL consoles together.
+- Spot commodores needing attention from desktop badges, hover nameplates, and an attention-first switcher with keyboard cycling, and jump directly to their conversation or main window.
+
+#### Changed
+- Browser handoffs identify the requested tab and let you return control without marking the task complete.
+- Reduce idle rendering and background power usage in Desktop Companion, preserve dragged character positions across restarts and display resizes, and sync chat theme and window focus cleanly on macOS and Windows.
+
+#### Fixed
+- Disable Desktop Companion immediately when The World experiment is turned off at runtime, and keep macOS focus, clipboard copy, and Windows shutdown clean while companion overlays are active.
+
+#### Removed
+- Removed built-in terminal WebSocket relaying and native PTY installation checks so Desktop relays chat sockets only.
+
 ## [1.329.0] - 2026-12-05
 
 ### fleet-console
