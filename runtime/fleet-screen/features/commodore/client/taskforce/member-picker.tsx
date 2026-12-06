@@ -14,12 +14,13 @@ export interface MemberPickerCandidate {
  * 세부 정보의 멤버 섹션과 새 태스크포스 화면이 같은 것을 쓴다. `PopupPortal` + fixed라
  * `.taskforce-dialog`의 `overflow: auto` 안에 잘리지 않고, 부모 모달과 LIFO 닫기 정합을 유지한다.
  */
-export function MemberPicker({ anchor, candidates, searchPlaceholder, emptyText, listLabel, onPick, onClose }: {
+export function MemberPicker({ anchor, candidates, searchPlaceholder, emptyText, listLabel, appearance, onPick, onClose }: {
   readonly anchor: HTMLElement | null;
   readonly candidates: readonly MemberPickerCandidate[];
   readonly searchPlaceholder: string;
   readonly emptyText: string;
   readonly listLabel: string;
+  readonly appearance?: "default" | "world-light" | undefined;
   readonly onPick: (id: string) => void;
   readonly onClose: () => void;
 }) {
@@ -146,6 +147,7 @@ export function MemberPicker({ anchor, candidates, searchPlaceholder, emptyText,
       <div
         ref={rootRef}
         className="taskforce-picker"
+        data-appearance={appearance === "world-light" ? "world-light" : undefined}
         style={style ?? { visibility: "hidden" }}
       >
         <input

@@ -178,6 +178,8 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
         refreshCommodoreMemories: bridge.refreshCommodoreMemoriesInWorld,
         consolidateCommodoreMemory: bridge.consolidateCommodoreMemoryInWorld,
         fillCommodoreChatDraft: bridge.fillCommodoreChatDraftInWorld,
+        hasCommodoreChatDraft: bridge.hasCommodoreChatDraftInWorld,
+        subscribeCommodoreChatDraft: bridge.subscribeCommodoreChatDraftInWorld,
         renderActorConversation: bridge.renderActorConversation,
         renderCommodorePanel: bridge.renderCommodorePanel,
         renderCommodoreAsks: bridge.renderCommodoreAsks,

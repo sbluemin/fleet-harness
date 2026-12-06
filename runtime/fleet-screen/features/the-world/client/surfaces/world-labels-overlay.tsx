@@ -104,17 +104,21 @@ const EXPANDED_CHAT_HALF_W_PX = 285;
 const EXPANDED_CHAT_HEIGHT_PX = 340;
 const STANDUP_CARD_BOX_WIDTH_PX = 180;
 const STANDUP_CARD_BOX_HEIGHT_PX = 76;
-const STANDUP_PILL_BOX_WIDTH_PX = 96;
-const STANDUP_PILL_BOX_HEIGHT_PX = 26;
+const STANDUP_PILL_BOX_HEIGHT_PX = 22;
+const STANDUP_PILL_MIN_WIDTH_PX = 44;
+const STANDUP_PILL_MAX_WIDTH_PX = 104;
 const STANDUP_CARD_MAX_SHIFT_PX = 108;
 const STANDUP_MAX_FULL_CARDS = 4;
 /** 5명 이상 다열 점호에서는 뒷줄 사령관 얼굴 가림을 막기 위해 상단 풀 요약 카드를 접고 콤팩트 필로 통일한다. */
 const STANDUP_FULL_CARD_MAX_PARTICIPANTS = 4;
+/** 다열 점호 콤팩트 이름표가 대열 실제 정수리 기준 처마·2층 높이까지 뜨지 않도록 상단 2줄 띠로 제한한다. */
+const STANDUP_PILL_MAX_ABOVE_HEADS_PX = 50;
+/** 개별 사령관 이름표가 본인 머리 상단에서 과이탈해 짝지음이 끊어지지 않도록 수직 이동 상한을 고정한다. */
+const STANDUP_PILL_MAX_ACTOR_DRIFT_UP_PX = 54;
 const STANDUP_DOCK_CLEARANCE_H_PX = 296;
 const STANDUP_DOCK_HALF_W_PX = 390;
-const STANDUP_ACTOR_FACE_HALF_W_PX = 38;
-const STANDUP_ACTOR_FACE_TOP_OFFSET_PX = 4;
-const STANDUP_ACTOR_FACE_BOTTOM_OFFSET_PX = 90;
+const STANDUP_ACTOR_FACE_HALF_W_PX = 30;
+const STANDUP_ACTOR_FACE_MIN_HALF_W_PX = 18;
 const STANDUP_FULL_OFFSETS: readonly (readonly [number, number])[] = [
   [0, 0],
   [0, -34],
@@ -129,37 +133,75 @@ const STANDUP_FULL_OFFSETS: readonly (readonly [number, number])[] = [
   [-84, -84],
   [84, -84],
 ];
-const STANDUP_PILL_OFFSETS: readonly (readonly [number, number])[] = [
-  [0, 0],
-  [0, -24],
-  [-36, -16],
-  [36, -16],
-  [0, -48],
-  [-48, -36],
-  [48, -36],
-  [0, -72],
-  [-62, -56],
-  [62, -56],
-  [0, -98],
-  [-74, -84],
-  [74, -84],
-  [0, -124],
-  [-88, -110],
-  [88, -110],
-  [0, -150],
-  [-102, -136],
-  [102, -136],
-  [-56, -156],
-  [56, -156],
-  [0, -176],
+const STANDUP_PILL_ABOVE_OFFSETS: readonly (readonly [number, number])[] = [
+  [0, -2],
+  [-14, -2],
+  [14, -2],
+  [-28, -2],
+  [28, -2],
+  [0, -14],
+  [-14, -14],
+  [14, -14],
+  [-28, -14],
+  [28, -14],
+  [0, -26],
+  [-14, -26],
+  [14, -26],
+  [-28, -26],
+  [28, -26],
+  [-40, -26],
+  [40, -26],
+  [0, -38],
+  [-14, -38],
+  [14, -38],
+  [-28, -38],
+  [28, -38],
+  [-40, -38],
+  [40, -38],
+  [0, -50],
+  [-14, -50],
+  [14, -50],
+  [-28, -50],
+  [28, -50],
+  [-40, -50],
+  [40, -50],
 ];
+const STANDUP_PILL_BELOW_OFFSETS: readonly (readonly [number, number])[] = [
+  [0, 0],
+  [-14, 0],
+  [14, 0],
+  [-26, 0],
+  [26, 0],
+  [0, 12],
+  [-14, 12],
+  [14, 12],
+  [-26, 12],
+  [26, 12],
+  [0, -8],
+  [-16, -8],
+  [16, -8],
+];
+
+function estimateStandupPillWidthPx(name: string, hasBadge: boolean): number {
+  let units = 0;
+  for (let i = 0; i < name.length; i += 1) {
+    units += name.charCodeAt(i) > 0x7f ? 1 : 0.62;
+  }
+  const estimated = Math.ceil(24 + units * 11 + (hasBadge ? 18 : 0));
+  return Math.max(STANDUP_PILL_MIN_WIDTH_PX, Math.min(STANDUP_PILL_MAX_WIDTH_PX, estimated));
+}
 
 interface DeclutterSlot {
   key: string;
   el: HTMLDivElement | null | undefined;
   x: number;
   y: number;
+  baseX: number;
   baseY: number;
+  bodyY: number;
+  headY: number;
+  feetY: number;
+  isFrontEdge: boolean;
   boxWidth: number;
   boxHeight: number;
   compactBoxWidth: number;
@@ -401,6 +443,8 @@ export const WorldLabelsOverlay = memo(
     standupEntriesByActorIdRef.current = standupEntriesByActorId;
     const standupFocusedCommodoreIdRef = useRef(standupFocusedCommodoreId);
     standupFocusedCommodoreIdRef.current = standupFocusedCommodoreId;
+    const standupClearedIdsRef = useRef(standupClearedIds);
+    standupClearedIdsRef.current = standupClearedIds;
     const standupFullCardIds = useMemo(() => {
       const ids = new Set<string>();
       if (!standupOpen || !standupEntriesByActorId) return ids;
@@ -832,6 +876,9 @@ export const WorldLabelsOverlay = memo(
           hasSpeech = false,
           compactBoxWidth = boxWidth,
           compactBoxHeight = boxHeight,
+          bodyY = y,
+          headY = y,
+          feetY = y,
         ) => {
           let slot = pool[slotCount];
           if (!slot) {
@@ -840,7 +887,12 @@ export const WorldLabelsOverlay = memo(
               el,
               x,
               y,
+              baseX: x,
               baseY: y,
+              bodyY,
+              headY,
+              feetY,
+              isFrontEdge: false,
               boxWidth,
               boxHeight,
               compactBoxWidth,
@@ -861,7 +913,12 @@ export const WorldLabelsOverlay = memo(
             slot.el = el;
             slot.x = x;
             slot.y = y;
+            slot.baseX = x;
             slot.baseY = y;
+            slot.bodyY = bodyY;
+            slot.headY = headY;
+            slot.feetY = feetY;
+            slot.isFrontEdge = false;
             slot.boxWidth = boxWidth;
             slot.boxHeight = boxHeight;
             slot.compactBoxWidth = compactBoxWidth;
@@ -884,7 +941,16 @@ export const WorldLabelsOverlay = memo(
         const isStandup = standupOpenRef.current;
         const standupMap = standupEntriesByActorIdRef.current;
         const focusedStandupCid = standupFocusedCommodoreIdRef.current;
+        const standupClearedIdsCurrent = standupClearedIdsRef.current;
         const fullCardIds = standupFullCardIdsRef.current;
+        const standupFaceBoxes: Array<{
+          readonly actorKey: string;
+          readonly left: number;
+          readonly right: number;
+          readonly top: number;
+          readonly bottom: number;
+          readonly feetY: number;
+        }> = [];
         const seenActorIds = new Set<string>();
         for (let i = 0; i < positions.actorCount; i += 1) {
           const p = positions.actors[i]!;
@@ -903,22 +969,58 @@ export const WorldLabelsOverlay = memo(
             }
             const isFocusedStandup = standupEntry.commodoreId === focusedStandupCid;
             const isFullStandupCard = fullCardIds.has(standupEntry.commodoreId);
+            const isClearedStandup = standupClearedIdsCurrent?.has(standupEntry.commodoreId) === true;
             const hasAgenda = standupEntry.attentionCount > 0 || standupEntry.inProgressCount > 0;
+            const hasPillBadge = isClearedStandup || standupEntry.attentionCount > 0;
+            const hasValidBody = Number.isFinite(p.hitY) && p.hitY > p.y + 8;
+            const meterPx = hasValidBody
+              ? Math.max(44, Math.min(160, p.hitY - p.y))
+              : 84;
+            const bodyCenterY = hasValidBody ? p.hitY : p.y + meterPx;
+            // world-runtime의 projTop(p.y)은 +1.62m로 실제 모자/정수리(+1.18m)보다 ~55px 높다.
+            // 다열 점호 콤팩트 필은 실제 머리 상단(trueHeadY)과 발밑(trueFeetY)을 기준으로 배치해 대열 근처 띠에 밀착시킨다.
+            const trueHeadY = bodyCenterY - meterPx * 0.56;
+            const trueFeetY = bodyCenterY + meterPx * 0.44;
+            const faceCenterX = Number.isFinite(p.hitX) ? p.hitX : p.x;
+            const faceHalfW = Number.isFinite(p.hitRadius) && p.hitRadius > 0
+              ? Math.min(STANDUP_ACTOR_FACE_HALF_W_PX, Math.max(STANDUP_ACTOR_FACE_MIN_HALF_W_PX, p.hitRadius * 0.62))
+              : STANDUP_ACTOR_FACE_HALF_W_PX;
+            const faceTop = trueHeadY + 4;
+            const faceBottom = bodyCenterY + meterPx * 0.32;
+            const actorKey = `actor:${p.actorId}`;
+            standupFaceBoxes.push({
+              actorKey,
+              left: faceCenterX - faceHalfW,
+              right: faceCenterX + faceHalfW,
+              top: faceTop,
+              bottom: faceBottom,
+              feetY: trueFeetY,
+            });
+            const pillW = isFullStandupCard
+              ? STANDUP_CARD_BOX_WIDTH_PX
+              : estimateStandupPillWidthPx(standupEntry.name, hasPillBadge);
+            const pillH = isFullStandupCard ? STANDUP_CARD_BOX_HEIGHT_PX : STANDUP_PILL_BOX_HEIGHT_PX;
             pushSlot(
-              `actor:${p.actorId}`,
+              actorKey,
               el,
-              p.x,
-              p.y,
-              isFullStandupCard ? STANDUP_CARD_BOX_WIDTH_PX : STANDUP_PILL_BOX_WIDTH_PX,
-              isFullStandupCard ? STANDUP_CARD_BOX_HEIGHT_PX : STANDUP_PILL_BOX_HEIGHT_PX,
+              faceCenterX,
+              isFullStandupCard ? p.y : trueHeadY,
+              pillW,
+              pillH,
               STANDUP_CARD_MAX_SHIFT_PX,
               isFocusedStandup ? 0 : isFullStandupCard ? 1 : hasAgenda ? 2 : 3,
-              isFocusedStandup ? 0 : p.distance,
+              p.distance,
               false,
               true,
-              isFullStandupCard ? 1 : hasAgenda ? 0.96 : 0.88,
+              isFullStandupCard ? 1 : hasAgenda ? 0.98 : 0.92,
               1,
               0,
+              false,
+              pillW,
+              pillH,
+              bodyCenterY,
+              trueHeadY,
+              trueFeetY,
             );
             continue;
           }
@@ -1182,33 +1284,75 @@ export const WorldLabelsOverlay = memo(
         }
 
         if (isStandup && slotCount > 0) {
-          // 점호 3D 요약 카드(소규모 단일 열) + 콤팩트 이름표(다열 5명+ 전원) 2D 비겹침 배치:
-          // 다른 라벨뿐 아니라 모든 점호 사령관의 얼굴·머리 투영 박스도 회피 구역으로 등록해 뒷줄 얼굴 가림을 차단한다.
-          const actorFaceBoxes: Array<{
-            readonly left: number;
-            readonly right: number;
-            readonly top: number;
-            readonly bottom: number;
-          }> = [];
+          // 점호 3D 요약 카드(소규모 4명 이하) + 다열 콤팩트 이름표(5명+) 2D 비겹침 배치:
+          // 1) 점호 사령관 슬롯(`actor:*`)만 대상으로 실제 정수리 최상단(`crowdHeadTopY`)을 계산해
+          //    랜드마크·마을 푯말의 혼입을 막고, 대열 바로 위 2줄 띠(`STANDUP_PILL_MAX_ABOVE_HEADS_PX`) 안으로 제한한다.
+          // 2) 다열 밀집에서 앞줄 사령관은 뒷줄 얼굴 위로 뛰어넘지 않고, 바로 위가 막힌 경우 본인 발밑 여백(도크 위)에
+          //    우선 밀착시켜 처마·2층 과이탈을 없애고 사람 눈으로 사령관과 1:1 짝지을 수 있게 한다.
+          let minStandupDist = Number.POSITIVE_INFINITY;
+          let standupActorCount = 0;
           for (let i = 0; i < slotCount; i += 1) {
             const s = pool[i]!;
-            actorFaceBoxes.push({
-              left: s.x - STANDUP_ACTOR_FACE_HALF_W_PX,
-              right: s.x + STANDUP_ACTOR_FACE_HALF_W_PX,
-              top: s.y + STANDUP_ACTOR_FACE_TOP_OFFSET_PX,
-              bottom: s.y + STANDUP_ACTOR_FACE_BOTTOM_OFFSET_PX,
-            });
+            if (!s.key.startsWith("actor:")) continue;
+            standupActorCount += 1;
+            if (s.distance > 0 && s.distance < minStandupDist) {
+              minStandupDist = s.distance;
+            }
+          }
+          let crowdHeadTopY = Number.POSITIVE_INFINITY;
+          for (let i = 0; i < slotCount; i += 1) {
+            const s = pool[i]!;
+            if (!s.key.startsWith("actor:")) continue;
+            if (!Number.isFinite(minStandupDist) || s.distance <= minStandupDist + 6.5) {
+              if (s.headY < crowdHeadTopY) crowdHeadTopY = s.headY;
+            }
+          }
+          if (!Number.isFinite(crowdHeadTopY)) {
+            crowdHeadTopY = pool[0]!.headY;
+          }
+          const formationMinY = crowdHeadTopY - STANDUP_PILL_MAX_ABOVE_HEADS_PX;
+          const isMultiRowStandup = standupActorCount > STANDUP_FULL_CARD_MAX_PARTICIPANTS;
+
+          // 앞줄(발밑 앞쪽에 다른 사령관이 서 있지 않은 최전면 열) 판정
+          for (let i = 0; i < slotCount; i += 1) {
+            const s = pool[i]!;
+            if (!isMultiRowStandup || !s.key.startsWith("actor:")) {
+              s.isFrontEdge = false;
+              continue;
+            }
+            let blockedInFront = false;
+            for (let fi = 0; fi < standupFaceBoxes.length; fi += 1) {
+              const other = standupFaceBoxes[fi]!;
+              if (other.actorKey === s.key) continue;
+              if (
+                other.left < s.baseX + 26
+                && other.right > s.baseX - 26
+                && other.feetY > s.feetY + 14
+              ) {
+                blockedInFront = true;
+                break;
+              }
+            }
+            s.isFrontEdge = !blockedInFront;
           }
 
+          // 앞줄(발밑 띠 우선) → 우선순위(포커스·안건·유휴) → 뒷줄부터(대열 바로 위 하단 레인 선점) → 좌→우 순 정렬
           for (let i = 1; i < slotCount; i += 1) {
             const current = pool[i]!;
+            const currentDepthBand = Math.floor(current.distance / 1.4);
             let j = i - 1;
-            while (
-              j >= 0
-              && (pool[j]!.priority > current.priority
-                || (pool[j]!.priority === current.priority && pool[j]!.x > current.x))
-            ) {
-              pool[j + 1] = pool[j]!;
+            while (j >= 0) {
+              const prev = pool[j]!;
+              const prevDepthBand = Math.floor(prev.distance / 1.4);
+              const shouldSwap =
+                (prev.isFrontEdge !== current.isFrontEdge && current.isFrontEdge)
+                || (prev.isFrontEdge === current.isFrontEdge
+                  && (prev.priority > current.priority
+                    || (prev.priority === current.priority
+                      && (prevDepthBand < currentDepthBand
+                        || (prevDepthBand === currentDepthBand && prev.x > current.x)))));
+              if (!shouldSwap) break;
+              pool[j + 1] = prev;
               j -= 1;
             }
             pool[j + 1] = current;
@@ -1228,9 +1372,16 @@ export const WorldLabelsOverlay = memo(
           };
 
           const placed: DeclutterSlot[] = [];
-          const overlapsPlaced = (cx: number, cy: number, boxW: number, boxH: number): number => {
-            const padX = 8;
-            const padY = 6;
+          const overlapsPlaced = (
+            cx: number,
+            cy: number,
+            boxW: number,
+            boxH: number,
+            isFull: boolean,
+          ): number => {
+            const padX = isFull ? 8 : 3;
+            const padY = isFull ? 6 : 2;
+            const facePad = isFull ? 4 : 1;
             const halfW = boxW * 0.5;
             const top = cy - boxH;
             let overlapArea = 0;
@@ -1244,13 +1395,13 @@ export const WorldLabelsOverlay = memo(
               if (oy <= 0) continue;
               overlapArea += ox * oy;
             }
-            for (let fi = 0; fi < actorFaceBoxes.length; fi += 1) {
-              const face = actorFaceBoxes[fi]!;
-              const ox = Math.min(cx + halfW + 4, face.right) - Math.max(cx - halfW - 4, face.left);
+            for (let fi = 0; fi < standupFaceBoxes.length; fi += 1) {
+              const face = standupFaceBoxes[fi]!;
+              const ox = Math.min(cx + halfW + facePad, face.right) - Math.max(cx - halfW - facePad, face.left);
               if (ox <= 0) continue;
-              const oy = Math.min(cy + 4, face.bottom) - Math.max(top - 4, face.top);
+              const oy = Math.min(cy + facePad, face.bottom) - Math.max(top - facePad, face.top);
               if (oy <= 0) continue;
-              // 얼굴 가림에는 높은 가중치를 부여해 라벨이 아바타 얼굴 위가 아닌 상단 여백으로 올라가도록 유도한다.
+              // 얼굴 가림에는 높은 가중치를 부여해 라벨이 아바타 얼굴을 덮지 않도록 유도한다.
               overlapArea += ox * oy * 4;
             }
             return overlapArea;
@@ -1264,35 +1415,94 @@ export const WorldLabelsOverlay = memo(
             const minSafeX = EDGE_SAFE_PADDING_PX + halfW;
             const maxSafeX = Math.max(minSafeX, vw - EDGE_SAFE_PADDING_PX - halfW);
             const anchorX = Math.max(minSafeX, Math.min(maxSafeX, slot.x));
+            const dockMaxY = vh - standupDockClearanceRef.current - 6;
             const baseCeiling = computeStandupHudCeiling(anchorX, halfW);
-            const baseMinY = baseCeiling + slot.boxHeight + 4;
-            const baseMaxY = Math.max(baseMinY, vh - standupDockClearanceRef.current - 14);
-            const anchorY = Math.max(baseMinY, Math.min(baseMaxY, slot.y));
-            const offsets = isFull ? STANDUP_FULL_OFFSETS : STANDUP_PILL_OFFSETS;
+            const baseHudMinY = baseCeiling + slot.boxHeight + 4;
+            const baseMaxY = Math.max(baseHudMinY, dockMaxY);
+            const actorUpperMinY = isFull
+              ? baseHudMinY
+              : Math.max(
+                baseHudMinY,
+                Math.min(
+                  Math.max(formationMinY, slot.headY - STANDUP_PILL_MAX_ACTOR_DRIFT_UP_PX),
+                  baseMaxY,
+                ),
+              );
+            const anchorY = Math.max(actorUpperMinY, Math.min(baseMaxY, slot.y));
 
             let chosenX = anchorX;
             let chosenY = anchorY;
+            let chosenBand: "above" | "below" = "above";
             let foundClean = false;
             let bestOverlap = Infinity;
 
-            for (let oi = 0; oi < offsets.length; oi += 1) {
-              const [ox, oy] = offsets[oi]!;
-              const candX = Math.max(minSafeX, Math.min(maxSafeX, anchorX + ox));
-              const candCeiling = computeStandupHudCeiling(candX, halfW);
-              const candMinY = candCeiling + slot.boxHeight + 4;
-              const candMaxY = Math.max(candMinY, vh - standupDockClearanceRef.current - 14);
-              const candY = Math.max(candMinY, Math.min(candMaxY, anchorY + oy));
-              const overlap = overlapsPlaced(candX, candY, slot.boxWidth, slot.boxHeight);
+            const tryCandidate = (candX: number, candY: number, band: "above" | "below"): boolean => {
+              const overlap = overlapsPlaced(candX, candY, slot.boxWidth, slot.boxHeight, isFull);
               if (overlap === 0) {
                 chosenX = candX;
                 chosenY = candY;
+                chosenBand = band;
                 foundClean = true;
-                break;
+                return true;
               }
               if (overlap < bestOverlap) {
                 bestOverlap = overlap;
                 chosenX = candX;
                 chosenY = candY;
+                chosenBand = band;
+              }
+              return false;
+            };
+
+            if (isFull) {
+              for (let oi = 0; oi < STANDUP_FULL_OFFSETS.length; oi += 1) {
+                const [ox, oy] = STANDUP_FULL_OFFSETS[oi]!;
+                const candX = Math.max(minSafeX, Math.min(maxSafeX, anchorX + ox));
+                const candCeiling = computeStandupHudCeiling(candX, halfW);
+                const candHudMinY = candCeiling + slot.boxHeight + 4;
+                const candMaxY = Math.max(candHudMinY, dockMaxY);
+                const candY = Math.max(candHudMinY, Math.min(candMaxY, anchorY + oy));
+                if (tryCandidate(candX, candY, "above")) break;
+              }
+            } else {
+              // 1) 앞줄 사령관: 바로 머리 위([0,-2])가 뒷줄 얼굴에 가리면 뒷줄 위로 뛰어넘지 않고 본인 발밑(도크 위)에 먼저 배치한다.
+              if (slot.isFrontEdge) {
+                const directAboveY = Math.max(actorUpperMinY, Math.min(baseMaxY, slot.headY - 2));
+                const directAboveOk = tryCandidate(anchorX, directAboveY, "above");
+                if (!directAboveOk) {
+                  const baseBelowY = Math.max(
+                    actorUpperMinY,
+                    Math.min(baseMaxY, slot.feetY + slot.boxHeight + 2),
+                  );
+                  for (let oi = 0; oi < STANDUP_PILL_BELOW_OFFSETS.length; oi += 1) {
+                    const [ox, oy] = STANDUP_PILL_BELOW_OFFSETS[oi]!;
+                    const candX = Math.max(minSafeX, Math.min(maxSafeX, anchorX + ox));
+                    const candY = Math.max(actorUpperMinY, Math.min(baseMaxY, baseBelowY + oy));
+                    if (tryCandidate(candX, candY, "below")) break;
+                  }
+                }
+              }
+              // 2) 뒷줄·중간줄 사령관(또는 발밑 자리가 찼을 때): 실제 정수리 위 2줄 띠([actorUpperMinY, baseMaxY]) 내에서만 탐색.
+              if (!foundClean) {
+                for (let oi = 0; oi < STANDUP_PILL_ABOVE_OFFSETS.length; oi += 1) {
+                  const [ox, oy] = STANDUP_PILL_ABOVE_OFFSETS[oi]!;
+                  const candX = Math.max(minSafeX, Math.min(maxSafeX, anchorX + ox));
+                  const candCeiling = computeStandupHudCeiling(candX, halfW);
+                  const candHudMinY = candCeiling + slot.boxHeight + 4;
+                  const candMaxY = Math.max(candHudMinY, dockMaxY);
+                  const candMinY = Math.max(
+                    candHudMinY,
+                    Math.min(
+                      Math.max(formationMinY, slot.headY - STANDUP_PILL_MAX_ACTOR_DRIFT_UP_PX),
+                      candMaxY,
+                    ),
+                  );
+                  if (slot.headY + oy < candMinY - 8) {
+                    continue;
+                  }
+                  const candY = Math.max(candMinY, Math.min(candMaxY, slot.headY + oy));
+                  if (tryCandidate(candX, candY, "above")) break;
+                }
               }
             }
 
@@ -1300,6 +1510,17 @@ export const WorldLabelsOverlay = memo(
               slot.x = chosenX;
               slot.y = chosenY;
               placed.push(slot);
+              if (slot.el && slot.key.startsWith("actor:")) {
+                const actorXStr = String(Math.round(slot.baseX));
+                const actorYStr = String(Math.round(slot.bodyY));
+                const anchorYStr = String(Math.round(slot.headY));
+                const driftYStr = String(Math.round(slot.bodyY - (chosenY - slot.boxHeight * 0.5)));
+                if (slot.el.dataset.actorX !== actorXStr) slot.el.dataset.actorX = actorXStr;
+                if (slot.el.dataset.actorY !== actorYStr) slot.el.dataset.actorY = actorYStr;
+                if (slot.el.dataset.anchorY !== anchorYStr) slot.el.dataset.anchorY = anchorYStr;
+                if (slot.el.dataset.labelDriftY !== driftYStr) slot.el.dataset.labelDriftY = driftYStr;
+                if (slot.el.dataset.standupBand !== chosenBand) slot.el.dataset.standupBand = chosenBand;
+              }
               applyAnchorPosition(
                 slot.key,
                 slot.el,
@@ -1313,7 +1534,16 @@ export const WorldLabelsOverlay = memo(
                 true,
               );
             } else {
-              // 다른 라벨이나 아바타 얼굴을 가리지 않는 자리가 없는 유휴 이름표는 조용히 숨긴다.
+              // 대열 근처 띠 안에 얼굴·라벨 비겹침 자리가 없는 유휴 이름표는 처마로 띄우지 않고 조용히 숨긴다.
+              if (slot.el && slot.key.startsWith("actor:")) {
+                const actorXStr = String(Math.round(slot.baseX));
+                const actorYStr = String(Math.round(slot.bodyY));
+                const anchorYStr = String(Math.round(slot.headY));
+                if (slot.el.dataset.actorX !== actorXStr) slot.el.dataset.actorX = actorXStr;
+                if (slot.el.dataset.actorY !== actorYStr) slot.el.dataset.actorY = actorYStr;
+                if (slot.el.dataset.anchorY !== anchorYStr) slot.el.dataset.anchorY = anchorYStr;
+                if (slot.el.dataset.standupBand !== "hidden") slot.el.dataset.standupBand = "hidden";
+              }
               applyAnchorPosition(slot.key, slot.el, anchorX, anchorY, false);
             }
           }

@@ -5790,6 +5790,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onOpenGazette={handleOpenGazette}
               onOpenAttention={handleOpenAttention}
               onOpenApprovals={handleOpenApprovalDrawer}
+              standupAgendaCount={standupAgendaEntries.length}
             />
           ) : null}
           {store.warRoomOpen ? (

@@ -1428,6 +1428,7 @@ export function setToolsMenuOpen(open: boolean): void {
         !storeRef.state.quickJumpOpen
         && !storeRef.state.weatherPopoverOpen
         && !storeRef.state.debugPopoverOpen
+        && storeRef.state.minimapMode !== "expanded"
         && storeRef.state.selectedDistrictId === null
         && storeRef.state.districtContextMenu === null
       )
@@ -1438,6 +1439,7 @@ export function setToolsMenuOpen(open: boolean): void {
   storeRef.state = {
     ...storeRef.state,
     ...(open ? CLOSED_HUD_POPOVERS : {}),
+    ...(open && storeRef.state.minimapMode === "expanded" ? { minimapMode: "compact" as const, minimapCollapsed: false } : {}),
     ...(open ? { selectedDistrictId: null, districtContextMenu: null } : {}),
     toolsMenuOpen: open,
   };
@@ -1464,6 +1466,7 @@ export function setWeatherPopoverOpen(open: boolean): void {
         !storeRef.state.quickJumpOpen
         && !storeRef.state.toolsMenuOpen
         && !storeRef.state.debugPopoverOpen
+        && storeRef.state.minimapMode !== "expanded"
         && storeRef.state.selectedDistrictId === null
         && storeRef.state.districtContextMenu === null
       )
@@ -1474,6 +1477,7 @@ export function setWeatherPopoverOpen(open: boolean): void {
   storeRef.state = {
     ...storeRef.state,
     ...(open ? CLOSED_HUD_POPOVERS : {}),
+    ...(open && storeRef.state.minimapMode === "expanded" ? { minimapMode: "compact" as const, minimapCollapsed: false } : {}),
     ...(open ? { selectedDistrictId: null, districtContextMenu: null } : {}),
     weatherPopoverOpen: open,
   };
@@ -1500,6 +1504,7 @@ export function setDebugPopoverOpen(open: boolean): void {
         !storeRef.state.quickJumpOpen
         && !storeRef.state.toolsMenuOpen
         && !storeRef.state.weatherPopoverOpen
+        && storeRef.state.minimapMode !== "expanded"
         && storeRef.state.selectedDistrictId === null
         && storeRef.state.districtContextMenu === null
       )
@@ -1510,6 +1515,7 @@ export function setDebugPopoverOpen(open: boolean): void {
   storeRef.state = {
     ...storeRef.state,
     ...(open ? CLOSED_HUD_POPOVERS : {}),
+    ...(open && storeRef.state.minimapMode === "expanded" ? { minimapMode: "compact" as const, minimapCollapsed: false } : {}),
     ...(open ? { selectedDistrictId: null, districtContextMenu: null } : {}),
     debugPopoverOpen: open,
   };
@@ -3136,11 +3142,27 @@ export function toggleAmbientChatCollapsed(): void {
 
 export function setMinimapMode(mode: WorldMinimapMode): void {
   const collapsed = mode === "collapsed";
-  if (storeRef.state.minimapMode === mode && storeRef.state.minimapCollapsed === collapsed) return;
+  const hasOpenHudPopover =
+    storeRef.state.quickJumpOpen
+    || storeRef.state.toolsMenuOpen
+    || storeRef.state.weatherPopoverOpen
+    || storeRef.state.debugPopoverOpen;
+  if (
+    storeRef.state.minimapMode === mode
+    && storeRef.state.minimapCollapsed === collapsed
+    && (mode !== "expanded" || !hasOpenHudPopover)
+  ) {
+    return;
+  }
   if (storeRef.state.minimapCollapsed !== collapsed) {
     persistMinimapCollapsed(collapsed);
   }
-  storeRef.state = { ...storeRef.state, minimapMode: mode, minimapCollapsed: collapsed };
+  storeRef.state = {
+    ...storeRef.state,
+    ...(mode === "expanded" ? CLOSED_HUD_POPOVERS : {}),
+    minimapMode: mode,
+    minimapCollapsed: collapsed,
+  };
   emit();
 }
 

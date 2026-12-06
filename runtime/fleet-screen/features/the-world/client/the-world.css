@@ -4889,6 +4889,15 @@ html[data-window-drag="true"] .the-world-root :is(
   box-shadow: var(--focus-face);
 }
 
+.the-world-drawer-tab-draft-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--mongle-amber);
+  box-shadow: 0 0 0 2px color-mix(in oklch, var(--mongle-amber) 24%, transparent);
+  flex-shrink: 0;
+}
+
 .the-world-drawer-subbar {
   display: flex;
   align-items: center;
@@ -14827,10 +14836,10 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-standup-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 24px;
-  max-width: 112px;
-  padding: 0 8px 0 6px;
+  gap: 4px;
+  height: 22px;
+  max-width: 104px;
+  padding: 0 7px 0 5px;
   border-radius: var(--radius-pill);
   border: 1px solid oklch(100% 0 0 / 22%);
   background: oklch(16% 0.022 258 / 88%);

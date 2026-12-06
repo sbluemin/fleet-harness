@@ -37,6 +37,7 @@ export interface WorldQuestBoardModalProps {
   readonly onOpenGazette?: (() => void) | undefined;
   readonly onOpenAttention?: (() => void) | undefined;
   readonly onOpenApprovals?: (() => void) | undefined;
+  readonly standupAgendaCount?: number | undefined;
 }
 
 /**
@@ -74,10 +75,24 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
   onOpenGazette,
   onOpenAttention,
   onOpenApprovals,
+  standupAgendaCount,
 }: WorldQuestBoardModalProps) {
   const t = getWorldT(deps.commodore.language());
   const readCmdCounts = deps.useWorldCommandBoardCounts ?? useFallbackCommandBoardCounts;
   const cmdBoardCounts = readCmdCounts();
+  const fallbackStandupCount = useMemo(() => {
+    const commodoreIds = new Set<string>();
+    for (const ask of data.asks) {
+      if (ask.commodoreId) commodoreIds.add(ask.commodoreId);
+    }
+    for (const mission of data.reviewMissions) {
+      if (mission.commodoreId) commodoreIds.add(mission.commodoreId);
+    }
+    return commodoreIds.size;
+  }, [data.asks, data.reviewMissions]);
+  const effectiveStandupCount = standupAgendaCount !== undefined
+    ? Math.max(0, standupAgendaCount)
+    : fallbackStandupCount;
   const dormantMissions = useMemo(
     () => data.dormantMissions ?? data.activeMissions.filter((m) => m.status === "dormant"),
     [data.activeMissions, data.dormantMissions],
@@ -301,11 +316,11 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
           </div>
 
           <div className="the-world-dialogue-controls">
-            {(data.asks.length + data.reviewMissions.length) > 0 && onOpenAttention ? (
+            {effectiveStandupCount > 0 && onOpenAttention ? (
               <button
                 type="button"
                 className="the-world-btn is-attention"
-                aria-label={t("theWorld.hud.attentionBadgeAria", { count: data.asks.length + data.reviewMissions.length })}
+                aria-label={t("theWorld.hud.attentionBadgeAria", { count: effectiveStandupCount })}
                 onMouseEnter={() => playDistrictHover()}
                 onClick={() => {
                   playDistrictSelect();
@@ -315,7 +330,7 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
               >
                 <WorldIcon name="bell" size={13} tone="amber" />
                 <span>{t("theWorld.questBoard.openStandupBtn")}</span>
-                <span className="the-world-hud-badge">{data.asks.length + data.reviewMissions.length}</span>
+                <span className="the-world-hud-badge">{effectiveStandupCount}</span>
               </button>
             ) : null}
             {onOpenGazette ? (

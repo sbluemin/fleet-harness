@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
@@ -85,6 +86,77 @@ const OBJECTIVE_ACTOR_TABS: readonly DrawerTabSpec[] = [
   { id: "info", icon: "crew", tone: "cerulean", labelKey: "theWorld.drawer.tabCrew" },
 ];
 
+const DRAWER_DRAFT_FIELD_SELECTOR =
+  'textarea:not([disabled]):not([readonly]), input:not([disabled]):not([readonly]):not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="file"]):not([type="search"]), [contenteditable="true"], [contenteditable=""]';
+
+function findVisibleDrawerDraftField(drawer: HTMLElement | null): HTMLElement | null {
+  if (!drawer) return null;
+  const fields = drawer.querySelectorAll<HTMLElement>(DRAWER_DRAFT_FIELD_SELECTOR);
+  for (const el of fields) {
+    if (el.dataset.worldDraftClean === "true") continue;
+    if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
+      if (el.value.trim().length > 0) return el;
+    } else if (el.isContentEditable) {
+      const text = (el.textContent ?? "").replace(/\u200b/g, "").trim();
+      if (text.length > 0) return el;
+    }
+  }
+  return null;
+}
+
+function focusRevealedDrawerComposer(root: ParentNode | null): void {
+  const revealedDrawer = root?.querySelector<HTMLElement>(".the-world-drawer") ?? null;
+  if (!revealedDrawer) return;
+  const target =
+    findVisibleDrawerDraftField(revealedDrawer)
+    ?? revealedDrawer.querySelector<HTMLElement>(
+      '.objectives-commodore-composer-input, [contenteditable="true"], textarea:not([disabled]):not([readonly])',
+    );
+  target?.focus({ preventScroll: false });
+}
+
+/**
+ * 사령관 드로어의 미전송 초안(현재 탭 입력 또는 대화 탭에 숨어 있는 초안)을 보호한다.
+ *
+ * - 현재 탭에 작성 중인 입력이 있으면 초점을 옮기고 전환/닫기를 막는다.
+ * - 비대화 탭(`설정`·`목표`·`프로필`)에서 숨은 대화 초안이 막는 경우, 즉시 `대화` 탭으로 전환하고
+ *   컴포저에 초점을 맞춰 사람이 원인을 바로 확인·처리할 수 있게 한다(초안은 유지).
+ */
+export function guardDrawerDraft(
+  anchor: HTMLElement | null,
+  onStatusBanner: ((msg: string) => void) | undefined,
+  t: ReturnType<typeof getWorldT>,
+): boolean {
+  const root = anchor?.closest(".the-world-root") ?? anchor?.ownerDocument ?? null;
+  const drawer = root?.querySelector<HTMLElement>(".the-world-drawer") ?? null;
+  if (!drawer) return true;
+
+  const visibleField = findVisibleDrawerDraftField(drawer);
+  if (visibleField) {
+    visibleField.focus({ preventScroll: false });
+    onStatusBanner?.(t("theWorld.hud.draftProtectedToast"));
+    return false;
+  }
+
+  if (drawer.dataset.visibleChatDraft === "true") {
+    focusRevealedDrawerComposer(root);
+    onStatusBanner?.(t("theWorld.hud.draftProtectedToast"));
+    return false;
+  }
+
+  const hiddenDraftActorId = drawer.dataset.hiddenChatDraft;
+  if (hiddenDraftActorId) {
+    openActorPanel(hiddenDraftActorId, "chat", null);
+    window.requestAnimationFrame(() => {
+      focusRevealedDrawerComposer(root);
+    });
+    onStatusBanner?.(t("theWorld.hud.hiddenDraftSwitchedToast"));
+    return false;
+  }
+
+  return true;
+}
+
 export interface WorldPanelModalProps {
   readonly actor: WorldActorSpec;
   readonly actors?: readonly WorldActorSpec[] | undefined;
@@ -114,7 +186,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
   onSwitchActor,
   onJumpToDistrict,
   onOpenRoutineBoard,
-  onStatusBanner: _onStatusBanner,
+  onStatusBanner,
 }: WorldPanelModalProps) {
   const locale = deps.commodore.language();
   const t = getWorldT(locale);
@@ -138,6 +210,9 @@ export const WorldPanelModal = memo(function WorldPanelModal({
 
   const handleCloseDrawer = () => {
     setJumpPickerOpen(false);
+    if (!guardDrawerDraft(drawerRef.current, onStatusBanner, t)) {
+      return;
+    }
     const worldRoot = drawerRef.current?.closest<HTMLElement>(".the-world-root") ?? null;
     closeActorInteraction();
     blurStrandedHudControl(worldRoot);
@@ -331,6 +406,20 @@ export const WorldPanelModal = memo(function WorldPanelModal({
     ?? (!isCommodore ? (actor.rootObjectiveId ?? actor.objectiveId ?? null) : null);
 
   const isChatMode = mode === "chat" && (!isCommodore || !inspectedObjectiveId);
+  const subscribeChatDraft = useCallback(
+    (listener: () => void) => (
+      isCommodore && actor.commodoreId && deps.subscribeCommodoreChatDraft
+        ? deps.subscribeCommodoreChatDraft(actor.commodoreId, listener)
+        : () => undefined
+    ),
+    [actor.commodoreId, deps, isCommodore],
+  );
+  const readChatDraft = useCallback(
+    () => Boolean(isCommodore && actor.commodoreId && deps.hasCommodoreChatDraft?.(actor.commodoreId)),
+    [actor.commodoreId, deps, isCommodore],
+  );
+  const hasSavedChatDraft = useSyncExternalStore(subscribeChatDraft, readChatDraft, readChatDraft);
+  const hasHiddenChatDraft = !isChatMode && hasSavedChatDraft;
   const commodoreStatus = isCommodore ? resolveCommodoreStatusFromActor(actor) : null;
   const statusKind: DrawerStatusKind = commodoreStatus
     ? resolveDrawerStatusKind(commodoreStatus)
@@ -372,6 +461,8 @@ export const WorldPanelModal = memo(function WorldPanelModal({
       style={drawerResize.drawerStyle}
       className={`the-world-drawer${isChatMode ? " is-chat-mode" : ""}${drawerResize.hasCustomWidth ? " has-custom-width" : ""}${drawerResize.isResizing ? " is-resizing" : ""}${jumpPickerOpen ? " is-jump-picker-open" : ""}`}
       data-tone={actor.tone}
+      data-hidden-chat-draft={hasHiddenChatDraft ? actor.id : undefined}
+      data-visible-chat-draft={isChatMode && hasSavedChatDraft ? "true" : undefined}
       role="dialog"
       aria-label={t("theWorld.drawer.aria", { name: actor.name })}
       onPointerDown={(e) => e.stopPropagation()}
@@ -761,6 +852,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
           const active = isCommodore
             ? (inspectedObjectiveId ? tab.id === "goals" : mode === tab.id)
             : mode === tab.id;
+          const showHiddenDraftDot = tab.id === "chat" && hasHiddenChatDraft;
           return (
             <button
               key={tab.id}
@@ -768,10 +860,15 @@ export const WorldPanelModal = memo(function WorldPanelModal({
               role="tab"
               aria-selected={active}
               className={`the-world-drawer-tab${active ? " is-active" : ""}`}
+              data-has-draft={showHiddenDraftDot ? "true" : undefined}
+              title={showHiddenDraftDot ? t("theWorld.drawer.tabChatHasDraft") : undefined}
               onClick={() => openActorPanel(actor.id, tab.id, isCommodore ? null : activeObjectiveId)}
             >
               <WorldIcon name={tab.icon} size={13} tone={active ? "inherit" : tab.tone} />
               <span>{t(tab.labelKey)}</span>
+              {showHiddenDraftDot ? (
+                <span className="the-world-drawer-tab-draft-dot" aria-hidden="true" />
+              ) : null}
             </button>
           );
         })}

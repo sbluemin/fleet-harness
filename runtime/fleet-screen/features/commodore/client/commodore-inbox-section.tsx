@@ -662,6 +662,36 @@ export function fillCommodoreComposerDraft(theaterId: string, text: string): voi
   for (const listener of bucket.focusListeners.get(theaterId) ?? []) listener();
 }
 
+/** 사령관 입력창에 전송 전 작성 중인 초안(본문·첨부·인용)이 있는지 반환한다. */
+export function hasCommodoreComposerDraft(theaterId: string, server?: ServerStore | null): boolean {
+  if (!theaterId) return false;
+  const draft = resolveDraftsBucket(server).drafts.get(theaterId);
+  if (!draft) return false;
+  return (
+    draft.read().text.trim().length > 0
+    || draft.attachments.read().items.length > 0
+    || draft.quotes.read().length > 0
+  );
+}
+
+/** 사령관 입력창 초안(본문·첨부·인용) 변경을 구독한다. */
+export function subscribeCommodoreComposerDraft(
+  theaterId: string,
+  listener: () => void,
+  server?: ServerStore | null,
+): () => void {
+  if (!theaterId) return () => undefined;
+  const draft = commodoreDraft(theaterId, undefined, undefined, server);
+  const offDraft = draft.subscribe(listener);
+  const offAttachments = draft.attachments.subscribe(listener);
+  const offQuotes = draft.quotes.subscribe(listener);
+  return () => {
+    offDraft();
+    offAttachments();
+    offQuotes();
+  };
+}
+
 /**
  * 사령관 입력창 수신함 — 대화 옆 칸의 플릿 브라우저가 맡긴 주석·스크린샷. 입력창이 서 있고 받을 수 있으면 곧장 붙여넣기와 같은 길
  * (업로드 → 칩)로 세우고, 아니면 받을 수 있게 될 때 꺼낸다. 보내지는 않는다 — 발사는 언제나 사람의 Enter 다.

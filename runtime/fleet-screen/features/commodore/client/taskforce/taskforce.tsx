@@ -47,12 +47,15 @@ const SURFACE = "taskforce";
 /** 좌측 목록이 TF 행을 사령관 행과 같은 자리에 세울 때 쓰는 표면 id. */
 export const TASKFORCE_SURFACE_ID = SURFACE;
 let conversation: ClientConversationCapability | undefined;
+export type TaskforceCreateAppearance = "default" | "world-light";
+
 export interface TaskforceCreateRequestOptions {
   readonly preselected?: string | undefined;
   readonly preselectedMembers?: readonly string[] | undefined;
   readonly initialName?: string | undefined;
   readonly initialTopic?: string | undefined;
   readonly onCreated?: ((id: string) => void) | undefined;
+  readonly appearance?: TaskforceCreateAppearance | undefined;
 }
 
 let createRequest: TaskforceCreateRequestOptions | null = null;
@@ -94,6 +97,7 @@ export function requestTaskforceCreate(
       ...(preselectedOrOptions.initialName ? { initialName: preselectedOrOptions.initialName } : {}),
       ...(preselectedOrOptions.initialTopic ? { initialTopic: preselectedOrOptions.initialTopic } : {}),
       ...(preselectedOrOptions.onCreated ? { onCreated: preselectedOrOptions.onCreated } : {}),
+      ...(preselectedOrOptions.appearance ? { appearance: preselectedOrOptions.appearance } : {}),
     };
   } else {
     createRequest = {};
@@ -185,7 +189,12 @@ function DeleteDialog({ id, language, onClose }: { readonly id: string; readonly
   return <ConfirmDialog question={t("taskforce.deleteQuestion", { name })} cancelLabel={t("taskforce.cancel")} confirmLabel={t("taskforce.deleteConfirm")} danger busy={busy} error={failed ? t("taskforce.failed") : null} onCancel={() => { if (!busy) onClose(); }} onConfirm={() => void remove()} />;
 }
 
-function Dialog({ title, onClose, children }: { readonly title: string; readonly onClose: () => void; readonly children: ReactNode }) {
+function Dialog({ title, appearance, onClose, children }: {
+  readonly title: string;
+  readonly appearance?: TaskforceCreateAppearance | undefined;
+  readonly onClose: () => void;
+  readonly children: ReactNode;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const close = useRef(onClose); close.current = onClose;
   const language = useConsoleLocale();
@@ -206,7 +215,11 @@ function Dialog({ title, onClose, children }: { readonly title: string; readonly
   });
   return (
     <PopupPortal open layerId={layerId} mode="modal" blocking>
-      <div className="taskforce-scrim" role="presentation">
+      <div
+        className="taskforce-scrim"
+        data-appearance={appearance === "world-light" ? "world-light" : undefined}
+        role="presentation"
+      >
         <div ref={ref} className="taskforce-dialog" role="dialog" aria-modal="true" aria-label={title}>
           <header><h2>{title}</h2><button type="button" className="taskforce-close" onClick={onClose} aria-label={taskforceT(language)("taskforce.closeDialog")}>×</button></header>{children}
         </div>
@@ -215,12 +228,13 @@ function Dialog({ title, onClose, children }: { readonly title: string; readonly
   );
 }
 
-export function TaskforceCreateDialog({ preselected, preselectedMembers, initialName, initialTopic, onCreated, onClose, adapter }: {
+export function TaskforceCreateDialog({ preselected, preselectedMembers, initialName, initialTopic, onCreated, appearance, onClose, adapter }: {
   readonly preselected?: string | undefined;
   readonly preselectedMembers?: readonly string[] | undefined;
   readonly initialName?: string | undefined;
   readonly initialTopic?: string | undefined;
   readonly onCreated?: ((id: string) => void) | undefined;
+  readonly appearance?: TaskforceCreateAppearance | undefined;
   readonly onClose: () => void;
   readonly adapter?: {
     readonly candidates: readonly MemberPickerCandidate[];
@@ -260,13 +274,13 @@ export function TaskforceCreateDialog({ preselected, preselectedMembers, initial
       else { const state = await mutateTaskforce("create", input); if (state) { onClose(); if (onCreated) onCreated(state.id); else openTaskforce(state.id); } }
     } catch { setFailed(true); } finally { setBusy(false); }
   };
-  return <Dialog title={t("taskforce.createTitle")} onClose={() => { if (!busy) onClose(); }}><form onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+  return <Dialog title={t("taskforce.createTitle")} appearance={appearance} onClose={() => { if (!busy) onClose(); }}><form onSubmit={(event) => { event.preventDefault(); void submit(); }}>
     <div className="taskforce-dialog-body">
       <label>{t("taskforce.topic")}<textarea required maxLength={MAX_TASKFORCE_TOPIC} rows={3} value={topic} placeholder={t("taskforce.topicPlaceholder")} onChange={(event) => { const value = event.target.value; setTopic(value); if (!editedName) setName(value.trim().split("\n")[0]!.slice(0, MAX_TASKFORCE_NAME)); }} /></label>
       <fieldset><legend>{t("taskforce.members")}</legend>
         {currentMembers.length ? <div className="taskforce-picked">{currentMembers.map((id) => <div className="taskforce-member" key={id}><span className="taskforce-member-picked">{avatar(id)}<strong>{person(id)?.name}</strong></span><button type="button" className="taskforce-text-button taskforce-member-remove" disabled={busy} onClick={() => setMembers(currentMembers.filter((member) => member !== id))}>{t("taskforce.remove")}</button></div>)}</div> : null}
         <button ref={addRef} type="button" className="commodore-theaters-add" disabled={busy || currentMembers.length >= MAX_TASKFORCE_MEMBERS} aria-expanded={picking} onClick={() => setPicking(!picking)}><span className="objectives-row-ic objectives-plus" aria-hidden="true"><PlusGlyph /></span><span>{t("taskforce.add")}</span></button>
-        {picking ? <MemberPicker anchor={addRef.current} candidates={candidates} searchPlaceholder={t("taskforce.searchCommodores")} emptyText={t("taskforce.noMatchingCommodores")} listLabel={t("taskforce.members")} onPick={(id) => { if (currentMembers.length < MAX_TASKFORCE_MEMBERS) setMembers([...currentMembers, id]); }} onClose={() => setPicking(false)} /> : null}
+        {picking ? <MemberPicker anchor={addRef.current} candidates={candidates} searchPlaceholder={t("taskforce.searchCommodores")} emptyText={t("taskforce.noMatchingCommodores")} listLabel={t("taskforce.members")} appearance={appearance} onPick={(id) => { if (currentMembers.length < MAX_TASKFORCE_MEMBERS) setMembers([...currentMembers, id]); }} onClose={() => setPicking(false)} /> : null}
       </fieldset>
       <label>{t("taskforce.name")}<input required maxLength={MAX_TASKFORCE_NAME} value={name} placeholder={t("taskforce.namePlaceholder")} onChange={(event) => { setEditedName(true); setName(event.target.value); }} /></label>
       {failed ? <p className="taskforce-error" role="alert">{t("taskforce.failed")}</p> : null}

@@ -14,7 +14,13 @@ import type { AgentConversationProps } from "../../../../features/execution/shar
 import { readCommodoreList, setZoneCommodore, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { openSettingsSurface } from "../../../../features/settings/client/settings-door.js";
 import { requestCommodoreCreate } from "../../../../features/commodore/client/commodore-create-modal.js";
-import { CommodoreDescription, CommodoreSettings, fillCommodoreComposerDraft } from "../../../../features/commodore/client/commodore-inbox-section.js";
+import {
+  CommodoreDescription,
+  CommodoreSettings,
+  fillCommodoreComposerDraft,
+  hasCommodoreComposerDraft,
+  subscribeCommodoreComposerDraft,
+} from "../../../../features/commodore/client/commodore-inbox-section.js";
 import { setCommodoreMapMode } from "../../../../features/commodore/client/commodore-map/map-mode.js";
 import { MEMORY_BRANCH_LABEL, useCommodoreMemoryTree } from "../../../../features/commodore/client/commodore-memory.js";
 import { CommodoreRoutines } from "../../../../features/commodore/client/commodore-routines.js";
@@ -1453,6 +1459,7 @@ function WorldCommodorePanelBody({
                   type="text"
                   className="the-world-input"
                   value={aliasDraft}
+                  data-world-draft-clean={aliasDraft.trim() === (view.state.alias ?? "") ? "true" : undefined}
                   placeholder={wt("theWorld.panel.aliasPlaceholder")}
                   onChange={(e) => setAliasDraft(e.target.value)}
                 />
@@ -2656,7 +2663,10 @@ export function openCreateTaskforce(options?: {
   readonly initialTopic?: string | undefined;
   readonly onCreated?: ((taskforceId: string) => void) | undefined;
 }): void {
-  requestTaskforceCreate(options);
+  requestTaskforceCreate({
+    ...options,
+    appearance: "world-light",
+  });
 }
 
 export function openTaskforceSettingsInConsole(): void {
@@ -2737,6 +2747,19 @@ export function fillCommodoreChatDraftInWorld(
 ): void {
   if (!commodoreId || !text) return;
   fillCommodoreComposerDraft(commodoreId, text);
+}
+
+export function hasCommodoreChatDraftInWorld(commodoreId: string): boolean {
+  if (!commodoreId) return false;
+  return hasCommodoreComposerDraft(commodoreId);
+}
+
+export function subscribeCommodoreChatDraftInWorld(
+  commodoreId: string,
+  listener: () => void,
+): () => void {
+  if (!commodoreId) return () => undefined;
+  return subscribeCommodoreComposerDraft(commodoreId, listener);
 }
 
 /**

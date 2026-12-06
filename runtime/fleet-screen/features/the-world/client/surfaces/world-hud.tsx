@@ -85,6 +85,7 @@ import {
   type WorldAmbiancePreset,
 } from "../world-ambiance-presets.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
+import { guardDrawerDraft } from "./world-panel-modal.js";
 import type { WorldLandmarkInteractTarget } from "./use-world-shortcuts.js";
 
 const ONBOARDING_HINT_DISMISSED_KEY = "fleet.theWorld.onboardingHintDismissed.v1";
@@ -100,24 +101,6 @@ function blurIfPointerClick(event: MouseEvent<HTMLButtonElement>): void {
   if (event.detail > 0) {
     event.currentTarget.blur();
   }
-}
-
-function hasUnsavedDrawerDraft(anchor: HTMLElement | null): boolean {
-  const root = anchor?.closest(".the-world-root") ?? anchor?.ownerDocument ?? null;
-  const drawer = root?.querySelector(".the-world-drawer") ?? null;
-  if (!drawer) return false;
-  const fields = drawer.querySelectorAll<HTMLElement>(
-    'textarea:not([disabled]):not([readonly]), input:not([disabled]):not([readonly]):not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="file"]):not([type="search"]), [contenteditable="true"], [contenteditable=""]',
-  );
-  for (const el of fields) {
-    if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
-      if (el.value.trim().length > 0) return true;
-    } else if (el.isContentEditable) {
-      const text = (el.textContent ?? "").replace(/\u200b/g, "").trim();
-      if (text.length > 0) return true;
-    }
-  }
-  return false;
 }
 
 function pinnedVillageKey(village: WorldVillageSpec): string {
@@ -634,9 +617,9 @@ export const WorldHud = memo(function WorldHud({
   }, [fastTravelOpenProp, onToggleFastTravel]);
 
   const guardDrawerDraftBeforeSwitch = useCallback((): boolean => {
-    if (!hasUnsavedDrawerDraft(hudTopRef.current ?? zoneAnchorRef.current)) return true;
+    const anchor = hudTopRef.current ?? zoneAnchorRef.current;
+    if (guardDrawerDraft(anchor, onStatusBanner, t)) return true;
     closeAllPopovers();
-    onStatusBanner(t("theWorld.hud.draftProtectedToast"));
     return false;
   }, [closeAllPopovers, onStatusBanner, t]);
 

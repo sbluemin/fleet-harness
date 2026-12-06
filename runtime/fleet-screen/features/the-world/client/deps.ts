@@ -153,6 +153,10 @@ export interface TheWorldBridgeDeps {
   readonly consolidateCommodoreMemory?: ((commodoreId: string) => Promise<WorldMemoryConsolidationResult>) | undefined;
   /** 사령관 대화 입력창에 기억 인용 초안을 채우고 초점을 옮긴다(자동 전송하지 않음). */
   readonly fillCommodoreChatDraft?: ((commodoreId: string, text: string) => void) | undefined;
+  /** 사령관 대화 입력창에 전송 전 초안(본문·첨부·인용)이 남아 있는지 조회한다. */
+  readonly hasCommodoreChatDraft?: ((commodoreId: string) => boolean) | undefined;
+  /** 사령관 대화 입력창 초안 변경을 구독한다. */
+  readonly subscribeCommodoreChatDraft?: ((commodoreId: string, listener: () => void) => () => void) | undefined;
   readonly renderActorConversation: (props: {
     readonly actor: WorldActorSpec;
     readonly onOpenObjective: (objectiveId: string) => void;
