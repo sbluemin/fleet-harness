@@ -2084,6 +2084,7 @@ export const WorldChatLog = memo(function WorldChatLog({
   deps,
   hidden = false,
   onStatusBanner,
+  onFocusActor,
   onExecuteSlashCommand,
 }: {
   readonly actors: readonly WorldActorSpec[];
@@ -2092,6 +2093,7 @@ export const WorldChatLog = memo(function WorldChatLog({
   readonly deps: TheWorldClientDeps;
   readonly hidden?: boolean | undefined;
   readonly onStatusBanner: (msg: string) => void;
+  readonly onFocusActor?: ((actorId: string) => void) | undefined;
   readonly onExecuteSlashCommand?: ((command: string, arg: string) => boolean) | undefined;
 }) {
   const store = useWorldStore();
@@ -2432,9 +2434,13 @@ export const WorldChatLog = memo(function WorldChatLog({
 
   const handleFocusActor = useCallback((actorId: string) => {
     if (!actorsRef.current.some((a) => a.id === actorId)) return;
+    if (onFocusActor) {
+      onFocusActor(actorId);
+      return;
+    }
     requestApproachActor(actorId);
     openActorDialogue(actorId);
-  }, []);
+  }, [onFocusActor]);
 
   const handleQuickReply = useCallback((actorId: string) => {
     composerRef.current?.addReplyMention(actorId);
