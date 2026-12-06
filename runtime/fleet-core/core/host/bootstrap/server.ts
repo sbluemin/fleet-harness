@@ -1374,7 +1374,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     disposeChat: async (objectiveId) => { await consoleControl.disposeChat?.(objectiveId); },
   });
   async function resolveObjectiveCatalog(): Promise<{ readonly plugins: readonly ObjectiveCatalogPlugin[] }> {
-    const result: ObjectiveCatalogPlugin[] = [{ id: "terminal", title: "Agent", kinds: await coreLaunchKinds() }];
+    const result: ObjectiveCatalogPlugin[] = [{ id: "agent", title: "Agent", kinds: await coreLaunchKinds() }];
 
     return { plugins: result };
   }

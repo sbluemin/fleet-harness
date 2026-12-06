@@ -594,7 +594,7 @@ function makeObjective(id: string) {
     commodoreId: "c1",
     theaterId: THEATER.id,
     type: "agent",
-    pluginId: "terminal",
+    pluginId: null,
     title: id,
     payload: { cwd: THEATER.path },
     geometry: null,

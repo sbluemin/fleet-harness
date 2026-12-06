@@ -54,7 +54,6 @@ export interface ConsoleObservedWorkspace {
   readonly cliRunId: string;
   readonly registrationId: string;
   readonly theaterId: string;
-  readonly terminalSessionId?: string;
 }
 
 export interface ConsoleTheaterInfo {
@@ -100,30 +99,26 @@ export interface CreateTheaterCancelledResponse {
 
 export interface CreateTheaterResponse extends ConsoleTheaterInfo {}
 
-export type ConsoleTerminalSessionStatus = "starting" | "registered" | "closed" | "error" | "dormant";
+export type ConsoleAgentSessionStatus = "starting" | "registered" | "closed" | "error" | "dormant";
 
 // Agent CLI 턴(host 처리) 상태. "none"=턴 이력 없음(신규), "running"=처리중, "ended"=종료(유휴).
 export type ConsoleTurnState = "none" | "running" | "ended";
 
-export interface ConsoleTerminalSessionInfo {
+export interface ConsoleAgentSessionInfo {
   readonly sessionId: string;
-  readonly terminalSessionId: string;
   readonly cwdLabel: string;
   readonly label?: string;
   readonly accent?: string;
-  readonly status: ConsoleTerminalSessionStatus;
+  readonly status: ConsoleAgentSessionStatus;
   readonly turnState: ConsoleTurnState;
   readonly createdAt: number;
   readonly theaterId: string;
-  readonly registrationId?: string;
-  readonly cliRunId?: string;
-  readonly tenantId?: string;
   readonly resumeAvailable: boolean;
 }
 
 export interface ConsoleSessionUpdatedEvent {
   readonly type: "session:updated";
-  readonly session: ConsoleTerminalSessionInfo;
+  readonly session: ConsoleAgentSessionInfo;
 }
 
 // Notification hook의 notification_type. idle_prompt만 캐리어 출격 중 억제 대상이고,
@@ -140,7 +135,7 @@ export type ConsoleAttentionReason =
 // 세션 메타를 갱신하지 않고 1회성 알림만 흘린다. reason은 출격 중 오탐(idle_prompt)을 구분하기 위한 신호다.
 export interface ConsoleSessionAttentionEvent {
   readonly type: "session:attention";
-  readonly session: ConsoleTerminalSessionInfo;
+  readonly session: ConsoleAgentSessionInfo;
   readonly reason?: ConsoleAttentionReason;
 }
 
@@ -163,17 +158,8 @@ export interface ConsoleTheaterFolderGrantResponse {
   readonly folderGrantId: string;
 }
 
-export interface CreateTerminalSessionRequest {
-  readonly folderGrantId: string;
-  readonly cliId?: string;
-}
-
-export interface CreateTerminalSessionResponse extends ConsoleTerminalSessionInfo {}
-
-export interface CreateTheaterSessionResponse extends ConsoleTerminalSessionInfo {}
-
-export interface ListTerminalSessionsResponse {
-  readonly sessions: readonly ConsoleTerminalSessionInfo[];
+export interface ListAgentSessionsResponse {
+  readonly sessions: readonly ConsoleAgentSessionInfo[];
 }
 
 export interface ConsoleObservedEvent {

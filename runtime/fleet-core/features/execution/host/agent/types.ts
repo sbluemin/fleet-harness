@@ -5,7 +5,7 @@ export type AgentTurnState = "none" | "running" | "ended";
 export type AgentModelActivity = "working" | "not-working";
 /**
  * Chat 세션이 턴 안에서 지금 하는 일의 계열 — 몽글 아바타의 활동 연기가 읽는다. 생각(think)은 도구도 글자도 흐르지 않는
- * 1초 이상의 공백이고, 나머지는 도구 계열·답 쓰기·압축이다. 터미널 세션에는 없다.
+ * 1초 이상의 공백이고, 나머지는 도구 계열·답 쓰기·압축이다.
  */
 export type AgentWorkStep = "think" | "read" | "edit" | "run" | "fetch" | "delegate" | "text" | "compact";
 
@@ -84,9 +84,8 @@ export interface AgentSessionWorkspace {
   readonly branch: string | null;
 }
 
-export interface AgentTerminalSessionInfo {
+export interface AgentSessionInfo {
   readonly sessionId: string;
-  readonly terminalSessionId: string;
   readonly cwdLabel: string;
   /** 실험 기능(Objective 위치 표시)이 켜진 동안만 실린다. */
   readonly workspace?: AgentSessionWorkspace;
@@ -100,11 +99,8 @@ export interface AgentTerminalSessionInfo {
   readonly attentionPending?: boolean;
   readonly backgroundPending?: boolean;
   /**
-   * Chat Mode가 이 세션을 인수했는지. PTY는 접혔지만 core-agent SDK가 같은 provider 세션을 이어
-   * 돌리므로 실행 표면은 살아 있다 — 수명 해석은 PTY의 유무가 아니라 이 값을 먼저 읽어야 한다.
-   *
-   * 활동 자체는 여기 실리지 않는다. 두 표면 모두 위의 `modelActivity`·`attentionPending`에 쓰고,
-   * 이 값은 그것을 **누가 채웠는지**와 표면 표식만 정한다.
+   * 채팅 어댑터가 이 세션을 활성화해 두고 있는지. 활동 자체는 위의 `modelActivity`·`attentionPending`에
+   * 쓰고, 이 값은 실행 표면이 살아 있는 활성 채팅 세션임을 나타낸다.
    */
   readonly chatActive?: boolean;
   /**
@@ -119,79 +115,21 @@ export interface AgentTerminalSessionInfo {
   readonly stepDetail?: string;
   readonly createdAt: number;
   readonly theaterId: string;
-  readonly registrationId?: string;
-  readonly cliRunId?: string;
-  readonly tenantId?: string;
   readonly resumeAvailable: boolean;
   /**
-   * 살아 있는 PTY의 세대 — 기동마다 새 무작위 값이고 휴면에는 없다. 패널은 이 값으로 옛 소켓의 종료(4001)와
-   * 방금 선 PTY를 가르고, 값이 바뀌면 터미널 표면을 새로 붙인다. provider 신원이 아니다.
+   * 살아 있는 세션의 세대 — 기동마다 새 무작위 값이고 휴면에는 없다. 클라이언트는 이 값으로
+   * 같은 Objective id 위에서 이전 실행과 새 실행을 구분한다. provider 신원이 아니다.
    */
   readonly generation?: string;
 }
 
-export interface AgentObservedWorkspace {
-  readonly tenantId: string;
-  readonly tenantLabel: string;
-  readonly createdAt: number;
-  readonly sessions: number;
-  readonly status: "live" | "closed" | "dormant";
-  readonly cliRunId: string;
-  readonly registrationId: string;
-  readonly theaterId: string;
-  readonly terminalSessionId?: string;
-}
-
-export interface AgentObservedEvent {
-  readonly id: number;
-  readonly tenantId: string;
-  readonly jobId?: string;
-  readonly type: string;
-  readonly at: number;
-  readonly event: Record<string, unknown>;
-}
-
-export interface AgentObservedJob {
-  readonly jobId: string;
-  readonly status: string;
-  readonly updatedAt: number;
-  /** First valid observer-only request, retained beyond the event window. */
-  readonly request?: AgentObservedRequest;
-  readonly events: readonly AgentObservedEvent[];
-}
-
-export interface AgentObservedRequestBlock {
-  readonly tag: string;
-  readonly hint: string;
-  readonly required: boolean;
-  readonly present: boolean;
-  readonly body: string;
-}
-
-export interface AgentObservedRequest {
-  readonly blocks: readonly AgentObservedRequestBlock[];
-  readonly additional: string;
-}
-
-export interface AgentObserverTruncation {
-  readonly droppedCount: number;
-  readonly droppedBeforeId?: number;
-}
-
-export interface AgentWorkspaceJobs {
-  readonly tenantId: string;
-  readonly tenantLabel?: string;
-  readonly jobs: readonly AgentObservedJob[];
-  readonly truncation: AgentObserverTruncation;
-}
-
 export interface AgentSessionUpdatedEvent {
   readonly type: "session:updated";
-  readonly session: AgentTerminalSessionInfo;
+  readonly session: AgentSessionInfo;
 }
 
 export interface AgentSessionAttentionEvent {
   readonly type: "session:attention";
-  readonly session: AgentTerminalSessionInfo;
+  readonly session: AgentSessionInfo;
   readonly reason?: AgentAttentionReason;
 }

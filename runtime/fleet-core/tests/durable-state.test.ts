@@ -42,6 +42,26 @@ describe("durable console state", () => {
   it("reads legacy shapes independently of reused version numbers and drops malformed fields", () => {
     expect(sanitizeDurableConsoleState({ version: 1, theaters: [], objectiveRecords: [], groups: [{ id: "g1" }] })).toEqual({ version: 6, objectiveRecords: [], deletionTombstones: [] });
     expect(sanitizeDurableConsoleState({ version: 2, theaters: [{ id: "" }], objectiveRecords: [{ id: "" }] })).toEqual({ version: 6, objectiveRecords: [], deletionTombstones: [] });
+    // 퇴역한 내장 shell 목표는 부활시키지 않되, 기존 채팅 레코드와 타 플러그인의 shell 종류는 보존한다.
+    const ts = { createdAt: 1, updatedAt: 2 };
+    const sanitized = sanitizeDurableConsoleState({
+      version: 6,
+      objectiveRecords: [
+        { id: "old-shell-terminal", theaterId: "t1", type: "shell", pluginId: "terminal", title: "Shell 1", ts },
+        { id: "old-shell-shell", theaterId: "t1", type: "shell", pluginId: "shell", title: "Shell 2", ts },
+        { id: "old-shell-agent", theaterId: "t1", type: "shell", pluginId: "agent", title: "Shell 3", ts },
+        { id: "chat-legacy-terminal", theaterId: "t1", type: "agent", pluginId: "terminal", title: "Chat 1", ts },
+        { id: "chat-agent", theaterId: "t1", type: "agent", pluginId: "agent", title: "Chat 2", ts },
+        { id: "chat-null", theaterId: "t1", type: "agent", pluginId: null, title: "Chat 3", ts },
+        { id: "third-party-shell", theaterId: "t1", type: "shell", pluginId: "custom-plugin", title: "Custom", ts },
+      ],
+    });
+    expect(sanitized.objectiveRecords.map((record) => record.id)).toEqual([
+      "chat-legacy-terminal",
+      "chat-agent",
+      "chat-null",
+      "third-party-shell",
+    ]);
   });
 
   // 직전 인라인 형식을 실제 저장소·보드·봉인 증거 경계로 올린다. 더 오래된 위치 이동 시험을 대체한다.

@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
-import { buildDisabledSkillOverrides, createFleetGatewayAgentRuntimeLifecycle, GATEWAY_DISABLED_CLAUDE_SKILLS, getAgentCliIds, getAgentCliMetadata, isHostSessionToolAllowed, MAX_LAUNCH_PROMPT_CHARS, NATIVE_CLAUDE_EFFORTS, parseAgentCliId, resolveNativeClaudeModelAlias, sanitizeLaunchPrompt, type AgentCliId } from "@fleet-console/agent-runtime/fleet";
+import { buildDisabledSkillOverrides, createFleetGatewayAgentRuntimeLifecycle, GATEWAY_DISABLED_CLAUDE_SKILLS, getAgentCliIds, getAgentCliMetadata, isHostSessionToolAllowed, MAX_LAUNCH_PROMPT_CHARS, NATIVE_CLAUDE_EFFORTS, parseAgentCliId, resolveNativeClaudeModelAlias, sanitizeAgentMessageText, sanitizeLaunchPrompt, type AgentCliId } from "@fleet-console/agent-runtime/fleet";
 import { writeGatewayModelCacheForHome } from "@fleet-console/ai-gateway";
 import type { AgentToolSpec } from "@fleet-console/agent-runtime/tools";
 import { ensureWorkspaceDirectory, withDirectoryLock, type AgentOptionsService } from "@fleet-console/infra";
@@ -36,7 +36,7 @@ import { maskChatText, neutralizeChatOriginTag, splitDisplayQuotes, type ChatOri
 import { attachAgentChatSocket } from "./chat-ws.js";
 import { resolveConsoleAiGatewayBaseUrl } from "../../../ai-gateway/host/gateway-url.js";
 import { createWorkspaceContextTracker } from "./workspace-context.js";
-import { type CapturedAgentSession, type AgentProviderTitleMarker, type AgentTerminalSessionInfo, type AgentLabelSource } from "./types.js";
+import { type CapturedAgentSession, type AgentProviderTitleMarker, type AgentSessionInfo, type AgentLabelSource } from "./types.js";
 import type { CommodoreSystemPromptService } from "../../../settings/host/agent-options.js";
 type SessionCreateBody = { readonly commodoreId?: unknown; readonly cliId?: unknown; readonly theaterId?: unknown; readonly objectiveId?: unknown; readonly model?: unknown; readonly effort?: unknown; readonly prompt?: unknown; readonly attachmentIds?: unknown; readonly geometry?: unknown };
 type ObjectiveRenamedEvent = {
@@ -101,12 +101,6 @@ const CLAUDE_HARNESS_ID = "claude";
  * 그 문장은 자식에게 오류 결과로 전달된다 — 새 지시를 보내는 통로가 아니므로 길 필요가 없다.
  */
 const MAX_CHAT_ANSWER_MESSAGE_CHARS = 2_000;
-
-const CHAT_MESSAGE_CONTROL_CHARS = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\x80-\x9F]/g;
-
-function sanitizeChatMessageText(text: string): string {
-  return text.replace(CHAT_MESSAGE_CONTROL_CHARS, "");
-}
 
 /**
  * 사용자의 실제 Claude 홈. Chat Mode의 SDK가 쓰는 한 곳이며,
@@ -205,7 +199,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
       return owner ? ctx.host.paths.resolveCommodoreTheaterPath(owner, theaterId) : null;
     },
     onChange: (sessionId, workspace) => {
-      const updated = observability.setTerminalSessionWorkspace(sessionId, workspace);
+      const updated = observability.setSessionWorkspace(sessionId, workspace);
       if (updated) observability.notifySessionUpdated(updated);
     },
   });
@@ -320,7 +314,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
         return { error: "session_not_found" };
       }
       // 소켓은 저널·transcript만 준비한다. SDK 자식은 send나 명시적인 준비 포트만 연다.
-      if (observability.getTerminalSessionInfo(sessionId)?.chatActive !== true) return { error: "chat_not_active" };
+      if (observability.getSessionInfo(sessionId)?.chatActive !== true) return { error: "chat_not_active" };
       const seed = await resolveChatSeed(node);
       if (!seed.ok) return { error: seed.error };
       if (!ctx.host.objectiveRecords.get(sessionId) || ctx.host.objectiveRecords.isTransitioning?.(sessionId)) {
@@ -337,7 +331,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
   const unsubscribeRename = ctx.host.events.subscribe(OBJECTIVE_RENAMED_EVENT_CHANNEL, (payload) => {
     if (!isObjectiveRenamedEvent(payload)) return;
     if (payload.pluginId !== null || payload.type !== AGENT_OBJECTIVE_TYPE) return;
-    const updated = observability.renameTerminalSession(payload.objectiveId, payload.title);
+    const updated = observability.renameSession(payload.objectiveId, payload.title);
     if (updated) {
       observability.notifySessionUpdated(updated);
       const objectiveRecord = ctx.host.objectiveRecords.get(payload.objectiveId);
@@ -356,10 +350,10 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     const id = payload.objectiveId;
     void chatRegistry.dispose(id);
     workspaceContext.forget(id);
-    observability.removeTerminalSession(id);
+    observability.removeSession(id);
   });
   ctx.host.lifecycle.registerCleanup(ctx.host.events.subscribe("objective:archived", (payload) => {
-    if (isObjectiveDeletedEventPayload(payload) && payload.pluginId === null) observability.removeTerminalSession(payload.objectiveId);
+    if (isObjectiveDeletedEventPayload(payload) && payload.pluginId === null) observability.removeSession(payload.objectiveId);
   }));
   const unsubscribeRestore = ctx.host.events.subscribe(OBJECTIVE_RESTORED_EVENT_CHANNEL, (payload) => {
     if (!isObjectiveRestoredEvent(payload) || payload.pluginId !== null || payload.type !== AGENT_OBJECTIVE_TYPE) return;
@@ -367,7 +361,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     if (!objectiveRecord) return;
     const restored = [objectiveRecord, ...(objectiveRecord.sessions ?? []).flatMap((child) => ctx.host.objectiveRecords.get(child.id) ?? [])];
     for (const node of restored) {
-      if (observability.getTerminalSessionInfo(node.id)) continue;
+      if (observability.getSessionInfo(node.id)) continue;
       observability.notifySessionUpdated(injectObjective(node));
     }
   });
@@ -378,10 +372,10 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     if (typeof id !== "string") return;
     const node = ctx.host.objectiveRecords.get(id);
     if (!node) return;
-    const session = observability.getTerminalSessionInfo(id);
+    const session = observability.getSessionInfo(id);
     if (!session) observability.notifySessionUpdated(injectObjective(node));
     else {
-      const adopted = observability.setTerminalSessionChatActive(id, true);
+      const adopted = observability.setSessionChatActive(id, true);
       if (adopted) observability.notifySessionUpdated(adopted);
     }
   });
@@ -490,7 +484,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
   };
   const detachControl = ctx.consoleControl?.attach({
     observe(objectiveId) {
-      const session = observability.getTerminalSessionInfo(objectiveId);
+      const session = observability.getSessionInfo(objectiveId);
       if (!session) {
         return ctx.host.objectiveRecords.get(objectiveId) ? {
           activity: "idle", lifecycle: "live", observedAt: new Date().toISOString(), source: "host",
@@ -543,7 +537,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
       }
       const objectiveId = input.objectiveId!;
       if (ctx.host.objectiveRecords.isTransitioning?.(objectiveId)) throw new ConsoleControlError("objectiveRecord_busy");
-      const targetSession = observability.getTerminalSessionInfo(objectiveId);
+      const targetSession = observability.getSessionInfo(objectiveId);
       const targetChat = targetSession?.chatActive === true;
       assertCurrent();
       if (input.kind === "interrupt") {
@@ -654,7 +648,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
       }
       if (body?.channel === "chat") {
         // 소켓은 자식 없이도 대화의 저장된 저널을 관측할 수 있다.
-        if (observability.getTerminalSessionInfo(objectiveRecord.id)?.chatActive !== true) {
+        if (observability.getSessionInfo(objectiveRecord.id)?.chatActive !== true) {
           ctx.host.http.writeJson(res, 409, { error: "chat_not_active" });
           return true;
         }
@@ -749,7 +743,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
       return true;
     }
     if (req.method === "GET") {
-      ctx.host.http.writeJson(res, 200, { sessions: observability.listTerminalSessions() });
+      ctx.host.http.writeJson(res, 200, { sessions: observability.listSessions() });
       return true;
     }
     return methodNotAllowed(res);
@@ -876,7 +870,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
       // 빈 채팅 패널을 남기지 않는다 — 첫 턴을 걸지 못한 Objective은 존재하지 않는 편이 낫다.
       deleteSessionRecord(sessionId);
       workspaceContext.forget(sessionId);
-      observability.removeTerminalSession(sessionId);
+      observability.removeSession(sessionId);
       reply(status, { error });
     };
     const node = ctx.host.objectiveRecords.get(sessionId);
@@ -885,7 +879,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     const stillCurrent = () => chatRegistry.generation(sessionId) === generation && !!ctx.host.objectiveRecords.get(sessionId) && !ctx.host.objectiveRecords.isTransitioning?.(sessionId);
     const cancelled = () => { if (launchOptions.attachmentIds?.length) launchAttachments.unreserve(launchOptions.attachmentIds); reply(409, { error: "objectiveRecord_busy" }); };
     // 채팅 어댑터는 자식을 열기 전부터 live/idle다. PTY 상태를 빌리지 않는다.
-    const activated = observability.setTerminalSessionChatActive(sessionId, true);
+    const activated = observability.setSessionChatActive(sessionId, true);
     if (activated) observability.notifySessionUpdated(activated);
     const seed = await resolveChatSeed(node);
     if (!stillCurrent()) return cancelled();
@@ -916,7 +910,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
       launchAttachments.bind(sessionId, launchOptions.attachmentIds);
       if (!ctx.host.objectiveRecords.get(sessionId)) launchAttachments.releaseSession(sessionId);
     }
-    const created = observability.getTerminalSessionInfo(sessionId);
+    const created = observability.getSessionInfo(sessionId);
     if (created) observability.notifySessionUpdated(created);
     reply(200, created ?? { sessionId });
   }
@@ -954,7 +948,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     if (launchOptions.newObjectiveId && ctx.host.objectiveRecords.get(launchOptions.newObjectiveId)) throw new ConsoleControlError("objectiveRecord_id_taken");
     const sessionId = launchOptions.childSessionId ?? launchOptions.newObjectiveId ?? crypto.randomUUID();
     // 대기 세션이 곧 첫 세대다 — 저장소가 세운다.
-    const session = observability.createPendingTerminalSession({ sessionId, cwd, cliId });
+    const session = observability.createPendingSession({ sessionId, cwd, cliId });
     try {
       workspaceContext.observe(sessionId, theaterId, cwd);
       // 원문은 argv에 오르지 않고 파일 포인터가 첫 UserPromptSubmit이 된다. 그 지시는 절대
@@ -963,9 +957,9 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
       // 원문을 넣지 않는다.
       const named = launchOptions.prompt === undefined
         ? null
-        : observability.autoNameTerminalSession(sessionId, deriveObjectiveLabel(launchOptions.prompt));
+        : observability.autoNameSession(sessionId, deriveObjectiveLabel(launchOptions.prompt));
       // 호출자가 제목을 들고 왔으면 사람이 붙인 이름으로 태어난다 — 자동 작명이 덮지 않고, rename 사건도 나지 않는다.
-      const titled = launchOptions.title ? observability.renameTerminalSession(sessionId, launchOptions.title) : null;
+      const titled = launchOptions.title ? observability.renameSession(sessionId, launchOptions.title) : null;
       const namedSession = titled ?? named?.session ?? session;
       const payload = {
         ...toObjectivePayload(undefined, cwd, namedSession),
@@ -1039,7 +1033,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
   async function deliverMessage(sessionId: string, text: string, attachmentIds: readonly string[], reply: (status: number, value: unknown) => void, assertCurrent: () => void = () => {}, onSettled?: (outcome: "completed" | "succeeded" | "failed" | "interrupted" | "unknown") => void, by?: ChatOrigin, presentation?: { readonly display?: string; readonly format?: "markdown" | "text" }): Promise<boolean> {
     if (ctx.host.objectiveRecords.isTransitioning?.(sessionId)) { reply(409, { error: "objectiveRecord_busy" }); return true; }
     // 제어 바이트(C0/C1, 입력 공백 \t/\n/\r 제외)만 제거해 개행과 공백 의미를 그대로 보존한다.
-    const sanitized = sanitizeChatMessageText(text);
+    const sanitized = sanitizeAgentMessageText(text);
     // 문면이 비어도 첨부가 있으면 보낸다 — 자식은 첨부 지시 줄만 받고, 화면 문면(display)은 ""로 남아
     // 말풍선에는 첨부만 선다. 둘 다 없을 때만 빈 메시지다.
     if (sanitized.trim().length === 0 && attachmentIds.length === 0) {
@@ -1080,8 +1074,8 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     try {
     // Objective 세션은 채팅 하나다 — 전달은 SDK 턴으로 실행된다. 구조화 경로라 PTY 정화를
     // 거치지 않은 원문을 그대로 쓴다(빈 문자열·상한 검사는 위에서 끝났다).
-    if (observability.getTerminalSessionInfo(sessionId)?.chatActive !== true) {
-      const activated = observability.setTerminalSessionChatActive(sessionId, true);
+    if (observability.getSessionInfo(sessionId)?.chatActive !== true) {
+      const activated = observability.setSessionChatActive(sessionId, true);
       if (activated) observability.notifySessionUpdated(activated);
     }
     const seed = await resolveChatSeed(node);
@@ -1676,36 +1670,36 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
             };
             ctx.host.objectiveRecords.patch(node.id, { ...patched });
           }
-          observability.updateTerminalSessionProviderSession(node.id, updated);
+          observability.updateSessionProviderSession(node.id, updated);
         },
-        canReportActivity: () => observability.getTerminalSessionInfo(node.id)?.chatActive === true,
+        canReportActivity: () => observability.getSessionInfo(node.id)?.chatActive === true,
         onTurnSettled: () => deps.onTurnSettled?.(node.id),
         onTurnEnd: (output) => ctx.consoleControl?.reportTurnEnd(node.id, output),
         // 채팅 자식의 cwd도 같은 이유로 세션이 직접 알린다 — "지금 어디" 축이 두 얼굴에서 같이 따라간다.
         onCwdChanged: (nextCwd) => workspaceContext.observe(node.id, node.theaterId, nextCwd),
         reportActivity: (working) => {
-          const updated = observability.setTerminalSessionChatWorking(node.id, working);
+          const updated = observability.setSessionChatWorking(node.id, working);
           // null은 이 세션이 채팅으로 인수되지 않았다는 뜻이다 — 축이 이 보고를 받을 자리가 없다.
           if (!updated) return false;
           observability.notifySessionUpdated(updated);
           return true;
         },
         reportAwaiting: (awaiting) => {
-          const updated = observability.setTerminalSessionChatAwaiting(node.id, awaiting);
+          const updated = observability.setSessionChatAwaiting(node.id, awaiting);
           if (updated) observability.notifySessionUpdated(updated);
         },
         reportBackgroundPending: (pending) => {
           // 같은 값인지는 축을 가진 쪽이 판단한다 — 세션이 따로 기억해 두면 표면이 바뀌며 비워진 축을
           // 모른 채 다음 보고를 삼킨다. 대신 여기서 이전 값을 읽어, 실제로 달라졌을 때만 방송한다.
-          const before = observability.getTerminalSessionInfo(node.id)?.backgroundPending === true;
+          const before = observability.getSessionInfo(node.id)?.backgroundPending === true;
           // null은 축이 이 세션의 것이 아니라는 뜻이다 — 세션 정리와 보고가 경합해도 이미 다른
           // 소유자가 채우는 같은 필드를 덮지 않게 setter가 막는다.
-          const updated = observability.setTerminalSessionChatBackgroundPending(node.id, pending);
+          const updated = observability.setSessionChatBackgroundPending(node.id, pending);
           if (updated && before !== pending) observability.notifySessionUpdated(updated);
         },
         reportStep: (step, detail) => {
           // 바뀌지 않았거나 이 세션의 턴이 돌지 않으면 null — 방송하지 않는다.
-          const updated = observability.setTerminalSessionChatStep(node.id, step, detail);
+          const updated = observability.setSessionChatStep(node.id, step, detail);
           if (updated) observability.notifySessionUpdated(updated);
         },
       },
@@ -1733,9 +1727,9 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     chatTransport.invalidateTicketsForSession(objectiveId);
     await chatRegistry.dispose(objectiveId);
     workspaceContext.forget(objectiveId);
-    observability.setTerminalSessionWorkspace(objectiveId, null);
-    observability.setTerminalSessionChatBackgroundPending(objectiveId, false);
-    const idle = observability.setTerminalSessionChatWorking(objectiveId, false);
+    observability.setSessionWorkspace(objectiveId, null);
+    observability.setSessionChatBackgroundPending(objectiveId, false);
+    const idle = observability.setSessionChatWorking(objectiveId, false);
     if (idle) observability.notifySessionUpdated(idle);
   }
 
@@ -1746,7 +1740,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
   function removeSession(sessionId: string): void {
     void chatRegistry.dispose(sessionId).catch(() => undefined);
     workspaceContext.forget(sessionId);
-    observability.removeTerminalSession(sessionId);
+    observability.removeSession(sessionId);
     // 첨부 파일의 수명은 Objective을 따른다 — 재개를 지나도 남고, 삭제와 함께 거둔다.
     launchAttachments.releaseSession(sessionId);
     deleteSessionRecord(sessionId);
@@ -1766,7 +1760,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
   }
 
   /** restore가 있으면 표시 정리 patch를 바로 저장하지 않고 기동 복원의 일괄 적용에 넘긴다. */
-  function injectObjective(objectiveRecord: ObjectiveRecord, restore?: (id: string, input: ObjectiveRecordPatchInput) => void): AgentTerminalSessionInfo {
+  function injectObjective(objectiveRecord: ObjectiveRecord, restore?: (id: string, input: ObjectiveRecordPatchInput) => void): AgentSessionInfo {
     const cwd = confirmedObjectiveCwd(objectiveRecord.id, objectiveRecord) ?? "";
     const providerTitle = readProviderTitle(objectiveRecord);
     const injected = observability.injectDormantObjective({
@@ -1786,11 +1780,11 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
       if (restore) restore(objectiveRecord.id, { ...payload });
       else ctx.host.objectiveRecords.patch(objectiveRecord.id, { ...payload });
     }
-    const adopted = observability.setTerminalSessionChatActive(objectiveRecord.id, true) ?? injected;
+    const adopted = observability.setSessionChatActive(objectiveRecord.id, true) ?? injected;
     // 복원된 채팅은 살아 있는 대화다 — 예전 깨우기 경로가 하던 대로 "지금 어디" 축에 다시 올린다.
     // 첫 send의 SDK 자식은 seed cwd 그대로면 cwd 변경을 보고하지 않으므로 여기서 세우지 않으면 비어 남는다.
     if (cwd) workspaceContext.observe(objectiveRecord.id, objectiveRecord.theaterId, cwd);
-    return observability.getTerminalSessionInfo(objectiveRecord.id) ?? adopted;
+    return observability.getSessionInfo(objectiveRecord.id) ?? adopted;
   }
 
   /**
@@ -1804,12 +1798,12 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
       return objectiveRecord ? [objectiveRecord] : [];
     })]);
     for (const objectiveRecord of sessions) {
-      if (observability.getTerminalSessionInfo(objectiveRecord.id)) continue;
+      if (observability.getSessionInfo(objectiveRecord.id)) continue;
       observability.notifySessionUpdated(injectObjective(objectiveRecord));
     }
   }
 
-  return { cleanup, handle, launchKinds: buildLaunchKinds, actions, listSessions: () => observability.listTerminalSessions(), subscribeSessionChanged: (notify: (id: string) => void) => observability.subscribeAll((event) => { if ((event.type === "session:updated" || event.type === "session:attention") && "session" in event) notify(event.session.sessionId); }), stopForArchive, purgeObjective, reclaimAttachmentLeftovers: launchAttachments.reclaimLeftovers, attachmentsForPlugin: launchAttachments.forPlugin };
+  return { cleanup, handle, launchKinds: buildLaunchKinds, actions, listSessions: () => observability.listSessions(), subscribeSessionChanged: (notify: (id: string) => void) => observability.subscribeAll((event) => { if ((event.type === "session:updated" || event.type === "session:attention") && "session" in event) notify(event.session.sessionId); }), stopForArchive, purgeObjective, reclaimAttachmentLeftovers: launchAttachments.reclaimLeftovers, attachmentsForPlugin: launchAttachments.forPlugin };
 
   /**
    * 세션 범위 채팅 문의 공통 관문 — 메서드(405) → Host·터미널 인증(401) → 세션 레코드(404) 순서다.
@@ -1853,7 +1847,7 @@ function isObjectiveRestoredEvent(value: unknown): value is { readonly objective
 }
 
 
-function toObjectivePayload(existing: Record<string, unknown> | null | undefined, cwd: string, runtimeSession: AgentTerminalSessionInfo, capturedSession?: CapturedAgentSession | CapturedProviderSession, providerTitle?: AgentProviderTitleMarker): Record<string, unknown> {
+function toObjectivePayload(existing: Record<string, unknown> | null | undefined, cwd: string, runtimeSession: AgentSessionInfo, capturedSession?: CapturedAgentSession | CapturedProviderSession, providerTitle?: AgentProviderTitleMarker): Record<string, unknown> {
   const payload = { ...(existing ?? {}) };
   for (const key of ["cwd", "cliId", "launchKindId", "cliLabel", "launchProvider", "launchModel", "launchEffort", "providerSession", "labelSource", "providerTitle", "restoredDormant"]) {
     delete payload[key];

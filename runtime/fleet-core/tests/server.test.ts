@@ -125,7 +125,7 @@ afterEach(async () => {
   restoreStaticIndex();
 });
 
-describe("console terminal observability", () => {
+describe("console agent observability", () => {
 
   it("serves GET/HEAD /api/v1/contract with a persistent server-id across restarts, port changes, and corrupt-file recovery", async () => {
     const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -407,13 +407,15 @@ describe("console terminal observability", () => {
         capturedAt: "2026-06-16T00:00:00.000Z",
       },
     });
-    const serialized = JSON.stringify({ session, sessions: store.listTerminalSessions() });
+    const serialized = JSON.stringify({ session, sessions: store.listSessions() });
 
     expect(session).toMatchObject({
       sessionId: "session-a",
       status: "dormant",
       resumeAvailable: true,
     });
+    expect(session).not.toHaveProperty("terminalSessionId");
+    expect(serialized).not.toContain("terminalSessionId");
     expect(serialized).not.toContain(dir);
     expect(serialized).not.toContain("provider-session-secret");
     expect(serialized).not.toContain("transcript");
