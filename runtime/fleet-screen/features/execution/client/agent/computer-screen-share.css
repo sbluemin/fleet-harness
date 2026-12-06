@@ -1,7 +1,9 @@
 .computer-screen-share {
+  --computer-share-right: .75rem;
+  --computer-share-bottom: .75rem;
   position: absolute;
-  right: .75rem;
-  bottom: .75rem;
+  right: var(--computer-share-right);
+  bottom: var(--computer-share-bottom);
   z-index: 5;
   max-width: calc(100% - 1.5rem);
   /* 폰 배치에서는 떠 있는 상단 막대의 몫(--m-chrome-top)만큼 덜 자란다 — 막대 밑으로 올라가지 않는다. 데스크톱은 그 몫이 0이다. */
@@ -21,8 +23,8 @@
   border-color: var(--brass);
   box-shadow: 0 0 0 1px var(--brass), 0 0 14px var(--brass-glow);
 }
-.computer-screen-share.is-dragging { cursor: grabbing; }
-.computer-screen-share.is-maximized { cursor: default; border-radius: 0; }
+.computer-screen-share.is-dragging { cursor: grabbing; z-index: 6; }
+.computer-screen-share.is-maximized { cursor: default; border-radius: 0; z-index: 7; }
 .computer-screen-share-maximize,
 .computer-screen-share-resize { position: absolute; display: grid; place-items: center; width: 28px; height: 28px; padding: 5px; border: 1px solid var(--hairline); border-radius: var(--radius-xs); color: var(--text-primary); background: var(--surface-panel-raised); opacity: 0; transition: opacity var(--duration-fast); }
 .computer-screen-share-maximize { top: 6px; right: 6px; cursor: pointer; }
@@ -79,7 +81,7 @@
 .computer-screen-share-retry:focus-visible { box-shadow: var(--focus-face); }
 /* 조작자 칩 자리 — 그리는 쪽(그룹채팅)이 칩을 준다. 끌기를 가로채지 않고 개별 중지 버튼만 클릭을 받는다. */
 .computer-screen-share-actor { position: absolute; left: 6px; top: 6px; z-index: 2; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; max-width: calc(100% - 44px); pointer-events: none; }
-.computer-screen-share-actor-row { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
+.computer-screen-share-actor-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; max-width: 100%; min-width: 0; }
 .computer-screen-share-apps { max-width: 160px; padding: 2px 7px; overflow: hidden; border: 1px solid var(--hairline); border-radius: var(--radius-pill); background: color-mix(in oklab, var(--surface-panel-raised) 88%, transparent); color: var(--text-primary); font-family: var(--font-ui); font-size: var(--t-xs); white-space: nowrap; text-overflow: ellipsis; }
 /* 영상이 없는 상태(실패·권한 안내)의 칩은 글을 가리지 않도록 본문 위 한 줄로 흐른다. 자리는 영상 위 칩과 같다. */
 .computer-screen-share.has-actor:not(.is-streaming) .computer-screen-share-actor { position: static; display: flex; max-width: none; padding: 6px 6px 0; }

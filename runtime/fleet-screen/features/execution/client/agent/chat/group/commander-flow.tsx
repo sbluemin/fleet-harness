@@ -57,7 +57,6 @@ export interface CommanderFlowConversationProps {
   readonly onOpenLedger?: (objectiveId: string) => void;
   readonly cards?: React.ReactNode;
   readonly composer?: React.ReactNode;
-  readonly overlay?: React.ReactNode;
   readonly onOpenUISend?: (reply: string, speaker: ConversationSpeaker) => void;
   readonly onOpenUIDraft?: (draft: string, speaker: ConversationSpeaker) => void;
 }
@@ -115,7 +114,6 @@ export function CommanderFlowConversation({
   onOpenLedger,
   cards,
   composer,
-  overlay,
   onOpenUISend,
   onOpenUIDraft,
 }: CommanderFlowConversationProps) {
@@ -610,7 +608,6 @@ export function CommanderFlowConversation({
       <div ref={dockRef} className="group-chat-dock">
         {composer ? <div className="group-chat-dock-composer">{composer}</div> : null}
       </div>
-      {overlay}
     </div>
   );
 }

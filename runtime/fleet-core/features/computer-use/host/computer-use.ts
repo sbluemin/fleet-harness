@@ -33,6 +33,12 @@ export interface ActiveComputerUseOperator {
   readonly apps: readonly string[];
 }
 
+export type ComputerUseCaptureTarget = ComputerUseWindowIdentity & { readonly owner: string };
+export interface ComputerUseCaptureUnavailable {
+  readonly owner: string;
+  readonly reason: ComputerUseCaptureFailure;
+}
+
 type DeliveryFailure = "timeout" | null;
 type SharedResource = "foreground" | "clipboard";
 const RESOURCE_ORDER: readonly SharedResource[] = ["foreground", "clipboard"];
@@ -102,7 +108,7 @@ interface CallerSession {
   stage: string | null;
   idleTimer: ReturnType<typeof setTimeout> | null;
   clipboardCleanup: Promise<ClipboardRestoration | undefined> | null;
-  captureTarget: (ComputerUseWindowIdentity & { owner: string }) | null;
+  captureTarget: ComputerUseCaptureTarget | null;
   captureUnavailable: ComputerUseCaptureFailure | null;
 }
 
@@ -297,7 +303,7 @@ export class ComputerUseService {
     readonly platform: ComputerUsePlatform;
     readonly diagnostic?: (event: ComputerUseDiagnostic) => void;
     readonly onFailure?: (kind: string, error: unknown) => void;
-    readonly onCaptureTarget?: (target: (ComputerUseWindowIdentity & { owner: string }) | null) => void;
+    readonly onCaptureTargets?: (targets: readonly ComputerUseCaptureTarget[]) => void;
     readonly onActiveOwnerChange?: (owner: string | null) => void;
   }) {}
 
@@ -419,10 +425,26 @@ export class ComputerUseService {
 
   /** 하위 호환용 단일 소유자 조회. 다중 점유 상태는 `activeOperators()`가 말한다. */
   activeOwner(): string | null { return this.activeSessions()[0]?.owner ?? null; }
+  captureTargets(): readonly ComputerUseCaptureTarget[] {
+    const targets: ComputerUseCaptureTarget[] = [];
+    for (const session of this.activeSessions()) {
+      if (session.captureTarget) targets.push(session.captureTarget);
+    }
+    return targets;
+  }
+  captureUnavailabilities(): readonly ComputerUseCaptureUnavailable[] {
+    const entries: ComputerUseCaptureUnavailable[] = [];
+    for (const session of this.activeSessions()) {
+      if (!session.captureTarget && session.captureUnavailable !== null) {
+        entries.push({ owner: session.owner, reason: session.captureUnavailable });
+      }
+    }
+    return entries;
+  }
   captureUnavailableOwner(): string | null {
-    const active = this.activeSessions();
-    const preferred = this.lastCaptureOwner ? active.find((session) => session.owner === this.lastCaptureOwner && session.captureUnavailable !== null) : undefined;
-    return (preferred ?? active.find((session) => session.captureUnavailable !== null))?.owner ?? null;
+    const entries = this.captureUnavailabilities();
+    const preferred = this.lastCaptureOwner ? entries.find((entry) => entry.owner === this.lastCaptureOwner) : undefined;
+    return (preferred ?? entries[0])?.owner ?? null;
   }
   captureUnavailableReason(): ComputerUseCaptureFailure | null {
     const owner = this.captureUnavailableOwner();
@@ -478,26 +500,16 @@ export class ComputerUseService {
     try { this.deps.onFailure?.(kind, error); } catch { /* 진단 실패가 정리를 막지 않는다. */ }
   }
 
-  private currentCaptureTarget(): (ComputerUseWindowIdentity & { owner: string }) | null {
-    const active = this.activeSessions();
-    if (this.lastCaptureOwner) {
-      const preferred = active.find((session) => session.owner === this.lastCaptureOwner && session.captureTarget !== null);
-      if (preferred?.captureTarget) return preferred.captureTarget;
-    }
-    for (const session of active) if (session.captureTarget) return session.captureTarget;
-    return null;
-  }
-
   private publishCapture(session?: CallerSession, window?: SnapshotWindow, failure?: ComputerUseCaptureFailure): void {
     if (session) {
       session.captureTarget = window && !session.stopping ? { ...address(window), title: window.title, owner: session.owner } : null;
-      session.captureUnavailable = !window && failure !== undefined ? failure : null;
-      if (session.captureTarget) this.lastCaptureOwner = session.owner;
+      session.captureUnavailable = !window && !session.stopping && failure !== undefined ? failure : null;
+      if (session.captureTarget || session.captureUnavailable) this.lastCaptureOwner = session.owner;
     } else {
       this.lastCaptureOwner = null;
     }
     try {
-      this.deps.onCaptureTarget?.(session ? this.currentCaptureTarget() : null);
+      this.deps.onCaptureTargets?.(session ? this.captureTargets() : []);
     } catch (error) { this.reportFailure("computer_use_capture_publish_failed", error); }
   }
 

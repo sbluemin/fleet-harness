@@ -873,9 +873,62 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     turnOpen: (objectiveId) => { const activity = consoleControl.observe(objectiveId)?.activity; return activity === "running" || activity === "awaiting"; },
   });
   // 화면의 주인은 목표(objectiveId)이거나 사령관 자신의 세션(commodoreId)이다 — 소유자 종류는 ownerKind 가 구분하고, 사령관 소유일 때 objectiveId 는 null 이다.
-  let computerCaptureTarget: { id: string; offscreen: boolean | null; minimized: boolean; pid: number; windowId: number; processStartedAt: number; title: string; ownerKind: "objective" | "commodore"; objectiveId: string | null; commodoreId: string | null; actor: string } | null = null;
+  // 목표가 실제 사령관 소속이면 commodoreId 에 그 사령관을 싣고, 사령관이 없거나 삭제 중이면 null 로 둔다.
+  interface ComputerCaptureEntry {
+    readonly owner: string;
+    readonly id: string;
+    readonly offscreen: boolean | null;
+    readonly minimized: boolean;
+    readonly pid: number;
+    readonly windowId: number;
+    readonly processStartedAt: number;
+    readonly title: string;
+    readonly ownerKind: "objective" | "commodore";
+    readonly objectiveId: string | null;
+    readonly commodoreId: string | null;
+    readonly actor: string;
+  }
+  const computerCaptureTargets = new Map<string, ComputerCaptureEntry>();
+  const computerCaptureTargetById = (id: string): ComputerCaptureEntry | null => {
+    for (const entry of computerCaptureTargets.values()) if (entry.id === id) return entry;
+    return null;
+  };
+  const liveCaptureCommodoreId = (id: string | null | undefined): string | null =>
+    typeof id === "string" && id.length > 0 && !ownership?.isDeleting(id) && ownership?.entities.dirOf(id) != null ? id : null;
+  const resolveCaptureOwner = (owner: string): {
+    readonly ownerKind: "objective" | "commodore";
+    readonly objectiveId: string | null;
+    readonly commodoreId: string | null;
+    readonly actor: string;
+  } | null => {
+    const objectiveId = computerUseMcp.objectiveIdForOwner(owner);
+    // 사령관 자신의 세션이 잡은 기기 — 목표가 아니라 사령관 id 로 따로 푼다(browserCommodores 와 같은 자리).
+    const directCommodoreId = !objectiveId ? computerUseMcp.commodoreIdForOwner(owner) : null;
+    // 공유 컨텍스트에서는 화면의 주인(objectiveId)이 루트이고, 지금 조작하는 참가자(actor)는 따로 싣는다. 사령관의 조작자는 사령관 자신이다.
+    const actor = computerUseMcp.actorForOwner(owner) ?? objectiveId ?? directCommodoreId;
+    const objectiveRecord = objectiveId ? objectiveRecords.get(objectiveId) : null;
+    const objectiveOwned = Boolean(objectiveRecord);
+    const liveDirectCommodoreId = liveCaptureCommodoreId(directCommodoreId);
+    const commodoreOwned = Boolean(liveDirectCommodoreId);
+    if (!actor || (!objectiveOwned && !commodoreOwned)) return null;
+    if (objectiveOwned) {
+      return {
+        ownerKind: "objective",
+        objectiveId,
+        commodoreId: liveCaptureCommodoreId(objectiveRecord?.commodoreId),
+        actor,
+      };
+    }
+    return {
+      ownerKind: "commodore",
+      objectiveId: null,
+      commodoreId: liveDirectCommodoreId,
+      actor,
+    };
+  };
   const COMPUTER_CAPTURE_STATE_EVENT = "computer-capture:state";
   let computerCaptureWatch: ReturnType<typeof setTimeout> | null = null;
+  let computerCaptureWatchImmediate = false;
   let lastComputerCaptureSnapshot: string | null = null;
   /**
    * 컴퓨터 사용 헬퍼는 이 Console을 관리하는 Desktop이 띄운다. Console은 헬퍼 경로 env를 읽지 않고 직접 띄우지 않는다.
@@ -890,32 +943,52 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   featureCleanupCallbacks.add(() => computerUseRelay.dispose());
   const computerUsePlatform = createFleetComputerUsePlatform(computerUseRelay);
   const computerUse = new ComputerUseService({
-    onCaptureTarget: (target) => {
-      const objectiveId = target ? computerUseMcp.objectiveIdForOwner(target.owner) : null;
-      // 사령관 자신의 세션이 잡은 기기 — 목표가 아니라 사령관 id 로 따로 푼다(browserCommodores 와 같은 자리).
-      const commodoreId = target && !objectiveId ? computerUseMcp.commodoreIdForOwner(target.owner) : null;
-      // 공유 컨텍스트에서는 화면의 주인(objectiveId)이 루트이고, 지금 조작하는 참가자(actor)는 따로 싣는다. 사령관의 조작자는 사령관 자신이다.
-      const actor = target ? computerUseMcp.actorForOwner(target.owner) ?? objectiveId ?? commodoreId : null;
-      const objectiveOwned = Boolean(objectiveId && objectiveRecords.get(objectiveId));
-      const commodoreOwned = Boolean(commodoreId && !ownership?.isDeleting(commodoreId) && ownership?.entities.dirOf(commodoreId) != null);
-      if (!target || !actor || (!objectiveOwned && !commodoreOwned)) {
-        // 사유 이름은 그대로 두고, 사령관 소유 호출이 풀리지 않은 경우만 진단 필드로 가른다.
-        if (target) logComputerCapture({ captureReason: "objectiveRecord_unresolved", objectiveRecordResolved: objectiveOwned, actorResolved: Boolean(actor), ...(commodoreId ? { ownerKind: "commodore", commodoreResolved: commodoreOwned } : {}) });
-        computerCaptureTarget = null;
-      } else {
-        const ownerKind = objectiveOwned ? "objective" : "commodore";
-        const ownerObjectiveId = objectiveOwned ? objectiveId : null;
-        const ownerCommodoreId = objectiveOwned ? null : commodoreId;
-        if (computerCaptureTarget?.pid === target.pid && computerCaptureTarget.windowId === target.windowId
-          && computerCaptureTarget.processStartedAt === target.processStartedAt && computerCaptureTarget.ownerKind === ownerKind
-          && computerCaptureTarget.objectiveId === ownerObjectiveId && computerCaptureTarget.commodoreId === ownerCommodoreId) {
-          computerCaptureTarget = { ...computerCaptureTarget, title: target.title, actor };
+    onCaptureTargets: (targets) => {
+      const next = new Map<string, ComputerCaptureEntry>();
+      for (const target of targets) {
+        const resolved = resolveCaptureOwner(target.owner);
+        if (!resolved) {
+          const objectiveId = computerUseMcp.objectiveIdForOwner(target.owner);
+          const commodoreId = !objectiveId ? computerUseMcp.commodoreIdForOwner(target.owner) : null;
+          const actor = computerUseMcp.actorForOwner(target.owner) ?? objectiveId ?? commodoreId;
+          const objectiveOwned = Boolean(objectiveId && objectiveRecords.get(objectiveId));
+          const commodoreOwned = Boolean(liveCaptureCommodoreId(commodoreId));
+          // 사유 이름은 그대로 두고, 사령관 소유 호출이 풀리지 않은 경우만 진단 필드로 가른다.
+          logComputerCapture({ captureReason: "objectiveRecord_unresolved", objectiveRecordResolved: objectiveOwned, actorResolved: Boolean(actor), ...(commodoreId ? { ownerKind: "commodore", commodoreResolved: commodoreOwned } : {}) });
+          continue;
+        }
+        const existing = computerCaptureTargets.get(target.owner);
+        if (
+          existing
+          && existing.pid === target.pid
+          && existing.windowId === target.windowId
+          && existing.processStartedAt === target.processStartedAt
+          && existing.ownerKind === resolved.ownerKind
+          && existing.objectiveId === resolved.objectiveId
+          && existing.commodoreId === resolved.commodoreId
+        ) {
+          next.set(target.owner, { ...existing, title: target.title, actor: resolved.actor });
         } else {
-          computerCaptureTarget = { pid: target.pid, windowId: target.windowId, processStartedAt: target.processStartedAt, title: target.title, ownerKind, objectiveId: ownerObjectiveId, commodoreId: ownerCommodoreId, actor, id: crypto.randomUUID(), offscreen: null, minimized: false };
+          next.set(target.owner, {
+            owner: target.owner,
+            pid: target.pid,
+            windowId: target.windowId,
+            processStartedAt: target.processStartedAt,
+            title: target.title,
+            ownerKind: resolved.ownerKind,
+            objectiveId: resolved.objectiveId,
+            commodoreId: resolved.commodoreId,
+            actor: resolved.actor,
+            id: crypto.randomUUID(),
+            offscreen: null,
+            minimized: false,
+          });
         }
       }
+      computerCaptureTargets.clear();
+      for (const [owner, entry] of next) computerCaptureTargets.set(owner, entry);
       broadcastComputerCapture();
-      watchComputerCapture(computerCaptureTarget?.offscreen === null);
+      watchComputerCapture([...computerCaptureTargets.values()].some((entry) => entry.offscreen === null));
     },
     platform: computerUsePlatform,
     onFailure: recordFailure,
@@ -1520,7 +1593,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       if (owner === null) return;
       // 권한 요청은 Computer Use가 조작하는 이 기계의 셸에만, 실제로 그 사유로 공유가 막혀 있을 때만 보낸다.
       if (command === "request-accessibility-permission") {
-        const admitted = owner === "local" && computerUse.captureUnavailableReason() === "accessibility_permission_required";
+        const admitted = owner === "local" && computerUse.captureUnavailabilities().some((entry) => entry.reason === "accessibility_permission_required");
         logComputerCapture({ captureReason: "accessibility_request", admitted });
         if (!admitted) return;
       }
@@ -1673,7 +1746,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     writeJson,
     withSecurityHeaders,
     refresh: () => syncRemotePreview(),
-    captureTarget: () => computerUse.status().enabled && computerUse.activeOwner() !== null ? computerCaptureTarget : null,
+    captureTarget: (id: string) => (computerUse.status().enabled && computerUse.activeOwner() !== null ? computerCaptureTargetById(id) : null),
     captureStill: (target, signal) => computerUse.captureStill(target, signal),
   });
   routeRegistry.register("/api/v1/desktop/computer-preview", remotePreviewRouter);
@@ -1684,7 +1757,15 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       await verifyComputerCapture();
       // Desktop main도 getDisplayMedia의 창 선택 때 읽는다 — 네이티브 식별자는 이 루프백 응답에만 둔다.
       const snapshot = computerCaptureSnapshot();
-      writeJson(res, 200, { ...snapshot, target: snapshot.target ? computerCaptureTarget : null });
+      const nativeTargets = snapshot.targets
+        .map((item) => computerCaptureTargetById(item.id))
+        .filter((entry): entry is ComputerCaptureEntry => entry !== null)
+        .map(toNativeCaptureTarget);
+      writeJson(res, 200, {
+        ...snapshot,
+        targets: nativeTargets,
+        target: nativeTargets.length === 1 ? nativeTargets[0]! : null,
+      });
       return true;
     }
     writeJson(res, 405, { error: "method_not_allowed" });
@@ -2526,14 +2607,60 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     }
   }
 
-  function computerCaptureSnapshot() {
-    const target = computerUse.status().enabled && computerCaptureTarget && computerCaptureTarget.offscreen !== null ? computerCaptureTarget : null;
-    const unavailableOwner = computerUse.captureUnavailableOwner();
-    const unavailableReason = target ? null : computerUse.captureUnavailableReason();
-    const unavailableCommodoreId = unavailableOwner ? computerUseMcp.commodoreIdForOwner(unavailableOwner) : null;
+  function toPublicCaptureTarget(entry: ComputerCaptureEntry) {
     return {
-      target: target ? { id: target.id, ownerKind: target.ownerKind, objectiveId: target.objectiveId, ...(target.commodoreId ? { commodoreId: target.commodoreId } : {}), actor: target.actor, title: target.title, offscreen: target.offscreen === true, ...(target.minimized ? { minimized: true } : {}) } : null,
-      unavailableObjectiveId: unavailableOwner ? computerUseMcp.objectiveIdForOwner(unavailableOwner) : null,
+      id: entry.id,
+      ownerKind: entry.ownerKind,
+      objectiveId: entry.objectiveId,
+      commodoreId: entry.commodoreId,
+      actor: entry.actor,
+      title: entry.title,
+      offscreen: entry.offscreen === true,
+      ...(entry.minimized ? { minimized: true as const } : {}),
+    };
+  }
+
+  function toNativeCaptureTarget(entry: ComputerCaptureEntry) {
+    return {
+      ...toPublicCaptureTarget(entry),
+      pid: entry.pid,
+      windowId: entry.windowId,
+      processStartedAt: entry.processStartedAt,
+    };
+  }
+
+  function computerCaptureSnapshot() {
+    const enabled = computerUse.status().enabled;
+    const readyEntries = enabled
+      ? [...computerCaptureTargets.values()].filter((entry) => entry.offscreen !== null)
+      : [];
+    const targets = readyEntries.map(toPublicCaptureTarget);
+    const unavailabilities = enabled
+      ? computerUse.captureUnavailabilities().flatMap((entry) => {
+          const resolved = resolveCaptureOwner(entry.owner);
+          if (!resolved) return [];
+          return [{
+            id: `unavailable:${resolved.ownerKind}:${resolved.objectiveId ?? resolved.commodoreId ?? ""}:${resolved.actor}`,
+            ownerKind: resolved.ownerKind,
+            objectiveId: resolved.objectiveId,
+            commodoreId: resolved.commodoreId,
+            actor: resolved.actor,
+            reason: entry.reason,
+          }];
+        })
+      : [];
+    const unavailableOwner = computerUse.captureUnavailableOwner();
+    const unavailableReason = targets.length > 0 ? null : computerUse.captureUnavailableReason();
+    const unavailableObjectiveId = unavailableOwner ? computerUseMcp.objectiveIdForOwner(unavailableOwner) : null;
+    const unavailableCommodoreId = unavailableOwner && !unavailableObjectiveId
+      ? computerUseMcp.commodoreIdForOwner(unavailableOwner)
+      : null;
+    return {
+      targets,
+      // 구버전 셸(단일 target만 읽는 클라이언트)이 복수 창 중 다른 창을 오인 캡처하지 않도록 1개일 때만 채운다.
+      target: targets.length === 1 ? targets[0]! : null,
+      ...(unavailabilities.length > 0 ? { unavailabilities } : {}),
+      unavailableObjectiveId,
       ...(unavailableCommodoreId ? { unavailableCommodoreId } : {}),
       // 비민감 사유 코드만. 일반 식별 실패면 싣지 않아 옛 화면·계약과 같은 모양이 남는다.
       ...(unavailableReason ? { unavailableReason } : {}),
@@ -2546,9 +2673,13 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
    */
   function syncRemotePreview(): void {
     const enabled = computerUse.status().enabled;
-    const target = enabled ? toRemotePreviewTarget(computerCaptureTarget) : null;
+    const targets = enabled
+      ? [...computerCaptureTargets.values()]
+        .map((entry) => toRemotePreviewTarget(entry))
+        .filter((target): target is NonNullable<typeof target> => target !== null)
+      : [];
     const sending = readExperimentSettings({ load: consoleSettingsStore.readSnapshot }).computerUseRemotePreview;
-    if (!remotePreview.update(target, sending)) return;
+    if (!remotePreview.update(targets, sending)) return;
     const data = encodeSseData(REMOTE_PREVIEW_STATE_EVENT, remotePreview.state());
     for (const subscriber of objectiveRecordSseSubscribers) if (receivesRemotePreviewState(subscriber)) writeObjectiveSse(subscriber, data);
   }
@@ -2561,7 +2692,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     if (encoded === lastComputerCaptureSnapshot) return;
     lastComputerCaptureSnapshot = encoded;
     // 미리보기가 받는 상태 그대로. "unavailable"이 「관측한 창을 식별하지 못했습니다」 문구의 유일한 근거다.
-    logComputerCapture({ captureReason: "preview_state", preview: snapshot.target ? "target" : snapshot.unavailableObjectiveId ? "unavailable" : "none", enabled: computerUse.status().enabled, ...(snapshot.unavailableReason ? { unavailableReason: snapshot.unavailableReason } : {}) });
+    const hasUnavailable = (snapshot.unavailabilities?.length ?? 0) > 0 || Boolean(snapshot.unavailableObjectiveId) || Boolean(snapshot.unavailableCommodoreId);
+    logComputerCapture({ captureReason: "preview_state", preview: snapshot.targets.length > 0 ? "target" : hasUnavailable ? "unavailable" : "none", enabled: computerUse.status().enabled, ...(snapshot.unavailableReason ? { unavailableReason: snapshot.unavailableReason } : {}) });
     const data = encodeSseData(COMPUTER_CAPTURE_STATE_EVENT, snapshot);
     // 원격 콘솔에서 Computer Use를 시작해도 호스트 창 미리보기는 로컬 Desktop에만 보낸다.
     for (const subscriber of objectiveRecordSseSubscribers) {
@@ -2576,64 +2708,89 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     process.stdout.write(`[fleet-computer-use] ${JSON.stringify({ ts: new Date().toISOString(), scope: "capture_host", ...event })}\n`);
   }
 
-  async function verifyComputerCapture(): Promise<void> {
-    const candidate = computerCaptureTarget;
-    if (!candidate) return;
-    // 감시와 GET은 진행 중인 검증을 공유한다. 같은 대상의 명시적 불일치만 해제 근거다.
-    computerCaptureVerification ??= (async () => {
+  function runVerifyComputerCapture(candidates: readonly ComputerCaptureEntry[]): Promise<void> {
+    return (async () => {
       // 시간 초과나 조회 불가는 창 소멸의 증거가 아니다. 이때는 기존 영상 경로를 사용한다.
       const unknown = { identity: "unknown", onscreen: false, minimized: false } as const;
-      let timeout: ReturnType<typeof setTimeout> | undefined;
+      let changed = false;
       try {
-        const { identity, onscreen, minimized } = await Promise.race([
-          computerUse.captureWindowState(candidate).catch(() => unknown),
-          // 응답을 기다리는 Desktop의 3초 HTTP 한도 안에 대체 상태를 돌려준다.
-          new Promise<typeof unknown>((resolve) => { timeout = setTimeout(() => resolve(unknown), 2500); timeout.unref(); }),
-        ]);
-        if (computerCaptureTarget?.id !== candidate.id) return;
-        if (identity === "mismatch") {
-          logComputerCapture({ captureReason: "verify_failed" });
-          computerCaptureTarget = null;
-          broadcastComputerCapture();
-          watchComputerCapture();
-        } else if (identity === "unknown" && computerCaptureTarget.offscreen !== null) {
-          // 시간 초과·조회 불가는 판정이 아니다. 이미 정한 화면 위/밖·최소화 판정을 그대로 두어, 느린 헬퍼 한 번에
-          // 최소화된 창이 화면 위로 뒤집혀 카드가 사유 문구와 지연 문구 사이를 오가지 않게 한다.
-          return;
-        } else {
-          // 첫 판정이 unknown이면 기존 영상 경로(화면 위)로 연다.
-          const offscreen = identity === "matches" && !onscreen;
-          // 최소화된 창은 DWM이 그리지 않아 정지 화면이 없다. 미리보기 카드가 빈 자리 대신 그 사유를 말한다(Windows 헬퍼만 싣는다).
-          const isMinimized = offscreen && minimized === true;
-          if (computerCaptureTarget.offscreen !== offscreen || computerCaptureTarget.minimized !== isMinimized) {
-            computerCaptureTarget = { ...computerCaptureTarget, offscreen, minimized: isMinimized };
-            broadcastComputerCapture();
+        await Promise.all(candidates.map(async (candidate) => {
+          let timeout: ReturnType<typeof setTimeout> | undefined;
+          try {
+            const { identity, onscreen, minimized } = await Promise.race([
+              computerUse.captureWindowState(candidate).catch(() => unknown),
+              // 응답을 기다리는 Desktop의 3초 HTTP 한도 안에 대체 상태를 돌려준다.
+              new Promise<typeof unknown>((resolve) => { timeout = setTimeout(() => resolve(unknown), 2500); timeout.unref(); }),
+            ]);
+            const current = computerCaptureTargets.get(candidate.owner);
+            if (!current || current.id !== candidate.id) return;
+            if (identity === "mismatch") {
+              logComputerCapture({ captureReason: "verify_failed" });
+              computerCaptureTargets.delete(candidate.owner);
+              changed = true;
+            } else if (identity === "unknown" && current.offscreen !== null) {
+              // 시간 초과·조회 불가는 판정이 아니다. 이미 정한 화면 위/밖·최소화 판정을 그대로 두어, 느린 헬퍼 한 번에
+              // 최소화된 창이 화면 위로 뒤집혀 카드가 사유 문구와 지연 문구 사이를 오가지 않게 한다.
+              return;
+            } else {
+              // 첫 판정이 unknown이면 기존 영상 경로(화면 위)로 연다.
+              const offscreen = identity === "matches" && !onscreen;
+              // 최소화된 창은 DWM이 그리지 않아 정지 화면이 없다. 미리보기 카드가 빈 자리 대신 그 사유를 말한다(Windows 헬퍼만 싣는다).
+              const isMinimized = offscreen && minimized === true;
+              if (current.offscreen !== offscreen || current.minimized !== isMinimized) {
+                computerCaptureTargets.set(candidate.owner, { ...current, offscreen, minimized: isMinimized });
+                changed = true;
+              }
+            }
+          } finally {
+            clearTimeout(timeout);
           }
+        }));
+        if (changed) {
+          broadcastComputerCapture();
+          if (computerCaptureTargets.size === 0) watchComputerCapture();
         }
       } finally {
-        clearTimeout(timeout);
         computerCaptureVerification = null;
       }
     })();
-    await computerCaptureVerification;
+  }
+
+  async function verifyComputerCapture(): Promise<void> {
+    for (let pass = 0; pass < 2; pass++) {
+      const candidates = [...computerCaptureTargets.values()];
+      if (candidates.length === 0) return;
+      // 감시와 GET은 진행 중인 검증을 공유한다. 같은 대상의 명시적 불일치만 해제 근거다.
+      computerCaptureVerification ??= runVerifyComputerCapture(candidates);
+      await computerCaptureVerification;
+      if (![...computerCaptureTargets.values()].some((entry) => entry.offscreen === null)) return;
+    }
   }
 
   /** 네이티브 창 소멸은 도구 호출 없이도 일어난다. 기존 700ms 검증은 활성 대상에만 남기고 유휴에는 멈춘다. */
   function watchComputerCapture(initial = false): void {
-    if (!computerCaptureTarget) {
+    if (computerCaptureTargets.size === 0) {
       if (computerCaptureWatch) clearTimeout(computerCaptureWatch);
       computerCaptureWatch = null;
+      computerCaptureWatchImmediate = false;
       return;
     }
-    // 같은 창의 연속 관찰이 소멸 확인 시점을 계속 뒤로 미루지 않게 한다.
-    if (computerCaptureWatch) return;
+    const needsImmediate = initial || [...computerCaptureTargets.values()].some((entry) => entry.offscreen === null);
+    // 같은 창의 연속 관찰이 소멸 확인 시점을 계속 뒤로 미루지 않게 한다. 단, 새 미검증 대상이 오면 즉시 검증한다.
+    if (computerCaptureWatch) {
+      if (!needsImmediate || computerCaptureWatchImmediate) return;
+      clearTimeout(computerCaptureWatch);
+      computerCaptureWatch = null;
+    }
+    computerCaptureWatchImmediate = needsImmediate;
     const timer = setTimeout(() => {
       void verifyComputerCapture().finally(() => {
         if (computerCaptureWatch !== timer) return;
         computerCaptureWatch = null;
+        computerCaptureWatchImmediate = false;
         watchComputerCapture();
       });
-    }, initial ? 0 : 700);
+    }, needsImmediate ? 0 : 700);
     computerCaptureWatch = timer;
     timer.unref();
   }
@@ -2984,7 +3141,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     activeEndpoint = null;
     objectiveRecordArchive.dispose();
     deletionCoordinator.dispose();
-    computerCaptureTarget = null;
+    computerCaptureTargets.clear();
     watchComputerCapture();
     // 입력 제어는 HTTP·플러그인 정리에 막히기 전에 회수하고 신규 호출도 닫는다.
     const stoppingComputerUse = computerUseMcp.dispose();

@@ -855,7 +855,7 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     const home = "http://127.0.0.1:50692";
     const attached = await openRemoteEvents(fixture, cookie, undefined, true);
     const localDesktop = await openLoopbackEvents(fixture, undefined, true);
-    await expect(localDesktop.waitFor("computer-capture:state", () => true)).resolves.toEqual({ target: null, unavailableObjectiveId: null });
+    await expect(localDesktop.waitFor("computer-capture:state", () => true)).resolves.toEqual({ targets: [], target: null, unavailableObjectiveId: null });
     localDesktop.close();
 
     const published = await remoteRequest(fixture, "PUT", "/api/v1/desktop/shell", JSON.stringify({ homeOrigin: home }), cookie, { origin });

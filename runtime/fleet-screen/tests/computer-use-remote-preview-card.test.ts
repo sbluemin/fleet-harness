@@ -29,7 +29,15 @@ vi.mock("../core/client/src/integration/objective-records-sse.js", async (import
 });
 const emit = (channel: string, payload: unknown) => { for (const listener of channels.get(channel) ?? []) listener(payload); };
 
-const { ComputerScreenShare, ComputerScreenShareProvider, useObjectivesToolUse, useStopComputerUseOperator } = await import("../features/computer-use/client/computer-screen-share.js");
+const {
+  ComputerScreenShare,
+  ComputerScreenShareCards,
+  ComputerScreenShareProvider,
+  useObjectivesToolUse,
+  useStopComputerUseOperator,
+} = await import("../features/computer-use/client/computer-screen-share.js");
+const { resolveCommodoreShareSpeaker } = await import("../features/commodore/client/commodore-conversation.js");
+const { useRemoteCaptures } = await import("../features/computer-use/client/use-remote-captures.js");
 const { COMPUTER_USE_STOP_OPERATOR_PATH } = await import("@fleet-console/protocol/features/computer-use/shared/status");
 const { DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, DESKTOP_REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_STATE_EVENT, REMOTE_PREVIEW_STATE_PATH, REMOTE_PREVIEW_VIEWERS_EVENT } = await import("@fleet-console/protocol/features/computer-use/shared/remote-preview");
 
@@ -815,4 +823,318 @@ it("places sidebar stop button after hover-revealed rowGlyphs and stops only the
   } finally {
     canvas.mockRestore();
   }
+});
+
+it("renders multiple distinct cards per commodore with safe per-card stop controls, surviving video nodes, and mobile actor chips without local operators", async () => {
+  HTMLMediaElement.prototype.play = () => Promise.resolve();
+  fetchMock.mockImplementation(async (input: string) => {
+    const path = String(input);
+    if (path === "/api/v1/objective-use") {
+      return new Response(JSON.stringify({ computer: [], computerActor: null, computerCommodores: [], computerOperators: [], browser: [], browserCommodores: [], requests: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (path === COMPUTER_USE_STOP_OPERATOR_PATH) {
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response(JSON.stringify({}), { status: 404 });
+  });
+
+  const makeStream = (width: number, height: number) => {
+    const track = { readyState: "live", addEventListener: vi.fn(), stop: vi.fn(), getSettings: () => ({ width, height }) };
+    return { getTracks: () => [track], getVideoTracks: () => [track] } as unknown as MediaStream;
+  };
+  const capSelf = { target: { id: "t-self", ownerKind: "commodore" as const, objectiveId: null, commodoreId: "comm-a", actor: "comm-a", title: "Browser" }, stream: makeStream(1280, 800), failed: false };
+  const capCommander = { target: { id: "t-cmd", ownerKind: "objective" as const, objectiveId: "obj-1", commodoreId: "comm-a", actor: "obj-1", title: "Terminal" }, stream: makeStream(1280, 800), failed: false };
+  const capMember = { target: { id: "t-mem", ownerKind: "objective" as const, objectiveId: "obj-1", commodoreId: "comm-a", actor: "mem-1", title: "Calculator" }, stream: makeStream(1280, 800), failed: false };
+  const capOtherComm = { target: { id: "t-other", ownerKind: "objective" as const, objectiveId: "obj-2", commodoreId: "comm-b", actor: "obj-2", title: "Other" }, stream: makeStream(1280, 800), failed: false };
+
+  const actorRenderer = (participantId: string, cardTarget: Parameters<typeof resolveCommodoreShareSpeaker>[0]["target"]) => {
+    const speaker = resolveCommodoreShareSpeaker({
+      participantId,
+      target: cardTarget,
+      commodoreId: "comm-a",
+      commodoreLabel: "Bori",
+      language: "en",
+      boardObjectives: [{ id: "obj-1", title: "Move Preview" }],
+      clusters: [{
+        id: "cluster-1",
+        theaterId: "th-1",
+        commodoreId: "comm-a",
+        title: "Move Preview",
+        root: "obj-1",
+        members: [{ objectiveId: "mem-1", label: "Display", name: "Chat Display", after: [], progress: "running" }],
+      }],
+      objectiveRecords: [],
+      nestedObjectiveRecords: [],
+    });
+    return createElement("span", { className: "group-share-actor", "data-share-actor-kind": speaker.kind }, `${speaker.name} operating`);
+  };
+
+  // 1. Desktop wide container: only comm-a cards; other Commodores, standalone and ownerless legacy frames are excluded.
+  const desktopHost = document.createElement("div");
+  Object.defineProperties(desktopHost, { clientWidth: { value: 1200, configurable: true }, clientHeight: { value: 800, configurable: true } });
+  document.body.append(desktopHost);
+  const desktopRoot = createRoot(desktopHost);
+  mounted.push(() => { act(() => desktopRoot.unmount()); desktopHost.remove(); });
+  const standalone = { ...capCommander, stream: makeStream(640, 480), target: { ...capCommander.target, id: "t-solo", objectiveId: "obj-solo", commodoreId: null } };
+  const { commodoreId: _omitted, ...legacyTarget } = standalone.target;
+  const available = [capSelf, capCommander, capMember, capOtherComm, standalone, { ...standalone, stream: makeStream(640, 480), target: { ...legacyTarget, id: "t-legacy" } }];
+  const captureWindow = vi.fn(async (_connectionId: string, id: string) => {
+    const source = available.find((capture) => capture.target.id === id);
+    if (!source) throw new Error("Unknown capture target");
+    return { ok: true as const, stream: source.stream };
+  });
+  await act(async () => {
+    desktopRoot.render(createElement(ComputerScreenShareProvider, {
+      managed: { ...createFakeManagedConsoleControls(["srv-home"]), captureWindow },
+      connectionId: "srv-home",
+      children: createElement(ComputerScreenShare, { commodoreId: "comm-a", className: "is-commodore", actor: actorRenderer }),
+    }));
+  });
+  const renderDesktop = (captures: typeof available) => act(async () => {
+    emit("computer-capture:state", { targets: captures.map(({ target }) => target) });
+  });
+  await renderDesktop(available);
+  await flush(0);
+  const cards = [...desktopHost.querySelectorAll<HTMLElement>(".computer-screen-share")];
+  expect(cards.map((el) => el.dataset.captureTargetId)).toEqual(["t-self", "t-cmd", "t-mem"]);
+  expect(cards.map((el) => el.querySelector(".group-share-actor")?.textContent)).toEqual([
+    "Bori operating",
+    "Move Preview operating",
+    "Chat Display operating",
+  ]);
+  expect(cards.map((el) => el.querySelector<HTMLElement>(".group-share-actor")?.dataset.shareActorKind)).toEqual([
+    "commodore",
+    "commander",
+    "member",
+  ]);
+
+  // 2. Local operators attach only to their matching card; clicking stop targets only that operator.
+  await act(async () => {
+    emit("objective-use:state", {
+      computer: ["obj-1"],
+      computerActor: null,
+      computerCommodores: ["comm-a"],
+      computerOperators: [
+        { id: "op-self", objectiveId: null, commodoreId: "comm-a", actor: "comm-a", apps: ["Safari"] },
+        { id: "op-cmd", objectiveId: "obj-1", commodoreId: null, actor: "obj-1", apps: ["Terminal"] },
+        { id: "op-mem", objectiveId: "obj-1", commodoreId: null, actor: "mem-1", apps: ["Calculator"] },
+      ],
+      browser: [],
+      browserCommodores: [],
+      requests: [],
+    });
+  });
+  expect(cards[0]!.querySelector<HTMLButtonElement>(".computer-use-stop-button")?.dataset.computerStopId).toBe("op-self");
+  expect(cards[1]!.querySelector<HTMLButtonElement>(".computer-use-stop-button")?.dataset.computerStopId).toBe("op-cmd");
+  expect(cards[2]!.querySelector<HTMLButtonElement>(".computer-use-stop-button")?.dataset.computerStopId).toBe("op-mem");
+
+  await act(async () => { cards[2]!.querySelector<HTMLButtonElement>(".computer-use-stop-button")!.click(); });
+  const stopCall = fetchMock.mock.calls.find(([path]) => path === COMPUTER_USE_STOP_OPERATOR_PATH);
+  expect(stopCall?.[1]).toMatchObject({ method: "POST", body: JSON.stringify({ id: "op-mem" }) });
+
+  // If mem-1's operator already cleared while op-self stays active, mem-1's card must NOT inherit op-self's stop button.
+  await act(async () => {
+    emit("objective-use:state", {
+      computer: [],
+      computerActor: null,
+      computerCommodores: ["comm-a"],
+      computerOperators: [{ id: "op-self", objectiveId: null, commodoreId: "comm-a", actor: "comm-a", apps: ["Safari"] }],
+      browser: [],
+      browserCommodores: [],
+      requests: [],
+    });
+  });
+  expect(cards[2]!.querySelector(".computer-use-stop-button")).toBeNull();
+  expect(cards[2]!.querySelector(".group-share-actor")?.textContent).toBe("Chat Display operating");
+
+  // 3. Ending one capture preserves the sibling card's <video> element without remounting.
+  const survivingVideo = cards[1]!.querySelector("video");
+  expect(survivingVideo).not.toBeNull();
+  await renderDesktop([capCommander, capMember]);
+  const afterStop = [...desktopHost.querySelectorAll<HTMLElement>(".computer-screen-share")];
+  expect(afterStop.map((el) => el.dataset.captureTargetId)).toEqual(["t-cmd", "t-mem"]);
+  expect(afterStop[0]!.querySelector("video")).toBe(survivingVideo);
+  expect(survivingVideo?.srcObject).toBe(capCommander.stream);
+  expect(capSelf.stream.getVideoTracks()[0]!.stop).toHaveBeenCalledOnce();
+  expect(capCommander.stream.getVideoTracks()[0]!.stop).not.toHaveBeenCalled();
+  expect(captureWindow).toHaveBeenCalledTimes(available.length);
+
+  // 4. Narrow mobile container with remote stills and empty computerOperators: stacked vertically with distinct actor chips.
+  const mobileHost = document.createElement("div");
+  Object.defineProperties(mobileHost, { clientWidth: { value: 390, configurable: true }, clientHeight: { value: 844, configurable: true } });
+  document.body.append(mobileHost);
+  const mobileRoot = createRoot(mobileHost);
+  mounted.push(() => { act(() => mobileRoot.unmount()); mobileHost.remove(); });
+  const remoteSelf = {
+    target: { id: "r-self", ownerKind: "commodore" as const, objectiveId: null, commodoreId: "comm-a", actor: "comm-a", title: "" },
+    stream: null,
+    failed: false,
+    remote: { url: "blob:remote-1", lastFrameAt: Date.now(), waitingSince: Date.now(), off: false },
+  };
+  const remoteMember = {
+    target: { id: "r-mem", ownerKind: "objective" as const, objectiveId: "obj-1", commodoreId: "comm-a", actor: "mem-unloaded", title: "" },
+    stream: null,
+    failed: false,
+    remote: { url: "blob:remote-2", lastFrameAt: Date.now(), waitingSince: Date.now(), off: false },
+  };
+  await act(async () => {
+    mobileRoot.render(createElement(
+      ComputerScreenShareProvider,
+      {
+        children: createElement(ComputerScreenShareCards, {
+          captures: [remoteSelf, remoteMember],
+          commodoreId: "comm-a",
+          className: "is-commodore",
+          actor: actorRenderer,
+        }),
+      },
+    ));
+  });
+  await flush(0);
+  const mobileCards = [...mobileHost.querySelectorAll<HTMLElement>(".computer-screen-share.is-remote")];
+  expect(mobileCards).toHaveLength(2);
+  expect(mobileCards[0]!.querySelector("img")?.getAttribute("src")).toBe("blob:remote-1");
+  expect(mobileCards[1]!.querySelector("img")?.getAttribute("src")).toBe("blob:remote-2");
+  expect(mobileCards[0]!.querySelector(".group-share-actor")?.textContent).toBe("Bori operating");
+  expect(mobileCards[1]!.querySelector(".group-share-actor")?.textContent).toBe("Member · mem-un operating");
+  expect(mobileCards[0]!.querySelector(".computer-use-stop-button")).toBeNull();
+  expect(mobileCards[1]!.querySelector(".computer-use-stop-button")).toBeNull();
+});
+
+it("useRemoteCaptures isolates per-target polls, images, minimized/refusal/end cleanup, and SSE-over-GET precedence", async () => {
+  const revoked: string[] = [];
+  let created = 0;
+  vi.stubGlobal("URL", Object.assign(URL, {
+    createObjectURL: () => `blob:multi-${++created}`,
+    revokeObjectURL: (url: string) => { revoked.push(url); },
+  }));
+
+  const targetA = { id: "target-a", ownerKind: "commodore" as const, objectiveId: null, commodoreId: "commodore-1", actor: "commodore-1" };
+  const targetB = { id: "target-b", ownerKind: "objective" as const, objectiveId: "obj-1", commodoreId: "commodore-1", actor: "member-1" };
+
+  const queues = new Map<string, Responder[]>([
+    ["target-a", []],
+    ["target-b", []],
+  ]);
+  const inFlightSignals = new Map<string, AbortSignal[]>();
+  let stateResponder: ((signal?: AbortSignal) => Promise<Response>) | null = null;
+
+  fetchMock.mockImplementation(async (input: string, init?: RequestInit) => {
+    const path = String(input);
+    const parsed = new URL(path, "http://localhost");
+    if (parsed.pathname === REMOTE_PREVIEW_STATE_PATH && stateResponder) {
+      return stateResponder(init?.signal ?? undefined);
+    }
+    if (parsed.pathname === REMOTE_PREVIEW_FRAME_PATH) {
+      const targetId = parsed.searchParams.get("target") ?? "";
+      const signal = init?.signal ?? new AbortController().signal;
+      const list = inFlightSignals.get(targetId) ?? [];
+      list.push(signal);
+      inFlightSignals.set(targetId, list);
+      const next = queues.get(targetId)?.shift();
+      if (next) return next(signal);
+      return new Promise<Response>((_, reject) => signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true }));
+    }
+    return new Response(JSON.stringify({}), { status: 404 });
+  });
+
+  const frameWithSeq = (seq: number): Responder => async () => new Response(new Uint8Array([0xff, 0xd8, 0xff, seq, 0xd9]), {
+    status: 200,
+    headers: { "content-type": "image/jpeg", "x-fleet-preview-seq": String(seq), "x-fleet-preview-age-ms": "0" },
+  });
+
+  let latest: ReturnType<typeof useRemoteCaptures> = [];
+  function Probe({ canFetch = true }: { readonly canFetch?: boolean }) {
+    latest = useRemoteCaptures(boundServer, "srv-home", canFetch);
+    return null;
+  }
+
+  // 1. 초기 GET으로 두 대상을 복원하고 각각 ?target=<id> 단위로 독립 수신한다.
+  stateResponder = async () => new Response(JSON.stringify({ targets: [targetA, targetB], target: null, sending: true }), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
+  queues.get("target-a")!.push(frameWithSeq(1));
+  queues.get("target-b")!.push(frameWithSeq(1));
+
+  const node = document.createElement("div");
+  document.body.append(node);
+  const root = createRoot(node);
+  mounted.push(() => { act(() => root.unmount()); node.remove(); });
+  await act(async () => { root.render(createElement(Probe)); });
+  await flush();
+
+  expect(latest.map((c) => c.target.id)).toEqual(["target-a", "target-b"]);
+  const urlA1 = latest.find((c) => c.target.id === "target-a")!.remote?.url;
+  const urlB1 = latest.find((c) => c.target.id === "target-b")!.remote?.url;
+  expect(urlA1).toBeTruthy();
+  expect(urlB1).toBeTruthy();
+  expect(urlA1).not.toBe(urlB1);
+
+  // 2. target-a가 최소화되어도 target-b의 이미지는 유지된다.
+  await act(async () => {
+    emit(REMOTE_PREVIEW_STATE_EVENT, { targets: [{ ...targetA, minimized: true }, targetB], target: null, sending: true });
+  });
+  await flush();
+  expect(latest.find((c) => c.target.id === "target-a")?.remote?.url).toBeNull();
+  expect(latest.find((c) => c.target.id === "target-a")?.target.minimized).toBe(true);
+  expect(latest.find((c) => c.target.id === "target-b")?.remote?.url).toBe(urlB1);
+  expect(revoked).toContain(urlA1);
+  expect(revoked).not.toContain(urlB1);
+
+  // 3. target-a가 복원 후 403 거부를 받아도 target-a만 숨기고 target-b는 계속 갱신된다.
+  queues.get("target-a")!.push(refused(403));
+  await act(async () => {
+    emit(REMOTE_PREVIEW_STATE_EVENT, { targets: [targetA, targetB], target: null, sending: true });
+  });
+  await flush();
+  expect(latest.find((c) => c.target.id === "target-a")?.remote?.url).toBeNull();
+  expect(latest.find((c) => c.target.id === "target-a")?.remote?.off).toBe(false);
+  expect(latest.find((c) => c.target.id === "target-b")?.remote?.url).toBe(urlB1);
+
+  // 4. target-a만 종료하면 target-a의 폴링만 취소되고, target-b는 살아 다음 장을 받는다.
+  const signalABeforeEnd = inFlightSignals.get("target-a")!.at(-1)!;
+  const signalBBeforeEnd = inFlightSignals.get("target-b")!.at(-1)!;
+  await act(async () => {
+    emit(REMOTE_PREVIEW_STATE_EVENT, { targets: [targetB], target: targetB, sending: true });
+  });
+  await flush();
+  expect(signalABeforeEnd.aborted).toBe(true);
+  expect(signalBBeforeEnd.aborted).toBe(false);
+  expect(latest.map((c) => c.target.id)).toEqual(["target-b"]);
+  expect(latest[0]!.remote?.url).toBe(urlB1);
+
+  // 5. sending: false 전환 시 남은 대상의 폴링도 중단되고 URL이 정리된다.
+  await act(async () => {
+    emit(REMOTE_PREVIEW_STATE_EVENT, { targets: [targetB], target: targetB, sending: false });
+  });
+  await flush();
+  expect(signalBBeforeEnd.aborted).toBe(true);
+  expect(latest[0]!.remote?.off).toBe(true);
+  expect(latest[0]!.remote?.url).toBeNull();
+  expect(revoked).toContain(urlB1);
+
+  // 6. 늦게 돌아온 초기 GET이 먼저 도착한 SSE 상태를 덮지 않는다.
+  mounted.pop()!();
+  let resolveLateGet!: (res: Response) => void;
+  stateResponder = () => new Promise<Response>((resolve) => { resolveLateGet = resolve; });
+  const node2 = document.createElement("div");
+  document.body.append(node2);
+  const root2 = createRoot(node2);
+  mounted.push(() => { act(() => root2.unmount()); node2.remove(); });
+  await act(async () => { root2.render(createElement(Probe)); });
+  await act(async () => {
+    emit(REMOTE_PREVIEW_STATE_EVENT, { targets: [], target: null, sending: false });
+  });
+  await act(async () => {
+    resolveLateGet(new Response(JSON.stringify({ targets: [targetA, targetB], target: null, sending: true }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    }));
+  });
+  await flush();
+  expect(latest).toEqual([]);
 });

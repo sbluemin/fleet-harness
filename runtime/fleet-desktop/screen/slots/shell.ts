@@ -183,6 +183,12 @@ export function createShellSlot(
     else next.delete(target);
     states.set(next);
   });
+  let captureQueue: Promise<void> = Promise.resolve();
+  const runSerializedCapture = <T>(work: () => Promise<T>): Promise<T> => {
+    const next = captureQueue.then(work, work);
+    captureQueue = next.then(() => undefined, () => undefined);
+    return next;
+  };
   const managed: ManagedConsoleControls = {
     states,
     targets: managedTargets,
@@ -203,7 +209,7 @@ export function createShellSlot(
       options.onOpenManagedDetails?.(target);
     },
     captureWindow: bootstrap.managed.canCaptureWindow
-      ? async (target, windowId) => {
+      ? (target, windowId) => runSerializedCapture(async () => {
         let prepared:
           | { readonly ok: true; readonly expiresInMs: number }
           | { readonly ok: false; readonly reason: "screen-recording-permission" | "unavailable" };
@@ -230,7 +236,7 @@ export function createShellSlot(
             reason: name === "NotAllowedError" ? "screen-recording-permission" : "unavailable",
           };
         }
-      }
+      })
       : null,
   };
 
