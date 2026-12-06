@@ -35,6 +35,7 @@ import {
   stripMarkdownToPlainText,
 } from "./commander-flow-virtual.js";
 import { getGroupT } from "./group-chat-i18n.js";
+import { MissionDockSplit, type MissionGraphRenderer } from "./mission-dock.js";
 import { SpeakerMark, SpeakerName, speakerKey, speakerNameStyle, speakerTone } from "./speaker-mark.js";
 import "@fleet-console/markdown/styles.css";
 import "../chat.css";
@@ -57,6 +58,10 @@ export interface CommanderFlowConversationProps {
   readonly onOpenLedger?: (objectiveId: string) => void;
   readonly cards?: React.ReactNode;
   readonly composer?: React.ReactNode;
+  /** 상시 임무 그래프 카드 렌더러. 지정하면 대화 본문을 세로/가로 도킹 분할로 감싼다. */
+  readonly renderMissionGraph?: MissionGraphRenderer;
+  /** 플릿 브라우저 안내 줄·핸드오프 카드. 도킹 분할 아래, 컴포저 위에 선다. */
+  readonly browserNotice?: React.ReactNode;
   readonly onOpenUISend?: (reply: string, speaker: ConversationSpeaker) => void;
   readonly onOpenUIDraft?: (draft: string, speaker: ConversationSpeaker) => void;
 }
@@ -114,6 +119,8 @@ export function CommanderFlowConversation({
   onOpenLedger,
   cards,
   composer,
+  renderMissionGraph,
+  browserNotice,
   onOpenUISend,
   onOpenUIDraft,
 }: CommanderFlowConversationProps) {
@@ -472,140 +479,160 @@ export function CommanderFlowConversation({
   }, [onOpenLedger]);
 
   const showOutcomeMark = React.useMemo(() => showsSpeakerMarks(snapshot.participants), [snapshot.participants]);
+  const hasMissionDock = renderMissionGraph !== undefined;
 
-  return (
-    <div ref={rootRef} className="group-chat commander-flow" style={accent} onClick={onCodeCopyClick}>
-      <span className="agent-chat-sr-only" aria-live="polite" aria-atomic="true">{codeCopyAnnouncement}</span>
-      <div
-        ref={logRef}
-        className="group-chat-log commander-flow-log"
-        role="log"
-        aria-label={t("group.flow.aria")}
-        aria-busy={snapshot.loading}
-        onWheel={markUserScroll}
-        onTouchMove={markUserScroll}
-        onPointerDown={markUserScroll}
-        onFocusCapture={(event) => {
-          const target = event.target instanceof Element ? event.target : null;
-          const id = target?.closest("[data-flow-loop]")?.getAttribute("data-flow-loop") ?? null;
-          if (id && target?.closest(".commander-flow-plate-ribbon")) {
-            pendingFocusRestoreRef.current = id;
-          }
-          setFocusedLoopId((cur) => (cur === id ? cur : id));
-        }}
-        onBlurCapture={(event) => {
-          const next = event.relatedTarget instanceof Element ? event.relatedTarget : null;
-          const id = next && logRef.current?.contains(next)
-            ? (next.closest("[data-flow-loop]")?.getAttribute("data-flow-loop") ?? null)
-            : null;
-          setFocusedLoopId((cur) => (cur === id ? cur : id));
-        }}
-        onScroll={(event) => {
-          const log = event.currentTarget;
-          if (log.closest("[inert]") || log.clientHeight === 0) return;
-          const top = log.scrollTop;
-          // ⌘F·Home/PageUp·스크롤바 드래그·scrollIntoView 등 휠 이벤트 없이 위로 이동한 경우에도 바닥 고정을 해제한다.
-          const scrolledUp = top < lastScrollTopRef.current - 2;
-          lastScrollTopRef.current = top;
-          const byUser = scrolledUp || performance.now() - userScrollAt.current < USER_SCROLL_MS;
-          if (!byUser && nearBottomRef.current) return;
-          nearBottomRef.current = log.scrollHeight - top - log.clientHeight < 60;
-        }}
-      >
-        <div className="group-chat-column commander-flow-column">
-          {snapshot.truncated ? <p className="commander-flow-notice">{t("group.truncated")}</p> : null}
-          {snapshot.unavailableObjectiveIds.length > 0 ? (
-            <p className="commander-flow-notice">
-              {unavailableNames.length > 0 ? t("group.unavailable", { names: unavailableNames.join(", ") }) : t("group.unavailableOne")}
-            </p>
-          ) : null}
+  const logElement = (
+    <div
+      ref={logRef}
+      className="group-chat-log commander-flow-log"
+      role="log"
+      aria-label={t("group.flow.aria")}
+      aria-busy={snapshot.loading}
+      onWheel={markUserScroll}
+      onTouchMove={markUserScroll}
+      onPointerDown={markUserScroll}
+      onFocusCapture={(event) => {
+        const target = event.target instanceof Element ? event.target : null;
+        const id = target?.closest("[data-flow-loop]")?.getAttribute("data-flow-loop") ?? null;
+        if (id && target?.closest(".commander-flow-plate-ribbon")) {
+          pendingFocusRestoreRef.current = id;
+        }
+        setFocusedLoopId((cur) => (cur === id ? cur : id));
+      }}
+      onBlurCapture={(event) => {
+        const next = event.relatedTarget instanceof Element ? event.relatedTarget : null;
+        const id = next && logRef.current?.contains(next)
+          ? (next.closest("[data-flow-loop]")?.getAttribute("data-flow-loop") ?? null)
+          : null;
+        setFocusedLoopId((cur) => (cur === id ? cur : id));
+      }}
+      onScroll={(event) => {
+        const log = event.currentTarget;
+        if (log.closest("[inert]") || log.clientHeight === 0) return;
+        const top = log.scrollTop;
+        // ⌘F·Home/PageUp·스크롤바 드래그·scrollIntoView 등 휠 이벤트 없이 위로 이동한 경우에도 바닥 고정을 해제한다.
+        const scrolledUp = top < lastScrollTopRef.current - 2;
+        lastScrollTopRef.current = top;
+        const byUser = scrolledUp || performance.now() - userScrollAt.current < USER_SCROLL_MS;
+        if (!byUser && nearBottomRef.current) return;
+        nearBottomRef.current = log.scrollHeight - top - log.clientHeight < 60;
+      }}
+    >
+      <div className="group-chat-column commander-flow-column">
+        {snapshot.truncated ? <p className="commander-flow-notice">{t("group.truncated")}</p> : null}
+        {snapshot.unavailableObjectiveIds.length > 0 ? (
+          <p className="commander-flow-notice">
+            {unavailableNames.length > 0 ? t("group.unavailable", { names: unavailableNames.join(", ") }) : t("group.unavailableOne")}
+          </p>
+        ) : null}
 
-          {model.loops.length === 0 && model.pendingPrompts.length === 0 ? (
-            <p className="commander-flow-empty">{snapshot.loading ? t("group.loading") : t("group.flow.empty")}</p>
-          ) : model.loops.map((loop, index) => {
-            const isLast = index === model.loops.length - 1;
-            const forcedOpen = loop.status === "live" || loop.hasErrors || loop.status === "await";
-            const defaultOpen = forcedOpen || isLast;
-            const isOpen = forcedOpen ? true : (toggledLoops[loop.id] ?? defaultOpen);
-            const activeInspector = inspected?.loopId === loop.id ? inspected : null;
-            const isReal = loopModes.get(loop.id) ?? true;
-            let plateHeight: number | null = null;
-            if (!isReal) {
-              const measured = measuredHeightsRef.current.get(loop.id);
-              if (measured !== undefined) {
-                plateHeight = measured;
+        {model.loops.length === 0 && model.pendingPrompts.length === 0 ? (
+          <p className="commander-flow-empty">{snapshot.loading ? t("group.loading") : t("group.flow.empty")}</p>
+        ) : model.loops.map((loop, index) => {
+          const isLast = index === model.loops.length - 1;
+          const forcedOpen = loop.status === "live" || loop.hasErrors || loop.status === "await";
+          const defaultOpen = forcedOpen || isLast;
+          const isOpen = forcedOpen ? true : (toggledLoops[loop.id] ?? defaultOpen);
+          const activeInspector = inspected?.loopId === loop.id ? inspected : null;
+          const isReal = loopModes.get(loop.id) ?? true;
+          let plateHeight: number | null = null;
+          if (!isReal) {
+            const measured = measuredHeightsRef.current.get(loop.id);
+            if (measured !== undefined) {
+              plateHeight = measured;
+            } else {
+              const outcomeText = resolveCollapsedLoopMessage(loop)?.text ?? null;
+              const errorCount = loop.errors.length;
+              const hasAttachments = Boolean(loop.triggerMessage?.attachments?.length);
+              const cached = estimatedHeightsRef.current.get(loop.id);
+              if (
+                cached
+                && cached.outcomeText === outcomeText
+                && cached.variant === variant
+                && cached.width === containerWidth
+                && cached.errorCount === errorCount
+                && cached.hasAttachments === hasAttachments
+              ) {
+                plateHeight = cached.height;
               } else {
-                const outcomeText = resolveCollapsedLoopMessage(loop)?.text ?? null;
-                const errorCount = loop.errors.length;
-                const hasAttachments = Boolean(loop.triggerMessage?.attachments?.length);
-                const cached = estimatedHeightsRef.current.get(loop.id);
-                if (
-                  cached
-                  && cached.outcomeText === outcomeText
-                  && cached.variant === variant
-                  && cached.width === containerWidth
-                  && cached.errorCount === errorCount
-                  && cached.hasAttachments === hasAttachments
-                ) {
-                  plateHeight = cached.height;
-                } else {
-                  plateHeight = estimateLoopHeight(loop, variant, containerWidth);
-                  estimatedHeightsRef.current.set(loop.id, {
-                    outcomeText,
-                    variant,
-                    width: containerWidth,
-                    errorCount,
-                    hasAttachments,
-                    height: plateHeight,
-                  });
-                }
+                plateHeight = estimateLoopHeight(loop, variant, containerWidth);
+                estimatedHeightsRef.current.set(loop.id, {
+                  outcomeText,
+                  variant,
+                  width: containerWidth,
+                  errorCount,
+                  hasAttachments,
+                  height: plateHeight,
+                });
               }
             }
+          }
 
-            return (
-              <FlowLoopSection
-                key={loop.id}
-                loop={loop}
-                variant={variant}
-                isReal={isReal}
-                isLast={isLast}
-                plateHeight={plateHeight}
-                isOpen={isOpen}
-                canCollapse={!forcedOpen}
-                showOutcomeMark={showOutcomeMark}
-                language={language}
-                inspector={activeInspector}
-                onRegisterElement={registerLoopElement}
-                onToggle={toggleLoop}
-                onNodeClick={handleNodeClick}
-                onEdgeClick={handleEdgeClick}
-                onCloseInspector={closeInspector}
-                onOpenLedger={onOpenLedger}
-                onOpenUISend={onOpenUISend}
-                onOpenUIDraft={onOpenUIDraft}
-              />
-            );
-          })}
+          return (
+            <FlowLoopSection
+              key={loop.id}
+              loop={loop}
+              variant={variant}
+              isReal={isReal}
+              isLast={isLast}
+              plateHeight={plateHeight}
+              isOpen={isOpen}
+              canCollapse={!forcedOpen}
+              showOutcomeMark={showOutcomeMark}
+              language={language}
+              inspector={activeInspector}
+              onRegisterElement={registerLoopElement}
+              onToggle={toggleLoop}
+              onNodeClick={handleNodeClick}
+              onEdgeClick={handleEdgeClick}
+              onCloseInspector={closeInspector}
+              onOpenLedger={onOpenLedger}
+              onOpenUISend={onOpenUISend}
+              onOpenUIDraft={onOpenUIDraft}
+            />
+          );
+        })}
 
-          {model.pendingPrompts.length > 0 ? (
-            <div className="commander-flow-pending-list" role="status">
-              {model.pendingPrompts.map((entry) => (
-                <div key={entry.id} className="commander-flow-pending" data-entry-id={entry.id}>
-                  <span className="commander-flow-human-mark" aria-hidden="true">
-                    {Array.from(t("group.you"))[0] ?? "Y"}
-                  </span>
-                  <span className="commander-flow-pending-text">{entry.text}</span>
-                  <span className="commander-flow-ribbon-meta">{t("group.pending")}</span>
-                </div>
-              ))}
-            </div>
-          ) : null}
+        {model.pendingPrompts.length > 0 ? (
+          <div className="commander-flow-pending-list" role="status">
+            {model.pendingPrompts.map((entry) => (
+              <div key={entry.id} className="commander-flow-pending" data-entry-id={entry.id}>
+                <span className="commander-flow-human-mark" aria-hidden="true">
+                  {Array.from(t("group.you"))[0] ?? "Y"}
+                </span>
+                <span className="commander-flow-pending-text">{entry.text}</span>
+                <span className="commander-flow-ribbon-meta">{t("group.pending")}</span>
+              </div>
+            ))}
+          </div>
+        ) : null}
 
-          {cards}
-        </div>
+        {cards}
       </div>
+    </div>
+  );
+
+  return (
+    <div
+      ref={rootRef}
+      className={hasMissionDock ? "group-chat commander-flow has-mission-dock" : "group-chat commander-flow"}
+      style={accent}
+      onClick={onCodeCopyClick}
+    >
+      <span className="agent-chat-sr-only" aria-live="polite" aria-atomic="true">{codeCopyAnnouncement}</span>
+      {renderMissionGraph ? (
+        <MissionDockSplit
+          renderMissionGraph={renderMissionGraph}
+          language={language}
+          compact={variant === "thread"}
+          className="commander-flow-dock-split"
+        >
+          {logElement}
+        </MissionDockSplit>
+      ) : logElement}
 
       <div ref={dockRef} className="group-chat-dock">
+        {browserNotice ? <div className="commander-flow-browser-notice">{browserNotice}</div> : null}
         {composer ? <div className="group-chat-dock-composer">{composer}</div> : null}
       </div>
     </div>
