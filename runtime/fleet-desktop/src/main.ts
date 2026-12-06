@@ -1720,6 +1720,9 @@ async function boot(): Promise<void> {
       emitCommand: (command) => {
         screenBridge?.emit("streamSender.command", command);
       },
+      emitRawFrame: (frame) => {
+        screenBridge?.emit("streamSender.frame", frame);
+      },
       userAgent: () =>
         window && !window.isDestroyed() && !window.consoleContents.isDestroyed()
           ? window.consoleContents.getUserAgent()

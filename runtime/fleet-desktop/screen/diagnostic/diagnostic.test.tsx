@@ -417,8 +417,8 @@ describe("Diagnostic screen", () => {
           realCalls.push({ method: "streamSender.reportTargetEvent", args });
           return { ok: true };
         },
-        async clearTabCapture(args) {
-          realCalls.push({ method: "streamSender.clearTabCapture", args });
+        async ackFrame(args) {
+          realCalls.push({ method: "streamSender.ackFrame", args });
           return { ok: true };
         },
       },
@@ -446,6 +446,7 @@ describe("Diagnostic screen", () => {
         companionStateChanged: () => () => {},
         companionFocusCommodore: () => () => {},
         streamSenderCommand: () => () => {},
+        streamSenderFrame: () => () => {},
       },
     };
 

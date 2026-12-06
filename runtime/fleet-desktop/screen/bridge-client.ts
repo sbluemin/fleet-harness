@@ -64,7 +64,9 @@ import {
   type BridgeStorageEntry,
   type BridgeStorageSetInput,
   type BridgeStorageSetResult,
+  type BridgeStreamSenderAckFrameInput,
   type BridgeStreamSenderCommand,
+  type BridgeStreamSenderRawFrame,
   type BridgeStreamSenderSendPacketInput,
   type BridgeStreamSenderSyncComputerTargetsInput,
   type BridgeStreamSenderTargetEvent,
@@ -139,7 +141,9 @@ export {
   type BridgeStorageSetInput,
   type BridgeStorageSetResult,
   type BridgeComputerStreamTargetMeta,
+  type BridgeStreamSenderAckFrameInput,
   type BridgeStreamSenderCommand,
+  type BridgeStreamSenderRawFrame,
   type BridgeStreamSenderSendPacketInput,
   type BridgeStreamSenderSyncComputerTargetsInput,
   type BridgeStreamSenderTargetEvent,
@@ -278,7 +282,7 @@ export interface DesktopBridgeClient {
     syncComputerTargets(input: BridgeStreamSenderSyncComputerTargetsInput): Promise<{ readonly ok: true }>;
     sendPacket(input: BridgeStreamSenderSendPacketInput): Promise<{ readonly ok: boolean }>;
     reportTargetEvent(input: BridgeStreamSenderTargetEvent): Promise<{ readonly ok: true }>;
-    clearTabCapture(input: { readonly streamKey: string; readonly streamEpoch?: number }): Promise<{ readonly ok: true }>;
+    ackFrame(input: BridgeStreamSenderAckFrameInput): Promise<{ readonly ok: true }>;
   };
   readonly on: {
     connectionsChanged(listener: (payload: { readonly all: readonly BridgeConnectionRecord[]; readonly homeId: string | null }) => void): BridgeUnsubscribe;
@@ -301,6 +305,7 @@ export interface DesktopBridgeClient {
     companionStateChanged(listener: (payload: CompanionStateSnapshot) => void): BridgeUnsubscribe;
     companionFocusCommodore(listener: (payload: { readonly connectionId?: string; readonly commodoreId?: string; readonly objectiveId?: string }) => void): BridgeUnsubscribe;
     streamSenderCommand(listener: (payload: BridgeStreamSenderCommand) => void): BridgeUnsubscribe;
+    streamSenderFrame(listener: (payload: BridgeStreamSenderRawFrame) => void): BridgeUnsubscribe;
   };
 }
 
@@ -497,7 +502,7 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "syncComputerTargets",
     "sendPacket",
     "reportTargetEvent",
-    "clearTabCapture",
+    "ackFrame",
   ] as const satisfies readonly (keyof DesktopBridgeClient["streamSender"])[]),
 } as const);
 
@@ -531,6 +536,7 @@ export const PRELOAD_ON_TOPIC_MAPPINGS: readonly PreloadOnTopicMapping[] = Objec
   { clientMethod: "companionStateChanged", preloadMethod: "companionStateChanged" },
   { clientMethod: "companionFocusCommodore", preloadMethod: "companionFocusCommodore" },
   { clientMethod: "streamSenderCommand", preloadMethod: "streamSenderCommand" },
+  { clientMethod: "streamSenderFrame", preloadMethod: "streamSenderFrame" },
 ]);
 
 const NOOP_UNSUBSCRIBE: BridgeUnsubscribe = () => {};
@@ -802,6 +808,7 @@ export interface MemoryDesktopBridgeController {
   emitChromeSnapshot(snapshot: ChromeSnapshot): void;
   emitUpdateState(state: BridgeAppUpdateState): void;
   emitStreamSenderCommand(command: BridgeStreamSenderCommand): void;
+  emitStreamSenderFrame(frame: BridgeStreamSenderRawFrame): void;
   setNextCapturePrepareResult(
     result:
       | { readonly ok: true; readonly expiresInMs: number }
@@ -1093,6 +1100,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
     status: bootstrap.companion.enabled ? "registered" : "disabled",
   };
   const streamSenderCommand = createTopicEmitter<BridgeStreamSenderCommand>();
+  const streamSenderFrame = createTopicEmitter<BridgeStreamSenderRawFrame>();
   let companionState: CompanionStateSnapshot = {
     enabled: bootstrap.companion.enabled,
     overlayVisible: false,
@@ -1798,9 +1806,9 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         }
         return { ok: true };
       },
-      async clearTabCapture(input) {
-        record("streamSender.clearTabCapture", input);
-        if (STREAM_SENDER_BRIDGE_ACTIONS.clearTabCapture.validate(input) === null) {
+      async ackFrame(input) {
+        record("streamSender.ackFrame", input);
+        if (STREAM_SENDER_BRIDGE_ACTIONS.ackFrame.validate(input) === null) {
           throw createBridgeRejectionError("invalid_args");
         }
         return { ok: true };
@@ -1827,6 +1835,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       companionStateChanged: companionStateChanged.subscribe,
       companionFocusCommodore: companionFocusCommodore.subscribe,
       streamSenderCommand: streamSenderCommand.subscribe,
+      streamSenderFrame: streamSenderFrame.subscribe,
     },
   };
 
@@ -1931,6 +1940,9 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
     },
     emitStreamSenderCommand(command) {
       streamSenderCommand.emit(command);
+    },
+    emitStreamSenderFrame(frame) {
+      streamSenderFrame.emit(frame);
     },
     setNextCapturePrepareResult(result) {
       nextCapturePrepareResult = result;

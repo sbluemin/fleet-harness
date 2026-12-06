@@ -685,6 +685,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "shell.titleBarCutoutsChanged",
       "shell.windowStateChanged",
       "streamSender.command",
+      "streamSender.frame",
       "updates.stateChanged",
     ]);
     expect(declaredActionsFromDomains).toEqual([
@@ -781,7 +782,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "shell.windowClose",
       "shell.windowMinimize",
       "shell.windowToggleMaximize",
-      "streamSender.clearTabCapture",
+      "streamSender.ackFrame",
       "streamSender.reportCapabilities",
       "streamSender.reportTargetEvent",
       "streamSender.sendPacket",
@@ -1372,12 +1373,24 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       streamEpoch: 1,
       event: "keyframe-emitted",
     });
-    await callAction("streamSender.clearTabCapture", {
+    await callAction("streamSender.ackFrame", {
       streamKey: "rs-1-browser-tab-1",
+      streamEpoch: 1,
+      frameSeq: 1,
     });
     bridge.emit("streamSender.command", {
       op: "stop",
       streamKey: "rs-1-browser-tab-1",
+    });
+    bridge.emit("streamSender.frame", {
+      streamKey: "rs-1-browser-tab-1",
+      streamEpoch: 1,
+      frameSeq: 1,
+      width: 4,
+      height: 4,
+      timestampUs: 1000,
+      pixelFormat: "BGRA",
+      bgra: new Uint8Array(4 * 4 * 4),
     });
 
     await callAction("pages.setBounds", {

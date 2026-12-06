@@ -277,7 +277,7 @@ export type OwnScreenStreamSenderPort = Pick<
   | "syncComputerTargets"
   | "sendPacket"
   | "reportTargetEvent"
-  | "clearTabCapture"
+  | "ackFrame"
 >;
 
 export interface OwnScreenControllerDeps {
@@ -891,8 +891,8 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       return { ok: true as const };
     },
 
-    "streamSender.clearTabCapture": ({ streamKey, streamEpoch }) => {
-      if (deps.streamSender) return deps.streamSender.clearTabCapture(streamKey, streamEpoch);
+    "streamSender.ackFrame": (input) => {
+      if (deps.streamSender) return deps.streamSender.ackFrame(input);
       return { ok: true as const };
     },
   };

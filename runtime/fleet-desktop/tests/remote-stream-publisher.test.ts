@@ -12,10 +12,18 @@ import {
   encodeRemoteStreamPacket,
 } from "@fleet-console/protocol/foundation/remote-stream/wire";
 
-import type { BridgeStreamSenderCommand } from "../bridge/stream-sender.js";
+import type {
+  BridgeStreamSenderCommand,
+  BridgeStreamSenderRawFrame,
+} from "../bridge/stream-sender.js";
 import type { BrowserStreamJpegFallbackOptions, BrowserViewStreamInfo } from "../src/browser-views.js";
 import type { ManagedStreamWebSocket } from "../src/connection-socket-relay.js";
-import { createRemoteStreamPublisher, parseJpegDimensions } from "../src/remote-stream-publisher.js";
+import {
+  computeBrowserRawFrameDimensions,
+  createRemoteStreamPublisher,
+  parseJpegDimensions,
+  type SubscribableNativeImage,
+} from "../src/remote-stream-publisher.js";
 import { applyOwnScreenWindowPolicy } from "../src/window-policy.js";
 
 /** Minimal valid JPEG with SOF0 marker (width=640, height=360). */
@@ -42,23 +50,90 @@ function makeManagedConn(origin = "http://127.0.0.1:41234", token = "tok-1") {
   };
 }
 
-describe("main-process RemoteStreamPublisher & window-policy tab capture guard", () => {
-  it("parses JPEG SOF dimensions without full decode", () => {
+function makeFakeNativeImage(width: number, height: number, fillByte = 0x42): SubscribableNativeImage & {
+  resizeCount: number;
+  toBitmapCount: number;
+} {
+  const rec = {
+    resizeCount: 0,
+    toBitmapCount: 0,
+    isEmpty: () => width <= 0 || height <= 0,
+    getSize: () => ({ width, height }),
+    resize(opts: { readonly width?: number; readonly height?: number }) {
+      rec.resizeCount += 1;
+      const w = opts.width ?? width;
+      const h = opts.height ?? height;
+      return {
+        isEmpty: () => false,
+        getSize: () => ({ width: w, height: h }),
+        resize: () => {
+          throw new Error("unexpected nested resize");
+        },
+        toBitmap: () => {
+          rec.toBitmapCount += 1;
+          return Buffer.alloc(w * h * 4, fillByte);
+        },
+      };
+    },
+    toBitmap() {
+      rec.toBitmapCount += 1;
+      return Buffer.alloc(width * height * 4, fillByte);
+    },
+  };
+  return rec;
+}
+
+describe("main-process RemoteStreamPublisher & window-policy guards", () => {
+  it("parses JPEG SOF dimensions and computes aspect-preserving even raw frame dimensions under pixel area caps", () => {
     expect(parseJpegDimensions(makeSofJpeg(1280, 720))).toEqual({ width: 1280, height: 720 });
     expect(parseJpegDimensions(new Uint8Array([0x00, 0x01, 0x02]))).toBeNull();
+
+    // Landscape 4K -> balanced (maxLongEdge=1600, maxPixels=2,048,000) -> 1600x900
+    expect(computeBrowserRawFrameDimensions(2560, 1440, "balanced")).toEqual({ width: 1600, height: 900 });
+    // Portrait 1080x2160 at balanced -> 800x1600 (exact 1:2 portrait ratio, NOT squashed into landscape box)
+    expect(computeBrowserRawFrameDimensions(1080, 2160, "balanced")).toEqual({ width: 800, height: 1600 });
+    // Portrait 1080x2160 at low (maxLongEdge=1200) -> 600x1200
+    expect(computeBrowserRawFrameDimensions(1080, 2160, "low")).toEqual({ width: 600, height: 1200 });
+    // Portrait 600x1400 at high -> untouched 600x1400 (area 840k <= 2.07M, long edge <= 1920)
+    expect(computeBrowserRawFrameDimensions(600, 1400, "high")).toEqual({ width: 600, height: 1400 });
+    // Ultra-tall 800x2400 at high -> 640x1920 (long edge 1920, NOT distorted to 1080 height)
+    expect(computeBrowserRawFrameDimensions(800, 2400, "high")).toEqual({ width: 640, height: 1920 });
   });
 
-  it("coordinates browser watched-tab GPU capture with 1-shot reservation, zero concurrent CDP screencast, and fallback on emulated/unavailable views", async () => {
+  it("streams watched browser tab via beginFrameSubscription(false) with 1 in-flight + latest-1 backpressure, pacing flush for static end frames, uplink-verified 2s safety net, and strict unauthorized/unwatch teardown", async () => {
     let clockMs = 10_000;
+    const scheduled: Array<{ readonly id: number; readonly delayMs: number; readonly cb: () => void; cancelled: boolean }> = [];
+    let nextTimerId = 1;
     const emittedCommands: BridgeStreamSenderCommand[] = [];
+    const emittedFrames: BridgeStreamSenderRawFrame[] = [];
     const sentPackets: RemoteStreamPacket[] = [];
     let hubOnMessage: ((data: Uint8Array | string) => void) | null = null;
     let socketOpen = false;
     const jpegFallbackCalls: Array<{ viewId: string; active: boolean }> = [];
     let activeJpegFallback: BrowserStreamJpegFallbackOptions | null = null;
 
+    let frameCallback: ((image: SubscribableNativeImage, dirtyRect: { x: number; y: number; width: number; height: number }) => void) | null = null;
+    const beginCalls: Array<{ readonly onlyDirty: boolean }> = [];
+    let endCalls = 0;
+    let invalidateCalls = 0;
+
+    const fakeTabWebContents = {
+      isDestroyed: () => false,
+      beginFrameSubscription: (onlyDirty: boolean, cb: typeof frameCallback) => {
+        beginCalls.push({ onlyDirty });
+        frameCallback = cb;
+      },
+      endFrameSubscription: () => {
+        endCalls += 1;
+        frameCallback = null;
+      },
+      invalidate: () => {
+        invalidateCalls += 1;
+      },
+    };
+
     let viewInfo: BrowserViewStreamInfo | null = {
-      view: { webContents: { isDestroyed: () => false } } as unknown as WebContentsView,
+      view: { webContents: fakeTabWebContents } as unknown as WebContentsView,
       attached: true,
       watching: false,
       emulated: false,
@@ -96,8 +171,19 @@ describe("main-process RemoteStreamPublisher & window-policy tab capture guard",
         activeJpegFallback = options;
       },
       emitCommand: (cmd) => emittedCommands.push(cmd),
+      emitRawFrame: (frame) => emittedFrames.push(frame),
       userAgent: () => "FleetDesktop/1.0",
-      getMediaSourceId: () => "tab:source-1",
+      firstUsableVideoTimeoutMs: 2_000,
+      rawFrameAckTimeoutMs: 1_000,
+      schedule: (cb, delayMs) => {
+        const entry = { id: nextTimerId++, delayMs, cb, cancelled: false };
+        scheduled.push(entry);
+        return entry.id as unknown as ReturnType<typeof setTimeout>;
+      },
+      cancel: (handle) => {
+        const entry = scheduled.find((item) => item.id === (handle as unknown as number));
+        if (entry) entry.cancelled = true;
+      },
       now: () => clockMs,
     });
 
@@ -107,7 +193,8 @@ describe("main-process RemoteStreamPublisher & window-policy tab capture guard",
       expect(sentPackets.some((p) => p.kind === "control" && p.message.type === "hello")).toBe(true);
     });
 
-    // Demand arrives BEFORE view is marked watching -> must NOT arm tab capture reservation yet!
+    // Demand arrives BEFORE view is marked watching -> must NOT beginFrameSubscription or emit start-video yet!
+    // Use quality="low" (maxFps=15, minInterval=67ms) to exercise both 1 in-flight + latest-1 backpressure and pacing flush.
     hubOnMessage!(
       encodeRemoteStreamPacket({
         kind: "control",
@@ -117,38 +204,143 @@ describe("main-process RemoteStreamPublisher & window-policy tab capture guard",
           targetId: "view-1",
           viewerCount: 1,
           mode: "h264",
-          quality: "balanced",
+          quality: "low",
           keyframeRequestSeq: 1,
         },
       }),
     );
-    expect(publisher.isTabCaptureReservationActive()).toBe(false);
+    expect(beginCalls).toHaveLength(0);
     expect(emittedCommands).toHaveLength(0);
 
-    // Watch becomes active -> arms 1-shot reservation, emits start-video, and keeps CDP screencast OFF.
+    // Watch becomes active -> starts beginFrameSubscription(onlyDirty=false) + invalidate(), emits start-video, keeps CDP OFF.
     viewInfo = { ...viewInfo, watching: true };
     publisher.onBrowserWatchChanged("http://127.0.0.1:41234", "view-1", true);
-    expect(publisher.isTabCaptureReservationActive()).toBe(true);
+    expect(beginCalls).toEqual([{ onlyDirty: false }]);
+    expect(invalidateCalls).toBe(1);
     expect(emittedCommands).toHaveLength(1);
     expect(emittedCommands[0]).toMatchObject({
       op: "start-video",
       channel: "browser",
       targetId: "view-1",
       codec: "h264",
-      mediaSourceId: "tab:source-1",
     });
     expect(jpegFallbackCalls.every((c) => c.active === false)).toBe(true);
     const streamKey = emittedCommands[0]!.streamKey;
     const firstEpoch = emittedCommands[0]!.op === "start-video" ? emittedCommands[0]!.streamEpoch : 0;
-    expect(firstEpoch).toBeGreaterThan(0);
+    const firstVideoTimer = scheduled.find((s) => !s.cancelled && s.delayMs === 2_000)!;
+    expect(firstVideoTimer).toBeDefined();
 
-    // Delayed clearTabCapture from a different/stale streamEpoch MUST NOT erase the active reservation!
-    publisher.clearTabCapture(streamKey, firstEpoch + 99);
-    expect(publisher.isTabCaptureReservationActive()).toBe(true);
+    // 1. Backpressure: 1 in-flight + latest 1 (dropped middle frame NEVER calls resize/toBitmap!).
+    const img1 = makeFakeNativeImage(2560, 1440, 0x11);
+    const img2Dropped = makeFakeNativeImage(2560, 1440, 0x22);
+    const img3Latest = makeFakeNativeImage(1080, 2160, 0x33); // portrait!
+    frameCallback!(img1, { x: 0, y: 0, width: 100, height: 100 });
+    expect(emittedFrames).toHaveLength(1);
+    expect(emittedFrames[0]).toMatchObject({
+      streamKey,
+      streamEpoch: firstEpoch,
+      frameSeq: 1,
+      width: 1200,
+      height: 674,
+      pixelFormat: "BGRA",
+    });
 
-    // Matching epoch clears reservation cleanly right after getUserMedia resolves.
-    publisher.clearTabCapture(streamKey, firstEpoch);
-    expect(publisher.isTabCaptureReservationActive()).toBe(false);
+    // While frame 1 is in-flight, img2 and img3 arrive -> neither is converted yet!
+    clockMs += 10;
+    frameCallback!(img2Dropped, { x: 0, y: 0, width: 10, height: 10 });
+    clockMs += 10;
+    frameCallback!(img3Latest, { x: 0, y: 0, width: 10, height: 10 });
+    expect(emittedFrames).toHaveLength(1);
+    expect(img2Dropped.resizeCount).toBe(0);
+    expect(img2Dropped.toBitmapCount).toBe(0);
+    expect(img3Latest.resizeCount).toBe(0);
+    expect(img3Latest.toBitmapCount).toBe(0);
+
+    // Late/stale ackFrame with wrong epoch or wrong seq is ignored -> frame 1 stays in-flight!
+    publisher.ackFrame({ streamKey, streamEpoch: firstEpoch + 1, frameSeq: 1 });
+    publisher.ackFrame({ streamKey, streamEpoch: firstEpoch, frameSeq: 99 });
+    expect(emittedFrames).toHaveLength(1);
+
+    // Matching ackFrame arrives while within low 15fps pacing interval (20ms < 67ms) ->
+    // img3Latest is scheduled on pacingTimer so the final static frame is NOT left stale!
+    publisher.ackFrame({ streamKey, streamEpoch: firstEpoch, frameSeq: 1 });
+    expect(emittedFrames).toHaveLength(1);
+    const pacingTimer = scheduled.find((s) => !s.cancelled && s.delayMs < 1_000)!;
+    expect(pacingTimer).toBeDefined();
+
+    clockMs += 60;
+    pacingTimer.cb();
+    expect(emittedFrames).toHaveLength(2);
+    // Portrait 1080x2160 at low preserved as 600x1200!
+    expect(emittedFrames[1]).toMatchObject({
+      streamKey,
+      streamEpoch: firstEpoch,
+      frameSeq: 2,
+      width: 600,
+      height: 1200,
+      pixelFormat: "BGRA",
+    });
+    expect(emittedFrames[1]!.bgra.byteLength).toBe(600 * 1200 * 4);
+    expect(emittedFrames[1]!.bgra[0]).toBe(0x33);
+    // img2Dropped was NEVER converted!
+    expect(img2Dropped.resizeCount).toBe(0);
+    expect(img2Dropped.toBitmapCount).toBe(0);
+    publisher.ackFrame({ streamKey, streamEpoch: firstEpoch, frameSeq: 2 });
+
+    // 2. 2s safety net is NOT cleared by keyframe-emitted notice alone — ONLY by actual uplink send of decoder-config + key!
+    publisher.reportTargetEvent({ streamKey, streamEpoch: firstEpoch, event: "keyframe-emitted" });
+    expect(firstVideoTimer.cancelled).toBe(false);
+
+    const decConfig = encodeRemoteStreamPacket({
+      kind: "decoder-config",
+      header: {
+        channel: "browser",
+        targetId: "view-1",
+        streamEpoch: firstEpoch,
+        codec: "h264",
+        codecString: "avc1.42e01f",
+        codedWidth: 1280,
+        codedHeight: 720,
+        avcFormat: "annexb",
+        hardwareAccelerated: true,
+      },
+      description: Uint8Array.from([0, 0, 0, 1, 0x67]),
+    });
+    expect(publisher.sendPacket({ streamKey, packet: decConfig })).toEqual({ ok: true });
+    expect(firstVideoTimer.cancelled).toBe(false);
+
+    const keyChunk = encodeRemoteStreamPacket({
+      kind: "video-chunk",
+      header: {
+        channel: "browser",
+        targetId: "view-1",
+        streamEpoch: firstEpoch,
+        seq: 1,
+        codec: "h264",
+        chunkType: "key",
+        timestampUs: 1000,
+        capturedAtMs: clockMs,
+        width: 1280,
+        height: 720,
+      },
+      data: Uint8Array.from([0, 0, 0, 1, 0x65, 0x88]),
+    });
+    expect(publisher.sendPacket({ streamKey, packet: keyChunk })).toEqual({ ok: true });
+    expect(firstVideoTimer.cancelled).toBe(true);
+
+    // 3. Unauthorized late callback (different WebContents or unwatch) drops frame and ends subscription!
+    const capturedStaleCallback = frameCallback!;
+    viewInfo = { ...viewInfo, watching: false };
+    const staleImg = makeFakeNativeImage(1280, 720, 0x99);
+    capturedStaleCallback(staleImg, { x: 0, y: 0, width: 100, height: 100 });
+    expect(staleImg.toBitmapCount).toBe(0);
+    expect(emittedFrames).toHaveLength(2);
+    expect(endCalls).toBe(1);
+
+    // Restore watching -> restart epoch 2 -> if NO usable config+key arrives within 2s, switches automatically to CDP JPEG!
+    viewInfo = { ...viewInfo, watching: true };
+    publisher.onBrowserWatchChanged("http://127.0.0.1:41234", "view-1", false);
+    publisher.onBrowserWatchChanged("http://127.0.0.1:41234", "view-1", true);
 
     // Security boundary on sendPacket: rejects forged control packets, stale epochs, and wrong targets.
     const forgedControl = encodeRemoteStreamPacket({
@@ -351,8 +543,7 @@ describe("main-process RemoteStreamPublisher & window-policy tab capture guard",
     publisher.dispose();
   });
 
-  it("window-policy permits video-only media strictly while tab capture reservation is active and blocks audio or subframes", () => {
-    let reservationActive = false;
+  it("window-policy denies all media requests on main now that obsolete tab media exception is removed", () => {
     let checkHandler:
       | ((wc: unknown, permission: string, origin: string, details: Record<string, unknown>) => boolean)
       | null = null;
@@ -375,7 +566,6 @@ describe("main-process RemoteStreamPublisher & window-policy tab capture guard",
 
     applyOwnScreenWindowPolicy(fakeContents, {
       role: "main",
-      isTabCaptureReservationActive: () => reservationActive,
     });
 
     const requestPerm = (wc: unknown, permission: string, details: Record<string, unknown>): boolean => {
@@ -387,20 +577,115 @@ describe("main-process RemoteStreamPublisher & window-policy tab capture guard",
     };
 
     const mainUrl = "fleet-desktop://app/index.html";
-    // Inactive reservation -> denied.
     expect(checkHandler!(fakeContents, "media", "fleet-desktop://app", { requestingUrl: mainUrl, isMainFrame: true, mediaType: "video" })).toBe(false);
     expect(requestPerm(fakeContents, "media", { requestingUrl: mainUrl, isMainFrame: true, mediaTypes: ["video"] })).toBe(false);
-
-    // Active reservation -> video-only on mainFrame allowed; audio, subframe, and wrong origin STILL denied!
-    reservationActive = true;
-    expect(checkHandler!(fakeContents, "media", "fleet-desktop://app", { requestingUrl: mainUrl, isMainFrame: true, mediaType: "video" })).toBe(true);
-    expect(requestPerm(fakeContents, "media", { requestingUrl: mainUrl, isMainFrame: true, mediaTypes: ["video"] })).toBe(true);
-
     expect(checkHandler!(fakeContents, "media", "fleet-desktop://app", { requestingUrl: mainUrl, isMainFrame: true, mediaType: "audio" })).toBe(false);
     expect(requestPerm(fakeContents, "media", { requestingUrl: mainUrl, isMainFrame: true, mediaTypes: ["video", "audio"] })).toBe(false);
     expect(requestPerm(fakeContents, "media", { requestingUrl: mainUrl, isMainFrame: false, mediaTypes: ["video"] })).toBe(false);
     expect(requestPerm(fakeContents, "media", { requestingUrl: "https://evil.example/", isMainFrame: true, mediaTypes: ["video"] })).toBe(false);
-    expect(requestPerm({}, "media", { requestingUrl: mainUrl, isMainFrame: true, mediaTypes: ["video"] })).toBe(false);
+  });
+
+  it("triggers 2s first-usable-video fallback to CDP JPEG when no config+key reaches uplink, ending beginFrameSubscription cleanly", async () => {
+    const scheduled: Array<{ readonly id: number; readonly delayMs: number; readonly cb: () => void; cancelled: boolean }> = [];
+    let nextTimerId = 1;
+    let hubOnMessage: ((data: Uint8Array | string) => void) | null = null;
+    let socketOpen = false;
+    let endCalls = 0;
+    const jpegFallbackCalls: Array<{ viewId: string; active: boolean }> = [];
+    const sentPackets: RemoteStreamPacket[] = [];
+
+    const fakeTabWebContents = {
+      isDestroyed: () => false,
+      beginFrameSubscription: () => {},
+      endFrameSubscription: () => {
+        endCalls += 1;
+      },
+      invalidate: () => {},
+    };
+    const viewInfo: BrowserViewStreamInfo = {
+      view: { webContents: fakeTabWebContents } as unknown as WebContentsView,
+      attached: true,
+      watching: true,
+      emulated: false,
+      cssWidth: 1280,
+      cssHeight: 800,
+    };
+
+    const publisher = createRemoteStreamPublisher({
+      openPublisherSocket: async ({ onMessage }) => {
+        hubOnMessage = onMessage;
+        socketOpen = true;
+        return {
+          send(data) {
+            if (!socketOpen || typeof data === "string") return false;
+            const decoded = decodeRemoteStreamPacket(data);
+            if (decoded.ok) sentPackets.push(decoded.packet);
+            return true;
+          },
+          close() {
+            socketOpen = false;
+          },
+          isOpen: () => socketOpen,
+        };
+      },
+      resolveConnection: () => ({ id: "home", origin: "http://127.0.0.1:41234", requiresJoin: false, approved: true, closed: false }),
+      resolveConnectionIdByOrigin: () => "home",
+      getConsoleContents: () => ({ isDestroyed: () => false } as unknown as WebContents),
+      getBrowserView: () => viewInfo,
+      setBrowserJpegFallback: (_origin, viewId, options) => {
+        jpegFallbackCalls.push({ viewId, active: options !== null });
+      },
+      emitCommand: () => {},
+      emitRawFrame: () => {},
+      userAgent: () => "FleetDesktop/1.0",
+      firstUsableVideoTimeoutMs: 2_000,
+      schedule: (cb, delayMs) => {
+        const entry = { id: nextTimerId++, delayMs, cb, cancelled: false };
+        scheduled.push(entry);
+        return entry.id as unknown as ReturnType<typeof setTimeout>;
+      },
+      cancel: (handle) => {
+        const entry = scheduled.find((item) => item.id === (handle as unknown as number));
+        if (entry) entry.cancelled = true;
+      },
+    });
+
+    publisher.reportCapabilities({ codecs: ["h264"], jpeg: true, maxWidth: 1920, maxHeight: 1080 });
+    publisher.syncManagedConnections([makeManagedConn()]);
+    await vi.waitFor(() => {
+      expect(sentPackets.some((p) => p.kind === "control" && p.message.type === "hello")).toBe(true);
+    });
+
+    hubOnMessage!(
+      encodeRemoteStreamPacket({
+        kind: "control",
+        message: {
+          type: "target-demand",
+          channel: "browser",
+          targetId: "view-1",
+          viewerCount: 1,
+          mode: "h264",
+          quality: "balanced",
+          keyframeRequestSeq: 1,
+        },
+      }),
+    );
+
+    const safetyTimer = scheduled.find((s) => !s.cancelled && s.delayMs === 2_000)!;
+    expect(safetyTimer).toBeDefined();
+    expect(jpegFallbackCalls.every((c) => c.active === false)).toBe(true);
+
+    // Firing 2s timer with 0 uplink config+key ends beginFrameSubscription and activates CDP JPEG fallback!
+    safetyTimer.cb();
+    expect(endCalls).toBe(1);
+    expect(jpegFallbackCalls.at(-1)).toEqual({ viewId: "view-1", active: true });
+    expect(
+      sentPackets.some(
+        (p) => p.kind === "control" && p.message.type === "stream-state" && p.message.status === "fallback" && p.message.mode === "jpeg",
+      ),
+    ).toBe(true);
+
+    publisher.dispose();
   });
 
   it("waits for first real capability confirmation before opening publisher WS, retries after initial open rejection, negotiates H.264 via negotiateRemoteStreamTarget without false JPEG lock, and keeps real per-demand fallback locked", async () => {

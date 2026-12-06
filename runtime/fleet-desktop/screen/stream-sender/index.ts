@@ -3,13 +3,14 @@
  *
  * Single sender codebase & scheduler for both:
  * - Computer Use borrowed multi-window `MediaStream` tracks (`port.syncComputerTargets`)
- * - Watched Fleet Browser GPU tab capture tracks (`chromeMediaSource: "tab"` via short-lived `mediaSourceId`)
+ * - Watched Fleet Browser presentation pixels (`webContents.beginFrameSubscription` -> BGRA `VideoFrame` stream)
  *
  * Security & lifecycle invariants:
  * - Zero Node or Electron imports (R4 renderer boundary).
  * - Zero server origins, hosts, ports, lock tokens, or cookies ever enter this module.
  * - Borrowed Computer Use tracks are NEVER stopped here; only our reader is cancelled and frames closed.
- * - Self-opened Browser tab capture tracks are ALWAYS stopped on stop, revoke, replacement, or dispose.
+ * - Browser raw BGRA frames are converted into `VideoFrame`s fed to the shared `TargetStreamEncoder`,
+ *   closed deterministically, and acknowledged (`ackFrame`) only after valid consumption.
  * - Each target owns an independent `VideoEncoder`, `lastFrame`, `streamEpoch`, and `seq`.
  */
 
@@ -20,7 +21,9 @@ import {
 
 import type {
   BridgeComputerStreamTargetMeta,
+  BridgeStreamSenderAckFrameInput,
   BridgeStreamSenderCommand,
+  BridgeStreamSenderRawFrame,
   BridgeStreamSenderSendPacketInput,
   BridgeStreamSenderSyncComputerTargetsInput,
   BridgeStreamSenderTargetEvent,
@@ -31,6 +34,7 @@ import {
   type TargetEncoderEnv,
   type TargetStreamEncoder,
   type VideoEncoderConstructorLike,
+  type VideoFrameLike,
 } from "./target-encoder.js";
 
 export type {
@@ -65,21 +69,33 @@ export interface DesktopStreamSenderBridge {
     syncComputerTargets(input: BridgeStreamSenderSyncComputerTargetsInput): Promise<{ readonly ok: true }>;
     sendPacket(input: BridgeStreamSenderSendPacketInput): Promise<{ readonly ok: boolean }>;
     reportTargetEvent(input: BridgeStreamSenderTargetEvent): Promise<{ readonly ok: true }>;
-    clearTabCapture(input: { readonly streamKey: string; readonly streamEpoch?: number }): Promise<{ readonly ok: true }>;
+    ackFrame(input: BridgeStreamSenderAckFrameInput): Promise<{ readonly ok: true }>;
   };
   readonly on: {
     streamSenderCommand(listener: (command: BridgeStreamSenderCommand) => void): () => void;
+    streamSenderFrame(listener: (frame: BridgeStreamSenderRawFrame) => void): () => void;
   };
 }
 
-export interface DesktopStreamSenderOptions extends TargetEncoderEnv {
-  readonly getTabMediaStream?: (mediaSourceId: string) => Promise<MediaStream>;
-  readonly probeCapabilities?: () => Promise<RemoteStreamCapabilities>;
-  /** Maximum wait for `getUserMedia` to settle when opening a watched browser tab GPU track. */
-  readonly tabCaptureAcquireTimeoutMs?: number;
+export interface RawVideoFrameInitLike {
+  readonly format: "BGRA";
+  readonly codedWidth: number;
+  readonly codedHeight: number;
+  readonly timestamp: number;
 }
 
-const DEFAULT_TAB_CAPTURE_ACQUIRE_TIMEOUT_MS = 2_000;
+export interface RawVideoFrameConstructorLike {
+  new (data: AllowSharedBufferSource, init: RawVideoFrameInitLike): VideoFrameLike;
+}
+
+export interface DesktopStreamSenderOptions extends TargetEncoderEnv {
+  readonly VideoFrame?: RawVideoFrameConstructorLike;
+  readonly probeCapabilities?: () => Promise<RemoteStreamCapabilities>;
+}
+
+const MAX_RAW_FRAME_LONG_EDGE = 1920;
+const MAX_RAW_FRAME_PIXELS = 1920 * 1080;
+const MAX_RAW_FRAME_BYTES = MAX_RAW_FRAME_PIXELS * 4;
 
 export interface DesktopStreamSenderHandle {
   /** Inject directly into `ManagedConsoleControls.remoteStreamSender`. */
@@ -115,22 +131,6 @@ export async function probeWebCodecsEncoderCapabilities(
   return { codecs, jpeg };
 }
 
-function defaultGetTabMediaStream(mediaSourceId: string): Promise<MediaStream> {
-  if (typeof navigator === "undefined" || !navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
-    return Promise.reject(new Error("get_user_media_unavailable"));
-  }
-  const constraints = {
-    audio: false,
-    video: {
-      mandatory: {
-        chromeMediaSource: "tab",
-        chromeMediaSourceId: mediaSourceId,
-      },
-    },
-  } as unknown as MediaStreamConstraints;
-  return navigator.mediaDevices.getUserMedia(constraints);
-}
-
 interface TrackedComputerEntry {
   readonly targetId: string;
   readonly track: MediaStreamTrack | null;
@@ -145,6 +145,8 @@ interface ActiveSlotRecord {
   readonly channel: "browser" | "computer-use";
   readonly targetId: string;
   readonly encoder: TargetStreamEncoder;
+  readonly frameController: ReadableStreamDefaultController<VideoFrameLike> | null;
+  readonly onCaptureUnavailable: (streamEpoch: number, reason: "capture-unavailable" | "offscreen-capture") => void;
 }
 
 function liveVideoTrackOf(stream: MediaStream | null): MediaStreamTrack | null {
@@ -167,10 +169,10 @@ export function createDesktopStreamSender(
     existing.dispose();
   }
 
-  const getTabMediaStream = options.getTabMediaStream ?? defaultGetTabMediaStream;
-  const scheduleTimer = options.setTimeout ?? ((cb: () => void, ms: number) => setTimeout(cb, ms));
-  const cancelTimer = options.clearTimeout ?? ((handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>));
-  const tabCaptureAcquireTimeoutMs = options.tabCaptureAcquireTimeoutMs ?? DEFAULT_TAB_CAPTURE_ACQUIRE_TIMEOUT_MS;
+  const VideoFrameCtor = options.VideoFrame
+    ?? (typeof globalThis.VideoFrame === "function"
+      ? (globalThis.VideoFrame as unknown as RawVideoFrameConstructorLike)
+      : undefined);
   const probeCapabilities = options.probeCapabilities
     ?? (() => probeWebCodecsEncoderCapabilities(
       options.VideoEncoder,
@@ -179,42 +181,21 @@ export function createDesktopStreamSender(
 
   let disposed = false;
   const slots = new Map<string, ActiveSlotRecord>();
-  const startGenerations = new Map<string, number>();
-  const pendingTabAcquireTimers = new Map<string, { readonly generation: number; readonly handle: unknown }>();
+  const frameSeqByFrame = new WeakMap<VideoFrameLike, number>();
   const computerTargetsByConn = new Map<string, Map<string, TrackedComputerEntry>>();
   const lastMetaJsonByConn = new Map<string, string>();
 
-  const stopOwnedStream = (stream: MediaStream | null): void => {
-    if (!stream || typeof stream.getTracks !== "function") return;
-    for (const track of stream.getTracks()) {
-      try {
-        track.stop();
-      } catch {
-        // ignore
-      }
-    }
-  };
-
-  const clearPendingAcquireTimer = (streamKey: string, onlyGeneration?: number): void => {
-    const pending = pendingTabAcquireTimers.get(streamKey);
-    if (!pending) return;
-    if (onlyGeneration !== undefined && pending.generation !== onlyGeneration) return;
-    pendingTabAcquireTimers.delete(streamKey);
-    cancelTimer(pending.handle);
-  };
-
-  const bumpGeneration = (streamKey: string): number => {
-    const next = (startGenerations.get(streamKey) ?? 0) + 1;
-    startGenerations.set(streamKey, next);
-    return next;
-  };
-
   const stopSlot = (streamKey: string): void => {
-    bumpGeneration(streamKey);
-    clearPendingAcquireTimer(streamKey);
     const active = slots.get(streamKey);
     if (!active) return;
     slots.delete(streamKey);
+    if (active.frameController) {
+      try {
+        active.frameController.close();
+      } catch {
+        // Ignore already-closed controller.
+      }
+    }
     active.encoder.stop();
   };
 
@@ -252,7 +233,6 @@ export function createDesktopStreamSender(
   ): void => {
     if (disposed) return;
     stopSlot(command.streamKey);
-    const generation = bumpGeneration(command.streamKey);
     const mode = command.op === "start-video" ? command.codec : "jpeg";
     const viewport = command.cssWidth !== undefined && command.cssHeight !== undefined
       ? { cssWidth: command.cssWidth, cssHeight: command.cssHeight }
@@ -335,91 +315,120 @@ export function createDesktopStreamSender(
         channel: "computer-use",
         targetId: command.targetId,
         encoder,
+        frameController: null,
+        onCaptureUnavailable: callbacks.onCaptureUnavailable,
       });
       return;
     }
 
-    // Browser watched tab GPU capture (self-opened, MUST stop tracks on stop/revoke/dispose).
-    const mediaSourceId = command.mediaSourceId;
-    if (!mediaSourceId) {
+    // Browser watched tab raw BGRA presentation frames (`webContents.beginFrameSubscription`),
+    // adapted into a `ReadableStream<VideoFrameLike>` for the shared `TargetStreamEncoder`.
+    if (!VideoFrameCtor) {
       callbacks.onCaptureUnavailable(command.streamEpoch, "capture-unavailable");
       return;
     }
 
-    const isCurrentGeneration = (): boolean =>
-      !disposed && startGenerations.get(command.streamKey) === generation;
-
-    let settled = false;
-    if (tabCaptureAcquireTimeoutMs > 0) {
-      const handle = scheduleTimer(() => {
-        clearPendingAcquireTimer(command.streamKey, generation);
-        if (settled || !isCurrentGeneration()) return;
-        settled = true;
-        void bridge.streamSender
-          .clearTabCapture({ streamKey: command.streamKey, streamEpoch: command.streamEpoch })
-          .catch(() => undefined);
-        callbacks.onCaptureUnavailable(command.streamEpoch, "capture-unavailable");
-      }, tabCaptureAcquireTimeoutMs);
-      pendingTabAcquireTimers.set(command.streamKey, { generation, handle });
-    }
-
-    void getTabMediaStream(mediaSourceId).then(
-      (stream) => {
-        clearPendingAcquireTimer(command.streamKey, generation);
-        if (settled || !isCurrentGeneration()) {
-          // Late resolution after timeout, stop, replacement, or dispose: stop self-opened tracks
-          // immediately and never emit stale events or clear a newer generation's reservation.
-          stopOwnedStream(stream);
-          return;
-        }
-        settled = true;
-        void bridge.streamSender
-          .clearTabCapture({ streamKey: command.streamKey, streamEpoch: command.streamEpoch })
-          .catch(() => undefined);
-
-        const track = liveVideoTrackOf(stream);
-        if (!stream || !track) {
-          stopOwnedStream(stream);
-          callbacks.onCaptureUnavailable(command.streamEpoch, "capture-unavailable");
-          return;
-        }
-
-        const encoder = createTargetStreamEncoder(
-          {
-            channel: "browser",
-            targetId: command.targetId,
-            streamEpoch: command.streamEpoch,
-            mode,
-            quality: command.quality,
-            track,
-            ownsStream: true,
-            ownedStream: stream,
-            ...(viewport ? { viewport } : {}),
-          },
-          callbacks,
-          options,
-        );
-        slots.set(command.streamKey, {
-          streamKey: command.streamKey,
-          connectionId: command.connectionId,
-          channel: "browser",
-          targetId: command.targetId,
-          encoder,
-        });
+    let frameController: ReadableStreamDefaultController<VideoFrameLike> | null = null;
+    const frameStream = new ReadableStream<VideoFrameLike>({
+      start(controller) {
+        frameController = controller;
       },
-      () => {
-        clearPendingAcquireTimer(command.streamKey, generation);
-        if (settled || !isCurrentGeneration()) {
-          return;
-        }
-        settled = true;
-        void bridge.streamSender
-          .clearTabCapture({ streamKey: command.streamKey, streamEpoch: command.streamEpoch })
-          .catch(() => undefined);
-        callbacks.onCaptureUnavailable(command.streamEpoch, "capture-unavailable");
+    });
+
+    const encoder = createTargetStreamEncoder(
+      {
+        channel: "browser",
+        targetId: command.targetId,
+        streamEpoch: command.streamEpoch,
+        mode,
+        quality: command.quality,
+        frameStream,
+        preScaled: true,
+        skipInputFpsThrottle: true,
+        expectInitialFrameTimeout: true,
+        onFrameConsumed: (consumedFrame) => {
+          const frameSeq = frameSeqByFrame.get(consumedFrame);
+          if (frameSeq === undefined || disposed) return;
+          if (slots.get(command.streamKey)?.encoder.streamEpoch !== command.streamEpoch) return;
+          void bridge.streamSender
+            .ackFrame({
+              streamKey: command.streamKey,
+              streamEpoch: command.streamEpoch,
+              frameSeq,
+            })
+            .catch(() => undefined);
+        },
+        ...(viewport ? { viewport } : {}),
       },
+      callbacks,
+      options,
     );
+    slots.set(command.streamKey, {
+      streamKey: command.streamKey,
+      connectionId: command.connectionId,
+      channel: "browser",
+      targetId: command.targetId,
+      encoder,
+      frameController,
+      onCaptureUnavailable: callbacks.onCaptureUnavailable,
+    });
   };
+
+  const handleIncomingRawFrame = (payload: BridgeStreamSenderRawFrame): void => {
+    if (disposed || !VideoFrameCtor) return;
+    const slot = slots.get(payload.streamKey);
+    if (
+      !slot
+      || slot.channel !== "browser"
+      || slot.encoder.streamEpoch !== payload.streamEpoch
+      || !slot.frameController
+    ) {
+      return;
+    }
+    if (
+      payload.pixelFormat !== "BGRA"
+      || !(payload.bgra instanceof Uint8Array)
+      || !Number.isSafeInteger(payload.width)
+      || !Number.isSafeInteger(payload.height)
+      || payload.width < 2
+      || payload.height < 2
+      || payload.width > MAX_RAW_FRAME_LONG_EDGE
+      || payload.height > MAX_RAW_FRAME_LONG_EDGE
+      || payload.width * payload.height > MAX_RAW_FRAME_PIXELS
+      || payload.bgra.byteLength > MAX_RAW_FRAME_BYTES
+      || payload.bgra.byteLength !== payload.width * payload.height * 4
+    ) {
+      return;
+    }
+    if (payload.cssWidth !== undefined && payload.cssHeight !== undefined) {
+      slot.encoder.updateViewport({ cssWidth: payload.cssWidth, cssHeight: payload.cssHeight });
+    }
+    let frame: VideoFrameLike;
+    try {
+      frame = new VideoFrameCtor(payload.bgra, {
+        format: "BGRA",
+        codedWidth: payload.width,
+        codedHeight: payload.height,
+        timestamp: payload.timestampUs,
+      });
+    } catch {
+      stopSlot(payload.streamKey);
+      slot.onCaptureUnavailable(payload.streamEpoch, "capture-unavailable");
+      return;
+    }
+    frameSeqByFrame.set(frame, payload.frameSeq);
+    try {
+      slot.frameController.enqueue(frame);
+    } catch {
+      try {
+        frame.close();
+      } catch {
+        // Ignore already-closed frame.
+      }
+    }
+  };
+
+  const unsubscribeFrames = bridge.on.streamSenderFrame(handleIncomingRawFrame);
 
   const unsubscribeCommands = bridge.on.streamSenderCommand((command) => {
     if (disposed) return;
@@ -558,9 +567,7 @@ export function createDesktopStreamSender(
         activeSenderByBridge.delete(bridge);
       }
       unsubscribeCommands();
-      for (const streamKey of [...pendingTabAcquireTimers.keys()]) {
-        clearPendingAcquireTimer(streamKey);
-      }
+      unsubscribeFrames();
       for (const streamKey of [...slots.keys()]) {
         stopSlot(streamKey);
       }
@@ -573,7 +580,6 @@ export function createDesktopStreamSender(
       }
       computerTargetsByConn.clear();
       lastMetaJsonByConn.clear();
-      startGenerations.clear();
     },
   };
 

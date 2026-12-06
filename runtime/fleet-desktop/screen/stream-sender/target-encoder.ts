@@ -1,15 +1,17 @@
 /**
  * Per-target WebCodecs + JPEG fallback media encoder for managed Desktop streaming.
  *
- * Shared single implementation for BOTH Fleet Browser GPU tab tracks and Computer Use
- * multi-window `MediaStream` tracks. Each target owns its own independent `VideoEncoder`,
- * cloned `lastFrame` reference, `streamEpoch`, and `seq` counter so targets never mix.
+ * Shared single implementation for BOTH:
+ * - Fleet Browser raw BGRA `VideoFrame` streams (`webContents.beginFrameSubscription` -> `ReadableStream<VideoFrameLike>`)
+ * - Computer Use multi-window `MediaStream` tracks (`MediaStreamTrackProcessor`)
+ * Each target owns its own independent `VideoEncoder`, cloned `lastFrame` reference,
+ * `streamEpoch`, and `seq` counter so targets never mix.
  *
  * Track ownership invariant:
  * - Borrowed tracks (`ownsStream: false`, Computer Use local preview tracks) are NEVER stopped;
  *   we only cancel our `MediaStreamTrackProcessor` reader and close our `VideoFrame` instances.
- * - Self-opened tracks (`ownsStream: true`, watched Browser tab GPU capture) ALWAYS stop all
- *   underlying `MediaStreamTrack`s on stop/replace/error/dispose.
+ * - Raw frame streams (`frameStream`) have no `MediaStreamTrack`; every `VideoFrame` is closed
+ *   deterministically after encode/stop and consumed frames invoke `onFrameConsumed` for Main backpressure.
  */
 
 import {
@@ -109,18 +111,41 @@ export interface TargetEncoderEnv {
   readonly initialFrameTimeoutMs?: number;
 }
 
-export interface TargetEncoderStartOptions {
+export interface TargetEncoderStartBase {
   readonly channel: RemoteStreamChannel;
   readonly targetId: string;
   readonly streamEpoch: number;
   readonly mode: RemoteStreamMediaMode;
   readonly quality: RemoteStreamQuality;
-  readonly track: MediaStreamTrack;
-  /** True only for self-opened browser tab capture; false for borrowed Computer Use tracks. */
-  readonly ownsStream: boolean;
-  readonly ownedStream?: MediaStream | null;
   readonly viewport?: TargetViewportMeta;
+  /** Arm the initial usable-frame safety timeout (e.g. 2s browser tab fallback). */
+  readonly expectInitialFrameTimeout?: boolean;
 }
+
+export type TargetEncoderStartOptions =
+  | (TargetEncoderStartBase & {
+      readonly track: MediaStreamTrack;
+      readonly frameStream?: undefined;
+      /** True only for self-opened streams; false for borrowed Computer Use tracks. */
+      readonly ownsStream: boolean;
+      readonly ownedStream?: MediaStream | null;
+      readonly preScaled?: boolean;
+      readonly skipInputFpsThrottle?: boolean;
+      readonly onFrameConsumed?: (frame: VideoFrameLike) => void;
+    })
+  | (TargetEncoderStartBase & {
+      readonly track?: undefined;
+      /** Pre-paced `ReadableStream<VideoFrameLike>` (e.g. Browser raw BGRA presentation frames). */
+      readonly frameStream: ReadableStream<VideoFrameLike>;
+      readonly ownsStream?: false;
+      readonly ownedStream?: null;
+      /** True when Main already scaled frames within the quality pixel cap (avoids double-scaling). */
+      readonly preScaled?: boolean;
+      /** True when Main already paced input FPS (avoids double-throttling / 30→15fps aliasing). */
+      readonly skipInputFpsThrottle?: boolean;
+      /** Invoked after each incoming frame has been validly consumed (for Main credit/ack). */
+      readonly onFrameConsumed?: (frame: VideoFrameLike) => void;
+    });
 
 const MAX_ENCODE_QUEUE_SIZE = 2;
 const DEFAULT_INITIAL_FRAME_TIMEOUT_MS = 2_000;
@@ -135,6 +160,10 @@ function makeEvenDimension(value: number): number {
   return rounded % 2 === 0 ? rounded : Math.max(2, rounded - 1);
 }
 
+/**
+ * Compute even encoded dimensions preserving aspect ratio under the quality profile's
+ * pixel-area cap and long-edge cap (does NOT distort portrait/tall views into a landscape box).
+ */
 export function computeEncodedDimensions(
   sourceWidth: number,
   sourceHeight: number,
@@ -143,7 +172,13 @@ export function computeEncodedDimensions(
   const profile = REMOTE_STREAM_QUALITY_PROFILES[quality];
   const srcW = Math.max(2, Math.round(sourceWidth));
   const srcH = Math.max(2, Math.round(sourceHeight));
-  const scale = Math.min(1, profile.maxWidth / srcW, profile.maxHeight / srcH);
+  const maxLongEdge = Math.max(profile.maxWidth, profile.maxHeight);
+  const maxPixels = profile.maxWidth * profile.maxHeight;
+  const scale = Math.min(
+    1,
+    maxLongEdge / Math.max(srcW, srcH),
+    Math.sqrt(maxPixels / (srcW * srcH)),
+  );
   return {
     width: makeEvenDimension(srcW * scale),
     height: makeEvenDimension(srcH * scale),
@@ -250,7 +285,7 @@ export interface TargetStreamEncoder {
   readonly targetId: string;
   readonly streamEpoch: number;
   readonly mode: RemoteStreamMediaMode;
-  readonly track: MediaStreamTrack;
+  readonly track: MediaStreamTrack | null;
   reconfigureQuality(quality: RemoteStreamQuality): void;
   updateViewport(viewport: TargetViewportMeta): void;
   requestKeyframe(): void;
@@ -284,7 +319,7 @@ export function createTargetStreamEncoder(
   let sendConfigBeforeNextKey = false;
   let lastFrameAtMs = 0;
   let lastFrame: VideoFrameLike | null = null;
-  let sawAnyFrame = false;
+  let sawUsableOutput = false;
   let initialFrameTimer: unknown = null;
 
   // VideoEncoder state (per target, independent)
@@ -463,6 +498,10 @@ export function createTargetStreamEncoder(
     });
     callbacks.sendPacket(packet);
     if (chunk.type === "key") {
+      if (lastDecoderConfig !== null) {
+        sawUsableOutput = true;
+        clearInitialTimer();
+      }
       callbacks.onKeyframeEmitted(start.streamEpoch);
     }
   };
@@ -538,7 +577,9 @@ export function createTargetStreamEncoder(
       const srcW = frame.displayWidth ?? frame.codedWidth;
       const srcH = frame.displayHeight ?? frame.codedHeight;
       if (!(srcW >= 2 && srcH >= 2)) return;
-      const dims = computeEncodedDimensions(srcW, srcH, quality);
+      const dims = start.preScaled
+        ? { width: makeEvenDimension(srcW), height: makeEvenDimension(srcH) }
+        : computeEncodedDimensions(srcW, srcH, quality);
       const ready = await ensureVideoEncoder(dims.width, dims.height);
       if (!ready || stopped || !encoder || encoder.state !== "configured") return;
       const wantKey = forceKey || pendingKeyframe;
@@ -600,6 +641,8 @@ export function createTargetStreamEncoder(
         data: jpeg,
       });
       callbacks.sendPacket(packet);
+      sawUsableOutput = true;
+      clearInitialTimer();
     } catch {
       // Transient JPEG frame error; next frame retries.
     } finally {
@@ -625,8 +668,6 @@ export function createTargetStreamEncoder(
       try { frame.close(); } catch { /* ignore */ }
       return;
     }
-    sawAnyFrame = true;
-    clearInitialTimer();
     replaceLastFrame(frame);
 
     if (start.mode === "jpeg") {
@@ -640,12 +681,14 @@ export function createTargetStreamEncoder(
       return;
     }
 
-    const profile = REMOTE_STREAM_QUALITY_PROFILES[quality];
-    const minIntervalMs = Math.max(1, Math.floor(1000 / profile.maxFps));
     const currentMs = now();
-    if (!pendingKeyframe && lastFrameAtMs > 0 && currentMs - lastFrameAtMs < minIntervalMs) {
-      try { frame.close(); } catch { /* ignore */ }
-      return;
+    if (!start.skipInputFpsThrottle) {
+      const profile = REMOTE_STREAM_QUALITY_PROFILES[quality];
+      const minIntervalMs = Math.max(1, Math.floor(1000 / profile.maxFps));
+      if (!pendingKeyframe && lastFrameAtMs > 0 && currentMs - lastFrameAtMs < minIntervalMs) {
+        try { frame.close(); } catch { /* ignore */ }
+        return;
+      }
     }
     lastFrameAtMs = currentMs;
     await encodeVideoFrameNow(frame, false);
@@ -661,10 +704,12 @@ export function createTargetStreamEncoder(
     if (stopped) return;
     stopped = true;
     clearInitialTimer();
-    try {
-      start.track.removeEventListener?.("ended", onTrackEnded);
-    } catch {
-      // Ignore.
+    if (start.track) {
+      try {
+        start.track.removeEventListener?.("ended", onTrackEnded);
+      } catch {
+        // Ignore.
+      }
     }
     const activeReader = reader;
     reader = null;
@@ -673,8 +718,7 @@ export function createTargetStreamEncoder(
     }
     closeEncoder();
     closeLastFrame();
-    if (start.ownsStream) {
-      // Only self-opened browser tab capture streams are stopped by the sender.
+    if (start.ownsStream && start.track) {
       const tracks = start.ownedStream ? start.ownedStream.getTracks() : [start.track];
       for (const track of tracks) {
         try {
@@ -687,38 +731,44 @@ export function createTargetStreamEncoder(
   };
 
   const startReading = (): void => {
-    if (start.track.readyState === "ended") {
-      onTrackEnded();
-      return;
-    }
-    if (!TrackProcessorCtor) {
-      stop();
-      callbacks.onCaptureUnavailable(start.streamEpoch, "capture-unavailable");
-      return;
-    }
-
-    start.track.addEventListener?.("ended", onTrackEnded, { once: true });
-
-    if (start.ownsStream && initialFrameTimeoutMs > 0) {
+    const shouldArmInitialTimer = (start.expectInitialFrameTimeout === true || start.ownsStream === true)
+      && initialFrameTimeoutMs > 0;
+    if (shouldArmInitialTimer) {
       initialFrameTimer = schedule(() => {
         initialFrameTimer = null;
-        if (!stopped && !sawAnyFrame) {
+        if (!stopped && !sawUsableOutput) {
           stop();
           callbacks.onCaptureUnavailable(start.streamEpoch, "capture-unavailable");
         }
       }, initialFrameTimeoutMs);
     }
 
-    let processor: TrackProcessorLike;
-    try {
-      processor = new TrackProcessorCtor({ track: start.track });
-    } catch {
-      stop();
-      callbacks.onCaptureUnavailable(start.streamEpoch, "capture-unavailable");
-      return;
+    let readable: ReadableStream<VideoFrameLike>;
+    if (start.frameStream) {
+      readable = start.frameStream;
+    } else {
+      if (start.track.readyState === "ended") {
+        onTrackEnded();
+        return;
+      }
+      if (!TrackProcessorCtor) {
+        stop();
+        callbacks.onCaptureUnavailable(start.streamEpoch, "capture-unavailable");
+        return;
+      }
+      start.track.addEventListener?.("ended", onTrackEnded, { once: true });
+      let processor: TrackProcessorLike;
+      try {
+        processor = new TrackProcessorCtor({ track: start.track });
+      } catch {
+        stop();
+        callbacks.onCaptureUnavailable(start.streamEpoch, "capture-unavailable");
+        return;
+      }
+      readable = processor.readable;
     }
 
-    const activeReader = processor.readable.getReader();
+    const activeReader = readable.getReader();
     reader = activeReader;
     void (async () => {
       try {
@@ -730,7 +780,18 @@ export function createTargetStreamEncoder(
             }
             break;
           }
-          await handleIncomingFrame(next.value);
+          const incoming = next.value;
+          try {
+            await handleIncomingFrame(incoming);
+          } finally {
+            if (!stopped) {
+              try {
+                start.onFrameConsumed?.(incoming);
+              } catch {
+                // Ignore consumer notification errors.
+              }
+            }
+          }
         }
       } catch {
         if (!stopped) {
@@ -754,7 +815,7 @@ export function createTargetStreamEncoder(
     targetId: start.targetId,
     streamEpoch: start.streamEpoch,
     mode: start.mode,
-    track: start.track,
+    track: start.track ?? null,
 
     reconfigureQuality(nextQuality: RemoteStreamQuality): void {
       if (stopped || nextQuality === quality) return;

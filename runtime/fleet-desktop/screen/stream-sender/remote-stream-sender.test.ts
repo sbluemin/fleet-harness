@@ -3,12 +3,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { decodeRemoteStreamPacket } from "@fleet-console/protocol/foundation/remote-stream/wire";
 
 import type {
+  BridgeStreamSenderAckFrameInput,
   BridgeStreamSenderCommand,
+  BridgeStreamSenderRawFrame,
   BridgeStreamSenderTargetEvent,
 } from "../../bridge/stream-sender.js";
 import {
   createDesktopStreamSender,
   type DesktopStreamSenderBridge,
+  type RawVideoFrameInitLike,
+  type VideoFrameLike,
 } from "./index.js";
 
 interface FakeFrame {
@@ -211,10 +215,11 @@ describe("Desktop screen remote stream sender (shared WebCodecs encoder & track 
 
   function createFakeBridge() {
     const commandListeners = new Set<(cmd: BridgeStreamSenderCommand) => void>();
+    const frameListeners = new Set<(frame: BridgeStreamSenderRawFrame) => void>();
     const synced: Array<{ connectionId: string; targets: readonly unknown[] }> = [];
     const sentPackets: Array<{ streamKey: string; packet: Uint8Array }> = [];
     const events: BridgeStreamSenderTargetEvent[] = [];
-    const clearedTabCaptures: Array<{ readonly streamKey: string; readonly streamEpoch?: number }> = [];
+    const ackedFrames: BridgeStreamSenderAckFrameInput[] = [];
     const capabilities: unknown[] = [];
 
     const bridge: DesktopStreamSenderBridge = {
@@ -235,8 +240,8 @@ describe("Desktop screen remote stream sender (shared WebCodecs encoder & track 
           events.push(input);
           return { ok: true };
         },
-        async clearTabCapture(input) {
-          clearedTabCaptures.push(input);
+        async ackFrame(input) {
+          ackedFrames.push(input);
           return { ok: true };
         },
       },
@@ -244,6 +249,10 @@ describe("Desktop screen remote stream sender (shared WebCodecs encoder & track 
         streamSenderCommand(listener) {
           commandListeners.add(listener);
           return () => commandListeners.delete(listener);
+        },
+        streamSenderFrame(listener) {
+          frameListeners.add(listener);
+          return () => frameListeners.delete(listener);
         },
       },
     };
@@ -253,12 +262,47 @@ describe("Desktop screen remote stream sender (shared WebCodecs encoder & track 
       emit(cmd: BridgeStreamSenderCommand) {
         for (const listener of [...commandListeners]) listener(cmd);
       },
+      emitFrame(frame: BridgeStreamSenderRawFrame) {
+        for (const listener of [...frameListeners]) listener(frame);
+      },
       synced,
       sentPackets,
       events,
-      clearedTabCaptures,
+      ackedFrames,
       capabilities,
     };
+  }
+
+  function createFakeRawVideoFrameCtor() {
+    const created: Array<{ readonly init: RawVideoFrameInitLike; closed: boolean; readonly byteLength: number }> = [];
+    class FakeRawVideoFrame implements VideoFrameLike {
+      readonly codedWidth: number;
+      readonly codedHeight: number;
+      readonly displayWidth: number;
+      readonly displayHeight: number;
+      readonly timestamp: number;
+      readonly duration = null;
+      private readonly rec: { readonly init: RawVideoFrameInitLike; closed: boolean; readonly byteLength: number };
+
+      constructor(data: AllowSharedBufferSource, init: RawVideoFrameInitLike) {
+        this.codedWidth = init.codedWidth;
+        this.codedHeight = init.codedHeight;
+        this.displayWidth = init.codedWidth;
+        this.displayHeight = init.codedHeight;
+        this.timestamp = init.timestamp;
+        this.rec = { init, closed: false, byteLength: data.byteLength };
+        created.push(this.rec);
+      }
+
+      clone(): VideoFrameLike {
+        return new FakeRawVideoFrame(new Uint8Array(this.rec.byteLength), this.rec.init);
+      }
+
+      close(): void {
+        this.rec.closed = true;
+      }
+    }
+    return { Ctor: FakeRawVideoFrame, created };
   }
 
   it("encodes borrowed computer-use tracks independently, forces static-screen keyframes from cloned lastFrame, and NEVER stops borrowed tracks", async () => {
@@ -342,63 +386,17 @@ describe("Desktop screen remote stream sender (shared WebCodecs encoder & track 
     expect(wc.encoders.every((e) => e.closed)).toBe(true);
   });
 
-  it("stops self-opened browser tab capture tracks on stop and clears main tab capture reservation", async () => {
+  it("encodes browser raw BGRA frames through shared TargetStreamEncoder, acks only after valid consumption, supports static forced keyframe, and enforces 2s usable-video timeout", async () => {
     const wc = installFakeWebCodecs();
     cleanups.push(wc.restore);
     const fake = createFakeBridge();
-    const tabTrack = createFakeStreamTrack("tab-track-1");
-
-    const sender = createDesktopStreamSender(fake.bridge, {
-      getTabMediaStream: async () => tabTrack.stream,
-    });
-    cleanups.push(() => sender.dispose());
-
-    fake.emit({
-      op: "start-video",
-      streamKey: "rs-1-browser-view-1",
-      connectionId: "home",
-      channel: "browser",
-      targetId: "view-1",
-      streamEpoch: 1,
-      codec: "h264",
-      quality: "balanced",
-      mediaSourceId: "tab:source-1",
-      cssWidth: 1280,
-      cssHeight: 800,
-    });
-
-    await vi.waitFor(() => {
-      expect(fake.clearedTabCaptures.some((c) => c.streamKey === "rs-1-browser-view-1")).toBe(true);
-    });
-
-    tabTrack.pushFrame(makeFakeFrame(0));
-    await vi.waitFor(() => {
-      expect(fake.sentPackets.some((p) => p.streamKey === "rs-1-browser-view-1")).toBe(true);
-    });
-
-    // Stopping browser tab stream MUST stop the self-opened track!
-    fake.emit({ op: "stop", streamKey: "rs-1-browser-view-1" });
-    expect(tabTrack.stopSpy).toHaveBeenCalledTimes(1);
-  });
-
-  it("times out hung browser tab getUserMedia to JPEG fallback, stops late-resolved tracks, and isolates stale generations from newer reservations", async () => {
-    const wc = installFakeWebCodecs();
-    cleanups.push(wc.restore);
-    const fake = createFakeBridge();
-
+    const rawVf = createFakeRawVideoFrameCtor();
     const timers: Array<{ readonly id: number; readonly delayMs: number; readonly cb: () => void; cancelled: boolean }> = [];
     let nextTimerId = 1;
-    const pendingResolvers: Array<{
-      readonly sourceId: string;
-      readonly resolve: (stream: MediaStream) => void;
-      readonly reject: (err: Error) => void;
-    }> = [];
 
     const sender = createDesktopStreamSender(fake.bridge, {
-      getTabMediaStream: (sourceId) =>
-        new Promise<MediaStream>((resolve, reject) => {
-          pendingResolvers.push({ sourceId, resolve, reject });
-        }),
+      VideoFrame: rawVf.Ctor,
+      initialFrameTimeoutMs: 2_000,
       setTimeout: (cb, delayMs) => {
         const entry = { id: nextTimerId++, delayMs, cb, cancelled: false };
         timers.push(entry);
@@ -411,7 +409,7 @@ describe("Desktop screen remote stream sender (shared WebCodecs encoder & track 
     });
     cleanups.push(() => sender.dispose());
 
-    // 1. First start-video hangs in getTabMediaStream -> finite acquire timer must fire and fall back ONLY epoch 1.
+    // 1. Start browser stream -> arms 2s first-usable-video timer.
     fake.emit({
       op: "start-video",
       streamKey: "rs-1-browser-view-1",
@@ -421,37 +419,86 @@ describe("Desktop screen remote stream sender (shared WebCodecs encoder & track 
       streamEpoch: 1,
       codec: "h264",
       quality: "balanced",
-      mediaSourceId: "tab:source-hung-1",
-      cssWidth: 1280,
-      cssHeight: 800,
+      cssWidth: 640,
+      cssHeight: 1280,
     });
-    expect(pendingResolvers).toHaveLength(1);
-    const acquireTimer1 = timers.find((t) => !t.cancelled);
-    expect(acquireTimer1).toBeDefined();
-    expect(acquireTimer1!.delayMs).toBeGreaterThan(0);
+    expect(timers).toHaveLength(1);
+    expect(timers[0]!.delayMs).toBe(2_000);
 
-    acquireTimer1!.cb();
-    expect(fake.events).toEqual([
-      {
-        streamKey: "rs-1-browser-view-1",
-        streamEpoch: 1,
-        event: "capture-unavailable",
-        reason: "capture-unavailable",
-      },
-    ]);
-    expect(fake.clearedTabCaptures).toEqual([{ streamKey: "rs-1-browser-view-1", streamEpoch: 1 }]);
+    // Wrong epoch and bad stride frames MUST be rejected without creating VideoFrame or sending ackFrame.
+    fake.emitFrame({
+      streamKey: "rs-1-browser-view-1",
+      streamEpoch: 99,
+      frameSeq: 1,
+      width: 640,
+      height: 1280,
+      timestampUs: 1000,
+      pixelFormat: "BGRA",
+      bgra: new Uint8Array(640 * 1280 * 4),
+    });
+    fake.emitFrame({
+      streamKey: "rs-1-browser-view-1",
+      streamEpoch: 1,
+      frameSeq: 2,
+      width: 640,
+      height: 1280,
+      timestampUs: 2000,
+      pixelFormat: "BGRA",
+      bgra: new Uint8Array(16), // mismatched stride
+    });
+    expect(rawVf.created).toHaveLength(0);
+    expect(fake.ackedFrames).toHaveLength(0);
 
-    // Late resolution of epoch 1's hung getUserMedia MUST immediately stop all its tracks and emit 0 extra events/clears!
-    const lateTrack1 = createFakeStreamTrack("late-track-1");
-    pendingResolvers[0]!.resolve(lateTrack1.stream);
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(lateTrack1.stopSpy).toHaveBeenCalledTimes(1);
-    expect(fake.events).toHaveLength(1);
-    expect(fake.clearedTabCaptures).toHaveLength(1);
+    // Valid portrait BGRA frame (640x1280) passes through shared TargetStreamEncoder (preScaled: no landscape squash)
+    // -> emits decoder-config + key video-chunk, cancels 2s timer, and acks AFTER consumption!
+    fake.emitFrame({
+      streamKey: "rs-1-browser-view-1",
+      streamEpoch: 1,
+      frameSeq: 1,
+      width: 640,
+      height: 1280,
+      timestampUs: 10_000,
+      pixelFormat: "BGRA",
+      bgra: new Uint8Array(640 * 1280 * 4),
+      cssWidth: 640,
+      cssHeight: 1280,
+    });
 
-    // 2. Generation 2 hangs, then gets stopped & replaced by generation 3 (epoch 3):
-    //    stale generation 2 resolving/rejecting late MUST NOT report events, cancel gen 3's timer, or clear gen 3's reservation!
+    await vi.waitFor(() => {
+      expect(fake.sentPackets).toHaveLength(2);
+      expect(fake.ackedFrames).toEqual([{ streamKey: "rs-1-browser-view-1", streamEpoch: 1, frameSeq: 1 }]);
+    });
+    expect(timers[0]!.cancelled).toBe(true);
+    const decodedPackets = fake.sentPackets.map((p) => {
+      const res = decodeRemoteStreamPacket(p.packet);
+      return res.ok ? res.packet : null;
+    });
+    expect(decodedPackets[0]?.kind).toBe("decoder-config");
+    if (decodedPackets[0]?.kind === "decoder-config") {
+      expect(decodedPackets[0].header.codedWidth).toBe(640);
+      expect(decodedPackets[0].header.codedHeight).toBe(1280);
+    }
+    expect(decodedPackets[1]?.kind).toBe("video-chunk");
+    if (decodedPackets[1]?.kind === "video-chunk") {
+      expect(decodedPackets[1].header.chunkType).toBe("key");
+      expect(decodedPackets[1].header.width).toBe(640);
+      expect(decodedPackets[1].header.height).toBe(1280);
+    }
+
+    // Static page forced keyframe: NO new raw BGRA frame arrives, yet emit-keyframe re-emits config + key from cached lastFrame!
+    fake.emit({ op: "emit-keyframe", streamKey: "rs-1-browser-view-1", streamEpoch: 1 });
+    await vi.waitFor(() => {
+      expect(fake.sentPackets.length).toBeGreaterThanOrEqual(4);
+    });
+    // Still only 1 ackFrame (forced keyframe did not invent fake frame acks).
+    expect(fake.ackedFrames).toHaveLength(1);
+
+    // Stopping browser stream closes encoder and all cached VideoFrames cleanly.
+    fake.emit({ op: "stop", streamKey: "rs-1-browser-view-1" });
+    expect(wc.encoders[0]!.closed).toBe(true);
+    expect(rawVf.created.every((f) => f.closed)).toBe(true);
+
+    // 2. If no usable frame arrives within 2s on epoch 2 -> reports capture-unavailable for epoch 2 only.
     fake.emit({
       op: "start-video",
       streamKey: "rs-1-browser-view-1",
@@ -461,79 +508,10 @@ describe("Desktop screen remote stream sender (shared WebCodecs encoder & track 
       streamEpoch: 2,
       codec: "h264",
       quality: "balanced",
-      mediaSourceId: "tab:source-hung-2",
     });
-    expect(pendingResolvers).toHaveLength(2);
-    const acquireTimer2 = timers.find((t) => !t.cancelled && t.id !== acquireTimer1!.id);
-    expect(acquireTimer2).toBeDefined();
-
-    fake.emit({ op: "stop", streamKey: "rs-1-browser-view-1" });
-    expect(acquireTimer2!.cancelled).toBe(true);
-
-    fake.emit({
-      op: "start-video",
-      streamKey: "rs-1-browser-view-1",
-      connectionId: "home",
-      channel: "browser",
-      targetId: "view-1",
-      streamEpoch: 3,
-      codec: "h264",
-      quality: "balanced",
-      mediaSourceId: "tab:source-live-3",
-    });
-    expect(pendingResolvers).toHaveLength(3);
-    const acquireTimer3 = timers.find((t) => !t.cancelled && t.id !== acquireTimer1!.id && t.id !== acquireTimer2!.id);
-    expect(acquireTimer3).toBeDefined();
-
-    // Late resolution of superseded epoch 2 stops its own late track, leaves epoch 3 timer & reservation untouched, and emits 0 events!
-    const lateTrack2 = createFakeStreamTrack("late-track-2");
-    pendingResolvers[1]!.resolve(lateTrack2.stream);
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(lateTrack2.stopSpy).toHaveBeenCalledTimes(1);
-    expect(acquireTimer3!.cancelled).toBe(false);
-    expect(fake.events).toHaveLength(1);
-    expect(fake.clearedTabCaptures).toHaveLength(1);
-
-    // Epoch 3 succeeds cleanly and clears ONLY epoch 3's reservation.
-    const liveTrack3 = createFakeStreamTrack("live-track-3");
-    pendingResolvers[2]!.resolve(liveTrack3.stream);
-    await vi.waitFor(() => {
-      expect(fake.clearedTabCaptures).toEqual([
-        { streamKey: "rs-1-browser-view-1", streamEpoch: 1 },
-        { streamKey: "rs-1-browser-view-1", streamEpoch: 3 },
-      ]);
-    });
-    expect(acquireTimer3!.cancelled).toBe(true);
-    expect(liveTrack3.stopSpy).not.toHaveBeenCalled();
-
-    fake.emit({ op: "stop", streamKey: "rs-1-browser-view-1" });
-    expect(liveTrack3.stopSpy).toHaveBeenCalledTimes(1);
-
-    // 3. Disposing while a tab getUserMedia is pending cancels its acquire timer and stops late tracks with 0 bridge calls.
-    fake.emit({
-      op: "start-video",
-      streamKey: "rs-1-browser-view-1",
-      connectionId: "home",
-      channel: "browser",
-      targetId: "view-1",
-      streamEpoch: 4,
-      codec: "h264",
-      quality: "balanced",
-      mediaSourceId: "tab:source-hung-4",
-    });
-    expect(pendingResolvers).toHaveLength(4);
-    const acquireTimer4 = timers.find((t) => !t.cancelled && t.id > acquireTimer3!.id);
-    expect(acquireTimer4).toBeDefined();
-
-    sender.dispose();
-    expect(acquireTimer4!.cancelled).toBe(true);
-    const lateTrack4 = createFakeStreamTrack("late-track-4");
-    pendingResolvers[3]!.resolve(lateTrack4.stream);
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(lateTrack4.stopSpy).toHaveBeenCalledTimes(1);
-    expect(fake.events).toHaveLength(1);
-    expect(fake.clearedTabCaptures).toHaveLength(2);
+    const timer2 = timers.find((t) => !t.cancelled && t.id > timers[0]!.id);
+    expect(timer2).toBeDefined();
+    timer2!.cb();
+    expect(fake.events.some((e) => e.streamEpoch === 2 && e.event === "capture-unavailable")).toBe(true);
   });
 });

@@ -192,7 +192,7 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "streamSender.syncComputerTargets": () => ({ ok: true }),
     "streamSender.sendPacket": () => ({ ok: true }),
     "streamSender.reportTargetEvent": () => ({ ok: true }),
-    "streamSender.clearTabCapture": () => ({ ok: true }),
+    "streamSender.ackFrame": () => ({ ok: true }),
     "pages.attachmentResult": () => ({ ok: true }),
     "popups.setState": () => ({ ok: true }),
     "popups.setSlots": () => ({ ok: true }),

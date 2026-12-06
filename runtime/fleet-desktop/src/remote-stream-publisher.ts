@@ -1,4 +1,4 @@
-import type { WebContents, WebContentsView } from "electron";
+import type { NativeImage, Rectangle, WebContents } from "electron";
 
 import { VIEWER_CAPTURE_PROFILES } from "@fleet-console/protocol/desktop";
 import {
@@ -8,6 +8,7 @@ import {
 import {
   REMOTE_STREAM_MAX_MEDIA_PAYLOAD_BYTES,
   REMOTE_STREAM_PROTOCOL_VERSION,
+  REMOTE_STREAM_QUALITY_PROFILES,
   type RemoteStreamCapabilities,
   type RemoteStreamChannel,
   type RemoteStreamControlMessage,
@@ -28,7 +29,9 @@ import {
 
 import type {
   BridgeComputerStreamTargetMeta,
+  BridgeStreamSenderAckFrameInput,
   BridgeStreamSenderCommand,
+  BridgeStreamSenderRawFrame,
   BridgeStreamSenderTargetEvent,
 } from "../bridge/stream-sender.js";
 import { managedBrowserHeaders, type ManagedBrowserConnection } from "./browser-connection.js";
@@ -47,23 +50,48 @@ import { isLoopbackConsoleOrigin } from "./console-links.js";
  * - 컴퓨터 유즈는 기존 화면 공유 MediaStream 트랙을 재사용하며(렌더러 송신기), offscreen 허용 창은
  *   기존 루프백 스틸 경로(`/api/v1/desktop/computer-preview/still`)에서 받아 같은 WS로 보낸다.
  *   권한·대상 폐기·세대 변경 뒤 늦게 완료된 스틸 결과는 절대 전송하지 않는다.
- * - 브라우저 감시 탭은 관리 증명 + 현재 watch + 등록된 주 화면 mainFrame + video-only 단기(10초)
- *   예약 아래 `webContents.getMediaSourceId(consoleContents)` 로 GPU 트랙을 시작하며,
- *   GPU 경로에서는 CDP 스크린캐스트·beginFrameSubscription 을 동시에 실행하지 않는다.
+ * - 브라우저 감시 탭은 관리 증명 + 현재 `view.attached && view.watching && !view.emulated` +
+ *   정확한 `view.webContents` 검증 아래 `webContents.beginFrameSubscription(false, cb)`(full frame)로
+ *   앱 소유 프레젠테이션 픽셀을 받아 품질/면적 상한(종횡비 유지) + `1 in-flight + latest 1` 배압으로
+ *   등록된 주 화면 렌더러의 공용 `TargetStreamEncoder`에 전달한다.
+ *   비디오 경로에서는 CDP 스크린캐스트를 동시에 실행하지 않으며, 2초 안에 `decoder-config`+`key`
+ *   패킷의 실제 업링크 송신이 성립하지 않으면 즉시 CDP JPEG 폴백으로 전환한다.
  * - 폴백 전이는 `@fleet-console/protocol/foundation/remote-stream/fallback` 상태 머신만 사용한다.
  */
 
-const TAB_CAPTURE_RESERVATION_TTL_MS = 10_000;
 const RECONNECT_DELAYS_MS = [1_000, 2_000, 5_000] as const;
 const OFFSCREEN_STILL_MIN_INTERVAL_MS = 250;
 const OFFSCREEN_STILL_IDLE_RETRY_MS = 1_000;
 const DEFAULT_CAPABILITY_PROBE_WAIT_MS = 2_000;
+const DEFAULT_FIRST_USABLE_VIDEO_TIMEOUT_MS = 2_000;
+const DEFAULT_RAW_FRAME_ACK_TIMEOUT_MS = 1_000;
+const RAW_FRAME_PACING_JITTER_TOLERANCE_MS = 4;
+const HARD_MAX_RAW_FRAME_LONG_EDGE = 1920;
+const HARD_MAX_RAW_FRAME_PIXELS = 1920 * 1080;
+const HARD_MAX_RAW_FRAME_BYTES = HARD_MAX_RAW_FRAME_PIXELS * 4;
 const FALLBACK_JPEG_CAPABILITIES: RemoteStreamCapabilities = {
   codecs: [],
   jpeg: true,
   maxWidth: 1920,
   maxHeight: 1080,
 };
+
+export interface SubscribableNativeImage {
+  isEmpty?: () => boolean;
+  getSize: (scaleFactor?: number) => { readonly width: number; readonly height: number };
+  resize: (options: { readonly width?: number; readonly height?: number; readonly quality?: "good" | "better" | "best" }) => SubscribableNativeImage;
+  toBitmap: (options?: { readonly scaleFactor?: number }) => Buffer | Uint8Array;
+}
+
+export interface SubscribableWebContents {
+  isDestroyed?: () => boolean;
+  beginFrameSubscription?: (
+    onlyDirty: boolean,
+    callback: (image: NativeImage | SubscribableNativeImage, dirtyRect: Rectangle) => void,
+  ) => void;
+  endFrameSubscription?: () => void;
+  invalidate?: () => void;
+}
 
 export interface ResolvedConnectionForPublisher {
   readonly id: string;
@@ -91,9 +119,9 @@ export interface RemoteStreamPublisherDeps {
     options: BrowserStreamJpegFallbackOptions | null,
   ) => void;
   readonly emitCommand: (command: BridgeStreamSenderCommand) => void;
+  readonly emitRawFrame?: (frame: BridgeStreamSenderRawFrame) => void;
   readonly userAgent: () => string;
   readonly fetch?: typeof fetch;
-  readonly getMediaSourceId?: (view: WebContentsView, consoleContents: WebContents) => string;
   readonly now?: () => number;
   readonly schedule?: (callback: () => void, delayMs: number) => ReturnType<typeof setTimeout>;
   readonly cancel?: (handle: ReturnType<typeof setTimeout>) => void;
@@ -102,6 +130,12 @@ export interface RemoteStreamPublisherDeps {
    * 만료 시까지 보고가 없으면 JPEG 전용 능력(`codecs: []`)으로 확정해 발행 연결을 시작한다.
    */
   readonly capabilityProbeTimeoutMs?: number;
+  /**
+   * 브라우저 탭 비디오 시작 후 첫 사용 가능 영상(`decoder-config`+`key` 업링크 송신 성공) 대기 상한(기본 2초).
+   */
+  readonly firstUsableVideoTimeoutMs?: number;
+  /** 렌더러 `ackFrame` 응답 대기 상한(기본 1초). */
+  readonly rawFrameAckTimeoutMs?: number;
   readonly log?: (message: string) => void;
 }
 
@@ -114,8 +148,7 @@ export interface RemoteStreamPublisher {
   }): { readonly ok: true };
   sendPacket(input: { readonly streamKey: string; readonly packet: Uint8Array }): { readonly ok: boolean };
   reportTargetEvent(input: BridgeStreamSenderTargetEvent): { readonly ok: true };
-  clearTabCapture(streamKey: string, streamEpoch?: number): { readonly ok: true };
-  isTabCaptureReservationActive(): boolean;
+  ackFrame(input: BridgeStreamSenderAckFrameInput): { readonly ok: true };
   onBrowserWatchChanged(origin: string, viewId: string, watching: boolean): void;
   onBrowserViewClosed(origin: string, viewId: string): void;
   onBrowserViewViewportChanged(
@@ -164,14 +197,42 @@ export function parseJpegDimensions(bytes: Uint8Array): { readonly width: number
   return null;
 }
 
-function defaultGetMediaSourceId(view: WebContentsView, consoleContents: WebContents): string {
-  const contents = view.webContents as WebContents & {
-    getMediaSourceId?: (requestWebContents: WebContents) => string;
-  };
-  if (typeof contents.getMediaSourceId !== "function") {
-    return "";
+function makeEvenDimension(value: number): number {
+  const rounded = Math.max(2, Math.round(value));
+  return rounded % 2 === 0 ? rounded : Math.max(2, rounded - 1);
+}
+
+/**
+ * 품질 프로필의 면적 상한(`maxWidth * maxHeight`)과 장변 상한을 준수하면서
+ * 가로·세로 탭 모두 종횡비를 보존하는 짝수 픽셀 크기를 계산한다.
+ */
+export function computeBrowserRawFrameDimensions(
+  sourceWidth: number,
+  sourceHeight: number,
+  quality: RemoteStreamQuality,
+): { readonly width: number; readonly height: number } | null {
+  if (!Number.isFinite(sourceWidth) || !Number.isFinite(sourceHeight)) return null;
+  const srcW = Math.round(sourceWidth);
+  const srcH = Math.round(sourceHeight);
+  if (srcW < 2 || srcH < 2) return null;
+
+  const profile = REMOTE_STREAM_QUALITY_PROFILES[quality];
+  const maxLongEdge = Math.min(HARD_MAX_RAW_FRAME_LONG_EDGE, Math.max(profile.maxWidth, profile.maxHeight));
+  const maxPixels = Math.min(HARD_MAX_RAW_FRAME_PIXELS, profile.maxWidth * profile.maxHeight);
+  const scale = Math.min(
+    1,
+    maxLongEdge / Math.max(srcW, srcH),
+    Math.sqrt(maxPixels / (srcW * srcH)),
+  );
+  let width = makeEvenDimension(srcW * scale);
+  let height = makeEvenDimension(srcH * scale);
+  if (width > maxLongEdge) width = makeEvenDimension(maxLongEdge);
+  if (height > maxLongEdge) height = makeEvenDimension(maxLongEdge);
+  while (width * height > maxPixels && (width > 2 || height > 2)) {
+    if (width >= height && width > 2) width -= 2;
+    else if (height > 2) height -= 2;
   }
-  return contents.getMediaSourceId(consoleContents);
+  return { width, height };
 }
 
 function bytesEqual(left: Uint8Array | null, right: Uint8Array): boolean {
@@ -184,6 +245,20 @@ function bytesEqual(left: Uint8Array | null, right: Uint8Array): boolean {
 
 type ActiveTargetMode = "idle" | "video" | "jpeg-renderer" | "jpeg-browser-cdp" | "jpeg-computer-still";
 
+interface BrowserFrameSubscriptionState {
+  readonly subGen: number;
+  readonly streamEpoch: number;
+  readonly contents: SubscribableWebContents;
+  firstVideoTimer: ReturnType<typeof setTimeout> | null;
+  pacingTimer: ReturnType<typeof setTimeout> | null;
+  sentDecoderConfigForEpoch: boolean;
+  sentUsableKeyframeForEpoch: boolean;
+  pendingImage: SubscribableNativeImage | null;
+  lastDispatchedAtMs: number;
+  nextFrameSeq: number;
+  lastTimestampUs: number;
+}
+
 interface PublisherTargetSlot {
   readonly connOrigin: string;
   readonly streamKey: string;
@@ -195,10 +270,18 @@ interface PublisherTargetSlot {
   activeMode: ActiveTargetMode;
   waitingBrowserWatch: boolean;
   lastDemand: RemoteStreamTargetDemandMessage | null;
+  browserSub: BrowserFrameSubscriptionState | null;
   offscreenAbort: AbortController | null;
   offscreenTimer: ReturnType<typeof setTimeout> | null;
   offscreenInFlight: boolean;
   offscreenGen: number;
+}
+
+interface InFlightRawFrameState {
+  readonly streamKey: string;
+  readonly streamEpoch: number;
+  readonly frameSeq: number;
+  readonly subGen: number;
 }
 
 interface ManagedConnectionSlot {
@@ -222,44 +305,332 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
   const now = deps.now ?? (() => Date.now());
   const schedule = deps.schedule ?? ((cb, ms) => setTimeout(cb, ms));
   const cancel = deps.cancel ?? ((handle) => clearTimeout(handle));
-  const getMediaSourceId = deps.getMediaSourceId ?? defaultGetMediaSourceId;
   const capabilityProbeTimeoutMs = deps.capabilityProbeTimeoutMs ?? DEFAULT_CAPABILITY_PROBE_WAIT_MS;
+  const firstUsableVideoTimeoutMs = deps.firstUsableVideoTimeoutMs ?? DEFAULT_FIRST_USABLE_VIDEO_TIMEOUT_MS;
+  const rawFrameAckTimeoutMs = deps.rawFrameAckTimeoutMs ?? DEFAULT_RAW_FRAME_ACK_TIMEOUT_MS;
   const log = deps.log ?? (() => {});
 
   let disposed = false;
   let nextConnGeneration = 0;
+  let nextBrowserSubGen = 0;
   // `null`은 렌더러 probe 전 미확정 상태(실제 WebCodecs 비지원 `codecs: []`과 구분한다).
   let capabilities: RemoteStreamCapabilities | null = null;
   let capabilityWaitTimer: ReturnType<typeof setTimeout> | null = null;
 
+  // Main↔신뢰 렌더러 전체 구간에서 raw BGRA 프레임 in-flight를 1개로 제한한다.
+  let inFlightRawFrame: InFlightRawFrameState | null = null;
+  let inFlightAckTimer: ReturnType<typeof setTimeout> | null = null;
+
   const managedSlots = new Map<string, ManagedConnectionSlot>();
   const streamKeyIndex = new Map<string, { readonly connSlot: ManagedConnectionSlot; readonly slot: PublisherTargetSlot }>();
-  const tabCaptureReservations = new Map<string, { readonly streamEpoch: number; readonly expiresAt: number }>();
 
-  const pruneReservations = (): void => {
-    const t = now();
-    for (const [key, reservation] of [...tabCaptureReservations.entries()]) {
-      if (t >= reservation.expiresAt) {
-        tabCaptureReservations.delete(key);
+  const clearInFlightRawFrame = (): void => {
+    inFlightRawFrame = null;
+    if (inFlightAckTimer !== null) {
+      cancel(inFlightAckTimer);
+      inFlightAckTimer = null;
+    }
+  };
+
+  const clearSubTimers = (sub: BrowserFrameSubscriptionState): void => {
+    if (sub.firstVideoTimer !== null) {
+      cancel(sub.firstVideoTimer);
+      sub.firstVideoTimer = null;
+    }
+    if (sub.pacingTimer !== null) {
+      cancel(sub.pacingTimer);
+      sub.pacingTimer = null;
+    }
+  };
+
+  const isSubscriptionAuthorized = (
+    connSlot: ManagedConnectionSlot,
+    slot: PublisherTargetSlot,
+    sub: BrowserFrameSubscriptionState,
+  ): BrowserViewStreamInfo | null => {
+    if (disposed) return null;
+    if (managedSlots.get(connSlot.connection.origin) !== connSlot) return null;
+    if (!connSlot.socket?.isOpen()) return null;
+    if (slot.browserSub !== sub) return null;
+    if (slot.activeMode !== "video" || slot.fsm.status !== "live" || slot.fsm.viewerCount <= 0) return null;
+    if (slot.fsm.streamEpoch !== sub.streamEpoch) return null;
+    const consoleContents = deps.getConsoleContents();
+    if (!consoleContents || (typeof consoleContents.isDestroyed === "function" && consoleContents.isDestroyed())) {
+      return null;
+    }
+    const info = deps.getBrowserView(connSlot.connection.origin, slot.targetId);
+    if (!info || !info.attached || !info.watching || info.emulated) return null;
+    const wc = info.view.webContents as unknown as SubscribableWebContents;
+    if (wc !== sub.contents) return null;
+    if (typeof sub.contents.isDestroyed === "function" && sub.contents.isDestroyed()) return null;
+    return info;
+  };
+
+  const minRawFrameIntervalMsFor = (quality: RemoteStreamQuality): number => {
+    const maxFps = REMOTE_STREAM_QUALITY_PROFILES[quality].maxFps;
+    // upstream `frame_subscriber.cc` 자체가 30fps 제한이므로 30fps 이상에서는 추가 스로틀을 걸지 않는다.
+    if (maxFps >= 30) return 0;
+    return Math.max(1, Math.round(1000 / maxFps));
+  };
+
+  const stopBrowserFrameSubscription = (slot: PublisherTargetSlot): void => {
+    const sub = slot.browserSub;
+    if (!sub) return;
+    slot.browserSub = null;
+    clearSubTimers(sub);
+    sub.pendingImage = null;
+    const releasedGlobalSlot = inFlightRawFrame?.subGen === sub.subGen;
+    if (releasedGlobalSlot) {
+      clearInFlightRawFrame();
+    }
+    try {
+      if (typeof sub.contents.isDestroyed !== "function" || !sub.contents.isDestroyed()) {
+        sub.contents.endFrameSubscription?.();
+      }
+    } catch {
+      // ignore destroyed/already-unsubscribed WebContents
+    }
+    if (releasedGlobalSlot && !disposed) {
+      drainPendingRawFrames();
+    }
+  };
+
+  const schedulePendingFlush = (
+    connSlot: ManagedConnectionSlot,
+    slot: PublisherTargetSlot,
+    sub: BrowserFrameSubscriptionState,
+    delayMs: number,
+  ): void => {
+    if (sub.pacingTimer !== null || disposed || slot.browserSub !== sub) return;
+    sub.pacingTimer = schedule(() => {
+      sub.pacingTimer = null;
+      if (disposed || slot.browserSub !== sub) return;
+      const info = isSubscriptionAuthorized(connSlot, slot, sub);
+      if (!info) {
+        stopBrowserFrameSubscription(slot);
+        return;
+      }
+      if (inFlightRawFrame !== null || sub.pendingImage === null) return;
+      const pending = sub.pendingImage;
+      sub.pendingImage = null;
+      dispatchNativeImage(connSlot, slot, sub, pending, info);
+    }, Math.max(1, delayMs));
+  };
+
+  const dispatchNativeImage = (
+    connSlot: ManagedConnectionSlot,
+    slot: PublisherTargetSlot,
+    sub: BrowserFrameSubscriptionState,
+    image: SubscribableNativeImage,
+    info: BrowserViewStreamInfo,
+  ): boolean => {
+    if (!deps.emitRawFrame || inFlightRawFrame !== null) return false;
+    if (typeof image.isEmpty === "function" && image.isEmpty()) return false;
+
+    // upstream `frame_subscriber.cc`는 `gfx::Image::CreateFrom1xBitmap(copy)`로 1x 물리 픽셀 NativeImage를 출력한다.
+    const rawSize = image.getSize(1);
+    const dims = computeBrowserRawFrameDimensions(rawSize.width, rawSize.height, slot.fsm.quality);
+    if (!dims) return false;
+
+    const needsResize = dims.width !== Math.round(rawSize.width) || dims.height !== Math.round(rawSize.height);
+    let working: SubscribableNativeImage = image;
+    if (needsResize) {
+      try {
+        working = image.resize({ width: dims.width, height: dims.height, quality: "good" });
+      } catch {
+        return false;
+      }
+    }
+
+    let bitmap: Buffer | Uint8Array;
+    try {
+      bitmap = working.toBitmap({ scaleFactor: 1 });
+    } catch {
+      return false;
+    }
+
+    const expectedBytes = dims.width * dims.height * 4;
+    if (bitmap.byteLength !== expectedBytes) {
+      // 고DPI/표현 불일치 시 목표 짝수 크기로 1회 재조정 후 stride를 엄격 검증한다.
+      if (!needsResize) {
+        try {
+          working = image.resize({ width: dims.width, height: dims.height, quality: "good" });
+          bitmap = working.toBitmap({ scaleFactor: 1 });
+        } catch {
+          return false;
+        }
+      }
+      if (bitmap.byteLength !== expectedBytes) {
+        return false;
+      }
+    }
+    if (bitmap.byteLength > HARD_MAX_RAW_FRAME_BYTES) return false;
+
+    const currentMs = now();
+    const candidateTs = Math.max(0, Math.round(currentMs * 1000));
+    const timestampUs = candidateTs > sub.lastTimestampUs ? candidateTs : sub.lastTimestampUs + 1;
+    sub.lastTimestampUs = timestampUs;
+    sub.lastDispatchedAtMs = currentMs;
+    const frameSeq = ++sub.nextFrameSeq;
+
+    const bgra = bitmap instanceof Uint8Array
+      ? new Uint8Array(bitmap.buffer, bitmap.byteOffset, bitmap.byteLength)
+      : new Uint8Array(bitmap);
+
+    const flight: InFlightRawFrameState = {
+      streamKey: slot.streamKey,
+      streamEpoch: sub.streamEpoch,
+      frameSeq,
+      subGen: sub.subGen,
+    };
+    inFlightRawFrame = flight;
+    if (inFlightAckTimer !== null) {
+      cancel(inFlightAckTimer);
+      inFlightAckTimer = null;
+    }
+    inFlightAckTimer = schedule(() => {
+      inFlightAckTimer = null;
+      if (
+        inFlightRawFrame !== null
+        && inFlightRawFrame.subGen === flight.subGen
+        && inFlightRawFrame.frameSeq === flight.frameSeq
+      ) {
+        inFlightRawFrame = null;
+        drainPendingRawFrames();
+      }
+    }, rawFrameAckTimeoutMs);
+
+    deps.emitRawFrame({
+      streamKey: slot.streamKey,
+      streamEpoch: sub.streamEpoch,
+      frameSeq,
+      width: dims.width,
+      height: dims.height,
+      timestampUs,
+      pixelFormat: "BGRA",
+      bgra,
+      cssWidth: info.cssWidth,
+      cssHeight: info.cssHeight,
+    });
+    return true;
+  };
+
+  const drainPendingRawFrames = (): void => {
+    if (disposed || inFlightRawFrame !== null) return;
+    for (const connSlot of managedSlots.values()) {
+      for (const slot of connSlot.targets.values()) {
+        const sub = slot.browserSub;
+        if (!sub || sub.pendingImage === null) continue;
+        const info = isSubscriptionAuthorized(connSlot, slot, sub);
+        if (!info) {
+          stopBrowserFrameSubscription(slot);
+          continue;
+        }
+        const minIntervalMs = minRawFrameIntervalMsFor(slot.fsm.quality);
+        const elapsedMs = sub.lastDispatchedAtMs > 0 ? now() - sub.lastDispatchedAtMs : minIntervalMs;
+        if (minIntervalMs > 0 && elapsedMs + RAW_FRAME_PACING_JITTER_TOLERANCE_MS < minIntervalMs) {
+          schedulePendingFlush(connSlot, slot, sub, minIntervalMs - elapsedMs);
+          continue;
+        }
+        if (sub.pacingTimer !== null) {
+          cancel(sub.pacingTimer);
+          sub.pacingTimer = null;
+        }
+        const pending = sub.pendingImage;
+        sub.pendingImage = null;
+        if (dispatchNativeImage(connSlot, slot, sub, pending, info)) {
+          return;
+        }
       }
     }
   };
 
-  const clearReservation = (streamKey: string, streamEpoch?: number): void => {
-    const existing = tabCaptureReservations.get(streamKey);
-    if (!existing) return;
-    if (streamEpoch !== undefined && existing.streamEpoch !== streamEpoch) {
-      return;
+  const startBrowserFrameSubscription = (
+    connSlot: ManagedConnectionSlot,
+    slot: PublisherTargetSlot,
+    info: BrowserViewStreamInfo,
+    streamEpoch: number,
+  ): boolean => {
+    const wc = info.view.webContents as unknown as SubscribableWebContents;
+    if (
+      !deps.emitRawFrame
+      || !wc
+      || typeof wc.beginFrameSubscription !== "function"
+      || (typeof wc.isDestroyed === "function" && wc.isDestroyed())
+    ) {
+      return false;
     }
-    tabCaptureReservations.delete(streamKey);
-  };
 
-  const armReservation = (streamKey: string, streamEpoch: number): void => {
-    pruneReservations();
-    tabCaptureReservations.set(streamKey, {
+    stopBrowserFrameSubscription(slot);
+    const sub: BrowserFrameSubscriptionState = {
+      subGen: ++nextBrowserSubGen,
       streamEpoch,
-      expiresAt: now() + TAB_CAPTURE_RESERVATION_TTL_MS,
-    });
+      contents: wc,
+      firstVideoTimer: null,
+      pacingTimer: null,
+      sentDecoderConfigForEpoch: false,
+      sentUsableKeyframeForEpoch: false,
+      pendingImage: null,
+      lastDispatchedAtMs: 0,
+      nextFrameSeq: 0,
+      lastTimestampUs: -1,
+    };
+    slot.browserSub = sub;
+
+    if (firstUsableVideoTimeoutMs > 0) {
+      sub.firstVideoTimer = schedule(() => {
+        sub.firstVideoTimer = null;
+        if (disposed || slot.browserSub !== sub || sub.sentUsableKeyframeForEpoch) return;
+        if (managedSlots.get(connSlot.connection.origin) !== connSlot || slot.fsm.streamEpoch !== sub.streamEpoch) {
+          stopBrowserFrameSubscription(slot);
+          return;
+        }
+        log(`remote-stream browser first usable video timed out viewId=${slot.targetId} epoch=${sub.streamEpoch}`);
+        stopBrowserFrameSubscription(slot);
+        dispatchFsm(connSlot, slot, { type: "capture-unavailable", reason: "capture-unavailable" });
+      }, firstUsableVideoTimeoutMs);
+    }
+
+    try {
+      // onlyDirty = false: 전체 프레임을 구독해 dirty 크롭을 전체 장면처럼 쓰지 않는다.
+      wc.beginFrameSubscription(false, (image, _dirtyRect) => {
+        const currentInfo = isSubscriptionAuthorized(connSlot, slot, sub);
+        if (!currentInfo) {
+          if (slot.browserSub === sub) {
+            stopBrowserFrameSubscription(slot);
+          }
+          return;
+        }
+        const nativeImg = image as unknown as SubscribableNativeImage;
+        if (!nativeImg || (typeof nativeImg.isEmpty === "function" && nativeImg.isEmpty())) {
+          return;
+        }
+        // in-flight 1건이 진행 중이면 변환(resize/toBitmap) 없이 최신 1장만 유지한다.
+        if (inFlightRawFrame !== null) {
+          sub.pendingImage = nativeImg;
+          return;
+        }
+        const minIntervalMs = minRawFrameIntervalMsFor(slot.fsm.quality);
+        const elapsedMs = sub.lastDispatchedAtMs > 0 ? now() - sub.lastDispatchedAtMs : minIntervalMs;
+        if (minIntervalMs > 0 && elapsedMs + RAW_FRAME_PACING_JITTER_TOLERANCE_MS < minIntervalMs) {
+          // 드롭된 마지막 정지 프레임이 stale로 남지 않도록 최신 1장을 보존하고 pacing 타이머로 배출한다.
+          sub.pendingImage = nativeImg;
+          schedulePendingFlush(connSlot, slot, sub, minIntervalMs - elapsedMs);
+          return;
+        }
+        if (sub.pacingTimer !== null) {
+          cancel(sub.pacingTimer);
+          sub.pacingTimer = null;
+        }
+        sub.pendingImage = null;
+        dispatchNativeImage(connSlot, slot, sub, nativeImg, currentInfo);
+      });
+      wc.invalidate?.();
+      return true;
+    } catch {
+      stopBrowserFrameSubscription(slot);
+      return false;
+    }
   };
 
   const sendControl = (connSlot: ManagedConnectionSlot, message: RemoteStreamControlMessage): boolean => {
@@ -293,7 +664,7 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
   };
 
   const stopTargetActivity = (connSlot: ManagedConnectionSlot, slot: PublisherTargetSlot): void => {
-    clearReservation(slot.streamKey);
+    stopBrowserFrameSubscription(slot);
     stopOffscreenStillPoller(slot);
     slot.waitingBrowserWatch = false;
     if (slot.channel === "browser") {
@@ -355,6 +726,7 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
         activeMode: "idle",
         waitingBrowserWatch: false,
         lastDemand: null,
+        browserSub: null,
         offscreenAbort: null,
         offscreenTimer: null,
         offscreenInFlight: false,
@@ -614,7 +986,7 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
             break;
           }
           if (!info.watching) {
-            // 관리 탭 단기 권한은 watch 확인 뒤에만 연다. watch 알림이 오면 즉시 재시도한다.
+            // 브라우저 감시 탭 구독은 watch 확인 뒤에만 연다. watch 알림이 오면 즉시 재시도한다.
             slot.waitingBrowserWatch = true;
             slot.activeMode = "idle";
             break;
@@ -624,17 +996,6 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
             dispatchFsm(connSlot, slot, { type: "capture-unavailable", reason: "capture-unavailable" });
             break;
           }
-          let mediaSourceId = "";
-          try {
-            mediaSourceId = getMediaSourceId(info.view, consoleContents);
-          } catch {
-            mediaSourceId = "";
-          }
-          if (!mediaSourceId) {
-            dispatchFsm(connSlot, slot, { type: "capture-unavailable", reason: "capture-unavailable" });
-            break;
-          }
-          armReservation(slot.streamKey, action.streamEpoch);
           slot.activeMode = "video";
           deps.emitCommand({
             op: "start-video",
@@ -645,10 +1006,14 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
             streamEpoch: action.streamEpoch,
             codec: action.codec,
             quality: action.quality,
-            mediaSourceId,
             cssWidth: info.cssWidth,
             cssHeight: info.cssHeight,
           });
+          if (!startBrowserFrameSubscription(connSlot, slot, info, action.streamEpoch)) {
+            slot.activeMode = "idle";
+            deps.emitCommand({ op: "stop", streamKey: slot.streamKey });
+            dispatchFsm(connSlot, slot, { type: "capture-unavailable", reason: "capture-unavailable" });
+          }
           break;
         }
         case "start-jpeg": {
@@ -1086,7 +1451,24 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
         }
       }
 
-      return { ok: connSlot.socket.send(input.packet) };
+      const sent = connSlot.socket.send(input.packet);
+      if (sent && slot.channel === "browser" && slot.browserSub && slot.browserSub.streamEpoch === slot.fsm.streamEpoch) {
+        // 2초 안전망은 현재 epoch 검증을 통과한 decoder-config + key 패킷이 실제 업링크 송신에 성공했을 때만 해제한다.
+        if (packet.kind === "decoder-config") {
+          slot.browserSub.sentDecoderConfigForEpoch = true;
+        } else if (
+          packet.kind === "video-chunk"
+          && packet.header.chunkType === "key"
+          && slot.browserSub.sentDecoderConfigForEpoch
+        ) {
+          slot.browserSub.sentUsableKeyframeForEpoch = true;
+          if (slot.browserSub.firstVideoTimer !== null) {
+            cancel(slot.browserSub.firstVideoTimer);
+            slot.browserSub.firstVideoTimer = null;
+          }
+        }
+      }
+      return { ok: sent };
     },
 
     reportTargetEvent(input) {
@@ -1099,12 +1481,12 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
         return { ok: true };
       }
       if (input.event === "capture-unavailable") {
-        clearReservation(slot.streamKey, input.streamEpoch);
+        stopBrowserFrameSubscription(slot);
         dispatchFsm(connSlot, slot, { type: "capture-unavailable", reason: input.reason });
         return { ok: true };
       }
       if (input.event === "encoder-failed") {
-        clearReservation(slot.streamKey, input.streamEpoch);
+        stopBrowserFrameSubscription(slot);
         dispatchFsm(connSlot, slot, { type: "encoder-failed", codec: input.codec, reason: input.reason });
         return { ok: true };
       }
@@ -1115,14 +1497,31 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
       return { ok: true };
     },
 
-    clearTabCapture(streamKey, streamEpoch) {
-      clearReservation(streamKey, streamEpoch);
+    ackFrame(input) {
+      if (disposed || !inFlightRawFrame) return { ok: true };
+      if (
+        inFlightRawFrame.streamKey !== input.streamKey
+        || inFlightRawFrame.streamEpoch !== input.streamEpoch
+        || inFlightRawFrame.frameSeq !== input.frameSeq
+      ) {
+        return { ok: true };
+      }
+      const binding = streamKeyIndex.get(input.streamKey);
+      if (!binding) {
+        clearInFlightRawFrame();
+        return { ok: true };
+      }
+      const { connSlot, slot } = binding;
+      const sub = slot.browserSub;
+      if (!sub || sub.subGen !== inFlightRawFrame.subGen || !isSubscriptionAuthorized(connSlot, slot, sub)) {
+        clearInFlightRawFrame();
+        if (sub) stopBrowserFrameSubscription(slot);
+        drainPendingRawFrames();
+        return { ok: true };
+      }
+      clearInFlightRawFrame();
+      drainPendingRawFrames();
       return { ok: true };
-    },
-
-    isTabCaptureReservationActive() {
-      pruneReservations();
-      return tabCaptureReservations.size > 0;
     },
 
     onBrowserWatchChanged(origin, viewId, watching) {
@@ -1132,8 +1531,11 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
       const slot = connSlot.targets.get(targetMapKey("browser", viewId));
       if (!slot) return;
       if (!watching) {
-        // 감시가 철회되면 단기 탭 캡처 예약과 활성 캡처를 즉시 중지한다.
+        // 감시가 철회되면 활성 캡처를 즉시 중지하고, 추후 감시 재승인 시 재개할 수 있게 표시한다.
         stopTargetActivity(connSlot, slot);
+        if (slot.fsm.status === "live" && slot.fsm.mode !== "jpeg" && slot.fsm.viewerCount > 0) {
+          slot.waitingBrowserWatch = true;
+        }
         return;
       }
       if (slot.waitingBrowserWatch && slot.fsm.status === "live" && slot.fsm.mode !== "jpeg" && slot.fsm.viewerCount > 0) {
@@ -1181,7 +1583,7 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
       if (disposed) return;
       disposed = true;
       clearCapabilityWaitTimer();
-      tabCaptureReservations.clear();
+      clearInFlightRawFrame();
       for (const connSlot of [...managedSlots.values()]) {
         teardownConnectionSlot(connSlot);
       }

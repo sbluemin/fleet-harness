@@ -45,6 +45,25 @@ export interface BridgeStreamSenderSendPacketInput {
   readonly packet: Uint8Array;
 }
 
+export interface BridgeStreamSenderAckFrameInput {
+  readonly streamKey: string;
+  readonly streamEpoch: number;
+  readonly frameSeq: number;
+}
+
+export interface BridgeStreamSenderRawFrame {
+  readonly streamKey: string;
+  readonly streamEpoch: number;
+  readonly frameSeq: number;
+  readonly width: number;
+  readonly height: number;
+  readonly timestampUs: number;
+  readonly pixelFormat: "BGRA";
+  readonly bgra: Uint8Array;
+  readonly cssWidth?: number;
+  readonly cssHeight?: number;
+}
+
 export type BridgeStreamSenderTargetEvent =
   | {
       readonly streamKey: string;
@@ -75,8 +94,6 @@ export type BridgeStreamSenderCommand =
       readonly streamEpoch: number;
       readonly codec: RemoteStreamVideoCodec;
       readonly quality: RemoteStreamQuality;
-      /** Short-lived Electron `webContents.getMediaSourceId` bound to mainFrame (browser tab only). */
-      readonly mediaSourceId?: string;
       readonly cssWidth?: number;
       readonly cssHeight?: number;
     }
@@ -89,7 +106,6 @@ export type BridgeStreamSenderCommand =
       readonly streamEpoch: number;
       readonly quality: RemoteStreamQuality;
       readonly reason: RemoteStreamFallbackReason;
-      readonly mediaSourceId?: string;
       readonly cssWidth?: number;
       readonly cssHeight?: number;
     }
@@ -188,15 +204,24 @@ function validateReportTargetEventArgs(raw: unknown): BridgeStreamSenderTargetEv
   return null;
 }
 
-function validateClearTabCaptureArgs(
-  raw: unknown,
-): { readonly streamKey: string; readonly streamEpoch?: number } | null {
-  if (!isPlainRecord(raw) || !isValidStreamKey(raw.streamKey)) return null;
-  if (raw.streamEpoch !== undefined) {
-    if (!isNonNegativeSafeInt(raw.streamEpoch)) return null;
-    return { streamKey: raw.streamKey, streamEpoch: raw.streamEpoch };
+function isPositiveSafeInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
+}
+
+function validateAckFrameArgs(raw: unknown): BridgeStreamSenderAckFrameInput | null {
+  if (
+    !isPlainRecord(raw)
+    || !isValidStreamKey(raw.streamKey)
+    || !isNonNegativeSafeInt(raw.streamEpoch)
+    || !isPositiveSafeInt(raw.frameSeq)
+  ) {
+    return null;
   }
-  return { streamKey: raw.streamKey };
+  return {
+    streamKey: raw.streamKey,
+    streamEpoch: raw.streamEpoch,
+    frameSeq: raw.frameSeq,
+  };
 }
 
 function defineStreamSenderAction<TName extends string, TArgs, TResult>(
@@ -261,16 +286,16 @@ export const STREAM_SENDER_BRIDGE_ACTIONS = {
     allowedRoles: ["main"],
     validate: validateReportTargetEventArgs,
   }),
-  clearTabCapture: defineStreamSenderAction<
-    "streamSender.clearTabCapture",
-    { readonly streamKey: string; readonly streamEpoch?: number },
+  ackFrame: defineStreamSenderAction<
+    "streamSender.ackFrame",
+    BridgeStreamSenderAckFrameInput,
     { readonly ok: true }
   >({
-    name: "streamSender.clearTabCapture",
-    budget: { capacity: 20, refillPerSecond: 5 },
+    name: "streamSender.ackFrame",
+    budget: { capacity: 120, refillPerSecond: 60 },
     detachedAllowed: false,
     allowedRoles: ["main"],
-    validate: validateClearTabCaptureArgs,
+    validate: validateAckFrameArgs,
   }),
 } as const;
 
@@ -280,4 +305,9 @@ export const STREAM_SENDER_BRIDGE_EVENTS = {
     "streamSenderCommand",
     BridgeStreamSenderCommand
   >("streamSender.command", "streamSenderCommand"),
+  "streamSender.frame": defineStreamSenderEvent<
+    "streamSender.frame",
+    "streamSenderFrame",
+    BridgeStreamSenderRawFrame
+  >("streamSender.frame", "streamSenderFrame"),
 } as const;
