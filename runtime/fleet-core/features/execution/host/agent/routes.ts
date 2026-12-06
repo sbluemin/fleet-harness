@@ -637,13 +637,13 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
       }
       const body = await ctx.host.http.readJsonBody<{ readonly objectiveId?: unknown; readonly channel?: unknown }>(req);
       if (typeof body?.objectiveId !== "string") {
-        ctx.host.http.writeJson(res, 400, { error: "terminal_session_not_found" });
+        ctx.host.http.writeJson(res, 400, { error: "chat_session_not_found" });
         return true;
       }
       if (ctx.host.objectiveRecords.isTransitioning?.(body.objectiveId)) { ctx.host.http.writeJson(res, 409, { error: "objectiveRecord_busy" }); return true; }
       const objectiveRecord = ctx.host.objectiveRecords.get(body.objectiveId);
       if (!objectiveRecord) {
-        ctx.host.http.writeJson(res, 404, { error: "terminal_session_not_found" });
+        ctx.host.http.writeJson(res, 404, { error: "chat_session_not_found" });
         return true;
       }
       if (body?.channel === "chat") {

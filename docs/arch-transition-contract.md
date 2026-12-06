@@ -752,7 +752,7 @@ Legacy shell-document compatibility (`fleet-web/src/compat/desktop-legacy/`, `fl
 
 What remains in force for current shells and always-latest Console installs:
 
-- **Published dist shell protocol and Node floor:** `@dotobokuri/fleet-console` keeps its exact `./desktop-protocol`, `./access-protocol`, and `./cli` export sets (`verify-desktop-protocol-compatibility.mjs`) and stays runnable on Node 22.23.1 (`pnpm check:old-shell-node-floor`).
+- **Published dist shell protocol and Node floor:** `@dotobokuri/fleet-console` keeps its published `./desktop-protocol`, `./access-protocol`, and `./cli` entry points. `verify-desktop-protocol-compatibility.mjs` checks the exact runtime and declaration exports of `./desktop-protocol`; `pnpm check:old-shell-node-floor` keeps the Console runnable on Node 22.23.1.
 - **Current Desktop shell, lifecycle, Fleet Browser, and Computer Use channels:** `console.lock`, `GET /api/v1/health`, `GET /api/v1/status`, `POST /api/v1/lifecycle/stop`, `POST /api/v1/updates/apply`, `/api/v1/desktop/{shell,theme,update,shell-update,browser,unified-sidebar}`, `/api/v1/browser/*` current chrome/viewer routes, and `/api/v1/computer-use/*` stay supported for the current Desktop shell.
 - **Current remote pairing and roster:** `POST /api/v1/join`, `/api/v1/contract`, `/api/v1/remote-hosts`, `/api/v1/local-consoles`, `/api/v1/console-roster`, `/api/v1/access-links`, and paired-device management stay supported under the current session and pairing model ([section 7.1](#71-remote-attach-credentials-flow-and-signals)).
 
