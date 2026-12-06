@@ -88,7 +88,7 @@ const REDUCED_TRANSITION_MS = 180;
 // 기기 선호 8키 (`storage.device`)
 const SOUND_MUTED_STORAGE_KEY = "fleet.theWorld.soundMuted.v1";
 const BGM_ENABLED_STORAGE_KEY = "fleet.theWorld.bgmEnabled.v1";
-const WEATHER_MODE_STORAGE_KEY = "fleet.theWorld.weatherMode.v1";
+const WEATHER_MODE_STORAGE_KEY = "fleet.theWorld.weatherMode.v2";
 const ADMIRAL_STYLE_STORAGE_KEY = "fleet.theWorld.admiralStyle.v2";
 const AURORA_ENABLED_STORAGE_KEY = "fleet.theWorld.auroraEnabled.v1";
 const AMBIENT_CHAT_COLLAPSED_STORAGE_KEY = "fleet.theWorld.ambientChatCollapsed.v1";
@@ -132,7 +132,7 @@ interface DeviceWorldPrefs {
 const DEFAULT_DEVICE_PREFS: DeviceWorldPrefs = {
   soundMuted: false,
   bgmEnabled: false,
-  weatherMode: "clear",
+  weatherMode: "snow",
   admiralStyle: { tone: "amber", hat: "admiral", cape: "starlight", trail: "stardust" },
   auroraEnabled: true,
   ambientChatCollapsed: false,
@@ -585,9 +585,9 @@ function persistVillageBiomes(biomes: Readonly<Record<string, WorldVillageBiome>
 function readInitialWeatherMode(store: KeyValueStore | null): WorldWeatherMode {
   try {
     const raw = store?.get(WEATHER_MODE_STORAGE_KEY) ?? null;
-    return isWeatherMode(raw) ? raw : "clear";
+    return isWeatherMode(raw) ? raw : DEFAULT_DEVICE_PREFS.weatherMode;
   } catch {
-    return "clear";
+    return DEFAULT_DEVICE_PREFS.weatherMode;
   }
 }
 
