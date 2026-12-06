@@ -9,6 +9,7 @@ import {
 } from "../bridge-client.js";
 import type {
   DesktopCompanionControls,
+  DesktopCompanionShortcutState,
   DeviceStorage,
   ManagedConsoleControls,
   ManagedServerState,
@@ -263,11 +264,21 @@ export function createShellSlot(
   };
 
   const companionEnabled = createSlotValue<boolean>(bootstrap.companion?.enabled === true);
+  const defaultShortcut: DesktopCompanionShortcutState = bootstrap.companion?.shortcut ?? {
+    enabled: true,
+    accelerator: "Alt+Shift+M",
+    status: bootstrap.companion?.enabled ? "registered" : "disabled",
+  };
+  const companionShortcut = createSlotValue<DesktopCompanionShortcutState>(defaultShortcut);
   const unsubCompanionState = bridge.on.companionStateChanged((next) => {
     companionEnabled.set(next.enabled === true);
+    if (next.shortcut) {
+      companionShortcut.set(next.shortcut);
+    }
   });
   const companion: DesktopCompanionControls = {
     enabled: companionEnabled,
+    shortcut: companionShortcut,
     enter() { void bridge.companion.enter().catch(() => undefined); },
     setEnabled(enabled) {
       const normalized = enabled === true;
@@ -276,11 +287,36 @@ export function createShellSlot(
       void bridge.companion.setEnabled({ enabled: normalized }).then(
         (snapshot) => {
           companionEnabled.set(snapshot.enabled === true);
+          if (snapshot.shortcut) companionShortcut.set(snapshot.shortcut);
         },
         () => {
           companionEnabled.set(previous);
         },
       );
+    },
+    setShortcut(input) {
+      const previous = companionShortcut.get();
+      companionShortcut.set({
+        enabled: input.enabled ?? previous.enabled,
+        accelerator: input.accelerator ?? previous.accelerator,
+        status: previous.status,
+      });
+      void bridge.companion.setShortcut(input).then(
+        (snapshot) => {
+          if (snapshot.shortcut) companionShortcut.set(snapshot.shortcut);
+        },
+        () => {
+          companionShortcut.set(previous);
+        },
+      );
+    },
+    summonChat() {
+      void bridge.companion.summonChat().catch(() => undefined);
+    },
+    onFocusCommodore(listener) {
+      return bridge.on.companionFocusCommodore(({ commodoreId, objectiveId, connectionId }) => {
+        listener(commodoreId ?? null, objectiveId ?? null, connectionId ?? null);
+      });
     },
   };
 

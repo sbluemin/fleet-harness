@@ -1432,6 +1432,14 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       // computerUse 실험 토글은 listObjectiveUse 의 computer 배열을 바꾼다. 끄면 기다리던 허용 요청은
       // 브로커 순찰이 거둔다. 런치 주입은 다음 자식 런치부터 이 값을 따른다(computer-use/host/mcp.ts).
       scheduleObjectiveUseBroadcast();
+      // 외부 PUT /api/v1/settings/global 포함 모든 실험 변경을 열린 화면(숨긴 데스크톱 메인 포함)에 즉시 알린다.
+      if (objectiveRecordSseSubscribers.size > 0) {
+        const frame = encodeSseData("settings:experiments", { experiments: next });
+        for (const subscriber of objectiveRecordSseSubscribers) {
+          if (subscriber.res.destroyed) continue;
+          writeObjectiveSse(subscriber, frame);
+        }
+      }
     },
     onRemoteAccessChanged: (change) => reconcileRemoteAccess(change),
   });

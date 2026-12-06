@@ -150,16 +150,20 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
     };
     const fake = createMemoryCompanionChatBridge(bootstrapOverrides);
 
-    const captured: { options: CompanionChatOptions | null } = { options: null };
+    const captured: { options: CompanionChatOptions | null; openExternal: ((url: string) => void) | null } = {
+      options: null,
+      openExternal: null,
+    };
     const targetUpdates: CompanionChatTarget[] = [];
     const themeUpdates: Array<"dark" | "light"> = [];
     const localeUpdates: string[] = [];
     let unmounted = false;
 
     const mockMount = vi.fn(
-      (_el: HTMLElement, slots: unknown, options: CompanionChatOptions): CompanionChatHandle => {
+      (_el: HTMLElement, slots: { readonly shell: { readonly openExternal: (url: string) => void } }, options: CompanionChatOptions): CompanionChatHandle => {
         expect(slots).toBeTruthy();
         captured.options = options;
+        captured.openExternal = slots.shell.openExternal;
         return {
           setTarget: (next) => { targetUpdates.push(next); },
           setTheme: (theme) => { themeUpdates.push(theme); },
@@ -174,6 +178,10 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
       fetch: vi.fn(async () => new Response("{}", { status: 503 })) as unknown as typeof globalThis.fetch,
       targetWindow: null,
     });
+
+    // V1: initial bootstrap theme is applied synchronously to documentElement.
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(document.documentElement.style.colorScheme).toBe("dark");
 
     // Initial selection is recovered from bootstrap even before any companionChatTargetChanged arrives.
     expect(captured.options?.initialTarget).toEqual({
@@ -206,6 +214,7 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
       {
         open: true,
         commodoreId: COMMODORE_B,
+        connectionId: "home",
         displayLabel: "Beta",
         anchor: { x: 400, y: 220 },
       },
@@ -215,14 +224,133 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
     fake.emitLocaleChanged("ko");
     expect(themeUpdates).toEqual(["light"]);
     expect(localeUpdates).toEqual(["ko"]);
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(document.documentElement.style.colorScheme).toBe("light");
 
-    // Close & optional openMainWindow delegate to least-privilege companion IPC.
+    // Close, optional openMainWindow, openExternal, and selectCommodore delegate to companion IPC.
     captured.options?.onClose();
     captured.options?.onOpenMainWindow?.(COMMODORE_B);
+    captured.openExternal?.("https://example.com/pr/1");
+    captured.options?.onSelectCommodore?.(COMMODORE_B, "Beta");
     expect(fake.closeCalls).toBe(1);
     expect(fake.openMainWindowCalls).toEqual([{ commodoreId: COMMODORE_B }]);
+    expect(fake.openExternalCalls).toEqual([{ url: "https://example.com/pr/1" }]);
+    expect(fake.selectCommodoreCalls).toEqual([{ commodoreId: COMMODORE_B, displayLabel: "Beta" }]);
 
     handle.unmount();
     expect(unmounted).toBe(true);
+  });
+
+  it("maintains dynamic multi-connection slots (Home + Remote + WSL), enforces allowlist, and forwards connectionId/openAsk/cycleAttention", async () => {
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+
+    const fake = createMemoryCompanionChatBridge({
+      homeConnectionId: "home",
+      connections: [
+        { id: "home", kind: "home", label: "macOS local" },
+        { id: "wsl-ubuntu", kind: "wsl", label: "Ubuntu" },
+      ],
+      open: true,
+      commodoreId: COMMODORE_A,
+      connectionId: "wsl-ubuntu",
+      displayLabel: "WSL Alpha",
+      openAsk: true,
+    });
+
+    const captured: {
+      slots: { readonly connections: { readonly all: { get(): readonly { readonly id: string }[] } } } | null;
+      options: CompanionChatOptions | null;
+    } = { slots: null, options: null };
+    const targetUpdates: CompanionChatTarget[] = [];
+    const metaUpdates: Array<Record<string, unknown>> = [];
+
+    const mockMount = vi.fn(
+      (_el: HTMLElement, slots: { readonly connections: { readonly all: { get(): readonly { readonly id: string }[] } } }, options: CompanionChatOptions): CompanionChatHandle => {
+        captured.slots = slots;
+        captured.options = options;
+        return {
+          setTarget: (next) => { targetUpdates.push(next); },
+          setTheme: () => undefined,
+          setLocale: () => undefined,
+          setConnectionMeta: (meta) => { metaUpdates.push(meta); },
+          unmount: () => undefined,
+        };
+      },
+    );
+
+    const handle = mountDesktopCompanionChat(root, fake.bridge, {
+      mountCompanionChat: mockMount,
+      fetch: vi.fn(async () => new Response("{}", { status: 503 })) as unknown as typeof globalThis.fetch,
+      targetWindow: null,
+    });
+
+    expect(captured.slots?.connections.all.get().map((c) => c.id)).toEqual(["home", "wsl-ubuntu"]);
+    expect(captured.options?.initialTarget).toEqual({
+      open: true,
+      commodoreId: COMMODORE_A,
+      connectionId: "wsl-ubuntu",
+      displayLabel: "WSL Alpha",
+      anchor: null,
+      openAsk: true,
+    });
+    expect(captured.options?.connectionMetaById).toEqual({
+      home: { kind: "home", label: "macOS local" },
+      "wsl-ubuntu": { kind: "wsl", label: "Ubuntu" },
+    });
+
+    // Unapproved connectionId is still rejected.
+    fake.emitTargetChanged({
+      open: true,
+      commodoreId: COMMODORE_B,
+      connectionId: "unapproved-remote",
+      displayLabel: "Blocked",
+    });
+    expect(targetUpdates).toEqual([]);
+
+    // Dynamic stateChanged adds a newly approved remote connection and updates metadata.
+    fake.emitStateChanged({
+      homeConnectionId: "home",
+      connections: [
+        { id: "home", kind: "home", label: "macOS local" },
+        { id: "wsl-ubuntu", kind: "wsl", label: "Ubuntu" },
+        { id: "remote-lab", kind: "remote", label: "Lab Server" },
+      ],
+    });
+    expect(captured.slots?.connections.all.get().map((c) => c.id)).toEqual(["home", "wsl-ubuntu", "remote-lab"]);
+    expect(metaUpdates).toHaveLength(1);
+
+    // Target change to newly approved remote server with openAsk=true is accepted.
+    fake.emitTargetChanged({
+      open: true,
+      commodoreId: COMMODORE_B,
+      connectionId: "remote-lab",
+      displayLabel: "Lab Beta",
+      openAsk: true,
+    });
+    expect(targetUpdates).toEqual([
+      {
+        open: true,
+        commodoreId: COMMODORE_B,
+        connectionId: "remote-lab",
+        displayLabel: "Lab Beta",
+        anchor: null,
+        openAsk: true,
+      },
+    ]);
+
+    // Callbacks forward connectionId and cycleAttention to bridge IPC.
+    captured.options?.onSelectCommodore?.(COMMODORE_B, "Lab Beta", "remote-lab");
+    captured.options?.onOpenMainWindow?.(COMMODORE_B, "obj-1", "remote-lab");
+    captured.options?.onCycleAttention?.();
+    expect(fake.selectCommodoreCalls).toEqual([
+      { commodoreId: COMMODORE_B, connectionId: "remote-lab", displayLabel: "Lab Beta" },
+    ]);
+    expect(fake.openMainWindowCalls).toEqual([
+      { connectionId: "remote-lab", commodoreId: COMMODORE_B, objectiveId: "obj-1" },
+    ]);
+    expect(fake.cycleAttentionCalls).toBe(1);
+
+    handle.unmount();
   });
 });

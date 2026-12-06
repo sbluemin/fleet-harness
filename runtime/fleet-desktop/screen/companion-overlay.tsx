@@ -1,3 +1,4 @@
+import "@fleet-console/screen/theme.css";
 import "./companion-overlay.css";
 
 import {
@@ -9,11 +10,18 @@ import {
 import {
   mountCompanionOverlay,
   type Companion3dRuntimeHandle,
+  type CompanionActorPerfEntry,
+  type CompanionActorPositionChange,
+  type CompanionAnchorPoint,
+  type CompanionConnectionDescriptor,
   type CompanionHostTransport,
   type CompanionOverlayMountHandle,
   type CompanionRoamConfig,
+  type CompanionSavedActorPosition,
   type CompanionWorkArea,
 } from "@fleet-console/screen/companion";
+
+const MAX_NEARBY_ANCHORS = 32;
 
 export interface CompanionOverlayBootstrapData {
   readonly document: "companion-overlay";
@@ -21,22 +29,29 @@ export interface CompanionOverlayBootstrapData {
   readonly locale: string;
   readonly theme: "dark" | "light";
   readonly enabled: boolean;
+  readonly snoozed?: boolean | undefined;
   readonly mainWindowVisible: boolean;
   readonly homeConnectionId: string | null;
+  readonly connections?: readonly CompanionConnectionDescriptor[] | undefined;
   readonly workArea: CompanionWorkArea;
   readonly chatOpen: boolean;
   readonly selectedCommodoreId: string | null;
+  readonly selectedConnectionId?: string | null | undefined;
   readonly overlayVisible?: boolean | undefined;
   readonly commodoreGifts?: WorldCommodoreGifts | undefined;
+  readonly actorPositions?: Readonly<Record<string, CompanionSavedActorPosition>> | undefined;
 }
 
 export interface CompanionStateChangedPayload {
   readonly enabled: boolean;
+  readonly snoozed?: boolean | undefined;
   readonly overlayVisible: boolean;
   readonly mainWindowVisible: boolean;
   readonly homeConnectionId: string | null;
+  readonly connections?: readonly CompanionConnectionDescriptor[] | undefined;
   readonly chatOpen: boolean;
   readonly selectedCommodoreId: string | null;
+  readonly selectedConnectionId?: string | null | undefined;
 }
 
 export interface CompanionDisplayChangedPayload {
@@ -49,6 +64,19 @@ export interface CompanionChatTargetChangedPayload {
   readonly connectionId: string | null;
   readonly anchor?: { readonly x: number; readonly y: number } | null | undefined;
   readonly displayLabel?: string | null | undefined;
+  readonly openAsk?: boolean | undefined;
+}
+
+export interface CompanionSummonRequestedPayload {
+  readonly lastCommodoreId: string | null;
+  readonly lastConnectionId?: string | null | undefined;
+  readonly cycle?: boolean | undefined;
+  readonly excludeCommodoreId?: string | null | undefined;
+  readonly excludeConnectionId?: string | null | undefined;
+}
+
+export interface CompanionLayoutCommandPayload {
+  readonly command: "gather-to-edge" | "reset-positions";
 }
 
 export type CompanionPointerChangedPayload =
@@ -61,9 +89,16 @@ export interface CompanionOverlayBridgeApi {
     readonly setPointerPassthrough: (args: { readonly passthrough: boolean }) => Promise<unknown>;
     readonly selectCommodore: (args: {
       readonly commodoreId: string;
+      readonly connectionId?: string | undefined;
       readonly anchor: { readonly x: number; readonly y: number };
+      readonly nearbyAnchors?: readonly CompanionAnchorPoint[] | undefined;
       readonly displayLabel?: string | undefined;
+      readonly openAsk?: boolean | undefined;
     }) => Promise<unknown>;
+    readonly saveActorPosition?: ((args: CompanionActorPositionChange) => Promise<unknown>) | undefined;
+    readonly setSnoozed?: ((args: { readonly snoozed: boolean }) => Promise<unknown>) | undefined;
+    readonly gatherToEdge?: ((args?: Record<string, never>) => Promise<unknown>) | undefined;
+    readonly resetPositions?: ((args?: Record<string, never>) => Promise<unknown>) | undefined;
   };
   readonly on: {
     readonly companionStateChanged?: ((listener: (payload: CompanionStateChangedPayload) => void) => () => void) | undefined;
@@ -74,6 +109,8 @@ export interface CompanionOverlayBridgeApi {
     readonly companionCommodoreGiftsChanged?: ((listener: (payload: { readonly commodoreGifts: WorldCommodoreGifts }) => void) => () => void) | undefined;
     readonly companionAppearanceInvalidated?: ((listener: (payload: { readonly kind: CompanionAppearanceInvalidationKind }) => void) => () => void) | undefined;
     readonly companionPointerChanged?: ((listener: (payload: CompanionPointerChangedPayload) => void) => () => void) | undefined;
+    readonly companionSummonRequested?: ((listener: (payload: CompanionSummonRequestedPayload) => void) => () => void) | undefined;
+    readonly companionLayoutCommand?: ((listener: (payload: CompanionLayoutCommandPayload) => void) => () => void) | undefined;
   };
 }
 
@@ -128,6 +165,53 @@ function applyDocumentMeta(theme: "dark" | "light", locale: string): void {
   document.documentElement.setAttribute("lang", locale);
 }
 
+function actorMatchesTarget(
+  actor: CompanionActorPerfEntry,
+  commodoreId: string | null | undefined,
+  connectionId: string | null | undefined,
+): boolean {
+  if (!commodoreId || actor.commodoreId !== commodoreId) return false;
+  if (connectionId && actor.connectionId !== connectionId) return false;
+  return true;
+}
+
+function isAttentionActor(actor: CompanionActorPerfEntry): boolean {
+  return actor.askCount > 0 || (actor.approvalCount ?? 0) > 0 || actor.needsAttention;
+}
+
+export function selectSummonTargetActor(
+  entries: readonly CompanionActorPerfEntry[],
+  payload: CompanionSummonRequestedPayload,
+): CompanionActorPerfEntry | null {
+  if (entries.length === 0) return null;
+
+  if (payload.cycle === true) {
+    const attention = entries.filter(isAttentionActor);
+    const pool = attention.length > 0 ? attention : entries;
+    const excludedIdx = pool.findIndex((actor) =>
+      actorMatchesTarget(actor, payload.excludeCommodoreId, payload.excludeConnectionId),
+    );
+    if (excludedIdx >= 0 && pool.length > 1) {
+      return pool[(excludedIdx + 1) % pool.length]!;
+    }
+    const nonExcluded = pool.find(
+      (actor) => !actorMatchesTarget(actor, payload.excludeCommodoreId, payload.excludeConnectionId),
+    );
+    return nonExcluded ?? pool[0] ?? null;
+  }
+
+  return (
+    entries.find((actor) => actor.askCount > 0)
+    ?? entries.find((actor) => (actor.approvalCount ?? 0) > 0)
+    ?? entries.find((actor) => actor.needsAttention)
+    ?? (payload.lastCommodoreId
+      ? entries.find((actor) => actorMatchesTarget(actor, payload.lastCommodoreId, payload.lastConnectionId))
+      : undefined)
+    ?? entries[0]
+    ?? null
+  );
+}
+
 export function resolveCompanionOverlayBridge(): CompanionOverlayBridgeApi {
   const raw = (window as unknown as { readonly fleetDesktop?: unknown }).fleetDesktop;
   if (!isCompanionOverlayBridge(raw)) {
@@ -173,9 +257,10 @@ export function mountCompanionOverlayDocument(
   const initialTheme: "dark" | "light" = bootstrap.theme === "light" ? "light" : "dark";
   const initialLocale = typeof bootstrap.locale === "string" && bootstrap.locale.length > 0 ? bootstrap.locale : "ko";
   const initialVisible = typeof bootstrap.overlayVisible === "boolean"
-    ? bootstrap.enabled && bootstrap.overlayVisible
-    : bootstrap.enabled;
+    ? bootstrap.enabled && bootstrap.overlayVisible && bootstrap.snoozed !== true
+    : bootstrap.enabled && bootstrap.snoozed !== true;
   const initialSelectedId = bootstrap.chatOpen ? bootstrap.selectedCommodoreId : null;
+  const initialSelectedConnectionId = bootstrap.chatOpen ? (bootstrap.selectedConnectionId ?? bootstrap.homeConnectionId) : null;
   const initialCommodoreGifts = sanitizeWorldCommodoreGifts(bootstrap.commodoreGifts);
 
   applyDocumentMeta(initialTheme, initialLocale);
@@ -183,22 +268,65 @@ export function mountCompanionOverlayDocument(
   // 초기 상태는 빈 영역 클릭 통과(passthrough: true)로 동기화한다.
   void bridge.companion.setPointerPassthrough({ passthrough: true }).catch(() => {});
 
+  let runtimeRef: Companion3dRuntimeHandle | null = null;
+  let summonRetryTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const tryFulfillSummon = (payload: CompanionSummonRequestedPayload, remainingRetries: number): void => {
+    if (summonRetryTimer !== null) {
+      clearTimeout(summonRetryTimer);
+      summonRetryTimer = null;
+    }
+    const entries = runtimeRef?.getPerfStats().actors ?? [];
+    if (entries.length === 0) {
+      if (remainingRetries > 0) {
+        summonRetryTimer = setTimeout(() => {
+          summonRetryTimer = null;
+          tryFulfillSummon(payload, remainingRetries - 1);
+        }, 80);
+      }
+      return;
+    }
+    const chosen = selectSummonTargetActor(entries, payload);
+    if (!chosen) return;
+    const nearbyAnchors: CompanionAnchorPoint[] = [];
+    for (let i = 0; i < entries.length; i += 1) {
+      const other = entries[i]!;
+      if (other.connectionId === chosen.connectionId && other.commodoreId === chosen.commodoreId) continue;
+      nearbyAnchors.push({ x: Math.round(other.hitX), y: Math.round(other.hitY) });
+      if (nearbyAnchors.length >= MAX_NEARBY_ANCHORS) break;
+    }
+    void bridge.companion.selectCommodore({
+      commodoreId: chosen.commodoreId,
+      connectionId: chosen.connectionId,
+      anchor: { x: Math.round(chosen.hitX), y: Math.round(chosen.hitY) },
+      nearbyAnchors,
+      displayLabel: chosen.name,
+      openAsk: chosen.askCount > 0,
+    }).catch(() => {});
+  };
+
   const mount = mountCompanionOverlay(
     rootEl,
     {
       homeConnectionId: bootstrap.homeConnectionId,
+      connections: bootstrap.connections,
       workArea: normalizeWorkArea(bootstrap.workArea),
       visible: initialVisible,
       theme: initialTheme,
       locale: initialLocale,
       selectedCommodoreId: initialSelectedId,
+      selectedConnectionId: initialSelectedConnectionId,
       commodoreGifts: initialCommodoreGifts,
+      actorPositions: bootstrap.actorPositions,
     },
     {
       transport,
       initialRoamDelayMs: options.initialRoamDelayMs,
       roamConfig: options.roamConfig,
-      onRuntimeReady: options.onRuntimeReady,
+      onRuntimeReady: (runtime) => {
+        runtimeRef = runtime;
+        options.onRuntimeReady?.(runtime);
+      },
       callbacks: {
         onPointerPassthroughChange(passthrough) {
           void bridge.companion.setPointerPassthrough({ passthrough }).catch(() => {});
@@ -206,9 +334,34 @@ export function mountCompanionOverlayDocument(
         onSelectCommodore(selection) {
           void bridge.companion.selectCommodore({
             commodoreId: selection.commodoreId,
+            connectionId: selection.connectionId,
             anchor: { x: selection.anchor.x, y: selection.anchor.y },
+            nearbyAnchors: selection.nearbyAnchors,
             displayLabel: selection.displayLabel,
+            openAsk: selection.openAsk,
           }).catch(() => {});
+        },
+        onActorPositionChange(change) {
+          void bridge.companion.saveActorPosition?.({
+            commodoreId: change.commodoreId,
+            connectionId: change.connectionId,
+            xRatio: change.xRatio,
+            yRatio: change.yRatio,
+            snappedEdge: change.snappedEdge,
+          }).catch(() => {});
+        },
+        ...(typeof bridge.companion.setSnoozed === "function"
+          ? {
+              onSnooze() {
+                void bridge.companion.setSnoozed?.({ snoozed: true }).catch(() => {});
+              },
+            }
+          : {}),
+        onGatherToEdge() {
+          void bridge.companion.gatherToEdge?.({}).catch(() => {});
+        },
+        onResetPositions() {
+          void bridge.companion.resetPositions?.({}).catch(() => {});
         },
       },
     },
@@ -220,9 +373,11 @@ export function mountCompanionOverlayDocument(
     cleanups.push(
       bridge.on.companionStateChanged((payload) => {
         mount.update({
-          visible: payload.enabled && payload.overlayVisible,
+          visible: payload.enabled && payload.overlayVisible && payload.snoozed !== true,
           homeConnectionId: payload.homeConnectionId,
+          ...(payload.connections !== undefined ? { connections: payload.connections } : {}),
           selectedCommodoreId: payload.chatOpen ? payload.selectedCommodoreId : null,
+          selectedConnectionId: payload.chatOpen ? (payload.selectedConnectionId ?? payload.homeConnectionId) : null,
         });
       }),
     );
@@ -243,6 +398,7 @@ export function mountCompanionOverlayDocument(
       bridge.on.companionChatTargetChanged((payload) => {
         mount.update({
           selectedCommodoreId: payload.open ? payload.commodoreId : null,
+          selectedConnectionId: payload.open ? payload.connectionId : null,
         });
       }),
     );
@@ -309,6 +465,36 @@ export function mountCompanionOverlayDocument(
     );
   }
 
+  if (typeof bridge.on.companionSummonRequested === "function") {
+    cleanups.push(
+      bridge.on.companionSummonRequested((payload) => {
+        const normalized: CompanionSummonRequestedPayload = isRecord(payload)
+          ? {
+              lastCommodoreId: typeof payload.lastCommodoreId === "string" ? payload.lastCommodoreId : null,
+              lastConnectionId: typeof payload.lastConnectionId === "string" ? payload.lastConnectionId : null,
+              cycle: payload.cycle === true,
+              excludeCommodoreId: typeof payload.excludeCommodoreId === "string" ? payload.excludeCommodoreId : null,
+              excludeConnectionId: typeof payload.excludeConnectionId === "string" ? payload.excludeConnectionId : null,
+            }
+          : { lastCommodoreId: null };
+        tryFulfillSummon(normalized, 18);
+      }),
+    );
+  }
+
+  if (typeof bridge.on.companionLayoutCommand === "function") {
+    cleanups.push(
+      bridge.on.companionLayoutCommand((payload) => {
+        if (!isRecord(payload)) return;
+        if (payload.command === "gather-to-edge") {
+          mount.gatherToEdge();
+        } else if (payload.command === "reset-positions") {
+          mount.resetPositions();
+        }
+      }),
+    );
+  }
+
   let disposed = false;
 
   return {
@@ -316,12 +502,16 @@ export function mountCompanionOverlayDocument(
     dispose() {
       if (disposed) return;
       disposed = true;
+      if (summonRetryTimer !== null) {
+        clearTimeout(summonRetryTimer);
+        summonRetryTimer = null;
+      }
+      runtimeRef = null;
       for (const off of cleanups) {
         try { off(); } catch { /* ignore */ }
       }
       cleanups.length = 0;
       mount.unmount();
-      void bridge.companion.setPointerPassthrough({ passthrough: true }).catch(() => {});
     },
   };
 }

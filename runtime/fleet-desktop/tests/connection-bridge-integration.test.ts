@@ -661,9 +661,12 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.chatTargetChanged",
       "companion.commodoreGiftsChanged",
       "companion.displayChanged",
+      "companion.focusCommodore",
+      "companion.layoutCommand",
       "companion.localeChanged",
       "companion.pointerChanged",
       "companion.stateChanged",
+      "companion.summonRequested",
       "companion.themeChanged",
       "connections.changed",
       "connections.externalAdd",
@@ -718,12 +721,20 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "chrome.setViewport",
       "chrome.suggest",
       "companion.closeChat",
+      "companion.cycleAttention",
       "companion.enter",
+      "companion.gatherToEdge",
       "companion.getState",
+      "companion.openExternal",
       "companion.openMainWindow",
+      "companion.resetPositions",
+      "companion.saveActorPosition",
       "companion.selectCommodore",
       "companion.setEnabled",
       "companion.setPointerPassthrough",
+      "companion.setShortcut",
+      "companion.setSnoozed",
+      "companion.summonChat",
       "connections.add",
       "connections.cancelRelay",
       "connections.forget",
@@ -1363,7 +1374,9 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     // Trigger remaining shell & companion actions and push topics.
     await callAction("companion.getState", {});
     await callAction("companion.setEnabled", { enabled: true });
+    await callAction("companion.setShortcut", { enabled: true, accelerator: "Alt+Shift+M" });
     await callAction("companion.enter", {});
+    await callAction("companion.summonChat", {});
     clockMs += 5_000;
     exercisedActions.add("companion.setPointerPassthrough");
     const passthroughResult = await ipc.invokeCall(
@@ -1373,6 +1386,54 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       { passthrough: false },
     );
     documentBoundSamples.push({ label: "action:companion.setPointerPassthrough", value: passthroughResult });
+    exercisedActions.add("companion.saveActorPosition");
+    const savePosResult = await ipc.invokeCall(
+      companionOverlayDoc.contents,
+      companionOverlayDoc.mainFrame,
+      "companion.saveActorPosition",
+      { commodoreId: "f2878677-5f2f-4c08-859f-06731367fe32", xRatio: 0.85, yRatio: 0.4, snappedEdge: "right" },
+    );
+    documentBoundSamples.push({ label: "action:companion.saveActorPosition", value: savePosResult });
+    exercisedActions.add("companion.setSnoozed");
+    const snoozeResult = await ipc.invokeCall(
+      companionOverlayDoc.contents,
+      companionOverlayDoc.mainFrame,
+      "companion.setSnoozed",
+      { snoozed: false },
+    );
+    documentBoundSamples.push({ label: "action:companion.setSnoozed", value: snoozeResult });
+    exercisedActions.add("companion.gatherToEdge");
+    const gatherResult = await ipc.invokeCall(
+      companionOverlayDoc.contents,
+      companionOverlayDoc.mainFrame,
+      "companion.gatherToEdge",
+      {},
+    );
+    documentBoundSamples.push({ label: "action:companion.gatherToEdge", value: gatherResult });
+    exercisedActions.add("companion.resetPositions");
+    const resetPosResult = await ipc.invokeCall(
+      companionOverlayDoc.contents,
+      companionOverlayDoc.mainFrame,
+      "companion.resetPositions",
+      {},
+    );
+    documentBoundSamples.push({ label: "action:companion.resetPositions", value: resetPosResult });
+    exercisedActions.add("companion.openExternal");
+    const companionExternalResult = await ipc.invokeCall(
+      companionChatDoc.contents,
+      companionChatDoc.mainFrame,
+      "companion.openExternal",
+      { url: "https://example.com/pr/1" },
+    );
+    documentBoundSamples.push({ label: "action:companion.openExternal", value: companionExternalResult });
+    exercisedActions.add("companion.cycleAttention");
+    const cycleAttentionResult = await ipc.invokeCall(
+      companionChatDoc.contents,
+      companionChatDoc.mainFrame,
+      "companion.cycleAttention",
+      {},
+    );
+    documentBoundSamples.push({ label: "action:companion.cycleAttention", value: cycleAttentionResult });
     await callAction("companion.selectCommodore", {
       commodoreId: "f2878677-5f2f-4c08-859f-06731367fe32",
       anchor: { x: 240, y: 180 },
@@ -1403,6 +1464,9 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     bridge.emit("companion.commodoreGiftsChanged", { commodoreGifts: { "comm-1": "crown" } });
     bridge.emit("companion.appearanceInvalidated", { kind: "avatarFuzz" });
     bridge.emit("companion.pointerChanged", { inside: true, x: 240, y: 180 });
+    bridge.emit("companion.focusCommodore", { commodoreId: "f2878677-5f2f-4c08-859f-06731367fe32" });
+    bridge.emit("companion.layoutCommand", { command: "gather-to-edge" });
+    bridge.emit("companion.summonRequested", { lastCommodoreId: "f2878677-5f2f-4c08-859f-06731367fe32" });
 
     // Trigger remaining shell push topics: shell.insetsChanged, shell.windowStateChanged, shell.titleBarCutoutsChanged, connections.wake(resume).
     bridge.emit("shell.insetsChanged", { top: 0, right: 0, bottom: 0, left: 0 });

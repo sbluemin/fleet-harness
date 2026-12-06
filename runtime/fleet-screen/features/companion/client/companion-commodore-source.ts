@@ -6,7 +6,16 @@ import {
 import {
   COMMODORE_CHANNEL,
   type CommodoreEvent,
+  type CommodoreRunStep,
 } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import { OBJECTIVE_PURGED_EVENT } from "@fleet-console/protocol/features/objectives/shared/records/archive";
+import {
+  OBJECTIVE_CHANNEL,
+  PERSON_HOLD_TARGETS,
+  type Objective,
+  type ObjectiveEvent,
+} from "@fleet-console/protocol/features/objectives/shared/types";
 import {
   AVATARS_API_PATH,
   DEFAULT_AVATAR_FUZZ,
@@ -15,6 +24,12 @@ import {
   type AvatarBook,
   type CompanionAppearanceInvalidationKind,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import {
+  APPROVAL_CHANNEL,
+  APPROVAL_LIST_ROUTE,
+  type ApprovalRequestView,
+  type ApprovalSnapshot,
+} from "@fleet-console/protocol/foundation/approval/contract";
 
 import {
   areWorldCommodoreGiftsEqual,
@@ -24,28 +39,37 @@ import {
 } from "../../the-world/shared/world-actor-identity.js";
 import type {
   CompanionActorSpec,
+  CompanionConnectionDescriptor,
+  CompanionConnectionKind,
   CompanionHostTransport,
 } from "../shared/companion-types.js";
 
 /**
- * 데스크톱 컴패니언 오버레이용 실제 사령관·아바타 데이터 소스.
+ * 데스크톱 컴패니언 오버레이용 실제 사령관·아바타·승인 데이터 소스.
  *
  * - 호스트가 주입한 `CompanionHostTransport` 포트로 계약 경로(`/api/v1/commodore/list`,
- *   `/api/v1/avatars`, SSE `/api/v1/objectives/events`의 `commodore` 채널)만 소비한다.
- * - 공용 화면은 전역 네트워크 호출이나 특정 셸의 릴레이 URL 조합을 수행하지 않는다.
- * - 가짜/목업 사령관이나 2D 대체 캐릭터는 생성하지 않는다.
+ *   `/api/v1/avatars`, `/api/v1/approvals/list`, SSE `/api/v1/objectives/events`)만 소비한다.
+ * - 다중 연결(`connections`: Home + Remote + WSL)을 구독·집계하며, `connections` 생략 시
+ *   `homeConnectionId` 1건으로 하위호환 폴백한다.
+ * - P2: 목록 갱신 시 SSE로 이미 동기화된 사령관의 중복 `2×N` POST 폭발을 차단하고
+ *   미조회 대상만 동시성 제한·디바운스로 증분 조회한다.
  */
 
 const OBJECTIVES_EVENTS_PATH = "/api/v1/objectives/events";
+const OBJECTIVES_STATE_API_PATH = "/api/v1/objectives/state";
 const COMMODORE_STATE_API_PATH = "/api/v1/commodore/state";
+const APPROVALS_LIST_API_PATH = `/api/v1/${APPROVAL_LIST_ROUTE}`;
 const GLOBAL_SETTINGS_API_PATH = "/api/v1/settings/global";
 const AVATAR_STALE_MS = 60_000;
 const RECONNECT_BASE_MS = 1_000;
 const RECONNECT_MAX_MS = 15_000;
+const LIST_REFRESH_DEBOUNCE_MS = 120;
+const MAX_HYDRATE_CONCURRENCY = 4;
 const RELAY_ERROR_HEADER = "x-fleet-relay-error";
 
 export interface CompanionCommodoreSourceOptions {
   readonly homeConnectionId: string | null;
+  readonly connections?: readonly CompanionConnectionDescriptor[] | undefined;
   readonly transport: CompanionHostTransport;
   readonly locale?: string | undefined;
   readonly visible?: boolean | undefined;
@@ -60,13 +84,105 @@ export interface CompanionCommodoreSource {
   getActors(): readonly CompanionActorSpec[];
   getAvatarFuzz(): number;
   setHomeConnectionId(connectionId: string | null): void;
+  setConnections(connections: readonly CompanionConnectionDescriptor[] | undefined): void;
   setLocale(locale: string): void;
   setVisible(visible: boolean): void;
   setCommodoreGifts(gifts: WorldCommodoreGifts | null | undefined): void;
-  /** 홈 연결에서 해당 외형 원천(`avatarFuzz` 또는 `avatars`)이 성공 저장됐을 때 그 원천만 다시 읽는다. */
+  /** 해당 외형 원천(`avatarFuzz` 또는 `avatars`)이 성공 저장됐을 때 그 원천만 다시 읽는다. */
   invalidateAppearance(kind: CompanionAppearanceInvalidationKind): void;
   refreshNow(): Promise<void>;
   dispose(): void;
+}
+
+export interface CompanionObjectiveSignal {
+  readonly hasActiveObjective: boolean;
+  readonly hasObjectiveAttention: boolean;
+  readonly objectiveWorkStep: CommodoreRunStep | null;
+}
+
+const EMPTY_OBJECTIVE_SIGNAL: CompanionObjectiveSignal = {
+  hasActiveObjective: false,
+  hasObjectiveAttention: false,
+  objectiveWorkStep: null,
+};
+
+interface PendingApprovalRecord {
+  readonly id: string;
+  readonly payload: Readonly<Record<string, unknown>>;
+}
+
+interface ConnectionBucket {
+  descriptor: CompanionConnectionDescriptor;
+  generation: number;
+  commodores: ConsoleCommodoreSummary[];
+  avatarBook: AvatarBook | null;
+  avatarLoadedAt: number;
+  avatarFetchSeq: number;
+  settingsLoadedAt: number;
+  settingsFetchSeq: number;
+  readonly openAsksByCommodoreId: Map<string, number>;
+  readonly asksSseVersionByCommodoreId: Map<string, number>;
+  readonly asksHydratedIds: Set<string>;
+  readonly objectivesByCommodoreId: Map<string, Map<string, Objective>>;
+  readonly objectiveSignalsByCommodoreId: Map<string, CompanionObjectiveSignal>;
+  objectivesSseSeq: number;
+  objectivesHydrationInFlight: number;
+  readonly objectiveSseUpdatesByCommodoreId: Map<string, Map<string, { readonly seq: number; readonly objective: Objective | null }>>;
+  readonly removedObjectiveSseSeqById: Map<string, number>;
+  readonly objectivesHydratedIds: Set<string>;
+  approvals: readonly PendingApprovalRecord[];
+  readonly approvalCountsByCommodoreId: Map<string, number>;
+  approvalsStreamed: boolean;
+  listRefreshInFlight: Promise<void> | null;
+  listRefreshAgain: boolean;
+  listRefreshForceAgain: boolean;
+  listRefreshDebounceTimer: ReturnType<typeof setTimeout> | null;
+  sseController: AbortController | null;
+  reconnectTimer: ReturnType<typeof setTimeout> | null;
+  reconnectAttempt: number;
+}
+
+export function deriveObjectiveSignal(objectives: Iterable<Objective>): CompanionObjectiveSignal {
+  let hasActiveObjective = false;
+  let hasObjectiveAttention = false;
+  let objectiveWorkStep: CommodoreRunStep | null = null;
+
+  for (const obj of objectives) {
+    if (!obj || obj.removed || obj.archived) continue;
+    const hasHold = Array.isArray(obj.personHolds)
+      && PERSON_HOLD_TARGETS.some((target) => livePersonHold(obj, target) !== null);
+    const hasCriteriaProposals = !obj.done
+      && Array.isArray(obj.criteriaProposals)
+      && obj.criteriaProposals.length > 0;
+    if (hasHold || hasCriteriaProposals || (!obj.done && (obj.awaitingReview || obj.awaitingHandoff))) {
+      hasObjectiveAttention = true;
+    }
+    const isRunning = !obj.done
+      && obj.stoppedAt === null
+      && (obj.commenced === true || obj.commander?.started === true)
+      && !obj.awaitingReview
+      && !obj.awaitingHandoff;
+    if (isRunning) {
+      hasActiveObjective = true;
+      if (!objectiveWorkStep) {
+        if (obj.planning) {
+          objectiveWorkStep = "think";
+        } else if (Array.isArray(obj.missions) && obj.missions.some((m) => m && !m.done)) {
+          objectiveWorkStep = "delegate";
+        }
+      }
+    }
+  }
+
+  return { hasActiveObjective, hasObjectiveAttention, objectiveWorkStep };
+}
+
+function objectiveSignalsEqual(a: CompanionObjectiveSignal, b: CompanionObjectiveSignal): boolean {
+  return (
+    a.hasActiveObjective === b.hasActiveObjective
+    && a.hasObjectiveAttention === b.hasObjectiveAttention
+    && a.objectiveWorkStep === b.objectiveWorkStep
+  );
 }
 
 export function projectCommodoresToCompanionActors(
@@ -76,20 +192,35 @@ export function projectCommodoresToCompanionActors(
   openAsksByCommodoreId: ReadonlyMap<string, number>,
   locale: string,
   commodoreGifts: WorldCommodoreGifts = {},
+  objectiveSignalsByCommodoreId?: ReadonlyMap<string, CompanionObjectiveSignal>,
+  approvalCountsByCommodoreId?: ReadonlyMap<string, number>,
+  connectionMeta?: { readonly kind?: CompanionConnectionKind | undefined; readonly label?: string | undefined },
 ): readonly CompanionActorSpec[] {
   const actors: CompanionActorSpec[] = [];
   for (let i = 0; i < commodores.length; i += 1) {
     const row = commodores[i]!;
+    const signal = objectiveSignalsByCommodoreId?.get(row.commodoreId);
+    const approvalCount = Math.max(0, approvalCountsByCommodoreId?.get(row.commodoreId) ?? 0);
+    const hasObjectiveAttention = signal?.hasObjectiveAttention === true;
+    const hasErrorState = row.run.phase === "error" || row.run.phase === "retrying";
     const shared = projectWorldCommodoreActor({
       commodore: row,
       avatarBook,
       openAsksCount: openAsksByCommodoreId.get(row.commodoreId) ?? 0,
       locale,
       commodoreGifts,
+      hasActiveObjective: signal?.hasActiveObjective,
+      hasObjectiveAttention: hasObjectiveAttention || approvalCount > 0,
+      objectiveWorkStep: signal?.objectiveWorkStep,
     });
     actors.push({
       ...shared,
       connectionId,
+      ...(connectionMeta?.kind ? { connectionKind: connectionMeta.kind } : {}),
+      ...(connectionMeta?.label ? { connectionLabel: connectionMeta.label } : {}),
+      approvalCount,
+      hasObjectiveAttention,
+      hasErrorState,
     });
   }
   return actors;
@@ -134,6 +265,133 @@ function parseCommodoreEvent(raw: string): CommodoreEvent | null {
   }
 }
 
+function parseObjectiveEvent(raw: string): ObjectiveEvent | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) return null;
+    const rec = parsed as Record<string, unknown>;
+    if (typeof rec.op !== "string" || typeof rec.objectiveId !== "string" || typeof rec.commodoreId !== "string") {
+      return null;
+    }
+    return parsed as ObjectiveEvent;
+  } catch {
+    return null;
+  }
+}
+
+function parseObjectiveIdPayload(raw: string): string | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) return null;
+    const id = (parsed as { readonly objectiveId?: unknown }).objectiveId;
+    return typeof id === "string" && id.length > 0 ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+function isObjectiveLike(value: unknown): value is Objective {
+  if (typeof value !== "object" || value === null) return false;
+  const rec = value as Record<string, unknown>;
+  return typeof rec.id === "string" && rec.id.length > 0 && typeof rec.commodoreId === "string";
+}
+
+function parsePendingApprovals(value: unknown): readonly PendingApprovalRecord[] {
+  if (typeof value !== "object" || value === null) return [];
+  const requests = (value as Partial<ApprovalSnapshot>).requests;
+  if (!Array.isArray(requests)) return [];
+  const out: PendingApprovalRecord[] = [];
+  for (let i = 0; i < requests.length; i += 1) {
+    const entry = requests[i];
+    if (typeof entry !== "object" || entry === null) continue;
+    const rec = entry as Partial<ApprovalRequestView>;
+    if (typeof rec.id !== "string" || rec.id.length === 0) continue;
+    if (rec.status !== undefined && rec.status !== "pending") continue;
+    const payload = rec.payload && typeof rec.payload === "object" && !Array.isArray(rec.payload)
+      ? (rec.payload as Readonly<Record<string, unknown>>)
+      : {};
+    out.push({ id: rec.id, payload });
+  }
+  return out;
+}
+
+function normalizeConnections(
+  homeConnectionId: string | null,
+  explicitConnections: readonly CompanionConnectionDescriptor[] | undefined,
+): readonly CompanionConnectionDescriptor[] {
+  const out: CompanionConnectionDescriptor[] = [];
+  const seen = new Set<string>();
+  if (Array.isArray(explicitConnections) && explicitConnections.length > 0) {
+    for (const raw of explicitConnections) {
+      if (!raw || typeof raw.id !== "string") continue;
+      const id = raw.id.trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const kind: CompanionConnectionKind = raw.kind === "remote" || raw.kind === "wsl" ? raw.kind : "home";
+      const label = typeof raw.label === "string" ? raw.label.trim().slice(0, 120) : "";
+      out.push({ id, kind, label });
+    }
+  }
+  if (out.length === 0 && typeof homeConnectionId === "string" && homeConnectionId.trim().length > 0) {
+    out.push({ id: homeConnectionId.trim(), kind: "home", label: "" });
+  }
+  return out;
+}
+
+async function runWithConcurrency<T>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<void>,
+): Promise<void> {
+  if (items.length === 0) return;
+  const maxWorkers = Math.max(1, Math.min(limit, items.length));
+  let cursor = 0;
+  const runners: Array<Promise<void>> = [];
+  for (let w = 0; w < maxWorkers; w += 1) {
+    runners.push((async () => {
+      while (cursor < items.length) {
+        const idx = cursor;
+        cursor += 1;
+        await worker(items[idx]!);
+      }
+    })());
+  }
+  await Promise.all(runners);
+}
+
+function createConnectionBucket(descriptor: CompanionConnectionDescriptor): ConnectionBucket {
+  return {
+    descriptor,
+    generation: 0,
+    commodores: [],
+    avatarBook: null,
+    avatarLoadedAt: 0,
+    avatarFetchSeq: 0,
+    settingsLoadedAt: 0,
+    settingsFetchSeq: 0,
+    openAsksByCommodoreId: new Map(),
+    asksSseVersionByCommodoreId: new Map(),
+    asksHydratedIds: new Set(),
+    objectivesByCommodoreId: new Map(),
+    objectiveSignalsByCommodoreId: new Map(),
+    objectivesSseSeq: 0,
+    objectivesHydrationInFlight: 0,
+    objectiveSseUpdatesByCommodoreId: new Map(),
+    removedObjectiveSseSeqById: new Map(),
+    objectivesHydratedIds: new Set(),
+    approvals: [],
+    approvalCountsByCommodoreId: new Map(),
+    approvalsStreamed: false,
+    listRefreshInFlight: null,
+    listRefreshAgain: false,
+    listRefreshForceAgain: false,
+    listRefreshDebounceTimer: null,
+    sseController: null,
+    reconnectTimer: null,
+    reconnectAttempt: 0,
+  };
+}
+
 export function createCompanionCommodoreSource(
   options: CompanionCommodoreSourceOptions,
 ): CompanionCommodoreSource {
@@ -141,56 +399,150 @@ export function createCompanionCommodoreSource(
   const scheduleTimer = options.setTimeoutImpl ?? globalThis.setTimeout.bind(globalThis);
   const cancelTimer = options.clearTimeoutImpl ?? globalThis.clearTimeout.bind(globalThis);
 
-  let connectionId: string | null = options.homeConnectionId;
+  let homeConnectionId: string | null =
+    typeof options.homeConnectionId === "string" && options.homeConnectionId.trim().length > 0
+      ? options.homeConnectionId.trim()
+      : null;
+  let explicitConnections: readonly CompanionConnectionDescriptor[] | undefined = options.connections;
   let locale = options.locale ?? "ko";
   let visible = options.visible ?? true;
   let disposed = false;
-  let generation = 0;
 
-  let commodores: ConsoleCommodoreSummary[] = [];
-  let avatarBook: AvatarBook | null = null;
-  let avatarLoadedAt = 0;
-  let avatarFetchSeq = 0;
   let avatarFuzz: number = DEFAULT_AVATAR_FUZZ;
-  let settingsLoadedAt = 0;
-  let settingsFetchSeq = 0;
   let commodoreGifts: WorldCommodoreGifts = sanitizeWorldCommodoreGifts(options.commodoreGifts);
-  const openAsksByCommodoreId = new Map<string, number>();
-  const asksSseVersionByCommodoreId = new Map<string, number>();
+  const buckets = new Map<string, ConnectionBucket>();
+  let connectionOrder: string[] = [];
   let currentActors: readonly CompanionActorSpec[] = [];
 
-  let listRefreshInFlight: Promise<void> | null = null;
-  let listRefreshAgain = false;
-  let sseController: AbortController | null = null;
-  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  let reconnectAttempt = 0;
+  const isBucketActive = (bucket: ConnectionBucket, gen: number): boolean =>
+    !disposed && buckets.get(bucket.descriptor.id) === bucket && bucket.generation === gen;
 
-  const clearReconnectTimer = (): void => {
-    if (reconnectTimer !== null) {
-      cancelTimer(reconnectTimer);
-      reconnectTimer = null;
+  const isHomeBucket = (bucket: ConnectionBucket): boolean =>
+    bucket.descriptor.kind === "home" || bucket.descriptor.id === homeConnectionId;
+
+  const clearBucketTimers = (bucket: ConnectionBucket): void => {
+    if (bucket.reconnectTimer !== null) {
+      cancelTimer(bucket.reconnectTimer);
+      bucket.reconnectTimer = null;
+    }
+    if (bucket.listRefreshDebounceTimer !== null) {
+      cancelTimer(bucket.listRefreshDebounceTimer);
+      bucket.listRefreshDebounceTimer = null;
     }
   };
 
-  const stopSse = (): void => {
-    clearReconnectTimer();
-    if (sseController) {
-      sseController.abort();
-      sseController = null;
+  const stopBucketSse = (bucket: ConnectionBucket): void => {
+    if (bucket.reconnectTimer !== null) {
+      cancelTimer(bucket.reconnectTimer);
+      bucket.reconnectTimer = null;
     }
+    if (bucket.sseController) {
+      bucket.sseController.abort();
+      bucket.sseController = null;
+    }
+  };
+
+  const disposeBucket = (bucket: ConnectionBucket): void => {
+    bucket.generation += 1;
+    bucket.avatarFetchSeq += 1;
+    bucket.settingsFetchSeq += 1;
+    clearBucketTimers(bucket);
+    stopBucketSse(bucket);
+    bucket.commodores = [];
+    bucket.avatarBook = null;
+    bucket.openAsksByCommodoreId.clear();
+    bucket.asksSseVersionByCommodoreId.clear();
+    bucket.asksHydratedIds.clear();
+    bucket.objectivesByCommodoreId.clear();
+    bucket.objectiveSignalsByCommodoreId.clear();
+    bucket.objectivesSseSeq = 0;
+    bucket.objectivesHydrationInFlight = 0;
+    bucket.objectiveSseUpdatesByCommodoreId.clear();
+    bucket.removedObjectiveSseSeqById.clear();
+    bucket.objectivesHydratedIds.clear();
+    bucket.approvals = [];
+    bucket.approvalCountsByCommodoreId.clear();
+  };
+
+  const recomputeObjectiveSignal = (bucket: ConnectionBucket, commodoreId: string): boolean => {
+    const map = bucket.objectivesByCommodoreId.get(commodoreId);
+    const next = map && map.size > 0 ? deriveObjectiveSignal(map.values()) : EMPTY_OBJECTIVE_SIGNAL;
+    const prev = bucket.objectiveSignalsByCommodoreId.get(commodoreId) ?? EMPTY_OBJECTIVE_SIGNAL;
+    if (objectiveSignalsEqual(prev, next)) return false;
+    if (next === EMPTY_OBJECTIVE_SIGNAL) {
+      bucket.objectiveSignalsByCommodoreId.delete(commodoreId);
+    } else {
+      bucket.objectiveSignalsByCommodoreId.set(commodoreId, next);
+    }
+    return true;
+  };
+
+  const recomputeApprovalCounts = (bucket: ConnectionBucket): boolean => {
+    const nextCounts = new Map<string, number>();
+    if (bucket.approvals.length > 0) {
+      const knownCommodoreIds = new Set(bucket.commodores.map((row) => row.commodoreId));
+      const objectiveOwnerById = new Map<string, string>();
+      for (const [commodoreId, objMap] of bucket.objectivesByCommodoreId.entries()) {
+        for (const objId of objMap.keys()) {
+          objectiveOwnerById.set(objId, commodoreId);
+        }
+      }
+      for (const item of bucket.approvals) {
+        const p = item.payload;
+        let ownerId: string | null = null;
+        if (typeof p.commodoreId === "string" && p.commodoreId.length > 0) {
+          ownerId = p.commodoreId;
+        } else if (typeof p.targetId === "string" && knownCommodoreIds.has(p.targetId)) {
+          ownerId = p.targetId;
+        } else if (typeof p.objectiveId === "string" && objectiveOwnerById.has(p.objectiveId)) {
+          ownerId = objectiveOwnerById.get(p.objectiveId) ?? null;
+        } else if (typeof p.proposerId === "string" && knownCommodoreIds.has(p.proposerId)) {
+          ownerId = p.proposerId;
+        }
+        if (ownerId) {
+          nextCounts.set(ownerId, (nextCounts.get(ownerId) ?? 0) + 1);
+        }
+      }
+    }
+
+    let changed = nextCounts.size !== bucket.approvalCountsByCommodoreId.size;
+    if (!changed) {
+      for (const [id, count] of nextCounts.entries()) {
+        if (bucket.approvalCountsByCommodoreId.get(id) !== count) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (!changed) return false;
+
+    bucket.approvalCountsByCommodoreId.clear();
+    for (const [id, count] of nextCounts.entries()) {
+      bucket.approvalCountsByCommodoreId.set(id, count);
+    }
+    return true;
   };
 
   const emitActors = (): void => {
-    const next = connectionId
-      ? projectCommodoresToCompanionActors(
-        connectionId,
-        commodores,
-        avatarBook,
-        openAsksByCommodoreId,
+    const next: CompanionActorSpec[] = [];
+    for (const connId of connectionOrder) {
+      const bucket = buckets.get(connId);
+      if (!bucket || bucket.commodores.length === 0) continue;
+      const projected = projectCommodoresToCompanionActors(
+        bucket.descriptor.id,
+        bucket.commodores,
+        bucket.avatarBook,
+        bucket.openAsksByCommodoreId,
         locale,
         commodoreGifts,
-      )
-      : [];
+        bucket.objectiveSignalsByCommodoreId,
+        bucket.approvalCountsByCommodoreId,
+        { kind: bucket.descriptor.kind, label: bucket.descriptor.label },
+      );
+      for (let i = 0; i < projected.length; i += 1) {
+        next.push(projected[i]!);
+      }
+    }
     currentActors = next;
     options.onActorsChanged?.(next);
   };
@@ -201,97 +553,219 @@ export function createCompanionCommodoreSource(
     options.onAvatarFuzzChanged?.(avatarFuzz);
   };
 
-  const fetchAvatars = async (connId: string, gen: number): Promise<void> => {
-    const seq = ++avatarFetchSeq;
+  const fetchAvatars = async (bucket: ConnectionBucket, gen: number): Promise<void> => {
+    const seq = ++bucket.avatarFetchSeq;
     try {
-      const response = await transport.request(connId, AVATARS_API_PATH, {
+      const response = await transport.request(bucket.descriptor.id, AVATARS_API_PATH, {
         method: "GET",
         headers: { Accept: "application/json" },
       });
-      if (disposed || gen !== generation || connId !== connectionId || seq !== avatarFetchSeq) return;
+      if (!isBucketActive(bucket, gen) || seq !== bucket.avatarFetchSeq) return;
       if (!response.ok || response.headers.get(RELAY_ERROR_HEADER)) return;
       const payload = (await response.json()) as { readonly avatars?: unknown };
-      if (disposed || gen !== generation || connId !== connectionId || seq !== avatarFetchSeq) return;
-      avatarBook = sanitizeAvatarBook(payload?.avatars);
-      avatarLoadedAt = Date.now();
+      if (!isBucketActive(bucket, gen) || seq !== bucket.avatarFetchSeq) return;
+      bucket.avatarBook = sanitizeAvatarBook(payload?.avatars);
+      bucket.avatarLoadedAt = Date.now();
       emitActors();
     } catch {
       // 아바타 책 조회 실패 시 키 기반 결정론적 베이스(fallbackMongleBase)로 3D 렌더링을 유지한다.
     }
   };
 
-  const fetchGlobalSettings = async (connId: string, gen: number): Promise<void> => {
-    const seq = ++settingsFetchSeq;
+  const fetchGlobalSettings = async (bucket: ConnectionBucket, gen: number): Promise<void> => {
+    if (!isHomeBucket(bucket)) return;
+    const seq = ++bucket.settingsFetchSeq;
     try {
-      const response = await transport.request(connId, GLOBAL_SETTINGS_API_PATH, {
+      const response = await transport.request(bucket.descriptor.id, GLOBAL_SETTINGS_API_PATH, {
         method: "GET",
         headers: { Accept: "application/json" },
       });
-      if (disposed || gen !== generation || connId !== connectionId || seq !== settingsFetchSeq) return;
+      if (!isBucketActive(bucket, gen) || seq !== bucket.settingsFetchSeq) return;
       if (!response.ok || response.headers.get(RELAY_ERROR_HEADER)) return;
       const payload = (await response.json()) as { readonly avatarFuzz?: unknown };
-      if (disposed || gen !== generation || connId !== connectionId || seq !== settingsFetchSeq) return;
-      settingsLoadedAt = Date.now();
+      if (!isBucketActive(bucket, gen) || seq !== bucket.settingsFetchSeq) return;
+      bucket.settingsLoadedAt = Date.now();
       emitAvatarFuzz(sanitizeAvatarFuzz(payload?.avatarFuzz) ?? DEFAULT_AVATAR_FUZZ);
     } catch {
       // 전역 설정 조회 실패 시 마지막 정상 솜결 값(기본 DEFAULT_AVATAR_FUZZ)을 유지한다.
     }
   };
 
+  const fetchApprovals = async (bucket: ConnectionBucket, gen: number, force = false): Promise<void> => {
+    if (!force && bucket.approvalsStreamed) return;
+    try {
+      const response = await transport.request(bucket.descriptor.id, APPROVALS_LIST_API_PATH, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: "{}",
+      });
+      if (!isBucketActive(bucket, gen)) return;
+      if (!force && bucket.approvalsStreamed) return;
+      if (!response.ok || response.headers.get(RELAY_ERROR_HEADER)) return;
+      const payload: unknown = await response.json();
+      if (!isBucketActive(bucket, gen)) return;
+      if (!force && bucket.approvalsStreamed) return;
+      bucket.approvals = parsePendingApprovals(payload);
+      if (recomputeApprovalCounts(bucket) && bucket.commodores.length > 0) {
+        emitActors();
+      }
+    } catch {
+      // 승인 목록 조회 실패 시 기존 승인 투영 값을 유지한다.
+    }
+  };
+
   const hydrateOpenAsksForCommodores = async (
-    connId: string,
+    bucket: ConnectionBucket,
     gen: number,
     list: readonly ConsoleCommodoreSummary[],
+    force = false,
   ): Promise<void> => {
-    if (list.length === 0) return;
+    const targets = force
+      ? list
+      : list.filter((row) => !bucket.asksHydratedIds.has(row.commodoreId));
+    if (targets.length === 0) return;
+
     let changed = false;
-    await Promise.all(
-      list.map(async (row) => {
-        const startVersion = asksSseVersionByCommodoreId.get(row.commodoreId) ?? 0;
+    await runWithConcurrency(targets, MAX_HYDRATE_CONCURRENCY, async (row) => {
+      if (!isBucketActive(bucket, gen)) return;
+      if (!force && bucket.asksHydratedIds.has(row.commodoreId)) return;
+      const startVersion = bucket.asksSseVersionByCommodoreId.get(row.commodoreId) ?? 0;
+      try {
+        const response = await transport.request(bucket.descriptor.id, COMMODORE_STATE_API_PATH, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify({ commodoreId: row.commodoreId }),
+        });
+        if (!isBucketActive(bucket, gen)) return;
+        if (!response.ok || response.headers.get(RELAY_ERROR_HEADER)) return;
+        const payload: unknown = await response.json();
+        if (!isBucketActive(bucket, gen)) return;
+        bucket.asksHydratedIds.add(row.commodoreId);
+        // 조회 중 SSE asks 이벤트가 먼저 도착했다면 최신 SSE 값을 덮어쓰지 않는다.
+        if ((bucket.asksSseVersionByCommodoreId.get(row.commodoreId) ?? 0) !== startVersion) return;
+        const openCount = extractOpenAsksCountFromStateView(payload);
+        if (openCount === null) return;
+        const prev = bucket.openAsksByCommodoreId.get(row.commodoreId) ?? 0;
+        if (prev !== openCount) {
+          bucket.openAsksByCommodoreId.set(row.commodoreId, openCount);
+          changed = true;
+        }
+      } catch {
+        // 개별 사령관 상태 조회 실패 시 기존 openAsks 값을 유지한다.
+      }
+    });
+    if (changed && isBucketActive(bucket, gen)) {
+      emitActors();
+    }
+  };
+
+  const hydrateObjectivesForCommodores = async (
+    bucket: ConnectionBucket,
+    gen: number,
+    list: readonly ConsoleCommodoreSummary[],
+    force = false,
+  ): Promise<void> => {
+    const targets = force
+      ? list
+      : list.filter((row) => !bucket.objectivesHydratedIds.has(row.commodoreId));
+    if (targets.length === 0) return;
+
+    let changed = false;
+    bucket.objectivesHydrationInFlight += 1;
+    try {
+      await runWithConcurrency(targets, MAX_HYDRATE_CONCURRENCY, async (row) => {
+        if (!isBucketActive(bucket, gen)) return;
+        if (!force && bucket.objectivesHydratedIds.has(row.commodoreId)) return;
+        const startSeq = bucket.objectivesSseSeq;
         try {
-          const response = await transport.request(connId, COMMODORE_STATE_API_PATH, {
+          const response = await transport.request(bucket.descriptor.id, OBJECTIVES_STATE_API_PATH, {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
               Accept: "application/json",
             },
-            // language 생략: 서버가 상태 브로드캐스트·쓰기를 일으키지 않는 순수 읽기 요청.
             body: JSON.stringify({ commodoreId: row.commodoreId }),
           });
-          if (disposed || gen !== generation || connId !== connectionId) return;
+          if (!isBucketActive(bucket, gen)) return;
           if (!response.ok || response.headers.get(RELAY_ERROR_HEADER)) return;
-          const payload: unknown = await response.json();
-          if (disposed || gen !== generation || connId !== connectionId) return;
-          // 조회 중 SSE asks 이벤트가 먼저 도착했다면 최신 SSE 값을 덮어쓰지 않는다.
-          if ((asksSseVersionByCommodoreId.get(row.commodoreId) ?? 0) !== startVersion) return;
-          const openCount = extractOpenAsksCountFromStateView(payload);
-          if (openCount === null) return;
-          const prev = openAsksByCommodoreId.get(row.commodoreId) ?? 0;
-          if (prev !== openCount) {
-            openAsksByCommodoreId.set(row.commodoreId, openCount);
+          const payload = (await response.json()) as { readonly objectives?: unknown };
+          if (!isBucketActive(bucket, gen)) return;
+          if (!Array.isArray(payload?.objectives)) return;
+          bucket.objectivesHydratedIds.add(row.commodoreId);
+          const map = new Map<string, Objective>();
+          for (const candidate of payload.objectives) {
+            if (isObjectiveLike(candidate) && !candidate.archived && !candidate.removed) {
+              const removedSeq = bucket.removedObjectiveSseSeqById.get(candidate.id) ?? 0;
+              if (removedSeq > startSeq) continue;
+              map.set(candidate.id, candidate);
+            }
+          }
+          const sseUpdates = bucket.objectiveSseUpdatesByCommodoreId.get(row.commodoreId);
+          if (sseUpdates) {
+            for (const [objectiveId, update] of [...sseUpdates.entries()]) {
+              if (update.seq > startSeq) {
+                if (update.objective === null) {
+                  map.delete(objectiveId);
+                } else {
+                  map.set(objectiveId, update.objective);
+                }
+              } else {
+                sseUpdates.delete(objectiveId);
+              }
+            }
+            if (sseUpdates.size === 0) {
+              bucket.objectiveSseUpdatesByCommodoreId.delete(row.commodoreId);
+            }
+          }
+          if (map.size > 0) {
+            bucket.objectivesByCommodoreId.set(row.commodoreId, map);
+          } else {
+            bucket.objectivesByCommodoreId.delete(row.commodoreId);
+          }
+          if (recomputeObjectiveSignal(bucket, row.commodoreId)) {
             changed = true;
           }
         } catch {
-          // 개별 사령관 상태 조회 실패 시 기존 openAsks 값을 유지한다.
+          // 개별 사령관 목표 상태 조회 실패 시 기존 목표 투영 값을 유지한다.
         }
-      }),
-    );
-    if (changed && !disposed && gen === generation && connId === connectionId) {
+      });
+    } finally {
+      bucket.objectivesHydrationInFlight = Math.max(0, bucket.objectivesHydrationInFlight - 1);
+      if (bucket.objectivesHydrationInFlight === 0) {
+        bucket.objectiveSseUpdatesByCommodoreId.clear();
+        bucket.removedObjectiveSseSeqById.clear();
+      }
+    }
+    if (recomputeApprovalCounts(bucket)) {
+      changed = true;
+    }
+    if (changed && isBucketActive(bucket, gen)) {
       emitActors();
     }
   };
 
-  const fetchCommodoreListNow = (connId: string, gen: number): Promise<void> => {
-    if (listRefreshInFlight) {
-      listRefreshAgain = true;
-      return listRefreshInFlight;
+  const fetchCommodoreListNow = (bucket: ConnectionBucket, gen: number, forceHydrate = false): Promise<void> => {
+    if (bucket.listRefreshInFlight) {
+      bucket.listRefreshAgain = true;
+      if (forceHydrate) bucket.listRefreshForceAgain = true;
+      return bucket.listRefreshInFlight;
     }
+    let currentForce = forceHydrate;
     const task = (async () => {
       do {
-        listRefreshAgain = false;
-        if (disposed || gen !== generation || connId !== connectionId) return;
+        const shouldForce = currentForce;
+        bucket.listRefreshAgain = false;
+        bucket.listRefreshForceAgain = false;
+        currentForce = false;
+        if (!isBucketActive(bucket, gen)) return;
         try {
-          const response = await transport.request(connId, COMMODORE_ROUTES.list, {
+          const response = await transport.request(bucket.descriptor.id, COMMODORE_ROUTES.list, {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
@@ -299,47 +773,77 @@ export function createCompanionCommodoreSource(
             },
             body: "{}",
           });
-          if (disposed || gen !== generation || connId !== connectionId) return;
+          if (!isBucketActive(bucket, gen)) return;
           if (!response.ok || response.headers.get(RELAY_ERROR_HEADER)) return;
           const payload = (await response.json()) as Partial<CommodoreListResponse>;
-          if (disposed || gen !== generation || connId !== connectionId) return;
+          if (!isBucketActive(bucket, gen)) return;
           const rawList = Array.isArray(payload?.commodores) ? payload.commodores : [];
-          commodores = rawList.filter(isCommodoreSummaryLike);
-          const validIds = new Set(commodores.map((row) => row.commodoreId));
-          for (const key of [...openAsksByCommodoreId.keys()]) {
+          bucket.commodores = rawList.filter(isCommodoreSummaryLike);
+          const validIds = new Set(bucket.commodores.map((row) => row.commodoreId));
+          for (const key of [...bucket.openAsksByCommodoreId.keys()]) {
             if (!validIds.has(key)) {
-              openAsksByCommodoreId.delete(key);
-              asksSseVersionByCommodoreId.delete(key);
+              bucket.openAsksByCommodoreId.delete(key);
+              bucket.asksSseVersionByCommodoreId.delete(key);
+              bucket.asksHydratedIds.delete(key);
             }
           }
+          for (const key of [...bucket.objectivesByCommodoreId.keys()]) {
+            if (!validIds.has(key)) {
+              bucket.objectivesByCommodoreId.delete(key);
+              bucket.objectiveSignalsByCommodoreId.delete(key);
+              bucket.objectiveSseUpdatesByCommodoreId.delete(key);
+              bucket.objectivesHydratedIds.delete(key);
+            }
+          }
+          recomputeApprovalCounts(bucket);
           emitActors();
-          await hydrateOpenAsksForCommodores(connId, gen, commodores);
+          await Promise.all([
+            hydrateOpenAsksForCommodores(bucket, gen, bucket.commodores, shouldForce),
+            hydrateObjectivesForCommodores(bucket, gen, bucket.commodores, shouldForce),
+          ]);
         } catch {
           // 일시적 연결 오류 시 마지막 정상 목록을 유지하고 SSE 재연결 시 재조회한다.
         }
-      } while (listRefreshAgain && !disposed && gen === generation && connId === connectionId);
+        currentForce = bucket.listRefreshForceAgain;
+      } while (bucket.listRefreshAgain && isBucketActive(bucket, gen));
     })().finally(() => {
-      if (listRefreshInFlight === task) {
-        listRefreshInFlight = null;
+      if (bucket.listRefreshInFlight === task) {
+        bucket.listRefreshInFlight = null;
       }
     });
-    listRefreshInFlight = task;
+    bucket.listRefreshInFlight = task;
     return task;
   };
 
-  const handleCommodoreEvent = (ev: CommodoreEvent, connId: string, gen: number): void => {
-    if (disposed || gen !== generation || connId !== connectionId) return;
+  const scheduleDebouncedListRefresh = (bucket: ConnectionBucket, gen: number): void => {
+    if (!isBucketActive(bucket, gen)) return;
+    if (bucket.listRefreshDebounceTimer !== null) return;
+    bucket.listRefreshDebounceTimer = scheduleTimer(() => {
+      bucket.listRefreshDebounceTimer = null;
+      if (!isBucketActive(bucket, gen)) return;
+      void fetchCommodoreListNow(bucket, gen, false);
+    }, LIST_REFRESH_DEBOUNCE_MS);
+  };
+
+  const handleCommodoreEvent = (bucket: ConnectionBucket, ev: CommodoreEvent, gen: number): void => {
+    if (!isBucketActive(bucket, gen)) return;
     if (ev.op === "removing" || ev.op === "removed") {
-      const prevLen = commodores.length;
-      commodores = commodores.filter((row) => row.commodoreId !== ev.commodoreId);
-      openAsksByCommodoreId.delete(ev.commodoreId);
-      asksSseVersionByCommodoreId.delete(ev.commodoreId);
-      if (commodores.length !== prevLen) emitActors();
+      const prevLen = bucket.commodores.length;
+      bucket.commodores = bucket.commodores.filter((row) => row.commodoreId !== ev.commodoreId);
+      bucket.openAsksByCommodoreId.delete(ev.commodoreId);
+      bucket.asksSseVersionByCommodoreId.delete(ev.commodoreId);
+      bucket.asksHydratedIds.delete(ev.commodoreId);
+      bucket.objectivesByCommodoreId.delete(ev.commodoreId);
+      bucket.objectiveSignalsByCommodoreId.delete(ev.commodoreId);
+      bucket.objectiveSseUpdatesByCommodoreId.delete(ev.commodoreId);
+      bucket.objectivesHydratedIds.delete(ev.commodoreId);
+      recomputeApprovalCounts(bucket);
+      if (bucket.commodores.length !== prevLen) emitActors();
       return;
     }
     if (ev.op === "run") {
       let matched = false;
-      commodores = commodores.map((row) => {
+      bucket.commodores = bucket.commodores.map((row) => {
         if (row.commodoreId !== ev.commodoreId) return row;
         matched = true;
         return { ...row, run: ev.run };
@@ -347,26 +851,27 @@ export function createCompanionCommodoreSource(
       if (matched) {
         emitActors();
       } else {
-        void fetchCommodoreListNow(connId, gen);
+        scheduleDebouncedListRefresh(bucket, gen);
       }
       return;
     }
     if (ev.op === "state") {
       if (ev.change === "asks" || ev.change === "clear") {
-        asksSseVersionByCommodoreId.set(
+        bucket.asksSseVersionByCommodoreId.set(
           ev.commodoreId,
-          (asksSseVersionByCommodoreId.get(ev.commodoreId) ?? 0) + 1,
+          (bucket.asksSseVersionByCommodoreId.get(ev.commodoreId) ?? 0) + 1,
         );
+        bucket.asksHydratedIds.add(ev.commodoreId);
         const asks = Array.isArray(ev.state?.asks) ? ev.state.asks : [];
         const openCount = asks.filter((ask) => ask && !ask.settled).length;
-        const prev = openAsksByCommodoreId.get(ev.commodoreId) ?? 0;
-        const hasCommodore = commodores.some((row) => row.commodoreId === ev.commodoreId);
+        const prev = bucket.openAsksByCommodoreId.get(ev.commodoreId) ?? 0;
+        const hasCommodore = bucket.commodores.some((row) => row.commodoreId === ev.commodoreId);
         if (prev !== openCount) {
-          openAsksByCommodoreId.set(ev.commodoreId, openCount);
+          bucket.openAsksByCommodoreId.set(ev.commodoreId, openCount);
           if (hasCommodore) emitActors();
         }
         if (!hasCommodore) {
-          void fetchCommodoreListNow(connId, gen);
+          scheduleDebouncedListRefresh(bucket, gen);
         }
         return;
       }
@@ -377,52 +882,143 @@ export function createCompanionCommodoreSource(
         || ev.change === "theaters"
         || ev.change === "run"
       ) {
-        void fetchCommodoreListNow(connId, gen);
+        scheduleDebouncedListRefresh(bucket, gen);
       }
     }
   };
 
-  const scheduleSseReconnect = (connId: string, gen: number): void => {
-    if (disposed || gen !== generation || connId !== connectionId || !visible) return;
-    clearReconnectTimer();
-    const delay = Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * 2 ** reconnectAttempt);
-    reconnectAttempt = Math.min(reconnectAttempt + 1, 6);
-    reconnectTimer = scheduleTimer(() => {
-      reconnectTimer = null;
-      if (disposed || gen !== generation || connId !== connectionId || !visible) return;
-      startSse(connId, gen);
-      void fetchCommodoreListNow(connId, gen);
-      if (Date.now() - avatarLoadedAt > AVATAR_STALE_MS) {
-        void fetchAvatars(connId, gen);
+  const recordObjectiveSseUpdate = (
+    bucket: ConnectionBucket,
+    commodoreId: string,
+    objectiveId: string,
+    objective: Objective | null,
+  ): void => {
+    if (bucket.objectivesHydrationInFlight <= 0) return;
+    bucket.objectivesSseSeq += 1;
+    const seq = bucket.objectivesSseSeq;
+    let updates = bucket.objectiveSseUpdatesByCommodoreId.get(commodoreId);
+    if (!updates) {
+      updates = new Map();
+      bucket.objectiveSseUpdatesByCommodoreId.set(commodoreId, updates);
+    }
+    updates.set(objectiveId, { seq, objective });
+    if (objective === null) {
+      bucket.removedObjectiveSseSeqById.set(objectiveId, seq);
+    } else {
+      bucket.removedObjectiveSseSeqById.delete(objectiveId);
+    }
+  };
+
+  const handleObjectiveEvent = (bucket: ConnectionBucket, ev: ObjectiveEvent, gen: number): void => {
+    if (!isBucketActive(bucket, gen)) return;
+    let map = bucket.objectivesByCommodoreId.get(ev.commodoreId);
+    if (ev.op === "remove" || ev.objective?.removed || ev.objective?.archived) {
+      recordObjectiveSseUpdate(bucket, ev.commodoreId, ev.objectiveId, null);
+      map?.delete(ev.objectiveId);
+      if (map && map.size === 0) bucket.objectivesByCommodoreId.delete(ev.commodoreId);
+    } else if (ev.objective && isObjectiveLike(ev.objective)) {
+      recordObjectiveSseUpdate(bucket, ev.commodoreId, ev.objective.id, ev.objective);
+      if (!map) {
+        map = new Map<string, Objective>();
+        bucket.objectivesByCommodoreId.set(ev.commodoreId, map);
       }
-      if (Date.now() - settingsLoadedAt > AVATAR_STALE_MS) {
-        void fetchGlobalSettings(connId, gen);
+      map.set(ev.objective.id, ev.objective);
+    } else {
+      return;
+    }
+    const signalChanged = recomputeObjectiveSignal(bucket, ev.commodoreId);
+    const approvalChanged = recomputeApprovalCounts(bucket);
+    if ((signalChanged || approvalChanged) && bucket.commodores.some((row) => row.commodoreId === ev.commodoreId)) {
+      emitActors();
+    }
+  };
+
+  const handleObjectiveRemovedById = (bucket: ConnectionBucket, objectiveId: string, gen: number): void => {
+    if (!isBucketActive(bucket, gen)) return;
+    let seq = 0;
+    if (bucket.objectivesHydrationInFlight > 0) {
+      bucket.objectivesSseSeq += 1;
+      seq = bucket.objectivesSseSeq;
+      bucket.removedObjectiveSseSeqById.set(objectiveId, seq);
+    }
+    let changed = false;
+    for (const [commodoreId, map] of [...bucket.objectivesByCommodoreId.entries()]) {
+      if (!map.delete(objectiveId)) continue;
+      if (seq > 0) {
+        let updates = bucket.objectiveSseUpdatesByCommodoreId.get(commodoreId);
+        if (!updates) {
+          updates = new Map();
+          bucket.objectiveSseUpdatesByCommodoreId.set(commodoreId, updates);
+        }
+        updates.set(objectiveId, { seq, objective: null });
+      }
+      if (map.size === 0) bucket.objectivesByCommodoreId.delete(commodoreId);
+      if (recomputeObjectiveSignal(bucket, commodoreId)) changed = true;
+    }
+    if (recomputeApprovalCounts(bucket)) changed = true;
+    if (changed) emitActors();
+  };
+
+  const handleApprovalSnapshotPayload = (bucket: ConnectionBucket, raw: string, gen: number): void => {
+    if (!isBucketActive(bucket, gen)) return;
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      bucket.approvalsStreamed = true;
+      bucket.approvals = parsePendingApprovals(parsed);
+      if (recomputeApprovalCounts(bucket) && bucket.commodores.length > 0) {
+        emitActors();
+      }
+    } catch {
+      // 잘못된 승인 스냅숏 프레임은 무시한다.
+    }
+  };
+
+  const scheduleSseReconnect = (bucket: ConnectionBucket, gen: number): void => {
+    if (!isBucketActive(bucket, gen) || !visible) return;
+    if (bucket.reconnectTimer !== null) {
+      cancelTimer(bucket.reconnectTimer);
+      bucket.reconnectTimer = null;
+    }
+    const delay = Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * 2 ** bucket.reconnectAttempt);
+    bucket.reconnectAttempt = Math.min(bucket.reconnectAttempt + 1, 6);
+    bucket.reconnectTimer = scheduleTimer(() => {
+      bucket.reconnectTimer = null;
+      if (!isBucketActive(bucket, gen) || !visible) return;
+      bucket.approvalsStreamed = false;
+      startSse(bucket, gen);
+      void fetchCommodoreListNow(bucket, gen, true);
+      void fetchApprovals(bucket, gen, true);
+      if (Date.now() - bucket.avatarLoadedAt > AVATAR_STALE_MS) {
+        void fetchAvatars(bucket, gen);
+      }
+      if (isHomeBucket(bucket) && Date.now() - bucket.settingsLoadedAt > AVATAR_STALE_MS) {
+        void fetchGlobalSettings(bucket, gen);
       }
     }, delay);
   };
 
-  const startSse = (connId: string, gen: number): void => {
-    stopSse();
-    if (disposed || gen !== generation || connId !== connectionId) return;
+  const startSse = (bucket: ConnectionBucket, gen: number): void => {
+    stopBucketSse(bucket);
+    if (!isBucketActive(bucket, gen)) return;
     const controller = new AbortController();
-    sseController = controller;
+    bucket.sseController = controller;
 
     void (async () => {
       let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
       try {
-        const response = await transport.request(connId, OBJECTIVES_EVENTS_PATH, {
+        const response = await transport.request(bucket.descriptor.id, OBJECTIVES_EVENTS_PATH, {
           method: "GET",
           headers: { Accept: "text/event-stream" },
           signal: controller.signal,
         });
-        if (disposed || gen !== generation || controller.signal.aborted) return;
+        if (!isBucketActive(bucket, gen) || controller.signal.aborted) return;
         if (!response.ok || response.headers.get(RELAY_ERROR_HEADER) || !response.body) {
-          if (sseController === controller) sseController = null;
-          scheduleSseReconnect(connId, gen);
+          if (bucket.sseController === controller) bucket.sseController = null;
+          scheduleSseReconnect(bucket, gen);
           return;
         }
 
-        reconnectAttempt = 0;
+        bucket.reconnectAttempt = 0;
         reader = response.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
@@ -438,16 +1034,28 @@ export function createCompanionCommodoreSource(
           const name = eventName || "message";
           eventName = "message";
           dataLines = [];
-          if (disposed || gen !== generation || controller.signal.aborted) return;
+          if (!isBucketActive(bucket, gen) || controller.signal.aborted) return;
           if (name === COMMODORE_CHANNEL) {
             const parsed = parseCommodoreEvent(payload);
-            if (parsed) handleCommodoreEvent(parsed, connId, gen);
+            if (parsed) handleCommodoreEvent(bucket, parsed, gen);
+          } else if (name === OBJECTIVE_CHANNEL) {
+            const parsed = parseObjectiveEvent(payload);
+            if (parsed) handleObjectiveEvent(bucket, parsed, gen);
+          } else if (name === APPROVAL_CHANNEL) {
+            handleApprovalSnapshotPayload(bucket, payload, gen);
+          } else if (name === "objective:archived" || name === OBJECTIVE_PURGED_EVENT) {
+            const objectiveId = parseObjectiveIdPayload(payload);
+            if (objectiveId) handleObjectiveRemovedById(bucket, objectiveId, gen);
+          } else if (name === "objective:restored") {
+            if (bucket.commodores.length > 0) {
+              void hydrateObjectivesForCommodores(bucket, gen, bucket.commodores, true);
+            }
           }
         };
 
         for (;;) {
           const { value, done } = await reader.read();
-          if (disposed || gen !== generation || controller.signal.aborted) break;
+          if (!isBucketActive(bucket, gen) || controller.signal.aborted) break;
           if (done) break;
           buffer += decoder.decode(value, { stream: true });
           const lines = buffer.split(/\r?\n/u);
@@ -466,18 +1074,18 @@ export function createCompanionCommodoreSource(
             }
           }
         }
-        if (!disposed && gen === generation && !controller.signal.aborted) {
-          if (sseController === controller) sseController = null;
-          scheduleSseReconnect(connId, gen);
+        if (isBucketActive(bucket, gen) && !controller.signal.aborted) {
+          if (bucket.sseController === controller) bucket.sseController = null;
+          scheduleSseReconnect(bucket, gen);
         }
       } catch {
-        if (!disposed && gen === generation && !controller.signal.aborted) {
-          if (sseController === controller) sseController = null;
-          scheduleSseReconnect(connId, gen);
+        if (isBucketActive(bucket, gen) && !controller.signal.aborted) {
+          if (bucket.sseController === controller) bucket.sseController = null;
+          scheduleSseReconnect(bucket, gen);
         }
       } finally {
-        if (sseController === controller) {
-          sseController = null;
+        if (bucket.sseController === controller) {
+          bucket.sseController = null;
         }
         if (reader) {
           try { await reader.cancel(); } catch { /* ignore */ }
@@ -486,39 +1094,98 @@ export function createCompanionCommodoreSource(
     })();
   };
 
-  const bootConnection = (connId: string | null): void => {
-    generation += 1;
-    const gen = generation;
-    stopSse();
-    listRefreshInFlight = null;
-    listRefreshAgain = false;
-    reconnectAttempt = 0;
-    commodores = [];
-    avatarBook = null;
-    avatarLoadedAt = 0;
-    avatarFetchSeq += 1;
-    settingsLoadedAt = 0;
-    settingsFetchSeq += 1;
-    openAsksByCommodoreId.clear();
-    asksSseVersionByCommodoreId.clear();
+  const bootBucket = (bucket: ConnectionBucket): void => {
+    bucket.generation += 1;
+    const gen = bucket.generation;
+    clearBucketTimers(bucket);
+    stopBucketSse(bucket);
+    bucket.listRefreshInFlight = null;
+    bucket.listRefreshAgain = false;
+    bucket.listRefreshForceAgain = false;
+    bucket.reconnectAttempt = 0;
+    bucket.commodores = [];
+    bucket.avatarBook = null;
+    bucket.avatarLoadedAt = 0;
+    bucket.avatarFetchSeq += 1;
+    bucket.settingsLoadedAt = 0;
+    bucket.settingsFetchSeq += 1;
+    bucket.openAsksByCommodoreId.clear();
+    bucket.asksSseVersionByCommodoreId.clear();
+    bucket.asksHydratedIds.clear();
+    bucket.objectivesByCommodoreId.clear();
+    bucket.objectiveSignalsByCommodoreId.clear();
+    bucket.objectivesSseSeq = 0;
+    bucket.objectivesHydrationInFlight = 0;
+    bucket.objectiveSseUpdatesByCommodoreId.clear();
+    bucket.removedObjectiveSseSeqById.clear();
+    bucket.objectivesHydratedIds.clear();
+    bucket.approvals = [];
+    bucket.approvalCountsByCommodoreId.clear();
+    bucket.approvalsStreamed = false;
 
-    if (!connId) {
+    void fetchCommodoreListNow(bucket, gen, false);
+    void fetchAvatars(bucket, gen);
+    void fetchApprovals(bucket, gen, false);
+    if (isHomeBucket(bucket)) {
+      void fetchGlobalSettings(bucket, gen);
+    }
+    if (visible) {
+      startSse(bucket, gen);
+    }
+  };
+
+  const reconcileConnections = (): void => {
+    if (disposed) return;
+    const nextDescriptors = normalizeConnections(homeConnectionId, explicitConnections);
+    const nextIds = new Set(nextDescriptors.map((d) => d.id));
+    const nextOrder = nextDescriptors.map((d) => d.id);
+
+    let removedAny = false;
+    for (const [id, bucket] of [...buckets.entries()]) {
+      if (!nextIds.has(id)) {
+        disposeBucket(bucket);
+        buckets.delete(id);
+        removedAny = true;
+      }
+    }
+
+    let metaChanged = false;
+    const added: ConnectionBucket[] = [];
+    for (const desc of nextDescriptors) {
+      const existing = buckets.get(desc.id);
+      if (existing) {
+        if (existing.descriptor.kind !== desc.kind || existing.descriptor.label !== desc.label) {
+          existing.descriptor = desc;
+          metaChanged = true;
+        }
+      } else {
+        const created = createConnectionBucket(desc);
+        buckets.set(desc.id, created);
+        added.push(created);
+      }
+    }
+
+    const orderChanged =
+      connectionOrder.length !== nextOrder.length
+      || connectionOrder.some((id, idx) => id !== nextOrder[idx]);
+    connectionOrder = nextOrder;
+
+    if (buckets.size === 0) {
       emitAvatarFuzz(DEFAULT_AVATAR_FUZZ);
       emitActors();
       return;
     }
 
-    void fetchCommodoreListNow(connId, gen);
-    void fetchAvatars(connId, gen);
-    void fetchGlobalSettings(connId, gen);
-    if (visible) {
-      startSse(connId, gen);
+    for (const bucket of added) {
+      bootBucket(bucket);
+    }
+
+    if (removedAny || metaChanged || orderChanged) {
+      emitActors();
     }
   };
 
-  if (connectionId) {
-    bootConnection(connectionId);
-  }
+  reconcileConnections();
 
   return {
     getActors() {
@@ -531,36 +1198,45 @@ export function createCompanionCommodoreSource(
 
     setHomeConnectionId(nextId) {
       const normalized = typeof nextId === "string" && nextId.trim().length > 0 ? nextId.trim() : null;
-      if (normalized === connectionId) return;
-      connectionId = normalized;
-      bootConnection(connectionId);
+      if (normalized === homeConnectionId) return;
+      homeConnectionId = normalized;
+      reconcileConnections();
+    },
+
+    setConnections(nextConnections) {
+      explicitConnections = nextConnections;
+      reconcileConnections();
     },
 
     setLocale(nextLocale) {
       if (!nextLocale || nextLocale === locale) return;
       locale = nextLocale;
-      if (commodores.length > 0) emitActors();
+      if (currentActors.length > 0) emitActors();
     },
 
     setVisible(nextVisible) {
       if (visible === nextVisible) return;
       visible = nextVisible;
-      if (!connectionId || disposed) return;
+      if (disposed || buckets.size === 0) return;
       if (!visible) {
-        // 숨김 시 불필요한 재연결 타이머를 중단한다.
-        clearReconnectTimer();
+        for (const bucket of buckets.values()) {
+          clearBucketTimers(bucket);
+        }
         return;
       }
-      const gen = generation;
-      void fetchCommodoreListNow(connectionId, gen);
-      if (Date.now() - avatarLoadedAt > AVATAR_STALE_MS) {
-        void fetchAvatars(connectionId, gen);
-      }
-      if (Date.now() - settingsLoadedAt > AVATAR_STALE_MS) {
-        void fetchGlobalSettings(connectionId, gen);
-      }
-      if (!sseController || sseController.signal.aborted) {
-        startSse(connectionId, gen);
+      for (const bucket of buckets.values()) {
+        const gen = bucket.generation;
+        void fetchCommodoreListNow(bucket, gen, false);
+        void fetchApprovals(bucket, gen, false);
+        if (Date.now() - bucket.avatarLoadedAt > AVATAR_STALE_MS) {
+          void fetchAvatars(bucket, gen);
+        }
+        if (isHomeBucket(bucket) && Date.now() - bucket.settingsLoadedAt > AVATAR_STALE_MS) {
+          void fetchGlobalSettings(bucket, gen);
+        }
+        if (!bucket.sseController || bucket.sseController.signal.aborted) {
+          startSse(bucket, gen);
+        }
       }
     },
 
@@ -568,50 +1244,59 @@ export function createCompanionCommodoreSource(
       const sanitized = sanitizeWorldCommodoreGifts(nextGifts);
       if (areWorldCommodoreGiftsEqual(commodoreGifts, sanitized)) return;
       commodoreGifts = sanitized;
-      if (commodores.length > 0) emitActors();
+      if (currentActors.length > 0) emitActors();
     },
 
     invalidateAppearance(kind) {
-      if (disposed || !connectionId) return;
+      if (disposed || buckets.size === 0) return;
       if (!visible) {
-        if (kind === "avatarFuzz") {
-          settingsFetchSeq += 1;
-          settingsLoadedAt = 0;
-        } else if (kind === "avatars") {
-          avatarFetchSeq += 1;
-          avatarLoadedAt = 0;
+        for (const bucket of buckets.values()) {
+          if (kind === "avatarFuzz" && isHomeBucket(bucket)) {
+            bucket.settingsFetchSeq += 1;
+            bucket.settingsLoadedAt = 0;
+          } else if (kind === "avatars") {
+            bucket.avatarFetchSeq += 1;
+            bucket.avatarLoadedAt = 0;
+          }
         }
         return;
       }
-      const gen = generation;
-      if (kind === "avatarFuzz") {
-        void fetchGlobalSettings(connectionId, gen);
-      } else if (kind === "avatars") {
-        void fetchAvatars(connectionId, gen);
+      for (const bucket of buckets.values()) {
+        const gen = bucket.generation;
+        if (kind === "avatarFuzz" && isHomeBucket(bucket)) {
+          void fetchGlobalSettings(bucket, gen);
+        } else if (kind === "avatars") {
+          void fetchAvatars(bucket, gen);
+        }
       }
     },
 
     async refreshNow() {
-      if (disposed || !connectionId) return;
-      const gen = generation;
-      await Promise.all([
-        fetchCommodoreListNow(connectionId, gen),
-        fetchAvatars(connectionId, gen),
-        fetchGlobalSettings(connectionId, gen),
-      ]);
+      if (disposed || buckets.size === 0) return;
+      await Promise.all(
+        [...buckets.values()].map((bucket) => {
+          const gen = bucket.generation;
+          const tasks: Array<Promise<void>> = [
+            fetchCommodoreListNow(bucket, gen, true),
+            fetchAvatars(bucket, gen),
+            fetchApprovals(bucket, gen, true),
+          ];
+          if (isHomeBucket(bucket)) {
+            tasks.push(fetchGlobalSettings(bucket, gen));
+          }
+          return Promise.all(tasks);
+        }),
+      );
     },
 
     dispose() {
       if (disposed) return;
       disposed = true;
-      generation += 1;
-      avatarFetchSeq += 1;
-      settingsFetchSeq += 1;
-      stopSse();
-      commodores = [];
-      avatarBook = null;
-      openAsksByCommodoreId.clear();
-      asksSseVersionByCommodoreId.clear();
+      for (const bucket of buckets.values()) {
+        disposeBucket(bucket);
+      }
+      buckets.clear();
+      connectionOrder = [];
       currentActors = [];
     },
   };

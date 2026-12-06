@@ -270,6 +270,21 @@ describe("Diagnostic screen", () => {
             selectedCommodoreId: null,
           };
         },
+        async setShortcut(args) {
+          realCalls.push({ method: "companion.setShortcut", args });
+          return {
+            enabled: false,
+            overlayVisible: false,
+            mainWindowVisible: true,
+            homeConnectionId: null,
+            chatOpen: false,
+            selectedCommodoreId: null,
+          };
+        },
+        async summonChat() {
+          realCalls.push({ method: "companion.summonChat", args: {} });
+          return { ok: true };
+        },
         async selectCommodore(args) {
           realCalls.push({ method: "companion.selectCommodore", args });
           return { ok: true };
@@ -407,6 +422,7 @@ describe("Diagnostic screen", () => {
         chromeSnapshot: () => () => {},
         updatesStateChanged: () => () => {},
         companionStateChanged: () => () => {},
+        companionFocusCommodore: () => () => {},
       },
     };
 

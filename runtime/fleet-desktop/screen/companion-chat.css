@@ -5,4 +5,23 @@ body,
   width: 100%;
   height: 100%;
   overflow: hidden;
+  background: var(--canvas-abyss);
+  color: var(--text-primary);
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+}
+
+/* V2: crisp outer rim contrast when floating above dark terminals (#0c0c0c) or bright windows. */
+html[data-theme="dark"] #app {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+
+html[data-theme="light"] #app {
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.12);
 }

@@ -2,6 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { isViewerCaptureQuality, type ViewerCaptureQuality } from "@fleet-console/protocol/desktop";
 
+import {
+  isValidCompanionActorPositionKey,
+  isValidCompanionShortcutAccelerator,
+  isValidCompanionSnapEdge,
+  type CompanionSavedActorPosition,
+} from "../bridge/companion.js";
+
 export const DEFAULT_ZOOM_LEVEL = 0;
 export const MIN_ZOOM_LEVEL = -3;
 export const MAX_ZOOM_LEVEL = 3;
@@ -62,8 +69,16 @@ export interface LocaleStore {
 }
 
 /** 데스크톱 컴패니언(실험 기능) 설정 — 기본 꺼짐이다. */
+export interface CompanionShortcutPrefs {
+  readonly enabled: boolean;
+  readonly accelerator: string;
+}
+
 export interface CompanionPrefs {
   readonly chatSize?: { readonly width: number; readonly height: number };
+  readonly displayId?: number;
+  readonly actorPositions?: Readonly<Record<string, CompanionSavedActorPosition>>;
+  readonly shortcut?: CompanionShortcutPrefs;
   readonly enabled: boolean;
 }
 
@@ -162,16 +177,58 @@ export function createDesktopState(statePath: string, fileSystem: DesktopStateFi
   };
 }
 
+const MAX_SAVED_COMPANION_ACTOR_POSITIONS = 64;
+
+function parseCompanionActorPositions(value: unknown): Readonly<Record<string, CompanionSavedActorPosition>> | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const out: Record<string, CompanionSavedActorPosition> = {};
+  let count = 0;
+  for (const [id, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (count >= MAX_SAVED_COMPANION_ACTOR_POSITIONS) break;
+    if (!isValidCompanionActorPositionKey(id) || typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
+    const { xRatio, yRatio, snappedEdge } = entry as Record<string, unknown>;
+    if (!isFiniteNumber(xRatio) || !isFiniteNumber(yRatio)) continue;
+    if (snappedEdge !== null && !isValidCompanionSnapEdge(snappedEdge)) continue;
+    out[id] = {
+      xRatio: Math.min(1, Math.max(0, xRatio)),
+      yRatio: Math.min(1, Math.max(0, yRatio)),
+      snappedEdge,
+    };
+    count += 1;
+  }
+  return count > 0 ? out : undefined;
+}
+
 function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
   if (typeof value !== "object" || value === null) return null;
-  const { enabled } = value as Record<string, unknown>;
+  const record = value as Record<string, unknown>;
+  const { enabled } = record;
   if (typeof enabled !== "boolean") return null;
-  const size = (value as Record<string, unknown>).chatSize;
+  let chatSize: { readonly width: number; readonly height: number } | undefined;
+  const size = record.chatSize;
   if (typeof size === "object" && size !== null) {
     const { width, height } = size as Record<string, unknown>;
-    if (isFiniteNumber(width) && width > 0 && isFiniteNumber(height) && height > 0) return { enabled, chatSize: { width, height } };
+    if (isFiniteNumber(width) && width > 0 && isFiniteNumber(height) && height > 0) {
+      chatSize = { width, height };
+    }
   }
-  return { enabled };
+  const displayId = isFiniteNumber(record.displayId) ? Math.trunc(record.displayId) : undefined;
+  const actorPositions = parseCompanionActorPositions(record.actorPositions);
+  let shortcut: CompanionShortcutPrefs | undefined;
+  const rawShortcut = record.shortcut;
+  if (typeof rawShortcut === "object" && rawShortcut !== null && !Array.isArray(rawShortcut)) {
+    const sc = rawShortcut as Record<string, unknown>;
+    if (typeof sc.enabled === "boolean" && isValidCompanionShortcutAccelerator(sc.accelerator)) {
+      shortcut = { enabled: sc.enabled, accelerator: sc.accelerator.trim() };
+    }
+  }
+  return {
+    enabled,
+    ...(chatSize ? { chatSize } : {}),
+    ...(displayId !== undefined ? { displayId } : {}),
+    ...(actorPositions ? { actorPositions } : {}),
+    ...(shortcut ? { shortcut } : {}),
+  };
 }
 
 function parseBrowserStrip(value: unknown): BrowserStripPrefs | null {

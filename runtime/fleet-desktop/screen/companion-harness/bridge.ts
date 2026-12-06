@@ -3,11 +3,17 @@ import {
   type CompanionAppearanceInvalidationKind,
   type WorldCommodoreGifts,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import type { CompanionWorkArea } from "@fleet-console/screen/companion";
+import type {
+  CompanionAnchorPoint,
+  CompanionConnectionDescriptor,
+  CompanionSavedActorPosition,
+  CompanionWorkArea,
+} from "@fleet-console/screen/companion";
 
 import type {
   CompanionChatTargetChangedPayload,
   CompanionDisplayChangedPayload,
+  CompanionLayoutCommandPayload,
   CompanionOverlayBootstrapData,
   CompanionOverlayBridgeApi,
   CompanionPointerChangedPayload,
@@ -17,8 +23,11 @@ import type {
 export interface HarnessSelectionRecord {
   readonly seq: number;
   readonly commodoreId: string;
+  readonly connectionId?: string | undefined;
   readonly displayLabel: string;
   readonly anchor: { readonly x: number; readonly y: number };
+  readonly nearbyAnchors?: readonly CompanionAnchorPoint[] | undefined;
+  readonly openAsk?: boolean | undefined;
   readonly at: number;
 }
 
@@ -36,6 +45,7 @@ export interface HarnessBridgeSnapshot {
   readonly pointerPassthrough: boolean;
   readonly lastExternalPointer: CompanionPointerChangedPayload | null;
   readonly commodoreGifts: WorldCommodoreGifts;
+  readonly actorPositions: Readonly<Record<string, CompanionSavedActorPosition>>;
 }
 
 export interface HarnessBridgeOptions {
@@ -43,6 +53,7 @@ export interface HarnessBridgeOptions {
   readonly theme: "dark" | "light";
   readonly locale: string;
   readonly homeConnectionId?: string | undefined;
+  readonly connections?: readonly CompanionConnectionDescriptor[] | undefined;
 }
 
 export interface HarnessBridgeController {
@@ -55,6 +66,7 @@ export interface HarnessBridgeController {
   emitStateChanged(payload: CompanionStateChangedPayload): void;
   emitCommodoreGiftsChanged(commodoreGifts: WorldCommodoreGifts): void;
   emitAppearanceInvalidated(kind: CompanionAppearanceInvalidationKind): void;
+  emitLayoutCommand(command: CompanionLayoutCommandPayload["command"]): void;
   getSnapshot(): HarnessBridgeSnapshot;
   subscribeSnapshot(listener: (snapshot: HarnessBridgeSnapshot) => void): () => void;
   resetRecords(): void;
@@ -90,6 +102,7 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
   const commodoreGiftsChanged = createTopic<{ readonly commodoreGifts: WorldCommodoreGifts }>();
   const appearanceInvalidated = createTopic<{ readonly kind: CompanionAppearanceInvalidationKind }>();
   const pointerChanged = createTopic<CompanionPointerChangedPayload>();
+  const layoutCommand = createTopic<CompanionLayoutCommandPayload>();
 
   const snapshotListeners = new Set<(snapshot: HarnessBridgeSnapshot) => void>();
 
@@ -99,6 +112,7 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
   let pointerPassthrough = true;
   let lastExternalPointer: CompanionPointerChangedPayload | null = null;
   let commodoreGifts: WorldCommodoreGifts = {};
+  let actorPositions: Readonly<Record<string, CompanionSavedActorPosition>> = {};
 
   const getSnapshot = (): HarnessBridgeSnapshot => ({
     selectionRequests: [...selectionRequests],
@@ -110,6 +124,7 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
     pointerPassthrough,
     lastExternalPointer,
     commodoreGifts,
+    actorPositions,
   });
 
   const notifySnapshot = (): void => {
@@ -127,6 +142,7 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
     enabled: true,
     mainWindowVisible: false,
     homeConnectionId,
+    connections: options.connections,
     workArea: { ...options.workArea },
     chatOpen: false,
     selectedCommodoreId: null,
@@ -169,25 +185,55 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
       },
       async selectCommodore(args) {
         const seq = selectionRequests.length + 1;
+        const connId = args.connectionId ?? homeConnectionId;
         const record: HarnessSelectionRecord = {
           seq,
           commodoreId: args.commodoreId,
+          connectionId: connId,
           displayLabel: args.displayLabel ?? args.commodoreId,
           anchor: {
             x: Math.round(args.anchor.x),
             y: Math.round(args.anchor.y),
           },
+          nearbyAnchors: args.nearbyAnchors,
+          openAsk: args.openAsk,
           at: Date.now(),
         };
         selectionRequests = [...selectionRequests, record];
         emitChatTargetChanged({
           open: true,
           commodoreId: args.commodoreId,
-          connectionId: homeConnectionId,
+          connectionId: connId,
           anchor: record.anchor,
           displayLabel: record.displayLabel,
+          openAsk: args.openAsk,
         });
         return { ok: true, record };
+      },
+      async saveActorPosition(args) {
+        const key = args.connectionId && args.connectionId !== homeConnectionId
+          ? `${args.connectionId}::${args.commodoreId}`
+          : args.commodoreId;
+        actorPositions = {
+          ...actorPositions,
+          [key]: {
+            xRatio: args.xRatio,
+            yRatio: args.yRatio,
+            snappedEdge: args.snappedEdge,
+          },
+        };
+        notifySnapshot();
+        return { ok: true };
+      },
+      async gatherToEdge() {
+        layoutCommand.emit({ command: "gather-to-edge" });
+        return { ok: true };
+      },
+      async resetPositions() {
+        actorPositions = {};
+        notifySnapshot();
+        layoutCommand.emit({ command: "reset-positions" });
+        return { ok: true };
       },
     },
     on: {
@@ -199,6 +245,7 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
       companionCommodoreGiftsChanged: commodoreGiftsChanged.subscribe,
       companionAppearanceInvalidated: appearanceInvalidated.subscribe,
       companionPointerChanged: pointerChanged.subscribe,
+      companionLayoutCommand: layoutCommand.subscribe,
     },
   };
 
@@ -232,6 +279,13 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
     emitAppearanceInvalidated(kind) {
       appearanceInvalidated.emit({ kind });
     },
+    emitLayoutCommand(command) {
+      if (command === "reset-positions") {
+        actorPositions = {};
+        notifySnapshot();
+      }
+      layoutCommand.emit({ command });
+    },
     getSnapshot,
     subscribeSnapshot(listener) {
       snapshotListeners.add(listener);
@@ -246,6 +300,7 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
       pointerPassthrough = true;
       lastExternalPointer = null;
       commodoreGifts = {};
+      actorPositions = {};
       commodoreGiftsChanged.emit({ commodoreGifts: {} });
       notifySnapshot();
     },

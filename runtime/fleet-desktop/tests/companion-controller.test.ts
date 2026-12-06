@@ -20,6 +20,7 @@ import {
   DESKTOP_SCREEN_ENTRY_URL,
 } from "../src/app-scheme.js";
 import {
+  COMPANION_CHAT_ANCHOR_CLEARANCE_X,
   computeCompanionChatBounds,
   createCompanionController,
   createElectronCompanionDisplaySource,
@@ -47,7 +48,9 @@ import {
 import { createShellUpdater } from "../src/shell-update.js";
 import { createConsoleRelaunchController } from "../src/update-controller.js";
 import { createDesktopLifecycle } from "../src/app-lifecycle.js";
-import { applyOwnScreenWindowPolicy } from "../src/window-policy.js";
+import { applyOwnScreenWindowPolicy, createSecureCompanionChatWindow, resolveCompanionChatBackgroundColor } from "../src/window-policy.js";
+import { createDesktopState } from "../src/desktop-state.js";
+import { configureTray } from "../src/tray.js";
 import type { WebContents } from "electron";
 
 interface FakeWebContents extends CompanionWebContentsLike {
@@ -503,9 +506,9 @@ describe("companion controller: default off, overlay visibility, click-through, 
     expect(chat.showCalls).toHaveBeenCalledTimes(1);
     expect(chat.focusCalls).toHaveBeenCalledTimes(1);
 
-    // Bounds must stay clamped inside workArea (anchor near right-bottom flips left and clamps y).
+    // Bounds must stay clamped inside workArea (anchor near right-bottom flips left with clearance and clamps y).
     const chatBounds = chat.getBounds();
-    expect(chatBounds.x + chatBounds.width).toBe(workArea.x + 1380);
+    expect(chatBounds.x + chatBounds.width).toBe(workArea.x + 1380 - COMPANION_CHAT_ANCHOR_CLEARANCE_X);
     expect(chatBounds).toMatchObject({ width: 460, height: 620 });
     expect(chatBounds.x).toBeGreaterThanOrEqual(workArea.x);
     expect(chatBounds.x + chatBounds.width).toBeLessThanOrEqual(workArea.x + workArea.width);
@@ -919,20 +922,28 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(Object.keys(overlayApi).sort()).toEqual(["bootstrap", "companion", "on"]);
     expect(Object.keys(overlayApi.companion!).sort()).toEqual([
       "closeChat",
+      "cycleAttention",
+      "gatherToEdge",
       "getState",
       "openMainWindow",
+      "resetPositions",
+      "saveActorPosition",
       "selectCommodore",
       "setPointerPassthrough",
+      "setSnoozed",
     ]);
     expect("setEnabled" in overlayApi.companion!).toBe(false);
+    expect("openExternal" in overlayApi.companion!).toBe(false);
     expect(Object.keys(overlayApi.on!).sort()).toEqual([
       "companionAppearanceInvalidated",
       "companionChatTargetChanged",
       "companionCommodoreGiftsChanged",
       "companionDisplayChanged",
+      "companionLayoutCommand",
       "companionLocaleChanged",
       "companionPointerChanged",
       "companionStateChanged",
+      "companionSummonRequested",
       "companionThemeChanged",
     ]);
 
@@ -940,11 +951,14 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(Object.keys(chatApi).sort()).toEqual(["bootstrap", "companion", "on"]);
     expect(Object.keys(chatApi.companion!).sort()).toEqual([
       "closeChat",
+      "cycleAttention",
       "getState",
+      "openExternal",
       "openMainWindow",
+      "selectCommodore",
     ]);
     expect("setPointerPassthrough" in chatApi.companion!).toBe(false);
-    expect("selectCommodore" in chatApi.companion!).toBe(false);
+    expect("saveActorPosition" in chatApi.companion!).toBe(false);
     expect("setEnabled" in chatApi.companion!).toBe(false);
     expect(Object.keys(chatApi.on!).sort()).toEqual([
       "companionChatTargetChanged",
@@ -984,10 +998,14 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       .rejects.toThrow("bridge_rejected:unauthorized_frame");
     await expect(ipc.invokeCall(overlayDoc, "shell.storageSet", { entries: [{ key: "k", value: "v" }] }))
       .rejects.toThrow("bridge_rejected:unauthorized_frame");
+    await expect(ipc.invokeCall(overlayDoc, COMPANION_BRIDGE_ACTIONS.openExternal.name, { url: "https://example.com" }))
+      .rejects.toThrow("bridge_rejected:unauthorized_frame");
     await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.setPointerPassthrough.name, { passthrough: false }))
       .rejects.toThrow("bridge_rejected:unauthorized_frame");
-    await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.selectCommodore.name, { commodoreId: "c1", anchor: { x: 1, y: 1 } }))
+    await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.saveActorPosition.name, { commodoreId: "c1", xRatio: 0.5, yRatio: 0.5, snappedEdge: null }))
       .rejects.toThrow("bridge_rejected:unauthorized_frame");
+    await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.openExternal.name, { url: "file:///etc/passwd" }))
+      .rejects.toThrow("bridge_rejected:invalid_args");
     await expect(ipc.invokeCall(chatDoc, "connections.add", { accessLink: "fleet://join?code=abc" }))
       .rejects.toThrow("bridge_rejected:unauthorized_frame");
     await expect(ipc.invokeCall(detachedDoc, COMPANION_BRIDGE_ACTIONS.getState.name, {}))
@@ -998,7 +1016,13 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     // Allowed role-scoped calls succeed:
     await expect(ipc.invokeCall(overlayDoc, COMPANION_BRIDGE_ACTIONS.setPointerPassthrough.name, { passthrough: false }))
       .resolves.toEqual({ ok: true });
+    await expect(ipc.invokeCall(overlayDoc, COMPANION_BRIDGE_ACTIONS.saveActorPosition.name, { commodoreId: "c1", xRatio: 0.8, yRatio: 0.4, snappedEdge: "right" }))
+      .resolves.toEqual({ ok: true });
     await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.closeChat.name, {}))
+      .resolves.toEqual({ ok: true });
+    await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.selectCommodore.name, { commodoreId: "c1" }))
+      .resolves.toEqual({ ok: true });
+    await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.openExternal.name, { url: "https://github.com/sbluemin/fleet-harness" }))
       .resolves.toEqual({ ok: true });
 
     // Event audience isolation: displayChanged, commodoreGiftsChanged & appearanceInvalidated reach ONLY companion-overlay; main topics never reach companion docs.
@@ -1214,5 +1238,472 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     const navToOverlay = { preventDefault: vi.fn() };
     listeners.get("will-navigate")?.(navToOverlay, DESKTOP_COMPANION_OVERLAY_URL);
     expect(navToOverlay.preventDefault).not.toHaveBeenCalled();
+  });
+
+  it("auto-enters companion on main window close-to-hide when enabled and supports tray toggle and multi-monitor/position persistence", () => {
+    let saved: CompanionPrefs = { enabled: true };
+    const store: CompanionStateStore = {
+      load: () => saved,
+      save: (next) => { saved = next; },
+    };
+    const primaryWorkArea: CompanionWorkArea = { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 2 };
+    const secondaryWorkArea: CompanionWorkArea = { x: 1440, y: 0, width: 1920, height: 1080, scaleFactor: 1 };
+    const displaysList = [
+      { id: 1, label: "Built-in", primary: true, workArea: primaryWorkArea },
+      { id: 2, label: "External", primary: false, workArea: secondaryWorkArea },
+    ];
+    let displayListener: (() => void) | null = null;
+    const displays: CompanionDisplaySource = {
+      getPrimaryWorkArea: () => primaryWorkArea,
+      getAllDisplays: () => displaysList,
+      getDisplayMatching: (bounds) => (bounds.x >= 1440 ? displaysList[1]! : displaysList[0]!),
+      subscribe: (listener) => {
+        displayListener = listener;
+        return () => { displayListener = null; };
+      },
+    };
+    const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
+    const chats: Array<ReturnType<typeof createFakeChatWindow> & { readonly bgCalls: string[]; readonly createdTheme: "dark" | "light" }> = [];
+    const hideMain = vi.fn();
+    const showMain = vi.fn();
+    const stateChangeSpy = vi.fn();
+    const controller = createCompanionController({
+      platform: "darwin",
+      store,
+      initialLocale: "ko",
+      initialTheme: "light",
+      initialHomeConnectionId: "home-1",
+      displays,
+      getMainWindowBounds: () => ({ x: 1600, y: 100, width: 1200, height: 800 }),
+      createOverlayWindow: (wa) => {
+        const fake = createFakeOverlayWindow(wa);
+        overlays.push(fake);
+        return fake.win;
+      },
+      createChatWindow: (bounds, theme) => {
+        const fake = createFakeChatWindow(bounds);
+        const bgCalls: string[] = [];
+        fake.win.setBackgroundColor = (color: string) => { bgCalls.push(color); };
+        const wrapped = { ...fake, bgCalls, createdTheme: theme };
+        chats.push(wrapped);
+        return fake.win;
+      },
+      hideMainWindow: hideMain,
+      showMainWindow: showMain,
+      getBridge: () => null,
+      onStateChanged: stateChangeSpy,
+    });
+
+    // D1: close-to-hide auto-enters companion on the monitor where main window lived (P3).
+    let closeHandler: ((event: { preventDefault(): void }) => void) | undefined;
+    const mainWin = {
+      base: { on: vi.fn((ev: string, fn: typeof closeHandler) => { if (ev === "close") closeHandler = fn; }) },
+      isDestroyed: () => false,
+      show: vi.fn(),
+      focus: vi.fn(),
+      hide: vi.fn(),
+    };
+    const lifecycle = createDesktopLifecycle(
+      { on: vi.fn(), quit: vi.fn() } as never,
+      async () => mainWin as never,
+      async () => undefined,
+      { onMainWindowHiddenByClose: () => { if (controller.isEnabled()) controller.enter(); } },
+    );
+    lifecycle.attachWindow(mainWin as never);
+    closeHandler?.({ preventDefault: vi.fn() });
+    expect(mainWin.hide).toHaveBeenCalledOnce();
+    expect(controller.getState().overlayVisible).toBe(true);
+    expect(overlays[0]?.getBounds()).toEqual({ x: 1440, y: 0, width: 1920, height: 1080 });
+
+    // P3: save actor position and confirm it round-trips in bootstrap & store.
+    controller.saveActorPosition({ commodoreId: "comm-1", xRatio: 0.92, yRatio: 0.45, snappedEdge: "right" });
+    expect(controller.getOverlayBootstrapData().actorPositions?.["comm-1"]).toEqual({
+      xRatio: 0.92,
+      yRatio: 0.45,
+      snappedEdge: "right",
+    });
+
+    // V1 + fix 3: chat opens in light theme and updates backgroundColor live on dark switch.
+    controller.selectCommodore({ commodoreId: "comm-1", anchor: { x: 400, y: 300 }, displayLabel: "Tori" });
+    expect(chats[0]?.createdTheme).toBe("light");
+    const beforeSwitchBounds = chats[0]?.win.getBounds();
+
+    // F1: switching commodore from chat without anchor keeps chat window position stable.
+    controller.selectCommodore({ commodoreId: "comm-2", displayLabel: "Bori" });
+    expect(controller.getChatBootstrapData().commodoreId).toBe("comm-2");
+    expect(chats[0]?.win.getBounds()).toEqual(beforeSwitchBounds);
+
+    controller.setTheme("dark");
+    expect(chats[0]?.bgCalls).toContain(resolveCompanionChatBackgroundColor("dark"));
+
+    // P3: explicit monitor switch updates overlay bounds and persists displayId.
+    controller.selectDisplay(1);
+    expect(overlays[0]?.getBounds()).toEqual({ x: 0, y: 0, width: 1440, height: 900 });
+    expect(saved.displayId).toBe(1);
+    expect(displayListener).not.toBeNull();
+
+    // D1: tray toggle builds companion menu items and disables cleanly.
+    const trayTemplates: unknown[] = [];
+    const fakeMenu = { buildFromTemplate: vi.fn((tpl: unknown) => { trayTemplates.push(tpl); return tpl; }) };
+    const fakeTray = { setContextMenu: vi.fn() };
+    configureTray(fakeTray as never, fakeMenu as never, {
+      show: vi.fn(),
+      quit: vi.fn(),
+      diagnostics: vi.fn(),
+      zoomIn: vi.fn(),
+      zoomOut: vi.fn(),
+      actualSize: vi.fn(),
+      reloadConsole: vi.fn(),
+      consoleReady: () => true,
+      updates: { enabled: () => false, stage: () => "idle", version: () => null, check: vi.fn(), download: vi.fn(), restart: vi.fn() },
+      companion: {
+        isEnabled: () => controller.isEnabled(),
+        isOverlayVisible: () => controller.getState().overlayVisible,
+        toggleEnabled: () => { controller.toggleEnabled(); },
+        toggleSession: () => { controller.enter(); },
+        listDisplays: () => controller.listDisplays(),
+        selectDisplay: (id) => { controller.selectDisplay(id); },
+      },
+    });
+    const labels = (trayTemplates[0] as Array<{ label?: string }>).map((item) => item.label).filter(Boolean);
+    expect(labels).toContain("Desktop Companion");
+    expect(labels).toContain("Return to Fleet Console");
+    expect(labels).toContain("Companion Display");
+
+    controller.toggleEnabled();
+    expect(controller.isEnabled()).toBe(false);
+    expect(controller.getState().overlayVisible).toBe(false);
+
+    // V1 window-policy: createSecureCompanionChatWindow applies light backgroundColor from first frame.
+    const capturedOpts: Array<Record<string, unknown>> = [];
+    const bwCtor = vi.fn(function BrowserWindow(this: Record<string, unknown>, opts: Record<string, unknown>) {
+      capturedOpts.push(opts);
+      this.webContents = { on: vi.fn(), setWindowOpenHandler: vi.fn(), session: {} };
+    });
+    createSecureCompanionChatWindow(bwCtor as never, {
+      bounds: { x: 0, y: 0, width: 460, height: 620 },
+      minWidth: 320,
+      minHeight: 360,
+      theme: "light",
+      iconPath: "/icon.png",
+      screenPreloadPath: "/preload.cjs",
+      screenSession: {} as never,
+    });
+    expect(capturedOpts[0]?.backgroundColor).toBe(resolveCompanionChatBackgroundColor("light"));
+
+    // P3 desktop-state persistence round-trip for displayId + actorPositions.
+    let persistedJson = "";
+    const memFs = {
+      readFileSync: () => persistedJson,
+      mkdirSync: () => undefined,
+      writeFileSync: (_p: string, data: string) => { persistedJson = data; },
+      renameSync: () => undefined,
+    };
+    const state = createDesktopState("/tmp/desktop-state.json", memFs);
+    state.companion.save({
+      enabled: true,
+      displayId: 2,
+      actorPositions: { "comm-1": { xRatio: 0.85, yRatio: 0.4, snappedEdge: "right" } },
+    });
+    expect(state.companion.load()).toEqual({
+      enabled: true,
+      displayId: 2,
+      actorPositions: { "comm-1": { xRatio: 0.85, yRatio: 0.4, snappedEdge: "right" } },
+    });
+
+    controller.dispose();
+  });
+
+  it("positions companion chat clear of the clicked avatar on all sides and clears hover on open/switch/close, activates macOS OS focus, permits companion-chat clipboard write, localizes ko menus, and manages F1 global shortcut", () => {
+    // P2: left/right/compact-center clearance (no 1px overlap with avatar body+hat+shadow).
+    const desktop: CompanionWorkArea = { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 2 };
+    const leftActor = computeCompanionChatBounds(desktop, { x: 60, y: 540 });
+    expect(leftActor.x).toBeGreaterThanOrEqual(60 + COMPANION_CHAT_ANCHOR_CLEARANCE_X);
+    const rightActor = computeCompanionChatBounds(desktop, { x: 1360, y: 650 });
+    expect(rightActor.x + rightActor.width).toBeLessThanOrEqual(1360 - COMPANION_CHAT_ANCHOR_CLEARANCE_X);
+    const compact: CompanionWorkArea = { x: 0, y: 0, width: 960, height: 540, scaleFactor: 1 };
+    const centerCompact = computeCompanionChatBounds(compact, { x: 480, y: 300 });
+    expect(centerCompact.x >= 480 + COMPANION_CHAT_ANCHOR_CLEARANCE_X || centerCompact.x + centerCompact.width <= 480 - COMPANION_CHAT_ANCHOR_CLEARANCE_X).toBe(true);
+
+    // D3 clipboard permission: ownScreenSession allows clipboard-sanitized-write for companion-chat while denying companion-overlay.
+    type PermissionCheckFn = (
+      wc: WebContents | null,
+      permission: string,
+      origin: string,
+      details: { readonly requestingUrl?: string; readonly isMainFrame?: boolean },
+    ) => boolean;
+    const capturedCheck: { fn: PermissionCheckFn | null } = { fn: null };
+    const mainWc = {
+      on: vi.fn(),
+      setWindowOpenHandler: vi.fn(),
+      session: {
+        setPermissionCheckHandler: vi.fn((fn: PermissionCheckFn) => { capturedCheck.fn = fn; }),
+        setPermissionRequestHandler: vi.fn(),
+      },
+    } as unknown as WebContents;
+    const chatWc = {} as WebContents;
+    const overlayWc = {} as WebContents;
+    applyOwnScreenWindowPolicy(mainWc, {
+      role: "main",
+      isCompanionChatContents: (wc) => wc === chatWc,
+    });
+    expect(capturedCheck.fn?.(chatWc, "clipboard-sanitized-write", DESKTOP_APP_ORIGIN, { requestingUrl: DESKTOP_COMPANION_CHAT_URL, isMainFrame: true })).toBe(true);
+    expect(capturedCheck.fn?.(overlayWc, "clipboard-sanitized-write", DESKTOP_APP_ORIGIN, { requestingUrl: DESKTOP_COMPANION_OVERLAY_URL, isMainFrame: true })).toBe(false);
+
+    // D3 macOS focus + F1 globalShortcut + P2 hover cleanup + P3 ko menu localization.
+    const registered = new Map<string, () => void>();
+    const activateApp = vi.fn();
+    const showMain = vi.fn();
+    const emitted: Array<{ topic: string; payload: unknown }> = [];
+    const fakeBridge = {
+      attach: vi.fn(() => () => undefined),
+      emit: vi.fn((topic: string, payload: unknown) => { emitted.push({ topic, payload }); }),
+      emitTopic: vi.fn(),
+      dispose: vi.fn(),
+    } as unknown as ScreenBridge;
+    const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
+    const chats: ReturnType<typeof createFakeChatWindow>[] = [];
+    let saved: CompanionPrefs = { enabled: true };
+    const controller = createCompanionController({
+      platform: "darwin",
+      store: { load: () => saved, save: (next) => { saved = next; } },
+      initialLocale: "ko",
+      initialTheme: "dark",
+      initialHomeConnectionId: "home-1",
+      displays: { getPrimaryWorkArea: () => desktop, subscribe: () => () => undefined },
+      activateApp,
+      globalShortcut: {
+        register: (accel, cb) => {
+          if (accel === "CommandOrControl+Shift+Space") return false;
+          registered.set(accel, cb);
+          return true;
+        },
+        unregister: (accel) => { registered.delete(accel); },
+      },
+      createOverlayWindow: (wa) => {
+        const fake = createFakeOverlayWindow(wa);
+        overlays.push(fake);
+        return fake.win;
+      },
+      createChatWindow: (bounds) => {
+        const fake = createFakeChatWindow(bounds);
+        chats.push(fake);
+        return fake.win;
+      },
+      hideMainWindow: vi.fn(),
+      showMainWindow: showMain,
+      getBridge: () => fakeBridge,
+    });
+
+    expect(controller.getShortcut()).toEqual({ enabled: true, accelerator: "Alt+Shift+M", status: "registered" });
+    controller.enter();
+    overlays[0]!.webContents.emit("did-finish-load");
+
+    // Global shortcut triggers summonRequested on overlay.
+    registered.get("Alt+Shift+M")?.();
+    expect(emitted.some((e) => e.topic === "companion.summonRequested")).toBe(true);
+
+    // Selecting commodore activates macOS app focus and clears hover nameplate.
+    controller.selectCommodore({ commodoreId: "comm-1", anchor: { x: 60, y: 540 }, displayLabel: "도리" });
+    expect(activateApp).toHaveBeenCalled();
+    expect(emitted.some((e) => e.topic === "companion.pointerChanged" && (e.payload as { inside: boolean }).inside === false)).toBe(true);
+
+    // Pressing global shortcut again toggles chat closed while keeping overlay visible (no macOS app.hide()).
+    registered.get("Alt+Shift+M")?.();
+    expect(controller.getState().chatOpen).toBe(false);
+    expect(chats[0]!.win.isVisible()).toBe(false);
+    expect(overlays[0]!.win.isVisible()).toBe(true);
+
+    // Conflict reporting + D1 objectiveId forwarding.
+    const conflictSnap = controller.setShortcut({ accelerator: "CommandOrControl+Shift+Space" });
+    expect(conflictSnap.shortcut?.status).toBe("conflict");
+    controller.openMainWindow({ commodoreId: "comm-1", objectiveId: "obj-42" });
+    expect(showMain).toHaveBeenCalledWith("comm-1", "obj-42");
+
+    // P3 Korean tray menu labels.
+    const koTrayTemplates: unknown[] = [];
+    configureTray(
+      { setContextMenu: vi.fn() } as never,
+      { buildFromTemplate: vi.fn((tpl: unknown) => { koTrayTemplates.push(tpl); return {}; }) } as never,
+      {
+        show: vi.fn(),
+        quit: vi.fn(),
+        diagnostics: vi.fn(),
+        zoomIn: vi.fn(),
+        zoomOut: vi.fn(),
+        actualSize: vi.fn(),
+        reloadConsole: vi.fn(),
+        consoleReady: () => true,
+        getLocale: () => "ko",
+        updates: { enabled: () => false, stage: () => "idle", version: () => null, check: vi.fn(), download: vi.fn(), restart: vi.fn() },
+        companion: {
+          isEnabled: () => true,
+          isOverlayVisible: () => true,
+          toggleEnabled: vi.fn(),
+          toggleSession: vi.fn(),
+          summonChat: vi.fn(),
+        },
+      },
+    );
+    const koLabels = (koTrayTemplates[0] as Array<{ label?: string }>).map((item) => item.label).filter(Boolean);
+    expect(koLabels).toContain("데스크톱 컴패니언");
+    expect(koLabels).toContain("Fleet Console로 돌아가기");
+    expect(koLabels).toContain("확인 대기 사령관 채팅 열기/닫기");
+
+    controller.dispose();
+    expect(registered.size).toBe(0);
+  });
+
+  it("enforces multi-connection allowlist routing, macOS frontmost focus restore without app.hide, nearby-actor avoidance, cold summon fallback, and F1 snooze/gather/reset controls", async () => {
+    vi.useFakeTimers();
+    try {
+      const desktop: CompanionWorkArea = { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 2 };
+      // P1 nearby actor avoidance: clicking (60, 540) with a nearby actor at (220, 500) avoids covering the nearby actor.
+      const avoided = computeCompanionChatBounds(
+        desktop,
+        { x: 60, y: 540 },
+        { width: 460, height: 620 },
+        [{ x: 220, y: 500 }],
+      );
+      expect(avoided.x).toBeGreaterThanOrEqual(60 + COMPANION_CHAT_ANCHOR_CLEARANCE_X);
+      const overlapsNearby =
+        avoided.x < 220 + 54
+        && avoided.x + avoided.width > 220 - 54
+        && avoided.y < 500 + 36
+        && avoided.y + avoided.height > 500 - 64;
+      expect(overlapsNearby).toBe(false);
+
+      const emitted: Array<{ topic: string; payload: unknown }> = [];
+      const fakeBridge = {
+        attach: vi.fn(() => () => undefined),
+        emit: vi.fn((topic: string, payload: unknown) => { emitted.push({ topic, payload }); }),
+        emitTopic: vi.fn(),
+        dispose: vi.fn(),
+      } as unknown as ScreenBridge;
+      const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
+      const chats: ReturnType<typeof createFakeChatWindow>[] = [];
+      const activateApp = vi.fn();
+      const captureFrontmostApp = vi.fn<() => number | null>(() => 777);
+      const restoreFrontmostApp = vi.fn();
+      const showMain = vi.fn();
+      const resolveColdSummonFallback = vi.fn(async () => ({
+        commodoreId: "comm-remote-1",
+        connectionId: "remote-1",
+        displayLabel: "원격 사령관",
+      }));
+      let saved: CompanionPrefs = { enabled: true };
+      const controller = createCompanionController({
+        platform: "darwin",
+        store: { load: () => saved, save: (next) => { saved = next; } },
+        initialLocale: "ko",
+        initialTheme: "dark",
+        initialHomeConnectionId: "home",
+        initialConnections: [
+          { id: "home", kind: "home", label: "macOS 로컬" },
+          { id: "remote-1", kind: "remote", label: "Build Server" },
+          { id: "wsl-ubuntu", kind: "wsl", label: "Ubuntu WSL" },
+        ],
+        displays: { getPrimaryWorkArea: () => desktop, subscribe: () => () => undefined },
+        activateApp,
+        captureFrontmostApp,
+        restoreFrontmostApp,
+        resolveColdSummonFallback,
+        createOverlayWindow: (wa) => {
+          const fake = createFakeOverlayWindow(wa);
+          overlays.push(fake);
+          return fake.win;
+        },
+        createChatWindow: (bounds) => {
+          const fake = createFakeChatWindow(bounds);
+          chats.push(fake);
+          return fake.win;
+        },
+        hideMainWindow: vi.fn(),
+        showMainWindow: showMain,
+        getBridge: () => fakeBridge,
+      });
+
+      // H1: bootstrap exposes allowed connections without secrets; disallowed connectionId is rejected.
+      expect(controller.getOverlayBootstrapData().connections).toEqual([
+        { id: "home", kind: "home", label: "macOS 로컬" },
+        { id: "remote-1", kind: "remote", label: "Build Server" },
+        { id: "wsl-ubuntu", kind: "wsl", label: "Ubuntu WSL" },
+      ]);
+
+      controller.enter();
+      overlays[0]!.webContents.emit("did-finish-load");
+
+      // Disallowed connectionId must be ignored.
+      controller.selectCommodore({ commodoreId: "comm-x", connectionId: "rogue-conn" });
+      expect(controller.getState().chatOpen).toBe(false);
+
+      // D3 cold summon fallback when lastSelectedCommodoreId === null.
+      controller.summonChat();
+      await vi.advanceTimersByTimeAsync(700);
+      expect(resolveColdSummonFallback).toHaveBeenCalledTimes(1);
+      expect(controller.getState().chatOpen).toBe(true);
+      expect(controller.getState().selectedCommodoreId).toBe("comm-remote-1");
+      expect(controller.getState().selectedConnectionId).toBe("remote-1");
+
+      // P1 macOS focus restore on chat close keeps overlay visible and restores captured external PID.
+      expect(captureFrontmostApp).toHaveBeenCalledTimes(1);
+      controller.closeChat();
+      expect(restoreFrontmostApp).toHaveBeenCalledWith(777);
+      expect(overlays[0]!.win.isVisible()).toBe(true);
+
+      // P1 macOS mouse-click sequence: hover (passthrough -> false) pre-captures external PID 888
+      // before mouseDown activates Fleet (so selectCommodore sees null), and closeChat still restores 888.
+      captureFrontmostApp.mockReturnValueOnce(888).mockReturnValueOnce(null);
+      controller.setPointerPassthrough(false);
+      controller.selectCommodore({
+        commodoreId: "comm-home-1",
+        connectionId: "home",
+        anchor: { x: 200, y: 500 },
+      });
+      controller.closeChat();
+      expect(restoreFrontmostApp).toHaveBeenLastCalledWith(888);
+      expect(overlays[0]!.win.isVisible()).toBe(true);
+
+      // H1 remote select + openAsk + openMainWindow forwards connectionId, and openMainWindow clears focus restore.
+      controller.selectCommodore({
+        commodoreId: "comm-wsl-1",
+        connectionId: "wsl-ubuntu",
+        anchor: { x: 60, y: 540 },
+        openAsk: true,
+      });
+      expect(controller.getChatBootstrapData().connectionId).toBe("wsl-ubuntu");
+      expect(controller.getChatBootstrapData().openAsk).toBe(true);
+      controller.openMainWindow({ connectionId: "wsl-ubuntu", commodoreId: "comm-wsl-1", objectiveId: "obj-9" });
+      expect(showMain).toHaveBeenCalledWith("comm-wsl-1", "obj-9", "wsl-ubuntu");
+
+      // H1 actorPositions: home keeps bare key, remote uses composite key; F1 resetPositions clears all.
+      controller.saveActorPosition({ commodoreId: "comm-home", connectionId: "home", xRatio: 0.2, yRatio: 0.3, snappedEdge: "left" });
+      controller.saveActorPosition({ commodoreId: "comm-remote-1", connectionId: "remote-1", xRatio: 0.8, yRatio: 0.4, snappedEdge: "right" });
+      expect(saved.actorPositions).toEqual({
+        "comm-home": { xRatio: 0.2, yRatio: 0.3, snappedEdge: "left" },
+        "remote-1::comm-remote-1": { xRatio: 0.8, yRatio: 0.4, snappedEdge: "right" },
+      });
+
+      // F1 snooze hides overlay while preserving enabled state, gatherToEdge/resetPositions emit layout commands.
+      const snoozedSnap = controller.setSnoozed(true);
+      expect(snoozedSnap.enabled).toBe(true);
+      expect(snoozedSnap.snoozed).toBe(true);
+      expect(snoozedSnap.overlayVisible).toBe(false);
+      expect(overlays[0]!.win.isVisible()).toBe(false);
+      controller.gatherToEdge();
+      expect(controller.getState().snoozed).toBe(false);
+      expect(emitted.some((e) => e.topic === "companion.layoutCommand" && (e.payload as { command: string }).command === "gather-to-edge")).toBe(true);
+      controller.resetPositions();
+      expect(saved.actorPositions).toBeUndefined();
+      expect(emitted.some((e) => e.topic === "companion.layoutCommand" && (e.payload as { command: string }).command === "reset-positions")).toBe(true);
+
+      // D3 cycleAttention emits cycle=true with current exclusion.
+      controller.cycleAttention();
+      expect(emitted.some((e) => e.topic === "companion.summonRequested" && (e.payload as { cycle?: boolean }).cycle === true)).toBe(true);
+
+      controller.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

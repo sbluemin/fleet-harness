@@ -216,6 +216,29 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "companion.selectCommodore": () => ({ ok: true }),
     "companion.closeChat": () => ({ ok: true }),
     "companion.openMainWindow": () => ({ ok: true }),
+    "companion.openExternal": () => ({ ok: true }),
+    "companion.saveActorPosition": () => ({ ok: true }),
+    "companion.setShortcut": () => ({
+      enabled: false,
+      overlayVisible: false,
+      mainWindowVisible: true,
+      homeConnectionId: null,
+      chatOpen: false,
+      selectedCommodoreId: null,
+    }),
+    "companion.summonChat": () => ({ ok: true }),
+    "companion.cycleAttention": () => ({ ok: true }),
+    "companion.setSnoozed": () => ({
+      enabled: false,
+      overlayVisible: false,
+      snoozed: false,
+      mainWindowVisible: true,
+      homeConnectionId: null,
+      chatOpen: false,
+      selectedCommodoreId: null,
+    }),
+    "companion.gatherToEdge": () => ({ ok: true }),
+    "companion.resetPositions": () => ({ ok: true }),
   };
 }
 
@@ -506,7 +529,7 @@ describe("sandboxed preload API surface", () => {
     expect(Object.keys(api.popups).sort()).toEqual(Object.keys(POPUPS_BRIDGE_ACTIONS).sort());
     expect(Object.keys(api.chrome).sort()).toEqual(Object.keys(CHROME_BRIDGE_ACTIONS).sort());
     expect(Object.keys(api.updates).sort()).toEqual(Object.keys(UPDATES_BRIDGE_ACTIONS).sort());
-    expect(Object.keys(api.companion).sort()).toEqual(["closeChat", "enter", "getState", "openMainWindow", "selectCommodore", "setEnabled"]);
+    expect(Object.keys(api.companion).sort()).toEqual(["closeChat", "enter", "getState", "openMainWindow", "selectCommodore", "setEnabled", "setShortcut", "summonChat"]);
     await api.shell.setLocale({ locale: "ko" });
     expect(invokeSpy).toHaveBeenLastCalledWith(BRIDGE_CALL_CHANNEL, "shell.setLocale", { locale: "ko" });
 
@@ -835,5 +858,28 @@ describe("--own-screen boot sequence and home-server seam", () => {
     controller.dispose();
     chromeController.dispose();
     pageSlots.dispose();
+  });
+
+  it("quiesces calls from attached windows during beginShutdown without removing the IPC handler prematurely", async () => {
+    const ipc = createFakeIpcMain();
+    const signalReady = vi.fn(() => ({ ok: true as const }));
+    const handlers = { ...makeStubHandlers(), "shell.signalReady": signalReady };
+    const bridge = createScreenBridge({
+      ipcMain: ipc.ipcMain,
+      getBootstrap: () => ({ schemaVersion: 1, platform: "win32" } as never),
+      handlers,
+    });
+    const mainDoc = createFakeWebContents(DESKTOP_SCREEN_ENTRY_URL);
+    const foreignDoc = createFakeWebContents(DESKTOP_SCREEN_ENTRY_URL);
+    bridge.attach(mainDoc.contents, { role: "main", windowId: "main" });
+
+    bridge.beginShutdown?.();
+    // Known attached window's teardown invoke resolves quietly instead of throwing No handler registered.
+    await expect(ipc.invokeCall(mainDoc.contents, mainDoc.mainFrame, "shell.signalReady", {})).resolves.toEqual({ ok: false, shuttingDown: true });
+    expect(signalReady).not.toHaveBeenCalled();
+    // Unregistered foreign sender is still rejected.
+    await expect(ipc.invokeCall(foreignDoc.contents, foreignDoc.mainFrame, "shell.signalReady", {})).rejects.toThrow("bridge_rejected:unauthorized_frame");
+
+    bridge.dispose();
   });
 });

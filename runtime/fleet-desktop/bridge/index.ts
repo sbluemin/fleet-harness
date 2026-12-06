@@ -122,6 +122,7 @@ export interface DesktopBootstrapData {
   };
   readonly companion: {
     readonly enabled: boolean;
+    readonly shortcut?: import("./companion.js").CompanionShortcutState;
   };
   readonly popupLayer: {
     readonly mode: "same-document" | "view-pool" | "child-window";
@@ -262,7 +263,14 @@ export type DesktopBridgeHandlers = {
 type SpecArgs<S> = S extends BridgeActionSpec<string, infer A, unknown> ? A : never;
 type SpecResult<S> = S extends BridgeActionSpec<string, unknown, infer R> ? R : never;
 
-type NonMainActionName = "companion.setPointerPassthrough";
+type NonMainActionName =
+  | "companion.setPointerPassthrough"
+  | "companion.openExternal"
+  | "companion.saveActorPosition"
+  | "companion.cycleAttention"
+  | "companion.setSnoozed"
+  | "companion.gatherToEdge"
+  | "companion.resetPositions";
 type NonMainEventTopic =
   | "companion.displayChanged"
   | "companion.chatTargetChanged"
@@ -270,7 +278,9 @@ type NonMainEventTopic =
   | "companion.localeChanged"
   | "companion.commodoreGiftsChanged"
   | "companion.appearanceInvalidated"
-  | "companion.pointerChanged";
+  | "companion.pointerChanged"
+  | "companion.summonRequested"
+  | "companion.layoutCommand";
 
 type MainDomainClientMethods<TCatalog extends BridgeActionCatalog> = {
   readonly [M in keyof TCatalog as TCatalog[M]["name"] extends NonMainActionName ? never : M]:

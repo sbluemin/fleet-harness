@@ -9,12 +9,14 @@ import type { ConsoleExperimentSettings } from "@fleet-console/protocol/features
 
 import { ComputerUseRow } from "./computer-use-row.js";
 import { setGlobalSettingsField } from "./global-settings-store.js";
+import { Select } from "./mobile-host.js";
 import "./settings-mobile.css";
 import { MobileIcon } from "../../../core/client/src/chrome/mobile/mobile-icons.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import { useT } from "../../../core/client/src/i18n/index.js";
 import { SettingsHelp } from "../../../core/client/src/chrome/components/settings-help.js";
 import type { GlobalSettingsState } from "../../../core/client/src/integration/types.js";
+import { usesAppleCommandKey } from "../../../core/client/src/runtime/keyboard-convention.js";
 import { useOptionalActiveServerStore, useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
 import type { DesktopCompanionControls } from "../../../slots/index.js";
 
@@ -57,6 +59,24 @@ function useExperimentRowFlash(useToken: () => number, takeToken: () => number):
   return flash;
 }
 
+const COMPANION_SHORTCUT_PRESETS: readonly string[] = [
+  "Alt+Shift+M",
+  "Alt+Shift+C",
+  "Alt+Shift+Space",
+  "CommandOrControl+Shift+M",
+  "CommandOrControl+Shift+Space",
+];
+
+function formatCompanionShortcutLabel(accelerator: string): string {
+  if (!usesAppleCommandKey()) return accelerator.replace(/CommandOrControl/g, "Ctrl");
+  return accelerator
+    .replace(/CommandOrControl/g, "⌘")
+    .replace(/Command/g, "⌘")
+    .replace(/Alt/g, "⌥")
+    .replace(/Shift/g, "⇧")
+    .replace(/Control/g, "⌃");
+}
+
 function DesktopCompanionRow({
   companion,
   theWorldEnabled,
@@ -68,39 +88,91 @@ function DesktopCompanionRow({
 }) {
   const t = useT();
   const enabled = useSyncExternalStore(companion.enabled.subscribe, companion.enabled.get, companion.enabled.get);
+  const shortcutSlot = companion.shortcut ?? null;
+  const shortcut = useSyncExternalStore(
+    shortcutSlot ? shortcutSlot.subscribe : () => () => undefined,
+    shortcutSlot ? shortcutSlot.get : () => null,
+    shortcutSlot ? shortcutSlot.get : () => null,
+  );
   const locked = !theWorldEnabled;
   const checked = theWorldEnabled && enabled;
+  const presetOptions = shortcut && !COMPANION_SHORTCUT_PRESETS.includes(shortcut.accelerator)
+    ? [shortcut.accelerator, ...COMPANION_SHORTCUT_PRESETS]
+    : COMPANION_SHORTCUT_PRESETS;
   return (
-    <div
-      className={`global-settings-row experiments-row experiments-sub-row${locked ? " is-disabled" : ""}`}
-      data-companion-sub-row=""
-    >
-      <div className="global-settings-row-text">
-        <p className="global-settings-resp-title">
-          {t("settings.desktopCompanion.title")}
-          <SettingsHelp title={t("settings.desktopCompanion.title")}>
-            <p>{t("settings.desktopCompanion.help")}</p>
-          </SettingsHelp>
-        </p>
-        {locked ? (
-          <p className="global-settings-help" role="status">
-            {t("settings.desktopCompanion.requiresTheWorld")}
+    <>
+      <div
+        className={`global-settings-row experiments-row experiments-sub-row${locked ? " is-disabled" : ""}`}
+        data-companion-sub-row=""
+      >
+        <div className="global-settings-row-text">
+          <p className="global-settings-resp-title">
+            {t("settings.desktopCompanion.title")}
+            <SettingsHelp title={t("settings.desktopCompanion.title")}>
+              <p>{t("settings.desktopCompanion.help")}</p>
+            </SettingsHelp>
           </p>
-        ) : null}
+          {locked ? (
+            <p className="global-settings-help" role="status">
+              {t("settings.desktopCompanion.requiresTheWorld")}
+            </p>
+          ) : null}
+        </div>
+        <div className="experiments-row-controls">
+          <SettingsToggle
+            checked={checked}
+            busy={false}
+            disabled={saving || locked}
+            ariaLabel={t("settings.desktopCompanion.title")}
+            onChange={(next) => {
+              if (!theWorldEnabled) return;
+              companion.setEnabled(next);
+            }}
+          />
+        </div>
       </div>
-      <div className="experiments-row-controls">
-        <SettingsToggle
-          checked={checked}
-          busy={false}
-          disabled={saving || locked}
-          ariaLabel={t("settings.desktopCompanion.title")}
-          onChange={(next) => {
-            if (!theWorldEnabled) return;
-            companion.setEnabled(next);
-          }}
-        />
-      </div>
-    </div>
+      {checked && shortcut && companion.setShortcut ? (
+        <div className="global-settings-row experiments-row experiments-sub-row" data-companion-shortcut-row="">
+          <div className="global-settings-row-text">
+            <p className="global-settings-resp-title">
+              {t("settings.desktopCompanion.shortcutTitle")}
+              <SettingsHelp title={t("settings.desktopCompanion.shortcutTitle")}>
+                <p>{t("settings.desktopCompanion.shortcutHelp")}</p>
+              </SettingsHelp>
+            </p>
+            {shortcut.enabled && shortcut.status === "conflict" ? (
+              <p className="global-settings-help" role="alert">
+                {t("settings.desktopCompanion.shortcutConflict")}
+              </p>
+            ) : null}
+          </div>
+          <div className="experiments-row-controls" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <Select
+              compact
+              label={t("settings.desktopCompanion.shortcutTitle")}
+              value={shortcut.accelerator}
+              disabled={saving || !shortcut.enabled}
+              options={presetOptions.map((accel) => ({
+                value: accel,
+                label: formatCompanionShortcutLabel(accel),
+              }))}
+              onChange={(nextAccelerator) => {
+                companion.setShortcut?.({ accelerator: nextAccelerator });
+              }}
+            />
+            <SettingsToggle
+              checked={shortcut.enabled}
+              busy={false}
+              disabled={saving}
+              ariaLabel={t("settings.desktopCompanion.shortcutTitle")}
+              onChange={(next) => {
+                companion.setShortcut?.({ enabled: next });
+              }}
+            />
+          </div>
+        </div>
+      ) : null}
+    </>
   );
 }
 

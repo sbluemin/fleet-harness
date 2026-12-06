@@ -7,4 +7,6 @@ export {
   type CompanionChatOptions,
   type CompanionChatTarget,
   type CompanionChatTheme,
+  type CompanionConnectionKind,
+  type CompanionConnectionMeta,
 } from "./mount-companion-chat.js";

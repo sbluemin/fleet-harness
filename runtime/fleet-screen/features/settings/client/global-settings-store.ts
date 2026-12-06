@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { resolveExperimentSettings, type ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { DEFAULT_FONTS, fontFamilyForAxis, type ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
 
 import { fetchGlobalSettingsState, updateGlobalSettings } from "./global-settings-api.js";
@@ -209,8 +210,23 @@ export function subscribe(listener: Listener, targetServer?: ServerStore | null)
   };
 }
 
-export async function loadGlobalSettings(signal?: AbortSignal): Promise<void> {
-  const { bucket, server } = resolveBucket();
+export function applyExternalExperiments(
+  rawExperiments: unknown,
+  targetServer?: ServerStore | null,
+): ConsoleExperimentSettings {
+  const experiments = resolveExperimentSettings(rawExperiments);
+  const { bucket, server } = resolveBucket(targetServer);
+  if (bucket.disposed || bucket.savingFields.has("experiments")) return experiments;
+  if (bucket.snapshot.state) {
+    setBucketSnapshot(bucket, server, {
+      state: { ...bucket.snapshot.state, experiments },
+    });
+  }
+  return experiments;
+}
+
+export async function loadGlobalSettings(signal?: AbortSignal, targetServer?: ServerStore | null): Promise<void> {
+  const { bucket, server } = resolveBucket(targetServer);
   // 저장 중인 값은 GET보다 최신이다. 저장 전 출발한 읽기도 세대로 걸러낸다.
   if (bucket.disposed || signal?.aborted || bucket.savingFields.size > 0) return;
   const generation = ++bucket.loadGeneration;

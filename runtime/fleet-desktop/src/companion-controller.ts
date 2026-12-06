@@ -2,22 +2,35 @@ import type { Display, Screen } from "electron";
 
 import {
   areWorldCommodoreGiftsEqual,
+  DEFAULT_COMPANION_SHORTCUT_ACCELERATOR,
+  formatCompanionActorPositionKey,
+  isValidCompanionShortcutAccelerator,
+  sanitizeCompanionConnectionLabel,
   sanitizeWorldCommodoreGifts,
   type CompanionAnchor,
   type CompanionAppearanceInvalidationKind,
   type CompanionChatBootstrapData,
   type CompanionChatTarget,
+  type CompanionConnectionDescriptor,
   type CompanionOpenMainWindowInput,
   type CompanionOverlayBootstrapData,
   type CompanionOverlayPointerState,
+  type CompanionSaveActorPositionInput,
+  type CompanionSavedActorPosition,
   type CompanionSelectCommodoreInput,
+  type CompanionSetShortcutInput,
+  type CompanionShortcutState,
+  type CompanionShortcutStatus,
   type CompanionStateSnapshot,
   type CompanionWorkArea,
   type WorldCommodoreGifts,
 } from "../bridge/companion.js";
+import { isValidConnectionId } from "../bridge/connections.js";
 import { DESKTOP_COMPANION_CHAT_URL, DESKTOP_COMPANION_OVERLAY_URL } from "./app-scheme.js";
 import type { CompanionStateStore } from "./desktop-state.js";
+import { isKoreanMenuLocale } from "./menu.js";
 import type { BridgeWebContents, ScreenBridge } from "./screen-bridge.js";
+import { resolveCompanionChatBackgroundColor } from "./window-policy.js";
 
 /**
  * 데스크톱 컴패니언 창·수명주기·클릭 통과·채팅 포커스 제어기 (`src/companion-controller.ts`).
@@ -34,8 +47,21 @@ export const COMPANION_CHAT_DEFAULT_WIDTH = 460;
 export const COMPANION_CHAT_DEFAULT_HEIGHT = 620;
 export const COMPANION_CHAT_MIN_WIDTH = 320;
 export const COMPANION_CHAT_MIN_HEIGHT = 360;
+export const COMPANION_CHAT_ANCHOR_CLEARANCE_X = 76;
+export const COMPANION_CHAT_ANCHOR_CLEARANCE_TOP = 88;
+export const COMPANION_CHAT_ANCHOR_CLEARANCE_BOTTOM = 44;
 const COMPANION_CHAT_EDGE_MARGIN = 12;
 const MACOS_OVERLAY_POINTER_POLL_MS = 50;
+const MACOS_OVERLAY_POINTER_IDLE_1_MS = 200;
+const MACOS_OVERLAY_POINTER_IDLE_2_MS = 350;
+const MACOS_OVERLAY_POINTER_IDLE_1_AFTER_MS = 1_500;
+const MACOS_OVERLAY_POINTER_IDLE_2_AFTER_MS = 5_000;
+const SUMMON_FALLBACK_TIMEOUT_MS = 600;
+
+export interface CompanionGlobalShortcutAdapter {
+  register(accelerator: string, callback: () => void): boolean;
+  unregister(accelerator: string): void;
+}
 
 export interface CompanionBounds {
   readonly x: number;
@@ -47,6 +73,7 @@ export interface CompanionBounds {
 export interface CompanionWebContentsLike extends BridgeWebContents {
   on(event: string, listener: (...args: unknown[]) => void): unknown;
   removeListener?(event: string, listener: (...args: unknown[]) => void): unknown;
+  setBackgroundThrottling?(allowed: boolean): void;
 }
 
 export interface CompanionOverlayWindowLike {
@@ -77,6 +104,7 @@ export interface CompanionChatWindowLike {
   getBounds(): CompanionBounds;
   setMinimumSize(width: number, height: number): void;
   setBounds(bounds: CompanionBounds): void;
+  setBackgroundColor?(color: string): void;
   setAlwaysOnTop(flag: boolean, level?: "floating" | "screen-saver"): void;
   setVisibleOnAllWorkspaces?(
     visible: boolean,
@@ -92,8 +120,17 @@ export interface CompanionChatWindowLike {
   once(event: string, listener: (...args: unknown[]) => void): unknown;
 }
 
+export interface CompanionDisplayInfo {
+  readonly id: number;
+  readonly label?: string;
+  readonly primary: boolean;
+  readonly workArea: CompanionWorkArea;
+}
+
 export interface CompanionDisplaySource {
   getPrimaryWorkArea(): CompanionWorkArea;
+  getAllDisplays?(): readonly CompanionDisplayInfo[];
+  getDisplayMatching?(bounds: CompanionBounds): CompanionDisplayInfo | null;
   getCursorScreenPoint?(): { readonly x: number; readonly y: number };
   subscribe(listener: () => void): () => void;
 }
@@ -104,32 +141,62 @@ export interface CompanionControllerDeps {
   readonly initialLocale: string;
   readonly initialTheme: "dark" | "light";
   readonly initialHomeConnectionId: string | null;
+  readonly initialConnections?: readonly CompanionConnectionDescriptor[];
   readonly initialMainWindowVisible?: boolean;
   readonly initialCommodoreGifts?: WorldCommodoreGifts;
   readonly readHomeCommodoreGifts?: (homeConnectionId: string | null) => WorldCommodoreGifts;
   readonly displays: CompanionDisplaySource;
   readonly createOverlayWindow: (workArea: CompanionWorkArea) => CompanionOverlayWindowLike;
-  readonly createChatWindow: (bounds: CompanionBounds) => CompanionChatWindowLike;
+  readonly createChatWindow: (bounds: CompanionBounds, theme: "dark" | "light") => CompanionChatWindowLike;
   readonly hideMainWindow: () => void;
-  readonly showMainWindow: (commodoreId?: string) => void | Promise<unknown>;
+  readonly showMainWindow: (commodoreId?: string, objectiveId?: string, connectionId?: string) => void | Promise<unknown>;
+  readonly getMainWindowBounds?: () => CompanionBounds | null;
+  readonly activateApp?: () => void;
+  /** macOS: 채팅 창을 열기 직전의 전면 외부 앱 PID를 기록한다(`app.hide()` 회귀 없이 포커스 복원). */
+  readonly captureFrontmostApp?: () => number | null;
+  /** macOS: 채팅 창을 닫은 뒤 기록해 둔 직전 전면 외부 앱으로 OS 포커스를 복원한다. */
+  readonly restoreFrontmostApp?: (pid: number) => void;
+  /** 콜드 소환(`lastSelectedCommodoreId === null`) 시 오버레이 응답이 늦을 때 사용할 서버 조회 폴백. */
+  readonly resolveColdSummonFallback?: () => Promise<{
+    readonly commodoreId: string;
+    readonly connectionId?: string;
+    readonly displayLabel?: string;
+  } | null>;
+  readonly globalShortcut?: CompanionGlobalShortcutAdapter;
   readonly getBridge: () => ScreenBridge | null;
+  readonly onStateChanged?: () => void;
   readonly pointerPollIntervalMs?: number;
+  readonly now?: () => number;
   readonly log?: (message: string) => void;
 }
 
 export interface CompanionController {
   isEnabled(): boolean;
   getState(): CompanionStateSnapshot;
+  getShortcut(): CompanionShortcutState;
   getOverlayBootstrapData(): CompanionOverlayBootstrapData;
   getChatBootstrapData(): CompanionChatBootstrapData;
   setEnabled(enabled: boolean): CompanionStateSnapshot;
+  toggleEnabled(): CompanionStateSnapshot;
+  setSnoozed(snoozed: boolean): CompanionStateSnapshot;
+  toggleSnoozed(): CompanionStateSnapshot;
+  gatherToEdge(): { readonly ok: true };
+  resetPositions(): { readonly ok: true };
+  setShortcut(input: CompanionSetShortcutInput): CompanionStateSnapshot;
+  summonChat(): { readonly ok: true };
+  cycleAttention(): { readonly ok: true };
   enter(): { readonly ok: true };
   setPointerPassthrough(passthrough: boolean): { readonly ok: true };
   selectCommodore(input: CompanionSelectCommodoreInput): { readonly ok: true };
+  saveActorPosition(input: CompanionSaveActorPositionInput): { readonly ok: true };
+  listDisplays(): readonly { readonly id: number; readonly label: string; readonly active: boolean }[];
+  selectDisplay(displayId: number): { readonly ok: true };
   closeChat(): { readonly ok: true };
   openMainWindow(input?: CompanionOpenMainWindowInput): { readonly ok: true };
+  isChatWebContents(contents: unknown): boolean;
   setMainWindowVisible(visible: boolean): void;
   setHomeConnectionId(connectionId: string | null): void;
+  setConnections(connections: readonly CompanionConnectionDescriptor[]): void;
   setTheme(theme: "dark" | "light"): void;
   setLocale(locale: string): void;
   setCommodoreGifts(gifts: WorldCommodoreGifts): void;
@@ -142,9 +209,31 @@ export interface CompanionController {
   dispose(): void;
 }
 
+const NEARBY_ACTOR_AVOID_HALF_W = 54;
+const NEARBY_ACTOR_AVOID_TOP = 64;
+const NEARBY_ACTOR_AVOID_BOTTOM = 36;
+
+function rectIntersectionArea(
+  ax: number,
+  ay: number,
+  aw: number,
+  ah: number,
+  bx: number,
+  by: number,
+  bw: number,
+  bh: number,
+): number {
+  const ix = Math.min(ax + aw, bx + bw) - Math.max(ax, bx);
+  if (ix <= 0) return 0;
+  const iy = Math.min(ay + ah, by + bh) - Math.max(ay, by);
+  if (iy <= 0) return 0;
+  return ix * iy;
+}
+
 /**
  * 오버레이 로컬 DIP 앵커를 기준으로 별도 대화 창을 주 디스플레이 `workArea` 안에 배치한다.
- * 기본은 캐릭터 오른쪽에 띄우고, 오른쪽 여백이 부족하면 왼쪽으로 넘긴 뒤 경계 안으로 클램프한다.
+ * 클릭한 몽글의 본체·모자·양볼·그림자가 단 1px도 가려지지 않도록 액터 전체 반지름 + 안전 여백만큼
+ * 바깥에 띄우고, 인접 액터(`nearbyAnchors`)가 있으면 겹침을 최소화하는 후보를 우선 선택한다.
  */
 export function computeCompanionChatBounds(
   workArea: CompanionWorkArea,
@@ -153,6 +242,7 @@ export function computeCompanionChatBounds(
     width: COMPANION_CHAT_DEFAULT_WIDTH,
     height: COMPANION_CHAT_DEFAULT_HEIGHT,
   },
+  nearbyAnchors: readonly CompanionAnchor[] = [],
 ): CompanionBounds {
   const maxWidth = Math.max(1, Math.round(workArea.width - COMPANION_CHAT_EDGE_MARGIN * 2));
   const maxHeight = Math.max(1, Math.round(workArea.height - COMPANION_CHAT_EDGE_MARGIN * 2));
@@ -176,17 +266,162 @@ export function computeCompanionChatBounds(
   const screenAnchorX = workArea.x + anchor.x;
   const screenAnchorY = workArea.y + anchor.y;
 
-  const rightCandidate = Math.round(screenAnchorX);
-  const leftCandidate = Math.round(screenAnchorX - width);
+  const rightCandidate = Math.round(screenAnchorX + COMPANION_CHAT_ANCHOR_CLEARANCE_X);
+  const leftCandidate = Math.round(screenAnchorX - COMPANION_CHAT_ANCHOR_CLEARANCE_X - width);
   const fitsRight = rightCandidate <= maxX;
   const fitsLeft = leftCandidate >= minX;
-  // 세로 공간만 넉넉하면 몸 중심에 창의 위/아래 변을 붙인다. 둘 다 좁으면 조작부 노출이 먼저다.
-  const vertical = !fitsRight && !fitsLeft && (screenAnchorY <= maxY || screenAnchorY - height >= minY);
-  const preferRight = fitsRight || (!fitsLeft && screenAnchorX <= workArea.x + workArea.width / 2);
-  const preferredX = vertical ? Math.round(screenAnchorX - width / 2) : preferRight ? rightCandidate : leftCandidate;
-  const preferredY = vertical
-    ? Math.round(screenAnchorY <= maxY ? screenAnchorY : screenAnchorY - height)
-    : Math.round(screenAnchorY - height * 0.65);
+
+  const aboveCandidateY = Math.round(screenAnchorY - COMPANION_CHAT_ANCHOR_CLEARANCE_TOP - height);
+  const belowCandidateY = Math.round(screenAnchorY + COMPANION_CHAT_ANCHOR_CLEARANCE_BOTTOM);
+  const fitsAbove = aboveCandidateY >= minY;
+  const fitsBelow = belowCandidateY <= maxY;
+
+  const nearbyBoxes = nearbyAnchors
+    .filter((entry) => Math.hypot(entry.x - anchor.x, entry.y - anchor.y) > 8)
+    .map((entry) => {
+      const sx = workArea.x + entry.x;
+      const sy = workArea.y + entry.y;
+      return {
+        x: sx - NEARBY_ACTOR_AVOID_HALF_W,
+        y: sy - NEARBY_ACTOR_AVOID_TOP,
+        width: NEARBY_ACTOR_AVOID_HALF_W * 2,
+        height: NEARBY_ACTOR_AVOID_TOP + NEARBY_ACTOR_AVOID_BOTTOM,
+      };
+    });
+
+  const clampX = (x: number, w = width): number => {
+    const hi = Math.max(minX, Math.round(workArea.x + workArea.width - w - COMPANION_CHAT_EDGE_MARGIN));
+    return Math.min(hi, Math.max(minX, Math.round(x)));
+  };
+  const clampY = (y: number, h = height): number => {
+    const hi = Math.max(minY, Math.round(workArea.y + workArea.height - h - COMPANION_CHAT_EDGE_MARGIN));
+    return Math.min(hi, Math.max(minY, Math.round(y)));
+  };
+
+  if (fitsRight || fitsLeft) {
+    const defaultSideX = fitsRight ? rightCandidate : leftCandidate;
+    const defaultY = clampY(screenAnchorY - height * 0.65);
+    if (nearbyBoxes.length === 0) {
+      return {
+        x: clampX(defaultSideX),
+        y: defaultY,
+        width,
+        height,
+      };
+    }
+
+    const candidates: Array<{ readonly x: number; readonly y: number; readonly priority: number }> = [];
+    const addSideCandidates = (sideX: number, direction: "right" | "left", basePriority: number): void => {
+      const baseX = clampX(sideX);
+      const xOptions = new Set<number>([baseX]);
+      for (const box of nearbyBoxes) {
+        if (direction === "right") {
+          const shifted = Math.round(box.x + box.width + 8);
+          if (shifted >= rightCandidate && shifted <= maxX) {
+            xOptions.add(shifted);
+          }
+        } else {
+          const shifted = Math.round(box.x - width - 8);
+          if (shifted <= leftCandidate && shifted >= minX) {
+            xOptions.add(shifted);
+          }
+        }
+      }
+      for (const cx of xOptions) {
+        const yOptions = new Set<number>([
+          defaultY,
+          clampY(screenAnchorY - height + 40),
+          clampY(screenAnchorY - 40),
+          minY,
+          maxY,
+        ]);
+        for (const box of nearbyBoxes) {
+          if (cx + width > box.x && cx < box.x + box.width) {
+            yOptions.add(clampY(box.y - height - 8));
+            yOptions.add(clampY(box.y + box.height + 8));
+          }
+        }
+        const xDist = Math.abs(cx - baseX);
+        for (const cy of yOptions) {
+          const yDist = Math.abs(cy - defaultY);
+          candidates.push({ x: cx, y: cy, priority: basePriority + xDist * 0.02 + yDist * 0.01 });
+        }
+      }
+    };
+
+    if (fitsRight) addSideCandidates(rightCandidate, "right", 0);
+    if (fitsLeft) addSideCandidates(leftCandidate, "left", fitsRight ? 2 : 0);
+    if (fitsAbove) {
+      const cx = clampX(screenAnchorX - width / 2);
+      candidates.push({ x: cx, y: clampY(aboveCandidateY), priority: 4 });
+    }
+    if (fitsBelow) {
+      const cx = clampX(screenAnchorX - width / 2);
+      candidates.push({ x: cx, y: clampY(belowCandidateY), priority: 5 });
+    }
+
+    let best = { x: clampX(defaultSideX), y: defaultY, overlapCount: Number.POSITIVE_INFINITY, overlapArea: Number.POSITIVE_INFINITY, priority: Number.POSITIVE_INFINITY };
+    for (const cand of candidates) {
+      let overlapCount = 0;
+      let overlapArea = 0;
+      for (const box of nearbyBoxes) {
+        const area = rectIntersectionArea(cand.x, cand.y, width, height, box.x, box.y, box.width, box.height);
+        if (area > 0) {
+          overlapCount += 1;
+          overlapArea += area;
+        }
+      }
+      if (
+        overlapCount < best.overlapCount
+        || (overlapCount === best.overlapCount && overlapArea < best.overlapArea)
+        || (overlapCount === best.overlapCount && overlapArea === best.overlapArea && cand.priority < best.priority)
+      ) {
+        best = { x: cand.x, y: cand.y, overlapCount, overlapArea, priority: cand.priority };
+      }
+    }
+    return {
+      x: best.x,
+      y: best.y,
+      width,
+      height,
+    };
+  }
+
+  // 좌·우 모두 기본 폭으로 여백을 확보하지 못할 때는 위/아래 비겹침 배치를 먼저 시도한다.
+  if (fitsAbove || fitsBelow) {
+    const preferredX = Math.round(screenAnchorX - width / 2);
+    const preferredY = fitsAbove ? aboveCandidateY : belowCandidateY;
+    return {
+      x: Math.min(maxX, Math.max(minX, preferredX)),
+      y: Math.min(maxY, Math.max(minY, preferredY)),
+      width,
+      height,
+    };
+  }
+
+  // 좁은 화면(예: 960×540) 중앙 액터 등: 최소 폭(320px) 이상을 유지하며 폭만 줄여 아바타 비겹침을 지킨다.
+  const rightAvailable = Math.round(workArea.x + workArea.width - COMPANION_CHAT_EDGE_MARGIN - rightCandidate);
+  const leftAvailable = Math.round((screenAnchorX - COMPANION_CHAT_ANCHOR_CLEARANCE_X) - minX);
+  const bestAvailable = Math.max(rightAvailable, leftAvailable);
+  if (bestAvailable >= COMPANION_CHAT_MIN_WIDTH) {
+    const fittedWidth = Math.min(width, bestAvailable);
+    const fittedMaxX = Math.max(minX, Math.round(workArea.x + workArea.width - fittedWidth - COMPANION_CHAT_EDGE_MARGIN));
+    const preferredX = rightAvailable >= leftAvailable
+      ? rightCandidate
+      : Math.round(screenAnchorX - COMPANION_CHAT_ANCHOR_CLEARANCE_X - fittedWidth);
+    const preferredY = Math.round(screenAnchorY - height * 0.65);
+    return {
+      x: Math.min(fittedMaxX, Math.max(minX, preferredX)),
+      y: Math.min(maxY, Math.max(minY, preferredY)),
+      width: fittedWidth,
+      height,
+    };
+  }
+
+  // 최소 폭조차 들어가지 않는 초소형 작업 영역에서는 조작부 노출을 우선하되 앵커 반대편으로 최대한 밀어 클램프한다.
+  const preferRight = screenAnchorX <= workArea.x + workArea.width / 2;
+  const preferredX = preferRight ? rightCandidate : leftCandidate;
+  const preferredY = Math.round(screenAnchorY - height * 0.65);
 
   return {
     x: Math.min(maxX, Math.max(minX, preferredX)),
@@ -214,63 +449,200 @@ function sameWorkArea(a: CompanionWorkArea, b: CompanionWorkArea): boolean {
     && a.scaleFactor === b.scaleFactor;
 }
 
+function normalizeCompanionConnections(
+  raw: readonly CompanionConnectionDescriptor[] | undefined,
+  homeConnectionId: string | null,
+): readonly CompanionConnectionDescriptor[] {
+  const seen = new Set<string>();
+  const list: CompanionConnectionDescriptor[] = [];
+  if (Array.isArray(raw)) {
+    for (const entry of raw) {
+      if (!entry || !isValidConnectionId(entry.id) || seen.has(entry.id)) continue;
+      seen.add(entry.id);
+      const kind = entry.kind === "home" || entry.kind === "remote" || entry.kind === "wsl"
+        ? entry.kind
+        : entry.id === homeConnectionId
+          ? "home"
+          : "remote";
+      list.push({
+        id: entry.id,
+        kind,
+        label: sanitizeCompanionConnectionLabel(entry.label, kind === "home" ? "Home" : entry.id),
+      });
+    }
+  }
+  if (homeConnectionId && isValidConnectionId(homeConnectionId) && !seen.has(homeConnectionId)) {
+    list.unshift({ id: homeConnectionId, kind: "home", label: "Home" });
+  }
+  return list;
+}
+
+function sameCompanionConnections(
+  a: readonly CompanionConnectionDescriptor[],
+  b: readonly CompanionConnectionDescriptor[],
+): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i]!.id !== b[i]!.id || a[i]!.kind !== b[i]!.kind || a[i]!.label !== b[i]!.label) return false;
+  }
+  return true;
+}
+
 export function createCompanionController(deps: CompanionControllerDeps): CompanionController {
   const platform: "darwin" | "win32" | "unknown" =
     deps.platform === "darwin" || deps.platform === "win32" ? deps.platform : "unknown";
 
   const prefs = deps.store.load();
+  const now = deps.now ?? (() => Date.now());
   let enabled = prefs.enabled;
-  // 허용은 영속하지만 진입은 현재 실행에서만 유효하다.
+  // 허용은 영속하지만 진입·일시 숨김은 현재 실행에서만 유효하다.
   let sessionActive = false;
+  let snoozed = false;
   let preferredSize = prefs.chatSize ?? { width: COMPANION_CHAT_DEFAULT_WIDTH, height: COMPANION_CHAT_DEFAULT_HEIGHT };
-  const savePrefs = (): void => deps.store.save({ enabled, chatSize: preferredSize });
+  let pinnedDisplayId: number | undefined = prefs.displayId;
+  let activeDisplayId: number | undefined = prefs.displayId;
+  const actorPositions: Record<string, CompanionSavedActorPosition> = { ...(prefs.actorPositions ?? {}) };
+  let shortcutEnabled = prefs.shortcut?.enabled ?? true;
+  let shortcutAccelerator =
+    prefs.shortcut?.accelerator && isValidCompanionShortcutAccelerator(prefs.shortcut.accelerator)
+      ? prefs.shortcut.accelerator
+      : DEFAULT_COMPANION_SHORTCUT_ACCELERATOR;
+  let registeredShortcutAccelerator: string | null = null;
+  let shortcutStatus: CompanionShortcutStatus = "disabled";
+  const savePrefs = (): void => {
+    const hasPositions = Object.keys(actorPositions).length > 0;
+    deps.store.save({
+      enabled,
+      chatSize: preferredSize,
+      shortcut: { enabled: shortcutEnabled, accelerator: shortcutAccelerator },
+      ...(pinnedDisplayId !== undefined ? { displayId: pinnedDisplayId } : {}),
+      ...(hasPositions ? { actorPositions: { ...actorPositions } } : {}),
+    });
+  };
   let locale = deps.initialLocale;
   let theme: "dark" | "light" = deps.initialTheme;
   let homeConnectionId = deps.initialHomeConnectionId;
+  let connections: readonly CompanionConnectionDescriptor[] = normalizeCompanionConnections(
+    deps.initialConnections,
+    homeConnectionId,
+  );
   let mainWindowVisible = deps.initialMainWindowVisible ?? true;
   let commodoreGifts: WorldCommodoreGifts = sanitizeWorldCommodoreGifts(
     deps.initialCommodoreGifts ?? deps.readHomeCommodoreGifts?.(homeConnectionId) ?? {},
   );
-  let workArea = normalizeWorkArea(deps.displays.getPrimaryWorkArea());
+
+  const resolveAllowedConnectionId = (requested?: string | null): string | null => {
+    if (requested !== undefined && requested !== null) {
+      if (!isValidConnectionId(requested)) return null;
+      if (connections.some((entry) => entry.id === requested)) return requested;
+      if (connections.length === 0 && homeConnectionId !== null && requested === homeConnectionId) {
+        return requested;
+      }
+      return null;
+    }
+    if (homeConnectionId !== null && isValidConnectionId(homeConnectionId)) {
+      return homeConnectionId;
+    }
+    return connections[0]?.id ?? null;
+  };
+
+  const resolveActiveWorkArea = (preferMainWindowDisplay = false): CompanionWorkArea => {
+    const allDisplays = deps.displays.getAllDisplays?.() ?? [];
+    if (allDisplays.length > 0) {
+      if (pinnedDisplayId !== undefined) {
+        const pinned = allDisplays.find((d) => d.id === pinnedDisplayId);
+        if (pinned) {
+          activeDisplayId = pinned.id;
+          return normalizeWorkArea(pinned.workArea);
+        }
+      }
+      if (preferMainWindowDisplay && deps.getMainWindowBounds && deps.displays.getDisplayMatching) {
+        const mainBounds = deps.getMainWindowBounds();
+        if (mainBounds) {
+          const matched = deps.displays.getDisplayMatching(mainBounds);
+          if (matched) {
+            activeDisplayId = matched.id;
+            return normalizeWorkArea(matched.workArea);
+          }
+        }
+      }
+      if (activeDisplayId !== undefined) {
+        const current = allDisplays.find((d) => d.id === activeDisplayId);
+        if (current) {
+          return normalizeWorkArea(current.workArea);
+        }
+      }
+      const primary = allDisplays.find((d) => d.primary) ?? allDisplays[0]!;
+      activeDisplayId = primary.id;
+      return normalizeWorkArea(primary.workArea);
+    }
+    return normalizeWorkArea(deps.displays.getPrimaryWorkArea());
+  };
+
+  let workArea = resolveActiveWorkArea(false);
 
   let overlayWindow: CompanionOverlayWindowLike | null = null;
   let detachOverlayBridge: (() => void) | null = null;
+  let overlayLoaded = false;
   let overlayPassthrough = true;
   let overlayVisible = false;
-  let overlayPointerTimer: ReturnType<typeof setInterval> | null = null;
+  let overlayPointerTimer: ReturnType<typeof setTimeout> | null = null;
   let lastEmittedPointer: CompanionOverlayPointerState | null = null;
+  let lastCursorScreenX: number | null = null;
+  let lastCursorScreenY: number | null = null;
+  let lastCursorMovedAtMs = 0;
 
   let chatWindow: CompanionChatWindowLike | null = null;
   let detachChatBridge: (() => void) | null = null;
   let chatLoaded = false;
   let chatOpen = false;
   let selectedCommodoreId: string | null = null;
+  let selectedConnectionId: string | null = null;
+  let lastSelectedCommodoreId: string | null = null;
+  let lastSelectedConnectionId: string | null = null;
   let selectedAnchor: CompanionAnchor | null = null;
+  let selectedNearbyAnchors: readonly CompanionAnchor[] = [];
   let selectedDisplayLabel: string | null = null;
+  let selectedOpenAsk = false;
+  let previousFrontAppPid: number | null = null;
+  let pendingSummonOnOverlayLoad = false;
+  let summonFallbackTimer: ReturnType<typeof setTimeout> | null = null;
 
   let unsubscribeDisplays: (() => void) | null = null;
   let quitting = false;
   let disposed = false;
 
+  const currentShortcutState = (): CompanionShortcutState => ({
+    enabled: shortcutEnabled,
+    accelerator: shortcutAccelerator,
+    status: shortcutStatus,
+  });
+
   const currentState = (): CompanionStateSnapshot => ({
     enabled,
-    overlayVisible: overlayVisible && overlayWindow !== null && !overlayWindow.isDestroyed(),
+    overlayVisible: !snoozed && overlayVisible && overlayWindow !== null && !overlayWindow.isDestroyed(),
+    snoozed,
     mainWindowVisible,
     homeConnectionId,
+    connections,
     chatOpen,
     selectedCommodoreId,
+    selectedConnectionId,
+    shortcut: currentShortcutState(),
   });
 
   const currentChatTarget = (): CompanionChatTarget => ({
     open: chatOpen,
     commodoreId: selectedCommodoreId,
-    connectionId: homeConnectionId,
+    connectionId: selectedConnectionId ?? homeConnectionId,
     anchor: selectedAnchor ? { x: selectedAnchor.x, y: selectedAnchor.y } : null,
     displayLabel: selectedDisplayLabel,
+    ...(selectedOpenAsk ? { openAsk: true } : {}),
   });
 
   const emitStateChanged = (): void => {
     deps.getBridge()?.emit("companion.stateChanged", currentState());
+    deps.onStateChanged?.();
   };
 
   const emitChatTargetChanged = (): void => {
@@ -296,17 +668,71 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     return a.x === b.x && a.y === b.y;
   };
 
+  const clearPendingSummon = (): void => {
+    pendingSummonOnOverlayLoad = false;
+    if (summonFallbackTimer !== null) {
+      clearTimeout(summonFallbackTimer);
+      summonFallbackTimer = null;
+    }
+  };
+
+  const clearOverlayHover = (): void => {
+    lastEmittedPointer = { inside: false };
+    deps.getBridge()?.emit("companion.pointerChanged", { inside: false });
+  };
+
   const stopOverlayPointerSync = (): void => {
     if (overlayPointerTimer !== null) {
-      clearInterval(overlayPointerTimer);
+      clearTimeout(overlayPointerTimer);
       overlayPointerTimer = null;
     }
     lastEmittedPointer = null;
+    lastCursorScreenX = null;
+    lastCursorScreenY = null;
+  };
+
+  const nextPointerPollDelayMs = (): number => {
+    if (deps.pointerPollIntervalMs !== undefined) {
+      return Math.max(16, Math.round(deps.pointerPollIntervalMs));
+    }
+    if (!overlayPassthrough) return MACOS_OVERLAY_POINTER_POLL_MS;
+    const idleForMs = Math.max(0, now() - lastCursorMovedAtMs);
+    if (idleForMs >= MACOS_OVERLAY_POINTER_IDLE_2_AFTER_MS) {
+      return MACOS_OVERLAY_POINTER_IDLE_2_MS;
+    }
+    if (idleForMs >= MACOS_OVERLAY_POINTER_IDLE_1_AFTER_MS) {
+      return MACOS_OVERLAY_POINTER_IDLE_1_MS;
+    }
+    return MACOS_OVERLAY_POINTER_POLL_MS;
+  };
+
+  const scheduleNextOverlayPointerPoll = (): void => {
+    if (overlayPointerTimer !== null) {
+      clearTimeout(overlayPointerTimer);
+      overlayPointerTimer = null;
+    }
+    if (
+      platform !== "darwin"
+      || !sessionActive
+      || !overlayVisible
+      || quitting
+      || disposed
+      || !overlayWindow
+      || overlayWindow.isDestroyed()
+      || !deps.displays.getCursorScreenPoint
+    ) {
+      return;
+    }
+    overlayPointerTimer = setTimeout(() => {
+      overlayPointerTimer = null;
+      pollOverlayPointer();
+      scheduleNextOverlayPointerPoll();
+    }, nextPointerPollDelayMs());
   };
 
   // macOS에서는 Electron `setIgnoreMouseEvents(true, { forward: true })`가 비포커스·비활성 패널 창으로
-  // OS 마우스 이동 이벤트를 전달하지 않는다. 오버레이 창이 보이는 동안만 가벼운 주기로 커서 위치를
-  // 조회하고 변화가 있을 때만 로컬 DIP 좌표를 전달해 렌더러가 기존 hit 판정으로 passthrough를 전환하게 한다.
+  // OS 마우스 이동 이벤트를 전달하지 않는다. 오버레이 창이 보이는 동안만 커서 위치를 조회하되,
+  // 포인터가 멈춘 유휴 구간에서는 주기를 50ms → 200ms → 350ms로 완화해 상시 CPU 깨움을 줄인다.
   const pollOverlayPointer = (): void => {
     if (
       platform !== "darwin"
@@ -328,6 +754,14 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       return;
     }
     if (!Number.isFinite(cursor.x) || !Number.isFinite(cursor.y)) return;
+
+    const roundedX = Math.round(cursor.x);
+    const roundedY = Math.round(cursor.y);
+    if (lastCursorScreenX !== roundedX || lastCursorScreenY !== roundedY) {
+      lastCursorScreenX = roundedX;
+      lastCursorScreenY = roundedY;
+      lastCursorMovedAtMs = now();
+    }
 
     const overlayBounds = overlayWindow.getContentBounds?.() ?? overlayWindow.getBounds?.() ?? workArea;
     const coveredByChat =
@@ -365,10 +799,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       return;
     }
     lastEmittedPointer = null;
+    lastCursorMovedAtMs = now();
     pollOverlayPointer();
-    if (overlayPointerTimer !== null) return;
-    const intervalMs = Math.max(16, Math.round(deps.pointerPollIntervalMs ?? MACOS_OVERLAY_POINTER_POLL_MS));
-    overlayPointerTimer = setInterval(pollOverlayPointer, intervalMs);
+    scheduleNextOverlayPointerPoll();
   };
 
   const applyOverlayPassthrough = (passthrough: boolean, force = false): void => {
@@ -386,27 +819,30 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   const handleDisplayMetricsChanged = (): void => {
-    const next = normalizeWorkArea(deps.displays.getPrimaryWorkArea());
-    if (sameWorkArea(workArea, next)) return;
-    workArea = next;
-    if (overlayWindow && !overlayWindow.isDestroyed()) {
-      overlayWindow.setBounds({
-        x: workArea.x,
-        y: workArea.y,
-        width: workArea.width,
-        height: workArea.height,
-      });
+    const next = resolveActiveWorkArea(false);
+    const changed = !sameWorkArea(workArea, next);
+    if (changed) {
+      workArea = next;
+      if (overlayWindow && !overlayWindow.isDestroyed()) {
+        overlayWindow.setBounds({
+          x: workArea.x,
+          y: workArea.y,
+          width: workArea.width,
+          height: workArea.height,
+        });
+      }
+      if (chatWindow && !chatWindow.isDestroyed() && chatOpen) {
+        const bounds = computeCompanionChatBounds(workArea, selectedAnchor, preferredSize, selectedNearbyAnchors);
+        chatWindow.setMinimumSize(Math.min(bounds.width, COMPANION_CHAT_MIN_WIDTH), Math.min(bounds.height, COMPANION_CHAT_MIN_HEIGHT));
+        chatWindow.setBounds(bounds);
+      }
+      emitDisplayChanged();
+      if (overlayPointerTimer !== null) {
+        lastEmittedPointer = null;
+        pollOverlayPointer();
+      }
     }
-    if (chatWindow && !chatWindow.isDestroyed() && chatOpen) {
-      const bounds = computeCompanionChatBounds(workArea, selectedAnchor, preferredSize);
-      chatWindow.setMinimumSize(Math.min(bounds.width, COMPANION_CHAT_MIN_WIDTH), Math.min(bounds.height, COMPANION_CHAT_MIN_HEIGHT));
-      chatWindow.setBounds(bounds);
-    }
-    emitDisplayChanged();
-    if (overlayPointerTimer !== null) {
-      lastEmittedPointer = null;
-      pollOverlayPointer();
-    }
+    deps.onStateChanged?.();
   };
 
   const ensureDisplaySubscription = (): void => {
@@ -435,9 +871,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   const destroyOverlayWindow = (): void => {
+    clearPendingSummon();
     stopOverlayPointerSync();
     const target = overlayWindow;
     overlayWindow = null;
+    overlayLoaded = false;
     overlayVisible = false;
     overlayPassthrough = true;
     detachOverlayBridge?.();
@@ -459,13 +897,16 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const resetChatSelection = (): void => {
     chatOpen = false;
     selectedCommodoreId = null;
+    selectedConnectionId = null;
     selectedAnchor = null;
+    selectedNearbyAnchors = [];
     selectedDisplayLabel = null;
+    selectedOpenAsk = false;
   };
 
   const ensureOverlayWindow = (): void => {
-    if (!sessionActive || quitting || disposed) return;
-    workArea = normalizeWorkArea(deps.displays.getPrimaryWorkArea());
+    if (!sessionActive || snoozed || quitting || disposed) return;
+    workArea = resolveActiveWorkArea(true);
     ensureDisplaySubscription();
 
     if (overlayWindow && !overlayWindow.isDestroyed()) {
@@ -486,6 +927,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
     const created = deps.createOverlayWindow(workArea);
     overlayWindow = created;
+    overlayLoaded = false;
     overlayPassthrough = true;
     // 부트스트랩 경합 방지: loadURL 직전부터 overlayVisible=true를 권위 상태로 세우고
     // 명시적으로 진입한 세션에서만 표시한다.
@@ -511,21 +953,31 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
     created.webContents.on("did-finish-load", () => {
       if (overlayWindow !== created || created.isDestroyed()) return;
+      overlayLoaded = true;
       applyOverlayPassthrough(true, true);
       emitStateChanged();
       emitDisplayChanged();
       emitChatTargetChanged();
       startOverlayPointerSync();
+      if (pendingSummonOnOverlayLoad) {
+        pendingSummonOnOverlayLoad = false;
+        deps.getBridge()?.emit("companion.summonRequested", {
+          lastCommodoreId: lastSelectedCommodoreId,
+          lastConnectionId: lastSelectedConnectionId,
+        });
+      }
     });
 
     created.once("closed", () => {
       if (overlayWindow === created) {
+        clearPendingSummon();
         stopOverlayPointerSync();
         sessionActive = false;
         stopDisplaySubscription();
         closeChatInternal(false);
         destroyChatWindow();
         overlayWindow = null;
+        overlayLoaded = false;
         overlayVisible = false;
         overlayPassthrough = true;
         detachOverlayBridge?.();
@@ -545,10 +997,30 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     created.showInactive();
   };
 
-  const closeChatInternal = (emit = true): void => {
+  const restoreCapturedFrontmostApp = (): void => {
+    if (platform !== "darwin" || previousFrontAppPid === null || quitting || disposed || mainWindowVisible) {
+      previousFrontAppPid = null;
+      return;
+    }
+    const pid = previousFrontAppPid;
+    previousFrontAppPid = null;
+    try {
+      deps.restoreFrontmostApp?.(pid);
+    } catch {
+      // 이전 앱이 이미 종료된 경우 등은 조용히 무시한다.
+    }
+  };
+
+  const closeChatInternal = (emit = true, restoreFocus = true): void => {
+    clearPendingSummon();
     const wasOpen = chatOpen || selectedCommodoreId !== null;
     resetChatSelection();
     if (chatWindow && !chatWindow.isDestroyed()) {
+      try {
+        chatWindow.webContents.setBackgroundThrottling?.(true);
+      } catch {
+        // 무시
+      }
       try {
         chatWindow.blur();
       } catch {
@@ -560,14 +1032,17 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         // 이미 숨겨졌을 수 있다.
       }
     }
-    // 대화를 닫으면 오버레이도 기본 클릭 통과로 되돌려 아래 앱 클릭·입력을 방해하지 않는다.
-    applyOverlayPassthrough(true, true);
-    if (overlayPointerTimer !== null) {
-      if (lastEmittedPointer?.inside) {
-        deps.getBridge()?.emit("companion.pointerChanged", { inside: false });
-      }
-      lastEmittedPointer = null;
+    // macOS에서는 app.hide()를 호출하면 app.isHidden()=true가 되어 overlayWindow까지 OS 레벨에서
+    // 함께 숨겨지므로(showInactive로도 복구되지 않음) app.hide()를 쓰지 않고 chatWindow.blur()+hide() 후
+    // 직전 전면 앱 PID를 활성화해 바탕화면 오버레이 가시를 유지하면서 OS 포커스만 복원한다.
+    if (wasOpen && restoreFocus) {
+      restoreCapturedFrontmostApp();
+    } else if (!restoreFocus) {
+      previousFrontAppPid = null;
     }
+    // 대화를 닫으면 오버레이도 기본 클릭 통과로 되돌리고 모든 플랫폼에서 호버 이름표 잔상을 정리한다.
+    applyOverlayPassthrough(true, true);
+    clearOverlayHover();
     if (emit && wasOpen) {
       emitChatTargetChanged();
       emitStateChanged();
@@ -576,11 +1051,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   const ensureAndShowChatWindow = (): void => {
     if (!sessionActive || quitting || disposed || !chatOpen || !selectedCommodoreId) return;
-    workArea = normalizeWorkArea(deps.displays.getPrimaryWorkArea());
-    const bounds = computeCompanionChatBounds(workArea, selectedAnchor, preferredSize);
+    workArea = resolveActiveWorkArea(false);
+    const bounds = computeCompanionChatBounds(workArea, selectedAnchor, preferredSize, selectedNearbyAnchors);
 
     if (!chatWindow || chatWindow.isDestroyed()) {
-      const created = deps.createChatWindow(bounds);
+      const created = deps.createChatWindow(bounds, theme);
       chatWindow = created;
       chatLoaded = false;
 
@@ -621,6 +1096,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         // 첫 선택·로드 중 재선택 경합 보완: 부트스트랩 이후 변경된 최신 선택 대상을 즉시 재전달한다.
         emitStateChanged();
         emitChatTargetChanged();
+        if (chatOpen && !quitting && !disposed && created.isVisible()) {
+          if (platform === "darwin") {
+            deps.activateApp?.();
+          }
+          created.focus();
+        }
       });
 
       created.once("closed", () => {
@@ -641,10 +1122,16 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         deps.log?.(`companion chat load failed: ${error instanceof Error ? error.message : String(error)}`);
       });
     } else {
+      chatWindow.setBackgroundColor?.(resolveCompanionChatBackgroundColor(theme));
       chatWindow.setBounds(bounds);
     }
 
+    // 채팅창이 열리거나 이동할 때 오버레이 호버 이름표 잔상을 즉시 정리한다.
+    clearOverlayHover();
     chatWindow.show();
+    if (platform === "darwin") {
+      deps.activateApp?.();
+    }
     chatWindow.focus();
 
     if (chatLoaded) {
@@ -657,6 +1144,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   const teardownWindowsForDisableOrQuit = (emit: boolean): void => {
+    clearPendingSummon();
+    previousFrontAppPid = null;
+    snoozed = false;
     stopDisplaySubscription();
     resetChatSelection();
     destroyChatWindow();
@@ -667,6 +1157,142 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
   };
 
+  const unregisterGlobalShortcut = (): void => {
+    if (registeredShortcutAccelerator !== null && deps.globalShortcut) {
+      try {
+        deps.globalShortcut.unregister(registeredShortcutAccelerator);
+      } catch {
+        // 이미 해제된 단축키는 무시한다.
+      }
+    }
+    registeredShortcutAccelerator = null;
+  };
+
+  const summonChatInternal = (): { readonly ok: true } => {
+    if (!enabled || quitting || disposed) return { ok: true };
+    if (chatOpen && chatWindow && !chatWindow.isDestroyed() && chatWindow.isVisible()) {
+      closeChatInternal(true);
+      return { ok: true };
+    }
+    if (platform === "darwin") {
+      const captured = deps.captureFrontmostApp?.();
+      if (typeof captured === "number" && Number.isInteger(captured) && captured > 0) {
+        previousFrontAppPid = captured;
+      }
+    }
+    if (snoozed) {
+      snoozed = false;
+    }
+    if (!sessionActive) {
+      sessionActive = true;
+      try {
+        ensureOverlayWindow();
+        deps.hideMainWindow();
+        mainWindowVisible = false;
+      } catch (error) {
+        sessionActive = false;
+        teardownWindowsForDisableOrQuit(true);
+        deps.log?.(`companion summon enter failed: ${error instanceof Error ? error.message : String(error)}`);
+        return { ok: true };
+      }
+      emitStateChanged();
+    } else if (!overlayVisible) {
+      ensureOverlayWindow();
+      emitStateChanged();
+    }
+    clearPendingSummon();
+    if (overlayLoaded) {
+      deps.getBridge()?.emit("companion.summonRequested", {
+        lastCommodoreId: lastSelectedCommodoreId,
+        lastConnectionId: lastSelectedConnectionId,
+      });
+    } else {
+      pendingSummonOnOverlayLoad = true;
+    }
+    if (lastSelectedCommodoreId) {
+      const fallbackId = lastSelectedCommodoreId;
+      const fallbackConnId = resolveAllowedConnectionId(lastSelectedConnectionId);
+      summonFallbackTimer = setTimeout(() => {
+        summonFallbackTimer = null;
+        if (!sessionActive || quitting || disposed || chatOpen) return;
+        pendingSummonOnOverlayLoad = false;
+        chatOpen = true;
+        selectedCommodoreId = fallbackId;
+        selectedConnectionId = fallbackConnId;
+        selectedAnchor = null;
+        selectedNearbyAnchors = [];
+        selectedDisplayLabel = null;
+        selectedOpenAsk = false;
+        ensureAndShowChatWindow();
+      }, SUMMON_FALLBACK_TIMEOUT_MS);
+    } else {
+      // D3 콜드 소환 폴백: lastSelectedCommodoreId === null일 때도 오버레이 미응답/지연 시
+      // 한 번 더 summonRequested를 재전송하고 서버 조회 폴백으로 첫 주의/가용 사령관을 연다.
+      summonFallbackTimer = setTimeout(() => {
+        summonFallbackTimer = null;
+        if (!sessionActive || quitting || disposed || chatOpen) return;
+        if (overlayLoaded) {
+          deps.getBridge()?.emit("companion.summonRequested", {
+            lastCommodoreId: null,
+            lastConnectionId: null,
+          });
+        }
+        if (deps.resolveColdSummonFallback) {
+          void Promise.resolve(deps.resolveColdSummonFallback()).then((fallback) => {
+            if (!fallback || !sessionActive || quitting || disposed || chatOpen) return;
+            const connId = resolveAllowedConnectionId(fallback.connectionId);
+            if (fallback.connectionId !== undefined && connId === null) return;
+            pendingSummonOnOverlayLoad = false;
+            chatOpen = true;
+            selectedCommodoreId = fallback.commodoreId;
+            selectedConnectionId = connId;
+            lastSelectedCommodoreId = fallback.commodoreId;
+            lastSelectedConnectionId = connId;
+            selectedAnchor = null;
+            selectedNearbyAnchors = [];
+            selectedDisplayLabel = fallback.displayLabel ?? null;
+            selectedOpenAsk = false;
+            ensureAndShowChatWindow();
+          }).catch(() => undefined);
+        }
+      }, SUMMON_FALLBACK_TIMEOUT_MS);
+    }
+    return { ok: true };
+  };
+
+  const syncGlobalShortcut = (): void => {
+    const shouldRegister = enabled && shortcutEnabled && !quitting && !disposed && deps.globalShortcut !== undefined;
+    if (!shouldRegister) {
+      unregisterGlobalShortcut();
+      shortcutStatus = "disabled";
+      return;
+    }
+    if (registeredShortcutAccelerator === shortcutAccelerator && shortcutStatus === "registered") {
+      return;
+    }
+    unregisterGlobalShortcut();
+    try {
+      const ok = deps.globalShortcut!.register(shortcutAccelerator, () => {
+        summonChatInternal();
+      });
+      if (ok) {
+        registeredShortcutAccelerator = shortcutAccelerator;
+        shortcutStatus = "registered";
+      } else {
+        registeredShortcutAccelerator = null;
+        shortcutStatus = "conflict";
+        deps.log?.(`companion globalShortcut conflict accelerator=${shortcutAccelerator}`);
+      }
+    } catch (error) {
+      registeredShortcutAccelerator = null;
+      shortcutStatus = "conflict";
+      deps.log?.(`companion globalShortcut register failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
+  // 초기 기동 시 이미 컴패니언이 켜져 있으면 전역 단축키를 동기화한다.
+  syncGlobalShortcut();
+
   return {
     isEnabled(): boolean {
       return enabled;
@@ -676,8 +1302,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       return currentState();
     },
 
+    getShortcut(): CompanionShortcutState {
+      return currentShortcutState();
+    },
+
     getOverlayBootstrapData(): CompanionOverlayBootstrapData {
-      const visible = enabled && !quitting && !disposed && (overlayVisible || (overlayWindow !== null && !overlayWindow.isDestroyed()));
+      const visible = enabled && !snoozed && !quitting && !disposed && (overlayVisible || (overlayWindow !== null && !overlayWindow.isDestroyed()));
       return {
         schemaVersion: 1,
         document: "companion-overlay",
@@ -686,12 +1316,16 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         theme,
         enabled,
         overlayVisible: visible,
+        snoozed,
         mainWindowVisible,
         homeConnectionId,
+        connections,
         workArea,
         chatOpen,
         selectedCommodoreId,
+        selectedConnectionId,
         commodoreGifts: { ...commodoreGifts },
+        ...(Object.keys(actorPositions).length > 0 ? { actorPositions: { ...actorPositions } } : {}),
       };
     },
 
@@ -705,10 +1339,13 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         enabled,
         mainWindowVisible,
         homeConnectionId,
+        connections,
         open: chatOpen,
         commodoreId: selectedCommodoreId,
+        connectionId: selectedConnectionId ?? homeConnectionId,
         anchor: selectedAnchor ? { x: selectedAnchor.x, y: selectedAnchor.y } : null,
         displayLabel: selectedDisplayLabel,
+        ...(selectedOpenAsk ? { openAsk: true } : {}),
       };
     },
 
@@ -717,6 +1354,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (enabled === normalized) return currentState();
       enabled = normalized;
       savePrefs();
+      syncGlobalShortcut();
       if (!enabled) {
         sessionActive = false;
         teardownWindowsForDisableOrQuit(true);
@@ -726,19 +1364,160 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       return currentState();
     },
 
-    enter() {
-      if (enabled && !sessionActive && !disposed && !quitting) {
+    toggleEnabled(): CompanionStateSnapshot {
+      if (enabled) {
+        enabled = false;
+        savePrefs();
+        syncGlobalShortcut();
+        sessionActive = false;
+        teardownWindowsForDisableOrQuit(true);
+        return currentState();
+      }
+      enabled = true;
+      savePrefs();
+      syncGlobalShortcut();
+      if (!mainWindowVisible && !sessionActive && !disposed && !quitting) {
         sessionActive = true;
         try {
           ensureOverlayWindow();
-          deps.hideMainWindow();
-          mainWindowVisible = false;
         } catch (error) {
           sessionActive = false;
           teardownWindowsForDisableOrQuit(true);
           throw error;
         }
+      }
+      emitStateChanged();
+      return currentState();
+    },
+
+    setSnoozed(nextSnoozed: boolean): CompanionStateSnapshot {
+      const normalized = nextSnoozed === true;
+      if (!enabled || quitting || disposed) {
+        snoozed = false;
+        return currentState();
+      }
+      if (snoozed === normalized) return currentState();
+      snoozed = normalized;
+      if (snoozed) {
+        closeChatInternal(false, true);
+        stopOverlayPointerSync();
+        if (overlayWindow && !overlayWindow.isDestroyed()) {
+          try {
+            overlayWindow.setIgnoreMouseEvents(true, { forward: true });
+          } catch {
+            // 무시
+          }
+          try {
+            overlayWindow.hide();
+          } catch {
+            // 무시
+          }
+        }
+        overlayVisible = false;
+        overlayPassthrough = true;
+        emitChatTargetChanged();
         emitStateChanged();
+      } else {
+        if (sessionActive && !mainWindowVisible) {
+          ensureOverlayWindow();
+        }
+        emitStateChanged();
+      }
+      return currentState();
+    },
+
+    toggleSnoozed(): CompanionStateSnapshot {
+      if (!enabled || quitting || disposed) return currentState();
+      if (!snoozed) {
+        return this.setSnoozed(true);
+      }
+      return this.setSnoozed(false);
+    },
+
+    gatherToEdge(): { readonly ok: true } {
+      if (!enabled || !sessionActive || quitting || disposed) return { ok: true };
+      if (snoozed) {
+        this.setSnoozed(false);
+      }
+      deps.getBridge()?.emit("companion.layoutCommand", { command: "gather-to-edge" });
+      return { ok: true };
+    },
+
+    resetPositions(): { readonly ok: true } {
+      if (quitting || disposed) return { ok: true };
+      for (const key of Object.keys(actorPositions)) {
+        delete actorPositions[key];
+      }
+      savePrefs();
+      if (enabled && sessionActive && overlayWindow && !overlayWindow.isDestroyed()) {
+        deps.getBridge()?.emit("companion.layoutCommand", { command: "reset-positions" });
+      }
+      return { ok: true };
+    },
+
+    setShortcut(input: CompanionSetShortcutInput): CompanionStateSnapshot {
+      let changed = false;
+      if (typeof input.enabled === "boolean" && shortcutEnabled !== input.enabled) {
+        shortcutEnabled = input.enabled;
+        changed = true;
+      }
+      if (typeof input.accelerator === "string") {
+        const trimmed = input.accelerator.trim();
+        if (isValidCompanionShortcutAccelerator(trimmed) && shortcutAccelerator !== trimmed) {
+          shortcutAccelerator = trimmed;
+          changed = true;
+        }
+      }
+      if (changed) {
+        savePrefs();
+        syncGlobalShortcut();
+        emitStateChanged();
+      }
+      return currentState();
+    },
+
+    summonChat(): { readonly ok: true } {
+      return summonChatInternal();
+    },
+
+    cycleAttention(): { readonly ok: true } {
+      if (!enabled || !sessionActive || quitting || disposed) return { ok: true };
+      if (snoozed) {
+        this.setSnoozed(false);
+      }
+      if (overlayLoaded) {
+        deps.getBridge()?.emit("companion.summonRequested", {
+          lastCommodoreId: lastSelectedCommodoreId,
+          lastConnectionId: lastSelectedConnectionId,
+          cycle: true,
+          excludeCommodoreId: selectedCommodoreId,
+          excludeConnectionId: selectedConnectionId,
+        });
+      }
+      return { ok: true };
+    },
+
+    enter() {
+      if (enabled && !disposed && !quitting) {
+        if (snoozed) {
+          snoozed = false;
+        }
+        if (!sessionActive) {
+          sessionActive = true;
+          try {
+            ensureOverlayWindow();
+            deps.hideMainWindow();
+            mainWindowVisible = false;
+          } catch (error) {
+            sessionActive = false;
+            teardownWindowsForDisableOrQuit(true);
+            throw error;
+          }
+          emitStateChanged();
+        } else if (!overlayVisible) {
+          ensureOverlayWindow();
+          emitStateChanged();
+        }
       }
       return { ok: true };
     },
@@ -748,6 +1527,15 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         applyOverlayPassthrough(true, true);
         return { ok: true };
       }
+      const becomingInteractive = passthrough !== true && overlayPassthrough === true;
+      if (becomingInteractive && platform === "darwin" && !chatOpen) {
+        // macOS에서는 오버레이 몽글에 mouseDown이 닿는 순간 OS가 Fleet을 먼저 활성화하므로,
+        // 클릭 직전 호버(passthrough -> interactive) 진입 시점에 외부 전면 앱 PID를 선캡처한다.
+        const captured = deps.captureFrontmostApp?.();
+        if (typeof captured === "number" && Number.isInteger(captured) && captured > 0) {
+          previousFrontAppPid = captured;
+        }
+      }
       applyOverlayPassthrough(passthrough === true);
       return { ok: true };
     },
@@ -756,12 +1544,95 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (!sessionActive || quitting || disposed) {
         return { ok: true };
       }
+      const targetConnectionId = resolveAllowedConnectionId(input.connectionId);
+      if (input.connectionId !== undefined && targetConnectionId === null) {
+        deps.log?.(`companion selectCommodore rejected disallowed connectionId=${input.connectionId}`);
+        return { ok: true };
+      }
+      clearPendingSummon();
+      const hadOpenChat = chatOpen && chatWindow !== null && !chatWindow.isDestroyed() && chatWindow.isVisible();
+      if (!hadOpenChat && platform === "darwin") {
+        const captured = deps.captureFrontmostApp?.();
+        if (typeof captured === "number" && Number.isInteger(captured) && captured > 0) {
+          previousFrontAppPid = captured;
+        }
+      }
       // 창 생성/로드 전에 권위 상태를 먼저 갱신해 첫 선택·재선택 부트스트랩 경합을 제거한다.
       chatOpen = true;
       selectedCommodoreId = input.commodoreId;
-      selectedAnchor = { x: input.anchor.x, y: input.anchor.y };
+      selectedConnectionId = targetConnectionId;
+      lastSelectedCommodoreId = input.commodoreId;
+      lastSelectedConnectionId = targetConnectionId;
+      selectedOpenAsk = input.openAsk === true;
+      if (input.anchor) {
+        selectedAnchor = { x: input.anchor.x, y: input.anchor.y };
+        selectedNearbyAnchors = input.nearbyAnchors ? input.nearbyAnchors.map((a) => ({ x: a.x, y: a.y })) : [];
+      } else if (!hadOpenChat) {
+        selectedAnchor = null;
+        selectedNearbyAnchors = [];
+      }
       selectedDisplayLabel = input.displayLabel ?? null;
+      if (hadOpenChat && !input.anchor) {
+        // 채팅창 헤더 스위처 전환 시 창 위치를 튀기지 않고 대상만 즉시 바꾸며 이전 호버 이름표 잔상을 정리한다.
+        clearOverlayHover();
+        emitChatTargetChanged();
+        emitStateChanged();
+        return { ok: true };
+      }
       ensureAndShowChatWindow();
+      return { ok: true };
+    },
+
+    saveActorPosition(input: CompanionSaveActorPositionInput): { readonly ok: true } {
+      const targetConnectionId = resolveAllowedConnectionId(input.connectionId);
+      if (input.connectionId !== undefined && targetConnectionId === null) {
+        return { ok: true };
+      }
+      const key = formatCompanionActorPositionKey(targetConnectionId, input.commodoreId, homeConnectionId);
+      actorPositions[key] = {
+        xRatio: Math.min(1, Math.max(0, input.xRatio)),
+        yRatio: Math.min(1, Math.max(0, input.yRatio)),
+        snappedEdge: input.snappedEdge,
+      };
+      // 상한(64) 초과 시 가장 오래된 항목부터 정리한다.
+      const keys = Object.keys(actorPositions);
+      if (keys.length > 64) {
+        for (const staleKey of keys.slice(0, keys.length - 64)) {
+          delete actorPositions[staleKey];
+        }
+      }
+      savePrefs();
+      return { ok: true };
+    },
+
+    listDisplays(): readonly { readonly id: number; readonly label: string; readonly active: boolean }[] {
+      const allDisplays = deps.displays.getAllDisplays?.() ?? [];
+      if (allDisplays.length === 0) return [];
+      const ko = isKoreanMenuLocale(locale);
+      const currentId = activeDisplayId ?? pinnedDisplayId ?? allDisplays.find((d) => d.primary)?.id ?? allDisplays[0]!.id;
+      return allDisplays.map((display, index) => {
+        const suffix = display.primary ? (ko ? " (주 모니터)" : " (Primary)") : "";
+        const baseLabel = display.label && display.label.trim().length > 0
+          ? display.label.trim()
+          : ko
+            ? `디스플레이 ${index + 1}`
+            : `Display ${index + 1}`;
+        return {
+          id: display.id,
+          label: `${baseLabel}${suffix} — ${Math.round(display.workArea.width)}×${Math.round(display.workArea.height)}`,
+          active: display.id === currentId,
+        };
+      });
+    },
+
+    selectDisplay(displayId: number): { readonly ok: true } {
+      const allDisplays = deps.displays.getAllDisplays?.() ?? [];
+      const matched = allDisplays.find((d) => d.id === displayId);
+      if (!matched) return { ok: true };
+      pinnedDisplayId = matched.id;
+      activeDisplayId = matched.id;
+      savePrefs();
+      handleDisplayMetricsChanged();
       return { ok: true };
     },
 
@@ -771,10 +1642,31 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     },
 
     openMainWindow(input?: CompanionOpenMainWindowInput): { readonly ok: true } {
-      void Promise.resolve(deps.showMainWindow(input?.commodoreId)).catch((error: unknown) => {
+      const targetConnectionId = input?.connectionId !== undefined
+        ? resolveAllowedConnectionId(input.connectionId)
+        : (selectedConnectionId ?? homeConnectionId);
+      if (input?.connectionId !== undefined && targetConnectionId === null) {
+        deps.log?.(`companion openMainWindow rejected disallowed connectionId=${input.connectionId}`);
+        return { ok: true };
+      }
+      // 메인 콘솔 창을 열 때는 이전 외부 앱 복원 대기를 비워 새 메인 창 포커스를 뺏기지 않게 한다.
+      previousFrontAppPid = null;
+      const passConnectionId =
+        targetConnectionId !== null
+        && (input?.connectionId !== undefined || (selectedConnectionId !== null && selectedConnectionId !== homeConnectionId));
+      const showCall = passConnectionId
+        ? deps.showMainWindow(input?.commodoreId, input?.objectiveId, targetConnectionId)
+        : input?.objectiveId !== undefined
+          ? deps.showMainWindow(input.commodoreId, input.objectiveId)
+          : deps.showMainWindow(input?.commodoreId);
+      void Promise.resolve(showCall).catch((error: unknown) => {
         deps.log?.(`companion openMainWindow failed: ${error instanceof Error ? error.message : String(error)}`);
       });
       return { ok: true };
+    },
+
+    isChatWebContents(contents: unknown): boolean {
+      return chatWindow !== null && !chatWindow.isDestroyed() && chatWindow.webContents === contents;
     },
 
     setMainWindowVisible(visible: boolean): void {
@@ -793,6 +1685,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     setHomeConnectionId(connectionId: string | null): void {
       if (homeConnectionId === connectionId) return;
       homeConnectionId = connectionId;
+      connections = normalizeCompanionConnections(connections, homeConnectionId);
       emitStateChanged();
       if (deps.readHomeCommodoreGifts) {
         const nextGifts = sanitizeWorldCommodoreGifts(deps.readHomeCommodoreGifts(homeConnectionId));
@@ -806,9 +1699,19 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       }
     },
 
+    setConnections(nextConnections: readonly CompanionConnectionDescriptor[]): void {
+      const normalized = normalizeCompanionConnections(nextConnections, homeConnectionId);
+      if (sameCompanionConnections(connections, normalized)) return;
+      connections = normalized;
+      emitStateChanged();
+    },
+
     setTheme(nextTheme: "dark" | "light"): void {
       if (theme === nextTheme) return;
       theme = nextTheme;
+      if (chatWindow && !chatWindow.isDestroyed()) {
+        chatWindow.setBackgroundColor?.(resolveCompanionChatBackgroundColor(theme));
+      }
       deps.getBridge()?.emit("companion.themeChanged", { theme });
     },
 
@@ -833,12 +1736,14 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
     prepareForQuit(): void {
       quitting = true;
+      unregisterGlobalShortcut();
       teardownWindowsForDisableOrQuit(false);
     },
 
     recoverFromFailedQuit(): void {
       if (disposed) return;
       quitting = false;
+      syncGlobalShortcut();
       if (sessionActive) {
         ensureOverlayWindow();
         emitStateChanged();
@@ -849,6 +1754,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (disposed) return;
       disposed = true;
       quitting = true;
+      unregisterGlobalShortcut();
       teardownWindowsForDisableOrQuit(false);
     },
   };
@@ -856,20 +1762,41 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
 export function createElectronCompanionDisplaySource(
   screenApi: Pick<Screen, "getPrimaryDisplay" | "on" | "removeListener">
-    & Partial<Pick<Screen, "getCursorScreenPoint">>,
+    & Partial<Pick<Screen, "getCursorScreenPoint" | "getAllDisplays" | "getDisplayMatching">>,
 ): CompanionDisplaySource {
-  const readPrimary = (): CompanionWorkArea => {
-    const display: Display = screenApi.getPrimaryDisplay();
-    return {
-      x: display.workArea.x,
-      y: display.workArea.y,
-      width: display.workArea.width,
-      height: display.workArea.height,
-      scaleFactor: display.scaleFactor,
-    };
-  };
+  const toWorkArea = (display: Display): CompanionWorkArea => ({
+    x: display.workArea.x,
+    y: display.workArea.y,
+    width: display.workArea.width,
+    height: display.workArea.height,
+    scaleFactor: display.scaleFactor,
+  });
+  const toInfo = (display: Display, primaryId: number): CompanionDisplayInfo => ({
+    id: display.id,
+    ...(typeof display.label === "string" && display.label.length > 0 ? { label: display.label } : {}),
+    primary: display.id === primaryId,
+    workArea: toWorkArea(display),
+  });
+  const readPrimary = (): CompanionWorkArea => toWorkArea(screenApi.getPrimaryDisplay());
   return {
     getPrimaryWorkArea: readPrimary,
+    ...(typeof screenApi.getAllDisplays === "function"
+      ? {
+          getAllDisplays: () => {
+            const primaryId = screenApi.getPrimaryDisplay().id;
+            return screenApi.getAllDisplays!().map((display) => toInfo(display, primaryId));
+          },
+        }
+      : {}),
+    ...(typeof screenApi.getDisplayMatching === "function"
+      ? {
+          getDisplayMatching: (bounds: CompanionBounds) => {
+            const primaryId = screenApi.getPrimaryDisplay().id;
+            const matched = screenApi.getDisplayMatching!(bounds);
+            return matched ? toInfo(matched, primaryId) : null;
+          },
+        }
+      : {}),
     ...(typeof screenApi.getCursorScreenPoint === "function"
       ? {
           getCursorScreenPoint: () => {

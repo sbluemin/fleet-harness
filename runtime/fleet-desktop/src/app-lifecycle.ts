@@ -13,6 +13,8 @@ export interface DesktopLifecycleOptions {
   readonly onBeforeQuit?: () => void;
   /** 종료 준비가 실패해 앱이 살아남았을 때 정리했던 부가 창을 복원할 수 있다. */
   readonly onQuitPreparationFailed?: () => void;
+  /** 종료 준비가 아닌 일반 창 닫기(close→hide) 직후 호출한다(예: 컴패니언 자동 진입). */
+  readonly onMainWindowHiddenByClose?: () => void;
 }
 
 export interface DesktopLifecycle {
@@ -44,6 +46,11 @@ export function createDesktopLifecycle(
       if (!quitPreparation) {
         event.preventDefault();
         created.hide();
+        try {
+          options.onMainWindowHiddenByClose?.();
+        } catch {
+          // 부가 창 진입 실패가 메인 창 숨김을 방해하지 않게 한다.
+        }
       }
     });
   };

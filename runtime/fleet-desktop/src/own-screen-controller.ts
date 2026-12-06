@@ -7,6 +7,7 @@ import {
   bridgeRejectionError,
   isSrgbHexColor,
   parseWorldCommodoreGiftsJson,
+  sanitizeCompanionConnectionLabel,
   type BridgeAppUpdateState,
   type BridgeAppearanceInput,
   type BridgeConnectionRecord,
@@ -20,6 +21,7 @@ import {
   type ChromeSnapshot,
   type ChromeSurfaceRef,
   type CompanionChatBootstrapData,
+  type CompanionConnectionDescriptor,
   type CompanionOverlayBootstrapData,
   type CompanionStateSnapshot,
   type DesktopBootstrapData,
@@ -41,6 +43,34 @@ import { pickDetachedThemeStorageEntries, type PageSlotController } from "./page
 import { bindChromeBridgeHandlersToDispatcher, type ScreenBridge } from "./screen-bridge.js";
 import type { ShellUpdateSnapshot } from "./shell-update.js";
 import { CANVAS_FAR_BACKGROUND_COLOR, CONVERSATION_TOP_ROW, INITIAL_WINDOWS_TITLE_BAR_OVERLAY } from "./window-policy.js";
+
+import { isWslConnectionKey } from "./wsl-console-manager.js";
+
+export function toCompanionConnections(
+  registry: ConnectionRegistry,
+  cachedDetails?: ManagedLifecycleBridge["cachedDetails"],
+): readonly CompanionConnectionDescriptor[] {
+  const result: CompanionConnectionDescriptor[] = [];
+  for (const entry of registry.listProjections()) {
+    if (entry.closed) continue;
+    const reg = registry.get(entry.id);
+    if (!reg || !reg.approved || reg.origin === null) continue;
+    const details = cachedDetails?.(entry.id);
+    if (details?.lifecycle === "stopped") continue;
+    const kind =
+      entry.kind === "home"
+        ? "home"
+        : (reg.managedKey !== null && isWslConnectionKey(reg.managedKey))
+          ? "wsl"
+          : "remote";
+    result.push({
+      id: entry.id,
+      kind,
+      label: sanitizeCompanionConnectionLabel(entry.label, kind === "home" ? "Home" : entry.id),
+    });
+  }
+  return result;
+}
 
 export function readHomeCommodoreGiftsFromStorage(
   deviceStorage: Pick<DeviceStorage, "get">,
@@ -219,12 +249,20 @@ export type OwnScreenCompanionPort = Pick<
   CompanionController,
   | "isEnabled"
   | "getState"
+  | "getShortcut"
   | "getOverlayBootstrapData"
   | "getChatBootstrapData"
   | "enter"
   | "setEnabled"
+  | "setShortcut"
+  | "summonChat"
+  | "cycleAttention"
+  | "setSnoozed"
+  | "gatherToEdge"
+  | "resetPositions"
   | "setPointerPassthrough"
   | "selectCommodore"
+  | "saveActorPosition"
   | "closeChat"
   | "openMainWindow"
   | "setTheme"
@@ -760,6 +798,67 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       if (deps.companion) return deps.companion.openMainWindow(args);
       return { ok: true as const };
     },
+
+    "companion.openExternal": async ({ url }) => {
+      try {
+        await deps.openExternal(url);
+        return { ok: true as const };
+      } catch (error: unknown) {
+        const reason = error instanceof Error ? error.message : "open_external_failed";
+        deps.log?.(`companion openExternal failed: ${reason}`);
+        return { ok: false as const, reason };
+      }
+    },
+
+    "companion.saveActorPosition": (args) => {
+      if (deps.companion) return deps.companion.saveActorPosition(args);
+      return { ok: true as const };
+    },
+
+    "companion.setShortcut": (args): CompanionStateSnapshot => {
+      if (deps.companion) return deps.companion.setShortcut(args);
+      return {
+        enabled: false,
+        overlayVisible: false,
+        mainWindowVisible: true,
+        homeConnectionId: deps.connections?.registry.homeId() ?? null,
+        chatOpen: false,
+        selectedCommodoreId: null,
+      };
+    },
+
+    "companion.summonChat": () => {
+      if (deps.companion) return deps.companion.summonChat();
+      return { ok: true as const };
+    },
+
+    "companion.cycleAttention": () => {
+      if (deps.companion) return deps.companion.cycleAttention();
+      return { ok: true as const };
+    },
+
+    "companion.setSnoozed": ({ snoozed }): CompanionStateSnapshot => {
+      if (deps.companion) return deps.companion.setSnoozed(snoozed);
+      return {
+        enabled: false,
+        overlayVisible: false,
+        snoozed: false,
+        mainWindowVisible: true,
+        homeConnectionId: deps.connections?.registry.homeId() ?? null,
+        chatOpen: false,
+        selectedCommodoreId: null,
+      };
+    },
+
+    "companion.gatherToEdge": () => {
+      if (deps.companion) return deps.companion.gatherToEdge();
+      return { ok: true as const };
+    },
+
+    "companion.resetPositions": () => {
+      if (deps.companion) return deps.companion.resetPositions();
+      return { ok: true as const };
+    },
   };
 
   return {
@@ -820,6 +919,7 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         },
         companion: {
           enabled: deps.companion?.isEnabled() ?? false,
+          ...(deps.companion ? { shortcut: deps.companion.getShortcut() } : {}),
         },
         popupLayer: {
           mode: "view-pool",

@@ -7,20 +7,29 @@ export type {
   WorldCommodoreGifts,
 } from "../../the-world/shared/world-actor-identity.js";
 
-export type {
-  CompanionActorPerfEntry,
-  CompanionActorPoseState,
-  CompanionActorSelection,
-  CompanionActorSpec,
-  CompanionAnchorPoint,
-  CompanionBehaviorKind,
-  CompanionHostTransport,
-  CompanionOverlayHostCallbacks,
-  CompanionRendererInfoSnapshot,
-  CompanionRenderPerfStats,
-  CompanionRenderState,
-  CompanionSnapEdge,
-  CompanionWorkArea,
+export {
+  COMPANION_ACTOR_KEY_SEPARATOR,
+  buildCompanionActorKey,
+  parseCompanionActorKey,
+  type CompanionActorPerfEntry,
+  type CompanionActorPoseState,
+  type CompanionActorPositionChange,
+  type CompanionActorSelection,
+  type CompanionActorSpec,
+  type CompanionAnchorPoint,
+  type CompanionAttentionKind,
+  type CompanionBehaviorKind,
+  type CompanionConnectionDescriptor,
+  type CompanionConnectionKind,
+  type CompanionHostTransport,
+  type CompanionOverlayHostCallbacks,
+  type CompanionOverlayMarker,
+  type CompanionRendererInfoSnapshot,
+  type CompanionRenderPerfStats,
+  type CompanionRenderState,
+  type CompanionSavedActorPosition,
+  type CompanionSnapEdge,
+  type CompanionWorkArea,
 } from "../shared/companion-types.js";
 
 export {
@@ -54,12 +63,17 @@ export {
 } from "./i18n.js";
 
 export {
+  COMPANION_ACTIVE_FRAME_INTERVAL_MS,
+  COMPANION_ACTIVE_TARGET_FPS,
   COMPANION_DRAG_THRESHOLD_PX,
+  COMPANION_IDLE_FRAME_INTERVAL_MS,
+  COMPANION_IDLE_TARGET_FPS,
   createCompanion3dRuntime,
   resolveCompanionActorScale,
   type Companion3dRuntimeHandle,
   type Companion3dRuntimeOptions,
   type CompanionActorProjection,
+  type CompanionPickedActorTarget,
   type CompanionSceneRendererAdapter,
 } from "./companion-3d-runtime.js";
 

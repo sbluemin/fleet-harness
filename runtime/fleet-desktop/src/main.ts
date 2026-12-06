@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { promisify } from "node:util";
 import fs from "node:fs";
@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { app, BaseWindow, BrowserWindow, clipboard, dialog, Menu, nativeImage, powerMonitor, protocol, safeStorage, screen, session, shell, systemPreferences, Tray, WebContentsView, type Session } from "electron";
+import { app, BaseWindow, BrowserWindow, clipboard, dialog, globalShortcut, Menu, nativeImage, powerMonitor, protocol, safeStorage, screen, session, shell, systemPreferences, Tray, WebContentsView, type Session } from "electron";
 
 import { recoverConsoleLockSlot } from "@fleet-console/lifecycle";
 import { DESKTOP_BROWSER_CLEAR_PROFILE, DESKTOP_BROWSER_FRAME_MAX_BYTES, DESKTOP_BROWSER_PROFILE_ID, REMOTE_FILE_CHOOSER_MAX_FILE_BYTES, REMOTE_FILE_CHOOSER_MAX_FILES, REMOTE_FILE_CHOOSER_MAX_TOTAL_BYTES, type DesktopBrowserPlatform, type RemoteBrowserUploadFile, type ViewerCaptureProfile } from "@fleet-console/protocol/desktop";
@@ -103,6 +103,7 @@ import {
   readHomeCommodoreGiftsFromStorage,
   toBridgeAppUpdateState,
   toBridgeConnectionRecords,
+  toCompanionConnections,
 } from "./own-screen-controller.js";
 import {
   createOwnScreenChromeController,
@@ -1571,15 +1572,120 @@ async function boot(): Promise<void> {
         : {}),
       log: (message) => logger.info(message),
     });
+    const storedThemeHint = ownScreenDeviceStorage.get("fleet-console.theme-hint");
+    const initialCompanionTheme: "dark" | "light" =
+      entryPalette?.scheme
+      ?? (storedThemeHint === "light" || storedThemeHint === "whites" || storedThemeHint === "daywatch" || storedThemeHint === "drydock"
+        ? "light"
+        : "dark");
+    let pendingCompanionFocusTarget: {
+      readonly connectionId?: string;
+      readonly commodoreId?: string;
+      readonly objectiveId?: string;
+    } | null = null;
+    const captureDarwinFrontmostAppPid = (): number | null => {
+      if (process.platform !== "darwin") return null;
+      try {
+        const asn = execFileSync("lsappinfo", ["front"], {
+          encoding: "utf8",
+          timeout: 250,
+          stdio: ["ignore", "pipe", "ignore"],
+          windowsHide: true,
+        }).trim();
+        if (!asn) return null;
+        const info = execFileSync("lsappinfo", ["info", "-only", "pid", "-app", asn], {
+          encoding: "utf8",
+          timeout: 250,
+          stdio: ["ignore", "pipe", "ignore"],
+          windowsHide: true,
+        });
+        const match = /\bpid\s*=\s*(\d+)/u.exec(info);
+        if (!match) return null;
+        const pid = Number(match[1]);
+        if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return null;
+        return pid;
+      } catch {
+        return null;
+      }
+    };
+    const restoreDarwinFrontmostAppPid = (pid: number): void => {
+      if (process.platform !== "darwin" || !Number.isInteger(pid) || pid <= 0 || pid === process.pid) return;
+      const script = [
+        "function run(argv) {",
+        '  ObjC.import("AppKit");',
+        "  const targetPid = Number(argv[0]);",
+        "  if (!Number.isInteger(targetPid) || targetPid <= 0) return;",
+        "  const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(targetPid);",
+        "  if (app && !app.isNil()) app.activateWithOptions(2);",
+        "}",
+      ].join("\n");
+      execFile(
+        "osascript",
+        ["-l", "JavaScript", "-e", script, "--", String(pid)],
+        { timeout: 1_500, windowsHide: true },
+        () => undefined,
+      );
+    };
+    const resolveColdSummonFallback = async (): Promise<{
+      readonly commodoreId: string;
+      readonly connectionId?: string;
+      readonly displayLabel?: string;
+    } | null> => {
+      const allowed = toCompanionConnections(ownScreenRegistry, ownScreenManagedLifecycle.cachedDetails);
+      for (const conn of allowed) {
+        try {
+          const response = await ownScreenRelay.handler(
+            new Request(`fleet-desktop://app/s/${encodeURIComponent(conn.id)}/api/v1/commodore/list`, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Accept: "application/json",
+              },
+              body: "{}",
+            }),
+            { connectionId: conn.id, contractPath: "/api/v1/commodore/list", search: "" },
+          );
+          if (!response.ok) continue;
+          const parsed = await response.json() as {
+            readonly commodores?: ReadonlyArray<{ readonly commodoreId?: unknown; readonly label?: unknown }>;
+          };
+          const list = Array.isArray(parsed?.commodores) ? parsed.commodores : [];
+          const first = list.find((item) => typeof item?.commodoreId === "string" && item.commodoreId.trim().length > 0);
+          if (first && typeof first.commodoreId === "string") {
+            return {
+              commodoreId: first.commodoreId.trim(),
+              connectionId: conn.id,
+              ...(typeof first.label === "string" && first.label.trim().length > 0 ? { displayLabel: first.label.trim() } : {}),
+            };
+          }
+        } catch {
+          // 다음 허용 연결로 폴백한다.
+        }
+      }
+      return null;
+    };
     const companionController = createCompanionController({
       platform: process.platform,
       store: desktopState.companion,
       initialLocale: desktopState.locale.load() ?? entryLanguage,
-      initialTheme: entryPalette?.scheme ?? "dark",
+      initialTheme: initialCompanionTheme,
       initialHomeConnectionId: ownScreenRegistry.homeId(),
+      initialConnections: toCompanionConnections(ownScreenRegistry, ownScreenManagedLifecycle.cachedDetails),
       initialMainWindowVisible: true,
       readHomeCommodoreGifts: (homeId) => readHomeCommodoreGiftsFromStorage(ownScreenDeviceStorage, homeId),
       displays: createElectronCompanionDisplaySource(screen),
+      activateApp: () => {
+        if (process.platform === "darwin") {
+          app.focus({ steal: true });
+        }
+      },
+      captureFrontmostApp: captureDarwinFrontmostAppPid,
+      restoreFrontmostApp: restoreDarwinFrontmostAppPid,
+      resolveColdSummonFallback,
+      globalShortcut: {
+        register: (accelerator, callback) => globalShortcut.register(accelerator, callback),
+        unregister: (accelerator) => globalShortcut.unregister(accelerator),
+      },
       createOverlayWindow: (workArea) =>
         createSecureCompanionOverlayWindow(BrowserWindow, {
           bounds: { x: workArea.x, y: workArea.y, width: workArea.width, height: workArea.height },
@@ -1591,11 +1697,12 @@ async function boot(): Promise<void> {
             logger.info(`companion overlay permission ${phase} denied permission=${permission}`);
           },
         }) as unknown as CompanionOverlayWindowLike,
-      createChatWindow: (bounds) =>
+      createChatWindow: (bounds, chatTheme) =>
         createSecureCompanionChatWindow(BrowserWindow, {
           bounds,
           minWidth: Math.min(bounds.width, COMPANION_CHAT_MIN_WIDTH),
           minHeight: Math.min(bounds.height, COMPANION_CHAT_MIN_HEIGHT),
+          theme: chatTheme,
           iconPath: desktopResources.iconPath,
           platform: process.platform,
           screenPreloadPath: desktopResources.screenPreloadPath,
@@ -1605,8 +1712,28 @@ async function boot(): Promise<void> {
           },
         }) as unknown as CompanionChatWindowLike,
       hideMainWindow: () => window?.hide(),
-      showMainWindow: () => lifecycle.show(),
+      showMainWindow: async (commodoreId, objectiveId, connectionId) => {
+        const payload = (connectionId || commodoreId || objectiveId)
+          ? {
+              ...(connectionId ? { connectionId } : {}),
+              ...(commodoreId ? { commodoreId } : {}),
+              ...(objectiveId ? { objectiveId } : {}),
+            }
+          : null;
+        if (payload) {
+          pendingCompanionFocusTarget = payload;
+        }
+        await lifecycle.show();
+        if (payload && consoleShown) {
+          pendingCompanionFocusTarget = null;
+          screenBridge?.emit("companion.focusCommodore", payload);
+        }
+      },
+      getMainWindowBounds: () => (window && !window.isDestroyed() ? window.base.getBounds() : null),
       getBridge: () => screenBridge,
+      onStateChanged: () => {
+        refreshNativeUpdateActions?.();
+      },
       log: (message) => logger.info(message),
     });
     companionControllerRef = companionController;
@@ -1642,6 +1769,7 @@ async function boot(): Promise<void> {
       },
       onLocaleChanged: () => {
         ownScreenChrome?.notifyLocaleChanged();
+        refreshNativeUpdateActions?.();
       },
       onAppearanceChanged: (appearance, backdropTransparent) => {
         ownScreenAppearanceScheme = appearance.scheme;
@@ -1683,6 +1811,9 @@ async function boot(): Promise<void> {
     ownScreenUpdateEmitHook = (state) => { screenBridge?.emit("updates.stateChanged", state); };
     const unsubOwnScreenRegistry = ownScreenRegistry.subscribe(() => {
       companionController.setHomeConnectionId(ownScreenRegistry.homeId());
+      companionController.setConnections(
+        toCompanionConnections(ownScreenRegistry, ownScreenManagedLifecycle.cachedDetails),
+      );
       screenBridge?.emit("connections.changed", {
         all: toBridgeConnectionRecords(ownScreenRegistry.listProjections(), ownScreenManagedLifecycle.cachedDetails),
         homeId: ownScreenRegistry.homeId(),
@@ -1749,7 +1880,15 @@ async function boot(): Promise<void> {
       ownScreenPageSlots.dispose();
       companionController.dispose();
       if (companionControllerRef === companionController) companionControllerRef = null;
-      screenBridge?.dispose();
+      // 창이 아직 열려 있는 종료 준비(farewell) 구간에는 IPC 처리기를 선해제하지 않고 호출만 정지시켜
+      // `No handler registered for 'fleet-desktop:call'` 오류 폭주를 막는다.
+      if (screenBridge?.beginShutdown) {
+        screenBridge.beginShutdown();
+      }
+      const bridgeToDispose = screenBridge;
+      app.once("will-quit", () => {
+        bridgeToDispose?.dispose();
+      });
       ownScreenController.dispose();
     };
     ownScreenCutoutsHook = () => ownScreenController.notifyCutoutsChanged();
@@ -1784,9 +1923,15 @@ async function boot(): Promise<void> {
           })
           : null;
         createdWindow.base.on("show", () => {
+          if (typeof createdWindow.consoleContents.setBackgroundThrottling === "function") {
+            createdWindow.consoleContents.setBackgroundThrottling(false);
+          }
           companionController.setMainWindowVisible(true);
         });
         createdWindow.base.on("hide", () => {
+          if (typeof createdWindow.consoleContents.setBackgroundThrottling === "function") {
+            createdWindow.consoleContents.setBackgroundThrottling(true);
+          }
           companionController.setMainWindowVisible(false);
         });
         createdWindow.base.once("closed", () => {
@@ -1845,6 +1990,7 @@ async function boot(): Promise<void> {
           role: "main",
           allowPopupWindowOpen: (details) => ownScreenMainPopupPool?.handleWindowOpen(details) ?? null,
           isCaptureReservationActive: () => ownScreenComputerCapture.isReservationActive(),
+          isCompanionChatContents: (wc) => companionControllerRef?.isChatWebContents(wc) === true,
           onPermissionDenied: (permission, phase) => logger.info(`own-screen permission ${phase} denied permission=${permission}`),
         });
         detachOwnScreenCapture?.();
@@ -1896,6 +2042,11 @@ async function boot(): Promise<void> {
         createdWindow.consoleContents.on("did-finish-load", () => {
           refreshNativeChrome();
           ownScreenController.notifyCutoutsChanged();
+          if (pendingCompanionFocusTarget) {
+            const target = pendingCompanionFocusTarget;
+            pendingCompanionFocusTarget = null;
+            screenBridge?.emit("companion.focusCommodore", target);
+          }
           if (ownScreenChrome) {
             detachMainChromeTarget?.();
             detachMainChromeTarget = ownScreenChrome.attachMainWindow(ownScreenMainWindowId, (_topic, snapshot) => {
@@ -1957,7 +2108,18 @@ async function boot(): Promise<void> {
         void syncManagedBrowsers(origin);
       },
       // 프로그램이 건 줌은 zoom-changed를 내지 않는다 — 저장 줌을 건 뒤 신호등을 실제 줌에 다시 맞춘다(Windows 오버레이는 손대지 않는다).
-      onConsoleLoaded: () => { consoleShown = true; controls.onConsoleLoaded(); placeTrafficLights(); ownScreenController.notifyCutoutsChanged(); ownScreenExternalAdd.markDocumentReady(); },
+      onConsoleLoaded: () => {
+        consoleShown = true;
+        controls.onConsoleLoaded();
+        placeTrafficLights();
+        ownScreenController.notifyCutoutsChanged();
+        ownScreenExternalAdd.markDocumentReady();
+        if (pendingCompanionFocusTarget) {
+          const target = pendingCompanionFocusTarget;
+          pendingCompanionFocusTarget = null;
+          screenBridge?.emit("companion.focusCommodore", target);
+        }
+      },
       onFirstRunFailure: async () => showFirstRunFailure(),
       onWindowReady: (push) => { pushRuntimeProgress = push; },
       pushEntry: pushEntrySnapshot,
@@ -2063,7 +2225,15 @@ async function boot(): Promise<void> {
     // Quit ends the WSL Consoles this Desktop manages together with its own, each through its stop request.
     await Promise.all([computerUseHost?.stop(), supervisor.stop(), wslConsoles?.stopAll(), persistOpenProfileSessionCookies()]);
   }), {
-    shouldKeepAliveOnWindowAllClosed: () => companionControllerRef?.getState().overlayVisible === true,
+    shouldKeepAliveOnWindowAllClosed: () => {
+      const state = companionControllerRef?.getState();
+      return state?.overlayVisible === true || state?.snoozed === true;
+    },
+    onMainWindowHiddenByClose: () => {
+      if (companionControllerRef?.isEnabled()) {
+        companionControllerRef.enter();
+      }
+    },
     onBeforeQuit: () => {
       companionControllerRef?.prepareForQuit();
     },
@@ -2118,9 +2288,58 @@ async function boot(): Promise<void> {
     actualSize: () => { controls.actualSize(); refreshNativeChrome(); ownScreenCutoutsHook?.(); },
     reloadConsole: () => controls.reloadConsole(),
     consoleReady: () => controls.consoleReady(),
+    getLocale: () => desktopState.locale.load() ?? entryLanguage,
     updates,
+    companion: {
+      isEnabled: () => companionControllerRef?.isEnabled() ?? desktopState.companion.load().enabled,
+      isOverlayVisible: () => companionControllerRef?.getState().overlayVisible ?? false,
+      isSnoozed: () => companionControllerRef?.getState().snoozed === true,
+      getLocale: () => desktopState.locale.load() ?? entryLanguage,
+      toggleEnabled: () => {
+        if (companionControllerRef) {
+          companionControllerRef.toggleEnabled();
+        } else {
+          const prev = desktopState.companion.load();
+          desktopState.companion.save({ ...prev, enabled: !prev.enabled });
+        }
+        refreshNativeUpdateActions?.();
+      },
+      toggleSession: () => {
+        if (!companionControllerRef || !companionControllerRef.isEnabled()) return;
+        const state = companionControllerRef.getState();
+        if (state.overlayVisible || state.snoozed) {
+          void lifecycle.show();
+        } else {
+          companionControllerRef.enter();
+        }
+        refreshNativeUpdateActions?.();
+      },
+      toggleSnoozed: () => {
+        if (!companionControllerRef || !companionControllerRef.isEnabled()) return;
+        companionControllerRef.toggleSnoozed();
+        refreshNativeUpdateActions?.();
+      },
+      gatherToEdge: () => {
+        companionControllerRef?.gatherToEdge();
+      },
+      resetPositions: () => {
+        companionControllerRef?.resetPositions();
+      },
+      summonChat: () => {
+        companionControllerRef?.summonChat();
+      },
+      getShortcutAccelerator: () => {
+        const sc = companionControllerRef?.getShortcut();
+        return sc && sc.enabled && sc.status === "registered" ? sc.accelerator : null;
+      },
+      listDisplays: () => companionControllerRef?.listDisplays() ?? [],
+      selectDisplay: (displayId: number) => {
+        companionControllerRef?.selectDisplay(displayId);
+        refreshNativeUpdateActions?.();
+      },
+    },
   };
-  trayHolder.current = createDesktopTray(process.platform, Tray, desktopResources, actions);
+  trayHolder.current = createDesktopTray(process.platform, Tray, desktopResources, actions, Menu);
   refreshNativeUpdateActions = () => {
     installApplicationMenu(Menu, actions, process.platform, window && !window.isDestroyed() ? window.base : undefined);
     // macOS에서는 context menu가 좌클릭을 가로채므로, 클릭으로 창을 표시하는 트레이에 메뉴를 절대 붙이지 않는다.
