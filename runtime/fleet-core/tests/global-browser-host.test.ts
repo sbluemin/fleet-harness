@@ -166,6 +166,15 @@ describe("session browser host contract", () => {
       expect(state.body).toEqual({ ...service.state(BROWSER_GLOBAL_ID), surfaceMode: "native" });
       expect(state.body.spaces).toMatchObject([{ id: DESKTOP_BROWSER_DEFAULT_SPACE_ID, kind: "default" }]);
     }
+    // 상태 API의 별칭이 프레임 구독 권한으로 이어지지 않는다.
+    const capture = vi.spyOn(service, "chatFrame");
+    for (const id of [BROWSER_GLOBAL_ID, "root", "child", "plugin-browser:s"]) {
+      const res = {} as ServerResponse & { status: number };
+      await router({ req: { method: "GET" } as IncomingMessage, res, pathname: `/api/v1/browser/objectives/${encodeURIComponent(id)}/preview-frame` });
+      expect(res.status).toBe(404);
+    }
+    expect(capture).not.toHaveBeenCalled();
+    capture.mockRestore();
     writeAdmitted = false;
     const denied = {} as ServerResponse & { status: number };
     await router({ req: { method: "GET" } as IncomingMessage, res: denied, pathname: "/api/v1/browser/objectives/global/state" });
@@ -203,6 +212,7 @@ describe("session browser host contract", () => {
     let historySnapshot: string | null = null;
     const historyWrites: string[] = [];
     let conflictNextHistoryWrite = false;
+    let duringCapture: (() => void) | undefined;
     const engine = new DesktopEngine({
       publish: (snapshot) => queueMicrotask(() => {
         const attaching = snapshot.views.filter((view) => !attached.has(view.id));
@@ -219,6 +229,9 @@ describe("session browser host contract", () => {
             result = { currentIndex: 0, entries: [{ url: urls.get(command.viewId) ?? "about:blank", title: "" }] };
           } else if (command.method === "Runtime.evaluate") {
             result = { result: { value: urls.get(command.viewId)?.includes("unrecorded") ? "https://example.com/large-icon.avif" : undefined } };
+          } else if (command.method === "Page.captureScreenshot") {
+            duringCapture?.();
+            result = { data: Buffer.from(command.viewId).toString("base64") };
           } else if (command.method === "Fleet.browserHistory") {
             if (command.params.action === "write" && conflictNextHistoryWrite) {
               conflictNextHistoryWrite = false;
@@ -248,6 +261,8 @@ describe("session browser host contract", () => {
     const service = new BrowserService({
       enabled: () => true,
       availability: () => shared ? ({ available: false, reason: "shared", host: null }) : ({ available: true, reason: null, host: "local" }),
+      objectiveCommodore: (id) => ["objective-a", "objective-b"].includes(id) ? "team" : null,
+      actorLabel: (id) => id === "member-a" ? "Neon" : "",
       desktop: engine,
       log: () => {},
       defaultProfile: { read: () => "default", write: () => {} },
@@ -324,6 +339,40 @@ describe("session browser host contract", () => {
       expect(sharedTabs.map((tab) => tab.spaceId)).toEqual([team, team, commodoreBrowserSpaceId("other")]);
       expect(new Set(engine.snapshot().views.map((view) => view.partition)).size).toBe(1);
       expect(engine.snapshot().views.every((view) => view.profile === null && view.objectiveId === BROWSER_GLOBAL_ID)).toBe(true);
+      // 사령관·두 목표·같은 목표의 구성원이 각자 대상을 유지한다. 다른 사령관과 단독 목표는 섞이지 않는다.
+      const readTab = (caller: typeof callers[number], tabId: string) => service.agentCall(BROWSER_GLOBAL_ID, undefined, async () => {
+        service.beginActiveAction(BROWSER_GLOBAL_ID, caller, "read_page", tabId, "read_page");
+      }, caller);
+      for (const [i, caller] of callers.entries()) await readTab(caller, sharedTabs[i]!.id);
+      const member = { ...callers[0]!, participantId: "member-a" };
+      const commodore = { ownerId: team, participantId: "commodore-session:commodore:team", spaceId: team };
+      await readTab(member, sharedTabs[1]!.id);
+      await readTab(commodore, sharedTabs[0]!.id);
+      const solo = { ownerId: "solo", participantId: "solo", spaceId: DESKTOP_BROWSER_DEFAULT_SPACE_ID };
+      const soloTab = await service.createTab(BROWSER_GLOBAL_ID, null, "agent", { caller: solo });
+      await readTab(solo, soloTab.id);
+      expect(service.chatPreviews().map((p) => [p.spaceId, p.ownerId, p.participantId, p.tabId])).toEqual([
+        [team, "objective-a", "objective-a", sharedTabs[0]!.id], [team, "objective-b", "objective-b", sharedTabs[1]!.id],
+        [team, member.ownerId, member.participantId, sharedTabs[1]!.id], [team, team, commodore.participantId, sharedTabs[0]!.id],
+        [callers[2]!.spaceId, callers[2]!.ownerId, "other", sharedTabs[2]!.id],
+      ]);
+      expect(service.chatPreviews().find((p) => p.participantId === member.participantId)?.actorLabel).toBe("Neon");
+      const signal = new AbortController().signal;
+      expect(await service.chatFrame(team, "other", sharedTabs[2]!.id, signal)).toBeNull();
+      expect(await service.chatFrame(solo.spaceId, solo.participantId, soloTab.id, signal)).toBeNull();
+      await service.closeOwner(solo.ownerId);
+      const { participantId } = callers[0]!;
+      const frame = (tabId: string) => service.chatFrame(team, participantId, tabId, signal);
+      const beforeCapture = service.state(BROWSER_GLOBAL_ID).activeTabId;
+      expect(await frame(sharedTabs[1]!.id)).toBeNull();
+      expect((await frame(sharedTabs[0]!.id))?.toString()).toBe(service.viewIdOfTab(BROWSER_GLOBAL_ID, sharedTabs[0]!.id));
+      expect(service.state(BROWSER_GLOBAL_ID).activeTabId).toBe(beforeCapture);
+      duringCapture = () => service.endAgentSession(BROWSER_GLOBAL_ID, "turn", participantId);
+      expect(await frame(sharedTabs[0]!.id)).toBeNull();
+      duringCapture = undefined;
+      expect(service.chatPreviews().map((p) => p.participantId)).toEqual(["objective-b", member.participantId, commodore.participantId, "other"]);
+      expect((await service.chatFrame(team, member.participantId, sharedTabs[1]!.id, signal))?.toString()).toBe(service.viewIdOfTab(BROWSER_GLOBAL_ID, sharedTabs[1]!.id));
+      for (const id of [member.participantId, commodore.participantId, "other"]) service.endAgentSession(BROWSER_GLOBAL_ID, "turn", id);
       await service.closeOwner("objective-a");
       expect(service.state(BROWSER_GLOBAL_ID).tabs.map((tab) => tab.id)).toEqual(sharedTabs.slice(1).map((tab) => tab.id));
       foreign = sharedTabs[2]!;
@@ -562,8 +611,10 @@ describe("session browser host contract", () => {
           service.setControl(BROWSER_GLOBAL_ID, scopeId, "return");
           const asked = client.callTool({ name: "handoff", arguments: { action: "request", reason: "Sign in" } });
           await vi.waitFor(() => expect(controlOf()).toMatchObject({ control: "user", attention: { reason: "Sign in" } }));
-          service.setControl(BROWSER_GLOBAL_ID, scopeId, "return");
-          expect(JSON.parse(((await asked).content as { text: string }[])[0]!.text)).toMatchObject({ control: "agent", returned: true });
+          service.setControl(BROWSER_GLOBAL_ID, scopeId, "return", undefined, "incomplete");
+          expect(JSON.parse(((await asked).content as { text: string }[])[0]!.text)).toMatchObject({ control: "agent", returned: true, outcome: "incomplete" });
+          const unrelatedWait = await service.handoff(BROWSER_GLOBAL_ID, { participantId: "member", spaceId: scopeId, ownerId: "objective-x" }, { action: "wait" }, new AbortController().signal);
+          expect(unrelatedWait.outcome).toBe("unknown");
           expect(controlOf()).toMatchObject({ control: "agent", attention: null });
           expect((await client.callTool({ name: "tabs_select", arguments: { tabId: own.id } })).isError).not.toBe(true);
           // Objective 를 거두면 그 Objective 가 연 탭만 닫힌다 — 같은 스페이스의 사령관 탭은 남는다.
@@ -1036,5 +1087,50 @@ describe("session browser host contract", () => {
       expect(fetched).toEqual(["https://login.example.co.uk/icon.png", "https://login.example.co.uk/favicon.ico"]);
       expect(fetched).not.toContain("https://www.example.co.uk/favicon.ico");
     } finally { iconFetch.mockRestore(); }
+  });
+
+  it("propagates sanitized commodore space avatars into browser state and viewerSnapshot and refreshes on spacesChanged", () => {
+    const engine = new DesktopEngine({ publish: () => {}, log: () => {} });
+    const avatars = new Map<string, { base: number; tone: "amber" | "teal" | null }>([
+      [commodoreBrowserSpaceId("c-bori"), { base: 17, tone: "amber" }],
+      [commodoreBrowserSpaceId("c-world"), { base: 5, tone: "amber" }],
+    ]);
+    let avatarReadCount = 0;
+    const service = new BrowserService({
+      enabled: () => true,
+      availability: () => ({ available: true, reason: null, host: "local" }),
+      desktop: engine,
+      log: () => {},
+      defaultProfile: { read: () => null, write: () => {} },
+      commodores: () => ["c-bori", "c-world", "c-unassigned"],
+      spaceLabel: (_b, spaceId) => spaceId,
+      spaceAvatars: (_b, spaceIds) => {
+        avatarReadCount += 1;
+        const out: Record<string, { base: number; tone: "amber" | "teal" | null }> = {};
+        for (const id of spaceIds) {
+          const look = avatars.get(id);
+          if (look) out[id] = look;
+        }
+        return out;
+      },
+    });
+    const emitted: ReturnType<BrowserService["state"]>[] = [];
+    service.onState((state) => emitted.push(state));
+
+    const initial = service.state(GLOBAL_BROWSER_OWNER_ID);
+    // 4 spaces (default + 3 commodores) must trigger only a single batched avatar read.
+    expect(avatarReadCount).toBe(1);
+    expect(initial.spaces.find((s) => s.id === DESKTOP_BROWSER_DEFAULT_SPACE_ID)?.avatar).toBeUndefined();
+    expect(initial.spaces.find((s) => s.id === commodoreBrowserSpaceId("c-bori"))?.avatar).toEqual({ base: 17, tone: null });
+    expect(initial.spaces.find((s) => s.id === commodoreBrowserSpaceId("c-world"))?.avatar).toEqual({ base: 5, tone: "amber" });
+    expect(initial.spaces.find((s) => s.id === commodoreBrowserSpaceId("c-unassigned"))?.avatar).toBeUndefined();
+
+    // Updating a commodore avatar and calling spacesChanged() emits updated state and updates viewerSnapshot.
+    avatars.set(commodoreBrowserSpaceId("c-world"), { base: 9, tone: "teal" });
+    service.spacesChanged();
+    expect(emitted.at(-1)?.spaces.find((s) => s.id === commodoreBrowserSpaceId("c-world"))?.avatar).toEqual({ base: 9, tone: "teal" });
+    expect(
+      service.viewerSnapshot(GLOBAL_BROWSER_OWNER_ID).chrome?.spaces.find((s) => s.id === commodoreBrowserSpaceId("c-world"))?.avatar,
+    ).toEqual({ base: 9, tone: "teal" });
   });
 });

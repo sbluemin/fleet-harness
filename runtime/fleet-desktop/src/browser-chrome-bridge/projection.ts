@@ -1,5 +1,8 @@
 import type { DesktopBrowserViewerSnapshot } from "@fleet-console/protocol/desktop";
-import type { DesktopBrowserChrome } from "@fleet-console/protocol/desktop/browser-chrome";
+import {
+  sanitizeDesktopBrowserSpaceAvatar,
+  type DesktopBrowserChrome,
+} from "@fleet-console/protocol/desktop/browser-chrome";
 import type {
   RemoteBrowserFileChooserPrompt,
   RemoteBrowserPasswordPrompt,
@@ -341,57 +344,66 @@ function projectBrowserChrome(raw: DesktopBrowserChrome | null): DesktopBrowserC
           }
         : {}),
       ...(tab.activeActor !== undefined ? { activeActor: tab.activeActor } : {}),
+      ...(tab.displayNumber !== undefined ? { displayNumber: tab.displayNumber } : {}),
     })),
-    spaces: raw.spaces.map((space) => ({
-      id: space.id,
-      kind: space.kind,
-      label: space.label,
-      viewportPreset: space.viewportPreset,
-      driving: space.driving,
-      agentTabIds: [...space.agentTabIds],
-      ...(space.control !== undefined ? { control: space.control } : {}),
-      ...(space.attention !== undefined
-        ? {
-            attention: space.attention
-              ? {
-                  reason: space.attention.reason,
-                  ...(space.attention.expiresAt !== undefined ? { expiresAt: space.attention.expiresAt } : {}),
-                  ...(space.attention.requestedAt !== undefined ? { requestedAt: space.attention.requestedAt } : {}),
-                  ...(space.attention.tabId !== undefined ? { tabId: space.attention.tabId } : {}),
-                  ...(space.attention.tabTitle !== undefined ? { tabTitle: space.attention.tabTitle } : {}),
-                  ...(space.attention.actor !== undefined ? { actor: space.attention.actor } : {}),
-                }
-              : null,
-          }
-        : {}),
-      ...(space.pointer !== undefined
-        ? {
-            pointer: space.pointer
-              ? {
-                  tabId: space.pointer.tabId,
-                  x: space.pointer.x,
-                  y: space.pointer.y,
-                  kind: space.pointer.kind,
-                  seq: space.pointer.seq,
-                  ...(space.pointer.actor !== undefined ? { actor: space.pointer.actor } : {}),
-                }
-              : null,
-          }
-        : {}),
-      ...(space.activeAction !== undefined
-        ? {
-            activeAction: space.activeAction
-              ? {
-                  tabId: space.activeAction.tabId,
-                  actor: space.activeAction.actor,
-                  tool: space.activeAction.tool,
-                  summary: space.activeAction.summary,
-                  startedAt: space.activeAction.startedAt,
-                }
-              : null,
-          }
-        : {}),
-    })),
+    spaces: raw.spaces.map((space) => {
+      const avatar = sanitizeDesktopBrowserSpaceAvatar(space.avatar, space.id);
+      return {
+        id: space.id,
+        kind: space.kind,
+        label: space.label,
+        ...(avatar ? { avatar } : {}),
+        viewportPreset: space.viewportPreset,
+        driving: space.driving,
+        agentTabIds: [...space.agentTabIds],
+        ...(space.control !== undefined ? { control: space.control } : {}),
+        ...(space.attention !== undefined
+          ? {
+              attention: space.attention
+                ? {
+                    reason: space.attention.reason,
+                    ...(space.attention.expiresAt !== undefined ? { expiresAt: space.attention.expiresAt } : {}),
+                    ...(space.attention.requestedAt !== undefined ? { requestedAt: space.attention.requestedAt } : {}),
+                    ...(space.attention.tabId !== undefined ? { tabId: space.attention.tabId } : {}),
+                    ...(space.attention.tabTitle !== undefined ? { tabTitle: space.attention.tabTitle } : {}),
+                    ...(space.attention.actor !== undefined ? { actor: space.attention.actor } : {}),
+                    ...(space.attention.kind !== undefined ? { kind: space.attention.kind } : {}),
+                    ...(space.attention.sameSiteOtherTabCount !== undefined
+                      ? { sameSiteOtherTabCount: space.attention.sameSiteOtherTabCount }
+                      : {}),
+                  }
+                : null,
+            }
+          : {}),
+        ...(space.pointer !== undefined
+          ? {
+              pointer: space.pointer
+                ? {
+                    tabId: space.pointer.tabId,
+                    x: space.pointer.x,
+                    y: space.pointer.y,
+                    kind: space.pointer.kind,
+                    seq: space.pointer.seq,
+                    ...(space.pointer.actor !== undefined ? { actor: space.pointer.actor } : {}),
+                  }
+                : null,
+            }
+          : {}),
+        ...(space.activeAction !== undefined
+          ? {
+              activeAction: space.activeAction
+                ? {
+                    tabId: space.activeAction.tabId,
+                    actor: space.activeAction.actor,
+                    tool: space.activeAction.tool,
+                    summary: space.activeAction.summary,
+                    startedAt: space.activeAction.startedAt,
+                  }
+                : null,
+            }
+          : {}),
+      };
+    }),
   };
 }
 

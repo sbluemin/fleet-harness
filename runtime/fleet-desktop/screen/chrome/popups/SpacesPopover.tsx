@@ -17,10 +17,12 @@ import {
   type RefObject,
 } from "react";
 
+import { resolveDuplicateTabNumbers } from "@fleet-console/protocol/desktop/browser-chrome";
 import type { ChromeBridgeClient, ChromeSnapshot } from "../../../bridge/chrome.js";
 import { AgentGlyph, GlobeGlyph, HomeGlyph } from "../icons.js";
 import type { ChromeTranslator } from "../messages.js";
-import { hostOf, isSafeFaviconSrc, spaceHue, spaceInitial, spaceName, tabCountLabel } from "../model.js";
+import { hostOf, isSafeFaviconSrc, resolveSpaceAvatar, spaceHue, spaceName, tabCountLabel } from "../model.js";
+import { SpaceAvatar } from "../SpaceAvatar.js";
 import { ChromePopupPortal } from "./ChromePopupPortal.js";
 import type { ViewportRect } from "./geometry.js";
 
@@ -64,6 +66,10 @@ export function SpacesPopover({
   const gridRef = useRef<HTMLDivElement | null>(null);
   const currentTileRef = useRef<HTMLButtonElement | null>(null);
   const chrome = state.chrome;
+  const duplicateNumbers = useMemo(
+    () => resolveDuplicateTabNumbers(chrome?.tabs ?? []),
+    [chrome?.tabs],
+  );
 
   const tiles = useMemo(() => {
     if (!chrome) return [];
@@ -152,6 +158,7 @@ export function SpacesPopover({
           <div ref={gridRef} className="fc-spaces-grid" role="list" onKeyDown={handleGridKeyDown}>
             {tiles.map(({ space, tabs, current, needsYou }) => {
               const name = spaceName(t, space);
+              const avatar = resolveSpaceAvatar(space);
               const count = tabCountLabel(t, tabs.length);
               const ariaLabel = `${t("spaces.tile", { name, tabs: count })}${current ? ` · ${t("spaces.current")}` : ""}${needsYou ? ` · ${t("control.needsYou")}` : space.driving ? ` · ${t("space.driving")}` : ""}`;
               const disabled = chrome !== null && !chrome.available && state.viewOnly === null;
@@ -188,9 +195,9 @@ export function SpacesPopover({
                       }}
                     >
                       <span className="fc-tile-top">
-                        <span className="fc-space-mark">
-                          {space.kind === "commodore" ? (
-                            <span className="fc-space-initial">{spaceInitial(name)}</span>
+                        <span className={`fc-space-mark${avatar ? " is-avatar" : ""}`}>
+                          {avatar ? (
+                            <SpaceAvatar avatar={avatar} size={24} />
                           ) : (
                             <HomeGlyph />
                           )}
@@ -212,13 +219,17 @@ export function SpacesPopover({
                       <div className="fc-tile-tabs">
                         {tabs.slice(0, TILE_TABS_LIMIT).map((tab) => {
                           const tabTitle = tab.title || hostOf(tab.url) || t("newTab");
+                          const dupNum = duplicateNumbers.get(tab.id);
+                          const disambiguator = dupNum !== undefined ? t("tab.disambiguator", { n: String(dupNum) }) : null;
+                          const host = hostOf(tab.url);
+                          const tipHost = host && host !== tabTitle ? ` — ${host}` : "";
                           return (
                             <button
                               key={tab.id}
                               type="button"
                               className="fc-tile-tab-row"
                               disabled={disabled}
-                              title={`${tabTitle} — ${tab.url}`}
+                              title={`${tabTitle}${disambiguator ? ` · ${disambiguator}` : ""}${tipHost}`}
                               onClick={() => {
                                 void actions.selectTab({ surface: state.surface, tabId: tab.id });
                                 onClose();
@@ -226,6 +237,7 @@ export function SpacesPopover({
                             >
                               <TileFavicon src={tab.favicon} />
                               <span className="fc-tile-tab-title">{tabTitle}</span>
+                              {disambiguator && <span className="fc-tab-disambiguator">{disambiguator}</span>}
                               <span className="fc-tile-tab-go" aria-hidden="true">→</span>
                             </button>
                           );

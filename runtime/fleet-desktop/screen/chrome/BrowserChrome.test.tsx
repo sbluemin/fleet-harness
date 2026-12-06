@@ -450,4 +450,210 @@ describe("Fleet Browser React chrome (mountBrowserChrome)", () => {
       rectSpy.mockRestore();
     }
   });
+
+  it("renders Console commodore avatars across spaces cards, address bar current/leaving, narrow MoreMenu, and commodore-only empty stages", () => {
+    const base = buildPreviewSnapshot({
+      mode: "managed",
+      layout: "vertical-collapsed",
+      scenario: "active",
+      surfaceMode: "pane",
+      lang: "ko",
+      platform: "darwin",
+      spaceId: "commodore:cmd-bori",
+      activeTabId: "tab-bori",
+    });
+
+    const snapshotA: ChromeSnapshot = {
+      ...base,
+      spaceId: "commodore:cmd-bori",
+      chrome: {
+        ...base.chrome!,
+        available: true,
+        activeTabId: "tab-bori",
+        spaces: [
+          { id: "default", kind: "default", label: "", viewportPreset: "responsive", driving: false, agentTabIds: [] },
+          {
+            id: "commodore:cmd-bori",
+            kind: "commodore",
+            label: "보리",
+            avatar: { base: 17, tone: null },
+            viewportPreset: "responsive",
+            driving: false,
+            agentTabIds: [],
+          },
+          {
+            id: "commodore:cmd-world",
+            kind: "commodore",
+            label: "플릿 더 월드",
+            avatar: { base: 5, tone: "amber" },
+            viewportPreset: "responsive",
+            driving: false,
+            agentTabIds: [],
+          },
+          {
+            id: "commodore:cmd-missing",
+            kind: "commodore",
+            label: "미배정",
+            viewportPreset: "responsive",
+            driving: false,
+            agentTabIds: [],
+          },
+        ],
+        tabs: [
+          {
+            id: "tab-bori",
+            spaceId: "commodore:cmd-bori",
+            title: "Bori Tab",
+            url: "https://example.com/bori",
+            favicon: null,
+            loading: false,
+            canGoBack: false,
+            canGoForward: false,
+          },
+          {
+            id: "tab-world",
+            spaceId: "commodore:cmd-world",
+            title: "World Tab",
+            url: "https://example.com/world",
+            favicon: null,
+            loading: false,
+            canGoBack: false,
+            canGoForward: false,
+          },
+          {
+            id: "tab-missing",
+            spaceId: "commodore:cmd-missing",
+            title: "Missing Tab",
+            url: "https://example.com/missing",
+            favicon: null,
+            loading: false,
+            canGoBack: false,
+            canGoForward: false,
+          },
+        ],
+      },
+    };
+
+    const harness = mountHarness(snapshotA);
+
+    // 1. Address bar current face renders commodore:cmd-bori promoted avatar (base 17).
+    const initialFace = harness.host.querySelector(".fc-spaces-face [data-fc-space-avatar]");
+    expect(initialFace?.getAttribute("data-commodore-id")).toBe("cmd-bori");
+    expect(initialFace?.getAttribute("data-avatar-base")).toBe("17");
+    expect(initialFace?.getAttribute("data-avatar-promoted")).toBe("true");
+    expect(initialFace?.querySelector("canvas.mongle-avatar.is-commodore")).not.toBeNull();
+
+    // 2. Spaces popover renders default home glyph + each commodore's own avatar (including fallback).
+    act(() => {
+      harness.host.querySelector<HTMLButtonElement>(".fc-spaces-button")!.click();
+    });
+    const defaultTile = document.querySelector<HTMLButtonElement>('.fc-space-tile[data-space-id="default"]');
+    expect(defaultTile?.querySelector("[data-fc-space-avatar]")).toBeNull();
+    expect(defaultTile?.querySelector(".fc-space-mark svg")).not.toBeNull();
+
+    const boriTile = document.querySelector<HTMLButtonElement>('.fc-space-tile[data-space-id="commodore:cmd-bori"]');
+    expect(boriTile?.querySelector("[data-fc-space-avatar]")?.getAttribute("data-avatar-base")).toBe("17");
+
+    const worldTile = document.querySelector<HTMLButtonElement>('.fc-space-tile[data-space-id="commodore:cmd-world"]');
+    expect(worldTile?.querySelector("[data-fc-space-avatar]")?.getAttribute("data-avatar-base")).toBe("5");
+    expect(worldTile?.querySelector("[data-fc-space-avatar]")?.getAttribute("data-avatar-tone")).toBe("amber");
+
+    const missingTile = document.querySelector<HTMLButtonElement>('.fc-space-tile[data-space-id="commodore:cmd-missing"]');
+    expect(missingTile?.querySelector("[data-fc-space-avatar]")?.getAttribute("data-avatar-fallback")).toBe("true");
+    expect(missingTile?.disabled).toBe(false);
+
+    // Close popover by selecting commodore:cmd-world.
+    act(() => {
+      worldTile!.click();
+    });
+
+    // 3. Switching space populates leaving (cmd-bori) and current (cmd-world) faces with their own owners.
+    const snapshotB: ChromeSnapshot = {
+      ...snapshotA,
+      spaceId: "commodore:cmd-world",
+      chrome: { ...snapshotA.chrome!, activeTabId: "tab-world" },
+    };
+    harness.updateSnapshot(snapshotB);
+    const leavingAvatar = harness.host.querySelector(".fc-spaces-face.is-leaving [data-fc-space-avatar]");
+    const currentAvatar = harness.host.querySelector(".fc-spaces-face:not(.is-leaving) [data-fc-space-avatar]");
+    expect(leavingAvatar?.getAttribute("data-commodore-id")).toBe("cmd-bori");
+    expect(leavingAvatar?.getAttribute("data-avatar-base")).toBe("17");
+    expect(currentAvatar?.getAttribute("data-commodore-id")).toBe("cmd-world");
+    expect(currentAvatar?.getAttribute("data-avatar-base")).toBe("5");
+    expect(currentAvatar?.getAttribute("data-avatar-tone")).toBe("amber");
+
+    // 4. Updating the current commodore's avatar in-place updates base/tone without replacing leaving.
+    const snapshotBUpdated: ChromeSnapshot = {
+      ...snapshotB,
+      chrome: {
+        ...snapshotB.chrome!,
+        spaces: snapshotB.chrome!.spaces.map((s) =>
+          s.id === "commodore:cmd-world" ? { ...s, avatar: { base: 9, tone: "teal" } } : s,
+        ),
+      },
+    };
+    harness.updateSnapshot(snapshotBUpdated);
+    const updatedCurrent = harness.host.querySelector(".fc-spaces-face:not(.is-leaving) [data-fc-space-avatar]");
+    expect(updatedCurrent?.getAttribute("data-avatar-base")).toBe("9");
+    expect(updatedCurrent?.getAttribute("data-avatar-tone")).toBe("teal");
+
+    // 5. Local commodore empty stage renders owner avatar; default empty stage keeps globe.
+    harness.updateSnapshot({
+      ...snapshotBUpdated,
+      chrome: { ...snapshotBUpdated.chrome!, activeTabId: null },
+    });
+    expect(harness.host.querySelector(".fc-empty-glyph.is-avatar [data-fc-space-avatar]")?.getAttribute("data-avatar-base")).toBe("9");
+
+    harness.updateSnapshot({
+      ...snapshotBUpdated,
+      spaceId: "default",
+      chrome: { ...snapshotBUpdated.chrome!, activeTabId: null },
+    });
+    expect(harness.host.querySelector(".fc-empty-glyph [data-fc-space-avatar]")).toBeNull();
+    expect(harness.host.querySelector(".fc-empty-glyph svg")).not.toBeNull();
+
+    // 6. Remote connected commodore empty stage renders owner avatar; disconnected keeps globe.
+    harness.updateSnapshot({
+      ...snapshotBUpdated,
+      spaceId: "commodore:cmd-world",
+      chrome: { ...snapshotBUpdated.chrome!, activeTabId: null },
+      viewOnly: { place: "Mac", status: "connected" },
+    });
+    expect(harness.host.querySelector(".fc-empty-glyph.is-avatar [data-fc-space-avatar]")?.getAttribute("data-commodore-id")).toBe("cmd-world");
+
+    harness.updateSnapshot({
+      ...snapshotBUpdated,
+      spaceId: "commodore:cmd-world",
+      chrome: { ...snapshotBUpdated.chrome!, activeTabId: null },
+      viewOnly: { place: "Mac", status: "manager_disconnected" },
+    });
+    expect(harness.host.querySelector(".fc-empty-glyph [data-fc-space-avatar]")).toBeNull();
+    expect(harness.host.querySelector(".fc-empty-glyph svg")).not.toBeNull();
+
+    // 7. Narrow MoreMenu current space row renders commodore avatar (and preserves home glyph for default).
+    const origGetRect = HTMLElement.prototype.getBoundingClientRect;
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("fc-strip")) {
+        return { x: 0, y: 0, left: 0, top: 0, width: 356, height: 52, right: 356, bottom: 52, toJSON: () => ({}) };
+      }
+      return origGetRect.call(this);
+    });
+    try {
+      const narrowCommodore: ChromeSnapshot = {
+        ...snapshotBUpdated,
+        platform: "win32",
+        trailing: 138,
+      };
+      const hNarrow = mountHarness(narrowCommodore);
+      act(() => {
+        hNarrow.host.querySelector<HTMLButtonElement>(".fc-more-button")!.click();
+      });
+      const overflowRow = document.querySelector<HTMLButtonElement>('[data-fc-overflow-item="spaces"]');
+      expect(overflowRow?.querySelector(".fc-menu-glyph.is-avatar [data-fc-space-avatar]")?.getAttribute("data-avatar-base")).toBe("9");
+      expect(overflowRow?.textContent).toContain("플릿 더 월드");
+      hNarrow.unmountNow();
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
 });

@@ -70,3 +70,401 @@ export async function actOnBrowser(service: BrowserService, objectiveId: string,
   if (!/^(set|selected )/.test(result)) throw new BrowserPolicyError("browser_control_invalid", result);
   return { dispatched: true, ref, method: "form_input", result };
 }
+
+/** A2: 접근성 트리 한 줄에서 role·name·ref를 분리한다. 이름/역할 검색이 ref 번호에 오일치하지 않게 한다. */
+export function parseAccessibilityLine(line: string): { readonly role: string; readonly name: string; readonly ref: string | null } | null {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("- ")) return null;
+  const body = trimmed.slice(2);
+  const roleMatch = /^([A-Za-z0-9_-]+)/.exec(body);
+  if (!roleMatch) return null;
+  const role = roleMatch[1]!;
+  if (role === "InlineTextBox" || role === "StaticText") return null;
+  let rest = body.slice(role.length);
+  const refMatch = / \[(ref_[^\]]+)\]/.exec(rest);
+  const ref = refMatch ? refMatch[1]! : null;
+  // name 은 role 직후의 큰따옴표 구간만 취한다 — [ref_...], value="...", {...} 는 검색 대상에서 제외한다.
+  let name = "";
+  if (rest.startsWith(' "')) {
+    const afterOpen = rest.slice(2);
+    const tailCut = afterOpen.search(/"(?: \[ref_[^\]]+\]| value="| \{|$)/);
+    name = tailCut >= 0 ? afterOpen.slice(0, tailCut) : afterOpen.replace(/"$/, "");
+  }
+  return { role, name, ref };
+}
+
+/** A2: role·표시 이름만을 대상으로 검색한다. 순수 숫자 토큰은 앞뒤 숫자 경계를 지켜 42가 142나 ref_o1_42에 걸리지 않게 한다. */
+export function filterAccessibilityLines(treeText: string, query: string, limit = 40): string[] {
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!terms.length) return [];
+  const matchers = terms.map((term) => (/^\d+$/.test(term)
+    ? { test: (haystack: string) => new RegExp(`(?<!\\d)${term}(?!\\d)`).test(haystack) }
+    : { test: (haystack: string) => haystack.includes(term) }));
+  const hits: string[] = [];
+  for (const line of treeText.split("\n")) {
+    const parsed = parseAccessibilityLine(line);
+    if (!parsed) continue;
+    const haystack = `${parsed.role} ${parsed.name}`.toLowerCase();
+    if (matchers.every((matcher) => matcher.test(haystack))) {
+      hits.push(line.trim());
+      if (hits.length >= limit) break;
+    }
+  }
+  return hits;
+}
+
+/** A2: 이름·역할 검색(query)과 ref 조회(ref)를 분리해 실행한다. ref 조회는 폼 값·본문 없이 최소 안전한 식별/상태만 돌려준다. */
+export interface BrowserRefSummary {
+  readonly ref: string;
+  readonly tag: string;
+  readonly type: string | null;
+  readonly connected: boolean;
+  readonly visible: boolean;
+  readonly enabled: boolean;
+  readonly checked: boolean | null;
+}
+
+export async function findInBrowser(
+  service: BrowserService,
+  objectiveId: string,
+  input: { readonly query?: string; readonly ref?: string; readonly tabId?: string | null },
+): Promise<string | BrowserRefSummary> {
+  const hasQuery = typeof input.query === "string" && input.query.trim().length > 0;
+  const hasRef = typeof input.ref === "string" && input.ref.trim().length > 0;
+  if (hasQuery === hasRef) {
+    throw new BrowserPolicyError(
+      "browser_find_invalid",
+      hasQuery
+        ? "Pass either query (role/name search) or ref (ref lookup), not both."
+        : "Pass either query (role/name search) or ref (ref lookup).",
+    );
+  }
+  if (hasRef) {
+    const ref = input.ref!.trim();
+    const resolvedRef = await service.targetRef(objectiveId, { ref }, input.tabId);
+    const state = await service.elementState(objectiveId, resolvedRef, [], input.tabId);
+    return {
+      ref: resolvedRef,
+      tag: state.tag,
+      type: state.type,
+      connected: state.connected,
+      visible: state.visible,
+      enabled: state.enabled,
+      checked: state.checked,
+    };
+  }
+  const query = input.query!.trim();
+  const page = await service.readPage(objectiveId, { tabId: input.tabId, filter: "all", maxChars: 400_000, preserveRefs: true });
+  const hits = filterAccessibilityLines(page.text, query);
+  return hits.length
+    ? hits.join("\n")
+    : `No elements match "${query}" by role/name. Use observe or read_page to see the tree, or pass ref to look up a specific ref ID.`;
+}
+
+/** A3: 모호한 타깃 후보 요약. 동일하게 보이는 후보에만 주변 영역명(region)과 구별 가능한 경우 검증 가능한 ref를 붙인다. */
+export interface BrowserAmbiguousCandidate {
+  readonly role: string;
+  readonly name: string;
+  readonly selector: string;
+  readonly visible: boolean;
+  readonly region?: string;
+  readonly ref?: string;
+}
+
+/** A3: DOM 요소의 가장 가까운 영역·제목·행 문맥을 추출하는 페이지 내 헬퍼 함수 문자열. */
+export const CANDIDATE_REGION_HELPER = `const regionOf = (el) => {
+  const clean = (s) => (s || "").replace(/\\s+/g, " ").trim().slice(0, 80);
+  const labelledBy = (node) => {
+    const ids = (node.getAttribute && node.getAttribute("aria-labelledby") || "").trim().split(/\\s+/).filter(Boolean);
+    if (!ids.length) return "";
+    return clean(ids.map((id) => { const target = document.getElementById(id); return target ? (target.innerText || target.textContent || "") : ""; }).join(" "));
+  };
+  const LANDMARK_TAGS = new Set(["SECTION", "ARTICLE", "ASIDE", "NAV", "MAIN", "HEADER", "FOOTER", "FORM", "DIALOG", "FIELDSET", "TR", "LI"]);
+  const LANDMARK_ROLES = new Set(["region", "dialog", "alertdialog", "form", "navigation", "main", "complementary", "article", "listitem", "row", "group", "tabpanel"]);
+  const ownText = clean(el.innerText || el.value || (el.getAttribute && el.getAttribute("aria-label")) || "");
+  for (let cur = el.parentElement; cur && cur !== document.body && cur !== document.documentElement; cur = cur.parentElement) {
+    const ariaLabel = clean(cur.getAttribute && cur.getAttribute("aria-label"));
+    if (ariaLabel) return ariaLabel;
+    const byId = labelledBy(cur);
+    if (byId) return byId;
+    const tag = cur.tagName || "";
+    const role = (cur.getAttribute && cur.getAttribute("role")) || "";
+    const isContainer = LANDMARK_TAGS.has(tag) || LANDMARK_ROLES.has(role);
+    if (tag === "FIELDSET") {
+      const legend = cur.querySelector(":scope > legend");
+      if (legend) { const t = clean(legend.innerText || legend.textContent); if (t) return t; }
+    }
+    const heading = cur.querySelector(":scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > h6, :scope > [role='heading'], :scope > header h1, :scope > header h2, :scope > header h3");
+    if (heading) { const t = clean(heading.innerText || heading.textContent); if (t) return t; }
+    if (isContainer) {
+      const anyHeading = cur.querySelector("h1, h2, h3, h4, h5, h6, [role='heading']");
+      if (anyHeading) { const t = clean(anyHeading.innerText || anyHeading.textContent); if (t) return t; }
+      if (tag === "TR" || tag === "LI") {
+        const cloneText = clean((cur.innerText || "").replace(ownText, ""));
+        if (cloneText) return cloneText;
+      }
+      if (cur.id) return clean(cur.id);
+    }
+  }
+  return "";
+};`;
+
+function candidateAppearanceKey(candidate: BrowserAmbiguousCandidate): string {
+  return JSON.stringify([candidate.role, candidate.name, candidate.selector, candidate.visible]);
+}
+
+export function hasIdenticalCandidates(candidates: readonly BrowserAmbiguousCandidate[]): boolean {
+  const seen = new Set<string>();
+  for (const candidate of candidates) {
+    const key = candidateAppearanceKey(candidate);
+    if (seen.has(key)) return true;
+    seen.add(key);
+  }
+  return false;
+}
+
+/**
+ * A3: 동일하게 보이는 후보가 있을 때만 주변 영역명(region)으로 구별 가능 여부를 판정하고,
+ * 문맥이 충분하고 전체 후보가 잘리지 않았을 때만 검증 가능한 후보별 ref를 발급한다.
+ * 구별 불가이거나 후보 목록이 잘려(>5) 검증할 수 없으면 ref를 발급하지 않아 근거 없는 클릭을 막는다.
+ */
+export function finalizeAmbiguousCandidates(
+  candidates: readonly (BrowserAmbiguousCandidate & { readonly backendNodeId?: number })[],
+  registerRef?: (backendNodeId: number, index: number) => string,
+  options: { readonly totalMatches?: number } = {},
+): { readonly candidates: BrowserAmbiguousCandidate[]; readonly distinguishable: boolean; readonly truncated: boolean; readonly message: string } {
+  const totalMatches = options.totalMatches ?? candidates.length;
+  const truncated = totalMatches > candidates.length;
+  if (!hasIdenticalCandidates(candidates)) {
+    return {
+      candidates: candidates.map(({ role, name, selector, visible }) => ({ role, name, selector, visible })),
+      distinguishable: !truncated,
+      truncated,
+      message: "More than one element matches; narrow the target with within or a more specific selector/role/name.",
+    };
+  }
+  if (truncated) {
+    return {
+      candidates: candidates.map(({ role, name, selector, visible, region }) => ({
+        role,
+        name,
+        selector,
+        visible,
+        ...(region ? { region } : {}),
+      })),
+      distinguishable: false,
+      truncated: true,
+      message: "More than one element matches and the candidate list is truncated; cannot verify uniqueness across all matches. Narrow the target with within before acting.",
+    };
+  }
+  const contextKeys = new Set<string>();
+  let distinguishable = true;
+  for (const candidate of candidates) {
+    const key = JSON.stringify([candidate.role, candidate.name, candidate.selector, candidate.visible, (candidate.region ?? "").trim()]);
+    if (contextKeys.has(key)) { distinguishable = false; break; }
+    contextKeys.add(key);
+  }
+  if (!distinguishable) {
+    return {
+      candidates: candidates.map(({ role, name, selector, visible, region }) => ({
+        role,
+        name,
+        selector,
+        visible,
+        ...(region ? { region } : {}),
+      })),
+      distinguishable: false,
+      truncated: false,
+      message: "More than one element matches and candidates remain indistinguishable by surrounding context; do not guess-click. Inspect the page or narrow the target before acting.",
+    };
+  }
+  return {
+    candidates: candidates.map((candidate, index) => {
+      const ref = candidate.ref ?? (candidate.backendNodeId !== undefined && registerRef ? registerRef(candidate.backendNodeId, index) : undefined);
+      return {
+        role: candidate.role,
+        name: candidate.name,
+        selector: candidate.selector,
+        visible: candidate.visible,
+        ...(candidate.region ? { region: candidate.region } : {}),
+        ...(ref ? { ref } : {}),
+      };
+    }),
+    distinguishable: true,
+    truncated: false,
+    message: "More than one element matches. Identical candidates are distinguished by surrounding region and verifiable ref; pick the matching candidate ref on your next call, or narrow with within.",
+  };
+}
+
+/** F1: 두 소유 탭 상태·치수 비교 항목과 판정. 원자적 동시성·쿠키 원문·민감 속성·타 스페이스는 제외한다. */
+export type BrowserCompareKind = "element_state" | "page_dimensions";
+export type BrowserCompareExpect = "equal" | "different";
+
+export const ELEMENT_COMPARE_FIELDS = ["present", "visible", "enabled", "checked", "text", "attributes"] as const;
+const DEFAULT_ELEMENT_COMPARE_FIELDS = ["present", "visible", "enabled", "checked"] as const;
+export const DIMENSION_COMPARE_FIELDS = ["innerWidth", "innerHeight", "devicePixelRatio", "documentWidth", "documentHeight"] as const;
+const DEFAULT_DIMENSION_COMPARE_FIELDS = ["innerWidth", "innerHeight", "devicePixelRatio"] as const;
+const SENSITIVE_COMPARE_ATTR = /^(value|autocomplete)$|(cookie|token|secret|password|passwd|pwd|auth|session|csrf|xsrf|nonce|credential|api[-_]?key)/i;
+
+export interface BrowserTabComparisonResult {
+  readonly kind: BrowserCompareKind;
+  readonly expect: BrowserCompareExpect;
+  readonly fields: readonly string[];
+  readonly atomic: false;
+  readonly left: { readonly tabId: string; readonly observedAt: string; readonly value: Record<string, unknown> };
+  readonly right: { readonly tabId: string; readonly observedAt: string; readonly value: Record<string, unknown> };
+  readonly equal: boolean;
+  readonly matched: boolean;
+  readonly differences: readonly string[];
+}
+
+const PAGE_DIMENSIONS_EXPRESSION = `(() => ({
+  innerWidth: window.innerWidth,
+  innerHeight: window.innerHeight,
+  devicePixelRatio: window.devicePixelRatio,
+  documentWidth: document.documentElement ? document.documentElement.clientWidth : null,
+  documentHeight: document.documentElement ? document.documentElement.clientHeight : null,
+}))()`;
+
+function stableEqual(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (!left || !right || typeof left !== "object" || typeof right !== "object") return false;
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return Array.isArray(left) && Array.isArray(right) && left.length === right.length && left.every((item, idx) => stableEqual(item, right[idx]));
+  }
+  const leftKeys = Object.keys(left as Record<string, unknown>).sort();
+  const rightKeys = Object.keys(right as Record<string, unknown>).sort();
+  if (leftKeys.length !== rightKeys.length) return false;
+  return leftKeys.every((key, idx) => key === rightKeys[idx] && stableEqual((left as Record<string, unknown>)[key], (right as Record<string, unknown>)[key]));
+}
+
+function projectFields(source: Record<string, unknown>, fields: readonly string[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const field of fields) {
+    if (field in source) out[field] = source[field];
+  }
+  return out;
+}
+
+export function compareTabObservations(
+  kind: BrowserCompareKind,
+  leftValue: Record<string, unknown>,
+  rightValue: Record<string, unknown>,
+  options: { readonly fields?: readonly string[]; readonly expect?: BrowserCompareExpect; readonly hasAttributes?: boolean } = {},
+): { readonly fields: readonly string[]; readonly expect: BrowserCompareExpect; readonly equal: boolean; readonly matched: boolean; readonly differences: readonly string[] } {
+  const allowed: readonly string[] = kind === "element_state" ? ELEMENT_COMPARE_FIELDS : DIMENSION_COMPARE_FIELDS;
+  const defaultFields: readonly string[] = kind === "element_state"
+    ? (options.hasAttributes ? [...DEFAULT_ELEMENT_COMPARE_FIELDS, "attributes"] : DEFAULT_ELEMENT_COMPARE_FIELDS)
+    : DEFAULT_DIMENSION_COMPARE_FIELDS;
+  const fields = options.fields && options.fields.length > 0 ? [...new Set(options.fields)] : defaultFields;
+  const unknown = fields.filter((field) => !allowed.includes(field));
+  if (unknown.length > 0) {
+    throw new BrowserPolicyError("browser_compare_invalid", `Unknown or disallowed ${kind} compare field(s): ${unknown.join(", ")}. Allowed: ${allowed.join(", ")}.`);
+  }
+  const expect: BrowserCompareExpect = options.expect ?? "equal";
+  const differences = fields.filter((field) => !stableEqual(leftValue[field], rightValue[field]));
+  const equal = differences.length === 0;
+  const matched = expect === "equal" ? equal : !equal;
+  return { fields, expect, equal, matched, differences };
+}
+
+export async function compareTabsInBrowser(
+  service: BrowserService,
+  objectiveId: string,
+  input: {
+    readonly leftTabId: string;
+    readonly rightTabId: string;
+    readonly kind: BrowserCompareKind;
+    readonly target?: BrowserTarget;
+    readonly attributes?: readonly string[];
+    readonly fields?: readonly string[];
+    readonly expect?: BrowserCompareExpect;
+  },
+): Promise<BrowserTabComparisonResult> {
+  if (!input.leftTabId || !input.rightTabId || input.leftTabId === input.rightTabId) {
+    throw new BrowserPolicyError("browser_compare_invalid", "Pass two distinct owned tab IDs (left_tab_id and right_tab_id).");
+  }
+  if (input.kind === "element_state") {
+    if (!input.target) throw new BrowserPolicyError("browser_compare_invalid", 'kind "element_state" requires target.');
+    if (input.target.ref) throw new BrowserPolicyError("browser_compare_invalid", "target.ref is scoped to one tab and cannot be compared across two tabs; use selector or role/name.");
+  } else if (input.kind === "page_dimensions") {
+    if (input.target) throw new BrowserPolicyError("browser_compare_invalid", 'kind "page_dimensions" does not accept target.');
+    if (input.attributes && input.attributes.length > 0) throw new BrowserPolicyError("browser_compare_invalid", 'kind "page_dimensions" does not accept attributes.');
+  } else {
+    throw new BrowserPolicyError("browser_compare_invalid", `Unknown compare kind ${String(input.kind)}.`);
+  }
+
+  const attributes = input.attributes ? [...input.attributes].slice(0, 20) : [];
+  const blockedAttrs = attributes.filter((attr) => SENSITIVE_COMPARE_ATTR.test(attr.trim()));
+  if (blockedAttrs.length > 0) {
+    throw new BrowserPolicyError("browser_compare_invalid", `Sensitive attribute(s) cannot be compared: ${blockedAttrs.join(", ")}.`);
+  }
+  // Validate fields early and determine exact projected fields before touching either tab.
+  const plan = compareTabObservations(input.kind, {}, {}, { fields: input.fields, expect: input.expect, hasAttributes: attributes.length > 0 });
+  const wantsAttributes = plan.fields.includes("attributes");
+  const readAttributes = wantsAttributes ? attributes : [];
+
+  const readOne = async (tabId: string): Promise<{ readonly tabId: string; readonly observedAt: string; readonly value: Record<string, unknown> }> => {
+    if (input.kind === "element_state") {
+      try {
+        const ref = await service.targetRef(objectiveId, input.target!, tabId);
+        const state = await service.elementState(objectiveId, ref, readAttributes, tabId);
+        const observedAt = new Date().toISOString();
+        const full: Record<string, unknown> = {
+          present: true,
+          visible: state.visible,
+          enabled: state.enabled,
+          checked: state.checked,
+          ...(plan.fields.includes("text") ? { text: state.type === "password" ? null : state.text } : {}),
+          ...(wantsAttributes ? { attributes: state.attributes } : {}),
+        };
+        return { tabId, observedAt, value: projectFields(full, plan.fields) };
+      } catch (error) {
+        if (error instanceof BrowserPolicyError && error.code === "browser_target_missing") {
+          return { tabId, observedAt: new Date().toISOString(), value: { present: false } };
+        }
+        throw error;
+      }
+    }
+    const evaluated = await service.evaluate<Record<string, unknown>>(objectiveId, PAGE_DIMENSIONS_EXPRESSION, tabId);
+    const observedAt = new Date().toISOString();
+    if (evaluated.error || !evaluated.value) {
+      throw new BrowserPolicyError("browser_compare_failed", evaluated.error ?? `Could not read page dimensions for tab ${tabId}.`, { tabId });
+    }
+    return { tabId, observedAt, value: projectFields(evaluated.value, plan.fields) };
+  };
+
+  const left = await readOne(input.leftTabId);
+  const right = await readOne(input.rightTabId);
+  const verdict = compareTabObservations(
+    input.kind,
+    left.value,
+    right.value,
+    { fields: plan.fields, expect: plan.expect, hasAttributes: wantsAttributes },
+  );
+  return {
+    kind: input.kind,
+    expect: verdict.expect,
+    fields: verdict.fields,
+    atomic: false,
+    left,
+    right,
+    equal: verdict.equal,
+    matched: verdict.matched,
+    differences: verdict.differences,
+  };
+}
+
+/** A1: browser_batch의 require_match 스텝이 조건 불충족으로 끝났는지 판별한다. */
+export function batchStepConditionFailure(toolName: string, resultText: string): { readonly matched: false; readonly reason: string } | null {
+  try {
+    const parsed = JSON.parse(resultText) as Record<string, unknown>;
+    const verification = toolName === "act" ? parsed.verification : parsed;
+    if (verification && typeof verification === "object" && "matched" in verification) {
+      if (verification.matched === true) return null;
+      if ("reason" in verification && typeof verification.reason === "string") return { matched: false, reason: verification.reason };
+      return { matched: false, reason: toolName === "compare_tabs" ? "comparison_mismatch" : "unmet" };
+    }
+  } catch { /* 확인할 수 없는 결과를 조건 충족으로 보지 않는다. */ }
+  return { matched: false, reason: "missing_verification" };
+}

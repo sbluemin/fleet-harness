@@ -118,7 +118,11 @@ function stripNullKeys(value: unknown): unknown {
   const out: Record<string, unknown> = {};
   for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
     if (item === null) continue;
-    out[key] = key === "within" || key === "target" || key === "condition" || key === "expect" || key === "observe_within"
+    if (key === "actions" && Array.isArray(item)) {
+      out[key] = item.map((entry) => stripNullKeys(entry));
+      continue;
+    }
+    out[key] = key === "within" || key === "target" || key === "condition" || key === "expect" || key === "observe_within" || key === "only_if" || key === "input"
       ? stripNullKeys(item)
       : item;
   }

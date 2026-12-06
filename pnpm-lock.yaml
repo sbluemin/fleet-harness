@@ -656,6 +656,9 @@ importers:
 
   runtime/fleet-screen/foundation/ui:
     dependencies:
+      '@fleet-console/protocol':
+        specifier: workspace:*
+        version: link:../../../fleet-protocol
       react:
         specifier: ^19.0.0
         version: 19.2.8

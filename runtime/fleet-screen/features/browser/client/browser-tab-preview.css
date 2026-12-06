@@ -1,0 +1,231 @@
+/* 사령관 채팅의 실시간 브라우저 탭 미리보기 카드 묶음 — 여러 조작자 카드를 입력 독 위에 함께 배치한다. */
+.browser-tab-preview {
+  --browser-preview-bottom: max(.75rem, calc(var(--conversation-dock-height, 0px) + .75rem));
+  --browser-preview-top: max(var(--conversation-overlay-top, 0px), var(--m-chrome-top, 0px));
+  --browser-preview-share-offset: 0px;
+  position: absolute;
+  right: .75rem;
+  bottom: calc(var(--browser-preview-bottom) + var(--browser-preview-share-offset));
+  z-index: 5;
+  display: flex;
+  flex-direction: row-reverse;
+  flex-wrap: wrap-reverse;
+  align-items: flex-end;
+  justify-content: flex-start;
+  gap: 10px;
+  max-width: calc(100% - 1.5rem);
+  max-height: calc(100% - var(--browser-preview-bottom) - var(--browser-preview-share-offset) - var(--browser-preview-top) - .75rem);
+  overflow-y: auto;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+/* 사령관 대화에서는 입력 독 실제 높이(--conversation-dock-height)와 최소 바닥선(7.5rem) 중 큰 값 위에 뜬다. */
+.objectives-commodore-conversation .browser-tab-preview.is-commodore {
+  --browser-preview-bottom: max(7.5rem, calc(var(--conversation-dock-height, 0px) + .75rem));
+}
+
+/* 같은 사령관 대화에 컴퓨터 사용 화면공유가 동시에 떠 있으면 넓은 칸에서는 왼쪽으로 비키고, 좁은 칸에서는 위로 쌓는다. */
+.browser-tab-preview.has-computer-share {
+  right: calc(.75rem + 268px);
+  max-width: calc(100% - 1.5rem - 268px);
+}
+
+@container commodore-conv (max-width: 560px) {
+  .browser-tab-preview.has-computer-share {
+    --browser-preview-share-offset: 156px;
+    right: .75rem;
+    max-width: calc(100% - 1.5rem);
+  }
+
+  /* 좁은 도킹 칸에서는 칩·제목은 그대로 두고 영상만 낮춘다. 카드가 더 늘면 헤더와 입력 독 사이에서 스크롤한다. */
+  .browser-tab-preview.is-multi {
+    width: 264px;
+    flex-flow: column nowrap;
+    align-items: stretch;
+  }
+
+  .browser-tab-preview.is-multi .browser-tab-preview-stage {
+    max-height: 6rem;
+  }
+}
+
+.browser-tab-preview-card {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  width: min(264px, 100%);
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  border-radius: .75rem;
+  background: var(--surface-panel-raised);
+  color: var(--text-primary);
+  text-align: left;
+  font-family: var(--font-ui);
+  cursor: pointer;
+  pointer-events: auto;
+  user-select: none;
+  transition: border-color var(--duration-fast), box-shadow var(--duration-fast);
+}
+
+.browser-tab-preview-card:hover {
+  box-shadow: inset 0 0 0 100vmax var(--wash-hover);
+}
+
+.browser-tab-preview-card:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+.browser-tab-preview-head {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  gap: 3px;
+  padding: 7px 10px 6px;
+  border-bottom: 1px solid var(--hairline);
+  min-width: 0;
+}
+
+.browser-tab-preview-actor-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.browser-tab-preview-actor-slot {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.browser-tab-preview-actor {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 2px 8px 2px 6px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--surface-panel-raised) 86%, transparent);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium, 500);
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.browser-tab-preview-actor.group-share-actor {
+  padding-left: 3px;
+}
+
+.browser-tab-preview-actor-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.browser-tab-preview-title {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium, 500);
+  line-height: 1.3;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.browser-tab-preview-open-icon {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--text-tertiary);
+  opacity: .75;
+  transition: color var(--duration-fast), opacity var(--duration-fast);
+}
+
+.browser-tab-preview-card:hover .browser-tab-preview-open-icon {
+  color: var(--brass-ink);
+  opacity: 1;
+}
+
+.browser-tab-preview-url {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: var(--t-xs);
+  line-height: 1.25;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  direction: ltr;
+  text-align: left;
+}
+
+.browser-tab-preview-stage {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 0;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  background: var(--surface-panel);
+}
+
+.browser-tab-preview-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+}
+
+.browser-tab-preview-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 12px;
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+  line-height: 1.35;
+  text-align: center;
+  word-break: keep-all;
+}
+
+.browser-tab-preview-placeholder.is-error {
+  color: var(--warn-ink, var(--text-secondary));
+}
+
+.browser-tab-preview-footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  padding: 5px 10px 6px;
+  border-top: 1px solid var(--hairline);
+  min-width: 0;
+}
+
+.browser-tab-preview-action {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+  line-height: 1.3;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}

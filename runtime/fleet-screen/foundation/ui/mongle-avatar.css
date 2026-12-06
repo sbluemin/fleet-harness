@@ -1,0 +1,8 @@
+/* Base layout contract for the shared 3D plush MongleAvatar canvas. */
+.mongle-avatar {
+  --mongle-size: 20px;
+  display: block;
+  flex: none;
+  width: var(--mongle-size);
+  height: var(--mongle-size);
+}

@@ -417,4 +417,174 @@ describe("ChromeSnapshotPublisher", () => {
     expect(publisher.getLatest(snap1.surface)).toBeNull();
     publisher.dispose();
   });
+
+  it("preserves displayNumber, attention.kind, and attention.sameSiteOtherTabCount in both local and remote ChromeSnapshot while stripping stray fields", () => {
+    const rawChrome = sampleChrome({
+      tabs: [
+        {
+          id: "tab-1",
+          spaceId: "default",
+          title: "Sign in",
+          url: "https://auth.example.org/login",
+          favicon: null,
+          loading: false,
+          canGoBack: false,
+          canGoForward: false,
+          displayNumber: 71,
+          ...({ strayTabSecret: "drop-me" } as Record<string, unknown>),
+        } as DesktopBrowserChrome["tabs"][number],
+      ],
+      spaces: [
+        {
+          id: "default",
+          kind: "default",
+          label: "Default",
+          viewportPreset: "responsive",
+          driving: false,
+          agentTabIds: ["tab-1"],
+          control: "user",
+          attention: {
+            reason: "Sign in to continue",
+            tabId: "tab-1",
+            tabTitle: "Sign in",
+            actor: "M3",
+            kind: "login",
+            sameSiteOtherTabCount: 2,
+            ...({ strayCookie: "session=secret" } as Record<string, unknown>),
+          } as NonNullable<DesktopBrowserChrome["spaces"][number]["attention"]>,
+        },
+      ],
+    });
+
+    const localSnap = projectChromeSnapshot({
+      surface: { connectionId: "home", surfaceId: "s-1" },
+      lang: "en",
+      platform: "darwin",
+      mode: "pane",
+      chrome: rawChrome,
+      spaceId: "default",
+      pinned: true,
+      orientation: "vertical",
+      autoExpand: false,
+      zoom: 1,
+      busy: false,
+      notice: null,
+      info: null,
+      suggest: null,
+      draft: null,
+    });
+
+    expect(localSnap.chrome?.tabs[0]?.displayNumber).toBe(71);
+    expect(localSnap.chrome?.spaces[0]?.attention?.kind).toBe("login");
+    expect(localSnap.chrome?.spaces[0]?.attention?.sameSiteOtherTabCount).toBe(2);
+    expect(localSnap.control?.attention?.kind).toBe("login");
+    expect(localSnap.control?.attention?.sameSiteOtherTabCount).toBe(2);
+    expect(JSON.stringify(localSnap)).not.toContain("drop-me");
+    expect(JSON.stringify(localSnap)).not.toContain("session=secret");
+
+    const remoteSnap = projectChromeSnapshot({
+      surface: { connectionId: "remote-1", surfaceId: "v-1" },
+      lang: "ko",
+      platform: "win32",
+      mode: "window",
+      chrome: rawChrome,
+      spaceId: "default",
+      pinned: false,
+      orientation: "horizontal",
+      autoExpand: true,
+      zoom: 1,
+      busy: false,
+      notice: null,
+      info: null,
+      suggest: null,
+      draft: null,
+      viewerSnapshot: {
+        chrome: rawChrome,
+        executionHost: {
+          managed: true,
+          connected: true,
+          status: "connected",
+          platform: "darwin",
+          accessPath: "loopback",
+          hostLabel: "Office Mac",
+        },
+        remoteControl: true,
+      },
+      viewerQuality: "balanced",
+    });
+
+    expect(remoteSnap.chrome?.tabs[0]?.displayNumber).toBe(71);
+    expect(remoteSnap.chrome?.spaces[0]?.attention?.kind).toBe("login");
+    expect(remoteSnap.chrome?.spaces[0]?.attention?.sameSiteOtherTabCount).toBe(2);
+    expect(remoteSnap.control?.attention?.kind).toBe("login");
+    expect(remoteSnap.control?.attention?.sameSiteOtherTabCount).toBe(2);
+    expect(JSON.stringify(remoteSnap)).not.toContain("drop-me");
+    expect(JSON.stringify(remoteSnap)).not.toContain("session=secret");
+  });
+
+  it("whitelists and sanitizes commodore space.avatar across local and remote projections", () => {
+    const base = sampleChrome();
+    const rawChrome: DesktopBrowserChrome = {
+      ...base,
+      spaces: [
+        {
+          ...base.spaces[0]!,
+          id: "default",
+          kind: "default",
+          avatar: { base: 4, tone: "teal" },
+        },
+        {
+          id: "commodore:cmd-plain",
+          kind: "commodore",
+          label: "Alpha",
+          viewportPreset: "responsive",
+          driving: false,
+          agentTabIds: [],
+          avatar: { base: 6, tone: "moss", extraField: "strip-me" } as unknown as { base: number; tone: "moss" },
+        },
+        {
+          id: "commodore:cmd-promoted",
+          kind: "commodore",
+          label: "Bori",
+          viewportPreset: "responsive",
+          driving: false,
+          agentTabIds: [],
+          avatar: { base: 17, tone: "rose" },
+        },
+        {
+          id: "commodore:cmd-bad",
+          kind: "commodore",
+          label: "Bad",
+          viewportPreset: "responsive",
+          driving: false,
+          agentTabIds: [],
+          avatar: { base: 99, tone: "invalid" as unknown as null },
+        },
+      ],
+    };
+
+    const projected = projectChromeSnapshot({
+      surface: { connectionId: "home", surfaceId: "s-1" },
+      lang: "en",
+      platform: "darwin",
+      mode: "pane",
+      chrome: rawChrome,
+      spaceId: "commodore:cmd-promoted",
+      pinned: true,
+      orientation: "vertical",
+      autoExpand: false,
+      zoom: 1,
+      busy: false,
+      notice: null,
+      info: null,
+      suggest: null,
+      draft: null,
+    });
+
+    expect(projected.chrome?.spaces[0]?.avatar).toBeUndefined();
+    expect(projected.chrome?.spaces[1]?.avatar).toEqual({ base: 6, tone: "moss" });
+    expect(projected.chrome?.spaces[2]?.avatar).toEqual({ base: 17, tone: null });
+    expect(projected.chrome?.spaces[3]?.avatar).toBeUndefined();
+    expect(JSON.stringify(projected)).not.toContain("strip-me");
+  });
 });

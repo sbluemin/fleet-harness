@@ -14,7 +14,7 @@ import {
   useBrowserTabCount,
   type BrowserHandoffItem,
 } from "./browser-surface.js";
-import { useObjectiveUse } from "../../computer-use/client/computer-screen-share.js";
+import { useManagedDesktopConnection, useObjectiveUse } from "../../computer-use/client/computer-screen-share.js";
 import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
 import { useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
@@ -28,10 +28,12 @@ function formatHandoffCountdown(expiresAt: number, now: number): { readonly text
 function BrowserHandoffCard({
   handoff,
   canOpen,
+  surfaceOpen,
   t,
 }: {
   readonly handoff: BrowserHandoffItem;
   readonly canOpen: boolean;
+  readonly surfaceOpen: boolean;
   readonly t: ReturnType<typeof getBrowserT>;
 }) {
   const [now, setNow] = useState(() => Date.now());
@@ -46,7 +48,26 @@ function BrowserHandoffCard({
   }, [hasTimer]);
 
   const countdown = handoff.expiresAt !== undefined ? formatHandoffCountdown(handoff.expiresAt, now) : null;
-  const metaParts = [handoff.actor || handoff.spaceLabel, handoff.tabTitle].filter(Boolean);
+  const tabLabel = handoff.tabTitle
+    ? (handoff.tabDisambiguator !== undefined
+        ? `${handoff.tabTitle} · ${t("terminal.browser.handoff.tabDisambiguator", { n: handoff.tabDisambiguator })}`
+        : handoff.tabTitle)
+    : null;
+  const showDifferentTabAction = canOpen && Boolean(handoff.tabId) && (!surfaceOpen || handoff.isDifferentTab);
+  const scopeText = handoff.sameSiteOtherTabCount <= 0 || handoff.sameSiteCountSource === null
+    ? null
+    : handoff.sameSiteCountSource === "site"
+      ? (handoff.sameSiteOtherTabCount === 1
+          ? t("terminal.browser.handoff.sameSiteScopeOne")
+          : t("terminal.browser.handoff.sameSiteScope", { count: handoff.sameSiteOtherTabCount }))
+      : (handoff.sameSiteOtherTabCount === 1
+          ? t("terminal.browser.handoff.sameOriginScopeOne")
+          : t("terminal.browser.handoff.sameOriginScope", { count: handoff.sameSiteOtherTabCount }));
+  const metaParts = [
+    handoff.actor || handoff.spaceLabel,
+    tabLabel,
+    surfaceOpen && handoff.isDifferentTab ? t("terminal.browser.handoff.differentTab") : null,
+  ].filter(Boolean);
 
   return (
     <div className={`agent-chat-browser-handoff${countdown?.low ? " is-low" : ""}`} role="status">
@@ -62,14 +83,17 @@ function BrowserHandoffCard({
         ) : null}
       </div>
       <p className="agent-chat-browser-handoff-reason">{handoff.reason}</p>
+      {scopeText ? (
+        <p className="agent-chat-browser-handoff-scope" role="note">{scopeText}</p>
+      ) : null}
       <div className="agent-chat-browser-handoff-actions">
-        {canOpen ? (
+        {showDifferentTabAction ? (
           <button
             type="button"
             className="agent-chat-browser-handoff-btn is-open"
             onClick={() => { void openBrowserHandoffTab(handoff.spaceId, handoff.tabId); }}
           >
-            {t("terminal.browser.handoff.openTab")}
+            {t("terminal.browser.handoff.viewRequestedTab")}
           </button>
         ) : null}
         {hasTimer ? (
@@ -91,10 +115,21 @@ function BrowserHandoffCard({
           disabled={busy}
           onClick={() => {
             setBusy(true);
-            void returnBrowserHandoff(handoff.spaceId).finally(() => setBusy(false));
+            void returnBrowserHandoff(handoff.spaceId, "completed").finally(() => setBusy(false));
           }}
         >
-          {t("terminal.browser.handoff.return")}
+          {t("terminal.browser.handoff.returnCompleted")}
+        </button>
+        <button
+          type="button"
+          className="agent-chat-browser-handoff-btn"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            void returnBrowserHandoff(handoff.spaceId, "incomplete").finally(() => setBusy(false));
+          }}
+        >
+          {t("terminal.browser.handoff.returnIncomplete")}
         </button>
       </div>
     </div>
@@ -124,6 +159,7 @@ export function BrowserActivityLines({ objectiveId }: { readonly objectiveId: st
   const streamedShell = viewer || engine?.surfaceMode === "remote";
   const engineMissing = !streamedShell && engine !== null && !engine.available;
   const canLaunch = hasNativePages && !engineMissing;
+  const managed = useManagedDesktopConnection();
 
   const objectiveCommodoreId =
     state.objectiveRecords.find((record) => record.id === objectiveId)?.commodoreId
@@ -134,8 +170,11 @@ export function BrowserActivityLines({ objectiveId }: { readonly objectiveId: st
     : (handoffs.find((item) => item.commodoreId === null) ?? handoffs[0] ?? null);
 
   if (activeHandoff) {
-    return <BrowserHandoffCard handoff={activeHandoff} canOpen={canLaunch} t={t} />;
+    return <BrowserHandoffCard handoff={activeHandoff} canOpen={canLaunch} surfaceOpen={surface !== null} t={t} />;
   }
+
+  // 로컬 Desktop의 목표 타임라인에는 시작·종료 줄을 남기지 않는다. 사람 조치가 필요한 핸드오프만 위에서 남긴다.
+  if (managed && !streamedShell && hasNativePages) return null;
 
   const openAction = () => {
     openBrowserPane();

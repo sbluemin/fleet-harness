@@ -428,6 +428,7 @@ export const SERVER_API_CATALOG: readonly ApiCatalogEntry[] = [
   { method: "GET", path: "/api/v1/objective-use", summary: "List the Objectives currently using the computer or the browser.", category: "Observer", gate: "loopback", transport: "http" },
   { method: "GET", path: "/api/v1/browser", summary: "Read whether the managing Desktop's Fleet Browser is connected, plus this viewer's surface mode and execution host.", category: "Settings", gate: "origin-write", transport: "http" },
   { method: "GET", path: "/api/v1/browser/objectives/:objectiveId/state", summary: "Read an Objective's browser tab state; later changes arrive on the Objective event stream.", category: "Console Execution", gate: "origin-write", transport: "http" },
+  { method: "GET", path: "/api/v1/browser/objectives/:spaceId/preview-frame", summary: "Read a participant's current tab frame for its Commodore chat on the managing Desktop.", category: "Console Execution", gate: "origin-write", transport: "http" },
   { method: "GET", path: "/api/v1/browser/objectives/:objectiveId/screenshot", summary: "Capture the active tab of an Objective's browser.", category: "Console Execution", gate: "origin-write", transport: "http" },
   { method: "POST", path: "/api/v1/browser/objectives/:objectiveId/tabs", summary: "Create, close or select a tab in an Objective's browser.", category: "Console Execution", gate: "origin-strict", transport: "http" },
   { method: "POST", path: "/api/v1/browser/objectives/:objectiveId/navigate", summary: "Navigate an Objective's browser tab as the user.", category: "Console Execution", gate: "origin-strict", transport: "http" },
@@ -1007,11 +1008,32 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       read: () => consoleSettingsStore.readSnapshot().browser?.defaultProfile ?? null,
       write: (profile) => { consoleSettingsStore.update((current) => ({ ...current, browser: { ...current.browser, defaultProfile: profile } })); },
     },
+    objectiveCommodore: (id) => objectiveRecords.get(id)?.commodoreId ?? null,
     // 각 사령관의 스페이스를 이름으로 구별한다. 디폴트 스페이스는 셸의 기본 낱말을 쓴다.
     spaceLabel: (_browserId, spaceId) => {
       const commodoreId = commodoreOfBrowserSpace(spaceId);
       if (!commodoreId) return "";
       try { return commodore?.label(commodoreId) ?? ""; } catch { return ""; }
+    },
+    // 각 사령관 스페이스의 실제 Console 몽글 아바타(base·tone). state() 1회당 avatars.json을 최대 한 번만 읽는다.
+    spaceAvatars: (_browserId, spaceIds) => {
+      const commodoreSpaces: Array<readonly [string, string]> = [];
+      for (const spaceId of spaceIds) {
+        const commodoreId = commodoreOfBrowserSpace(spaceId);
+        if (commodoreId) commodoreSpaces.push([spaceId, commodoreId]);
+      }
+      if (commodoreSpaces.length === 0) return {};
+      try {
+        const book = avatarStore.load().avatars;
+        const out: Record<string, { readonly base: number; readonly tone: typeof book[string]["tone"] }> = {};
+        for (const [spaceId, commodoreId] of commodoreSpaces) {
+          const look = book[commodoreAvatarKey(commodoreId)];
+          if (look) out[spaceId] = { base: look.base, tone: look.tone };
+        }
+        return out;
+      } catch {
+        return {};
+      }
     },
     // 에이전트 커서에 붙는 이름 — 사령관 세션은 그 사령관의 이름, Objective 세션(지휘관·구성원)은 그 세션의 표시 이름이다.
     actorLabel: (participantId) => {
@@ -1624,7 +1646,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       writeObjectiveSse(subscriber, ":connected\n\n");
       // 붙기 전에 시작된 콘솔·컴퓨터 사용과 허용 요청은 이벤트로 다시 오지 않는다 — 지금 스냅샷을 실어 보낸다.
       // 재연결도 이 자리를 지나므로 끊긴 사이의 변경은 여기서 한 번에 맞춰진다.
-      writeObjectiveSse(subscriber, encodeSseData(OBJECTIVE_USE_STATE_EVENT, audience === "local" ? localObjectiveUseSnapshot() : objectiveRecordUseSnapshot()));
+      writeObjectiveSse(subscriber, encodeSseData(OBJECTIVE_USE_STATE_EVENT, audience === "local" ? localObjectiveUseSnapshot(undefined, surfaceModeOf(subscriber) === "native") : objectiveRecordUseSnapshot()));
       writeObjectiveSse(subscriber, encodeSseData(APPROVAL_CHANNEL, approvals.snapshot()));
       // 셸이 이미 게시한 집이 있으면 붙는 순간 실어 보낸다 — 화면의 한 번뿐인 물음과 게시가 어느 순서로
       // 오든 창은 돌아갈 곳을 안다. 빈 답은 보내지 않는다: "아직 모른다"를 "집이 없다"로 굳히지 않기 위해서다.
@@ -1668,6 +1690,9 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       const commodoreId = commodoreIdOfAvatarKey(key);
       if (commodoreId === null || (before ? mongleVoiceOf(before.base) : null) === mongleVoiceOf(after.base)) return;
       commodore?.replaceSessionNext(commodoreId);
+    },
+    onCommodoreChanged: () => {
+      browserService.spacesChanged();
     },
     canWrite: (key) => key.startsWith("theater:commodore:") ? writableCommodore(key.slice("theater:commodore:".length)) : key.startsWith("objective:") ? writableObjectiveAppearance(key.slice("objective:".length)) : true,
   });
@@ -1731,7 +1756,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   });
   routeRegistry.register("/api/v1/objective-use", async ({ req, res }) => {
     if (req.method !== "GET") { writeJson(res, 405, { error: "method_not_allowed" }); return true; }
-    writeJson(res, 200, isLoopbackListener(req) ? localObjectiveUseSnapshot() : objectiveRecordUseSnapshot());
+    writeJson(res, 200, isLoopbackListener(req) ? localObjectiveUseSnapshot(undefined, surfaceModeOfRequest(req) === "native") : objectiveRecordUseSnapshot());
     return true;
   });
   /**
@@ -2363,7 +2388,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
    */
   const OBJECTIVE_USE_STATE_EVENT = "objective-use:state";
   let objectiveRecordUseBroadcastQueued = false;
-  const lastObjectiveUseSnapshot = new Map<AccessAudience, string>();
+  const lastObjectiveUseSnapshot = new Map<AccessAudience | "native", string>();
 
   // 상세 목록에는 현재 점유를 끝낼 수 있는 핸들과 앱 표시명이 있다. 원격에는 기존 요약만 보낸다.
   function localComputerOperators(): ComputerUseOperator[] {
@@ -2390,10 +2415,11 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     };
   }
 
-  function localObjectiveUseSnapshot(summary = objectiveRecordUseSnapshot()) {
+  function localObjectiveUseSnapshot(summary = objectiveRecordUseSnapshot(), native = false) {
     const computerOperators = localComputerOperators();
     const ids = (values: (string | null)[]) => [...new Set(values.filter((v): v is string => v !== null))];
     return { ...summary, computerOperators,
+      ...(native ? { browserPreviews: browserService.chatPreviews() } : {}),
       computer: ids(computerOperators.map((op) => op.objectiveId)),
       computerActor: computerOperators.length === 1 ? computerOperators[0]!.actor : null,
       computerCommodores: ids(computerOperators.map((op) => op.commodoreId)),
@@ -2413,10 +2439,10 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   function broadcastObjectiveUse(): void {
     if (objectiveRecordSseSubscribers.size === 0) { lastObjectiveUseSnapshot.clear(); return; }
     const summary = objectiveRecordUseSnapshot();
-    for (const audience of ["local", "remote"] as const) {
-      const subscribers = [...objectiveRecordSseSubscribers].filter((s) => s.audience === audience);
+    for (const audience of ["local", "native", "remote"] as const) {
+      const subscribers = [...objectiveRecordSseSubscribers].filter((s) => (s.audience === "local" && surfaceModeOf(s) === "native" ? "native" : s.audience) === audience);
       if (!subscribers.length) { lastObjectiveUseSnapshot.delete(audience); continue; }
-      const data = encodeSseData(OBJECTIVE_USE_STATE_EVENT, audience === "local" ? localObjectiveUseSnapshot(summary) : summary);
+      const data = encodeSseData(OBJECTIVE_USE_STATE_EVENT, audience === "remote" ? summary : localObjectiveUseSnapshot(summary, audience === "native"));
       if (data === lastObjectiveUseSnapshot.get(audience)) continue;
       lastObjectiveUseSnapshot.set(audience, data);
       for (const subscriber of subscribers) writeObjectiveSse(subscriber, data);

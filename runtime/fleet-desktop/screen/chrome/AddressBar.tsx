@@ -30,7 +30,9 @@ import {
   deriveAddressBarOverflowLayout,
   splitDisplayUrl,
   type AddressBarOverflowLayout,
+  type ResolvedSpaceAvatar,
 } from "./model.js";
+import { SpaceAvatar } from "./SpaceAvatar.js";
 import { SUGGESTIONS_LISTBOX_ID, suggestionOptionId } from "./popups/SuggestionsPopover.js";
 import type { ChromePopoverRequest } from "./types.js";
 
@@ -60,9 +62,11 @@ export interface AddressBarProps {
 
 interface SpaceFaceSnapshot {
   readonly key: string;
+  readonly spaceId: string;
   readonly kind: "commodore" | "default";
   readonly initial: string;
   readonly hue: number;
+  readonly avatar: ResolvedSpaceAvatar | null;
 }
 
 export function AddressBar({
@@ -113,23 +117,30 @@ export function AddressBar({
   );
 
   // Track previous space face so space switches animate out/in smoothly.
-  const currentFace: SpaceFaceSnapshot = useMemo(
-    () => ({
-      key: `${model.spaceId}:${model.spaceKind}:${model.spaceInitialText}`,
+  const currentFace: SpaceFaceSnapshot = useMemo(() => {
+    const avatar = model.spaceAvatar;
+    const avatarKey = avatar
+      ? `${avatar.commodoreId ?? ""}:${avatar.base}:${avatar.tone ?? ""}:${avatar.fallback ? "1" : "0"}`
+      : "";
+    return {
+      key: `${model.spaceId}:${model.spaceKind}:${avatarKey}`,
+      spaceId: model.spaceId,
       kind: model.spaceKind,
       initial: model.spaceInitialText,
       hue: model.spaceHueDeg,
-    }),
-    [model.spaceId, model.spaceKind, model.spaceInitialText, model.spaceHueDeg],
-  );
+      avatar,
+    };
+  }, [model.spaceId, model.spaceKind, model.spaceInitialText, model.spaceHueDeg, model.spaceAvatar]);
   const [faceHistory, setFaceHistory] = useState<{
     readonly current: SpaceFaceSnapshot;
     readonly leaving: SpaceFaceSnapshot | null;
     readonly animated: boolean;
   }>(() => ({ current: currentFace, leaving: null, animated: false }));
 
-  if (faceHistory.current.key !== currentFace.key) {
+  if (faceHistory.current.spaceId !== currentFace.spaceId || faceHistory.current.kind !== currentFace.kind) {
     setFaceHistory({ current: currentFace, leaving: faceHistory.current, animated: true });
+  } else if (faceHistory.current.key !== currentFace.key) {
+    setFaceHistory((prev) => ({ ...prev, current: currentFace }));
   }
 
   useEffect(() => {
@@ -542,14 +553,14 @@ export function AddressBar({
             <span className="fc-spaces-glyph">
               {faceHistory.leaving && (
                 <span
-                  key={`leave:${faceHistory.leaving.key}`}
+                  key={`leave:${faceHistory.leaving.spaceId}:${faceHistory.leaving.kind}`}
                   className="fc-spaces-face is-leaving"
                   data-kind={faceHistory.leaving.kind}
                   style={{ "--fc-space-hue": String(faceHistory.leaving.hue) } as CSSProperties}
                 >
-                  <span className="fc-space-mark">
-                    {faceHistory.leaving.kind === "commodore" ? (
-                      <span className="fc-space-initial">{faceHistory.leaving.initial}</span>
+                  <span className={`fc-space-mark${faceHistory.leaving.avatar ? " is-avatar" : ""}`}>
+                    {faceHistory.leaving.avatar ? (
+                      <SpaceAvatar avatar={faceHistory.leaving.avatar} size={22} />
                     ) : (
                       <HomeGlyph />
                     )}
@@ -557,14 +568,14 @@ export function AddressBar({
                 </span>
               )}
               <span
-                key={`cur:${faceHistory.current.key}`}
+                key={`cur:${faceHistory.current.spaceId}:${faceHistory.current.kind}`}
                 className={`fc-spaces-face${faceHistory.animated ? " is-entering" : ""}`}
                 data-kind={faceHistory.current.kind}
                 style={{ "--fc-space-hue": String(faceHistory.current.hue) } as CSSProperties}
               >
-                <span className="fc-space-mark">
-                  {faceHistory.current.kind === "commodore" ? (
-                    <span className="fc-space-initial">{faceHistory.current.initial}</span>
+                <span className={`fc-space-mark${faceHistory.current.avatar ? " is-avatar" : ""}`}>
+                  {faceHistory.current.avatar ? (
+                    <SpaceAvatar avatar={faceHistory.current.avatar} size={22} />
                   ) : (
                     <HomeGlyph />
                   )}

@@ -1,5 +1,5 @@
 import { createRequestSignal } from "./capture-request-signal.js";
-import { createContext, useContext, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { ManagedConsoleControls } from "../../../slots/index.js";
 import { useT } from "../../../core/client/src/i18n/index.js";
 import { getState, setObjectiveUseRequestIds, subscribe as subscribeStore } from "../../../core/client/src/integration/store.js";
@@ -7,6 +7,8 @@ import { subscribeConsoleChannel } from "../../../core/client/src/integration/ob
 import { useOptionalActiveServerStore, useOptionalScreenSlots, useOptionalSlotValue } from "../../../core/client/src/runtime/screen-context.js";
 import { getActiveServer, requestServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { commodoreBrowserSpaceId, commodoreOfBrowserSpace } from "@fleet-console/protocol/desktop/browser-chrome";
+import type { BrowserChatPreview } from "@fleet-console/protocol/features/browser/shared/chat-preview";
 import { COMPUTER_USE_STOP_OPERATOR_PATH, type ComputerUseOperator } from "@fleet-console/protocol/features/computer-use/shared/status";
 import {
   DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH,
@@ -204,7 +206,7 @@ export interface ObjectiveUseRequest {
   readonly requestedBy: readonly string[];
   readonly expiresAt: number;
 }
-export type { ComputerUseOperator };
+export type { BrowserChatPreview, ComputerUseOperator };
 type ObjectiveUseActivity = {
   computer: string[];
   /** 컴퓨터를 지금 조작하는 참가자 — 공유 컨텍스트에서는 기기의 주인(computer, 루트)과 다르다. */
@@ -216,10 +218,13 @@ type ObjectiveUseActivity = {
   browser: string[];
   /** 자기 세션으로 플릿 브라우저를 쓰는 사령관들 — 그 사령관의 Objective 가 쓰는 것은 `browser` 가 말한다. */
   browserCommodores: string[];
+  /** 관리 Desktop 전용 — 같은 사령관 스페이스에서도 참가자별로 한 개씩 유지한다. */
+  browserPreviews: readonly BrowserChatPreview[];
   requests: ObjectiveUseRequest[];
 };
-const EMPTY_ACTIVITY: ObjectiveUseActivity = { computer: [], computerActor: null, computerCommodores: [], computerOperators: [], browser: [], browserCommodores: [], requests: [] };
+const EMPTY_ACTIVITY: ObjectiveUseActivity = { computer: [], computerActor: null, computerCommodores: [], computerOperators: [], browser: [], browserCommodores: [], browserPreviews: [], requests: [] };
 const ObjectiveUseContext = createContext<ObjectiveUseActivity>(EMPTY_ACTIVITY);
+const ManagedDesktopContext = createContext(false);
 const StopComputerOperatorContext = createContext<(id: string) => Promise<void>>(async () => undefined);
 export function useStopComputerUseOperator(): (id: string) => Promise<void> {
   return useContext(StopComputerOperatorContext);
@@ -298,6 +303,19 @@ export function useCommodoreBrowserUse(commodoreId: string | null): boolean {
   const activity = useContext(ObjectiveUseContext);
   return commodoreId !== null && activity.browserCommodores.includes(commodoreId);
 }
+/** 이 사령관과 소속 목표의 세션들. 목표 채팅에는 프레임 구독을 만들지 않는다. */
+export function useCommodoreBrowserPreviews(commodoreId: string | null): readonly BrowserChatPreview[] {
+  const { browserPreviews } = useContext(ObjectiveUseContext);
+  return useMemo(() => {
+    if (!commodoreId) return [];
+    const spaceId = commodoreBrowserSpaceId(commodoreId);
+    return browserPreviews.filter((item) => item.spaceId === spaceId);
+  }, [browserPreviews, commodoreId]);
+}
+/** 지금 활성 서버가 이 로컬 관리 Desktop 이 직접 관리하는 연결인가(웹·모바일·원격은 false). */
+export function useManagedDesktopConnection(): boolean {
+  return useContext(ManagedDesktopContext);
+}
 export type ObjectiveUseTool = "computer" | "browser";
 /**
  * 여러 Objective(지휘관 목록 줄의 뿌리와 구성원) 가운데 지금 도구를 쓰는 하나. 한 줄에 여럿이면 컴퓨터 → 브라우저 순으로 하나만 말한다.
@@ -364,6 +382,38 @@ function readOperators(value: unknown): ComputerUseOperator[] {
   });
 }
 
+function readBrowserPreviews(value: unknown): BrowserChatPreview[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const out: BrowserChatPreview[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const record = item as Record<string, unknown>;
+    if (
+      typeof record.ownerId !== "string" || record.ownerId.length === 0 ||
+      typeof record.participantId !== "string" || record.participantId.length === 0 ||
+      typeof record.spaceId !== "string" || !commodoreOfBrowserSpace(record.spaceId) ||
+      typeof record.tabId !== "string" || record.tabId.length === 0 ||
+      typeof record.title !== "string" ||
+      typeof record.url !== "string"
+    ) continue;
+    if (seen.has(record.participantId)) continue;
+    seen.add(record.participantId);
+    const action = typeof record.action === "string" && record.action.trim().length > 0 ? record.action.trim() : null;
+    out.push({
+      ownerId: record.ownerId,
+      participantId: record.participantId,
+      actorLabel: typeof record.actorLabel === "string" ? record.actorLabel : "",
+      spaceId: record.spaceId,
+      tabId: record.tabId,
+      title: record.title,
+      url: record.url,
+      action,
+    });
+  }
+  return out;
+}
+
 /** objective-use 스냅샷(SSE 프레임과 /api/v1/objective-use 응답이 같은 모양)을 읽는다. */
 function readActivity(value: unknown): ObjectiveUseActivity {
   if (!value || typeof value !== "object") return EMPTY_ACTIVITY;
@@ -371,7 +421,8 @@ function readActivity(value: unknown): ObjectiveUseActivity {
   const ids = (v: unknown) => Array.isArray(v) ? v.filter((id): id is string => typeof id === "string") : [];
   const requests = readRequests(record.requests);
   const computerOperators = readOperators(record.computerOperators);
-  return { computer: ids(record.computer), computerActor: typeof record.computerActor === "string" ? record.computerActor : null, computerCommodores: ids(record.computerCommodores), computerOperators, browser: ids(record.browser), browserCommodores: ids(record.browserCommodores), requests };
+  const browserPreviews = readBrowserPreviews(record.browserPreviews);
+  return { computer: ids(record.computer), computerActor: typeof record.computerActor === "string" ? record.computerActor : null, computerCommodores: ids(record.computerCommodores), computerOperators, browser: ids(record.browser), browserCommodores: ids(record.browserCommodores), browserPreviews, requests };
 }
 
 function subscribeActiveServerChanges(listener: () => void): () => void {
@@ -408,6 +459,7 @@ export function ComputerScreenShareProvider({
     useCallback(() => (resolvedManaged ? resolvedManaged.targets.get() : EMPTY_MANAGED_TARGETS), [resolvedManaged]),
     () => EMPTY_MANAGED_TARGETS,
   );
+  const managedDesktopConnection = resolvedManaged !== null && resolvedConnectionId !== null && managedTargets.includes(resolvedConnectionId);
   const localCaptureEnabled = canCaptureManagedTarget(resolvedManaged, resolvedConnectionId, managedTargets);
   const requestPermission = useCallback((kind: PermissionKind) => {
     void requestManagedPermission(resolvedManaged, resolvedConnectionId, kind).catch(() => undefined);
@@ -835,7 +887,7 @@ export function ComputerScreenShareProvider({
     ))
     : EMPTY_CAPTURES;
   const visibleCaptures: readonly Capture[] = visibleLocalCaptures.length > 0 ? visibleLocalCaptures : remoteCaptures;
-  return <ObjectiveUseContext.Provider value={activity}><StopComputerOperatorContext.Provider value={stopComputerOperator}><RemoteViewersContext.Provider value={remoteViewers}><PermissionRequesterContext.Provider value={requestPermission}><VisibleStillCardContext.Provider value={reportStillCardVisibility}><CaptureContext.Provider value={visibleCaptures}>{children}</CaptureContext.Provider></VisibleStillCardContext.Provider></PermissionRequesterContext.Provider></RemoteViewersContext.Provider></StopComputerOperatorContext.Provider></ObjectiveUseContext.Provider>;
+  return <ObjectiveUseContext.Provider value={activity}><ManagedDesktopContext.Provider value={managedDesktopConnection}><StopComputerOperatorContext.Provider value={stopComputerOperator}><RemoteViewersContext.Provider value={remoteViewers}><PermissionRequesterContext.Provider value={requestPermission}><VisibleStillCardContext.Provider value={reportStillCardVisibility}><CaptureContext.Provider value={visibleCaptures}>{children}</CaptureContext.Provider></VisibleStillCardContext.Provider></PermissionRequesterContext.Provider></RemoteViewersContext.Provider></StopComputerOperatorContext.Provider></ManagedDesktopContext.Provider></ObjectiveUseContext.Provider>;
 }
 
 /** `actor` 콜백이 사령관 자기 자신·지휘관·구성원을 구분할 때 읽는 창 식별자. */
@@ -862,6 +914,11 @@ function matchOperatorsForTarget(
     return byOwner.filter((op) => op.actor === target.actor);
   }
   return byOwner.length === 1 ? byOwner : [];
+}
+
+/** 이 사령관의 컴퓨터 화면을 지금 공유하는 중인가. */
+export function useCommodoreComputerShareActive(commodoreId: string): boolean {
+  return useContext(CaptureContext).some(({ target }) => target.commodoreId === commodoreId);
 }
 
 /**

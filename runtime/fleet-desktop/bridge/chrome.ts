@@ -14,18 +14,20 @@ import type { BridgeDocumentRole } from "./shell.js";
  * - No server host, port, address, origin, or fingerprint crosses this contract.
  */
 
-import type {
-  DesktopBrowserActiveAction,
-  DesktopBrowserAttention,
-  DesktopBrowserChrome,
-  DesktopBrowserChromeSpace,
-  DesktopBrowserChromeTab,
-  DesktopBrowserControl,
-  DesktopBrowserPageDialog,
-  DesktopBrowserPointer,
-  DesktopBrowserSpaceKind,
-  DesktopBrowserTabViewport,
-  DesktopBrowserViewportPreset,
+import {
+  isDesktopBrowserHandoffOutcome,
+  type DesktopBrowserActiveAction,
+  type DesktopBrowserAttention,
+  type DesktopBrowserChrome,
+  type DesktopBrowserChromeSpace,
+  type DesktopBrowserChromeTab,
+  type DesktopBrowserControl,
+  type DesktopBrowserHandoffOutcome,
+  type DesktopBrowserPageDialog,
+  type DesktopBrowserPointer,
+  type DesktopBrowserSpaceKind,
+  type DesktopBrowserTabViewport,
+  type DesktopBrowserViewportPreset,
 } from "@fleet-console/protocol/desktop/browser-chrome";
 import {
   isRemoteBrowserInputBatch,
@@ -47,6 +49,7 @@ export type {
   DesktopBrowserChromeSpace,
   DesktopBrowserChromeTab,
   DesktopBrowserControl,
+  DesktopBrowserHandoffOutcome,
   DesktopBrowserPageDialog,
   DesktopBrowserPointer,
   DesktopBrowserSpaceKind,
@@ -657,6 +660,7 @@ export const CHROME_BRIDGE_ACTIONS = {
       readonly surface: ChromeSurfaceRef;
       readonly control: "take" | "return" | "stop" | "extend";
       readonly extendMs?: number;
+      readonly outcome?: DesktopBrowserHandoffOutcome;
     } | null => {
       if (!isRecord(raw)) return null;
       const surface = validateSurfaceRef(raw.surface);
@@ -666,13 +670,22 @@ export const CHROME_BRIDGE_ACTIONS = {
       ) {
         return null;
       }
+      if (raw.outcome !== undefined) {
+        if (raw.control !== "return" || !isDesktopBrowserHandoffOutcome(raw.outcome)) {
+          return null;
+        }
+      }
       if (raw.extendMs !== undefined) {
         if (typeof raw.extendMs !== "number" || !Number.isInteger(raw.extendMs) || raw.extendMs < 1_000 || raw.extendMs > 600_000) {
           return null;
         }
         return { surface, control: raw.control, extendMs: raw.extendMs };
       }
-      return { surface, control: raw.control };
+      return {
+        surface,
+        control: raw.control,
+        ...(raw.control === "return" && raw.outcome !== undefined ? { outcome: raw.outcome } : {}),
+      };
     },
   }),
 

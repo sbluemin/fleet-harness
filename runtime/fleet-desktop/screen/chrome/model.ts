@@ -4,7 +4,23 @@
  * No DOM or React imports — directly testable in Node unit tests.
  */
 
+import {
+  commodoreOfBrowserSpace,
+  countSameOriginOtherTabs,
+  createStableTabNumberRegistry,
+  isLoginHandoffAttention,
+  resolveDuplicateTabNumbers,
+  sanitizeDesktopBrowserSpaceAvatar,
+  type StableTabNumberRegistry,
+} from "@fleet-console/protocol/desktop/browser-chrome";
+import {
+  commodoreAvatarKey,
+  fallbackMongleBase,
+  isPromotedBaseId,
+} from "@fleet-console/protocol/features/workspace/shared/avatars";
+import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import type {
+  ChromeControl,
   ChromeSnapshot,
   ChromeViewOnly,
   DesktopBrowserActiveAction,
@@ -13,6 +29,8 @@ import type {
   DesktopBrowserTabViewport,
 } from "../../bridge/chrome.js";
 import type { ChromeTranslator } from "./messages.js";
+
+const defaultTabNumberRegistry = createStableTabNumberRegistry();
 
 /** True when view-only mode locks navigation and tab mutations (remote control is NOT locked). */
 export function isChromeViewLocked(viewOnly: ChromeViewOnly | null | undefined): boolean {
@@ -52,6 +70,45 @@ export function spaceHue(id: string): number {
 
 export function spaceInitial(name: string): string {
   return Array.from(name)[0] ?? "";
+}
+
+export interface ResolvedSpaceAvatar {
+  readonly commodoreId: string | null;
+  readonly base: number;
+  readonly tone: IdentityTone | null;
+  readonly promoted: boolean;
+  readonly fallback: boolean;
+}
+
+/**
+ * Resolves the Console Mongle avatar look for a commodore browser space.
+ * Returns `null` for the default space so callers preserve the home icon.
+ * When the stored avatar is absent or invalid, falls back deterministically from
+ * `commodoreAvatarKey(commodoreId)` — matching Console's `resolveMongleLook`.
+ */
+export function resolveSpaceAvatar(
+  space: DesktopBrowserChromeSpace | null | undefined,
+): ResolvedSpaceAvatar | null {
+  if (!space || space.kind !== "commodore") return null;
+  const commodoreId = commodoreOfBrowserSpace(space.id);
+  const sanitized = sanitizeDesktopBrowserSpaceAvatar(space.avatar, space.id);
+  if (sanitized) {
+    return {
+      commodoreId,
+      base: sanitized.base,
+      tone: sanitized.tone,
+      promoted: isPromotedBaseId(sanitized.base),
+      fallback: false,
+    };
+  }
+  const base = fallbackMongleBase(commodoreAvatarKey(commodoreId ?? space.id));
+  return {
+    commodoreId,
+    base,
+    tone: null,
+    promoted: false,
+    fallback: true,
+  };
 }
 
 export function hostOf(url: string): string {
@@ -115,6 +172,7 @@ export interface AddressBarModel {
   readonly spaceDisplayName: string;
   readonly spaceInitialText: string;
   readonly spaceHueDeg: number;
+  readonly spaceAvatar: ResolvedSpaceAvatar | null;
   readonly spaceDisabled: boolean;
   readonly elsewhere: boolean;
   readonly needsYou: boolean;
@@ -407,6 +465,7 @@ export function deriveAddressBarModel(state: ChromeSnapshot, t: ChromeTranslator
     spaceDisplayName: name,
     spaceInitialText: spaceInitial(name),
     spaceHueDeg: spaceHue(state.spaceId),
+    spaceAvatar: resolveSpaceAvatar(space),
     spaceDisabled: chrome === null,
     elsewhere: elsewhere || needsYou,
     needsYou,
@@ -422,6 +481,8 @@ export function deriveAddressBarModel(state: ChromeSnapshot, t: ChromeTranslator
 export interface TabRowModel {
   readonly id: string;
   readonly title: string;
+  /** V1: 같은 제목 탭이 둘 이상일 때만 붙는 고정 구분표(예: "탭 1" / "Tab 1"). 유일한 제목이면 null. */
+  readonly disambiguator: string | null;
   readonly tooltip: string;
   readonly favicon: string | null;
   readonly active: boolean;
@@ -451,7 +512,11 @@ export interface TabStripModel {
   readonly tabs: readonly TabRowModel[];
 }
 
-export function deriveTabStripModel(state: ChromeSnapshot, t: ChromeTranslator): TabStripModel {
+export function deriveTabStripModel(
+  state: ChromeSnapshot,
+  t: ChromeTranslator,
+  registry: StableTabNumberRegistry = defaultTabNumberRegistry,
+): TabStripModel {
   const chrome = state.chrome;
   const horizontal = state.orientation === "horizontal";
   const viewLocked = isChromeViewLocked(state.viewOnly);
@@ -460,10 +525,14 @@ export function deriveTabStripModel(state: ChromeSnapshot, t: ChromeTranslator):
   const name = spaceName(t, space);
   const shownDriving = space?.driving === true && space.control !== "user";
   const agentIds = new Set(space?.agentTabIds ?? []);
-  const spaceTabs = chrome ? chrome.tabs.filter((tab) => tab.spaceId === state.spaceId) : [];
+  const allTabs = chrome?.tabs ?? [];
+  const duplicateNumbers = resolveDuplicateTabNumbers(allTabs, registry);
+  const spaceTabs = allTabs.filter((tab) => tab.spaceId === state.spaceId);
 
   const tabs: TabRowModel[] = spaceTabs.map((tab) => {
     const title = tab.title || hostOf(tab.url) || t("newTab");
+    const dupNum = duplicateNumbers.get(tab.id);
+    const disambiguator = dupNum !== undefined ? t("tab.disambiguator", { n: String(dupNum) }) : null;
     const isAgent = agentIds.has(tab.id);
     const active = tab.id === chrome?.activeTabId;
     const closeLocked = viewLocked || (agentLocked && (active || isAgent));
@@ -475,11 +544,16 @@ export function deriveTabStripModel(state: ChromeSnapshot, t: ChromeTranslator):
     const isWorking =
       shownDriving
       && (isAgent || space?.activeAction?.tabId === tab.id || space?.pointer?.tabId === tab.id);
+    const disambiguatorSuffix = disambiguator ? ` · ${disambiguator}` : "";
     const actorSuffix = activeActor ? ` · ${t("tab.workingBy", { actor: activeActor })}` : isAgent ? ` · ${t("space.agentTab")}` : "";
+    // V1: 민감 URL(쿼리 문자열·토큰)을 노출하지 않도록 툴팁에는 호스트만 적는다.
+    const host = hostOf(tab.url);
+    const hostSuffix = host && host !== title ? ` — ${host}` : "";
     return {
       id: tab.id,
       title,
-      tooltip: `${title} — ${tab.url}${actorSuffix}`,
+      disambiguator,
+      tooltip: `${title}${disambiguatorSuffix}${hostSuffix}${actorSuffix}`,
       favicon: isSafeFaviconSrc(tab.favicon) ? tab.favicon : null,
       active,
       loading: tab.loading,
@@ -508,10 +582,68 @@ export function deriveTabStripModel(state: ChromeSnapshot, t: ChromeTranslator):
   };
 }
 
+export interface ControlHandoffModel {
+  readonly requestedTabId: string | null;
+  readonly requestedTabLabel: string | null;
+  /** C1: 인계 요청 탭이 열려 있고 현재 표시 탭과 다를 때만 true. */
+  readonly isDifferentTab: boolean;
+  /** C3: 요청 탭과 같은 사이트(origin)에 열려 있는 다른 탭 수. */
+  readonly sameSiteOtherTabCount: number;
+  /** C3: 같은 사이트 다른 탭이 1개 이상일 때 표시할 로그인 공유 범위 안내 문장. */
+  readonly sameSiteScopeText: string | null;
+}
+
+export function deriveControlHandoffModel(
+  state: Pick<ChromeSnapshot, "chrome">,
+  control: ChromeControl,
+  t: ChromeTranslator,
+  registry: StableTabNumberRegistry = defaultTabNumberRegistry,
+): ControlHandoffModel {
+  const attention = control.holder === "user" ? (control.attention ?? null) : null;
+  const allTabs = state.chrome?.tabs ?? [];
+  const requestedTabId = attention?.tabId ?? null;
+  const requestedTab = requestedTabId ? (allTabs.find((tab) => tab.id === requestedTabId) ?? null) : null;
+  const duplicateNumbers = resolveDuplicateTabNumbers(allTabs, registry);
+  const dupNum = requestedTab ? duplicateNumbers.get(requestedTab.id) : undefined;
+  const disambiguator = dupNum !== undefined ? t("tab.disambiguator", { n: String(dupNum) }) : null;
+  const baseTitle = requestedTab
+    ? (requestedTab.title || hostOf(requestedTab.url) || t("newTab"))
+    : (attention?.tabTitle || null);
+  const requestedTabLabel = baseTitle
+    ? (disambiguator ? `${baseTitle} · ${disambiguator}` : baseTitle)
+    : null;
+  const isDifferentTab = Boolean(requestedTab && state.chrome?.activeTabId !== requestedTab.id);
+  const loginRequest = isLoginHandoffAttention(attention);
+  const hasServerSiteCount = typeof attention?.sameSiteOtherTabCount === "number";
+  const sameSiteOtherTabCount = !loginRequest
+    ? 0
+    : hasServerSiteCount
+      ? attention.sameSiteOtherTabCount!
+      : (requestedTab ? countSameOriginOtherTabs(allTabs, requestedTab.id) : 0);
+  const sameSiteScopeText = sameSiteOtherTabCount <= 0
+    ? null
+    : hasServerSiteCount
+      ? (sameSiteOtherTabCount === 1
+          ? t("control.sameSiteScopeOne")
+          : t("control.sameSiteScope", { count: String(sameSiteOtherTabCount) }))
+      : (sameSiteOtherTabCount === 1
+          ? t("control.sameOriginScopeOne")
+          : t("control.sameOriginScope", { count: String(sameSiteOtherTabCount) }));
+  return {
+    requestedTabId: requestedTab?.id ?? null,
+    requestedTabLabel,
+    isDifferentTab,
+    sameSiteOtherTabCount,
+    sameSiteScopeText,
+  };
+}
+
 export interface EmptyStageModel {
   readonly visible: boolean;
   readonly title: string;
   readonly body: string | null;
+  /** Non-null only for commodore-owned empty stages (local or remote); general notices keep the globe. */
+  readonly commodoreAvatar: ResolvedSpaceAvatar | null;
 }
 
 export function deriveEmptyStageModel(
@@ -523,8 +655,10 @@ export function deriveEmptyStageModel(
   const space = shownSpaceOf(state);
 
   if (state.viewOnly) {
-    if (hasVisibleRemoteFrame) return { visible: false, title: "", body: null };
+    if (hasVisibleRemoteFrame) return { visible: false, title: "", body: null, commodoreAvatar: null };
     const tab = activeTabOf(state);
+    const inRemoteCommodoreEmpty =
+      state.viewOnly.status === "connected" && !tab && space?.kind === "commodore";
     const title = state.viewOnly.status === "unmanaged"
       ? t("viewOnly.unmanaged")
       : state.viewOnly.status === "manager_disconnected"
@@ -534,13 +668,18 @@ export function deriveEmptyStageModel(
           : space?.kind === "commodore"
             ? t("spaces.emptyTitle", { name: spaceName(t, space) })
             : t("viewOnly.noTabs");
-    return { visible: true, title, body: null };
+    return {
+      visible: true,
+      title,
+      body: null,
+      commodoreAvatar: inRemoteCommodoreEmpty ? resolveSpaceAvatar(space) : null,
+    };
   }
 
   // When a managed active tab exists, the native WebContentsView sits over PageArea.
   // Keep PageArea empty so no placeholder bleeds through when the page is emulated smaller than PageArea.
   if (!chrome || (chrome.available && chrome.activeTabId !== null)) {
-    return { visible: false, title: "", body: null };
+    return { visible: false, title: "", body: null, commodoreAvatar: null };
   }
 
   const unavailable = !chrome.available;
@@ -556,7 +695,12 @@ export function deriveEmptyStageModel(
       ? null
       : t("emptyBody");
 
-  return { visible: true, title, body };
+  return {
+    visible: true,
+    title,
+    body,
+    commodoreAvatar: inCommodore ? resolveSpaceAvatar(space) : null,
+  };
 }
 
 export interface EmulatedFrameInPage {

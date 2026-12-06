@@ -15,6 +15,7 @@ import { GlobeGlyph } from "./icons.js";
 import type { ChromeTranslator } from "./messages.js";
 import { deriveEmptyStageModel } from "./model.js";
 import { RemoteFrameStage } from "./RemoteFrameStage.js";
+import { SpaceAvatar } from "./SpaceAvatar.js";
 import type { RemoteFrameSource } from "./types.js";
 
 export interface PageAreaProps {
@@ -50,8 +51,12 @@ export function PageArea({
         <RemoteFrameStage state={state} t={t} actions={actions} remoteFrames={remoteFrames} />
       ) : emptyModel?.visible ? (
         <div className="fc-empty">
-          <span className="fc-empty-glyph">
-            <GlobeGlyph size={28} />
+          <span className={`fc-empty-glyph${emptyModel.commodoreAvatar ? " is-avatar" : ""}`}>
+            {emptyModel.commodoreAvatar ? (
+              <SpaceAvatar avatar={emptyModel.commodoreAvatar} size={36} />
+            ) : (
+              <GlobeGlyph size={28} />
+            )}
           </span>
           <p className="fc-empty-title">{emptyModel.title}</p>
           {emptyModel.body && <p className="fc-empty-body">{emptyModel.body}</p>}

@@ -51,6 +51,8 @@ export function createAvatarRouter(deps: {
   readonly canWrite?: (key: string) => boolean;
   /** 저장이 실제로 모습을 바꾼 뒤에 부른다. 실패해도 쓰기는 이미 끝났으므로 응답을 막지 않는다. */
   readonly afterWrite?: (change: AvatarChange) => void;
+  /** 사령관 아바타가 claim/set으로 실제로 바뀌었을 때 부른다(브라우저 스페이스 투영 갱신 등). */
+  readonly onCommodoreChanged?: () => void;
   readonly store: DurableJsonStore<AvatarStoreData>;
   readonly isAuthorized: (req: http.IncomingMessage) => boolean;
   readonly readJsonBody: <T>(req: http.IncomingMessage) => Promise<T | null>;
@@ -104,6 +106,9 @@ export function createAvatarRouter(deps: {
       res.setHeader(COMPANION_APPEARANCE_INVALIDATED_HEADER, "avatars");
     }
     deps.writeJson(res, 200, { avatars: saved.avatars });
+    if (applied.wrote && applied.commodoreChanged) {
+      try { deps.onCommodoreChanged?.(); } catch { /* 브라우저 스페이스 갱신 알림이 실패해도 저장은 이미 끝났다. */ }
+    }
     if (applied.wrote && admitted.mode === "set") {
       const after = saved.avatars[admitted.key];
       if (after) { try { deps.afterWrite?.({ key: admitted.key, before: applied.before, after }); } catch { /* 말투 교체 알림이 실패해도 저장은 이미 끝났다. */ } }
