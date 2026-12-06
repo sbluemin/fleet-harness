@@ -215,7 +215,11 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
   const [refreshing, setRefreshing] = useState(false);
   const [consolidatingId, setConsolidatingId] = useState<string | null>(null);
   const [consolidateFeedback, setConsolidateFeedback] = useState<ConsolidateFeedbackState | null>(null);
+  const [activeCompareCommodoreId, setActiveCompareCommodoreId] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const compareGridRef = useRef<HTMLDivElement | null>(null);
+  const compareColRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const compareHighlightTimerRef = useRef<number | null>(null);
 
   const commodores = useMemo<readonly ArchiveCommodoreInfo[]>(() => {
     const byId = new Map<string, ArchiveCommodoreInfo>();
@@ -274,6 +278,80 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
     () => sharedTheaters.find((st) => st.theaterId === selectedSharedTheaterId) ?? sharedTheaters[0] ?? null,
     [selectedSharedTheaterId, sharedTheaters],
   );
+
+  // '전체 검색' 사령관 드롭다운은 기억 보유자 우선(건수 내림차순, 동률 시 이름순)으로 정렬한다.
+  const sortedCommodoresForSelect = useMemo(() => {
+    return [...commodores].sort((a, b) => {
+      const countDiff =
+        (memoryByCommodore[b.commodoreId]?.entries.length ?? 0)
+        - (memoryByCommodore[a.commodoreId]?.entries.length ?? 0);
+      if (countDiff !== 0) return countDiff;
+      return a.name.localeCompare(b.name);
+    });
+  }, [commodores, memoryByCommodore]);
+
+  const compareColumns = useMemo(() => {
+    if (!selectedSharedTheater) return [];
+    return selectedSharedTheater.owners.map((owner) => {
+      const state = memoryByCommodore[owner.commodoreId];
+      const entries = state?.entries ?? [];
+      const matched: WorldMemoryEntry[] = [];
+      const others: WorldMemoryEntry[] = [];
+      for (const entry of entries) {
+        if (isEntryRelatedToTheater(entry, selectedSharedTheater)) {
+          matched.push(entry);
+        } else {
+          others.push(entry);
+        }
+      }
+      matched.sort((a, b) => (b.updated || b.created) - (a.updated || a.created));
+      others.sort((a, b) => (b.updated || b.created) - (a.updated || a.created));
+      return { owner, entries, matched, others };
+    });
+  }, [memoryByCommodore, selectedSharedTheater]);
+
+  useEffect(() => {
+    setActiveCompareCommodoreId(null);
+    if (compareHighlightTimerRef.current !== null) {
+      window.clearTimeout(compareHighlightTimerRef.current);
+      compareHighlightTimerRef.current = null;
+    }
+  }, [selectedSharedTheater?.theaterId]);
+
+  useEffect(() => {
+    return () => {
+      if (compareHighlightTimerRef.current !== null) {
+        window.clearTimeout(compareHighlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleJumpToCompareColumn = useCallback((commodoreId: string) => {
+    playDistrictHover();
+    setActiveCompareCommodoreId(commodoreId);
+    if (compareHighlightTimerRef.current !== null) {
+      window.clearTimeout(compareHighlightTimerRef.current);
+    }
+    compareHighlightTimerRef.current = window.setTimeout(() => {
+      setActiveCompareCommodoreId(null);
+      compareHighlightTimerRef.current = null;
+    }, 1800);
+
+    const grid = compareGridRef.current;
+    const col = compareColRefs.current.get(commodoreId);
+    if (!grid || !col) return;
+    const gridRect = grid.getBoundingClientRect();
+    const colRect = col.getBoundingClientRect();
+    const targetTop = Math.max(0, grid.scrollTop + (colRect.top - gridRect.top) - 2);
+    const prefersReducedMotion =
+      typeof window !== "undefined"
+      && typeof window.matchMedia === "function"
+      && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    grid.scrollTo({
+      top: targetTop,
+      behavior: prefersReducedMotion ? "auto" : "smooth",
+    });
+  }, []);
 
   const { allItems, loadedCount, failedCount, branchCounts } = useMemo(() => {
     const items: FlattenedMemoryItem[] = [];
@@ -403,7 +481,7 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
   const toolbarConsolidateTarget =
     selectedCommodoreId !== "all"
       ? commodoreById.get(selectedCommodoreId) ?? null
-      : commodores[0] ?? null;
+      : null;
 
   const feedbackView = consolidateFeedback
     ? resolveFeedbackPresentation(consolidateFeedback, t)
@@ -671,7 +749,7 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
               <option value="all">
                 {t("theWorld.memory.filterCommodoreAll", { count: commodores.length })}
               </option>
-              {commodores.map((c) => {
+              {sortedCommodoresForSelect.map((c) => {
                 const count = memoryByCommodore[c.commodoreId]?.entries.length ?? 0;
                 return (
                   <option key={c.commodoreId} value={c.commodoreId}>
@@ -805,30 +883,63 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
               </div>
 
               {selectedSharedTheater ? (
-                <div className="the-world-memory-compare-grid">
-                  {selectedSharedTheater.owners.map((owner) => {
-                    const state = memoryByCommodore[owner.commodoreId];
-                    const entries = state?.entries ?? [];
-                    const matched: WorldMemoryEntry[] = [];
-                    const others: WorldMemoryEntry[] = [];
-                    for (const entry of entries) {
-                      if (isEntryRelatedToTheater(entry, selectedSharedTheater)) {
-                        matched.push(entry);
-                      } else {
-                        others.push(entry);
-                      }
-                    }
-                    matched.sort((a, b) => (b.updated || b.created) - (a.updated || a.created));
-                    others.sort((a, b) => (b.updated || b.created) - (a.updated || a.created));
-                    const isBusy = consolidatingId === owner.commodoreId;
+                <>
+                  {compareColumns.length >= 2 ? (
+                    <div
+                      className="the-world-memory-compare-summary"
+                      data-testid="world-memory-compare-summary"
+                      role="group"
+                      aria-label={t("theWorld.memory.compareSummaryAria")}
+                    >
+                      {compareColumns.map(({ owner, entries, matched }) => {
+                        const displayCount = showAllCompareEntries ? entries.length : matched.length;
+                        const isActive = activeCompareCommodoreId === owner.commodoreId;
+                        return (
+                          <button
+                            key={owner.commodoreId}
+                            type="button"
+                            className={`the-world-memory-compare-chip${isActive ? " is-active" : ""}`}
+                            data-testid="world-memory-compare-chip"
+                            data-commodore-id={owner.commodoreId}
+                            aria-label={t("theWorld.memory.compareJumpAria", {
+                              name: owner.commodoreName,
+                              matched: matched.length,
+                              total: entries.length,
+                            })}
+                            title={t("theWorld.memory.compareColumnCounts", {
+                              matched: matched.length,
+                              total: entries.length,
+                            })}
+                            onClick={() => handleJumpToCompareColumn(owner.commodoreId)}
+                          >
+                            <span className="the-world-tone-dot" data-tone={owner.villageTone} />
+                            <span>{owner.commodoreName}</span>
+                            <span className="the-world-memory-count-badge">{displayCount}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
 
-                    return (
-                      <section
-                        key={owner.commodoreId}
-                        className="the-world-memory-compare-col"
-                        data-commodore-id={owner.commodoreId}
-                        data-tone={owner.villageTone}
-                      >
+                  <div ref={compareGridRef} className="the-world-memory-compare-grid">
+                    {compareColumns.map(({ owner, entries, matched, others }) => {
+                      const isBusy = consolidatingId === owner.commodoreId;
+                      const isFocused = activeCompareCommodoreId === owner.commodoreId;
+
+                      return (
+                        <section
+                          key={owner.commodoreId}
+                          ref={(node) => {
+                            if (node) {
+                              compareColRefs.current.set(owner.commodoreId, node);
+                            } else {
+                              compareColRefs.current.delete(owner.commodoreId);
+                            }
+                          }}
+                          className={`the-world-memory-compare-col${isFocused ? " is-focused" : ""}`}
+                          data-commodore-id={owner.commodoreId}
+                          data-tone={owner.villageTone}
+                        >
                         <header className="the-world-memory-compare-col-head">
                           <div className="the-world-memory-compare-owner">
                             <span className="the-world-tone-dot" data-tone={owner.villageTone} />
@@ -926,7 +1037,8 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
                       </section>
                     );
                   })}
-                </div>
+                  </div>
+                </>
               ) : null}
             </>
           )}
