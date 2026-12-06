@@ -1,6 +1,6 @@
 /**
- * 원격 미리보기 — 호스트 Desktop이 이미 캡처한 '에이전트가 고른 창 1개'에서 원격 full 시청자가 있을 때만
- * 1초마다 정지 화면 한 장을 뽑아, 서버가 메모리에 최신 1장만 들고 원격 full 화면에 나눠 준다(결정 8cd1a62d).
+ * 원격 미리보기 — 호스트 Desktop이 이미 캡처한 '조작 세션별 창'에서 원격 full 시청자가 있을 때만
+ * 1초마다 정지 화면 한 장을 뽑아, 서버가 메모리에 대상별 최신 1장만 들고 원격 full 화면에 나눠 준다(결정 8cd1a62d).
  * 브라우저 번들과 호스트가 같은 리터럴을 쓰도록 여기 둔다.
  */
 
@@ -51,27 +51,54 @@ export interface RemotePreviewTarget {
 
 /** `computer-preview:state` 프레임. `sending: false`는 컴퓨터 사용 중이지만 호스트가 원격 보내기를 끈 상태다. */
 export interface RemotePreviewState {
+  /** 지금 원격에 내보낼 대상 목록(조작 세션별). */
+  readonly targets: readonly RemotePreviewTarget[];
+  /** 구버전 호환용 단일 대상. 혼입을 막기 위해 대상이 정확히 하나일 때만 채운다. */
   readonly target: RemotePreviewTarget | null;
   readonly sending: boolean;
 }
 
-export function readRemotePreviewState(value: unknown): RemotePreviewState {
-  if (!value || typeof value !== "object") return { target: null, sending: false };
-  const record = value as Record<string, unknown>;
-  const raw = record.target;
-  let target: RemotePreviewTarget | null = null;
-  if (raw && typeof raw === "object") {
-    const t = raw as Record<string, unknown>;
-    if (typeof t.id === "string" && (t.ownerKind === "objective" || t.ownerKind === "commodore") && typeof t.actor === "string") {
-      target = {
-        id: t.id,
-        ownerKind: t.ownerKind,
-        objectiveId: typeof t.objectiveId === "string" ? t.objectiveId : null,
-        commodoreId: typeof t.commodoreId === "string" ? t.commodoreId : null,
-        actor: t.actor,
-        ...(t.minimized === true ? { minimized: true as const } : {}),
-      };
-    }
+function readRemotePreviewTarget(raw: unknown): RemotePreviewTarget | null {
+  if (!raw || typeof raw !== "object") return null;
+  const t = raw as Record<string, unknown>;
+  if (
+    typeof t.id !== "string" ||
+    t.id.length === 0 ||
+    (t.ownerKind !== "objective" && t.ownerKind !== "commodore") ||
+    typeof t.actor !== "string"
+  ) {
+    return null;
   }
-  return { target, sending: record.sending === true };
+  return {
+    id: t.id,
+    ownerKind: t.ownerKind,
+    objectiveId: typeof t.objectiveId === "string" ? t.objectiveId : null,
+    commodoreId: typeof t.commodoreId === "string" ? t.commodoreId : null,
+    actor: t.actor,
+    ...(t.minimized === true ? { minimized: true as const } : {}),
+  };
+}
+
+export function readRemotePreviewState(value: unknown): RemotePreviewState {
+  if (!value || typeof value !== "object") return { targets: [], target: null, sending: false };
+  const record = value as Record<string, unknown>;
+  const targets: RemotePreviewTarget[] = [];
+  const seen = new Set<string>();
+  if (Array.isArray(record.targets)) {
+    for (const item of record.targets) {
+      const parsed = readRemotePreviewTarget(item);
+      if (parsed && !seen.has(parsed.id)) {
+        seen.add(parsed.id);
+        targets.push(parsed);
+      }
+    }
+  } else {
+    const legacy = readRemotePreviewTarget(record.target);
+    if (legacy) targets.push(legacy);
+  }
+  return {
+    targets,
+    target: targets.length === 1 ? targets[0]! : null,
+    sending: record.sending === true,
+  };
 }

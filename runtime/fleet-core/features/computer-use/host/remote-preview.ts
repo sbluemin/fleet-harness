@@ -15,13 +15,13 @@ import {
 } from "@fleet-console/protocol/features/computer-use/shared/remote-preview";
 
 /**
- * 원격 미리보기의 호스트 쪽 — 최신 정지 화면 1장과 그것을 기다리는 원격 full 세션들.
+ * 원격 미리보기의 호스트 쪽 — 대상(조작 세션+창)별 최신 정지 화면 1장과 그것을 기다리는 원격 full 세션들.
  *
  * 노출 범위를 이 객체가 지킨다(결정 8cd1a62d):
- * - 장은 메모리에만 있고 최신 1장뿐이다. 디스크에 쓰지 않는다.
- * - 보여 줄 대상이 없거나 바뀌었거나 호스트가 보내기를 끄면 그 즉시 장을 버리고 기다리던 요청을 끝낸다.
- * - 받아 가는 세션이 없으면 장을 받지도 들고 있지도 않는다. 호스트는 시청자 수(0/1+)를 보고 뽑기를 멈춘다.
- * - 한 세션은 기다리는 요청 하나만 가진다(새 요청이 앞 요청을 밀어낸다). 서로 다른 세션은 상한까지만.
+ * - 장은 메모리에만 있고 대상별 최신 1장뿐이다. 디스크에 쓰지 않는다.
+ * - 대상이 사라지거나 호스트가 보내기를 끄면 해당 대상의 장만 즉시 버리고 기다리던 요청을 끝낸다.
+ * - 받아 가는 세션이 없는 대상은 장을 받지도 들고 있지도 않는다. 호스트는 시청자 수(0/1+)를 보고 뽑기를 멈춘다.
+ * - 한 세션은 대상마다 기다리는 요청 하나만 가진다(같은 대상의 새 요청이 앞 요청을 밀어낸다). 서로 다른 세션은 상한까지만.
  */
 
 /** 동시에 받아 갈 수 있는 서로 다른 원격 세션 수. 원격 full은 보통 하나지만 다시 붙는 사이의 겹침을 견딘다. */
@@ -54,6 +54,14 @@ interface Waiter {
   readonly timer: ReturnType<typeof setTimeout>;
 }
 
+interface TargetSlot {
+  target: RemotePreviewTarget;
+  frame: RemotePreviewFrame | null;
+  seq: number;
+  readonly waiters: Map<string, Waiter>;
+  readonly seen: Map<string, number>;
+}
+
 export interface RemotePreviewHubOptions {
   /** 시청 세션 수가 바뀔 때. 호스트 Desktop에 알려 뽑기를 켜고 끈다. */
   readonly onViewersChanged: (count: number) => void;
@@ -66,12 +74,8 @@ export interface RemotePreviewHubOptions {
 export class RemotePreviewHub {
   readonly #options: RemotePreviewHubOptions;
   readonly #now: () => number;
-  #target: RemotePreviewTarget | null = null;
+  #slots = new Map<string, TargetSlot>();
   #sending = false;
-  #frame: RemotePreviewFrame | null = null;
-  #seq = 0;
-  readonly #waiters = new Map<string, Waiter>();
-  readonly #seen = new Map<string, number>();
   #count = 0;
   #sweep: ReturnType<typeof setTimeout> | null = null;
 
@@ -82,7 +86,12 @@ export class RemotePreviewHub {
 
   /** 원격 full 구독자에게 보낼 상태. 대상이 없으면 보내기 여부도 의미가 없어 false다. */
   state(): RemotePreviewState {
-    return { target: this.#target, sending: this.#target !== null && this.#sending };
+    const targets = [...this.#slots.values()].map((slot) => slot.target);
+    return {
+      targets,
+      target: targets.length === 1 ? targets[0]! : null,
+      sending: targets.length > 0 && this.#sending,
+    };
   }
 
   viewers(): number {
@@ -95,56 +104,92 @@ export class RemotePreviewHub {
   }
 
   /** 지금 들고 있는 장 — 테스트와 진단용. 원격 응답은 watch()만 쓴다. */
-  frame(): RemotePreviewFrame | null {
-    return this.#frame;
+  frame(targetId?: string): RemotePreviewFrame | null {
+    if (targetId !== undefined) return this.#slots.get(targetId)?.frame ?? null;
+    if (this.#slots.size === 1) return this.#slots.values().next().value?.frame ?? null;
+    return null;
   }
 
   /**
-   * 캡처 대상·호스트 설정이 바뀔 때마다 부른다. 대상 id가 바뀌거나 사라지거나 보내기가 꺼지면 장을 버리고
-   * 기다리던 요청을 끝낸다. 원격에 보낼 상태가 달라졌으면 true.
+   * 캡처 대상 목록·호스트 설정이 바뀔 때마다 부른다. 목록에서 빠진 대상은 그 대상의 장과 대기 요청만
+   * 독립적으로 정리한다. 보내기가 꺼지면 모든 대상의 장과 대기 요청을 끝낸다. 원격에 보낼 상태가 달라졌으면 true.
    */
-  update(target: RemotePreviewTarget | null, sending: boolean): boolean {
+  update(targets: readonly RemotePreviewTarget[] | RemotePreviewTarget | null, sending: boolean): boolean {
     const before = JSON.stringify(this.state());
-    const targetChanged = (this.#target?.id ?? null) !== (target?.id ?? null);
-    this.#target = target;
+    const list = targets === null ? [] : Array.isArray(targets) ? targets : [targets];
+    const nextById = new Map<string, RemotePreviewTarget>();
+    for (const item of list) {
+      if (!nextById.has(item.id)) nextById.set(item.id, item);
+    }
     this.#sending = sending;
-    if (targetChanged || !this.#available()) this.#end();
+    for (const [id, slot] of this.#slots) {
+      if (!nextById.has(id)) {
+        this.#endSlot(slot);
+        this.#slots.delete(id);
+      }
+    }
+    const ordered = new Map<string, TargetSlot>();
+    for (const [id, nextTarget] of nextById) {
+      const existing = this.#slots.get(id);
+      if (existing) {
+        existing.target = nextTarget;
+        ordered.set(id, existing);
+      } else {
+        ordered.set(id, { target: nextTarget, frame: null, seq: 0, waiters: new Map(), seen: new Map() });
+      }
+    }
+    this.#slots = ordered;
+    if (!this.#sending || this.#slots.size === 0) {
+      for (const slot of this.#slots.values()) this.#endSlot(slot);
+    }
+    this.#recount();
     return JSON.stringify(this.state()) !== before;
   }
 
-  /** 호스트 Desktop이 올린 장. 지금 대상의 장이고, 보내기가 켜져 있고, 받아 갈 세션이 있을 때만 받는다. */
+  /** 호스트 Desktop이 올린 장. 활성 대상의 장이고, 보내기가 켜져 있고, 그 대상을 받아 갈 세션이 있을 때만 받는다. */
   accept(targetId: string, jpeg: Buffer): RemotePreviewAccept {
-    if (this.#target === null) return "no_target";
-    if (this.#target.id !== targetId) return "stale_target";
+    if (this.#slots.size === 0) return "no_target";
+    const slot = this.#slots.get(targetId);
+    if (!slot) return "stale_target";
     if (!this.#sending) return "not_sending";
-    if (this.#count === 0) return "no_viewers";
-    const frame: RemotePreviewFrame = { targetId, seq: ++this.#seq, at: this.#now(), jpeg };
-    this.#frame = frame;
+    this.#recount();
+    if (slot.waiters.size === 0 && slot.seen.size === 0) return "no_viewers";
+    const frame: RemotePreviewFrame = { targetId, seq: ++slot.seq, at: this.#now(), jpeg };
+    slot.frame = frame;
     const now = this.#now();
-    for (const [session, waiter] of this.#waiters) {
+    for (const [session, waiter] of slot.waiters) {
       if (waiter.afterSeq >= frame.seq) continue;
-      this.#waiters.delete(session);
+      slot.waiters.delete(session);
       clearTimeout(waiter.timer);
-      this.#seen.set(session, now);
+      slot.seen.set(session, now);
       waiter.resolve({ kind: "frame", frame });
     }
     this.#recount();
     return "ok";
   }
 
-  /** 원격 full 세션 하나가 `afterSeq` 보다 새 장을 기다린다. `signal`이 끊기면(응답 닫힘) 기다림을 거둔다. */
-  watch(session: string, afterSeq: number, signal?: AbortSignal): Promise<RemotePreviewWatch> {
-    if (!this.#available()) return Promise.resolve({ kind: "unavailable" });
+  /**
+   * 원격 full 세션 하나가 지정 대상의 `afterSeq` 보다 새 장을 기다린다.
+   * `targetId`가 없는 구버전 요청은 활성 대상이 정확히 하나일 때만 혼입 없이 그 대상으로 연결한다.
+   */
+  watch(session: string, targetId: string | null, afterSeq: number, signal?: AbortSignal): Promise<RemotePreviewWatch> {
+    if (!this.#sending) return Promise.resolve({ kind: "unavailable" });
+    const slot = targetId !== null
+      ? (this.#slots.get(targetId) ?? null)
+      : (this.#slots.size === 1 ? (this.#slots.values().next().value ?? null) : null);
+    if (!slot) return Promise.resolve({ kind: "unavailable" });
     const active = this.#activeSessions();
-    if (!active.has(session) && active.size >= (this.#options.maxSessions ?? REMOTE_PREVIEW_MAX_SESSIONS)) return Promise.resolve({ kind: "busy" });
-    this.#seen.set(session, this.#now());
-    const previous = this.#waiters.get(session);
+    if (!active.has(session) && active.size >= (this.#options.maxSessions ?? REMOTE_PREVIEW_MAX_SESSIONS)) {
+      return Promise.resolve({ kind: "busy" });
+    }
+    slot.seen.set(session, this.#now());
+    const previous = slot.waiters.get(session);
     if (previous) {
-      this.#waiters.delete(session);
+      slot.waiters.delete(session);
       clearTimeout(previous.timer);
       previous.resolve({ kind: "superseded" });
     }
-    const frame = this.#frame;
+    const frame = slot.frame;
     if (frame && frame.seq > afterSeq) {
       this.#recount();
       return Promise.resolve({ kind: "frame", frame });
@@ -158,73 +203,80 @@ export class RemotePreviewHub {
         resolve(result);
       };
       const onAbort = () => {
-        if (this.#waiters.get(session)?.resolve !== finish) return;
-        this.#waiters.delete(session);
+        if (slot.waiters.get(session)?.resolve !== finish) return;
+        slot.waiters.delete(session);
         clearTimeout(timer);
-        this.#seen.set(session, this.#now());
+        slot.seen.set(session, this.#now());
         finish({ kind: "ended" });
         this.#recount();
       };
       const timer = setTimeout(() => {
-        if (this.#waiters.get(session)?.resolve !== finish) return;
-        this.#waiters.delete(session);
-        this.#seen.set(session, this.#now());
+        if (slot.waiters.get(session)?.resolve !== finish) return;
+        slot.waiters.delete(session);
+        slot.seen.set(session, this.#now());
         finish({ kind: "timeout" });
         this.#recount();
       }, this.#options.waitMs ?? REMOTE_PREVIEW_WAIT_MS);
-      this.#waiters.set(session, { afterSeq, resolve: finish, timer });
+      slot.waiters.set(session, { afterSeq, resolve: finish, timer });
       if (signal?.aborted) onAbort();
       else signal?.addEventListener("abort", onAbort, { once: true });
       this.#recount();
     });
   }
 
-  /** 세션이 끝났다(회수·만료). 그 세션의 기다림과 시청 흔적을 바로 지운다. */
+  /** 세션이 끝났다(회수·만료). 그 세션의 모든 대상 대기·시청 흔적을 바로 지운다. */
   forgetSession(session: string): void {
-    const waiter = this.#waiters.get(session);
-    if (waiter) {
-      this.#waiters.delete(session);
-      clearTimeout(waiter.timer);
-      waiter.resolve({ kind: "ended" });
+    for (const slot of this.#slots.values()) {
+      const waiter = slot.waiters.get(session);
+      if (waiter) {
+        slot.waiters.delete(session);
+        clearTimeout(waiter.timer);
+        waiter.resolve({ kind: "ended" });
+      }
+      slot.seen.delete(session);
     }
-    this.#seen.delete(session);
     this.#recount();
   }
 
   dispose(): void {
-    this.#end();
+    for (const slot of this.#slots.values()) this.#endSlot(slot);
+    this.#slots.clear();
+    this.#recount();
     if (this.#sweep) clearTimeout(this.#sweep);
     this.#sweep = null;
   }
 
-  #available(): boolean {
-    return this.#target !== null && this.#sending;
-  }
-
-  /** 장을 버리고 모든 기다림을 끝낸다. 시청 흔적도 지워 호스트가 곧바로 뽑기를 멈추게 한다. */
-  #end(): void {
-    this.#frame = null;
-    for (const waiter of this.#waiters.values()) {
+  /** 한 대상의 장을 버리고 기다림·시청 흔적을 끝낸다. */
+  #endSlot(slot: TargetSlot): void {
+    slot.frame = null;
+    for (const waiter of slot.waiters.values()) {
       clearTimeout(waiter.timer);
       waiter.resolve({ kind: "ended" });
     }
-    this.#waiters.clear();
-    this.#seen.clear();
-    this.#recount();
+    slot.waiters.clear();
+    slot.seen.clear();
   }
 
   #activeSessions(): Set<string> {
     const now = this.#now();
     const grace = this.#options.graceMs ?? REMOTE_PREVIEW_WATCH_GRACE_MS;
-    for (const [session, at] of this.#seen) {
-      if (!this.#waiters.has(session) && now - at >= grace) this.#seen.delete(session);
+    const active = new Set<string>();
+    for (const slot of this.#slots.values()) {
+      for (const [session, at] of slot.seen) {
+        if (!slot.waiters.has(session) && now - at >= grace) slot.seen.delete(session);
+      }
+      for (const session of slot.waiters.keys()) active.add(session);
+      for (const session of slot.seen.keys()) active.add(session);
     }
-    return new Set([...this.#waiters.keys(), ...this.#seen.keys()]);
+    return active;
   }
 
   #recount(): void {
-    const count = this.#activeSessions().size;
-    if (count === 0) this.#frame = null;
+    const active = this.#activeSessions();
+    for (const slot of this.#slots.values()) {
+      if (slot.waiters.size === 0 && slot.seen.size === 0) slot.frame = null;
+    }
+    const count = active.size;
     if (count !== this.#count) {
       this.#count = count;
       this.#options.onViewersChanged(count);
@@ -238,7 +290,11 @@ export class RemotePreviewHub {
     this.#sweep = null;
     const grace = this.#options.graceMs ?? REMOTE_PREVIEW_WATCH_GRACE_MS;
     let earliest = Number.POSITIVE_INFINITY;
-    for (const [session, at] of this.#seen) if (!this.#waiters.has(session)) earliest = Math.min(earliest, at + grace);
+    for (const slot of this.#slots.values()) {
+      for (const [session, at] of slot.seen) {
+        if (!slot.waiters.has(session)) earliest = Math.min(earliest, at + grace);
+      }
+    }
     if (!Number.isFinite(earliest)) return;
     this.#sweep = setTimeout(() => { this.#sweep = null; this.#recount(); }, Math.max(1, earliest - this.#now()));
     this.#sweep.unref?.();
@@ -284,7 +340,7 @@ export interface RemotePreviewRouteDeps {
   readonly withSecurityHeaders: (headers: http.OutgoingHttpHeaders) => http.OutgoingHttpHeaders;
   /** 상태를 읽기 전에 캡처 대상·설정에 맞춘다(서버의 syncRemotePreview). */
   readonly refresh?: () => void;
-  readonly captureTarget: () => (ComputerUseWindowIdentity & { readonly id: string; readonly offscreen: boolean | null }) | null;
+  readonly captureTarget: (targetId: string) => (ComputerUseWindowIdentity & { readonly id: string; readonly offscreen: boolean | null }) | null;
   readonly captureStill: (target: ComputerUseWindowIdentity, signal: AbortSignal) => Promise<Buffer | null>;
 }
 
@@ -292,7 +348,7 @@ const TARGET_ID = /^[A-Za-z0-9-]{1,64}$/u;
 
 export function createRemotePreviewRouter(deps: RemotePreviewRouteDeps): (ctx: { readonly req: http.IncomingMessage; readonly res: http.ServerResponse; readonly pathname: string }) => Promise<boolean> {
   const { hub, writeJson } = deps;
-  let stillInFlight = false;
+  const stillInFlight = new Set<string>();
   return async ({ req, res, pathname }) => {
     if (pathname === DESKTOP_REMOTE_PREVIEW_FRAME_PATH || pathname === DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH) {
       if (!deps.isLoopbackListener(req)) { writeJson(res, 404, { error: "not_found" }); return true; }
@@ -303,19 +359,19 @@ export function createRemotePreviewRouter(deps: RemotePreviewRouteDeps): (ctx: {
       if (pathname === DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH) {
         res.setHeader("Cache-Control", "no-store");
         if (!targetId || !TARGET_ID.test(targetId) || params.size !== 1) { writeJson(res, 400, { error: "invalid_request" }); return true; }
-        const candidate = deps.captureTarget();
+        const candidate = deps.captureTarget(targetId);
         let jpeg: Buffer | null = null;
-        if (!stillInFlight && candidate?.id === targetId && candidate.offscreen === true) {
+        if (!stillInFlight.has(targetId) && candidate?.id === targetId && candidate.offscreen === true) {
           const controller = new AbortController();
           const abort = () => controller.abort();
           res.once("close", abort);
-          stillInFlight = true;
+          stillInFlight.add(targetId);
           try {
             const captured = await deps.captureStill(candidate, controller.signal);
-            const current = deps.captureTarget();
+            const current = deps.captureTarget(targetId);
             if (!controller.signal.aborted && current?.id === targetId && current.offscreen === true) jpeg = captured;
           } finally {
-            stillInFlight = false;
+            stillInFlight.delete(targetId);
             res.off("close", abort);
           }
         }
@@ -352,12 +408,18 @@ export function createRemotePreviewRouter(deps: RemotePreviewRouteDeps): (ctx: {
         writeJson(res, 200, hub.state());
         return true;
       }
-      const raw = Number(new URL(req.url ?? "/", "http://localhost").searchParams.get(REMOTE_PREVIEW_AFTER_PARAM) ?? "0");
+      const params = new URL(req.url ?? "/", "http://localhost").searchParams;
+      const rawTarget = params.get(REMOTE_PREVIEW_TARGET_PARAM);
+      if (rawTarget !== null && !TARGET_ID.test(rawTarget)) {
+        writeJson(res, 400, { error: "invalid_target" });
+        return true;
+      }
+      const raw = Number(params.get(REMOTE_PREVIEW_AFTER_PARAM) ?? "0");
       const afterSeq = Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : 0;
       const controller = new AbortController();
       const abort = () => controller.abort();
       res.once("close", abort);
-      const result = await hub.watch(session.handle, afterSeq, controller.signal);
+      const result = await hub.watch(session.handle, rawTarget, afterSeq, controller.signal);
       res.off("close", abort);
       if (res.writableEnded || res.destroyed) return true;
       if (result.kind === "frame") {
