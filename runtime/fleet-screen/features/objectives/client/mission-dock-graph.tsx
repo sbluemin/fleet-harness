@@ -63,7 +63,7 @@ function easeSpring(t: number): number {
 }
 
 function restingOpacity(state: MissionDockVisualState): number {
-  if (state === "blocked") return 0.62;
+  if (state === "blocked") return 0.84;
   if (state === "unplaced") return 0.78;
   return 1;
 }
@@ -320,7 +320,7 @@ export function MissionDockGraph({ objective, direction, controls, language, act
         const kept = old.filter((entry) => !activeIds.has(entry.mission.id) && !removedEntries.some((next) => next.mission.id === entry.mission.id));
         return [...kept, ...removedEntries];
       });
-    } else if (exitDur === 0) {
+    } else if (objectiveChanged || motionMode === "none") {
       setExiting((old) => (old.length > 0 ? [] : old));
     } else {
       setExiting((old) => {
@@ -338,6 +338,9 @@ export function MissionDockGraph({ objective, direction, controls, language, act
       const prev = renderedNodesRef.current.get(mission.id);
 
       if (moveDur <= 0) {
+        // 같은 보드 사건의 두 번째 알림(명부·활동 수화)이 진행 중인 이동을 끝 위치로 건너뛰게 하지 않는다.
+        const pending = animTracksRef.current.get(mission.id)?.to;
+        if (motionMode !== "none" && pending && pending.x === to.x && pending.y === to.y && pending.w === to.w && pending.h === to.h && pending.scale === to.scale && pending.opacity === to.opacity) continue;
         animTracksRef.current.delete(mission.id);
         renderedNodesRef.current.set(mission.id, to);
         const el = nodeElsRef.current.get(mission.id);
@@ -542,7 +545,6 @@ export function MissionDockGraph({ objective, direction, controls, language, act
           else nodeElsRef.current.delete(mission.id);
         }}
         type="button"
-        role="listitem"
         data-mission-id={mission.id}
         data-mission-index={index}
         data-mission-state={state}
@@ -661,7 +663,7 @@ export function MissionDockGraph({ objective, direction, controls, language, act
 
           <div
             className="objectives-mission-dock-nodes"
-            role="list"
+            role="group"
             aria-label={t("objectives.graph.dock.listAria")}
           >
             {objective.missions.map((mission, idx) => renderNode(

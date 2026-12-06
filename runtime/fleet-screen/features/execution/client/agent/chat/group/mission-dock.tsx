@@ -52,7 +52,7 @@ const LIMITS = {
   minChatWidth: 340,
   minChatHeight: 200,
   minCompactChatHeight: 140,
-  sideDockMinWidth: 560,
+  separatorAllowance: 18,
   stepPx: 16,
   shiftStepPx: 48,
 } as const;
@@ -125,7 +125,7 @@ function parsePrefs(raw: string | null): MissionDockPrefs {
 function axisBounds(placement: "side" | "bottom", width: number, height: number, compact: boolean): AxisBounds {
   if (placement === "side") {
     const min = LIMITS.minVerticalWidth;
-    const max = width > 0 ? Math.max(min, Math.min(LIMITS.maxVerticalWidth, Math.floor(width - LIMITS.minChatWidth))) : LIMITS.maxVerticalWidth;
+    const max = width > 0 ? Math.max(min, Math.min(LIMITS.maxVerticalWidth, Math.floor(width - LIMITS.minChatWidth - LIMITS.separatorAllowance))) : LIMITS.maxVerticalWidth;
     return { min, max };
   }
   const min = compact ? LIMITS.minCompactHorizontalHeight : LIMITS.minHorizontalHeight;
@@ -210,7 +210,9 @@ export function MissionDockSplit({
     if (!el) return;
     const measure = () => {
       const rect = el.getBoundingClientRect();
-      const width = Math.round(rect.width);
+      // 레일 예약 여백은 본문과 그래프가 나누는 공간이 아니다.
+      const inset = getComputedStyle(el);
+      const width = Math.round(rect.width - (parseFloat(inset.paddingLeft) || 0) - (parseFloat(inset.paddingRight) || 0));
       const height = Math.round(rect.height);
       setSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
     };
@@ -222,7 +224,7 @@ export function MissionDockSplit({
   }, []);
 
   const isPhone = compact || docMobile;
-  const isNarrow = size.width > 0 && size.width < LIMITS.sideDockMinWidth;
+  const isNarrow = size.width > 0 && size.width < LIMITS.minChatWidth + LIMITS.minVerticalWidth + LIMITS.separatorAllowance;
   const placement: "side" | "bottom" = isPhone || isNarrow || prefs.direction === "horizontal" ? "bottom" : "side";
   // 데스크톱 좁은 창에서 자동 스택돼도 실제 우측 레일은 보이므로 칩 영역을 계속 비운다.
   const effectiveReserveRail = !isPhone && reserveRail;
@@ -265,8 +267,7 @@ export function MissionDockSplit({
 
   const onResizerPointerDown = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
-    const rect = splitRef.current?.getBoundingClientRect();
-    const liveBounds = axisBounds(placement, rect ? Math.round(rect.width) : size.width, rect ? Math.round(rect.height) : size.height, isPhone);
+    const liveBounds = axisBounds(placement, size.width, size.height, isPhone);
     const snapshot = prefsRef.current;
     const startVal = placement === "side"
       ? clamp(snapshot.verticalWidth, liveBounds.min, liveBounds.max)
