@@ -1204,9 +1204,17 @@
   margin-bottom: 4px;
 }
 
+.quota-hover-card__row-top--solo {
+  margin-bottom: 0;
+}
+
 .quota-hover-card__label {
   color: var(--text-secondary);
   font-size: var(--t-xs);
+}
+
+.quota-hover-card__spend {
+  font-variant-numeric: tabular-nums;
 }
 
 .quota-hover-card__val {
@@ -1388,8 +1396,28 @@
 .quota-signin-close { border: 0; background: transparent; color: var(--text-secondary); font: inherit; min-width: 32px; min-height: 32px; cursor: pointer; }
 .quota-signin-note { margin: 0; padding: 8px 16px 16px; color: var(--text-primary); }
 
-/* 지출 — 한도 미터와 같은 형상(주간 라벨·막대·퍼센트·리셋)에 금액 줄 하나를 더한다.
-   QuotaWindow가 아니므로 windows에 싣지 않지만, 그림은 .quota-meter를 그대로 쓴다. */
+/* 지출 — 예산이 있으면 금액·막대·퍼센트를 한 줄로 요약하고, 미설정이면 금액만 한 줄로 둔다.
+   QuotaWindow가 아니므로 windows에 싣지 않지만, 심각도와 막대는 .quota-meter 채널을 공유한다. */
+.quota-meter--spend {
+  grid-template-columns: auto minmax(48px, 1fr) 32px;
+  gap: 8px;
+}
+
+.quota-meter--spend-only {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.quota-meter--spend .quota-meter__amount {
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .quota-budget {
   display: flex;
   flex-wrap: wrap;

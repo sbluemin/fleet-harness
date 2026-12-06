@@ -12,8 +12,7 @@
  *
  * Carbon은 "through November 30, 2026 / starting December 1, 2026"으로 2026-12-01부터
  * 정확히 2배가 된다. 전환 시각의 시간대는 문서에 없어 **America/Los_Angeles 자정**을 쓴다 —
- * 주 경계(`spendWeekBounds`)와 같은 시간대이고, Google이 유일하게 시간대를 명시한 리셋 기준
- * (rate-limits의 RPD "midnight Pacific time")과도 같다.
+ * Google이 유일하게 시간대를 명시한 리셋 기준(rate-limits의 RPD "midnight Pacific time")과 같다.
  *
  * Contributor(초대제 private preview) 단가는 초대받은 계정에만 적용되어 플릿이 티어를 알 수
  * 없으므로 표에 넣지 않는다(Neon은 Contributor 표가 없다). Hydrogen은 Free tier가 있지만
@@ -48,7 +47,7 @@ export interface GeminiTokenPrice {
 }
 
 const PICO_USD_SCALE = 10n ** 12n;
-const MAX_BUDGET_PICO_USD = 10n ** 21n; // $1,000,000,000 — 입력 상한(사람이 넣는 주 예산)
+const MAX_BUDGET_PICO_USD = 10n ** 21n; // $1,000,000,000 — 입력 상한(사람이 넣는 예산)
 
 /**
  * serviceTier 원문 → 단가 tier. 없거나 모르는 값은 standard로 센다(가장 흔한 경로이고,
@@ -161,8 +160,7 @@ export function picoUsdFromUsd(value: string): bigint | undefined {
 }
 
 /**
- * 사람이 넣은 주 예산 → 저장 형식(USD 십진 문자열). 0 이하·숫자 아님·상한 초과는 undefined다.
- * 예산은 주마다 반복되는 하나의 값이라 주 키와 함께 저장하지 않는다.
+ * 사람이 넣은 예산 상한 → 저장 형식(USD 십진 문자열). 0 이하·숫자 아님·상한 초과는 undefined다.
  */
 export function normalizeBudgetUsd(value: unknown): string | undefined {
   if (typeof value !== "string" && typeof value !== "number") return undefined;
@@ -180,11 +178,10 @@ export function budgetUsedPercent(spentPicoUsd: bigint, budgetPicoUsd: bigint): 
 }
 
 /**
- * America/Los_Angeles 기준 주 경계 — 월요일 00:00에 시작해 다음 월요일 00:00에 리셋한다.
+ * 레거시 v1 주별 원장을 v2 누적 원장으로 1회 승계할 때 전환 시점의 주 키·경계를 구한다.
  *
- * 사람 결정(A1): 주 경계는 월요일 00:00 America/Los_Angeles이며, 기존 월 경계와 같은 시간대다.
- * 키는 그 주 월요일의 달력 날짜("2026-11-16")라 달 키("2026-11")와 구별되고, 사전순이 곧 시간순이다.
- * 로케일별 주 시작 요일(Intl의 firstDay)은 쓰지 않는다 — 이 값은 표시 형식이 아니라 제품 계약이다.
+ * 기존 v1 주 경계는 America/Los_Angeles 월요일 00:00 시작·다음 월요일 00:00 리셋이었고,
+ * 키는 그 주 월요일의 달력 날짜("2026-11-16")다. 현재 누적 원장(v2)은 주 경계를 쓰지 않는다.
  */
 export function spendWeekBounds(at: number): { readonly key: string; readonly periodStart: number; readonly resetsAt: number } {
   const parts = LA_DATE_FORMAT.formatToParts(new Date(at));

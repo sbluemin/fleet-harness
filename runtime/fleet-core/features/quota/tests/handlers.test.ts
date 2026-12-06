@@ -17,9 +17,9 @@ import {
   type AntigravityQuotaCacheStore,
 } from "../host/antigravity-cache.js";
 import { createQuotaFeature } from "../host/index.js";
-import { handleAntigravityRefresh, handleConnect, handleProviderLogin, handleSummary } from "../host/handlers.js";
+import { handleAntigravityRefresh, handleConnect, handleProviderLogin, handleSpendBudget, handleSummary } from "../host/handlers.js";
 import { PROVIDER_ORDER_DEFAULT, sanitizeProviderOrder, shiftProviderOrder } from "@fleet-console/protocol/features/quota/shared/provider-order";
-import type { LoginGateway, SettingsSerializer } from "../host/handlers.js";
+import type { LoginGateway, SettingsSerializer, SpendBudgetGateway } from "../host/handlers.js";
 
 function createSerializer(): SettingsSerializer {
   let chain = Promise.resolve();
@@ -130,6 +130,25 @@ describe("quota route handlers", () => {
     await handleProviderLogin(allowed.req, allowed.res, allowed.ctx, "xai", "logout", gateway, allowed.service);
     expect(gateway.call).toHaveBeenCalledWith("xai", "logout", { body: {} });
     expect(allowed.writes[0]?.status).toBe(200);
+  });
+
+  it("forwards budget saves and clears to the gateway and returns the refreshed summary", async () => {
+    const gateway = { setBudget: vi.fn(async () => ({ status: 200, payload: { ok: true } })) } satisfies SpendBudgetGateway;
+    for (const [provider, body] of [
+      ["gemini", { usd: "10" }],
+      ["anthropic", { usd: null }],
+    ] as const) {
+      const test = harness("POST", `/api/v1/quota/${provider}-budget`, body);
+      await handleSpendBudget(test.req, test.res, test.ctx, provider, gateway, test.service);
+      expect(gateway.setBudget).toHaveBeenCalledWith(provider, body);
+      expect(test.writes[0]?.status).toBe(200);
+      expect(test.service.getSummary).toHaveBeenCalledTimes(1);
+    }
+
+    const bad = harness("POST", "/api/v1/quota/gemini-budget", { usd: 10 });
+    await handleSpendBudget(bad.req, bad.res, bad.ctx, "gemini", gateway, bad.service);
+    expect(bad.writes).toEqual([{ status: 400, payload: { error: "invalid_budget_request" } }]);
+    expect(gateway.setBudget).toHaveBeenCalledTimes(2);
   });
 });
 

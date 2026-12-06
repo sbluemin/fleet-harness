@@ -187,15 +187,15 @@ export function startAiGateway(ctx: GatewayStartContext) {
   ctx.host.lifecycle.registerCleanup(() => claudeLogin.dispose());
   registerConsoleOAuthRoutes(ctx, "claude", "Claude", claudeLogin);
   const providerStatusListeners = new Set<() => void>();
-  // Gemini 지출 원장 — 응답 usageMetadata 토큰 × 확인 단가를 태평양시 달 경계로 누적하고,
-  // 월 예산과 마지막 402·429를 같은 파일에 둔다. 값이 바뀌면 사용량 캐시를 만료시켜 다음 조회가
+  // Gemini 지출 원장 — 응답 usageMetadata 토큰 × 확인 단가를 누적하고,
+  // 예산 상한과 마지막 402·429를 같은 파일에 둔다. 값이 바뀌면 사용량 캐시를 만료시켜 다음 조회가
   // 새 값을 읽는다. 원장은 upstream을 모르고, 이 자리는 원장의 계산을 모른다.
   let expireGeminiQuota: (() => void) | undefined;
   const geminiLedger = createGeminiSpendLedger({
     filePath: path.join(ctx.host.paths.consoleDataDir, "ai-gateway", "gemini-spend.json"),
     onChange: () => expireGeminiQuota?.(),
   });
-  // Anthropic 지출 원장 — 태평양시 기준 주별로 응답 usage 토큰 × 단가를 누적하고, 주 예산과 마지막 거절 사유를 싣는다. Gemini 원장과 같은 분업이고 같은 이유로 값이 바뀌면 사용량 캐시를 만료시킨다.
+  // Anthropic 지출 원장 — 응답 usage 토큰 × 단가를 누적하고, 예산 상한과 마지막 거절 사유를 싣는다. Gemini 원장과 같은 분업이고 같은 이유로 값이 바뀌면 사용량 캐시를 만료시킨다.
   let expireAnthropicQuota: (() => void) | undefined;
   const anthropicLedger = createAnthropicSpendLedger({
     filePath: path.join(ctx.host.paths.consoleDataDir, "ai-gateway", "anthropic-spend.json"),
@@ -243,8 +243,9 @@ export function startAiGateway(ctx: GatewayStartContext) {
   });
   expireGeminiQuota = () => quota.expire("gemini");
   expireAnthropicQuota = () => quota.expire("anthropic");
-  // 월 예산 — Quota 패널의 카드가 지출 금액 옆에서 넣고 지운다. `usd: null`은 삭제다. 저장 자리는 원장과 같은
-  // 파일이라 지출과 예산이 한 잠금 아래에서 함께 읽힌다. Gemini와 Anthropic이 같은 모양의 라우트를 쓴다.
+  // 지출 예산 — Quota 패널의 카드가 지출 금액 옆에서 넣고 지운다. 저장(같은 금액 포함)과 삭제(`usd: null`)
+  // 모두 누적 지출을 0으로 초기화한다. 저장 자리는 원장과 같은 파일이라 지출과 예산이 한 잠금 아래에서 함께 읽힌다.
+  // Gemini와 Anthropic이 같은 모양의 라우트를 쓴다.
   const registerSpendBudgetRoute = (
     route: string,
     label: string,
@@ -275,7 +276,7 @@ export function startAiGateway(ctx: GatewayStartContext) {
       }
       ctx.host.http.writeJson(res, 200, { ok: true });
       return true;
-    }, [{ method: "POST", path: "", summary: `Set or clear the ${label} monthly spend budget.`, category: "Model Gateway", gate: "origin-write", transport: "http" }]);
+    }, [{ method: "POST", path: "", summary: `Set or clear the ${label} spend budget.`, category: "Model Gateway", gate: "origin-write", transport: "http" }]);
   };
   registerSpendBudgetRoute("ai-gateway/quota/gemini-budget", "Gemini", geminiLedger);
   registerSpendBudgetRoute("ai-gateway/quota/anthropic-budget", "Anthropic", anthropicLedger);
