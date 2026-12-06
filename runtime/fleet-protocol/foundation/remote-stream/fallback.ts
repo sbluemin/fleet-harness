@@ -155,8 +155,9 @@ export function transitionRemoteStreamSession(
       }
 
       const webcodecsUnsupported = isLocalWebCodecsUnavailable(state.capabilities);
-      const nextForceJpeg = switchingTarget ? webcodecsUnsupported : (state.forceJpegForTarget || webcodecsUnsupported);
-      const nextFallbackReason = switchingTarget
+      const freshTargetSession = switchingTarget || state.phase === "ended";
+      const nextForceJpeg = freshTargetSession ? webcodecsUnsupported : (state.forceJpegForTarget || webcodecsUnsupported);
+      const nextFallbackReason = freshTargetSession
         ? (webcodecsUnsupported ? "webcodecs-unsupported" : null)
         : (nextForceJpeg ? (state.fallbackReason ?? "webcodecs-unsupported") : null);
 
@@ -321,7 +322,13 @@ export function transitionRemoteStreamSession(
     case "stream-state": {
       const msg = event.message;
       if (!sameRemoteStreamTarget(state.target, msg)) return { state, actions };
-      if (state.phase === "idle" || state.phase === "reconnecting") return { state, actions };
+      if (state.phase === "idle" || state.phase === "ended" || state.phase === "reconnecting") {
+        return { state, actions };
+      }
+      if (state.streamEpoch !== null && msg.streamEpoch < state.streamEpoch) {
+        return { state, actions };
+      }
+      const sameEpoch = state.streamEpoch === msg.streamEpoch;
       if (msg.status === "ended") {
         if (state.decoderConfigured) {
           actions.push({ type: "reset-decoder" });
@@ -339,8 +346,23 @@ export function transitionRemoteStreamSession(
           actions,
         };
       }
-      if (state.streamEpoch !== null && msg.streamEpoch < state.streamEpoch) {
-        return { state, actions };
+      if (msg.status === "paused") {
+        if (state.decoderConfigured) {
+          actions.push({ type: "reset-decoder" });
+        }
+        actions.push({ type: "clear-surface" });
+        const needJpeg = state.forceJpegForTarget || msg.mode === "jpeg" || !state.capabilities.codecs.includes(msg.mode);
+        return {
+          state: {
+            ...state,
+            phase: needJpeg ? "streaming-jpeg" : "awaiting-config",
+            activeMode: needJpeg ? "jpeg" : msg.mode,
+            streamEpoch: msg.streamEpoch,
+            lastSeq: sameEpoch ? state.lastSeq : 0,
+            decoderConfigured: false,
+          },
+          actions,
+        };
       }
       if (msg.status === "fallback" || msg.mode === "jpeg") {
         if (state.decoderConfigured) {
@@ -352,7 +374,7 @@ export function transitionRemoteStreamSession(
             phase: "streaming-jpeg",
             activeMode: "jpeg",
             streamEpoch: msg.streamEpoch,
-            lastSeq: msg.streamEpoch === state.streamEpoch ? state.lastSeq : 0,
+            lastSeq: sameEpoch ? state.lastSeq : 0,
             decoderConfigured: false,
             fallbackReason: (msg.reason as RemoteStreamFallbackReason | undefined) ?? state.fallbackReason ?? "viewer-fallback",
           },
@@ -456,6 +478,10 @@ export function transitionRemoteStreamSession(
       if (state.streamEpoch !== null && header.streamEpoch < state.streamEpoch) {
         return { state, actions };
       }
+      const sameEpoch = state.streamEpoch === header.streamEpoch;
+      if (sameEpoch && header.seq <= state.lastSeq) {
+        return { state, actions };
+      }
       if (!state.decoderConfigured || state.streamEpoch === null || header.streamEpoch > state.streamEpoch) {
         if (state.decoderConfigured) {
           actions.push({ type: "reset-decoder" });
@@ -474,15 +500,11 @@ export function transitionRemoteStreamSession(
             ...state,
             phase: "awaiting-config",
             streamEpoch: header.streamEpoch,
-            lastSeq: 0,
+            lastSeq: sameEpoch ? state.lastSeq : 0,
             decoderConfigured: false,
           },
           actions,
         };
-      }
-
-      if (header.seq <= state.lastSeq) {
-        return { state, actions };
       }
 
       if (state.phase === "awaiting-keyframe") {
@@ -565,15 +587,18 @@ export function transitionRemoteStreamSession(
     }
 
     case "local-fallback": {
-      if (state.decoderConfigured) {
-        actions.push({ type: "reset-decoder" });
-      }
       const isActiveSubscription =
         state.target !== null
         && state.phase !== "idle"
         && state.phase !== "ended"
         && state.phase !== "reconnecting";
-      const shouldNotifyHub = isActiveSubscription && (!state.forceJpegForTarget || state.fallbackReason !== event.reason);
+      if (!isActiveSubscription) {
+        return { state, actions };
+      }
+      if (state.decoderConfigured) {
+        actions.push({ type: "reset-decoder" });
+      }
+      const shouldNotifyHub = !state.forceJpegForTarget || state.fallbackReason !== event.reason;
       if (shouldNotifyHub) {
         actions.push({
           type: "send-control",
@@ -590,7 +615,7 @@ export function transitionRemoteStreamSession(
       return {
         state: {
           ...state,
-          phase: isActiveSubscription ? "streaming-jpeg" : state.phase,
+          phase: "streaming-jpeg",
           activeMode: "jpeg",
           decoderConfigured: false,
           forceJpegForTarget: true,

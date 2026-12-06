@@ -354,12 +354,49 @@ test("receiver isolates target switches, drops stale frames on reconnect, and fa
   step = transitionRemoteStreamSession(state, { type: "transport-disconnected" });
   state = step.state;
   assertEqual(state.phase, "reconnecting", "reconnecting");
+  // Late async callback while reconnecting must not mutate state or emit controls.
+  assertEqual(transitionRemoteStreamSession(state, { type: "local-fallback", reason: "decoder-init-failed" }).actions.length, 0, "ignores late callback during reconnecting");
   step = transitionRemoteStreamSession(state, { type: "transport-connected" });
   state = step.state;
   assertEqual(state.phase, "subscribing", "resubscribing after reconnect");
   assertEqual(step.actions.length, 2, "resends subscribe + fallback-request");
 
-  // Ended notice clears surface immediately.
+  // Subscribed at epoch 4 ignores stale ended/paused from epoch 3, clears pixels on paused(epoch 4), and ignores late pre-pause frame.
+  state = transitionRemoteStreamSession(state, {
+    type: "subscribed",
+    message: { type: "subscribed", channel: "computer-use", targetId: "win-b", streamEpoch: 4, mode: "jpeg", quality: "balanced" },
+  }).state;
+  step = transitionRemoteStreamSession(state, {
+    type: "stream-state",
+    message: { type: "stream-state", channel: "computer-use", targetId: "win-b", streamEpoch: 3, mode: "jpeg", status: "ended", reason: "target-closed" },
+  });
+  state = step.state;
+  assertEqual(state.phase, "streaming-jpeg", "stale ended(epoch 3) ignored at epoch 4");
+  assertEqual(state.streamEpoch, 4, "epoch does not regress");
+  assertEqual(step.actions.length, 0, "no actions on stale ended");
+
+  state = transitionRemoteStreamSession(state, {
+    type: "jpeg",
+    header: { channel: "computer-use", targetId: "win-b", streamEpoch: 4, seq: 2, capturedAtMs: 2200, width: 1280, height: 720 },
+    data: SAMPLE_JPEG,
+  }).state;
+  step = transitionRemoteStreamSession(state, {
+    type: "stream-state",
+    message: { type: "stream-state", channel: "computer-use", targetId: "win-b", streamEpoch: 4, mode: "jpeg", status: "paused" },
+  });
+  state = step.state;
+  assert(step.actions.some((a) => a.type === "clear-surface"), "paused clears stale pixels");
+  assertEqual(
+    transitionRemoteStreamSession(state, {
+      type: "jpeg",
+      header: { channel: "computer-use", targetId: "win-b", streamEpoch: 4, seq: 2, capturedAtMs: 2201, width: 1280, height: 720 },
+      data: SAMPLE_JPEG,
+    }).actions.length,
+    0,
+    "late pre-pause frame ignored",
+  );
+
+  // Legitimate ended(epoch 4) clears surface and refuses resurrection by stream-state, media, or late callback until a fresh subscribe.
   step = transitionRemoteStreamSession(state, {
     type: "stream-state",
     message: { type: "stream-state", channel: "computer-use", targetId: "win-b", streamEpoch: 4, mode: "jpeg", status: "ended", reason: "sending-disabled" },
@@ -368,6 +405,23 @@ test("receiver isolates target switches, drops stale frames on reconnect, and fa
   assertEqual(state.phase, "ended", "ended state");
   assertEqual(state.endReason, "sending-disabled", "end reason");
   assert(step.actions.some((a) => a.type === "clear-surface"), "clears surface on ended");
+
+  for (const postEndEvent of [
+    { type: "stream-state", message: { type: "stream-state", channel: "computer-use", targetId: "win-b", streamEpoch: 5, mode: "jpeg", status: "live" } },
+    { type: "stream-state", message: { type: "stream-state", channel: "computer-use", targetId: "win-b", streamEpoch: 5, mode: "h264", status: "fallback", reason: "viewer-fallback" } },
+    { type: "jpeg", header: { channel: "computer-use", targetId: "win-b", streamEpoch: 5, seq: 1, capturedAtMs: 2300, width: 1280, height: 720 }, data: SAMPLE_JPEG },
+    { type: "local-fallback", reason: "decoder-error", codec: "h264" },
+  ] as const) {
+    const blocked = transitionRemoteStreamSession(state, postEndEvent);
+    assertEqual(blocked.state, state, `ended refuses ${postEndEvent.type} resurrection`);
+    assertEqual(blocked.actions.length, 0, `ended emits no actions for ${postEndEvent.type}`);
+  }
+
+  // Only a fresh subscribe starts a new lifecycle after ended.
+  step = transitionRemoteStreamSession(state, { type: "subscribe", target: { channel: "computer-use", targetId: "win-b" } });
+  assertEqual(step.state.phase, "subscribing", "fresh subscribe leaves ended");
+  assertEqual(step.state.endReason, null, "clears endReason on fresh subscribe");
+  assertEqual(step.state.forceJpegForTarget, false, "resets per-target fallback on fresh subscribe after ended");
 });
 
 test("publisher enforces single encoding per target and forbids auto-promotion oscillation during active demand", () => {
