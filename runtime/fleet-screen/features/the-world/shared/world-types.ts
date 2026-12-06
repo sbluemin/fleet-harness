@@ -522,7 +522,7 @@ export interface WorldRoutineItem {
   readonly lastError?: string | undefined;
   readonly isRunning: boolean;
   readonly needsAttention: boolean;
-  readonly isScheduledToday: boolean;
+  readonly isScheduledWithin24h: boolean;
 }
 
 export type WorldMemoryBranch = MemoryBranch;

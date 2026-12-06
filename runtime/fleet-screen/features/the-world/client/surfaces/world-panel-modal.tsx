@@ -90,11 +90,21 @@ const OBJECTIVE_ACTOR_TABS: readonly DrawerTabSpec[] = [
 const DRAWER_DRAFT_FIELD_SELECTOR =
   'textarea:not([disabled]):not([readonly]), input:not([disabled]):not([readonly]):not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="file"]):not([type="search"]), [contenteditable="true"], [contenteditable=""]';
 
+function isPersistedCommodoreComposerField(el: HTMLElement): boolean {
+  return (
+    el.classList.contains("objectives-commodore-composer-input")
+    || Boolean(el.closest(".objectives-commodore-composer"))
+  );
+}
+
 function findVisibleDrawerDraftField(drawer: HTMLElement | null): HTMLElement | null {
   if (!drawer) return null;
   const fields = drawer.querySelectorAll<HTMLElement>(DRAWER_DRAFT_FIELD_SELECTOR);
   for (const el of fields) {
     if (el.dataset.worldDraftClean === "true") continue;
+    // 사령관 채팅 컴포저 초안은 사령관별 외부 메모리에 유지되므로
+    // 대화 탭에서의 상단 HUD 이동·× 닫기·기억 서고 연속 인용을 막지 않는다.
+    if (isPersistedCommodoreComposerField(el)) continue;
     if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
       if (el.value.trim().length > 0) return el;
     } else if (el.isContentEditable) {
@@ -117,11 +127,14 @@ function focusRevealedDrawerComposer(root: ParentNode | null): void {
 }
 
 /**
- * 사령관 드로어의 미전송 초안(현재 탭 입력 또는 대화 탭에 숨어 있는 초안)을 보호한다.
+ * 사령관 드로어의 미전송 초안을 보호한다.
  *
- * - 현재 탭에 작성 중인 입력이 있으면 초점을 옮기고 전환/닫기를 막는다.
- * - 비대화 탭(`설정`·`목표`·`프로필`)에서 숨은 대화 초안이 막는 경우, 즉시 `대화` 탭으로 전환하고
- *   컴포저에 초점을 맞춰 사람이 원인을 바로 확인·처리할 수 있게 한다(초안은 유지).
+ * - 현재 탭에 언마운트 시 유실되는 미저장 폼 입력(예: 설정 별칭 수정·설명 편집 등)이 있으면
+ *   초점을 옮기고 전환/닫기를 막는다.
+ * - 비대화 탭(`설정`·`목표`·`프로필`)에서 대화 탭에 숨은 초안이 남아 있으면
+ *   즉시 `대화` 탭으로 전환하고 컴포저에 초점을 맞춰 내용을 확인하게 한다(초안은 유지).
+ * - 대화 탭의 사령관 채팅 컴포저 초안은 사령관별 외부 메모리에 보존되므로
+ *   상단 HUD(`상황실`·`퀘스트`·`우체통`) 전환·`×` 닫기·`기억 서고` 연속 인용을 차단하지 않는다.
  */
 export function guardDrawerDraft(
   anchor: HTMLElement | null,
@@ -135,12 +148,6 @@ export function guardDrawerDraft(
   const visibleField = findVisibleDrawerDraftField(drawer);
   if (visibleField) {
     visibleField.focus({ preventScroll: false });
-    onStatusBanner?.(t("theWorld.hud.draftProtectedToast"));
-    return false;
-  }
-
-  if (drawer.dataset.visibleChatDraft === "true") {
-    focusRevealedDrawerComposer(root);
     onStatusBanner?.(t("theWorld.hud.draftProtectedToast"));
     return false;
   }

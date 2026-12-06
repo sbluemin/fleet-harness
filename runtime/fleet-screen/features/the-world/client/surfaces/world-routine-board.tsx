@@ -24,7 +24,7 @@ import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js"
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
 import { WorldIcon } from "./world-icons.js";
 
-export type RoutineTimelineBucket = "all" | "today" | "running" | "recent" | "paused";
+export type RoutineTimelineBucket = "all" | "next24h" | "running" | "recent" | "paused";
 
 const WEEKDAY_INDICES = [1, 2, 3, 4, 5, 6, 0] as const;
 
@@ -161,8 +161,11 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
   const t = getWorldT(locale);
   const routines = snapshot.routines ?? [];
   const [bucket, setBucket] = useState<RoutineTimelineBucket>("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchFocused, setSearchFocused] = useState(false);
   const [selectedCommodoreId, setSelectedCommodoreId] = useState<string>(initialCommodoreId ?? "all");
   const [selectedDistrictId, setSelectedDistrictId] = useState<string>("all");
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   // 1-click Create / Edit form state
   const [formOpen, setFormOpen] = useState(false);
@@ -191,6 +194,19 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
 
   // 인라인 루틴 생성·수정 폼이 열려 있는 동안 Escape는 상위 모달(퀘스트 게시판·상황실·풍차)을 닫지 않고
   // 이 인라인 폼만 먼저 닫는다(폼 내부 Select 팝업은 자식 층이라 Select가 먼저 소비한다).
+  usePopupDismiss({
+    open: searchFocused && searchQuery.length > 0 && !formOpen,
+    surfaceRef: searchInputRef,
+    dismissOnOutsidePointer: false,
+    dismissOnEscape: true,
+    outsidePolicy: "topmost",
+    onDismiss: (reason) => {
+      if (reason === "escape") {
+        setSearchQuery("");
+      }
+    },
+  });
+
   usePopupDismiss({
     open: formOpen,
     surfaceRef: formRef,
@@ -279,21 +295,34 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
     return village?.districts ?? [];
   }, [villageByCommodoreId, formCommodoreId]);
 
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+
   const scopedRoutines = useMemo(() => {
     return routines.filter((item) => {
       if (selectedCommodoreId !== "all" && item.commodoreId !== selectedCommodoreId) return false;
+      const village = villageByCommodoreId.get(item.commodoreId);
       if (selectedDistrictId !== "all") {
-        const village = villageByCommodoreId.get(item.commodoreId);
         const ownsDistrict = village?.districts.some((d) => d.theaterId === selectedDistrictId) ?? false;
         if (!ownsDistrict) return false;
       }
+      if (normalizedQuery.length > 0) {
+        const scheduleLabel = formatRoutineScheduleSummary(item.schedule, locale, item.timeZone).toLowerCase();
+        const matchesDistrict = village?.districts.some((d) => d.label.toLowerCase().includes(normalizedQuery)) ?? false;
+        const matches =
+          item.name.toLowerCase().includes(normalizedQuery)
+          || item.task.toLowerCase().includes(normalizedQuery)
+          || item.commodoreName.toLowerCase().includes(normalizedQuery)
+          || scheduleLabel.includes(normalizedQuery)
+          || matchesDistrict;
+        if (!matches) return false;
+      }
       return true;
     });
-  }, [routines, selectedCommodoreId, selectedDistrictId, villageByCommodoreId]);
+  }, [routines, selectedCommodoreId, selectedDistrictId, villageByCommodoreId, normalizedQuery, locale]);
 
   const counts = useMemo(() => {
     let active = 0;
-    let today = 0;
+    let next24h = 0;
     let running = 0;
     let attention = 0;
     let recent = 0;
@@ -303,13 +332,13 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
       else paused += 1;
       if (r.isRunning) running += 1;
       if (r.needsAttention) attention += 1;
-      if (r.isScheduledToday) today += 1;
+      if (r.isScheduledWithin24h) next24h += 1;
       if (r.lastRunAt !== null || r.needsAttention) recent += 1;
     }
     return {
       total: scopedRoutines.length,
       active,
-      today,
+      next24h,
       running,
       attention,
       recent,
@@ -327,9 +356,9 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
       const items = scopedRoutines.filter((r) => r.isRunning);
       return items.length ? [{ id: "running", label: t("theWorld.routines.sectionRunning"), tone: "amber" as const, items }] : [];
     }
-    if (bucket === "today") {
-      const items = scopedRoutines.filter((r) => r.isScheduledToday).sort(sortByNext);
-      return items.length ? [{ id: "today", label: t("theWorld.routines.sectionToday"), tone: "cerulean" as const, items }] : [];
+    if (bucket === "next24h") {
+      const items = scopedRoutines.filter((r) => r.isScheduledWithin24h).sort(sortByNext);
+      return items.length ? [{ id: "next24h", label: t("theWorld.routines.sectionNext24h"), tone: "cerulean" as const, items }] : [];
     }
     if (bucket === "recent") {
       const items = scopedRoutines.filter((r) => r.lastRunAt !== null || r.needsAttention).sort(sortByRecent);
@@ -343,7 +372,7 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
     // "all": 중복 노출 없이 최우선 상태 섹션별로 정돈
     const runningItems: WorldRoutineItem[] = [];
     const attentionItems: WorldRoutineItem[] = [];
-    const todayItems: WorldRoutineItem[] = [];
+    const next24hItems: WorldRoutineItem[] = [];
     const upcomingItems: WorldRoutineItem[] = [];
     const pausedItems: WorldRoutineItem[] = [];
 
@@ -351,11 +380,11 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
       if (r.isRunning) runningItems.push(r);
       else if (r.needsAttention) attentionItems.push(r);
       else if (!r.enabled) pausedItems.push(r);
-      else if (r.isScheduledToday) todayItems.push(r);
+      else if (r.isScheduledWithin24h) next24hItems.push(r);
       else upcomingItems.push(r);
     }
 
-    todayItems.sort(sortByNext);
+    next24hItems.sort(sortByNext);
     upcomingItems.sort(sortByNext);
     attentionItems.sort(sortByRecent);
     pausedItems.sort(sortByRecent);
@@ -368,7 +397,7 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
     }[] = [];
     if (runningItems.length) out.push({ id: "running", label: t("theWorld.routines.sectionRunning"), tone: "amber", items: runningItems });
     if (attentionItems.length) out.push({ id: "attention", label: t("theWorld.routines.sectionAttention"), tone: "warn", items: attentionItems });
-    if (todayItems.length) out.push({ id: "today", label: t("theWorld.routines.sectionToday"), tone: "cerulean", items: todayItems });
+    if (next24hItems.length) out.push({ id: "next24h", label: t("theWorld.routines.sectionNext24h"), tone: "cerulean", items: next24hItems });
     if (upcomingItems.length) out.push({ id: "scheduled", label: t("theWorld.routines.sectionScheduled"), tone: "moss", items: upcomingItems });
     if (pausedItems.length) out.push({ id: "paused", label: t("theWorld.routines.sectionPaused"), tone: "brass", items: pausedItems });
     return out;
@@ -574,7 +603,7 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
     readonly pulse?: boolean;
   }[] = [
     { id: "all", label: t("theWorld.routines.bucketAll"), count: counts.total },
-    { id: "today", label: t("theWorld.routines.bucketToday"), count: counts.today },
+    { id: "next24h", label: t("theWorld.routines.bucketNext24h"), count: counts.next24h },
     { id: "running", label: t("theWorld.routines.bucketRunning"), count: counts.running, pulse: counts.running > 0 },
     { id: "recent", label: t("theWorld.routines.bucketRecent"), count: counts.recent },
     { id: "paused", label: t("theWorld.routines.bucketPaused"), count: counts.paused },
@@ -591,9 +620,9 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
             {t("theWorld.routines.kpiActiveSub", { active: counts.active })}
           </span>
         </div>
-        <div className="the-world-rh-kpi">
-          <span className="the-world-rh-kpi-label">{t("theWorld.routines.kpiToday")}</span>
-          <strong className="the-world-rh-kpi-val">{counts.today}</strong>
+        <div className="the-world-rh-kpi" data-testid="world-routine-kpi-next24h">
+          <span className="the-world-rh-kpi-label">{t("theWorld.routines.kpiNext24h")}</span>
+          <strong className="the-world-rh-kpi-val">{counts.next24h}</strong>
         </div>
         <div className={`the-world-rh-kpi${counts.running > 0 ? " is-running" : ""}`}>
           <span className="the-world-rh-kpi-label">{t("theWorld.routines.kpiRunning")}</span>
@@ -605,36 +634,51 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
         </div>
       </div>
 
-      {/* 필터 바 + 새 루틴 버튼 */}
+      {/* 검색 + 필터 바 + 새 루틴 버튼 */}
       <div className="the-world-rh-toolbar">
-        <div
-          className="the-world-rh-buckets"
-          role="tablist"
-          aria-label={t("theWorld.routines.filterTimelineAria")}
-        >
-          {bucketTabs.map((item) => {
-            const active = bucket === item.id;
-            return (
+        <div className="the-world-rh-controls">
+          <div className="the-world-rh-search-wrap">
+            <WorldIcon name="inspect" size={13} tone="cerulean" />
+            <input
+              ref={searchInputRef}
+              type="text"
+              role="searchbox"
+              className="the-world-rh-search-input"
+              data-testid="world-routine-search"
+              value={searchQuery}
+              onFocus={() => setSearchFocused(true)}
+              onBlur={() => setSearchFocused(false)}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  if (searchQuery.length > 0) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setSearchQuery("");
+                  }
+                  return;
+                }
+                e.stopPropagation();
+              }}
+              placeholder={t("theWorld.routines.searchPlaceholder")}
+              aria-label={t("theWorld.routines.searchAria")}
+            />
+            {searchQuery.length > 0 ? (
               <button
-                key={item.id}
                 type="button"
-                role="tab"
-                aria-selected={active}
-                data-testid={`world-routine-bucket-${item.id}`}
-                className={`the-world-rh-bucket-btn${active ? " is-active" : ""}${item.pulse ? " is-pulse" : ""}`}
+                className="the-world-rh-search-clear"
+                data-testid="world-routine-search-clear"
+                aria-label={t("theWorld.routines.searchClearAria")}
                 onClick={() => {
-                  playDistrictHover();
-                  setBucket(item.id);
+                  setSearchQuery("");
+                  searchInputRef.current?.focus();
                 }}
               >
-                <span>{item.label}</span>
-                <span className="the-world-rh-bucket-count">{item.count}</span>
+                <WorldIcon name="close" size={11} />
               </button>
-            );
-          })}
-        </div>
+            ) : null}
+          </div>
 
-        <div className="the-world-rh-controls">
           <WorldRoutineSelect
             value={selectedCommodoreId}
             ariaLabel={t("theWorld.routines.filterCommodoreAria")}
@@ -691,6 +735,33 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
                 : t("theWorld.routines.newBtn")}
             </span>
           </button>
+        </div>
+
+        <div
+          className="the-world-rh-buckets"
+          role="tablist"
+          aria-label={t("theWorld.routines.filterTimelineAria")}
+        >
+          {bucketTabs.map((item) => {
+            const active = bucket === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-testid={`world-routine-bucket-${item.id}`}
+                className={`the-world-rh-bucket-btn${active ? " is-active" : ""}${item.pulse ? " is-pulse" : ""}`}
+                onClick={() => {
+                  playDistrictHover();
+                  setBucket(item.id);
+                }}
+              >
+                <span>{item.label}</span>
+                <span className="the-world-rh-bucket-count">{item.count}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -1118,6 +1189,21 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
                               {isArmedDelete
                                 ? t("theWorld.routines.removeConfirmBtn")
                                 : t("theWorld.routines.removeBtn")}
+                            </button>
+                          ) : null}
+                          {onOpenDialogue ? (
+                            <button
+                              type="button"
+                              className="the-world-rh-act-btn"
+                              data-testid={`world-routine-chat-${item.id}`}
+                              aria-label={t("theWorld.routines.chatCommodoreAria", { name: item.commodoreName })}
+                              onClick={() => {
+                                playDistrictSelect();
+                                onOpenDialogue(item.commodoreActorId);
+                              }}
+                            >
+                              <WorldIcon name="chat" size={11} tone="amber" />
+                              <span>{t("theWorld.routines.chatCommodoreBtn")}</span>
                             </button>
                           ) : null}
                           {village && onVisitVillage ? (
