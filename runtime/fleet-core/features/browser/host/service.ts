@@ -1018,6 +1018,16 @@ export class BrowserService {
     return this.objectiveRecords.get(objectiveId)?.tabs.get(tabId)?.targetId ?? null;
   }
 
+  /** 엔진 뷰 id(`targetId`) 에 대응하는 공개 탭 id. 없거나 닫힌 뷰면 null. */
+  tabIdOfView(objectiveId: string, viewId: string): string | null {
+    const tabs = this.objectiveRecords.get(objectiveId)?.tabs;
+    if (!tabs) return null;
+    for (const tab of tabs.values()) {
+      if (tab.targetId === viewId) return tab.id;
+    }
+    return null;
+  }
+
   /**
    * 에이전트가 보는 탭 목록 — 자기 스페이스에서 쓸 수 있는 탭, 또는 `all` 이면 모든 스페이스. 디폴트 스페이스의 호출자에게
    * `tabs` 는 자기 묶음이 연 탭뿐이고, 같은 스페이스의 나머지(사람·다른 세션의 탭)는 `all` 목록에 읽기 전용으로 보인다.

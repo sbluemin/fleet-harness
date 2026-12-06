@@ -30,10 +30,14 @@ import os from "node:os";
 import path from "node:path";
 import type { Duplex } from "node:stream";
 import { createBrowserDesktopRouter } from "../../../features/browser/host/desktop-routes.js";
+import { createBrowserRemoteStreamAdapter } from "../../../features/browser/host/remote-stream-adapter.js";
 import { createComputerUseRouter } from "../../../features/computer-use/host/routes.js";
 import { createComputerUseDesktopRouter } from "../../../features/computer-use/host/desktop-routes.js";
 import { createComputerUseRelayHub } from "../../../features/computer-use/host/desktop-relay.js";
 import { RemotePreviewHub, createRemotePreviewRouter, receivesRemotePreviewState, receivesRemotePreviewViewers, toRemotePreviewTarget } from "../../../features/computer-use/host/remote-preview.js";
+import { createComputerUseRemoteStreamAdapter } from "../../../features/computer-use/host/remote-stream-adapter.js";
+import { REMOTE_STREAM_PUBLISHER_WS_PATH, REMOTE_STREAM_VIEWER_TICKET_PATH, REMOTE_STREAM_VIEWER_WS_PATH, type RemoteStreamChannel } from "@fleet-console/protocol/foundation/remote-stream/contract";
+import { RemoteStreamHub, createRemoteStreamTicketRegistry, createRemoteStreamTransport } from "../../../foundation/remote-stream/index.js";
 import { DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, DESKTOP_REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_STATE_EVENT, REMOTE_PREVIEW_STATE_PATH, REMOTE_PREVIEW_VIEWERS_EVENT } from "@fleet-console/protocol/features/computer-use/shared/remote-preview";
 import { createRemoteAdminRoutes } from "../../../features/remote-access/host/admin-routes.js";
 import { createPairingRoutes } from "../../../features/remote-access/host/pairing-routes.js";
@@ -446,6 +450,9 @@ export const SERVER_API_CATALOG: readonly ApiCatalogEntry[] = [
   { method: "GET", path: DESKTOP_BROWSER_VIEWER_EVENTS_PATH, summary: "Stream the Fleet Browser projection, including control, pointer, dialog, and prompt changes, to a Desktop shell that does not manage this Console.", category: "Console Execution", gate: "origin-write", transport: "sse" },
   { method: "GET", path: "/api/v1/browser/viewer/frame", summary: "Long-poll the latest JPEG of one open tab for a view-only Desktop shell.", category: "Console Execution", gate: "origin-write", transport: "http" },
   { method: "POST", path: "/api/v1/browser/viewer/unwatch", summary: "Stop view-only capture for one tab immediately.", category: "Console Execution", gate: "origin-write", transport: "http" },
+  { method: "POST", path: REMOTE_STREAM_VIEWER_TICKET_PATH, summary: "Issue a short-lived one-use WebSocket ticket for the shared remote stream viewer transport.", category: "Desktop", gate: "origin-strict", transport: "http" },
+  { method: "GET", path: REMOTE_STREAM_VIEWER_WS_PATH, summary: "Open the shared binary WebSocket remote stream transport for authorized viewers.", category: "Desktop", gate: "one-use-ticket", transport: "websocket" },
+  { method: "GET", path: REMOTE_STREAM_PUBLISHER_WS_PATH, summary: "Open the loopback binary WebSocket remote stream publisher transport for the managing Desktop.", category: "Desktop", gate: "lock-token", transport: "websocket" },
   { method: "GET", path: "/api/v1/browser/import-sources", summary: "List the Google Chrome profiles on the attached Desktop whose cookies can be imported into an Objective's browser.", category: "Console Execution", gate: "origin-write", transport: "http" },
   { method: "POST", path: "/api/v1/browser/objectives/:objectiveId/import", summary: "Import cookies from a Google Chrome profile on the attached Desktop into an Objective's browser session.", category: "Console Execution", gate: "origin-strict", transport: "http" },
   { method: "POST", path: "/api/v1/browser/objectives/:objectiveId/profile", summary: "Choose whether an Objective's browser uses a temporary session or the persistent profile; open tabs close.", category: "Console Execution", gate: "origin-strict", transport: "http" },
@@ -604,6 +611,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         try { endSessionStreams(handle, notice); } catch (error) { recordFailure("session_stream_end_failed", error); }
         try { forgetShellOwner(handle); } catch (error) { recordFailure("session_shell_forget_failed", error); }
         try { remotePreview.forgetSession(handle); } catch (error) { recordFailure("remote_preview_forget_failed", error); }
+        try { remoteStreamTickets.invalidateForSession(handle); } catch (error) { recordFailure("remote_stream_ticket_invalidate_failed", error); }
+        try { remoteStreamHub.forgetSession(handle); } catch (error) { recordFailure("remote_stream_forget_failed", error); }
         // 원격 세션이 끝나면 그 세션이 선언한 시청 맞춤만 걷고 다른 원격 세션의 맞춤은 유지한다.
         try { browserService.clearRemoteFitsForOwner(handle); } catch (error) { recordFailure("browser_remote_fit_clear_failed", error); }
         remoteSessionBindings.closeSession(handle);
@@ -629,15 +638,25 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   const pluginEventListeners = new Map<string, Set<(payload: unknown) => void>>();
   const experimentListeners = new Set<(settings: ConsoleExperimentSettings) => void>();
   const objectiveRecordSseSubscribers = new Set<ObjectiveSseSubscriber>();
+  const remoteStreamTickets = createRemoteStreamTicketRegistry();
+  const remoteStreamHub = new RemoteStreamHub({ onFailure: recordFailure });
+  let lastBroadcastPreviewViewers = 0;
+  function currentRemotePreviewViewers(): number {
+    return remotePreview.viewers() + remoteStreamHub.distinctSessions("computer-use");
+  }
+  function broadcastRemotePreviewViewers(): void {
+    const count = currentRemotePreviewViewers();
+    if (count === lastBroadcastPreviewViewers) return;
+    lastBroadcastPreviewViewers = count;
+    const data = encodeSseData(REMOTE_PREVIEW_VIEWERS_EVENT, { count });
+    for (const subscriber of objectiveRecordSseSubscribers) if (receivesRemotePreviewViewers(subscriber)) writeObjectiveSse(subscriber, data);
+  }
   /**
    * 원격 미리보기(결정 8cd1a62d) — 호스트 Desktop이 올린 정지 화면 최신 1장을 메모리에만 들고 원격 full 화면에 나눠 준다.
    * 받아 가는 세션 수가 바뀌면 로컬 Desktop에만 알려, 아무도 보지 않을 때는 뽑지도 올리지도 않게 한다.
    */
   const remotePreview = new RemotePreviewHub({
-    onViewersChanged: (count) => {
-      const data = encodeSseData(REMOTE_PREVIEW_VIEWERS_EVENT, { count });
-      for (const subscriber of objectiveRecordSseSubscribers) if (receivesRemotePreviewViewers(subscriber)) writeObjectiveSse(subscriber, data);
-    },
+    onViewersChanged: () => broadcastRemotePreviewViewers(),
   });
   const desktopThemeSseSubscribers = new Map<http.ServerResponse, string | null>();
   /** 지금 Windows 캡션 버튼 바탕을 투명으로 띄워 둔 셸 주인('local' 또는 원격 세션 핸들). */
@@ -1670,7 +1689,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       if (subscriber.client === "desktop" && subscriber.audience === "local") {
         writeObjectiveSse(subscriber, encodeSseData(COMPUTER_CAPTURE_STATE_EVENT, computerCaptureSnapshot()));
       }
-      if (receivesRemotePreviewViewers(subscriber)) writeObjectiveSse(subscriber, encodeSseData(REMOTE_PREVIEW_VIEWERS_EVENT, { count: remotePreview.viewers() }));
+      if (receivesRemotePreviewViewers(subscriber)) writeObjectiveSse(subscriber, encodeSseData(REMOTE_PREVIEW_VIEWERS_EVENT, { count: currentRemotePreviewViewers() }));
       if (receivesRemotePreviewState(subscriber)) {
         syncRemotePreview();
         writeObjectiveSse(subscriber, encodeSseData(REMOTE_PREVIEW_STATE_EVENT, remotePreview.state()));
@@ -1742,6 +1761,80 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   });
   routeRegistry.register("/api/v1/desktop/computer-preview", remotePreviewRouter);
   routeRegistry.register("/api/v1/computer-preview", remotePreviewRouter);
+  const browserRemoteStreamAdapter = createBrowserRemoteStreamAdapter({
+    hub: remoteStreamHub,
+    desktopEngine,
+    browserService,
+    executionHost: readExecutionHost,
+  });
+  const computerUseRemoteStreamAdapter = createComputerUseRemoteStreamAdapter({
+    hub: remoteStreamHub,
+    onViewersChanged: () => broadcastRemotePreviewViewers(),
+  });
+  remoteStreamHub.registerAdapter(browserRemoteStreamAdapter.adapter);
+  remoteStreamHub.registerAdapter(computerUseRemoteStreamAdapter.adapter);
+  const remoteStreamTransport = createRemoteStreamTransport({
+    hub: remoteStreamHub,
+    tickets: remoteStreamTickets,
+    resolveViewerTicketPrincipal: (req) => {
+      const listener = listenerForRequest(req);
+      if (listener === null) return { ok: false, status: 403, error: "forbidden" };
+      if (!isExactConsoleOrigin(req)) return { ok: false, status: 403, error: "forbidden" };
+      const client = clientKindOf(req);
+      if (listener.audience === "remote") {
+        const session = access.resolveSession(readSessionCookie(req.headers, listener.port), listener.audience);
+        if (session === null) return { ok: false, status: 401, error: "unauthorized" };
+        return {
+          ok: true,
+          context: {
+            audience: "remote",
+            sessionHandle: session.handle,
+            access: session.access,
+            client,
+            canViewBrowser: viewerFrameRead(req) === "ok",
+          },
+        };
+      }
+      return {
+        ok: true,
+        context: {
+          audience: "local",
+          sessionHandle: null,
+          access: null,
+          client,
+          canViewBrowser: viewerFrameRead(req) === "ok",
+        },
+      };
+    },
+    resolveViewerUpgradeBinding: (req) => {
+      const listener = listenerForRequest(req);
+      if (listener === null || !isExactConsoleOrigin(req)) return null;
+      if (listener.audience === "remote") {
+        const handle = remoteRequestSessions.get(req);
+        if (handle === undefined) return null;
+        return { audience: "remote", sessionHandle: handle };
+      }
+      return { audience: "local", sessionHandle: null };
+    },
+    requestLifetime,
+    authorizePublisherUpgrade: (req) => {
+      if (!isLoopbackListener(req)) return null;
+      if (managerGate(req) === "ok") return new Set<RemoteStreamChannel>(["browser", "computer-use"]);
+      if (isExactConsoleOrigin(req) && clientKindOf(req) === "desktop") return new Set<RemoteStreamChannel>(["computer-use"]);
+      return null;
+    },
+    writeJson,
+  });
+  // 등록 순서는 "/" 채팅 WS보다 앞서야 고정 원격 스트림 경로가 채팅 업그레이드에 가려지지 않는다.
+  routeRegistry.register(REMOTE_STREAM_VIEWER_TICKET_PATH, remoteStreamTransport.handleTicketRoute);
+  upgradeRegistry.register(REMOTE_STREAM_VIEWER_WS_PATH, remoteStreamTransport.handleViewerUpgrade);
+  upgradeRegistry.register(REMOTE_STREAM_PUBLISHER_WS_PATH, remoteStreamTransport.handlePublisherUpgrade);
+  featureCleanupCallbacks.add(() => {
+    remoteStreamTransport.close();
+    browserRemoteStreamAdapter.dispose();
+    computerUseRemoteStreamAdapter.dispose();
+    remoteStreamHub.dispose();
+  });
   routeRegistry.register("/api/v1/desktop/computer-capture", async ({ req, res, pathname }) => {
     if (!isLoopbackListener(req)) { writeJson(res, 404, { error: "not_found" }); return true; }
     if (req.method === "GET" && pathname === "/api/v1/desktop/computer-capture") {
@@ -1861,7 +1954,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     if (session !== null) {
       // monitoring 자격은 보기만 한다. 살아 있는 monitoring 세션의 쓰기는 403 monitoring_read_only로
       // 거절해 릴레이가 세션 만료(401)로 오인해 재조인하지 않게 한다.
-      return session.access !== "monitoring" || isReadOnlyRequest(req)
+      // 적법한 브라우저 보기 전용 스트림 티켓(POST)과 뷰어 WS 업그레이드만 정확 경로로 예외 허용한다.
+      return session.access !== "monitoring" || isReadOnlyRequest(req) || isMonitoringRemoteStreamRequest(req, pathname)
         ? { admitted: true, sessionHandle: session.handle }
         : { admitted: false, status: 403, error: "monitoring_read_only" };
     }
@@ -1878,6 +1972,21 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   function isReadOnlyRequest(req: http.IncomingMessage): boolean {
     if (req.method !== "GET" && req.method !== "HEAD") return false;
     return String(req.headers.upgrade ?? "").toLowerCase() !== "websocket";
+  }
+
+  /**
+   * `monitoring` 세션의 브라우저 보기 전용 원격 스트림 예외. 정확 경로의 뷰어 티켓 POST와
+   * 뷰어 WS 업그레이드만 허용하며 다른 POST·채팅 WS·관리 발행 WS로 확장하지 않는다.
+   */
+  function isMonitoringRemoteStreamRequest(req: http.IncomingMessage, pathname: string): boolean {
+    const isWsUpgrade = String(req.headers.upgrade ?? "").toLowerCase() === "websocket";
+    if (req.method === "POST" && !isWsUpgrade && isExactRawPath(req.url, pathname, REMOTE_STREAM_VIEWER_TICKET_PATH)) {
+      return true;
+    }
+    if (req.method === "GET" && isWsUpgrade && isExactRawPath(req.url, pathname, REMOTE_STREAM_VIEWER_WS_PATH)) {
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -2569,6 +2678,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         .filter((target): target is NonNullable<typeof target> => target !== null)
       : [];
     const sending = readExperimentSettings({ load: consoleSettingsStore.readSnapshot }).computerUseRemotePreview;
+    computerUseRemoteStreamAdapter.sync(targets, sending);
     if (!remotePreview.update(targets, sending)) return;
     const data = encodeSseData(REMOTE_PREVIEW_STATE_EVENT, remotePreview.state());
     for (const subscriber of objectiveRecordSseSubscribers) if (receivesRemotePreviewState(subscriber)) writeObjectiveSse(subscriber, data);
@@ -4087,11 +4197,15 @@ function isAllowedTerminalOrigin(req: http.IncomingMessage, expectedOrigin: stri
  * `getPathname(req)`의 WHATWG URL 파싱이 `..`/`.`이나 `//host/...`를 정규화하기 전의 원시 경로를
  * 확인해 정확히 현행 `/api/v1/console-roster` 경로만 페어링 읽기 예외로 인정한다.
  */
-function isExactConsoleRosterPath(rawUrl: string | undefined, pathname: string): boolean {
+function isExactRawPath(rawUrl: string | undefined, pathname: string, expectedPath: string): boolean {
   if (!rawUrl || !rawUrl.startsWith("/") || rawUrl.startsWith("//")) return false;
   const queryIndex = rawUrl.indexOf("?");
   const rawPath = queryIndex === -1 ? rawUrl : rawUrl.slice(0, queryIndex);
-  return rawPath === pathname && rawPath === CONSOLE_ROSTER_PATH;
+  return rawPath === pathname && rawPath === expectedPath;
+}
+
+function isExactConsoleRosterPath(rawUrl: string | undefined, pathname: string): boolean {
+  return isExactRawPath(rawUrl, pathname, CONSOLE_ROSTER_PATH);
 }
 
 function isNodeError(error: unknown): error is NodeJS.ErrnoException {
