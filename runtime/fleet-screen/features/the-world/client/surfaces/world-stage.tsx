@@ -5175,7 +5175,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               </>
             );
           })() : null}
-          {store.overviewMode && store.interactionMode === "closed" && !anyModalOpen && !store.photoMode && !store.cinemaMode ? (
+          {store.overviewMode && store.interactionMode === "closed" && !anyModalOpen && !store.photoMode && !store.cinemaMode && !store.chatActive ? (
             <button
               type="button"
               className="the-world-overview-banner"

@@ -1324,6 +1324,26 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
     trailingToken,
   ]);
 
+  const matchesAlreadySelectedMention = useMemo(() => {
+    if (!mentionOpen || !trailingToken) return false;
+    const query = trailingToken.query.trim();
+    if (!query) return false;
+    if (broadcastMentionActive) {
+      if (matchesBroadcastQuery(query)) return true;
+      if (commodoreActors.some((actor) => matchesActorQuery(actor, query, t))) return true;
+      if (sharedGroups.some((group) => matchesSharedGroupQuery(group, query))) return true;
+    }
+    for (const token of selectedMentionTokens) {
+      if (token.kind === "shared" && matchesSharedGroupQuery(token.group, query)) {
+        return true;
+      }
+      if (token.kind === "actor" && matchesActorQuery(token.actor, query, t)) {
+        return true;
+      }
+    }
+    return false;
+  }, [broadcastMentionActive, commodoreActors, mentionOpen, selectedMentionTokens, sharedGroups, t, trailingToken]);
+
   useEffect(() => {
     setMentionIndex(0);
   }, [trailingToken?.query, effectiveMentionScope, mentionCandidates.length]);
@@ -1394,6 +1414,19 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
   const handleSend = async () => {
     const raw = draft.trim();
     if (!raw || sending) return;
+
+    if (
+      mentionOpen
+      && mentionCandidates.length === 0
+      && trailingToken
+      && matchesAlreadySelectedMention
+      && draft.slice(0, trailingToken.start).trim().length === 0
+    ) {
+      setDraft("");
+      setMentionDismissedAt(null);
+      window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+      return;
+    }
 
     if (onExecuteSlashCommand && mentionIds.length === 0 && raw.startsWith("/")) {
       const parsed = parseSlashDraft(raw);
@@ -1985,6 +2018,22 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
                   e.preventDefault();
                   const chosen = mentionCandidates[activeMentionIndex];
                   if (chosen) commitMentionCandidate(chosen);
+                  return;
+                }
+                if (!composing && e.key === "Escape") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setMentionDismissedAt(draft);
+                  return;
+                }
+              } else if (mentionOpen && trailingToken && matchesAlreadySelectedMention) {
+                if ((e.key === "Tab" || e.key === "Enter") && !composing) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const before = draft.slice(0, trailingToken.start).trimEnd();
+                  setDraft(before ? `${before} ` : "");
+                  setMentionDismissedAt(null);
+                  window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
                   return;
                 }
                 if (!composing && e.key === "Escape") {
