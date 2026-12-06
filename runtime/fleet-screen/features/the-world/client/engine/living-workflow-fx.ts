@@ -1,6 +1,5 @@
 import {
   AdditiveBlending,
-  BoxGeometry,
   Color,
   CylinderGeometry,
   DoubleSide,
@@ -850,6 +849,233 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 }
 `;
 
+const MAILBOX_MEDALLION_VERTEX = /* glsl */ `
+out vec3 vLocalPos;
+out vec3 vLocalNormal;
+out vec3 vWorldNormal;
+out vec3 vNormalView;
+out vec3 vViewDir;
+
+void main() {
+  vLocalPos = position;
+  vLocalNormal = normal;
+  #ifdef USE_INSTANCING
+    mat4 mv = modelViewMatrix * instanceMatrix;
+    vec4 mvPos = mv * vec4(position, 1.0);
+    vWorldNormal = normalize(mat3(modelMatrix) * (mat3(instanceMatrix) * normal));
+    vNormalView = normalize(mat3(mv) * normal);
+  #else
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    vWorldNormal = normalize(mat3(modelMatrix) * normal);
+    vNormalView = normalize(normalMatrix * normal);
+  #endif
+  vViewDir = normalize(-mvPos.xyz);
+  gl_Position = projectionMatrix * mvPos;
+}
+`;
+
+const MAILBOX_MEDALLION_FRAGMENT = /* glsl */ `
+uniform float uTime;
+uniform float uNight;
+in vec3 vLocalPos;
+in vec3 vLocalNormal;
+in vec3 vWorldNormal;
+in vec3 vNormalView;
+in vec3 vViewDir;
+out vec4 fragColor;
+
+float sdRoundedBox2D(vec2 p, vec2 b, float r) {
+  vec2 q = abs(p) - b + vec2(r);
+  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+float sdSegment2D(vec2 p, vec2 a, vec2 b) {
+  vec2 pa = p - a;
+  vec2 ba = b - a;
+  float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-5), 0.0, 1.0);
+  return length(pa - ba * h);
+}
+
+void main() {
+  vec3 worldN = normalize(vWorldNormal);
+  vec3 viewN = normalize(vNormalView);
+  vec3 viewDir = normalize(vViewDir);
+  float isFace = step(0.5, abs(vLocalNormal.z));
+
+  vec3 lightDir = normalize(vec3(0.42, 0.78, 0.46));
+  vec3 viewLightDir = normalize(vec3(0.32, 0.62, 0.72));
+  float breath = 0.95 + 0.05 * sin(uTime * 1.8);
+
+  if (isFace < 0.5) {
+    // 원통 측면: 차분한 앤티크 황동 테두리 밴드
+    float groove = 0.90 + 0.10 * cos(vLocalPos.z * 64.0);
+    float ndl = dot(worldN, lightDir) * 0.5 + 0.5;
+    float spec = pow(max(dot(reflect(-viewLightDir, viewN), viewDir), 0.0), 16.0);
+    vec3 brassBase = mix(vec3(0.46, 0.29, 0.09), vec3(0.68, 0.46, 0.16), ndl) * groove;
+    brassBase += vec3(0.24, 0.18, 0.08) * spec * mix(0.65, 0.40, uNight);
+    vec3 nightBrass = mix(brassBase, vec3(0.56, 0.37, 0.14) * breath, 0.42);
+    vec3 col = min(mix(brassBase, nightBrass, uNight), vec3(0.84, 0.74, 0.56));
+    fragColor = vec4(col, 1.0);
+${GLSL3_TONEMAP_AND_COLORSPACE}
+    return;
+  }
+
+  float faceSign = vLocalNormal.z >= 0.0 ? 1.0 : -1.0;
+  vec2 p = vec2(vLocalPos.x * faceSign, vLocalPos.y) / 0.44;
+  float r = length(p);
+  float ang = atan(p.y, p.x);
+  float px = clamp(fwidth(p.x) + fwidth(p.y), 0.008, 0.048);
+
+  // 1) 메달리온 바탕: 따스한 양피지·허니 에나멜 그라데이션 + 미세 린넨 결
+  float grain = 0.985 + 0.015 * sin(p.x * 26.0 + p.y * 14.0) * cos(p.y * 22.0 - p.x * 11.0);
+  vec3 fieldCenter = mix(vec3(0.68, 0.52, 0.28), vec3(0.64, 0.46, 0.22), uNight);
+  vec3 fieldEdge = mix(vec3(0.46, 0.32, 0.14), vec3(0.42, 0.28, 0.11), uNight);
+  vec3 col = mix(fieldCenter, fieldEdge, smoothstep(0.14, 0.86, r)) * grain;
+
+  // 2) 외곽 앤티크 황동 베벨 림 & 내측 세공 필리그리 링(8방위 미세 장식점)
+  float outerRimMask = smoothstep(0.83 - px, 0.87 + px, r);
+  float rimGroove = 1.0 - smoothstep(0.0, 0.022 + px * 0.5, abs(r - 0.835));
+  float filigreeRing = 1.0 - smoothstep(0.008, 0.022 + px * 0.6, abs(r - 0.755));
+  float beadMask = pow(0.5 + 0.5 * cos(ang * 8.0), 12.0) * (1.0 - smoothstep(0.0, 0.048, abs(r - 0.755)));
+
+  vec3 brassRimCol = mix(vec3(0.52, 0.34, 0.11), vec3(0.76, 0.54, 0.20), smoothstep(0.82, 0.95, r));
+  vec3 goldTrimCol = vec3(0.78, 0.59, 0.25);
+  col = mix(col, col * 0.62, rimGroove * 0.65);
+  col = mix(col, goldTrimCol, clamp(filigreeRing * 0.52 + beadMask * 0.48, 0.0, 0.85));
+  col = mix(col, brassRimCol, outerRimMask);
+
+  // 3) 중앙 양각 봉투 실루엣 + 접힘선(상단 V플랩 + 하단 사선 접힘)
+  vec2 envCenter = vec2(0.0, -0.005);
+  vec2 envHalf = vec2(0.54, 0.365);
+  float dEnv = sdRoundedBox2D(p - envCenter, envHalf, 0.055);
+  float dEnvShadow = sdRoundedBox2D(p - (envCenter + vec2(0.014, -0.032)), envHalf, 0.06);
+  float envShadow = (1.0 - smoothstep(-0.01, 0.085, dEnvShadow)) * smoothstep(-0.01, 0.02, dEnv);
+  col *= 1.0 - envShadow * 0.36;
+
+  float envFill = 1.0 - smoothstep(-px * 0.5, px * 0.8, dEnv);
+  if (envFill > 0.001) {
+    // 상단 삼각 플랩과 하단 본체 사이 미세 명도 대비로 원거리에서도 봉투 형태가 즉시 읽히도록 처리
+    float flapY = mix(-0.055, 0.325, clamp(abs(p.x) / 0.51, 0.0, 1.0));
+    float isUpperFlap = smoothstep(flapY - px, flapY + px, p.y);
+    float paperShade = mix(0.92, 1.04, smoothstep(-0.36, 0.36, p.y));
+    vec3 ivoryPaper = mix(vec3(0.86, 0.78, 0.60), vec3(0.82, 0.72, 0.50), uNight) * paperShade;
+    ivoryPaper *= mix(0.95, 1.04, isUpperFlap);
+
+    // 봉투 외곽 얇은 세피아 테두리
+    float envBorder = 1.0 - smoothstep(0.010, 0.026 + px * 0.7, abs(dEnv));
+
+    // 상단 V자 접힘선 + 바로 위 얇은 종이 접힘 하이라이트
+    float dFlapL = sdSegment2D(p, vec2(-0.505, 0.325), vec2(0.0, -0.055));
+    float dFlapR = sdSegment2D(p, vec2(0.505, 0.325), vec2(0.0, -0.055));
+    float dFlap = min(dFlapL, dFlapR);
+    float flapCrease = 1.0 - smoothstep(0.012, 0.028 + px * 0.8, dFlap);
+
+    vec2 pHi = p + vec2(0.0, -0.028);
+    float dFlapHi = min(
+      sdSegment2D(pHi, vec2(-0.48, 0.325), vec2(0.0, -0.055)),
+      sdSegment2D(pHi, vec2(0.48, 0.325), vec2(0.0, -0.055))
+    );
+    float flapBevelHi = (1.0 - smoothstep(0.008, 0.026 + px * 0.6, dFlapHi)) * (1.0 - flapCrease);
+
+    // 하단 좌·우 대각 접힘선(플랩 아래 영역만 은은하게)
+    float dLowL = sdSegment2D(p, vec2(-0.495, -0.335), vec2(-0.145, -0.075));
+    float dLowR = sdSegment2D(p, vec2(0.495, -0.335), vec2(0.145, -0.075));
+    float lowCrease = (1.0 - smoothstep(0.008, 0.022 + px * 0.6, min(dLowL, dLowR))) * (1.0 - isUpperFlap);
+
+    vec3 sepiaInk = vec3(0.24, 0.14, 0.05);
+    vec3 paperHi = vec3(0.94, 0.88, 0.74);
+    vec3 envCol = ivoryPaper;
+    envCol = mix(envCol, paperHi, flapBevelHi * 0.45);
+    envCol = mix(envCol, sepiaInk, clamp(lowCrease * 0.52 + envBorder * 0.68 + flapCrease * 0.88, 0.0, 0.92));
+    col = mix(col, envCol, envFill);
+  }
+
+  // 4) 중앙 양각 루비-테라코타 밀랍 봉인(Wax Seal) + 금빛 4각 별 문양
+  vec2 sealCenter = vec2(0.0, -0.055);
+  vec2 sp = p - sealCenter;
+  float sr = length(sp);
+  float sAng = atan(sp.y, sp.x);
+  float scallopR = 0.158 + 0.010 * sin(sAng * 7.0 + 0.35);
+  float sealShadow = (1.0 - smoothstep(scallopR - 0.01, scallopR + 0.055, length(sp - vec2(0.012, -0.022))))
+    * smoothstep(scallopR - 0.01, scallopR + 0.015, sr);
+  col *= 1.0 - sealShadow * 0.38;
+
+  float sealMask = 1.0 - smoothstep(scallopR - px * 0.8, scallopR + px * 0.8, sr);
+  if (sealMask > 0.001) {
+    float waxDome = clamp(1.0 - (sr / max(scallopR, 0.01)) * 0.55, 0.45, 1.0);
+    float rimPress = 1.0 - smoothstep(0.008, 0.024 + px * 0.5, abs(sr - 0.106));
+    float waxSpec = exp(-dot(sp - vec2(-0.042, 0.048), sp - vec2(-0.042, 0.048)) * 340.0);
+
+    // 중앙 4각 별빛 각인 문양
+    float starH = (1.0 - smoothstep(0.008, 0.024 + px * 0.5, abs(sp.y))) * (1.0 - smoothstep(0.025, 0.072, abs(sp.x)));
+    float starV = (1.0 - smoothstep(0.008, 0.024 + px * 0.5, abs(sp.x))) * (1.0 - smoothstep(0.025, 0.072, abs(sp.y)));
+    float starDot = 1.0 - smoothstep(0.018, 0.036, sr);
+    float emblem = clamp(max(max(starH, starV), starDot), 0.0, 1.0);
+
+    vec3 waxBase = mix(vec3(0.56, 0.12, 0.08), vec3(0.64, 0.16, 0.10), uNight) * waxDome;
+    waxBase = mix(waxBase, vec3(0.32, 0.06, 0.04), rimPress * 0.55);
+    waxBase += vec3(0.28, 0.12, 0.08) * waxSpec * 0.55;
+    waxBase = mix(waxBase, vec3(0.88, 0.70, 0.32), emblem * 0.82);
+    col = mix(col, waxBase, sealMask);
+  }
+
+  // 5) 부드러운 돔형 3D 음영 + 야간 은은한 유리 등불 온기 (과발광 금지 상한)
+  vec3 domedViewN = normalize(viewN + vec3(p.x * faceSign * 0.22, p.y * 0.22, 0.0));
+  float keyLight = dot(domedViewN, viewLightDir) * 0.5 + 0.5;
+  float skyFill = dot(worldN, lightDir) * 0.5 + 0.5;
+  float ndv = abs(dot(domedViewN, viewDir));
+  float rimSheen = pow(1.0 - clamp(ndv, 0.0, 1.0), 2.4) * smoothstep(0.45, 0.96, r);
+
+  float dayLight = mix(0.76, 1.08, keyLight * 0.65 + skyFill * 0.35);
+  vec3 dayLit = col * dayLight + vec3(0.16, 0.12, 0.06) * rimSheen * 0.55;
+
+  float lanternCore = mix(0.82, 1.02, 1.0 - smoothstep(0.0, 0.92, r));
+  vec3 nightLit = col * (0.74 + 0.22 * keyLight) * lanternCore * vec3(1.04, 0.94, 0.80) * breath;
+  nightLit += vec3(0.18, 0.12, 0.05) * rimSheen * 0.65;
+
+  vec3 finalCol = mix(dayLit, nightLit, uNight);
+  // 과발광·블룸 번짐 차단을 위한 선형 휘도 상한
+  finalCol = min(finalCol, vec3(0.86, 0.78, 0.62));
+  fragColor = vec4(finalCol, 1.0);
+${GLSL3_TONEMAP_AND_COLORSPACE}
+}
+`;
+
+const MAILBOX_HALO_VERTEX = /* glsl */ `
+out vec2 vUv;
+
+void main() {
+  vUv = uv;
+  #ifdef USE_INSTANCING
+    vec4 mvPos = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+  #else
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+  #endif
+  gl_Position = projectionMatrix * mvPos;
+}
+`;
+
+const MAILBOX_HALO_FRAGMENT = /* glsl */ `
+uniform float uTime;
+uniform float uNight;
+in vec2 vUv;
+out vec4 fragColor;
+
+void main() {
+  vec2 p = vUv * 2.0 - 1.0;
+  float r = length(p);
+  if (r > 1.0) discard;
+
+  float breath = 0.92 + 0.08 * sin(uTime * 1.8);
+  float mist = pow(clamp(1.0 - r, 0.0, 1.0), 2.6) * breath;
+  vec3 warmCol = mix(vec3(0.84, 0.64, 0.30), vec3(0.90, 0.68, 0.32), uNight);
+  float alpha = mist * mix(0.07, 0.18, uNight);
+  if (alpha < 0.004) discard;
+  fragColor = vec4(warmCol, clamp(alpha, 0.0, 0.20));
+${GLSL3_TONEMAP_AND_COLORSPACE}
+}
+`;
+
 interface CourierOrb {
   active: boolean;
   sx: number;
@@ -1315,38 +1541,73 @@ export function createLivingWorkflowFx(
   }));
   let sharedNodeSlotCount = 0;
 
-  // 6. 마을 정문 결재/검토 황금 우편함 봉투·왕관 크레스트 비콘 (2 InstancedMesh 풀)
-  const mailboxBodyGeo = new BoxGeometry(0.86, 0.56, 0.14);
-  const mailboxBodyMat = new MeshBasicMaterial({
-    color: 0xffffff,
-    transparent: true,
-    opacity: 0.76,
-    blending: NormalBlending,
-    depthWrite: false,
+  // 6. 마을 정문 결재/검토 은은한 3D 봉투 메달리온 크레스트 (4 InstancedMesh 풀, 0-GC)
+  //    - 메달리온 본체(양면 GLSL3 봉투 접힘선·루비 밀랍 봉인) + 앤티크 황동 베젤 + 상단 결합 피니얼 + 배면 은은한 등불 안개
+  const mailboxBodyGeo = new CylinderGeometry(0.44, 0.44, 0.092, 32, 1);
+  mailboxBodyGeo.rotateX(Math.PI * 0.5);
+  const mailboxBodyMat = new ShaderMaterial({
+    glslVersion: GLSL3,
+    transparent: false,
+    depthWrite: true,
+    uniforms: {
+      uTime: { value: 0 },
+      uNight: { value: 0 },
+    },
+    vertexShader: MAILBOX_MEDALLION_VERTEX,
+    fragmentShader: MAILBOX_MEDALLION_FRAGMENT,
   });
   const mailboxBodyInst = new InstancedMesh(mailboxBodyGeo, mailboxBodyMat, MAX_MAILBOX_CRESTS);
   mailboxBodyInst.instanceMatrix.setUsage(DynamicDrawUsage);
   mailboxBodyInst.frustumCulled = false;
   mailboxBodyInst.count = 0;
   mailboxBodyInst.visible = false;
-  mailboxBodyInst.renderOrder = 8;
   root.add(mailboxBodyInst);
 
-  const mailboxSealGeo = new OctahedronGeometry(0.24, 0);
-  const mailboxSealMat = new MeshBasicMaterial({
-    color: 0xffffff,
-    transparent: true,
-    opacity: 0.84,
-    blending: NormalBlending,
-    depthWrite: false,
+  const mailboxBrassMat = new MeshStandardMaterial({
+    color: 0xd4a44c,
+    roughness: 0.36,
+    metalness: 0.54,
+    emissive: new Color(0x8a5216),
+    emissiveIntensity: 0.12,
   });
-  const mailboxSealInst = new InstancedMesh(mailboxSealGeo, mailboxSealMat, MAX_MAILBOX_CRESTS);
+
+  const mailboxRimGeo = new TorusGeometry(0.455, 0.048, 12, 32);
+  const mailboxRimInst = new InstancedMesh(mailboxRimGeo, mailboxBrassMat, MAX_MAILBOX_CRESTS);
+  mailboxRimInst.instanceMatrix.setUsage(DynamicDrawUsage);
+  mailboxRimInst.frustumCulled = false;
+  mailboxRimInst.count = 0;
+  mailboxRimInst.visible = false;
+  root.add(mailboxRimInst);
+
+  const mailboxSealGeo = new OctahedronGeometry(0.098, 1);
+  const mailboxSealInst = new InstancedMesh(mailboxSealGeo, mailboxBrassMat, MAX_MAILBOX_CRESTS);
   mailboxSealInst.instanceMatrix.setUsage(DynamicDrawUsage);
   mailboxSealInst.frustumCulled = false;
   mailboxSealInst.count = 0;
   mailboxSealInst.visible = false;
-  mailboxSealInst.renderOrder = 9;
   root.add(mailboxSealInst);
+
+  const mailboxHaloGeo = new PlaneGeometry(1.52, 1.52);
+  const mailboxHaloMat = new ShaderMaterial({
+    glslVersion: GLSL3,
+    transparent: true,
+    depthWrite: false,
+    side: DoubleSide,
+    blending: NormalBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uNight: { value: 0 },
+    },
+    vertexShader: MAILBOX_HALO_VERTEX,
+    fragmentShader: MAILBOX_HALO_FRAGMENT,
+  });
+  const mailboxHaloInst = new InstancedMesh(mailboxHaloGeo, mailboxHaloMat, MAX_MAILBOX_CRESTS);
+  mailboxHaloInst.instanceMatrix.setUsage(DynamicDrawUsage);
+  mailboxHaloInst.frustumCulled = false;
+  mailboxHaloInst.count = 0;
+  mailboxHaloInst.visible = false;
+  mailboxHaloInst.renderOrder = 7;
+  root.add(mailboxHaloInst);
 
   // 7. 실시간 작업 공방 은은한 별빛 반딧불 링 + 황금 공방 불꽃 (2 InstancedMesh 풀, 0-GC)
   const workHoloRingGeo = new TorusGeometry(0.92, 0.024, 8, 32);
@@ -1731,6 +1992,7 @@ export function createLivingWorkflowFx(
 
   const tmpMat = new Matrix4();
   const tmpPos = new Vector3();
+  const tmpOffset = new Vector3();
   const tmpScale = new Vector3();
   const tmpEuler = new Euler();
   const tmpQuat = new Quaternion();
@@ -2933,7 +3195,8 @@ export function createLivingWorkflowFx(
       sharedArcPearlInst.visible = false;
     }
 
-    // 6) 마을 결재/검토 대기 황금 우편함 봉투·왕관 크레스트 비콘 갱신
+    // 6) 마을 정문 결재/검토 대기 은은한 3D 봉투 메달리온 크레스트 갱신
+    const mailboxReducedMotion = context?.reducedMotion === true;
     let mailboxCount = 0;
     for (let i = 0; i < villages.length && mailboxCount < MAX_MAILBOX_CRESTS; i += 1) {
       const v = villages[i]!;
@@ -2951,43 +3214,78 @@ export function createLivingWorkflowFx(
 
       const gateCos = Math.cos(v.gateAngle);
       const gateSin = Math.sin(v.gateAngle);
-      const gx = v.x + gateCos * (v.radius + 1.15);
-      const gz = v.z + gateSin * (v.radius + 1.15);
-      // 석조 성문 높이(3.90m)와 겹치지 않도록 지붕 상단 위로 충분한 여유 고도(4.85m) 확보
-      const gy = getGroundHeight(gx, gz) + 4.85 + Math.sin(elapsed * 2.4 + i * 1.1) * 0.14;
-      const spin = elapsed * 1.35 + i * 0.7;
-      const pulse = 0.68 + Math.sin(elapsed * 3.4 + i) * 0.04;
+      // meadow-scene.ts 정문 아치 중심(v.radius - 0.25) 바로 상단에 정렬
+      const gateDist = v.radius - 0.25;
+      const gx = v.x + gateCos * gateDist;
+      const gz = v.z + gateSin * gateDist;
+      const gateFaceYaw = Math.atan2(gateCos, gateSin);
+      // 석문(3.90m)·목문(3.40m) 지붕 꼭대기와 겹치지 않는 여유 고도(+0.86m) 확보
+      const gateTopH = v.overallTier >= 3 ? 3.90 : 3.40;
+      const bob = mailboxReducedMotion ? 0 : Math.sin(elapsed * 1.65 + i * 1.1) * 0.08;
+      const gy = getGroundHeight(gx, gz) + gateTopH + 0.86 + bob;
+      const swayYaw = mailboxReducedMotion ? 0 : Math.sin(elapsed * 0.72 + i * 1.15) * 0.36;
+      const tiltX = mailboxReducedMotion ? 0 : 0.045 * Math.sin(elapsed * 1.3 + i);
+      const tiltZ = mailboxReducedMotion ? 0 : 0.035 * Math.cos(elapsed * 1.1 + i);
+      const pulse = mailboxReducedMotion ? 0.90 : 0.90 + Math.sin(elapsed * 2.1 + i) * 0.025;
 
       tmpPos.set(gx, gy, gz);
-      tmpEuler.set(0.10 * Math.sin(elapsed * 2.2 + i), spin, 0.06 * Math.cos(elapsed * 1.9 + i));
+      tmpEuler.set(tiltX, gateFaceYaw + swayYaw, tiltZ);
       tmpQuat.setFromEuler(tmpEuler);
       tmpScale.setScalar(pulse);
       tmpMat.compose(tmpPos, tmpQuat, tmpScale);
       mailboxBodyInst.setMatrixAt(mailboxCount, tmpMat);
-      tmpColor.setHex(0xf59e0b).multiplyScalar(0.92);
-      mailboxBodyInst.setColorAt(mailboxCount, tmpColor);
+      mailboxRimInst.setMatrixAt(mailboxCount, tmpMat);
 
-      tmpPos.set(gx, gy + 0.42, gz);
-      tmpEuler.set(0, -spin * 1.4, Math.PI * 0.25);
-      tmpQuat.setFromEuler(tmpEuler);
-      tmpScale.setScalar(pulse * 1.02);
+      // 상단 황동 크라운 피니얼을 베젤 최상단에 밀착 결합 (허공 분리 방지)
+      tmpOffset.set(0, 0.545 * pulse, 0).applyQuaternion(tmpQuat);
+      tmpPos.set(gx + tmpOffset.x, gy + tmpOffset.y, gz + tmpOffset.z);
+      tmpScale.set(pulse * 0.76, pulse * 1.28, pulse * 0.76);
       tmpMat.compose(tmpPos, tmpQuat, tmpScale);
       mailboxSealInst.setMatrixAt(mailboxCount, tmpMat);
-      tmpColor.setHex(0xfde68a).multiplyScalar(0.96);
-      mailboxSealInst.setColorAt(mailboxCount, tmpColor);
+
+      // 배면 은은한 등불 안개(카메라 기준 메달리온 뒤쪽 0.14m 배치해 전면 문양 선명도 보존)
+      let haloYaw = gateFaceYaw + swayYaw;
+      let backX = -Math.sin(haloYaw) * 0.14;
+      let backZ = -Math.cos(haloYaw) * 0.14;
+      if (context?.cameraPos) {
+        const toCamX = context.cameraPos.x - gx;
+        const toCamZ = context.cameraPos.z - gz;
+        const distSq = toCamX * toCamX + toCamZ * toCamZ;
+        if (distSq > 0.01) {
+          const invDist = 1 / Math.sqrt(distSq);
+          haloYaw = Math.atan2(toCamX, toCamZ);
+          backX = -toCamX * invDist * 0.14;
+          backZ = -toCamZ * invDist * 0.14;
+        }
+      }
+      tmpPos.set(gx + backX, gy, gz + backZ);
+      tmpEuler.set(0, haloYaw, 0);
+      tmpQuat.setFromEuler(tmpEuler);
+      tmpScale.setScalar(pulse);
+      tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+      mailboxHaloInst.setMatrixAt(mailboxCount, tmpMat);
 
       mailboxCount += 1;
     }
 
     mailboxBodyInst.count = mailboxCount;
     mailboxBodyInst.visible = mailboxCount > 0;
+    mailboxRimInst.count = mailboxCount;
+    mailboxRimInst.visible = mailboxCount > 0;
     mailboxSealInst.count = mailboxCount;
     mailboxSealInst.visible = mailboxCount > 0;
+    mailboxHaloInst.count = mailboxCount;
+    mailboxHaloInst.visible = mailboxCount > 0;
     if (mailboxCount > 0) {
+      mailboxBodyMat.uniforms["uTime"]!.value = elapsed;
+      mailboxBodyMat.uniforms["uNight"]!.value = nightFactor;
+      mailboxHaloMat.uniforms["uTime"]!.value = elapsed;
+      mailboxHaloMat.uniforms["uNight"]!.value = nightFactor;
+      mailboxBrassMat.emissiveIntensity = 0.08 + nightFactor * 0.22;
       mailboxBodyInst.instanceMatrix.needsUpdate = true;
+      mailboxRimInst.instanceMatrix.needsUpdate = true;
       mailboxSealInst.instanceMatrix.needsUpdate = true;
-      if (mailboxBodyInst.instanceColor) mailboxBodyInst.instanceColor.needsUpdate = true;
-      if (mailboxSealInst.instanceColor) mailboxSealInst.instanceColor.needsUpdate = true;
+      mailboxHaloInst.instanceMatrix.needsUpdate = true;
     }
 
     // 7) 실시간 작업 공방 은은한 별빛 반딧불 링 + 황금 공방 불꽃 갱신
@@ -3498,7 +3796,9 @@ export function createLivingWorkflowFx(
     sharedArcNodeInst.dispose();
     sharedArcPearlInst.dispose();
     mailboxBodyInst.dispose();
+    mailboxRimInst.dispose();
     mailboxSealInst.dispose();
+    mailboxHaloInst.dispose();
     workHoloRingInst.dispose();
     workSparkInst.dispose();
     fwRocketInst.dispose();
@@ -3539,8 +3839,11 @@ export function createLivingWorkflowFx(
     sharedArcPearlMat.dispose();
     mailboxBodyGeo.dispose();
     mailboxBodyMat.dispose();
+    mailboxRimGeo.dispose();
+    mailboxBrassMat.dispose();
     mailboxSealGeo.dispose();
-    mailboxSealMat.dispose();
+    mailboxHaloGeo.dispose();
+    mailboxHaloMat.dispose();
     workHoloRingGeo.dispose();
     workHoloRingMat.dispose();
     workSparkGeo.dispose();
