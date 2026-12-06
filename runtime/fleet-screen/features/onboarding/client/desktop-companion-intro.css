@@ -1,0 +1,377 @@
+/* 데스크톱 컴패니언(실험 기능) 소개 피처카드 무대 — 바탕화면 외곽 띠를 산책하는 몽글 사령관과
+   미니 플로팅 채팅·질문/승인 배지 미리보기 디오라마.
+   머리·본문·링크 틀은 태스크포스 소개 카드(.tfi-*)와 공유하고, 무대 셀렉터는 .dci- 로 한정한다.
+   CSS 색은 모두 Console 테마 토큰 또는 무채색 깊이 리터럴만 사용한다. */
+
+.dci-stage {
+  position: relative;
+  margin: 14px 16px 0;
+  aspect-ratio: 640 / 300;
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--canvas-abyss);
+  font-family: var(--font-ui);
+  user-select: none;
+}
+
+.dci-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+
+/* 바탕화면 외곽 띠에서 산책하는 몽글 사령관 레이어 */
+.dci-actors {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+@keyframes dci-stroll-bob {
+  0%, 100% { transform: translate(-50%, -84%); }
+  50% { transform: translate(-50%, calc(-84% - 2.5px)); }
+}
+
+@keyframes dci-greet-hop {
+  0% { transform: translate(-50%, -84%) scale(1); }
+  40% { transform: translate(-50%, calc(-84% - 9px)) scale(1.06); }
+  100% { transform: translate(-50%, -84%) scale(1); }
+}
+
+@keyframes dci-badge-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.08); }
+}
+
+.dci-actor {
+  position: absolute;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+  transform: translate(-50%, -84%);
+  animation: dci-stroll-bob 2.8s ease-in-out infinite;
+}
+
+.dci-actor.is-still {
+  animation: none;
+}
+
+.dci-actor.is-greeting {
+  animation: dci-greet-hop 0.72s cubic-bezier(0.2, 0.9, 0.3, 1.15);
+}
+
+.dci-actor:hover,
+.dci-actor.is-selected {
+  z-index: 420 !important;
+}
+
+.dci-actor-shadow {
+  position: absolute;
+  bottom: 1px;
+  left: 50%;
+  width: 64%;
+  height: 22%;
+  transform: translateX(-50%);
+  border-radius: var(--radius-pill);
+  /* Doctrine: 무채색 그림자 리터럴(깊이 예외) — 바탕화면 외곽 띠 위 몽글 접지 그림자. */
+  background: oklch(14% 0.01 250 / 30%);
+  pointer-events: none;
+}
+
+.dci-actor-ring {
+  position: absolute;
+  bottom: -1px;
+  left: 50%;
+  width: 82%;
+  height: 30%;
+  transform: translateX(-50%);
+  border-radius: var(--radius-pill);
+  border: 2px solid var(--aurora);
+  pointer-events: none;
+}
+
+.dci-nametag {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 6px;
+  border: 1px solid color-mix(in oklch, var(--role-commodore) 52%, transparent);
+  border-radius: var(--radius-pill);
+  /* Doctrine: 무채색 반투명 덮개 리터럴(깊이 예외) — 다크/라이트 바탕 위 이름표 판독성 보장. */
+  background: oklch(14% 0.012 250 / 84%);
+  color: oklch(96% 0.004 90);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* 무음 교류 반짝임 기호 */
+.dci-greet-mark {
+  position: absolute;
+  bottom: calc(100% + 3px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  /* Doctrine: 무채색 반투명 덮개 리터럴(깊이 예외). */
+  background: oklch(16% 0.012 250 / 82%);
+  border: 1px solid color-mix(in oklch, var(--role-commodore) 60%, transparent);
+  color: var(--role-commodore);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* 질문(?) · 승인(!) 주의 배지 — 클릭 시 미리보기 카드 오픈 */
+.dci-attention-badge {
+  position: absolute;
+  top: -8px;
+  right: -7px;
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border: 1.5px solid oklch(98% 0.004 90);
+  border-radius: var(--radius-pill);
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  line-height: 1;
+  color: oklch(98% 0.004 90);
+  animation: dci-badge-pulse 2.2s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.dci-attention-badge.is-question {
+  background: var(--aurora);
+}
+
+.dci-attention-badge.is-approval {
+  background: var(--coral);
+}
+
+/* 상단 경량 HUD 컨트롤 */
+.dci-hud-left {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 450;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.dci-hud-right {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 450;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.dci-hud-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  /* Doctrine: 무채색 반투명 덮개 리터럴(깊이 예외) — 다크/라이트 바탕화면 위 HUD 가독성 보장. */
+  border: 1px solid oklch(96% 0.004 90 / 20%);
+  border-radius: var(--radius-pill);
+  background: oklch(14% 0.012 250 / 78%);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: oklch(96% 0.004 90);
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.dci-hud-pill:hover {
+  background: oklch(18% 0.014 250 / 90%);
+}
+
+.dci-hud-pill.is-lit {
+  border-color: color-mix(in oklch, var(--aurora) 72%, transparent);
+}
+
+.dci-hud-hint {
+  pointer-events: none;
+  opacity: 0.88;
+}
+
+/* 미니 플로팅 채팅 · 질문/승인 미리보기 카드 */
+@keyframes dci-card-in {
+  from { opacity: 0; transform: translate(-50%, 5px) scale(0.98); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+
+.dci-preview-card {
+  position: absolute;
+  top: 46px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 460;
+  width: min(320px, calc(100% - 28px));
+  padding: 10px 12px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  /* Doctrine: 무채색 그림자 리터럴(깊이 예외) — 디오라마 작업창 위 플로팅 카드 깊이. */
+  box-shadow: 0 10px 26px oklch(8% 0.01 250 / 34%);
+  animation: dci-card-in 0.16s ease-out;
+}
+
+.dci-preview-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 6px;
+}
+
+.dci-preview-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dci-preview-kind {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+}
+
+.dci-preview-kind.is-question {
+  background: color-mix(in oklch, var(--aurora) 16%, transparent);
+  color: var(--aurora);
+}
+
+.dci-preview-kind.is-approval {
+  background: color-mix(in oklch, var(--coral) 16%, transparent);
+  color: var(--coral);
+}
+
+.dci-preview-kind.is-chat {
+  background: color-mix(in oklch, var(--role-commodore) 16%, transparent);
+  color: var(--text-secondary);
+}
+
+.dci-preview-close {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  cursor: pointer;
+}
+
+.dci-preview-close:hover {
+  background: var(--control-hover-fill);
+  color: var(--text-primary);
+}
+
+.dci-preview-body {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+  line-height: 1.45;
+  word-break: keep-all;
+}
+
+.dci-preview-reply {
+  margin: 6px 0 0;
+  padding: 5px 8px;
+  border-radius: var(--radius-xs);
+  background: var(--control-rest);
+  color: var(--text-primary);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+}
+
+.dci-preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.dci-preview-btn {
+  padding: 4px 10px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-pill);
+  background: var(--control-rest);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.dci-preview-btn:hover {
+  background: var(--control-rest-hover);
+}
+
+.dci-preview-btn.is-primary {
+  border-color: color-mix(in oklch, var(--aurora) 55%, transparent);
+  color: var(--aurora);
+}
+
+.dci-preview-btn.is-done {
+  border-color: color-mix(in oklch, var(--positive) 55%, transparent);
+  color: var(--positive);
+}
+
+/* 웹/모바일 다시보기 하단 안내 문구 */
+.dci-desktop-only-note {
+  color: var(--text-secondary);
+  font-size: var(--t-sm);
+  line-height: 1.4;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dci-actor,
+  .dci-actor.is-greeting,
+  .dci-attention-badge,
+  .dci-preview-card {
+    animation: none;
+  }
+}
+
+.dci-stage.is-reduced .dci-actor,
+.dci-stage.is-reduced .dci-actor.is-greeting,
+.dci-stage.is-reduced .dci-attention-badge,
+.dci-stage.is-reduced .dci-preview-card {
+  animation: none;
+}

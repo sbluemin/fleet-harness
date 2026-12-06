@@ -4,7 +4,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { FontSlot } from "../../../slots/index.js";
+import type { DesktopCompanionControls, FontSlot } from "../../../slots/index.js";
+import { mountScreen } from "../../../core/client/src/app/mount-screen.js";
 import {
   bindActiveServerForTest,
   bindScreenSlotsForTest,
@@ -19,9 +20,13 @@ import {
   type FakeSocketLike,
 } from "../../../core/client/src/runtime/fake-slots.js";
 import { createScreenStorage, LOCALE_STORAGE_KEY } from "../../../core/client/src/runtime/screen-storage.js";
+import { getScreenStorage } from "../../../core/client/src/runtime/screen-runtime.js";
 import { createServerStore } from "../../../core/client/src/runtime/server-store.js";
 import type { GlobalSettingsState } from "../../../core/client/src/integration/types.js";
 import type { BrowserEngineState } from "../../browser/client/browser-engine.js";
+import { DesktopCompanionIntroLink } from "../../onboarding/client/desktop-companion-intro.js";
+import { FEATURE_CARDS } from "../../onboarding/client/feature-cards.js";
+import { DESKTOP_COMPANION_INTRO_SEEN_KEY } from "../../onboarding/client/seen-store.js";
 import { persistDisplayLanguage } from "./appearance-preferences.js";
 import {
   loadDeviceFontsFromSlot,
@@ -31,12 +36,15 @@ import {
   type DeviceFontsState,
   type DeviceFontsUi,
 } from "./device-fonts.js";
+import { ExperimentsSection } from "./experiments-section.js";
+import { hydrateGlobalSettings, setGlobalSettingsField } from "./global-settings-store.js";
 import {
   browserSettingsSectionVisible,
   LanguageCard,
   readNativeBrowserSettingsCapability,
   TypographyCard,
 } from "./sections.js";
+import { requestDesktopCompanionRowHighlight, takeDesktopCompanionRowHighlight } from "./taskforce-highlight.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -618,5 +626,189 @@ describe("settings slot contracts (B2)", () => {
     }
     expect(afterReassembly.querySelector(".settings-device-fonts-button")).not.toBeNull();
     assertAllSinksClean([serverB], PROBES);
+  });
+
+  it("gates Desktop Companion feature card autoShow, link fallback, and highlights DesktopCompanionRow on request", async () => {
+    takeDesktopCompanionRowHighlight();
+    cleanups.push(() => { takeDesktopCompanionRowHighlight(); });
+
+    const companionCard = FEATURE_CARDS.find((card) => card.seenKey === DESKTOP_COMPANION_INTRO_SEEN_KEY);
+    expect(companionCard).toBeDefined();
+    expect(FEATURE_CARDS.at(-1)?.seenKey).toBe(DESKTOP_COMPANION_INTRO_SEEN_KEY);
+
+    const baseSettings = {
+      language: "ko",
+      experiments: { computerUse: false, computerUseRemotePreview: false, commandBoard: false, theWorld: false },
+    } as unknown as GlobalSettingsState;
+    const makeCompanion = (enabledInitial: boolean): DesktopCompanionControls => ({
+      enabled: createFakeSlotValue(enabledInitial),
+      setEnabled: vi.fn(),
+      enter: vi.fn(),
+    });
+
+    // Only auto-shows on Fleet Desktop when companion is disabled.
+    expect(companionCard!.autoShow(baseSettings, { companion: makeCompanion(false) })).toBe(true);
+    expect(companionCard!.autoShow(baseSettings, { companion: makeCompanion(true) })).toBe(false);
+    expect(companionCard!.autoShow(baseSettings, { companion: null })).toBe(false);
+
+    // Web/mobile replay (no companion slot) renders safe desktop-only notice without requesting highlight.
+    const webFake = createFakeScreenSlots();
+    cleanups.push(bindScreenSlotsForTest(webFake.slots));
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => { root!.render(<DesktopCompanionIntroLink onLeave={vi.fn()} />); });
+    expect(container.querySelector("button.tfi-link")).toBeNull();
+    expect(container.querySelector(".dci-desktop-only-note")).not.toBeNull();
+    expect(takeDesktopCompanionRowHighlight()).toBe(0);
+
+    // Desktop link closes card and requests DesktopCompanionRow highlight; row flashes and scrolls into view.
+    const desktopCompanion = makeCompanion(false);
+    const desktopFake = createFakeScreenSlots();
+    const desktopSlots = {
+      ...desktopFake.slots,
+      shell: { ...desktopFake.slots.shell, companion: desktopCompanion },
+    };
+    cleanups.push(bindScreenSlotsForTest(desktopSlots));
+    const scrollIntoView = vi.fn();
+    const prevScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    cleanups.push(() => { HTMLElement.prototype.scrollIntoView = prevScrollIntoView; });
+
+    const rafCallbacks: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    });
+    cleanups.push(() => rafSpy.mockRestore());
+
+    act(() => {
+      root!.render(<ExperimentsSection state={baseSettings} saving={false} />);
+    });
+    const companionRow = container.querySelector<HTMLElement>("[data-companion-sub-row]");
+    expect(companionRow).not.toBeNull();
+    expect(companionRow!.classList.contains("is-experiment-target")).toBe(false);
+
+    act(() => {
+      requestDesktopCompanionRowHighlight();
+    });
+    act(() => {
+      while (rafCallbacks.length > 0) rafCallbacks.shift()?.(16);
+    });
+    expect(companionRow!.classList.contains("is-experiment-target")).toBe(true);
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(takeDesktopCompanionRowHighlight()).toBe(0);
+  });
+
+  it("syncs global settings language changes to device storage and slots.shell.setLocale even when a device locale was already persisted", async () => {
+    const prevGetAnimations = (document as unknown as { getAnimations?: unknown }).getAnimations;
+    Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: () => [] });
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+      addListener() {},
+      removeListener() {},
+      dispatchEvent: () => false,
+    }));
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal("EventSource", class {
+      readyState = 1;
+      onopen: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      addEventListener() {}
+      removeEventListener() {}
+      close() {}
+    });
+    cleanups.push(() => {
+      if (prevGetAnimations === undefined) delete (document as unknown as { getAnimations?: unknown }).getAnimations;
+      else Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: prevGetAnimations });
+      vi.unstubAllGlobals();
+    });
+
+    const serverState: GlobalSettingsState = {
+      consolePortMode: "dynamic",
+      consoleStaticPort: null,
+      language: "ko",
+      theme: "dark",
+      lightMotion: false,
+      experiments: { computerUse: false, computerUseRemotePreview: false, commandBoard: false, theWorld: false },
+      seenFeatureTours: [],
+      shortcuts: {},
+    } as unknown as GlobalSettingsState;
+
+    const conn = createFakeServerConnection({
+      id: "srv-locale-sync",
+      kind: "home",
+      label: "Locale Sync Server",
+      status: "open",
+      onRequest: (reqPath, init) => {
+        if (reqPath === "/api/v1/settings/global" && init?.method === "PUT") {
+          const patch = JSON.parse(String(init.body ?? "{}")) as Partial<GlobalSettingsState>;
+          return Response.json({ state: { ...serverState, ...patch } });
+        }
+        if (reqPath === "/api/v1/settings/global") {
+          return Response.json(serverState);
+        }
+        if (reqPath.startsWith("/api/v1/objectives/records")) {
+          return Response.json({ objectiveRecords: [] });
+        }
+        return Response.json({}, { status: 404 });
+      },
+    });
+    const bundle = createFakeScreenSlots({
+      connections: [conn],
+      home: conn,
+      layout: "wide",
+      routeBase: "",
+      withWindow: false,
+      storageInitial: { [LOCALE_STORAGE_KEY]: "ko" },
+    });
+
+    container = document.createElement("div");
+    document.body.append(container);
+    const handle = mountScreen(container, bundle.slots);
+    cleanups.push(() => {
+      act(() => handle.unmount());
+    });
+
+    const flush = async () => {
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      });
+    };
+
+    await flush();
+    expect(bundle.shell.locales.at(-1)).toBe("ko");
+    expect(document.documentElement.lang).toBe("ko");
+
+    // Simulate PUT /api/v1/settings/global -> language: "en" even with persisted device locale "ko".
+    await act(async () => {
+      await setGlobalSettingsField("language", "en");
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await flush();
+    getScreenStorage().flush();
+
+    expect(bundle.storage.map.get(LOCALE_STORAGE_KEY)).toBe("en");
+    expect(document.documentElement.lang).toBe("en");
+    expect(bundle.shell.locales.at(-1)).toBe("en");
+
+    // Simulate external server sync back to "ko" (hydrateGlobalSettings).
+    await act(async () => {
+      hydrateGlobalSettings({ ...serverState, language: "ko" });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await flush();
+    getScreenStorage().flush();
+
+    expect(bundle.storage.map.get(LOCALE_STORAGE_KEY)).toBe("ko");
+    expect(document.documentElement.lang).toBe("ko");
+    expect(bundle.shell.locales.at(-1)).toBe("ko");
   });
 });

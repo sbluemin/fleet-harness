@@ -1608,30 +1608,55 @@ async function boot(): Promise<void> {
       readonly commodoreId?: string;
       readonly objectiveId?: string;
     } | null = null;
-    const captureDarwinFrontmostAppPid = (): number | null => {
-      if (process.platform !== "darwin") return null;
-      try {
-        const asn = execFileSync("lsappinfo", ["front"], {
-          encoding: "utf8",
-          timeout: 250,
-          stdio: ["ignore", "pipe", "ignore"],
-          windowsHide: true,
-        }).trim();
-        if (!asn) return null;
-        const info = execFileSync("lsappinfo", ["info", "-only", "pid", "-app", asn], {
-          encoding: "utf8",
-          timeout: 250,
-          stdio: ["ignore", "pipe", "ignore"],
-          windowsHide: true,
-        });
-        const match = /\bpid\s*=\s*(\d+)/u.exec(info);
-        if (!match) return null;
-        const pid = Number(match[1]);
-        if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return null;
-        return pid;
-      } catch {
-        return null;
+    // P1(고칠 것 6): 호버 진입 시 메인 스레드를 멈추던 동기 execFileSync("lsappinfo") 2회를
+    // 비동기 execFile + 짧은 캐시(1.5s) + 인플라이트 중복 방지로 전환한다.
+    let cachedDarwinFrontmostPid: number | null = null;
+    let cachedDarwinFrontmostAtMs = 0;
+    let darwinFrontmostInFlight: Promise<number | null> | null = null;
+    const DARWIN_FRONTMOST_CACHE_TTL_MS = 1_500;
+    const execFileTextAsync = (file: string, args: readonly string[], timeoutMs: number): Promise<string | null> =>
+      new Promise((resolve) => {
+        execFile(
+          file,
+          [...args],
+          { encoding: "utf8", timeout: timeoutMs, windowsHide: true },
+          (err, stdout) => {
+            if (err || typeof stdout !== "string") {
+              resolve(null);
+              return;
+            }
+            resolve(stdout);
+          },
+        );
+      });
+    const captureDarwinFrontmostAppPid = (): Promise<number | null> => {
+      if (process.platform !== "darwin") return Promise.resolve(null);
+      const nowMs = Date.now();
+      if (cachedDarwinFrontmostPid !== null && nowMs - cachedDarwinFrontmostAtMs < DARWIN_FRONTMOST_CACHE_TTL_MS) {
+        return Promise.resolve(cachedDarwinFrontmostPid);
       }
+      if (darwinFrontmostInFlight) return darwinFrontmostInFlight;
+      darwinFrontmostInFlight = (async (): Promise<number | null> => {
+        try {
+          const asnRaw = await execFileTextAsync("lsappinfo", ["front"], 250);
+          const asn = asnRaw?.trim() ?? "";
+          if (!asn) return null;
+          const info = await execFileTextAsync("lsappinfo", ["info", "-only", "pid", "-app", asn], 250);
+          if (!info) return null;
+          const match = /\bpid\s*=\s*(\d+)/u.exec(info);
+          if (!match) return null;
+          const pid = Number(match[1]);
+          if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return null;
+          cachedDarwinFrontmostPid = pid;
+          cachedDarwinFrontmostAtMs = Date.now();
+          return pid;
+        } catch {
+          return null;
+        } finally {
+          darwinFrontmostInFlight = null;
+        }
+      })();
+      return darwinFrontmostInFlight;
     };
     const restoreDarwinFrontmostAppPid = (pid: number): void => {
       if (process.platform !== "darwin" || !Number.isInteger(pid) || pid <= 0 || pid === process.pid) return;
@@ -2400,6 +2425,24 @@ async function boot(): Promise<void> {
       },
       summonChat: () => {
         companionControllerRef?.summonChat();
+      },
+      openAttentionQueue: () => {
+        companionControllerRef?.openAttentionQueue();
+      },
+      getPreferences: () =>
+        companionControllerRef?.getPreferences()
+        ?? desktopState.companion.load().preferences
+        ?? {
+          motionMode: "calm",
+          roamRange: "edge-band",
+          interactionsEnabled: true,
+          cursorYieldEnabled: false,
+          bottomSafeMarginEnabled: false,
+          remoteIndicatorEnabled: true,
+        },
+      setPreferences: (patch: Parameters<CompanionController["setPreferences"]>[0]) => {
+        companionControllerRef?.setPreferences(patch);
+        refreshNativeUpdateActions?.();
       },
       getShortcutAccelerator: () => {
         const sc = companionControllerRef?.getShortcut();

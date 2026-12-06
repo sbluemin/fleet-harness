@@ -351,6 +351,39 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
     ]);
     expect(fake.cycleAttentionCalls).toBe(1);
 
+    // Phase 4: openMode ("objectives", "approvals", "queue" even without commodoreId) and openAttentionQueue forward cleanly.
+    fake.emitTargetChanged({
+      open: true,
+      commodoreId: COMMODORE_B,
+      connectionId: "remote-lab",
+      displayLabel: "Lab Beta",
+      openMode: "objectives",
+    });
+    fake.emitTargetChanged({
+      open: true,
+      commodoreId: null,
+      openMode: "queue",
+    });
+    expect(targetUpdates.slice(-2)).toEqual([
+      {
+        open: true,
+        commodoreId: COMMODORE_B,
+        connectionId: "remote-lab",
+        displayLabel: "Lab Beta",
+        anchor: null,
+        openMode: "objectives",
+      },
+      {
+        open: true,
+        commodoreId: null,
+        displayLabel: null,
+        anchor: null,
+        openMode: "queue",
+      },
+    ]);
+    captured.options?.onOpenAttentionQueue?.();
+    expect(fake.openAttentionQueueCalls).toBe(1);
+
     handle.unmount();
   });
 });

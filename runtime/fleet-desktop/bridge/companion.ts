@@ -56,11 +56,38 @@ export interface CompanionAnchor {
 
 export type CompanionSnapEdge = "left" | "right" | "top" | "bottom";
 
+export type CompanionMotionMode = "calm" | "lively" | "still";
+
+export type CompanionRoamRange = "edge-band" | "free" | "pinned";
+
+export type CompanionChatOpenMode = "chat" | "ask" | "approvals" | "objectives" | "queue";
+
+export interface CompanionBehaviorPreferences {
+  readonly motionMode: CompanionMotionMode;
+  readonly roamRange: CompanionRoamRange;
+  readonly interactionsEnabled: boolean;
+  readonly cursorYieldEnabled: boolean;
+  readonly bottomSafeMarginEnabled: boolean;
+  readonly remoteIndicatorEnabled: boolean;
+}
+
+export type CompanionBehaviorPreferencesPatch = Partial<CompanionBehaviorPreferences>;
+
+export const DEFAULT_COMPANION_BEHAVIOR_PREFERENCES: CompanionBehaviorPreferences = {
+  motionMode: "calm",
+  roamRange: "edge-band",
+  interactionsEnabled: true,
+  cursorYieldEnabled: false,
+  bottomSafeMarginEnabled: false,
+  remoteIndicatorEnabled: true,
+};
+
 /** 작업 영역 대비 정규화(0..1)된 사령관 드래그/스냅 위치 영속 레코드. */
 export interface CompanionSavedActorPosition {
   readonly xRatio: number;
   readonly yRatio: number;
   readonly snappedEdge: CompanionSnapEdge | null;
+  readonly pinned?: boolean;
 }
 
 export type CompanionConnectionKind = "home" | "remote" | "wsl";
@@ -89,6 +116,7 @@ export type CompanionOverlayPointerState =
   | { readonly inside: false };
 
 export const DEFAULT_COMPANION_SHORTCUT_ACCELERATOR = "Alt+Shift+M";
+export const DEFAULT_COMPANION_QUEUE_SHORTCUT_ACCELERATOR = "Alt+Shift+A";
 
 export type CompanionShortcutStatus = "registered" | "conflict" | "disabled";
 
@@ -114,6 +142,7 @@ export interface CompanionStateSnapshot {
   readonly selectedCommodoreId: string | null;
   readonly selectedConnectionId?: string | null;
   readonly shortcut?: CompanionShortcutState;
+  readonly preferences?: CompanionBehaviorPreferences;
 }
 
 export interface CompanionChatTarget {
@@ -123,6 +152,7 @@ export interface CompanionChatTarget {
   readonly anchor: CompanionAnchor | null;
   readonly displayLabel: string | null;
   readonly openAsk?: boolean;
+  readonly openMode?: CompanionChatOpenMode;
 }
 
 export interface CompanionSelectCommodoreInput {
@@ -132,6 +162,7 @@ export interface CompanionSelectCommodoreInput {
   readonly nearbyAnchors?: readonly CompanionAnchor[];
   readonly displayLabel?: string;
   readonly openAsk?: boolean;
+  readonly openMode?: CompanionChatOpenMode;
 }
 
 export interface CompanionOpenMainWindowInput {
@@ -163,6 +194,8 @@ export interface CompanionOverlayBootstrapData {
   readonly commodoreGifts: WorldCommodoreGifts;
   /** 사령관별 저장된 드래그/스냅 위치(정규화 비율 0..1). */
   readonly actorPositions?: Readonly<Record<string, CompanionSavedActorPosition>>;
+  /** 우클릭/트레이 활동성·이동 범위·상호작용·비켜주기 영속 선호. */
+  readonly preferences?: CompanionBehaviorPreferences;
 }
 
 /** 별도 컴패니언 대화 창 문서(`fleet-desktop://app/companion-chat.html`) 전용 최소 부트스트랩. */
@@ -182,6 +215,7 @@ export interface CompanionChatBootstrapData {
   readonly anchor: CompanionAnchor | null;
   readonly displayLabel: string | null;
   readonly openAsk?: boolean;
+  readonly openMode?: CompanionChatOpenMode;
 }
 
 export const COMPANION_COMMODORE_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/u;
@@ -345,6 +379,11 @@ function validateSelectCommodoreArgs(raw: unknown): CompanionSelectCommodoreInpu
     if (typeof raw.openAsk !== "boolean") return null;
     openAsk = raw.openAsk;
   }
+  let openMode: CompanionChatOpenMode | undefined;
+  if (raw.openMode !== undefined) {
+    if (!isValidCompanionChatOpenMode(raw.openMode)) return null;
+    openMode = raw.openMode;
+  }
   let displayLabel: string | undefined;
   if (raw.displayLabel !== undefined) {
     if (typeof raw.displayLabel !== "string" || CONTROL_CHAR_PATTERN.test(raw.displayLabel)) {
@@ -363,11 +402,77 @@ function validateSelectCommodoreArgs(raw: unknown): CompanionSelectCommodoreInpu
     ...(nearbyAnchors ? { nearbyAnchors } : {}),
     ...(displayLabel !== undefined ? { displayLabel } : {}),
     ...(openAsk !== undefined ? { openAsk } : {}),
+    ...(openMode !== undefined ? { openMode } : {}),
   };
 }
 
 export function isValidCompanionSnapEdge(value: unknown): value is CompanionSnapEdge {
   return value === "left" || value === "right" || value === "top" || value === "bottom";
+}
+
+export function isValidCompanionMotionMode(value: unknown): value is CompanionMotionMode {
+  return value === "calm" || value === "lively" || value === "still";
+}
+
+export function isValidCompanionRoamRange(value: unknown): value is CompanionRoamRange {
+  return value === "edge-band" || value === "free" || value === "pinned";
+}
+
+export function isValidCompanionChatOpenMode(value: unknown): value is CompanionChatOpenMode {
+  return value === "chat" || value === "ask" || value === "approvals" || value === "objectives" || value === "queue";
+}
+
+export function normalizeCompanionBehaviorPreferences(
+  raw: unknown,
+  fallback: CompanionBehaviorPreferences = DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
+): CompanionBehaviorPreferences {
+  if (!isPlainRecord(raw)) return { ...fallback };
+  return {
+    motionMode: isValidCompanionMotionMode(raw.motionMode) ? raw.motionMode : fallback.motionMode,
+    roamRange: isValidCompanionRoamRange(raw.roamRange) ? raw.roamRange : fallback.roamRange,
+    interactionsEnabled: typeof raw.interactionsEnabled === "boolean" ? raw.interactionsEnabled : fallback.interactionsEnabled,
+    cursorYieldEnabled: typeof raw.cursorYieldEnabled === "boolean" ? raw.cursorYieldEnabled : fallback.cursorYieldEnabled,
+    bottomSafeMarginEnabled: typeof raw.bottomSafeMarginEnabled === "boolean" ? raw.bottomSafeMarginEnabled : fallback.bottomSafeMarginEnabled,
+    remoteIndicatorEnabled: typeof raw.remoteIndicatorEnabled === "boolean" ? raw.remoteIndicatorEnabled : fallback.remoteIndicatorEnabled,
+  };
+}
+
+function validateSetPreferencesArgs(raw: unknown): CompanionBehaviorPreferencesPatch | null {
+  if (!isPlainRecord(raw)) return null;
+  const keys = Object.keys(raw);
+  if (keys.length === 0 || keys.length > 6) return null;
+  const patch: {
+    motionMode?: CompanionMotionMode;
+    roamRange?: CompanionRoamRange;
+    interactionsEnabled?: boolean;
+    cursorYieldEnabled?: boolean;
+    bottomSafeMarginEnabled?: boolean;
+    remoteIndicatorEnabled?: boolean;
+  } = {};
+  for (const key of keys) {
+    if (key === "motionMode") {
+      if (!isValidCompanionMotionMode(raw.motionMode)) return null;
+      patch.motionMode = raw.motionMode;
+    } else if (key === "roamRange") {
+      if (!isValidCompanionRoamRange(raw.roamRange)) return null;
+      patch.roamRange = raw.roamRange;
+    } else if (key === "interactionsEnabled") {
+      if (typeof raw.interactionsEnabled !== "boolean") return null;
+      patch.interactionsEnabled = raw.interactionsEnabled;
+    } else if (key === "cursorYieldEnabled") {
+      if (typeof raw.cursorYieldEnabled !== "boolean") return null;
+      patch.cursorYieldEnabled = raw.cursorYieldEnabled;
+    } else if (key === "bottomSafeMarginEnabled") {
+      if (typeof raw.bottomSafeMarginEnabled !== "boolean") return null;
+      patch.bottomSafeMarginEnabled = raw.bottomSafeMarginEnabled;
+    } else if (key === "remoteIndicatorEnabled") {
+      if (typeof raw.remoteIndicatorEnabled !== "boolean") return null;
+      patch.remoteIndicatorEnabled = raw.remoteIndicatorEnabled;
+    } else {
+      return null;
+    }
+  }
+  return patch;
 }
 
 function validateSaveActorPositionArgs(raw: unknown): CompanionSaveActorPositionInput | null {
@@ -378,7 +483,7 @@ function validateSaveActorPositionArgs(raw: unknown): CompanionSaveActorPosition
     if (!isValidConnectionId(raw.connectionId)) return null;
     connectionId = raw.connectionId;
   }
-  const { xRatio, yRatio, snappedEdge } = raw;
+  const { xRatio, yRatio, snappedEdge, pinned } = raw;
   if (
     typeof xRatio !== "number"
     || typeof yRatio !== "number"
@@ -390,12 +495,16 @@ function validateSaveActorPositionArgs(raw: unknown): CompanionSaveActorPosition
   if (snappedEdge !== null && !isValidCompanionSnapEdge(snappedEdge)) {
     return null;
   }
+  if (pinned !== undefined && typeof pinned !== "boolean") {
+    return null;
+  }
   return {
     commodoreId: raw.commodoreId,
     ...(connectionId !== undefined ? { connectionId } : {}),
     xRatio: Math.min(1, Math.max(0, xRatio)),
     yRatio: Math.min(1, Math.max(0, yRatio)),
     snappedEdge,
+    ...(pinned !== undefined ? { pinned } : {}),
   };
 }
 
@@ -596,6 +705,28 @@ export const COMPANION_BRIDGE_ACTIONS = {
     allowedRoles: ["companion-overlay"],
     validate: validateEmptyObject,
   }),
+  setPreferences: defineCompanionAction<
+    "companion.setPreferences",
+    CompanionBehaviorPreferencesPatch,
+    CompanionStateSnapshot
+  >({
+    name: "companion.setPreferences",
+    budget: { capacity: 20, refillPerSecond: 5 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-overlay"],
+    validate: validateSetPreferencesArgs,
+  }),
+  openAttentionQueue: defineCompanionAction<
+    "companion.openAttentionQueue",
+    Record<string, never>,
+    { readonly ok: true }
+  >({
+    name: "companion.openAttentionQueue",
+    budget: { capacity: 15, refillPerSecond: 4 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-overlay", "companion-chat"],
+    validate: validateEmptyObject,
+  }),
 } as const;
 
 export const COMPANION_BRIDGE_EVENTS = {
@@ -688,6 +819,15 @@ export const COMPANION_BRIDGE_EVENTS = {
     "companionLayoutCommand",
     { readonly command: CompanionLayoutCommand }
   >,
+  "companion.preferencesChanged": {
+    topic: "companion.preferencesChanged",
+    subscribeMethod: "companionPreferencesChanged",
+    audience: ["companion-overlay"],
+  } as BridgeEventSpec<
+    "companion.preferencesChanged",
+    "companionPreferencesChanged",
+    { readonly preferences: CompanionBehaviorPreferences }
+  >,
 } as const;
 
 /** 오버레이 문서(`companion-overlay.html`)의 `window.fleetDesktop` 축소 표면. */
@@ -704,6 +844,8 @@ export interface CompanionOverlayPreloadApi {
     setSnoozed(args: { readonly snoozed: boolean }): Promise<CompanionStateSnapshot>;
     gatherToEdge(): Promise<{ readonly ok: true }>;
     resetPositions(): Promise<{ readonly ok: true }>;
+    setPreferences(args: CompanionBehaviorPreferencesPatch): Promise<CompanionStateSnapshot>;
+    openAttentionQueue(): Promise<{ readonly ok: true }>;
   };
   readonly on: {
     companionStateChanged(listener: (payload: CompanionStateSnapshot) => void): () => void;
@@ -722,6 +864,7 @@ export interface CompanionOverlayPreloadApi {
       readonly excludeConnectionId?: string | null;
     }) => void): () => void;
     companionLayoutCommand(listener: (payload: { readonly command: CompanionLayoutCommand }) => void): () => void;
+    companionPreferencesChanged(listener: (payload: { readonly preferences: CompanionBehaviorPreferences }) => void): () => void;
   };
 }
 
@@ -735,6 +878,7 @@ export interface CompanionChatPreloadApi {
     openMainWindow(args?: CompanionOpenMainWindowInput): Promise<{ readonly ok: true }>;
     openExternal(args: { readonly url: string }): Promise<BridgeOpenExternalResult>;
     cycleAttention(): Promise<{ readonly ok: true }>;
+    openAttentionQueue(): Promise<{ readonly ok: true }>;
   };
   readonly on: {
     companionStateChanged(listener: (payload: CompanionStateSnapshot) => void): () => void;

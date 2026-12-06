@@ -31,6 +31,7 @@ import {
   type CompanionWebContentsLike,
 } from "../src/companion-controller.js";
 import type { CompanionPrefs, CompanionStateStore } from "../src/desktop-state.js";
+import { installApplicationMenu } from "../src/menu.js";
 import {
   createOwnScreenController,
   readHomeCommodoreGiftsFromStorage,
@@ -925,11 +926,13 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "cycleAttention",
       "gatherToEdge",
       "getState",
+      "openAttentionQueue",
       "openMainWindow",
       "resetPositions",
       "saveActorPosition",
       "selectCommodore",
       "setPointerPassthrough",
+      "setPreferences",
       "setSnoozed",
     ]);
     expect("setEnabled" in overlayApi.companion!).toBe(false);
@@ -942,6 +945,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "companionLayoutCommand",
       "companionLocaleChanged",
       "companionPointerChanged",
+      "companionPreferencesChanged",
       "companionStateChanged",
       "companionSummonRequested",
       "companionThemeChanged",
@@ -953,6 +957,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "closeChat",
       "cycleAttention",
       "getState",
+      "openAttentionQueue",
       "openExternal",
       "openMainWindow",
       "selectCommodore",
@@ -1700,6 +1705,96 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       // D3 cycleAttention emits cycle=true with current exclusion.
       controller.cycleAttention();
       expect(emitted.some((e) => e.topic === "companion.summonRequested" && (e.payload as { cycle?: boolean }).cycle === true)).toBe(true);
+
+      // Phase 4: setPreferences persists & emits preferencesChanged; openAttentionQueue sets openMode="queue".
+      const prefSnap = controller.setPreferences({
+        motionMode: "lively",
+        roamRange: "free",
+        interactionsEnabled: false,
+        cursorYieldEnabled: true,
+        bottomSafeMarginEnabled: true,
+        remoteIndicatorEnabled: false,
+      });
+      expect(prefSnap.preferences).toEqual({
+        motionMode: "lively",
+        roamRange: "free",
+        interactionsEnabled: false,
+        cursorYieldEnabled: true,
+        bottomSafeMarginEnabled: true,
+        remoteIndicatorEnabled: false,
+      });
+      expect(saved.preferences).toEqual(prefSnap.preferences);
+      expect(emitted.some((e) => e.topic === "companion.preferencesChanged")).toBe(true);
+
+      controller.openAttentionQueue();
+      expect(controller.getChatBootstrapData().openMode).toBe("queue");
+      expect(controller.getState().chatOpen).toBe(true);
+      controller.closeChat();
+
+      // Phase 4 P1(fix 6): async captureFrontmostApp records external PID without blocking and restores on closeChat.
+      controller.setPointerPassthrough(true);
+      captureFrontmostApp.mockReturnValueOnce(Promise.resolve(999) as unknown as number).mockReturnValueOnce(null);
+      controller.setPointerPassthrough(false);
+      await Promise.resolve();
+      await Promise.resolve();
+      controller.selectCommodore({
+        commodoreId: "comm-home-1",
+        connectionId: "home",
+        anchor: { x: 240, y: 500 },
+        openMode: "objectives",
+      });
+      expect(controller.getChatBootstrapData().openMode).toBe("objectives");
+      controller.closeChat();
+      expect(restoreFrontmostApp).toHaveBeenLastCalledWith(999);
+
+      // Phase 4 P3(fix 10): disabling companion while main window is hidden restores the main window instead of 0 visible windows.
+      showMain.mockClear();
+      controller.setEnabled(false);
+      expect(showMain).toHaveBeenCalledTimes(1);
+
+      // Phase 4 P3(fix 8): macOS Korean menu uses localized Edit & Quit labels (no English Edit/Quit mix) and exposes preferences/queue.
+      const macTemplates: unknown[] = [];
+      const FakeMenu = {
+        buildFromTemplate: vi.fn((template: unknown) => {
+          macTemplates.push(template);
+          return { template };
+        }),
+        setApplicationMenu: vi.fn(),
+      } as unknown as Parameters<typeof installApplicationMenu>[0];
+      installApplicationMenu(
+        FakeMenu,
+        {
+          show: vi.fn(),
+          quit: vi.fn(),
+          diagnostics: vi.fn(),
+          zoomIn: vi.fn(),
+          zoomOut: vi.fn(),
+          actualSize: vi.fn(),
+          reloadConsole: vi.fn(),
+          consoleReady: () => true,
+          getLocale: () => "ko",
+          updates: { enabled: () => false, stage: () => "idle", version: () => null, check: vi.fn(), download: vi.fn(), restart: vi.fn() },
+          companion: {
+            isEnabled: () => true,
+            isOverlayVisible: () => true,
+            toggleEnabled: vi.fn(),
+            toggleSession: vi.fn(),
+            openAttentionQueue: vi.fn(),
+            getPreferences: () => prefSnap.preferences!,
+            setPreferences: vi.fn(),
+            getLocale: () => "ko",
+          },
+        },
+        "darwin",
+      );
+      const topMenus = macTemplates[0] as Array<{ label?: string; role?: string; submenu?: Array<{ label?: string; role?: string }> }>;
+      expect(topMenus.some((m) => m.label === "편집")).toBe(true);
+      expect(topMenus.some((m) => m.role === "editMenu")).toBe(false);
+      const appSub = topMenus[0]?.submenu ?? [];
+      expect(appSub.some((item) => item.label === "Fleet Console 종료")).toBe(true);
+      expect(appSub.some((item) => item.label === "통합 결재함 열기")).toBe(true);
+      expect(appSub.some((item) => item.label === "움직임")).toBe(true);
+      expect(appSub.some((item) => item.label === "이동 범위")).toBe(true);
 
       controller.dispose();
     } finally {

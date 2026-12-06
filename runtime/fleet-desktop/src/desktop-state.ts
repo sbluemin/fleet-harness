@@ -6,6 +6,8 @@ import {
   isValidCompanionActorPositionKey,
   isValidCompanionShortcutAccelerator,
   isValidCompanionSnapEdge,
+  normalizeCompanionBehaviorPreferences,
+  type CompanionBehaviorPreferences,
   type CompanionSavedActorPosition,
 } from "../bridge/companion.js";
 
@@ -79,6 +81,7 @@ export interface CompanionPrefs {
   readonly displayId?: number;
   readonly actorPositions?: Readonly<Record<string, CompanionSavedActorPosition>>;
   readonly shortcut?: CompanionShortcutPrefs;
+  readonly preferences?: CompanionBehaviorPreferences;
   readonly enabled: boolean;
 }
 
@@ -186,13 +189,14 @@ function parseCompanionActorPositions(value: unknown): Readonly<Record<string, C
   for (const [id, entry] of Object.entries(value as Record<string, unknown>)) {
     if (count >= MAX_SAVED_COMPANION_ACTOR_POSITIONS) break;
     if (!isValidCompanionActorPositionKey(id) || typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
-    const { xRatio, yRatio, snappedEdge } = entry as Record<string, unknown>;
+    const { xRatio, yRatio, snappedEdge, pinned } = entry as Record<string, unknown>;
     if (!isFiniteNumber(xRatio) || !isFiniteNumber(yRatio)) continue;
     if (snappedEdge !== null && !isValidCompanionSnapEdge(snappedEdge)) continue;
     out[id] = {
       xRatio: Math.min(1, Math.max(0, xRatio)),
       yRatio: Math.min(1, Math.max(0, yRatio)),
       snappedEdge,
+      ...(typeof pinned === "boolean" ? { pinned } : {}),
     };
     count += 1;
   }
@@ -222,12 +226,16 @@ function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
       shortcut = { enabled: sc.enabled, accelerator: sc.accelerator.trim() };
     }
   }
+  const preferences = typeof record.preferences === "object" && record.preferences !== null && !Array.isArray(record.preferences)
+    ? normalizeCompanionBehaviorPreferences(record.preferences)
+    : undefined;
   return {
     enabled,
     ...(chatSize ? { chatSize } : {}),
     ...(displayId !== undefined ? { displayId } : {}),
     ...(actorPositions ? { actorPositions } : {}),
     ...(shortcut ? { shortcut } : {}),
+    ...(preferences ? { preferences } : {}),
   };
 }
 

@@ -2,8 +2,12 @@ import {
   ACESFilmicToneMapping,
   AmbientLight,
   DirectionalLight,
+  DoubleSide,
   Matrix4,
+  Mesh,
+  MeshBasicMaterial,
   PerspectiveCamera,
+  RingGeometry,
   Scene,
   SRGBColorSpace,
   Vector3,
@@ -33,6 +37,8 @@ import {
   type CompanionActorSpec,
   type CompanionAnchorPoint,
   type CompanionAttentionKind,
+  type CompanionBehaviorPreferences,
+  type CompanionChatOpenMode,
   type CompanionOverlayHostCallbacks,
   type CompanionOverlayMarker,
   type CompanionRendererInfoSnapshot,
@@ -74,10 +80,14 @@ const MAX_ACTOR_SCALE = 0.88 / COMPANION_SIZE_DIVISOR;
 export const COMPANION_DRAG_THRESHOLD_PX = 6;
 export const COMPANION_IDLE_TARGET_FPS = 12;
 export const COMPANION_IDLE_FRAME_INTERVAL_MS = Math.round(1000 / COMPANION_IDLE_TARGET_FPS);
+export const COMPANION_CALM_TARGET_FPS = 24;
+export const COMPANION_CALM_FRAME_INTERVAL_MS = Math.round(1000 / COMPANION_CALM_TARGET_FPS);
 export const COMPANION_ACTIVE_TARGET_FPS = 60;
 export const COMPANION_ACTIVE_FRAME_INTERVAL_MS = 1000 / COMPANION_ACTIVE_TARGET_FPS;
 const ACTIVE_FRAME_GATE_TOLERANCE_MS = 1.0;
 const IDLE_FRAME_GATE_TOLERANCE_MS = 2.0;
+const THROTTLED_WAKE_MIN_RATIO = 0.62;
+const THROTTLED_WAKE_ADVANCE_RATIO = 0.68;
 const IDLE_DPR_DOWNSCALE_DELAY_MS = 1_500;
 const MAX_NEARBY_ANCHORS = 32;
 
@@ -128,6 +138,7 @@ export interface Companion3dRuntimeOptions {
   readonly fuzz?: number | undefined;
   readonly initialRoamDelayMs?: number | undefined;
   readonly roamConfig?: CompanionRoamConfig | undefined;
+  readonly behaviorPreferences?: CompanionBehaviorPreferences | undefined;
   readonly callbacks?: CompanionOverlayHostCallbacks | undefined;
   readonly onDragStateChange?: ((dragging: boolean) => void) | undefined;
   readonly onOverlayMarkersChange?: ((markers: readonly CompanionOverlayMarker[]) => void) | undefined;
@@ -160,6 +171,10 @@ export interface Companion3dRuntimeHandle {
   setVisible(visible: boolean): void;
   setPaused(paused: boolean): void;
   setInteractionLocked(locked: boolean): void;
+  setBehaviorPreferences(prefs: CompanionBehaviorPreferences): void;
+  setBadgeHovering(hovering: boolean): void;
+  selectActorByKey(actorKey: string, openMode?: CompanionChatOpenMode): CompanionActorSelection | null;
+  setActorPinned(actorKey: string, pinned: boolean): boolean;
   setSelectedCommodore(commodoreId: string | null, connectionId?: string | null): void;
   handlePointerDown(clientX: number, clientY: number, pointerId?: number): string | null;
   handlePointerMove(clientX: number, clientY: number, pointerId?: number): string | null;
@@ -249,6 +264,20 @@ function createThreeCompanionRendererAdapter(
   const keyLight = new DirectionalLight(0xfff8eb, 1.25);
   keyLight.position.set(4.5, 9.5, 6.5);
   scene.add(keyLight);
+
+  // V1: 채팅창이 열린 대상 사령관 발밑에 은은한 3D 선택 링을 표시한다(공유 리그 무수정).
+  const selectionRingGeo = new RingGeometry(0.56, 0.72, 32);
+  const selectionRingMat = new MeshBasicMaterial({
+    color: 0x60a5fa,
+    transparent: true,
+    opacity: 0.65,
+    side: DoubleSide,
+    depthWrite: false,
+  });
+  const selectionRingMesh = new Mesh(selectionRingGeo, selectionRingMat);
+  selectionRingMesh.visible = false;
+  selectionRingMesh.renderOrder = 2;
+  scene.add(selectionRingMesh);
 
   const rigs = new Map<string, RigEntry>();
   const sunDir = new Vector3(0.42, 0.86, 0.56).normalize();
@@ -355,6 +384,12 @@ function createThreeCompanionRendererAdapter(
 
       const projections = new Map<string, CompanionActorProjection>();
       let hasActiveTransition = false;
+      let selectedRingTarget: {
+        readonly wx: number;
+        readonly wy: number;
+        readonly wz: number;
+        readonly contactTilt: number;
+      } | null = null;
 
       for (let i = 0; i < poses.length; i += 1) {
         const pose = poses[i]!;
@@ -368,6 +403,10 @@ function createThreeCompanionRendererAdapter(
         const camElev = Math.atan2(CAMERA_POS_Y - worldPos.wy, Math.max(0.5, CAMERA_POS_Z - worldPos.wz));
         const contactTilt = Math.max(0, 0.44 - camElev);
         const isDarkTheme = context.theme === "dark";
+
+        if (pose.isSelected) {
+          selectedRingTarget = { wx: worldPos.wx, wy: worldPos.wy, wz: worldPos.wz, contactTilt };
+        }
 
         entry.rig.updatePose({
           x: worldPos.wx,
@@ -417,6 +456,21 @@ function createThreeCompanionRendererAdapter(
         projections.set(pose.actorKey, { hitX, hitY, hitRadius, topY });
       }
 
+      if (selectedRingTarget !== null) {
+        const pulse = 1 + Math.sin(context.elapsedSec * 3.2) * 0.045;
+        selectionRingMesh.visible = true;
+        selectionRingMesh.position.set(
+          selectedRingTarget.wx,
+          selectedRingTarget.wy + 0.012 * actorScale,
+          selectedRingTarget.wz,
+        );
+        selectionRingMesh.scale.setScalar(actorScale * pulse);
+        selectionRingMesh.rotation.set(-Math.PI / 2 + selectedRingTarget.contactTilt, 0, 0);
+        selectionRingMat.opacity = context.theme === "light" ? 0.56 : 0.68;
+      } else {
+        selectionRingMesh.visible = false;
+      }
+
       renderer.info.reset();
       renderer.render(scene, camera);
 
@@ -439,6 +493,9 @@ function createThreeCompanionRendererAdapter(
         entry.rig.dispose();
       }
       rigs.clear();
+      scene.remove(selectionRingMesh);
+      selectionRingGeo.dispose();
+      selectionRingMat.dispose();
       releaseSharedMongleRigResources();
       renderer.dispose();
     },
@@ -456,7 +513,12 @@ export function createCompanion3dRuntime(
 
   const simulation: CompanionRoamSimulation = createCompanionRoamSimulation(
     options.workArea,
-    options.roamConfig,
+    {
+      ...options.roamConfig,
+      ...(options.behaviorPreferences !== undefined
+        ? { behaviorPreferences: options.behaviorPreferences }
+        : {}),
+    },
   );
   const rendererAdapter = (options.createRendererAdapter ?? createThreeCompanionRendererAdapter)(
     options.canvas,
@@ -483,7 +545,10 @@ export function createCompanion3dRuntime(
   let framesRendered = 0;
   let rafTicks = 0;
   let lastRenderAt = 0;
-  let nextIdleDeadlineMs = 0;
+  let lastRenderWallAt = 0;
+  let nextWakeDeadlineMs = 0;
+  let lastWakeIntervalMs = 0;
+  let wokeFromThrottledTimer = false;
   let idleThrottled = false;
   let idleSinceMs = 0;
   let lastHasActiveTransition = false;
@@ -496,6 +561,7 @@ export function createCompanion3dRuntime(
   let baseDpr = resolveBaseDpr(simulation.workArea.scaleFactor);
   let appliedDpr = baseDpr;
   let interactionLocked = false;
+  let badgeHovering = false;
   let renderState: CompanionRenderState = hostVisible && !documentHidden && !paused ? "empty-stopped" : "hidden-stopped";
   let lastRendererInfo: CompanionRendererInfoSnapshot = {
     calls: 0,
@@ -536,13 +602,15 @@ export function createCompanion3dRuntime(
     }
     clearIdleWakeTimer();
     lastTickMs = 0;
-    nextIdleDeadlineMs = 0;
+    nextWakeDeadlineMs = 0;
+    lastWakeIntervalMs = 0;
+    wokeFromThrottledTimer = false;
     idleSinceMs = 0;
   };
 
   const setPassthrough = (next: boolean): void => {
-    // 드래그·누름 제스처 또는 컨텍스트 메뉴가 열려 있으면 포인터 통과를 절대 true로 풀지 않고 고정한다.
-    const effective = activeGesture !== null || interactionLocked ? false : next;
+    // 드래그·누름 제스처, 컨텍스트 메뉴, 또는 배지 호버 중에는 포인터 통과를 절대 true로 풀지 않고 고정한다.
+    const effective = activeGesture !== null || interactionLocked || badgeHovering ? false : next;
     if (pointerPassthrough === effective) return;
     pointerPassthrough = effective;
     options.callbacks?.onPointerPassthroughChange?.(effective);
@@ -583,6 +651,9 @@ export function createCompanion3dRuntime(
     for (let i = 0; i < poses.length; i += 1) {
       const pose = poses[i]!;
       const isHovered = pose.isHovered && !pose.dragging;
+      const isSelected = pose.isSelected;
+      const meta = simulation.getActorMeta(pose.actorKey);
+      const hoverFrozen = meta.hoverFrozen;
       const askCount = Math.max(0, pose.spec.askCount);
       const approvalCount = Math.max(0, pose.spec.approvalCount ?? 0);
       const hasObjectiveAttention = pose.spec.hasObjectiveAttention === true;
@@ -597,7 +668,7 @@ export function createCompanion3dRuntime(
           : askCount > 0
             ? "ask"
             : "objective";
-      if (!needsAttention && !hasErrorState && !isHovered) continue;
+      if (!needsAttention && !hasErrorState && !isHovered && !isSelected) continue;
       const proj = resolveProjectedHit(pose);
       const rawTopY = proj.topY ?? (proj.hitY - proj.hitRadius * 0.85);
       const qx = Math.round(Math.max(0, Math.min(width, proj.hitX)) * 2) / 2;
@@ -621,8 +692,10 @@ export function createCompanion3dRuntime(
         hasHat,
         attentionKind,
         isHovered,
+        isSelected,
+        hoverFrozen,
       });
-      key += `${pose.actorKey}:${pose.spec.name}:${qx}:${qy}:${attentionKind ?? "none"}:${askCount}:${approvalCount}:${hasErrorState ? 1 : 0}:${hasHat ? 1 : 0}:${isHovered ? 1 : 0}|`;
+      key += `${pose.actorKey}:${pose.spec.name}:${qx}:${qy}:${attentionKind ?? "none"}:${askCount}:${approvalCount}:${hasErrorState ? 1 : 0}:${hasHat ? 1 : 0}:${isHovered ? 1 : 0}:${isSelected ? 1 : 0}:${hoverFrozen ? 1 : 0}|`;
     }
     if (key !== lastEmittedMarkersKey) {
       lastEmittedMarkersKey = key;
@@ -743,16 +816,21 @@ export function createCompanion3dRuntime(
     lastHasActiveTransition = result.hasActiveTransition === true;
     framesRendered += 1;
     lastRenderAt = nowMs;
+    const wallNowMs = now();
+    lastRenderWallAt = Number.isFinite(wallNowMs) ? Math.max(nowMs, wallNowMs) : nowMs;
     emitOverlayMarkers();
   };
 
+  const needsHighRateRender = (): boolean =>
+    dirty
+    || simulation.hasHighRateMotion()
+    || activeGesture !== null
+    || interactionLocked
+    || simulation.getHoveredActorKey() !== null
+    || lastHasActiveTransition;
+
   const canThrottleIdle = (): boolean =>
-    !dirty
-    && !simulation.hasHighRateMotion()
-    && activeGesture === null
-    && !interactionLocked
-    && simulation.getHoveredActorKey() === null
-    && !lastHasActiveTransition;
+    !needsHighRateRender() && !simulation.hasCalmMotion();
 
   const ensureIdleRoamTimerScheduled = (): void => {
     if (roamTimer === null && activeGesture === null && !interactionLocked) {
@@ -765,7 +843,11 @@ export function createCompanion3dRuntime(
     }
   };
 
-  const scheduleIdleWake = (referenceNowMs?: number): void => {
+  const scheduleThrottledWake = (
+    intervalMs: number,
+    referenceNowMs?: number,
+    afterRender = true,
+  ): void => {
     if (!isEffectivelyVisible()) {
       stopRaf();
       clearRoamTimer();
@@ -781,17 +863,34 @@ export function createCompanion3dRuntime(
     const frameOriginMs = referenceNowMs !== undefined && Number.isFinite(referenceNowMs) ? referenceNowMs : now();
     const wallNowMs = now();
     const currentMs = Number.isFinite(wallNowMs) ? Math.max(frameOriginMs, wallNowMs) : frameOriginMs;
-    // P2: 고정 setTimeout(83) 대신 목표 시각(deadline) 기준 보정 스케줄링으로 12Hz 드리프트(8.27fps)를 차단한다.
-    if (nextIdleDeadlineMs <= 0 || currentMs - nextIdleDeadlineMs > COMPANION_IDLE_FRAME_INTERVAL_MS * 2) {
-      nextIdleDeadlineMs = frameOriginMs + COMPANION_IDLE_FRAME_INTERVAL_MS;
-    } else if (nextIdleDeadlineMs <= frameOriginMs + IDLE_FRAME_GATE_TOLERANCE_MS) {
-      nextIdleDeadlineMs += COMPANION_IDLE_FRAME_INTERVAL_MS;
+    // P1: Chromium의 rAF BeginMainFrame 타임스탬프가 performance.now()보다 최대 1 vsync(~16.7ms) 뒤처질 수 있다.
+    // deadline을 wall-clock(currentMs) 기준으로 전진시키고 렌더 직후 최소 간격 하한을 보장해야
+    // delayMs=1ms 이중 각성 진동 없이 12Hz·24Hz 모두 early_raf_wake_delta=0을 유지한다.
+    const minAdvanceTarget = afterRender
+      ? currentMs + Math.max(
+        intervalMs * THROTTLED_WAKE_ADVANCE_RATIO,
+        intervalMs * THROTTLED_WAKE_MIN_RATIO + IDLE_FRAME_GATE_TOLERANCE_MS,
+      )
+      : currentMs + IDLE_FRAME_GATE_TOLERANCE_MS;
+    if (
+      nextWakeDeadlineMs <= 0
+      || lastWakeIntervalMs !== intervalMs
+      || currentMs - nextWakeDeadlineMs > intervalMs * 2
+      || nextWakeDeadlineMs - currentMs > intervalMs * 1.5
+    ) {
+      nextWakeDeadlineMs = currentMs + intervalMs;
+    } else {
+      while (nextWakeDeadlineMs < minAdvanceTarget) {
+        nextWakeDeadlineMs += intervalMs;
+      }
     }
-    const delayMs = Math.max(1, Math.round(nextIdleDeadlineMs - currentMs));
+    lastWakeIntervalMs = intervalMs;
+    const delayMs = Math.max(1, Math.round(nextWakeDeadlineMs - currentMs));
     idleWakeTimer = scheduleTimer(() => {
       idleWakeTimer = null;
       if (!isEffectivelyVisible()) return;
       if (!simulation.getActorCount() && !projectedHitMap.size) return;
+      wokeFromThrottledTimer = true;
       if (rafId === 0) rafId = raf(tick);
     }, delayMs);
   };
@@ -799,19 +898,24 @@ export function createCompanion3dRuntime(
   const tick = (frameTimeMs: number): void => {
     rafId = 0;
     rafTicks += 1;
+    const fromThrottledTimer = wokeFromThrottledTimer;
+    wokeFromThrottledTimer = false;
 
     if (!isEffectivelyVisible()) {
       clearIdleWakeTimer();
       clearRoamTimer();
       idleThrottled = false;
       idleSinceMs = 0;
-      nextIdleDeadlineMs = 0;
+      nextWakeDeadlineMs = 0;
+      lastWakeIntervalMs = 0;
       renderState = "hidden-stopped";
       emitOverlayMarkers(true);
       return;
     }
 
     const sampleMs = Number.isFinite(frameTimeMs) ? frameTimeMs : now();
+    const rawWallNowMs = now();
+    const wallNowMs = Number.isFinite(rawWallNowMs) ? Math.max(sampleMs, rawWallNowMs) : sampleMs;
 
     if (simulation.getActorCount() === 0) {
       if (dirty) renderSingleFrame(sampleMs); // Clear the last silhouette and release its rig.
@@ -819,7 +923,8 @@ export function createCompanion3dRuntime(
       lastTickMs = 0;
       idleThrottled = false;
       idleSinceMs = 0;
-      nextIdleDeadlineMs = 0;
+      nextWakeDeadlineMs = 0;
+      lastWakeIntervalMs = 0;
       lastHasActiveTransition = false;
       clearIdleWakeTimer();
       clearRoamTimer();
@@ -828,37 +933,65 @@ export function createCompanion3dRuntime(
       return;
     }
 
-    // 정지 유휴 구간에서는 매 프레임 rAF를 공회전시키지 않고 setTimeout(~12Hz)으로만 깨어나
-    // WebGL 렌더와 rAF 호출을 모두 저주파로 유지한다.
-    const idleNow = canThrottleIdle();
+    // 3단 렌더 티어 게이트: 순수 유휴(12Hz) / 저속 산책·교류·작업 포즈(24Hz) / 활성 반응(60Hz 상한).
+    const highRateNow = needsHighRateRender();
+    const calmNow = !highRateNow && simulation.hasCalmMotion();
+    const idleNow = !highRateNow && !calmNow;
+
     if (idleNow && framesRendered > 0 && lastRenderAt > 0) {
-      const sinceLastRenderMs = sampleMs - lastRenderAt;
-      if (sinceLastRenderMs >= 0 && sinceLastRenderMs < COMPANION_IDLE_FRAME_INTERVAL_MS - IDLE_FRAME_GATE_TOLERANCE_MS) {
+      const sinceFrameMs = sampleMs - lastRenderAt;
+      const sinceWallMs = lastRenderWallAt > 0 ? wallNowMs - lastRenderWallAt : sinceFrameMs;
+      const sinceLastRenderMs = fromThrottledTimer ? Math.max(sinceFrameMs, sinceWallMs) : sinceFrameMs;
+      const minGateMs = fromThrottledTimer
+        ? COMPANION_IDLE_FRAME_INTERVAL_MS * THROTTLED_WAKE_MIN_RATIO
+        : COMPANION_IDLE_FRAME_INTERVAL_MS - IDLE_FRAME_GATE_TOLERANCE_MS;
+      if (sinceLastRenderMs >= 0 && sinceLastRenderMs < minGateMs) {
         idleThrottled = true;
         renderState = "idle-animating";
         ensureIdleRoamTimerScheduled();
-        scheduleIdleWake(sampleMs);
+        scheduleThrottledWake(COMPANION_IDLE_FRAME_INTERVAL_MS, sampleMs, false);
+        return;
+      }
+    }
+
+    if (calmNow && framesRendered > 0 && lastRenderAt > 0) {
+      const sinceFrameMs = sampleMs - lastRenderAt;
+      const sinceWallMs = lastRenderWallAt > 0 ? wallNowMs - lastRenderWallAt : sinceFrameMs;
+      const sinceLastRenderMs = fromThrottledTimer ? Math.max(sinceFrameMs, sinceWallMs) : sinceFrameMs;
+      const minGateMs = fromThrottledTimer
+        ? COMPANION_CALM_FRAME_INTERVAL_MS * THROTTLED_WAKE_MIN_RATIO
+        : COMPANION_CALM_FRAME_INTERVAL_MS - IDLE_FRAME_GATE_TOLERANCE_MS;
+      if (sinceLastRenderMs >= 0 && sinceLastRenderMs < minGateMs) {
+        idleThrottled = false;
+        idleSinceMs = 0;
+        renderState = "calm-motion";
+        clearRoamTimer();
+        scheduleThrottledWake(COMPANION_CALM_FRAME_INTERVAL_MS, sampleMs, false);
         return;
       }
     }
 
     // 120~158Hz 고주사율 모니터에서도 활성 렌더가 60fps를 초과하지 않도록 상한 게이트를 둔다.
-    if (!idleNow && framesRendered > 0 && lastRenderAt > 0) {
+    if (highRateNow && framesRendered > 0 && lastRenderAt > 0) {
       const sinceLastRenderMs = sampleMs - lastRenderAt;
       if (sinceLastRenderMs >= 0 && sinceLastRenderMs < COMPANION_ACTIVE_FRAME_INTERVAL_MS - ACTIVE_FRAME_GATE_TOLERANCE_MS) {
         idleThrottled = false;
         idleSinceMs = 0;
-        nextIdleDeadlineMs = 0;
+        nextWakeDeadlineMs = 0;
+        lastWakeIntervalMs = 0;
         ensureFrameScheduled();
         return;
       }
     }
 
-    // P2: Retina 고해상도 지속 유휴 시 DPR을 1x로 낮춰 GPU 픽셀 필레이트를 75% 절감하고,
-    // 활성·호버·드래그 복귀 시 즉시 원래 고선명 DPR로 복원한다.
+    // P1: Retina 고해상도 지속 유휴 시 DPR을 1x로 낮춰 GPU 픽셀 필레이트를 75% 절감하고,
+    // 활성·저속 생동감·호버·드래그 복귀 시 즉시 원래 고선명 DPR로 복원한다.
     if (!idleNow) {
       idleSinceMs = 0;
-      nextIdleDeadlineMs = 0;
+      if (highRateNow) {
+        nextWakeDeadlineMs = 0;
+        lastWakeIntervalMs = 0;
+      }
       applyEffectiveDpr(baseDpr);
     } else if (baseDpr > 1 && idleSinceMs > 0 && sampleMs - idleSinceMs >= IDLE_DPR_DOWNSCALE_DELAY_MS) {
       applyEffectiveDpr(1);
@@ -868,7 +1001,7 @@ export function createCompanion3dRuntime(
     lastTickMs = sampleMs;
     elapsedSec += dtSec;
 
-    const stepped = dtSec > 0 && simulation.hasActiveMotion() && simulation.step(dtSec);
+    const stepped = dtSec > 0 && (simulation.hasActiveMotion() || simulation.hasCalmMotion()) && simulation.step(dtSec);
     const updateHit = stepped || dirty;
     dirty = false;
     renderSingleFrame(sampleMs);
@@ -878,30 +1011,45 @@ export function createCompanion3dRuntime(
     if (simulation.hasHighRateMotion()) {
       idleThrottled = false;
       idleSinceMs = 0;
-      nextIdleDeadlineMs = 0;
+      nextWakeDeadlineMs = 0;
+      lastWakeIntervalMs = 0;
       renderState = simulation.getMovingCount() > 0 ? "moving" : "transition";
       clearRoamTimer();
       ensureFrameScheduled();
     } else if (lastHasActiveTransition) {
       idleThrottled = false;
       idleSinceMs = 0;
-      nextIdleDeadlineMs = 0;
+      nextWakeDeadlineMs = 0;
+      lastWakeIntervalMs = 0;
       renderState = "transition";
       ensureIdleRoamTimerScheduled();
       ensureFrameScheduled();
+    } else if (
+      simulation.hasCalmMotion()
+      && activeGesture === null
+      && !interactionLocked
+      && simulation.getHoveredActorKey() === null
+    ) {
+      idleThrottled = false;
+      idleSinceMs = 0;
+      renderState = "calm-motion";
+      clearRoamTimer();
+      scheduleThrottledWake(COMPANION_CALM_FRAME_INTERVAL_MS, sampleMs);
     } else if (canThrottleIdle()) {
-      if (!idleThrottled) {
+      // 고칠 것 1 (aeac3e05): idleThrottled=true 상태에서 setWorkArea 등으로 idleSinceMs가 리셋돼도 반드시 재무장한다.
+      if (!idleThrottled || idleSinceMs <= 0) {
         idleSinceMs = sampleMs;
       }
       idleThrottled = true;
       renderState = "idle-animating";
       ensureIdleRoamTimerScheduled();
-      scheduleIdleWake(sampleMs);
+      scheduleThrottledWake(COMPANION_IDLE_FRAME_INTERVAL_MS, sampleMs);
     } else {
       idleThrottled = false;
       idleSinceMs = 0;
-      nextIdleDeadlineMs = 0;
-      renderState = "idle-animating";
+      nextWakeDeadlineMs = 0;
+      lastWakeIntervalMs = 0;
+      renderState = simulation.getMovingCount() > 0 ? "moving" : "idle-animating";
       ensureIdleRoamTimerScheduled();
       ensureFrameScheduled();
     }
@@ -944,6 +1092,7 @@ export function createCompanion3dRuntime(
       stopRaf();
       clearRoamTimer();
       idleThrottled = false;
+      badgeHovering = false;
       renderState = "hidden-stopped";
       setPassthrough(true);
       emitOverlayMarkers(true);
@@ -983,6 +1132,7 @@ export function createCompanion3dRuntime(
     const rigScale = Math.round(resolveCompanionActorScale(simulation.workArea.width, simulation.workArea.height) * 1000) / 1000;
     const actors: CompanionActorPerfEntry[] = poses.map((pose) => {
       const hit = resolveProjectedHit(pose);
+      const meta = simulation.getActorMeta(pose.actorKey);
       return {
         actorKey: pose.actorKey,
         commodoreId: pose.spec.commodoreId,
@@ -1006,6 +1156,9 @@ export function createCompanion3dRuntime(
         hat: pose.spec.hat,
         dragging: pose.dragging,
         snappedEdge: pose.snappedEdge,
+        pinned: meta.pinned,
+        hoverFrozen: meta.hoverFrozen,
+        interactingWithActorKey: meta.interactingWithActorKey,
         behaviorKind: pose.behaviorKind,
         actorSizePx: safeBounds.actorSizePx,
         rigScale,
@@ -1015,9 +1168,11 @@ export function createCompanion3dRuntime(
     const targetFps =
       renderState === "hidden-stopped" || renderState === "empty-stopped"
         ? 0
-        : idleThrottled
-          ? COMPANION_IDLE_TARGET_FPS
-          : COMPANION_ACTIVE_TARGET_FPS;
+        : renderState === "calm-motion"
+          ? COMPANION_CALM_TARGET_FPS
+          : idleThrottled
+            ? COMPANION_IDLE_TARGET_FPS
+            : COMPANION_ACTIVE_TARGET_FPS;
 
     return {
       framesRendered,
@@ -1042,6 +1197,8 @@ export function createCompanion3dRuntime(
       draggingActorKey: simulation.getDraggingActorKey(),
       pointerPassthrough,
       lastRenderAt,
+      pairInteractionCount: simulation.getPairInteractionCount(),
+      behaviorPreferences: simulation.getBehaviorPreferences(),
       renderer: { ...lastRendererInfo },
       actors,
     };
@@ -1077,11 +1234,17 @@ export function createCompanion3dRuntime(
       if (disposed) return;
       const changed = simulation.setWorkArea(area);
       const nextBaseDpr = resolveBaseDpr(area.scaleFactor);
+      const prevAppliedDpr = appliedDpr;
       baseDpr = nextBaseDpr;
       appliedDpr = nextBaseDpr;
+      // 고칠 것 1 (aeac3e05): 이미 idleThrottled=true인 상태에서 동적 setWorkArea가 호출돼도
+      // idleThrottled/idleSinceMs를 함께 재무장해 1.5s 유휴 후 effectiveDpr=1x 다운스케일을 보장한다.
+      idleThrottled = false;
       idleSinceMs = 0;
+      nextWakeDeadlineMs = 0;
+      lastWakeIntervalMs = 0;
       rendererAdapter.resize(simulation.workArea.width, simulation.workArea.height, nextBaseDpr);
-      if (changed) {
+      if (changed || Math.abs(prevAppliedDpr - nextBaseDpr) >= 0.01) {
         dirty = true;
         ensureFrameScheduled();
       }
@@ -1218,6 +1381,10 @@ export function createCompanion3dRuntime(
       }
 
       const hit = updatePointerHitAt(clientX, clientY, true);
+      if (simulation.updatePointerMotion(lastPointerPos, now())) {
+        dirty = true;
+        ensureFrameScheduled();
+      }
       return hit ? hit.spec.commodoreId : null;
     },
 
@@ -1287,6 +1454,7 @@ export function createCompanion3dRuntime(
       // lastPointerPos·호버·통과 상태를 지우지 않게 하고, 이탈 판정은 syncExternalPointer(null) 한 권위로 일원화한다.
       if (activeGesture !== null || externalPointerInside) return;
       lastPointerPos = null;
+      simulation.updatePointerMotion(null);
       if (simulation.setHoveredCommodore(null)) {
         dirty = true;
         emitOverlayMarkers();
@@ -1308,6 +1476,7 @@ export function createCompanion3dRuntime(
         return;
       }
       if (nextPointer === null) {
+        simulation.updatePointerMotion(null);
         if (lastPointerPos === null && pointerPassthrough) return;
         lastPointerPos = null;
         if (simulation.setHoveredCommodore(null)) {
@@ -1320,6 +1489,10 @@ export function createCompanion3dRuntime(
       }
       lastPointerPos = nextPointer;
       updatePointerHitAt(nextPointer.x, nextPointer.y, true);
+      if (simulation.updatePointerMotion(nextPointer, now())) {
+        dirty = true;
+        ensureFrameScheduled();
+      }
     },
 
     handlePointerClick(clientX, clientY) {
@@ -1432,6 +1605,67 @@ export function createCompanion3dRuntime(
       return moved;
     },
 
+    setBehaviorPreferences(prefs: CompanionBehaviorPreferences) {
+      if (disposed) return;
+      if (!simulation.setBehaviorPreferences(prefs)) return;
+      clearRoamTimer();
+      dirty = true;
+      ensureFrameScheduled();
+    },
+
+    setBadgeHovering(hovering: boolean) {
+      if (disposed || badgeHovering === hovering) return;
+      badgeHovering = hovering;
+      if (hovering) {
+        setPassthrough(false);
+      } else if (!activeGesture && !interactionLocked) {
+        if (lastPointerPos !== null && isEffectivelyVisible()) {
+          updatePointerHitAt(lastPointerPos.x, lastPointerPos.y, false);
+        } else {
+          setPassthrough(true);
+        }
+      }
+    },
+
+    selectActorByKey(actorKey: string, openMode?: CompanionChatOpenMode): CompanionActorSelection | null {
+      if (disposed) return null;
+      const stats = getPerfStats();
+      const target = stats.actors.find((a) => (a.actorKey ?? buildCompanionActorKey(a.connectionId, a.commodoreId)) === actorKey);
+      if (!target) return null;
+      if (simulation.setSelectedCommodore(actorKey)) {
+        dirty = true;
+        ensureFrameScheduled();
+      }
+      const nearbyAnchors: CompanionAnchorPoint[] = [];
+      for (const other of stats.actors) {
+        const otherKey = other.actorKey ?? buildCompanionActorKey(other.connectionId, other.commodoreId);
+        if (otherKey === actorKey) continue;
+        nearbyAnchors.push({ x: Math.round(other.hitX), y: Math.round(other.hitY) });
+        if (nearbyAnchors.length >= MAX_NEARBY_ANCHORS) break;
+      }
+      const selection: CompanionActorSelection = {
+        commodoreId: target.commodoreId,
+        connectionId: target.connectionId,
+        anchor: { x: Math.round(target.hitX), y: Math.round(target.hitY) },
+        nearbyAnchors,
+        displayLabel: target.name,
+        openAsk: openMode === "ask" || (openMode === undefined && target.askCount > 0),
+        ...(openMode !== undefined ? { openMode } : {}),
+      };
+      options.callbacks?.onSelectCommodore?.(selection);
+      return selection;
+    },
+
+    setActorPinned(actorKey: string, pinned: boolean) {
+      if (disposed) return false;
+      const change = simulation.setActorPinned(actorKey, pinned);
+      if (!change) return false;
+      options.callbacks?.onActorPositionChange?.(change);
+      dirty = true;
+      ensureFrameScheduled();
+      return true;
+    },
+
     stopRoamNow() {
       if (disposed) return;
       abortActiveGesture(false);
@@ -1449,6 +1683,7 @@ export function createCompanion3dRuntime(
       if (disposed) return;
       disposed = true;
       externalPointerInside = false;
+      badgeHovering = false;
       activeGesture = null;
       stopRaf();
       clearRoamTimer();

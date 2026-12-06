@@ -44,3 +44,12 @@ export const requestTheWorldRowHighlight = theWorldChannel.request;
 export const takeTheWorldRowHighlight = theWorldChannel.take;
 /** 실험 섹션의 더 월드 행이 읽는 요청 토큰 — 0이 아니면 반짝일 차례다. */
 export const useTheWorldRowHighlight = theWorldChannel.useHighlight;
+
+const desktopCompanionChannel = createRowHighlightChannel();
+
+/** 데스크톱 컴패니언 행을 두 번 반짝이라고 요청한다 — 설정 표면이 열리는 앞뒤 어디서든 부를 수 있다. */
+export const requestDesktopCompanionRowHighlight = desktopCompanionChannel.request;
+/** 대기 중인 데스크톱 컴패니언 요청을 꺼내 쓴다 — 같은 토큰을 두 번 쓰지 않으므로 0을 돌려주며 지운다. */
+export const takeDesktopCompanionRowHighlight = desktopCompanionChannel.take;
+/** 실험 섹션의 데스크톱 컴패니언 행이 읽는 요청 토큰 — 0이 아니면 반짝일 차례다. */
+export const useDesktopCompanionRowHighlight = desktopCompanionChannel.useHighlight;

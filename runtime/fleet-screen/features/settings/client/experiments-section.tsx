@@ -2,7 +2,9 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { ExperimentalBadge, SettingsCard, SettingsRow, SettingsToggle } from "./preferences-context.js";
 import {
+  takeDesktopCompanionRowHighlight,
   takeTheWorldRowHighlight,
+  useDesktopCompanionRowHighlight,
   useTheWorldRowHighlight,
 } from "./taskforce-highlight.js";
 import type { ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
@@ -96,13 +98,20 @@ function DesktopCompanionRow({
   );
   const locked = !theWorldEnabled;
   const checked = theWorldEnabled && enabled;
+  const desktopCompanionTarget = useExperimentRowFlash(useDesktopCompanionRowHighlight, takeDesktopCompanionRowHighlight);
+  const rowRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!desktopCompanionTarget) return;
+    rowRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+  }, [desktopCompanionTarget]);
   const presetOptions = shortcut && !COMPANION_SHORTCUT_PRESETS.includes(shortcut.accelerator)
     ? [shortcut.accelerator, ...COMPANION_SHORTCUT_PRESETS]
     : COMPANION_SHORTCUT_PRESETS;
   return (
     <>
       <div
-        className={`global-settings-row experiments-row experiments-sub-row${locked ? " is-disabled" : ""}`}
+        ref={rowRef}
+        className={`global-settings-row experiments-row experiments-sub-row${locked ? " is-disabled" : ""}${desktopCompanionTarget ? " is-experiment-target" : ""}`}
         data-companion-sub-row=""
       >
         <div className="global-settings-row-text">

@@ -17,11 +17,14 @@ import {
 } from "../../the-world/client/engine/actor-presentation-policy.js";
 import {
   buildCompanionActorKey,
+  DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
   type CompanionActorPoseState,
+  type CompanionActorPositionChange,
   type CompanionActorSelection,
   type CompanionActorSpec,
   type CompanionAnchorPoint,
   type CompanionBehaviorKind,
+  type CompanionBehaviorPreferences,
   type CompanionSavedActorPosition,
   type CompanionSnapEdge,
   type CompanionWorkArea,
@@ -50,6 +53,13 @@ export interface CompanionDragEndResult {
   readonly xRatio: number;
   readonly yRatio: number;
   readonly snappedEdge: CompanionSnapEdge | null;
+  readonly pinned?: boolean | undefined;
+}
+
+export interface CompanionActorRuntimeMeta {
+  readonly pinned: boolean;
+  readonly hoverFrozen: boolean;
+  readonly interactingWithActorKey: string | null;
 }
 
 export interface CompanionHitCandidate<T> {
@@ -75,6 +85,8 @@ export interface CompanionRoamConfig {
   readonly initialActorPositions?: Readonly<Record<string, CompanionSavedActorPosition>> | undefined;
   /** 홈 연결 ID(기존 bare `commodoreId` 위치 키 읽기 하위호환용). */
   readonly homeConnectionId?: string | null | undefined;
+  /** 초기 행동 환경설정(활동성·이동 범위·상호작용·커서 비켜주기·하단 안전 여백). */
+  readonly behaviorPreferences?: CompanionBehaviorPreferences | undefined;
   /** 결정론적 테스트용 난수 함수(0..1). */
   readonly random?: (() => number) | undefined;
 }
@@ -92,9 +104,14 @@ interface InternalActorState {
   sprinting: boolean;
   snapGliding: boolean;
   stepAsideActive: boolean;
+  cursorYieldActive: boolean;
   stepAsideSkips: number;
   dragging: boolean;
   snappedEdge: CompanionSnapEdge | null;
+  pinned: boolean;
+  hoverFrozen: boolean;
+  hoverResumeTimerSec: number;
+  currentWalkSpeed: number;
   moveSpeed: number;
   liftY: number;
   jumpVel: number;
@@ -104,6 +121,15 @@ interface InternalActorState {
   settleTimer: number;
   lookAroundTimer: number;
   lookAroundDuration: number;
+  restTimerSec: number;
+  interactingWithActorKey: string | null;
+  interactTimerSec: number;
+  interactCooldownSec: number;
+  interactMode: "talk" | "wave" | "clap" | "cheer";
+  cursorYieldCooldownSec: number;
+  workPoseCycleIndex: number;
+  workRhythmTimerSec: number;
+  workRhythmCooldownSec: number;
   attentionPulseActive: boolean;
   lastEmoteKind: ActorEmoteKind | null;
   lastAutonomousCategory: "move" | "emote" | "look" | null;
@@ -119,10 +145,35 @@ const LEGACY_ACTOR_MIN_PX = 76;
 const LEGACY_ACTOR_MAX_PX = 112;
 export const COMPANION_SIZE_DIVISOR = 2.5;
 export const COMPANION_EDGE_SNAP_THRESHOLD_PX = 56;
+export const COMPANION_BOTTOM_SAFE_MARGIN_PX = 64;
 
-const DEFAULT_WALK_SPEED = 68;
-const DEFAULT_REST_MIN_MS = 8_000;
-const DEFAULT_REST_MAX_MS = 12_500;
+const CALM_WALK_SPEED_MIN = 18;
+const CALM_WALK_SPEED_MAX = 28;
+const LIVELY_WALK_SPEED_MIN = 26;
+const LIVELY_WALK_SPEED_MAX = 38;
+const HIGH_RATE_WALK_SPEED_THRESHOLD = 48;
+const CALM_REST_MIN_MS = 2_800;
+const CALM_REST_MAX_MS = 6_000;
+const LIVELY_REST_MIN_MS = 1_500;
+const LIVELY_REST_MAX_MS = 3_500;
+const PAIR_INTERACT_MIN_DIST_PX = 48;
+const PAIR_INTERACT_MAX_DIST_PX = 120;
+const PAIR_INTERACT_CROWD_RADIUS_PX = 136;
+const PAIR_INTERACT_CURSOR_GUARD_PX = 96;
+const PAIR_INTERACT_MIN_SEC = 2.2;
+const PAIR_INTERACT_MAX_SEC = 3.0;
+const PAIR_INTERACT_COOLDOWN_MIN_SEC = 14;
+const PAIR_INTERACT_COOLDOWN_MAX_SEC = 20;
+const HOVER_RESUME_DELAY_SEC = 0.45;
+const CURSOR_YIELD_RING_EXTRA_PX = 46;
+const CURSOR_YIELD_SPEED_THRESHOLD_PX_PER_SEC = 220;
+const CURSOR_YIELD_SPEED_PX_PER_SEC = 112;
+const CURSOR_YIELD_COOLDOWN_SEC = 3.5;
+const WORK_RHYTHM_MIN_SEC = 2.4;
+const WORK_RHYTHM_MAX_SEC = 3.4;
+const WORK_RHYTHM_COOLDOWN_MIN_SEC = 3.2;
+const WORK_RHYTHM_COOLDOWN_MAX_SEC = 5.4;
+const WORK_POSE_CYCLE = ["think", "read", "edit"] as const;
 const DEFAULT_SETTLE_DURATION_SEC = 0.36;
 const LOOK_AROUND_DURATION_SEC = 1.65;
 const DRAG_CARRY_LIFT_Y = 0.18;
@@ -155,6 +206,7 @@ function sanitizeSavedActorPosition(raw: unknown): CompanionSavedActorPosition |
     xRatio: clamp(candidate.xRatio, 0, 1),
     yRatio: clamp(candidate.yRatio, 0, 1),
     snappedEdge,
+    ...(candidate.pinned === true ? { pinned: true } : {}),
   };
 }
 
@@ -208,7 +260,11 @@ export interface SafeRoamBounds {
   readonly hitRadiusPx: number;
 }
 
-export function computeSafeRoamBounds(width: number, height: number): SafeRoamBounds {
+export function computeSafeRoamBounds(
+  width: number,
+  height: number,
+  extraBottomMarginPx = 0,
+): SafeRoamBounds {
   const w = Math.max(120, Math.round(width));
   const h = Math.max(120, Math.round(height));
   const actorSizePx = resolveCompanionActorSizePx(w, h);
@@ -216,7 +272,11 @@ export function computeSafeRoamBounds(width: number, height: number): SafeRoamBo
   const hitRadiusPx = clamp(Math.round(actorSizePx * 0.62), 22, 28);
   const padX = clamp(Math.round(actorSizePx * 0.65), 22, Math.floor(w * 0.35));
   const padTop = clamp(Math.round(actorSizePx * 1.25), 40, Math.floor(h * 0.35));
-  const padBottom = clamp(Math.round(actorSizePx * 0.42), 14, Math.floor(h * 0.35));
+  const basePadBottom = clamp(Math.round(actorSizePx * 0.42), 14, Math.floor(h * 0.35));
+  const safeExtraBottom = Number.isFinite(extraBottomMarginPx) && extraBottomMarginPx > 0
+    ? Math.round(extraBottomMarginPx)
+    : 0;
+  const padBottom = clamp(basePadBottom + safeExtraBottom, basePadBottom, Math.floor(h * 0.45));
   return {
     minX: padX,
     maxX: Math.max(padX, w - padX),
@@ -277,6 +337,10 @@ export interface CompanionRoamSimulation {
   syncActors(specs: readonly CompanionActorSpec[]): boolean;
   setSelectedCommodore(commodoreId: string | null, connectionId?: string | null): boolean;
   setHoveredCommodore(commodoreId: string | null, connectionId?: string | null): boolean;
+  setBehaviorPreferences(prefs: CompanionBehaviorPreferences): boolean;
+  getBehaviorPreferences(): CompanionBehaviorPreferences;
+  setActorPinned(actorKey: string, pinned: boolean, connectionId?: string | null): CompanionActorPositionChange | null;
+  updatePointerMotion(pointer: { readonly x: number; readonly y: number } | null, nowMs?: number): boolean;
   /** 대기 중인 비선택 사령관들에게 작업 영역 내 새 배회 목적지를 부여한다. */
   startRoamCycle(): boolean;
   /** 보행·질주·두리번거림·더 월드 공용 유한 이모트·결정 대기 펄스를 순환 실행한다. */
@@ -305,10 +369,16 @@ export interface CompanionRoamSimulation {
   step(dtSec: number): boolean;
   /** 이동 또는 유한 동작이 진행 중이어서 시뮬레이션 시간을 전진시켜야 하는지 여부. */
   hasActiveMotion(): boolean;
-  /** 60fps 고주파 렌더가 필요한 활성 이동·점프·반응이 진행 중인지 여부(P2 유휴 12Hz 유지용). */
+  /** 저속 산책·무음 교류·작업 포즈 리듬 등 24~30Hz 저부하 티어 대상 모션이 진행 중인지 여부. */
+  hasCalmMotion(): boolean;
+  /** 60fps 고주파 렌더가 필요한 활성 이동·점프·반응이 진행 중인지 여부(P1 3단 티어 분리용). */
   hasHighRateMotion(): boolean;
   /** 정지 상태에서 다음 자율 행동 사이클까지 기다릴 시간(ms). 행동할 액터가 없으면 null. */
   nextRestDelayMs(): number | null;
+  /** 액터별 핀 고정·호버 정지·상호작용 파트너 메타 조회. */
+  getActorMeta(actorKey: string): CompanionActorRuntimeMeta;
+  /** 누적 2인 무음 상호작용 횟수. */
+  getPairInteractionCount(): number;
   /** 오선택 방지 규칙으로 포인터 좌표 `(clientX, clientY)`에 맞은 사령관을 판정한다. */
   hitTest(clientX: number, clientY: number): CompanionActorPoseState | null;
   /** 선택 전달용 스냅샷(사령관 ID·연결 ID·로컬 DIP 앵커·인접 앵커·표시 라벨·openAsk)을 만든다. */
@@ -333,12 +403,21 @@ export function createCompanionRoamSimulation(
   initialWorkArea: CompanionWorkArea,
   config: CompanionRoamConfig = {},
 ): CompanionRoamSimulation {
-  const walkSpeed = Math.max(20, config.walkSpeedPxPerSec ?? DEFAULT_WALK_SPEED);
-  const restMinMs = Math.max(400, config.restMinMs ?? DEFAULT_REST_MIN_MS);
-  const restMaxMs = Math.max(restMinMs, config.restMaxMs ?? DEFAULT_REST_MAX_MS);
+  const explicitWalkSpeed = config.walkSpeedPxPerSec !== undefined
+    ? Math.max(12, config.walkSpeedPxPerSec)
+    : null;
+  const explicitRestMinMs = config.restMinMs !== undefined ? Math.max(400, config.restMinMs) : null;
+  const explicitRestMaxMs = config.restMaxMs !== undefined
+    ? Math.max(explicitRestMinMs ?? 400, config.restMaxMs)
+    : null;
   const settleDur = Math.max(0.1, config.settleDurationSec ?? DEFAULT_SETTLE_DURATION_SEC);
   const edgeSnapThresholdPx = Math.max(0, config.edgeSnapThresholdPx ?? COMPANION_EDGE_SNAP_THRESHOLD_PX);
   const rand = config.random ?? Math.random;
+
+  let behaviorPreferences: CompanionBehaviorPreferences = {
+    ...DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
+    ...config.behaviorPreferences,
+  };
 
   let workArea: CompanionWorkArea = {
     x: Number.isFinite(initialWorkArea.x) ? Math.round(initialWorkArea.x) : 0,
@@ -347,7 +426,9 @@ export function createCompanionRoamSimulation(
     height: Math.max(120, Math.round(initialWorkArea.height)),
     scaleFactor: Number.isFinite(initialWorkArea.scaleFactor) && initialWorkArea.scaleFactor > 0 ? initialWorkArea.scaleFactor : 1,
   };
-  let bounds = computeSafeRoamBounds(workArea.width, workArea.height);
+  const computeBoundsForPrefs = (w: number, h: number): SafeRoamBounds =>
+    computeSafeRoamBounds(w, h, behaviorPreferences.bottomSafeMarginEnabled ? COMPANION_BOTTOM_SAFE_MARGIN_PX : 0);
+  let bounds = computeBoundsForPrefs(workArea.width, workArea.height);
   const actors = new Map<string, InternalActorState>();
   const savedPositions = new Map<string, CompanionSavedActorPosition>();
   if (config.initialActorPositions) {
@@ -365,6 +446,52 @@ export function createCompanionRoamSimulation(
   let hoveredActorKey: string | null = null;
   let draggingActorKey: string | null = null;
   let autonomousCursor = 0;
+  let pairInteractionCount = 0;
+  let trackedPointer: { readonly x: number; readonly y: number; readonly atMs: number } | null = null;
+
+  const sampleRestDelayMs = (): number => {
+    if (explicitRestMinMs !== null) {
+      const maxMs = explicitRestMaxMs ?? explicitRestMinMs;
+      return Math.round(explicitRestMinMs + rand() * Math.max(0, maxMs - explicitRestMinMs));
+    }
+    if (behaviorPreferences.motionMode === "lively") {
+      return Math.round(LIVELY_REST_MIN_MS + rand() * (LIVELY_REST_MAX_MS - LIVELY_REST_MIN_MS));
+    }
+    return Math.round(CALM_REST_MIN_MS + rand() * (CALM_REST_MAX_MS - CALM_REST_MIN_MS));
+  };
+
+  const sampleWalkSpeedPxPerSec = (): number => {
+    if (explicitWalkSpeed !== null) return explicitWalkSpeed;
+    if (behaviorPreferences.motionMode === "lively") {
+      return LIVELY_WALK_SPEED_MIN + rand() * (LIVELY_WALK_SPEED_MAX - LIVELY_WALK_SPEED_MIN);
+    }
+    return CALM_WALK_SPEED_MIN + rand() * (CALM_WALK_SPEED_MAX - CALM_WALK_SPEED_MIN);
+  };
+
+  const maxConcurrentStrollers = (eligibleCount: number): number => {
+    if (behaviorPreferences.motionMode === "still" || behaviorPreferences.roamRange === "pinned") return 0;
+    if (behaviorPreferences.motionMode === "lively") {
+      return Math.min(5, Math.max(1, Math.ceil(eligibleCount * 0.45)));
+    }
+    return Math.min(3, Math.max(1, Math.ceil(eligibleCount * 0.25)));
+  };
+
+  const isActorWorkingSpec = (spec: CompanionActorSpec): boolean =>
+    spec.state !== "decision"
+    && (spec.state === "running" || spec.activity !== null || spec.workStep !== null);
+
+  const isActorHighRateMoving = (actor: InternalActorState): boolean =>
+    actor.moving
+    && (
+      actor.sprinting
+      || actor.snapGliding
+      || actor.stepAsideActive
+      || actor.cursorYieldActive
+      || actor.currentWalkSpeed > HIGH_RATE_WALK_SPEED_THRESHOLD
+    );
+
+  const isActorCalmMoving = (actor: InternalActorState): boolean =>
+    actor.moving && !isActorHighRateMoving(actor);
 
   const resolveActorKey = (idOrKey: string | null, connectionId?: string | null): string | null => {
     if (!idOrKey) return null;
@@ -665,29 +792,42 @@ export function createCompanionRoamSimulation(
     let bestScore = Number.NEGATIVE_INFINITY;
 
     const largeRoster = actors.size > LARGE_ROSTER_THRESHOLD;
-    const attempts = largeRoster ? 24 : 16;
+    const useEdgeBand = behaviorPreferences.roamRange === "edge-band" || largeRoster;
+    const attempts = useEdgeBand ? 24 : 16;
 
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       let rx: number;
       let ry: number;
-      if (largeRoster) {
-        // 다수 사령관(7명 이상)은 하단 1열·좌·우·상단 가장자리 띠를 분산 배회해 작업 영역 중앙 침범과 배지 겹침을 줄인다.
+      if (useEdgeBand) {
+        // 2D 외곽 산책 띠(edge-band): 작업창 중앙([0.16..0.84] x [0.12..0.72])을 비우고
+        // 하단·좌·우(대규모 로스터는 상단 포함) 완만한 2D 띠 위를 느긋하게 이동한다.
         const zoneRoll = rand();
-        if (zoneRoll < 0.44) {
+        if (largeRoster) {
+          if (zoneRoll < 0.44) {
+            rx = bounds.minX + (0.04 + rand() * 0.92) * spanX;
+            ry = bounds.minY + (0.80 + rand() * 0.18) * spanY;
+          } else if (zoneRoll < 0.63) {
+            rx = bounds.minX + rand() * 0.12 * spanX;
+            ry = bounds.minY + (0.16 + rand() * 0.56) * spanY;
+          } else if (zoneRoll < 0.82) {
+            rx = bounds.minX + (0.88 + rand() * 0.12) * spanX;
+            ry = bounds.minY + (0.16 + rand() * 0.56) * spanY;
+          } else {
+            rx = bounds.minX + (0.12 + rand() * 0.76) * spanX;
+            ry = bounds.minY + (0.02 + rand() * 0.07) * spanY;
+          }
+        } else if (zoneRoll < 0.58) {
           rx = bounds.minX + (0.04 + rand() * 0.92) * spanX;
-          ry = bounds.minY + (0.88 + rand() * 0.11) * spanY;
-        } else if (zoneRoll < 0.63) {
-          rx = bounds.minX + rand() * 0.12 * spanX;
-          ry = bounds.minY + (0.16 + rand() * 0.56) * spanY;
-        } else if (zoneRoll < 0.82) {
-          rx = bounds.minX + (0.88 + rand() * 0.12) * spanX;
-          ry = bounds.minY + (0.16 + rand() * 0.56) * spanY;
+          ry = bounds.minY + (0.76 + rand() * 0.22) * spanY;
+        } else if (zoneRoll < 0.79) {
+          rx = bounds.minX + (0.01 + rand() * 0.13) * spanX;
+          ry = bounds.minY + (0.18 + rand() * 0.60) * spanY;
         } else {
-          rx = bounds.minX + (0.12 + rand() * 0.76) * spanX;
-          ry = bounds.minY + (0.02 + rand() * 0.07) * spanY;
+          rx = bounds.minX + (0.86 + rand() * 0.13) * spanX;
+          ry = bounds.minY + (0.18 + rand() * 0.60) * spanY;
         }
       } else {
-        // 소수 사령관은 작업 영역 전역 배회(하단 65%에 자연스러운 가중치)
+        // free: 전체 안전 영역 자유 배회(하단 65%에 자연스러운 가중치)
         rx = bounds.minX + rand() * spanX;
         const rawY = rand();
         const biasedY = rawY < 0.7 ? 0.35 + (rawY / 0.7) * 0.65 : ((rawY - 0.7) / 0.3) * 0.35;
@@ -850,13 +990,24 @@ export function createCompanionRoamSimulation(
     actor: InternalActorState,
   ): ActorPresentation => {
     const focused = actor.actorKey === selectedActorKey;
+    const interacting = actor.interactingWithActorKey !== null && actor.interactTimerSec > 0;
+    const hasExplicitWorkStep = actor.spec.workStep !== null && actor.spec.workStep.trim().length > 0;
+    const hasExplicitActivity = actor.spec.activity !== null && actor.spec.activity !== "run";
+    const rhythmWorkStep =
+      !hasExplicitWorkStep
+      && !hasExplicitActivity
+      && actor.spec.state === "running"
+      && actor.workRhythmTimerSec > 0
+        ? WORK_POSE_CYCLE[actor.workPoseCycleIndex % WORK_POSE_CYCLE.length]!
+        : actor.spec.workStep;
     return resolveActorPresentation({
       state: actor.spec.state,
       activity: actor.spec.activity,
-      workStep: actor.spec.workStep,
+      workStep: rhythmWorkStep,
       needsAttention: actor.spec.needsAttention,
       focused: focused && !actor.dragging,
       conversing: focused && !actor.dragging,
+      bantering: interacting && actor.interactMode === "talk",
       moving: actor.moving,
       sprinting: actor.moving && (actor.sprinting || actor.moveSpeed > WORLD_ACTOR_SPRINT_SPEED),
       emoteKind: actor.reactionTimers.emoteKind,
@@ -887,9 +1038,40 @@ export function createCompanionRoamSimulation(
     actor.jumpVel = lift.jumpVel;
   };
 
+  const endPairInteraction = (actor: InternalActorState, applyCooldown = true): void => {
+    const partnerKey = actor.interactingWithActorKey;
+    if (partnerKey === null && actor.interactTimerSec <= 0) return;
+    const cooldown = applyCooldown
+      ? PAIR_INTERACT_COOLDOWN_MIN_SEC + rand() * (PAIR_INTERACT_COOLDOWN_MAX_SEC - PAIR_INTERACT_COOLDOWN_MIN_SEC)
+      : 0;
+    const clearOne = (target: InternalActorState): void => {
+      target.interactingWithActorKey = null;
+      target.interactTimerSec = 0;
+      if (applyCooldown) {
+        target.interactCooldownSec = Math.max(target.interactCooldownSec, cooldown);
+      }
+      target.targetYaw = 0;
+      target.reactionTimers = createActorReactionTimers();
+      target.settleTimer = Math.max(target.settleTimer, settleDur);
+      target.restTimerSec = sampleRestDelayMs() / 1000;
+      syncLift(target);
+      syncPresentation(target);
+    };
+    clearOne(actor);
+    if (partnerKey !== null) {
+      const partner = actors.get(partnerKey);
+      if (partner && partner.interactingWithActorKey === actor.actorKey) {
+        clearOne(partner);
+      }
+    }
+  };
+
   const resolveBehaviorKind = (actor: InternalActorState): CompanionBehaviorKind => {
     if (actor.dragging) return "drag";
+    if (actor.hoverFrozen) return "hover-freeze";
+    if (actor.cursorYieldActive) return "cursor-yield";
     if (actor.stepAsideActive) return "step-aside";
+    if (actor.interactingWithActorKey !== null && actor.interactTimerSec > 0) return "interact";
     if (actor.moving) return actor.sprinting || actor.moveSpeed > WORLD_ACTOR_SPRINT_SPEED ? "sprint" : "walk";
     if (actor.lookAroundTimer > 0) return "look-around";
     if (actor.attentionPulseActive) return "attention";
@@ -922,19 +1104,31 @@ export function createCompanionRoamSimulation(
   const startActorMove = (
     actor: InternalActorState,
     target: { readonly x: number; readonly y: number },
-    options: { readonly sprint?: boolean; readonly snapGlide?: boolean; readonly stepAside?: boolean } = {},
+    options: {
+      readonly sprint?: boolean;
+      readonly snapGlide?: boolean;
+      readonly stepAside?: boolean;
+      readonly cursorYield?: boolean;
+      readonly speedOverride?: number;
+    } = {},
   ): boolean => {
     const dist = Math.hypot(target.x - actor.x, target.y - actor.y);
     if (dist <= ARRIVAL_EPSILON_PX) return false;
+    endPairInteraction(actor, false);
     actor.targetX = clamp(target.x, bounds.minX, bounds.maxX);
     actor.targetY = clamp(target.y, bounds.minY, bounds.maxY);
     actor.moving = true;
     actor.sprinting = Boolean(options.sprint);
     actor.snapGliding = Boolean(options.snapGlide);
     actor.stepAsideActive = Boolean(options.stepAside);
+    actor.cursorYieldActive = Boolean(options.cursorYield);
+    actor.hoverFrozen = false;
+    actor.hoverResumeTimerSec = 0;
+    actor.currentWalkSpeed = options.speedOverride ?? sampleWalkSpeedPxPerSec();
     actor.lookAroundTimer = 0;
     actor.lookAroundDuration = 0;
     actor.settleTimer = 0;
+    actor.workRhythmTimerSec = 0;
     actor.attentionPulseActive = false;
     actor.reactionTimers = createActorReactionTimers();
     if (!options.stepAside) {
@@ -943,6 +1137,117 @@ export function createCompanionRoamSimulation(
     syncLift(actor);
     syncPresentation(actor);
     return true;
+  };
+
+  const startActorWorkRhythm = (actor: InternalActorState): boolean => {
+    if (actor.dragging || actor.moving || !isActorWorkingSpec(actor.spec)) return false;
+    actor.workPoseCycleIndex = (actor.workPoseCycleIndex + 1) % WORK_POSE_CYCLE.length;
+    actor.workRhythmTimerSec = WORK_RHYTHM_MIN_SEC + rand() * (WORK_RHYTHM_MAX_SEC - WORK_RHYTHM_MIN_SEC);
+    actor.workRhythmCooldownSec = WORK_RHYTHM_COOLDOWN_MIN_SEC + rand() * (WORK_RHYTHM_COOLDOWN_MAX_SEC - WORK_RHYTHM_COOLDOWN_MIN_SEC);
+    actor.targetYaw = (actor.workPoseCycleIndex % 2 === 0 ? 1 : -1) * 0.16;
+    syncPresentation(actor);
+    return true;
+  };
+
+  const tryStartPairInteractions = (list: readonly InternalActorState[]): boolean => {
+    if (!behaviorPreferences.interactionsEnabled || behaviorPreferences.motionMode === "still" || list.length < 2) {
+      return false;
+    }
+    let startedAny = false;
+    const isEligible = (a: InternalActorState): boolean =>
+      !a.dragging
+      && a.actorKey !== selectedActorKey
+      && a.actorKey !== hoveredActorKey
+      && !a.hoverFrozen
+      && !a.spec.needsAttention
+      && !isActorWorkingSpec(a.spec)
+      && !a.stepAsideActive
+      && !a.snapGliding
+      && !a.cursorYieldActive
+      && a.interactingWithActorKey === null
+      && a.interactCooldownSec <= 0
+      && a.reactionTimers.surprisedTimer <= 0;
+
+    for (let i = 0; i < list.length; i += 1) {
+      const a = list[i]!;
+      if (!isEligible(a)) continue;
+      for (let j = i + 1; j < list.length; j += 1) {
+        const b = list[j]!;
+        if (!isEligible(b)) continue;
+        // 최소 한 명이 산책 중일 때(또는 둘 다 유휴 근접) 자연스럽게 마주쳐 교류한다.
+        if (!a.moving && !b.moving) continue;
+
+        const dist = Math.hypot(b.x - a.x, b.y - a.y);
+        if (dist < PAIR_INTERACT_MIN_DIST_PX || dist > PAIR_INTERACT_MAX_DIST_PX) continue;
+
+        // 커서가 두 사령관 근처에 있으면 교류를 생략해 클릭/작업을 방해하지 않는다.
+        if (trackedPointer !== null) {
+          const da = Math.hypot(trackedPointer.x - a.hitX, trackedPointer.y - a.hitY);
+          const db = Math.hypot(trackedPointer.x - b.hitX, trackedPointer.y - b.hitY);
+          if (da < PAIR_INTERACT_CURSOR_GUARD_PX || db < PAIR_INTERACT_CURSOR_GUARD_PX) continue;
+        }
+
+        // 주변 밀집(nearbyOthers <= 1) 확인
+        const midX = (a.x + b.x) * 0.5;
+        const midY = (a.y + b.y) * 0.5;
+        let nearbyOthers = 0;
+        for (let k = 0; k < list.length; k += 1) {
+          if (k === i || k === j) continue;
+          const other = list[k]!;
+          if (Math.hypot(other.x - midX, other.y - midY) <= PAIR_INTERACT_CROWD_RADIUS_PX) {
+            nearbyOthers += 1;
+            if (nearbyOthers > 1) break;
+          }
+        }
+        if (nearbyOthers > 1) continue;
+
+        // 두 사령관 정지 + 마주 보기(yaw 대면) + 기존 공유 리그 무음 교류 연출
+        const durationSec = PAIR_INTERACT_MIN_SEC + rand() * (PAIR_INTERACT_MAX_SEC - PAIR_INTERACT_MIN_SEC);
+        const dx = b.x - a.x;
+        const faceSign = dx >= 0 ? 1 : -1;
+        const partnerModes = ["wave", "clap", "cheer", "talk"] as const;
+        const bMode = partnerModes[Math.floor(rand() * partnerModes.length) % partnerModes.length]!;
+
+        const setupActor = (
+          actor: InternalActorState,
+          partnerKey: string,
+          yawDir: number,
+          mode: "talk" | "wave" | "clap" | "cheer",
+        ): void => {
+          actor.moving = false;
+          actor.sprinting = false;
+          actor.snapGliding = false;
+          actor.stepAsideActive = false;
+          actor.cursorYieldActive = false;
+          actor.moveSpeed = 0;
+          actor.targetX = actor.x;
+          actor.targetY = actor.y;
+          actor.lookAroundTimer = 0;
+          actor.lookAroundDuration = 0;
+          actor.settleTimer = 0;
+          actor.attentionPulseActive = false;
+          actor.interactingWithActorKey = partnerKey;
+          actor.interactTimerSec = durationSec;
+          actor.interactMode = mode;
+          actor.targetYaw = yawDir * 0.68;
+          actor.reactionTimers = createActorReactionTimers();
+          if (mode !== "talk") {
+            triggerActorEmoteTimers(actor.reactionTimers, mode, durationSec);
+          }
+          actor.phaseSec = 0;
+          actor.hopBoost = Math.max(actor.hopBoost, 0.42);
+          syncLift(actor);
+          syncPresentation(actor);
+        };
+
+        setupActor(a, b.actorKey, faceSign, "talk");
+        setupActor(b, a.actorKey, -faceSign, bMode);
+        pairInteractionCount += 1;
+        startedAny = true;
+        break;
+      }
+    }
+    return startedAny;
   };
 
   const startActorEmote = (
@@ -1144,7 +1449,7 @@ export function createCompanionRoamSimulation(
         height: nextH,
         scaleFactor: nextScale,
       };
-      bounds = computeSafeRoamBounds(nextW, nextH);
+      bounds = computeBoundsForPrefs(nextW, nextH);
       const nextSpanX = Math.max(0, bounds.maxX - bounds.minX);
       const nextSpanY = Math.max(0, bounds.maxY - bounds.minY);
 
@@ -1220,6 +1525,7 @@ export function createCompanionRoamSimulation(
             || prev.xRatio !== nextPos.xRatio
             || prev.yRatio !== nextPos.yRatio
             || prev.snappedEdge !== nextPos.snappedEdge
+            || Boolean(prev.pinned) !== Boolean(nextPos.pinned)
           ) {
             changed = true;
             break;
@@ -1241,16 +1547,20 @@ export function createCompanionRoamSimulation(
           Math.abs(actor.x - restored.x) > 0.5
           || Math.abs(actor.y - restored.y) > 0.5
           || actor.snappedEdge !== restored.snappedEdge
+          || actor.pinned !== Boolean(saved.pinned)
         ) {
+          endPairInteraction(actor, false);
           actor.x = restored.x;
           actor.y = restored.y;
           actor.targetX = restored.x;
           actor.targetY = restored.y;
           actor.snappedEdge = restored.snappedEdge;
+          actor.pinned = saved.pinned === true;
           actor.moving = false;
           actor.sprinting = false;
           actor.snapGliding = false;
           actor.stepAsideActive = false;
+          actor.cursorYieldActive = false;
           actor.moveSpeed = 0;
           updateHitBox(actor);
           syncLift(actor);
@@ -1292,9 +1602,14 @@ export function createCompanionRoamSimulation(
             sprinting: false,
             snapGliding: false,
             stepAsideActive: false,
+            cursorYieldActive: false,
             stepAsideSkips: 0,
             dragging: false,
             snappedEdge: spawn.snappedEdge,
+            pinned: saved?.pinned === true,
+            hoverFrozen: false,
+            hoverResumeTimerSec: 0,
+            currentWalkSpeed: sampleWalkSpeedPxPerSec(),
             moveSpeed: 0,
             liftY: 0,
             jumpVel: 0,
@@ -1304,6 +1619,15 @@ export function createCompanionRoamSimulation(
             settleTimer: 0,
             lookAroundTimer: 0,
             lookAroundDuration: 0,
+            restTimerSec: (sampleRestDelayMs() / 1000) * (0.45 + ((hashSeed(`${actorKey}:rest`) % 100) / 100) * 0.7),
+            interactingWithActorKey: null,
+            interactTimerSec: 0,
+            interactCooldownSec: 0,
+            interactMode: "talk",
+            cursorYieldCooldownSec: 0,
+            workPoseCycleIndex: hashSeed(`${actorKey}:work`) % WORK_POSE_CYCLE.length,
+            workRhythmTimerSec: 0,
+            workRhythmCooldownSec: WORK_RHYTHM_COOLDOWN_MIN_SEC + ((hashSeed(`${actorKey}:wc`) % 100) / 100) * (WORK_RHYTHM_COOLDOWN_MAX_SEC - WORK_RHYTHM_COOLDOWN_MIN_SEC),
             attentionPulseActive: false,
             lastEmoteKind: null,
             lastAutonomousCategory: null,
@@ -1353,16 +1677,20 @@ export function createCompanionRoamSimulation(
 
             // 실제 결정 대기가 발생하면 배회·졸기 대신 즉시 정면으로 주의 환기한다.
             if (!prev.needsAttention && spec.needsAttention && !existing.dragging) {
+              endPairInteraction(existing, false);
               existing.moving = false;
               existing.sprinting = false;
               existing.snapGliding = false;
               existing.stepAsideActive = false;
+              existing.cursorYieldActive = false;
+              existing.hoverFrozen = false;
               existing.moveSpeed = 0;
               existing.targetX = existing.x;
               existing.targetY = existing.y;
               existing.targetYaw = 0;
               existing.lookAroundTimer = 0;
               existing.lookAroundDuration = 0;
+              existing.workRhythmTimerSec = 0;
               existing.attentionPulseActive = false;
               existing.reactionTimers = createActorReactionTimers();
             }
@@ -1401,6 +1729,8 @@ export function createCompanionRoamSimulation(
 
       for (const existingKey of [...actors.keys()]) {
         if (!nextKeys.has(existingKey)) {
+          const removed = actors.get(existingKey);
+          if (removed) endPairInteraction(removed, false);
           actors.delete(existingKey);
           if (selectedActorKey === existingKey) selectedActorKey = null;
           if (hoveredActorKey === existingKey) hoveredActorKey = null;
@@ -1443,6 +1773,9 @@ export function createCompanionRoamSimulation(
       if (normalized) {
         const actor = actors.get(normalized);
         if (actor && !actor.dragging) {
+          endPairInteraction(actor, false);
+          actor.hoverFrozen = false;
+          actor.hoverResumeTimerSec = 0;
           // 선택된 사령관은 즉시 걸음을 멈추고 공용 인사 이모트 프리셋(`greet`)을 재생한다.
           const preset = resolveActorEmotePreset("greet");
           startActorEmote(actor, preset.kind, preset.durationSec, preset.hopBoost, false);
@@ -1454,15 +1787,229 @@ export function createCompanionRoamSimulation(
     setHoveredCommodore(commodoreId, connectionId) {
       const normalized = resolveActorKey(commodoreId, connectionId);
       if (hoveredActorKey === normalized) return false;
+      const prevKey = hoveredActorKey;
       hoveredActorKey = normalized;
+
+      if (prevKey) {
+        const prevActor = actors.get(prevKey);
+        if (prevActor && prevActor.hoverFrozen) {
+          prevActor.hoverFrozen = false;
+          if (!prevActor.dragging && !prevActor.pinned && behaviorPreferences.motionMode !== "still" && behaviorPreferences.roamRange !== "pinned") {
+            prevActor.hoverResumeTimerSec = HOVER_RESUME_DELAY_SEC;
+          }
+          syncPresentation(prevActor);
+        }
+      }
+
+      if (normalized) {
+        const actor = actors.get(normalized);
+        if (actor && !actor.dragging) {
+          endPairInteraction(actor, false);
+          if (actor.moving && !actor.snapGliding && !actor.stepAsideActive) {
+            // 고칠 것 4 (H1): 커서가 이동 중인 액터 위에 닿는 즉시 걸음을 멈추고 사용자를 바라본다.
+            actor.moving = false;
+            actor.sprinting = false;
+            actor.cursorYieldActive = false;
+            actor.moveSpeed = 0;
+            actor.targetX = actor.x;
+            actor.targetY = actor.y;
+            actor.targetYaw = 0;
+            actor.hoverFrozen = true;
+            actor.hoverResumeTimerSec = 0;
+            actor.settleTimer = Math.max(actor.settleTimer, settleDur);
+            syncLift(actor);
+            syncPresentation(actor);
+          }
+        }
+      }
       return true;
+    },
+
+    setBehaviorPreferences(prefs) {
+      const next: CompanionBehaviorPreferences = {
+        motionMode: prefs.motionMode,
+        roamRange: prefs.roamRange,
+        interactionsEnabled: Boolean(prefs.interactionsEnabled),
+        cursorYieldEnabled: Boolean(prefs.cursorYieldEnabled),
+        bottomSafeMarginEnabled: Boolean(prefs.bottomSafeMarginEnabled),
+        remoteIndicatorEnabled: Boolean(prefs.remoteIndicatorEnabled),
+      };
+      if (
+        behaviorPreferences.motionMode === next.motionMode
+        && behaviorPreferences.roamRange === next.roamRange
+        && behaviorPreferences.interactionsEnabled === next.interactionsEnabled
+        && behaviorPreferences.cursorYieldEnabled === next.cursorYieldEnabled
+        && behaviorPreferences.bottomSafeMarginEnabled === next.bottomSafeMarginEnabled
+        && behaviorPreferences.remoteIndicatorEnabled === next.remoteIndicatorEnabled
+      ) {
+        return false;
+      }
+      const bottomMarginChanged = behaviorPreferences.bottomSafeMarginEnabled !== next.bottomSafeMarginEnabled;
+      behaviorPreferences = next;
+
+      if (bottomMarginChanged) {
+        bounds = computeBoundsForPrefs(workArea.width, workArea.height);
+        for (const actor of actors.values()) {
+          if (actor.dragging) continue;
+          actor.x = clamp(actor.x, bounds.minX, bounds.maxX);
+          actor.y = clamp(actor.y, bounds.minY, bounds.maxY);
+          if (!actor.moving) {
+            actor.targetX = actor.x;
+            actor.targetY = actor.y;
+          } else {
+            actor.targetX = clamp(actor.targetX, bounds.minX, bounds.maxX);
+            actor.targetY = clamp(actor.targetY, bounds.minY, bounds.maxY);
+          }
+          if (actor.snappedEdge !== null) {
+            applySnappedEdgeCoordinate(actor);
+            if (!actor.moving) {
+              actor.targetX = actor.x;
+              actor.targetY = actor.y;
+            }
+          }
+          updateHitBox(actor);
+        }
+      }
+
+      if (!next.interactionsEnabled || next.motionMode === "still") {
+        for (const actor of actors.values()) {
+          endPairInteraction(actor, false);
+        }
+      }
+
+      if (next.motionMode === "still" || next.roamRange === "pinned") {
+        for (const actor of actors.values()) {
+          if (actor.dragging || actor.snapGliding || actor.stepAsideActive) continue;
+          if (actor.moving && !actor.cursorYieldActive) {
+            actor.moving = false;
+            actor.sprinting = false;
+            actor.moveSpeed = 0;
+            actor.targetX = actor.x;
+            actor.targetY = actor.y;
+            actor.targetYaw = 0;
+            actor.settleTimer = Math.max(actor.settleTimer, settleDur);
+            syncLift(actor);
+            syncPresentation(actor);
+          }
+          actor.hoverResumeTimerSec = 0;
+        }
+      } else {
+        for (const actor of actors.values()) {
+          actor.restTimerSec = Math.min(actor.restTimerSec, sampleRestDelayMs() / 1000);
+        }
+      }
+      return true;
+    },
+
+    getBehaviorPreferences() {
+      return { ...behaviorPreferences };
+    },
+
+    setActorPinned(actorKey, pinned, connectionId) {
+      const key = resolveActorKey(actorKey, connectionId);
+      const actor = key ? actors.get(key) : undefined;
+      if (!actor || actor.pinned === pinned) return null;
+      actor.pinned = pinned;
+      if (pinned && !actor.dragging) {
+        endPairInteraction(actor, false);
+        if (actor.moving && !actor.snapGliding && !actor.stepAsideActive) {
+          actor.moving = false;
+          actor.sprinting = false;
+          actor.cursorYieldActive = false;
+          actor.moveSpeed = 0;
+          actor.targetX = actor.x;
+          actor.targetY = actor.y;
+          actor.targetYaw = 0;
+          actor.settleTimer = Math.max(actor.settleTimer, settleDur);
+        }
+        actor.hoverResumeTimerSec = 0;
+        syncLift(actor);
+        syncPresentation(actor);
+      } else if (!pinned) {
+        actor.restTimerSec = Math.min(actor.restTimerSec, sampleRestDelayMs() / 1000);
+      }
+      const normalized = toNormalizedRatio(actor.x, actor.y);
+      savedPositions.set(actor.actorKey, {
+        xRatio: normalized.xRatio,
+        yRatio: normalized.yRatio,
+        snappedEdge: actor.snappedEdge,
+        ...(pinned ? { pinned: true } : {}),
+      });
+      return {
+        commodoreId: actor.spec.commodoreId,
+        connectionId: actor.spec.connectionId,
+        xRatio: normalized.xRatio,
+        yRatio: normalized.yRatio,
+        snappedEdge: actor.snappedEdge,
+        ...(pinned ? { pinned: true } : {}),
+      };
+    },
+
+    updatePointerMotion(pointer, nowMs = Date.now()) {
+      if (pointer === null || !Number.isFinite(pointer.x) || !Number.isFinite(pointer.y)) {
+        trackedPointer = null;
+        return false;
+      }
+      const prev = trackedPointer;
+      trackedPointer = { x: pointer.x, y: pointer.y, atMs: nowMs };
+      if (!behaviorPreferences.cursorYieldEnabled || prev === null) return false;
+
+      const dtMs = nowMs - prev.atMs;
+      if (dtMs <= 0 || dtMs > 500) return false;
+      const moveDx = pointer.x - prev.x;
+      const moveDy = pointer.y - prev.y;
+      const moveDist = Math.hypot(moveDx, moveDy);
+      const speedPxPerSec = moveDist / (dtMs / 1000);
+      if (speedPxPerSec < CURSOR_YIELD_SPEED_THRESHOLD_PX_PER_SEC) return false;
+
+      let yieldedAny = false;
+      for (const actor of actors.values()) {
+        // 클릭 의도(호버 정지)가 우선: 호버 중이거나 드래그·선택·고정 상태면 비켜주지 않는다.
+        if (
+          actor.actorKey === hoveredActorKey
+          || actor.hoverFrozen
+          || actor.dragging
+          || actor.actorKey === selectedActorKey
+          || actor.pinned
+          || behaviorPreferences.roamRange === "pinned"
+          || actor.stepAsideActive
+          || actor.snapGliding
+          || actor.cursorYieldActive
+          || actor.cursorYieldCooldownSec > 0
+        ) {
+          continue;
+        }
+        const dx = actor.hitX - pointer.x;
+        const dy = actor.hitY - pointer.y;
+        const dist = Math.hypot(dx, dy);
+        // 액터 가장자리 근접 지나침(히트 반경 밖 ~ +46px 링) 패턴에만 부드럽게 옆으로 양보한다.
+        if (dist <= actor.hitRadius || dist > actor.hitRadius + CURSOR_YIELD_RING_EXTRA_PX) {
+          continue;
+        }
+        const dirX = dist > 0.01 ? dx / dist : (moveDx >= 0 ? -1 : 1);
+        const dirY = dist > 0.01 ? dy / dist : -0.35;
+        const yieldDist = Math.max(72, bounds.actorSizePx * 2.1);
+        const targetX = clamp(actor.x + dirX * yieldDist, bounds.minX, bounds.maxX);
+        const targetY = clamp(actor.y + dirY * yieldDist * 0.65, bounds.minY, bounds.maxY);
+        if (Math.hypot(targetX - actor.x, targetY - actor.y) <= ARRIVAL_EPSILON_PX) {
+          continue;
+        }
+        actor.cursorYieldCooldownSec = CURSOR_YIELD_COOLDOWN_SEC;
+        if (startActorMove(actor, { x: targetX, y: targetY }, { cursorYield: true, speedOverride: CURSOR_YIELD_SPEED_PX_PER_SEC })) {
+          yieldedAny = true;
+        }
+      }
+      return yieldedAny;
     },
 
     startRoamCycle() {
       if (actors.size === 0) return false;
+      if (behaviorPreferences.motionMode === "still" || behaviorPreferences.roamRange === "pinned") {
+        return false;
+      }
       const plannedTargets: { readonly x: number; readonly y: number }[] = [];
       for (const actor of actors.values()) {
-        if (actor.actorKey === selectedActorKey || actor.dragging) {
+        if (actor.actorKey === selectedActorKey || actor.dragging || actor.pinned || actor.hoverFrozen) {
           plannedTargets.push({ x: actor.x, y: actor.y });
         }
       }
@@ -1471,12 +2018,13 @@ export function createCompanionRoamSimulation(
       for (const key of actorOrder) {
         const actor = actors.get(key);
         if (!actor) continue;
-        if (actor.actorKey === selectedActorKey || actor.dragging) continue;
+        if (actor.actorKey === selectedActorKey || actor.dragging || actor.pinned || actor.hoverFrozen) continue;
 
         const target = pickRoamWaypoint(actor, plannedTargets);
         plannedTargets.push(target);
         if (startActorMove(actor, target)) {
           actor.lastAutonomousCategory = "move";
+          actor.restTimerSec = sampleRestDelayMs() / 1000;
           startedAny = true;
         }
       }
@@ -1490,20 +2038,26 @@ export function createCompanionRoamSimulation(
         if (
           actor.actorKey === selectedActorKey
           || actor.dragging
+          || actor.pinned
+          || actor.hoverFrozen
           || actor.spec.needsAttention
         ) {
           plannedTargets.push({ x: actor.x, y: actor.y });
         }
       }
 
-      // P2: 다수 사령관 환경에서 매 자율 주기마다 전원이 동시에 60fps 이동·이모트로 폭주하지 않도록
-      // 회당 최대 2명(소수일 땐 전원)만 순환 선택해 유휴 12Hz 절전 유지율을 높인다.
       const eligibleKeys = actorOrder.filter((key) => {
         const actor = actors.get(key);
-        return actor !== undefined && actor.actorKey !== selectedActorKey && !actor.dragging;
+        if (!actor || actor.actorKey === selectedActorKey || actor.dragging || actor.hoverFrozen) return false;
+        if (behaviorPreferences.motionMode === "still") {
+          return actor.spec.needsAttention;
+        }
+        return true;
       });
       if (eligibleKeys.length === 0) return false;
-      const maxPerCycle = eligibleKeys.length >= 4 ? 2 : eligibleKeys.length;
+      const maxPerCycle = behaviorPreferences.motionMode === "lively"
+        ? Math.min(4, eligibleKeys.length)
+        : (eligibleKeys.length >= 4 ? 2 : eligibleKeys.length);
       const batchKeys: string[] = [];
       for (let i = 0; i < maxPerCycle; i += 1) {
         batchKeys.push(eligibleKeys[(autonomousCursor + i) % eligibleKeys.length]!);
@@ -1525,20 +2079,31 @@ export function createCompanionRoamSimulation(
         const beat = chooseActorAutonomousBeat(actor.spec, actor.lastAutonomousCategory, actor.lastEmoteKind, rand);
         let started = false;
         if (beat.kind === "move") {
+          if (actor.pinned || behaviorPreferences.roamRange === "pinned" || behaviorPreferences.motionMode === "still") {
+            plannedTargets.push({ x: actor.x, y: actor.y });
+            continue;
+          }
           const target = pickRoamWaypoint(actor, plannedTargets, beat.sprint ? { maxDistanceOverride: 240 } : {});
           plannedTargets.push(target);
-          started = startActorMove(actor, target, { sprint: beat.sprint });
+          // 저속 산책 기본 모드에서는 급발진 sprint 대신 부드러운 저속 산책을 유지한다(명시적 고속 테스트 설정은 존중).
+          const allowSprint = explicitWalkSpeed !== null && beat.sprint;
+          started = startActorMove(actor, target, { sprint: allowSprint });
         } else {
           plannedTargets.push({ x: actor.x, y: actor.y });
-          if (beat.kind === "work") continue;
-          if (beat.kind === "look") started = startActorLookAround(actor);
-          if (beat.kind === "emote") {
+          if (beat.kind === "work") {
+            started = startActorWorkRhythm(actor);
+          } else if (beat.kind === "look") {
+            started = startActorLookAround(actor);
+          } else if (beat.kind === "emote") {
             const { kind, durationSec, hopBoost } = beat.preset;
             started = startActorEmote(actor, kind, durationSec, hopBoost, beat.attention);
           }
         }
         if (started) {
-          actor.lastAutonomousCategory = beat.kind;
+          if (beat.kind === "move" || beat.kind === "look" || beat.kind === "emote") {
+            actor.lastAutonomousCategory = beat.kind;
+          }
+          actor.restTimerSec = sampleRestDelayMs() / 1000;
           startedAny = true;
         }
       }
@@ -1598,16 +2163,21 @@ export function createCompanionRoamSimulation(
         }
       }
       draggingActorKey = actor.actorKey;
+      endPairInteraction(actor, false);
       actor.dragging = true;
       actor.moving = false;
       actor.sprinting = false;
       actor.snapGliding = false;
       actor.stepAsideActive = false;
+      actor.cursorYieldActive = false;
+      actor.hoverFrozen = false;
+      actor.hoverResumeTimerSec = 0;
       actor.stepAsideSkips = 0;
       actor.snappedEdge = null;
       actor.moveSpeed = 0;
       actor.lookAroundTimer = 0;
       actor.lookAroundDuration = 0;
+      actor.workRhythmTimerSec = 0;
       actor.attentionPulseActive = false;
       actor.reactionTimers = createActorReactionTimers();
       actor.hopBoost = 0;
@@ -1681,6 +2251,7 @@ export function createCompanionRoamSimulation(
           xRatio: normalized.xRatio,
           yRatio: normalized.yRatio,
           snappedEdge: actor.snappedEdge,
+          ...(actor.pinned ? { pinned: true } : {}),
         });
         return {
           actorKey: actor.actorKey,
@@ -1691,6 +2262,7 @@ export function createCompanionRoamSimulation(
           xRatio: normalized.xRatio,
           yRatio: normalized.yRatio,
           snappedEdge: actor.snappedEdge,
+          ...(actor.pinned ? { pinned: true } : {}),
         };
       }
 
@@ -1708,6 +2280,7 @@ export function createCompanionRoamSimulation(
         xRatio: normalized.xRatio,
         yRatio: normalized.yRatio,
         snappedEdge: null,
+        ...(actor.pinned ? { pinned: true } : {}),
       });
       return {
         actorKey: actor.actorKey,
@@ -1718,6 +2291,7 @@ export function createCompanionRoamSimulation(
         xRatio: normalized.xRatio,
         yRatio: normalized.yRatio,
         snappedEdge: null,
+        ...(actor.pinned ? { pinned: true } : {}),
       };
     },
 
@@ -1823,7 +2397,11 @@ export function createCompanionRoamSimulation(
       const tempStates: InternalActorState[] = [];
       for (const actor of list) {
         const target = targets.get(actor.actorKey)!;
+        endPairInteraction(actor, false);
         actor.snappedEdge = null;
+        actor.pinned = false;
+        actor.hoverFrozen = false;
+        actor.hoverResumeTimerSec = 0;
         actor.stepAsideSkips = 0;
         actor.x = target.x;
         actor.y = target.y;
@@ -1833,10 +2411,12 @@ export function createCompanionRoamSimulation(
         actor.sprinting = false;
         actor.snapGliding = false;
         actor.stepAsideActive = false;
+        actor.cursorYieldActive = false;
         actor.moveSpeed = 0;
         actor.yaw = 0;
         actor.targetYaw = 0;
         actor.settleTimer = settleDur;
+        actor.restTimerSec = sampleRestDelayMs() / 1000;
         tempStates.push(actor);
       }
       resolveActorOverlaps(tempStates, new Set());
@@ -1857,6 +2437,11 @@ export function createCompanionRoamSimulation(
         if (
           actor.moving
           || actor.dragging
+          || actor.hoverFrozen
+          || actor.hoverResumeTimerSec > 0
+          || actor.interactingWithActorKey !== null
+          || actor.interactTimerSec > 0
+          || actor.workRhythmTimerSec > 0
           || actor.settleTimer > 0
           || actor.lookAroundTimer > 0
           || actor.hopBoost > 0
@@ -1869,6 +2454,12 @@ export function createCompanionRoamSimulation(
           actor.sprinting = false;
           actor.snapGliding = false;
           actor.stepAsideActive = false;
+          actor.cursorYieldActive = false;
+          actor.hoverFrozen = false;
+          actor.hoverResumeTimerSec = 0;
+          actor.interactingWithActorKey = null;
+          actor.interactTimerSec = 0;
+          actor.workRhythmTimerSec = 0;
           actor.dragging = false;
           actor.moveSpeed = 0;
           actor.targetX = actor.x;
@@ -1899,13 +2490,67 @@ export function createCompanionRoamSimulation(
         .map((id) => actors.get(id))
         .filter((a): a is InternalActorState => a !== undefined);
 
-      // 1. 이동·두리번거림·공용 연출 타이머·리프트 곡선 갱신
+      // 1. 이동·두리번거림·2인 무음 교류·작업 포즈 리듬·공용 연출 타이머·리프트 곡선 갱신
       for (let i = 0; i < list.length; i += 1) {
         const actor = list[i]!;
         if (actor.dragging) continue;
 
+        if (actor.interactCooldownSec > 0) {
+          actor.interactCooldownSec = Math.max(0, actor.interactCooldownSec - dt);
+        }
+        if (actor.cursorYieldCooldownSec > 0) {
+          actor.cursorYieldCooldownSec = Math.max(0, actor.cursorYieldCooldownSec - dt);
+        }
+        if (actor.workRhythmCooldownSec > 0) {
+          actor.workRhythmCooldownSec = Math.max(0, actor.workRhythmCooldownSec - dt);
+        }
+
         let actorChanged = false;
         const hadMotionOrHop = actor.moving || actor.hopBoost > 0;
+
+        if (actor.hoverResumeTimerSec > 0) {
+          actor.hoverResumeTimerSec = Math.max(0, actor.hoverResumeTimerSec - dt);
+          if (
+            actor.hoverResumeTimerSec === 0
+            && !actor.moving
+            && !actor.pinned
+            && actor.actorKey !== hoveredActorKey
+            && actor.actorKey !== selectedActorKey
+            && !actor.spec.needsAttention
+            && !isActorWorkingSpec(actor.spec)
+            && behaviorPreferences.motionMode !== "still"
+            && behaviorPreferences.roamRange !== "pinned"
+          ) {
+            const planned = collectPlannedTargets(actor.actorKey);
+            const target = pickRoamWaypoint(actor, planned);
+            if (startActorMove(actor, target)) {
+              actor.lastAutonomousCategory = "move";
+              actorChanged = true;
+            }
+          }
+        }
+
+        if (actor.interactingWithActorKey !== null && actor.interactTimerSec > 0) {
+          actor.interactTimerSec = Math.max(0, actor.interactTimerSec - dt);
+          actor.yaw = stepAngle(actor.yaw, actor.targetYaw, dt * 6.0);
+          if (actor.interactTimerSec === 0) {
+            endPairInteraction(actor, true);
+          }
+          actorChanged = true;
+        }
+
+        if (actor.workRhythmTimerSec > 0) {
+          if (!isActorWorkingSpec(actor.spec) || actor.moving) {
+            actor.workRhythmTimerSec = 0;
+          } else {
+            actor.workRhythmTimerSec = Math.max(0, actor.workRhythmTimerSec - dt);
+            actor.yaw = stepAngle(actor.yaw, actor.targetYaw, dt * 2.2);
+            if (actor.workRhythmTimerSec === 0) {
+              actor.targetYaw = 0;
+            }
+          }
+          actorChanged = true;
+        }
 
         if (actor.moving) {
           const dx = actor.targetX - actor.x;
@@ -1922,9 +2567,11 @@ export function createCompanionRoamSimulation(
             actor.sprinting = false;
             actor.snapGliding = false;
             actor.stepAsideActive = false;
+            actor.cursorYieldActive = false;
             actor.moveSpeed = 0;
             actor.targetYaw = 0;
             actor.settleTimer = settleDur;
+            actor.restTimerSec = sampleRestDelayMs() / 1000;
             if (wasSnapGlide || wasStepAside) {
               actor.phaseSec = 0;
               actor.hopBoost = Math.max(actor.hopBoost, 0.35);
@@ -1936,10 +2583,12 @@ export function createCompanionRoamSimulation(
             actorChanged = true;
           } else {
             const baseSpeed = actor.snapGliding
-              ? Math.max(walkSpeed * 3.2, 260)
-              : actor.sprinting
-                ? Math.max(walkSpeed * 2.15, 170)
-                : walkSpeed;
+              ? Math.max(actor.currentWalkSpeed * 3.2, 260)
+              : actor.cursorYieldActive
+                ? CURSOR_YIELD_SPEED_PX_PER_SEC
+                : actor.sprinting
+                  ? Math.max(actor.currentWalkSpeed * 2.15, 170)
+                  : actor.currentWalkSpeed;
             const easeSpeed = dist < 44 && !actor.snapGliding
               ? baseSpeed * (0.38 + 0.62 * (dist / 44))
               : baseSpeed;
@@ -1955,7 +2604,7 @@ export function createCompanionRoamSimulation(
             // 수평 이동 방향에 따라 자연스럽게 고개를 돌린다(정면 기준 ±52° 범위 유지해 얼굴 표정이 늘 잘 보임)
             const dirX = dx / dist;
             actor.targetYaw = clamp(dirX * 0.92, -0.95, 0.95);
-            actor.yaw = stepAngle(actor.yaw, actor.targetYaw, dt * (actor.sprinting ? 9.0 : 6.5));
+            actor.yaw = stepAngle(actor.yaw, actor.targetYaw, dt * (actor.sprinting ? 9.0 : 5.5));
             updateHitBox(actor);
             actorChanged = true;
           }
@@ -1975,8 +2624,10 @@ export function createCompanionRoamSimulation(
         if (reactionTicked) {
           if (hadReactionBefore && !hasActiveActorReactionTimers(actor.reactionTimers)) {
             actor.attentionPulseActive = false;
-            // 이모트 종료 직후 3D 리그 블렌드(0.34s)가 정착할 시간을 두고 다음 행동을 시작한다.
-            actor.settleTimer = Math.max(actor.settleTimer, settleDur);
+            if (actor.interactingWithActorKey === null) {
+              // 이모트 종료 직후 3D 리그 블렌드(0.34s)가 정착할 시간을 두고 다음 행동을 시작한다.
+              actor.settleTimer = Math.max(actor.settleTimer, settleDur);
+            }
           }
           actorChanged = true;
         }
@@ -2002,6 +2653,8 @@ export function createCompanionRoamSimulation(
         if (
           !actor.moving
           && actor.lookAroundTimer <= 0
+          && actor.interactingWithActorKey === null
+          && actor.workRhythmTimerSec <= 0
           && (actor.settleTimer > 0 || Math.abs(normalizeAngle(actor.targetYaw - actor.yaw)) > YAW_EPSILON_RAD)
         ) {
           actor.settleTimer = Math.max(0, actor.settleTimer - dt);
@@ -2019,7 +2672,64 @@ export function createCompanionRoamSimulation(
         }
       }
 
-      // 2. 이동 중인 사령관끼리 겹치지 않도록 소프트 분리(스냅 글라이드·드래그 제외)
+      // 2. 액터별 독립 휴식 타이머 차감 및 저속 교대 산책 시작 (다른 액터가 산책 중이어도 직렬 침묵 없이 자연스럽게 교대)
+      if (behaviorPreferences.motionMode !== "still" && behaviorPreferences.roamRange !== "pinned") {
+        let currentStrollers = 0;
+        let eligibleIdleCount = 0;
+        for (let i = 0; i < list.length; i += 1) {
+          const a = list[i]!;
+          if (a.moving && !a.snapGliding && !a.stepAsideActive) currentStrollers += 1;
+          if (!a.dragging && !a.pinned && a.actorKey !== selectedActorKey && !a.spec.needsAttention && !isActorWorkingSpec(a.spec)) {
+            eligibleIdleCount += 1;
+          }
+        }
+        const maxStrollers = maxConcurrentStrollers(eligibleIdleCount);
+        for (let i = 0; i < list.length; i += 1) {
+          const a = list[i]!;
+          if (
+            a.dragging
+            || a.pinned
+            || a.hoverFrozen
+            || a.hoverResumeTimerSec > 0
+            || a.moving
+            || a.interactingWithActorKey !== null
+            || a.lookAroundTimer > 0
+            || a.settleTimer > 0
+            || a.actorKey === selectedActorKey
+            || a.actorKey === hoveredActorKey
+            || a.spec.needsAttention
+            || isActorWorkingSpec(a.spec)
+            || hasActiveActorReactionTimers(a.reactionTimers)
+          ) {
+            continue;
+          }
+          a.restTimerSec = Math.max(0, a.restTimerSec - dt);
+          if (a.restTimerSec <= 0 && currentStrollers < maxStrollers) {
+            if (a.stepAsideSkips > 0) {
+              a.stepAsideSkips -= 1;
+              a.restTimerSec = sampleRestDelayMs() / 1000;
+              continue;
+            }
+            const planned = collectPlannedTargets(a.actorKey);
+            const target = pickRoamWaypoint(a, planned);
+            if (startActorMove(a, target)) {
+              a.lastAutonomousCategory = "move";
+              a.restTimerSec = sampleRestDelayMs() / 1000;
+              currentStrollers += 1;
+              anyChanged = true;
+            } else {
+              a.restTimerSec = sampleRestDelayMs() / 1000;
+            }
+          }
+        }
+      }
+
+      // 3. 사령관 간 2인 무음 상호작용 판정 (만남 반경 내 2인 대면·공유 리그 모션 교환)
+      if (tryStartPairInteractions(list)) {
+        anyChanged = true;
+      }
+
+      // 4. 이동 중인 사령관끼리 겹치지 않도록 소프트 분리(스냅 글라이드·드래그 제외)
       const minSep = Math.max(bounds.actorSizePx * 1.15, bounds.hitRadiusPx * 1.9);
       const pushStrength = list.length > LARGE_ROSTER_THRESHOLD ? 72 : 48;
       for (let i = 0; i < list.length; i += 1) {
@@ -2035,7 +2745,7 @@ export function createCompanionRoamSimulation(
             const push = ((minSep - dist) / minSep) * pushStrength * dt;
             a.x = clamp(a.x + (dx / dist) * push, bounds.minX, bounds.maxX);
             a.y = clamp(a.y + (dy / dist) * push, bounds.minY, bounds.maxY);
-            if (a.snappedEdge !== null && !a.stepAsideActive) {
+            if (a.snappedEdge !== null && !a.stepAsideActive && !a.cursorYieldActive) {
               applySnappedEdgeCoordinate(a);
             }
             updateHitBox(a);
@@ -2051,6 +2761,9 @@ export function createCompanionRoamSimulation(
       for (const actor of actors.values()) {
         if (actor.dragging) continue;
         if (actor.moving) return true;
+        if (actor.interactingWithActorKey !== null && actor.interactTimerSec > 0) return true;
+        if (actor.workRhythmTimerSec > 0) return true;
+        if (actor.hoverResumeTimerSec > 0) return true;
         if (hasActiveActorReactionTimers(actor.reactionTimers)) return true;
         if (actor.hopBoost > 0) return true;
         if (actor.lookAroundTimer > 0) return true;
@@ -2060,21 +2773,36 @@ export function createCompanionRoamSimulation(
       return false;
     },
 
+    hasCalmMotion() {
+      for (const actor of actors.values()) {
+        if (actor.dragging) continue;
+        if (isActorCalmMoving(actor)) return true;
+        if (actor.interactingWithActorKey !== null && actor.interactTimerSec > 0) return true;
+        if (actor.workRhythmTimerSec > 0) return true;
+        if (actor.hoverResumeTimerSec > 0) return true;
+      }
+      return false;
+    },
+
     hasHighRateMotion() {
       for (const actor of actors.values()) {
         if (actor.dragging) continue;
-        if (actor.moving) return true;
-        if (actor.hopBoost > 0) return true;
+        if (isActorHighRateMoving(actor)) return true;
+        if (actor.hopBoost > 0 && actor.interactingWithActorKey === null) return true;
         if (actor.reactionTimers.surprisedTimer > 0) return true;
         if (actor.settleTimer > 0) return true;
         if (
-          actor.lookAroundTimer <= 0
+          !isActorCalmMoving(actor)
+          && actor.lookAroundTimer <= 0
+          && actor.interactingWithActorKey === null
+          && actor.workRhythmTimerSec <= 0
           && Math.abs(normalizeAngle(actor.targetYaw - actor.yaw)) > YAW_EPSILON_RAD
         ) {
           return true;
         }
         if (
-          actor.reactionTimers.emoteTimer > 0
+          actor.interactingWithActorKey === null
+          && actor.reactionTimers.emoteTimer > 0
           && actor.reactionTimers.emoteKind !== null
           && actor.reactionTimers.emoteKind !== "sit"
           && actor.reactionTimers.emoteKind !== "doze"
@@ -2086,12 +2814,40 @@ export function createCompanionRoamSimulation(
     },
 
     nextRestDelayMs() {
+      let minRemainingSec = Number.POSITIVE_INFINITY;
       let eligible = 0;
       for (const actor of actors.values()) {
-        if (actor.actorKey !== selectedActorKey && !actor.dragging) eligible += 1;
+        if (actor.actorKey === selectedActorKey || actor.dragging || actor.hoverFrozen) continue;
+        if (behaviorPreferences.motionMode === "still" && !actor.spec.needsAttention) continue;
+        eligible += 1;
+        if (actor.restTimerSec > 0 && actor.restTimerSec < minRemainingSec) {
+          minRemainingSec = actor.restTimerSec;
+        }
       }
       if (eligible === 0) return null;
-      return Math.round(restMinMs + rand() * (restMaxMs - restMinMs));
+      if (explicitRestMinMs !== null) {
+        return sampleRestDelayMs();
+      }
+      if (Number.isFinite(minRemainingSec) && minRemainingSec > 0.2) {
+        return Math.round(minRemainingSec * 1000);
+      }
+      return sampleRestDelayMs();
+    },
+
+    getActorMeta(actorKey) {
+      const actor = actors.get(actorKey);
+      if (!actor) {
+        return { pinned: false, hoverFrozen: false, interactingWithActorKey: null };
+      }
+      return {
+        pinned: actor.pinned,
+        hoverFrozen: actor.hoverFrozen,
+        interactingWithActorKey: actor.interactingWithActorKey,
+      };
+    },
+
+    getPairInteractionCount() {
+      return pairInteractionCount;
     },
 
     hitTest(clientX, clientY) {

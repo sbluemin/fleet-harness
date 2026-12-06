@@ -8,11 +8,15 @@ import {
   type WorldCommodoreGifts,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import {
+  DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
   mountCompanionOverlay,
   type Companion3dRuntimeHandle,
   type CompanionActorPerfEntry,
   type CompanionActorPositionChange,
   type CompanionAnchorPoint,
+  type CompanionBehaviorPreferences,
+  type CompanionBehaviorPreferencesPatch,
+  type CompanionChatOpenMode,
   type CompanionConnectionDescriptor,
   type CompanionHostTransport,
   type CompanionOverlayMountHandle,
@@ -40,6 +44,7 @@ export interface CompanionOverlayBootstrapData {
   readonly overlayVisible?: boolean | undefined;
   readonly commodoreGifts?: WorldCommodoreGifts | undefined;
   readonly actorPositions?: Readonly<Record<string, CompanionSavedActorPosition>> | undefined;
+  readonly preferences?: CompanionBehaviorPreferences | undefined;
 }
 
 export interface CompanionStateChangedPayload {
@@ -52,6 +57,7 @@ export interface CompanionStateChangedPayload {
   readonly chatOpen: boolean;
   readonly selectedCommodoreId: string | null;
   readonly selectedConnectionId?: string | null | undefined;
+  readonly preferences?: CompanionBehaviorPreferences | undefined;
 }
 
 export interface CompanionDisplayChangedPayload {
@@ -94,11 +100,14 @@ export interface CompanionOverlayBridgeApi {
       readonly nearbyAnchors?: readonly CompanionAnchorPoint[] | undefined;
       readonly displayLabel?: string | undefined;
       readonly openAsk?: boolean | undefined;
+      readonly openMode?: CompanionChatOpenMode | undefined;
     }) => Promise<unknown>;
     readonly saveActorPosition?: ((args: CompanionActorPositionChange) => Promise<unknown>) | undefined;
     readonly setSnoozed?: ((args: { readonly snoozed: boolean }) => Promise<unknown>) | undefined;
     readonly gatherToEdge?: ((args?: Record<string, never>) => Promise<unknown>) | undefined;
     readonly resetPositions?: ((args?: Record<string, never>) => Promise<unknown>) | undefined;
+    readonly setPreferences?: ((args: CompanionBehaviorPreferencesPatch) => Promise<unknown>) | undefined;
+    readonly openAttentionQueue?: ((args?: Record<string, never>) => Promise<unknown>) | undefined;
   };
   readonly on: {
     readonly companionStateChanged?: ((listener: (payload: CompanionStateChangedPayload) => void) => () => void) | undefined;
@@ -111,6 +120,7 @@ export interface CompanionOverlayBridgeApi {
     readonly companionPointerChanged?: ((listener: (payload: CompanionPointerChangedPayload) => void) => () => void) | undefined;
     readonly companionSummonRequested?: ((listener: (payload: CompanionSummonRequestedPayload) => void) => () => void) | undefined;
     readonly companionLayoutCommand?: ((listener: (payload: CompanionLayoutCommandPayload) => void) => () => void) | undefined;
+    readonly companionPreferencesChanged?: ((listener: (payload: { readonly preferences: CompanionBehaviorPreferences }) => void) => () => void) | undefined;
   };
 }
 
@@ -318,6 +328,7 @@ export function mountCompanionOverlayDocument(
       selectedConnectionId: initialSelectedConnectionId,
       commodoreGifts: initialCommodoreGifts,
       actorPositions: bootstrap.actorPositions,
+      behaviorPreferences: bootstrap.preferences ?? DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
     },
     {
       transport,
@@ -339,6 +350,7 @@ export function mountCompanionOverlayDocument(
             nearbyAnchors: selection.nearbyAnchors,
             displayLabel: selection.displayLabel,
             openAsk: selection.openAsk,
+            ...(selection.openMode !== undefined ? { openMode: selection.openMode } : {}),
           }).catch(() => {});
         },
         onActorPositionChange(change) {
@@ -348,6 +360,7 @@ export function mountCompanionOverlayDocument(
             xRatio: change.xRatio,
             yRatio: change.yRatio,
             snappedEdge: change.snappedEdge,
+            ...(change.pinned !== undefined ? { pinned: change.pinned } : {}),
           }).catch(() => {});
         },
         ...(typeof bridge.companion.setSnoozed === "function"
@@ -363,6 +376,20 @@ export function mountCompanionOverlayDocument(
         onResetPositions() {
           void bridge.companion.resetPositions?.({}).catch(() => {});
         },
+        ...(typeof bridge.companion.setPreferences === "function"
+          ? {
+              onPreferencesChange(patch) {
+                void bridge.companion.setPreferences?.(patch).catch(() => {});
+              },
+            }
+          : {}),
+        ...(typeof bridge.companion.openAttentionQueue === "function"
+          ? {
+              onOpenAttentionQueue() {
+                void bridge.companion.openAttentionQueue?.({}).catch(() => {});
+              },
+            }
+          : {}),
       },
     },
   );
@@ -378,6 +405,7 @@ export function mountCompanionOverlayDocument(
           ...(payload.connections !== undefined ? { connections: payload.connections } : {}),
           selectedCommodoreId: payload.chatOpen ? payload.selectedCommodoreId : null,
           selectedConnectionId: payload.chatOpen ? (payload.selectedConnectionId ?? payload.homeConnectionId) : null,
+          ...(payload.preferences !== undefined ? { behaviorPreferences: payload.preferences } : {}),
         });
       }),
     );
@@ -491,6 +519,17 @@ export function mountCompanionOverlayDocument(
         } else if (payload.command === "reset-positions") {
           mount.resetPositions();
         }
+      }),
+    );
+  }
+
+  if (typeof bridge.on.companionPreferencesChanged === "function") {
+    cleanups.push(
+      bridge.on.companionPreferencesChanged((payload) => {
+        if (!isRecord(payload) || !isRecord(payload.preferences)) return;
+        mount.update({
+          behaviorPreferences: payload.preferences as unknown as CompanionBehaviorPreferences,
+        });
       }),
     );
   }

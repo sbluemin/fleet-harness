@@ -74,6 +74,7 @@ import {
   createCompanion3dRuntime,
   createCompanionCommodoreSource,
   createCompanionRoamSimulation,
+  DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
   getCompanionT,
   mountCompanionOverlay,
   pickCompanionHitTarget,
@@ -86,9 +87,14 @@ import {
   type CompanionActorSelection,
   type CompanionActorSpec,
   type CompanionHostTransport,
+  type CompanionOverlayMarker,
   type CompanionSceneRendererAdapter,
   type CompanionWorkArea,
 } from "../client/index.js";
+import {
+  COMPANION_CALM_FRAME_INTERVAL_MS,
+  COMPANION_CALM_TARGET_FPS,
+} from "../client/companion-3d-runtime.js";
 
 function makeActorSpec(overrides: Partial<CompanionActorSpec> = {}): CompanionActorSpec {
   const commodoreId = overrides.commodoreId ?? "cmd-alpha";
@@ -152,12 +158,13 @@ function createFakeClock() {
     timers.delete(id as unknown as number);
   }) as unknown as typeof globalThis.clearTimeout;
 
-  const flushRaf = (stepMs = 16): number => {
+  const flushRaf = (stepMs = 16, frameTimeLagMs = 0): number => {
     nowMs += stepMs;
     const pending = [...rafQueue.entries()];
     rafQueue.clear();
+    const frameTimeMs = nowMs - Math.max(0, frameTimeLagMs);
     for (const [, cb] of pending) {
-      cb(nowMs);
+      cb(frameTimeMs);
     }
     return pending.length;
   };
@@ -1111,7 +1118,10 @@ describe("desktop companion 3D actors", () => {
     expect(runtime.startRoamNow()).toBe(true);
     clock.flushRaf(16);
     const stepA = runtime.getPerfStats().actors[0]!;
-    clock.flushRaf(80);
+    clock.advanceTimers(COMPANION_CALM_FRAME_INTERVAL_MS);
+    clock.flushRaf(0);
+    clock.advanceTimers(COMPANION_CALM_FRAME_INTERVAL_MS);
+    clock.flushRaf(0);
     const stepB = runtime.getPerfStats().actors[0]!;
     const moveLen = Math.hypot(stepB.hitX - stepA.hitX, stepB.hitY - stepA.hitY);
     expect(moveLen).toBeGreaterThan(0);
@@ -1122,7 +1132,12 @@ describe("desktop companion 3D actors", () => {
     expect(runtime.getPerfStats().pointerPassthrough).toBe(true);
     let hitWhileStationary = false;
     for (let i = 0; i < 40; i += 1) {
-      clock.flushRaf(40);
+      if (clock.pendingRafCount() > 0) {
+        clock.flushRaf(COMPANION_CALM_FRAME_INTERVAL_MS);
+      } else {
+        clock.advanceTimers(COMPANION_CALM_FRAME_INTERVAL_MS);
+        clock.flushRaf(0);
+      }
       if (!runtime.getPerfStats().pointerPassthrough) {
         hitWhileStationary = true;
         break;
@@ -2251,6 +2266,220 @@ describe("desktop companion 3D actors", () => {
     clock.flushRaf(16);
     expect(runtime.getPerfStats().idleThrottled).toBe(false);
     expect(runtime.getPerfStats().effectiveDpr).toBe(2);
+
+    runtime.dispose();
+  });
+
+  it("re-arms idle DPR downscale after dynamic setWorkArea, keeps early_raf_wake_delta at 0, and runs 24Hz calm-motion (P1, V2)", () => {
+    const clock = createFakeClock();
+    const { adapter } = createMockRendererAdapter();
+
+    const runtime = createCompanion3dRuntime({
+      canvas: makeFakeCanvas(),
+      workArea: { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 2 },
+      visible: true,
+      initialRoamDelayMs: 60_000,
+      roamConfig: { restMinMs: 60_000, restMaxMs: 60_000, random: () => 0.45 },
+      createRendererAdapter: () => adapter,
+      requestAnimationFrameImpl: clock.requestAnimationFrameImpl,
+      cancelAnimationFrameImpl: clock.cancelAnimationFrameImpl,
+      setTimeoutImpl: clock.setTimeoutImpl,
+      clearTimeoutImpl: clock.clearTimeoutImpl,
+      nowImpl: clock.nowImpl,
+      exposeWindowPerf: false,
+    });
+
+    runtime.syncActors([makeActorSpec({ commodoreId: "cmd-p1", name: "보리" })]);
+    clock.flushRaf(16);
+    expect(runtime.getPerfStats().idleThrottled).toBe(true);
+    expect(runtime.getPerfStats().effectiveDpr).toBe(2);
+
+    // 1. 유휴 DPR 1x 진입 후, idleThrottled=true 상태에서 동적 setWorkArea(리사이즈·배율 전환) 호출 시 반드시 1x로 재무장된다(aeac3e05).
+    for (let i = 0; i < 22; i += 1) {
+      clock.advanceTimers(COMPANION_IDLE_FRAME_INTERVAL_MS);
+      clock.flushRaf(0);
+    }
+    expect(runtime.getPerfStats().effectiveDpr).toBe(1);
+
+    runtime.setWorkArea({ x: 0, y: 0, width: 1280, height: 800, scaleFactor: 1 });
+    clock.flushRaf(16);
+    runtime.setWorkArea({ x: 0, y: 0, width: 1600, height: 960, scaleFactor: 2 });
+    clock.flushRaf(16);
+    expect(runtime.getPerfStats().effectiveDpr).toBe(2);
+
+    const idleStart = runtime.getPerfStats();
+    for (let i = 0; i < 24; i += 1) {
+      clock.advanceTimers(COMPANION_IDLE_FRAME_INTERVAL_MS);
+      // Chromium BeginMainFrame 타임스탬프가 performance.now()보다 최대 16ms 뒤처지는 vsync 스큐를 모사한다.
+      clock.flushRaf(0, i % 3 === 0 ? 16 : 0);
+    }
+    const idleEnd = runtime.getPerfStats();
+    expect(idleEnd.idleThrottled).toBe(true);
+    expect(idleEnd.effectiveDpr).toBe(1);
+    // 2. 순수 유휴 12Hz 구간에서 vsync 스큐가 있어도 조기 rAF 각성(ΔrafTicks - ΔframesRendered)이 0으로 유지된다.
+    expect((idleEnd.rafTicks - idleStart.rafTicks) - (idleEnd.framesRendered - idleStart.framesRendered)).toBe(0);
+
+    // 3. 저속 산책은 24Hz calm-motion 티어로 동작하며 vsync 스큐 하에서도 early_raf_wake_delta=0을 유지한다.
+    expect(runtime.startRoamNow()).toBe(true);
+    clock.flushRaf(16);
+    const calmStart = runtime.getPerfStats();
+    expect(calmStart.renderState).toBe("calm-motion");
+    expect(calmStart.targetFps).toBe(COMPANION_CALM_TARGET_FPS);
+    expect(calmStart.idleThrottled).toBe(false);
+    expect(calmStart.effectiveDpr).toBe(2);
+    expect(clock.pendingRafCount()).toBe(0);
+
+    for (let i = 0; i < 6; i += 1) {
+      clock.advanceTimers(COMPANION_CALM_FRAME_INTERVAL_MS);
+      expect(clock.pendingRafCount()).toBe(1);
+      clock.flushRaf(0, i % 2 === 0 ? 16 : 0);
+    }
+    const calmEnd = runtime.getPerfStats();
+    expect((calmEnd.rafTicks - calmStart.rafTicks) - (calmEnd.framesRendered - calmStart.framesRendered)).toBe(0);
+
+    // 4. V2: 작업 중(running, 명시적 workStep 없음) 사령관이 자율 주기 시 work-think/read/edit 포즈 리듬을 calm-motion으로 순환한다.
+    runtime.stopRoamNow();
+    runtime.syncActors([makeActorSpec({ commodoreId: "cmd-p1", name: "보리", state: "running", activity: null, workStep: null })]);
+    advanceUntilRest(clock, runtime);
+    expect(runtime.startAutonomousCycleNow()).toBe(true);
+    clock.flushRaf(16);
+    const workPerf = runtime.getPerfStats();
+    expect(workPerf.renderState).toBe("calm-motion");
+    expect(["work-think", "work-read", "work-edit"]).toContain(workPerf.actors[0]!.worldAnim);
+
+    runtime.dispose();
+  });
+
+  it("supports hover-freeze, 2-person silent interaction, behaviorPreferences, cursor-yield, resetPositions, and badgeHovering guard (H1, P2, V1)", () => {
+    const clock = createFakeClock();
+    const { adapter } = createMockRendererAdapter();
+    const observedMarkers: Array<readonly CompanionOverlayMarker[]> = [];
+    const savedChanges: CompanionActorPositionChange[] = [];
+    const selections: CompanionActorSelection[] = [];
+
+    const runtime = createCompanion3dRuntime({
+      canvas: makeFakeCanvas(),
+      workArea: { x: 0, y: 0, width: 1280, height: 720, scaleFactor: 1 },
+      visible: true,
+      initialRoamDelayMs: 60_000,
+      roamConfig: {
+        restMinMs: 60_000,
+        restMaxMs: 60_000,
+        random: () => 0.35,
+        initialActorPositions: {
+          "home-conn::cmd-a": { xRatio: 0.45, yRatio: 0.85, snappedEdge: null },
+          "home-conn::cmd-b": { xRatio: 0.52, yRatio: 0.85, snappedEdge: null },
+        },
+      },
+      createRendererAdapter: () => adapter,
+      requestAnimationFrameImpl: clock.requestAnimationFrameImpl,
+      cancelAnimationFrameImpl: clock.cancelAnimationFrameImpl,
+      setTimeoutImpl: clock.setTimeoutImpl,
+      clearTimeoutImpl: clock.clearTimeoutImpl,
+      nowImpl: clock.nowImpl,
+      exposeWindowPerf: false,
+      onOverlayMarkersChange: (markers) => observedMarkers.push(markers),
+      callbacks: {
+        onActorPositionChange: (change) => savedChanges.push(change),
+        onSelectCommodore: (sel) => selections.push(sel),
+      },
+    });
+
+    runtime.syncActors([
+      makeActorSpec({ commodoreId: "cmd-a", name: "토리" }),
+      makeActorSpec({ commodoreId: "cmd-b", name: "보리" }),
+    ]);
+    clock.flushRaf(16);
+
+    // 1. 2인 무음 교류: 만남 반경(56~120px) 내 산책 시 서로 마주 보고 behaviorKind="interact" + pairInteractionCount 증가.
+    expect(runtime.startRoamNow()).toBe(true);
+    clock.flushRaf(16);
+    clock.advanceTimers(COMPANION_CALM_FRAME_INTERVAL_MS);
+    clock.flushRaf(0);
+    const interactPerf = runtime.getPerfStats();
+    expect(interactPerf.pairInteractionCount).toBeGreaterThanOrEqual(1);
+    const actorAInteract = interactPerf.actors.find((a) => a.commodoreId === "cmd-a")!;
+    const actorBInteract = interactPerf.actors.find((a) => a.commodoreId === "cmd-b")!;
+    expect(actorAInteract.behaviorKind).toBe("interact");
+    expect(actorBInteract.behaviorKind).toBe("interact");
+    expect(actorAInteract.interactingWithActorKey).toBe(actorBInteract.actorKey);
+    expect(["talk", "wave", "clap", "cheer"]).toContain(actorAInteract.worldAnim);
+
+    // 2. hover-freeze(고칠 것 4): 이동 중 커서가 닿으면 즉시 정지하고 hoverFrozen=true + behaviorKind="hover-freeze".
+    runtime.stopRoamNow();
+    runtime.setBehaviorPreferences({
+      ...DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
+      interactionsEnabled: false,
+    });
+    expect(runtime.getPerfStats().behaviorPreferences?.interactionsEnabled).toBe(false);
+    expect(runtime.startRoamNow()).toBe(true);
+    clock.flushRaf(16);
+    const movingA = runtime.getPerfStats().actors.find((a) => a.commodoreId === "cmd-a")!;
+    expect(movingA.moving).toBe(true);
+
+    runtime.handlePointerMove(movingA.hitX, movingA.hitY);
+    clock.flushRaf(16);
+    const frozenA = runtime.getPerfStats().actors.find((a) => a.commodoreId === "cmd-a")!;
+    expect(frozenA.moving).toBe(false);
+    expect(frozenA.hoverFrozen).toBe(true);
+    expect(frozenA.behaviorKind).toBe("hover-freeze");
+    expect(observedMarkers.at(-1)?.find((m) => m.commodoreId === "cmd-a")?.hoverFrozen).toBe(true);
+
+    runtime.handlePointerMove(12, 12);
+    clock.flushRaf(16);
+    expect(runtime.getPerfStats().actors.find((a) => a.commodoreId === "cmd-a")?.hoverFrozen).toBe(false);
+
+    // 3. cursorYieldEnabled: 액터 가장자리 근접 빠른 스침 시 cursor-yield 발동.
+    runtime.stopRoamNow();
+    runtime.setBehaviorPreferences({
+      ...DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
+      interactionsEnabled: false,
+      cursorYieldEnabled: true,
+      bottomSafeMarginEnabled: true,
+    });
+    clock.flushRaf(16);
+    const targetB = runtime.getPerfStats().actors.find((a) => a.commodoreId === "cmd-b")!;
+    // 하단 안전 여백 적용으로 y가 상향 클램프됨을 확인.
+    expect(targetB.y).toBeLessThanOrEqual(720 - 64);
+    runtime.handlePointerMove(targetB.hitX - targetB.hitRadius - 80, targetB.hitY);
+    clock.flushRaf(16);
+    runtime.handlePointerMove(targetB.hitX - targetB.hitRadius - 12, targetB.hitY);
+    expect(runtime.getPerfStats().actors.find((a) => a.commodoreId === "cmd-b")?.behaviorKind).toBe("cursor-yield");
+
+    // 4. 개별 액터 고정(setActorPinned) + resetPositions 시 snappedEdge=null 및 pinned=false 초기화.
+    runtime.stopRoamNow();
+    const keyA = buildCompanionActorKey("home-conn", "cmd-a");
+    expect(runtime.setActorPinned(keyA, true)).toBe(true);
+    expect(savedChanges.at(-1)?.pinned).toBe(true);
+    expect(runtime.getPerfStats().actors.find((a) => a.commodoreId === "cmd-a")?.pinned).toBe(true);
+
+    runtime.gatherToEdge();
+    for (let i = 0; i < 40; i += 1) {
+      if (clock.pendingRafCount() > 0) clock.flushRaf(50);
+      else break;
+    }
+    expect(runtime.resetPositions()).toBe(true);
+    clock.flushRaf(16);
+    for (const actor of runtime.getPerfStats().actors) {
+      expect(actor.snappedEdge).toBeNull();
+      expect(actor.pinned).toBe(false);
+    }
+
+    // 5. V1 selectActorByKey(isSelected 마커) + badgeHovering passthrough 보호.
+    const sel = runtime.selectActorByKey(keyA, "ask");
+    expect(sel?.openMode).toBe("ask");
+    clock.flushRaf(16);
+    expect(observedMarkers.at(-1)?.find((m) => m.commodoreId === "cmd-a")?.isSelected).toBe(true);
+
+    runtime.handlePointerMove(10, 10);
+    expect(runtime.getPerfStats().pointerPassthrough).toBe(true);
+    runtime.setBadgeHovering(true);
+    expect(runtime.getPerfStats().pointerPassthrough).toBe(false);
+    // 배지 호버 중 빈 영역 pointermove가 와도 passthrough를 true로 되돌리지 않는다.
+    runtime.handlePointerMove(10, 10);
+    expect(runtime.getPerfStats().pointerPassthrough).toBe(false);
+    runtime.setBadgeHovering(false);
+    expect(runtime.getPerfStats().pointerPassthrough).toBe(true);
 
     runtime.dispose();
   });

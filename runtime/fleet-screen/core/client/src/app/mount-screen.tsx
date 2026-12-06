@@ -34,7 +34,7 @@ import { clearMobileToast } from "../chrome/mobile/mobile-toast.js";
 import { notifyPaneStoreActiveServerChanged } from "../chrome/pane/pane-store.js";
 import { resetPaneWidthCache } from "../chrome/pane/pane-width-store.js";
 import { getRailStoreSnapshot, hydrateRailStoreFromStorage, notifyRailStoreActiveServerChanged, resetRailStoreHydration } from "../chrome/rail/rail-store.js";
-import { resolveDeviceLocale, setDeviceLocale, useConsoleLocale, useT } from "../i18n/index.js";
+import { clearDeviceLocale, resolveDeviceLocale, setDeviceLocale, useConsoleLocale, useT } from "../i18n/index.js";
 import { notifyApiCatalogActiveServerChanged } from "../integration/backend-api-catalog.js";
 import { startBootSnapshots } from "../integration/boot-schedule.js";
 import { bindConsoleRouteBase } from "../integration/console-location.js";
@@ -222,11 +222,16 @@ function syncTitleBarToDocument(titleBar: TitleBar | null): () => void {
 function ScreenAppearanceBridge() {
   const slots = useScreenSlots();
   const storage = useScreenStorage();
+  const activeServer = useActiveServerStore();
   const consoleState = useConsoleState();
   const viewMode = useScreenViewMode();
   const mobileAppearance = useMobileAppearance();
   const locale = useConsoleLocale();
   const globalSettings = useGlobalSettingsStore();
+  const syncedServerLangRef = useRef<{
+    readonly serverId: string | null;
+    readonly language: "auto" | "en" | "ko" | undefined;
+  }>({ serverId: null, language: undefined });
 
   useEffect(() => {
     const effectiveLocale = locale;
@@ -234,13 +239,38 @@ function ScreenAppearanceBridge() {
     slots.shell.setLocale(effectiveLocale);
   }, [locale, slots]);
 
-  // 처음 붙은 서버의 언어 설정이 있고 기기 키가 아직 없으면 한 번 채워 둔다(지휘관 결정).
+  // 초기 로드 시에는 기존 기기 키(fleet-console.locale)를 존중하고 비어 있을 때만 서버 언어로 채운다.
+  // 같은 서버에서 전역 설정 language가 바뀐 경우(설정 UI·외부 PUT /api/v1/settings/global 동기화 포함)에는
+  // 기기 키와 useConsoleLocale() → slots.shell.setLocale()을 즉시 단일 동기화한다.
   useEffect(() => {
+    const serverId = activeServer?.id ?? null;
     const lang = globalSettings.state?.language;
-    if ((lang === "en" || lang === "ko") && storage.device.get(LOCALE_STORAGE_KEY) === null) {
-      setDeviceLocale(lang, storage);
+    const prev = syncedServerLangRef.current;
+    if (prev.serverId !== serverId) {
+      syncedServerLangRef.current = { serverId, language: lang };
+      if ((lang === "en" || lang === "ko") && storage.device.get(LOCALE_STORAGE_KEY) === null) {
+        setDeviceLocale(lang, storage);
+      }
+      return;
     }
-  }, [globalSettings.state?.language, storage]);
+    if (lang === undefined) return;
+    if (prev.language === undefined) {
+      syncedServerLangRef.current = { serverId, language: lang };
+      if ((lang === "en" || lang === "ko") && storage.device.get(LOCALE_STORAGE_KEY) === null) {
+        setDeviceLocale(lang, storage);
+      }
+      return;
+    }
+    if (prev.language === lang) return;
+    syncedServerLangRef.current = { serverId, language: lang };
+    if (lang === "en" || lang === "ko") {
+      if (storage.device.get(LOCALE_STORAGE_KEY) !== lang) {
+        setDeviceLocale(lang, storage);
+      }
+    } else if (storage.device.get(LOCALE_STORAGE_KEY) !== null) {
+      clearDeviceLocale(storage);
+    }
+  }, [activeServer?.id, globalSettings.state?.language, storage]);
 
   useEffect(() => {
     const isMobile = viewMode.effective === "mobile";
