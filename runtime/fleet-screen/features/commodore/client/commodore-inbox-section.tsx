@@ -597,6 +597,7 @@ type CommodoreDraftStore = ReturnType<typeof createCommodoreDraft>;
 interface CommodoreDraftsBucket {
   readonly drafts: Map<string, CommodoreDraftStore>;
   readonly focusListeners: Map<string, Set<() => void>>;
+  readonly pendingFocus: Set<string>;
   readonly inbox: Map<string, File[]>;
   readonly inboxListeners: Map<string, Set<() => void>>;
 }
@@ -605,6 +606,7 @@ function createCommodoreDraftsBucket(): CommodoreDraftsBucket {
   return {
     drafts: new Map(),
     focusListeners: new Map(),
+    pendingFocus: new Set(),
     inbox: new Map(),
     inboxListeners: new Map(),
   };
@@ -613,6 +615,7 @@ function createCommodoreDraftsBucket(): CommodoreDraftsBucket {
 function disposeCommodoreDraftsBucket(bucket: CommodoreDraftsBucket): void {
   bucket.drafts.clear();
   bucket.focusListeners.clear();
+  bucket.pendingFocus.clear();
   bucket.inbox.clear();
   bucket.inboxListeners.clear();
 }
@@ -652,14 +655,41 @@ function subscribeCommodoreDraftFocus(
   return () => { set.delete(listener); if (set.size === 0) bucket.focusListeners.delete(theaterId); };
 }
 
-/** OpenUI 초안 단추가 사령관 입력창에 텍스트를 채우고(전송하지 않음) 데스크톱 입력창에 초점을 옮긴다. */
-export function fillCommodoreComposerDraft(theaterId: string, text: string): void {
+function consumePendingCommodoreDraftFocus(theaterId: string, server?: ServerStore | null): boolean {
+  const bucket = resolveDraftsBucket(server);
+  return bucket.pendingFocus.delete(theaterId);
+}
+
+/**
+ * 사령관 입력창에 초안 텍스트를 채우고(전송하지 않음) 데스크톱 입력창에 초점을 옮긴다.
+ * `preserveExisting`이 켜져 있고 기존 초안이 비어 있지 않으면 기존 글·참조를 유지한 채 빈 줄 뒤에 이어 붙인다.
+ * 입력창이 아직 마운트되지 않았으면(지도 모드에서 채팅으로 돌아오는 중 등) 마운트 직후 초점만 한 번 예약한다.
+ */
+export function fillCommodoreComposerDraft(
+  theaterId: string,
+  text: string,
+  options?: { readonly preserveExisting?: boolean },
+): void {
   const bucket = resolveDraftsBucket();
   let draft = bucket.drafts.get(theaterId);
   if (!draft) { draft = createCommodoreDraft(); bucket.drafts.set(theaterId, draft); }
   const current = draft.read();
-  draft.update({ text, references: [], textRevision: current.textRevision + 1, budgetNotice: null });
-  for (const listener of bucket.focusListeners.get(theaterId) ?? []) listener();
+  const preserve = options?.preserveExisting === true && current.text.trim().length > 0;
+  const nextText = preserve
+    ? (current.text.includes(text) ? current.text : `${current.text.trimEnd()}\n\n${text}`)
+    : text;
+  draft.update({
+    text: nextText,
+    references: preserve ? current.references : [],
+    textRevision: current.textRevision + 1,
+    budgetNotice: null,
+  });
+  const listeners = bucket.focusListeners.get(theaterId);
+  if (listeners && listeners.size > 0) {
+    for (const listener of listeners) listener();
+  } else {
+    bucket.pendingFocus.add(theaterId);
+  }
 }
 
 /** 사령관 입력창에 전송 전 작성 중인 초안(본문·첨부·인용)이 있는지 반환한다. */
@@ -900,6 +930,11 @@ function CommodoreComposerBody({ server, t, theaterId, active, running = false, 
     if (phone) return;
     window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
   }, server), [theaterId, phone, server]);
+  useEffect(() => {
+    if (!consumePendingCommodoreDraftFocus(theaterId, server) || phone) return;
+    const raf = window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+    return () => { window.cancelAnimationFrame(raf); };
+  }, [theaterId, phone, server]);
   // 다른 표면이 인용을 붙이면 커서가 이 입력창으로 온다(폰은 화면 키보드를 올리지 않는다). 처음 서는 순간의 기존 칩은 초점을 가져가지 않는다.
   const quoteCount = useRef(quotes.length);
   useEffect(() => {

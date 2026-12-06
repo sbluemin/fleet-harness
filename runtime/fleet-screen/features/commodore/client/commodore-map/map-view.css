@@ -60,11 +60,15 @@
   box-sizing: border-box;
   border: 1px solid var(--hairline);
   border-radius: var(--radius-pill);
-  padding: 0 2px 0 8px;
+  padding: 0 6px 0 8px;
   background: color-mix(in oklab, var(--dialog-face) 82%, transparent);
   backdrop-filter: blur(6px);
   color: var(--text-secondary);
   font-size: var(--t-xs);
+}
+
+.commodore-map-search[data-open="true"] {
+  padding-right: 2px;
 }
 
 .commodore-map-search:focus-within {
@@ -87,7 +91,7 @@
   color: var(--text-primary);
   font: inherit;
   outline: none;
-  width: 10em;
+  width: 7.5em;
   min-width: 0;
 }
 
@@ -113,6 +117,7 @@
 }
 
 .commodore-map-stage {
+  --map-panel-w: min(316px, calc(100% - 24px));
   position: relative;
   flex: 1 1 auto;
   min-height: 320px;
@@ -126,6 +131,12 @@
     radial-gradient(ellipse at 50% 48%, var(--map-stage-core), var(--map-stage-edge) 74%);
   background-size: 28px 28px, 100% 100%;
   background-position: center, center;
+}
+
+@media (max-width: 1080px) {
+  .commodore-map-stage {
+    --map-panel-w: min(280px, calc(100% - 24px));
+  }
 }
 
 .commodore-map-stage[data-renderer="webgl"] {
@@ -248,31 +259,47 @@
   pointer-events: none;
 }
 
-/* 위쪽 줄 — 왼쪽은 검색과 종류 단추(넘치면 줄바꿈), 오른쪽 끝은 맞춤 보기. */
+/* 위쪽 줄 — 왼쪽 검색 고정, 가운데 한 줄 가로 스크롤 칩, 오른쪽 끝 동작 단추. */
 .commodore-map-top-row {
   display: flex;
-  align-items: flex-start;
-  gap: 8px;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
 .commodore-map-chips {
   display: flex;
   flex: 1 1 auto;
   min-width: 0;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 6px;
-  pointer-events: none;
+  gap: 5px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x;
+  pointer-events: auto;
+  padding: 2px;
+  margin: -2px;
+}
+
+.commodore-map-chips::-webkit-scrollbar {
+  display: none;
 }
 
 .commodore-map-chip {
   pointer-events: auto;
+  flex: none;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  height: 26px;
+  box-sizing: border-box;
   border: 1px solid var(--hairline);
   border-radius: var(--radius-pill);
-  padding: 4px 10px 4px 8px;
+  padding: 0 8px 0 7px;
   background: color-mix(in oklab, var(--dialog-face) 82%, transparent);
   backdrop-filter: blur(6px);
   color: var(--text-secondary);
@@ -297,6 +324,14 @@
   color: var(--text-primary);
 }
 
+.commodore-map-chip.is-status[data-status="stale"] {
+  border-color: var(--warn);
+}
+
+.commodore-map-chip.is-status[data-status="fresh"] {
+  border-color: var(--aurora);
+}
+
 .commodore-map-chip[aria-pressed="true"] .commodore-map-n {
   color: var(--text-primary);
 }
@@ -316,6 +351,7 @@
 .commodore-map-sw.is-diamond {
   width: 7px;
   height: 7px;
+  margin: 0 1px;
   border-radius: 1.5px;
   transform: rotate(45deg);
 }
@@ -329,6 +365,16 @@
   width: 14px;
   height: 2px;
   border-radius: 1px;
+}
+
+.commodore-map-sw.is-fresh {
+  background: transparent;
+  border: 1.5px solid var(--aurora);
+}
+
+.commodore-map-sw.is-stale {
+  background: transparent;
+  border: 1.4px dashed var(--warn);
 }
 
 .commodore-map-n {
@@ -394,7 +440,12 @@
   align-items: center;
 }
 
+.commodore-map-legend li > .commodore-map-sw {
+  justify-self: center;
+}
+
 .commodore-map-legend .commodore-map-sw.is-core { background: var(--c, var(--map-core)); }
+.commodore-map-legend .commodore-map-sw.is-description { background: var(--c, var(--map-core)); }
 .commodore-map-legend .commodore-map-sw.is-entry { background: var(--map-branch-lessons); }
 .commodore-map-legend .commodore-map-sw.is-objective { background: transparent; border: 1.5px solid var(--map-objective); }
 .commodore-map-legend .commodore-map-sw.is-link { background: var(--map-link); width: 14px; height: 2px; border-radius: 1px; }
@@ -454,12 +505,12 @@
 /* 데스크톱 무대 우측 부유 글래스 인스펙터 — 우측 사이드바 대신 무대 안에서 요약·설명·정보 편집을 맡는다. */
 .commodore-map-stage[data-panel-open="true"] .commodore-map-top,
 .commodore-map-stage[data-panel-open="true"] .commodore-map-legend {
-  right: calc(min(316px, calc(100% - 24px)) + 24px);
+  right: calc(var(--map-panel-w) + 24px);
 }
 
 .commodore-map-stage[data-panel-open="true"] .commodore-map-notice {
-  left: calc((100% - min(316px, calc(100% - 24px)) - 12px) / 2);
-  max-width: calc(100% - min(316px, calc(100% - 24px)) - 56px);
+  left: calc((100% - var(--map-panel-w) - 12px) / 2);
+  max-width: calc(100% - var(--map-panel-w) - 56px);
 }
 
 .commodore-map-stage-panel {
@@ -468,7 +519,7 @@
   right: 12px;
   bottom: 12px;
   z-index: 4;
-  width: min(316px, calc(100% - 24px));
+  width: var(--map-panel-w);
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -770,10 +821,20 @@
   border: 1.5px solid var(--map-objective);
 }
 
+.commodore-map-dot.is-diamond {
+  width: 7px;
+  height: 7px;
+  margin: 0 1px;
+  border-radius: 1.5px;
+  transform: rotate(45deg);
+  background: var(--c, var(--map-core));
+}
+
 .commodore-map-dot[data-branch="person"] { background: var(--map-branch-person); }
 .commodore-map-dot[data-branch="theater"] { background: var(--map-branch-theater); }
 .commodore-map-dot[data-branch="lessons"] { background: var(--map-branch-lessons); }
 .commodore-map-dot[data-branch="crew"] { background: var(--map-branch-crew); }
+.commodore-map-dot[data-branch="description"] { background: var(--c, var(--map-core)); }
 .commodore-map-dot[data-branch=""]:not(.is-ring, .is-diamond) { background: var(--text-tertiary); }
 
 .commodore-map-soma {
@@ -788,17 +849,21 @@
 
 .commodore-map-stats {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
 }
 
 .commodore-map-stat {
   border: 1px solid var(--hairline);
   border-radius: var(--radius-xs);
-  padding: 8px 6px;
+  padding: 8px 4px;
   display: grid;
   justify-items: center;
   gap: 2px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: center;
 }
 
 .commodore-map-stat b {
@@ -809,6 +874,212 @@
 .commodore-map-stat span {
   font-size: var(--t-xs);
   color: var(--text-secondary);
+}
+
+.commodore-map-stat.is-interactive {
+  cursor: pointer;
+  transition: background var(--duration-fast), border-color var(--duration-fast), color var(--duration-fast);
+}
+
+.commodore-map-stat.is-interactive:hover {
+  background: var(--wash-hover);
+  border-color: var(--hairline-strong);
+}
+
+.commodore-map-stat.is-interactive:focus-visible {
+  box-shadow: var(--focus-face);
+  outline: none;
+}
+
+.commodore-map-stat.is-interactive[aria-pressed="true"] {
+  background: var(--wash-selected);
+  border-color: var(--text-secondary);
+}
+
+.commodore-map-stat.is-interactive[data-filter="stale"][aria-pressed="true"] {
+  border-color: var(--warn);
+  background: color-mix(in oklab, var(--warn) 14%, transparent);
+}
+
+.commodore-map-stat.is-interactive[data-filter="stale"][aria-pressed="true"] b {
+  color: var(--warn);
+}
+
+.commodore-map-stat.is-interactive[data-filter="fresh"][aria-pressed="true"] {
+  border-color: var(--aurora);
+  background: color-mix(in oklab, var(--aurora) 14%, transparent);
+}
+
+.commodore-map-stat.is-interactive[data-filter="fresh"][aria-pressed="true"] b {
+  color: var(--aurora);
+}
+
+/* 검색 결과 목록 — 패널 안에서 발췌와 함께 키보드(↑↓/Enter)로 순회한다. */
+.commodore-map-search-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+
+.commodore-map-panel-link.commodore-map-search-item,
+.commodore-map-search-item {
+  width: 100%;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  padding: 7px 8px;
+  text-align: left;
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+  display: grid;
+  align-items: stretch;
+  gap: 3px;
+  transition: background var(--duration-fast), border-color var(--duration-fast);
+}
+
+.commodore-map-search-item:hover {
+  background: var(--wash-hover);
+}
+
+.commodore-map-search-item[data-active="true"] {
+  background: var(--wash-selected);
+  border-color: var(--hairline-strong);
+}
+
+.commodore-map-search-item:focus-visible {
+  box-shadow: var(--focus-face);
+  outline: none;
+}
+
+.commodore-map-search-item-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.commodore-map-search-item-head .commodore-map-panel-link-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+}
+
+.commodore-map-search-item-head small {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: var(--t-xs);
+}
+
+.commodore-map-search-excerpt {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.commodore-map-search-mark {
+  background: color-mix(in oklab, var(--aurora) 22%, transparent);
+  color: var(--text-primary);
+  border-radius: 2px;
+  padding: 0 2px;
+  font-weight: var(--weight-bold);
+}
+
+/* 목록 행 상태 배지 — 확인할 때(30일 미검증) · 최근 갱신(7일). */
+.commodore-map-row-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: var(--radius-pill);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.commodore-map-row-badge.is-stale {
+  color: var(--warn);
+  background: color-mix(in oklab, var(--warn) 14%, transparent);
+}
+
+.commodore-map-row-badge.is-fresh {
+  color: var(--aurora);
+  background: color-mix(in oklab, var(--aurora) 14%, transparent);
+}
+
+/* 상세 액션(재검증·수정 요청 / 출처 목표 대화 열기) 및 공동 출처 전체 펼침. */
+.commodore-map-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.commodore-map-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border: 1px solid var(--hairline-strong, var(--hairline));
+  border-radius: var(--radius-xs);
+  background: color-mix(in oklab, var(--wash-hover) 72%, transparent);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: background var(--duration-fast), border-color var(--duration-fast);
+}
+
+.commodore-map-action-btn:hover {
+  background: var(--wash-selected);
+  border-color: var(--text-tertiary);
+}
+
+.commodore-map-action-btn:focus-visible {
+  box-shadow: var(--focus-face);
+  outline: none;
+}
+
+.commodore-map-more-btn {
+  margin-top: 6px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px dashed var(--hairline);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--t-xs);
+  cursor: pointer;
+  text-align: center;
+  transition: background var(--duration-fast), color var(--duration-fast);
+}
+
+.commodore-map-more-btn:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.commodore-map-more-btn:focus-visible {
+  box-shadow: var(--focus-face);
+  outline: none;
 }
 
 .commodore-map-bars {
@@ -928,6 +1199,14 @@
   cursor: pointer;
 }
 
+:root[data-view-mode="mobile"] .commodore-map-search[data-open="true"] {
+  max-width: min(210px, 58vw);
+}
+
+:root[data-view-mode="mobile"] .commodore-map-search[data-open="true"] input {
+  width: 6.5em;
+}
+
 :root[data-view-mode="mobile"] .commodore-map-body {
   flex-direction: column;
   overflow-y: auto;
@@ -935,14 +1214,18 @@
 
 :root[data-view-mode="mobile"] .commodore-map-stage {
   flex: none;
-  height: 64vh;
-  min-height: 440px;
+  height: clamp(340px, 54vh, 460px);
+  min-height: 340px;
   margin: 0 12px;
 }
 
 :root[data-view-mode="mobile"] .commodore-map-panel {
-  border-left: 0;
-  border-top: 1px solid var(--hairline);
+  flex: none;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  margin: 10px 12px calc(16px + env(safe-area-inset-bottom, 0px));
+  padding: 14px 14px 18px;
+  background: color-mix(in oklch, var(--popover-face) 78%, transparent);
   overflow-y: visible;
 }
 
@@ -954,5 +1237,9 @@
 
 @media (prefers-reduced-motion: reduce) {
   .commodore-map-node,
-  .commodore-map-tag { transition: none; }
+  .commodore-map-tag,
+  .commodore-map-stat.is-interactive,
+  .commodore-map-search-item,
+  .commodore-map-action-btn,
+  .commodore-map-more-btn { transition: none; }
 }

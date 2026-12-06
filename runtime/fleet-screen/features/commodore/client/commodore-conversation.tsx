@@ -3,6 +3,7 @@ import { commodoreName, renameCommodore, useCommodoreName } from "./commodore-st
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import type { MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
 import type { ObjectiveRecord } from "../../../core/client/src/integration/types.js";
 import type { AgentConversationProps } from "../../execution/shared/chat-renderer.js";
@@ -12,15 +13,16 @@ import type { ConversationSurfaceDescriptor } from "../../workspace/shared/conve
 
 import { actionFailureWord } from "./commodore-chat.js";
 import { CommodoreChatPane } from "./commodore-chat-pane.js";
-import { attachToCommodoreComposer, CommodoreClearButton, CommodoreDescription } from "./commodore-inbox-section.js";
+import { attachToCommodoreComposer, CommodoreClearButton, CommodoreDescription, fillCommodoreComposerDraft } from "./commodore-inbox-section.js";
 import { CommodoreComposerSettings } from "./commodore-composer-settings.js";
 import { openReferencedObjective, useCommodoreReferenceHost } from "./commodore-reference-input.js";
 import { commodoreMongleState } from "./commodore-header.js";
 import { CommodoreMapScreen } from "./commodore-map/map-view.js";
 import { CommodoreMapToggle } from "./commodore-map/map-toggle.js";
-import { mapPanelFacts } from "./commodore-map/map-panel.js";
+import { formatMemoryReviewDraft, mapPanelFacts } from "./commodore-map/map-panel.js";
 import { readCommodoreMapMode, requestCommodoreMapEdit, setCommodoreMapMode, setCommodoreMapSelection, subscribeCommodoreMapMode, useCommodoreMapEditRequest, useCommodoreMapMode } from "./commodore-map/map-mode.js";
 import { COMMODORE_INBOX_SECTION_ID, loadCommodore, openCommodoreMobile, readCommodore, subscribeCommodore, useCommodore, useCommodoreMemory } from "./commodore-state.js";
+import { openCommanderConversation } from "../../workspace/client/commander-tab/commander-navigation.js";
 import { useConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
 import { useTheaterInboxState } from "../../workspace/client/theater-inbox/store.js";
 import { readCommodoreList, setZoneCommodore, useZoneCommodore } from "./commodore-list.js";
@@ -346,6 +348,13 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
   useEffect(() => { setMapFailure(null); }, [commodoreId]);
   const failMap = useCallback((error: unknown) => setMapFailure(actionFailureWord(t, error)), [t]);
   const clearMapFailure = useCallback(() => setMapFailure(null), []);
+  const requestMapReview = useCallback((entry: MemoryEntry) => {
+    fillCommodoreComposerDraft(commodoreId, formatMemoryReviewDraft(t, entry), { preserveExisting: true });
+    setCommodoreMapMode(commodoreId, "chat");
+  }, [commodoreId, t]);
+  const openMapObjective = useCallback((objectiveId: string) => {
+    openCommanderConversation(commodoreId, objectiveId);
+  }, [commodoreId]);
 
   const { view } = useCommodore(commodoreId);
   const topSettings = !readOnly && view ? (
@@ -364,6 +373,8 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
         description: <CommodoreDescription key={commodoreId} t={t} commodoreId={commodoreId} description={view.state.description} {...(editRequest?.target === "desc" ? { autoEditKey: editRequest.nonce } : {})} onFail={failMap} onClear={clearMapFailure} />,
       })}
       failureLine={mapFailure ? <p className="objectives-commodore-failure" role="alert">{mapFailure}</p> : null}
+      {...(readOnly ? {} : { onRequestReview: requestMapReview })}
+      onOpenObjective={openMapObjective}
       onExit={() => setCommodoreMapMode(commodoreId, "chat")}
     />
   ) : null;

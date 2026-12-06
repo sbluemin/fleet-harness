@@ -2,7 +2,8 @@ import type { GlanceKit } from "@fleet-console/ui/glance-kit";
 
 import { MAP_BRANCH_ORDER, type MapBranchKey, type MapGraph, type MapNode } from "../map-graph.js";
 import type { MapPalette } from "../map-palette.js";
-import type { MapRenderer, PositionedMapModel } from "../map-renderers.js";
+import type { MapProjectedNode, MapRenderer, PositionedMapModel } from "../map-renderers.js";
+import { prefersReducedMotion } from "../../motion.js";
 import {
   DEFAULT_MAP_INSETS,
   MAP_LABEL_PRIORITY,
@@ -23,6 +24,8 @@ import {
   type MapCanvasSurface,
   type MapFitInsets,
   type MapLabelCandidate,
+  type MapLabelObstacle,
+  type MapLabelSide,
   type MapRgb,
   type MapRgbPalette,
 } from "../fallback/map-fallback-common.js";
@@ -52,9 +55,10 @@ const OBJECTIVE_RADIUS = 4.1;
 
 /** 시안 radius를 휴대폰 무대에 맞게 줄인 배율 — 고르기 반경도 이 보이는 크기다. */
 const ORBIT_RADIUS_SCALE = 0.7;
+/** 설명 마름모 꼭짓점 반지름 배율(본체 r 대비). */
+const DESCRIPTION_DIAMOND_TIP = 1.25;
 const LABEL_MAX = 132;
-/** 이 배율을 넘겨 확대하면 주제 라벨도 단다(자문 답 I). */
-const TOPIC_LABEL_ZOOM = 2.2;
+const FOCUS_TWEEN_MS = 320;
 /** 노드가 이보다 많으면 점을 줄이기 시작한다. */
 const DENSITY_FULL = 96;
 const DENSITY_MIN = 0.5;
@@ -67,6 +71,18 @@ const MAX_NODE_PX = 22;
 const MIN_HIT_PX = 5;
 /** 초점 집합이 이보다 크면 라벨을 달지 않는다(시안 placeLabels). */
 const LABEL_FOCUS_LIMIT = 60;
+
+const easeInOut = (t: number): number => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+
+interface OrbitTween {
+  readonly t0: number;
+  readonly dur: number;
+  readonly k0: number;
+  readonly k1: number;
+  readonly tx0: number;
+  readonly ty0: number;
+  readonly focusId: string;
+}
 
 interface OrbitSector {
   start: number;
@@ -103,6 +119,9 @@ interface OrbitState {
   filter: ReadonlySet<string> | null;
   view: OrbitView;
   insets: MapFitInsets;
+  reducedMotion: boolean;
+  tween: OrbitTween | null;
+  tweenRaf: number;
   cleanup: (() => void) | null;
   /** 보기 변화 구독 — 그리기는 제스처·상태 변화 때만 돈다. */
   viewListeners: Set<() => void>;
@@ -215,12 +234,34 @@ export function createMapRenderer(): MapRenderer {
     filter: null,
     view: { k: 1, tx: 0, ty: 0, fitK: 1 },
     insets: DEFAULT_MAP_INSETS,
+    reducedMotion: prefersReducedMotion(),
+    tween: null,
+    tweenRaf: 0,
     cleanup: null,
     viewListeners: new Set(),
   };
 
   const isVisible = (id: string): boolean => state.filter === null || state.filter.has(id);
   const zoom = (): number => (state.view.fitK > 0 ? state.view.k / state.view.fitK : 1);
+
+  const cancelTween = (): void => {
+    if (state.tweenRaf && typeof cancelAnimationFrame !== "undefined") cancelAnimationFrame(state.tweenRaf);
+    state.tweenRaf = 0;
+    state.tween = null;
+  };
+
+  const availableRect = (w: number, h: number, insets: MapFitInsets = state.insets) => {
+    const clamped = clampMapInsets(insets, w, h);
+    const availW = Math.max(1, w - clamped.left - clamped.right);
+    const availH = Math.max(1, h - clamped.top - clamped.bottom);
+    return {
+      insets: clamped,
+      availW,
+      availH,
+      centerX: clamped.left + availW / 2,
+      centerY: clamped.top + availH / 2,
+    };
+  };
 
   /**
    * 노드 수가 많을수록 점을 줄인다(D13). 200개 무대에서 잎이 궤도보다 커 보이던 것을
@@ -291,39 +332,115 @@ export function createMapRenderer(): MapRenderer {
     return false;
   };
 
-  /** 시안 라벨 집합 — 기본(핵·설명·허브·+N·출처), 초점(주제 제외), 확대 시 주제(자문 답 I). */
-  const labelPriority = (node: MapNode, focusLabels: ReadonlySet<string> | null): number | null => {
-    switch (node.kind) {
-      case "core":
-        return MAP_LABEL_PRIORITY.core;
-      case "description":
-      case "branch":
-        return MAP_LABEL_PRIORITY.hub;
-      case "topic":
-        if (node.id === state.selection || node.id === state.hover) return MAP_LABEL_PRIORITY.forced;
-        return zoom() >= TOPIC_LABEL_ZOOM ? MAP_LABEL_PRIORITY.zoomTopic : null;
-      case "objective":
-      case "memory":
-        if (node.id === state.selection || node.id === state.hover) return MAP_LABEL_PRIORITY.forced;
-        return focusLabels?.has(node.id) ? MAP_LABEL_PRIORITY.focus : null;
+  /** 노드 본체·고리·마름모·상태 링·선택 레티클을 모두 감싸는 실제 외곽 반지름(CSS px). */
+  const visualOuterRadius = (node: MapNode, r: number, dimmed: boolean): number => {
+    let outer = r;
+    if (node.kind === "core") outer = Math.max(outer, r * 1.94);
+    else if (node.kind === "description") outer = Math.max(outer, r * DESCRIPTION_DIAMOND_TIP * 1.26);
+    else if (node.kind === "branch") outer = Math.max(outer, r * 1.4);
+    if (node.fresh && !dimmed && node.kind !== "core") {
+      outer = Math.max(outer, node.kind === "description" ? r * DESCRIPTION_DIAMOND_TIP * 1.32 + 2 : r + 3.6);
     }
+    if (node.stale && !dimmed) outer = Math.max(outer, r + 4.4);
+    if (node.id === state.selection || node.id === state.hover) {
+      outer = Math.max(outer, node.kind === "description" ? r * DESCRIPTION_DIAMOND_TIP * 1.32 + 5.6 : r + 6.4);
+    }
+    return outer;
   };
 
-  /** 맞춤 보기 — 시안 `extent()*1.04`처럼 보이는 점 반경 최대의 1.04배를 여백으로 쓴다. */
+  /** 방사형 배치에서 바깥쪽 방향을 우선 골라 인접 허브 구슬과 겹치지 않게 한다. */
+  const preferSideFor = (
+    node: MapNode,
+    point: { readonly x: number; readonly y: number },
+    core: { readonly x: number; readonly y: number } | undefined,
+  ): MapLabelSide => {
+    if (!core || node.kind === "core") return "right";
+    const dx = point.x - core.x;
+    const dy = point.y - core.y;
+    if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return "right";
+    if (Math.abs(dx) >= Math.abs(dy) * 0.72) return dx < 0 ? "left" : "right";
+    return dy < 0 ? "top" : "bottom";
+  };
+
+  /**
+   * 줌 단계별 주제 라벨 노출 집합 — 확대할수록 연결 수가 많은 주제부터 단계적으로 열린다.
+   */
+  const visibleTopicRanks = (graph: MapGraph): ReadonlyMap<string, number> => {
+    const topics: { readonly id: string; readonly degree: number }[] = [];
+    for (const node of graph.nodes) {
+      if (node.kind === "topic" && isVisible(node.id)) {
+        topics.push({ id: node.id, degree: mapNodeDegree(graph, node.id) });
+      }
+    }
+    if (topics.length === 0) return new Map();
+    topics.sort((a, b) => b.degree - a.degree || (a.id < b.id ? -1 : 1));
+    const z = zoom();
+    let quota: number;
+    if (topics.length <= 6) {
+      quota = topics.length;
+    } else if (z < 1.2) {
+      quota = Math.min(4, Math.ceil(topics.length * 0.18));
+    } else if (z < 1.55) {
+      quota = Math.ceil(topics.length * 0.45);
+    } else if (z < 2.0) {
+      quota = Math.ceil(topics.length * 0.75);
+    } else {
+      quota = topics.length;
+    }
+    const allowed = new Map<string, number>();
+    for (let i = 0; i < Math.min(quota, topics.length); i += 1) {
+      allowed.set(topics[i]!.id, i);
+    }
+    return allowed;
+  };
+
+  /** 라벨 우선순위 — 초점 시 선택·호버 점 → 직접 이웃 → 배경 흐림 허브 순으로 배치한다. */
+  const labelPriority = (
+    node: MapNode,
+    focus: ReadonlySet<string> | null,
+    focusNeighbors: ReadonlySet<string> | null,
+    searchHits: ReadonlySet<string> | null,
+    topicRanks: ReadonlyMap<string, number>,
+  ): number | null => {
+    const isActive = node.id === state.selection || node.id === state.hover;
+    if (isActive) return MAP_LABEL_PRIORITY.forced;
+
+    const inFocus = focus !== null && focus.has(node.id);
+    const outside = focus !== null && !inFocus;
+
+    if (node.kind === "core") {
+      if (inFocus) return MAP_LABEL_PRIORITY.focusHub;
+      return outside ? MAP_LABEL_PRIORITY.dimCore : MAP_LABEL_PRIORITY.core;
+    }
+    if (node.kind === "description" || node.kind === "branch") {
+      if (inFocus) return MAP_LABEL_PRIORITY.focusHub;
+      return outside ? MAP_LABEL_PRIORITY.dimHub : MAP_LABEL_PRIORITY.hub;
+    }
+    if (focusNeighbors?.has(node.id)) {
+      return MAP_LABEL_PRIORITY.focusNeighbor;
+    }
+    if (searchHits?.has(node.id)) {
+      return MAP_LABEL_PRIORITY.searchHit;
+    }
+    if (node.kind === "topic" && focus === null) {
+      const rank = topicRanks.get(node.id);
+      if (rank !== undefined) return MAP_LABEL_PRIORITY.zoomTopic + rank * 0.001;
+    }
+    return null;
+  };
+
+  /** 맞춤 보기 — 정확한 가용 영역 중앙에 맞추되 좁은 폭에서 과도하게 축소하지 않는다. */
   const fit = (): void => {
+    cancelTween();
     const surface = state.surface;
     const model = state.model;
     if (!surface || !model || surface.width <= 0 || surface.height <= 0) return;
     const { width: w, height: h } = surface;
     const nodes = shownNodes();
-    const insets = clampMapInsets(state.insets, w, h);
+    const { availW, availH, centerX, centerY } = availableRect(w, h);
     const radii = { density: densityFactor(), spacing: Infinity };
     const maxRadius = nodes.reduce((max, node) => Math.max(max, nodeRadius(node, radii, 1)), 1);
-    const margin = maxRadius * 1.04;
-    const left = insets.left + margin;
-    const right = w - insets.right - margin;
-    const top = insets.top + margin;
-    const bottom = h - insets.bottom - margin;
+    const margin = maxRadius * 1.15;
 
     let minX = Infinity;
     let maxX = -Infinity;
@@ -338,21 +455,87 @@ export function createMapRenderer(): MapRenderer {
       if (point.y > maxY) maxY = point.y;
     }
     if (!Number.isFinite(minX)) {
-      state.view = { k: 1, tx: w / 2, ty: h / 2, fitK: 1 };
+      state.view = { k: 1, tx: centerX, ty: centerY, fitK: 1 };
       return;
     }
 
-    const worldW = Math.max(1e-3, maxX - minX);
-    const worldH = Math.max(1e-3, maxY - minY);
-    const availW = Math.max(1, right - left);
-    const availH = Math.max(1, bottom - top);
-    const k = Math.min(400, Math.max(8, Math.min(availW / worldW, availH / worldH)));
+    const worldW = Math.max(1.5, maxX - minX);
+    const worldH = Math.max(1.5, maxY - minY);
+    const fitW = Math.max(availW, Math.min(w, Math.max(180, w * 0.45)));
+    const fitH = Math.max(availH, Math.min(h, Math.max(180, h * 0.45)));
+    const innerW = Math.max(1, fitW - margin * 2);
+    const innerH = Math.max(1, fitH - margin * 2);
+    const k = Math.min(400, Math.max(8, Math.min(innerW / worldW, innerH / worldH)));
+    const midWorldX = (minX + maxX) / 2;
+    const midWorldY = (minY + maxY) / 2;
     state.view = {
       k,
       fitK: k,
-      tx: left + (availW - worldW * k) / 2 - minX * k,
-      ty: top + (availH - worldH * k) / 2 - minY * k,
+      tx: centerX - midWorldX * k,
+      ty: centerY - midWorldY * k,
     };
+  };
+
+  /** 지정 노드를 패널·상단 바를 제외한 가용 무대 중앙으로 이동(reduced motion 대응). */
+  const focusNode = (id: string): void => {
+    const surface = state.surface;
+    const model = state.model;
+    if (!surface || !model || surface.width <= 0 || surface.height <= 0) return;
+    if (!isVisible(id)) return;
+    const point = state.points.get(id);
+    if (!point) return;
+
+    cancelTween();
+    const targetK = Math.max(state.view.k, state.view.fitK);
+    const { centerX, centerY } = availableRect(surface.width, surface.height);
+    const targetTx = centerX - point.x * targetK;
+    const targetTy = centerY - point.y * targetK;
+
+    if (state.reducedMotion || typeof requestAnimationFrame === "undefined") {
+      state.view = { k: targetK, fitK: state.view.fitK, tx: targetTx, ty: targetTy };
+      draw();
+      return;
+    }
+
+    const tween: OrbitTween = {
+      t0: performance.now(),
+      dur: FOCUS_TWEEN_MS,
+      k0: state.view.k,
+      k1: targetK,
+      tx0: state.view.tx,
+      ty0: state.view.ty,
+      focusId: id,
+    };
+    state.tween = tween;
+    const step = (now: number): void => {
+      state.tweenRaf = 0;
+      const active = state.tween;
+      const surf = state.surface;
+      if (!active || !surf) return;
+      const pt = state.points.get(active.focusId);
+      if (!pt) {
+        state.tween = null;
+        return;
+      }
+      const { centerX: cx, centerY: cy } = availableRect(surf.width, surf.height);
+      const tx1 = cx - pt.x * active.k1;
+      const ty1 = cy - pt.y * active.k1;
+      const t = Math.min(1, Math.max(0, (now - active.t0) / active.dur));
+      const e = easeInOut(t);
+      state.view = {
+        k: active.k0 + (active.k1 - active.k0) * e,
+        fitK: state.view.fitK,
+        tx: active.tx0 + (tx1 - active.tx0) * e,
+        ty: active.ty0 + (ty1 - active.ty0) * e,
+      };
+      draw();
+      if (t >= 1) {
+        state.tween = null;
+      } else {
+        state.tweenRaf = requestAnimationFrame(step);
+      }
+    };
+    state.tweenRaf = requestAnimationFrame(step);
   };
 
   const focusSet = (): ReadonlySet<string> | null => {
@@ -414,6 +597,59 @@ export function createMapRenderer(): MapRenderer {
       ctx.stroke();
       ctx.restore();
     };
+    const drawDiamond = (x: number, y: number, r: number, color: MapRgb, a: number): void => {
+      if (r <= 0.1 || a <= 0.005) return;
+      const tip = r * DESCRIPTION_DIAMOND_TIP;
+      const collar = tip * 1.24;
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, a);
+      // 외곽 마름모 프레임 — 아바타 색과 무관하게 원형 갈래 허브와 즉시 구별된다.
+      ctx.beginPath();
+      ctx.moveTo(x, y - collar);
+      ctx.lineTo(x + collar, y);
+      ctx.lineTo(x, y + collar);
+      ctx.lineTo(x - collar, y);
+      ctx.closePath();
+      ctx.strokeStyle = rgbCss(color, 0.5);
+      ctx.lineWidth = 1.15;
+      ctx.stroke();
+
+      // 마름모 본체 크리스탈
+      const grad = ctx.createLinearGradient(x - tip * 0.72, y - tip * 0.72, x + tip * 0.72, y + tip * 0.72);
+      grad.addColorStop(0, rgbCss(mixRgb(color, [255, 255, 255], light ? 0.38 : 0.5)));
+      grad.addColorStop(0.5, rgbCss(color));
+      grad.addColorStop(1, rgbCss(mixRgb(color, [14, 18, 26], light ? 0.24 : 0.32)));
+      ctx.beginPath();
+      ctx.moveTo(x, y - tip);
+      ctx.lineTo(x + tip, y);
+      ctx.lineTo(x, y + tip);
+      ctx.lineTo(x - tip, y);
+      ctx.closePath();
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      // 상단 좌측 각면 광택
+      ctx.beginPath();
+      ctx.moveTo(x, y - tip);
+      ctx.lineTo(x, y);
+      ctx.lineTo(x - tip, y);
+      ctx.closePath();
+      ctx.fillStyle = `rgba(255, 255, 255, ${(light ? 0.14 : 0.18).toFixed(3)})`;
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(x, y - tip);
+      ctx.lineTo(x + tip, y);
+      ctx.lineTo(x, y + tip);
+      ctx.lineTo(x - tip, y);
+      ctx.closePath();
+      ctx.strokeStyle = light
+        ? `rgba(255, 255, 255, ${(0.82 * a).toFixed(3)})`
+        : rgbCss(mixRgb(color, [255, 255, 255], 0.52), 0.72);
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+      ctx.restore();
+    };
 
     // 1) A+B 공간 안내층 — 사령관 톤 중앙 광원 · 6갈래 구역 웨지 틴트 · 보정된 극좌표 링 + 나침반 틱.
     if (core) {
@@ -435,7 +671,7 @@ export function createMapRenderer(): MapRenderer {
       for (const branch of MAP_BRANCH_ORDER) {
         const sector = sectors.get(branch);
         if (!sector) continue;
-        const bCol = branch === "description" ? rgb.core : rgb[branch];
+        const bCol = branch === "description" ? rgb.description : rgb[branch];
         const wg = ctx.createRadialGradient(core.x, core.y, outerR * 0.08, core.x, core.y, outerR * 1.06);
         wg.addColorStop(0, rgbCss(bCol, 0));
         wg.addColorStop(0.55, rgbCss(bCol, (light ? 0.068 : 0.075) * focusFade));
@@ -551,10 +787,20 @@ export function createMapRenderer(): MapRenderer {
           ctx.fill();
         }
       } else {
-        // 라이트: 미세 접지 그림자
+        // 라이트: 미세 접지 그림자(설명 마름모는 마름모 그림자)
         ctx.fillStyle = `rgba(22, 30, 44, ${(0.12 * alpha).toFixed(3)})`;
+        const sy = point.y + Math.max(0.8, r * 0.2);
         ctx.beginPath();
-        ctx.arc(point.x, point.y + Math.max(0.8, r * 0.2), r * 1.06, 0, Math.PI * 2);
+        if (node.kind === "description") {
+          const tip = r * DESCRIPTION_DIAMOND_TIP * 1.06;
+          ctx.moveTo(point.x, sy - tip);
+          ctx.lineTo(point.x + tip, sy);
+          ctx.lineTo(point.x, sy + tip);
+          ctx.lineTo(point.x - tip, sy);
+          ctx.closePath();
+        } else {
+          ctx.arc(point.x, sy, r * 1.06, 0, Math.PI * 2);
+        }
         ctx.fill();
       }
 
@@ -574,6 +820,8 @@ export function createMapRenderer(): MapRenderer {
         }
         ctx.restore();
         drawOpticalBead(point.x, point.y, r, color, alpha, true);
+      } else if (node.kind === "description") {
+        drawDiamond(point.x, point.y, r, color, alpha);
       } else if (node.kind === "objective") {
         // 목표: 바탕 채움 + 또렷한 외곽 링 + 중앙 점
         ctx.save();
@@ -600,8 +848,9 @@ export function createMapRenderer(): MapRenderer {
         ctx.save();
         ctx.strokeStyle = rgbCss(rgb.fresh, light ? 0.86 : 0.92);
         ctx.lineWidth = 1.4;
+        const freshR = node.kind === "description" ? r * DESCRIPTION_DIAMOND_TIP * 1.32 + 1.5 : r + 2.8;
         ctx.beginPath();
-        ctx.arc(point.x, point.y, r + 2.8, -Math.PI * 0.65, Math.PI * 0.6);
+        ctx.arc(point.x, point.y, freshR, -Math.PI * 0.65, Math.PI * 0.6);
         ctx.stroke();
         ctx.restore();
       }
@@ -609,7 +858,7 @@ export function createMapRenderer(): MapRenderer {
         kit.ring(point.x, point.y, r + 3.4, r + 3.4, rgbCss(rgb.stale, 0.9), 0.9, 1.3, [2.5, 2.2]);
       }
       if (node.id === state.selection || node.id === state.hover) {
-        const rr = r + 5.2;
+        const rr = node.kind === "description" ? r * DESCRIPTION_DIAMOND_TIP * 1.32 + 4.5 : r + 5.2;
         ctx.save();
         ctx.strokeStyle = rgbCss(node.id === state.selection ? rgb.ink : color, 0.94);
         ctx.lineWidth = node.id === state.selection ? 1.8 : 1.3;
@@ -623,36 +872,75 @@ export function createMapRenderer(): MapRenderer {
       }
     }
 
-    // 라벨 — 기본은 핵·설명·허브·+N·출처. 초점(≤60)은 그 점들(주제 제외),
-    // 주제는 2.2배 넘게 확대했을 때만 단다(자문 답 I). 충돌하면 낮은 쪽을 버린다.
+    // 라벨 — 초점 시 선택·호버 점 → 직접 이웃 → 배경 흐림 허브 순.
+    // 기본 상태에서는 줌 배율에 따라 주제 라벨이 단계적으로 열리고, 주요 노드 구슬을 덮지 않게 배치한다.
     const shown = shownNodes();
-    const focusLabels = focus !== null && focus.size <= LABEL_FOCUS_LIMIT
-      ? focus
-      : search && shown.length <= LABEL_FOCUS_LIMIT
-        ? new Set(shown.map((node) => node.id))
-        : null;
+    const activeFocusId = (state.hover !== null && isVisible(state.hover) ? state.hover : null)
+      ?? (state.selection !== null && isVisible(state.selection) ? state.selection : null);
+    let focusNeighbors: Set<string> | null = null;
+    if (focus !== null && activeFocusId !== null && focus.size <= LABEL_FOCUS_LIMIT) {
+      focusNeighbors = new Set<string>();
+      const activeKind = graph.byId.get(activeFocusId)?.kind;
+      const activeIsLeaf = activeKind === "memory" || activeKind === "objective";
+      let extra = 0;
+      for (const id of focus) {
+        if (id === activeFocusId || !isVisible(id)) continue;
+        const kind = graph.byId.get(id)?.kind;
+        if (!kind) continue;
+        const isLeaf = kind === "memory" || kind === "objective";
+        if (isLeaf && !activeIsLeaf) continue;
+        if (extra >= 16) break;
+        focusNeighbors.add(id);
+        extra += 1;
+      }
+    }
+    const searchHits = focus === null && search && shown.length <= LABEL_FOCUS_LIMIT
+      ? new Set(shown.map((node) => node.id))
+      : null;
+    const topicRanks = visibleTopicRanks(graph);
+
+    const obstacles: MapLabelObstacle[] = [];
     const candidates: MapLabelCandidate[] = [];
     for (const node of graph.nodes) {
-      if (!isVisible(node.id) || !node.label) continue;
-      const priority = labelPriority(node, focusLabels);
-      if (priority === null) continue;
+      if (!isVisible(node.id)) continue;
       const point = points.get(node.id);
       if (!point) continue;
       if (point.x < -40 || point.x > w + 40 || point.y < -20 || point.y > h + 20) continue;
-      const strong = node.kind === "core" || node.kind === "description" || node.kind === "branch";
+      const r = nodeRadius(node, radii);
       const outside = focus !== null && !focus.has(node.id);
+      const outerR = visualOuterRadius(node, r, outside);
+      const isMajor = node.kind === "core" || node.kind === "description" || node.kind === "branch";
+      if (isMajor || node.id === state.selection || node.id === state.hover || (!outside && focus !== null)) {
+        obstacles.push({ id: node.id, x: point.x, y: point.y, radius: outerR });
+      }
+      if (!node.label) continue;
+      const priority = labelPriority(node, focus, focusNeighbors, searchHits, topicRanks);
+      if (priority === null) continue;
+      const isFocusNeighbor = focusNeighbors?.has(node.id) ?? false;
+      const strong = isMajor || node.id === state.selection || node.id === state.hover || isFocusNeighbor;
       candidates.push({
+        id: node.id,
         text: node.label,
         x: point.x,
         y: point.y,
-        radius: nodeRadius(node, radii),
+        radius: outerR,
         priority,
         color: rgbCss(outside ? rgb.inkDim : strong ? rgb.ink : rgb.inkDim),
         alpha: outside ? 0.35 : 1,
         strong,
+        preferSide: preferSideFor(node, point, core),
       });
     }
-    drawMapLabels(ctx, state.font, state.backdrop, candidates, w, h, Math.min(LABEL_MAX, Math.max(56, w * 0.42)));
+    drawMapLabels(
+      ctx,
+      state.font,
+      state.backdrop,
+      candidates,
+      w,
+      h,
+      Math.min(LABEL_MAX, Math.max(56, w * 0.42)),
+      obstacles,
+    );
     for (const listener of state.viewListeners) {
       try { listener(); } catch { /* DOM 동기 실패는 다음 그림으로 미룬다 */ }
     }
@@ -691,6 +979,7 @@ export function createMapRenderer(): MapRenderer {
 
     const down = (event: PointerEvent): void => {
       if (event.button !== 0 && event.pointerType === "mouse") return;
+      cancelTween();
       canvas.setPointerCapture(event.pointerId);
       const point = local(event);
       pointers.set(event.pointerId, point);
@@ -752,17 +1041,41 @@ export function createMapRenderer(): MapRenderer {
       draw();
     };
 
+    const wheel = (event: WheelEvent): void => {
+      event.preventDefault();
+      cancelTween();
+      const rect = canvas.getBoundingClientRect();
+      const mx = event.clientX - rect.left;
+      const my = event.clientY - rect.top;
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
+      const factor = Math.exp(-event.deltaY * unit * 0.0012);
+      const prevK = state.view.k;
+      const nextK = Math.min(400, Math.max(8, prevK * factor));
+      if (nextK === prevK) return;
+      const worldX = (mx - state.view.tx) / prevK;
+      const worldY = (my - state.view.ty) / prevK;
+      state.view = {
+        k: nextK,
+        fitK: state.view.fitK,
+        tx: mx - worldX * nextK,
+        ty: my - worldY * nextK,
+      };
+      draw();
+    };
+
     canvas.addEventListener("pointerdown", down);
     canvas.addEventListener("pointermove", move);
     canvas.addEventListener("pointerup", up);
     canvas.addEventListener("pointercancel", up);
     canvas.addEventListener("dblclick", dblclick);
+    canvas.addEventListener("wheel", wheel, { passive: false });
     return () => {
       canvas.removeEventListener("pointerdown", down);
       canvas.removeEventListener("pointermove", move);
       canvas.removeEventListener("pointerup", up);
       canvas.removeEventListener("pointercancel", up);
       canvas.removeEventListener("dblclick", dblclick);
+      canvas.removeEventListener("wheel", wheel);
       pointers.clear();
     };
   };
@@ -815,9 +1128,40 @@ export function createMapRenderer(): MapRenderer {
       const next = { top: insets.top, right: insets.right, bottom: insets.bottom, left: insets.left };
       const current = state.insets;
       if (next.top === current.top && next.right === current.right && next.bottom === current.bottom && next.left === current.left) return;
+      const surface = state.surface;
+      const oldRect = surface ? availableRect(surface.width, surface.height, current) : null;
       state.insets = next;
-      fit();
+      if (!surface || !oldRect) return;
+      if (!state.tween && Math.abs(zoom() - 1) < 0.02) {
+        fit();
+      } else {
+        const nextRect = availableRect(surface.width, surface.height, next);
+        state.view = {
+          ...state.view,
+          tx: state.view.tx + (nextRect.centerX - oldRect.centerX),
+          ty: state.view.ty + (nextRect.centerY - oldRect.centerY),
+        };
+      }
       draw();
+    },
+    setReducedMotion(reduced) {
+      if (state.reducedMotion === reduced) return;
+      state.reducedMotion = reduced;
+      if (reduced && state.tween && state.surface) {
+        const pt = state.points.get(state.tween.focusId);
+        const targetK = state.tween.k1;
+        cancelTween();
+        if (pt) {
+          const { centerX, centerY } = availableRect(state.surface.width, state.surface.height);
+          state.view = {
+            k: targetK,
+            fitK: state.view.fitK,
+            tx: centerX - pt.x * targetK,
+            ty: centerY - pt.y * targetK,
+          };
+          draw();
+        }
+      }
     },
     pick(x, y) {
       const model = state.model;
@@ -829,7 +1173,8 @@ export function createMapRenderer(): MapRenderer {
         if (!isVisible(node.id)) continue;
         const point = screenOf(node);
         if (!point) continue;
-        const r = Math.max(nodeRadius(node, radii), MIN_HIT_PX);
+        const bodyR = nodeRadius(node, radii);
+        const r = Math.max(node.kind === "description" ? bodyR * DESCRIPTION_DIAMOND_TIP : bodyR, MIN_HIT_PX);
         const distance = Math.hypot(point.x - x, point.y - y);
         if (distance <= r && distance < bestDistance) {
           best = node.id;
@@ -838,16 +1183,25 @@ export function createMapRenderer(): MapRenderer {
       }
       return best;
     },
-    project(id) {
+    project(id): MapProjectedNode | null {
       const surface = state.surface;
       const node = state.model?.graph.byId.get(id);
       if (!surface || !node) return null;
       const point = screenOf(node);
       if (!point) return null;
-      const visible = point.x >= 0 && point.x <= surface.width && point.y >= 0 && point.y <= surface.height;
-      return { x: point.x, y: point.y, visible };
+      const shown = isVisible(id);
+      const inside = point.x >= 0 && point.x <= surface.width && point.y >= 0 && point.y <= surface.height;
+      const radius = shown ? nodeRadius(node, orbitRadii()) : 0;
+      return { x: point.x, y: point.y, radius, visible: shown && inside };
     },
-    fit,
+    getZoom() {
+      return zoom();
+    },
+    fit() {
+      fit();
+      draw();
+    },
+    focusNode,
     onViewChange(listener) {
       state.viewListeners.add(listener);
       return () => { state.viewListeners.delete(listener); };
@@ -856,6 +1210,7 @@ export function createMapRenderer(): MapRenderer {
   };
 
   function dispose(): void {
+    cancelTween();
     state.cleanup?.();
     state.cleanup = null;
     state.surface?.dispose();

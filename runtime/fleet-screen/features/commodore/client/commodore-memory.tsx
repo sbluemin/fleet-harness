@@ -34,11 +34,11 @@ export const memoryDayTime = (at: number) => { const date = new Date(at); return
 function matches(entry: MemoryEntry, query: string): boolean {
   const needle = query.trim().toLocaleLowerCase();
   if (!needle) return true;
-  return [entry.title, entry.description, entry.topic, entry.why, entry.how].some((text) => text.toLocaleLowerCase().includes(needle));
+  return [entry.title, entry.description, entry.topic, entry.why, entry.how, entry.ref].some((text) => text.toLocaleLowerCase().includes(needle));
 }
 
 /** 찾는 낱말이 든 곳을 `<mark>`로 감싼다 — 대소문자를 가리지 않고, 글자를 바꾸지 않는다. 낱말이 없으면 글 그대로다. */
-export function MemoryHighlight({ text, query }: { readonly text: string; readonly query: string }): ReactNode {
+export function MemoryHighlight({ text, query, markClassName }: { readonly text: string; readonly query: string; readonly markClassName?: string }): ReactNode {
   const needle = query.trim().toLocaleLowerCase();
   if (!needle) return text;
   const lower = text.toLocaleLowerCase();
@@ -48,28 +48,49 @@ export function MemoryHighlight({ text, query }: { readonly text: string; readon
   let from = 0;
   for (let at = lower.indexOf(needle); at >= 0; at = lower.indexOf(needle, from)) {
     if (at > from) parts.push(text.slice(from, at));
-    parts.push(<mark key={at}>{text.slice(at, at + needle.length)}</mark>);
+    parts.push(<mark key={at} className={markClassName}>{text.slice(at, at + needle.length)}</mark>);
     from = at + needle.length;
   }
   if (from < text.length) parts.push(text.slice(from));
   return parts;
 }
 
-const EXCERPT_FIELDS = [["description", "commodore.memory.summary"], ["why", "commodore.memory.why"], ["how", "commodore.memory.how"]] as const;
+const EXCERPT_FIELDS = [
+  ["description", "commodore.memory.summary"],
+  ["why", "commodore.memory.why"],
+  ["how", "commodore.memory.how"],
+  ["ref", "commodore.map.excerpt.ref"],
+] as const;
 
-/** 제목 밖(요약·왜·적용)에서 맞았을 때 맞은 자리를 한 줄로 — 앞뒤를 줄이되 낱말 중간에서 끊지 않으려 가까운 공백까지 민다. */
-export function memoryExcerpt(entry: MemoryEntry, query: string): { readonly field: CommodoreMessageKey; readonly text: string } | null {
+/** 임의 본문에서 질의가 맞은 자리를 한 줄 발췌로 잘라 돌려준다. */
+export function textExcerpt(text: string, query: string, before = 16, after = 28): string | null {
   const needle = query.trim().toLocaleLowerCase();
-  if (!needle || entry.title.toLocaleLowerCase().includes(needle)) return null;
+  if (!needle) return null;
+  const at = text.toLocaleLowerCase().indexOf(needle);
+  if (at < 0) return null;
+  let start = Math.max(0, at - before);
+  let end = Math.min(text.length, at + needle.length + after);
+  if (start > 0) { const space = text.lastIndexOf(" ", start); if (space >= 0 && start - space <= 8) start = space + 1; }
+  if (end < text.length) { const space = text.indexOf(" ", end); if (space >= 0 && space - end <= 8) end = space; }
+  return `${start > 0 ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""}`;
+}
+
+/** 제목 밖(요약·왜·적용·경로)에서 맞았을 때 맞은 자리를 한 줄로 — 앞뒤를 줄이되 낱말 중간에서 끊지 않으려 가까운 공백까지 민다. */
+export function memoryExcerpt(
+  entry: MemoryEntry,
+  query: string,
+  options?: { readonly includeWhenTitleMatches?: boolean },
+): { readonly field: CommodoreMessageKey; readonly text: string } | null {
+  const needle = query.trim().toLocaleLowerCase();
+  if (!needle) return null;
+  if (!options?.includeWhenTitleMatches && entry.title.toLocaleLowerCase().includes(needle)) return null;
   for (const [field, label] of EXCERPT_FIELDS) {
-    const text = entry[field];
-    const at = text.toLocaleLowerCase().indexOf(needle);
-    if (at < 0) continue;
-    let start = Math.max(0, at - 16);
-    let end = Math.min(text.length, at + needle.length + 28);
-    if (start > 0) { const space = text.lastIndexOf(" ", start); if (space >= 0 && start - space <= 8) start = space + 1; }
-    if (end < text.length) { const space = text.indexOf(" ", end); if (space >= 0 && space - end <= 8) end = space; }
-    return { field: label, text: `${start > 0 ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""}` };
+    const snippet = textExcerpt(entry[field], needle);
+    if (snippet !== null) return { field: label, text: snippet };
+  }
+  if (options?.includeWhenTitleMatches && entry.description.trim()) {
+    const clean = entry.description.trim();
+    return { field: "commodore.memory.summary", text: clean.length > 64 ? `${clean.slice(0, 64)}…` : clean };
   }
   return null;
 }
@@ -88,8 +109,26 @@ export function useCommodoreMemoryTree(theaterId: string, query: string) {
   return { memory, branches, latest, searching: query.trim().length > 0, stale };
 }
 
-export function memoryLinks(entry: MemoryEntry, entries: readonly MemoryEntry[]) {
-  return entry.links.flatMap((ref) => entries.filter((candidate) => candidate.ref === ref));
+/** 명시 링크로 이어진 기억(나가는 링크 + 들어오는 역방향 링크) — 캔버스의 무향 링크와 같은 집합을 돌려준다. */
+export function memoryLinks(entry: MemoryEntry, entries: readonly MemoryEntry[]): readonly MemoryEntry[] {
+  const seen = new Set<string>();
+  const out: MemoryEntry[] = [];
+  for (const ref of entry.links) {
+    if (ref === entry.ref || seen.has(ref)) continue;
+    const found = entries.find((candidate) => candidate.ref === ref);
+    if (found) {
+      seen.add(found.ref);
+      out.push(found);
+    }
+  }
+  for (const candidate of entries) {
+    if (candidate.ref === entry.ref || seen.has(candidate.ref)) continue;
+    if (candidate.links.includes(entry.ref)) {
+      seen.add(candidate.ref);
+      out.push(candidate);
+    }
+  }
+  return out;
 }
 
 /** 갈래 펼침 — 처음에는 모두 접혀 있다. 찾는 동안에는 맞는 갈래가 모두 펼쳐지고, 지우면 사람이 펼쳐 둔 갈래만 남는다. */

@@ -18,6 +18,9 @@ export const MAP_BRANCH_ORDER: readonly MapBranchKey[] = ["description", ...MEMO
 /** 상태 신호 — 이 안에 갱신됐으면 `fresh`. */
 export const MAP_RECENT_MS = 7 * 24 * 60 * 60 * 1000;
 
+/** 상태 필터 — 요약 타일·상태 토글에서 고른 기억 상태. */
+export type MapStatusFilter = "stale" | "fresh";
+
 export type MapNodeKind =
   | "core"
   | "description"
@@ -35,7 +38,7 @@ export interface MapNode {
   readonly branch: MapBranchKey | null;
   /** 짧은 표기 — 검색·DOM 이름표가 읽는다. */
   readonly label: string;
-  /** 검색 본문(제목·설명·topic). 핵 등은 빈 문자열. */
+  /** 검색 본문(제목·설명·주제·why·how·ref). 핵 등은 빈 문자열 또는 설명. */
   readonly text: string;
   /** 최근 7일 갱신 — 렌더러가 발광으로만 알린다(신호 토큰 aurora는 팔레트 몫). */
   readonly fresh: boolean;
@@ -114,6 +117,21 @@ export function resolveMapDetailNode(
   return null;
 }
 
+/** 전체 기억 목록의 무향 명시 링크 수 — `buildMapGraph({ links: true })`의 `link` 간선 수와 같다. */
+export function countMapExplicitLinks(memories: readonly MemoryEntry[]): number {
+  const refIds = new Set(memories.map((entry) => entry.ref));
+  const seen = new Set<string>();
+  for (const entry of memories) {
+    for (const target of entry.links) {
+      if (!refIds.has(target)) continue;
+      const a = `mem:${entry.ref}`;
+      const b = `mem:${target}`;
+      seen.add(a < b ? `${a} ${b}` : `${b} ${a}`);
+    }
+  }
+  return seen.size;
+}
+
 export function buildMapGraph(input: MapGraphInput): MapGraph {
   const now = input.now ?? Date.now();
   const { state } = input;
@@ -167,7 +185,8 @@ export function buildMapGraph(input: MapGraphInput): MapGraph {
     const id = `mem:${entry.ref}`;
     nodes.push({
       id, kind: "memory", branch: entry.branch,
-      label: entry.title, text: `${entry.title}\n${entry.topic}\n${entry.description}`,
+      label: entry.title,
+      text: [entry.title, entry.topic, entry.description, entry.why, entry.how, entry.ref].filter(Boolean).join("\n"),
       fresh: now - entry.updated <= MAP_RECENT_MS,
       stale: now - entry.verified > MEMORY_STALE_MS,
       ref: entry.ref, topic: entry.topic,
@@ -224,7 +243,7 @@ export function buildMapGraph(input: MapGraphInput): MapGraph {
   };
 }
 
-/** 검색 — 제목·설명·topic을 대소문자 없이 찾는다. 빈 질의는 null(제한 없음). */
+/** 검색 — 제목·설명·주제·why·how·ref를 대소문자 없이 찾는다. 빈 질의는 null(제한 없음). */
 export function matchMapQuery(graph: MapGraph, query: string): ReadonlySet<string> | null {
   const needle = query.trim().toLocaleLowerCase();
   if (!needle) return null;
@@ -246,13 +265,27 @@ export type MapChipKey = MapBranchKey | "objective" | "link";
 /**
  * 보이는 노드 — 종류 단추는 '고르기'다. 아무것도 고르지 않으면 전부 서고, 고르면 고른 종류(와 핵, 그 점까지
  * 이어지는 허브·주제)만 선다. 목표는 그 목표 노드와 이어진 기억, 명시 링크는 링크 양 끝 기억을 세운다.
+ * 상태 필터(`stale`·`fresh`)가 켜지면 그 상태의 기억과 상위 허브·주제·핵만 남긴다.
  * 검색 중이면 그 안에서 맞은 점과 그 이웃만 선다. 핵은 항상 선다.
  */
 export function visibleMapIds(
   graph: MapGraph,
   picks: ReadonlySet<MapChipKey>,
   hits: ReadonlySet<string> | null,
+  statusFilter: MapStatusFilter | null = null,
 ): ReadonlySet<string> {
+  const parent = new Map<string, string>();
+  for (const edge of graph.edges) if (edge.kind === "tree") parent.set(edge.to, edge.from);
+  const addAncestors = (set: Set<string>) => {
+    for (const id of [...set]) {
+      let up = parent.get(id);
+      while (up !== undefined && !set.has(up)) {
+        set.add(up);
+        up = parent.get(up);
+      }
+    }
+  };
+
   let picked: Set<string> | null = null;
   if (picks.size > 0) {
     picked = new Set<string>();
@@ -267,22 +300,43 @@ export function visibleMapIds(
       }
     }
     // 고른 점이 핵에서 떨어져 떠 있지 않게 나무 위쪽(허브·주제)을 함께 세운다.
-    const parent = new Map<string, string>();
-    for (const edge of graph.edges) if (edge.kind === "tree") parent.set(edge.to, edge.from);
-    for (const id of [...picked]) {
-      let up = parent.get(id);
-      while (up !== undefined && !picked.has(up)) {
-        picked.add(up);
-        up = parent.get(up);
+    addAncestors(picked);
+  }
+
+  let statusPicked: Set<string> | null = null;
+  if (statusFilter !== null) {
+    statusPicked = new Set<string>();
+    for (const node of graph.nodes) {
+      if (node.branch === null) {
+        statusPicked.add(node.id);
+        continue;
       }
+      if (node.kind !== "memory") continue;
+      if (picked !== null && !picked.has(node.id)) continue;
+      if (statusFilter === "stale" ? node.stale : node.fresh) statusPicked.add(node.id);
     }
+    addAncestors(statusPicked);
+  }
+
+  const base = new Set<string>();
+  for (const node of graph.nodes) {
+    if (picked !== null && !picked.has(node.id)) continue;
+    if (statusPicked !== null && !statusPicked.has(node.id)) continue;
+    base.add(node.id);
+  }
+
+  if (hits === null) return base;
+
+  const activeHits = new Set<string>();
+  for (const id of hits) {
+    if (base.has(id)) activeHits.add(id);
   }
   const visible = new Set<string>();
   for (const node of graph.nodes) {
-    if (picked !== null && !picked.has(node.id)) continue;
-    if (hits !== null && node.branch !== null && !hits.has(node.id)) {
+    if (!base.has(node.id)) continue;
+    if (node.branch !== null && !activeHits.has(node.id)) {
       const near = graph.adjacent.get(node.id) ?? [];
-      if (!near.some((other) => hits.has(other))) continue;
+      if (!near.some((other) => activeHits.has(other))) continue;
     }
     visible.add(node.id);
   }
