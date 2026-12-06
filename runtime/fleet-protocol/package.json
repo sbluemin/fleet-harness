@@ -111,6 +111,7 @@
     }
   },
   "scripts": {
+    "test": "node -e \"const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=require('node:child_process');const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'fleet-protocol-test-'));try{fs.writeFileSync(path.join(tmp,'package.json'),'{\\\"type\\\":\\\"module\\\"}');const tsc=path.resolve('node_modules/typescript/bin/tsc');const r=cp.spawnSync(process.execPath,[tsc,'--ignoreConfig','--noEmit','false','--outDir',tmp,'--rootDir','.','--module','NodeNext','--moduleResolution','NodeNext','--target','ES2022','--resolveJsonModule','--skipLibCheck','tests/remote-stream.test.ts'],{stdio:'inherit'});if(r.status!==0)process.exit(r.status??1);const run=cp.spawnSync(process.execPath,[path.join(tmp,'tests/remote-stream.test.js')],{stdio:'inherit'});process.exit(run.status??1);}finally{fs.rmSync(tmp,{recursive:true,force:true});}\"",
     "typecheck": "tsc --noEmit --incremental -p tsconfig.json"
   },
   "dependencies": {

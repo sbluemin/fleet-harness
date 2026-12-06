@@ -1,0 +1,540 @@
+{
+  "version": 1,
+  "packets": {
+    "positive": [
+      {
+        "name": "control-hello-viewer",
+        "packet": {
+          "kind": "control",
+          "message": {
+            "type": "hello",
+            "version": 1,
+            "capabilities": {
+              "codecs": [
+                "h264",
+                "vp9"
+              ],
+              "jpeg": true,
+              "maxWidth": 1920,
+              "maxHeight": 1080
+            }
+          }
+        },
+        "frameBase64": "RlJTMQEBAAAAAAByAAAAAHsidHlwZSI6ImhlbGxvIiwidmVyc2lvbiI6MSwiY2FwYWJpbGl0aWVzIjp7ImNvZGVjcyI6WyJoMjY0IiwidnA5Il0sImpwZWciOnRydWUsIm1heFdpZHRoIjoxOTIwLCJtYXhIZWlnaHQiOjEwODB9fQ=="
+      },
+      {
+        "name": "control-subscribe-browser",
+        "packet": {
+          "kind": "control",
+          "message": {
+            "type": "subscribe",
+            "channel": "browser",
+            "targetId": "tab-42",
+            "quality": "balanced"
+          }
+        },
+        "frameBase64": "RlJTMQEBAAAAAABRAAAAAHsidHlwZSI6InN1YnNjcmliZSIsImNoYW5uZWwiOiJicm93c2VyIiwidGFyZ2V0SWQiOiJ0YWItNDIiLCJxdWFsaXR5IjoiYmFsYW5jZWQifQ=="
+      },
+      {
+        "name": "control-subscribe-computer-use",
+        "packet": {
+          "kind": "control",
+          "message": {
+            "type": "subscribe",
+            "channel": "computer-use",
+            "targetId": "win-alpha-01",
+            "quality": "high"
+          }
+        },
+        "frameBase64": "RlJTMQEBAAAAAABYAAAAAHsidHlwZSI6InN1YnNjcmliZSIsImNoYW5uZWwiOiJjb21wdXRlci11c2UiLCJ0YXJnZXRJZCI6Indpbi1hbHBoYS0wMSIsInF1YWxpdHkiOiJoaWdoIn0="
+      },
+      {
+        "name": "control-target-demand-h264",
+        "packet": {
+          "kind": "control",
+          "message": {
+            "type": "target-demand",
+            "channel": "browser",
+            "targetId": "view-42",
+            "viewerCount": 2,
+            "mode": "h264",
+            "quality": "high",
+            "keyframeRequestSeq": 3
+          }
+        },
+        "frameBase64": "RlJTMQEBAAAAAACHAAAAAHsidHlwZSI6InRhcmdldC1kZW1hbmQiLCJjaGFubmVsIjoiYnJvd3NlciIsInRhcmdldElkIjoidmlldy00MiIsInZpZXdlckNvdW50IjoyLCJtb2RlIjoiaDI2NCIsInF1YWxpdHkiOiJoaWdoIiwia2V5ZnJhbWVSZXF1ZXN0U2VxIjozfQ=="
+      },
+      {
+        "name": "control-target-demand-jpeg-fallback",
+        "packet": {
+          "kind": "control",
+          "message": {
+            "type": "target-demand",
+            "channel": "computer-use",
+            "targetId": "win-beta-02",
+            "viewerCount": 1,
+            "mode": "jpeg",
+            "quality": "balanced",
+            "keyframeRequestSeq": 1,
+            "fallbackReason": "decoder-error"
+          }
+        },
+        "frameBase64": "RlJTMQEBAAAAAAC1AAAAAHsidHlwZSI6InRhcmdldC1kZW1hbmQiLCJjaGFubmVsIjoiY29tcHV0ZXItdXNlIiwidGFyZ2V0SWQiOiJ3aW4tYmV0YS0wMiIsInZpZXdlckNvdW50IjoxLCJtb2RlIjoianBlZyIsInF1YWxpdHkiOiJiYWxhbmNlZCIsImtleWZyYW1lUmVxdWVzdFNlcSI6MSwiZmFsbGJhY2tSZWFzb24iOiJkZWNvZGVyLWVycm9yIn0="
+      },
+      {
+        "name": "control-fallback-request",
+        "packet": {
+          "kind": "control",
+          "message": {
+            "type": "fallback-request",
+            "channel": "browser",
+            "targetId": "tab-42",
+            "mode": "jpeg",
+            "reason": "decoder-init-failed",
+            "codec": "h264"
+          }
+        },
+        "frameBase64": "RlJTMQEBAAAAAAB/AAAAAHsidHlwZSI6ImZhbGxiYWNrLXJlcXVlc3QiLCJjaGFubmVsIjoiYnJvd3NlciIsInRhcmdldElkIjoidGFiLTQyIiwibW9kZSI6ImpwZWciLCJyZWFzb24iOiJkZWNvZGVyLWluaXQtZmFpbGVkIiwiY29kZWMiOiJoMjY0In0="
+      },
+      {
+        "name": "control-request-keyframe-backpressure",
+        "packet": {
+          "kind": "control",
+          "message": {
+            "type": "request-keyframe",
+            "channel": "computer-use",
+            "targetId": "win-alpha-01",
+            "reason": "backpressure"
+          }
+        },
+        "frameBase64": "RlJTMQEBAAAAAABmAAAAAHsidHlwZSI6InJlcXVlc3Qta2V5ZnJhbWUiLCJjaGFubmVsIjoiY29tcHV0ZXItdXNlIiwidGFyZ2V0SWQiOiJ3aW4tYWxwaGEtMDEiLCJyZWFzb24iOiJiYWNrcHJlc3N1cmUifQ=="
+      },
+      {
+        "name": "control-stream-state-ended",
+        "packet": {
+          "kind": "control",
+          "message": {
+            "type": "stream-state",
+            "channel": "computer-use",
+            "targetId": "win-alpha-01",
+            "streamEpoch": 2,
+            "mode": "h264",
+            "status": "ended",
+            "reason": "sending-disabled"
+          }
+        },
+        "frameBase64": "RlJTMQEBAAAAAACVAAAAAHsidHlwZSI6InN0cmVhbS1zdGF0ZSIsImNoYW5uZWwiOiJjb21wdXRlci11c2UiLCJ0YXJnZXRJZCI6Indpbi1hbHBoYS0wMSIsInN0cmVhbUVwb2NoIjoyLCJtb2RlIjoiaDI2NCIsInN0YXR1cyI6ImVuZGVkIiwicmVhc29uIjoic2VuZGluZy1kaXNhYmxlZCJ9"
+      },
+      {
+        "name": "decoder-config-h264-browser",
+        "packet": {
+          "kind": "decoder-config",
+          "header": {
+            "channel": "browser",
+            "targetId": "tab-42",
+            "streamEpoch": 1,
+            "codec": "h264",
+            "codecString": "avc1.42001f",
+            "codedWidth": 1280,
+            "codedHeight": 800,
+            "cssWidth": 640,
+            "cssHeight": 400,
+            "avcFormat": "avc",
+            "hardwareAccelerated": true
+          },
+          "descriptionBase64": "AUIAH//hAARnQgAf"
+        },
+        "frameBase64": "RlJTMQECAAAAAADUAAAADHsiY2hhbm5lbCI6ImJyb3dzZXIiLCJ0YXJnZXRJZCI6InRhYi00MiIsInN0cmVhbUVwb2NoIjoxLCJjb2RlYyI6ImgyNjQiLCJjb2RlY1N0cmluZyI6ImF2YzEuNDIwMDFmIiwiY29kZWRXaWR0aCI6MTI4MCwiY29kZWRIZWlnaHQiOjgwMCwiY3NzV2lkdGgiOjY0MCwiY3NzSGVpZ2h0Ijo0MDAsImF2Y0Zvcm1hdCI6ImF2YyIsImhhcmR3YXJlQWNjZWxlcmF0ZWQiOnRydWV9AUIAH//hAARnQgAf"
+      },
+      {
+        "name": "decoder-config-vp9-computer-use",
+        "packet": {
+          "kind": "decoder-config",
+          "header": {
+            "channel": "computer-use",
+            "targetId": "win-alpha-01",
+            "streamEpoch": 1,
+            "codec": "vp9",
+            "codecString": "vp09.00.10.08",
+            "codedWidth": 1920,
+            "codedHeight": 1080
+          },
+          "descriptionBase64": ""
+        },
+        "frameBase64": "RlJTMQECAAAAAACVAAAAAHsiY2hhbm5lbCI6ImNvbXB1dGVyLXVzZSIsInRhcmdldElkIjoid2luLWFscGhhLTAxIiwic3RyZWFtRXBvY2giOjEsImNvZGVjIjoidnA5IiwiY29kZWNTdHJpbmciOiJ2cDA5LjAwLjEwLjA4IiwiY29kZWRXaWR0aCI6MTkyMCwiY29kZWRIZWlnaHQiOjEwODB9"
+      },
+      {
+        "name": "video-chunk-key-h264",
+        "packet": {
+          "kind": "video-chunk",
+          "header": {
+            "channel": "browser",
+            "targetId": "tab-42",
+            "streamEpoch": 1,
+            "seq": 1,
+            "codec": "h264",
+            "chunkType": "key",
+            "timestampUs": 0,
+            "durationUs": 33333,
+            "capturedAtMs": 1733500000000,
+            "width": 1280,
+            "height": 800,
+            "cssWidth": 640,
+            "cssHeight": 400
+          },
+          "dataBase64": "AAAABWWIhCGg"
+        },
+        "frameBase64": "RlJTMQEDAQAAAADbAAAACXsiY2hhbm5lbCI6ImJyb3dzZXIiLCJ0YXJnZXRJZCI6InRhYi00MiIsInN0cmVhbUVwb2NoIjoxLCJzZXEiOjEsImNvZGVjIjoiaDI2NCIsImNodW5rVHlwZSI6ImtleSIsInRpbWVzdGFtcFVzIjowLCJkdXJhdGlvblVzIjozMzMzMywiY2FwdHVyZWRBdE1zIjoxNzMzNTAwMDAwMDAwLCJ3aWR0aCI6MTI4MCwiaGVpZ2h0Ijo4MDAsImNzc1dpZHRoIjo2NDAsImNzc0hlaWdodCI6NDAwfQAAAAVliIQhoA=="
+      },
+      {
+        "name": "video-chunk-delta-vp9",
+        "packet": {
+          "kind": "video-chunk",
+          "header": {
+            "channel": "computer-use",
+            "targetId": "win-alpha-01",
+            "streamEpoch": 1,
+            "seq": 2,
+            "codec": "vp9",
+            "chunkType": "delta",
+            "timestampUs": 33333,
+            "capturedAtMs": 1733500000033,
+            "width": 1920,
+            "height": 1080
+          },
+          "dataBase64": "gkmDQgARIg=="
+        },
+        "frameBase64": "RlJTMQEDAAAAAAC6AAAAB3siY2hhbm5lbCI6ImNvbXB1dGVyLXVzZSIsInRhcmdldElkIjoid2luLWFscGhhLTAxIiwic3RyZWFtRXBvY2giOjEsInNlcSI6MiwiY29kZWMiOiJ2cDkiLCJjaHVua1R5cGUiOiJkZWx0YSIsInRpbWVzdGFtcFVzIjozMzMzMywiY2FwdHVyZWRBdE1zIjoxNzMzNTAwMDAwMDMzLCJ3aWR0aCI6MTkyMCwiaGVpZ2h0IjoxMDgwfYJJg0IAESI="
+      },
+      {
+        "name": "jpeg-fallback-browser",
+        "packet": {
+          "kind": "jpeg",
+          "header": {
+            "channel": "browser",
+            "targetId": "tab-42",
+            "streamEpoch": 2,
+            "seq": 1,
+            "capturedAtMs": 1733500000500,
+            "width": 1280,
+            "height": 800,
+            "cssWidth": 640,
+            "cssHeight": 400
+          },
+          "dataBase64": "/9j/4AAQSkZJRgD/2Q=="
+        },
+        "frameBase64": "RlJTMQEEAAAAAACXAAAADXsiY2hhbm5lbCI6ImJyb3dzZXIiLCJ0YXJnZXRJZCI6InRhYi00MiIsInN0cmVhbUVwb2NoIjoyLCJzZXEiOjEsImNhcHR1cmVkQXRNcyI6MTczMzUwMDAwMDUwMCwid2lkdGgiOjEyODAsImhlaWdodCI6ODAwLCJjc3NXaWR0aCI6NjQwLCJjc3NIZWlnaHQiOjQwMH3/2P/gABBKRklGAP/Z"
+      }
+    ],
+    "negative": [
+      {
+        "name": "truncated-envelope",
+        "frameBase64": "RlJTMQEB",
+        "expectedError": "truncated_envelope"
+      },
+      {
+        "name": "invalid-magic",
+        "frameBase64": "RkJGMQEBAAAAAAA9AAAAAHsidHlwZSI6InVuc3Vic2NyaWJlIiwiY2hhbm5lbCI6ImJyb3dzZXIiLCJ0YXJnZXRJZCI6InRhYi0xIn0=",
+        "expectedError": "invalid_magic"
+      },
+      {
+        "name": "unsupported-version",
+        "frameBase64": "RlJTMQIBAAAAAAA9AAAAAHsidHlwZSI6InVuc3Vic2NyaWJlIiwiY2hhbm5lbCI6ImJyb3dzZXIiLCJ0YXJnZXRJZCI6InRhYi0xIn0=",
+        "expectedError": "unsupported_version"
+      },
+      {
+        "name": "invalid-kind",
+        "frameBase64": "RlJTMQFjAAAAAAA9AAAAAHsidHlwZSI6InVuc3Vic2NyaWJlIiwiY2hhbm5lbCI6ImJyb3dzZXIiLCJ0YXJnZXRJZCI6InRhYi0xIn0=",
+        "expectedError": "invalid_kind"
+      },
+      {
+        "name": "invalid-flags-on-control",
+        "frameBase64": "RlJTMQEBAQAAAAA9AAAAAHsidHlwZSI6InVuc3Vic2NyaWJlIiwiY2hhbm5lbCI6ImJyb3dzZXIiLCJ0YXJnZXRJZCI6InRhYi0xIn0=",
+        "expectedError": "invalid_flags"
+      },
+      {
+        "name": "invalid-flags-delta-marked-key",
+        "frameBase64": "RlJTMQEDAQAAAACuAAAAB3siY2hhbm5lbCI6ImJyb3dzZXIiLCJ0YXJnZXRJZCI6InRhYi0xIiwic3RyZWFtRXBvY2giOjEsInNlcSI6MiwiY29kZWMiOiJoMjY0IiwiY2h1bmtUeXBlIjoiZGVsdGEiLCJ0aW1lc3RhbXBVcyI6MzMzMzMsImNhcHR1cmVkQXRNcyI6MTczMzUwMDAwMDAzMywid2lkdGgiOjEyODAsImhlaWdodCI6ODAwfYJJg0IAESI=",
+        "expectedError": "invalid_flags"
+      },
+      {
+        "name": "invalid-reserved-byte",
+        "frameBase64": "RlJTMQEBAAEAAAA9AAAAAHsidHlwZSI6InVuc3Vic2NyaWJlIiwiY2hhbm5lbCI6ImJyb3dzZXIiLCJ0YXJnZXRJZCI6InRhYi0xIn0=",
+        "expectedError": "invalid_reserved"
+      },
+      {
+        "name": "header-too-large",
+        "frameBase64": "RlJTMQEBAAAAACMoAAAAAHsidHlwZSI6InVuc3Vic2NyaWJlIiwiY2hhbm5lbCI6ImJyb3dzZXIiLCJ0YXJnZXRJZCI6InRhYi0xIn0=",
+        "expectedError": "header_too_large"
+      },
+      {
+        "name": "payload-too-large",
+        "frameBase64": "RlJTMQEDAAAAAACuAEAAAXsiY2hhbm5lbCI6ImJyb3dzZXIiLCJ0YXJnZXRJZCI6InRhYi0xIiwic3RyZWFtRXBvY2giOjEsInNlcSI6MiwiY29kZWMiOiJoMjY0IiwiY2h1bmtUeXBlIjoiZGVsdGEiLCJ0aW1lc3RhbXBVcyI6MzMzMzMsImNhcHR1cmVkQXRNcyI6MTczMzUwMDAwMDAzMywid2lkdGgiOjEyODAsImhlaWdodCI6ODAwfYJJg0IAESI=",
+        "expectedError": "payload_too_large"
+      },
+      {
+        "name": "decoder-description-too-large",
+        "frameBase64": "RlJTMQECAAAAAAA9AAEAAXsidHlwZSI6InVuc3Vic2NyaWJlIiwiY2hhbm5lbCI6ImJyb3dzZXIiLCJ0YXJnZXRJZCI6InRhYi0xIn0=",
+        "expectedError": "payload_too_large"
+      },
+      {
+        "name": "unexpected-control-payload",
+        "frameBase64": "RlJTMQEBAAAAAAA9AAAABHsidHlwZSI6InVuc3Vic2NyaWJlIiwiY2hhbm5lbCI6ImJyb3dzZXIiLCJ0YXJnZXRJZCI6InRhYi0xIn0BAgME",
+        "expectedError": "unexpected_payload"
+      },
+      {
+        "name": "empty-video-payload",
+        "frameBase64": "RlJTMQEDAAAAAACuAAAAAHsiY2hhbm5lbCI6ImJyb3dzZXIiLCJ0YXJnZXRJZCI6InRhYi0xIiwic3RyZWFtRXBvY2giOjEsInNlcSI6MiwiY29kZWMiOiJoMjY0IiwiY2h1bmtUeXBlIjoiZGVsdGEiLCJ0aW1lc3RhbXBVcyI6MzMzMzMsImNhcHR1cmVkQXRNcyI6MTczMzUwMDAwMDAzMywid2lkdGgiOjEyODAsImhlaWdodCI6ODAwfQ==",
+        "expectedError": "empty_payload"
+      },
+      {
+        "name": "length-mismatch-trailing-byte",
+        "frameBase64": "RlJTMQEBAAAAAAA9AAAAAHsidHlwZSI6InVuc3Vic2NyaWJlIiwiY2hhbm5lbCI6ImJyb3dzZXIiLCJ0YXJnZXRJZCI6InRhYi0xIn0A",
+        "expectedError": "length_mismatch"
+      },
+      {
+        "name": "invalid-utf8",
+        "frameBase64": "RlJTMQEBAAAAAAADAAAAAP/+/Q==",
+        "expectedError": "invalid_utf8"
+      },
+      {
+        "name": "invalid-json",
+        "frameBase64": "RlJTMQEBAAAAAAAJAAAAAHtub3QtanNvbg==",
+        "expectedError": "invalid_json"
+      },
+      {
+        "name": "permission-spoof-extra-field",
+        "frameBase64": "RlJTMQEBAAAAAABQAAAAAHsidHlwZSI6InN1YnNjcmliZSIsImNoYW5uZWwiOiJjb21wdXRlci11c2UiLCJ0YXJnZXRJZCI6Indpbi0xIiwiYWNjZXNzIjoiZnVsbCJ9",
+        "expectedError": "invalid_header"
+      },
+      {
+        "name": "invalid-target-id",
+        "frameBase64": "RlJTMQEBAAAAAAA/AAAAAHsidHlwZSI6InN1YnNjcmliZSIsImNoYW5uZWwiOiJicm93c2VyIiwidGFyZ2V0SWQiOiIuLi9lc2NhcGUifQ==",
+        "expectedError": "invalid_header"
+      },
+      {
+        "name": "half-css-dimension",
+        "frameBase64": "RlJTMQEEAAAAAAB8AAAADXsiY2hhbm5lbCI6ImJyb3dzZXIiLCJ0YXJnZXRJZCI6InRhYi0xIiwic3RyZWFtRXBvY2giOjEsInNlcSI6MSwiY2FwdHVyZWRBdE1zIjoxMDAsIndpZHRoIjoxMjgwLCJoZWlnaHQiOjgwMCwiY3NzV2lkdGgiOjY0MH3/2P/gABBKRklGAP/Z",
+        "expectedError": "invalid_header"
+      },
+      {
+        "name": "oversized-dimension",
+        "frameBase64": "RlJTMQEEAAAAAABuAAAADXsiY2hhbm5lbCI6ImJyb3dzZXIiLCJ0YXJnZXRJZCI6InRhYi0xIiwic3RyZWFtRXBvY2giOjEsInNlcSI6MSwiY2FwdHVyZWRBdE1zIjoxMDAsIndpZHRoIjoyMDAwMCwiaGVpZ2h0Ijo4MDB9/9j/4AAQSkZJRgD/2Q==",
+        "expectedError": "invalid_header"
+      },
+      {
+        "name": "invalid-jpeg-magic",
+        "frameBase64": "RlJTMQEEAAAAAAB3AAAABnsiY2hhbm5lbCI6ImJyb3dzZXIiLCJ0YXJnZXRJZCI6InRhYi0xIiwic3RyZWFtRXBvY2giOjEsInNlcSI6MSwiY2FwdHVyZWRBdE1zIjoxNzMzNTAwMDAwMDAwLCJ3aWR0aCI6MTI4MCwiaGVpZ2h0Ijo4MDB9iVBORw0K",
+        "expectedError": "invalid_jpeg"
+      }
+    ]
+  },
+  "negotiation": [
+    {
+      "name": "common-h264-intersection",
+      "publisher": {
+        "codecs": [
+          "h264",
+          "vp9"
+        ],
+        "jpeg": true
+      },
+      "viewers": [
+        {
+          "capabilities": {
+            "codecs": [
+              "h264"
+            ],
+            "jpeg": true
+          },
+          "quality": "balanced"
+        },
+        {
+          "capabilities": {
+            "codecs": [
+              "h264",
+              "vp9"
+            ],
+            "jpeg": true
+          },
+          "quality": "high"
+        }
+      ],
+      "expected": {
+        "mode": "h264"
+      }
+    },
+    {
+      "name": "vp9-only-intersection",
+      "publisher": {
+        "codecs": [
+          "h264",
+          "vp9"
+        ],
+        "jpeg": true
+      },
+      "viewers": [
+        {
+          "capabilities": {
+            "codecs": [
+              "vp9"
+            ],
+            "jpeg": true
+          }
+        }
+      ],
+      "expected": {
+        "mode": "vp9"
+      }
+    },
+    {
+      "name": "disjoint-codecs-jpeg",
+      "publisher": {
+        "codecs": [
+          "h264"
+        ],
+        "jpeg": true
+      },
+      "viewers": [
+        {
+          "capabilities": {
+            "codecs": [
+              "vp9"
+            ],
+            "jpeg": true
+          }
+        }
+      ],
+      "expected": {
+        "mode": "jpeg",
+        "fallbackReason": "codec-unsupported"
+      }
+    },
+    {
+      "name": "webcodecs-unsupported-viewer",
+      "publisher": {
+        "codecs": [
+          "h264",
+          "vp9"
+        ],
+        "jpeg": true
+      },
+      "viewers": [
+        {
+          "capabilities": {
+            "codecs": [
+              "h264",
+              "vp9"
+            ],
+            "jpeg": true
+          }
+        },
+        {
+          "capabilities": {
+            "codecs": [],
+            "jpeg": true
+          }
+        }
+      ],
+      "expected": {
+        "mode": "jpeg",
+        "fallbackReason": "webcodecs-unsupported"
+      }
+    },
+    {
+      "name": "authorized-viewer-decode-error",
+      "publisher": {
+        "codecs": [
+          "h264",
+          "vp9"
+        ],
+        "jpeg": true
+      },
+      "viewers": [
+        {
+          "capabilities": {
+            "codecs": [
+              "h264",
+              "vp9"
+            ],
+            "jpeg": true
+          }
+        },
+        {
+          "capabilities": {
+            "codecs": [
+              "h264",
+              "vp9"
+            ],
+            "jpeg": true
+          },
+          "fallbackToJpeg": true,
+          "fallbackReason": "decoder-error"
+        }
+      ],
+      "expected": {
+        "mode": "jpeg",
+        "fallbackReason": "decoder-error"
+      }
+    },
+    {
+      "name": "no-auto-promotion-during-active-demand",
+      "publisher": {
+        "codecs": [
+          "h264",
+          "vp9"
+        ],
+        "jpeg": true
+      },
+      "viewers": [
+        {
+          "capabilities": {
+            "codecs": [
+              "h264",
+              "vp9"
+            ],
+            "jpeg": true
+          }
+        }
+      ],
+      "previous": {
+        "active": true,
+        "mode": "jpeg",
+        "fallbackReason": "decoder-error"
+      },
+      "expected": {
+        "mode": "jpeg",
+        "fallbackReason": "decoder-error"
+      }
+    },
+    {
+      "name": "fresh-demand-after-idle-restores-h264",
+      "publisher": {
+        "codecs": [
+          "h264",
+          "vp9"
+        ],
+        "jpeg": true
+      },
+      "viewers": [
+        {
+          "capabilities": {
+            "codecs": [
+              "h264",
+              "vp9"
+            ],
+            "jpeg": true
+          }
+        }
+      ],
+      "previous": {
+        "active": false,
+        "mode": "jpeg",
+        "fallbackReason": "decoder-error"
+      },
+      "expected": {
+        "mode": "h264"
+      }
+    }
+  ]
+}
