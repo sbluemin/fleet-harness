@@ -3111,7 +3111,15 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     poseScratch.sceneNight = nightFactor;
     poseScratch.warmLightDir = warmLightDirScratch;
     poseScratch.warmLightStrength = playerWarmStrength;
-    poseScratch.rainUmbrella = 0;
+    const playerRainUmbrella =
+      !customizerOpen
+      && p.flightAlt < 0.6
+      && playerAnim !== "fly"
+      && playerAnim !== "dive"
+      && playerAnim !== "takeoff-ascend"
+        ? rainUmbrellaLevel
+        : 0;
+    poseScratch.rainUmbrella = playerRainUmbrella;
     poseScratch.snowWeather = p.flightAlt < 0.6 ? snowWeatherLevel : 0;
     playerRig.updatePose(poseScratch);
 
@@ -3129,6 +3137,13 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     const hidePhotobomb = focusFraming === "customizer";
     const photobombSubjectX = customizerFocusMotion ? customizerFocusMotion.x : p.x;
     const photobombSubjectZ = customizerFocusMotion ? customizerFocusMotion.z : p.z;
+    meadow.setCustomizerFoliageClearance(
+      hidePhotobomb,
+      photobombSubjectX,
+      photobombSubjectZ,
+      camera.position.x,
+      camera.position.z,
+    );
     const camToPlayerDx = photobombSubjectX - camera.position.x;
     const camToPlayerDz = photobombSubjectZ - camera.position.z;
     const camToPlayerLenSq = camToPlayerDx * camToPlayerDx + camToPlayerDz * camToPlayerDz;

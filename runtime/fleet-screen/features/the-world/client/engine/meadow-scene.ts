@@ -283,6 +283,8 @@ export interface MeadowSceneHandle {
     cameraPos?: Vector3,
     flightAlt?: number,
   ): void;
+  /** 외형 커스터마이저 클로즈업 시 카메라–대상 전경 풀잎·들꽃 가림을 부드럽게 걷어낸다(0-GC). */
+  setCustomizerFoliageClearance(active: boolean, subjectX: number, subjectZ: number, camX: number, camZ: number): void;
   /** 배치된 커스텀 `.glb` 슬롯별 대표 월드 좌표(최대 8개/슬롯, 실측 탐험·장면 캡처 확인용). */
   getPlacedModelSamples(): Readonly<Record<string, readonly { readonly x: number; readonly z: number }[]>>;
   dispose(): void;
@@ -391,6 +393,8 @@ export function createMeadowScene(
   const meadowNightUniform = { value: 0 };
   const meadowSnowUniform = { value: 0 };
   const meadowAtmoColorUniform = { value: new Color(0xcce6f2) };
+  const customizerClearSegUniform = { value: new Vector4(0, 0, 0, 0) };
+  const customizerClearActiveUniform = { value: 0 };
   const sharedMaterials: (MeshStandardMaterial | MeshBasicMaterial)[] = [];
   const ownMat = <T extends MeshStandardMaterial | MeshBasicMaterial>(mat: T): T => {
     markSharedMaterial(mat);
@@ -2587,13 +2591,15 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     metalness: 0.0,
     side: DoubleSide,
   });
-  grassMat.customProgramCacheKey = () => "the-world-grass-v2";
+  grassMat.customProgramCacheKey = () => "the-world-grass-v3";
   grassMat.onBeforeCompile = (shader) => {
     shader.uniforms["uWindTime"] = windTimeUniform;
     shader.uniforms["uGrassMaxH"] = grassMaxHeightUniform;
     shader.uniforms["uNight"] = meadowNightUniform;
     shader.uniforms["uSnow"] = meadowSnowUniform;
-    shader.vertexShader = `uniform float uWindTime;\nuniform float uGrassMaxH;\nvarying float vBladeH;\nvarying float vGust;\n` + shader.vertexShader
+    shader.uniforms["uCustClearSeg"] = customizerClearSegUniform;
+    shader.uniforms["uCustClearActive"] = customizerClearActiveUniform;
+    shader.vertexShader = `uniform float uWindTime;\nuniform float uGrassMaxH;\nuniform vec4 uCustClearSeg;\nuniform float uCustClearActive;\nvarying float vBladeH;\nvarying float vGust;\n` + shader.vertexShader
       .replace(
         "#include <beginnormal_vertex>",
         /* glsl */ `
@@ -2621,6 +2627,18 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         transformed.x += sway * bend * bend;
         transformed.z += (sway * 0.58 + gust * 0.06) * bend * bend;
         transformed.y -= gust * 0.045 * bend * bend;
+        if (uCustClearActive > 0.005) {
+          vec2 subjXZ = uCustClearSeg.xy;
+          vec2 camXZ = uCustClearSeg.zw;
+          vec2 seg = camXZ - subjXZ;
+          float segLenSq = max(0.0001, dot(seg, seg));
+          float projT = clamp(dot(instPos.xz - subjXZ, seg) / segLenSq, 0.0, 1.35);
+          vec2 closest = subjXZ + seg * projT;
+          float dCorridor = length(instPos.xz - closest);
+          float dSubj = length(instPos.xz - subjXZ);
+          float clearMask = max(smoothstep(1.45, 0.78, dCorridor), smoothstep(1.22, 0.68, dSubj)) * uCustClearActive;
+          transformed *= (1.0 - clearMask);
+        }
       #endif
       `,
     );
@@ -2727,11 +2745,13 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     roughness: 0.82,
     side: DoubleSide,
   });
-  flowerMat.customProgramCacheKey = () => "the-world-wildflower-v1";
+  flowerMat.customProgramCacheKey = () => "the-world-wildflower-v2";
   flowerMat.onBeforeCompile = (shader) => {
     shader.uniforms["uWindTime"] = windTimeUniform;
     shader.uniforms["uNight"] = meadowNightUniform;
-    shader.vertexShader = `uniform float uWindTime;\nattribute float aPart;\nvarying float vPart;\n` + shader.vertexShader.replace(
+    shader.uniforms["uCustClearSeg"] = customizerClearSegUniform;
+    shader.uniforms["uCustClearActive"] = customizerClearActiveUniform;
+    shader.vertexShader = `uniform float uWindTime;\nuniform vec4 uCustClearSeg;\nuniform float uCustClearActive;\nattribute float aPart;\nvarying float vPart;\n` + shader.vertexShader.replace(
       "#include <begin_vertex>",
       /* glsl */ `
       #include <begin_vertex>
@@ -2742,6 +2762,18 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         float sway = sin(uWindTime * 2.1 + instPos.x * 0.42 + instPos.z * 0.33) * 0.09 * bend;
         transformed.x += sway;
         transformed.z += sway * 0.5;
+        if (uCustClearActive > 0.005) {
+          vec2 subjXZ = uCustClearSeg.xy;
+          vec2 camXZ = uCustClearSeg.zw;
+          vec2 seg = camXZ - subjXZ;
+          float segLenSq = max(0.0001, dot(seg, seg));
+          float projT = clamp(dot(instPos.xz - subjXZ, seg) / segLenSq, 0.0, 1.35);
+          vec2 closest = subjXZ + seg * projT;
+          float dCorridor = length(instPos.xz - closest);
+          float dSubj = length(instPos.xz - subjXZ);
+          float clearMask = max(smoothstep(1.35, 0.72, dCorridor), smoothstep(1.15, 0.62, dSubj)) * uCustClearActive;
+          transformed *= (1.0 - clearMask);
+        }
       #endif
       `,
     );
@@ -10122,6 +10154,12 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         if (ffWrite > 0) {
           fireflyInstanced.instanceMatrix.needsUpdate = true;
         }
+      }
+    },
+    setCustomizerFoliageClearance(active, subjectX, subjectZ, camX, camZ) {
+      customizerClearActiveUniform.value = active ? 1 : 0;
+      if (active) {
+        customizerClearSegUniform.value.set(subjectX, subjectZ, camX, camZ);
       }
     },
     getPlacedModelSamples() {

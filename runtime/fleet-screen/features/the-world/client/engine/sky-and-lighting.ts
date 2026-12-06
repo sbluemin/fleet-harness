@@ -347,9 +347,16 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
 const AURORA_VERTEX = /* glsl */ `
 out vec2 vUv;
+uniform float uTime;
 void main() {
   vUv = uv;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  vec3 pos = position;
+  // 커튼 리본이 하늘에 3D로 부드럽게 굽이치도록 방위각·고도 기준 완만한 방사형 주름 변위
+  float radialWave = sin(uv.x * 18.84955 + uTime * 0.18) * 24.0
+                   + cos(uv.x * 31.41593 - uTime * 0.13 + uv.y * 2.2) * 14.0;
+  float lenXZ = max(1.0, length(pos.xz));
+  pos.xz += (pos.xz / lenXZ) * radialWave * (0.35 + 0.65 * uv.y);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
 }
 `;
 
@@ -360,42 +367,71 @@ out vec4 fragColor;
 uniform float uTime;
 uniform float uAlpha;
 
+float auroraCurtain(float u, float v, float baseOffset, float heightScale, float freqA, float freqB, float speed, float seed) {
+  // 구불구불 하늘을 가로지르는 커튼 하단선(다중 리본이 겹치지 않고 굽이치며 분리됨)
+  float undul = sin(u * freqA + uTime * speed + seed) * 0.095
+              + cos(u * freqB - uTime * (speed * 0.72) + seed * 1.7) * 0.048
+              + sin(u * (freqA * 1.85) + uTime * (speed * 0.52) - seed) * 0.022;
+  float dy = (v - (baseOffset + undul)) / heightScale;
+  if (dy <= 0.0 || dy >= 1.0) return 0.0;
+
+  // 선명하고 은은한 하단 커튼 테두리 + 위쪽으로 길게 흩어지는 수직 빛살 꼬리
+  float lowerEdge = smoothstep(0.0, 0.085, dy);
+  float upperFade = exp(-dy * 3.1) * smoothstep(1.0, 0.18, dy);
+  float verticalProfile = lowerEdge * upperFade;
+
+  // 세로 주름(커튼 플리츠) + 미세 수직 광선 필라멘트 — 단일 원형 스폿이 아닌 흐르는 리본 커튼 결
+  float shearU = u + dy * 0.014 * sin(u * 14.0 + uTime * 0.14 + seed);
+  float foldPhase = sin(shearU * 26.0 + uTime * 0.22 + seed) * 1.25;
+  float macroFold = 0.5 + 0.5 * sin(shearU * 74.0 + foldPhase + uTime * 0.30 + seed);
+  float midPleats = 0.5 + 0.5 * sin(shearU * 165.0 - foldPhase * 1.3 - uTime * 0.42 + seed * 2.1);
+  float fineRays  = 0.5 + 0.5 * sin(shearU * 310.0 + uTime * 0.56 + seed * 3.3);
+
+  float curtainFolds = mix(0.18, 1.0, pow(macroFold, 1.35))
+                     * mix(0.46, 1.0, pow(midPleats, 1.25))
+                     * mix(0.76, 1.0, fineRays);
+
+  // 방위각을 따라 커튼이 부드럽게 이어졌다 옅어지는 비대칭 파동 (중앙 뭉침 방지)
+  float ribbonSpan = smoothstep(0.12, 0.72, 0.5 + 0.5 * sin(u * (freqA * 0.92) - uTime * 0.08 + seed * 2.2));
+  return verticalProfile * curtainFolds * mix(0.32, 1.0, ribbonSpan);
+}
+
 void main() {
   float u = vUv.x;
   float v = vUv.y;
 
-  // 2중 물결치는 오로라 커튼 수직 광선 + 수평 파동
-  float wave1 = sin(u * 9.5 + uTime * 0.34) * 0.085 + cos(u * 17.0 - uTime * 0.24) * 0.045;
-  float wave2 = sin(u * 14.0 - uTime * 0.42 + 1.7) * 0.070 + cos(u * 23.0 + uTime * 0.28) * 0.032;
+  // 3겹 다중 오로라 커튼 리본: 산맥 능선 위 밤하늘 가시 대역에 서로 다른 고도·위상으로 흐르는 3줄기 커튼
+  float c1 = auroraCurtain(u, v, 0.14, 0.50, 12.0, 23.0, 0.20, 0.5);
+  float c2 = auroraCurtain(u, v, 0.27, 0.46, 16.0, 29.0, -0.17, 2.7);
+  float c3 = auroraCurtain(u, v, 0.39, 0.42, 10.0, 21.0, 0.14, 5.1);
 
-  float y1 = clamp(v + wave1, 0.0, 1.0);
-  float y2 = clamp(v + wave2 - 0.10, 0.0, 1.0);
+  float edgeFade = smoothstep(0.0, 0.10, u) * smoothstep(1.0, 0.90, u);
+  c1 *= edgeFade;
+  c2 *= edgeFade * 0.86;
+  c3 *= edgeFade * 0.68;
 
-  float rays1 = 0.55 + 0.45 * sin(u * 44.0 + sin(u * 11.0 + uTime * 0.48) * 2.8 + uTime * 0.65);
-  float rays2 = 0.50 + 0.50 * sin(u * 68.0 - sin(u * 15.0 - uTime * 0.38) * 2.4 - uTime * 0.52);
-  float fineStreaks = 0.72 + 0.28 * sin(u * 125.0 + uTime * 0.9);
-
-  float band1 = smoothstep(0.04, 0.22, y1) * smoothstep(0.96, 0.24, y1) * pow(rays1, 1.35);
-  float band2 = smoothstep(0.06, 0.26, y2) * smoothstep(0.94, 0.30, y2) * pow(rays2, 1.55) * 0.72;
-  float edgeFade = smoothstep(0.0, 0.16, u) * smoothstep(1.0, 0.84, u);
-
-  float intensity = (band1 + band2) * fineStreaks * edgeFade;
-  float alpha = intensity * uAlpha * 0.66;
+  float total = c1 + c2 + c3;
+  float alpha = total * uAlpha * 0.72;
   if (alpha < 0.004) discard;
 
-  // 에메랄드 그린(하단 발광) → 루미너스 시안(중단) → 보라/라벤더(상단 너울)
-  vec3 cEmerald = vec3(0.14, 0.96, 0.58);
-  vec3 cCyan = vec3(0.18, 0.82, 0.98);
-  vec3 cViolet = vec3(0.64, 0.30, 0.96);
-  vec3 col1 = mix(cEmerald, cCyan, smoothstep(0.12, 0.52, y1));
-  col1 = mix(col1, cViolet, smoothstep(0.46, 0.88, y1));
-  vec3 col2 = mix(cCyan, cViolet, smoothstep(0.16, 0.82, y2));
-  vec3 col = mix(col1, col2, band2 / max(0.001, band1 + band2));
-  // 하단 커튼 엣지 밝은 에메랄드-골드 코어 리프트
-  float lowerCore = smoothstep(0.28, 0.08, y1) * smoothstep(0.03, 0.14, y1) * rays1;
-  col += vec3(0.32, 0.98, 0.72) * lowerCore * 0.45;
+  // 은은한 민트-에메랄드(하단 커튼 테두리) → 아쿠아 시안(중단) → 파스텔 라벤더-바이올렛(상단 너울)
+  vec3 cMint     = vec3(0.24, 0.92, 0.70);
+  vec3 cAqua     = vec3(0.22, 0.78, 0.94);
+  vec3 cLavender = vec3(0.62, 0.40, 0.92);
 
-  fragColor = vec4(col * 1.25, clamp(alpha, 0.0, 0.85));
+  vec3 col1 = mix(cMint, cAqua, smoothstep(0.14, 0.48, v));
+  col1 = mix(col1, cLavender, smoothstep(0.42, 0.78, v));
+
+  vec3 col2 = mix(vec3(0.26, 0.86, 0.80), cLavender, smoothstep(0.26, 0.76, v));
+  vec3 col3 = mix(cAqua, vec3(0.70, 0.48, 0.96), smoothstep(0.36, 0.84, v));
+
+  vec3 col = (col1 * c1 + col2 * c2 + col3 * c3) / max(0.001, total);
+
+  // 각 커튼의 하단 엣지에만 은은한 민트-시안 광선 리프트 부여
+  float rimLift = smoothstep(0.36, 0.14, v) * c1 + smoothstep(0.48, 0.26, v) * c2 * 0.6;
+  col += vec3(0.20, 0.78, 0.60) * rimLift * 0.28;
+
+  fragColor = vec4(col * 1.14, clamp(alpha, 0.0, 0.72));
 ${GLSL3_TONEMAP_AND_COLORSPACE}
 }
 `;
@@ -792,26 +828,26 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
     const ctx = canvas.getContext("2d");
     if (ctx) {
       ctx.clearRect(0, 0, 32, 128);
-      // 텍스처 폭을 넉넉히 채우고 밉맵 감쇠를 꺼서 가느다란 빗줄기가 원거리에서도 소실되지 않게 유지
+      // 지브리풍 은은한 빗줄기: 불투명한 흰 막대 대신 얇고 반투명한 물결 실선 + 부드러운 상하 테이퍼
       const halo = ctx.createLinearGradient(0, 0, 0, 128);
-      halo.addColorStop(0.0, "rgba(186, 220, 248, 0.0)");
-      halo.addColorStop(0.28, "rgba(196, 226, 250, 0.42)");
-      halo.addColorStop(0.76, "rgba(220, 240, 255, 0.58)");
-      halo.addColorStop(1.0, "rgba(220, 240, 255, 0.0)");
+      halo.addColorStop(0.0, "rgba(184, 218, 244, 0.0)");
+      halo.addColorStop(0.32, "rgba(196, 226, 248, 0.18)");
+      halo.addColorStop(0.76, "rgba(216, 238, 254, 0.28)");
+      halo.addColorStop(1.0, "rgba(216, 238, 254, 0.0)");
       ctx.fillStyle = halo;
       ctx.beginPath();
-      ctx.ellipse(16, 66, 11.2, 59, 0, 0, Math.PI * 2);
+      ctx.ellipse(16, 66, 4.8, 58, 0, 0, Math.PI * 2);
       ctx.fill();
 
       const grad = ctx.createLinearGradient(0, 0, 0, 128);
-      grad.addColorStop(0.0, "rgba(210, 235, 255, 0.0)");
-      grad.addColorStop(0.18, "rgba(220, 240, 255, 0.72)");
-      grad.addColorStop(0.72, "rgba(244, 251, 255, 0.98)");
-      grad.addColorStop(0.92, "rgba(255, 255, 255, 0.94)");
-      grad.addColorStop(1.0, "rgba(255, 255, 255, 0.0)");
+      grad.addColorStop(0.0, "rgba(208, 234, 254, 0.0)");
+      grad.addColorStop(0.22, "rgba(220, 240, 255, 0.48)");
+      grad.addColorStop(0.76, "rgba(238, 249, 255, 0.78)");
+      grad.addColorStop(0.92, "rgba(246, 252, 255, 0.66)");
+      grad.addColorStop(1.0, "rgba(246, 252, 255, 0.0)");
       ctx.fillStyle = grad;
       ctx.beginPath();
-      ctx.ellipse(16, 66, 6.8, 60, 0, 0, Math.PI * 2);
+      ctx.ellipse(16, 66, 2.4, 59, 0, 0, Math.PI * 2);
       ctx.fill();
     }
     const tex = new CanvasTexture(canvas);
@@ -942,19 +978,19 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
     const ctx = canvas.getContext("2d");
     if (ctx) {
       ctx.clearRect(0, 0, 64, 64);
-      // 외곽 부드러운 파문 링
-      const outer = ctx.createRadialGradient(32, 32, 16, 32, 32, 30);
-      outer.addColorStop(0.0, "rgba(225, 244, 255, 0)");
-      outer.addColorStop(0.45, "rgba(232, 247, 255, 0.88)");
-      outer.addColorStop(0.72, "rgba(210, 238, 255, 0.42)");
-      outer.addColorStop(1.0, "rgba(210, 238, 255, 0)");
+      // 초원·돌바닥 위에 튀지 않고 잔잔하게 스며드는 얇은 수면 파문 링
+      const outer = ctx.createRadialGradient(32, 32, 19, 32, 32, 30);
+      outer.addColorStop(0.0, "rgba(212, 236, 250, 0)");
+      outer.addColorStop(0.46, "rgba(222, 242, 254, 0.60)");
+      outer.addColorStop(0.74, "rgba(202, 232, 248, 0.26)");
+      outer.addColorStop(1.0, "rgba(202, 232, 248, 0)");
       ctx.fillStyle = outer;
       ctx.fillRect(0, 0, 64, 64);
-      // 중심 미세 스플래시 반짝임
-      const inner = ctx.createRadialGradient(32, 32, 0, 32, 32, 11);
-      inner.addColorStop(0.0, "rgba(248, 252, 255, 0.65)");
-      inner.addColorStop(0.6, "rgba(225, 245, 255, 0.18)");
-      inner.addColorStop(1.0, "rgba(225, 245, 255, 0)");
+      // 중심 미세 물방울 번짐
+      const inner = ctx.createRadialGradient(32, 32, 0, 32, 32, 8);
+      inner.addColorStop(0.0, "rgba(236, 248, 255, 0.32)");
+      inner.addColorStop(0.6, "rgba(214, 238, 252, 0.10)");
+      inner.addColorStop(1.0, "rgba(214, 238, 252, 0)");
       ctx.fillStyle = inner;
       ctx.fillRect(0, 0, 64, 64);
     }
@@ -962,13 +998,13 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
     tex.needsUpdate = true;
     return tex;
   })();
-  const rainRippleGeo = new PlaneGeometry(0.56, 0.56);
+  const rainRippleGeo = new PlaneGeometry(0.48, 0.48);
   rainRippleGeo.rotateX(-Math.PI / 2);
   const rainRippleMat = new MeshBasicMaterial({
-    color: 0xe6f6ff,
+    color: 0xd8eefc,
     map: rainRippleTex,
     transparent: true,
-    opacity: 0.62,
+    opacity: 0.38,
     depthWrite: false,
     side: DoubleSide,
   });
@@ -1017,12 +1053,12 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   const applyWeatherPalette = (mode: WorldWeatherMode) => {
     if (mode === "clear") return;
     const sakuraCols = [0xffc4de, 0xffd7e9, 0xffeef6, 0xfdb2d5] as const;
-    const rainCols = [0xdaf0ff, 0xc4e2fa, 0xf0f8ff, 0xcce6fc] as const;
+    const rainCols = [0xcce6f8, 0xb8daf2, 0xdceefa, 0xc2e0f5] as const;
     const snowCols = [0xffffff, 0xf2f8ff, 0xe8f3ff, 0xf7fbff] as const;
     const palette = mode === "sakura" ? sakuraCols : mode === "rain" ? rainCols : snowCols;
     weatherInstanced.geometry = mode === "sakura" ? petalWeatherGeo : billboardWeatherGeo;
     weatherMat.map = mode === "sakura" ? sakuraTex : mode === "rain" ? rainTex : snowTex;
-    weatherMat.opacity = mode === "rain" ? 0.78 : mode === "sakura" ? 0.96 : 0.78;
+    weatherMat.opacity = mode === "rain" ? 0.60 : mode === "sakura" ? 0.96 : 0.78;
     for (let i = 0; i < MAX_WEATHER_PARTICLES; i += 1) {
       wColor.setHex(palette[i % palette.length]!);
       weatherInstanced.setColorAt(i, wColor);
@@ -1057,8 +1093,8 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   let rainbowAge = 0;
   let rainbowDuration = 0;
 
-  // 밤하늘 북쪽~동서 넓은 방위각 상공(반경 420..460m) 물결치는 GLSL3 오로라 커튼 (176m 전역 어디서나 원경 감상)
-  const auroraGeo = new CylinderGeometry(420, 460, 170, 84, 6, true, Math.PI * 0.28, Math.PI * 1.44);
+  // 밤하늘 북쪽~동서 넓은 방위각 상공(반경 415..465m) 물결치는 GLSL3 다중 커튼 오로라 리본 (176m 전역 어디서나 원경 감상)
+  const auroraGeo = new CylinderGeometry(415, 465, 156, 128, 12, true, Math.PI * 0.22, Math.PI * 1.56);
   const auroraMat = new ShaderMaterial({
     glslVersion: GLSL3,
     transparent: true,
@@ -1074,7 +1110,7 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
     fragmentShader: AURORA_FRAGMENT,
   });
   const auroraMesh = new Mesh(auroraGeo, auroraMat);
-  auroraMesh.position.set(0, 120, 0);
+  auroraMesh.position.set(0, 112, 0);
   auroraMesh.frustumCulled = false;
   auroraMesh.renderOrder = 1;
   auroraMesh.visible = false;
@@ -1506,10 +1542,10 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
             wx = worldX - Math.round((worldX - cx) / wrapSpan) * wrapSpan;
             wz = worldZ - Math.round((worldZ - cz) / wrapSpan) * wrapSpan;
             const yawToCam = Math.atan2(camX - wx, camZ - wz);
-            wEuler.set(0.03, yawToCam, -0.095, "YXZ");
+            wEuler.set(0.03, yawToCam, -0.125, "YXZ");
             wQuat.setFromEuler(wEuler);
-            const dropW = s.layer === 0 ? 0.046 : s.layer === 1 ? 0.060 : 0.074;
-            const dropH = s.layer === 0 ? 0.96 : s.layer === 1 ? 1.24 : 1.52;
+            const dropW = s.layer === 0 ? 0.022 : s.layer === 1 ? 0.028 : 0.035;
+            const dropH = s.layer === 0 ? 0.84 : s.layer === 1 ? 1.08 : 1.34;
             wScale.set(dropW * s.size, dropH * s.size, 1);
           } else if (currentWeather === "sakura") {
             const fall = elapsed * 1.15 * s.speed;
@@ -1548,13 +1584,16 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
             const flakeSc = baseFlake * s.size;
             wScale.set(flakeSc, flakeSc, 1);
           }
-          // 카메라 렌즈 직전(1.8m~3.4m)을 스치는 입자는 부드럽게 축소·페이드해 시야 가림 방지
+          // 카메라 렌즈 직전을 스치는 입자는 부드럽게 축소·페이드해 시야 가림 방지 (비는 더 넓은 근거리 보호 구간 적용)
           const dCamX = wx - camX;
           const dCamY = wy - camY;
           const dCamZ = wz - camZ;
           const camDistSq = dCamX * dCamX + dCamY * dCamY + dCamZ * dCamZ;
-          if (camDistSq < 11.56) {
-            const nearFade = smoothstep01((Math.sqrt(camDistSq) - 1.8) / 1.6);
+          const nearCutSq = currentWeather === "rain" ? 21.16 : 11.56;
+          if (camDistSq < nearCutSq) {
+            const nearMin = currentWeather === "rain" ? 2.2 : 1.8;
+            const nearRange = currentWeather === "rain" ? 2.4 : 1.6;
+            const nearFade = smoothstep01((Math.sqrt(camDistSq) - nearMin) / nearRange);
             wScale.multiplyScalar(nearFade);
           }
           wPos.set(wx, wy, wz);
@@ -1583,14 +1622,14 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
             const wx = rx - Math.round((rx - cx) / rippleSpan) * rippleSpan;
             const wz = rz - Math.round((rz - cz) / rippleSpan) * rippleSpan;
             const env = Math.sin(cycle * Math.PI);
-            const rScale = (0.36 + cycle * 1.55) * (env > 0.05 ? 1 : 0.001);
+            const rScale = (0.28 + cycle * 1.12) * Math.min(1, env * 2.2);
             const rGroundY = Math.max(0.05, sampleGroundHeight(wx, wz));
-            wPos.set(wx, rGroundY + 0.068, wz);
+            wPos.set(wx, rGroundY + 0.062, wz);
             wScale.set(rScale, 1, rScale);
             wMat4.compose(wPos, wQuat, wScale);
             rainRippleInst.setMatrixAt(i, wMat4);
           }
-          rainRippleMat.opacity = 0.60 * (1.0 - night * 0.16);
+          rainRippleMat.opacity = 0.36 * (1.0 - night * 0.14);
           rainRippleInst.instanceMatrix.needsUpdate = true;
         }
       } else {
