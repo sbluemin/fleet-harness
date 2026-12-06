@@ -41,6 +41,13 @@
 .taskforce-picker-search::placeholder { color: var(--text-tertiary); }
 .taskforce-picker-search:focus-visible { outline: none; }
 .taskforce-picker-list { max-height: 194px; overflow-y: auto; padding: 5px; }
+.taskforce-picker-groups { padding: 6px 8px; border-bottom: 1px solid var(--hairline); display: grid; gap: 5px; }
+.taskforce-picker-groups-label { font-size: var(--t-2xs); font-weight: var(--weight-medium); color: var(--text-tertiary); padding: 0 3px; }
+.taskforce-picker-groups-list { display: flex; flex-wrap: wrap; gap: 4px; max-height: 84px; overflow-y: auto; }
+.taskforce-picker-group-btn { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-height: 24px; padding: 2px 8px; border: 1px solid var(--hairline); border-radius: var(--radius-pill); background: transparent; color: var(--text-primary); font: inherit; font-size: var(--t-xs); cursor: pointer; }
+.taskforce-picker-group-btn:hover { background: var(--wash-hover); }
+.taskforce-picker-group-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.taskforce-picker-group-count { flex-shrink: 0; color: var(--text-secondary); font-size: var(--t-2xs); font-weight: var(--weight-medium); }
 .taskforce-picker-option { display: flex; width: 100%; min-height: 46px; align-items: center; gap: 12px; padding: 4px 12px 4px 11px; border: 0; border-radius: 10px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .taskforce-picker-option[data-active="true"], .taskforce-picker-option:hover { background: var(--wash-hover); }
 .taskforce-picker-empty { display: flex; min-height: 46px; align-items: center; margin: 0; padding: 4px 11px; color: var(--text-tertiary); font-size: var(--t-sm); }

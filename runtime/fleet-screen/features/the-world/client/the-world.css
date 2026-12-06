@@ -13682,6 +13682,16 @@ html[data-window-drag="true"] .the-world-root :is(
   flex-wrap: wrap;
 }
 
+.the-world-roundtable-actions .the-world-primary-action {
+  gap: 6px;
+  min-height: 34px;
+  height: auto;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+}
+
 .the-world-secondary-action {
   display: inline-flex;
   align-items: center;
@@ -19878,7 +19888,8 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root .the-world-wr-atlas-main {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
   padding: 6px 8px;
 }
 
@@ -19914,8 +19925,24 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root .the-world-wr-atlas-actions {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 5px;
   flex: 0 0 auto;
+}
+
+.the-world-root .the-world-wr-commodore-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin-bottom: 6px;
+}
+
+.the-world-root .the-world-wr-commodore-search {
+  flex: 1 1 180px;
+  max-width: 280px;
 }
 
 .the-world-root .the-world-wr-atlas-btn {
@@ -21011,6 +21038,21 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-root .the-world-roundtable-empty-desc {
   color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-roundtable-preview {
+  color: var(--world-hud-ink);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-roundtable-actions .the-world-primary-action {
+  background: color-mix(in oklch, var(--mongle-amber) 24%, var(--world-read-card));
+  border: 1px solid color-mix(in oklch, var(--mongle-amber) 56%, var(--world-read-border));
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-roundtable-actions .the-world-primary-action:hover:not(:disabled) {
+  background: color-mix(in oklch, var(--mongle-amber) 34%, var(--world-read-card-hover));
+  border-color: color-mix(in oklch, var(--mongle-amber) 74%, var(--world-read-border));
 }
 
 .the-world-root .the-world-roundtable-badge,

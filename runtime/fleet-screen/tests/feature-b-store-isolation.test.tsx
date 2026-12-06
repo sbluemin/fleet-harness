@@ -652,6 +652,15 @@ describe("feature-b (다) store multi-server isolation", () => {
     expect(host.querySelector<HTMLElement>('[role="textbox"]')?.textContent).toBe("Alpha unsent draft");
     expect(host.innerHTML).toContain("alpha.png");
     expect(host.innerHTML).not.toContain("beta.png");
+
+    // Preserve-existing quote appends after the unsent draft without overwriting it
+    await act(async () => {
+      fillCommodoreComposerDraft("theater-shared", "[Quote] Memory summary\n", { preserveExisting: true });
+      await Promise.resolve();
+    });
+    const combined = host.querySelector<HTMLElement>('[role="textbox"]')?.textContent ?? "";
+    expect(combined).toContain("Alpha unsent draft");
+    expect(combined).toContain("[Quote] Memory summary");
   });
 
   it("retains settings:global per server, immediately re-applies document fonts/shortcuts/theme on switch, and isolates in-flight saves", async () => {

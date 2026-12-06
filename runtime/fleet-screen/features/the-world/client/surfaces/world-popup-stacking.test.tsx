@@ -444,7 +444,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       }
 
       act(() => { root!.render(wrap(<WarRoomHarness />)); });
-      const broadcastInput = mountNode!.querySelector<HTMLInputElement>(".the-world-war-room input")!;
+      const broadcastInput = mountNode!.querySelector<HTMLInputElement>(".the-world-war-room .the-world-wr-broadcast-input")!;
       expect(broadcastInput).not.toBeNull();
       setInputValue(broadcastInput, "All hands");
       act(() => { broadcastInput.focus(); });
@@ -1264,7 +1264,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         );
       }
       act(() => { root!.render(wrap(<WarRoomDismissHarness />)); });
-      const wrInput = mountNode!.querySelector<HTMLInputElement>(".the-world-war-room input")!;
+      const wrInput = mountNode!.querySelector<HTMLInputElement>(".the-world-war-room .the-world-wr-broadcast-input")!;
       setInputValue(wrInput, "All hands");
       act(() => { wrInput.focus(); });
       act(() => { getController()!.dismissAllLayers(); });

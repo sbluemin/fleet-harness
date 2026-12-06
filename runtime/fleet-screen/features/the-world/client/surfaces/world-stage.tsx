@@ -868,13 +868,25 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const handleCreateTaskforceFromRoundtable = useCallback(() => {
     closeRoundtable();
     if (deps.openCreateTaskforce) {
+      const tNow = getWorldT(deps.commodore.language());
+      const memberGroups = aggregateWorldTheaters(snapshot.villages).sharedTheaters.map((shared) => ({
+        id: shared.theaterId,
+        label: shared.label,
+        memberIds: shared.owners.map((owner) => owner.commodoreId),
+      }));
       deps.openCreateTaskforce({
+        ...(memberGroups.length > 0
+          ? {
+              memberGroups,
+              memberGroupsLabel: tNow("theWorld.warRoom.targetSharedGroupLabel"),
+            }
+          : {}),
         onCreated: (createdId) => {
           openRoundtableMeeting(createdId);
         },
       });
     }
-  }, [deps]);
+  }, [deps, snapshot.villages]);
 
   const LANDING_DRAWER_BEAT_MS = 180;
   const pendingDiveArrivalRef = useRef<{
@@ -3881,16 +3893,32 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     const tNow = getWorldT(deps.commodore.language());
     const memberIds = sharedTheater.owners.map((owner) => owner.commodoreId);
     if (memberIds.length < 2) return;
+    const memberGroups = aggregateWorldTheaters(snapshot.villages).sharedTheaters.map((shared) => ({
+      id: shared.theaterId,
+      label: shared.label,
+      memberIds: shared.owners.map((owner) => owner.commodoreId),
+    }));
     selectDistrict(null);
     deps.openCreateTaskforce({
       preselectedMembers: memberIds,
       initialName: tNow("theWorld.district.sharedRoundtableDefaultName", { name: sharedTheater.label }),
       initialTopic: tNow("theWorld.district.sharedRoundtableDefaultTopic", { name: sharedTheater.label }),
+      ...(memberGroups.length > 0
+        ? {
+            memberGroups,
+            memberGroupsLabel: tNow("theWorld.warRoom.targetSharedGroupLabel"),
+          }
+        : {}),
       onCreated: (createdId) => {
         openRoundtableMeeting(createdId);
       },
     });
-  }, [deps]);
+  }, [deps, snapshot.villages]);
+
+  const handleOpenCoOwnerRoundtableFromWarRoom = useCallback((sharedTheater: WorldUniqueTheaterEntry) => {
+    closeWarRoom();
+    handleOpenCoOwnerRoundtable(sharedTheater);
+  }, [handleOpenCoOwnerRoundtable]);
 
   const districtLinkedObjectives = useMemo<readonly WorldDistrictLinkedObjective[]>(() => {
     if (!selectedDistrict || selectedDistrict.linkedObjectiveIds.length === 0) return [];
@@ -6061,6 +6089,11 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onVisitWindmill={handleVisitWindmill}
               onVisitDistrict={handleWarpToDistrict}
               onToggleSharedArc={handleToggleSharedArc}
+              onOpenCoOwnerRoundtable={
+                deps.openCreateTaskforce && (deps.isTaskforceEnabled?.() ?? true)
+                  ? handleOpenCoOwnerRoundtableFromWarRoom
+                  : undefined
+              }
               onChatVillage={handleChatVillageFromWarRoom}
               onQuoteToCommodore={handleQuoteToCommodore}
               onConsolidationTriggered={handleMemoryConsolidationTriggered}
