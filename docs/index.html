@@ -1,453 +1,811 @@
-<!DOCTYPE html>
-<html lang="en" data-lang="en">
+<!doctype html>
+<html lang="en" data-type="software" data-radius="sharp" data-ground="sage" data-buttons="arrow" data-motion>
 <head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Fleet — run a fleet of coding agents from one quiet console</title>
-<meta name="description" content="Fleet hands your work to Commodores, whose Commanders and members carry it out on every frontier model through Claude Code, while you stay in charge from the desktop or your phone." />
-<meta name="theme-color" content="#0b0e13" />
-<meta property="og:type" content="website" />
-<meta property="og:title" content="Fleet — run a fleet of coding agents from one quiet console" />
-<meta property="og:description" content="Commodores run the work, objectives finish on their own, TaskForces decide together, and every frontier model runs behind Claude Code." />
-<meta property="og:image" content="https://sbluemin.github.io/fleet-harness/assets/og.jpg" />
-<meta name="twitter:card" content="summary_large_image" />
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='2' y='2' width='60' height='60' rx='14' fill='%23f6f5f2' stroke='%23d4d0c7' stroke-width='1.5'/%3E%3Cpath d='M18.25 14.5H48.25L43.25 20L48.25 25.5H26V45.75L18.25 50Z' fill='%2312151b'/%3E%3Cpath d='M29 29.5H44.5L40.5 38H29Z' fill='%23a07a36'/%3E%3C/svg%3E" />
-<link rel="preconnect" href="https://fonts.googleapis.com" />
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&family=Newsreader:ital,opsz,wght@1,6..72,400&display=swap" />
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Fleet: multi-agent coding console on your machine</title>
+<meta name="description" content="Delegate coding objectives to standing Commodores on Claude Agent SDK and Antigravity CLI, from desktop, 3D World, browser, or phone.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Fleet: multi-agent coding console on your machine">
+<meta property="og:description" content="Commodores run objectives, TaskForces decide together, Desktop Companion overlays approve work, and dual runtimes stay local on your machine.">
+<meta property="og:image" content="https://sbluemin.github.io/fleet-harness/assets/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='2' y='2' width='60' height='60' rx='10' fill='%23ffffff' stroke='%23111111' stroke-width='2'/%3E%3Cpath d='M18.25 14.5H48.25L43.25 20L48.25 25.5H26V45.75L18.25 50Z' fill='%23111111'/%3E%3Cpath d='M29 29.5H44.5L40.5 38H29Z' fill='%231a4be0'/%3E%3C/svg%3E" type="image/svg+xml">
+<meta name="theme-color" content="#ffffff">
+<link rel="canonical" href="https://sbluemin.github.io/fleet-harness/">
+<meta name="site-kind" content="software">
+<meta name="page-type" content="software">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@400..700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/kit/system.css">
+<link rel="stylesheet" href="assets/kit/ui/cards.css">
+<link rel="stylesheet" href="assets/kit/motion/motion.css">
+<link rel="stylesheet" href="assets/kit/backgrounds/backgrounds.css">
+<link rel="stylesheet" href="assets/kit/layout/layout.css">
+<link rel="stylesheet" href="assets/kit/icons/icon.css">
+<!-- <html lang="en" data-radius="sharp">; keep this <style> after the links: layout.css resets --ly-scale -->
 <style>
-/* Fleet project page.
-   The page borrows the product's dark theme: a blue-black ground, warm pearl text,
-   brass for what is chosen and sea-glass for what is alive. One accent does the talking. */
 :root {
-  color-scheme: dark;
-  --ink: #0b0e13;
-  --hull: #131821;
-  --line: rgba(233, 230, 223, .08);
-  --line-2: rgba(233, 230, 223, .15);
-  --text: #ece8e0;
-  --text-2: #b8b5ad;
-  --muted: #80837f;
-  --brass: #cfb27a;
-  --brass-soft: rgba(207, 178, 122, .13);
-  --sea: #8ccfc5;
-  --sea-soft: rgba(140, 207, 197, .14);
-
-  --sans: "Geist", "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --serif: "Newsreader", "Iowan Old Style", Georgia, serif;
-  --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
-
-  --shell: 1120px;
-  --gutter: 24px;
-  --ease: cubic-bezier(.22, 1, .36, 1);
-}
-[data-lang="ko"] body { --sans: "Pretendard Variable", Pretendard, "Geist", -apple-system, sans-serif; }
-
-*, *::before, *::after { box-sizing: border-box; }
-html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
-body {
-  margin: 0; background: var(--ink); color: var(--text-2);
-  font: 400 16px/1.65 var(--sans); letter-spacing: -0.005em;
-  -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
-  overflow-x: hidden;
-}
-[data-lang="ko"] body { word-break: keep-all; line-height: 1.75; }
-img { display: block; max-width: 100%; height: auto; }
-a { color: inherit; text-decoration: none; }
-p { margin: 0; }
-h1, h2, h3 { margin: 0; color: var(--text); font-weight: 500; }
-::selection { background: var(--brass-soft); color: var(--text); }
-:focus-visible { outline: 2px solid var(--brass); outline-offset: 3px; border-radius: 6px; }
-code { font: 500 .9em var(--mono); color: var(--text); }
-
-/* Language: every bilingual element carries lang, and only the active one is rendered. */
-[data-lang="en"] [lang="ko"], [data-lang="ko"] [lang="en"] { display: none !important; }
-
-.shell { width: 100%; max-width: calc(var(--shell) + var(--gutter) * 2); margin: 0 auto; padding: 0 var(--gutter); }
-@media (max-width: 520px) { :root { --gutter: 16px; } }
-
-/* ─── Top bar ─── */
-.top {
-  position: sticky; top: 0; z-index: 30;
-  background: rgba(11, 14, 19, .72);
-  backdrop-filter: saturate(140%) blur(14px); -webkit-backdrop-filter: saturate(140%) blur(14px);
-  border-bottom: 1px solid transparent; transition: border-color .3s var(--ease);
-}
-.top.scrolled { border-bottom-color: var(--line); }
-.top .shell { display: flex; align-items: center; gap: 28px; height: 60px; }
-.mark { display: inline-flex; align-items: center; gap: 10px; color: var(--text); font-weight: 600; letter-spacing: -0.01em; }
-.mark svg { width: 20px; height: 20px; }
-.top-end { margin-left: auto; display: flex; align-items: center; gap: 10px; }
-.lang {
-  font: 500 12px/1 var(--mono); color: var(--muted); background: none; cursor: pointer;
-  border: 1px solid var(--line-2); border-radius: 999px; padding: 7px 11px;
-  transition: color .2s var(--ease), border-color .2s var(--ease);
-}
-.lang:hover { color: var(--text); border-color: var(--muted); }
-.gh {
-  display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 500;
-  color: var(--ink); background: var(--text); border-radius: 999px; padding: 7px 14px;
-  transition: background .2s var(--ease);
-}
-.gh:hover { background: #fff; }
-.gh svg { width: 15px; height: 15px; }
-
-/* ─── Hero ─── */
-.hero { position: relative; padding: 88px 0 0; }
-.hero::before {
-  content: ""; position: absolute; inset: -60px 0 auto; height: 720px; z-index: -1; pointer-events: none;
-  background:
-    radial-gradient(640px 320px at 78% 30%, rgba(140, 207, 197, .07), transparent 70%),
-    radial-gradient(760px 380px at 18% 10%, rgba(207, 178, 122, .06), transparent 70%);
-}
-.hero-copy { max-width: 760px; }
-.eyebrow {
-  display: inline-flex; align-items: center; gap: 10px;
-  font: 500 12px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted);
-}
-.eyebrow i { width: 6px; height: 6px; border-radius: 50%; background: var(--sea); box-shadow: 0 0 0 3px var(--sea-soft); }
-.display {
-  margin-top: 22px;
-  font-size: clamp(40px, 6vw, 72px); line-height: 1.04; letter-spacing: -0.045em; font-weight: 500;
-  color: var(--text); text-wrap: balance;
-}
-.display em, .h2 em { font-family: var(--serif); font-style: italic; font-weight: 400; color: var(--brass); letter-spacing: -0.02em; }
-[data-lang="ko"] .display { font-size: clamp(34px, 5vw, 60px); letter-spacing: -0.04em; line-height: 1.16; font-weight: 600; }
-[data-lang="ko"] .display em, [data-lang="ko"] .h2 em { font-family: inherit; font-style: normal; font-weight: inherit; letter-spacing: inherit; }
-.lede { margin-top: 24px; max-width: 36em; font-size: 17.5px; color: var(--text-2); text-wrap: pretty; }
-
-.install {
-  margin-top: 34px; max-width: 560px;
-  border: 1px solid var(--line-2); border-radius: 14px; background: rgba(255,255,255,.015);
-  font: 400 14px/1 var(--mono); color: var(--text);
-}
-.install-row { display: flex; align-items: center; gap: 12px; padding: 14px 14px 14px 18px; }
-.install-row + .install-row { border-top: 1px solid var(--line); }
-.install-row .p { color: var(--muted); user-select: none; }
-.install-row code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; font: inherit; scrollbar-width: none; }
-.install-row code::-webkit-scrollbar { display: none; }
-.copy {
-  flex: none; font: 500 11.5px/1 var(--mono); color: var(--muted); background: none; cursor: pointer;
-  border: 1px solid var(--line-2); border-radius: 8px; padding: 7px 9px; transition: color .2s, border-color .2s;
-}
-.copy:hover { color: var(--text); border-color: var(--muted); }
-.copy.done { color: var(--sea); border-color: rgba(140,207,197,.4); }
-.req { margin-top: 14px; font-size: 13.5px; color: var(--muted); }
-
-.cta { margin-top: 30px; display: flex; flex-wrap: wrap; gap: 12px; }
-.btn {
-  display: inline-flex; align-items: center; gap: 8px; font-size: 14.5px; font-weight: 500;
-  border-radius: 999px; padding: 11px 20px; transition: background .2s var(--ease), border-color .2s var(--ease), color .2s var(--ease);
-}
-.btn-solid { background: var(--brass); color: #16130c; }
-.btn-solid:hover { background: #dcc28f; }
-.btn-line { border: 1px solid var(--line-2); color: var(--text); }
-.btn-line:hover { border-color: var(--muted); }
-.btn .arr { transition: transform .2s var(--ease); }
-.btn:hover .arr { transform: translateX(3px); }
-
-/* ─── Figures ─── */
-.frame {
-  position: relative; border-radius: 16px; overflow: hidden;
-  border: 1px solid var(--line-2); background: var(--hull);
-  box-shadow: 0 40px 120px -50px rgba(0,0,0,.9), 0 0 0 1px rgba(0,0,0,.4);
-}
-figure { margin: 0; }
-.hero-shot { margin-top: 72px; position: relative; }
-.hero-shot::before {
-  content: ""; position: absolute; left: 8%; right: 8%; top: -1px; height: 1px; z-index: 2;
-  background: linear-gradient(90deg, transparent, rgba(207,178,122,.55), transparent);
-}
-figcaption { margin-top: 14px; font-size: 13px; color: var(--muted); max-width: 62em; }
-
-/* ─── Features ─── */
-.sec { padding: 120px 0 0; scroll-margin-top: 40px; }
-.kicker { font: 500 12px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
-.kicker b { color: var(--brass); font-weight: 500; margin-right: 10px; }
-.h2 { margin-top: 16px; font-size: clamp(28px, 3.6vw, 42px); line-height: 1.1; letter-spacing: -0.035em; text-wrap: balance; }
-[data-lang="ko"] .h2 { line-height: 1.24; letter-spacing: -0.03em; font-weight: 600; }
-.feature p.body { margin-top: 18px; font-size: 16.5px; max-width: 38em; text-wrap: pretty; }
-.feature .shot { margin-top: 44px; }
-
-.anywhere { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 320px); gap: 56px; align-items: center; }
-.anywhere .frame { border-radius: 28px; max-width: 320px; margin: 0 auto; }
-@media (max-width: 860px) { .anywhere { grid-template-columns: minmax(0, 1fr); gap: 40px; } }
-.facts { margin-top: 24px; display: grid; gap: 10px; padding: 0; list-style: none; }
-.facts li { font-size: 15px; padding-left: 18px; position: relative; }
-.facts li::before { content: ""; position: absolute; left: 0; top: .78em; width: 8px; height: 1px; background: var(--brass); }
-
-/* Closer */
-.closer { margin-top: 140px; padding: 76px 0 84px; border-top: 1px solid var(--line); text-align: center; position: relative; }
-.closer::before { content: ""; position: absolute; left: 50%; top: -1px; width: 220px; height: 1px; transform: translateX(-50%); background: linear-gradient(90deg, transparent, var(--brass), transparent); }
-.closer .h2 { margin: 0 auto; max-width: 22em; }
-.closer .install { margin: 34px auto 0; text-align: left; }
-.links { margin-top: 40px; display: flex; flex-wrap: wrap; justify-content: center; gap: 10px 26px; font-size: 14px; }
-.links a { color: var(--muted); transition: color .2s; }
-.links a:hover { color: var(--text); }
-footer { border-top: 1px solid var(--line); }
-footer .shell { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; padding-top: 24px; padding-bottom: 36px; font: 400 12.5px/1.5 var(--mono); color: var(--muted); }
-
-/* Reveal */
-.rv { opacity: 0; transform: translateY(14px); transition: opacity .8s var(--ease), transform .8s var(--ease); }
-.rv.in { opacity: 1; transform: none; }
-.no-js .rv { opacity: 1; transform: none; }
-@media (prefers-reduced-motion: reduce) {
-  html { scroll-behavior: auto; }
-  .rv { opacity: 1; transform: none; transition: none; }
+  --p-bg: #ffffff; --p-surface: #f4f4f4; --p-ink: #111111; --p-muted: #6b6b6b;
+  --p-accent: #1a4be0; --p-accent-ink: #ffffff; --p-action: #1a4be0; --p-action-ink: #ffffff;
+  --p-inv-bg: #111111; --p-inv-surface: #1e1e1e; --p-inv-ink: #ffffff; --p-inv-muted: #9a9a9a;
+  --p-inv-accent: #ffffff; --p-inv-accent-ink: #111111; --p-inv-action: #ffffff; --p-inv-action-ink: #111111;
+  --font-display: "Familjen Grotesk", system-ui, sans-serif;
+  --font-text: "Familjen Grotesk", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --display-weight: 400;
+  --display-tracking: -0.03em;
+  --display-tracking-xl: -0.04em;
 }
 </style>
-</head>
-<body class="no-js">
+<link rel="stylesheet" href="assets/kit/ui/base.css">
+<link rel="stylesheet" href="assets/kit/ui/window/fragment.css">
+<link rel="stylesheet" href="assets/kit/ui/chat/fragment.css">
+<link rel="stylesheet" href="assets/kit/ui/integrations/fragment.css">
+<script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
+<script src="assets/kit/backgrounds/backgrounds.js"></script>
+<script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
+<link rel="modulepreload" href="assets/kit/moments/moments.js">
+<link rel="modulepreload" href="assets/kit/moments/lib.js">
+<link rel="modulepreload" href="assets/kit/moments/line-carries-colour/moment.js">
+<link rel="modulepreload" href="assets/kit/moments/letters-assemble/moment.js">
+<style>
+  html[lang="ko"] {
+    --font-display: "Familjen Grotesk", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+    --font-text: "Familjen Grotesk", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+    word-break: keep-all;
+  }
 
-<header class="top" id="top">
-  <div class="shell">
-    <a class="mark" href="#top" aria-label="Fleet">
-      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M7 5H26L22.6 8.8L26 12.6H12V25.5L7 28Z" fill="#ece8e0"/><path d="M14 15.2H23.6L21.2 20.4H14Z" fill="#cfb27a"/></svg>
+  /* Fleet logo SVG inside .nav__logo */
+  .fleet-mark { width: 20px; height: 20px; flex: none; display: block; }
+
+  /* Language switcher styled as a plain nav link */
+  .lang-toggle {
+    background: none; border: 0; padding: 0; font: 500 15px/1 var(--font-text);
+    color: var(--ink); cursor: pointer; min-height: 44px; min-width: 44px;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+
+  /* Hero visual: full-bleed cover inside .hero__media so .ly-float stays cleanly inside */
+  .hero--split .hero__media { background: var(--p-surface); border: 1px solid var(--line); }
+  .hero--split .hero__media > img { width: 100%; height: 100%; object-fit: cover; object-position: 0% 0%; display: block; }
+
+  /* App-frame recipe (sections-library.md, app-frame) */
+  .app.ui { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); margin-top: var(--s-7); background: var(--u-bg); border: 1px solid var(--u-border); border-radius: var(--u-r); box-shadow: var(--u-shadow); }
+  .app > .app__pane { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+  .app > .app__pane + .app__pane { border-left: 1px solid var(--u-line); }
+  .app > .app__pane > .ui-panel { width: 100%; border: 0; border-radius: 0; box-shadow: none; }
+  .app > .app__pane::after { content: ""; position: absolute; inset: auto 0 0 0; height: 64px; background: linear-gradient(transparent, var(--u-bg)); pointer-events: none; }
+  @media (min-width: 1024px) and (max-width: 1279px) { .app.ui { grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); } }
+  @media (max-width: 1023px) {
+    .app.ui { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+    .app > .app__pane--list { max-height: 252px; }
+    .app > .app__pane--list::after { display: none; }
+    .app .ui-win__side { display: none; }
+    .app .ui-win__body { grid-template-columns: minmax(0, 1fr); }
+    .app > .app__pane + .app__pane { border-left: 0; border-top: 1px solid var(--u-line); }
+  }
+  @media (max-width: 639px) {
+    .app.ui { grid-template-rows: minmax(0, 1fr); }
+    .app > .app__pane--list { display: none; }
+    .app > .app__pane + .app__pane { border-top: 0; }
+  }
+
+  /* Statement facts list below letters-assemble */
+  .statement-rows { margin-top: var(--s-6); max-width: 52ch; }
+  @media (max-width: 1023px) {
+    .statement-rows { margin-top: var(--s-8); }
+    .statement-rows li { padding-block: var(--s-5); }
+  }
+  @media (max-width: 639px) {
+    .statement-rows { margin-top: var(--s-5); }
+    .statement-rows li { padding-block: var(--s-3); }
+  }
+
+  /* Card panel heights per group */
+  #surfaces .panel { --p-h: 340px; background: var(--p-bg); }
+  #surfaces .panel > .frame__img { object-position: 50% 35%; }
+  #runtime .panel { --p-h: 360px; }
+  .panel-shot {
+    position: absolute; left: 20px; top: 20px; width: calc(100% - 40px); height: calc(100% - 40px);
+    object-fit: cover; object-position: 55% 20%;
+    border-radius: var(--r-sm); border: 1px solid rgb(17 17 17 / .18);
+    box-shadow: 0 18px 44px -16px rgb(17 17 17 / .32);
+  }
+  @media (min-width: 1024px) and (max-width: 1279px) {
+    #surfaces .panel { --p-h: 210px; }
+    #runtime .panel { --p-h: 340px; }
+  }
+  @media (max-width: 1023px) {
+    #surfaces .panel { --p-h: 220px; }
+    #runtime .grid > .card { grid-column: 1 / -1; }
+    #runtime .panel { --p-h: 235px; }
+    #surfaces .card--row > p, #runtime .card--row > p { min-height: 0; }
+  }
+  @media (max-width: 639px) {
+    #surfaces .panel { --p-h: 168px; }
+    #surfaces .card--open > .panel { margin-top: var(--s-3); }
+    #runtime .section-head { margin-bottom: var(--s-4); }
+    #runtime .panel { --p-h: 142px; }
+    #runtime .card--open > .panel { margin-top: var(--s-3); }
+    .panel-shot { left: 10px; top: 10px; width: calc(100% - 20px); height: calc(100% - 20px); }
+  }
+
+  /* Desktop split frames stretch to the screen's content window so section gaps stay uniform */
+  @media (min-width: 1280px) {
+    #anywhere > .wrap > .grid, #install > .wrap > .grid { flex: 1 1 0; align-items: stretch; }
+    #anywhere .frame--split, #install .frame--split { --ratio: 0px; height: 100%; min-height: 640px; }
+    #anywhere .device-frame { max-height: 540px; }
+  }
+  @media (min-width: 1024px) and (max-width: 1279px) {
+    #anywhere > .wrap > .grid, #install > .wrap > .grid { flex: 1 1 0; align-items: stretch; }
+    #anywhere .frame--split, #install .frame--split { --ratio: 0px; height: 100%; min-height: 520px; }
+  }
+
+  /* Anywhere mobile frame over live gradient-mesh effect */
+  .phone-stage {
+    position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; z-index: 2;
+  }
+  .device-frame {
+    height: 100%; max-height: 440px; aspect-ratio: 780 / 1688;
+    background: #111111; border: 6px solid #111111; border-radius: 26px; overflow: hidden;
+    box-shadow: 0 24px 64px -18px rgb(17 17 17 / .42);
+  }
+  .device-frame img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+  /* Companion wide chapter screenshot frame */
+  #companion .companion-shot {
+    margin-top: var(--s-6); border: 1px solid var(--line);
+    background: radial-gradient(ellipse at 24% 48%, #1e2d53 0%, #0b1126 58%, #060916 100%);
+    display: grid; place-items: center; padding: 18px;
+  }
+  #companion .companion-shot > img {
+    position: static; width: auto; height: 100%; max-width: 100%; max-height: 100%;
+    aspect-ratio: 16 / 10; object-fit: cover; object-position: 50% 50%;
+    border-radius: 6px; box-shadow: 0 22px 54px -14px rgb(0 0 0 / .72);
+    border: 1px solid rgb(255 255 255 / .12);
+  }
+  @media (max-width: 1023px) {
+    #companion .companion-shot { height: 420px; padding: 0; display: block; }
+    #companion .companion-shot > img { position: absolute; width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; box-shadow: none; border: 0; }
+  }
+  @media (max-width: 639px) {
+    #companion .companion-shot { height: auto; margin-top: var(--s-4); padding: 12px; display: grid; place-items: center; }
+    #companion .companion-shot > img { position: static; width: 100%; height: auto; aspect-ratio: 16 / 10; border-radius: 4px; border: 1px solid rgb(255 255 255 / .12); }
+  }
+
+  /* Keep split frames within 1 screen on tablet and phone */
+  @media (max-width: 1023px) {
+    #anywhere .frame--split, #install .frame--split {
+      --ratio: 0px; height: 320px; margin-top: var(--s-5);
+    }
+    .device-frame { max-height: 272px; }
+  }
+  @media (max-width: 639px) {
+    #anywhere .frame--split { height: 188px; margin-top: var(--s-3); }
+    #anywhere .t-lead { margin-top: var(--s-3) !important; }
+    .phone-stage { padding: 12px; }
+    .device-frame { max-height: 164px; border-width: 4px; border-radius: 16px; }
+    .fact-lines { margin: var(--s-3) 0; gap: var(--s-2); }
+    .fact-lines li { padding-top: var(--s-2); }
+    #install .frame--split { height: 210px; margin-top: var(--s-3); }
+  }
+
+  /* Plain fact lines in split sections */
+  .fact-lines { margin: var(--s-5) 0; padding: 0; list-style: none; display: grid; gap: var(--s-3); }
+  .fact-lines li { font-size: var(--t-body); line-height: 1.5; padding-top: var(--s-3); border-top: 1px solid var(--line); }
+
+  /* Install borderless command rows (no top rule, never clipped at 320px) */
+  .cmd-list { margin: var(--s-5) 0 0; padding: 0; list-style: none; }
+  .cmd-item {
+    display: flex; align-items: center; justify-content: space-between; gap: var(--s-4);
+    padding: var(--s-3) 0; border-bottom: 1px solid var(--line);
+  }
+  .cmd-item code {
+    font: 400 13.5px/1.45 var(--font-mono); color: var(--ink);
+    min-width: 0; overflow-wrap: anywhere; word-break: break-word;
+  }
+  .cmd-copy {
+    flex: none; min-height: 44px; min-width: 72px; padding: 0 var(--s-4);
+    border: 1px solid var(--line-strong); border-radius: var(--r-sm);
+    background: var(--p-bg); color: var(--ink); font: 500 14px/1 var(--font-text);
+    cursor: pointer; transition: background var(--m-in) var(--ease), color var(--m-in) var(--ease), border-color var(--m-in) var(--ease);
+  }
+  .cmd-copy:hover { border-color: var(--ink); }
+  .cmd-copy.is-copied { background: var(--ink); color: var(--p-bg); border-color: var(--ink); }
+  .install-links {
+    margin-top: var(--s-5); display: flex; flex-wrap: wrap; gap: var(--s-3) var(--s-5);
+  }
+  @media (max-width: 639px) {
+    #install .cmd-list { margin-top: var(--s-3); }
+    .cmd-item { flex-direction: column; align-items: flex-start; gap: var(--s-2); padding: var(--s-2) 0; }
+    .cmd-item code { font-size: 13px; }
+    #install .install-links { margin-top: var(--s-3); gap: var(--s-2) var(--s-4); }
+    #faq .faq__item { padding-block: 10px; }
+  }
+
+  /* Prevent Familjen Grotesk ascender clipping in close--word */
+  .close__word { line-height: 1.02; overflow: visible; }
+
+  /* Keep 1440px FAQ vertical fill balanced so gap to footer matches page rhythm */
+  @media (min-width: 1280px) {
+    #faq .faq__item { padding-block: 44px; }
+  }
+</style>
+</head>
+<body>
+<!-- type: software
+     deal: hero split, nav nav-mega, close close-word, footer footer-columns, rhythm surface-pairs, buttons arrow, mark client-svg (dealt arc), palette white-link-blue, type familjen (3rd dealt pairing; chivo failed hero-lines at 1440), radius sharp, lit-ground sage, effect gradient-mesh (band/#anywhere), card-ground painterly-landscape (#runtime), grounds bg-dots (#statement) + bg-band (#faq)
+     moments: letters-assemble (#statement), line-carries-colour (#runtime) -->
+
+<header class="nav">
+  <div class="wrap nav__bar">
+    <a class="skip-link" href="#top" data-ko="본문으로 건너뛰기">Skip to content</a>
+    <a class="nav__logo" href="#top">
+      <svg class="fleet-mark" viewBox="0 0 32 32" aria-hidden="true">
+        <path d="M7 5H26L22.6 8.8L26 12.6H12V25.5L7 28Z" fill="currentColor"/>
+        <path d="M14 15.2H23.6L21.2 20.4H14Z" fill="var(--accent)"/>
+      </svg>
       Fleet
     </a>
-    <div class="top-end">
-      <button class="lang" type="button" id="lang-toggle"><span lang="en">한국어</span><span lang="ko">English</span></button>
-      <a class="gh" href="https://github.com/sbluemin/fleet-harness">
-        <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
-        GitHub
-      </a>
+    <nav class="nav__links" aria-label="Main">
+      <div class="nav__item">
+        <a class="nav__link" href="#command" data-ko-html='콘솔 <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'>Console <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+        <div class="nav__menu">
+          <div class="wrap grid">
+            <div class="menu-col span-4">
+              <p class="t-label" data-ko="오케스트레이션">Orchestration</p>
+              <a href="#command" data-ko-html="사령관과 목표<span>최대 50개 임무 그래프와 진행선</span>">Commodores &amp; Objectives<span>Up to 50 missions on one graph</span></a>
+              <a href="#surfaces" data-ko-html="더 월드와 신경망<span>3D 함대 마을과 기억 검색</span>">The World &amp; Neural Atlas<span>3D village and memory search</span></a>
+              <a href="#surfaces" data-ko-html="태스크포스<span>여러 사령관의 합동 결정</span>">TaskForce<span>Multi-Commodore decision rooms</span></a>
+            </div>
+            <div class="menu-col span-4">
+              <p class="t-label" data-ko="실행과 기기">Execution &amp; Devices</p>
+              <a href="#anywhere" data-ko-html="로컬 우선 원격 접속<span>루프백 기본과 15분 페어링 링크</span>">Local-First Remote<span>Loopback default and 15-min links</span></a>
+              <a href="#companion" data-ko-html="데스크톱 컴패니언<span>Alt+Shift+M 오버레이와 인라인 승인</span>">Desktop Companion<span>Overlay mode and inline approvals</span></a>
+              <a href="#runtime" data-ko-html="브라우저와 듀얼 런타임<span>실시간 탭 미리보기와 공급자 예산</span>">Browser &amp; Dual Runtime<span>Live tab previews and API budgets</span></a>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="nav__item"><a class="nav__link" href="#surfaces" data-ko="워크스페이스">Workspaces</a></div>
+      <div class="nav__item"><a class="nav__link" href="#companion" data-ko="데스크톱">Desktop</a></div>
+      <div class="nav__item"><a class="nav__link" href="#runtime" data-ko="런타임">Runtime</a></div>
+      <div class="nav__item"><a class="nav__link" href="#faq" data-ko="질문">FAQ</a></div>
+    </nav>
+    <div class="nav__actions">
+      <button class="nav__link lang-toggle" type="button" id="lang-toggle" aria-label="Switch language to Korean">한국어</button>
+      <a class="btn btn--primary" href="#install" data-ko-html='Fleet Console 받기<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg>'>Get Fleet Console<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
     </div>
+    <button class="nav__toggle" type="button" aria-expanded="false" aria-label="Menu">
+      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h14M2 13h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+    </button>
   </div>
 </header>
 
-<main>
-  <!-- Hero -->
-  <section class="hero">
-    <div class="shell">
-      <div class="hero-copy rv">
-        <span class="eyebrow"><i aria-hidden="true"></i><span lang="en">Fleet Console · local-first · MIT</span><span lang="ko">Fleet Console · 로컬 우선 · MIT</span></span>
-        <h1 class="display">
-          <span lang="en">Run a fleet of coding agents from <em>one quiet console.</em></span>
-          <span lang="ko">여러 코딩 에이전트를,<br/>하나의 <em>조용한</em> 콘솔에서.</span>
-        </h1>
-        <p class="lede" lang="en">Hand work to Commodores, let their Commanders and members carry it out on every frontier model, and stay in charge from the desktop or your phone.</p>
-        <p class="lede" lang="ko">일은 사령관에게 맡기고, 지휘관과 구성원이 어떤 프런티어 모델로든 해내게 하고, 데스크톱이든 폰이든 지휘는 내 손에 두세요.</p>
-
-        <div class="install" role="group" aria-label="Install">
-          <div class="install-row"><span class="p" aria-hidden="true">$</span><code>npm i -g https://github.com/sbluemin/fleet-harness/releases/latest/download/fleet-console.tgz</code><button class="copy" type="button" data-copy="npm i -g https://github.com/sbluemin/fleet-harness/releases/latest/download/fleet-console.tgz"><span lang="en">Copy</span><span lang="ko">복사</span></button></div>
-          <div class="install-row"><span class="p" aria-hidden="true">$</span><code>fleet console</code><button class="copy" type="button" data-copy="fleet console"><span lang="en">Copy</span><span lang="ko">복사</span></button></div>
+<main id="top">
+  <!-- 1. HERO (dealt: split) -->
+  <section class="hero hero--split" data-enter aria-labelledby="hero-h">
+    <div class="wrap">
+      <div class="hero-text grid hero__grid">
+        <div class="hero__text span-5">
+          <p class="hero__kicker" data-ko-html='<span class="dot" aria-hidden="true"></span>v1.330 · MIT · Node.js 20.19+'><span class="dot" aria-hidden="true"></span>v1.330 · MIT · Node.js 20.19+</p>
+          <h1 id="hero-h" data-ko="내 머신에서 돌리는 멀티 에이전트 콘솔">Multi-agent coding console on your machine</h1>
+          <p class="hero__lead" data-ko="사령관에게 코딩 목표를 맡기면 Claude Agent SDK와 Antigravity CLI에서 최대 50개 임무를 실행합니다. 데스크톱과 폰 어디서나 제어하세요.">Hand coding objectives to standing Commodores running Claude Agent SDK and Antigravity CLI across up to 50 missions, from desktop or phone.</p>
+          <div class="btn-row">
+            <a class="btn btn--primary" href="#install" data-ko-html='Fleet Console 받기<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg>'>Get Fleet Console<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+            <a class="btn btn--secondary" href="https://github.com/sbluemin/fleet-harness" data-ko="GitHub 보기">View GitHub</a>
+          </div>
         </div>
-        <p class="req" lang="en">Needs Node.js 20.19+ and Claude Code, installed and signed in. Update from the Console or with <code>fleet update</code>.</p>
-        <p class="req" lang="ko">Node.js 20.19 이상, 그리고 설치와 로그인을 마친 Claude Code가 필요합니다. 업데이트는 Console 화면이나 <code>fleet update</code>로 하세요.</p>
-
-        <div class="cta">
-          <a class="btn btn-solid" href="https://github.com/sbluemin/fleet-harness"><span lang="en">View on GitHub</span><span lang="ko">GitHub에서 보기</span> <span class="arr" aria-hidden="true">→</span></a>
-          <a class="btn btn-line" href="https://github.com/sbluemin/fleet-harness/releases/latest"><span lang="en">Get the desktop app</span><span lang="ko">데스크톱 앱 받기</span></a>
+        <div class="hero__media span-6 start-7">
+          <!-- CLIENT FILE commodore: assets/commodore.webp (1600x1000, 16:10) -->
+          <img src="assets/commodore.webp" srcset="assets/commodore-800.webp 800w, assets/commodore.webp 1600w" sizes="(max-width: 1023px) 100vw, 1200px" width="1600" height="1000" fetchpriority="high"
+               alt="Fleet Console showing Commodore Atlas opening an objective, approving criteria, and dispatching missions"
+               data-alt-ko="사령관 Atlas가 목표를 열고 달성 기준을 승인한 뒤 임무를 개시하는 Fleet Console 화면">
+          <div class="ly-float">
+            <div class="ly-float__row"><span class="ly-live" data-ko="사령관 Atlas">Commodore Atlas</span><span>v1.330</span></div>
+            <div class="ly-float__title" data-ko="달성 기준 승인 · 임무 4건 진행 중">Criteria approved · 4 missions active</div>
+          </div>
         </div>
       </div>
+    </div>
+  </section>
 
-      <figure class="hero-shot rv">
-        <div class="frame">
-          <img src="assets/commodore.webp" width="2000" height="1250"
-               alt="Fleet Console Desktop: the Commodore Atlas opens an objective from a one-line request, approves its criteria and commences it"
-               data-alt-ko="Fleet Console 데스크톱: 사령관 Atlas가 한 줄 요청으로 목표를 열고 달성 기준을 승인한 뒤 개시한다" />
+  <!-- 2. APP-FRAME (software core view: list + open orchestration thread) -->
+  <section class="section" id="command" aria-labelledby="command-h">
+    <div class="wrap">
+      <div class="grid">
+        <div class="span-5">
+          <h2 id="command-h" data-ko="사령관이 목표를 끝까지 이끕니다">Commodores run objectives end to end</h2>
         </div>
-        <figcaption>
-          <span lang="en">Captured from an isolated demo Console with sample data.</span>
-          <span lang="ko">예시 데이터를 넣은 격리된 데모 Console에서 찍었습니다.</span>
-        </figcaption>
-      </figure>
-    </div>
-  </section>
-
-  <!-- 1. Commodore -->
-  <section class="sec feature" id="commodore">
-    <div class="shell rv">
-      <span class="kicker"><b>01</b><span lang="en">Commodore</span><span lang="ko">사령관</span></span>
-      <h2 class="h2"><span lang="en">Commodores <em>run the work.</em></span><span lang="ko">일은 <em>사령관이 굴립니다.</em></span></h2>
-      <p class="body" lang="en">A Commodore is a standing coordinator you create, with its own project folders (Theaters), memory and routines. Tell it what you need; it opens objectives, reviews their plans, approves criteria, commences them, and brings you only the decisions it should not make.</p>
-      <p class="body" lang="ko">사령관은 내가 만드는 상설 조정자로, 자기 프로젝트 폴더(Theater)와 기억, 루틴을 가집니다. 필요한 일을 말하면 목표를 열고, 계획을 검토하고, 달성 기준을 승인하고, 개시합니다. 사령관이 정하면 안 되는 결정만 나에게 가져옵니다.</p>
-    </div>
-  </section>
-
-  <!-- 2. Objectives -->
-  <section class="sec feature" id="objectives">
-    <div class="shell rv">
-      <span class="kicker"><b>02</b><span lang="en">Objectives</span><span lang="ko">목표</span></span>
-      <h2 class="h2"><span lang="en">Objectives finish <em>without babysitting.</em></span><span lang="ko">목표는 지켜보지 않아도 <em>끝까지 갑니다.</em></span></h2>
-      <p class="body" lang="en">Each objective has a Commander that lays out missions, proposes success criteria and delegates to members, each on its own model and effort. Work moves from plan to approval to commencement, and comes back with a retrospective.</p>
-      <p class="body" lang="ko">목표마다 지휘관이 미션을 짜고 달성 기준을 제안하며, 구성원에게 일을 나눠 줍니다. 구성원은 저마다 모델과 강도가 다릅니다. 일은 계획에서 승인과 개시를 거쳐, 회고와 함께 돌아옵니다.</p>
-      <figure class="shot">
-        <div class="frame">
-          <img src="assets/objective.webp" width="2000" height="1250" loading="lazy"
-               alt="An objective's missions: the Commander on Opus, an implementer on Sonnet and a reviewer on Fable, with four missions in a line and the first one done"
-               data-alt-ko="목표의 미션: Opus 지휘관, Sonnet 구현 담당, Fable 리뷰 담당과 한 줄로 이어진 미션 넷. 첫 미션은 끝났다" />
+        <div class="span-6 start-7 stack-4">
+          <p class="t-lead" data-ko="각 사령관은 고유한 작전 구역 폴더(Theater), 기억, 루틴을 가집니다. 지휘관이 계획을 세우고 구성원에게 위임하며, 사람 결정이 필요한 항목만 위로 올립니다.">Each Commodore holds its own Theater folders, persistent memory, and routines. Commanders split work into missions, assign members per model, and escalate only human decisions.</p>
+          <p><a class="link" href="#surfaces" data-ko="네 가지 워크스페이스 보기">See the four workspaces</a></p>
         </div>
-      </figure>
-    </div>
-  </section>
-
-  <!-- 3. TaskForce -->
-  <section class="sec feature" id="taskforce">
-    <div class="shell rv">
-      <span class="kicker"><b>03</b><span lang="en">TaskForce</span><span lang="ko">태스크포스</span></span>
-      <h2 class="h2"><span lang="en">Commodores <em>decide together.</em></span><span lang="ko">사령관들이 <em>함께 정합니다.</em></span></h2>
-      <p class="body" lang="en">Put several Commodores in one room. Each answers from its own Theaters, you steer, and the conclusion becomes objectives right there.</p>
-      <p class="body" lang="ko">여러 사령관을 한 방에 모으면, 저마다 자기 Theater를 바탕으로 의견을 내고 나는 방향을 잡습니다. 결론은 그 자리에서 목표가 됩니다.</p>
-      <figure class="shot">
-        <div class="frame">
-          <img src="assets/taskforce.webp" width="2000" height="1250" loading="lazy"
-               alt="A TaskForce named Release 0.5: Atlas, Vega and Orion each weigh in, the person agrees, and Vega opens a docs objective from the discussion"
-               data-alt-ko="Release 0.5 태스크포스: Atlas, Vega, Orion이 차례로 의견을 내고, 사람이 동의하자 Vega가 토론에서 문서 목표를 연다" />
-        </div>
-      </figure>
-    </div>
-  </section>
-
-  <!-- 4. Model Gateway -->
-  <section class="sec feature" id="models">
-    <div class="shell rv">
-      <span class="kicker"><b>04</b><span lang="en">Model Gateway</span><span lang="ko">모델 게이트웨이</span></span>
-      <h2 class="h2"><span lang="en">Every frontier model, <em>behind Claude Code.</em></span><span lang="ko">어떤 프런티어 모델이든 <em>Claude Code 그대로.</em></span></h2>
-      <p class="body" lang="en">Claude Code's own agent loop runs on Codex, Gemini, Grok (xAI), Muse Code and OpenCode Go models with the subscriptions you already have. Their credentials stay in the Console. Commodores and Commanders pick from the models you turned on, ordered by remaining quota.</p>
-      <p class="body" lang="ko">Claude Code 고유의 에이전트 루프를 Codex, Gemini, Grok(xAI), Muse Code, OpenCode Go 모델로 돌립니다. 이미 가진 구독을 그대로 쓰고, 자격 증명은 Console 안에 머뭅니다. 사령관과 지휘관은 내가 켜 둔 모델 가운데 남은 쿼터가 많은 순으로 고릅니다.</p>
-    </div>
-  </section>
-
-  <!-- 5. Fleet Browser -->
-  <section class="sec feature" id="browser">
-    <div class="shell rv">
-      <span class="kicker"><b>05</b><span lang="en">Fleet Browser</span><span lang="ko">플릿 브라우저</span></span>
-      <h2 class="h2"><span lang="en">A browser you <em>share with agents.</em></span><span lang="ko">에이전트와 <em>함께 쓰는 브라우저.</em></span></h2>
-      <p class="body" lang="en">In the desktop app, Fleet Browser opens beside the conversation or in its own window. Agents work in their own spaces on the same tabs and sign-ins, and you can annotate a page to hand it to them.</p>
-      <p class="body" lang="ko">데스크톱 앱에서 플릿 브라우저는 대화 옆이나 별도 창에 열립니다. 에이전트는 같은 탭과 로그인을 쓰되 자기 공간에서 일하고, 나는 페이지에 주석을 달아 에이전트에게 넘길 수 있습니다.</p>
-      <figure class="shot">
-        <div class="frame">
-          <img src="assets/browser.webp" width="2000" height="1250" loading="lazy"
-               alt="Fleet Browser opened beside Atlas's conversation: the Orders Report page in Atlas's space shows the Export CSV button next to the filters, with the tab rail and space switcher"
-               data-alt-ko="Atlas 대화 옆에 열린 Fleet Browser: Atlas 스페이스의 Orders Report 페이지에서 필터 옆 Export CSV 버튼과 탭 레일, 스페이스 전환이 보인다" />
-        </div>
-      </figure>
-    </div>
-  </section>
-
-  <!-- 6. Anywhere -->
-  <section class="sec feature" id="anywhere">
-    <div class="shell anywhere rv">
-      <div>
-        <span class="kicker"><b>06</b><span lang="en">Any screen</span><span lang="ko">어느 화면에서나</span></span>
-        <h2 class="h2"><span lang="en">Sessions live on your machine, <em>not in the tab.</em></span><span lang="ko">세션은 탭이 아니라 <em>내 머신에 삽니다.</em></span></h2>
-        <p class="body" lang="en">Close the page, restart the browser, or switch devices; the work keeps running.</p>
-        <p class="body" lang="ko">페이지를 닫든, 브라우저를 다시 열든, 기기를 바꾸든 일은 계속됩니다.</p>
-        <ul class="facts">
-          <li lang="en">Desktop app for macOS and Windows.</li>
-          <li lang="ko">macOS·Windows 데스크톱 앱.</li>
-          <li lang="en">Remote access pairs a phone or another computer with one-use links that expire in 15 minutes.</li>
-          <li lang="ko">원격 접속은 15분 뒤 만료되는 일회용 링크로 폰이나 다른 컴퓨터를 페어링합니다.</li>
-          <li lang="en">Android and iOS apps in tester distribution.</li>
-          <li lang="ko">Android·iOS 앱은 테스터 배포 중입니다.</li>
-          <li lang="en">Loopback only until you turn on remote access; everything stays under <code>~/.fleet</code>.</li>
-          <li lang="ko">원격 접속을 켜기 전까지는 루프백에서만 듣고, 모든 것이 <code>~/.fleet</code> 아래에 남습니다.</li>
-        </ul>
       </div>
-      <figure>
-        <div class="frame">
-          <img src="assets/mobile.webp" width="780" height="1688" loading="lazy"
-               alt="Fleet on a phone: the Commodore Atlas reporting that it approved the criteria and commenced the objective"
-               data-alt-ko="폰의 Fleet: 사령관 Atlas가 달성 기준을 승인하고 목표를 개시했다고 알린다" />
+      <div class="ui app fill" role="img" aria-label="Fleet Console split view showing active objectives on the left and Commodore Atlas dispatching and approving mission progress on the right" data-ui-pause-host>
+        <div class="app__pane app__pane--list">
+          <div class="ui ui-panel ui-win" data-ui="window" data-open="Active" data-work="Running" data-done="Approved">
+            <div class="ui-win__bar">
+              <span class="ui-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="ui-win__crumb">Fleet Console <i>/</i> <b>Objectives</b></span>
+              <span class="ui-spacer"></span>
+              <span class="ui-win__search" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg><span class="ui-win__ph">Command</span><span class="ui-kbd">/</span></span>
+            </div>
+            <div class="ui-win__body">
+              <nav class="ui-win__side" aria-hidden="true">
+                <span class="ui-win__nav is-on"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M2.5 9h3l1 1.5h3l1-1.5h3"/><path d="M2.5 9 4 3.5h8L13.5 9v3.5h-11z"/></svg>Active<em>7</em></span>
+                <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/></svg>Approvals<em>2</em></span>
+                <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg>Done<em>18</em></span>
+                <span class="ui-win__label">Commodores</span>
+                <span class="ui-win__nav"><span class="ui-win__hash">#</span>Atlas</span>
+                <span class="ui-win__nav"><span class="ui-win__hash">#</span>Vega</span>
+                <span class="ui-win__nav"><span class="ui-win__hash">#</span>Orion</span>
+              </nav>
+              <div class="ui-win__main">
+                <div class="ui-win__cols" aria-hidden="true"><span>Commodore</span><span>Objective</span><span>Status</span><span>Age</span></div>
+                <ul class="ui-win__rows">
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="1">AT</span><span class="ui-win__who">Atlas</span><span class="ui-win__sub">Mission graph dock</span><span class="ui-win__st" data-st>Active</span><span class="ui-win__age">2m</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="3">VG</span><span class="ui-win__who">Vega</span><span class="ui-win__sub">Neural Atlas filter</span><span class="ui-win__st" data-st>Active</span><span class="ui-win__age">6m</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="4">OR</span><span class="ui-win__who">Orion</span><span class="ui-win__sub">Companion focus sync</span><span class="ui-win__st is-you" data-st>Review</span><span class="ui-win__age">11m</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="2">BR</span><span class="ui-win__who">Bori</span><span class="ui-win__sub">Shared Theater flags</span><span class="ui-win__st" data-st>Active</span><span class="ui-win__age">14m</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="5">HN</span><span class="ui-win__who">Hana</span><span class="ui-win__sub">Browser batch stop</span><span class="ui-win__st is-done" data-st>Done</span><span class="ui-win__age">22m</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="3">MH</span><span class="ui-win__who">Minho</span><span class="ui-win__sub">API budget counter</span><span class="ui-win__st is-done" data-st>Done</span><span class="ui-win__age">34m</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="1">JS</span><span class="ui-win__who">Jisu</span><span class="ui-win__sub">ARM64 helper check</span><span class="ui-win__st is-done" data-st>Done</span><span class="ui-win__age">41m</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="4">SR</span><span class="ui-win__who">Sora</span><span class="ui-win__sub">TaskForce cards</span><span class="ui-win__st is-done" data-st>Done</span><span class="ui-win__age">53m</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="2">TE</span><span class="ui-win__who">Tae</span><span class="ui-win__sub">Mobile home boot</span><span class="ui-win__st is-done" data-st>Done</span><span class="ui-win__age">1h</span></li>
+                </ul>
+              </div>
+            </div>
+          </div>
         </div>
-      </figure>
+        <div class="app__pane app__pane--open" data-ui-loop>
+          <div class="ui ui-panel ui-chat" data-ui="chat">
+            <div class="ui-head">
+              <span class="ui-agent" aria-hidden="true"></span>
+              <div class="ui-title">Commodore Atlas</div>
+              <span class="ui-chat__online">Claude SDK + AGY</span>
+              <span class="ui-spacer"></span>
+            </div>
+            <div class="ui-chat__body">
+              <div class="ui-chat__day">Objective #42 · Mission Graph 3 / 4</div>
+              <div class="ui-msg ui-msg--me" data-chat-q>
+                <span class="ui-msg__text">Audit the mission graph dock resize handle and verify both vertical and horizontal layouts.</span>
+              </div>
+              <div class="ui-msg ui-msg--bot" data-chat-a>
+                <span class="ui-agent ui-msg__av" aria-hidden="true"></span>
+                <span class="ui-msg__col">
+                  <span class="ui-chat__answer">Commander sealed evidence for <b>3 of 4 missions</b>. Criteria approved on canary worktree <b>feat/graph-dock</b>; awaiting your PR review.</span>
+                  <span class="ui-chat__srcs">
+                    <span class="ui-chat__src"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M4 2.5h5l3 3v8H4z"/><path d="M9 2.5v3h3"/></svg>Mission 3 sealed</span>
+                    <span class="ui-chat__src"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M4 2.5h5l3 3v8H4z"/><path d="M9 2.5v3h3"/></svg>Vertical progression</span>
+                  </span>
+                </span>
+              </div>
+              <div class="ui-msg ui-msg--me">
+                <span class="ui-msg__text">Proceed to Mission 4 and run the desktop layout check.</span>
+              </div>
+            </div>
+            <div class="ui-chat__input">
+              <span class="ui-chat__ph">Direct Commodore Atlas</span>
+              <span class="ui-chat__send" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 13V3.5M3.8 7.5 8 3.3l4.2 4.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   </section>
 
-  <!-- Closer -->
-  <section class="closer" id="start">
-    <div class="shell">
-      <h2 class="h2 rv"><span lang="en">Start the console. <em>Give a Commodore its first job.</em></span><span lang="ko">콘솔을 켜고, <em>사령관에게 첫 일을 맡기세요.</em></span></h2>
-      <div class="install rv" role="group" aria-label="Install">
-        <div class="install-row"><span class="p" aria-hidden="true">$</span><code>npm i -g https://github.com/sbluemin/fleet-harness/releases/latest/download/fleet-console.tgz</code><button class="copy" type="button" data-copy="npm i -g https://github.com/sbluemin/fleet-harness/releases/latest/download/fleet-console.tgz"><span lang="en">Copy</span><span lang="ko">복사</span></button></div>
-        <div class="install-row"><span class="p" aria-hidden="true">$</span><code>fleet console</code><button class="copy" type="button" data-copy="fleet console"><span lang="en">Copy</span><span lang="ko">복사</span></button></div>
+  <!-- 3. STATEMENT MOMENT (1 screen, bg-dots — Beat 1: letters-assemble) -->
+  <section class="bg-dots" id="statement" data-moment="letters-assemble" data-moment-opts='{"spread": 1}' aria-labelledby="statement-h">
+    <div class="wrap">
+      <h2 class="mo-la__type" id="statement-h" data-ko="로컬 함대 제어">Local Fleet control</h2>
+      <p class="mo-la__sub" data-ko="모든 대화와 목표 상태는 ~/.fleet 아래 내 머신에 남습니다. 에이전트는 코드, 공유 브라우저, 데스크톱 앱을 병렬로 다룹니다.">Every session, objective board, and memory store stays locally under ~/.fleet while agents coordinate code, shared browsers, and desktop apps.</p>
+      <ul class="rows statement-rows">
+        <li><span class="rows__name" data-ko="영속 저장 경로">Durable state</span><span class="rows__value">~/.fleet</span></li>
+        <li><span class="rows__name" data-ko="기본 네트워크 바인드">Default bind</span><span class="rows__value" data-ko="127.0.0.1 루프백">127.0.0.1 loopback</span></li>
+        <li><span class="rows__name" data-ko="듀얼 에이전트 런타임">Agent runtimes</span><span class="rows__value">Claude SDK + AGY CLI</span></li>
+        <li><span class="rows__name" data-ko="원격 페어링 링크">Remote pair link</span><span class="rows__value" data-ko="일회용 · 15분 만료">One-use · 15 min</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- 4-5. WORKSPACES (2 screens .g2, .ground-surface — calm non-beat between Beat 1 and Beat 2) -->
+  <section class="section g2 ground-surface" id="surfaces" aria-labelledby="surfaces-h">
+    <div class="wrap">
+      <div class="group">
+        <div class="section-head">
+          <h2 id="surfaces-h" data-ko-html='네 가지 작전 워크스페이스. <span class="muted">목표, 3D 마을, 기억 지도, 태스크포스.</span>'>Four fleet workspaces. <span class="muted">Objectives, 3D World, memory map, and TaskForce.</span></h2>
+        </div>
+        <div class="grid">
+          <article class="card card--row card--open m-nolift span-6">
+            <h3 data-ko="Fleet 목표 임무 그래프">Fleet Objectives mission graph</h3>
+            <p data-ko="대화 옆이나 아래에 임무 그래프를 고정하고, 세로 진행선으로 구성원 보고와 지휘관 응답을 읽습니다.">Dock the resizable mission graph beside Commander chat and read group work along a vertical progression line.</p>
+            <div class="panel">
+              <!-- CLIENT FILE objective: assets/objective.webp (1600x1000, 16:10) -->
+              <img class="frame__img" src="assets/objective.webp" srcset="assets/objective-800.webp 800w, assets/objective.webp 1600w" sizes="(max-width: 1023px) 100vw, 640px" width="1600" height="1000" loading="lazy" decoding="async"
+                   alt="Objective workspace with a docked mission dependency graph and vertical progression group conversation"
+                   data-alt-ko="도크에 고정된 임무 선후 관계 그래프와 세로 진행선 그룹 대화가 보이는 목표 화면">
+            </div>
+          </article>
+          <article class="card card--row card--open m-nolift span-6">
+            <h3 data-ko="더 월드 3D 함대 마을">The World 3D fleet village</h3>
+            <p data-ko="18종 사령관 실루엣, 상황실 공유 아틀라스, Git 워크트리 깃발, 풍차 루틴, 함대 기억 서고를 3D로 봅니다.">Track 18 Commodore silhouettes, War Room Theater Atlas, Git worktree flags, windmill routines, and Fleet Memory Archive.</p>
+            <div class="panel">
+              <!-- CLIENT FILE world: assets/world.webp (1600x1000, 16:10) -->
+              <img class="frame__img" src="assets/world.webp" srcset="assets/world-800.webp 800w, assets/world.webp 1600w" sizes="(max-width: 1023px) 100vw, 640px" width="1600" height="1000" loading="lazy" decoding="async"
+                   alt="The World 3D meadow village showing Commodores, War Room Shared Theater Atlas, Git worktree flags, and windmill routines"
+                   data-alt-ko="사령관 캐릭터, 상황실 공유 아틀라스, Git 워크트리 깃발, 풍차 루틴이 있는 더 월드 3D 마을 화면">
+            </div>
+          </article>
+        </div>
       </div>
-      <div class="links rv">
-        <a href="https://github.com/sbluemin/fleet-harness#readme" lang="en">README</a>
-        <a href="https://github.com/sbluemin/fleet-harness/blob/canary/README.ko.md" lang="ko">README</a>
-        <a href="https://github.com/sbluemin/fleet-harness/blob/canary/runtime/fleet-desktop/README.md"><span lang="en">Desktop guide</span><span lang="ko">데스크톱 가이드</span></a>
-        <a href="https://github.com/sbluemin/fleet-harness/blob/canary/docs/fleet-development-reference.md"><span lang="en">Development reference</span><span lang="ko">개발 참고서</span></a>
-        <a href="https://github.com/sbluemin/fleet-harness/blob/canary/CHANGELOG.md" lang="en">Changelog</a>
-        <a href="https://github.com/sbluemin/fleet-harness/blob/canary/CHANGELOG.ko.md" lang="ko">변경 기록</a>
-        <a href="https://github.com/sbluemin/fleet-harness/releases/latest"><span lang="en">Releases</span><span lang="ko">릴리스</span></a>
+      <div class="grid">
+        <article class="card card--row card--open m-nolift span-6">
+          <h3 data-ko="신경망 사령관 기억 지도">Neural Atlas memory search</h3>
+          <p data-ko="기억 본문을 검색해 출처 목표 대화로 이동하고, 재검증 필요 필터로 채팅 점검 초안을 만듭니다.">Search memory text, jump to source objective threads, filter due-for-review items, and draft re-checks in chat.</p>
+          <div class="panel">
+            <!-- CLIENT FILE neural-atlas: assets/neural-atlas.webp (1600x1000, 16:10) -->
+            <img class="frame__img" src="assets/neural-atlas.webp" srcset="assets/neural-atlas-800.webp 800w, assets/neural-atlas.webp 1600w" sizes="(max-width: 1023px) 100vw, 1200px" width="1600" height="1000" loading="lazy" decoding="async"
+                 alt="Neural Atlas memory graph with search bar, due-for-review filter, right detail rail, and source thread links"
+                 data-alt-ko="검색창, 재검증 필터, 우측 상세 카드, 출처 목표 링크를 갖춘 신경망 기억 지도 화면">
+          </div>
+        </article>
+        <article class="card card--row card--open m-nolift span-6">
+          <h3 data-ko="태스크포스 합동 작전실">TaskForce decision rooms</h3>
+          <p data-ko="실험 설정 없이 정식 기능으로 열리며, 여러 Theater 사령관의 토론 결론을 바로 목표로 만듭니다.">Now generally available. Bring Commodores from separate Theaters into one thread and launch objectives from conclusions.</p>
+          <div class="panel">
+            <!-- CLIENT FILE taskforce: assets/taskforce.webp (1600x1000, 16:10) -->
+            <img class="frame__img" src="assets/taskforce.webp" srcset="assets/taskforce-800.webp 800w, assets/taskforce.webp 1600w" sizes="(max-width: 1023px) 100vw, 1200px" width="1600" height="1000" loading="lazy" decoding="async"
+                 alt="TaskForce room where multiple Commodores weigh in from their own Theaters and open follow-up objectives"
+                 data-alt-ko="여러 사령관이 각 Theater를 바탕으로 의견을 나누고 후속 목표를 여는 태스크포스 화면">
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- 6. ANYWHERE + MOBILE (split-text-left — Beat 2: [data-visual] live gradient-mesh effect) -->
+  <section class="section" id="anywhere" aria-labelledby="anywhere-h">
+    <div class="wrap">
+      <div class="grid">
+        <div class="span-5">
+          <h2 id="anywhere-h" data-ko="어느 기기에서나 이어지는 로컬 세션">Local Console sessions on any device</h2>
+          <p class="t-lead" style="margin-top: var(--s-5);" data-ko="창을 닫거나 기기를 바꿔도 목표는 계속 실행됩니다. 원격 접속을 켜기 전까지는 루프백에서만 듣습니다.">Close the browser or switch screens while objectives keep running. The server binds to loopback only until you enable remote access.</p>
+          <ul class="fact-lines">
+            <li data-ko="macOS·Windows x64 데스크톱 앱과 15분 만료 일회용 원격 페어링 링크를 지원합니다.">Desktop app for macOS and Windows x64, plus one-use remote pairing links expiring in 15 minutes.</li>
+            <li data-ko="Android·iOS 앱은 테스터 배포 중이며 모든 영속 데이터는 ~/.fleet 아래 저장됩니다.">Android and iOS apps are in tester distribution, while durable state stays locally under ~/.fleet.</li>
+          </ul>
+          <p><a class="link" href="https://github.com/sbluemin/fleet-harness/releases/latest" data-ko="최신 릴리스 보기">See latest releases</a></p>
+        </div>
+        <div class="frame frame--split span-6 start-7" data-visual data-fx="gradient-mesh" data-fx-seed="42" data-fx-palette='{"bg":"#dce3d6","surface":"#edf2e8","ink":"#111111","accent":"#1a4be0"}'>
+          <div class="phone-stage">
+            <div class="device-frame">
+              <!-- CLIENT FILE mobile: assets/mobile.webp (780x1688, portrait) -->
+              <img src="assets/mobile.webp" srcset="assets/mobile-400.webp 400w, assets/mobile.webp 780w" sizes="(max-width: 639px) 180px, 260px" width="780" height="1688" loading="lazy" decoding="async"
+                   alt="Fleet Console on a phone showing Commodore Atlas reporting approved criteria and active objective progress"
+                   data-alt-ko="모바일 화면에서 사령관 Atlas가 달성 기준 승인과 목표 진행을 보고하는 모습">
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 7. DESKTOP COMPANION (wide chapter frame, calm non-beat between Beat 2 and Beat 3) -->
+  <section class="section" id="companion" aria-labelledby="companion-h">
+    <div class="wrap">
+      <div class="grid">
+        <div class="span-5">
+          <h2 id="companion-h" data-ko="Fleet 데스크톱 컴패니언 오버레이">Fleet Desktop Companion overlay</h2>
+        </div>
+        <div class="span-6 start-7 stack-4">
+          <p class="t-lead" data-ko="메인 창을 닫으면 자동으로 바탕화면 오버레이로 전환됩니다. Alt+Shift+M으로 전환하며 로컬·원격·WSL 콘솔의 목표, 밀봉 증거, 인라인 기준 승인을 바로 처리합니다.">Closing the main window enters Desktop Companion automatically. Toggle overlays with Alt+Shift+M to review objectives, sealed evidence, and inline criteria approvals across local, remote, and WSL consoles.</p>
+          <p><a class="link" href="https://github.com/sbluemin/fleet-harness/blob/canary/runtime/fleet-desktop/README.md" data-ko="데스크톱 가이드 읽기">Read the Desktop guide</a></p>
+        </div>
+      </div>
+      <div class="frame frame--photo companion-shot fill">
+        <!-- CLIENT FILE companion: assets/companion.webp (1600x1000, 16:10) -->
+        <img class="frame__img" src="assets/companion.webp" srcset="assets/companion-800.webp 800w, assets/companion.webp 1600w" sizes="(max-width: 1023px) 100vw, 860px" width="1600" height="1000" loading="lazy" decoding="async"
+             alt="Desktop Companion overlay showing Commodore avatars on the desktop with inline approval chat"
+             data-alt-ko="바탕화면 사령관 오버레이와 인라인 승인 채팅이 열린 데스크톱 컴패니언 화면">
+      </div>
+    </div>
+  </section>
+
+  <!-- 8. BROWSER + COMPUTER USE + DUAL RUNTIME (1 screen, .ground-surface — Beat 3: line-carries-colour + painterly-landscape card ground) -->
+  <section class="section ground-surface" id="runtime" data-moment="line-carries-colour" data-moment-opts='{"from": "base"}' aria-labelledby="runtime-h">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="runtime-h" data-ko-html='플릿 브라우저와 듀얼 런타임. <span class="muted">구독 모델과 도구를 한 콘솔에.</span>'>Fleet Browser and dual runtimes. <span class="muted">Your subscriptions in one console.</span></h2>
+      </div>
+      <div class="grid">
+        <article class="card card--row card--open m-nolift span-6">
+          <h3 data-ko="플릿 브라우저와 다중 컴퓨터 유즈">Fleet Browser and Computer Use</h3>
+          <p data-ko="사령관 채팅의 실시간 탭 미리보기·분리 창·인계·두 탭 비교와 다중 앱 동시 조작을 지원합니다.">Watch live tab previews in Commodore chat, compare two tabs, and run concurrent Computer Use apps.</p>
+          <div class="panel" data-fx="painterly-landscape" data-fx-seed="21" data-fx-params='{"drift":0,"blur":1,"brush":0.35,"slope":0,"hillY":0.3,"horizon":0.62}' data-fx-palette='{"bg":"#a3b0b6","accent":"#c49a6c"}'>
+            <!-- CLIENT FILE browser: assets/browser.webp (1600x1000, 16:10) -->
+            <img class="panel-shot" src="assets/browser.webp" srcset="assets/browser-800.webp 800w, assets/browser.webp 1600w" sizes="(max-width: 1023px) 100vw, 600px" width="1600" height="1000" loading="lazy" decoding="async"
+                 alt="Fleet Browser docked beside Commodore chat with live tab previews, space switcher, and multi-agent Computer Use operator labels"
+                 data-alt-ko="사령관 채팅 옆에 열린 플릿 브라우저와 실시간 탭 미리보기, 스페이스 전환 화면">
+          </div>
+        </article>
+        <article class="card card--row card--open m-nolift span-6">
+          <h3 data-ko="Claude SDK·AGY CLI와 모델 게이트웨이">Claude SDK, AGY CLI, and Model Gateway</h3>
+          <p data-ko="Claude SDK와 Antigravity(agy)를 같은 풀에서 라우팅하고 Codex, Gemini, Grok, Muse Code 예산을 관리합니다.">Run Claude SDK and Antigravity (agy) together across Codex, Gemini, Grok, Muse Code, and OpenCode Go.</p>
+          <div class="panel" data-fx="painterly-landscape" data-fx-seed="37" data-fx-params='{"drift":0,"blur":1,"brush":0.35,"slope":0,"hillY":0.3,"horizon":0.62}' data-fx-palette='{"bg":"#c6d3df","surface":"#d6e0e9","ink":"#25303a","accent":"#3f6a92"}'>
+            <!-- CLIENT FILE gateway: assets/gateway.webp (1600x1000, 16:10) -->
+            <img class="panel-shot" src="assets/gateway.webp" srcset="assets/gateway-800.webp 800w, assets/gateway.webp 1600w" sizes="(max-width: 1023px) 100vw, 600px" width="1600" height="1000" loading="lazy" decoding="async"
+                 alt="Model Gateway settings showing Claude Agent SDK, Antigravity CLI, provider routing pool, and API spending budgets"
+                 data-alt-ko="Claude Agent SDK, Antigravity CLI, 공급자 라우팅 풀, API 예산 설정이 표시된 모델 게이트웨이 화면">
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- 9. INSTALL + CONNECTED RUNTIMES UI FRAGMENT (calm back third, split-text-left with real brand icons) -->
+  <section class="section" id="install" aria-labelledby="install-h">
+    <div class="wrap">
+      <div class="grid">
+        <div class="span-5">
+          <h2 id="install-h" data-ko="로컬 Fleet Console 설치">Install Fleet Console locally</h2>
+          <p class="t-lead" style="margin-top: var(--s-4);" data-ko-html="Node.js 20.19 이상과 로그인된 Claude Code 또는 Antigravity CLI(<code>agy</code>)가 필요합니다. 업데이트는 <code>fleet update</code>로 진행합니다.">Requires Node.js 20.19+ and a signed-in Claude Code or Antigravity CLI (<code>agy</code>). Update with <code>fleet update</code>.</p>
+          <ul class="cmd-list" aria-label="Install commands">
+            <li class="cmd-item">
+              <code>npm i -g https://github.com/sbluemin/fleet-harness/releases/latest/download/fleet-console.tgz</code>
+              <button class="cmd-copy" type="button" data-copy="npm i -g https://github.com/sbluemin/fleet-harness/releases/latest/download/fleet-console.tgz" data-ko="복사" data-copied-en="Copied" data-copied-ko="복사됨">Copy</button>
+            </li>
+            <li class="cmd-item">
+              <code>fleet console</code>
+              <button class="cmd-copy" type="button" data-copy="fleet console" data-ko="복사" data-copied-en="Copied" data-copied-ko="복사됨">Copy</button>
+            </li>
+          </ul>
+          <div class="install-links">
+            <a class="link" href="https://github.com/sbluemin/fleet-harness/releases/latest" data-ko="데스크톱 릴리스 다운로드">Download Desktop release</a>
+            <a class="link" id="readme-link" href="https://github.com/sbluemin/fleet-harness#readme" data-href-en="https://github.com/sbluemin/fleet-harness#readme" data-href-ko="https://github.com/sbluemin/fleet-harness/blob/canary/README.ko.md" data-ko="README 읽기">Read the README</a>
+            <a class="link" id="changelog-link" href="https://github.com/sbluemin/fleet-harness/blob/canary/CHANGELOG.md" data-href-en="https://github.com/sbluemin/fleet-harness/blob/canary/CHANGELOG.md" data-href-ko="https://github.com/sbluemin/fleet-harness/blob/canary/CHANGELOG.ko.md" data-ko="변경 기록 보기">Read the changelog</a>
+          </div>
+        </div>
+        <div class="frame frame--split frame--lit span-6 start-7">
+          <div class="stage stage--fade-b">
+            <div class="at-rise fit" style="--fit-max: 440px; --ax: max(24px, 50% - 220px); --ay: calc(100% - 340px); --ay-sm: 16px" data-ui-loop>
+              <div class="ui ui-panel ui-apps" data-ui="integrations">
+                <div class="ui-head">
+                  <div class="ui-title">Fleet Runtimes &amp; Tools</div>
+                  <span class="ui-spacer"></span>
+                  <div class="ui-meta" data-apps-count>3 connected</div>
+                </div>
+                <ul class="ui-apps__list">
+                  <li class="ui-app is-on">
+                    <span class="ui-logo ui-logo--sm"><img data-icon="claude" src="assets/kit/icons/claude.svg" width="20" height="20" loading="lazy" decoding="async" alt=""></span>
+                    <span class="ui-app__text"><span class="ui-app__name">Claude Agent SDK</span><span class="ui-app__sub">Commodore and mission sessions</span></span>
+                    <span class="ui-app__state"><span class="ui-chip ui-app__on">Connected</span><button class="ui-btn ui-btn--ghost ui-btn--sm ui-app__connect" type="button"><span class="ui-spin ui-app__spin" aria-hidden="true"></span><span>Connect</span></button></span>
+                  </li>
+                  <li class="ui-app is-on">
+                    <span class="ui-logo ui-logo--sm"><img data-icon="gemini" src="assets/kit/icons/gemini.svg" width="20" height="20" loading="lazy" decoding="async" alt=""></span>
+                    <span class="ui-app__text"><span class="ui-app__name">Antigravity CLI (agy)</span><span class="ui-app__sub">Dual runtime in same model pool</span></span>
+                    <span class="ui-app__state"><span class="ui-chip ui-app__on">Connected</span><button class="ui-btn ui-btn--ghost ui-btn--sm ui-app__connect" type="button"><span class="ui-spin ui-app__spin" aria-hidden="true"></span><span>Connect</span></button></span>
+                  </li>
+                  <li class="ui-app" data-apps-target>
+                    <span class="ui-logo ui-logo--sm"><img data-icon="openai" src="assets/kit/icons/openai.svg" width="20" height="20" loading="lazy" decoding="async" alt=""></span>
+                    <span class="ui-app__text"><span class="ui-app__name">Model Gateway</span><span class="ui-app__sub">Codex, Grok, Muse Code, OpenCode Go</span></span>
+                    <span class="ui-app__state"><span class="ui-chip ui-app__on">Connected</span><button class="ui-btn ui-btn--ghost ui-btn--sm ui-app__connect" type="button"><span class="ui-spin ui-app__spin" aria-hidden="true"></span><span>Connect</span></button></span>
+                  </li>
+                  <li class="ui-app is-on">
+                    <span class="ui-logo ui-logo--sm"><img data-icon="chrome" src="assets/kit/icons/chrome.svg" width="20" height="20" loading="lazy" decoding="async" alt=""></span>
+                    <span class="ui-app__text"><span class="ui-app__name">Fleet Browser</span><span class="ui-app__sub">Live tab previews and handoffs</span></span>
+                    <span class="ui-app__state"><span class="ui-chip ui-app__on">Connected</span><button class="ui-btn ui-btn--ghost ui-btn--sm ui-app__connect" type="button"><span class="ui-spin ui-app__spin" aria-hidden="true"></span><span>Connect</span></button></span>
+                  </li>
+                  <li class="ui-app is-on">
+                    <span class="ui-logo ui-logo--sm"><img data-icon="claude" src="assets/kit/icons/claude.svg" width="20" height="20" loading="lazy" decoding="async" alt=""></span>
+                    <span class="ui-app__text"><span class="ui-app__name">Desktop Companion</span><span class="ui-app__sub">Alt+Shift+M inline approvals</span></span>
+                    <span class="ui-app__state"><span class="ui-chip ui-app__on">Connected</span><button class="ui-btn ui-btn--ghost ui-btn--sm ui-app__connect" type="button"><span class="ui-spin ui-app__spin" aria-hidden="true"></span><span>Connect</span></button></span>
+                  </li>
+                  <li class="ui-app is-on">
+                    <span class="ui-logo ui-logo--sm"><img data-icon="gemini" src="assets/kit/icons/gemini.svg" width="20" height="20" loading="lazy" decoding="async" alt=""></span>
+                    <span class="ui-app__text"><span class="ui-app__name">Neural Atlas</span><span class="ui-app__sub">Searchable Commodore memory</span></span>
+                    <span class="ui-app__state"><span class="ui-chip ui-app__on">Connected</span><button class="ui-btn ui-btn--ghost ui-btn--sm ui-app__connect" type="button"><span class="ui-spin ui-app__spin" aria-hidden="true"></span><span>Connect</span></button></span>
+                  </li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 10. FAQ (calm back third, bg-band CSS ground without .section legacy override, 4 open answers) -->
+  <section class="bg-band" id="faq" aria-labelledby="faq-h">
+    <div class="wrap">
+      <div class="grid">
+        <div class="span-5 stack-4">
+          <h2 id="faq-h" data-ko="자주 묻는 질문">Questions</h2>
+          <p class="t-lead" data-ko="지원 런타임, OS 범위, 원격 접속 보안, 공급자 예산 정책을 정리했습니다.">Runtime requirements, supported platforms, remote pairing, and spending budgets.</p>
+          <p><a class="link" href="https://github.com/sbluemin/fleet-harness/blob/canary/docs/fleet-development-reference.md" data-ko="개발 참고서 읽기">Read development reference</a></p>
+        </div>
+        <div class="faq span-6 start-7">
+          <div class="faq__item">
+            <h3 data-ko="Claude Code가 반드시 필요한가요?">Does Fleet require Claude Code?</h3>
+            <p data-ko="아닙니다. Claude Agent SDK와 Antigravity CLI(agy)를 함께 지원하며, Antigravity 세션은 Claude Code 없이 실행됩니다.">No. Fleet runs Claude Agent SDK and Antigravity CLI (agy); Antigravity sessions work without Claude Code.</p>
+          </div>
+          <div class="faq__item">
+            <h3 data-ko="어떤 데스크톱 OS를 지원하나요?">Which desktop platforms are supported?</h3>
+            <p data-ko="macOS와 Windows x64 설치본을 제공하며 ARM64 Windows는 네이티브 컴퓨터 유즈 헬퍼를 씁니다. 웹 콘솔은 모든 브라우저에서 열립니다.">macOS and Windows x64 installers, with a native ARM64 Computer Use helper on ARM64 Windows. Web Console runs in any browser.</p>
+          </div>
+          <div class="faq__item">
+            <h3 data-ko="여러 에이전트가 앱을 동시 조작하나요?">Can agents share Computer Use together?</h3>
+            <p data-ko="네. macOS와 Windows에서 여러 에이전트가 다른 앱을 동시에 쓰고, 사령관 채팅에서 조작자별 미리보기와 개별 중지를 지원합니다.">Yes. Agents control separate apps simultaneously on macOS and Windows, with per-operator previews and stop controls.</p>
+          </div>
+          <div class="faq__item">
+            <h3 data-ko="Fleet 원격 링크와 API 예산은 어떻게 동작하나요?">How do Fleet remote links work?</h3>
+            <p data-ko="원격 페어링은 15분 만료 일회용 링크를 쓰며, Gemini·Anthropic 예산은 주간 초기화 없이 저장 시 0부터 셉니다.">Remote pairing uses one-use links expiring in 15 minutes. Gemini and Anthropic budgets stay cumulative until re-saved.</p>
+          </div>
+        </div>
       </div>
     </div>
   </section>
 </main>
 
-<footer>
-  <div class="shell">
-    <span>fleet-harness · MIT</span>
-    <span lang="en">Commodores · objectives · every model · any screen</span>
-    <span lang="ko">사령관 · 목표 · 모든 모델 · 어떤 화면이든</span>
+<!-- 11. FOOTER.CLOSING (dealt: close-word + footer-columns) -->
+<footer class="footer closing" id="contact" aria-labelledby="close-h">
+  <div class="wrap">
+    <div class="closing__cta close--word">
+      <div class="section-head--split">
+        <div>
+          <h2 id="close-h" data-ko="사령관에게 첫 목표를 맡기세요">Give a Commodore its first objective</h2>
+          <p class="t-lead" data-ko="MIT 오픈소스 · Node.js 20.19+ · 로컬 ~/.fleet 실행">Open source under MIT. Runs locally on Node.js 20.19+.</p>
+        </div>
+        <a class="btn btn--primary" href="#install" data-ko-html='Fleet Console 받기<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg>'>Get Fleet Console<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+      </div>
+      <p class="close__word" aria-hidden="true">Fleet</p>
+    </div>
+    <div class="closing__links">
+      <div class="grid">
+        <div class="span-4 stack-4">
+          <a class="nav__logo" href="#top">
+            <svg class="fleet-mark" viewBox="0 0 32 32" aria-hidden="true">
+              <path d="M7 5H26L22.6 8.8L26 12.6H12V25.5L7 28Z" fill="currentColor"/>
+              <path d="M14 15.2H23.6L21.2 20.4H14Z" fill="var(--accent)"/>
+            </svg>
+            Fleet
+          </a>
+          <p class="footer__lede" data-ko="로컬 머신에서 코딩 에이전트 함대를 지휘하는 콘솔.">Local-first multi-agent coding console.</p>
+        </div>
+        <div class="span-2 footer__col">
+          <h3 data-ko="콘솔">Console</h3>
+          <ul>
+            <li><a href="#command" data-ko="사령관">Commodores</a></li>
+            <li><a href="#surfaces" data-ko="워크스페이스">Workspaces</a></li>
+            <li><a href="#install" data-ko="설치">Install</a></li>
+          </ul>
+        </div>
+        <div class="span-2 footer__col">
+          <h3 data-ko="기능">Features</h3>
+          <ul>
+            <li><a href="#anywhere" data-ko="모바일·원격">Anywhere</a></li>
+            <li><a href="#companion" data-ko="컴패니언">Companion</a></li>
+            <li><a href="#runtime" data-ko="브라우저·게이트웨이">Runtime</a></li>
+          </ul>
+        </div>
+        <div class="span-2 footer__col">
+          <h3 data-ko="문서">Docs</h3>
+          <ul>
+            <li><a href="https://github.com/sbluemin/fleet-harness#readme" data-ko="README (EN)">README (EN)</a></li>
+            <li><a href="https://github.com/sbluemin/fleet-harness/blob/canary/README.ko.md" data-ko="README (KO)">README (KO)</a></li>
+            <li><a href="https://github.com/sbluemin/fleet-harness/blob/canary/runtime/fleet-desktop/README.md" data-ko="데스크톱 가이드">Desktop guide</a></li>
+          </ul>
+        </div>
+        <div class="span-2 footer__col">
+          <h3 data-ko="저장소">Project</h3>
+          <ul>
+            <li><a href="https://github.com/sbluemin/fleet-harness" data-ko="GitHub 저장소">GitHub</a></li>
+            <li><a href="https://github.com/sbluemin/fleet-harness/releases/latest" data-ko="릴리스">Releases</a></li>
+            <li><a href="https://github.com/sbluemin/fleet-harness/blob/canary/CHANGELOG.md" data-ko="변경 기록">Changelog</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="footer__legal">
+        <span>&copy; 2026 Fleet · MIT</span>
+        <div class="socials"></div>
+        <span class="credits" data-ko="화면은 격리된 데모 Console에서 촬영했습니다. 제품명과 로고는 각 소유자의 상표입니다.">Captured from an isolated demo Console. Product names and logos are trademarks of their owners.</span>
+      </div>
+    </div>
   </div>
 </footer>
 
 <script>
 (function () {
   var root = document.documentElement;
-  document.body.classList.remove("no-js");
-
-  // Language: ?lang= wins, then the browser language.
   var params = new URLSearchParams(location.search);
-  var asked = params.get("lang");
-  var lang = asked === "ko" || asked === "en" ? asked
-    : ((navigator.language || "").toLowerCase().indexOf("ko") === 0 ? "ko" : "en");
+  var asked = params.get('lang');
+  var lang = asked === 'ko' ? 'ko' : 'en';
+
   var TITLES = {
-    en: "Fleet — run a fleet of coding agents from one quiet console",
-    ko: "Fleet — 여러 코딩 에이전트를, 하나의 조용한 콘솔에서"
+    en: 'Fleet: multi-agent coding console on your machine',
+    ko: 'Fleet: 내 머신에서 돌리는 멀티 에이전트 콘솔'
   };
-  function apply(next) {
+  var DESCS = {
+    en: 'Delegate coding objectives to standing Commodores on Claude Agent SDK and Antigravity CLI, from desktop, 3D World, browser, or phone.',
+    ko: 'Claude Agent SDK와 Antigravity CLI에서 동작하는 사령관에게 코딩 목표를 맡기고, 데스크톱·더 월드·브라우저·모바일에서 지휘하세요.'
+  };
+
+  function applyLang(next, updateUrl) {
     lang = next;
-    root.setAttribute("data-lang", lang);
-    root.setAttribute("lang", lang);
+    root.setAttribute('lang', lang);
     document.title = TITLES[lang];
-    document.querySelectorAll("img[data-alt-ko]").forEach(function (img) {
-      if (!img.dataset.altEn) img.dataset.altEn = img.alt;
-      img.alt = lang === "ko" ? img.dataset.altKo : img.dataset.altEn;
+    var desc = document.querySelector('meta[name="description"]');
+    if (desc) desc.setAttribute('content', DESCS[lang]);
+
+    document.querySelectorAll('[data-ko]').forEach(function (el) {
+      if (el.dataset.en === undefined) el.dataset.en = el.textContent;
+      var value = lang === 'ko' ? el.dataset.ko : el.dataset.en;
+      if (el.querySelector('.mo-w')) {
+        el.textContent = value;
+        var host = el.closest('[data-moment]');
+        if (host) host.classList.remove('is-live');
+      } else {
+        el.textContent = value;
+      }
+    });
+
+    document.querySelectorAll('[data-ko-html]').forEach(function (el) {
+      if (el.dataset.enHtml === undefined) el.dataset.enHtml = el.innerHTML;
+      el.innerHTML = lang === 'ko' ? el.dataset.koHtml : el.dataset.enHtml;
+    });
+
+    document.querySelectorAll('img[data-alt-ko]').forEach(function (img) {
+      if (img.dataset.altEn === undefined) img.dataset.altEn = img.alt;
+      img.alt = lang === 'ko' ? img.dataset.altKo : img.dataset.altEn;
+    });
+
+    document.querySelectorAll('a[data-href-ko]').forEach(function (a) {
+      a.href = lang === 'ko' ? a.dataset.hrefKo : a.dataset.hrefEn;
+    });
+
+    var toggle = document.getElementById('lang-toggle');
+    if (toggle) {
+      toggle.textContent = lang === 'ko' ? 'English' : '한국어';
+      toggle.setAttribute('aria-label', lang === 'ko' ? 'Switch language to English' : '한국어로 전환');
+    }
+
+    if (updateUrl) {
+      var url = new URL(location.href);
+      url.searchParams.set('lang', lang);
+      history.replaceState(null, '', url);
+    }
+  }
+
+  var toggleBtn = document.getElementById('lang-toggle');
+  if (toggleBtn) {
+    toggleBtn.addEventListener('click', function () {
+      applyLang(lang === 'ko' ? 'en' : 'ko', true);
     });
   }
-  document.getElementById("lang-toggle").addEventListener("click", function () {
-    var next = lang === "ko" ? "en" : "ko";
-    apply(next);
-    var url = new URL(location.href);
-    url.searchParams.set("lang", next);
-    history.replaceState(null, "", url);
-  });
 
-  // Copy buttons
-  document.querySelectorAll(".copy").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      var text = btn.getAttribute("data-copy");
-      var done = function () {
-        btn.classList.add("done");
-        setTimeout(function () { btn.classList.remove("done"); }, 1400);
+  document.querySelectorAll('.cmd-copy').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var text = btn.getAttribute('data-copy');
+      var flash = function () {
+        var prev = lang === 'ko' ? btn.dataset.ko : (btn.dataset.en || 'Copy');
+        btn.classList.add('is-copied');
+        btn.textContent = lang === 'ko' ? btn.dataset.copiedKo : btn.dataset.copiedEn;
+        setTimeout(function () {
+          btn.classList.remove('is-copied');
+          btn.textContent = prev;
+        }, 1600);
       };
-      if (navigator.clipboard) navigator.clipboard.writeText(text).then(done, function () {});
+      if (navigator.clipboard) navigator.clipboard.writeText(text).then(flash, function () {});
     });
   });
 
-  // Top bar hairline once the page scrolls
-  var top = document.querySelector(".top");
-  var onScroll = function () { top.classList.toggle("scrolled", window.scrollY > 8); };
-  window.addEventListener("scroll", onScroll, { passive: true }); onScroll();
-
-  // Reveal on scroll
-  var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  var rv = document.querySelectorAll(".rv");
-  if (reduce || !("IntersectionObserver" in window)) {
-    rv.forEach(function (el) { el.classList.add("in"); });
-  } else {
-    var io = new IntersectionObserver(function (entries) {
-      entries.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } });
-    }, { rootMargin: "0px 0px -8% 0px", threshold: 0.08 });
-    rv.forEach(function (el) { io.observe(el); });
-  }
-
-  apply(lang);
+  if (lang === 'ko') applyLang('ko', false);
 })();
 </script>
+<script type="module" src="assets/kit/system.js"></script>
+<script type="module" src="assets/kit/motion/motion.js"></script>
+<script type="module" src="assets/kit/layout/layout.js"></script>
 </body>
 </html>
