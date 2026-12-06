@@ -10,6 +10,8 @@ From the target worktree with dependencies installed, choose an unused loopback 
 pnpm --dir runtime/fleet-desktop exec vite --config vite.screen.config.ts --host 127.0.0.1 --port 41753 --strictPort
 ```
 
+Before manually opening the scene with `agent-browser`, choose and record a unique session ID that matches the [driver's full session ID rule](agent-browser.md#load-the-contract). Use that exact ID for every browser command. After the first `open` attempt, follow the [owned-session cleanup and verification steps](agent-browser.md#cleanup) with the same ID on success or failure; a raw `close` success does not verify cleanup.
+
 Open `http://127.0.0.1:41753/companion-harness/` (adjust the port if needed). The default data lives in `runtime/fleet-desktop/screen/companion-harness/roster.json`. For a side-by-side comparison use the same local roster file, not the same running state: choose the JSON file in the page. No credentials or network URL belong in it. Use the bundled roster for the reference sequence below.
 
 ## Reproduce and capture
