@@ -530,7 +530,7 @@ describe("ShellSlot, DeviceStorage, and theme-boot.js", () => {
 
   it("tracks window state / cutouts reactively and clears captureWindow reservation on failure", async () => {
     const fake = createMemoryDesktopBridge();
-    const getDisplayMedia = vi.fn(async () => {
+    const getDisplayMedia = vi.fn(async (): Promise<MediaStream> => {
       throw new DOMException("Denied", "NotAllowedError");
     });
     const { slot, dispose } = createShellSlot(fake.bridge, { getDisplayMedia });
@@ -559,11 +559,12 @@ describe("ShellSlot, DeviceStorage, and theme-boot.js", () => {
         order.push("media-2");
         return {} as MediaStream;
       });
-      fake.calls.length = 0;
+      const offset = fake.calls.length;
+      const reservations = () => fake.calls.slice(offset).filter((c) => c.action === "shell.managedPrepareCapture").map((c) => c.args);
       const p1 = slot.managed!.captureWindow!("home", "win-a");
       const p2 = slot.managed!.captureWindow!("home", "win-b");
       await vi.waitFor(() => expect(order).toEqual(["media-1:start"]));
-      expect(fake.calls.filter((c) => c.action === "shell.managedPrepareCapture").map((c) => c.args)).toEqual([
+      expect(reservations()).toEqual([
         { target: "home", windowId: "win-a" },
       ]);
       releaseFirst();
@@ -571,7 +572,7 @@ describe("ShellSlot, DeviceStorage, and theme-boot.js", () => {
       expect(r1.ok).toBe(true);
       expect(r2.ok).toBe(true);
       expect(order).toEqual(["media-1:start", "media-1:end", "media-2"]);
-      expect(fake.calls.filter((c) => c.action === "shell.managedPrepareCapture").map((c) => c.args)).toEqual([
+      expect(reservations()).toEqual([
         { target: "home", windowId: "win-a" },
         { target: "home", windowId: "win-b" },
       ]);
