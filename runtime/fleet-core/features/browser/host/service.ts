@@ -393,6 +393,8 @@ export interface BrowserServiceDeps {
   readonly desktop: DesktopEngine;
   /** 전역 브라우저의 초기 세션 — Console 설정 파일의 한 항목. 서비스는 값의 자리를 모르고 이 포트로만 읽고 쓴다. */
   readonly defaultProfile: { read(): string | null; write(profile: string | null): void };
+  /** 목표가 현재 소속된 사령관. 독립 CLI·삭제된 목표는 미리보기 대상이 아니다. */
+  readonly objectiveCommodore?: (objectiveId: string) => string | null;
   /** 스페이스의 사람이 읽는 이름(사령관 이름). 모르면 빈 문자열. */
   readonly spaceLabel?: (browserId: string, spaceId: string) => string;
   /** 스페이스 소유 사령관의 저장된 Console 아바타(spaceId -> { base, tone }). state() 호출당 한 번만 읽는다. */
@@ -1053,36 +1055,46 @@ export class BrowserService {
     return [...out];
   }
 
-  /** 대화마다 한 작업 탭. 같은 스페이스의 다른 대화, 읽기 전용 외부 탭, 사람이 인수한 화면은 투영하지 않는다. */
+  /** 카드 목록과 JPEG 읽기에 같은 경계를 쓴다. 다른 스페이스의 읽기 전용 탭·독립 세션·사람 인수는 제외한다. */
+  private chatTarget(op: ObjectiveBrowser, space: Space, participantId: string) {
+    const commodoreId = commodoreOfBrowserSpace(space.id);
+    const activity = space.agentSession?.participants.get(participantId);
+    const ownerId = op.participantOwners.get(participantId);
+    if (!commodoreId || space.control !== "agent" || !activity || !ownerId || op.participantSpaces.get(participantId) !== space.id) return null;
+    if (ownerId !== space.id && this.deps.objectiveCommodore?.(ownerId) !== commodoreId) return null;
+    const tabId = activity.target ?? op.currentTabs.get(participantId);
+    const tab = tabId ? op.tabs.get(tabId) : undefined;
+    return tab?.spaceId === space.id ? { tab, ownerId, action: activity.action } : null;
+  }
+
   chatPreviews(): BrowserChatPreview[] {
-    const byOwner = new Map<string, { token: number; preview: BrowserChatPreview }>();
+    const previews: BrowserChatPreview[] = [];
     for (const op of this.objectiveRecords.values()) for (const space of op.spaces.values()) {
-      if (space.control !== "agent" || !space.agentSession) continue;
-      for (const [participantId, activity] of space.agentSession.participants) {
-        if (!activity) continue;
-        const ownerId = op.participantOwners.get(participantId);
-        const tabId = activity.target ?? op.currentTabs.get(participantId);
-        const tab = tabId ? op.tabs.get(tabId) : undefined;
-        if (!ownerId || !tab || !this.writable(tab, { ownerId, participantId, spaceId: space.id })) continue;
-        const prev = byOwner.get(ownerId);
-        // 실행 중인 호출이 대기 중인 참가자보다 먼저이고, 동률이면 가장 최근 호출 하나다.
-        if (prev && (Boolean(prev.preview.action) !== Boolean(activity.action) ? prev.preview.action !== null : prev.token > activity.token)) continue;
+      for (const participantId of space.agentSession?.participants.keys() ?? []) {
+        const target = this.chatTarget(op, space, participantId);
+        if (!target) continue;
+        const { tab, ownerId, action } = target;
         let url = "";
         try {
           const address = new URL(tab.url);
           url = address.protocol === "http:" || address.protocol === "https:" ? `${address.origin}${address.pathname}` : address.protocol === "about:" ? tab.url : address.protocol;
         } catch { /* 탐색 중 확정되지 않은 주소는 비운다. */ }
-        byOwner.set(ownerId, { token: activity.token, preview: { ownerId, participantId, spaceId: space.id, tabId: tab.id, title: tab.title, url, action: activity.action } });
+        previews.push({ ownerId, participantId, actorLabel: this.resolveActorLabel(participantId), spaceId: space.id, tabId: tab.id, title: tab.title, url, action });
       }
     }
-    return [...byOwner.values()].map(({ preview }) => preview);
+    return previews;
   }
 
   /** 채팅은 JPEG 한 장만 요청한다. 셸의 원격 뷰 감시(입력·파일 선택기 포함), 표시 탭, 에이전트 사용 수명에는 손대지 않는다. */
-  async chatFrame(ownerId: string, participantId: string, tabId: string, signal: AbortSignal): Promise<Buffer | null> {
-    const current = () => this.chatPreviews().some((p) => p.ownerId === ownerId && p.participantId === participantId && p.tabId === tabId);
-    const tab = this.objectiveRecords.get(BROWSER_GLOBAL_ID)?.tabs.get(tabId);
-    if (!tab || !current()) return null;
+  async chatFrame(spaceId: string, participantId: string, tabId: string, signal: AbortSignal): Promise<Buffer | null> {
+    const op = this.objectiveRecords.get(BROWSER_GLOBAL_ID);
+    const tab = op?.tabs.get(tabId);
+    if (!op || !tab || signal.aborted) return null;
+    const current = () => {
+      const space = op.spaces.get(spaceId);
+      return space !== undefined && this.chatTarget(op, space, participantId)?.tab === tab;
+    };
+    if (!current()) return null;
     let changed = false;
     const unsubscribe = this.onState(() => { if (!changed && !current()) changed = true; });
     try {

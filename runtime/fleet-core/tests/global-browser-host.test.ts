@@ -166,6 +166,15 @@ describe("session browser host contract", () => {
       expect(state.body).toEqual({ ...service.state(BROWSER_GLOBAL_ID), surfaceMode: "native" });
       expect(state.body.spaces).toMatchObject([{ id: DESKTOP_BROWSER_DEFAULT_SPACE_ID, kind: "default" }]);
     }
+    // 상태 API의 별칭이 프레임 구독 권한으로 이어지지 않는다.
+    const capture = vi.spyOn(service, "chatFrame");
+    for (const id of [BROWSER_GLOBAL_ID, "root", "child", "plugin-browser:s"]) {
+      const res = {} as ServerResponse & { status: number };
+      await router({ req: { method: "GET" } as IncomingMessage, res, pathname: `/api/v1/browser/objectives/${encodeURIComponent(id)}/preview-frame` });
+      expect(res.status).toBe(404);
+    }
+    expect(capture).not.toHaveBeenCalled();
+    capture.mockRestore();
     writeAdmitted = false;
     const denied = {} as ServerResponse & { status: number };
     await router({ req: { method: "GET" } as IncomingMessage, res: denied, pathname: "/api/v1/browser/objectives/global/state" });
@@ -252,6 +261,8 @@ describe("session browser host contract", () => {
     const service = new BrowserService({
       enabled: () => true,
       availability: () => shared ? ({ available: false, reason: "shared", host: null }) : ({ available: true, reason: null, host: "local" }),
+      objectiveCommodore: (id) => ["objective-a", "objective-b"].includes(id) ? "team" : null,
+      actorLabel: (id) => id === "member-a" ? "Neon" : "",
       desktop: engine,
       log: () => {},
       defaultProfile: { read: () => "default", write: () => {} },
@@ -328,14 +339,30 @@ describe("session browser host contract", () => {
       expect(sharedTabs.map((tab) => tab.spaceId)).toEqual([team, team, commodoreBrowserSpaceId("other")]);
       expect(new Set(engine.snapshot().views.map((view) => view.partition)).size).toBe(1);
       expect(engine.snapshot().views.every((view) => view.profile === null && view.objectiveId === BROWSER_GLOBAL_ID)).toBe(true);
-      // 같은 공간의 두 대화에서도 채팅은 호출 대상만 찍고 표시 탭을 바꾸지 않는다.
-      for (const [i, caller] of callers.slice(0, 2).entries()) {
-        await service.agentCall(BROWSER_GLOBAL_ID, undefined, async () => {
-          service.beginActiveAction(BROWSER_GLOBAL_ID, caller, "read_page", sharedTabs[i]!.id, "read_page");
-        }, caller);
-      }
-      const { ownerId, participantId } = callers[0]!;
-      const frame = (tabId: string) => service.chatFrame(ownerId, participantId, tabId, new AbortController().signal);
+      // 사령관·두 목표·같은 목표의 구성원이 각자 대상을 유지한다. 다른 사령관과 단독 목표는 섞이지 않는다.
+      const readTab = (caller: typeof callers[number], tabId: string) => service.agentCall(BROWSER_GLOBAL_ID, undefined, async () => {
+        service.beginActiveAction(BROWSER_GLOBAL_ID, caller, "read_page", tabId, "read_page");
+      }, caller);
+      for (const [i, caller] of callers.entries()) await readTab(caller, sharedTabs[i]!.id);
+      const member = { ...callers[0]!, participantId: "member-a" };
+      const commodore = { ownerId: team, participantId: "commodore-session:commodore:team", spaceId: team };
+      await readTab(member, sharedTabs[1]!.id);
+      await readTab(commodore, sharedTabs[0]!.id);
+      const solo = { ownerId: "solo", participantId: "solo", spaceId: DESKTOP_BROWSER_DEFAULT_SPACE_ID };
+      const soloTab = await service.createTab(BROWSER_GLOBAL_ID, null, "agent", { caller: solo });
+      await readTab(solo, soloTab.id);
+      expect(service.chatPreviews().map((p) => [p.spaceId, p.ownerId, p.participantId, p.tabId])).toEqual([
+        [team, "objective-a", "objective-a", sharedTabs[0]!.id], [team, "objective-b", "objective-b", sharedTabs[1]!.id],
+        [team, member.ownerId, member.participantId, sharedTabs[1]!.id], [team, team, commodore.participantId, sharedTabs[0]!.id],
+        [callers[2]!.spaceId, callers[2]!.ownerId, "other", sharedTabs[2]!.id],
+      ]);
+      expect(service.chatPreviews().find((p) => p.participantId === member.participantId)?.actorLabel).toBe("Neon");
+      const signal = new AbortController().signal;
+      expect(await service.chatFrame(team, "other", sharedTabs[2]!.id, signal)).toBeNull();
+      expect(await service.chatFrame(solo.spaceId, solo.participantId, soloTab.id, signal)).toBeNull();
+      await service.closeOwner(solo.ownerId);
+      const { participantId } = callers[0]!;
+      const frame = (tabId: string) => service.chatFrame(team, participantId, tabId, signal);
       const beforeCapture = service.state(BROWSER_GLOBAL_ID).activeTabId;
       expect(await frame(sharedTabs[1]!.id)).toBeNull();
       expect((await frame(sharedTabs[0]!.id))?.toString()).toBe(service.viewIdOfTab(BROWSER_GLOBAL_ID, sharedTabs[0]!.id));
@@ -343,7 +370,9 @@ describe("session browser host contract", () => {
       duringCapture = () => service.endAgentSession(BROWSER_GLOBAL_ID, "turn", participantId);
       expect(await frame(sharedTabs[0]!.id)).toBeNull();
       duringCapture = undefined;
-      expect(service.chatPreviews().map((p) => p.ownerId)).toEqual([callers[1]!.ownerId]);
+      expect(service.chatPreviews().map((p) => p.participantId)).toEqual(["objective-b", member.participantId, commodore.participantId, "other"]);
+      expect((await service.chatFrame(team, member.participantId, sharedTabs[1]!.id, signal))?.toString()).toBe(service.viewIdOfTab(BROWSER_GLOBAL_ID, sharedTabs[1]!.id));
+      for (const id of [member.participantId, commodore.participantId, "other"]) service.endAgentSession(BROWSER_GLOBAL_ID, "turn", id);
       await service.closeOwner("objective-a");
       expect(service.state(BROWSER_GLOBAL_ID).tabs.map((tab) => tab.id)).toEqual(sharedTabs.slice(1).map((tab) => tab.id));
       foreign = sharedTabs[2]!;

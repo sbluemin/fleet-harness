@@ -428,7 +428,7 @@ export const SERVER_API_CATALOG: readonly ApiCatalogEntry[] = [
   { method: "GET", path: "/api/v1/objective-use", summary: "List the Objectives currently using the computer or the browser.", category: "Observer", gate: "loopback", transport: "http" },
   { method: "GET", path: "/api/v1/browser", summary: "Read whether the managing Desktop's Fleet Browser is connected, plus this viewer's surface mode and execution host.", category: "Settings", gate: "origin-write", transport: "http" },
   { method: "GET", path: "/api/v1/browser/objectives/:objectiveId/state", summary: "Read an Objective's browser tab state; later changes arrive on the Objective event stream.", category: "Console Execution", gate: "origin-write", transport: "http" },
-  { method: "GET", path: "/api/v1/browser/objectives/:objectiveId/preview-frame", summary: "Read the agent's current chat tab frame on its managing Desktop.", category: "Console Execution", gate: "origin-write", transport: "http" },
+  { method: "GET", path: "/api/v1/browser/objectives/:spaceId/preview-frame", summary: "Read a participant's current tab frame for its Commodore chat on the managing Desktop.", category: "Console Execution", gate: "origin-write", transport: "http" },
   { method: "GET", path: "/api/v1/browser/objectives/:objectiveId/screenshot", summary: "Capture the active tab of an Objective's browser.", category: "Console Execution", gate: "origin-write", transport: "http" },
   { method: "POST", path: "/api/v1/browser/objectives/:objectiveId/tabs", summary: "Create, close or select a tab in an Objective's browser.", category: "Console Execution", gate: "origin-strict", transport: "http" },
   { method: "POST", path: "/api/v1/browser/objectives/:objectiveId/navigate", summary: "Navigate an Objective's browser tab as the user.", category: "Console Execution", gate: "origin-strict", transport: "http" },
@@ -1008,6 +1008,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       read: () => consoleSettingsStore.readSnapshot().browser?.defaultProfile ?? null,
       write: (profile) => { consoleSettingsStore.update((current) => ({ ...current, browser: { ...current.browser, defaultProfile: profile } })); },
     },
+    objectiveCommodore: (id) => objectiveRecords.get(id)?.commodoreId ?? null,
     // 각 사령관의 스페이스를 이름으로 구별한다. 디폴트 스페이스는 셸의 기본 낱말을 쓴다.
     spaceLabel: (_browserId, spaceId) => {
       const commodoreId = commodoreOfBrowserSpace(spaceId);
@@ -2417,9 +2418,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   function localObjectiveUseSnapshot(summary = objectiveRecordUseSnapshot(), native = false) {
     const computerOperators = localComputerOperators();
     const ids = (values: (string | null)[]) => [...new Set(values.filter((v): v is string => v !== null))];
-    const owners = native ? new Set([...summary.browser, ...summary.browserCommodores.map(commodoreBrowserSpaceId)]) : null;
     return { ...summary, computerOperators,
-      ...(owners ? { browserPreviews: browserService.chatPreviews().filter((p) => owners.has(p.ownerId)) } : {}),
+      ...(native ? { browserPreviews: browserService.chatPreviews() } : {}),
       computer: ids(computerOperators.map((op) => op.objectiveId)),
       computerActor: computerOperators.length === 1 ? computerOperators[0]!.actor : null,
       computerCommodores: ids(computerOperators.map((op) => op.commodoreId)),

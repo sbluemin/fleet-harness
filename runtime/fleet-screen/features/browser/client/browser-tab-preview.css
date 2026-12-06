@@ -1,40 +1,61 @@
-/* 사령관·목표 채팅의 실시간 브라우저 탭 미리보기 카드 — 컴퓨터 사용 미리보기와 같은 자리에 뜨되 입력 독 위를 지킨다. */
+/* 사령관 채팅의 실시간 브라우저 탭 미리보기 카드 묶음 — 여러 조작자 카드를 입력 독 위에 함께 배치한다. */
 .browser-tab-preview {
   --browser-preview-bottom: max(.75rem, calc(var(--conversation-dock-height, 0px) + .75rem));
+  --browser-preview-top: max(var(--conversation-overlay-top, 0px), var(--m-chrome-top, 0px));
+  --browser-preview-share-offset: 0px;
   position: absolute;
   right: .75rem;
-  bottom: var(--browser-preview-bottom);
+  bottom: calc(var(--browser-preview-bottom) + var(--browser-preview-share-offset));
   z-index: 5;
-  width: min(264px, calc(100% - 1.5rem));
+  display: flex;
+  flex-direction: row-reverse;
+  flex-wrap: wrap-reverse;
+  align-items: flex-end;
+  justify-content: flex-start;
+  gap: 10px;
   max-width: calc(100% - 1.5rem);
-  max-height: calc(100% - var(--browser-preview-bottom) - .75rem - var(--m-chrome-top, 0px));
+  max-height: calc(100% - var(--browser-preview-bottom) - var(--browser-preview-share-offset) - var(--browser-preview-top) - .75rem);
+  overflow-y: auto;
   box-sizing: border-box;
+  pointer-events: none;
 }
 
-/* 사령관·그룹 대화에서는 입력 독 실제 높이(--conversation-dock-height)와 최소 바닥선(7.5rem) 중 큰 값 위에 뜬다. */
-.objectives-commodore-conversation .browser-tab-preview.is-commodore,
-.group-chat .browser-tab-preview.is-group {
+/* 사령관 대화에서는 입력 독 실제 높이(--conversation-dock-height)와 최소 바닥선(7.5rem) 중 큰 값 위에 뜬다. */
+.objectives-commodore-conversation .browser-tab-preview.is-commodore {
   --browser-preview-bottom: max(7.5rem, calc(var(--conversation-dock-height, 0px) + .75rem));
 }
 
-/* 같은 대화에 컴퓨터 사용 화면공유가 동시에 떠 있으면 넓은 칸에서는 왼쪽으로 비키고, 좁은 칸에서는 위로 쌓는다. */
+/* 같은 사령관 대화에 컴퓨터 사용 화면공유가 동시에 떠 있으면 넓은 칸에서는 왼쪽으로 비키고, 좁은 칸에서는 위로 쌓는다. */
 .browser-tab-preview.has-computer-share {
   right: calc(.75rem + 268px);
+  max-width: calc(100% - 1.5rem - 268px);
 }
 
-@container (max-width: 560px) {
+@container commodore-conv (max-width: 560px) {
   .browser-tab-preview.has-computer-share {
+    --browser-preview-share-offset: 156px;
     right: .75rem;
-    bottom: calc(var(--browser-preview-bottom) + 156px);
-    max-height: calc(100% - var(--browser-preview-bottom) - 156px - .75rem - var(--m-chrome-top, 0px));
+    max-width: calc(100% - 1.5rem);
+  }
+
+  /* 좁은 도킹 칸에서는 칩·제목은 그대로 두고 영상만 낮춘다. 카드가 더 늘면 헤더와 입력 독 사이에서 스크롤한다. */
+  .browser-tab-preview.is-multi {
+    width: 264px;
+    flex-flow: column nowrap;
+    align-items: stretch;
+  }
+
+  .browser-tab-preview.is-multi .browser-tab-preview-stage {
+    max-height: 6rem;
   }
 }
 
 .browser-tab-preview-card {
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
-  width: 100%;
-  max-height: 100%;
+  width: min(264px, 100%);
+  max-width: 100%;
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--hairline);
@@ -44,6 +65,7 @@
   text-align: left;
   font-family: var(--font-ui);
   cursor: pointer;
+  pointer-events: auto;
   user-select: none;
   transition: border-color var(--duration-fast), box-shadow var(--duration-fast);
 }
@@ -63,29 +85,58 @@
   display: flex;
   flex-direction: column;
   flex: none;
-  gap: 2px;
+  gap: 3px;
   padding: 7px 10px 6px;
   border-bottom: 1px solid var(--hairline);
   min-width: 0;
 }
 
-.browser-tab-preview-title-row {
+.browser-tab-preview-actor-row {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 6px;
   min-width: 0;
 }
 
-.browser-tab-preview-dot {
-  flex: none;
-  width: 6px;
-  height: 6px;
+.browser-tab-preview-actor-slot {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.browser-tab-preview-actor {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 2px 8px 2px 6px;
+  border: 1px solid var(--hairline);
   border-radius: var(--radius-pill);
-  background: var(--agent-control-badge, var(--brass));
+  background: color-mix(in oklab, var(--surface-panel-raised) 86%, transparent);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium, 500);
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.browser-tab-preview-actor.group-share-actor {
+  padding-left: 3px;
+}
+
+.browser-tab-preview-actor-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .browser-tab-preview-title {
-  flex: 1 1 auto;
+  display: block;
   min-width: 0;
   overflow: hidden;
   color: var(--text-primary);

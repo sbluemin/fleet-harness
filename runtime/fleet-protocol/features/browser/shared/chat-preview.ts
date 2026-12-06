@@ -1,7 +1,8 @@
-/** 현재 채팅에 표시할 작업 탭 하나. 표시 탭이나 스페이스만으로 조작자를 추측하지 않는다. */
+/** 사령관 채팅에 표시할 참가자 하나의 작업 탭. 목표의 수명(ownerId)과 카드를 모으는 사령관(spaceId)은 별개다. */
 export interface BrowserChatPreview {
   readonly ownerId: string;
   readonly participantId: string;
+  readonly actorLabel: string;
   readonly spaceId: string;
   readonly tabId: string;
   readonly title: string;

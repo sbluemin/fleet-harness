@@ -164,6 +164,7 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
     const spaceId = (body: Record<string, unknown>): string | undefined => typeof body.spaceId === "string" && body.spaceId && body.spaceId.length <= 256 ? body.spaceId : undefined;
     // 상태는 쓸 수 없을 때도 답한다 — 패널이 왜 닫혀 있는지 그 답으로 듣는다.
     if (!isHumanRead(req.method ?? "GET", pathname, action) && !admitsBrowserWrite(isNativeBrowserWrite(req), isRemoteBrowserControl(req), action)) { writeJson(res, 403, { error: "browser_viewer_read_only" }); return true; }
+    if (action === "preview-frame" && (!sessionOwner || !commodoreOfBrowserSpace(requestedId))) { writeJson(res, 404, { error: "browser_preview_not_current" }); return true; }
     if (action !== "state" && action !== "surface" && !browserService.available()) { writeJson(res, 409, { error: "browser_unavailable", ...browserService.availability() }); return true; }
     const fail = (error: unknown) => {
       if (error instanceof BrowserPolicyError && error.code === "browser_remote_input_unavailable") { writeJson(res, 503, { error: error.code, message: error.message }); return; }
@@ -188,7 +189,6 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
       return true;
     }
     if (req.method === "GET" && action === "preview-frame") {
-      if (requestedId !== rootId && !(sessionOwner && commodoreOfBrowserSpace(requestedId))) { writeJson(res, 404, { error: "browser_preview_not_current" }); return true; }
       if (!isSameOriginConsoleRead(req)) { writeJson(res, 403, { error: "forbidden" }); return true; }
       const params = readUrl(req).searchParams;
       const controller = new AbortController();

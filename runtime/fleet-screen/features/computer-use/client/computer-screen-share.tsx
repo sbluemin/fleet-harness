@@ -1,5 +1,5 @@
 import { createRequestSignal } from "./capture-request-signal.js";
-import { createContext, useContext, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { ManagedConsoleControls } from "../../../slots/index.js";
 import { useT } from "../../../core/client/src/i18n/index.js";
 import { getState, setObjectiveUseRequestIds, subscribe as subscribeStore } from "../../../core/client/src/integration/store.js";
@@ -7,6 +7,7 @@ import { subscribeConsoleChannel } from "../../../core/client/src/integration/ob
 import { useOptionalActiveServerStore, useOptionalScreenSlots, useOptionalSlotValue } from "../../../core/client/src/runtime/screen-context.js";
 import { getActiveServer, requestServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { commodoreBrowserSpaceId, commodoreOfBrowserSpace } from "@fleet-console/protocol/desktop/browser-chrome";
 import type { BrowserChatPreview } from "@fleet-console/protocol/features/browser/shared/chat-preview";
 import { COMPUTER_USE_STOP_OPERATOR_PATH, type ComputerUseOperator } from "@fleet-console/protocol/features/computer-use/shared/status";
 import {
@@ -217,7 +218,7 @@ type ObjectiveUseActivity = {
   browser: string[];
   /** 자기 세션으로 플릿 브라우저를 쓰는 사령관들 — 그 사령관의 Objective 가 쓰는 것은 `browser` 가 말한다. */
   browserCommodores: string[];
-  /** 로컬 전용 — ownerId(루트 objectiveId 또는 `commodore:<id>`)마다 1개. */
+  /** 관리 Desktop 전용 — 같은 사령관 스페이스에서도 참가자별로 한 개씩 유지한다. */
   browserPreviews: readonly BrowserChatPreview[];
   requests: ObjectiveUseRequest[];
 };
@@ -302,17 +303,14 @@ export function useCommodoreBrowserUse(commodoreId: string | null): boolean {
   const activity = useContext(ObjectiveUseContext);
   return commodoreId !== null && activity.browserCommodores.includes(commodoreId);
 }
-/**
- * 이 대화 주인(루트 objectiveId 또는 `commodore:<id>`)의 실시간 브라우저 탭 미리보기 1건.
- * `participantId` 를 주면 그 참가자가 직접 조작 중일 때만 돌려준다(자식 세션·원장 분할 범위 제한).
- */
-export function useBrowserChatPreview(ownerId: string | null, participantId?: string): BrowserChatPreview | null {
-  const activity = useContext(ObjectiveUseContext);
-  if (!ownerId) return null;
-  const matched = activity.browserPreviews.find((item) => item.ownerId === ownerId) ?? null;
-  if (!matched) return null;
-  if (participantId !== undefined && matched.participantId !== participantId) return null;
-  return matched;
+/** 이 사령관과 소속 목표의 세션들. 목표 채팅에는 프레임 구독을 만들지 않는다. */
+export function useCommodoreBrowserPreviews(commodoreId: string | null): readonly BrowserChatPreview[] {
+  const { browserPreviews } = useContext(ObjectiveUseContext);
+  return useMemo(() => {
+    if (!commodoreId) return [];
+    const spaceId = commodoreBrowserSpaceId(commodoreId);
+    return browserPreviews.filter((item) => item.spaceId === spaceId);
+  }, [browserPreviews, commodoreId]);
 }
 /** 지금 활성 서버가 이 로컬 관리 Desktop 이 직접 관리하는 연결인가(웹·모바일·원격은 false). */
 export function useManagedDesktopConnection(): boolean {
@@ -394,17 +392,18 @@ function readBrowserPreviews(value: unknown): BrowserChatPreview[] {
     if (
       typeof record.ownerId !== "string" || record.ownerId.length === 0 ||
       typeof record.participantId !== "string" || record.participantId.length === 0 ||
-      typeof record.spaceId !== "string" || record.spaceId.length === 0 ||
+      typeof record.spaceId !== "string" || !commodoreOfBrowserSpace(record.spaceId) ||
       typeof record.tabId !== "string" || record.tabId.length === 0 ||
       typeof record.title !== "string" ||
       typeof record.url !== "string"
     ) continue;
-    if (seen.has(record.ownerId)) continue;
-    seen.add(record.ownerId);
+    if (seen.has(record.participantId)) continue;
+    seen.add(record.participantId);
     const action = typeof record.action === "string" && record.action.trim().length > 0 ? record.action.trim() : null;
     out.push({
       ownerId: record.ownerId,
       participantId: record.participantId,
+      actorLabel: typeof record.actorLabel === "string" ? record.actorLabel : "",
       spaceId: record.spaceId,
       tabId: record.tabId,
       title: record.title,

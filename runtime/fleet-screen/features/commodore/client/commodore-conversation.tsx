@@ -1,3 +1,4 @@
+import type { BrowserChatPreview } from "@fleet-console/protocol/features/browser/shared/chat-preview";
 import { useCommodoreOpenUIPort } from "./openui-ports.js";
 import { commodoreName, renameCommodore, useCommodoreName } from "./commodore-state.js";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -292,6 +293,155 @@ export function CommodoreComputerScreenShare({
   );
 }
 
+const RAW_PREVIEW_UUID = /^(?:commodore:)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function cleanPreviewName(raw: string | null | undefined, genericRole?: string): string {
+  const trimmed = raw?.trim() ?? "";
+  if (!trimmed || RAW_PREVIEW_UUID.test(trimmed)) return "";
+  if (genericRole && (trimmed.toLowerCase() === genericRole || trimmed.toLowerCase() === "commodore" || trimmed.toLowerCase() === "commander" || trimmed.toLowerCase() === "member")) {
+    return "";
+  }
+  return trimmed;
+}
+
+/** 사령관 채팅 브라우저 미리보기 카드들의 조작자(사령관 자신·소속 지휘관·구성원) 표식·이름을 한 번에 푼다. */
+export function resolveCommodoreBrowserPreviewSpeakers({
+  previews,
+  commodoreId,
+  commodoreLabel,
+  language,
+  boardObjectives,
+  clusters,
+}: {
+  readonly previews: readonly BrowserChatPreview[];
+  readonly commodoreId: string;
+  readonly commodoreLabel: string;
+  readonly language: "en" | "ko";
+  readonly boardObjectives: readonly { readonly id: string; readonly title: string }[];
+  readonly clusters: readonly ObjectiveCluster[];
+}): readonly ConversationSpeaker[] {
+  const groupT = getGroupT(language);
+  const roleNames = {
+    commodore: groupT("group.commodore"),
+    commander: groupT("group.commander"),
+    member: groupT("group.member"),
+  };
+  const boardTitles = new Map(boardObjectives.map((objective) => [objective.id, objective.title]));
+  const ownedClusters = new Map<string, ObjectiveCluster>();
+  for (const cluster of clusters) {
+    if (cluster.commodoreId !== commodoreId) continue;
+    if (cluster.root) ownedClusters.set(cluster.root, cluster);
+    if (cluster.conversation?.objectiveId) ownedClusters.set(cluster.conversation.objectiveId, cluster);
+  }
+
+  const baseEntries = previews.map((preview) => {
+    if (preview.ownerId === preview.spaceId) {
+      const name = cleanPreviewName(preview.actorLabel, roleNames.commodore.toLowerCase()) || commodoreLabel;
+      return { preview, objectiveTitle: "", speaker: { kind: "commodore", name, commodoreId } as ConversationSpeaker };
+    }
+    const cluster = ownedClusters.get(preview.ownerId);
+    const objectiveTitle = cleanPreviewName(boardTitles.get(preview.ownerId), roleNames.commander.toLowerCase())
+      || cleanPreviewName(cluster?.title, roleNames.commander.toLowerCase());
+    if (preview.participantId === preview.ownerId) {
+      const name = cleanPreviewName(preview.actorLabel, roleNames.commander.toLowerCase())
+        || objectiveTitle
+        || `${roleNames.commander} · ${preview.ownerId.slice(0, 6)}`;
+      return { preview, objectiveTitle, speaker: { kind: "commander", objectiveId: preview.ownerId, name } as ConversationSpeaker };
+    }
+    const convMember = cluster?.conversation?.members.find((member) => member.objectiveId === preview.participantId);
+    const rawMember = cluster?.members.find((member) => member.objectiveId === preview.participantId);
+    const mark = convMember?.mark
+      ?? (rawMember?.tone ? { number: (rawMember.order ?? 0) + 1, tone: rawMember.tone } : undefined);
+    const name = cleanPreviewName(convMember?.name, roleNames.member.toLowerCase())
+      || cleanPreviewName(rawMember?.name || rawMember?.label, roleNames.member.toLowerCase())
+      || cleanPreviewName(preview.actorLabel, roleNames.member.toLowerCase())
+      || `${roleNames.member} · ${preview.participantId.slice(0, 6)}`;
+    return {
+      preview,
+      objectiveTitle,
+      speaker: { kind: "member", objectiveId: preview.participantId, name, ...(mark ? { mark } : {}) } as ConversationSpeaker,
+    };
+  });
+
+  const baseCounts = new Map<string, number>();
+  for (const entry of baseEntries) {
+    const key = entry.speaker.name.toLowerCase();
+    baseCounts.set(key, (baseCounts.get(key) ?? 0) + 1);
+  }
+
+  return baseEntries.map((entry) => {
+    const baseKey = entry.speaker.name.toLowerCase();
+    if ((baseCounts.get(baseKey) ?? 0) <= 1) return entry.speaker;
+    const sameBase = baseEntries.filter((other) => other.speaker.name.toLowerCase() === baseKey);
+    const withObjective = (item: (typeof baseEntries)[number]) => (
+      item.objectiveTitle && item.objectiveTitle.toLowerCase() !== item.speaker.name.toLowerCase()
+        ? `${item.speaker.name} · ${item.objectiveTitle}`
+        : item.speaker.name
+    );
+    const candidate = withObjective(entry);
+    if (
+      candidate !== entry.speaker.name
+      && sameBase.filter((other) => withObjective(other).toLowerCase() === candidate.toLowerCase()).length <= 1
+    ) {
+      return { ...entry.speaker, name: candidate };
+    }
+    const roleOf = (kind: ConversationSpeaker["kind"]) => (
+      kind === "commodore" ? roleNames.commodore : kind === "commander" ? roleNames.commander : roleNames.member
+    );
+    if (sameBase.some((other) => other.speaker.kind !== entry.speaker.kind)) {
+      const withRole = `${candidate} · ${roleOf(entry.speaker.kind)}`;
+      if (sameBase.filter((other) => `${withObjective(other)} · ${roleOf(other.speaker.kind)}`.toLowerCase() === withRole.toLowerCase()).length <= 1) {
+        return { ...entry.speaker, name: withRole };
+      }
+    }
+    return { ...entry.speaker, name: `${candidate} · ${entry.preview.participantId.slice(0, 6)}` };
+  });
+}
+
+/** 사령관 채팅 전용 실시간 브라우저 탭 미리보기 — 사령관 자신·소속 지휘관·구성원별 조작자 칩을 그린다. */
+export function CommodoreBrowserTabPreviews({
+  commodoreId,
+  language,
+  className = "is-commodore",
+}: {
+  readonly commodoreId: string;
+  readonly language: "en" | "ko";
+  readonly className?: string;
+}) {
+  const t = getT(language);
+  const commodoreLabel = useCommodoreName(commodoreId, t);
+  const board = useObjectiveTheater(commodoreId);
+  const clusters = useGroupClusters();
+  const resolveActors = useCallback((previews: readonly BrowserChatPreview[]) => {
+    const speakers = resolveCommodoreBrowserPreviewSpeakers({
+      previews,
+      commodoreId,
+      commodoreLabel,
+      language,
+      boardObjectives: board.objectives,
+      clusters,
+    });
+    return speakers.map((speaker) => ({
+      label: speaker.name,
+      chip: (
+        <span className="group-share-actor browser-tab-preview-actor" data-share-actor-kind={speaker.kind} title={speaker.name}>
+          <span className="group-share-actor-dot" aria-hidden="true" />
+          <SpeakerMark speaker={speaker} size="sm" />
+          <span className="browser-tab-preview-actor-label">{speaker.name}</span>
+        </span>
+      ),
+    }));
+  }, [commodoreId, commodoreLabel, language, board.objectives, clusters]);
+
+  return (
+    <BrowserTabPreviewCard
+      commodoreId={commodoreId}
+      className={className}
+      resolveActors={resolveActors}
+    />
+  );
+}
+
 /** 목표의 그룹 대화도 소유 사령관의 설정을 편집한다. 실행 중인 지휘관 세션의 좌표와는 별개다. */
 export function CommodoreGroupComposerSettings({ commodoreId, language, onFailure }: {
   readonly commodoreId: string;
@@ -400,7 +550,7 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
       afterLog={mapMode === "chat" ? (
         <>
           <CommodoreComputerScreenShare commodoreId={commodoreId} language={language} />
-          <BrowserTabPreviewCard commodoreId={commodoreId} className="is-commodore" />
+          <CommodoreBrowserTabPreviews commodoreId={commodoreId} language={language} />
         </>
       ) : null}
       dataSettingsOpen={settingsOpen}

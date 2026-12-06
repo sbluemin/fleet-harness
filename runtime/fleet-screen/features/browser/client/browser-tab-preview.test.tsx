@@ -3,6 +3,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { BrowserChatPreview } from "@fleet-console/protocol/features/browser/shared/chat-preview";
 
 import {
   bindActiveServerForTest,
@@ -35,6 +36,7 @@ const emitChannel = (channel: string, payload: unknown) => {
 const { ComputerScreenShareProvider } = await import("../../computer-use/client/computer-screen-share.js");
 const { resetBrowserSurfaceStateForTests } = await import("./browser-surface.js");
 const { BrowserTabPreviewCard, formatBrowserPreviewAction } = await import("./browser-tab-preview.js");
+const { resolveCommodoreBrowserPreviewSpeakers } = await import("../../commodore/client/commodore-conversation.js");
 const { getT: getBrowserT } = await import("./i18n.js");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -87,6 +89,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   act(() => root?.unmount());
   container?.remove();
   root = null;
@@ -134,12 +137,17 @@ function setupManagedDesktop(
   return { pages: fake.pages, managed, store };
 }
 
+const fixtureActors = (previews: readonly BrowserChatPreview[]) => previews.map(({ actorLabel }) => ({ label: actorLabel, chip: actorLabel }));
+const CMD_1 = "11111111-1111-4111-8111-111111111111";
+const CMD_2 = "22222222-2222-4222-8222-222222222222";
+
 describe("BrowserTabPreviewCard", () => {
   it("renders nothing outside managed Desktop (remote or unmanaged connection)", async () => {
-    const preview = {
-      ownerId: "commodore:cmd-1",
-      participantId: "commodore:cmd-1",
-      spaceId: "space-1",
+    const preview: BrowserChatPreview = {
+      ownerId: `commodore:${CMD_1}`,
+      participantId: `commodore:${CMD_1}`,
+      actorLabel: "Admiral Bori",
+      spaceId: `commodore:${CMD_1}`,
       tabId: "tab-1",
       title: "Docs",
       url: "https://example.com/docs",
@@ -155,7 +163,7 @@ describe("BrowserTabPreviewCard", () => {
     const { managed } = setupManagedDesktop(request, { managedTargets: ["other-server"], withPages: true, withManaged: true });
     const node = mount(
       <ComputerScreenShareProvider managed={managed} connectionId="srv-local">
-        <BrowserTabPreviewCard commodoreId="cmd-1" />
+        <BrowserTabPreviewCard commodoreId={CMD_1} resolveActors={fixtureActors} />
       </ComputerScreenShareProvider>,
     );
     await flushMicrotasks();
@@ -163,26 +171,70 @@ describe("BrowserTabPreviewCard", () => {
     expect(request.mock.calls.some(([path]) => path.includes("preview-frame"))).toBe(false);
   });
 
-  it("scopes strictly by ownerId/participantId, polls only while visible, and opens explicit space+tab on click", async () => {
-    const preview = {
-      ownerId: "obj-root",
-      participantId: "obj-child-1",
-      spaceId: "space-alpha",
-      tabId: "tab-42",
-      title: "Fleet Docs",
-      url: "https://fleet.example/guide",
+  it("renders concurrent commodore/commander/member cards with matching chip & aria-label, isolates other commodores, opens clicked space+tab, and stops only docked or ended frame polling", async () => {
+    vi.useFakeTimers();
+
+    const commodoreSelf: BrowserChatPreview = {
+      ownerId: `commodore:${CMD_1}`,
+      participantId: `commodore:${CMD_1}`,
+      actorLabel: "",
+      spaceId: `commodore:${CMD_1}`,
+      tabId: "tab-self",
+      title: "Commodore Console",
+      url: "https://fleet.example/commodore",
+      action: "observe",
+    };
+    const commanderPreview: BrowserChatPreview = {
+      ownerId: "obj-alpha",
+      participantId: "obj-alpha",
+      actorLabel: "Commander",
+      spaceId: `commodore:${CMD_1}`,
+      tabId: "tab-cmd",
+      title: "OAuth Guide",
+      url: "https://fleet.example/oauth",
       action: "navigate",
     };
-    let frameCalls = 0;
+    const memberOne: BrowserChatPreview = {
+      ownerId: "obj-alpha",
+      participantId: "mem-card-1",
+      actorLabel: "Reviewer",
+      spaceId: `commodore:${CMD_1}`,
+      tabId: "tab-mem-1",
+      title: "Design Tokens",
+      url: "https://fleet.example/tokens",
+      action: "act",
+    };
+    const memberTwo: BrowserChatPreview = {
+      ownerId: "obj-beta",
+      participantId: "mem-card-2",
+      actorLabel: "Reviewer",
+      spaceId: `commodore:${CMD_1}`,
+      tabId: "tab-mem-2",
+      title: "Billing Docs",
+      url: "https://fleet.example/billing",
+      action: "observe",
+    };
+    const otherCommodore: BrowserChatPreview = {
+      ownerId: `commodore:${CMD_2}`,
+      participantId: `commodore:${CMD_2}`,
+      actorLabel: "Other Commodore",
+      spaceId: `commodore:${CMD_2}`,
+      tabId: "tab-other",
+      title: "Secret Tab",
+      url: "https://other.example/secret",
+      action: "navigate",
+    };
+
+    const framePaths: string[] = [];
     const tabSelectBodies: unknown[] = [];
-    const signals: AbortSignal[] = [];
     const request = vi.fn(async (path: string, init?: RequestInit) => {
       if (path === "/api/v1/objective-use") {
-        return new Response(JSON.stringify({ browserPreviews: [preview] }), { status: 200 });
+        return new Response(JSON.stringify({
+          browserPreviews: [commodoreSelf, commanderPreview, memberOne, memberTwo, otherCommodore],
+        }), { status: 200 });
       }
       if (path.includes("/preview-frame")) {
-        frameCalls += 1;
-        if (init?.signal) signals.push(init.signal);
+        framePaths.push(path);
         return new Response(new Uint8Array([0xff, 0xd8, 0xff]), {
           status: 200,
           headers: { "Content-Type": "image/jpeg" },
@@ -190,90 +242,175 @@ describe("BrowserTabPreviewCard", () => {
       }
       if (path === "/api/v1/browser/objectives/global/tabs" && init?.method === "POST") {
         tabSelectBodies.push(JSON.parse(String(init.body)));
-        return new Response(JSON.stringify({ selected: "tab-42" }), { status: 200 });
+        return new Response(JSON.stringify({ selected: true }), { status: 200 });
       }
       return new Response(null, { status: 404 });
     });
+
+    const countRequests = (tabId: string) => framePaths.filter((path) => path.includes(`tabId=${tabId}`)).length;
+
+    const resolveActors = vi.fn((previews: readonly BrowserChatPreview[]) => (
+      resolveCommodoreBrowserPreviewSpeakers({
+        previews,
+        commodoreId: CMD_1,
+        commodoreLabel: "Admiral Bori",
+        language: "en",
+        boardObjectives: [
+          { id: "obj-alpha", title: "Auth Refactor" },
+          { id: "obj-beta", title: "Billing Audit" },
+        ],
+        clusters: [],
+      }).map((speaker) => ({
+        label: speaker.name,
+        chip: (
+          <span className="browser-tab-preview-actor" data-share-actor-kind={speaker.kind}>
+            <span className="browser-tab-preview-actor-label">{speaker.name}</span>
+          </span>
+        ),
+      }))
+    ));
 
     const { pages, managed } = setupManagedDesktop(request);
     const selectSpaceSpy = vi.spyOn(pages!, "selectSpace");
 
     const node = mount(
       <ComputerScreenShareProvider managed={managed} connectionId="srv-local">
-        <div data-testid="root"><BrowserTabPreviewCard objectiveId="obj-root" /></div>
-        <div data-testid="other-child"><BrowserTabPreviewCard objectiveId="obj-root" participantId="obj-child-2" /></div>
-        <div data-testid="other-owner"><BrowserTabPreviewCard objectiveId="obj-other" /></div>
+        <BrowserTabPreviewCard commodoreId={CMD_1} className="is-commodore" resolveActors={resolveActors} />
       </ComputerScreenShareProvider>,
     );
     await flushMicrotasks();
 
-    expect(node.querySelector('[data-testid="root"] .browser-tab-preview')).not.toBeNull();
-    expect(node.querySelector('[data-testid="other-child"] .browser-tab-preview')).toBeNull();
-    expect(node.querySelector('[data-testid="other-owner"] .browser-tab-preview')).toBeNull();
+    // Only CMD_1's 4 sessions render; CMD_2 is isolated
+    const cards = Array.from(node.querySelectorAll<HTMLButtonElement>(".browser-tab-preview-card"));
+    expect(cards).toHaveLength(4);
+    expect(node.querySelector('[data-browser-preview-tab="tab-other"]')).toBeNull();
 
-    // Not visible yet -> zero preview-frame requests
-    expect(frameCalls).toBe(0);
-    expect(node.querySelector(".browser-tab-preview-title")?.textContent).toBe("Fleet Docs");
-    expect(node.querySelector(".browser-tab-preview-url")?.textContent).toBe("fleet.example/guide");
-    expect(node.querySelector(".browser-tab-preview-action")?.textContent).toBe(
+    // Visible chip name === accessible button aria-label actor name (including empty/role-only & duplicate disambiguation)
+    const expectedActors = [
+      { label: "Admiral Bori", title: "Commodore Console" },
+      { label: "Auth Refactor", title: "OAuth Guide" },
+      { label: "Reviewer · Auth Refactor", title: "Design Tokens" },
+      { label: "Reviewer · Billing Audit", title: "Billing Docs" },
+    ];
+    for (let i = 0; i < expectedActors.length; i += 1) {
+      const card = cards[i]!;
+      const expected = expectedActors[i]!;
+      expect(card.querySelector(".browser-tab-preview-actor-label")?.textContent).toBe(expected.label);
+      expect(card.getAttribute("aria-label")).toBe(
+        getBrowserT("en")("terminal.browser.preview.cardAria", { actor: expected.label, title: expected.title }),
+      );
+    }
+    expect(cards[1]!.querySelector(".browser-tab-preview-action")?.textContent).toBe(
       formatBrowserPreviewAction("navigate", getBrowserT("en")),
     );
 
+    // Not visible yet -> zero preview-frame requests
+    expect(framePaths).toHaveLength(0);
+
+    // Make all 4 cards visible -> 4 requests, all using spaceId (commodore:CMD_1), NOT ownerId
+    const resolvesBeforeFrames = resolveActors.mock.calls.length;
     act(() => {
       for (const observer of FakeIntersectionObserver.instances) observer.trigger(true);
     });
     await flushMicrotasks();
 
-    expect(frameCalls).toBe(1);
-    const img = node.querySelector(".browser-tab-preview-img") as HTMLImageElement | null;
-    expect(img?.getAttribute("src")).toBe(createdUrls[0]);
+    const encodedSpace = encodeURIComponent(`commodore:${CMD_1}`);
+    expect(framePaths).toEqual([
+      `/api/v1/browser/objectives/${encodedSpace}/preview-frame?participantId=${encodeURIComponent(`commodore:${CMD_1}`)}&tabId=tab-self`,
+      `/api/v1/browser/objectives/${encodedSpace}/preview-frame?participantId=obj-alpha&tabId=tab-cmd`,
+      `/api/v1/browser/objectives/${encodedSpace}/preview-frame?participantId=mem-card-1&tabId=tab-mem-1`,
+      `/api/v1/browser/objectives/${encodedSpace}/preview-frame?participantId=mem-card-2&tabId=tab-mem-2`,
+    ]);
+    expect(node.querySelectorAll(".browser-tab-preview-img")).toHaveLength(4);
+    // Frame updates must not re-run actor resolution
+    expect(resolveActors.mock.calls.length).toBe(resolvesBeforeFrames);
 
-    const button = node.querySelector(".browser-tab-preview-card") as HTMLButtonElement;
-    act(() => { button.click(); });
-    await flushMicrotasks();
-
-    expect(selectSpaceSpy).toHaveBeenCalledWith(expect.anything(), "space-alpha");
-    expect(tabSelectBodies).toEqual([{ action: "select", tabId: "tab-42" }]);
-
+    // Clicking a member card opens its spaceId + tabId
     act(() => {
-      for (const observer of FakeIntersectionObserver.instances) observer.trigger(false);
+      (node.querySelector('[data-browser-preview-tab="tab-mem-1"]') as HTMLButtonElement).click();
     });
     await flushMicrotasks();
+    expect(selectSpaceSpy).toHaveBeenCalledWith(expect.anything(), `commodore:${CMD_1}`);
+    expect(tabSelectBodies).toEqual([{ action: "select", tabId: "tab-mem-1" }]);
 
-    expect(signals.at(-1)?.aborted).toBe(true);
-    expect(revokedUrls).toContain(createdUrls[0]);
-    expect(node.querySelector(".browser-tab-preview-img")).toBeNull();
-
-    // Selection alone does not mean the pane is open. The actual docked tab replaces the preview.
+    // Partial docking: dock tab-cmd and advance one poll interval -> 0 new requests for tab-cmd, remaining tabs keep polling
     const surface = selectSpaceSpy.mock.calls[0]![0];
     act(() => {
       pages!.setPresentation(surface, "attached");
-      emitChannel("browser:state", { browserId: "global", activeTabId: preview.tabId });
+      emitChannel("browser:state", { browserId: "global", activeTabId: "tab-cmd" });
     });
-    expect(node.querySelector(".browser-tab-preview")).toBeNull();
-    act(() => { emitChannel("browser:state", { browserId: "global", activeTabId: "another-tab" }); });
-    expect(node.querySelector(".browser-tab-preview")).not.toBeNull();
+    await flushMicrotasks();
+
+    expect(node.querySelector('[data-browser-preview-tab="tab-cmd"]')).toBeNull();
+    const beforeDockPoll = {
+      self: countRequests("tab-self"),
+      cmd: countRequests("tab-cmd"),
+      mem1: countRequests("tab-mem-1"),
+      mem2: countRequests("tab-mem-2"),
+    };
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    await flushMicrotasks();
+
+    expect(countRequests("tab-cmd")).toBe(beforeDockPoll.cmd);
+    expect(countRequests("tab-self")).toBeGreaterThan(beforeDockPoll.self);
+    expect(countRequests("tab-mem-1")).toBeGreaterThan(beforeDockPoll.mem1);
+    expect(countRequests("tab-mem-2")).toBeGreaterThan(beforeDockPoll.mem2);
+
+    // Undocking restores tab-cmd card
     act(() => {
       pages!.setPresentation(surface, "none");
-      emitChannel("browser:state", { browserId: "global", activeTabId: preview.tabId });
     });
-    expect(node.querySelector(".browser-tab-preview")).not.toBeNull();
+    await flushMicrotasks();
+    expect(node.querySelector('[data-browser-preview-tab="tab-cmd"]')).not.toBeNull();
+    act(() => {
+      for (const observer of FakeIntersectionObserver.instances) observer.trigger(true);
+    });
+    await flushMicrotasks();
+
+    // Terminate ONLY memberTwo -> advance one poll interval -> 0 new requests for tab-mem-2, remaining 3 sessions keep polling
+    act(() => {
+      emitChannel("objective-use:state", {
+        browserPreviews: [commodoreSelf, commanderPreview, memberOne, otherCommodore],
+      });
+    });
+    await flushMicrotasks();
+
+    expect(node.querySelector('[data-browser-preview-tab="tab-mem-2"]')).toBeNull();
+    const beforeEndPoll = {
+      self: countRequests("tab-self"),
+      cmd: countRequests("tab-cmd"),
+      mem1: countRequests("tab-mem-1"),
+      mem2: countRequests("tab-mem-2"),
+    };
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    await flushMicrotasks();
+
+    expect(countRequests("tab-mem-2")).toBe(beforeEndPoll.mem2);
+    expect(countRequests("tab-self")).toBeGreaterThan(beforeEndPoll.self);
+    expect(countRequests("tab-cmd")).toBeGreaterThan(beforeEndPoll.cmd);
+    expect(countRequests("tab-mem-1")).toBeGreaterThan(beforeEndPoll.mem1);
   });
 
   it("aborts in-flight requests, discards previous images immediately, and ignores late responses across tab switch and end", async () => {
-    const tab1 = {
-      ownerId: "commodore:cmd-1",
-      participantId: "commodore:cmd-1",
-      spaceId: "space-1",
+    const tab1: BrowserChatPreview = {
+      ownerId: `commodore:${CMD_1}`,
+      participantId: `commodore:${CMD_1}`,
+      actorLabel: "Admiral Bori",
+      spaceId: `commodore:${CMD_1}`,
       tabId: "tab-1",
       title: "First Tab",
       url: "https://first.example",
       action: "observe",
     };
-    const tab2 = {
-      ownerId: "commodore:cmd-1",
-      participantId: "commodore:cmd-1",
-      spaceId: "space-1",
+    const tab2: BrowserChatPreview = {
+      ownerId: `commodore:${CMD_1}`,
+      participantId: `commodore:${CMD_1}`,
+      actorLabel: "Admiral Bori",
+      spaceId: `commodore:${CMD_1}`,
       tabId: "tab-2",
       title: "Second Tab",
       url: "https://second.example",
@@ -296,7 +433,7 @@ describe("BrowserTabPreviewCard", () => {
     const { managed } = setupManagedDesktop(request);
     const node = mount(
       <ComputerScreenShareProvider managed={managed} connectionId="srv-local">
-        <BrowserTabPreviewCard commodoreId="cmd-1" />
+        <BrowserTabPreviewCard commodoreId={CMD_1} resolveActors={fixtureActors} />
       </ComputerScreenShareProvider>,
     );
     await flushMicrotasks();
@@ -308,7 +445,6 @@ describe("BrowserTabPreviewCard", () => {
 
     expect(pending).toHaveLength(1);
     expect(pending[0]!.path).toContain("tabId=tab-1");
-    // Resolve Tab 1 first frame
     pending[0]!.resolve(new Response(new Uint8Array([1, 2, 3]), { status: 200 }));
     await flushMicrotasks();
     expect(node.querySelector(".browser-tab-preview-img")?.getAttribute("src")).toBe("blob:preview-1");
@@ -324,7 +460,7 @@ describe("BrowserTabPreviewCard", () => {
     expect(node.querySelector(".browser-tab-preview-img")).toBeNull();
     expect(revokedUrls).toContain("blob:preview-1");
 
-    // Card is already visible -> Tab 2 starts immediately with a single request (no flicker)
+    // Session key preserved -> Tab 2 starts immediately with a single request (no re-observe needed)
     expect(pending).toHaveLength(2);
     expect(pending[1]!.path).toContain("tabId=tab-2");
     expect(pending[1]!.signal?.aborted).toBe(false);
