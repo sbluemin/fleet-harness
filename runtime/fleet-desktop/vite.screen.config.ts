@@ -77,9 +77,15 @@ function verifySingleReactCopy(): Plugin {
         "foundation/remote-stream/session.ts",
         "foundation/remote-stream/RemoteStreamCanvas.tsx",
       ]);
-      // Existing chrome popup primitives belong to the nested @fleet-console/ui package.
-      // Keep them distinct from the receiver: neither entire package is safe to include.
-      const detachedPopupFiles = new Set(["foundation/ui/popup-layer.tsx", "foundation/ui/console-area.ts"]);
+      // Released Browser chrome uses popup primitives and the commodore's space avatar.
+      // Allow their exact UI leaves, not the UI package or its other dependencies.
+      const detachedChromeUiFiles = new Set([
+        "foundation/ui/popup-layer.tsx",
+        "foundation/ui/console-area.ts",
+        "foundation/ui/mongle-avatar.tsx",
+        "foundation/ui/mongle-3d-renderer.ts",
+        "foundation/ui/mongle-3d-glsl.ts",
+      ]);
       const bwHtmlOutput = bundle["browser-window.html"];
       if (!bwHtmlOutput || bwHtmlOutput.type !== "asset") {
         this.error("Detached browser-window.html is missing; cannot verify its dependency graph.");
@@ -106,7 +112,7 @@ function verifySingleReactCopy(): Plugin {
             const at = norm.lastIndexOf(screenMarker);
             if (at < 0) continue;
             const file = norm.slice(at + screenMarker.length);
-            if (!file.endsWith(".css") && !detachedScreenFiles.has(file) && !detachedPopupFiles.has(file)) {
+            if (!file.endsWith(".css") && !detachedScreenFiles.has(file) && !detachedChromeUiFiles.has(file)) {
               this.error(
                 `Detached browser-window.html must not bundle fleet-screen JS (found "${norm}" in chunk "${chunkName}").`,
               );
