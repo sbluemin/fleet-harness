@@ -21,12 +21,14 @@ import type {
   WorldQuestBoardData,
   WorldSnapshot,
   WorldVillageSpec,
+  WorldWarRoomTab,
 } from "../../shared/world-types.js";
 import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
 import type { TheWorldClientDeps } from "../deps.js";
 import { usePinnedDestinations } from "../world-store.js";
 import { WorldIcon } from "./world-icons.js";
+import { WorldMemoryArchiveContent } from "./world-memory-archive.js";
 import { WorldRoutineHubContent } from "./world-routine-board.js";
 
 export interface WorldWarRoomProps {
@@ -34,6 +36,7 @@ export interface WorldWarRoomProps {
   readonly deps?: TheWorldClientDeps | undefined;
   readonly questData?: WorldQuestBoardData | undefined;
   readonly locale: ConsoleLocale | undefined;
+  readonly initialTab?: WorldWarRoomTab | undefined;
   readonly sharedTheaterArcId?: string | null | undefined;
   readonly onClose: () => void;
   readonly onRallyAll: () => void;
@@ -42,6 +45,8 @@ export interface WorldWarRoomProps {
   readonly onVisitDistrict?: ((district: WorldDistrictSpec, village: WorldVillageSpec) => void) | undefined;
   readonly onToggleSharedArc?: ((theaterId: string) => void) | undefined;
   readonly onChatVillage?: ((village: WorldVillageSpec) => void) | undefined;
+  readonly onQuoteToCommodore?: ((commodoreId: string) => void) | undefined;
+  readonly onConsolidationTriggered?: ((commodoreId: string) => void) | undefined;
   readonly onBroadcastAll: (
     message: string,
     targetCommodoreIds?: readonly string[],
@@ -49,7 +54,7 @@ export interface WorldWarRoomProps {
 }
 
 type WarRoomSortMode = "tier" | "activity";
-type WarRoomTopTab = "overview" | "routines";
+type WarRoomTopTab = WorldWarRoomTab;
 type WarRoomViewMode = "villages" | "districts";
 type WarRoomDistrictScope = "all" | "shared";
 
@@ -107,6 +112,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
   deps,
   questData,
   locale,
+  initialTab = "overview",
   sharedTheaterArcId = null,
   onClose,
   onRallyAll,
@@ -115,12 +121,17 @@ export const WorldWarRoom = memo(function WorldWarRoom({
   onVisitDistrict,
   onToggleSharedArc,
   onChatVillage,
+  onQuoteToCommodore,
+  onConsolidationTriggered,
   onBroadcastAll,
 }: WorldWarRoomProps) {
   const t = getWorldT(locale);
   const pinnedDestinations = usePinnedDestinations();
   const pinnedSet = useMemo(() => new Set(pinnedDestinations), [pinnedDestinations]);
-  const [topTab, setTopTab] = useState<WarRoomTopTab>("overview");
+  const [topTab, setTopTab] = useState<WarRoomTopTab>(initialTab);
+  useEffect(() => {
+    setTopTab(initialTab);
+  }, [initialTab]);
   const [viewMode, setViewMode] = useState<WarRoomViewMode>("villages");
   const [districtScope, setDistrictScope] = useState<WarRoomDistrictScope>("all");
   const [atlasQuery, setAtlasQuery] = useState("");
@@ -440,11 +451,33 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                 {(snapshot.routines ?? []).length}
               </span>
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={topTab === "memory"}
+              data-testid="world-war-room-tab-memory"
+              className={`the-world-panel-tab${topTab === "memory" ? " is-active" : ""}`}
+              onClick={() => {
+                playDistrictHover();
+                setTopTab("memory");
+              }}
+            >
+              <WorldIcon name="memory" size={14} tone={topTab === "memory" ? "inherit" : "teal"} />
+              <span>{t("theWorld.warRoom.topTabMemory")}</span>
+            </button>
           </div>
         ) : null}
 
         <div className="the-world-panel-body the-world-wr-body">
-          {topTab === "routines" && deps ? (
+          {topTab === "memory" && deps ? (
+            <WorldMemoryArchiveContent
+              snapshot={snapshot}
+              deps={deps}
+              locale={locale}
+              onQuoteToCommodore={onQuoteToCommodore}
+              onConsolidationTriggered={onConsolidationTriggered}
+            />
+          ) : topTab === "routines" && deps ? (
             <WorldRoutineHubContent
               snapshot={snapshot}
               deps={deps}

@@ -801,7 +801,22 @@ export interface CommodoreMemoryView {
   readonly failed: boolean;
 }
 
+export type CommodoreMemoryConsolidationStatus =
+  | "started"
+  | "queued"
+  | "already_running"
+  | "no_candidates"
+  | "unavailable";
+
+export interface CommodoreMemoryConsolidationResult {
+  readonly commodoreId: string;
+  readonly status: CommodoreMemoryConsolidationStatus;
+  readonly runId?: string | undefined;
+  readonly reason?: string | undefined;
+}
+
 const EMPTY_MEMORY: CommodoreMemoryView = { entries: [], loaded: false, failed: false };
+const EMPTY_MEMORY_MAP: Readonly<Record<string, CommodoreMemoryView>> = {};
 
 export function loadCommodoreMemory(commodoreId: string): Promise<void> {
   const client = api();
@@ -828,6 +843,50 @@ export function loadCommodoreMemory(commodoreId: string): Promise<void> {
     });
 }
 
+const VALID_CONSOLIDATION_STATUSES = new Set<CommodoreMemoryConsolidationStatus>([
+  "started",
+  "queued",
+  "already_running",
+  "no_candidates",
+  "unavailable",
+]);
+
+/** 기존 `POST /api/v1/commodore/memory/consolidate` 호출 — 유휴 시 1회 정리 요청, 미지원·후보 없으면 모델 호출 없이 응답을 반환한다. */
+export async function consolidateCommodoreMemory(commodoreId: string): Promise<CommodoreMemoryConsolidationResult> {
+  const client = api();
+  const { bucket, server } = resolveBucket();
+  if (!client || !commodoreId || bucket.disposed || wasCommodoreRemoved(commodoreId) || !canFetchForServer(server)) {
+    return { commodoreId, status: "unavailable", reason: "commodore_unavailable" };
+  }
+  try {
+    const response = await post<{
+      readonly commodoreId?: string;
+      readonly status?: string;
+      readonly runId?: string;
+      readonly reason?: string;
+    }>(client, "/commodore/memory/consolidate", withBucketLanguage(bucket, { commodoreId }));
+    const rawStatus = response?.status as CommodoreMemoryConsolidationStatus | undefined;
+    const status: CommodoreMemoryConsolidationStatus = rawStatus && VALID_CONSOLIDATION_STATUSES.has(rawStatus)
+      ? rawStatus
+      : "unavailable";
+    if (status === "started") {
+      void loadCommodoreMemory(commodoreId);
+    }
+    return {
+      commodoreId: response?.commodoreId || commodoreId,
+      status,
+      ...(typeof response?.runId === "string" && response.runId ? { runId: response.runId } : {}),
+      ...(typeof response?.reason === "string" && response.reason ? { reason: response.reason } : {}),
+    };
+  } catch (error) {
+    if (isMissingCommodoreError(error)) {
+      pruneMissingCommodoreInBucket(bucket, server, commodoreId, true);
+    }
+    const reason = error instanceof Error && error.message ? error.message : "memory_consolidation_unavailable";
+    return { commodoreId, status: "unavailable", reason };
+  }
+}
+
 export function readCommodoreMemory(commodoreId: string | null, server?: ServerStore | null): CommodoreMemoryView {
   if (!commodoreId) return EMPTY_MEMORY;
   return resolveBucket(server).bucket.memories.get(commodoreId) ?? EMPTY_MEMORY;
@@ -845,6 +904,58 @@ export function useCommodoreMemory(commodoreId: string | null): CommodoreMemoryV
   const select = useCallback(
     (bucket: CommodoreStateBucket) => (commodoreId ? bucket.memories.get(commodoreId) ?? EMPTY_MEMORY : EMPTY_MEMORY),
     [commodoreId],
+  );
+  return useCommodoreSelector(select);
+}
+
+/** 여러 사령관의 `fleet-memory`를 통합 구독한다. `enabled`일 때 미로드 사령관만 읽기를 건다. */
+export function useAllCommodoreMemories(
+  commodoreIds: readonly string[],
+  enabled = true,
+): Readonly<Record<string, CommodoreMemoryView>> {
+  const contextServer = useOptionalActiveServerStore();
+  const serverKey = contextServer?.id ?? getActiveServer()?.id ?? "";
+  const idsKey = commodoreIds.join("\0");
+  const cacheRef = useRef<{
+    readonly key: string;
+    readonly value: Readonly<Record<string, CommodoreMemoryView>>;
+  }>({ key: "", value: EMPTY_MEMORY_MAP });
+
+  useEffect(() => {
+    if (!enabled || commodoreIds.length === 0) return;
+    const { bucket } = resolveBucket(contextServer ?? undefined);
+    for (const id of commodoreIds) {
+      if (!id) continue;
+      if (!bucket.memories.get(id)?.loaded) void loadCommodoreMemory(id);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- idsKey가 commodoreIds 순서·구성을 대표한다.
+  }, [enabled, idsKey, contextServer, serverKey]);
+
+  const select = useCallback(
+    (bucket: CommodoreStateBucket): Readonly<Record<string, CommodoreMemoryView>> => {
+      if (commodoreIds.length === 0) return EMPTY_MEMORY_MAP;
+      const prev = cacheRef.current;
+      if (prev.key === idsKey) {
+        let same = true;
+        for (const id of commodoreIds) {
+          const currentView = bucket.memories.get(id) ?? EMPTY_MEMORY;
+          if (prev.value[id] !== currentView) {
+            same = false;
+            break;
+          }
+        }
+        if (same) return prev.value;
+      }
+      const next: Record<string, CommodoreMemoryView> = {};
+      for (const id of commodoreIds) {
+        if (!id) continue;
+        next[id] = bucket.memories.get(id) ?? EMPTY_MEMORY;
+      }
+      cacheRef.current = { key: idsKey, value: next };
+      return next;
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- idsKey가 commodoreIds 순서·구성을 대표한다.
+    [idsKey],
   );
   return useCommodoreSelector(select);
 }

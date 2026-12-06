@@ -14,13 +14,14 @@ import type { AgentConversationProps } from "../../../../features/execution/shar
 import { readCommodoreList, setZoneCommodore, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { openSettingsSurface } from "../../../../features/settings/client/settings-door.js";
 import { requestCommodoreCreate } from "../../../../features/commodore/client/commodore-create-modal.js";
-import { CommodoreDescription, CommodoreSettings } from "../../../../features/commodore/client/commodore-inbox-section.js";
+import { CommodoreDescription, CommodoreSettings, fillCommodoreComposerDraft } from "../../../../features/commodore/client/commodore-inbox-section.js";
 import { setCommodoreMapMode } from "../../../../features/commodore/client/commodore-map/map-mode.js";
 import { MEMORY_BRANCH_LABEL, useCommodoreMemoryTree } from "../../../../features/commodore/client/commodore-memory.js";
 import { CommodoreRoutines } from "../../../../features/commodore/client/commodore-routines.js";
 import {
   commodoreLanguage,
   commodoreRevision,
+  consolidateCommodoreMemory,
   loadCommodore,
   loadCommodoreMemory,
   loadTranscript,
@@ -34,6 +35,7 @@ import {
   subscribeCommodore,
   toggleCommodoreRoutine,
   transcriptNeeded,
+  useAllCommodoreMemories,
   useCommodore,
 } from "../../../../features/commodore/client/commodore-state.js";
 import { getT as getCommodoreT } from "../../../../features/commodore/client/i18n/index.js";
@@ -94,7 +96,9 @@ import type {
   WorldApprovalDecision,
   WorldChatFeedEntry,
   WorldCommandBoardSummary,
+  WorldCommodoreMemoryState,
   WorldDistrictSpec,
+  WorldMemoryConsolidationResult,
   WorldMissionItem,
   WorldQuestApprovalSummary,
   WorldQuestAskSummary,
@@ -2698,6 +2702,34 @@ export function removeCommodoreRoutineInWorld(
   routineId: string,
 ): Promise<void> {
   return removeCommodoreRoutine(commodoreId, routineId);
+}
+
+export function useAllCommodoreMemoriesInWorld(
+  commodoreIds: readonly string[],
+  options?: { readonly enabled?: boolean },
+): Readonly<Record<string, WorldCommodoreMemoryState>> {
+  return useAllCommodoreMemories(commodoreIds, options?.enabled ?? true);
+}
+
+export async function refreshCommodoreMemoriesInWorld(
+  commodoreIds: readonly string[],
+): Promise<void> {
+  const uniqueIds = [...new Set(commodoreIds.filter((id) => id.length > 0))];
+  await Promise.allSettled(uniqueIds.map((id) => loadCommodoreMemory(id)));
+}
+
+export function consolidateCommodoreMemoryInWorld(
+  commodoreId: string,
+): Promise<WorldMemoryConsolidationResult> {
+  return consolidateCommodoreMemory(commodoreId);
+}
+
+export function fillCommodoreChatDraftInWorld(
+  commodoreId: string,
+  text: string,
+): void {
+  if (!commodoreId || !text) return;
+  fillCommodoreComposerDraft(commodoreId, text);
 }
 
 /**

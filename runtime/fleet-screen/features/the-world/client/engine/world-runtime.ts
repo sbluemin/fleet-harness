@@ -59,6 +59,7 @@ import {
   type WorldGraphicsQuality,
   type WorldInteractionMode,
   type WorldLifecycleState,
+  type WorldMemoryConsolidationAuraInput,
   type WorldPlayerEmote,
   type WorldScreenLabel,
   type WorldSnapshot,
@@ -351,6 +352,7 @@ export interface WorldRuntimeHandle {
   syncPondFish(speciesIds: readonly string[]): void;
   setOperationFlag(flag: OperationFlagFxInput | null, targetCommodoreId?: string | null): void;
   triggerVillageFirework(villageId?: string): void;
+  triggerMemoryConsolidationAura(input: WorldMemoryConsolidationAuraInput): void;
   triggerStandupCelebration(actorId: string, options?: { readonly grand?: boolean }): void;
   syncStandupParticipants(
     participants: readonly StandupActorPresentationState[],
@@ -643,6 +645,7 @@ declare global {
             readonly tier: number;
           }[];
           readonly placedModels: Readonly<Record<string, readonly { readonly x: number; readonly z: number }[]>>;
+          readonly activeMemoryAuras: number;
           readonly warpTo: (
             x: number,
             z: number,
@@ -1357,6 +1360,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       tier: v.overallTier,
     })),
     placedModels: meadow.getPlacedModelSamples(),
+    activeMemoryAuras: livingWorkflowFx.getActiveMemoryAuraCount(),
     actorLod: {
       fullRigCount: lastActorLodFullCount,
       farProxyCount: lastActorLodProxyCount,
@@ -4445,6 +4449,28 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       livingWorkflowFx.triggerVillageFirework(fxX, fxZ, accentHex);
       director.celebrateObjectiveDone(fxX, fxZ, accentHex);
       playFireworkBurst();
+    },
+    triggerMemoryConsolidationAura(input) {
+      const commodoreId = input.commodoreId.trim();
+      if (!commodoreId) return;
+      const actorId = input.actorId?.trim() || `commodore:${commodoreId}`;
+      const liveMotion =
+        director.motions.get(actorId) ??
+        director.motions.get(`commodore:${commodoreId}`) ??
+        null;
+      const village =
+        !liveMotion
+          ? currentVillages.find((v) => v.commodoreId === commodoreId || v.id === commodoreId) ?? null
+          : null;
+      const fallbackX = liveMotion?.x ?? village?.x ?? PLAZA_LAYOUT.guildHall.x;
+      const fallbackZ = liveMotion?.z ?? village?.z ?? PLAZA_LAYOUT.guildHall.z + 2.2;
+      livingWorkflowFx.triggerMemoryConsolidationAura({
+        commodoreId,
+        actorId,
+        fallbackX,
+        fallbackZ,
+        durationSec: input.durationSec,
+      });
     },
     triggerStandupCelebration(actorId, options) {
       const targetMotion = director.motions.get(actorId);

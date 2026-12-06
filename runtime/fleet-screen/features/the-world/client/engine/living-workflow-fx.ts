@@ -29,6 +29,7 @@ import {
 import { PLUSH_VIVID_TONES } from "../../../workspace/shared/mongle-3d-glsl.js";
 import type { WorldActorSpec, WorldGraphicsQuality, WorldVillageSpec } from "../../shared/world-types.js";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "./meadow-shaders.js";
+import { PLAZA_LAYOUT } from "./plaza-layout.js";
 
 /**
  * 「더 월드」 리빙 워크플로우 3D 비주얼 엔진 (60fps zero-GC 풀링).
@@ -122,6 +123,14 @@ export interface SharedTheaterNodeInput {
   readonly colorHex?: number | undefined;
 }
 
+export interface MemoryConsolidationAuraFxInput {
+  readonly commodoreId: string;
+  readonly actorId?: string | null | undefined;
+  readonly fallbackX: number;
+  readonly fallbackZ: number;
+  readonly durationSec?: number | undefined;
+}
+
 export interface LivingWorkflowFx {
   /** 두 지점 사이로 포물선(2차 베지어) 별빛 전령 구슬을 발사한다. */
   spawnCourier(from: LivingWorkflowPoint, to: LivingWorkflowPoint, colorHex?: number): void;
@@ -148,6 +157,10 @@ export interface LivingWorkflowFx {
     arcs: readonly SharedTheaterArcInput[],
     nodes?: readonly SharedTheaterNodeInput[],
   ): void;
+  /** 기억 정리(consolidate) 접수·처리 시 길드 회관 서고 창가와 대상 사령관 주변에 은은한 청록 반딧불 책갈피 오라를 연출한다. */
+  triggerMemoryConsolidationAura(input: MemoryConsolidationAuraFxInput): void;
+  /** 현재 활성 중인 기억 정리 오라 슬롯 수를 반환한다(읽기 전용 검사용). */
+  getActiveMemoryAuraCount(): number;
   /** 그래픽 품질(`auto` / `high` / `eco`)에 맞춰 공방 불꽃·파티클 밀도를 조절한다. */
   setGraphicsQuality(quality: WorldGraphicsQuality): void;
   /** 매 프레임 리빙 워크플로우 FX를 갱신한다 (비활성 FX는 visible=false로 Draw Call 0 유지). */
@@ -192,6 +205,22 @@ const MAX_FW_SPARKS = MAX_FIREWORKS * FW_SPARKS_PER_SHELL;
 const FW_ASCENT_SEC = 0.78;
 const FW_BURST_SEC = 2.15;
 const OP_TRAJ_COUNT = 22;
+const MAX_MEMORY_AURAS = 4;
+const MEMORY_AURA_DEFAULT_DURATION_SEC = 5.5;
+const MEMORY_AURA_FADE_IN_SEC = 0.6;
+const MEMORY_AURA_FADE_OUT_SEC = 1.2;
+const MEMORY_GUILD_FIREFLIES = 16;
+const MEMORY_GUILD_FIREFLIES_ECO = 8;
+const MEMORY_ACTOR_FIREFLIES = 12;
+const MEMORY_ACTOR_FIREFLIES_ECO = 6;
+const MAX_MEMORY_FIREFLIES = MEMORY_GUILD_FIREFLIES + MAX_MEMORY_AURAS * MEMORY_ACTOR_FIREFLIES;
+const MEMORY_GUILD_BOOKMARKS = 6;
+const MEMORY_GUILD_BOOKMARKS_ECO = 3;
+const MEMORY_ACTOR_BOOKMARKS = 3;
+const MEMORY_ACTOR_BOOKMARKS_ECO = 2;
+const MAX_MEMORY_BOOKMARKS = MEMORY_GUILD_BOOKMARKS + MAX_MEMORY_AURAS * MEMORY_ACTOR_BOOKMARKS;
+const MEMORY_WINDOW_GLOW_COUNT = 2;
+const MEMORY_AURA_PALETTE = [0x5eead4, 0x67e8f9, 0x99f6e4] as const;
 
 const LANTERN_HALO_GROUND_VERTEX = /* glsl */ `
 out vec2 vUv;
@@ -688,6 +717,139 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 }
 `;
 
+const MEMORY_FIREFLY_VERTEX = /* glsl */ `
+in float aFade;
+out vec3 vNormalView;
+out vec3 vViewDir;
+out vec3 vInstColor;
+out float vFade;
+
+void main() {
+  vFade = aFade;
+  #ifdef USE_INSTANCING
+    mat4 mv = modelViewMatrix * instanceMatrix;
+    vec4 mvPos = mv * vec4(position, 1.0);
+    vNormalView = normalize(mat3(mv) * normal);
+  #else
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    vNormalView = normalize(normalMatrix * normal);
+  #endif
+  #ifdef USE_INSTANCING_COLOR
+    vInstColor = instanceColor;
+  #else
+    vInstColor = vec3(0.37, 0.92, 0.83);
+  #endif
+  vViewDir = normalize(-mvPos.xyz);
+  gl_Position = projectionMatrix * mvPos;
+}
+`;
+
+const MEMORY_FIREFLY_FRAGMENT = /* glsl */ `
+uniform float uNight;
+in vec3 vNormalView;
+in vec3 vViewDir;
+in vec3 vInstColor;
+in float vFade;
+out vec4 fragColor;
+
+void main() {
+  if (vFade <= 0.004) discard;
+  float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
+  float coreSoft = pow(clamp(ndv, 0.0, 1.0), 0.85);
+  vec3 dayTint = mix(vec3(0.08, 0.62, 0.56), vInstColor, 0.72);
+  vec3 nightTint = mix(vInstColor, vec3(0.84, 0.99, 0.96), coreSoft * 0.28);
+  vec3 col = mix(dayTint, nightTint, uNight);
+  col = min(col, vec3(0.86, 0.98, 0.95));
+  float alpha = clamp(vFade * (0.42 + coreSoft * 0.58) * mix(0.68, 0.78, uNight), 0.0, 0.80);
+  if (alpha < 0.006) discard;
+  fragColor = vec4(col, alpha);
+${GLSL3_TONEMAP_AND_COLORSPACE}
+}
+`;
+
+const MEMORY_BOOKMARK_VERTEX = /* glsl */ `
+in float aFade;
+out vec2 vUv;
+out vec3 vInstColor;
+out float vFade;
+
+void main() {
+  vUv = uv;
+  vFade = aFade;
+  #ifdef USE_INSTANCING
+    vec4 mvPos = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+  #else
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+  #endif
+  #ifdef USE_INSTANCING_COLOR
+    vInstColor = instanceColor;
+  #else
+    vInstColor = vec3(0.40, 0.91, 0.97);
+  #endif
+  gl_Position = projectionMatrix * mvPos;
+}
+`;
+
+const MEMORY_BOOKMARK_FRAGMENT = /* glsl */ `
+uniform float uNight;
+in vec2 vUv;
+in vec3 vInstColor;
+in float vFade;
+out vec4 fragColor;
+
+void main() {
+  if (vFade <= 0.004) discard;
+  // 작은 반투명 책갈피 리본 실루엣 (상단 미세한 테이퍼 + 하단 V자 책갈피 홈)
+  float dx = abs(vUv.x - 0.5) * 2.0;
+  float halfW = mix(0.82, 0.92, smoothstep(0.15, 0.85, vUv.y));
+  if (dx > halfW) discard;
+  if (vUv.y < 0.24) {
+    float notch = (0.24 - vUv.y) / 0.24 * 0.72;
+    if (dx < notch) discard;
+  }
+
+  float edgeSoft = 1.0 - smoothstep(halfW - 0.18, halfW, dx);
+  float topBottomSoft = smoothstep(0.0, 0.12, vUv.y) * (1.0 - smoothstep(0.88, 1.0, vUv.y));
+  float spineGlow = (1.0 - smoothstep(0.0, 0.22, dx)) * 0.26;
+  float borderTrim = (1.0 - smoothstep(0.0, 0.16, halfW - dx)) * 0.28;
+
+  vec3 dayBase = mix(vec3(0.09, 0.58, 0.56), vInstColor, 0.68);
+  vec3 nightBase = mix(vInstColor, vec3(0.82, 0.99, 0.96), 0.22);
+  vec3 col = mix(dayBase, nightBase, uNight);
+  col = mix(col, vec3(0.86, 0.99, 0.96), clamp(spineGlow + borderTrim, 0.0, 0.45));
+
+  float alpha = clamp(vFade * edgeSoft * topBottomSoft * mix(0.54, 0.62, uNight), 0.0, 0.64);
+  if (alpha < 0.008) discard;
+  fragColor = vec4(col, alpha);
+${GLSL3_TONEMAP_AND_COLORSPACE}
+}
+`;
+
+const MEMORY_WINDOW_GLOW_FRAGMENT = /* glsl */ `
+uniform float uTime;
+uniform float uNight;
+uniform float uOpacity;
+in vec2 vUv;
+out vec4 fragColor;
+
+void main() {
+  if (uOpacity <= 0.004) discard;
+  vec2 p = vUv * 2.0 - 1.0;
+  float r = length(p);
+  if (r > 1.0) discard;
+
+  float breath = 0.92 + 0.08 * sin(uTime * 1.45);
+  float softPool = exp(-r * r * 3.4) * (1.0 - smoothstep(0.62, 1.0, r));
+  vec3 dayTint = vec3(0.24, 0.80, 0.74);
+  vec3 nightTint = vec3(0.40, 0.92, 0.86);
+  vec3 col = mix(dayTint, nightTint, uNight);
+  float alpha = clamp(softPool * breath * uOpacity * mix(0.18, 0.28, uNight), 0.0, 0.30);
+  if (alpha < 0.005) discard;
+  fragColor = vec4(col, alpha);
+${GLSL3_TONEMAP_AND_COLORSPACE}
+}
+`;
+
 interface CourierOrb {
   active: boolean;
   sx: number;
@@ -783,6 +945,18 @@ interface ActiveOperationFlag {
   originX: number;
   originZ: number;
   accentHex: number;
+}
+
+interface MemoryConsolidationAuraSlot {
+  active: boolean;
+  commodoreId: string;
+  actorId: string;
+  commodoreActorId: string;
+  fallbackX: number;
+  fallbackZ: number;
+  age: number;
+  duration: number;
+  seed: number;
 }
 
 export function createLivingWorkflowFx(
@@ -1374,6 +1548,83 @@ export function createLivingWorkflowFx(
   landingPreviewGroup.add(landingRingMesh, landingBeamMesh);
   root.add(landingPreviewGroup);
 
+  // 11. 함대 기억 서고 은은한 청록 반딧불 책갈피 오라 (길드 회관 창가 + 대상 사령관, 3 InstancedMesh / 0-GC)
+  const memoryFireflyGeo = new SphereGeometry(0.068, 7, 6);
+  const memoryFireflyFadeArray = new Float32Array(MAX_MEMORY_FIREFLIES);
+  const memoryFireflyFadeAttr = new InstancedBufferAttribute(memoryFireflyFadeArray, 1);
+  memoryFireflyFadeAttr.setUsage(DynamicDrawUsage);
+  memoryFireflyGeo.setAttribute("aFade", memoryFireflyFadeAttr);
+  const memoryFireflyMat = new ShaderMaterial({
+    glslVersion: GLSL3,
+    transparent: true,
+    depthWrite: false,
+    blending: NormalBlending,
+    uniforms: {
+      uNight: { value: 0 },
+    },
+    vertexShader: MEMORY_FIREFLY_VERTEX,
+    fragmentShader: MEMORY_FIREFLY_FRAGMENT,
+  });
+  const memoryFireflyInst = new InstancedMesh(memoryFireflyGeo, memoryFireflyMat, MAX_MEMORY_FIREFLIES);
+  memoryFireflyInst.instanceMatrix.setUsage(DynamicDrawUsage);
+  memoryFireflyInst.frustumCulled = false;
+  memoryFireflyInst.count = 0;
+  memoryFireflyInst.visible = false;
+  memoryFireflyInst.renderOrder = 8;
+  root.add(memoryFireflyInst);
+
+  const memoryBookmarkGeo = new PlaneGeometry(0.14, 0.28);
+  const memoryBookmarkFadeArray = new Float32Array(MAX_MEMORY_BOOKMARKS);
+  const memoryBookmarkFadeAttr = new InstancedBufferAttribute(memoryBookmarkFadeArray, 1);
+  memoryBookmarkFadeAttr.setUsage(DynamicDrawUsage);
+  memoryBookmarkGeo.setAttribute("aFade", memoryBookmarkFadeAttr);
+  const memoryBookmarkMat = new ShaderMaterial({
+    glslVersion: GLSL3,
+    transparent: true,
+    depthWrite: false,
+    side: DoubleSide,
+    blending: NormalBlending,
+    uniforms: {
+      uNight: { value: 0 },
+    },
+    vertexShader: MEMORY_BOOKMARK_VERTEX,
+    fragmentShader: MEMORY_BOOKMARK_FRAGMENT,
+  });
+  const memoryBookmarkInst = new InstancedMesh(memoryBookmarkGeo, memoryBookmarkMat, MAX_MEMORY_BOOKMARKS);
+  memoryBookmarkInst.instanceMatrix.setUsage(DynamicDrawUsage);
+  memoryBookmarkInst.frustumCulled = false;
+  memoryBookmarkInst.count = 0;
+  memoryBookmarkInst.visible = false;
+  memoryBookmarkInst.renderOrder = 8;
+  root.add(memoryBookmarkInst);
+
+  const memoryWindowGlowGeo = new PlaneGeometry(1.48, 1.48);
+  const memoryWindowGlowMat = new ShaderMaterial({
+    glslVersion: GLSL3,
+    transparent: true,
+    depthWrite: false,
+    side: DoubleSide,
+    blending: NormalBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uNight: { value: 0 },
+      uOpacity: { value: 0 },
+    },
+    vertexShader: LANTERN_HALO_GROUND_VERTEX,
+    fragmentShader: MEMORY_WINDOW_GLOW_FRAGMENT,
+  });
+  const memoryWindowGlowInst = new InstancedMesh(
+    memoryWindowGlowGeo,
+    memoryWindowGlowMat,
+    MEMORY_WINDOW_GLOW_COUNT,
+  );
+  memoryWindowGlowInst.instanceMatrix.setUsage(DynamicDrawUsage);
+  memoryWindowGlowInst.frustumCulled = false;
+  memoryWindowGlowInst.count = 0;
+  memoryWindowGlowInst.visible = false;
+  memoryWindowGlowInst.renderOrder = 7;
+  root.add(memoryWindowGlowInst);
+
   // 모든 동적 FX InstancedMesh에 176m 월드 경계 구체를 부여해 frustumCulled=false 낭비를 제거한다.
   const worldFxBoundSphere = new Sphere(new Vector3(0, 14, 0), 220);
   root.traverse((obj) => {
@@ -1498,6 +1749,19 @@ export function createLivingWorkflowFx(
     accentHex: 0xfbbf24,
   }));
   let workingVillageCount = 0;
+
+  const memoryAuras: MemoryConsolidationAuraSlot[] = Array.from({ length: MAX_MEMORY_AURAS }, (_, idx) => ({
+    active: false,
+    commodoreId: "",
+    actorId: "",
+    commodoreActorId: "",
+    fallbackX: PLAZA_LAYOUT.guildHall.x,
+    fallbackZ: PLAZA_LAYOUT.guildHall.z + 2.2,
+    age: 0,
+    duration: MEMORY_AURA_DEFAULT_DURATION_SEC,
+    seed: idx * 1.91 + 0.37,
+  }));
+  let memoryAuraSeedCounter = 1;
 
   const fireworks: FireworkShell[] = Array.from({ length: MAX_FIREWORKS }, () => ({
     active: false,
@@ -1687,6 +1951,67 @@ export function createLivingWorkflowFx(
       sp.colorHex = s % 3 === 0 ? accentHex : FW_PALETTE[s % FW_PALETTE.length]!;
       sp.scale = 0.85 + (s % 4) * 0.16;
     }
+  }
+
+  function triggerMemoryConsolidationAura(input: MemoryConsolidationAuraFxInput): void {
+    const commodoreId = input.commodoreId.trim();
+    if (!commodoreId) return;
+    const actorId = input.actorId?.trim() || `commodore:${commodoreId}`;
+    const rawDuration = input.durationSec ?? MEMORY_AURA_DEFAULT_DURATION_SEC;
+    const duration = Number.isFinite(rawDuration) ? Math.max(2.2, Math.min(14.0, rawDuration)) : MEMORY_AURA_DEFAULT_DURATION_SEC;
+
+    let slot: MemoryConsolidationAuraSlot | null = null;
+    for (let i = 0; i < MAX_MEMORY_AURAS; i += 1) {
+      const cand = memoryAuras[i]!;
+      if (cand.active && cand.commodoreId === commodoreId) {
+        slot = cand;
+        break;
+      }
+    }
+    if (!slot) {
+      for (let i = 0; i < MAX_MEMORY_AURAS; i += 1) {
+        if (!memoryAuras[i]!.active) {
+          slot = memoryAuras[i]!;
+          break;
+        }
+      }
+    }
+    if (!slot) {
+      let oldest = memoryAuras[0]!;
+      let oldestRatio = oldest.duration > 0 ? oldest.age / oldest.duration : 1;
+      for (let i = 1; i < MAX_MEMORY_AURAS; i += 1) {
+        const cand = memoryAuras[i]!;
+        const ratio = cand.duration > 0 ? cand.age / cand.duration : 1;
+        if (ratio > oldestRatio) {
+          oldest = cand;
+          oldestRatio = ratio;
+        }
+      }
+      slot = oldest;
+    }
+
+    const wasSameActive = slot.active && slot.commodoreId === commodoreId;
+    slot.active = true;
+    slot.commodoreId = commodoreId;
+    slot.actorId = actorId;
+    slot.commodoreActorId = `commodore:${commodoreId}`;
+    slot.fallbackX = input.fallbackX;
+    slot.fallbackZ = input.fallbackZ;
+    slot.duration = duration;
+    // 동일 사령관 재호출 시 갑작스러운 끊김 없이 유지 구간으로 부드럽게 연장
+    slot.age = wasSameActive ? Math.min(slot.age, MEMORY_AURA_FADE_IN_SEC) : 0;
+    if (!wasSameActive) {
+      memoryAuraSeedCounter += 1;
+      slot.seed = (memoryAuraSeedCounter * 1.6180339) % 100;
+    }
+  }
+
+  function getActiveMemoryAuraCount(): number {
+    let count = 0;
+    for (let i = 0; i < MAX_MEMORY_AURAS; i += 1) {
+      if (memoryAuras[i]!.active) count += 1;
+    }
+    return count;
   }
 
   function setOperationFlag(flag: OperationFlagFxInput | null): void {
@@ -2891,6 +3216,264 @@ export function createLivingWorkflowFx(
       landingPreviewGroup.visible = false;
     }
 
+    // 11) 함대 기억 서고 은은한 청록 반딧불 책갈피 오라 갱신 (길드 회관 서고 창가 + 대상 사령관 실시간 추적)
+    const reducedMotion = context?.reducedMotion === true;
+    let activeMemorySlotCount = 0;
+    let maxGuildEnvelope = 0;
+    let memFireflyWrite = 0;
+    let memBookmarkWrite = 0;
+
+    const actorFirefliesCount =
+      currentGraphicsQuality === "eco" ? MEMORY_ACTOR_FIREFLIES_ECO : MEMORY_ACTOR_FIREFLIES;
+    const actorBookmarksCount =
+      currentGraphicsQuality === "eco" ? MEMORY_ACTOR_BOOKMARKS_ECO : MEMORY_ACTOR_BOOKMARKS;
+    const guildFirefliesCount =
+      currentGraphicsQuality === "eco" ? MEMORY_GUILD_FIREFLIES_ECO : MEMORY_GUILD_FIREFLIES;
+    const guildBookmarksCount =
+      currentGraphicsQuality === "eco" ? MEMORY_GUILD_BOOKMARKS_ECO : MEMORY_GUILD_BOOKMARKS;
+
+    for (let mi = 0; mi < MAX_MEMORY_AURAS; mi += 1) {
+      const slot = memoryAuras[mi]!;
+      if (!slot.active) continue;
+      slot.age += safeDt;
+      if (slot.age >= slot.duration) {
+        slot.active = false;
+        continue;
+      }
+
+      const fadeInSec = Math.min(MEMORY_AURA_FADE_IN_SEC, slot.duration * 0.25);
+      const fadeOutSec = Math.min(MEMORY_AURA_FADE_OUT_SEC, slot.duration * 0.45);
+      const remaining = slot.duration - slot.age;
+      let env = 1.0;
+      if (slot.age < fadeInSec && fadeInSec > 0) {
+        const u = slot.age / fadeInSec;
+        env = u * u * (3 - 2 * u);
+      } else if (remaining < fadeOutSec && fadeOutSec > 0) {
+        const u = Math.max(0, remaining / fadeOutSec);
+        env = u * u * (3 - 2 * u);
+      }
+
+      activeMemorySlotCount += 1;
+      if (env > maxGuildEnvelope) maxGuildEnvelope = env;
+
+      let livePos = getActorPos?.(slot.actorId) ?? null;
+      if (!livePos && slot.commodoreActorId !== slot.actorId) {
+        livePos = getActorPos?.(slot.commodoreActorId) ?? null;
+      }
+      const cx = livePos ? livePos.x : slot.fallbackX;
+      const cz = livePos ? livePos.z : slot.fallbackZ;
+      const gy = getGroundHeight(cx, cz);
+
+      // 대상 사령관 주변 청록 반딧불 (반경 0.65~1.30m, 높이 gy + 0.45~1.95m)
+      for (let f = 0; f < actorFirefliesCount && memFireflyWrite < MAX_MEMORY_FIREFLIES; f += 1) {
+        const frac = f / actorFirefliesCount;
+        const speed = 0.14 + (f % 3) * 0.035;
+        const life = reducedMotion ? (frac * 0.68 + 0.16) : (((elapsed * speed + frac + slot.seed * 0.13) % 1) + 1) % 1;
+        const ang =
+          slot.seed * 2.1 +
+          f * 2.39996 +
+          (reducedMotion ? 0 : elapsed * (0.26 + (f % 3) * 0.07));
+        const baseR = 0.68 + (f % 4) * 0.18;
+        const radius = reducedMotion ? baseR : baseR + Math.sin(elapsed * 0.9 + f * 1.4) * 0.07;
+        const fx = cx + Math.cos(ang) * radius;
+        const fz = cz + Math.sin(ang) * radius;
+        const fy =
+          gy +
+          0.45 +
+          life * 1.45 +
+          (reducedMotion ? 0 : Math.sin(elapsed * 1.4 + f * 1.7 + slot.seed) * 0.05);
+        const lifeEnv = reducedMotion ? 0.92 : Math.sin(life * Math.PI);
+        const twinkle = reducedMotion ? 0.90 : 0.72 + 0.28 * Math.sin(elapsed * 2.9 + f * 2.3 + slot.seed);
+        const fade = env * lifeEnv * twinkle;
+        const scale = 0.72 + (f % 3) * 0.18;
+
+        tmpPos.set(fx, fy, fz);
+        tmpQuat.identity();
+        tmpScale.setScalar(scale * (0.75 + 0.25 * env));
+        tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+        memoryFireflyInst.setMatrixAt(memFireflyWrite, tmpMat);
+        tmpColor.setHex(MEMORY_AURA_PALETTE[f % MEMORY_AURA_PALETTE.length]!);
+        memoryFireflyInst.setColorAt(memFireflyWrite, tmpColor);
+        memoryFireflyFadeArray[memFireflyWrite] = fade;
+        memFireflyWrite += 1;
+      }
+
+      // 대상 사령관 주변 작은 반투명 책갈피 조각 (2~4개)
+      for (let b = 0; b < actorBookmarksCount && memBookmarkWrite < MAX_MEMORY_BOOKMARKS; b += 1) {
+        const frac = (b + 0.35) / actorBookmarksCount;
+        const life = reducedMotion ? (0.32 + b * 0.20) : (((elapsed * 0.11 + frac + slot.seed * 0.21) % 1) + 1) % 1;
+        const ang = slot.seed * 1.3 + b * 2.0944 + (reducedMotion ? 0 : elapsed * 0.22);
+        const radius = 0.82 + (b % 3) * 0.16;
+        const bx = cx + Math.cos(ang) * radius;
+        const bz = cz + Math.sin(ang) * radius;
+        const by =
+          gy +
+          0.72 +
+          life * 1.10 +
+          (reducedMotion ? 0 : Math.sin(elapsed * 1.2 + b * 2.1) * 0.06);
+        const lifeEnv = reducedMotion ? 0.94 : Math.sin(life * Math.PI);
+        const fade = env * lifeEnv;
+
+        tmpPos.set(bx, by, bz);
+        tmpEuler.set(
+          reducedMotion ? 0.08 : Math.sin(elapsed * 1.1 + b * 1.7) * 0.22,
+          ang + (reducedMotion ? 0.4 : elapsed * 0.48 + b),
+          reducedMotion ? 0.06 : Math.cos(elapsed * 0.95 + b * 1.3) * 0.18,
+        );
+        tmpQuat.setFromEuler(tmpEuler);
+        tmpScale.setScalar(0.86 + (b % 2) * 0.16);
+        tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+        memoryBookmarkInst.setMatrixAt(memBookmarkWrite, tmpMat);
+        tmpColor.setHex(MEMORY_AURA_PALETTE[(b + 1) % MEMORY_AURA_PALETTE.length]!);
+        memoryBookmarkInst.setColorAt(memBookmarkWrite, tmpColor);
+        memoryBookmarkFadeArray[memBookmarkWrite] = fade;
+        memBookmarkWrite += 1;
+      }
+    }
+
+    if (activeMemorySlotCount > 0 && maxGuildEnvelope > 0.004) {
+      const hx = PLAZA_LAYOUT.guildHall.x;
+      const hz = PLAZA_LAYOUT.guildHall.z;
+      const hRot = PLAZA_LAYOUT.guildHall.rotationY;
+      const cosH = Math.cos(hRot);
+      const sinH = Math.sin(hRot);
+      const hgy = getGroundHeight(hx, hz);
+
+      // 길드 회관 전면·측면 서고 창가 반딧불 (높이 gy + 1.4m ~ 3.4m, 외벽에 파묻히지 않게 앞쪽/좌우 여유 확보)
+      for (let f = 0; f < guildFirefliesCount && memFireflyWrite < MAX_MEMORY_FIREFLIES; f += 1) {
+        const frac = f / guildFirefliesCount;
+        const speed = 0.11 + (f % 4) * 0.024;
+        const life = reducedMotion ? (0.18 + frac * 0.68) : (((elapsed * speed + frac * 1.37) % 1) + 1) % 1;
+        const zone = f % 4;
+        let lx = 0;
+        let lz = 2.08;
+        let baseY = 1.42;
+        if (zone === 0) {
+          // 전면 좌측 서고 창가 앞쪽
+          lx = -1.62 + Math.sin(f * 2.7) * 0.56;
+          lz = 2.56 + (f % 3) * 0.22;
+          baseY = 1.46;
+        } else if (zone === 1) {
+          // 전면 우측 서고 창가 앞쪽
+          lx = 1.62 + Math.cos(f * 2.3) * 0.56;
+          lz = 2.56 + (f % 3) * 0.22;
+          baseY = 1.46;
+        } else if (zone === 2) {
+          // 전면 중앙 상단 다락 서고 창가 앞쪽
+          lx = Math.sin(f * 3.1) * 0.92;
+          lz = 2.72 + (f % 2) * 0.24;
+          baseY = 2.15;
+        } else {
+          // 좌우 측면 창가 앞쪽
+          const sideSign = f % 8 < 4 ? -1 : 1;
+          lx = sideSign * (2.82 + (f % 2) * 0.24);
+          lz = 0.72 + Math.cos(f * 1.9) * 0.72;
+          baseY = 1.52;
+        }
+        if (!reducedMotion) {
+          lx += Math.sin(elapsed * 0.85 + f * 1.61) * 0.16;
+          lz += Math.cos(elapsed * 0.72 + f * 1.29) * 0.12;
+        }
+        const wx = hx + lx * cosH + lz * sinH;
+        const wz = hz - lx * sinH + lz * cosH;
+        const wy = hgy + Math.min(3.4, baseY + life * 1.62);
+        const lifeEnv = reducedMotion ? 0.92 : Math.sin(life * Math.PI);
+        const twinkle = reducedMotion ? 0.90 : 0.70 + 0.30 * Math.sin(elapsed * 2.5 + f * 1.9);
+        const fade = maxGuildEnvelope * lifeEnv * twinkle;
+        const scale = 0.78 + (f % 3) * 0.18;
+
+        tmpPos.set(wx, wy, wz);
+        tmpQuat.identity();
+        tmpScale.setScalar(scale * (0.78 + 0.22 * maxGuildEnvelope));
+        tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+        memoryFireflyInst.setMatrixAt(memFireflyWrite, tmpMat);
+        tmpColor.setHex(MEMORY_AURA_PALETTE[f % MEMORY_AURA_PALETTE.length]!);
+        memoryFireflyInst.setColorAt(memFireflyWrite, tmpColor);
+        memoryFireflyFadeArray[memFireflyWrite] = fade;
+        memFireflyWrite += 1;
+      }
+
+      // 길드 회관 서고 창가 앞쪽 반투명 책갈피 조각
+      for (let b = 0; b < guildBookmarksCount && memBookmarkWrite < MAX_MEMORY_BOOKMARKS; b += 1) {
+        const frac = (b + 0.25) / guildBookmarksCount;
+        const life = reducedMotion ? (0.24 + frac * 0.56) : (((elapsed * 0.095 + frac) % 1) + 1) % 1;
+        const slotKind = b % 3;
+        let lx = slotKind === 0 ? -1.62 : slotKind === 1 ? 1.62 : (b % 2 === 0 ? -0.58 : 0.58);
+        let lz = slotKind === 2 ? 2.86 : 2.66;
+        if (!reducedMotion) {
+          lx += Math.sin(elapsed * 0.68 + b * 2.1) * 0.22;
+          lz += Math.cos(elapsed * 0.55 + b * 1.7) * 0.10;
+        }
+        const wx = hx + lx * cosH + lz * sinH;
+        const wz = hz - lx * sinH + lz * cosH;
+        const wy = hgy + 1.58 + life * 1.62;
+        const lifeEnv = reducedMotion ? 0.94 : Math.sin(life * Math.PI);
+        const fade = maxGuildEnvelope * lifeEnv;
+
+        tmpPos.set(wx, wy, wz);
+        tmpEuler.set(
+          reducedMotion ? 0.06 : Math.sin(elapsed * 0.95 + b * 1.4) * 0.20,
+          hRot + (reducedMotion ? (b - 2) * 0.25 : Math.sin(elapsed * 0.62 + b * 1.8) * 0.55),
+          reducedMotion ? 0.05 : Math.cos(elapsed * 0.88 + b * 1.2) * 0.16,
+        );
+        tmpQuat.setFromEuler(tmpEuler);
+        tmpScale.setScalar(0.95 + (b % 2) * 0.16);
+        tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+        memoryBookmarkInst.setMatrixAt(memBookmarkWrite, tmpMat);
+        tmpColor.setHex(MEMORY_AURA_PALETTE[b % MEMORY_AURA_PALETTE.length]!);
+        memoryBookmarkInst.setColorAt(memBookmarkWrite, tmpColor);
+        memoryBookmarkFadeArray[memBookmarkWrite] = fade;
+        memBookmarkWrite += 1;
+      }
+
+      // 길드 회관 전면 좌·우 서고 창가 은은한 청록 잔광 (외벽 앞쪽, 낮은 불투명도)
+      for (let wi = 0; wi < MEMORY_WINDOW_GLOW_COUNT; wi += 1) {
+        const sideSign = wi === 0 ? -1 : 1;
+        const lx = sideSign * 1.62;
+        const lz = 2.48;
+        const wx = hx + lx * cosH + lz * sinH;
+        const wz = hz - lx * sinH + lz * cosH;
+        const wy = hgy + 1.88;
+        const breath = reducedMotion ? 1.0 : 0.97 + Math.sin(elapsed * 1.4 + wi * 1.6) * 0.04;
+
+        tmpPos.set(wx, wy, wz);
+        tmpEuler.set(0, hRot + sideSign * 0.14, 0);
+        tmpQuat.setFromEuler(tmpEuler);
+        tmpScale.setScalar(breath);
+        tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+        memoryWindowGlowInst.setMatrixAt(wi, tmpMat);
+      }
+
+      memoryWindowGlowMat.uniforms["uTime"]!.value = elapsed;
+      memoryWindowGlowMat.uniforms["uNight"]!.value = nightFactor;
+      memoryWindowGlowMat.uniforms["uOpacity"]!.value = maxGuildEnvelope;
+      memoryWindowGlowInst.count = MEMORY_WINDOW_GLOW_COUNT;
+      memoryWindowGlowInst.visible = true;
+      memoryWindowGlowInst.instanceMatrix.needsUpdate = true;
+    } else if (memoryWindowGlowInst.visible) {
+      memoryWindowGlowInst.count = 0;
+      memoryWindowGlowInst.visible = false;
+      memoryWindowGlowMat.uniforms["uOpacity"]!.value = 0;
+    }
+
+    memoryFireflyMat.uniforms["uNight"]!.value = nightFactor;
+    memoryFireflyInst.count = memFireflyWrite;
+    memoryFireflyInst.visible = memFireflyWrite > 0;
+    if (memFireflyWrite > 0) {
+      memoryFireflyInst.instanceMatrix.needsUpdate = true;
+      if (memoryFireflyInst.instanceColor) memoryFireflyInst.instanceColor.needsUpdate = true;
+      memoryFireflyFadeAttr.needsUpdate = true;
+    }
+
+    memoryBookmarkMat.uniforms["uNight"]!.value = nightFactor;
+    memoryBookmarkInst.count = memBookmarkWrite;
+    memoryBookmarkInst.visible = memBookmarkWrite > 0;
+    if (memBookmarkWrite > 0) {
+      memoryBookmarkInst.instanceMatrix.needsUpdate = true;
+      if (memoryBookmarkInst.instanceColor) memoryBookmarkInst.instanceColor.needsUpdate = true;
+      memoryBookmarkFadeAttr.needsUpdate = true;
+    }
+
     initializedSnapshot = true;
   }
 
@@ -2921,6 +3504,9 @@ export function createLivingWorkflowFx(
     fwRocketInst.dispose();
     fwSparkInst.dispose();
     opTrajInst.dispose();
+    memoryFireflyInst.dispose();
+    memoryBookmarkInst.dispose();
+    memoryWindowGlowInst.dispose();
     lanternHaloGeo.dispose();
     lanternHaloMat.dispose();
     lanternMistGeo.dispose();
@@ -2977,6 +3563,12 @@ export function createLivingWorkflowFx(
     landingRingMat.dispose();
     landingBeamGeo.dispose();
     landingBeamMat.dispose();
+    memoryFireflyGeo.dispose();
+    memoryFireflyMat.dispose();
+    memoryBookmarkGeo.dispose();
+    memoryBookmarkMat.dispose();
+    memoryWindowGlowGeo.dispose();
+    memoryWindowGlowMat.dispose();
     scene.remove(root);
   }
 
@@ -2992,6 +3584,8 @@ export function createLivingWorkflowFx(
     setLandingPreview,
     spawnJointMissionArch,
     setSharedTheaterArcs,
+    triggerMemoryConsolidationAura,
+    getActiveMemoryAuraCount,
     setGraphicsQuality(quality) {
       currentGraphicsQuality = quality;
     },

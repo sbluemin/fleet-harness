@@ -12,6 +12,7 @@ import {
 import {
   computeVillageWindmillPos,
   WORLD_CAMPFIRE_BENCH_POS,
+  WORLD_GUILD_HALL_POS,
   WORLD_ROUNDTABLE_POS,
   WORLD_WINDMILL_INTERACT_RADIUS,
   type WorldActorPanelMode,
@@ -25,6 +26,7 @@ import {
   type WorldTimeMode,
   type WorldVillageBiome,
   type WorldVillageSpec,
+  type WorldWarRoomTab,
   type WorldWeatherMode,
 } from "../../shared/world-types.js";
 import type { TheWorldClientDeps } from "../deps.js";
@@ -146,6 +148,7 @@ import {
 import {
   blurStrandedHudControl,
   CAMPFIRE_F_PRIORITY_RADIUS,
+  GUILD_HALL_INTERACT_RADIUS,
   isHiddenBehindTheWorld,
   resolveActiveInteractTarget,
   ROUNDTABLE_INTERACT_RADIUS,
@@ -491,7 +494,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const [companionRosterOpen, setCompanionRosterOpen] = useState(false);
   const [nearMailbox, setNearMailbox] = useState(false);
   const [nearParadeBell, setNearParadeBell] = useState(false);
+  const [nearGuildHall, setNearGuildHall] = useState(false);
   const [nearRoundtable, setNearRoundtable] = useState(false);
+  const [warRoomInitialTab, setWarRoomInitialTab] = useState<WorldWarRoomTab>("overview");
   const [nearWindmillVillageId, setNearWindmillVillageId] = useState<string | null>(null);
   const [routineBoardOpen, setRoutineBoardOpen] = useState(false);
   const [routineBoardCommodoreId, setRoutineBoardCommodoreId] = useState<string | null>(null);
@@ -526,6 +531,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   nearMailboxRef.current = nearMailbox;
   const nearParadeBellRef = useRef(nearParadeBell);
   nearParadeBellRef.current = nearParadeBell;
+  const nearGuildHallRef = useRef(nearGuildHall);
+  nearGuildHallRef.current = nearGuildHall;
   const nearRoundtableRef = useRef(nearRoundtable);
   nearRoundtableRef.current = nearRoundtable;
   const nearWindmillVillageIdRef = useRef<string | null>(nearWindmillVillageId);
@@ -608,6 +615,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     const next = resolveActiveInteractTarget({
       nearMailbox: nearMailboxRef.current,
       nearParadeBell: nearParadeBellRef.current,
+      nearGuildHall: nearGuildHallRef.current,
       nearRoundtable: nearRoundtableRef.current,
       nearWindmill: Boolean(nearWindmillVillageIdRef.current),
       nearCampfire: nearCampfireRef.current,
@@ -616,6 +624,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       nearFishingWater: nearFishingWaterRef.current,
       mailboxDist: validPos ? Math.hypot(px - MAILBOX_POS.x, pz - MAILBOX_POS.z) : Number.POSITIVE_INFINITY,
       paradeBellDist: validPos ? Math.hypot(px - PARADE_BELL_POS.x, pz - PARADE_BELL_POS.z) : Number.POSITIVE_INFINITY,
+      guildHallDist: validPos
+        ? Math.hypot(px - WORLD_GUILD_HALL_POS.x, pz - WORLD_GUILD_HALL_POS.z)
+        : Number.POSITIVE_INFINITY,
       roundtableDist: validPos
         ? Math.hypot(px - WORLD_ROUNDTABLE_POS.x, pz - WORLD_ROUNDTABLE_POS.z)
         : Number.POSITIVE_INFINITY,
@@ -643,6 +654,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [
     nearCampfire,
     nearFishingWater,
+    nearGuildHall,
     nearMailbox,
     nearParadeBell,
     nearPond,
@@ -668,6 +680,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (nextNearCampfire !== nearCampfireRef.current) {
       nearCampfireRef.current = nextNearCampfire;
       setNearCampfire(nextNearCampfire);
+    }
+    const distGuildHall = Math.hypot(px - WORLD_GUILD_HALL_POS.x, pz - WORLD_GUILD_HALL_POS.z);
+    const nextNearGuildHall = distGuildHall <= GUILD_HALL_INTERACT_RADIUS;
+    if (nextNearGuildHall !== nearGuildHallRef.current) {
+      nearGuildHallRef.current = nextNearGuildHall;
+      setNearGuildHall(nextNearGuildHall);
     }
     const distRoundtable = Math.hypot(px - WORLD_ROUNDTABLE_POS.x, pz - WORLD_ROUNDTABLE_POS.z);
     const nextNearRoundtable = distRoundtable <= ROUNDTABLE_INTERACT_RADIUS;
@@ -2037,6 +2055,16 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     handleOpenUrgentActor(target.id);
   }, [deps, handleOpenUrgentActor, pushToast]);
 
+  const handleOpenGuildHallMemoryArchive = useCallback(() => {
+    setPondViewOpen(false);
+    if (getWorldStoreSnapshot().fishingPhase !== "idle") {
+      runtimeRef.current?.cancelFishing();
+    }
+    playDistrictSelect();
+    setWarRoomInitialTab("memory");
+    openWarRoom();
+  }, []);
+
   const handleOpenMailbox = useCallback(() => {
     setPondViewOpen(false);
     if (getWorldStoreSnapshot().fishingPhase !== "idle") {
@@ -2608,6 +2636,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     onFocusNextUrgentActor: handleFocusNextUrgentActor,
     onOpenMailbox: handleOpenMailbox,
     onRingParadeBell: handleRingParadeBell,
+    onOpenGuildHall: handleOpenGuildHallMemoryArchive,
     onOpenRoundtable: handleOpenRoundtable,
     onOpenWindmill: handleOpenWindmillRoutineBoard,
     onStartFishing: handleStartFishing,
@@ -3067,6 +3096,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
     if (runtimeRef.current?.pickGuildHallAt(e.clientX, e.clientY)) {
       playDistrictSelect();
+      setWarRoomInitialTab("overview");
       openWarRoom();
       return;
     }
@@ -3819,11 +3849,30 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
   const handleOpenWarRoom = useCallback(() => {
     playDistrictSelect();
+    setWarRoomInitialTab("overview");
     openWarRoom();
   }, []);
 
   const handleCloseWarRoom = useCallback(() => {
     closeWarRoom();
+  }, []);
+
+  const handleQuoteToCommodore = useCallback((commodoreId: string) => {
+    closeWarRoom();
+    const actor = actorsRef.current.find(
+      (a) => a.role === "commodore" && a.commodoreId === commodoreId,
+    );
+    openActorPanel(actor?.id ?? `commodore:${commodoreId}`, "chat", null);
+  }, []);
+
+  const handleMemoryConsolidationTriggered = useCallback((commodoreId: string) => {
+    const actor = actorsRef.current.find(
+      (a) => a.role === "commodore" && a.commodoreId === commodoreId,
+    );
+    runtimeRef.current?.triggerMemoryConsolidationAura({
+      commodoreId,
+      actorId: actor?.id ?? `commodore:${commodoreId}`,
+    });
   }, []);
 
   const handleRallyAll = useCallback(() => {
@@ -4522,6 +4571,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const showDockInteractPrompt =
     activeInteractTarget === "mailbox"
     || activeInteractTarget === "paradeBell"
+    || activeInteractTarget === "guildHall"
     || activeInteractTarget === "roundtable"
     || activeInteractTarget === "windmill"
     || activeInteractTarget === "campfire"
@@ -5134,6 +5184,18 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
                   <WorldIcon name="bell" size={12} tone="amber" />
                   <span className="the-world-field-review-chip-label">{t("theWorld.bell.prompt")}</span>
                 </button>
+              ) : activeInteractTarget === "guildHall" ? (
+                <button
+                  type="button"
+                  className="the-world-field-review-chip is-review"
+                  data-interact-prompt="guildHall"
+                  aria-label={t("theWorld.guildHall.promptAria")}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={handleOpenGuildHallMemoryArchive}
+                >
+                  <WorldIcon name="memory" size={12} tone="teal" />
+                  <span className="the-world-field-review-chip-label">{t("theWorld.guildHall.prompt")}</span>
+                </button>
               ) : activeInteractTarget === "roundtable" ? (
                 <button
                   type="button"
@@ -5735,6 +5797,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               deps={deps}
               questData={questBoardData}
               locale={locale}
+              initialTab={warRoomInitialTab}
               sharedTheaterArcId={store.sharedTheaterArcId}
               onClose={handleCloseWarRoom}
               onRallyAll={handleRallyAll}
@@ -5743,6 +5806,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onVisitDistrict={handleWarpToDistrict}
               onToggleSharedArc={handleToggleSharedArc}
               onChatVillage={handleChatVillageFromWarRoom}
+              onQuoteToCommodore={handleQuoteToCommodore}
+              onConsolidationTriggered={handleMemoryConsolidationTriggered}
               onBroadcastAll={handleBroadcastAll}
             />
           ) : null}

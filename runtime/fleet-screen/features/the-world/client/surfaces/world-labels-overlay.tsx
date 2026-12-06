@@ -265,6 +265,7 @@ interface AppliedAnchorState {
 export type WorldActiveInteractTarget =
   | "mailbox"
   | "paradeBell"
+  | "guildHall"
   | "roundtable"
   | "windmill"
   | "actor"

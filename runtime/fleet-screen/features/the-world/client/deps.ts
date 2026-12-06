@@ -12,7 +12,9 @@ import type {
   WorldApprovalDecision,
   WorldChatFeedEntry,
   WorldCommandBoardSummary,
+  WorldCommodoreMemoryState,
   WorldDistrictSpec,
+  WorldMemoryConsolidationResult,
   WorldMissionItem,
   WorldQuestBoardData,
   WorldRoutineTranscriptSignal,
@@ -139,6 +141,17 @@ export interface TheWorldBridgeDeps {
   readonly removeCommodoreRoutine?: ((commodoreId: string, routineId: string) => Promise<void>) | undefined;
   /** 이미 로드된 사령관 기록에서 루틴 깨움/결과 신호를 비파괴로 읽는다(네트워크 요청 없음). */
   readonly getCommodoreRoutineSignal?: ((commodoreId: string) => WorldRoutineTranscriptSignal | null) | undefined;
+  /** 전체 사령관의 `fleet-memory`를 통합 구독한다 (`POST /api/v1/commodore/memory`). */
+  readonly useAllCommodoreMemories?: ((
+    commodoreIds: readonly string[],
+    options?: { readonly enabled?: boolean },
+  ) => Readonly<Record<string, WorldCommodoreMemoryState>>) | undefined;
+  /** 지정한 사령관들의 `fleet-memory`를 새로고침한다 (`POST /api/v1/commodore/memory`). */
+  readonly refreshCommodoreMemories?: ((commodoreIds: readonly string[]) => Promise<void>) | undefined;
+  /** 기존 기억 정리 라우트(`POST /api/v1/commodore/memory/consolidate`)를 1회 호출한다. */
+  readonly consolidateCommodoreMemory?: ((commodoreId: string) => Promise<WorldMemoryConsolidationResult>) | undefined;
+  /** 사령관 대화 입력창에 기억 인용 초안을 채우고 초점을 옮긴다(자동 전송하지 않음). */
+  readonly fillCommodoreChatDraft?: ((commodoreId: string, text: string) => void) | undefined;
   readonly renderActorConversation: (props: {
     readonly actor: WorldActorSpec;
     readonly onOpenObjective: (objectiveId: string) => void;
