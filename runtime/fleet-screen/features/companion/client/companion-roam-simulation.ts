@@ -1535,10 +1535,6 @@ export function createCompanionRoamSimulation(
           if (beat.kind === "emote") {
             const { kind, durationSec, hopBoost } = beat.preset;
             started = startActorEmote(actor, kind, durationSec, hopBoost, beat.attention);
-            if (started && beat.attention) {
-              // P2: 주의 펄스 후 2주기는 12Hz 유휴 상태를 유지해 60fps 반복 이탈을 줄인다.
-              actor.stepAsideSkips = Math.max(actor.stepAsideSkips, 2);
-            }
           }
         }
         if (started) {

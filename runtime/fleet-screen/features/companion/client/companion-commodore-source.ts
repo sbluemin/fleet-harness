@@ -125,7 +125,10 @@ interface ConnectionBucket {
   readonly asksHydratedIds: Set<string>;
   readonly objectivesByCommodoreId: Map<string, Map<string, Objective>>;
   readonly objectiveSignalsByCommodoreId: Map<string, CompanionObjectiveSignal>;
-  readonly objectivesSseVersionByCommodoreId: Map<string, number>;
+  objectivesSseSeq: number;
+  objectivesHydrationInFlight: number;
+  readonly objectiveSseUpdatesByCommodoreId: Map<string, Map<string, { readonly seq: number; readonly objective: Objective | null }>>;
+  readonly removedObjectiveSseSeqById: Map<string, number>;
   readonly objectivesHydratedIds: Set<string>;
   approvals: readonly PendingApprovalRecord[];
   readonly approvalCountsByCommodoreId: Map<string, number>;
@@ -371,7 +374,10 @@ function createConnectionBucket(descriptor: CompanionConnectionDescriptor): Conn
     asksHydratedIds: new Set(),
     objectivesByCommodoreId: new Map(),
     objectiveSignalsByCommodoreId: new Map(),
-    objectivesSseVersionByCommodoreId: new Map(),
+    objectivesSseSeq: 0,
+    objectivesHydrationInFlight: 0,
+    objectiveSseUpdatesByCommodoreId: new Map(),
+    removedObjectiveSseSeqById: new Map(),
     objectivesHydratedIds: new Set(),
     approvals: [],
     approvalCountsByCommodoreId: new Map(),
@@ -449,7 +455,10 @@ export function createCompanionCommodoreSource(
     bucket.asksHydratedIds.clear();
     bucket.objectivesByCommodoreId.clear();
     bucket.objectiveSignalsByCommodoreId.clear();
-    bucket.objectivesSseVersionByCommodoreId.clear();
+    bucket.objectivesSseSeq = 0;
+    bucket.objectivesHydrationInFlight = 0;
+    bucket.objectiveSseUpdatesByCommodoreId.clear();
+    bucket.removedObjectiveSseSeqById.clear();
     bucket.objectivesHydratedIds.clear();
     bucket.approvals = [];
     bucket.approvalCountsByCommodoreId.clear();
@@ -668,44 +677,71 @@ export function createCompanionCommodoreSource(
     if (targets.length === 0) return;
 
     let changed = false;
-    await runWithConcurrency(targets, MAX_HYDRATE_CONCURRENCY, async (row) => {
-      if (!isBucketActive(bucket, gen)) return;
-      if (!force && bucket.objectivesHydratedIds.has(row.commodoreId)) return;
-      const startVersion = bucket.objectivesSseVersionByCommodoreId.get(row.commodoreId) ?? 0;
-      try {
-        const response = await transport.request(bucket.descriptor.id, OBJECTIVES_STATE_API_PATH, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Accept: "application/json",
-          },
-          body: JSON.stringify({ commodoreId: row.commodoreId }),
-        });
+    bucket.objectivesHydrationInFlight += 1;
+    try {
+      await runWithConcurrency(targets, MAX_HYDRATE_CONCURRENCY, async (row) => {
         if (!isBucketActive(bucket, gen)) return;
-        if (!response.ok || response.headers.get(RELAY_ERROR_HEADER)) return;
-        const payload = (await response.json()) as { readonly objectives?: unknown };
-        if (!isBucketActive(bucket, gen)) return;
-        bucket.objectivesHydratedIds.add(row.commodoreId);
-        if ((bucket.objectivesSseVersionByCommodoreId.get(row.commodoreId) ?? 0) !== startVersion) return;
-        if (!Array.isArray(payload?.objectives)) return;
-        const map = new Map<string, Objective>();
-        for (const candidate of payload.objectives) {
-          if (isObjectiveLike(candidate) && !candidate.archived && !candidate.removed) {
-            map.set(candidate.id, candidate);
+        if (!force && bucket.objectivesHydratedIds.has(row.commodoreId)) return;
+        const startSeq = bucket.objectivesSseSeq;
+        try {
+          const response = await transport.request(bucket.descriptor.id, OBJECTIVES_STATE_API_PATH, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Accept: "application/json",
+            },
+            body: JSON.stringify({ commodoreId: row.commodoreId }),
+          });
+          if (!isBucketActive(bucket, gen)) return;
+          if (!response.ok || response.headers.get(RELAY_ERROR_HEADER)) return;
+          const payload = (await response.json()) as { readonly objectives?: unknown };
+          if (!isBucketActive(bucket, gen)) return;
+          if (!Array.isArray(payload?.objectives)) return;
+          bucket.objectivesHydratedIds.add(row.commodoreId);
+          const map = new Map<string, Objective>();
+          for (const candidate of payload.objectives) {
+            if (isObjectiveLike(candidate) && !candidate.archived && !candidate.removed) {
+              const removedSeq = bucket.removedObjectiveSseSeqById.get(candidate.id) ?? 0;
+              if (removedSeq > startSeq) continue;
+              map.set(candidate.id, candidate);
+            }
           }
+          const sseUpdates = bucket.objectiveSseUpdatesByCommodoreId.get(row.commodoreId);
+          if (sseUpdates) {
+            for (const [objectiveId, update] of [...sseUpdates.entries()]) {
+              if (update.seq > startSeq) {
+                if (update.objective === null) {
+                  map.delete(objectiveId);
+                } else {
+                  map.set(objectiveId, update.objective);
+                }
+              } else {
+                sseUpdates.delete(objectiveId);
+              }
+            }
+            if (sseUpdates.size === 0) {
+              bucket.objectiveSseUpdatesByCommodoreId.delete(row.commodoreId);
+            }
+          }
+          if (map.size > 0) {
+            bucket.objectivesByCommodoreId.set(row.commodoreId, map);
+          } else {
+            bucket.objectivesByCommodoreId.delete(row.commodoreId);
+          }
+          if (recomputeObjectiveSignal(bucket, row.commodoreId)) {
+            changed = true;
+          }
+        } catch {
+          // 개별 사령관 목표 상태 조회 실패 시 기존 목표 투영 값을 유지한다.
         }
-        if (map.size > 0) {
-          bucket.objectivesByCommodoreId.set(row.commodoreId, map);
-        } else {
-          bucket.objectivesByCommodoreId.delete(row.commodoreId);
-        }
-        if (recomputeObjectiveSignal(bucket, row.commodoreId)) {
-          changed = true;
-        }
-      } catch {
-        // 개별 사령관 목표 상태 조회 실패 시 기존 목표 투영 값을 유지한다.
+      });
+    } finally {
+      bucket.objectivesHydrationInFlight = Math.max(0, bucket.objectivesHydrationInFlight - 1);
+      if (bucket.objectivesHydrationInFlight === 0) {
+        bucket.objectiveSseUpdatesByCommodoreId.clear();
+        bucket.removedObjectiveSseSeqById.clear();
       }
-    });
+    }
     if (recomputeApprovalCounts(bucket)) {
       changed = true;
     }
@@ -755,7 +791,7 @@ export function createCompanionCommodoreSource(
             if (!validIds.has(key)) {
               bucket.objectivesByCommodoreId.delete(key);
               bucket.objectiveSignalsByCommodoreId.delete(key);
-              bucket.objectivesSseVersionByCommodoreId.delete(key);
+              bucket.objectiveSseUpdatesByCommodoreId.delete(key);
               bucket.objectivesHydratedIds.delete(key);
             }
           }
@@ -799,7 +835,7 @@ export function createCompanionCommodoreSource(
       bucket.asksHydratedIds.delete(ev.commodoreId);
       bucket.objectivesByCommodoreId.delete(ev.commodoreId);
       bucket.objectiveSignalsByCommodoreId.delete(ev.commodoreId);
-      bucket.objectivesSseVersionByCommodoreId.delete(ev.commodoreId);
+      bucket.objectiveSseUpdatesByCommodoreId.delete(ev.commodoreId);
       bucket.objectivesHydratedIds.delete(ev.commodoreId);
       recomputeApprovalCounts(bucket);
       if (bucket.commodores.length !== prevLen) emitActors();
@@ -851,18 +887,37 @@ export function createCompanionCommodoreSource(
     }
   };
 
+  const recordObjectiveSseUpdate = (
+    bucket: ConnectionBucket,
+    commodoreId: string,
+    objectiveId: string,
+    objective: Objective | null,
+  ): void => {
+    if (bucket.objectivesHydrationInFlight <= 0) return;
+    bucket.objectivesSseSeq += 1;
+    const seq = bucket.objectivesSseSeq;
+    let updates = bucket.objectiveSseUpdatesByCommodoreId.get(commodoreId);
+    if (!updates) {
+      updates = new Map();
+      bucket.objectiveSseUpdatesByCommodoreId.set(commodoreId, updates);
+    }
+    updates.set(objectiveId, { seq, objective });
+    if (objective === null) {
+      bucket.removedObjectiveSseSeqById.set(objectiveId, seq);
+    } else {
+      bucket.removedObjectiveSseSeqById.delete(objectiveId);
+    }
+  };
+
   const handleObjectiveEvent = (bucket: ConnectionBucket, ev: ObjectiveEvent, gen: number): void => {
     if (!isBucketActive(bucket, gen)) return;
-    bucket.objectivesSseVersionByCommodoreId.set(
-      ev.commodoreId,
-      (bucket.objectivesSseVersionByCommodoreId.get(ev.commodoreId) ?? 0) + 1,
-    );
-    bucket.objectivesHydratedIds.add(ev.commodoreId);
     let map = bucket.objectivesByCommodoreId.get(ev.commodoreId);
     if (ev.op === "remove" || ev.objective?.removed || ev.objective?.archived) {
+      recordObjectiveSseUpdate(bucket, ev.commodoreId, ev.objectiveId, null);
       map?.delete(ev.objectiveId);
       if (map && map.size === 0) bucket.objectivesByCommodoreId.delete(ev.commodoreId);
     } else if (ev.objective && isObjectiveLike(ev.objective)) {
+      recordObjectiveSseUpdate(bucket, ev.commodoreId, ev.objective.id, ev.objective);
       if (!map) {
         map = new Map<string, Objective>();
         bucket.objectivesByCommodoreId.set(ev.commodoreId, map);
@@ -880,13 +935,23 @@ export function createCompanionCommodoreSource(
 
   const handleObjectiveRemovedById = (bucket: ConnectionBucket, objectiveId: string, gen: number): void => {
     if (!isBucketActive(bucket, gen)) return;
+    let seq = 0;
+    if (bucket.objectivesHydrationInFlight > 0) {
+      bucket.objectivesSseSeq += 1;
+      seq = bucket.objectivesSseSeq;
+      bucket.removedObjectiveSseSeqById.set(objectiveId, seq);
+    }
     let changed = false;
     for (const [commodoreId, map] of [...bucket.objectivesByCommodoreId.entries()]) {
       if (!map.delete(objectiveId)) continue;
-      bucket.objectivesSseVersionByCommodoreId.set(
-        commodoreId,
-        (bucket.objectivesSseVersionByCommodoreId.get(commodoreId) ?? 0) + 1,
-      );
+      if (seq > 0) {
+        let updates = bucket.objectiveSseUpdatesByCommodoreId.get(commodoreId);
+        if (!updates) {
+          updates = new Map();
+          bucket.objectiveSseUpdatesByCommodoreId.set(commodoreId, updates);
+        }
+        updates.set(objectiveId, { seq, objective: null });
+      }
       if (map.size === 0) bucket.objectivesByCommodoreId.delete(commodoreId);
       if (recomputeObjectiveSignal(bucket, commodoreId)) changed = true;
     }
@@ -1049,7 +1114,10 @@ export function createCompanionCommodoreSource(
     bucket.asksHydratedIds.clear();
     bucket.objectivesByCommodoreId.clear();
     bucket.objectiveSignalsByCommodoreId.clear();
-    bucket.objectivesSseVersionByCommodoreId.clear();
+    bucket.objectivesSseSeq = 0;
+    bucket.objectivesHydrationInFlight = 0;
+    bucket.objectiveSseUpdatesByCommodoreId.clear();
+    bucket.removedObjectiveSseSeqById.clear();
     bucket.objectivesHydratedIds.clear();
     bucket.approvals = [];
     bucket.approvalCountsByCommodoreId.clear();

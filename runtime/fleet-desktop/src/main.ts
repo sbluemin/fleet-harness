@@ -1635,18 +1635,27 @@ async function boot(): Promise<void> {
       for (const conn of allowed) {
         try {
           const response = await ownScreenRelay.handler(
-            new Request(`fleet-desktop://app/s/${encodeURIComponent(conn.id)}/api/v1/commodore/list`),
+            new Request(`fleet-desktop://app/s/${encodeURIComponent(conn.id)}/api/v1/commodore/list`, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Accept: "application/json",
+              },
+              body: "{}",
+            }),
             { connectionId: conn.id, contractPath: "/api/v1/commodore/list", search: "" },
           );
           if (!response.ok) continue;
-          const parsed = await response.json() as { readonly commodores?: ReadonlyArray<{ readonly id?: unknown; readonly name?: unknown }> };
+          const parsed = await response.json() as {
+            readonly commodores?: ReadonlyArray<{ readonly commodoreId?: unknown; readonly label?: unknown }>;
+          };
           const list = Array.isArray(parsed?.commodores) ? parsed.commodores : [];
-          const first = list.find((item) => typeof item?.id === "string" && item.id.trim().length > 0);
-          if (first && typeof first.id === "string") {
+          const first = list.find((item) => typeof item?.commodoreId === "string" && item.commodoreId.trim().length > 0);
+          if (first && typeof first.commodoreId === "string") {
             return {
-              commodoreId: first.id.trim(),
+              commodoreId: first.commodoreId.trim(),
               connectionId: conn.id,
-              ...(typeof first.name === "string" && first.name.trim().length > 0 ? { displayLabel: first.name.trim() } : {}),
+              ...(typeof first.label === "string" && first.label.trim().length > 0 ? { displayLabel: first.label.trim() } : {}),
             };
           }
         } catch {
