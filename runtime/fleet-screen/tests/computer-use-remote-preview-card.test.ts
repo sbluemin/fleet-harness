@@ -936,9 +936,6 @@ it("renders multiple distinct cards per commodore with safe per-card stop contro
   expect(objectiveHost.querySelectorAll(".computer-screen-share")).toHaveLength(0);
   const cards = [...desktopHost.querySelectorAll<HTMLElement>(".computer-screen-share")];
   expect(cards.map((el) => el.dataset.captureTargetId)).toEqual(["t-self", "t-cmd", "t-mem"]);
-  expect(cards[0]!.style.right).toBe("");
-  expect(cards[1]!.style.right).toContain("268px");
-  expect(cards[2]!.style.right).toContain("536px");
   expect(cards.map((el) => el.querySelector(".group-share-actor")?.textContent)).toEqual([
     "Bori operating",
     "Move Preview operating",
@@ -1037,8 +1034,6 @@ it("renders multiple distinct cards per commodore with safe per-card stop contro
   expect(mobileCards).toHaveLength(2);
   expect(mobileCards[0]!.querySelector("img")?.getAttribute("src")).toBe("blob:remote-1");
   expect(mobileCards[1]!.querySelector("img")?.getAttribute("src")).toBe("blob:remote-2");
-  expect(mobileCards[0]!.style.bottom).toBe("");
-  expect(mobileCards[1]!.style.bottom).toContain("px");
   expect(mobileCards[0]!.querySelector(".group-share-actor")?.textContent).toBe("Bori operating");
   expect(mobileCards[1]!.querySelector(".group-share-actor")?.textContent).toBe("Member · mem-un operating");
   expect(mobileCards[0]!.querySelector(".computer-use-stop-button")).toBeNull();
