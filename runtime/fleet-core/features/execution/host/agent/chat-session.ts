@@ -1101,7 +1101,8 @@ class AgentChatSession {
    * 검사 직후 같은 동기 턴에서 자식을 분리하고 `childCloseFlight`를 세워, 닫는 중 들어온 입력은
    * 이전 자식 종료와 토큰 반납이 끝난 뒤 최신 좌표로 재개한다.
    */
-  private async reclaimIdleChild(): Promise<boolean> {
+  async reclaimIdleChild(): Promise<boolean> {
+    if (this.childCloseFlight) { await this.childCloseFlight; return false; }
     if (!this.canEvictIdle()) return false;
     const session = this.session;
     if (!session) return false;
@@ -3865,16 +3866,10 @@ export class AgentChatRegistry {
       if (this.ensureFlights.has(objectiveId)) return;
       const session = this.sessions.get(objectiveId);
       if (!session || !session.isIdleForDispose()) return;
-      // 검사 직후 같은 동기 턴에서 세대·tombstone·세션 제거와 dispose() 진입을 마쳐 경합 창을 없앤다.
+      // 완료는 이미 열린 소켓을 닫지 않는다. 준비 중이던 이전 요청은 무효화하되,
+      // 다음 입력과 기존 구독자가 같은 셸을 사용하도록 타이머와 같은 자식 회수 경로를 탄다.
       this.generations.set(objectiveId, this.generation(objectiveId) + 1);
-      this.sessions.delete(objectiveId);
-      const disposal = session.dispose();
-      this.disposals.set(objectiveId, disposal);
-      try {
-        await disposal;
-      } finally {
-        this.disposals.delete(objectiveId);
-      }
+      await session.reclaimIdleChild();
       return;
     }
     this.generations.set(objectiveId, this.generation(objectiveId) + 1);

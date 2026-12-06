@@ -1897,9 +1897,9 @@ describe("AgentChatRegistry — idle child eviction", () => {
       liveSession()!.emit({ type: "system", subtype: "task_notification", task_id: "shell-1", status: "completed", summary: "done" });
       await vi.waitFor(async () => {
         await registry.dispose("shell-bg", { ifIdle: true });
-        expect(registry.has("shell-bg")).toBe(false);
+        expect(chat.hasChild).toBe(false);
       });
-      expect(chat.hasChild).toBe(false);
+      expect(registry.get("shell-bg")).toBe(chat);
 
       // 기존 강제 dispose(stop/archive 경로)는 셸 잡이 있어도 즉시 회수한다.
       const forced = await registry.ensure("shell-force", () => freshSeedFor(claudeHome));

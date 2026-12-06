@@ -609,12 +609,16 @@ describe("agent chat mode routes", () => {
       expect(store.find(sessionId)?.done).toBeTruthy();
       expect(harness.closeChat.mock.calls.length).toBe(closesBefore);
 
-      // 셸 잡이 끝나면 유휴 전용 dispose가 즉시 세션을 회수한다.
+      // 작업이 끝난 뒤의 완료는 자식만 회수한다. 이미 열린 소켓은 다음 답변까지 받아야 한다.
       harness.emitToLatest({ type: "system", subtype: "task_notification", task_id: "bg-shell-1", status: "completed", summary: "done" });
-      await vi.waitFor(async () => {
-        await harness.consoleControl.disposeChat(sessionId, { ifIdle: true });
-        expect(harness.closeChat.mock.calls.length).toBe(closesBefore + 1);
-      });
+      await vi.waitFor(() => expect(frames.some((frame) => frame.event.kind === "job-end")).toBe(true));
+      await launch.reopen(sessionId);
+      await launch.complete(sessionId);
+      expect(harness.closeChat.mock.calls.length).toBe(closesBefore + 1);
+      const beforeFollowup = frames.length;
+      await harness.post(sessionId, "message", { text: "continue the conversation" });
+      await vi.waitFor(() => expect(harness.sends).toContain("continue the conversation"));
+      await vi.waitFor(() => expect(frames.slice(beforeFollowup).some((frame) => frame.event.kind === "turn-end")).toBe(true));
     } finally {
       launch.dispose();
     }
