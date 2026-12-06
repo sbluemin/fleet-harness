@@ -144,6 +144,8 @@ export interface ObjectiveClusterConversation {
   readonly objectiveId: string;
   /** 플러그인이 기록한 목표의 대화일 때만 true다. 일반 Objective의 빈 보드·명부·동작으로 추정하지 않는다. */
   readonly recordedObjective?: boolean;
+  /** 목표 기능이 보드에서 읽는 임무 그래프. 대화는 배치와 전환 단추만 맡는다. */
+  readonly renderMissionGraph?: (direction: "vertical" | "horizontal", controls: ReactNode, language: "en" | "ko") => ReactNode;
   /** 소유 기능이 제공하는 입력창 설정. 실행 기능은 설정의 값이나 변경 대상을 해석하지 않는다. */
   readonly renderComposerControls?: (context: { readonly language: "en" | "ko"; readonly onFailure: (message: string | null) => void }) => ReactNode;
   /**

@@ -1,0 +1,315 @@
+/* 지휘관 채팅 상시 임무 그래프 도킹 분할 — 세로(우측 레일 왼쪽 전체 높이) · 가로(안내 줄·컴포저 위 전체 폭) · 모바일/좁은 폭 상시 스택.
+   색·활자·굵기·반경은 theme.css 토큰만 소비한다(다크·라이트 공통). */
+
+.mission-dock-split {
+  --mission-dock-v-w: 344px;
+  --mission-dock-h-h: 196px;
+  /* 실제 우측 컨텍스트 레일(칩 58px + 우측 12px = 70px, 호버 패드 4px = 74px) 왼쪽에 숨구멍 8~12px 확보. */
+  --mission-dock-rail-reserve: 82px;
+  /* 세로 측면 배치 카드·손잡이 상단 여백. 오버레이 헤더 아래 정렬은 소비처(.commander-flow)가 재정의한다. */
+  --mission-dock-top-inset: var(--space-2);
+  /* 하단 배치 카드·손잡이 좌측 여백. 채팅 본문 좌측 여백과 맞춘다. */
+  --mission-dock-inline-start: var(--space-4);
+
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  gap: 0;
+  padding-bottom: var(--space-1);
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.mission-dock-split[data-rail-reserve="true"] {
+  padding-right: var(--mission-dock-rail-reserve);
+}
+
+.mission-dock-split[data-rail-reserve="false"][data-compact="false"] {
+  padding-right: var(--space-4);
+}
+
+.mission-dock-split[data-dock-placement="side"] {
+  flex-direction: row;
+  align-items: stretch;
+}
+
+.mission-dock-split[data-dock-placement="bottom"] {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.mission-dock-split[data-resizing="true"] {
+  user-select: none;
+}
+
+.mission-dock-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── 단일 축 리사이즈 손잡이 (측면=왼쪽 너비만 · 하단=상단 높이만) ──────── */
+
+.mission-dock-resizer {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  user-select: none;
+  touch-action: none;
+  z-index: 3;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+.mission-dock-resizer:focus-visible {
+  outline: none;
+}
+
+.mission-dock-split[data-dock-placement="side"] > .mission-dock-resizer {
+  width: 14px;
+  align-self: stretch;
+  margin-top: var(--mission-dock-top-inset);
+  cursor: ew-resize;
+}
+
+.mission-dock-split[data-dock-placement="bottom"] > .mission-dock-resizer {
+  height: 14px;
+  margin-left: var(--mission-dock-inline-start);
+  cursor: ns-resize;
+}
+
+.mission-dock-resizer-pill {
+  border-radius: var(--radius-pill);
+  background: var(--hairline-strong);
+  opacity: 0.72;
+  transition:
+    background var(--duration-fast) ease,
+    opacity var(--duration-fast) ease,
+    transform var(--duration-fast) var(--ease-spring);
+}
+
+.mission-dock-split[data-dock-placement="side"] > .mission-dock-resizer .mission-dock-resizer-pill {
+  width: 3px;
+  height: 36px;
+}
+
+.mission-dock-split[data-dock-placement="bottom"] > .mission-dock-resizer .mission-dock-resizer-pill {
+  width: 40px;
+  height: 3px;
+}
+
+.mission-dock-resizer:hover .mission-dock-resizer-pill,
+.mission-dock-resizer:focus-visible .mission-dock-resizer-pill,
+.mission-dock-resizer.is-dragging .mission-dock-resizer-pill {
+  opacity: 1;
+  background: var(--text-primary);
+}
+
+.mission-dock-resizer:focus-visible .mission-dock-resizer-pill {
+  box-shadow: var(--focus-face);
+}
+
+.mission-dock-split[data-dock-placement="side"] > .mission-dock-resizer.is-dragging .mission-dock-resizer-pill {
+  transform: scaleY(1.35);
+  background: var(--positive);
+}
+
+.mission-dock-split[data-dock-placement="bottom"] > .mission-dock-resizer.is-dragging .mission-dock-resizer-pill {
+  transform: scaleX(1.35);
+  background: var(--positive);
+}
+
+.mission-dock-resize-readout {
+  position: absolute;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--hairline-strong);
+  background: var(--surface-capsule);
+  color: var(--text-primary);
+  font-family: var(--font-code);
+  font-size: var(--t-2xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--duration-fast) ease;
+  box-shadow: var(--shadow-soft);
+}
+
+.mission-dock-resizer.is-dragging .mission-dock-resize-readout {
+  opacity: 1;
+}
+
+.mission-dock-split[data-dock-placement="side"] > .mission-dock-resizer .mission-dock-resize-readout {
+  right: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.mission-dock-split[data-dock-placement="bottom"] > .mission-dock-resizer .mission-dock-resize-readout {
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+/* ── 임무 그래프 카드 슬롯 ──────────────────────────────────────────────── */
+
+.mission-dock-panel {
+  position: relative;
+  flex: none;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+}
+
+.mission-dock-panel > * {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.mission-dock-split[data-dock-placement="side"] > .mission-dock-panel {
+  width: var(--mission-dock-v-w);
+  align-self: stretch;
+  margin-top: var(--mission-dock-top-inset);
+}
+
+.mission-dock-split[data-dock-placement="bottom"] > .mission-dock-panel {
+  height: var(--mission-dock-h-h);
+  margin-left: var(--mission-dock-inline-start);
+}
+
+/* ── 카드 우상단 미니멀 세로/가로 글리프 스위치 ─────────────────────────── */
+
+.mission-dock-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--hairline);
+  background: var(--canvas-abyss);
+  flex: none;
+}
+
+.mission-dock-glyph-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-spring), color var(--duration-fast) ease;
+}
+
+.mission-dock-glyph-btn:hover:not([aria-checked="true"]) {
+  color: var(--text-primary);
+  background: var(--wash-hover);
+}
+
+.mission-dock-glyph-btn[aria-checked="true"] {
+  background: var(--surface-panel-raised);
+  color: var(--text-primary);
+  box-shadow: inset 0 0 0 0.5px var(--hairline-strong);
+}
+
+.mission-dock-glyph-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.mission-dock-glyph-btn svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+.mission-dock-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ── 모바일 상시 스택 배치 (레일 없음 · 전체 폭 점유 · 겹침 없음) ────────── */
+
+.mission-dock-split[data-compact="true"],
+:root[data-view-mode="mobile"] .mission-dock-split {
+  padding-right: 0;
+  padding-left: 0;
+}
+
+.mission-dock-split[data-compact="true"] > .mission-dock-resizer,
+:root[data-view-mode="mobile"] .mission-dock-split > .mission-dock-resizer {
+  height: 20px;
+  margin-left: var(--space-4);
+  margin-right: var(--space-4);
+}
+
+.mission-dock-split[data-compact="true"] > .mission-dock-panel,
+:root[data-view-mode="mobile"] .mission-dock-split > .mission-dock-panel {
+  margin-left: var(--space-4);
+  margin-right: var(--space-4);
+}
+
+@media (pointer: coarse) {
+  .mission-dock-split[data-dock-placement="bottom"] > .mission-dock-resizer {
+    height: 22px;
+  }
+
+  .mission-dock-split[data-dock-placement="side"] > .mission-dock-resizer {
+    width: 18px;
+  }
+}
+
+/* ── 감속 · 고대비 접근성 ──────────────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .mission-dock-resizer-pill,
+  .mission-dock-resize-readout,
+  .mission-dock-glyph-btn {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .mission-dock-switch {
+    border-color: ButtonText;
+  }
+
+  .mission-dock-glyph-btn[aria-checked="true"] {
+    background: SelectedItem;
+    color: SelectedItemText;
+    box-shadow: none;
+  }
+
+  .mission-dock-glyph-btn:focus-visible,
+  .mission-dock-resizer:focus-visible .mission-dock-resizer-pill {
+    outline: 2px solid CanvasText;
+    box-shadow: none;
+  }
+
+  .mission-dock-resizer-pill {
+    background: ButtonText;
+  }
+}

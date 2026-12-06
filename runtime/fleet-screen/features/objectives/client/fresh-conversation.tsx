@@ -5,6 +5,8 @@ import type { ClientConversationCapability, ConversationSurfaceDescriptor } from
 
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { getT } from "./i18n/index.js";
+import { MissionDockGraph } from "./mission-dock-graph.js";
+import { MissionDockSplit } from "../../execution/client/agent/chat/group/mission-dock.js";
 import { openObjectivePopup } from "./objective-popup-state.js";
 import { FRESH_SURFACE_ID } from "./surface-ids.js";
 import { loadObjective, findAnyObjective, findFinishedObjective, subscribeFinishedObjectivesStore, finishedObjectivesFailed, finishedObjectivesLoaded, finishedObjectivesLoading, loadFinishedObjectives, focusObjective, listedObjectiveSummaries, subscribeObjective, subscribeObjectiveOrFinished } from "./objectives-state.js";
@@ -129,16 +131,18 @@ function FreshObjectiveBody({ objectiveId, theaterId, language, onClose, compose
   const met = objective.criteria.filter((criterion) => !!criterion.met).length;
   return (
     <div className="objectives-fresh-conversation">
-      <div className="objectives-fresh-start">
-        <span className="objectives-fresh-label">{objective.done ? t("objectives.graph.state.done") : <><span className="objectives-fresh-ring" aria-hidden="true" />{t("objectives.state.fresh")}</>}</span>
-        <h2 className="objectives-fresh-title">{objective.title}</h2>
-        {objective.note.trim()
-          ? <p className="objectives-fresh-brief">{objective.note}</p>
-          : <p className="objectives-fresh-brief is-empty">{t("objectives.fresh.noBrief")}</p>}
-        {objective.criteria.length > 0
-          ? <p className="objectives-fresh-meta">{t("objectives.criteria.title")} · {t("objectives.criteria.count", { met, total: objective.criteria.length })}</p>
-          : null}
-      </div>
+      <MissionDockSplit language={language} renderMissionGraph={(direction, controls) => <MissionDockGraph objective={objective} direction={direction} controls={controls} language={language} />}>
+        <div className="objectives-fresh-start">
+          <span className="objectives-fresh-label">{objective.done ? t("objectives.graph.state.done") : <><span className="objectives-fresh-ring" aria-hidden="true" />{t("objectives.state.fresh")}</>}</span>
+          <h2 className="objectives-fresh-title">{objective.title}</h2>
+          {objective.note.trim()
+            ? <p className="objectives-fresh-brief">{objective.note}</p>
+            : <p className="objectives-fresh-brief is-empty">{t("objectives.fresh.noBrief")}</p>}
+          {objective.criteria.length > 0
+            ? <p className="objectives-fresh-meta">{t("objectives.criteria.title")} · {t("objectives.criteria.count", { met, total: objective.criteria.length })}</p>
+            : null}
+        </div>
+      </MissionDockSplit>
       {/* 입력창은 호스트의 그룹 입력창이다 — 시작 전에는 구상·개시, 완료한 목표는 지휘관에게 가는 말과 범위 넓히기 칩을 받는다(보드 동작 계약). */}
       {composer ? composer() : (
         <footer className="objectives-fresh-foot">

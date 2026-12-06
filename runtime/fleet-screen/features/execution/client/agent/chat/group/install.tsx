@@ -166,9 +166,11 @@ function RootConversation({ root, language, phone = false, fileLinkError = null 
   const useRequests = useGroupUseRequests(root.id);
   const openMemberLedger = React.useCallback((objectiveId: string) => openLedger(root.id, objectiveId), [root.id]);
   const clusters = useGroupClusters();
-  const openUIOpen = clusters.find((cluster) => cluster.conversation?.objectiveId === root.id)?.conversation?.openUIOpen;
+  const conversation = clusters.find((cluster) => cluster.conversation?.objectiveId === root.id)?.conversation;
+  const renderGraph = conversation?.renderMissionGraph;
+  const openUIOpen = conversation?.openUIOpen;
   // 보드 동작이 있는 일반 Objective도 있다. 목표 플러그인이 명시한 기록 여부만 요약 슬롯의 근거다.
-  const recordedObjective = clusters.some((cluster) => cluster.conversation?.objectiveId === root.id && cluster.conversation.recordedObjective === true);
+  const recordedObjective = conversation?.recordedObjective === true;
   // 답이 받아들여진 요청은 보드가 요청을 걷기 전에도 카드를 내린다. 답은 보드가 결정으로 남긴 대화 줄로 그 시각 자리에 선다.
   const [answered, setAnswered] = React.useState<readonly string[]>([]);
   React.useEffect(() => setAnswered([]), [root.id]);
@@ -192,7 +194,6 @@ function RootConversation({ root, language, phone = false, fileLinkError = null 
         />
       ) : null}
       {useRequests.map((request) => <UseRequestGroupCard key={request.id} request={request} />)}
-      <BrowserActivityLines objectiveId={root.id} />
       {snapshot.cliFailure ? (
         <CliFailureCard
           t={cliT}
@@ -219,7 +220,7 @@ function RootConversation({ root, language, phone = false, fileLinkError = null 
       actions={actions}
       language={language}
       topEntries={recordedObjective ? <ComposerTopEntries /> : null}
-      renderControls={!phone ? clusters.find((cluster) => cluster.conversation?.objectiveId === root.id)?.conversation?.renderComposerControls : undefined}
+      renderControls={!phone ? conversation?.renderComposerControls : undefined}
       cliFailure={snapshot.cliFailure ?? null}
       onStopOne={stopOne}
     />
@@ -234,6 +235,8 @@ function RootConversation({ root, language, phone = false, fileLinkError = null 
         onOpenLedger={openMemberLedger}
         cards={cards}
         composer={composer}
+        browserNotice={<BrowserActivityLines objectiveId={root.id} />}
+        {...(renderGraph ? { renderMissionGraph: (direction, controls) => renderGraph(direction, controls, language) } : {})}
         {...(actions ? { onOpenUISend: sendOpenUI, onOpenUIDraft: draftOpenUI } : {})}
       />
     </OpenUINavigationContext.Provider>
