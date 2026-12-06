@@ -57,6 +57,13 @@ const TAB_CAPTURE_RESERVATION_TTL_MS = 10_000;
 const RECONNECT_DELAYS_MS = [1_000, 2_000, 5_000] as const;
 const OFFSCREEN_STILL_MIN_INTERVAL_MS = 250;
 const OFFSCREEN_STILL_IDLE_RETRY_MS = 1_000;
+const DEFAULT_CAPABILITY_PROBE_WAIT_MS = 2_000;
+const FALLBACK_JPEG_CAPABILITIES: RemoteStreamCapabilities = {
+  codecs: [],
+  jpeg: true,
+  maxWidth: 1920,
+  maxHeight: 1080,
+};
 
 export interface ResolvedConnectionForPublisher {
   readonly id: string;
@@ -90,6 +97,11 @@ export interface RemoteStreamPublisherDeps {
   readonly now?: () => number;
   readonly schedule?: (callback: () => void, delayMs: number) => ReturnType<typeof setTimeout>;
   readonly cancel?: (handle: ReturnType<typeof setTimeout>) => void;
+  /**
+   * 렌더러의 첫 WebCodecs 능력 probe 결과를 기다리는 최대 시간(기본 2초).
+   * 만료 시까지 보고가 없으면 JPEG 전용 능력(`codecs: []`)으로 확정해 발행 연결을 시작한다.
+   */
+  readonly capabilityProbeTimeoutMs?: number;
   readonly log?: (message: string) => void;
 }
 
@@ -211,16 +223,14 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
   const schedule = deps.schedule ?? ((cb, ms) => setTimeout(cb, ms));
   const cancel = deps.cancel ?? ((handle) => clearTimeout(handle));
   const getMediaSourceId = deps.getMediaSourceId ?? defaultGetMediaSourceId;
+  const capabilityProbeTimeoutMs = deps.capabilityProbeTimeoutMs ?? DEFAULT_CAPABILITY_PROBE_WAIT_MS;
   const log = deps.log ?? (() => {});
 
   let disposed = false;
   let nextConnGeneration = 0;
-  let capabilities: RemoteStreamCapabilities = {
-    codecs: [],
-    jpeg: true,
-    maxWidth: 1920,
-    maxHeight: 1080,
-  };
+  // `null`은 렌더러 probe 전 미확정 상태(실제 WebCodecs 비지원 `codecs: []`과 구분한다).
+  let capabilities: RemoteStreamCapabilities | null = null;
+  let capabilityWaitTimer: ReturnType<typeof setTimeout> | null = null;
 
   const managedSlots = new Map<string, ManagedConnectionSlot>();
   const streamKeyIndex = new Map<string, { readonly connSlot: ManagedConnectionSlot; readonly slot: PublisherTargetSlot }>();
@@ -291,6 +301,32 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
     slot.activeMode = "idle";
   };
 
+  const clearCapabilityWaitTimer = (): void => {
+    if (capabilityWaitTimer !== null) {
+      cancel(capabilityWaitTimer);
+      capabilityWaitTimer = null;
+    }
+  };
+
+  const resolvedCapabilities = (): RemoteStreamCapabilities => capabilities ?? FALLBACK_JPEG_CAPABILITIES;
+
+  const ensureCapabilityProbeFallbackTimer = (): void => {
+    if (disposed || capabilities !== null || managedSlots.size === 0 || capabilityWaitTimer !== null) {
+      return;
+    }
+    capabilityWaitTimer = schedule(() => {
+      capabilityWaitTimer = null;
+      if (disposed || capabilities !== null) return;
+      capabilities = FALLBACK_JPEG_CAPABILITIES;
+      log("remote-stream publisher capability probe timed out; falling back to jpeg-only hello");
+      for (const connSlot of managedSlots.values()) {
+        if (!connSlot.socket?.isOpen() && !connSlot.connecting && connSlot.reconnectTimer === null) {
+          void connectPublisherSocket(connSlot);
+        }
+      }
+    }, capabilityProbeTimeoutMs);
+  };
+
   const getOrCreateSlot = (
     connSlot: ManagedConnectionSlot,
     channel: RemoteStreamChannel,
@@ -305,7 +341,7 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
         streamKey,
         channel,
         targetId,
-        fsm: createRemoteStreamPublisherState({ channel, targetId }, capabilities),
+        fsm: createRemoteStreamPublisherState({ channel, targetId }, resolvedCapabilities()),
         seq: 0,
         lastSentJpeg: null,
         activeMode: "idle",
@@ -703,7 +739,11 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
         const slot = getOrCreateSlot(connSlot, msg.channel, msg.targetId);
         // 이전 타깃 종료 후 새 수요가 들어오면 fresh FSM 으로 재개한다.
         if (slot.fsm.status === "ended" && msg.viewerCount > 0) {
-          slot.fsm = createRemoteStreamPublisherState({ channel: msg.channel, targetId: msg.targetId }, capabilities, msg.quality);
+          slot.fsm = createRemoteStreamPublisherState(
+            { channel: msg.channel, targetId: msg.targetId },
+            resolvedCapabilities(),
+            msg.quality,
+          );
         }
         if (msg.viewerCount > slot.fsm.viewerCount || msg.keyframeRequestSeq > slot.fsm.lastKeyframeRequestSeq) {
           slot.lastSentJpeg = null;
@@ -748,6 +788,7 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
 
   const connectPublisherSocket = async (connSlot: ManagedConnectionSlot): Promise<void> => {
     if (disposed || managedSlots.get(connSlot.connection.origin) !== connSlot) return;
+    if (capabilities === null) return;
     if (connSlot.connecting || connSlot.socket?.isOpen()) return;
     if (!isLoopbackConsoleOrigin(connSlot.connection.origin)) return;
 
@@ -779,7 +820,7 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
       sendControl(connSlot, {
         type: "hello",
         version: REMOTE_STREAM_PROTOCOL_VERSION,
-        capabilities,
+        capabilities: resolvedCapabilities(),
       });
     } catch (error) {
       log(`remote-stream publisher connect failed key=${connSlot.connection.key}: ${error instanceof Error ? error.message : "unknown"}`);
@@ -877,7 +918,7 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
       } else if (slot.fsm.status === "ended" && slot.lastDemand && slot.lastDemand.viewerCount > 0) {
         slot.fsm = createRemoteStreamPublisherState(
           { channel: "computer-use", targetId },
-          capabilities,
+          resolvedCapabilities(),
           slot.lastDemand.quality,
         );
         dispatchFsm(connSlot, slot, { type: "demand", message: slot.lastDemand });
@@ -916,34 +957,44 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
           targets: new Map(),
         };
         managedSlots.set(origin, connSlot);
-        void connectPublisherSocket(connSlot);
+        if (capabilities !== null) {
+          void connectPublisherSocket(connSlot);
+        }
+      }
+      if (managedSlots.size === 0) {
+        clearCapabilityWaitTimer();
+      } else if (capabilities === null) {
+        ensureCapabilityProbeFallbackTimer();
       }
     },
 
     reportCapabilities(nextCapabilities) {
-      const changed = JSON.stringify(nextCapabilities) !== JSON.stringify(capabilities);
+      if (disposed) {
+        return { ok: true };
+      }
+      const wasUnprobed = capabilities === null;
+      const changed = wasUnprobed || JSON.stringify(nextCapabilities) !== JSON.stringify(capabilities);
       capabilities = nextCapabilities;
+      clearCapabilityWaitTimer();
       if (!changed) {
         return { ok: true };
       }
       for (const connSlot of managedSlots.values()) {
         for (const slot of connSlot.targets.values()) {
-          const unlockStartupFallback =
-            nextCapabilities.codecs.length > 0
-            && slot.fsm.fallbackLockedForDemand
-            && slot.fsm.fallbackReason === "webcodecs-unsupported";
+          // 실제 수요별 폴백 잠금(`fallbackLockedForDemand`)은 유지하고, 새 수요·협상에만 최신 능력을 반영한다.
           slot.fsm = {
             ...slot.fsm,
-            capabilities,
-            ...(unlockStartupFallback ? { fallbackLockedForDemand: false, fallbackReason: null } : {}),
+            capabilities: nextCapabilities,
           };
         }
         if (connSlot.socket?.isOpen()) {
           sendControl(connSlot, {
             type: "hello",
             version: REMOTE_STREAM_PROTOCOL_VERSION,
-            capabilities,
+            capabilities: nextCapabilities,
           });
+        } else if (!connSlot.connecting && connSlot.reconnectTimer === null) {
+          void connectPublisherSocket(connSlot);
         }
       }
       return { ok: true };
@@ -1121,6 +1172,7 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
     dispose() {
       if (disposed) return;
       disposed = true;
+      clearCapabilityWaitTimer();
       tabCaptureReservations.clear();
       for (const connSlot of [...managedSlots.values()]) {
         teardownConnectionSlot(connSlot);

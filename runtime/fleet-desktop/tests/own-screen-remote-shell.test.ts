@@ -9,6 +9,7 @@ import {
 import {
   REMOTE_STREAM_ENVELOPE_HEADER_BYTES,
   REMOTE_STREAM_PROTOCOL_VERSION,
+  negotiateRemoteStreamTarget,
   type RemoteStreamPacket,
 } from "@fleet-console/protocol/foundation/remote-stream/contract";
 import {
@@ -127,6 +128,9 @@ function createTestHarness(options: {
   readonly managedFetch?: (connectionId: string, path: string, init?: { readonly method?: string; readonly body?: unknown }) => Promise<Response>;
   readonly viewerQualityStore?: { load(): ViewerCaptureQuality; save(q: ViewerCaptureQuality): void };
   readonly onManagedSurfaceClosed?: (surface: ChromeSurfaceRef, leaseId: string) => void;
+  readonly setTimeout?: (callback: () => void, delayMs: number) => unknown;
+  readonly clearTimeout?: (timer: unknown) => void;
+  readonly remoteStreamCapabilityTimeoutMs?: number;
 }) {
   const popupPools = createPopupLayerPoolRegistry<object>();
   const detachedWindows = new Map<string, { destroyed: boolean; onClosed: () => void }>();
@@ -230,6 +234,11 @@ function createTestHarness(options: {
     openExternal: () => {},
     ...(options.viewerQualityStore ? { viewerQualityStore: options.viewerQualityStore } : {}),
     ...(options.onManagedSurfaceClosed ? { onManagedSurfaceClosed: options.onManagedSurfaceClosed } : {}),
+    ...(options.setTimeout ? { setTimeout: options.setTimeout } : {}),
+    ...(options.clearTimeout ? { clearTimeout: options.clearTimeout } : {}),
+    ...(options.remoteStreamCapabilityTimeoutMs !== undefined
+      ? { remoteStreamCapabilityTimeoutMs: options.remoteStreamCapabilityTimeoutMs }
+      : {}),
   });
 
   const detachMain = chromeCtrl.attachMainWindow("main", (_topic, snap) => {
@@ -460,6 +469,20 @@ describe("own-screen remote browser shell", () => {
       );
       await vi.waitFor(() => {
         expect(harness.latestFor("main")?.chrome?.activeTabId).toBe("tab-1");
+      });
+      // D1 viewer must NOT subscribe with temporary empty codecs before renderer confirms capabilities.
+      expect(openedTabs).toEqual([]);
+
+      await harness.chromeCtrl.byActionName["chrome.remoteStreamControl"](
+        {
+          surface: REMOTE_SURFACE,
+          tabId: "tab-1",
+          action: "capabilities",
+          capabilities: { codecs: ["h264"], jpeg: true },
+        },
+        CHROME_MAIN_CALLER,
+      );
+      await vi.waitFor(() => {
         expect(
           upstreamMessages.some(
             (pkt) =>
@@ -470,6 +493,19 @@ describe("own-screen remote browser shell", () => {
           ),
         ).toBe(true);
       });
+      const firstHello = upstreamMessages.find((pkt) => pkt.kind === "control" && pkt.message.type === "hello");
+      const firstViewerCaps =
+        firstHello?.kind === "control" && firstHello.message.type === "hello"
+          ? firstHello.message.capabilities
+          : { codecs: [], jpeg: true };
+      expect(firstViewerCaps).toEqual({ codecs: ["h264"], jpeg: true });
+      // Real hub negotiation with confirmed D1 capabilities picks H.264 on first subscribe (no JPEG lock).
+      expect(
+        negotiateRemoteStreamTarget(
+          { codecs: ["h264"], jpeg: true },
+          [{ capabilities: firstViewerCaps, quality: "balanced" }],
+        ),
+      ).toEqual({ mode: "h264" });
       expect(harness.latestFor("main")?.viewOnly?.control).toBeUndefined();
 
       // View-only drops write actions silently without hitting remote REST routes.
@@ -714,6 +750,23 @@ describe("own-screen remote browser shell", () => {
       });
 
       const detCaller = { kind: "detached-window" as const, windowId: detachedWinId!, surface: REMOTE_SURFACE };
+      // Confirm D1 viewer capabilities from the detached window before issuing stream controls.
+      await harness.chromeCtrl.byActionName["chrome.remoteStreamControl"](
+        {
+          surface: REMOTE_SURFACE,
+          tabId: "tab-1",
+          action: "capabilities",
+          capabilities: { codecs: ["h264"], jpeg: true },
+        },
+        detCaller,
+      );
+      await vi.waitFor(() => {
+        expect(
+          sentUpstream.some(
+            (pkt) => pkt.kind === "control" && pkt.message.type === "subscribe" && pkt.message.targetId === "tab-1",
+          ),
+        ).toBe(true);
+      });
       // Enum control forwards request-keyframe on the allowed active tab only (ignores other tabs).
       await harness.chromeCtrl.byActionName["chrome.remoteStreamControl"](
         { surface: REMOTE_SURFACE, tabId: "tab-1", action: "request-keyframe", reason: "decoder-recovery" },
@@ -848,5 +901,107 @@ describe("own-screen remote browser shell", () => {
     } finally {
       harness.dispose();
     }
+  });
+
+  it("D1 viewer falls back to JPEG subscribe after capability wait timeout and cancels pending timer on dispose", async () => {
+    const runD1TimeoutCase = async (disposeBeforeTimeout: boolean) => {
+      const timers: Array<{ readonly id: number; readonly delayMs: number; readonly cb: () => void; cancelled: boolean }> = [];
+      let nextId = 1;
+      const openedTabs: string[] = [];
+      const sentUpstream: RemoteStreamPacket[] = [];
+
+      const harness = createTestHarness({
+        connections: new Map([
+          ["conn-remote-1", { connectionId: "conn-remote-1", managed: false, origin: REMOTE_ORIGIN }],
+        ]),
+        remoteStreamCapabilityTimeoutMs: 1_500,
+        setTimeout: (cb, delayMs) => {
+          const entry = { id: nextId++, delayMs, cb, cancelled: false };
+          timers.push(entry);
+          return entry.id;
+        },
+        clearTimeout: (handle) => {
+          const found = timers.find((t) => t.id === handle);
+          if (found) found.cancelled = true;
+        },
+        remoteFetch: () =>
+          (async (input: string | URL | Request, init?: RequestInit) => {
+            const href = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+            if (href.includes("/viewer/chrome") && !href.includes("/events")) {
+              return new Response(JSON.stringify(viewerSnapshot(false)), {
+                status: 200,
+                headers: { "Content-Type": "application/json" },
+              });
+            }
+            return new Promise<Response>((_resolve, reject) => {
+              const abort = () => reject(new DOMException("aborted", "AbortError"));
+              if (init?.signal?.aborted) abort();
+              else init?.signal?.addEventListener("abort", abort, { once: true });
+            });
+          }) as typeof fetch,
+        openRemoteStreamSocket: async ({ targetId }) => {
+          openedTabs.push(targetId);
+          let open = true;
+          return {
+            ok: true,
+            socket: {
+              send(data) {
+                if (!open || typeof data === "string") return false;
+                const decoded = decodeRemoteStreamPacket(data);
+                if (decoded.ok) sentUpstream.push(decoded.packet);
+                return true;
+              },
+              close() {
+                open = false;
+              },
+              isOpen: () => open,
+            },
+          };
+        },
+      });
+
+      try {
+        harness.pageSlots.attach(
+          { connectionId: "conn-remote-1", surfaceId: "global", bounds: { x: 0, y: 0, width: 800, height: 600 } },
+          PAGE_MAIN_CALLER,
+        );
+        await vi.waitFor(() => {
+          expect(harness.latestFor("main")?.chrome?.activeTabId).toBe("tab-1");
+          expect(timers.filter((t) => !t.cancelled && t.delayMs === 1_500)).toHaveLength(1);
+        });
+        expect(openedTabs).toEqual([]);
+        const capTimer = timers.find((t) => !t.cancelled && t.delayMs === 1_500)!;
+
+        if (disposeBeforeTimeout) {
+          harness.dispose();
+          expect(capTimer.cancelled).toBe(true);
+          capTimer.cb();
+          expect(openedTabs).toEqual([]);
+          return { openedTabs, sentUpstream };
+        }
+
+        capTimer.cb();
+        await vi.waitFor(() => {
+          expect(openedTabs).toEqual(["tab-1"]);
+          expect(sentUpstream.some((p) => p.kind === "control" && p.message.type === "subscribe")).toBe(true);
+        });
+        return { openedTabs, sentUpstream };
+      } finally {
+        harness.dispose();
+      }
+    };
+
+    const timedOut = await runD1TimeoutCase(false);
+    const fallbackHello = timedOut.sentUpstream.find((p) => p.kind === "control" && p.message.type === "hello");
+    expect(fallbackHello?.kind === "control" && fallbackHello.message.type === "hello" ? fallbackHello.message.capabilities : null).toEqual({
+      codecs: [],
+      jpeg: true,
+      maxWidth: 1920,
+      maxHeight: 1080,
+    });
+
+    const disposedEarly = await runD1TimeoutCase(true);
+    expect(disposedEarly.openedTabs).toEqual([]);
+    expect(disposedEarly.sentUpstream).toHaveLength(0);
   });
 });

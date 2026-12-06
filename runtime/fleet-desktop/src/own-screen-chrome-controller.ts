@@ -163,6 +163,11 @@ export interface OwnScreenChromeControllerDeps {
   readonly onManagedSurfaceClosed?: (surface: ChromeSurfaceRef, leaseId: string) => void;
   readonly setTimeout?: (callback: () => void, delayMs: number) => unknown;
   readonly clearTimeout?: (timer: unknown) => void;
+  /**
+   * D1 원격 브라우저 뷰어가 렌더러의 첫 능력(`capabilities`) 보고를 기다리는 최대 시간(기본 1.5초).
+   * 만료 시까지 보고가 없으면 JPEG 전용 능력(`codecs: []`)으로 확정해 구독을 시작한다.
+   */
+  readonly remoteStreamCapabilityTimeoutMs?: number;
   readonly log?: (message: string) => void;
 }
 
@@ -425,6 +430,13 @@ interface RemoteSessionState {
 }
 
 const REMOTE_STREAM_RECONNECT_DELAYS_MS = [1_000, 2_000, 5_000] as const;
+const DEFAULT_D1_CAPABILITY_PROBE_WAIT_MS = 1_500;
+const FALLBACK_D1_VIEWER_CAPABILITIES: RemoteStreamCapabilities = {
+  codecs: [],
+  jpeg: true,
+  maxWidth: 1920,
+  maxHeight: 1080,
+};
 
 function toRemoteStreamQuality(quality: ViewerCaptureQuality): RemoteStreamQuality {
   return quality;
@@ -438,28 +450,51 @@ function createRemoteBrowserStreamClient(params: {
   readonly onClearTab: (tabId: string) => void;
   readonly setTimeout: (callback: () => void, delayMs: number) => unknown;
   readonly clearTimeout: (timer: unknown) => void;
+  readonly capabilityProbeTimeoutMs?: number;
   readonly log: (message: string) => void;
 }): RemoteBrowserStreamClient {
+  const capabilityProbeTimeoutMs = params.capabilityProbeTimeoutMs ?? DEFAULT_D1_CAPABILITY_PROBE_WAIT_MS;
   let disposed = false;
   let watchedTabId: string | null = null;
   let currentQuality: RemoteStreamQuality = "balanced";
-  let capabilities: RemoteStreamCapabilities = {
-    codecs: [],
-    jpeg: true,
-    maxWidth: 1920,
-    maxHeight: 1080,
-  };
+  // `null`은 렌더러 능력 probe 전 미확정 상태(실제 비지원 `codecs: []`과 구분해 첫 subscribe의 잘못된 JPEG 잠금을 막는다).
+  let capabilities: RemoteStreamCapabilities | null = null;
   let sentCapabilitiesJson: string | null = null;
   let socket: ManagedStreamWebSocket | null = null;
+  let connecting = false;
   let generation = 0;
   let reconnectAttempt = 0;
   let reconnectTimer: unknown = null;
+  let capabilityWaitTimer: unknown = null;
 
   const clearReconnect = (): void => {
     if (reconnectTimer !== null) {
       params.clearTimeout(reconnectTimer);
       reconnectTimer = null;
     }
+  };
+
+  const clearCapabilityWait = (): void => {
+    if (capabilityWaitTimer !== null) {
+      params.clearTimeout(capabilityWaitTimer);
+      capabilityWaitTimer = null;
+    }
+  };
+
+  const armCapabilityWait = (tabId: string, capturedGen: number): void => {
+    if (disposed || capabilities !== null || generation !== capturedGen || watchedTabId !== tabId || !params.openSocket) {
+      return;
+    }
+    clearCapabilityWait();
+    capabilityWaitTimer = params.setTimeout(() => {
+      capabilityWaitTimer = null;
+      if (disposed || capabilities !== null || generation !== capturedGen || watchedTabId !== tabId) {
+        return;
+      }
+      capabilities = FALLBACK_D1_VIEWER_CAPABILITIES;
+      params.log(`remote browser stream capability wait timed out tab=${tabId}; falling back to jpeg-only subscribe`);
+      void connect(tabId, capturedGen);
+    }, capabilityProbeTimeoutMs);
   };
 
   const sendControl = (ws: ManagedStreamWebSocket | null, message: RemoteStreamControlMessage): boolean => {
@@ -501,7 +536,10 @@ function createRemoteBrowserStreamClient(params: {
   };
 
   const connect = async (tabId: string, capturedGen: number): Promise<void> => {
-    if (disposed || generation !== capturedGen || watchedTabId !== tabId || !params.openSocket) return;
+    if (disposed || capabilities === null || connecting || generation !== capturedGen || watchedTabId !== tabId || !params.openSocket) {
+      return;
+    }
+    connecting = true;
     let result: RemoteViewerStreamOpenResult;
     try {
       result = await params.openSocket({
@@ -521,10 +559,12 @@ function createRemoteBrowserStreamClient(params: {
         },
       });
     } catch (error) {
+      connecting = false;
       params.log(`remote browser stream open failed tab=${tabId}: ${error instanceof Error ? error.message : "unknown"}`);
       scheduleReconnect(tabId, capturedGen);
       return;
     }
+    connecting = false;
 
     if (!result.ok) {
       if (result.code === "unauthorized" || result.code === "closed" || result.code === "unknown_connection") {
@@ -541,7 +581,7 @@ function createRemoteBrowserStreamClient(params: {
 
     socket = result.socket;
     reconnectAttempt = 0;
-    const capSnapshot = capabilities;
+    const capSnapshot = capabilities ?? FALLBACK_D1_VIEWER_CAPABILITIES;
     sentCapabilitiesJson = JSON.stringify(capSnapshot);
     sendControl(socket, {
       type: "hello",
@@ -562,9 +602,14 @@ function createRemoteBrowserStreamClient(params: {
     generation += 1;
     const nextGen = generation;
     clearReconnect();
+    clearCapabilityWait();
     closeCurrentSocket(true);
     reconnectAttempt = 0;
-    void connect(tabId, nextGen);
+    if (capabilities !== null) {
+      void connect(tabId, nextGen);
+    } else {
+      armCapabilityWait(tabId, nextGen);
+    }
   };
 
   return {
@@ -592,12 +637,17 @@ function createRemoteBrowserStreamClient(params: {
       generation += 1;
       const nextGen = generation;
       clearReconnect();
+      clearCapabilityWait();
       closeCurrentSocket(true);
       if (prevTabId !== null) {
         params.onClearTab(prevTabId);
       }
       reconnectAttempt = 0;
-      void connect(tabId, nextGen);
+      if (capabilities !== null) {
+        void connect(tabId, nextGen);
+      } else {
+        armCapabilityWait(tabId, nextGen);
+      }
     },
 
     unwatch() {
@@ -605,6 +655,7 @@ function createRemoteBrowserStreamClient(params: {
       watchedTabId = null;
       generation += 1;
       clearReconnect();
+      clearCapabilityWait();
       closeCurrentSocket(false);
       if (prevTabId !== null) {
         params.onClearTab(prevTabId);
@@ -615,14 +666,17 @@ function createRemoteBrowserStreamClient(params: {
       if (disposed) return;
       if (input.action === "capabilities") {
         const nextJson = JSON.stringify(input.capabilities);
-        const changed = nextJson !== JSON.stringify(capabilities);
+        const wasUnprobed = capabilities === null;
         capabilities = input.capabilities;
-        if (watchedTabId === input.tabId && socket?.isOpen() && sentCapabilitiesJson !== nextJson) {
-          // Capabilities arrived after initial default hello: re-open upstream WS without clearing
-          // the open local /chrome-frames/ stream so the negotiated video/JPEG packets flow seamlessly.
-          reopenForActiveTab();
-        } else if (changed && watchedTabId === input.tabId && !socket && params.openSocket && reconnectTimer === null) {
-          // In-flight connect will read the updated `capabilities` before sending `hello`.
+        clearCapabilityWait();
+        if (watchedTabId === input.tabId) {
+          if (socket?.isOpen() && sentCapabilitiesJson !== nextJson) {
+            // Confirmed capabilities changed after an existing open (e.g., timeout fallback before late report):
+            // reopen upstream WS without clearing the local /chrome-frames/ stream.
+            reopenForActiveTab();
+          } else if (wasUnprobed && !socket && !connecting && params.openSocket && reconnectTimer === null) {
+            void connect(input.tabId, generation);
+          }
         }
         return;
       }
@@ -668,6 +722,7 @@ function createRemoteBrowserStreamClient(params: {
       watchedTabId = null;
       generation += 1;
       clearReconnect();
+      clearCapabilityWait();
       closeCurrentSocket(false);
       if (prevTabId !== null) {
         params.onClearTab(prevTabId);
@@ -1024,6 +1079,9 @@ export function createOwnScreenChromeController(
       },
       setTimeout: deps.setTimeout ?? ((cb, ms) => setTimeout(cb, ms)),
       clearTimeout: deps.clearTimeout ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>)),
+      ...(deps.remoteStreamCapabilityTimeoutMs !== undefined
+        ? { capabilityProbeTimeoutMs: deps.remoteStreamCapabilityTimeoutMs }
+        : {}),
       log,
     });
 
