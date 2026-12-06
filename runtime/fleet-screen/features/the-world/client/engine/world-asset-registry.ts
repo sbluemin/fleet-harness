@@ -191,6 +191,8 @@ export interface WorldAssetRegistry {
   setNightFactor(nightFactor: number): void;
   /** 눈 날씨 강도(`0..1`)를 GLB 지붕·수관/상단 서리 셰이더에 동기화한다. */
   setSnowFactor(snowFactor: number): void;
+  /** 향후 동적으로 마운트될 수 있는 GLB 슬롯의 템플릿·셰이더를 백그라운드로 사전 예열한다. */
+  prewarmSlots(slots: readonly WorldModelSlot[]): void;
   update(dt: number): void;
   clearActiveMixers(): void;
   dispose(): void;
@@ -1776,6 +1778,22 @@ export function createWorldAssetRegistry(
     setSnowFactor(snowFactor) {
       const clamped = Math.max(0, Math.min(1, Number.isFinite(snowFactor) ? snowFactor : 0));
       glbWeatherUniforms.uSnow.value = clamped;
+    },
+    prewarmSlots(slots) {
+      for (const slot of slots) {
+        if (!SLOT_URL_MAP.has(slot)) continue;
+        void loadTemplate(slot).then((template) => {
+          if (disposed || !template) return;
+          // mountSlot 기본값(castShadow/receiveShadow = true)과 동일한 셰이더 변형을 예열한다.
+          template.scene.traverse((child) => {
+            if (child instanceof Mesh) {
+              child.castShadow = true;
+              child.receiveShadow = true;
+            }
+          });
+          options?.onAssetMounted?.(template.scene);
+        });
+      }
     },
     update(dt) {
       clothTimeUniform.value += dt;

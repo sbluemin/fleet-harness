@@ -8,12 +8,15 @@ import {
   DoubleSide,
   DynamicDrawUsage,
   GLSL3,
+  Group,
   HalfFloatType,
   InstancedBufferAttribute,
   InstancedMesh,
   Matrix4,
   Mesh,
+  MeshBasicMaterial,
   MeshLambertMaterial,
+  MeshStandardMaterial,
   type Object3D,
   OrthographicCamera,
   PCFShadowMap,
@@ -753,7 +756,10 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   };
 
   const skyLighting = createSkyAndLighting(scene);
-  const meadow = createMeadowScene(scene, { onAssetMounted: prewarmObjectShaders }) as MeadowSceneS8;
+  const meadow = createMeadowScene(scene, {
+    onAssetMounted: prewarmObjectShaders,
+    isReducedMotion: config.isReducedMotion,
+  }) as MeadowSceneS8;
   skyLighting.setGroundHeightSampler(meadow.getGroundHeight);
   const playerCtrl = createPlayerAndCameraController();
   const director = createChoreographyDirector(scene);
@@ -3948,6 +3954,33 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     for (const tex of skyLighting.getPrewarmTextures()) {
       renderer.initTexture(tex);
     }
+    // 완료 축하 연출(전령 광선·풍등·파티클)이 최초 발동 시 사용하는 비인스턴스 표준 머티리얼 변형을
+    // 웜홀 진입 중에 비동기 선컴파일해 목표 완료 순간의 getProgramInfoLog 스톨을 제거한다.
+    const fxPrewarmGeo = new SphereGeometry(0.01, 4, 3);
+    const fxPrewarmStdMat = new MeshStandardMaterial({
+      color: 0xfbbf24,
+      emissive: 0xfbbf24,
+      emissiveIntensity: 1.15,
+      roughness: 0.3,
+    });
+    const fxPrewarmStdTransMat = new MeshStandardMaterial({
+      color: 0xffd27d,
+      emissive: 0xff9f38,
+      emissiveIntensity: 1.4,
+      roughness: 0.4,
+      transparent: true,
+      opacity: 0.9,
+    });
+    const fxPrewarmBasicMat = new MeshBasicMaterial({ color: 0xffffff });
+    const fxPrewarmGroup = new Group();
+    fxPrewarmGroup.visible = false;
+    fxPrewarmGroup.add(
+      new Mesh(fxPrewarmGeo, fxPrewarmStdMat),
+      new Mesh(fxPrewarmGeo, fxPrewarmStdTransMat),
+      new Mesh(fxPrewarmGeo, fxPrewarmBasicMat),
+    );
+    scene.add(fxPrewarmGroup);
+
     const prevTarget = renderer.getRenderTarget();
     renderer.setRenderTarget(null);
     const tasks: Promise<unknown>[] = [
@@ -3959,6 +3992,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       warmBloom = ensureBloomPipeline();
       tasks.push(prewarmBloomShaders(warmBloom));
     }
+    scene.remove(fxPrewarmGroup);
     renderer.setRenderTarget(prevTarget);
 
     if (prewarmTimeoutId !== null) {
@@ -3987,7 +4021,13 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       startLoop();
     };
     prewarmTimeoutId = window.setTimeout(finish, 1_500);
-    void Promise.all(tasks).finally(finish);
+    void Promise.all(tasks).finally(() => {
+      fxPrewarmGeo.dispose();
+      fxPrewarmStdMat.dispose();
+      fxPrewarmStdTransMat.dispose();
+      fxPrewarmBasicMat.dispose();
+      finish();
+    });
   };
 
   const onContextLost = (event: Event) => {

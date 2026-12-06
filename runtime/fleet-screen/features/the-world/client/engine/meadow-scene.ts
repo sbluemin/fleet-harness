@@ -389,6 +389,7 @@ interface AnimatedBanner {
   readonly colorHex: number;
   readonly width: number;
   readonly height: number;
+  readonly outpostId?: string | undefined;
 }
 
 interface AnimatedFlame {
@@ -468,14 +469,24 @@ function isInBrookChannel(x: number, z: number, margin = 0): boolean {
 
 export function createMeadowScene(
   scene: Scene,
-  options?: { readonly onAssetMounted?: (object: Object3D) => void },
+  options?: {
+    readonly onAssetMounted?: (object: Object3D) => void;
+    readonly isReducedMotion?: () => boolean;
+  },
 ): MeadowSceneHandle {
   const root = new Group();
   const dynamicWorldGroup = new Group();
   root.add(dynamicWorldGroup);
+  const dynamicOutpostGroup = new Group();
+  dynamicOutpostGroup.name = "meadow-dynamic-outposts";
+  root.add(dynamicOutpostGroup);
+  const dynamicTrophyGroup = new Group();
+  dynamicTrophyGroup.name = "meadow-dynamic-trophies";
+  root.add(dynamicTrophyGroup);
 
   const textures = createMeadowTexturePack();
   const assetRegistry = createWorldAssetRegistry(options);
+  assetRegistry.prewarmSlots(["lantern-arch", "trophy-statue", "streetlamp"]);
   const customBladePivots: Object3D[] = [];
 
   // 공통 PBR 머티리얼 팔레트 — 전부 markSharedMaterial 등록해 rebuildWorld 시 보존, dispose 시 일괄 해제
@@ -2767,6 +2778,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   const grassChunkFullCounts = new Int32Array(GRASS_CHUNK_COUNT);
   const grassChunkCentersX = new Float32Array(GRASS_CHUNK_COUNT);
   const grassChunkCentersZ = new Float32Array(GRASS_CHUNK_COUNT);
+  const grassChunkPosXZ: Float32Array[] = Array.from({ length: GRASS_CHUNK_COUNT }, () => new Float32Array(0));
+  const grassChunkBaseMatrices: Float32Array[] = Array.from({ length: GRASS_CHUNK_COUNT }, () => new Float32Array(0));
+  const grassMaskedChunks = new Set<number>();
   for (let ci = 0; ci < GRASS_CHUNK_COUNT; ci += 1) {
     const chunk = new InstancedMesh(grassBladeGeo, grassMat, MAX_GRASS_PER_CHUNK);
     chunk.receiveShadow = true;
@@ -2892,6 +2906,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   const flowerChunkFullCounts = new Int32Array(FLOWER_CHUNK_COUNT);
   const flowerChunkCentersX = new Float32Array(FLOWER_CHUNK_COUNT);
   const flowerChunkCentersZ = new Float32Array(FLOWER_CHUNK_COUNT);
+  const flowerChunkPosXZ: Float32Array[] = Array.from({ length: FLOWER_CHUNK_COUNT }, () => new Float32Array(0));
+  const flowerChunkBaseMatrices: Float32Array[] = Array.from({ length: FLOWER_CHUNK_COUNT }, () => new Float32Array(0));
+  const flowerMaskedChunks = new Set<number>();
   for (let ci = 0; ci < FLOWER_CHUNK_COUNT; ci += 1) {
     const fChunk = new InstancedMesh(flowerHeadGeo, flowerMat, MAX_FLOWERS_PER_CHUNK);
     fChunk.frustumCulled = true;
@@ -2952,10 +2969,62 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
   let roadSegments: RoadSegment[] = [];
   let colliders: CircleCollider[] = [];
+  let staticColliders: CircleCollider[] = [];
   let grassClearZones: CircleCollider[] = [];
   let grassClearBoxes: OrientedBoxClearZone[] = [];
   let cameraOccluders: CameraOccluder[] = [];
+  let staticCameraOccluders: CameraOccluder[] = [];
   let cameraOccluderObjects: Object3D[] = [];
+  let staticCameraOccluderObjects: Object3D[] = [];
+  let staticAnimatedBanners: AnimatedBanner[] = [];
+  let staticStreetlampAnchors: Vector3[] = [];
+  let outpostLayerPrimed = false;
+  let trophyLayerPrimed = false;
+
+  interface OutpostEntry {
+    readonly id: string;
+    readonly sig: string;
+    readonly zone: WorldZoneSpec;
+    readonly anchorX: number;
+    readonly anchorY: number;
+    readonly anchorZ: number;
+    readonly group: Group;
+    readonly roadGroup: Group | null;
+    readonly colliders: readonly CircleCollider[];
+    readonly clearZones: readonly CircleCollider[];
+    readonly banners: readonly AnimatedBanner[];
+    readonly occluders: readonly CameraOccluder[];
+    readonly occluderProxy: InstancedMesh | null;
+    state: "entering" | "steady" | "exiting";
+    animT: number;
+    currentScaleXZ: number;
+    currentScaleY: number;
+    currentOffsetY: number;
+  }
+
+  interface VillageTrophyEntry {
+    readonly villageId: string;
+    readonly sig: string;
+    readonly group: Group;
+    readonly anchorX: number;
+    readonly anchorY: number;
+    readonly anchorZ: number;
+    readonly colliders: readonly CircleCollider[];
+    readonly clearZones: readonly CircleCollider[];
+    readonly occluders: readonly CameraOccluder[];
+    readonly occluderProxy: InstancedMesh | null;
+    readonly streetlampAnchors: readonly Vector3[];
+    readonly ownedMaterials: MeshStandardMaterial[];
+    state: "entering" | "steady";
+    animT: number;
+  }
+
+  const outpostEntries = new Map<string, OutpostEntry>();
+  const villageTrophyEntries = new Map<string, VillageTrophyEntry>();
+  // 동적 캠프 반경과 겹쳐 일시 숨김 처리된 정적 GLB(수목·소품) 인스턴스의 원본 행렬 백업
+  const hiddenStaticPropMatrices = new Map<InstancedMesh, Map<number, Float32Array>>();
+  const tmpHideMat = new Matrix4();
+  const tmpHideZeroMat = new Matrix4().makeScale(0, 0, 0);
   const districtHitGroup = new Group();
   districtHitGroup.name = "the-world-district-hit-group";
   districtHitGroup.userData["kind"] = "district-hit-group";
@@ -6461,135 +6530,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
     }
 
-    // 3c. 황금 업적 기념비 (completedObjectiveCount > 0, 최대 5기): 마을 진입로 좌우 정렬
-    const trophyCount = Math.min(5, Math.max(0, v.completedObjectiveCount));
-    for (let ti = 0; ti < trophyCount; ti += 1) {
-      const side = ti % 2 === 0 ? 1 : -1;
-      const rank = Math.floor(ti / 2);
-      const forwardDist = gateDist + 1.45 + rank * 1.15;
-      const lateralDist = gateHalfW + 1.25;
-      const tx = v.x + gateCos * forwardDist + perpX * lateralDist * side;
-      const tz = v.z + gateSin * forwardDist + perpZ * lateralDist * side;
-      const ty = getTerrainBaseHeight(tx, tz);
-      if (ty < 0.05) continue;
-
-      const monumentScale = 0.88 + Math.min(0.24, ti * 0.05);
-      b.withFrame(tx, ty, tz, gateFaceYaw, monumentScale, () => {
-        b.addBox(matStoneDark, [0, 0.10, 0], [0.68, 0.20, 0.68], undefined, { receiveShadow: true });
-        b.addBox(matMarble, [0, 0.28, 0], [0.52, 0.18, 0.52], undefined, { receiveShadow: true });
-        b.addCylinder(matBrass, [0, 0.88, 0], [0.30, 1.05, 0.30], undefined, { tapered: true, castShadow: true });
-        b.addTorus(matLanternGlass, [0, 1.40, 0], [0.32, 0.32, 0.32]);
-        b.addOctahedron(matAccentBase, [0, 1.64, 0], [0.28, 0.42, 0.28], undefined, { color: toneHex });
-      });
-      addContactShadow(b, tx, tz, 0.46 * monumentScale, 0.46 * monumentScale);
-      addGrassClearZone(tx, tz, 0.72 * monumentScale);
-    }
-
-    // 3d. 업적 해금 3D 마을 랜드마크 (lantern-arch.glb / trophy-statue.glb)
-    // (#12) 벚꽃 등불 아치를 정면 입구→중앙→후면 Tier 3~5 시야축에서 측면/입구 외곽 동선으로 옮겨 성장 파노라마 시야를 완전 개방한다.
-    if ((v.overallTier >= 3 || trophyCount >= 1) && assetRegistry.hasCustomModel("lantern-arch")) {
-      const sideLat = Math.min(4.0, Math.max(2.9, v.radius * 0.38));
-      const archCandidates: readonly [number, number, number][] = [
-        [v.x + perpX * sideLat + gateCos * (gateDist * 0.52), v.z + perpZ * sideLat + gateSin * (gateDist * 0.52), gateFaceYaw - 0.36],
-        [v.x - perpX * sideLat + gateCos * (gateDist * 0.52), v.z - perpZ * sideLat + gateSin * (gateDist * 0.52), gateFaceYaw + 0.36],
-        [v.x + perpX * (gateHalfW + 2.25) + gateCos * (gateDist + 1.45), v.z + perpZ * (gateHalfW + 2.25) + gateSin * (gateDist + 1.45), gateFaceYaw - 0.28],
-        [v.x - perpX * (gateHalfW + 2.25) + gateCos * (gateDist + 1.45), v.z - perpZ * (gateHalfW + 2.25) + gateSin * (gateDist + 1.45), gateFaceYaw + 0.28],
-      ];
-      for (const [ax, az, aYaw] of archCandidates) {
-        const ay = getTerrainBaseHeight(ax, az);
-        if (ay < 0.05 || isInBrookChannel(ax, az, 1.4)) continue;
-        const hitsDistrict = v.districts.some((d) => Math.hypot(ax - d.x, az - d.z) < d.radius * 0.76 + 1.15);
-        if (hitsDistrict) continue;
-        const archGroup = new Group();
-        archGroup.position.set(ax, ay, az);
-        archGroup.rotation.y = aYaw;
-        const archTheme = theme;
-        assetRegistry.mountSlot({
-          slot: "lantern-arch",
-          container: archGroup,
-          targetHeight: 3.15,
-          mountFallback: () => {},
-          onMounted: (inst) => {
-            // sakura는 원본 분홍 벚꽃 유지; autumn/snow/citadel/meadow는 마을 테마에 맞춰 복제 머티리얼로 잎/꽃잎 색조 동기화
-            if (archTheme === "sakura") return;
-            const lightHex =
-              archTheme === "autumn"
-                ? 0xf2902e
-                : archTheme === "snow" || archTheme === "citadel"
-                  ? 0xe2f0fc
-                  : 0x90ce6a;
-            const midHex =
-              archTheme === "autumn"
-                ? 0xe0602c
-                : archTheme === "snow" || archTheme === "citadel"
-                  ? 0xcfe4f8
-                  : 0x76b858;
-            const clonedCache = new Map<string, MeshStandardMaterial>();
-            inst.root.traverse((child) => {
-              if (!(child instanceof Mesh)) return;
-              const remapMat = (m: unknown): unknown => {
-                if (!(m instanceof MeshStandardMaterial)) return m;
-                const lower = m.name.toLowerCase();
-                const isPetalMat =
-                  lower.includes("blossom")
-                  || lower.includes("petal")
-                  || lower.includes("sakura")
-                  || lower.includes("flower")
-                  || (m.color.r > 0.62 && m.color.r > m.color.g * 1.15 && m.color.b > 0.30);
-                if (!isPetalMat) return m;
-                let cloned = clonedCache.get(m.uuid);
-                if (!cloned) {
-                  cloned = m.clone();
-                  const isLight = lower.includes("light") || m.color.r > 0.92;
-                  cloned.color.setHex(isLight ? lightHex : midHex);
-                  markSharedMaterial(cloned);
-                  dynamicSignMaterials.push(cloned);
-                  clonedCache.set(m.uuid, cloned);
-                }
-                return cloned;
-              };
-              if (Array.isArray(child.material)) {
-                child.material = child.material.map((m) => remapMat(m)) as typeof child.material;
-              } else {
-                child.material = remapMat(child.material) as typeof child.material;
-              }
-            });
-          },
-        });
-        parent.add(archGroup);
-        addContactShadow(b, ax, az, 1.55, 0.72, aYaw);
-        addGrassClearZone(ax, az, 1.85);
-        streetlampAnchors.push(new Vector3(ax, ay + 2.35, az));
-        break;
-      }
-    }
-
-    if ((v.overallTier >= 5 || trophyCount >= 2) && assetRegistry.hasCustomModel("trophy-statue")) {
-      const statueCandidates: readonly [number, number][] = [
-        [v.x - perpX * 2.35 - gateCos * 0.85, v.z - perpZ * 2.35 - gateSin * 0.85],
-        [v.x + perpX * 2.35 - gateCos * 0.85, v.z + perpZ * 2.35 - gateSin * 0.85],
-        [v.x - gateCos * 2.45, v.z - gateSin * 2.45],
-        [v.x + perpX * (gateHalfW + 1.65) + gateCos * (gateDist * 0.72), v.z + perpZ * (gateHalfW + 1.65) + gateSin * (gateDist * 0.72)],
-      ];
-      for (const [sx, sz] of statueCandidates) {
-        const sy = getTerrainBaseHeight(sx, sz);
-        if (sy < 0.05) continue;
-        const hitsDistrict = v.districts.some((d) => Math.hypot(sx - d.x, sz - d.z) < d.radius * 0.75 + 1.05);
-        if (hitsDistrict) continue;
-        queueInstancedSlot("trophy-statue", {
-          x: sx,
-          y: sy,
-          z: sz,
-          rotationY: gateFaceYaw,
-          scale: 1.0,
-        });
-        addContactShadow(b, sx, sz, 0.96, 0.96);
-        addGrassClearZone(sx, sz, 1.25);
-        colliders.push({ x: sx, z: sz, r: 0.72 });
-        addCameraOccluder(sx, sz, 0.72, 2.45, 0, "prop");
-        break;
-      }
-    }
+    // 3c·3d 황금 업적 기념비 · 벚꽃 등불 아치 · 트로피 동상은
+    // `syncVillageTrophies` 증분 레이어에서 사령관 마을 단위로 독립 갱신한다(목표 완료 시 전체 월드 리빌드 차단).
 
     // 4. 내부 Theater 구역(District) 건축물 배치
     if (v.districts.length === 0) {
@@ -6801,9 +6743,84 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       return;
     }
 
-    if (zone.kind !== "outpost") return;
+    // outpost는 `syncOutposts` 증분 레이어가 독립 생성·애니메이션·해제한다.
+  }
 
+  function buildOccluderProxy(list: readonly CameraOccluder[], name: string): InstancedMesh | null {
+    const filtered = list.filter((occ) => occ.kind !== "foliage");
+    if (filtered.length === 0) return null;
+    const proxyInst = new InstancedMesh(districtHitGeo, matInvisibleHit, filtered.length);
+    proxyInst.name = name;
+    proxyInst.userData["kind"] = "camera-occluder";
+    const occDummy = new Object3D();
+    for (let i = 0; i < filtered.length; i += 1) {
+      const occ = filtered[i]!;
+      const minY = occ.minY ?? 0;
+      const gy = Math.max(0, getTerrainBaseHeight(occ.x, occ.z));
+      const spanY = Math.max(0.25, occ.height - minY);
+      occDummy.position.set(occ.x, gy + minY, occ.z);
+      occDummy.rotation.set(0, 0, 0);
+      occDummy.scale.set(occ.radius, spanY, occ.radius);
+      occDummy.updateMatrix();
+      proxyInst.setMatrixAt(i, occDummy.matrix);
+    }
+    proxyInst.instanceMatrix.needsUpdate = true;
+    proxyInst.computeBoundingBox();
+    proxyInst.computeBoundingSphere();
+    return proxyInst;
+  }
+
+  function computeOutpostSig(zone: WorldZoneSpec, ownerVillage: WorldVillageSpec | undefined): string {
+    const ownerPos = ownerVillage ? `${ownerVillage.x}:${ownerVillage.z}` : "plaza";
+    return `${zone.id}:${zone.x}:${zone.z}:${zone.roofTone}:${zone.fullWorkshop !== false ? 1 : 0}:${ownerPos}`;
+  }
+
+  function buildOutpostEntry(
+    zone: WorldZoneSpec,
+    villages: readonly WorldVillageSpec[],
+    animateEntrance: boolean,
+  ): OutpostEntry {
+    const ownerVillage = zone.commodoreId ? villages.find((v) => v.commodoreId === zone.commodoreId) : undefined;
+    const sig = computeOutpostSig(zone, ownerVillage);
     const toneHex = TONE_ROOF_HEX[zone.roofTone];
+    const anchorX = zone.x;
+    const anchorZ = zone.z;
+    const anchorY = getTerrainBaseHeight(anchorX, anchorZ);
+
+    const group = new Group();
+    group.name = `outpost-entry:${zone.id}`;
+    group.position.set(anchorX, anchorY, anchorZ);
+
+    const innerGroup = new Group();
+    innerGroup.position.set(-anchorX, -anchorY, -anchorZ);
+    group.add(innerGroup);
+
+    const b = createInstancedBucketBuilder();
+    const localColliders: CircleCollider[] = [];
+    const localClearZones: CircleCollider[] = [];
+    const localBanners: AnimatedBanner[] = [];
+    const localOccluders: CameraOccluder[] = [];
+
+    const addLocalClear = (x: number, z: number, r: number): void => {
+      localClearZones.push({ x, z, r });
+    };
+    const addLocalOccluder = (
+      x: number,
+      z: number,
+      radius: number,
+      height: number,
+      minY?: number,
+      kind?: CameraOccluder["kind"],
+    ): void => {
+      localOccluders.push({
+        x,
+        z,
+        radius,
+        height,
+        ...(minY !== undefined ? { minY } : {}),
+        ...(kind !== undefined ? { kind } : {}),
+      });
+    };
 
     // 1. 하프팀버 공방 오두막
     const cx = zone.x - 2.15;
@@ -6835,9 +6852,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       b.addBox(matStoneDark, [0.85, 2.55, -0.45], [0.42, 1.25, 0.42], undefined, { castShadow: true });
     });
     addContactShadow(b, cx, cz, 2.05, 1.85);
-    addGrassClearZone(cx, cz, 2.25);
-    addCameraOccluder(cx, cz, 1.85, 3.4);
-    colliders.push({ x: cx, z: cz, r: 1.78 });
+    addLocalClear(cx, cz, 2.25);
+    addLocalOccluder(cx, cz, 1.85, 3.4, 0, "building");
+    localColliders.push({ x: cx, z: cz, r: 1.78 });
 
     // 2. 캠프 상징 컬러 깃발
     const fx = zone.x + 2.35;
@@ -6845,7 +6862,17 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const fgy = getTerrainBaseHeight(fx, fz);
     b.addCylinder(matWood, [fx, fgy + 1.42, fz], [0.13, 2.85, 0.13], undefined, { tapered: true });
     b.addSphere(matBrass, [fx, fgy + 2.88, fz], [0.20, 0.20, 0.20]);
-    registerBanner(fx, fgy + 2.52, fz, 0.15, toneHex, 0.92, 0.46);
+    localBanners.push({
+      x: fx,
+      y: fgy + 2.52,
+      z: fz,
+      baseRotY: 0.15,
+      phase: fx * 0.27 + fz * 0.19,
+      colorHex: toneHex,
+      width: 0.92,
+      height: 0.46,
+      outpostId: zone.id,
+    });
 
     // 3. 4족 오크 작전 브리핑 테이블
     const tx = zone.x + 0.55;
@@ -6862,7 +6889,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       b.addCylinder(matBrass, [0.22, 0.76, -0.12], [0.09, 0.11, 0.09]);
       b.addCylinder(matLanternGlass, [-0.52, 0.78, -0.35], [0.16, 0.18, 0.16]);
     });
-    colliders.push({ x: tx, z: tz, r: 0.92 });
+    localColliders.push({ x: tx, z: tz, r: 0.92 });
+    addLocalClear(tx, tz, 1.15);
 
     // 4. 공방 전문 설비
     if (zone.fullWorkshop !== false) {
@@ -6876,8 +6904,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         b.addBox(matIron, [0, 0.82, 0], [0.56, 0.14, 0.26]);
         b.addCone(matIron, [0.42, 0.82, 0], [0.22, 0.34, 0.22], [0, 0, -Math.PI * 0.5]);
       });
-      colliders.push({ x: ax, z: az, r: 0.65 });
-      addGrassClearZone(ax, az, 0.95);
+      localColliders.push({ x: ax, z: az, r: 0.65 });
+      addLocalClear(ax, az, 0.95);
 
       const rx = zone.x + 3.15;
       const rz = zone.z + 0.45;
@@ -6893,8 +6921,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         b.addBox(matScreen, [0, 0.93, 0.16], [0.52, 0.38, 0.05]);
         b.addBox(matIron, [0, 0.68, 0.22], [0.48, 0.04, 0.18]);
       });
-      colliders.push({ x: rx, z: rz, r: 0.72 });
-      addGrassClearZone(rx, rz, 1.05);
+      localColliders.push({ x: rx, z: rz, r: 0.72 });
+      addLocalClear(rx, rz, 1.05);
     } else {
       const ox = zone.x + 2.75;
       const oz = zone.z + 0.95;
@@ -6910,13 +6938,836 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         b.addBox(matWood, [-0.78, 0.21, 0.22], [0.58, 0.42, 0.48]);
         b.addBox(matAccentBase, [-0.78, 0.46, 0.22], [0.32, 0.08, 0.24], undefined, { color: toneHex });
       });
-      colliders.push({ x: ox, z: oz, r: 0.72 });
-      addGrassClearZone(ox, oz, 1.05);
+      localColliders.push({ x: ox, z: oz, r: 0.72 });
+      addLocalClear(ox, oz, 1.05);
     }
 
-    addFenceRun(b, zone.x - 4.2, zone.z - 4.1, zone.x + 1.4, zone.z - 4.4, 4);
-    addHangingStreetlamp(b, zone.x + 1.95, zone.z - 2.1, -0.5, false);
-    addBushAndRockCluster(b, zone.x - 3.6, zone.z + 2.8, 0.95);
+    // 5. 울타리 · 가로등 · 덤불·바위 군락 (로컬 버킷·로컬 클리어존에만 기록)
+    {
+      const fAx = zone.x - 4.2;
+      const fAz = zone.z - 4.1;
+      const fBx = zone.x + 1.4;
+      const fBz = zone.z - 4.4;
+      const posts = 4;
+      const fYaw = Math.atan2(fBx - fAx, fBz - fAz);
+      const totalLen = Math.hypot(fBx - fAx, fBz - fAz);
+      const segLen = totalLen / Math.max(1, posts - 1);
+      for (let i = 0; i < posts; i += 1) {
+        const t = i / (posts - 1);
+        const px = fAx + (fBx - fAx) * t;
+        const pz = fAz + (fBz - fAz) * t;
+        const py = getTerrainBaseHeight(px, pz);
+        if (py < 0.05) continue;
+        b.addBox(matWood, [px, py + 0.36, pz], [0.12, 0.78, 0.12], [0, fYaw, 0]);
+        addLocalClear(px, pz, 0.42);
+        if (i < posts - 1) {
+          const mx = fAx + (fBx - fAx) * ((i + 0.5) / (posts - 1));
+          const mz = fAz + (fBz - fAz) * ((i + 0.5) / (posts - 1));
+          const my = getTerrainBaseHeight(mx, mz);
+          for (const ry of [0.28, 0.54]) {
+            b.addBox(matWoodLight, [mx, my + ry, mz], [0.07, 0.08, segLen + 0.06], [0, fYaw, 0]);
+          }
+        }
+      }
+    }
+
+    {
+      const lx = zone.x + 1.95;
+      const lz = zone.z - 2.1;
+      const armYaw = -0.5;
+      const lgy = getTerrainBaseHeight(lx, lz);
+      if (lgy >= 0.05) {
+        if (assetRegistry.hasCustomModel("streetlamp")) {
+          const lampGroup = new Group();
+          lampGroup.position.set(lx, lgy, lz);
+          lampGroup.rotation.y = armYaw;
+          assetRegistry.mountSlot({
+            slot: "streetlamp",
+            container: lampGroup,
+            targetHeight: INSTANCED_SLOT_TARGET_HEIGHTS["streetlamp"],
+            castShadow: false,
+            receiveShadow: true,
+            mountFallback: () => {},
+          });
+          innerGroup.add(lampGroup);
+        } else {
+          b.withFrame(lx, lgy, lz, armYaw, 1, () => {
+            b.addCylinder(matIron, [0, 0.12, 0], [0.38, 0.24, 0.38], undefined, { tapered: true });
+            b.addCylinder(matIron, [0, 1.24, 0], [0.15, 2.25, 0.15], undefined, { tapered: true });
+            b.addBox(matIron, [0, 2.34, 0.24], [0.06, 0.06, 0.58], [-0.14, 0, 0]);
+            b.addBox(matIron, [0, 2.15, 0.14], [0.045, 0.36, 0.045], [0.65, 0, 0]);
+            b.addCone(matIron, [0, 2.24, 0.48], [0.38, 0.16, 0.38]);
+            b.addCylinder(matLanternGlass, [0, 2.08, 0.48], [0.24, 0.24, 0.24]);
+            b.addCylinder(matIron, [0, 1.94, 0.48], [0.18, 0.06, 0.18], undefined, { tapered: true });
+          });
+        }
+        addContactShadow(b, lx, lz, 0.48, 0.48);
+        addLocalClear(lx, lz, 0.68);
+        addLocalOccluder(lx, lz, 0.30, 2.65, 0, "prop");
+      }
+    }
+
+    {
+      const bx = zone.x - 3.6;
+      const bz = zone.z + 2.8;
+      const bScale = 0.95;
+      const bgy = getTerrainBaseHeight(bx, bz);
+      if (bgy >= 0.05) {
+        const rotY = hash2(bx, bz) * Math.PI * 2;
+        const seed = hash2(bx * 2.13, bz * 1.79);
+        b.withFrame(bx, bgy, bz, rotY, bScale, () => {
+          b.addDodeca(matFoliageBase, [0.0, 0.25, 0.0], [0.98, 0.54, 0.92], [0.1, 0.3, 0], { color: 0x4b8f51, receiveShadow: true });
+          b.addDodeca(matFoliageBase, [0.34, 0.22, 0.16], [0.70, 0.46, 0.66], [0.2, 1.1, -0.1], { color: 0x66a860, receiveShadow: true });
+          b.addDodeca(matFoliageBase, [-0.26, 0.20, -0.20], [0.64, 0.44, 0.62], [-0.1, 2.2, 0.1], { color: 0x417f48, receiveShadow: true });
+          const blossomPts: readonly [number, number, number, number][] = [
+            [0.06, 0.54, 0.08, 0.19],
+            [0.42, 0.46, 0.22, 0.18],
+            [-0.26, 0.44, -0.18, 0.17],
+            [-0.14, 0.47, 0.34, 0.17],
+            [0.24, 0.44, -0.26, 0.16],
+          ];
+          for (let bi = 0; bi < blossomPts.length; bi += 1) {
+            const [pfx, pfy, pfz, bs] = blossomPts[bi]!;
+            const colHex = PASTEL_BLOSSOM_PALETTE[(bi + Math.floor(seed * PASTEL_BLOSSOM_PALETTE.length)) % PASTEL_BLOSSOM_PALETTE.length]!;
+            b.addDodeca(matBlossomBase, [pfx, pfy, pfz], [bs * 1.18, bs * 0.78, bs * 1.14], [bi * 0.8, bi * 1.4, 0], {
+              color: colHex,
+              flat: true,
+              receiveShadow: true,
+            });
+          }
+          b.addDodeca(matStone, [-0.42, 0.13, 0.20], [0.68, 0.38, 0.52], [0.22, 0.8, 0.14], { flat: true, receiveShadow: true });
+          b.addDodeca(matStoneDark, [-0.60, 0.07, 0.34], [0.32, 0.18, 0.26], [0.1, 1.4, 0.08], { flat: true });
+        });
+        addContactShadow(b, bx, bz, 0.88 * bScale, 0.78 * bScale);
+        addLocalClear(bx, bz, 0.96 * bScale);
+      }
+    }
+
+    const builtGroup = b.build(`outpost-structures:${zone.id}`);
+    innerGroup.add(builtGroup);
+
+    // 6. 마을 ↔ 캠프 연결 소형 흙길 리본 (지표면 밀착, 캠프 등퇴장 스케일과 분리)
+    const roadSeg: RoadSegment = ownerVillage
+      ? {
+          ax: ownerVillage.x,
+          az: ownerVillage.z,
+          bx: zone.x,
+          bz: zone.z,
+          width: 1.15,
+          curveAmp: 0.35,
+          curvePhase: 0.5,
+        }
+      : {
+          ax: 0,
+          az: -1.2,
+          bx: zone.x * 0.92,
+          bz: zone.z * 0.92,
+          width: 1.25,
+          curveAmp: 0.55,
+          curvePhase: -0.4,
+        };
+    const roadGroup = buildRoadRibbonMesh([roadSeg], villages);
+    if (roadGroup) {
+      roadGroup.name = `outpost-road:${zone.id}`;
+      dynamicOutpostGroup.add(roadGroup);
+    }
+
+    const occluderProxy = buildOccluderProxy(localOccluders, `outpost-occluder:${zone.id}`);
+    if (occluderProxy) {
+      dynamicOutpostGroup.add(occluderProxy);
+    }
+
+    const useAnim = animateEntrance && !(options?.isReducedMotion?.() ?? false);
+    const entry: OutpostEntry = {
+      id: zone.id,
+      sig,
+      zone,
+      anchorX,
+      anchorY,
+      anchorZ,
+      group,
+      roadGroup,
+      colliders: localColliders,
+      clearZones: localClearZones,
+      banners: localBanners,
+      occluders: localOccluders,
+      occluderProxy,
+      state: useAnim ? "entering" : "steady",
+      animT: useAnim ? 0 : 1,
+      currentScaleXZ: useAnim ? 0.76 : 1,
+      currentScaleY: useAnim ? 0.08 : 1,
+      currentOffsetY: useAnim ? -0.18 : 0,
+    };
+    if (useAnim) {
+      group.scale.set(0.76, 0.08, 0.76);
+      group.position.set(anchorX, anchorY - 0.18, anchorZ);
+    }
+    dynamicOutpostGroup.add(group);
+    options?.onAssetMounted?.(group);
+    return entry;
+  }
+
+  function disposeOutpostEntry(entry: OutpostEntry): void {
+    dynamicOutpostGroup.remove(entry.group);
+    disposeObjectTree(entry.group);
+    if (entry.roadGroup) {
+      dynamicOutpostGroup.remove(entry.roadGroup);
+      disposeObjectTree(entry.roadGroup);
+    }
+    if (entry.occluderProxy) {
+      dynamicOutpostGroup.remove(entry.occluderProxy);
+      entry.occluderProxy.dispose();
+    }
+  }
+
+  function computeVillageTrophySig(v: WorldVillageSpec): string {
+    const theme = resolveEffectiveVillageTheme(v);
+    const trophyCount = Math.min(5, Math.max(0, v.completedObjectiveCount));
+    const dSig = v.districts.map((d) => `${d.x}:${d.z}:${d.radius}`).join(",");
+    return `${v.id}:${v.x}:${v.z}:${v.radius}:${v.gateAngle}:${v.tone}:${theme}:${v.overallTier}:${trophyCount}[${dSig}]`;
+  }
+
+  function buildVillageTrophyEntry(v: WorldVillageSpec, animateEntrance: boolean): VillageTrophyEntry | null {
+    const trophyCount = Math.min(5, Math.max(0, v.completedObjectiveCount));
+    const hasArch = (v.overallTier >= 3 || trophyCount >= 1) && assetRegistry.hasCustomModel("lantern-arch");
+    const hasStatue = (v.overallTier >= 5 || trophyCount >= 2) && assetRegistry.hasCustomModel("trophy-statue");
+    if (trophyCount === 0 && !hasArch && !hasStatue) return null;
+
+    const gy = getTerrainBaseHeight(v.x, v.z);
+    if (gy < 0.05) return null;
+
+    const sig = computeVillageTrophySig(v);
+    const theme = resolveEffectiveVillageTheme(v);
+    const toneHex = TONE_ROOF_HEX[v.tone];
+    const gateCos = Math.cos(v.gateAngle);
+    const gateSin = Math.sin(v.gateAngle);
+    const gateFaceYaw = Math.atan2(gateCos, gateSin);
+    const gateDist = v.radius - 0.25;
+    const perpX = -gateSin;
+    const perpZ = gateCos;
+    const gateHalfW = 1.95;
+
+    const anchorX = v.x + gateCos * gateDist;
+    const anchorZ = v.z + gateSin * gateDist;
+    const anchorY = getTerrainBaseHeight(anchorX, anchorZ);
+
+    const group = new Group();
+    group.name = `village-trophy:${v.id}`;
+    group.position.set(anchorX, anchorY, anchorZ);
+    const innerGroup = new Group();
+    innerGroup.position.set(-anchorX, -anchorY, -anchorZ);
+    group.add(innerGroup);
+
+    const b = createInstancedBucketBuilder();
+    const localColliders: CircleCollider[] = [];
+    const localClearZones: CircleCollider[] = [];
+    const localOccluders: CameraOccluder[] = [];
+    const localLampAnchors: Vector3[] = [];
+    const ownedMaterials: MeshStandardMaterial[] = [];
+
+    // 3c. 황금 업적 기념비 (completedObjectiveCount > 0, 최대 5기): 마을 진입로 좌우 정렬
+    for (let ti = 0; ti < trophyCount; ti += 1) {
+      const side = ti % 2 === 0 ? 1 : -1;
+      const rank = Math.floor(ti / 2);
+      const forwardDist = gateDist + 1.45 + rank * 1.15;
+      const lateralDist = gateHalfW + 1.25;
+      const tx = v.x + gateCos * forwardDist + perpX * lateralDist * side;
+      const tz = v.z + gateSin * forwardDist + perpZ * lateralDist * side;
+      const ty = getTerrainBaseHeight(tx, tz);
+      if (ty < 0.05) continue;
+
+      const monumentScale = 0.88 + Math.min(0.24, ti * 0.05);
+      b.withFrame(tx, ty, tz, gateFaceYaw, monumentScale, () => {
+        b.addBox(matStoneDark, [0, 0.10, 0], [0.68, 0.20, 0.68], undefined, { receiveShadow: true });
+        b.addBox(matMarble, [0, 0.28, 0], [0.52, 0.18, 0.52], undefined, { receiveShadow: true });
+        b.addCylinder(matBrass, [0, 0.88, 0], [0.30, 1.05, 0.30], undefined, { tapered: true, castShadow: true });
+        b.addTorus(matLanternGlass, [0, 1.40, 0], [0.32, 0.32, 0.32]);
+        b.addOctahedron(matAccentBase, [0, 1.64, 0], [0.28, 0.42, 0.28], undefined, { color: toneHex });
+      });
+      addContactShadow(b, tx, tz, 0.46 * monumentScale, 0.46 * monumentScale);
+      localClearZones.push({ x: tx, z: tz, r: 0.72 * monumentScale });
+    }
+
+    // 3d. 업적 해금 3D 마을 랜드마크 (lantern-arch.glb / trophy-statue.glb)
+    if (hasArch) {
+      const sideLat = Math.min(4.0, Math.max(2.9, v.radius * 0.38));
+      const archCandidates: readonly [number, number, number][] = [
+        [v.x + perpX * sideLat + gateCos * (gateDist * 0.52), v.z + perpZ * sideLat + gateSin * (gateDist * 0.52), gateFaceYaw - 0.36],
+        [v.x - perpX * sideLat + gateCos * (gateDist * 0.52), v.z - perpZ * sideLat + gateSin * (gateDist * 0.52), gateFaceYaw + 0.36],
+        [v.x + perpX * (gateHalfW + 2.25) + gateCos * (gateDist + 1.45), v.z + perpZ * (gateHalfW + 2.25) + gateSin * (gateDist + 1.45), gateFaceYaw - 0.28],
+        [v.x - perpX * (gateHalfW + 2.25) + gateCos * (gateDist + 1.45), v.z - perpZ * (gateHalfW + 2.25) + gateSin * (gateDist + 1.45), gateFaceYaw + 0.28],
+      ];
+      for (const [ax, az, aYaw] of archCandidates) {
+        const ay = getTerrainBaseHeight(ax, az);
+        if (ay < 0.05 || isInBrookChannel(ax, az, 1.4)) continue;
+        const hitsDistrict = v.districts.some((d) => Math.hypot(ax - d.x, az - d.z) < d.radius * 0.76 + 1.15);
+        if (hitsDistrict) continue;
+        const archGroup = new Group();
+        archGroup.position.set(ax, ay, az);
+        archGroup.rotation.y = aYaw;
+        const archTheme = theme;
+        assetRegistry.mountSlot({
+          slot: "lantern-arch",
+          container: archGroup,
+          targetHeight: 3.15,
+          mountFallback: () => {},
+          onMounted: (inst) => {
+            if (archTheme === "sakura") return;
+            const lightHex =
+              archTheme === "autumn"
+                ? 0xf2902e
+                : archTheme === "snow" || archTheme === "citadel"
+                  ? 0xe2f0fc
+                  : 0x90ce6a;
+            const midHex =
+              archTheme === "autumn"
+                ? 0xe0602c
+                : archTheme === "snow" || archTheme === "citadel"
+                  ? 0xcfe4f8
+                  : 0x76b858;
+            const clonedCache = new Map<string, MeshStandardMaterial>();
+            inst.root.traverse((child) => {
+              if (!(child instanceof Mesh)) return;
+              const remapMat = (m: unknown): unknown => {
+                if (!(m instanceof MeshStandardMaterial)) return m;
+                const lower = m.name.toLowerCase();
+                const isPetalMat =
+                  lower.includes("blossom")
+                  || lower.includes("petal")
+                  || lower.includes("sakura")
+                  || lower.includes("flower")
+                  || (m.color.r > 0.62 && m.color.r > m.color.g * 1.15 && m.color.b > 0.30);
+                if (!isPetalMat) return m;
+                let cloned = clonedCache.get(m.uuid);
+                if (!cloned) {
+                  cloned = m.clone();
+                  const isLight = lower.includes("light") || m.color.r > 0.92;
+                  cloned.color.setHex(isLight ? lightHex : midHex);
+                  markSharedMaterial(cloned);
+                  ownedMaterials.push(cloned);
+                  clonedCache.set(m.uuid, cloned);
+                }
+                return cloned;
+              };
+              if (Array.isArray(child.material)) {
+                child.material = child.material.map((m) => remapMat(m)) as typeof child.material;
+              } else {
+                child.material = remapMat(child.material) as typeof child.material;
+              }
+            });
+          },
+        });
+        innerGroup.add(archGroup);
+        addContactShadow(b, ax, az, 1.55, 0.72, aYaw);
+        localClearZones.push({ x: ax, z: az, r: 1.85 });
+        localLampAnchors.push(new Vector3(ax, ay + 2.35, az));
+        break;
+      }
+    }
+
+    if (hasStatue) {
+      const statueCandidates: readonly [number, number][] = [
+        [v.x - perpX * 2.35 - gateCos * 0.85, v.z - perpZ * 2.35 - gateSin * 0.85],
+        [v.x + perpX * 2.35 - gateCos * 0.85, v.z + perpZ * 2.35 - gateSin * 0.85],
+        [v.x - gateCos * 2.45, v.z - gateSin * 2.45],
+        [v.x + perpX * (gateHalfW + 1.65) + gateCos * (gateDist * 0.72), v.z + perpZ * (gateHalfW + 1.65) + gateSin * (gateDist * 0.72)],
+      ];
+      for (const [sx, sz] of statueCandidates) {
+        const sy = getTerrainBaseHeight(sx, sz);
+        if (sy < 0.05) continue;
+        const hitsDistrict = v.districts.some((d) => Math.hypot(sx - d.x, sz - d.z) < d.radius * 0.75 + 1.05);
+        if (hitsDistrict) continue;
+        const statueGroup = new Group();
+        statueGroup.position.set(sx, sy, sz);
+        statueGroup.rotation.y = gateFaceYaw;
+        assetRegistry.mountSlot({
+          slot: "trophy-statue",
+          container: statueGroup,
+          targetHeight: INSTANCED_SLOT_TARGET_HEIGHTS["trophy-statue"],
+          castShadow: true,
+          receiveShadow: true,
+          mountFallback: () => {},
+        });
+        innerGroup.add(statueGroup);
+        addContactShadow(b, sx, sz, 0.96, 0.96);
+        localClearZones.push({ x: sx, z: sz, r: 1.25 });
+        localColliders.push({ x: sx, z: sz, r: 0.72 });
+        localOccluders.push({ x: sx, z: sz, radius: 0.72, height: 2.45, minY: 0, kind: "prop" });
+        break;
+      }
+    }
+
+    const builtMonuments = b.build(`village-trophies:${v.id}`);
+    innerGroup.add(builtMonuments);
+
+    const occluderProxy = buildOccluderProxy(localOccluders, `trophy-occluder:${v.id}`);
+    if (occluderProxy) {
+      dynamicTrophyGroup.add(occluderProxy);
+    }
+
+    const useAnim = animateEntrance && !(options?.isReducedMotion?.() ?? false);
+    if (useAnim) {
+      group.scale.set(0.86, 0.16, 0.86);
+      group.position.set(anchorX, anchorY - 0.10, anchorZ);
+    }
+    dynamicTrophyGroup.add(group);
+    options?.onAssetMounted?.(group);
+
+    return {
+      villageId: v.id,
+      sig,
+      group,
+      anchorX,
+      anchorY,
+      anchorZ,
+      colliders: localColliders,
+      clearZones: localClearZones,
+      occluders: localOccluders,
+      occluderProxy,
+      streetlampAnchors: localLampAnchors,
+      ownedMaterials,
+      state: useAnim ? "entering" : "steady",
+      animT: useAnim ? 0 : 1,
+    };
+  }
+
+  function disposeVillageTrophyEntry(entry: VillageTrophyEntry): void {
+    dynamicTrophyGroup.remove(entry.group);
+    disposeObjectTree(entry.group);
+    if (entry.occluderProxy) {
+      dynamicTrophyGroup.remove(entry.occluderProxy);
+      entry.occluderProxy.dispose();
+    }
+    for (const mat of entry.ownedMaterials) {
+      mat.dispose();
+    }
+    entry.ownedMaterials.length = 0;
+  }
+
+  function collectDynamicClearZones(): CircleCollider[] {
+    const list: CircleCollider[] = [];
+    for (const entry of outpostEntries.values()) {
+      for (let i = 0; i < entry.clearZones.length; i += 1) list.push(entry.clearZones[i]!);
+      for (let i = 0; i < entry.colliders.length; i += 1) {
+        const c = entry.colliders[i]!;
+        list.push({ x: c.x, z: c.z, r: c.r + 0.24 });
+      }
+    }
+    for (const entry of villageTrophyEntries.values()) {
+      for (let i = 0; i < entry.clearZones.length; i += 1) list.push(entry.clearZones[i]!);
+      for (let i = 0; i < entry.colliders.length; i += 1) {
+        const c = entry.colliders[i]!;
+        list.push({ x: c.x, z: c.z, r: c.r + 0.24 });
+      }
+    }
+    return list;
+  }
+
+  function applyChunkVegetationMask(
+    chunks: readonly InstancedMesh[],
+    chunkFullCounts: Int32Array,
+    chunkPosXZ: readonly Float32Array[],
+    chunkBaseMatrices: readonly Float32Array[],
+    maskedChunks: Set<number>,
+    gridDim: number,
+    clearZones: readonly CircleCollider[],
+    extraPad: number,
+  ): void {
+    const chunkSpan = (WORLD_PLAY_RADIUS * 2) / gridDim;
+    const nextMasked = new Set<number>();
+    const affectedChunks = new Set<number>(maskedChunks);
+
+    for (let zi = 0; zi < clearZones.length; zi += 1) {
+      const z = clearZones[zi]!;
+      const r = z.r + extraPad;
+      const minCx = Math.max(0, Math.floor((z.x - r + WORLD_PLAY_RADIUS) / chunkSpan));
+      const maxCx = Math.min(gridDim - 1, Math.floor((z.x + r + WORLD_PLAY_RADIUS) / chunkSpan));
+      const minCz = Math.max(0, Math.floor((z.z - r + WORLD_PLAY_RADIUS) / chunkSpan));
+      const maxCz = Math.min(gridDim - 1, Math.floor((z.z + r + WORLD_PLAY_RADIUS) / chunkSpan));
+      for (let cz = minCz; cz <= maxCz; cz += 1) {
+        for (let cx = minCx; cx <= maxCx; cx += 1) {
+          const ci = cz * gridDim + cx;
+          nextMasked.add(ci);
+          affectedChunks.add(ci);
+        }
+      }
+    }
+
+    for (const ci of affectedChunks) {
+      const cnt = chunkFullCounts[ci]!;
+      if (cnt <= 0) continue;
+      const chunk = chunks[ci]!;
+      const baseArr = chunkBaseMatrices[ci]!;
+      const posArr = chunkPosXZ[ci]!;
+      const dstArr = chunk.instanceMatrix.array as Float32Array;
+      const len = cnt * 16;
+      if (baseArr.length < len) continue;
+      dstArr.set(baseArr.subarray(0, len), 0);
+
+      if (nextMasked.has(ci) && clearZones.length > 0) {
+        const cMinX = -WORLD_PLAY_RADIUS + (ci % gridDim) * chunkSpan;
+        const cMaxX = cMinX + chunkSpan;
+        const cMinZ = -WORLD_PLAY_RADIUS + Math.floor(ci / gridDim) * chunkSpan;
+        const cMaxZ = cMinZ + chunkSpan;
+        const localZones: CircleCollider[] = [];
+        for (let zi = 0; zi < clearZones.length; zi += 1) {
+          const z = clearZones[zi]!;
+          const r = z.r + extraPad;
+          if (z.x + r >= cMinX && z.x - r <= cMaxX && z.z + r >= cMinZ && z.z - r <= cMaxZ) {
+            localZones.push(z);
+          }
+        }
+        if (localZones.length > 0) {
+          for (let i = 0; i < cnt; i += 1) {
+            const px = posArr[i * 2]!;
+            const pz = posArr[i * 2 + 1]!;
+            let blocked = false;
+            for (let zi = 0; zi < localZones.length; zi += 1) {
+              const z = localZones[zi]!;
+              const dx = px - z.x;
+              const dz = pz - z.z;
+              const rr = z.r + extraPad;
+              if (dx * dx + dz * dz < rr * rr) {
+                blocked = true;
+                break;
+              }
+            }
+            if (blocked) {
+              const off = i * 16;
+              dstArr[off] = 0; dstArr[off + 1] = 0; dstArr[off + 2] = 0;
+              dstArr[off + 4] = 0; dstArr[off + 5] = 0; dstArr[off + 6] = 0;
+              dstArr[off + 8] = 0; dstArr[off + 9] = 0; dstArr[off + 10] = 0;
+            }
+          }
+        }
+      }
+      chunk.instanceMatrix.needsUpdate = true;
+    }
+
+    maskedChunks.clear();
+    for (const ci of nextMasked) maskedChunks.add(ci);
+  }
+
+  function applyDynamicVegetationMasks(): void {
+    const clearZones = collectDynamicClearZones();
+    applyChunkVegetationMask(
+      grassChunks,
+      grassChunkFullCounts,
+      grassChunkPosXZ,
+      grassChunkBaseMatrices,
+      grassMaskedChunks,
+      GRASS_CHUNK_GRID,
+      clearZones,
+      0.16,
+    );
+    applyChunkVegetationMask(
+      flowerChunks,
+      flowerChunkFullCounts,
+      flowerChunkPosXZ,
+      flowerChunkBaseMatrices,
+      flowerMaskedChunks,
+      FLOWER_CHUNK_GRID,
+      clearZones,
+      0.20,
+    );
+  }
+
+  function hideOverlappingStaticPropsForMesh(mesh: InstancedMesh): void {
+    if (outpostEntries.size === 0) return;
+    const count = mesh.count;
+    if (count <= 0) return;
+    let savedMap = hiddenStaticPropMatrices.get(mesh);
+    let dirty = false;
+    for (let i = 0; i < count; i += 1) {
+      if (savedMap?.has(i)) continue;
+      mesh.getMatrixAt(i, tmpHideMat);
+      const px = tmpHideMat.elements[12]!;
+      const pz = tmpHideMat.elements[14]!;
+      let insideOutpost = false;
+      for (const entry of outpostEntries.values()) {
+        const dx = px - entry.anchorX;
+        const dz = pz - entry.anchorZ;
+        if (dx * dx + dz * dz < 6.2 * 6.2) {
+          insideOutpost = true;
+          break;
+        }
+      }
+      if (insideOutpost) {
+        if (!savedMap) {
+          savedMap = new Map();
+          hiddenStaticPropMatrices.set(mesh, savedMap);
+        }
+        savedMap.set(i, new Float32Array(tmpHideMat.elements));
+        mesh.setMatrixAt(i, tmpHideZeroMat);
+        dirty = true;
+      }
+    }
+    if (dirty) mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  function syncOutpostStaticPropHiding(): void {
+    // 1) 더 이상 캠프와 겹치지 않는 정적 GLB 인스턴스 복원
+    for (const [mesh, savedMap] of [...hiddenStaticPropMatrices.entries()]) {
+      let dirty = false;
+      for (const [idx, origElements] of [...savedMap.entries()]) {
+        const px = origElements[12]!;
+        const pz = origElements[14]!;
+        let stillBlocked = false;
+        for (const entry of outpostEntries.values()) {
+          const dx = px - entry.anchorX;
+          const dz = pz - entry.anchorZ;
+          if (dx * dx + dz * dz < 6.2 * 6.2) {
+            stillBlocked = true;
+            break;
+          }
+        }
+        if (!stillBlocked) {
+          tmpHideMat.fromArray(origElements);
+          mesh.setMatrixAt(idx, tmpHideMat);
+          savedMap.delete(idx);
+          dirty = true;
+        }
+      }
+      if (dirty) mesh.instanceMatrix.needsUpdate = true;
+      if (savedMap.size === 0) hiddenStaticPropMatrices.delete(mesh);
+    }
+
+    // 2) 활성 캠프와 겹치는 정적 GLB(수목·소품)만 국소 숨김
+    if (outpostEntries.size === 0) return;
+    for (let i = 0; i < lodInstancedMeshes.length; i += 1) {
+      const lodEntry = lodInstancedMeshes[i]!;
+      if (lodEntry.category === "structure") continue;
+      let nearAny = false;
+      for (const op of outpostEntries.values()) {
+        const dx = lodEntry.cx - op.anchorX;
+        const dz = lodEntry.cz - op.anchorZ;
+        const r = lodEntry.radius + 7.0;
+        if (dx * dx + dz * dz <= r * r) {
+          nearAny = true;
+          break;
+        }
+      }
+      if (nearAny) {
+        hideOverlappingStaticPropsForMesh(lodEntry.mesh);
+      }
+    }
+  }
+
+  function rebuildMergedDynamicState(): void {
+    const dynamicColliders: CircleCollider[] = [];
+    colliders = [...staticColliders];
+    cameraOccluders = [...staticCameraOccluders];
+    cameraOccluderObjects = [...staticCameraOccluderObjects];
+    streetlampAnchors.length = 0;
+    for (let i = 0; i < staticStreetlampAnchors.length; i += 1) {
+      streetlampAnchors.push(staticStreetlampAnchors[i]!);
+    }
+    animatedBanners = [...staticAnimatedBanners];
+
+    for (const entry of outpostEntries.values()) {
+      if (entry.state !== "exiting") {
+        for (let i = 0; i < entry.colliders.length; i += 1) {
+          const c = entry.colliders[i]!;
+          colliders.push(c);
+          dynamicColliders.push(c);
+        }
+        for (let i = 0; i < entry.occluders.length; i += 1) {
+          cameraOccluders.push(entry.occluders[i]!);
+        }
+        if (entry.occluderProxy) {
+          cameraOccluderObjects.push(entry.occluderProxy);
+        }
+      }
+      for (let i = 0; i < entry.banners.length; i += 1) {
+        if (animatedBanners.length < MAX_ANIM_BANNERS) {
+          animatedBanners.push(entry.banners[i]!);
+        }
+      }
+    }
+
+    for (const entry of villageTrophyEntries.values()) {
+      for (let i = 0; i < entry.colliders.length; i += 1) {
+        const c = entry.colliders[i]!;
+        colliders.push(c);
+        dynamicColliders.push(c);
+      }
+      for (let i = 0; i < entry.occluders.length; i += 1) {
+        cameraOccluders.push(entry.occluders[i]!);
+      }
+      if (entry.occluderProxy) {
+        cameraOccluderObjects.push(entry.occluderProxy);
+      }
+      for (let i = 0; i < entry.streetlampAnchors.length; i += 1) {
+        streetlampAnchors.push(entry.streetlampAnchors[i]!);
+      }
+    }
+
+    navGrid.applyDynamicColliders(dynamicColliders, (x, z) => getBridgeDeckHeight(x, z) !== null);
+
+    const tmpInstColor = new Color();
+    bannerInstanced.count = animatedBanners.length;
+    for (let i = 0; i < animatedBanners.length; i += 1) {
+      tmpInstColor.setHex(animatedBanners[i]!.colorHex);
+      bannerInstanced.setColorAt(i, tmpInstColor);
+    }
+    if (bannerInstanced.instanceColor) bannerInstanced.instanceColor.needsUpdate = true;
+
+    applyDynamicVegetationMasks();
+    syncOutpostStaticPropHiding();
+  }
+
+  function syncOutposts(
+    outpostZones: readonly WorldZoneSpec[],
+    villages: readonly WorldVillageSpec[],
+    skipEntranceAnim: boolean,
+  ): boolean {
+    let changed = false;
+    const nextById = new Map<string, WorldZoneSpec>();
+    for (let i = 0; i < outpostZones.length; i += 1) {
+      const z = outpostZones[i]!;
+      nextById.set(z.id, z);
+    }
+
+    const reducedMotion = options?.isReducedMotion?.() ?? false;
+
+    // 1) 사라진 캠프는 부드러운 퇴장 연출로 전환(감소 모션 시 즉시 제거)
+    for (const [id, entry] of [...outpostEntries.entries()]) {
+      if (!nextById.has(id)) {
+        if (!outpostLayerPrimed || skipEntranceAnim || reducedMotion) {
+          disposeOutpostEntry(entry);
+          outpostEntries.delete(id);
+          changed = true;
+        } else if (entry.state !== "exiting") {
+          entry.state = "exiting";
+          entry.animT = 0;
+          changed = true;
+        }
+      }
+    }
+
+    // 2) 신규·변경 캠프만 증분 생성
+    for (const [id, zone] of nextById) {
+      const ownerVillage = zone.commodoreId ? villages.find((v) => v.commodoreId === zone.commodoreId) : undefined;
+      const nextSig = computeOutpostSig(zone, ownerVillage);
+      const existing = outpostEntries.get(id);
+      if (existing && existing.sig === nextSig) {
+        if (existing.state === "exiting") {
+          existing.state = "entering";
+          existing.animT = Math.max(0, 1 - existing.animT);
+          changed = true;
+        }
+        continue;
+      }
+      if (existing) {
+        disposeOutpostEntry(existing);
+        outpostEntries.delete(id);
+      }
+      const animateEntrance = outpostLayerPrimed && !skipEntranceAnim && !existing;
+      const created = buildOutpostEntry(zone, villages, animateEntrance);
+      outpostEntries.set(id, created);
+      changed = true;
+    }
+
+    outpostLayerPrimed = true;
+    return changed;
+  }
+
+  function syncVillageTrophies(villages: readonly WorldVillageSpec[], skipEntranceAnim: boolean): boolean {
+    let changed = false;
+    const activeIds = new Set<string>();
+
+    for (let i = 0; i < villages.length; i += 1) {
+      const v = villages[i]!;
+      activeIds.add(v.id);
+      const nextSig = computeVillageTrophySig(v);
+      const existing = villageTrophyEntries.get(v.id);
+      if (existing && existing.sig === nextSig) continue;
+
+      if (existing) {
+        disposeVillageTrophyEntry(existing);
+        villageTrophyEntries.delete(v.id);
+        changed = true;
+      }
+      const animateEntrance = trophyLayerPrimed && !skipEntranceAnim;
+      const built = buildVillageTrophyEntry(v, animateEntrance);
+      if (built) {
+        villageTrophyEntries.set(v.id, built);
+        changed = true;
+      }
+    }
+
+    for (const [vid, entry] of [...villageTrophyEntries.entries()]) {
+      if (!activeIds.has(vid)) {
+        disposeVillageTrophyEntry(entry);
+        villageTrophyEntries.delete(vid);
+        changed = true;
+      }
+    }
+
+    trophyLayerPrimed = true;
+    return changed;
+  }
+
+  function stepDynamicLayerAnimations(dt: number): void {
+    const ENTER_DUR = 0.55;
+    const EXIT_DUR = 0.40;
+    let removedAny = false;
+
+    for (const [id, entry] of [...outpostEntries.entries()]) {
+      if (entry.state === "entering") {
+        entry.animT = Math.min(1, entry.animT + dt / ENTER_DUR);
+        const t = entry.animT;
+        const easeOut = 1 - Math.pow(1 - t, 3);
+        const subtleSettle = Math.sin(t * Math.PI) * 0.03;
+        entry.currentScaleXZ = 0.76 + (1 - 0.76) * easeOut + subtleSettle * 0.4;
+        entry.currentScaleY = 0.08 + (1 - 0.08) * easeOut + subtleSettle;
+        entry.currentOffsetY = -0.18 * (1 - easeOut);
+        if (entry.animT >= 1) {
+          entry.state = "steady";
+          entry.currentScaleXZ = 1;
+          entry.currentScaleY = 1;
+          entry.currentOffsetY = 0;
+        }
+        entry.group.scale.set(entry.currentScaleXZ, entry.currentScaleY, entry.currentScaleXZ);
+        entry.group.position.set(entry.anchorX, entry.anchorY + entry.currentOffsetY, entry.anchorZ);
+      } else if (entry.state === "exiting") {
+        entry.animT = Math.min(1, entry.animT + dt / EXIT_DUR);
+        const t = entry.animT;
+        const easeIn = t * t * t;
+        entry.currentScaleXZ = 1 - (1 - 0.76) * easeIn;
+        entry.currentScaleY = Math.max(0.02, 1 - 0.96 * easeIn);
+        entry.currentOffsetY = -0.20 * easeIn;
+        entry.group.scale.set(entry.currentScaleXZ, entry.currentScaleY, entry.currentScaleXZ);
+        entry.group.position.set(entry.anchorX, entry.anchorY + entry.currentOffsetY, entry.anchorZ);
+        if (entry.animT >= 1) {
+          disposeOutpostEntry(entry);
+          outpostEntries.delete(id);
+          removedAny = true;
+        }
+      }
+    }
+
+    for (const entry of villageTrophyEntries.values()) {
+      if (entry.state === "entering") {
+        entry.animT = Math.min(1, entry.animT + dt / ENTER_DUR);
+        const easeOut = 1 - Math.pow(1 - entry.animT, 3);
+        const sXZ = 0.86 + 0.14 * easeOut;
+        const sY = 0.16 + 0.84 * easeOut;
+        const offY = -0.10 * (1 - easeOut);
+        if (entry.animT >= 1) {
+          entry.state = "steady";
+          entry.group.scale.set(1, 1, 1);
+          entry.group.position.set(entry.anchorX, entry.anchorY, entry.anchorZ);
+        } else {
+          entry.group.scale.set(sXZ, sY, sXZ);
+          entry.group.position.set(entry.anchorX, entry.anchorY + offY, entry.anchorZ);
+        }
+      }
+    }
+
+    if (removedAny) {
+      rebuildMergedDynamicState();
+    }
   }
 
   function applyHighlightMesh(mesh: Mesh, mat: ShaderMaterial, district: WorldDistrictSpec | null): void {
@@ -7174,6 +8025,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     districtHitGroup.clear();
     dynamicWorldGroup.add(districtHitGroup);
     lodInstancedMeshes.length = 0;
+    hiddenStaticPropMatrices.clear();
     streetlampAnchors.length = 0;
     lampGroundAnchors.length = 0;
     campfireGroundAnchors.length = 0;
@@ -7344,7 +8196,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       pushScenicLoopLeg(eastOuterSouth.x, eastOuterSouth.z, westOuterSouth.x, westOuterSouth.z, 21, true);
     }
     for (const zSpec of zones) {
-      if (zSpec.kind === "plaza" || zSpec.kind === "village") continue;
+      if (zSpec.kind === "plaza" || zSpec.kind === "village" || zSpec.kind === "outpost") continue;
       if (zSpec.kind === "garden") {
         roadSegments.push({
           ax: eastSouth.x,
@@ -7355,29 +8207,6 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           curveAmp: 0.45,
           curvePhase: 0.3,
         });
-      } else if (zSpec.kind === "outpost") {
-        const ownerVillage = zSpec.commodoreId ? villages.find((v) => v.commodoreId === zSpec.commodoreId) : undefined;
-        if (ownerVillage) {
-          roadSegments.push({
-            ax: ownerVillage.x,
-            az: ownerVillage.z,
-            bx: zSpec.x,
-            bz: zSpec.z,
-            width: 1.15,
-            curveAmp: 0.35,
-            curvePhase: 0.5,
-          });
-        } else {
-          roadSegments.push({
-            ax: 0,
-            az: -1.2,
-            bx: zSpec.x * 0.92,
-            bz: zSpec.z * 0.92,
-            width: 1.25,
-            curveAmp: 0.55,
-            curvePhase: -0.4,
-          });
-        }
       }
     }
 
@@ -7551,7 +8380,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       buildVillage(bucketBuilder, worldEpochGroup, v);
     }
     for (const zSpec of zones) {
-      if (zSpec.kind === "village" || zSpec.kind === "plaza") continue;
+      if (zSpec.kind === "village" || zSpec.kind === "plaza" || zSpec.kind === "outpost") continue;
       buildZoneStructures(bucketBuilder, worldEpochGroup, zSpec);
     }
 
@@ -8596,6 +9425,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
               radius: Number(m.userData["chunkRadius"] ?? 32),
               baseCastShadow: Boolean(m.userData["baseCastShadow"]),
             });
+            if (lodCategory !== "structure") {
+              hideOverlappingStaticPropsForMesh(m);
+            }
           }
           lastLodCamX = Number.NaN;
         },
@@ -8683,6 +9515,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     ];
     const chunkCounts = new Int32Array(GRASS_CHUNK_COUNT);
     const chunkSpan = (WORLD_PLAY_RADIUS * 2) / GRASS_CHUNK_GRID;
+    const tempGrassPosXZ: number[][] = Array.from({ length: GRASS_CHUNK_COUNT }, () => []);
+    grassMaskedChunks.clear();
     let gCount = 0;
     const INNER_GRASS_QUOTA = 6000;
     for (let attempt = 0; attempt < MAX_GRASS * 3 && gCount < MAX_GRASS; attempt += 1) {
@@ -8726,6 +9560,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const chunk = grassChunks[cIdx]!;
       chunk.setMatrixAt(curInChunk, dummy.matrix);
       chunk.setColorAt(curInChunk, grassColors[attempt % grassColors.length]!);
+      tempGrassPosXZ[cIdx]!.push(gx, gz);
       chunkCounts[cIdx] = curInChunk + 1;
       gCount += 1;
     }
@@ -8733,6 +9568,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const chunk = grassChunks[ci]!;
       const cnt = chunkCounts[ci]!;
       grassChunkFullCounts[ci] = cnt;
+      grassChunkPosXZ[ci] = new Float32Array(tempGrassPosXZ[ci]!);
+      grassChunkBaseMatrices[ci] = cnt > 0
+        ? new Float32Array((chunk.instanceMatrix.array as Float32Array).subarray(0, cnt * 16))
+        : new Float32Array(0);
       const gxCell = ci % GRASS_CHUNK_GRID;
       const gzCell = Math.floor(ci / GRASS_CHUNK_GRID);
       grassChunkCentersX[ci] = -WORLD_PLAY_RADIUS + (gxCell + 0.5) * chunkSpan;
@@ -8754,6 +9593,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     ];
     const flowerChunkCounts = new Int32Array(FLOWER_CHUNK_COUNT);
     const flowerChunkSpan = (WORLD_PLAY_RADIUS * 2) / FLOWER_CHUNK_GRID;
+    const tempFlowerPosXZ: number[][] = Array.from({ length: FLOWER_CHUNK_COUNT }, () => []);
+    flowerMaskedChunks.clear();
     let fCount = 0;
     const placeFlower = (fx: number, fz: number, fy: number, sc: number, color: Color): boolean => {
       const cx = Math.max(0, Math.min(FLOWER_CHUNK_GRID - 1, Math.floor((fx + WORLD_PLAY_RADIUS) / flowerChunkSpan)));
@@ -8768,6 +9609,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const fChunk = flowerChunks[cIdx]!;
       fChunk.setMatrixAt(cur, dummy.matrix);
       fChunk.setColorAt(cur, color);
+      tempFlowerPosXZ[cIdx]!.push(fx, fz);
       flowerChunkCounts[cIdx] = cur + 1;
       fCount += 1;
       return true;
@@ -8818,6 +9660,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const fChunk = flowerChunks[ci]!;
       const cnt = flowerChunkCounts[ci]!;
       flowerChunkFullCounts[ci] = cnt;
+      flowerChunkPosXZ[ci] = new Float32Array(tempFlowerPosXZ[ci]!);
+      flowerChunkBaseMatrices[ci] = cnt > 0
+        ? new Float32Array((fChunk.instanceMatrix.array as Float32Array).subarray(0, cnt * 16))
+        : new Float32Array(0);
       const fxCell = ci % FLOWER_CHUNK_GRID;
       const fzCell = Math.floor(ci / FLOWER_CHUNK_GRID);
       flowerChunkCentersX[ci] = -WORLD_PLAY_RADIUS + (fxCell + 0.5) * flowerChunkSpan;
@@ -8828,6 +9674,11 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       if (fChunk.instanceColor) fChunk.instanceColor.needsUpdate = true;
       if (cnt > 0) fChunk.computeBoundingSphere();
     }
+    staticColliders = [...colliders];
+    staticCameraOccluders = [...cameraOccluders];
+    staticCameraOccluderObjects = [...cameraOccluderObjects];
+    staticAnimatedBanners = [...animatedBanners];
+    staticStreetlampAnchors = [...streetlampAnchors];
     lastLodCamX = Number.NaN;
   }
 
@@ -9165,22 +10016,27 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     campfireGroundAnchors,
     windowGroundAnchors,
     syncZones(zones, villages = []) {
-      const zoneSig = zones
+      const staticZones = zones.filter((z) => z.kind !== "outpost");
+      const outpostZones = zones.filter((z) => z.kind === "outpost");
+      const zoneSig = staticZones
         .filter((z) => z.kind !== "village")
         .map((z) => `${z.id}:${z.kind}:${z.x}:${z.z}:${z.roofTone}`)
         .join("|");
+      // outpost 및 completedObjectiveCount(업적 기념비)는 증분 레이어로 분리해
+      // 목표 생성·완료 시 전체 176m 월드 리빌드를 건너뛴다.
+      // 사령관 추가/삭제, 구역 변경, 티어 변화, 바이옴·랜드마크·루틴 변화는 그대로 정적 시그니처에 남아 즉시 리빌드한다.
       const villageSig = villages
         .map(
           (v) =>
-            `${v.id}:${v.label}:${v.x}:${v.z}:${v.radius}:${v.tone}:${v.biome}:${v.landmark ?? "default"}:${v.emblem ?? "star"}:${v.overallTier}:${(v.routineTotalCount ?? v.routineCount) > 0 ? 1 : 0}:${Math.min(5, v.completedObjectiveCount)}[`
+            `${v.id}:${v.label}:${v.x}:${v.z}:${v.radius}:${v.tone}:${v.biome}:${v.landmark ?? "default"}:${v.emblem ?? "star"}:${v.overallTier}:${(v.routineTotalCount ?? v.routineCount) > 0 ? 1 : 0}[`
             + v.districts.map((d) => `${d.id}:${d.tier}:${d.styleVariant ?? 0}:${d.x}:${d.z}:${d.radius}`).join(",")
             + "]",
         )
         .join("|");
       const sig = `${zoneSig}||${villageSig}`;
-      let rebuilt = false;
+      let staticRebuilt = false;
       if (sig !== currentSignature) {
-        rebuilt = true;
+        staticRebuilt = true;
         // 기존 구역 중 Tier 상승 또는 건축 양식 변경이 발생한 지점에 황금 별빛 축하 파티클 발사
         const celebrationTargets: { x: number; z: number; radius: number }[] = [];
         if (prevDistrictVisuals.size > 0) {
@@ -9206,17 +10062,25 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         }
 
         currentSignature = sig;
-        rebuildWorld(zones, villages);
-        navGrid.bake(colliders, isWaterBlocked, (x, z) => getBridgeDeckHeight(x, z) !== null, WORLD_PLAY_RADIUS);
+        rebuildWorld(staticZones, villages);
+        navGrid.bake(staticColliders, isWaterBlocked, (x, z) => getBridgeDeckHeight(x, z) !== null, WORLD_PLAY_RADIUS);
 
         for (let ci = 0; ci < celebrationTargets.length; ci += 1) {
           const ct = celebrationTargets[ci]!;
           triggerDistrictCelebration(ct.x, getTerrainBaseHeight(ct.x, ct.z), ct.z, ct.radius);
         }
       }
+
+      currentZones = zones;
+      currentVillages = villages;
+      const outpostsChanged = syncOutposts(outpostZones, villages, staticRebuilt);
+      const trophiesChanged = syncVillageTrophies(villages, staticRebuilt);
+      if (staticRebuilt || outpostsChanged || trophiesChanged) {
+        rebuildMergedDynamicState();
+      }
       // 작업/질문/경보 상태는 지형·건물 리빌드 없이 경량 비콘 & 에미터만 즉시 갱신한다.
       syncLiveVillageStates(villages);
-      return rebuilt;
+      return staticRebuilt || outpostsChanged || trophiesChanged;
     },
     setDistrictHighlight(hovered, selected) {
       lastHoveredDistrict = hovered;
@@ -9578,15 +10442,31 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         flameEmberInst.instanceMatrix.needsUpdate = true;
       }
 
-      // 깃발 바람 물결 (InstancedMesh — 버텍스 천 파동 + 잔잔한 깃대 선회)
+      // 증분 캠프·업적 기념비 등장/퇴장 연출 진행
+      stepDynamicLayerAnimations(dt);
+
+      // 깃발 바람 물결 (InstancedMesh — 버텍스 천 파동 + 잔잔한 깃대 선회 + 캠프 등퇴장 연동)
       bannerClothTimeUniform.value = elapsed;
       if (animatedBanners.length > 0) {
         for (let i = 0; i < animatedBanners.length; i += 1) {
           const bm = animatedBanners[i]!;
-          animPos.set(bm.x, bm.y, bm.z);
-          animEuler.set(0, bm.baseRotY + Math.sin(elapsed * 2.3 + bm.phase) * 0.09, 0);
-          animQuat.setFromEuler(animEuler);
-          animScale.set(bm.width, bm.height, 1);
+          const op = bm.outpostId ? outpostEntries.get(bm.outpostId) : undefined;
+          if (op && op.state !== "steady") {
+            const sxz = op.currentScaleXZ;
+            const sy = op.currentScaleY;
+            const bx = op.anchorX + (bm.x - op.anchorX) * sxz;
+            const by = op.anchorY + op.currentOffsetY + (bm.y - op.anchorY) * sy;
+            const bz = op.anchorZ + (bm.z - op.anchorZ) * sxz;
+            animPos.set(bx, by, bz);
+            animEuler.set(0, bm.baseRotY + Math.sin(elapsed * 2.3 + bm.phase) * 0.09, 0);
+            animQuat.setFromEuler(animEuler);
+            animScale.set(bm.width * sxz, bm.height * sy, 1);
+          } else {
+            animPos.set(bm.x, bm.y, bm.z);
+            animEuler.set(0, bm.baseRotY + Math.sin(elapsed * 2.3 + bm.phase) * 0.09, 0);
+            animQuat.setFromEuler(animEuler);
+            animScale.set(bm.width, bm.height, 1);
+          }
           animMat.compose(animPos, animQuat, animScale);
           bannerInstanced.setMatrixAt(i, animMat);
         }
@@ -10321,7 +11201,18 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     },
     dispose() {
       disposed = true;
+      for (const entry of outpostEntries.values()) {
+        disposeOutpostEntry(entry);
+      }
+      outpostEntries.clear();
+      for (const entry of villageTrophyEntries.values()) {
+        disposeVillageTrophyEntry(entry);
+      }
+      villageTrophyEntries.clear();
+      hiddenStaticPropMatrices.clear();
       disposeDynamicSignResources();
+      disposeObjectTree(dynamicOutpostGroup);
+      disposeObjectTree(dynamicTrophyGroup);
       disposeObjectTree(dynamicWorldGroup);
       disposeObjectTree(ecosystemButterflyGroup);
       disposeObjectTree(ecosystemKoiGroup);

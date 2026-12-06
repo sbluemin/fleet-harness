@@ -28,6 +28,11 @@ export interface WorldNavGrid {
     isOnBridge: (x: number, z: number) => boolean,
     playRadius: number,
   ): void;
+  /** 정적 베이크 결과를 유지한 채 동적 콜라이더(목표 캠프·기념비 등) 영향 셀만 국소 갱신한다. */
+  applyDynamicColliders(
+    dynamicColliders: readonly NavColliderCircle[],
+    isOnBridge: (x: number, z: number) => boolean,
+  ): void;
   /** 좌표가 이동 가능한 셀인지(및 최소 여유도 `minClearance`: 1=통과가능, 2=여유공간) 판별한다. */
   isOpen(x: number, z: number, minClearance?: number): boolean;
   /** 막히거나 좁은 포켓 좌표를 가장 가까운 열린 셀로 스냅한다 (0-GC 출력 객체 사용 가능). */
@@ -58,6 +63,10 @@ export function createWorldNavGrid(): WorldNavGrid {
   const clearance = new Uint8Array(CELL_COUNT);
   // 통과 비용 가중치 (0 = blocked, 10 = 넓은 길, 18 = 보통, 56 = 좁은 벽 인접 틈)
   const cellCost = new Uint8Array(CELL_COUNT);
+  // 정적 월드 베이크 스냅샷 (동적 캠프·기념비 추가/제거 시 O(localArea) 국소 복원·갱신용)
+  const baseClearance = new Uint8Array(CELL_COUNT);
+  const baseCellCost = new Uint8Array(CELL_COUNT);
+  let prevDynamicBounds: { minGx: number; maxGx: number; minGz: number; maxGz: number }[] = [];
   let baked = false;
 
   // 0-GC A* 재사용 버퍼
@@ -193,7 +202,127 @@ export function createWorldNavGrid(): WorldNavGrid {
         }
       }
     }
+    baseClearance.set(clearance);
+    baseCellCost.set(cellCost);
+    prevDynamicBounds = [];
     baked = true;
+  }
+
+  function applyDynamicColliders(
+    dynamicColliders: readonly NavColliderCircle[],
+    isOnBridge: (x: number, z: number) => boolean,
+  ): void {
+    if (!baked) return;
+
+    // 1) 이전 동적 콜라이더가 덮었던 국소 박스만 정적 스냅샷에서 복원
+    for (let bi = 0; bi < prevDynamicBounds.length; bi += 1) {
+      const b = prevDynamicBounds[bi]!;
+      for (let gz = b.minGz; gz <= b.maxGz; gz += 1) {
+        const rowOff = gz * GRID_DIM;
+        for (let gx = b.minGx; gx <= b.maxGx; gx += 1) {
+          const idx = rowOff + gx;
+          clearance[idx] = baseClearance[idx]!;
+          cellCost[idx] = baseCellCost[idx]!;
+        }
+      }
+    }
+
+    if (dynamicColliders.length === 0) {
+      prevDynamicBounds = [];
+      return;
+    }
+
+    // 2) 새 동적 콜라이더 래스터화 및 2칸 확장 여유도 갱신 영역 수집
+    const nextBounds: { minGx: number; maxGx: number; minGz: number; maxGz: number }[] = [];
+    for (let i = 0; i < dynamicColliders.length; i += 1) {
+      const col = dynamicColliders[i]!;
+      const effR = col.r + NPC_NAV_RADIUS;
+      const effR2 = effR * effR;
+      const minGx = Math.max(0, Math.floor((col.x - effR + HALF_EXTENT) / CELL_SIZE));
+      const maxGx = Math.min(GRID_DIM - 1, Math.floor((col.x + effR + HALF_EXTENT) / CELL_SIZE));
+      const minGz = Math.max(0, Math.floor((col.z - effR + HALF_EXTENT) / CELL_SIZE));
+      const maxGz = Math.min(GRID_DIM - 1, Math.floor((col.z + effR + HALF_EXTENT) / CELL_SIZE));
+      for (let gz = minGz; gz <= maxGz; gz += 1) {
+        const dz = gridToWorld(gz) - col.z;
+        const dz2 = dz * dz;
+        const rowOff = gz * GRID_DIM;
+        for (let gx = minGx; gx <= maxGx; gx += 1) {
+          const dx = gridToWorld(gx) - col.x;
+          if (dx * dx + dz2 <= effR2) {
+            const idx = rowOff + gx;
+            clearance[idx] = 0;
+            cellCost[idx] = 0;
+          }
+        }
+      }
+      nextBounds.push({
+        minGx: Math.max(1, minGx - 2),
+        maxGx: Math.min(GRID_DIM - 2, maxGx + 2),
+        minGz: Math.max(1, minGz - 2),
+        maxGz: Math.min(GRID_DIM - 2, maxGz + 2),
+      });
+    }
+
+    // 3) 국소 2-패스 여유도 & 통과 비용 갱신
+    for (let bi = 0; bi < nextBounds.length; bi += 1) {
+      const b = nextBounds[bi]!;
+      for (let gz = b.minGz; gz <= b.maxGz; gz += 1) {
+        const rowOff = gz * GRID_DIM;
+        for (let gx = b.minGx; gx <= b.maxGx; gx += 1) {
+          const idx = rowOff + gx;
+          if (clearance[idx] === 0) continue;
+          if (
+            clearance[idx - 1] === 0
+            || clearance[idx + 1] === 0
+            || clearance[idx - GRID_DIM] === 0
+            || clearance[idx + GRID_DIM] === 0
+            || clearance[idx - GRID_DIM - 1] === 0
+            || clearance[idx - GRID_DIM + 1] === 0
+            || clearance[idx + GRID_DIM - 1] === 0
+            || clearance[idx + GRID_DIM + 1] === 0
+          ) {
+            clearance[idx] = 1;
+          }
+        }
+      }
+    }
+    for (let bi = 0; bi < nextBounds.length; bi += 1) {
+      const b = nextBounds[bi]!;
+      for (let gz = b.minGz; gz <= b.maxGz; gz += 1) {
+        const wz = gridToWorld(gz);
+        const rowOff = gz * GRID_DIM;
+        for (let gx = b.minGx; gx <= b.maxGx; gx += 1) {
+          const idx = rowOff + gx;
+          let c = clearance[idx]!;
+          if (c === 3 && (
+            clearance[idx - 1] === 1
+            || clearance[idx + 1] === 1
+            || clearance[idx - GRID_DIM] === 1
+            || clearance[idx + GRID_DIM] === 1
+          )) {
+            c = 2;
+            clearance[idx] = 2;
+          }
+          if (c === 0) {
+            cellCost[idx] = 0;
+          } else if (c === 1) {
+            const wx = gridToWorld(gx);
+            if (isOnBridge(wx, wz)) {
+              clearance[idx] = 2;
+              cellCost[idx] = 11;
+            } else {
+              cellCost[idx] = 56;
+            }
+          } else if (c === 2) {
+            cellCost[idx] = 17;
+          } else {
+            cellCost[idx] = 10;
+          }
+        }
+      }
+    }
+
+    prevDynamicBounds = nextBounds;
   }
 
   function isOpen(x: number, z: number, minClearance = 1): boolean {
@@ -470,6 +599,7 @@ export function createWorldNavGrid(): WorldNavGrid {
 
   return {
     bake,
+    applyDynamicColliders,
     isOpen,
     snapToOpen,
     hasLineOfSight,
