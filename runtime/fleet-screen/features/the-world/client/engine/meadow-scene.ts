@@ -59,6 +59,7 @@ import {
 import { PLAZA_LAYOUT } from "./plaza-layout.js";
 import type { WindowGroundGlowAnchor } from "./sky-and-lighting.js";
 import { applyPainterlyClothShader, createFlagClothGeometry } from "./world-prop-geometry.js";
+import { createProceduralLanternArch, type ProceduralLanternArchHandle } from "./lantern-arch-prop.js";
 import {
   createInstancedBucketBuilder,
   disposeObjectTree,
@@ -513,7 +514,7 @@ export function createMeadowScene(
 
   const textures = createMeadowTexturePack();
   const assetRegistry = createWorldAssetRegistry(options);
-  assetRegistry.prewarmSlots(["lantern-arch", "trophy-statue", "streetlamp"]);
+  assetRegistry.prewarmSlots(["trophy-statue", "streetlamp"]);
   const customBladePivots: Object3D[] = [];
 
   // 공통 PBR 머티리얼 팔레트 — 전부 markSharedMaterial 등록해 rebuildWorld 시 보존, dispose 시 일괄 해제
@@ -3149,6 +3150,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     readonly occluderProxy: InstancedMesh | null;
     readonly streetlampAnchors: readonly Vector3[];
     readonly ownedMaterials: MeshStandardMaterial[];
+    readonly lanternArch: ProceduralLanternArchHandle | null;
     state: "entering" | "steady";
     animT: number;
   }
@@ -7347,7 +7349,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
   function buildVillageTrophyEntry(v: WorldVillageSpec, animateEntrance: boolean): VillageTrophyEntry | null {
     const trophyCount = Math.min(5, Math.max(0, v.completedObjectiveCount));
-    const hasArch = (v.overallTier >= 3 || trophyCount >= 1) && assetRegistry.hasCustomModel("lantern-arch");
+    const hasArch = v.overallTier >= 3 || trophyCount >= 1;
     const hasStatue = (v.overallTier >= 5 || trophyCount >= 2) && assetRegistry.hasCustomModel("trophy-statue");
     if (trophyCount === 0 && !hasArch && !hasStatue) return null;
 
@@ -7406,7 +7408,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       localClearZones.push({ x: tx, z: tz, r: 0.72 * monumentScale });
     }
 
-    // 3d. 업적 해금 3D 마을 랜드마크 (lantern-arch.glb / trophy-statue.glb)
+    // 3d. 업적 해금 3D 마을 랜드마크 (프로시저럴 lantern-arch / trophy-statue.glb)
+    let lanternArchHandle: ProceduralLanternArchHandle | null = null;
     if (hasArch) {
       const sideLat = Math.min(4.0, Math.max(2.9, v.radius * 0.38));
       const archCandidates: readonly [number, number, number][] = [
@@ -7420,62 +7423,12 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         if (ay < 0.05 || isInBrookChannel(ax, az, 1.4)) continue;
         const hitsDistrict = v.districts.some((d) => Math.hypot(ax - d.x, az - d.z) < d.radius * 0.76 + 1.15);
         if (hitsDistrict) continue;
-        const archGroup = new Group();
-        archGroup.position.set(ax, ay, az);
-        archGroup.rotation.y = aYaw;
-        const archTheme = theme;
-        assetRegistry.mountSlot({
-          slot: "lantern-arch",
-          container: archGroup,
-          targetHeight: 3.15,
-          mountFallback: () => {},
-          onMounted: (inst) => {
-            if (archTheme === "sakura") return;
-            const lightHex =
-              archTheme === "autumn"
-                ? 0xf2902e
-                : archTheme === "snow" || archTheme === "citadel"
-                  ? 0xe2f0fc
-                  : 0x90ce6a;
-            const midHex =
-              archTheme === "autumn"
-                ? 0xe0602c
-                : archTheme === "snow" || archTheme === "citadel"
-                  ? 0xcfe4f8
-                  : 0x76b858;
-            const clonedCache = new Map<string, MeshStandardMaterial>();
-            inst.root.traverse((child) => {
-              if (!(child instanceof Mesh)) return;
-              const remapMat = (m: unknown): unknown => {
-                if (!(m instanceof MeshStandardMaterial)) return m;
-                const lower = m.name.toLowerCase();
-                const isPetalMat =
-                  lower.includes("blossom")
-                  || lower.includes("petal")
-                  || lower.includes("sakura")
-                  || lower.includes("flower")
-                  || (m.color.r > 0.62 && m.color.r > m.color.g * 1.15 && m.color.b > 0.30);
-                if (!isPetalMat) return m;
-                let cloned = clonedCache.get(m.uuid);
-                if (!cloned) {
-                  cloned = m.clone();
-                  const isLight = lower.includes("light") || m.color.r > 0.92;
-                  cloned.color.setHex(isLight ? lightHex : midHex);
-                  markSharedMaterial(cloned);
-                  ownedMaterials.push(cloned);
-                  clonedCache.set(m.uuid, cloned);
-                }
-                return cloned;
-              };
-              if (Array.isArray(child.material)) {
-                child.material = child.material.map((m) => remapMat(m)) as typeof child.material;
-              } else {
-                child.material = remapMat(child.material) as typeof child.material;
-              }
-            });
-          },
-        });
-        innerGroup.add(archGroup);
+        const builtArch = createProceduralLanternArch({ theme, phaseSeed: ax * 0.27 + az * 0.19 });
+        builtArch.root.position.set(ax, ay, az);
+        builtArch.root.rotation.y = aYaw;
+        builtArch.update(0, meadowNightUniform.value, snowStrength, rainStrength, currentWeather);
+        innerGroup.add(builtArch.root);
+        lanternArchHandle = builtArch;
         addContactShadow(b, ax, az, 1.55, 0.72, aYaw);
         localClearZones.push({ x: ax, z: az, r: 1.85 });
         localLampAnchors.push(new Vector3(ax, ay + 2.35, az));
@@ -7544,12 +7497,14 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       occluderProxy,
       streetlampAnchors: localLampAnchors,
       ownedMaterials,
+      lanternArch: lanternArchHandle,
       state: useAnim ? "entering" : "steady",
       animT: useAnim ? 0 : 1,
     };
   }
 
   function disposeVillageTrophyEntry(entry: VillageTrophyEntry): void {
+    entry.lanternArch?.dispose();
     dynamicTrophyGroup.remove(entry.group);
     disposeObjectTree(entry.group);
     if (entry.occluderProxy) {
@@ -10906,6 +10861,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       assetRegistry.update(dt);
       assetRegistry.setNightFactor(nightFactor);
       assetRegistry.setSnowFactor(snowStrength);
+      for (const entry of villageTrophyEntries.values()) {
+        entry.lanternArch?.update(elapsed, nightFactor, snowStrength, rainStrength, currentWeather);
+      }
 
       // 구역 호버 부드러운 페이드 인/아웃 링 & 은은한 수직 아우라 + 선택 링 셰이더 갱신 (0-GC)
       const hoverActive = Boolean(

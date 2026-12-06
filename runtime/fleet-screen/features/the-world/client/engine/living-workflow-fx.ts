@@ -5,6 +5,7 @@ import {
   DoubleSide,
   DynamicDrawUsage,
   Euler,
+  FrontSide,
   GLSL3,
   Group,
   InstancedBufferAttribute,
@@ -98,6 +99,8 @@ export interface LivingWorkflowActorLivePos {
 export interface LivingWorkflowUpdateContext {
   /** 야간 비율 (`0` 낮 ~ `1` 밤). */
   readonly nightFactor: number;
+  /** 눈 날씨 강도 (`0` 맑음/비 ~ `1` 눈). 주간 설경 위 항공 비콘 과노출 억제에 사용. */
+  readonly snowFactor?: number | undefined;
   /** 플레이어 비행 고도(m, 지상 `0`, 순항 약 `18`). 원거리 항공 비콘 고도 비례 페이드에 사용. */
   readonly flightAltitude: number;
   /** 모션 축소 환경 여부 (활성 시 공유 아크 펄스·회전 정지). */
@@ -320,6 +323,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 const AERIAL_BEACON_FRAGMENT = /* glsl */ `
 uniform float uTime;
 uniform float uNight;
+uniform float uSnow;
 uniform float uAltitudeFade;
 in vec2 vUv;
 in vec3 vNormalView;
@@ -329,20 +333,32 @@ out vec4 fragColor;
 void main() {
   if (uAltitudeFade <= 0.004) discard;
   float h = clamp(vUv.y, 0.0, 1.0);
-  float verticalFade = smoothstep(0.0, 0.16, h) * pow(1.0 - h, 1.72);
+  // 주간 설경에서 눈부신 수직 백색 기둥이 생기지 않도록 낮고 은은한 호박빛 등불 링 톤으로 정제
+  float snowDay = clamp(uSnow * (1.0 - uNight * 0.85), 0.0, 1.0);
+  float verticalFade = smoothstep(0.0, 0.14, h) * pow(1.0 - h, 2.35);
   float angle = vUv.x * 6.2831853;
-  float ribbon = 0.62 + 0.38 * sin(angle * 3.0 + h * 6.0 - uTime * 1.8);
-  float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-  float edgeSoft = pow(clamp(ndv, 0.0, 1.0), 1.35);
+  float ribbon = 0.72 + 0.28 * sin(angle * 2.0 + h * 4.5 - uTime * 1.35);
+  float ndv = clamp(dot(normalize(vNormalView), normalize(vViewDir)), 0.0, 1.0);
+  float edgeSoft = pow(ndv, 1.85);
 
-  vec3 goldLow = vec3(0.95, 0.68, 0.20);
-  vec3 goldHigh = vec3(1.0, 0.88, 0.52);
-  vec3 col = mix(goldLow, goldHigh, clamp(h * 0.55 + ribbon * 0.22, 0.0, 1.0));
+  // 부드럽게 상승하는 2단 등불 링(비행 중 확인 필요 마을 위치 인지는 유지하되 기둥 과노출 제거)
+  float ringPhaseA = fract(h * 1.65 - uTime * 0.16);
+  float ringA = exp(-pow((ringPhaseA - 0.5) * 9.5, 2.0));
+  float ringPhaseB = fract(h * 1.65 - uTime * 0.16 + 0.5);
+  float ringB = exp(-pow((ringPhaseB - 0.5) * 9.5, 2.0));
+  float ringBand = (ringA + ringB * 0.72) * smoothstep(0.0, 0.10, h) * pow(1.0 - h, 1.45);
 
-  float alpha = verticalFade * edgeSoft * ribbon * mix(0.32, 0.44, uNight) * uAltitudeFade;
+  vec3 amberLow = mix(vec3(0.84, 0.48, 0.12), vec3(0.70, 0.36, 0.08), snowDay);
+  vec3 amberHigh = mix(vec3(0.94, 0.70, 0.28), vec3(0.82, 0.54, 0.18), snowDay);
+  vec3 col = mix(amberLow, amberHigh, clamp(h * 0.45 + ringBand * 0.35 + ribbon * 0.14, 0.0, 1.0));
+
+  float bodyAlpha = verticalFade * edgeSoft * ribbon * mix(0.13, 0.23, uNight) * mix(1.0, 0.56, snowDay);
+  float ringAlpha = ringBand * pow(ndv, 1.15) * mix(0.15, 0.24, uNight) * mix(1.0, 0.70, snowDay);
+  float maxAlpha = mix(0.21, 0.29, uNight);
+  float alpha = clamp((bodyAlpha + ringAlpha) * uAltitudeFade, 0.0, maxAlpha);
   if (alpha < 0.005) discard;
 
-  fragColor = vec4(col, clamp(alpha, 0.0, 0.46));
+  fragColor = vec4(col, alpha);
 ${GLSL3_TONEMAP_AND_COLORSPACE}
 }
 `;
@@ -1261,18 +1277,19 @@ export function createLivingWorkflowFx(
   attentionFireflyInst.renderOrder = 7;
   root.add(attentionFireflyInst);
 
-  // 원거리 식별용 3D 항공 비콘 (지상에서는 완전 비활성, 비행 고도에 비례해 서서히 드러남)
-  const aerialBeaconGeo = new CylinderGeometry(0.24, 0.64, 24.0, 18, 1, true);
-  aerialBeaconGeo.translate(0, 12.0, 0);
+  // 원거리 식별용 3D 항공 비콘 (지상에서는 완전 비활성, 비행 고도에 비례해 단면·은은한 등불 링 톤으로 드러남)
+  const aerialBeaconGeo = new CylinderGeometry(0.36, 0.78, 11.0, 22, 1, true);
+  aerialBeaconGeo.translate(0, 5.5, 0);
   const aerialBeaconMat = new ShaderMaterial({
     glslVersion: GLSL3,
     transparent: true,
     depthWrite: false,
-    side: DoubleSide,
+    side: FrontSide,
     blending: NormalBlending,
     uniforms: {
       uTime: { value: 0 },
       uNight: { value: 0 },
+      uSnow: { value: 0 },
       uAltitudeFade: { value: 0 },
     },
     vertexShader: LANTERN_MIST_VERTEX,
@@ -2528,6 +2545,7 @@ export function createLivingWorkflowFx(
   ): void {
     const safeDt = Math.min(0.05, Math.max(0, dt));
     const nightFactor = Math.max(0, Math.min(1, context?.nightFactor ?? 0));
+    const snowFactor = Math.max(0, Math.min(1, context?.snowFactor ?? 0));
     const flightAltitude = Math.max(0, context?.flightAltitude ?? 0);
     const getActorPos = context?.getActorPosition;
 
@@ -2542,6 +2560,7 @@ export function createLivingWorkflowFx(
     lanternMistMat.uniforms["uNight"]!.value = nightFactor;
     aerialBeaconMat.uniforms["uTime"]!.value = elapsed;
     aerialBeaconMat.uniforms["uNight"]!.value = nightFactor;
+    aerialBeaconMat.uniforms["uSnow"]!.value = snowFactor;
     aerialBeaconMat.uniforms["uAltitudeFade"]!.value = aerialFade;
     archSegMat.uniforms["uNight"]!.value = nightFactor;
 
@@ -2603,11 +2622,11 @@ export function createLivingWorkflowFx(
       if (!v.needsAttention && v.openAsksCount <= 0) continue;
       coveredCommodores.add(v.commodoreId);
 
-      // 원거리 항공 비콘은 비행 고도 비례로 마을 상공에 분리 표시
+      // 원거리 항공 비콘은 비행 고도 비례로 마을 상공에 은은한 등불 링 톤으로 분리 표시
       if (aerialFade > 0.005 && aerialCount < MAX_PILLARS) {
         const vgy = getGroundHeight(v.x, v.z);
-        const breath = 1.0 + Math.sin(elapsed * 1.9 + i) * 0.06;
-        tmpPos.set(v.x, vgy + 2.6, v.z);
+        const breath = 1.0 + Math.sin(elapsed * 1.9 + i) * 0.05;
+        tmpPos.set(v.x, vgy + 2.2, v.z);
         tmpQuat.identity();
         tmpScale.set(breath, 1.0, breath);
         tmpMat.compose(tmpPos, tmpQuat, tmpScale);

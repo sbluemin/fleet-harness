@@ -17,6 +17,7 @@ import {
   MeshBasicMaterial,
   MeshLambertMaterial,
   MeshStandardMaterial,
+  NormalBlending,
   type Object3D,
   OrthographicCamera,
   PCFShadowMap,
@@ -488,7 +489,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 }
 `;
 
-// 3D 유성 꼬리 리본 (Shooting Star Ribbon Trail, 28세그먼트 Additive GLSL3)
+// 3D 유성 꼬리 리본 (Shooting Star Ribbon Trail, 28세그먼트 Soft Normal-Blend GLSL3)
 const METEOR_RIBBON_SEGMENTS = 28;
 const METEOR_RIBBON_VERTEX = /* glsl */ `
 out vec2 vUv;
@@ -505,6 +506,8 @@ const METEOR_RIBBON_FRAGMENT = /* glsl */ `
 uniform float uTime;
 uniform float uAlpha;
 uniform float uBoost;
+uniform float uNight;
+uniform float uSnow;
 uniform int uTrailMode;
 in vec2 vUv;
 in vec3 vWorldPos;
@@ -519,35 +522,38 @@ void main() {
   float crossDist = abs(vUv.y * 2.0 - 1.0);
   float edge = clamp(1.0 - crossDist, 0.0, 1.0);
   float core = pow(edge, 2.8);
-  float halo = pow(edge, 1.25);
+  float halo = pow(edge, 1.35);
 
-  float headSoft = smoothstep(0.0, 0.08, vUv.x);
-  float tailFade = pow(clamp(1.0 - vUv.x, 0.0, 1.0), 1.28);
-  float camFade = smoothstep(1.8, 5.2, length(cameraPosition - vWorldPos));
-  float shimmer = 0.80 + 0.20 * sin(vUv.x * 22.0 - uTime * 9.5);
+  float headSoft = smoothstep(0.0, 0.10, vUv.x);
+  float tailFade = pow(clamp(1.0 - vUv.x, 0.0, 1.0), 1.48);
+  float camFade = smoothstep(2.0, 5.6, length(cameraPosition - vWorldPos));
+  float shimmer = 0.82 + 0.18 * sin(vUv.x * 20.0 - uTime * 8.5);
+  float snowDay = clamp(uSnow * (1.0 - uNight * 0.85), 0.0, 1.0);
 
-  vec3 colHead = vec3(1.0, 0.98, 0.90);
-  vec3 colMid = vec3(1.0, 0.88, 0.46);
-  vec3 colTail = vec3(0.74, 0.78, 1.0);
+  vec3 colHead = mix(vec3(0.98, 0.90, 0.68), vec3(0.90, 0.68, 0.30), snowDay);
+  vec3 colMid = mix(vec3(0.95, 0.76, 0.36), vec3(0.82, 0.54, 0.22), snowDay);
+  vec3 colTail = mix(vec3(0.68, 0.74, 0.96), vec3(0.56, 0.66, 0.86), snowDay);
   if (uTrailMode == 1) {
-    colHead = vec3(1.0, 0.96, 0.98);
-    colMid = vec3(1.0, 0.66, 0.84);
-    colTail = vec3(0.95, 0.42, 0.72);
+    colHead = mix(vec3(0.98, 0.90, 0.94), vec3(0.88, 0.64, 0.76), snowDay);
+    colMid = mix(vec3(0.94, 0.62, 0.80), vec3(0.82, 0.48, 0.66), snowDay);
+    colTail = vec3(0.86, 0.40, 0.66);
   } else if (uTrailMode == 2) {
     colMid = rainbowPastel(vUv.x * 1.15 - uTime * 0.45);
     colTail = rainbowPastel(vUv.x * 1.15 + 0.24 - uTime * 0.45);
   } else if (uTrailMode == 3) {
-    colMid = vec3(0.96, 0.93, 0.78);
-    colTail = vec3(0.68, 0.76, 0.95);
+    colMid = mix(vec3(0.90, 0.86, 0.72), vec3(0.76, 0.68, 0.52), snowDay);
+    colTail = vec3(0.62, 0.70, 0.88);
   }
 
-  vec3 col = mix(colMid, colTail, smoothstep(0.15, 0.88, vUv.x));
-  col = mix(col, colHead, core * 0.82);
+  vec3 col = mix(colMid, colTail, smoothstep(0.16, 0.88, vUv.x));
+  col = mix(col, colHead, core * mix(0.68, 0.44, snowDay));
 
-  float modeGain = (uTrailMode == 3) ? 0.42 : 1.0;
-  float alpha = (halo * 0.55 + core * 0.85) * headSoft * tailFade * camFade * shimmer * uAlpha * modeGain * (1.0 + uBoost * 0.42);
+  float modeGain = (uTrailMode == 3) ? 0.38 : 1.0;
+  float snowAlphaAtten = mix(1.0, 0.44, snowDay);
+  float maxAlpha = mix(0.46, 0.64, uNight);
+  float alpha = (halo * 0.46 + core * 0.66) * headSoft * tailFade * camFade * shimmer * uAlpha * modeGain * snowAlphaAtten * (1.0 + uBoost * 0.22);
   if (alpha < 0.004) discard;
-  fragColor = vec4(col * (1.1 + uBoost * 0.45), clamp(alpha, 0.0, 1.0));
+  fragColor = vec4(col * mix(0.92, 1.02, uNight), clamp(alpha, 0.0, maxAlpha));
 ${GLSL3_TONEMAP_AND_COLORSPACE}
 }
 `;
@@ -776,6 +782,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   const livingWorkflowCamScratch = { x: 0, z: 0 };
   const livingWorkflowCtx = {
     nightFactor: 0,
+    snowFactor: 0,
     flightAltitude: 0,
     reducedMotion: false,
     getActorPosition: getLiveActorPosition,
@@ -855,11 +862,13 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     transparent: true,
     depthWrite: false,
     side: DoubleSide,
-    blending: AdditiveBlending,
+    blending: NormalBlending,
     uniforms: {
       uTime: { value: 0 },
       uAlpha: { value: 0 },
       uBoost: { value: 0 },
+      uNight: { value: 0 },
+      uSnow: { value: 0 },
       uTrailMode: { value: 0 },
     },
     vertexShader: METEOR_RIBBON_VERTEX,
@@ -2740,6 +2749,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     }
     scene.environmentIntensity = 0.42 * (1 - skyLighting.nightFactor * 0.65);
     livingWorkflowCtx.nightFactor = skyLighting.nightFactor;
+    livingWorkflowCtx.snowFactor = snowWeatherLevel;
     livingWorkflowCtx.flightAltitude = playerCtrl.player.flightAlt;
     livingWorkflowCtx.reducedMotion = config.isReducedMotion();
     livingWorkflowCamScratch.x = camera.position.x;
@@ -2867,13 +2877,16 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         ribbonPtsZR[0] = headZR;
       }
 
-      const boostAmt = p.diving || p.takeoffPhase === "ascend" ? 1.0 : p.boosting ? 0.92 : Math.min(0.45, p.moveSpeed / 28);
-      const speedT = p.diving || p.takeoffPhase === "ascend"
+      const isAscending = p.takeoffPhase === "ascend";
+      const ascendAltT = isAscending ? Math.max(0, Math.min(1, (p.flightAlt - 11.5) / 6.5)) : 0;
+      const ascendFade = isAscending ? 1.0 - ascendAltT * 0.65 : 1.0;
+      const boostAmt = p.diving ? 0.85 : isAscending ? 0.35 : p.boosting ? 0.82 : Math.min(0.42, p.moveSpeed / 28);
+      const speedT = p.diving || isAscending
         ? 1.0
         : Math.max(0, Math.min(1, (p.moveSpeed - 0.5) / (6.5 - 0.5)));
       const smoothSpeedT = speedT * speedT * (3 - 2 * speedT);
-      const hoverSpeedFade = p.diving || p.takeoffPhase === "ascend" ? 1.0 : 0.46 + 0.54 * smoothSpeedT;
-      const baseHalfW = p.diving || p.takeoffPhase === "ascend" ? 0.34 : p.boosting ? 0.27 : (0.16 + smoothSpeedT * 0.08);
+      const hoverSpeedFade = p.diving ? 1.0 : isAscending ? 0.72 * ascendFade : 0.42 + 0.52 * smoothSpeedT;
+      const baseHalfW = p.diving ? 0.28 : isAscending ? 0.14 : p.boosting ? 0.22 : (0.14 + smoothSpeedT * 0.06);
       const camX = camera.position.x;
       const camY = camera.position.y;
       const camZ = camera.position.z;
@@ -2903,8 +2916,10 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         camZ,
       );
       ribbonMat.uniforms["uTime"]!.value = elapsed;
-      ribbonMat.uniforms["uAlpha"]!.value = ribbonFade * hoverSpeedFade * (p.diving ? 0.86 : 0.70);
+      ribbonMat.uniforms["uAlpha"]!.value = ribbonFade * hoverSpeedFade * (p.diving ? 0.78 : isAscending ? 0.54 : 0.62);
       ribbonMat.uniforms["uBoost"]!.value = boostAmt;
+      ribbonMat.uniforms["uNight"]!.value = skyLighting.nightFactor;
+      ribbonMat.uniforms["uSnow"]!.value = snowWeatherLevel;
       ribbonMat.uniforms["uTrailMode"]!.value =
         currentAdmiralTrail === "sakura"
           ? 1
