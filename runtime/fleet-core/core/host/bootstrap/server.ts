@@ -1371,7 +1371,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     markNextOpenFresh: (objectiveId) => consoleControl.markNextOpenFresh?.(objectiveId),
     isNextOpenFresh: (objectiveId) => consoleControl.isNextOpenFresh?.(objectiveId) ?? false,
     consumeFreshNotice: (objectiveId) => consoleControl.consumeFreshNotice?.(objectiveId) ?? false,
-    disposeChat: async (objectiveId) => { await consoleControl.disposeChat?.(objectiveId); },
+    disposeChat: async (objectiveId, options) => { await consoleControl.disposeChat?.(objectiveId, options); },
   });
   async function resolveObjectiveCatalog(): Promise<{ readonly plugins: readonly ObjectiveCatalogPlugin[] }> {
     const result: ObjectiveCatalogPlugin[] = [{ id: "agent", title: "Agent", kinds: await coreLaunchKinds() }];

@@ -63,6 +63,8 @@ export interface CommodoreSessionOptions {
   readonly onOpenUIFeedback?: (note: string | null) => void;
   /** `steer` 로 건넨 말의 행방 — 도는 턴이 집었다(started) 또는 모델에 닿지 못했다(cancelled). id 는 건넬 때 준 그대로다. */
   readonly onInput?: (event: { readonly id: string; readonly state: "started" | "cancelled" }) => void;
+  /** 자식의 백그라운드 작업(예: Bash `run_in_background`) 활성이 바뀌었다 — 유휴 회수·교대 보호에 쓴다. */
+  readonly onBackgroundTasks?: (active: boolean) => void;
   readonly now?: () => number;
   /** 속한 TaskForce 원장 — 판단 턴의 taskforce 말하기와 conversation 읽기에 닿는다. */
   readonly taskforce?: CommodoreTaskforceLedger;
@@ -134,6 +136,8 @@ export interface CommodoreSession {
   cancel(mode?: "close"): void;
   /** 세션이 지금 쓰는 문맥 창의 내역. 턴이 도는 동안이거나 세션이 말하지 못하면 null. */
   contextUsage(): Promise<AgentContextBreakdown | null>;
+  /** 자식에 아직 끝나지 않은 백그라운드 작업이 살아 있는가. */
+  hasBackgroundTasks(): boolean;
   dispose(): Promise<void>;
 }
 
@@ -151,6 +155,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
   let starting: Promise<void> | null = null;
   let disposed = false;
   let turnActive = false;
+  let backgroundTasksActive = false;
 
   // 텍스트·사고는 델타로 온다 — 블록 단위로 모아 도구 호출·결과 경계에서 기록 한 줄로 내린다.
   // TF로만 깬 턴(quietText)은 자유 텍스트를 1:1 기록에 남기지 않는다. 도구 호출은 그대로 남는다.
@@ -289,6 +294,12 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       case "compact-failed": compactionFailed = true; return;
       case "input-started": options.onInput?.({ id: event.id, state: "started" }); return;
       case "input-cancelled": options.onInput?.({ id: event.id, state: "cancelled" }); return;
+      case "background-tasks":
+        if (backgroundTasksActive !== event.active) {
+          backgroundTasksActive = event.active;
+          options.onBackgroundTasks?.(backgroundTasksActive);
+        }
+        return;
       case "compacted":
         compactionFailed = false;
         flushText();
@@ -389,6 +400,9 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       if (disposed || turnActive || !session?.contextUsage) return null;
       try { return await session.contextUsage(); } catch { return null; }
     },
+    hasBackgroundTasks() {
+      return !disposed && backgroundTasksActive;
+    },
     async turn(input) {
       if (disposed) throw new Error("session_disposed");
       if (!session) await this.start();
@@ -458,6 +472,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     cancel(mode) { if (turnActive) session?.cancel(mode); },
     async dispose() {
       disposed = true;
+      backgroundTasksActive = false;
       stepReporter?.dispose();
       await starting?.catch(() => undefined);
       await session?.dispose();

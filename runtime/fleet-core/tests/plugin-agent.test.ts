@@ -210,9 +210,21 @@ describe("Console-owned plugin Agent", () => {
     expect(events.at(-1)).toEqual({ kind: "cancelled" });
     expect(events).toContainEqual({ kind: "input-cancelled", id: "m3" });
 
-    reply = () => push({ type: "result", is_error: false });
+    reply = () => {
+      push({ type: "system", subtype: "task_started", task_id: "bg-bash-1", task_type: "local_bash" });
+      push({ type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "bg-bash-1", task_type: "local_bash" }] });
+      push({ type: "result", is_error: false });
+    };
     await session.send("same in-memory conversation");
     expect(opened).toHaveLength(1);
+    expect(events.filter((event) => event.kind === "background-tasks")).toEqual([{ kind: "background-tasks", active: true }]);
+    // 턴 밖에서 백그라운드 작업이 끝나면 활성이 해제된다.
+    push({ type: "system", subtype: "task_notification", task_id: "bg-bash-1", status: "completed" });
+    push({ type: "system", subtype: "background_tasks_changed", tasks: [] });
+    await vi.waitFor(() => expect(events.filter((event) => event.kind === "background-tasks")).toEqual([
+      { kind: "background-tasks", active: true },
+      { kind: "background-tasks", active: false },
+    ]));
     closeChild(); await new Promise((r) => setTimeout(r, 0));
     // 끊긴 루프는 대화 이력이 없는 자식을 몰래 만들지 않는다. 감독자가 새 세션으로 원장을 이어 준다.
     await expect(session.send("after crash")).rejects.toThrow("agent_session_ended");

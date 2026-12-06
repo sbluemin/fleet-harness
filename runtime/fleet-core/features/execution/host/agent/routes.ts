@@ -584,7 +584,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     },
     isNextOpenFresh: (objectiveId) => freshNoticeSessions.has(objectiveId),
     consumeFreshNotice: (objectiveId) => freshNoticeSessions.delete(objectiveId),
-    disposeChat: async (objectiveId) => { await chatRegistry.dispose(objectiveId); },
+    disposeChat: async (objectiveId, options) => { await chatRegistry.dispose(objectiveId, options); },
   });
   if (detachControl) ctx.host.lifecycle.registerCleanup(detachControl);
 

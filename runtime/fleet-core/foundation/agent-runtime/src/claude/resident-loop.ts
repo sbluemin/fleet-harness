@@ -4,11 +4,14 @@ import type { ClaudeGatewayContextUsage, ClaudeGatewayInput, ClaudeGatewayMessag
 import { createClaudeExecutionEventDecoder, type ClaudeExecutionEvent, type ClaudeExecutionEventDecoder } from "./execution-events.js";
 import type { ClaudeExecutionTurn } from "./execution-loop.js";
 
-/** 상주 루프가 내는 사건 — 실행 사건에 더해, 도는 턴에 건넨 말의 행방. */
+/** 상주 루프가 내는 사건 — 실행 사건에 더해, 도는 턴에 건넨 말의 행방과 자식의 백그라운드 작업 상태. */
 export type ClaudeResidentEvent =
   | ClaudeExecutionEvent
   | { readonly kind: "input-started"; readonly id: string }
-  | { readonly kind: "input-cancelled"; readonly id: string };
+  | { readonly kind: "input-cancelled"; readonly id: string }
+  | { readonly kind: "task-started"; readonly taskId: string }
+  | { readonly kind: "task-ended"; readonly taskId: string }
+  | { readonly kind: "tasks"; readonly taskIds: readonly string[] };
 
 export interface ClaudeResidentLoopOptions {
   readonly createSdk: () => Promise<ClaudeGatewaySdk>;
@@ -123,7 +126,7 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
       }
     } catch (error) { failure = error; }
     try { owner.session.close(); } catch { /* 자식이 이미 종료됐다. */ }
-    if (child === owner) { child = null; childEnded = true; }
+    if (child === owner) { child = null; childEnded = true; emit({ kind: "tasks", taskIds: [] }); }
     const turn = current;
     if (turn && turn.owner === owner && !disposed) {
       cancelHosted(turn.hosted);
@@ -135,6 +138,7 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
 
   function handle(message: ClaudeGatewayMessage): void {
     if (message.type === "command_lifecycle") { lifecycle(message); return; }
+    if (handleSystemTask(message)) return;
     const turn = current;
     const decoder = turn?.decoder ?? strayDecoder;
     for (const event of decoder.decode(message)) {
@@ -158,6 +162,46 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
         continue;
       }
       turn.settle(merged);
+    }
+  }
+
+  function handleSystemTask(message: ClaudeGatewayMessage): boolean {
+    if (message.type !== "system") return false;
+    switch (message.subtype) {
+      case "task_started": {
+        const taskId = typeof message.task_id === "string" && message.task_id.length > 0 ? message.task_id : undefined;
+        if (taskId) emit({ kind: "task-started", taskId });
+        return true;
+      }
+      case "task_updated": {
+        const taskId = typeof message.task_id === "string" && message.task_id.length > 0 ? message.task_id : undefined;
+        const patch = message.patch && typeof message.patch === "object" && !Array.isArray(message.patch)
+          ? message.patch as Record<string, unknown>
+          : null;
+        const status = patch?.status;
+        if (taskId && (status === "completed" || status === "failed" || status === "killed")) {
+          emit({ kind: "task-ended", taskId });
+        }
+        return true;
+      }
+      case "task_notification": {
+        const taskId = typeof message.task_id === "string" && message.task_id.length > 0 ? message.task_id : undefined;
+        if (taskId) emit({ kind: "task-ended", taskId });
+        return true;
+      }
+      case "background_tasks_changed": {
+        if (!Array.isArray(message.tasks)) return true;
+        const taskIds: string[] = [];
+        for (const raw of message.tasks) {
+          if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+          const id = (raw as Record<string, unknown>).task_id;
+          if (typeof id === "string" && id.length > 0) taskIds.push(id);
+        }
+        emit({ kind: "tasks", taskIds });
+        return true;
+      }
+      default:
+        return false;
     }
   }
 
@@ -258,6 +302,7 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
     childEnded = true;
     child = null;
     try { turn.owner.session.close(); } catch { /* 이미 끝난 자식 */ }
+    emit({ kind: "tasks", taskIds: [] });
     cancelHosted(strayHosted);
     cancelHosted(turn.hosted);
     turn.settle(null);

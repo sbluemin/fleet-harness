@@ -12,7 +12,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { createAntigravityRuntime } from "@fleet-console/agent-runtime/antigravity";
 import { createOwnedProcessRegistry, parseWindowsBootIdRegOutput, proveExitedLeaderGroup, readConsoleExitRecord, readConsoleLockFile, readWindowsBootId, recoverConsoleLockSlot, REAPER_DRAIN_MAX_MS, selectSameGroupDescendants } from "@fleet-console/lifecycle";
+import { createAgentProcessSpawner } from "../core/host/bootstrap/agent-process.js";
 import { createWindowsJobContainment, type WindowsJobBindings } from "../core/host/bootstrap/windows-job-containment.js";
 import { describeReplacedLockAuthor, HEALTH_PROBE_TIMEOUT_MS, PROCESS_START_MARGIN_MS } from "@fleet-console/protocol/lifecycle";
 
@@ -434,6 +436,69 @@ describe("Console daemon lifecycle integration", () => {
       await vi.waitFor(() => expect(isRunning(memberPid), "활성화 때 이미 종료된 리더의 잔여도 정리한다").toBe(false), { timeout: 3_000 });
     }
   });
+
+  it.runIf(process.platform !== "win32")("reaps agy parent and --worker group via createAgentProcessSpawner even when the parent exits first", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-agy-group-"));
+    TEMP_DIRS.push(dir);
+    const workerPidFile = path.join(dir, "worker.pid");
+    const fakeAgyScript = (mode: "exit-on-eof-stubborn-worker" | "ignore-eof") => String.raw`
+      const fs = require("node:fs");
+      const { spawn } = require("node:child_process");
+      const readline = require("node:readline");
+      const workerCode = ${JSON.stringify(mode === "exit-on-eof-stubborn-worker"
+        ? "process.on('SIGTERM', () => {}); setInterval(() => {}, 1 << 30);"
+        : "setInterval(() => {}, 1 << 30);")};
+      const worker = spawn(process.execPath, ["-e", workerCode], { stdio: "ignore" });
+      fs.writeFileSync(${JSON.stringify(workerPidFile)}, String(worker.pid));
+      const write = (frame) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...frame }) + "\n");
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        const { method, id } = JSON.parse(line);
+        if (method === "initialize") write({ id, result: { protocolVersion: 1 } });
+        if (method === "session/new") write({ id, result: { sessionId: "fixture", configOptions: [{ id: "model", currentValue: "fixture-model" }] } });
+      });
+      rl.on("close", () => {
+        if (${JSON.stringify(mode === "exit-on-eof-stubborn-worker")}) process.exit(0);
+      });
+      setInterval(() => {}, 1 << 30);
+    `;
+
+    const registry = createOwnedProcessRegistry();
+    const failures: unknown[] = [];
+    const spawnOwned = createAgentProcessSpawner(registry, (_kind, error) => failures.push(error));
+    const runScenario = async (mode: "exit-on-eof-stubborn-worker" | "ignore-eof") => {
+      fs.rmSync(workerPidFile, { force: true });
+      let parentPid = 0;
+      const runtime = createAntigravityRuntime({
+        executable: { command: "fixture-agy", prefixArgs: [] },
+        spawnProcess: (request) => {
+          const child = spawnOwned({
+            command: process.execPath,
+            args: ["-e", fakeAgyScript(mode)],
+            cwd: request.cwd,
+            env: request.env,
+          });
+          parentPid = child.pid!;
+          CHILD_PIDS.add(parentPid);
+          return child;
+        },
+      });
+      const session = await runtime.open({ origin: { mode: "new" }, model: "fixture-model", cwd: dir });
+      const workerPid = Number(fs.readFileSync(workerPidFile, "utf8").trim());
+      CHILD_PIDS.add(workerPid);
+      expect(isRunning(parentPid)).toBe(true);
+      expect(isRunning(workerPid)).toBe(true);
+      await session.close();
+      await vi.waitFor(() => {
+        expect(isRunning(parentPid)).toBe(false);
+        expect(isRunning(workerPid)).toBe(false);
+      }, { timeout: 3_000 });
+    };
+
+    await runScenario("exit-on-eof-stubborn-worker");
+    await runScenario("ignore-eof");
+    expect(failures).toEqual([]);
+  }, 15_000);
 });
 
 // The representative Windows containment failure, at the port rather than a second Console boot. A failed create or

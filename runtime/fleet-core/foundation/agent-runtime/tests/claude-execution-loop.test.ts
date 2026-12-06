@@ -3,13 +3,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createClaudeExecutionEventDecoder,
   createClaudeExecutionLoop,
+  createClaudeRuntimePort,
   type ClaudeExecutionContinuation,
   type ClaudeExecutionEvent,
   type ClaudeExecutionLoopOptions,
   type ClaudeExecutionSettlement,
   type ClaudeExecutionTurn,
 } from "../src/claude/index.js";
-import type { ClaudeGatewayMessage, ClaudeGatewayRun, ClaudeGatewaySdk, ClaudeGatewayTurn } from "../src/claude/index.js";
+import type { ClaudeGatewayMessage, ClaudeGatewayRun, ClaudeGatewaySdk, ClaudeGatewaySession, ClaudeGatewayTurn } from "../src/claude/index.js";
+import type { RuntimeEvent } from "../src/canonical/index.js";
 import * as root from "../src/index.js";
 
 afterEach(() => {
@@ -122,6 +124,85 @@ describe("createClaudeExecutionLoop cancel and dispose", () => {
     await loop.dispose();
     expect(active.close).toHaveBeenCalledOnce();
     expect(sdk.dispose).toHaveBeenCalledOnce();
+  });
+
+  it("forwards resident-loop background task lifecycle events during and between turns", async () => {
+    const queue: ClaudeGatewayMessage[] = [];
+    let wake: (() => void) | null = null;
+    let closed = false;
+    const push = (message: ClaudeGatewayMessage) => {
+      queue.push(message);
+      wake?.();
+      wake = null;
+    };
+    const fakeSession: ClaudeGatewaySession = {
+      send() {},
+      async interrupt() {},
+      async setModel() {},
+      async supportedCommands() { return []; },
+      async supportedAgents() { return []; },
+      async reloadSkills() { return []; },
+      async applySessionSettings() {},
+      async getContextUsage() { return null; },
+      async stopTask() {},
+      async backgroundTasks() { return false; },
+      close() {
+        closed = true;
+        wake?.();
+        wake = null;
+      },
+      async *[Symbol.asyncIterator]() {
+        while (!closed || queue.length > 0) {
+          const next = queue.shift();
+          if (next) { yield next; continue; }
+          await new Promise<void>((resolve) => { wake = resolve; });
+        }
+      },
+    };
+    const sdk = {
+      ...fakeSdk(),
+      openSession: vi.fn(async () => fakeSession),
+    } as unknown as ClaudeGatewaySdk;
+    const port = createClaudeRuntimePort({
+      execution: { kind: "resident-loop", settlement: "result" },
+      createSdk: async () => sdk,
+      sdkOptions: {
+        baseUrl: "http://127.0.0.1:1/v1",
+        models: ["sonnet"],
+        modelPolicy: { resolve: (model: string) => ({ id: model, wire: model }) } as never,
+      },
+    });
+    const runtime = await port.open({ origin: { mode: "new" }, model: "sonnet", cwd: process.cwd() });
+    const received: RuntimeEvent[] = [];
+    const reader = (async () => {
+      for await (const event of runtime.events) received.push(event);
+    })();
+    try {
+      await runtime.send({ id: "t1", content: "Run background job" });
+      await vi.waitFor(() => expect(sdk.openSession).toHaveBeenCalledOnce());
+      push({ type: "system", subtype: "task_started", task_id: "bg-1", task_type: "local_bash" });
+      push({ type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "bg-1", task_type: "local_bash" }] });
+      push(resultMessage("started"));
+      await vi.waitFor(() => expect(received.some((event) => event.kind === "turn-ended")).toBe(true));
+
+      push({ type: "system", subtype: "task_updated", task_id: "bg-1", patch: { status: "completed" } });
+      push({ type: "system", subtype: "task_notification", task_id: "bg-1", status: "completed" });
+      push({ type: "system", subtype: "background_tasks_changed", tasks: [] });
+      await vi.waitFor(() => expect(received.filter((event) => event.kind === "tasks")).toHaveLength(2));
+
+      expect(received.filter((event) => event.kind === "task" || event.kind === "tasks").map((event) =>
+        event.kind === "task" ? { kind: event.kind, phase: event.phase, taskId: event.taskId } : { kind: event.kind, tasks: event.tasks },
+      )).toEqual([
+        { kind: "task", phase: "started", taskId: "bg-1" },
+        { kind: "tasks", tasks: [{ taskId: "bg-1" }] },
+        { kind: "task", phase: "ended", taskId: "bg-1" },
+        { kind: "task", phase: "ended", taskId: "bg-1" },
+        { kind: "tasks", tasks: [] },
+      ]);
+    } finally {
+      await runtime.close();
+      await reader;
+    }
   });
 });
 

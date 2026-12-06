@@ -3332,8 +3332,13 @@ describe("commodore supervisor", () => {
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
       expect(sessions).toHaveLength(1);
       expect(sessions[0]!.sent).toHaveLength(1);
-      // 1시간 유휴 뒤 다음 깨움 — 새 세션으로 열되 교대 알림 턴은 세우지 않는다.
+      // 1시간 유휴 만료 — 다음 턴 없이 백그라운드 타이머로 기존 세션을 회수한다.
       await vi.advanceTimersByTimeAsync(COMMODORE_IDLE_ROTATE_MS + 1);
+      expect(sessions[0]!.disposed).toBe(true);
+      expect(sessions).toHaveLength(1);
+      expect(supervisor.status("t1")).toMatchObject({ phase: "idle" });
+      expect(supervisor.status("t1")?.session).toBeUndefined();
+      // 회수 뒤 후속 메시지 — 새 세션으로 열되 교대 알림 턴은 세우지 않는다.
       h.store.transcriptAppend("t1", { kind: "message", text: "Second." });
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
       expect(sessions).toHaveLength(2);
@@ -3361,6 +3366,165 @@ describe("commodore supervisor", () => {
         expect(sessions.at(-1)!.autoMemoryEnabled).toBe(false);
       }
     } finally { await supervisor.dispose(); vi.useRealTimers(); }
+  });
+
+  it("protects active turns, background consolidation, open asks, and preserved pending input from idle reclaim while keeping scheduled routine wakes", async () => {
+    vi.useFakeTimers();
+    const startAt = Date.UTC(2026, 9, 3, 12, 0, 0);
+    vi.setSystemTime(startAt);
+    const h = harness(() => Date.now());
+    h.setExperiments({ commodore: true });
+    let holdTurn: (() => void) | null = null;
+    let holdNextTurn = false;
+    let holdConsolidation: (() => void) | null = null;
+    const releaseTurn = () => { const release = holdTurn; holdTurn = null; release?.(); };
+    const releaseConsolidation = () => { const release = holdConsolidation; holdConsolidation = null; release?.(); };
+    const sessions: { sent: string[]; disposed: boolean; emit: (event: AgentEvent) => void }[] = [];
+    const agent: AgentHost = {
+      createSession: async (options) => {
+        const entry = { sent: [] as string[], disposed: false, emit: (event: AgentEvent) => options.onEvent?.(event) };
+        sessions.push(entry);
+        return {
+          send: async (text) => {
+            if (typeof text !== "string") throw new Error("Expected text-only turn");
+            entry.sent.push(text);
+            if (holdNextTurn) {
+              holdNextTurn = false;
+              await new Promise<void>((resolve) => { holdTurn = resolve; });
+            }
+            options.onEvent?.({ kind: "text", text: "ok" });
+            options.onEvent?.({ kind: "result", isError: false, source: "message", usage: { inputTokens: 1_000, outputTokens: 10, contextTokens: 1_000 } });
+          },
+          steer: () => false,
+          cancel() {
+            releaseTurn();
+          },
+          dispose: async () => { entry.disposed = true; },
+        };
+      },
+    };
+    const isolatedAgent = {
+      createSession: async (options: { onEvent?: (event: unknown) => void }) => ({
+        send: async () => {
+          await new Promise<void>((resolve) => { holdConsolidation = resolve; });
+          options.onEvent?.({ kind: "text", text: JSON.stringify({ summary: "ok", actions: [] }) });
+          options.onEvent?.({ kind: "result", isError: false, source: "message" });
+        },
+        cancel() { releaseConsolidation(); },
+        dispose: async () => {},
+      }),
+    };
+    const supervisor = createHostSupervisor({
+      store: h.store,
+      agent,
+      isolatedAgent: isolatedAgent as never,
+      memoryConsolidationTimeoutMs: COMMODORE_IDLE_ROTATE_MS * 2,
+      experiments: h.experiments,
+      theaterIds: () => [],
+      cwd: () => h.objectivesDir,
+      theater: () => null,
+      board: () => ({ tools: () => [], watch: () => ({ dispose() {}, recount: () => new Map(), empty: () => false, scope: () => null, brief: () => null, attribute: (tool) => tool }), objective: () => null }),
+      emit: () => {},
+    });
+    const tokens = () => h.store.transcriptRead("t1").entries.flatMap((entry) => entry.kind === "wake" ? [entry.reasons] : []);
+    const sessionEvents = () => h.store.transcriptRead("t1").entries.flatMap((entry) => entry.kind === "session" ? [entry.event] : []);
+    try {
+      // 1. 진행 중 턴은 60분이 지나도 회수되지 않는다.
+      holdNextTurn = true;
+      h.store.transcriptAppend("t1", { kind: "message", text: "Long turn." });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(sessions).toHaveLength(1);
+      expect(supervisor.status("t1")?.phase).toBe("turn");
+      await vi.advanceTimersByTimeAsync(COMMODORE_IDLE_ROTATE_MS + 5_000);
+      expect(sessions[0]!.disposed).toBe(false);
+      expect(supervisor.status("t1")?.phase).toBe("turn");
+      releaseTurn();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(supervisor.status("t1")?.phase).toBe("idle");
+
+      // 2. 미응답 질문(asks)이 열려 있으면 60분이 지나도 회수·유휴 교대되지 않고, 질문을 거두면 회수된다.
+      const { ask } = h.store.askAdd("t1", {
+        reason: "Need direction",
+        objective: null,
+        questions: [{ text: "Proceed?", options: [{ label: "Yes" }] }],
+      });
+      await vi.advanceTimersByTimeAsync(COMMODORE_IDLE_ROTATE_MS + 1);
+      expect(sessions[0]!.disposed).toBe(false);
+      // 미응답 질문이 서 있는 상태에서 60분 이후 후속 깨움이 와도 idleExpired가 세션을 폐기하지 않는다.
+      h.store.transcriptAppend("t1", { kind: "message", text: "Ping while ask open." });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(sessions).toHaveLength(1);
+      expect(sessions[0]!.disposed).toBe(false);
+      await vi.advanceTimersByTimeAsync(COMMODORE_IDLE_ROTATE_MS + 1);
+      expect(sessions[0]!.disposed).toBe(false);
+      h.store.askWithdraw("t1", ask.id);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sessions[0]!.disposed).toBe(true);
+
+      // 2b. 자식의 백그라운드 작업(Bash run_in_background 등)이 살아 있으면 60분 유휴 회수와 후속 깨움의 idleExpired 교대를 모두 막고, 완료 뒤 회수된다.
+      h.store.transcriptAppend("t1", { kind: "message", text: "Start background task." });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(sessions).toHaveLength(2);
+      sessions[1]!.emit({ kind: "background-tasks", active: true });
+      await vi.advanceTimersByTimeAsync(COMMODORE_IDLE_ROTATE_MS + 1);
+      expect(sessions[1]!.disposed).toBe(false);
+      // 60분 만료 뒤 후속 메시지가 와도 살아 있는 백그라운드 작업 때문에 세션을 폐기·교대하지 않는다.
+      h.store.transcriptAppend("t1", { kind: "message", text: "Status check during background task." });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(sessions).toHaveLength(2);
+      expect(sessions[1]!.disposed).toBe(false);
+      // 다시 60분이 지나도 작업이 끝나기 전엔 유지되고, 작업 종료 신호가 오면 회수된다.
+      await vi.advanceTimersByTimeAsync(COMMODORE_IDLE_ROTATE_MS + 1);
+      expect(sessions[1]!.disposed).toBe(false);
+      sessions[1]!.emit({ kind: "background-tasks", active: false });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sessions[1]!.disposed).toBe(true);
+
+      // 3. 백그라운드 메모리 정리가 실행 중이면 60분이 지나도 회수되지 않고, 완료 후 회수된다.
+      h.store.transcriptAppend("t1", { kind: "message", text: "Second session." });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(sessions).toHaveLength(3);
+      expect(sessions[2]!.disposed).toBe(false);
+      h.store.memory.save("t1", { branch: "lessons", topic: "ops", slug: "idle", title: "Idle rule", description: "Protect work", why: "Keep state", how: "Check active", sources: [{ objectiveId: "o1", title: "Objective 1" }] });
+      const started = supervisor.consolidateMemory("t1");
+      expect(started.status).toBe("started");
+      await vi.advanceTimersByTimeAsync(COMMODORE_IDLE_ROTATE_MS + 1);
+      expect(sessions[2]!.disposed).toBe(false);
+      releaseConsolidation();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(sessions[2]!.disposed).toBe(true);
+
+      // 4. 예약 루틴이 90분 뒤에 잡혀 있어도 60분에 먼저 회수되고, 90분에 기존 조용한 회전 규칙으로 깨어난다.
+      const routineAt = Date.now() + COMMODORE_IDLE_ROTATE_MS + 30 * 60_000;
+      h.store.routineAdd("t1", { name: "Check board", task: "Inspect open objectives", schedule: { kind: "once", at: routineAt } });
+      h.store.transcriptAppend("t1", { kind: "message", text: "Third session." });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(sessions).toHaveLength(4);
+      await vi.advanceTimersByTimeAsync(COMMODORE_IDLE_ROTATE_MS + 1);
+      expect(sessions[3]!.disposed).toBe(true);
+      expect(sessions).toHaveLength(4);
+      await vi.advanceTimersByTimeAsync(30 * 60_000 + COALESCE_MS + 1);
+      expect(sessions).toHaveLength(5);
+      expect(tokens().at(-1)).toEqual(["routine"]);
+      expect(tokens().flat()).not.toContain("rotated");
+      expect(sessionEvents().at(-1)).toBe("replaced");
+      expect(sessions[4]!.sent[0]).toContain("This is a replacement session. Summary of your recent actions");
+
+      // 5. stopTurn 뒤 보존된 대기 입력이 남아 있으면 60분이 지나도 회수하지 않는다.
+      holdNextTurn = true;
+      h.store.transcriptAppend("t1", { kind: "message", text: "Turn to stop." });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      h.store.transcriptAppend("t1", { kind: "message", text: "Queued during stop." });
+      await supervisor.stopTurn("t1");
+      expect(supervisor.status("t1")?.phase).toBe("idle");
+      await vi.advanceTimersByTimeAsync(COMMODORE_IDLE_ROTATE_MS + 1);
+      expect(sessions[4]!.disposed).toBe(false);
+    } finally {
+      releaseTurn();
+      releaseConsolidation();
+      await supervisor.dispose();
+      vi.useRealTimers();
+    }
   });
 
   it("leaves the compact point unset on 500k-or-smaller windows", async () => {
