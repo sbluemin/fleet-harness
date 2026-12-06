@@ -1,3 +1,4 @@
+import { createRequestSignal } from "./capture-request-signal.js";
 import { createContext, useContext, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { ManagedConsoleControls } from "../../../slots/index.js";
 import { useT } from "../../../core/client/src/i18n/index.js";
@@ -386,65 +387,13 @@ function readActivity(value: unknown): ObjectiveUseActivity {
   return { computer: ids(record.computer), computerActor: typeof record.computerActor === "string" ? record.computerActor : null, computerCommodores: ids(record.computerCommodores), computerOperators, browser: ids(record.browser), browserCommodores: ids(record.browserCommodores), requests };
 }
 
-/**
- * 시간 제한(선택적으로 부모 중단 신호와 결합) `AbortSignal`을 만든다.
- * `AbortSignal.any`(iOS 17.4 미만)·`AbortSignal.timeout`(iOS 16.4 미만)이 없는 WebView에서도
- * 둘 중 먼저 끝나는 쪽에서 중단하고 `dispose()`로 타이머·리스너를 정리한다.
- */
-function createRequestSignal(
-  timeoutMs: number,
-  parent?: AbortSignal,
-): { readonly signal: AbortSignal; readonly dispose: () => void } {
-  const hasTimeout = typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function";
-  const hasAny = typeof AbortSignal !== "undefined" && typeof AbortSignal.any === "function";
-  if (!parent && hasTimeout) {
-    return { signal: AbortSignal.timeout(timeoutMs), dispose: () => undefined };
-  }
-  if (parent && hasTimeout && hasAny) {
-    return { signal: AbortSignal.any([parent, AbortSignal.timeout(timeoutMs)]), dispose: () => undefined };
-  }
-  const controller = new AbortController();
-  if (parent?.aborted) {
-    controller.abort(parent.reason);
-    return { signal: controller.signal, dispose: () => undefined };
-  }
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  const onParentAbort = () => {
-    if (timer !== null) {
-      clearTimeout(timer);
-      timer = null;
-    }
-    if (!controller.signal.aborted) {
-      controller.abort(parent?.reason);
-    }
-  };
-  timer = setTimeout(() => {
-    timer = null;
-    parent?.removeEventListener("abort", onParentAbort);
-    if (!controller.signal.aborted) {
-      controller.abort(new DOMException("The operation timed out.", "TimeoutError"));
-    }
-  }, timeoutMs);
-  parent?.addEventListener("abort", onParentAbort, { once: true });
-  return {
-    signal: controller.signal,
-    dispose: () => {
-      if (timer !== null) {
-        clearTimeout(timer);
-        timer = null;
-      }
-      parent?.removeEventListener("abort", onParentAbort);
-    },
-  };
-}
-
 function subscribeActiveServerChanges(listener: () => void): () => void {
   return subscribeActiveServer(() => {
     listener();
   }, { immediate: false });
 }
 
-/** 영상 수명은 Console가, 표시 위치는 해당 Objective이 소유한다. */
+/** Console이 영상 수명을 관리하고 채팅은 자기 소유의 창만 표시한다. */
 export function ComputerScreenShareProvider({
   children,
   managed,
@@ -902,19 +851,9 @@ export function ComputerScreenShareProvider({
   return <ObjectiveUseContext.Provider value={activity}><StopComputerOperatorContext.Provider value={stopComputerOperator}><RemoteViewersContext.Provider value={remoteViewers}><PermissionRequesterContext.Provider value={requestPermission}><VisibleStillCardContext.Provider value={reportStillCardVisibility}><CaptureContext.Provider value={visibleCaptures}>{children}</CaptureContext.Provider></VisibleStillCardContext.Provider></PermissionRequesterContext.Provider></RemoteViewersContext.Provider></StopComputerOperatorContext.Provider></ObjectiveUseContext.Provider>;
 }
 
-/** Desktop 담당의 다중 캡처(`readonly Capture[]`) 통합 전후를 모두 수용한다. */
-function isCaptureList(value: Capture | readonly Capture[]): value is readonly Capture[] {
-  return Array.isArray(value);
-}
-
-function normalizeCaptures(value: Capture | readonly Capture[] | null): readonly Capture[] {
-  if (value === null) return [];
-  return isCaptureList(value) ? value : [value];
-}
-
 /** 이 Objective(공유 컨텍스트면 루트)의 화면을 지금 공유하는 중인가 — 영상 수명은 Desktop 셸만 가진다. */
 export function useComputerShareActive(objectiveId: string): boolean {
-  const captures = normalizeCaptures(useContext(CaptureContext));
+  const captures = useContext(CaptureContext);
   return captures.some((capture) => targetOwnedBy(capture.target, { objectiveId }));
 }
 
@@ -1341,7 +1280,7 @@ export function ComputerScreenShareCards({ captures, objectiveId, commodoreId, a
  * 누가 조작하는지는 그 화면이 안다). `className` 은 놓이는 자리의 배치 손잡이다.
  */
 export function ComputerScreenShare({ objectiveId, commodoreId, actor, className }: { objectiveId?: string; commodoreId?: string; actor?: (participantId: string, target: ComputerScreenShareActorTarget) => ReactNode; className?: string }) {
-  const captures = normalizeCaptures(useContext(CaptureContext));
+  const captures = useContext(CaptureContext);
   return (
     <ComputerScreenShareCards
       captures={captures}

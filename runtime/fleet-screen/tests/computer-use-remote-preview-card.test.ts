@@ -908,20 +908,23 @@ it("renders multiple distinct cards per commodore with safe per-card stop contro
     () => { act(() => objectiveRoot.unmount()); objectiveHost.remove(); },
   );
 
-  const renderDesktop = (captures: readonly (typeof capSelf | typeof capCommander | typeof capMember | typeof capOtherComm)[]) => act(async () => {
-    desktopRoot.render(createElement(
-      ComputerScreenShareProvider,
-      {
-        children: createElement(ComputerScreenShareCards, {
-          captures,
-          commodoreId: "comm-a",
-          className: "is-commodore",
-          actor: actorRenderer,
-        }),
-      },
-    ));
+  const available = [capSelf, capCommander, capMember, capOtherComm];
+  const captureWindow = vi.fn(async (_connectionId: string, id: string) => {
+    const source = available.find((capture) => capture.target.id === id);
+    if (!source) throw new Error("Unknown capture target");
+    return { ok: true as const, stream: source.stream };
   });
-  await renderDesktop([capSelf, capCommander, capMember, capOtherComm]);
+  await act(async () => {
+    desktopRoot.render(createElement(ComputerScreenShareProvider, {
+      managed: { ...createFakeManagedConsoleControls(["srv-home"]), captureWindow },
+      connectionId: "srv-home",
+      children: createElement(ComputerScreenShare, { commodoreId: "comm-a", className: "is-commodore", actor: actorRenderer }),
+    }));
+  });
+  const renderDesktop = (captures: typeof available) => act(async () => {
+    emit("computer-capture:state", { targets: captures.map(({ target }) => target) });
+  });
+  await renderDesktop(available);
   await act(async () => {
     objectiveRoot.render(createElement(
       ComputerScreenShareProvider,
@@ -993,6 +996,10 @@ it("renders multiple distinct cards per commodore with safe per-card stop contro
   const afterStop = [...desktopHost.querySelectorAll<HTMLElement>(".computer-screen-share")];
   expect(afterStop.map((el) => el.dataset.captureTargetId)).toEqual(["t-cmd", "t-mem"]);
   expect(afterStop[0]!.querySelector("video")).toBe(survivingVideo);
+  expect(survivingVideo?.srcObject).toBe(capCommander.stream);
+  expect(capSelf.stream.getVideoTracks()[0]!.stop).toHaveBeenCalledOnce();
+  expect(capCommander.stream.getVideoTracks()[0]!.stop).not.toHaveBeenCalled();
+  expect(captureWindow).toHaveBeenCalledTimes(available.length);
 
   // 4. Narrow mobile container with remote stills and empty computerOperators: stacked vertically with distinct actor chips.
   const mobileHost = document.createElement("div");
