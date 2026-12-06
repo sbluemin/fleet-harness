@@ -57,26 +57,13 @@ export interface WorldRoutineRunNowInput {
 /** 턴 시작 직전 `lastRunAt`이 기록되는 간격을 고려한 실행 중 추론 창(15분). */
 const ACTIVE_ROUTINE_RUN_WINDOW_MS = 15 * 60_000;
 
-function formatLocalDayKey(epochMs: number, timeZone?: string): string {
-  try {
-    return new Intl.DateTimeFormat("en-CA", {
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      ...(timeZone ? { timeZone } : {}),
-    }).format(epochMs);
-  } catch {
-    return new Intl.DateTimeFormat("en-CA", {
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(epochMs);
-  }
-}
+/** 야간 자정 절단을 피하기 위한 임박 루틴 집계 창(24시간). */
+const ROUTINE_UPCOMING_24H_WINDOW_MS = 24 * 60 * 60_000;
 
-export function isTimestampToday(epochMs: number | null | undefined, nowMs: number, timeZone?: string): boolean {
+export function isTimestampWithin24Hours(epochMs: number | null | undefined, nowMs: number): boolean {
   if (typeof epochMs !== "number" || !Number.isFinite(epochMs)) return false;
-  return formatLocalDayKey(epochMs, timeZone) === formatLocalDayKey(nowMs, timeZone);
+  const delta = epochMs - nowMs;
+  return delta >= 0 && delta <= ROUTINE_UPCOMING_24H_WINDOW_MS;
 }
 
 export function formatRoutineScheduleSummary(
@@ -340,11 +327,11 @@ export function projectCommodoreRoutines(input: ProjectCommodoreRoutinesInput): 
 
     if (needsAttention) anyRoutineAttention = true;
 
-    const isScheduledToday =
+    const isScheduledWithin24h =
       routine.enabled
       && (
-        isTimestampToday(nextRunAt, nowMs, timeZone)
-        || (nextRunAt === null && routine.schedule.kind === "every")
+        isTimestampWithin24Hours(nextRunAt, nowMs)
+        || (nextRunAt === null && routine.schedule.kind === "every" && routine.schedule.minutes <= 1440)
       );
 
     const runtimeState: WorldRoutineRuntimeState = isRunning
@@ -377,7 +364,7 @@ export function projectCommodoreRoutines(input: ProjectCommodoreRoutinesInput): 
       ...(lastError ? { lastError } : {}),
       isRunning,
       needsAttention,
-      isScheduledToday,
+      isScheduledWithin24h,
     };
   });
 

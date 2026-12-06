@@ -17,6 +17,7 @@ import {
   MeshBasicMaterial,
   MeshLambertMaterial,
   MeshStandardMaterial,
+  NormalBlending,
   type Object3D,
   OrthographicCamera,
   PCFShadowMap,
@@ -49,6 +50,7 @@ import {
   WORLD_GUILD_HALL_POS,
   WORLD_NOTICE_BOARD_POS,
   WORLD_ROUNDTABLE_POS,
+  computeVillageTrophyStatuePos,
   computeVillageWindmillPos,
   type WorldActorEmote,
   type WorldActorSpec,
@@ -242,6 +244,7 @@ export interface WorldFrameOverlayPositions {
   readonly villages: readonly WorldFrameVillagePosition[];
   readonly villageCount: number;
   readonly hoveredDistrict: WorldFramePointPosition;
+  readonly hoveredTrophyStatue: WorldFramePointPosition;
   readonly noticeBoard: WorldFramePointPosition;
   readonly guildHall: WorldFramePointPosition;
   readonly roundtable: WorldFramePointPosition;
@@ -387,6 +390,7 @@ export interface WorldRuntimeHandle {
   cancelFishing(): void;
   playPlayerEmote(emote: WorldPlayerEmote): void;
   setDistrictHighlight(hovered: WorldDistrictSpec | null, selected: WorldDistrictSpec | null): void;
+  setHoveredTrophyVillage(village: WorldVillageSpec | null): void;
   setHoveredActor(actorId: string | null): void;
   setPlayerHovered(hovered: boolean): void;
   setDispatchFlags(flags: readonly { readonly x: number; readonly z: number; readonly tone: IdentityTone }[]): void;
@@ -414,6 +418,8 @@ export interface WorldRuntimeHandle {
   pickRoundtableAt(clientX: number, clientY: number): boolean;
   pickCampfireBenchAt(clientX: number, clientY: number): boolean;
   pickWindmillAt(clientX: number, clientY: number): WorldVillageSpec | null;
+  pickTrophyStatueAt(clientX: number, clientY: number): WorldVillageSpec | null;
+  getVillageTrophyStatuePos(villageId: string): { readonly x: number; readonly y: number; readonly z: number } | null;
   getActorScreenAnchor(actorId: string): WorldScreenLabel | null;
   getRenderStats(): WorldRenderStats;
   dispose(): void;
@@ -488,7 +494,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 }
 `;
 
-// 3D 유성 꼬리 리본 (Shooting Star Ribbon Trail, 28세그먼트 Additive GLSL3)
+// 3D 유성 꼬리 리본 (Shooting Star Ribbon Trail, 28세그먼트 Soft Normal-Blend GLSL3)
 const METEOR_RIBBON_SEGMENTS = 28;
 const METEOR_RIBBON_VERTEX = /* glsl */ `
 out vec2 vUv;
@@ -505,6 +511,8 @@ const METEOR_RIBBON_FRAGMENT = /* glsl */ `
 uniform float uTime;
 uniform float uAlpha;
 uniform float uBoost;
+uniform float uNight;
+uniform float uSnow;
 uniform int uTrailMode;
 in vec2 vUv;
 in vec3 vWorldPos;
@@ -519,35 +527,38 @@ void main() {
   float crossDist = abs(vUv.y * 2.0 - 1.0);
   float edge = clamp(1.0 - crossDist, 0.0, 1.0);
   float core = pow(edge, 2.8);
-  float halo = pow(edge, 1.25);
+  float halo = pow(edge, 1.35);
 
-  float headSoft = smoothstep(0.0, 0.08, vUv.x);
-  float tailFade = pow(clamp(1.0 - vUv.x, 0.0, 1.0), 1.28);
-  float camFade = smoothstep(1.8, 5.2, length(cameraPosition - vWorldPos));
-  float shimmer = 0.80 + 0.20 * sin(vUv.x * 22.0 - uTime * 9.5);
+  float headSoft = smoothstep(0.0, 0.10, vUv.x);
+  float tailFade = pow(clamp(1.0 - vUv.x, 0.0, 1.0), 1.48);
+  float camFade = smoothstep(2.0, 5.6, length(cameraPosition - vWorldPos));
+  float shimmer = 0.82 + 0.18 * sin(vUv.x * 20.0 - uTime * 8.5);
+  float snowDay = clamp(uSnow * (1.0 - uNight * 0.85), 0.0, 1.0);
 
-  vec3 colHead = vec3(1.0, 0.98, 0.90);
-  vec3 colMid = vec3(1.0, 0.88, 0.46);
-  vec3 colTail = vec3(0.74, 0.78, 1.0);
+  vec3 colHead = mix(vec3(0.98, 0.90, 0.68), vec3(0.90, 0.68, 0.30), snowDay);
+  vec3 colMid = mix(vec3(0.95, 0.76, 0.36), vec3(0.82, 0.54, 0.22), snowDay);
+  vec3 colTail = mix(vec3(0.68, 0.74, 0.96), vec3(0.56, 0.66, 0.86), snowDay);
   if (uTrailMode == 1) {
-    colHead = vec3(1.0, 0.96, 0.98);
-    colMid = vec3(1.0, 0.66, 0.84);
-    colTail = vec3(0.95, 0.42, 0.72);
+    colHead = mix(vec3(0.98, 0.90, 0.94), vec3(0.88, 0.64, 0.76), snowDay);
+    colMid = mix(vec3(0.94, 0.62, 0.80), vec3(0.82, 0.48, 0.66), snowDay);
+    colTail = vec3(0.86, 0.40, 0.66);
   } else if (uTrailMode == 2) {
     colMid = rainbowPastel(vUv.x * 1.15 - uTime * 0.45);
     colTail = rainbowPastel(vUv.x * 1.15 + 0.24 - uTime * 0.45);
   } else if (uTrailMode == 3) {
-    colMid = vec3(0.96, 0.93, 0.78);
-    colTail = vec3(0.68, 0.76, 0.95);
+    colMid = mix(vec3(0.90, 0.86, 0.72), vec3(0.76, 0.68, 0.52), snowDay);
+    colTail = vec3(0.62, 0.70, 0.88);
   }
 
-  vec3 col = mix(colMid, colTail, smoothstep(0.15, 0.88, vUv.x));
-  col = mix(col, colHead, core * 0.82);
+  vec3 col = mix(colMid, colTail, smoothstep(0.16, 0.88, vUv.x));
+  col = mix(col, colHead, core * mix(0.68, 0.44, snowDay));
 
-  float modeGain = (uTrailMode == 3) ? 0.42 : 1.0;
-  float alpha = (halo * 0.55 + core * 0.85) * headSoft * tailFade * camFade * shimmer * uAlpha * modeGain * (1.0 + uBoost * 0.42);
+  float modeGain = (uTrailMode == 3) ? 0.38 : 1.0;
+  float snowAlphaAtten = mix(1.0, 0.44, snowDay);
+  float maxAlpha = mix(0.46, 0.64, uNight);
+  float alpha = (halo * 0.46 + core * 0.66) * headSoft * tailFade * camFade * shimmer * uAlpha * modeGain * snowAlphaAtten * (1.0 + uBoost * 0.22);
   if (alpha < 0.004) discard;
-  fragColor = vec4(col * (1.1 + uBoost * 0.45), clamp(alpha, 0.0, 1.0));
+  fragColor = vec4(col * mix(0.92, 1.02, uNight), clamp(alpha, 0.0, maxAlpha));
 ${GLSL3_TONEMAP_AND_COLORSPACE}
 }
 `;
@@ -650,6 +661,41 @@ declare global {
           readonly placedModels: Readonly<Record<string, readonly { readonly x: number; readonly z: number }[]>>;
           readonly activeMemoryAuras: number;
           readonly gitPulseFlags?: { readonly activeDistricts: number; readonly pennantCount: number } | undefined;
+          readonly trophyStatues?: readonly {
+            readonly villageId: string;
+            readonly commodoreId: string;
+            readonly label: string;
+            readonly x: number;
+            readonly y: number;
+            readonly z: number;
+            readonly completedCount: number;
+            readonly openFollowupCount: number;
+            readonly prCount: number;
+            readonly evidenceCount: number;
+            readonly hasContent: boolean;
+            readonly screen: { readonly x: number; readonly y: number; readonly visible: boolean };
+          }[] | undefined;
+          readonly camera?: {
+            readonly x: number;
+            readonly y: number;
+            readonly z: number;
+            readonly targetX: number;
+            readonly targetY: number;
+            readonly targetZ: number;
+            readonly fov: number;
+            readonly lifecycle: string;
+            readonly loopStarted: boolean;
+            readonly renderedFrames: number;
+            readonly occluderCount: number;
+            readonly visibleVillageSigns: number;
+            readonly visibleActorLabels: number;
+            readonly nearCenterHit: {
+              readonly dist: number;
+              readonly name: string;
+              readonly parentName: string;
+              readonly colorHex: string | null;
+            } | null;
+          };
           readonly warpTo: (
             x: number,
             z: number,
@@ -689,6 +735,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
 
   const scene = new Scene();
   const camera = new PerspectiveCamera(46, 16 / 9, 0.4, 1480);
+  // 초기 카메라가 지면 내부 원점(0,0,0)에 머물러 프리웜 렌더에 노출되지 않도록 개방된 광장 부감으로 초기화한다.
+  camera.position.set(0, 5.2, 16.5);
+  camera.lookAt(0, 1.1, 4.0);
 
   // PMREM 기반 IBL 환경맵: 돌·목재·기와·금속 PBR 재질에 은은한 하늘 반사와 깊이감을 부여한다.
   const pmremGenerator = new PMREMGenerator(renderer);
@@ -743,6 +792,18 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let prewarmTimeoutId: number | null = null;
   let bloomPrewarmed = false;
   let loopStarted = false;
+  let renderedFrames = 0;
+  let occluderRefreshQueued = false;
+
+  const scheduleCameraOccluderRefresh = (): void => {
+    if (disposed || occluderRefreshQueued) return;
+    occluderRefreshQueued = true;
+    queueMicrotask(() => {
+      occluderRefreshQueued = false;
+      if (disposed) return;
+      playerCtrl.setCameraOccluders(meadow.getCameraOccluderObjects());
+    });
+  };
 
   const prewarmObjectShaders = (object: Object3D): void => {
     if (disposed || contextLost) return;
@@ -754,6 +815,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       void renderer.compileAsync(object, camera, scene).catch(() => {});
     }
     renderer.setRenderTarget(prevTarget);
+    scheduleCameraOccluderRefresh();
   };
 
   const skyLighting = createSkyAndLighting(scene);
@@ -776,6 +838,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   const livingWorkflowCamScratch = { x: 0, z: 0 };
   const livingWorkflowCtx = {
     nightFactor: 0,
+    snowFactor: 0,
     flightAltitude: 0,
     reducedMotion: false,
     getActorPosition: getLiveActorPosition,
@@ -855,11 +918,13 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     transparent: true,
     depthWrite: false,
     side: DoubleSide,
-    blending: AdditiveBlending,
+    blending: NormalBlending,
     uniforms: {
       uTime: { value: 0 },
       uAlpha: { value: 0 },
       uBoost: { value: 0 },
+      uNight: { value: 0 },
+      uSnow: { value: 0 },
       uTrailMode: { value: 0 },
     },
     vertexShader: METEOR_RIBBON_VERTEX,
@@ -1059,6 +1124,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let currentVillages: readonly WorldVillageSpec[] = [];
   let currentActors: readonly WorldActorSpec[] = [];
   let currentHoveredDistrict: WorldDistrictSpec | null = null;
+  let currentHoveredTrophyVillage: WorldVillageSpec | null = null;
 
   let currentLifecycle: WorldLifecycleState = "diving";
   let currentTimeMode: WorldTimeMode = "day";
@@ -1311,6 +1377,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     villages: WorldFrameVillagePosition[];
     villageCount: number;
     hoveredDistrict: WorldFramePointPosition;
+    hoveredTrophyStatue: WorldFramePointPosition;
     noticeBoard: WorldFramePointPosition;
     guildHall: WorldFramePointPosition;
     roundtable: WorldFramePointPosition;
@@ -1328,6 +1395,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     villages: villagePosPool,
     villageCount: 0,
     hoveredDistrict: { x: 0, y: 0, visible: false },
+    hoveredTrophyStatue: { x: 0, y: 0, visible: false },
     noticeBoard: { x: 0, y: 0, visible: false },
     guildHall: { x: 0, y: 0, visible: false },
     roundtable: { x: 0, y: 0, visible: false },
@@ -1347,7 +1415,64 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   } = { calls: 0, triangles: 0, geometries: 0, textures: 0, programs: 0, bloomEnabled: false };
 
   const getRenderStats = (): WorldRenderStats => ({ ...lastRenderStats });
+  const inspectCenterNdc = new Vector2(0, 0);
+  const probeCameraCenterHit = (): {
+    readonly dist: number;
+    readonly name: string;
+    readonly parentName: string;
+    readonly colorHex: string | null;
+  } | null => {
+    const prevNear = raycaster.near;
+    const prevFar = raycaster.far;
+    try {
+      camera.updateMatrixWorld();
+      raycaster.setFromCamera(inspectCenterNdc, camera);
+      raycaster.near = 0.05;
+      raycaster.far = 6.5;
+      const hits = raycaster.intersectObjects(scene.children, true);
+      for (let i = 0; i < hits.length; i += 1) {
+        const h = hits[i]!;
+        const obj = h.object;
+        if (!obj.visible) continue;
+        if (obj.userData["kind"] === "camera-occluder") continue;
+        const mat = "material" in obj ? (obj as Mesh).material : null;
+        const firstMat = Array.isArray(mat) ? mat[0] : mat;
+        if (firstMat && "visible" in firstMat && firstMat.visible === false) continue;
+        if (firstMat && "opacity" in firstMat && typeof firstMat.opacity === "number" && firstMat.opacity < 0.05) continue;
+        let colorHex: string | null = null;
+        if (firstMat && "color" in firstMat && firstMat.color instanceof Color) {
+          colorHex = `#${firstMat.color.getHexString()}`;
+        }
+        return {
+          dist: Math.round(h.distance * 100) / 100,
+          name: obj.name || obj.type,
+          parentName: obj.parent?.name || "",
+          colorHex,
+        };
+      }
+      return null;
+    } finally {
+      raycaster.near = prevNear;
+      raycaster.far = prevFar;
+    }
+  };
   const getWorldInspect = () => ({
+    camera: {
+      x: Math.round(camera.position.x * 100) / 100,
+      y: Math.round(camera.position.y * 100) / 100,
+      z: Math.round(camera.position.z * 100) / 100,
+      targetX: Math.round(playerCtrl.cameraTarget.x * 100) / 100,
+      targetY: Math.round(playerCtrl.cameraTarget.y * 100) / 100,
+      targetZ: Math.round(playerCtrl.cameraTarget.z * 100) / 100,
+      fov: Math.round(camera.fov * 10) / 10,
+      lifecycle: currentLifecycle,
+      loopStarted,
+      renderedFrames,
+      occluderCount: meadow.getCameraOccluders().length,
+      visibleVillageSigns: villagePosPool.slice(0, framePositions.villageCount).filter((v) => v.visible).length,
+      visibleActorLabels: actorPosPool.slice(0, framePositions.actorCount).filter((a) => a.visible).length,
+      nearCenterHit: probeCameraCenterHit(),
+    },
     player: {
       x: Math.round(playerCtrl.player.x * 100) / 100,
       y: Math.round(playerCtrl.player.y * 100) / 100,
@@ -1451,6 +1576,53 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
           kind,
           distance: Math.round(slot.distance * 100) / 100,
           labelScreen: { x: Math.round(slot.x * 10) / 10, y: Math.round(slot.y * 10) / 10 },
+        });
+      }
+      return out;
+    })(),
+    trophyStatues: (() => {
+      const out: {
+        readonly villageId: string;
+        readonly commodoreId: string;
+        readonly label: string;
+        readonly x: number;
+        readonly y: number;
+        readonly z: number;
+        readonly completedCount: number;
+        readonly openFollowupCount: number;
+        readonly prCount: number;
+        readonly evidenceCount: number;
+        readonly hasContent: boolean;
+        readonly screen: { readonly x: number; readonly y: number; readonly visible: boolean };
+      }[] = [];
+      for (const v of currentVillages) {
+        const pos = meadow.getVillageTrophyStatuePos(v.id);
+        if (!pos) continue;
+        const hasContent =
+          v.completedObjectiveCount > 0
+          || (v.openFollowupCount ?? 0) > 0
+          || (v.deliverablePrCount ?? 0) > 0
+          || (v.deliverableEvidenceCount ?? 0) > 0;
+        tempPos.set(pos.x, pos.y + 1.35, pos.z);
+        const projected = projectPointInto(tempPos, viewProj, cssWidth, cssHeight, projTop)
+          && isInsideViewport(projTop.x, projTop.y, cssWidth, cssHeight);
+        out.push({
+          villageId: v.id,
+          commodoreId: v.commodoreId,
+          label: v.label,
+          x: Math.round(pos.x * 100) / 100,
+          y: Math.round(pos.y * 100) / 100,
+          z: Math.round(pos.z * 100) / 100,
+          completedCount: v.completedObjectiveCount,
+          openFollowupCount: v.openFollowupCount ?? 0,
+          prCount: v.deliverablePrCount ?? 0,
+          evidenceCount: v.deliverableEvidenceCount ?? 0,
+          hasContent,
+          screen: {
+            x: projected ? Math.round(projTop.x * 10) / 10 : 0,
+            y: projected ? Math.round(projTop.y * 10) / 10 : 0,
+            visible: projected,
+          },
         });
       }
       return out;
@@ -1596,7 +1768,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let prevPlayerX = playerCtrl.player.x;
   let prevPlayerZ = playerCtrl.player.z;
   let prevNow = performance.now();
-  let lastRenderNow = 0;
+  let lastRenderNow = -1_000;
 
   interface ActorPoseSpring {
     lookYaw: number;
@@ -2740,6 +2912,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     }
     scene.environmentIntensity = 0.42 * (1 - skyLighting.nightFactor * 0.65);
     livingWorkflowCtx.nightFactor = skyLighting.nightFactor;
+    livingWorkflowCtx.snowFactor = snowWeatherLevel;
     livingWorkflowCtx.flightAltitude = playerCtrl.player.flightAlt;
     livingWorkflowCtx.reducedMotion = config.isReducedMotion();
     livingWorkflowCamScratch.x = camera.position.x;
@@ -2867,13 +3040,16 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         ribbonPtsZR[0] = headZR;
       }
 
-      const boostAmt = p.diving || p.takeoffPhase === "ascend" ? 1.0 : p.boosting ? 0.92 : Math.min(0.45, p.moveSpeed / 28);
-      const speedT = p.diving || p.takeoffPhase === "ascend"
+      const isAscending = p.takeoffPhase === "ascend";
+      const ascendAltT = isAscending ? Math.max(0, Math.min(1, (p.flightAlt - 11.5) / 6.5)) : 0;
+      const ascendFade = isAscending ? 1.0 - ascendAltT * 0.65 : 1.0;
+      const boostAmt = p.diving ? 0.85 : isAscending ? 0.35 : p.boosting ? 0.82 : Math.min(0.42, p.moveSpeed / 28);
+      const speedT = p.diving || isAscending
         ? 1.0
         : Math.max(0, Math.min(1, (p.moveSpeed - 0.5) / (6.5 - 0.5)));
       const smoothSpeedT = speedT * speedT * (3 - 2 * speedT);
-      const hoverSpeedFade = p.diving || p.takeoffPhase === "ascend" ? 1.0 : 0.46 + 0.54 * smoothSpeedT;
-      const baseHalfW = p.diving || p.takeoffPhase === "ascend" ? 0.34 : p.boosting ? 0.27 : (0.16 + smoothSpeedT * 0.08);
+      const hoverSpeedFade = p.diving ? 1.0 : isAscending ? 0.72 * ascendFade : 0.42 + 0.52 * smoothSpeedT;
+      const baseHalfW = p.diving ? 0.28 : isAscending ? 0.14 : p.boosting ? 0.22 : (0.14 + smoothSpeedT * 0.06);
       const camX = camera.position.x;
       const camY = camera.position.y;
       const camZ = camera.position.z;
@@ -2903,8 +3079,10 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         camZ,
       );
       ribbonMat.uniforms["uTime"]!.value = elapsed;
-      ribbonMat.uniforms["uAlpha"]!.value = ribbonFade * hoverSpeedFade * (p.diving ? 0.86 : 0.70);
+      ribbonMat.uniforms["uAlpha"]!.value = ribbonFade * hoverSpeedFade * (p.diving ? 0.78 : isAscending ? 0.54 : 0.62);
       ribbonMat.uniforms["uBoost"]!.value = boostAmt;
+      ribbonMat.uniforms["uNight"]!.value = skyLighting.nightFactor;
+      ribbonMat.uniforms["uSnow"]!.value = snowWeatherLevel;
       ribbonMat.uniforms["uTrailMode"]!.value =
         currentAdmiralTrail === "sakura"
           ? 1
@@ -3712,6 +3890,31 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       framePositions.hoveredDistrict.visible = false;
     }
 
+    // 호버·근접 중인 마을 3D 전과 기념비 은은한 명판 투영
+    if (isOpen && currentHoveredTrophyVillage && currentInteractionMode === "closed") {
+      const tv = currentHoveredTrophyVillage;
+      const mounted = meadow.getVillageTrophyStatuePos(tv.id);
+      const fallback = mounted ?? (() => {
+        const p2 = computeVillageTrophyStatuePos(tv);
+        return { x: p2.x, y: meadow.getGroundHeight(p2.x, p2.z), z: p2.z };
+      })();
+      tempPos.set(fallback.x, fallback.y + 2.85, fallback.z);
+      if (
+        projectPointInto(tempPos, viewProj, cssWidth, cssHeight, projTop)
+        && projTop.w < (inOverview ? 260 : 96)
+        && projTop.y >= TOP_SIGN_SAFE_Y
+        && isInsideViewport(projTop.x, projTop.y, cssWidth, cssHeight)
+      ) {
+        framePositions.hoveredTrophyStatue.x = projTop.x;
+        framePositions.hoveredTrophyStatue.y = projTop.y;
+        framePositions.hoveredTrophyStatue.visible = true;
+      } else {
+        framePositions.hoveredTrophyStatue.visible = false;
+      }
+    } else {
+      framePositions.hoveredTrophyStatue.visible = false;
+    }
+
     // 중앙 광장 3D 길드 퀘스트 게시판 푯말 투영 (Direct-DOM 0Hz — 근접 시 또는 비행 조망 시 표시해 평상시 광장 시야 정돈)
     if (isOpen && currentInteractionMode === "closed") {
       const nbX = WORLD_NOTICE_BOARD_POS.x;
@@ -3878,6 +4081,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       // 주간/평상시 직접 렌더: HalfFloat MSAA 리졸브 + OutputPass 풀스크린 패스 완전 생략
       renderer.render(scene, camera);
     }
+    renderedFrames += 1;
     lastRenderStats.calls = renderer.info.render.calls;
     lastRenderStats.triangles = renderer.info.render.triangles;
     lastRenderStats.geometries = renderer.info.memory.geometries;
@@ -3947,8 +4151,15 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   const startLoop = (): void => {
     if (disposed || contextLost || loopStarted) return;
     loopStarted = true;
-    prevNow = performance.now();
-    rafId = requestAnimationFrame(tick);
+    const now = performance.now();
+    prevNow = now - 16.67;
+    if (rafId !== 0) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    // 프리웜 직후 첫 프레임을 유효 dt로 즉시 동기 렌더해 미초기화 카메라·라벨 미투영 상태가
+    // 브라우저 컴포지터에 노출되지 않게 보장한다(tick 내부에서 다음 rAF 예약).
+    tick(now);
   };
 
   const prewarmAllShaders = (): void => {
@@ -4022,7 +4233,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       }
       startLoop();
     };
-    prewarmTimeoutId = window.setTimeout(finish, 1_500);
+    prewarmTimeoutId = window.setTimeout(finish, 900);
     void Promise.all(tasks).finally(() => {
       fxPrewarmGeo.dispose();
       fxPrewarmStdMat.dispose();
@@ -4771,6 +4982,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       meadow.setHoveredDistrict(hovered?.theaterId ?? hovered?.id ?? null);
       meadow.setDistrictHighlight(hovered, selected);
     },
+    setHoveredTrophyVillage(village) {
+      currentHoveredTrophyVillage = village;
+    },
     setHoveredActor(actorId) {
       hoveredActorId = actorId;
     },
@@ -5246,6 +5460,50 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         }
       }
       return bestVillage;
+    },
+    pickTrophyStatueAt(clientX, clientY) {
+      if (currentVillages.length === 0) return null;
+      const rect = config.canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      const mx = clientX - rect.left;
+      const my = clientY - rect.top;
+
+      pickNdc.set((mx / rect.width) * 2 - 1, -(my / rect.height) * 2 + 1);
+      raycaster.setFromCamera(pickNdc, camera);
+      const { origin, direction } = raycaster.ray;
+      if (Math.abs(direction.y) < 1e-4) return null;
+
+      let bestVillage: WorldVillageSpec | null = null;
+      let bestDist = 1.65;
+      for (let i = 0; i < currentVillages.length; i += 1) {
+        const v = currentVillages[i]!;
+        const hasContent =
+          v.completedObjectiveCount > 0
+          || (v.openFollowupCount ?? 0) > 0
+          || (v.deliverablePrCount ?? 0) > 0
+          || (v.deliverableEvidenceCount ?? 0) > 0;
+        if (!hasContent) continue;
+        const mounted = meadow.getVillageTrophyStatuePos(v.id);
+        const pos = mounted ?? (() => {
+          const p2 = computeVillageTrophyStatuePos(v);
+          return { x: p2.x, y: meadow.getGroundHeight(p2.x, p2.z), z: p2.z };
+        })();
+        if (pos.y < 0.05) continue;
+        const hitY = pos.y + 1.3;
+        const t = (hitY - origin.y) / direction.y;
+        if (t <= 0 || t > 200) continue;
+        const wx = origin.x + direction.x * t;
+        const wz = origin.z + direction.z * t;
+        const dist = Math.hypot(wx - pos.x, wz - pos.z);
+        if (dist <= bestDist) {
+          bestDist = dist;
+          bestVillage = v;
+        }
+      }
+      return bestVillage;
+    },
+    getVillageTrophyStatuePos(villageId) {
+      return meadow.getVillageTrophyStatuePos(villageId);
     },
     pickCampfireBenchAt(clientX, clientY) {
       const rect = config.canvas.getBoundingClientRect();

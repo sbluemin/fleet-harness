@@ -733,8 +733,9 @@ describe("world 176m multi-ring village placement invariants", () => {
 });
 
 describe("fleet routine projection and structured command directives", () => {
-  it("projects running, paused, scheduled-today, and attention routine states for the board and village windmill", () => {
-    const now = Date.UTC(2026, 11, 6, 1, 0, 0);
+  it("projects running, paused, scheduled-within-24h (crossing midnight), and attention routine states for the board and village windmill", () => {
+    // 2026-12-06 23:00 Asia/Seoul (UTC 14:00) — midnight-crossing routines within 24h must still count.
+    const now = Date.UTC(2026, 11, 6, 14, 0, 0);
     const runningProj = projectCommodoreRoutines({
       commodoreId: "cmd-tori",
       commodoreActorId: "commodore:cmd-tori",
@@ -753,6 +754,15 @@ describe("fleet routine projection and structured command directives", () => {
           lastRunAt: now - 30_000,
         },
         {
+          id: "r_later",
+          name: "이틀 뒤 점검",
+          task: "장기 점검을 수행해 줘.",
+          schedule: { kind: "once", at: now + 30 * 3_600_000 },
+          enabled: true,
+          createdAt: now - 86_400_000,
+          updatedAt: now - 3_600_000,
+        },
+        {
           id: "r_paused",
           name: "주간 감사",
           task: "보안 경계를 점검해 줘.",
@@ -767,7 +777,10 @@ describe("fleet routine projection and structured command directives", () => {
         phase: "turn",
         step: "run",
         routineTimeZone: "Asia/Seoul",
-        routineNextRuns: { r_morning: now + 3_600_000 },
+        routineNextRuns: {
+          r_morning: now + 90 * 60_000,
+          r_later: now + 30 * 3_600_000,
+        },
       },
       signal: {
         lastRoutineWakeAt: now - 25_000,
@@ -778,13 +791,15 @@ describe("fleet routine projection and structured command directives", () => {
       nowMs: now,
     });
 
-    expect(runningProj.enabledCount).toBe(1);
-    expect(runningProj.totalCount).toBe(2);
+    expect(runningProj.enabledCount).toBe(2);
+    expect(runningProj.totalCount).toBe(3);
     expect(runningProj.villageRunning).toBe(true);
     expect(runningProj.villageNeedsAttention).toBe(false);
     expect(runningProj.items[0]?.runtimeState).toBe("running");
-    expect(runningProj.items[0]?.isScheduledToday).toBe(true);
-    expect(runningProj.items[1]?.runtimeState).toBe("paused");
+    expect(runningProj.items[0]?.isScheduledWithin24h).toBe(true);
+    expect(runningProj.items[1]?.isScheduledWithin24h).toBe(false);
+    expect(runningProj.items[2]?.runtimeState).toBe("paused");
+    expect(runningProj.items[2]?.isScheduledWithin24h).toBe(false);
 
     const errorProj = projectCommodoreRoutines({
       commodoreId: "cmd-bori",

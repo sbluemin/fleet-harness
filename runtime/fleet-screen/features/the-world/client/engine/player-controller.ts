@@ -331,12 +331,28 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   const APPROACH_SPOT_OFFSETS = [0, 0.52, -0.52, 1.05, -1.05, 1.57, -1.57, 2.09, -2.09, 2.62, -2.62, Math.PI] as const;
   let cachedCameraOccluders: readonly CameraOccluder[] = [];
   let autoWarpCam: {
+    baseYaw: number;
+    basePitch: number;
+    baseDist: number;
     yaw: number;
     pitch: number;
     dist: number;
     timer: number;
     clearChecked: boolean;
     gateYaw: number | null;
+    snapOnClear: boolean;
+    exactWarp: boolean;
+  } | null = null;
+  // 최초 진입·마을 전환 직후 비동기 스냅샷/GLB 마운트 재구축 시에도 카메라가 수목 수관 안에 갇히지 않도록 보호 (수동 입력 시 즉시 해제)
+  let spawnViewGuard: {
+    baseYaw: number;
+    basePitch: number;
+    baseDist: number;
+    gateYaw: number | null;
+    remainingSec: number;
+    openElapsedSec: number;
+    recheckCooldown: number;
+    needsRecheck: boolean;
     snapOnClear: boolean;
   } | null = null;
   let sittingAtCampfire = false;
@@ -782,12 +798,40 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       occCandidates.length = 0;
       occHits.length = 0;
       occBoundsDirty = occSourceObjects.length > 0;
+      if (autoWarpCam && !autoWarpCam.exactWarp) {
+        autoWarpCam.clearChecked = false;
+      }
+      if (spawnViewGuard) {
+        spawnViewGuard.needsRecheck = true;
+      }
     },
     setVillageHints(villages) {
       villageHints = villages;
+      if (spawnViewGuard || (autoWarpCam && !autoWarpCam.exactWarp)) {
+        for (let vi = 0; vi < villages.length; vi += 1) {
+          const vh = villages[vi]!;
+          if (Math.hypot(player.x - vh.x, player.z - vh.z) <= vh.radius + 7.5) {
+            const tier = vh.overallTier ?? 1;
+            const nextDist = tier >= 4 || vh.radius >= 9.5 ? 14.8 : tier >= 2 ? 12.4 : 10.8;
+            const nextPitch = tier >= 4 || vh.radius >= 9.5 ? 0.50 : tier >= 2 ? 0.43 : 0.36;
+            if (spawnViewGuard && (nextDist > spawnViewGuard.baseDist + 0.1 || nextPitch > spawnViewGuard.basePitch + 0.01)) {
+              spawnViewGuard.baseDist = Math.max(spawnViewGuard.baseDist, nextDist);
+              spawnViewGuard.basePitch = Math.max(spawnViewGuard.basePitch, nextPitch);
+              spawnViewGuard.needsRecheck = true;
+            }
+            if (autoWarpCam && !autoWarpCam.exactWarp && (nextDist > autoWarpCam.baseDist + 0.1 || nextPitch > autoWarpCam.basePitch + 0.01)) {
+              autoWarpCam.baseDist = Math.max(autoWarpCam.baseDist, nextDist);
+              autoWarpCam.basePitch = Math.max(autoWarpCam.basePitch, nextPitch);
+              autoWarpCam.clearChecked = false;
+            }
+            break;
+          }
+        }
+      }
     },
     startMeteorDive(targetX, targetZ, getGroundHeight, resolveMovement, options) {
       autoWarpCam = null;
+      spawnViewGuard = null;
       panelCamSnapshot = null;
       panelCamRestore = null;
       pondFocus = null;
@@ -834,15 +878,35 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       }
       const snapCam = options?.snapCamera === true;
       const reduceMotion = options?.reducedMotion === true || mediaReducedMotion;
+      const exactWarp =
+        options?.exactLanding === true
+        && (options?.camDist !== undefined || options?.camPitch !== undefined);
       autoWarpCam = {
+        baseYaw: warpCamYaw,
+        basePitch: warpPitch,
+        baseDist: warpDist,
         yaw: warpCamYaw,
         pitch: warpPitch,
         dist: warpDist,
         timer: 1.65,
-        clearChecked: false,
+        clearChecked: exactWarp,
         gateYaw: warpGateYaw,
         snapOnClear: snapCam,
+        exactWarp,
       };
+      spawnViewGuard = exactWarp
+        ? null
+        : {
+            baseYaw: warpCamYaw,
+            basePitch: warpPitch,
+            baseDist: warpDist,
+            gateYaw: warpGateYaw,
+            remainingSec: 8.5,
+            openElapsedSec: 0,
+            recheckCooldown: 0,
+            needsRecheck: true,
+            snapOnClear: snapCam,
+          };
       let startedDive = false;
       if (!snapCam && !reduceMotion && (overviewMode || player.flying || player.diving || player.flightAlt > 1.5 || dist > 3.5)) {
         beginMeteorDiveTo(landing.x, landing.z, landing.endGy, landing.faceYaw, warpCamYaw);
@@ -1110,6 +1174,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         pendingLandDive = false;
         autoLandingCamYaw = null;
         autoWarpCam = null;
+        spawnViewGuard = null;
         panelCamSnapshot = null;
         panelCamRestore = null;
         skyBoostBurstTimer = 0;
@@ -1174,6 +1239,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         pendingLandDive = false;
         autoLandingCamYaw = null;
         autoWarpCam = null;
+        spawnViewGuard = null;
         panelCamSnapshot = null;
         panelCamRestore = null;
         skyBoostBurstTimer = 0;
@@ -1241,6 +1307,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       autoLandingCamYaw = null;
       pendingApproachClear = null;
       autoWarpCam = null;
+      spawnViewGuard = null;
       panelCamRestore = null;
       if (panelCamSnapshot !== null && (prevFocusFraming === "drawer" || prevFocusFraming === "customizer")) {
         panelCamSnapshot.manualAdjusted = true;
@@ -1261,6 +1328,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     },
     onWheelZoom(deltaY) {
       autoWarpCam = null;
+      spawnViewGuard = null;
       panelCamRestore = null;
       if (panelCamSnapshot !== null && (prevFocusFraming === "drawer" || prevFocusFraming === "customizer")) {
         panelCamSnapshot.manualAdjusted = true;
@@ -1283,8 +1351,12 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         }
         if (prevLifecycle === "diving" && opts.lifecycle === "open") {
           snapSpringArmOnNextFrame = true;
-          if (autoWarpCam) {
+          if (autoWarpCam && !autoWarpCam.exactWarp) {
             autoWarpCam.clearChecked = false;
+          }
+          if (spawnViewGuard) {
+            spawnViewGuard.needsRecheck = true;
+            spawnViewGuard.openElapsedSec = 0;
           }
         }
         if (opts.lifecycle !== "open") {
@@ -1510,6 +1582,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           districtFocus = null;
           autoLandingCamYaw = null;
           autoWarpCam = null;
+          spawnViewGuard = null;
           panelCamRestore = null;
           player.heroLandTimer = 0;
         }
@@ -1818,6 +1891,62 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         return best;
       };
 
+      // 3D 선분(카메라 암)과 수직 실린더(수목 수관·건물·석문)의 정확한 3D 구간 교차 + 카메라 끝점 수관 침범 판정 (0-GC)
+      const computeCylinderSegmentClearance = (
+        ox: number,
+        ty: number,
+        oz: number,
+        segDx: number,
+        segDz: number,
+        dy: number,
+        desiredD: number,
+        occX: number,
+        occZ: number,
+        padR: number,
+        coreR2: number,
+        occMinY: number,
+        occMaxY: number,
+        minDist: number,
+        pullMargin: number,
+        maxT: number,
+      ): number => {
+        const aQuad = segDx * segDx + segDz * segDz;
+        if (aQuad <= 1e-4) return desiredD;
+        const fx = ox - occX;
+        const fz = oz - occZ;
+        const distSqOrigin = fx * fx + fz * fz;
+        if (distSqOrigin <= coreR2) return desiredD;
+        const cQuad = distSqOrigin - padR * padR;
+        const bQuad = 2 * (fx * segDx + fz * segDz);
+        const disc = bQuad * bQuad - 4 * aQuad * cQuad;
+        if (disc < 0) return desiredD;
+        const sqrtDisc = Math.sqrt(disc);
+        const t0 = (-bQuad - sqrtDisc) / (2 * aQuad);
+        const t1 = (-bQuad + sqrtDisc) / (2 * aQuad);
+        const tEnter = Math.max(0.02, t0);
+        const tExit = Math.min(maxT, t1);
+        if (tEnter > tExit) return desiredD;
+
+        const yBandMin = occMinY - 0.35;
+        const yBandMax = occMaxY;
+        const spanY = dy * desiredD;
+        const yEnter = ty + spanY * tEnter;
+        const yExit = ty + spanY * tExit;
+        if (Math.max(yEnter, yExit) < yBandMin || Math.min(yEnter, yExit) > yBandMax) {
+          return desiredD;
+        }
+
+        let tFirst = tEnter;
+        if (Math.abs(spanY) > 1e-4) {
+          const invSpanY = 1 / spanY;
+          const tyLo = (yBandMin - ty) * invSpanY;
+          const tyHi = (yBandMax - ty) * invSpanY;
+          const tYStart = Math.min(tyLo, tyHi);
+          if (tYStart > tFirst) tFirst = tYStart;
+        }
+        return Math.min(desiredD, Math.max(minDist, tFirst * desiredD - pullMargin));
+      };
+
       const measureYawClearance = (
         testYaw: number,
         testPitch: number,
@@ -1857,40 +1986,52 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
             const occBaseY = opts.getGroundHeight(occ.x, occ.z);
             const occMinY = occBaseY + (occ.minY ?? 0);
             const occMaxY = occBaseY + occ.height + 0.42;
+            const isTree = occ.kind === "tree";
+            const isSolidTall =
+              isTree
+              || occ.kind === "building"
+              || occ.kind === "gate"
+              || occ.kind === "wall"
+              || (occ.kind !== "foliage" && occ.height >= 2.2);
             const coreR2 = occ.radius * occ.radius * 0.68;
+            // 수목 수관·건물 벽체·석문 내부에 카메라 렌즈 자체가 들어가 뷰포트를 가리는 경우 강하게 감점해 즉시 다른 각도 선택
+            if (isSolidTall) {
+              const lensPad = occ.radius + (isTree ? 0.92 : 0.78);
+              const camDx = bcx - occ.x;
+              const camDz = bcz - occ.z;
+              if (
+                camDx * camDx + camDz * camDz < lensPad * lensPad
+                && bcy >= occMinY - 0.55
+                && bcy <= occMaxY + 0.45
+              ) {
+                best = Math.min(best, 1.2);
+              }
+            }
             for (let w = -1; w <= 1; w += 1) {
               const ox = tx + rx * (w * 0.14);
               const oz = tz + rz * (w * 0.14);
-              const ex = bcx + rx * (w * 0.56);
-              const ez = bcz + rz * (w * 0.56);
-              const segDx = ex - ox;
-              const segDz = ez - oz;
-              const aQuad = segDx * segDx + segDz * segDz;
-              if (aQuad <= 1e-4) continue;
-              const fx = ox - occ.x;
-              const fz = oz - occ.z;
-              const distSqOrigin = fx * fx + fz * fz;
-              if (distSqOrigin <= coreR2) continue;
-              const padR = occ.radius + (w === 0 ? 0.44 : 0.24);
-              const padR2 = padR * padR;
-              const cQuad = distSqOrigin - padR2;
-              if (cQuad <= 0) {
-                const camDx = ex - occ.x;
-                const camDz = ez - occ.z;
-                if ((fx * segDx + fz * segDz < 0 || camDx * camDx + camDz * camDz < padR2) && bcy >= occMinY - 0.35 && bcy <= occMaxY) {
-                  best = Math.min(best, 1.2);
-                }
-                continue;
-              }
-              const bQuad = 2 * (fx * segDx + fz * segDz);
-              const disc = bQuad * bQuad - 4 * aQuad * cQuad;
-              if (disc < 0) continue;
-              const tHit = (-bQuad - Math.sqrt(disc)) / (2 * aQuad);
-              if (tHit <= 0.02 || tHit >= 1.0) continue;
-              const yHit = ty + dy * (tHit * desiredD);
-              if (yHit >= occMinY - 0.35 && yHit <= occMaxY) {
-                best = Math.min(best, Math.max(1.2, tHit * desiredD - 0.42));
-              }
+              const ex = bcx + rx * (w * 0.60);
+              const ez = bcz + rz * (w * 0.60);
+              const padR = occ.radius + (isTree ? (w === 0 ? 0.62 : 0.42) : (w === 0 ? 0.44 : 0.24));
+              const cleared = computeCylinderSegmentClearance(
+                ox,
+                ty,
+                oz,
+                ex - ox,
+                ez - oz,
+                dy,
+                desiredD,
+                occ.x,
+                occ.z,
+                padR,
+                coreR2,
+                occMinY,
+                occMaxY,
+                1.2,
+                0.42,
+                isTree ? 1.08 : 1.0,
+              );
+              if (cleared < best) best = cleared;
             }
           }
         }
@@ -2563,6 +2704,95 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           player.yaw += faceDiff * (1 - Math.exp(-opts.dt * 10.5));
         }
       }
+      // 스폰·마을 전환 카메라 360° + 고각 + 근접 회피 탐색: 18마을 어디서나 수목 수관·석문 가림 없는 시야 보장
+      const solveClearWarpCamera = (
+        baseYaw: number,
+        basePitch: number,
+        baseDist: number,
+        gateYaw: number | null,
+        tx: number,
+        ty: number,
+        tz: number,
+      ): { readonly yaw: number; readonly pitch: number; readonly dist: number } => {
+        // [dYaw, dPitch, distScale]
+        const warpCandidates: ReadonlyArray<readonly [number, number, number]> =
+          gateYaw !== null
+            ? [
+                [0, 0, 1.0],
+                [-1.68, 0, 1.0],
+                [0.36, 0.04, 1.0],
+                [-2.04, 0.04, 1.0],
+                [0.74, 0.06, 1.0],
+                [-2.42, 0.06, 1.0],
+                [1.14, 0.06, 1.0],
+                [-1.14, 0.06, 1.0],
+                [1.56, 0.08, 1.0],
+                [-1.56, 0.08, 1.0],
+                [2.10, 0.08, 1.0],
+                [-2.80, 0.08, 1.0],
+                [Math.PI, 0.08, 1.0],
+                [0, 0.16, 1.0],
+                [-1.68, 0.16, 1.0],
+                [0.74, 0.18, 1.0],
+                [-2.42, 0.18, 1.0],
+                [1.56, 0.20, 1.0],
+                [-1.56, 0.20, 1.0],
+                [Math.PI, 0.20, 1.0],
+                [0, 0.12, 0.72],
+                [-1.68, 0.12, 0.72],
+                [0.74, 0.14, 0.72],
+                [-2.42, 0.14, 0.72],
+                [Math.PI, 0.14, 0.72],
+                [0, 0.18, 0.56],
+                [-1.68, 0.18, 0.56],
+              ]
+            : [
+                [0, 0, 1.0],
+                [-0.28, 0, 1.0],
+                [0.38, 0.04, 1.0],
+                [-0.66, 0.04, 1.0],
+                [0.82, 0.06, 1.0],
+                [-1.08, 0.06, 1.0],
+                [1.45, 0.08, 1.0],
+                [-1.45, 0.08, 1.0],
+                [2.15, 0.08, 1.0],
+                [-2.15, 0.08, 1.0],
+                [Math.PI, 0.10, 1.0],
+                [0, 0.18, 1.0],
+                [0.82, 0.20, 1.0],
+                [-1.08, 0.20, 1.0],
+                [Math.PI, 0.22, 1.0],
+                [0, 0.14, 0.72],
+                [0.82, 0.14, 0.72],
+                [-1.08, 0.14, 0.72],
+                [0, 0.20, 0.56],
+              ];
+        let bestYaw = baseYaw;
+        let bestPitch = basePitch;
+        let bestDist = baseDist;
+        let bestScore = -1;
+        for (let ci = 0; ci < warpCandidates.length; ci += 1) {
+          const [dYaw, dPitch, distScale] = warpCandidates[ci]!;
+          const candYaw = normalizeAngle(baseYaw + dYaw);
+          const candPitch = Math.min(0.76, basePitch + dPitch);
+          const candDist = Math.max(6.2, baseDist * distScale);
+          const clearGoal = candDist * 0.90;
+          const inGateCone = gateYaw !== null && Math.abs(normalizeAngle(candYaw - gateYaw)) < 0.65;
+          const clear = measureYawClearance(candYaw, candPitch, tx, ty, tz, candDist, undefined, true);
+          if (!inGateCone && clear >= clearGoal) {
+            return { yaw: candYaw, pitch: candPitch, dist: candDist };
+          }
+          const score = (clear / candDist) * (inGateCone ? 0.45 : 1.0) * (0.85 + 0.15 * distScale);
+          if (score > bestScore) {
+            bestScore = score;
+            bestYaw = candYaw;
+            bestPitch = candPitch;
+            bestDist = candDist;
+          }
+        }
+        return { yaw: bestYaw, pitch: bestPitch, dist: bestDist };
+      };
+
       if (autoDialogueYaw !== null && (drawerFraming || customizerFraming)) {
         const yawDiff = normalizeAngle(autoDialogueYaw - camYaw);
         if (Math.abs(yawDiff) < 0.015 || reduceMotion) {
@@ -2624,78 +2854,31 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           }
         }
       } else if (autoWarpCam && !overviewMode && !cinemaFraming && !drawerFraming && !customizerFraming && !sittingAtCampfire) {
-        // 빠른 이동(워프) 도착 시 마을·광장 정면이 탁 트이는 높은 후방 3/4 시점으로 부드럽게 정렬
-        // 착지 완료 첫 프레임에 석문 기둥·아치 상인방 차폐가 없는 전경 각도(yaw/pitch)를 자동 선택해 스프링암 급축소를 방지
+        // 빠른 이동(워프)·최초 진입 도착 시 마을·광장 정면이 탁 트이는 3/4 시점으로 정렬
+        // 착지 완료 및 비동기 오클루더 갱신 시 수목 수관·석문 차폐가 없는 각도(yaw/pitch/dist)를 자동 선택
         if (!player.diving && !autoWarpCam.clearChecked) {
           autoWarpCam.clearChecked = true;
           const landTargetY = Math.max(-0.05, opts.getGroundHeight(player.x, player.z)) + 1.12;
-          const gateYaw = autoWarpCam.gateYaw;
-          const warpCandidates: ReadonlyArray<readonly [number, number]> =
-            gateYaw !== null
-              ? [
-                  [0, 0],
-                  [-1.68, 0],
-                  [0.34, 0.04],
-                  [-2.02, 0.04],
-                  [0.72, 0.06],
-                  [-2.40, 0.06],
-                  [0, 0.14],
-                  [-1.68, 0.14],
-                  [1.38, 0.06],
-                  [-1.38, 0.06],
-                  [Math.PI, 0.06],
-                  [0, 0.24],
-                  [-1.68, 0.24],
-                  [0.72, 0.24],
-                  [-2.40, 0.24],
-                  [Math.PI, 0.24],
-                ]
-              : [
-                  [0, 0],
-                  [-0.22, 0],
-                  [0.36, 0.04],
-                  [-0.58, 0.04],
-                  [0, 0.14],
-                  [-0.22, 0.14],
-                  [0.72, 0.06],
-                  [-0.94, 0.06],
-                  [1.45, 0.08],
-                  [-1.45, 0.08],
-                  [0, 0.24],
-                  [Math.PI, 0.20],
-                ];
-          const clearGoal = autoWarpCam.dist * 0.88;
-          let bestYaw = autoWarpCam.yaw;
-          let bestPitch = autoWarpCam.pitch;
-          let bestScore = -1;
-          for (let ci = 0; ci < warpCandidates.length; ci += 1) {
-            const [dYaw, dPitch] = warpCandidates[ci]!;
-            const candYaw = normalizeAngle(autoWarpCam.yaw + dYaw);
-            const candPitch = Math.min(0.76, autoWarpCam.pitch + dPitch);
-            const inGateCone = gateYaw !== null && Math.abs(normalizeAngle(candYaw - gateYaw)) < 0.65;
-            const clear = measureYawClearance(candYaw, candPitch, player.x, landTargetY, player.z, autoWarpCam.dist);
-            if (!inGateCone && clear >= clearGoal) {
-              bestYaw = candYaw;
-              bestPitch = candPitch;
-              break;
-            }
-            const score = inGateCone ? clear * 0.45 : clear;
-            if (score > bestScore) {
-              bestScore = score;
-              bestYaw = candYaw;
-              bestPitch = candPitch;
-            }
-          }
-          autoWarpCam.yaw = bestYaw;
-          autoWarpCam.pitch = bestPitch;
+          const solved = solveClearWarpCamera(
+            autoWarpCam.baseYaw,
+            autoWarpCam.basePitch,
+            autoWarpCam.baseDist,
+            autoWarpCam.gateYaw,
+            player.x,
+            landTargetY,
+            player.z,
+          );
+          autoWarpCam.yaw = solved.yaw;
+          autoWarpCam.pitch = solved.pitch;
+          autoWarpCam.dist = solved.dist;
           if (autoWarpCam.snapOnClear) {
-            camYaw = bestYaw;
-            camPitch = bestPitch;
-            targetCamDist = autoWarpCam.dist;
-            camDist = autoWarpCam.dist;
-            smoothedEffDist = autoWarpCam.dist;
-            smoothedEffPitch = bestPitch;
-            springArmDist = autoWarpCam.dist;
+            camYaw = solved.yaw;
+            camPitch = solved.pitch;
+            targetCamDist = solved.dist;
+            camDist = solved.dist;
+            smoothedEffDist = solved.dist;
+            smoothedEffPitch = solved.pitch;
+            springArmDist = solved.dist;
             snapSpringArmOnNextFrame = true;
           }
         }
@@ -2721,6 +2904,74 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         ) {
           autoWarpCam = null;
           autoLandingCamYaw = null;
+        }
+      } else if (
+        spawnViewGuard
+        && !overviewMode
+        && !cinemaFraming
+        && !drawerFraming
+        && !customizerFraming
+        && !sittingAtCampfire
+        && !pondFocus
+        && !districtFocus
+      ) {
+        if (opts.lifecycle === "open" && !player.diving) {
+          spawnViewGuard.remainingSec -= opts.dt;
+          spawnViewGuard.openElapsedSec += opts.dt;
+          spawnViewGuard.recheckCooldown -= opts.dt;
+          if (spawnViewGuard.needsRecheck || spawnViewGuard.recheckCooldown <= 0) {
+            spawnViewGuard.needsRecheck = false;
+            spawnViewGuard.recheckCooldown = 0.25;
+            const landTargetY = Math.max(-0.05, opts.getGroundHeight(player.x, player.z)) + 1.12;
+            const currentClear = measureYawClearance(
+              camYaw,
+              camPitch,
+              player.x,
+              landTargetY,
+              player.z,
+              targetCamDist,
+              undefined,
+              true,
+            );
+            if (currentClear < targetCamDist * 0.88 || springArmDist < targetCamDist * 0.78) {
+              const solved = solveClearWarpCamera(
+                spawnViewGuard.baseYaw,
+                spawnViewGuard.basePitch,
+                spawnViewGuard.baseDist,
+                spawnViewGuard.gateYaw,
+                player.x,
+                landTargetY,
+                player.z,
+              );
+              if (spawnViewGuard.snapOnClear || spawnViewGuard.openElapsedSec < 1.5 || reduceMotion) {
+                camYaw = solved.yaw;
+                camPitch = solved.pitch;
+                targetCamDist = solved.dist;
+                camDist = solved.dist;
+                smoothedEffDist = solved.dist;
+                smoothedEffPitch = solved.pitch;
+                springArmDist = solved.dist;
+                snapSpringArmOnNextFrame = true;
+              } else {
+                autoWarpCam = {
+                  baseYaw: spawnViewGuard.baseYaw,
+                  basePitch: spawnViewGuard.basePitch,
+                  baseDist: spawnViewGuard.baseDist,
+                  yaw: solved.yaw,
+                  pitch: solved.pitch,
+                  dist: solved.dist,
+                  timer: 0.85,
+                  clearChecked: true,
+                  gateYaw: spawnViewGuard.gateYaw,
+                  snapOnClear: false,
+                  exactWarp: false,
+                };
+              }
+            }
+          }
+          if (spawnViewGuard.remainingSec <= 0) {
+            spawnViewGuard = null;
+          }
         }
       } else if (autoLandingCamYaw !== null && !overviewMode && !player.diving && !cinemaFraming && !sittingAtCampfire) {
         const landDiff = normalizeAngle(autoLandingCamYaw - camYaw);
@@ -3066,9 +3317,10 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
               const occBaseY = opts.getGroundHeight(occ.x, occ.z);
               const occMinY = occBaseY + (occ.minY ?? 0);
               const occMaxY = occBaseY + occ.height + 0.42;
+              const isTree = occ.kind === "tree";
               const coreR2 = occ.radius * occ.radius * 0.68;
 
-              // w = 0 (중앙), -1 (좌 프러스텀), +1 (우 프러스텀)
+              // w = 0 (중앙), -1 (좌 프러스텀), +1 (우 프러스텀) — 정확한 3D 수직 실린더 구간 교차로 수목 수관 침범 차단
               for (let w = -1; w <= 1; w += 1) {
                 const origLat = w * 0.14;
                 const endLat = w * 0.62;
@@ -3076,45 +3328,52 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
                 const oz = armOriginZ + rightZ * origLat;
                 const ex = baseCamX + rightX * endLat;
                 const ez = baseCamZ + rightZ * endLat;
-                const segDx = ex - ox;
-                const segDz = ez - oz;
-                const aQuad = segDx * segDx + segDz * segDz;
-                if (aQuad <= 1e-4) continue;
-
-                const fx = ox - occ.x;
-                const fz = oz - occ.z;
-                const distSqOrigin = fx * fx + fz * fz;
-                if (distSqOrigin <= coreR2) continue;
-
-                const padR = occ.radius + (w === 0 ? 0.42 : 0.24);
-                const padR2 = padR * padR;
-                const cQuad = distSqOrigin - padR2;
-
-                if (cQuad <= 0) {
-                  // 위스커 시작점이 외곽 패딩 경계 바로 옆에 있고 카메라 쪽이 차폐체 내부로 향할 때
-                  const camDx = ex - occ.x;
-                  const camDz = ez - occ.z;
-                  if (fx * segDx + fz * segDz < 0 || camDx * camDx + camDz * camDz < padR2) {
-                    if (baseCamY >= occMinY - 0.35 && baseCamY <= occMaxY) {
-                      const pulled = Math.min(effDist, MIN_SPRING_ARM_DIST);
-                      if (pulled < minAllowedDist) {
-                        minAllowedDist = pulled;
-                      }
-                    }
-                  }
-                  continue;
+                const padR = occ.radius + (isTree ? (w === 0 ? 0.56 : 0.36) : (w === 0 ? 0.42 : 0.24));
+                const pulled = computeCylinderSegmentClearance(
+                  ox,
+                  armOriginY,
+                  oz,
+                  ex - ox,
+                  ez - oz,
+                  dirY,
+                  effDist,
+                  occ.x,
+                  occ.z,
+                  padR,
+                  coreR2,
+                  occMinY,
+                  occMaxY,
+                  MIN_SPRING_ARM_DIST,
+                  0.42,
+                  isTree ? 1.08 : 1.0,
+                );
+                if (pulled < minAllowedDist) {
+                  minAllowedDist = pulled;
                 }
-
-                const bQuad = 2 * (fx * segDx + fz * segDz);
-                const disc = bQuad * bQuad - 4 * aQuad * cQuad;
-                if (disc < 0) continue;
-                const tHit = (-bQuad - Math.sqrt(disc)) / (2 * aQuad);
-                if (tHit <= 0.02 || tHit >= 1.0) continue;
-                const yHit = armOriginY + dirY * (tHit * effDist);
-                if (yHit >= occMinY - 0.35 && yHit <= occMaxY) {
-                  const pulled = Math.min(effDist, Math.max(MIN_SPRING_ARM_DIST, tHit * effDist - 0.42));
-                  if (pulled < minAllowedDist) {
-                    minAllowedDist = pulled;
+              }
+              // 최종 카메라 렌즈 좌표 자체가 수목 수관·건물·석문 실린더 내부에 파묻히지 않도록 2차 차단
+              const isSolidTall =
+                isTree
+                || occ.kind === "building"
+                || occ.kind === "gate"
+                || occ.kind === "wall"
+                || occ.height >= 2.2;
+              if (isSolidTall) {
+                const probeCamX = armOriginX + dirX * minAllowedDist;
+                const probeCamY = armOriginY + dirY * minAllowedDist;
+                const probeCamZ = armOriginZ + dirZ * minAllowedDist;
+                const lensPad = occ.radius + (isTree ? 0.72 : 0.58);
+                const camDx = probeCamX - occ.x;
+                const camDz = probeCamZ - occ.z;
+                if (
+                  camDx * camDx + camDz * camDz < lensPad * lensPad
+                  && probeCamY >= occMinY - 0.45
+                  && probeCamY <= occMaxY + 0.35
+                ) {
+                  const centerDist = Math.hypot(occ.x - armOriginX, occ.z - armOriginZ);
+                  const safePull = Math.max(MIN_SPRING_ARM_DIST, centerDist - lensPad - 0.35);
+                  if (safePull < minAllowedDist) {
+                    minAllowedDist = safePull;
                   }
                 }
               }

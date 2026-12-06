@@ -15,6 +15,7 @@ import type {
   WorldCommandBoardSummary,
   WorldCommodoreMemoryState,
   WorldDistrictSpec,
+  WorldFollowupAdoptResult,
   WorldMemoryConsolidationResult,
   WorldMissionItem,
   WorldQuestBoardData,
@@ -22,6 +23,7 @@ import type {
   WorldTaskforceLiveSnapshot,
   WorldTaskforceSummary,
   WorldTheaterMetrics,
+  WorldTrophyVillageRollup,
 } from "../shared/world-types.js";
 
 /**
@@ -141,6 +143,34 @@ export interface TheWorldBridgeDeps {
   readonly useWorldCommandBoardCounts?: (() => WorldCommandBoardSummary) | undefined;
   readonly openCommandBoardInConsole?: ((commodoreId?: string) => void) | undefined;
   readonly useWorldObjectiveSnapshots?: (() => Readonly<Record<string, WorldObjectiveLiveSummary>>) | undefined;
+  /** 사령관별 완료 성과·PR·봉인 결과물·열린 후속 안건 집계를 동기 조회한다(3D 마을 기념비·투영용). */
+  readonly readTrophyVillageRollups?: (() => Readonly<Record<string, WorldTrophyVillageRollup>>) | undefined;
+  /** 완료·보관 포함 목표 저장소 변경을 구독한다. */
+  readonly subscribeTrophyObjectives?: ((listener: () => void) => () => void) | undefined;
+  /** 지정한 사령관들의 완료·보관 목표를 기존 공개 `/finished` API로 1회 수화한다. */
+  readonly ensureFinishedObjectivesForCommodores?: ((commodoreIds: readonly string[]) => void) | undefined;
+  /** 기존 공개 `POST /api/v1/objectives/followup/adopt` API로 열린 후속 안건을 1클릭 채택한다. */
+  readonly adoptObjectiveFollowup?: ((
+    objectiveId: string,
+    candidateId: string,
+    rev: number,
+    language: ConsoleLocale,
+  ) => Promise<WorldFollowupAdoptResult>) | undefined;
+  /** 기존 공개 `POST /api/v1/objectives/followup/discard` API로 열린 후속 안건을 보류·제외한다. */
+  readonly discardObjectiveFollowup?: ((
+    objectiveId: string,
+    candidateId: string,
+    language: ConsoleLocale,
+  ) => Promise<WorldMessageResult>) | undefined;
+  /** 기존 `EvidenceTextContent` 정화·마크다운 뷰어를 인월드 전과관 미리보기 포트로 제공한다. */
+  readonly renderEvidencePreview?: ((props: {
+    readonly objectiveId: string;
+    readonly resultId: string;
+    readonly evidenceId: string;
+    readonly fileName: string;
+    readonly language: ConsoleLocale;
+    readonly plain?: boolean | undefined;
+  }) => ReactNode) | undefined;
   /** 기존 Console 루틴 일시정지/재개 직접 HTTP API(`POST /api/v1/commodore/routine-toggle`). */
   readonly toggleCommodoreRoutine?: ((commodoreId: string, routineId: string, enabled: boolean) => Promise<void>) | undefined;
   /** 기존 Console 루틴 삭제 직접 HTTP API(`POST /api/v1/commodore/routine-remove`). */

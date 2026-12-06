@@ -52,6 +52,7 @@ out vec4 fragColor;
 uniform float uTime;
 uniform float uNight;
 uniform float uRain;
+uniform float uSnow;
 uniform vec3 uSunDir;
 uniform vec4 uWarmLights[${BROOK_MAX_WARM_LIGHTS}];
 uniform int uWarmLightCount;
@@ -114,13 +115,15 @@ void main() {
   float halfWidth = max(1.35, 1.55 + eastPond + westPond + gentleBreath);
 
   // 완만한 자연 강변 굴곡(모래톱·잔자갈 굽이)을 더해 직선 리본 느낌 해소
-  float bankOrganic = (vnoise(vWorldPos.xz * 0.42) - 0.5) * 0.13 + (vnoise(vWorldPos.xz * 1.15) - 0.5) * 0.05;
+  float bankOrganic = (vnoise(vWorldPos.xz * 0.42) - 0.5) * 0.14
+    + (vnoise(vWorldPos.xz * 1.15) - 0.5) * 0.065
+    + (vnoise(vWorldPos.xz * 3.10) - 0.5) * 0.030;
   float rawShore = abs(wz - centerZ) / halfWidth;
   // 시냇물 양끝(±164.5..171.6m) 수로 폭 자연 테이퍼링 — 샘물 바위(±170.8m) 안쪽까지 자연 유입
   float endNarrow = smoothstep(164.5, 171.6, abs(wx)) * 0.56;
   float effShore = rawShore + endNarrow + bankOrganic;
 
-  // 목교 6기 교각 부근 부드러운 물결 근접도
+  // 목교 6기 교각·교대 부근 부드러운 물결 근접도 및 교량 하부 은은한 수면 음영
   float dMin = min(
     min(abs(wx - 8.6), abs(wx + 11.5)),
     min(
@@ -128,7 +131,8 @@ void main() {
       min(abs(wx - 126.0), abs(wx + 126.0))
     )
   );
-  float bridgeProx = smoothstep(1.85, 0.70, dMin) * smoothstep(0.92, 0.15, effShore);
+  float bridgeProx = smoothstep(1.95, 0.70, dMin) * smoothstep(1.06, 0.15, effShore);
+  float bridgeUnderShade = smoothstep(2.15, 0.45, dMin) * smoothstep(1.12, 0.25, effShore);
 
   // 픽셀 단위 잔잔한 흐름 법선 섭동으로 부드러운 물결 하이라이트 구현
   float rWave1 = sin(wx * 2.1 - uTime * 1.9 + wz * 1.3);
@@ -153,16 +157,26 @@ void main() {
   vec3 deepCol = mix(mix(dayDeep, sunsetDeep, sunsetFactor * 0.88), nightDeep, nightWaterT);
   vec3 waterBody = mix(deepCol, shallowCol, depthT);
 
-  // 얕은 수변 아래 비치는 따뜻한 모래톱 & 잔자갈 점묘 블렌딩 (야간엔 수심보다 어두운 달빛 수저로 유지해 회색 역전 방지)
+  // 얕은 수변 아래 비치는 따뜻한 모래톱 & 잔자갈 점묘 블렌딩 (눈 날씨엔 은은한 겨울 강자갈 톤 조화, 야간엔 달빛 수저 유지)
   float pebMacro = vnoise(vWorldPos.xz * 2.4);
   float pebFine = vnoise(vWorldPos.xz * 7.8 + vec2(3.1, 5.7));
-  vec3 sandDay = mix(vec3(0.60, 0.52, 0.38), vec3(0.76, 0.68, 0.52), pebMacro);
-  sandDay = mix(sandDay, vec3(0.46, 0.43, 0.36), smoothstep(0.66, 0.90, pebFine) * 0.45);
+  float pebSpeck = smoothstep(0.62, 0.88, pebFine);
+  vec3 sandDay = mix(vec3(0.56, 0.50, 0.39), vec3(0.72, 0.65, 0.51), pebMacro);
+  sandDay = mix(sandDay, vec3(0.42, 0.41, 0.36), pebSpeck * 0.50);
+  if (uSnow > 0.005) {
+    vec3 winterPeb = mix(vec3(0.44, 0.50, 0.55), vec3(0.64, 0.70, 0.75), pebMacro);
+    winterPeb = mix(winterPeb, vec3(0.35, 0.40, 0.46), pebSpeck * 0.48);
+    sandDay = mix(sandDay, winterPeb, uSnow * 0.58);
+  }
   vec3 sandSunset = sandDay * vec3(1.06, 0.76, 0.52);
-  vec3 sandNight = sandDay * vec3(0.036, 0.070, 0.132);
+  vec3 sandNight = sandDay * mix(vec3(0.036, 0.070, 0.132), vec3(0.056, 0.095, 0.168), uSnow);
   vec3 bedCol = mix(mix(sandDay, sandSunset, sunsetFactor * 0.78), sandNight, nightWaterT);
-  float shallowClarity = smoothstep(0.56, 0.98, effShore);
-  vec3 baseCol = mix(waterBody, bedCol, shallowClarity * mix(0.62, 0.22, nightWaterT));
+  float shallowClarity = smoothstep(0.52, 1.06, effShore);
+  vec3 baseCol = mix(waterBody, bedCol, shallowClarity * mix(0.66, 0.28, nightWaterT));
+  // 수변 가장자리 은은한 젖은 자갈 음영 + 목교 하부 수면 음영으로 경계·교대 이음새 자연 마감
+  float shoreEdgeShade = smoothstep(0.72, 1.14, effShore);
+  baseCol *= mix(1.0, 0.86, shoreEdgeShade * (1.0 - nightWaterT * 0.45));
+  baseCol *= mix(1.0, mix(0.80, 0.86, nightWaterT), bridgeUnderShade);
 
   // 은은한 수중 카우스틱 (낮: 부드러운 햇살 물결 / 노을: 살구·금빛 결 / 밤: 과명도 없이 수면 결만 살리는 은은한 달빛 남청 카우스틱)
   vec2 flowUv1 = vWorldPos.xz * 0.58 + vec2(-uTime * 0.28, sin(wx * 0.20) * 0.22);
@@ -263,10 +277,12 @@ void main() {
     col = mix(col, rippleCol, rainRipple * 0.56);
   }
 
-  float bankAlpha = 1.0 - smoothstep(0.76, 1.02, effShore);
+  float shoreFeatherNoise = (vnoise(vWorldPos.xz * 1.75 + vec2(2.3, -1.7)) - 0.5) * 0.09
+    + (pebFine - 0.5) * 0.045;
+  float bankAlpha = 1.0 - smoothstep(0.66, 1.16, effShore + shoreFeatherNoise);
   float channelFade = 1.0 - smoothstep(167.5, 171.8, abs(wx));
-  float waterAlpha = mix(mix(0.84, 0.93, uNight), 0.95, 1.0 - shallowClarity * 0.55) * bankAlpha * channelFade;
-  if (waterAlpha < 0.02) discard;
+  float waterAlpha = mix(mix(0.85, 0.93, uNight), 0.96, 1.0 - shallowClarity * 0.55) * bankAlpha * channelFade;
+  if (waterAlpha < 0.015) discard;
 
   fragColor = vec4(col, waterAlpha);
 ${GLSL3_TONEMAP_AND_COLORSPACE}
@@ -631,8 +647,14 @@ float roadNoise(vec2 p) {
 `;
 
 const ROAD_RIBBON_MASK_BODY = /* glsl */ `
-  // 시냇물 수로 위에서는 물과 겹치지 않도록 자동 페이드아웃 (brook-geometry.ts 100% 일치)
-  if (abs(vWorldPos.x) < 86.5) {
+  float nBroad = roadNoise(vWorldPos.xz * 0.42);
+  float nFine = roadNoise(vWorldPos.xz * 3.4);
+  float nPebble = roadNoise(vWorldPos.xz * 9.5);
+
+  // 유기적인 시골길 외곽 흔들림 & 부드러운 풀밭·수변 경계 페더링 (합집합 거리 기반 → 교차로·교대 직선 절단 0)
+  float edgeWobble = (nBroad - 0.5) * 0.22 + (nFine - 0.5) * 0.075;
+  float brookFade = 1.0;
+  if (abs(vWorldPos.x) < 134.0) {
     float centerZ = 14.2
       - cos(vWorldPos.x * 0.068) * 4.2
       + sin(vWorldPos.x * 0.036 + 0.35) * 4.4
@@ -642,19 +664,14 @@ const ROAD_RIBBON_MASK_BODY = /* glsl */ `
     float gentleBreath = 0.28 * sin(vWorldPos.x * 0.08 + 0.6);
     float halfW = max(1.35, 1.55 + eastPond + westPond + gentleBreath);
     float edgeDist = abs(vWorldPos.z - centerZ) - halfW;
-    if (edgeDist < 0.08) discard;
+    brookFade = smoothstep(-0.08, 0.95, edgeDist + edgeWobble * 0.55);
+    if (brookFade < 0.02) discard;
   }
 
-  float nBroad = roadNoise(vWorldPos.xz * 0.42);
-  float nFine = roadNoise(vWorldPos.xz * 3.4);
-  float nPebble = roadNoise(vWorldPos.xz * 9.5);
-
-  // 유기적인 시골길 외곽 흔들림 & 부드러운 풀밭 경계 페더링 (합집합 거리 기반 → 교차로 내부 이음새 0)
-  float edgeWobble = (nBroad - 0.5) * 0.22 + (nFine - 0.5) * 0.075;
   float dEdge = vRoadEdge + edgeWobble;
   float across = 1.0 - smoothstep(0.56, 0.98, dEdge);
   float plazaFade = smoothstep(3.8, 5.2, length(vWorldPos.xz - vec2(0.0, -1.6)));
-  float alpha = across * plazaFade * 0.94;
+  float alpha = across * plazaFade * brookFade * 0.94;
   if (alpha < 0.02) discard;
 `;
 
@@ -718,9 +735,9 @@ ${ROAD_RIBBON_MASK_BODY}
     float roadLuma = dot(col, vec3(0.299, 0.587, 0.114));
     vec3 coolRoadTint = mix(vec3(0.95, 0.98, 1.02), vec3(0.76, 0.86, 1.02), smoothstep(0.32, 0.95, uNight));
     col = mix(col, vec3(roadLuma) * coolRoadTint, uSnow * mix(0.20, 0.36, edgeFrost) * lampMelt);
-    vec3 frostDay = mix(vec3(0.74, 0.81, 0.88), vec3(0.86, 0.91, 0.96), snowDrift) * sunLift;
+    vec3 frostDay = mix(vec3(0.76, 0.83, 0.90), vec3(0.88, 0.93, 0.98), snowDrift) * sunLift;
     vec3 frostSunset = mix(vec3(0.68, 0.60, 0.62), vec3(0.78, 0.70, 0.72), snowDrift);
-    vec3 frostNight = mix(vec3(0.068, 0.098, 0.146), vec3(0.096, 0.132, 0.192), snowDrift);
+    vec3 frostNight = mix(vec3(0.115, 0.155, 0.228), vec3(0.168, 0.218, 0.305), snowDrift);
     vec3 frostCol = mix(mix(frostDay, frostSunset, sunset * 0.62), frostNight, smoothstep(0.32, 0.95, uNight));
     col = mix(col, frostCol, clamp(frostAmt, 0.0, 0.76));
   }

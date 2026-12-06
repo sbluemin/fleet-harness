@@ -1,23 +1,42 @@
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
-import { memo, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import type {
   WorldActorSpec,
   WorldDistrictSpec,
+  WorldQuestApprovalSummary,
   WorldQuestBoardData,
+  WorldQuestBoardTab,
   WorldQuestMissionSummary,
   WorldSnapshot,
+  WorldTrophyHallSection,
   WorldVillageSpec,
 } from "../../shared/world-types.js";
 import type { TheWorldClientDeps } from "../deps.js";
 import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
 import { getWorldT } from "../i18n/index.js";
 import { exitTheWorld } from "../world-store.js";
+import { useApprovalClock, WorldApprovalItem } from "./world-approval-card.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
 import { WorldRoutineHubContent } from "./world-routine-board.js";
+import { WorldTrophyHall } from "./world-trophy-hall.js";
 
-type QuestBoardTab = "urgent" | "active" | "completed" | "routines";
+type QuestBoardTab = WorldQuestBoardTab;
+type UrgentFilterType = "all" | "approvals" | "asks" | "reviews";
+
+function resolveApprovalCommodoreId(approval: WorldQuestApprovalSummary): string | null {
+  return approval.proposerId ?? approval.commodoreId ?? approval.targetId ?? null;
+}
+
+function resolveApprovalCommodoreName(
+  approval: WorldQuestApprovalSummary,
+  actorByCommodoreId: ReadonlyMap<string, WorldActorSpec>,
+): string | null {
+  const id = resolveApprovalCommodoreId(approval);
+  const actor = id ? actorByCommodoreId.get(id) : undefined;
+  return approval.proposerName ?? actor?.name ?? approval.targetName ?? approval.subjectName ?? null;
+}
 
 export interface WorldQuestBoardModalProps {
   readonly data: WorldQuestBoardData;
@@ -38,6 +57,9 @@ export interface WorldQuestBoardModalProps {
   readonly onOpenAttention?: (() => void) | undefined;
   readonly onOpenApprovals?: (() => void) | undefined;
   readonly standupAgendaCount?: number | undefined;
+  readonly initialTab?: WorldQuestBoardTab | null | undefined;
+  readonly initialCommodoreId?: string | null | undefined;
+  readonly initialSection?: WorldTrophyHallSection | null | undefined;
 }
 
 /**
@@ -62,6 +84,7 @@ function useFallbackCommandBoardCounts() {
 export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
   data,
   actors,
+  villages,
   snapshot,
   deps,
   onClose,
@@ -76,6 +99,9 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
   onOpenAttention,
   onOpenApprovals,
   standupAgendaCount,
+  initialTab,
+  initialCommodoreId,
+  initialSection,
 }: WorldQuestBoardModalProps) {
   const t = getWorldT(deps.commodore.language());
   const readCmdCounts = deps.useWorldCommandBoardCounts ?? useFallbackCommandBoardCounts;
@@ -102,7 +128,22 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
     [data.activeMissions, data.dormantMissions],
   );
   const totalOpenOpsCount = runningMissions.length + dormantMissions.length;
-  const [tab, setTab] = useState<QuestBoardTab>(() => (data.totalUrgentCount > 0 ? "urgent" : "active"));
+  const trophyBadgeCount = Math.max(
+    data.completedMissions.length,
+    data.trophyHall?.objectives.length ?? 0,
+  );
+  const [tab, setTab] = useState<QuestBoardTab>(
+    () => initialTab ?? (data.totalUrgentCount > 0 ? "urgent" : "active"),
+  );
+  useEffect(() => {
+    if (initialTab) {
+      setTab(initialTab);
+    }
+  }, [initialTab, initialCommodoreId, initialSection]);
+  const [urgentTypeFilter, setUrgentTypeFilter] = useState<UrgentFilterType>("all");
+  const [urgentCommodoreId, setUrgentCommodoreId] = useState<string | null>(null);
+  const hasExpiringApproval = tab === "urgent" && data.pendingApprovals.some((item) => item.expiresAt !== undefined);
+  const approvalNow = useApprovalClock(hasExpiringApproval);
 
   const backdropRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
@@ -131,8 +172,80 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
     },
   });
 
+  const commodoreActorById = useMemo(() => {
+    const map = new Map<string, WorldActorSpec>();
+    for (const actor of actors) {
+      if (actor.role === "commodore" && actor.commodoreId) {
+        map.set(actor.commodoreId, actor);
+      }
+    }
+    return map;
+  }, [actors]);
+
+  // 긴급 처리 사령관별 집계(승인·질문·검토) — 유형·사령관 필터 칩 및 건수 산출용
+  const urgentCommodores = useMemo(() => {
+    const map = new Map<string, {
+      id: string;
+      name: string;
+      tone: WorldActorSpec["tone"] | null;
+      approvals: number;
+      asks: number;
+      reviews: number;
+      total: number;
+    }>();
+    const ensure = (id: string, fallbackName: string, fallbackTone: WorldActorSpec["tone"] | null) => {
+      const existing = map.get(id);
+      if (existing) return existing;
+      const actor = commodoreActorById.get(id);
+      const entry = {
+        id,
+        name: actor?.name || fallbackName || id.slice(0, 8),
+        tone: actor?.tone ?? fallbackTone,
+        approvals: 0,
+        asks: 0,
+        reviews: 0,
+        total: 0,
+      };
+      map.set(id, entry);
+      return entry;
+    };
+    for (const approval of data.pendingApprovals) {
+      const id = resolveApprovalCommodoreId(approval);
+      if (!id) continue;
+      const entry = ensure(
+        id,
+        resolveApprovalCommodoreName(approval, commodoreActorById) ?? id.slice(0, 8),
+        null,
+      );
+      entry.approvals += 1;
+      entry.total += 1;
+    }
+    for (const ask of data.asks) {
+      if (!ask.commodoreId) continue;
+      const entry = ensure(ask.commodoreId, ask.commodoreName, ask.commodoreTone);
+      entry.asks += 1;
+      entry.total += 1;
+    }
+    for (const mission of data.reviewMissions) {
+      if (!mission.commodoreId) continue;
+      const entry = ensure(mission.commodoreId, mission.commodoreName, mission.commodoreTone);
+      entry.reviews += 1;
+      entry.total += 1;
+    }
+    return [...map.values()].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+  }, [commodoreActorById, data.asks, data.pendingApprovals, data.reviewMissions]);
+
+  const effectiveUrgentCommodoreId = useMemo(
+    () => (
+      urgentCommodoreId && urgentCommodores.some((entry) => entry.id === urgentCommodoreId)
+        ? urgentCommodoreId
+        : null
+    ),
+    [urgentCommodoreId, urgentCommodores],
+  );
+
   // 질문이 있는 사령관 목록(중복 제거) — 인라인 `renderCommodoreAsks` 렌더링용
-  const askCommodores = (() => {
+  const askCommodores = useMemo(() => {
     const seen = new Set<string>();
     const list: {
       readonly commodoreId: string;
@@ -155,7 +268,66 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
       });
     }
     return list;
-  })();
+  }, [actors, data.asks]);
+
+  const scopedApprovals = useMemo(
+    () => (
+      effectiveUrgentCommodoreId
+        ? data.pendingApprovals.filter((item) => resolveApprovalCommodoreId(item) === effectiveUrgentCommodoreId)
+        : data.pendingApprovals
+    ),
+    [data.pendingApprovals, effectiveUrgentCommodoreId],
+  );
+  const scopedApprovalsCount = effectiveUrgentCommodoreId
+    ? scopedApprovals.length
+    : Math.max(data.pendingApprovalsCount, data.pendingApprovals.length);
+
+  const scopedAskCommodores = useMemo(
+    () => (
+      effectiveUrgentCommodoreId
+        ? askCommodores.filter((entry) => entry.commodoreId === effectiveUrgentCommodoreId)
+        : askCommodores
+    ),
+    [askCommodores, effectiveUrgentCommodoreId],
+  );
+  const scopedAsksCount = useMemo(
+    () => scopedAskCommodores.reduce((sum, entry) => sum + entry.count, 0),
+    [scopedAskCommodores],
+  );
+
+  const scopedReviewMissions = useMemo(
+    () => (
+      effectiveUrgentCommodoreId
+        ? data.reviewMissions.filter((mission) => mission.commodoreId === effectiveUrgentCommodoreId)
+        : data.reviewMissions
+    ),
+    [data.reviewMissions, effectiveUrgentCommodoreId],
+  );
+  const scopedUrgentTotal = scopedApprovalsCount + scopedAsksCount + scopedReviewMissions.length;
+
+  const urgentTypeChips: readonly {
+    readonly id: UrgentFilterType;
+    readonly label: string;
+    readonly count: number;
+  }[] = [
+    { id: "all", label: t("theWorld.questBoard.urgentFilterAll"), count: scopedUrgentTotal },
+    { id: "approvals", label: t("theWorld.questBoard.urgentFilterApprovals"), count: scopedApprovalsCount },
+    { id: "asks", label: t("theWorld.questBoard.urgentFilterAsks"), count: scopedAsksCount },
+    { id: "reviews", label: t("theWorld.questBoard.urgentFilterReviews"), count: scopedReviewMissions.length },
+  ];
+
+  const allCommodoresCountForType = urgentTypeFilter === "approvals"
+    ? Math.max(data.pendingApprovalsCount, data.pendingApprovals.length)
+    : urgentTypeFilter === "asks"
+      ? data.asks.length
+      : urgentTypeFilter === "reviews"
+        ? data.reviewMissions.length
+        : data.totalUrgentCount;
+
+  const showApprovalsSection = (urgentTypeFilter === "all" || urgentTypeFilter === "approvals") && scopedApprovalsCount > 0;
+  const showAsksSection = (urgentTypeFilter === "all" || urgentTypeFilter === "asks") && scopedAskCommodores.length > 0;
+  const showReviewsSection = (urgentTypeFilter === "all" || urgentTypeFilter === "reviews") && scopedReviewMissions.length > 0;
+  const hasVisibleUrgentItems = showApprovalsSection || showAsksSection || showReviewsSection;
 
   const tabs: readonly {
     readonly id: QuestBoardTab;
@@ -177,7 +349,7 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
       label: t("theWorld.questBoard.tabCompleted"),
       icon: "trophy",
       tone: "moss",
-      count: data.completedMissions.length,
+      count: trophyBadgeCount,
     },
     {
       id: "urgent",
@@ -458,100 +630,236 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
               </div>
             ) : (
               <>
-                {data.pendingApprovalsCount > 0 ? (
-                  <div className="the-world-qb-section">
-                    <h3 className="the-world-qb-section-title">
-                      <WorldIcon name="warning" size={13} tone="warn" />
-                      <span>{t("theWorld.questBoard.approvalsHeading")}</span>
-                    </h3>
-                    <div className="the-world-qb-approval-banner">
-                      <span>
-                        {t("theWorld.questBoard.approvalsDesc", { count: data.pendingApprovalsCount })}
+                <div className="the-world-qb-urgent-filters" data-testid="world-quest-urgent-filters">
+                  <div className="the-world-qb-filter-row" role="group" aria-label={t("theWorld.questBoard.urgentFilterTypeAria")}>
+                    <span className="the-world-qb-filter-row-label">
+                      {t("theWorld.questBoard.urgentFilterTypeLabel")}
+                    </span>
+                    <div className="the-world-qb-filter-chips">
+                      {urgentTypeChips.map((chip) => {
+                        const active = urgentTypeFilter === chip.id;
+                        return (
+                          <button
+                            key={chip.id}
+                            type="button"
+                            className={`the-world-qb-filter-chip${active ? " is-active" : ""}${chip.count === 0 ? " is-zero" : ""}`}
+                            aria-pressed={active}
+                            data-testid={`world-quest-filter-type-${chip.id}`}
+                            onMouseEnter={() => playDistrictHover()}
+                            onClick={() => {
+                              playDistrictSelect();
+                              setUrgentTypeFilter(chip.id);
+                            }}
+                          >
+                            <span>{chip.label}</span>
+                            <span className="the-world-qb-filter-count">{chip.count}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {urgentCommodores.length > 0 ? (
+                    <div className="the-world-qb-filter-row" role="group" aria-label={t("theWorld.questBoard.urgentFilterCommodoreAria")}>
+                      <span className="the-world-qb-filter-row-label">
+                        {t("theWorld.questBoard.urgentFilterCommodoreLabel")}
                       </span>
+                      <div className="the-world-qb-filter-chips">
+                        <button
+                          type="button"
+                          className={`the-world-qb-filter-chip${effectiveUrgentCommodoreId === null ? " is-active" : ""}`}
+                          aria-pressed={effectiveUrgentCommodoreId === null}
+                          data-testid="world-quest-filter-commodore-all"
+                          onMouseEnter={() => playDistrictHover()}
+                          onClick={() => {
+                            playDistrictSelect();
+                            setUrgentCommodoreId(null);
+                          }}
+                        >
+                          <span>{t("theWorld.questBoard.urgentFilterAllCommodores")}</span>
+                          <span className="the-world-qb-filter-count">{allCommodoresCountForType}</span>
+                        </button>
+                        {urgentCommodores.map((entry) => {
+                          const active = effectiveUrgentCommodoreId === entry.id;
+                          const count = urgentTypeFilter === "approvals"
+                            ? entry.approvals
+                            : urgentTypeFilter === "asks"
+                              ? entry.asks
+                              : urgentTypeFilter === "reviews"
+                                ? entry.reviews
+                                : entry.total;
+                          return (
+                            <button
+                              key={entry.id}
+                              type="button"
+                              className={`the-world-qb-filter-chip${active ? " is-active" : ""}${count === 0 ? " is-zero" : ""}`}
+                              aria-pressed={active}
+                              data-testid={`world-quest-filter-commodore-${entry.id}`}
+                              onMouseEnter={() => playDistrictHover()}
+                              onClick={() => {
+                                playDistrictSelect();
+                                setUrgentCommodoreId(active ? null : entry.id);
+                              }}
+                            >
+                              {entry.tone ? (
+                                <span className="the-world-tone-dot" data-tone={entry.tone} aria-hidden="true" />
+                              ) : null}
+                              <span>{entry.name}</span>
+                              <span className="the-world-qb-filter-count">{count}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+
+                {!hasVisibleUrgentItems ? (
+                  <div className="the-world-qb-empty" data-testid="world-quest-urgent-filtered-empty">
+                    <WorldIcon name="trophy" size={22} tone="moss" />
+                    <span>{t("theWorld.questBoard.urgentFilterEmpty")}</span>
+                    <div className="the-world-empty-actions">
                       <button
                         type="button"
-                        className="the-world-btn is-attention"
-                        data-testid="world-quest-board-open-approvals"
+                        className="the-world-btn is-active"
+                        data-testid="world-quest-filter-reset"
                         onClick={() => {
                           playDistrictSelect();
-                          onClose();
-                          if (onOpenApprovals) onOpenApprovals();
-                          else if (onOpenAttention) onOpenAttention();
+                          setUrgentTypeFilter("all");
+                          setUrgentCommodoreId(null);
                         }}
                       >
-                        <WorldIcon name="bell" size={13} tone="amber" />
-                        <span>{t("theWorld.questBoard.openApprovals")}</span>
+                        <span>{t("theWorld.questBoard.urgentFilterReset")}</span>
                       </button>
                     </div>
                   </div>
-                ) : null}
-
-                {askCommodores.length > 0 ? (
-                  <div className="the-world-qb-section">
-                    <h3 className="the-world-qb-section-title">
-                      <WorldIcon name="question" size={13} tone="amber" />
-                      <span>{t("theWorld.questBoard.asksHeading")}</span>
-                    </h3>
-                    <div className="the-world-qb-stack">
-                      {askCommodores.map((entry) => (
-                        <div key={entry.commodoreId} className="the-world-qb-ask-group">
-                          <div className="the-world-qb-ask-head">
-                            <div className="the-world-qb-ask-owner">
-                              {entry.actor ? (
-                                <MongleAvatar
-                                  base={entry.actor.baseId}
-                                  tone={entry.actor.tone}
-                                  role={entry.actor.role}
-                                  state={entry.actor.state}
-                                  activity={entry.actor.activity}
-                                  size={22}
-                                  label={entry.name}
-                                  decorative
+                ) : (
+                  <>
+                    {showApprovalsSection ? (
+                      <div className="the-world-qb-section" data-testid="world-quest-urgent-approvals">
+                        <h3 className="the-world-qb-section-title">
+                          <WorldIcon name="warning" size={13} tone="warn" />
+                          <span>{t("theWorld.questBoard.approvalsHeading")}</span>
+                          <span className="the-world-qb-section-count">{scopedApprovalsCount}</span>
+                        </h3>
+                        {scopedApprovals.length > 0 ? (
+                          <div className="the-world-qb-stack">
+                            {scopedApprovals.map((approval) => (
+                              <article
+                                key={approval.id}
+                                className="the-world-qb-approval-item"
+                                data-testid={`world-quest-approval-item-${approval.id}`}
+                              >
+                                <WorldApprovalItem
+                                  approval={approval}
+                                  deps={deps}
+                                  now={approvalNow}
+                                  onFocusActor={
+                                    approval.actorId
+                                      ? (actorId) => onVisitCommodore(actorId, approval.objectiveId)
+                                      : undefined
+                                  }
+                                  allowTestId={`world-quest-approval-allow-${approval.id}`}
+                                  denyTestId={`world-quest-approval-deny-${approval.id}`}
+                                  focusTestId={`world-quest-approval-focus-${approval.id}`}
                                 />
-                              ) : null}
-                              <span className="the-world-qb-ask-name">{entry.name}</span>
-                              <span className="the-world-qb-tab-count is-urgent">{entry.count}</span>
-                            </div>
-                            <div className="the-world-qb-card-actions">
-                              <button
-                                type="button"
-                                className="the-world-btn"
-                                aria-label={t("theWorld.questBoard.visitAria", { name: entry.name })}
-                                onClick={() => onVisitCommodore(entry.actorId)}
-                              >
-                                <WorldIcon name="approach" size={12} tone="cerulean" />
-                                <span>{t("theWorld.questBoard.visitCommodore")}</span>
-                              </button>
-                              <button
-                                type="button"
-                                className="the-world-btn"
-                                onClick={() => onOpenDialogue(entry.actorId)}
-                              >
-                                <WorldIcon name="chat" size={12} tone="amber" />
-                                <span>{t("theWorld.questBoard.openDialogue")}</span>
-                              </button>
-                            </div>
+                              </article>
+                            ))}
                           </div>
-                          <div className="the-world-qb-ask-inline">
-                            {deps.renderCommodoreAsks(entry.commodoreId)}
+                        ) : (
+                          <div className="the-world-qb-approval-banner">
+                            <span>
+                              {t("theWorld.questBoard.approvalsDesc", { count: scopedApprovalsCount })}
+                            </span>
+                            <button
+                              type="button"
+                              className="the-world-btn is-attention"
+                              data-testid="world-quest-board-open-approvals"
+                              onClick={() => {
+                                playDistrictSelect();
+                                onClose();
+                                if (onOpenApprovals) onOpenApprovals();
+                                else if (onOpenAttention) onOpenAttention();
+                              }}
+                            >
+                              <WorldIcon name="bell" size={13} tone="amber" />
+                              <span>{t("theWorld.questBoard.openApprovals")}</span>
+                            </button>
                           </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
+                        )}
+                      </div>
+                    ) : null}
 
-                {data.reviewMissions.length > 0 ? (
-                  <div className="the-world-qb-section">
-                    <h3 className="the-world-qb-section-title">
-                      <WorldIcon name="inspect" size={13} tone="cerulean" />
-                      <span>{t("theWorld.questBoard.reviewHeading")}</span>
-                    </h3>
-                    <div className="the-world-qb-stack">
-                      {data.reviewMissions.map((m) => renderMissionCard(m, "review"))}
-                    </div>
-                  </div>
-                ) : null}
+                    {showAsksSection ? (
+                      <div className="the-world-qb-section" data-testid="world-quest-urgent-asks">
+                        <h3 className="the-world-qb-section-title">
+                          <WorldIcon name="question" size={13} tone="amber" />
+                          <span>{t("theWorld.questBoard.asksHeading")}</span>
+                          <span className="the-world-qb-section-count">{scopedAsksCount}</span>
+                        </h3>
+                        <div className="the-world-qb-stack">
+                          {scopedAskCommodores.map((entry) => (
+                            <div key={entry.commodoreId} className="the-world-qb-ask-group">
+                              <div className="the-world-qb-ask-head">
+                                <div className="the-world-qb-ask-owner">
+                                  {entry.actor ? (
+                                    <MongleAvatar
+                                      base={entry.actor.baseId}
+                                      tone={entry.actor.tone}
+                                      role={entry.actor.role}
+                                      state={entry.actor.state}
+                                      activity={entry.actor.activity}
+                                      size={22}
+                                      label={entry.name}
+                                      decorative
+                                    />
+                                  ) : null}
+                                  <span className="the-world-qb-ask-name">{entry.name}</span>
+                                  <span className="the-world-qb-tab-count is-urgent">{entry.count}</span>
+                                </div>
+                                <div className="the-world-qb-card-actions">
+                                  <button
+                                    type="button"
+                                    className="the-world-btn"
+                                    aria-label={t("theWorld.questBoard.visitAria", { name: entry.name })}
+                                    onClick={() => onVisitCommodore(entry.actorId)}
+                                  >
+                                    <WorldIcon name="approach" size={12} tone="cerulean" />
+                                    <span>{t("theWorld.questBoard.visitCommodore")}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="the-world-btn"
+                                    onClick={() => onOpenDialogue(entry.actorId)}
+                                  >
+                                    <WorldIcon name="chat" size={12} tone="amber" />
+                                    <span>{t("theWorld.questBoard.openDialogue")}</span>
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="the-world-qb-ask-inline">
+                                {deps.renderCommodoreAsks(entry.commodoreId)}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {showReviewsSection ? (
+                      <div className="the-world-qb-section" data-testid="world-quest-urgent-reviews">
+                        <h3 className="the-world-qb-section-title">
+                          <WorldIcon name="inspect" size={13} tone="cerulean" />
+                          <span>{t("theWorld.questBoard.reviewHeading")}</span>
+                          <span className="the-world-qb-section-count">{scopedReviewMissions.length}</span>
+                        </h3>
+                        <div className="the-world-qb-stack">
+                          {scopedReviewMissions.map((m) => renderMissionCard(m, "review"))}
+                        </div>
+                      </div>
+                    ) : null}
+                  </>
+                )}
               </>
             )
           ) : tab === "active" ? (
@@ -638,15 +946,20 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
                 onOpenDialogue(actorId);
               }}
             />
-          ) : data.completedMissions.length === 0 ? (
-            <div className="the-world-qb-empty">
-              <WorldIcon name="trophy" size={24} tone="amber" />
-              <span>{t("theWorld.questBoard.completedEmpty")}</span>
-            </div>
           ) : (
-            <div className="the-world-qb-stack">
-              {data.completedMissions.map((m) => renderMissionCard(m, "completed"))}
-            </div>
+            <WorldTrophyHall
+              data={data}
+              actors={actors}
+              villages={villages ?? snapshot?.villages}
+              deps={deps}
+              initialCommodoreId={initialCommodoreId}
+              initialSection={initialSection}
+              onVisitCommodore={onVisitCommodore}
+              onOpenDialogue={onOpenDialogue}
+              onInspectObjective={onInspectObjective}
+              onWarpToVillage={onWarpToVillage}
+              onClose={onClose}
+            />
           )}
         </div>
       </section>

@@ -310,6 +310,7 @@ export type WorldActiveInteractTarget =
   | "guildHall"
   | "roundtable"
   | "windmill"
+  | "trophyStatue"
   | "actor"
   | "campfire"
   | "pond"
@@ -333,6 +334,8 @@ export interface WorldLabelsOverlayProps {
   readonly villages: readonly WorldVillageSpec[];
   readonly labelMetas: readonly WorldActorLabelMeta[];
   readonly hoveredDistrict: WorldDistrictSpec | null;
+  readonly hoveredTrophyVillage?: WorldVillageSpec | null | undefined;
+  readonly onOpenTrophyStatue?: ((village: WorldVillageSpec) => void) | undefined;
   readonly selectedDistrictId: string | null;
   readonly dragTargetVillageId: string | null;
   readonly totalUrgentCount: number;
@@ -393,6 +396,8 @@ export const WorldLabelsOverlay = memo(
       villages,
       labelMetas,
       hoveredDistrict,
+      hoveredTrophyVillage,
+      onOpenTrophyStatue,
       selectedDistrictId,
       dragTargetVillageId,
       totalUrgentCount,
@@ -529,6 +534,7 @@ export const WorldLabelsOverlay = memo(
     const villageAnchorRefs = useRef<Map<string, HTMLDivElement>>(new Map());
     const playerAnchorRef = useRef<HTMLDivElement | null>(null);
     const districtTooltipRef = useRef<HTMLDivElement | null>(null);
+    const trophyPlaqueRef = useRef<HTMLDivElement | null>(null);
     const noticeBoardAnchorRef = useRef<HTMLDivElement | null>(null);
     const guildHallAnchorRef = useRef<HTMLDivElement | null>(null);
     const roundtableAnchorRef = useRef<HTMLDivElement | null>(null);
@@ -680,6 +686,19 @@ export const WorldLabelsOverlay = memo(
       } else {
         districtTooltipRef.current = null;
         appliedPosCacheRef.current.delete("district-tooltip");
+      }
+    }, []);
+
+    const setTrophyPlaqueRef = useCallback((el: HTMLDivElement | null) => {
+      if (el) {
+        if (trophyPlaqueRef.current !== el) {
+          el.style.visibility = "hidden";
+          trophyPlaqueRef.current = el;
+          appliedPosCacheRef.current.delete("trophy-plaque");
+        }
+      } else {
+        trophyPlaqueRef.current = null;
+        appliedPosCacheRef.current.delete("trophy-plaque");
       }
     }, []);
 
@@ -1248,6 +1267,16 @@ export const WorldLabelsOverlay = memo(
           tipX,
           tipY,
           positions.hoveredDistrict.visible,
+        );
+
+        const trophyX = Math.max(108, Math.min(vw - 108, positions.hoveredTrophyStatue.x));
+        const trophyY = Math.max(TOP_HUD_HARD_HIDE_PX + COLLIDE_Y_THRESHOLD_PX, Math.min(vh - 28, positions.hoveredTrophyStatue.y));
+        applyAnchorPosition(
+          "trophy-plaque",
+          trophyPlaqueRef.current,
+          trophyX,
+          trophyY,
+          positions.hoveredTrophyStatue.visible,
         );
 
         const landmarks: readonly [string, HTMLDivElement | null, number, number, boolean][] = [
@@ -2148,6 +2177,35 @@ export const WorldLabelsOverlay = memo(
             <span className="the-world-district-tooltip-tier">
               {t("theWorld.tier.badge", { tier: hoveredDistrict.tier })}
             </span>
+          </div>
+        ) : null}
+
+        {showDistrictTooltip && hoveredTrophyVillage ? (
+          <div
+            ref={setTrophyPlaqueRef}
+            className="the-world-trophy-plaque-anchor"
+          >
+            <button
+              type="button"
+              className="the-world-trophy-plaque"
+              data-trophy-plaque-village-id={hoveredTrophyVillage.id}
+              data-trophy-plaque-commodore-id={hoveredTrophyVillage.commodoreId}
+              aria-label={t("theWorld.trophyStatue.plaqueAria", { name: hoveredTrophyVillage.label })}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => onOpenTrophyStatue?.(hoveredTrophyVillage)}
+            >
+              <WorldIcon name="trophy" size={12} tone="amber" />
+              <span className="the-world-trophy-plaque-title">
+                {t("theWorld.trophyStatue.plaqueTitle", { name: hoveredTrophyVillage.label })}
+              </span>
+              <span className="the-world-trophy-plaque-meta">
+                {t("theWorld.trophyStatue.plaqueCounts", {
+                  completed: hoveredTrophyVillage.completedObjectiveCount,
+                  followups: hoveredTrophyVillage.openFollowupCount ?? 0,
+                })}
+              </span>
+              <span className="the-world-trophy-plaque-key">E</span>
+            </button>
           </div>
         ) : null}
 

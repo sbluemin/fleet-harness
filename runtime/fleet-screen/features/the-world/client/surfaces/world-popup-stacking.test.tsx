@@ -1298,6 +1298,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       let hiddenDraftCommodoreId: string | null = null;
       const draftListeners = new Set<() => void>();
       const baseDeps = createStubDeps();
+      let ephemeralSettingValue = "";
       const deps: TheWorldClientDeps = {
         ...baseDeps,
         hasCommodoreChatDraft: (commodoreId) => commodoreId === hiddenDraftCommodoreId,
@@ -1305,9 +1306,24 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
           draftListeners.add(listener);
           return () => { draftListeners.delete(listener); };
         },
+        renderActorConversation: () => (
+          <div className="objectives-commodore-composer">
+            <div
+              className="objectives-commodore-composer-input"
+              contentEditable
+              suppressContentEditableWarning
+            >
+              Quoted draft text
+            </div>
+          </div>
+        ),
         renderCommodorePanel: (props) => {
           renderedPanelCalls.push({ commodoreId: props.commodoreId, resolvedStatus: props.resolvedStatus });
-          return <div className="stub-commodore-panel" data-status-kind={props.resolvedStatus?.kind ?? "none"} />;
+          return (
+            <div className="stub-commodore-panel" data-status-kind={props.resolvedStatus?.kind ?? "none"}>
+              {ephemeralSettingValue ? <input type="text" defaultValue={ephemeralSettingValue} /> : null}
+            </div>
+          );
         },
       };
       const actors: WorldActorSpec[] = [
@@ -1429,6 +1445,45 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       });
       expect(switched.length).toBe(switchedCountBeforeGuard);
       expect(getWorldStoreSnapshot().interactionMode).toBe("chat");
+
+      // Once visible on the Chat tab, a persisted Commodore chat draft does NOT permanently block HUD switching or drawer close.
+      expect(mountNode!.querySelector<HTMLElement>(".the-world-drawer")?.dataset.visibleChatDraft).toBe("true");
+      act(() => {
+        mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-jump-trigger"]')!.click();
+      });
+      flushRaf();
+      act(() => {
+        mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-jump-item-cmd-1"]')!.click();
+      });
+      expect(switched.length).toBe(switchedCountBeforeGuard + 1);
+      expect(switched[switched.length - 1]).toEqual({ id: "commodore:cmd-1", mode: "chat" });
+
+      // Ephemeral unsaved non-composer field on a non-chat tab still blocks closing.
+      act(() => {
+        ephemeralSettingValue = "Unsaved alias edit";
+        hiddenDraftCommodoreId = null;
+        openActorPanel("commodore:cmd-1", "settings", null);
+      });
+      const closeBtn = mountNode!.querySelector<HTMLButtonElement>('.the-world-drawer button[aria-label="Close panel"]')
+        ?? mountNode!.querySelector<HTMLButtonElement>(".the-world-drawer .the-world-drawer-controls > .the-world-btn.is-icon-only:last-child");
+      expect(closeBtn).not.toBeNull();
+      act(() => {
+        closeBtn!.click();
+      });
+      expect(mountNode!.querySelector(".the-world-drawer")).not.toBeNull();
+
+      // Clearing the ephemeral field and switching back to Chat with a persisted Commodore draft allows closing cleanly.
+      act(() => {
+        ephemeralSettingValue = "";
+        hiddenDraftCommodoreId = "cmd-1";
+        for (const listener of draftListeners) listener();
+        openActorPanel("commodore:cmd-1", "chat", null);
+      });
+      const closeBtnInChat = mountNode!.querySelector<HTMLButtonElement>(".the-world-drawer .the-world-drawer-controls > .the-world-btn.is-icon-only:last-child")!;
+      act(() => {
+        closeBtnInChat.click();
+      });
+      expect(mountNode!.querySelector(".the-world-drawer")).toBeNull();
     });
   }
 });

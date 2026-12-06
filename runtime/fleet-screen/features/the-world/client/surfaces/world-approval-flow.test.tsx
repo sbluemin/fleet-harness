@@ -6,9 +6,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { PopupLayerProvider } from "@fleet-console/ui/popup-layer";
 import { bindScreenSlotsForTest, bindTestStorage, createFakeScreenSlots } from "../../../../core/client/src/runtime/fake-slots.js";
 import type { TheWorldClientDeps } from "../deps.js";
-import type { WorldApprovalDecision, WorldQuestApprovalSummary } from "../../shared/world-types.js";
+import type { WorldActorSpec, WorldApprovalDecision, WorldQuestApprovalSummary, WorldQuestBoardData } from "../../shared/world-types.js";
 import { WorldApprovalCard } from "./world-approval-card.js";
 import { WorldApprovalDrawer } from "./world-approval-drawer.js";
+import { WorldQuestBoardModal } from "./world-quest-board.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -253,5 +254,121 @@ describe("in-world permission approval flow", () => {
       container.querySelector<HTMLButtonElement>('[data-testid="world-approval-collapse"]')!.click();
     });
     expect(onCollapse).toHaveBeenCalledTimes(1);
+  });
+
+  it("filters urgent items by type and commodore and submits inline approval decisions without closing the quest board", async () => {
+    const { render, mountNode: container } = setupMount();
+    const answerApproval = vi.fn<(id: string, decision: WorldApprovalDecision) => Promise<void>>().mockResolvedValue(undefined);
+    const onClose = vi.fn();
+    const baseDeps = makeDeps(answerApproval);
+    const deps = {
+      ...baseDeps,
+      renderCommodoreAsks: (commodoreId: string) => <div data-testid={`ask-inline-${commodoreId}`}>ask-{commodoreId}</div>,
+      openObjectiveInConsole: vi.fn(),
+      isReducedMotion: () => false,
+    } as unknown as TheWorldClientDeps;
+
+    const actors: WorldActorSpec[] = [
+      { id: "commodore:tori", commodoreId: "tori", name: "토리", role: "commodore", baseId: 1, shape: "bang", tone: "amber", quaker: null, hat: null, state: "idle", activity: null, subtitle: "", zoneId: "z1", homeX: 0, homeZ: 0, needsAttention: true, summaryLines: [] },
+      { id: "commodore:bori", commodoreId: "bori", name: "보리", role: "commodore", baseId: 2, shape: "bang", tone: "teal", quaker: null, hat: null, state: "idle", activity: null, subtitle: "", zoneId: "z2", homeX: 1, homeZ: 1, needsAttention: true, summaryLines: [] },
+      { id: "commodore:dori", commodoreId: "dori", name: "도리", role: "commodore", baseId: 3, shape: "bang", tone: "indigo", quaker: null, hat: null, state: "idle", activity: null, subtitle: "", zoneId: "z3", homeX: 2, homeZ: 2, needsAttention: false, summaryLines: [] },
+    ];
+
+    const approvals: WorldQuestApprovalSummary[] = [
+      {
+        id: "appr-tori",
+        type: "commodore.description",
+        createdAt: Date.now() - 3_000,
+        actorId: "commodore:kkoti",
+        commodoreId: "kkoti",
+        proposerId: "tori",
+        proposerName: "토리",
+        targetId: "kkoti",
+        targetName: "꽃이",
+        currentText: "기존 꽃이 설명",
+        proposedText: "새 꽃이 설명",
+      },
+      {
+        id: "appr-dori",
+        type: "commodore.description",
+        createdAt: Date.now() - 1_000,
+        actorId: "commodore:dori-pebble",
+        commodoreId: "dori-pebble",
+        proposerId: "dori",
+        proposerName: "도리",
+        targetId: "dori-pebble",
+        targetName: "돌이",
+        currentText: "기존 돌이 설명",
+        proposedText: "새 돌이 설명",
+      },
+    ];
+
+    const data: WorldQuestBoardData = {
+      asks: [
+        { id: "ask-1", askId: "ask-1", commodoreId: "tori", commodoreActorId: "commodore:tori", commodoreName: "토리", commodoreTone: "amber", reason: "검색 범위", firstQuestion: "검색 범위?", questionCount: 1, at: Date.now() - 2_000, objectiveId: "obj-1" },
+        { id: "ask-2", askId: "ask-2", commodoreId: "bori", commodoreActorId: "commodore:bori", commodoreName: "보리", commodoreTone: "teal", reason: "재시도 정책", firstQuestion: "재시도 정책?", questionCount: 1, at: Date.now() - 1_500, objectiveId: "obj-2" },
+      ],
+      pendingApprovalsCount: approvals.length,
+      pendingApprovals: approvals,
+      reviewMissions: [
+        { id: "rev-1", objectiveId: "obj-1", title: "WCAG 검수", commodoreId: "tori", commodoreActorId: "commodore:tori", commodoreName: "토리", commodoreTone: "amber", status: "review", progressDone: 1, progressTotal: 1, personWaiting: true, activityAt: Date.now(), doneAt: null },
+        { id: "rev-2", objectiveId: "obj-2", title: "결제 점검", commodoreId: "bori", commodoreActorId: "commodore:bori", commodoreName: "보리", commodoreTone: "teal", status: "review", progressDone: 1, progressTotal: 1, personWaiting: true, activityAt: Date.now(), doneAt: null },
+      ],
+      activeMissions: [],
+      completedMissions: [],
+      totalUrgentCount: 6,
+    };
+
+    render(
+      <WorldQuestBoardModal
+        data={data}
+        actors={actors}
+        deps={deps}
+        onClose={onClose}
+        onVisitCommodore={vi.fn()}
+        onOpenDialogue={vi.fn()}
+        onInspectObjective={vi.fn()}
+      />,
+    );
+
+    // Inline approvals show requester & diff before decision without redirecting away
+    expect(container.querySelector('[data-testid="world-quest-approval-item-appr-tori"]')?.textContent).toContain("토리 → 꽃이");
+    expect(container.querySelector('[data-testid="world-quest-approval-item-appr-tori"]')?.textContent).toContain("새 꽃이 설명");
+    expect(container.querySelector('[data-testid="world-quest-approval-item-appr-dori"]')?.textContent).toContain("도리 → 돌이");
+
+    // Type filter isolates reviews without scrolling past asks
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="world-quest-filter-type-reviews"]')!.click();
+    });
+    expect(container.querySelector('[data-testid="world-quest-urgent-approvals"]')).toBeNull();
+    expect(container.querySelector('[data-testid="world-quest-urgent-asks"]')).toBeNull();
+    expect(container.querySelector('[data-testid="world-quest-urgent-reviews"]')).not.toBeNull();
+
+    // Switch to approvals + commodore filter isolates single requester
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="world-quest-filter-type-approvals"]')!.click();
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="world-quest-filter-commodore-dori"]')!.click();
+    });
+    expect(container.querySelector('[data-testid="world-quest-approval-item-appr-tori"]')).toBeNull();
+    expect(container.querySelector('[data-testid="world-quest-approval-item-appr-dori"]')).not.toBeNull();
+
+    // Inline reject submits decision without closing the quest board
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="world-quest-approval-deny-appr-dori"]')!.click();
+    });
+    expect(answerApproval).toHaveBeenCalledWith("appr-dori", "reject");
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Reset commodore filter and inline approve the other request without closing the board
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="world-quest-filter-commodore-all"]')!.click();
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="world-quest-approval-allow-appr-tori"]')!.click();
+    });
+    expect(answerApproval).toHaveBeenCalledWith("appr-tori", "approve");
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

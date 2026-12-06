@@ -26,8 +26,10 @@ import type {
   WorldInteractionMode,
   WorldLifecycleState,
   WorldPlayerEmote,
+  WorldQuestBoardTab,
   WorldRoundtableDrawerTab,
   WorldTimeMode,
+  WorldTrophyHallSection,
   WorldVillageBiome,
   WorldVillageEmblem,
   WorldVillageLandmark,
@@ -849,6 +851,9 @@ export interface WorldStoreSnapshot {
   readonly debugPopoverOpen: boolean;
   readonly currentZone: WorldCurrentZoneInfo | null;
   readonly questBoardOpen: boolean;
+  readonly questBoardInitialTab: WorldQuestBoardTab | null;
+  readonly questBoardInitialCommodoreId: string | null;
+  readonly questBoardInitialSection: WorldTrophyHallSection | null;
   readonly warRoomOpen: boolean;
   readonly admiralCustomizerOpen: boolean;
   readonly admiralCustomizerTab: "self" | "gifts";
@@ -1000,6 +1005,9 @@ function createInitialWorldState(server: ServerStore | null, prefs: DeviceWorldP
     ...CLOSED_HUD_POPOVERS,
     currentZone: null,
     questBoardOpen: false,
+    questBoardInitialTab: null,
+    questBoardInitialCommodoreId: null,
+    questBoardInitialSection: null,
     warRoomOpen: false,
     admiralCustomizerOpen: false,
     admiralCustomizerTab: "self",
@@ -1664,6 +1672,9 @@ export function enterTheWorld(options?: { readonly reducedMotion?: boolean; read
     ...CLOSED_HUD_POPOVERS,
     currentZone: null,
     questBoardOpen: false,
+    questBoardInitialTab: null,
+    questBoardInitialCommodoreId: null,
+    questBoardInitialSection: null,
     warRoomOpen: false,
     admiralCustomizerOpen: false,
     admiralCustomizerTab: "self",
@@ -1766,6 +1777,9 @@ export function exitTheWorld(options?: { readonly reducedMotion?: boolean; reado
     ...CLOSED_HUD_POPOVERS,
     currentZone: null,
     questBoardOpen: false,
+    questBoardInitialTab: null,
+    questBoardInitialCommodoreId: null,
+    questBoardInitialSection: null,
     warRoomOpen: false,
     admiralCustomizerOpen: false,
     admiralCustomizerTab: "self",
@@ -2690,9 +2704,21 @@ export function cycleDistrictStyleVariant(districtId: string, currentVariant: 0 
   return next;
 }
 
-export function openQuestBoard(): void {
+export interface WorldQuestBoardOpenOptions {
+  readonly tab?: WorldQuestBoardTab | null | undefined;
+  readonly commodoreId?: string | null | undefined;
+  readonly section?: WorldTrophyHallSection | null | undefined;
+}
+
+export function openQuestBoard(options?: WorldQuestBoardOpenOptions): void {
+  const nextTab = options?.tab ?? null;
+  const nextCommodoreId = options?.commodoreId ?? null;
+  const nextSection = options?.section ?? null;
   if (
     storeRef.state.questBoardOpen
+    && storeRef.state.questBoardInitialTab === nextTab
+    && storeRef.state.questBoardInitialCommodoreId === nextCommodoreId
+    && storeRef.state.questBoardInitialSection === nextSection
     && storeRef.state.selectedActorId === null
     && storeRef.state.interactionMode === "closed"
     && storeRef.state.selectedDistrictId === null
@@ -2709,6 +2735,9 @@ export function openQuestBoard(): void {
     ...storeRef.state,
     ...CLOSED_HUD_POPOVERS,
     questBoardOpen: true,
+    questBoardInitialTab: nextTab,
+    questBoardInitialCommodoreId: nextCommodoreId,
+    questBoardInitialSection: nextSection,
     selectedActorId: null,
     interactionMode: "closed",
     inspectedObjectiveId: null,
@@ -2732,9 +2761,26 @@ export function openQuestBoard(): void {
   emit();
 }
 
+export function openTrophyHall(options?: {
+  readonly commodoreId?: string | null | undefined;
+  readonly section?: WorldTrophyHallSection | null | undefined;
+}): void {
+  openQuestBoard({
+    tab: "completed",
+    commodoreId: options?.commodoreId ?? null,
+    section: options?.section ?? null,
+  });
+}
+
 export function closeQuestBoard(): void {
   if (!storeRef.state.questBoardOpen) return;
-  storeRef.state = { ...storeRef.state, questBoardOpen: false };
+  storeRef.state = {
+    ...storeRef.state,
+    questBoardOpen: false,
+    questBoardInitialTab: null,
+    questBoardInitialCommodoreId: null,
+    questBoardInitialSection: null,
+  };
   emit();
 }
 

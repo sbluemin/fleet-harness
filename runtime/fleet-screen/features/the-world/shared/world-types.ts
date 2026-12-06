@@ -237,6 +237,12 @@ export interface WorldVillageSpec {
   readonly routineNeedsAttention?: boolean | undefined;
   /** 완료된 목표 수 (1 이상이면 마을 입구에 황금 업적 기념비 배치). */
   readonly completedObjectiveCount: number;
+  /** 이 마을 사령관의 열린 후속 안건 수(전과관·3D 기념비 연계). */
+  readonly openFollowupCount?: number | undefined;
+  /** 이 마을 사령관의 완료/검토 PR 수(전과관·3D 기념비 연계). */
+  readonly deliverablePrCount?: number | undefined;
+  /** 이 마을 사령관의 봉인 결과물 수(전과관·3D 기념비 연계). */
+  readonly deliverableEvidenceCount?: number | undefined;
   /** 현재 진행 중 목표 수. */
   readonly activeObjectiveCount: number;
   /** 사령관 실시간 작업 단계(`edit`·`run`·`think`·`delegate` 등). 대기 시 null. */
@@ -387,6 +393,169 @@ export interface WorldQuestApprovalSummary {
   readonly replaced?: boolean | undefined;
 }
 
+export type WorldQuestBoardTab = "urgent" | "active" | "completed" | "routines";
+
+export type WorldTrophyHallSection = "all" | "prs" | "evidences" | "followups";
+
+export type WorldDeliverablePrState = "unchecked" | "open" | "merged" | "closed" | "error";
+
+export interface WorldDeliverablePrItem {
+  readonly id: string;
+  readonly objectiveId: string;
+  readonly objectiveTitle: string;
+  readonly commodoreId: string;
+  readonly commodoreActorId: string | null;
+  readonly commodoreName: string;
+  readonly commodoreTone: IdentityTone;
+  readonly theaterId: string;
+  readonly theaterLabel: string;
+  readonly owner: string;
+  readonly repo: string;
+  readonly number: number;
+  readonly url: string;
+  readonly label: string | null;
+  readonly title: string | null;
+  readonly note: string | null;
+  readonly state: WorldDeliverablePrState;
+  readonly stale: boolean;
+  readonly checkedAt: number | null;
+  readonly addedAt: number;
+}
+
+export interface WorldDeliverableEvidenceItem {
+  readonly id: string;
+  readonly evidenceId: string;
+  readonly objectiveId: string;
+  readonly objectiveTitle: string;
+  readonly commodoreId: string;
+  readonly commodoreActorId: string | null;
+  readonly commodoreName: string;
+  readonly commodoreTone: IdentityTone;
+  readonly theaterId: string;
+  readonly theaterLabel: string;
+  readonly name: string;
+  readonly label: string | null;
+  readonly note: string | null;
+  readonly mediaType: string;
+  readonly isImage: boolean;
+  readonly isMarkdown: boolean;
+  readonly bytes: number;
+  readonly width?: number | undefined;
+  readonly height?: number | undefined;
+  readonly capturedAt: number;
+  readonly addedAt: number;
+  /** 서버 인증 경로가 반영된 결과물 파일 미리보기 URL. */
+  readonly mediaUrl: string;
+}
+
+export interface WorldDeliverableArtifactItem {
+  readonly id: string;
+  readonly objectiveId: string;
+  readonly objectiveTitle: string;
+  readonly commodoreId: string;
+  readonly commodoreActorId: string | null;
+  readonly commodoreName: string;
+  readonly commodoreTone: IdentityTone;
+  readonly theaterId: string;
+  readonly theaterLabel: string;
+  readonly url: string;
+  readonly label: string | null;
+  readonly note: string | null;
+  readonly addedAt: number;
+}
+
+export interface WorldOpenFollowupEvidenceItem {
+  readonly kind: "file" | "command" | "artifact";
+  readonly path: string | null;
+  readonly line: number | null;
+  readonly text: string | null;
+  readonly note: string | null;
+}
+
+export interface WorldOpenFollowupItem {
+  readonly id: string;
+  readonly rev: number;
+  readonly objectiveId: string;
+  readonly objectiveTitle: string;
+  readonly objectiveDone: boolean;
+  readonly objectiveAwaitingReview: boolean;
+  /** 서버 공개 계약(`followupsJudgeable`) 기준 즉시 1클릭 채택 가능 여부. */
+  readonly canAdopt: boolean;
+  readonly commodoreId: string;
+  readonly commodoreActorId: string | null;
+  readonly commodoreName: string;
+  readonly commodoreTone: IdentityTone;
+  readonly theaterId: string;
+  readonly theaterLabel: string;
+  readonly title: string;
+  readonly summary: string;
+  readonly userImpact: string;
+  readonly brief: string;
+  readonly evidenceCount: number;
+  readonly evidence: readonly WorldOpenFollowupEvidenceItem[];
+  readonly at: number;
+  readonly updatedAt: number;
+}
+
+export interface WorldTrophyRetrospective {
+  readonly wentWell: readonly { readonly point: string; readonly because: string }[];
+  readonly fellShort: readonly { readonly point: string; readonly ifOnly: string }[];
+}
+
+export interface WorldTrophyObjectiveItem {
+  readonly objectiveId: string;
+  readonly title: string;
+  readonly commodoreId: string;
+  readonly commodoreActorId: string | null;
+  readonly commodoreName: string;
+  readonly commodoreTone: IdentityTone;
+  readonly theaterId: string;
+  readonly theaterLabel: string;
+  readonly doneAt: number | null;
+  readonly activityAt: number;
+  readonly archived: boolean;
+  readonly done: boolean;
+  readonly awaitingReview: boolean;
+  readonly progressDone: number;
+  readonly progressTotal: number;
+  readonly prs: readonly WorldDeliverablePrItem[];
+  readonly evidences: readonly WorldDeliverableEvidenceItem[];
+  readonly artifacts: readonly WorldDeliverableArtifactItem[];
+  readonly openFollowups: readonly WorldOpenFollowupItem[];
+  readonly retrospective: WorldTrophyRetrospective | null;
+}
+
+export interface WorldTrophyVillageRollup {
+  readonly completedCount: number;
+  readonly prCount: number;
+  readonly mergedPrCount: number;
+  readonly openPrCount: number;
+  readonly evidenceCount: number;
+  readonly openFollowupCount: number;
+  readonly hasTrophyContent: boolean;
+}
+
+export interface WorldTrophyHallData {
+  readonly loading: boolean;
+  readonly objectives: readonly WorldTrophyObjectiveItem[];
+  readonly prs: readonly WorldDeliverablePrItem[];
+  readonly evidences: readonly WorldDeliverableEvidenceItem[];
+  readonly artifacts: readonly WorldDeliverableArtifactItem[];
+  readonly openFollowups: readonly WorldOpenFollowupItem[];
+  readonly byCommodoreId: Readonly<Record<string, WorldTrophyVillageRollup>>;
+  readonly totalCompletedCount: number;
+  readonly totalPrCount: number;
+  readonly totalMergedPrCount: number;
+  readonly totalEvidenceCount: number;
+  readonly totalOpenFollowupCount: number;
+}
+
+export interface WorldFollowupAdoptResult {
+  readonly ok: boolean;
+  readonly error?: string | undefined;
+  readonly createdObjectiveId?: string | null | undefined;
+}
+
 export interface WorldQuestMissionSummary {
   readonly id: string;
   readonly objectiveId: string | null;
@@ -395,12 +564,19 @@ export interface WorldQuestMissionSummary {
   readonly commodoreActorId: string | null;
   readonly commodoreName: string;
   readonly commodoreTone: IdentityTone;
+  readonly theaterId?: string | null | undefined;
+  readonly theaterLabel?: string | null | undefined;
   readonly status: "review" | "active" | "dormant" | "completed";
   readonly progressDone: number;
   readonly progressTotal: number;
   readonly personWaiting: boolean;
   readonly activityAt: number;
   readonly doneAt: number | null;
+  readonly prCount?: number | undefined;
+  readonly mergedPrCount?: number | undefined;
+  readonly openPrCount?: number | undefined;
+  readonly evidenceCount?: number | undefined;
+  readonly openFollowupCount?: number | undefined;
 }
 
 export interface WorldQuestBoardData {
@@ -412,6 +588,7 @@ export interface WorldQuestBoardData {
   readonly dormantMissions?: readonly WorldQuestMissionSummary[] | undefined;
   readonly completedMissions: readonly WorldQuestMissionSummary[];
   readonly totalUrgentCount: number;
+  readonly trophyHall?: WorldTrophyHallData | undefined;
 }
 
 export interface WorldActorSpec extends WorldActorAppearance {
@@ -481,6 +658,42 @@ export function computeVillageWindmillPos(
   };
 }
 
+/** 마을 3D 전과 기념비(`trophy-statue.glb`) 근접 상호작용 반경 및 후보 좌표 계산 단일 소스. */
+export const WORLD_TROPHY_STATUE_INTERACT_RADIUS = 3.25;
+
+export function computeVillageTrophyStatueCandidates(
+  village: Pick<WorldVillageSpec, "x" | "z" | "radius" | "gateAngle">,
+): readonly (readonly [number, number])[] {
+  const gateCos = Math.cos(village.gateAngle);
+  const gateSin = Math.sin(village.gateAngle);
+  const gateDist = village.radius - 0.25;
+  const perpX = -gateSin;
+  const perpZ = gateCos;
+  const gateHalfW = 1.95;
+  return [
+    [village.x - perpX * 2.35 - gateCos * 0.85, village.z - perpZ * 2.35 - gateSin * 0.85],
+    [village.x + perpX * 2.35 - gateCos * 0.85, village.z + perpZ * 2.35 - gateSin * 0.85],
+    [village.x - gateCos * 2.45, village.z - gateSin * 2.45],
+    [village.x + perpX * (gateHalfW + 1.65) + gateCos * (gateDist * 0.72), village.z + perpZ * (gateHalfW + 1.65) + gateSin * (gateDist * 0.72)],
+  ];
+}
+
+export function computeVillageTrophyStatuePos(
+  village: Pick<WorldVillageSpec, "x" | "z" | "radius" | "gateAngle" | "districts">,
+): { readonly x: number; readonly z: number } {
+  const candidates = computeVillageTrophyStatueCandidates(village);
+  for (const [sx, sz] of candidates) {
+    const hitsDistrict = village.districts.some(
+      (d) => Math.hypot(sx - d.x, sz - d.z) < d.radius * 0.75 + 1.05,
+    );
+    if (!hitsDistrict) {
+      return { x: sx, z: sz };
+    }
+  }
+  const [fx, fz] = candidates[0]!;
+  return { x: fx, z: fz };
+}
+
 export type WorldRoutineSchedule = RoutineSchedule;
 
 export type WorldRoutineOutcome = "ok" | "error" | "cancelled" | null;
@@ -522,7 +735,7 @@ export interface WorldRoutineItem {
   readonly lastError?: string | undefined;
   readonly isRunning: boolean;
   readonly needsAttention: boolean;
-  readonly isScheduledToday: boolean;
+  readonly isScheduledWithin24h: boolean;
 }
 
 export type WorldMemoryBranch = MemoryBranch;
