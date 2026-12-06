@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR } from "@fleet-console/protocol/api/contract";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -256,7 +257,7 @@ describe("Desktop ConnectionTransport (shared createConnection seam)", () => {
 });
 
 const CONTRACT_OK = {
-  contract: { major: 1, minor: 0 },
+  contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR },
   server: { id: "srv-remote", version: "1.325.0-dev" },
   capabilities: ["objectives", "browser"],
 };

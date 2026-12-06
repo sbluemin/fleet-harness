@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR } from "@fleet-console/protocol/api/contract";
 import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConnectionHaltedError } from "@fleet-console/screen/connection";
@@ -74,7 +75,7 @@ function makeStreamingSseResponse(chunks: readonly string[], options: { readonly
 }
 
 const VALID_TEST_CONTRACT = {
-  contract: { major: 1, minor: 0 },
+  contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR },
   server: { id: "srv-test", version: "1.325.0-dev" },
   capabilities: ["objectives", "browser"],
 };

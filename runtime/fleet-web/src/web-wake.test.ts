@@ -1,3 +1,4 @@
+import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR } from "@fleet-console/protocol/api/contract";
 import type { ConnectionStatus } from "@fleet-console/screen/slots";
 import { describe, expect, it } from "vitest";
 
@@ -237,7 +238,7 @@ describe("installWebConnectionWake", () => {
             contractRequests += 1;
             return new Response(
               JSON.stringify({
-                contract: { major: 1, minor: 0 },
+                contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR },
                 server: { id: "srv-1", version: "1.324.0" },
                 capabilities: [],
               }),

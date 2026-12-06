@@ -1,3 +1,4 @@
+import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR } from "@fleet-console/protocol/api/contract";
 import type {
   ConnectionTransport,
   RawSocket,
@@ -504,7 +505,7 @@ describe("createMobileServerManagement & createMobileServerRuntime", () => {
         }
         return new Response(
           JSON.stringify({
-            contract: { major: 1, minor: 0 },
+            contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR },
             server: { id: `server-${id}`, version: "1.324.0" },
             capabilities: [],
           }),
@@ -634,7 +635,7 @@ describe("createMobileServerManagement & createMobileServerRuntime", () => {
       if (url === "/s/srv-pin/api/v1/contract") {
         return new Response(
           JSON.stringify({
-            contract: { major: 1, minor: 0 },
+            contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR },
             server: { id: "server-pin", version: "1.324.0" },
             capabilities: [],
           }),

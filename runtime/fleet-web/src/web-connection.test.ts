@@ -1,3 +1,4 @@
+import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR } from "@fleet-console/protocol/api/contract";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -16,7 +17,7 @@ function jsonResponse(body: unknown, status = 200, headers: Record<string, strin
 }
 
 const VALID_CONTRACT = {
-  contract: { major: 1, minor: 0 },
+  contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR },
   server: { id: "srv-web-1", version: "1.324.0" },
   capabilities: ["browser"],
 };

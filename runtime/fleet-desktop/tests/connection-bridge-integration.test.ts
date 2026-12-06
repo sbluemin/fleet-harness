@@ -1,3 +1,4 @@
+import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR } from "@fleet-console/protocol/api/contract";
 import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
@@ -800,7 +801,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
           "Set-Cookie": `fleet_session=${SESSION_COOKIE_SECRET}; Path=/; HttpOnly`,
           "X-Fleet-Relay-Error": "spoofed-by-upstream",
         });
-        res.end(JSON.stringify({ contract: { major: 1, minor: 0 }, server: { id: "srv-home", version: "1.0.0" }, capabilities: [] }));
+        res.end(JSON.stringify({ contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR }, server: { id: "srv-home", version: "1.0.0" }, capabilities: [] }));
         return;
       }
       if (req.url === "/api/v1/events") {
@@ -862,7 +863,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
             "Set-Cookie": `fleet_console_session_${port}=${SESSION_COOKIE_SECRET}; Path=/; HttpOnly; Secure`,
             "X-Fleet-Relay-Error": "spoofed-remote",
           });
-          res.end(JSON.stringify({ contract: { major: 1, minor: 0 }, server: { id: "srv-remote", version: "1.0.0" }, capabilities: [] }));
+          res.end(JSON.stringify({ contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR }, server: { id: "srv-remote", version: "1.0.0" }, capabilities: [] }));
           return;
         }
         res.writeHead(404);

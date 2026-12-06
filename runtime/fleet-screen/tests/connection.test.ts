@@ -1,4 +1,4 @@
-import { API_CONTRACT_PATH } from "@fleet-console/protocol/api/contract";
+import { API_CONTRACT_MAJOR, API_CONTRACT_PATH } from "@fleet-console/protocol/api/contract";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -148,23 +148,34 @@ describe("createConnection (contract sections 5, 6.1, 7.1, 7.2)", () => {
       home: true,
       onRequest: () => createJsonResponse({
         ...DEFAULT_CONNECTION_TEST_CONTRACT,
-        contract: { major: 1, minor: 1 },
+        contract: { major: API_CONTRACT_MAJOR, minor: 1 },
       }),
     });
 
     const conn = createConnection(transport, defaultOptions(timers, { id: "home", kind: "home", requiredMinor: 2 }));
     await flushMicrotasks();
     expect(conn.status.get()).toBe("incompatible");
-    expect(conn.contract.get()?.contract).toEqual({ major: 1, minor: 1 });
+    expect(conn.contract.get()?.contract).toEqual({ major: API_CONTRACT_MAJOR, minor: 1 });
     conn.dispose();
 
     expect(REQUIRED_API_MINOR).toBe(0);
+
+    // A version 1 server answers discovery but only upgrades the retired socket URL.
+    const oldTransport = createFakeConnectionTransport({
+      onRequest: () => createJsonResponse({ ...DEFAULT_CONNECTION_TEST_CONTRACT, contract: { major: 1, minor: 0 } }),
+    });
+    const oldConn = createConnection(oldTransport, defaultOptions(timers));
+    await flushMicrotasks();
+    expect(oldConn.status.get()).toBe("incompatible");
+    await expect(oldConn.socket("chat", { objectiveId: "obj-1" })).rejects.toMatchObject({ code: "incompatible" });
+    expect(oldTransport.socketCalls).toHaveLength(0);
+    oldConn.dispose();
 
     const futureTransport = createFakeConnectionTransport({
       home: true,
       onRequest: () => createJsonResponse({
         ...DEFAULT_CONNECTION_TEST_CONTRACT,
-        contract: { major: 2, minor: 0 },
+        contract: { major: API_CONTRACT_MAJOR + 1, minor: 0 },
       }),
     });
     const futureConn = createConnection(futureTransport, defaultOptions(timers, { id: "home", kind: "home" }));

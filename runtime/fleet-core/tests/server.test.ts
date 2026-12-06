@@ -791,7 +791,7 @@ describe("console static and terminal ticket boundary", () => {
 
       const contract = await fetch(`${fixture.endpoint}api/v1/contract`);
       expect(contract.status).toBe(200);
-      expect(await contract.json()).toMatchObject({ contract: { major: 1, minor: 0 } });
+      expect(await contract.json()).toMatchObject({ contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR } });
 
       for (const method of ["GET", "HEAD"] as const) {
         const root = await fetch(fixture.endpoint, { method, redirect: "manual" });

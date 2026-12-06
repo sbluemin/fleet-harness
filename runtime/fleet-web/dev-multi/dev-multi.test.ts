@@ -1,3 +1,4 @@
+import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR } from "@fleet-console/protocol/api/contract";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -86,7 +87,7 @@ async function startStubUpstream(name: string): Promise<StubUpstream> {
     });
     if (url === "/api/v1/contract") {
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ major: 1, minor: 0 }));
+      res.end(JSON.stringify({ major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR }));
       return;
     }
     if (url === "/api/v1/status") {
@@ -700,7 +701,7 @@ describe("createMultiServerSlots & createMultiServerTransport", () => {
       if (url === "/s/srv-2/api/v1/agent/ticket") {
         return new Response(JSON.stringify({ ticket: "tk-1", ttlMs: 10000, role: "control" }), { status: 200 });
       }
-      return new Response(JSON.stringify({ major: 1, minor: 0 }), { status: 200 });
+      return new Response(JSON.stringify({ major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR }), { status: 200 });
     };
 
     const transport = createMultiServerTransport({

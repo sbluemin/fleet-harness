@@ -267,7 +267,7 @@ export const FROZEN_V1_324_0_SURFACE = Object.freeze({
   smoke: Object.freeze({
     expectedLifecycleWire: 1,
     expectedStopRequest: 1,
-    expectedContractMajor: 1,
+    expectedContractMajor: 2, // Chat-only wire contract; the CLI/lifecycle ABI stays unchanged.
     startupTimeoutMs: 30_000,
     stopTimeoutMs: 15_000,
   }),

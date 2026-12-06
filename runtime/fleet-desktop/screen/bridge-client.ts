@@ -8,6 +8,7 @@
  * - Rejection errors use the unified `bridge_rejected:<reason>` convention.
  * - Zero Node or Electron imports (Contract R4).
  */
+import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR } from "@fleet-console/protocol/api/contract";
 import type { JoinCause } from "@fleet-console/screen/connection";
 import type { ChromeBridgeClient, ChromeSnapshot } from "../bridge/chrome.js";
 import {
@@ -843,7 +844,7 @@ const DEFAULT_HOME_CONNECTION: BridgeConnectionRecord = {
   label: "This computer",
   status: "open",
   contract: {
-    contract: { major: 1, minor: 0 },
+    contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR },
     server: { id: "fake-home-server", version: "1.325.0-dev" },
     capabilities: [],
   },
@@ -1060,7 +1061,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
           label: `Remote ${nextRemoteSeq - 1}`,
           status: "open",
           contract: {
-            contract: { major: 1, minor: 0 },
+            contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR },
             server: { id: `srv-${id}`, version: "1.325.0-dev" },
             capabilities: [],
           },
