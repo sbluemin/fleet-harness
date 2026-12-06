@@ -576,7 +576,7 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
   min-width: 0;
 }
 /* 컴퓨터 사용 미리보기는 입력 독 위에 뜬다 — 그룹 대화(.is-group)와 같은 높이다. */
-.objectives-commodore-conversation .computer-screen-share.is-commodore { bottom: 7.5rem; }
+.objectives-commodore-conversation .computer-screen-share.is-commodore { --computer-share-bottom: 7.5rem; }
 .objectives-commodore-conversation-log { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 /* 사령관 원장 — 호스트 원장(ctx.chat.Ledger: 그룹 원장 틀 + Objective 채팅 면)이 전부 그린다. 이 상자는 머리 pill 오버레이
    밑에서 시작하는 자리만 진다. */

@@ -29,7 +29,15 @@ vi.mock("../core/client/src/integration/objective-records-sse.js", async (import
 });
 const emit = (channel: string, payload: unknown) => { for (const listener of channels.get(channel) ?? []) listener(payload); };
 
-const { ComputerScreenShare, ComputerScreenShareProvider, useObjectivesToolUse, useStopComputerUseOperator } = await import("../features/computer-use/client/computer-screen-share.js");
+const {
+  ComputerScreenShare,
+  ComputerScreenShareCards,
+  ComputerScreenShareProvider,
+  targetOwnedBy,
+  useObjectivesToolUse,
+  useStopComputerUseOperator,
+} = await import("../features/computer-use/client/computer-screen-share.js");
+const { resolveCommodoreShareSpeaker } = await import("../features/commodore/client/commodore-conversation.js");
 const { useRemoteCaptures } = await import("../features/computer-use/client/use-remote-captures.js");
 const { COMPUTER_USE_STOP_OPERATOR_PATH } = await import("@fleet-console/protocol/features/computer-use/shared/status");
 const { DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, DESKTOP_REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_STATE_EVENT, REMOTE_PREVIEW_STATE_PATH, REMOTE_PREVIEW_VIEWERS_EVENT } = await import("@fleet-console/protocol/features/computer-use/shared/remote-preview");
@@ -816,6 +824,218 @@ it("places sidebar stop button after hover-revealed rowGlyphs and stops only the
   } finally {
     canvas.mockRestore();
   }
+});
+
+it("routes commodore-owned objectives to their commodore chat without duplicating in objective chat, while preserving commodore-less and legacy targets", () => {
+  const selfTarget = { id: "t-self", ownerKind: "commodore" as const, objectiveId: null, commodoreId: "comm-a", actor: "comm-a", title: "Self" };
+  const ownedObjTarget = { id: "t-owned", ownerKind: "objective" as const, objectiveId: "obj-1", commodoreId: "comm-a", actor: "mem-1", title: "Owned" };
+  const otherCommTarget = { id: "t-other", ownerKind: "objective" as const, objectiveId: "obj-2", commodoreId: "comm-b", actor: "obj-2", title: "Other" };
+  const standaloneTarget = { id: "t-solo", ownerKind: "objective" as const, objectiveId: "obj-solo", commodoreId: null, actor: "obj-solo", title: "Solo" };
+  const legacyTarget = { id: "t-legacy", ownerKind: "objective" as const, objectiveId: "obj-legacy", actor: "obj-legacy", title: "Legacy" };
+
+  expect(targetOwnedBy(selfTarget, { commodoreId: "comm-a" })).toBe(true);
+  expect(targetOwnedBy(ownedObjTarget, { commodoreId: "comm-a" })).toBe(true);
+  expect(targetOwnedBy(otherCommTarget, { commodoreId: "comm-a" })).toBe(false);
+  expect(targetOwnedBy(standaloneTarget, { commodoreId: "comm-a" })).toBe(false);
+  expect(targetOwnedBy(legacyTarget, { commodoreId: "comm-a" })).toBe(false);
+
+  // 사령관 소속 목표는 지휘관/목표 채팅에 중복 표시하지 않는다.
+  expect(targetOwnedBy(ownedObjTarget, { objectiveId: "obj-1" })).toBe(false);
+  expect(targetOwnedBy(selfTarget, { objectiveId: "comm-a" })).toBe(false);
+
+  // 사령관 없는 목표와 구서버(commodoreId 미포함) 프레임은 기존 목표 채팅에 남긴다.
+  expect(targetOwnedBy(standaloneTarget, { objectiveId: "obj-solo" })).toBe(true);
+  expect(targetOwnedBy(legacyTarget, { objectiveId: "obj-legacy" })).toBe(true);
+  expect(targetOwnedBy(standaloneTarget, { objectiveId: "obj-other" })).toBe(false);
+});
+
+it("renders multiple distinct cards per commodore with safe per-card stop controls, surviving video nodes, and mobile actor chips without local operators", async () => {
+  HTMLMediaElement.prototype.play = () => Promise.resolve();
+  fetchMock.mockImplementation(async (input: string) => {
+    const path = String(input);
+    if (path === "/api/v1/objective-use") {
+      return new Response(JSON.stringify({ computer: [], computerActor: null, computerCommodores: [], computerOperators: [], browser: [], browserCommodores: [], requests: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (path === COMPUTER_USE_STOP_OPERATOR_PATH) {
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response(JSON.stringify({}), { status: 404 });
+  });
+
+  const makeStream = (width: number, height: number) => {
+    const track = { readyState: "live", addEventListener: vi.fn(), stop: vi.fn(), getSettings: () => ({ width, height }) };
+    return { getTracks: () => [track], getVideoTracks: () => [track] } as unknown as MediaStream;
+  };
+  const capSelf = { target: { id: "t-self", ownerKind: "commodore" as const, objectiveId: null, commodoreId: "comm-a", actor: "comm-a", title: "Browser" }, stream: makeStream(1280, 800), failed: false };
+  const capCommander = { target: { id: "t-cmd", ownerKind: "objective" as const, objectiveId: "obj-1", commodoreId: "comm-a", actor: "obj-1", title: "Terminal" }, stream: makeStream(1280, 800), failed: false };
+  const capMember = { target: { id: "t-mem", ownerKind: "objective" as const, objectiveId: "obj-1", commodoreId: "comm-a", actor: "mem-1", title: "Calculator" }, stream: makeStream(1280, 800), failed: false };
+  const capOtherComm = { target: { id: "t-other", ownerKind: "objective" as const, objectiveId: "obj-2", commodoreId: "comm-b", actor: "obj-2", title: "Other" }, stream: makeStream(1280, 800), failed: false };
+
+  const actorRenderer = (participantId: string, cardTarget: Parameters<typeof resolveCommodoreShareSpeaker>[0]["target"]) => {
+    const speaker = resolveCommodoreShareSpeaker({
+      participantId,
+      target: cardTarget,
+      commodoreId: "comm-a",
+      commodoreLabel: "Bori",
+      language: "en",
+      boardObjectives: [{ id: "obj-1", title: "Move Preview" }],
+      clusters: [{
+        id: "cluster-1",
+        theaterId: "th-1",
+        commodoreId: "comm-a",
+        title: "Move Preview",
+        root: "obj-1",
+        members: [{ objectiveId: "mem-1", label: "Display", name: "Chat Display", after: [], progress: "running" }],
+      }],
+      objectiveRecords: [],
+      nestedObjectiveRecords: [],
+    });
+    return createElement("span", { className: "group-share-actor", "data-share-actor-kind": speaker.kind }, `${speaker.name} operating`);
+  };
+
+  // 1. Desktop wide container: 3 comm-a cards side-by-side, comm-b excluded, obj-1 chat does not duplicate.
+  const desktopHost = document.createElement("div");
+  Object.defineProperties(desktopHost, { clientWidth: { value: 1200, configurable: true }, clientHeight: { value: 800, configurable: true } });
+  const objectiveHost = document.createElement("div");
+  document.body.append(desktopHost, objectiveHost);
+  const desktopRoot = createRoot(desktopHost);
+  const objectiveRoot = createRoot(objectiveHost);
+  mounted.push(
+    () => { act(() => desktopRoot.unmount()); desktopHost.remove(); },
+    () => { act(() => objectiveRoot.unmount()); objectiveHost.remove(); },
+  );
+
+  const renderDesktop = (captures: readonly (typeof capSelf | typeof capCommander | typeof capMember | typeof capOtherComm)[]) => act(async () => {
+    desktopRoot.render(createElement(
+      ComputerScreenShareProvider,
+      {
+        children: createElement(ComputerScreenShareCards, {
+          captures,
+          commodoreId: "comm-a",
+          className: "is-commodore",
+          actor: actorRenderer,
+        }),
+      },
+    ));
+  });
+  await renderDesktop([capSelf, capCommander, capMember, capOtherComm]);
+  await act(async () => {
+    objectiveRoot.render(createElement(
+      ComputerScreenShareProvider,
+      { children: createElement(ComputerScreenShareCards, { captures: [capSelf, capCommander, capMember], objectiveId: "obj-1" }) },
+    ));
+  });
+  await flush(0);
+
+  expect(objectiveHost.querySelectorAll(".computer-screen-share")).toHaveLength(0);
+  const cards = [...desktopHost.querySelectorAll<HTMLElement>(".computer-screen-share")];
+  expect(cards.map((el) => el.dataset.captureTargetId)).toEqual(["t-self", "t-cmd", "t-mem"]);
+  expect(cards[0]!.style.right).toBe("");
+  expect(cards[1]!.style.right).toContain("268px");
+  expect(cards[2]!.style.right).toContain("536px");
+  expect(cards.map((el) => el.querySelector(".group-share-actor")?.textContent)).toEqual([
+    "Bori operating",
+    "Move Preview operating",
+    "Chat Display operating",
+  ]);
+  expect(cards.map((el) => el.querySelector<HTMLElement>(".group-share-actor")?.dataset.shareActorKind)).toEqual([
+    "commodore",
+    "commander",
+    "member",
+  ]);
+
+  // 2. Local operators attach only to their matching card; clicking stop targets only that operator.
+  await act(async () => {
+    emit("objective-use:state", {
+      computer: ["obj-1"],
+      computerActor: null,
+      computerCommodores: ["comm-a"],
+      computerOperators: [
+        { id: "op-self", objectiveId: null, commodoreId: "comm-a", actor: "comm-a", apps: ["Safari"] },
+        { id: "op-cmd", objectiveId: "obj-1", commodoreId: null, actor: "obj-1", apps: ["Terminal"] },
+        { id: "op-mem", objectiveId: "obj-1", commodoreId: null, actor: "mem-1", apps: ["Calculator"] },
+      ],
+      browser: [],
+      browserCommodores: [],
+      requests: [],
+    });
+  });
+  expect(cards[0]!.querySelector<HTMLButtonElement>(".computer-use-stop-button")?.dataset.computerStopId).toBe("op-self");
+  expect(cards[1]!.querySelector<HTMLButtonElement>(".computer-use-stop-button")?.dataset.computerStopId).toBe("op-cmd");
+  expect(cards[2]!.querySelector<HTMLButtonElement>(".computer-use-stop-button")?.dataset.computerStopId).toBe("op-mem");
+
+  await act(async () => { cards[2]!.querySelector<HTMLButtonElement>(".computer-use-stop-button")!.click(); });
+  const stopCall = fetchMock.mock.calls.find(([path]) => path === COMPUTER_USE_STOP_OPERATOR_PATH);
+  expect(stopCall?.[1]).toMatchObject({ method: "POST", body: JSON.stringify({ id: "op-mem" }) });
+
+  // If mem-1's operator already cleared while op-self stays active, mem-1's card must NOT inherit op-self's stop button.
+  await act(async () => {
+    emit("objective-use:state", {
+      computer: [],
+      computerActor: null,
+      computerCommodores: ["comm-a"],
+      computerOperators: [{ id: "op-self", objectiveId: null, commodoreId: "comm-a", actor: "comm-a", apps: ["Safari"] }],
+      browser: [],
+      browserCommodores: [],
+      requests: [],
+    });
+  });
+  expect(cards[2]!.querySelector(".computer-use-stop-button")).toBeNull();
+  expect(cards[2]!.querySelector(".group-share-actor")?.textContent).toBe("Chat Display operating");
+
+  // 3. Ending one capture preserves the sibling card's <video> element without remounting.
+  const survivingVideo = cards[1]!.querySelector("video");
+  expect(survivingVideo).not.toBeNull();
+  await renderDesktop([capCommander, capMember]);
+  const afterStop = [...desktopHost.querySelectorAll<HTMLElement>(".computer-screen-share")];
+  expect(afterStop.map((el) => el.dataset.captureTargetId)).toEqual(["t-cmd", "t-mem"]);
+  expect(afterStop[0]!.querySelector("video")).toBe(survivingVideo);
+
+  // 4. Narrow mobile container with remote stills and empty computerOperators: stacked vertically with distinct actor chips.
+  const mobileHost = document.createElement("div");
+  Object.defineProperties(mobileHost, { clientWidth: { value: 390, configurable: true }, clientHeight: { value: 844, configurable: true } });
+  document.body.append(mobileHost);
+  const mobileRoot = createRoot(mobileHost);
+  mounted.push(() => { act(() => mobileRoot.unmount()); mobileHost.remove(); });
+  const remoteSelf = {
+    target: { id: "r-self", ownerKind: "commodore" as const, objectiveId: null, commodoreId: "comm-a", actor: "comm-a", title: "" },
+    stream: null,
+    failed: false,
+    remote: { url: "blob:remote-1", lastFrameAt: Date.now(), waitingSince: Date.now(), off: false },
+  };
+  const remoteMember = {
+    target: { id: "r-mem", ownerKind: "objective" as const, objectiveId: "obj-1", commodoreId: "comm-a", actor: "mem-unloaded", title: "" },
+    stream: null,
+    failed: false,
+    remote: { url: "blob:remote-2", lastFrameAt: Date.now(), waitingSince: Date.now(), off: false },
+  };
+  await act(async () => {
+    mobileRoot.render(createElement(
+      ComputerScreenShareProvider,
+      {
+        children: createElement(ComputerScreenShareCards, {
+          captures: [remoteSelf, remoteMember],
+          commodoreId: "comm-a",
+          className: "is-commodore",
+          actor: actorRenderer,
+        }),
+      },
+    ));
+  });
+  await flush(0);
+  const mobileCards = [...mobileHost.querySelectorAll<HTMLElement>(".computer-screen-share.is-remote")];
+  expect(mobileCards).toHaveLength(2);
+  expect(mobileCards[0]!.querySelector("img")?.getAttribute("src")).toBe("blob:remote-1");
+  expect(mobileCards[1]!.querySelector("img")?.getAttribute("src")).toBe("blob:remote-2");
+  expect(mobileCards[0]!.style.bottom).toBe("");
+  expect(mobileCards[1]!.style.bottom).toContain("px");
+  expect(mobileCards[0]!.querySelector(".group-share-actor")?.textContent).toBe("Bori operating");
+  expect(mobileCards[1]!.querySelector(".group-share-actor")?.textContent).toBe("Member · mem-un operating");
+  expect(mobileCards[0]!.querySelector(".computer-use-stop-button")).toBeNull();
+  expect(mobileCards[1]!.querySelector(".computer-use-stop-button")).toBeNull();
 });
 
 it("useRemoteCaptures isolates per-target polls, images, minimized/refusal/end cleanup, and SSE-over-GET precedence", async () => {

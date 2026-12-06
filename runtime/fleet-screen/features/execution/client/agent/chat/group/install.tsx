@@ -245,7 +245,7 @@ function RootConversation({ root, language, phone = false, fileLinkError = null 
             className="is-group"
             actor={(id) => {
               const speaker = speakerOf(id);
-              return speaker ? <span className="group-share-actor"><span className="group-share-actor-dot" aria-hidden="true" /><SpeakerMark speaker={speaker} size="sm" />{t("group.share.actor", { name: speaker.name })}</span> : null;
+              return speaker ? <span className="group-share-actor"><span className="group-share-actor-dot" aria-hidden="true" /><SpeakerMark speaker={speaker} size="sm" /><span className="group-share-actor-label">{t("group.share.actor", { name: speaker.name })}</span></span> : null;
             }}
           />
         )}

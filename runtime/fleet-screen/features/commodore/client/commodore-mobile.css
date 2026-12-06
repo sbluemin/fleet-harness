@@ -53,6 +53,8 @@
  * 입력 독은 그 화면의 입력 자리(composer)에 선다 — 자리·여백은 아래 독 규칙 그대로.
  */
 .objectives-cm-conversation > .group-chat { flex: 1; min-height: 0; }
+/* 컴퓨터 사용 미리보기는 모바일 입력 독 위에 뜬다. */
+.objectives-cm-conversation .computer-screen-share.is-commodore { --computer-share-bottom: calc(6.5rem + var(--m-safe-bottom, 0px)); }
 
 /* 기록 탭 — 채팅 문법(S-26·S-27). */
 .objectives-cm-fill { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; }

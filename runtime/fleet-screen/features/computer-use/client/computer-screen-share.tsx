@@ -23,11 +23,22 @@ import "../../execution/client/agent/computer-screen-share.css";
 
 export type { Capture, CaptureFailure, CaptureTarget, RemoteFrame };
 
-/** 이 화면의 주인이 그 목표/사령관인가. 사령관을 묻는 쪽은 목표 id 로 겹쳐 읽히지 않는다. */
-function targetOwnedBy(target: CaptureTarget, owner: { readonly objectiveId?: string; readonly commodoreId?: string }): boolean {
-  return owner.commodoreId !== undefined
-    ? target.ownerKind === "commodore" && target.commodoreId === owner.commodoreId
-    : target.ownerKind !== "commodore" && target.objectiveId === owner.objectiveId;
+function targetCommodoreId(target: CaptureTarget): string | null {
+  return typeof target.commodoreId === "string" && target.commodoreId.length > 0 ? target.commodoreId : null;
+}
+
+/**
+ * 이 화면의 주인이 그 목표/사령관인가.
+ * - 사령관 채팅(`owner.commodoreId`): 사령관 자신(`ownerKind === "commodore"`)과 그 사령관 소속 목표(`target.commodoreId === owner.commodoreId`)의 창을 모두 받는다.
+ * - 목표 채팅(`owner.objectiveId`): 사령관이 없는 목표(`target.commodoreId` 없음)와 구서버 호환 프레임만 받는다. 사령관 소속 목표 창은 중복 표시하지 않는다.
+ */
+export function targetOwnedBy(target: CaptureTarget, owner: { readonly objectiveId?: string; readonly commodoreId?: string }): boolean {
+  const commodoreId = targetCommodoreId(target);
+  if (owner.commodoreId !== undefined) {
+    return owner.commodoreId.length > 0 && commodoreId === owner.commodoreId;
+  }
+  if (owner.objectiveId === undefined || owner.objectiveId.length === 0) return false;
+  return target.ownerKind !== "commodore" && commodoreId === null && target.objectiveId === owner.objectiveId;
 }
 const SCREEN_RECORDING_PERMISSION_REASON = "screen_recording_permission_required" as const;
 
@@ -891,10 +902,46 @@ export function ComputerScreenShareProvider({
   return <ObjectiveUseContext.Provider value={activity}><StopComputerOperatorContext.Provider value={stopComputerOperator}><RemoteViewersContext.Provider value={remoteViewers}><PermissionRequesterContext.Provider value={requestPermission}><VisibleStillCardContext.Provider value={reportStillCardVisibility}><CaptureContext.Provider value={visibleCaptures}>{children}</CaptureContext.Provider></VisibleStillCardContext.Provider></PermissionRequesterContext.Provider></RemoteViewersContext.Provider></StopComputerOperatorContext.Provider></ObjectiveUseContext.Provider>;
 }
 
+/** Desktop 담당의 다중 캡처(`readonly Capture[]`) 통합 전후를 모두 수용한다. */
+function isCaptureList(value: Capture | readonly Capture[]): value is readonly Capture[] {
+  return Array.isArray(value);
+}
+
+function normalizeCaptures(value: Capture | readonly Capture[] | null): readonly Capture[] {
+  if (value === null) return [];
+  return isCaptureList(value) ? value : [value];
+}
+
 /** 이 Objective(공유 컨텍스트면 루트)의 화면을 지금 공유하는 중인가 — 영상 수명은 Desktop 셸만 가진다. */
 export function useComputerShareActive(objectiveId: string): boolean {
-  const target = useContext(CaptureContext)?.target;
-  return target !== undefined && targetOwnedBy(target, { objectiveId });
+  const captures = normalizeCaptures(useContext(CaptureContext));
+  return captures.some((capture) => targetOwnedBy(capture.target, { objectiveId }));
+}
+
+/** `actor` 콜백이 사령관 자기 자신·지휘관·구성원을 구분할 때 읽는 창 식별자. */
+export type ComputerScreenShareActorTarget = Pick<CaptureTarget, "id" | "ownerKind" | "objectiveId" | "commodoreId" | "actor">;
+
+/**
+ * 카드 하나(`target`)에 대응하는 로컬 조작자 목록만 고른다.
+ * 사령관 채팅에서는 사령관 자신(`objectiveId === null`)과 소속 목표 조작자(`objectiveId !== null`)가 함께 서므로,
+ * 다른 조작자의 중지 버튼이 잘못 붙지 않게 소유 범위와 `actor`가 일치하는 항목만 돌려준다.
+ */
+function matchOperatorsForTarget(
+  operators: readonly ComputerUseOperator[],
+  target: CaptureTarget,
+): readonly ComputerUseOperator[] {
+  if (operators.length === 0) return [];
+  const commodoreId = targetCommodoreId(target);
+  const byOwner = target.ownerKind === "commodore" || target.objectiveId === null
+    ? (commodoreId !== null
+      ? operators.filter((op) => op.objectiveId === null && op.commodoreId === commodoreId)
+      : [])
+    : operators.filter((op) => op.objectiveId === target.objectiveId);
+  if (byOwner.length === 0) return [];
+  if (target.actor !== null) {
+    return byOwner.filter((op) => op.actor === target.actor);
+  }
+  return byOwner.length === 1 ? byOwner : [];
 }
 
 /**
@@ -905,29 +952,93 @@ function chromeTopInset(element: Element): number {
   return Number.parseFloat(getComputedStyle(element).getPropertyValue("--m-chrome-top")) || 0;
 }
 
-/**
- * 떠 있는 화면공유 미리보기. `actor` 를 주면 미리보기 왼쪽 위에 조작자 칩을 그린다(공유 컨텍스트의 그룹채팅 — 누가 조작하는지는
- * 그 화면이 안다). `className` 은 놓이는 자리의 배치 손잡이다.
- */
-export function ComputerScreenShare({ objectiveId, commodoreId, actor, className }: { objectiveId?: string; commodoreId?: string; actor?: (participantId: string) => ReactNode; className?: string }) {
+const CARD_DEFAULT_WIDTH = 256;
+const CARD_DEFAULT_HEIGHT = 160;
+const CARD_GAP = 12;
+const CARD_EDGE_MARGIN = 12;
+
+type ParentLayoutMetrics = {
+  readonly width: number;
+  readonly height: number;
+  readonly inset: number;
+  readonly baseBottom: number;
+};
+
+const EMPTY_PARENT_METRICS: ParentLayoutMetrics = { width: 0, height: 0, inset: 0, baseBottom: CARD_EDGE_MARGIN };
+
+/** 여러 창이 동시에 뜰 때 겹치지 않도록 카드별 초기 오프셋(우·하 기준 px)을 계산한다. */
+function computeCardOffsets(
+  targets: readonly CaptureTarget[],
+  metrics: ParentLayoutMetrics,
+  cardHeights: Readonly<Record<string, number>>,
+): readonly { readonly x: number; readonly y: number }[] {
+  if (targets.length <= 1) return targets.map(() => ({ x: 0, y: 0 }));
+  const availableWidth = metrics.width > 0 ? Math.max(CARD_DEFAULT_WIDTH, metrics.width - CARD_EDGE_MARGIN * 2) : 0;
+  const columns = availableWidth > 0 ? Math.max(1, Math.floor((availableWidth + CARD_GAP) / (CARD_DEFAULT_WIDTH + CARD_GAP))) : 1;
+  const rowHeights: number[] = [];
+  for (let index = 0; index < targets.length; index++) {
+    const row = Math.floor(index / columns);
+    const height = cardHeights[targets[index]!.id] ?? CARD_DEFAULT_HEIGHT;
+    rowHeights[row] = Math.max(rowHeights[row] ?? 0, height);
+  }
+  const rowOffsets: number[] = [0];
+  for (let row = 1; row < rowHeights.length; row++) {
+    rowOffsets[row] = rowOffsets[row - 1]! + rowHeights[row - 1]! + CARD_GAP;
+  }
+  return targets.map((target, index) => {
+    const col = index % columns;
+    const row = Math.floor(index / columns);
+    const x = col * (CARD_DEFAULT_WIDTH + CARD_GAP);
+    let y = rowOffsets[row] ?? 0;
+    if (row > 0 && metrics.height > 0) {
+      const cardHeight = cardHeights[target.id] ?? CARD_DEFAULT_HEIGHT;
+      const maxY = Math.max(28 * row, metrics.height - metrics.baseBottom - metrics.inset - cardHeight - CARD_EDGE_MARGIN);
+      y = Math.min(y, maxY);
+    }
+    return { x, y };
+  });
+}
+
+function ComputerScreenShareCard({
+  own,
+  commodoreId,
+  actor,
+  className,
+  index,
+  total,
+  offsetX,
+  offsetY,
+  onReportMetrics,
+  onReportHeight,
+}: {
+  readonly own: Capture;
+  readonly commodoreId?: string;
+  readonly actor?: (participantId: string, target: ComputerScreenShareActorTarget) => ReactNode;
+  readonly className?: string;
+  readonly index: number;
+  readonly total: number;
+  readonly offsetX: number;
+  readonly offsetY: number;
+  readonly onReportMetrics: (metrics: ParentLayoutMetrics) => void;
+  readonly onReportHeight: (targetId: string, height: number) => void;
+}) {
   const t = useT();
-  const capture = useContext(CaptureContext);
+  const activity = useContext(ObjectiveUseContext);
   const remoteViewers = useContext(RemoteViewersContext);
   const requestPermission = useContext(PermissionRequesterContext);
   const reportStillCardVisibility = useContext(VisibleStillCardContext);
   const video = useRef<HTMLVideoElement | null>(null);
-  const own = capture && targetOwnedBy(capture.target, { ...(objectiveId !== undefined ? { objectiveId } : {}), ...(commodoreId !== undefined ? { commodoreId } : {}) }) ? capture : null;
-  const actorId = useComputerActor(objectiveId ?? "") ?? own?.target.actor ?? null;
-  const objectiveOperators = useObjectiveComputerOperators(objectiveId !== undefined ? [objectiveId] : []);
-  const commodoreOperators = useCommodoreComputerOperators(commodoreId ?? null);
-  const operators = commodoreId !== undefined ? commodoreOperators : objectiveOperators;
-  // 단일 창 미리보기 칩에는 이 창의 조작자가 명확할 때만 표시한다(다른 조작자 혼입 금지).
-  const targetActor = own?.target.actor ?? null;
-  const targetMatched = targetActor ? operators.filter((op) => op.actor === targetActor) : [];
-  const visibleOperators = targetMatched.length > 0 ? targetMatched : operators.length === 1 ? operators : [];
+  const visibleOperators = matchOperatorsForTarget(activity.computerOperators, own.target);
+  const cardActorId = own.target.actor
+    ?? (own.target.ownerKind === "commodore" || own.target.objectiveId === null
+      ? targetCommodoreId(own.target) ?? commodoreId ?? null
+      : own.target.objectiveId);
   const card = useRef<HTMLElement | null>(null);
   const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
-  const [size, setSize] = useState({ width: 256, height: 144 });
+  const positionRef = useRef(position);
+  positionRef.current = position;
+  const lastBaseBottomRef = useRef(CARD_EDGE_MARGIN);
+  const [size, setSize] = useState({ width: CARD_DEFAULT_WIDTH, height: 144 });
   const [dragging, setDragging] = useState(false);
   const [maximized, setMaximized] = useState(false);
   /** 이 실패에 대해 권한 요청을 보냈는가. 다른 실패(새 대상·다른 사유)가 오면 버튼을 되살린다. */
@@ -942,8 +1053,8 @@ export function ComputerScreenShare({ objectiveId, commodoreId, actor, className
    * 실제 프레임과 다를 수 있다. 그 스트림의 프레임 크기를 알면 그것을 따른다.
    */
   const [videoFrame, setVideoFrame] = useState<{ stream: MediaStream; ratio: number } | null>(null);
-  const videoRatio = videoFrame && videoFrame.stream === own?.stream ? videoFrame.ratio : null;
-  const stillId = own?.target.offscreen ? own.target.id : null;
+  const videoRatio = videoFrame && videoFrame.stream === own.stream ? videoFrame.ratio : null;
+  const stillId = own.target.offscreen ? own.target.id : null;
   useEffect(() => {
     const element = card.current;
     if (!stillId || !element) return;
@@ -963,13 +1074,13 @@ export function ComputerScreenShare({ objectiveId, commodoreId, actor, className
       if (visible) reportStillCardVisibility(stillId, false);
     };
   }, [stillId, reportStillCardVisibility]);
-  const remote = own?.remote;
+  const remote = own.remote;
   const remoteLive = remote !== undefined && !remote.off;
   /** 미리보기 자리(영상 또는 원격 정지 화면)가 있는가 — 크기·최대화·끌기 규칙은 둘이 같다. */
-  const media = Boolean(own?.stream) || remoteLive || stillId !== null;
-  const stillUrl = remote?.url ?? own?.localStillUrl;
+  const media = Boolean(own.stream) || remoteLive || stillId !== null;
+  const stillUrl = remote?.url ?? own.localStillUrl;
   /** 최소화된 창은 정지 화면이 없다 — 호스트 카드와 원격 full 카드가 같은 사유 문구를 쓴다. */
-  const minimizedStill = own?.target.minimized === true && (remote ? remoteLive : stillId !== null);
+  const minimizedStill = own.target.minimized === true && (remote ? remoteLive : stillId !== null);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!remoteLive) return;
@@ -994,13 +1105,35 @@ export function ComputerScreenShare({ objectiveId, commodoreId, actor, className
     const parent = element?.parentElement;
     if (!element || !parent) return;
     const resize = () => {
-      const settings = own?.stream?.getVideoTracks()[0]?.getSettings();
-      const ratio = own?.stream ? videoRatio ?? (settings?.width || 16) / (settings?.height || 9) : remoteRatio ?? 16 / 10;
+      const settings = own.stream?.getVideoTracks()[0]?.getSettings();
+      const ratio = own.stream ? videoRatio ?? (settings?.width || 16) / (settings?.height || 9) : remoteRatio ?? 16 / 10;
       const preferred = preferredSize.current;
       const inset = chromeTopInset(element);
-      const width = Math.max(1, Math.min(preferred?.width ?? Math.min(256, 256 * ratio), parent.clientWidth - 24));
-      const height = Math.max(1, Math.min(preferred?.height ?? width / ratio, parent.clientHeight - 24 - inset));
+      if (index === 0 && positionRef.current === null) {
+        const rawBottom = Number.parseFloat(getComputedStyle(element).bottom);
+        if (Number.isFinite(rawBottom) && rawBottom > 0) lastBaseBottomRef.current = rawBottom;
+      }
+      const baseBottom = lastBaseBottomRef.current;
+      if (index === 0) {
+        onReportMetrics({ width: parent.clientWidth, height: parent.clientHeight, inset, baseBottom });
+      }
+      const availableWidth = Math.max(1, parent.clientWidth - 24);
+      let width = Math.max(1, Math.min(preferred?.width ?? Math.min(CARD_DEFAULT_WIDTH, CARD_DEFAULT_WIDTH * ratio), availableWidth));
+      let height = Math.max(1, Math.min(preferred?.height ?? width / ratio, parent.clientHeight - 24 - inset));
+      // 좁은 화면(모바일 등)에서 여러 장이 세로로 쌓일 때는 기본 높이를 화면 안에 맞춰 서로 가리지 않게 한다.
+      const singleColumn = parent.clientWidth > 0 && parent.clientWidth - CARD_EDGE_MARGIN * 2 < CARD_DEFAULT_WIDTH * 2 + CARD_GAP;
+      if (total > 1 && singleColumn && !preferred && parent.clientHeight > 0) {
+        const availableStackHeight = parent.clientHeight - baseBottom - inset - CARD_GAP * (total - 1) - CARD_EDGE_MARGIN;
+        const maxPerCardHeight = Math.max(112, Math.floor(availableStackHeight / total));
+        if (height > maxPerCardHeight) {
+          height = maxPerCardHeight;
+          width = Math.max(1, Math.min(Math.round(height * ratio), availableWidth));
+        }
+      }
       setSize({ width, height });
+      if (total > 1) {
+        onReportHeight(own.target.id, Math.round(media ? height : (element.offsetHeight || CARD_DEFAULT_HEIGHT)));
+      }
       setPosition((previous) => previous ? {
         x: Math.max(0, Math.min(previous.x, parent.clientWidth - width)),
         y: Math.max(inset, Math.min(previous.y, parent.clientHeight - height)),
@@ -1010,10 +1143,10 @@ export function ComputerScreenShare({ objectiveId, commodoreId, actor, className
     const observer = new ResizeObserver(resize);
     observer.observe(parent);
     return () => observer.disconnect();
-  }, [own?.stream, own?.target.id, remoteRatio, videoRatio]);
+  }, [own.stream, own.target.id, remoteRatio, videoRatio, index, total, media, onReportMetrics, onReportHeight]);
   useEffect(() => {
     const element = video.current;
-    const stream = own?.stream;
+    const stream = own.stream;
     if (!element || !stream) return;
     element.srcObject = stream;
     // 첫 프레임의 크기와 이후 바뀐 크기(대상 창 크기 조절 포함)를 카드 비율에 반영한다.
@@ -1028,14 +1161,22 @@ export function ComputerScreenShare({ objectiveId, commodoreId, actor, className
       element.removeEventListener("resize", measure);
       element.srcObject = null;
     };
-  }, [own?.stream]);
-  if (!own) return null;
+  }, [own.stream]);
   // 칩은 영상 위에는 겹쳐도 되지만 문구(실패·권한 안내) 위에는 겹치면 안 된다 — 영상이 없을 때는 CSS 가 칩을 본문 위 한 줄로 내린다.
-  const chip = visibleOperators.length === 0 && actor && actorId ? actor(actorId) : null;
+  const chip = visibleOperators.length === 0 && actor && cardActorId ? actor(cardActorId, own.target) : null;
   const hasActorChips = visibleOperators.length > 0 || Boolean(chip);
-  return <aside ref={card} className={`computer-screen-share${className ? ` ${className}` : ""}${hasActorChips ? " has-actor" : ""}${media ? " is-streaming" : ""}${remote ? " is-remote" : ""}${dragging ? " is-dragging" : ""}${maximized && media ? " is-maximized" : ""}`} aria-label={t(remote ? "settings.computerUse.remotePreviewLabel" : "settings.computerUse.sharePreview")}
+  return <aside ref={card} data-capture-target-id={own.target.id} data-capture-index={index} className={`computer-screen-share${className ? ` ${className}` : ""}${hasActorChips ? " has-actor" : ""}${media ? " is-streaming" : ""}${remote ? " is-remote" : ""}${dragging ? " is-dragging" : ""}${maximized && media ? " is-maximized" : ""}`} aria-label={t(remote ? "settings.computerUse.remotePreviewLabel" : "settings.computerUse.sharePreview")}
     // 최대화는 폰 배치의 떠 있는 상단 막대 아래에서 멈춘다(데스크톱은 막대 몫이 없어 틀 전체).
-    style={maximized && media ? { inset: "var(--m-chrome-top, 0px) 0 0 0", width: "100%", height: "calc(100% - var(--m-chrome-top, 0px))", maxWidth: "100%", maxHeight: "calc(100% - var(--m-chrome-top, 0px))" } : { width: media ? size.width : 256, height: media ? size.height : undefined, ...(position ? { left: position.x, top: position.y, right: "auto", bottom: "auto" } : {}) }}
+    style={maximized && media ? { inset: "var(--m-chrome-top, 0px) 0 0 0", width: "100%", height: "calc(100% - var(--m-chrome-top, 0px))", maxWidth: "100%", maxHeight: "calc(100% - var(--m-chrome-top, 0px))" } : {
+      width: media ? size.width : CARD_DEFAULT_WIDTH,
+      height: media ? size.height : undefined,
+      ...(position
+        ? { left: position.x, top: position.y, right: "auto", bottom: "auto" }
+        : {
+          ...(offsetX > 0 ? { right: `calc(var(--computer-share-right, .75rem) + ${offsetX}px)` } : {}),
+          ...(offsetY > 0 ? { bottom: `calc(var(--computer-share-bottom, .75rem) + ${offsetY}px)` } : {}),
+        }),
+    }}
     onPointerDown={(event) => {
       const resizing = event.target instanceof Element && Boolean(event.target.closest(".computer-screen-share-resize"));
       if (event.button !== 0 || (maximized && media) || (!resizing && event.target instanceof Element && event.target.closest("button"))) return;
@@ -1087,7 +1228,7 @@ export function ComputerScreenShare({ objectiveId, commodoreId, actor, className
         {visibleOperators.map((operator) => {
           const appsText = operator.apps.join(", ");
           const targetLabel = appsText || t("settings.computerUse.title");
-          const actorNode = actor ? actor(operator.actor) : null;
+          const actorNode = actor ? actor(operator.actor, own.target) : null;
           return (
             <span key={operator.id} className="computer-screen-share-actor-row" data-computer-operator-id={operator.id}>
               {actorNode ?? <span className="computer-screen-share-apps">{targetLabel}</span>}
@@ -1141,4 +1282,73 @@ export function ComputerScreenShare({ objectiveId, commodoreId, actor, className
           }}>{t("settings.computerUse.shareAccessibilityRequest")}</button>}
       </> : <p>{t("settings.computerUse.sharePermission")}</p>}</>}
   </aside>;
+}
+
+/** 소유 범위로 걸러낸 창 목록을 카드별로 그린다 — 다중 캡처 통합 테스트와 본체(`ComputerScreenShare`)가 같은 경로를 쓴다. */
+export function ComputerScreenShareCards({ captures, objectiveId, commodoreId, actor, className }: {
+  readonly captures: readonly Capture[];
+  readonly objectiveId?: string;
+  readonly commodoreId?: string;
+  readonly actor?: (participantId: string, target: ComputerScreenShareActorTarget) => ReactNode;
+  readonly className?: string;
+}) {
+  const [parentMetrics, setParentMetrics] = useState<ParentLayoutMetrics>(EMPTY_PARENT_METRICS);
+  const [cardHeights, setCardHeights] = useState<Readonly<Record<string, number>>>({});
+  const handleReportMetrics = useCallback((next: ParentLayoutMetrics) => {
+    setParentMetrics((previous) => (
+      previous.width === next.width
+      && previous.height === next.height
+      && previous.inset === next.inset
+      && previous.baseBottom === next.baseBottom
+        ? previous
+        : next
+    ));
+  }, []);
+  const handleReportHeight = useCallback((targetId: string, height: number) => {
+    setCardHeights((previous) => (previous[targetId] === height ? previous : { ...previous, [targetId]: height }));
+  }, []);
+  const owner = commodoreId !== undefined
+    ? { commodoreId }
+    : objectiveId !== undefined
+      ? { objectiveId }
+      : {};
+  const owned = captures.filter((capture) => targetOwnedBy(capture.target, owner));
+  if (owned.length === 0) return null;
+  const offsets = computeCardOffsets(owned.map((capture) => capture.target), parentMetrics, cardHeights);
+  return (
+    <>
+      {owned.map((capture, index) => (
+        <ComputerScreenShareCard
+          key={capture.target.id}
+          own={capture}
+          {...(commodoreId !== undefined ? { commodoreId } : {})}
+          {...(actor !== undefined ? { actor } : {})}
+          {...(className !== undefined ? { className } : {})}
+          index={index}
+          total={owned.length}
+          offsetX={offsets[index]!.x}
+          offsetY={offsets[index]!.y}
+          onReportMetrics={handleReportMetrics}
+          onReportHeight={handleReportHeight}
+        />
+      ))}
+    </>
+  );
+}
+
+/**
+ * 떠 있는 화면공유 미리보기. `actor` 를 주면 미리보기 왼쪽 위에 조작자 칩을 그린다(사령관 채팅·공유 컨텍스트의 그룹채팅 —
+ * 누가 조작하는지는 그 화면이 안다). `className` 은 놓이는 자리의 배치 손잡이다.
+ */
+export function ComputerScreenShare({ objectiveId, commodoreId, actor, className }: { objectiveId?: string; commodoreId?: string; actor?: (participantId: string, target: ComputerScreenShareActorTarget) => ReactNode; className?: string }) {
+  const captures = normalizeCaptures(useContext(CaptureContext));
+  return (
+    <ComputerScreenShareCards
+      captures={captures}
+      {...(objectiveId !== undefined ? { objectiveId } : {})}
+      {...(commodoreId !== undefined ? { commodoreId } : {})}
+      {...(actor !== undefined ? { actor } : {})}
+      {...(className !== undefined ? { className } : {})}
+    />
+  );
 }

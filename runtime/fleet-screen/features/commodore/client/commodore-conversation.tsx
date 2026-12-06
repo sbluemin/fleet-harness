@@ -1,9 +1,13 @@
 import { useCommodoreOpenUIPort } from "./openui-ports.js";
-import { commodoreName, renameCommodore } from "./commodore-state.js";
+import { commodoreName, renameCommodore, useCommodoreName } from "./commodore-state.js";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
+import type { ObjectiveRecord } from "../../../core/client/src/integration/types.js";
 import type { AgentConversationProps } from "../../execution/shared/chat-renderer.js";
+import type { ConversationSpeaker } from "../../execution/shared/conversation/types.js";
+import type { ObjectiveCluster } from "../../objectives/shared/objective-clusters.js";
 import type { ConversationSurfaceDescriptor } from "../../workspace/shared/conversation-surfaces.js";
 
 import { actionFailureWord } from "./commodore-chat.js";
@@ -30,10 +34,11 @@ import {
   useCommodoreReveal,
 } from "./commodore-conversation-nav.js";
 import { getT } from "./i18n/index.js";
-import { ComputerScreenShare } from "../../computer-use/client/computer-screen-share.js";
+import { ComputerScreenShare, type ComputerScreenShareActorTarget } from "../../computer-use/client/computer-screen-share.js";
+import { useGroupClusters } from "../../execution/client/agent/chat/group-timeline-store.js";
 import { SpeakerMark } from "../../execution/client/agent/chat/group/speaker-mark.js";
 import { getGroupT } from "../../execution/client/agent/chat/group/group-chat-i18n.js";
-import { readTheater, subscribeObjective } from "./board.js";
+import { findFinishedObjective, readTheater, subscribeObjective, useObjectiveTheater } from "./board.js";
 
 /**
  * 대화 중심 화면(Console 실험 기능)의 사령관 — 가운데 칸에 기록과 입력이 서고, 우측 사이드바 없이 채팅창 내부에
@@ -147,6 +152,143 @@ function useConversationFailure(theaterId: string): string | null {
 
 const readParams = readCommodoreConversationParams;
 
+/** 사령관 채팅 화면공유 카드의 조작자(사령관 자기 자신·소속 지휘관·구성원)를 표식·이름으로 푼다. */
+export function resolveCommodoreShareSpeaker({
+  participantId,
+  target,
+  commodoreId,
+  commodoreLabel,
+  language,
+  boardObjectives,
+  clusters,
+  objectiveRecords,
+  nestedObjectiveRecords,
+}: {
+  readonly participantId: string;
+  readonly target: ComputerScreenShareActorTarget;
+  readonly commodoreId: string;
+  readonly commodoreLabel: string;
+  readonly language: "en" | "ko";
+  readonly boardObjectives: readonly { readonly id: string; readonly title: string }[];
+  readonly clusters: readonly ObjectiveCluster[];
+  readonly objectiveRecords: readonly Pick<ObjectiveRecord, "id" | "title">[];
+  readonly nestedObjectiveRecords: readonly Pick<ObjectiveRecord, "id" | "title" | "parentObjectiveId">[];
+}): ConversationSpeaker {
+  const groupT = getGroupT(language);
+  if (target.ownerKind === "commodore" || (target.objectiveId === null && participantId === commodoreId)) {
+    return { kind: "commodore", name: commodoreLabel, commodoreId };
+  }
+
+  const rootObjectiveId = target.objectiveId;
+  const clusterForRoot = rootObjectiveId
+    ? clusters.find((cluster) => cluster.root === rootObjectiveId || cluster.conversation?.objectiveId === rootObjectiveId)
+    : undefined;
+  const searchClusters = clusterForRoot
+    ? [
+      clusterForRoot,
+      ...clusters.filter((cluster) => cluster !== clusterForRoot && cluster.commodoreId === commodoreId),
+      ...clusters.filter((cluster) => cluster !== clusterForRoot && cluster.commodoreId !== commodoreId),
+    ]
+    : [
+      ...clusters.filter((cluster) => cluster.commodoreId === commodoreId),
+      ...clusters.filter((cluster) => cluster.commodoreId !== commodoreId),
+    ];
+
+  const findClusterMember = (): ConversationSpeaker | null => {
+    for (const cluster of searchClusters) {
+      const convMember = cluster.conversation?.members.find((member) => member.objectiveId === participantId);
+      if (convMember) {
+        const name = convMember.name.trim();
+        if (name) return { kind: "member", objectiveId: participantId, name, ...(convMember.mark ? { mark: convMember.mark } : {}) };
+      }
+      const member = cluster.members.find((item) => item.objectiveId === participantId);
+      if (member) {
+        const name = member.name?.trim() || member.label.trim();
+        if (name) {
+          return {
+            kind: "member",
+            objectiveId: participantId,
+            name,
+            ...(member.tone ? { mark: { number: (member.order ?? 0) + 1, tone: member.tone } } : {}),
+          };
+        }
+      }
+    }
+    return null;
+  };
+
+  const nestedRecord = nestedObjectiveRecords.find((record) => record.id === participantId) ?? null;
+  const isMember = (rootObjectiveId !== null && participantId !== rootObjectiveId) || nestedRecord !== null;
+  if (isMember) {
+    const clusterSpeaker = findClusterMember();
+    if (clusterSpeaker) return clusterSpeaker;
+    const nestedTitle = nestedRecord?.title?.trim() ?? "";
+    const shortId = participantId.slice(0, 8);
+    const fallbackName = nestedTitle && nestedTitle !== shortId
+      ? nestedTitle
+      : `${groupT("group.member")} · ${participantId.slice(0, 6)}`;
+    return { kind: "member", objectiveId: participantId, name: fallbackName };
+  }
+
+  // 지휘관(목표 루트) — 같은 사령관 아래 여러 지휘관을 구분할 수 있도록 목표 제목을 우선 쓴다.
+  const commanderId = rootObjectiveId ?? participantId;
+  const rawTitle = boardObjectives.find((objective) => objective.id === commanderId)?.title?.trim()
+    || clusterForRoot?.title?.trim()
+    || clusters.find((cluster) => cluster.root === commanderId || cluster.conversation?.objectiveId === commanderId)?.title?.trim()
+    || objectiveRecords.find((record) => record.id === commanderId)?.title?.trim()
+    || findFinishedObjective(commanderId)?.title?.trim()
+    || "";
+  const commanderName = !rawTitle || rawTitle.toLowerCase() === "commander"
+    ? groupT("group.commander")
+    : rawTitle;
+  return { kind: "commander", objectiveId: commanderId, name: commanderName };
+}
+
+/** 사령관 대화(데스크톱·모바일 공통)의 화면공유 미리보기 — 사령관 자신·소속 지휘관·구성원별 조작자 칩을 그린다. */
+export function CommodoreComputerScreenShare({
+  commodoreId,
+  language,
+  className = "is-commodore",
+}: {
+  readonly commodoreId: string;
+  readonly language: "en" | "ko";
+  readonly className?: string;
+}) {
+  const t = getT(language);
+  const groupT = getGroupT(language);
+  const commodoreLabel = useCommodoreName(commodoreId, t);
+  const board = useObjectiveTheater(commodoreId);
+  const clusters = useGroupClusters();
+  const consoleState = useConsoleState();
+  const renderActor = useCallback((participantId: string, target: ComputerScreenShareActorTarget) => {
+    const speaker = resolveCommodoreShareSpeaker({
+      participantId,
+      target,
+      commodoreId,
+      commodoreLabel,
+      language,
+      boardObjectives: board.objectives,
+      clusters,
+      objectiveRecords: consoleState.objectiveRecords,
+      nestedObjectiveRecords: consoleState.nestedObjectiveRecords,
+    });
+    return (
+      <span className="group-share-actor" data-share-actor-kind={speaker.kind}>
+        <span className="group-share-actor-dot" aria-hidden="true" />
+        <SpeakerMark speaker={speaker} size="sm" />
+        <span className="group-share-actor-label">{groupT("group.share.actor", { name: speaker.name })}</span>
+      </span>
+    );
+  }, [commodoreId, commodoreLabel, language, board.objectives, clusters, consoleState.objectiveRecords, consoleState.nestedObjectiveRecords, groupT]);
+  return (
+    <ComputerScreenShare
+      commodoreId={commodoreId}
+      className={className}
+      actor={renderActor}
+    />
+  );
+}
+
 /** 목표의 그룹 대화도 소유 사령관의 설정을 편집한다. 실행 중인 지휘관 세션의 좌표와는 별개다. */
 export function CommodoreGroupComposerSettings({ commodoreId, language, onFailure }: {
   readonly commodoreId: string;
@@ -243,20 +385,8 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
       failure={failure}
       onFailureChange={setFailure}
       alternateBody={mapScreen}
+      afterLog={mapMode === "chat" ? <CommodoreComputerScreenShare commodoreId={commodoreId} language={language} /> : null}
       dataSettingsOpen={settingsOpen}
-      renderFrame={(conversationNode, paneState) => (
-        <>
-          {conversationNode}
-          {/* 사령관이 컴퓨터를 쓰는 동안의 화면공유 미리보기 — 목표 대화와 같은 카드이고, 조작자 칩은 그룹 대화의 것을 그대로 쓴다. 영상은 로컬 Desktop 셸만 가진다. */}
-          {mapMode === "chat" ? (
-            <ComputerScreenShare
-              commodoreId={commodoreId}
-              className="is-commodore"
-              actor={() => <span className="group-share-actor"><span className="group-share-actor-dot" aria-hidden="true" /><SpeakerMark speaker={paneState.speaker} size="sm" />{getGroupT(language)("group.share.actor", { name: paneState.speaker.name })}</span>}
-            />
-          ) : null}
-        </>
-      )}
     />
   );
 }
