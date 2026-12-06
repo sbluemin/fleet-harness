@@ -271,6 +271,7 @@ interface PublisherTargetSlot {
   lastSentJpeg: Uint8Array | null;
   activeMode: ActiveTargetMode;
   waitingBrowserWatch: boolean;
+  browserWatchPaused: boolean;
   lastDemand: RemoteStreamTargetDemandMessage | null;
   browserSub: BrowserFrameSubscriptionState | null;
   offscreenAbort: AbortController | null;
@@ -322,6 +323,8 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
   // Main↔신뢰 렌더러 전체 구간에서 raw BGRA 프레임 in-flight를 1개로 제한한다.
   let inFlightRawFrame: InFlightRawFrameState | null = null;
   let inFlightAckTimer: ReturnType<typeof setTimeout> | null = null;
+  // 여러 브라우저 대상이 동시에 pending을 가질 때 공정한 라운드로빈 선택을 유지한다.
+  let lastDrainedStreamKey: string | null = null;
 
   const managedSlots = new Map<string, ManagedConnectionSlot>();
   const streamKeyIndex = new Map<string, { readonly connSlot: ManagedConnectionSlot; readonly slot: PublisherTargetSlot }>();
@@ -413,9 +416,7 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
         return;
       }
       if (inFlightRawFrame !== null || sub.pendingImage === null) return;
-      const pending = sub.pendingImage;
-      sub.pendingImage = null;
-      dispatchNativeImage(connSlot, slot, sub, pending, info);
+      drainPendingRawFrames();
     }, Math.max(1, delayMs));
   };
 
@@ -485,6 +486,7 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
       frameSeq,
       subGen: sub.subGen,
     };
+    lastDrainedStreamKey = slot.streamKey;
     inFlightRawFrame = flight;
     if (inFlightAckTimer !== null) {
       cancel(inFlightAckTimer);
@@ -498,6 +500,21 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
         && inFlightRawFrame.frameSeq === flight.frameSeq
       ) {
         inFlightRawFrame = null;
+        const binding = streamKeyIndex.get(flight.streamKey);
+        if (
+          binding
+          && managedSlots.get(binding.connSlot.connection.origin) === binding.connSlot
+          && binding.slot.browserSub?.subGen === flight.subGen
+          && binding.slot.fsm.streamEpoch === flight.streamEpoch
+        ) {
+          // 정지된 렌더러에 1초마다 대용량 프레임을 영구 재전송하지 않고 해당 구독만 안전하게 중단·JPEG 복구한다.
+          log(`remote-stream browser raw frame ack timed out viewId=${binding.slot.targetId} epoch=${flight.streamEpoch} seq=${flight.frameSeq}`);
+          stopBrowserFrameSubscription(binding.slot);
+          dispatchFsm(binding.connSlot, binding.slot, {
+            type: "capture-unavailable",
+            reason: "capture-unavailable",
+          });
+        }
         drainPendingRawFrames();
       }
     }, rawFrameAckTimeoutMs);
@@ -519,30 +536,48 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
 
   const drainPendingRawFrames = (): void => {
     if (disposed || inFlightRawFrame !== null) return;
+    const candidates: Array<{
+      readonly connSlot: ManagedConnectionSlot;
+      readonly slot: PublisherTargetSlot;
+      readonly sub: BrowserFrameSubscriptionState;
+    }> = [];
     for (const connSlot of managedSlots.values()) {
       for (const slot of connSlot.targets.values()) {
         const sub = slot.browserSub;
-        if (!sub || sub.pendingImage === null) continue;
-        const info = isSubscriptionAuthorized(connSlot, slot, sub);
-        if (!info) {
-          stopBrowserFrameSubscription(slot);
-          continue;
+        if (sub && sub.pendingImage !== null) {
+          candidates.push({ connSlot, slot, sub });
         }
-        const minIntervalMs = minRawFrameIntervalMsFor(slot.fsm.quality);
-        const elapsedMs = sub.lastDispatchedAtMs > 0 ? now() - sub.lastDispatchedAtMs : minIntervalMs;
-        if (minIntervalMs > 0 && elapsedMs + RAW_FRAME_PACING_JITTER_TOLERANCE_MS < minIntervalMs) {
-          schedulePendingFlush(connSlot, slot, sub, minIntervalMs - elapsedMs);
-          continue;
-        }
-        if (sub.pacingTimer !== null) {
-          cancel(sub.pacingTimer);
-          sub.pacingTimer = null;
-        }
-        const pending = sub.pendingImage;
-        sub.pendingImage = null;
-        if (dispatchNativeImage(connSlot, slot, sub, pending, info)) {
-          return;
-        }
+      }
+    }
+    if (candidates.length === 0) return;
+
+    const lastIdx = lastDrainedStreamKey !== null
+      ? candidates.findIndex((c) => c.slot.streamKey === lastDrainedStreamKey)
+      : -1;
+    const startIdx = lastIdx >= 0 ? (lastIdx + 1) % candidates.length : 0;
+
+    for (let offset = 0; offset < candidates.length; offset += 1) {
+      const { connSlot, slot, sub } = candidates[(startIdx + offset) % candidates.length]!;
+      if (slot.browserSub !== sub || sub.pendingImage === null) continue;
+      const info = isSubscriptionAuthorized(connSlot, slot, sub);
+      if (!info) {
+        stopBrowserFrameSubscription(slot);
+        continue;
+      }
+      const minIntervalMs = minRawFrameIntervalMsFor(slot.fsm.quality);
+      const elapsedMs = sub.lastDispatchedAtMs > 0 ? now() - sub.lastDispatchedAtMs : minIntervalMs;
+      if (minIntervalMs > 0 && elapsedMs + RAW_FRAME_PACING_JITTER_TOLERANCE_MS < minIntervalMs) {
+        schedulePendingFlush(connSlot, slot, sub, minIntervalMs - elapsedMs);
+        continue;
+      }
+      if (sub.pacingTimer !== null) {
+        cancel(sub.pacingTimer);
+        sub.pacingTimer = null;
+      }
+      const pending = sub.pendingImage;
+      sub.pendingImage = null;
+      if (dispatchNativeImage(connSlot, slot, sub, pending, info)) {
+        return;
       }
     }
   };
@@ -669,6 +704,7 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
     stopBrowserFrameSubscription(slot);
     stopOffscreenStillPoller(slot);
     slot.waitingBrowserWatch = false;
+    slot.browserWatchPaused = false;
     if (slot.channel === "browser") {
       deps.setBrowserJpegFallback(connSlot.connection.origin, slot.targetId, null);
     }
@@ -727,6 +763,7 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
         lastSentJpeg: null,
         activeMode: "idle",
         waitingBrowserWatch: false,
+        browserWatchPaused: false,
         lastDemand: null,
         browserSub: null,
         offscreenAbort: null,
@@ -882,6 +919,12 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
       slot.activeMode = "idle";
       return;
     }
+    if (!info.watching) {
+      deps.setBrowserJpegFallback(origin, slot.targetId, null);
+      slot.waitingBrowserWatch = true;
+      slot.activeMode = "idle";
+      return;
+    }
     slot.activeMode = "jpeg-browser-cdp";
     deps.setBrowserJpegFallback(origin, slot.targetId, {
       quality,
@@ -893,6 +936,8 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
         if (slot.fsm.status !== "fallback" || slot.fsm.mode !== "jpeg" || slot.fsm.streamEpoch !== streamEpoch || slot.fsm.viewerCount <= 0) {
           return;
         }
+        const currentInfo = deps.getBrowserView(origin, slot.targetId);
+        if (!currentInfo || !currentInfo.attached || !currentInfo.watching) return;
         const jpeg = new Uint8Array(frame.jpeg.buffer, frame.jpeg.byteOffset, frame.jpeg.byteLength);
         if (jpeg.byteLength < 3 || jpeg.byteLength > REMOTE_STREAM_MAX_MEDIA_PAYLOAD_BYTES) return;
         if (jpeg[0] !== 0xff || jpeg[1] !== 0xd8 || jpeg[2] !== 0xff) return;
@@ -1533,21 +1578,98 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
       const slot = connSlot.targets.get(targetMapKey("browser", viewId));
       if (!slot) return;
       if (!watching) {
-        // 감시가 철회되면 활성 캡처를 즉시 중지하고, 추후 감시 재승인 시 재개할 수 있게 표시한다.
+        const alreadyPaused = slot.browserWatchPaused;
+        const alreadyWaitingInitial = slot.waitingBrowserWatch && !alreadyPaused;
         stopTargetActivity(connSlot, slot);
-        if (slot.fsm.status === "live" && slot.fsm.mode !== "jpeg" && slot.fsm.viewerCount > 0) {
+        if (slot.fsm.viewerCount > 0 && (slot.fsm.status === "live" || slot.fsm.status === "fallback")) {
+          if (alreadyWaitingInitial) {
+            // 초기 demand 뒤 첫 watch 전이므로 wire paused를 보내지 않고 초기 대기만 유지한다.
+            slot.waitingBrowserWatch = true;
+            slot.browserWatchPaused = false;
+            return;
+          }
+          if (!alreadyPaused) {
+            // 활성 감시 철회 시 즉시 wire epoch를 올려 허브 캐시·latestVideoSeq/latestJpegSeq를 폐기하고 paused를 알린다.
+            const pausedEpoch = slot.fsm.streamEpoch + 1;
+            slot.fsm = {
+              ...slot.fsm,
+              streamEpoch: pausedEpoch,
+              pendingKeyframe: slot.fsm.mode !== "jpeg",
+            };
+            slot.seq = 0;
+            slot.lastSentJpeg = null;
+            sendControl(connSlot, {
+              type: "stream-state",
+              channel: "browser",
+              targetId: slot.targetId,
+              streamEpoch: pausedEpoch,
+              mode: slot.fsm.mode,
+              status: "paused",
+            });
+          }
           slot.waitingBrowserWatch = true;
+          slot.browserWatchPaused = true;
         }
         return;
       }
-      if (slot.waitingBrowserWatch && slot.fsm.status === "live" && slot.fsm.mode !== "jpeg" && slot.fsm.viewerCount > 0) {
-        slot.waitingBrowserWatch = false;
+
+      if (!slot.waitingBrowserWatch || slot.fsm.viewerCount <= 0) return;
+      if (slot.fsm.status !== "live" && slot.fsm.status !== "fallback") return;
+      const currentInfo = deps.getBrowserView(origin, slot.targetId);
+      if (!currentInfo || !currentInfo.watching) return;
+
+      const wasPaused = slot.browserWatchPaused;
+      slot.waitingBrowserWatch = false;
+      slot.browserWatchPaused = false;
+
+      // 재승인 시에는 반드시 새 wire epoch로 올려 새 encoder seq=1/config+key·새 JPEG seq=1이
+      // 허브 latestVideoSeq/latestJpegSeq에 무시되지 않고 이전 ack(frameSeq=1)와도 충돌하지 않게 한다.
+      const nextEpoch = wasPaused ? slot.fsm.streamEpoch + 1 : slot.fsm.streamEpoch;
+      if (wasPaused) {
+        slot.fsm = {
+          ...slot.fsm,
+          streamEpoch: nextEpoch,
+          pendingKeyframe: slot.fsm.mode !== "jpeg",
+        };
+      }
+
+      if (slot.fsm.status === "live" && slot.fsm.mode !== "jpeg") {
         executeActions(connSlot, slot, [{
           type: "start-video",
           codec: slot.fsm.mode,
           quality: slot.fsm.quality,
-          streamEpoch: slot.fsm.streamEpoch,
+          streamEpoch: nextEpoch,
         }]);
+        if (wasPaused && slot.activeMode === "video" && slot.fsm.status === "live" && slot.fsm.streamEpoch === nextEpoch) {
+          sendControl(connSlot, {
+            type: "stream-state",
+            channel: "browser",
+            targetId: slot.targetId,
+            streamEpoch: nextEpoch,
+            mode: slot.fsm.mode,
+            status: "live",
+          });
+        }
+        return;
+      }
+
+      const reason = slot.fsm.fallbackReason ?? "viewer-fallback";
+      executeActions(connSlot, slot, [{
+        type: "start-jpeg",
+        quality: slot.fsm.quality,
+        streamEpoch: nextEpoch,
+        reason,
+      }]);
+      if (wasPaused && slot.activeMode === "jpeg-browser-cdp" && slot.fsm.status === "fallback" && slot.fsm.streamEpoch === nextEpoch) {
+        sendControl(connSlot, {
+          type: "stream-state",
+          channel: "browser",
+          targetId: slot.targetId,
+          streamEpoch: nextEpoch,
+          mode: "jpeg",
+          status: "fallback",
+          reason,
+        });
       }
     },
 

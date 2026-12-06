@@ -337,12 +337,58 @@ describe("main-process RemoteStreamPublisher & window-policy guards", () => {
     expect(emittedFrames).toHaveLength(2);
     expect(endCalls).toBe(1);
 
-    // Restore watching -> restart epoch 2 -> if NO usable config+key arrives within 2s, switches automatically to CDP JPEG!
-    viewInfo = { ...viewInfo, watching: true };
+    // Watch revoke (false) MUST advance wire epoch and emit stream-state(paused) to evict hub cache/latestVideoSeq.
     publisher.onBrowserWatchChanged("http://127.0.0.1:41234", "view-1", false);
-    publisher.onBrowserWatchChanged("http://127.0.0.1:41234", "view-1", true);
+    const pausedEpoch = firstEpoch + 1;
+    expect(sentPackets.at(-1)).toEqual({
+      kind: "control",
+      message: {
+        type: "stream-state",
+        channel: "browser",
+        targetId: "view-1",
+        streamEpoch: pausedEpoch,
+        mode: "h264",
+        status: "paused",
+      },
+    });
 
-    // Security boundary on sendPacket: rejects forged control packets, stale epochs, and wrong targets.
+    // Re-approving watch (true) MUST advance to a brand-new wire epoch (pausedEpoch + 1) so new encoder seq=1
+    // starts cleanly with config+key and cannot collide with old epoch's latestVideoSeq or late ackFrame(frameSeq=1).
+    viewInfo = { ...viewInfo, watching: true };
+    publisher.onBrowserWatchChanged("http://127.0.0.1:41234", "view-1", true);
+    const resumedEpoch = pausedEpoch + 1;
+    expect(emittedCommands.at(-1)).toMatchObject({
+      op: "start-video",
+      channel: "browser",
+      targetId: "view-1",
+      streamEpoch: resumedEpoch,
+    });
+    expect(sentPackets.at(-1)).toEqual({
+      kind: "control",
+      message: {
+        type: "stream-state",
+        channel: "browser",
+        targetId: "view-1",
+        streamEpoch: resumedEpoch,
+        mode: "h264",
+        status: "live",
+      },
+    });
+
+    // Dispatch frameSeq=1 on resumedEpoch, then confirm a late ack from firstEpoch(frameSeq=1) CANNOT free resumedEpoch!
+    clockMs += 100;
+    frameCallback!(makeFakeNativeImage(1280, 720, 0x44), { x: 0, y: 0, width: 100, height: 100 });
+    expect(emittedFrames.at(-1)).toMatchObject({ streamEpoch: resumedEpoch, frameSeq: 1 });
+    const blockedImg = makeFakeNativeImage(1280, 720, 0x45);
+    clockMs += 100;
+    frameCallback!(blockedImg, { x: 0, y: 0, width: 100, height: 100 });
+    publisher.ackFrame({ streamKey, streamEpoch: firstEpoch, frameSeq: 1 });
+    expect(blockedImg.toBitmapCount).toBe(0);
+    publisher.ackFrame({ streamKey, streamEpoch: resumedEpoch, frameSeq: 1 });
+    expect(emittedFrames.at(-1)).toMatchObject({ streamEpoch: resumedEpoch, frameSeq: 2 });
+    publisher.ackFrame({ streamKey, streamEpoch: resumedEpoch, frameSeq: 2 });
+
+    // Security boundary on sendPacket: rejects forged control packets, stale epochs (including firstEpoch), and wrong targets.
     const forgedControl = encodeRemoteStreamPacket({
       kind: "control",
       message: {
@@ -353,12 +399,12 @@ describe("main-process RemoteStreamPublisher & window-policy guards", () => {
     });
     expect(publisher.sendPacket({ streamKey, packet: forgedControl })).toEqual({ ok: false });
 
-    const wrongEpochChunk = encodeRemoteStreamPacket({
+    const staleFirstEpochChunk = encodeRemoteStreamPacket({
       kind: "video-chunk",
       header: {
         channel: "browser",
         targetId: "view-1",
-        streamEpoch: 99,
+        streamEpoch: firstEpoch,
         seq: 1,
         codec: "h264",
         chunkType: "key",
@@ -369,14 +415,14 @@ describe("main-process RemoteStreamPublisher & window-policy guards", () => {
       },
       data: new Uint8Array([1, 2, 3]),
     });
-    expect(publisher.sendPacket({ streamKey, packet: wrongEpochChunk })).toEqual({ ok: false });
+    expect(publisher.sendPacket({ streamKey, packet: staleFirstEpochChunk })).toEqual({ ok: false });
 
     const validChunk = encodeRemoteStreamPacket({
       kind: "video-chunk",
       header: {
         channel: "browser",
         targetId: "view-1",
-        streamEpoch: 1,
+        streamEpoch: resumedEpoch,
         seq: 1,
         codec: "h264",
         chunkType: "key",
@@ -392,7 +438,7 @@ describe("main-process RemoteStreamPublisher & window-policy guards", () => {
     // Capture unavailable triggers JPEG fallback via setBrowserJpegFallback (sent over the SAME WS).
     publisher.reportTargetEvent({
       streamKey,
-      streamEpoch: 1,
+      streamEpoch: resumedEpoch,
       event: "capture-unavailable",
       reason: "capture-unavailable",
     });
@@ -416,6 +462,28 @@ describe("main-process RemoteStreamPublisher & window-policy guards", () => {
     });
     const jpegPackets = sentPackets.slice(sentBeforeJpeg).filter((p) => p.kind === "jpeg");
     expect(jpegPackets).toHaveLength(1);
+    const jpegEpoch1 = jpegPackets[0]!.kind === "jpeg" ? jpegPackets[0]!.header.streamEpoch : 0;
+    expect(jpegEpoch1).toBeGreaterThan(resumedEpoch);
+
+    // Watch revoke -> re-approve in JPEG fallback mode ALSO advances wire epoch, stops/drops while unwatched, and restarts seq=1!
+    const staleJpegCallback = activeJpegFallback!.onFrame;
+    viewInfo = { ...viewInfo, watching: false };
+    publisher.onBrowserWatchChanged("http://127.0.0.1:41234", "view-1", false);
+    expect(activeJpegFallback).toBeNull();
+    const sentAtJpegPause = sentPackets.length;
+    staleJpegCallback({ jpeg: Buffer.from(makeSofJpeg(640, 480)), width: 640, height: 480, cssWidth: 640, cssHeight: 480 });
+    expect(sentPackets.length).toBe(sentAtJpegPause);
+
+    viewInfo = { ...viewInfo, watching: true };
+    publisher.onBrowserWatchChanged("http://127.0.0.1:41234", "view-1", true);
+    expect(activeJpegFallback).not.toBeNull();
+    activeJpegFallback!.onFrame({ jpeg: browserJpeg, width: 800, height: 600, cssWidth: 800, cssHeight: 600 });
+    const jpegPkt2 = sentPackets.at(-1);
+    expect(jpegPkt2?.kind).toBe("jpeg");
+    if (jpegPkt2?.kind === "jpeg") {
+      expect(jpegPkt2.header.streamEpoch).toBeGreaterThan(jpegEpoch1 + 1);
+      expect(jpegPkt2.header.seq).toBe(1);
+    }
 
     // Closing view stops fallback and emits stream-state ended.
     publisher.onBrowserViewClosed("http://127.0.0.1:41234", "view-1");
@@ -684,6 +752,196 @@ describe("main-process RemoteStreamPublisher & window-policy guards", () => {
         (p) => p.kind === "control" && p.message.type === "stream-state" && p.message.status === "fallback" && p.message.mode === "jpeg",
       ),
     ).toBe(true);
+
+    publisher.dispose();
+  });
+
+  it("drains multiple browser subscriptions fairly without starvation and stops/falls back only the stalled subscription on ack timeout", async () => {
+    let clockMs = 50_000;
+    const scheduled: Array<{ readonly id: number; readonly delayMs: number; readonly cb: () => void; cancelled: boolean }> = [];
+    let nextTimerId = 1;
+    let hubOnMessage: ((data: Uint8Array | string) => void) | null = null;
+    let socketOpen = false;
+    const emittedFrames: BridgeStreamSenderRawFrame[] = [];
+    const sentPackets: RemoteStreamPacket[] = [];
+    const jpegFallbackByView = new Map<string, boolean>();
+    const callbacksByView = new Map<string, (image: SubscribableNativeImage, dirtyRect: { x: number; y: number; width: number; height: number }) => void>();
+    const endCallsByView = new Map<string, number>();
+
+    const makeViewInfo = (viewId: string): BrowserViewStreamInfo => ({
+      view: {
+        webContents: {
+          isDestroyed: () => false,
+          beginFrameSubscription: (_onlyDirty: boolean, cb: (image: SubscribableNativeImage, dirtyRect: { x: number; y: number; width: number; height: number }) => void) => {
+            callbacksByView.set(viewId, cb);
+          },
+          endFrameSubscription: () => {
+            endCallsByView.set(viewId, (endCallsByView.get(viewId) ?? 0) + 1);
+            callbacksByView.delete(viewId);
+          },
+          invalidate: () => {},
+        },
+      } as unknown as WebContentsView,
+      attached: true,
+      watching: true,
+      emulated: false,
+      cssWidth: 1280,
+      cssHeight: 720,
+    });
+    const views = new Map<string, BrowserViewStreamInfo>([
+      ["view-a", makeViewInfo("view-a")],
+      ["view-b", makeViewInfo("view-b")],
+    ]);
+
+    const publisher = createRemoteStreamPublisher({
+      openPublisherSocket: async ({ onMessage }) => {
+        hubOnMessage = onMessage;
+        socketOpen = true;
+        return {
+          send(data) {
+            if (!socketOpen || typeof data === "string") return false;
+            const decoded = decodeRemoteStreamPacket(data);
+            if (decoded.ok) sentPackets.push(decoded.packet);
+            return true;
+          },
+          close() {
+            socketOpen = false;
+          },
+          isOpen: () => socketOpen,
+        };
+      },
+      resolveConnection: () => ({ id: "home", origin: "http://127.0.0.1:41234", requiresJoin: false, approved: true, closed: false }),
+      resolveConnectionIdByOrigin: () => "home",
+      getConsoleContents: () => ({ isDestroyed: () => false } as unknown as WebContents),
+      getBrowserView: (_origin, viewId) => views.get(viewId) ?? null,
+      setBrowserJpegFallback: (_origin, viewId, options) => {
+        jpegFallbackByView.set(viewId, options !== null);
+      },
+      emitCommand: () => {},
+      emitRawFrame: (frame) => emittedFrames.push(frame),
+      userAgent: () => "FleetDesktop/1.0",
+      firstUsableVideoTimeoutMs: 2_000,
+      rawFrameAckTimeoutMs: 1_000,
+      schedule: (cb, delayMs) => {
+        const entry = { id: nextTimerId++, delayMs, cb, cancelled: false };
+        scheduled.push(entry);
+        return entry.id as unknown as ReturnType<typeof setTimeout>;
+      },
+      cancel: (handle) => {
+        const entry = scheduled.find((item) => item.id === (handle as unknown as number));
+        if (entry) entry.cancelled = true;
+      },
+      now: () => clockMs,
+    });
+
+    publisher.reportCapabilities({ codecs: ["h264"], jpeg: true, maxWidth: 1920, maxHeight: 1080 });
+    publisher.syncManagedConnections([makeManagedConn()]);
+    await vi.waitFor(() => {
+      expect(sentPackets.some((p) => p.kind === "control" && p.message.type === "hello")).toBe(true);
+    });
+
+    for (const targetId of ["view-a", "view-b"]) {
+      hubOnMessage!(
+        encodeRemoteStreamPacket({
+          kind: "control",
+          message: {
+            type: "target-demand",
+            channel: "browser",
+            targetId,
+            viewerCount: 1,
+            mode: "h264",
+            quality: "balanced",
+            keyframeRequestSeq: 1,
+          },
+        }),
+      );
+    }
+
+    // 1. Fair round-robin drain: while view-a is in-flight, both view-a & view-b queue pending frames.
+    //    Acking view-a MUST pick view-b next (no starvation of view-b), then acking view-b picks view-a!
+    callbacksByView.get("view-a")!(makeFakeNativeImage(800, 600, 0x10), { x: 0, y: 0, width: 800, height: 600 });
+    expect(emittedFrames.at(-1)?.streamKey).toContain("view-a");
+    const frameA1 = emittedFrames.at(-1)!;
+    callbacksByView.get("view-a")!(makeFakeNativeImage(800, 600, 0x11), { x: 0, y: 0, width: 800, height: 600 });
+    callbacksByView.get("view-b")!(makeFakeNativeImage(800, 600, 0x20), { x: 0, y: 0, width: 800, height: 600 });
+    expect(emittedFrames).toHaveLength(1);
+
+    publisher.ackFrame({ streamKey: frameA1.streamKey, streamEpoch: frameA1.streamEpoch, frameSeq: frameA1.frameSeq });
+    expect(emittedFrames).toHaveLength(2);
+    const frameB1 = emittedFrames.at(-1)!;
+    expect(frameB1.streamKey).toContain("view-b");
+
+    callbacksByView.get("view-b")!(makeFakeNativeImage(800, 600, 0x21), { x: 0, y: 0, width: 800, height: 600 });
+    publisher.ackFrame({ streamKey: frameB1.streamKey, streamEpoch: frameB1.streamEpoch, frameSeq: frameB1.frameSeq });
+    expect(emittedFrames).toHaveLength(3);
+    const frameA2 = emittedFrames.at(-1)!;
+    expect(frameA2.streamKey).toContain("view-a");
+
+    // 2. Simulate first usable config+key succeeded for view-a (so 2s initial timer is already cleared),
+    //    then renderer hangs and stops acking frameA2 -> ack timeout (1s) MUST stop ONLY view-a, switch view-a to JPEG,
+    //    and immediately drain view-b's pending frame without touching view-b's live video subscription!
+    expect(
+      publisher.sendPacket({
+        streamKey: frameA2.streamKey,
+        packet: encodeRemoteStreamPacket({
+          kind: "decoder-config",
+          header: {
+            channel: "browser",
+            targetId: "view-a",
+            streamEpoch: frameA2.streamEpoch,
+            codec: "h264",
+            codecString: "avc1.42e01f",
+            codedWidth: 800,
+            codedHeight: 600,
+            avcFormat: "annexb",
+            hardwareAccelerated: true,
+          },
+          description: Uint8Array.from([0, 0, 0, 1, 0x67]),
+        }),
+      }),
+    ).toEqual({ ok: true });
+    expect(
+      publisher.sendPacket({
+        streamKey: frameA2.streamKey,
+        packet: encodeRemoteStreamPacket({
+          kind: "video-chunk",
+          header: {
+            channel: "browser",
+            targetId: "view-a",
+            streamEpoch: frameA2.streamEpoch,
+            seq: 1,
+            codec: "h264",
+            chunkType: "key",
+            timestampUs: 1000,
+            capturedAtMs: clockMs,
+            width: 800,
+            height: 600,
+          },
+          data: Uint8Array.from([0, 0, 0, 1, 0x65]),
+        }),
+      }),
+    ).toEqual({ ok: true });
+
+    // Queue pending frames on both view-a and view-b while frameA2 is hung without ack.
+    const staleCallbackA = callbacksByView.get("view-a")!;
+    staleCallbackA(makeFakeNativeImage(800, 600, 0x12), { x: 0, y: 0, width: 800, height: 600 });
+    callbacksByView.get("view-b")!(makeFakeNativeImage(800, 600, 0x22), { x: 0, y: 0, width: 800, height: 600 });
+
+    const ackTimeoutTimer = scheduled.find((s) => !s.cancelled && s.delayMs === 1_000)!;
+    expect(ackTimeoutTimer).toBeDefined();
+    ackTimeoutTimer.cb();
+
+    // view-a was safely stopped and recovered to CDP JPEG; view-b stayed live and drained its pending raw frame!
+    expect(endCallsByView.get("view-a")).toBe(1);
+    expect(jpegFallbackByView.get("view-a")).toBe(true);
+    expect(endCallsByView.get("view-b") ?? 0).toBe(0);
+    expect(jpegFallbackByView.get("view-b")).not.toBe(true);
+    expect(emittedFrames).toHaveLength(4);
+    expect(emittedFrames.at(-1)?.streamKey).toContain("view-b");
+
+    // Late callback on stopped view-a sends 0 further raw frames (no 1s infinite resend loop!).
+    staleCallbackA(makeFakeNativeImage(800, 600, 0x13), { x: 0, y: 0, width: 800, height: 600 });
+    expect(emittedFrames.filter((f) => f.streamKey.includes("view-a"))).toHaveLength(2);
 
     publisher.dispose();
   });
