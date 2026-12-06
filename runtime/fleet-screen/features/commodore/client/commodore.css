@@ -1496,6 +1496,15 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
   .commodore-composer-chip:is([data-section="commodore"], [data-section="commander"]) > .commodore-composer-chip-role { display: inline; margin-left: 2px; color: var(--text-tertiary); font-size: var(--t-2xs); }
 }
 
+/* 좁은 대화에서 설정을 펼치면 첫 줄은 ＋와 편집칸, 다음 줄은 설정과 보내기·중지가 쓴다. */
+@container group-chat (max-width: 440px) {
+  .objectives-commodore-composer:has(> .conversation-composer-trailing > .commodore-composer-chips-switch.is-expanded) {
+    flex-wrap: wrap;
+    > .objectives-commodore-composer-input { flex-basis: calc(100% - var(--fc-composer-circle, 28px) - var(--space-2)); }
+    > .conversation-composer-trailing { margin-inline-start: auto; }
+  }
+}
+
 /* 칩에 매달려 위 줄 위로 뜨는 설정 팝오버 — QuotaPopover 와 같은 body 포털 + --popover-* 공통 표면. */
 .commodore-settings-popover {
   position: fixed; z-index: var(--z-overlay); display: flex; flex-direction: column; min-height: 0; overflow: visible;
