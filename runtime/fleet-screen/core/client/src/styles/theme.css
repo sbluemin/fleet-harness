@@ -225,14 +225,13 @@
   /* captain 식별은 --id-* 8톤에 1:1 배정한다 — raw hex 금지, 테마 연동, 중복 없음. */
 
   --surface-glass: var(--ink-deep);
-  /* 크롬 열(사이드바·밴드 좌측 캡) 전용 표면 티어 — 다크은 glass 별칭을 var 간접으로 상속하고,
-     라이트만 종이 표면(카드·터미널)보다 어두운 자체 리터럴로 분화한다(신호 ink 티어와 동형 구조).
+  /* 크롬 열(사이드바·밴드 좌측 캡) 전용 표면 티어 — 다크는 glass 별칭을 var 간접으로 상속하고,
+     라이트만 종이 표면(카드·패널)보다 어두운 자체 리터럴로 분화한다(신호 ink 티어와 동형 구조).
      라이트에서 크롬이 종이보다 밝아지면 시선이 크롬으로 끌리는 극성 역전이 재발한다. */
   --surface-chrome: var(--surface-glass);
   /* Objective 패널의 유일한 면 — 캡션·프레임·본문 거터·채팅 로그가 전부 이 하나를 칠한다.
      패널 안에서 색이 갈리면 창 하나가 여러 장으로 읽히므로 티어를 나누지 않는다.
-     값은 터미널 필드 톤이다(terminal-surface.tsx가 xterm 배경으로 이 토큰을 읽어 간다) —
-     다크은 캔버스보다 밝은 쪽, 라이트는 어두운 쪽에 서서 어느 테마에서도
+     다크는 캔버스보다 밝은 쪽, 라이트는 어두운 쪽에 서서 어느 테마에서도
      패널이 캔버스 위로 떠오른다. ink 티어 별칭이 아닌 이유는 그 방향이 ink 스케일의
      한 칸과 일치하지 않기 때문이다 — ink-mid를 직접 밝히면 호버·칩 등 45개 소비처가
      함께 움직이므로 패널 면만 분리한다. 패널 위에 얹히는 칩·카드는 계속 ink-mid를 쓴다. */
@@ -276,23 +275,10 @@
   --glass-tint-chrome: var(--surface-chrome);
   /* 패널 채널 둘 — panel은 패널 루트가 유리 틴트로 쓰고, panel-face는 패널 안에서 같은
      면을 덧칠하던 자식(캡션·본문 팬)이 쓴다. 게이트가 열리면 face는 transparent가 되어
-     루트 유리 한 장이 그대로 비친다 — 자식이 자기 틴트를 들면 겹침 얼룩(이중 알파)이 된다.
-     xterm 터미널 필드는 terminal 채널을 계산값으로 읽어 간다(allowTransparency) — 게이트가
-     닫히면 채널 기본값이 --surface-panel 불투명이라 구 판독 계약으로 돌아간다. */
+     루트 유리 한 장이 그대로 비친다 — 자식이 자기 틴트를 들면 겹침 얼룩(이중 알파)이 된다. */
   --glass-tint-panel: var(--surface-panel);
   --glass-tint-panel-face: var(--surface-panel);
   --glass-tint-caption: var(--surface-panel);
-  /* field는 터미널 필드와 그것을 감싸는 거터가 **함께** 칠하는 값이다. 다크+열림에서는 패널
-     루트의 유리 한 장이 둘 다 칠하므로 여기서는 비우고(덧칠하면 창 안이 두 값이 된다),
-     라이트·닫힘에서는 xterm이 요구하는 불투명 실색을 그대로 칠해 격자 경계 띠를 없앤다.
-     terminal은 유리 루트가 없는 레일 Shell 카드의 면이며, xterm이 계산값을 읽어 간다. */
-  --glass-tint-field: var(--surface-panel);
-  --glass-tint-terminal: var(--surface-panel);
-  /* floor는 유리가 만든 유효색의 **불투명 근사**다. xterm은 dim(SGR 2) 셀을 만나면 기본 배경
-     셀에도 배경 사각형을 그리면서 알파를 1로 강제하므로(WebGL RectangleRenderer), 필드를
-     완전히 비운 값의 RGB가 그대로 칠해진다. RGB를 유리 톤으로 채워 두면 그 사각형이 필드와
-     같은 색이 되어 보이지 않는다 — 알파는 terminal-surface가 0으로 눕혀 유리를 그대로 통과시킨다. */
-  --glass-tint-terminal-floor: var(--glass-tint-terminal);
   /* 패널 광원(pane-light) — 유리 뒤가 앱에서 가장 어두운 캔버스라 뒤로 비칠 빛이 적다.
      그래서 다크 유리는 자기 위쪽에 광원을 하나 얹어 재질을 명도가 아니라 기울기로 말한다.
      이 채널은 광원의 **색**만 진다 — 기하(반경·중심)는 창의 구조라 components.css가 쓴다. */
@@ -318,17 +304,13 @@
   --glass-on-tint-rail: oklch(24% 0.02 245 / calc((54% - 8%) / 0.92));
   --glass-on-tint-deep: oklch(16.5% 0.016 245 / 48%);
   --glass-on-tint-chrome: oklch(19% 0.018 245 / 50%);
-  /* 다크 유리의 smoked-glass 문법 — 터미널·패널은 blur 없이 60% 틴트와
+  /* 다크 유리의 smoked-glass 문법 — 패널은 blur 없이 60% 틴트와
      22% pane-light만으로 캔버스·겹친 창 윤곽을 그대로 통과시킨다. 패널 수에 따라 재질을 바꾸지
-     않아 모든 모드가 같은 투과도를 유지한다. Shell도 같은 60% terminal tint를 사용한다. 알파·명도를 다시 만지면 ANSI black과의
-     부호(필드보다 어두울 것)와 dim 셀 floor를 반드시 재실측할 것. terminal은 panel과 같은 한 장이다.
+     않아 모든 모드가 같은 투과도를 유지한다.
      panel·caption·band·chrome·rail 알파는 테마마다 고정이다 — 사람이 고르던 묶음별 불투명도는 퇴역했다. */
   --glass-on-tint-panel: oklch(18.5% 0.028 245 / 60%);
-  --glass-on-tint-field: transparent;
   --glass-on-pane-light: oklch(25% 0.032 245 / 22%);
   --glass-on-tint-caption: oklch(17% 0.018 245 / 64%);
-  --glass-on-tint-terminal: var(--glass-on-tint-panel);
-  --glass-on-tint-terminal-floor: oklch(17.5% 0.026 245);
   --glass-on-rim: oklch(96% 0.01 90 / 16%);
 
   /* 파일 종류는 정체성이지 상태가 아니다 — 신호색(aurora·warn·positive·coral)을 빌리면 트리가
@@ -881,7 +863,6 @@
   --glass-on-tint-chrome: oklch(24% 0 0 / 45%);
   --glass-on-tint-panel: oklch(21% 0 0 / 60%);
   --glass-on-tint-caption: oklch(19% 0 0 / 64%);
-  --glass-on-tint-terminal-floor: oklch(19.8% 0 0);
   --glass-on-rim: oklch(95% 0 0 / 16%);
 
   --hairline: oklch(28.5% 0 0);
@@ -930,9 +911,6 @@
   --glass-tint-panel: var(--glass-on-tint-panel);
   --glass-tint-panel-face: transparent;
   --glass-tint-caption: var(--glass-on-tint-caption);
-  --glass-tint-field: var(--glass-on-tint-field);
-  --glass-tint-terminal: var(--glass-on-tint-terminal);
-  --glass-tint-terminal-floor: var(--glass-on-tint-terminal-floor);
   --glass-pane-light: var(--glass-on-pane-light);
   --glass-rim: var(--glass-on-rim);
   /* 베벨·부양·워시·블룸 채널은 여기서 싣지 않는다 — 재료를 가진 테마가 라이트뿐이었고,
@@ -962,9 +940,6 @@
     --glass-tint-panel: var(--surface-panel);
     --glass-tint-panel-face: var(--surface-panel);
     --glass-tint-caption: var(--surface-panel);
-    --glass-tint-field: var(--surface-panel);
-    --glass-tint-terminal: var(--surface-panel);
-    --glass-tint-terminal-floor: var(--surface-panel);
     --glass-pane-light: transparent;
     --glass-rim: transparent;
   }
@@ -1225,10 +1200,6 @@
   --glass-tint-panel: var(--m-bg);
   --glass-tint-panel-face: var(--m-bg);
   --glass-tint-caption: var(--m-bg);
-  /* 터미널 필드·거터·Shell 면은 한 값 — terminal-surface가 이 계산값을 xterm 배경으로 읽는다. */
-  --glass-tint-field: var(--m-term-bg);
-  --glass-tint-terminal: var(--m-term-bg);
-  --glass-tint-terminal-floor: var(--m-term-bg);
   --glass-pane-light: transparent;
   --glass-rim: transparent;
   --glass-bevel: transparent;
@@ -1306,8 +1277,6 @@
   --m-id-indigo: #a0a7d7;
   --m-id-plum: #be9dc8;
   --m-id-rose: #ce99b1;
-  /* 다크 터미널은 화면 bg와 같은 값이라 상단 막대·키 줄과 한 면으로 이어진다. */
-  --m-term-bg: #151515;
 
   /* 계량기 강조 단계(apex 296·crest 48) — 같은 색상각을 모바일 명도로. */
   --apex: oklch(74% 0.11 296);
@@ -1382,7 +1351,6 @@
   --m-id-indigo: #575d99;
   --m-id-plum: #7a5186;
   --m-id-rose: #8b4b6b;
-  --m-term-bg: #fcfcfc;
 
   --apex: oklch(50% 0.14 296);
   --apex-glow: oklch(50% 0.14 296 / 14%);

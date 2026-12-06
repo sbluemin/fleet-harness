@@ -27,26 +27,18 @@ interface ComposerDraft {
   readonly failed: boolean;
 }
 
-export interface TerminalViewPosition {
-  readonly generation?: number;
-  readonly following: boolean;
-  readonly bottomDistance: number;
-}
-
 export const OBJECTIVE_VIEW_STATE_RETAIN_KEY = "execution:view-state";
 
 type ComposerDraftStore = ReturnType<typeof createComposerDraft>;
 
 interface ObjectiveViewStateBucket {
   readonly drafts: Map<string, ComposerDraftStore>;
-  readonly terminalPositions: Map<string, TerminalViewPosition>;
   liveObjectiveIds: ReadonlySet<string> | null;
 }
 
 function createBucket(): ObjectiveViewStateBucket {
   return {
     drafts: new Map(),
-    terminalPositions: new Map(),
     liveObjectiveIds: null,
   };
 }
@@ -56,11 +48,10 @@ function disposeBucket(bucket: ObjectiveViewStateBucket): void {
   // 서버 스토어 해제(전환·언마운트)에서는 원격 DELETE를 보내지 않고 로컬 미리보기·상태만 비운다.
   for (const draft of bucket.drafts.values()) draft.dispose({ remoteDiscard: false });
   bucket.drafts.clear();
-  bucket.terminalPositions.clear();
 }
 
-// 본문은 레이아웃 경계에서 내려간다. 사용자 입력과 읽던 좌표만 서버별 `ServerStore.retain` 메모리에 남기며,
-// DOM·React 콜백·소켓·xterm은 담지 않는다. 전송과 업로드의 결말도 이 상태가 소유한다.
+// 본문은 레이아웃 경계에서 내려간다. 사용자 입력 초안만 서버별 `ServerStore.retain` 메모리에 남기며,
+// DOM·React 콜백·소켓은 담지 않는다. 전송과 업로드의 결말도 이 상태가 소유한다.
 const objectiveViewStateBucket = createServerBucket<ObjectiveViewStateBucket>({
   key: OBJECTIVE_VIEW_STATE_RETAIN_KEY,
   create: createBucket,
@@ -149,22 +140,10 @@ export function getComposerDraft(objectiveId: string, targetStore?: ServerStore 
   return draft;
 }
 
-export function readTerminalViewPosition(objectiveId: string, targetStore?: ServerStore | null): TerminalViewPosition | undefined {
-  return getBucket(targetStore).terminalPositions.get(objectiveId);
-}
-
-export function saveTerminalViewPosition(objectiveId: string, position: TerminalViewPosition, targetStore?: ServerStore | null): void {
-  const bucket = getBucket(targetStore);
-  // 삭제 알림이 React cleanup보다 먼저 온 경우에도 늦은 본문 정리가 항목을 되살리지 않는다.
-  if (bucket.liveObjectiveIds !== null && !bucket.liveObjectiveIds.has(objectiveId)) return;
-  bucket.terminalPositions.set(objectiveId, position);
-}
-
 export function disposeObjectiveViewState(objectiveId: string, targetStore?: ServerStore | null): void {
   const bucket = getBucket(targetStore);
   bucket.drafts.get(objectiveId)?.dispose();
   bucket.drafts.delete(objectiveId);
-  bucket.terminalPositions.delete(objectiveId);
 }
 
 export function installObjectiveViewState(consoleState: ClientConsoleStateCapability): () => void {
@@ -174,7 +153,7 @@ export function installObjectiveViewState(consoleState: ClientConsoleStateCapabi
     // 아직 수화되지 않은 서버의 첫 빈 목록으로는 전환 직후 초안을 지우지 않는다(자기 서버 수화 후나 기존 목록 변화에서만 정리).
     if (bucket.liveObjectiveIds === null && activeStore !== null && !getServerConsoleState(activeStore).bootstrapped && ids.size === 0) return;
     bucket.liveObjectiveIds = ids;
-    for (const id of new Set([...bucket.drafts.keys(), ...bucket.terminalPositions.keys()])) {
+    for (const id of [...bucket.drafts.keys()]) {
       if (!ids.has(id)) disposeObjectiveViewState(id, activeStore);
     }
   };

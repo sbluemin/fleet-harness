@@ -639,24 +639,17 @@ describe("Console core design contract", () => {
   });
 
   // 다크 유리의 판독 계약 — 유리 뒤가 앱에서 가장 어두운 캔버스라 투과는 명도를 빼기만 한다.
-  it("keeps the dark glass pane lit and the terminal field single-layered", () => {
+  it("keeps the dark glass pane lit and single-layered", () => {
     const theme = source("styles/theme.css");
 
-    // 새 채널 셋의 닫힌-게이트 기본값이 곧 구 불투명 계약이다.
-    expect(theme).toContain("--glass-tint-field: var(--surface-panel);");
+    // 닫힌-게이트 기본값이 곧 구 불투명 계약이다.
     expect(theme).toContain("--glass-pane-light: transparent;");
-    // 다크는 Ghostty 계열 smoked pane처럼 60% tint로 뒤의 캔버스·겹친 창 윤곽을 통과시킨다.
-    // pane-light는 22%만 얹고 terminal도 같은 반투명 tint(panel과 한 장)를 쓴다. 알파는 테마마다 고정이다.
+    // 다크는 smoked pane처럼 60% tint로 뒤의 캔버스·겹친 창 윤곽을 통과시킨다.
+    // pane-light는 22%만 얹으며 알파는 테마마다 고정이다.
     for (const raw of ["18.5% 0.028 245"]) {
       expect(theme).toContain(`--glass-on-tint-panel: oklch(${raw} / 60%);`);
     }
-    expect(theme.match(/--glass-on-tint-terminal:/g)).toHaveLength(1);
-    expect(theme).toContain("--glass-on-tint-terminal: var(--glass-on-tint-panel);");
     expect((theme.match(/--glass-on-pane-light: oklch\([^)]+\/ 22%\);/g) ?? []).length).toBe(1);
-    // 유리를 받는 테마는 다크뿐이고, 필드를 루트 유리에 넘긴다.
-    // 라이트는 게이트 밖이라 재료 자체가 없다(별칭 한 줄도 남기지 않는다).
-    expect((theme.match(/--glass-on-tint-field: transparent;/g) ?? []).length).toBe(1);
-    expect(theme).not.toMatch(/--glass-on-tint-field: var\(/);
   });
 
   /* 베벨·부양·워시·블룸 넷은 라이트 유리 전용 재료였다. 라이트가 게이트에서 빠지면서 어느
@@ -1452,17 +1445,6 @@ describe("Console core design contract", () => {
     expect(sideBarBeforeBlock).toContain("linear-gradient(var(--glass-tint-chrome), var(--glass-tint-chrome)),");
     expect(sideBarBeforeBlock).toContain("var(--glass-underlay);");
     expect(sideBarBlock).not.toContain("opacity:");
-    // 레일 Shell은 terminal tint를 칠한다.
-    const terminalShellBlock = components.match(/^\.terminal-shell \{[^}]*\}/m)?.[0] ?? "";
-    expect(terminalShellBlock).toContain("padding: 0;");
-    expect(terminalShellBlock).toContain("background: var(--glass-tint-terminal);");
-    // 확대 Shell도 slot 루트에서 terminal tint를 한 번만 합성한다. 확대 표면은 읽는 시트라 바탕층은 팝업 채널(불투명)이다.
-    const expandedShellPaneBlock = components.match(/^\.expanded-surface-pane:has\(\.terminal-shell\) \{[^}]*\}/m)?.[0] ?? "";
-    expect(expandedShellPaneBlock).toContain("linear-gradient(var(--glass-tint-terminal), var(--glass-tint-terminal)),");
-    expect(expandedShellPaneBlock).toContain("var(--float-underlay);");
-    const expandedTerminalBlock = components.match(/^\.expanded-surface-pane \.terminal-shell \{[^}]*\}/m)?.[0] ?? "";
-    expect(expandedTerminalBlock).toContain("background: transparent;");
-    expect(expandedTerminalBlock).toContain("box-shadow: none;");
     // 휴면은 패널 면 위의 상태다 — 톤을 낮추는 베이스 레이어가 돌아오면 창 안에 다른 면이 생긴다.
     const dormantBlock = components.match(/^\.objective-dormant \{[^}]*\}/m)?.[0] ?? "";
     expect(dormantBlock).toContain("background: radial-gradient(");

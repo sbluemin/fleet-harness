@@ -52,8 +52,6 @@ import {
 import {
   getComposerDraft,
   installObjectiveViewState,
-  readTerminalViewPosition,
-  saveTerminalViewPosition,
 } from "../features/execution/client/objective-view-state.js";
 import {
   isFollowupOpen,
@@ -206,7 +204,6 @@ describe("feature-a store isolation across server switches (Batch 0)", () => {
     // 1. Populate execution stores on Server A
     const draftA = getComposerDraft("obj-shared");
     draftA.setText("ALPHA_UNSENT_DRAFT");
-    saveTerminalViewPosition("obj-shared", { following: false, bottomDistance: 240 });
     fillGroupComposerDraft("obj-shared", "ALPHA_GROUP_DRAFT");
     pushComposerInbox("obj-shared", { files: [new File(["img"], "alpha.png", { type: "image/png" })] });
     hydrateSessions([{
@@ -302,7 +299,6 @@ describe("feature-a store isolation across server switches (Batch 0)", () => {
 
     // Execution stores are clean on Server B
     expect(getComposerDraft("obj-shared").read().text).toBe("");
-    expect(readTerminalViewPosition("obj-shared")).toBeUndefined();
     expect(drainComposerInbox("obj-shared")).toEqual([]);
     expect(getAgentState().sessions).toEqual({});
     expect(getAgentState().activeSessionId).toBeNull();
@@ -373,7 +369,6 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     const draftA = getComposerDraft("obj-shared");
     draftA.setText("ALPHA_UNSENT_DRAFT");
     draftA.quotes.add({ kind: "comment", excerpt: "alpha quote", source: { label: "alpha.ts:10" } });
-    saveTerminalViewPosition("obj-shared", { following: false, bottomDistance: 240 });
     fillGroupComposerDraft("obj-shared", "ALPHA_GROUP_DRAFT");
     pushComposerInbox("obj-shared", { files: [new File(["img"], "alpha.png", { type: "image/png" })] });
 
@@ -402,7 +397,6 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     expect(isConversationStageEmpty()).toBe(false);
     expect(getComposerDraft("obj-shared").read().text).toBe("");
     expect(getComposerDraft("obj-shared").quotes.read()).toEqual([]);
-    expect(readTerminalViewPosition("obj-shared")).toBeUndefined();
     expect(readGroupComposerDraftText("obj-shared")).toBe("");
     expect(drainComposerInbox("obj-shared")).toEqual([]);
 
@@ -410,7 +404,6 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     expect(openConversationSurface("commodore", { commodoreId: "comm-beta" })).toBe(true);
     getComposerDraft("obj-shared").setText("BETA_UNSENT_DRAFT");
     fillGroupComposerDraft("obj-shared", "BETA_GROUP_DRAFT");
-    saveTerminalViewPosition("obj-shared", { following: true, bottomDistance: 0 });
 
     // ── Switch Server B -> Server A: Server A state returns intact, zero Server B leak ──
     unbindServer();
@@ -426,7 +419,6 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     });
     expect(getComposerDraft("obj-shared").read().text).toBe("ALPHA_UNSENT_DRAFT");
     expect(getComposerDraft("obj-shared").quotes.read().map((q) => q.excerpt)).toEqual(["alpha quote"]);
-    expect(readTerminalViewPosition("obj-shared")).toEqual({ following: false, bottomDistance: 240 });
     expect(readGroupComposerDraftText("obj-shared")).toBe("ALPHA_GROUP_DRAFT");
     const drainedA = drainComposerInbox("obj-shared");
     expect(drainedA).toHaveLength(1);

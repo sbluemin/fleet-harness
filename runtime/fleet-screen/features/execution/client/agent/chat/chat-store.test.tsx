@@ -35,7 +35,7 @@ import {
   useConversationPreviews,
   useGroupTimeline,
 } from "./group-timeline-store.js";
-import { disposeObjectiveViewState, getComposerDraft, installObjectiveViewState, readTerminalViewPosition, saveTerminalViewPosition } from "../../objective-view-state.js";
+import { disposeObjectiveViewState, getComposerDraft, installObjectiveViewState } from "../../objective-view-state.js";
 import type { ClientConsoleStateCapability } from "../../../../workspace/shared/console-state.js";
 
 let root: Root | null = null;
@@ -169,8 +169,6 @@ describe("Objective composer lifetime", () => {
     ids = [];
     changed();
     expect(revoke).toHaveBeenCalledWith("blob:owned-draft");
-    saveTerminalViewPosition("op-upload-lifetime", { following: false, bottomDistance: 20 });
-    expect(readTerminalViewPosition("op-upload-lifetime")).toBeUndefined();
     finish(new Response(JSON.stringify({ id: "late-attachment" }), { status: 200, headers: { "content-type": "application/json" } }));
     await vi.waitFor(() => {
       expect(onRequest).toHaveBeenCalledWith("/api/v1/agent/attachments/late-attachment", expect.objectContaining({ method: "DELETE" }));

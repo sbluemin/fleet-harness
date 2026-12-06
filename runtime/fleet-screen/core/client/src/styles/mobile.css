@@ -79,9 +79,8 @@
   height: 100%;
 }
 
-/* A plugin body sizes itself with flex — the terminal's stage, shell, and viewport are a flex chain
-   whose height comes from the parent. A block mount gives that chain nothing to divide, so the
-   whole session collapses to the height of its own padding and the terminal disappears. The canvas
+/* An objective body sizes itself with flex so its height comes from the parent. A block mount gives
+   that flex chain nothing to divide, collapsing the session body to its own padding. The desktop
    layout already declares this for its own mount; the phone needs the same statement. */
 .mobile-session-body,
 .mobile-objective-body-slot,
@@ -520,7 +519,7 @@
  *
  * The bound is width and height rather than `orientation`, which reads the viewport's aspect: a
  * keyboard over a portrait phone makes the visible area wider than it is tall, and an orientation
- * query would answer "landscape" and grow a rail beside the terminal being typed into. The height
+ * query would answer "landscape" and grow a rail beside the conversation being typed into. The height
  * bound also keeps a tablet on the roomy portrait layout.
  */
 @media (min-width: 600px) and (max-height: 560px) {

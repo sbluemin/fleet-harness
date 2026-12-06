@@ -336,7 +336,7 @@ function stubJsdomEnv() {
     x: 0, y: 0, width: 80, height: 16, top: 0, right: 80, bottom: 16, left: 0, toJSON: () => ({}),
   });
   HTMLCanvasElement.prototype.getContext = (function (this: HTMLCanvasElement, contextId: string) {
-    // Provide a minimal 2D context for xterm's detached WidthCache / terminal canvases without activating intro or 3D WebGL loops.
+    // Provide a minimal 2D context for detached measurement canvases without activating intro or 3D WebGL loops.
     if (contextId !== "2d" || this.isConnected) return null;
     return {
       measureText: (text: string) => ({ width: Math.max(8, text.length * 8), actualBoundingBoxAscent: 10, actualBoundingBoxDescent: 2 }),

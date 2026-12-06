@@ -44,7 +44,7 @@ export const chromeEn = {
   // 아이콘만 남은 실행 버튼의 접근 이름 — 시각 레이블이 없으므로 단축키까지 이 이름이 싣는다.
   "chrome.launch.tooLong": "{over} characters over the limit",
   "chrome.launch.errorUnsafePrompt": "Remove \" & < > ( ) @ ^ | % — the Windows command shim would rewrite them",
-  "chrome.launch.errorPromptUnsupported": "This Console runs a custom terminal command, which cannot carry a prompt",
+  "chrome.launch.errorPromptUnsupported": "This Console runs a custom command, which cannot carry a prompt",
   "chrome.launch.errorTooLong": "The prompt is longer than this Console accepts",
   "chrome.launch.errorCommandLineTooLong": "The prompt does not fit the Windows command line for this launch — shorten it and try again",
   "chrome.launch.errorCommandLineTooLongBy": "The prompt does not fit the Windows command line for this launch — cut at least {over} characters",
@@ -704,7 +704,7 @@ export const chromeKo: Record<keyof typeof chromeEn, string> = {
   "chrome.launch.modelUnset": "기본 모델",
   "chrome.launch.tooLong": "{over}자 초과",
   "chrome.launch.errorUnsafePrompt": "\" & < > ( ) @ ^ | % 를 지워 주세요. Windows 명령 shim이 이 문자를 다시 해석해요",
-  "chrome.launch.errorPromptUnsupported": "이 Console은 사용자 지정 터미널 명령으로 실행돼서 프롬프트를 실을 수 없어요",
+  "chrome.launch.errorPromptUnsupported": "이 Console은 사용자 지정 명령으로 실행돼서 프롬프트를 실을 수 없어요",
   "chrome.launch.errorTooLong": "이 Console이 받을 수 있는 길이를 넘었어요",
   "chrome.launch.errorCommandLineTooLong": "프롬프트가 Windows 명령줄에 들어가지 않아요. 줄여서 다시 시도해 주세요",
   "chrome.launch.errorCommandLineTooLongBy": "프롬프트가 Windows 명령줄에 들어가지 않아요. {over}자 이상 줄여 주세요",
