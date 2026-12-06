@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { registerAgentRoutes } from "../../features/execution/host/agent/routes.js";
 import { createConsoleControl } from "../../features/execution/host/console-control.js";
-import type { TerminalRuntime } from "../../features/execution/host/terminal/index.js";
+import type { AgentChatTransport } from "../../features/execution/host/agent/chat-transport.js";
 
 type TestRequest = http.IncomingMessage & { __body?: Record<string, unknown> };
 
@@ -36,7 +36,6 @@ describe("agent message delivery", () => {
     await harness.postMessage(sessionId, body as Record<string, unknown>);
 
     expect(harness.responses.at(-1)).toEqual({ status, body: { error } });
-    expect(harness.attach).not.toHaveBeenCalled();
   });
 
   it("rejects an unknown objectiveRecord with 404", async () => {
@@ -54,7 +53,6 @@ describe("agent message delivery", () => {
     await harness.postMessage(sessionId, { text: "hello" });
 
     expect(harness.responses.at(-1)).toEqual({ status: 200, body: { delivered: true, chat: true } });
-    expect(harness.attach).not.toHaveBeenCalled();
   });
 
   it("delivers a dormant launch session as chat without starting a PTY", async () => {
@@ -65,7 +63,6 @@ describe("agent message delivery", () => {
     await harness.postMessage(sessionId, { text: "resume and summarize" });
 
     expect(harness.responses.at(-1)).toEqual({ status: 200, body: { delivered: true, chat: true } });
-    expect(harness.attach).not.toHaveBeenCalled();
   });
 });
 
@@ -76,29 +73,10 @@ async function createHarness() {
   const responses: Array<{ readonly status: number; readonly body: unknown }> = [];
   const lifecycleCleanups: Array<() => void | Promise<void>> = [];
   let route: RouteHandler | undefined;
-  const attach = vi.fn<TerminalRuntime["attach"]>(async () => {});
-  const terminalRuntime: TerminalRuntime = {
+  const chatTransport: AgentChatTransport = {
     handleUpgrade: () => false,
     issueTicket: () => ({ ticket: "ticket", ttlMs: 1_000, role: "control" as const }),
     invalidateTicketsForSession: () => {},
-    canAttach: () => true,
-    attach,
-    write: () => true,
-    terminate: () => true,
-    terminateAndWait: async () => true,
-    awaitWriterExit: async () => true,
-    getMessagePolicy: () => ({}),
-    getRenameCommand: () => undefined,
-    getSessionLastActivityAt: () => null,
-    isLive: () => false,
-    getSessionGeneration: () => null,
-    getForegroundProcess: () => null,
-    getShellLineState: () => null,
-    onCwd: () => () => undefined,
-    resolveSessionIdentity: async () => null,
-    onExit: () => () => {},
-    onTitle: () => () => {},
-    registerLaunchResolver: () => () => {},
     bindChatAttach: () => () => {},
     stop: async () => {},
   };
@@ -110,7 +88,7 @@ async function createHarness() {
     agentOptions: agentOptionsStub,
     spawnAgentProcess: () => { throw new Error("unexpected agent CLI spawn"); },
     basePath: "/api/v1",
-    wsBasePath: "/api/v1/terminal/ws",
+    wsBasePath: "/api/v1/agent/ws",
     registerRouter: (_path: string, handler: RouteHandler) => { route = handler; },
     registerWsHandler: () => {},
     host: {
@@ -197,7 +175,7 @@ ts: { createdAt, updatedAt: createdAt }};
     openSession: () => ({ send: async function* () {}, close: async () => {} }),
     dispose: async () => {},
   });
-  await registerAgentRoutes(ctx, terminalRuntime, {
+  await registerAgentRoutes(ctx, chatTransport, {
     agentOptionsService: agentOptionsStub,
   });
   cleanups.push(async () => {
@@ -220,7 +198,6 @@ ts: { createdAt, updatedAt: createdAt }};
   }
 
   return {
-    attach,
     responses,
     createSession,
     postMessage,

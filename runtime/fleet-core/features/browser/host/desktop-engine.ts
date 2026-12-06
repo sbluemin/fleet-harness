@@ -99,7 +99,6 @@ export class DesktopEngine implements CdpClient {
   private readonly watched = new Set<string>();
   /** 시청자가 고른 스트리밍 화질 — 시청 프레임 캡처에만 쓰인다(로컬 표시·에이전트 스크린샷과 무관). */
   private viewerCapture: ViewerCaptureQuality = "balanced";
-  private shortcuts: readonly string[] | null = null;
   private surface: BrowserSurfaceState | null = null;
   private chrome: DesktopBrowserChrome | null = null;
   private readonly surfaceListeners = new Set<() => void>();
@@ -220,7 +219,6 @@ export class DesktopEngine implements CdpClient {
       epoch: this.epoch,
       views,
       commands: [...this.pending.values()].map((entry) => entry.command),
-      ...(this.shortcuts !== null ? { shortcuts: this.shortcuts } : {}),
       surface: this.surface,
       chrome: this.surface ? this.chrome : null,
       watchedViewIds: [...this.watched],
@@ -247,12 +245,6 @@ export class DesktopEngine implements CdpClient {
   setChrome(chrome: DesktopBrowserChrome | null): void {
     this.chrome = chrome;
     if (this.surface) this.publish();
-  }
-
-  /** Console 이 등록한 단축키 목록을 스냅샷에 싣는다. */
-  setShortcuts(shortcuts: readonly string[]): void {
-    this.shortcuts = [...shortcuts];
-    this.publish();
   }
 
   /** 호스트가 아닌 셸이 받는 스냅샷 — 그 창에는 아무 뷰도 없다. */

@@ -6,7 +6,7 @@ type NodeRequire = ReturnType<typeof createRequire>;
 
 const FLEET_CONSOLE_PACKAGE_NAME = "@dotobokuri/fleet-console";
 
-// 네이티브 의존성은 배포된 Console 패키지를 기준으로 해석한다.
+// 외부 의존성(ws 등)은 배포된 Console 패키지를 기준으로 해석한다.
 export function resolveConsolePackageRequire(currentFile: string, fallback: NodeRequire): NodeRequire {
   return findConsolePackageRequire(currentFile) ?? fallback;
 }

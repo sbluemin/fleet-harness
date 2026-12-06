@@ -1,4 +1,4 @@
-import { readFontSettings, migrateFontSettings, migrateTerminalFont, UI_FONT_SIZE_RANGE, type ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
+import { DEFAULT_FONTS, readFontSettings, UI_FONT_SIZE_RANGE, type ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
 import crypto from "node:crypto";
 import type { CommodoreSidebarLayout } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
 import { sanitizeCommodoreSidebarLayout } from "../../commodore/host/schemas/sidebar-layout.js";
@@ -277,12 +277,9 @@ export function sanitizeConsoleSettingsData(value: unknown): ConsoleSettingsData
   if (!isRecord(value)) return emptyConsoleSettingsData();
   if (value.version !== SETTINGS_VERSION) return emptyConsoleSettingsData();
   const general = readConsoleGeneralSettings(value.general);
-  // 각 문서의 바로 앞 키에서만 승계한다. 현재 최상위 문서가 있으면 항상 우선한다.
   const previous = isRecord(value.plugins) ? value.plugins : {};
-  const document = (key: "execution" | "quota", oldKey: string = key): Record<string, unknown> | undefined =>
-    isRecord(value[key]) ? value[key] : isRecord(previous[oldKey]) ? previous[oldKey] : undefined;
-  const execution = document("execution", "terminal");
-  const quota = document("quota");
+  const execution = sanitizeExecutionSettings(value.execution);
+  const quota = isRecord(value.quota) ? value.quota : isRecord(previous.quota) ? previous.quota : undefined;
   const agent = sanitizeAgentOptionsData(value.agent).data;
   const browser = sanitizeConsoleBrowserSettings(value.browser);
   const commodoreOrder = Array.isArray(value.commodoreOrder) ? value.commodoreOrder.filter((id): id is string => typeof id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)) : [];
@@ -538,10 +535,6 @@ const GLOBAL_SETTINGS_MAX_STATIC_PORT = 65535;
 
 export const GLOBAL_SETTINGS_API_CATALOG: readonly ApiCatalogEntry[] = [
   {
-    method: "POST", path: "/api/v1/settings/fonts/migration", summary: "Migrate legacy Console fonts once, preserving stored selections.",
-    category: "Settings", gate: "origin-write", transport: "http",
-  },
-  {
     method: "GET",
     path: "/api/v1/settings/global",
     summary: "Get the global console settings status.",
@@ -562,24 +555,6 @@ export const GLOBAL_SETTINGS_API_CATALOG: readonly ApiCatalogEntry[] = [
 export function createGlobalSettingsRouter(deps: GlobalSettingsRouteDeps): (context: GlobalSettingsRouteContext) => Promise<boolean> {
   return async function handleGlobalSettingsRoute(context: GlobalSettingsRouteContext): Promise<boolean> {
     const { req, res, pathname } = context;
-    if (pathname === "/api/v1/settings/fonts/migration" && req.method === "POST") {
-      if (!deps.isAuthorized(req)) { deps.writeJson(res, 401, { error: "unauthorized" }); return true; }
-      if (!isGlobalSettingsJsonRequest(req)) { deps.writeJson(res, 415, { error: "unsupported_media_type" }); return true; }
-      const body = await deps.readJsonBody<{ terminal?: unknown }>(req);
-      if (!isRecord(body) || (body.terminal !== null && body.terminal !== undefined && !migrateTerminalFont(body.terminal))) {
-        deps.writeJson(res, 400, { error: "invalid_font_migration" }); return true;
-      }
-      deps.consoleSettingsStore.update((current) => {
-        if (current.general?.fonts) return undefined;
-        // 서버가 항상 먼저다. 브라우저 옛 값은 서버에 터미널 선택이 없을 때만 초기값이 된다.
-        const serverFont = current.execution?.font;
-        const fonts = migrateFontSettings(current.general?.uiFont, migrateTerminalFont(serverFont) ? serverFont : body.terminal);
-        return { ...current, general: { ...current.general, fonts } };
-      });
-      deps.onThemeChanged?.(deps.consoleSettingsStore.load().general?.theme ?? "dark");
-      deps.writeJson(res, 200, { migrated: true });
-      return true;
-    }
     if (pathname === "/api/v1/settings/global") {
       if (req.method === "GET") {
         deps.writeJson(res, 200, withRemoteAccessVisibility(buildGlobalSettingsState(deps.consoleSettingsStore), req, deps));
@@ -833,7 +808,6 @@ function toGlobalSettingsState(data: ConsoleSettingsData): GlobalSettingsState {
     taskforceBubbleColor: general.taskforceBubbleColor ?? false,
     uiFont: general.uiFont ?? DEFAULT_UI_FONT_SETTINGS,
     fonts: resolveConsoleFonts(data),
-    fontsMigrationPending: !general.fonts,
     experiments: general.experiments ?? DEFAULT_EXPERIMENT_SETTINGS,
     shortcuts: general.shortcuts ?? {},
     // 구저장·손상 값은 꺼짐이다. 응답에서 키를 빼면 클라이언트가 기본 일수를 채울 수 있다.
@@ -936,11 +910,22 @@ export function createSettingsDocumentRouter(deps: ExecutionSettingsRouteDeps): 
         deps.writeJson(res, 413, { error: "payload_too_large" });
         return true;
       }
-      const updated = deps.consoleSettingsStore.update((current) => ({
-        ...current,
-        version: 1,
-        [key]: key === "execution" ? preserveLegacyTerminalFont(current, body) : body,
-      }));
+      const updated = deps.consoleSettingsStore.update((current) => {
+        if (key === "execution") {
+          const nextExecution = sanitizeExecutionSettings(body);
+          const { execution: _previous, ...rest } = current;
+          return {
+            ...rest,
+            version: 1,
+            ...(nextExecution ? { execution: nextExecution } : {}),
+          };
+        }
+        return {
+          ...current,
+          version: 1,
+          [key]: body,
+        };
+      });
       deps.writeJson(res, 200, { value: updated[key] ?? null });
       return true;
     }
@@ -957,10 +942,18 @@ function isExecutionSettingsJsonRequest(req: http.IncomingMessage): boolean {
 
 /** Console만 영속 값을 읽는다. Desktop에는 공개 프로토콜의 해석된 스택만 전달한다. */
 export function resolveConsoleFonts(data: ConsoleSettingsData): ConsoleFontSettings {
-  return data.general?.fonts ?? migrateFontSettings(data.general?.uiFont, data.execution?.font);
+  return data.general?.fonts ?? DEFAULT_FONTS;
 }
 
-function preserveLegacyTerminalFont(current: ConsoleSettingsData, body: Record<string, unknown>): Record<string, unknown> {
-  const { font: _retired, ...preferences } = body;
-  return { ...preferences, ...(current.execution?.font !== undefined ? { font: current.execution.font } : {}) };
+/** 실행 설정 문서에서 채팅 선호 두 키(`chatReadingWidth`, `chatHistoryAutoFold`)만 보존한다. */
+function sanitizeExecutionSettings(value: unknown): Record<string, unknown> | undefined {
+  if (!isRecord(value)) return undefined;
+  const result: Record<string, unknown> = {};
+  if (value.chatReadingWidth === "reading" || value.chatReadingWidth === "wide" || value.chatReadingWidth === "full") {
+    result.chatReadingWidth = value.chatReadingWidth;
+  }
+  if (typeof value.chatHistoryAutoFold === "boolean") {
+    result.chatHistoryAutoFold = value.chatHistoryAutoFold;
+  }
+  return Object.keys(result).length > 0 ? result : undefined;
 }

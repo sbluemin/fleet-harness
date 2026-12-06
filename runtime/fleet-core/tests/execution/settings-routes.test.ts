@@ -159,7 +159,7 @@ function createRouteHarness(options: HarnessOptions = {}) {
   const ctx = {
     dataDir: "/unused",
     basePath: "/api/v1",
-    wsBasePath: "/api/v1/terminal/ws",
+    wsBasePath: "/api/v1/agent/ws",
     registerRouter: (path: string, handler: Parameters<ConsoleRuntimeContext["registerRouter"]>[1]) => { routers.set(path, handler); },
     registerWsHandler: () => undefined,
     host: {

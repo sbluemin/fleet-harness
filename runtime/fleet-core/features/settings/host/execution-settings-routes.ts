@@ -158,8 +158,8 @@ export function registerTerminalSettingsRoutes(ctx: ExecutionSettingsContext, de
     ctx.host.http.writeJson(res, 405, { error: "Method not allowed" });
     return true;
   }, [
-    { method: "GET", path: "", summary: "Read Terminal plugin settings.", category: "Console Execution", gate: "loopback", transport: "http" },
-    { method: "PUT", path: "", summary: "Save Terminal plugin settings.", category: "Console Execution", gate: "origin-write", transport: "http" },
+    { method: "GET", path: "", summary: "Read Agent execution settings.", category: "Console Execution", gate: "loopback", transport: "http" },
+    { method: "PUT", path: "", summary: "Save Agent execution settings.", category: "Console Execution", gate: "origin-write", transport: "http" },
   ]);
 
   ctx.registerRouter("agent/commodore-system-prompt", async ({ req, res }) => {

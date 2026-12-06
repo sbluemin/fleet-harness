@@ -160,9 +160,7 @@ export {
   type ModelSpeedChoice,
 } from "./fleet/model-speed.js";
 export {
-  prepareAiGatewayLaunchProfile,
   writeGatewayModelCacheForHome,
-  type AiGatewayLaunchEnvOptions,
 } from "./fleet/launch-env.js";
 export {
   parseGatewayQuotaSnapshot,

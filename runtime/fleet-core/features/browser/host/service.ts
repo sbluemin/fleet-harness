@@ -657,7 +657,6 @@ export class BrowserService {
   private pendingFileChooser: { readonly id: string; readonly tabId: string; readonly backendNodeId: number } | null = null;
   private fileChooserSerial = 0;
   private readonly stagedFiles = new Map<string, { readonly stagingId: string; readonly objectiveId: string; readonly tabId: string; readonly spaceId: string; readonly backendNodeId: number; readonly timer: ReturnType<typeof setTimeout> }>();
-  private shortcuts: readonly string[] = [];
   /** 원격 입력을 페이지에 넣는 훅. 비어 있으면 기본 CDP 입력 중계를 쓴다. */
   private remoteInputRelay: RemoteInputRelay | null = null;
   private engine: BrowserServiceStatus["engine"] = "idle";
@@ -1184,7 +1183,6 @@ export class BrowserService {
       chrome: this.chromeOf(this.objectiveRecord(objectiveId), state),
       executionHost: state.executionHost,
       ...(options?.remoteControl ? { remoteControl: true } : {}),
-      ...(this.shortcuts.length > 0 ? { shortcuts: this.shortcuts } : {}),
       selectPopup: this.remotePrompts.selectPopup,
       permissionPrompts: this.remotePrompts.permissionPrompts,
       passwordPrompt: this.remotePrompts.passwordPrompt,
@@ -1252,12 +1250,6 @@ export class BrowserService {
     // 셸이 표면의 크롬을 그리므로 Console 상태가 바뀔 때마다 투영을 스냅샷에 싣는다. 표면이 없으면 싣지 않는다.
     if (this.deps.desktop.surfaceState()?.browserId === op.objectiveId) this.deps.desktop.setChrome(this.chromeOf(op, state));
     for (const listener of this.stateListeners) { try { listener(state); } catch { /* 구독자 오류는 서비스에 번지지 않는다 */ } }
-  }
-
-  setShortcuts(shortcuts: readonly string[]): void {
-    this.shortcuts = [...shortcuts];
-    this.deps.desktop.setShortcuts(shortcuts);
-    for (const op of this.objectiveRecords.values()) this.emitState(op);
   }
 
   /** 전역 브라우저 회수 — 진행 중 호출을 끊고 모든 탭과 컨텍스트를 닫는다. Objective 종료는 closeSpace 를 쓴다. */

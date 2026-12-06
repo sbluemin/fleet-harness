@@ -5,19 +5,17 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
-import { buildDisabledSkillOverrides, createFleetGatewayAgentRuntimeLifecycle, GATEWAY_DISABLED_CLAUDE_SKILLS, getAgentCliIds, getAgentCliMetadata, isHostSessionToolAllowed, MAX_LAUNCH_PROMPT_CHARS, NATIVE_CLAUDE_EFFORTS, parseAgentCliId, resolveNativeClaudeModelAlias, sanitizeLaunchPrompt, sanitizePtyMessageText, type AgentCliId } from "@fleet-console/agent-runtime/fleet";
+import { buildDisabledSkillOverrides, createFleetGatewayAgentRuntimeLifecycle, GATEWAY_DISABLED_CLAUDE_SKILLS, getAgentCliIds, getAgentCliMetadata, isHostSessionToolAllowed, MAX_LAUNCH_PROMPT_CHARS, NATIVE_CLAUDE_EFFORTS, parseAgentCliId, resolveNativeClaudeModelAlias, sanitizeLaunchPrompt, type AgentCliId } from "@fleet-console/agent-runtime/fleet";
 import { writeGatewayModelCacheForHome } from "@fleet-console/ai-gateway";
 import type { AgentToolSpec } from "@fleet-console/agent-runtime/tools";
 import { ensureWorkspaceDirectory, withDirectoryLock, type AgentOptionsService } from "@fleet-console/infra";
 import type { ConsoleCaller, ConsoleCoordinatesResult } from "@fleet-console/protocol/features/execution/shared/control";
 import { sessionRuntime } from "@fleet-console/protocol/features/objectives/shared/records/activity";
-import { createConsoleTerminalObserver } from "./console-terminal.js";
 import { ConsoleControlError } from "../console-control.js";
 import { readObjectiveLaunch, type ObjectiveGeometry, type ObjectiveLaunchKind, type ObjectiveRecord, type ObjectiveRecordPatchInput } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import { registerRouter } from "../context.js";
 import type { ConsoleRuntimeContext } from "../context.js";
-import { PRIOR_WRITER_EXIT_WAIT_MS, readTicketChannel } from "../terminal/index.js";
-import type { TerminalRuntime } from "../terminal/index.js";
+import type { AgentChatTransport } from "./chat-transport.js";
 
 import { createDefaultAgentCliDetector, type AgentCliDetector } from "./agent-cli-detect.js";
 import { buildAgentCliLaunchKinds, combineAgentCliLaunchMetadata, type AgentCliLaunchMetadata } from "./agent-cli-launch-kinds.js";
@@ -57,7 +55,7 @@ export interface AgentExecutionActions {
   readonly answer?: (objectiveId: string, askId: string, input: { readonly answers?: readonly string[]; readonly message?: string }, by?: ConsoleCaller) => { readonly ok: true; readonly outcome: string } | { readonly ok: false; readonly error: string };
   readonly jobs?: (objectiveId: string) => Promise<{ readonly jobs: readonly Record<string, unknown>[] } | { readonly error: string }>;
   readonly catalog?: (objectiveId: string) => Promise<{ readonly commands?: readonly unknown[]; readonly skills?: readonly unknown[]; readonly agents?: readonly unknown[]; readonly error?: string }>;
-  readonly transcript?: (objectiveId: string, cursor: string | undefined, limit: number, signal?: AbortSignal, options?: { readonly tail?: boolean }) => Promise<{ readonly source: "chat" | "terminal"; readonly entries: readonly Record<string, unknown>[]; readonly nextCursor: string | null; readonly truncated: boolean } | { readonly error: string }>;
+  readonly transcript?: (objectiveId: string, cursor: string | undefined, limit: number, signal?: AbortSignal, options?: { readonly tail?: boolean }) => Promise<{ readonly source: "chat"; readonly entries: readonly Record<string, unknown>[]; readonly nextCursor: string | null; readonly truncated: boolean } | { readonly error: string }>;
 }
 
 interface AgentRouteDeps {
@@ -104,8 +102,14 @@ const CLAUDE_HARNESS_ID = "claude";
  */
 const MAX_CHAT_ANSWER_MESSAGE_CHARS = 2_000;
 
+const CHAT_MESSAGE_CONTROL_CHARS = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\x80-\x9F]/g;
+
+function sanitizeChatMessageText(text: string): string {
+  return text.replace(CHAT_MESSAGE_CONTROL_CHARS, "");
+}
+
 /**
- * 사용자의 실제 Claude 홈. 독립 CLI(ctrl+`)와 Chat Mode의 SDK가 **같이** 쓰는 한 곳이며,
+ * 사용자의 실제 Claude 홈. Chat Mode의 SDK가 쓰는 한 곳이며,
  * 그래서 한 세션의 트랜스크립트를 어느 표면에서든 이어 읽을 수 있다.
  *
  * 규칙은 자격증명 해석(core-ai-gateway `anthropic/credentials.ts`)과 같다 — 여기서 다르게 읽으면
@@ -121,10 +125,10 @@ const PREVIOUS_RUNTIME_SESSION_LIMIT = 3;
 
 export async function registerAgentRoutes(
   ctx: ConsoleRuntimeContext,
-  terminalRuntime: TerminalRuntime,
+  chatTransport: AgentChatTransport,
   deps: AgentRouteDeps,
 ) {
-  const api = await createAgentApi(ctx, terminalRuntime, deps);
+  const api = await createAgentApi(ctx, chatTransport, deps);
   ctx.host.lifecycle.registerCleanup(api.cleanup);
   registerRouter(ctx, "agent", api.handle, [
     { method: "GET", path: "/state", summary: "Read Agent session state.", category: "Console Execution", gate: "loopback", transport: "http" },
@@ -140,7 +144,7 @@ export async function registerAgentRoutes(
     { method: "GET", path: "/sessions/:sessionId/chat-job", summary: "Read one Agent chat background job's detail.", category: "Console Execution", gate: "origin-write", transport: "http" },
     { method: "GET", path: "/sessions/:sessionId/chat-history", summary: "Read an Agent session's saved conversation as a read-only group-chat projection without resuming it.", category: "Console Execution", gate: "origin-write", transport: "http" },
     { method: "GET", path: "/sessions/:sessionId/chat-catalog", summary: "Read the Agent chat session's command, skill, and agent catalog.", category: "Console Execution", gate: "origin-write", transport: "http" },
-    { method: "POST", path: "/ticket", summary: "Issue an Agent Terminal WebSocket ticket.", category: "Console Execution", gate: "origin-write", transport: "http" },
+    { method: "POST", path: "/ticket", summary: "Issue an Agent Chat WebSocket ticket.", category: "Console Execution", gate: "origin-write", transport: "http" },
     { method: "POST", path: "/attachments", summary: "Upload a new session image attachment.", category: "Console Execution", gate: "origin-write", transport: "http" },
     { method: "DELETE", path: "/attachments/:attachmentId", summary: "Discard an unsent new session image attachment.", category: "Console Execution", gate: "origin-write", transport: "http" },
     { method: "GET", path: "/attachments/:attachmentId/preview", summary: "Read a sent image attachment for the chat ledger.", category: "Console Execution", gate: "origin-write", transport: "http" },
@@ -152,7 +156,7 @@ type AgentRouteArgs = Parameters<ConsoleRuntimeContext["registerRouter"]>[1] ext
 type AgentRequest = AgentRouteArgs["req"];
 type AgentResponse = AgentRouteArgs["res"];
 
-async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: TerminalRuntime, deps: AgentRouteDeps) {
+async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentChatTransport, deps: AgentRouteDeps) {
   const readProviderStatuses = (): ProviderStatusMap | undefined => {
     if (!deps.readProviderStatuses) return undefined;
     try {
@@ -212,12 +216,11 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
   const testDetector = (globalThis as { __fleetAgentCliDetector?: AgentCliDetector }).__fleetAgentCliDetector;
   const detector = testDetector ?? createDefaultAgentCliDetector(readAgentCliPaths);
   const launchAttachments = createLaunchAttachmentStore({ dataDir: ctx.host.paths.consoleDataDir });
-  const identityRefreshes = new Map<string, { running: boolean; queued: boolean }>();
   const freshOpenSessions = new Set<string>();
   const freshNoticeSessions = new Set<string>();
   // __fleetAgentCliDetector와 같은 자리의 테스트 훅 — 실 SDK 스폰 없이 chat 경로를 고정한다.
   const testChatSdkFactory = (globalThis as { __fleetAgentChatSdkFactory?: CreateChatSdk }).__fleetAgentChatSdkFactory;
-  const chatRegistry = new AgentChatRegistry(testChatSdkFactory ?? createChatSdkFactory(ctx.spawnAgentProcess), (objectiveId) => terminalRuntime.awaitWriterExit(objectiveId, PRIOR_WRITER_EXIT_WAIT_MS));
+  const chatRegistry = new AgentChatRegistry(testChatSdkFactory ?? createChatSdkFactory(ctx.spawnAgentProcess));
   // Antigravity 모델의 세션이 띄우는 설치된 agy — Claude 자식과 같은 owned spawner, Console 데이터 폴더의 고정 자리 하나.
   const runtimeHosts = consoleRuntimeHosts(ctx);
   const listAllObjectiveRecords = (): ObjectiveRecord[] => {
@@ -309,7 +312,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
     claudeConfigDir: resolveClaudeConfigDir(),
     objectiveRecords: listAllObjectiveRecords,
   });
-  const unbindChatAttach = terminalRuntime.bindChatAttach((socket, context, lifetime) => {
+  const unbindChatAttach = chatTransport.bindChatAttach((socket, context, lifetime) => {
     const sessionId = context.sessionId;
     attachAgentChatSocket(socket, lifetime, async () => {
       const node = ctx.host.objectiveRecords.get(sessionId);
@@ -331,12 +334,6 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
     });
   });
   ctx.host.lifecycle.registerCleanup(unbindChatAttach);
-  const consoleTerminal = createConsoleTerminalObserver({
-    transcript: (id) => readProviderSession(ctx.host.objectiveRecords.get(id))?.transcriptPath,
-    onTurnEnd: (id, output) => ctx.consoleControl?.reportTurnEnd(id, output),
-    cwd: (id) => { const op = ctx.host.objectiveRecords.get(id); return op ? confirmedObjectiveCwd(id, op) ?? undefined : undefined; },
-  });
-  ctx.host.lifecycle.registerCleanup(() => consoleTerminal.dispose());
   const unsubscribeRename = ctx.host.events.subscribe(OBJECTIVE_RENAMED_EVENT_CHANNEL, (payload) => {
     if (!isObjectiveRenamedEvent(payload)) return;
     if (payload.pluginId !== null || payload.type !== AGENT_OBJECTIVE_TYPE) return;
@@ -358,7 +355,6 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
     if (!isObjectiveDeletedEventPayload(payload) || payload.pluginId !== null) return;
     const id = payload.objectiveId;
     void chatRegistry.dispose(id);
-    consoleTerminal.forget(id);
     workspaceContext.forget(id);
     observability.removeTerminalSession(id);
   });
@@ -418,30 +414,10 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
   });
   ctx.host.lifecycle.registerCleanup(unsubscribeConsoleObservation);
   // 플러그인 제어 경로의 실행층 묶음 — 재개·뷰·대화·질문 답. 서버가 만든 같은 객체에 채운다.
-  const TRANSCRIPT_PAGE_BYTES = 512 * 1024;
   // 정화만 한다(경로·비밀). 본문이 상한을 넘으면 앞부분을 남기고 항목에 `truncated` 를 싣는다 — 꼬리 helper 처럼
   // 조용히 앞을 버리면 호출자가 부분 메시지를 전체로 오해한다.
   const safeText = (objectiveId: string, raw: string) => { const payload = ctx.host.objectiveRecords.get(objectiveId); return maskChatText(raw, { cwd: payload ? readPayloadString(payload, "cwd") ?? undefined : undefined }); };
   const textEntry = (base: Record<string, unknown>, kind: string, objectiveId: string, raw: string) => { const masked = safeText(objectiveId, raw); return { ...base, kind, text: masked.text, ...(masked.truncated ? { truncated: true } : {}) }; };
-  /** 터미널 전사 한 줄(JSONL) → 사람이 읽는 줄들. 사이드체인(서브에이전트)과 깨진 줄은 건너뛴다. */
-  const terminalTranscriptEntries = (objectiveId: string, line: string, entries: Record<string, unknown>[]) => {
-    if (!line.trim()) return;
-    try {
-      const record = JSON.parse(line);
-      if (record.isSidechain === true) return;
-      const content = record.message?.content;
-      const at = typeof record.timestamp === "string" ? record.timestamp : undefined;
-      if (record.type === "user") {
-        const parts = typeof content === "string" ? [content] : Array.isArray(content) ? content.flatMap((part: { type?: string; text?: string }) => part.type === "text" && typeof part.text === "string" ? [part.text] : []) : [];
-        if (parts.length) entries.push(textEntry({ at }, "user", objectiveId, parts.join("\n\n")));
-      } else if (record.type === "assistant" && Array.isArray(content)) {
-        for (const part of content) {
-          if (part.type === "text" && typeof part.text === "string") entries.push(textEntry({ at }, "assistant", objectiveId, part.text));
-          else if (part.type === "tool_use" && typeof part.name === "string") entries.push({ kind: "tool", at, name: part.name });
-        }
-      }
-    } catch { /* 깨진 줄은 건너뛴다. */ }
-  };
   const actions: AgentExecutionActions = {
     pendingAsks: (objectiveId) => chatRegistry.get(objectiveId)?.listPendingAsks().map((ask) => ({ id: ask.id, form: ask.form, questions: ask.questions })) ?? [],
     answer: (objectiveId, askId, input, by) => {
@@ -495,169 +471,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
         });
         return { source: "chat", entries, nextCursor: page.nextSeq === null ? null : String(page.nextSeq), truncated: page.headCut };
       }
-      // 터미널 표면 — 캡처된 전사 파일(들)을 바이트 오프셋으로 읽는다.
-      const session = readAgentSession(node);
-      const currentProvider = readProviderSession(node);
-      if (currentProvider && findDuplicateBindingOwner(objectiveId, { id: currentProvider.id, transcriptPath: currentProvider.transcriptPath })) {
-        return { error: "transcript_unavailable" };
-      }
-      const files: string[] = [];
-      if (session?.previousSessions) {
-        for (const prev of session.previousSessions) {
-          if (
-            prev.transcriptPath
-            && !findDuplicateBindingOwner(objectiveId, { id: prev.id, transcriptPath: prev.transcriptPath })
-            && !files.includes(prev.transcriptPath)
-          ) {
-            files.push(prev.transcriptPath);
-          }
-        }
-      }
-      const currentFile = currentProvider?.transcriptPath;
-      if (currentFile && !files.includes(currentFile)) files.push(currentFile);
-      if (files.length === 0) return { error: "transcript_unavailable" };
-
-      // 단일 파일인 경우 기존 코드 경로 그대로 단일 파일 처리
-      if (files.length === 1) {
-        const file = files[0]!;
-        const offset = cursor ? Number(cursor) : 0;
-        if (!Number.isSafeInteger(offset) || offset < 0) return { error: "cursor_expired" };
-        let handle: fs.promises.FileHandle;
-        try { handle = await fs.promises.open(file, "r"); } catch { return { error: "transcript_unavailable" }; }
-        try {
-          const stat = await handle.stat();
-          if (!stat.isFile() || offset > stat.size) return { error: "cursor_expired" };
-          if (tail) {
-            const start = Math.max(0, stat.size - TRANSCRIPT_PAGE_BYTES);
-            const buffer = Buffer.alloc(stat.size - start);
-            const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
-            if (signal?.aborted) return { error: "cancelled" };
-            const lines = buffer.subarray(0, bytesRead).toString("utf8").split("\n");
-            if (start > 0) lines.shift();
-            const entries: Record<string, unknown>[] = [];
-            for (const line of lines) terminalTranscriptEntries(objectiveId, line, entries);
-            return { source: "terminal", entries: entries.slice(-limit), nextCursor: null, truncated: start > 0 || entries.length > limit };
-          }
-          const buffer = Buffer.alloc(Math.min(TRANSCRIPT_PAGE_BYTES, stat.size - offset));
-          const { bytesRead } = await handle.read(buffer, 0, buffer.length, offset);
-          if (signal?.aborted) return { error: "cancelled" };
-          let text = buffer.subarray(0, bytesRead).toString("utf8");
-          let consumed = bytesRead;
-          if (offset + bytesRead < stat.size) {
-            const cut = text.lastIndexOf("\n");
-            if (cut < 0) {
-              let skipTo = offset + bytesRead;
-              const probe = Buffer.alloc(TRANSCRIPT_PAGE_BYTES);
-              while (skipTo < stat.size) {
-                const chunk = await handle.read(probe, 0, probe.length, skipTo);
-                const nl = probe.subarray(0, chunk.bytesRead).indexOf(0x0a);
-                if (nl >= 0) { skipTo += nl + 1; break; }
-                skipTo += chunk.bytesRead;
-                if (chunk.bytesRead === 0) break;
-              }
-              return { source: "terminal", entries: [{ kind: "skipped", bytes: skipTo - offset, reason: "record_exceeds_page" }], nextCursor: skipTo < stat.size ? String(skipTo) : null, truncated: true };
-            }
-            consumed = Buffer.byteLength(text.slice(0, cut + 1), "utf8"); text = text.slice(0, cut);
-          }
-          const entries: Record<string, unknown>[] = [];
-          let processed = 0;
-          for (const line of text.split("\n")) {
-            processed += Buffer.byteLength(line, "utf8") + 1;
-            terminalTranscriptEntries(objectiveId, line, entries);
-            if (entries.length >= limit) { consumed = Math.min(consumed, processed); break; }
-          }
-          const next = offset + consumed;
-          return { source: "terminal", entries, nextCursor: next < stat.size ? String(next) : null, truncated: false };
-        } finally { await handle.close(); }
-      }
-
-      // 복수 파일 체인 읽기 (실험 켜짐 + previousSessions 있음)
-      let fileIndex = 0;
-      let offset = 0;
-      if (cursor) {
-        if (cursor.includes(":")) {
-          const parts = cursor.split(":");
-          fileIndex = Number(parts[0]);
-          offset = Number(parts[1]);
-        } else {
-          const num = Number(cursor);
-          if (num === 0) {
-            fileIndex = 0;
-            offset = 0;
-          } else {
-            fileIndex = files.length - 1;
-            offset = num;
-          }
-        }
-      }
-      if (!Number.isSafeInteger(fileIndex) || fileIndex < 0 || fileIndex >= files.length || !Number.isSafeInteger(offset) || offset < 0) {
-        return { error: "cursor_expired" };
-      }
-
-      if (tail) {
-        const lastFile = files[files.length - 1]!;
-        let handle: fs.promises.FileHandle;
-        try { handle = await fs.promises.open(lastFile, "r"); } catch { return { error: "transcript_unavailable" }; }
-        try {
-          const stat = await handle.stat();
-          const start = Math.max(0, stat.size - TRANSCRIPT_PAGE_BYTES);
-          const buffer = Buffer.alloc(stat.size - start);
-          const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
-          if (signal?.aborted) return { error: "cancelled" };
-          const lines = buffer.subarray(0, bytesRead).toString("utf8").split("\n");
-          if (start > 0) lines.shift();
-          const entries: Record<string, unknown>[] = [];
-          for (const line of lines) terminalTranscriptEntries(objectiveId, line, entries);
-          return { source: "terminal", entries: entries.slice(-limit), nextCursor: null, truncated: start > 0 || entries.length > limit };
-        } finally { await handle.close(); }
-      }
-
-      const file = files[fileIndex]!;
-      let handle: fs.promises.FileHandle;
-      try { handle = await fs.promises.open(file, "r"); } catch { return { error: "transcript_unavailable" }; }
-      try {
-        const stat = await handle.stat();
-        if (!stat.isFile() || offset > stat.size) return { error: "cursor_expired" };
-        const buffer = Buffer.alloc(Math.min(TRANSCRIPT_PAGE_BYTES, stat.size - offset));
-        const { bytesRead } = await handle.read(buffer, 0, buffer.length, offset);
-        if (signal?.aborted) return { error: "cancelled" };
-        let text = buffer.subarray(0, bytesRead).toString("utf8");
-        let consumed = bytesRead;
-        if (offset + bytesRead < stat.size) {
-          const cut = text.lastIndexOf("\n");
-          if (cut < 0) {
-            let skipTo = offset + bytesRead;
-            const probe = Buffer.alloc(TRANSCRIPT_PAGE_BYTES);
-            while (skipTo < stat.size) {
-              const chunk = await handle.read(probe, 0, probe.length, skipTo);
-              const nl = probe.subarray(0, chunk.bytesRead).indexOf(0x0a);
-              if (nl >= 0) { skipTo += nl + 1; break; }
-              skipTo += chunk.bytesRead;
-              if (chunk.bytesRead === 0) break;
-            }
-            const nextCursor = skipTo < stat.size
-              ? `${fileIndex}:${skipTo}`
-              : (fileIndex + 1 < files.length ? `${fileIndex + 1}:0` : null);
-            return { source: "terminal", entries: [{ kind: "skipped", bytes: skipTo - offset, reason: "record_exceeds_page" }], nextCursor, truncated: true };
-          }
-          consumed = Buffer.byteLength(text.slice(0, cut + 1), "utf8"); text = text.slice(0, cut);
-        }
-        const entries: Record<string, unknown>[] = [];
-        let processed = 0;
-        for (const line of text.split("\n")) {
-          processed += Buffer.byteLength(line, "utf8") + 1;
-          terminalTranscriptEntries(objectiveId, line, entries);
-          if (entries.length >= limit) { consumed = Math.min(consumed, processed); break; }
-        }
-        const next = offset + consumed;
-        let nextCursor: string | null = null;
-        if (next < stat.size) {
-          nextCursor = `${fileIndex}:${next}`;
-        } else if (fileIndex + 1 < files.length) {
-          nextCursor = `${fileIndex + 1}:0`;
-        }
-        return { source: "terminal", entries, nextCursor, truncated: false };
-      } finally { await handle.close(); }
+      return { error: "transcript_unavailable" };
     },
   };
   /**
@@ -838,8 +652,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
         ctx.host.http.writeJson(res, 404, { error: "terminal_session_not_found" });
         return true;
       }
-      const channel = readTicketChannel(body?.channel);
-      if (channel === "chat") {
+      if (body?.channel === "chat") {
         // 소켓은 자식 없이도 대화의 저장된 저널을 관측할 수 있다.
         if (observability.getTerminalSessionInfo(objectiveRecord.id)?.chatActive !== true) {
           ctx.host.http.writeJson(res, 409, { error: "chat_not_active" });
@@ -847,14 +660,13 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
         }
         const chatCwd = confirmedObjectiveCwd(objectiveRecord.id, objectiveRecord);
         if (!chatCwd) { ctx.host.http.writeJson(res, 404, { error: "unavailable" }); return true; }
-        ctx.host.http.writeJson(res, 200, terminalRuntime.issueTicket({
+        ctx.host.http.writeJson(res, 200, chatTransport.issueTicket({
           cwd: chatCwd,
           sessionId: objectiveRecord.id,
           objectiveId: objectiveRecord.id,
           objectiveRecordType: "agent",
           pluginId: null,
           theaterId: objectiveRecord.theaterId,
-          channel: "chat",
         }));
         return true;
       }
@@ -1226,8 +1038,8 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
 
   async function deliverMessage(sessionId: string, text: string, attachmentIds: readonly string[], reply: (status: number, value: unknown) => void, assertCurrent: () => void = () => {}, onSettled?: (outcome: "completed" | "succeeded" | "failed" | "interrupted" | "unknown") => void, by?: ChatOrigin, presentation?: { readonly display?: string; readonly format?: "markdown" | "text" }): Promise<boolean> {
     if (ctx.host.objectiveRecords.isTransitioning?.(sessionId)) { reply(409, { error: "objectiveRecord_busy" }); return true; }
-    // PTY로 나가는 텍스트에서 제어 바이트·괄호붙임 종료 마커를 벗겨낸다 — rename 주입과 같은 방어선.
-    const sanitized = sanitizePtyMessageText(text);
+    // 제어 바이트(C0/C1, 입력 공백 \t/\n/\r 제외)만 제거해 개행과 공백 의미를 그대로 보존한다.
+    const sanitized = sanitizeChatMessageText(text);
     // 문면이 비어도 첨부가 있으면 보낸다 — 자식은 첨부 지시 줄만 받고, 화면 문면(display)은 ""로 남아
     // 말풍선에는 첨부만 선다. 둘 다 없을 때만 빈 메시지다.
     if (sanitized.trim().length === 0 && attachmentIds.length === 0) {
@@ -1759,12 +1571,12 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
             // 런타임이 받는 도구 스키마 계열·호출별 단절 취소(agy opt-in) — 포트를 고르는 자리가 정한다.
             ...(target?.inputSchema ? { inputSchema: target.inputSchema } : {}),
             ...(target?.abortOnCallDisconnect ? { abortOnCallDisconnect: true } : {}),
-            // PTY 주입과 같은 필터다. 이 세션에 허용된 호스트 도구만 실린다.
+            // 이 세션에 허용된 호스트 도구만 실린다.
             includeTool: (toolId) => isHostSessionToolAllowed(toolId),
             label: mcpTokenLabel,
           });
           // 토큰을 기준으로 싣는다 — 이번 런치에 토큰을 내지 않은 서버(꺼진 실험 기능)는 빠지고, 토큰은 있는데
-          // 주소가 없으면 조립 오류다. PTY 주입(`injectAgentCliProfile`)과 같은 규칙이다.
+          // 주소가 없으면 조립 오류다.
           return tokens.map(({ name, token }) => {
             const server = endpoint.servers.find((entry) => entry.name === name);
             if (!server) throw new Error(`Dedicated MCP endpoint missing for ${name}`);
@@ -1918,7 +1730,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
 
 
   async function stopForArchive(objectiveId: string): Promise<void> {
-    terminalRuntime.invalidateTicketsForSession(objectiveId);
+    chatTransport.invalidateTicketsForSession(objectiveId);
     await chatRegistry.dispose(objectiveId);
     workspaceContext.forget(objectiveId);
     observability.setTerminalSessionWorkspace(objectiveId, null);
@@ -1932,7 +1744,6 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
   }
 
   function removeSession(sessionId: string): void {
-    consoleTerminal.forget(sessionId);
     void chatRegistry.dispose(sessionId).catch(() => undefined);
     workspaceContext.forget(sessionId);
     observability.removeTerminalSession(sessionId);
@@ -1943,7 +1754,6 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
 
   async function cleanup(): Promise<void> {
     // 종료는 자원 회수다. 채팅은 다음 부팅에서 live/idle로 복원된다.
-    consoleTerminal.dispose();
     unsubscribeRename();
     unsubscribeRestore();
     unsubscribeChatSurface();
@@ -1953,49 +1763,6 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
     workspaceContext.dispose();
     launchAttachments.cleanup();
     await runtime.cleanup();
-  }
-
-  function scheduleIdentityRefresh(sessionId: string): void {
-    const state = identityRefreshes.get(sessionId);
-    if (state?.running) {
-      state.queued = true;
-      return;
-    }
-    const objectiveRecord = ctx.host.objectiveRecords.get(sessionId);
-    const providerSessionId = readProviderSession(objectiveRecord)?.id;
-    if (!providerSessionId) {
-      identityRefreshes.delete(sessionId);
-      return;
-    }
-    const next = state ?? { running: false, queued: false };
-    next.running = true;
-    identityRefreshes.set(sessionId, next);
-    void terminalRuntime.resolveSessionIdentity(sessionId, providerSessionId)
-      .then((title) => {
-        const current = ctx.host.objectiveRecords.get(sessionId);
-        if (!title || !current || readProviderSession(current)?.id !== providerSessionId) return;
-        const applied = observability.applyTerminalSessionProviderIdentity(sessionId, title);
-        if (!applied?.renamed) return;
-        observability.notifySessionUpdated(applied.session);
-        const objectiveRecord = ctx.host.objectiveRecords.get(sessionId);
-        if (!objectiveRecord || readProviderSession(objectiveRecord)?.id !== providerSessionId) return;
-        const cwd = readPayloadString(objectiveRecord, "cwd") || applied.session.cwdLabel;
-        const providerSession = readProviderSession(objectiveRecord);
-        ctx.host.objectiveRecords.patch(sessionId, {
-          ...(!objectiveRecord.parentObjectiveId ? { title: applied.session.label ?? applied.session.cwdLabel } : {}),
-          ...(toObjectivePayload(objectiveRecord, cwd, applied.session, providerSession, observability.getDurableObjective(sessionId)?.providerTitle)),
-        });
-      })
-      .catch(() => {})
-      .finally(() => {
-        next.running = false;
-        if (next.queued) {
-          next.queued = false;
-          scheduleIdentityRefresh(sessionId);
-        } else {
-          identityRefreshes.delete(sessionId);
-        }
-      });
   }
 
   /** restore가 있으면 표시 정리 patch를 바로 저장하지 않고 기동 복원의 일괄 적용에 넘긴다. */

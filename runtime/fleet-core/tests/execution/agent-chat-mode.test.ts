@@ -18,8 +18,7 @@ import { attachAgentChatSocket } from "../../features/execution/host/agent/chat-
 import { createConsoleControl } from "../../features/execution/host/console-control.js";
 import { resolveAgentCliBinary } from "../../features/execution/host/agent/agent-cli-paths.js";
 import { LAUNCH_ATTACHMENT_INSTRUCTION_PREFIX, resolveLaunchAttachmentNamespaceRoot } from "../../features/execution/host/agent/launch-attachments.js";
-import type { TerminalRuntime, TerminalSocket } from "../../features/execution/host/terminal/index.js";
-import { createPluginTerminalTicketRegistry } from "../../features/execution/host/terminal/tickets.js";
+import { createChatTicketRegistry, type AgentChatTransport, type ChatSocket } from "../../features/execution/host/agent/chat-transport.js";
 
 const CHAT_MODE_VECTORS = JSON.parse(
   readFileSync(
@@ -66,7 +65,7 @@ function normalizeChatModeFrame(
   };
 }
 
-function createTestChatSocket(onSend: (raw: string) => void): TerminalSocket {
+function createTestChatSocket(onSend: (raw: string) => void): ChatSocket {
   const closeListeners = new Set<() => void>();
   return {
     readyState: 1,
@@ -386,7 +385,7 @@ describe("agent chat mode routes", () => {
     let onMessage: ((data: Buffer, isBinary: boolean) => void) | null = null;
     let closedWith: number | undefined;
     const sent: unknown[] = [];
-    const socket: TerminalSocket = {
+    const socket: ChatSocket = {
       readyState: 1,
       send(data: Buffer) { sent.push(JSON.parse(data.toString("utf8"))); },
       close(code?: number) { closedWith = code; },
@@ -650,33 +649,12 @@ async function createHarness(options: { readonly cliId?: string; readonly holdAt
   const responses: Array<{ readonly status: number; readonly body: unknown }> = [];
   const lifecycleCleanups: Array<() => void | Promise<void>> = [];
   let route: RouteHandler | undefined;
-  const tickets = createPluginTerminalTicketRegistry();
-  let chatAttach: Parameters<TerminalRuntime["bindChatAttach"]>[0] | null = null;
-  const attach = vi.fn<TerminalRuntime["attach"]>(async () => {
-    if (options.holdAttachAfterFirst && attach.mock.calls.length > 1) await options.holdAttachAfterFirst;
-  });
-  const terminalRuntime: TerminalRuntime = {
+  const tickets = createChatTicketRegistry();
+  let chatAttach: Parameters<AgentChatTransport["bindChatAttach"]>[0] | null = null;
+  const chatTransport: AgentChatTransport = {
     handleUpgrade: () => false,
     issueTicket: (context) => tickets.issue(context),
     invalidateTicketsForSession: (sessionId) => tickets.invalidateForSession(sessionId),
-    canAttach: () => true,
-    attach,
-    write: () => true,
-    terminate: () => true,
-    terminateAndWait: async () => true,
-    awaitWriterExit: async () => true,
-    getMessagePolicy: () => ({}),
-    getRenameCommand: () => undefined,
-    getSessionLastActivityAt: () => null,
-    isLive: () => false,
-    getSessionGeneration: () => null,
-    getForegroundProcess: () => null,
-    getShellLineState: () => null,
-    onCwd: () => () => undefined,
-    resolveSessionIdentity: async () => null,
-    onExit: () => () => {},
-    onTitle: () => () => {},
-    registerLaunchResolver: () => () => {},
     bindChatAttach: (attachChat) => {
       chatAttach = attachChat;
       return () => {
@@ -695,7 +673,7 @@ async function createHarness(options: { readonly cliId?: string; readonly holdAt
     agentOptions: agentOptionsStub,
     spawnAgentProcess: () => { throw new Error("unexpected agent CLI spawn"); },
     basePath: "/api/v1",
-    wsBasePath: "/api/v1/terminal/ws",
+    wsBasePath: "/api/v1/agent/ws",
     registerRouter: (_path: string, handler: RouteHandler) => { route = handler; },
     registerWsHandler: () => {},
     host: {
@@ -781,7 +759,7 @@ ts: { createdAt, updatedAt: createdAt }};
 
   const previousTerminalCommand = process.env.FLEET_TERMINAL_CMD;
   process.env.FLEET_TERMINAL_CMD = "test-terminal";
-  const start = () => registerAgentRoutes(ctx, terminalRuntime, {
+  const start = () => registerAgentRoutes(ctx, chatTransport, {
     agentOptionsService: agentOptionsStub,
     commodoreAutoMemoryEnabled: () => options.autoMemoryEnabled?.() ?? true,
     // 모델 좌표 후보는 모델 로스터(Settings › AI Gateway)다 — 운영처럼 Claude 항목이 켜진 로스터를 둔다.
@@ -815,7 +793,6 @@ ts: { createdAt, updatedAt: createdAt }};
     emitToLatest: (message: Record<string, unknown>) => emitToLatest(message),
     sdkOptions,
     fleetDataDir,
-    attach,
     openSession,
     closeChat,
     sends,

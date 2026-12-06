@@ -1,5 +1,4 @@
 import type { ClaudeProcessSpawner } from "@fleet-console/agent-runtime/claude";
-import type { LaunchPromptDirectoryAllocator } from "@fleet-console/agent-runtime/fleet";
 import type { AgentOptionsService } from "@fleet-console/infra";
 import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
 import type { RouteHandler, UpgradeHandler } from "@fleet-console/infra/http/routing";
@@ -12,7 +11,6 @@ export function createConsoleRuntimeContext(deps: {
   readonly dataDir: string;
   readonly recordFailure?: (kind: string, error: unknown) => void;
   readonly agentOptions: AgentOptionsService;
-  readonly launchPromptDirectories?: LaunchPromptDirectoryAllocator;
   readonly spawnAgentProcess: ClaudeProcessSpawner;
   readonly routes: RouteRegistry;
   readonly upgrades: UpgradeRegistry;
@@ -21,7 +19,7 @@ export function createConsoleRuntimeContext(deps: {
   readonly isCommanderSession?: (sessionId: string) => boolean;
 }): ConsoleRuntimeContext {
   const basePath = "/api/v1";
-  const wsBasePath = "/api/v1/terminal/ws";
+  const wsBasePath = "/api/v1/agent/ws";
   const routePath = (prefix: string, value: string) => value === "/" ? prefix : `${prefix}/${value.replace(/^\/+/, "")}`;
   const record = (prefix: string, catalog?: ApiCatalogEntry | readonly ApiCatalogEntry[]) => {
     for (const entry of catalog ? Array.isArray(catalog) ? catalog : [catalog] : []) {
@@ -35,7 +33,6 @@ export function createConsoleRuntimeContext(deps: {
     dataDir: deps.dataDir,
     recordFailure: deps.recordFailure,
     agentOptions: deps.agentOptions,
-    ...(deps.launchPromptDirectories ? { launchPromptDirectories: deps.launchPromptDirectories } : {}),
     spawnAgentProcess: deps.spawnAgentProcess,
     basePath,
     wsBasePath,

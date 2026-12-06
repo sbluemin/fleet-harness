@@ -24,12 +24,6 @@ export interface RemoteHostRecord {
   readonly lastOpenedAt: number | null;
 }
 
-/** 방금 붙여넣은 링크의 1회용 자격. 디스크에 닿지 않고, 한 번 꺼내면 사라진다. */
-export interface RemoteHostHandoff {
-  readonly host: RemoteHostRecord;
-  readonly token: string | null;
-}
-
 export interface RemoteHostStore {
   list(): readonly RemoteHostRecord[];
   find(id: string): RemoteHostRecord | null;
@@ -38,8 +32,6 @@ export interface RemoteHostStore {
   remember(link: ValidatedAccessLink): RemoteHostRecord;
   rename(id: string, label: string): RemoteHostRecord | null;
   forget(id: string): boolean;
-  /** 넘겨줄 것을 한 번에 꺼낸다 — 토큰은 이 호출로 소진된다. */
-  takeHandoff(origin: string): RemoteHostHandoff | null;
 }
 
 export interface RemoteHostStoreDeps extends RemoteStorageDeps {
@@ -52,8 +44,6 @@ export interface RemoteHostStoreDeps extends RemoteStorageDeps {
 const HOSTS_FILE = "known-hosts.json";
 const STORE_VERSION = 1;
 const MAX_HOSTS = 64;
-/** 붙여넣은 링크를 실제로 여는 데 걸리는 시간. 그 창을 넘기면 토큰은 버려진다. */
-const HANDOFF_TTL_MS = 5 * 60 * 1000;
 
 interface StoredFile {
   readonly version: number;
@@ -65,7 +55,6 @@ export function createRemoteHostStore(consoleDir: string, deps: RemoteHostStoreD
   const readFile = deps.readFile ?? ((file: string) => fs.readFileSync(file, "utf8"));
   const now = deps.now ?? Date.now;
   const randomId = deps.randomId ?? (() => crypto.randomUUID());
-  const pending = new Map<string, { readonly token: string; readonly expiresAt: number }>();
   let hosts: RemoteHostRecord[] = read();
 
   function read(): RemoteHostRecord[] {
@@ -103,7 +92,6 @@ export function createRemoteHostStore(consoleDir: string, deps: RemoteHostStoreD
         lastOpenedAt: existing?.lastOpenedAt ?? null,
       };
       hosts = [record, ...hosts.filter((entry) => entry.origin !== link.origin)].slice(0, MAX_HOSTS);
-      pending.set(record.origin, { token: link.token, expiresAt: now() + HANDOFF_TTL_MS });
       write();
       return record;
     },
@@ -122,21 +110,8 @@ export function createRemoteHostStore(consoleDir: string, deps: RemoteHostStoreD
       const target = hosts.find((entry) => entry.id === id);
       if (!target) return false;
       hosts = hosts.filter((entry) => entry.id !== id);
-      pending.delete(target.origin);
       write();
       return true;
-    },
-
-    takeHandoff(origin) {
-      const host = hosts.find((entry) => entry.origin === origin);
-      if (!host) return null;
-      const waiting = pending.get(origin);
-      pending.delete(origin);
-      const fresh = waiting && waiting.expiresAt > now() ? waiting.token : null;
-      const opened: RemoteHostRecord = { ...host, lastOpenedAt: now() };
-      hosts = hosts.map((entry) => (entry.id === host.id ? opened : entry));
-      write();
-      return { host: opened, token: fresh };
     },
   };
 }

@@ -16,8 +16,6 @@ import { PAIRED_DEVICE_LIMIT } from "../features/remote-access/host/paired-devic
 import * as remoteAuth from "../features/remote-access/host/auth.js";
 import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR, API_CONTRACT_PATH } from "@fleet-console/protocol/api/contract";
 import { CONSOLE_ROSTER_PATH, UNIFIED_SIDEBAR_PATH, isConsoleRosterSummary, isUnifiedSidebarLayout } from "@fleet-console/protocol/desktop/console-section";
-import { CONSOLE_SIDEBAR_PATH, SIDEBAR_OPERATIONS } from "@fleet-console/protocol/desktop/sidebar";
-import { FROZEN_LEGACY_ROSTER_PATH, FROZEN_SIDEBAR_ROUTES } from "../features/remote-access/host/frozen-sidebar-routes.js";
 import { consoleRosterCommanders, consoleRosterLook, consoleRosterPreview, consoleRosterRun, consoleRosterSections, rosterCommanderIncluded, type RosterCommanderSource } from "../features/commodore/host/roster.js";
 import { normalizeFingerprint } from "../features/remote-access/host/remote-identity.js";
 import { parseAccessLink } from "../features/remote-access/host/access-link.js";
@@ -159,7 +157,6 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     for (const [route, payload] of [
       ["/api/v1/approvals/answer", answer],
       ["/api/v1/commodore/message", JSON.stringify({ commodoreId, text: "test" })],
-      ["/api/v1/standalone-cli/ticket", JSON.stringify({ cli: "claude" })],
       ["/api/v1/agent/ticket", JSON.stringify({ objectiveId: objectiveRecord.id, channel: "chat" })],
     ] as const) {
       const denied = await remoteRequest(fixture, "POST", route, payload, monitor, headers);
@@ -170,7 +167,7 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     expect((await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, monitor, headers)).status).toBe(200);
     // 미인증·오류 쿠키는 유효 경로와 무관하게 모두 동일한 401이다(403 구분은 유효 자격에만 보인다).
     for (const badCookie of [undefined, `fleet_console_pairing_${fixture.remotePort}=invalid`]) {
-      for (const route of ["/api/v1/approvals/answer", "/api/v1/console-sidebar/alias", "/api/v1/console-sidebar/unknown"]) {
+      for (const route of ["/api/v1/approvals/answer", "/api/v1/agent/ticket", "/api/v1/console-sidebar/alias"]) {
         const unauth = await remoteRequest(fixture, "POST", route, "{}", badCookie, headers);
         expect(unauth.status).toBe(401);
         expect(JSON.parse(unauth.body)).toEqual({ error: "unauthorized" });
@@ -385,49 +382,13 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     expect(head.body).toBe("");
     for (const method of ["POST", "PUT", "DELETE"]) expect((await remoteRequest(fixture, method, CONSOLE_ROSTER_PATH, "{}", paired)).status).toBe(401);
     expect((await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, paired)).status).toBe(401);
-    // 확장 사이드바도 화면 세션이 아니다. full은 미전환 쓰기, monitoring은 표시만 허용한다.
-    const sidebar = "/api/v1/console-sidebar/";
-    const unchanged = snapshot();
-    const devicesBeforeSidebar = (await readRemoteStatus(fixture)).devices;
-    const directory = await remoteRequest(fixture, "GET", `${sidebar}runtime`, undefined, paired);
-    expect(directory.status).toBe(200);
-    expect(JSON.parse(directory.body)).toMatchObject({ v: 1, writable: true, commodores: [{ id: commodoreId, name: "명부 사령관" }] });
-    const monitorDirectory = await remoteRequest(fixture, "GET", `${sidebar}runtime`, undefined, monitoring);
-    expect(monitorDirectory.status).toBe(200);
-    expect(JSON.parse(monitorDirectory.body).writable).toBe(false);
-    const edit = JSON.stringify({ commodoreId, alias: "미전환 편집" });
-    const monitorAlias = await remoteRequest(fixture, "POST", `${sidebar}alias`, edit, monitoring);
-    expect(monitorAlias.status).toBe(403);
-    expect(JSON.parse(monitorAlias.body)).toEqual({ error: "monitoring_read_only" });
-    expect((await remoteRequest(fixture, "POST", `${sidebar}alias`, edit, paired, { Origin: "https://foreign.invalid" })).status).toBe(403);
-    expect((await remoteRequest(fixture, "POST", `${sidebar}alias`, edit, paired)).status).toBe(200);
-    expect(JSON.parse((await remoteRequest(fixture, "GET", `${sidebar}runtime`, undefined, paired)).body).commodores[0].name).toBe("미전환 편집");
-    expect((await remoteRequest(fixture, "GET", `${sidebar}runtime`)).status).toBe(401);
-    const retiredSave = await remoteRequest(fixture, "POST", `${sidebar}saveSettings`, JSON.stringify({ remoteAccess: { enabled: false } }), paired);
-    expect(retiredSave.status).toBe(410);
-    expect(JSON.parse(retiredSave.body)).toMatchObject({ error: "feature_retired_update_required", operation: "saveSettings" });
-    // 전체 목록은 예전 40명 cap과 한 페이지 20명을 넘겨도 끝까지 읽힌다. 목표 생성은 허용 경로가 아니다.
-    expect((await remoteRequest(fixture, "POST", `${sidebar}create`, JSON.stringify({ commodoreId, title: "금지된 새 목표" }), paired)).status).toBe(401);
-    const ownerIds = [commodoreId];
-    for (let index = 0; index < 40; index++) {
-      const created = await remoteRequest(fixture, "POST", `${sidebar}createCommodore`, JSON.stringify({ alias: `목록 ${index}` }), paired);
-      expect(created.status).toBe(200);
-      ownerIds.push(JSON.parse(created.body).commodoreId);
+    // 퇴역한 console-sidebar / console-roster 하위 경로는 페어링 예외에 포함되지 않는다.
+    for (const retiredPath of ["/api/v1/console-sidebar/runtime", "/api/v1/console-roster/runtime", "/api/v1/console-roster/changes"]) {
+      expect((await remoteRequest(fixture, "GET", retiredPath, undefined, paired)).status).toBe(401);
     }
-    const listed: string[] = [];
-    let offset: number | null = 0;
-    while (offset !== null) {
-      const page = JSON.parse((await remoteRequest(fixture, "GET", `${sidebar}runtime?offset=${offset}`, undefined, paired)).body);
-      listed.push(...page.commodores.map((owner: { id: string }) => owner.id));
-      offset = page.next;
-    }
-    expect(listed.sort()).toEqual([...ownerIds].sort());
-    expect(snapshot()).toEqual(unchanged);
-    expect((await readRemoteStatus(fixture)).devices).toEqual(devicesBeforeSidebar);
     const device = (await readRemoteStatus(fixture)).devices.find((entry) => entry.device === "roster-device")!;
     expect(await revoke(fixture, `paired-devices/${device.id}`)).toBe(204);
     expect((await remoteRequest(fixture, "GET", CONSOLE_ROSTER_PATH, undefined, paired)).status).toBe(401);
-    expect((await remoteRequest(fixture, "GET", `${sidebar}runtime`, undefined, paired)).status).toBe(401);
     expect(snapshot()).toMatchObject({ full: false, monitoring: false });
   });
 
@@ -926,37 +887,21 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     }
   });
 
-  it("refuses pairing-only admission for every path outside the frozen 18 sidebar paths, normalization variants, and non-exact roster paths", async () => {
+  it("admits pairing-only reads only on the exact console-roster path and retires legacy sidebar/handoff/standalone routes", async () => {
     const fixture = await startFixture({ remote: true });
     const fullCookies = await joinAs(fixture, "full", "sidebar-guard-device");
     const pairingOnly = fullCookies.split("; ").find((cookie) => cookie.startsWith("fleet_console_pairing_"))!;
     const fullSession = fullCookies.split("; ").find((cookie) => cookie.startsWith("fleet_console_session_"))!;
     const originHeaders = { Origin: `https://${BIND_HOST}:${fixture.remotePort}` };
 
-    // 기준 확인: 정확히 고정 목록에 든 경로는 페어링 쿠키만으로 통과한다.
-    expect((await remoteRequest(fixture, "GET", "/api/v1/console-sidebar/runtime", undefined, pairingOnly, originHeaders)).status).toBe(200);
-    expect((await remoteRequest(fixture, "GET", FROZEN_LEGACY_ROSTER_PATH, undefined, pairingOnly, originHeaders)).status).toBe(200);
+    // 기준 확인: 현행 명부 정확 일치 경로만 페어링 쿠키만으로 통과한다.
+    expect((await remoteRequest(fixture, "GET", CONSOLE_ROSTER_PATH, undefined, pairingOnly, originHeaders)).status).toBe(200);
 
-    // 목록 밖 경로, 삭제된 옛 작업, 하위 경로, 끝 슬래시, 정규화 우회(%-인코딩·겹친 슬래시·대소문자·dot-segment),
-    // 메서드 불일치, 명부 하위 경로, 일반 API는 페어링 쿠키만으로 전부 401이어야 한다.
+    // 퇴역한 구 사이드바 릴레이, 정규화 우회(%-인코딩·겹친 슬래시·대소문자·dot-segment),
+    // 명부 하위 경로, 일반 API는 페어링 쿠키만으로 전부 401이어야 한다.
     const deniedForPairingOnly: ReadonlyArray<readonly [string, string, string | undefined]> = [
-      ["GET", "/api/v1/console-sidebar/unknown", undefined],
-      ["POST", "/api/v1/console-sidebar/unknown", "{}"],
-      ["POST", "/api/v1/console-sidebar/computerUse", "{}"],
-      ["POST", "/api/v1/console-sidebar/objective", "{}"],
-      ["GET", "/api/v1/console-sidebar/evidence", undefined],
-      ["GET", "/api/v1/console-sidebar/runtime/extra", undefined],
-      ["GET", "/api/v1/console-sidebar/runtime/", undefined],
-      ["GET", "/api/v1/console-sidebar/%72untime", undefined],
-      ["GET", "//api/v1/console-sidebar/runtime", undefined],
-      ["GET", "//127.0.0.1/api/v1/console-sidebar/runtime", undefined],
-      ["GET", "/api/v1/console-sidebar//runtime", undefined],
-      ["GET", "/api/v1/console-sidebar/Runtime", undefined],
-      ["GET", "/API/v1/console-sidebar/runtime", undefined],
-      ["GET", "/api/v1/console-sidebar/foo/../runtime", undefined],
-      ["GET", "/api/v1/console-sidebar/./runtime", undefined],
-      ["GET", "/api/v1/console-sidebar/alias", undefined],
-      ["POST", "/api/v1/console-sidebar/runtime", "{}"],
+      ["GET", "/api/v1/console-sidebar/runtime", undefined],
+      ["POST", "/api/v1/console-sidebar/alias", "{}"],
       ["GET", "/api/v1/console-roster/runtime", undefined],
       ["GET", "/api/v1/console-roster/changes", undefined],
       ["POST", "/api/v1/console-roster/preferences", "{}"],
@@ -973,35 +918,20 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
       expect(JSON.parse(response.body), `${method} ${targetPath}`).toEqual({ error: "unauthorized" });
     }
 
-    // 살아 있는 full 세션에서도 console-roster 하위 2개 핸들러가 접두 일치로 /extra를 받지 않아야 한다.
+    // 살아 있는 full 세션에서도 퇴역한 구 릴레이·handoff·standalone-cli 경로는 등록되지 않아 404다.
     for (const [method, targetPath, body] of [
-      ["GET", "/api/v1/console-roster/runtime/extra", undefined],
-      ["GET", "/api/v1/console-roster/changes/extra", undefined],
+      ["GET", "/api/v1/console-sidebar/runtime", undefined],
+      ["POST", "/api/v1/console-sidebar/alias", "{}"],
+      ["GET", "/api/v1/console-roster/runtime", undefined],
+      ["GET", "/api/v1/console-roster/changes", undefined],
+      ["POST", "/api/v1/desktop/handoff", "{}"],
+      ["POST", "/api/v1/standalone-cli/ticket", JSON.stringify({ cli: "claude" })],
     ] as const) {
       expect((await remoteRequest(fixture, method, targetPath, body, fullSession, originHeaders)).status, `${method} ${targetPath}`).toBe(404);
     }
   });
 
-  it("matches the frozen 18 sidebar routes against protocol SIDEBAR_OPERATIONS plus retired compat ops", () => {
-    const protocolEntries = Object.entries(SIDEBAR_OPERATIONS);
-    expect(FROZEN_SIDEBAR_ROUTES.size).toBe(18);
-    expect(FROZEN_LEGACY_ROSTER_PATH).toBe(CONSOLE_ROSTER_PATH);
-    const activeFrozen = [...FROZEN_SIDEBAR_ROUTES.entries()].filter(([, spec]) => !spec.retired);
-    const retiredFrozen = [...FROZEN_SIDEBAR_ROUTES.entries()].filter(([, spec]) => spec.retired);
-    expect(activeFrozen.map(([route]) => route).sort()).toEqual(protocolEntries.map(([op]) => `${CONSOLE_SIDEBAR_PATH}${op}`).sort());
-    expect(retiredFrozen.map(([, spec]) => spec.operation).sort()).toEqual(["groupCreate", "saveSettings"]);
-    for (const [operation, spec] of protocolEntries) {
-      const frozen = FROZEN_SIDEBAR_ROUTES.get(`${CONSOLE_SIDEBAR_PATH}${operation}`);
-      expect(frozen, operation).toEqual({
-        operation,
-        method: spec.method,
-        targetPath: `/api/v1/${spec.path}`,
-        read: spec.read,
-      });
-    }
-  });
-
-  it("does not emit control:changed or demote local standalone-cli tickets when remote full sessions are active", async () => {
+  it("does not emit control:changed when remote full sessions join or are revoked", async () => {
     const fixture = await startFixture({ remote: true });
     const origin = new URL(fixture.loopbackEndpoint).origin;
     const local = (route: string, method: string, body: unknown) => fetch(`${origin}/api/v1/${route}`, {
@@ -1009,9 +939,6 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
       headers: { Origin: origin, "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-    const { commodoreId } = await (await local("commodore/create", "POST", { alias: "No-curtain fixture" })).json() as { commodoreId: string };
-    const { folderGrantId } = await (await local("theaters/folder-grants", "POST", { path: fixture.dir })).json() as { folderGrantId: string };
-    const { theaterId } = await (await local("commodore/theaters/add", "POST", { commodoreId, folderGrantId })).json() as { theaterId: string };
 
     const beforeJoinStream = await openLoopbackEvents(fixture);
     let afterJoinStream: EventProbe | null = null;
@@ -1023,18 +950,9 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
       afterJoinStream = await openLoopbackEvents(fixture);
       await afterJoinStream.waitFor("objective-use:state", () => true);
 
-      // 원격 full 세션이 살아 있어도 로컬 터미널 티켓은 viewer로 강등되지 않고, 명시적 viewer 요청만 viewer다.
-      const controlTicketRes = await local("standalone-cli/ticket", "POST", { cli: "claude", commodoreId, theaterId });
-      expect(controlTicketRes.status).toBe(200);
-      expect(await controlTicketRes.json()).toMatchObject({ role: "control", cli: "claude" });
-
-      const viewerTicketRes = await local("standalone-cli/ticket", "POST", { cli: "claude", commodoreId, theaterId, role: "viewer" });
-      expect(viewerTicketRes.status).toBe(200);
-      expect(await viewerTicketRes.json()).toMatchObject({ role: "viewer", cli: "claude" });
-
-      const stopRes = await local("standalone-cli/stop", "POST", { cli: "claude" });
-      expect(stopRes.status).toBe(200);
-      expect(await stopRes.json()).toEqual({ ok: true, cli: "claude" });
+      // 퇴역한 standalone-cli 라우트는 로컬에서도 404다.
+      expect((await local("standalone-cli/ticket", "POST", { cli: "claude" })).status).toBe(404);
+      expect((await local("standalone-cli/stop", "POST", { cli: "claude" })).status).toBe(404);
 
       // 회수 뒤에도 루프백 SSE로 control:changed 프레임이 나가지 않는다(다른 SSE 이벤트로 플러시를 확인).
       const activeHandle = (await readRemoteStatus(fixture)).devices[0]!.sessionHandle!;

@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { createPluginTerminalTicketRegistry } from "../../features/execution/host/terminal/tickets.js";
+import { createChatTicketRegistry } from "../../features/execution/host/agent/chat-transport.js";
 
-describe("terminal ticket invalidateForSession", () => {
+describe("chat ticket invalidateForSession", () => {
   it("drops outstanding tickets for the target session only", () => {
-    const tickets = createPluginTerminalTicketRegistry({
+    const tickets = createChatTicketRegistry({
       now: () => 1_000,
       randomTicket: (() => {
         let index = 0;

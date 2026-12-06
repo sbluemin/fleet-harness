@@ -60,20 +60,6 @@ describe("remote host store", () => {
     expect(harness.stored()).toContain(FINGERPRINT_A);
   });
 
-  it("hands the pending grant over exactly once", () => {
-    const harness = createHarness();
-    const store = harness.open();
-    store.remember(link());
-
-    const first = store.takeHandoff("https://100.84.12.7:6768");
-    const second = store.takeHandoff("https://100.84.12.7:6768");
-
-    expect(first?.token).toBe(TOKEN_A);
-    expect(second?.token).toBeNull();
-    // 두 번째도 호스트 자체는 여전히 열 수 있다 — 그때는 세션 쿠키가 통행증이다.
-    expect(second?.host.origin).toBe("https://100.84.12.7:6768");
-  });
-
   it("drops entries that lost their shape instead of trusting them", () => {
     const harness = createHarness();
     harness.files.set("/console/remote/known-hosts.json", JSON.stringify({
