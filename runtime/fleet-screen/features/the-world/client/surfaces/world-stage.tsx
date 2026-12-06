@@ -6102,7 +6102,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onVisitDistrict={handleWarpToDistrict}
               onToggleSharedArc={handleToggleSharedArc}
               onOpenCoOwnerRoundtable={
-                deps.openCreateTaskforce && (deps.isTaskforceEnabled?.() ?? true)
+                deps.openCreateTaskforce
                   ? handleOpenCoOwnerRoundtableFromWarRoom
                   : undefined
               }
