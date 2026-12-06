@@ -27,6 +27,10 @@ import {
   resetUnmigratedStoresForConnectionSwitch,
 } from "../core/client/src/runtime/store-classification.js";
 import { setState as setConsoleState } from "../core/client/src/integration/store.js";
+import {
+  adoptObjectiveFollowupInWorld,
+  discardObjectiveFollowupInWorld,
+} from "../core/client/src/integration/world-bridge.js";
 
 // A-owned stores — importing registers every remaining (다) switch reset handler.
 import { loadModelRoster, readModelRoster } from "../features/ai-gateway/client/model-roster-store.js";
@@ -1003,6 +1007,67 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
       testStorage!.storage.device.set("fleet-console.locale", "en");
       expect(currentTerminalLocale()).toBe("en");
       document.documentElement.lang = prevLang;
+
+      // 8. In-flight World follow-up adopt/discard responses bind to originating server across A -> B switches
+      disposeObjectives();
+      let resolveAdopt!: (res: Response) => void;
+      let resolveDiscard!: (res: Response) => void;
+      let resolveFallback!: (res: Response) => void;
+      const followupCalls: string[] = [];
+      const disposeFollowupObjectives = installObjectiveState({
+        api: {
+          fetch: vi.fn((path: string) => {
+            followupCalls.push(path);
+            if (path === "/objectives/followup/adopt") {
+              return new Promise<Response>((resolve) => { resolveAdopt = resolve; });
+            }
+            if (path === "/objectives/followup/discard" && followupCalls.filter((p) => p === path).length === 1) {
+              return new Promise<Response>((resolve) => { resolveDiscard = resolve; });
+            }
+            if (path === "/objectives/followup/discard") {
+              return new Promise<Response>((resolve) => { resolveFallback = resolve; });
+            }
+            return Promise.resolve(new Response(JSON.stringify({ objectives: [], launch: { available: false } }), { status: 200 }));
+          }),
+        } as unknown as ClientApiCapability,
+        consoleEvents: { subscribe: () => () => undefined } as never,
+        consoleState: {
+          getObjectiveRecords: () => [],
+          getActiveObjectiveId: () => null,
+          subscribe: () => () => undefined,
+        } as never,
+        objectiveRecords: { focus: () => undefined } as never,
+        rail: { open: () => undefined } as never,
+      } as never);
+      cleanups.push(disposeFollowupObjectives);
+
+      unbindServer();
+      unbindServer = bindActiveServerForTest(serverA);
+      resetUnmigratedStoresForConnectionSwitch();
+
+      const adoptPromise = adoptObjectiveFollowupInWorld("obj-a-adopt", "cand-1", 1, "en");
+      const discardPromise = discardObjectiveFollowupInWorld("obj-a-discard", "cand-2", "en");
+      const fallbackPromise = discardObjectiveFollowupInWorld("obj-a-fallback", "cand-3", "en");
+
+      unbindServer();
+      unbindServer = bindActiveServerForTest(serverB);
+      resetUnmigratedStoresForConnectionSwitch();
+
+      const adoptedObj = { ...makeObjective("Adopted On A"), id: "obj-a-adopt", followupBatches: [] } as unknown as Objective;
+      const discardedObj = { ...makeObjective("Discarded On A"), id: "obj-a-discard", followupBatches: [] } as unknown as Objective;
+      resolveAdopt(new Response(JSON.stringify({ objective: adoptedObj }), { status: 200 }));
+      resolveDiscard(new Response(JSON.stringify({ objective: discardedObj }), { status: 200 }));
+      resolveFallback(new Response(JSON.stringify({}), { status: 200 }));
+
+      expect((await adoptPromise).ok).toBe(true);
+      expect((await discardPromise).ok).toBe(true);
+      expect((await fallbackPromise).ok).toBe(true);
+
+      expect(findAnyObjective("obj-a-adopt", serverB)).toBeNull();
+      expect(findAnyObjective("obj-a-discard", serverB)).toBeNull();
+      expect(findAnyObjective("obj-a-adopt", serverA)?.title).toBe("Adopted On A");
+      expect(findAnyObjective("obj-a-discard", serverA)?.title).toBe("Discarded On A");
+      expect(followupCalls.filter((p) => p === "/objectives/objective/get")).toEqual([]);
     } finally {
       for (const cleanup of cleanups.reverse()) cleanup();
     }

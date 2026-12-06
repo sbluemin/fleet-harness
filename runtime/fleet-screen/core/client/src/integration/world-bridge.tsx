@@ -2911,6 +2911,7 @@ export async function adoptObjectiveFollowupInWorld(
   rev: number,
   language: ConsoleLocale,
 ): Promise<WorldFollowupAdoptResult> {
+  const originatingStore = getActiveServer();
   const api = objectivesApi();
   if (!api) return { ok: false, error: "objectives_unavailable" };
   try {
@@ -2923,12 +2924,12 @@ export async function adoptObjectiveFollowupInWorld(
     });
     let createdObjectiveId: string | null = null;
     if (result?.objective) {
-      applyObjectiveResponse(result.objective);
+      applyObjectiveResponse(result.objective, originatingStore);
       const batch = result.objective.followupBatches.find((b) => b.id === batchId);
       const item = batch?.items.find((i) => i.candidateId === candidateId);
       createdObjectiveId = item?.objectiveId ?? null;
-    } else {
-      void loadObjective(objectiveId).catch(() => undefined);
+    } else if (getActiveServer() === originatingStore) {
+      void loadObjective(objectiveId, originatingStore).catch(() => undefined);
     }
     return { ok: true, createdObjectiveId };
   } catch (failure: unknown) {
@@ -2941,6 +2942,7 @@ export async function discardObjectiveFollowupInWorld(
   candidateId: string,
   language: ConsoleLocale,
 ): Promise<{ readonly ok: boolean; readonly error?: string }> {
+  const originatingStore = getActiveServer();
   const api = objectivesApi();
   if (!api) return { ok: false, error: "objectives_unavailable" };
   try {
@@ -2949,8 +2951,8 @@ export async function discardObjectiveFollowupInWorld(
       candidateId,
       language,
     });
-    if (result?.objective) applyObjectiveResponse(result.objective);
-    else void loadObjective(objectiveId).catch(() => undefined);
+    if (result?.objective) applyObjectiveResponse(result.objective, originatingStore);
+    else if (getActiveServer() === originatingStore) void loadObjective(objectiveId, originatingStore).catch(() => undefined);
     return { ok: true };
   } catch (failure: unknown) {
     return { ok: false, error: bandReason(getObjectivesT(language), failure) };

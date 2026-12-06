@@ -24019,26 +24019,26 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-root .the-world-deliverable-badge.is-merged {
-  background: color-mix(in oklch, var(--mongle-moss) 16%, var(--world-read-card));
-  border-color: color-mix(in oklch, var(--mongle-moss) 42%, var(--world-read-border));
+  background: color-mix(in oklch, var(--positive) 16%, var(--world-read-card));
+  border-color: color-mix(in oklch, var(--positive) 42%, var(--world-read-border));
   color: var(--world-hud-ink-strong);
 }
 
 .the-world-root .the-world-deliverable-badge.is-open-pr {
-  background: color-mix(in oklch, var(--mongle-teal) 15%, var(--world-read-card));
-  border-color: color-mix(in oklch, var(--mongle-teal) 40%, var(--world-read-border));
+  background: color-mix(in oklch, var(--aurora) 15%, var(--world-read-card));
+  border-color: color-mix(in oklch, var(--aurora) 40%, var(--world-read-border));
   color: var(--world-hud-ink-strong);
 }
 
 .the-world-root .the-world-deliverable-badge.is-evidence {
-  background: color-mix(in oklch, var(--mongle-cerulean) 15%, var(--world-read-card));
-  border-color: color-mix(in oklch, var(--mongle-cerulean) 38%, var(--world-read-border));
+  background: var(--world-read-chip);
+  border-color: var(--world-read-border);
   color: var(--world-hud-ink-strong);
 }
 
 .the-world-root .the-world-deliverable-badge.is-followup {
-  background: color-mix(in oklch, var(--mongle-amber) 16%, var(--world-read-card));
-  border-color: color-mix(in oklch, var(--mongle-amber) 42%, var(--world-read-border));
+  background: color-mix(in oklch, var(--warn) 16%, var(--world-read-card));
+  border-color: color-mix(in oklch, var(--warn) 42%, var(--world-read-border));
   color: var(--world-hud-ink-strong);
 }
 

@@ -65,7 +65,7 @@
 
 .the-world-th-kpi-card.is-active {
   background: var(--th-active);
-  border-color: color-mix(in oklch, var(--mongle-amber) 48%, var(--th-border));
+  border-color: color-mix(in oklch, var(--brass) 48%, var(--th-border));
 }
 
 .the-world-th-kpi-head {
@@ -137,7 +137,7 @@
 
 .the-world-th-section-chip.is-active {
   background: var(--th-active);
-  border-color: color-mix(in oklch, var(--mongle-amber) 52%, var(--th-border));
+  border-color: color-mix(in oklch, var(--brass) 52%, var(--th-border));
   color: var(--th-ink-strong);
   font-weight: var(--weight-bold);
 }
@@ -153,7 +153,7 @@
 }
 
 .the-world-th-section-chip.is-active .the-world-th-chip-count {
-  background: color-mix(in oklch, var(--mongle-amber) 22%, var(--th-chip));
+  background: color-mix(in oklch, var(--brass) 22%, var(--th-chip));
   color: var(--th-ink-strong);
 }
 
@@ -195,8 +195,8 @@
 }
 
 .the-world-th-filter-chip.is-active {
-  background: color-mix(in oklch, var(--mongle-cerulean) 18%, var(--th-card));
-  border-color: color-mix(in oklch, var(--mongle-cerulean) 50%, var(--th-border));
+  background: color-mix(in oklch, var(--brass) 16%, var(--th-card));
+  border-color: color-mix(in oklch, var(--brass) 48%, var(--th-border));
   color: var(--th-ink-strong);
   font-weight: var(--weight-bold);
 }
@@ -207,8 +207,8 @@
   gap: 4px;
   padding: 3px 8px;
   border-radius: var(--radius-pill);
-  border: 1px dashed color-mix(in oklch, var(--mongle-amber) 52%, var(--th-border));
-  background: color-mix(in oklch, var(--mongle-amber) 14%, var(--th-card));
+  border: 1px dashed color-mix(in oklch, var(--warn) 52%, var(--th-border));
+  background: color-mix(in oklch, var(--warn) 14%, var(--th-card));
   color: var(--th-attention-ink);
   font-family: var(--font-ui);
   font-size: var(--t-2xs);
@@ -217,7 +217,7 @@
 }
 
 .the-world-th-filter-clear:hover {
-  background: color-mix(in oklch, var(--mongle-amber) 22%, var(--th-card));
+  background: color-mix(in oklch, var(--warn) 22%, var(--th-card));
 }
 
 /* ── 로딩 & 빈 상태 ─────────────────────────────────────────────── */
@@ -403,24 +403,24 @@
 }
 
 .the-world-th-btn.is-primary {
-  background: color-mix(in oklch, var(--mongle-moss) 20%, var(--th-card));
-  border-color: color-mix(in oklch, var(--mongle-moss) 48%, var(--th-border));
+  background: color-mix(in oklch, var(--brass) 16%, var(--th-card));
+  border-color: color-mix(in oklch, var(--brass) 48%, var(--th-border));
   color: var(--th-ink-strong);
   font-weight: var(--weight-bold);
 }
 
 .the-world-th-btn.is-primary:hover:not(:disabled) {
-  background: color-mix(in oklch, var(--mongle-moss) 28%, var(--th-card-hover));
+  background: color-mix(in oklch, var(--brass) 24%, var(--th-card-hover));
 }
 
 .the-world-th-btn.is-accent {
-  background: color-mix(in oklch, var(--mongle-amber) 18%, var(--th-card));
-  border-color: color-mix(in oklch, var(--mongle-amber) 46%, var(--th-border));
-  color: var(--th-attention-ink);
+  background: color-mix(in oklch, var(--brass) 12%, var(--th-card));
+  border-color: color-mix(in oklch, var(--brass) 40%, var(--th-border));
+  color: var(--th-ink-strong);
 }
 
 .the-world-th-btn.is-accent:hover:not(:disabled) {
-  background: color-mix(in oklch, var(--mongle-amber) 26%, var(--th-card-hover));
+  background: color-mix(in oklch, var(--brass) 20%, var(--th-card-hover));
 }
 
 .the-world-th-btn.is-icon-only {
@@ -445,14 +445,14 @@
 }
 
 .the-world-th-badge.is-merged {
-  background: color-mix(in oklch, var(--mongle-plum) 18%, var(--th-card));
-  border-color: color-mix(in oklch, var(--mongle-plum) 44%, var(--th-border));
+  background: color-mix(in oklch, var(--positive) 18%, var(--th-card));
+  border-color: color-mix(in oklch, var(--positive) 44%, var(--th-border));
   color: var(--th-ink-strong);
 }
 
 .the-world-th-badge.is-open {
-  background: color-mix(in oklch, var(--mongle-moss) 18%, var(--th-card));
-  border-color: color-mix(in oklch, var(--mongle-moss) 44%, var(--th-border));
+  background: color-mix(in oklch, var(--aurora) 18%, var(--th-card));
+  border-color: color-mix(in oklch, var(--aurora) 44%, var(--th-border));
   color: var(--th-ink-strong);
 }
 
@@ -463,9 +463,9 @@
 }
 
 .the-world-th-badge.is-unchecked {
-  background: color-mix(in oklch, var(--mongle-teal) 16%, var(--th-card));
-  border-color: color-mix(in oklch, var(--mongle-teal) 40%, var(--th-border));
-  color: var(--th-ink-strong);
+  background: var(--th-chip);
+  border: 1px dashed var(--th-border);
+  color: var(--th-ink);
 }
 
 .the-world-th-badge.is-error {
@@ -475,14 +475,14 @@
 }
 
 .the-world-th-badge.is-warn {
-  background: color-mix(in oklch, var(--mongle-amber) 18%, var(--th-card));
-  border-color: color-mix(in oklch, var(--mongle-amber) 44%, var(--th-border));
+  background: color-mix(in oklch, var(--warn) 18%, var(--th-card));
+  border-color: color-mix(in oklch, var(--warn) 44%, var(--th-border));
   color: var(--th-attention-ink);
 }
 
 .the-world-th-badge.is-positive {
-  background: color-mix(in oklch, var(--mongle-moss) 18%, var(--th-card));
-  border-color: color-mix(in oklch, var(--mongle-moss) 44%, var(--th-border));
+  background: color-mix(in oklch, var(--positive) 18%, var(--th-card));
+  border-color: color-mix(in oklch, var(--positive) 44%, var(--th-border));
   color: var(--th-ink-strong);
 }
 
@@ -642,8 +642,8 @@
 .the-world-th-evidence-ext {
   padding: 2px 8px;
   border-radius: var(--radius-pill);
-  border: 1px solid color-mix(in oklch, var(--mongle-cerulean) 42%, var(--th-border));
-  background: color-mix(in oklch, var(--mongle-cerulean) 14%, var(--th-card));
+  border: 1px solid var(--th-border);
+  background: var(--th-chip);
   font-family: var(--font-code);
   font-size: var(--t-xs);
   font-weight: var(--weight-bold);
@@ -676,7 +676,7 @@
 /* ── 열린 후속 안건 카드 ────────────────────────────────────────── */
 
 .the-world-th-followup-card {
-  border-color: color-mix(in oklch, var(--mongle-amber) 34%, var(--th-border-subtle));
+  border-color: color-mix(in oklch, var(--warn) 34%, var(--th-border-subtle));
 }
 
 .the-world-th-followup-impact {
@@ -685,8 +685,8 @@
   gap: 6px;
   padding: 5px 8px;
   border-radius: var(--radius-xs);
-  background: color-mix(in oklch, var(--mongle-amber) 10%, var(--th-field));
-  border: 1px solid color-mix(in oklch, var(--mongle-amber) 28%, var(--th-border-subtle));
+  background: color-mix(in oklch, var(--warn) 10%, var(--th-field));
+  border: 1px solid color-mix(in oklch, var(--warn) 28%, var(--th-border-subtle));
   font-size: var(--t-xs);
   color: var(--th-ink-strong);
 }
@@ -740,8 +740,8 @@
 }
 
 .the-world-th-inline-status.is-adopted {
-  background: color-mix(in oklch, var(--mongle-moss) 18%, var(--th-card));
-  border: 1px solid color-mix(in oklch, var(--mongle-moss) 46%, var(--th-border));
+  background: color-mix(in oklch, var(--positive) 18%, var(--th-card));
+  border: 1px solid color-mix(in oklch, var(--positive) 46%, var(--th-border));
   color: var(--th-ink-strong);
 }
 
