@@ -103,6 +103,10 @@ Drive input the interaction actually uses. When the browser driver cannot produc
 
 ## Compare before and after
 
+When verifying a fix for a visual defect cited in a report or proposal, link the original and identify the scene and the visible symptom to look for. On the unedited baseline, replay that scene and check that the reported defect is actually visible. A matching pair from a different scene does not establish reproduction. If the defect is not observed on the baseline, record it as **not reproduced**, note what was tried and what was missing, and do not use those captures as evidence of a fix. If the baseline was not exercised, report reproduction as unverified.
+
+Leave enough information for another verifier to replay the baseline: the build version or revision, starting state, steps in order, and a link to the evidence with what it shows. Where applicable and available, record the scene or fixture seed, target ID, location, camera and target coordinates (with their coordinate space), and zoom. Mark relevant unknowns and give an available fallback, such as a stable landmark, a setup link, or a framing reference. If a missing detail prevents replay, name the blocker rather than guessing.
+
 Establish that the captures form a valid pair before interpreting the diff. Name the variable under test and match the other conditions:
 
 - **Across builds:** Reproduce the same starting state and replay the same input sequence on both builds. Confirm the actual trigger reached the intended target on each build; matching the trigger does not require matching the resulting appearance.
