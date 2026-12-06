@@ -5,6 +5,7 @@ import type { CommodoreClientHost } from "../../commodore/shared/contracts/clien
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import type { ObjectiveClusterSource } from "../../objectives/shared/objective-clusters.js";
 import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
+import type { ResolvedCommodoreStatus } from "../shared/commodore-status-projection.js";
 import type {
   WorldActorConversationState,
   WorldActorPanelMode,
@@ -160,6 +161,7 @@ export interface TheWorldBridgeDeps {
   readonly renderCommodorePanel: (props: {
     readonly commodoreId: string;
     readonly tab: WorldActorPanelMode;
+    readonly resolvedStatus?: ResolvedCommodoreStatus | undefined;
     readonly onOpenObjective: (objectiveId: string) => void;
     readonly onRequestRoutine?: (() => void) | undefined;
     readonly onOpenRoutineBoard?: ((commodoreId: string) => void) | undefined;

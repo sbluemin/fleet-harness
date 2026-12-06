@@ -44,6 +44,7 @@ import {
   formatCommodoreStatusLabel,
   formatCommodoreStepLabel,
   resolveCommodoreStatus,
+  type ResolvedCommodoreStatus,
 } from "../../../../features/the-world/shared/commodore-status-projection.js";
 import { useCommodoreOpenUIPort } from "../../../../features/commodore/client/openui-ports.js";
 import { OpenUIPluginBoundary } from "../../../../features/execution/client/agent/openui-boundary.js";
@@ -1286,6 +1287,7 @@ function WorldCommodoreGoalsCard({
 function WorldCommodorePanelBody({
   commodoreId,
   tab,
+  resolvedStatus,
   onOpenObjective,
   onRequestRoutine,
   onOpenRoutineBoard,
@@ -1294,6 +1296,7 @@ function WorldCommodorePanelBody({
 }: {
   readonly commodoreId: string;
   readonly tab: WorldActorPanelMode;
+  readonly resolvedStatus?: ResolvedCommodoreStatus | undefined;
   readonly onOpenObjective: (objectiveId: string) => void;
   readonly onRequestRoutine?: (() => void) | undefined;
   readonly onOpenRoutineBoard?: ((commodoreId: string) => void) | undefined;
@@ -1393,9 +1396,12 @@ function WorldCommodorePanelBody({
           <section className="the-world-drawer-stats">
             <span className="the-world-drawer-stat">
               <span className="the-world-drawer-stat-label">{wt("theWorld.bridge.statPhase")}</span>
-              <strong className="the-world-drawer-stat-value">
+              <strong
+                className="the-world-drawer-stat-value"
+                data-testid="world-drawer-profile-status"
+              >
                 {formatCommodoreStatusLabel(
-                  resolveCommodoreStatus({ run, openAsksCount: openAsks(commodoreId).length }),
+                  resolvedStatus ?? resolveCommodoreStatus({ run, openAsksCount: openAsks(commodoreId).length }),
                   locale,
                 )}
               </strong>
@@ -1518,6 +1524,7 @@ function WorldCommodorePanelBody({
 export function renderCommodorePanel(props: {
   readonly commodoreId: string;
   readonly tab: WorldActorPanelMode;
+  readonly resolvedStatus?: ResolvedCommodoreStatus | undefined;
   readonly onOpenObjective: (objectiveId: string) => void;
   readonly onRequestRoutine?: (() => void) | undefined;
   readonly onOpenRoutineBoard?: ((commodoreId: string) => void) | undefined;
