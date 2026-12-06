@@ -1630,6 +1630,8 @@ export class BrowserService {
       if (space.control === "user" && space.handoffResult?.requester === participantId) {
         space.handoffResult.outcome = "unknown";
         this.releaseControl(space);
+        this.clearRemoteFit(op, space, { reapply: true });
+        this.cleanupStagedWhere((entry) => entry.objectiveId === op.objectiveId && entry.spaceId === spaceId);
       }
       this.deps.log(`participant ${participantId} stopped in ${op.objectiveId} space ${spaceId}`);
       if (space.agentSession) {
