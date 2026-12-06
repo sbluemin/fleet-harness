@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { createBrowserToolSpecs } from "../features/browser/host/tools.js";
-import { BrowserPolicyError } from "../features/browser/host/service.js";
+import { BrowserPolicyError, BrowserService } from "../features/browser/host/service.js";
+import type { CdpEvent, CdpListener } from "../features/browser/host/cdp.js";
+import type { DesktopEngine } from "../features/browser/host/desktop-engine.js";
 import { finalizeAmbiguousCandidates, filterAccessibilityLines } from "../features/browser/host/semantic.js";
 
 const OBJECTIVE = "global";
@@ -370,5 +372,325 @@ describe("browser agent tools v2 (A1~A3, F1, C2 handoff schema)", () => {
     nextHandoff = { control: "user", returned: false, waitedMs: 1000, outcome: null };
     const waiting = parseJson(await handoff.execute({ action: "wait" }, ctx) as { content: { type: string; text: string }[] });
     expect(waiting.outcome).toBeNull();
+  });
+});
+
+function createV3StubDesktop(handler?: (method: string, params: Record<string, unknown>, sessionId?: string) => unknown) {
+  const listeners = new Set<CdpListener>();
+  let seq = 0;
+  const cdpCalls: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const dispatchBatches: Array<Array<{ method: string; params: Record<string, unknown> }>> = [];
+  const desktop = {
+    cdpCalls,
+    dispatchBatches,
+    currentHost: "local" as string | null,
+    onSurface: () => () => undefined,
+    surfaceState: () => null,
+    setTabOpenFull: () => undefined,
+    get connected() { return true; },
+    closed: new Promise<void>(() => undefined),
+    viewSize: () => ({ width: 1280, height: 800, scale: 1 }),
+    viewDialog: () => null,
+    viewObjective: () => OBJECTIVE,
+    place: () => undefined,
+    bindView: () => undefined,
+    setHost: () => false,
+    subscriberOpened: () => undefined,
+    subscriberClosed: () => undefined,
+    snapshot: () => ({ generation: 0, views: [], commands: [] }),
+    emptySnapshot: () => ({ generation: 0, views: [], commands: [] }),
+    relay: () => undefined,
+    publish: () => undefined,
+    on(listener: CdpListener) { listeners.add(listener); return () => listeners.delete(listener); },
+    emit(event: CdpEvent) { for (const listener of listeners) listener(event); },
+    async send<T = Record<string, unknown>>(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<T> {
+      cdpCalls.push({ method, params });
+      const custom = handler?.(method, params, sessionId);
+      if (custom !== undefined) return custom as T;
+      switch (method) {
+        case "Browser.getVersion":
+          return { product: "Chrome/150.0.0.0", userAgent: "Mozilla/5.0 Chrome/150.0.0.0", protocolVersion: "1.3" } as T;
+        case "Target.createBrowserContext":
+          return { browserContextId: "ctx-v3" } as T;
+        case "Target.createTarget":
+          return { targetId: `view-v3-${++seq}` } as T;
+        case "Target.attachToTarget":
+          return { sessionId: String(params.targetId ?? `view-v3-${seq}`) } as T;
+        default:
+          return {} as T;
+      }
+    },
+    async dispatchMany(commands: readonly { readonly method: string; readonly params: Record<string, unknown>; readonly sessionId: string }[]): Promise<unknown[]> {
+      dispatchBatches.push(commands.map((command) => ({ method: command.method, params: command.params })));
+      return Promise.all(commands.map((command) => desktop.send(command.method, command.params, command.sessionId)));
+    },
+    async close() { return; },
+  };
+  return desktop;
+}
+
+describe("browser agent tools v3 (A1~A3, F1, fixes #1/#2/#5, C3 host)", () => {
+  it("A2: wait_for supports url_prefix, url_contains, text, and text_contains while rejecting mixed URL+element conditions", async () => {
+    let href = "http://127.0.0.1:4123/v3-order?orderId=ORD-991&status=ok";
+    let statusText = "  저장 완료  ";
+    const service = makeBaseService({
+      evaluate: async () => ({ value: href, error: null }),
+      targetRef: async () => "ref_status",
+      elementState: async () => ({
+        tag: "div", type: null, editable: false, connected: true, visible: true, enabled: true, checked: null,
+        value: null, text: statusText, attributes: {},
+      }),
+    });
+    const waitFor = createBrowserToolSpecs({ service: service as never, screenshots: {} as never }).find((s) => s.id === "wait_for")!;
+    const ctx = { sessionLabel: OBJECTIVE, signal: new AbortController().signal } as never;
+
+    const prefixOk = parseJson(await waitFor.execute({ condition: { url_prefix: "http://127.0.0.1:4123/v3-order" }, timeout_ms: 0 }, ctx) as { content: { type: string; text: string }[] });
+    expect(prefixOk.matched).toBe(true);
+
+    const containsOk = parseJson(await waitFor.execute({ condition: { url_contains: "status=ok" }, timeout_ms: 0 }, ctx) as { content: { type: string; text: string }[] });
+    expect(containsOk.matched).toBe(true);
+
+    const textOk = parseJson(await waitFor.execute({ condition: { target: { selector: "#status" }, text: "저장 완료" }, timeout_ms: 0 }, ctx) as { content: { type: string; text: string }[] });
+    expect(textOk.matched).toBe(true);
+
+    const textContainsOk = parseJson(await waitFor.execute({ condition: { target: { selector: "#status" }, text_contains: "완료" }, timeout_ms: 0 }, ctx) as { content: { type: string; text: string }[] });
+    expect(textContainsOk.matched).toBe(true);
+
+    statusText = "갱신 중...";
+    const textMiss = parseJson(await waitFor.execute({ condition: { target: { selector: "#status" }, text_contains: "저장 완료" }, timeout_ms: 0 }, ctx) as { content: { type: string; text: string }[] });
+    expect(textMiss.matched).toBe(false);
+
+    const mixed = await waitFor.execute({ condition: { url_prefix: "http://127.0.0.1", target: { selector: "#status" } }, timeout_ms: 0 }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
+    expect(mixed.isError).toBe(true);
+    expect(parseJson(mixed).error).toBe("browser_condition_invalid");
+  });
+
+  it("A1 + A3: merges same-origin iframe AX trees (skipping cross-origin), annotates interactive rows, and distinguishes >5 row candidates with row context", async () => {
+    // 1. 8-row ambiguous table -> distinguishable: true with row context and verifiable refs
+    const eightRows = Array.from({ length: 8 }, (_, idx) => ({
+      role: "button",
+      name: "승인",
+      selector: "button.approve",
+      visible: true,
+      region: "승인 목록",
+      row: `REQ-10${idx + 1} · 결제 승인`,
+      backendNodeId: 500 + idx,
+    }));
+    const finalized = finalizeAmbiguousCandidates(eightRows, (_id, i) => `ref_c8_${i + 1}`, { totalMatches: 8 });
+    expect(finalized.truncated).toBe(false);
+    expect(finalized.distinguishable).toBe(true);
+    expect(finalized.candidates[6]).toEqual({
+      role: "button",
+      name: "승인",
+      selector: "button.approve",
+      visible: true,
+      region: "승인 목록",
+      row: "REQ-107 · 결제 승인",
+      ref: "ref_c8_7",
+    });
+
+    // 2. readPage stitches same-origin iframe AX tree, skips cross-origin iframe, and attaches row="..." in interactive mode
+    const desktop = createV3StubDesktop((method, params) => {
+      if (method === "Page.getFrameTree") {
+        return {
+          frameTree: {
+            frame: { id: "main", url: "http://127.0.0.1:4123/v3-nested", securityOrigin: "http://127.0.0.1:4123" },
+            childFrames: [
+              { frame: { id: "child-same", url: "http://127.0.0.1:4123/embed", securityOrigin: "http://127.0.0.1:4123" } },
+              { frame: { id: "child-xorigin", url: "https://external.example/ad", securityOrigin: "https://external.example" } },
+            ],
+          },
+        };
+      }
+      if (method === "DOM.getFrameOwner" && params.frameId === "child-same") {
+        return { backendNodeId: 77 };
+      }
+      if (method === "Accessibility.getFullAXTree" && !params.frameId) {
+        return {
+          nodes: [
+            { nodeId: "1", role: { value: "RootWebArea" }, name: { value: "승인" }, childIds: ["2", "6"] },
+            { nodeId: "2", role: { value: "row" }, parentId: "1", childIds: ["3", "4", "5"] },
+            { nodeId: "3", role: { value: "cell" }, name: { value: "REQ-107" }, parentId: "2" },
+            { nodeId: "4", role: { value: "cell" }, name: { value: "결제 승인" }, parentId: "2" },
+            { nodeId: "5", role: { value: "button" }, name: { value: "승인" }, parentId: "2", backendDOMNodeId: 107 },
+            { nodeId: "6", role: { value: "Iframe" }, name: { value: "embed" }, parentId: "1", backendDOMNodeId: 77 },
+          ],
+        };
+      }
+      if (method === "Accessibility.getFullAXTree" && params.frameId === "child-same") {
+        return {
+          nodes: [
+            { nodeId: "1", role: { value: "RootWebArea" }, name: { value: "Embed" }, childIds: ["2"] },
+            { nodeId: "2", role: { value: "button" }, name: { value: "프레임 제출" }, parentId: "1", backendDOMNodeId: 901 },
+          ],
+        };
+      }
+      return undefined;
+    });
+    const service = new BrowserService({
+      desktop: desktop as unknown as DesktopEngine,
+      enabled: () => true,
+      availability: () => ({ available: true, reason: null, host: "local" }),
+      defaultProfile: { read: () => null, write: () => undefined },
+      log: () => undefined,
+    });
+    try {
+      const tab = await service.createTab(OBJECTIVE, null, "agent", { show: true });
+      const page = await service.readPage(OBJECTIVE, { tabId: tab.id, filter: "interactive" });
+      expect(page.text).toContain('- button "승인" [ref_');
+      expect(page.text).toContain('row="REQ-107 · 결제 승인"');
+      expect(page.text).toContain('- button "프레임 제출" [ref_');
+      // Cross-origin frame was never queried
+      expect(desktop.cdpCalls.some((c) => c.method === "Accessibility.getFullAXTree" && c.params.frameId === "child-xorigin")).toBe(false);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it("F1: omits sideEffects (0 bytes) on clean actions and attaches openedTabIds, failedRequests, and consoleErrors when present", async () => {
+    let nextSideEffects: Record<string, unknown> | undefined = undefined;
+    const service = makeBaseService({
+      targetRef: async () => "ref_btn",
+      clickRef: async () => ({ dispatched: true, x: 10, y: 20, button: "left", clickCount: 1, ref: "ref_btn", hit: null, note: null }),
+      formInput: async () => "set",
+      captureSideEffectBaseline: () => ({ tabIds: new Set(["tab-1"]), consoleErrors: 0, existingRequestIds: new Set(), existingFailedIds: new Set() }),
+      collectSideEffects: async () => nextSideEffects,
+    });
+    const specs = createBrowserToolSpecs({ service: service as never, screenshots: {} as never });
+    const act = specs.find((s) => s.id === "act")!;
+    const formInput = specs.find((s) => s.id === "form_input")!;
+    const ctx = { sessionLabel: OBJECTIVE, signal: new AbortController().signal } as never;
+
+    const cleanAct = parseJson(await act.execute({ action: "click", target: { selector: "#ok" } }, ctx) as { content: { type: string; text: string }[] });
+    expect("sideEffects" in cleanAct).toBe(false);
+
+    const cleanForm = parseJson(await formInput.execute({ ref: "ref_btn", value: "hello" }, ctx) as { content: { type: string; text: string }[] });
+    expect("sideEffects" in cleanForm).toBe(false);
+
+    nextSideEffects = {
+      openedTabIds: ["tab-2"],
+      failedRequests: [{ method: "POST", status: 500, path: "/api/fail-save", requestId: "req-9" }],
+      consoleErrors: 1,
+    };
+    const dirtyAct = parseJson(await act.execute({ action: "click", target: { selector: "#fail" } }, ctx) as { content: { type: string; text: string }[] });
+    expect(dirtyAct.sideEffects).toEqual(nextSideEffects);
+  });
+
+  it("Fix #1, #2, #5, and C3 host: prefetches response bodies, reassigns currentTabId on close, skips rAF stall for in-view clickRef, and supports per-participant stop", async () => {
+    let bodyReads = 0;
+    let liveBodyEvicted = false;
+    const desktop = createV3StubDesktop((method, params) => {
+      if (method === "Network.getResponseBody" && params.requestId === "req-500-unread") {
+        throw new Error("Network.getResponseBody: No data found for resource with given identifier");
+      }
+      if (method === "Network.getResponseBody" && params.requestId === "req-500") {
+        bodyReads += 1;
+        if (liveBodyEvicted) throw new Error("No data found for resource with given identifier");
+        return { body: '{"error":"save_failed"}', base64Encoded: false };
+      }
+      if (method === "DOM.resolveNode") return { object: { objectId: "obj-fast" } };
+      if (method === "Runtime.callFunctionOn") {
+        const fn = String(params.functionDeclaration ?? "");
+        if (fn.includes("inView")) return { result: { value: { connected: true, scrolled: false, hasBox: true } } };
+        if (fn.includes("elementFromPoint")) return { result: { value: { ok: true, x: 50, y: 60, disabled: false, hit: { tag: "button", id: "go", text: "Go", disabled: false, selector: "button#go" } } } };
+      }
+      return undefined;
+    });
+    const service = new BrowserService({
+      desktop: desktop as unknown as DesktopEngine,
+      enabled: () => true,
+      availability: () => ({ available: true, reason: null, host: "local" }),
+      defaultProfile: { read: () => null, write: () => undefined },
+      log: () => undefined,
+      actorLabel: (id) => (id === "part-a" ? "실측 A" : id === "part-b" ? "실측 B" : ""),
+    });
+    try {
+      const callerA = { participantId: "part-a", spaceId: "commodore:c1", ownerId: "obj-a" };
+      const callerB = { participantId: "part-b", spaceId: "commodore:c1", ownerId: "obj-b" };
+      const tab1 = await service.createTab(OBJECTIVE, null, "agent", { caller: callerA });
+      const tab2 = await service.createTab(OBJECTIVE, null, "agent", { caller: callerA });
+
+      // Fix #1: Network.loadingFinished prefetches 500 body before Chromium evicts it
+      desktop.emit({ method: "Network.requestWillBeSent", params: { requestId: "req-500", loaderId: "L1", request: { method: "POST", url: "http://127.0.0.1/api/fail" }, type: "Fetch" }, sessionId: tab2.id ? `view-v3-2` : "" });
+      desktop.emit({ method: "Network.responseReceived", params: { requestId: "req-500", response: { status: 500, mimeType: "application/json" } }, sessionId: "view-v3-2" });
+      desktop.emit({ method: "Network.loadingFinished", params: { requestId: "req-500", encodedDataLength: 24 }, sessionId: "view-v3-2" });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      liveBodyEvicted = true;
+      const body = await service.responseBody(OBJECTIVE, "req-500", tab2.id);
+      expect(body).toEqual({ body: '{"error":"save_failed"}', base64: false, truncated: false });
+      expect(bodyReads).toBe(1);
+
+      // Fix #1 (unconsumed fetch stream): returns structured browser_response_body_unavailable instead of browser_tool_failed
+      desktop.emit({ method: "Network.requestWillBeSent", params: { requestId: "req-500-unread", loaderId: "L1", request: { method: "POST", url: "http://127.0.0.1/api/unread" }, type: "Fetch" }, sessionId: "view-v3-2" });
+      desktop.emit({ method: "Network.responseReceived", params: { requestId: "req-500-unread", response: { status: 500, mimeType: "application/json" } }, sessionId: "view-v3-2" });
+      await expect(service.responseBody(OBJECTIVE, "req-500-unread", tab2.id)).rejects.toMatchObject({
+        code: "browser_response_body_unavailable",
+      });
+
+      // Fix #5: in-view clickRef skips stableBoxCenter (0 DOM.getBoxModel / rAF calls)
+      // and pipelines [mouseMoved, mousePressed, mouseReleased] via a single dispatchMany batch.
+      const opTab2 = (service as unknown as { objectiveRecords: Map<string, { tabs: Map<string, { refs: Map<string, number> }> }> }).objectiveRecords.get(OBJECTIVE)!.tabs.get(tab2.id)!;
+      opTab2.refs.set("ref_fast", 42);
+      desktop.cdpCalls.length = 0;
+      desktop.dispatchBatches.length = 0;
+      const clicked = await service.clickRef(OBJECTIVE, "ref_fast", {}, tab2.id);
+      expect(clicked.dispatched).toBe(true);
+      expect(desktop.cdpCalls.some((c) => c.method === "DOM.getBoxModel")).toBe(false);
+      expect(desktop.dispatchBatches).toHaveLength(1);
+      expect(desktop.dispatchBatches[0]!.map((c) => c.params.type)).toEqual(["mouseMoved", "mousePressed", "mouseReleased"]);
+
+      // Fix #2: closing callerA's current tab (tab2) reassigns currentTabId to remaining tab in same space (not null)
+      expect(service.currentTabOf(OBJECTIVE, callerA.participantId)).toBe(tab2.id);
+      await service.closeTab(OBJECTIVE, tab2.id);
+      expect(service.currentTabOf(OBJECTIVE, callerA.participantId)).toBe(tab1.id);
+
+      const tabB = await service.createTab(OBJECTIVE, null, "agent", { caller: callerB });
+
+      // C3 host: parallel operators in same space -> activeParticipantId + activeOperators + individual stop
+      let abortedA = false;
+      let abortedB = false;
+      let releaseB!: () => void;
+      const callA = service.agentCall(OBJECTIVE, undefined, async (sig) => {
+        service.beginActiveAction(OBJECTIVE, callerA, "act", tab1.id, "click A");
+        await new Promise<void>((resolve) => { sig.addEventListener("abort", () => { abortedA = true; resolve(); }, { once: true }); });
+      }, callerA);
+      const callB = service.agentCall(OBJECTIVE, undefined, async (sig) => {
+        service.beginActiveAction(OBJECTIVE, callerB, "act", tabB.id, "click B");
+        await new Promise<void>((resolve) => {
+          releaseB = resolve;
+          sig.addEventListener("abort", () => { abortedB = true; resolve(); }, { once: true });
+        });
+      }, callerB);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+
+      const beforeStop = service.state(OBJECTIVE);
+      const spaceBefore = beforeStop.spaces.find((s) => s.id === "commodore:c1")!;
+      expect(spaceBefore.activeOperators?.map((o) => o.participantId).sort()).toEqual(["part-a", "part-b"]);
+      expect(beforeStop.tabs.find((t) => t.id === tab1.id)?.activeParticipantId).toBe("part-a");
+      expect(beforeStop.tabs.find((t) => t.id === tabB.id)?.activeParticipantId).toBe("part-b");
+
+      const serialABefore = service.interruptSerial(OBJECTIVE, "part-a");
+      const serialBBefore = service.interruptSerial(OBJECTIVE, "part-b");
+      service.setControl(OBJECTIVE, "commodore:c1", "stop", undefined, undefined, "part-a");
+      await expect(callA).rejects.toThrow(/browser_call_interrupted/);
+
+      expect(abortedA).toBe(true);
+      expect(abortedB).toBe(false);
+      expect(service.interruptSerial(OBJECTIVE, "part-a")).toBe(serialABefore + 1);
+      expect(service.interruptSerial(OBJECTIVE, "part-b")).toBe(serialBBefore);
+
+      const afterStop = service.state(OBJECTIVE);
+      const spaceAfter = afterStop.spaces.find((s) => s.id === "commodore:c1")!;
+      expect(spaceAfter.driving).toBe(true);
+      expect(spaceAfter.activeOperators?.map((o) => o.participantId)).toEqual(["part-b"]);
+      expect(afterStop.tabs.find((t) => t.id === tab1.id)?.activeParticipantId).toBeUndefined();
+      expect(afterStop.tabs.find((t) => t.id === tab1.id)?.activeActor).toBeUndefined();
+      expect(afterStop.tabs.find((t) => t.id === tabB.id)?.activeParticipantId).toBe("part-b");
+
+      releaseB();
+      await callB;
+    } finally {
+      await service.dispose();
+    }
   });
 });

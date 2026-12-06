@@ -404,6 +404,15 @@ describe("remote desktop browser control", () => {
       expect(cleanups).toEqual(["stage-1", "stage-2", "stage-3"]);
       service.setControl(BROWSER_GLOBAL_ID, "default", "return");
       await vi.waitFor(() => { expect(cleanups).toEqual(["stage-1", "stage-2", "stage-3", "stage-4"]); });
+
+      // 5) 핸드오프 요청 참가자를 개별 중지(stop + participantId)해 제어권이 해제될 때도 정리된다.
+      const handoffAbort = new AbortController();
+      const handoffPending = service.handoff(BROWSER_GLOBAL_ID, caller, { action: "request", reason: "Upload document", timeoutMs: 30_000 }, handoffAbort.signal);
+      await service.answerFileChooser(BROWSER_GLOBAL_ID, { chooserId: openChooser(13), tabId: agentTab.id, action: "choose", files: [file] });
+      expect(cleanups).toEqual(["stage-1", "stage-2", "stage-3", "stage-4"]);
+      service.setControl(BROWSER_GLOBAL_ID, "default", "stop", undefined, undefined, caller.participantId);
+      await handoffPending;
+      await vi.waitFor(() => { expect(cleanups).toEqual(["stage-1", "stage-2", "stage-3", "stage-4", "stage-5"]); });
     } finally {
       clearInterval(autoRelay);
     }

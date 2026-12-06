@@ -329,11 +329,12 @@ export function createPageSlot(
         popups: popupHost,
         chromePool: options.chromePool ?? null,
         onPageAreaElement,
+        waitForDockPaint: true,
         remoteFrames,
       });
 
-      const initialTarget = currentPageArea ?? host;
-      lastSentBounds = measureElementBounds(initialTarget);
+      // Attach the surface, but leave the native view parked until chrome reports its page area.
+      lastSentBounds = currentPageArea ? measureElementBounds(currentPageArea) : null;
       attachedSent = true;
       void bridge.pages.attach({
         connectionId: surface.connectionId,

@@ -92,7 +92,7 @@ function summarizeActionLabel(tool: string, args: Record<string, any>): string {
     }
     case "computer": return `${String(args.action ?? "computer")}${args.ref ? ` ${String(args.ref)}` : ""}`;
     case "form_input": return `form_input ${String(args.ref ?? "")}`;
-    case "wait_for": return args.condition?.url ? `wait_for url` : `wait_for ${String(args.condition?.state ?? "condition")}`;
+    case "wait_for": return args.condition?.url || args.condition?.url_prefix || args.condition?.url_contains ? `wait_for url` : `wait_for ${String(args.condition?.state ?? (args.condition?.text !== undefined || args.condition?.text_contains !== undefined ? "text" : "condition"))}`;
     case "observe": return args.target ? "observe element" : "observe page";
     case "read_page": return "read_page";
     case "find": return `find "${String(args.query ?? "").slice(0, 32)}"`;
@@ -208,7 +208,7 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     },
     additionalProperties: false,
   };
-  const conditionSchema = { type: "object", properties: { target: targetSchema, state: { type: "string", enum: ["visible", "hidden", "enabled", "disabled", "checked", "unchecked"] }, attribute: { type: "string" }, equals: { type: "string" }, value: { type: "string" }, url: { type: "string" } }, additionalProperties: false };
+  const conditionSchema = { type: "object", properties: { target: targetSchema, state: { type: "string", enum: ["visible", "hidden", "enabled", "disabled", "checked", "unchecked"] }, attribute: { type: "string" }, equals: { type: "string" }, value: { type: "string" }, text: { type: "string", description: "Exact trimmed text content match on target." }, text_contains: { type: "string", description: "Substring match on target text content." }, url: { type: "string", description: "Exact URL match." }, url_prefix: { type: "string", description: "URL prefix match (startsWith)." }, url_contains: { type: "string", description: "URL substring match (includes)." } }, additionalProperties: false };
   const observation = async (mode: string | undefined, objectiveId: string, tabId: string | null | undefined, signal: AbortSignal, caller?: Caller, options?: { within?: BrowserTarget; maxChars?: number }): Promise<BrowserContent[]> => {
     if (!mode || mode === "none") return [];
     // 입력 이후 관측 실패는 입력 실패가 아니다. 재전송을 유도하지 않는다.
@@ -223,7 +223,7 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     if (args.target) { const ref = await service.targetRef(objectiveId, args.target as BrowserTarget, args.tabId); return text({ ref, ...await service.elementState(objectiveId, ref, args.attributes ?? [], args.tabId) }); }
     return text(await service.readPage(objectiveId, { tabId: args.tabId, within: args.within, filter: args.filter ?? "interactive", maxDepth: args.max_depth, maxChars: args.max_chars }));
   });
-  const waitFor = spec("wait_for", "Wait for a declared URL or element condition without sending input. Exact URL, visible/hidden/enabled/disabled/checked/unchecked, attribute equals, or value. Timeouts return matched=false unless require_match=true (which returns browser_condition_unmet and stops a browser_batch). Does not retry a prior action. Prefer this to sleeps.", {
+  const waitFor = spec("wait_for", "Wait for a declared URL or element condition without sending input. URL supports exact url, url_prefix, or url_contains. Element supports visible/hidden/enabled/disabled/checked/unchecked, attribute equals, value, text, or text_contains. Timeouts return matched=false unless require_match=true (which returns browser_condition_unmet and stops a browser_batch). Does not retry a prior action. Prefer this to sleeps.", {
     type: "object", properties: { condition: conditionSchema, timeout_ms: { type: "integer", minimum: 0, maximum: 30000 }, require_match: { type: "boolean", description: "When true, return an error (browser_condition_unmet) on timeout so browser_batch stops before subsequent steps. Default false." }, tabId: TAB_ID }, required: ["condition"], additionalProperties: false,
   }, "read", async (args, objectiveId, signal) => {
     const result = await waitForBrowser(service, objectiveId, args.condition as BrowserCondition, args.tabId, signal, args.timeout_ms);
@@ -235,13 +235,15 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
   const act = spec("act", "Act on a unique element: click, fill, select, check, uncheck. Use ref from observe/read_page or role/name/selector with optional within. No automatic screenshot. An optional expect checks a postcondition without retrying input; observed success is separate from input dispatch. Optional observe returns snapshot (optionally scoped with observe_within/observe_max_chars) or screenshot after input. Never automatically repeat an action after a postcondition timeout.", {
     type: "object", properties: { action: { type: "string", enum: ["click", "fill", "select", "check", "uncheck"] }, target: targetSchema, value: { type: "string", description: 'Value for fill or select (or "true"/"false" for check/uncheck; booleans and numbers are also accepted).' }, expect: conditionSchema, timeout_ms: { type: "integer", minimum: 0, maximum: 30000 }, observe: { type: "string", enum: ["none", "snapshot", "screenshot"] }, observe_within: scopeSchema, observe_max_chars: { type: "integer", minimum: 200, maximum: 50000, description: "Max chars for post-action snapshot (default 6000)." }, tabId: TAB_ID }, required: ["action", "target"], additionalProperties: false,
   }, "write", async (args, objectiveId, signal, caller) => {
+    const baseline = service.captureSideEffectBaseline?.(objectiveId, caller.spaceId, args.tabId ?? null);
     const dispatch = await actOnBrowser(service, objectiveId, { action: args.action, target: args.target, value: args.value, tabId: args.tabId }, signal);
     let verification: unknown = { requested: false };
     if (args.expect) {
       try { verification = await waitForBrowser(service, objectiveId, args.expect, args.tabId, signal, args.timeout_ms); }
       catch (error) { verification = { matched: false, error: error instanceof Error ? error.message : "unavailable", retryInput: false }; }
     }
-    return { content: [{ type: "text", text: JSON.stringify({ input: dispatch, verification, retryInput: false }) }, ...await observation(args.observe, objectiveId, args.tabId, signal, caller, { within: args.observe_within as BrowserTarget | undefined, maxChars: typeof args.observe_max_chars === "number" ? args.observe_max_chars : undefined })], isError: false };
+    const sideEffects = baseline ? await service.collectSideEffects?.(objectiveId, caller.spaceId, args.tabId ?? null, baseline, signal) : undefined;
+    return { content: [{ type: "text", text: JSON.stringify({ input: dispatch, verification, retryInput: false, ...(sideEffects ? { sideEffects } : {}) }) }, ...await observation(args.observe, objectiveId, args.tabId, signal, caller, { within: args.observe_within as BrowserTarget | undefined, maxChars: typeof args.observe_max_chars === "number" ? args.observe_max_chars : undefined })], isError: false };
   });
   const capture = spec("capture", `Explicit screenshot only. Waits for native pane/layout readiness. Returns ${deps.screenshotDelivery === "inline" ? "an image" : "a local image file"} with actual pixel size, CSS capture area, offset and geometry version. Never infer page-action success from capture. Input coordinates remain viewport CSS pixels.`, {
     type: "object", properties: { tabId: TAB_ID, region: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4 } }, additionalProperties: false,
@@ -276,6 +278,8 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     const tabId = args.tabId ?? null;
     const xy = (value: unknown): { x: number; y: number } => { if (!Array.isArray(value) || value.length !== 2 || !value.every((n) => typeof n === "number" && Number.isFinite(n))) throw new BrowserPolicyError("browser_coordinate_invalid", "coordinate must be [x, y] numbers from the latest screenshot."); return { x: value[0], y: value[1] }; };
     if (args.geometry_version && (args.coordinate || args.start_coordinate) && args.geometry_version !== await service.geometryVersion(objectiveId, tabId)) throw new BrowserPolicyError("browser_viewport_stale", "Viewport changed since capture. Capture again; no input was dispatched.");
+    const trackSideEffects = !["screenshot", "zoom", "wait", "hover", "scroll", "scroll_to"].includes(String(args.action));
+    const baseline = trackSideEffects ? service.captureSideEffectBaseline?.(objectiveId, caller.spaceId, tabId) : undefined;
     let dispatchSummary: string | null = null;
     switch (args.action) {
       case "screenshot": return { content: await screenshotBlock(objectiveId, tabId, signal, undefined, caller), isError: false };
@@ -321,7 +325,8 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
       default: throw new BrowserPolicyError("browser_action_invalid", `Unknown action ${String(args.action)}.`);
     }
     const summary = dispatchSummary ?? `${args.action}: input dispatched. Confirm with the screenshot or page state; do not assume success.`;
-    return { content: [{ type: "text", text: summary }, ...await observation(args.observe, objectiveId, tabId, signal, caller)], isError: false };
+    const sideEffects = baseline ? await service.collectSideEffects?.(objectiveId, caller.spaceId, tabId, baseline, signal) : undefined;
+    return { content: [{ type: "text", text: summary }, ...(sideEffects ? [{ type: "text" as const, text: JSON.stringify({ sideEffects }) }] : []), ...await observation(args.observe, objectiveId, tabId, signal, caller)], isError: false };
   });
 
   const readPage = spec("read_page", "Get an accessibility-tree representation of the page as an indented list. Interactive elements carry observation-scoped ref ids for form_input, computer clicks/scroll_to and find. filter \"interactive\" keeps only buttons/links/inputs. Output is capped (default 50000 chars); pass max_chars to change it.", {
@@ -334,9 +339,14 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
 
   const formInput = spec("form_input", "Set a form control's value by element ref from observe, read_page, or find. Pass \"true\"/\"false\" (or boolean) for checkboxes/radios, option value or text for selects, strings for text inputs and editable areas. Fires input/change events.", {
     type: "object", properties: { ref: { type: "string" }, value: { type: "string", description: 'Value to set: string for text/select, or "true"/"false" for checkboxes/radios (booleans and numbers are also accepted).' }, tabId: TAB_ID }, required: ["ref", "value"], additionalProperties: false,
-  }, "write", async (args, objectiveId) => text({ ref: args.ref, result: await service.formInput(objectiveId, String(args.ref), args.value, args.tabId ?? null) }));
+  }, "write", async (args, objectiveId, signal, caller) => {
+    const baseline = service.captureSideEffectBaseline?.(objectiveId, caller.spaceId, args.tabId ?? null);
+    const result = await service.formInput(objectiveId, String(args.ref), args.value, args.tabId ?? null);
+    const sideEffects = baseline ? await service.collectSideEffects?.(objectiveId, caller.spaceId, args.tabId ?? null, baseline, signal) : undefined;
+    return text({ ref: args.ref, result, ...(sideEffects ? { sideEffects } : {}) });
+  });
 
-  const getPageText = spec("get_page_text", "Extract the visible text of the page (article/main content first, falling back to body), including open Shadow DOM code blocks and slots. Ideal for reading docs and long pages without screenshots.", {
+  const getPageText = spec("get_page_text", "Extract the visible text of the page (article/main content first, falling back to body), including open Shadow DOM and same-origin iframes. Ideal for reading docs and long pages without screenshots.", {
     type: "object", properties: { tabId: TAB_ID }, additionalProperties: false,
   }, "read", async (args, objectiveId) => text(await service.pageText(objectiveId, args.tabId ?? null)));
 

@@ -8,10 +8,13 @@ import {
   deriveAddressBarModel,
   deriveAddressBarOverflowLayout,
   deriveControlHandoffModel,
+  deriveCrossSpaceHandoff,
   deriveEmptyStageModel,
+  deriveSpaceOperators,
   deriveTabStripModel,
   isSafeFaviconSrc,
   isSafeFrameSrc,
+  orderSpaceTileTabs,
   resolveSpaceAvatar,
   splitDisplayUrl,
 } from "./model.js";
@@ -290,12 +293,33 @@ describe("remote frame coordinate mapping, shortcut exclusion, and input coalesc
       }),
     ).toMatchObject({
       availablePx: 356,
-      density: "normal",
+      density: "compact",
       hasCollapsed: false,
+      compactBgChip: false,
     });
 
-    // 2. Narrow Windows single-server pane (960x740 -> 356px pane, 138px trailing cutout -> 218px usable):
-    //    detach and spaces collapse into MoreMenu while back/forward/reload, URL, more (⋮), and close (×) fit cleanly.
+    // V1: Narrow macOS docked pane (356px) with background action chip compresses the chip to `• →`
+    // so URL host width stays readable instead of shrinking to ~56px.
+    expect(
+      deriveAddressBarOverflowLayout({
+        stripWidthPx: 356,
+        leadingPx: 0,
+        trailingPx: 0,
+        showNav: true,
+        showClose: true,
+        showViewMark: false,
+        hasBgChip: true,
+      }),
+    ).toMatchObject({
+      compactBgChip: true,
+      density: "compact",
+      collapseSpaces: false,
+      collapseBackForward: false,
+    });
+
+    // 2. Narrow Windows single-server pane (960x720 -> 356px pane, 138px trailing cutout -> 218px usable):
+    //    V1 collapses detach, spaces, and back/forward into MoreMenu so the URL field retains ~126px
+    //    for domain/port readability instead of clipping to 6 characters.
     expect(
       deriveAddressBarOverflowLayout({
         stripWidthPx: 356,
@@ -310,7 +334,7 @@ describe("remote frame coordinate mapping, shortcut exclusion, and input coalesc
       density: "tight",
       collapseDetach: true,
       collapseSpaces: true,
-      collapseBackForward: false,
+      collapseBackForward: true,
       collapseReload: false,
       hasCollapsed: true,
     });
@@ -354,7 +378,7 @@ describe("remote frame coordinate mapping, shortcut exclusion, and input coalesc
       density: "tight",
       collapseDetach: true,
       collapseSpaces: true,
-      collapseBackForward: false,
+      collapseBackForward: true,
       collapseReload: false,
       hasCollapsed: true,
     });
@@ -371,9 +395,9 @@ describe("remote frame coordinate mapping, shortcut exclusion, and input coalesc
     ).toMatchObject({
       availablePx: 280,
       density: "compact",
-      collapseDetach: false,
+      collapseDetach: true,
       collapseSpaces: false,
-      hasCollapsed: false,
+      hasCollapsed: true,
     });
   });
 
@@ -411,6 +435,50 @@ describe("remote frame coordinate mapping, shortcut exclusion, and input coalesc
     // Sensitive query params must not appear in tooltips.
     expect(stripBefore.tabs[0]!.tooltip).not.toContain("secret=123");
     expect(stripBefore.tabs[2]!.tooltip).not.toContain("token=xyz");
+
+    // C1: cross-space handoff selection & attention-tab pinning, plus C3 space operator merging.
+    const tEn = createChromeTranslator("en");
+    const crossSpaceSnap: ChromeSnapshot = {
+      ...withDups,
+      spaceId: "default",
+      chrome: {
+        ...withDups.chrome!,
+        spaces: [
+          { ...withDups.chrome!.spaces[0]!, id: "default", kind: "default", label: "Default", control: "agent" },
+          {
+            ...withDups.chrome!.spaces[0]!,
+            id: "commodore:ops",
+            kind: "commodore",
+            label: "Ops",
+            control: "user",
+            attention: { reason: "2FA needed", actor: "M3", tabId: "t-4", expiresAt: 10_000 },
+            activeOperators: [{ participantId: "p-1", actor: "Worker A", tabId: "t-1", active: true }],
+          },
+        ],
+        tabs: [
+          { ...withDups.chrome!.tabs[0]!, id: "t-1", spaceId: "commodore:ops", title: "One", activeParticipantId: "p-1", activeActor: "Worker A" },
+          { ...withDups.chrome!.tabs[0]!, id: "t-2", spaceId: "commodore:ops", title: "Two", activeParticipantId: "p-2", activeActor: "Worker B" },
+          { ...withDups.chrome!.tabs[0]!, id: "t-3", spaceId: "commodore:ops", title: "Three" },
+          { ...withDups.chrome!.tabs[0]!, id: "t-4", spaceId: "commodore:ops", title: "Login" },
+        ],
+      },
+    };
+    expect(deriveCrossSpaceHandoff(crossSpaceSnap, tEn)).toMatchObject({
+      spaceId: "commodore:ops",
+      spaceName: "Ops",
+      actor: "M3",
+      targetTabId: "t-4",
+    });
+    expect(orderSpaceTileTabs(crossSpaceSnap.chrome!.tabs, "t-4").map((tab) => tab.id)).toEqual([
+      "t-4",
+      "t-1",
+      "t-2",
+      "t-3",
+    ]);
+    expect(deriveSpaceOperators(crossSpaceSnap.chrome!.spaces[1]!, crossSpaceSnap.chrome!.tabs).map((op) => op.participantId)).toEqual([
+      "p-1",
+      "p-2",
+    ]);
 
     // Handoff detail matches list disambiguator and flags mismatch + same-origin fallback for login requests.
     const handoff = deriveControlHandoffModel(

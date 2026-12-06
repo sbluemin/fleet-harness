@@ -656,4 +656,82 @@ describe("Fleet Browser React chrome (mountBrowserChrome)", () => {
       rectSpy.mockRestore();
     }
   });
+
+  it("renders C1 cross-space handoff banner in docked and detached modes and jumps to the requested tab", () => {
+    const base = buildPreviewSnapshot({
+      mode: "managed",
+      layout: "vertical-pinned",
+      scenario: "active",
+      surfaceMode: "pane",
+      lang: "ko",
+      platform: "darwin",
+      spaceId: "default",
+      activeTabId: "tab-default",
+    });
+    const crossSpaceSnapshot: ChromeSnapshot = {
+      ...base,
+      spaceId: "default",
+      chrome: {
+        ...base.chrome!,
+        activeTabId: "tab-default",
+        spaces: [
+          { ...base.chrome!.spaces[0]!, id: "default", kind: "default", label: "기본", control: "agent", driving: false, agentTabIds: [] },
+          {
+            ...base.chrome!.spaces[0]!,
+            id: "commodore:ops",
+            kind: "commodore",
+            label: "제안3차",
+            control: "user",
+            driving: false,
+            agentTabIds: ["tab-handoff"],
+            attention: {
+              reason: "2FA 로그인",
+              actor: "실측-1",
+              tabId: "tab-handoff",
+              expiresAt: Date.now() + 90_000,
+            },
+          },
+        ],
+        tabs: [
+          { ...base.chrome!.tabs[0]!, id: "tab-default", spaceId: "default", title: "홈" },
+          { ...base.chrome!.tabs[0]!, id: "tab-handoff", spaceId: "commodore:ops", title: "로그인" },
+        ],
+      },
+    };
+
+    // Docked pane mode shows the banner and jumps straight to attention.tabId.
+    const docked = mountHarness(crossSpaceSnapshot);
+    const banner = docked.host.querySelector<HTMLElement>(".fc-handoff-banner")!;
+    expect(banner).not.toBeNull();
+    expect(banner.textContent).toContain("실측-1 · 제안3차");
+    expect(banner.querySelector(".fc-handoff-banner-countdown")).not.toBeNull();
+    act(() => {
+      banner.querySelector<HTMLButtonElement>(".fc-handoff-banner-go")!.click();
+    });
+    expect(docked.actions.selectTab).toHaveBeenCalledWith({
+      surface: crossSpaceSnapshot.surface,
+      tabId: "tab-handoff",
+    });
+    docked.unmountNow();
+
+    // Detached window mode also shows the banner and falls back to selectSpace when the space has no tabs.
+    const detachedNoTabs: ChromeSnapshot = {
+      ...crossSpaceSnapshot,
+      mode: "window",
+      chrome: {
+        ...crossSpaceSnapshot.chrome!,
+        tabs: [crossSpaceSnapshot.chrome!.tabs[0]!],
+      },
+    };
+    const detached = mountHarness(detachedNoTabs);
+    const detachedBanner = detached.host.querySelector<HTMLElement>(".fc-handoff-banner")!;
+    expect(detachedBanner).not.toBeNull();
+    act(() => {
+      detachedBanner.querySelector<HTMLButtonElement>(".fc-handoff-banner-go")!.click();
+    });
+    expect(detached.actions.selectSpace).toHaveBeenCalledWith({
+      surface: detachedNoTabs.surface,
+      spaceId: "commodore:ops",
+    });
+  });
 });

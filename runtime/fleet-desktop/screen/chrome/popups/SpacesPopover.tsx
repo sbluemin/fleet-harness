@@ -21,7 +21,19 @@ import { resolveDuplicateTabNumbers } from "@fleet-console/protocol/desktop/brow
 import type { ChromeBridgeClient, ChromeSnapshot } from "../../../bridge/chrome.js";
 import { AgentGlyph, GlobeGlyph, HomeGlyph } from "../icons.js";
 import type { ChromeTranslator } from "../messages.js";
-import { hostOf, isSafeFaviconSrc, resolveSpaceAvatar, spaceHue, spaceName, tabCountLabel } from "../model.js";
+import {
+  deriveSpaceOperators,
+  hostOf,
+  isChromeViewLocked,
+  isSafeFaviconSrc,
+  operatorHue,
+  operatorInitial,
+  orderSpaceTileTabs,
+  resolveSpaceAvatar,
+  spaceHue,
+  spaceName,
+  tabCountLabel,
+} from "../model.js";
 import { SpaceAvatar } from "../SpaceAvatar.js";
 import { ChromePopupPortal } from "./ChromePopupPortal.js";
 import type { ViewportRect } from "./geometry.js";
@@ -66,6 +78,7 @@ export function SpacesPopover({
   const gridRef = useRef<HTMLDivElement | null>(null);
   const currentTileRef = useRef<HTMLButtonElement | null>(null);
   const chrome = state.chrome;
+  const viewLocked = isChromeViewLocked(state.viewOnly);
   const duplicateNumbers = useMemo(
     () => resolveDuplicateTabNumbers(chrome?.tabs ?? []),
     [chrome?.tabs],
@@ -75,10 +88,13 @@ export function SpacesPopover({
     if (!chrome) return [];
     return chrome.spaces
       .map((space) => {
-        const tabs = chrome.tabs.filter((tab) => tab.spaceId === space.id);
+        const rawTabs = chrome.tabs.filter((tab) => tab.spaceId === space.id);
         const current = space.id === state.spaceId;
         const needsYou = space.control === "user";
-        return { space, tabs, current, needsYou };
+        const attentionTabId = needsYou ? (space.attention?.tabId ?? null) : null;
+        const tabs = orderSpaceTileTabs(rawTabs, attentionTabId);
+        const operators = space.kind === "commodore" ? deriveSpaceOperators(space, rawTabs) : [];
+        return { space, tabs, current, needsYou, attentionTabId, operators };
       })
       .filter(({ space, tabs, current, needsYou }) => {
         if (space.kind === "commodore" && tabs.length === 0 && !current && !space.driving && !needsYou) {
@@ -156,7 +172,7 @@ export function SpacesPopover({
           </div>
 
           <div ref={gridRef} className="fc-spaces-grid" role="list" onKeyDown={handleGridKeyDown}>
-            {tiles.map(({ space, tabs, current, needsYou }) => {
+            {tiles.map(({ space, tabs, current, needsYou, attentionTabId, operators }) => {
               const name = spaceName(t, space);
               const avatar = resolveSpaceAvatar(space);
               const count = tabCountLabel(t, tabs.length);
@@ -215,6 +231,43 @@ export function SpacesPopover({
                       </span>
                     </button>
 
+                    {operators.length > 0 && (
+                      <div className="fc-tile-operators">
+                        {operators.map((op) => (
+                          <div key={op.participantId} className="fc-tile-operator-row">
+                            <span
+                              className="fc-tile-operator-chip"
+                              style={{ "--fc-op-hue": String(operatorHue(op.participantId)) } as CSSProperties}
+                            >
+                              <span className="fc-tab-operator-avatar" aria-hidden="true">
+                                {operatorInitial(op.actor)}
+                              </span>
+                              <span className="fc-tile-operator-name">{op.actor}</span>
+                            </span>
+                            {!viewLocked && (
+                              <button
+                                className="fc-tile-operator-stop"
+                                type="button"
+                                disabled={disabled || state.busy}
+                                aria-label={t("spaces.stopOperatorAria", { actor: op.actor })}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  void actions.setControl({
+                                    surface: state.surface,
+                                    control: "stop",
+                                    participantId: op.participantId,
+                                    spaceId: space.id,
+                                  });
+                                }}
+                              >
+                                {t("spaces.stopOperator")}
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
                     {tabs.length > 0 && (
                       <div className="fc-tile-tabs">
                         {tabs.slice(0, TILE_TABS_LIMIT).map((tab) => {
@@ -223,23 +276,73 @@ export function SpacesPopover({
                           const disambiguator = dupNum !== undefined ? t("tab.disambiguator", { n: String(dupNum) }) : null;
                           const host = hostOf(tab.url);
                           const tipHost = host && host !== tabTitle ? ` — ${host}` : "";
+                          const isAttentionTab = attentionTabId !== null && tab.id === attentionTabId;
+                          const tabOperator =
+                            tab.activeActor
+                              ? {
+                                  actor: tab.activeActor,
+                                  participantId:
+                                    tab.activeParticipantId
+                                    ?? operators.find((op) => op.tabId === tab.id)?.participantId
+                                    ?? null,
+                                }
+                              : null;
                           return (
-                            <button
+                            <div
                               key={tab.id}
-                              type="button"
-                              className="fc-tile-tab-row"
-                              disabled={disabled}
-                              title={`${tabTitle}${disambiguator ? ` · ${disambiguator}` : ""}${tipHost}`}
-                              onClick={() => {
-                                void actions.selectTab({ surface: state.surface, tabId: tab.id });
-                                onClose();
-                              }}
+                              className={`fc-tile-tab-item${isAttentionTab ? " is-attention" : ""}`}
                             >
-                              <TileFavicon src={tab.favicon} />
-                              <span className="fc-tile-tab-title">{tabTitle}</span>
-                              {disambiguator && <span className="fc-tab-disambiguator">{disambiguator}</span>}
-                              <span className="fc-tile-tab-go" aria-hidden="true">→</span>
-                            </button>
+                              <button
+                                type="button"
+                                className={`fc-tile-tab-row${isAttentionTab ? " is-attention" : ""}`}
+                                disabled={disabled}
+                                title={`${tabTitle}${disambiguator ? ` · ${disambiguator}` : ""}${tipHost}`}
+                                onClick={() => {
+                                  void actions.selectTab({ surface: state.surface, tabId: tab.id });
+                                  onClose();
+                                }}
+                              >
+                                <TileFavicon src={tab.favicon} />
+                                <span className="fc-tile-tab-title">{tabTitle}</span>
+                                {isAttentionTab && (
+                                  <span className="fc-tile-tab-attention">{t("spaces.status.needsYou")}</span>
+                                )}
+                                {tabOperator && (
+                                  <span
+                                    className="fc-tile-tab-actor"
+                                    style={{ "--fc-op-hue": String(operatorHue(tabOperator.participantId ?? tabOperator.actor)) } as CSSProperties}
+                                    title={t("tab.workingBy", { actor: tabOperator.actor })}
+                                  >
+                                    <span className="fc-tab-operator-avatar" aria-hidden="true">
+                                      {operatorInitial(tabOperator.actor)}
+                                    </span>
+                                    <span className="fc-tile-tab-actor-name">{tabOperator.actor}</span>
+                                  </span>
+                                )}
+                                {disambiguator && <span className="fc-tab-disambiguator">{disambiguator}</span>}
+                                <span className="fc-tile-tab-go" aria-hidden="true">→</span>
+                              </button>
+                              {tabOperator?.participantId && !viewLocked && (
+                                <button
+                                  className="fc-tile-tab-stop"
+                                  type="button"
+                                  disabled={disabled || state.busy}
+                                  title={t("spaces.stopOperatorAria", { actor: tabOperator.actor })}
+                                  aria-label={t("spaces.stopOperatorAria", { actor: tabOperator.actor })}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    void actions.setControl({
+                                      surface: state.surface,
+                                      control: "stop",
+                                      participantId: tabOperator.participantId!,
+                                      spaceId: space.id,
+                                    });
+                                  }}
+                                >
+                                  {t("spaces.stopOperator")}
+                                </button>
+                              )}
+                            </div>
                           );
                         })}
                         {tabs.length > TILE_TABS_LIMIT && (

@@ -16,6 +16,7 @@ import {
 
 import type { ChromeBridgeClient, ChromeSnapshot } from "../../../bridge/chrome.js";
 import {
+  AgentGlyph,
   PinGlyph,
   PlusGlyph,
   PointerGlyph,
@@ -34,6 +35,7 @@ export interface TabsContextMenuProps {
   readonly t: ChromeTranslator;
   readonly actions: ChromeBridgeClient;
   readonly at: { readonly x: number; readonly y: number };
+  readonly tabId?: string;
   readonly returnFocusTo?: RefObject<HTMLElement | null>;
   readonly onClose: () => void;
 }
@@ -43,6 +45,7 @@ export function TabsContextMenu({
   t,
   actions,
   at,
+  tabId,
   returnFocusTo,
   onClose,
 }: TabsContextMenuProps): ReactElement {
@@ -57,6 +60,24 @@ export function TabsContextMenu({
   const ready = state.chrome !== null && state.chrome.available && !state.busy;
   const horizontal = state.orientation === "horizontal";
 
+  const targetTab = tabId ? (state.chrome?.tabs.find((candidate) => candidate.id === tabId) ?? null) : null;
+  const targetSpace = targetTab
+    ? (state.chrome?.spaces.find((candidate) => candidate.id === targetTab.spaceId) ?? null)
+    : null;
+  const matchedOperator = targetTab && targetSpace?.activeOperators
+    ? (targetSpace.activeOperators.find((op) => op.tabId === targetTab.id) ?? null)
+    : null;
+  const stopParticipantId = targetTab?.activeParticipantId ?? matchedOperator?.participantId ?? null;
+  const stopActor = targetTab?.activeActor ?? matchedOperator?.actor ?? null;
+  const stopTarget =
+    !viewLocked && targetTab && stopParticipantId && stopActor
+      ? {
+          participantId: stopParticipantId,
+          actor: stopActor,
+          spaceId: targetTab.spaceId,
+        }
+      : null;
+
   useLayoutEffect(() => {
     const el = menuRef.current;
     if (!el) return;
@@ -70,7 +91,7 @@ export function TabsContextMenu({
     } else {
       setPos({ left: at.x, top: at.y });
     }
-  }, [poolCtx, at.x, at.y, horizontal, state.pinned, state.autoExpand, viewLocked]);
+  }, [poolCtx, at.x, at.y, horizontal, state.pinned, state.autoExpand, viewLocked, stopTarget?.participantId]);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     const el = menuRef.current;
@@ -124,6 +145,34 @@ export function TabsContextMenu({
         }}
         onKeyDown={handleKeyDown}
       >
+        {stopTarget && (
+          <>
+            <button
+              className="fc-menu-item is-danger"
+              type="button"
+              role="menuitem"
+              disabled={!ready}
+              onClick={() => {
+                void actions.setControl({
+                  surface: state.surface,
+                  control: "stop",
+                  participantId: stopTarget.participantId,
+                  spaceId: stopTarget.spaceId,
+                });
+                onClose();
+              }}
+            >
+              <span className="fc-menu-glyph">
+                <AgentGlyph size={14} />
+              </span>
+              <span className="fc-menu-body">
+                <strong>{t("tabsMenu.stopAgent", { actor: stopTarget.actor })}</strong>
+              </span>
+            </button>
+            <div className="fc-menu-sep" role="separator" />
+          </>
+        )}
+
         {!viewLocked && (
           <>
             <button

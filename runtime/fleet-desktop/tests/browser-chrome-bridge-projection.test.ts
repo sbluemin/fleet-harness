@@ -430,6 +430,8 @@ describe("ChromeSnapshotPublisher", () => {
           loading: false,
           canGoBack: false,
           canGoForward: false,
+          activeActor: "Worker A",
+          activeParticipantId: "part-1",
           displayNumber: 71,
           ...({ strayTabSecret: "drop-me" } as Record<string, unknown>),
         } as DesktopBrowserChrome["tabs"][number],
@@ -452,6 +454,15 @@ describe("ChromeSnapshotPublisher", () => {
             sameSiteOtherTabCount: 2,
             ...({ strayCookie: "session=secret" } as Record<string, unknown>),
           } as NonNullable<DesktopBrowserChrome["spaces"][number]["attention"]>,
+          activeOperators: [
+            {
+              participantId: "part-1",
+              actor: "Worker A",
+              tabId: "tab-1",
+              active: true,
+              ...({ strayOpSecret: "drop-me" } as Record<string, unknown>),
+            } as NonNullable<DesktopBrowserChrome["spaces"][number]["activeOperators"]>[number],
+          ],
         },
       ],
     });
@@ -475,6 +486,10 @@ describe("ChromeSnapshotPublisher", () => {
     });
 
     expect(localSnap.chrome?.tabs[0]?.displayNumber).toBe(71);
+    expect(localSnap.chrome?.tabs[0]?.activeParticipantId).toBe("part-1");
+    expect(localSnap.chrome?.spaces[0]?.activeOperators).toEqual([
+      { participantId: "part-1", actor: "Worker A", tabId: "tab-1", active: true },
+    ]);
     expect(localSnap.chrome?.spaces[0]?.attention?.kind).toBe("login");
     expect(localSnap.chrome?.spaces[0]?.attention?.sameSiteOtherTabCount).toBe(2);
     expect(localSnap.control?.attention?.kind).toBe("login");

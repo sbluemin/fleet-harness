@@ -769,6 +769,21 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
       const surface = authorize("setControl", args.surface, caller);
       if (surface.kind === "view-only") return;
       const held = surface.control;
+      if (args.control === "stop" && (args.participantId !== undefined || args.spaceId !== undefined)) {
+        const spaceId = args.spaceId ?? held?.spaceId ?? surface.spaceId;
+        if (!spaceId) return;
+        await runObjectivePost(
+          surface,
+          "control",
+          {
+            spaceId,
+            action: "stop",
+            ...(args.participantId !== undefined ? { participantId: args.participantId } : {}),
+          },
+          { quiet: true },
+        );
+        return;
+      }
       if (
         !held
         || (args.control === "take" && held.holder !== "agent")
@@ -780,7 +795,7 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
         surface,
         "control",
         {
-          spaceId: held.spaceId,
+          spaceId: args.spaceId ?? held.spaceId,
           action: args.control,
           ...(args.control === "extend" && args.extendMs !== undefined ? { extendMs: args.extendMs } : {}),
           ...(args.control === "return" && args.outcome !== undefined ? { outcome: args.outcome } : {}),

@@ -26,6 +26,7 @@ import type {
   DesktopBrowserActiveAction,
   DesktopBrowserChromeSpace,
   DesktopBrowserChromeTab,
+  DesktopBrowserSpaceOperator,
   DesktopBrowserTabViewport,
 } from "../../bridge/chrome.js";
 import type { ChromeTranslator } from "./messages.js";
@@ -70,6 +71,17 @@ export function spaceHue(id: string): number {
 
 export function spaceInitial(name: string): string {
   return Array.from(name)[0] ?? "";
+}
+
+/** Deterministic mini-avatar initial for an operating agent's display name. */
+export function operatorInitial(actor: string): string {
+  const trimmed = actor.trim();
+  return Array.from(trimmed)[0]?.toUpperCase() ?? "A";
+}
+
+/** Deterministic hue in [0, 359] for an operating agent's badge. */
+export function operatorHue(key: string): number {
+  return spaceHue(key);
 }
 
 export interface ResolvedSpaceAvatar {
@@ -202,6 +214,8 @@ export interface AddressBarOverflowLayout {
   readonly collapseBackForward: boolean;
   /** True when reload (`↻`) is also collapsed into `⋮` (`MoreMenu`) and URL shrinks freely. */
   readonly collapseReload: boolean;
+  /** V1: True when the inline background-action chip compresses to a minimal `• →` pill to protect URL host width. */
+  readonly compactBgChip: boolean;
   /** True when at least one toolbar control is collapsed into `⋮`. */
   readonly hasCollapsed: boolean;
 }
@@ -222,9 +236,14 @@ export interface AddressBarOverflowInput {
   readonly showNav: boolean;
   readonly showClose: boolean;
   readonly showViewMark: boolean;
-  /** Extra horizontal budget reserved for inline status chips (e.g. background-action / viewport chip). */
+  /** Extra horizontal budget reserved for inline status chips (e.g. viewport chip). */
   readonly extraChipPx?: number;
+  /** V1: True when a background-tab action chip is shown alongside the URL field. */
+  readonly hasBgChip?: boolean;
 }
+
+const BG_CHIP_FULL_PX = 148;
+const BG_CHIP_COMPACT_PX = 44;
 
 const DEFAULT_OVERFLOW_LAYOUT: AddressBarOverflowLayout = {
   availablePx: Number.POSITIVE_INFINITY,
@@ -233,6 +252,7 @@ const DEFAULT_OVERFLOW_LAYOUT: AddressBarOverflowLayout = {
   collapseSpaces: false,
   collapseBackForward: false,
   collapseReload: false,
+  compactBgChip: false,
   hasCollapsed: false,
 };
 
@@ -268,21 +288,28 @@ export function deriveAddressBarOverflowLayout(input: AddressBarOverflowInput): 
   const leading = Math.max(0, input.leadingPx);
   const trailing = Math.max(0, input.trailingPx);
   const extraChip = Math.max(0, input.extraChipPx ?? 0);
-  const availablePx = Math.max(0, input.stripWidthPx - leading - trailing - extraChip);
   const navCount = input.showNav ? 3 : 0;
   const fixedTailCount = 1 /* more */ + (input.showClose ? 1 : 0);
   const allButtons = navCount + 2 /* detach + spaces */ + fixedTailCount;
 
-  // Normal density (30px buttons, 4px gap, 16px horizontal padding, 80px min URL)
+  // Normal density (30px buttons, 4px gap, 16px horizontal padding, 112px min URL)
   const normalNeeded = requiredStripMainWidth({
     iconPx: 30,
     gapPx: 4,
     padTotalPx: 16,
-    urlMinPx: 80,
+    urlMinPx: 112,
     viewMarkMinPx: 84,
     buttonCount: allButtons,
     showViewMark: input.showViewMark,
   });
+
+  // V1: Compress background-action chip to `• →` whenever the full chip would force toolbar
+  // collapse or crowd out the URL host in narrow docked panes (e.g. 960x720).
+  const baseAvailablePx = Math.max(0, input.stripWidthPx - leading - trailing - extraChip);
+  const compactBgChip = Boolean(input.hasBgChip) && baseAvailablePx - BG_CHIP_FULL_PX < normalNeeded;
+  const bgChipPx = input.hasBgChip ? (compactBgChip ? BG_CHIP_COMPACT_PX : BG_CHIP_FULL_PX) : 0;
+  const availablePx = Math.max(0, baseAvailablePx - bgChipPx);
+
   if (availablePx >= normalNeeded) {
     return {
       availablePx,
@@ -291,16 +318,17 @@ export function deriveAddressBarOverflowLayout(input: AddressBarOverflowInput): 
       collapseSpaces: false,
       collapseBackForward: false,
       collapseReload: false,
+      compactBgChip,
       hasCollapsed: false,
     };
   }
 
-  // Compact density (28px buttons, 2px gap, 12px horizontal padding, 72px min URL)
+  // Compact density (28px buttons, 2px gap, 12px horizontal padding, 96px min URL)
   const compactAllNeeded = requiredStripMainWidth({
     iconPx: 28,
     gapPx: 2,
     padTotalPx: 12,
-    urlMinPx: 72,
+    urlMinPx: 96,
     viewMarkMinPx: 72,
     buttonCount: allButtons,
     showViewMark: input.showViewMark,
@@ -313,6 +341,7 @@ export function deriveAddressBarOverflowLayout(input: AddressBarOverflowInput): 
       collapseSpaces: false,
       collapseBackForward: false,
       collapseReload: false,
+      compactBgChip,
       hasCollapsed: false,
     };
   }
@@ -322,7 +351,7 @@ export function deriveAddressBarOverflowLayout(input: AddressBarOverflowInput): 
     iconPx: 28,
     gapPx: 2,
     padTotalPx: 12,
-    urlMinPx: 72,
+    urlMinPx: 96,
     viewMarkMinPx: 72,
     buttonCount: allButtons - 1,
     showViewMark: input.showViewMark,
@@ -335,17 +364,19 @@ export function deriveAddressBarOverflowLayout(input: AddressBarOverflowInput): 
       collapseSpaces: false,
       collapseBackForward: false,
       collapseReload: false,
+      compactBgChip,
       hasCollapsed: true,
     };
   }
 
-  // Tier 2 (tight density: 26px buttons, 2px gap, 8px horizontal padding, 56px min URL):
-  // collapse detach + spaces into `⋮` (covers 356px pane with 138px Windows cutout = 218px usable).
+  // Tier 2 (tight density: 26px buttons, 2px gap, 8px horizontal padding, 116px min URL):
+  // collapse detach + spaces into `⋮` while preserving host readability; narrow Windows
+  // docked panes (356px - 138px = 218px) advance to Tier 3 so the URL field keeps ~126px.
   const tightNoDetachNoSpacesNeeded = requiredStripMainWidth({
     iconPx: 26,
     gapPx: 2,
     padTotalPx: 8,
-    urlMinPx: 56,
+    urlMinPx: 116,
     viewMarkMinPx: 56,
     buttonCount: allButtons - 2,
     showViewMark: input.showViewMark,
@@ -358,11 +389,12 @@ export function deriveAddressBarOverflowLayout(input: AddressBarOverflowInput): 
       collapseSpaces: true,
       collapseBackForward: false,
       collapseReload: false,
+      compactBgChip,
       hasCollapsed: true,
     };
   }
 
-  // Tier 3: also collapse back/forward into `⋮` (covers 320px / 296px pane with 138px cutout).
+  // Tier 3: also collapse back/forward into `⋮` (covers 356px / 320px / 296px pane with 138px cutout).
   if (input.showNav) {
     const tightReloadOnlyNeeded = requiredStripMainWidth({
       iconPx: 26,
@@ -381,6 +413,7 @@ export function deriveAddressBarOverflowLayout(input: AddressBarOverflowInput): 
         collapseSpaces: true,
         collapseBackForward: true,
         collapseReload: false,
+        compactBgChip,
         hasCollapsed: true,
       };
     }
@@ -395,6 +428,7 @@ export function deriveAddressBarOverflowLayout(input: AddressBarOverflowInput): 
     collapseSpaces: true,
     collapseBackForward: input.showNav,
     collapseReload: input.showNav,
+    compactBgChip,
     hasCollapsed: true,
   };
 }
@@ -490,6 +524,12 @@ export interface TabRowModel {
   readonly isAgent: boolean;
   /** C2: Agent currently operating this tab (if known). */
   readonly activeActor: string | null;
+  /** C3: Participant id of the agent currently operating this tab (for individual stop). */
+  readonly activeParticipantId: string | null;
+  /** C3: Mini-avatar initial derived from `activeActor`. */
+  readonly operatorInitial: string;
+  /** C3: Deterministic hue derived from `activeParticipantId ?? activeActor`. */
+  readonly operatorHueDeg: number;
   /** C2: True when an agent is actively performing work in this tab right now. */
   readonly isWorking: boolean;
   readonly closeLocked: boolean;
@@ -536,14 +576,17 @@ export function deriveTabStripModel(
     const isAgent = agentIds.has(tab.id);
     const active = tab.id === chrome?.activeTabId;
     const closeLocked = viewLocked || (agentLocked && (active || isAgent));
+    const operatorMatch = space?.activeOperators?.find((op) => op.tabId === tab.id) ?? null;
+    const activeParticipantId = tab.activeParticipantId ?? operatorMatch?.participantId ?? null;
     const activeActor =
       tab.activeActor
+      || operatorMatch?.actor
       || (space?.activeAction?.tabId === tab.id ? space.activeAction.actor : null)
       || (space?.pointer?.tabId === tab.id && space.pointer.actor ? space.pointer.actor : null)
       || null;
     const isWorking =
       shownDriving
-      && (isAgent || space?.activeAction?.tabId === tab.id || space?.pointer?.tabId === tab.id);
+      && (isAgent || space?.activeAction?.tabId === tab.id || space?.pointer?.tabId === tab.id || operatorMatch?.active === true);
     const disambiguatorSuffix = disambiguator ? ` · ${disambiguator}` : "";
     const actorSuffix = activeActor ? ` · ${t("tab.workingBy", { actor: activeActor })}` : isAgent ? ` · ${t("space.agentTab")}` : "";
     // V1: 민감 URL(쿼리 문자열·토큰)을 노출하지 않도록 툴팁에는 호스트만 적는다.
@@ -559,6 +602,9 @@ export function deriveTabStripModel(
       loading: tab.loading,
       isAgent,
       activeActor,
+      activeParticipantId,
+      operatorInitial: activeActor ? operatorInitial(activeActor) : "",
+      operatorHueDeg: operatorHue(activeParticipantId ?? activeActor ?? tab.id),
       isWorking,
       closeLocked,
       closeTitle: closeLocked && agentLocked ? t("control.locked") : t("closeTab"),
@@ -580,6 +626,90 @@ export function deriveTabStripModel(
     newTabLabel: agentLocked ? t("control.locked") : t("newTab"),
     tabs,
   };
+}
+
+export interface CrossSpaceHandoffModel {
+  readonly spaceId: string;
+  readonly spaceName: string;
+  readonly actor: string | null;
+  readonly reason: string | null;
+  readonly expiresAt: number | null;
+  readonly targetTabId: string | null;
+}
+
+/**
+ * C1: Finds the most urgent cross-space user handoff (`control === "user"` in a space other
+ * than `state.spaceId`) so the browser chrome can display a 1-line jump banner right below
+ * the address bar in both docked and detached windows.
+ */
+export function deriveCrossSpaceHandoff(
+  state: Pick<ChromeSnapshot, "chrome" | "spaceId">,
+  t: ChromeTranslator,
+): CrossSpaceHandoffModel | null {
+  const chrome = state.chrome;
+  if (!chrome) return null;
+  const candidates = chrome.spaces.filter((space) => space.id !== state.spaceId && space.control === "user");
+  if (candidates.length === 0) return null;
+
+  candidates.sort((a, b) => {
+    const aExp = a.attention?.expiresAt ?? Number.POSITIVE_INFINITY;
+    const bExp = b.attention?.expiresAt ?? Number.POSITIVE_INFINITY;
+    return aExp - bExp;
+  });
+
+  const target = candidates[0]!;
+  const spaceTabs = chrome.tabs.filter((tab) => tab.spaceId === target.id);
+  const attentionTabId = target.attention?.tabId;
+  const hasAttentionTab = attentionTabId ? spaceTabs.some((tab) => tab.id === attentionTabId) : false;
+  const targetTabId = hasAttentionTab ? attentionTabId! : (spaceTabs[0]?.id ?? null);
+
+  return {
+    spaceId: target.id,
+    spaceName: spaceName(t, target),
+    actor: target.attention?.actor?.trim() || null,
+    reason: target.attention?.reason?.trim() || null,
+    expiresAt: target.attention?.expiresAt ?? null,
+    targetTabId,
+  };
+}
+
+/**
+ * C1: Orders a space's tabs for `SpacesPopover` so that a handoff-attention tab is always
+ * pinned at index 0 (guaranteed visible within `TILE_TABS_LIMIT = 3`).
+ */
+export function orderSpaceTileTabs(
+  tabs: readonly DesktopBrowserChromeTab[],
+  attentionTabId: string | null | undefined,
+): readonly DesktopBrowserChromeTab[] {
+  if (!attentionTabId || tabs.length <= 1) return tabs;
+  const index = tabs.findIndex((tab) => tab.id === attentionTabId);
+  if (index <= 0) return tabs;
+  return [tabs[index]!, ...tabs.slice(0, index), ...tabs.slice(index + 1)];
+}
+
+/**
+ * C3: Collects deduplicated active operators for a commodore space tile from `space.activeOperators`
+ * plus any tab-level `activeParticipantId` / `activeActor` metadata.
+ */
+export function deriveSpaceOperators(
+  space: DesktopBrowserChromeSpace,
+  tabs: readonly DesktopBrowserChromeTab[],
+): readonly DesktopBrowserSpaceOperator[] {
+  const byId = new Map<string, DesktopBrowserSpaceOperator>();
+  for (const op of space.activeOperators ?? []) {
+    byId.set(op.participantId, op);
+  }
+  for (const tab of tabs) {
+    if (tab.activeParticipantId && tab.activeActor && !byId.has(tab.activeParticipantId)) {
+      byId.set(tab.activeParticipantId, {
+        participantId: tab.activeParticipantId,
+        actor: tab.activeActor,
+        tabId: tab.id,
+        active: true,
+      });
+    }
+  }
+  return [...byId.values()];
 }
 
 export interface ControlHandoffModel {

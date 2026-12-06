@@ -173,7 +173,8 @@ describe("Chrome ControlGuard and Toast over @fleet-console/ui/popup-layer", () 
     expect(pill.textContent).toContain("Clicking");
     expect(pill.textContent).not.toContain("click #submit");
 
-    // Take over button emits control: "take".
+    // Take over button emits control: "take" and agent mode NEVER renders a minimize toggle.
+    expect(pill.querySelector(".fc-guard-button.is-minimize")).toBeNull();
     const buttons = pill.querySelectorAll<HTMLButtonElement>(".fc-guard-button");
     act(() => buttons[0]!.click());
     expect(actions.setControl).toHaveBeenCalledWith({ surface: base.surface, control: "take" });
@@ -237,7 +238,7 @@ describe("Chrome ControlGuard and Toast over @fleet-console/ui/popup-layer", () 
     expect(detailsBtn.getAttribute("aria-expanded")).toBe("false");
     expect(userPill.querySelector(".fc-guard-details")).toBeNull();
 
-    // C2: extend, completed return, incomplete return, stop.
+    // C2: extend, completed return, incomplete return, stop, and slim-bar minimize toggle.
     act(() => userPill.querySelector<HTMLButtonElement>(".fc-guard-button.is-extend")!.click());
     expect(actions.setControl).toHaveBeenCalledWith({ surface: base.surface, control: "extend", extendMs: 120_000 });
     act(() => userPill.querySelector<HTMLButtonElement>(".fc-guard-button.is-return-primary")!.click());
@@ -246,6 +247,21 @@ describe("Chrome ControlGuard and Toast over @fleet-console/ui/popup-layer", () 
     expect(actions.setControl).toHaveBeenCalledWith({ surface: base.surface, control: "return", outcome: "incomplete" });
     act(() => userPill.querySelector<HTMLButtonElement>(".fc-guard-button.is-stop")!.click());
     expect(actions.setControl).toHaveBeenCalledWith({ surface: base.surface, control: "stop" });
+
+    // C2: Minimize user handoff card to 1-line slim bar (countdown + Done & return + Expand) and restore.
+    const minBtn = userPill.querySelector<HTMLButtonElement>(".fc-guard-button.is-minimize")!;
+    expect(minBtn).not.toBeNull();
+    act(() => minBtn.click());
+    expect(userPill.classList.contains("is-minimized")).toBe(true);
+    expect(userPill.querySelector(".fc-guard-countdown")).not.toBeNull();
+    expect(userPill.querySelector(".fc-guard-button.is-return-primary")).not.toBeNull();
+    const expandBtn = userPill.querySelector<HTMLButtonElement>(".fc-guard-button.is-expand")!;
+    expect(expandBtn).not.toBeNull();
+    act(() => userPill.querySelector<HTMLButtonElement>(".fc-guard-button.is-return-primary")!.click());
+    expect(actions.setControl).toHaveBeenLastCalledWith({ surface: base.surface, control: "return", outcome: "completed" });
+    act(() => expandBtn.click());
+    expect(userPill.classList.contains("is-minimized")).toBe(false);
+    expect(userPill.querySelector(".fc-guard-header")).not.toBeNull();
 
     // C1: when displayed tab differs from requested tab, "View requested tab" appears and switches only on click.
     renderWith({

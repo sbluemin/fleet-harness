@@ -820,7 +820,17 @@ describe("PopupLayerSlot, PageSlot, FontSlot, and UpdateSlot", () => {
     globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
 
     const host = document.createElement("div");
+    host.getBoundingClientRect = () => new DOMRect(20, 30, 800, 600);
     document.body.appendChild(host);
+    let present!: (element: Element) => void;
+    vi.stubGlobal("PerformanceObserver", class {
+      static supportedEntryTypes = ["element"];
+      constructor(callback: (list: { getEntries(): unknown[] }) => void) {
+        present = (element) => callback({ getEntries: () => [{ identifier: element.getAttribute("elementtiming"), element }] });
+      }
+      observe() {}
+      disconnect() {}
+    });
     const { slot, dispose } = createPageSlot(fake.bridge, {
       popups: popups.slot,
       requestAnimationFrame: (cb) => {
@@ -834,6 +844,10 @@ describe("PopupLayerSlot, PageSlot, FontSlot, and UpdateSlot", () => {
       let detach: (() => void) | null = null;
       await act(async () => {
         detach = slot.attach({ connectionId: "home", surfaceId: "primary" }, host);
+        // React hasn't committed the page area yet; the host also contains the address bar and tabs.
+        expect(fake.calls.find((c) => c.action === "pages.attach")?.args).toEqual({
+          connectionId: "home", surfaceId: "primary", bounds: null,
+        });
         await flushMicrotasks();
       });
 
@@ -855,6 +869,10 @@ describe("PopupLayerSlot, PageSlot, FontSlot, and UpdateSlot", () => {
       });
       for (const cb of resizeCallbacks) cb();
 
+      const chromeGlyph = host.querySelector(".fc-close-view")!;
+      present(chromeGlyph.cloneNode(true) as Element); // Not this attachment's painted chrome.
+      expect(fake.calls.filter((c) => c.action === "pages.setBounds")).toHaveLength(0);
+      present(chromeGlyph);
       const setBoundsCalls = fake.calls.filter((c) => c.action === "pages.setBounds");
       expect(setBoundsCalls.at(-1)?.args).toEqual({
         connectionId: "home",
@@ -881,6 +899,7 @@ describe("PopupLayerSlot, PageSlot, FontSlot, and UpdateSlot", () => {
       popups.dispose();
       host.remove();
       globalThis.ResizeObserver = OriginalResizeObserver;
+      vi.unstubAllGlobals();
     }
   });
 });

@@ -191,6 +191,34 @@ describe("chrome bridge contract", () => {
         pngBase64: "",
       }),
     ).toBeNull();
+    // C3: setControl accepts optional participantId (stop only) and spaceId.
+    expect(
+      validateChromeBridgeCall("chrome.setControl", {
+        surface,
+        control: "stop",
+        participantId: "member:abc_1-2.3",
+        spaceId: "commodore:cmd-1",
+      })?.args,
+    ).toEqual({
+      surface,
+      control: "stop",
+      participantId: "member:abc_1-2.3",
+      spaceId: "commodore:cmd-1",
+    });
+    expect(
+      validateChromeBridgeCall("chrome.setControl", {
+        surface,
+        control: "take",
+        participantId: "member:abc",
+      }),
+    ).toBeNull();
+    expect(
+      validateChromeBridgeCall("chrome.setControl", {
+        surface,
+        control: "stop",
+        participantId: "bad id with spaces",
+      }),
+    ).toBeNull();
   });
 
 const stripComments = (source: string): string =>

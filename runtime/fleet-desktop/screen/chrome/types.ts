@@ -19,7 +19,7 @@ export type ChromePopoverRequest =
   | { readonly kind: "menu" }
   | { readonly kind: "spaces" }
   | { readonly kind: "suggestions"; readonly query: string }
-  | { readonly kind: "tabs-menu"; readonly x: number; readonly y: number }
+  | { readonly kind: "tabs-menu"; readonly x: number; readonly y: number; readonly tabId?: string }
   | { readonly kind: "rail-flyout" };
 
 /** Local modal dialogs and full-page overlays initiated from chrome controls. */
@@ -28,6 +28,8 @@ export type ChromeLocalModalRequest =
   | { readonly kind: "clear-profile" }
   | { readonly kind: "import-chrome"; readonly sources: ChromeImportSources }
   | { readonly kind: "annotate" };
+
+export const DOCK_CHROME_PAINT = "fleet-dock-chrome";
 
 /**
  * Dependency bundle passed to `mountBrowserChrome(host, deps)`.
@@ -48,6 +50,8 @@ export interface MountBrowserChromeDeps {
    * `screen/slots/**` observes this element and forwards its viewport-relative bounds via `pages.setBounds`.
    */
   readonly onPageAreaElement: (element: HTMLElement | null) => void;
+  /** A docked native view must not cover the previous screen before the new chrome is presented. */
+  readonly waitForDockPaint?: boolean;
   /** Optional remote frame stream source for view-only / remote-control modes. */
   readonly remoteFrames?: RemoteFrameSource | null;
   /** Optional observer hook for popover state changes (useful in tests and preview). */
