@@ -10,7 +10,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 
 import { readConsoleLockFile } from "@fleet-console/lifecycle";
-import { DESKTOP_BROWSER_OWNER_HEADER } from "@fleet-console/protocol/desktop";
+import {
+  DESKTOP_BROWSER_OWNER_HEADER,
+  DESKTOP_DEVELOPMENT_ENV,
+  DESKTOP_OWNER_ID_ENV,
+  DESKTOP_OWNER_KIND_ENV,
+  DESKTOP_PROTOCOL_VERSION,
+  DESKTOP_PROTOCOL_VERSION_ENV,
+  DESKTOP_RESOURCE_ROOT_ENV,
+} from "@fleet-console/protocol/desktop";
 import { BROWSER_GLOBAL_ID } from "@fleet-console/protocol/features/browser/shared/browser-id";
 import {
   REMOTE_STREAM_MAX_MEDIA_PAYLOAD_BYTES,
@@ -333,6 +341,101 @@ describe("RemoteStreamHub core scheduling, negotiation, backpressure, and recove
     });
     expect(latestFor("win-b")).toMatchObject({ mode: "jpeg", fallbackReason: "decoder-error", viewerCount: 1 });
   });
+
+  it("stops an open publisher immediately when manager proof is revoked and purges epochs, caches, and demands on revocation or replacement", () => {
+    const demandHistory: Array<{ targetId: string; viewerCount: number }> = [];
+    const hub = new RemoteStreamHub();
+    hub.registerAdapter({
+      channel: "computer-use",
+      authorizeViewer: (_v, id) => ({ ok: true, publisherTargetId: id }),
+      authorizePublisher: (_p, id) => ({ ok: true, viewerTargetId: id }),
+      onTargetDemandChanged: (targetId, demand) => demandHistory.push({ targetId, viewerCount: demand.viewerCount }),
+    });
+
+    // 1. Live proof revocation on an already-open publisher socket.
+    let managerProofLive = true;
+    const pub1 = new MockStreamSocket();
+    hub.attachPublisher(pub1, {
+      publisherId: "pub-1",
+      authorizedChannels: new Set(["computer-use"]),
+      isLive: () => managerProofLive,
+    });
+    pub1.receive(hello({ codecs: ["h264"], jpeg: true }));
+
+    const viewer = new MockStreamSocket();
+    hub.attachViewer(viewer, viewerContext({ viewerId: "v-1", sessionHandle: "s-1" }));
+    viewer.receive(hello({ codecs: ["h264"], jpeg: true }));
+    viewer.receive({ kind: "control", message: { type: "subscribe", channel: "computer-use", targetId: "win-1" } });
+
+    pub1.receive(decoderConfig("computer-use", "win-1", 5, "h264"));
+    pub1.receive(videoChunk("computer-use", "win-1", 1, "key", 5, "h264"));
+    expect(hub.hasCachedMedia("computer-use", "win-1")).toBe(true);
+    expect(hub.targetViewerCount("computer-use", "win-1")).toBe(1);
+
+    // Proof is revoked; the open publisher attempts to emit another frame -> must be rejected, socket closed, and all state purged.
+    managerProofLive = false;
+    const viewerSentBefore = viewer.sent.length;
+    pub1.receive(videoChunk("computer-use", "win-1", 2, "delta", 5, "h264"));
+
+    expect(pub1.readyState).toBe(3);
+    expect(pub1.closedCode).toBe(1008);
+    expect(pub1.closedReason).toBe("publisher_revoked");
+    expect(hub.hasCachedMedia("computer-use", "win-1")).toBe(false);
+    expect(hub.targetViewerCount("computer-use", "win-1")).toBe(0);
+    expect(demandHistory.at(-1)).toEqual({ targetId: "win-1", viewerCount: 0 });
+    expect(viewer.sent.slice(viewerSentBefore)).toEqual([
+      {
+        kind: "control",
+        message: {
+          type: "stream-state",
+          channel: "computer-use",
+          targetId: "win-1",
+          streamEpoch: 5,
+          mode: "h264",
+          status: "ended",
+          reason: "publisher-disconnected",
+        },
+      },
+    ]);
+
+    // 2. Publisher replacement / supersede purges prior epoch (5), cached media, viewer subscriptions, and demands so new publisher starts cleanly at epoch 1.
+    const pub2 = new MockStreamSocket();
+    hub.attachPublisher(pub2, { publisherId: "pub-2", authorizedChannels: new Set(["computer-use"]), isLive: () => true });
+    pub2.receive(hello({ codecs: ["h264"], jpeg: true }));
+    viewer.receive({ kind: "control", message: { type: "subscribe", channel: "computer-use", targetId: "win-1" } });
+    pub2.receive(decoderConfig("computer-use", "win-1", 5, "h264"));
+    pub2.receive(videoChunk("computer-use", "win-1", 1, "key", 5, "h264"));
+    expect(hub.hasCachedMedia("computer-use", "win-1")).toBe(true);
+
+    const pub3 = new MockStreamSocket();
+    hub.attachPublisher(pub3, { publisherId: "pub-3", authorizedChannels: new Set(["computer-use"]), isLive: () => true });
+    expect(pub2.readyState).toBe(3);
+    expect(pub2.closedCode).toBe(1000);
+    expect(pub2.closedReason).toBe("superseded");
+    expect(hub.hasCachedMedia("computer-use", "win-1")).toBe(false);
+    expect(hub.targetViewerCount("computer-use", "win-1")).toBe(0);
+    expect(demandHistory.at(-1)).toEqual({ targetId: "win-1", viewerCount: 0 });
+    expect(controlMessages(viewer).at(-1)).toMatchObject({
+      type: "stream-state",
+      channel: "computer-use",
+      targetId: "win-1",
+      status: "ended",
+      reason: "superseded",
+    });
+
+    // Late frames from superseded pub2 are ignored, while pub3 starts fresh at streamEpoch = 1.
+    pub2.receive(videoChunk("computer-use", "win-1", 2, "delta", 5, "h264"));
+    expect(hub.hasCachedMedia("computer-use", "win-1")).toBe(false);
+
+    pub3.receive(hello({ codecs: ["h264"], jpeg: true }));
+    viewer.receive({ kind: "control", message: { type: "subscribe", channel: "computer-use", targetId: "win-1" } });
+    pub3.receive(decoderConfig("computer-use", "win-1", 1, "h264"));
+    pub3.receive(videoChunk("computer-use", "win-1", 1, "key", 1, "h264"));
+    const lastVideo = [...viewer.sent]
+      .reverse()
+      .find((p): p is Extract<RemoteStreamPacket, { readonly kind: "video-chunk" }> => p.kind === "video-chunk");
+    expect(lastVideo?.header).toMatchObject({ targetId: "win-1", streamEpoch: 1, seq: 1, chunkType: "key" });
+  });
 });
 
 describe("Browser and Computer Use host adapters", () => {
@@ -514,7 +617,10 @@ describe("Remote stream WS wire transport (4 MiB payload + header/envelope) and 
       }),
       resolveViewerUpgradeBinding: () => ({ audience: "remote", sessionHandle: "s-4m" }),
       requestLifetime: () => ({ isLive: () => true, touch: () => true }),
-      authorizePublisherUpgrade: () => new Set<RemoteStreamChannel>(["computer-use"]),
+      authorizePublisherUpgrade: () => ({
+        authorizedChannels: new Set<RemoteStreamChannel>(["computer-use"]),
+        isLive: () => true,
+      }),
       writeJson: (res, status, body) => {
         res.writeHead(status, { "Content-Type": "application/json" });
         res.end(JSON.stringify(body));
@@ -645,6 +751,15 @@ describe("Remote stream WS wire transport (4 MiB payload + header/envelope) and 
       }),
     );
 
+    const ownerId = "desktop-manager-test-1";
+    const consolePackageRoot = path.resolve(import.meta.dirname, "../../fleet-console");
+    vi.stubEnv(DESKTOP_DEVELOPMENT_ENV, "1");
+    vi.stubEnv(DESKTOP_PROTOCOL_VERSION_ENV, String(DESKTOP_PROTOCOL_VERSION));
+    vi.stubEnv(DESKTOP_OWNER_KIND_ENV, "desktop");
+    vi.stubEnv(DESKTOP_OWNER_ID_ENV, ownerId);
+    vi.stubEnv(DESKTOP_RESOURCE_ROOT_ENV, consolePackageRoot);
+    cleanupFns.push(() => { vi.unstubAllEnvs(); });
+
     const server: ConsoleServer = createConsoleServer({
       port: 0,
       version: "test",
@@ -732,19 +847,54 @@ describe("Remote stream WS wire transport (4 MiB payload + header/envelope) and 
       Cookie: full.cookie,
     })).rejects.toThrow();
 
-    // 4. Remote listener NEVER admits publisher WS upgrade (not even with lock-token).
+    // 4. Remote listener NEVER admits publisher WS upgrade (not even with valid lock-token + owner proof).
     await expect(openTlsWs(`wss://${remoteHost}:${remotePort}${REMOTE_STREAM_PUBLISHER_WS_PATH}`, {
       Origin: remoteOrigin,
       Cookie: full.cookie,
       Authorization: `Bearer ${lock.token}`,
-      [DESKTOP_BROWSER_OWNER_HEADER]: "manager",
+      [DESKTOP_BROWSER_OWNER_HEADER]: ownerId,
     })).rejects.toThrow();
 
-    // 5. Loopback non-Desktop client cannot open publisher WS.
-    await expect(openLoopbackWs(`${loopbackOrigin.replace("http://", "ws://")}${REMOTE_STREAM_PUBLISHER_WS_PATH}`, {
+    // 5. Loopback publisher WS requires managed lock-token + owner proof:
+    //    both non-Desktop browser AND loopback Desktop renderer (exact Origin + Electron UA, no lock proof)
+    //    AND Sec-Fetch-Site requests are rejected.
+    const loopbackWsBase = loopbackOrigin.replace("http://", "ws://");
+    await expect(openLoopbackWs(`${loopbackWsBase}${REMOTE_STREAM_PUBLISHER_WS_PATH}`, {
       Origin: loopbackOrigin,
       "User-Agent": "Chrome/140",
     })).rejects.toThrow();
+    await expect(openLoopbackWs(`${loopbackWsBase}${REMOTE_STREAM_PUBLISHER_WS_PATH}`, {
+      Origin: loopbackOrigin,
+      "User-Agent": "Electron/42",
+    })).rejects.toThrow();
+    await expect(openLoopbackWs(`${loopbackWsBase}${REMOTE_STREAM_PUBLISHER_WS_PATH}`, {
+      Authorization: `Bearer ${lock.token}`,
+      [DESKTOP_BROWSER_OWNER_HEADER]: ownerId,
+      "Sec-Fetch-Site": "same-origin",
+    })).rejects.toThrow();
+    await expect(openLoopbackWs(`${loopbackWsBase}${REMOTE_STREAM_PUBLISHER_WS_PATH}`, {
+      Authorization: `Bearer ${lock.token}`,
+      [DESKTOP_BROWSER_OWNER_HEADER]: "wrong-owner",
+    })).rejects.toThrow();
+
+    // 5b. Managing Desktop main process with lock-token + owner proof connects cleanly and completes hello/hello-ack.
+    const mgrPubWs = await openLoopbackWs(`${loopbackWsBase}${REMOTE_STREAM_PUBLISHER_WS_PATH}`, {
+      Authorization: `Bearer ${lock.token}`,
+      [DESKTOP_BROWSER_OWNER_HEADER]: ownerId,
+    });
+    cleanupFns.push(() => mgrPubWs.close());
+    const mgrInbox: RemoteStreamPacket[] = [];
+    mgrPubWs.on("message", (data) => {
+      const decoded = decodeRemoteStreamPacket(Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer));
+      if (decoded.ok) mgrInbox.push(decoded.packet);
+    });
+    mgrPubWs.send(encodeRemoteStreamPacket(hello({ codecs: ["h264", "vp9"], jpeg: true })));
+    await vi.waitFor(() => {
+      expect(mgrInbox).toContainEqual({
+        kind: "control",
+        message: { type: "hello-ack", version: REMOTE_STREAM_PROTOCOL_VERSION, capabilities: { codecs: ["h264", "vp9"], jpeg: true } },
+      });
+    });
 
     // 6. Monitoring opens viewer WS with a fresh ticket: computer-use is rejected (preview_full_only),
     //    browser subscribe passes viewer authorization (only reports browser_unavailable since no managing Desktop attached).

@@ -1818,10 +1818,19 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     },
     requestLifetime,
     authorizePublisherUpgrade: (req) => {
-      if (!isLoopbackListener(req)) return null;
-      if (managerGate(req) === "ok") return new Set<RemoteStreamChannel>(["browser", "computer-use"]);
-      if (isExactConsoleOrigin(req) && clientKindOf(req) === "desktop") return new Set<RemoteStreamChannel>(["computer-use"]);
-      return null;
+      if (!isLoopbackListener(req) || managerGate(req) !== "ok") return null;
+      const expectedToken = lockHandle?.payload.token;
+      const expectedOwner = desktop?.owner.id;
+      if (!expectedToken || !expectedOwner) return null;
+      return {
+        authorizedChannels: new Set<RemoteStreamChannel>(["browser", "computer-use"]),
+        isLive: () =>
+          desktop !== null
+          && desktop.owner.kind === "desktop"
+          && desktop.owner.id === expectedOwner
+          && lockHandle !== null
+          && lockHandle.payload.token === expectedToken,
+      };
     },
     writeJson,
   });
@@ -2403,6 +2412,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     server = null;
     loopbackServer = null;
     lockHandle = null;
+    remoteStreamHub.revokePublishers("publisher-disconnected");
     activeLockFile = null;
     activeEndpoint = null;
     await Promise.all([
@@ -3137,6 +3147,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     server = null;
     loopbackServer = null;
     lockHandle = null;
+    remoteStreamHub.revokePublishers("publisher-disconnected");
     activeLockFile = null;
     activeEndpoint = null;
     objectiveRecordArchive.dispose();

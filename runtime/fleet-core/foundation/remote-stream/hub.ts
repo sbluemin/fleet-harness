@@ -159,21 +159,33 @@ export class RemoteStreamHub {
     };
 
     const replaced = new Set<PublisherConn>();
+    const supersededChannels = new Set<RemoteStreamChannel>();
     for (const channel of context.authorizedChannels) {
       const previous = this.#publishersByChannel.get(channel);
       if (previous && previous !== conn) {
         replaced.add(previous);
+        supersededChannels.add(channel);
+        this.#publishersByChannel.delete(channel);
       }
-      this.#publishersByChannel.set(channel, conn);
     }
 
-    // Close a superseded publisher only if it no longer owns any channel.
+    // Close a superseded publisher immediately so no late frames from it can be processed.
     for (const previous of replaced) {
       const stillOwned = [...this.#publishersByChannel.values()].includes(previous);
       if (!stillOwned && !previous.closed) {
         previous.closed = true;
         this.#closeQuietly(previous.socket, 1000, "superseded");
       }
+    }
+
+    // Purge stale generations, cached frames/configs, viewer subscriptions, and demands on superseded channels
+    // before installing the replacement publisher so it starts from a clean epoch 0 -> 1.
+    for (const channel of supersededChannels) {
+      this.endChannel(channel, "superseded");
+    }
+
+    for (const channel of context.authorizedChannels) {
+      this.#publishersByChannel.set(channel, conn);
     }
 
     socket.on("message", (data, isBinary) => {
@@ -187,9 +199,9 @@ export class RemoteStreamHub {
       this.#detachPublisher(conn);
     });
 
-    // Push current active target demands for channels owned by this publisher.
+    // Push current active target demands for channels that had waiting viewers before any publisher connected.
     for (const slot of this.#slots.values()) {
-      if (context.authorizedChannels.has(slot.channel) && slot.viewers.size > 0) {
+      if (context.authorizedChannels.has(slot.channel) && !supersededChannels.has(slot.channel) && slot.viewers.size > 0) {
         this.#reconcileSlotDemand(slot, { forceDemand: true, requestKeyframe: slot.negotiatedMode !== "jpeg" });
       }
     }
@@ -301,6 +313,17 @@ export class RemoteStreamHub {
     return slot.cachedConfig !== null || slot.cachedKeyframe !== null || slot.cachedJpeg !== null;
   }
 
+  /**
+   * Immediately revoke and close every open publisher socket (for example when manager lock/owner
+   * proof is cleared or rotated) and purge all active epochs, caches, viewer subscriptions, and demands.
+   */
+  revokePublishers(reason: RemoteStreamEndReason = "publisher-disconnected"): void {
+    const publishers = new Set(this.#publishersByChannel.values());
+    for (const pub of publishers) {
+      this.#detachPublisher(pub, 1008, "publisher_revoked", reason);
+    }
+  }
+
   dispose(): void {
     for (const slot of [...this.#slots.values()]) {
       this.#terminateSlot(slot, "publisher-disconnected");
@@ -321,6 +344,7 @@ export class RemoteStreamHub {
   // ---------- Publisher Handling ----------
 
   #handlePublisherMessage(conn: PublisherConn, data: RemoteStreamSocketData, isBinary: boolean): void {
+    if (!this.#ensurePublisherLive(conn)) return;
     if (!isBinary) {
       this.#sendError(conn.socket, "invalid_packet", undefined, undefined, "binary_frame_required");
       return;
@@ -584,7 +608,21 @@ export class RemoteStreamHub {
     }
   }
 
-  #detachPublisher(conn: PublisherConn): void {
+  #ensurePublisherLive(conn: PublisherConn): boolean {
+    if (conn.closed) return false;
+    if (conn.context.isLive && !conn.context.isLive()) {
+      this.#detachPublisher(conn, 1008, "publisher_revoked", "publisher-disconnected");
+      return false;
+    }
+    return true;
+  }
+
+  #detachPublisher(
+    conn: PublisherConn,
+    closeCode?: number,
+    closeReason?: string,
+    endReason: RemoteStreamEndReason = "publisher-disconnected",
+  ): void {
     if (conn.closed) return;
     conn.closed = true;
     const ownedChannels: RemoteStreamChannel[] = [];
@@ -594,9 +632,9 @@ export class RemoteStreamHub {
         ownedChannels.push(channel);
       }
     }
-    this.#closeQuietly(conn.socket);
+    this.#closeQuietly(conn.socket, closeCode, closeReason);
     for (const channel of ownedChannels) {
-      this.endChannel(channel, "publisher-disconnected");
+      this.endChannel(channel, endReason);
     }
   }
 

@@ -36,6 +36,8 @@ export interface RemoteStreamViewerContext {
 export interface RemoteStreamPublisherContext {
   readonly publisherId: string;
   readonly authorizedChannels: ReadonlySet<RemoteStreamChannel>;
+  /** Live check for the publisher's manager proof; returning false revokes the socket and purges its channels. */
+  readonly isLive?: () => boolean;
 }
 
 export type RemoteStreamViewerAuthResult =

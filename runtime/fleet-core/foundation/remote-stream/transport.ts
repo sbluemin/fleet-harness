@@ -54,11 +54,15 @@ export interface RemoteStreamTransportDeps {
   readonly requestLifetime: (req: http.IncomingMessage) => RemoteStreamRequestLifetime;
   /**
    * Authorize a loopback managed Desktop publisher on `GET /api/v1/desktop/remote-stream/ws`.
-   * Returns the set of channels this publisher proof covers, or null to reject the upgrade.
+   * Returns the authorized channels and a live proof check bound to the managed lock/owner,
+   * or null to reject the upgrade.
    */
   readonly authorizePublisherUpgrade: (
     req: http.IncomingMessage,
-  ) => ReadonlySet<RemoteStreamChannel> | null;
+  ) => {
+    readonly authorizedChannels: ReadonlySet<RemoteStreamChannel>;
+    readonly isLive: () => boolean;
+  } | null;
   readonly writeJson: (res: http.ServerResponse, status: number, body: unknown) => void;
   readonly readBodyText?: (req: http.IncomingMessage, maxBytes: number) => Promise<string | null>;
   readonly createWebSocketServer?: (options: {
@@ -227,16 +231,21 @@ export function createRemoteStreamTransport(deps: RemoteStreamTransportDeps): Re
 
   const handlePublisherUpgrade: UpgradeHandler = ({ req, socket, head, pathname }) => {
     if (pathname !== REMOTE_STREAM_PUBLISHER_WS_PATH) return false;
-    const authorizedChannels = deps.authorizePublisherUpgrade(req);
-    if (!authorizedChannels || authorizedChannels.size === 0) {
+    const auth = deps.authorizePublisherUpgrade(req);
+    if (!auth || auth.authorizedChannels.size === 0 || !auth.isLive()) {
       socket.destroy();
       return true;
     }
     const server = getWebSocketServer();
     server.handleUpgrade(req, socket, head, (ws) => {
+      if (!auth.isLive()) {
+        ws.close(1008, "publisher_revoked");
+        return;
+      }
       deps.hub.attachPublisher(ws, {
         publisherId: crypto.randomUUID(),
-        authorizedChannels,
+        authorizedChannels: auth.authorizedChannels,
+        isLive: auth.isLive,
       });
     });
     return true;
