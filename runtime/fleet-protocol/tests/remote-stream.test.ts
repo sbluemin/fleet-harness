@@ -310,6 +310,38 @@ test("receiver session enforces config->key gating, css viewport preservation, a
   state = step.state;
   assertEqual(state.phase, "streaming-video", "recovered on keyframe");
   assertEqual(state.lastSeq, 5, "updated lastSeq");
+
+  // Video pause clears decoder + surface, drops late video chunks, and resumes only after explicit live notice + config + key.
+  step = transitionRemoteStreamSession(state, {
+    type: "stream-state",
+    message: { type: "stream-state", channel: "browser", targetId: "tab-1", streamEpoch: 1, mode: "h264", status: "paused" },
+  });
+  state = step.state;
+  assertEqual(state.paused, true, "video paused");
+  assertEqual(step.actions.map((a) => a.type), ["reset-decoder", "clear-surface"], "video pause resets decoder and clears surface");
+  assertEqual(
+    transitionRemoteStreamSession(state, {
+      type: "video-chunk",
+      header: { channel: "browser", targetId: "tab-1", streamEpoch: 1, seq: 6, codec: "h264", chunkType: "key", timestampUs: 166666, capturedAtMs: 1166, width: 1280, height: 800 },
+      data: SAMPLE_KEY,
+    }).actions.length,
+    0,
+    "video keyframe ignored while paused",
+  );
+  state = transitionRemoteStreamSession(state, {
+    type: "stream-state",
+    message: { type: "stream-state", channel: "browser", targetId: "tab-1", streamEpoch: 1, mode: "h264", status: "live" },
+  }).state;
+  assertEqual(state.paused, false, "video resumed on explicit live notice");
+  assertEqual(state.phase, "awaiting-config", "video awaits config after resume");
+  state = transitionRemoteStreamSession(state, { type: "decoder-config", header: configHeader, description: SAMPLE_AVCC }).state;
+  step = transitionRemoteStreamSession(state, {
+    type: "video-chunk",
+    header: { channel: "browser", targetId: "tab-1", streamEpoch: 1, seq: 6, codec: "h264", chunkType: "key", timestampUs: 166666, capturedAtMs: 1166, width: 1280, height: 800, cssWidth: 640, cssHeight: 400 },
+    data: SAMPLE_KEY,
+  });
+  assertEqual(step.state.phase, "streaming-video", "video resumes on first valid post-resume keyframe");
+  assertEqual(step.actions.length, 1, "decodes resumed keyframe");
 });
 
 test("receiver isolates target switches, drops stale frames on reconnect, and falls back to JPEG on decode failure", () => {
@@ -385,24 +417,57 @@ test("receiver isolates target switches, drops stale frames on reconnect, and fa
     message: { type: "stream-state", channel: "computer-use", targetId: "win-b", streamEpoch: 4, mode: "jpeg", status: "paused" },
   });
   state = step.state;
+  assertEqual(state.paused, true, "paused flag retained");
   assert(step.actions.some((a) => a.type === "clear-surface"), "paused clears stale pixels");
+
+  // While paused (before explicit hub resume), late config/key/JPEG (even higher seq) and async fallback are ignored.
+  for (const duringPause of [
+    { type: "jpeg", header: { channel: "computer-use", targetId: "win-b", streamEpoch: 4, seq: 3, capturedAtMs: 2201, width: 1280, height: 720 }, data: SAMPLE_JPEG },
+    { type: "decoder-config", header: { channel: "computer-use", targetId: "win-b", streamEpoch: 4, codec: "h264", codecString: "avc1.42001f", codedWidth: 1280, codedHeight: 720 }, description: SAMPLE_AVCC },
+    { type: "video-chunk", header: { channel: "computer-use", targetId: "win-b", streamEpoch: 4, seq: 3, codec: "h264", chunkType: "key", timestampUs: 66666, capturedAtMs: 2202, width: 1280, height: 720 }, data: SAMPLE_KEY },
+    { type: "local-fallback", reason: "decoder-init-failed", codec: "h264" },
+  ] as const) {
+    const blocked = transitionRemoteStreamSession(state, duringPause);
+    assertEqual(blocked.state, state, `paused ignores ${duringPause.type}`);
+    assertEqual(blocked.actions.length, 0, `paused emits no actions for ${duringPause.type}`);
+  }
+
+  // Explicit hub resume re-enables media, rejects pre-pause seq, and renders first valid post-resume frame.
+  step = transitionRemoteStreamSession(state, {
+    type: "stream-state",
+    message: { type: "stream-state", channel: "computer-use", targetId: "win-b", streamEpoch: 4, mode: "jpeg", status: "fallback", reason: "decoder-error" },
+  });
+  state = step.state;
+  assertEqual(state.paused, false, "resumed clears paused flag");
   assertEqual(
     transitionRemoteStreamSession(state, {
       type: "jpeg",
-      header: { channel: "computer-use", targetId: "win-b", streamEpoch: 4, seq: 2, capturedAtMs: 2201, width: 1280, height: 720 },
+      header: { channel: "computer-use", targetId: "win-b", streamEpoch: 4, seq: 2, capturedAtMs: 2203, width: 1280, height: 720 },
       data: SAMPLE_JPEG,
     }).actions.length,
     0,
-    "late pre-pause frame ignored",
+    "pre-pause seq rejected after resume",
   );
+  step = transitionRemoteStreamSession(state, {
+    type: "jpeg",
+    header: { channel: "computer-use", targetId: "win-b", streamEpoch: 4, seq: 3, capturedAtMs: 2210, width: 1280, height: 720 },
+    data: SAMPLE_JPEG,
+  });
+  state = step.state;
+  assert(step.actions.some((a) => a.type === "render-jpeg"), "renders first valid JPEG after explicit resume");
 
-  // Legitimate ended(epoch 4) clears surface and refuses resurrection by stream-state, media, or late callback until a fresh subscribe.
+  // Legitimate ended(epoch 4) (including from paused) clears surface and refuses resurrection until fresh subscribe.
+  state = transitionRemoteStreamSession(state, {
+    type: "stream-state",
+    message: { type: "stream-state", channel: "computer-use", targetId: "win-b", streamEpoch: 4, mode: "jpeg", status: "paused" },
+  }).state;
   step = transitionRemoteStreamSession(state, {
     type: "stream-state",
     message: { type: "stream-state", channel: "computer-use", targetId: "win-b", streamEpoch: 4, mode: "jpeg", status: "ended", reason: "sending-disabled" },
   });
   state = step.state;
   assertEqual(state.phase, "ended", "ended state");
+  assertEqual(state.paused, false, "ended clears paused flag");
   assertEqual(state.endReason, "sending-disabled", "end reason");
   assert(step.actions.some((a) => a.type === "clear-surface"), "clears surface on ended");
 
