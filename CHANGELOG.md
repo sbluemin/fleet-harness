@@ -5,6 +5,41 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.331.0] - 2026-12-06
+
+### fleet-console
+
+#### Added
+- Move, resize, and maximize live Fleet Browser preview cards in Commodore chat, with non-overlapping placement for multiple previews and a dedicated button to open the tab in Fleet Browser.
+- Browse completed deliverables, pull request statuses, sealed PNG and Markdown previews, and one-click follow-up adoption in The World's Trophy Hall, with village trophy statues and matching badges in Fleet Gazette and Mailbox.
+- Filter The World's Quest Board by urgent approvals or questions and act on permission prompts inline with clearer diff contrast.
+- View theater Git branch and dirty-change pulses directly inside The World's quick-travel picker with consistent pending counts across HUD, Mailbox, and Standup views.
+
+#### Changed
+- Fleet Browser agents can now read and interact inside same-origin iframes and open Shadow DOM, wait on partial URL or element text matches, distinguish duplicate controls by nearby context, and see immediate post-action side effects such as new tabs, failed requests, and new console errors.
+- Remote Fleet Browser tabs and Computer Use windows now stream video when supported and keep updating with images if video playback fails.
+- Refine The World's lantern arches, flight beacons, winter roof snow, brook bridges, and shoreline feathering for clearer framing and softer night lighting.
+
+#### Fixed
+- Fix routine hub search and 24-hour scheduling, drawer draft loss protection, memory branch labels, and spawn or village-transition camera obstructions in The World.
+
+### fleet-desktop
+
+#### Added
+- Spot when another browser space needs your action from a banner beneath the address bar and jump straight to the requested tab, minimize an active handoff prompt into a slim bar, and stop individual agents operating in parallel from the spaces popover or tab menu.
+- Close the focused Fleet Desktop window with Cmd+W on macOS and Ctrl+W on Windows (keeping Alt+F4).
+- Open the Desktop Companion Attention Queue (`Alt+Shift+A` or from the menu) to work through pending questions, approvals, and handoff reviews across local, remote, and WSL consoles in one place.
+- Customize how Desktop Companion characters stroll along screen edges, interact with one another, yield to the cursor, and leave bottom input space from the companion menu, plus jump straight to enabling it from an interactive feature introduction card.
+- Click attention badges directly to answer questions or inspect blocked objectives, steer or interrupt objectives and consult inside the companion drawer, search the commodore switcher, and start a new objective or recover an errored commodore from companion chat.
+
+#### Changed
+- Narrow docked browser panes compress the background-activity chip before shrinking the URL field, and active tabs show color-coded agent badges so parallel work is easier to tell apart.
+- Distinguish question, permission, handoff, and error badges with distinct icons, show subtle remote-server indicators and selection rings, and keep inactive remote and WSL consoles updating in the background with gentler idle animation.
+
+#### Fixed
+- Docked browser tabs wait for the address bar and tab strip to paint before presenting the page, preventing the first frame from covering browser controls.
+- Sync Console language changes immediately with native Desktop menus, restore the main window when disabling Desktop Companion or turning off The World while hidden, and prevent clipped multi-approval banners, stale nameplates, and macOS hover stalls.
+
 ## [1.330.0] - 2026-12-06
 
 ### fleet-console
