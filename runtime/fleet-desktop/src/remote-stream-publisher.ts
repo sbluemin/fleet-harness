@@ -162,6 +162,14 @@ function defaultGetMediaSourceId(view: WebContentsView, consoleContents: WebCont
   return contents.getMediaSourceId(consoleContents);
 }
 
+function bytesEqual(left: Uint8Array | null, right: Uint8Array): boolean {
+  if (!left || left.byteLength !== right.byteLength) return false;
+  for (let i = 0; i < left.byteLength; i += 1) {
+    if (left[i] !== right[i]) return false;
+  }
+  return true;
+}
+
 type ActiveTargetMode = "idle" | "video" | "jpeg-renderer" | "jpeg-browser-cdp" | "jpeg-computer-still";
 
 interface PublisherTargetSlot {
@@ -171,6 +179,7 @@ interface PublisherTargetSlot {
   readonly targetId: string;
   fsm: RemoteStreamPublisherState;
   seq: number;
+  lastSentJpeg: Uint8Array | null;
   activeMode: ActiveTargetMode;
   waitingBrowserWatch: boolean;
   lastDemand: RemoteStreamTargetDemandMessage | null;
@@ -278,6 +287,7 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
         streamKey: slot.streamKey,
       });
     }
+    slot.lastSentJpeg = null;
     slot.activeMode = "idle";
   };
 
@@ -297,6 +307,7 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
         targetId,
         fsm: createRemoteStreamPublisherState({ channel, targetId }, capabilities),
         seq: 0,
+        lastSentJpeg: null,
         activeMode: "idle",
         waitingBrowserWatch: false,
         lastDemand: null,
@@ -399,24 +410,28 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
             && buf[1] === 0xd8
             && buf[2] === 0xff
           ) {
-            const dims = parseJpegDimensions(buf) ?? { width: 1280, height: 720 };
-            slot.seq += 1;
-            const packet = encodeRemoteStreamPacket({
-              kind: "jpeg",
-              header: {
-                channel: "computer-use",
-                targetId,
-                streamEpoch,
-                seq: slot.seq,
-                capturedAtMs: Math.max(0, Math.round(now())),
-                width: dims.width,
-                height: dims.height,
-              },
-              data: buf,
-            });
-            if (isStillAuthorized()) {
-              connSlot.socket?.send(packet);
-              sent = true;
+            // 정적 화면에서 동일한 스틸 JPEG 가 반복되면 중복 송신을 건너뛰고 유휴 주기로 완화한다.
+            if (!bytesEqual(slot.lastSentJpeg, buf)) {
+              const dims = parseJpegDimensions(buf) ?? { width: 1280, height: 720 };
+              slot.seq += 1;
+              const packet = encodeRemoteStreamPacket({
+                kind: "jpeg",
+                header: {
+                  channel: "computer-use",
+                  targetId,
+                  streamEpoch,
+                  seq: slot.seq,
+                  capturedAtMs: Math.max(0, Math.round(now())),
+                  width: dims.width,
+                  height: dims.height,
+                },
+                data: buf,
+              });
+              if (isStillAuthorized()) {
+                connSlot.socket?.send(packet);
+                slot.lastSentJpeg = buf;
+                sent = true;
+              }
             }
           }
         }
@@ -463,6 +478,7 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
         const jpeg = new Uint8Array(frame.jpeg.buffer, frame.jpeg.byteOffset, frame.jpeg.byteLength);
         if (jpeg.byteLength < 3 || jpeg.byteLength > REMOTE_STREAM_MAX_MEDIA_PAYLOAD_BYTES) return;
         if (jpeg[0] !== 0xff || jpeg[1] !== 0xd8 || jpeg[2] !== 0xff) return;
+        if (bytesEqual(slot.lastSentJpeg, jpeg)) return;
         slot.seq += 1;
         try {
           const packet = encodeRemoteStreamPacket({
@@ -480,7 +496,9 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
             },
             data: jpeg,
           });
-          currentConn.socket.send(packet);
+          if (currentConn.socket.send(packet)) {
+            slot.lastSentJpeg = new Uint8Array(jpeg);
+          }
         } catch {
           // ignore invalid frame metadata
         }
@@ -666,6 +684,7 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
     slot.fsm = state;
     if (state.streamEpoch !== prevEpoch) {
       slot.seq = 0;
+      slot.lastSentJpeg = null;
     }
     executeActions(connSlot, slot, actions);
   };
@@ -686,6 +705,9 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
         if (slot.fsm.status === "ended" && msg.viewerCount > 0) {
           slot.fsm = createRemoteStreamPublisherState({ channel: msg.channel, targetId: msg.targetId }, capabilities, msg.quality);
         }
+        if (msg.viewerCount > slot.fsm.viewerCount || msg.keyframeRequestSeq > slot.fsm.lastKeyframeRequestSeq) {
+          slot.lastSentJpeg = null;
+        }
         slot.lastDemand = msg;
         dispatchFsm(connSlot, slot, { type: "demand", message: msg });
         return;
@@ -693,6 +715,7 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
       case "request-keyframe": {
         const slot = connSlot.targets.get(targetMapKey(msg.channel, msg.targetId));
         if (!slot) return;
+        slot.lastSentJpeg = null;
         dispatchFsm(connSlot, slot, {
           type: "request-keyframe",
           reason: msg.reason,

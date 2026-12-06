@@ -198,15 +198,24 @@ describe("main-process RemoteStreamPublisher & window-policy tab capture guard",
     });
     expect(activeJpegFallback).not.toBeNull();
     const sentBeforeJpeg = sentPackets.length;
+    const browserJpeg = Buffer.from(makeSofJpeg(800, 600));
     activeJpegFallback!.onFrame({
-      jpeg: Buffer.from(makeSofJpeg(800, 600)),
+      jpeg: browserJpeg,
       width: 800,
       height: 600,
       cssWidth: 800,
       cssHeight: 600,
     });
-    const jpegPacket = sentPackets.slice(sentBeforeJpeg).find((p) => p.kind === "jpeg");
-    expect(jpegPacket?.kind).toBe("jpeg");
+    // Identical static JPEG frame must be skipped (deduplicated).
+    activeJpegFallback!.onFrame({
+      jpeg: browserJpeg,
+      width: 800,
+      height: 600,
+      cssWidth: 800,
+      cssHeight: 600,
+    });
+    const jpegPackets = sentPackets.slice(sentBeforeJpeg).filter((p) => p.kind === "jpeg");
+    expect(jpegPackets).toHaveLength(1);
 
     // Closing view stops fallback and emits stream-state ended.
     publisher.onBrowserViewClosed("http://127.0.0.1:41234", "view-1");

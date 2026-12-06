@@ -343,6 +343,46 @@ describe("main-process RemoteFrameHub (D1 FRS1 pass-through remote stream)", () 
     expect(hub.stats().activeStreams).toBe(0);
     expect(hub.stats().cachedTabs).toBe(0);
     expect(hub.stats().cachedBytes).toBe(0);
+
+    // GOP cache integrity: when an intermediate delta overflows maxCachedBytes, never replay a broken delta gap.
+    const smallBudgetHub = createRemoteFrameHub({ maxCachedBytes: 700 });
+    smallBudgetHub.pushPacket(surface, "tab-gap", statePkt.subarray(0));
+    smallBudgetHub.pushPacket(
+      surface,
+      "tab-gap",
+      encodeRemoteStreamPacket({
+        kind: "decoder-config",
+        header: {
+          channel: "browser",
+          targetId: "tab-gap",
+          streamEpoch: 1,
+          codec: "h264",
+          codecString: "avc1.42001f",
+          codedWidth: 640,
+          codedHeight: 480,
+        },
+        description: new Uint8Array(0),
+      }),
+    );
+    smallBudgetHub.pushPacket(surface, "tab-gap", makeVideoChunkPacket("tab-gap", 1, "key", 0x01, 100));
+    smallBudgetHub.pushPacket(surface, "tab-gap", makeVideoChunkPacket("tab-gap", 2, "delta", 0x02, 500)); // overflows 700 -> clears GOP
+    smallBudgetHub.pushPacket(surface, "tab-gap", makeVideoChunkPacket("tab-gap", 3, "delta", 0x03, 20)); // small delta must NOT append onto broken GOP
+    const gapTicket = smallBudgetHub.issueTicket({ surface, tabId: "tab-gap", windowId: "win-main" });
+    const gapRes = smallBudgetHub.handleRequest(new Request(makeStreamUrl(surface, "tab-gap", gapTicket.ticket)), () => ({
+      ok: true,
+      windowId: "win-main",
+    }));
+    const gapReader = gapRes.body!.getReader();
+    const firstGap = await gapReader.read();
+    const decodedGap = decodePacketStream([firstGap.value!]);
+    expect(decodedGap[0]!.kind).toBe("decoder-config");
+    // No broken video-chunk replayed; next keyframe recovers cleanly.
+    smallBudgetHub.pushPacket(surface, "tab-gap", makeVideoChunkPacket("tab-gap", 4, "key", 0x04, 64));
+    const secondGap = await gapReader.read();
+    const decodedKey = decodePacketStream([secondGap.value!]);
+    expect(decodedKey[0]!.kind === "video-chunk" && decodedKey[0]!.header.seq).toBe(4);
+    await gapReader.cancel();
+    smallBudgetHub.dispose();
     hub.dispose();
   });
 

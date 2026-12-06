@@ -40,6 +40,7 @@ const DEFAULT_MAX_CACHED_TABS = 4;
 const DEFAULT_MAX_CACHED_BYTES = 16 * 1024 * 1024;
 const DEFAULT_MAX_SUBSCRIBER_QUEUE_PACKETS = 64;
 const DEFAULT_MAX_SUBSCRIBER_QUEUE_BYTES = 8 * 1024 * 1024;
+const DEFAULT_MAX_CACHED_GOP_PACKETS = 32;
 const SAFE_SEGMENT_RE = /^(?!\.{1,2}$)[A-Za-z0-9._:-]{1,128}$/u;
 const TICKET_RE = /^[A-Za-z0-9_-]{16,128}$/u;
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/u;
@@ -239,6 +240,7 @@ interface CachedTabStream {
   streamEpoch: number | null;
   decoderConfig: Uint8Array | null;
   gop: Uint8Array[];
+  gopTruncated: boolean;
   latestJpeg: Uint8Array | null;
   totalBytes: number;
 }
@@ -279,6 +281,7 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
     64 * 1024,
     Math.floor(deps.maxSubscriberQueueBytes ?? DEFAULT_MAX_SUBSCRIBER_QUEUE_BYTES),
   );
+  const maxCachedGopPackets = Math.max(1, Math.min(DEFAULT_MAX_CACHED_GOP_PACKETS, maxSubscriberQueuePackets - 2));
   const ticketTtlMs = Math.max(100, deps.ticketTtlMs ?? DEFAULT_TICKET_TTL_MS);
   const now = deps.now ?? (() => Date.now());
   const generateTicket = deps.generateTicket ?? (() => randomBytes(24).toString("base64url"));
@@ -350,6 +353,7 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
         streamEpoch: null,
         decoderConfig: null,
         gop: [],
+        gopTruncated: false,
         latestJpeg: null,
         totalBytes: 0,
       };
@@ -361,12 +365,20 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
     if (packet.kind === "control") {
       const msg = packet.message;
       if (msg.type === "subscribed") {
+        if (entry.streamEpoch !== msg.streamEpoch) {
+          entry.streamEpoch = msg.streamEpoch;
+          entry.decoderConfig = null;
+          entry.gop = [];
+          entry.gopTruncated = false;
+          entry.latestJpeg = null;
+        }
         entry.subscribed = copy;
       } else if (msg.type === "stream-state") {
         if (entry.streamEpoch !== msg.streamEpoch) {
           entry.streamEpoch = msg.streamEpoch;
           entry.decoderConfig = null;
           entry.gop = [];
+          entry.gopTruncated = false;
           entry.latestJpeg = null;
         }
         entry.streamState = copy;
@@ -375,6 +387,7 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
       if (entry.streamEpoch !== packet.header.streamEpoch) {
         entry.streamEpoch = packet.header.streamEpoch;
         entry.gop = [];
+        entry.gopTruncated = false;
         entry.latestJpeg = null;
       }
       entry.decoderConfig = copy;
@@ -383,15 +396,21 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
         entry.streamEpoch = packet.header.streamEpoch;
         entry.decoderConfig = null;
         entry.gop = [];
+        entry.gopTruncated = false;
         entry.latestJpeg = null;
       }
       entry.latestJpeg = null;
       if (packet.header.chunkType === "key") {
         entry.gop = [copy];
-      } else if (entry.gop.length > 0) {
+        entry.gopTruncated = false;
+      } else if (!entry.gopTruncated && entry.gop.length > 0) {
         const projected = measureCacheEntry(entry) + copy.byteLength;
-        if (projected <= maxCachedBytes) {
+        if (entry.gop.length < maxCachedGopPackets && projected <= maxCachedBytes) {
           entry.gop.push(copy);
+        } else {
+          // Never keep a partial GOP with missing intermediate deltas; clear so late joiners wait for the next keyframe.
+          entry.gop = [];
+          entry.gopTruncated = true;
         }
       }
     } else if (packet.kind === "jpeg") {
@@ -399,15 +418,20 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
         entry.streamEpoch = packet.header.streamEpoch;
         entry.decoderConfig = null;
         entry.gop = [];
+        entry.gopTruncated = false;
       }
       entry.gop = [];
+      entry.gopTruncated = false;
       entry.latestJpeg = copy;
     }
 
     entry.totalBytes = measureCacheEntry(entry);
     if (entry.totalBytes > maxCachedBytes) {
       // Trim cached media first while keeping control/decoder-config state intact.
-      entry.gop = [];
+      if (entry.gop.length > 0) {
+        entry.gop = [];
+        entry.gopTruncated = true;
+      }
       entry.latestJpeg = null;
       entry.totalBytes = measureCacheEntry(entry);
     }

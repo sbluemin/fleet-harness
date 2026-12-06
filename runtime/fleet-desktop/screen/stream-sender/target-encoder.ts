@@ -302,6 +302,7 @@ export function createTargetStreamEncoder(
   // JPEG fallback encoding guard (single in-flight convertToBlob)
   let jpegEncoding = false;
   let jpegDirty = false;
+  let lastSentJpeg: Uint8Array | null = null;
 
   // MediaStreamTrackProcessor reader
   let reader: ReadableStreamDefaultReader<VideoFrameLike> | null = null;
@@ -559,7 +560,7 @@ export function createTargetStreamEncoder(
     }
   };
 
-  const encodeJpegFromCachedFrame = async (): Promise<void> => {
+  const encodeJpegFromCachedFrame = async (forceSend = false): Promise<void> => {
     if (stopped || start.mode !== "jpeg" || jpegEncoding || !lastFrame) return;
     jpegEncoding = true;
     jpegDirty = false;
@@ -573,6 +574,16 @@ export function createTargetStreamEncoder(
       const profile = REMOTE_STREAM_QUALITY_PROFILES[quality];
       const jpeg = await encodeJpeg(workingFrame, dims.width, dims.height, profile.jpegQuality);
       if (stopped || !jpeg) return;
+      if (
+        !forceSend
+        && lastSentJpeg !== null
+        && lastSentJpeg.byteLength === jpeg.byteLength
+        && lastSentJpeg.every((byte, idx) => byte === jpeg[idx])
+      ) {
+        lastFrameAtMs = now();
+        return;
+      }
+      lastSentJpeg = jpeg;
       lastFrameAtMs = now();
       const packet = encodeRemoteStreamPacket({
         kind: "jpeg",
@@ -748,8 +759,9 @@ export function createTargetStreamEncoder(
     reconfigureQuality(nextQuality: RemoteStreamQuality): void {
       if (stopped || nextQuality === quality) return;
       quality = nextQuality;
+      lastSentJpeg = null;
       if (start.mode === "jpeg") {
-        if (lastFrame) void encodeJpegFromCachedFrame();
+        if (lastFrame) void encodeJpegFromCachedFrame(true);
         return;
       }
       pendingKeyframe = true;
@@ -772,7 +784,8 @@ export function createTargetStreamEncoder(
     requestKeyframe(): void {
       if (stopped) return;
       if (start.mode === "jpeg") {
-        if (lastFrame) void encodeJpegFromCachedFrame();
+        lastSentJpeg = null;
+        if (lastFrame) void encodeJpegFromCachedFrame(true);
         return;
       }
       pendingKeyframe = true;

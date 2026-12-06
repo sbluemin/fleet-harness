@@ -619,6 +619,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     void entry.view.webContents.debugger.sendCommand("Page.setInterceptFileChooserDialog", { enabled }).catch(() => undefined);
   };
   const armFrameSubscription = (id: string): void => {
+    if (deps.useUnifiedStreamPublisher === true) return;
     const entry = live.get(id);
     if (!entry || entry.frameSubscribed) return;
     const contents = entry.view.webContents as WebContents & { beginFrameSubscription?: (callback: () => void) => void };
@@ -657,6 +658,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     }
   };
   function armPoll(id: string): void {
+    if (deps.useUnifiedStreamPublisher === true) return;
     const watch = watches.get(id);
     if (!watch || !watch.watching || watch.poll !== null || !deps.captureViewerFrame) return;
     watch.poll = schedule(() => {
@@ -670,6 +672,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     }, viewerPollMs);
   }
   function kick(id: string): void {
+    if (deps.useUnifiedStreamPublisher === true) return;
     const watch = watches.get(id);
     if (!watch || !watch.watching || watch.inflight || watch.timer !== null) return;
     // 스크린캐스트가 프레임을 밀어 주는 동안에는 폴링·입력 캡처가 할 일이 없다.
@@ -687,6 +690,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     }, wait);
   }
   function markDirty(id: string): void {
+    if (deps.useUnifiedStreamPublisher === true) return;
     const watch = watches.get(id);
     if (!watch?.watching) return;
     // CDP 입력·네비게이션·스크롤 직후 즉시 트리거 — inflight 1건 제한과 dirty 합치기로 묶는다.
@@ -719,6 +723,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
   };
   /** 감시 중인 뷰에 스크린캐스트를 건다. 지원하지 않는 환경(테스트 목·옛 Chromium)이면 폴링 캡처가 그대로 돈다. */
   const startScreencast = (id: string): void => {
+    if (deps.useUnifiedStreamPublisher === true) return;
     stopScreencast(id);
     const entry = live.get(id);
     const watch = watches.get(id);
@@ -942,6 +947,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     flushScreencast(id);
   };
   async function captureFrame(id: string): Promise<void> {
+    if (deps.useUnifiedStreamPublisher === true) return;
     const capture = deps.captureViewerFrame;
     const watch = watches.get(id);
     const entry = live.get(id);
