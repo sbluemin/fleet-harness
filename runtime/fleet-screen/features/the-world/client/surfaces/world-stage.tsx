@@ -10,10 +10,12 @@ import {
   type WorldUniqueTheaterEntry,
 } from "../../shared/world-theater-aggregation.js";
 import {
+  computeVillageTrophyStatuePos,
   computeVillageWindmillPos,
   WORLD_CAMPFIRE_BENCH_POS,
   WORLD_GUILD_HALL_POS,
   WORLD_ROUNDTABLE_POS,
+  WORLD_TROPHY_STATUE_INTERACT_RADIUS,
   WORLD_WINDMILL_INTERACT_RADIUS,
   type WorldActorPanelMode,
   type WorldActorSpec,
@@ -24,6 +26,7 @@ import {
   type WorldPlayerEmote,
   type WorldTaskforceSummary,
   type WorldTimeMode,
+  type WorldTrophyHallSection,
   type WorldVillageBiome,
   type WorldVillageSpec,
   type WorldWarRoomTab,
@@ -89,6 +92,7 @@ import {
   openRoundtableMeeting,
   openSkyQuickMenu,
   openStandup,
+  openTrophyHall,
   openWarRoom,
   pushActorSpeech,
   recordFishCatch,
@@ -499,6 +503,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const [nearRoundtable, setNearRoundtable] = useState(false);
   const [warRoomInitialTab, setWarRoomInitialTab] = useState<WorldWarRoomTab>("overview");
   const [nearWindmillVillageId, setNearWindmillVillageId] = useState<string | null>(null);
+  const [nearTrophyVillageId, setNearTrophyVillageId] = useState<string | null>(null);
+  const [hoveredTrophyVillageId, setHoveredTrophyVillageId] = useState<string | null>(null);
   const [routineBoardOpen, setRoutineBoardOpen] = useState(false);
   const [routineBoardCommodoreId, setRoutineBoardCommodoreId] = useState<string | null>(null);
   const [nearCampfire, setNearCampfire] = useState(false);
@@ -539,6 +545,11 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const nearWindmillVillageIdRef = useRef<string | null>(nearWindmillVillageId);
   nearWindmillVillageIdRef.current = nearWindmillVillageId;
   const nearWindmillDistRef = useRef<number>(Number.POSITIVE_INFINITY);
+  const nearTrophyVillageIdRef = useRef<string | null>(nearTrophyVillageId);
+  nearTrophyVillageIdRef.current = nearTrophyVillageId;
+  const nearTrophyDistRef = useRef<number>(Number.POSITIVE_INFINITY);
+  const hoveredTrophyVillageIdRef = useRef<string | null>(hoveredTrophyVillageId);
+  hoveredTrophyVillageIdRef.current = hoveredTrophyVillageId;
   const routineBoardOpenRef = useRef(routineBoardOpen);
   routineBoardOpenRef.current = routineBoardOpen;
   const nearCampfireRef = useRef(nearCampfire);
@@ -619,6 +630,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       nearGuildHall: nearGuildHallRef.current,
       nearRoundtable: nearRoundtableRef.current,
       nearWindmill: Boolean(nearWindmillVillageIdRef.current),
+      nearTrophyStatue: Boolean(nearTrophyVillageIdRef.current),
       nearCampfire: nearCampfireRef.current,
       nearPond: nearPondRef.current,
       nearActor: Boolean(nearActorIdRef.current),
@@ -632,6 +644,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         ? Math.hypot(px - WORLD_ROUNDTABLE_POS.x, pz - WORLD_ROUNDTABLE_POS.z)
         : Number.POSITIVE_INFINITY,
       windmillDist: nearWindmillDistRef.current,
+      trophyStatueDist: nearTrophyDistRef.current,
       campfireDist: validPos
         ? Math.hypot(px - WORLD_CAMPFIRE_BENCH_POS.x, pz - WORLD_CAMPFIRE_BENCH_POS.z)
         : Number.POSITIVE_INFINITY,
@@ -660,6 +673,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     nearParadeBell,
     nearPond,
     nearRoundtable,
+    nearTrophyVillageId,
     nearWindmillVillageId,
     store.nearActorId,
     syncResolvedInteractTarget,
@@ -711,6 +725,28 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (bestWindmillId !== nearWindmillVillageIdRef.current) {
       nearWindmillVillageIdRef.current = bestWindmillId;
       setNearWindmillVillageId(bestWindmillId);
+    }
+    let bestTrophyId: string | null = null;
+    let bestTrophyDist = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < curVillages.length; i += 1) {
+      const v = curVillages[i]!;
+      const hasTrophyContent =
+        v.completedObjectiveCount > 0
+        || (v.openFollowupCount ?? 0) > 0
+        || (v.deliverablePrCount ?? 0) > 0
+        || (v.deliverableEvidenceCount ?? 0) > 0;
+      if (!hasTrophyContent) continue;
+      const tp = runtimeRef.current?.getVillageTrophyStatuePos(v.id) ?? computeVillageTrophyStatuePos(v);
+      const d = Math.hypot(px - tp.x, pz - tp.z);
+      if (d <= WORLD_TROPHY_STATUE_INTERACT_RADIUS && d < bestTrophyDist) {
+        bestTrophyDist = d;
+        bestTrophyId = v.id;
+      }
+    }
+    nearTrophyDistRef.current = bestTrophyDist;
+    if (bestTrophyId !== nearTrophyVillageIdRef.current) {
+      nearTrophyVillageIdRef.current = bestTrophyId;
+      setNearTrophyVillageId(bestTrophyId);
     }
     syncResolvedInteractTarget(px, pz, positions.nearActorDist, positions.brookEdgeDist, true);
 
@@ -855,6 +891,30 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         : null);
     handleOpenRoutineBoard(target?.commodoreId ?? null);
   }, [handleOpenRoutineBoard]);
+
+  const handleOpenTrophyHall = useCallback((
+    commodoreId?: string | null,
+    section?: WorldTrophyHallSection | null,
+  ) => {
+    setPondViewOpen(false);
+    setControlsGuideOpen(false);
+    setApprovalDrawerOpen(false);
+    setRoutineBoardOpen(false);
+    setRoutineBoardCommodoreId(null);
+    playDistrictSelect();
+    openTrophyHall({
+      commodoreId: commodoreId ?? null,
+      section: section ?? null,
+    });
+  }, []);
+
+  const handleOpenTrophyStatue = useCallback((village?: WorldVillageSpec | null) => {
+    const target = village
+      ?? (nearTrophyVillageIdRef.current
+        ? villagesRef.current.find((v) => v.id === nearTrophyVillageIdRef.current) ?? null
+        : null);
+    handleOpenTrophyHall(target?.commodoreId ?? null, null);
+  }, [handleOpenTrophyHall]);
 
   const handleCloseRoutineBoard = useCallback(() => {
     setRoutineBoardOpen(false);
@@ -2833,6 +2893,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     onOpenGuildHall: handleOpenGuildHallMemoryArchive,
     onOpenRoundtable: handleOpenRoundtable,
     onOpenWindmill: handleOpenWindmillRoutineBoard,
+    onOpenTrophyStatue: handleOpenTrophyStatue,
     onStartFishing: handleStartFishing,
     onReelFishing: handleReelFishing,
     onCancelFishing: handleCancelFishing,
@@ -3068,6 +3129,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       || controlsGuideOpenRef.current
     ) {
       if (snap.hoveredDistrictId !== null) setHoveredDistrict(null);
+      if (hoveredTrophyVillageIdRef.current !== null) setHoveredTrophyVillageId(null);
       syncHoveredActor(null);
       syncPlayerHover(false);
       if (skyHoverTargetRef.current !== null) setSkyHoverTarget(null);
@@ -3157,6 +3219,19 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
     if (hitActorId !== null || nearPlayer) {
       if (snap.hoveredDistrictId !== null) setHoveredDistrict(null);
+      if (hoveredTrophyVillageIdRef.current !== null) setHoveredTrophyVillageId(null);
+      return;
+    }
+
+    const hitTrophy = runtimeRef.current?.pickTrophyStatueAt(e.clientX, e.clientY) ?? null;
+    const nextTrophyId = hitTrophy?.id ?? null;
+    if (nextTrophyId !== hoveredTrophyVillageIdRef.current) {
+      if (nextTrophyId !== null) playDistrictHover();
+      hoveredTrophyVillageIdRef.current = nextTrophyId;
+      setHoveredTrophyVillageId(nextTrophyId);
+    }
+    if (hitTrophy !== null) {
+      if (snap.hoveredDistrictId !== null) setHoveredDistrict(null);
       return;
     }
 
@@ -3171,6 +3246,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const handleCanvasPointerLeave = useCallback(() => {
     if (getWorldStoreSnapshot().hoveredDistrictId !== null) {
       setHoveredDistrict(null);
+    }
+    if (hoveredTrophyVillageIdRef.current !== null) {
+      hoveredTrophyVillageIdRef.current = null;
+      setHoveredTrophyVillageId(null);
     }
     syncHoveredActor(null);
     syncPlayerHover(false);
@@ -3303,6 +3382,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     const hitWindmill = runtimeRef.current?.pickWindmillAt(e.clientX, e.clientY) ?? null;
     if (hitWindmill) {
       handleOpenWindmillRoutineBoard(hitWindmill);
+      return;
+    }
+
+    const hitTrophy = runtimeRef.current?.pickTrophyStatueAt(e.clientX, e.clientY) ?? null;
+    if (hitTrophy) {
+      handleOpenTrophyStatue(hitTrophy);
       return;
     }
 
@@ -4865,6 +4950,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     || activeInteractTarget === "guildHall"
     || activeInteractTarget === "roundtable"
     || activeInteractTarget === "windmill"
+    || activeInteractTarget === "trophyStatue"
     || activeInteractTarget === "campfire"
     || activeInteractTarget === "pond"
     || activeInteractTarget === "fishing";
@@ -4872,6 +4958,18 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const nearWindmillVillage = nearWindmillVillageId
     ? snapshot.villages.find((v) => v.id === nearWindmillVillageId) ?? null
     : null;
+  const nearTrophyVillage = nearTrophyVillageId
+    ? snapshot.villages.find((v) => v.id === nearTrophyVillageId) ?? null
+    : null;
+  const hoveredTrophyVillage = hoveredTrophyVillageId
+    ? snapshot.villages.find((v) => v.id === hoveredTrophyVillageId) ?? null
+    : null;
+  const activeTrophyPlaqueVillage =
+    hoveredTrophyVillage ?? (activeInteractTarget === "trophyStatue" ? nearTrophyVillage : null);
+
+  useEffect(() => {
+    runtimeRef.current?.setHoveredTrophyVillage(activeTrophyPlaqueVillage);
+  }, [activeTrophyPlaqueVillage]);
 
   useEffect(() => {
     if (
@@ -5156,6 +5254,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         villages={snapshot.villages}
         labelMetas={visibleLabelMetas}
         hoveredDistrict={hoveredDistrict}
+        hoveredTrophyVillage={activeTrophyPlaqueVillage}
+        onOpenTrophyStatue={handleOpenTrophyStatue}
         selectedDistrictId={store.selectedDistrictId}
         dragTargetVillageId={overviewDragLink?.targetVillage?.id ?? null}
         totalUrgentCount={questBoardData.totalUrgentCount}
@@ -5516,6 +5616,22 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
                       : nearWindmillVillage.routineNeedsAttention
                         ? t("theWorld.windmill.promptAttention", { name: nearWindmillVillage.label })
                         : t("theWorld.windmill.prompt", { name: nearWindmillVillage.label })}
+                  </span>
+                </button>
+              ) : activeInteractTarget === "trophyStatue" && nearTrophyVillage ? (
+                <button
+                  type="button"
+                  className="the-world-field-review-chip is-review"
+                  data-interact-prompt="trophyStatue"
+                  data-trophy-village-id={nearTrophyVillage.id}
+                  data-trophy-commodore-id={nearTrophyVillage.commodoreId}
+                  aria-label={t("theWorld.trophyStatue.promptAria", { name: nearTrophyVillage.label })}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => handleOpenTrophyStatue(nearTrophyVillage)}
+                >
+                  <WorldIcon name="trophy" size={12} tone="amber" />
+                  <span className="the-world-field-review-chip-label">
+                    {t("theWorld.trophyStatue.prompt", { name: nearTrophyVillage.label })}
                   </span>
                 </button>
               ) : activeInteractTarget === "campfire" ? (
@@ -6043,6 +6159,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onOpenGazette={handleOpenGazette}
               onOpenAttention={handleOpenAttention}
               onOpenApprovals={handleOpenApprovalDrawer}
+              onOpenTrophyHall={handleOpenTrophyHall}
               onClose={handleCloseMailbox}
             />
           ) : null}
@@ -6059,6 +6176,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onWarpToVillage={handleWarpFromGazette}
               onTalkToCommodore={handleTalkFromGazette}
               onOpenPhotoStudio={handleOpenPhotoFromGazette}
+              onOpenTrophyHall={handleOpenTrophyHall}
               onStatusBanner={pushToast}
               onClose={handleCloseGazette}
             />
@@ -6070,6 +6188,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               villages={snapshot.villages}
               snapshot={snapshot}
               deps={deps}
+              initialTab={store.questBoardInitialTab}
+              initialCommodoreId={store.questBoardInitialCommodoreId}
+              initialSection={store.questBoardInitialSection}
               onClose={handleCloseQuestBoard}
               onVisitCommodore={handleVisitQuestCommodore}
               onOpenDialogue={handleOpenDistrictDialogue}

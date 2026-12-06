@@ -22,6 +22,7 @@ import type {
   WorldQuestBoardData,
   WorldSnapshot,
   WorldTimeMode,
+  WorldTrophyHallSection,
   WorldVillageSpec,
   WorldWeatherMode,
 } from "../../shared/world-types.js";
@@ -48,6 +49,7 @@ export interface WorldGazetteProps {
   readonly onWarpToVillage?: ((village: WorldVillageSpec) => void) | undefined;
   readonly onTalkToCommodore?: ((actorId: string) => void) | undefined;
   readonly onOpenPhotoStudio?: (() => void) | undefined;
+  readonly onOpenTrophyHall?: ((commodoreId?: string | null, section?: WorldTrophyHallSection | null) => void) | undefined;
   readonly onStatusBanner?: ((msg: string) => void) | undefined;
   readonly onClose: () => void;
 }
@@ -194,6 +196,7 @@ export const WorldGazette = memo(function WorldGazette({
   onWarpToVillage,
   onTalkToCommodore,
   onOpenPhotoStudio,
+  onOpenTrophyHall,
   onStatusBanner,
   onClose,
 }: WorldGazetteProps) {
@@ -530,6 +533,24 @@ export const WorldGazette = memo(function WorldGazette({
                   <WorldIcon name="trophy" size={11} tone="amber" />
                   <span>{t("theWorld.gazette.highlightStamps", { count: highlightStats.stampsCount, total: 8 })}</span>
                 </span>
+                {(questData?.trophyHall?.totalMergedPrCount ?? 0) > 0 ? (
+                  <span className="the-world-gazette-highlight-chip is-deliverable-merged" data-gazette-merged-pr-chip="true">
+                    <WorldIcon name="trophy" size={11} tone="moss" />
+                    <span>{t("theWorld.gazette.mergedPrChip", { count: questData?.trophyHall?.totalMergedPrCount ?? 0 })}</span>
+                  </span>
+                ) : null}
+                {(questData?.trophyHall?.totalEvidenceCount ?? 0) > 0 ? (
+                  <span className="the-world-gazette-highlight-chip is-deliverable-evidence" data-gazette-evidence-chip="true">
+                    <WorldIcon name="scroll" size={11} tone="cerulean" />
+                    <span>{t("theWorld.gazette.sealedReportChip", { count: questData?.trophyHall?.totalEvidenceCount ?? 0 })}</span>
+                  </span>
+                ) : null}
+                {(questData?.trophyHall?.totalOpenFollowupCount ?? 0) > 0 ? (
+                  <span className="the-world-gazette-highlight-chip is-deliverable-followup" data-gazette-followup-chip="true">
+                    <WorldIcon name="sparkle" size={11} tone="amber" />
+                    <span>{t("theWorld.gazette.openFollowupChip", { count: questData?.trophyHall?.totalOpenFollowupCount ?? 0 })}</span>
+                  </span>
+                ) : null}
                 <span className="the-world-gazette-highlight-chip">
                   <WorldIcon name="sparkle" size={11} tone="teal" />
                   <span>{t("theWorld.gazette.highlightFish", { species: highlightStats.caughtSpecies, total: highlightStats.totalCatches })}</span>
@@ -564,6 +585,22 @@ export const WorldGazette = memo(function WorldGazette({
                 <WorldIcon name={copiedBrief ? "sparkle" : "scroll"} size={13} tone={copiedBrief ? "amber" : "cerulean"} />
                 <span>{copiedBrief ? t("theWorld.gazette.copyBriefDone") : t("theWorld.gazette.copyBriefBtn")}</span>
               </button>
+              {onOpenTrophyHall ? (
+                <button
+                  type="button"
+                  className="the-world-btn"
+                  data-gazette-open-trophy="true"
+                  aria-label={t("theWorld.gazette.openTrophyHallAria")}
+                  onClick={() => {
+                    playDistrictSelect();
+                    onClose();
+                    onOpenTrophyHall(null, null);
+                  }}
+                >
+                  <WorldIcon name="trophy" size={13} tone="amber" />
+                  <span>{t("theWorld.gazette.openTrophyHallBtn")}</span>
+                </button>
+              ) : null}
               {onOpenPhotoStudio ? (
                 <button
                   type="button"
@@ -620,7 +657,13 @@ export const WorldGazette = memo(function WorldGazette({
                           if (canNavigate) playDistrictHover();
                         }}
                         onClick={(e) => {
-                          if ((e.target as HTMLElement).closest("a")) return;
+                          if ((e.target as HTMLElement).closest("a, button")) return;
+                          if (article.kind === "completed" && onOpenTrophyHall) {
+                            playDistrictSelect();
+                            onClose();
+                            onOpenTrophyHall(article.commodoreId ?? article.village?.commodoreId ?? null, null);
+                            return;
+                          }
                           if (canNavigate) handleActivate();
                         }}
                         onKeyDown={(e) => {
@@ -651,6 +694,52 @@ export const WorldGazette = memo(function WorldGazette({
                           ) : null}
                           {article.meta ? (
                             <span className="the-world-gazette-row-meta">{article.meta}</span>
+                          ) : null}
+                          {article.kind === "completed" && (
+                            (article.mergedPrCount ?? 0) > 0
+                            || (article.openPrCount ?? 0) > 0
+                            || (article.evidenceCount ?? 0) > 0
+                            || (article.openFollowupCount ?? 0) > 0
+                            || Boolean(onOpenTrophyHall)
+                          ) ? (
+                            <div className="the-world-deliverable-badges" data-gazette-deliverable-badges="true">
+                              {(article.mergedPrCount ?? 0) > 0 ? (
+                                <span className="the-world-deliverable-badge is-merged">
+                                  {t("theWorld.deliverables.badgeMergedPr", { count: article.mergedPrCount ?? 0 })}
+                                </span>
+                              ) : null}
+                              {(article.openPrCount ?? 0) > 0 ? (
+                                <span className="the-world-deliverable-badge is-open-pr">
+                                  {t("theWorld.deliverables.badgeOpenPr", { count: article.openPrCount ?? 0 })}
+                                </span>
+                              ) : null}
+                              {(article.evidenceCount ?? 0) > 0 ? (
+                                <span className="the-world-deliverable-badge is-evidence">
+                                  {t("theWorld.deliverables.badgeSealedReport", { count: article.evidenceCount ?? 0 })}
+                                </span>
+                              ) : null}
+                              {(article.openFollowupCount ?? 0) > 0 ? (
+                                <span className="the-world-deliverable-badge is-followup">
+                                  {t("theWorld.deliverables.badgeFollowups", { count: article.openFollowupCount ?? 0 })}
+                                </span>
+                              ) : null}
+                              {onOpenTrophyHall ? (
+                                <button
+                                  type="button"
+                                  className="the-world-deliverable-jump"
+                                  data-gazette-article-trophy={article.commodoreId ?? article.village?.commodoreId ?? ""}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    playDistrictSelect();
+                                    onClose();
+                                    onOpenTrophyHall(article.commodoreId ?? article.village?.commodoreId ?? null, null);
+                                  }}
+                                >
+                                  <WorldIcon name="trophy" size={11} tone="amber" />
+                                  <span>{t("theWorld.deliverables.openTrophyHallShort")}</span>
+                                </button>
+                              ) : null}
+                            </div>
                           ) : null}
                           {article.links.length > 0 ? (
                             <div className="the-world-gazette-article-links">

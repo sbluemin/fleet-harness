@@ -42,6 +42,7 @@ import {
   WORLD_ROUNDTABLE_POS,
   computeVillageWindmillPos,
   type WorldDistrictSpec,
+  computeVillageTrophyStatueCandidates,
   type WorldGraphicsQuality,
   type WorldVillageBiome,
   type WorldVillageSpec,
@@ -361,6 +362,8 @@ export interface MeadowSceneHandle {
   /** 마을별 바이옴(벚꽃/단풍/설원·성채/초원) 국지 낙화·낙엽·눈송이·민들레 파티클을 동기화한다. */
   syncVillageBiomeParticles(villages: readonly VillageBiomeParticleTarget[]): void;
   getGroundHeight(x: number, z: number): number;
+  /** 마을 3D 전과 기념비(`trophy-statue.glb`)의 실제 배치 월드 좌표를 반환한다. */
+  getVillageTrophyStatuePos(villageId: string): { readonly x: number; readonly y: number; readonly z: number } | null;
   isWalkable(x: number, z: number, actorRadius?: number): boolean;
   /** 씬 콜라이더·시냇물·목교에서 자동 베이크된 0-GC 2D 네비게이션 그리드(A* 길찾기용). */
   getNavGrid(): WorldNavGrid;
@@ -3151,6 +3154,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     readonly streetlampAnchors: readonly Vector3[];
     readonly ownedMaterials: MeshStandardMaterial[];
     readonly lanternArch: ProceduralLanternArchHandle | null;
+    readonly statuePos: { readonly x: number; readonly y: number; readonly z: number } | null;
     state: "entering" | "steady";
     animT: number;
   }
@@ -7343,14 +7347,24 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   function computeVillageTrophySig(v: WorldVillageSpec): string {
     const theme = resolveEffectiveVillageTheme(v);
     const trophyCount = Math.min(5, Math.max(0, v.completedObjectiveCount));
+    const hasTrophyHallContent =
+      v.completedObjectiveCount > 0
+      || (v.openFollowupCount ?? 0) > 0
+      || (v.deliverablePrCount ?? 0) > 0
+      || (v.deliverableEvidenceCount ?? 0) > 0;
     const dSig = v.districts.map((d) => `${d.x}:${d.z}:${d.radius}`).join(",");
-    return `${v.id}:${v.x}:${v.z}:${v.radius}:${v.gateAngle}:${v.tone}:${theme}:${v.overallTier}:${trophyCount}[${dSig}]`;
+    return `${v.id}:${v.x}:${v.z}:${v.radius}:${v.gateAngle}:${v.tone}:${theme}:${v.overallTier}:${trophyCount}:${hasTrophyHallContent ? 1 : 0}[${dSig}]`;
   }
 
   function buildVillageTrophyEntry(v: WorldVillageSpec, animateEntrance: boolean): VillageTrophyEntry | null {
     const trophyCount = Math.min(5, Math.max(0, v.completedObjectiveCount));
+    const hasTrophyHallContent =
+      v.completedObjectiveCount > 0
+      || (v.openFollowupCount ?? 0) > 0
+      || (v.deliverablePrCount ?? 0) > 0
+      || (v.deliverableEvidenceCount ?? 0) > 0;
     const hasArch = v.overallTier >= 3 || trophyCount >= 1;
-    const hasStatue = (v.overallTier >= 5 || trophyCount >= 2) && assetRegistry.hasCustomModel("trophy-statue");
+    const hasStatue = (v.overallTier >= 5 || trophyCount >= 2 || hasTrophyHallContent) && assetRegistry.hasCustomModel("trophy-statue");
     if (trophyCount === 0 && !hasArch && !hasStatue) return null;
 
     const gy = getTerrainBaseHeight(v.x, v.z);
@@ -7436,13 +7450,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
     }
 
+    let statuePos: { readonly x: number; readonly y: number; readonly z: number } | null = null;
     if (hasStatue) {
-      const statueCandidates: readonly [number, number][] = [
-        [v.x - perpX * 2.35 - gateCos * 0.85, v.z - perpZ * 2.35 - gateSin * 0.85],
-        [v.x + perpX * 2.35 - gateCos * 0.85, v.z + perpZ * 2.35 - gateSin * 0.85],
-        [v.x - gateCos * 2.45, v.z - gateSin * 2.45],
-        [v.x + perpX * (gateHalfW + 1.65) + gateCos * (gateDist * 0.72), v.z + perpZ * (gateHalfW + 1.65) + gateSin * (gateDist * 0.72)],
-      ];
+      const statueCandidates = computeVillageTrophyStatueCandidates(v);
       for (const [sx, sz] of statueCandidates) {
         const sy = getTerrainBaseHeight(sx, sz);
         if (sy < 0.05) continue;
@@ -7464,6 +7474,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         localClearZones.push({ x: sx, z: sz, r: 1.25 });
         localColliders.push({ x: sx, z: sz, r: 0.72 });
         localOccluders.push({ x: sx, z: sz, radius: 0.72, height: 2.45, minY: 0, kind: "prop" });
+        statuePos = { x: sx, y: sy, z: sz };
         break;
       }
     }
@@ -7498,6 +7509,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       streetlampAnchors: localLampAnchors,
       ownedMaterials,
       lanternArch: lanternArchHandle,
+      statuePos,
       state: useAnim ? "entering" : "steady",
       animT: useAnim ? 0 : 1,
     };
@@ -10789,6 +10801,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       syncVillageBiomeParticlesInternal(villages);
     },
     getGroundHeight,
+    getVillageTrophyStatuePos(villageId) {
+      return villageTrophyEntries.get(villageId)?.statuePos ?? null;
+    },
     isWalkable,
     getNavGrid() {
       return navGrid;

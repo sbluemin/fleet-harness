@@ -45,8 +45,13 @@ export interface WorldGazetteArticle {
   readonly badge: string;
   readonly tone: IdentityTone;
   readonly at?: number | undefined;
+  readonly commodoreId?: string | undefined;
   readonly actorId?: string | undefined;
   readonly village?: WorldVillageSpec | undefined;
+  readonly mergedPrCount?: number | undefined;
+  readonly openPrCount?: number | undefined;
+  readonly evidenceCount?: number | undefined;
+  readonly openFollowupCount?: number | undefined;
   readonly links: readonly WorldGazetteLink[];
 }
 
@@ -164,22 +169,38 @@ export function buildGazetteArticles(input: BuildGazetteArticlesInput): readonly
     });
   }
 
-  // 2. 최근 완료 목표
+  // 2. 최근 완료 목표 (PR 머지/열림 링크 · 봉인 보고 · 후속 안건 집계 연계)
+  const prsByObjectiveId = new Map<string, WorldGazetteLink[]>();
+  for (const pr of questData?.trophyHall?.prs ?? []) {
+    if (!pr.url) continue;
+    const list = prsByObjectiveId.get(pr.objectiveId) ?? [];
+    if (list.length < 2) {
+      list.push({ label: `PR #${pr.number}`, url: pr.url });
+      prsByObjectiveId.set(pr.objectiveId, list);
+    }
+  }
   for (const mission of (questData?.completedMissions ?? []).slice(0, 4)) {
     const progressPart = mission.progressTotal > 0
       ? ` · ${mission.progressDone}/${mission.progressTotal}`
       : "";
+    const theaterPart = mission.theaterLabel ? ` · ${mission.theaterLabel}` : "";
+    const prLinks = mission.objectiveId ? (prsByObjectiveId.get(mission.objectiveId) ?? []) : [];
     articles.push({
       id: `completed:${mission.id}`,
       kind: "completed",
       headline: mission.title,
-      meta: `${mission.commodoreName}${progressPart}`,
+      meta: `${mission.commodoreName}${theaterPart}${progressPart}`,
       badge: t("theWorld.gazette.completedBadge"),
       tone: mission.commodoreTone,
       at: mission.doneAt ?? mission.activityAt,
+      commodoreId: mission.commodoreId ?? undefined,
       actorId: mission.commodoreActorId ?? undefined,
       village: mission.commodoreId ? villageByCommodore.get(mission.commodoreId) : undefined,
-      links: [],
+      mergedPrCount: mission.mergedPrCount ?? 0,
+      openPrCount: mission.openPrCount ?? 0,
+      evidenceCount: mission.evidenceCount ?? 0,
+      openFollowupCount: mission.openFollowupCount ?? 0,
+      links: prLinks,
     });
   }
 

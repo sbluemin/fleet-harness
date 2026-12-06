@@ -9,6 +9,7 @@ import type {
   WorldQuestAskSummary,
   WorldQuestBoardData,
   WorldSnapshot,
+  WorldTrophyHallSection,
   WorldVillageSpec,
 } from "../../shared/world-types.js";
 import type { TheWorldClientDeps } from "../deps.js";
@@ -34,6 +35,11 @@ export interface WorldMailboxItem {
   readonly commodoreTone: IdentityTone;
   readonly actorId?: string | undefined;
   readonly villageId?: string | undefined;
+  readonly objectiveId?: string | undefined;
+  readonly mergedPrCount?: number | undefined;
+  readonly openPrCount?: number | undefined;
+  readonly evidenceCount?: number | undefined;
+  readonly openFollowupCount?: number | undefined;
   readonly at: number;
 }
 
@@ -51,6 +57,7 @@ export interface WorldMailboxProps {
   readonly onOpenGazette?: (() => void) | undefined;
   readonly onOpenAttention?: (() => void) | undefined;
   readonly onOpenApprovals?: (() => void) | undefined;
+  readonly onOpenTrophyHall?: ((commodoreId?: string | null, section?: WorldTrophyHallSection | null) => void) | undefined;
   readonly onClose: () => void;
 }
 
@@ -206,6 +213,7 @@ export const WorldMailbox = memo(function WorldMailbox({
   onOpenGazette,
   onOpenAttention,
   onOpenApprovals,
+  onOpenTrophyHall,
   onClose,
 }: WorldMailboxProps) {
   const t = getWorldT(locale);
@@ -291,6 +299,11 @@ export const WorldMailbox = memo(function WorldMailbox({
         commodoreName: mission.commodoreName,
         commodoreTone: mission.commodoreTone,
         actorId: mission.commodoreActorId ?? undefined,
+        objectiveId: mission.objectiveId ?? undefined,
+        mergedPrCount: mission.mergedPrCount ?? 0,
+        openPrCount: mission.openPrCount ?? 0,
+        evidenceCount: mission.evidenceCount ?? 0,
+        openFollowupCount: mission.openFollowupCount ?? 0,
         at: mission.doneAt ?? mission.activityAt,
       });
     }
@@ -473,15 +486,33 @@ export const WorldMailbox = memo(function WorldMailbox({
                 </span>
               </button>
             </div>
-            <button
-              type="button"
-              className="the-world-btn"
-              aria-label={t("theWorld.mailbox.recentChatAria")}
-              onClick={handleOpenRecentChat}
-            >
-              <WorldIcon name="chat" size={12} tone="cerulean" />
-              <span>{t("theWorld.mailbox.recentChatBtn")}</span>
-            </button>
+            <div className="the-world-mailbox-toolbar-actions">
+              {onOpenTrophyHall ? (
+                <button
+                  type="button"
+                  className="the-world-btn"
+                  data-mailbox-open-trophy="true"
+                  aria-label={t("theWorld.mailbox.openTrophyHallAria")}
+                  onClick={() => {
+                    playDistrictSelect();
+                    onClose();
+                    onOpenTrophyHall(null, null);
+                  }}
+                >
+                  <WorldIcon name="trophy" size={12} tone="amber" />
+                  <span>{t("theWorld.mailbox.openTrophyHallBtn")}</span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="the-world-btn"
+                aria-label={t("theWorld.mailbox.recentChatAria")}
+                onClick={handleOpenRecentChat}
+              >
+                <WorldIcon name="chat" size={12} tone="cerulean" />
+                <span>{t("theWorld.mailbox.recentChatBtn")}</span>
+              </button>
+            </div>
           </div>
         ) : null}
 
@@ -668,9 +699,56 @@ export const WorldMailbox = memo(function WorldMailbox({
                               ) : null}
                               <WorldInlineMarkdown text={item.summary} />
                             </p>
+                            {item.kind === "completed" && (
+                              (item.mergedPrCount ?? 0) > 0
+                              || (item.openPrCount ?? 0) > 0
+                              || (item.evidenceCount ?? 0) > 0
+                              || (item.openFollowupCount ?? 0) > 0
+                            ) ? (
+                              <div className="the-world-deliverable-badges" data-mailbox-deliverable-badges="true">
+                                {(item.mergedPrCount ?? 0) > 0 ? (
+                                  <span className="the-world-deliverable-badge is-merged">
+                                    {t("theWorld.deliverables.badgeMergedPr", { count: item.mergedPrCount ?? 0 })}
+                                  </span>
+                                ) : null}
+                                {(item.openPrCount ?? 0) > 0 ? (
+                                  <span className="the-world-deliverable-badge is-open-pr">
+                                    {t("theWorld.deliverables.badgeOpenPr", { count: item.openPrCount ?? 0 })}
+                                  </span>
+                                ) : null}
+                                {(item.evidenceCount ?? 0) > 0 ? (
+                                  <span className="the-world-deliverable-badge is-evidence">
+                                    {t("theWorld.deliverables.badgeSealedReport", { count: item.evidenceCount ?? 0 })}
+                                  </span>
+                                ) : null}
+                                {(item.openFollowupCount ?? 0) > 0 ? (
+                                  <span className="the-world-deliverable-badge is-followup">
+                                    {t("theWorld.deliverables.badgeFollowups", { count: item.openFollowupCount ?? 0 })}
+                                  </span>
+                                ) : null}
+                              </div>
+                            ) : null}
                           </div>
 
                           <div className="the-world-mailbox-item-actions">
+                            {item.kind === "completed" && onOpenTrophyHall ? (
+                              <button
+                                type="button"
+                                className="the-world-btn is-active"
+                                data-mailbox-item-trophy={item.commodoreId ?? ""}
+                                aria-label={t("theWorld.mailbox.openItemTrophyAria", { title: item.title })}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (unread) markMailboxRead([item.key]);
+                                  playDistrictSelect();
+                                  onClose();
+                                  onOpenTrophyHall(item.commodoreId ?? null, null);
+                                }}
+                              >
+                                <WorldIcon name="trophy" size={12} tone="amber" />
+                                <span>{t("theWorld.deliverables.openTrophyHallShort")}</span>
+                              </button>
+                            ) : null}
                             {unread ? (
                               <button
                                 type="button"

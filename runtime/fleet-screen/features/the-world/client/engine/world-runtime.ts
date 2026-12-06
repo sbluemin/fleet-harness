@@ -50,6 +50,7 @@ import {
   WORLD_GUILD_HALL_POS,
   WORLD_NOTICE_BOARD_POS,
   WORLD_ROUNDTABLE_POS,
+  computeVillageTrophyStatuePos,
   computeVillageWindmillPos,
   type WorldActorEmote,
   type WorldActorSpec,
@@ -243,6 +244,7 @@ export interface WorldFrameOverlayPositions {
   readonly villages: readonly WorldFrameVillagePosition[];
   readonly villageCount: number;
   readonly hoveredDistrict: WorldFramePointPosition;
+  readonly hoveredTrophyStatue: WorldFramePointPosition;
   readonly noticeBoard: WorldFramePointPosition;
   readonly guildHall: WorldFramePointPosition;
   readonly roundtable: WorldFramePointPosition;
@@ -388,6 +390,7 @@ export interface WorldRuntimeHandle {
   cancelFishing(): void;
   playPlayerEmote(emote: WorldPlayerEmote): void;
   setDistrictHighlight(hovered: WorldDistrictSpec | null, selected: WorldDistrictSpec | null): void;
+  setHoveredTrophyVillage(village: WorldVillageSpec | null): void;
   setHoveredActor(actorId: string | null): void;
   setPlayerHovered(hovered: boolean): void;
   setDispatchFlags(flags: readonly { readonly x: number; readonly z: number; readonly tone: IdentityTone }[]): void;
@@ -415,6 +418,8 @@ export interface WorldRuntimeHandle {
   pickRoundtableAt(clientX: number, clientY: number): boolean;
   pickCampfireBenchAt(clientX: number, clientY: number): boolean;
   pickWindmillAt(clientX: number, clientY: number): WorldVillageSpec | null;
+  pickTrophyStatueAt(clientX: number, clientY: number): WorldVillageSpec | null;
+  getVillageTrophyStatuePos(villageId: string): { readonly x: number; readonly y: number; readonly z: number } | null;
   getActorScreenAnchor(actorId: string): WorldScreenLabel | null;
   getRenderStats(): WorldRenderStats;
   dispose(): void;
@@ -656,6 +661,20 @@ declare global {
           readonly placedModels: Readonly<Record<string, readonly { readonly x: number; readonly z: number }[]>>;
           readonly activeMemoryAuras: number;
           readonly gitPulseFlags?: { readonly activeDistricts: number; readonly pennantCount: number } | undefined;
+          readonly trophyStatues?: readonly {
+            readonly villageId: string;
+            readonly commodoreId: string;
+            readonly label: string;
+            readonly x: number;
+            readonly y: number;
+            readonly z: number;
+            readonly completedCount: number;
+            readonly openFollowupCount: number;
+            readonly prCount: number;
+            readonly evidenceCount: number;
+            readonly hasContent: boolean;
+            readonly screen: { readonly x: number; readonly y: number; readonly visible: boolean };
+          }[] | undefined;
           readonly warpTo: (
             x: number,
             z: number,
@@ -1068,6 +1087,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let currentVillages: readonly WorldVillageSpec[] = [];
   let currentActors: readonly WorldActorSpec[] = [];
   let currentHoveredDistrict: WorldDistrictSpec | null = null;
+  let currentHoveredTrophyVillage: WorldVillageSpec | null = null;
 
   let currentLifecycle: WorldLifecycleState = "diving";
   let currentTimeMode: WorldTimeMode = "day";
@@ -1320,6 +1340,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     villages: WorldFrameVillagePosition[];
     villageCount: number;
     hoveredDistrict: WorldFramePointPosition;
+    hoveredTrophyStatue: WorldFramePointPosition;
     noticeBoard: WorldFramePointPosition;
     guildHall: WorldFramePointPosition;
     roundtable: WorldFramePointPosition;
@@ -1337,6 +1358,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     villages: villagePosPool,
     villageCount: 0,
     hoveredDistrict: { x: 0, y: 0, visible: false },
+    hoveredTrophyStatue: { x: 0, y: 0, visible: false },
     noticeBoard: { x: 0, y: 0, visible: false },
     guildHall: { x: 0, y: 0, visible: false },
     roundtable: { x: 0, y: 0, visible: false },
@@ -1460,6 +1482,53 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
           kind,
           distance: Math.round(slot.distance * 100) / 100,
           labelScreen: { x: Math.round(slot.x * 10) / 10, y: Math.round(slot.y * 10) / 10 },
+        });
+      }
+      return out;
+    })(),
+    trophyStatues: (() => {
+      const out: {
+        readonly villageId: string;
+        readonly commodoreId: string;
+        readonly label: string;
+        readonly x: number;
+        readonly y: number;
+        readonly z: number;
+        readonly completedCount: number;
+        readonly openFollowupCount: number;
+        readonly prCount: number;
+        readonly evidenceCount: number;
+        readonly hasContent: boolean;
+        readonly screen: { readonly x: number; readonly y: number; readonly visible: boolean };
+      }[] = [];
+      for (const v of currentVillages) {
+        const pos = meadow.getVillageTrophyStatuePos(v.id);
+        if (!pos) continue;
+        const hasContent =
+          v.completedObjectiveCount > 0
+          || (v.openFollowupCount ?? 0) > 0
+          || (v.deliverablePrCount ?? 0) > 0
+          || (v.deliverableEvidenceCount ?? 0) > 0;
+        tempPos.set(pos.x, pos.y + 1.35, pos.z);
+        const projected = projectPointInto(tempPos, viewProj, cssWidth, cssHeight, projTop)
+          && isInsideViewport(projTop.x, projTop.y, cssWidth, cssHeight);
+        out.push({
+          villageId: v.id,
+          commodoreId: v.commodoreId,
+          label: v.label,
+          x: Math.round(pos.x * 100) / 100,
+          y: Math.round(pos.y * 100) / 100,
+          z: Math.round(pos.z * 100) / 100,
+          completedCount: v.completedObjectiveCount,
+          openFollowupCount: v.openFollowupCount ?? 0,
+          prCount: v.deliverablePrCount ?? 0,
+          evidenceCount: v.deliverableEvidenceCount ?? 0,
+          hasContent,
+          screen: {
+            x: projected ? Math.round(projTop.x * 10) / 10 : 0,
+            y: projected ? Math.round(projTop.y * 10) / 10 : 0,
+            visible: projected,
+          },
         });
       }
       return out;
@@ -3727,6 +3796,31 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       framePositions.hoveredDistrict.visible = false;
     }
 
+    // 호버·근접 중인 마을 3D 전과 기념비 은은한 명판 투영
+    if (isOpen && currentHoveredTrophyVillage && currentInteractionMode === "closed") {
+      const tv = currentHoveredTrophyVillage;
+      const mounted = meadow.getVillageTrophyStatuePos(tv.id);
+      const fallback = mounted ?? (() => {
+        const p2 = computeVillageTrophyStatuePos(tv);
+        return { x: p2.x, y: meadow.getGroundHeight(p2.x, p2.z), z: p2.z };
+      })();
+      tempPos.set(fallback.x, fallback.y + 2.85, fallback.z);
+      if (
+        projectPointInto(tempPos, viewProj, cssWidth, cssHeight, projTop)
+        && projTop.w < (inOverview ? 260 : 96)
+        && projTop.y >= TOP_SIGN_SAFE_Y
+        && isInsideViewport(projTop.x, projTop.y, cssWidth, cssHeight)
+      ) {
+        framePositions.hoveredTrophyStatue.x = projTop.x;
+        framePositions.hoveredTrophyStatue.y = projTop.y;
+        framePositions.hoveredTrophyStatue.visible = true;
+      } else {
+        framePositions.hoveredTrophyStatue.visible = false;
+      }
+    } else {
+      framePositions.hoveredTrophyStatue.visible = false;
+    }
+
     // 중앙 광장 3D 길드 퀘스트 게시판 푯말 투영 (Direct-DOM 0Hz — 근접 시 또는 비행 조망 시 표시해 평상시 광장 시야 정돈)
     if (isOpen && currentInteractionMode === "closed") {
       const nbX = WORLD_NOTICE_BOARD_POS.x;
@@ -4786,6 +4880,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       meadow.setHoveredDistrict(hovered?.theaterId ?? hovered?.id ?? null);
       meadow.setDistrictHighlight(hovered, selected);
     },
+    setHoveredTrophyVillage(village) {
+      currentHoveredTrophyVillage = village;
+    },
     setHoveredActor(actorId) {
       hoveredActorId = actorId;
     },
@@ -5261,6 +5358,50 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         }
       }
       return bestVillage;
+    },
+    pickTrophyStatueAt(clientX, clientY) {
+      if (currentVillages.length === 0) return null;
+      const rect = config.canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      const mx = clientX - rect.left;
+      const my = clientY - rect.top;
+
+      pickNdc.set((mx / rect.width) * 2 - 1, -(my / rect.height) * 2 + 1);
+      raycaster.setFromCamera(pickNdc, camera);
+      const { origin, direction } = raycaster.ray;
+      if (Math.abs(direction.y) < 1e-4) return null;
+
+      let bestVillage: WorldVillageSpec | null = null;
+      let bestDist = 1.65;
+      for (let i = 0; i < currentVillages.length; i += 1) {
+        const v = currentVillages[i]!;
+        const hasContent =
+          v.completedObjectiveCount > 0
+          || (v.openFollowupCount ?? 0) > 0
+          || (v.deliverablePrCount ?? 0) > 0
+          || (v.deliverableEvidenceCount ?? 0) > 0;
+        if (!hasContent) continue;
+        const mounted = meadow.getVillageTrophyStatuePos(v.id);
+        const pos = mounted ?? (() => {
+          const p2 = computeVillageTrophyStatuePos(v);
+          return { x: p2.x, y: meadow.getGroundHeight(p2.x, p2.z), z: p2.z };
+        })();
+        if (pos.y < 0.05) continue;
+        const hitY = pos.y + 1.3;
+        const t = (hitY - origin.y) / direction.y;
+        if (t <= 0 || t > 200) continue;
+        const wx = origin.x + direction.x * t;
+        const wz = origin.z + direction.z * t;
+        const dist = Math.hypot(wx - pos.x, wz - pos.z);
+        if (dist <= bestDist) {
+          bestDist = dist;
+          bestVillage = v;
+        }
+      }
+      return bestVillage;
+    },
+    getVillageTrophyStatuePos(villageId) {
+      return meadow.getVillageTrophyStatuePos(villageId);
     },
     pickCampfireBenchAt(clientX, clientY) {
       const rect = config.canvas.getBoundingClientRect();

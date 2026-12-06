@@ -1,5 +1,5 @@
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
-import { memo, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import type {
@@ -7,8 +7,10 @@ import type {
   WorldDistrictSpec,
   WorldQuestApprovalSummary,
   WorldQuestBoardData,
+  WorldQuestBoardTab,
   WorldQuestMissionSummary,
   WorldSnapshot,
+  WorldTrophyHallSection,
   WorldVillageSpec,
 } from "../../shared/world-types.js";
 import type { TheWorldClientDeps } from "../deps.js";
@@ -18,8 +20,9 @@ import { exitTheWorld } from "../world-store.js";
 import { useApprovalClock, WorldApprovalItem } from "./world-approval-card.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
 import { WorldRoutineHubContent } from "./world-routine-board.js";
+import { WorldTrophyHall } from "./world-trophy-hall.js";
 
-type QuestBoardTab = "urgent" | "active" | "completed" | "routines";
+type QuestBoardTab = WorldQuestBoardTab;
 type UrgentFilterType = "all" | "approvals" | "asks" | "reviews";
 
 function resolveApprovalCommodoreId(approval: WorldQuestApprovalSummary): string | null {
@@ -54,6 +57,9 @@ export interface WorldQuestBoardModalProps {
   readonly onOpenAttention?: (() => void) | undefined;
   readonly onOpenApprovals?: (() => void) | undefined;
   readonly standupAgendaCount?: number | undefined;
+  readonly initialTab?: WorldQuestBoardTab | null | undefined;
+  readonly initialCommodoreId?: string | null | undefined;
+  readonly initialSection?: WorldTrophyHallSection | null | undefined;
 }
 
 /**
@@ -78,6 +84,7 @@ function useFallbackCommandBoardCounts() {
 export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
   data,
   actors,
+  villages,
   snapshot,
   deps,
   onClose,
@@ -92,6 +99,9 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
   onOpenAttention,
   onOpenApprovals,
   standupAgendaCount,
+  initialTab,
+  initialCommodoreId,
+  initialSection,
 }: WorldQuestBoardModalProps) {
   const t = getWorldT(deps.commodore.language());
   const readCmdCounts = deps.useWorldCommandBoardCounts ?? useFallbackCommandBoardCounts;
@@ -118,7 +128,18 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
     [data.activeMissions, data.dormantMissions],
   );
   const totalOpenOpsCount = runningMissions.length + dormantMissions.length;
-  const [tab, setTab] = useState<QuestBoardTab>(() => (data.totalUrgentCount > 0 ? "urgent" : "active"));
+  const trophyBadgeCount = Math.max(
+    data.completedMissions.length,
+    data.trophyHall?.objectives.length ?? 0,
+  );
+  const [tab, setTab] = useState<QuestBoardTab>(
+    () => initialTab ?? (data.totalUrgentCount > 0 ? "urgent" : "active"),
+  );
+  useEffect(() => {
+    if (initialTab) {
+      setTab(initialTab);
+    }
+  }, [initialTab, initialCommodoreId, initialSection]);
   const [urgentTypeFilter, setUrgentTypeFilter] = useState<UrgentFilterType>("all");
   const [urgentCommodoreId, setUrgentCommodoreId] = useState<string | null>(null);
   const hasExpiringApproval = tab === "urgent" && data.pendingApprovals.some((item) => item.expiresAt !== undefined);
@@ -328,7 +349,7 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
       label: t("theWorld.questBoard.tabCompleted"),
       icon: "trophy",
       tone: "moss",
-      count: data.completedMissions.length,
+      count: trophyBadgeCount,
     },
     {
       id: "urgent",
@@ -925,15 +946,20 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
                 onOpenDialogue(actorId);
               }}
             />
-          ) : data.completedMissions.length === 0 ? (
-            <div className="the-world-qb-empty">
-              <WorldIcon name="trophy" size={24} tone="amber" />
-              <span>{t("theWorld.questBoard.completedEmpty")}</span>
-            </div>
           ) : (
-            <div className="the-world-qb-stack">
-              {data.completedMissions.map((m) => renderMissionCard(m, "completed"))}
-            </div>
+            <WorldTrophyHall
+              data={data}
+              actors={actors}
+              villages={villages ?? snapshot?.villages}
+              deps={deps}
+              initialCommodoreId={initialCommodoreId}
+              initialSection={initialSection}
+              onVisitCommodore={onVisitCommodore}
+              onOpenDialogue={onOpenDialogue}
+              onInspectObjective={onInspectObjective}
+              onWarpToVillage={onWarpToVillage}
+              onClose={onClose}
+            />
           )}
         </div>
       </section>

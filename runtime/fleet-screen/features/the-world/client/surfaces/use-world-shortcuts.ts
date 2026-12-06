@@ -54,7 +54,7 @@ export const ROUNDTABLE_INTERACT_RADIUS = 4.2;
 /** 중앙 길드 회관(함대 기억 서고) `E` 키 근접 판정 반경 (`world-stage.tsx` 근접 칩과 단일 기준 공유). */
 export const GUILD_HALL_INTERACT_RADIUS = 4.6;
 
-export type WorldActiveInteractTarget = WorldOverlayActiveInteractTarget | "windmill";
+export type WorldActiveInteractTarget = WorldOverlayActiveInteractTarget | "windmill" | "trophyStatue";
 
 export type WorldLandmarkInteractTarget = Exclude<WorldActiveInteractTarget, null>;
 
@@ -64,6 +64,7 @@ export interface WorldInteractCandidateInput {
   readonly nearGuildHall?: boolean | undefined;
   readonly nearRoundtable?: boolean | undefined;
   readonly nearWindmill?: boolean | undefined;
+  readonly nearTrophyStatue?: boolean | undefined;
   readonly nearCampfire: boolean;
   readonly nearPond: boolean;
   readonly nearActor: boolean;
@@ -73,6 +74,7 @@ export interface WorldInteractCandidateInput {
   readonly guildHallDist?: number | undefined;
   readonly roundtableDist?: number | undefined;
   readonly windmillDist?: number | undefined;
+  readonly trophyStatueDist?: number | undefined;
   readonly campfireDist: number;
   readonly pondEdgeDist: number;
   readonly actorDist: number;
@@ -89,9 +91,11 @@ export interface WorldInteractCandidateInput {
  * 3. 고정 시설물 반경 밖에서는 범위 내 사령관(`actor`)과 시냇가 낚시(`fishing`) 중 최근접 대상을 선택한다.
  */
 export function resolveActiveInteractTarget(
-  input: Omit<WorldInteractCandidateInput, "nearWindmill" | "windmillDist"> & {
+  input: Omit<WorldInteractCandidateInput, "nearWindmill" | "windmillDist" | "nearTrophyStatue" | "trophyStatueDist"> & {
     readonly nearWindmill?: undefined;
     readonly windmillDist?: undefined;
+    readonly nearTrophyStatue?: undefined;
+    readonly trophyStatueDist?: undefined;
   },
 ): WorldOverlayActiveInteractTarget;
 export function resolveActiveInteractTarget(
@@ -106,6 +110,7 @@ export function resolveActiveInteractTarget(
   if (pref === "guildHall" && input.nearGuildHall === true) return "guildHall";
   if (pref === "roundtable" && input.nearRoundtable === true) return "roundtable";
   if (pref === "windmill" && input.nearWindmill === true) return "windmill";
+  if (pref === "trophyStatue" && input.nearTrophyStatue === true) return "trophyStatue";
   if (pref === "campfire" && input.nearCampfire) return "campfire";
   if (pref === "pond" && input.nearPond) return "pond";
   if (pref === "fishing" && input.nearFishingWater) return "fishing";
@@ -132,6 +137,7 @@ export function resolveActiveInteractTarget(
   considerFacility(input.nearGuildHall === true, "guildHall", input.guildHallDist ?? Number.POSITIVE_INFINITY);
   considerFacility(input.nearRoundtable === true, "roundtable", input.roundtableDist ?? Number.POSITIVE_INFINITY);
   considerFacility(input.nearWindmill === true, "windmill", input.windmillDist ?? Number.POSITIVE_INFINITY);
+  considerFacility(input.nearTrophyStatue === true, "trophyStatue", input.trophyStatueDist ?? Number.POSITIVE_INFINITY);
   considerFacility(input.nearPond, "pond", input.pondEdgeDist);
   considerFacility(input.nearCampfire, "campfire", input.campfireDist);
 
@@ -181,6 +187,7 @@ export interface UseWorldShortcutsOptions {
   readonly onOpenGuildHall?: (() => void) | undefined;
   readonly onOpenRoundtable?: (() => void) | undefined;
   readonly onOpenWindmill?: (() => void) | undefined;
+  readonly onOpenTrophyStatue?: (() => void) | undefined;
   readonly onStartFishing: () => void;
   readonly onReelFishing: () => void;
   readonly onCancelFishing: () => void;
@@ -270,6 +277,7 @@ export function useWorldShortcuts({
   onOpenGuildHall,
   onOpenRoundtable,
   onOpenWindmill,
+  onOpenTrophyStatue,
   onStartFishing,
   onReelFishing,
   onCancelFishing,
@@ -705,6 +713,11 @@ export function useWorldShortcuts({
             onOpenWindmill();
             return;
           }
+          if (target === "trophyStatue" && onOpenTrophyStatue) {
+            event.preventDefault();
+            onOpenTrophyStatue();
+            return;
+          }
           if (target === "campfire") {
             event.preventDefault();
             playDistrictSelect();
@@ -819,6 +832,7 @@ export function useWorldShortcuts({
     onOpenGuildHall,
     onOpenMailbox,
     onOpenRoundtable,
+    onOpenTrophyStatue,
     onOpenWindmill,
     onReelFishing,
     onRingParadeBell,

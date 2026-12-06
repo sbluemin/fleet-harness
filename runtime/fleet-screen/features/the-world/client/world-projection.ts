@@ -553,6 +553,7 @@ export function buildWorldSnapshot(
   const isEn = localeStr.toLowerCase().startsWith("en");
   const commodores = deps.readCommodores();
   const metricsByTheaterId = deps.readTheaterMetrics();
+  const trophyRollups = deps.readTrophyVillageRollups?.() ?? {};
   const allClusters = deps.clusters.get().filter((cluster) => !cluster.row?.commodore);
   const clusters = allClusters.filter((cluster) => cluster.row?.glyph !== "done");
   const records = deps.readObjectiveRecords();
@@ -585,7 +586,14 @@ export function buildWorldSnapshot(
     const openAsksCount = snap.asks.length;
     const commodoreAllClusters = allClusters.filter((cluster) => cluster.commodoreId === row.commodoreId);
     const commodoreClusters = commodoreAllClusters.filter((cluster) => cluster.row?.glyph !== "done");
-    const completedObjectiveCount = commodoreAllClusters.length - commodoreClusters.length;
+    const trophyRollup = trophyRollups[row.commodoreId];
+    const completedObjectiveCount = Math.max(
+      commodoreAllClusters.length - commodoreClusters.length,
+      trophyRollup?.completedCount ?? 0,
+    );
+    const openFollowupCount = trophyRollup?.openFollowupCount ?? 0;
+    const deliverablePrCount = trophyRollup?.prCount ?? 0;
+    const deliverableEvidenceCount = trophyRollup?.evidenceCount ?? 0;
     const activeObjectiveCount = commodoreClusters.length;
     const anyClusterNeedsAttention = commodoreClusters.some(
       (cluster) =>
@@ -842,6 +850,9 @@ export function buildWorldSnapshot(
       routineRunning: routineProj.villageRunning,
       routineNeedsAttention: routineProj.villageNeedsAttention,
       completedObjectiveCount,
+      openFollowupCount,
+      deliverablePrCount,
+      deliverableEvidenceCount,
       activeObjectiveCount,
       workStep: villageWorkStep,
       needsAttention: villageNeedsAttention,
@@ -1251,6 +1262,28 @@ export function useWorldSnapshot(deps: TheWorldClientDeps): WorldSnapshot {
     readSessionStepsKey,
   );
 
+  // 완료·보관 목표의 전과·PR·후속 안건 집계만 굵은 시그니처로 구독해 3D 기념비와 마을 스냅샷을 동기화한다.
+  const readTrophyRollupsKey = useCallback((): string => {
+    if (!deps.readTrophyVillageRollups) return "";
+    const rollups = deps.readTrophyVillageRollups();
+    const keys = Object.keys(rollups);
+    if (keys.length === 0) return "";
+    keys.sort();
+    let out = "";
+    for (let i = 0; i < keys.length; i += 1) {
+      const k = keys[i]!;
+      const r = rollups[k]!;
+      out += `${k}:${r.completedCount}:${r.prCount}:${r.evidenceCount}:${r.openFollowupCount}|`;
+    }
+    return out;
+  }, [deps]);
+
+  const trophyRollupsKey = useSyncExternalStore(
+    deps.subscribeTrophyObjectives ?? NOOP_SUBSCRIBE,
+    readTrophyRollupsKey,
+    readTrophyRollupsKey,
+  );
+
   // 더 월드가 열려 있을 때만 Theater 파일·폴더 지표를 서버에서 온디맨드 조회한다.
   const theaterSetKey = useMemo(
     () => commodores.map((c) => `${c.commodoreId}:${c.theaters.map((t) => `${t.theaterId}:${t.status}`).join(",")}`).join("|"),
@@ -1270,7 +1303,7 @@ export function useWorldSnapshot(deps: TheWorldClientDeps): WorldSnapshot {
 
   return useMemo(
     () => buildWorldSnapshot(deps, book, villageBiomes, districtStyles, villageLandmarks, villageEmblems, commodoreGifts),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- coarseCommodoreKey·sessionStepsKey·theaterMetrics가 외부 스토어 변화를 반영한다.
-    [deps, book, villageBiomes, villageLandmarks, villageEmblems, districtStyles, commodoreGifts, coarseCommodoreKey, sessionStepsKey, commodores, clusters, records, theaterMetrics],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- coarseCommodoreKey·sessionStepsKey·trophyRollupsKey·theaterMetrics가 외부 스토어 변화를 반영한다.
+    [deps, book, villageBiomes, villageLandmarks, villageEmblems, districtStyles, commodoreGifts, coarseCommodoreKey, sessionStepsKey, trophyRollupsKey, commodores, clusters, records, theaterMetrics],
   );
 }

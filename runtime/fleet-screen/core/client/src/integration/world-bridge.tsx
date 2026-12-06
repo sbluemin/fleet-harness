@@ -2,7 +2,7 @@ import type { ConsoleLocale, LocalizedText } from "@fleet-console/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useOptionalActiveServerStore } from "../runtime/screen-context.js";
 import { subscribeServerRouteSwitch } from "../runtime/server-route.js";
-import { createServerBucket, requestServer } from "../runtime/server-bucket.js";
+import { createServerBucket, getActiveServer, requestServer } from "../runtime/server-bucket.js";
 import type { ServerStore } from "../runtime/server-store.js";
 
 import { CommodoreAskCard } from "../../../../features/commodore/client/commodore-ask.js";
@@ -67,9 +67,10 @@ import { ApprovalDiff, LifeRing } from "../../../../features/execution/client/ap
 import { answerApproval, approvalItems, approvalTick, openApprovalList, subscribeApprovals } from "../../../../features/execution/client/approval/store.js";
 import { getState as getConsoleState } from "./store.js";
 import type { ConversationSpeaker, GroupTimelineEntry } from "../../../../features/execution/shared/conversation/types.js";
-import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import { followupsJudgeable, livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { missionTitle, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { bandReason, objectiveBoardActions } from "../../../../features/objectives/client/board-actions.js";
+import { resultFileUrl } from "../../../../features/objectives/client/file-urls.js";
 import { discardedFollowups, isFollowupSelectable, newBatchId, openFollowups, steeredEdits } from "../../../../features/objectives/client/followups.js";
 import { FollowupCandidateList, FollowupDiscardedTrace } from "../../../../features/objectives/client/followups-view.js";
 import { getT as getObjectivesT } from "../../../../features/objectives/client/i18n/index.js";
@@ -77,19 +78,25 @@ import { LinkText } from "../../../../features/objectives/client/link-text.js";
 import { CommanderRowPanel } from "../../../../features/objectives/client/objectives-panel.js";
 import {
   applyObjectiveResponse,
+  ensureFinishedObjectives,
   extendObjective,
   findAnyObjective,
   findFinishedObjective,
+  finishedObjectives,
+  finishedObjectivesLoading,
+  finishedObjectivesRevision,
   listedObjectiveSummaries,
   loadObjective,
   objectivesApi,
   post,
   readAllObjectives,
   returnPersonHold,
+  subscribeFinishedObjectivesStore,
   subscribeObjective,
   subscribeObjectiveOrFinished,
 } from "../../../../features/objectives/client/objectives-state.js";
 import { openObjectiveConversation } from "../../../../features/objectives/client/fresh-conversation.js";
+import { EvidenceTextContent, safeExternalResultUrl } from "../../../../features/objectives/client/result-content.js";
 import type { WorldObjectiveLiveSummary } from "../../../../features/the-world/client/deps.js";
 import type { ObjectiveClusterSource } from "../../../../features/objectives/shared/objective-clusters.js";
 import {
@@ -105,9 +112,14 @@ import type {
   WorldChatFeedEntry,
   WorldCommandBoardSummary,
   WorldCommodoreMemoryState,
+  WorldDeliverableArtifactItem,
+  WorldDeliverableEvidenceItem,
+  WorldDeliverablePrItem,
   WorldDistrictSpec,
+  WorldFollowupAdoptResult,
   WorldMemoryConsolidationResult,
   WorldMissionItem,
+  WorldOpenFollowupItem,
   WorldQuestApprovalSummary,
   WorldQuestAskSummary,
   WorldQuestBoardData,
@@ -117,6 +129,9 @@ import type {
   WorldTaskforceLedgerEvent,
   WorldTaskforceLiveSnapshot,
   WorldTaskforceSummary,
+  WorldTrophyHallData,
+  WorldTrophyObjectiveItem,
+  WorldTrophyVillageRollup,
 } from "../../../../features/the-world/shared/world-types.js";
 import { getWorldT, type TheWorldMessageKey } from "../../../../features/the-world/client/i18n/index.js";
 import { WorldIcon } from "../../../../features/the-world/client/surfaces/world-icons.js";
@@ -2816,16 +2831,164 @@ export function getCommodoreRoutineSignal(commodoreId: string): WorldRoutineTran
 }
 
 /**
+ * 완료·보관 목표를 기존 공개 `/finished` API로 1회 수화한다.
+ */
+export function ensureFinishedObjectivesForCommodores(commodoreIds: readonly string[]): void {
+  for (const id of commodoreIds) {
+    if (id) ensureFinishedObjectives(id);
+  }
+}
+
+export function subscribeTrophyObjectives(listener: () => void): () => void {
+  return subscribeObjectiveOrFinished(listener);
+}
+
+function collectAllVisibleObjectives(): readonly Objective[] {
+  const byId = new Map<string, Objective>();
+  for (const obj of readAllObjectives()) {
+    if (!obj.removed) byId.set(obj.id, obj);
+  }
+  for (const row of readCommodoreList()) {
+    if (!row.commodoreId) continue;
+    for (const obj of finishedObjectives(row.commodoreId)) {
+      if (!obj.removed) byId.set(obj.id, obj);
+    }
+  }
+  return [...byId.values()];
+}
+
+export function readTrophyVillageRollups(): Readonly<Record<string, WorldTrophyVillageRollup>> {
+  const counts = new Map<string, {
+    completedCount: number;
+    prCount: number;
+    mergedPrCount: number;
+    openPrCount: number;
+    evidenceCount: number;
+    openFollowupCount: number;
+  }>();
+  for (const obj of collectAllVisibleObjectives()) {
+    let entry = counts.get(obj.commodoreId);
+    if (!entry) {
+      entry = {
+        completedCount: 0,
+        prCount: 0,
+        mergedPrCount: 0,
+        openPrCount: 0,
+        evidenceCount: 0,
+        openFollowupCount: 0,
+      };
+      counts.set(obj.commodoreId, entry);
+    }
+    if (obj.done) entry.completedCount += 1;
+    for (const res of obj.results) {
+      if (res.kind === "pr") {
+        entry.prCount += 1;
+        if (res.observation.state === "merged") entry.mergedPrCount += 1;
+        else if (res.observation.state === "open") entry.openPrCount += 1;
+      } else if (res.kind === "evidence") {
+        entry.evidenceCount += 1;
+      }
+    }
+    entry.openFollowupCount += openFollowups(obj).length;
+  }
+  const out: Record<string, WorldTrophyVillageRollup> = {};
+  for (const [commodoreId, c] of counts) {
+    out[commodoreId] = {
+      ...c,
+      hasTrophyContent:
+        c.completedCount > 0
+        || c.prCount > 0
+        || c.evidenceCount > 0
+        || c.openFollowupCount > 0,
+    };
+  }
+  return out;
+}
+
+export async function adoptObjectiveFollowupInWorld(
+  objectiveId: string,
+  candidateId: string,
+  rev: number,
+  language: ConsoleLocale,
+): Promise<WorldFollowupAdoptResult> {
+  const api = objectivesApi();
+  if (!api) return { ok: false, error: "objectives_unavailable" };
+  try {
+    const batchId = newBatchId();
+    const result = await post<{ objective?: Objective }>(api, "/followup/adopt", {
+      objectiveId,
+      language,
+      batchId,
+      followups: [{ id: candidateId, rev }],
+    });
+    let createdObjectiveId: string | null = null;
+    if (result?.objective) {
+      applyObjectiveResponse(result.objective);
+      const batch = result.objective.followupBatches.find((b) => b.id === batchId);
+      const item = batch?.items.find((i) => i.candidateId === candidateId);
+      createdObjectiveId = item?.objectiveId ?? null;
+    } else {
+      void loadObjective(objectiveId).catch(() => undefined);
+    }
+    return { ok: true, createdObjectiveId };
+  } catch (failure: unknown) {
+    return { ok: false, error: bandReason(getObjectivesT(language), failure) };
+  }
+}
+
+export async function discardObjectiveFollowupInWorld(
+  objectiveId: string,
+  candidateId: string,
+  language: ConsoleLocale,
+): Promise<{ readonly ok: boolean; readonly error?: string }> {
+  const api = objectivesApi();
+  if (!api) return { ok: false, error: "objectives_unavailable" };
+  try {
+    const result = await post<{ objective?: Objective }>(api, "/followup/discard", {
+      objectiveId,
+      candidateId,
+      language,
+    });
+    if (result?.objective) applyObjectiveResponse(result.objective);
+    else void loadObjective(objectiveId).catch(() => undefined);
+    return { ok: true };
+  } catch (failure: unknown) {
+    return { ok: false, error: bandReason(getObjectivesT(language), failure) };
+  }
+}
+
+export function renderEvidencePreviewInWorld(props: {
+  readonly objectiveId: string;
+  readonly resultId: string;
+  readonly evidenceId: string;
+  readonly fileName: string;
+  readonly language: ConsoleLocale;
+  readonly plain?: boolean | undefined;
+}): ReactNode {
+  return (
+    <EvidenceTextContent
+      key={`${props.objectiveId}:${props.resultId}:${props.evidenceId}:${props.plain ? "plain" : "fmt"}`}
+      t={getObjectivesT(props.language)}
+      src={resultFileUrl(props.objectiveId, { id: props.resultId, evidenceId: props.evidenceId })}
+      name={props.fileName}
+      plain={props.plain}
+    />
+  );
+}
+
+/**
  * 제독 퀘스트 게시판 데이터 훅 생성기.
  *
  * - 사령관별 열린 질문(`openAsks`)은 굵은 시그니처 키로 구독해 LLM 스트리밍 중 리렌더를 차단한다.
- * - 전역 승인 대기 목록(`approvalItems`) 및 목표 클러스터(`review`·`active`·`completed`)를 통합 집계한다.
+ * - 전역 승인 대기 목록(`approvalItems`) 및 목표 클러스터(`review`·`active`·`completed`)와
+ *   완료/보관 목표의 PR·봉인 증거·열린 후속 안건(`trophyHall`)을 통합 집계한다.
  */
 export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource) {
   return function useWorldQuestBoard(
     actors: readonly WorldActorSpec[],
     _missions?: readonly WorldMissionItem[],
   ): WorldQuestBoardData {
+    const activeServer = useOptionalActiveServerStore();
     const readAsksKey = useCallback((): string => {
       let key = "";
       for (let i = 0; i < actors.length; i += 1) {
@@ -2846,6 +3009,21 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
     const approvalVer = useSyncExternalStore(subscribeApprovals, approvalTick, approvalTick);
     const commodoreList = useSyncExternalStore(subscribeCommodoreList, readCommodoreList, readCommodoreList);
     const clusters = useSyncExternalStore(clustersSource.subscribe, clustersSource.get, clustersSource.get);
+    const liveObjectives = useSyncExternalStore(subscribeObjective, readAllObjectives, readAllObjectives);
+    const readFinishedSnapshotKey = useCallback((): string => {
+      let loadingCount = 0;
+      for (const row of commodoreList) {
+        if (row.commodoreId && finishedObjectivesLoading(row.commodoreId)) {
+          loadingCount += 1;
+        }
+      }
+      return `${finishedObjectivesRevision()}:${loadingCount}`;
+    }, [commodoreList]);
+    const finishedKey = useSyncExternalStore(
+      subscribeFinishedObjectivesStore,
+      readFinishedSnapshotKey,
+      readFinishedSnapshotKey,
+    );
 
     // `commodore.description` 승인 대기 시 대상 사령관의 현재 설명을 Diff에 채우기 위해 온디맨드 로드한다.
     const readApprovalDescKey = useCallback((): string => {
@@ -2866,6 +3044,9 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
       for (const row of commodoreList) {
         if (row.commodoreId && readCommodore(row.commodoreId).view === null) {
           void loadCommodore(row.commodoreId);
+        }
+        if (row.commodoreId) {
+          ensureFinishedObjectives(row.commodoreId);
         }
       }
     }, [commodoreList]);
@@ -2990,6 +3171,278 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
       const dormantMissions: WorldQuestMissionSummary[] = [];
       const completedMissions: WorldQuestMissionSummary[] = [];
 
+      // 사령관별·극장별 표시명 조회 맵(원시 파일 경로 금지, label만 사용)
+      const theaterLabelById = new Map<string, string>();
+      for (const row of commodoreList) {
+        for (const th of row.theaters) {
+          if (th.theaterId && th.label && !theaterLabelById.has(th.theaterId)) {
+            theaterLabelById.set(th.theaterId, th.label);
+          }
+        }
+      }
+
+      // 살아 있는 목표 + 완료/보관 목표를 id 기준으로 중복 제거해 수집한다.
+      const objectiveById = new Map<string, Objective>();
+      for (const obj of liveObjectives) {
+        if (!obj.removed) objectiveById.set(obj.id, obj);
+      }
+      let anyFinishedLoading = false;
+      for (const row of commodoreList) {
+        if (!row.commodoreId) continue;
+        if (finishedObjectivesLoading(row.commodoreId)) anyFinishedLoading = true;
+        for (const obj of finishedObjectives(row.commodoreId)) {
+          if (!obj.removed) objectiveById.set(obj.id, obj);
+        }
+      }
+
+      const resolveMediaUrl = (path: string): string =>
+        (activeServer ?? getActiveServer())?.mediaUrl(path) ?? path;
+
+      const trophyObjectives: WorldTrophyObjectiveItem[] = [];
+      const allPrs: WorldDeliverablePrItem[] = [];
+      const allEvidences: WorldDeliverableEvidenceItem[] = [];
+      const allArtifacts: WorldDeliverableArtifactItem[] = [];
+      const allOpenFollowups: WorldOpenFollowupItem[] = [];
+      const rollupMap = new Map<string, {
+        completedCount: number;
+        prCount: number;
+        mergedPrCount: number;
+        openPrCount: number;
+        evidenceCount: number;
+        openFollowupCount: number;
+      }>();
+      const deliverableStatsByObjectiveId = new Map<string, {
+        theaterId: string;
+        theaterLabel: string;
+        prCount: number;
+        mergedPrCount: number;
+        openPrCount: number;
+        evidenceCount: number;
+        openFollowupCount: number;
+      }>();
+
+      for (const obj of objectiveById.values()) {
+        const ownerActor = commodoreActorById.get(obj.commodoreId);
+        const commodoreName = ownerActor?.name ?? resolveCommodoreName(obj.commodoreId);
+        const commodoreTone = ownerActor?.tone ?? "moss";
+        const theaterLabel = theaterLabelById.get(obj.theaterId) ?? (obj.theaterId ? obj.theaterId.slice(0, 8) : "");
+
+        const prs: WorldDeliverablePrItem[] = [];
+        const evidences: WorldDeliverableEvidenceItem[] = [];
+        const artifacts: WorldDeliverableArtifactItem[] = [];
+
+        for (const res of obj.results) {
+          if (res.kind === "pr") {
+            const safeUrl = safeExternalResultUrl(res.url) ?? "";
+            const prItem: WorldDeliverablePrItem = {
+              id: res.id,
+              objectiveId: obj.id,
+              objectiveTitle: obj.title,
+              commodoreId: obj.commodoreId,
+              commodoreActorId: ownerActor?.id ?? null,
+              commodoreName,
+              commodoreTone,
+              theaterId: obj.theaterId,
+              theaterLabel,
+              owner: res.owner,
+              repo: res.repo,
+              number: res.number,
+              url: safeUrl,
+              label: res.label ?? null,
+              title: res.observation.title ?? null,
+              note: res.note ?? null,
+              state: res.observation.state,
+              stale: res.observation.stale,
+              checkedAt: res.observation.checkedAt,
+              addedAt: res.createdAt,
+            };
+            prs.push(prItem);
+            allPrs.push(prItem);
+          } else if (res.kind === "evidence") {
+            const isImage = res.mediaType !== "text/plain";
+            const isMarkdown = res.mediaType === "text/plain" && /\.(md|markdown)$/i.test(res.name);
+            const evItem: WorldDeliverableEvidenceItem = {
+              id: res.id,
+              evidenceId: res.evidenceId,
+              objectiveId: obj.id,
+              objectiveTitle: obj.title,
+              commodoreId: obj.commodoreId,
+              commodoreActorId: ownerActor?.id ?? null,
+              commodoreName,
+              commodoreTone,
+              theaterId: obj.theaterId,
+              theaterLabel,
+              name: res.name,
+              label: res.label ?? null,
+              note: res.note ?? null,
+              mediaType: res.mediaType,
+              isImage,
+              isMarkdown,
+              bytes: res.bytes,
+              width: res.width,
+              height: res.height,
+              capturedAt: res.capturedAt,
+              addedAt: res.createdAt,
+              mediaUrl: resolveMediaUrl(resultFileUrl(obj.id, res)),
+            };
+            evidences.push(evItem);
+            allEvidences.push(evItem);
+          } else if (res.kind === "artifact") {
+            const safeUrl = safeExternalResultUrl(res.url) ?? "";
+            const artItem: WorldDeliverableArtifactItem = {
+              id: res.id,
+              objectiveId: obj.id,
+              objectiveTitle: obj.title,
+              commodoreId: obj.commodoreId,
+              commodoreActorId: ownerActor?.id ?? null,
+              commodoreName,
+              commodoreTone,
+              theaterId: obj.theaterId,
+              theaterLabel,
+              url: safeUrl,
+              label: res.label ?? null,
+              note: res.note ?? null,
+              addedAt: res.createdAt,
+            };
+            artifacts.push(artItem);
+            allArtifacts.push(artItem);
+          }
+        }
+
+        // 서버 `POST /api/v1/objectives/followup/adopt`는 완료(`done`)·검토 대기(`awaitingReview`) 모두에서 채택을 허용한다.
+        const canAdoptObjective = followupsJudgeable(obj);
+        const objOpenFollowups: WorldOpenFollowupItem[] = openFollowups(obj).map((fu) => ({
+          id: fu.id,
+          rev: fu.rev,
+          objectiveId: obj.id,
+          objectiveTitle: obj.title,
+          objectiveDone: Boolean(obj.done),
+          objectiveAwaitingReview: obj.awaitingReview,
+          canAdopt: canAdoptObjective,
+          commodoreId: obj.commodoreId,
+          commodoreActorId: ownerActor?.id ?? null,
+          commodoreName,
+          commodoreTone,
+          theaterId: obj.theaterId,
+          theaterLabel,
+          title: fu.title,
+          summary: fu.summary,
+          userImpact: fu.userImpact,
+          brief: fu.brief,
+          evidenceCount: fu.evidence.length,
+          evidence: fu.evidence.map((ev) => ({
+            kind: ev.kind,
+            path: ev.path,
+            line: ev.line,
+            text: ev.text,
+            note: ev.note,
+          })),
+          at: fu.at,
+          updatedAt: fu.updatedAt,
+        }));
+        for (const fu of objOpenFollowups) allOpenFollowups.push(fu);
+
+        const mergedPrCount = prs.filter((p) => p.state === "merged").length;
+        const openPrCount = prs.filter((p) => p.state === "open").length;
+        deliverableStatsByObjectiveId.set(obj.id, {
+          theaterId: obj.theaterId,
+          theaterLabel,
+          prCount: prs.length,
+          mergedPrCount,
+          openPrCount,
+          evidenceCount: evidences.length,
+          openFollowupCount: objOpenFollowups.length,
+        });
+
+        let rollup = rollupMap.get(obj.commodoreId);
+        if (!rollup) {
+          rollup = {
+            completedCount: 0,
+            prCount: 0,
+            mergedPrCount: 0,
+            openPrCount: 0,
+            evidenceCount: 0,
+            openFollowupCount: 0,
+          };
+          rollupMap.set(obj.commodoreId, rollup);
+        }
+        if (obj.done) rollup.completedCount += 1;
+        rollup.prCount += prs.length;
+        rollup.mergedPrCount += mergedPrCount;
+        rollup.openPrCount += openPrCount;
+        rollup.evidenceCount += evidences.length;
+        rollup.openFollowupCount += objOpenFollowups.length;
+
+        const hasAnyTrophyItem =
+          Boolean(obj.done)
+          || prs.length > 0
+          || evidences.length > 0
+          || artifacts.length > 0
+          || objOpenFollowups.length > 0;
+        if (hasAnyTrophyItem) {
+          const progressDone = obj.missions.filter((m) => m.done).length;
+          const progressTotal = obj.missions.length;
+          const rawRetro = obj.handoff?.retrospective ?? null;
+          trophyObjectives.push({
+            objectiveId: obj.id,
+            title: obj.title,
+            commodoreId: obj.commodoreId,
+            commodoreActorId: ownerActor?.id ?? null,
+            commodoreName,
+            commodoreTone,
+            theaterId: obj.theaterId,
+            theaterLabel,
+            doneAt: obj.done?.at ?? null,
+            activityAt: obj.done?.at ?? obj.boardUpdatedAt ?? obj.createdAt,
+            archived: obj.archived === true,
+            done: Boolean(obj.done),
+            awaitingReview: obj.awaitingReview,
+            progressDone,
+            progressTotal,
+            prs,
+            evidences,
+            artifacts,
+            openFollowups: objOpenFollowups,
+            retrospective: rawRetro
+              ? { wentWell: rawRetro.wentWell, fellShort: rawRetro.fellShort }
+              : null,
+          });
+        }
+      }
+
+      trophyObjectives.sort((a, b) => (b.doneAt ?? b.activityAt) - (a.doneAt ?? a.activityAt));
+      allPrs.sort((a, b) => b.addedAt - a.addedAt);
+      allEvidences.sort((a, b) => b.capturedAt - a.capturedAt);
+      allArtifacts.sort((a, b) => b.addedAt - a.addedAt);
+      allOpenFollowups.sort((a, b) => b.updatedAt - a.updatedAt);
+
+      const byCommodoreId: Record<string, WorldTrophyVillageRollup> = {};
+      for (const [commodoreId, c] of rollupMap) {
+        byCommodoreId[commodoreId] = {
+          ...c,
+          hasTrophyContent:
+            c.completedCount > 0
+            || c.prCount > 0
+            || c.evidenceCount > 0
+            || c.openFollowupCount > 0,
+        };
+      }
+
+      const trophyHall: WorldTrophyHallData = {
+        loading: anyFinishedLoading,
+        objectives: trophyObjectives,
+        prs: allPrs,
+        evidences: allEvidences,
+        artifacts: allArtifacts,
+        openFollowups: allOpenFollowups,
+        byCommodoreId,
+        totalCompletedCount: trophyObjectives.filter((o) => o.done).length,
+        totalPrCount: allPrs.length,
+        totalMergedPrCount: allPrs.filter((p) => p.state === "merged").length,
+        totalEvidenceCount: allEvidences.length,
+        totalOpenFollowupCount: allOpenFollowups.length,
+      };
+
       const resolveObjectiveId = (cluster: (typeof clusters)[number]): string | null => {
         const raw = cluster.root
           ?? cluster.avatarObjectiveId
@@ -2999,6 +3452,7 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
         return raw.startsWith("objective:") ? raw.slice("objective:".length) : raw;
       };
 
+      const seenCompletedObjectiveIds = new Set<string>();
       for (const cluster of clusters) {
         if (cluster.row?.commodore) continue;
         const ownerActor = cluster.commodoreId ? commodoreActorById.get(cluster.commodoreId) : undefined;
@@ -3011,15 +3465,26 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
         const isDormant = !isDone && !personWaiting && cluster.row?.glyph === "fresh";
         const progressTotal = cluster.row?.progress?.total ?? cluster.members.length;
         const progressDone = cluster.row?.progress?.done ?? cluster.members.filter((m) => m.progress === "done").length;
+        const objectiveId = resolveObjectiveId(cluster);
+        const dStats = objectiveId ? deliverableStatsByObjectiveId.get(objectiveId) : undefined;
 
         const summary: WorldQuestMissionSummary = {
           id: cluster.id,
-          objectiveId: resolveObjectiveId(cluster),
+          objectiveId,
           title: cluster.title,
           commodoreId: cluster.commodoreId ?? null,
           commodoreActorId: ownerActor?.id ?? null,
           commodoreName: ownerActor?.name ?? getWorldT(activeLocale())("theWorld.role.commodore"),
           commodoreTone: ownerActor?.tone ?? "moss",
+          ...(dStats ? {
+            theaterId: dStats.theaterId,
+            theaterLabel: dStats.theaterLabel,
+            prCount: dStats.prCount,
+            mergedPrCount: dStats.mergedPrCount,
+            openPrCount: dStats.openPrCount,
+            evidenceCount: dStats.evidenceCount,
+            openFollowupCount: dStats.openFollowupCount,
+          } : {}),
           status: isDone ? "completed" : personWaiting ? "review" : isDormant ? "dormant" : "active",
           progressDone,
           progressTotal,
@@ -3028,10 +3493,40 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
           doneAt: isDone ? (cluster.row?.doneAt ?? cluster.row?.activityAt ?? null) : null,
         };
 
-        if (isDone) completedMissions.push(summary);
-        else if (personWaiting) reviewMissions.push(summary);
+        if (isDone) {
+          if (objectiveId) seenCompletedObjectiveIds.add(objectiveId);
+          completedMissions.push(summary);
+        } else if (personWaiting) reviewMissions.push(summary);
         else if (isDormant) dormantMissions.push(summary);
         else activeMissions.push(summary);
+      }
+
+      // 보관된 완료 목표(`/finished`)도 완료 보고 목록에 통합해 일보·우체통·전과관이 일관되게 소비하도록 한다.
+      for (const item of trophyObjectives) {
+        if (!item.done || seenCompletedObjectiveIds.has(item.objectiveId)) continue;
+        seenCompletedObjectiveIds.add(item.objectiveId);
+        completedMissions.push({
+          id: `objective:${item.objectiveId}`,
+          objectiveId: item.objectiveId,
+          title: item.title,
+          commodoreId: item.commodoreId,
+          commodoreActorId: item.commodoreActorId,
+          commodoreName: item.commodoreName,
+          commodoreTone: item.commodoreTone,
+          theaterId: item.theaterId,
+          theaterLabel: item.theaterLabel,
+          status: "completed",
+          progressDone: item.progressDone,
+          progressTotal: item.progressTotal,
+          personWaiting: false,
+          activityAt: item.activityAt,
+          doneAt: item.doneAt,
+          prCount: item.prs.length,
+          mergedPrCount: item.prs.filter((p) => p.state === "merged").length,
+          openPrCount: item.prs.filter((p) => p.state === "open").length,
+          evidenceCount: item.evidences.length,
+          openFollowupCount: item.openFollowups.length,
+        });
       }
 
       reviewMissions.sort((a, b) => b.activityAt - a.activityAt);
@@ -3051,8 +3546,9 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
         dormantMissions,
         completedMissions: cappedCompleted,
         totalUrgentCount,
+        trophyHall,
       };
-      // eslint-disable-next-line react-hooks/exhaustive-deps -- asksKey·approvalVer·approvalDescKey가 외부 스토어 변화를 반영한다.
-    }, [actors, asksKey, approvalVer, approvalDescKey, commodoreList, clusters]);
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- asksKey·approvalVer·approvalDescKey·finishedKey가 외부 스토어 변화를 반영한다.
+    }, [actors, activeServer, asksKey, approvalVer, approvalDescKey, commodoreList, clusters, liveObjectives, finishedKey]);
   };
 }
