@@ -80,6 +80,12 @@ For example, Chromium fires `lostpointercapture` at the **document**, not at the
 
 Drive input the interaction actually uses. When the browser driver cannot produce it — multiple simultaneous pointers, for example — send it over the page's CDP session (`Input.dispatchTouchEvent`, `Input.dispatchMouseEvent`) rather than dispatching synthetic DOM events, which reproduce neither pointer capture nor gesture arbitration. A touch-device claim (`pointer: coarse`, `hover: none`, touch detection) also needs that emulation held for the whole scenario and confirmed after every reload and resize: use the [coarse pointer and touch holder](cdp-input.md#coarse-pointer-and-touch-holder). A key-specific claim uses the [single-key helper](cdp-input.md#one-key-press).
 
+## Preserve the first reproduction capture
+
+Before attempting an intermittent or first-entry visual reproduction, reserve a unique absolute path outside the worktree for the first capture that shows the symptom. For example, start with `<evidence-dir>/<run-id>/first-repro.png`. If a path already exists, choose a new one before saving. Link the original in the run notes as soon as it is captured. Save retries to their own paths (for example, `retry-02.png` in that run directory), and have comparisons read the original without writing over it; save any comparison output separately, such as `comparison-01.png`.
+
+When first entry or startup may matter, record two conditions separately for each capture: whether the browser session was fresh and whether the server was already running or cold-started for that attempt. Verify a claimed cold start from server startup evidence, such as the owned process's launch log. A new browser session alone is not evidence of a server restart. Mark either condition as unknown if it was not verified.
+
 ## Compare before and after
 
 When verifying a fix for a visual defect cited in a report or proposal, link the original and identify the scene and the visible symptom to look for. On the unedited baseline, replay that scene and check that the reported defect is actually visible. A matching pair from a different scene does not establish reproduction. If the defect is not observed on the baseline, record it as **not reproduced**, note what was tried and what was missing, and do not use those captures as evidence of a fix. If the baseline was not exercised, report reproduction as unverified.
