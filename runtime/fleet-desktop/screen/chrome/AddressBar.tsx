@@ -33,6 +33,7 @@ import {
   type ResolvedSpaceAvatar,
 } from "./model.js";
 import { SpaceAvatar } from "./SpaceAvatar.js";
+import { DOCK_CHROME_PAINT } from "./types.js";
 import { SUGGESTIONS_LISTBOX_ID, suggestionOptionId } from "./popups/SuggestionsPopover.js";
 import type { ChromePopoverRequest } from "./types.js";
 
@@ -600,6 +601,7 @@ export function AddressBar({
 
         {model.showClose && (
           <button
+            {...(state.mode === "pane" ? { elementtiming: DOCK_CHROME_PAINT } : {})}
             className={`fc-icon fc-close-view${model.winDockedCloseSep ? " is-win-docked" : ""}`}
             type="button"
             title={model.closeLabel}
