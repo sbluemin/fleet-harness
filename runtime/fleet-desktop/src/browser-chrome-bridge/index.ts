@@ -69,7 +69,6 @@ export {
   type RemoteFrameHub,
   type RemoteFrameHubDeps,
   type RemoteFrameHubStats,
-  type RemoteFrameInput,
   type RemoteFrameStreamAuthContext,
   type RemoteFrameStreamAuthorizer,
   type RemoteFrameStreamAuthResult,

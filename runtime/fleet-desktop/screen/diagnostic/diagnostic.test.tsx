@@ -400,6 +400,28 @@ describe("Diagnostic screen", () => {
           },
         ]),
       ) as unknown as DesktopPreloadApi["chrome"],
+      streamSender: {
+        async reportCapabilities(args) {
+          realCalls.push({ method: "streamSender.reportCapabilities", args });
+          return { ok: true };
+        },
+        async syncComputerTargets(args) {
+          realCalls.push({ method: "streamSender.syncComputerTargets", args });
+          return { ok: true };
+        },
+        async sendPacket(args) {
+          realCalls.push({ method: "streamSender.sendPacket", args });
+          return { ok: true };
+        },
+        async reportTargetEvent(args) {
+          realCalls.push({ method: "streamSender.reportTargetEvent", args });
+          return { ok: true };
+        },
+        async clearTabCapture(args) {
+          realCalls.push({ method: "streamSender.clearTabCapture", args });
+          return { ok: true };
+        },
+      },
       on: {
         shellInsetsChanged: () => () => {},
         shellWindowStateChanged: () => () => {},
@@ -423,6 +445,7 @@ describe("Diagnostic screen", () => {
         updatesStateChanged: () => () => {},
         companionStateChanged: () => () => {},
         companionFocusCommodore: () => () => {},
+        streamSenderCommand: () => () => {},
       },
     };
 
@@ -441,9 +464,10 @@ describe("Diagnostic screen", () => {
       chrome: "preload",
       updates: "preload",
       companion: "preload",
+      streamSender: "preload",
       on: "preload",
     });
-    expect(resolved.preloadDomains).toEqual(["bootstrap", "shell", "connections", "popups", "pages", "chrome", "updates", "companion", "on"]);
+    expect(resolved.preloadDomains).toEqual(["bootstrap", "shell", "connections", "popups", "pages", "chrome", "updates", "companion", "streamSender", "on"]);
     expect(resolved.unavailableDomains).toEqual([]);
     expect(resolved.bridge.chrome).toBeDefined();
     expect("fonts" in resolved.bridge).toBe(false);
@@ -464,7 +488,7 @@ describe("Diagnostic screen", () => {
 
       const diagRoot = rootEl.querySelector("[data-fleet-diagnostic='ready']");
       expect(diagRoot?.getAttribute("data-bridge-mode")).toBe("preload");
-      expect(diagRoot?.getAttribute("data-preload-domains")).toBe("bootstrap,shell,connections,popups,pages,chrome,updates,companion,on");
+      expect(diagRoot?.getAttribute("data-preload-domains")).toBe("bootstrap,shell,connections,popups,pages,chrome,updates,companion,streamSender,on");
       expect(diagRoot?.getAttribute("data-unavailable-domains")).toBe("");
       expect(diagRoot?.getAttribute("data-missing-methods")).toBe("");
       // Preload mode NEVER renders fake-preview badge or fake-method summary.

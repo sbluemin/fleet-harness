@@ -132,6 +132,16 @@ export interface DesktopBrowserViewsDeps {
   readonly onView?: (view: WebContentsView, viewId: string) => void;
   /** 원격 시청(watch) 시작·종료를 main 에 알린다 — 시청 중일 때만 권한 요청을 원격으로 돌린다. */
   readonly onWatch?: (viewId: string, watching: boolean) => void;
+  /** 통합 원격 스트림 송신기(`remote-stream-publisher`)가 시청 프레임을 맡을 때 true — 구 HTTP JPEG 업로드를 끈다. */
+  readonly useUnifiedStreamPublisher?: boolean;
+  /** 뷰가 닫히거나 떨어졌을 때 통합 송신기에 알린다. */
+  readonly onViewClosed?: (viewId: string) => void;
+  /** 뷰의 표시 크기·에뮬레이션 상태가 바뀌었을 때 통합 송신기에 알린다. */
+  readonly onViewViewportChanged?: (viewId: string, info: {
+    readonly cssWidth: number;
+    readonly cssHeight: number;
+    readonly emulated: boolean;
+  }) => void;
   /**
    * 다음 relay 에 실을 select·권한·비밀번호 프롬프트. 비밀번호 평문은 넣지 않는다.
    * 값이 바뀐 뒤에만 나간다. 없는 필드로 이벤트·부착을 지우지 않는다.
@@ -280,6 +290,20 @@ function capturePlan(capture: ViewportCapture, scales: CaptureScales, surface: {
   return { crop, place, size, format: capture.format, quality: capture.quality };
 }
 
+export interface BrowserViewStreamInfo {
+  readonly view: WebContentsView;
+  readonly attached: boolean;
+  readonly watching: boolean;
+  readonly emulated: boolean;
+  readonly cssWidth: number;
+  readonly cssHeight: number;
+}
+
+export interface BrowserStreamJpegFallbackOptions {
+  readonly quality: ViewerCaptureQuality;
+  readonly onFrame: (frame: ViewerFrame) => void;
+}
+
 export interface DesktopBrowserViews {
   start(origin: string): Promise<void>;
   stop(): void;
@@ -290,6 +314,10 @@ export interface DesktopBrowserViews {
   relaySurface(surface: DesktopBrowserSurfaceRelay): void;
   /** 전역 Console 단축키는 수동 문서가 아니라 앱 controller 한 곳으로 보낸다. */
   attachShortcutSource(contents: WebContents): void;
+  /** 통합 송신기용 뷰 조회(관리 세션 전용). */
+  getViewForStream?(viewId: string): BrowserViewStreamInfo | null;
+  /** 통합 송신기 JPEG 폴백 제어(`null` 전달 시 즉시 중지). GPU 캡처 경로와 동시에 돌리지 않는다. */
+  setStreamJpegFallback?(viewId: string, options: BrowserStreamJpegFallbackOptions | null): void;
   /** C3: 에이전트 제어 중 가드 위에서 발생한 마우스 휠·트랙패드 스크롤을 표시 중인 페이지 뷰로 전달한다. */
 }
 
@@ -623,6 +651,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       const entry = live.get(id);
       if (entry) disarmFrameSubscription(entry);
       stopScreencast(id);
+      stopStreamJpegFallback(id);
       setFileChooserIntercept(id, false);
       deps.onWatch?.(id, false);
     }
@@ -787,10 +816,95 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
    * `Page.screencastFrame` — ack 를 곧바로 보내야 Chromium 이 다음 장을 보낸다. 프레임은 base64 그대로 쓰고,
    * CSS 크기는 메타데이터의 장치 크기다. 화면이 정지해 첫 장이 오지 않는 경우는 폴링 캡처가 맡는다.
    */
+  interface StreamJpegFallbackState {
+    readonly quality: ViewerCaptureQuality;
+    readonly onFrame: (frame: ViewerFrame) => void;
+    seen: boolean;
+    pending: ViewerFrame | null;
+    lastDelivered: number;
+    timer: unknown;
+    disposed: boolean;
+  }
+  const streamJpegFallbacks = new Map<string, StreamJpegFallbackState>();
+  const stopStreamJpegFallback = (id: string, options: { readonly notify?: boolean } = {}): void => {
+    const state = streamJpegFallbacks.get(id);
+    if (!state) return;
+    state.disposed = true;
+    if (state.timer !== null) cancel(state.timer);
+    state.timer = null;
+    streamJpegFallbacks.delete(id);
+    if (options.notify === false) return;
+    const contents = live.get(id)?.view.webContents;
+    if (!contents || (typeof contents.isDestroyed === "function" && contents.isDestroyed())) return;
+    if (typeof contents.debugger?.sendCommand !== "function") return;
+    void contents.debugger.sendCommand("Page.stopScreencast").catch(() => undefined);
+  };
+  const flushStreamJpegFallback = (id: string): void => {
+    const state = streamJpegFallbacks.get(id);
+    if (!state || state.disposed || !state.pending || state.timer !== null) return;
+    const interval = Math.max(VIEWER_FRAME_ACTIVE_INTERVAL_MS, VIEWER_CAPTURE_PROFILES[state.quality].intervalMs);
+    const deliver = (): void => {
+      state.timer = null;
+      const current = streamJpegFallbacks.get(id);
+      if (!current || current.disposed || !current.pending) return;
+      const frame = current.pending;
+      current.pending = null;
+      current.lastDelivered = now();
+      current.seen = true;
+      current.onFrame(frame);
+    };
+    const wait = state.lastDelivered === 0 ? 0 : Math.max(0, interval - (now() - state.lastDelivered));
+    if (wait === 0) {
+      deliver();
+      return;
+    }
+    state.timer = schedule(deliver, wait);
+  };
+  const setStreamJpegFallback = (id: string, options: BrowserStreamJpegFallbackOptions | null): void => {
+    stopStreamJpegFallback(id);
+    if (!options) return;
+    const entry = live.get(id);
+    if (!entry || !entry.attached) return;
+    const contents = entry.view.webContents;
+    if (typeof contents.isDestroyed === "function" && contents.isDestroyed()) return;
+    const profile = VIEWER_CAPTURE_PROFILES[options.quality];
+    const state: StreamJpegFallbackState = {
+      quality: options.quality,
+      onFrame: options.onFrame,
+      seen: false,
+      pending: null,
+      lastDelivered: 0,
+      timer: null,
+      disposed: false,
+    };
+    streamJpegFallbacks.set(id, state);
+    if (typeof contents.debugger?.sendCommand === "function") {
+      void contents.debugger.sendCommand("Page.startScreencast", {
+        format: "jpeg",
+        quality: profile.quality,
+        maxWidth: profile.maxWidth,
+        maxHeight: profile.maxHeight,
+        everyNthFrame: 1,
+      }).catch(() => {
+        if (streamJpegFallbacks.get(id) === state) {
+          // startScreencast 실패 시 초기 captureViewerFrame 폴백에 맡긴다.
+        }
+      });
+    }
+    if (deps.captureViewerFrame) {
+      const token = session;
+      void deps.captureViewerFrame(entry.view, { profile }).then((frame) => {
+        if (session !== token || state.disposed || streamJpegFallbacks.get(id) !== state || state.seen || !frame) return;
+        state.pending = frame;
+        flushStreamJpegFallback(id);
+      }).catch(() => undefined);
+    }
+  };
   const onScreencastFrame = (id: string, params: Record<string, unknown>): void => {
+    const fallbackState = streamJpegFallbacks.get(id);
     const state = screencasts.get(id);
     const entry = live.get(id);
-    if (!state || !entry) return;
+    if ((!state && !fallbackState) || !entry) return;
     const contents = entry.view.webContents;
     if (typeof contents.debugger?.sendCommand === "function") {
       void contents.debugger.sendCommand("Page.screencastFrameAck", { sessionId: params.sessionId }).catch(() => undefined);
@@ -799,7 +913,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     if (typeof data !== "string" || data.length === 0) return;
     const jpeg = Buffer.from(data, "base64");
     // JPEG 매직 — 손상된 장을 스트림에 올리지 않는다.
-    if (jpeg.length < 2 || jpeg[0] !== 0xff || jpeg[1] !== 0xd8) return;
+    if (jpeg.length < 3 || jpeg[0] !== 0xff || jpeg[1] !== 0xd8 || jpeg[2] !== 0xff) return;
     const metadata = (params.metadata && typeof params.metadata === "object" ? params.metadata : {}) as { deviceWidth?: unknown; deviceHeight?: unknown };
     const cssOf = (value: unknown, fallback: number): number => {
       const size = Number(value);
@@ -807,6 +921,20 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     };
     const cssWidth = cssOf(metadata.deviceWidth, Math.max(1, Math.round(entry.lastBounds?.width ?? 1)));
     const cssHeight = cssOf(metadata.deviceHeight, Math.max(1, Math.round(entry.lastBounds?.height ?? 1)));
+    if (fallbackState) {
+      const profile = VIEWER_CAPTURE_PROFILES[fallbackState.quality];
+      const scale = Math.min(1, profile.maxWidth / cssWidth, profile.maxHeight / cssHeight);
+      fallbackState.pending = {
+        jpeg,
+        width: Math.max(1, Math.round(cssWidth * scale)),
+        height: Math.max(1, Math.round(cssHeight * scale)),
+        cssWidth,
+        cssHeight,
+      };
+      flushStreamJpegFallback(id);
+      return;
+    }
+    if (!state) return;
     // Chromium 이 maxWidth/maxHeight 안에 비율을 유지해 줄인다 — 헤더용 픽셀 크기는 그 비율로 계산한다(디코드 없음).
     const profile = VIEWER_CAPTURE_PROFILES[state.quality];
     const scale = Math.min(1, profile.maxWidth / cssWidth, profile.maxHeight / cssHeight);
@@ -841,7 +969,8 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     }
   }
   function reconcileWatched(ids: ReadonlySet<string>): void {
-    if (!deps.captureViewerFrame) return;
+    const unified = deps.useUnifiedStreamPublisher === true;
+    if (!unified && !deps.captureViewerFrame) return;
     for (const id of [...watches.keys()]) if (!ids.has(id) || !live.has(id)) stopWatch(id);
     for (const id of ids) {
       if (!live.has(id)) continue;
@@ -852,13 +981,17 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       watch.dirty = true;
       watch.sent = false;
       watch.lastJpeg = null;
-      armFrameSubscription(id);
-      // 화면 갱신은 스크린캐스트가 맡는다 — 첫 장이 오기 전까지는 폴링 캡처가 한 장을 만든다.
-      startScreencast(id);
+      if (!unified) {
+        armFrameSubscription(id);
+        // 화면 갱신은 스크린캐스트가 맡는다 — 첫 장이 오기 전까지는 폴링 캡처가 한 장을 만든다.
+        startScreencast(id);
+      }
       setFileChooserIntercept(id, true);
       deps.onWatch?.(id, true);
-      kick(id);
-      armPoll(id);
+      if (!unified) {
+        kick(id);
+        armPoll(id);
+      }
     }
   }
 
@@ -946,6 +1079,31 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     return lastChrome.viewport ?? null;
   };
 
+  const viewStreamMetrics = (entry: LiveView): { readonly emulated: boolean; readonly cssWidth: number; readonly cssHeight: number } => {
+    const vp = emulatedViewportFor(entry.spec.id);
+    const emulated = vp !== null && vp.preset !== "responsive" && vp.width > 0 && vp.height > 0;
+    const cssWidth = Math.max(1, Math.round(emulated ? vp.width : (entry.lastBounds?.width ?? entry.parkViewport.width)));
+    const cssHeight = Math.max(1, Math.round(emulated ? vp.height : (entry.lastBounds?.height ?? entry.parkViewport.height)));
+    return { emulated, cssWidth, cssHeight };
+  };
+
+  const getViewForStream = (viewId: string): BrowserViewStreamInfo | null => {
+    const entry = live.get(viewId);
+    if (!entry) return null;
+    if (typeof entry.view.webContents.isDestroyed === "function" && entry.view.webContents.isDestroyed()) {
+      return null;
+    }
+    const metrics = viewStreamMetrics(entry);
+    return {
+      view: entry.view,
+      attached: entry.attached,
+      watching: watches.get(viewId)?.watching === true,
+      emulated: metrics.emulated,
+      cssWidth: metrics.cssWidth,
+      cssHeight: metrics.cssHeight,
+    };
+  };
+
   /** 스냅샷의 크롬 뷰포트. 고정 뷰포트 에뮬레이션(모바일·태블릿)이면 페이지 영역 중앙에 배치한다. */
   const place = (entry: LiveView): void => {
     const target = deps.surface.target();
@@ -981,6 +1139,9 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     if (viewportChanged || entry.lastScale !== host.scale()) {
       entry.lastReportedSize = { width: reportedTarget.width, height: reportedTarget.height };
       reportSize(entry.spec.id, reportedTarget);
+    }
+    if (boundsChanged || viewportChanged) {
+      deps.onViewViewportChanged?.(entry.spec.id, viewStreamMetrics(entry));
     }
     // 이 통합에서는 hidden/0×0 대신 visible + z-order parking — macOS CDP 실험에서 더 안정적이었다.
     entry.view.setVisible(true);
@@ -1134,7 +1295,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     const releaseDialog = spec.pageDialogs === true ? holdPageDialogs(contents) : () => undefined;
     contents.on("render-process-gone", () => drop(spec.id, true));
     contents.on("destroyed", () => drop(spec.id, true));
-    if (deps.captureViewerFrame) {
+    if (deps.captureViewerFrame && deps.useUnifiedStreamPublisher !== true) {
       const dirty = (): void => markDirty(spec.id);
       contents.on("did-stop-loading", dirty);
       contents.on("did-navigate", dirty);
@@ -1236,8 +1397,10 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     disarmFrameSubscription(entry);
     // 뷰가 사라지면 스크린캐스트 상태도 함께 걷는다 — 디버거는 이어서 떨어지므로 중지 명령은 보내지 않는다.
     stopScreencast(id, { notify: false });
+    stopStreamJpegFallback(id, { notify: false });
     live.delete(id);
     stopWatch(id);
+    deps.onViewClosed?.(id);
     deps.passwords?.detachView(id);
     const shell = entry.parent;
     try { if (shell && !shell.isDestroyed()) shell.remove(entry.view); } catch { /* 창이 먼저 닫혔다. */ }
@@ -1393,6 +1556,8 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     places(): void { for (const entry of live.values()) place(entry); },
     relaySurface(surface): void { outbox = { ...outbox, surface }; flush(); },
     attachShortcutSource,
+    getViewForStream,
+    setStreamJpegFallback,
   };
 
   function stop(): void {

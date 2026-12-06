@@ -6,9 +6,15 @@ import tls from "node:tls";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import {
+  REMOTE_STREAM_VIEWER_TICKET_PATH,
+  REMOTE_STREAM_VIEWER_WS_PATH,
+} from "@fleet-console/protocol/foundation/remote-stream/contract";
+
 import { createConnectionRegistry } from "../src/connection-registry.js";
 import {
   createConnectionSocketRelay,
+  openManagedPublisherWebSocket,
   openPinnedWebSocket,
   type SocketClosedPush,
   type SocketMessagePush,
@@ -837,5 +843,77 @@ describe("socket relay: FIFO ordering, credit flow control, close codes, ticket 
     opened.markSessionAttached();
     opened.ws.emit("error", new Error("post-attach"));
     expect(logs).toHaveLength(1);
+  });
+
+  it("routes fixed kind 'remote-stream' only to viewer ticket/WS paths, enforces field allowlist, and blocks non-loopback publisher WS", async () => {
+    const ticketHits: Array<{ readonly url: string; readonly body: Record<string, unknown> }> = [];
+    const upgradeUrls: Array<string | undefined> = [];
+
+    const server = await startWsHttpsServer({
+      onTicket(req, body, res) {
+        ticketHits.push({ url: req.url ?? "", body });
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ticket: "remote-stream-ticket-secret-xyz", ttlMs: 10_000, role: "viewer" }));
+      },
+      onUpgrade(ws) {
+        upgradeUrls.push(ws.req.url);
+      },
+    });
+
+    const registry = createConnectionRegistry();
+    const remote = registry.upsertRemote({
+      origin: server.origin,
+      hostname: "127.0.0.1",
+      port: server.port,
+      fingerprint: FP_A,
+      label: "Stream Server",
+      approved: true,
+    }).connection;
+
+    const relay = createConnectionSocketRelay({
+      registry,
+      emitMessage: () => {},
+      emitClosed: () => {},
+    });
+    cleanups.push(() => relay.dispose());
+
+    const owner = { id: "main-doc" };
+    // Rejects smuggled publisher role or targetId without channel.
+    const smuggled = await relay.socketOpen(
+      { id: remote.id, kind: "remote-stream", fields: { role: "publisher" } },
+      owner,
+    );
+    expect(smuggled).toEqual({ ok: false, kind: "refused", code: "invalid_fields" });
+
+    const missingChannel = await relay.socketOpen(
+      { id: remote.id, kind: "remote-stream", fields: { targetId: "target-1" } },
+      owner,
+    );
+    expect(missingChannel).toEqual({ ok: false, kind: "refused", code: "invalid_fields" });
+
+    const opened = await relay.socketOpen(
+      { id: remote.id, kind: "remote-stream", fields: { channel: "computer-use", targetId: "win-1" } },
+      owner,
+    );
+    expect(opened.ok).toBe(true);
+    if (opened.ok) {
+      expect(opened.grant).toEqual({ role: "viewer" });
+      expect("ticket" in opened.grant).toBe(false);
+      expect("ttlMs" in opened.grant).toBe(false);
+    }
+    expect(ticketHits).toEqual([
+      { url: REMOTE_STREAM_VIEWER_TICKET_PATH, body: { channel: "computer-use", targetId: "win-1" } },
+    ]);
+    expect(upgradeUrls).toEqual([`${REMOTE_STREAM_VIEWER_WS_PATH}?ticket=remote-stream-ticket-secret-xyz`]);
+
+    // Publisher WS helper rejects non-loopback origins.
+    await expect(
+      openManagedPublisherWebSocket({
+        connectionId: remote.id,
+        origin: "https://remote.example:44443",
+        onMessage: () => {},
+        onClose: () => {},
+      }),
+    ).rejects.toThrow("unauthorized");
   });
 });

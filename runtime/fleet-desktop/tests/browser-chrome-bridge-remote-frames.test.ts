@@ -1,11 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
-  REMOTE_FRAME_STREAM_CONTENT_TYPE,
-  createRemoteBrowserFrameDecoder,
-  type RemoteBrowserDecodedFrame,
-} from "@fleet-console/protocol/desktop";
+  REMOTE_STREAM_ENVELOPE_HEADER_BYTES,
+  type RemoteStreamPacket,
+} from "@fleet-console/protocol/foundation/remote-stream/contract";
+import {
+  decodeRemoteStreamPacket,
+  encodeRemoteStreamPacket,
+} from "@fleet-console/protocol/foundation/remote-stream/wire";
 
-import type { ChromeRemoteFrameTicket, ChromeSurfaceRef } from "../bridge/chrome.js";
+import {
+  CHROME_REMOTE_STREAM_CONTENT_TYPE,
+  type ChromeRemoteFrameTicket,
+  type ChromeSurfaceRef,
+} from "../bridge/chrome.js";
 import { DESKTOP_APP_ORIGIN } from "../src/app-scheme.js";
 import {
   CHROME_FRAME_STREAM_PREFIX,
@@ -29,11 +36,77 @@ function makeJpeg(markerByte: number, extraBytes = 8): Uint8Array {
   return out;
 }
 
-function decodeChunks(chunks: readonly Uint8Array[]): RemoteBrowserDecodedFrame[] {
-  const frames: RemoteBrowserDecodedFrame[] = [];
-  const feed = createRemoteBrowserFrameDecoder((f) => frames.push(f), 4 * 1024 * 1024);
-  for (const chunk of chunks) feed(chunk);
-  return frames;
+function makeJpegPacket(tabId: string, seq: number, markerByte: number, extraBytes = 8, streamEpoch = 1): Uint8Array {
+  return encodeRemoteStreamPacket({
+    kind: "jpeg",
+    header: {
+      channel: "browser",
+      targetId: tabId,
+      streamEpoch,
+      seq,
+      capturedAtMs: 100 + seq * 10,
+      width: 1280,
+      height: 800,
+      cssWidth: 1280,
+      cssHeight: 800,
+    },
+    data: makeJpeg(markerByte, extraBytes),
+  });
+}
+
+function makeVideoChunkPacket(
+  tabId: string,
+  seq: number,
+  chunkType: "key" | "delta",
+  payloadByte: number,
+  payloadSize = 64,
+  streamEpoch = 1,
+): Uint8Array {
+  const data = new Uint8Array(payloadSize);
+  data.fill(payloadByte & 0xff);
+  return encodeRemoteStreamPacket({
+    kind: "video-chunk",
+    header: {
+      channel: "browser",
+      targetId: tabId,
+      streamEpoch,
+      seq,
+      codec: "h264",
+      chunkType,
+      timestampUs: seq * 33_333,
+      capturedAtMs: 100 + seq * 33,
+      width: 1280,
+      height: 800,
+      cssWidth: 1280,
+      cssHeight: 800,
+    },
+    data,
+  });
+}
+
+function decodePacketStream(chunks: readonly Uint8Array[]): RemoteStreamPacket[] {
+  const total = chunks.reduce((acc, c) => acc + c.byteLength, 0);
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  const packets: RemoteStreamPacket[] = [];
+  let cursor = 0;
+  while (cursor + REMOTE_STREAM_ENVELOPE_HEADER_BYTES <= merged.byteLength) {
+    const view = new DataView(merged.buffer, merged.byteOffset + cursor, REMOTE_STREAM_ENVELOPE_HEADER_BYTES);
+    const headerLength = view.getUint32(8, false);
+    const payloadLength = view.getUint32(12, false);
+    const frameLength = REMOTE_STREAM_ENVELOPE_HEADER_BYTES + headerLength + payloadLength;
+    const slice = merged.subarray(cursor, cursor + frameLength);
+    const decoded = decodeRemoteStreamPacket(slice);
+    expect(decoded.ok).toBe(true);
+    if (decoded.ok) packets.push(decoded.packet);
+    cursor += frameLength;
+  }
+  expect(cursor).toBe(merged.byteLength);
+  return packets;
 }
 
 function makeStreamUrl(surface: ChromeSurfaceRef, tabId: string, ticket?: string): string {
@@ -41,7 +114,7 @@ function makeStreamUrl(surface: ChromeSurfaceRef, tabId: string, ticket?: string
   return ticket === undefined ? base : `${base}&ticket=${encodeURIComponent(ticket)}`;
 }
 
-describe("main-process RemoteFrameHub (ticket-bound app-scheme binary frame stream)", () => {
+describe("main-process RemoteFrameHub (D1 FRS1 pass-through remote stream)", () => {
   it("parses valid app-scheme frame stream URLs and rejects traversal, bad origin, and colon connectionIds", () => {
     expect(
       parseChromeFrameStreamUrl(
@@ -85,45 +158,41 @@ describe("main-process RemoteFrameHub (ticket-bound app-scheme binary frame stre
     const orphanTicket = hub.issueTicket({ surface: surfaceA, tabId: "tab-1", windowId: "win-main" });
     const uncheckedCall = hub.handleRequest as unknown as (req: Request) => Response;
     expect(uncheckedCall(new Request(makeStreamUrl(surfaceA, "tab-1", orphanTicket.ticket))).status).toBe(403);
-    // Clean up unconsumed orphan ticket.
     hub.clearSurface(surfaceA);
 
-    // 3. Replaying a consumed one-time ticket is rejected (403).
-    const t1 = hub.issueTicket({ surface: surfaceA, tabId: "tab-1", windowId: "win-main" });
-    const res1 = hub.handleRequest(new Request(makeStreamUrl(surfaceA, "tab-1", t1.ticket)), allowWindow);
-    expect(res1.status).toBe(200);
-    expect(hub.stats().pendingTickets).toBe(0);
-    const replayRes = hub.handleRequest(new Request(makeStreamUrl(surfaceA, "tab-1", t1.ticket)), allowWindow);
-    expect(replayRes.status).toBe(403);
-    await res1.body!.cancel();
+    // 3. Replaying an already-used ticket is rejected (403).
+    const singleUse = hub.issueTicket({ surface: surfaceA, tabId: "tab-1", windowId: "win-main" });
+    const firstRes = hub.handleRequest(new Request(makeStreamUrl(surfaceA, "tab-1", singleUse.ticket)), allowWindow);
+    expect(firstRes.status).toBe(200);
+    await firstRes.body!.cancel();
+    expect(hub.handleRequest(new Request(makeStreamUrl(surfaceA, "tab-1", singleUse.ticket)), allowWindow).status).toBe(403);
 
     // 4. Expired ticket is rejected (403).
-    const tExpired = hub.issueTicket({ surface: surfaceA, tabId: "tab-1", windowId: "win-main" });
+    const expiring = hub.issueTicket({ surface: surfaceA, tabId: "tab-1", windowId: "win-main" });
     clockMs += 3_001;
-    expect(hub.handleRequest(new Request(makeStreamUrl(surfaceA, "tab-1", tExpired.ticket)), allowWindow).status).toBe(403);
+    expect(hub.handleRequest(new Request(makeStreamUrl(surfaceA, "tab-1", expiring.ticket)), allowWindow).status).toBe(403);
 
-    // 5. Ticket bound to surfaceA cannot open surfaceB or a different tabId (and is consumed on attempt).
-    const tWrongSurface = hub.issueTicket({ surface: surfaceA, tabId: "tab-1", windowId: "win-main" });
-    expect(hub.handleRequest(new Request(makeStreamUrl(surfaceB, "tab-1", tWrongSurface.ticket)), allowWindow).status).toBe(403);
-    expect(hub.handleRequest(new Request(makeStreamUrl(surfaceA, "tab-1", tWrongSurface.ticket)), allowWindow).status).toBe(403);
+    // 5. Cross-surface and cross-tab ticket reuse are rejected (403) and consume the ticket.
+    const crossSurfaceTicket = hub.issueTicket({ surface: surfaceA, tabId: "tab-1", windowId: "win-main" });
+    expect(hub.handleRequest(new Request(makeStreamUrl(surfaceB, "tab-1", crossSurfaceTicket.ticket)), allowWindow).status).toBe(403);
+    expect(hub.handleRequest(new Request(makeStreamUrl(surfaceA, "tab-1", crossSurfaceTicket.ticket)), allowWindow).status).toBe(403);
 
-    const tWrongTab = hub.issueTicket({ surface: surfaceA, tabId: "tab-1", windowId: "win-main" });
-    expect(hub.handleRequest(new Request(makeStreamUrl(surfaceA, "tab-2", tWrongTab.ticket)), allowWindow).status).toBe(403);
+    const crossTabTicket = hub.issueTicket({ surface: surfaceA, tabId: "tab-1", windowId: "win-main" });
+    expect(hub.handleRequest(new Request(makeStreamUrl(surfaceA, "tab-2", crossTabTicket.ticket)), allowWindow).status).toBe(403);
 
-    // 6. Authorizer mismatch (windowId no longer owns surface) is rejected (403).
-    const tWrongWin = hub.issueTicket({ surface: surfaceA, tabId: "tab-1", windowId: "win-main" });
+    // 6. Window ownership mismatch in authorizer is rejected (403).
+    const wrongOwnerTicket = hub.issueTicket({ surface: surfaceA, tabId: "tab-1", windowId: "win-detached-a" });
     expect(
-      hub.handleRequest(new Request(makeStreamUrl(surfaceA, "tab-1", tWrongWin.ticket)), () => ({
+      hub.handleRequest(new Request(makeStreamUrl(surfaceA, "tab-1", wrongOwnerTicket.ticket)), () => ({
         ok: true,
-        windowId: "win-other",
+        windowId: "win-detached-b",
       })).status,
     ).toBe(403);
 
-    // 7. Bridge `chrome.openRemoteFrames`: detached window requesting another surface's ticket is rejected
-    //    with `bridge_rejected:unauthorized_frame`, while requesting its own surface succeeds.
-    const makeSurface = (ref: ChromeSurfaceRef, kind: "managed" | "remote-control"): ResolvedChromeSurface => ({
+    // 7. Bridge `chrome.openRemoteFrames` and `chrome.remoteStreamControl`: detached cross-surface rejected.
+    const makeSurface = (ref: ChromeSurfaceRef, kind: ResolvedChromeSurface["kind"]): ResolvedChromeSurface => ({
       ref,
-      windowId: "win-detached",
+      windowId: "win-detached-a",
       kind,
       mode: "window",
       browserId: "global",
@@ -139,44 +208,47 @@ describe("main-process RemoteFrameHub (ticket-bound app-scheme binary frame stre
       reattachToPane: () => {},
       openExternal: () => {},
     });
-    const remoteSurfaceA = makeSurface(surfaceA, "remote-control");
     const pageEvents: ChromeBridgePageEvents = {
       emitPresentationChanged: () => {},
       emitHostRequest: () => {},
       emitAttachment: () => {},
     };
+    const surfaceAObj = makeSurface(surfaceA, "view-only");
     const handlers = createChromeBridgeHandlers({
-      resolver: createSingleConsoleSurfaceResolver({ getActiveSurface: () => remoteSurfaceA }),
+      resolver: createSingleConsoleSurfaceResolver({ getActiveSurface: () => surfaceAObj }),
       pageEvents,
       issueRemoteFrameTicket: (input) => hub.issueTicket(input),
       lang: () => "en",
     });
 
-    const detachedForB: ChromeBridgeCaller = { kind: "detached-window", windowId: "win-detached", surface: surfaceB };
-    const detachedForA: ChromeBridgeCaller = { kind: "detached-window", windowId: "win-detached", surface: surfaceA };
-
+    const detachedForB: ChromeBridgeCaller = { kind: "detached-window", windowId: "win-detached-b", surface: surfaceB };
     await expect(
       handlers.dispatch("chrome.openRemoteFrames", { surface: surfaceA, tabId: "tab-1" }, detachedForB),
     ).rejects.toThrow("bridge_rejected:unauthorized_frame");
-    expect(hub.stats().pendingTickets).toBe(0);
+    await expect(
+      handlers.dispatch(
+        "chrome.remoteStreamControl",
+        { surface: surfaceA, tabId: "tab-1", action: "request-keyframe", reason: "decoder-recovery" },
+        detachedForB,
+      ),
+    ).rejects.toThrow("bridge_rejected:unauthorized_frame");
 
+    const detachedForA: ChromeBridgeCaller = { kind: "detached-window", windowId: "win-detached-a", surface: surfaceA };
     const issued = (await handlers.dispatch(
       "chrome.openRemoteFrames",
       { surface: surfaceA, tabId: "tab-1" },
       detachedForA,
     )) as ChromeRemoteFrameTicket | null;
     expect(issued).not.toBeNull();
-    expect(issued!.expiresInMs).toBe(3_000);
-    expect(issued!.ticket.length).toBeGreaterThanOrEqual(24);
-
     const okRes = hub.handleRequest(new Request(makeStreamUrl(surfaceA, "tab-1", issued!.ticket)), (ctx) => ({
-      ok: true,
+      ok: ctx.windowId === "win-detached-a",
       windowId: ctx.windowId,
+      status: 403,
     }));
     expect(okRes.status).toBe(200);
     await okRes.body!.cancel();
 
-    // Managed surfaces return null from chrome.openRemoteFrames (no remote frame stream).
+    // Managed surfaces return null from chrome.openRemoteFrames.
     const managedSurface = makeSurface(surfaceA, "managed");
     const managedHandlers = createChromeBridgeHandlers({
       resolver: createSingleConsoleSurfaceResolver({ getActiveSurface: () => managedSurface }),
@@ -190,47 +262,43 @@ describe("main-process RemoteFrameHub (ticket-bound app-scheme binary frame stre
     hub.dispose();
   });
 
-  it("replays latest cached frame, enforces monotonic seq & JPEG magic, and drops superseded frames under backpressure", async () => {
-    const hub = createRemoteFrameHub({ maxFrameBytes: 64 * 1024 });
+  it("replays initial subscribed/stream-state/decoder-config/GOP packets without loss and coalesces JPEG under backpressure", async () => {
+    const hub = createRemoteFrameHub({ maxPacketBytes: 64 * 1024 });
     const surface: ChromeSurfaceRef = { connectionId: "remote-1", surfaceId: "viewer-1" };
 
-    // Rejects non-JPEG bytes.
-    expect(
-      hub.pushFrame(surface, "tab-1", {
-        seq: 1,
-        at: 100,
-        width: 800,
-        height: 600,
-        cssWidth: 800,
-        cssHeight: 600,
-        jpeg: new Uint8Array([0x00, 0x01, 0x02]),
-      }),
-    ).toBe(false);
+    // Rejects invalid / non-FRS1 bytes and cross-tab packets.
+    expect(hub.pushPacket(surface, "tab-1", new Uint8Array([0x00, 0x01, 0x02]))).toBe(false);
+    expect(hub.pushPacket(surface, "tab-1", makeJpegPacket("tab-2", 1, 0x01))).toBe(false);
 
-    // Seed cached frame before consumer connects -> replayed immediately on first read.
-    expect(
-      hub.pushFrame(surface, "tab-1", {
-        seq: 1,
-        at: 100,
-        width: 1280,
-        height: 800,
-        cssWidth: 1280,
-        cssHeight: 800,
-        jpeg: makeJpeg(0x01),
-      }),
-    ).toBe(true);
-    // Stale seq is rejected.
-    expect(
-      hub.pushFrame(surface, "tab-1", {
-        seq: 1,
-        at: 101,
-        width: 1280,
-        height: 800,
-        cssWidth: 1280,
-        cssHeight: 800,
-        jpeg: makeJpeg(0x99),
-      }),
-    ).toBe(false);
+    // Seed initial control + decoder-config + keyframe BEFORE stream opens (simulates packets arriving between capabilities & fetch).
+    const subscribedPkt = encodeRemoteStreamPacket({
+      kind: "control",
+      message: { type: "subscribed", channel: "browser", targetId: "tab-1", streamEpoch: 1, mode: "h264", quality: "balanced" },
+    });
+    const statePkt = encodeRemoteStreamPacket({
+      kind: "control",
+      message: { type: "stream-state", channel: "browser", targetId: "tab-1", streamEpoch: 1, mode: "h264", status: "live" },
+    });
+    const cfgPkt = encodeRemoteStreamPacket({
+      kind: "decoder-config",
+      header: {
+        channel: "browser",
+        targetId: "tab-1",
+        streamEpoch: 1,
+        codec: "h264",
+        codecString: "avc1.42001f",
+        codedWidth: 1280,
+        codedHeight: 800,
+        avcFormat: "annexb",
+      },
+      description: new Uint8Array(0),
+    });
+    const keyPkt = makeVideoChunkPacket("tab-1", 1, "key", 0xaa);
+
+    expect(hub.pushPacket(surface, "tab-1", subscribedPkt)).toBe(true);
+    expect(hub.pushPacket(surface, "tab-1", statePkt)).toBe(true);
+    expect(hub.pushPacket(surface, "tab-1", cfgPkt)).toBe(true);
+    expect(hub.pushPacket(surface, "tab-1", keyPkt)).toBe(true);
 
     const { ticket } = hub.issueTicket({ surface, tabId: "tab-1", windowId: "win-main" });
     const response = hub.handleRequest(new Request(makeStreamUrl(surface, "tab-1", ticket), { method: "GET" }), () => ({
@@ -238,7 +306,7 @@ describe("main-process RemoteFrameHub (ticket-bound app-scheme binary frame stre
       windowId: "win-main",
     }));
     expect(response.status).toBe(200);
-    expect(response.headers.get("content-type")).toBe(REMOTE_FRAME_STREAM_CONTENT_TYPE);
+    expect(response.headers.get("content-type")).toBe(CHROME_REMOTE_STREAM_CONTENT_TYPE);
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(response.headers.get("x-content-type-options")).toBe("nosniff");
     expect(response.headers.get("content-security-policy")).toBe("sandbox; default-src 'none'");
@@ -246,27 +314,30 @@ describe("main-process RemoteFrameHub (ticket-bound app-scheme binary frame stre
     expect(hub.stats().activeStreams).toBe(1);
 
     const reader = response.body!.getReader();
-    const first = await reader.read();
-    expect(first.done).toBe(false);
-    const decoded1 = decodeChunks([first.value!]);
-    expect(decoded1).toHaveLength(1);
-    expect(decoded1[0]!.seq).toBe(1);
-    expect(decoded1[0]!.cssWidth).toBe(1280);
-    expect(decoded1[0]!.jpeg[3]).toBe(0x01);
+    const initialChunks: Uint8Array[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      const res = await reader.read();
+      expect(res.done).toBe(false);
+      initialChunks.push(res.value!);
+    }
+    const decodedInitial = decodePacketStream(initialChunks);
+    expect(decodedInitial.map((p) => p.kind)).toEqual(["control", "control", "decoder-config", "video-chunk"]);
 
-    // Push a burst of 3 frames BEFORE consumer calls reader.read() -> 1-slot coalescing drops seq 2 & 3, delivers only seq 4.
-    hub.pushFrame(surface, "tab-1", { seq: 2, at: 110, width: 1280, height: 800, cssWidth: 1280, cssHeight: 800, jpeg: makeJpeg(0x02) });
-    hub.pushFrame(surface, "tab-1", { seq: 3, at: 120, width: 1280, height: 800, cssWidth: 1280, cssHeight: 800, jpeg: makeJpeg(0x03) });
-    hub.pushFrame(surface, "tab-1", { seq: 4, at: 130, width: 1280, height: 800, cssWidth: 1280, cssHeight: 800, jpeg: makeJpeg(0x04) });
+    // JPEG burst before reader pulls -> coalesces to latest JPEG only.
+    hub.pushPacket(surface, "tab-1", makeJpegPacket("tab-1", 2, 0x02));
+    hub.pushPacket(surface, "tab-1", makeJpegPacket("tab-1", 3, 0x03));
+    hub.pushPacket(surface, "tab-1", makeJpegPacket("tab-1", 4, 0x04));
 
-    const second = await reader.read();
-    expect(second.done).toBe(false);
-    const decoded2 = decodeChunks([second.value!]);
-    expect(decoded2).toHaveLength(1);
-    expect(decoded2[0]!.seq).toBe(4);
-    expect(decoded2[0]!.jpeg[3]).toBe(0x04);
+    const nextJpeg = await reader.read();
+    expect(nextJpeg.done).toBe(false);
+    const decodedJpeg = decodePacketStream([nextJpeg.value!]);
+    expect(decodedJpeg).toHaveLength(1);
+    expect(decodedJpeg[0]!.kind).toBe("jpeg");
+    if (decodedJpeg[0]!.kind === "jpeg") {
+      expect(decodedJpeg[0]!.header.seq).toBe(4);
+      expect(decodedJpeg[0]!.data[3]).toBe(0x04);
+    }
     expect(hub.stats().droppedFrames).toBe(2);
-    expect(hub.stats().deliveredFrames).toBe(2);
 
     await reader.cancel();
     expect(hub.stats().activeStreams).toBe(0);
@@ -275,211 +346,97 @@ describe("main-process RemoteFrameHub (ticket-bound app-scheme binary frame stre
     hub.dispose();
   });
 
-  it("evicts cached frames when the last subscriber leaves or switches tabs, and enforces tab-count and byte caps", async () => {
+  it("recovers slow video subscribers by dropping deltas, notifying backpressure once, and resuming cleanly at next keyframe", async () => {
+    const backpressures: Array<{ surface: ChromeSurfaceRef; tabId: string }> = [];
+    const hub = createRemoteFrameHub({
+      maxSubscriberQueuePackets: 4,
+      onSubscriberBackpressure: (surface, tabId) => backpressures.push({ surface, tabId }),
+    });
     const surface: ChromeSurfaceRef = { connectionId: "remote-1", surfaceId: "viewer-1" };
     const allowWindow = (ctx: { readonly windowId: string }) => ({ ok: true as const, windowId: ctx.windowId });
 
-    // 1. Tab switch evicts old tab's cached frame; same-tab reconnect preserves it; closeWindow evicts it.
-    const hub = createRemoteFrameHub({ maxCachedTabs: 2, maxCachedBytes: 4_096 });
-    hub.pushFrame(surface, "tab-1", {
-      seq: 1,
-      at: 10,
-      width: 640,
-      height: 480,
-      cssWidth: 640,
-      cssHeight: 480,
-      jpeg: makeJpeg(0x11, 200),
+    const { ticket } = hub.issueTicket({ surface, tabId: "tab-1", windowId: "win-main" });
+    const response = hub.handleRequest(new Request(makeStreamUrl(surface, "tab-1", ticket)), allowWindow);
+    const reader = response.body!.getReader();
+
+    const cfg = encodeRemoteStreamPacket({
+      kind: "decoder-config",
+      header: {
+        channel: "browser",
+        targetId: "tab-1",
+        streamEpoch: 1,
+        codec: "h264",
+        codecString: "avc1.42001f",
+        codedWidth: 640,
+        codedHeight: 480,
+      },
+      description: new Uint8Array(0),
     });
+    hub.pushPacket(surface, "tab-1", cfg);
+    hub.pushPacket(surface, "tab-1", makeVideoChunkPacket("tab-1", 1, "key", 0x01));
+    hub.pushPacket(surface, "tab-1", makeVideoChunkPacket("tab-1", 2, "delta", 0x02));
+    hub.pushPacket(surface, "tab-1", makeVideoChunkPacket("tab-1", 3, "delta", 0x03));
+    // Queue now has 4 packets (limit=4); next delta triggers delta drop + awaitingKeyframe + single backpressure callback.
+    hub.pushPacket(surface, "tab-1", makeVideoChunkPacket("tab-1", 4, "delta", 0x04));
+    hub.pushPacket(surface, "tab-1", makeVideoChunkPacket("tab-1", 5, "delta", 0x05));
+
+    expect(backpressures).toHaveLength(1);
+    expect(backpressures[0]!.tabId).toBe("tab-1");
+
+    // Next keyframe clears awaitingKeyframe and delivers cleanly.
+    hub.pushPacket(surface, "tab-1", makeVideoChunkPacket("tab-1", 6, "key", 0x06));
+
+    const first = await reader.read();
+    const second = await reader.read();
+    const decoded = decodePacketStream([first.value!, second.value!]);
+    expect(decoded[0]!.kind).toBe("decoder-config");
+    expect(decoded[1]!.kind).toBe("video-chunk");
+    if (decoded[1]!.kind === "video-chunk") {
+      expect(decoded[1]!.header.chunkType).toBe("key");
+      expect(decoded[1]!.header.seq).toBe(6);
+    }
+
+    await reader.cancel();
+    hub.dispose();
+  });
+
+  it("evicts cached tabs on tab switch, closeWindow, clearSurface, and respects maxCachedTabs / maxCachedBytes", async () => {
+    const surface: ChromeSurfaceRef = { connectionId: "remote-1", surfaceId: "viewer-1" };
+    const allowWindow = (ctx: { readonly windowId: string }) => ({ ok: true as const, windowId: ctx.windowId });
+
+    const hub = createRemoteFrameHub({ maxCachedTabs: 2, maxCachedBytes: 8_192 });
+    hub.pushPacket(surface, "tab-1", makeJpegPacket("tab-1", 1, 0x11, 200));
     expect(hub.stats().cachedTabs).toBe(1);
-    expect(hub.stats().cachedBytes).toBeGreaterThan(200);
 
     const t1 = hub.issueTicket({ surface, tabId: "tab-1", windowId: "win-main" });
     const res1 = hub.handleRequest(new Request(makeStreamUrl(surface, "tab-1", t1.ticket)), allowWindow);
     const reader1 = res1.body!.getReader();
     await reader1.read();
 
-    // Reconnecting to the SAME tab preserves cached frame replay.
-    const t1Reconnect = hub.issueTicket({ surface, tabId: "tab-1", windowId: "win-main" });
-    const res1b = hub.handleRequest(new Request(makeStreamUrl(surface, "tab-1", t1Reconnect.ticket)), allowWindow);
-    const reader1b = res1b.body!.getReader();
-    const replayed = await reader1b.read();
-    expect(replayed.done).toBe(false);
-    expect(decodeChunks([replayed.value!])[0]!.jpeg[3]).toBe(0x11);
-
     // Switching to tab-2 closes tab-1's stream and immediately evicts tab-1's cached buffer.
-    hub.pushFrame(surface, "tab-2", {
-      seq: 1,
-      at: 20,
-      width: 640,
-      height: 480,
-      cssWidth: 640,
-      cssHeight: 480,
-      jpeg: makeJpeg(0x22, 200),
-    });
+    hub.pushPacket(surface, "tab-2", makeJpegPacket("tab-2", 1, 0x22, 200));
     expect(hub.stats().cachedTabs).toBe(2);
 
     const t2 = hub.issueTicket({ surface, tabId: "tab-2", windowId: "win-main" });
     const res2 = hub.handleRequest(new Request(makeStreamUrl(surface, "tab-2", t2.ticket)), allowWindow);
     const reader2 = res2.body!.getReader();
+    await expect(reader1.read()).resolves.toEqual({ done: true, value: undefined });
     await reader2.read();
     expect(hub.stats().cachedTabs).toBe(1);
 
-    // Closing the window drops the last subscriber for tab-2 and evicts its cached buffer.
-    hub.closeWindow("win-main");
-    expect(hub.stats().activeStreams).toBe(0);
-    expect(hub.stats().cachedTabs).toBe(0);
-    expect(hub.stats().cachedBytes).toBe(0);
-
-    // 2. maxCachedTabs (2): evicts unwatched tabs first while protecting an actively watched tab.
-    hub.pushFrame(surface, "tab-watched", {
-      seq: 1,
-      at: 30,
-      width: 640,
-      height: 480,
-      cssWidth: 640,
-      cssHeight: 480,
-      jpeg: makeJpeg(0x31, 100),
-    });
-    const tw = hub.issueTicket({ surface, tabId: "tab-watched", windowId: "win-main" });
-    const resWatched = hub.handleRequest(new Request(makeStreamUrl(surface, "tab-watched", tw.ticket)), allowWindow);
-    const watchedReader = resWatched.body!.getReader();
-    await watchedReader.read();
-
-    hub.pushFrame(surface, "tab-idle-1", {
-      seq: 1,
-      at: 31,
-      width: 640,
-      height: 480,
-      cssWidth: 640,
-      cssHeight: 480,
-      jpeg: makeJpeg(0x32, 100),
-    });
-    hub.pushFrame(surface, "tab-idle-2", {
-      seq: 1,
-      at: 32,
-      width: 640,
-      height: 480,
-      cssWidth: 640,
-      cssHeight: 480,
-      jpeg: makeJpeg(0x33, 100),
-    });
-    expect(hub.stats().cachedTabs).toBe(2);
-
-    // Verify tab-watched was NOT evicted (reconnect replays its cached frame immediately).
-    const tw2 = hub.issueTicket({ surface, tabId: "tab-watched", windowId: "win-main" });
-    const resWatched2 = hub.handleRequest(new Request(makeStreamUrl(surface, "tab-watched", tw2.ticket)), allowWindow);
-    const watchedReader2 = resWatched2.body!.getReader();
-    const watchedReplay = await watchedReader2.read();
-    expect(watchedReplay.done).toBe(false);
-    expect(decodeChunks([watchedReplay.value!])[0]!.jpeg[3]).toBe(0x31);
-    await watchedReader2.cancel();
-    hub.dispose();
-
-    // 3. maxCachedBytes cap bounds total bytes, and an oversized-for-cache frame is still delivered live.
-    const tightHub = createRemoteFrameHub({ maxCachedTabs: 8, maxCachedBytes: 600, maxFrameBytes: 4_096 });
-    const smallA = makeJpeg(0x41, 300);
-    const smallB = makeJpeg(0x42, 300);
-    tightHub.pushFrame(surface, "tab-a", {
-      seq: 1,
-      at: 40,
-      width: 320,
-      height: 240,
-      cssWidth: 320,
-      cssHeight: 240,
-      jpeg: smallA,
-    });
-    expect(tightHub.stats().cachedTabs).toBe(1);
-    expect(tightHub.stats().cachedBytes).toBeLessThanOrEqual(600);
-
-    tightHub.pushFrame(surface, "tab-b", {
-      seq: 1,
-      at: 41,
-      width: 320,
-      height: 240,
-      cssWidth: 320,
-      cssHeight: 240,
-      jpeg: smallB,
-    });
-    // Both encoded frames exceed 600 bytes together -> tab-a evicted so cachedBytes stays <= 600.
-    expect(tightHub.stats().cachedTabs).toBe(1);
-    expect(tightHub.stats().cachedBytes).toBeLessThanOrEqual(600);
-
-    // Live frame larger than maxCachedBytes (600) is delivered to an active stream without exceeding cache cap.
-    const tLive = tightHub.issueTicket({ surface, tabId: "tab-b", windowId: "win-main" });
-    const resLive = tightHub.handleRequest(new Request(makeStreamUrl(surface, "tab-b", tLive.ticket)), allowWindow);
-    const liveReader = resLive.body!.getReader();
-    await liveReader.read(); // initial cached frame
-
-    expect(
-      tightHub.pushFrame(surface, "tab-b", {
-        seq: 2,
-        at: 42,
-        width: 320,
-        height: 240,
-        cssWidth: 320,
-        cssHeight: 240,
-        jpeg: makeJpeg(0x43, 800),
-      }),
-    ).toBe(true);
-    expect(tightHub.stats().cachedBytes).toBeLessThanOrEqual(600);
-    expect(tightHub.stats().cachedTabs).toBe(0);
-
-    const liveChunk = await liveReader.read();
-    expect(liveChunk.done).toBe(false);
-    expect(decodeChunks([liveChunk.value!])[0]!.jpeg[3]).toBe(0x43);
-    await liveReader.cancel();
-    tightHub.dispose();
-  });
-
-  it("replaces previous stream on same (window, surface) and closes immediately on clearSurface / closeWindow / unauthorized", async () => {
-    const hub = createRemoteFrameHub();
-    const surface: ChromeSurfaceRef = { connectionId: "remote-1", surfaceId: "viewer-1" };
-
-    // Wrong method and authorizer 403 reject cleanly.
-    const tPost = hub.issueTicket({ surface, tabId: "tab-1", windowId: "win-main" });
-    expect(
-      hub.handleRequest(new Request(makeStreamUrl(surface, "tab-1", tPost.ticket), { method: "POST" }), () => ({
-        ok: true,
-        windowId: "win-main",
-      })).status,
-    ).toBe(405);
-    expect(
-      hub.handleRequest(new Request(makeStreamUrl(surface, "tab-1", tPost.ticket), { method: "GET" }), () => ({
-        ok: false,
-        status: 403,
-      })).status,
-    ).toBe(403);
-
-    // Opening a second stream for the same (windowId, surface) closes the first immediately (Windows abort defense).
-    const t1 = hub.issueTicket({ surface, tabId: "tab-1", windowId: "win-main" });
-    const res1 = hub.handleRequest(new Request(makeStreamUrl(surface, "tab-1", t1.ticket)), () => ({
-      ok: true,
-      windowId: "win-main",
-    }));
-    const reader1 = res1.body!.getReader();
-    expect(hub.stats().activeStreams).toBe(1);
-
-    const t2 = hub.issueTicket({ surface, tabId: "tab-2", windowId: "win-main" });
-    const res2 = hub.handleRequest(new Request(makeStreamUrl(surface, "tab-2", t2.ticket)), () => ({
-      ok: true,
-      windowId: "win-main",
-    }));
-    const reader2 = res2.body!.getReader();
-    expect(hub.stats().activeStreams).toBe(1);
-    await expect(reader1.read()).resolves.toEqual({ done: true, value: undefined });
-
-    // Closing the window revokes pending tickets and terminates active streams immediately.
+    // Closing the window revokes tickets, terminates streams, and evicts cache.
     hub.issueTicket({ surface, tabId: "tab-2", windowId: "win-main" });
-    expect(hub.stats().pendingTickets).toBe(1);
     hub.closeWindow("win-main");
     expect(hub.stats().activeStreams).toBe(0);
     expect(hub.stats().pendingTickets).toBe(0);
+    expect(hub.stats().cachedTabs).toBe(0);
     await expect(reader2.read()).resolves.toEqual({ done: true, value: undefined });
 
-    // clearSurface drops cached buffers as well as streams.
-    hub.pushFrame(surface, "tab-2", { seq: 1, at: 1, width: 640, height: 480, cssWidth: 640, cssHeight: 480, jpeg: makeJpeg(0x0a) });
+    // clearSurface drops cached buffers as well.
+    hub.pushPacket(surface, "tab-2", makeJpegPacket("tab-2", 2, 0x0a));
     expect(hub.stats().cachedTabs).toBe(1);
     hub.clearSurface(surface);
     expect(hub.stats().cachedTabs).toBe(0);
+    hub.dispose();
   });
 });

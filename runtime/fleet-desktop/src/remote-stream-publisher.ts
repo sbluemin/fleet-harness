@@ -1,0 +1,1093 @@
+import type { WebContents, WebContentsView } from "electron";
+
+import { VIEWER_CAPTURE_PROFILES } from "@fleet-console/protocol/desktop";
+import {
+  DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH,
+  REMOTE_PREVIEW_TARGET_PARAM,
+} from "@fleet-console/protocol/features/computer-use/shared/remote-preview";
+import {
+  REMOTE_STREAM_MAX_MEDIA_PAYLOAD_BYTES,
+  REMOTE_STREAM_PROTOCOL_VERSION,
+  type RemoteStreamCapabilities,
+  type RemoteStreamChannel,
+  type RemoteStreamControlMessage,
+  type RemoteStreamQuality,
+  type RemoteStreamTargetDemandMessage,
+} from "@fleet-console/protocol/foundation/remote-stream/contract";
+import {
+  createRemoteStreamPublisherState,
+  transitionRemoteStreamPublisher,
+  type RemoteStreamPublisherAction,
+  type RemoteStreamPublisherEvent,
+  type RemoteStreamPublisherState,
+} from "@fleet-console/protocol/foundation/remote-stream/fallback";
+import {
+  decodeRemoteStreamPacket,
+  encodeRemoteStreamPacket,
+} from "@fleet-console/protocol/foundation/remote-stream/wire";
+
+import type {
+  BridgeComputerStreamTargetMeta,
+  BridgeStreamSenderCommand,
+  BridgeStreamSenderTargetEvent,
+} from "../bridge/stream-sender.js";
+import { managedBrowserHeaders, type ManagedBrowserConnection } from "./browser-connection.js";
+import type {
+  BrowserStreamJpegFallbackOptions,
+  BrowserViewStreamInfo,
+  ViewerFrame,
+} from "./browser-views.js";
+import type { ManagedStreamWebSocket } from "./connection-socket-relay.js";
+import { isLoopbackConsoleOrigin } from "./console-links.js";
+
+/**
+ * 관리 Desktop 통합 원격 스트림 송신 조정기 (`src/remote-stream-publisher.ts`).
+ *
+ * - 관리 증명된 루프백 콘솔마다 `/api/v1/desktop/remote-stream/ws` publisher 업링크를 1개 유지한다.
+ * - 컴퓨터 유즈는 기존 화면 공유 MediaStream 트랙을 재사용하며(렌더러 송신기), offscreen 허용 창은
+ *   기존 루프백 스틸 경로(`/api/v1/desktop/computer-preview/still`)에서 받아 같은 WS로 보낸다.
+ *   권한·대상 폐기·세대 변경 뒤 늦게 완료된 스틸 결과는 절대 전송하지 않는다.
+ * - 브라우저 감시 탭은 관리 증명 + 현재 watch + 등록된 주 화면 mainFrame + video-only 단기(10초)
+ *   예약 아래 `webContents.getMediaSourceId(consoleContents)` 로 GPU 트랙을 시작하며,
+ *   GPU 경로에서는 CDP 스크린캐스트·beginFrameSubscription 을 동시에 실행하지 않는다.
+ * - 폴백 전이는 `@fleet-console/protocol/foundation/remote-stream/fallback` 상태 머신만 사용한다.
+ */
+
+const TAB_CAPTURE_RESERVATION_TTL_MS = 10_000;
+const RECONNECT_DELAYS_MS = [1_000, 2_000, 5_000] as const;
+const OFFSCREEN_STILL_MIN_INTERVAL_MS = 250;
+const OFFSCREEN_STILL_IDLE_RETRY_MS = 1_000;
+
+export interface ResolvedConnectionForPublisher {
+  readonly id: string;
+  readonly origin: string | null;
+  readonly requiresJoin: boolean;
+  readonly approved: boolean;
+  readonly closed: boolean;
+}
+
+export interface RemoteStreamPublisherDeps {
+  readonly openPublisherSocket: (params: {
+    readonly connectionId: string;
+    readonly origin: string;
+    readonly extraHeaders: Readonly<Record<string, string>>;
+    readonly onMessage: (data: Uint8Array | string) => void;
+    readonly onClose: (event: { readonly code: number; readonly reason: string }) => void;
+  }) => Promise<ManagedStreamWebSocket>;
+  readonly resolveConnection: (connectionId: string) => ResolvedConnectionForPublisher | null;
+  readonly resolveConnectionIdByOrigin: (origin: string) => string | null;
+  readonly getConsoleContents: () => WebContents | null;
+  readonly getBrowserView: (origin: string, viewId: string) => BrowserViewStreamInfo | null;
+  readonly setBrowserJpegFallback: (
+    origin: string,
+    viewId: string,
+    options: BrowserStreamJpegFallbackOptions | null,
+  ) => void;
+  readonly emitCommand: (command: BridgeStreamSenderCommand) => void;
+  readonly userAgent: () => string;
+  readonly fetch?: typeof fetch;
+  readonly getMediaSourceId?: (view: WebContentsView, consoleContents: WebContents) => string;
+  readonly now?: () => number;
+  readonly schedule?: (callback: () => void, delayMs: number) => ReturnType<typeof setTimeout>;
+  readonly cancel?: (handle: ReturnType<typeof setTimeout>) => void;
+  readonly log?: (message: string) => void;
+}
+
+export interface RemoteStreamPublisher {
+  syncManagedConnections(connections: readonly ManagedBrowserConnection[]): void;
+  reportCapabilities(capabilities: RemoteStreamCapabilities): { readonly ok: true };
+  syncComputerTargets(input: {
+    readonly connectionId: string;
+    readonly targets: readonly BridgeComputerStreamTargetMeta[];
+  }): { readonly ok: true };
+  sendPacket(input: { readonly streamKey: string; readonly packet: Uint8Array }): { readonly ok: boolean };
+  reportTargetEvent(input: BridgeStreamSenderTargetEvent): { readonly ok: true };
+  clearTabCapture(streamKey: string): { readonly ok: true };
+  isTabCaptureReservationActive(): boolean;
+  onBrowserWatchChanged(origin: string, viewId: string, watching: boolean): void;
+  onBrowserViewClosed(origin: string, viewId: string): void;
+  onBrowserViewViewportChanged(
+    origin: string,
+    viewId: string,
+    info: { readonly cssWidth: number; readonly cssHeight: number; readonly emulated: boolean },
+  ): void;
+  dispose(): void;
+}
+
+/** JPEG 바이너리에서 SOF0/SOF1/SOF2 마커의 너비·높이를 디코딩 없이 읽는다. */
+export function parseJpegDimensions(bytes: Uint8Array): { readonly width: number; readonly height: number } | null {
+  if (bytes.byteLength < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
+    return null;
+  }
+  let offset = 2;
+  while (offset + 4 <= bytes.byteLength) {
+    while (offset < bytes.byteLength && bytes[offset] !== 0xff) {
+      offset += 1;
+    }
+    while (offset < bytes.byteLength && bytes[offset] === 0xff) {
+      offset += 1;
+    }
+    if (offset >= bytes.byteLength) break;
+    const marker = bytes[offset]!;
+    offset += 1;
+    if (marker === 0xd9 || marker === 0xda) break; // EOI / SOS
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue; // standalone
+    if (offset + 2 > bytes.byteLength) break;
+    const segmentLength = (bytes[offset]! << 8) | bytes[offset + 1]!;
+    if (segmentLength < 2 || offset + segmentLength > bytes.byteLength) break;
+    const isSof = (marker >= 0xc0 && marker <= 0xc3)
+      || (marker >= 0xc5 && marker <= 0xc7)
+      || (marker >= 0xc9 && marker <= 0xcb)
+      || (marker >= 0xcd && marker <= 0xcf);
+    if (isSof && segmentLength >= 7) {
+      const height = (bytes[offset + 3]! << 8) | bytes[offset + 4]!;
+      const width = (bytes[offset + 5]! << 8) | bytes[offset + 6]!;
+      if (width >= 1 && width <= 16_384 && height >= 1 && height <= 16_384) {
+        return { width, height };
+      }
+      return null;
+    }
+    offset += segmentLength;
+  }
+  return null;
+}
+
+function defaultGetMediaSourceId(view: WebContentsView, consoleContents: WebContents): string {
+  const contents = view.webContents as WebContents & {
+    getMediaSourceId?: (requestWebContents: WebContents) => string;
+  };
+  if (typeof contents.getMediaSourceId !== "function") {
+    return "";
+  }
+  return contents.getMediaSourceId(consoleContents);
+}
+
+type ActiveTargetMode = "idle" | "video" | "jpeg-renderer" | "jpeg-browser-cdp" | "jpeg-computer-still";
+
+interface PublisherTargetSlot {
+  readonly connOrigin: string;
+  readonly streamKey: string;
+  readonly channel: RemoteStreamChannel;
+  readonly targetId: string;
+  fsm: RemoteStreamPublisherState;
+  seq: number;
+  activeMode: ActiveTargetMode;
+  waitingBrowserWatch: boolean;
+  lastDemand: RemoteStreamTargetDemandMessage | null;
+  offscreenAbort: AbortController | null;
+  offscreenTimer: ReturnType<typeof setTimeout> | null;
+  offscreenInFlight: boolean;
+  offscreenGen: number;
+}
+
+interface ManagedConnectionSlot {
+  connection: ManagedBrowserConnection;
+  connectionId: string | null;
+  readonly generation: number;
+  socket: ManagedStreamWebSocket | null;
+  connecting: boolean;
+  reconnectAttempt: number;
+  reconnectTimer: ReturnType<typeof setTimeout> | null;
+  readonly computerTargets: Map<string, BridgeComputerStreamTargetMeta>;
+  readonly targets: Map<string, PublisherTargetSlot>;
+}
+
+function targetMapKey(channel: RemoteStreamChannel, targetId: string): string {
+  return `${channel}\u0000${targetId}`;
+}
+
+export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): RemoteStreamPublisher {
+  const fetchImpl = deps.fetch ?? globalThis.fetch;
+  const now = deps.now ?? (() => Date.now());
+  const schedule = deps.schedule ?? ((cb, ms) => setTimeout(cb, ms));
+  const cancel = deps.cancel ?? ((handle) => clearTimeout(handle));
+  const getMediaSourceId = deps.getMediaSourceId ?? defaultGetMediaSourceId;
+  const log = deps.log ?? (() => {});
+
+  let disposed = false;
+  let nextConnGeneration = 0;
+  let capabilities: RemoteStreamCapabilities = {
+    codecs: [],
+    jpeg: true,
+    maxWidth: 1920,
+    maxHeight: 1080,
+  };
+
+  const managedSlots = new Map<string, ManagedConnectionSlot>();
+  const streamKeyIndex = new Map<string, { readonly connSlot: ManagedConnectionSlot; readonly slot: PublisherTargetSlot }>();
+  const tabCaptureReservations = new Map<string, number>();
+
+  const pruneReservations = (): void => {
+    const t = now();
+    for (const [key, expiresAt] of [...tabCaptureReservations.entries()]) {
+      if (t >= expiresAt) {
+        tabCaptureReservations.delete(key);
+      }
+    }
+  };
+
+  const clearReservation = (streamKey: string): void => {
+    tabCaptureReservations.delete(streamKey);
+  };
+
+  const armReservation = (streamKey: string): void => {
+    pruneReservations();
+    tabCaptureReservations.set(streamKey, now() + TAB_CAPTURE_RESERVATION_TTL_MS);
+  };
+
+  const sendControl = (connSlot: ManagedConnectionSlot, message: RemoteStreamControlMessage): boolean => {
+    if (!connSlot.socket?.isOpen()) return false;
+    try {
+      const bytes = encodeRemoteStreamPacket({
+        kind: "control",
+        message,
+      });
+      return connSlot.socket.send(bytes);
+    } catch {
+      return false;
+    }
+  };
+
+  const stopOffscreenStillPoller = (slot: PublisherTargetSlot): void => {
+    slot.offscreenGen += 1;
+    if (slot.offscreenTimer !== null) {
+      cancel(slot.offscreenTimer);
+      slot.offscreenTimer = null;
+    }
+    if (slot.offscreenAbort !== null) {
+      try {
+        slot.offscreenAbort.abort();
+      } catch {
+        // ignore
+      }
+      slot.offscreenAbort = null;
+    }
+    slot.offscreenInFlight = false;
+  };
+
+  const stopTargetActivity = (connSlot: ManagedConnectionSlot, slot: PublisherTargetSlot): void => {
+    clearReservation(slot.streamKey);
+    stopOffscreenStillPoller(slot);
+    slot.waitingBrowserWatch = false;
+    if (slot.channel === "browser") {
+      deps.setBrowserJpegFallback(connSlot.connection.origin, slot.targetId, null);
+    }
+    if (slot.activeMode === "video" || slot.activeMode === "jpeg-renderer") {
+      deps.emitCommand({
+        op: "stop",
+        streamKey: slot.streamKey,
+      });
+    }
+    slot.activeMode = "idle";
+  };
+
+  const getOrCreateSlot = (
+    connSlot: ManagedConnectionSlot,
+    channel: RemoteStreamChannel,
+    targetId: string,
+  ): PublisherTargetSlot => {
+    const mapKey = targetMapKey(channel, targetId);
+    let slot = connSlot.targets.get(mapKey);
+    if (!slot) {
+      const streamKey = `rs-${connSlot.generation}-${channel}-${targetId}`;
+      slot = {
+        connOrigin: connSlot.connection.origin,
+        streamKey,
+        channel,
+        targetId,
+        fsm: createRemoteStreamPublisherState({ channel, targetId }, capabilities),
+        seq: 0,
+        activeMode: "idle",
+        waitingBrowserWatch: false,
+        lastDemand: null,
+        offscreenAbort: null,
+        offscreenTimer: null,
+        offscreenInFlight: false,
+        offscreenGen: 0,
+      };
+      connSlot.targets.set(mapKey, slot);
+      streamKeyIndex.set(streamKey, { connSlot, slot });
+    }
+    return slot;
+  };
+
+  const effectiveConnectionId = (connSlot: ManagedConnectionSlot): string => {
+    if (connSlot.connectionId) {
+      const resolved = deps.resolveConnection(connSlot.connectionId);
+      if (resolved && !resolved.requiresJoin && resolved.approved && !resolved.closed && resolved.origin === connSlot.connection.origin) {
+        return connSlot.connectionId;
+      }
+      connSlot.connectionId = null;
+    }
+    const lookedUp = deps.resolveConnectionIdByOrigin(connSlot.connection.origin);
+    if (lookedUp) {
+      connSlot.connectionId = lookedUp;
+      return lookedUp;
+    }
+    return connSlot.connection.key;
+  };
+
+  const startComputerOffscreenStillPoller = (
+    connSlot: ManagedConnectionSlot,
+    slot: PublisherTargetSlot,
+    streamEpoch: number,
+  ): void => {
+    stopOffscreenStillPoller(slot);
+    slot.activeMode = "jpeg-computer-still";
+    const capturedConnGen = connSlot.generation;
+    const capturedOffscreenGen = slot.offscreenGen;
+    const origin = connSlot.connection.origin;
+    const targetId = slot.targetId;
+
+    const isStillAuthorized = (): boolean => {
+      if (disposed) return false;
+      const currentConn = managedSlots.get(origin);
+      if (!currentConn || currentConn !== connSlot || currentConn.generation !== capturedConnGen) return false;
+      if (!currentConn.socket?.isOpen()) return false;
+      if (slot.offscreenGen !== capturedOffscreenGen) return false;
+      if (slot.activeMode !== "jpeg-computer-still") return false;
+      if (slot.fsm.status !== "fallback" || slot.fsm.mode !== "jpeg" || slot.fsm.streamEpoch !== streamEpoch || slot.fsm.viewerCount <= 0) {
+        return false;
+      }
+      const target = currentConn.computerTargets.get(targetId);
+      if (!target || !target.offscreen || target.minimized === true) return false;
+      return true;
+    };
+
+    const nextIntervalMs = (receivedFrame: boolean): number => {
+      const profile = VIEWER_CAPTURE_PROFILES[slot.fsm.quality];
+      const base = Math.max(OFFSCREEN_STILL_MIN_INTERVAL_MS, profile.intervalMs);
+      return receivedFrame ? base : Math.max(base, OFFSCREEN_STILL_IDLE_RETRY_MS);
+    };
+
+    const scheduleNext = (delayMs: number): void => {
+      if (!isStillAuthorized()) return;
+      if (slot.offscreenTimer !== null) {
+        cancel(slot.offscreenTimer);
+      }
+      slot.offscreenTimer = schedule(() => {
+        slot.offscreenTimer = null;
+        void pollOnce();
+      }, delayMs);
+    };
+
+    const pollOnce = async (): Promise<void> => {
+      if (!isStillAuthorized() || slot.offscreenInFlight) return;
+      slot.offscreenInFlight = true;
+      const controller = new AbortController();
+      slot.offscreenAbort = controller;
+      let sent = false;
+      try {
+        const url = `${origin}${DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH}?${REMOTE_PREVIEW_TARGET_PARAM}=${encodeURIComponent(targetId)}`;
+        const response = await fetchImpl(url, {
+          method: "POST",
+          headers: {
+            Origin: origin,
+            "User-Agent": deps.userAgent(),
+          },
+          signal: controller.signal,
+        });
+        if (!isStillAuthorized()) return;
+        if (response.status === 200) {
+          const buf = new Uint8Array(await response.arrayBuffer());
+          // 완료 후 권한·대상·세대·연결 상태를 한 번 더 검증해 폐기 이후 늦은 결과 전달을 차단한다.
+          if (!isStillAuthorized()) return;
+          if (
+            buf.byteLength >= 3
+            && buf.byteLength <= REMOTE_STREAM_MAX_MEDIA_PAYLOAD_BYTES
+            && buf[0] === 0xff
+            && buf[1] === 0xd8
+            && buf[2] === 0xff
+          ) {
+            const dims = parseJpegDimensions(buf) ?? { width: 1280, height: 720 };
+            slot.seq += 1;
+            const packet = encodeRemoteStreamPacket({
+              kind: "jpeg",
+              header: {
+                channel: "computer-use",
+                targetId,
+                streamEpoch,
+                seq: slot.seq,
+                capturedAtMs: Math.max(0, Math.round(now())),
+                width: dims.width,
+                height: dims.height,
+              },
+              data: buf,
+            });
+            if (isStillAuthorized()) {
+              connSlot.socket?.send(packet);
+              sent = true;
+            }
+          }
+        }
+      } catch {
+        // 중단 또는 일시 오류는 다음 주기로 넘긴다.
+      } finally {
+        if (slot.offscreenAbort === controller) {
+          slot.offscreenAbort = null;
+        }
+        slot.offscreenInFlight = false;
+        if (isStillAuthorized()) {
+          scheduleNext(nextIntervalMs(sent));
+        }
+      }
+    };
+
+    void pollOnce();
+  };
+
+  const applyBrowserJpegFallback = (
+    connSlot: ManagedConnectionSlot,
+    slot: PublisherTargetSlot,
+    streamEpoch: number,
+    quality: RemoteStreamQuality,
+  ): void => {
+    const origin = connSlot.connection.origin;
+    const info = deps.getBrowserView(origin, slot.targetId);
+    if (!info || !info.attached) {
+      deps.setBrowserJpegFallback(origin, slot.targetId, null);
+      slot.activeMode = "idle";
+      return;
+    }
+    slot.activeMode = "jpeg-browser-cdp";
+    deps.setBrowserJpegFallback(origin, slot.targetId, {
+      quality,
+      onFrame: (frame: ViewerFrame) => {
+        if (disposed) return;
+        const currentConn = managedSlots.get(origin);
+        if (!currentConn || currentConn !== connSlot || !currentConn.socket?.isOpen()) return;
+        if (slot.activeMode !== "jpeg-browser-cdp") return;
+        if (slot.fsm.status !== "fallback" || slot.fsm.mode !== "jpeg" || slot.fsm.streamEpoch !== streamEpoch || slot.fsm.viewerCount <= 0) {
+          return;
+        }
+        const jpeg = new Uint8Array(frame.jpeg.buffer, frame.jpeg.byteOffset, frame.jpeg.byteLength);
+        if (jpeg.byteLength < 3 || jpeg.byteLength > REMOTE_STREAM_MAX_MEDIA_PAYLOAD_BYTES) return;
+        if (jpeg[0] !== 0xff || jpeg[1] !== 0xd8 || jpeg[2] !== 0xff) return;
+        slot.seq += 1;
+        try {
+          const packet = encodeRemoteStreamPacket({
+            kind: "jpeg",
+            header: {
+              channel: "browser",
+              targetId: slot.targetId,
+              streamEpoch,
+              seq: slot.seq,
+              capturedAtMs: Math.max(0, Math.round(now())),
+              width: Math.max(1, Math.min(16_384, Math.round(frame.width))),
+              height: Math.max(1, Math.min(16_384, Math.round(frame.height))),
+              ...(frame.cssWidth !== undefined ? { cssWidth: Math.max(1, Math.min(16_384, Math.round(frame.cssWidth))) } : {}),
+              ...(frame.cssHeight !== undefined ? { cssHeight: Math.max(1, Math.min(16_384, Math.round(frame.cssHeight))) } : {}),
+            },
+            data: jpeg,
+          });
+          currentConn.socket.send(packet);
+        } catch {
+          // ignore invalid frame metadata
+        }
+      },
+    });
+  };
+
+  const executeActions = (
+    connSlot: ManagedConnectionSlot,
+    slot: PublisherTargetSlot,
+    actions: readonly RemoteStreamPublisherAction[],
+  ): void => {
+    const origin = connSlot.connection.origin;
+    for (const action of actions) {
+      switch (action.type) {
+        case "send-stream-state": {
+          sendControl(connSlot, action.message);
+          break;
+        }
+        case "stop-capture": {
+          stopTargetActivity(connSlot, slot);
+          break;
+        }
+        case "start-video": {
+          // GPU 비디오 시작 전 모든 폴백 경로(CDP 스크린캐스트·offscreen 스틸)를 먼저 끈다.
+          stopTargetActivity(connSlot, slot);
+          slot.seq = 0;
+
+          if (slot.channel === "computer-use") {
+            const target = connSlot.computerTargets.get(slot.targetId);
+            if (!target || target.minimized === true) {
+              slot.activeMode = "idle";
+              break;
+            }
+            if (!target.hasTrack) {
+              if (target.offscreen) {
+                dispatchFsm(connSlot, slot, { type: "capture-unavailable", reason: "offscreen-capture" });
+              } else {
+                slot.activeMode = "idle";
+              }
+              break;
+            }
+            slot.activeMode = "video";
+            deps.emitCommand({
+              op: "start-video",
+              streamKey: slot.streamKey,
+              connectionId: effectiveConnectionId(connSlot),
+              channel: "computer-use",
+              targetId: slot.targetId,
+              streamEpoch: action.streamEpoch,
+              codec: action.codec,
+              quality: action.quality,
+            });
+            break;
+          }
+
+          // channel === "browser"
+          const info = deps.getBrowserView(origin, slot.targetId);
+          if (!info) {
+            dispatchFsm(connSlot, slot, { type: "target-ended", reason: "target-closed" });
+            break;
+          }
+          if (!info.attached) {
+            dispatchFsm(connSlot, slot, { type: "capture-unavailable", reason: "capture-unavailable" });
+            break;
+          }
+          if (info.emulated) {
+            dispatchFsm(connSlot, slot, { type: "capture-unavailable", reason: "offscreen-capture" });
+            break;
+          }
+          if (!info.watching) {
+            // 관리 탭 단기 권한은 watch 확인 뒤에만 연다. watch 알림이 오면 즉시 재시도한다.
+            slot.waitingBrowserWatch = true;
+            slot.activeMode = "idle";
+            break;
+          }
+          const consoleContents = deps.getConsoleContents();
+          if (!consoleContents || (typeof consoleContents.isDestroyed === "function" && consoleContents.isDestroyed())) {
+            dispatchFsm(connSlot, slot, { type: "capture-unavailable", reason: "capture-unavailable" });
+            break;
+          }
+          let mediaSourceId = "";
+          try {
+            mediaSourceId = getMediaSourceId(info.view, consoleContents);
+          } catch {
+            mediaSourceId = "";
+          }
+          if (!mediaSourceId) {
+            dispatchFsm(connSlot, slot, { type: "capture-unavailable", reason: "capture-unavailable" });
+            break;
+          }
+          armReservation(slot.streamKey);
+          slot.activeMode = "video";
+          deps.emitCommand({
+            op: "start-video",
+            streamKey: slot.streamKey,
+            connectionId: effectiveConnectionId(connSlot),
+            channel: "browser",
+            targetId: slot.targetId,
+            streamEpoch: action.streamEpoch,
+            codec: action.codec,
+            quality: action.quality,
+            mediaSourceId,
+            cssWidth: info.cssWidth,
+            cssHeight: info.cssHeight,
+          });
+          break;
+        }
+        case "start-jpeg": {
+          stopTargetActivity(connSlot, slot);
+          slot.seq = 0;
+
+          if (slot.channel === "browser") {
+            const info = deps.getBrowserView(origin, slot.targetId);
+            if (!info) {
+              dispatchFsm(connSlot, slot, { type: "target-ended", reason: "target-closed" });
+              break;
+            }
+            applyBrowserJpegFallback(connSlot, slot, action.streamEpoch, action.quality);
+            break;
+          }
+
+          // channel === "computer-use"
+          const target = connSlot.computerTargets.get(slot.targetId);
+          if (!target || target.minimized === true) {
+            slot.activeMode = "idle";
+            break;
+          }
+          if (target.hasTrack && !target.offscreen) {
+            slot.activeMode = "jpeg-renderer";
+            deps.emitCommand({
+              op: "start-jpeg",
+              streamKey: slot.streamKey,
+              connectionId: effectiveConnectionId(connSlot),
+              channel: "computer-use",
+              targetId: slot.targetId,
+              streamEpoch: action.streamEpoch,
+              quality: action.quality,
+              reason: action.reason,
+            });
+          } else if (target.offscreen) {
+            startComputerOffscreenStillPoller(connSlot, slot, action.streamEpoch);
+          } else {
+            slot.activeMode = "idle";
+          }
+          break;
+        }
+        case "emit-keyframe": {
+          if (slot.activeMode === "video") {
+            deps.emitCommand({
+              op: "emit-keyframe",
+              streamKey: slot.streamKey,
+              streamEpoch: action.streamEpoch,
+            });
+          }
+          break;
+        }
+        case "reconfigure-quality": {
+          if (slot.activeMode === "video" || slot.activeMode === "jpeg-renderer") {
+            deps.emitCommand({
+              op: "reconfigure-quality",
+              streamKey: slot.streamKey,
+              streamEpoch: action.streamEpoch,
+              mode: action.mode,
+              quality: action.quality,
+            });
+          } else if (slot.activeMode === "jpeg-browser-cdp") {
+            applyBrowserJpegFallback(connSlot, slot, action.streamEpoch, action.quality);
+          }
+          break;
+        }
+      }
+    }
+  };
+
+  const dispatchFsm = (
+    connSlot: ManagedConnectionSlot,
+    slot: PublisherTargetSlot,
+    event: RemoteStreamPublisherEvent,
+  ): void => {
+    const prevEpoch = slot.fsm.streamEpoch;
+    const { state, actions } = transitionRemoteStreamPublisher(slot.fsm, event);
+    slot.fsm = state;
+    if (state.streamEpoch !== prevEpoch) {
+      slot.seq = 0;
+    }
+    executeActions(connSlot, slot, actions);
+  };
+
+  const handleHubMessage = (connSlot: ManagedConnectionSlot, raw: Uint8Array | string): void => {
+    if (disposed || managedSlots.get(connSlot.connection.origin) !== connSlot) return;
+    if (typeof raw === "string") return;
+    const decoded = decodeRemoteStreamPacket(raw);
+    if (!decoded.ok || decoded.packet.kind !== "control") return;
+    const msg = decoded.packet.message;
+    switch (msg.type) {
+      case "hello-ack":
+      case "error":
+        return;
+      case "target-demand": {
+        const slot = getOrCreateSlot(connSlot, msg.channel, msg.targetId);
+        // 이전 타깃 종료 후 새 수요가 들어오면 fresh FSM 으로 재개한다.
+        if (slot.fsm.status === "ended" && msg.viewerCount > 0) {
+          slot.fsm = createRemoteStreamPublisherState({ channel: msg.channel, targetId: msg.targetId }, capabilities, msg.quality);
+        }
+        slot.lastDemand = msg;
+        dispatchFsm(connSlot, slot, { type: "demand", message: msg });
+        return;
+      }
+      case "request-keyframe": {
+        const slot = connSlot.targets.get(targetMapKey(msg.channel, msg.targetId));
+        if (!slot) return;
+        dispatchFsm(connSlot, slot, {
+          type: "request-keyframe",
+          reason: msg.reason,
+        });
+        return;
+      }
+      default:
+        return;
+    }
+  };
+
+  const stopAllTargetsForConnection = (connSlot: ManagedConnectionSlot): void => {
+    for (const slot of connSlot.targets.values()) {
+      stopTargetActivity(connSlot, slot);
+      streamKeyIndex.delete(slot.streamKey);
+    }
+    connSlot.targets.clear();
+  };
+
+  const scheduleReconnect = (connSlot: ManagedConnectionSlot): void => {
+    if (disposed || managedSlots.get(connSlot.connection.origin) !== connSlot) return;
+    if (connSlot.reconnectTimer !== null || connSlot.connecting || connSlot.socket?.isOpen()) return;
+    const delay = RECONNECT_DELAYS_MS[Math.min(connSlot.reconnectAttempt, RECONNECT_DELAYS_MS.length - 1)]!;
+    connSlot.reconnectAttempt += 1;
+    connSlot.reconnectTimer = schedule(() => {
+      connSlot.reconnectTimer = null;
+      void connectPublisherSocket(connSlot);
+    }, delay);
+  };
+
+  const connectPublisherSocket = async (connSlot: ManagedConnectionSlot): Promise<void> => {
+    if (disposed || managedSlots.get(connSlot.connection.origin) !== connSlot) return;
+    if (connSlot.connecting || connSlot.socket?.isOpen()) return;
+    if (!isLoopbackConsoleOrigin(connSlot.connection.origin)) return;
+
+    connSlot.connecting = true;
+    try {
+      const socket = await deps.openPublisherSocket({
+        connectionId: effectiveConnectionId(connSlot),
+        origin: connSlot.connection.origin,
+        extraHeaders: {
+          ...managedBrowserHeaders(connSlot.connection),
+          "User-Agent": deps.userAgent(),
+        },
+        onMessage: (data) => handleHubMessage(connSlot, data),
+        onClose: () => {
+          if (connSlot.socket === socket) {
+            connSlot.socket = null;
+          }
+          stopAllTargetsForConnection(connSlot);
+          scheduleReconnect(connSlot);
+        },
+      });
+      if (disposed || managedSlots.get(connSlot.connection.origin) !== connSlot) {
+        socket.close(1001, "connection_removed");
+        return;
+      }
+      connSlot.socket = socket;
+      connSlot.reconnectAttempt = 0;
+      sendControl(connSlot, {
+        type: "hello",
+        version: REMOTE_STREAM_PROTOCOL_VERSION,
+        capabilities,
+      });
+    } catch (error) {
+      log(`remote-stream publisher connect failed key=${connSlot.connection.key}: ${error instanceof Error ? error.message : "unknown"}`);
+      scheduleReconnect(connSlot);
+    } finally {
+      connSlot.connecting = false;
+    }
+  };
+
+  const teardownConnectionSlot = (connSlot: ManagedConnectionSlot): void => {
+    if (connSlot.reconnectTimer !== null) {
+      cancel(connSlot.reconnectTimer);
+      connSlot.reconnectTimer = null;
+    }
+    stopAllTargetsForConnection(connSlot);
+    const socket = connSlot.socket;
+    connSlot.socket = null;
+    if (socket) {
+      socket.close(1001, "managed_connection_removed");
+    }
+    connSlot.computerTargets.clear();
+  };
+
+  const reevaluateComputerTarget = (
+    connSlot: ManagedConnectionSlot,
+    targetId: string,
+    prev: BridgeComputerStreamTargetMeta | undefined,
+    next: BridgeComputerStreamTargetMeta | undefined,
+  ): void => {
+    const slot = connSlot.targets.get(targetMapKey("computer-use", targetId));
+    if (!slot) return;
+
+    if (!next) {
+      stopTargetActivity(connSlot, slot);
+      if (slot.fsm.viewerCount > 0 || (slot.fsm.status !== "idle" && slot.fsm.status !== "ended")) {
+        dispatchFsm(connSlot, slot, { type: "target-ended", reason: "target-closed" });
+      }
+      return;
+    }
+
+    if (next.minimized === true) {
+      stopTargetActivity(connSlot, slot);
+      return;
+    }
+
+    if (slot.fsm.viewerCount <= 0) {
+      stopTargetActivity(connSlot, slot);
+      return;
+    }
+
+    const wasMinimized = prev?.minimized === true;
+    const trackLost = prev?.hasTrack === true && !next.hasTrack;
+    const trackGained = prev?.hasTrack !== true && next.hasTrack;
+    const offscreenChanged = prev?.offscreen !== next.offscreen;
+
+    if (trackLost) {
+      stopTargetActivity(connSlot, slot);
+      if (next.offscreen) {
+        if (slot.fsm.status === "live") {
+          dispatchFsm(connSlot, slot, { type: "capture-unavailable", reason: "offscreen-capture" });
+        } else if (slot.fsm.status === "fallback") {
+          startComputerOffscreenStillPoller(connSlot, slot, slot.fsm.streamEpoch);
+        }
+      }
+      return;
+    }
+
+    if (wasMinimized || trackGained || offscreenChanged || slot.activeMode === "idle") {
+      if (slot.fsm.status === "live" && slot.fsm.mode !== "jpeg") {
+        if (next.hasTrack) {
+          executeActions(connSlot, slot, [{
+            type: "start-video",
+            codec: slot.fsm.mode,
+            quality: slot.fsm.quality,
+            streamEpoch: slot.fsm.streamEpoch,
+          }]);
+        } else if (next.offscreen) {
+          dispatchFsm(connSlot, slot, { type: "capture-unavailable", reason: "offscreen-capture" });
+        } else {
+          stopTargetActivity(connSlot, slot);
+        }
+      } else if (slot.fsm.status === "fallback") {
+        if (trackGained && !next.offscreen && slot.fsm.fallbackReason === "offscreen-capture") {
+          dispatchFsm(connSlot, slot, { type: "capture-available" });
+        }
+        executeActions(connSlot, slot, [{
+          type: "start-jpeg",
+          quality: slot.fsm.quality,
+          streamEpoch: slot.fsm.streamEpoch,
+          reason: slot.fsm.fallbackReason ?? "offscreen-capture",
+        }]);
+      } else if (slot.fsm.status === "ended" && slot.lastDemand && slot.lastDemand.viewerCount > 0) {
+        slot.fsm = createRemoteStreamPublisherState(
+          { channel: "computer-use", targetId },
+          capabilities,
+          slot.lastDemand.quality,
+        );
+        dispatchFsm(connSlot, slot, { type: "demand", message: slot.lastDemand });
+      }
+    }
+  };
+
+  return {
+    syncManagedConnections(connections) {
+      if (disposed) return;
+      const wanted = new Map<string, ManagedBrowserConnection>();
+      for (const conn of connections) {
+        if (isLoopbackConsoleOrigin(conn.origin)) {
+          wanted.set(conn.origin, conn);
+        }
+      }
+      for (const [origin, slot] of [...managedSlots.entries()]) {
+        const next = wanted.get(origin);
+        if (next && next.token === slot.connection.token && next.ownerId === slot.connection.ownerId) {
+          continue;
+        }
+        managedSlots.delete(origin);
+        teardownConnectionSlot(slot);
+      }
+      for (const [origin, conn] of wanted.entries()) {
+        if (managedSlots.has(origin)) continue;
+        const connSlot: ManagedConnectionSlot = {
+          connection: conn,
+          connectionId: deps.resolveConnectionIdByOrigin(origin),
+          generation: ++nextConnGeneration,
+          socket: null,
+          connecting: false,
+          reconnectAttempt: 0,
+          reconnectTimer: null,
+          computerTargets: new Map(),
+          targets: new Map(),
+        };
+        managedSlots.set(origin, connSlot);
+        void connectPublisherSocket(connSlot);
+      }
+    },
+
+    reportCapabilities(nextCapabilities) {
+      capabilities = nextCapabilities;
+      for (const connSlot of managedSlots.values()) {
+        for (const slot of connSlot.targets.values()) {
+          slot.fsm = { ...slot.fsm, capabilities };
+        }
+        if (connSlot.socket?.isOpen()) {
+          sendControl(connSlot, {
+            type: "hello",
+            version: REMOTE_STREAM_PROTOCOL_VERSION,
+            capabilities,
+          });
+        }
+      }
+      return { ok: true };
+    },
+
+    syncComputerTargets(input) {
+      if (disposed) return { ok: true };
+      const record = deps.resolveConnection(input.connectionId);
+      if (!record || record.requiresJoin || !record.approved || record.closed || !record.origin) {
+        return { ok: true };
+      }
+      const connSlot = managedSlots.get(record.origin);
+      if (!connSlot) {
+        return { ok: true };
+      }
+      connSlot.connectionId = input.connectionId;
+
+      const prevTargets = new Map(connSlot.computerTargets);
+      const nextTargets = new Map<string, BridgeComputerStreamTargetMeta>();
+      for (const target of input.targets) {
+        nextTargets.set(target.targetId, target);
+      }
+      connSlot.computerTargets.clear();
+      for (const [id, target] of nextTargets.entries()) {
+        connSlot.computerTargets.set(id, target);
+      }
+
+      const allTargetIds = new Set([...prevTargets.keys(), ...nextTargets.keys()]);
+      for (const targetId of allTargetIds) {
+        reevaluateComputerTarget(connSlot, targetId, prevTargets.get(targetId), nextTargets.get(targetId));
+      }
+      return { ok: true };
+    },
+
+    sendPacket(input) {
+      if (disposed) return { ok: false };
+      const binding = streamKeyIndex.get(input.streamKey);
+      if (!binding) return { ok: false };
+      const { connSlot, slot } = binding;
+      if (managedSlots.get(connSlot.connection.origin) !== connSlot) return { ok: false };
+      if (!connSlot.socket?.isOpen()) return { ok: false };
+      if (slot.fsm.viewerCount <= 0 || slot.fsm.status === "idle" || slot.fsm.status === "ended") {
+        return { ok: false };
+      }
+      if (slot.activeMode !== "video" && slot.activeMode !== "jpeg-renderer") {
+        return { ok: false };
+      }
+
+      const decoded = decodeRemoteStreamPacket(input.packet);
+      if (!decoded.ok) {
+        return { ok: false };
+      }
+      const { packet } = decoded;
+      // 렌더러는 제어 패킷을 위조할 수 없다. 미디어/디코더 구성만 통과한다.
+      if (packet.kind === "control") {
+        return { ok: false };
+      }
+      if (
+        packet.header.channel !== slot.channel
+        || packet.header.targetId !== slot.targetId
+        || packet.header.streamEpoch !== slot.fsm.streamEpoch
+      ) {
+        return { ok: false };
+      }
+      if (slot.fsm.status === "live" && packet.kind === "jpeg") {
+        return { ok: false };
+      }
+      if (slot.fsm.status === "fallback" && packet.kind !== "jpeg") {
+        return { ok: false };
+      }
+
+      if (slot.channel === "computer-use") {
+        const target = connSlot.computerTargets.get(slot.targetId);
+        if (!target || !target.hasTrack || target.minimized === true) {
+          return { ok: false };
+        }
+      } else {
+        const info = deps.getBrowserView(connSlot.connection.origin, slot.targetId);
+        if (!info || !info.attached || !info.watching) {
+          return { ok: false };
+        }
+      }
+
+      return { ok: connSlot.socket.send(input.packet) };
+    },
+
+    reportTargetEvent(input) {
+      if (disposed) return { ok: true };
+      const binding = streamKeyIndex.get(input.streamKey);
+      if (!binding) return { ok: true };
+      const { connSlot, slot } = binding;
+      if (managedSlots.get(connSlot.connection.origin) !== connSlot) return { ok: true };
+      if (input.streamEpoch !== slot.fsm.streamEpoch) {
+        return { ok: true };
+      }
+      if (input.event === "capture-unavailable") {
+        clearReservation(slot.streamKey);
+        dispatchFsm(connSlot, slot, { type: "capture-unavailable", reason: input.reason });
+        return { ok: true };
+      }
+      if (input.event === "encoder-failed") {
+        clearReservation(slot.streamKey);
+        dispatchFsm(connSlot, slot, { type: "encoder-failed", codec: input.codec, reason: input.reason });
+        return { ok: true };
+      }
+      if (input.event === "keyframe-emitted") {
+        dispatchFsm(connSlot, slot, { type: "keyframe-emitted" });
+        return { ok: true };
+      }
+      return { ok: true };
+    },
+
+    clearTabCapture(streamKey) {
+      clearReservation(streamKey);
+      return { ok: true };
+    },
+
+    isTabCaptureReservationActive() {
+      pruneReservations();
+      return tabCaptureReservations.size > 0;
+    },
+
+    onBrowserWatchChanged(origin, viewId, watching) {
+      if (disposed) return;
+      const connSlot = managedSlots.get(origin);
+      if (!connSlot) return;
+      const slot = connSlot.targets.get(targetMapKey("browser", viewId));
+      if (!slot) return;
+      if (!watching) {
+        // 감시가 철회되면 단기 탭 캡처 예약과 활성 캡처를 즉시 중지한다.
+        stopTargetActivity(connSlot, slot);
+        return;
+      }
+      if (slot.waitingBrowserWatch && slot.fsm.status === "live" && slot.fsm.mode !== "jpeg" && slot.fsm.viewerCount > 0) {
+        slot.waitingBrowserWatch = false;
+        executeActions(connSlot, slot, [{
+          type: "start-video",
+          codec: slot.fsm.mode,
+          quality: slot.fsm.quality,
+          streamEpoch: slot.fsm.streamEpoch,
+        }]);
+      }
+    },
+
+    onBrowserViewClosed(origin, viewId) {
+      if (disposed) return;
+      const connSlot = managedSlots.get(origin);
+      if (!connSlot) return;
+      const slot = connSlot.targets.get(targetMapKey("browser", viewId));
+      if (!slot) return;
+      stopTargetActivity(connSlot, slot);
+      dispatchFsm(connSlot, slot, { type: "target-ended", reason: "target-closed" });
+    },
+
+    onBrowserViewViewportChanged(origin, viewId, info) {
+      if (disposed) return;
+      const connSlot = managedSlots.get(origin);
+      if (!connSlot) return;
+      const slot = connSlot.targets.get(targetMapKey("browser", viewId));
+      if (!slot || slot.fsm.viewerCount <= 0) return;
+      if (slot.activeMode === "video") {
+        if (info.emulated) {
+          dispatchFsm(connSlot, slot, { type: "capture-unavailable", reason: "offscreen-capture" });
+          return;
+        }
+        deps.emitCommand({
+          op: "update-viewport",
+          streamKey: slot.streamKey,
+          cssWidth: info.cssWidth,
+          cssHeight: info.cssHeight,
+        });
+      }
+    },
+
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      tabCaptureReservations.clear();
+      for (const connSlot of [...managedSlots.values()]) {
+        teardownConnectionSlot(connSlot);
+      }
+      managedSlots.clear();
+      streamKeyIndex.clear();
+    },
+  };
+}

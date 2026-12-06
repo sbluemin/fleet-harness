@@ -8,6 +8,13 @@ import {
   type DesktopBrowserViewerSnapshot,
   type ViewerCaptureQuality,
 } from "@fleet-console/protocol/desktop";
+import {
+  REMOTE_STREAM_PROTOCOL_VERSION,
+  type RemoteStreamCapabilities,
+  type RemoteStreamControlMessage,
+  type RemoteStreamQuality,
+} from "@fleet-console/protocol/foundation/remote-stream/contract";
+import { encodeRemoteStreamPacket } from "@fleet-console/protocol/foundation/remote-stream/wire";
 
 import {
   type ChromeBridgeActionName,
@@ -15,6 +22,7 @@ import {
   type ChromeCssRect,
   type ChromeInfoNotice,
   type ChromeLang,
+  type ChromeRemoteStreamControlInput,
   type ChromeSnapshot,
   type ChromeSuggestSettings,
   type ChromeSurfaceMode,
@@ -44,7 +52,7 @@ import {
 } from "./browser-chrome-bridge/index.js";
 import type { PasswordPrompt } from "./browser-password-page.js";
 import { createBrowserSpaceView, type BrowserSpaceView } from "./browser-spaces.js";
-import { createRemoteBrowserViewerStream, type RemoteBrowserViewerStream } from "./browser-viewer-stream.js";
+import type { ManagedStreamWebSocket, RemoteViewerStreamOpenResult } from "./connection-socket-relay.js";
 import { normalizeConsoleOrigin as normalizeAnyConsoleOrigin } from "./console-links.js";
 import { createDesktopEventStream, type DesktopEventStream } from "./desktop-event-stream.js";
 import type { PageSlotController } from "./page-slot-controller.js";
@@ -112,10 +120,21 @@ export interface OwnScreenChromeControllerDeps {
   ) => Promise<Response>;
   /**
    * Authenticated HTTP/SSE fetch for an unmanaged/remote connection (cookie session + TLS pin,
-   * zero managed lock token). Accepts standard `(input, init)` so `createDesktopEventStream` and
-   * `createRemoteBrowserViewerStream` reuse the exact connection relay transport.
+   * zero managed lock token). Accepts standard `(input, init)` so `createDesktopEventStream`
+   * reuses the exact connection relay transport.
    */
   readonly createRemoteFetch: (connectionId: string) => typeof fetch;
+  /**
+   * D1 common viewer WebSocket opener (`/api/v1/remote-stream/ticket` + `/api/v1/remote-stream/ws`)
+   * scoped strictly to one allowed browser `tabId` on a remote/unmanaged connection.
+   */
+  readonly openRemoteStreamSocket?: (params: {
+    readonly connectionId: string;
+    readonly channel: "browser";
+    readonly targetId: string;
+    readonly onMessage: (data: Uint8Array | string) => void;
+    readonly onClose: (event: { readonly code: number; readonly reason: string }) => void;
+  }) => Promise<RemoteViewerStreamOpenResult>;
   readonly getWindowMetrics: (windowId: string) => OwnScreenChromeWindowMetrics;
   readonly emitHostRequest: (payload: {
     readonly connectionId: string;
@@ -386,15 +405,275 @@ export function createOwnScreenManagedOriginRouter(
   };
 }
 
+interface RemoteBrowserStreamClient {
+  watch(tabId: string, quality: ViewerCaptureQuality): void;
+  unwatch(): void;
+  handleControl(input: ChromeRemoteStreamControlInput): void;
+  requestBackpressureKeyframe(tabId: string): void;
+  stop(): void;
+}
+
 interface RemoteSessionState {
   readonly fetchImpl: typeof fetch;
   readonly eventStream: DesktopEventStream;
-  readonly frameStream: RemoteBrowserViewerStream;
+  readonly frameStream: RemoteBrowserStreamClient;
   origin: string;
   snapshot: DesktopBrowserViewerSnapshot | null;
   viewedTabId: string | null;
   remoteActiveTabId: string | null | undefined;
   active: boolean;
+}
+
+const REMOTE_STREAM_RECONNECT_DELAYS_MS = [1_000, 2_000, 5_000] as const;
+
+function toRemoteStreamQuality(quality: ViewerCaptureQuality): RemoteStreamQuality {
+  return quality;
+}
+
+function createRemoteBrowserStreamClient(params: {
+  readonly connectionId: string;
+  readonly surface: ChromeSurfaceRef;
+  readonly openSocket?: OwnScreenChromeControllerDeps["openRemoteStreamSocket"];
+  readonly onPacket: (tabId: string, packet: Uint8Array) => void;
+  readonly onClearTab: (tabId: string) => void;
+  readonly setTimeout: (callback: () => void, delayMs: number) => unknown;
+  readonly clearTimeout: (timer: unknown) => void;
+  readonly log: (message: string) => void;
+}): RemoteBrowserStreamClient {
+  let disposed = false;
+  let watchedTabId: string | null = null;
+  let currentQuality: RemoteStreamQuality = "balanced";
+  let capabilities: RemoteStreamCapabilities = {
+    codecs: [],
+    jpeg: true,
+    maxWidth: 1920,
+    maxHeight: 1080,
+  };
+  let sentCapabilitiesJson: string | null = null;
+  let socket: ManagedStreamWebSocket | null = null;
+  let generation = 0;
+  let reconnectAttempt = 0;
+  let reconnectTimer: unknown = null;
+
+  const clearReconnect = (): void => {
+    if (reconnectTimer !== null) {
+      params.clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+  };
+
+  const sendControl = (ws: ManagedStreamWebSocket | null, message: RemoteStreamControlMessage): boolean => {
+    if (!ws?.isOpen()) return false;
+    try {
+      return ws.send(encodeRemoteStreamPacket({ kind: "control", message }));
+    } catch {
+      return false;
+    }
+  };
+
+  const closeCurrentSocket = (sendUnsubscribe: boolean): void => {
+    const activeSocket = socket;
+    socket = null;
+    sentCapabilitiesJson = null;
+    if (!activeSocket) return;
+    if (sendUnsubscribe && watchedTabId && activeSocket.isOpen()) {
+      sendControl(activeSocket, {
+        type: "unsubscribe",
+        channel: "browser",
+        targetId: watchedTabId,
+      });
+    }
+    activeSocket.close(1000, "stream_stopped");
+  };
+
+  const scheduleReconnect = (tabId: string, capturedGen: number): void => {
+    if (disposed || generation !== capturedGen || watchedTabId !== tabId || !params.openSocket) return;
+    clearReconnect();
+    const delay = REMOTE_STREAM_RECONNECT_DELAYS_MS[
+      Math.min(reconnectAttempt, REMOTE_STREAM_RECONNECT_DELAYS_MS.length - 1)
+    ]!;
+    reconnectAttempt += 1;
+    reconnectTimer = params.setTimeout(() => {
+      reconnectTimer = null;
+      if (disposed || generation !== capturedGen || watchedTabId !== tabId) return;
+      void connect(tabId, capturedGen);
+    }, delay);
+  };
+
+  const connect = async (tabId: string, capturedGen: number): Promise<void> => {
+    if (disposed || generation !== capturedGen || watchedTabId !== tabId || !params.openSocket) return;
+    let result: RemoteViewerStreamOpenResult;
+    try {
+      result = await params.openSocket({
+        connectionId: params.connectionId,
+        channel: "browser",
+        targetId: tabId,
+        onMessage: (data) => {
+          if (disposed || generation !== capturedGen || watchedTabId !== tabId) return;
+          if (typeof data === "string") return;
+          params.onPacket(tabId, data);
+        },
+        onClose: () => {
+          if (generation !== capturedGen) return;
+          socket = null;
+          sentCapabilitiesJson = null;
+          scheduleReconnect(tabId, capturedGen);
+        },
+      });
+    } catch (error) {
+      params.log(`remote browser stream open failed tab=${tabId}: ${error instanceof Error ? error.message : "unknown"}`);
+      scheduleReconnect(tabId, capturedGen);
+      return;
+    }
+
+    if (!result.ok) {
+      if (result.code === "unauthorized" || result.code === "closed" || result.code === "unknown_connection") {
+        return;
+      }
+      scheduleReconnect(tabId, capturedGen);
+      return;
+    }
+
+    if (disposed || generation !== capturedGen || watchedTabId !== tabId) {
+      result.socket.close(1000, "superseded");
+      return;
+    }
+
+    socket = result.socket;
+    reconnectAttempt = 0;
+    const capSnapshot = capabilities;
+    sentCapabilitiesJson = JSON.stringify(capSnapshot);
+    sendControl(socket, {
+      type: "hello",
+      version: REMOTE_STREAM_PROTOCOL_VERSION,
+      capabilities: capSnapshot,
+    });
+    sendControl(socket, {
+      type: "subscribe",
+      channel: "browser",
+      targetId: tabId,
+      quality: currentQuality,
+    });
+  };
+
+  const reopenForActiveTab = (): void => {
+    if (disposed || !watchedTabId || !params.openSocket) return;
+    const tabId = watchedTabId;
+    generation += 1;
+    const nextGen = generation;
+    clearReconnect();
+    closeCurrentSocket(true);
+    reconnectAttempt = 0;
+    void connect(tabId, nextGen);
+  };
+
+  return {
+    watch(tabId, quality) {
+      if (disposed) return;
+      const mappedQuality = toRemoteStreamQuality(quality);
+      if (watchedTabId === tabId) {
+        if (currentQuality !== mappedQuality) {
+          currentQuality = mappedQuality;
+          if (socket?.isOpen()) {
+            sendControl(socket, {
+              type: "set-quality",
+              channel: "browser",
+              targetId: tabId,
+              quality: currentQuality,
+            });
+          }
+        }
+        return;
+      }
+
+      const prevTabId = watchedTabId;
+      watchedTabId = tabId;
+      currentQuality = mappedQuality;
+      generation += 1;
+      const nextGen = generation;
+      clearReconnect();
+      closeCurrentSocket(true);
+      if (prevTabId !== null) {
+        params.onClearTab(prevTabId);
+      }
+      reconnectAttempt = 0;
+      void connect(tabId, nextGen);
+    },
+
+    unwatch() {
+      const prevTabId = watchedTabId;
+      watchedTabId = null;
+      generation += 1;
+      clearReconnect();
+      closeCurrentSocket(false);
+      if (prevTabId !== null) {
+        params.onClearTab(prevTabId);
+      }
+    },
+
+    handleControl(input) {
+      if (disposed) return;
+      if (input.action === "capabilities") {
+        const nextJson = JSON.stringify(input.capabilities);
+        const changed = nextJson !== JSON.stringify(capabilities);
+        capabilities = input.capabilities;
+        if (watchedTabId === input.tabId && socket?.isOpen() && sentCapabilitiesJson !== nextJson) {
+          // Capabilities arrived after initial default hello: re-open upstream WS without clearing
+          // the open local /chrome-frames/ stream so the negotiated video/JPEG packets flow seamlessly.
+          reopenForActiveTab();
+        } else if (changed && watchedTabId === input.tabId && !socket && params.openSocket && reconnectTimer === null) {
+          // In-flight connect will read the updated `capabilities` before sending `hello`.
+        }
+        return;
+      }
+
+      if (watchedTabId !== input.tabId || !socket?.isOpen()) {
+        return;
+      }
+      if (input.action === "request-keyframe") {
+        sendControl(socket, {
+          type: "request-keyframe",
+          channel: "browser",
+          targetId: input.tabId,
+          reason: input.reason,
+        });
+        return;
+      }
+      if (input.action === "fallback-request") {
+        sendControl(socket, {
+          type: "fallback-request",
+          channel: "browser",
+          targetId: input.tabId,
+          mode: "jpeg",
+          reason: input.reason,
+          ...(input.codec !== undefined ? { codec: input.codec } : {}),
+        });
+      }
+    },
+
+    requestBackpressureKeyframe(tabId) {
+      if (disposed || watchedTabId !== tabId || !socket?.isOpen()) return;
+      sendControl(socket, {
+        type: "request-keyframe",
+        channel: "browser",
+        targetId: tabId,
+        reason: "backpressure",
+      });
+    },
+
+    stop() {
+      if (disposed) return;
+      disposed = true;
+      const prevTabId = watchedTabId;
+      watchedTabId = null;
+      generation += 1;
+      clearReconnect();
+      closeCurrentSocket(false);
+      if (prevTabId !== null) {
+        params.onClearTab(prevTabId);
+      }
+    },
+  };
 }
 
 interface SurfaceEntry {
@@ -425,9 +704,16 @@ export function createOwnScreenChromeController(
   deps: OwnScreenChromeControllerDeps,
 ): OwnScreenChromeController {
   const log = deps.log ?? (() => {});
-  const remoteFrames = createRemoteFrameHub();
-  const publisher = createChromeSnapshotPublisher();
   const surfaces = new Map<string, SurfaceEntry>();
+  const remoteFrames = createRemoteFrameHub({
+    onSubscriberBackpressure: (surface, tabId) => {
+      const entry = surfaces.get(surfaceRefKey(surface));
+      if (entry?.remote?.active) {
+        entry.remote.frameStream.requestBackpressureKeyframe(tabId);
+      }
+    },
+  });
+  const publisher = createChromeSnapshotPublisher();
   let forwardedShortcuts: readonly string[] = [];
   let disposed = false;
 
@@ -489,7 +775,7 @@ export function createOwnScreenChromeController(
         ? remote.viewedTabId
         : null;
     if (wantTabId !== null) {
-      remote.frameStream.watch(wantTabId, remote.origin, entry.viewerQuality);
+      remote.frameStream.watch(wantTabId, entry.viewerQuality);
     } else {
       remote.frameStream.unwatch();
     }
@@ -725,23 +1011,20 @@ export function createOwnScreenChromeController(
 
     const remoteFetch = deps.createRemoteFetch(entry.ref.connectionId);
     const origin = conn.origin;
-    const frameStream = createRemoteBrowserViewerStream({
-      fetch: remoteFetch,
-      onFrame: (tabId, frame) => {
-        if (disposed || !entry.remote?.active) return;
-        remoteFrames.pushFrame(entry.ref, tabId, {
-          seq: frame.seq,
-          at: frame.at,
-          width: frame.width,
-          height: frame.height,
-          cssWidth: frame.cssWidth,
-          cssHeight: frame.cssHeight,
-          jpeg: frame.jpeg,
-        });
+    const frameStream = createRemoteBrowserStreamClient({
+      connectionId: entry.ref.connectionId,
+      surface: entry.ref,
+      openSocket: deps.openRemoteStreamSocket,
+      onPacket: (tabId, packet) => {
+        if (disposed || !entry.remote?.active || entry.remote.viewedTabId !== tabId) return;
+        remoteFrames.pushPacket(entry.ref, tabId, packet);
       },
+      onClearTab: (tabId) => {
+        remoteFrames.clearTab(entry.ref, tabId);
+      },
+      setTimeout: deps.setTimeout ?? ((cb, ms) => setTimeout(cb, ms)),
+      clearTimeout: deps.clearTimeout ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>)),
       log,
-      ...(deps.setTimeout ? { setTimeout: deps.setTimeout } : {}),
-      ...(deps.clearTimeout ? { clearTimeout: deps.clearTimeout } : {}),
     });
 
     const eventStream = createDesktopEventStream<DesktopBrowserViewerSnapshot>({
@@ -885,8 +1168,23 @@ export function createOwnScreenChromeController(
             : undefined,
         issueRemoteFrameTicket:
           kind !== "managed"
-            ? ({ tabId, windowId: ticketWindowId }) =>
-              remoteFrames.issueTicket({ surface: entry.ref, tabId, windowId: ticketWindowId })
+            ? ({ tabId, windowId: ticketWindowId }) => {
+              const remote = entry.remote;
+              if (!remote || !remote.active || remote.viewedTabId !== tabId) {
+                return null;
+              }
+              return remoteFrames.issueTicket({ surface: entry.ref, tabId, windowId: ticketWindowId });
+            }
+            : undefined,
+        sendRemoteStreamControl:
+          kind !== "managed"
+            ? (input) => {
+              const remote = entry.remote;
+              if (!remote || !remote.active || remote.viewedTabId !== input.tabId) {
+                return;
+              }
+              remote.frameStream.handleControl(input);
+            }
             : undefined,
         fetchConsole: async (contractPath, init) => {
           if (kind === "managed") {
@@ -945,7 +1243,7 @@ export function createOwnScreenChromeController(
     request: Request,
     options?: { readonly allowedWindowId?: string; readonly disallowedWindowId?: string },
   ): Response =>
-    remoteFrames.handleRequest(request, ({ surface, windowId }) => {
+    remoteFrames.handleRequest(request, ({ surface, tabId, windowId }) => {
       if (options?.allowedWindowId !== undefined && windowId !== options.allowedWindowId) {
         return { ok: false, status: 403 };
       }
@@ -955,6 +1253,9 @@ export function createOwnScreenChromeController(
       const entry = surfaces.get(surfaceRefKey(surface));
       if (!entry) return { ok: false, status: 404 };
       if (surfaceKindOf(entry) === "managed") return { ok: false, status: 403 };
+      if (!entry.remote || !entry.remote.active || entry.remote.viewedTabId !== tabId) {
+        return { ok: false, status: 403 };
+      }
       const ownerWindowId = deps.pageSlots.getSurfaceWindowId(surface);
       if (!ownerWindowId || ownerWindowId !== windowId) {
         return { ok: false, status: 403 };

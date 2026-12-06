@@ -9,6 +9,11 @@
  */
 
 import {
+  isRemoteStreamChannel,
+  isRemoteStreamTargetId,
+} from "@fleet-console/protocol/foundation/remote-stream/contract";
+
+import {
   utf8ByteLength,
   type BridgeActionSpec,
   type BridgeEventAudience,
@@ -41,6 +46,7 @@ const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u;
 
 /** 계약 7.2절 소켓 티켓 허용 필드 목록. */
 const CHAT_SOCKET_ALLOWED_FIELDS = new Set(["objectiveId"]);
+const REMOTE_STREAM_SOCKET_ALLOWED_FIELDS = new Set(["channel", "targetId"]);
 
 /**
  * 계약 6.1절 `ServerAddResult` 실패 사유 허용 목록(12개 코드).
@@ -168,7 +174,7 @@ export interface BridgeConnectionsWakeEvent {
   readonly id?: string;
 }
 
-export type BridgeSocketKind = "chat";
+export type BridgeSocketKind = "chat" | "remote-stream";
 
 export interface BridgeSocketOpenInput {
   readonly id: string;
@@ -282,9 +288,9 @@ function validateCancelRelayArgs(raw: unknown): { readonly relayId: string } | n
 function validateSocketOpenArgs(raw: unknown): BridgeSocketOpenInput | null {
   if (!isPlainRecord(raw) || !isValidConnectionId(raw.id)) return null;
   const { kind, fields } = raw;
-  if (kind !== "chat") return null;
+  if (kind !== "chat" && kind !== "remote-stream") return null;
   if (!isPlainRecord(fields)) return null;
-  const allowed = CHAT_SOCKET_ALLOWED_FIELDS;
+  const allowed = kind === "chat" ? CHAT_SOCKET_ALLOWED_FIELDS : REMOTE_STREAM_SOCKET_ALLOWED_FIELDS;
   const entries = Object.entries(fields);
   if (entries.length > allowed.size) return null;
   const validatedFields: Record<string, string> = {};
@@ -293,7 +299,14 @@ function validateSocketOpenArgs(raw: unknown): BridgeSocketOpenInput | null {
     if (typeof value !== "string" || value.length > MAX_SOCKET_FIELD_VALUE_LENGTH || value.includes("\0")) {
       return null;
     }
+    if (kind === "remote-stream") {
+      if (key === "channel" && !isRemoteStreamChannel(value)) return null;
+      if (key === "targetId" && !isRemoteStreamTargetId(value)) return null;
+    }
     validatedFields[key] = value;
+  }
+  if (kind === "remote-stream" && validatedFields.targetId !== undefined && validatedFields.channel === undefined) {
+    return null;
   }
   return { id: raw.id, kind, fields: validatedFields };
 }

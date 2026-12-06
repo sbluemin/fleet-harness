@@ -32,6 +32,7 @@ import {
 } from "../bridge/index.js";
 import type { ChromeBridgeWireHandlerMap } from "./browser-chrome-bridge/types.js";
 import type { CompanionController } from "./companion-controller.js";
+import type { RemoteStreamPublisher } from "./remote-stream-publisher.js";
 import type { ConnectionJoinExecutor } from "./connection-join.js";
 import type { ConnectionProjection, ConnectionRegistry } from "./connection-registry.js";
 import type { ConnectionRelay } from "./connection-relay.js";
@@ -270,6 +271,15 @@ export type OwnScreenCompanionPort = Pick<
   | "setCommodoreGifts"
 >;
 
+export type OwnScreenStreamSenderPort = Pick<
+  RemoteStreamPublisher,
+  | "reportCapabilities"
+  | "syncComputerTargets"
+  | "sendPacket"
+  | "reportTargetEvent"
+  | "clearTabCapture"
+>;
+
 export interface OwnScreenControllerDeps {
   readonly platform: NodeJS.Platform;
   readonly appVersion: string;
@@ -283,6 +293,7 @@ export interface OwnScreenControllerDeps {
   readonly updates?: OwnScreenUpdatesPort;
   readonly pages?: OwnScreenPagesPorts;
   readonly capture?: OwnScreenCapturePort;
+  readonly streamSender?: OwnScreenStreamSenderPort;
   readonly companion?: OwnScreenCompanionPort;
   /** 필수 크롬 다리 처리기 묶음(`createOwnScreenChromeController` / `createChromeBridgeHandlers`). */
   readonly chrome: OwnScreenChromePorts;
@@ -857,6 +868,31 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
 
     "companion.resetPositions": () => {
       if (deps.companion) return deps.companion.resetPositions();
+      return { ok: true as const };
+    },
+
+    "streamSender.reportCapabilities": ({ capabilities }) => {
+      if (deps.streamSender) return deps.streamSender.reportCapabilities(capabilities);
+      return { ok: true as const };
+    },
+
+    "streamSender.syncComputerTargets": (input) => {
+      if (deps.streamSender) return deps.streamSender.syncComputerTargets(input);
+      return { ok: true as const };
+    },
+
+    "streamSender.sendPacket": (input) => {
+      if (deps.streamSender) return deps.streamSender.sendPacket(input);
+      return { ok: false };
+    },
+
+    "streamSender.reportTargetEvent": (input) => {
+      if (deps.streamSender) return deps.streamSender.reportTargetEvent(input);
+      return { ok: true as const };
+    },
+
+    "streamSender.clearTabCapture": ({ streamKey }) => {
+      if (deps.streamSender) return deps.streamSender.clearTabCapture(streamKey);
       return { ok: true as const };
     },
   };

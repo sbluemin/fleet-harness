@@ -188,6 +188,11 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "pages.focusWindow": () => ({ ok: true }),
     "pages.closeWindow": () => ({ ok: true }),
     "pages.setForwardedShortcuts": () => ({ ok: true }),
+    "streamSender.reportCapabilities": () => ({ ok: true }),
+    "streamSender.syncComputerTargets": () => ({ ok: true }),
+    "streamSender.sendPacket": () => ({ ok: true }),
+    "streamSender.reportTargetEvent": () => ({ ok: true }),
+    "streamSender.clearTabCapture": () => ({ ok: true }),
     "pages.attachmentResult": () => ({ ok: true }),
     "popups.setState": () => ({ ok: true }),
     "popups.setSlots": () => ({ ok: true }),
@@ -510,7 +515,7 @@ describe("sandboxed preload API surface", () => {
     expect(Object.isFrozen(api)).toBe(true);
     expect(Object.isFrozen(api.bootstrap)).toBe(true);
     expect(Object.isFrozen(api.bootstrap.storage.entries)).toBe(true);
-    expect(Object.keys(api).sort()).toEqual(["bootstrap", "chrome", "companion", "connections", "on", "pages", "popups", "shell", "updates"]);
+    expect(Object.keys(api).sort()).toEqual(["bootstrap", "chrome", "companion", "connections", "on", "pages", "popups", "shell", "streamSender", "updates"]);
     expect("ipcRenderer" in api).toBe(false);
     expect("invoke" in api).toBe(false);
     expect("send" in api).toBe(false);

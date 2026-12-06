@@ -91,10 +91,15 @@ import {
 import { createConnectionJoinExecutor, createExternalAccessLinkCoordinator, createHomeSelfOriginChecker, MAX_PENDING_EXTERNAL_LINKS, type RemoteApprovalPrompt } from "./connection-join.js";
 import { createConnectionRegistry, createSafeStorageCookieCipher, HOME_CONNECTION_ID } from "./connection-registry.js";
 import { createConnectionRelay } from "./connection-relay.js";
-import { createConnectionSocketRelay } from "./connection-socket-relay.js";
+import {
+  createConnectionSocketRelay,
+  openManagedPublisherWebSocket,
+  openRemoteViewerStreamWebSocket,
+} from "./connection-socket-relay.js";
 import { createDeviceStorage } from "./device-storage.js";
 import { createHomeShellRepublisher, type HomeShellRepublisher } from "./home-shell-republisher.js";
 import { createRemoteShellPublisher, DESKTOP_SHELL_CAPABILITIES, DESKTOP_SHELL_PATH } from "./remote-shell-publisher.js";
+import { createRemoteStreamPublisher, type RemoteStreamPublisher } from "./remote-stream-publisher.js";
 import { migrateLegacyDeviceStorage, migrateLegacyPairingCookies } from "./legacy-migration/index.js";
 import { createManagedLifecycleBridge, createManagedWslPort } from "./managed-lifecycle-bridge.js";
 import {
@@ -655,6 +660,7 @@ async function boot(): Promise<void> {
     ...(browserPlatform ? { platform: browserPlatform } : {}),
     accessPath: connection.accessPath,
     captureViewerFrame,
+    useUnifiedStreamPublisher: true,
     fetch: consoleFetch,
     log: (message) => logger.info(message),
     // 영속·임시 세션을 가리지 않고 모든 뷰에 붙는다 — 스페이스 공유 금고 하나로 자동완성·저장 판정을 한다.
@@ -672,7 +678,16 @@ async function boot(): Promise<void> {
         ownScreenViewOriginUnbindHook?.(viewId, connection.origin);
       });
     },
-    onWatch: (viewId, watching) => remoteShell.setWatched(viewId, watching),
+    onWatch: (viewId, watching) => {
+      remoteShell.setWatched(viewId, watching);
+      ownScreenStreamPublisher?.onBrowserWatchChanged(connection.origin, viewId, watching);
+    },
+    onViewClosed: (viewId) => {
+      ownScreenStreamPublisher?.onBrowserViewClosed(connection.origin, viewId);
+    },
+    onViewViewportChanged: (viewId, info) => {
+      ownScreenStreamPublisher?.onBrowserViewViewportChanged(connection.origin, viewId, info);
+    },
     relayExtras: () => remoteShell.relayExtras(),
     bindRelay: (flush) => remoteShell.setFlush(flush),
     /**
@@ -751,6 +766,7 @@ async function boot(): Promise<void> {
     }
   };
   let ownScreenHomeObserveHook: ((home: { readonly origin: string; readonly token: string } | null) => Promise<void>) | null = null;
+  let ownScreenStreamPublisher: RemoteStreamPublisher | null = null;
   /** 증명된 홈·WSL 콘솔에만 엔진을 맞춘다. 원격 origin 에는 연결도 자격도 없다. */
   const syncManagedBrowsers = async (shownOrigin: string | null): Promise<void> => {
     const generation = ++managedSyncGeneration;
@@ -773,6 +789,7 @@ async function boot(): Promise<void> {
     computerUseHost?.sync(next);
     if (!open()) return;
     await browserHost.sync(next, shownOrigin, open);
+    ownScreenStreamPublisher?.syncManagedConnections(next);
   };
   const managedConnectionFor = async (origin: string): Promise<ManagedBrowserConnection | null> => {
     if (isRemoteConsoleOrigin(origin)) return null;
@@ -1463,6 +1480,11 @@ async function boot(): Promise<void> {
       },
       fetchManagedConsole: ownScreenFetchManagedConsole,
       createRemoteFetch: (connectionId) => createRelayBackedRemoteFetch(connectionId, ownScreenRelay.handler),
+      openRemoteStreamSocket: (params) => openRemoteViewerStreamWebSocket({
+        registry: ownScreenRegistry,
+        ...params,
+        log: (message) => logger.info(message),
+      }),
       getWindowMetrics: (windowId) => {
         if (windowId === ownScreenMainWindowId && window && !window.isDestroyed()) {
           const zoom = window.consoleContents.isDestroyed() ? 1 : window.consoleContents.getZoomFactor();
@@ -1664,6 +1686,45 @@ async function boot(): Promise<void> {
       }
       return null;
     };
+    const ownScreenRemoteStreamPublisher = createRemoteStreamPublisher({
+      openPublisherSocket: (params) => openManagedPublisherWebSocket({
+        ...params,
+        log: (message) => logger.info(message),
+      }),
+      resolveConnection: (connectionId) => {
+        const rec = ownScreenRegistry.get(connectionId);
+        return rec
+          ? {
+            id: rec.id,
+            origin: rec.origin,
+            requiresJoin: rec.requiresJoin,
+            approved: rec.approved,
+            closed: rec.closed,
+          }
+          : null;
+      },
+      resolveConnectionIdByOrigin: (origin) =>
+        ownScreenRegistry
+          .listInternal()
+          .find((rec) => rec.managedKey !== null && !rec.requiresJoin && rec.approved && !rec.closed && rec.origin === origin)
+          ?.id ?? null,
+      getConsoleContents: () =>
+        window && !window.isDestroyed() && !window.consoleContents.isDestroyed()
+          ? window.consoleContents
+          : null,
+      getBrowserView: (origin, viewId) => browserHost.getViewForStream(origin, viewId),
+      setBrowserJpegFallback: (origin, viewId, options) => browserHost.setStreamJpegFallback(origin, viewId, options),
+      emitCommand: (command) => {
+        screenBridge?.emit("streamSender.command", command);
+      },
+      userAgent: () =>
+        window && !window.isDestroyed() && !window.consoleContents.isDestroyed()
+          ? window.consoleContents.getUserAgent()
+          : app.userAgentFallback,
+      fetch: consoleFetch,
+      log: (message) => logger.info(message),
+    });
+    ownScreenStreamPublisher = ownScreenRemoteStreamPublisher;
     const companionController = createCompanionController({
       platform: process.platform,
       store: desktopState.companion,
@@ -1755,6 +1816,7 @@ async function boot(): Promise<void> {
       },
       pages: ownScreenPageSlots,
       capture: ownScreenComputerCapture,
+      streamSender: ownScreenRemoteStreamPublisher,
       companion: companionController,
       chrome: ownScreenChrome,
       updates: {
@@ -1851,6 +1913,10 @@ async function boot(): Promise<void> {
       detachOwnScreenCapture?.();
       detachOwnScreenCapture = null;
       ownScreenComputerCapture.dispose();
+      ownScreenRemoteStreamPublisher.dispose();
+      if (ownScreenStreamPublisher === ownScreenRemoteStreamPublisher) {
+        ownScreenStreamPublisher = null;
+      }
       detachMainChromeTarget?.();
       detachMainChromeTarget = null;
       unbindOwnScreenWindow?.();

@@ -916,6 +916,9 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
       const surface = authorize("openRemoteFrames", args.surface, caller);
       // Managed local surfaces use native page views, not remote frame streaming.
       if (surface.kind === "managed") return null;
+      if (surface.chrome && surface.chrome.activeTabId !== args.tabId) {
+        return null;
+      }
       if (surface.issueRemoteFrameTicket) {
         return surface.issueRemoteFrameTicket({ tabId: args.tabId, windowId: caller.windowId });
       }
@@ -924,6 +927,17 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
         tabId: args.tabId,
         windowId: caller.windowId,
       }) ?? null;
+    },
+
+    remoteStreamControl(args, caller): void {
+      const surface = authorize("remoteStreamControl", args.surface, caller);
+      if (surface.kind === "managed") {
+        return;
+      }
+      if (surface.chrome && surface.chrome.activeTabId !== args.tabId) {
+        return;
+      }
+      surface.sendRemoteStreamControl?.(args);
     },
   };
 

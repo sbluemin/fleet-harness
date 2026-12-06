@@ -10,6 +10,7 @@ import type {
   ChromeCssRect,
   ChromeInfoNotice,
   ChromeRemoteFrameTicket,
+  ChromeRemoteStreamControlInput,
   ChromeSuggestSettings,
   ChromeSurfaceMode,
   ChromeSurfaceRef,
@@ -144,6 +145,8 @@ export interface ResolvedChromeSurface {
   setPasswordReveal?(promptId: string, rect: ChromeCssRect | null): void;
   /** Issue a single-use local stream ticket bound to (caller window, surface, tabId) for remote frame streaming. */
   issueRemoteFrameTicket?(input: { readonly tabId: string; readonly windowId: string }): ChromeRemoteFrameTicket | null;
+  /** Forward an allowlisted remote-stream viewer control (capabilities / request-keyframe / fallback-request) for this surface's active tab. */
+  sendRemoteStreamControl?(input: ChromeRemoteStreamControlInput): void;
   fetchConsole?(path: string, init?: ChromeConsoleRequestInit): Promise<Response>;
   pickRemoteFiles?(options: { readonly multiple: boolean }): Promise<ChromeRemoteFilePickResult>;
   openExternal(url: string): void;

@@ -1,6 +1,11 @@
 import type { DesktopBrowserChrome, DesktopBrowserSurface, DesktopBrowserSurfaceRelay } from "@fleet-console/protocol/desktop";
 
-import type { BrowserSurfaceHost, DesktopBrowserViews } from "./browser-views.js";
+import type {
+  BrowserStreamJpegFallbackOptions,
+  BrowserSurfaceHost,
+  BrowserViewStreamInfo,
+  DesktopBrowserViews,
+} from "./browser-views.js";
 import type { ManagedBrowserConnection } from "./browser-connection.js";
 
 /**
@@ -28,6 +33,10 @@ export interface ManagedBrowserHost {
   refresh(): void;
   places(): void;
   relaySurface(surface: DesktopBrowserSurfaceRelay): void;
+  /** 관리 출처(`origin`)의 라이브 뷰 조회(통합 원격 스트림 송신기 전용). */
+  getViewForStream(origin: string, viewId: string): BrowserViewStreamInfo | null;
+  /** 관리 출처(`origin`)의 뷰에 통합 송신기 JPEG 폴백을 켜거나 끈다. */
+  setStreamJpegFallback(origin: string, viewId: string, options: BrowserStreamJpegFallbackOptions | null): void;
   stopAll(): void;
 }
 
@@ -153,6 +162,14 @@ export function createManagedBrowserHost(deps: ManagedBrowserHostDeps): ManagedB
     refresh() { for (const slot of slots.values()) slot.views.refresh(); },
     places() { for (const slot of slots.values()) slot.views.places(); },
     relaySurface(surface) { shownSlot()?.views.relaySurface(surface); },
+    getViewForStream(origin, viewId) {
+      const slot = [...slots.values()].find((candidate) => candidate.connection.origin === origin);
+      return slot?.views.getViewForStream?.(viewId) ?? null;
+    },
+    setStreamJpegFallback(origin, viewId, options) {
+      const slot = [...slots.values()].find((candidate) => candidate.connection.origin === origin);
+      slot?.views.setStreamJpegFallback?.(viewId, options);
+    },
     stopAll() {
       epoch += 1;
       for (const slot of [...slots.values()]) stopSlot(slot);
