@@ -14,13 +14,20 @@ import type { AgentConversationProps } from "../../../../features/execution/shar
 import { readCommodoreList, setZoneCommodore, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { openSettingsSurface } from "../../../../features/settings/client/settings-door.js";
 import { requestCommodoreCreate } from "../../../../features/commodore/client/commodore-create-modal.js";
-import { CommodoreDescription, CommodoreSettings } from "../../../../features/commodore/client/commodore-inbox-section.js";
+import {
+  CommodoreDescription,
+  CommodoreSettings,
+  fillCommodoreComposerDraft,
+  hasCommodoreComposerDraft,
+  subscribeCommodoreComposerDraft,
+} from "../../../../features/commodore/client/commodore-inbox-section.js";
 import { setCommodoreMapMode } from "../../../../features/commodore/client/commodore-map/map-mode.js";
 import { MEMORY_BRANCH_LABEL, useCommodoreMemoryTree } from "../../../../features/commodore/client/commodore-memory.js";
 import { CommodoreRoutines } from "../../../../features/commodore/client/commodore-routines.js";
 import {
   commodoreLanguage,
   commodoreRevision,
+  consolidateCommodoreMemory,
   loadCommodore,
   loadCommodoreMemory,
   loadTranscript,
@@ -34,6 +41,7 @@ import {
   subscribeCommodore,
   toggleCommodoreRoutine,
   transcriptNeeded,
+  useAllCommodoreMemories,
   useCommodore,
 } from "../../../../features/commodore/client/commodore-state.js";
 import { getT as getCommodoreT } from "../../../../features/commodore/client/i18n/index.js";
@@ -42,6 +50,7 @@ import {
   formatCommodoreStatusLabel,
   formatCommodoreStepLabel,
   resolveCommodoreStatus,
+  type ResolvedCommodoreStatus,
 } from "../../../../features/the-world/shared/commodore-status-projection.js";
 import { useCommodoreOpenUIPort } from "../../../../features/commodore/client/openui-ports.js";
 import { OpenUIPluginBoundary } from "../../../../features/execution/client/agent/openui-boundary.js";
@@ -94,7 +103,9 @@ import type {
   WorldApprovalDecision,
   WorldChatFeedEntry,
   WorldCommandBoardSummary,
+  WorldCommodoreMemoryState,
   WorldDistrictSpec,
+  WorldMemoryConsolidationResult,
   WorldMissionItem,
   WorldQuestApprovalSummary,
   WorldQuestAskSummary,
@@ -1282,15 +1293,19 @@ function WorldCommodoreGoalsCard({
 function WorldCommodorePanelBody({
   commodoreId,
   tab,
+  resolvedStatus,
   onOpenObjective,
   onRequestRoutine,
+  onOpenRoutineBoard,
   onJumpToDistrict,
   districts,
 }: {
   readonly commodoreId: string;
   readonly tab: WorldActorPanelMode;
+  readonly resolvedStatus?: ResolvedCommodoreStatus | undefined;
   readonly onOpenObjective: (objectiveId: string) => void;
   readonly onRequestRoutine?: (() => void) | undefined;
+  readonly onOpenRoutineBoard?: ((commodoreId: string) => void) | undefined;
   readonly onJumpToDistrict?: ((theaterId: string) => void) | undefined;
   readonly districts?: readonly WorldDistrictSpec[] | undefined;
 }) {
@@ -1355,7 +1370,18 @@ function WorldCommodorePanelBody({
                 <WorldIcon name="routine" size={14} tone="amber" />
                 <span>{t("commodore.tasks.routines")}</span>
               </h4>
-              {routines.length === 0 && onRequestRoutine ? (
+              {onOpenRoutineBoard ? (
+                <button
+                  type="button"
+                  className="the-world-btn"
+                  data-routine-board-link="drawer"
+                  aria-label={wt("theWorld.bridge.openRoutineBoardAria")}
+                  onClick={() => onOpenRoutineBoard(commodoreId)}
+                >
+                  <WorldIcon name="windmill" size={12} tone="amber" />
+                  <span>{wt("theWorld.bridge.openRoutineBoard")}</span>
+                </button>
+              ) : routines.length === 0 && onRequestRoutine ? (
                 <button
                   type="button"
                   className="the-world-btn"
@@ -1376,9 +1402,12 @@ function WorldCommodorePanelBody({
           <section className="the-world-drawer-stats">
             <span className="the-world-drawer-stat">
               <span className="the-world-drawer-stat-label">{wt("theWorld.bridge.statPhase")}</span>
-              <strong className="the-world-drawer-stat-value">
+              <strong
+                className="the-world-drawer-stat-value"
+                data-testid="world-drawer-profile-status"
+              >
                 {formatCommodoreStatusLabel(
-                  resolveCommodoreStatus({ run, openAsksCount: openAsks(commodoreId).length }),
+                  resolvedStatus ?? resolveCommodoreStatus({ run, openAsksCount: openAsks(commodoreId).length }),
                   locale,
                 )}
               </strong>
@@ -1430,6 +1459,7 @@ function WorldCommodorePanelBody({
                   type="text"
                   className="the-world-input"
                   value={aliasDraft}
+                  data-world-draft-clean={aliasDraft.trim() === (view.state.alias ?? "") ? "true" : undefined}
                   placeholder={wt("theWorld.panel.aliasPlaceholder")}
                   onChange={(e) => setAliasDraft(e.target.value)}
                 />
@@ -1501,8 +1531,10 @@ function WorldCommodorePanelBody({
 export function renderCommodorePanel(props: {
   readonly commodoreId: string;
   readonly tab: WorldActorPanelMode;
+  readonly resolvedStatus?: ResolvedCommodoreStatus | undefined;
   readonly onOpenObjective: (objectiveId: string) => void;
   readonly onRequestRoutine?: (() => void) | undefined;
+  readonly onOpenRoutineBoard?: ((commodoreId: string) => void) | undefined;
   readonly onJumpToDistrict?: ((theaterId: string) => void) | undefined;
   readonly districts?: readonly WorldDistrictSpec[] | undefined;
 }): ReactNode {
@@ -2631,7 +2663,10 @@ export function openCreateTaskforce(options?: {
   readonly initialTopic?: string | undefined;
   readonly onCreated?: ((taskforceId: string) => void) | undefined;
 }): void {
-  requestTaskforceCreate(options);
+  requestTaskforceCreate({
+    ...options,
+    appearance: "world-light",
+  });
 }
 
 export function openTaskforceSettingsInConsole(): void {
@@ -2684,6 +2719,47 @@ export function removeCommodoreRoutineInWorld(
   routineId: string,
 ): Promise<void> {
   return removeCommodoreRoutine(commodoreId, routineId);
+}
+
+export function useAllCommodoreMemoriesInWorld(
+  commodoreIds: readonly string[],
+  options?: { readonly enabled?: boolean },
+): Readonly<Record<string, WorldCommodoreMemoryState>> {
+  return useAllCommodoreMemories(commodoreIds, options?.enabled ?? true);
+}
+
+export async function refreshCommodoreMemoriesInWorld(
+  commodoreIds: readonly string[],
+): Promise<void> {
+  const uniqueIds = [...new Set(commodoreIds.filter((id) => id.length > 0))];
+  await Promise.allSettled(uniqueIds.map((id) => loadCommodoreMemory(id)));
+}
+
+export function consolidateCommodoreMemoryInWorld(
+  commodoreId: string,
+): Promise<WorldMemoryConsolidationResult> {
+  return consolidateCommodoreMemory(commodoreId);
+}
+
+export function fillCommodoreChatDraftInWorld(
+  commodoreId: string,
+  text: string,
+): void {
+  if (!commodoreId || !text) return;
+  fillCommodoreComposerDraft(commodoreId, text);
+}
+
+export function hasCommodoreChatDraftInWorld(commodoreId: string): boolean {
+  if (!commodoreId) return false;
+  return hasCommodoreComposerDraft(commodoreId);
+}
+
+export function subscribeCommodoreChatDraftInWorld(
+  commodoreId: string,
+  listener: () => void,
+): () => void {
+  if (!commodoreId) return () => undefined;
+  return subscribeCommodoreComposerDraft(commodoreId, listener);
 }
 
 /**

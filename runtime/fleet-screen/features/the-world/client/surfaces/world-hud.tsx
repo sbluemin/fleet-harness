@@ -85,6 +85,7 @@ import {
   type WorldAmbiancePreset,
 } from "../world-ambiance-presets.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
+import { guardDrawerDraft } from "./world-panel-modal.js";
 import type { WorldLandmarkInteractTarget } from "./use-world-shortcuts.js";
 
 const ONBOARDING_HINT_DISMISSED_KEY = "fleet.theWorld.onboardingHintDismissed.v1";
@@ -100,24 +101,6 @@ function blurIfPointerClick(event: MouseEvent<HTMLButtonElement>): void {
   if (event.detail > 0) {
     event.currentTarget.blur();
   }
-}
-
-function hasUnsavedDrawerDraft(anchor: HTMLElement | null): boolean {
-  const root = anchor?.closest(".the-world-root") ?? anchor?.ownerDocument ?? null;
-  const drawer = root?.querySelector(".the-world-drawer") ?? null;
-  if (!drawer) return false;
-  const fields = drawer.querySelectorAll<HTMLElement>(
-    'textarea:not([disabled]):not([readonly]), input:not([disabled]):not([readonly]):not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="file"]):not([type="search"]), [contenteditable="true"], [contenteditable=""]',
-  );
-  for (const el of fields) {
-    if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
-      if (el.value.trim().length > 0) return true;
-    } else if (el.isContentEditable) {
-      const text = (el.textContent ?? "").replace(/\u200b/g, "").trim();
-      if (text.length > 0) return true;
-    }
-  }
-  return false;
 }
 
 function pinnedVillageKey(village: WorldVillageSpec): string {
@@ -325,6 +308,7 @@ export interface WorldHudProps {
   readonly hideBottom: boolean;
   readonly urgentQuestCount?: number | undefined;
   readonly attentionItemsCount?: number | undefined;
+  readonly standupAgendaCount?: number | undefined;
   readonly attentionCommodoreIds?: ReadonlySet<string> | undefined;
   readonly pendingApprovalsCount?: number | undefined;
   readonly approvalCardCollapsed?: boolean | undefined;
@@ -337,6 +321,8 @@ export interface WorldHudProps {
   readonly onTestLevelUp?: (() => void) | undefined;
   readonly onTestRainbow?: (() => void) | undefined;
   readonly onOpenWarRoom?: (() => void) | undefined;
+  readonly onOpenRoutineBoard?: (() => void) | undefined;
+  readonly routineBoardOpen?: boolean | undefined;
   readonly onOpenAdmiralCustomizer?: (() => void) | undefined;
   readonly weatherMode?: WorldWeatherMode | undefined;
   readonly onSelectWeather?: ((mode: WorldWeatherMode) => void) | undefined;
@@ -391,6 +377,7 @@ export const WorldHud = memo(function WorldHud({
   hideBottom,
   urgentQuestCount,
   attentionItemsCount,
+  standupAgendaCount,
   attentionCommodoreIds,
   pendingApprovalsCount,
   approvalCardCollapsed = false,
@@ -403,6 +390,8 @@ export const WorldHud = memo(function WorldHud({
   onTestLevelUp,
   onTestRainbow,
   onOpenWarRoom,
+  onOpenRoutineBoard,
+  routineBoardOpen = false,
   onOpenAdmiralCustomizer,
   weatherMode: weatherModeProp,
   onSelectWeather,
@@ -480,10 +469,48 @@ export const WorldHud = memo(function WorldHud({
       : store.quickJumpOpen
   );
 
+  // 상단 HUD 버튼으로 모달·팝오버를 열었다가 Escape 등으로 닫은 뒤 포인터가 버튼 위에
+  // 그대로 머물러 있어 :hover 흰색 강조 잔상이 남는 현상을 다음 실제 포인터 이동 전까지 억제한다.
+  const hudOverlayActive = modalBlocked || toolsOpen || envOpen || debugOpen;
+  const prevHudOverlayActiveRef = useRef(hudOverlayActive);
+  const lastHudPointerRef = useRef<{ x: number; y: number } | null>(null);
+  const [hudHoverSuppressed, setHudHoverSuppressed] = useState(false);
+
+  useEffect(() => {
+    const wasActive = prevHudOverlayActiveRef.current;
+    prevHudOverlayActiveRef.current = hudOverlayActive;
+    if (wasActive && !hudOverlayActive) {
+      setHudHoverSuppressed(true);
+      const activeEl = document.activeElement;
+      if (activeEl instanceof HTMLElement && hudTopRef.current?.contains(activeEl)) {
+        activeEl.blur();
+      }
+    }
+  }, [hudOverlayActive]);
+
+  useEffect(() => {
+    if (!hudHoverSuppressed) return;
+    let origin = lastHudPointerRef.current;
+    const onPointerMove = (event: PointerEvent) => {
+      if (!origin) {
+        origin = { x: event.clientX, y: event.clientY };
+        return;
+      }
+      if (Math.hypot(event.clientX - origin.x, event.clientY - origin.y) >= 3) {
+        setHudHoverSuppressed(false);
+      }
+    };
+    window.addEventListener("pointermove", onPointerMove, { passive: true });
+    return () => window.removeEventListener("pointermove", onPointerMove);
+  }, [hudHoverSuppressed]);
+
   const effectiveApprovalsCount = Math.max(0, pendingApprovalsCount ?? 0);
   const effectiveAttentionCount = attentionItemsCount !== undefined
     ? Math.max(0, attentionItemsCount)
     : Math.max(0, (urgentQuestCount ?? snapshot.attentionCount) - effectiveApprovalsCount);
+  const effectiveStandupBadgeCount = standupAgendaCount !== undefined
+    ? Math.max(0, standupAgendaCount)
+    : effectiveAttentionCount;
   const effectiveActiveQuestCount = Math.max(0, activeQuestCount ?? 0);
   const hasSplitMailCounts = pendingMailCount !== undefined || unreadNewsMailCount !== undefined;
   const effectiveUnreadNewsMail = Math.max(
@@ -590,9 +617,9 @@ export const WorldHud = memo(function WorldHud({
   }, [fastTravelOpenProp, onToggleFastTravel]);
 
   const guardDrawerDraftBeforeSwitch = useCallback((): boolean => {
-    if (!hasUnsavedDrawerDraft(hudTopRef.current ?? zoneAnchorRef.current)) return true;
+    const anchor = hudTopRef.current ?? zoneAnchorRef.current;
+    if (guardDrawerDraft(anchor, onStatusBanner, t)) return true;
     closeAllPopovers();
-    onStatusBanner(t("theWorld.hud.draftProtectedToast"));
     return false;
   }, [closeAllPopovers, onStatusBanner, t]);
 
@@ -1713,7 +1740,7 @@ export const WorldHud = memo(function WorldHud({
                       {filteredLandmarks.map((landmark) => {
                         const lmIdx = fastTravelIndexByKey.get(`lm:${landmark.id}`);
                         const lmSelected = lmIdx !== undefined && fastTravelActiveIdx === lmIdx;
-                        const showStandupBadge = landmark.id === "standup" && effectiveAttentionCount > 0;
+                        const showStandupBadge = landmark.id === "standup" && effectiveStandupBadgeCount > 0;
                         return (
                           <button
                             key={landmark.id}
@@ -1722,7 +1749,7 @@ export const WorldHud = memo(function WorldHud({
                             data-ft-idx={lmIdx}
                             data-ft-landmark={landmark.id}
                             aria-current={lmSelected ? "true" : undefined}
-                            className={`the-world-fast-travel-landmark-btn${lmSelected ? " is-kbd-active" : ""}${showStandupBadge ? " is-attention" : ""}`}
+                            className={`the-world-fast-travel-landmark-btn${lmSelected ? " is-kbd-active" : ""}${showStandupBadge && effectiveAttentionCount > 0 ? " is-attention" : ""}`}
                             title={t(landmark.subKey)}
                             onMouseEnter={() => {
                               if (lmIdx !== undefined) setFastTravelActiveIdx(lmIdx);
@@ -1732,7 +1759,7 @@ export const WorldHud = memo(function WorldHud({
                             <WorldIcon name={landmark.icon} size={12} tone={landmark.tone} />
                             <span className="the-world-fast-travel-landmark-name">{t(landmark.labelKey)}</span>
                             {showStandupBadge ? (
-                              <span className="the-world-hud-badge">{effectiveAttentionCount}</span>
+                              <span className="the-world-hud-badge">{effectiveStandupBadgeCount}</span>
                             ) : null}
                           </button>
                         );
@@ -2047,7 +2074,17 @@ export const WorldHud = memo(function WorldHud({
         </div>
       ) : null}
 
-      <div ref={hudTopRef} className="the-world-hud-top">
+      <div
+        ref={hudTopRef}
+        className="the-world-hud-top"
+        data-hud-hover-suppressed={hudHoverSuppressed ? "true" : undefined}
+        onPointerDown={(e) => {
+          lastHudPointerRef.current = { x: e.clientX, y: e.clientY };
+        }}
+        onPointerMove={(e) => {
+          lastHudPointerRef.current = { x: e.clientX, y: e.clientY };
+        }}
+      >
         <div className="the-world-hud-cluster">
           {/* 묶음 1: 상태·알림(승인 대기 · 확인 필요 직행 · 작업 중 순환) — 필요 시에만 노출 */}
           {(effectiveApprovalsCount > 0 || effectiveAttentionCount > 0 || (workingActors.length > 0 && onFocusWorkingActor)) ? (
@@ -2355,8 +2392,8 @@ export const WorldHud = memo(function WorldHud({
                     >
                       <WorldIcon name="bell" size={14} tone="amber" />
                       <span className="the-world-tools-item-label">{t("theWorld.standup.toolLabel")}</span>
-                      {effectiveAttentionCount > 0 ? (
-                        <span className="the-world-hud-badge">{effectiveAttentionCount}</span>
+                      {effectiveStandupBadgeCount > 0 ? (
+                        <span className="the-world-hud-badge">{effectiveStandupBadgeCount}</span>
                       ) : null}
                     </button>
                   ) : null}
@@ -2409,6 +2446,32 @@ export const WorldHud = memo(function WorldHud({
                     <WorldIcon name="recruit" size={14} tone="amber" />
                     <span className="the-world-tools-item-label">{t("theWorld.hud.recruitLabel")}</span>
                   </button>
+
+                  {onOpenRoutineBoard ? (() => {
+                    const routines = snapshot.routines ?? [];
+                    const routineAttentionCount = routines.filter((r) => r.needsAttention).length;
+                    return (
+                      <button
+                        type="button"
+                        className={`the-world-tools-item is-full-row${routineBoardOpen ? " is-active" : ""}${routineAttentionCount > 0 ? " is-attention" : ""}`}
+                        data-tools-action="routine-board"
+                        aria-label={t("theWorld.hud.routineBoardAria")}
+                        onClick={() => {
+                          if (!routineBoardOpen && !guardDrawerDraftBeforeSwitch()) return;
+                          closeAllPopovers();
+                          onOpenRoutineBoard();
+                        }}
+                      >
+                        <WorldIcon name="windmill" size={14} tone="amber" />
+                        <span className="the-world-tools-item-label">{t("theWorld.hud.routineBoardLabel")}</span>
+                        {routineAttentionCount > 0 ? (
+                          <span className="the-world-hud-badge">{routineAttentionCount}</span>
+                        ) : routines.length > 0 ? (
+                          <span className="the-world-tools-meta">{routines.length}</span>
+                        ) : null}
+                      </button>
+                    );
+                  })() : null}
                 </div>
               </div>
 

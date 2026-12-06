@@ -45,6 +45,140 @@
 .taskforce-picker-option[data-active="true"], .taskforce-picker-option:hover { background: var(--wash-hover); }
 .taskforce-picker-empty { display: flex; min-height: 46px; align-items: center; margin: 0; padding: 4px 11px; color: var(--text-tertiary); font-size: var(--t-sm); }
 .taskforce-close:hover { background: var(--wash-hover); }
+/* 더 월드(원탁 소집 등) 전용 크림 라이트 외관 — data-appearance="world-light"가 켜진 포털 인스턴스에만 적용해
+   콘솔 타 화면(사이드바·검색·모바일)의 기본 다크/테마 모달은 전혀 변경하지 않는다. */
+.taskforce-scrim[data-appearance="world-light"] {
+  color-scheme: light;
+  --dialog-scrim: oklch(24% 0.020 220 / 26%);
+  --dialog-scrim-backdrop: blur(8px) saturate(1.08);
+  --dialog-face: oklch(98.5% 0.007 98 / 96%);
+  --dialog-shadow: 0 22px 54px -12px oklch(22% 0.024 220 / 22%), 0 6px 18px -6px oklch(22% 0.020 220 / 12%);
+  --dialog-surface-shadow: inset 0 1px 0 oklch(100% 0 0 / 84%), var(--dialog-shadow);
+  --popover-face: oklch(98.8% 0.006 98 / 97%);
+  --popover-surface-shadow: inset 0 1px 0 oklch(100% 0 0 / 84%), 0 12px 28px -8px oklch(24% 0.024 220 / 20%);
+  --text-primary: oklch(18% 0.024 252);
+  --text-secondary: oklch(34% 0.020 252);
+  --text-tertiary: oklch(46% 0.016 252);
+  --text-on-brass: oklch(99% 0.004 98);
+  --brass: oklch(24% 0.022 252);
+  --brass-ink: oklch(26% 0.024 252);
+  --surface-panel: oklch(99.6% 0.004 98 / 94%);
+  --hairline: oklch(32% 0.022 145 / 14%);
+  --hairline-strong: oklch(32% 0.022 145 / 22%);
+  --wash-hover: oklch(26% 0.020 252 / 8%);
+  --focus-face: inset 0 0 0 100vmax oklch(26% 0.020 252 / 11%);
+  --field-focus-edge: 0 0 0 3px color-mix(in oklch, var(--mongle-teal) 18%, transparent);
+  --dialog-cancel-face: oklch(94.6% 0.009 98);
+  --coral: color-mix(in oklch, var(--mongle-crimson) 62%, oklch(18% 0.022 24));
+}
+.taskforce-scrim[data-appearance="world-light"] .taskforce-dialog {
+  border: 1px solid oklch(32% 0.022 145 / 17%);
+}
+.taskforce-scrim[data-appearance="world-light"] .taskforce-dialog h2 {
+  color: var(--text-primary);
+}
+.taskforce-scrim[data-appearance="world-light"] .taskforce-close:hover {
+  color: var(--text-primary);
+}
+.taskforce-scrim[data-appearance="world-light"] .taskforce-dialog input,
+.taskforce-scrim[data-appearance="world-light"] .taskforce-dialog textarea {
+  border-color: var(--hairline-strong);
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  caret-color: var(--text-primary);
+  transition: border-color var(--duration-fast), background var(--duration-fast), box-shadow var(--duration-fast);
+}
+.taskforce-scrim[data-appearance="world-light"] .taskforce-dialog input::placeholder,
+.taskforce-scrim[data-appearance="world-light"] .taskforce-dialog textarea::placeholder {
+  color: var(--text-tertiary);
+}
+.taskforce-scrim[data-appearance="world-light"] .taskforce-dialog input:hover:not(:focus),
+.taskforce-scrim[data-appearance="world-light"] .taskforce-dialog textarea:hover:not(:focus) {
+  border-color: oklch(32% 0.022 145 / 32%);
+}
+.taskforce-scrim[data-appearance="world-light"] .taskforce-dialog input:focus,
+.taskforce-scrim[data-appearance="world-light"] .taskforce-dialog textarea:focus {
+  border-color: color-mix(in oklch, var(--mongle-teal) 58%, oklch(32% 0.022 145 / 34%));
+  background: oklch(100% 0.002 98);
+  box-shadow: var(--field-focus-edge);
+  outline: none;
+}
+.taskforce-scrim[data-appearance="world-light"] .taskforce-picked {
+  gap: 6px;
+}
+.taskforce-scrim[data-appearance="world-light"] .taskforce-member {
+  padding: 2px 6px 2px 2px;
+  border: 1px solid oklch(32% 0.022 145 / 12%);
+  border-radius: 10px;
+  background: oklch(96.4% 0.009 98 / 78%);
+}
+.taskforce-scrim[data-appearance="world-light"] .taskforce-member:hover,
+.taskforce-scrim[data-appearance="world-light"] .taskforce-member:focus-within {
+  border-color: oklch(32% 0.022 145 / 20%);
+  background: oklch(94.6% 0.011 98 / 92%);
+}
+.taskforce-scrim[data-appearance="world-light"] .taskforce-member strong {
+  color: var(--text-primary);
+}
+.taskforce-scrim[data-appearance="world-light"] .taskforce-member .taskforce-member-remove {
+  color: var(--coral);
+  background: color-mix(in oklch, var(--coral) 11%, transparent);
+}
+.taskforce-scrim[data-appearance="world-light"] .taskforce-member .taskforce-member-remove:hover:not(:disabled) {
+  background: color-mix(in oklch, var(--coral) 18%, transparent);
+}
+.taskforce-scrim[data-appearance="world-light"] .commodore-theaters-add {
+  padding: 5px 8px;
+  border: 1px solid oklch(32% 0.022 145 / 14%);
+  border-radius: 10px;
+  background: oklch(99.2% 0.005 98 / 72%);
+  color: var(--brass-ink);
+}
+.taskforce-scrim[data-appearance="world-light"] .commodore-theaters-add:hover:not(:disabled) {
+  border-color: oklch(32% 0.022 145 / 24%);
+  background: oklch(95.6% 0.010 98 / 92%);
+}
+.taskforce-scrim[data-appearance="world-light"] .taskforce-create-foot .fc-confirm__button--cancel {
+  background: var(--dialog-cancel-face);
+  border-color: oklch(32% 0.022 145 / 20%);
+  color: var(--text-primary);
+}
+.taskforce-scrim[data-appearance="world-light"] .taskforce-create-foot .fc-confirm__button--cancel:hover:not(:disabled) {
+  background: oklch(91.8% 0.011 98);
+  border-color: oklch(32% 0.022 145 / 28%);
+}
+.taskforce-scrim[data-appearance="world-light"] .taskforce-create-foot .fc-confirm__button--action {
+  background: var(--brass);
+  border-color: oklch(20% 0.024 252 / 24%);
+  color: var(--text-on-brass);
+}
+.taskforce-scrim[data-appearance="world-light"] .taskforce-create-foot .fc-confirm__button--action:hover:not(:disabled) {
+  background: oklch(18% 0.024 252);
+}
+.taskforce-scrim[data-appearance="world-light"] .taskforce-create-foot .fc-confirm__button--action:disabled {
+  background: oklch(91.5% 0.009 98);
+  border-color: oklch(32% 0.022 145 / 16%);
+  color: oklch(46% 0.016 252);
+  opacity: 1;
+}
+.taskforce-scrim[data-appearance="world-light"] .taskforce-create-tip [role="tooltip"] {
+  border: 1px solid oklch(32% 0.022 145 / 18%);
+  background: var(--popover-face);
+  color: var(--text-primary);
+  box-shadow: var(--popover-surface-shadow);
+}
+.taskforce-picker[data-appearance="world-light"] {
+  color-scheme: light;
+  --text-primary: oklch(18% 0.024 252);
+  --text-secondary: oklch(34% 0.020 252);
+  --text-tertiary: oklch(46% 0.016 252);
+  --hairline: oklch(32% 0.022 145 / 14%);
+  --popover-face: oklch(98.8% 0.006 98 / 97%);
+  --popover-surface-shadow: inset 0 1px 0 oklch(100% 0 0 / 84%), 0 14px 36px -8px oklch(24% 0.024 220 / 20%);
+  --wash-hover: color-mix(in oklch, var(--mongle-amber) 14%, oklch(96% 0.008 98));
+  --focus-face: inset 0 0 0 100vmax oklch(26% 0.020 252 / 11%);
+  border: 1px solid oklch(32% 0.022 145 / 18%);
+}
 .taskforce-message-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* 말풍선 속 지목은 공용 MentionChip(1:1과 같은 면)이라 이 파일에 자리를 두지 않는다. 사람 말풍선에서는 말풍선색을 이어받는다. */
 /* 다크 피드의 저채도 이름 잉크에 같은 사령관의 아바타 톤을 더한다. 라이트는 대비를 지키는 기본 identity ink를 쓴다. */

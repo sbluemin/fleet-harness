@@ -21,12 +21,14 @@ import type {
   WorldQuestBoardData,
   WorldSnapshot,
   WorldVillageSpec,
+  WorldWarRoomTab,
 } from "../../shared/world-types.js";
 import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
 import type { TheWorldClientDeps } from "../deps.js";
 import { usePinnedDestinations } from "../world-store.js";
 import { WorldIcon } from "./world-icons.js";
+import { WorldMemoryArchiveContent } from "./world-memory-archive.js";
 import { WorldRoutineHubContent } from "./world-routine-board.js";
 
 export interface WorldWarRoomProps {
@@ -34,6 +36,7 @@ export interface WorldWarRoomProps {
   readonly deps?: TheWorldClientDeps | undefined;
   readonly questData?: WorldQuestBoardData | undefined;
   readonly locale: ConsoleLocale | undefined;
+  readonly initialTab?: WorldWarRoomTab | undefined;
   readonly sharedTheaterArcId?: string | null | undefined;
   readonly onClose: () => void;
   readonly onRallyAll: () => void;
@@ -42,6 +45,8 @@ export interface WorldWarRoomProps {
   readonly onVisitDistrict?: ((district: WorldDistrictSpec, village: WorldVillageSpec) => void) | undefined;
   readonly onToggleSharedArc?: ((theaterId: string) => void) | undefined;
   readonly onChatVillage?: ((village: WorldVillageSpec) => void) | undefined;
+  readonly onQuoteToCommodore?: ((commodoreId: string) => void) | undefined;
+  readonly onConsolidationTriggered?: ((commodoreId: string) => void) | undefined;
   readonly onBroadcastAll: (
     message: string,
     targetCommodoreIds?: readonly string[],
@@ -49,7 +54,7 @@ export interface WorldWarRoomProps {
 }
 
 type WarRoomSortMode = "tier" | "activity";
-type WarRoomTopTab = "overview" | "routines";
+type WarRoomTopTab = WorldWarRoomTab;
 type WarRoomViewMode = "villages" | "districts";
 type WarRoomDistrictScope = "all" | "shared";
 
@@ -107,6 +112,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
   deps,
   questData,
   locale,
+  initialTab = "overview",
   sharedTheaterArcId = null,
   onClose,
   onRallyAll,
@@ -115,14 +121,20 @@ export const WorldWarRoom = memo(function WorldWarRoom({
   onVisitDistrict,
   onToggleSharedArc,
   onChatVillage,
+  onQuoteToCommodore,
+  onConsolidationTriggered,
   onBroadcastAll,
 }: WorldWarRoomProps) {
   const t = getWorldT(locale);
   const pinnedDestinations = usePinnedDestinations();
   const pinnedSet = useMemo(() => new Set(pinnedDestinations), [pinnedDestinations]);
-  const [topTab, setTopTab] = useState<WarRoomTopTab>("overview");
+  const [topTab, setTopTab] = useState<WarRoomTopTab>(initialTab);
+  useEffect(() => {
+    setTopTab(initialTab);
+  }, [initialTab]);
   const [viewMode, setViewMode] = useState<WarRoomViewMode>("villages");
   const [districtScope, setDistrictScope] = useState<WarRoomDistrictScope>("all");
+  const [atlasQuery, setAtlasQuery] = useState("");
   const [sortMode, setSortMode] = useState<WarRoomSortMode>("activity");
   const [broadcastDraft, setBroadcastDraft] = useState("");
   const [selectedTargetIds, setSelectedTargetIds] = useState<readonly string[] | null>(null);
@@ -131,6 +143,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
   const [sending, setSending] = useState(false);
   const [rankingHasMoreBelow, setRankingHasMoreBelow] = useState(false);
   const broadcastInputRef = useRef<HTMLInputElement | null>(null);
+  const atlasSearchInputRef = useRef<HTMLInputElement | null>(null);
   const sharedSearchInputRef = useRef<HTMLInputElement | null>(null);
   const rankingListRef = useRef<HTMLDivElement | null>(null);
 
@@ -144,9 +157,27 @@ export const WorldWarRoom = memo(function WorldWarRoom({
   }, []);
 
   useEffect(() => {
+    if (rankingListRef.current) {
+      rankingListRef.current.scrollTop = 0;
+    }
     const id = window.requestAnimationFrame(updateRankingScrollHint);
     return () => window.cancelAnimationFrame(id);
-  }, [snapshot.villages.length, sortMode, viewMode, districtScope, updateRankingScrollHint]);
+  }, [snapshot.villages.length, sortMode, viewMode, districtScope, atlasQuery, topTab, updateRankingScrollHint]);
+
+  useEffect(() => {
+    const el = rankingListRef.current;
+    const onResize = () => updateRankingScrollHint();
+    window.addEventListener("resize", onResize);
+    let observer: ResizeObserver | null = null;
+    if (el && typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(onResize);
+      observer.observe(el);
+    }
+    return () => {
+      window.removeEventListener("resize", onResize);
+      observer?.disconnect();
+    };
+  }, [viewMode, topTab, updateRankingScrollHint]);
 
   const backdropRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
@@ -162,6 +193,10 @@ export const WorldWarRoom = memo(function WorldWarRoom({
       }
       if (reason === "escape") {
         const ownerDoc = panelRef.current?.ownerDocument ?? document;
+        if (ownerDoc.activeElement === atlasSearchInputRef.current && atlasQuery.trim().length > 0) {
+          setAtlasQuery("");
+          return;
+        }
         if (ownerDoc.activeElement === sharedSearchInputRef.current && sharedTargetQuery.trim().length > 0) {
           setSharedTargetQuery("");
           return;
@@ -264,10 +299,19 @@ export const WorldWarRoom = memo(function WorldWarRoom({
     && effectiveTargetIds.length === activeCommodoreIds.length
     && activeCommodoreIds.every((id) => effectiveTargetSet.has(id));
 
-  const visibleAtlasTheaters = useMemo(
+  const scopedAtlasTheaters = useMemo(
     () => (districtScope === "shared" ? theaterSummary.sharedTheaters : theaterSummary.uniqueTheaters),
     [districtScope, theaterSummary.sharedTheaters, theaterSummary.uniqueTheaters],
   );
+  const normalizedAtlasQuery = atlasQuery.trim().toLowerCase();
+  const visibleAtlasTheaters = useMemo(() => {
+    if (!normalizedAtlasQuery) return scopedAtlasTheaters;
+    return scopedAtlasTheaters.filter(
+      (entry) =>
+        entry.label.toLowerCase().includes(normalizedAtlasQuery)
+        || entry.owners.some((o) => o.commodoreName.toLowerCase().includes(normalizedAtlasQuery)),
+    );
+  }, [normalizedAtlasQuery, scopedAtlasTheaters]);
 
   const normalizedSharedQuery = sharedTargetQuery.trim().toLowerCase();
   const filteredSharedTargets = useMemo(() => {
@@ -407,11 +451,33 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                 {(snapshot.routines ?? []).length}
               </span>
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={topTab === "memory"}
+              data-testid="world-war-room-tab-memory"
+              className={`the-world-panel-tab${topTab === "memory" ? " is-active" : ""}`}
+              onClick={() => {
+                playDistrictHover();
+                setTopTab("memory");
+              }}
+            >
+              <WorldIcon name="memory" size={14} tone={topTab === "memory" ? "inherit" : "teal"} />
+              <span>{t("theWorld.warRoom.topTabMemory")}</span>
+            </button>
           </div>
         ) : null}
 
         <div className="the-world-panel-body the-world-wr-body">
-          {topTab === "routines" && deps ? (
+          {topTab === "memory" && deps ? (
+            <WorldMemoryArchiveContent
+              snapshot={snapshot}
+              deps={deps}
+              locale={locale}
+              onQuoteToCommodore={onQuoteToCommodore}
+              onConsolidationTriggered={onConsolidationTriggered}
+            />
+          ) : topTab === "routines" && deps ? (
             <WorldRoutineHubContent
               snapshot={snapshot}
               deps={deps}
@@ -487,7 +553,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
           </button>
 
           {/* 마을 발전도 랭킹 & 고유 구역 아틀라스 */}
-          <section className="the-world-qb-section">
+          <section className="the-world-qb-section the-world-wr-list-section">
             <div className="the-world-wr-section-head">
               <div className="the-world-wr-head-left">
                 <h3 className="the-world-qb-section-title">
@@ -556,38 +622,90 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                     {t("theWorld.warRoom.sortTier")}
                   </button>
                 </div>
-              ) : viewMode === "districts" && theaterSummary.sharedTheaterCount > 0 ? (
-                <div className="the-world-wr-sort" role="group" aria-label={t("theWorld.warRoom.districtAtlasHeading")}>
-                  <button
-                    type="button"
-                    className={`the-world-wr-sort-btn${districtScope === "all" ? " is-active" : ""}`}
-                    aria-pressed={districtScope === "all"}
-                    onClick={() => {
-                      playDistrictHover();
-                      setDistrictScope("all");
-                    }}
-                  >
-                    {t("theWorld.warRoom.districtAtlasAll", { count: theaterSummary.uniqueDistrictCount })}
-                  </button>
-                  <button
-                    type="button"
-                    className={`the-world-wr-sort-btn${districtScope === "shared" ? " is-active" : ""}`}
-                    aria-pressed={districtScope === "shared"}
-                    onClick={() => {
-                      playDistrictHover();
-                      setDistrictScope("shared");
-                    }}
-                  >
-                    {t("theWorld.warRoom.districtAtlasSharedOnly", { count: theaterSummary.sharedTheaterCount })}
-                  </button>
+              ) : viewMode === "districts" ? (
+                <div className="the-world-wr-atlas-controls">
+                  <div className="the-world-wr-atlas-search">
+                    <WorldIcon name="inspect" size={11} tone="cerulean" />
+                    <input
+                      ref={atlasSearchInputRef}
+                      type="text"
+                      className="the-world-wr-atlas-search-input"
+                      data-testid="world-war-room-atlas-search"
+                      value={atlasQuery}
+                      onChange={(e) => setAtlasQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        e.stopPropagation();
+                        if (e.key === "Escape" && atlasQuery.trim().length > 0) {
+                          e.preventDefault();
+                          setAtlasQuery("");
+                        }
+                      }}
+                      placeholder={t("theWorld.warRoom.districtAtlasSearchPlaceholder")}
+                      aria-label={t("theWorld.warRoom.districtAtlasSearchAria")}
+                    />
+                    {normalizedAtlasQuery.length > 0 ? (
+                      <span className="the-world-wr-atlas-search-count" aria-live="polite">
+                        {visibleAtlasTheaters.length}
+                      </span>
+                    ) : null}
+                    {atlasQuery.length > 0 ? (
+                      <button
+                        type="button"
+                        className="the-world-fast-travel-search-clear"
+                        aria-label={t("theWorld.warRoom.districtAtlasSearchClearAria")}
+                        onClick={() => {
+                          setAtlasQuery("");
+                          atlasSearchInputRef.current?.focus();
+                        }}
+                      >
+                        <WorldIcon name="close" size={10} />
+                      </button>
+                    ) : null}
+                  </div>
+                  {theaterSummary.sharedTheaterCount > 0 ? (
+                    <div className="the-world-wr-sort" role="group" aria-label={t("theWorld.warRoom.districtAtlasHeading")}>
+                      <button
+                        type="button"
+                        className={`the-world-wr-sort-btn${districtScope === "all" ? " is-active" : ""}`}
+                        aria-pressed={districtScope === "all"}
+                        onClick={() => {
+                          playDistrictHover();
+                          setDistrictScope("all");
+                        }}
+                      >
+                        {t("theWorld.warRoom.districtAtlasAll", { count: theaterSummary.uniqueDistrictCount })}
+                      </button>
+                      <button
+                        type="button"
+                        className={`the-world-wr-sort-btn${districtScope === "shared" ? " is-active" : ""}`}
+                        aria-pressed={districtScope === "shared"}
+                        onClick={() => {
+                          playDistrictHover();
+                          setDistrictScope("shared");
+                        }}
+                      >
+                        {t("theWorld.warRoom.districtAtlasSharedOnly", { count: theaterSummary.sharedTheaterCount })}
+                      </button>
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
             </div>
             {viewMode === "districts" ? (
+              visibleAtlasTheaters.length === 0 ? (
+                <div className="the-world-wr-atlas-empty" role="status">
+                  <WorldIcon name="inspect" size={16} tone="cerulean" />
+                  <span>
+                    {normalizedAtlasQuery.length > 0
+                      ? t("theWorld.warRoom.districtAtlasSearchEmpty", { query: atlasQuery.trim() })
+                      : t("theWorld.fastTravel.districtAtlasEmpty")}
+                  </span>
+                </div>
+              ) : (
               <div className={`the-world-wr-ranking-wrap${rankingHasMoreBelow ? " is-scrollable-bottom" : ""}`}>
                 <div
                   ref={rankingListRef}
-                  className="the-world-wr-ranking"
+                  className="the-world-wr-ranking is-atlas-mode"
                   onScroll={updateRankingScrollHint}
                 >
                   {visibleAtlasTheaters.map((entry) => {
@@ -743,6 +861,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                   </button>
                 ) : null}
               </div>
+              )
             ) : rankedVillages.length === 0 ? (
               <div className="the-world-qb-empty">
                 <WorldIcon name="warRoom" size={20} tone="cerulean" />
@@ -752,7 +871,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
               <div className={`the-world-wr-ranking-wrap${rankingHasMoreBelow ? " is-scrollable-bottom" : ""}`}>
               <div
                 ref={rankingListRef}
-                className="the-world-wr-ranking"
+                className="the-world-wr-ranking is-ranking-mode"
                 onScroll={updateRankingScrollHint}
               >
                 {rankedVillages.map(({ village, activityRank, totalEntries: vEntries }, idx) => {
@@ -923,7 +1042,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
           </section>
 
           {/* 전체 또는 선택 사령관 공지·지시 브로드캐스트 폼 */}
-          <section className="the-world-qb-section">
+          <section className="the-world-qb-section the-world-wr-broadcast-section">
             <h3 className="the-world-qb-section-title">
               <WorldIcon name="mail" size={13} tone="cerulean" />
               <span>

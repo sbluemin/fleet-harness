@@ -2012,18 +2012,25 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
     const allocated = new Map<string, { readonly x: number; readonly z: number }>();
     if (count === 0) return allocated;
 
-    const arcCenterX = -0.15;
+    const arcCenterX = count >= 5 ? 0.25 : -0.15;
     const arcCenterZ = 0.65;
+    const camZ = viewerZ + 10.0;
     const picked: Array<{ x: number; z: number; row: number }> = [];
 
     const isClearOfPlazaProps = (x: number, z: number): boolean => {
-      if (Math.hypot(x - PLAZA_LAYOUT.campfire.x, z - PLAZA_LAYOUT.campfire.z) < 2.25) return false;
-      if (Math.hypot(x - PLAZA_LAYOUT.well.x, z - PLAZA_LAYOUT.well.z) < 1.92) return false;
-      if (Math.hypot(x - MAILBOX_POS.x, z - MAILBOX_POS.z) < 1.48) return false;
+      if (Math.hypot(x - PLAZA_LAYOUT.campfire.x, z - PLAZA_LAYOUT.campfire.z) < 2.40) return false;
+      // 석조 우물 기단·지붕 충돌 반경 및 점호 카메라 시선 뒤쪽 음영 구역 회피
+      if (Math.hypot(x - PLAZA_LAYOUT.well.x, z - PLAZA_LAYOUT.well.z) < 2.75) return false;
+      if (z < PLAZA_LAYOUT.well.z + 0.45 && z > PLAZA_LAYOUT.well.z - 4.5) {
+        const t = (z - camZ) / (PLAZA_LAYOUT.well.z - camZ);
+        const wellRayX = viewerX + t * (PLAZA_LAYOUT.well.x - viewerX);
+        if (x < wellRayX + 2.55) return false;
+      }
+      if (Math.hypot(x - MAILBOX_POS.x, z - MAILBOX_POS.z) < 1.55) return false;
       if (Math.hypot(x - PARADE_BELL_POS.x, z - PARADE_BELL_POS.z) < 2.45) return false;
       // 소집 종루(PARADE_BELL_POS) 정면 시야 뒤쪽 음영 구역 회피
       if (x < PARADE_BELL_POS.x + 1.0 && z > PARADE_BELL_POS.z - 2.65 && z < PARADE_BELL_POS.z + 0.7) return false;
-      if (Math.hypot(x - WORLD_NOTICE_BOARD_POS.x, z - WORLD_NOTICE_BOARD_POS.z) < 1.85) return false;
+      if (Math.hypot(x - WORLD_NOTICE_BOARD_POS.x, z - WORLD_NOTICE_BOARD_POS.z) < 2.05) return false;
       if (Math.hypot(x - PLAZA_LAYOUT.guildHall.x, z - (PLAZA_LAYOUT.guildHall.z + 0.15)) < 3.58) return false;
       if (Math.hypot(x - PLAZA_LAYOUT.windmill.x, z - PLAZA_LAYOUT.windmill.z) < 2.25) return false;
       if (Math.hypot(x - viewerX, z - viewerZ) < 2.15) return false;
@@ -2090,11 +2097,11 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
       readonly maxHalfX: number;
       readonly minAbsX?: number;
     }> = [
-      { zBase: -0.55, curve: 0.032, stagger: 0, maxHalfX: 5.8 },
-      { zBase: -2.18, curve: 0.030, stagger: 0.5, maxHalfX: 6.4 },
-      { zBase: -3.78, curve: 0.022, stagger: 0, maxHalfX: 6.8 },
-      { zBase: -5.25, curve: 0.014, stagger: 0.5, maxHalfX: 7.4, minAbsX: 2.8 },
-      { zBase: 0.85, curve: 0.024, stagger: 0.5, maxHalfX: 7.4, minAbsX: 3.6 },
+      { zBase: -0.45, curve: 0.022, stagger: 0, maxHalfX: 5.6 },
+      { zBase: -2.20, curve: 0.020, stagger: 0.5, maxHalfX: 6.4 },
+      { zBase: -3.95, curve: 0.016, stagger: 0, maxHalfX: 6.8 },
+      { zBase: -5.50, curve: 0.012, stagger: 0.5, maxHalfX: 7.4, minAbsX: 2.8 },
+      { zBase: 0.85, curve: 0.020, stagger: 0.5, maxHalfX: 7.4, minAbsX: 3.6 },
     ];
 
     const fillAmphitheaterPass = (
@@ -2147,9 +2154,9 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
       }
     };
 
-    if (picked.length < count) fillAmphitheaterPass(2, 1.72, 1.82, 0);
-    if (picked.length < count) fillAmphitheaterPass(1, 1.62, 1.68, 0.8);
-    if (picked.length < count) fillAmphitheaterPass(1, 1.52, 1.56, 2.2);
+    if (picked.length < count) fillAmphitheaterPass(2, 1.68, 1.78, 0);
+    if (picked.length < count) fillAmphitheaterPass(1, 1.58, 1.66, 0.8);
+    if (picked.length < count) fillAmphitheaterPass(1, 1.50, 1.56, 2.2);
 
     // 최후 폴백: navGrid.snapToOpen 결과를 반드시 기존 슬롯 최소 간격과 대조해 중복 배치 차단
     let fallbackIdx = 0;

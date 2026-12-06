@@ -1428,6 +1428,7 @@ export function setToolsMenuOpen(open: boolean): void {
         !storeRef.state.quickJumpOpen
         && !storeRef.state.weatherPopoverOpen
         && !storeRef.state.debugPopoverOpen
+        && storeRef.state.minimapMode !== "expanded"
         && storeRef.state.selectedDistrictId === null
         && storeRef.state.districtContextMenu === null
       )
@@ -1438,6 +1439,7 @@ export function setToolsMenuOpen(open: boolean): void {
   storeRef.state = {
     ...storeRef.state,
     ...(open ? CLOSED_HUD_POPOVERS : {}),
+    ...(open && storeRef.state.minimapMode === "expanded" ? { minimapMode: "compact" as const, minimapCollapsed: false } : {}),
     ...(open ? { selectedDistrictId: null, districtContextMenu: null } : {}),
     toolsMenuOpen: open,
   };
@@ -1464,6 +1466,7 @@ export function setWeatherPopoverOpen(open: boolean): void {
         !storeRef.state.quickJumpOpen
         && !storeRef.state.toolsMenuOpen
         && !storeRef.state.debugPopoverOpen
+        && storeRef.state.minimapMode !== "expanded"
         && storeRef.state.selectedDistrictId === null
         && storeRef.state.districtContextMenu === null
       )
@@ -1474,6 +1477,7 @@ export function setWeatherPopoverOpen(open: boolean): void {
   storeRef.state = {
     ...storeRef.state,
     ...(open ? CLOSED_HUD_POPOVERS : {}),
+    ...(open && storeRef.state.minimapMode === "expanded" ? { minimapMode: "compact" as const, minimapCollapsed: false } : {}),
     ...(open ? { selectedDistrictId: null, districtContextMenu: null } : {}),
     weatherPopoverOpen: open,
   };
@@ -1500,6 +1504,7 @@ export function setDebugPopoverOpen(open: boolean): void {
         !storeRef.state.quickJumpOpen
         && !storeRef.state.toolsMenuOpen
         && !storeRef.state.weatherPopoverOpen
+        && storeRef.state.minimapMode !== "expanded"
         && storeRef.state.selectedDistrictId === null
         && storeRef.state.districtContextMenu === null
       )
@@ -1510,6 +1515,7 @@ export function setDebugPopoverOpen(open: boolean): void {
   storeRef.state = {
     ...storeRef.state,
     ...(open ? CLOSED_HUD_POPOVERS : {}),
+    ...(open && storeRef.state.minimapMode === "expanded" ? { minimapMode: "compact" as const, minimapCollapsed: false } : {}),
     ...(open ? { selectedDistrictId: null, districtContextMenu: null } : {}),
     debugPopoverOpen: open,
   };
@@ -1867,6 +1873,7 @@ export function selectDistrict(districtId: string | null): void {
     && !storeRef.state.questBoardOpen
     && !storeRef.state.warRoomOpen
     && !storeRef.state.admiralCustomizerOpen
+    && !storeRef.state.standupOpen
     && !storeRef.state.photoMode
     && !storeRef.state.overviewMode
   ) {
@@ -1890,6 +1897,7 @@ export function selectDistrict(districtId: string | null): void {
     mailboxOpen: false,
     roundtableOpen: false,
     ...ROUNDTABLE_MEETING_RESET,
+    ...STANDUP_RESET,
     ...CINEMA_RESET,
     photoMode: false,
     overviewMode: false,
@@ -1965,7 +1973,7 @@ export function consumeChatMention(nonce: number): void {
 }
 
 export function setPhotoMode(enabled: boolean): void {
-  if (storeRef.state.photoMode === enabled) return;
+  if (storeRef.state.photoMode === enabled && (!enabled || !storeRef.state.standupOpen)) return;
   storeRef.state = {
     ...storeRef.state,
     photoMode: enabled,
@@ -1988,6 +1996,7 @@ export function setPhotoMode(enabled: boolean): void {
           mailboxOpen: false,
           roundtableOpen: false,
           ...ROUNDTABLE_MEETING_RESET,
+          ...STANDUP_RESET,
           ...CINEMA_RESET,
           chatActive: false,
         }
@@ -2030,6 +2039,7 @@ export function openWarRoom(): void {
     && storeRef.state.districtContextMenu === null
     && !storeRef.state.questBoardOpen
     && !storeRef.state.admiralCustomizerOpen
+    && !storeRef.state.standupOpen
     && !storeRef.state.photoMode
     && !storeRef.state.overviewMode
   ) {
@@ -2053,6 +2063,7 @@ export function openWarRoom(): void {
     mailboxOpen: false,
     roundtableOpen: false,
     ...ROUNDTABLE_MEETING_RESET,
+    ...STANDUP_RESET,
     ...CINEMA_RESET,
     chatActive: false,
     photoMode: false,
@@ -2107,6 +2118,7 @@ export function openGazette(): void {
     && !storeRef.state.warRoomOpen
     && !storeRef.state.admiralCustomizerOpen
     && !storeRef.state.stampBookOpen
+    && !storeRef.state.standupOpen
     && !storeRef.state.cinemaMode
     && !storeRef.state.photoMode
     && !storeRef.state.overviewMode
@@ -2131,6 +2143,7 @@ export function openGazette(): void {
     mailboxOpen: false,
     roundtableOpen: false,
     ...ROUNDTABLE_MEETING_RESET,
+    ...STANDUP_RESET,
     ...CINEMA_RESET,
     chatActive: false,
     photoMode: false,
@@ -2178,6 +2191,7 @@ export function setStampBookOpen(open: boolean): void {
     && !storeRef.state.admiralCustomizerOpen
     && !storeRef.state.gazetteOpen
     && !storeRef.state.mailboxOpen
+    && !storeRef.state.standupOpen
     && !storeRef.state.cinemaMode
     && !storeRef.state.photoMode
     && !storeRef.state.overviewMode
@@ -2191,6 +2205,7 @@ export function setStampBookOpen(open: boolean): void {
     mailboxOpen: false,
     roundtableOpen: false,
     ...ROUNDTABLE_MEETING_RESET,
+    ...STANDUP_RESET,
     selectedActorId: null,
     interactionMode: "closed",
     inspectedObjectiveId: null,
@@ -2223,7 +2238,7 @@ export function toggleStampBook(): void {
 }
 
 export function setCinemaMode(enabled: boolean): void {
-  if (storeRef.state.cinemaMode === enabled) return;
+  if (storeRef.state.cinemaMode === enabled && (!enabled || !storeRef.state.standupOpen)) return;
   storeRef.state = {
     ...storeRef.state,
     ...(enabled
@@ -2248,6 +2263,7 @@ export function setCinemaMode(enabled: boolean): void {
           mailboxOpen: false,
           roundtableOpen: false,
           ...ROUNDTABLE_MEETING_RESET,
+          ...STANDUP_RESET,
           chatActive: false,
           photoMode: false,
           overviewMode: false,
@@ -2401,6 +2417,7 @@ export function openAdmiralCustomizer(options?: {
     && storeRef.state.districtContextMenu === null
     && !storeRef.state.questBoardOpen
     && !storeRef.state.warRoomOpen
+    && !storeRef.state.standupOpen
     && !storeRef.state.photoMode
     && !storeRef.state.overviewMode
   ) {
@@ -2426,6 +2443,7 @@ export function openAdmiralCustomizer(options?: {
     mailboxOpen: false,
     roundtableOpen: false,
     ...ROUNDTABLE_MEETING_RESET,
+    ...STANDUP_RESET,
     ...CINEMA_RESET,
     photoMode: false,
     overviewMode: false,
@@ -2621,6 +2639,7 @@ export function openQuestBoard(): void {
     && storeRef.state.districtContextMenu === null
     && !storeRef.state.warRoomOpen
     && !storeRef.state.admiralCustomizerOpen
+    && !storeRef.state.standupOpen
     && !storeRef.state.photoMode
     && !storeRef.state.overviewMode
   ) {
@@ -2644,6 +2663,7 @@ export function openQuestBoard(): void {
     mailboxOpen: false,
     roundtableOpen: false,
     ...ROUNDTABLE_MEETING_RESET,
+    ...STANDUP_RESET,
     ...CINEMA_RESET,
     chatActive: false,
     photoMode: false,
@@ -2704,8 +2724,7 @@ export function setOverviewMode(enabled: boolean): void {
           mailboxOpen: false,
           roundtableOpen: false,
           ...ROUNDTABLE_MEETING_RESET,
-          standupOpen: false,
-          standupFocusedCommodoreId: null,
+          ...STANDUP_RESET,
           ...CINEMA_RESET,
           sittingAtCampfire: false,
         }
@@ -3123,11 +3142,27 @@ export function toggleAmbientChatCollapsed(): void {
 
 export function setMinimapMode(mode: WorldMinimapMode): void {
   const collapsed = mode === "collapsed";
-  if (storeRef.state.minimapMode === mode && storeRef.state.minimapCollapsed === collapsed) return;
+  const hasOpenHudPopover =
+    storeRef.state.quickJumpOpen
+    || storeRef.state.toolsMenuOpen
+    || storeRef.state.weatherPopoverOpen
+    || storeRef.state.debugPopoverOpen;
+  if (
+    storeRef.state.minimapMode === mode
+    && storeRef.state.minimapCollapsed === collapsed
+    && (mode !== "expanded" || !hasOpenHudPopover)
+  ) {
+    return;
+  }
   if (storeRef.state.minimapCollapsed !== collapsed) {
     persistMinimapCollapsed(collapsed);
   }
-  storeRef.state = { ...storeRef.state, minimapMode: mode, minimapCollapsed: collapsed };
+  storeRef.state = {
+    ...storeRef.state,
+    ...(mode === "expanded" ? CLOSED_HUD_POPOVERS : {}),
+    minimapMode: mode,
+    minimapCollapsed: collapsed,
+  };
   emit();
 }
 
@@ -3185,6 +3220,7 @@ export function setMailboxOpen(open: boolean): void {
     && !storeRef.state.admiralCustomizerOpen
     && !storeRef.state.gazetteOpen
     && !storeRef.state.stampBookOpen
+    && !storeRef.state.standupOpen
     && !storeRef.state.cinemaMode
     && !storeRef.state.photoMode
     && !storeRef.state.overviewMode
@@ -3209,6 +3245,7 @@ export function setMailboxOpen(open: boolean): void {
     stampBookOpen: false,
     roundtableOpen: false,
     ...ROUNDTABLE_MEETING_RESET,
+    ...STANDUP_RESET,
     ...CINEMA_RESET,
     chatActive: false,
     photoMode: false,
@@ -3248,6 +3285,7 @@ export function setRoundtableOpen(open: boolean): void {
     && !storeRef.state.gazetteOpen
     && !storeRef.state.stampBookOpen
     && !storeRef.state.mailboxOpen
+    && !storeRef.state.standupOpen
     && !storeRef.state.cinemaMode
     && !storeRef.state.photoMode
     && !storeRef.state.overviewMode
@@ -3271,6 +3309,7 @@ export function setRoundtableOpen(open: boolean): void {
     gazetteOpen: false,
     stampBookOpen: false,
     mailboxOpen: false,
+    ...STANDUP_RESET,
     ...CINEMA_RESET,
     chatActive: false,
     photoMode: false,

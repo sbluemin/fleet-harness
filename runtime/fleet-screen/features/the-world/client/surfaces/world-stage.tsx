@@ -12,6 +12,7 @@ import {
 import {
   computeVillageWindmillPos,
   WORLD_CAMPFIRE_BENCH_POS,
+  WORLD_GUILD_HALL_POS,
   WORLD_ROUNDTABLE_POS,
   WORLD_WINDMILL_INTERACT_RADIUS,
   type WorldActorPanelMode,
@@ -25,6 +26,7 @@ import {
   type WorldTimeMode,
   type WorldVillageBiome,
   type WorldVillageSpec,
+  type WorldWarRoomTab,
   type WorldWeatherMode,
 } from "../../shared/world-types.js";
 import type { TheWorldClientDeps } from "../deps.js";
@@ -146,6 +148,7 @@ import {
 import {
   blurStrandedHudControl,
   CAMPFIRE_F_PRIORITY_RADIUS,
+  GUILD_HALL_INTERACT_RADIUS,
   isHiddenBehindTheWorld,
   resolveActiveInteractTarget,
   ROUNDTABLE_INTERACT_RADIUS,
@@ -491,7 +494,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const [companionRosterOpen, setCompanionRosterOpen] = useState(false);
   const [nearMailbox, setNearMailbox] = useState(false);
   const [nearParadeBell, setNearParadeBell] = useState(false);
+  const [nearGuildHall, setNearGuildHall] = useState(false);
   const [nearRoundtable, setNearRoundtable] = useState(false);
+  const [warRoomInitialTab, setWarRoomInitialTab] = useState<WorldWarRoomTab>("overview");
   const [nearWindmillVillageId, setNearWindmillVillageId] = useState<string | null>(null);
   const [routineBoardOpen, setRoutineBoardOpen] = useState(false);
   const [routineBoardCommodoreId, setRoutineBoardCommodoreId] = useState<string | null>(null);
@@ -526,6 +531,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   nearMailboxRef.current = nearMailbox;
   const nearParadeBellRef = useRef(nearParadeBell);
   nearParadeBellRef.current = nearParadeBell;
+  const nearGuildHallRef = useRef(nearGuildHall);
+  nearGuildHallRef.current = nearGuildHall;
   const nearRoundtableRef = useRef(nearRoundtable);
   nearRoundtableRef.current = nearRoundtable;
   const nearWindmillVillageIdRef = useRef<string | null>(nearWindmillVillageId);
@@ -545,6 +552,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     readonly target: WorldLandmarkInteractTarget;
     readonly originX: number;
     readonly originZ: number;
+    arrived: boolean;
   } | null>(null);
   const [resolvedInteractTarget, setResolvedInteractTarget] = useState<WorldActiveInteractTarget>(null);
   const resolvedInteractTargetRef = useRef<WorldActiveInteractTarget>(null);
@@ -590,10 +598,16 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     pz: number,
     nearActorDist: number,
     brookEdgeDist: number,
+    fromFrame = false,
   ) => {
     const pref = preferredInteractRef.current;
-    if (pref && Number.isFinite(px) && Number.isFinite(pz)) {
-      if (Math.hypot(px - pref.originX, pz - pref.originZ) > 2.2) {
+    if (pref && fromFrame && Number.isFinite(px) && Number.isFinite(pz)) {
+      const distFromOrigin = Math.hypot(px - pref.originX, pz - pref.originZ);
+      if (!pref.arrived) {
+        if (distFromOrigin <= 2.2) {
+          pref.arrived = true;
+        }
+      } else if (distFromOrigin > 2.2) {
         preferredInteractRef.current = null;
       }
     }
@@ -601,6 +615,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     const next = resolveActiveInteractTarget({
       nearMailbox: nearMailboxRef.current,
       nearParadeBell: nearParadeBellRef.current,
+      nearGuildHall: nearGuildHallRef.current,
       nearRoundtable: nearRoundtableRef.current,
       nearWindmill: Boolean(nearWindmillVillageIdRef.current),
       nearCampfire: nearCampfireRef.current,
@@ -609,6 +624,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       nearFishingWater: nearFishingWaterRef.current,
       mailboxDist: validPos ? Math.hypot(px - MAILBOX_POS.x, pz - MAILBOX_POS.z) : Number.POSITIVE_INFINITY,
       paradeBellDist: validPos ? Math.hypot(px - PARADE_BELL_POS.x, pz - PARADE_BELL_POS.z) : Number.POSITIVE_INFINITY,
+      guildHallDist: validPos
+        ? Math.hypot(px - WORLD_GUILD_HALL_POS.x, pz - WORLD_GUILD_HALL_POS.z)
+        : Number.POSITIVE_INFINITY,
       roundtableDist: validPos
         ? Math.hypot(px - WORLD_ROUNDTABLE_POS.x, pz - WORLD_ROUNDTABLE_POS.z)
         : Number.POSITIVE_INFINITY,
@@ -636,6 +654,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [
     nearCampfire,
     nearFishingWater,
+    nearGuildHall,
     nearMailbox,
     nearParadeBell,
     nearPond,
@@ -662,6 +681,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       nearCampfireRef.current = nextNearCampfire;
       setNearCampfire(nextNearCampfire);
     }
+    const distGuildHall = Math.hypot(px - WORLD_GUILD_HALL_POS.x, pz - WORLD_GUILD_HALL_POS.z);
+    const nextNearGuildHall = distGuildHall <= GUILD_HALL_INTERACT_RADIUS;
+    if (nextNearGuildHall !== nearGuildHallRef.current) {
+      nearGuildHallRef.current = nextNearGuildHall;
+      setNearGuildHall(nextNearGuildHall);
+    }
     const distRoundtable = Math.hypot(px - WORLD_ROUNDTABLE_POS.x, pz - WORLD_ROUNDTABLE_POS.z);
     const nextNearRoundtable = distRoundtable <= ROUNDTABLE_INTERACT_RADIUS;
     if (nextNearRoundtable !== nearRoundtableRef.current) {
@@ -686,7 +711,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       nearWindmillVillageIdRef.current = bestWindmillId;
       setNearWindmillVillageId(bestWindmillId);
     }
-    syncResolvedInteractTarget(px, pz, positions.nearActorDist, positions.brookEdgeDist);
+    syncResolvedInteractTarget(px, pz, positions.nearActorDist, positions.brookEdgeDist, true);
 
     const prev = lastPlayerPoseRef.current;
     if (
@@ -808,15 +833,27 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     closeRoundtable();
   }, []);
 
+  const handleOpenRoutineBoard = useCallback((commodoreId?: string | null) => {
+    closeAllWorldModals();
+    setPondViewOpen(false);
+    setControlsGuideOpen(false);
+    setApprovalDrawerOpen(false);
+    playDistrictSelect();
+    setRoutineBoardCommodoreId(commodoreId ?? null);
+    setRoutineBoardOpen(true);
+  }, []);
+
+  const handleOpenRoutineBoardFromHud = useCallback(() => {
+    handleOpenRoutineBoard(null);
+  }, [handleOpenRoutineBoard]);
+
   const handleOpenWindmillRoutineBoard = useCallback((village?: WorldVillageSpec | null) => {
     const target = village
       ?? (nearWindmillVillageIdRef.current
         ? villagesRef.current.find((v) => v.id === nearWindmillVillageIdRef.current) ?? null
         : null);
-    playDistrictSelect();
-    setRoutineBoardCommodoreId(target?.commodoreId ?? null);
-    setRoutineBoardOpen(true);
-  }, []);
+    handleOpenRoutineBoard(target?.commodoreId ?? null);
+  }, [handleOpenRoutineBoard]);
 
   const handleCloseRoutineBoard = useCallback(() => {
     setRoutineBoardOpen(false);
@@ -839,6 +876,151 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     }
   }, [deps]);
 
+  const LANDING_DRAWER_BEAT_MS = 180;
+  const pendingDiveArrivalRef = useRef<{
+    readonly token: number;
+    readonly onImpact: () => void;
+    readonly onOpenDrawer: () => void;
+  } | null>(null);
+  const diveArrivalTokenRef = useRef(0);
+  const diveDrawerTimerRef = useRef<number | null>(null);
+  const clearPendingDiveArrival = useCallback(() => {
+    diveArrivalTokenRef.current += 1;
+    pendingDiveArrivalRef.current = null;
+    if (diveDrawerTimerRef.current !== null) {
+      window.clearTimeout(diveDrawerTimerRef.current);
+      diveDrawerTimerRef.current = null;
+    }
+  }, []);
+
+  /**
+   * 좌측 사이드바 사령관 클릭과 동일한 포물선 점프 착지 동선 공통 헬퍼.
+   *
+   * - 거리 `> 3.5m`(또는 비행 중·`reducedMotion` 꺼짐): 기존 드로어·모달을 닫고 포물선 아크로 이동한 뒤
+   *   착지 임팩트 → `LANDING_DRAWER_BEAT_MS`(180ms) 후 목표 드로어/방사형 메뉴를 연다.
+   * - 거리 `≤ 3.5m` 또는 `reducedMotion`: 점프 없이 방향 정렬 후 즉시 연다.
+   */
+  const approachActorAndArrive = useCallback((
+    actorId: string,
+    options?: {
+      readonly openMode?: WorldActorPanelMode | "radial" | "none" | undefined;
+      readonly objectiveId?: string | null | undefined;
+      readonly greet?: "none" | "emote" | "speech" | undefined;
+      readonly impactSound?: "select" | "chirp" | "none" | undefined;
+      readonly closeModals?: boolean | undefined;
+      readonly closeDrawerOnDive?: boolean | undefined;
+      readonly syncConsoleCommodore?: boolean | undefined;
+    },
+  ): boolean => {
+    preferredInteractRef.current = null;
+    clearPendingDiveArrival();
+    const snap = getWorldStoreSnapshot();
+    if (snap.cinemaMode) setCinemaMode(false);
+    if (snap.overviewMode) {
+      runtimeRef.current?.setLandingPreview(null);
+      setOverviewMode(false);
+    }
+    if (snap.sittingAtCampfire) setSittingAtCampfire(false);
+    if (snap.selectedDistrictId !== null) selectDistrict(null);
+    if (snap.standupOpen) closeStandup();
+    if (options?.closeModals) {
+      closeQuickJump();
+      closeDistrictContextMenu();
+      closeSkyQuickMenu();
+      closeAllWorldModals();
+      setRoutineBoardOpen(false);
+      setRoutineBoardCommodoreId(null);
+      setControlsGuideOpen(false);
+      setPondViewOpen(false);
+    }
+
+    const targetActor = actorsRef.current.find((a) => a.id === actorId) ?? null;
+    if (targetActor) {
+      if (targetActor.role === "commodore" && targetActor.commodoreId) {
+        deps.ensureCommodoreTranscript(targetActor.commodoreId);
+        if (options?.syncConsoleCommodore) {
+          deps.syncSelectedCommodoreInConsole?.(targetActor.commodoreId);
+        }
+      } else {
+        const timelineId = targetActor.rootObjectiveId ?? targetActor.objectiveId ?? null;
+        if (timelineId) deps.ensureObjectiveTimeline(timelineId);
+      }
+    }
+
+    const playImpactCue = () => {
+      const sound = options?.impactSound ?? "select";
+      if (sound === "chirp") playMongleChirp();
+      else if (sound === "select") playDistrictSelect();
+    };
+
+    const triggerArrivalReaction = () => {
+      const greetMode = options?.greet ?? "emote";
+      if (greetMode === "none") return;
+      const liveActor = actorsRef.current.find((a) => a.id === actorId) ?? targetActor;
+      const liveRt = runtimeRef.current;
+      if (!liveActor || !liveRt) return;
+      liveRt.playEmote(liveActor.id, liveActor.role === "commodore" ? "greet" : "cheer");
+      if (greetMode === "speech") {
+        const tNow = getWorldT(deps.commodore.language());
+        const greeting = liveActor.role !== "commodore"
+          ? tNow("theWorld.sidebarFocus.greetingObjective")
+          : liveActor.state === "error"
+            ? tNow("theWorld.sidebarFocus.greetingError")
+            : liveActor.needsAttention
+              ? tNow("theWorld.sidebarFocus.greetingAttention")
+              : liveActor.state === "running"
+                ? tNow("theWorld.sidebarFocus.greetingWorking")
+                : tNow("theWorld.sidebarFocus.greetingIdle");
+        liveRt.pushSpeech(liveActor.id, greeting);
+      }
+    };
+
+    const openMode = options?.openMode ?? "none";
+    const openArrivalSurface = () => {
+      if (openMode === "none") return;
+      const liveActor = actorsRef.current.find((a) => a.id === actorId) ?? targetActor;
+      const resolvedId = liveActor?.id ?? actorId;
+      if (openMode === "radial") {
+        openActorRadialMenu(resolvedId);
+        return;
+      }
+      openActorPanel(resolvedId, openMode, options?.objectiveId ?? null);
+    };
+
+    const rt = runtimeRef.current;
+    if (rt) {
+      const startedDive = rt.approachActor(actorId, { animate: true });
+      if (startedDive) {
+        if (options?.closeDrawerOnDive !== false) {
+          closeActorInteraction();
+        }
+        playWarp();
+        const token = diveArrivalTokenRef.current + 1;
+        diveArrivalTokenRef.current = token;
+        pendingDiveArrivalRef.current = {
+          token,
+          onImpact: () => {
+            playImpactCue();
+            triggerArrivalReaction();
+          },
+          onOpenDrawer: () => {
+            openArrivalSurface();
+          },
+        };
+        return true;
+      }
+      playImpactCue();
+      triggerArrivalReaction();
+      openArrivalSurface();
+      return false;
+    }
+
+    playImpactCue();
+    requestApproachActor(actorId);
+    openArrivalSurface();
+    return false;
+  }, [clearPendingDiveArrival, deps]);
+
   const handleCloseRoundtableMeeting = useCallback(() => {
     closeRoundtableMeeting();
   }, []);
@@ -848,10 +1030,13 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       (actor) => actor.role === "commodore" && actor.commodoreId === commodoreId,
     );
     if (!targetActor) return;
-    playDistrictSelect();
-    openActorDialogue(targetActor.id);
-    runtimeRef.current?.approachActor(targetActor.id);
-  }, []);
+    closeRoundtableMeeting();
+    approachActorAndArrive(targetActor.id, {
+      openMode: "chat",
+      greet: "emote",
+      impactSound: "select",
+    });
+  }, [approachActorAndArrive]);
 
   const handleOpenObjectiveFromRoundtable = useCallback((commodoreId: string, objectiveId: string) => {
     const targetActor = actorsRef.current.find(
@@ -862,10 +1047,14 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       exitTheWorld({ reducedMotion: deps.isReducedMotion() });
       return;
     }
-    playDistrictSelect();
-    openActorPanel(targetActor.id, "goals", objectiveId);
-    runtimeRef.current?.approachActor(targetActor.id);
-  }, [deps]);
+    closeRoundtableMeeting();
+    approachActorAndArrive(targetActor.id, {
+      openMode: "goals",
+      objectiveId,
+      greet: "emote",
+      impactSound: "select",
+    });
+  }, [approachActorAndArrive, deps]);
 
   const handleOpenRoundtableInConsole = useCallback(() => {
     const taskforceId = getWorldStoreSnapshot().activeRoundtableTaskforceId;
@@ -902,41 +1091,55 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (!liveEventChip) return;
     const { kind, village } = liveEventChip;
     dismissLiveEventChip();
-    playWarp();
-    const wasFlying = getWorldStoreSnapshot().overviewMode;
-    if (wasFlying) {
-      runtimeRef.current?.setLandingPreview(null);
-      setOverviewMode(false);
-    }
-    requestWorldTeleport(village.x, village.z);
     if (kind === "ask") {
       const actor = actorsRef.current.find(
         (a) => a.role === "commodore" && a.commodoreId === village.commodoreId,
       );
       if (actor) {
-        openActorDialogue(actor.id);
+        approachActorAndArrive(actor.id, {
+          openMode: "chat",
+          greet: "emote",
+          impactSound: "select",
+        });
+        return;
       }
     }
-  }, [dismissLiveEventChip, liveEventChip]);
-
-  const handleSelectRecapItem = useCallback((item: WorldRecapDeltaItem) => {
-    setRecapItems([]);
     playWarp();
     const wasFlying = getWorldStoreSnapshot().overviewMode;
     if (wasFlying) {
       runtimeRef.current?.setLandingPreview(null);
       setOverviewMode(false);
     }
-    requestWorldTeleport(item.village.x, item.village.z);
+    closeActorInteraction();
+    selectDistrict(null);
+    requestWorldTeleport(village.x, village.z);
+  }, [approachActorAndArrive, dismissLiveEventChip, liveEventChip]);
+
+  const handleSelectRecapItem = useCallback((item: WorldRecapDeltaItem) => {
+    setRecapItems([]);
     if (item.kind === "ask") {
       const actor = actorsRef.current.find(
         (a) => a.role === "commodore" && a.commodoreId === item.village.commodoreId,
       );
       if (actor) {
-        openActorDialogue(actor.id);
+        approachActorAndArrive(actor.id, {
+          openMode: "chat",
+          greet: "emote",
+          impactSound: "select",
+        });
+        return;
       }
     }
-  }, []);
+    playWarp();
+    const wasFlying = getWorldStoreSnapshot().overviewMode;
+    if (wasFlying) {
+      runtimeRef.current?.setLandingPreview(null);
+      setOverviewMode(false);
+    }
+    closeActorInteraction();
+    selectDistrict(null);
+    requestWorldTeleport(item.village.x, item.village.z);
+  }, [approachActorAndArrive]);
 
   const handleDismissRecap = useCallback(() => {
     setRecapItems([]);
@@ -993,7 +1196,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     setControlsGuideOpen(false);
     closeAllWorldModals();
     preferredInteractRef.current = options?.interactTarget
-      ? { target: options.interactTarget, originX: x, originZ: z }
+      ? { target: options.interactTarget, originX: x, originZ: z, arrived: false }
       : null;
     if (options?.interactTarget === "roundtable") {
       nearRoundtableRef.current = true;
@@ -1013,6 +1216,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
   const handleWarpToDistrict = useCallback((district: WorldDistrictSpec, _village: WorldVillageSpec) => {
     preferredInteractRef.current = null;
+    clearPendingDiveArrival();
     closeQuickJump();
     dismissFishCatch();
     setPondViewOpen(false);
@@ -1023,28 +1227,33 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       runtimeRef.current?.setLandingPreview(null);
       setOverviewMode(false);
     }
+    const rt = runtimeRef.current;
+    if (rt) {
+      const startedDive = rt.teleport(district.x, district.z);
+      if (startedDive) {
+        playWarp();
+        const token = diveArrivalTokenRef.current + 1;
+        diveArrivalTokenRef.current = token;
+        pendingDiveArrivalRef.current = {
+          token,
+          onImpact: () => {
+            playDistrictSelect();
+          },
+          onOpenDrawer: () => {
+            selectDistrict(district.id);
+          },
+        };
+        return;
+      }
+      selectDistrict(district.id);
+      return;
+    }
     requestWorldTeleport(district.x, district.z);
     selectDistrict(district.id);
-  }, [dismissFishCatch]);
-
-  const LANDING_DRAWER_BEAT_MS = 180;
-  const pendingDiveArrivalRef = useRef<{
-    readonly token: number;
-    readonly onImpact: () => void;
-    readonly onOpenDrawer: () => void;
-  } | null>(null);
-  const diveArrivalTokenRef = useRef(0);
-  const diveDrawerTimerRef = useRef<number | null>(null);
-  const clearPendingDiveArrival = useCallback(() => {
-    diveArrivalTokenRef.current += 1;
-    pendingDiveArrivalRef.current = null;
-    if (diveDrawerTimerRef.current !== null) {
-      window.clearTimeout(diveDrawerTimerRef.current);
-      diveDrawerTimerRef.current = null;
-    }
-  }, []);
+  }, [clearPendingDiveArrival, dismissFishCatch]);
 
   const handleWarpAndChat = useCallback((village: WorldVillageSpec, district?: WorldDistrictSpec) => {
+    preferredInteractRef.current = null;
     clearPendingDiveArrival();
     closeQuickJump();
     dismissFishCatch();
@@ -1808,7 +2017,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     const req = store.approachRequest;
     if (!req || req.nonce === lastApproachNonceRef.current) return;
     lastApproachNonceRef.current = req.nonce;
-    runtimeRef.current?.approachActor(req.actorId);
+    const startedDive = runtimeRef.current?.approachActor(req.actorId, { animate: true });
+    if (startedDive) {
+      playWarp();
+    }
   }, [store.approachRequest]);
 
   const appliedSpeechesRef = useRef<Record<string, number>>({});
@@ -1988,16 +2200,21 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [clearPendingDiveArrival, deps]);
 
   const handleFocusWorkingActor = useCallback((actorId: string) => {
-    const snap = getWorldStoreSnapshot();
-    if (snap.cinemaMode) setCinemaMode(false);
-    if (snap.overviewMode) {
-      runtimeRef.current?.setLandingPreview(null);
-      setOverviewMode(false);
-    }
-    playMongleChirp();
-    requestApproachActor(actorId);
-    openActorPanel(actorId, "chat");
-  }, []);
+    approachActorAndArrive(actorId, {
+      openMode: "chat",
+      greet: "emote",
+      impactSound: "chirp",
+      closeModals: true,
+    });
+  }, [approachActorAndArrive]);
+
+  const handleFocusActorFromChatLog = useCallback((actorId: string) => {
+    approachActorAndArrive(actorId, {
+      openMode: "chat",
+      greet: "emote",
+      impactSound: "select",
+    });
+  }, [approachActorAndArrive]);
 
   const handleFocusNextUrgentActor = useCallback(() => {
     const tNow = getWorldT(deps.commodore.language());
@@ -2015,6 +2232,16 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     const target = urgent[nextIdx]!;
     handleOpenUrgentActor(target.id);
   }, [deps, handleOpenUrgentActor, pushToast]);
+
+  const handleOpenGuildHallMemoryArchive = useCallback(() => {
+    setPondViewOpen(false);
+    if (getWorldStoreSnapshot().fishingPhase !== "idle") {
+      runtimeRef.current?.cancelFishing();
+    }
+    playDistrictSelect();
+    setWarRoomInitialTab("memory");
+    openWarRoom();
+  }, []);
 
   const handleOpenMailbox = useCallback(() => {
     setPondViewOpen(false);
@@ -2210,22 +2437,32 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     prevStandupAskCountsRef.current = new Map(
       entries.map((entry) => [entry.commodoreId, entry.openAsksCount]),
     );
+    clearPendingDiveArrival();
+    closeAllWorldModals();
+    closeQuickJump();
+    setPondViewOpen(false);
+    setControlsGuideOpen(false);
+    setApprovalDrawerOpen(false);
+    setRoutineBoardOpen(false);
+    setRoutineBoardCommodoreId(null);
     openStandup(firstId);
-    // 광장 북쪽 열린 석판 아치형 점호 대형(3~4+명·요약 카드)이 점호 도크 위 상단 영역에 정면으로 들어오도록 즉시 정렬
-    runtimeRef.current?.teleport(-0.15, 4.1, {
+    // 광장 북쪽 열린 석판 아치형 점호 대형(3~4+명·요약 카드)이 점호 도크 위 상단 영역에 정면으로 들어오도록 포물선 착지·정렬
+    const startedDive = runtimeRef.current?.teleport(-0.15, 4.1, {
       lookAtX: -0.15,
       lookAtZ: -2.6,
       exactLanding: true,
-      snapCamera: true,
       camYawOffset: 0,
       camPitch: 0.34,
       camDist: 10.6,
     });
+    if (startedDive) {
+      playWarp();
+    }
     standupHookRef.current?.onSessionStart(
       entries.map((entry) => toStandupPresentationState(entry, firstId, emptyCleared)),
       tNow("theWorld.bell.rallySpeech"),
     );
-  }, [deps, toStandupPresentationState]);
+  }, [clearPendingDiveArrival, deps, toStandupPresentationState]);
 
   const handleOpenApprovalDrawer = useCallback(() => {
     const snap = getWorldStoreSnapshot();
@@ -2237,6 +2474,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     closeAllWorldModals();
     closeActorInteraction();
     closeRoundtableMeeting();
+    closeStandup();
     selectDistrict(null);
     setControlsGuideOpen(false);
     setPondViewOpen(false);
@@ -2248,14 +2486,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, []);
 
   const handleFocusApprovalActor = useCallback((actorId: string) => {
-    const snap = getWorldStoreSnapshot();
-    if (snap.cinemaMode) setCinemaMode(false);
-    if (snap.overviewMode) {
-      runtimeRef.current?.setLandingPreview(null);
-      setOverviewMode(false);
-    }
-    requestApproachActor(actorId);
-  }, []);
+    approachActorAndArrive(actorId, {
+      openMode: "none",
+      greet: "emote",
+      impactSound: "none",
+    });
+  }, [approachActorAndArrive]);
 
   const attentionItemsCount = questBoardData.asks.length + questBoardData.reviewMissions.length;
   const attentionCommodoreIds = useMemo(() => {
@@ -2352,20 +2588,25 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         const hasAsk = questBoardData.asks.some((ask) => ask.commodoreId === targetCid)
           || (targetActor.askCount ?? 0) > 0;
         const reviewMission = questBoardData.reviewMissions.find((m) => m.commodoreId === targetCid) ?? null;
-        playMongleChirp();
-        requestApproachActor(targetActor.id);
-        if (hasAsk) {
-          openActorPanel(targetActor.id, "chat", null);
-        } else if (reviewMission?.objectiveId) {
-          openActorPanel(targetActor.id, "goals", reviewMission.objectiveId);
+        if (!hasAsk && reviewMission?.objectiveId) {
+          approachActorAndArrive(targetActor.id, {
+            openMode: "goals",
+            objectiveId: reviewMission.objectiveId,
+            greet: "speech",
+            impactSound: "chirp",
+          });
         } else {
-          openActorPanel(targetActor.id, "chat", null);
+          approachActorAndArrive(targetActor.id, {
+            openMode: "chat",
+            greet: "speech",
+            impactSound: "chirp",
+          });
         }
         return;
       }
     }
     handleRingParadeBell();
-  }, [handleOpenApprovalDrawer, handleRingParadeBell, questBoardData.asks, questBoardData.pendingApprovalsCount, questBoardData.reviewMissions]);
+  }, [approachActorAndArrive, handleOpenApprovalDrawer, handleRingParadeBell, questBoardData.asks, questBoardData.pendingApprovalsCount, questBoardData.reviewMissions]);
 
   const handleSelectStandupCommodore = useCallback(
     (commodoreId: string) => {
@@ -2556,11 +2797,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, []);
 
   const handleChatCinemaSpotlight = useCallback((actorId: string) => {
-    playDistrictSelect();
-    setCinemaMode(false);
-    requestApproachActor(actorId);
-    openActorPanel(actorId, "chat", null);
-  }, []);
+    approachActorAndArrive(actorId, {
+      openMode: "chat",
+      greet: "emote",
+      impactSound: "select",
+    });
+  }, [approachActorAndArrive]);
 
   useEffect(() => {
     if (store.interactionMode === "closed") {
@@ -2586,6 +2828,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     onFocusNextUrgentActor: handleFocusNextUrgentActor,
     onOpenMailbox: handleOpenMailbox,
     onRingParadeBell: handleRingParadeBell,
+    onOpenGuildHall: handleOpenGuildHallMemoryArchive,
     onOpenRoundtable: handleOpenRoundtable,
     onOpenWindmill: handleOpenWindmillRoutineBoard,
     onStartFishing: handleStartFishing,
@@ -3045,6 +3288,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
     if (runtimeRef.current?.pickGuildHallAt(e.clientX, e.clientY)) {
       playDistrictSelect();
+      setWarRoomInitialTab("overview");
       openWarRoom();
       return;
     }
@@ -3099,18 +3343,16 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
   const handleVisitQuestCommodore = useCallback((actorId: string, objectiveId?: string | null) => {
     closeQuestBoard();
-    const snap = getWorldStoreSnapshot();
-    if (snap.cinemaMode) setCinemaMode(false);
-    if (snap.overviewMode) {
-      runtimeRef.current?.setLandingPreview(null);
-      setOverviewMode(false);
-    }
     if (objectiveId) {
       const commanderActor = actorsRef.current.find(
         (a) => a.role === "commander" && (a.objectiveId === objectiveId || a.rootObjectiveId === objectiveId),
       );
       if (commanderActor) {
-        requestApproachActor(commanderActor.id);
+        approachActorAndArrive(commanderActor.id, {
+          openMode: "none",
+          greet: "emote",
+          impactSound: "select",
+        });
         return;
       }
     }
@@ -3119,25 +3361,41 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       ? villagesRef.current.find((v) => v.commodoreId === commodoreActor.commodoreId)
       : undefined;
     if (objectiveId && ownerVillage) {
+      const snap = getWorldStoreSnapshot();
+      if (snap.cinemaMode) setCinemaMode(false);
+      if (snap.overviewMode) {
+        runtimeRef.current?.setLandingPreview(null);
+        setOverviewMode(false);
+      }
+      closeActorInteraction();
+      selectDistrict(null);
       const warpX = ownerVillage.x + Math.cos(ownerVillage.gateAngle) * Math.max(2.0, ownerVillage.radius * 0.45);
       const warpZ = ownerVillage.z + Math.sin(ownerVillage.gateAngle) * Math.max(2.0, ownerVillage.radius * 0.45);
       requestWorldTeleport(warpX, warpZ, { lookAtX: ownerVillage.x, lookAtZ: ownerVillage.z });
       return;
     }
-    requestApproachActor(actorId);
-  }, []);
+    approachActorAndArrive(actorId, {
+      openMode: "none",
+      greet: "emote",
+      impactSound: "select",
+    });
+  }, [approachActorAndArrive]);
 
   const handleWarpToVillage = useCallback((village: WorldVillageSpec) => {
+    preferredInteractRef.current = null;
+    clearPendingDiveArrival();
     closeQuickJump();
     dismissFishCatch();
     setPondViewOpen(false);
+    closeActorInteraction();
+    selectDistrict(null);
     const wasFlying = getWorldStoreSnapshot().overviewMode;
     if (wasFlying) {
       runtimeRef.current?.setLandingPreview(null);
       setOverviewMode(false);
     }
     requestWorldTeleport(village.x, village.z);
-  }, [dismissFishCatch]);
+  }, [clearPendingDiveArrival, dismissFishCatch]);
 
   const handleVillageSignClick = useCallback((village: WorldVillageSpec) => {
     if (suppressVillageClickRef.current) return;
@@ -3204,31 +3462,62 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, []);
 
   const handleJumpToOperationFlag = useCallback((flag: WorldOperationFlag) => {
+    clearPendingDiveArrival();
     closeQuickJump();
     dismissFishCatch();
     setPondViewOpen(false);
-    playWarp();
+    closeActorInteraction();
+    selectDistrict(null);
     const wasFlying = getWorldStoreSnapshot().overviewMode;
     if (wasFlying) {
       runtimeRef.current?.setLandingPreview(null);
       setOverviewMode(false);
     }
-    requestWorldTeleport(flag.x, flag.z);
-    if (flag.districtId) {
-      const found = findDistrictInVillages(villagesRef.current, flag.districtId);
+    const found = flag.districtId
+      ? findDistrictInVillages(villagesRef.current, flag.districtId)
+      : null;
+    const rt = runtimeRef.current;
+    if (rt) {
+      const startedDive = rt.teleport(flag.x, flag.z);
+      if (startedDive) {
+        playWarp();
+        if (found) {
+          const token = diveArrivalTokenRef.current + 1;
+          diveArrivalTokenRef.current = token;
+          pendingDiveArrivalRef.current = {
+            token,
+            onImpact: () => {
+              playDistrictSelect();
+            },
+            onOpenDrawer: () => {
+              selectDistrict(found.district.id);
+            },
+          };
+        }
+        return;
+      }
       if (found) {
         selectDistrict(found.district.id);
       }
+      return;
     }
-  }, [dismissFishCatch]);
+    playWarp();
+    requestWorldTeleport(flag.x, flag.z);
+    if (found) {
+      selectDistrict(found.district.id);
+    }
+  }, [clearPendingDiveArrival, dismissFishCatch]);
 
   const handleChatOperationFlag = useCallback((flag: WorldOperationFlag) => {
-    playDistrictSelect();
     const actor = actorsRef.current.find(
       (a) => a.role === "commodore" && a.commodoreId === flag.commodoreId,
     );
-    openActorDialogue(actor?.id ?? `commodore:${flag.commodoreId}`);
-  }, []);
+    approachActorAndArrive(actor?.id ?? `commodore:${flag.commodoreId}`, {
+      openMode: "chat",
+      greet: "emote",
+      impactSound: "select",
+    });
+  }, [approachActorAndArrive]);
 
   const handleCloseDistrict = useCallback(() => {
     selectDistrict(null);
@@ -3257,34 +3546,32 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, []);
 
   const handleOpenDistrictDialogue = useCallback((actorId: string) => {
-    openActorDialogue(actorId);
-  }, []);
+    approachActorAndArrive(actorId, {
+      openMode: "chat",
+      greet: "emote",
+      impactSound: "select",
+      closeModals: true,
+    });
+  }, [approachActorAndArrive]);
 
   const handleFocusDistrictCommodore = useCallback((actorId: string) => {
-    requestApproachActor(actorId);
-    openActorRadialMenu(actorId);
-  }, []);
+    approachActorAndArrive(actorId, {
+      openMode: "radial",
+      greet: "emote",
+      impactSound: "select",
+    });
+  }, [approachActorAndArrive]);
 
   const handleOpenDistrictObjective = useCallback((commodoreActorId: string, objectiveId: string) => {
-    clearPendingDiveArrival();
-    const snap = getWorldStoreSnapshot();
-    if (snap.cinemaMode) setCinemaMode(false);
-    if (snap.overviewMode) {
-      runtimeRef.current?.setLandingPreview(null);
-      setOverviewMode(false);
-    }
-    if (snap.sittingAtCampfire) setSittingAtCampfire(false);
-    // 퀘스트 게시판·구역 인스펙터에서 목표 상세를 열 때 대상 사령관 앞 광장으로 시점을 정렬해 건물 지붕 가림을 방지한다.
-    const rt = runtimeRef.current;
-    if (rt) {
-      const targetActor = actorsRef.current.find((a) => a.id === commodoreActorId);
-      if (targetActor) {
-        rt.approachActor(targetActor.id);
-      }
-    }
-    playDistrictSelect();
-    openActorPanel(commodoreActorId, "goals", objectiveId);
-  }, [clearPendingDiveArrival]);
+    // 퀘스트 게시판·구역 인스펙터에서 목표 상세를 열 때 대상 사령관 앞 광장으로 포물선 이동 후 패널을 연다.
+    approachActorAndArrive(commodoreActorId, {
+      openMode: "goals",
+      objectiveId,
+      greet: "emote",
+      impactSound: "select",
+      closeModals: true,
+    });
+  }, [approachActorAndArrive]);
 
   const handleOrderDistrictObjective = useCallback(async (
     input: WorldDistrictOrderInput,
@@ -3388,18 +3675,26 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, []);
 
   const handleSkyAnswerAsk = useCallback((actorId: string) => {
-    setOverviewMode(false);
-    openActorDialogue(actorId);
-  }, []);
+    closeSkyQuickMenu();
+    approachActorAndArrive(actorId, {
+      openMode: "chat",
+      greet: "emote",
+      impactSound: "select",
+    });
+  }, [approachActorAndArrive]);
 
   const handleSkyDiveToTarget = useCallback((x: number, z: number, _label: string) => {
     requestWorldTeleport(x, z);
   }, []);
 
   const handleSkyOpenNotebook = useCallback((actorId: string) => {
-    setOverviewMode(false);
-    openActorPanel(actorId, "chat");
-  }, []);
+    closeSkyQuickMenu();
+    approachActorAndArrive(actorId, {
+      openMode: "chat",
+      greet: "emote",
+      impactSound: "select",
+    });
+  }, [approachActorAndArrive]);
 
   const companionActors = useMemo<readonly WorldActorSpec[]>(() => {
     if (store.companionActorIds.length === 0) return [];
@@ -3714,12 +4009,13 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [deps]);
 
   const handleSwitchPanelActor = useCallback((nextActor: WorldActorSpec, nextMode: WorldActorPanelMode) => {
-    openActorPanel(nextActor.id, nextMode, null);
-    if (nextActor.role === "commodore" && nextActor.commodoreId) {
-      deps.syncSelectedCommodoreInConsole?.(nextActor.commodoreId);
-    }
-    runtimeRef.current?.approachActor(nextActor.id);
-  }, [deps]);
+    approachActorAndArrive(nextActor.id, {
+      openMode: nextMode,
+      greet: "emote",
+      impactSound: "select",
+      syncConsoleCommodore: true,
+    });
+  }, [approachActorAndArrive]);
 
   const handleSelectVillageBiome = useCallback((commodoreId: string, biome: WorldVillageBiome) => {
     setVillageBiome(commodoreId, biome);
@@ -3731,8 +4027,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, []);
 
   const handleOpenGoalsFromQuickMenu = useCallback((commodoreActorId: string) => {
-    openActorPanel(commodoreActorId, "goals");
-  }, []);
+    approachActorAndArrive(commodoreActorId, {
+      openMode: "goals",
+      greet: "emote",
+      impactSound: "select",
+    });
+  }, [approachActorAndArrive]);
 
   const handleTestLevelUp = useCallback(() => {
     const tNow = getWorldT(deps.commodore.language());
@@ -3796,11 +4096,34 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
   const handleOpenWarRoom = useCallback(() => {
     playDistrictSelect();
+    setWarRoomInitialTab("overview");
     openWarRoom();
   }, []);
 
   const handleCloseWarRoom = useCallback(() => {
     closeWarRoom();
+  }, []);
+
+  const handleQuoteToCommodore = useCallback((commodoreId: string) => {
+    closeWarRoom();
+    const actor = actorsRef.current.find(
+      (a) => a.role === "commodore" && a.commodoreId === commodoreId,
+    );
+    approachActorAndArrive(actor?.id ?? `commodore:${commodoreId}`, {
+      openMode: "chat",
+      greet: "emote",
+      impactSound: "select",
+    });
+  }, [approachActorAndArrive]);
+
+  const handleMemoryConsolidationTriggered = useCallback((commodoreId: string) => {
+    const actor = actorsRef.current.find(
+      (a) => a.role === "commodore" && a.commodoreId === commodoreId,
+    );
+    runtimeRef.current?.triggerMemoryConsolidationAura({
+      commodoreId,
+      actorId: actor?.id ?? `commodore:${commodoreId}`,
+    });
   }, []);
 
   const handleRallyAll = useCallback(() => {
@@ -3963,8 +4286,11 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         }
         const actor = actorsRef.current.find((a) => a.name.toLowerCase().includes(q));
         if (actor) {
-          playWarp();
-          requestApproachActor(actor.id);
+          approachActorAndArrive(actor.id, {
+            openMode: "none",
+            greet: "emote",
+            impactSound: "select",
+          });
           return true;
         }
         pushToast(tNow("theWorld.chat.slashWarpNotFoundToast", { query: arg }));
@@ -4499,6 +4825,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const showDockInteractPrompt =
     activeInteractTarget === "mailbox"
     || activeInteractTarget === "paradeBell"
+    || activeInteractTarget === "guildHall"
     || activeInteractTarget === "roundtable"
     || activeInteractTarget === "windmill"
     || activeInteractTarget === "campfire"
@@ -4656,6 +4983,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     && !approvalDrawerOpen
     && !anyModalOpen
     && !store.quickJumpOpen
+    && !store.toolsMenuOpen
+    && !store.weatherPopoverOpen
+    && !store.debugPopoverOpen
+    && store.interactionMode === "closed"
     && panelMode === null
     && !roundtableMeetingOpen
     && selectedDistrict === null
@@ -5107,6 +5438,18 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
                   <WorldIcon name="bell" size={12} tone="amber" />
                   <span className="the-world-field-review-chip-label">{t("theWorld.bell.prompt")}</span>
                 </button>
+              ) : activeInteractTarget === "guildHall" ? (
+                <button
+                  type="button"
+                  className="the-world-field-review-chip is-review"
+                  data-interact-prompt="guildHall"
+                  aria-label={t("theWorld.guildHall.promptAria")}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={handleOpenGuildHallMemoryArchive}
+                >
+                  <WorldIcon name="memory" size={12} tone="teal" />
+                  <span className="the-world-field-review-chip-label">{t("theWorld.guildHall.prompt")}</span>
+                </button>
               ) : activeInteractTarget === "roundtable" ? (
                 <button
                   type="button"
@@ -5456,6 +5799,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             }
             urgentQuestCount={questBoardData.totalUrgentCount}
             attentionItemsCount={attentionItemsCount}
+            standupAgendaCount={standupAgendaEntries.length}
             attentionCommodoreIds={attentionCommodoreIds}
             pendingApprovalsCount={questBoardData.pendingApprovalsCount}
             approvalCardCollapsed={approvalCardCollapsed}
@@ -5482,6 +5826,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             onTestLevelUp={handleTestLevelUp}
             onTestRainbow={handleTestRainbow}
             onOpenWarRoom={handleOpenWarRoom}
+            onOpenRoutineBoard={handleOpenRoutineBoardFromHud}
+            routineBoardOpen={routineBoardOpen}
             onOpenGazette={handleOpenGazette}
             onOpenMailbox={handleOpenMailbox}
             onRingParadeBell={handleRingParadeBell}
@@ -5538,6 +5884,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               && !pondViewOpen
               && panelMode === null
               && !approvalDrawerOpen
+              && selectedDistrict === null
               && store.interactionMode === "closed"
             }
             entries={visibleStandupEntries}
@@ -5560,6 +5907,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           />
           <WorldChatLog
             actors={snapshot.actors}
+            sharedTheaters={theaterAggregation.sharedTheaters}
             deps={deps}
             hidden={
               panelMode !== null
@@ -5571,11 +5919,13 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               || store.standupOpen
               || pondViewOpen
               || store.interactionMode === "radial"
+              || (store.quickJumpOpen && !store.chatActive)
               || (store.sittingAtCampfire && !store.chatActive)
               || (store.fishingPhase !== "idle" && !store.chatActive)
               || (store.overviewMode && !store.chatActive)
             }
             onStatusBanner={pushToast}
+            onFocusActor={handleFocusActorFromChatLog}
             onExecuteSlashCommand={handleExecuteSlashCommand}
           />
           {liveEventChip && store.minimapMode !== "expanded" && !store.photoMode && !store.cinemaMode && !anyModalOpen && !pondViewOpen && panelMode === null && !approvalDrawerOpen && !roundtableMeetingOpen && selectedDistrict === null ? (
@@ -5695,6 +6045,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onOpenGazette={handleOpenGazette}
               onOpenAttention={handleOpenAttention}
               onOpenApprovals={handleOpenApprovalDrawer}
+              standupAgendaCount={standupAgendaEntries.length}
             />
           ) : null}
           {store.warRoomOpen ? (
@@ -5703,6 +6054,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               deps={deps}
               questData={questBoardData}
               locale={locale}
+              initialTab={warRoomInitialTab}
               sharedTheaterArcId={store.sharedTheaterArcId}
               onClose={handleCloseWarRoom}
               onRallyAll={handleRallyAll}
@@ -5711,6 +6063,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onVisitDistrict={handleWarpToDistrict}
               onToggleSharedArc={handleToggleSharedArc}
               onChatVillage={handleChatVillageFromWarRoom}
+              onQuoteToCommodore={handleQuoteToCommodore}
+              onConsolidationTriggered={handleMemoryConsolidationTriggered}
               onBroadcastAll={handleBroadcastAll}
             />
           ) : null}
@@ -5871,6 +6225,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               districts={selectedActorDistricts}
               onSwitchActor={handleSwitchPanelActor}
               onJumpToDistrict={handleJumpToPanelDistrict}
+              onOpenRoutineBoard={handleOpenRoutineBoard}
               onStatusBanner={pushToast}
             />
           ) : null}

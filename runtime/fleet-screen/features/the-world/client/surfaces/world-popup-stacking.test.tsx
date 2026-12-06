@@ -13,6 +13,7 @@ import {
 } from "@fleet-console/ui/popup-layer";
 import { bindScreenSlotsForTest, bindTestStorage, createFakeScreenSlots } from "../../../../core/client/src/runtime/fake-slots.js";
 import type { TheWorldClientDeps } from "../deps.js";
+import type { WorldUniqueTheaterEntry } from "../../shared/world-theater-aggregation.js";
 import type {
   WorldActorSpec,
   WorldChatFeedEntry,
@@ -31,6 +32,7 @@ import {
   getWorldStoreSnapshot,
   openActorPanel,
   openActorRadialMenu,
+  openStandup,
   openWarRoom,
   closeWarRoom,
   selectDistrict,
@@ -1201,7 +1203,11 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         expect(getWorldStoreSnapshot().focusTimerOpen).toBe(true);
         act(() => { setFocusTimerOpen(false); });
 
+        act(() => { openStandup("cmd-1"); });
+        expect(getWorldStoreSnapshot().standupOpen).toBe(true);
         act(() => { openWarRoom(); });
+        expect(getWorldStoreSnapshot().standupOpen).toBe(false);
+        expect(getWorldStoreSnapshot().standupFocusedCommodoreId).toBeNull();
         act(() => {
           setQuickJumpOpen(true);
           setToolsMenuOpen(true);
@@ -1213,8 +1219,11 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         vi.useRealTimers();
       }
 
-      // Tools popover: opening closes an open District Inspector, single Escape closes, stacked external modal 2x Escape LIFO, dismissAllLayers closes.
+      // Opening District Inspector clears an active standup session, and opening tools popover closes District Inspector.
+      act(() => { openStandup("cmd-1"); });
+      expect(getWorldStoreSnapshot().standupOpen).toBe(true);
       act(() => { selectDistrict(SAMPLE_DISTRICT.id); });
+      expect(getWorldStoreSnapshot().standupOpen).toBe(false);
       expect(getWorldStoreSnapshot().selectedDistrictId).toBe(SAMPLE_DISTRICT.id);
       act(() => { setToolsMenuOpen(true); });
       expect(getWorldStoreSnapshot().selectedDistrictId).toBeNull();
@@ -1282,5 +1291,212 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       const chatComposer = mountNode!.querySelector<HTMLInputElement>(".the-world-chat-input")!;
       expect(document.activeElement).not.toBe(chatComposer);
     });
+
+    it(`handles WorldPanelModal jump picker, overlay mutual exclusion, < / > + Alt+Arrows, and resolvedStatus forwarding (${mode})`, () => {
+      const { wrap, flushRaf } = setupHost(withProvider);
+      const renderedPanelCalls: Array<{ readonly commodoreId: string; readonly resolvedStatus?: { readonly kind: string } | undefined }> = [];
+      const baseDeps = createStubDeps();
+      const deps: TheWorldClientDeps = {
+        ...baseDeps,
+        renderCommodorePanel: (props) => {
+          renderedPanelCalls.push({ commodoreId: props.commodoreId, resolvedStatus: props.resolvedStatus });
+          return <div className="stub-commodore-panel" data-status-kind={props.resolvedStatus?.kind ?? "none"} />;
+        },
+      };
+      const actors: WorldActorSpec[] = [
+        { ...SAMPLE_ACTOR, id: "commodore:cmd-1", commodoreId: "cmd-1", name: "Tori", state: "decision", needsAttention: true, askCount: 1, theaterLabels: ["nebula-kit"] },
+        { ...SAMPLE_ACTOR, id: "commodore:cmd-2", commodoreId: "cmd-2", name: "Mongi", state: "running", needsAttention: false, askCount: 0, theaterLabels: ["meadow-arcade"] },
+        { ...SAMPLE_ACTOR, id: "commodore:cmd-3", commodoreId: "cmd-3", name: "Gureumi", state: "idle", needsAttention: false, askCount: 0, theaterLabels: ["cloud-docs"] },
+      ];
+      const switched: Array<{ readonly id: string; readonly mode: string }> = [];
+
+      function JumpPickerHarness() {
+        const store = useWorldStore();
+        const [activeId, setActiveId] = useState("commodore:cmd-2");
+        const activeActor = actors.find((a) => a.id === activeId) ?? actors[0]!;
+        return (
+          <div className="the-world-root">
+            {store.interactionMode === "info" ? (
+              <WorldPanelModal
+                actor={activeActor}
+                actors={actors}
+                mode="info"
+                inspectedObjectiveId={null}
+                deps={deps}
+                onSwitchActor={(next, nextMode) => {
+                  switched.push({ id: next.id, mode: nextMode });
+                  setActiveId(next.id);
+                }}
+              />
+            ) : null}
+          </div>
+        );
+      }
+
+      act(() => { openActorPanel("commodore:cmd-2", "info", null); });
+      act(() => { root!.render(wrap(<JumpPickerHarness />)); });
+
+      // Bug #5: profile panel receives unified resolvedStatus matching header ("running").
+      expect(renderedPanelCalls[renderedPanelCalls.length - 1]).toEqual({
+        commodoreId: "cmd-2",
+        resolvedStatus: expect.objectContaining({ kind: "running" }),
+      });
+
+      // Position counter 2/3 is rendered and opening jump picker closes open HUD tools menu.
+      const trigger = mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-jump-trigger"]')!;
+      expect(trigger.textContent?.trim()).toBe("2/3");
+      act(() => { setToolsMenuOpen(true); });
+      expect(getWorldStoreSnapshot().toolsMenuOpen).toBe(true);
+      act(() => { trigger.click(); });
+      flushRaf();
+      expect(getWorldStoreSnapshot().toolsMenuOpen).toBe(false);
+      expect(mountNode!.querySelector('[data-testid="world-drawer-jump-popover"]')).not.toBeNull();
+
+      // Opening HUD tools menu while jump picker is open auto-closes jump picker (no overlap).
+      act(() => { setToolsMenuOpen(true); });
+      expect(mountNode!.querySelector('[data-testid="world-drawer-jump-popover"]')).toBeNull();
+
+      // Re-open via header name trigger, test status filters + search + Escape LIFO.
+      act(() => {
+        mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-name-jump-trigger"]')!.click();
+      });
+      flushRaf();
+      expect(getWorldStoreSnapshot().toolsMenuOpen).toBe(false);
+      expect(mountNode!.querySelectorAll('[data-testid^="world-drawer-jump-item-"]').length).toBe(3);
+
+      act(() => {
+        mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-jump-filter-attention"]')!.click();
+      });
+      expect(mountNode!.querySelectorAll('[data-testid^="world-drawer-jump-item-"]').length).toBe(1);
+      expect(mountNode!.querySelector('[data-testid="world-drawer-jump-item-cmd-1"]')).not.toBeNull();
+
+      act(() => {
+        mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-jump-filter-all"]')!.click();
+      });
+      const searchInput = mountNode!.querySelector<HTMLInputElement>('[data-testid="world-drawer-jump-search"]')!;
+      setInputValue(searchInput, "cloud");
+      expect(mountNode!.querySelectorAll('[data-testid^="world-drawer-jump-item-"]').length).toBe(1);
+      expect(mountNode!.querySelector('[data-testid="world-drawer-jump-item-cmd-3"]')).not.toBeNull();
+
+      // 1st Escape clears query; 2nd Escape closes jump popover only (drawer stays open).
+      pressKey(searchInput, "Escape");
+      expect(searchInput.value).toBe("");
+      expect(mountNode!.querySelector('[data-testid="world-drawer-jump-popover"]')).not.toBeNull();
+      pressKey(searchInput, "Escape");
+      expect(mountNode!.querySelector('[data-testid="world-drawer-jump-popover"]')).toBeNull();
+      expect(mountNode!.querySelector(".the-world-drawer")).not.toBeNull();
+
+      // Re-open and 1-click jump to cmd-3 while preserving tab mode ("info").
+      act(() => { trigger.click(); });
+      flushRaf();
+      act(() => {
+        mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-jump-item-cmd-3"]')!.click();
+      });
+      expect(switched[switched.length - 1]).toEqual({ id: "commodore:cmd-3", mode: "info" });
+      expect(mountNode!.querySelector('[data-testid="world-drawer-jump-trigger"]')?.textContent?.trim()).toBe("3/3");
+
+      // Existing < / > buttons and Alt+ArrowLeft/ArrowRight continue stepping cleanly.
+      act(() => {
+        mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-prev-commodore"]')!.click();
+      });
+      expect(mountNode!.querySelector('[data-testid="world-drawer-jump-trigger"]')?.textContent?.trim()).toBe("2/3");
+      pressKey(window, "ArrowRight", { altKey: true });
+      expect(mountNode!.querySelector('[data-testid="world-drawer-jump-trigger"]')?.textContent?.trim()).toBe("3/3");
+      pressKey(window, "ArrowLeft", { altKey: true });
+      expect(mountNode!.querySelector('[data-testid="world-drawer-jump-trigger"]')?.textContent?.trim()).toBe("2/3");
+    });
   }
+});
+
+describe("WorldChatLog @mention picker contract", () => {
+  it("shows live status dots and shared theater groups, inserts shared chip without auto-send, dedupes delivery, and preserves @all", async () => {
+    const { wrap, flushRaf } = setupHost(true);
+    const deps = createStubDeps();
+    const sendToCommodore = deps.sendMessageToCommodore as ReturnType<typeof vi.fn>;
+
+    const actors: WorldActorSpec[] = [
+      { ...SAMPLE_ACTOR, id: "commodore:cmd-1", commodoreId: "cmd-1", name: "토리", state: "awaiting", needsAttention: true },
+      { ...SAMPLE_ACTOR, id: "commodore:cmd-2", commodoreId: "cmd-2", name: "보리", state: "running", workStep: "edit", tone: "teal" },
+      { ...SAMPLE_ACTOR, id: "commodore:cmd-3", commodoreId: "cmd-3", name: "꽃이", state: "idle", tone: "rose" },
+      { ...SAMPLE_ACTOR, id: "commodore:cmd-4", commodoreId: "cmd-4", name: "몽이", state: "idle", tone: "cerulean" },
+    ];
+    const sharedTheaters: WorldUniqueTheaterEntry[] = [
+      {
+        theaterId: "th-nebula",
+        label: "nebula-design-kit",
+        status: "available",
+        tone: "plum",
+        tier: 4,
+        fileCount: 80,
+        dirCount: 12,
+        totalEntries: 92,
+        truncated: false,
+        metricsLoaded: true,
+        isShared: true,
+        linkedObjectives: [],
+        needsAttention: true,
+        activeWorkStep: "edit",
+        hasError: false,
+        owners: [
+          { commodoreId: "cmd-1", commodoreName: "토리", villageId: "v-1", villageTone: "amber", villageX: 0, villageZ: 0, districtId: "d-1", district: SAMPLE_DISTRICT, village: SAMPLE_VILLAGE },
+          { commodoreId: "cmd-2", commodoreName: "보리", villageId: "v-2", villageTone: "teal", villageX: 0, villageZ: 0, districtId: "d-2", district: SAMPLE_DISTRICT, village: SAMPLE_VILLAGE },
+          { commodoreId: "cmd-3", commodoreName: "꽃이", villageId: "v-3", villageTone: "rose", villageX: 0, villageZ: 0, districtId: "d-3", district: SAMPLE_DISTRICT, village: SAMPLE_VILLAGE },
+        ],
+      },
+    ];
+
+    act(() => { activateChat(); });
+    act(() => {
+      root!.render(wrap(
+        <div className="the-world-root">
+          <WorldChatLog actors={actors} sharedTheaters={sharedTheaters} feed={[]} deps={deps} onStatusBanner={vi.fn()} />
+        </div>,
+      ));
+    });
+    flushRaf();
+
+    const atBtn = mountNode!.querySelector<HTMLButtonElement>(".the-world-chat-at-btn")!;
+    act(() => { atBtn.click(); });
+    flushRaf();
+
+    // 1. Live actor status dots + shared theater group appear in @ popover.
+    expect(mountNode!.querySelector('[data-mention-kind="actor"][data-actor-id="commodore:cmd-1"][data-status="attention"]')).not.toBeNull();
+    expect(mountNode!.querySelector('[data-mention-kind="actor"][data-actor-id="commodore:cmd-2"][data-status="working"]')).not.toBeNull();
+    expect(mountNode!.querySelector('[data-mention-kind="actor"][data-actor-id="commodore:cmd-3"][data-status="idle"]')).not.toBeNull();
+
+    const sharedOpt = mountNode!.querySelector<HTMLButtonElement>('[data-mention-kind="shared"][data-shared-theater-id="th-nebula"]')!;
+    expect(sharedOpt).not.toBeNull();
+
+    // 2. Selecting shared theater inserts one shared chip with ZERO auto-send.
+    act(() => { sharedOpt.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })); });
+    flushRaf();
+    expect(sendToCommodore).not.toHaveBeenCalled();
+    expect(mountNode!.querySelectorAll(".the-world-chat-mention-chip.is-shared")).toHaveLength(1);
+    expect(mountNode!.querySelector('.the-world-chat-mention-chip.is-shared[data-shared-theater-id="th-nebula"]')).not.toBeNull();
+
+    // 3. Combining shared chip + overlapping individual actor chip and sending dedupes to the 3 owners only.
+    const input = mountNode!.querySelector<HTMLInputElement>(".the-world-chat-input")!;
+    setInputValue(input, "@토리");
+    const toriOpt = mountNode!.querySelector<HTMLButtonElement>('[data-mention-kind="actor"][data-actor-id="commodore:cmd-1"]')!;
+    act(() => { toriOpt.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })); });
+    flushRaf();
+    expect(sendToCommodore).not.toHaveBeenCalled();
+
+    setInputValue(input, "디자인 토큰 점검 부탁");
+    const sendBtn = mountNode!.querySelector<HTMLButtonElement>(".the-world-chat-send")!;
+    await act(async () => { sendBtn.click(); });
+    expect(sendToCommodore.mock.calls.map((c) => c[0])).toEqual(["cmd-1", "cmd-2", "cmd-3"]);
+    expect(sendToCommodore.mock.calls.every((c) => c[1] === "디자인 토큰 점검 부탁")).toBe(true);
+
+    // 4. Existing @all broadcast still sends to all 4 commodores.
+    sendToCommodore.mockClear();
+    setInputValue(input, "@all");
+    const allOpt = mountNode!.querySelector<HTMLButtonElement>('[data-mention-kind="broadcast"]')!;
+    act(() => { allOpt.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })); });
+    flushRaf();
+    expect(sendToCommodore).not.toHaveBeenCalled();
+    setInputValue(input, "전체 브리핑");
+    await act(async () => { sendBtn.click(); });
+    expect(sendToCommodore.mock.calls.map((c) => c[0])).toEqual(["cmd-1", "cmd-2", "cmd-3", "cmd-4"]);
+  });
 });

@@ -8,12 +8,15 @@ import {
   DoubleSide,
   DynamicDrawUsage,
   GLSL3,
+  Group,
   HalfFloatType,
   InstancedBufferAttribute,
   InstancedMesh,
   Matrix4,
   Mesh,
+  MeshBasicMaterial,
   MeshLambertMaterial,
+  MeshStandardMaterial,
   type Object3D,
   OrthographicCamera,
   PCFShadowMap,
@@ -59,6 +62,7 @@ import {
   type WorldGraphicsQuality,
   type WorldInteractionMode,
   type WorldLifecycleState,
+  type WorldMemoryConsolidationAuraInput,
   type WorldPlayerEmote,
   type WorldScreenLabel,
   type WorldSnapshot,
@@ -351,6 +355,7 @@ export interface WorldRuntimeHandle {
   syncPondFish(speciesIds: readonly string[]): void;
   setOperationFlag(flag: OperationFlagFxInput | null, targetCommodoreId?: string | null): void;
   triggerVillageFirework(villageId?: string): void;
+  triggerMemoryConsolidationAura(input: WorldMemoryConsolidationAuraInput): void;
   triggerStandupCelebration(actorId: string, options?: { readonly grand?: boolean }): void;
   syncStandupParticipants(
     participants: readonly StandupActorPresentationState[],
@@ -643,6 +648,7 @@ declare global {
             readonly tier: number;
           }[];
           readonly placedModels: Readonly<Record<string, readonly { readonly x: number; readonly z: number }[]>>;
+          readonly activeMemoryAuras: number;
           readonly warpTo: (
             x: number,
             z: number,
@@ -750,7 +756,10 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   };
 
   const skyLighting = createSkyAndLighting(scene);
-  const meadow = createMeadowScene(scene, { onAssetMounted: prewarmObjectShaders }) as MeadowSceneS8;
+  const meadow = createMeadowScene(scene, {
+    onAssetMounted: prewarmObjectShaders,
+    isReducedMotion: config.isReducedMotion,
+  }) as MeadowSceneS8;
   skyLighting.setGroundHeightSampler(meadow.getGroundHeight);
   const playerCtrl = createPlayerAndCameraController();
   const director = createChoreographyDirector(scene);
@@ -1357,6 +1366,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       tier: v.overallTier,
     })),
     placedModels: meadow.getPlacedModelSamples(),
+    activeMemoryAuras: livingWorkflowFx.getActiveMemoryAuraCount(),
     actorLod: {
       fullRigCount: lastActorLodFullCount,
       farProxyCount: lastActorLodProxyCount,
@@ -3107,7 +3117,15 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     poseScratch.sceneNight = nightFactor;
     poseScratch.warmLightDir = warmLightDirScratch;
     poseScratch.warmLightStrength = playerWarmStrength;
-    poseScratch.rainUmbrella = 0;
+    const playerRainUmbrella =
+      !customizerOpen
+      && p.flightAlt < 0.6
+      && playerAnim !== "fly"
+      && playerAnim !== "dive"
+      && playerAnim !== "takeoff-ascend"
+        ? rainUmbrellaLevel
+        : 0;
+    poseScratch.rainUmbrella = playerRainUmbrella;
     poseScratch.snowWeather = p.flightAlt < 0.6 ? snowWeatherLevel : 0;
     playerRig.updatePose(poseScratch);
 
@@ -3125,6 +3143,13 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     const hidePhotobomb = focusFraming === "customizer";
     const photobombSubjectX = customizerFocusMotion ? customizerFocusMotion.x : p.x;
     const photobombSubjectZ = customizerFocusMotion ? customizerFocusMotion.z : p.z;
+    meadow.setCustomizerFoliageClearance(
+      hidePhotobomb,
+      photobombSubjectX,
+      photobombSubjectZ,
+      camera.position.x,
+      camera.position.z,
+    );
     const camToPlayerDx = photobombSubjectX - camera.position.x;
     const camToPlayerDz = photobombSubjectZ - camera.position.z;
     const camToPlayerLenSq = camToPlayerDx * camToPlayerDx + camToPlayerDz * camToPlayerDz;
@@ -3929,6 +3954,33 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     for (const tex of skyLighting.getPrewarmTextures()) {
       renderer.initTexture(tex);
     }
+    // 완료 축하 연출(전령 광선·풍등·파티클)이 최초 발동 시 사용하는 비인스턴스 표준 머티리얼 변형을
+    // 웜홀 진입 중에 비동기 선컴파일해 목표 완료 순간의 getProgramInfoLog 스톨을 제거한다.
+    const fxPrewarmGeo = new SphereGeometry(0.01, 4, 3);
+    const fxPrewarmStdMat = new MeshStandardMaterial({
+      color: 0xfbbf24,
+      emissive: 0xfbbf24,
+      emissiveIntensity: 1.15,
+      roughness: 0.3,
+    });
+    const fxPrewarmStdTransMat = new MeshStandardMaterial({
+      color: 0xffd27d,
+      emissive: 0xff9f38,
+      emissiveIntensity: 1.4,
+      roughness: 0.4,
+      transparent: true,
+      opacity: 0.9,
+    });
+    const fxPrewarmBasicMat = new MeshBasicMaterial({ color: 0xffffff });
+    const fxPrewarmGroup = new Group();
+    fxPrewarmGroup.visible = false;
+    fxPrewarmGroup.add(
+      new Mesh(fxPrewarmGeo, fxPrewarmStdMat),
+      new Mesh(fxPrewarmGeo, fxPrewarmStdTransMat),
+      new Mesh(fxPrewarmGeo, fxPrewarmBasicMat),
+    );
+    scene.add(fxPrewarmGroup);
+
     const prevTarget = renderer.getRenderTarget();
     renderer.setRenderTarget(null);
     const tasks: Promise<unknown>[] = [
@@ -3940,6 +3992,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       warmBloom = ensureBloomPipeline();
       tasks.push(prewarmBloomShaders(warmBloom));
     }
+    scene.remove(fxPrewarmGroup);
     renderer.setRenderTarget(prevTarget);
 
     if (prewarmTimeoutId !== null) {
@@ -3968,7 +4021,13 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       startLoop();
     };
     prewarmTimeoutId = window.setTimeout(finish, 1_500);
-    void Promise.all(tasks).finally(finish);
+    void Promise.all(tasks).finally(() => {
+      fxPrewarmGeo.dispose();
+      fxPrewarmStdMat.dispose();
+      fxPrewarmStdTransMat.dispose();
+      fxPrewarmBasicMat.dispose();
+      finish();
+    });
   };
 
   const onContextLost = (event: Event) => {
@@ -4017,7 +4076,11 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         })),
       );
       skyLighting.setStreetlampAnchors(meadow.streetlampAnchors);
-      skyLighting.setWarmGlowAnchors(meadow.lampGroundAnchors, meadow.campfireGroundAnchors);
+      skyLighting.setWarmGlowAnchors(
+        meadow.lampGroundAnchors,
+        meadow.campfireGroundAnchors,
+        meadow.windowGroundAnchors,
+      );
       director.syncActors(snapshot.actors);
       director.syncVillagePatrols(snapshot.villages, snapshot.zones);
 
@@ -4446,6 +4509,28 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       director.celebrateObjectiveDone(fxX, fxZ, accentHex);
       playFireworkBurst();
     },
+    triggerMemoryConsolidationAura(input) {
+      const commodoreId = input.commodoreId.trim();
+      if (!commodoreId) return;
+      const actorId = input.actorId?.trim() || `commodore:${commodoreId}`;
+      const liveMotion =
+        director.motions.get(actorId) ??
+        director.motions.get(`commodore:${commodoreId}`) ??
+        null;
+      const village =
+        !liveMotion
+          ? currentVillages.find((v) => v.commodoreId === commodoreId || v.id === commodoreId) ?? null
+          : null;
+      const fallbackX = liveMotion?.x ?? village?.x ?? PLAZA_LAYOUT.guildHall.x;
+      const fallbackZ = liveMotion?.z ?? village?.z ?? PLAZA_LAYOUT.guildHall.z + 2.2;
+      livingWorkflowFx.triggerMemoryConsolidationAura({
+        commodoreId,
+        actorId,
+        fallbackX,
+        fallbackZ,
+        durationSec: input.durationSec,
+      });
+    },
     triggerStandupCelebration(actorId, options) {
       const targetMotion = director.motions.get(actorId);
       const fxX = targetMotion?.x ?? 0;
@@ -4789,7 +4874,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         targetMotion.z,
         meadow.getGroundHeight,
         meadow.resolveMovement,
-        options?.animate ? { animate: true, reducedMotion: config.isReducedMotion() } : undefined,
+        { animate: options?.animate ?? true, reducedMotion: config.isReducedMotion() },
       );
       if (startedDive) {
         lastDiveFromSky = fromSkyFlight;
@@ -4831,11 +4916,21 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       return startedDive;
     },
     teleportToVillage(village) {
-      lastDiveFromSky = playerCtrl.isOverviewMode() || playerCtrl.player.flying || playerCtrl.player.flightAlt > 1.5;
-      playerCtrl.teleportTo(village.x, village.z, meadow.getGroundHeight, meadow.resolveMovement, {
+      const fromSkyFlight =
+        playerCtrl.isOverviewMode()
+        || playerCtrl.player.flying
+        || playerCtrl.player.flightAlt > 1.5
+        || (playerCtrl.player.diving && lastDiveFromSky);
+      const startedDive = playerCtrl.teleportTo(village.x, village.z, meadow.getGroundHeight, meadow.resolveMovement, {
         lookAtX: village.x,
         lookAtZ: village.z,
+        reducedMotion: config.isReducedMotion(),
       });
+      lastDiveFromSky = startedDive ? fromSkyFlight : false;
+      if (startedDive && landingPreviewActive) {
+        livingWorkflowFx.setLandingPreview(null);
+        landingPreviewActive = false;
+      }
       director.spawnBurst(
         playerCtrl.player.x,
         meadow.getGroundHeight(playerCtrl.player.x, playerCtrl.player.z) + 1.0,

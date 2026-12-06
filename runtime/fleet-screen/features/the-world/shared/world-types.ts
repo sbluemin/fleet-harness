@@ -1,4 +1,5 @@
 import type { MongleActivity, MongleRole, MongleState, QuakerMorph } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import type { MemoryBranch, MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import type { RoutineSchedule } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import type {
@@ -516,6 +517,38 @@ export interface WorldRoutineItem {
   readonly isRunning: boolean;
   readonly needsAttention: boolean;
   readonly isScheduledToday: boolean;
+}
+
+export type WorldMemoryBranch = MemoryBranch;
+export type WorldMemoryEntry = MemoryEntry;
+
+export interface WorldCommodoreMemoryState {
+  readonly entries: readonly WorldMemoryEntry[];
+  readonly loaded: boolean;
+  readonly failed: boolean;
+}
+
+export type WorldMemoryConsolidationStatus =
+  | "started"
+  | "queued"
+  | "already_running"
+  | "no_candidates"
+  | "unavailable";
+
+export interface WorldMemoryConsolidationResult {
+  readonly commodoreId: string;
+  readonly status: WorldMemoryConsolidationStatus;
+  readonly runId?: string | undefined;
+  readonly reason?: string | undefined;
+}
+
+export type WorldWarRoomTab = "overview" | "routines" | "memory";
+
+export interface WorldMemoryConsolidationAuraInput {
+  readonly commodoreId: string;
+  readonly actorId?: string | null | undefined;
+  /** 은은한 청록 반딧불 책갈피 오라 지속 시간(초). 미지정 시 기본 5.5초. */
+  readonly durationSec?: number | undefined;
 }
 
 export type WorldGraphicsQuality = "auto" | "high" | "eco";

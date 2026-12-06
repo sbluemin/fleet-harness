@@ -19,7 +19,9 @@ import {
 
 import { getOptionalScreenStorage } from "../../../../core/client/src/runtime/screen-runtime.js";
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
+import { resolveCommodoreStatusFromActor } from "../../shared/commodore-status-projection.js";
 import type { WorldActorSpec, WorldChatChannel, WorldChatFeedEntry } from "../../shared/world-types.js";
+import type { WorldUniqueTheaterEntry } from "../../shared/world-theater-aggregation.js";
 import type { TheWorldClientDeps } from "../deps.js";
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
 import {
@@ -758,11 +760,96 @@ const ChatLogLine = memo(function ChatLogLine({
 });
 
 const MENTION_ALL_ID = "__all__";
+const MENTION_SHARED_PREFIX = "shared:";
 const BROADCAST_MENTION_TOKENS = ["all", "everyone", "전체", "모두"] as const;
+
+type MentionScope = "all" | "actors" | "shared";
+type MentionActorStatusKind = "error" | "attention" | "working" | "idle";
+
+interface SharedMentionGroup {
+  readonly id: string;
+  readonly theaterId: string;
+  readonly label: string;
+  readonly tone: WorldUniqueTheaterEntry["tone"];
+  readonly members: readonly WorldActorSpec[];
+  readonly memberNames: string;
+  readonly status: MentionActorStatusKind;
+}
 
 type MentionCandidate =
   | { readonly kind: "broadcast"; readonly id: typeof MENTION_ALL_ID; readonly count: number }
-  | { readonly kind: "actor"; readonly id: string; readonly actor: WorldActorSpec };
+  | { readonly kind: "shared"; readonly id: string; readonly group: SharedMentionGroup }
+  | { readonly kind: "actor"; readonly id: string; readonly actor: WorldActorSpec; readonly status: MentionActorStatusKind };
+
+type SelectedMentionToken =
+  | { readonly kind: "actor"; readonly id: string; readonly actor: WorldActorSpec }
+  | { readonly kind: "shared"; readonly id: string; readonly group: SharedMentionGroup };
+
+function resolveMentionActorStatus(actor: WorldActorSpec): MentionActorStatusKind {
+  if (actor.role === "commodore") {
+    const projected = resolveCommodoreStatusFromActor(actor);
+    if (projected.kind === "error") return "error";
+    if (projected.kind === "decision") return "attention";
+    if (projected.kind === "running" || projected.kind === "queued") return "working";
+    return "idle";
+  }
+  if (actor.state === "error") return "error";
+  if (
+    actor.needsAttention
+    || (actor.askCount ?? 0) > 0
+    || actor.state === "awaiting"
+    || actor.state === "decision"
+    || actor.state === "review"
+  ) {
+    return "attention";
+  }
+  if (actor.state === "running" || Boolean(actor.workStep)) return "working";
+  return "idle";
+}
+
+function resolveMentionSharedStatus(
+  theater: WorldUniqueTheaterEntry,
+  members: readonly WorldActorSpec[],
+): MentionActorStatusKind {
+  if (theater.hasError || members.some((m) => resolveMentionActorStatus(m) === "error")) return "error";
+  if (theater.needsAttention || members.some((m) => resolveMentionActorStatus(m) === "attention")) return "attention";
+  if (Boolean(theater.activeWorkStep) || members.some((m) => resolveMentionActorStatus(m) === "working")) return "working";
+  return "idle";
+}
+
+function resolveMentionStatusLabel(
+  status: MentionActorStatusKind,
+  t: Translate<TheWorldMessageKey>,
+): string {
+  switch (status) {
+    case "error":
+      return t("theWorld.chat.mentionStatusError");
+    case "attention":
+      return t("theWorld.chat.mentionStatusAttention");
+    case "working":
+      return t("theWorld.chat.mentionStatusWorking");
+    case "idle":
+      return t("theWorld.chat.mentionStatusIdle");
+  }
+}
+
+function matchesSharedGroupQuery(group: SharedMentionGroup, query: string): boolean {
+  const trimmed = query.trim().toLowerCase();
+  if (!trimmed) return true;
+  const compactQuery = trimmed.replace(/\s+/g, "");
+  const lowerLabel = group.label.toLowerCase();
+  const compactLabel = lowerLabel.replace(/\s+/g, "");
+  if (lowerLabel.includes(trimmed) || compactLabel.includes(compactQuery)) {
+    return true;
+  }
+  if (group.theaterId.toLowerCase().includes(trimmed)) {
+    return true;
+  }
+  return group.members.some((member) => {
+    const lowerName = member.name.toLowerCase();
+    return lowerName.includes(trimmed) || lowerName.replace(/\s+/g, "").includes(compactQuery);
+  });
+}
 
 function matchesBroadcastQuery(query: string): boolean {
   const trimmed = query.trim().toLowerCase();
@@ -859,12 +946,32 @@ function matchesActorQuery(
   return combined.includes(trimmed) || compactCombined.includes(compactQuery);
 }
 
-/** 직접 타이핑한 `@전체 안녕` / `@all hi` / `@보리 안녕` 문장에서 멘션 대상과 본문을 분리한다. */
+/** 직접 타이핑한 `@전체 안녕` / `@all hi` / `@nebula-design-kit 안녕` / `@보리 안녕` 문장에서 멘션 대상과 본문을 분리한다. */
 function extractInlineMentions(
   rawText: string,
   actors: readonly WorldActorSpec[],
+  sharedGroups: readonly SharedMentionGroup[] = [],
 ): { readonly matched: readonly WorldActorSpec[]; readonly body: string; readonly isBroadcast: boolean } {
-  const sorted = [...actors].sort((a, b) => b.name.length - a.name.length);
+  type InlineTarget =
+    | { readonly token: string; readonly compactToken: string; readonly members: readonly WorldActorSpec[] };
+  const inlineTargets: InlineTarget[] = [
+    ...actors.map((actor) => {
+      const lowerName = actor.name.toLowerCase();
+      return {
+        token: lowerName,
+        compactToken: lowerName.replace(/\s+/g, ""),
+        members: [actor],
+      };
+    }),
+    ...sharedGroups.map((group) => {
+      const lowerLabel = group.label.toLowerCase();
+      return {
+        token: lowerLabel,
+        compactToken: lowerLabel.replace(/\s+/g, ""),
+        members: group.members,
+      };
+    }),
+  ].sort((a, b) => b.token.length - a.token.length);
   const commodores = actors.filter((a) => a.role === "commodore" && Boolean(a.commodoreId));
   const found: WorldActorSpec[] = [];
   const seen = new Set<string>();
@@ -904,25 +1011,25 @@ function extractInlineMentions(
       }
     }
 
-    for (const actor of sorted) {
-      const lowerName = actor.name.toLowerCase();
-      const compactName = lowerName.replace(/\s+/g, "");
+    for (const target of inlineTargets) {
       let consumedLen = 0;
-      if (lowerAfter.startsWith(lowerName)) {
-        const nextChar = afterAt[actor.name.length];
+      if (lowerAfter.startsWith(target.token)) {
+        const nextChar = afterAt[target.token.length];
         if (nextChar === undefined || /\s/.test(nextChar)) {
-          consumedLen = actor.name.length;
+          consumedLen = target.token.length;
         }
-      } else if (compactName !== lowerName && lowerAfter.startsWith(compactName)) {
-        const nextChar = afterAt[compactName.length];
+      } else if (target.compactToken !== target.token && lowerAfter.startsWith(target.compactToken)) {
+        const nextChar = afterAt[target.compactToken.length];
         if (nextChar === undefined || /\s/.test(nextChar)) {
-          consumedLen = compactName.length;
+          consumedLen = target.compactToken.length;
         }
       }
       if (consumedLen > 0) {
-        if (!seen.has(actor.id)) {
-          seen.add(actor.id);
-          found.push(actor);
+        for (const member of target.members) {
+          if (!seen.has(member.id)) {
+            seen.add(member.id);
+            found.push(member);
+          }
         }
         remaining = afterAt.slice(consumedLen).trimStart();
         progress = true;
@@ -949,6 +1056,7 @@ interface WorldChatComposerHandle {
 
 interface WorldChatComposerProps {
   readonly actors: readonly WorldActorSpec[];
+  readonly sharedTheaters?: readonly WorldUniqueTheaterEntry[] | undefined;
   readonly nearActor: WorldActorSpec | null;
   readonly chatActive: boolean;
   readonly pendingChatMention: ReturnType<typeof useWorldStore>["pendingChatMention"];
@@ -966,6 +1074,7 @@ interface WorldChatComposerProps {
  */
 const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComposerProps>(function WorldChatComposer({
   actors,
+  sharedTheaters,
   nearActor,
   chatActive,
   pendingChatMention,
@@ -979,6 +1088,7 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
 }, ref) {
   const [mentionIds, setMentionIds] = useState<readonly string[]>([]);
   const [mentionIndex, setMentionIndex] = useState(0);
+  const [mentionScope, setMentionScope] = useState<MentionScope>("all");
   const [mentionDismissedAt, setMentionDismissedAt] = useState<string | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
   const [slashDismissedAt, setSlashDismissedAt] = useState<string | null>(null);
@@ -986,6 +1096,7 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
   const [sending, setSending] = useState(false);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const activeMentionItemRef = useRef<HTMLButtonElement | null>(null);
   const sentHistoryRef = useRef<string[]>([]);
   const historyCursorRef = useRef(-1);
   const historySavedDraftRef = useRef("");
@@ -1014,6 +1125,7 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
     },
     resetPopovers() {
       setMentionDismissedAt(null);
+      setMentionScope("all");
       setSlashDismissedAt(null);
     },
     addReplyMention(actorId: string) {
@@ -1065,14 +1177,58 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
   );
   const broadcastMentionActive = mentionIds.includes(MENTION_ALL_ID) && commodoreActors.length > 0;
 
-  // 사라진 캐릭터가 멘션 칩에 남아 있지 않도록 정리한다.
-  const mentionedActors = useMemo(
-    () => mentionIds
-      .filter((id) => id !== MENTION_ALL_ID)
-      .map((id) => actors.find((a) => a.id === id))
-      .filter((a): a is WorldActorSpec => a !== undefined),
-    [actors, mentionIds],
-  );
+  // 상황실 `@all`과 동일한 `sharedTheaters` 집계를 재사용해 2명 이상 공동 담당 공유 구역 묶음을 구성한다.
+  const sharedGroups = useMemo<readonly SharedMentionGroup[]>(() => {
+    if (!sharedTheaters || sharedTheaters.length === 0) return [];
+    const commodoreById = new Map<string, WorldActorSpec>();
+    for (const actor of commodoreActors) {
+      if (actor.commodoreId) commodoreById.set(actor.commodoreId, actor);
+    }
+    const groups: SharedMentionGroup[] = [];
+    for (const theater of sharedTheaters) {
+      const members: WorldActorSpec[] = [];
+      const seenMemberIds = new Set<string>();
+      for (const owner of theater.owners) {
+        const actor = commodoreById.get(owner.commodoreId);
+        if (!actor || seenMemberIds.has(actor.id)) continue;
+        seenMemberIds.add(actor.id);
+        members.push(actor);
+      }
+      if (members.length < 2) continue;
+      groups.push({
+        id: `${MENTION_SHARED_PREFIX}${theater.theaterId}`,
+        theaterId: theater.theaterId,
+        label: theater.label,
+        tone: theater.tone,
+        members,
+        memberNames: members.map((m) => m.name).join(" · "),
+        status: resolveMentionSharedStatus(theater, members),
+      });
+    }
+    return groups;
+  }, [commodoreActors, sharedTheaters]);
+
+  const sharedGroupById = useMemo(() => {
+    const map = new Map<string, SharedMentionGroup>();
+    for (const group of sharedGroups) map.set(group.id, group);
+    return map;
+  }, [sharedGroups]);
+
+  // 사라진 캐릭터·공유 구역이 멘션 칩에 남아 있지 않도록 삽입 순서를 유지하며 정리한다.
+  const selectedMentionTokens = useMemo<readonly SelectedMentionToken[]>(() => {
+    const tokens: SelectedMentionToken[] = [];
+    for (const id of mentionIds) {
+      if (id === MENTION_ALL_ID) continue;
+      if (id.startsWith(MENTION_SHARED_PREFIX)) {
+        const group = sharedGroupById.get(id);
+        if (group) tokens.push({ kind: "shared", id, group });
+      } else {
+        const actor = actors.find((a) => a.id === id);
+        if (actor) tokens.push({ kind: "actor", id, actor });
+      }
+    }
+    return tokens;
+  }, [actors, mentionIds, sharedGroupById]);
 
   const slashParsed = useMemo(
     () => (onExecuteSlashCommand && mentionIds.length === 0 ? parseSlashDraft(draft) : null),
@@ -1102,36 +1258,93 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
   const trailingToken = useMemo(() => findTrailingMentionToken(draft), [draft]);
   const mentionOpen = !slashOpen && trailingToken !== null && mentionDismissedAt !== draft;
 
-  const mentionCandidates = useMemo<readonly MentionCandidate[]>(() => {
+  useEffect(() => {
+    if (!mentionOpen) {
+      setMentionScope("all");
+    }
+  }, [mentionOpen]);
+
+  const matchedActorCandidates = useMemo<readonly Extract<MentionCandidate, { kind: "actor" }>[]>(() => {
     if (!mentionOpen || !trailingToken) return [];
-    const list: MentionCandidate[] = [];
+    const list: Extract<MentionCandidate, { kind: "actor" }>[] = [];
     for (const actor of actors) {
       if (mentionIds.includes(actor.id)) continue;
       if (broadcastMentionActive && actor.role === "commodore" && actor.commodoreId) continue;
       if (!matchesActorQuery(actor, trailingToken.query, t)) continue;
-      list.push({ kind: "actor", id: actor.id, actor });
+      list.push({ kind: "actor", id: actor.id, actor, status: resolveMentionActorStatus(actor) });
     }
+    return list;
+  }, [actors, broadcastMentionActive, mentionIds, mentionOpen, t, trailingToken]);
+
+  const matchedSharedCandidates = useMemo<readonly Extract<MentionCandidate, { kind: "shared" }>[]>(() => {
+    if (!mentionOpen || !trailingToken || sharedGroups.length === 0) return [];
+    const list: Extract<MentionCandidate, { kind: "shared" }>[] = [];
+    for (const group of sharedGroups) {
+      if (mentionIds.includes(group.id)) continue;
+      if (broadcastMentionActive) continue;
+      if (!matchesSharedGroupQuery(group, trailingToken.query)) continue;
+      list.push({ kind: "shared", id: group.id, group });
+    }
+    return list;
+  }, [broadcastMentionActive, mentionIds, mentionOpen, sharedGroups, trailingToken]);
+
+  const matchedBroadcastCandidate = useMemo<Extract<MentionCandidate, { kind: "broadcast" }> | null>(() => {
+    if (!mentionOpen || !trailingToken) return null;
     if (
       commodoreActors.length >= 2
       && !mentionIds.includes(MENTION_ALL_ID)
       && matchesBroadcastQuery(trailingToken.query)
     ) {
-      list.push({ kind: "broadcast", id: MENTION_ALL_ID, count: commodoreActors.length });
+      return { kind: "broadcast", id: MENTION_ALL_ID, count: commodoreActors.length };
+    }
+    return null;
+  }, [commodoreActors.length, mentionIds, mentionOpen, trailingToken]);
+
+  const effectiveMentionScope: MentionScope = sharedGroups.length > 0 ? mentionScope : "all";
+
+  const mentionCandidates = useMemo<readonly MentionCandidate[]>(() => {
+    if (!mentionOpen || !trailingToken) return [];
+    const list: MentionCandidate[] = [];
+    if (effectiveMentionScope !== "shared") {
+      list.push(...matchedActorCandidates);
+    }
+    if (effectiveMentionScope !== "actors") {
+      list.push(...matchedSharedCandidates);
+    }
+    if (effectiveMentionScope !== "shared" && matchedBroadcastCandidate) {
+      list.push(matchedBroadcastCandidate);
     }
     return list;
-  }, [actors, broadcastMentionActive, commodoreActors.length, mentionIds, mentionOpen, t, trailingToken]);
+  }, [
+    effectiveMentionScope,
+    matchedActorCandidates,
+    matchedBroadcastCandidate,
+    matchedSharedCandidates,
+    mentionOpen,
+    trailingToken,
+  ]);
 
   useEffect(() => {
     setMentionIndex(0);
-  }, [trailingToken?.query, mentionCandidates.length]);
+  }, [trailingToken?.query, effectiveMentionScope, mentionCandidates.length]);
 
   const activeMentionIndex = mentionCandidates.length > 0
     ? Math.min(mentionIndex, mentionCandidates.length - 1)
     : 0;
 
+  useEffect(() => {
+    if (!chatActive || !mentionOpen) return;
+    activeMentionItemRef.current?.scrollIntoView({ block: "nearest" });
+  }, [activeMentionIndex, chatActive, mentionOpen]);
+
   const commitMentionCandidate = (candidate: MentionCandidate) => {
     if (candidate.kind === "broadcast") {
       setMentionIds([MENTION_ALL_ID]);
+    } else if (candidate.kind === "shared") {
+      setMentionIds((prev) => {
+        const cleaned = prev.filter((id) => id !== MENTION_ALL_ID);
+        return cleaned.includes(candidate.id) ? cleaned : [...cleaned, candidate.id];
+      });
     } else {
       setMentionIds((prev) => {
         const cleaned = prev.filter((id) => id !== MENTION_ALL_ID);
@@ -1193,12 +1406,27 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
       return;
     }
 
-    const inline = extractInlineMentions(raw, actors);
-    const recipients: WorldActorSpec[] = broadcastMentionActive
-      ? [...commodoreActors]
-      : [...mentionedActors];
+    const inline = extractInlineMentions(raw, actors, sharedGroups);
+    const recipients: WorldActorSpec[] = [];
+    const recipientIds = new Set<string>();
+    const addRecipient = (actor: WorldActorSpec) => {
+      if (recipientIds.has(actor.id)) return;
+      recipientIds.add(actor.id);
+      recipients.push(actor);
+    };
+    if (broadcastMentionActive) {
+      for (const cmd of commodoreActors) addRecipient(cmd);
+    } else {
+      for (const token of selectedMentionTokens) {
+        if (token.kind === "shared") {
+          for (const member of token.group.members) addRecipient(member);
+        } else {
+          addRecipient(token.actor);
+        }
+      }
+    }
     for (const candidate of inline.matched) {
-      if (!recipients.some((r) => r.id === candidate.id)) recipients.push(candidate);
+      addRecipient(candidate);
     }
     const usedBroadcast = (broadcastMentionActive || inline.isBroadcast) && commodoreActors.length >= 2;
 
@@ -1296,12 +1524,31 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
   if (actors.length === 0) return null;
 
   const quickDirectivesVisible = chatActive && draft.trim().length === 0 && !mentionOpen;
+  const showMentionPopover =
+    chatActive
+    && mentionOpen
+    && (mentionCandidates.length > 0 || (effectiveMentionScope !== "all" && sharedGroups.length > 0));
+  const showSectionHeaders =
+    effectiveMentionScope === "all"
+    && matchedActorCandidates.length > 0
+    && matchedSharedCandidates.length > 0;
   const placeholderText = broadcastMentionActive
     ? t("theWorld.chat.inputTargetedPlaceholder", {
         names: t("theWorld.chat.mentionAllChip", { count: commodoreActors.length }),
       })
-    : mentionedActors.length > 0
-      ? t("theWorld.chat.inputTargetedPlaceholder", { names: mentionedActors.map((a) => a.name).join(", ") })
+    : selectedMentionTokens.length > 0
+      ? t("theWorld.chat.inputTargetedPlaceholder", {
+          names: selectedMentionTokens
+            .map((token) => (
+              token.kind === "shared"
+                ? t("theWorld.chat.mentionSharedTargetLabel", {
+                    name: token.group.label,
+                    count: token.group.members.length,
+                  })
+                : token.actor.name
+            ))
+            .join(", "),
+        })
       : nearActor
         ? t("theWorld.chat.inputNearPlaceholder", { name: nearActor.name })
         : t("theWorld.chat.inputPlaceholder");
@@ -1353,87 +1600,216 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
         </div>
       ) : null}
 
-      {/* `@` 멘션 자동완성 다크 크리스탈 팝오버 */}
-      {chatActive && mentionOpen && mentionCandidates.length > 0 ? (
+      {/* `@` 멘션 자동완성 팝오버 (사령관 실시간 상태 점 + 공유 구역 묶음 + 전체 사령관) */}
+      {showMentionPopover ? (
         <div
           className="the-world-chat-mention-popover"
           role="listbox"
           aria-label={t("theWorld.chat.mentionListAria")}
         >
           <div className="the-world-crest" aria-hidden="true" />
-          <div className="the-world-chat-mention-list">
-            {mentionCandidates.map((candidate, idx) => {
-              const active = idx === activeMentionIndex;
-              if (candidate.kind === "broadcast") {
+          {sharedGroups.length > 0 ? (
+            <div
+              className="the-world-chat-mention-scope-bar"
+              role="group"
+              aria-label={t("theWorld.chat.mentionScopeAria")}
+            >
+              {([
+                {
+                  id: "all" as const,
+                  label: t("theWorld.chat.mentionScopeAll"),
+                  count: matchedActorCandidates.length + matchedSharedCandidates.length,
+                },
+                {
+                  id: "actors" as const,
+                  label: t("theWorld.chat.mentionScopeActors"),
+                  count: matchedActorCandidates.length,
+                },
+                {
+                  id: "shared" as const,
+                  label: t("theWorld.chat.mentionScopeShared"),
+                  count: matchedSharedCandidates.length,
+                },
+              ]).map((scope) => {
+                const active = effectiveMentionScope === scope.id;
                 return (
-                  <Fragment key={candidate.id}>
-                    {idx > 0 ? (
-                      <div className="the-world-chat-mention-divider" role="separator" />
+                  <button
+                    key={scope.id}
+                    type="button"
+                    className={`the-world-chat-mention-scope-btn${active ? " is-active" : ""}`}
+                    data-mention-scope={scope.id}
+                    aria-pressed={active}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      setMentionScope(scope.id);
+                    }}
+                  >
+                    <span>{scope.label}</span>
+                    <span className="the-world-chat-mention-scope-count">{scope.count}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+          <div className="the-world-chat-mention-list">
+            {mentionCandidates.length === 0 ? (
+              <div className="the-world-chat-mention-empty">
+                {t("theWorld.chat.mentionEmpty", { query: trailingToken?.query.trim() ?? "" })}
+              </div>
+            ) : (
+              mentionCandidates.map((candidate, idx) => {
+                const active = idx === activeMentionIndex;
+                const prevCandidate = idx > 0 ? mentionCandidates[idx - 1] : null;
+                if (candidate.kind === "broadcast") {
+                  return (
+                    <Fragment key={candidate.id}>
+                      {idx > 0 ? (
+                        <div className="the-world-chat-mention-divider" role="separator" />
+                      ) : null}
+                      <button
+                        ref={active ? activeMentionItemRef : undefined}
+                        type="button"
+                        role="option"
+                        aria-selected={active}
+                        data-mention-kind="broadcast"
+                        className={`the-world-chat-mention-item is-broadcast${active ? " is-active" : ""}`}
+                        onMouseEnter={() => setMentionIndex(idx)}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          commitMentionCandidate(candidate);
+                        }}
+                      >
+                        <span className="the-world-chat-mention-all-badge" aria-hidden="true">
+                          <WorldIcon name="rally" size={12} tone="amber" />
+                        </span>
+                        <span className="the-world-chat-mention-name">
+                          {t("theWorld.chat.mentionAllLabel")}
+                        </span>
+                        <span className="the-world-chat-mention-caution-badge">
+                          {t("theWorld.chat.mentionAllCautionBadge")}
+                        </span>
+                        <span className="the-world-chat-mention-role is-broadcast">
+                          {t("theWorld.chat.mentionAllRole", { count: candidate.count })}
+                        </span>
+                      </button>
+                    </Fragment>
+                  );
+                }
+                if (candidate.kind === "shared") {
+                  const { group } = candidate;
+                  const showSharedHeading = showSectionHeaders && prevCandidate?.kind !== "shared";
+                  const statusLabel = resolveMentionStatusLabel(group.status, t);
+                  return (
+                    <Fragment key={group.id}>
+                      {showSharedHeading ? (
+                        <>
+                          {idx > 0 ? (
+                            <div className="the-world-chat-mention-divider" role="separator" />
+                          ) : null}
+                          <div className="the-world-chat-mention-section-head">
+                            {t("theWorld.chat.mentionSectionShared")}
+                          </div>
+                        </>
+                      ) : null}
+                      <button
+                        ref={active ? activeMentionItemRef : undefined}
+                        type="button"
+                        role="option"
+                        aria-selected={active}
+                        data-mention-kind="shared"
+                        data-shared-theater-id={group.theaterId}
+                        data-status={group.status}
+                        title={`@${group.label} · ${group.memberNames}`}
+                        className={`the-world-chat-mention-item is-shared${active ? " is-active" : ""}`}
+                        onMouseEnter={() => setMentionIndex(idx)}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          commitMentionCandidate(candidate);
+                        }}
+                      >
+                        <span className="the-world-chat-mention-shared-badge" data-tone={group.tone} aria-hidden="true">
+                          <span className="the-world-tone-dot" data-tone={group.tone} />
+                        </span>
+                        <span className="the-world-chat-mention-name">
+                          @{group.label}
+                          <span className="the-world-chat-mention-context"> · {group.memberNames}</span>
+                        </span>
+                        {group.status !== "idle" ? (
+                          <span
+                            className={`the-world-chat-mention-status-dot is-${group.status}`}
+                            title={statusLabel}
+                            aria-label={statusLabel}
+                          />
+                        ) : null}
+                        <span className="the-world-chat-mention-role is-shared">
+                          {t("theWorld.chat.mentionSharedCount", { count: group.members.length })}
+                        </span>
+                      </button>
+                    </Fragment>
+                  );
+                }
+                const { actor, status } = candidate;
+                const showActorsHeading = showSectionHeaders && idx === 0;
+                const objectiveTitle = extractCommanderObjectiveTitle(actor, t);
+                const statusLabel = resolveMentionStatusLabel(status, t);
+                const displayLabel = objectiveTitle
+                  ? `${actor.name} · ${objectiveTitle} (${statusLabel})`
+                  : `${actor.name} (${statusLabel})`;
+                return (
+                  <Fragment key={actor.id}>
+                    {showActorsHeading ? (
+                      <div className="the-world-chat-mention-section-head">
+                        {t("theWorld.chat.mentionSectionActors")}
+                      </div>
                     ) : null}
                     <button
+                      ref={active ? activeMentionItemRef : undefined}
                       type="button"
                       role="option"
                       aria-selected={active}
-                      className={`the-world-chat-mention-item is-broadcast${active ? " is-active" : ""}`}
+                      data-mention-kind="actor"
+                      data-actor-id={actor.id}
+                      data-status={status}
+                      title={displayLabel}
+                      className={`the-world-chat-mention-item${active ? " is-active" : ""}`}
                       onMouseEnter={() => setMentionIndex(idx)}
                       onMouseDown={(e) => {
                         e.preventDefault();
                         commitMentionCandidate(candidate);
                       }}
                     >
-                      <span className="the-world-chat-mention-all-badge" aria-hidden="true">
-                        <WorldIcon name="rally" size={12} tone="amber" />
-                      </span>
+                      <MongleAvatar
+                        base={actor.baseId}
+                        tone={actor.tone}
+                        role={actor.role}
+                        state={actor.state}
+                        activity={actor.activity}
+                        size={18}
+                        label={actor.name}
+                        decorative
+                      />
+                      <span
+                        className={`the-world-chat-mention-status-dot is-${status}`}
+                        title={statusLabel}
+                        aria-hidden="true"
+                      />
                       <span className="the-world-chat-mention-name">
-                        {t("theWorld.chat.mentionAllLabel")}
+                        {actor.name}
+                        {objectiveTitle ? (
+                          <span className="the-world-chat-mention-context"> · {objectiveTitle}</span>
+                        ) : null}
                       </span>
-                      <span className="the-world-chat-mention-caution-badge">
-                        {t("theWorld.chat.mentionAllCautionBadge")}
-                      </span>
-                      <span className="the-world-chat-mention-role is-broadcast">
-                        {t("theWorld.chat.mentionAllRole", { count: candidate.count })}
-                      </span>
+                      {status !== "idle" ? (
+                        <span className={`the-world-chat-mention-status-tag is-${status}`}>
+                          {statusLabel}
+                        </span>
+                      ) : null}
+                      <span className="the-world-chat-mention-role">{t(ROLE_LABEL_KEY[actor.role])}</span>
                     </button>
                   </Fragment>
                 );
-              }
-              const { actor } = candidate;
-              const objectiveTitle = extractCommanderObjectiveTitle(actor, t);
-              const displayLabel = objectiveTitle ? `${actor.name} · ${objectiveTitle}` : actor.name;
-              return (
-                <button
-                  key={actor.id}
-                  type="button"
-                  role="option"
-                  aria-selected={active}
-                  title={displayLabel}
-                  className={`the-world-chat-mention-item${active ? " is-active" : ""}`}
-                  onMouseEnter={() => setMentionIndex(idx)}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    commitMentionCandidate(candidate);
-                  }}
-                >
-                  <MongleAvatar
-                    base={actor.baseId}
-                    tone={actor.tone}
-                    role={actor.role}
-                    state={actor.state}
-                    activity={actor.activity}
-                    size={18}
-                    label={actor.name}
-                    decorative
-                  />
-                  <span className="the-world-chat-mention-name">
-                    {actor.name}
-                    {objectiveTitle ? (
-                      <span className="the-world-chat-mention-context"> · {objectiveTitle}</span>
-                    ) : null}
-                  </span>
-                  <span className="the-world-chat-mention-role">{t(ROLE_LABEL_KEY[actor.role])}</span>
-                </button>
-              );
-            })}
+              })
+            )}
           </div>
         </div>
       ) : null}
@@ -1492,7 +1868,35 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
               </button>
             </span>
           ) : null}
-          {mentionedActors.map((actor) => {
+          {selectedMentionTokens.map((token) => {
+            if (token.kind === "shared") {
+              const { group } = token;
+              return (
+                <span
+                  key={group.id}
+                  className="the-world-chat-mention-chip is-shared"
+                  data-tone={group.tone}
+                  data-shared-theater-id={group.theaterId}
+                  title={`@${group.label} (${group.memberNames})`}
+                >
+                  <WorldIcon name="crew" size={11} tone="inherit" />
+                  <span className="the-world-chat-mention-chip-label">@{group.label}</span>
+                  <span className="the-world-chat-mention-chip-count">
+                    {t("theWorld.chat.mentionSharedCount", { count: group.members.length })}
+                  </span>
+                  <button
+                    type="button"
+                    tabIndex={chatActive ? 0 : -1}
+                    className="the-world-chat-mention-chip-x"
+                    aria-label={t("theWorld.chat.mentionRemoveAria", { name: group.label })}
+                    onClick={() => setMentionIds((prev) => prev.filter((id) => id !== group.id))}
+                  >
+                    <WorldIcon name="close" size={10} />
+                  </button>
+                </span>
+              );
+            }
+            const { actor } = token;
             const objectiveTitle = extractCommanderObjectiveTitle(actor, t);
             const chipLabel = objectiveTitle ? `${actor.name} · ${objectiveTitle}` : actor.name;
             return (
@@ -1589,6 +1993,11 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
                   setMentionDismissedAt(draft);
                   return;
                 }
+              } else if (showMentionPopover && !composing && e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                setMentionDismissedAt(draft);
+                return;
               }
               if (!composing && e.key === "ArrowUp") {
                 const history = sentHistoryRef.current;
@@ -1670,17 +2079,21 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
  */
 export const WorldChatLog = memo(function WorldChatLog({
   actors,
+  sharedTheaters,
   feed: feedProp,
   deps,
   hidden = false,
   onStatusBanner,
+  onFocusActor,
   onExecuteSlashCommand,
 }: {
   readonly actors: readonly WorldActorSpec[];
+  readonly sharedTheaters?: readonly WorldUniqueTheaterEntry[] | undefined;
   readonly feed?: readonly WorldChatFeedEntry[] | undefined;
   readonly deps: TheWorldClientDeps;
   readonly hidden?: boolean | undefined;
   readonly onStatusBanner: (msg: string) => void;
+  readonly onFocusActor?: ((actorId: string) => void) | undefined;
   readonly onExecuteSlashCommand?: ((command: string, arg: string) => boolean) | undefined;
 }) {
   const store = useWorldStore();
@@ -2021,9 +2434,13 @@ export const WorldChatLog = memo(function WorldChatLog({
 
   const handleFocusActor = useCallback((actorId: string) => {
     if (!actorsRef.current.some((a) => a.id === actorId)) return;
+    if (onFocusActor) {
+      onFocusActor(actorId);
+      return;
+    }
     requestApproachActor(actorId);
     openActorDialogue(actorId);
-  }, []);
+  }, [onFocusActor]);
 
   const handleQuickReply = useCallback((actorId: string) => {
     composerRef.current?.addReplyMention(actorId);
@@ -2664,6 +3081,7 @@ export const WorldChatLog = memo(function WorldChatLog({
               <WorldChatComposer
                 ref={composerRef}
                 actors={actors}
+                sharedTheaters={sharedTheaters}
                 nearActor={nearActor}
                 chatActive={chatActive}
                 pendingChatMention={store.pendingChatMention}

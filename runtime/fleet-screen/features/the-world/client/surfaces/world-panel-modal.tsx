@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
@@ -20,6 +21,7 @@ import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
 import {
   addCompanionActorId,
   closeActorInteraction,
+  closeAllHudPopovers,
   exitTheWorld,
   openActorPanel,
   removeCompanionActorId,
@@ -29,6 +31,7 @@ import {
 import {
   formatCommodoreStatusLabel,
   resolveCommodoreStatusFromActor,
+  type ResolvedCommodoreStatus,
 } from "../../shared/commodore-status-projection.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
 import { blurStrandedHudControl } from "./use-world-shortcuts.js";
@@ -46,6 +49,22 @@ const STATE_LABEL_KEY: Record<WorldActorSpec["state"], TheWorldMessageKey> = {
   ended: "theWorld.state.ended",
   error: "theWorld.state.error",
 };
+
+type DrawerStatusKind = "attention" | "working" | "error" | "idle";
+type JumpFilterKind = "all" | "attention" | "working";
+
+function resolveDrawerStatusKind(status: ResolvedCommodoreStatus): DrawerStatusKind {
+  if (status.kind === "decision") return "attention";
+  if (status.kind === "running" || status.kind === "queued") return "working";
+  if (status.kind === "error") return "error";
+  return "idle";
+}
+
+function formatJumpDistrictSummary(labels: readonly string[] | undefined): string {
+  if (!labels || labels.length === 0) return "";
+  if (labels.length <= 2) return labels.join(" · ");
+  return `${labels[0]} · ${labels[1]} +${labels.length - 2}`;
+}
 
 interface DrawerTabSpec {
   readonly id: WorldActorPanelMode;
@@ -67,6 +86,77 @@ const OBJECTIVE_ACTOR_TABS: readonly DrawerTabSpec[] = [
   { id: "info", icon: "crew", tone: "cerulean", labelKey: "theWorld.drawer.tabCrew" },
 ];
 
+const DRAWER_DRAFT_FIELD_SELECTOR =
+  'textarea:not([disabled]):not([readonly]), input:not([disabled]):not([readonly]):not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="file"]):not([type="search"]), [contenteditable="true"], [contenteditable=""]';
+
+function findVisibleDrawerDraftField(drawer: HTMLElement | null): HTMLElement | null {
+  if (!drawer) return null;
+  const fields = drawer.querySelectorAll<HTMLElement>(DRAWER_DRAFT_FIELD_SELECTOR);
+  for (const el of fields) {
+    if (el.dataset.worldDraftClean === "true") continue;
+    if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
+      if (el.value.trim().length > 0) return el;
+    } else if (el.isContentEditable) {
+      const text = (el.textContent ?? "").replace(/\u200b/g, "").trim();
+      if (text.length > 0) return el;
+    }
+  }
+  return null;
+}
+
+function focusRevealedDrawerComposer(root: ParentNode | null): void {
+  const revealedDrawer = root?.querySelector<HTMLElement>(".the-world-drawer") ?? null;
+  if (!revealedDrawer) return;
+  const target =
+    findVisibleDrawerDraftField(revealedDrawer)
+    ?? revealedDrawer.querySelector<HTMLElement>(
+      '.objectives-commodore-composer-input, [contenteditable="true"], textarea:not([disabled]):not([readonly])',
+    );
+  target?.focus({ preventScroll: false });
+}
+
+/**
+ * 사령관 드로어의 미전송 초안(현재 탭 입력 또는 대화 탭에 숨어 있는 초안)을 보호한다.
+ *
+ * - 현재 탭에 작성 중인 입력이 있으면 초점을 옮기고 전환/닫기를 막는다.
+ * - 비대화 탭(`설정`·`목표`·`프로필`)에서 숨은 대화 초안이 막는 경우, 즉시 `대화` 탭으로 전환하고
+ *   컴포저에 초점을 맞춰 사람이 원인을 바로 확인·처리할 수 있게 한다(초안은 유지).
+ */
+export function guardDrawerDraft(
+  anchor: HTMLElement | null,
+  onStatusBanner: ((msg: string) => void) | undefined,
+  t: ReturnType<typeof getWorldT>,
+): boolean {
+  const root = anchor?.closest(".the-world-root") ?? anchor?.ownerDocument ?? null;
+  const drawer = root?.querySelector<HTMLElement>(".the-world-drawer") ?? null;
+  if (!drawer) return true;
+
+  const visibleField = findVisibleDrawerDraftField(drawer);
+  if (visibleField) {
+    visibleField.focus({ preventScroll: false });
+    onStatusBanner?.(t("theWorld.hud.draftProtectedToast"));
+    return false;
+  }
+
+  if (drawer.dataset.visibleChatDraft === "true") {
+    focusRevealedDrawerComposer(root);
+    onStatusBanner?.(t("theWorld.hud.draftProtectedToast"));
+    return false;
+  }
+
+  const hiddenDraftActorId = drawer.dataset.hiddenChatDraft;
+  if (hiddenDraftActorId) {
+    openActorPanel(hiddenDraftActorId, "chat", null);
+    window.requestAnimationFrame(() => {
+      focusRevealedDrawerComposer(root);
+    });
+    onStatusBanner?.(t("theWorld.hud.hiddenDraftSwitchedToast"));
+    return false;
+  }
+
+  return true;
+}
+
 export interface WorldPanelModalProps {
   readonly actor: WorldActorSpec;
   readonly actors?: readonly WorldActorSpec[] | undefined;
@@ -76,6 +166,7 @@ export interface WorldPanelModalProps {
   readonly districts?: readonly WorldDistrictSpec[] | undefined;
   readonly onSwitchActor?: ((actor: WorldActorSpec, mode: WorldActorPanelMode) => void) | undefined;
   readonly onJumpToDistrict?: ((theaterId: string) => void) | undefined;
+  readonly onOpenRoutineBoard?: ((commodoreId: string) => void) | undefined;
   readonly onStatusBanner?: ((msg: string) => void) | undefined;
 }
 
@@ -94,13 +185,23 @@ export const WorldPanelModal = memo(function WorldPanelModal({
   districts,
   onSwitchActor,
   onJumpToDistrict,
-  onStatusBanner: _onStatusBanner,
+  onOpenRoutineBoard,
+  onStatusBanner,
 }: WorldPanelModalProps) {
-  const t = getWorldT(deps.commodore.language());
+  const locale = deps.commodore.language();
+  const t = getWorldT(locale);
   const store = useWorldStore();
   const isCompanion = store.companionActorIds.includes(actor.id);
   const [subObjectiveTab, setSubObjectiveTab] = useState<"live" | "goal" | "crew">("live");
+  const [jumpPickerOpen, setJumpPickerOpen] = useState(false);
+  const [jumpQuery, setJumpQuery] = useState("");
+  const [jumpFilter, setJumpFilter] = useState<JumpFilterKind>("all");
+  const [jumpActiveIndex, setJumpActiveIndex] = useState(0);
   const drawerRef = useRef<HTMLElement | null>(null);
+  const jumpPopoverRef = useRef<HTMLDivElement | null>(null);
+  const jumpSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const jumpTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const nameTriggerRef = useRef<HTMLButtonElement | null>(null);
   const drawerResize = useWorldDrawerResize(drawerRef);
 
   useEffect(() => {
@@ -108,6 +209,10 @@ export const WorldPanelModal = memo(function WorldPanelModal({
   }, [inspectedObjectiveId]);
 
   const handleCloseDrawer = () => {
+    setJumpPickerOpen(false);
+    if (!guardDrawerDraft(drawerRef.current, onStatusBanner, t)) {
+      return;
+    }
     const worldRoot = drawerRef.current?.closest<HTMLElement>(".the-world-root") ?? null;
     closeActorInteraction();
     blurStrandedHudControl(worldRoot);
@@ -143,12 +248,132 @@ export const WorldPanelModal = memo(function WorldPanelModal({
   );
   const isCommodore = actor.role === "commodore" && Boolean(actor.commodoreId);
   const showQuickSwitch = isCommodore && commodoreActors.length >= 2;
+  const currentCommodoreIndex = useMemo(
+    () => (showQuickSwitch ? commodoreActors.findIndex((a) => a.id === actor.id) : -1),
+    [actor.id, commodoreActors, showQuickSwitch],
+  );
+  const hasHudPopoverOpen =
+    store.toolsMenuOpen
+    || store.weatherPopoverOpen
+    || store.quickJumpOpen
+    || store.debugPopoverOpen
+    || store.emoteWheelOpen;
+
+  useEffect(() => {
+    if (!jumpPickerOpen) return;
+    if (hasHudPopoverOpen || drawerResize.isResizing || !showQuickSwitch) {
+      setJumpPickerOpen(false);
+    }
+  }, [drawerResize.isResizing, hasHudPopoverOpen, jumpPickerOpen, showQuickSwitch]);
+
+  useEffect(() => {
+    if (!jumpPickerOpen) return undefined;
+    const rafId = window.requestAnimationFrame(() => {
+      jumpSearchInputRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [jumpPickerOpen]);
+
+  usePopupDismiss({
+    open: jumpPickerOpen,
+    surfaceRef: jumpPopoverRef,
+    anchorRefs: [jumpTriggerRef, nameTriggerRef],
+    dismissOnOutsidePointer: true,
+    outsidePolicy: "topmost",
+    onDismiss: (reason) => {
+      if (reason === "escape" && jumpQuery.length > 0) {
+        setJumpQuery("");
+        jumpSearchInputRef.current?.focus();
+        return;
+      }
+      setJumpPickerOpen(false);
+    },
+  });
+
+  const handleToggleJumpPicker = useCallback(() => {
+    if (!showQuickSwitch) return;
+    if (jumpPickerOpen) {
+      setJumpPickerOpen(false);
+      return;
+    }
+    closeAllHudPopovers();
+    setJumpQuery("");
+    setJumpFilter("all");
+    setJumpActiveIndex(currentCommodoreIndex >= 0 ? currentCommodoreIndex : 0);
+    setJumpPickerOpen(true);
+  }, [currentCommodoreIndex, jumpPickerOpen, showQuickSwitch]);
+
+  const handleSelectJumpCommodore = useCallback((target: WorldActorSpec) => {
+    setJumpPickerOpen(false);
+    if (target.id === actor.id) return;
+    playDistrictHover();
+    if (onSwitchActor) onSwitchActor(target, mode);
+    else openActorPanel(target.id, mode, null);
+  }, [actor.id, mode, onSwitchActor]);
+
+  const jumpEntries = useMemo(() => {
+    if (!showQuickSwitch) return [];
+    return commodoreActors.map((item, idx) => {
+      const resolved = resolveCommodoreStatusFromActor(item);
+      const kind = resolveDrawerStatusKind(resolved);
+      const label = formatCommodoreStatusLabel(resolved, locale);
+      const districtSummary = formatJumpDistrictSummary(item.theaterLabels);
+      const searchText = [
+        item.name,
+        item.subtitle,
+        ...(item.theaterLabels ?? []),
+        label,
+      ].join(" ").toLowerCase();
+      return {
+        actor: item,
+        position: idx + 1,
+        statusKind: kind,
+        statusLabel: label,
+        districtSummary,
+        searchText,
+      };
+    });
+  }, [commodoreActors, locale, showQuickSwitch]);
+
+  const jumpFilterCounts = useMemo(() => {
+    let attention = 0;
+    let working = 0;
+    for (const entry of jumpEntries) {
+      if (entry.statusKind === "attention") attention += 1;
+      else if (entry.statusKind === "working") working += 1;
+    }
+    return {
+      all: jumpEntries.length,
+      attention,
+      working,
+    };
+  }, [jumpEntries]);
+
+  const filteredJumpEntries = useMemo(() => {
+    const q = jumpQuery.trim().toLowerCase();
+    return jumpEntries.filter((entry) => {
+      if (jumpFilter === "attention" && entry.statusKind !== "attention") return false;
+      if (jumpFilter === "working" && entry.statusKind !== "working") return false;
+      if (q.length > 0 && !entry.searchText.includes(q)) return false;
+      return true;
+    });
+  }, [jumpEntries, jumpFilter, jumpQuery]);
+
+  useEffect(() => {
+    if (!jumpPickerOpen) return;
+    if (filteredJumpEntries.length === 0) {
+      setJumpActiveIndex(0);
+      return;
+    }
+    setJumpActiveIndex((prev) => Math.min(prev, filteredJumpEntries.length - 1));
+  }, [filteredJumpEntries.length, jumpPickerOpen]);
 
   const handleStepCommodore = useCallback((delta: -1 | 1) => {
     if (!showQuickSwitch) return;
     const idx = commodoreActors.findIndex((a) => a.id === actor.id);
     if (idx < 0) return;
     const next = commodoreActors[(idx + delta + commodoreActors.length) % commodoreActors.length]!;
+    setJumpPickerOpen(false);
     playDistrictHover();
     if (onSwitchActor) onSwitchActor(next, mode);
     else openActorPanel(next.id, mode, null);
@@ -181,15 +406,23 @@ export const WorldPanelModal = memo(function WorldPanelModal({
     ?? (!isCommodore ? (actor.rootObjectiveId ?? actor.objectiveId ?? null) : null);
 
   const isChatMode = mode === "chat" && (!isCommodore || !inspectedObjectiveId);
+  const subscribeChatDraft = useCallback(
+    (listener: () => void) => (
+      isCommodore && actor.commodoreId && deps.subscribeCommodoreChatDraft
+        ? deps.subscribeCommodoreChatDraft(actor.commodoreId, listener)
+        : () => undefined
+    ),
+    [actor.commodoreId, deps, isCommodore],
+  );
+  const readChatDraft = useCallback(
+    () => Boolean(isCommodore && actor.commodoreId && deps.hasCommodoreChatDraft?.(actor.commodoreId)),
+    [actor.commodoreId, deps, isCommodore],
+  );
+  const hasSavedChatDraft = useSyncExternalStore(subscribeChatDraft, readChatDraft, readChatDraft);
+  const hasHiddenChatDraft = !isChatMode && hasSavedChatDraft;
   const commodoreStatus = isCommodore ? resolveCommodoreStatusFromActor(actor) : null;
-  const statusKind = commodoreStatus
-    ? (commodoreStatus.kind === "decision"
-        ? "attention"
-        : commodoreStatus.kind === "running" || commodoreStatus.kind === "queued"
-          ? "working"
-          : commodoreStatus.kind === "error"
-            ? "error"
-            : "idle")
+  const statusKind: DrawerStatusKind = commodoreStatus
+    ? resolveDrawerStatusKind(commodoreStatus)
     : actor.state === "error"
       ? "error"
       : actor.needsAttention
@@ -198,7 +431,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
           ? "working"
           : "idle";
   const statusLabel = commodoreStatus
-    ? formatCommodoreStatusLabel(commodoreStatus, deps.commodore.language())
+    ? formatCommodoreStatusLabel(commodoreStatus, locale)
     : t(STATE_LABEL_KEY[actor.state]);
 
   const tabs = isCommodore ? COMMODORE_TABS : OBJECTIVE_ACTOR_TABS;
@@ -226,8 +459,10 @@ export const WorldPanelModal = memo(function WorldPanelModal({
     <aside
       ref={drawerRef}
       style={drawerResize.drawerStyle}
-      className={`the-world-drawer${isChatMode ? " is-chat-mode" : ""}${drawerResize.hasCustomWidth ? " has-custom-width" : ""}${drawerResize.isResizing ? " is-resizing" : ""}`}
+      className={`the-world-drawer${isChatMode ? " is-chat-mode" : ""}${drawerResize.hasCustomWidth ? " has-custom-width" : ""}${drawerResize.isResizing ? " is-resizing" : ""}${jumpPickerOpen ? " is-jump-picker-open" : ""}`}
       data-tone={actor.tone}
+      data-hidden-chat-draft={hasHiddenChatDraft ? actor.id : undefined}
+      data-visible-chat-draft={isChatMode && hasSavedChatDraft ? "true" : undefined}
       role="dialog"
       aria-label={t("theWorld.drawer.aria", { name: actor.name })}
       onPointerDown={(e) => e.stopPropagation()}
@@ -276,8 +511,34 @@ export const WorldPanelModal = memo(function WorldPanelModal({
           </div>
           <div className="the-world-drawer-identity-meta">
             <div className="the-world-drawer-title-row">
-              <span className="the-world-drawer-name">{actor.name}</span>
-              <span className={`the-world-rpg-status is-${statusKind}`}>
+              {showQuickSwitch && currentCommodoreIndex >= 0 ? (
+                <button
+                  ref={nameTriggerRef}
+                  type="button"
+                  className={`the-world-drawer-name-trigger${jumpPickerOpen ? " is-open" : ""}`}
+                  data-testid="world-drawer-name-jump-trigger"
+                  aria-expanded={jumpPickerOpen}
+                  aria-haspopup="dialog"
+                  aria-label={t("theWorld.drawer.jumpTriggerAria", {
+                    current: currentCommodoreIndex + 1,
+                    total: commodoreActors.length,
+                  })}
+                  title={t("theWorld.drawer.jumpTriggerAria", {
+                    current: currentCommodoreIndex + 1,
+                    total: commodoreActors.length,
+                  })}
+                  onClick={handleToggleJumpPicker}
+                >
+                  <span className="the-world-drawer-name">{actor.name}</span>
+                  <span className="the-world-drawer-name-caret" aria-hidden="true">▾</span>
+                </button>
+              ) : (
+                <span className="the-world-drawer-name">{actor.name}</span>
+              )}
+              <span
+                className={`the-world-rpg-status is-${statusKind}`}
+                data-testid="world-drawer-header-status"
+              >
                 <span className="the-world-rpg-status-dot" aria-hidden="true" />
                 <span>{statusLabel}</span>
               </span>
@@ -308,6 +569,29 @@ export const WorldPanelModal = memo(function WorldPanelModal({
               >
                 <span aria-hidden="true">‹</span>
               </button>
+              {currentCommodoreIndex >= 0 ? (
+                <button
+                  ref={jumpTriggerRef}
+                  type="button"
+                  className={`the-world-drawer-jump-count-btn${jumpPickerOpen ? " is-open" : ""}`}
+                  data-testid="world-drawer-jump-trigger"
+                  aria-expanded={jumpPickerOpen}
+                  aria-haspopup="dialog"
+                  aria-label={t("theWorld.drawer.jumpTriggerAria", {
+                    current: currentCommodoreIndex + 1,
+                    total: commodoreActors.length,
+                  })}
+                  title={t("theWorld.drawer.jumpTriggerAria", {
+                    current: currentCommodoreIndex + 1,
+                    total: commodoreActors.length,
+                  })}
+                  onClick={handleToggleJumpPicker}
+                >
+                  <span className="the-world-drawer-jump-count">
+                    {currentCommodoreIndex + 1}/{commodoreActors.length}
+                  </span>
+                </button>
+              ) : null}
               <button
                 type="button"
                 className="the-world-drawer-switch-btn"
@@ -359,6 +643,163 @@ export const WorldPanelModal = memo(function WorldPanelModal({
             <WorldIcon name="close" size={14} />
           </button>
         </div>
+
+        {/* 사령관 즉시 점프 팝오버 (검색 + 확인 필요·작업 중·전체 상태 필터 + 1클릭 이동) */}
+        {showQuickSwitch && jumpPickerOpen ? (
+          <div
+            ref={jumpPopoverRef}
+            className="the-world-drawer-jump-popover"
+            role="dialog"
+            aria-label={t("theWorld.drawer.jumpPickerAria")}
+            data-testid="world-drawer-jump-popover"
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (event.key === "ArrowDown") {
+                if (filteredJumpEntries.length === 0) return;
+                event.preventDefault();
+                setJumpActiveIndex((prev) => (prev + 1) % filteredJumpEntries.length);
+              } else if (event.key === "ArrowUp") {
+                if (filteredJumpEntries.length === 0) return;
+                event.preventDefault();
+                setJumpActiveIndex((prev) => (prev - 1 + filteredJumpEntries.length) % filteredJumpEntries.length);
+              } else if (event.key === "Enter") {
+                const picked = filteredJumpEntries[jumpActiveIndex];
+                if (!picked) return;
+                event.preventDefault();
+                handleSelectJumpCommodore(picked.actor);
+              }
+            }}
+          >
+            <div className="the-world-drawer-jump-search">
+              <WorldIcon name="inspect" size={13} tone="inherit" />
+              <input
+                ref={jumpSearchInputRef}
+                type="search"
+                className="the-world-drawer-jump-input"
+                data-testid="world-drawer-jump-search"
+                value={jumpQuery}
+                placeholder={t("theWorld.drawer.jumpSearchPlaceholder")}
+                aria-label={t("theWorld.drawer.jumpSearchAria")}
+                onChange={(event) => {
+                  setJumpQuery(event.target.value);
+                  setJumpActiveIndex(0);
+                }}
+              />
+              {jumpQuery.length > 0 ? (
+                <button
+                  type="button"
+                  className="the-world-drawer-jump-clear"
+                  aria-label={t("theWorld.drawer.jumpSearchClearAria")}
+                  onClick={() => {
+                    setJumpQuery("");
+                    setJumpActiveIndex(0);
+                    jumpSearchInputRef.current?.focus();
+                  }}
+                >
+                  <WorldIcon name="close" size={11} />
+                </button>
+              ) : null}
+            </div>
+
+            <div
+              className="the-world-drawer-jump-filters"
+              role="group"
+              aria-label={t("theWorld.drawer.jumpFilterAria")}
+            >
+              {([
+                { id: "all", label: t("theWorld.drawer.jumpFilterAll"), count: jumpFilterCounts.all },
+                { id: "attention", label: t("theWorld.drawer.jumpFilterAttention"), count: jumpFilterCounts.attention },
+                { id: "working", label: t("theWorld.drawer.jumpFilterWorking"), count: jumpFilterCounts.working },
+              ] as const).map((filterItem) => {
+                const active = jumpFilter === filterItem.id;
+                return (
+                  <button
+                    key={filterItem.id}
+                    type="button"
+                    className={`the-world-drawer-jump-filter-btn is-${filterItem.id}${active ? " is-active" : ""}`}
+                    data-testid={`world-drawer-jump-filter-${filterItem.id}`}
+                    aria-pressed={active}
+                    onClick={() => {
+                      setJumpFilter(filterItem.id);
+                      setJumpActiveIndex(0);
+                      jumpSearchInputRef.current?.focus();
+                    }}
+                  >
+                    <span>{filterItem.label}</span>
+                    <span className="the-world-drawer-jump-filter-count">{filterItem.count}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div
+              className="the-world-drawer-jump-list"
+              role="listbox"
+              aria-label={t("theWorld.drawer.jumpPickerAria")}
+              data-testid="world-drawer-jump-list"
+            >
+              {filteredJumpEntries.length === 0 ? (
+                <div className="the-world-drawer-jump-empty" data-testid="world-drawer-jump-empty">
+                  {t("theWorld.drawer.jumpEmpty")}
+                </div>
+              ) : (
+                filteredJumpEntries.map((entry, idx) => {
+                  const isCurrent = entry.actor.id === actor.id;
+                  const isHighlighted = idx === jumpActiveIndex;
+                  return (
+                    <button
+                      key={entry.actor.id}
+                      type="button"
+                      role="option"
+                      aria-selected={isCurrent}
+                      className={`the-world-drawer-jump-item${isCurrent ? " is-current" : ""}${isHighlighted ? " is-highlighted" : ""}${entry.statusKind === "attention" ? " is-attention" : ""}`}
+                      data-testid={`world-drawer-jump-item-${entry.actor.commodoreId ?? entry.actor.id}`}
+                      data-commodore-name={entry.actor.name}
+                      data-status-kind={entry.statusKind}
+                      onMouseEnter={() => setJumpActiveIndex(idx)}
+                      onClick={() => handleSelectJumpCommodore(entry.actor)}
+                    >
+                      <span className="the-world-drawer-jump-idx" aria-hidden="true">
+                        {entry.position}
+                      </span>
+                      <MongleAvatar
+                        base={entry.actor.baseId}
+                        tone={entry.actor.tone}
+                        role={entry.actor.role}
+                        state={entry.actor.state}
+                        activity={entry.actor.activity}
+                        size={22}
+                        label={entry.actor.name}
+                        decorative
+                      />
+                      <span className="the-world-drawer-jump-meta">
+                        <span className="the-world-drawer-jump-name-row">
+                          <span className="the-world-drawer-jump-name">{entry.actor.name}</span>
+                          {isCurrent ? (
+                            <span className="the-world-drawer-jump-current-tag">
+                              {t("theWorld.drawer.jumpCurrentBadge")}
+                            </span>
+                          ) : null}
+                        </span>
+                        {entry.districtSummary ? (
+                          <span className="the-world-drawer-jump-districts">
+                            {entry.districtSummary}
+                          </span>
+                        ) : null}
+                      </span>
+                      {entry.statusKind !== "idle" ? (
+                        <span className={`the-world-rpg-status is-${entry.statusKind} the-world-drawer-jump-status`}>
+                          <span className="the-world-rpg-status-dot" aria-hidden="true" />
+                          <span>{entry.statusLabel}</span>
+                        </span>
+                      ) : null}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        ) : null}
       </header>
 
       {/* 사령관 빠른 전환 스트립 (드로어 닫지 않고 탭 유지 + 카메라 자동 글라이드) */}
@@ -369,13 +810,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
         >
           {commodoreActors.map((item) => {
             const isCurrent = item.id === actor.id;
-            const itemStatus = item.state === "error"
-              ? "error"
-              : item.needsAttention
-                ? "attention"
-                : item.state === "running"
-                  ? "working"
-                  : "idle";
+            const itemStatus = resolveDrawerStatusKind(resolveCommodoreStatusFromActor(item));
             return (
               <button
                 key={item.id}
@@ -417,6 +852,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
           const active = isCommodore
             ? (inspectedObjectiveId ? tab.id === "goals" : mode === tab.id)
             : mode === tab.id;
+          const showHiddenDraftDot = tab.id === "chat" && hasHiddenChatDraft;
           return (
             <button
               key={tab.id}
@@ -424,10 +860,15 @@ export const WorldPanelModal = memo(function WorldPanelModal({
               role="tab"
               aria-selected={active}
               className={`the-world-drawer-tab${active ? " is-active" : ""}`}
+              data-has-draft={showHiddenDraftDot ? "true" : undefined}
+              title={showHiddenDraftDot ? t("theWorld.drawer.tabChatHasDraft") : undefined}
               onClick={() => openActorPanel(actor.id, tab.id, isCommodore ? null : activeObjectiveId)}
             >
               <WorldIcon name={tab.icon} size={13} tone={active ? "inherit" : tab.tone} />
               <span>{t(tab.labelKey)}</span>
+              {showHiddenDraftDot ? (
+                <span className="the-world-drawer-tab-draft-dot" aria-hidden="true" />
+              ) : null}
             </button>
           );
         })}
@@ -468,11 +909,13 @@ export const WorldPanelModal = memo(function WorldPanelModal({
             deps.renderCommodorePanel({
               commodoreId: actor.commodoreId,
               tab: mode,
+              ...(commodoreStatus ? { resolvedStatus: commodoreStatus } : {}),
               onOpenObjective: (objectiveId) => {
                 setSubObjectiveTab("live");
                 setInspectedObjectiveId(objectiveId);
               },
               onRequestRoutine: () => openActorPanel(actor.id, "chat", null),
+              ...(onOpenRoutineBoard ? { onOpenRoutineBoard } : {}),
               ...(onJumpToDistrict ? { onJumpToDistrict } : {}),
               ...(districts ? { districts } : {}),
             })

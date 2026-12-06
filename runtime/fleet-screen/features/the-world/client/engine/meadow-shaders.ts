@@ -137,18 +137,19 @@ void main() {
   vec3 V = normalize(cameraPosition - vWorldPos);
   vec3 L = normalize(uSunDir);
 
-  // 완만한 수심 그라데이션 (낮: 맑은 민트-에메랄드 얕은 물 → 차분한 청록 깊은 물 / 노을: 살구빛 반사 / 밤: 별빛 연못과 어우러지는 맑은 달빛 남청)
+  // 완만한 수심 그라데이션 (낮: 맑은 민트-에메랄드 얕은 물 → 차분한 청록 깊은 물 / 노을: 살구빛 반사 / 밤: 달빛 어둠에 차분히 가라앉는 깊은 남청)
   float sunsetFactor = clamp(1.0 - abs(uNight - 0.38) * 2.8, 0.0, 1.0);
+  float nightWaterT = smoothstep(0.18, 0.92, uNight);
   vec3 dayShallow = vec3(0.32, 0.72, 0.69);
   vec3 dayDeep = vec3(0.14, 0.45, 0.66);
   vec3 sunsetShallow = vec3(0.42, 0.56, 0.62);
   vec3 sunsetDeep = vec3(0.16, 0.29, 0.48);
-  vec3 nightShallow = vec3(0.115, 0.255, 0.415);
-  vec3 nightDeep = vec3(0.056, 0.145, 0.285);
+  vec3 nightShallow = vec3(0.036, 0.092, 0.172);
+  vec3 nightDeep = vec3(0.017, 0.050, 0.110);
 
   float depthT = smoothstep(0.12, 0.94, effShore);
-  vec3 shallowCol = mix(mix(dayShallow, sunsetShallow, sunsetFactor * 0.65), nightShallow, uNight);
-  vec3 deepCol = mix(mix(dayDeep, sunsetDeep, sunsetFactor * 0.65), nightDeep, uNight);
+  vec3 shallowCol = mix(mix(dayShallow, sunsetShallow, sunsetFactor * 0.65), nightShallow, nightWaterT);
+  vec3 deepCol = mix(mix(dayDeep, sunsetDeep, sunsetFactor * 0.65), nightDeep, nightWaterT);
   vec3 waterBody = mix(deepCol, shallowCol, depthT);
 
   // 얕은 수변 아래 비치는 따뜻한 모래톱 & 잔자갈 점묘 블렌딩 (야간엔 수심보다 어두운 달빛 수저로 유지해 회색 역전 방지)
@@ -157,12 +158,12 @@ void main() {
   vec3 sandDay = mix(vec3(0.60, 0.52, 0.38), vec3(0.76, 0.68, 0.52), pebMacro);
   sandDay = mix(sandDay, vec3(0.46, 0.43, 0.36), smoothstep(0.66, 0.90, pebFine) * 0.45);
   vec3 sandSunset = sandDay * vec3(1.02, 0.78, 0.58);
-  vec3 sandNight = sandDay * vec3(0.068, 0.120, 0.215);
-  vec3 bedCol = mix(mix(sandDay, sandSunset, sunsetFactor * 0.58), sandNight, uNight);
+  vec3 sandNight = sandDay * vec3(0.036, 0.070, 0.132);
+  vec3 bedCol = mix(mix(sandDay, sandSunset, sunsetFactor * 0.58), sandNight, nightWaterT);
   float shallowClarity = smoothstep(0.56, 0.98, effShore);
-  vec3 baseCol = mix(waterBody, bedCol, shallowClarity * mix(0.62, 0.22, uNight));
+  vec3 baseCol = mix(waterBody, bedCol, shallowClarity * mix(0.62, 0.22, nightWaterT));
 
-  // 은은한 수중 카우스틱 (낮: 부드러운 햇살 물결 / 밤: 별빛 연못과 톤을 맞춘 달빛 남청 카우스틱)
+  // 은은한 수중 카우스틱 (낮: 부드러운 햇살 물결 / 밤: 과명도 없이 수면 결만 살리는 은은한 달빛 남청 카우스틱)
   vec2 flowUv1 = vWorldPos.xz * 0.58 + vec2(-uTime * 0.28, sin(wx * 0.20) * 0.22);
   vec2 flowUv2 = vWorldPos.xz * 0.94 + vec2(-uTime * 0.19, uTime * 0.12);
   float c1 = 1.0 - smoothstep(0.04, 0.26, voronoiEdge(flowUv1));
@@ -171,7 +172,7 @@ void main() {
 
   vec3 dayCausticCol = mix(vec3(0.76, 0.95, 0.96), vec3(0.96, 0.78, 0.60), sunsetFactor * 0.45);
   vec3 col = mix(baseCol, dayCausticCol, caustics * 0.15 * (1.0 - uNight));
-  col += vec3(0.38, 0.64, 0.92) * caustics * uNight * 0.20;
+  col += vec3(0.18, 0.34, 0.56) * caustics * uNight * 0.085;
 
   // 부드러운 수변 잔물결 & 교각 거품 (두꺼운 흰 띠 대신 반투명 속삭임 톤)
   float waveWobble = sin(wx * 2.1 - uTime * 2.4) * 0.038 + cos(wz * 2.8 + uTime * 1.9) * 0.026;
@@ -179,16 +180,16 @@ void main() {
   float rippleBreak = smoothstep(0.32, 0.78, vnoise(vWorldPos.xz * 1.8 - vec2(uTime * 0.35, 0.0)));
   float shoreWhisper = smoothstep(0.78, 0.93, shorePos) * (1.0 - smoothstep(0.95, 1.08, shorePos)) * (0.45 + 0.55 * rippleBreak);
   float bridgeFoam = bridgeProx * smoothstep(0.28, 0.80, c1 + 0.28 * sin(wz * 4.5 - uTime * 3.2)) * 0.42;
-  float foamMask = clamp(shoreWhisper * 0.36 + bridgeFoam, 0.0, 0.62) * mix(1.0, 0.50, uNight);
-  vec3 foamCol = mix(mix(vec3(0.90, 0.96, 0.97), vec3(0.96, 0.84, 0.74), sunsetFactor * 0.55), vec3(0.36, 0.54, 0.78), uNight * 0.90);
+  float foamMask = clamp(shoreWhisper * 0.36 + bridgeFoam, 0.0, 0.62) * mix(1.0, 0.36, uNight);
+  vec3 foamCol = mix(mix(vec3(0.90, 0.96, 0.97), vec3(0.96, 0.84, 0.74), sunsetFactor * 0.55), vec3(0.15, 0.26, 0.42), uNight * 0.92);
   col = mix(col, foamCol, foamMask);
 
   // 프레넬 하늘 반사 + 은은한 물결 하이라이트
-  float fres = pow(1.0 - max(dot(N, V), 0.0), 3.0) * mix(0.34, 0.32, uNight) * (1.0 - shallowClarity * mix(0.45, 0.24, uNight));
+  float fres = pow(1.0 - max(dot(N, V), 0.0), 3.0) * mix(0.34, 0.22, uNight) * (1.0 - shallowClarity * mix(0.45, 0.24, uNight));
   vec3 skyRefl = mix(
     mix(vec3(0.74, 0.91, 0.98), vec3(0.96, 0.68, 0.50), sunsetFactor * 0.72),
-    vec3(0.14, 0.29, 0.50),
-    uNight
+    vec3(0.052, 0.122, 0.235),
+    nightWaterT
   );
   col = mix(col, skyRefl, fres * (1.0 - foamMask * 0.5));
 
@@ -202,12 +203,12 @@ void main() {
   // 야간 달빛 수면 은은한 반사 경로 + 비주기 유기적 별빛 반짝임 (규칙 격자 점묘 방지)
   vec3 moonDir = normalize(vec3(-0.46, 0.72, -0.46));
   vec3 moonH = normalize(moonDir + V);
-  float moonSpec = pow(max(dot(N, moonH), 0.0), 42.0) * uNight * (1.0 - shallowClarity * 0.30);
+  float moonSpec = pow(max(dot(N, moonH), 0.0), 54.0) * uNight * (1.0 - shallowClarity * 0.30);
   float stN1 = vnoise(vWorldPos.xz * 2.65 + vec2(uTime * 0.18, -uTime * 0.12));
   float stN2 = vnoise(vWorldPos.xz * 6.40 - vec2(uTime * 0.24, uTime * 0.17) + vec2(11.3, 4.7));
   float starGlint = smoothstep(0.66, 0.89, stN1 * stN2) * uNight * (1.0 - foamMask) * (1.0 - shallowClarity * 0.22);
-  vec3 glintCol = mix(vec3(1.0, 0.97, 0.88), vec3(0.76, 0.88, 1.0), uNight);
-  col += glintCol * (specBase * mix(0.55, 0.22, uNight) + glint * mix(0.28, 0.12, uNight) + moonSpec * 0.38 + starGlint * 0.38);
+  vec3 glintCol = mix(vec3(1.0, 0.97, 0.88), vec3(0.68, 0.82, 0.96), uNight);
+  col += glintCol * (specBase * mix(0.55, 0.09, uNight) + glint * mix(0.28, 0.06, uNight) + moonSpec * 0.16 + starGlint * 0.18);
 
   // 야간·노을 근처 가로등 & 모닥불 호박빛 수면 반사 (물결 하이라이트 위주로 얹어 남청 수면 보색 탈채도 방지)
   float warmReflGate = smoothstep(0.12, 0.52, uNight);
@@ -227,7 +228,7 @@ void main() {
       float shimmerBoost = 0.38 + 0.82 * pow(max(dot(N, normalize(vec3(-dXZ.x, 1.8, -dXZ.y) + V)), 0.0), 10.0);
       warmAccum += vec3(1.0, 0.80, 0.44) * atten * wl.w * shimmerBoost * rippleShimmer;
     }
-    col += min(warmAccum, vec3(0.42, 0.32, 0.16)) * warmReflGate * (1.0 - shallowClarity * 0.25);
+    col += min(warmAccum, vec3(0.34, 0.24, 0.12)) * warmReflGate * (1.0 - shallowClarity * 0.25);
   }
 
   // 비 날씨(uRain > 0)일 때 시냇물 수면 위 동심원 빗방울 파문(ripple)

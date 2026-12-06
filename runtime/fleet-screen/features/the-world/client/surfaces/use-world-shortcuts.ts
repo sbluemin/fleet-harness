@@ -51,6 +51,9 @@ export const CAMPFIRE_F_PRIORITY_RADIUS = 2.65;
 /** 합동 작전 원탁 `E` 키 근접 판정 반경 (`world-hud.tsx` 랜드마크 착지점과 단일 기준 공유). */
 export const ROUNDTABLE_INTERACT_RADIUS = 4.2;
 
+/** 중앙 길드 회관(함대 기억 서고) `E` 키 근접 판정 반경 (`world-stage.tsx` 근접 칩과 단일 기준 공유). */
+export const GUILD_HALL_INTERACT_RADIUS = 4.6;
+
 export type WorldActiveInteractTarget = WorldOverlayActiveInteractTarget | "windmill";
 
 export type WorldLandmarkInteractTarget = Exclude<WorldActiveInteractTarget, null>;
@@ -58,6 +61,7 @@ export type WorldLandmarkInteractTarget = Exclude<WorldActiveInteractTarget, nul
 export interface WorldInteractCandidateInput {
   readonly nearMailbox: boolean;
   readonly nearParadeBell: boolean;
+  readonly nearGuildHall?: boolean | undefined;
   readonly nearRoundtable?: boolean | undefined;
   readonly nearWindmill?: boolean | undefined;
   readonly nearCampfire: boolean;
@@ -66,6 +70,7 @@ export interface WorldInteractCandidateInput {
   readonly nearFishingWater: boolean;
   readonly mailboxDist: number;
   readonly paradeBellDist: number;
+  readonly guildHallDist?: number | undefined;
   readonly roundtableDist?: number | undefined;
   readonly windmillDist?: number | undefined;
   readonly campfireDist: number;
@@ -78,8 +83,10 @@ export interface WorldInteractCandidateInput {
 /**
  * `E` 상호작용 대상과 좌하단 근접 칩이 공유하는 단일 우선순위 해석기.
  *
- * 1. `[G]` 빠른 이동 직후 목적지 랜드마크 의도(`preferredTarget`)가 유효 범위 안이면 최우선.
- * 2. 그 외에는 범위 내 후보 중 실제 최근접 대상(연못·시냇물은 수변 가장자리 기준)을 선택한다.
+ * 1. `[G]`·`루틴 관제 → 마을` 등 워프 직후 목적지 의도(`preferredTarget`)가 유효 범위 안이면 최우선.
+ * 2. 고정 인월드 시설물(`mailbox`·`paradeBell`·`guildHall`·`roundtable`·`windmill`·`campfire`·`pond`) 반경 안에서는
+ *    지나가는 사령관(`actor`)보다 시설물을 우선해 프롬프트와 `E` 키를 유지한다(시설물 간에는 최근접 선택).
+ * 3. 고정 시설물 반경 밖에서는 범위 내 사령관(`actor`)과 시냇가 낚시(`fishing`) 중 최근접 대상을 선택한다.
  */
 export function resolveActiveInteractTarget(
   input: Omit<WorldInteractCandidateInput, "nearWindmill" | "windmillDist"> & {
@@ -96,12 +103,41 @@ export function resolveActiveInteractTarget(
   const pref = input.preferredTarget ?? null;
   if (pref === "mailbox" && input.nearMailbox) return "mailbox";
   if (pref === "paradeBell" && input.nearParadeBell) return "paradeBell";
+  if (pref === "guildHall" && input.nearGuildHall === true) return "guildHall";
   if (pref === "roundtable" && input.nearRoundtable === true) return "roundtable";
   if (pref === "windmill" && input.nearWindmill === true) return "windmill";
   if (pref === "campfire" && input.nearCampfire) return "campfire";
   if (pref === "pond" && input.nearPond) return "pond";
   if (pref === "fishing" && input.nearFishingWater) return "fishing";
   if (pref === "actor" && input.nearActor) return "actor";
+
+  let bestFacility: WorldActiveInteractTarget = null;
+  let bestFacilityDist = Number.POSITIVE_INFINITY;
+
+  const considerFacility = (
+    active: boolean,
+    target: Exclude<WorldActiveInteractTarget, null>,
+    dist: number,
+  ) => {
+    if (!active) return;
+    const effective = Number.isFinite(dist) ? dist : Number.POSITIVE_INFINITY - 1;
+    if (effective < bestFacilityDist) {
+      bestFacilityDist = effective;
+      bestFacility = target;
+    }
+  };
+
+  considerFacility(input.nearMailbox, "mailbox", input.mailboxDist);
+  considerFacility(input.nearParadeBell, "paradeBell", input.paradeBellDist);
+  considerFacility(input.nearGuildHall === true, "guildHall", input.guildHallDist ?? Number.POSITIVE_INFINITY);
+  considerFacility(input.nearRoundtable === true, "roundtable", input.roundtableDist ?? Number.POSITIVE_INFINITY);
+  considerFacility(input.nearWindmill === true, "windmill", input.windmillDist ?? Number.POSITIVE_INFINITY);
+  considerFacility(input.nearPond, "pond", input.pondEdgeDist);
+  considerFacility(input.nearCampfire, "campfire", input.campfireDist);
+
+  if (bestFacility !== null) {
+    return bestFacility;
+  }
 
   let bestTarget: WorldActiveInteractTarget = null;
   let bestDist = Number.POSITIVE_INFINITY;
@@ -119,12 +155,6 @@ export function resolveActiveInteractTarget(
     }
   };
 
-  consider(input.nearMailbox, "mailbox", input.mailboxDist);
-  consider(input.nearParadeBell, "paradeBell", input.paradeBellDist);
-  consider(input.nearRoundtable === true, "roundtable", input.roundtableDist ?? Number.POSITIVE_INFINITY);
-  consider(input.nearWindmill === true, "windmill", input.windmillDist ?? Number.POSITIVE_INFINITY);
-  consider(input.nearPond, "pond", input.pondEdgeDist);
-  consider(input.nearCampfire, "campfire", input.campfireDist);
   consider(input.nearFishingWater, "fishing", input.brookEdgeDist);
   consider(input.nearActor, "actor", input.actorDist);
 
@@ -148,6 +178,7 @@ export interface UseWorldShortcutsOptions {
   readonly onFocusNextUrgentActor: () => void;
   readonly onOpenMailbox: () => void;
   readonly onRingParadeBell: () => void;
+  readonly onOpenGuildHall?: (() => void) | undefined;
   readonly onOpenRoundtable?: (() => void) | undefined;
   readonly onOpenWindmill?: (() => void) | undefined;
   readonly onStartFishing: () => void;
@@ -239,6 +270,7 @@ export function useWorldShortcuts({
   onFocusNextUrgentActor,
   onOpenMailbox,
   onRingParadeBell,
+  onOpenGuildHall,
   onOpenRoundtable,
   onOpenWindmill,
   onStartFishing,
@@ -661,6 +693,11 @@ export function useWorldShortcuts({
             onRingParadeBell();
             return;
           }
+          if (target === "guildHall" && onOpenGuildHall) {
+            event.preventDefault();
+            onOpenGuildHall();
+            return;
+          }
           if (target === "roundtable" && onOpenRoundtable) {
             event.preventDefault();
             onOpenRoundtable();
@@ -782,6 +819,7 @@ export function useWorldShortcuts({
     onCloseFastTravel,
     onClosePondView,
     onFocusNextUrgentActor,
+    onOpenGuildHall,
     onOpenMailbox,
     onOpenRoundtable,
     onOpenWindmill,
