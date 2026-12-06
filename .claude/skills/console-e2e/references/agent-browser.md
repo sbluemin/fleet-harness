@@ -44,6 +44,8 @@ Once any session created by the failed route has verified cleanup, an unavailabl
 
 ## Open with instrumentation
 
+For a full 3D scene capture, start with the browser's default renderer settings. The SwiftShader flags used by `runtime/fleet-desktop/scripts/check-companion-harness-replay.mjs` are specific to the standalone companion replay check; don't copy them into a full-scene launch. If testing a renderer override, record it as a separate run. A successful capture at default settings does not identify the active renderer or establish GPU use, a timeout cause, or a race.
+
 Register errors, rejections, `console.error`, and WebSocket lifecycle before the first page load by passing [`scripts/page-diagnostics.js`](../scripts/page-diagnostics.js) as the first `--init-script`. Pass it by path rather than retyping or trimming a copy: a verification script without its `console.error` hook left a "0 errors" claim unverifiable. Put scenario probes and [fetch mocks](#mock-page-api-responses-before-navigation) in a second `--init-script` file on the same `open`; agent-browser 0.27.0 ran both, in the order given (measured 2026-10-23). Write that file with the Write tool or a quoted heredoc (`<<'EOF'`): an unquoted heredoc expands `$name` and backticks, so template literals in the JavaScript change silently and the run measures something else.
 
 ```bash
