@@ -35,6 +35,12 @@ These are review hypotheses, not VM reproduction results. If the fixture is unav
 - Use filtered `read_console_messages` and `read_network_requests`. Capture a baseline before acting and distinguish new entries on a repeat run; the tools do not promise a clear operation or complete socket/rejection capture.
 - An accepted input call does not prove the UI received it; confirm with a screenshot or visible postcondition.
 
+### Check cursor alignment
+
+If a cursor appears offset, compare the rendered tip (not the label or the overlay box) with a known point in the page. For the same observation, record docked vs. detached, the viewport request and its scope (for example, space `mobile`, explicit `375×812`, or tab `mobile`), the effective page viewport and page/stage bounds, and the origins, units, and scale for each surface. A mobile page size is in CSS pixels, not the native window size in DIP. Include zoom, device or capture scale, and any stage offset or letterbox when converting the tip and the page point to the same origin and unit. Do not pair geometry from one layout with a capture from another.
+
+If the points agree, the offset did not reproduce in that scene; do not patch the transform on suspicion. If the geometry is missing or the points differ, treat the screenshot as a lead and confirm the mismatch on a matched scene before classifying it as a defect. A screenshot alone does not establish a defect, a fix, or OS pointer-event delivery; judge input separately from cursor appearance.
+
 ## Cleanup
 
 Close only recorded owned tabs with `tabs_close` on success and failure, then confirm their absence with `tabs_context`. Do not close the Browser pane, pre-existing tabs, or tabs owned by `console-handoff` or `product-proposal`. If the connection prevents cleanup, report the remaining tab IDs. Stop the owned isolated Console as [verification](verification.md) describes.
