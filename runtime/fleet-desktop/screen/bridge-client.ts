@@ -10,6 +10,7 @@
  */
 import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR } from "@fleet-console/protocol/api/contract";
 import type { JoinCause } from "@fleet-console/screen/connection";
+import type { RemoteStreamCapabilities } from "@fleet-console/protocol/foundation/remote-stream/contract";
 import type { ChromeBridgeClient, ChromeSnapshot } from "../bridge/chrome.js";
 import {
   bridgeRejectionError,
@@ -22,12 +23,14 @@ import {
   sanitizeServerAddResult,
   POPUPS_BRIDGE_ACTIONS,
   SERVER_ADD_FAILURE_REASONS,
+  STREAM_SENDER_BRIDGE_ACTIONS,
   utf8ByteLength,
   type BridgeAddConnectionResult,
   type BridgeApiContractInfo,
   type BridgeAppearanceInput,
   type BridgeAppearanceSurfaces,
   type BridgeAppUpdateState,
+  type BridgeComputerStreamTargetMeta,
   type BridgeConnectionRecord,
   type BridgeConnectionStatus,
   type BridgeConnectionsWakeEvent,
@@ -53,6 +56,7 @@ import {
   type BridgePopupSlotRect,
   type BridgeRejectionReason,
   type BridgeSocketClosedEvent,
+  type BridgeSocketKind,
   type BridgeSocketMessageEvent,
   type BridgeSocketOpenFailure,
   type BridgeSocketOpenResult,
@@ -60,6 +64,12 @@ import {
   type BridgeStorageEntry,
   type BridgeStorageSetInput,
   type BridgeStorageSetResult,
+  type BridgeStreamSenderAckFrameInput,
+  type BridgeStreamSenderCommand,
+  type BridgeStreamSenderRawFrame,
+  type BridgeStreamSenderSendPacketInput,
+  type BridgeStreamSenderSyncComputerTargetsInput,
+  type BridgeStreamSenderTargetEvent,
   type BridgeTitleBarCutouts,
   type BridgeWindowState,
   type BridgeWslDistro,
@@ -122,6 +132,7 @@ export {
   type BridgePopupSlotRect,
   type BridgeRejectionReason,
   type BridgeSocketClosedEvent,
+  type BridgeSocketKind,
   type BridgeSocketMessageEvent,
   type BridgeSocketOpenFailure,
   type BridgeSocketOpenResult,
@@ -129,6 +140,13 @@ export {
   type BridgeStorageEntry,
   type BridgeStorageSetInput,
   type BridgeStorageSetResult,
+  type BridgeComputerStreamTargetMeta,
+  type BridgeStreamSenderAckFrameInput,
+  type BridgeStreamSenderCommand,
+  type BridgeStreamSenderRawFrame,
+  type BridgeStreamSenderSendPacketInput,
+  type BridgeStreamSenderSyncComputerTargetsInput,
+  type BridgeStreamSenderTargetEvent,
   type BridgeTitleBarCutouts,
   type BridgeWindowState,
   type BridgeWslDistro,
@@ -187,7 +205,7 @@ export interface DesktopBridgeClient {
     cancelRelay(input: { readonly relayId: string }): Promise<{ readonly ok: true }>;
     socketOpen(input: {
       readonly id: string;
-      readonly kind: "chat";
+      readonly kind: BridgeSocketKind;
       readonly fields: Readonly<Record<string, string>>;
     }): Promise<BridgeSocketOpenResult>;
     socketSend(input: { readonly socketId: string; readonly data: string | Uint8Array }): Promise<{ readonly ok: boolean }>;
@@ -259,6 +277,13 @@ export interface DesktopBridgeClient {
     closeChat(): Promise<{ readonly ok: true }>;
     openMainWindow(input?: CompanionOpenMainWindowInput): Promise<{ readonly ok: true }>;
   };
+  readonly streamSender: {
+    reportCapabilities(input: { readonly capabilities: RemoteStreamCapabilities }): Promise<{ readonly ok: true }>;
+    syncComputerTargets(input: BridgeStreamSenderSyncComputerTargetsInput): Promise<{ readonly ok: true }>;
+    sendPacket(input: BridgeStreamSenderSendPacketInput): Promise<{ readonly ok: boolean }>;
+    reportTargetEvent(input: BridgeStreamSenderTargetEvent): Promise<{ readonly ok: true }>;
+    ackFrame(input: BridgeStreamSenderAckFrameInput): Promise<{ readonly ok: true }>;
+  };
   readonly on: {
     connectionsChanged(listener: (payload: { readonly all: readonly BridgeConnectionRecord[]; readonly homeId: string | null }) => void): BridgeUnsubscribe;
     connectionsWake(listener: (payload: BridgeConnectionsWakeEvent) => void): BridgeUnsubscribe;
@@ -279,6 +304,8 @@ export interface DesktopBridgeClient {
     updatesStateChanged(listener: (payload: BridgeAppUpdateState) => void): BridgeUnsubscribe;
     companionStateChanged(listener: (payload: CompanionStateSnapshot) => void): BridgeUnsubscribe;
     companionFocusCommodore(listener: (payload: { readonly connectionId?: string; readonly commodoreId?: string; readonly objectiveId?: string }) => void): BridgeUnsubscribe;
+    streamSenderCommand(listener: (payload: BridgeStreamSenderCommand) => void): BridgeUnsubscribe;
+    streamSenderFrame(listener: (payload: BridgeStreamSenderRawFrame) => void): BridgeUnsubscribe;
   };
 }
 
@@ -307,7 +334,7 @@ export function createBridgeUnavailableError(action: string): Error {
   return new Error(`bridge_unavailable:${action}`);
 }
 
-export type BridgePreloadDomainName = "shell" | "connections" | "pages" | "popups" | "chrome" | "updates" | "companion";
+export type BridgePreloadDomainName = "shell" | "connections" | "pages" | "popups" | "chrome" | "updates" | "companion" | "streamSender";
 
 export type BridgeDomainKey =
   | "bootstrap"
@@ -346,6 +373,7 @@ const ALL_BRIDGE_DOMAINS: readonly BridgeDomainKey[] = Object.freeze([
   "chrome",
   "updates",
   "companion",
+  "streamSender",
   "on",
 ]);
 
@@ -358,6 +386,7 @@ export const PRELOAD_BRIDGE_DOMAINS: readonly BridgePreloadDomainName[] = Object
   "chrome",
   "updates",
   "companion",
+  "streamSender",
 ]);
 
 /**
@@ -451,6 +480,7 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "answerPasswordPrompt",
     "setPasswordRevealRect",
     "openRemoteFrames",
+    "remoteStreamControl",
   ] as const satisfies readonly (keyof ChromeBridgeClient)[]),
   updates: Object.freeze([
     "check",
@@ -467,6 +497,13 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "closeChat",
     "openMainWindow",
   ] as const satisfies readonly (keyof DesktopBridgeClient["companion"])[]),
+  streamSender: Object.freeze([
+    "reportCapabilities",
+    "syncComputerTargets",
+    "sendPacket",
+    "reportTargetEvent",
+    "ackFrame",
+  ] as const satisfies readonly (keyof DesktopBridgeClient["streamSender"])[]),
 } as const);
 
 export interface PreloadOnTopicMapping {
@@ -498,6 +535,8 @@ export const PRELOAD_ON_TOPIC_MAPPINGS: readonly PreloadOnTopicMapping[] = Objec
   { clientMethod: "updatesStateChanged", preloadMethod: "updatesStateChanged" },
   { clientMethod: "companionStateChanged", preloadMethod: "companionStateChanged" },
   { clientMethod: "companionFocusCommodore", preloadMethod: "companionFocusCommodore" },
+  { clientMethod: "streamSenderCommand", preloadMethod: "streamSenderCommand" },
+  { clientMethod: "streamSenderFrame", preloadMethod: "streamSenderFrame" },
 ]);
 
 const NOOP_UNSUBSCRIBE: BridgeUnsubscribe = () => {};
@@ -513,6 +552,7 @@ export function createAllMemoryFakeDomainSources(): BridgeDomainSources {
     chrome: "memory-fake",
     updates: "memory-fake",
     companion: "memory-fake",
+    streamSender: "memory-fake",
     on: "memory-fake",
   };
 }
@@ -637,6 +677,12 @@ export function resolveDesktopBridge(
     PRELOAD_BRIDGE_METHODS.companion,
     missingMethods,
   );
+  const streamSenderResult = adaptPreloadDomain(
+    "streamSender",
+    getRawObject("streamSender"),
+    PRELOAD_BRIDGE_METHODS.streamSender,
+    missingMethods,
+  );
 
   // Adapt `on`: bind real preload subscriptions; missing topics become silent no-ops (never fake).
   const rawOn = getRawObject("on");
@@ -668,6 +714,7 @@ export function resolveDesktopBridge(
     chrome: chromeResult.source,
     updates: updatesResult.source,
     companion: companionResult.source,
+    streamSender: streamSenderResult.source,
     on: onSource,
   };
 
@@ -685,6 +732,7 @@ export function resolveDesktopBridge(
     chrome: chromeResult.adapted as unknown as ChromeBridgeClient,
     updates: updatesResult.adapted as unknown as DesktopBridgeClient["updates"],
     companion: companionResult.adapted as unknown as DesktopBridgeClient["companion"],
+    streamSender: streamSenderResult.adapted as unknown as DesktopBridgeClient["streamSender"],
     on: adaptedOn as unknown as DesktopBridgeClient["on"],
   };
 
@@ -722,6 +770,7 @@ export interface MemoryDesktopBridgeController {
   readonly storageMap: Map<string, string>;
   readonly canceledRelayIds: string[];
   readonly sentSocketFrames: Array<{ readonly socketId: string; readonly data: string | Uint8Array }>;
+  readonly sentStreamPackets: Array<{ readonly streamKey: string; readonly packet: Uint8Array }>;
   readonly ackedSocketBytes: Array<{ readonly socketId: string; readonly bytes: number }>;
   readonly closedSockets: Array<{ readonly socketId: string; readonly code?: number; readonly reason?: string }>;
   readonly forwardedShortcuts: string[][];
@@ -758,6 +807,8 @@ export interface MemoryDesktopBridgeController {
   emitAttachment(event: BridgeAttachmentEvent): void;
   emitChromeSnapshot(snapshot: ChromeSnapshot): void;
   emitUpdateState(state: BridgeAppUpdateState): void;
+  emitStreamSenderCommand(command: BridgeStreamSenderCommand): void;
+  emitStreamSenderFrame(frame: BridgeStreamSenderRawFrame): void;
   setNextCapturePrepareResult(
     result:
       | { readonly ok: true; readonly expiresInMs: number }
@@ -849,6 +900,7 @@ export function createMemoryChromeBridgeClient(
       onCall?.("chrome.openRemoteFrames", args);
       return null;
     },
+    remoteStreamControl: noop("chrome.remoteStreamControl"),
   };
 }
 
@@ -968,6 +1020,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
 
   const canceledRelayIds: string[] = [];
   const sentSocketFrames: Array<{ readonly socketId: string; readonly data: string | Uint8Array }> = [];
+  const sentStreamPackets: Array<{ readonly streamKey: string; readonly packet: Uint8Array }> = [];
   const ackedSocketBytes: Array<{ readonly socketId: string; readonly bytes: number }> = [];
   const closedSockets: Array<{ readonly socketId: string; readonly code?: number; readonly reason?: string }> = [];
   const forwardedShortcuts: string[][] = [];
@@ -1046,6 +1099,8 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
     accelerator: DEFAULT_COMPANION_SHORTCUT_ACCELERATOR,
     status: bootstrap.companion.enabled ? "registered" : "disabled",
   };
+  const streamSenderCommand = createTopicEmitter<BridgeStreamSenderCommand>();
+  const streamSenderFrame = createTopicEmitter<BridgeStreamSenderRawFrame>();
   let companionState: CompanionStateSnapshot = {
     enabled: bootstrap.companion.enabled,
     overlayVisible: false,
@@ -1180,9 +1235,10 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         if (
           typeof input?.id !== "string"
           || input.id.length === 0
-          || input.kind !== "chat"
+          || (input.kind !== "chat" && input.kind !== "remote-stream")
           || !input.fields
           || typeof input.fields !== "object"
+          || (input.kind === "remote-stream" && Object.keys(input.fields).length > 0)
         ) {
           throw createBridgeRejectionError("invalid_args");
         }
@@ -1198,11 +1254,11 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         if (conn.status === "closed" || conn.status === "unauthorized" || conn.status === "incompatible") {
           return { ok: false, kind: "unavailable", code: conn.status };
         }
-        if (conn.access === "monitoring") {
+        if (input.kind === "chat" && conn.access === "monitoring") {
           return { ok: false, kind: "refused", code: "monitoring_read_only" };
         }
         const socketId = `sock-${nextSocketSeq++}`;
-        const grant: Record<string, string | number> = { role: "control" };
+        const grant: Record<string, string | number> = input.kind === "remote-stream" ? { role: "viewer" } : { role: "control" };
         return { ok: true, socketId, grant };
       },
       async socketSend(input) {
@@ -1720,6 +1776,44 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         return { ok: true };
       },
     },
+    streamSender: {
+      async reportCapabilities(input) {
+        record("streamSender.reportCapabilities", input);
+        if (STREAM_SENDER_BRIDGE_ACTIONS.reportCapabilities.validate(input) === null) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        return { ok: true };
+      },
+      async syncComputerTargets(input) {
+        record("streamSender.syncComputerTargets", input);
+        if (STREAM_SENDER_BRIDGE_ACTIONS.syncComputerTargets.validate(input) === null) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        return { ok: true };
+      },
+      async sendPacket(input) {
+        record("streamSender.sendPacket", input);
+        if (STREAM_SENDER_BRIDGE_ACTIONS.sendPacket.validate(input) === null) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        sentStreamPackets.push({ streamKey: input.streamKey, packet: new Uint8Array(input.packet) });
+        return { ok: true };
+      },
+      async reportTargetEvent(input) {
+        record("streamSender.reportTargetEvent", input);
+        if (STREAM_SENDER_BRIDGE_ACTIONS.reportTargetEvent.validate(input) === null) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        return { ok: true };
+      },
+      async ackFrame(input) {
+        record("streamSender.ackFrame", input);
+        if (STREAM_SENDER_BRIDGE_ACTIONS.ackFrame.validate(input) === null) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        return { ok: true };
+      },
+    },
     on: {
       connectionsChanged: connectionsChanged.subscribe,
       connectionsWake: connectionsWake.subscribe,
@@ -1740,6 +1834,8 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       updatesStateChanged: updatesStateChanged.subscribe,
       companionStateChanged: companionStateChanged.subscribe,
       companionFocusCommodore: companionFocusCommodore.subscribe,
+      streamSenderCommand: streamSenderCommand.subscribe,
+      streamSenderFrame: streamSenderFrame.subscribe,
     },
   };
 
@@ -1749,6 +1845,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
     storageMap,
     canceledRelayIds,
     sentSocketFrames,
+    sentStreamPackets,
     ackedSocketBytes,
     closedSockets,
     forwardedShortcuts,
@@ -1840,6 +1937,12 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
     emitUpdateState(state) {
       updateState = state;
       updatesStateChanged.emit(state);
+    },
+    emitStreamSenderCommand(command) {
+      streamSenderCommand.emit(command);
+    },
+    emitStreamSenderFrame(frame) {
+      streamSenderFrame.emit(frame);
     },
     setNextCapturePrepareResult(result) {
       nextCapturePrepareResult = result;

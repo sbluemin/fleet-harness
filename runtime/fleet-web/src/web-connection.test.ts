@@ -290,6 +290,16 @@ describe("createWebTransport and createWebConnection (web adapter)", () => {
     expect(ticketCalls[1]).toEqual({ path: "/api/v1/agent/ticket", body: { objectiveId: "obj-8", channel: "chat" } });
     expect(chat.grant).toEqual({ role: "control" });
 
+    // Closed-enum "remote-stream" uses the dedicated viewer ticket & WS paths without chat fields.
+    nextTicket = () => jsonResponse({ ticket: "tk-stream", ttlMs: 10_000, role: "viewer" });
+    const streamPromise = transport.openSocket("remote-stream", {});
+    await flushTurns();
+    expect(sockets[2]?.url).toBe("wss://console.local:443/api/v1/remote-stream/ws?ticket=tk-stream");
+    expect(ticketCalls[2]).toEqual({ path: "/api/v1/remote-stream/ticket", body: {} });
+    sockets[2]?.emitOpen();
+    const streamOpened = await streamPromise;
+    expect(streamOpened.grant).toEqual({ role: "viewer" });
+
     // Ticket 401 maps to unreachable + "unauthorized" for createConnection's single retry.
     nextTicket = () => jsonResponse({ error: "unauthorized" }, 401);
     await expect(transport.openSocket("chat", { objectiveId: "obj-7" })).rejects.toMatchObject({

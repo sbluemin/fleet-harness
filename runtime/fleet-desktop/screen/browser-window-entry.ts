@@ -38,7 +38,10 @@ import {
   type MountBrowserChromeDeps,
   type RemoteFrameSource,
 } from "./chrome/index.js";
-import { createAppSchemeRemoteFrameSource } from "./chrome/remote-frame-source.js";
+import {
+  createAppSchemeRemoteFrameSource,
+  resolveChromeRemoteStreamControl,
+} from "./chrome/remote-frame-source.js";
 import {
   createPopupLayerSlot,
   type ChildWindowPopupBackendOptions,
@@ -399,11 +402,13 @@ export function mountDetachedBrowserWindow(
     }
   };
 
+  const remoteStreamControl = resolveChromeRemoteStreamControl(actions);
   const ownedRemoteFrames =
     options.remoteFrames === undefined
       ? createAppSchemeRemoteFrameSource({
           surface,
           openRemoteFrames: (input) => actions.openRemoteFrames(input),
+          ...(remoteStreamControl ? { remoteStreamControl } : {}),
         })
       : null;
   const syncOwnedRemoteTab = (snapshot: ChromeSnapshot | null): void => {

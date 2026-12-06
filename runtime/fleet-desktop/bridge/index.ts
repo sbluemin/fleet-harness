@@ -48,6 +48,10 @@ import {
   type BridgeWindowState,
 } from "./shell.js";
 import {
+  STREAM_SENDER_BRIDGE_ACTIONS,
+  STREAM_SENDER_BRIDGE_EVENTS,
+} from "./stream-sender.js";
+import {
   UPDATES_BRIDGE_ACTIONS,
   UPDATES_BRIDGE_EVENTS,
   type BridgeAppUpdateState,
@@ -59,6 +63,7 @@ export * from "./connections.js";
 export * from "./pages.js";
 export * from "./popups.js";
 export * from "./shell.js";
+export * from "./stream-sender.js";
 export * from "./updates.js";
 
 export const BRIDGE_BOOTSTRAP_CHANNEL = "fleet-desktop:bootstrap";
@@ -195,6 +200,7 @@ export const DESKTOP_BRIDGE_DOMAINS = {
   chrome: CHROME_BRIDGE_ACTIONS,
   updates: UPDATES_BRIDGE_ACTIONS,
   companion: COMPANION_BRIDGE_ACTIONS,
+  streamSender: STREAM_SENDER_BRIDGE_ACTIONS,
 } as const;
 
 export const DESKTOP_BRIDGE_EVENTS = {
@@ -204,6 +210,7 @@ export const DESKTOP_BRIDGE_EVENTS = {
   ...CHROME_BRIDGE_EVENTS,
   ...UPDATES_BRIDGE_EVENTS,
   ...COMPANION_BRIDGE_EVENTS,
+  ...STREAM_SENDER_BRIDGE_EVENTS,
 } as const;
 
 export type DesktopBridgeDomains = typeof DESKTOP_BRIDGE_DOMAINS;

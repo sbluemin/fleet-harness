@@ -13,6 +13,7 @@ import {
   type RemoteBrowserKeyEvent,
   type RemoteBrowserMouseEvent,
 } from "@fleet-console/protocol/desktop/browser-remote";
+import type { RemoteStreamTargetSession } from "@fleet-console/screen/remote-stream";
 
 export interface ViewportBox {
   readonly x: number;
@@ -38,18 +39,20 @@ export interface RemoteFrameMeta {
 
 export interface RemoteFramePacket {
   readonly tabId: string;
-  /** Safe image URL (`data:image/jpeg;base64,...`, `blob:...`, or same-origin `/s/<connectionId>/...`). */
-  readonly src: string;
+  /** Optional static preview image URL; null/omitted when rendered directly onto `<RemoteStreamCanvas>`. */
+  readonly src?: string | null;
   readonly meta?: RemoteFrameMeta | null;
 }
 
 /**
  * Injected remote frame feed for view-only / remote-control surfaces (lane design §6.1 item 3).
- * Keeps `RemoteFrameStage` decoupled from whether frames arrive via same-origin relay or IPC.
+ * Keeps `RemoteFrameStage` decoupled from whether frames arrive via D1 FRS1 stream or preview fixture.
  */
 export interface RemoteFrameSource {
   readonly subscribe: (listener: (frame: RemoteFramePacket | null) => void) => () => void;
   readonly getCurrent?: () => RemoteFramePacket | null;
+  /** Shared `@fleet-console/screen/remote-stream` session rendering directly to `<canvas>`. */
+  readonly getSession?: () => RemoteStreamTargetSession | null;
 }
 
 export const REMOTE_FRAME_ALIGN: ContentAlign = { x: "center", y: "top" };

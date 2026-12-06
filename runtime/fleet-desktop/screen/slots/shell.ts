@@ -7,11 +7,13 @@ import {
   type BridgeWindowState,
   type DesktopBridgeClient,
 } from "../bridge-client.js";
+import { createDesktopStreamSender } from "../stream-sender/index.js";
 import type {
   DesktopCompanionControls,
   DesktopCompanionShortcutState,
   DeviceStorage,
   ManagedConsoleControls,
+  ManagedRemoteStreamSender,
   ManagedServerState,
   ShellSlot,
   TitleBar,
@@ -38,6 +40,10 @@ export const RETIRED_STORAGE_KEYS: readonly string[] = [
 
 export interface ShellSlotOptions {
   readonly getDisplayMedia?: (constraints: DisplayMediaStreamOptions) => Promise<MediaStream>;
+  readonly createStreamSender?: (bridge: DesktopBridgeClient) => {
+    readonly port: ManagedRemoteStreamSender;
+    readonly dispose: () => void;
+  };
   readonly onOpenAddManaged?: () => void;
   readonly onOpenManagedDetails?: (target: string) => void;
   readonly onSetLocale?: (locale: string) => void;
@@ -190,6 +196,9 @@ export function createShellSlot(
     captureQueue = next.then(() => undefined, () => undefined);
     return next;
   };
+  const streamSenderHandle = bootstrap.managed.canCaptureWindow
+    ? (options.createStreamSender ?? createDesktopStreamSender)(bridge)
+    : null;
   const managed: ManagedConsoleControls = {
     states,
     targets: managedTargets,
@@ -239,6 +248,7 @@ export function createShellSlot(
         }
       })
       : null,
+    remoteStreamSender: streamSenderHandle?.port ?? null,
   };
 
   let readySignaled = false;
@@ -349,6 +359,7 @@ export function createShellSlot(
     slot,
     retireLegacyKeys,
     dispose() {
+      streamSenderHandle?.dispose();
       unsubStoragePrefix();
       unsubInsets();
       unsubWindowState();

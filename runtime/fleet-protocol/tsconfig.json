@@ -7,11 +7,12 @@
     "types": ["node"],
     "strict": true,
     "noUncheckedIndexedAccess": true,
+    "resolveJsonModule": true,
     "verbatimModuleSyntax": true,
     "isolatedModules": true,
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["api/**/*.ts", "remote/**/*.ts", "desktop/**/*.ts", "lifecycle/**/*.ts", "release/**/*.ts", "features/**/*.ts", "foundation/**/*.ts"],
+  "include": ["api/**/*.ts", "remote/**/*.ts", "desktop/**/*.ts", "lifecycle/**/*.ts", "release/**/*.ts", "features/**/*.ts", "foundation/**/*.ts", "tests/**/*.ts"],
   "exclude": ["node_modules", "foundation/i18n", "foundation/link", "foundation/lifecycle"]
 }

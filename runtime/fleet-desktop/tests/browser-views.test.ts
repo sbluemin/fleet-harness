@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createBrowserHistoryStorage, readChromeHistory } from "../src/browser-history.js";
-import { DESKTOP_BROWSER_EVENT, DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_FRAME_CSS_HEIGHT_HEADER, DESKTOP_BROWSER_FRAME_CSS_WIDTH_HEADER, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_FRAME_WIDTH_HEADER, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_PATH, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_VIEW_HEADER, type DesktopBrowserRelay, type DesktopBrowserSnapshot } from "@fleet-console/protocol/desktop";
+import { DESKTOP_BROWSER_EVENT, DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_PATH, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_VIEW_HEADER, type DesktopBrowserRelay, type DesktopBrowserSnapshot } from "@fleet-console/protocol/desktop";
 import type { WebContentsView } from "electron";
 import { parkedNativeBounds } from "../src/shell-window.js";
 
@@ -284,17 +284,17 @@ describe("desktop native browser views across a Console restart", () => {
 describe("managed browser auth and on-demand frames", () => {
   const ORIGIN = "http://127.0.0.1:4310";
 
-  it("sends the lock token and access path, captures only while watched, and keeps a single in-flight frame", async () => {
+  it("sends the lock token and access path, tracks watch lifecycle for unified GPU streaming without legacy HTTP frame posts or beginFrameSubscription", async () => {
     let lifetime: DesktopBrowserSnapshot = { generation: 1, epoch: "life", views: [view("view-1")], commands: [{ id: 1, viewId: "view-1", method: "Runtime.evaluate", params: {} }] };
     const relays: DesktopBrowserRelay[] = [];
-    const frames: { body: Buffer; headers: Headers }[] = [];
+    const legacyFramePosts: string[] = [];
     const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
     const headerOf = (init?: RequestInit): Headers => new Headers(init?.headers);
     const fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
       const url = new URL(String(input));
       if (url.pathname === DESKTOP_BROWSER_RELAY_PATH) { relays.push(JSON.parse(String(init?.body))); return new Response(null, { status: 204 }); }
       if (url.pathname === DESKTOP_BROWSER_FRAME_PATH) {
-        frames.push({ body: Buffer.from(init?.body as Uint8Array), headers: headerOf(init) });
+        legacyFramePosts.push(url.pathname);
         return new Response(null, { status: 204 });
       }
       if (url.pathname === DESKTOP_BROWSER_PATH || url.pathname === DESKTOP_BROWSER_EVENTS_PATH) {
@@ -306,15 +306,12 @@ describe("managed browser auth and on-demand frames", () => {
       }
       return new Response(null, { status: 404 });
     });
-    const created: Array<{ partition: string; closed: boolean; commands: string[]; contents: EventEmitter; frameSubs: { begin: number; end: number } }> = [];
+    const created: Array<{ partition: string; closed: boolean; commands: string[]; sent: Array<{ method: string; params: Record<string, unknown> }>; contents: EventEmitter; frameSubs: { begin: number; end: number } }> = [];
     const shell = { isDestroyed: () => false, contentBounds: () => ({ x: 0, y: 0, width: 800, height: 600 }), park: vi.fn(), present: vi.fn(), remove: vi.fn(), scale: () => 1, reclaimFocus: vi.fn() } satisfies PageHost;
     const nativeViews: WebContentsView[] = [];
-    let releaseCapture: (() => void) | null = null;
-    let captureResult: Buffer | null = Buffer.from("frame-1");
-    const captures: Buffer[] = [];
-    const captureProfiles: number[] = [];
-    let clock = 5_000;
-    const pending: { ms: number; cancelled: boolean }[] = [];
+    const watchEvents: Array<{ viewId: string; watching: boolean }> = [];
+    const closedViews: string[] = [];
+    const captureCalls: number[] = [];
     const publish = (next: DesktopBrowserSnapshot): void => {
       lifetime = next;
       streams.at(-1)!.enqueue(new TextEncoder().encode(`event: ${DESKTOP_BROWSER_EVENT}\ndata: ${JSON.stringify(lifetime)}\n\n`));
@@ -330,20 +327,12 @@ describe("managed browser auth and on-demand frames", () => {
       hostLabel: () => "desk",
       platform: "darwin",
       accessPath: "wsl",
-      captureViewerFrame: (_view, options) => new Promise((resolve) => {
-        const jpeg = captureResult ?? Buffer.from("empty");
-        captures.push(jpeg);
-        captureProfiles.push(options.profile.quality);
-        releaseCapture = () => resolve(captureResult === null ? null : { jpeg, width: 320, height: 180, cssWidth: 500, cssHeight: 850 });
-      }),
-      now: () => clock,
-      schedule: (cb, ms) => {
-        const handle = { ms, cancelled: false };
-        pending.push(handle);
-        if (ms === 0) queueMicrotask(() => { if (!handle.cancelled) cb(); });
-        return handle;
+      captureViewerFrame: async (_view, options) => {
+        captureCalls.push(options.profile.quality);
+        return { jpeg: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), width: 320, height: 180, cssWidth: 500, cssHeight: 850 };
       },
-      cancel: (handle) => { (handle as { cancelled: boolean }).cancelled = true; },
+      onWatch: (viewId, watching) => { watchEvents.push({ viewId, watching }); },
+      onViewClosed: (viewId) => { closedViews.push(viewId); },
       fetch: fetch as typeof globalThis.fetch,
     });
 
@@ -355,100 +344,51 @@ describe("managed browser auth and on-demand frames", () => {
     const delivered = deliverViewRequest(marked.filter, marked.listener, { url: `${ORIGIN}/api/v1/objectives/events`, requestHeaders: headers, webContentsId: 41 });
     expect(delivered.called).toBe(true);
     expect(delivered.requestHeaders?.[DESKTOP_BROWSER_VIEW_HEADER]).toBe("view-1");
-    expect(captures).toHaveLength(0);
-    expect(frames).toHaveLength(0);
     expect(relays.some((relay) => relay.hello?.accessPath === "wsl" && relay.hello.hostLabel === "desk" && relay.hello.platform === "darwin")).toBe(true);
     expect(headerOf(fetch.mock.calls.find((call) => String(call[0]).includes(DESKTOP_BROWSER_RELAY_PATH))?.[1]).get("authorization")).toBe("Bearer lock-token");
+    expect(views.getViewForStream?.("view-1")?.watching).toBe(false);
 
-    publish({ ...lifetime, generation: 2, watchedViewIds: ["view-1"] });
-    await vi.waitFor(() => expect(captures).toHaveLength(1));
-    // 기본 화질 프로필은 balanced(JPEG 72)다.
-    expect(captureProfiles[0]).toBe(72);
-    expect(created[0]!.frameSubs.begin).toBe(1);
-    expect(frames).toHaveLength(0);
-    // 유휴 폴링 50ms(활성 최소 33ms) — 기존 250ms 상한을 대체한다.
-    expect(pending.some((timer) => timer.ms >= 50)).toBe(true);
-    const page = created[0]!.contents;
-    page.emit("did-navigate");
-    page.emit("did-stop-loading");
-    page.emit("did-navigate-in-page");
-    page.emit("dom-ready");
-    await Promise.resolve();
-    expect(captures).toHaveLength(1);
+    // 원격 감시 시작 시 권한·파일 선택기 가로채기·onWatch 만 활성화하고, 구 HTTP POST/beginFrameSubscription/자동 screencast 는 돌리지 않는다.
+    publish({ ...lifetime, generation: 2, watchedViewIds: ["view-1"], commands: [{ id: 2, viewId: "view-1", method: "Runtime.evaluate", params: {} }] });
+    await vi.waitFor(() => expect(watchEvents).toEqual([{ viewId: "view-1", watching: true }]));
+    await vi.waitFor(() => expect(relays.flatMap((relay) => relay.results ?? []).some((result) => result.id === 2)).toBe(true));
+    expect(views.getViewForStream?.("view-1")?.watching).toBe(true);
+    expect(created[0]!.sent).toContainEqual({ method: "Page.setInterceptFileChooserDialog", params: { enabled: true } });
+    expect(created[0]!.frameSubs).toEqual({ begin: 0, end: 0 });
+    expect(created[0]!.commands).not.toContain("Page.startScreencast");
+    expect(captureCalls).toHaveLength(0);
+    expect(legacyFramePosts).toHaveLength(0);
 
-    clock += 300;
-    const finishFirst = releaseCapture!;
-    captureResult = Buffer.from("frame-2");
-    finishFirst();
-    await vi.waitFor(() => expect(frames).toHaveLength(1));
-    await vi.waitFor(() => expect(captures).toHaveLength(2));
-    expect(frames).toHaveLength(1);
-    expect(frames[0]!.body.equals(Buffer.from("frame-1"))).toBe(true);
-    expect(frames[0]!.headers.get(DESKTOP_BROWSER_VIEW_HEADER)).toBe("view-1");
-    expect(frames[0]!.headers.get("content-type")).toBe("image/jpeg");
-    // 프레임의 CSS 메타는 뷰 bounds 가 아니라 페이지의 실제 레이아웃이다 — 원격 좌표가 이 값을 쓴다.
-    expect(frames[0]!.headers.get("x-fleet-frame-css-width")).toBe("500");
-    expect(frames[0]!.headers.get("x-fleet-frame-css-height")).toBe("850");
-
-    const finishSecond = releaseCapture!;
-    captureResult = Buffer.from("frame-2");
-    finishSecond();
-    await vi.waitFor(() => expect(frames).toHaveLength(2));
-    expect(frames[1]!.body.equals(Buffer.from("frame-2"))).toBe(true);
-    expect(captures).toHaveLength(2);
-
-    // 시청자가 고른 화질이 다음 캡처에 바로 반영된다.
-    publish({ ...lifetime, generation: 3, watchedViewIds: ["view-1"], viewerCapture: "high" });
-    clock += 300;
-    page.emit("did-navigate");
-    await vi.waitFor(() => expect(captures).toHaveLength(3));
-    expect(captureProfiles.at(-1)).toBe(85);
-    releaseCapture!();
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(frames).toHaveLength(2);
-
-    publish({ ...lifetime, generation: 4, watchedViewIds: [] });
-    await vi.waitFor(() => expect(created[0]!.frameSubs.end).toBe(1));
-    const capturedAtStop = captures.length;
-    page.emit("did-navigate");
-    page.emit("dom-ready");
-    clock += 1_000;
-    await Promise.resolve();
-    expect(captures).toHaveLength(capturedAtStop);
+    // 감시 종료 시 onWatch(false) 및 파일 선택기 해제를 알린다.
+    publish({ ...lifetime, generation: 3, watchedViewIds: [] });
+    await vi.waitFor(() => expect(watchEvents).toEqual([{ viewId: "view-1", watching: true }, { viewId: "view-1", watching: false }]));
+    expect(views.getViewForStream?.("view-1")?.watching).toBe(false);
+    expect(created[0]!.sent).toContainEqual({ method: "Page.setInterceptFileChooserDialog", params: { enabled: false } });
     expect(created[0]!.closed).toBe(false);
 
     // 보던 페이지가 스스로 닫히면(window.close) 뷰가 webContents 를 먼저 잃은 채 디버거 detach 가 온다.
-    // 메인 프로세스 예외 없이 정리를 끝내고 Console 에 detached 를 알려야 한다.
-    publish({ ...lifetime, generation: 5, watchedViewIds: ["view-1"] });
-    await vi.waitFor(() => expect(created[0]!.frameSubs.begin).toBe(2));
+    // 메인 프로세스 예외 없이 정리를 끝내고 onViewClosed 와 Console detached 를 알려야 한다.
+    publish({ ...lifetime, generation: 4, watchedViewIds: ["view-1"] });
+    await vi.waitFor(() => expect(views.getViewForStream?.("view-1")?.watching).toBe(true));
     const pageDebugger = (created[0]!.contents as EventEmitter & { debugger: EventEmitter }).debugger;
     (nativeViews[0] as unknown as { webContents?: unknown }).webContents = undefined;
     expect(() => pageDebugger.emit("detach", {}, "target closed")).not.toThrow();
     expect(shell.remove).toHaveBeenCalledWith(nativeViews[0]);
+    expect(closedViews).toEqual(["view-1"]);
     await vi.waitFor(() => expect(relays.flatMap((relay) => relay.detached ?? [])).toContain("view-1"));
+    expect(legacyFramePosts).toHaveLength(0);
     views.stop();
-    expect(created[0]!.frameSubs).toEqual({ begin: 2, end: 1 });
   });
 
-  it("streams viewer frames from the page screencast instead of polling captures", async () => {
+  it("drives shared JPEG fallback via setStreamJpegFallback with initial static frame and CDP screencast without HTTP frame posts", async () => {
     let lifetime: DesktopBrowserSnapshot = { generation: 1, epoch: "life", views: [view("view-1")], commands: [] };
-    const frames: { body: Buffer; headers: Headers }[] = [];
+    const legacyFramePosts: string[] = [];
     const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
-    const headerOf = (init?: RequestInit): Headers => new Headers(init?.headers);
-    let holdFramePost = false;
-    let releaseFramePost: (() => void) | null = null;
-    let failFramePost = false;
-    const fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const fetch = vi.fn(async (input: string | URL | Request): Promise<Response> => {
       const url = new URL(String(input));
       if (url.pathname === DESKTOP_BROWSER_RELAY_PATH) return new Response(null, { status: 204 });
       if (url.pathname === DESKTOP_BROWSER_FRAME_PATH) {
-        const body = Buffer.from(init?.body as Uint8Array);
-        const headers = headerOf(init);
-        // 업로드가 느린 회선을 흉내 낸다 — 응답 전에는 frames 에 남기지 않는다.
-        if (holdFramePost) { holdFramePost = false; await new Promise<void>((resolve) => { releaseFramePost = resolve; }); }
-        if (failFramePost) { failFramePost = false; return new Response(null, { status: 500 }); }
-        frames.push({ body, headers });
+        legacyFramePosts.push(url.pathname);
         return new Response(null, { status: 204 });
       }
       if (url.pathname === DESKTOP_BROWSER_PATH) return Response.json(lifetime);
@@ -461,8 +401,7 @@ describe("managed browser auth and on-demand frames", () => {
     const created: Array<{ partition: string; closed: boolean; commands: string[]; sent: Array<{ method: string; params: Record<string, unknown> }>; contents: EventEmitter; frameSubs: { begin: number; end: number } }> = [];
     const shell = { isDestroyed: () => false, contentBounds: () => ({ x: 0, y: 0, width: 800, height: 600 }), park: vi.fn(), present: vi.fn(), remove: vi.fn(), scale: () => 1, reclaimFocus: vi.fn() } satisfies PageHost;
     let releaseCapture: (() => void) | null = null;
-    const captures: Buffer[] = [];
-    let captureSeq = 0;
+    const initialJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9, 0x10]);
     let clock = 5_000;
     const publish = (next: DesktopBrowserSnapshot): void => {
       lifetime = next;
@@ -480,11 +419,7 @@ describe("managed browser auth and on-demand frames", () => {
       platform: "darwin",
       accessPath: "wsl",
       captureViewerFrame: () => new Promise((resolve) => {
-        captureSeq += 1;
-        // 매번 다른 장 — 같은 JPEG 는 전송 억제되므로 폴백이 실제로 올라갔는지 이 본문으로 구분한다.
-        const jpeg = Buffer.from(`fallback-${captureSeq}`);
-        captures.push(jpeg);
-        releaseCapture = () => resolve({ jpeg, width: 320, height: 180, cssWidth: 506, cssHeight: 848 });
+        releaseCapture = () => resolve({ jpeg: initialJpeg, width: 320, height: 180, cssWidth: 506, cssHeight: 848 });
       }),
       now: () => clock,
       schedule: (cb, ms) => {
@@ -500,91 +435,50 @@ describe("managed browser auth and on-demand frames", () => {
       await views.start(ORIGIN);
       await vi.waitFor(() => expect(created).toHaveLength(1));
       publish({ ...lifetime, generation: 2, watchedViewIds: ["view-1"] });
-      // 감시가 시작되면 스크린캐스트를 걸고, 첫 장이 오기 전에는 폴백 캡처가 한 장을 만든다.
-      await vi.waitFor(() => expect(created[0]!.commands).toContain("Page.startScreencast"));
-      expect(screencastParams()[0]).toMatchObject({ format: "jpeg", quality: 72, maxWidth: 1280, everyNthFrame: 1 });
-      await vi.waitFor(() => expect(captures).toHaveLength(1));
-      releaseCapture!();
-      await vi.waitFor(() => expect(frames).toHaveLength(1));
-      expect(frames[0]!.body.equals(Buffer.from("fallback-1"))).toBe(true);
+      await vi.waitFor(() => expect(views.getViewForStream?.("view-1")?.watching).toBe(true));
 
-      // 스크린캐스트 프레임은 디코드 없이 그대로 올라가고, CSS 크기는 메타데이터의 장치 크기다.
+      // 폴백을 켜기 전에는 Page.startScreencast 가 시작되지 않는다(GPU 캡처와 동시 실행 금지).
+      expect(screencastParams()).toHaveLength(0);
+
+      // 통합 송신기가 JPEG 폴백을 요청하면 Page.startScreencast + 정적 페이지 첫 프레임 단발 캡처가 동작한다.
+      const delivered: Array<{ jpeg: Buffer; width: number; height: number; cssWidth?: number; cssHeight?: number }> = [];
+      views.setStreamJpegFallback?.("view-1", {
+        quality: "balanced",
+        onFrame: (frame) => delivered.push(frame),
+      });
+      expect(screencastParams()).toHaveLength(1);
+      expect(screencastParams()[0]).toMatchObject({ format: "jpeg", quality: 72, maxWidth: 1280, everyNthFrame: 1 });
+      await vi.waitFor(() => expect(releaseCapture).not.toBeNull());
+      releaseCapture!();
+      await vi.waitFor(() => expect(delivered).toHaveLength(1));
+      expect(delivered[0]!.jpeg.equals(initialJpeg)).toBe(true);
+      expect(delivered[0]!.cssWidth).toBe(506);
+      expect(delivered[0]!.cssHeight).toBe(848);
+
+      // Page.screencastFrame 은 즉시 ack 하고 onFrame 으로 전달한다.
       const page = created[0]!.contents as EventEmitter & { debugger: EventEmitter };
       const streamed = Buffer.from([0xff, 0xd8, 0xff, 0xd9, 0x01]);
-      const emitFrame = (jpeg: Buffer): void => {
-        clock += 100;
-        page.debugger.emit("message", {}, "Page.screencastFrame", { data: jpeg.toString("base64"), metadata: { deviceWidth: 506, deviceHeight: 848 }, sessionId: 3 });
-      };
-      emitFrame(streamed);
-      await vi.waitFor(() => expect(frames).toHaveLength(2));
-      expect(frames[1]!.body.equals(streamed)).toBe(true);
-      expect(frames[1]!.headers.get(DESKTOP_BROWSER_FRAME_CSS_WIDTH_HEADER)).toBe("506");
-      expect(frames[1]!.headers.get(DESKTOP_BROWSER_FRAME_CSS_HEIGHT_HEADER)).toBe("848");
-      expect(frames[1]!.headers.get(DESKTOP_BROWSER_FRAME_WIDTH_HEADER)).toBe("506");
-      expect(created[0]!.commands).toContain("Page.screencastFrameAck");
-      // 스크린캐스트가 밀어 주는 동안 폴링 캡처는 더 돌지 않는다.
-      expect(captures).toHaveLength(1);
-
-      // 같은 JPEG 는 두 번 올리지 않는다.
-      emitFrame(streamed);
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(frames).toHaveLength(2);
-
-      // 업로드가 간격보다 오래 걸려도 한 건만 띄우고, 그 사이 장은 최신 한 장으로 합친다(순서 보존).
-      const first = Buffer.from([0xff, 0xd8, 0xff, 0xd9, 0x02]);
-      const latest = Buffer.from([0xff, 0xd8, 0xff, 0xd9, 0x03]);
-      const dropped = Buffer.from([0xff, 0xd8, 0xff, 0xd9, 0x04]);
-      holdFramePost = true;
-      emitFrame(first);
-      await vi.waitFor(() => expect(releaseFramePost).not.toBeNull());
-      emitFrame(dropped);
-      emitFrame(latest);
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(frames).toHaveLength(2);
       clock += 100;
-      releaseFramePost!();
-      await vi.waitFor(() => expect(frames).toHaveLength(4));
-      expect(frames[2]!.body.equals(first)).toBe(true);
-      expect(frames[3]!.body.equals(latest)).toBe(true);
+      page.debugger.emit("message", {}, "Page.screencastFrame", { data: streamed.toString("base64"), metadata: { deviceWidth: 506, deviceHeight: 848 }, sessionId: 3 });
+      await vi.waitFor(() => expect(delivered).toHaveLength(2));
+      expect(delivered[1]!.jpeg.equals(streamed)).toBe(true);
+      expect(delivered[1]!.cssWidth).toBe(506);
+      expect(delivered[1]!.cssHeight).toBe(848);
+      expect(created[0]!.commands).toContain("Page.screencastFrameAck");
 
-      // 화질이 바뀌면 감시 중인 스크린캐스트를 새 프로필로 다시 건다.
-      publish({ ...lifetime, generation: 3, watchedViewIds: ["view-1"], viewerCapture: "high" });
-      await vi.waitFor(() => expect(screencastParams()).toHaveLength(2));
+      // 화질 변경 시 기존 스크린캐스트를 중지하고 새 프로필로 재시작한다.
+      views.setStreamJpegFallback?.("view-1", {
+        quality: "high",
+        onFrame: (frame) => delivered.push(frame),
+      });
+      expect(screencastParams()).toHaveLength(2);
       expect(screencastParams()[1]).toMatchObject({ quality: 85, maxWidth: 1920 });
       expect(created[0]!.commands).toContain("Page.stopScreencast");
 
-      // 첫 장 업로드가 실패하면 폴링 캡처가 다시 맡는다 — 정지한 페이지가 빈 화면으로 남지 않는다.
-      failFramePost = true;
-      emitFrame(dropped);
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(frames).toHaveLength(4);
-      page.emit("did-navigate");
-      clock += 100;
-      await vi.waitFor(() => expect(captures).toHaveLength(2));
-      releaseCapture!();
-      await vi.waitFor(() => expect(frames).toHaveLength(5));
-
-      // 폴백 업로드가 느릴 때 그 사이 온 스크린캐스트 장은 기다렸다가 뒤에 올라간다 — 옛 장이 새 장을 덮지 않는다.
-      page.emit("did-navigate");
-      clock += 100;
-      await vi.waitFor(() => expect(captures).toHaveLength(3));
-      holdFramePost = true;
-      releaseFramePost = null;
-      releaseCapture!();
-      await vi.waitFor(() => expect(releaseFramePost).not.toBeNull());
-      const afterFallback = Buffer.from([0xff, 0xd8, 0xff, 0xd9, 0x05]);
-      emitFrame(afterFallback);
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(frames).toHaveLength(5);
-      clock += 100;
-      releaseFramePost!();
-      await vi.waitFor(() => expect(frames).toHaveLength(7));
-      expect(frames[5]!.body.equals(Buffer.from("fallback-3"))).toBe(true);
-      expect(frames[6]!.body.equals(afterFallback)).toBe(true);
-
-      // 감시가 끝나면 스크린캐스트도 멈춘다.
-      publish({ ...lifetime, generation: 4, watchedViewIds: [] });
+      // 감시가 끝나면 폴백 스크린캐스트도 즉시 멈추고 구 HTTP POST 는 0회다.
+      publish({ ...lifetime, generation: 3, watchedViewIds: [] });
       await vi.waitFor(() => expect(created[0]!.commands.filter((method) => method === "Page.stopScreencast")).toHaveLength(2));
+      expect(legacyFramePosts).toHaveLength(0);
     } finally {
       views.stop();
     }

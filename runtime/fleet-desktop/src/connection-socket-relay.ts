@@ -4,6 +4,14 @@ import type tls from "node:tls";
 
 import WebSocket, { type RawData } from "ws";
 
+import { DESKTOP_SCREEN_PERMISSION_REPORT_AGENT } from "@fleet-console/protocol/desktop";
+import {
+  REMOTE_STREAM_MAX_PACKET_BYTES,
+  REMOTE_STREAM_PUBLISHER_WS_PATH,
+  REMOTE_STREAM_VIEWER_TICKET_PATH,
+  REMOTE_STREAM_VIEWER_WS_PATH,
+} from "@fleet-console/protocol/foundation/remote-stream/contract";
+
 import {
   RelayPinMismatchError,
   connectPinnedTlsSocket,
@@ -29,7 +37,7 @@ import { isLoopbackConsoleOrigin, isRemoteConsoleOrigin } from "./console-links.
  *   제거한 `grant`만 받는다.
  */
 
-export type SocketRelayKind = "chat";
+export type SocketRelayKind = "chat" | "remote-stream";
 
 export interface SocketOpenRequest {
   readonly id: string;
@@ -73,6 +81,11 @@ export interface ConnectionSocketRelayDeps {
   readonly maxOutgoingFrameBytes?: number;
   /** 단일 수신 메시지(조각 합계 포함) 최대 바이트(기본값 4 MiB). */
   readonly maxIncomingMessageBytes?: number;
+  /**
+   * 메인이 지정하는 뷰어 상류 `User-Agent`(Electron 환경에서는 기본값 `FleetDesktop Electron/<ver>`).
+   * 코어의 `clientKindOf(req)` 판별을 유지하되, 메인 전용 보고 에이전트 문자열은 거부한다.
+   */
+  readonly userAgent?: string;
   /** 전체 동시 개방 소켓 상한(기본값 64). */
   readonly maxOpenSockets?: number;
   readonly ticketTimeoutMs?: number;
@@ -94,7 +107,7 @@ export interface ConnectionSocketRelay {
 const CHAT_TICKET_PATH = "/api/v1/agent/ticket";
 const CHAT_WS_PATH = "/api/v1/agent/ws";
 
-/** 계약 7.2절 허용 티켓 요청 필드 목록. */
+/** 계약 7.2절 허용 채팅 티켓 요청 필드 목록. `remote-stream` 티켓은 빈 객체 `{}`만 허용한다. */
 const CHAT_TICKET_ALLOWED_FIELDS = new Set(["objectiveId"]);
 
 const DEFAULT_INITIAL_CREDIT_BYTES = 1024 * 1024;
@@ -106,21 +119,71 @@ const DEFAULT_UPGRADE_TIMEOUT_MS = 10_000;
 const MAX_TICKET_RESPONSE_BYTES = 64 * 1024;
 const WS_CLOSE_HANDSHAKE_TIMEOUT_MS = 1_000;
 
+function resolveSocketUserAgent(explicit?: string): string | null {
+  const raw = typeof explicit === "string" && explicit.trim().length > 0 && !/[\r\n]/u.test(explicit)
+    ? explicit.trim()
+    : typeof process.versions.electron === "string" && process.versions.electron.length > 0
+      ? `FleetDesktop Electron/${process.versions.electron}`
+      : null;
+  return raw !== null && raw !== DESKTOP_SCREEN_PERMISSION_REPORT_AGENT ? raw : null;
+}
+
+function buildViewerWebSocketHeaders(
+  extraHeaders: Readonly<Record<string, string>> | undefined,
+  cookieHeader: string | null,
+): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (extraHeaders) {
+    for (const [key, value] of Object.entries(extraHeaders)) {
+      if (key.toLowerCase() === "sec-fetch-site") continue;
+      headers[key] = value;
+    }
+  }
+  headers["Sec-Fetch-Site"] = "same-origin";
+  if (cookieHeader) {
+    headers.Cookie = cookieHeader;
+  }
+  return headers;
+}
+
+function buildNativeManagedWebSocketHeaders(
+  extraHeaders: Readonly<Record<string, string>> | undefined,
+): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (extraHeaders) {
+    for (const [key, value] of Object.entries(extraHeaders)) {
+      const lower = key.toLowerCase();
+      // 관리 Main의 네이티브 루프백 발행 요청은 브라우저 발신 `Sec-Fetch-Site`와 원격 쿠키를 싣지 않는다
+      // (`shellPublishHeaders` / `browserJsonHeaders` + `managedBrowserHeaders` 경로와 일치).
+      if (lower === "sec-fetch-site" || lower === "cookie") continue;
+      headers[key] = value;
+    }
+  }
+  return headers;
+}
+
 function filterTicketFields(
   kind: SocketRelayKind,
   rawFields: Readonly<Record<string, string>>,
 ): Record<string, string> | null {
-  if (kind !== "chat") return null;
-  const filtered: Record<string, string> = {};
-  for (const [key, value] of Object.entries(rawFields)) {
-    if (!CHAT_TICKET_ALLOWED_FIELDS.has(key)) continue;
-    if (typeof value === "string") filtered[key] = value;
+  if (kind === "chat") {
+    const filtered: Record<string, string> = {};
+    for (const [key, value] of Object.entries(rawFields)) {
+      if (!CHAT_TICKET_ALLOWED_FIELDS.has(key)) continue;
+      if (typeof value === "string") filtered[key] = value;
+    }
+    if (typeof filtered.objectiveId !== "string" || filtered.objectiveId.length === 0) {
+      return null;
+    }
+    filtered.channel = "chat";
+    return filtered;
   }
-  if (typeof filtered.objectiveId !== "string" || filtered.objectiveId.length === 0) {
-    return null;
+  if (kind === "remote-stream") {
+    // 공통 뷰어 티켓(`/api/v1/remote-stream/ticket`)은 빈 객체 `{}`만 허용한다.
+    // 채널·대상 선택은 업그레이드 이후 wire `subscribe`에서만 수행한다.
+    return Object.keys(rawFields).length === 0 ? {} : null;
   }
-  filtered.channel = "chat";
-  return filtered;
+  return null;
 }
 
 function parseJsonRecord(buffer: Buffer): Record<string, unknown> | null {
@@ -185,16 +248,29 @@ export interface OpenedWebSocket {
  *   `busy`/`disposed` 정리 경로에서 리스너 없는 EventEmitter error로 메인 프로세스가 죽지 않게 한다.
  * - `"open"` 직후 즉시 `ws.pause()`를 걸어 `socketOpen` 응답이 문서로 돌아간 뒤에 상류 읽기를 시작한다.
  */
+export type PinnedWebSocketRequestProfile = "viewer" | "native-managed";
+
 export async function openPinnedWebSocket(params: {
   readonly connectionId: string;
   readonly origin: string;
   readonly expectedFingerprint: string | null;
   readonly pathWithQuery: string;
   readonly cookieHeader: string | null;
+  readonly extraHeaders?: Readonly<Record<string, string>>;
+  /**
+   * `"viewer"`(기본): 채팅·뷰어 WS 업그레이드로 `Sec-Fetch-Site: same-origin`과 원격 쿠키를 전송한다.
+   * `"native-managed"`: 관리 Main의 루프백 발행자 전용 업그레이드로, 네이티브 HTTP 경로와 같이
+   * `Sec-Fetch-Site`·쿠키 없이 lock/owner 증명 헤더만 전송한다.
+   */
+  readonly requestProfile?: PinnedWebSocketRequestProfile;
   readonly maxIncomingMessageBytes: number;
   readonly timeoutMs: number;
   readonly log?: (message: string) => void;
 }): Promise<OpenedWebSocket> {
+  const requestProfile = params.requestProfile ?? "viewer";
+  if (requestProfile === "native-managed" && !isLoopbackConsoleOrigin(params.origin)) {
+    throw new Error("unauthorized");
+  }
   const parsed = new URL(params.origin);
   const isHttps = parsed.protocol === "https:";
   const hostname = parsed.hostname.startsWith("[") && parsed.hostname.endsWith("]")
@@ -215,12 +291,9 @@ export async function openPinnedWebSocket(params: {
   }
 
   const wsUrl = `${isHttps ? "wss:" : "ws:"}//${parsed.host}${params.pathWithQuery}`;
-  const headers: Record<string, string> = {
-    "Sec-Fetch-Site": "same-origin",
-  };
-  if (params.cookieHeader) {
-    headers.Cookie = params.cookieHeader;
-  }
+  const headers = requestProfile === "native-managed"
+    ? buildNativeManagedWebSocketHeaders(params.extraHeaders)
+    : buildViewerWebSocketHeaders(params.extraHeaders, params.cookieHeader);
 
   return new Promise<OpenedWebSocket>((resolve, reject) => {
     let settled = false;
@@ -546,6 +619,7 @@ class RelayedWebSocketSession {
 
 export function createConnectionSocketRelay(deps: ConnectionSocketRelayDeps): ConnectionSocketRelay {
   const { registry } = deps;
+  const resolvedUserAgent = resolveSocketUserAgent(deps.userAgent);
   const initialCreditBytes = deps.initialCreditBytes ?? DEFAULT_INITIAL_CREDIT_BYTES;
   const maxOutgoingFrameBytes = deps.maxOutgoingFrameBytes ?? DEFAULT_MAX_OUTGOING_FRAME_BYTES;
   const maxIncomingMessageBytes = deps.maxIncomingMessageBytes ?? DEFAULT_MAX_INCOMING_MESSAGE_BYTES;
@@ -598,18 +672,27 @@ export function createConnectionSocketRelay(deps: ConnectionSocketRelayDeps): Co
       return { ok: false, kind: "unreachable", code: "unknown_connection" };
     }
 
-    // 채팅 티켓 경로(`/api/v1/agent/ticket`)는 core에서 리스너 Origin 일치만
-    // 검사하며 관리 락 토큰(`isLockAuthorized`)을 요구하지 않는다. 따라서 문서발 소켓 티켓 요청에도
-    // 락 토큰을 싣지 않고 `Sec-Fetch-Site: same-origin` + 대상 리스너 `Origin`(원격은 쿠키)만 보낸다.
+    // 채팅·뷰어 티켓 경로는 core에서 리스너 Origin 일치·세션 쿠키·UA(`clientKindOf`)를 검사하며
+    // 관리 락 토큰(`isLockAuthorized`)을 요구하지 않는다. 따라서 문서발 소켓 티켓 요청에도
+    // 락 토큰을 싣지 않고 `Sec-Fetch-Site: same-origin` + 대상 리스너 `Origin`(원격은 쿠키) + UA만 보낸다.
     const ticketHeaders: Record<string, string> = {
       "Content-Type": "application/json",
       "Sec-Fetch-Site": "same-origin",
+      ...(resolvedUserAgent ? { "User-Agent": resolvedUserAgent } : {}),
     };
     if (isRemote && creds.cookieHeader) {
       ticketHeaders.Cookie = creds.cookieHeader;
     }
 
-    const ticketPath = CHAT_TICKET_PATH;
+    const ticketPath = input.kind === "remote-stream"
+      ? REMOTE_STREAM_VIEWER_TICKET_PATH
+      : CHAT_TICKET_PATH;
+    const wsPath = input.kind === "remote-stream"
+      ? REMOTE_STREAM_VIEWER_WS_PATH
+      : CHAT_WS_PATH;
+    const effectiveMaxIncomingBytes = input.kind === "remote-stream"
+      ? Math.max(maxIncomingMessageBytes, REMOTE_STREAM_MAX_PACKET_BYTES)
+      : maxIncomingMessageBytes;
 
     let ticketRes;
     let ticketBody: Buffer;
@@ -686,9 +769,11 @@ export function createConnectionSocketRelay(deps: ConnectionSocketRelayDeps): Co
         connectionId: connection.id,
         origin: freshConn.origin,
         expectedFingerprint: isRemote ? freshConn.fingerprint : null,
-        pathWithQuery: `${CHAT_WS_PATH}?ticket=${encodeURIComponent(ticket)}`,
+        pathWithQuery: `${wsPath}?ticket=${encodeURIComponent(ticket)}`,
         cookieHeader: isRemote ? (freshCreds?.cookieHeader ?? null) : null,
-        maxIncomingMessageBytes,
+        requestProfile: "viewer",
+        ...(resolvedUserAgent ? { extraHeaders: { "User-Agent": resolvedUserAgent } } : {}),
+        maxIncomingMessageBytes: effectiveMaxIncomingBytes,
         timeoutMs: upgradeTimeoutMs,
         ...(deps.log ? { log: deps.log } : {}),
       });
@@ -800,4 +885,297 @@ export function createConnectionSocketRelay(deps: ConnectionSocketRelayDeps): Co
       sessions.clear();
     },
   };
+}
+
+/** 메인 프로세스 전용(송신기 업링크 · D1 원격 뷰어 업링크) WebSocket 핸들. */
+export interface ManagedStreamWebSocket {
+  send(data: string | Uint8Array): boolean;
+  close(code?: number, reason?: string): void;
+  isOpen(): boolean;
+}
+
+function wrapManagedStreamWebSocket(
+  opened: OpenedWebSocket,
+  callbacks: {
+    readonly onMessage: (data: Uint8Array | string) => void;
+    readonly onClose: (event: { readonly code: number; readonly reason: string }) => void;
+  },
+): ManagedStreamWebSocket {
+  const { ws } = opened;
+  let closed = false;
+  let closeSent = false;
+
+  const finishClose = (code: number, reason: string): void => {
+    if (closed) return;
+    closed = true;
+    callbacks.onClose({ code, reason });
+  };
+
+  ws.on("message", (raw: RawData, isBinary: boolean) => {
+    if (closed) return;
+    const buf = rawDataToBuffer(raw);
+    if (isBinary) {
+      callbacks.onMessage(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
+    } else {
+      callbacks.onMessage(buf.toString("utf8"));
+    }
+  });
+
+  ws.on("error", (err: Error) => {
+    if (closed) return;
+    const mapped = mapWsErrorToClose(err);
+    try {
+      ws.terminate();
+    } catch {
+      // ignore
+    }
+    finishClose(mapped.code, mapped.reason);
+  });
+
+  ws.on("close", (code: number, reasonBuf: Buffer) => {
+    finishClose(code, reasonBuf.toString("utf8"));
+  });
+
+  opened.markSessionAttached();
+  ws.resume();
+
+  return {
+    send(data: string | Uint8Array): boolean {
+      if (closed || closeSent || ws.readyState !== WebSocket.OPEN) {
+        return false;
+      }
+      try {
+        if (typeof data === "string") {
+          ws.send(data, { binary: false }, () => {});
+        } else {
+          ws.send(Buffer.from(data.buffer, data.byteOffset, data.byteLength), { binary: true }, () => {});
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    close(code?: number, reason?: string): void {
+      if (closed || closeSent) return;
+      closeSent = true;
+      const safeCode = sanitizeClientCloseCode(code);
+      const safeReason = typeof reason === "string" ? reason.slice(0, 123) : "";
+      try {
+        if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+          ws.close(safeCode, safeReason);
+          const timer = setTimeout(() => {
+            if (!closed) {
+              try {
+                ws.terminate();
+              } catch {
+                // ignore
+              }
+            }
+          }, WS_CLOSE_HANDSHAKE_TIMEOUT_MS);
+          timer.unref?.();
+        } else {
+          ws.terminate();
+        }
+      } catch {
+        try {
+          ws.terminate();
+        } catch {
+          // ignore
+        }
+      }
+    },
+    isOpen(): boolean {
+      return !closed && !closeSent && ws.readyState === WebSocket.OPEN;
+    },
+  };
+}
+
+/**
+ * 관리 로컬 코어 전용 송신(publisher) WebSocket(`/api/v1/desktop/remote-stream/ws`)을 연다.
+ * 루프백 출처만 허용하며 네이티브 관리 HTTP 경로와 같이 lock/owner 증명 헤더만 싣고
+ * 브라우저 발신 `Sec-Fetch-Site` 헤더와 원격 쿠키는 전송하지 않는다.
+ */
+export async function openManagedPublisherWebSocket(params: {
+  readonly connectionId: string;
+  readonly origin: string;
+  readonly extraHeaders?: Readonly<Record<string, string>>;
+  readonly onMessage: (data: Uint8Array | string) => void;
+  readonly onClose: (event: { readonly code: number; readonly reason: string }) => void;
+  readonly timeoutMs?: number;
+  readonly log?: (message: string) => void;
+}): Promise<ManagedStreamWebSocket> {
+  if (!isLoopbackConsoleOrigin(params.origin)) {
+    throw new Error("unauthorized");
+  }
+  const opened = await openPinnedWebSocket({
+    connectionId: params.connectionId,
+    origin: params.origin,
+    expectedFingerprint: null,
+    pathWithQuery: REMOTE_STREAM_PUBLISHER_WS_PATH,
+    cookieHeader: null,
+    requestProfile: "native-managed",
+    ...(params.extraHeaders ? { extraHeaders: params.extraHeaders } : {}),
+    maxIncomingMessageBytes: REMOTE_STREAM_MAX_PACKET_BYTES,
+    timeoutMs: params.timeoutMs ?? DEFAULT_UPGRADE_TIMEOUT_MS,
+    ...(params.log ? { log: params.log } : {}),
+  });
+  return wrapManagedStreamWebSocket(opened, {
+    onMessage: params.onMessage,
+    onClose: params.onClose,
+  });
+}
+
+export type RemoteViewerStreamOpenResult =
+  | {
+    readonly ok: true;
+    readonly socket: ManagedStreamWebSocket;
+  }
+  | {
+    readonly ok: false;
+    readonly kind: "refused" | "unreachable";
+    readonly code: string | null;
+  };
+
+/**
+ * 메인 프로세스가 detached/docked 원격 브라우저 표면을 대신해
+ * 공통 viewer 티켓(`/api/v1/remote-stream/ticket`, 본문 `{}`)과 WS(`/api/v1/remote-stream/ws`)를 연다.
+ * 자격(원격 쿠키·TLS 지문·출처)은 메인을 떠나지 않으며, 채널·대상 선택은 업그레이드 후 `subscribe`에서만 수행한다.
+ */
+export async function openRemoteViewerStreamWebSocket(params: {
+  readonly registry: ConnectionRegistry;
+  readonly connectionId: string;
+  readonly userAgent?: string;
+  readonly onMessage: (data: Uint8Array | string) => void;
+  readonly onClose: (event: { readonly code: number; readonly reason: string }) => void;
+  readonly ticketTimeoutMs?: number;
+  readonly upgradeTimeoutMs?: number;
+  readonly log?: (message: string) => void;
+}): Promise<RemoteViewerStreamOpenResult> {
+  const { registry } = params;
+  const resolvedUserAgent = resolveSocketUserAgent(params.userAgent);
+  const connection = registry.get(params.connectionId);
+  if (!connection) {
+    return { ok: false, kind: "unreachable", code: "unknown_connection" };
+  }
+  if (!connection.approved) {
+    return { ok: false, kind: "unreachable", code: "unauthorized" };
+  }
+  if (connection.closed) {
+    return { ok: false, kind: "unreachable", code: "closed" };
+  }
+  if (!connection.origin) {
+    return { ok: false, kind: "unreachable", code: "unreachable" };
+  }
+
+  const isRemote = connection.requiresJoin;
+  if (isRemote) {
+    if (!isRemoteConsoleOrigin(connection.origin) || !connection.fingerprint) {
+      return { ok: false, kind: "unreachable", code: "unauthorized" };
+    }
+  } else if (!isLoopbackConsoleOrigin(connection.origin)) {
+    return { ok: false, kind: "unreachable", code: "unauthorized" };
+  }
+
+  const creds = registry.snapshotRequestCredentials(connection.id);
+  if (!creds) {
+    return { ok: false, kind: "unreachable", code: "unknown_connection" };
+  }
+
+  const ticketHeaders: Record<string, string> = {
+    "Content-Type": "application/json",
+    "Sec-Fetch-Site": "same-origin",
+    ...(resolvedUserAgent ? { "User-Agent": resolvedUserAgent } : {}),
+  };
+  if (isRemote && creds.cookieHeader) {
+    ticketHeaders.Cookie = creds.cookieHeader;
+  }
+
+  let ticketRes;
+  let ticketBody: Buffer;
+  try {
+    ticketRes = await executePinnedHttpRequest({
+      origin: connection.origin,
+      expectedFingerprint: isRemote ? connection.fingerprint : null,
+      method: "POST",
+      pathWithSearch: REMOTE_STREAM_VIEWER_TICKET_PATH,
+      headers: ticketHeaders,
+      body: "{}",
+      agent: false,
+      timeoutMs: params.ticketTimeoutMs ?? DEFAULT_TICKET_TIMEOUT_MS,
+    });
+    ticketBody = await readIncomingBodyCapped(ticketRes.stream, MAX_TICKET_RESPONSE_BYTES);
+  } catch (error: unknown) {
+    if (error instanceof RelayPinMismatchError) {
+      params.log?.(`remote-stream ticket pin mismatch id=${connection.id}`);
+      return { ok: false, kind: "unreachable", code: "unauthorized" };
+    }
+    return { ok: false, kind: "unreachable", code: null };
+  }
+
+  if (isRemote && ticketRes.setCookies.length > 0) {
+    await registry.applyRelaySetCookies(connection.id, creds.cookieGeneration, ticketRes.setCookies);
+  }
+
+  const payload = parseJsonRecord(ticketBody);
+  if (ticketRes.status < 200 || ticketRes.status >= 300) {
+    if (ticketRes.status === 401) {
+      const reason = typeof payload?.reason === "string" && payload.reason.trim().length > 0
+        ? payload.reason.trim()
+        : null;
+      if (isRemote && reason !== null) {
+        registry.markClosed(connection.id);
+      }
+      return { ok: false, kind: "unreachable", code: "unauthorized" };
+    }
+    const errorCode = typeof payload?.error === "string" && payload.error.length > 0
+      ? payload.error
+      : `http_${ticketRes.status}`;
+    if (ticketRes.status === 503 || ticketRes.status === 429 || ticketRes.status >= 500) {
+      return { ok: false, kind: "unreachable", code: errorCode };
+    }
+    return { ok: false, kind: "refused", code: errorCode };
+  }
+
+  const ticket = typeof payload?.ticket === "string" && payload.ticket.length > 0 ? payload.ticket : null;
+  if (!ticket) {
+    return { ok: false, kind: "unreachable", code: "invalid_ticket" };
+  }
+
+  const freshConn = registry.get(connection.id);
+  if (!freshConn || !freshConn.approved || freshConn.closed || !freshConn.origin) {
+    return { ok: false, kind: "unreachable", code: freshConn?.closed ? "closed" : "unauthorized" };
+  }
+  const freshCreds = registry.snapshotRequestCredentials(connection.id);
+
+  try {
+    const opened = await openPinnedWebSocket({
+      connectionId: connection.id,
+      origin: freshConn.origin,
+      expectedFingerprint: isRemote ? freshConn.fingerprint : null,
+      pathWithQuery: `${REMOTE_STREAM_VIEWER_WS_PATH}?ticket=${encodeURIComponent(ticket)}`,
+      cookieHeader: isRemote ? (freshCreds?.cookieHeader ?? null) : null,
+      requestProfile: "viewer",
+      ...(resolvedUserAgent ? { extraHeaders: { "User-Agent": resolvedUserAgent } } : {}),
+      maxIncomingMessageBytes: REMOTE_STREAM_MAX_PACKET_BYTES,
+      timeoutMs: params.upgradeTimeoutMs ?? DEFAULT_UPGRADE_TIMEOUT_MS,
+      ...(params.log ? { log: params.log } : {}),
+    });
+    return {
+      ok: true,
+      socket: wrapManagedStreamWebSocket(opened, {
+        onMessage: params.onMessage,
+        onClose: params.onClose,
+      }),
+    };
+  } catch (error: unknown) {
+    if (error instanceof RelayPinMismatchError) {
+      params.log?.(`remote-stream ws upgrade pin mismatch id=${connection.id}`);
+      return { ok: false, kind: "unreachable", code: "unauthorized" };
+    }
+    const msg = error instanceof Error ? error.message : "";
+    if (msg === "unauthorized") {
+      return { ok: false, kind: "unreachable", code: "unauthorized" };
+    }
+    return { ok: false, kind: "unreachable", code: null };
+  }
 }

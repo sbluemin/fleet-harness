@@ -649,6 +649,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "pages",
       "popups",
       "shell",
+      "streamSender",
       "updates",
     ]);
     const declaredActionsFromDomains = Object.values(DESKTOP_BRIDGE_DOMAINS)
@@ -683,6 +684,8 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "shell.storagePrefixRemoved",
       "shell.titleBarCutoutsChanged",
       "shell.windowStateChanged",
+      "streamSender.command",
+      "streamSender.frame",
       "updates.stateChanged",
     ]);
     expect(declaredActionsFromDomains).toEqual([
@@ -706,6 +709,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "chrome.openRemoteFrames",
       "chrome.pickPassword",
       "chrome.reattach",
+      "chrome.remoteStreamControl",
       "chrome.requestHide",
       "chrome.selectSpace",
       "chrome.selectTab",
@@ -778,6 +782,11 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "shell.windowClose",
       "shell.windowMinimize",
       "shell.windowToggleMaximize",
+      "streamSender.ackFrame",
+      "streamSender.reportCapabilities",
+      "streamSender.reportTargetEvent",
+      "streamSender.sendPacket",
+      "streamSender.syncComputerTargets",
       "updates.check",
       "updates.download",
       "updates.install",
@@ -1342,6 +1351,47 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     await callAction("chrome.answerPasswordPrompt", { surface: homeSurface, decision: "dismiss" });
     await callAction("chrome.setPasswordRevealRect", { surface: homeSurface, promptId: "pw-prompt-1", rect: { x: 20, y: 40, width: 120, height: 24 } });
     await callAction("chrome.openRemoteFrames", { surface: homeSurface, tabId: "tab-1" });
+    await callAction("chrome.remoteStreamControl", {
+      surface: homeSurface,
+      tabId: "tab-1",
+      action: "request-keyframe",
+      reason: "decoder-recovery",
+    });
+    await callAction("streamSender.reportCapabilities", {
+      capabilities: { codecs: ["h264"], jpeg: true, maxWidth: 1920, maxHeight: 1080 },
+    });
+    await callAction("streamSender.syncComputerTargets", {
+      connectionId: "home",
+      targets: [{ targetId: "target-1", hasTrack: false, offscreen: false }],
+    });
+    await callAction("streamSender.sendPacket", {
+      streamKey: "rs-1-computer-use-target-1",
+      packet: new Uint8Array(16),
+    });
+    await callAction("streamSender.reportTargetEvent", {
+      streamKey: "rs-1-computer-use-target-1",
+      streamEpoch: 1,
+      event: "keyframe-emitted",
+    });
+    await callAction("streamSender.ackFrame", {
+      streamKey: "rs-1-browser-tab-1",
+      streamEpoch: 1,
+      frameSeq: 1,
+    });
+    bridge.emit("streamSender.command", {
+      op: "stop",
+      streamKey: "rs-1-browser-tab-1",
+    });
+    bridge.emit("streamSender.frame", {
+      streamKey: "rs-1-browser-tab-1",
+      streamEpoch: 1,
+      frameSeq: 1,
+      width: 4,
+      height: 4,
+      timestampUs: 1000,
+      pixelFormat: "BGRA",
+      bgra: new Uint8Array(4 * 4 * 4),
+    });
 
     await callAction("pages.setBounds", {
       ...homeSurface,

@@ -39,6 +39,16 @@ import {
   type RemoteBrowserSelectPopup,
   type ViewerCaptureQuality,
 } from "@fleet-console/protocol/desktop/browser-remote";
+import {
+  isRemoteStreamCapabilities,
+  isRemoteStreamFallbackReason,
+  isRemoteStreamKeyframeReason,
+  isRemoteStreamVideoCodec,
+  type RemoteStreamCapabilities,
+  type RemoteStreamFallbackReason,
+  type RemoteStreamKeyframeReason,
+  type RemoteStreamVideoCodec,
+} from "@fleet-console/protocol/foundation/remote-stream/contract";
 import { CONNECTION_ID_PATTERN } from "./connections.js";
 import type { BridgeEventAudience, BridgeEventSpec } from "./shell.js";
 
@@ -126,6 +136,9 @@ export interface ChromeCaptureResult {
   readonly height: number;
 }
 
+/** Content-Type of the surface/tab-bound local remote stream downlink (`fleet-desktop://app/chrome-frames/...`). */
+export const CHROME_REMOTE_STREAM_CONTENT_TYPE = "application/x-fleet-remote-stream" as const;
+
 /**
  * Single-use, short-lived local channel key bound to (caller window, surface, tabId)
  * for opening the app-scheme remote frame stream (`fleet-desktop://app/chrome-frames/...`).
@@ -135,6 +148,28 @@ export interface ChromeRemoteFrameTicket {
   readonly ticket: string;
   readonly expiresInMs: number;
 }
+
+/** Enum-only upstream control commands permitted from docked or detached remote browser surfaces. */
+export type ChromeRemoteStreamControlInput =
+  | {
+      readonly surface: ChromeSurfaceRef;
+      readonly tabId: string;
+      readonly action: "capabilities";
+      readonly capabilities: RemoteStreamCapabilities;
+    }
+  | {
+      readonly surface: ChromeSurfaceRef;
+      readonly tabId: string;
+      readonly action: "request-keyframe";
+      readonly reason: RemoteStreamKeyframeReason;
+    }
+  | {
+      readonly surface: ChromeSurfaceRef;
+      readonly tabId: string;
+      readonly action: "fallback-request";
+      readonly reason: RemoteStreamFallbackReason;
+      readonly codec?: RemoteStreamVideoCodec;
+    };
 
 export interface ChromeControlPointer {
   readonly x: number;
@@ -877,6 +912,45 @@ export const CHROME_BRIDGE_ACTIONS = {
       const surface = validateSurfaceRef(raw.surface);
       if (!surface || !isSafeId(raw.tabId)) return null;
       return { surface, tabId: raw.tabId };
+    },
+  }),
+
+  /**
+   * Sends a surface/tab-scoped enum control signal (`capabilities`, `request-keyframe`,
+   * `fallback-request`) to main's upstream remote browser WS without exposing generic sockets.
+   */
+  remoteStreamControl: defineAction<
+    "chrome.remoteStreamControl",
+    ChromeRemoteStreamControlInput,
+    void
+  >({
+    name: "chrome.remoteStreamControl",
+    budget: { capacity: 30, refillPerSecond: 10 },
+    detachedAllowed: true,
+    validate: (raw): ChromeRemoteStreamControlInput | null => {
+      if (!isRecord(raw)) return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface || !isSafeId(raw.tabId)) return null;
+      if (raw.action === "capabilities") {
+        if (!isRemoteStreamCapabilities(raw.capabilities)) return null;
+        return { surface, tabId: raw.tabId, action: "capabilities", capabilities: raw.capabilities };
+      }
+      if (raw.action === "request-keyframe") {
+        if (!isRemoteStreamKeyframeReason(raw.reason)) return null;
+        return { surface, tabId: raw.tabId, action: "request-keyframe", reason: raw.reason };
+      }
+      if (raw.action === "fallback-request") {
+        if (!isRemoteStreamFallbackReason(raw.reason)) return null;
+        if (raw.codec !== undefined && !isRemoteStreamVideoCodec(raw.codec)) return null;
+        return {
+          surface,
+          tabId: raw.tabId,
+          action: "fallback-request",
+          reason: raw.reason,
+          ...(raw.codec !== undefined ? { codec: raw.codec } : {}),
+        };
+      }
+      return null;
     },
   }),
 } as const;

@@ -1,4 +1,5 @@
 import { judgeApiContract, type ApiContractCompatibility } from "@fleet-console/protocol/api/contract";
+import { REMOTE_STREAM_VIEWER_TICKET_PATH } from "@fleet-console/protocol/foundation/remote-stream/contract";
 import { REQUIRED_API_MINOR } from "../../../../connection/index.js";
 import type {
   ConnectionSlot,
@@ -7,6 +8,7 @@ import type {
   ServerConnection,
   ServerEventStream,
   SlotValue,
+  SocketKind,
   SocketLike,
   SocketOpenError,
 } from "../../../../slots/index.js";
@@ -294,7 +296,7 @@ export interface ServerStore {
    * - 열린 `{ socket, grant }`를 그대로 넘겨 `onmessage`·`onclose` 꽂기 전 프레임 적재(계약 v0.24)를 보존한다.
    * - `closed`/`unauthorized`/`incompatible` 전이 시 열려 있는 소켓을 닫는다.
    */
-  socket(kind: "chat", fields: Readonly<Record<string, string>>): Promise<OpenedSocket>;
+  socket(kind: SocketKind, fields: Readonly<Record<string, string>>): Promise<OpenedSocket>;
   mediaUrl(path: string): string;
   /** 오직 사람이 "다시 연결"(`closed`) 또는 "다시 확인"(`incompatible`) 단추를 눌렀을 때만 부른다. */
   reopenByUser(): void;
@@ -444,7 +446,7 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
       return tracked;
     },
 
-    async socket(kind: "chat", fields: Readonly<Record<string, string>>): Promise<OpenedSocket> {
+    async socket(kind: SocketKind, fields: Readonly<Record<string, string>>): Promise<OpenedSocket> {
       const currentStatus = disposed ? "closed" : connection.status.get();
       if (currentStatus === "closed" || currentStatus === "unauthorized" || currentStatus === "incompatible") {
         throw createUnavailableSocketError(currentStatus);
@@ -456,7 +458,7 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
         if (isSocketOpenError(error) && error.kind === "refused" && error.code === "monitoring_read_only") {
           onMonitoringReadOnly?.({
             connectionId: connection.id,
-            path: "/api/v1/agent/ticket",
+            path: kind === "remote-stream" ? REMOTE_STREAM_VIEWER_TICKET_PATH : "/api/v1/agent/ticket",
           });
         }
         throw error;

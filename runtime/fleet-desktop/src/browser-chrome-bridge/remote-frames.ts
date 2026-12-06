@@ -1,29 +1,34 @@
 import { randomBytes } from "node:crypto";
 import {
-  DESKTOP_BROWSER_FRAME_MAX_BYTES,
-  REMOTE_FRAME_STREAM_CONTENT_TYPE,
-  encodeRemoteBrowserFrame,
-  type RemoteBrowserStreamFrameMeta,
-} from "@fleet-console/protocol/desktop";
+  REMOTE_STREAM_ENVELOPE_HEADER_BYTES,
+  REMOTE_STREAM_MAX_PACKET_BYTES,
+  type RemoteStreamPacket,
+} from "@fleet-console/protocol/foundation/remote-stream/contract";
+import { decodeRemoteStreamPacket } from "@fleet-console/protocol/foundation/remote-stream/wire";
 
 import { CONNECTION_ID_PATTERN } from "../../bridge/index.js";
-import type { ChromeRemoteFrameTicket, ChromeSurfaceRef } from "../../bridge/chrome.js";
+import {
+  CHROME_REMOTE_STREAM_CONTENT_TYPE,
+  type ChromeRemoteFrameTicket,
+  type ChromeSurfaceRef,
+} from "../../bridge/chrome.js";
 import { DESKTOP_APP_ORIGIN, isDesktopAppOrigin } from "../app-scheme.js";
 import { surfaceRefKey } from "./surface-resolver.js";
 
 /**
- * Main-process remote browser frame hub serving `RemoteFrameStage` over the Desktop app scheme
+ * Main-process remote browser stream hub serving `RemoteFrameStage` over the Desktop app scheme
  * (`fleet-desktop://app/chrome-frames/<connectionId>/<surfaceId>?tabId=<tabId>&ticket=<ticket>`).
  *
- * Caller authorization:
- * - Electron's `protocol.handle` does not report which `webContents` sent the fetch, and the main
- *   screen document and detached browser window share the same session and `fleet-desktop://app`
- *   origin. To bind every frame stream to an authorized document:
- *   1. The document calls bridge action `chrome.openRemoteFrames({ surface, tabId })`, which runs
- *      through the bridge dispatcher's frame/origin/role checks and `authorizeChromeSurfaceCall`.
- *   2. Main issues a single-use, unguessable, short-lived ticket bound to `(windowId, surface, tabId)`.
- *   3. `handleRequest(request, authorize)` requires BOTH a valid matching ticket (consumed atomically
- *      on first use) AND a mandatory `authorize` callback confirming `windowId` still owns `surface`.
+ * D1 pass-through adapter:
+ * - Reuses the existing single-use ticket (`chrome.openRemoteFrames`) bound to `(windowId, surface, tabId)`.
+ * - Delivers raw concatenated `FRS1` packets (`Content-Type: application/x-fleet-remote-stream`)
+ *   with zero transcoding and zero extra wrapper framing (16-byte `FRS1` headerLength/payloadLength
+ *   restores exact packet boundaries).
+ * - Preserves initial `subscribed`, `stream-state`, `decoder-config`, and current GOP / latest JPEG
+ *   per `(surface, tabId)` so nothing arriving between `capabilities` / `openRemoteFrames` and stream
+ *   open is lost.
+ * - Handles slow-viewer backpressure by dropping queued video deltas, waiting for the next keyframe,
+ *   and invoking `onSubscriberBackpressure` (no separate fallback state machine).
  */
 
 export const CHROME_FRAME_STREAM_PREFIX = "/chrome-frames/";
@@ -32,7 +37,10 @@ export const CHROME_FRAME_TAB_HEADER = "X-Fleet-Frame-Tab-Id";
 const DEFAULT_TICKET_TTL_MS = 5_000;
 const MAX_PENDING_TICKETS = 256;
 const DEFAULT_MAX_CACHED_TABS = 4;
-const DEFAULT_MAX_CACHED_BYTES = 8 * 1024 * 1024;
+const DEFAULT_MAX_CACHED_BYTES = 16 * 1024 * 1024;
+const DEFAULT_MAX_SUBSCRIBER_QUEUE_PACKETS = 64;
+const DEFAULT_MAX_SUBSCRIBER_QUEUE_BYTES = 8 * 1024 * 1024;
+const DEFAULT_MAX_CACHED_GOP_PACKETS = 32;
 const SAFE_SEGMENT_RE = /^(?!\.{1,2}$)[A-Za-z0-9._:-]{1,128}$/u;
 const TICKET_RE = /^[A-Za-z0-9_-]{16,128}$/u;
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/u;
@@ -42,10 +50,6 @@ export interface ParsedChromeFrameStreamPath {
   readonly tabId: string;
   /** Validated ticket query parameter, or `null` if missing/malformed. */
   readonly ticket: string | null;
-}
-
-export interface RemoteFrameInput extends RemoteBrowserStreamFrameMeta {
-  readonly jpeg: Uint8Array;
 }
 
 export interface RemoteFrameStreamAuthContext {
@@ -79,12 +83,16 @@ export interface RemoteFrameHubStats {
 }
 
 export interface RemoteFrameHubDeps {
-  readonly maxFrameBytes?: number;
+  readonly maxPacketBytes?: number;
   readonly maxCachedTabs?: number;
   readonly maxCachedBytes?: number;
+  readonly maxSubscriberQueuePackets?: number;
+  readonly maxSubscriberQueueBytes?: number;
   readonly ticketTtlMs?: number;
   readonly now?: () => number;
   readonly generateTicket?: () => string;
+  /** Called when a slow subscriber drops video deltas and needs a fresh keyframe from upstream. */
+  readonly onSubscriberBackpressure?: (surface: ChromeSurfaceRef, tabId: string) => void;
 }
 
 export interface RemoteFrameHub {
@@ -94,24 +102,24 @@ export interface RemoteFrameHub {
    */
   issueTicket(input: IssueRemoteFrameTicketInput): ChromeRemoteFrameTicket;
   /**
-   * Ingest one decoded JPEG frame from `browser-viewer-stream.ts` for `(surface, tabId)`.
-   * Enforces JPEG magic, byte budget, and monotonic `seq`. Returns `true` if accepted.
+   * Ingest one raw `FRS1` packet from the upstream common remote-stream WebSocket for `(surface, tabId)`.
+   * Validates `FRS1` header and target binding (`channel: "browser"`, `targetId === tabId`).
    */
-  pushFrame(surface: ChromeSurfaceRef, tabId: string, frame: RemoteFrameInput): boolean;
+  pushPacket(surface: ChromeSurfaceRef, tabId: string, rawPacket: Uint8Array): boolean;
   /**
    * Serve `GET fleet-desktop://app/chrome-frames/<connectionId>/<surfaceId>?tabId=<tabId>&ticket=<ticket>`
-   * as an `application/x-fleet-browser-stream` `ReadableStream` response.
+   * as an `application/x-fleet-remote-stream` `ReadableStream` of concatenated `FRS1` packets.
    *
    * `authorize` is REQUIRED — there is no unauthenticated fallback path.
    */
   handleRequest(request: Request, authorize: RemoteFrameStreamAuthorizer): Response;
-  /** Drop cached frame, revoke pending tickets, and close streams targeting one tab on a surface. */
+  /** Drop cached packets, revoke pending tickets, and close streams targeting one tab on a surface. */
   clearTab(surface: ChromeSurfaceRef, tabId: string): void;
-  /** Drop all cached frames, revoke pending tickets, and close all streams for a surface. */
+  /** Drop all cached packets, revoke pending tickets, and close all streams for a surface. */
   clearSurface(surface: ChromeSurfaceRef): void;
-  /** Revoke pending tickets and close all active frame streams belonging to a closed/reloaded window. */
+  /** Revoke pending tickets and close all active streams belonging to a closed/reloaded window. */
   closeWindow(windowId: string): void;
-  /** Close every active stream, revoke all tickets, and release all cached JPEG buffers. */
+  /** Close every active stream, revoke all tickets, and release all cached buffers. */
   dispose(): void;
   stats(): RemoteFrameHubStats;
 }
@@ -200,35 +208,86 @@ interface PendingStreamTicket {
   readonly expiresAt: number;
 }
 
+type RemoteStreamPacketKind = RemoteStreamPacket["kind"];
+
+interface QueuedPacket {
+  readonly bytes: Uint8Array;
+  readonly kind: RemoteStreamPacketKind;
+  readonly chunkType?: "key" | "delta";
+}
+
 interface ActiveFrameSubscriber {
   readonly id: number;
   readonly windowId: string;
+  readonly surface: ChromeSurfaceRef;
   readonly surfaceKey: string;
   readonly tabId: string;
   readonly streamSlotKey: string;
   controller: ReadableStreamDefaultController<Uint8Array> | null;
   demand: boolean;
-  pending: Uint8Array | null;
+  readonly queue: QueuedPacket[];
+  queuedBytes: number;
+  awaitingKeyframe: boolean;
+  backpressureNotified: boolean;
   closed: boolean;
 }
 
-interface CachedLatestFrame {
+interface CachedTabStream {
   readonly surfaceKey: string;
   readonly tabId: string;
-  readonly seq: number;
-  readonly encoded: Uint8Array;
+  subscribed: Uint8Array | null;
+  streamState: Uint8Array | null;
+  streamEpoch: number | null;
+  decoderConfig: Uint8Array | null;
+  gop: Uint8Array[];
+  gopTruncated: boolean;
+  latestJpeg: Uint8Array | null;
+  totalBytes: number;
+}
+
+function measureCacheEntry(entry: CachedTabStream): number {
+  let bytes = 0;
+  if (entry.subscribed) bytes += entry.subscribed.byteLength;
+  if (entry.streamState) bytes += entry.streamState.byteLength;
+  if (entry.decoderConfig) bytes += entry.decoderConfig.byteLength;
+  if (entry.latestJpeg) bytes += entry.latestJpeg.byteLength;
+  for (const chunk of entry.gop) bytes += chunk.byteLength;
+  return bytes;
+}
+
+function packetMatchesBrowserTab(packet: RemoteStreamPacket, tabId: string): boolean {
+  if (packet.kind !== "control") {
+    return packet.header.channel === "browser" && packet.header.targetId === tabId;
+  }
+  const msg = packet.message as unknown as Record<string, unknown>;
+  if (typeof msg.channel === "string" && msg.channel !== "browser") {
+    return false;
+  }
+  if (typeof msg.targetId === "string" && msg.targetId !== tabId) {
+    return false;
+  }
+  return true;
 }
 
 export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrameHub {
-  const maxFrameBytes = deps.maxFrameBytes ?? DESKTOP_BROWSER_FRAME_MAX_BYTES;
+  const maxPacketBytes = deps.maxPacketBytes ?? REMOTE_STREAM_MAX_PACKET_BYTES;
   const maxCachedTabs = Math.max(0, Math.floor(deps.maxCachedTabs ?? DEFAULT_MAX_CACHED_TABS));
   const maxCachedBytes = Math.max(0, Math.floor(deps.maxCachedBytes ?? DEFAULT_MAX_CACHED_BYTES));
+  const maxSubscriberQueuePackets = Math.max(
+    4,
+    Math.floor(deps.maxSubscriberQueuePackets ?? DEFAULT_MAX_SUBSCRIBER_QUEUE_PACKETS),
+  );
+  const maxSubscriberQueueBytes = Math.max(
+    64 * 1024,
+    Math.floor(deps.maxSubscriberQueueBytes ?? DEFAULT_MAX_SUBSCRIBER_QUEUE_BYTES),
+  );
+  const maxCachedGopPackets = Math.max(1, Math.min(DEFAULT_MAX_CACHED_GOP_PACKETS, maxSubscriberQueuePackets - 2));
   const ticketTtlMs = Math.max(100, deps.ticketTtlMs ?? DEFAULT_TICKET_TTL_MS);
   const now = deps.now ?? (() => Date.now());
   const generateTicket = deps.generateTicket ?? (() => randomBytes(24).toString("base64url"));
 
   const tickets = new Map<string, PendingStreamTicket>();
-  const cachedByTab = new Map<string, CachedLatestFrame>();
+  const cachedByTab = new Map<string, CachedTabStream>();
   const subscribers = new Set<ActiveFrameSubscriber>();
   /** At most one open stream per (windowId, surfaceKey) — replacing old streams prevents Windows leaks. */
   const activeBySlot = new Map<string, ActiveFrameSubscriber>();
@@ -257,11 +316,10 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
     const existing = cachedByTab.get(tKey);
     if (!existing) return;
     cachedByTab.delete(tKey);
-    cachedBytes = Math.max(0, cachedBytes - existing.encoded.byteLength);
+    cachedBytes = Math.max(0, cachedBytes - existing.totalBytes);
   };
 
   const evictCacheToBudget = (protectedKey?: string): void => {
-    // Pass 1: evict oldest unwatched tabs first. Pass 2: evict oldest remaining tabs if still over cap.
     for (let pass = 0; pass < 2; pass += 1) {
       if (cachedByTab.size <= maxCachedTabs && cachedBytes <= maxCachedBytes) return;
       for (const [key, entry] of [...cachedByTab]) {
@@ -273,15 +331,120 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
     }
   };
 
-  const putCachedTab = (tKey: string, next: CachedLatestFrame): void => {
-    deleteCachedTab(tKey);
-    if (maxCachedTabs === 0 || next.encoded.byteLength > maxCachedBytes) {
+  const updateCachedTab = (
+    tKey: string,
+    surfaceKey: string,
+    tabId: string,
+    copy: Uint8Array,
+    packet: RemoteStreamPacket,
+  ): CachedTabStream | null => {
+    if (maxCachedTabs === 0 || maxCachedBytes === 0) {
       evictCacheToBudget();
-      return;
+      return null;
     }
-    cachedByTab.set(tKey, next);
-    cachedBytes += next.encoded.byteLength;
+    let entry = cachedByTab.get(tKey);
+    const prevBytes = entry?.totalBytes ?? 0;
+    if (!entry) {
+      entry = {
+        surfaceKey,
+        tabId,
+        subscribed: null,
+        streamState: null,
+        streamEpoch: null,
+        decoderConfig: null,
+        gop: [],
+        gopTruncated: false,
+        latestJpeg: null,
+        totalBytes: 0,
+      };
+    } else {
+      // Refresh LRU position.
+      cachedByTab.delete(tKey);
+    }
+
+    if (packet.kind === "control") {
+      const msg = packet.message;
+      if (msg.type === "subscribed") {
+        if (entry.streamEpoch !== msg.streamEpoch) {
+          entry.streamEpoch = msg.streamEpoch;
+          entry.decoderConfig = null;
+          entry.gop = [];
+          entry.gopTruncated = false;
+          entry.latestJpeg = null;
+        }
+        entry.subscribed = copy;
+      } else if (msg.type === "stream-state") {
+        if (entry.streamEpoch !== msg.streamEpoch) {
+          entry.streamEpoch = msg.streamEpoch;
+          entry.decoderConfig = null;
+          entry.gop = [];
+          entry.gopTruncated = false;
+          entry.latestJpeg = null;
+        }
+        entry.streamState = copy;
+      }
+    } else if (packet.kind === "decoder-config") {
+      if (entry.streamEpoch !== packet.header.streamEpoch) {
+        entry.streamEpoch = packet.header.streamEpoch;
+        entry.gop = [];
+        entry.gopTruncated = false;
+        entry.latestJpeg = null;
+      }
+      entry.decoderConfig = copy;
+    } else if (packet.kind === "video-chunk") {
+      if (entry.streamEpoch !== packet.header.streamEpoch) {
+        entry.streamEpoch = packet.header.streamEpoch;
+        entry.decoderConfig = null;
+        entry.gop = [];
+        entry.gopTruncated = false;
+        entry.latestJpeg = null;
+      }
+      entry.latestJpeg = null;
+      if (packet.header.chunkType === "key") {
+        entry.gop = [copy];
+        entry.gopTruncated = false;
+      } else if (!entry.gopTruncated && entry.gop.length > 0) {
+        const projected = measureCacheEntry(entry) + copy.byteLength;
+        if (entry.gop.length < maxCachedGopPackets && projected <= maxCachedBytes) {
+          entry.gop.push(copy);
+        } else {
+          // Never keep a partial GOP with missing intermediate deltas; clear so late joiners wait for the next keyframe.
+          entry.gop = [];
+          entry.gopTruncated = true;
+        }
+      }
+    } else if (packet.kind === "jpeg") {
+      if (entry.streamEpoch !== packet.header.streamEpoch) {
+        entry.streamEpoch = packet.header.streamEpoch;
+        entry.decoderConfig = null;
+        entry.gop = [];
+        entry.gopTruncated = false;
+      }
+      entry.gop = [];
+      entry.gopTruncated = false;
+      entry.latestJpeg = copy;
+    }
+
+    entry.totalBytes = measureCacheEntry(entry);
+    if (entry.totalBytes > maxCachedBytes) {
+      // Trim cached media first while keeping control/decoder-config state intact.
+      if (entry.gop.length > 0) {
+        entry.gop = [];
+        entry.gopTruncated = true;
+      }
+      entry.latestJpeg = null;
+      entry.totalBytes = measureCacheEntry(entry);
+    }
+    if (entry.totalBytes > maxCachedBytes) {
+      cachedBytes = Math.max(0, cachedBytes - prevBytes);
+      evictCacheToBudget();
+      return null;
+    }
+
+    cachedByTab.set(tKey, entry);
+    cachedBytes = Math.max(0, cachedBytes - prevBytes) + entry.totalBytes;
     evictCacheToBudget(tKey);
+    return entry;
   };
 
   const sweepExpiredTickets = (): void => {
@@ -294,7 +457,8 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
   const closeSubscriber = (sub: ActiveFrameSubscriber, preserveCacheForTabKey?: string): void => {
     if (sub.closed) return;
     sub.closed = true;
-    sub.pending = null;
+    sub.queue.length = 0;
+    sub.queuedBytes = 0;
     sub.demand = false;
     subscribers.delete(sub);
     if (activeBySlot.get(sub.streamSlotKey) === sub) {
@@ -320,27 +484,122 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
   };
 
   const flushSubscriber = (sub: ActiveFrameSubscriber): void => {
-    if (sub.closed || !sub.demand || sub.pending === null || !sub.controller) return;
-    const chunk = sub.pending;
-    sub.pending = null;
+    if (sub.closed || !sub.demand || sub.queue.length === 0 || !sub.controller) return;
+    const item = sub.queue.shift()!;
+    sub.queuedBytes = Math.max(0, sub.queuedBytes - item.bytes.byteLength);
     sub.demand = false;
     try {
-      sub.controller.enqueue(chunk);
+      sub.controller.enqueue(item.bytes);
       deliveredFrames += 1;
     } catch {
       closeSubscriber(sub);
     }
   };
 
-  const enqueueToSubscriber = (sub: ActiveFrameSubscriber, encoded: Uint8Array): void => {
-    if (sub.closed) return;
-    if (sub.pending !== null) {
-      droppedFrames += 1;
-    }
-    sub.pending = encoded;
+  const pushToSubscriberQueue = (sub: ActiveFrameSubscriber, item: QueuedPacket): void => {
+    sub.queue.push(item);
+    sub.queuedBytes += item.bytes.byteLength;
     if (sub.demand) {
       flushSubscriber(sub);
     }
+  };
+
+  const dropQueuedVideoChunks = (sub: ActiveFrameSubscriber): number => {
+    let removed = 0;
+    for (let i = sub.queue.length - 1; i >= 0; i -= 1) {
+      const entry = sub.queue[i]!;
+      if (entry.kind === "video-chunk") {
+        sub.queuedBytes = Math.max(0, sub.queuedBytes - entry.bytes.byteLength);
+        sub.queue.splice(i, 1);
+        removed += 1;
+      }
+    }
+    return removed;
+  };
+
+  const enqueueToSubscriber = (
+    sub: ActiveFrameSubscriber,
+    copy: Uint8Array,
+    packet: RemoteStreamPacket,
+    cache: CachedTabStream | null,
+  ): void => {
+    if (sub.closed) return;
+
+    if (packet.kind === "control") {
+      if (packet.message.type === "stream-state" && packet.message.mode === "jpeg") {
+        sub.awaitingKeyframe = false;
+        sub.backpressureNotified = false;
+      }
+      pushToSubscriberQueue(sub, { bytes: copy, kind: "control" });
+      return;
+    }
+
+    if (packet.kind === "decoder-config") {
+      pushToSubscriberQueue(sub, { bytes: copy, kind: "decoder-config" });
+      return;
+    }
+
+    if (packet.kind === "jpeg") {
+      sub.awaitingKeyframe = false;
+      sub.backpressureNotified = false;
+      for (let i = sub.queue.length - 1; i >= 0; i -= 1) {
+        const existing = sub.queue[i]!;
+        if (existing.kind === "jpeg") {
+          sub.queuedBytes = Math.max(0, sub.queuedBytes - existing.bytes.byteLength);
+          sub.queue.splice(i, 1);
+          droppedFrames += 1;
+        }
+      }
+      pushToSubscriberQueue(sub, { bytes: copy, kind: "jpeg" });
+      return;
+    }
+
+    // packet.kind === "video-chunk"
+    const chunkType = packet.header.chunkType;
+    if (sub.awaitingKeyframe) {
+      if (chunkType !== "key") {
+        droppedFrames += 1;
+        return;
+      }
+      sub.awaitingKeyframe = false;
+      sub.backpressureNotified = false;
+      if (cache?.decoderConfig) {
+        const last = sub.queue[sub.queue.length - 1];
+        if (!last || last.kind !== "decoder-config") {
+          pushToSubscriberQueue(sub, { bytes: cache.decoderConfig, kind: "decoder-config" });
+        }
+      }
+      pushToSubscriberQueue(sub, { bytes: copy, kind: "video-chunk", chunkType: "key" });
+      return;
+    }
+
+    const overBudget =
+      sub.queue.length >= maxSubscriberQueuePackets
+      || sub.queuedBytes + copy.byteLength > maxSubscriberQueueBytes;
+
+    if (overBudget) {
+      const removed = dropQueuedVideoChunks(sub);
+      if (chunkType === "key") {
+        droppedFrames += removed;
+        if (cache?.decoderConfig) {
+          const last = sub.queue[sub.queue.length - 1];
+          if (!last || last.kind !== "decoder-config") {
+            pushToSubscriberQueue(sub, { bytes: cache.decoderConfig, kind: "decoder-config" });
+          }
+        }
+        pushToSubscriberQueue(sub, { bytes: copy, kind: "video-chunk", chunkType: "key" });
+        return;
+      }
+      droppedFrames += removed + 1;
+      sub.awaitingKeyframe = true;
+      if (!sub.backpressureNotified) {
+        sub.backpressureNotified = true;
+        deps.onSubscriberBackpressure?.(sub.surface, sub.tabId);
+      }
+      return;
+    }
+
+    pushToSubscriberQueue(sub, { bytes: copy, kind: "video-chunk", chunkType });
   };
 
   return {
@@ -367,41 +626,34 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
       return { ticket, expiresInMs: ticketTtlMs };
     },
 
-    pushFrame(surface, tabId, frame) {
+    pushPacket(surface, tabId, rawPacket) {
       if (!SAFE_SEGMENT_RE.test(tabId)) return false;
-      if (!Number.isFinite(frame.seq) || frame.seq <= 0) return false;
       if (
-        frame.jpeg.byteLength < 2
-        || frame.jpeg.byteLength > maxFrameBytes
-        || frame.jpeg[0] !== 0xff
-        || frame.jpeg[1] !== 0xd8
+        rawPacket.byteLength < REMOTE_STREAM_ENVELOPE_HEADER_BYTES
+        || rawPacket.byteLength > maxPacketBytes
       ) {
         return false;
       }
 
-      const sKey = surfaceRefKey(surface);
-      const tKey = tabCacheKey(sKey, tabId);
-      const prev = cachedByTab.get(tKey);
-      if (prev && frame.seq <= prev.seq) {
+      const decoded = decodeRemoteStreamPacket(rawPacket);
+      if (!decoded.ok) {
+        return false;
+      }
+      const { packet } = decoded;
+      if (!packetMatchesBrowserTab(packet, tabId)) {
         return false;
       }
 
-      const encoded = encodeRemoteBrowserFrame(
-        {
-          seq: frame.seq,
-          at: Number.isFinite(frame.at) ? frame.at : now(),
-          width: frame.width,
-          height: frame.height,
-          cssWidth: frame.cssWidth,
-          cssHeight: frame.cssHeight,
-        },
-        frame.jpeg,
-      );
+      const copy = new Uint8Array(rawPacket.byteLength);
+      copy.set(rawPacket);
 
-      putCachedTab(tKey, { surfaceKey: sKey, tabId, seq: frame.seq, encoded });
+      const sKey = surfaceRefKey(surface);
+      const tKey = tabCacheKey(sKey, tabId);
+      const cache = updateCachedTab(tKey, sKey, tabId, copy, packet);
+
       for (const sub of [...subscribers]) {
         if (sub.surfaceKey === sKey && sub.tabId === tabId) {
-          enqueueToSubscriber(sub, encoded);
+          enqueueToSubscriber(sub, copy, packet, cache);
         }
       }
       return true;
@@ -454,21 +706,43 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
         closeSubscriber(existing, tKey);
       }
 
+      const initialQueue: QueuedPacket[] = [];
+      let initialBytes = 0;
       const cached = cachedByTab.get(tKey);
       if (cached) {
         // Refresh LRU recency on active stream attachment.
         cachedByTab.delete(tKey);
         cachedByTab.set(tKey, cached);
+        const seed = (bytes: Uint8Array | null, kind: RemoteStreamPacketKind, chunkType?: "key" | "delta"): void => {
+          if (!bytes) return;
+          initialQueue.push(chunkType ? { bytes, kind, chunkType } : { bytes, kind });
+          initialBytes += bytes.byteLength;
+        };
+        seed(cached.subscribed, "control");
+        seed(cached.streamState, "control");
+        seed(cached.decoderConfig, "decoder-config");
+        if (cached.gop.length > 0) {
+          for (let i = 0; i < cached.gop.length; i += 1) {
+            seed(cached.gop[i]!, "video-chunk", i === 0 ? "key" : "delta");
+          }
+        } else {
+          seed(cached.latestJpeg, "jpeg");
+        }
       }
+
       const sub: ActiveFrameSubscriber = {
         id: ++nextSubscriberId,
         windowId: entry.windowId,
+        surface: parsed.surface,
         surfaceKey: sKey,
         tabId: parsed.tabId,
         streamSlotKey,
         controller: null,
         demand: false,
-        pending: cached ? cached.encoded : null,
+        queue: initialQueue,
+        queuedBytes: initialBytes,
+        awaitingKeyframe: false,
+        backpressureNotified: false,
         closed: false,
       };
       subscribers.add(sub);
@@ -491,7 +765,7 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
       return new Response(stream, {
         status: 200,
         headers: {
-          "Content-Type": REMOTE_FRAME_STREAM_CONTENT_TYPE,
+          "Content-Type": CHROME_REMOTE_STREAM_CONTENT_TYPE,
           "Cache-Control": "no-store",
           "X-Content-Type-Options": "nosniff",
           "Referrer-Policy": "no-referrer",

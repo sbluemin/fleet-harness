@@ -1,4 +1,4 @@
-import type { MountScreen, OpenedSocket, ScreenHandle, ScreenSlots } from "@fleet-console/screen/slots";
+import type { MountScreen, OpenedSocket, ScreenHandle, ScreenSlots, SocketKind } from "@fleet-console/screen/slots";
 import type { MobileBridgeWindow } from "./bridge.js";
 import type { MobileSocketPrimitives } from "./mobile-transport.js";
 import { createMobileServerRuntime, type MobileServerRuntime } from "./server-runtime.js";
@@ -26,7 +26,7 @@ export interface CreateMobileEntryRuntimeOptions {
   readonly bundledFonts?: readonly string[];
   readonly openSocket?: (
     primitives: MobileSocketPrimitives,
-    kind: "chat",
+    kind: SocketKind,
     fields: Readonly<Record<string, string>>,
   ) => Promise<OpenedSocket>;
 }

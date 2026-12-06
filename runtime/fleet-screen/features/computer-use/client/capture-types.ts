@@ -1,3 +1,5 @@
+import type { RemoteStreamTargetSession } from "../../../foundation/remote-stream/index.js";
+
 /**
  * 화면의 주인과 지금 조작하는 참가자(actor). 주인은 목표(objectiveId — 공유 컨텍스트면 루트)이거나 사령관(commodoreId)이다.
  * `ownerKind` 가 없는 프레임은 목표 소유로 읽는다.
@@ -18,13 +20,16 @@ export type CaptureTarget = {
 export type CaptureFailure = "accessibility_permission_required" | "screen_recording_permission_required";
 
 /**
- * 원격 full 화면이 받는 정지 화면(결정 8cd1a62d). `url`은 마지막으로 받아 아직 가리지 않은 이미지다.
- * 지연은 마지막 이미지를 두고 경과 시간만 알리고, 거부(403 등)는 이전 이미지를 바로 가린다. `off`는 호스트 설정이 꺼졌음을
- * 서버 상태로 확인했을 때만 참이다 — 거부만으로 꺼졌다고 단정하지 않는다.
+ * 원격 full 화면이 공용 바이너리 WS 스트림(`@fleet-console/screen/remote-stream`)으로 받는 미리보기 상태.
+ * 지연은 마지막 프레임을 두고 경과 시간만 알리고, 권한 거부/종료는 세션을 해제해 이전 화면을 바로 비운다.
+ * `off`는 호스트 설정이 꺼졌음을 서버 상태로 확인했을 때만 참이다.
  */
 export type RemoteFrame = {
-  readonly url: string | null;
+  readonly session: RemoteStreamTargetSession | null;
+  readonly hasFrame: boolean;
   readonly lastFrameAt: number | null;
+  /** Mutable timestamp reader so steady canvas frames never trigger per-frame React state updates. */
+  readonly getLastFrameAt?: () => number | null;
   readonly waitingSince: number;
   readonly off: boolean;
 };

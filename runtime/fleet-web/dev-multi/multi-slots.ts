@@ -1,3 +1,4 @@
+import { REMOTE_STREAM_VIEWER_WS_PATH } from "@fleet-console/protocol/foundation/remote-stream/contract";
 import {
   createConnection,
   createTransportError,
@@ -21,6 +22,7 @@ import type {
   ServerConnection,
   ServerManagement,
   ShellSlot,
+  SocketKind,
 } from "@fleet-console/screen/slots";
 
 import {
@@ -346,10 +348,11 @@ export function createMultiServerTransport(
   }
 
   function openSocket(
-    socketKind: "chat",
+    socketKind: SocketKind,
     fields: Readonly<Record<string, string>>,
   ): Promise<OpenedSocket> {
     const wsProtocol = loc.protocol === "https:" ? "wss:" : "ws:";
+    const wsPath = socketKind === "remote-stream" ? REMOTE_STREAM_VIEWER_WS_PATH : AGENT_WS_PATH;
     return openTicketedSocket(
       {
         requestTicket: (ticketPath, body) =>
@@ -360,7 +363,7 @@ export function createMultiServerTransport(
           }),
         openWithTicket: (ticket) =>
           createWebSocketImpl(
-            `${wsProtocol}//${loc.host}${prefix}${AGENT_WS_PATH}?ticket=${encodeURIComponent(ticket)}`,
+            `${wsProtocol}//${loc.host}${prefix}${wsPath}?ticket=${encodeURIComponent(ticket)}`,
           ),
       },
       socketKind,

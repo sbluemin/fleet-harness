@@ -10,6 +10,7 @@ import type {
   ServerConnection,
   ServerManagement,
   SlotValue,
+  SocketKind,
 } from "@fleet-console/screen/slots";
 import {
   type LifecycleWakeReason,
@@ -76,7 +77,7 @@ export interface CreateMobileServerRuntimeOptions {
   /** Optional `openSocket` implementation backed by shared `openTicketedSocket`. */
   readonly openSocket?: (
     primitives: MobileSocketPrimitives,
-    kind: "chat",
+    kind: SocketKind,
     fields: Readonly<Record<string, string>>,
   ) => Promise<OpenedSocket>;
   /** Diagnostic/test hook invoked whenever a server transitions to paired (`add` existing id, `unpaired -> ready`, or `fleet-mobile-link-result`). */

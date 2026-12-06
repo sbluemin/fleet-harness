@@ -22,6 +22,11 @@
       "import": "./fonts.ts",
       "default": "./fonts.ts"
     },
+    "./remote-stream": {
+      "types": "./foundation/remote-stream/index.ts",
+      "import": "./foundation/remote-stream/index.ts",
+      "default": "./foundation/remote-stream/index.ts"
+    },
     "./slots": {
       "types": "./slots/index.ts",
       "import": "./slots/index.ts",

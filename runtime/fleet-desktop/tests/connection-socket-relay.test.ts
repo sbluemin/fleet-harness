@@ -6,10 +6,19 @@ import tls from "node:tls";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { DESKTOP_SCREEN_PERMISSION_REPORT_AGENT } from "@fleet-console/protocol/desktop";
+import {
+  REMOTE_STREAM_PUBLISHER_WS_PATH,
+  REMOTE_STREAM_VIEWER_TICKET_PATH,
+  REMOTE_STREAM_VIEWER_WS_PATH,
+} from "@fleet-console/protocol/foundation/remote-stream/contract";
+
 import { createConnectionRegistry } from "../src/connection-registry.js";
 import {
   createConnectionSocketRelay,
+  openManagedPublisherWebSocket,
   openPinnedWebSocket,
+  openRemoteViewerStreamWebSocket,
   type SocketClosedPush,
   type SocketMessagePush,
 } from "../src/connection-socket-relay.js";
@@ -837,5 +846,351 @@ describe("socket relay: FIFO ordering, credit flow control, close codes, ticket 
     opened.markSessionAttached();
     opened.ws.emit("error", new Error("post-attach"));
     expect(logs).toHaveLength(1);
+  });
+
+  it("matches strict core viewer ticket/upgrade contract ({} body, exact Origin, Electron UA, Sec-Fetch-Site, cookie) for both relay and D1 viewer", async () => {
+    const issuedTickets = new Set<string>();
+    let ticketSeq = 0;
+    const ticketRecords: Array<{
+      readonly url: string;
+      readonly body: Record<string, unknown>;
+      readonly origin: string | undefined;
+      readonly secFetchSite: string | undefined;
+      readonly userAgent: string | undefined;
+      readonly cookie: string | undefined;
+      readonly hasAuth: boolean;
+      readonly hasOwner: boolean;
+    }> = [];
+    const upgradeRecords: Array<{
+      readonly url: string | undefined;
+      readonly origin: string | undefined;
+      readonly secFetchSite: string | undefined;
+      readonly userAgent: string | undefined;
+      readonly cookie: string | undefined;
+      readonly hasAuth: boolean;
+      readonly hasOwner: boolean;
+    }> = [];
+
+    const server = await startWsHttpsServer({
+      onTicket(req, body, res) {
+        ticketRecords.push({
+          url: req.url ?? "",
+          body,
+          origin: req.headers.origin,
+          secFetchSite: typeof req.headers["sec-fetch-site"] === "string" ? req.headers["sec-fetch-site"] : undefined,
+          userAgent: typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"] : undefined,
+          cookie: typeof req.headers.cookie === "string" ? req.headers.cookie : undefined,
+          hasAuth: req.headers.authorization !== undefined,
+          hasOwner: req.headers["x-fleet-desktop-owner"] !== undefined,
+        });
+        // Strict mirror of core `transport.ts:178` & `server.ts:1746-1775`.
+        if (req.url !== REMOTE_STREAM_VIEWER_TICKET_PATH) {
+          res.writeHead(404, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "not_found" }));
+          return;
+        }
+        if (req.headers.origin !== server.origin || req.headers["sec-fetch-site"] !== "same-origin") {
+          res.writeHead(403, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "forbidden" }));
+          return;
+        }
+        if (req.headers.cookie !== "fleet_session=viewer-cookie-1") {
+          res.writeHead(401, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "unauthorized" }));
+          return;
+        }
+        if (req.headers.authorization !== undefined || req.headers["x-fleet-desktop-owner"] !== undefined) {
+          res.writeHead(403, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "unexpected_manager_credentials" }));
+          return;
+        }
+        if (typeof req.headers["user-agent"] !== "string" || !/\bElectron\//u.test(req.headers["user-agent"])) {
+          res.writeHead(403, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "not_desktop_ua" }));
+          return;
+        }
+        if (Object.keys(body).length !== 0) {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "invalid_request" }));
+          return;
+        }
+        const ticket = `remote-stream-ticket-secret-${++ticketSeq}`;
+        issuedTickets.add(ticket);
+        res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+        res.end(JSON.stringify({ ticket, ttlMs: 10_000, role: "viewer" }));
+      },
+      onUpgrade(ws) {
+        const parsed = new URL(ws.req.url ?? "/", server.origin);
+        const ticket = parsed.searchParams.get("ticket");
+        const valid =
+          parsed.pathname === REMOTE_STREAM_VIEWER_WS_PATH
+          && ticket !== null
+          && issuedTickets.delete(ticket)
+          && ws.req.headers.origin === server.origin
+          && ws.req.headers["sec-fetch-site"] === "same-origin"
+          && ws.req.headers.cookie === "fleet_session=viewer-cookie-1"
+          && typeof ws.req.headers["user-agent"] === "string"
+          && /\bElectron\//u.test(ws.req.headers["user-agent"])
+          && ws.req.headers.authorization === undefined
+          && ws.req.headers["x-fleet-desktop-owner"] === undefined;
+        upgradeRecords.push({
+          url: ws.req.url,
+          origin: ws.req.headers.origin,
+          secFetchSite: typeof ws.req.headers["sec-fetch-site"] === "string" ? ws.req.headers["sec-fetch-site"] : undefined,
+          userAgent: typeof ws.req.headers["user-agent"] === "string" ? ws.req.headers["user-agent"] : undefined,
+          cookie: typeof ws.req.headers.cookie === "string" ? ws.req.headers.cookie : undefined,
+          hasAuth: ws.req.headers.authorization !== undefined,
+          hasOwner: ws.req.headers["x-fleet-desktop-owner"] !== undefined,
+        });
+        if (!valid) {
+          ws.destroyAbruptly();
+          return;
+        }
+        ws.onMessage((_kind, payload) => {
+          if (payload instanceof Uint8Array) ws.sendBinary(payload);
+        });
+      },
+    });
+
+    const registry = createConnectionRegistry();
+    const remote = registry.upsertRemote({
+      origin: server.origin,
+      hostname: "127.0.0.1",
+      port: server.port,
+      fingerprint: FP_A,
+      label: "Stream Server",
+      approved: true,
+    }).connection;
+    await registry.applyRelaySetCookies(remote.id, 0, ["fleet_session=viewer-cookie-1; Path=/; HttpOnly"]);
+
+    const electronUa = "FleetDesktop Electron/43.1.0";
+    const relay = createConnectionSocketRelay({
+      registry,
+      userAgent: electronUa,
+      emitMessage: () => {},
+      emitClosed: () => {},
+    });
+    cleanups.push(() => relay.dispose());
+
+    const owner = { id: "main-doc" };
+    // Rejects any non-empty ticket fields (channel, targetId, role) before hitting core.
+    const badFieldCases: ReadonlyArray<Readonly<Record<string, string>>> = [
+      { role: "publisher" },
+      { targetId: "target-1" },
+      { channel: "computer-use" },
+      { channel: "computer-use", targetId: "win-1" },
+    ];
+    for (const badFields of badFieldCases) {
+      const rejected = await relay.socketOpen(
+        { id: remote.id, kind: "remote-stream", fields: badFields },
+        owner,
+      );
+      expect(rejected).toEqual({ ok: false, kind: "refused", code: "invalid_fields" });
+    }
+    expect(ticketRecords).toHaveLength(0);
+
+    // 1. General viewer relay opens with strict `{}` body and exact same-origin + Electron UA headers.
+    const opened = await relay.socketOpen(
+      { id: remote.id, kind: "remote-stream", fields: {} },
+      owner,
+    );
+    expect(opened.ok).toBe(true);
+    if (opened.ok) {
+      expect(opened.grant).toEqual({ role: "viewer" });
+      expect("ticket" in opened.grant).toBe(false);
+      expect("ttlMs" in opened.grant).toBe(false);
+    }
+
+    // 2. D1 remote browser viewer opens with strict `{}` body (tab selection is subscribe-only) and exchanges binary packets.
+    const receivedFromD1: Array<Uint8Array | string> = [];
+    const d1Result = await openRemoteViewerStreamWebSocket({
+      registry,
+      connectionId: remote.id,
+      userAgent: electronUa,
+      onMessage: (data) => receivedFromD1.push(data),
+      onClose: () => {},
+    });
+    expect(d1Result.ok).toBe(true);
+    if (d1Result.ok) {
+      cleanups.push(() => d1Result.socket.close(1000, "test_done"));
+      const probe = Uint8Array.from([0x46, 0x52, 0x53, 0x31]);
+      expect(d1Result.socket.send(probe)).toBe(true);
+      await vi.waitFor(() => {
+        expect(receivedFromD1).toHaveLength(1);
+      });
+      expect(receivedFromD1[0]).toEqual(probe);
+    }
+
+    expect(ticketRecords).toHaveLength(2);
+    expect(upgradeRecords).toHaveLength(2);
+    for (const rec of ticketRecords) {
+      expect(rec).toEqual({
+        url: REMOTE_STREAM_VIEWER_TICKET_PATH,
+        body: {},
+        origin: server.origin,
+        secFetchSite: "same-origin",
+        userAgent: electronUa,
+        cookie: "fleet_session=viewer-cookie-1",
+        hasAuth: false,
+        hasOwner: false,
+      });
+    }
+    expect(upgradeRecords.map((r) => r.url)).toEqual([
+      `${REMOTE_STREAM_VIEWER_WS_PATH}?ticket=remote-stream-ticket-secret-1`,
+      `${REMOTE_STREAM_VIEWER_WS_PATH}?ticket=remote-stream-ticket-secret-2`,
+    ]);
+    for (const rec of upgradeRecords) {
+      expect(rec.origin).toBe(server.origin);
+      expect(rec.secFetchSite).toBe("same-origin");
+      expect(rec.userAgent).toBe(electronUa);
+      expect(rec.cookie).toBe("fleet_session=viewer-cookie-1");
+      expect(rec.hasAuth).toBe(false);
+      expect(rec.hasOwner).toBe(false);
+    }
+
+    // Main-only report agent string must never be forwarded on viewer ticket requests.
+    const reportAgentBlocked = await openRemoteViewerStreamWebSocket({
+      registry,
+      connectionId: remote.id,
+      userAgent: DESKTOP_SCREEN_PERMISSION_REPORT_AGENT,
+      onMessage: () => {},
+      onClose: () => {},
+    });
+    expect(reportAgentBlocked).toEqual({ ok: false, kind: "refused", code: "not_desktop_ua" });
+    expect(ticketRecords[2]?.userAgent).not.toBe(DESKTOP_SCREEN_PERMISSION_REPORT_AGENT);
+  });
+
+  it("separates native managed publisher WS (zero Sec-Fetch-Site for core managerGate) from viewer WS and blocks non-loopback publisher origins", async () => {
+    const EXPECTED_TOKEN = "managed-lock-token-secret";
+    const EXPECTED_OWNER = "desktop-owner-uuid-1";
+    const observedUpgrades: Array<{
+      readonly url: string | undefined;
+      readonly origin: string | undefined;
+      readonly secFetchSite: string | undefined;
+      readonly auth: string | undefined;
+      readonly owner: string | undefined;
+      readonly cookie: string | undefined;
+      readonly admitted: boolean;
+    }> = [];
+    const openSockets = new Set<Duplex>();
+
+    // Strict mirror of core `server.ts` `managerGate:2856-2862` + `authorizePublisherUpgrade:1787-1801`.
+    const loopbackServer = http.createServer((_req, res) => {
+      res.writeHead(404);
+      res.end();
+    });
+    loopbackServer.on("upgrade", (req, socket, head) => {
+      openSockets.add(socket);
+      socket.once("close", () => openSockets.delete(socket));
+      const secFetchSite = typeof req.headers["sec-fetch-site"] === "string" ? req.headers["sec-fetch-site"] : undefined;
+      const auth = typeof req.headers.authorization === "string" ? req.headers.authorization : undefined;
+      const owner = typeof req.headers["x-fleet-desktop-owner"] === "string" ? req.headers["x-fleet-desktop-owner"] : undefined;
+      const cookie = typeof req.headers.cookie === "string" ? req.headers.cookie : undefined;
+      const admitted =
+        req.url === REMOTE_STREAM_PUBLISHER_WS_PATH
+        && secFetchSite === undefined
+        && auth === `Bearer ${EXPECTED_TOKEN}`
+        && owner === EXPECTED_OWNER
+        && cookie === undefined;
+      observedUpgrades.push({
+        url: req.url,
+        origin: req.headers.origin,
+        secFetchSite,
+        auth,
+        owner,
+        cookie,
+        admitted,
+      });
+      if (!admitted) {
+        socket.destroy();
+        return;
+      }
+      const ws = acceptWebSocketUpgrade(req, socket, head);
+      ws.onMessage((_kind, payload) => {
+        if (payload instanceof Uint8Array) ws.sendBinary(payload);
+      });
+    });
+
+    await new Promise<void>((resolve) => loopbackServer.listen(0, "127.0.0.1", resolve));
+    const addr = loopbackServer.address();
+    if (!addr || typeof addr === "string") throw new Error("no_addr");
+    const loopbackOrigin = `http://127.0.0.1:${addr.port}`;
+    cleanups.push(
+      () =>
+        new Promise<void>((resolve) => {
+          for (const s of openSockets) s.destroy();
+          loopbackServer.close(() => resolve());
+        }),
+    );
+
+    // 1. Native managed publisher connects cleanly with lock/owner proof and ZERO Sec-Fetch-Site (even if accidentally passed in extraHeaders).
+    const echoed: Array<Uint8Array | string> = [];
+    const pubSocket = await openManagedPublisherWebSocket({
+      connectionId: "home",
+      origin: loopbackOrigin,
+      extraHeaders: {
+        Authorization: `Bearer ${EXPECTED_TOKEN}`,
+        "x-fleet-desktop-owner": EXPECTED_OWNER,
+        "User-Agent": "FleetDesktop Electron/43.1.0",
+        "Sec-Fetch-Site": "same-origin",
+      },
+      onMessage: (data) => echoed.push(data),
+      onClose: () => {},
+    });
+    cleanups.push(() => pubSocket.close(1000, "test_done"));
+    const sample = Uint8Array.from([1, 2, 3, 4]);
+    expect(pubSocket.send(sample)).toBe(true);
+    await vi.waitFor(() => {
+      expect(echoed).toHaveLength(1);
+    });
+    expect(echoed[0]).toEqual(sample);
+
+    // 2. Viewer profile MUST still send Sec-Fetch-Site: same-origin (so managerGate rejects it with socket hang up).
+    await expect(
+      openPinnedWebSocket({
+        connectionId: "home",
+        origin: loopbackOrigin,
+        expectedFingerprint: null,
+        pathWithQuery: REMOTE_STREAM_PUBLISHER_WS_PATH,
+        cookieHeader: null,
+        extraHeaders: {
+          Authorization: `Bearer ${EXPECTED_TOKEN}`,
+          "x-fleet-desktop-owner": EXPECTED_OWNER,
+        },
+        maxIncomingMessageBytes: 64 * 1024,
+        timeoutMs: 3_000,
+      }),
+    ).rejects.toThrow();
+
+    expect(observedUpgrades).toEqual([
+      {
+        url: REMOTE_STREAM_PUBLISHER_WS_PATH,
+        origin: loopbackOrigin,
+        secFetchSite: undefined,
+        auth: `Bearer ${EXPECTED_TOKEN}`,
+        owner: EXPECTED_OWNER,
+        cookie: undefined,
+        admitted: true,
+      },
+      {
+        url: REMOTE_STREAM_PUBLISHER_WS_PATH,
+        origin: loopbackOrigin,
+        secFetchSite: "same-origin",
+        auth: `Bearer ${EXPECTED_TOKEN}`,
+        owner: EXPECTED_OWNER,
+        cookie: undefined,
+        admitted: false,
+      },
+    ]);
+
+    // 3. Publisher WS helper still rejects non-loopback origins before any socket attempt.
+    await expect(
+      openManagedPublisherWebSocket({
+        connectionId: "remote-1",
+        origin: "https://remote.example:44443",
+        onMessage: () => {},
+        onClose: () => {},
+      }),
+    ).rejects.toThrow("unauthorized");
   });
 });

@@ -5,16 +5,16 @@ import { subscribeConsoleChannel } from "../../../core/client/src/integration/ob
 import { requestServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import {
-  REMOTE_PREVIEW_AFTER_PARAM,
-  REMOTE_PREVIEW_AGE_HEADER,
-  REMOTE_PREVIEW_FRAME_PATH,
-  REMOTE_PREVIEW_INTERVAL_MS,
-  REMOTE_PREVIEW_SEQ_HEADER,
+  REMOTE_PREVIEW_STALE_MS,
   REMOTE_PREVIEW_STATE_EVENT,
   REMOTE_PREVIEW_STATE_PATH,
-  REMOTE_PREVIEW_TARGET_PARAM,
   readRemotePreviewState,
 } from "@fleet-console/protocol/features/computer-use/shared/remote-preview";
+import {
+  createRemoteStreamClient,
+  type RemoteStreamClient,
+  type RemoteStreamTargetSession,
+} from "../../../foundation/remote-stream/index.js";
 
 import type { Capture, CaptureTarget } from "./capture-types.js";
 
@@ -22,20 +22,19 @@ const EMPTY_CAPTURES: readonly Capture[] = [];
 
 interface TargetEntry {
   target: CaptureTarget;
-  loop: AbortController | null;
-  url: string | null;
-  afterSeq: number;
+  session: RemoteStreamTargetSession | null;
+  unsubscribeSession: (() => void) | null;
+  hasFrame: boolean;
   lastFrameAt: number | null;
+  lastFrameEpoch: number;
+  lastFrameSeq: number;
   waitingSince: number;
 }
 
-function remoteFrameUrl(targetId: string, afterSeq: number): string {
-  return `${REMOTE_PREVIEW_FRAME_PATH}?${REMOTE_PREVIEW_TARGET_PARAM}=${encodeURIComponent(targetId)}&${REMOTE_PREVIEW_AFTER_PARAM}=${afterSeq}`;
-}
-
 /**
- * 원격 full 화면이 서버의 `computer-preview:state`와 대상별 long-poll로 정지 화면 목록을 받는다.
- * 각 대상(`target.id`)은 독립된 요청 루프·시퀀스·객체 URL 수명을 가져 서로 이미지를 혼입하거나 정리하지 않는다.
+ * 원격 full 화면이 서버의 `computer-preview:state`와 공용 바이너리 WS 수신기(`@fleet-console/screen/remote-stream`)로
+ * 다중 창 미리보기 목록을 받는다.
+ * 각 대상(`target.id`)은 단일 WS 위에서 독립된 세션·디코더·세대를 유지해 서로 프레임을 혼입하지 않는다.
  */
 export function useRemoteCaptures(
   activeServer: ServerStore | null,
@@ -54,19 +53,30 @@ export function useRemoteCaptures(
     let sending = false;
     let entries = new Map<string, TargetEntry>();
 
-    const hideEntry = (entry: TargetEntry) => {
-      if (entry.url !== null) {
-        URL.revokeObjectURL(entry.url);
-        entry.url = null;
+    const streamClient: RemoteStreamClient | null = originServer
+      ? createRemoteStreamClient({
+          openSocket: async () => {
+            const opened = await originServer.socket("remote-stream", {});
+            return opened.socket;
+          },
+        })
+      : null;
+
+    const releaseEntrySession = (entry: TargetEntry) => {
+      entry.unsubscribeSession?.();
+      entry.unsubscribeSession = null;
+      if (entry.session !== null) {
+        entry.session = null;
+        streamClient?.releaseTarget({ channel: "computer-use", targetId: entry.target.id });
       }
+      entry.hasFrame = false;
+      entry.lastFrameAt = null;
+      entry.lastFrameEpoch = -1;
+      entry.lastFrameSeq = 0;
     };
 
     const resetEntry = (entry: TargetEntry) => {
-      entry.loop?.abort();
-      entry.loop = null;
-      hideEntry(entry);
-      entry.afterSeq = 0;
-      entry.lastFrameAt = null;
+      releaseEntrySession(entry);
       entry.waitingSince = Date.now();
     };
 
@@ -88,8 +98,10 @@ export function useRemoteCaptures(
           stream: null,
           failed: false,
           remote: {
-            url: entry.url,
+            session: entry.session,
+            hasFrame: entry.hasFrame,
             lastFrameAt: entry.lastFrameAt,
+            getLastFrameAt: () => entry.lastFrameAt,
             waitingSince: entry.waitingSince,
             off: !sending,
           },
@@ -98,49 +110,38 @@ export function useRemoteCaptures(
       setCaptures(next);
     };
 
-    const pause = (signal: AbortSignal) => new Promise<void>((resolve) => {
-      if (signal.aborted) { resolve(); return; }
-      const finish = () => {
-        clearTimeout(timer);
-        signal.removeEventListener("abort", finish);
-        resolve();
-      };
-      const timer = setTimeout(finish, REMOTE_PREVIEW_INTERVAL_MS);
-      signal.addEventListener("abort", finish, { once: true });
-    });
-
-    const runEntry = async (entry: TargetEntry, signal: AbortSignal) => {
+    const attachEntrySession = (entry: TargetEntry) => {
+      if (!streamClient || entry.session !== null || entry.target.minimized === true || !sending) return;
       const targetId = entry.target.id;
-      while (!signal.aborted && !disposed && entries.get(targetId) === entry) {
-        let response: Response;
-        try {
-          response = await requestServer(remoteFrameUrl(targetId, entry.afterSeq), { cache: "no-store", signal }, originServer);
-        } catch {
-          // 네트워크 지연·끊김 — 이 대상의 마지막 이미지는 그대로 두고 경과 시간으로 알린다.
-          if (signal.aborted || disposed || entries.get(targetId) !== entry) return;
-          await pause(signal);
-          continue;
+      const session = streamClient.acquireTarget({ channel: "computer-use", targetId });
+      entry.session = session;
+      entry.unsubscribeSession = session.subscribe((snapshot) => {
+        if (disposed || entries.get(targetId) !== entry || entry.session !== session) return;
+        let shouldPublish = false;
+        if (snapshot.lastFrame !== null) {
+          const { streamEpoch, seq, renderedAtMs } = snapshot.lastFrame;
+          if (!entry.hasFrame || streamEpoch !== entry.lastFrameEpoch || seq !== entry.lastFrameSeq) {
+            const wasEmpty = !entry.hasFrame;
+            const prevFrameAt = entry.lastFrameAt;
+            const wasStale = prevFrameAt !== null && renderedAtMs - prevFrameAt > REMOTE_PREVIEW_STALE_MS;
+            entry.hasFrame = true;
+            entry.lastFrameEpoch = streamEpoch;
+            entry.lastFrameSeq = seq;
+            entry.lastFrameAt = renderedAtMs;
+            // 정상 연속 프레임은 캔버스만 갱신하고 React 상태 교체는 최초 프레임·stale 복구 전이 때만 수행한다.
+            if (wasEmpty || wasStale) {
+              shouldPublish = true;
+            }
+          }
+        } else if (entry.hasFrame) {
+          entry.hasFrame = false;
+          entry.lastFrameAt = null;
+          entry.lastFrameEpoch = -1;
+          entry.lastFrameSeq = 0;
+          shouldPublish = true;
         }
-        if (signal.aborted || disposed || entries.get(targetId) !== entry) return;
-        if (response.status === 200) {
-          const seq = Number(response.headers.get(REMOTE_PREVIEW_SEQ_HEADER));
-          const age = Number(response.headers.get(REMOTE_PREVIEW_AGE_HEADER));
-          let blob: Blob;
-          try { blob = await response.blob(); } catch { continue; }
-          if (signal.aborted || disposed || entries.get(targetId) !== entry) return;
-          hideEntry(entry);
-          entry.url = URL.createObjectURL(blob);
-          if (Number.isFinite(seq) && seq > entry.afterSeq) entry.afterSeq = seq;
-          entry.lastFrameAt = Date.now() - (Number.isFinite(age) && age > 0 ? age : 0);
-          publish();
-          continue;
-        }
-        if (response.status === 204) continue;
-        // 거부(401·403·409 등)는 이 대상의 이전 이미지만 바로 가린다. 꺼졌다는 판단은 서버 상태(`sending: false`)로만 한다.
-        hideEntry(entry);
-        publish();
-        await pause(signal);
-      }
+        if (shouldPublish) publish();
+      });
     };
 
     const apply = (payload: unknown) => {
@@ -155,7 +156,6 @@ export function useRemoteCaptures(
         }
       }
       const ordered = new Map<string, TargetEntry>();
-      const toStart: TargetEntry[] = [];
       for (const rawTarget of next.targets) {
         const nextTarget: CaptureTarget = {
           id: rawTarget.id,
@@ -171,33 +171,35 @@ export function useRemoteCaptures(
           if (!sending) {
             resetEntry(existing);
           } else if (existing.target.minimized === true && nextTarget.minimized !== true) {
-            // 복원 — 최소화 동안은 새 장이 없었다. 그 공백을 지연으로 세지 않고 다시 기다리기 시작한 때부터 센다.
+            // 복원 — 최소화 동안은 새 프레임이 없었다. 그 공백을 지연으로 세지 않고 다시 기다리기 시작한 때부터 센다.
             existing.lastFrameAt = null;
             existing.waitingSince = Date.now();
           } else if (nextTarget.minimized === true && existing.target.minimized !== true) {
-            hideEntry(existing);
+            releaseEntrySession(existing);
           }
           existing.target = nextTarget;
-          if (sending && existing.loop === null) toStart.push(existing);
+          if (sending && nextTarget.minimized !== true && existing.session === null) {
+            attachEntrySession(existing);
+          }
           ordered.set(rawTarget.id, existing);
         } else {
           const entry: TargetEntry = {
             target: nextTarget,
-            loop: null,
-            url: null,
-            afterSeq: 0,
+            session: null,
+            unsubscribeSession: null,
+            hasFrame: false,
             lastFrameAt: null,
+            lastFrameEpoch: -1,
+            lastFrameSeq: 0,
             waitingSince: Date.now(),
           };
-          if (sending) toStart.push(entry);
           ordered.set(rawTarget.id, entry);
+          if (sending && nextTarget.minimized !== true) {
+            attachEntrySession(entry);
+          }
         }
       }
       entries = ordered;
-      for (const entry of toStart) {
-        entry.loop = new AbortController();
-        void runEntry(entry, entry.loop.signal);
-      }
       publish();
     };
 
@@ -225,7 +227,7 @@ export function useRemoteCaptures(
       if (getState().connection !== "offline") return;
       initial.abort();
       if (entries.size === 0) return;
-      // 끊기면 다시 붙을 때 서버가 지금 상태를 다시 보낸다. 그 사이 낡은 이미지를 남기지 않는다.
+      // 끊기면 다시 붙을 때 서버가 지금 상태를 다시 보낸다. 그 사이 낡은 화면을 남기지 않는다.
       clearAll();
       publish();
     };
@@ -235,6 +237,7 @@ export function useRemoteCaptures(
       disposed = true;
       initial.abort();
       clearAll();
+      streamClient?.dispose();
       unsubscribe();
       unsubscribeConnection();
       setCaptures(EMPTY_CAPTURES);

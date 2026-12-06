@@ -1,3 +1,4 @@
+import { REMOTE_STREAM_VIEWER_WS_PATH } from "@fleet-console/protocol/foundation/remote-stream/contract";
 import {
   ConnectionHaltedError,
   createConnection,
@@ -12,7 +13,7 @@ import {
   type RawSocket,
   type TransportEventStream,
 } from "@fleet-console/screen/connection";
-import type { OpenedSocket, SlotValue } from "@fleet-console/screen/slots";
+import type { OpenedSocket, SlotValue, SocketKind } from "@fleet-console/screen/slots";
 
 const JOIN_PATH = "/api/v1/join";
 const STATUS_PATH = "/api/v1/status";
@@ -355,10 +356,11 @@ export function createWebTransport(options: CreateWebTransportOptions = {}): Con
   }
 
   function openSocket(
-    kind: "chat",
+    kind: SocketKind,
     fields: Readonly<Record<string, string>>,
   ): Promise<OpenedSocket> {
     const wsProtocol = loc.protocol === "https:" ? "wss:" : "ws:";
+    const wsPath = kind === "remote-stream" ? REMOTE_STREAM_VIEWER_WS_PATH : AGENT_WS_PATH;
     return openTicketedSocket(
       {
         requestTicket: (ticketPath, body) =>
@@ -368,7 +370,7 @@ export function createWebTransport(options: CreateWebTransportOptions = {}): Con
             body: JSON.stringify(body),
           }),
         openWithTicket: (ticket) =>
-          createWebSocketImpl(`${wsProtocol}//${loc.host}${AGENT_WS_PATH}?ticket=${encodeURIComponent(ticket)}`),
+          createWebSocketImpl(`${wsProtocol}//${loc.host}${wsPath}?ticket=${encodeURIComponent(ticket)}`),
       },
       kind,
       fields,

@@ -29,6 +29,7 @@ function resolvePackageRoot(moduleId: string, pkgName: "react" | "react-dom"): s
 function verifySingleReactCopy(): Plugin {
   return {
     name: "verify-single-react-copy",
+    enforce: "post",
     generateBundle(_options, bundle) {
       const reactRoots = new Set<string>();
       const reactDomRoots = new Set<string>();
@@ -66,26 +67,52 @@ function verifySingleReactCopy(): Plugin {
         }
       }
 
-      // Verify detached `browser-window.html` imports zero runtime JS from `runtime/fleet-screen/`.
+      // The detached viewer has no Console transport or shell. Only its shared media renderer
+      // may come from fleet-screen; inspect every reachable static and dynamic chunk below.
+      const screenMarker = "/runtime/fleet-screen/";
+      const detachedScreenFiles = new Set([
+        "foundation/remote-stream/index.ts",
+        "foundation/remote-stream/decoder.ts",
+        "foundation/remote-stream/framing.ts",
+        "foundation/remote-stream/session.ts",
+        "foundation/remote-stream/RemoteStreamCanvas.tsx",
+      ]);
+      // Released Browser chrome uses popup primitives and the commodore's space avatar.
+      // Allow their exact UI leaves, not the UI package or its other dependencies.
+      const detachedChromeUiFiles = new Set([
+        "foundation/ui/popup-layer.tsx",
+        "foundation/ui/console-area.ts",
+        "foundation/ui/mongle-avatar.tsx",
+        "foundation/ui/mongle-3d-renderer.ts",
+        "foundation/ui/mongle-3d-glsl.ts",
+      ]);
       const bwHtmlOutput = bundle["browser-window.html"];
-      if (bwHtmlOutput && bwHtmlOutput.type === "asset") {
+      if (!bwHtmlOutput || bwHtmlOutput.type !== "asset") {
+        this.error("Detached browser-window.html is missing; cannot verify its dependency graph.");
+      }
+      {
         const html = typeof bwHtmlOutput.source === "string"
           ? bwHtmlOutput.source
           : new TextDecoder().decode(bwHtmlOutput.source);
         const visited = new Set<string>();
         const queue: string[] = [];
         for (const match of html.matchAll(/(?:src|href)="\/([^"]+\.js)"/gu)) {
-          if (match[1]) queue.push(match[1]);
+          // theme-boot.js is Desktop's blocking classic script copied verbatim from public/.
+          if (match[1] && match[1] !== "theme-boot.js") queue.push(match[1]);
         }
+        if (!queue.length) this.error("Detached browser-window.html has no JavaScript entry to verify.");
         while (queue.length > 0) {
           const chunkName = queue.shift()!;
           if (visited.has(chunkName)) continue;
           visited.add(chunkName);
           const chunk = bundle[chunkName];
-          if (!chunk || chunk.type !== "chunk") continue;
+          if (!chunk || chunk.type !== "chunk") this.error(`Missing detached browser chunk: ${chunkName}`);
           for (const modId of Object.keys(chunk.modules)) {
             const norm = modId.replaceAll("\\", "/");
-            if (norm.includes("/runtime/fleet-screen/") && !norm.endsWith(".css")) {
+            const at = norm.lastIndexOf(screenMarker);
+            if (at < 0) continue;
+            const file = norm.slice(at + screenMarker.length);
+            if (!file.endsWith(".css") && !detachedScreenFiles.has(file) && !detachedChromeUiFiles.has(file)) {
               this.error(
                 `Detached browser-window.html must not bundle fleet-screen JS (found "${norm}" in chunk "${chunkName}").`,
               );

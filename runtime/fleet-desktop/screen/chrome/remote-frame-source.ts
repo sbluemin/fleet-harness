@@ -1,25 +1,71 @@
 /**
- * Renderer-side `RemoteFrameSource` consuming main's app-scheme binary frame stream
+ * Renderer-side `RemoteFrameSource` consuming main's D1 app-scheme `FRS1` binary stream
  * (`fleet-desktop://app/chrome-frames/<connectionId>/<surfaceId>?tabId=<tabId>&ticket=<ticket>`).
  *
- * Pure DOM/Fetch renderer code (Contract R4): imports ONLY `@fleet-console/protocol/desktop/browser-remote`,
- * `../../bridge/chrome.js`, and `./remote-input.js`. Never knows the remote server's origin/host/port.
- * Requests a fresh single-use ticket via `openRemoteFrames` (`chrome.openRemoteFrames`) before every open.
+ * Pure DOM/Fetch renderer code (Contract R4): imports ONLY non-Node `@fleet-console/protocol`,
+ * the pure `@fleet-console/screen/remote-stream` leaf, `../../bridge/chrome.js`, and `./remote-input.js`.
+ * Never knows the remote server's origin/host/port or opens generic sockets in detached windows.
+ *
+ * Restores individual 16-byte-prefixed `FRS1` packets from arbitrary ReadableStream chunks
+ * (handling split prefixes and multiple packets per read) and feeds the exact same shared
+ * `RemoteStreamTargetSession` state machine and `<canvas>` renderer used by Computer Use.
  */
 
+import type {
+  RemoteStreamCapabilities,
+  RemoteStreamFallbackReason,
+  RemoteStreamKeyframeReason,
+  RemoteStreamVideoCodec,
+} from "@fleet-console/protocol/foundation/remote-stream/contract";
 import {
-  REMOTE_FRAME_STREAM_CONTENT_TYPE,
-  createRemoteBrowserFrameDecoder,
-  type RemoteBrowserDecodedFrame,
-} from "@fleet-console/protocol/desktop/browser-remote";
+  createRemoteStreamPacketSplitter,
+  createRemoteStreamTargetSession,
+  detectRemoteStreamCapabilities,
+  type RemoteStreamRendererDeps,
+  type RemoteStreamTargetSession,
+} from "@fleet-console/screen/remote-stream";
 
-import type { ChromeRemoteFrameTicket, ChromeSurfaceRef } from "../../bridge/chrome.js";
+import type { ChromeBridgeClient, ChromeRemoteFrameTicket, ChromeSurfaceRef } from "../../bridge/chrome.js";
 import type { RemoteFramePacket, RemoteFrameSource } from "./remote-input.js";
 
 export const CHROME_FRAME_STREAM_PATH_PREFIX = "/chrome-frames/";
-const DEFAULT_MAX_FRAME_BYTES = 4 * 1024 * 1024;
+export const CHROME_REMOTE_STREAM_CONTENT_TYPE = "application/x-fleet-remote-stream";
+export const CHROME_REMOTE_FRAME_TAB_HEADER = "x-fleet-frame-tab-id";
+
 const RETRY_BASE_MS = 250;
 const RETRY_MAX_MS = 4_000;
+
+export type ChromeRemoteStreamControlInput =
+  | {
+      readonly surface: ChromeSurfaceRef;
+      readonly tabId: string;
+      readonly action: "capabilities";
+      readonly capabilities: RemoteStreamCapabilities;
+    }
+  | {
+      readonly surface: ChromeSurfaceRef;
+      readonly tabId: string;
+      readonly action: "request-keyframe";
+      readonly reason: RemoteStreamKeyframeReason;
+    }
+  | {
+      readonly surface: ChromeSurfaceRef;
+      readonly tabId: string;
+      readonly action: "fallback-request";
+      readonly reason: RemoteStreamFallbackReason;
+      readonly codec?: RemoteStreamVideoCodec;
+    };
+
+export type ChromeRemoteStreamControlFn = (input: ChromeRemoteStreamControlInput) => Promise<void>;
+
+/** Extract `chrome.remoteStreamControl` when exposed by the Desktop bridge without duplicating bridge declarations. */
+export function resolveChromeRemoteStreamControl(
+  actions: ChromeBridgeClient,
+): ChromeRemoteStreamControlFn | undefined {
+  const candidate = (actions as ChromeBridgeClient & { readonly remoteStreamControl?: ChromeRemoteStreamControlFn })
+    .remoteStreamControl;
+  return typeof candidate === "function" ? (input) => candidate(input) : undefined;
+}
 
 export function buildChromeFrameStreamPath(
   surface: ChromeSurfaceRef,
@@ -36,21 +82,24 @@ export interface AppSchemeRemoteFrameSourceOptions {
     readonly surface: ChromeSurfaceRef;
     readonly tabId: string;
   }) => Promise<ChromeRemoteFrameTicket | null>;
+  /** Enumerated bridge control action (`chrome.remoteStreamControl`) for capabilities/keyframe/fallback. */
+  readonly remoteStreamControl?: ChromeRemoteStreamControlFn;
   /** Optional base URL prepended to the path (defaults to `""` for same-origin `fleet-desktop://app`). */
   readonly baseUrl?: string;
   readonly fetch?: typeof globalThis.fetch;
-  readonly createObjectUrl?: (blob: Blob) => string;
-  readonly revokeObjectUrl?: (url: string) => void;
-  readonly maxFrameBytes?: number;
+  readonly capabilities?: RemoteStreamCapabilities;
+  readonly rendererDeps?: RemoteStreamRendererDeps;
+  readonly maxPacketBytes?: number;
   readonly setTimeout?: (callback: () => void, delayMs: number) => unknown;
   readonly clearTimeout?: (timer: unknown) => void;
 }
 
 export interface AppSchemeRemoteFrameSource extends RemoteFrameSource {
   readonly getCurrent: () => RemoteFramePacket | null;
-  /** Switch streaming to the currently active remote tab (`null` pauses and clears the frame). */
+  readonly getSession: () => RemoteStreamTargetSession;
+  /** Switch streaming to the currently active remote tab (`null` pauses and clears the surface). */
   setActiveTab(tabId: string | null): void;
-  /** Abort any in-flight stream and revoke the active `blob:` object URL. */
+  /** Abort any in-flight stream and dispose the shared receiver session and decoder. */
   dispose(): void;
 }
 
@@ -58,9 +107,6 @@ export function createAppSchemeRemoteFrameSource(
   options: AppSchemeRemoteFrameSourceOptions,
 ): AppSchemeRemoteFrameSource {
   const fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
-  const createUrl = options.createObjectUrl ?? ((blob: Blob) => URL.createObjectURL(blob));
-  const revokeUrl = options.revokeObjectUrl ?? ((url: string) => URL.revokeObjectURL(url));
-  const maxFrameBytes = options.maxFrameBytes ?? DEFAULT_MAX_FRAME_BYTES;
   const schedule = options.setTimeout ?? ((cb: () => void, ms: number) => setTimeout(cb, ms));
   const cancel = options.clearTimeout ?? ((timer: unknown) => clearTimeout(timer as ReturnType<typeof setTimeout>));
   const baseUrl = (options.baseUrl ?? "").replace(/\/+$/u, "");
@@ -68,17 +114,46 @@ export function createAppSchemeRemoteFrameSource(
   const listeners = new Set<(frame: RemoteFramePacket | null) => void>();
   let currentTabId: string | null = null;
   let currentPacket: RemoteFramePacket | null = null;
-  let currentObjectUrl: string | null = null;
   let activeController: AbortController | null = null;
   let retryTimer: unknown = null;
   let disposed = false;
 
-  const clearRetryTimer = (): void => {
-    if (retryTimer !== null) {
-      cancel(retryTimer);
-      retryTimer = null;
-    }
-  };
+  let resolvedCapabilities: RemoteStreamCapabilities | null = options.capabilities ?? null;
+  let capabilitiesPromise: Promise<RemoteStreamCapabilities> | null = null;
+
+  const initialCaps: RemoteStreamCapabilities = resolvedCapabilities ?? (
+    typeof (globalThis as { VideoDecoder?: unknown }).VideoDecoder === "function"
+      ? { codecs: ["h264", "vp9"] as const, jpeg: true }
+      : { codecs: [] as const, jpeg: true }
+  );
+
+  const session = createRemoteStreamTargetSession({
+    capabilities: initialCaps,
+    ...(options.rendererDeps ? { rendererDeps: options.rendererDeps } : {}),
+    sendControl(message) {
+      if (disposed || !options.remoteStreamControl) return;
+      if (message.type === "request-keyframe") {
+        void options
+          .remoteStreamControl({
+            surface: options.surface,
+            tabId: message.targetId,
+            action: "request-keyframe",
+            reason: message.reason,
+          })
+          .catch(() => undefined);
+      } else if (message.type === "fallback-request") {
+        void options
+          .remoteStreamControl({
+            surface: options.surface,
+            tabId: message.targetId,
+            action: "fallback-request",
+            reason: message.reason,
+            ...(message.codec !== undefined ? { codec: message.codec } : {}),
+          })
+          .catch(() => undefined);
+      }
+    },
+  });
 
   const emit = (next: RemoteFramePacket | null): void => {
     currentPacket = next;
@@ -87,15 +162,49 @@ export function createAppSchemeRemoteFrameSource(
     }
   };
 
-  const revokeCurrentUrl = (): void => {
-    if (currentObjectUrl !== null) {
-      const stale = currentObjectUrl;
-      currentObjectUrl = null;
-      try {
-        revokeUrl(stale);
-      } catch {
-        /* Object URL already revoked. */
+  let lastEmittedCssWidth = 0;
+  let lastEmittedCssHeight = 0;
+
+  const unsubscribeSession = session.subscribe((snapshot) => {
+    if (disposed) return;
+    const tabId = currentTabId;
+    const matchesCurrent =
+      tabId !== null
+      && snapshot.hasFrame
+      && snapshot.lastFrame !== null
+      && snapshot.target?.channel === "browser"
+      && snapshot.target.targetId === tabId;
+
+    if (matchesCurrent) {
+      const frame = snapshot.lastFrame!;
+      const cssWidth = frame.cssWidth ?? frame.width;
+      const cssHeight = frame.cssHeight ?? frame.height;
+      if (
+        currentPacket !== null
+        && currentPacket.tabId === tabId
+        && cssWidth === lastEmittedCssWidth
+        && cssHeight === lastEmittedCssHeight
+      ) {
+        return;
       }
+      lastEmittedCssWidth = cssWidth;
+      lastEmittedCssHeight = cssHeight;
+      emit({
+        tabId,
+        src: null,
+        meta: cssWidth > 0 && cssHeight > 0 ? { cssWidth, cssHeight } : null,
+      });
+    } else if (currentPacket !== null) {
+      lastEmittedCssWidth = 0;
+      lastEmittedCssHeight = 0;
+      emit(null);
+    }
+  });
+
+  const clearRetryTimer = (): void => {
+    if (retryTimer !== null) {
+      cancel(retryTimer);
+      retryTimer = null;
     }
   };
 
@@ -105,7 +214,8 @@ export function createAppSchemeRemoteFrameSource(
     activeController = null;
     prev?.abort();
     if (clearPacket) {
-      revokeCurrentUrl();
+      lastEmittedCssWidth = 0;
+      lastEmittedCssHeight = 0;
       if (currentPacket !== null) emit(null);
     }
   };
@@ -131,34 +241,42 @@ export function createAppSchemeRemoteFrameSource(
       );
     });
 
-  const publishDecoded = (tabId: string, decoded: RemoteBrowserDecodedFrame): void => {
-    const copy = new Uint8Array(decoded.jpeg.byteLength);
-    copy.set(decoded.jpeg);
-    const nextUrl = createUrl(new Blob([copy], { type: "image/jpeg" }));
-    const prevUrl = currentObjectUrl;
-    currentObjectUrl = nextUrl;
-    emit({
-      tabId,
-      src: nextUrl,
-      meta: decoded.cssWidth > 0 && decoded.cssHeight > 0
-        ? { cssWidth: decoded.cssWidth, cssHeight: decoded.cssHeight }
-        : null,
-    });
-    if (prevUrl !== null && prevUrl !== nextUrl) {
-      try {
-        revokeUrl(prevUrl);
-      } catch {
-        /* Ignore already-revoked object URLs. */
-      }
+  const getCapabilities = (): Promise<RemoteStreamCapabilities> => {
+    if (resolvedCapabilities !== null) return Promise.resolve(resolvedCapabilities);
+    if (capabilitiesPromise === null) {
+      capabilitiesPromise = detectRemoteStreamCapabilities(options.rendererDeps).then((detected) => {
+        resolvedCapabilities = detected;
+        return detected;
+      });
     }
+    return capabilitiesPromise;
   };
 
   const runLoop = async (tabId: string, controller: AbortController): Promise<void> => {
     const alive = (): boolean => !disposed && activeController === controller && !controller.signal.aborted;
-    let lastSeq = 0;
     let retry = 0;
+    let needsReconnectResume = false;
+
+    const caps = await getCapabilities();
+    if (!alive()) return;
+    session.updateCapabilities(caps);
+    session.subscribeTarget({ channel: "browser", targetId: tabId });
 
     while (alive()) {
+      if (options.remoteStreamControl) {
+        try {
+          await options.remoteStreamControl({
+            surface: options.surface,
+            tabId,
+            action: "capabilities",
+            capabilities: caps,
+          });
+        } catch {
+          /* Best-effort capability announcement; stream open proceeds. */
+        }
+        if (!alive()) return;
+      }
+
       let issued: ChromeRemoteFrameTicket | null;
       try {
         issued = await options.openRemoteFrames({ surface: options.surface, tabId });
@@ -170,6 +288,7 @@ export function createAppSchemeRemoteFrameSource(
       }
       if (!alive()) return;
       if (!issued || !issued.ticket) {
+        session.revoke("target-closed");
         return;
       }
 
@@ -181,9 +300,18 @@ export function createAppSchemeRemoteFrameSource(
           cache: "no-store",
         });
         if (!alive()) return;
+
         const contentType = response.headers.get("content-type") ?? "";
-        if (!response.ok || !response.body || !contentType.startsWith(REMOTE_FRAME_STREAM_CONTENT_TYPE)) {
+        const responseTabId = response.headers.get(CHROME_REMOTE_FRAME_TAB_HEADER);
+        if (responseTabId !== null && responseTabId.length > 0 && responseTabId !== tabId) {
+          await response.body?.cancel().catch(() => undefined);
+          session.revoke("target-closed");
+          return;
+        }
+        if (!response.ok || !response.body || !contentType.startsWith(CHROME_REMOTE_STREAM_CONTENT_TYPE)) {
+          await response.body?.cancel().catch(() => undefined);
           if (response.status === 400 || response.status === 403 || response.status === 404) {
+            session.revoke(response.status === 403 ? "unauthorized" : "target-closed");
             return;
           }
           retry += 1;
@@ -192,12 +320,18 @@ export function createAppSchemeRemoteFrameSource(
         }
 
         retry = 0;
-        let newestInChunk: RemoteBrowserDecodedFrame | null = null;
-        const feed = createRemoteBrowserFrameDecoder((frame) => {
-          if (!Number.isFinite(frame.seq) || frame.seq <= lastSeq) return;
-          lastSeq = frame.seq;
-          newestInChunk = frame;
-        }, maxFrameBytes);
+        if (needsReconnectResume) {
+          needsReconnectResume = false;
+          session.handleTransportConnected();
+        }
+
+        const feed = createRemoteStreamPacketSplitter(
+          (packet) => {
+            if (!alive()) return;
+            session.handlePacket(packet);
+          },
+          options.maxPacketBytes !== undefined ? { maxPacketBytes: options.maxPacketBytes } : undefined,
+        );
 
         const reader = response.body.getReader();
         try {
@@ -212,14 +346,11 @@ export function createAppSchemeRemoteFrameSource(
               return;
             }
             if (next.done) break;
-            newestInChunk = null;
             try {
               feed(new Uint8Array(next.value.buffer, next.value.byteOffset, next.value.byteLength));
             } catch {
+              await reader.cancel().catch(() => undefined);
               break;
-            }
-            if (newestInChunk !== null) {
-              publishDecoded(tabId, newestInChunk);
             }
           }
         } finally {
@@ -234,6 +365,8 @@ export function createAppSchemeRemoteFrameSource(
       }
 
       if (!alive()) return;
+      needsReconnectResume = true;
+      session.handleTransportDisconnected();
       retry += 1;
       await pause(Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** Math.min(4, retry)), controller.signal);
     }
@@ -264,11 +397,20 @@ export function createAppSchemeRemoteFrameSource(
       return currentPacket;
     },
 
+    getSession() {
+      return session;
+    },
+
     setActiveTab(tabId) {
       if (disposed || tabId === currentTabId) return;
       currentTabId = tabId;
       stopStream(true);
-      ensureRunning();
+      if (tabId === null) {
+        session.unsubscribeTarget();
+      } else {
+        session.subscribeTarget({ channel: "browser", targetId: tabId });
+        ensureRunning();
+      }
     },
 
     dispose() {
@@ -276,6 +418,8 @@ export function createAppSchemeRemoteFrameSource(
       disposed = true;
       currentTabId = null;
       stopStream(true);
+      unsubscribeSession();
+      session.dispose();
       listeners.clear();
     },
   };

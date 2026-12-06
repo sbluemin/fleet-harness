@@ -20,6 +20,7 @@ import {
   type ReactElement,
 } from "react";
 
+import { RemoteStreamCanvas } from "@fleet-console/screen/remote-stream";
 import type { ChromeBridgeClient, ChromeSnapshot } from "../../bridge/chrome.js";
 import { GlobeGlyph } from "./icons.js";
 import type { ChromeTranslator } from "./messages.js";
@@ -57,14 +58,17 @@ export function RemoteFrameStage({
 }: RemoteFrameStageProps): ReactElement {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const imeRef = useRef<HTMLTextAreaElement | null>(null);
   const senderRef = useRef<{ readonly tabId: string; readonly sender: RemoteInputSender } | null>(null);
   const lastFitRef = useRef<{ readonly width: number; readonly height: number } | null>(null);
 
+  const streamSession = remoteFrames?.getSession?.() ?? null;
   const [packet, setPacket] = useState<RemoteFramePacket | null>(() => remoteFrames?.getCurrent?.() ?? null);
 
   useEffect(() => {
     if (!remoteFrames) return;
+    setPacket(remoteFrames.getCurrent?.() ?? null);
     return remoteFrames.subscribe((next) => {
       setPacket(next);
     });
@@ -85,7 +89,7 @@ export function RemoteFrameStage({
     && connected
     && activeTabId !== null
     && packet.tabId === activeTabId
-    && isSafeFrameSrc(packet.src)
+    && (streamSession !== null || (typeof packet.src === "string" && isSafeFrameSrc(packet.src)))
       ? packet
       : null;
 
@@ -209,10 +213,12 @@ export function RemoteFrameStage({
     };
   }, [fitAllowed, state.surface, state.spaceId, state.chrome?.viewport.preset, actions]);
 
+  const getSurfaceEl = (): HTMLElement | null => (streamSession !== null ? canvasRef.current : imageRef.current);
+
   const toViewport = (clientX: number, clientY: number): { readonly x: number; readonly y: number } | null => {
-    const img = imageRef.current;
-    if (!img) return null;
-    const box = img.getBoundingClientRect();
+    const surface = getSurfaceEl();
+    if (!surface) return null;
+    const box = surface.getBoundingClientRect();
     if (!(box.width > 0 && box.height > 0)) return null;
     if (cssSize === null) {
       return {
@@ -242,10 +248,10 @@ export function RemoteFrameStage({
 
   // Attach native non-passive wheel listener to prevent outer scroll while scrolling the remote page.
   useEffect(() => {
-    const img = imageRef.current;
-    if (!img || !inputAllowed) return;
+    const surface: HTMLElement | null = streamSession !== null ? canvasRef.current : imageRef.current;
+    if (!surface || !inputAllowed) return;
     const onWheel = (event: WheelEvent): void => {
-      const box = img.getBoundingClientRect();
+      const box = surface.getBoundingClientRect();
       if (!(box.width > 0 && box.height > 0)) return;
       const point =
         cssSize === null
@@ -273,11 +279,11 @@ export function RemoteFrameStage({
         }),
       );
     };
-    img.addEventListener("wheel", onWheel, { passive: false });
-    return () => img.removeEventListener("wheel", onWheel);
-  }, [inputAllowed, cssSize]);
+    surface.addEventListener("wheel", onWheel, { passive: false });
+    return () => surface.removeEventListener("wheel", onWheel);
+  }, [inputAllowed, cssSize, streamSession]);
 
-  const handleMouseDown = (event: MouseEvent<HTMLImageElement>): void => {
+  const handleMouseDown = (event: MouseEvent<HTMLElement>): void => {
     if (!inputAllowed) return;
     if (event.button !== 0 && event.button !== 1 && event.button !== 2) return;
     const point = toViewport(event.clientX, event.clientY);
@@ -296,7 +302,7 @@ export function RemoteFrameStage({
     );
   };
 
-  const handleMouseMove = (event: MouseEvent<HTMLImageElement>): void => {
+  const handleMouseMove = (event: MouseEvent<HTMLElement>): void => {
     if (!inputAllowed) return;
     const point = toViewport(event.clientX, event.clientY);
     if (!point) return;
@@ -310,7 +316,7 @@ export function RemoteFrameStage({
     );
   };
 
-  const handleMouseUp = (event: MouseEvent<HTMLImageElement>): void => {
+  const handleMouseUp = (event: MouseEvent<HTMLElement>): void => {
     if (!inputAllowed) return;
     if (event.button !== 0 && event.button !== 1 && event.button !== 2) return;
     const point = toViewport(event.clientX, event.clientY);
@@ -380,7 +386,20 @@ export function RemoteFrameStage({
       onKeyDown={(event) => handleKey(event, "keyDown")}
       onKeyUp={(event) => handleKey(event, "keyUp")}
     >
-      {frameVisible && validPacket && (
+      {streamSession !== null && connected && activeTabId !== null ? (
+        <RemoteStreamCanvas
+          canvasRef={canvasRef}
+          session={streamSession}
+          className="fc-frame"
+          ariaLabel={activeTab ? activeTab.title || t("viewOnly") : ""}
+          onMouseDown={handleMouseDown}
+          onMouseMove={handleMouseMove}
+          onMouseUp={handleMouseUp}
+          onContextMenu={(event) => {
+            if (inputAllowed) event.preventDefault();
+          }}
+        />
+      ) : frameVisible && validPacket && typeof validPacket.src === "string" ? (
         <img
           ref={imageRef}
           className="fc-frame"
@@ -394,7 +413,7 @@ export function RemoteFrameStage({
             if (inputAllowed) event.preventDefault();
           }}
         />
-      )}
+      ) : null}
 
       <textarea
         ref={imeRef}
