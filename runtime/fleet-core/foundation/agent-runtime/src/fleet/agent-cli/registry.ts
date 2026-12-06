@@ -1,14 +1,4 @@
-import { claudeCli } from "./claude/definitions.js";
-import type { AgentCliDefinition, AgentCliId, AgentCliInjectionCapability, AgentCliProfile } from "./types.js";
-
-export interface ResolveAgentCliProfileOptions {
-  readonly cliId?: string;
-  readonly model?: string;
-  readonly effort?: string;
-  readonly prompt?: string;
-  readonly resumeSessionId?: string;
-  readonly sessionName?: string;
-}
+import type { AgentCliId } from "./types.js";
 
 export interface AgentCliMetadata {
   readonly id: AgentCliId;
@@ -16,41 +6,11 @@ export interface AgentCliMetadata {
 }
 
 const DEFAULT_CLI_ID: AgentCliId = "claude";
-const DEFINITIONS: Record<AgentCliId, AgentCliDefinition> = {
-  "claude": claudeCli,
+const LABELS: Record<AgentCliId, string> = {
+  claude: "Claude",
 };
 
-const AGENT_CLI_INJECTION_CAPABILITIES: Record<AgentCliId, AgentCliInjectionCapability> = {
-  claude: {
-    builderId: "claude",
-    enabled: true,
-  },
-};
-
-export function getAgentCliInjectionCapability(
-  cliId: AgentCliId,
-): AgentCliInjectionCapability {
-  return AGENT_CLI_INJECTION_CAPABILITIES[cliId];
-}
-
-export async function resolveAgentCliProfile(
-  env: NodeJS.ProcessEnv,
-  cwd: string,
-  options: ResolveAgentCliProfileOptions = {},
-): Promise<AgentCliProfile> {
-  const id = resolveAgentCliId(env, options);
-  return DEFINITIONS[id].createProfile({
-    cwd,
-    env,
-    model: options.model,
-    effort: options.effort,
-    prompt: options.prompt,
-    resumeSessionId: options.resumeSessionId,
-    sessionName: options.sessionName,
-  });
-}
-
-export function resolveAgentCliId(env: NodeJS.ProcessEnv, options: ResolveAgentCliProfileOptions = {}): AgentCliId {
+export function resolveAgentCliId(env: NodeJS.ProcessEnv, options: { readonly cliId?: string } = {}): AgentCliId {
   return parseEnvCliId(options.cliId) ?? parseEnvCliId(env.FLEET_AGENT_CLI) ?? DEFAULT_CLI_ID;
 }
 
@@ -63,13 +23,13 @@ export function getDefaultAgentCliId(): AgentCliId {
 }
 
 export function getAgentCliIds(): AgentCliId[] {
-  return Object.keys(DEFINITIONS) as AgentCliId[];
+  return Object.keys(LABELS) as AgentCliId[];
 }
 
 export function getAgentCliMetadata(ids: readonly AgentCliId[] = getAgentCliIds()): AgentCliMetadata[] {
   return ids.map((id) => ({
     id,
-    label: DEFINITIONS[id].label,
+    label: LABELS[id],
   }));
 }
 
@@ -80,7 +40,7 @@ function parseEnvCliId(value: string | undefined): AgentCliId | undefined {
 
   if (value === "claude-gateway" || value === "claude-native") return "claude";
 
-  if (Object.hasOwn(DEFINITIONS, value)) {
+  if (Object.hasOwn(LABELS, value)) {
     return value as AgentCliId;
   }
 

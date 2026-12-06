@@ -49,7 +49,7 @@ export interface ConsoleActionInput {
    */
   readonly rosterSpeaker?: { readonly objectiveId: string; readonly title: string };
   readonly title?: string;
-  /** launch 전용 — CLI 세션의 표시 이름. 세션 목록·터미널 제목에 서고, 다른 세션이 이 세션에 메시지를 보낼 주소가 된다. */
+  /** launch 전용 — CLI 세션의 표시 이름. 세션 목록에 서고, 다른 세션이 이 세션에 메시지를 보낼 주소가 된다. */
   readonly sessionName?: string;
   /** launch 전용 — 생성 시 auto-memory를 고정한다(true=끔, false=켬). 생략은 생성자의 정책을 따르고, 저장값은 재개·재기동에도 보존된다. */
   readonly disableAutoMemory?: boolean;
@@ -60,7 +60,7 @@ export interface ConsoleActionInput {
   readonly modelSpeed?: { readonly model: string; readonly speed: "standard" | "fast" | "ultrafast" };
   /** @deprecated launch 전용 — 받아들이되 무시한다. Console이 띄우는 Claude 세션은 사람에게 묻는 도구(`AskUserQuestion`)를 늘 뺀다. */
   readonly disableUserQuestions?: boolean;
-  /** launch 전용 — 자식 없이 등록한다. 터미널은 dormant, 채팅은 live/idle로 서며 첫 send가 자식을 연다. */
+  /** launch 전용 — 자식 없이 등록한다. 채팅은 live/idle로 서며 첫 send가 자식을 연다. */
   readonly dormant?: boolean;
   /**
    * launch 전용 — 태어날 때부터 이 Objective 아래 선다(목표의 구성원 → 지휘관). 같은 Theater 의, 부모가 없는 Objective 이어야 한다.
@@ -80,7 +80,7 @@ export interface ConsoleTurnFailure {
   readonly last_assistant_message?: string;
   /**
    * 에이전트 CLI 가 API 오류에 붙인 원인 종류(Claude Code 의 `api_error`, 예: `usage_limit_reached`). 같은 `error`(`rate_limit`) 아래의
-   * 사용 한도 소진과 일시적 요청 제한을 가른다. CLI 가 싣지 않으면 없다 — Chat 의 SDK result 만 싣고, PTY StopFailure 훅에는 없다.
+   * 사용 한도 소진과 일시적 요청 제한을 가른다. CLI 가 싣지 않으면 없다 — Chat 의 SDK result 만 싣는다.
    * 모르는 값은 없는 것으로 읽는다.
    */
   readonly api_error?: string;
@@ -118,7 +118,7 @@ export interface ConsoleObjectiveObservation {
   readonly activity: ConsoleActivity;
   readonly lifecycle: "live" | "dormant" | "unknown";
   /**
-   * live 동안만 — 지금 생산자(PTY·채팅 SDK 세션)의 불투명 세대. 세션 좌표를 읽고 선 프로세스마다 새 값이고 Console 을 다시 띄워도
+   * live 동안만 — 지금 생산자(채팅 SDK 세션)의 불투명 세대. 세션 좌표를 읽고 선 프로세스마다 새 값이고 Console 을 다시 띄워도
    * 겹치지 않는다. 같은 값이면 같은 프로세스다 — 휴면을 거쳐 다시 깨어났는지를 관측 한 번으로 가른다.
    */
   readonly generation?: string;
@@ -128,7 +128,6 @@ export interface ConsoleObjectiveObservation {
   readonly supportedActions: readonly ConsoleActionKind[];
   readonly output: {
     readonly status: "available" | "unavailable";
-    readonly source?: "terminal_hook" | "terminal_transcript";
     readonly text?: string;
     readonly truncated?: boolean;
     readonly revision?: number;
@@ -151,7 +150,7 @@ export interface ConsoleActionResult {
 /**
  * 떠 있는 채팅 세션의 모델·강도 변경 결말. `now` 는 자식에 적용됐고, `scheduled` 는 도는 턴이 닫히는 경계에서 적용된다 —
  * 그 예약은 호스트 메모리에만 있고 세션 좌표(payload)는 적용될 때 고쳐진다. `unchanged` 는 이미 그 값이라 예약도 거뒀다는 뜻이다.
- * 자식이 없는 채팅은 저장 좌표를 바꾸고 다음 기동에 적용한다. `chat_not_active` 는 터미널이거나 표면 전환 중이다.
+ * 자식이 없는 채팅은 저장 좌표를 바꾸고 다음 기동에 적용한다. `chat_not_active` 는 채팅 어댑터가 없거나 전환 중이다.
  */
 export type ConsoleCoordinatesResult =
   | { readonly ok: true; readonly applied: "now" | "scheduled" | "unchanged" }
@@ -177,7 +176,7 @@ export interface ConsoleCoordinatesFailureCause {
 /** 떠 있는 채팅 세션의 지금 좌표와 턴 경계를 기다리는 예약. 예약은 적용이 끝나는 순간에야 비워진다. `effort` 는 런치 어휘다. */
 /** Objective 전사의 한 쪽 — 사람의 말·답·도구·질문·턴 결말 줄. 본문은 마스킹을 지난 신뢰할 수 없는 데이터다. `nextCursor` 가 null 이면 끝까지 읽었거나 꼬리 읽기다. */
 export interface ConsoleTranscriptPage {
-  readonly source: "chat" | "terminal";
+  readonly source: "chat";
   readonly entries: readonly Record<string, unknown>[];
   readonly nextCursor: string | null;
   readonly truncated: boolean;

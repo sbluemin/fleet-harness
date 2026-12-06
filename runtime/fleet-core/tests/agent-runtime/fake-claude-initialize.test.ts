@@ -12,7 +12,7 @@ import { createClaudeGatewaySdk } from "../../foundation/agent-runtime/src/claud
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
 const FAKE_CLAUDE = path.join(repoRoot, ".claude/skills/console-e2e/scripts/fake-claude.mjs");
 const MODEL = "claude-gateway--codex--gpt-6-luna";
-const BASE_URL = "http://127.0.0.1:43210/plugins/terminal/ai-gateway";
+const BASE_URL = "http://127.0.0.1:43210/api/v1/ai-gateway";
 
 describe("console-e2e fake Claude", () => {
   // fake는 `#!/usr/bin/env node` 스크립트다. Windows에는 .cmd 대응이 있지만 이 시험은 POSIX 경로만 쓴다.
