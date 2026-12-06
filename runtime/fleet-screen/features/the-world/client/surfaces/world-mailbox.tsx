@@ -20,6 +20,7 @@ import {
   setAmbientChatCollapsed,
   useMailboxReadKeys,
 } from "../world-store.js";
+import { summarizeWorldDecisionCounts } from "../standup/standup-status-adapter.js";
 import { WorldIcon } from "./world-icons.js";
 import { hasSafeHttpLink, WorldInlineMarkdown } from "./world-inline-markdown.js";
 
@@ -49,6 +50,7 @@ export interface WorldMailboxProps {
   readonly onOpenWarRoom?: (() => void) | undefined;
   readonly onOpenGazette?: (() => void) | undefined;
   readonly onOpenAttention?: (() => void) | undefined;
+  readonly onOpenApprovals?: (() => void) | undefined;
   readonly onClose: () => void;
 }
 
@@ -63,7 +65,11 @@ export function mailboxReportKey(reportKey: string): string {
 }
 
 export interface WorldMailboxCounts {
-  /** 결재 대기 건수 (질문 · 승인 대기 · 검토 대기 — 액션 처리로 해소) */
+  /** 권한 승인 대기 건수 (승인 카드 · 승인 드로어 처리 — 상단 HUD `승인 대기`와 동일 기준) */
+  readonly approvals: number;
+  /** 확인 필요 건수 (사령관 질문 · 목표 검토 대기 — 상단 HUD `확인 필요` · 아침 점호와 동일 기준) */
+  readonly attention: number;
+  /** 전체 결재 대기 건수 (승인 대기 + 확인 필요 — 3D 우체통 깃발 · 전체 대기 유무 판단용) */
   readonly pendingDecisions: number;
   /** 안 읽은 소식 건수 (완료 보고 · 명시 사령관 보고 중 미읽음 — 읽음 처리로 0이 됨) */
   readonly unreadNews: number;
@@ -118,7 +124,9 @@ export function isExplicitMailboxReport(rawText: string): boolean {
 
 /**
  * 우체통 계층별 카운트 계산기 (HUD 배지 · 3D 빨간 깃발 · 우체통 모달 공통 기준).
- * - `pendingDecisions`: 결재 대기 질문(`asks`), 승인 대기(`pendingApprovalsCount`), 검토 대기(`reviewMissions`) — 액션 처리로 해소.
+ * - `approvals`: 권한 승인 대기(`pendingApprovalsCount`) — 상단 HUD `승인 대기`와 동일 기준.
+ * - `attention`: 질문(`asks`) + 검토 대기(`reviewMissions`) — 상단 HUD `확인 필요` · 아침 점호와 동일 기준.
+ * - `pendingDecisions`: `approvals + attention` — 액션 처리로 해소되는 전체 결재 대기 합계.
  * - `unreadNews`: 완료 작전(`completedMissions`) 및 사령관 명시 보고(`reportItems`) 중 `readKeys`에 없는 건수 — '모두 읽음'으로 0이 됨.
  */
 export function computeMailboxCounts(
@@ -127,8 +135,10 @@ export function computeMailboxCounts(
   reportItems?: readonly WorldMailboxItem[],
 ): WorldMailboxCounts {
   const readSet = new Set(readKeys);
-  const pendingDecisions =
-    questData.asks.length + questData.pendingApprovalsCount + questData.reviewMissions.length;
+  const decisionSummary = summarizeWorldDecisionCounts(questData);
+  const approvals = decisionSummary.approvalsCount;
+  const attention = decisionSummary.attentionCount;
+  const pendingDecisions = decisionSummary.totalPendingDecisions;
   let unreadNews = 0;
   for (const mission of questData.completedMissions) {
     if (!readSet.has(mailboxMissionKey(mission.id))) {
@@ -143,6 +153,8 @@ export function computeMailboxCounts(
     }
   }
   return {
+    approvals,
+    attention,
     pendingDecisions,
     unreadNews,
     total: pendingDecisions + unreadNews,
@@ -193,6 +205,7 @@ export const WorldMailbox = memo(function WorldMailbox({
   onOpenWarRoom,
   onOpenGazette,
   onOpenAttention,
+  onOpenApprovals,
   onClose,
 }: WorldMailboxProps) {
   const t = getWorldT(locale);
@@ -304,8 +317,21 @@ export const WorldMailbox = memo(function WorldMailbox({
     [filter, newsItems, readKeySet],
   );
 
-  const pendingDecisionCount =
-    questData.asks.length + questData.pendingApprovalsCount + questData.reviewMissions.length;
+  const decisionSummary = useMemo(
+    () => summarizeWorldDecisionCounts(questData),
+    [questData],
+  );
+  const pendingApprovalsCount = decisionSummary.approvalsCount;
+  const pendingAttentionCount = decisionSummary.attentionCount;
+  const pendingDecisionCount = decisionSummary.totalPendingDecisions;
+  const pendingBannerCopy = pendingApprovalsCount > 0 && pendingAttentionCount > 0
+    ? t("theWorld.mailbox.pendingRedirectBoth", {
+        approvals: pendingApprovalsCount,
+        attention: pendingAttentionCount,
+      })
+    : pendingAttentionCount > 0
+      ? t("theWorld.mailbox.pendingRedirectText", { count: pendingAttentionCount })
+      : t("theWorld.mailbox.pendingRedirectApprovalsOnly", { count: pendingApprovalsCount });
   const unreadNewsCount = unreadNewsKeys.length;
   const totalItemCount = newsItems.length;
   const isEmpty = newsItems.length === 0 && pendingDecisionCount === 0;
@@ -529,27 +555,50 @@ export const WorldMailbox = memo(function WorldMailbox({
             </div>
           ) : (
             <>
-              {/* 결재 대기는 확인 필요·아침 점호로 역할을 분리하고, 우체통에서는 중복 카드 대신 1줄 바로가기만 제공 */}
+              {/* 승인 대기·확인 필요를 상단 HUD·아침 점호와 동일한 단일 기준으로 분리 표기하고 바로가기 제공 */}
               {pendingDecisionCount > 0 ? (
-                <div className="the-world-mailbox-pending-strip" data-mailbox-pending-redirect="true">
+                <div
+                  className="the-world-mailbox-pending-strip"
+                  data-mailbox-pending-redirect="true"
+                  data-mailbox-approvals={pendingApprovalsCount}
+                  data-mailbox-attention={pendingAttentionCount}
+                >
                   <div className="the-world-mailbox-pending-copy">
                     <WorldIcon name="bell" size={13} tone="amber" />
-                    <span>{t("theWorld.mailbox.pendingRedirectText", { count: pendingDecisionCount })}</span>
+                    <span>{pendingBannerCopy}</span>
                   </div>
-                  {onOpenAttention ? (
-                    <button
-                      type="button"
-                      className="the-world-btn is-attention"
-                      onClick={() => {
-                        playDistrictSelect();
-                        onClose();
-                        onOpenAttention();
-                      }}
-                    >
-                      <WorldIcon name="bell" size={12} tone="amber" />
-                      <span>{t("theWorld.mailbox.pendingRedirectBtn")}</span>
-                    </button>
-                  ) : null}
+                  <div className="the-world-mailbox-pending-actions">
+                    {pendingApprovalsCount > 0 && (onOpenApprovals ?? (pendingAttentionCount === 0 ? onOpenAttention : undefined)) ? (
+                      <button
+                        type="button"
+                        className="the-world-btn is-attention"
+                        data-mailbox-action="approvals"
+                        onClick={() => {
+                          playDistrictSelect();
+                          onClose();
+                          (onOpenApprovals ?? onOpenAttention)?.();
+                        }}
+                      >
+                        <WorldIcon name="warning" size={12} tone="amber" />
+                        <span>{t("theWorld.mailbox.pendingApprovalsBtn")}</span>
+                      </button>
+                    ) : null}
+                    {pendingAttentionCount > 0 && onOpenAttention ? (
+                      <button
+                        type="button"
+                        className="the-world-btn is-attention"
+                        data-mailbox-action="attention"
+                        onClick={() => {
+                          playDistrictSelect();
+                          onClose();
+                          onOpenAttention();
+                        }}
+                      >
+                        <WorldIcon name="bell" size={12} tone="amber" />
+                        <span>{t("theWorld.mailbox.pendingRedirectBtn")}</span>
+                      </button>
+                    ) : null}
+                  </div>
                 </div>
               ) : null}
 

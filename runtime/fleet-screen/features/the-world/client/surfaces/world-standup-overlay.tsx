@@ -11,6 +11,7 @@ export interface WorldStandupOverlayProps {
   readonly entries: readonly StandupCommodoreEntry[];
   readonly filterMode: StandupFilterMode;
   readonly agendaCount: number;
+  readonly agendaAttentionItemsCount?: number | undefined;
   readonly totalCommodoreCount: number;
   readonly focusedCommodoreId: string | null;
   readonly clearedIds: ReadonlySet<string>;
@@ -32,7 +33,7 @@ export interface WorldStandupOverlayProps {
  *
  * - 광장에 모인 사령관들의 머리 위 요약 카드(`WorldLabelsOverlay`)와 쌍을 이루어
  *   열린 질문(`renderCommodoreAsks`)·검토 목표·브리핑을 사령관별로 순차 처리한다.
- * - 안건 있음(확인 필요·진행 중) 우선 필터와 전체 사령관 토글, 로스터 자동 스크롤 및
+ * - 안건 있음(질문·검토·오류 등 확인 필요 사령관) 우선 필터와 전체 사령관 토글, 로스터 자동 스크롤 및
  *   좌우 스크롤 힌트로 소규모(3명)부터 대규모(18명+)까지 빠르게 순차 확인한다.
  * - 기존 개별 드로어·채팅 흐름은 `대화창 열기`로 그대로 유지하며, `Esc` 또는 닫기 버튼으로 언제든 종료할 수 있다.
  */
@@ -41,6 +42,7 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
   entries,
   filterMode,
   agendaCount,
+  agendaAttentionItemsCount,
   totalCommodoreCount,
   focusedCommodoreId,
   clearedIds,
@@ -330,6 +332,9 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
     (e) => e.commodoreId !== focused?.commodoreId && !clearedIds.has(e.commodoreId),
   ).length;
   const progressPct = totalCount > 0 ? Math.round((clearedCount / totalCount) * 100) : 0;
+  const resolvedAttentionItemsCount = agendaAttentionItemsCount !== undefined
+    ? Math.max(0, agendaAttentionItemsCount)
+    : entries.reduce((sum, entry) => sum + entry.attentionCount, 0);
   const showFilterToggle = agendaCount > 0 && agendaCount < totalCommodoreCount;
 
   return (
@@ -346,8 +351,16 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
           <WorldIcon name="bell" size={14} tone="amber" />
           <h3 className="the-world-standup-title">{t("theWorld.standup.title")}</h3>
           {totalCount > 0 ? (
-            <span className="the-world-standup-progress-pill">
+            <span className="the-world-standup-progress-pill" data-standup-progress={`${clearedCount}/${totalCount}`}>
               {t("theWorld.standup.progressCount", { done: clearedCount, total: totalCount })}
+            </span>
+          ) : null}
+          {resolvedAttentionItemsCount > 0 ? (
+            <span
+              className="the-world-standup-progress-pill is-attention"
+              data-standup-attention-items={resolvedAttentionItemsCount}
+            >
+              {t("theWorld.standup.attentionItemsPill", { count: resolvedAttentionItemsCount })}
             </span>
           ) : null}
           {showFilterToggle ? (
@@ -359,6 +372,7 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
               <button
                 type="button"
                 className={`the-world-standup-filter-btn${filterMode === "agenda" ? " is-active" : ""}`}
+                data-standup-filter="agenda"
                 aria-pressed={filterMode === "agenda"}
                 onClick={() => onChangeFilter("agenda")}
               >
@@ -367,6 +381,7 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
               <button
                 type="button"
                 className={`the-world-standup-filter-btn${filterMode === "all" ? " is-active" : ""}`}
+                data-standup-filter="all"
                 aria-pressed={filterMode === "all"}
                 onClick={() => onChangeFilter("all")}
               >
@@ -455,6 +470,7 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
                   type="button"
                   role="tab"
                   aria-selected={isSelected}
+                  data-standup-commodore={entry.commodoreId}
                   className={`the-world-standup-roster-pill${isSelected ? " is-active" : ""}${isCleared ? " is-cleared" : ""}${entry.attentionCount > 0 && !isCleared ? " is-attention" : ""}${isCelebrated ? " is-celebrated" : ""}`}
                   onClick={() => onSelectCommodore(entry.commodoreId)}
                 >

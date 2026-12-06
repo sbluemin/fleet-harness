@@ -90,7 +90,7 @@ import type { WorldLandmarkInteractTarget } from "./use-world-shortcuts.js";
 
 const ONBOARDING_HINT_DISMISSED_KEY = "fleet.theWorld.onboardingHintDismissed.v1";
 
-type FastTravelFilter = "all" | "shared" | "pinned" | "attention" | "working";
+type FastTravelFilter = "all" | "shared" | "dirty" | "pinned" | "attention" | "working";
 type FastTravelViewMode = "commodores" | "districts";
 
 /**
@@ -680,11 +680,13 @@ export const WorldHud = memo(function WorldHud({
   const fastTravelFilterCounts = useMemo(() => {
     if (fastTravelViewMode === "districts") {
       let sharedCount = 0;
+      let dirtyCount = 0;
       let pinnedCount = 0;
       let attentionCount = 0;
       let workingCount = 0;
       for (const entry of theaterAggregation.uniqueTheaters) {
         if (entry.isShared) sharedCount += 1;
+        if (entry.git?.state === "git" && entry.git.dirtyCount > 0) dirtyCount += 1;
         const hasPinnedOwner = entry.owners.some(
           (owner) => pinnedSet.has(pinnedDistrictKey(owner.district)) || pinnedSet.has(pinnedVillageKey(owner.village)),
         );
@@ -692,7 +694,7 @@ export const WorldHud = memo(function WorldHud({
         if (entry.needsAttention || entry.hasError) attentionCount += 1;
         if (entry.activeWorkStep) workingCount += 1;
       }
-      return { sharedCount, pinnedCount, attentionCount, workingCount };
+      return { sharedCount, dirtyCount, pinnedCount, attentionCount, workingCount };
     }
     let pinnedCount = 0;
     let attentionCount = 0;
@@ -724,11 +726,13 @@ export const WorldHud = memo(function WorldHud({
         workingCount += 1;
       }
     }
-    return { sharedCount: 0, pinnedCount, attentionCount, workingCount };
+    return { sharedCount: 0, dirtyCount: 0, pinnedCount, attentionCount, workingCount };
   }, [actorByCommodoreId, attentionCommodoreIds, effectiveVillages, fastTravelViewMode, pinnedSet, theaterAggregation.uniqueTheaters]);
 
   const showFastTravelFilters =
-    fastTravelFilterCounts.sharedCount > 0
+    (fastTravelViewMode === "districts" && theaterAggregation.uniqueDistrictCount > 0)
+    || fastTravelFilterCounts.sharedCount > 0
+    || fastTravelFilterCounts.dirtyCount > 0
     || fastTravelFilterCounts.pinnedCount > 0
     || fastTravelFilterCounts.attentionCount > 0
     || fastTravelFilterCounts.workingCount > 0
@@ -828,14 +832,19 @@ export const WorldHud = memo(function WorldHud({
         (owner) => pinnedSet.has(pinnedDistrictKey(owner.district)) || pinnedSet.has(pinnedVillageKey(owner.village)),
       );
       if (fastTravelFilter === "shared" && !entry.isShared) continue;
+      if (fastTravelFilter === "dirty" && !(entry.git?.state === "git" && entry.git.dirtyCount > 0)) continue;
       if (fastTravelFilter === "pinned" && !hasPinnedOwner) continue;
       if (fastTravelFilter === "attention" && !entry.needsAttention && !entry.hasError) continue;
       if (fastTravelFilter === "working" && !entry.activeWorkStep) continue;
       if (normalizedQuery) {
         const matchesLabel = entry.label.toLowerCase().includes(normalizedQuery);
         const matchesId = entry.theaterId.toLowerCase().includes(normalizedQuery);
+        const matchesBranch =
+          entry.git?.state === "git"
+          && Boolean(entry.git.branch)
+          && entry.git.branch!.toLowerCase().includes(normalizedQuery);
         const matchesOwner = entry.owners.some((o) => o.commodoreName.toLowerCase().includes(normalizedQuery));
-        if (!matchesLabel && !matchesId && !matchesOwner) continue;
+        if (!matchesLabel && !matchesId && !matchesBranch && !matchesOwner) continue;
       }
       out.push(entry);
     }
@@ -924,6 +933,10 @@ export const WorldHud = memo(function WorldHud({
       setFastTravelActiveIdx(0);
       return;
     }
+    if (fastTravelViewMode === "districts") {
+      setFastTravelActiveIdx(0);
+      return;
+    }
     if (normalizedQuery.length > 0) {
       if (filteredLandmarks.length > 0 && !showPlazaResult && filteredVillages.length === 0) {
         const lmIdx = fastTravelIndexByKey.get(`lm:${filteredLandmarks[0]!.id}`);
@@ -949,7 +962,7 @@ export const WorldHud = memo(function WorldHud({
       }
     }
     setFastTravelActiveIdx(0);
-  }, [fastTravelIndexByKey, filteredLandmarks, filteredVillages, isFastTravelOpen, normalizedQuery, showPlazaResult]);
+  }, [fastTravelIndexByKey, fastTravelViewMode, filteredLandmarks, filteredVillages, isFastTravelOpen, normalizedQuery, showPlazaResult]);
 
   useEffect(() => {
     if (fastTravelNavItems.length === 0) return;
@@ -1430,8 +1443,16 @@ export const WorldHud = memo(function WorldHud({
                     e.stopPropagation();
                   }
                 }}
-                placeholder={t("theWorld.fastTravel.searchPlaceholder")}
-                aria-label={t("theWorld.fastTravel.searchAria")}
+                placeholder={t(
+                  fastTravelViewMode === "districts"
+                    ? "theWorld.fastTravel.districtSearchPlaceholder"
+                    : "theWorld.fastTravel.searchPlaceholder",
+                )}
+                aria-label={t(
+                  fastTravelViewMode === "districts"
+                    ? "theWorld.fastTravel.districtSearchAria"
+                    : "theWorld.fastTravel.searchAria",
+                )}
               />
               {fastTravelQuery.length > 0 ? (
                 <button
@@ -1462,7 +1483,7 @@ export const WorldHud = memo(function WorldHud({
                   onClick={() => {
                     playDistrictHover();
                     setFastTravelViewMode("commodores");
-                    setFastTravelFilter((prev) => (prev === "shared" ? "all" : prev));
+                    setFastTravelFilter((prev) => (prev === "shared" || prev === "dirty" ? "all" : prev));
                     setFastTravelActiveIdx(0);
                   }}
                 >
@@ -1509,6 +1530,7 @@ export const WorldHud = memo(function WorldHud({
                     type="button"
                     role="tab"
                     aria-selected={fastTravelFilter === "shared"}
+                    data-ft-filter="shared"
                     className={`the-world-fast-travel-filter-btn is-shared${fastTravelFilter === "shared" ? " is-active" : ""}`}
                     onClick={() => {
                       playDistrictHover();
@@ -1517,6 +1539,23 @@ export const WorldHud = memo(function WorldHud({
                   >
                     <span>{t("theWorld.fastTravel.filterShared")}</span>
                     <span className="the-world-fast-travel-filter-count">{fastTravelFilterCounts.sharedCount}</span>
+                  </button>
+                ) : null}
+                {fastTravelViewMode === "districts" ? (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={fastTravelFilter === "dirty"}
+                    data-ft-filter="dirty"
+                    data-dirty-count={fastTravelFilterCounts.dirtyCount}
+                    className={`the-world-fast-travel-filter-btn is-dirty${fastTravelFilter === "dirty" ? " is-active" : ""}${fastTravelFilterCounts.dirtyCount > 0 ? " is-has-dirty" : ""}`}
+                    onClick={() => {
+                      playDistrictHover();
+                      setFastTravelFilter("dirty");
+                    }}
+                  >
+                    <span>{t("theWorld.fastTravel.filterDirty")}</span>
+                    <span className="the-world-fast-travel-filter-count">{fastTravelFilterCounts.dirtyCount}</span>
                   </button>
                 ) : null}
                 {fastTravelFilterCounts.pinnedCount > 0 || fastTravelFilter === "pinned" ? (
@@ -1598,11 +1637,18 @@ export const WorldHud = memo(function WorldHud({
                             : t("theWorld.fastTravel.districtAtlasSummaryNoGoals", {
                                 owners: ownerNames,
                               }));
+                      const gitPulse = entry.git?.state === "git" ? entry.git : null;
+                      const gitBranchDisplay = gitPulse
+                        ? (gitPulse.detached
+                          ? (gitPulse.branch ? `HEAD · ${gitPulse.branch}` : "HEAD")
+                          : (gitPulse.branch ?? "HEAD"))
+                        : null;
                       return (
                         <div
                           key={entry.theaterId}
                           className="the-world-fast-travel-group the-world-fast-travel-atlas-group"
                           data-atlas-theater-id={entry.theaterId}
+                          data-atlas-theater-dirty={gitPulse ? gitPulse.dirtyCount : undefined}
                         >
                           <div className="the-world-fast-travel-row">
                             <button
@@ -1629,6 +1675,32 @@ export const WorldHud = memo(function WorldHud({
                                     </span>
                                   )}
                                 </span>
+                                {gitPulse && gitBranchDisplay ? (
+                                  <span className="the-world-fast-travel-git-badges" data-ft-git-pulse="git">
+                                    <span
+                                      className={`the-world-wr-git-pill is-branch${gitPulse.detached ? " is-detached" : ""}`}
+                                      title={gitBranchDisplay}
+                                    >
+                                      {gitBranchDisplay}
+                                    </span>
+                                    {gitPulse.dirtyCount > 0 ? (
+                                      <span
+                                        className="the-world-wr-git-pill is-dirty"
+                                        data-ft-git-dirty={gitPulse.dirtyCount}
+                                      >
+                                        {t("theWorld.warRoom.districtAtlasDirtyBadge", { count: gitPulse.dirtyCount })}
+                                      </span>
+                                    ) : null}
+                                    {gitPulse.worktreeCount > 0 ? (
+                                      <span
+                                        className="the-world-wr-git-pill is-worktree"
+                                        data-ft-git-worktrees={gitPulse.worktreeCount}
+                                      >
+                                        {t("theWorld.warRoom.districtAtlasWorktreeBadge", { count: gitPulse.worktreeCount })}
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                ) : null}
                                 {summaryText ? (
                                   <span className="the-world-fast-travel-sub">{summaryText}</span>
                                 ) : null}
@@ -1690,7 +1762,13 @@ export const WorldHud = memo(function WorldHud({
                     })}
                     {filteredUniqueTheaters.length === 0 ? (
                       <div className="the-world-fast-travel-empty">
-                        <span>{t("theWorld.fastTravel.districtAtlasEmpty")}</span>
+                        <span>
+                          {normalizedQuery.length > 0
+                            ? t("theWorld.warRoom.districtAtlasSearchEmpty", { query: fastTravelQuery.trim() })
+                            : fastTravelFilter === "dirty"
+                              ? t("theWorld.warRoom.districtAtlasDirtyEmpty")
+                              : t("theWorld.fastTravel.districtAtlasEmpty")}
+                        </span>
                         {fastTravelFilter !== "all" ? (
                           <button
                             type="button"

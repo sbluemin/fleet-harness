@@ -203,6 +203,7 @@ import {
 import {
   buildStandupEntries,
   hasStandupAgenda,
+  summarizeWorldDecisionCounts,
   type StandupCommodoreEntry,
   type StandupFilterMode,
 } from "../standup/standup-status-adapter.js";
@@ -2499,17 +2500,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     });
   }, [approachActorAndArrive]);
 
-  const attentionItemsCount = questBoardData.asks.length + questBoardData.reviewMissions.length;
-  const attentionCommodoreIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const ask of questBoardData.asks) {
-      if (ask.commodoreId) ids.add(ask.commodoreId);
-    }
-    for (const rev of questBoardData.reviewMissions) {
-      if (rev.commodoreId) ids.add(rev.commodoreId);
-    }
-    return ids;
-  }, [questBoardData.asks, questBoardData.reviewMissions]);
+  const decisionSummary = useMemo(
+    () => summarizeWorldDecisionCounts(questBoardData),
+    [questBoardData],
+  );
+  const attentionItemsCount = decisionSummary.attentionCount;
+  const attentionCommodoreIds = decisionSummary.attentionCommodoreIds;
 
   useEffect(() => {
     if (questBoardData.pendingApprovalsCount === 0 && (approvalCardManualCollapsed || approvalCardAutoCollapsed)) {
@@ -5842,7 +5838,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             attentionItemsCount={attentionItemsCount}
             standupAgendaCount={standupAgendaEntries.length}
             attentionCommodoreIds={attentionCommodoreIds}
-            pendingApprovalsCount={questBoardData.pendingApprovalsCount}
+            pendingApprovalsCount={decisionSummary.approvalsCount}
             approvalCardCollapsed={approvalCardCollapsed}
             activeQuestCount={activeQuestCount}
             onOpenApprovals={handleOpenApprovalChip}
@@ -5931,6 +5927,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             entries={visibleStandupEntries}
             filterMode={effectiveStandupFilterMode}
             agendaCount={standupAgendaEntries.length}
+            agendaAttentionItemsCount={attentionItemsCount}
             totalCommodoreCount={standupEntries.length}
             focusedCommodoreId={store.standupFocusedCommodoreId}
             clearedIds={standupClearedIds}
@@ -6045,6 +6042,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onOpenWarRoom={handleOpenWarRoom}
               onOpenGazette={handleOpenGazette}
               onOpenAttention={handleOpenAttention}
+              onOpenApprovals={handleOpenApprovalDrawer}
               onClose={handleCloseMailbox}
             />
           ) : null}

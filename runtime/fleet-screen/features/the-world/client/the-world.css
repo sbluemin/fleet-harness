@@ -11474,14 +11474,9 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-fast-travel-filters {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 4px;
   padding: 6px 8px 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.the-world-fast-travel-filters::-webkit-scrollbar {
-  display: none;
 }
 
 .the-world-fast-travel-filter-btn {
@@ -16463,6 +16458,14 @@ html[data-window-drag="true"] .the-world-root :is(
   color: oklch(93% 0.008 85);
 }
 
+.the-world-mailbox-pending-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
 
 /* ── 원탁 회의 인월드 드로어 & 팝오버 진행 중 강조 ── */
 
@@ -18590,6 +18593,13 @@ html[data-window-drag="true"] .the-world-root :is(
   background: var(--world-read-chip);
   border-color: var(--world-read-border-subtle);
   color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-standup-progress-pill.is-attention {
+  background: color-mix(in oklch, var(--mongle-amber) 16%, var(--world-read-chip));
+  border-color: color-mix(in oklch, var(--mongle-amber) 46%, var(--world-read-border));
+  color: var(--world-ink-amber, var(--world-hud-ink-strong));
+  font-weight: var(--weight-bold);
 }
 
 .the-world-root .the-world-standup-progress-track {
@@ -23850,6 +23860,16 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-ink-cerulean, var(--world-hud-ink));
 }
 
-.the-world-root .the-world-wr-sort-btn.is-has-dirty:not(.is-active) {
+.the-world-root .the-world-wr-sort-btn.is-has-dirty:not(.is-active),
+.the-world-root .the-world-fast-travel-filter-btn.is-dirty.is-has-dirty:not(.is-active) {
   border-color: color-mix(in oklch, var(--mongle-amber) 38%, var(--world-read-border-subtle));
+}
+
+.the-world-root .the-world-fast-travel-git-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  max-width: 100%;
+  margin-top: 2px;
 }

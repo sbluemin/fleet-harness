@@ -37,14 +37,51 @@ export type StandupFilterMode = "agenda" | "all";
 
 export type StandupStatusTone = "amber" | "teal" | "cerulean" | "warn";
 
-/** 확인 필요·진행 중·대기열·오류 등 당장 확인할 안건이 있는 사령관인지 판별한다. */
+/**
+ * 더 월드 전역(상단 HUD · 우체통 배너 · 아침 점호)에서 공통으로 사용하는 단일 결재·확인 필요 집계 요약.
+ *
+ * - `approvalsCount`: 권한 승인 대기(`pendingApprovalsCount`) — 승인 카드·승인 드로어에서 처리.
+ * - `attentionCount`: 사령관 질문(`asks`) + 목표 검토·기준 승인 대기(`reviewMissions`) — 상단 HUD `확인 필요` · 아침 점호 기준.
+ * - `totalPendingDecisions`: 권한 승인 + 확인 필요 전체 합계(우체통 3D 깃발 · 퀘스트 긴급 처리 총합용).
+ */
+export interface WorldDecisionSummary {
+  readonly approvalsCount: number;
+  readonly asksCount: number;
+  readonly reviewCount: number;
+  readonly attentionCount: number;
+  readonly totalPendingDecisions: number;
+  readonly attentionCommodoreIds: ReadonlySet<string>;
+}
+
+export function summarizeWorldDecisionCounts(
+  questData: Pick<WorldQuestBoardData, "asks" | "pendingApprovalsCount" | "reviewMissions">,
+): WorldDecisionSummary {
+  const approvalsCount = Math.max(0, questData.pendingApprovalsCount);
+  const asksCount = questData.asks.length;
+  const reviewCount = questData.reviewMissions.length;
+  const attentionCount = asksCount + reviewCount;
+  const attentionCommodoreIds = new Set<string>();
+  for (const ask of questData.asks) {
+    if (ask.commodoreId) attentionCommodoreIds.add(ask.commodoreId);
+  }
+  for (const mission of questData.reviewMissions) {
+    if (mission.commodoreId) attentionCommodoreIds.add(mission.commodoreId);
+  }
+  return {
+    approvalsCount,
+    asksCount,
+    reviewCount,
+    attentionCount,
+    totalPendingDecisions: approvalsCount + attentionCount,
+    attentionCommodoreIds,
+  };
+}
+
+/** 질문·목표 검토·오류 등 제독의 확인이 필요한 안건이 있는 사령관인지 판별한다(단순 작업 중 사령관은 제외). */
 export function hasStandupAgenda(entry: StandupCommodoreEntry): boolean {
   return (
     entry.attentionCount > 0
-    || entry.inProgressCount > 0
     || entry.status === "decision"
-    || entry.status === "running"
-    || entry.status === "queued"
     || entry.status === "error"
   );
 }

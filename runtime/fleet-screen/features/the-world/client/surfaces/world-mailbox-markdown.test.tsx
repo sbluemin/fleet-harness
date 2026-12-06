@@ -178,16 +178,23 @@ describe("WorldInlineMarkdown security & rendering contract", () => {
     expect(isExplicitMailboxReport("요약\n```openui-lang\nroot = Card(\"현황\", [])\n```")).toBe(true);
   });
 
-  it("separates pending decisions from unread news and zeroes unread news on Mark all read", () => {
+  it("separates approvals, attention items, and unread news and zeroes unread news on Mark all read", () => {
     const initial = computeMailboxCounts(SAMPLE_QUEST_DATA, [], SAMPLE_REPORTS);
-    expect(initial).toEqual({ pendingDecisions: 1, unreadNews: 2, total: 3 });
+    expect(initial).toEqual({ approvals: 0, attention: 1, pendingDecisions: 1, unreadNews: 2, total: 3 });
+
+    const withApprovals = computeMailboxCounts(
+      { ...SAMPLE_QUEST_DATA, pendingApprovalsCount: 2 },
+      [],
+      SAMPLE_REPORTS,
+    );
+    expect(withApprovals).toEqual({ approvals: 2, attention: 1, pendingDecisions: 3, unreadNews: 2, total: 5 });
 
     const afterRead = computeMailboxCounts(
       SAMPLE_QUEST_DATA,
       [mailboxMissionKey("m-done-1"), mailboxReportKey("commodore:c1:seq:1")],
       SAMPLE_REPORTS,
     );
-    expect(afterRead).toEqual({ pendingDecisions: 1, unreadNews: 0, total: 1 });
+    expect(afterRead).toEqual({ approvals: 0, attention: 1, pendingDecisions: 1, unreadNews: 0, total: 1 });
 
     act(() => {
       root!.render(
