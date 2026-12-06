@@ -135,6 +135,7 @@ interface ServerBrowserSurfaceStore {
   readonly windowSurface: DesktopBrowserSurface;
   driving: boolean;
   tabCount: number;
+  readonly activeTabId: string | null;
   closedTabs: number | null;
   handoffs: readonly BrowserHandoffItem[];
   readonly listeners: Set<() => void>;
@@ -270,12 +271,9 @@ function sameHandoffs(a: readonly BrowserHandoffItem[], b: readonly BrowserHando
 function readMeta(
   frame: { readonly driving?: unknown; readonly tabs?: unknown; readonly spaces?: unknown; readonly activeTabId?: unknown },
   registry: StableTabNumberRegistry,
-): {
-  driving: boolean;
-  tabCount: number;
-  handoffs: readonly BrowserHandoffItem[];
-} {
+) {
   return {
+    activeTabId: typeof frame.activeTabId === "string" ? frame.activeTabId : null,
     driving: frame.driving === true,
     tabCount: Array.isArray(frame.tabs) ? frame.tabs.length : 0,
     handoffs: readHandoffs(frame.spaces, frame.tabs, frame.activeTabId, registry),
@@ -290,6 +288,7 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
   const tabNumberRegistry = createStableTabNumberRegistry();
 
   let driving = false;
+  let activeTabId: string | null = null;
   let tabCount = 0;
   let closedTabs: number | null = null;
   let handoffs: readonly BrowserHandoffItem[] = EMPTY_HANDOFFS;
@@ -307,9 +306,10 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
     for (const listener of listeners) listener();
   };
 
-  const applyMeta = (next: { readonly driving: boolean; readonly tabCount: number; readonly handoffs: readonly BrowserHandoffItem[] }) => {
+  const applyMeta = (next: ReturnType<typeof readMeta>) => {
     hasMetaFrame = true;
-    if (next.driving === driving && next.tabCount === tabCount && sameHandoffs(next.handoffs, handoffs)) return;
+    if (next.activeTabId === activeTabId && next.driving === driving && next.tabCount === tabCount && sameHandoffs(next.handoffs, handoffs)) return;
+    activeTabId = next.activeTabId;
     driving = next.driving;
     tabCount = next.tabCount;
     handoffs = next.handoffs;
@@ -359,6 +359,7 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
     surface,
     paneSurface,
     windowSurface,
+    get activeTabId() { return activeTabId; },
     get driving() { return driving; },
     set driving(value: boolean) { driving = value; },
     get tabCount() { return tabCount; },
@@ -445,6 +446,15 @@ function useServerBrowserMeta<T>(select: (store: ServerBrowserSurfaceStore) => T
   return React.useSyncExternalStore(subscribeMeta, getSnapshot, () => fallback);
 }
 
+const selectActiveTabId = (store: ServerBrowserSurfaceStore) => store.activeTabId;
+
+/** 사람의 선택과 실제 칸의 표시가 모두 확인돼야 채팅의 미리보기를 감춘다. */
+export function useDockedBrowserTabId(): string | null {
+  const surface = useBrowserSurface();
+  const activeTabId = useServerBrowserMeta(selectActiveTabId, null);
+  return surface?.mode === "pane" ? activeTabId : null;
+}
+
 const selectDriving = (store: ServerBrowserSurfaceStore): boolean => store.driving;
 const selectTabCount = (store: ServerBrowserSurfaceStore): number => store.tabCount;
 const selectClosedTabs = (store: ServerBrowserSurfaceStore): number | null => store.closedTabs;
@@ -494,8 +504,8 @@ export function useCommodoreBrowserHandoff(commodoreId: string | null): BrowserH
   return handoffs.find((item) => item.commodoreId === commodoreId) ?? null;
 }
 
-/** C1: 핸드오프를 요청한 스페이스·탭을 즉시 연다. */
-export async function openBrowserHandoffTab(spaceId: string, tabId?: string): Promise<void> {
+/** 지정한 스페이스와 탭으로 플릿 브라우저 칸을 연다. */
+export async function openBrowserTab(spaceId: string, tabId?: string): Promise<void> {
   openBrowserPane();
   const pages = getScreenSlots()?.pages ?? null;
   const surface = resolveActiveBrowserPageSurface();
@@ -511,6 +521,11 @@ export async function openBrowserHandoffTab(spaceId: string, tabId?: string): Pr
       body: JSON.stringify({ action: "select", tabId }),
     });
   } catch { /* 탭 전환 실패는 다음 시도에 맡긴다 */ }
+}
+
+/** C1: 핸드오프를 요청한 스페이스·탭을 즉시 연다. */
+export function openBrowserHandoffTab(spaceId: string, tabId?: string): Promise<void> {
+  return openBrowserTab(spaceId, tabId);
 }
 
 /** C1: 핸드오프 대기 시간을 연장한다(기본 2분 = 120000ms). */

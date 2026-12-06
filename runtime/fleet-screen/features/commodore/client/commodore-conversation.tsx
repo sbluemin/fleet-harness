@@ -38,6 +38,7 @@ import {
 import { getT } from "./i18n/index.js";
 import { ComputerScreenShare, type ComputerScreenShareActorTarget } from "../../computer-use/client/computer-screen-share.js";
 import { useGroupClusters } from "../../execution/client/agent/chat/group-timeline-store.js";
+import { BrowserTabPreviewCard } from "../../browser/client/browser-tab-preview.js";
 import { SpeakerMark } from "../../execution/client/agent/chat/group/speaker-mark.js";
 import { getGroupT } from "../../execution/client/agent/chat/group/group-chat-i18n.js";
 import { findFinishedObjective, readTheater, subscribeObjective, useObjectiveTheater } from "./board.js";
@@ -396,7 +397,12 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
       failure={failure}
       onFailureChange={setFailure}
       alternateBody={mapScreen}
-      afterLog={mapMode === "chat" ? <CommodoreComputerScreenShare commodoreId={commodoreId} language={language} /> : null}
+      afterLog={mapMode === "chat" ? (
+        <>
+          <CommodoreComputerScreenShare commodoreId={commodoreId} language={language} />
+          <BrowserTabPreviewCard commodoreId={commodoreId} className="is-commodore" />
+        </>
+      ) : null}
       dataSettingsOpen={settingsOpen}
     />
   );

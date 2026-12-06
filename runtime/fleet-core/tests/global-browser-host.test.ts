@@ -203,6 +203,7 @@ describe("session browser host contract", () => {
     let historySnapshot: string | null = null;
     const historyWrites: string[] = [];
     let conflictNextHistoryWrite = false;
+    let duringCapture: (() => void) | undefined;
     const engine = new DesktopEngine({
       publish: (snapshot) => queueMicrotask(() => {
         const attaching = snapshot.views.filter((view) => !attached.has(view.id));
@@ -219,6 +220,9 @@ describe("session browser host contract", () => {
             result = { currentIndex: 0, entries: [{ url: urls.get(command.viewId) ?? "about:blank", title: "" }] };
           } else if (command.method === "Runtime.evaluate") {
             result = { result: { value: urls.get(command.viewId)?.includes("unrecorded") ? "https://example.com/large-icon.avif" : undefined } };
+          } else if (command.method === "Page.captureScreenshot") {
+            duringCapture?.();
+            result = { data: Buffer.from(command.viewId).toString("base64") };
           } else if (command.method === "Fleet.browserHistory") {
             if (command.params.action === "write" && conflictNextHistoryWrite) {
               conflictNextHistoryWrite = false;
@@ -324,6 +328,22 @@ describe("session browser host contract", () => {
       expect(sharedTabs.map((tab) => tab.spaceId)).toEqual([team, team, commodoreBrowserSpaceId("other")]);
       expect(new Set(engine.snapshot().views.map((view) => view.partition)).size).toBe(1);
       expect(engine.snapshot().views.every((view) => view.profile === null && view.objectiveId === BROWSER_GLOBAL_ID)).toBe(true);
+      // 같은 공간의 두 대화에서도 채팅은 호출 대상만 찍고 표시 탭을 바꾸지 않는다.
+      for (const [i, caller] of callers.slice(0, 2).entries()) {
+        await service.agentCall(BROWSER_GLOBAL_ID, undefined, async () => {
+          service.beginActiveAction(BROWSER_GLOBAL_ID, caller, "read_page", sharedTabs[i]!.id, "read_page");
+        }, caller);
+      }
+      const { ownerId, participantId } = callers[0]!;
+      const frame = (tabId: string) => service.chatFrame(ownerId, participantId, tabId, new AbortController().signal);
+      const beforeCapture = service.state(BROWSER_GLOBAL_ID).activeTabId;
+      expect(await frame(sharedTabs[1]!.id)).toBeNull();
+      expect((await frame(sharedTabs[0]!.id))?.toString()).toBe(service.viewIdOfTab(BROWSER_GLOBAL_ID, sharedTabs[0]!.id));
+      expect(service.state(BROWSER_GLOBAL_ID).activeTabId).toBe(beforeCapture);
+      duringCapture = () => service.endAgentSession(BROWSER_GLOBAL_ID, "turn", participantId);
+      expect(await frame(sharedTabs[0]!.id)).toBeNull();
+      duringCapture = undefined;
+      expect(service.chatPreviews().map((p) => p.ownerId)).toEqual([callers[1]!.ownerId]);
       await service.closeOwner("objective-a");
       expect(service.state(BROWSER_GLOBAL_ID).tabs.map((tab) => tab.id)).toEqual(sharedTabs.slice(1).map((tab) => tab.id));
       foreign = sharedTabs[2]!;

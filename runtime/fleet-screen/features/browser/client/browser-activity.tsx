@@ -14,7 +14,7 @@ import {
   useBrowserTabCount,
   type BrowserHandoffItem,
 } from "./browser-surface.js";
-import { useObjectiveUse } from "../../computer-use/client/computer-screen-share.js";
+import { useBrowserChatPreview, useManagedDesktopConnection, useObjectiveUse } from "../../computer-use/client/computer-screen-share.js";
 import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
 import { useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
@@ -159,6 +159,8 @@ export function BrowserActivityLines({ objectiveId }: { readonly objectiveId: st
   const streamedShell = viewer || engine?.surfaceMode === "remote";
   const engineMissing = !streamedShell && engine !== null && !engine.available;
   const canLaunch = hasNativePages && !engineMissing;
+  const managed = useManagedDesktopConnection();
+  const preview = useBrowserChatPreview(managed && !streamedShell && hasNativePages ? objectiveId : null);
 
   const objectiveCommodoreId =
     state.objectiveRecords.find((record) => record.id === objectiveId)?.commodoreId
@@ -171,6 +173,9 @@ export function BrowserActivityLines({ objectiveId }: { readonly objectiveId: st
   if (activeHandoff) {
     return <BrowserHandoffCard handoff={activeHandoff} canOpen={canLaunch} surfaceOpen={surface !== null} t={t} />;
   }
+
+  // 대상은 이미 카드 또는 도킹한 실제 탭으로 보인다. 사람 조치가 필요한 핸드오프만 위에서 남긴다.
+  if (preview) return null;
 
   const openAction = () => {
     openBrowserPane();

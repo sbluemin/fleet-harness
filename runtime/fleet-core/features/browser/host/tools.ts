@@ -131,7 +131,7 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
           try {
             return await run(input, objectiveId, signal, caller);
           } finally {
-            service.endActiveAction?.(objectiveId, caller.spaceId, actionToken);
+            service.endActiveAction?.(objectiveId, caller, actionToken);
           }
         }, caller);
       }

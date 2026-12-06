@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse, OutgoingHttpHeaders } from "node:http";
 import type { RouteHandler } from "@fleet-console/infra/http/routing";
-import { DESKTOP_BROWSER_VIEWER_EVENTS_PATH, DESKTOP_BROWSER_VIEWER_PATH, DESKTOP_BROWSER_VIEWER_QUALITY_PARAM, DESKTOP_BROWSER_VIEWER_STREAM_PATH, DESKTOP_BROWSER_FRAME_AT_HEADER, DESKTOP_BROWSER_FRAME_HEIGHT_HEADER, DESKTOP_BROWSER_FRAME_SEQ_HEADER, DESKTOP_BROWSER_FRAME_WIDTH_HEADER, isDesktopBrowserHandoffOutcome, viewerCaptureQualityOf, type BrowserExecutionHost, type BrowserSurfaceModeKind, type DesktopBrowserControl, type DesktopBrowserHandoffOutcome } from "@fleet-console/protocol/desktop";
+import { DESKTOP_BROWSER_VIEWER_EVENTS_PATH, DESKTOP_BROWSER_VIEWER_PATH, DESKTOP_BROWSER_VIEWER_QUALITY_PARAM, DESKTOP_BROWSER_VIEWER_STREAM_PATH, DESKTOP_BROWSER_FRAME_AT_HEADER, DESKTOP_BROWSER_FRAME_HEIGHT_HEADER, DESKTOP_BROWSER_FRAME_SEQ_HEADER, DESKTOP_BROWSER_FRAME_WIDTH_HEADER, commodoreOfBrowserSpace, isDesktopBrowserHandoffOutcome, viewerCaptureQualityOf, type BrowserExecutionHost, type BrowserSurfaceModeKind, type DesktopBrowserControl, type DesktopBrowserHandoffOutcome } from "@fleet-console/protocol/desktop";
 import { BrowserPolicyError, GLOBAL_BROWSER_OWNER_ID, type BrowserService } from "./service.js";
 import { ViewerFrameClosedError, ViewerFrameDisconnectedError, ViewerFrameTimeoutError, type DesktopEngine } from "./desktop-engine.js";
 import { serveViewerStream } from "./viewer-stream.js";
@@ -148,7 +148,7 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
       }
       return true;
     }
-    const match = /^\/api\/v1\/browser\/objectives\/([^/]+)\/(state|screenshot|tabs|navigate|viewport|inspect|favicon|history|import|profile|clear-profile|surface|control|input|select-popup|permission|password-action|file-chooser)$/u.exec(pathname);
+    const match = /^\/api\/v1\/browser\/objectives\/([^/]+)\/(state|screenshot|preview-frame|tabs|navigate|viewport|inspect|favicon|history|import|profile|clear-profile|surface|control|input|select-popup|permission|password-action|file-chooser)$/u.exec(pathname);
     if (!match) { writeJson(res, 404, { error: "not_found" }); return true; }
     const requestedId = decodeURIComponent(match[1] ?? "");
     const action = match[2] ?? "";
@@ -185,6 +185,23 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
       if (!icon) { writeJson(res, 404, { error: "not_found" }); return true; }
       res.writeHead(200, { ...withSecurityHeaders({ "Content-Type": icon.type, "Cache-Control": "no-store", "Content-Length": String(icon.body.byteLength) }), "Content-Security-Policy": "default-src 'none'; sandbox" });
       res.end(icon.body);
+      return true;
+    }
+    if (req.method === "GET" && action === "preview-frame") {
+      if (requestedId !== rootId && !(sessionOwner && commodoreOfBrowserSpace(requestedId))) { writeJson(res, 404, { error: "browser_preview_not_current" }); return true; }
+      if (!isSameOriginConsoleRead(req)) { writeJson(res, 403, { error: "forbidden" }); return true; }
+      const params = readUrl(req).searchParams;
+      const controller = new AbortController();
+      const onClose = () => controller.abort();
+      res.once("close", onClose);
+      try {
+        const frame = await browserService.chatFrame(requestedId, params.get("participantId") ?? "", params.get("tabId") ?? "", controller.signal);
+        if (res.destroyed) return true;
+        if (!frame) { writeJson(res, 404, { error: "browser_preview_not_current" }); return true; }
+        res.writeHead(200, withSecurityHeaders({ "Content-Type": "image/jpeg", "Content-Length": String(frame.length), "Cache-Control": "no-store", [DESKTOP_BROWSER_FRAME_SEQ_HEADER]: String(Date.now()) }));
+        res.end(frame);
+      } catch (error) { if (!res.destroyed) fail(error); }
+      finally { res.off("close", onClose); }
       return true;
     }
     if (req.method === "GET" && action === "screenshot") {

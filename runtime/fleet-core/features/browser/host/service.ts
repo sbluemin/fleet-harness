@@ -12,6 +12,7 @@ import { macEditCommand, modifierBits, parseKeyChord, type Modifiers } from "./k
 import { applyRemoteInputBatch, applySelectChoice, createRemoteSelectRegistry, probeSelectPresence, probeSelectTarget, RemoteInputError, type RemoteBatchResult, type RemoteInputCommand, type RemotePointerState } from "./remote-input.js";
 import { DESKTOP_BROWSER_POPUP_EVENT, type BrowserPageDialog, type DesktopEngine } from "./desktop-engine.js";
 import { DESKTOP_BROWSER_ANSWER_PERMISSION, DESKTOP_BROWSER_CHROME_PROFILES, DESKTOP_BROWSER_CLEANUP_FILES, DESKTOP_BROWSER_CLEAR_PROFILE, DESKTOP_BROWSER_DEFAULT_PROFILE, DESKTOP_BROWSER_DEFAULT_SPACE_ID, DESKTOP_BROWSER_IMPORT_COOKIES, DESKTOP_BROWSER_PASSWORD_ACTION, DESKTOP_BROWSER_SELECT_POPUP, DESKTOP_BROWSER_STAGE_FILES, DESKTOP_BROWSER_TAB_LIMITS, browserSpaceKindOf, browserSpaceTabLimit, commodoreBrowserSpaceId, commodoreOfBrowserSpace, isRemoteBrowserFileChooserAction, isRemoteBrowserInputBatch, isRemoteBrowserPasswordAction, isRemoteBrowserPermissionAction, isRemoteBrowserSelectPopupAction, type BrowserExecutionHost, type DesktopBrowserActiveAction, type DesktopBrowserAttention, type DesktopBrowserChrome, type DesktopBrowserChromeSpace, type DesktopBrowserControl, type DesktopBrowserPointer, type DesktopBrowserTabViewport, type DesktopBrowserViewerSnapshot, type RemoteBrowserFileChooserPrompt, type RemoteBrowserInputBatch, type RemoteBrowserPasswordAction, type RemoteBrowserPasswordPrompt, type RemoteBrowserPermissionAction, type RemoteBrowserPermissionPrompt, type RemoteBrowserSelectPopup, type RemoteBrowserSelectPopupAction } from "@fleet-console/protocol/desktop";
+import type { BrowserChatPreview } from "@fleet-console/protocol/features/browser/shared/chat-preview";
 import { BROWSER_GLOBAL_ID } from "@fleet-console/protocol/features/browser/shared/browser-id";
 
 /**
@@ -250,7 +251,7 @@ interface Space {
    */
   remoteFit: { width: number; height: number; owner: string | null; at: number; timer: ReturnType<typeof setTimeout> } | null;
   /** 에이전트 사용 세션 — 첫 도구 호출에 열리고 턴 종료·중단·회수·유휴로 닫힌다. 호출 사이에도 유지된다. */
-  agentSession: { since: number; lastCallAt: number; idle: ReturnType<typeof setTimeout> | null; participants: Set<string>; /** 마지막으로 호출을 연 참가자. */ last: string } | null;
+  agentSession: { since: number; lastCallAt: number; idle: ReturnType<typeof setTimeout> | null; participants: Map<string, { token: number; target: string | null; action: string | null } | null>; /** 마지막으로 호출을 연 참가자. */ last: string } | null;
   /**
    * 이 스페이스의 에이전트 탭을 누가 모는가. 사람이 가져가면(`user`) 돌려줄 때까지 남는다 — 에이전트 턴이 끝나도 풀지 않는다.
    * 사람이 로그인하는 중에 다음 턴이 말없이 페이지를 가져가면 안 되기 때문이다. 메모리 상태라 Console 이 다시 뜨면 `agent` 다.
@@ -639,23 +640,27 @@ export class BrowserService {
     const token = ++this.actionSeq;
     const effectiveTabId = tabId ?? op.currentTabs.get(caller.participantId) ?? null;
     const actor = this.resolveActorLabel(caller.participantId) || this.deps.spaceLabel?.(objectiveId, caller.spaceId) || "";
+    // 셸 표시는 스페이스 단위지만 채팅의 대상은 참가자 단위다. 명시 대상이 없는 생성 호출은 새 작업 탭을 따라간다.
+    space.agentSession?.participants.set(caller.participantId, { token, target: tabId, action: tool });
     if (effectiveTabId) {
       space.activeAction = { tabId: effectiveTabId, actor, tool, summary: summary.slice(0, 200), startedAt: Date.now() };
       space.activeActionToken = token;
       const tab = op.tabs.get(effectiveTabId);
       if (tab && actor) tab.activeActor = actor;
-      this.emitState(op);
     }
+    this.emitState(op);
     return token;
   }
 
-  endActiveAction(objectiveId: string, spaceId: string, token: number): void {
+  endActiveAction(objectiveId: string, caller: BrowserCaller, token: number): void {
     if (!token) return;
     const op = this.objectiveRecords.get(objectiveId);
-    const space = op?.spaces.get(spaceId);
-    if (!op || !space || space.activeActionToken !== token) return;
-    space.activeAction = null;
-    this.emitState(op);
+    const space = op?.spaces.get(caller.spaceId);
+    if (!op || !space) return;
+    const activity = space.agentSession?.participants.get(caller.participantId);
+    if (activity?.token === token) activity.action = null;
+    if (space.activeActionToken === token) space.activeAction = null;
+    if (space.activeActionToken === token || activity?.token === token) this.emitState(op);
   }
   /** 관리 Desktop 이 올린 select·권한·비밀번호·파일 선택 프롬프트. 원격 셸 투영에 실린다. */
   private remotePrompts: RemotePromptProjection = { selectPopup: null, permissionPrompts: [], passwordPrompt: null, fileChooser: null };
@@ -1039,11 +1044,52 @@ export class BrowserService {
   /** 에이전트가 브라우저를 쓰는 중인 묶음들 — 사용 표식(objective-use)이 Objective 를 가려 읽는다. */
   drivingOwners(): string[] {
     const out = new Set<string>();
-    for (const op of this.objectiveRecords.values()) for (const space of op.spaces.values()) for (const participant of space.agentSession?.participants ?? []) {
+    for (const op of this.objectiveRecords.values()) for (const space of op.spaces.values()) for (const participant of space.agentSession?.participants.keys() ?? []) {
       const owner = op.participantOwners.get(participant);
       if (owner) out.add(owner);
     }
     return [...out];
+  }
+
+  /** 대화마다 한 작업 탭. 같은 스페이스의 다른 대화, 읽기 전용 외부 탭, 사람이 인수한 화면은 투영하지 않는다. */
+  chatPreviews(): BrowserChatPreview[] {
+    const byOwner = new Map<string, { token: number; preview: BrowserChatPreview }>();
+    for (const op of this.objectiveRecords.values()) for (const space of op.spaces.values()) {
+      if (space.control !== "agent" || !space.agentSession) continue;
+      for (const [participantId, activity] of space.agentSession.participants) {
+        if (!activity) continue;
+        const ownerId = op.participantOwners.get(participantId);
+        const tabId = activity.target ?? op.currentTabs.get(participantId);
+        const tab = tabId ? op.tabs.get(tabId) : undefined;
+        if (!ownerId || !tab || !this.writable(tab, { ownerId, participantId, spaceId: space.id })) continue;
+        const prev = byOwner.get(ownerId);
+        // 실행 중인 호출이 대기 중인 참가자보다 먼저이고, 동률이면 가장 최근 호출 하나다.
+        if (prev && (Boolean(prev.preview.action) !== Boolean(activity.action) ? prev.preview.action !== null : prev.token > activity.token)) continue;
+        let url = "";
+        try {
+          const address = new URL(tab.url);
+          url = address.protocol === "http:" || address.protocol === "https:" ? `${address.origin}${address.pathname}` : address.protocol === "about:" ? tab.url : address.protocol;
+        } catch { /* 탐색 중 확정되지 않은 주소는 비운다. */ }
+        byOwner.set(ownerId, { token: activity.token, preview: { ownerId, participantId, spaceId: space.id, tabId: tab.id, title: tab.title, url, action: activity.action } });
+      }
+    }
+    return [...byOwner.values()].map(({ preview }) => preview);
+  }
+
+  /** 채팅은 JPEG 한 장만 요청한다. 셸의 원격 뷰 감시(입력·파일 선택기 포함), 표시 탭, 에이전트 사용 수명에는 손대지 않는다. */
+  async chatFrame(ownerId: string, participantId: string, tabId: string, signal: AbortSignal): Promise<Buffer | null> {
+    const current = () => this.chatPreviews().some((p) => p.ownerId === ownerId && p.participantId === participantId && p.tabId === tabId);
+    const tab = this.objectiveRecords.get(BROWSER_GLOBAL_ID)?.tabs.get(tabId);
+    if (!tab || !current()) return null;
+    let changed = false;
+    const unsubscribe = this.onState(() => { if (!changed && !current()) changed = true; });
+    try {
+      const client = await this.engineClient();
+      if (changed || signal.aborted) return null;
+      // clip·에뮬레이션·레이아웃 보정 없이 현재 스크롤 위치의 실제 뷰포트를 찍는다.
+      const { data } = await client.send<{ data: string }>("Page.captureScreenshot", { format: "jpeg", quality: 55, optimizeForSpeed: true, captureBeyondViewport: false }, tab.sessionId);
+      return !changed && !signal.aborted && current() && data ? Buffer.from(data, "base64") : null;
+    } finally { unsubscribe(); }
   }
 
   /** 참가자를 기억에서 지운다 — 작업 탭·스페이스·묶음. */
@@ -1416,9 +1462,9 @@ export class BrowserService {
     if (!spaceId) return;
     const space = this.space(op, spaceId);
     const now = Date.now();
-    if (!space.agentSession) { space.agentSession = { since: now, lastCallAt: now, idle: null, participants: new Set(), last: participantId }; this.deps.log(`agent session started for ${op.objectiveId} space ${spaceId}`); }
+    if (!space.agentSession) { space.agentSession = { since: now, lastCallAt: now, idle: null, participants: new Map(), last: participantId }; this.deps.log(`agent session started for ${op.objectiveId} space ${spaceId}`); }
     const session = space.agentSession;
-    session.participants.add(participantId);
+    if (!session.participants.has(participantId)) session.participants.set(participantId, null);
     session.last = participantId;
     session.lastCallAt = now;
     if (session.idle) clearTimeout(session.idle);
@@ -1452,7 +1498,7 @@ export class BrowserService {
       const space = spaceId ? op.spaces.get(spaceId) : undefined;
       if (!space?.agentSession) return false;
       space.agentSession.participants.delete(participantId);
-      if (space.agentSession.participants.size > 0) return false;
+      if (space.agentSession.participants.size > 0) { this.emitState(op); return false; }
       this.closeSpaceSession(op, space, reason);
       return true;
     }

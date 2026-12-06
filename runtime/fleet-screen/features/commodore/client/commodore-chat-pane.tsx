@@ -81,8 +81,8 @@ export interface CommodoreChatPaneProps {
   readonly onFailureChange?: ((message: string | null) => void) | undefined;
   /** 메인 창 신경망 지도 모드처럼 대화 본문 대신 세울 화면. 있으면 대화/원장 대신 그린다. */
   readonly alternateBody?: ReactNode | undefined;
-  /** 대화 본문 아래에 덧붙이는 호스트 전용 부속(메인 창 화면공유 미리보기 등). */
-  readonly afterLog?: ReactNode | undefined;
+  /** 대화 본문 아래에 덧붙이는 호스트 전용 부속(메인 창 화면공유·브라우저 미리보기 등). */
+  readonly afterLog?: ReactNode | ((state: CommodoreChatPaneState) => ReactNode) | undefined;
   readonly dataSettingsOpen?: boolean | undefined;
   /** 팝업처럼 같은 사령관 상태(헤더 아바타·진행 상태·결정 유무)를 공유하는 바깥 틀을 감싼다. */
   readonly renderFrame?: ((conversationNode: ReactNode, state: CommodoreChatPaneState) => ReactNode) | undefined;
@@ -310,6 +310,17 @@ export function CommodoreChatPane({
     </footer>
   );
 
+  const paneState: CommodoreChatPaneState = {
+    view,
+    turning,
+    title,
+    speaker,
+    mongleState,
+    decisionOpen: decision !== null,
+    fail,
+    clearFailure,
+  };
+
   const conversationNode = (
     <div className="objectives-commodore-conversation" data-map-with-rail={alternateBody && !readOnly ? "" : undefined} data-settings-open={dataSettingsOpen ? "true" : undefined}>
       {(run?.phase === "retrying" || run?.phase === "error") && commodoreCliCause(run.reason) === null ? (
@@ -402,23 +413,14 @@ export function CommodoreChatPane({
               ) : renderComposer(null)}
             </div>
           )}
-          {afterLog}
+          {typeof afterLog === "function" ? afterLog(paneState) : afterLog}
         </>
       )}
     </div>
   );
 
   if (renderFrame) {
-    return renderFrame(conversationNode, {
-      view,
-      turning,
-      title,
-      speaker,
-      mongleState,
-      decisionOpen: decision !== null,
-      fail,
-      clearFailure,
-    });
+    return renderFrame(conversationNode, paneState);
   }
   return conversationNode;
 }
