@@ -79,6 +79,7 @@ import {
   applyObjectiveResponse,
   extendObjective,
   findAnyObjective,
+  findFinishedObjective,
   listedObjectiveSummaries,
   loadObjective,
   objectivesApi,
@@ -88,6 +89,7 @@ import {
   subscribeObjective,
   subscribeObjectiveOrFinished,
 } from "../../../../features/objectives/client/objectives-state.js";
+import { openObjectiveConversation } from "../../../../features/objectives/client/fresh-conversation.js";
 import type { WorldObjectiveLiveSummary } from "../../../../features/the-world/client/deps.js";
 import type { ObjectiveClusterSource } from "../../../../features/objectives/shared/objective-clusters.js";
 import {
@@ -2678,6 +2680,14 @@ export function syncSelectedCommodoreInConsole(commodoreId: string): void {
   if (!commodoreId) return;
   setZoneCommodore(commodoreId);
   openCommodoreConversation(commodoreId);
+}
+
+export function syncSelectedObjectiveInConsole(commodoreId: string | null, objectiveId: string): void {
+  if (!objectiveId) return;
+  if (commodoreId) setZoneCommodore(commodoreId);
+  const existing = findAnyObjective(objectiveId) ?? findFinishedObjective(objectiveId);
+  const theaterId = existing?.theaterId ?? "";
+  openObjectiveConversation(objectiveId, theaterId);
 }
 
 export function useWorldCommandBoardCounts(): WorldCommandBoardSummary {

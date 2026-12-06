@@ -14,6 +14,7 @@ export type {
   CompanionActorSelection,
   CompanionActorSpec,
   CompanionAnchorPoint,
+  CompanionAttentionKind,
   CompanionBehaviorKind,
   CompanionHostTransport,
   CompanionOverlayHostCallbacks,
@@ -57,6 +58,7 @@ export {
 } from "./i18n.js";
 
 export {
+  COMPANION_ACTIVE_FRAME_INTERVAL_MS,
   COMPANION_ACTIVE_TARGET_FPS,
   COMPANION_DRAG_THRESHOLD_PX,
   COMPANION_IDLE_FRAME_INTERVAL_MS,

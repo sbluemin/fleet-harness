@@ -12,6 +12,10 @@ import {
   type CommodoreState,
 } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import {
+  OBJECTIVE_CHANNEL,
+  type Objective,
+} from "@fleet-console/protocol/features/objectives/shared/types";
+import {
   AVATARS_API_PATH,
   DEFAULT_AVATAR_FUZZ,
   commodoreAvatarKey,
@@ -37,6 +41,7 @@ export interface HarnessTransportController {
 }
 
 const OBJECTIVES_EVENTS_PATH = "/api/v1/objectives/events";
+const OBJECTIVES_STATE_API_PATH = "/api/v1/objectives/state";
 const COMMODORE_STATE_API_PATH = "/api/v1/commodore/state";
 const GLOBAL_SETTINGS_API_PATH = "/api/v1/settings/global";
 
@@ -68,6 +73,26 @@ function buildRunStatus(kind: HarnessCommodoreStateKind): CommodoreRunStatus {
   };
 }
 
+function buildApprovalObjective(commodoreId: string): Partial<Objective> & { readonly id: string; readonly commodoreId: string } {
+  return {
+    id: `harness-obj-${commodoreId}`,
+    commodoreId,
+    theaterId: "harness-theater",
+    title: "Harness approval objective",
+    done: null,
+    removed: null,
+    archived: false,
+    stoppedAt: null,
+    awaitingReview: true,
+    awaitingHandoff: false,
+    planning: false,
+    commenced: true,
+    personHolds: [],
+    criteriaProposals: [],
+    missions: [],
+  };
+}
+
 function buildOpenAsks(commodoreId: string, kind: HarnessCommodoreStateKind, seq: number): readonly CommodoreAsk[] {
   if (kind === "question") {
     return [
@@ -83,27 +108,6 @@ function buildOpenAsks(commodoreId: string, kind: HarnessCommodoreStateKind, seq
             options: [
               { id: "yes", label: "Continue" },
               { id: "hold", label: "Hold" },
-            ],
-            multiSelect: false,
-          },
-        ],
-      },
-    ];
-  }
-  if (kind === "approval") {
-    return [
-      {
-        id: `harness-ask-approval-${commodoreId}-${seq}`,
-        at: Date.now(),
-        reason: "Harness injected approval request",
-        objectiveId: `harness-obj-${commodoreId}`,
-        questions: [
-          {
-            id: "a1",
-            text: "Approve harness action?",
-            options: [
-              { id: "approve", label: "Approve" },
-              { id: "reject", label: "Reject" },
             ],
             multiSelect: false,
           },
@@ -145,7 +149,7 @@ export function createHarnessTransport(initialRoster: HarnessRoster): HarnessTra
 
   initRosterState(initialRoster);
 
-  const pushSseEvent = (eventName: string, payload: CommodoreEvent): void => {
+  const pushSseEvent = (eventName: string, payload: unknown): void => {
     const frame = encoder.encode(`event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`);
     for (const controller of [...sseControllers]) {
       try {
@@ -216,6 +220,13 @@ export function createHarnessTransport(initialRoster: HarnessRoster): HarnessTra
 
       if (path === GLOBAL_SETTINGS_API_PATH) {
         return jsonResponse({ avatarFuzz: DEFAULT_AVATAR_FUZZ });
+      }
+
+      if (path === OBJECTIVES_STATE_API_PATH) {
+        const commodoreId = parseRequestedCommodoreId(init);
+        const kind = commodoreId ? (states.get(commodoreId) ?? "idle") : "idle";
+        const objectives = commodoreId && kind === "approval" ? [buildApprovalObjective(commodoreId)] : [];
+        return jsonResponse({ objectives });
       }
 
       if (path === COMMODORE_STATE_API_PATH) {
@@ -301,6 +312,20 @@ export function createHarnessTransport(initialRoster: HarnessRoster): HarnessTra
         change: "asks",
         state: buildCommodoreState(entry.label, nextAsks),
       });
+      if (kind === "approval") {
+        pushSseEvent(OBJECTIVE_CHANNEL, {
+          op: "update",
+          commodoreId,
+          objectiveId: `harness-obj-${commodoreId}`,
+          objective: buildApprovalObjective(commodoreId),
+        });
+      } else {
+        pushSseEvent(OBJECTIVE_CHANNEL, {
+          op: "remove",
+          commodoreId,
+          objectiveId: `harness-obj-${commodoreId}`,
+        });
+      }
     },
 
     setRoster(nextRoster) {
@@ -323,6 +348,11 @@ export function createHarnessTransport(initialRoster: HarnessRoster): HarnessTra
           theaterIds: [],
           change: "asks",
           state: buildCommodoreState(entry.label, []),
+        });
+        pushSseEvent(OBJECTIVE_CHANNEL, {
+          op: "remove",
+          commodoreId: entry.commodoreId,
+          objectiveId: `harness-obj-${entry.commodoreId}`,
         });
       }
     },

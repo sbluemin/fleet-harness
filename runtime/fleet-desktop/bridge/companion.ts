@@ -74,6 +74,21 @@ export type CompanionOverlayPointerState =
   | { readonly inside: true; readonly x: number; readonly y: number }
   | { readonly inside: false };
 
+export const DEFAULT_COMPANION_SHORTCUT_ACCELERATOR = "Alt+Shift+M";
+
+export type CompanionShortcutStatus = "registered" | "conflict" | "disabled";
+
+export interface CompanionShortcutState {
+  readonly enabled: boolean;
+  readonly accelerator: string;
+  readonly status: CompanionShortcutStatus;
+}
+
+export interface CompanionSetShortcutInput {
+  readonly enabled?: boolean;
+  readonly accelerator?: string;
+}
+
 export interface CompanionStateSnapshot {
   readonly enabled: boolean;
   readonly overlayVisible: boolean;
@@ -81,6 +96,7 @@ export interface CompanionStateSnapshot {
   readonly homeConnectionId: string | null;
   readonly chatOpen: boolean;
   readonly selectedCommodoreId: string | null;
+  readonly shortcut?: CompanionShortcutState;
 }
 
 export interface CompanionChatTarget {
@@ -99,6 +115,7 @@ export interface CompanionSelectCommodoreInput {
 
 export interface CompanionOpenMainWindowInput {
   readonly commodoreId?: string;
+  readonly objectiveId?: string;
 }
 
 /** 투명 오버레이 문서(`fleet-desktop://app/companion-overlay.html`) 전용 최소 부트스트랩. */
@@ -138,10 +155,50 @@ export interface CompanionChatBootstrapData {
 }
 
 export const COMPANION_COMMODORE_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/u;
+export const COMPANION_OBJECTIVE_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/u;
+const COMPANION_SHORTCUT_MODIFIERS = new Set([
+  "Command",
+  "Cmd",
+  "Control",
+  "Ctrl",
+  "CommandOrControl",
+  "CmdOrCtrl",
+  "Alt",
+  "Option",
+  "AltGr",
+  "Shift",
+  "Super",
+  "Meta",
+]);
+const COMPANION_SHORTCUT_KEY_PATTERN = /^(?:[A-Z0-9]|F(?:[1-9]|1[0-9]|2[0-4])|Space|Tab|Enter|Return|Escape|Backspace|Delete|Insert|Home|End|PageUp|PageDown|Up|Down|Left|Right|Plus|Minus|Period|Comma|Slash|Backslash|BracketLeft|BracketRight|Semicolon|Quote|Backquote)$/u;
 const MAX_DISPLAY_LABEL_LENGTH = 120;
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u;
 const MIN_ANCHOR_COORD = -16_384;
 const MAX_ANCHOR_COORD = 32_768;
+
+export function isValidCompanionObjectiveId(value: unknown): value is string {
+  return typeof value === "string"
+    && value !== "."
+    && value !== ".."
+    && COMPANION_OBJECTIVE_ID_PATTERN.test(value);
+}
+
+export function isValidCompanionShortcutAccelerator(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  if (trimmed.length === 0 || trimmed.length > 64 || CONTROL_CHAR_PATTERN.test(trimmed)) return false;
+  const parts = trimmed.split("+");
+  if (parts.length < 2 || parts.length > 4) return false;
+  const key = parts[parts.length - 1]!;
+  if (!COMPANION_SHORTCUT_KEY_PATTERN.test(key)) return false;
+  const seen = new Set<string>();
+  for (let i = 0; i < parts.length - 1; i += 1) {
+    const mod = parts[i]!;
+    if (!COMPANION_SHORTCUT_MODIFIERS.has(mod) || seen.has(mod)) return false;
+    seen.add(mod);
+  }
+  return true;
+}
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -250,17 +307,53 @@ function validateCompanionOpenExternalArgs(raw: unknown): { readonly url: string
   return { url: raw.url };
 }
 
+function validateSetShortcutArgs(raw: unknown): CompanionSetShortcutInput | null {
+  if (!isPlainRecord(raw)) return null;
+  const keys = Object.keys(raw);
+  if (keys.length === 0 || keys.length > 2) return null;
+  let enabled: boolean | undefined;
+  let accelerator: string | undefined;
+  for (const key of keys) {
+    if (key === "enabled") {
+      if (typeof raw.enabled !== "boolean") return null;
+      enabled = raw.enabled;
+    } else if (key === "accelerator") {
+      if (!isValidCompanionShortcutAccelerator(raw.accelerator)) return null;
+      accelerator = raw.accelerator.trim();
+    } else {
+      return null;
+    }
+  }
+  return {
+    ...(enabled !== undefined ? { enabled } : {}),
+    ...(accelerator !== undefined ? { accelerator } : {}),
+  };
+}
+
 function validateOpenMainWindowArgs(raw: unknown): CompanionOpenMainWindowInput | null {
   if (raw === undefined) return {};
   if (!isPlainRecord(raw)) return null;
   const keys = Object.keys(raw);
   if (keys.length === 0) return {};
-  if (keys.length === 1 && keys[0] === "commodoreId") {
-    if (raw.commodoreId === undefined) return {};
-    if (!isValidCompanionCommodoreId(raw.commodoreId)) return null;
-    return { commodoreId: raw.commodoreId };
+  let commodoreId: string | undefined;
+  let objectiveId: string | undefined;
+  for (const key of keys) {
+    if (key === "commodoreId") {
+      if (raw.commodoreId === undefined) continue;
+      if (!isValidCompanionCommodoreId(raw.commodoreId)) return null;
+      commodoreId = raw.commodoreId;
+    } else if (key === "objectiveId") {
+      if (raw.objectiveId === undefined) continue;
+      if (!isValidCompanionObjectiveId(raw.objectiveId)) return null;
+      objectiveId = raw.objectiveId;
+    } else {
+      return null;
+    }
   }
-  return null;
+  return {
+    ...(commodoreId !== undefined ? { commodoreId } : {}),
+    ...(objectiveId !== undefined ? { objectiveId } : {}),
+  };
 }
 
 function defineCompanionAction<TName extends string, TArgs, TResult>(
@@ -353,6 +446,24 @@ export const COMPANION_BRIDGE_ACTIONS = {
     allowedRoles: ["companion-overlay"],
     validate: validateSaveActorPositionArgs,
   }),
+  setShortcut: defineCompanionAction<
+    "companion.setShortcut",
+    CompanionSetShortcutInput,
+    CompanionStateSnapshot
+  >({
+    name: "companion.setShortcut",
+    budget: { capacity: 10, refillPerSecond: 2 },
+    detachedAllowed: false,
+    allowedRoles: ["main"],
+    validate: validateSetShortcutArgs,
+  }),
+  summonChat: defineCompanionAction<"companion.summonChat", Record<string, never>, { readonly ok: true }>({
+    name: "companion.summonChat",
+    budget: { capacity: 10, refillPerSecond: 3 },
+    detachedAllowed: false,
+    allowedRoles: ["main"],
+    validate: validateEmptyObject,
+  }),
 } as const;
 
 export const COMPANION_BRIDGE_EVENTS = {
@@ -419,7 +530,16 @@ export const COMPANION_BRIDGE_EVENTS = {
   } as BridgeEventSpec<
     "companion.focusCommodore",
     "companionFocusCommodore",
-    { readonly commodoreId: string }
+    { readonly commodoreId?: string; readonly objectiveId?: string }
+  >,
+  "companion.summonRequested": {
+    topic: "companion.summonRequested",
+    subscribeMethod: "companionSummonRequested",
+    audience: ["companion-overlay"],
+  } as BridgeEventSpec<
+    "companion.summonRequested",
+    "companionSummonRequested",
+    { readonly lastCommodoreId: string | null }
   >,
 } as const;
 
@@ -443,6 +563,7 @@ export interface CompanionOverlayPreloadApi {
     companionCommodoreGiftsChanged(listener: (payload: { readonly commodoreGifts: WorldCommodoreGifts }) => void): () => void;
     companionAppearanceInvalidated(listener: (payload: { readonly kind: CompanionAppearanceInvalidationKind }) => void): () => void;
     companionPointerChanged(listener: (payload: CompanionOverlayPointerState) => void): () => void;
+    companionSummonRequested(listener: (payload: { readonly lastCommodoreId: string | null }) => void): () => void;
   };
 }
 

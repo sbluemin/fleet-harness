@@ -30,6 +30,7 @@ import type {
   CompanionActorPoseState,
   CompanionActorSelection,
   CompanionActorSpec,
+  CompanionAttentionKind,
   CompanionOverlayHostCallbacks,
   CompanionOverlayMarker,
   CompanionRendererInfoSnapshot,
@@ -72,6 +73,9 @@ export const COMPANION_DRAG_THRESHOLD_PX = 6;
 export const COMPANION_IDLE_TARGET_FPS = 12;
 export const COMPANION_IDLE_FRAME_INTERVAL_MS = Math.round(1000 / COMPANION_IDLE_TARGET_FPS);
 export const COMPANION_ACTIVE_TARGET_FPS = 60;
+export const COMPANION_ACTIVE_FRAME_INTERVAL_MS = 1000 / COMPANION_ACTIVE_TARGET_FPS;
+const ACTIVE_FRAME_GATE_TOLERANCE_MS = 1.0;
+const IDLE_FRAME_GATE_TOLERANCE_MS = 2.0;
 
 /**
  * 작업 영역 크기에 대응하는 3D 몽글 리그 실제 배율(1차 기준의 선형 약 1/2.5).
@@ -447,6 +451,7 @@ export function createCompanion3dRuntime(
   let fuzz = sanitizeAvatarFuzz(options.fuzz) ?? DEFAULT_AVATAR_FUZZ;
 
   let rafId = 0;
+  let idleWakeTimer: ReturnType<typeof setTimeout> | null = null;
   let roamTimer: ReturnType<typeof setTimeout> | null = null;
   let dirty = false;
   let hasStartedFirstRoam = false;
@@ -477,6 +482,13 @@ export function createCompanion3dRuntime(
   const isEffectivelyVisible = (): boolean =>
     !disposed && hostVisible && !documentHidden && !paused && !contextLost;
 
+  const clearIdleWakeTimer = (): void => {
+    if (idleWakeTimer !== null) {
+      cancelTimer(idleWakeTimer);
+      idleWakeTimer = null;
+    }
+  };
+
   const clearRoamTimer = (): void => {
     if (roamTimer !== null) {
       cancelTimer(roamTimer);
@@ -489,6 +501,7 @@ export function createCompanion3dRuntime(
       cancelRaf(rafId);
       rafId = 0;
     }
+    clearIdleWakeTimer();
     lastTickMs = 0;
   };
 
@@ -526,7 +539,13 @@ export function createCompanion3dRuntime(
     for (let i = 0; i < poses.length; i += 1) {
       const pose = poses[i]!;
       const isHovered = pose.isHovered && !pose.dragging;
-      const needsAttention = pose.spec.needsAttention;
+      const askCount = Math.max(0, pose.spec.askCount);
+      const needsAttention = pose.spec.needsAttention || askCount > 0;
+      const attentionKind: CompanionAttentionKind | null = !needsAttention
+        ? null
+        : askCount > 0
+          ? "ask"
+          : "objective";
       if (!needsAttention && !isHovered) continue;
       const proj = resolveProjectedHit(pose);
       const rawTopY = proj.topY ?? (proj.hitY - proj.hitRadius * 0.85);
@@ -540,9 +559,11 @@ export function createCompanion3dRuntime(
         xRatio,
         yRatio,
         needsAttention,
+        askCount,
+        attentionKind,
         isHovered,
       });
-      key += `${pose.spec.commodoreId}:${pose.spec.name}:${qx}:${qy}:${needsAttention ? 1 : 0}:${isHovered ? 1 : 0}|`;
+      key += `${pose.spec.commodoreId}:${pose.spec.name}:${qx}:${qy}:${attentionKind ?? "none"}:${askCount}:${isHovered ? 1 : 0}|`;
     }
     if (key !== lastEmittedMarkersKey) {
       lastEmittedMarkersKey = key;
@@ -668,11 +689,36 @@ export function createCompanion3dRuntime(
     }
   };
 
+  const scheduleIdleWake = (referenceNowMs?: number): void => {
+    if (!isEffectivelyVisible()) {
+      stopRaf();
+      clearRoamTimer();
+      renderState = "hidden-stopped";
+      return;
+    }
+    if (!simulation.getActorCount() && !projectedHitMap.size) {
+      clearIdleWakeTimer();
+      renderState = "empty-stopped";
+      return;
+    }
+    if (rafId !== 0 || idleWakeTimer !== null) return;
+    const currentMs = referenceNowMs !== undefined && Number.isFinite(referenceNowMs) ? referenceNowMs : now();
+    const elapsedSinceRender = lastRenderAt > 0 ? Math.max(0, currentMs - lastRenderAt) : 0;
+    const delayMs = Math.max(1, Math.round(COMPANION_IDLE_FRAME_INTERVAL_MS - elapsedSinceRender));
+    idleWakeTimer = scheduleTimer(() => {
+      idleWakeTimer = null;
+      if (!isEffectivelyVisible()) return;
+      if (!simulation.getActorCount() && !projectedHitMap.size) return;
+      if (rafId === 0) rafId = raf(tick);
+    }, delayMs);
+  };
+
   const tick = (frameTimeMs: number): void => {
     rafId = 0;
     rafTicks += 1;
 
     if (!isEffectivelyVisible()) {
+      clearIdleWakeTimer();
       clearRoamTimer();
       idleThrottled = false;
       renderState = "hidden-stopped";
@@ -681,9 +727,6 @@ export function createCompanion3dRuntime(
     }
 
     const sampleMs = Number.isFinite(frameTimeMs) ? frameTimeMs : now();
-    const dtSec = lastTickMs > 0 ? Math.max(0, Math.min(0.1, (sampleMs - lastTickMs) / 1000)) : 0;
-    lastTickMs = sampleMs;
-    elapsedSec += dtSec;
 
     if (simulation.getActorCount() === 0) {
       if (dirty) renderSingleFrame(sampleMs); // Clear the last silhouette and release its rig.
@@ -691,24 +734,40 @@ export function createCompanion3dRuntime(
       lastTickMs = 0;
       idleThrottled = false;
       lastHasActiveTransition = false;
+      clearIdleWakeTimer();
       clearRoamTimer();
       renderState = "empty-stopped";
       emitOverlayMarkers(true);
       return;
     }
 
-    // 모든 몽글이 정지·호흡만 하는 유휴 구간에서는 저FPS(COMPANION_IDLE_FRAME_INTERVAL_MS)로
-    // WebGL 렌더 횟수를 줄이고, 이동·호버·드래그·전환·데이터 변경 시 즉시 60fps로 복귀한다.
-    if (canThrottleIdle() && framesRendered > 0 && lastRenderAt > 0) {
+    // 정지 유휴 구간에서는 매 프레임 rAF를 공회전시키지 않고 setTimeout(~12Hz)으로만 깨어나
+    // WebGL 렌더와 rAF 호출을 모두 저주파로 유지한다.
+    const idleNow = canThrottleIdle();
+    if (idleNow && framesRendered > 0 && lastRenderAt > 0) {
       const sinceLastRenderMs = sampleMs - lastRenderAt;
-      if (sinceLastRenderMs >= 0 && sinceLastRenderMs < COMPANION_IDLE_FRAME_INTERVAL_MS) {
+      if (sinceLastRenderMs >= 0 && sinceLastRenderMs < COMPANION_IDLE_FRAME_INTERVAL_MS - IDLE_FRAME_GATE_TOLERANCE_MS) {
         idleThrottled = true;
         renderState = "idle-animating";
         ensureIdleRoamTimerScheduled();
+        scheduleIdleWake(sampleMs);
+        return;
+      }
+    }
+
+    // 120~158Hz 고주사율 모니터에서도 활성 렌더가 60fps를 초과하지 않도록 상한 게이트를 둔다.
+    if (!idleNow && framesRendered > 0 && lastRenderAt > 0) {
+      const sinceLastRenderMs = sampleMs - lastRenderAt;
+      if (sinceLastRenderMs >= 0 && sinceLastRenderMs < COMPANION_ACTIVE_FRAME_INTERVAL_MS - ACTIVE_FRAME_GATE_TOLERANCE_MS) {
+        idleThrottled = false;
         ensureFrameScheduled();
         return;
       }
     }
+
+    const dtSec = lastTickMs > 0 ? Math.max(0, Math.min(0.1, (sampleMs - lastTickMs) / 1000)) : 0;
+    lastTickMs = sampleMs;
+    elapsedSec += dtSec;
 
     const stepped = dtSec > 0 && simulation.hasActiveMotion() && simulation.step(dtSec);
     const updateHit = stepped || dirty;
@@ -721,16 +780,23 @@ export function createCompanion3dRuntime(
       idleThrottled = false;
       renderState = simulation.getMovingCount() > 0 ? "moving" : "transition";
       clearRoamTimer();
+      ensureFrameScheduled();
     } else if (lastHasActiveTransition) {
       idleThrottled = false;
       renderState = "transition";
       ensureIdleRoamTimerScheduled();
-    } else {
-      idleThrottled = canThrottleIdle();
+      ensureFrameScheduled();
+    } else if (canThrottleIdle()) {
+      idleThrottled = true;
       renderState = "idle-animating";
       ensureIdleRoamTimerScheduled();
+      scheduleIdleWake(sampleMs);
+    } else {
+      idleThrottled = false;
+      renderState = "idle-animating";
+      ensureIdleRoamTimerScheduled();
+      ensureFrameScheduled();
     }
-    ensureFrameScheduled();
   };
 
   const ensureFrameScheduled = (): void => {
@@ -741,9 +807,12 @@ export function createCompanion3dRuntime(
       return;
     }
     if (!simulation.getActorCount() && !projectedHitMap.size) {
+      clearIdleWakeTimer();
       renderState = "empty-stopped";
       return;
     }
+    // 포인터·드래그·상태 전환 등 활성 이벤트가 들어오면 대기 중인 83ms 유휴 타이머를 즉시 취소하고 다음 프레임에 복귀한다.
+    clearIdleWakeTimer();
     if (rafId === 0) rafId = raf(tick);
   };
 
@@ -839,7 +908,7 @@ export function createCompanion3dRuntime(
     return {
       framesRendered,
       rafTicks,
-      rafActive: rafId !== 0,
+      rafActive: rafId !== 0 || idleWakeTimer !== null,
       renderState,
       idleThrottled,
       targetFps,
@@ -958,9 +1027,12 @@ export function createCompanion3dRuntime(
       };
       // 누름 즉시 포인터 통과를 false로 고정해 드래그 이탈 시에도 이벤트를 놓치지 않는다.
       setPassthrough(false);
-      simulation.setHoveredCommodore(hit.spec.commodoreId);
-      if (simulation.pauseActorForPointer(hit.spec.commodoreId)) {
+      const hoverChanged = simulation.setHoveredCommodore(hit.spec.commodoreId);
+      const pausedActor = simulation.pauseActorForPointer(hit.spec.commodoreId);
+      if (hoverChanged || pausedActor) {
         dirty = true;
+      }
+      if (hoverChanged || pausedActor || idleThrottled || idleWakeTimer !== null) {
         ensureFrameScheduled();
       }
       return hit.spec.commodoreId;

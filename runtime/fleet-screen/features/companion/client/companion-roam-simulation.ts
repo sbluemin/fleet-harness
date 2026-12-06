@@ -397,53 +397,67 @@ export function createCompanionRoamSimulation(
       return closest;
     };
 
-    // 다수 사령관(7명 이상, 18명 기준)은 하단 2레인 + 좌·우 가장자리로 분산해
-    // 작업 영역 중앙을 비우고 한 줄 뭉침·겹침을 방지한다.
+    // 다수 사령관(7명 이상, 18명 기준)은 하단 1열 + 상단 + 좌·우 가장자리 4면으로 분산해
+    // 작업 영역 중앙을 비우고 컴팩트 화면(960×540)에서도 머리 위 `?`/`!` 배지가 윗줄 몽글과 겹치지 않게 한다.
     if (total > LARGE_ROSTER_THRESHOLD) {
-      const leftCount = Math.max(1, Math.round(total * 0.17));
-      const rightCount = Math.max(1, Math.round(total * 0.17));
-      const bottomTotal = Math.max(2, total - leftCount - rightCount);
-      const bottomFrontCount = Math.ceil(bottomTotal * 0.58);
-      const bottomBackCount = Math.max(1, bottomTotal - bottomFrontCount);
+      const maxSingleBottomRow = Math.max(4, Math.floor((spanX * 0.88) / Math.max(minSep * 1.45, 76)));
+      const bottomFrontCount = Math.min(maxSingleBottomRow, Math.max(4, Math.round(total * 0.44)));
+      const remainingAfterBottom = Math.max(0, total - bottomFrontCount);
+      const leftCount = remainingAfterBottom >= 2 ? Math.max(1, Math.round(remainingAfterBottom * 0.3)) : remainingAfterBottom;
+      const rightCount = remainingAfterBottom > leftCount ? Math.max(1, Math.round(remainingAfterBottom * 0.3)) : 0;
+      const topAndOverflow = Math.max(0, remainingAfterBottom - leftCount - rightCount);
+      const maxSingleTopRow = Math.max(2, Math.floor((spanX * 0.68) / Math.max(minSep * 1.6, 86)));
+      const topCount = Math.min(maxSingleTopRow, topAndOverflow);
+      const bottomBackCount = Math.max(0, topAndOverflow - topCount);
 
-      const jitterX = ((hashSeed(commodoreId) % 1000) / 1000 - 0.5) * 0.025;
-      const jitterY = ((hashSeed(`${commodoreId}:y`) % 1000) / 1000 - 0.5) * 0.025;
+      const jitterX = ((hashSeed(commodoreId) % 1000) / 1000 - 0.5) * 0.018;
+      const jitterY = ((hashSeed(`${commodoreId}:y`) % 1000) / 1000 - 0.5) * 0.016;
 
       const makePerimeterSlot = (slotIdx: number, count: number): { readonly x: number; readonly y: number } => {
         const clampedIdx = ((slotIdx % count) + count) % count;
         if (clampedIdx < bottomFrontCount) {
           const frac = (clampedIdx + 0.5) / bottomFrontCount;
-          const xFrac = clamp(0.08 + frac * 0.84 + jitterX, 0.04, 0.96);
-          const yFrac = clamp(0.94 + jitterY, 0.88, 0.98);
+          const xFrac = clamp(0.06 + frac * 0.88 + jitterX, 0.04, 0.96);
+          const yFrac = clamp(0.96 + jitterY * 0.6, 0.92, 0.99);
           return {
             x: clamp(bounds.minX + spanX * xFrac, bounds.minX, bounds.maxX),
             y: clamp(bounds.minY + spanY * yFrac, bounds.minY, bounds.maxY),
           };
         }
-        if (clampedIdx < bottomFrontCount + bottomBackCount) {
+        if (clampedIdx < bottomFrontCount + leftCount) {
           const local = clampedIdx - bottomFrontCount;
-          const frac = (local + 0.5) / bottomBackCount;
-          const xFrac = clamp(0.12 + frac * 0.76 + jitterX, 0.06, 0.94);
-          const yFrac = clamp(0.79 + jitterY, 0.74, 0.85);
+          const frac = leftCount <= 1 ? 0.5 : local / (leftCount - 1);
+          const xFrac = clamp(0.03 + (local % 2) * 0.045 + jitterX * 0.4, 0.0, 0.12);
+          const yFrac = clamp(0.22 + frac * 0.5 + jitterY, 0.16, 0.72);
           return {
             x: clamp(bounds.minX + spanX * xFrac, bounds.minX, bounds.maxX),
             y: clamp(bounds.minY + spanY * yFrac, bounds.minY, bounds.maxY),
           };
         }
-        if (clampedIdx < bottomFrontCount + bottomBackCount + leftCount) {
-          const local = clampedIdx - bottomFrontCount - bottomBackCount;
-          const frac = (local + 0.5) / leftCount;
-          const xFrac = clamp(0.03 + (local % 2) * 0.05 + jitterX * 0.5, 0.0, 0.12);
-          const yFrac = clamp(0.18 + frac * 0.52 + jitterY, 0.12, 0.72);
+        if (clampedIdx < bottomFrontCount + leftCount + rightCount) {
+          const local = clampedIdx - bottomFrontCount - leftCount;
+          const frac = rightCount <= 1 ? 0.5 : local / (rightCount - 1);
+          const xFrac = clamp(0.97 - (local % 2) * 0.045 + jitterX * 0.4, 0.88, 1.0);
+          const yFrac = clamp(0.22 + frac * 0.5 + jitterY, 0.16, 0.72);
           return {
             x: clamp(bounds.minX + spanX * xFrac, bounds.minX, bounds.maxX),
             y: clamp(bounds.minY + spanY * yFrac, bounds.minY, bounds.maxY),
           };
         }
-        const local = clampedIdx - bottomFrontCount - bottomBackCount - leftCount;
-        const frac = (local + 0.5) / Math.max(1, rightCount);
-        const xFrac = clamp(0.97 - (local % 2) * 0.05 + jitterX * 0.5, 0.88, 1.0);
-        const yFrac = clamp(0.18 + frac * 0.52 + jitterY, 0.12, 0.72);
+        if (clampedIdx < bottomFrontCount + leftCount + rightCount + topCount) {
+          const local = clampedIdx - bottomFrontCount - leftCount - rightCount;
+          const frac = (local + 0.5) / Math.max(1, topCount);
+          const xFrac = clamp(0.16 + frac * 0.68 + jitterX, 0.12, 0.88);
+          const yFrac = clamp(0.05 + jitterY * 0.6, 0.02, 0.09);
+          return {
+            x: clamp(bounds.minX + spanX * xFrac, bounds.minX, bounds.maxX),
+            y: clamp(bounds.minY + spanY * yFrac, bounds.minY, bounds.maxY),
+          };
+        }
+        const local = clampedIdx - bottomFrontCount - leftCount - rightCount - topCount;
+        const frac = (local + 0.5) / Math.max(1, bottomBackCount);
+        const xFrac = clamp(0.14 + frac * 0.72 + jitterX, 0.08, 0.92);
+        const yFrac = clamp(0.74 + jitterY * 0.5, 0.72, 0.78);
         return {
           x: clamp(bounds.minX + spanX * xFrac, bounds.minX, bounds.maxX),
           y: clamp(bounds.minY + spanY * yFrac, bounds.minY, bounds.maxY),
@@ -601,20 +615,20 @@ export function createCompanionRoamSimulation(
       let rx: number;
       let ry: number;
       if (largeRoster) {
-        // 다수 사령관(7명 이상)은 하단·좌·우 가장자리 띠를 우선 배회해 작업 영역 중앙 침범을 줄인다.
+        // 다수 사령관(7명 이상)은 하단 1열·좌·우·상단 가장자리 띠를 분산 배회해 작업 영역 중앙 침범과 배지 겹침을 줄인다.
         const zoneRoll = rand();
-        if (zoneRoll < 0.56) {
+        if (zoneRoll < 0.44) {
           rx = bounds.minX + (0.04 + rand() * 0.92) * spanX;
-          ry = bounds.minY + (0.76 + rand() * 0.22) * spanY;
-        } else if (zoneRoll < 0.75) {
-          rx = bounds.minX + rand() * 0.13 * spanX;
-          ry = bounds.minY + (0.14 + rand() * 0.62) * spanY;
-        } else if (zoneRoll < 0.94) {
-          rx = bounds.minX + (0.87 + rand() * 0.13) * spanX;
-          ry = bounds.minY + (0.14 + rand() * 0.62) * spanY;
+          ry = bounds.minY + (0.88 + rand() * 0.11) * spanY;
+        } else if (zoneRoll < 0.63) {
+          rx = bounds.minX + rand() * 0.12 * spanX;
+          ry = bounds.minY + (0.16 + rand() * 0.56) * spanY;
+        } else if (zoneRoll < 0.82) {
+          rx = bounds.minX + (0.88 + rand() * 0.12) * spanX;
+          ry = bounds.minY + (0.16 + rand() * 0.56) * spanY;
         } else {
-          rx = bounds.minX + (0.08 + rand() * 0.84) * spanX;
-          ry = bounds.minY + rand() * 0.1 * spanY;
+          rx = bounds.minX + (0.12 + rand() * 0.76) * spanX;
+          ry = bounds.minY + (0.02 + rand() * 0.07) * spanY;
         }
       } else {
         // 소수 사령관은 작업 영역 전역 배회(하단 65%에 자연스러운 가중치)

@@ -1,6 +1,11 @@
 import type { Menu, Tray } from "electron";
 
-import { buildCompanionMenuItems, buildUpdateMenuItems, type NativeCompanionMenuActions } from "./menu.js";
+import {
+  buildCompanionMenuItems,
+  buildUpdateMenuItems,
+  resolveNativeMenuLabels,
+  type NativeCompanionMenuActions,
+} from "./menu.js";
 import type { DesktopResourcePaths } from "./resource-paths.js";
 import type { NativeUpdateActions } from "./update-controller.js";
 
@@ -15,6 +20,7 @@ export interface TrayActions {
   readonly consoleReady: () => boolean;
   readonly updates: NativeUpdateActions;
   readonly companion?: NativeCompanionMenuActions;
+  readonly getLocale?: () => string;
 }
 
 export interface TrayConstructor {
@@ -44,21 +50,23 @@ export function shouldConfigureTray(platform: NodeJS.Platform): boolean {
 }
 
 function buildTrayMenu(MenuCtor: typeof Menu, actions: TrayActions): Menu {
-  const companionItems = buildCompanionMenuItems(actions.companion);
+  const locale = actions.getLocale?.() ?? actions.companion?.getLocale?.();
+  const labels = resolveNativeMenuLabels(locale);
+  const companionItems = buildCompanionMenuItems(actions.companion, locale);
   return MenuCtor.buildFromTemplate([
-    { label: "Show Fleet Console", click: actions.show },
+    { label: labels.showFleetConsole, click: actions.show },
     ...(companionItems.length > 0 ? [{ type: "separator" as const }, ...companionItems] : []),
     { type: "separator" },
-    consoleAction("Zoom In", "Ctrl+=", actions.zoomIn, actions),
-    consoleAction("Zoom Out", "Ctrl+-", actions.zoomOut, actions),
-    consoleAction("Actual Size", "Ctrl+0", actions.actualSize, actions),
-    consoleAction("Reload Console", "Ctrl+R", actions.reloadConsole, actions),
+    consoleAction(labels.zoomIn, "Ctrl+=", actions.zoomIn, actions),
+    consoleAction(labels.zoomOut, "Ctrl+-", actions.zoomOut, actions),
+    consoleAction(labels.actualSize, "Ctrl+0", actions.actualSize, actions),
+    consoleAction(labels.reloadConsole, "Ctrl+R", actions.reloadConsole, actions),
     { type: "separator" },
     ...buildUpdateMenuItems(actions),
     { type: "separator" },
-    { label: "Diagnostics", click: actions.diagnostics },
+    { label: labels.diagnostics, click: actions.diagnostics },
     { type: "separator" },
-    { label: "Quit", click: actions.quit },
+    { label: labels.quit, click: actions.quit },
   ]);
 }
 

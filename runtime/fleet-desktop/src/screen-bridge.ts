@@ -137,6 +137,12 @@ export interface ScreenBridgeDispatcher {
   attach(contents: BridgeWebContents, options?: ScreenBridgeAttachOptions): () => void;
   /** 주제 정책·창·표면 범위를 만족하는 등록 문서의 `mainFrame`으로만 푸시 주제를 전송한다. */
   emit(topic: string, payload: unknown, target?: ScreenBridgeEmitTarget): void;
+  /**
+   * 앱 종료 중 IPC 처리기 선해제로 인한 `No handler registered` 오류 폭주를 막기 위해
+   * 새 푸시와 실제 처리기 실행만 멈추고, 이미 등록돼 있던 창들의 종료 직전 호출은 조용히 흘린다.
+   * 실제 `ipcMain.removeHandler`는 모든 창이 닫힌 뒤 `dispose()`에서 수행한다.
+   */
+  beginShutdown(): void;
   dispose(): void;
 }
 
@@ -165,6 +171,7 @@ export interface ScreenBridge {
   ): void;
   /** 추가 등록된 주제(`chrome.snapshot` 등)를 정책 검사 아래 전송한다. */
   emitTopic(topic: string, payload: unknown, target?: ScreenBridgeEmitTarget): void;
+  beginShutdown?(): void;
   dispose(): void;
 }
 
@@ -305,8 +312,10 @@ export function createScreenBridgeDispatcher(deps: ScreenBridgeDispatcherDeps): 
   const now = deps.now ?? (() => Date.now());
   const senderBudget = deps.senderBudget ?? DEFAULT_SENDER_BUDGET;
   const attached = new Map<BridgeWebContents, AttachedDocument>();
+  const knownSenders = new WeakSet<BridgeWebContents>();
   const bucketsBySender = new WeakMap<BridgeWebContents, Map<string, TokenBucketState>>();
   let nextWindowSeq = 0;
+  let shuttingDown = false;
   let disposed = false;
 
   const authorizeSender = (
@@ -372,6 +381,10 @@ export function createScreenBridgeDispatcher(deps: ScreenBridgeDispatcherDeps): 
   };
 
   const onBootstrap = (event: BridgeIpcMainEvent): void => {
+    if (shuttingDown || disposed) {
+      event.returnValue = null;
+      return;
+    }
     const auth = authorizeSender(event.sender, event.senderFrame);
     if (!auth.ok) {
       deps.log?.(`bridge bootstrap rejected: unauthorized_frame (${auth.detail})`);
@@ -386,6 +399,12 @@ export function createScreenBridgeDispatcher(deps: ScreenBridgeDispatcherDeps): 
     rawAction: unknown,
     rawArgs: unknown,
   ): Promise<unknown> => {
+    if (shuttingDown || disposed) {
+      if (knownSenders.has(event.sender)) {
+        return { ok: false, shuttingDown: true };
+      }
+      throw bridgeRejectionError("unauthorized_frame");
+    }
     // 1·2단계: 등록된 자기 문서 mainFrame 식별 + 정확히 fleet-desktop://app 출처
     const auth = authorizeSender(event.sender, event.senderFrame);
     if (!auth.ok) {
@@ -439,7 +458,7 @@ export function createScreenBridgeDispatcher(deps: ScreenBridgeDispatcherDeps): 
 
   return {
     attach(contents, options = {}): () => void {
-      if (disposed) return () => {};
+      if (disposed || shuttingDown) return () => {};
       const role: ScreenBridgeRole = options.role ?? "main";
       const windowId = options.windowId && options.windowId.length > 0
         ? options.windowId
@@ -448,6 +467,7 @@ export function createScreenBridgeDispatcher(deps: ScreenBridgeDispatcherDeps): 
         ? { connectionId: options.surface.connectionId, surfaceId: options.surface.surfaceId }
         : null;
       attached.set(contents, { role, windowId, surface });
+      knownSenders.add(contents);
       return () => {
         attached.delete(contents);
         bucketsBySender.delete(contents);
@@ -455,7 +475,7 @@ export function createScreenBridgeDispatcher(deps: ScreenBridgeDispatcherDeps): 
     },
 
     emit(topic: string, payload: unknown, target?: ScreenBridgeEmitTarget): void {
-      if (disposed || !deps.allowedTopics.has(topic)) return;
+      if (disposed || shuttingDown || !deps.allowedTopics.has(topic)) return;
       const policy: BridgeTopicPolicy = deps.topicPolicies?.get(topic) ?? { audience: "main" };
       const eventSurface = target?.surface ?? (policy.surfaceScoped ? extractSurfaceRef(payload) : null);
 
@@ -491,9 +511,16 @@ export function createScreenBridgeDispatcher(deps: ScreenBridgeDispatcherDeps): 
       }
     },
 
+    beginShutdown(): void {
+      if (disposed || shuttingDown) return;
+      shuttingDown = true;
+      attached.clear();
+    },
+
     dispose(): void {
       if (disposed) return;
       disposed = true;
+      shuttingDown = true;
       attached.clear();
       ipc.removeListener(BRIDGE_BOOTSTRAP_CHANNEL, onBootstrap);
       ipc.removeHandler(BRIDGE_CALL_CHANNEL);
@@ -550,6 +577,7 @@ export function createScreenBridge(deps: ScreenBridgeDeps): ScreenBridge {
     emitTopic(topic: string, payload: unknown, target?: ScreenBridgeEmitTarget): void {
       dispatcher.emit(topic, payload, target);
     },
+    beginShutdown: dispatcher.beginShutdown,
     dispose: dispatcher.dispose,
   };
 }

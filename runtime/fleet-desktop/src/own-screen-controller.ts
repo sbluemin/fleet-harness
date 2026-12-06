@@ -219,10 +219,13 @@ export type OwnScreenCompanionPort = Pick<
   CompanionController,
   | "isEnabled"
   | "getState"
+  | "getShortcut"
   | "getOverlayBootstrapData"
   | "getChatBootstrapData"
   | "enter"
   | "setEnabled"
+  | "setShortcut"
+  | "summonChat"
   | "setPointerPassthrough"
   | "selectCommodore"
   | "saveActorPosition"
@@ -777,6 +780,23 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       if (deps.companion) return deps.companion.saveActorPosition(args);
       return { ok: true as const };
     },
+
+    "companion.setShortcut": (args): CompanionStateSnapshot => {
+      if (deps.companion) return deps.companion.setShortcut(args);
+      return {
+        enabled: false,
+        overlayVisible: false,
+        mainWindowVisible: true,
+        homeConnectionId: deps.connections?.registry.homeId() ?? null,
+        chatOpen: false,
+        selectedCommodoreId: null,
+      };
+    },
+
+    "companion.summonChat": () => {
+      if (deps.companion) return deps.companion.summonChat();
+      return { ok: true as const };
+    },
   };
 
   return {
@@ -837,6 +857,7 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         },
         companion: {
           enabled: deps.companion?.isEnabled() ?? false,
+          ...(deps.companion ? { shortcut: deps.companion.getShortcut() } : {}),
         },
         popupLayer: {
           mode: "view-pool",

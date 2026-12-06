@@ -53,12 +53,16 @@ export interface CompanionActorPositionChange extends CompanionSavedActorPositio
   readonly commodoreId: string;
 }
 
+export type CompanionAttentionKind = "ask" | "objective";
+
 export interface CompanionOverlayMarker {
   readonly commodoreId: string;
   readonly name: string;
   readonly xRatio: number;
   readonly yRatio: number;
   readonly needsAttention: boolean;
+  readonly askCount: number;
+  readonly attentionKind: CompanionAttentionKind | null;
   readonly isHovered: boolean;
 }
 

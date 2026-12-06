@@ -13,7 +13,9 @@ import type { JoinCause } from "@fleet-console/screen/connection";
 import type { ChromeBridgeClient, ChromeSnapshot } from "../bridge/chrome.js";
 import {
   bridgeRejectionError,
+  DEFAULT_COMPANION_SHORTCUT_ACCELERATOR,
   DEFAULT_DEVICE_STORAGE_MAX_BYTES,
+  isValidCompanionShortcutAccelerator,
   isValidConnectionId,
   MAX_STORAGE_KEY_LENGTH,
   normalizeServerAddReason,
@@ -68,6 +70,8 @@ import {
   type CompanionOpenMainWindowInput,
   type CompanionOverlayBootstrapData,
   type CompanionSelectCommodoreInput,
+  type CompanionSetShortcutInput,
+  type CompanionShortcutState,
   type CompanionStateSnapshot,
   type CompanionWorkArea,
   type DesktopBootstrapData,
@@ -79,7 +83,9 @@ import {
 
 export {
   bridgeRejectionError,
+  DEFAULT_COMPANION_SHORTCUT_ACCELERATOR,
   DEFAULT_DEVICE_STORAGE_MAX_BYTES,
+  isValidCompanionShortcutAccelerator,
   isValidConnectionId,
   MAX_STORAGE_KEY_LENGTH,
   normalizeServerAddReason,
@@ -133,6 +139,8 @@ export {
   type CompanionOpenMainWindowInput,
   type CompanionOverlayBootstrapData,
   type CompanionSelectCommodoreInput,
+  type CompanionSetShortcutInput,
+  type CompanionShortcutState,
   type CompanionStateSnapshot,
   type CompanionWorkArea,
   type DesktopBootstrapData,
@@ -245,6 +253,8 @@ export interface DesktopBridgeClient {
     getState(): Promise<CompanionStateSnapshot>;
     enter(): Promise<{ readonly ok: true }>;
     setEnabled(input: { readonly enabled: boolean }): Promise<CompanionStateSnapshot>;
+    setShortcut(input: CompanionSetShortcutInput): Promise<CompanionStateSnapshot>;
+    summonChat(): Promise<{ readonly ok: true }>;
     selectCommodore(input: CompanionSelectCommodoreInput): Promise<{ readonly ok: true }>;
     closeChat(): Promise<{ readonly ok: true }>;
     openMainWindow(input?: CompanionOpenMainWindowInput): Promise<{ readonly ok: true }>;
@@ -268,7 +278,7 @@ export interface DesktopBridgeClient {
     chromeSnapshot(listener: (snapshot: ChromeSnapshot) => void): BridgeUnsubscribe;
     updatesStateChanged(listener: (payload: BridgeAppUpdateState) => void): BridgeUnsubscribe;
     companionStateChanged(listener: (payload: CompanionStateSnapshot) => void): BridgeUnsubscribe;
-    companionFocusCommodore(listener: (payload: { readonly commodoreId: string }) => void): BridgeUnsubscribe;
+    companionFocusCommodore(listener: (payload: { readonly commodoreId?: string; readonly objectiveId?: string }) => void): BridgeUnsubscribe;
   };
 }
 
@@ -450,6 +460,8 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
   companion: Object.freeze([
     "getState",
     "setEnabled",
+    "setShortcut",
+    "summonChat",
     "enter",
     "selectCommodore",
     "closeChat",
@@ -1028,7 +1040,12 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
   const chromeSnapshot = createTopicEmitter<ChromeSnapshot>();
   const updatesStateChanged = createTopicEmitter<BridgeAppUpdateState>();
   const companionStateChanged = createTopicEmitter<CompanionStateSnapshot>();
-  const companionFocusCommodore = createTopicEmitter<{ readonly commodoreId: string }>();
+  const companionFocusCommodore = createTopicEmitter<{ readonly commodoreId?: string; readonly objectiveId?: string }>();
+  let companionShortcut: CompanionShortcutState = bootstrap.companion.shortcut ?? {
+    enabled: true,
+    accelerator: DEFAULT_COMPANION_SHORTCUT_ACCELERATOR,
+    status: bootstrap.companion.enabled ? "registered" : "disabled",
+  };
   let companionState: CompanionStateSnapshot = {
     enabled: bootstrap.companion.enabled,
     overlayVisible: false,
@@ -1036,6 +1053,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
     homeConnectionId: currentHomeId,
     chatOpen: false,
     selectedCommodoreId: null,
+    shortcut: companionShortcut,
   };
 
   const bridge: DesktopBridgeClient = {
@@ -1665,6 +1683,25 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         companionStateChanged.emit(companionState);
         return { ok: true };
       },
+      async setShortcut(input) {
+        record("companion.setShortcut", input);
+        const nextEnabled = typeof input.enabled === "boolean" ? input.enabled : companionShortcut.enabled;
+        const nextAccel = typeof input.accelerator === "string" && isValidCompanionShortcutAccelerator(input.accelerator)
+          ? input.accelerator.trim()
+          : companionShortcut.accelerator;
+        companionShortcut = {
+          enabled: nextEnabled,
+          accelerator: nextAccel,
+          status: companionState.enabled && nextEnabled ? "registered" : "disabled",
+        };
+        companionState = { ...companionState, shortcut: companionShortcut };
+        companionStateChanged.emit(companionState);
+        return companionState;
+      },
+      async summonChat() {
+        record("companion.summonChat", {});
+        return { ok: true };
+      },
       async openMainWindow(input) {
         record("companion.openMainWindow", input ?? {});
         companionState = {
@@ -1673,8 +1710,11 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
           overlayVisible: false, chatOpen: false, selectedCommodoreId: null,
         };
         companionStateChanged.emit(companionState);
-        if (input?.commodoreId) {
-          companionFocusCommodore.emit({ commodoreId: input.commodoreId });
+        if (input?.commodoreId || input?.objectiveId) {
+          companionFocusCommodore.emit({
+            ...(input.commodoreId ? { commodoreId: input.commodoreId } : {}),
+            ...(input.objectiveId ? { objectiveId: input.objectiveId } : {}),
+          });
         }
         return { ok: true };
       },

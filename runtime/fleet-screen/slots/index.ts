@@ -214,14 +214,26 @@ export interface ShellSlot {
   readonly companion?: DesktopCompanionControls | null;
 }
 
+export type DesktopCompanionShortcutStatus = "registered" | "conflict" | "disabled";
+
+export interface DesktopCompanionShortcutState {
+  readonly enabled: boolean;
+  readonly accelerator: string;
+  readonly status: DesktopCompanionShortcutStatus;
+}
+
 export interface DesktopCompanionControls {
   /** Whether Desktop Companion entry is allowed (enables the hover entry chip on The World row without launching immediately). */
   readonly enabled: SlotValue<boolean>;
   setEnabled(enabled: boolean): void;
   /** Enter Desktop Companion (minimizes Fleet Desktop to tray and activates the overlay). */
   enter(): void;
-  /** Subscribe to commodore focus requests sent when opening the main window from Desktop Companion. */
-  readonly onFocusCommodore?: ((listener: (commodoreId: string) => void) => () => void) | null;
+  /** Global summon/toggle shortcut state and update action (Desktop-only). */
+  readonly shortcut?: SlotValue<DesktopCompanionShortcutState> | null;
+  setShortcut?(input: { readonly enabled?: boolean; readonly accelerator?: string }): void;
+  summonChat?(): void;
+  /** Subscribe to commodore/objective focus requests sent when opening the main window from Desktop Companion. */
+  readonly onFocusCommodore?: ((listener: (commodoreId: string | null, objectiveId?: string | null) => void) => () => void) | null;
 }
 
 export interface WindowControls {

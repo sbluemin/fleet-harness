@@ -735,43 +735,65 @@ describe("desktop companion 3D actors", () => {
     const { x, y } = runtime.getPerfStats().actors[0]!;
     const framesBeforeIdleBurst = runtime.getPerfStats().framesRendered;
     const rafTicksBeforeIdleBurst = runtime.getPerfStats().rafTicks;
-    for (let i = 0; i < 30; i += 1) {
-      expect(clock.flushRaf(16)).toBe(1);
-      expect(runtime.getPerfStats().actors[0]).toMatchObject({ x, y, moving: false });
+    // P1: 정지 유휴 구간에서는 매 프레임 rAF를 예약하지 않고 setTimeout(~12Hz)으로만 깨어난다.
+    expect(clock.pendingRafCount()).toBe(0);
+    expect(clock.pendingTimerCount()).toBe(2); // roamTimer + idleWakeTimer
+    // 16ms 간격으로 rAF를 플러시해도 예약된 rAF가 없어 0회 공회전한다.
+    expect(clock.flushRaf(16)).toBe(0);
+    // ~415ms 동안 12Hz 유휴 타이머 각성을 시뮬레이션하면 rAF와 WebGL 렌더가 모두 ~12Hz 이하로 유지된다.
+    for (let i = 0; i < 5; i += 1) {
+      clock.advanceTimers(COMPANION_IDLE_FRAME_INTERVAL_MS);
       expect(clock.pendingRafCount()).toBe(1);
-      expect(clock.pendingTimerCount()).toBe(1);
+      expect(clock.flushRaf(0)).toBe(1);
+      expect(runtime.getPerfStats().actors[0]).toMatchObject({ x, y, moving: false });
+      expect(clock.pendingRafCount()).toBe(0);
     }
     const idlePerf = runtime.getPerfStats();
     const idleFrames = idlePerf.framesRendered - framesBeforeIdleBurst;
     const idleTicks = idlePerf.rafTicks - rafTicksBeforeIdleBurst;
-    expect(idleTicks).toBe(30);
-    // P2: 유휴 호흡 구간은 60fps 대신 저FPS(~12fps)로 WebGL 렌더 횟수를 줄이고 시계는 실경과를 유지한다.
-    expect(idleFrames).toBeGreaterThanOrEqual(4);
-    expect(idleFrames).toBeLessThanOrEqual(8);
+    expect(idleTicks).toBe(5);
+    expect(idleFrames).toBe(5);
     expect(idlePerf.idleThrottled).toBe(true);
     expect(idlePerf.targetFps).toBe(COMPANION_IDLE_TARGET_FPS);
     expect(rigTimes.at(-1)! - rigTimes.at(-2)!).toBeGreaterThanOrEqual(COMPANION_IDLE_FRAME_INTERVAL_MS / 1000 - 0.005);
-    // 호버 시 즉시 60fps 풀 반응으로 복귀한다.
+
+    // 호버 시 대기 중인 83ms 유휴 타이머를 즉시 취소하고 다음 프레임에 반응 지연 없이 활성 루프로 복귀한다.
     const actorBeforeHover = idlePerf.actors[0]!;
     runtime.handlePointerMove(actorBeforeHover.hitX, actorBeforeHover.hitY);
+    expect(clock.pendingRafCount()).toBe(1);
     clock.flushRaf(16);
     expect(runtime.getPerfStats().idleThrottled).toBe(false);
     expect(runtime.getPerfStats().targetFps).toBe(COMPANION_ACTIVE_TARGET_FPS);
     const framesAtHover = runtime.getPerfStats().framesRendered;
     clock.flushRaf(16);
     expect(runtime.getPerfStats().framesRendered).toBe(framesAtHover + 1);
+
+    // 158Hz(6.33ms/틱) 고주사율 환경에서도 활성 렌더는 60fps 상한 게이트 이하로 제한된다.
+    const framesBeforeHighHz = runtime.getPerfStats().framesRendered;
+    const ticksBeforeHighHz = runtime.getPerfStats().rafTicks;
+    for (let i = 0; i < 48; i += 1) {
+      expect(clock.flushRaf(6.33)).toBe(1); // ~304ms 경과
+    }
+    const highHzFrames = runtime.getPerfStats().framesRendered - framesBeforeHighHz;
+    const highHzTicks = runtime.getPerfStats().rafTicks - ticksBeforeHighHz;
+    expect(highHzTicks).toBe(48);
+    expect(highHzFrames).toBeGreaterThanOrEqual(14);
+    expect(highHzFrames).toBeLessThanOrEqual(19); // ~304ms에서 60fps 상한(<= 19프레임)
+
     runtime.handlePointerMove(10, 10);
     clock.flushRaf(16);
     expect(runtime.getPerfStats().idleThrottled).toBe(true);
-    // Idle frames and hover check (30*16 + 3*16 = 528ms) already crossed the 500ms roam deadline.
-    expect(clock.advanceTimers(1)).toBe(1);
+    expect(clock.pendingRafCount()).toBe(0);
+    // 앞서 진행한 idle + hover + high-Hz 구간이 500ms 초기 배회 타이머를 이미 지났으므로 새 배회를 시작한다.
+    expect(runtime.startRoamNow()).toBe(true);
     clock.flushRaf(50);
     expect(runtime.getPerfStats().renderState).toBe("moving");
     expect(runtime.getPerfStats().idleThrottled).toBe(false);
     expect(runtime.getPerfStats().targetFps).toBe(COMPANION_ACTIVE_TARGET_FPS);
     advanceUntilRest(clock, runtime);
     runtime.stopRoamNow();
-    expect(clock.flushRaf(16)).toBe(1);
+    expect(clock.flushRaf(16)).toBe(0);
+    expect(runtime.getPerfStats().rafActive).toBe(true);
     expect(runtime.getPerfStats().renderState).toBe("idle-animating");
     runtime.syncActors([{ ...spec, state: "running", activity: "think" }]);
     advanceUntilRest(clock, runtime);
@@ -802,6 +824,8 @@ describe("desktop companion 3D actors", () => {
     expect(rigTimes.at(-1)).toBe(lastVisibleTime); // no catch-up for the hidden interval
     runtime.setPaused(true);
     expect(clock.pendingRafCount()).toBe(0);
+    expect(clock.pendingTimerCount()).toBe(0);
+    expect(runtime.getPerfStats().rafActive).toBe(false);
     runtime.setPaused(false);
     expect(clock.flushRaf(16)).toBe(1);
     runtime.syncActors([]);
@@ -952,10 +976,10 @@ describe("desktop companion 3D actors", () => {
     expect(runtime.getPerfStats().rafActive).toBe(true);
     expect(runtime.getPerfStats().renderState).toBe("idle-animating");
 
-    // 동일 fuzz 재설정 시 중복 렌더를 예약하지 않는다.
+    // 동일 fuzz 재설정 시 중복 렌더(rAF)를 예약하지 않는다.
     runtime.setFuzz(0.6);
     expect(runtime.getPerfStats().rafActive).toBe(true);
-    expect(clock.flushRaf(16)).toBe(1);
+    expect(clock.flushRaf(16)).toBe(0);
 
     // hat: null -> "none" -> "crown" 전이를 구분해 1프레임씩 반영한다.
     runtime.syncActors([specNoneHat]);
@@ -1151,7 +1175,8 @@ describe("desktop companion 3D actors", () => {
       expect(runtime.getPerfStats().rafActive).toBe(true);
       expect(runtime.getPerfStats().renderState).toBe("idle-animating");
       const framesAtRest = runtime.getPerfStats().framesRendered;
-      expect(clock.flushRaf(COMPANION_IDLE_FRAME_INTERVAL_MS + 10)).toBe(1);
+      clock.advanceTimers(COMPANION_IDLE_FRAME_INTERVAL_MS);
+      expect(clock.flushRaf(0)).toBe(1);
       expect(runtime.getPerfStats().framesRendered).toBe(framesAtRest + 1);
     }
 
@@ -1761,17 +1786,27 @@ describe("desktop companion 3D actors", () => {
         );
       });
 
-      // 평소(주의 대기 없음·호버 없음)에는 배지·이름표 DOM을 전혀 렌더하지 않는다.
+      // 평소(주의 대기 없음·호버 없음)에는 배지·이름표 DOM을 전혀 렌더하지 않고,
+      // 질문 대기(askCount > 0)는 `?`, 목표 확인 대기(needsAttention && askCount === 0)는 `!`로 구분한다.
       runtimeHandle!.syncActors([
-        makeActorSpec({ commodoreId: "cmd-quiet", name: "토리", needsAttention: false }),
+        makeActorSpec({ commodoreId: "cmd-quiet", name: "토리", needsAttention: false, askCount: 0 }),
         makeActorSpec({ commodoreId: "cmd-ask", name: "도리", state: "decision", needsAttention: true, askCount: 1 }),
+        makeActorSpec({ commodoreId: "cmd-obj", name: "콩이", state: "decision", needsAttention: true, askCount: 0 }),
       ]);
       flushFrame(16);
 
       expect(container.querySelector('[data-companion-attention-badge="cmd-quiet"]')).toBeNull();
-      expect(container.querySelector('[data-companion-attention-badge="cmd-ask"]')).not.toBeNull();
+      const askBadge = container.querySelector<HTMLElement>('[data-companion-attention-badge="cmd-ask"]');
+      expect(askBadge?.textContent).toBe("?");
+      expect(askBadge?.dataset.attentionKind).toBe("ask");
+      expect(askBadge?.getAttribute("aria-label")).toContain("도리");
+      const objBadge = container.querySelector<HTMLElement>('[data-companion-attention-badge="cmd-obj"]');
+      expect(objBadge?.textContent).toBe("!");
+      expect(objBadge?.dataset.attentionKind).toBe("objective");
+      expect(objBadge?.getAttribute("aria-label")).toContain("콩이");
       expect(container.querySelector('[data-companion-nametag="cmd-quiet"]')).toBeNull();
       expect(container.querySelector('[data-companion-nametag="cmd-ask"]')).toBeNull();
+      expect(container.querySelector('[data-companion-nametag="cmd-obj"]')).toBeNull();
 
       // 호버 시에만 해당 사령관 이름표(이름만)가 표시되고 이탈 시 즉시 사라진다.
       const quietActor = runtimeHandle!.getPerfStats().actors.find((a) => a.commodoreId === "cmd-quiet")!;
@@ -1850,6 +1885,18 @@ describe("desktop companion 3D actors", () => {
       }
       expect(minPairDist).toBeGreaterThanOrEqual(bounds.hitRadiusPx * 2.0);
       expect(centerIntruders).toBe(0);
+
+      // 컴팩트 화면(960×540) 포함 18명 배치에서 같은 세로 열에 놓인 액터의 머리 위 `?`/`!` 배지가 위 몽글과 겹치지 않는다.
+      const badgeVerticalClearancePx = bounds.actorSizePx * 1.9;
+      for (let i = 0; i < poses.length; i += 1) {
+        const a = poses[i]!;
+        for (let j = i + 1; j < poses.length; j += 1) {
+          const b = poses[j]!;
+          if (Math.abs(a.x - b.x) < bounds.hitRadiusPx * 1.6) {
+            expect(Math.abs(a.y - b.y)).toBeGreaterThanOrEqual(badgeVerticalClearancePx);
+          }
+        }
+      }
 
       // 배회 목적지도 작업 영역 중앙 침범을 억제한다.
       expect(sim.startRoamCycle()).toBe(true);

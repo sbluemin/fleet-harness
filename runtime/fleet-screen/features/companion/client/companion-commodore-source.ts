@@ -91,7 +91,7 @@ const EMPTY_OBJECTIVE_SIGNAL: CompanionObjectiveSignal = {
   objectiveWorkStep: null,
 };
 
-function deriveObjectiveSignal(objectives: Iterable<Objective>): CompanionObjectiveSignal {
+export function deriveObjectiveSignal(objectives: Iterable<Objective>): CompanionObjectiveSignal {
   let hasActiveObjective = false;
   let hasObjectiveAttention = false;
   let objectiveWorkStep: CommodoreRunStep | null = null;
@@ -100,12 +100,17 @@ function deriveObjectiveSignal(objectives: Iterable<Objective>): CompanionObject
     if (!obj || obj.removed || obj.archived) continue;
     const hasHold = Array.isArray(obj.personHolds)
       && PERSON_HOLD_TARGETS.some((target) => livePersonHold(obj, target) !== null);
-    if (hasHold || (!obj.done && (obj.awaitingReview || obj.awaitingHandoff))) {
+    const hasCriteriaProposals = !obj.done
+      && Array.isArray(obj.criteriaProposals)
+      && obj.criteriaProposals.length > 0;
+    if (hasHold || hasCriteriaProposals || (!obj.done && (obj.awaitingReview || obj.awaitingHandoff))) {
       hasObjectiveAttention = true;
     }
+    // `the-world`의 `world-projection.ts`와 정합되도록 `commenced: true` 진행 목표(턴 사이 `started: false` 포함)를
+    // 활성 목표로 투영한다.
     const isRunning = !obj.done
       && obj.stoppedAt === null
-      && obj.commander?.started === true
+      && (obj.commenced === true || obj.commander?.started === true)
       && !obj.awaitingReview
       && !obj.awaitingHandoff;
     if (isRunning) {
@@ -113,7 +118,7 @@ function deriveObjectiveSignal(objectives: Iterable<Objective>): CompanionObject
       if (!objectiveWorkStep) {
         if (obj.planning) {
           objectiveWorkStep = "think";
-        } else if (Array.isArray(obj.missions) && obj.missions.some((m) => m && !m.done && !m.removed)) {
+        } else if (Array.isArray(obj.missions) && obj.missions.some((m) => m && !m.done)) {
           objectiveWorkStep = "delegate";
         }
       }

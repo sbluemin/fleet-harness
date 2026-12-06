@@ -20,6 +20,7 @@ import {
   DESKTOP_SCREEN_ENTRY_URL,
 } from "../src/app-scheme.js";
 import {
+  COMPANION_CHAT_ANCHOR_CLEARANCE_X,
   computeCompanionChatBounds,
   createCompanionController,
   createElectronCompanionDisplaySource,
@@ -505,9 +506,9 @@ describe("companion controller: default off, overlay visibility, click-through, 
     expect(chat.showCalls).toHaveBeenCalledTimes(1);
     expect(chat.focusCalls).toHaveBeenCalledTimes(1);
 
-    // Bounds must stay clamped inside workArea (anchor near right-bottom flips left and clamps y).
+    // Bounds must stay clamped inside workArea (anchor near right-bottom flips left with clearance and clamps y).
     const chatBounds = chat.getBounds();
-    expect(chatBounds.x + chatBounds.width).toBe(workArea.x + 1380);
+    expect(chatBounds.x + chatBounds.width).toBe(workArea.x + 1380 - COMPANION_CHAT_ANCHOR_CLEARANCE_X);
     expect(chatBounds).toMatchObject({ width: 460, height: 620 });
     expect(chatBounds.x).toBeGreaterThanOrEqual(workArea.x);
     expect(chatBounds.x + chatBounds.width).toBeLessThanOrEqual(workArea.x + workArea.width);
@@ -937,6 +938,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "companionLocaleChanged",
       "companionPointerChanged",
       "companionStateChanged",
+      "companionSummonRequested",
       "companionThemeChanged",
     ]);
 
@@ -1404,5 +1406,145 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     });
 
     controller.dispose();
+  });
+
+  it("positions companion chat clear of the clicked avatar on all sides and clears hover on open/switch/close, activates macOS OS focus, permits companion-chat clipboard write, localizes ko menus, and manages F1 global shortcut", () => {
+    // P2: left/right/compact-center clearance (no 1px overlap with avatar body+hat+shadow).
+    const desktop: CompanionWorkArea = { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 2 };
+    const leftActor = computeCompanionChatBounds(desktop, { x: 60, y: 540 });
+    expect(leftActor.x).toBeGreaterThanOrEqual(60 + COMPANION_CHAT_ANCHOR_CLEARANCE_X);
+    const rightActor = computeCompanionChatBounds(desktop, { x: 1360, y: 650 });
+    expect(rightActor.x + rightActor.width).toBeLessThanOrEqual(1360 - COMPANION_CHAT_ANCHOR_CLEARANCE_X);
+    const compact: CompanionWorkArea = { x: 0, y: 0, width: 960, height: 540, scaleFactor: 1 };
+    const centerCompact = computeCompanionChatBounds(compact, { x: 480, y: 300 });
+    expect(centerCompact.x >= 480 + COMPANION_CHAT_ANCHOR_CLEARANCE_X || centerCompact.x + centerCompact.width <= 480 - COMPANION_CHAT_ANCHOR_CLEARANCE_X).toBe(true);
+
+    // D3 clipboard permission: ownScreenSession allows clipboard-sanitized-write for companion-chat while denying companion-overlay.
+    type PermissionCheckFn = (
+      wc: WebContents | null,
+      permission: string,
+      origin: string,
+      details: { readonly requestingUrl?: string; readonly isMainFrame?: boolean },
+    ) => boolean;
+    const capturedCheck: { fn: PermissionCheckFn | null } = { fn: null };
+    const mainWc = {
+      on: vi.fn(),
+      setWindowOpenHandler: vi.fn(),
+      session: {
+        setPermissionCheckHandler: vi.fn((fn: PermissionCheckFn) => { capturedCheck.fn = fn; }),
+        setPermissionRequestHandler: vi.fn(),
+      },
+    } as unknown as WebContents;
+    const chatWc = {} as WebContents;
+    const overlayWc = {} as WebContents;
+    applyOwnScreenWindowPolicy(mainWc, {
+      role: "main",
+      isCompanionChatContents: (wc) => wc === chatWc,
+    });
+    expect(capturedCheck.fn?.(chatWc, "clipboard-sanitized-write", DESKTOP_APP_ORIGIN, { requestingUrl: DESKTOP_COMPANION_CHAT_URL, isMainFrame: true })).toBe(true);
+    expect(capturedCheck.fn?.(overlayWc, "clipboard-sanitized-write", DESKTOP_APP_ORIGIN, { requestingUrl: DESKTOP_COMPANION_OVERLAY_URL, isMainFrame: true })).toBe(false);
+
+    // D3 macOS focus + F1 globalShortcut + P2 hover cleanup + P3 ko menu localization.
+    const registered = new Map<string, () => void>();
+    const activateApp = vi.fn();
+    const showMain = vi.fn();
+    const emitted: Array<{ topic: string; payload: unknown }> = [];
+    const fakeBridge = {
+      attach: vi.fn(() => () => undefined),
+      emit: vi.fn((topic: string, payload: unknown) => { emitted.push({ topic, payload }); }),
+      emitTopic: vi.fn(),
+      dispose: vi.fn(),
+    } as unknown as ScreenBridge;
+    const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
+    const chats: ReturnType<typeof createFakeChatWindow>[] = [];
+    let saved: CompanionPrefs = { enabled: true };
+    const controller = createCompanionController({
+      platform: "darwin",
+      store: { load: () => saved, save: (next) => { saved = next; } },
+      initialLocale: "ko",
+      initialTheme: "dark",
+      initialHomeConnectionId: "home-1",
+      displays: { getPrimaryWorkArea: () => desktop, subscribe: () => () => undefined },
+      activateApp,
+      globalShortcut: {
+        register: (accel, cb) => {
+          if (accel === "CommandOrControl+Shift+Space") return false;
+          registered.set(accel, cb);
+          return true;
+        },
+        unregister: (accel) => { registered.delete(accel); },
+      },
+      createOverlayWindow: (wa) => {
+        const fake = createFakeOverlayWindow(wa);
+        overlays.push(fake);
+        return fake.win;
+      },
+      createChatWindow: (bounds) => {
+        const fake = createFakeChatWindow(bounds);
+        chats.push(fake);
+        return fake.win;
+      },
+      hideMainWindow: vi.fn(),
+      showMainWindow: showMain,
+      getBridge: () => fakeBridge,
+    });
+
+    expect(controller.getShortcut()).toEqual({ enabled: true, accelerator: "Alt+Shift+M", status: "registered" });
+    controller.enter();
+    overlays[0]!.webContents.emit("did-finish-load");
+
+    // Global shortcut triggers summonRequested on overlay.
+    registered.get("Alt+Shift+M")?.();
+    expect(emitted.some((e) => e.topic === "companion.summonRequested")).toBe(true);
+
+    // Selecting commodore activates macOS app focus and clears hover nameplate.
+    controller.selectCommodore({ commodoreId: "comm-1", anchor: { x: 60, y: 540 }, displayLabel: "도리" });
+    expect(activateApp).toHaveBeenCalled();
+    expect(emitted.some((e) => e.topic === "companion.pointerChanged" && (e.payload as { inside: boolean }).inside === false)).toBe(true);
+
+    // Pressing global shortcut again toggles chat closed while keeping overlay visible (no macOS app.hide()).
+    registered.get("Alt+Shift+M")?.();
+    expect(controller.getState().chatOpen).toBe(false);
+    expect(chats[0]!.win.isVisible()).toBe(false);
+    expect(overlays[0]!.win.isVisible()).toBe(true);
+
+    // Conflict reporting + D1 objectiveId forwarding.
+    const conflictSnap = controller.setShortcut({ accelerator: "CommandOrControl+Shift+Space" });
+    expect(conflictSnap.shortcut?.status).toBe("conflict");
+    controller.openMainWindow({ commodoreId: "comm-1", objectiveId: "obj-42" });
+    expect(showMain).toHaveBeenCalledWith("comm-1", "obj-42");
+
+    // P3 Korean tray menu labels.
+    const koTrayTemplates: unknown[] = [];
+    configureTray(
+      { setContextMenu: vi.fn() } as never,
+      { buildFromTemplate: vi.fn((tpl: unknown) => { koTrayTemplates.push(tpl); return {}; }) } as never,
+      {
+        show: vi.fn(),
+        quit: vi.fn(),
+        diagnostics: vi.fn(),
+        zoomIn: vi.fn(),
+        zoomOut: vi.fn(),
+        actualSize: vi.fn(),
+        reloadConsole: vi.fn(),
+        consoleReady: () => true,
+        getLocale: () => "ko",
+        updates: { enabled: () => false, stage: () => "idle", version: () => null, check: vi.fn(), download: vi.fn(), restart: vi.fn() },
+        companion: {
+          isEnabled: () => true,
+          isOverlayVisible: () => true,
+          toggleEnabled: vi.fn(),
+          toggleSession: vi.fn(),
+          summonChat: vi.fn(),
+        },
+      },
+    );
+    const koLabels = (koTrayTemplates[0] as Array<{ label?: string }>).map((item) => item.label).filter(Boolean);
+    expect(koLabels).toContain("데스크톱 컴패니언");
+    expect(koLabels).toContain("Fleet Console로 돌아가기");
+    expect(koLabels).toContain("확인 대기 사령관 채팅 열기/닫기");
+
+    controller.dispose();
+    expect(registered.size).toBe(0);
   });
 });

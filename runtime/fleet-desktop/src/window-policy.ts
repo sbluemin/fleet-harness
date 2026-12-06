@@ -248,6 +248,8 @@ export interface OwnScreenWindowPolicyOptions {
   readonly allowPopupWindowOpen?: (details: HandlerDetails) => WindowOpenHandlerResponse | null;
   /** `shell.managedPrepareCapture` 1회성 캡처 예약이 살아 있을 때만 true. */
   readonly isCaptureReservationActive?: () => boolean;
+  /** 같은 `ownScreenSession`을 공유하는 컴패니언 대화 창(`companion-chat.html`) 여부 확인. */
+  readonly isCompanionChatContents?: (contents: WebContents) => boolean;
   readonly onPermissionDenied?: (permission: string, phase: "check" | "request") => void;
 }
 
@@ -293,10 +295,29 @@ export function applyOwnScreenWindowPolicy(
     return;
   }
 
-  const permitsClipboardWrite = (permission: string, requestingUrl: string): boolean =>
-    permission === "clipboard-sanitized-write"
-    && (documentKind === "main" || documentKind === "detached")
-    && isAllowedDesktopDocumentUrl(requestingUrl, documentKind);
+  const permitsClipboardWrite = (
+    requestingContents: WebContents | null,
+    permission: string,
+    requestingUrl: string,
+  ): boolean => {
+    if (permission !== "clipboard-sanitized-write") return false;
+    if (
+      (requestingContents === null || requestingContents === contents)
+      && (documentKind === "main" || documentKind === "detached" || documentKind === "companion-chat")
+      && isAllowedDesktopDocumentUrl(requestingUrl, documentKind)
+    ) {
+      return true;
+    }
+    if (
+      documentKind === "main"
+      && requestingContents !== null
+      && isAllowedDesktopDocumentUrl(requestingUrl, "companion-chat")
+      && (options.isCompanionChatContents ? options.isCompanionChatContents(requestingContents) : true)
+    ) {
+      return true;
+    }
+    return false;
+  };
   const permitsLocalFonts = (permission: string, requestingUrl: string): boolean =>
     permission === "local-fonts"
     && (documentKind === "main" || documentKind === "detached")
@@ -319,15 +340,14 @@ export function applyOwnScreenWindowPolicy(
 
   contents.session.setPermissionCheckHandler((requestingContents, permission, requestingOrigin, details) => {
     const requestingUrl = details.requestingUrl ?? requestingOrigin;
-    return ((requestingContents === null || requestingContents === contents)
-      && (permitsClipboardWrite(permission, requestingUrl)
-        || (requestingContents === contents && details.isMainFrame && permitsLocalFonts(permission, requestingUrl))
-        || (requestingContents === contents && details.isMainFrame && permitsDisplayCapture(permission, requestingUrl))))
+    return (permitsClipboardWrite(requestingContents, permission, requestingUrl)
+      || (requestingContents === contents && details.isMainFrame && permitsLocalFonts(permission, requestingUrl))
+      || (requestingContents === contents && details.isMainFrame && permitsDisplayCapture(permission, requestingUrl)))
       || deny(permission, "check");
   });
 
   contents.session.setPermissionRequestHandler((wc, permission, callback, details) => {
-    const allowed = ((wc === null || wc === contents) && permitsClipboardWrite(permission, details.requestingUrl))
+    const allowed = permitsClipboardWrite(wc, permission, details.requestingUrl)
       || (wc === contents && details.isMainFrame && permitsLocalFonts(permission, details.requestingUrl))
       || (wc === contents && details.isMainFrame && permission === "media" && "mediaTypes" in details && details.mediaTypes?.length === 0
         && permitsDisplayCapture("display-capture", details.requestingUrl))

@@ -37,6 +37,7 @@ import { createScreenStorage } from "../core/client/src/runtime/screen-storage.j
 import { bindActiveServerForTest } from "../core/client/src/runtime/server-bucket.js";
 import { createServerStore } from "../core/client/src/runtime/server-store.js";
 import { fillCommodoreComposerDraft } from "../features/commodore/client/commodore-inbox-section.js";
+import { deriveObjectiveSignal } from "../features/companion/client/companion-commodore-source.js";
 import { ExperimentsSection } from "../features/settings/client/experiments-section.js";
 import {
   failGlobalSettingsLoad,
@@ -733,6 +734,340 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       externalAnchor?.click();
     });
     expect(openExternalSpy).toHaveBeenCalledWith("https://example.com/pr/42");
+  });
+
+  it("supports inline objective drawer (non-hold criteria approval, review completion, PR link, console handoff with objectiveId), unified header status, and single ask open-objective button", async () => {
+    const approvedCalls: Array<Record<string, unknown>> = [];
+    const completedCalls: Array<Record<string, unknown>> = [];
+    const onOpenMainWindow = vi.fn();
+    const onClose = vi.fn();
+
+    const activeObjective: Objective = {
+      commodoreId: COMMODORE_A,
+      id: "obj-a-active",
+      theaterId: THEATER_A,
+      title: "Active Commenced Objective",
+      createdAt: 1_700_000_001_000,
+      commander: { sessionName: "cmd-a", started: false },
+      note: "",
+      attachments: [],
+      results: [
+        {
+          kind: "pr",
+          id: "res-pr-99",
+          label: "Ship companion drawer",
+          url: "https://github.com/org/repo/pull/99",
+          host: "github.com",
+          owner: "org",
+          repo: "repo",
+          number: 99,
+          createdAt: 1_700_000_001_000,
+          updatedAt: 1_700_000_001_000,
+          observation: { state: "open", checkedAt: 1_700_000_001_000, stale: false, title: "Ship companion drawer" },
+        },
+      ],
+      planning: false,
+      criteriaOpen: false,
+      stoppedAt: null,
+      dueDate: null,
+      today: false,
+      addedBy: null,
+      requestSource: null,
+      done: null,
+      awaitingHandoff: false,
+      awaitingReview: false,
+      handoff: null,
+      extensions: [],
+      extensionActive: false,
+      criteria: [{ id: "crit-1", text: "Drawer opens inline", by: "human", met: "Verified" }],
+      criteriaProposals: [],
+      members: [{ id: "mem-1", role: "Builder", by: "commander", launch: null, sessionName: null, switchesLive: false, next: null }],
+      missions: [
+        {
+          id: "m-1",
+          title: "Implement drawer",
+          text: "Implement drawer",
+          done: false,
+          prerequisites: [],
+          why: {},
+          member: "mem-1",
+          objectiveId: null,
+          sessionName: null,
+          records: [],
+          seen: 0,
+        },
+      ],
+      followups: [],
+      followupBatches: [],
+      followupHistory: null,
+      origin: null,
+      consultations: [],
+      decisions: [],
+      personHolds: [],
+      commenced: true,
+      removed: null,
+      merged: [],
+    };
+
+    let reviewObjective: Objective = {
+      ...activeObjective,
+      id: "obj-a-review",
+      title: "Review & Non-Hold Criteria Objective",
+      results: [],
+      missions: [],
+      criteria: [],
+      criteriaProposals: [
+        { id: "prop-nohold-1", kind: "add", text: "Verify non-hold criteria approval" },
+      ],
+      awaitingReview: true,
+      personHolds: [],
+      commenced: true,
+    };
+
+    const askA: CommodoreAsk = {
+      id: "ask-a-1",
+      at: 1_700_000_002_000,
+      reason: "Need direction on active objective",
+      objectiveId: "obj-a-active",
+      questions: [
+        {
+          id: "q-1",
+          text: "Proceed with drawer?",
+          multiSelect: false,
+          options: [
+            { id: "opt-yes", label: "Yes" },
+            { id: "opt-no", label: "No" },
+          ],
+        },
+      ],
+    };
+
+    const viewA: CommodoreStateView = makeCommodoreView(COMMODORE_A, "Alpha Commodore", THEATER_A, [askA]);
+
+    const connection = createFakeServerConnection({
+      id: "home",
+      kind: "home",
+      label: "Local Console",
+      status: "open",
+      access: "full",
+      onRequest: async (path, init) => {
+        const parsedBody = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+        if (path === "/api/v1/commodore/list") {
+          return jsonResponse({
+            commodores: [
+              {
+                commodoreId: COMMODORE_A,
+                label: "Alpha",
+                alias: "Alpha Commodore",
+                theaters: [{ theaterId: THEATER_A, label: "Alpha Theater", status: "available" }],
+              },
+            ],
+          });
+        }
+        if (path === "/api/v1/commodore/state") {
+          return jsonResponse(viewA);
+        }
+        if (path === "/api/v1/commodore/transcript") {
+          return jsonResponse({ entries: [], hasMore: false, clearedThrough: 0 });
+        }
+        if (path === "/api/v1/commodore/cli-status") {
+          return jsonResponse({ status: "ready" });
+        }
+        if (path === "/api/v1/objectives/state") {
+          return jsonResponse({
+            objectives: [activeObjective, reviewObjective],
+            launch: { available: true },
+          });
+        }
+        if (path === "/api/v1/objectives/finished") {
+          return jsonResponse({ objectives: [] });
+        }
+        if (path === "/api/v1/objectives/criterion/approve") {
+          approvedCalls.push(parsedBody);
+          reviewObjective = { ...reviewObjective, criteriaProposals: [] };
+          return jsonResponse({ objective: reviewObjective });
+        }
+        if (path === "/api/v1/objectives/objective/complete") {
+          completedCalls.push(parsedBody);
+          reviewObjective = {
+            ...reviewObjective,
+            awaitingReview: false,
+            done: { at: Date.now(), by: "human" },
+          };
+          return jsonResponse({ objective: reviewObjective });
+        }
+        return jsonResponse({ error: "not_found" }, 404);
+      },
+    });
+
+    const bundle = createFakeScreenSlots({
+      connections: [connection],
+      home: connection,
+      preferred: "home",
+      layout: "wide",
+    });
+    const openExternalSpy = vi.spyOn(bundle.slots.shell, "openExternal");
+
+    act(() => {
+      handle = mountCompanionChat(root, bundle.slots, {
+        initialTarget: { open: true, commodoreId: COMMODORE_A },
+        initialTheme: "dark",
+        initialLocale: "en",
+        onClose,
+        onOpenMainWindow,
+      });
+    });
+    await flushUi(100);
+
+    // Header reflects attention state (warn tone) while ask & review/criteria are pending.
+    const statusEl = root.querySelector<HTMLElement>(".companion-chat-status");
+    expect(statusEl?.getAttribute("data-tone")).toBe("warn");
+
+    // Expand Ask detail card and verify only ONE "Open objective" button is rendered (Fix 5).
+    const decisionTitleBtn = root.querySelector<HTMLButtonElement>("button.commodore-decision-title");
+    expect(decisionTitleBtn).not.toBeNull();
+    act(() => {
+      decisionTitleBtn?.click();
+    });
+    await flushUi(60);
+    const openObjectiveButtons = [...root.querySelectorAll<HTMLButtonElement>(".commodore-decision-card button.group-chat-link")];
+    expect(openObjectiveButtons).toHaveLength(1);
+
+    // Clicking the Ask card's "Open objective" button opens the inline drawer without opening the main Console.
+    act(() => {
+      openObjectiveButtons[0]?.click();
+    });
+    await flushUi(60);
+    expect(onOpenMainWindow).not.toHaveBeenCalled();
+    expect(root.querySelector('[data-companion-objective-detail="obj-a-active"]')).not.toBeNull();
+
+    // Clicking the PR link routes through slots.shell.openExternal.
+    const prLinkBtn = root.querySelector<HTMLButtonElement>('[data-companion-result-link="true"]');
+    expect(prLinkBtn).not.toBeNull();
+    act(() => {
+      prLinkBtn?.click();
+    });
+    expect(openExternalSpy).toHaveBeenCalledWith("https://github.com/org/repo/pull/99");
+
+    // Clicking "Open in Console" passes both commodoreId and objectiveId.
+    const openConsoleBtn = root.querySelector<HTMLButtonElement>('[data-companion-objective-open-console="true"]');
+    expect(openConsoleBtn).not.toBeNull();
+    act(() => {
+      openConsoleBtn?.click();
+    });
+    expect(onOpenMainWindow).toHaveBeenCalledWith(COMMODORE_A, "obj-a-active");
+
+    // Navigate back to list, open non-hold criteria/review objective, approve criteria, then complete review.
+    act(() => {
+      root.querySelector<HTMLButtonElement>('[data-companion-objective-back="true"]')?.click();
+    });
+    await flushUi(40);
+    act(() => {
+      root.querySelector<HTMLButtonElement>('[data-companion-objective-item="obj-a-review"]')?.click();
+    });
+    await flushUi(40);
+    expect(root.querySelector('[data-companion-objective-detail="obj-a-review"]')).not.toBeNull();
+
+    act(() => {
+      root.querySelector<HTMLButtonElement>('[data-companion-proposal-approve="prop-nohold-1"]')?.click();
+    });
+    await flushUi(80);
+    expect(approvedCalls).toHaveLength(1);
+    expect(approvedCalls[0]).toMatchObject({ objectiveId: "obj-a-review", proposalId: "prop-nohold-1" });
+
+    act(() => {
+      root.querySelector<HTMLButtonElement>('[data-companion-objective-complete="true"]')?.click();
+    });
+    await flushUi(80);
+    expect(completedCalls).toHaveLength(1);
+    expect(completedCalls[0]).toMatchObject({ objectiveId: "obj-a-review" });
+
+    // Settle the Ask over SSE -> remaining commenced objective (commander.started=false) keeps header in live state (D2).
+    act(() => {
+      connection.emitEvent("/api/v1/objectives/events", "commodore", JSON.stringify({
+        op: "state",
+        commodoreId: COMMODORE_A,
+        theaterIds: [THEATER_A],
+        change: "asks",
+        state: { ...viewA.state, asks: [] },
+      }));
+    });
+    await flushUi(80);
+    expect(root.querySelector<HTMLElement>(".companion-chat-status")?.getAttribute("data-tone")).toBe("live");
+
+    // Escape closes the inline drawer first without closing the companion chat window.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    await flushUi(40);
+    expect(root.querySelector('[data-companion-objective-drawer="true"]')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("deriveObjectiveSignal projects commenced objectives (even when commander.started is false) as active and non-hold criteriaProposals as attention", () => {
+    const base: Objective = {
+      commodoreId: COMMODORE_A,
+      id: "obj-sig-1",
+      theaterId: THEATER_A,
+      title: "Signal Test",
+      createdAt: 1_700_000_000_000,
+      commander: { sessionName: null, started: false },
+      note: "",
+      attachments: [],
+      results: [],
+      planning: false,
+      criteriaOpen: false,
+      stoppedAt: null,
+      dueDate: null,
+      today: false,
+      addedBy: null,
+      requestSource: null,
+      done: null,
+      awaitingHandoff: false,
+      awaitingReview: false,
+      handoff: null,
+      extensions: [],
+      extensionActive: false,
+      criteria: [],
+      criteriaProposals: [],
+      members: [],
+      missions: [],
+      followups: [],
+      followupBatches: [],
+      followupHistory: null,
+      origin: null,
+      consultations: [],
+      decisions: [],
+      personHolds: [],
+      commenced: true,
+      removed: null,
+      merged: [],
+    };
+
+    expect(deriveObjectiveSignal([base])).toEqual({
+      hasActiveObjective: true,
+      hasObjectiveAttention: false,
+      objectiveWorkStep: null,
+    });
+
+    expect(deriveObjectiveSignal([{
+      ...base,
+      commenced: false,
+      criteriaProposals: [{ id: "p-1", kind: "add", text: "Non-hold criterion" }],
+    }])).toEqual({
+      hasActiveObjective: false,
+      hasObjectiveAttention: true,
+      objectiveWorkStep: null,
+    });
+
+    expect(deriveObjectiveSignal([{
+      ...base,
+      stoppedAt: 1_700_000_005_000,
+    }])).toEqual({
+      hasActiveObjective: false,
+      hasObjectiveAttention: false,
+      objectiveWorkStep: null,
+    });
   });
 });
 

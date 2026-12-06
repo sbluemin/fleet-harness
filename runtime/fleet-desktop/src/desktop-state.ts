@@ -4,6 +4,7 @@ import { isViewerCaptureQuality, type ViewerCaptureQuality } from "@fleet-consol
 
 import {
   isValidCompanionCommodoreId,
+  isValidCompanionShortcutAccelerator,
   isValidCompanionSnapEdge,
   type CompanionSavedActorPosition,
 } from "../bridge/companion.js";
@@ -68,10 +69,16 @@ export interface LocaleStore {
 }
 
 /** 데스크톱 컴패니언(실험 기능) 설정 — 기본 꺼짐이다. */
+export interface CompanionShortcutPrefs {
+  readonly enabled: boolean;
+  readonly accelerator: string;
+}
+
 export interface CompanionPrefs {
   readonly chatSize?: { readonly width: number; readonly height: number };
   readonly displayId?: number;
   readonly actorPositions?: Readonly<Record<string, CompanionSavedActorPosition>>;
+  readonly shortcut?: CompanionShortcutPrefs;
   readonly enabled: boolean;
 }
 
@@ -207,11 +214,20 @@ function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
   }
   const displayId = isFiniteNumber(record.displayId) ? Math.trunc(record.displayId) : undefined;
   const actorPositions = parseCompanionActorPositions(record.actorPositions);
+  let shortcut: CompanionShortcutPrefs | undefined;
+  const rawShortcut = record.shortcut;
+  if (typeof rawShortcut === "object" && rawShortcut !== null && !Array.isArray(rawShortcut)) {
+    const sc = rawShortcut as Record<string, unknown>;
+    if (typeof sc.enabled === "boolean" && isValidCompanionShortcutAccelerator(sc.accelerator)) {
+      shortcut = { enabled: sc.enabled, accelerator: sc.accelerator.trim() };
+    }
+  }
   return {
     enabled,
     ...(chatSize ? { chatSize } : {}),
     ...(displayId !== undefined ? { displayId } : {}),
     ...(actorPositions ? { actorPositions } : {}),
+    ...(shortcut ? { shortcut } : {}),
   };
 }
 

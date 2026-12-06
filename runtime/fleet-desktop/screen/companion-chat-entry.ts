@@ -71,7 +71,7 @@ export interface CompanionChatBridgeClient {
   readonly bootstrap: CompanionChatBootstrapData;
   readonly companion: {
     closeChat(): Promise<{ readonly ok: true }>;
-    readonly openMainWindow?: (args?: { readonly commodoreId?: string | null }) => Promise<{ readonly ok: true }>;
+    readonly openMainWindow?: (args?: { readonly commodoreId?: string | null; readonly objectiveId?: string | null }) => Promise<{ readonly ok: true }>;
     readonly openExternal?: (args: { readonly url: string }) => Promise<unknown>;
     readonly selectCommodore?: (args: { readonly commodoreId: string; readonly displayLabel?: string | null }) => Promise<unknown>;
   };
@@ -338,7 +338,7 @@ export function resolveCompanionChatBridge(
   }
 
   const openMainWindowFn = typeof rawCompanion.openMainWindow === "function"
-    ? (rawCompanion.openMainWindow as (args?: { readonly commodoreId?: string | null }) => Promise<{ readonly ok: true }>)
+    ? (rawCompanion.openMainWindow as (args?: { readonly commodoreId?: string | null; readonly objectiveId?: string | null }) => Promise<{ readonly ok: true }>)
     : undefined;
 
   const openExternalFn = typeof rawCompanion.openExternal === "function"
@@ -870,8 +870,11 @@ export function mountDesktopCompanionChat(
   };
 
   const openMainWindow = typeof bridge.companion.openMainWindow === "function"
-    ? (commodoreId: string | null): void => {
-        void bridge.companion.openMainWindow?.(commodoreId ? { commodoreId } : {}).catch(() => undefined);
+    ? (commodoreId: string | null, objectiveId?: string | null): void => {
+        const args: { commodoreId?: string; objectiveId?: string } = {};
+        if (commodoreId) args.commodoreId = commodoreId;
+        if (objectiveId) args.objectiveId = objectiveId;
+        void bridge.companion.openMainWindow?.(args).catch(() => undefined);
       }
     : null;
 

@@ -6,6 +6,8 @@ export type {
   ConnectionSlot,
   ConnectionStatus,
   DesktopCompanionControls,
+  DesktopCompanionShortcutState,
+  DesktopCompanionShortcutStatus,
   DevicePreferences,
   DeviceStorage,
   FontSlot,

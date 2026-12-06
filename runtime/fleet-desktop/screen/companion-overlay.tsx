@@ -78,6 +78,7 @@ export interface CompanionOverlayBridgeApi {
     readonly companionCommodoreGiftsChanged?: ((listener: (payload: { readonly commodoreGifts: WorldCommodoreGifts }) => void) => () => void) | undefined;
     readonly companionAppearanceInvalidated?: ((listener: (payload: { readonly kind: CompanionAppearanceInvalidationKind }) => void) => () => void) | undefined;
     readonly companionPointerChanged?: ((listener: (payload: CompanionPointerChangedPayload) => void) => () => void) | undefined;
+    readonly companionSummonRequested?: ((listener: (payload: { readonly lastCommodoreId: string | null }) => void) => () => void) | undefined;
   };
 }
 
@@ -187,6 +188,37 @@ export function mountCompanionOverlayDocument(
   // 초기 상태는 빈 영역 클릭 통과(passthrough: true)로 동기화한다.
   void bridge.companion.setPointerPassthrough({ passthrough: true }).catch(() => {});
 
+  let runtimeRef: Companion3dRuntimeHandle | null = null;
+  let summonRetryTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const tryFulfillSummon = (lastCommodoreId: string | null, remainingRetries: number): void => {
+    if (summonRetryTimer !== null) {
+      clearTimeout(summonRetryTimer);
+      summonRetryTimer = null;
+    }
+    const entries = runtimeRef?.getPerfStats().actors ?? [];
+    if (entries.length === 0) {
+      if (remainingRetries > 0) {
+        summonRetryTimer = setTimeout(() => {
+          summonRetryTimer = null;
+          tryFulfillSummon(lastCommodoreId, remainingRetries - 1);
+        }, 80);
+      }
+      return;
+    }
+    const chosen =
+      entries.find((actor) => actor.askCount > 0)
+      ?? entries.find((actor) => actor.needsAttention)
+      ?? (lastCommodoreId ? entries.find((actor) => actor.commodoreId === lastCommodoreId) : undefined)
+      ?? entries[0];
+    if (!chosen) return;
+    void bridge.companion.selectCommodore({
+      commodoreId: chosen.commodoreId,
+      anchor: { x: Math.round(chosen.hitX), y: Math.round(chosen.hitY) },
+      displayLabel: chosen.name,
+    }).catch(() => {});
+  };
+
   const mount = mountCompanionOverlay(
     rootEl,
     {
@@ -203,7 +235,10 @@ export function mountCompanionOverlayDocument(
       transport,
       initialRoamDelayMs: options.initialRoamDelayMs,
       roamConfig: options.roamConfig,
-      onRuntimeReady: options.onRuntimeReady,
+      onRuntimeReady: (runtime) => {
+        runtimeRef = runtime;
+        options.onRuntimeReady?.(runtime);
+      },
       callbacks: {
         onPointerPassthroughChange(passthrough) {
           void bridge.companion.setPointerPassthrough({ passthrough }).catch(() => {});
@@ -322,6 +357,17 @@ export function mountCompanionOverlayDocument(
     );
   }
 
+  if (typeof bridge.on.companionSummonRequested === "function") {
+    cleanups.push(
+      bridge.on.companionSummonRequested((payload) => {
+        const lastId = isRecord(payload) && typeof payload.lastCommodoreId === "string"
+          ? payload.lastCommodoreId
+          : null;
+        tryFulfillSummon(lastId, 18);
+      }),
+    );
+  }
+
   let disposed = false;
 
   return {
@@ -329,12 +375,16 @@ export function mountCompanionOverlayDocument(
     dispose() {
       if (disposed) return;
       disposed = true;
+      if (summonRetryTimer !== null) {
+        clearTimeout(summonRetryTimer);
+        summonRetryTimer = null;
+      }
+      runtimeRef = null;
       for (const off of cleanups) {
         try { off(); } catch { /* ignore */ }
       }
       cleanups.length = 0;
       mount.unmount();
-      void bridge.companion.setPointerPassthrough({ passthrough: true }).catch(() => {});
     },
   };
 }

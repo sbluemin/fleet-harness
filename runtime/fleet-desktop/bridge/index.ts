@@ -122,6 +122,7 @@ export interface DesktopBootstrapData {
   };
   readonly companion: {
     readonly enabled: boolean;
+    readonly shortcut?: import("./companion.js").CompanionShortcutState;
   };
   readonly popupLayer: {
     readonly mode: "same-document" | "view-pool" | "child-window";
@@ -273,7 +274,8 @@ type NonMainEventTopic =
   | "companion.localeChanged"
   | "companion.commodoreGiftsChanged"
   | "companion.appearanceInvalidated"
-  | "companion.pointerChanged";
+  | "companion.pointerChanged"
+  | "companion.summonRequested";
 
 type MainDomainClientMethods<TCatalog extends BridgeActionCatalog> = {
   readonly [M in keyof TCatalog as TCatalog[M]["name"] extends NonMainActionName ? never : M]:

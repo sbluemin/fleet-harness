@@ -26,7 +26,7 @@ import {
   createCompanionCommodoreSource,
   type CompanionCommodoreSource,
 } from "./companion-commodore-source.js";
-import { getCompanionT } from "./i18n.js";
+import { getCompanionT, resolveCompanionLocale } from "./i18n.js";
 
 const OVERLAY_MARKER_EDGE_MARGIN_PX = 8;
 const OVERLAY_MARKER_EDGE_ALIGN_ZONE_PX = 76;
@@ -35,6 +35,8 @@ const OVERLAY_MARKER_HEAD_ANCHOR_OFFSET_PX = 14;
 const OVERLAY_MARKER_TOP_FLIP_ZONE_PX = 54;
 const OVERLAY_MARKER_TOP_FLIP_RATIO_ZONE = 0.07;
 const OVERLAY_MARKER_BELOW_ACTOR_OFFSET_PX = 48;
+const OVERLAY_MARKER_ABOVE_MIN_TOP_PX = 26;
+const OVERLAY_MARKER_BELOW_BOTTOM_RESERVE_PX = 28;
 
 export interface CompanionOverlayMarkerLayout {
   readonly edgeX: "left" | "center" | "right";
@@ -76,10 +78,10 @@ export function computeOverlayMarkerLayout(
 
   const verticalStyle: CSSProperties = edgeY === "below"
     ? {
-        top: `clamp(${OVERLAY_MARKER_EDGE_MARGIN_PX}px, calc(${clampedYRatio * 100}% + ${OVERLAY_MARKER_BELOW_ACTOR_OFFSET_PX}px), calc(100% - ${OVERLAY_MARKER_EDGE_MARGIN_PX}px))`,
+        top: `clamp(${OVERLAY_MARKER_EDGE_MARGIN_PX}px, calc(${clampedYRatio * 100}% + ${OVERLAY_MARKER_BELOW_ACTOR_OFFSET_PX}px), calc(100% - ${OVERLAY_MARKER_BELOW_BOTTOM_RESERVE_PX}px))`,
       }
     : {
-        top: `min(calc(100% - ${OVERLAY_MARKER_EDGE_MARGIN_PX}px), ${clampedYRatio * 100}%)`,
+        top: `clamp(${OVERLAY_MARKER_ABOVE_MIN_TOP_PX}px, ${clampedYRatio * 100}%, calc(100% - ${OVERLAY_MARKER_EDGE_MARGIN_PX}px))`,
       };
 
   return {
@@ -360,9 +362,18 @@ export function CompanionOverlayStage({
         aria-label={t("companion.overlay.canvasAria")}
       />
       {visible && overlayMarkers.length > 0 && (
-        <div className="companion-overlay-markers" aria-hidden="true">
+        <div className="companion-overlay-markers">
           {overlayMarkers.map((marker) => {
             const layout = computeOverlayMarkerLayout(marker, workArea);
+            const attentionKind = marker.attentionKind
+              ?? (marker.needsAttention ? (marker.askCount > 0 ? "ask" : "objective") : null);
+            const badgeSymbol = attentionKind === "ask" ? "?" : "!";
+            const isKo = resolveCompanionLocale(locale) === "ko";
+            const badgeAriaLabel = attentionKind === "ask"
+              ? (isKo ? `${marker.name}: 질문 답변 대기` : `${marker.name}: Question waiting for reply`)
+              : attentionKind === "objective"
+                ? (isKo ? `${marker.name}: 목표 확인 대기` : `${marker.name}: Objective awaiting review`)
+                : undefined;
             return (
               <div
                 key={marker.commodoreId}
@@ -376,16 +387,20 @@ export function CompanionOverlayStage({
                   <span
                     className="companion-overlay-nametag"
                     data-companion-nametag={marker.commodoreId}
+                    aria-hidden="true"
                   >
                     {marker.name}
                   </span>
                 )}
-                {marker.needsAttention && (
+                {attentionKind !== null && (
                   <span
                     className="companion-overlay-attention-badge"
                     data-companion-attention-badge={marker.commodoreId}
+                    data-attention-kind={attentionKind}
+                    role="img"
+                    aria-label={badgeAriaLabel}
                   >
-                    !
+                    {badgeSymbol}
                   </span>
                 )}
               </div>

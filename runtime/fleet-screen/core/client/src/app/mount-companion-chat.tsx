@@ -3,14 +3,23 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
+  type ComponentProps,
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { bindConsoleAreaElement, bindConsoleAreaPopupRoot } from "@fleet-console/ui/console-area";
 import { setPopupLayerFallbackWarning } from "@fleet-console/ui/popup-layer";
+import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import {
+  missionTitle,
+  PERSON_HOLD_TARGETS,
+  type Objective,
+  type ObjectiveCriterionProposal,
+} from "@fleet-console/protocol/features/objectives/shared/types";
 import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
 
 import "../styles/theme.css";
@@ -21,7 +30,7 @@ import "../../../../features/objectives/client/objectives.css";
 import "./companion-chat.css";
 
 import type { DeviceStorage, ScreenHandle, ScreenSlots, ServerEventStream } from "../../../../slots/index.js";
-import { installCommodoreBoard, readTheater, subscribeObjective } from "../../../../features/commodore/client/board.js";
+import { installCommodoreBoard, subscribeObjective } from "../../../../features/commodore/client/board.js";
 import { CommodoreAvatar } from "../../../../features/commodore/client/commodore-avatar.js";
 import { errorWord } from "../../../../features/commodore/client/commodore-chat.js";
 import { CommodoreChatPane } from "../../../../features/commodore/client/commodore-chat-pane.js";
@@ -48,14 +57,29 @@ import {
 } from "../../../../features/commodore/client/commodore-state.js";
 import type { CommodoreClientDeps } from "../../../../features/commodore/client/deps.js";
 import { getT as getCommodoreT } from "../../../../features/commodore/client/i18n/index.js";
+import { useCommodoreOpenUIPort } from "../../../../features/commodore/client/openui-ports.js";
 import type { CommodoreClientHost, CommodoreClientSnapshot } from "../../../../features/commodore/shared/contracts/client.js";
+import { deriveObjectiveSignal } from "../../../../features/companion/client/companion-commodore-source.js";
 import {
   commodoreBoard as objectivesCommodoreBoard,
   installCommodoreHost,
 } from "../../../../features/objectives/client/board-commodore.js";
 import type { ObjectivesClientDeps } from "../../../../features/objectives/client/deps.js";
 import { ObjectiveLinkOpenProvider } from "../../../../features/objectives/client/link-text.js";
-import { installObjectiveState } from "../../../../features/objectives/client/objectives-state.js";
+import {
+  applyObjectiveResponse,
+  findAnyObjective,
+  finishedObjectives,
+  installObjectiveState,
+  loadFinishedObjectives,
+  loadObjective,
+  objectivesApi,
+  post,
+  readBoard,
+  returnPersonHold,
+  subscribeObjectiveOrFinished,
+  useObjectiveBoard,
+} from "../../../../features/objectives/client/objectives-state.js";
 import type { CommodoreBoardClient } from "../../../../features/objectives/shared/commodore-board-client.js";
 import {
   formatCommodoreStatusLabel,
@@ -67,6 +91,7 @@ import {
   AgentDecisionCard,
   AgentLedger,
 } from "../../../../features/execution/client/agent/index.js";
+import { OpenUIHttpsContext } from "../../../../features/execution/client/agent/openui-boundary.js";
 import {
   closeConversationSurface,
   getConversationSurface,
@@ -107,7 +132,7 @@ export interface CompanionChatOptions {
   readonly initialTheme?: CompanionChatTheme;
   readonly initialLocale?: string;
   readonly onClose: () => void;
-  readonly onOpenMainWindow?: ((commodoreId: string | null) => void) | null;
+  readonly onOpenMainWindow?: ((commodoreId: string | null, objectiveId?: string | null) => void) | null;
   readonly onSelectCommodore?: ((commodoreId: string, displayLabel: string | null) => void) | null;
 }
 
@@ -125,6 +150,8 @@ interface CompanionUiSnapshot {
   readonly theme: CompanionChatTheme;
   readonly locale: CompanionChatLocale;
   readonly connection: "connecting" | "live" | "offline";
+  readonly objectiveDrawerOpen: boolean;
+  readonly selectedObjectiveId: string | null;
 }
 
 interface CompanionUiStore {
@@ -134,6 +161,9 @@ interface CompanionUiStore {
   setTheme(theme: CompanionChatTheme): void;
   setLocale(locale: string): void;
   setConnection(next: "connecting" | "live" | "offline"): void;
+  openObjectiveDrawer(objectiveId?: string | null): void;
+  closeObjectiveDrawer(): void;
+  toggleObjectiveDrawer(): void;
 }
 
 const COMMODORE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
@@ -168,6 +198,8 @@ function createCompanionUiStore(initial: {
     theme: initial.theme,
     locale: initial.locale,
     connection: "connecting",
+    objectiveDrawerOpen: false,
+    selectedObjectiveId: null,
   };
   const listeners = new Set<() => void>();
   const emit = (): void => {
@@ -186,11 +218,16 @@ function createCompanionUiStore(initial: {
       const nextLabel = normalizeDisplayLabel(next.displayLabel);
       // Every open selection bumps selectionNonce so re-clicking the same commodore still focuses the composer.
       const nextNonce = nextOpen ? snapshot.selectionNonce + 1 : snapshot.selectionNonce;
+      const commodoreChanged = snapshot.commodoreId !== nextId || !nextOpen;
+      const nextDrawerOpen = commodoreChanged ? false : snapshot.objectiveDrawerOpen;
+      const nextSelectedObjectiveId = commodoreChanged ? null : snapshot.selectedObjectiveId;
       if (
         snapshot.open === nextOpen
         && snapshot.commodoreId === nextId
         && snapshot.displayLabel === nextLabel
         && snapshot.selectionNonce === nextNonce
+        && snapshot.objectiveDrawerOpen === nextDrawerOpen
+        && snapshot.selectedObjectiveId === nextSelectedObjectiveId
       ) {
         return;
       }
@@ -200,6 +237,8 @@ function createCompanionUiStore(initial: {
         commodoreId: nextId,
         displayLabel: nextLabel,
         selectionNonce: nextNonce,
+        objectiveDrawerOpen: nextDrawerOpen,
+        selectedObjectiveId: nextSelectedObjectiveId,
       };
       emit();
     },
@@ -217,6 +256,40 @@ function createCompanionUiStore(initial: {
     setConnection(connection) {
       if (snapshot.connection === connection) return;
       snapshot = { ...snapshot, connection };
+      emit();
+    },
+    openObjectiveDrawer(objectiveId) {
+      const normalized = typeof objectiveId === "string" && objectiveId.trim().length > 0 ? objectiveId.trim() : null;
+      if (snapshot.objectiveDrawerOpen && snapshot.selectedObjectiveId === normalized) return;
+      snapshot = {
+        ...snapshot,
+        objectiveDrawerOpen: true,
+        selectedObjectiveId: normalized,
+      };
+      emit();
+    },
+    closeObjectiveDrawer() {
+      if (!snapshot.objectiveDrawerOpen && snapshot.selectedObjectiveId === null) return;
+      snapshot = {
+        ...snapshot,
+        objectiveDrawerOpen: false,
+        selectedObjectiveId: null,
+      };
+      emit();
+    },
+    toggleObjectiveDrawer() {
+      if (snapshot.objectiveDrawerOpen) {
+        snapshot = {
+          ...snapshot,
+          objectiveDrawerOpen: false,
+          selectedObjectiveId: null,
+        };
+      } else {
+        snapshot = {
+          ...snapshot,
+          objectiveDrawerOpen: true,
+        };
+      }
       emit();
     },
   };
@@ -444,6 +517,40 @@ function companionStrings(locale: CompanionChatLocale) {
     return {
       closeLabel: "대화 닫기",
       openConsoleLabel: "콘솔 열기",
+      objectivesLabel: "목표",
+      objectivesDrawerLabel: "목표 현황",
+      objectivesBackLabel: "목록",
+      objectivesCloseLabel: "목표 닫기",
+      objectivesEmpty: "진행 중인 목표가 아직 없어요.",
+      objectivesLoading: "목표를 불러오는 중…",
+      objectivesNotFound: "목표를 찾을 수 없어요.",
+      objectivesOpenInConsole: "콘솔에서 열기",
+      objectivesCompletedHeading: "완료됨",
+      objectivesMissionsHeading: "임무",
+      objectivesCriteriaHeading: "달성 기준",
+      objectivesProposalsHeading: "기준 제안",
+      objectivesReviewHeading: "검토 대기",
+      objectivesResultsHeading: "결과 · PR",
+      objectivesApprove: "승인",
+      objectivesReject: "거절",
+      objectivesApproveAll: "모두 승인",
+      objectivesComplete: "완료 승인",
+      objectivesGiveBack: "사령관에게 돌려주기",
+      objectivesReviewBlocked: "기준 제안을 먼저 처리하세요.",
+      objectivesStatusCriteria: (count: number) => `기준 제안 ${count}`,
+      objectivesStatusReview: "검토 대기",
+      objectivesStatusHandoff: "인계 대기",
+      objectivesStatusAttention: "확인 필요",
+      objectivesStatusActive: "진행 중",
+      objectivesStatusDone: "완료",
+      objectivesStatusDraft: "시작 전",
+      objectivesMissionSummary: (done: number, total: number) => `임무 ${done}/${total}`,
+      objectivesCriteriaSummary: (met: number, total: number) => `기준 ${met}/${total}`,
+      objectivesResultSummary: (count: number) => `결과 ${count}`,
+      objectivesProposalKind: (kind: ObjectiveCriterionProposal["kind"]) => (
+        kind === "add" ? "추가" : kind === "revise" ? "수정" : kind === "retire" ? "제거" : "재확인"
+      ),
+      objectivesActionFailed: "요청을 처리하지 못했어요.",
       switchCommodoreLabel: "사령관 전환",
       otherAttentionLabel: (count: number) => `확인 대기 사령관 ${count}명`,
       waitingTitle: "사령관을 선택하세요",
@@ -463,6 +570,40 @@ function companionStrings(locale: CompanionChatLocale) {
   return {
     closeLabel: "Close chat",
     openConsoleLabel: "Open Console",
+    objectivesLabel: "Goals",
+    objectivesDrawerLabel: "Objectives",
+    objectivesBackLabel: "List",
+    objectivesCloseLabel: "Close goals",
+    objectivesEmpty: "No objectives yet.",
+    objectivesLoading: "Loading objective…",
+    objectivesNotFound: "Objective not found.",
+    objectivesOpenInConsole: "Open in Console",
+    objectivesCompletedHeading: "Completed",
+    objectivesMissionsHeading: "Missions",
+    objectivesCriteriaHeading: "Criteria",
+    objectivesProposalsHeading: "Criteria proposals",
+    objectivesReviewHeading: "Ready for review",
+    objectivesResultsHeading: "Results & PRs",
+    objectivesApprove: "Approve",
+    objectivesReject: "Reject",
+    objectivesApproveAll: "Approve all",
+    objectivesComplete: "Complete",
+    objectivesGiveBack: "Give back",
+    objectivesReviewBlocked: "Resolve criteria proposals first.",
+    objectivesStatusCriteria: (count: number) => `${count} criteria`,
+    objectivesStatusReview: "Review",
+    objectivesStatusHandoff: "Handoff",
+    objectivesStatusAttention: "Needs input",
+    objectivesStatusActive: "Active",
+    objectivesStatusDone: "Done",
+    objectivesStatusDraft: "Draft",
+    objectivesMissionSummary: (done: number, total: number) => `${done}/${total} missions`,
+    objectivesCriteriaSummary: (met: number, total: number) => `${met}/${total} criteria`,
+    objectivesResultSummary: (count: number) => `${count} result${count === 1 ? "" : "s"}`,
+    objectivesProposalKind: (kind: ObjectiveCriterionProposal["kind"]) => (
+      kind === "add" ? "Add" : kind === "revise" ? "Revise" : kind === "retire" ? "Retire" : "Recheck"
+    ),
+    objectivesActionFailed: "Could not complete action.",
     switchCommodoreLabel: "Switch Commodore",
     otherAttentionLabel: (count: number) => `${count} other Commodore${count === 1 ? "" : "s"} needing attention`,
     waitingTitle: "Select a Commodore",
@@ -515,16 +656,13 @@ function buildSwitcherItems(locale: CompanionChatLocale): readonly SwitcherCommo
     const view = readCommodore(row.commodoreId).view;
     const run = view?.run ?? row.run;
     const openAsksCount = openAsks(row.commodoreId).length;
-    const board = readTheater(row.commodoreId);
-    const hasObjectiveAttention = board.objectives.some(
-      (obj) => !obj.removed && (obj.inboxHolds.length > 0 || (!obj.done && (obj.awaitingReview || obj.awaitingHandoff))),
-    );
-    const hasActiveObjective = board.objectives.some((obj) => obj.running);
+    const objectiveSignal = deriveObjectiveSignal(readBoard(row.commodoreId).objectives);
     const resolved = resolveCommodoreStatus({
       run,
       openAsksCount,
-      hasActiveObjective,
-      hasObjectiveAttention,
+      hasActiveObjective: objectiveSignal.hasActiveObjective,
+      hasObjectiveAttention: objectiveSignal.hasObjectiveAttention,
+      objectiveWorkStep: objectiveSignal.objectiveWorkStep,
     });
     let statusText = formatCommodoreStatusLabel(resolved, locale);
     let statusTone: "idle" | "live" | "warn" | "error" = "idle";
@@ -733,6 +871,544 @@ function CompanionCommodoreSwitcher({
   );
 }
 
+function CompanionDecisionCard(props: ComponentProps<typeof AgentDecisionCard>) {
+  const commodoreId = props.commodoreId;
+  // commodore-person-inbox's DecisionCard header already renders "Open objective" when the ask's
+  // objective is present on the board or finished list. Strip the duplicate inner decision.open button.
+  const hasHeaderOpenButton = Boolean(
+    props.decision.open
+    && commodoreId
+    && (() => {
+      const ask = openAsks(commodoreId).find((candidate) => candidate.id === props.decision.id);
+      if (!ask?.objectiveId) return false;
+      if (readBoard(commodoreId).objectives.some((obj) => obj.id === ask.objectiveId)) return true;
+      return finishedObjectives(commodoreId).some((obj) => obj.id === ask.objectiveId);
+    })(),
+  );
+  const decision = hasHeaderOpenButton ? { ...props.decision, open: undefined } : props.decision;
+  return <AgentDecisionCard {...props} decision={decision} />;
+}
+
+interface ObjectiveBadgeMeta {
+  readonly label: string;
+  readonly tone: "warn" | "live" | "good" | "idle";
+  readonly priority: number;
+}
+
+function objectiveBadgeMeta(
+  objective: Objective,
+  strings: ReturnType<typeof companionStrings>,
+): ObjectiveBadgeMeta {
+  const hasHold = Array.isArray(objective.personHolds)
+    && PERSON_HOLD_TARGETS.some((target) => livePersonHold(objective, target) !== null);
+  const proposalsCount = Array.isArray(objective.criteriaProposals) ? objective.criteriaProposals.length : 0;
+  if (!objective.done && proposalsCount > 0) {
+    return { label: strings.objectivesStatusCriteria(proposalsCount), tone: "warn", priority: 0 };
+  }
+  if (!objective.done && objective.awaitingReview) {
+    return { label: strings.objectivesStatusReview, tone: "warn", priority: 1 };
+  }
+  if (!objective.done && objective.awaitingHandoff) {
+    return { label: strings.objectivesStatusHandoff, tone: "warn", priority: 2 };
+  }
+  if (hasHold) {
+    return { label: strings.objectivesStatusAttention, tone: "warn", priority: 3 };
+  }
+  if (!objective.done && objective.stoppedAt === null && (objective.commenced || objective.commander?.started)) {
+    return { label: strings.objectivesStatusActive, tone: "live", priority: 4 };
+  }
+  if (objective.done) {
+    return { label: strings.objectivesStatusDone, tone: "good", priority: 6 };
+  }
+  return { label: strings.objectivesStatusDraft, tone: "idle", priority: 5 };
+}
+
+async function runCompanionObjectivePost(
+  objectiveId: string,
+  locale: CompanionChatLocale,
+  path: string,
+  body: Record<string, unknown>,
+): Promise<void> {
+  const api = objectivesApi();
+  if (!api) throw new Error("objectives_unavailable");
+  const result = await post<{ objective?: Objective }>(api, path, { objectiveId, language: locale, ...body });
+  if (result?.objective) applyObjectiveResponse(result.objective);
+}
+
+function CompanionObjectiveDetail({
+  commodoreId,
+  objectiveId,
+  locale,
+  openExternal,
+  onBack,
+  onClose,
+  onOpenMainWindow,
+}: {
+  readonly commodoreId: string;
+  readonly objectiveId: string;
+  readonly locale: CompanionChatLocale;
+  readonly openExternal: (url: string) => void;
+  readonly onBack: () => void;
+  readonly onClose: () => void;
+  readonly onOpenMainWindow?: ((commodoreId: string | null, objectiveId?: string | null) => void) | null;
+}) {
+  const strings = companionStrings(locale);
+  const readObj = useCallback(() => findAnyObjective(objectiveId), [objectiveId]);
+  const objective = useSyncExternalStore(subscribeObjectiveOrFinished, readObj, readObj);
+  const [loading, setLoading] = useState(objective === null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setError(null);
+    if (findAnyObjective(objectiveId)) {
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    void loadObjective(objectiveId)
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [objectiveId]);
+
+  const guarded = useCallback((work: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    void work()
+      .catch(() => setError(strings.objectivesActionFailed))
+      .finally(() => setBusy(false));
+  }, [busy, strings.objectivesActionFailed]);
+
+  if (!objective) {
+    return (
+      <div className="companion-objective-drawer-body">
+        <div className="companion-objective-subhead">
+          <button type="button" className="companion-objective-nav-btn" onClick={onBack}>
+            ← {strings.objectivesBackLabel}
+          </button>
+          <button
+            type="button"
+            className="companion-chat-head-btn is-close"
+            aria-label={strings.objectivesCloseLabel}
+            title={strings.objectivesCloseLabel}
+            onClick={onClose}
+          >
+            ×
+          </button>
+        </div>
+        <p className="companion-objective-empty">
+          {loading ? strings.objectivesLoading : strings.objectivesNotFound}
+        </p>
+      </div>
+    );
+  }
+
+  const badge = objectiveBadgeMeta(objective, strings);
+  const proposals = !objective.done && Array.isArray(objective.criteriaProposals) ? objective.criteriaProposals : [];
+  const hasCriteriaHold = livePersonHold(objective, "criteria") !== null;
+  const hasReviewHold = livePersonHold(objective, "review") !== null;
+  const reviewBlocked = proposals.length > 0;
+  const missions = Array.isArray(objective.missions) ? objective.missions : [];
+  const criteria = Array.isArray(objective.criteria) ? objective.criteria : [];
+  const results = Array.isArray(objective.results) ? objective.results : [];
+  const memberRoleById = new Map((objective.members ?? []).map((member) => [member.id, member.role]));
+
+  return (
+    <div className="companion-objective-drawer-body" data-companion-objective-detail={objective.id}>
+      <div className="companion-objective-subhead">
+        <button
+          type="button"
+          className="companion-objective-nav-btn"
+          data-companion-objective-back="true"
+          onClick={onBack}
+        >
+          ← {strings.objectivesBackLabel}
+        </button>
+        <div className="companion-objective-subhead-actions">
+          {onOpenMainWindow ? (
+            <button
+              type="button"
+              className="companion-objective-nav-btn"
+              data-companion-objective-open-console="true"
+              onClick={() => onOpenMainWindow(objective.commodoreId || commodoreId, objective.id)}
+            >
+              {strings.objectivesOpenInConsole}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="companion-chat-head-btn is-close"
+            aria-label={strings.objectivesCloseLabel}
+            title={strings.objectivesCloseLabel}
+            onClick={onClose}
+          >
+            ×
+          </button>
+        </div>
+      </div>
+
+      <div className="companion-objective-detail-scroll">
+        <div className="companion-objective-detail-head">
+          <h2 className="companion-objective-detail-title">{objective.title}</h2>
+          <span className="companion-objective-badge" data-tone={badge.tone}>{badge.label}</span>
+        </div>
+
+        {error ? (
+          <p className="companion-objective-error" role="alert">{error}</p>
+        ) : null}
+
+        {proposals.length > 0 ? (
+          <section className="companion-objective-section" data-companion-objective-proposals="true">
+            <div className="companion-objective-section-head">
+              <h3 className="companion-objective-section-title">{strings.objectivesProposalsHeading}</h3>
+              {proposals.length > 1 ? (
+                <button
+                  type="button"
+                  className="companion-objective-btn is-primary"
+                  data-companion-proposal-approve-all="true"
+                  disabled={busy}
+                  onClick={() => guarded(() => runCompanionObjectivePost(objective.id, locale, "/criterion/approve-all", {}))}
+                >
+                  {strings.objectivesApproveAll}
+                </button>
+              ) : null}
+            </div>
+            <div className="companion-objective-proposals">
+              {proposals.map((proposal) => {
+                const target = proposal.target
+                  ? criteria.find((criterion) => criterion.id === proposal.target) ?? null
+                  : null;
+                const displayText = proposal.kind === "retire" || proposal.kind === "recheck"
+                  ? (target?.text ?? proposal.text ?? "")
+                  : (proposal.text ?? target?.text ?? "");
+                return (
+                  <div key={proposal.id} className="companion-objective-proposal-card" data-proposal-id={proposal.id}>
+                    <div className="companion-objective-proposal-meta">
+                      <span className="companion-objective-proposal-kind">{strings.objectivesProposalKind(proposal.kind)}</span>
+                    </div>
+                    {proposal.kind === "revise" && target ? (
+                      <p className="companion-objective-proposal-del"><del>{target.text}</del></p>
+                    ) : null}
+                    <p className="companion-objective-proposal-text">{displayText}</p>
+                    {proposal.reason ? (
+                      <p className="companion-objective-proposal-reason">{proposal.reason}</p>
+                    ) : null}
+                    <div className="companion-objective-btn-row">
+                      <button
+                        type="button"
+                        className="companion-objective-btn is-primary"
+                        data-companion-proposal-approve={proposal.id}
+                        disabled={busy}
+                        onClick={() => guarded(() => runCompanionObjectivePost(objective.id, locale, "/criterion/approve", { proposalId: proposal.id }))}
+                      >
+                        {strings.objectivesApprove}
+                      </button>
+                      <button
+                        type="button"
+                        className="companion-objective-btn"
+                        data-companion-proposal-reject={proposal.id}
+                        disabled={busy}
+                        onClick={() => guarded(() => runCompanionObjectivePost(objective.id, locale, "/criterion/reject", { proposalId: proposal.id }))}
+                      >
+                        {strings.objectivesReject}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            {hasCriteriaHold ? (
+              <div className="companion-objective-btn-row">
+                <button
+                  type="button"
+                  className="companion-objective-btn"
+                  disabled={busy}
+                  onClick={() => guarded(() => returnPersonHold(objective.id, "criteria"))}
+                >
+                  {strings.objectivesGiveBack}
+                </button>
+              </div>
+            ) : null}
+          </section>
+        ) : null}
+
+        {!objective.done && objective.awaitingReview ? (
+          <section className="companion-objective-section" data-companion-objective-review="true">
+            <h3 className="companion-objective-section-title">{strings.objectivesReviewHeading}</h3>
+            {reviewBlocked ? (
+              <p className="companion-objective-note">{strings.objectivesReviewBlocked}</p>
+            ) : null}
+            <div className="companion-objective-btn-row">
+              <button
+                type="button"
+                className="companion-objective-btn is-primary"
+                data-companion-objective-complete="true"
+                disabled={busy || reviewBlocked}
+                onClick={() => guarded(() => runCompanionObjectivePost(objective.id, locale, "/objective/complete", {}))}
+              >
+                {strings.objectivesComplete}
+              </button>
+              {hasReviewHold ? (
+                <button
+                  type="button"
+                  className="companion-objective-btn"
+                  disabled={busy}
+                  onClick={() => guarded(() => returnPersonHold(objective.id, "review"))}
+                >
+                  {strings.objectivesGiveBack}
+                </button>
+              ) : null}
+            </div>
+          </section>
+        ) : null}
+
+        {results.length > 0 ? (
+          <section className="companion-objective-section" data-companion-objective-results="true">
+            <h3 className="companion-objective-section-title">{strings.objectivesResultsHeading}</h3>
+            <div className="companion-objective-results">
+              {results.map((result) => {
+                if (result.kind === "pr") {
+                  const prTitle = result.label || result.observation.title || `${result.owner}/${result.repo}#${result.number}`;
+                  const prState = result.observation.state;
+                  return (
+                    <button
+                      key={result.id}
+                      type="button"
+                      className="companion-objective-result-link"
+                      data-companion-result-link="true"
+                      onClick={() => {
+                        const safe = parseExternalHttpUrl(result.url);
+                        if (safe) openExternal(safe);
+                      }}
+                    >
+                      <span className="companion-objective-result-tag">PR #{result.number}</span>
+                      <span className="companion-objective-result-label">{prTitle}</span>
+                      {prState === "open" || prState === "merged" || prState === "closed" ? (
+                        <span className="companion-objective-result-state" data-state={prState}>{prState}</span>
+                      ) : null}
+                    </button>
+                  );
+                }
+                if (result.kind === "artifact") {
+                  return (
+                    <button
+                      key={result.id}
+                      type="button"
+                      className="companion-objective-result-link"
+                      data-companion-result-link="true"
+                      onClick={() => {
+                        const safe = parseExternalHttpUrl(result.url);
+                        if (safe) openExternal(safe);
+                      }}
+                    >
+                      <span className="companion-objective-result-label">{result.label || result.url}</span>
+                    </button>
+                  );
+                }
+                return (
+                  <div key={result.id} className="companion-objective-result-static">
+                    <span className="companion-objective-result-label">{result.label || result.name}</span>
+                    {result.note ? <span className="companion-objective-result-note">{result.note}</span> : null}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        ) : null}
+
+        {missions.length > 0 ? (
+          <section className="companion-objective-section" data-companion-objective-missions="true">
+            <h3 className="companion-objective-section-title">
+              {strings.objectivesMissionsHeading} ({missions.filter((m) => m.done).length}/{missions.length})
+            </h3>
+            <ul className="companion-objective-list">
+              {missions.map((mission) => {
+                const role = mission.member ? memberRoleById.get(mission.member) : null;
+                return (
+                  <li key={mission.id} className={`companion-objective-check-row${mission.done ? " is-done" : ""}`}>
+                    <span className="companion-objective-check-mark" aria-hidden="true">
+                      {mission.done ? "✓" : "○"}
+                    </span>
+                    <span className="companion-objective-check-text">{missionTitle(mission)}</span>
+                    {role ? <span className="companion-objective-check-meta">{role}</span> : null}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        ) : null}
+
+        {criteria.length > 0 ? (
+          <section className="companion-objective-section" data-companion-objective-criteria="true">
+            <h3 className="companion-objective-section-title">
+              {strings.objectivesCriteriaHeading} ({criteria.filter((c) => Boolean(c.met)).length}/{criteria.length})
+            </h3>
+            <ul className="companion-objective-list">
+              {criteria.map((criterion) => (
+                <li key={criterion.id} className={`companion-objective-check-row${criterion.met ? " is-done" : ""}`}>
+                  <span className="companion-objective-check-mark" aria-hidden="true">
+                    {criterion.met ? "✓" : "○"}
+                  </span>
+                  <span className="companion-objective-check-text">{criterion.text}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function CompanionObjectiveDrawer({
+  commodoreId,
+  selectedObjectiveId,
+  locale,
+  openExternal,
+  onSelectObjective,
+  onClose,
+  onOpenMainWindow,
+}: {
+  readonly commodoreId: string;
+  readonly selectedObjectiveId: string | null;
+  readonly locale: CompanionChatLocale;
+  readonly openExternal: (url: string) => void;
+  readonly onSelectObjective: (objectiveId: string | null) => void;
+  readonly onClose: () => void;
+  readonly onOpenMainWindow?: ((commodoreId: string | null, objectiveId?: string | null) => void) | null;
+}) {
+  const strings = companionStrings(locale);
+  const board = useObjectiveBoard(commodoreId);
+  const readFinished = useCallback(() => finishedObjectives(commodoreId), [commodoreId]);
+  const finished = useSyncExternalStore(subscribeObjectiveOrFinished, readFinished, readFinished);
+
+  useEffect(() => {
+    loadFinishedObjectives(commodoreId);
+  }, [commodoreId]);
+
+  const sortedObjectives = useMemo(() => {
+    const seen = new Set<string>();
+    const active: Objective[] = [];
+    const done: Objective[] = [];
+    for (const obj of [...board.objectives, ...finished]) {
+      if (!obj || obj.removed || obj.archived || seen.has(obj.id)) continue;
+      seen.add(obj.id);
+      if (obj.done) done.push(obj);
+      else active.push(obj);
+    }
+    active.sort((a, b) => {
+      const pa = objectiveBadgeMeta(a, strings).priority;
+      const pb = objectiveBadgeMeta(b, strings).priority;
+      return pa - pb || (b.boardUpdatedAt ?? b.createdAt) - (a.boardUpdatedAt ?? a.createdAt);
+    });
+    done.sort((a, b) => (b.done?.at ?? b.createdAt) - (a.done?.at ?? a.createdAt));
+    return { active, done: done.slice(0, 5) };
+  }, [board.objectives, finished, strings]);
+
+  return (
+    <aside
+      id="companion-objective-drawer"
+      className="companion-objective-drawer"
+      aria-label={strings.objectivesDrawerLabel}
+      data-companion-objective-drawer="true"
+    >
+      {selectedObjectiveId ? (
+        <CompanionObjectiveDetail
+          commodoreId={commodoreId}
+          objectiveId={selectedObjectiveId}
+          locale={locale}
+          openExternal={openExternal}
+          onBack={() => onSelectObjective(null)}
+          onClose={onClose}
+          onOpenMainWindow={onOpenMainWindow}
+        />
+      ) : (
+        <div className="companion-objective-drawer-body">
+          <div className="companion-objective-subhead">
+            <h2 className="companion-objective-drawer-heading">{strings.objectivesDrawerLabel}</h2>
+            <button
+              type="button"
+              className="companion-chat-head-btn is-close"
+              aria-label={strings.objectivesCloseLabel}
+              title={strings.objectivesCloseLabel}
+              onClick={onClose}
+            >
+              ×
+            </button>
+          </div>
+          <div className="companion-objective-detail-scroll">
+            {sortedObjectives.active.length === 0 && sortedObjectives.done.length === 0 ? (
+              <p className="companion-objective-empty">{strings.objectivesEmpty}</p>
+            ) : (
+              <>
+                {sortedObjectives.active.length > 0 ? (
+                  <div className="companion-objective-items">
+                    {sortedObjectives.active.map((obj) => {
+                      const badge = objectiveBadgeMeta(obj, strings);
+                      const missions = Array.isArray(obj.missions) ? obj.missions : [];
+                      const missionsDone = missions.filter((m) => m.done).length;
+                      const criteria = Array.isArray(obj.criteria) ? obj.criteria : [];
+                      const criteriaMet = criteria.filter((c) => Boolean(c.met)).length;
+                      const resultsCount = Array.isArray(obj.results) ? obj.results.length : 0;
+                      const parts: string[] = [];
+                      if (missions.length > 0) parts.push(strings.objectivesMissionSummary(missionsDone, missions.length));
+                      if (criteria.length > 0) parts.push(strings.objectivesCriteriaSummary(criteriaMet, criteria.length));
+                      if (resultsCount > 0) parts.push(strings.objectivesResultSummary(resultsCount));
+                      return (
+                        <button
+                          key={obj.id}
+                          type="button"
+                          className="companion-objective-item"
+                          data-companion-objective-item={obj.id}
+                          onClick={() => onSelectObjective(obj.id)}
+                        >
+                          <div className="companion-objective-item-top">
+                            <span className="companion-objective-item-title">{obj.title}</span>
+                            <span className="companion-objective-badge" data-tone={badge.tone}>{badge.label}</span>
+                          </div>
+                          {parts.length > 0 ? (
+                            <span className="companion-objective-item-meta">{parts.join(" · ")}</span>
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
+                {sortedObjectives.done.length > 0 ? (
+                  <div className="companion-objective-done-group">
+                    <p className="companion-objective-group-label">{strings.objectivesCompletedHeading}</p>
+                    <div className="companion-objective-items">
+                      {sortedObjectives.done.map((obj) => (
+                        <button
+                          key={obj.id}
+                          type="button"
+                          className="companion-objective-item is-done"
+                          data-companion-objective-item={obj.id}
+                          onClick={() => onSelectObjective(obj.id)}
+                        >
+                          <div className="companion-objective-item-top">
+                            <span className="companion-objective-item-title">{obj.title}</span>
+                            <span className="companion-objective-badge" data-tone="good">{strings.objectivesStatusDone}</span>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+    </aside>
+  );
+}
+
 function CompanionCommodoreConversation({
   commodoreId,
   displayLabel,
@@ -740,7 +1416,13 @@ function CompanionCommodoreConversation({
   locale,
   connection,
   serverStatus,
+  objectiveDrawerOpen,
+  selectedObjectiveId,
   containerRef,
+  openExternal,
+  onToggleObjectiveDrawer,
+  onSelectObjective,
+  onCloseObjectiveDrawer,
   onClose,
   onOpenMainWindow,
   onSelectCommodore,
@@ -751,15 +1433,32 @@ function CompanionCommodoreConversation({
   readonly locale: CompanionChatLocale;
   readonly connection: "connecting" | "live" | "offline";
   readonly serverStatus: string;
+  readonly objectiveDrawerOpen: boolean;
+  readonly selectedObjectiveId: string | null;
   readonly containerRef: { readonly current: HTMLElement | null };
+  readonly openExternal: (url: string) => void;
+  readonly onToggleObjectiveDrawer: () => void;
+  readonly onSelectObjective: (objectiveId: string | null) => void;
+  readonly onCloseObjectiveDrawer: () => void;
   readonly onClose: () => void;
-  readonly onOpenMainWindow?: ((commodoreId: string | null) => void) | null;
+  readonly onOpenMainWindow?: ((commodoreId: string | null, objectiveId?: string | null) => void) | null;
   readonly onSelectCommodore: (commodoreId: string, displayLabel: string | null) => void;
 }) {
   const t = getCommodoreT(locale);
   const strings = companionStrings(locale);
   const { view } = useCommodore(commodoreId);
+  const objectiveBoard = useObjectiveBoard(commodoreId);
   const hasView = view !== null;
+
+  const handleOpenUICommodore = useCallback((targetCommodoreId: string) => {
+    const listed = readCommodoreList().find((row) => row.commodoreId === targetCommodoreId);
+    const label = listed?.alias?.trim() || listed?.label?.trim() || null;
+    onSelectCommodore(targetCommodoreId, label);
+  }, [onSelectCommodore]);
+  const handleOpenUIObjective = useCallback((objectiveId: string) => {
+    onSelectObjective(objectiveId);
+  }, [onSelectObjective]);
+  const openUIOpen = useCommodoreOpenUIPort(commodoreId, handleOpenUIObjective, handleOpenUICommodore);
 
   useEffect(() => {
     if (serverStatus !== "open" && serverStatus !== "reconnecting") return;
@@ -810,12 +1509,23 @@ function CompanionCommodoreConversation({
       language={locale}
       displayLabel={displayLabel}
       autoLoad={false}
+      openUIOpen={openUIOpen}
       Conversation={AgentConversation}
       Ledger={AgentLedger}
       renderFrame={(conversationNode, paneState) => {
         const run = paneState.view?.run;
         const openAsksCount = (paneState.view?.state.asks ?? []).filter((ask) => ask && !ask.settled).length;
-        const resolvedStatus = resolveCommodoreStatus({ run, openAsksCount });
+        const objectiveSignal = deriveObjectiveSignal(objectiveBoard.objectives);
+        const resolvedStatus = resolveCommodoreStatus({
+          run,
+          openAsksCount,
+          hasActiveObjective: objectiveSignal.hasActiveObjective,
+          hasObjectiveAttention: objectiveSignal.hasObjectiveAttention,
+          objectiveWorkStep: objectiveSignal.objectiveWorkStep,
+        });
+        const openObjectiveCount = objectiveBoard.objectives.filter(
+          (obj) => !obj.removed && !obj.archived && !obj.done,
+        ).length;
 
         let statusText: string = formatCommodoreStatusLabel(resolvedStatus, locale);
         let statusTone: "idle" | "live" | "warn" | "error" = "idle";
@@ -839,19 +1549,35 @@ function CompanionCommodoreConversation({
               <CompanionCommodoreSwitcher
                 commodoreId={commodoreId}
                 title={paneState.title}
-                mongleState={paneState.mongleState}
+                mongleState={resolvedStatus.mongleState}
                 statusText={statusText}
                 statusTone={statusTone}
                 locale={locale}
                 onSelectCommodore={onSelectCommodore}
               />
               <div className="companion-chat-actions">
+                <button
+                  type="button"
+                  className={`companion-chat-head-btn companion-chat-objectives-btn${objectiveDrawerOpen ? " is-active" : ""}`}
+                  data-companion-objectives-toggle="true"
+                  aria-expanded={objectiveDrawerOpen}
+                  aria-controls="companion-objective-drawer"
+                  onClick={onToggleObjectiveDrawer}
+                >
+                  <span>{strings.objectivesLabel}</span>
+                  {openObjectiveCount > 0 ? (
+                    <span className="companion-chat-head-count">{openObjectiveCount}</span>
+                  ) : null}
+                  {objectiveSignal.hasObjectiveAttention ? (
+                    <span className="companion-chat-attention-dot" aria-hidden="true" />
+                  ) : null}
+                </button>
                 {onOpenMainWindow ? (
                   <button
                     type="button"
                     className="companion-chat-head-btn"
                     data-companion-chat-open-main="true"
-                    onClick={() => onOpenMainWindow(commodoreId)}
+                    onClick={() => onOpenMainWindow(commodoreId, selectedObjectiveId)}
                   >
                     {strings.openConsoleLabel}
                   </button>
@@ -870,6 +1596,17 @@ function CompanionCommodoreConversation({
             </header>
             <div className="companion-chat-body">
               {conversationNode}
+              {objectiveDrawerOpen ? (
+                <CompanionObjectiveDrawer
+                  commodoreId={commodoreId}
+                  selectedObjectiveId={selectedObjectiveId}
+                  locale={locale}
+                  openExternal={openExternal}
+                  onSelectObjective={onSelectObjective}
+                  onClose={onCloseObjectiveDrawer}
+                  onOpenMainWindow={onOpenMainWindow}
+                />
+              ) : null}
             </div>
           </>
         );
@@ -890,7 +1627,7 @@ function CompanionChatApp({
   readonly sseHub: CompanionSseHub;
   readonly openExternal: (url: string) => void;
   readonly onClose: () => void;
-  readonly onOpenMainWindow?: ((commodoreId: string | null) => void) | null;
+  readonly onOpenMainWindow?: ((commodoreId: string | null, objectiveId?: string | null) => void) | null;
   readonly onSelectCommodore: (commodoreId: string, displayLabel: string | null) => void;
 }) {
   const ui = useSyncExternalStore(uiStore.subscribe, uiStore.get, uiStore.get);
@@ -949,11 +1686,15 @@ function CompanionChatApp({
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (hasOpenPopupInside(popupRootRef.current)) return;
       event.preventDefault();
+      if (uiStore.get().objectiveDrawerOpen) {
+        uiStore.closeObjectiveDrawer();
+        return;
+      }
       handleClose();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [ui.open, handleClose]);
+  }, [ui.open, uiStore, handleClose]);
 
   const handleShellClick = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
     if (event.defaultPrevented) return;
@@ -974,28 +1715,52 @@ function CompanionChatApp({
     return true;
   }, [openExternal]);
 
+  const handleOpenUIHttps = useCallback((url: string) => {
+    const externalUrl = parseExternalHttpUrl(url);
+    if (!externalUrl) return false;
+    openExternal(externalUrl);
+    return true;
+  }, [openExternal]);
+
+  const handleToggleObjectiveDrawer = useCallback(() => {
+    uiStore.toggleObjectiveDrawer();
+  }, [uiStore]);
+
+  const handleSelectObjective = useCallback((objectiveId: string | null) => {
+    uiStore.openObjectiveDrawer(objectiveId);
+  }, [uiStore]);
+
+  const handleCloseObjectiveDrawer = useCallback(() => {
+    uiStore.closeObjectiveDrawer();
+  }, [uiStore]);
+
   return (
-    <ObjectiveLinkOpenProvider value={handleObjectiveLinkOpen}>
-      <div
-        ref={bindShellRef}
-        className="companion-chat-shell console-area"
-        role="region"
-        aria-label={strings.chatRegionLabel}
-        data-companion-chat-root="true"
-        data-open={ui.open ? "true" : "false"}
-        data-commodore-id={ui.commodoreId ?? ""}
-        onClick={handleShellClick}
-      >
-        {activeServer ? (
-          <CompanionServerBody
-            store={activeServer}
-            ui={ui}
-            containerRef={shellRef}
-            onClose={handleClose}
-            onOpenMainWindow={onOpenMainWindow}
-            onSelectCommodore={onSelectCommodore}
-          />
-        ) : (
+    <OpenUIHttpsContext.Provider value={handleOpenUIHttps}>
+      <ObjectiveLinkOpenProvider value={handleObjectiveLinkOpen}>
+        <div
+          ref={bindShellRef}
+          className="companion-chat-shell console-area"
+          role="region"
+          aria-label={strings.chatRegionLabel}
+          data-companion-chat-root="true"
+          data-open={ui.open ? "true" : "false"}
+          data-commodore-id={ui.commodoreId ?? ""}
+          onClick={handleShellClick}
+        >
+          {activeServer ? (
+            <CompanionServerBody
+              store={activeServer}
+              ui={ui}
+              containerRef={shellRef}
+              openExternal={openExternal}
+              onToggleObjectiveDrawer={handleToggleObjectiveDrawer}
+              onSelectObjective={handleSelectObjective}
+              onCloseObjectiveDrawer={handleCloseObjectiveDrawer}
+              onClose={handleClose}
+              onOpenMainWindow={onOpenMainWindow}
+              onSelectCommodore={onSelectCommodore}
+            />
+          ) : (
         <>
           <header className="companion-chat-head">
             <div className="companion-chat-identity">
@@ -1034,6 +1799,7 @@ function CompanionChatApp({
         <div className="console-area-popup-root" ref={bindPopupRootRef} />
       </div>
     </ObjectiveLinkOpenProvider>
+    </OpenUIHttpsContext.Provider>
   );
 }
 
@@ -1041,6 +1807,10 @@ function CompanionServerBody({
   store,
   ui,
   containerRef,
+  openExternal,
+  onToggleObjectiveDrawer,
+  onSelectObjective,
+  onCloseObjectiveDrawer,
   onClose,
   onOpenMainWindow,
   onSelectCommodore,
@@ -1048,8 +1818,12 @@ function CompanionServerBody({
   readonly store: ServerStore;
   readonly ui: CompanionUiSnapshot;
   readonly containerRef: { readonly current: HTMLElement | null };
+  readonly openExternal: (url: string) => void;
+  readonly onToggleObjectiveDrawer: () => void;
+  readonly onSelectObjective: (objectiveId: string | null) => void;
+  readonly onCloseObjectiveDrawer: () => void;
   readonly onClose: () => void;
-  readonly onOpenMainWindow?: ((commodoreId: string | null) => void) | null;
+  readonly onOpenMainWindow?: ((commodoreId: string | null, objectiveId?: string | null) => void) | null;
   readonly onSelectCommodore: (commodoreId: string, displayLabel: string | null) => void;
 }) {
   const status = useSlotValue(store.connection.status);
@@ -1175,7 +1949,13 @@ function CompanionServerBody({
       locale={ui.locale}
       connection={ui.connection}
       serverStatus={status}
+      objectiveDrawerOpen={ui.objectiveDrawerOpen}
+      selectedObjectiveId={ui.selectedObjectiveId}
       containerRef={containerRef}
+      openExternal={openExternal}
+      onToggleObjectiveDrawer={onToggleObjectiveDrawer}
+      onSelectObjective={onSelectObjective}
+      onCloseObjectiveDrawer={onCloseObjectiveDrawer}
       onClose={onClose}
       onOpenMainWindow={onOpenMainWindow}
       onSelectCommodore={onSelectCommodore}
@@ -1265,7 +2045,7 @@ export function mountCompanionChat(
     chat: {
       Transcript: AgentChatTranscript,
       Conversation: AgentConversation,
-      DecisionCard: AgentDecisionCard,
+      DecisionCard: CompanionDecisionCard,
       Ledger: AgentLedger,
     },
     rail: baseCaps.rail,
@@ -1382,15 +2162,27 @@ export function mountCompanionChat(
     notifications: baseCaps.notifications,
   };
 
-  const openObjectiveInConsole = (): void => {
-    options.onOpenMainWindow?.(uiStore.get().commodoreId);
+  const openObjectiveInDrawer = (objectiveId?: string | null): void => {
+    const normalizedId = typeof objectiveId === "string" && objectiveId.trim().length > 0 ? objectiveId.trim() : null;
+    if (normalizedId) {
+      const existing = findAnyObjective(normalizedId);
+      if (existing && existing.commodoreId !== uiStore.get().commodoreId) {
+        handleSelectCommodore(existing.commodoreId, null);
+      }
+      uiStore.openObjectiveDrawer(normalizedId);
+      if (!existing) {
+        void loadObjective(normalizedId).catch(() => undefined);
+      }
+      return;
+    }
+    uiStore.openObjectiveDrawer(null);
   };
   const companionBoard: CommodoreBoardClient = {
     ...objectivesCommodoreBoard,
-    openObjective: () => openObjectiveInConsole(),
-    openObjectiveFromCluster: () => openObjectiveInConsole(),
-    openObjectiveOnPhone: () => openObjectiveInConsole(),
-    revealObjective: () => openObjectiveInConsole(),
+    openObjective: (objectiveId) => openObjectiveInDrawer(objectiveId),
+    openObjectiveFromCluster: (_theaterId, objectiveId) => openObjectiveInDrawer(objectiveId),
+    openObjectiveOnPhone: (objectiveId) => openObjectiveInDrawer(objectiveId),
+    revealObjective: ({ objectiveId }) => openObjectiveInDrawer(objectiveId),
   };
 
   cleanups.push(() => hostSnapshots.clear());
