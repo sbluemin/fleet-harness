@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { setDeviceLocale } from "../../../core/client/src/i18n/index.js";
 import { bindTestStorage, type BoundTestStorage } from "../../../core/client/src/runtime/fake-slots.js";
 import type { ObjectiveClusterRow } from "../../objectives/shared/objective-clusters.js";
 import {
@@ -17,6 +18,7 @@ let testStorage: BoundTestStorage | null = null;
 
 beforeEach(() => {
   testStorage = bindTestStorage();
+  setDeviceLocale("ko");
 });
 
 afterEach(() => {
@@ -71,7 +73,7 @@ function renderRow(props: Parameters<typeof SideBarClusterRow>[0]): HTMLElement 
 }
 
 describe("compact objective sidebar row", () => {
-  it("replaces bar and visible status text with right-side progress ring, preserves mission popup and status narration", () => {
+  it("shows the blocking status while preserving the mission popup and status narration", () => {
     const onFocus = vi.fn();
     const onProgress = vi.fn();
     const onAvatar = vi.fn();
@@ -99,6 +101,7 @@ describe("compact objective sidebar row", () => {
     });
 
     const li = host.querySelector<HTMLLIElement>("li.side-bar-cluster-row")!;
+    expect(li.querySelector(".side-bar-cluster-row-status-chip")?.textContent).toBe("정체");
     const progressButton = li.querySelector<HTMLButtonElement>("button[aria-label='임무 3/4']")!;
     // 임무 버튼 클릭은 행 본문 선택과 분리되어 임무 팝업만 연다.
     act(() => { progressButton.click(); });
@@ -111,6 +114,17 @@ describe("compact objective sidebar row", () => {
     expect(aria).toContain("사이드바 개편");
     expect(aria).toContain("3/4");
     expect(aria).toContain("정체");
+  });
 
+  it("does not ask for a reply just because an incoming answer is unread", () => {
+    const props = {
+      compactObjective: true, selected: false, onFocus: vi.fn(),
+      presentation: { state: "unseen", avatar: null, activity: null, toolUse: null },
+    } as const;
+    const unread = renderRow({ ...props, item: buildRowItem() });
+    expect(unread.querySelector(".side-bar-cluster-row-status-chip")?.textContent).toBe("대기");
+    expect(unread.querySelector(".side-bar-cluster-row-main")?.getAttribute("aria-label")).toContain("새 답");
+    const asked = renderRow({ ...props, item: buildRowItem({ row: { personTurnAt: 1 } }) });
+    expect(asked.querySelector(".side-bar-cluster-row-status-chip")?.textContent).toBe("응답");
   });
 });

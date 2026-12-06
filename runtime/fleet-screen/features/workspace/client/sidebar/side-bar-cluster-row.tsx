@@ -193,14 +193,16 @@ interface SideBarClusterRowProps {
    */
   readonly rowGlyphs?: ReactNode | undefined;
   /**
-   * 컴팩트 목표 행 — 진행 막대와 보이는 상태 문구를 걷고 우측 원형 링·분수와 제목 상태색으로 표현한다.
+   * 컴팩트 목표 행 — 진행 막대와 보이는 상태 문구를 걷고 이름 앞 상태 칩, 중립 제목, 우측 분수·원형 링으로 표현한다.
    * 기본값은 false이며, 사령관 행(`row.commodore`)에는 적용하지 않는다.
    */
   readonly compactObjective?: boolean;
 }
 
-/** 컴팩트 목표 행 제목의 시그니처 상태 톤 — 완료·검토·정체·사람 차례·활동·대기 순으로 정한다. */
-function compactObjectiveTone(row: ObjectiveClusterRow, state: ObjectiveClusterRowGlyph | ObjectiveMarkVisual) {
+type CompactObjectiveTone = "done" | "review" | "stalled" | "awaiting" | "running" | "unseen" | "idle";
+
+/** 컴팩트 목표 행 상태 칩의 시그니처 상태 톤 — 완료·검토·정체·사람 차례·활동·새 답·대기 순으로 정한다. */
+function compactObjectiveTone(row: ObjectiveClusterRow, state: ObjectiveClusterRowGlyph | ObjectiveMarkVisual): CompactObjectiveTone {
   if (state === "done") return "done";
   if (state === "review") return "review";
   if (row.notes?.some((note) => note.kind === "stalled")) return "stalled";
@@ -210,6 +212,16 @@ function compactObjectiveTone(row: ObjectiveClusterRow, state: ObjectiveClusterR
   if (state === "unseen") return "unseen";
   return "idle";
 }
+
+const COMPACT_STATUS_CHIP_KEY = {
+  done: "commanderTab.chip.done",
+  review: "commanderTab.chip.review",
+  stalled: "commanderTab.chip.stalled",
+  awaiting: "commanderTab.chip.awaiting",
+  running: "commanderTab.chip.running",
+  unseen: "commanderTab.chip.idle",
+  idle: "commanderTab.chip.idle",
+} as const satisfies Record<CompactObjectiveTone, string>;
 
 export interface RowPopups {
   /** 아바타 단추를 누르면 목표 팝업이 열린다 — 행 본문 선택(지휘관 대화)과 다르다. */
@@ -402,9 +414,18 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
     </span>
   );
   const renameLimitReached = rename.renaming && rename.draftTitle.length >= MAX_TITLE;
+  const compactStatusChip = compactTone ? (
+    <span
+      className="objective-search-section-tag side-bar-cluster-row-status-chip"
+      title={compactTone === "unseen" ? conversationLine : undefined}
+      aria-hidden="true"
+    >
+      {t(COMPACT_STATUS_CHIP_KEY[compactTone])}
+    </span>
+  ) : null;
   const mainContent = <>
     <span className="side-bar-cluster-row-head">
-      {rename.renaming ? renameInput : titleNode}
+      {rename.renaming ? renameInput : <>{compactStatusChip}{titleNode}</>}
       {headMeta.map((part) => <span key={part.key} className={["side-bar-cluster-row-lead", part.tone ? `is-${part.tone}` : ""].filter(Boolean).join(" ")} aria-hidden="true">{part.text}</span>)}
     </span>
     {renameLimitReached ? <span className="side-bar-cluster-row-rename-hint" role="status">{t("sidebar.chip.renameLimit", { max: MAX_TITLE })}</span> : null}
@@ -592,13 +613,14 @@ export function ClusterRowProgress({ progress }: { readonly progress: ObjectiveC
 const COMPACT_RING_RADIUS = 7.5;
 const COMPACT_RING_CIRCUMFERENCE = 2 * Math.PI * COMPACT_RING_RADIUS;
 
-/** 컴팩트 목표 행의 우측 원형 진행 링과 완료/전체 분수 — 쿼터 링과 같은 SVG 호 문법을 따른다. */
+/** 컴팩트 목표 행의 우측 완료/전체 분수와 원형 진행 링 — 분수를 링 왼쪽에 두어 자릿수가 달라도 링 열을 맞춘다. */
 function ClusterRowProgressRing({ progress }: { readonly progress: ObjectiveClusterRow["progress"] | null }) {
   if (!progress || progress.total <= 0) return null;
   const ratio = Math.max(0, Math.min(1, progress.done / progress.total));
   const complete = progress.done >= progress.total;
   const offset = COMPACT_RING_CIRCUMFERENCE * (1 - ratio);
   return <>
+    <span className="side-bar-cluster-row-fraction">{progress.done}/{progress.total}</span>
     <span
       className={`side-bar-cluster-row-ring${complete ? " is-complete" : ""}`}
       aria-hidden="true"
@@ -624,7 +646,6 @@ function ClusterRowProgressRing({ progress }: { readonly progress: ObjectiveClus
         ) : null}
       </svg>
     </span>
-    <span className="side-bar-cluster-row-fraction">{progress.done}/{progress.total}</span>
   </>;
 }
 
