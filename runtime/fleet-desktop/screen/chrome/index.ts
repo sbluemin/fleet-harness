@@ -47,9 +47,14 @@ export {
 export {
   buildChromeFrameStreamPath,
   CHROME_FRAME_STREAM_PATH_PREFIX,
+  CHROME_REMOTE_FRAME_TAB_HEADER,
+  CHROME_REMOTE_STREAM_CONTENT_TYPE,
   createAppSchemeRemoteFrameSource,
+  resolveChromeRemoteStreamControl,
   type AppSchemeRemoteFrameSource,
   type AppSchemeRemoteFrameSourceOptions,
+  type ChromeRemoteStreamControlFn,
+  type ChromeRemoteStreamControlInput,
 } from "./remote-frame-source.js";
 export { RemoteFrameStage, type RemoteFrameStageProps } from "./RemoteFrameStage.js";
 export { TabStrip, type TabStripProps } from "./TabStrip.js";

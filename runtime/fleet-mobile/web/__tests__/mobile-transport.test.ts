@@ -354,6 +354,20 @@ describe("createMobileServerTransport", () => {
     const chatOpened = await chatPromise;
     expect(chatOpened.grant).toEqual({ cursor: 42 });
 
+    // 2b. Remote stream socket uses dedicated viewer ticket & WS path without chat channel injection
+    nextTicketResponse = () =>
+      new Response(JSON.stringify({ ticket: "tk-stream", ttlMs: 10_000, role: "viewer" }), { status: 200 });
+    const streamPromise = transport.openSocket("remote-stream", {});
+    await new Promise((r) => setTimeout(r, 0));
+    expect(ticketCalls[2]).toEqual({
+      url: "/s/srv-ws/api/v1/remote-stream/ticket",
+      body: {},
+    });
+    expect(openedUrls[2]).toBe("wss://127.10.20.30:40000/s/srv-ws/api/v1/remote-stream/ws?ticket=tk-stream");
+    createdSockets[2]!.emitOpen();
+    const streamOpened = await streamPromise;
+    expect(streamOpened.grant).toEqual({ role: "viewer" });
+
     // 3. Server 401 -> unreachable/unauthorized; server 403 -> refused; gateway pin_mismatch -> unreachable/unauthorized
     nextTicketResponse = () => new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 });
     await expect(transport.openSocket("chat", {})).rejects.toMatchObject({

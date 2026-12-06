@@ -1,12 +1,14 @@
+// @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import {
-  REMOTE_FRAME_STREAM_CONTENT_TYPE,
-  encodeRemoteBrowserFrame,
-} from "@fleet-console/protocol/desktop/browser-remote";
+import { encodeRemoteStreamPacket } from "@fleet-console/protocol/foundation/remote-stream/wire";
+import type { RemoteStreamPacket } from "@fleet-console/protocol/foundation/remote-stream/contract";
 
 import {
   buildChromeFrameStreamPath,
+  CHROME_REMOTE_FRAME_TAB_HEADER,
+  CHROME_REMOTE_STREAM_CONTENT_TYPE,
   createAppSchemeRemoteFrameSource,
+  type ChromeRemoteStreamControlInput,
   type RemoteFramePacket,
 } from "./index.js";
 
@@ -14,52 +16,98 @@ function makeJpeg(tag: number): Uint8Array {
   return new Uint8Array([0xff, 0xd8, 0xff, tag & 0xff, 0x01, 0x02, 0x03, 0x04]);
 }
 
-describe("createAppSchemeRemoteFrameSource (renderer consumer)", () => {
-  it("requests a fresh single-use ticket per open, decodes FBF1 binary chunks, revokes superseded blob URLs, and clears on tab switch", async () => {
+function createFakeCanvas(): {
+  readonly canvas: HTMLCanvasElement;
+  readonly drawCalls: Array<{ readonly width: number; readonly height: number }>;
+  readonly clearCalls: number[];
+} {
+  const drawCalls: Array<{ readonly width: number; readonly height: number }> = [];
+  const clearCalls: number[] = [];
+  const ctx = {
+    drawImage: vi.fn((_src: unknown, _x: number, _y: number, w: number, h: number) => {
+      drawCalls.push({ width: w, height: h });
+    }),
+    clearRect: vi.fn((_x: number, _y: number, w: number, h: number) => {
+      clearCalls.push(w * h);
+    }),
+  };
+  const canvas = {
+    width: 0,
+    height: 0,
+    getContext: () => ctx,
+  } as unknown as HTMLCanvasElement;
+  return { canvas, drawCalls, clearCalls };
+}
+
+describe("createAppSchemeRemoteFrameSource (D1 FRS1 renderer consumer)", () => {
+  it("announces capabilities, splits fragmented/coalesced FRS1 packets, renders on shared canvas, and clears stale results on tab switch", async () => {
     const requestedUrls: string[] = [];
-    const createdUrls: string[] = [];
-    const revokedUrls: string[] = [];
-    let urlSeq = 0;
+    const controlCalls: ChromeRemoteStreamControlInput[] = [];
     let ticketSeq = 0;
 
     const openRemoteFrames = vi.fn(async ({ tabId }: { readonly surface: unknown; readonly tabId: string }) => ({
       ticket: `ticket-${tabId}-${++ticketSeq}-abcdef0123456789`,
       expiresInMs: 5_000,
     }));
+    const remoteStreamControl = vi.fn(async (input: ChromeRemoteStreamControlInput) => {
+      controlCalls.push(input);
+    });
 
-    let streamController: ReadableStreamDefaultController<Uint8Array> | null = null;
+    const controllers: Array<ReadableStreamDefaultController<Uint8Array>> = [];
     const fakeFetch: typeof globalThis.fetch = vi.fn(async (input) => {
       requestedUrls.push(String(input));
+      const tabId = new URL(String(input), "https://fleet-desktop.local").searchParams.get("tabId") ?? "";
       const body = new ReadableStream<Uint8Array>({
         start(controller) {
-          streamController = controller;
+          controllers.push(controller);
         },
       });
       return new Response(body, {
         status: 200,
-        headers: { "Content-Type": REMOTE_FRAME_STREAM_CONTENT_TYPE },
+        headers: {
+          "Content-Type": CHROME_REMOTE_STREAM_CONTENT_TYPE,
+          [CHROME_REMOTE_FRAME_TAB_HEADER]: tabId,
+        },
       });
     });
+
+    const closedBitmaps: number[] = [];
+    let bitmapId = 0;
+    const createImageBitmapMock = vi.fn(async () => {
+      const id = ++bitmapId;
+      return {
+        width: 1280,
+        height: 800,
+        close: () => {
+          closedBitmaps.push(id);
+        },
+      };
+    });
+
+    const { canvas, drawCalls, clearCalls } = createFakeCanvas();
 
     const source = createAppSchemeRemoteFrameSource({
       surface: { connectionId: "remote-1", surfaceId: "viewer-1" },
       openRemoteFrames,
+      remoteStreamControl,
       fetch: fakeFetch,
-      createObjectUrl: () => {
-        const next = `blob:fleet-desktop://app/frame-${++urlSeq}`;
-        createdUrls.push(next);
-        return next;
-      },
-      revokeObjectUrl: (url) => {
-        revokedUrls.push(url);
-      },
+      capabilities: { codecs: [], jpeg: true },
+      rendererDeps: { createImageBitmap: createImageBitmapMock },
     });
+    source.getSession().attachCanvas(canvas);
 
     const packets: Array<RemoteFramePacket | null> = [];
     const unsub = source.subscribe((p) => packets.push(p));
 
     source.setActiveTab("tab-1");
-    await vi.waitFor(() => expect(streamController).not.toBeNull());
+    await vi.waitFor(() => expect(controllers).toHaveLength(1));
+
+    expect(controlCalls[0]).toEqual({
+      surface: { connectionId: "remote-1", surfaceId: "viewer-1" },
+      tabId: "tab-1",
+      action: "capabilities",
+      capabilities: { codecs: [], jpeg: true },
+    });
     expect(openRemoteFrames).toHaveBeenCalledWith({
       surface: { connectionId: "remote-1", surfaceId: "viewer-1" },
       tabId: "tab-1",
@@ -72,52 +120,131 @@ describe("createAppSchemeRemoteFrameSource (renderer consumer)", () => {
       ),
     );
 
-    // Send 2 frames packed inside a single network chunk -> only the latest frame (seq 2) creates a Blob URL.
-    const f1 = encodeRemoteBrowserFrame(
-      { seq: 1, at: 100, width: 1280, height: 800, cssWidth: 1280, cssHeight: 800 },
-      makeJpeg(0x01),
-    );
-    const f2 = encodeRemoteBrowserFrame(
-      { seq: 2, at: 110, width: 1280, height: 800, cssWidth: 1280, cssHeight: 800 },
-      makeJpeg(0x02),
-    );
-    const combined = new Uint8Array(f1.byteLength + f2.byteLength);
-    combined.set(f1, 0);
-    combined.set(f2, f1.byteLength);
-    streamController!.enqueue(combined);
-
-    await vi.waitFor(() => expect(packets).toHaveLength(1));
-    expect(packets[0]).toEqual({
-      tabId: "tab-1",
-      src: "blob:fleet-desktop://app/frame-1",
-      meta: { cssWidth: 1280, cssHeight: 800 },
+    // Pack subscribed + 2 JPEG FRS1 packets across a fragmented 16-byte prefix and coalesced tail.
+    const subscribedBytes = encodeRemoteStreamPacket({
+      kind: "control",
+      message: {
+        type: "subscribed",
+        channel: "browser",
+        targetId: "tab-1",
+        streamEpoch: 1,
+        mode: "jpeg",
+        quality: "balanced",
+      },
     });
-    expect(createdUrls).toEqual(["blob:fleet-desktop://app/frame-1"]);
-    expect(revokedUrls).toEqual([]);
+    const jpeg1: RemoteStreamPacket = {
+      kind: "jpeg",
+      header: {
+        channel: "browser",
+        targetId: "tab-1",
+        streamEpoch: 1,
+        seq: 1,
+        capturedAtMs: 100,
+        width: 1280,
+        height: 800,
+        cssWidth: 1280,
+        cssHeight: 800,
+      },
+      data: makeJpeg(0x01),
+    };
+    const jpeg2: RemoteStreamPacket = {
+      kind: "jpeg",
+      header: {
+        channel: "browser",
+        targetId: "tab-1",
+        streamEpoch: 1,
+        seq: 2,
+        capturedAtMs: 110,
+        width: 1280,
+        height: 800,
+        cssWidth: 640,
+        cssHeight: 400,
+      },
+      data: makeJpeg(0x02),
+    };
+    const bytes1 = encodeRemoteStreamPacket(jpeg1);
+    const bytes2 = encodeRemoteStreamPacket(jpeg2);
 
-    // Next frame revokes frame-1 immediately after publishing frame-2.
-    const f3 = encodeRemoteBrowserFrame(
-      { seq: 3, at: 120, width: 1280, height: 800, cssWidth: 640, cssHeight: 400 },
-      makeJpeg(0x03),
-    );
-    streamController!.enqueue(f3);
+    // Split the first 16-byte FRS1 prefix mid-header, then send the rest + coalesced second packet.
+    const combined = new Uint8Array(subscribedBytes.byteLength + bytes1.byteLength + bytes2.byteLength);
+    combined.set(subscribedBytes, 0);
+    combined.set(bytes1, subscribedBytes.byteLength);
+    combined.set(bytes2, subscribedBytes.byteLength + bytes1.byteLength);
 
-    await vi.waitFor(() => expect(packets).toHaveLength(2));
-    expect(packets[1]).toEqual({
+    controllers[0]!.enqueue(combined.subarray(0, 7));
+    controllers[0]!.enqueue(combined.subarray(7));
+
+    await vi.waitFor(() => expect(packets.length).toBeGreaterThanOrEqual(1));
+    expect(packets.at(-1)).toEqual({
       tabId: "tab-1",
-      src: "blob:fleet-desktop://app/frame-2",
+      src: null,
       meta: { cssWidth: 640, cssHeight: 400 },
     });
-    expect(revokedUrls).toEqual(["blob:fleet-desktop://app/frame-1"]);
+    expect(drawCalls.length).toBeGreaterThanOrEqual(1);
+    expect(closedBitmaps.length).toBe(drawCalls.length);
 
-    // Switching tabs clears stale packet, revokes frame-2, and acquires a fresh ticket for tab-2.
+    // Switching tabs clears stale packet/canvas immediately and opens a fresh ticket for tab-2.
+    const clearsBeforeSwitch = clearCalls.length;
     source.setActiveTab("tab-2");
     expect(source.getCurrent()).toBeNull();
-    expect(revokedUrls).toEqual(["blob:fleet-desktop://app/frame-1", "blob:fleet-desktop://app/frame-2"]);
+    expect(clearCalls.length).toBeGreaterThan(clearsBeforeSwitch);
     await vi.waitFor(() => expect(requestedUrls).toHaveLength(2));
     expect(requestedUrls[1]).toBe(
       "/chrome-frames/remote-1/viewer-1?tabId=tab-2&ticket=ticket-tab-2-2-abcdef0123456789",
     );
+
+    unsub();
+    source.dispose();
+  });
+
+  it("rejects mismatched X-Fleet-Frame-Tab-Id responses without rendering", async () => {
+    const openRemoteFrames = vi.fn(async () => ({
+      ticket: "ticket-mismatch-abcdef0123456789",
+      expiresInMs: 5_000,
+    }));
+    const fakeFetch: typeof globalThis.fetch = vi.fn(async () => {
+      const bytes = encodeRemoteStreamPacket({
+        kind: "jpeg",
+        header: {
+          channel: "browser",
+          targetId: "tab-other",
+          streamEpoch: 1,
+          seq: 1,
+          capturedAtMs: 100,
+          width: 640,
+          height: 400,
+        },
+        data: makeJpeg(0x09),
+      });
+      return new Response(new Uint8Array(bytes), {
+        status: 200,
+        headers: {
+          "Content-Type": CHROME_REMOTE_STREAM_CONTENT_TYPE,
+          [CHROME_REMOTE_FRAME_TAB_HEADER]: "tab-other",
+        },
+      });
+    });
+
+    const createImageBitmapMock = vi.fn(async () => ({ width: 640, height: 400, close: vi.fn() }));
+    const { canvas, drawCalls } = createFakeCanvas();
+
+    const source = createAppSchemeRemoteFrameSource({
+      surface: { connectionId: "remote-1", surfaceId: "viewer-1" },
+      openRemoteFrames,
+      fetch: fakeFetch,
+      capabilities: { codecs: [], jpeg: true },
+      rendererDeps: { createImageBitmap: createImageBitmapMock },
+    });
+    source.getSession().attachCanvas(canvas);
+    const unsub = source.subscribe(() => undefined);
+
+    source.setActiveTab("tab-1");
+    await vi.waitFor(() => expect(fakeFetch).toHaveBeenCalledTimes(1));
+    await Promise.resolve();
+
+    expect(source.getCurrent()).toBeNull();
+    expect(drawCalls).toHaveLength(0);
+    expect(createImageBitmapMock).not.toHaveBeenCalled();
 
     unsub();
     source.dispose();

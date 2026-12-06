@@ -40,12 +40,15 @@ const { resolveCommodoreShareSpeaker } = await import("../features/commodore/cli
 const { useRemoteCaptures } = await import("../features/computer-use/client/use-remote-captures.js");
 const { COMPUTER_USE_STOP_OPERATOR_PATH } = await import("@fleet-console/protocol/features/computer-use/shared/status");
 const { DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, DESKTOP_REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_STATE_EVENT, REMOTE_PREVIEW_STATE_PATH, REMOTE_PREVIEW_VIEWERS_EVENT } = await import("@fleet-console/protocol/features/computer-use/shared/remote-preview");
+const { encodeRemoteStreamPacket, decodeRemoteStreamPacket } = await import("@fleet-console/protocol/foundation/remote-stream/wire");
+const { createRemoteStreamTargetSession } = await import("../foundation/remote-stream/index.js");
 
 const target = { id: "target-1", ownerKind: "commodore", objectiveId: null, commodoreId: "commodore-1", actor: "commodore-1" };
-type Responder = (signal: AbortSignal) => Promise<Response>;
-let frames: Responder[] = [];
+type FakeStreamSocket = ReturnType<typeof createFakeStreamSocket>;
 let fetchMock: ReturnType<typeof vi.fn<(input: string, init?: RequestInit) => Promise<Response>>>;
 let objectUrls = 0;
+let activeStreamSockets: FakeStreamSocket[] = [];
+let streamSeqByTarget = new Map<string, number>();
 /** 1회 상태 읽기의 응답 — 없으면 로컬 화면처럼 404다. */
 let initialState: ((signal?: AbortSignal) => Promise<Response>) | null = null;
 const mounted: (() => void)[] = [];
@@ -53,23 +56,67 @@ let testStorage: BoundTestStorage | null = null;
 let boundServer: ServerStore | null = null;
 let unbindServer: (() => void) | null = null;
 
+function createFakeStreamSocket() {
+  const sentControls: unknown[] = [];
+  let readyState: 0 | 1 | 2 | 3 = 1;
+  const sock = {
+    get readyState() { return readyState; },
+    onmessage: null as ((event: { readonly data: string | ArrayBuffer }) => void) | null,
+    onclose: null as ((event: { readonly code: number; readonly reason: string }) => void) | null,
+    onerror: null as (() => void) | null,
+    sentControls,
+    send(data: string | ArrayBufferLike | ArrayBufferView) {
+      if (typeof data === "string") return;
+      const bytes = ArrayBuffer.isView(data)
+        ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+        : new Uint8Array(data);
+      const decoded = decodeRemoteStreamPacket(bytes);
+      if (decoded.ok && decoded.packet.kind === "control") {
+        sentControls.push(decoded.packet.message);
+      }
+    },
+    close(code = 1000, reason = "") {
+      if (readyState === 3) return;
+      readyState = 3;
+      this.onclose?.({ code, reason });
+    },
+    pushPacket(packet: Parameters<typeof encodeRemoteStreamPacket>[0]) {
+      const encoded = encodeRemoteStreamPacket(packet);
+      const ab = new ArrayBuffer(encoded.byteLength);
+      new Uint8Array(ab).set(encoded);
+      this.onmessage?.({ data: ab });
+    },
+    pushJpeg(targetId: string, width = 640, height = 360, epoch = 1) {
+      const seq = (streamSeqByTarget.get(targetId) ?? 0) + 1;
+      streamSeqByTarget.set(targetId, seq);
+      this.pushPacket({
+        kind: "jpeg",
+        header: {
+          channel: "computer-use",
+          targetId,
+          streamEpoch: epoch,
+          seq,
+          capturedAtMs: Date.now(),
+          width,
+          height,
+        },
+        data: new Uint8Array([0xff, 0xd8, 0xff, seq & 0xff, 0xd9]),
+      });
+    },
+  };
+  return sock;
+}
+
 beforeEach(() => {
   testStorage = bindTestStorage();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
   channels.clear();
-  frames = [];
+  activeStreamSockets = [];
+  streamSeqByTarget = new Map();
   objectUrls = 0;
   initialState = null;
   fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
     const path = String(input);
-    if (path.startsWith(REMOTE_PREVIEW_FRAME_PATH)) {
-      const next = frames.shift();
-      const signal = init?.signal ?? new AbortController().signal;
-      if (next) return next(signal);
-      // 새 장이 없으면 서버처럼 붙잡아 둔다 — 끊기면 거절된다.
-      return new Promise<Response>((_, reject) => signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true }));
-    }
-    if (path.startsWith(DESKTOP_REMOTE_PREVIEW_FRAME_PATH)) return new Response(null, { status: 204 });
     if (path.startsWith(REMOTE_PREVIEW_STATE_PATH) && initialState) return initialState(init?.signal ?? undefined);
     return new Response(JSON.stringify({}), { status: 404 });
   });
@@ -78,10 +125,23 @@ beforeEach(() => {
     kind: "home",
     status: "open",
     onRequest: (path, init) => fetchMock(path, init),
+    onSocket: (kind) => {
+      if (kind === "remote-stream") {
+        const socket = createFakeStreamSocket();
+        activeStreamSockets.push(socket);
+        return { socket: socket as never, grant: { role: "viewer" } };
+      }
+      throw new Error(`Unexpected socket kind: ${kind}`);
+    },
   });
   boundServer = createServerStore({ connection: conn, screenStorage: testStorage.storage });
   unbindServer = bindActiveServerForTest(boundServer);
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("createImageBitmap", vi.fn(async () => ({ width: 640, height: 360, close: vi.fn() })));
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => ({
+    drawImage: vi.fn(),
+    clearRect: vi.fn(),
+  }) as unknown as CanvasRenderingContext2D);
   vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => `blob:frame-${++objectUrls}`, revokeObjectURL: () => undefined }));
 });
 afterEach(() => {
@@ -93,12 +153,11 @@ afterEach(() => {
   testStorage?.unbind();
   testStorage = null;
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
-const frame = (bytes = [0xff, 0xd8, 0xff, 0xd9]): Responder => async () => new Response(new Uint8Array(bytes), { status: 200, headers: { "content-type": "image/jpeg", "x-fleet-preview-seq": "1", "x-fleet-preview-age-ms": "0" } });
-const refused = (status: number): Responder => async () => new Response(JSON.stringify({ error: "x" }), { status });
-const offline: Responder = async () => { throw new TypeError("network"); };
+const jpegResponse = () => async () => new Response(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), { status: 200, headers: { "content-type": "image/jpeg" } });
 
 async function mount(options?: { readonly managed?: ManagedConsoleControls | null; readonly connectionId?: string | null }) {
   const node = document.createElement("div");
@@ -119,32 +178,38 @@ async function mount(options?: { readonly managed?: ManagedConsoleControls | nul
 }
 const flush = async (ms = 0) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
 
-it("shows the remote still in the host card's place with a fixed name and no status text while frames arrive", async () => {
+it("shows the remote stream canvas in the host card's place with a fixed name and no status text while frames arrive", async () => {
   const node = await mount();
   expect(node.querySelector(".computer-screen-share")).toBeNull();
-  frames.push(frame());
   await act(async () => { emit(REMOTE_PREVIEW_STATE_EVENT, { target, sending: true }); });
+  await flush();
+  expect(activeStreamSockets).toHaveLength(1);
+  await act(async () => { activeStreamSockets[0]!.pushJpeg("target-1"); });
   await flush();
   const card = node.querySelector<HTMLElement>(".computer-screen-share.is-remote")!;
   expect(card.getAttribute("aria-label")).toBe("Preview of the selected window on the host");
-  expect(card.querySelector("img")?.getAttribute("src")).toBe("blob:frame-1");
+  expect(card.querySelector("canvas.computer-screen-share-still:not(.is-empty)")).not.toBeNull();
+  expect(card.querySelector("img")).toBeNull();
   expect(card.querySelector("video")).toBeNull();
   // 정상일 때는 갱신 시각·상태 문구를 띄우지 않는다.
   expect(card.querySelector(".computer-screen-share-stale")).toBeNull();
   expect(card.querySelector('[role="status"]')?.textContent).toBe("");
   expect(fetchMock.mock.calls.some(([path]) => String(path).startsWith(DESKTOP_REMOTE_PREVIEW_FRAME_PATH))).toBe(false);
+  expect(fetchMock.mock.calls.some(([path]) => String(path).startsWith(REMOTE_PREVIEW_FRAME_PATH))).toBe(false);
 });
 
-it("keeps the last still through a network delay and names the elapsed seconds after five, announcing it once", async () => {
+it("keeps the last rendered canvas through a network delay and names the elapsed seconds after five, announcing it once", async () => {
   const node = await mount();
-  frames.push(frame(), offline, offline, offline, offline, offline, offline, offline);
   await act(async () => { emit(REMOTE_PREVIEW_STATE_EVENT, { target, sending: true }); });
   await flush();
+  await act(async () => { activeStreamSockets[0]!.pushJpeg("target-1"); });
+  await flush();
+  await act(async () => { activeStreamSockets[0]!.close(1006, "dropped"); });
   await flush(4000);
   expect(node.querySelector(".computer-screen-share-stale")).toBeNull();
   await flush(2500);
   const card = node.querySelector<HTMLElement>(".computer-screen-share")!;
-  expect(card.querySelector("img")?.getAttribute("src")).toBe("blob:frame-1");
+  expect(card.querySelector("canvas.computer-screen-share-still:not(.is-empty)")).not.toBeNull();
   expect(card.querySelector(".computer-screen-share-stale")?.textContent).toBe("No new preview in the last 6 seconds.");
   const announced = card.querySelector('[role="status"]')!.textContent;
   expect(announced).toMatch(/^No new preview in the last \d+ seconds\.$/u);
@@ -164,10 +229,19 @@ it("starts the delay count from the wait when no first still arrives, instead of
   expect(node.querySelector(".computer-screen-share-stale")?.textContent).toBe("No new preview in the last 5 seconds.");
 });
 
-it("hides the previous still at once when a read is refused, without claiming the host turned previews off", async () => {
+it("clears the previous frame at once when target access is revoked, without claiming the host turned previews off", async () => {
   const node = await mount();
-  frames.push(frame(), refused(403));
   await act(async () => { emit(REMOTE_PREVIEW_STATE_EVENT, { target, sending: true }); });
+  await flush();
+  await act(async () => { activeStreamSockets[0]!.pushJpeg("target-1"); });
+  await flush();
+  expect(node.querySelector("canvas.computer-screen-share-still:not(.is-empty)")).not.toBeNull();
+  await act(async () => {
+    activeStreamSockets[0]!.pushPacket({
+      kind: "control",
+      message: { type: "error", code: "unauthorized", channel: "computer-use", targetId: "target-1" },
+    });
+  });
   await flush();
   expect(node.querySelector(".computer-screen-share img")).toBeNull();
   expect(node.querySelector(".computer-screen-share-still.is-empty")).not.toBeNull();
@@ -176,64 +250,67 @@ it("hides the previous still at once when a read is refused, without claiming th
 
 it("says the host turned previews off only from the server state, and removes the card when use ends", async () => {
   const node = await mount();
-  frames.push(frame());
   await act(async () => { emit(REMOTE_PREVIEW_STATE_EVENT, { target, sending: true }); });
+  await flush();
+  await act(async () => { activeStreamSockets[0]!.pushJpeg("target-1"); });
   await flush();
   await act(async () => { emit(REMOTE_PREVIEW_STATE_EVENT, { target, sending: false }); });
   await flush();
   const card = node.querySelector(".computer-screen-share")!;
   expect(card.textContent).toBe("Remote preview is off in the host settings.");
+  expect(card.querySelector("canvas")).toBeNull();
   expect(card.querySelector("img")).toBeNull();
   await act(async () => { emit(REMOTE_PREVIEW_STATE_EVENT, { target: null, sending: false }); });
   await flush();
   expect(node.querySelector(".computer-screen-share")).toBeNull();
 });
 
-it("on the host Desktop, shares the existing window track only while a remote device watches and says so on the card", async () => {
+it("on the host Desktop, forwards the existing window track to remoteStreamSender without HTTP JPEG POSTs and shows the remote badge", async () => {
   const track = { readyState: "live", addEventListener: vi.fn(), stop: vi.fn(), getSettings: () => ({ width: 1440, height: 900 }) };
   const stream = { getTracks: () => [track], getVideoTracks: () => [track] } as unknown as MediaStream;
   const captureWindow = vi.fn(async () => ({ ok: true as const, stream }));
-  const managed = { ...createFakeManagedConsoleControls(["srv-home"]), captureWindow };
-  vi.stubGlobal("ImageCapture", class { grabFrame() { return Promise.resolve({ width: 1440, height: 900, close: () => undefined }); } });
-  const drawn: number[][] = [];
-  vi.stubGlobal("OffscreenCanvas", class {
-    constructor(readonly width: number, readonly height: number) { drawn.push([width, height]); }
-    getContext() { return { drawImage: () => undefined }; }
-    convertToBlob() { return Promise.resolve(new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], { type: "image/jpeg" })); }
-  });
+  const syncComputerTargets = vi.fn();
+  const managed = {
+    ...createFakeManagedConsoleControls(["srv-home"]),
+    captureWindow,
+    remoteStreamSender: { syncComputerTargets },
+  };
   HTMLMediaElement.prototype.play = () => Promise.resolve();
   const node = await mount({ managed, connectionId: "srv-home" });
   await act(async () => { emit("computer-capture:state", { target: { ...target, title: "Fixture" } }); });
   await flush();
   expect(captureWindow).toHaveBeenCalledTimes(1);
+  expect(syncComputerTargets).toHaveBeenLastCalledWith("srv-home", [
+    { targetId: "target-1", stream, offscreen: false },
+  ]);
   const card = node.querySelector(".computer-screen-share")!;
   expect(card.getAttribute("aria-label")).toBe("Live screen preview");
   expect(card.querySelector(".computer-screen-share-remote")).toBeNull();
-  await flush(3000);
-  const uploads = () => fetchMock.mock.calls.filter(([path]) => String(path).startsWith(DESKTOP_REMOTE_PREVIEW_FRAME_PATH));
-  expect(uploads()).toHaveLength(0);
 
   await act(async () => { emit(REMOTE_PREVIEW_VIEWERS_EVENT, { count: 1 }); });
   await flush(2100);
   expect(card.querySelector(".computer-screen-share-remote")?.textContent).toBe("Sharing with a remote device");
-  expect(uploads().length).toBeGreaterThanOrEqual(2);
-  expect(String(uploads()[0]![0])).toBe(`${DESKTOP_REMOTE_PREVIEW_FRAME_PATH}?target=target-1`);
-  expect(drawn[0]).toEqual([480, 300]);
-  // 새 캡처를 열지 않는다 — 이미 받은 창 트랙만 쓴다.
+  const uploads = () => fetchMock.mock.calls.filter(([path]) => String(path).startsWith(DESKTOP_REMOTE_PREVIEW_FRAME_PATH));
+  expect(uploads()).toHaveLength(0);
+  // 새 캡처를 열지 않는다 — 이미 받은 창 트랙만 송신 포트로 전달한다.
   expect(captureWindow).toHaveBeenCalledTimes(1);
 
   await act(async () => { emit(REMOTE_PREVIEW_VIEWERS_EVENT, { count: 0 }); });
-  const stopped = uploads().length;
-  await flush(3000);
-  expect(uploads()).toHaveLength(stopped);
+  await flush(1000);
+  expect(uploads()).toHaveLength(0);
   expect(card.querySelector(".computer-screen-share-remote")).toBeNull();
 });
 
-it("uses a still instead of a stream only while the host card is visible or a remote viewer is watching", async () => {
+it("uses a local offscreen still only while the host card is visible and delegates remote offscreen streaming to remoteStreamSender", async () => {
   const track = { readyState: "live", addEventListener: vi.fn(), stop: vi.fn(), getSettings: () => ({ width: 480, height: 300 }) };
   const stream = { getTracks: () => [track], getVideoTracks: () => [track] } as unknown as MediaStream;
   const captureWindow = vi.fn(async () => ({ ok: true as const, stream }));
-  const managed = { ...createFakeManagedConsoleControls(["srv-home"]), captureWindow };
+  const syncComputerTargets = vi.fn();
+  const managed = {
+    ...createFakeManagedConsoleControls(["srv-home"]),
+    captureWindow,
+    remoteStreamSender: { syncComputerTargets },
+  };
   HTMLMediaElement.prototype.play = () => Promise.resolve();
   let setInView: (visible: boolean) => void = () => undefined;
   vi.stubGlobal("IntersectionObserver", class {
@@ -246,7 +323,7 @@ it("uses a still instead of a stream only while the host card is visible or a re
   const original = fetchMock.getMockImplementation()!;
   let frameAvailable = true;
   fetchMock.mockImplementation(async (path: string, init?: RequestInit) => path.startsWith(DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH)
-    ? frameAvailable ? frame()(init?.signal ?? new AbortController().signal) : new Response(null, { status: 204 })
+    ? frameAvailable ? jpegResponse()() : new Response(null, { status: 204 })
     : original(path, init));
   const requests = (prefix: string) => fetchMock.mock.calls.filter(([path]) => String(path).startsWith(prefix));
   const stills = () => requests(DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH);
@@ -258,6 +335,9 @@ it("uses a still instead of a stream only while the host card is visible or a re
   await flush(2000);
   expect(stills()).toHaveLength(0);
   expect(captureWindow).not.toHaveBeenCalled();
+  expect(syncComputerTargets).toHaveBeenLastCalledWith("srv-home", [
+    { targetId: "target-1", stream: null, offscreen: true },
+  ]);
 
   await act(async () => { setInView(true); });
   await flush();
@@ -278,10 +358,11 @@ it("uses a still instead of a stream only while the host card is visible or a re
   expect(stills()).toHaveLength(stopped);
   expect(node.querySelector(".computer-screen-share img")).toBeNull();
 
+  // 원격 시청자가 있어도 화면 쪽 오프스크린 폴러나 JPEG POST를 돌리지 않는다(Desktop 송신기 책임).
   await act(async () => { emit(REMOTE_PREVIEW_VIEWERS_EVENT, { count: 1 }); });
   await flush(1000);
-  expect(stills().length).toBeGreaterThan(stopped);
-  expect(uploads()[0]).toEqual([`${DESKTOP_REMOTE_PREVIEW_FRAME_PATH}?target=target-1`, expect.objectContaining({ method: "POST", body: expect.anything() })]);
+  expect(stills()).toHaveLength(stopped);
+  expect(uploads()).toHaveLength(0);
   expect(captureWindow).not.toHaveBeenCalled();
 
   await act(async () => { emit(REMOTE_PREVIEW_VIEWERS_EVENT, { count: 0 }); });
@@ -305,10 +386,11 @@ it("uses a still instead of a stream only while the host card is visible or a re
 it("recovers a preview that was already running when the screen subscribed after the stream's first state frame", async () => {
   // 스트림의 첫 상태 프레임은 이 화면이 구독하기 전에 지나갔다 — 채널은 다시 보내지 않는다.
   initialState = async () => new Response(JSON.stringify({ target, sending: true }), { status: 200, headers: { "content-type": "application/json" } });
-  frames.push(frame());
   const node = await mount();
   await flush();
-  expect(node.querySelector(".computer-screen-share.is-remote img")?.getAttribute("src")).toBe("blob:frame-1");
+  await act(async () => { activeStreamSockets[0]!.pushJpeg("target-1"); });
+  await flush();
+  expect(node.querySelector(".computer-screen-share.is-remote canvas.computer-screen-share-still:not(.is-empty)")).not.toBeNull();
 });
 
 it("does not let a late initial read undo a newer state that the stream already delivered", async () => {
@@ -358,12 +440,13 @@ it("says the window is minimized instead of leaving the offscreen card blank, on
   expect(captureWindow).toHaveBeenCalledTimes(1);
 });
 
-it("tells a remote full viewer the host window is minimized instead of counting the delay, and resumes the still after restore", async () => {
+it("tells a remote full viewer the host window is minimized instead of counting the delay, and resumes the stream after restore", async () => {
   const node = await mount();
-  frames.push(frame());
   await act(async () => { emit(REMOTE_PREVIEW_STATE_EVENT, { target, sending: true }); });
   await flush();
-  expect(node.querySelector(".computer-screen-share.is-remote img")?.getAttribute("src")).toBe("blob:frame-1");
+  await act(async () => { activeStreamSockets[0]!.pushJpeg("target-1"); });
+  await flush();
+  expect(node.querySelector(".computer-screen-share.is-remote canvas.computer-screen-share-still:not(.is-empty)")).not.toBeNull();
   const note = () => node.querySelector(".computer-screen-share.is-remote .computer-screen-share-still.is-minimized");
 
   await act(async () => { emit(REMOTE_PREVIEW_STATE_EVENT, { target: { ...target, minimized: true }, sending: true }); });
@@ -371,7 +454,7 @@ it("tells a remote full viewer the host window is minimized instead of counting 
   await flush(30_000);
   expect(note()?.getAttribute("role")).toBe("status");
   expect(note()?.textContent).toBe("The window is minimized. Restore it to resume the preview.");
-  expect(node.querySelector(".computer-screen-share img")).toBeNull();
+  expect(node.querySelector(".computer-screen-share canvas")).toBeNull();
   expect(node.querySelector(".computer-screen-share-stale")).toBeNull();
   expect(node.textContent).not.toContain("No new preview");
 
@@ -962,23 +1045,26 @@ it("renders multiple distinct cards per commodore with safe per-card stop contro
   expect(capCommander.stream.getVideoTracks()[0]!.stop).not.toHaveBeenCalled();
   expect(captureWindow).toHaveBeenCalledTimes(available.length);
 
-  // 4. Narrow mobile container with remote stills and empty computerOperators: stacked vertically with distinct actor chips.
+  // 4. Narrow mobile container with remote streams and empty computerOperators: stacked vertically with distinct actor chips.
   const mobileHost = document.createElement("div");
   Object.defineProperties(mobileHost, { clientWidth: { value: 390, configurable: true }, clientHeight: { value: 844, configurable: true } });
   document.body.append(mobileHost);
   const mobileRoot = createRoot(mobileHost);
   mounted.push(() => { act(() => mobileRoot.unmount()); mobileHost.remove(); });
+  const sessSelf = createRemoteStreamTargetSession({ capabilities: { codecs: [], jpeg: true } });
+  const sessMember = createRemoteStreamTargetSession({ capabilities: { codecs: [], jpeg: true } });
+  mounted.push(() => { sessSelf.dispose(); sessMember.dispose(); });
   const remoteSelf = {
     target: { id: "r-self", ownerKind: "commodore" as const, objectiveId: null, commodoreId: "comm-a", actor: "comm-a", title: "" },
     stream: null,
     failed: false,
-    remote: { url: "blob:remote-1", lastFrameAt: Date.now(), waitingSince: Date.now(), off: false },
+    remote: { session: sessSelf, hasFrame: true, lastFrameAt: Date.now(), waitingSince: Date.now(), off: false },
   };
   const remoteMember = {
     target: { id: "r-mem", ownerKind: "objective" as const, objectiveId: "obj-1", commodoreId: "comm-a", actor: "mem-unloaded", title: "" },
     stream: null,
     failed: false,
-    remote: { url: "blob:remote-2", lastFrameAt: Date.now(), waitingSince: Date.now(), off: false },
+    remote: { session: sessMember, hasFrame: true, lastFrameAt: Date.now(), waitingSince: Date.now(), off: false },
   };
   await act(async () => {
     mobileRoot.render(createElement(
@@ -996,54 +1082,26 @@ it("renders multiple distinct cards per commodore with safe per-card stop contro
   await flush(0);
   const mobileCards = [...mobileHost.querySelectorAll<HTMLElement>(".computer-screen-share.is-remote")];
   expect(mobileCards).toHaveLength(2);
-  expect(mobileCards[0]!.querySelector("img")?.getAttribute("src")).toBe("blob:remote-1");
-  expect(mobileCards[1]!.querySelector("img")?.getAttribute("src")).toBe("blob:remote-2");
+  expect(mobileCards[0]!.querySelector("canvas.computer-screen-share-still:not(.is-empty)")).not.toBeNull();
+  expect(mobileCards[1]!.querySelector("canvas.computer-screen-share-still:not(.is-empty)")).not.toBeNull();
   expect(mobileCards[0]!.querySelector(".group-share-actor")?.textContent).toBe("Bori operating");
   expect(mobileCards[1]!.querySelector(".group-share-actor")?.textContent).toBe("Member · mem-un operating");
   expect(mobileCards[0]!.querySelector(".computer-use-stop-button")).toBeNull();
   expect(mobileCards[1]!.querySelector(".computer-use-stop-button")).toBeNull();
 });
 
-it("useRemoteCaptures isolates per-target polls, images, minimized/refusal/end cleanup, and SSE-over-GET precedence", async () => {
-  const revoked: string[] = [];
-  let created = 0;
-  vi.stubGlobal("URL", Object.assign(URL, {
-    createObjectURL: () => `blob:multi-${++created}`,
-    revokeObjectURL: (url: string) => { revoked.push(url); },
-  }));
-
+it("useRemoteCaptures isolates per-target WS sessions, minimized/revocation/end cleanup, and SSE-over-GET precedence", async () => {
   const targetA = { id: "target-a", ownerKind: "commodore" as const, objectiveId: null, commodoreId: "commodore-1", actor: "commodore-1" };
   const targetB = { id: "target-b", ownerKind: "objective" as const, objectiveId: "obj-1", commodoreId: "commodore-1", actor: "member-1" };
 
-  const queues = new Map<string, Responder[]>([
-    ["target-a", []],
-    ["target-b", []],
-  ]);
-  const inFlightSignals = new Map<string, AbortSignal[]>();
   let stateResponder: ((signal?: AbortSignal) => Promise<Response>) | null = null;
-
   fetchMock.mockImplementation(async (input: string, init?: RequestInit) => {
     const path = String(input);
     const parsed = new URL(path, "http://localhost");
     if (parsed.pathname === REMOTE_PREVIEW_STATE_PATH && stateResponder) {
       return stateResponder(init?.signal ?? undefined);
     }
-    if (parsed.pathname === REMOTE_PREVIEW_FRAME_PATH) {
-      const targetId = parsed.searchParams.get("target") ?? "";
-      const signal = init?.signal ?? new AbortController().signal;
-      const list = inFlightSignals.get(targetId) ?? [];
-      list.push(signal);
-      inFlightSignals.set(targetId, list);
-      const next = queues.get(targetId)?.shift();
-      if (next) return next(signal);
-      return new Promise<Response>((_, reject) => signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true }));
-    }
     return new Response(JSON.stringify({}), { status: 404 });
-  });
-
-  const frameWithSeq = (seq: number): Responder => async () => new Response(new Uint8Array([0xff, 0xd8, 0xff, seq, 0xd9]), {
-    status: 200,
-    headers: { "content-type": "image/jpeg", "x-fleet-preview-seq": String(seq), "x-fleet-preview-age-ms": "0" },
   });
 
   let latest: ReturnType<typeof useRemoteCaptures> = [];
@@ -1052,13 +1110,11 @@ it("useRemoteCaptures isolates per-target polls, images, minimized/refusal/end c
     return null;
   }
 
-  // 1. 초기 GET으로 두 대상을 복원하고 각각 ?target=<id> 단위로 독립 수신한다.
+  // 1. 초기 GET으로 두 대상을 복원하고 단일 WS 위에서 대상별 독립 세션으로 수신한다.
   stateResponder = async () => new Response(JSON.stringify({ targets: [targetA, targetB], target: null, sending: true }), {
     status: 200,
     headers: { "content-type": "application/json" },
   });
-  queues.get("target-a")!.push(frameWithSeq(1));
-  queues.get("target-b")!.push(frameWithSeq(1));
 
   const node = document.createElement("div");
   document.body.append(node);
@@ -1068,54 +1124,69 @@ it("useRemoteCaptures isolates per-target polls, images, minimized/refusal/end c
   await flush();
 
   expect(latest.map((c) => c.target.id)).toEqual(["target-a", "target-b"]);
-  const urlA1 = latest.find((c) => c.target.id === "target-a")!.remote?.url;
-  const urlB1 = latest.find((c) => c.target.id === "target-b")!.remote?.url;
-  expect(urlA1).toBeTruthy();
-  expect(urlB1).toBeTruthy();
-  expect(urlA1).not.toBe(urlB1);
+  expect(activeStreamSockets).toHaveLength(1);
+  const sock = activeStreamSockets[0]!;
+  const sessA = latest.find((c) => c.target.id === "target-a")!.remote!.session!;
+  const sessB = latest.find((c) => c.target.id === "target-b")!.remote!.session!;
+  expect(sessA).not.toBe(sessB);
 
-  // 2. target-a가 최소화되어도 target-b의 이미지는 유지된다.
+  const canvasA = document.createElement("canvas");
+  const canvasB = document.createElement("canvas");
+  sessA.attachCanvas(canvasA);
+  sessB.attachCanvas(canvasB);
+  await act(async () => {
+    sock.pushJpeg("target-a");
+    sock.pushJpeg("target-b");
+  });
+  await flush();
+  expect(latest.find((c) => c.target.id === "target-a")?.remote?.hasFrame).toBe(true);
+  expect(latest.find((c) => c.target.id === "target-b")?.remote?.hasFrame).toBe(true);
+
+  // 2. target-a가 최소화되어도 target-b의 세션과 화면은 유지된다.
   await act(async () => {
     emit(REMOTE_PREVIEW_STATE_EVENT, { targets: [{ ...targetA, minimized: true }, targetB], target: null, sending: true });
   });
   await flush();
-  expect(latest.find((c) => c.target.id === "target-a")?.remote?.url).toBeNull();
+  expect(latest.find((c) => c.target.id === "target-a")?.remote?.session).toBeNull();
+  expect(latest.find((c) => c.target.id === "target-a")?.remote?.hasFrame).toBe(false);
   expect(latest.find((c) => c.target.id === "target-a")?.target.minimized).toBe(true);
-  expect(latest.find((c) => c.target.id === "target-b")?.remote?.url).toBe(urlB1);
-  expect(revoked).toContain(urlA1);
-  expect(revoked).not.toContain(urlB1);
+  expect(latest.find((c) => c.target.id === "target-b")?.remote?.session).toBe(sessB);
+  expect(latest.find((c) => c.target.id === "target-b")?.remote?.hasFrame).toBe(true);
 
-  // 3. target-a가 복원 후 403 거부를 받아도 target-a만 숨기고 target-b는 계속 갱신된다.
-  queues.get("target-a")!.push(refused(403));
+  // 3. target-a가 복원 후 unauthorized 거부를 받아도 target-a만 비우고 target-b는 유지된다.
   await act(async () => {
     emit(REMOTE_PREVIEW_STATE_EVENT, { targets: [targetA, targetB], target: null, sending: true });
   });
   await flush();
-  expect(latest.find((c) => c.target.id === "target-a")?.remote?.url).toBeNull();
+  await act(async () => {
+    sock.pushPacket({
+      kind: "control",
+      message: { type: "error", code: "unauthorized", channel: "computer-use", targetId: "target-a" },
+    });
+  });
+  await flush();
+  expect(latest.find((c) => c.target.id === "target-a")?.remote?.hasFrame).toBe(false);
   expect(latest.find((c) => c.target.id === "target-a")?.remote?.off).toBe(false);
-  expect(latest.find((c) => c.target.id === "target-b")?.remote?.url).toBe(urlB1);
+  expect(latest.find((c) => c.target.id === "target-b")?.remote?.hasFrame).toBe(true);
 
-  // 4. target-a만 종료하면 target-a의 폴링만 취소되고, target-b는 살아 다음 장을 받는다.
-  const signalABeforeEnd = inFlightSignals.get("target-a")!.at(-1)!;
-  const signalBBeforeEnd = inFlightSignals.get("target-b")!.at(-1)!;
+  // 4. target-a만 종료하면 target-a만 unsubscribe되고, target-b는 살아 유지된다.
   await act(async () => {
     emit(REMOTE_PREVIEW_STATE_EVENT, { targets: [targetB], target: targetB, sending: true });
   });
   await flush();
-  expect(signalABeforeEnd.aborted).toBe(true);
-  expect(signalBBeforeEnd.aborted).toBe(false);
   expect(latest.map((c) => c.target.id)).toEqual(["target-b"]);
-  expect(latest[0]!.remote?.url).toBe(urlB1);
+  expect(latest[0]!.remote?.hasFrame).toBe(true);
+  expect(sock.readyState).toBe(1);
 
-  // 5. sending: false 전환 시 남은 대상의 폴링도 중단되고 URL이 정리된다.
+  // 5. sending: false 전환 시 남은 대상도 해제되고 공용 WS가 닫힌다.
   await act(async () => {
     emit(REMOTE_PREVIEW_STATE_EVENT, { targets: [targetB], target: targetB, sending: false });
   });
   await flush();
-  expect(signalBBeforeEnd.aborted).toBe(true);
   expect(latest[0]!.remote?.off).toBe(true);
-  expect(latest[0]!.remote?.url).toBeNull();
-  expect(revoked).toContain(urlB1);
+  expect(latest[0]!.remote?.session).toBeNull();
+  expect(latest[0]!.remote?.hasFrame).toBe(false);
+  expect(sock.readyState).toBe(3);
 
   // 6. 늦게 돌아온 초기 GET이 먼저 도착한 SSE 상태를 덮지 않는다.
   mounted.pop()!();

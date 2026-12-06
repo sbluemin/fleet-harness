@@ -11,7 +11,7 @@
 // The connection decides when to attach again; the side that holds the credential sends the join.
 //
 // This file is types only.
-import type { OpenedSocket, ServerConnection } from "../slots/index.js";
+import type { OpenedSocket, ServerConnection, SocketKind } from "../slots/index.js";
 
 /**
  * Why the connection asks for a join. `"open"`: the connection is being opened, when it is created or after the runtime
@@ -128,7 +128,7 @@ export interface ConnectionTransport {
    * becomes `unauthorized`.
    * The returned socket keeps frames and a close that arrive before `onmessage` and `onclose` are set.
    */
-  openSocket(kind: "chat", fields: Readonly<Record<string, string>>): Promise<OpenedSocket>;
+  openSocket(kind: SocketKind, fields: Readonly<Record<string, string>>): Promise<OpenedSocket>;
   /**
    * An address the document may open directly for a contract path: <img>, downloads. It lies under the document's own
    * origin (web) or is the runtime's relay address; it never carries another console's origin, host or port.

@@ -27,9 +27,10 @@ import type {
 import type {
   BridgeConnectionRecord,
   BridgeSocketOpenFailure,
+  BridgeSocketOpenResult,
   DesktopBridgeClient,
 } from "../bridge-client.js";
-import type { OpenedSocket, SocketLike, SocketOpenError } from "./contract.js";
+import type { OpenedSocket, SocketKind, SocketLike, SocketOpenError } from "./contract.js";
 
 export const RELAY_REQUEST_ID_HEADER = "X-Fleet-Relay-Request-Id";
 
@@ -66,7 +67,7 @@ export interface SocketByteTransportHandle {
 export interface SocketByteTransport {
   open(
     connectionId: string,
-    kind: "chat",
+    kind: SocketKind,
     fields: Readonly<Record<string, string>>,
     handlers: SocketByteTransportHandlers,
   ): Promise<{ readonly ok: true; readonly handle: SocketByteTransportHandle } | BridgeSocketOpenFailure>;
@@ -185,9 +186,15 @@ export function createBridgeSocketByteTransport(bridge: DesktopBridgeClient): So
         unsubClose();
       };
 
-      let result;
+      let result: BridgeSocketOpenResult;
       try {
-        result = await bridge.connections.socketOpen({ id: connectionId, kind, fields });
+        // `bridge-client.ts` widens `socketOpen.kind` to `SocketKind` on the Desktop sender lane.
+        const socketOpen = bridge.connections.socketOpen as (input: {
+          readonly id: string;
+          readonly kind: SocketKind;
+          readonly fields: Readonly<Record<string, string>>;
+        }) => Promise<BridgeSocketOpenResult>;
+        result = await socketOpen({ id: connectionId, kind, fields });
       } catch (err) {
         dispose();
         throw err;
@@ -953,11 +960,11 @@ export function createDesktopConnectionTransport(
   };
 
   const openSocket: ConnectionTransport["openSocket"] = async (kind, fields) => {
-    if ((kind as string) !== "chat") {
+    if (kind !== "chat" && kind !== "remote-stream") {
       throw new DesktopSocketOpenError("refused", "unsupported_socket_kind");
     }
     const buffered = createBufferedSocketForTransport();
-    const opened = await socketTransport.open(record.id, "chat", fields, {
+    const opened = await socketTransport.open(record.id, kind, fields, {
       onMessage(data, byteLength) {
         buffered.pushMessage(data, byteLength);
       },

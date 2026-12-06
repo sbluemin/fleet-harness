@@ -14,6 +14,7 @@ import type {
   OpenedSocket,
   ServerEventStream,
   SlotValue,
+  SocketKind,
   SocketLike,
   SocketOpenError,
 } from "../slots/index.js";
@@ -224,7 +225,7 @@ function bindTransport(transport: ConnectionTransport) {
       return transport.join(cause);
     },
     openEvents: (path: string): TransportEventStream => transport.openEvents(path),
-    openSocket: (kind: "chat", fields: Readonly<Record<string, string>>): Promise<OpenedSocket> =>
+    openSocket: (kind: SocketKind, fields: Readonly<Record<string, string>>): Promise<OpenedSocket> =>
       transport.openSocket(kind, fields),
     mediaUrl: (path: string): string => transport.mediaUrl(path),
   };
@@ -1182,7 +1183,7 @@ export const createConnection: CreateConnection = (
   }
 
   async function attemptOpenSocket(
-    socketKind: "chat",
+    socketKind: SocketKind,
     fields: Readonly<Record<string, string>>,
   ): Promise<OpenedSocket> {
     const opened = await wire.openSocket(socketKind, fields);
@@ -1197,7 +1198,7 @@ export const createConnection: CreateConnection = (
 
   // A socket 1006 close alone does not trigger a contract check: a stream drop or the next socket open reads the reason.
   async function socket(
-    socketKind: "chat",
+    socketKind: SocketKind,
     fields: Readonly<Record<string, string>>,
   ): Promise<OpenedSocket> {
     const current = status.get();

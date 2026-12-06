@@ -5,7 +5,10 @@ import {
   type MountBrowserChromeDeps,
   type RemoteFrameSource,
 } from "../chrome/index.js";
-import { createAppSchemeRemoteFrameSource } from "../chrome/remote-frame-source.js";
+import {
+  createAppSchemeRemoteFrameSource,
+  resolveChromeRemoteStreamControl,
+} from "../chrome/remote-frame-source.js";
 import {
   type BridgePageBounds,
   type BridgePagePresentation,
@@ -296,11 +299,13 @@ export function createPageSlot(
         }
       };
 
+      const remoteStreamControl = resolveChromeRemoteStreamControl(chromeActions);
       const ownedRemoteFrames =
         options.getRemoteFrames === undefined
           ? createAppSchemeRemoteFrameSource({
               surface,
               openRemoteFrames: (input) => chromeActions.openRemoteFrames(input),
+              ...(remoteStreamControl ? { remoteStreamControl } : {}),
             })
           : null;
       const syncOwnedRemoteTab = (snapshot: ChromeSnapshot | null): void => {

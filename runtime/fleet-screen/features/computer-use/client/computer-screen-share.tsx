@@ -1,25 +1,22 @@
 import { createRequestSignal } from "./capture-request-signal.js";
 import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import type { ManagedConsoleControls } from "../../../slots/index.js";
+import type { ManagedComputerStreamTarget, ManagedConsoleControls } from "../../../slots/index.js";
 import { useT } from "../../../core/client/src/i18n/index.js";
 import { getState, setObjectiveUseRequestIds, subscribe as subscribeStore } from "../../../core/client/src/integration/store.js";
 import { subscribeConsoleChannel } from "../../../core/client/src/integration/objective-records-sse.js";
 import { useOptionalActiveServerStore, useOptionalScreenSlots, useOptionalSlotValue } from "../../../core/client/src/runtime/screen-context.js";
 import { getActiveServer, requestServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
-import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { commodoreBrowserSpaceId, commodoreOfBrowserSpace } from "@fleet-console/protocol/desktop/browser-chrome";
 import type { BrowserChatPreview } from "@fleet-console/protocol/features/browser/shared/chat-preview";
 import { COMPUTER_USE_STOP_OPERATOR_PATH, type ComputerUseOperator } from "@fleet-console/protocol/features/computer-use/shared/status";
 import {
   DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH,
-  DESKTOP_REMOTE_PREVIEW_FRAME_PATH,
   REMOTE_PREVIEW_INTERVAL_MS,
-  REMOTE_PREVIEW_JPEG_QUALITY,
-  REMOTE_PREVIEW_MAX_WIDTH,
   REMOTE_PREVIEW_STALE_MS,
   REMOTE_PREVIEW_TARGET_PARAM,
   REMOTE_PREVIEW_VIEWERS_EVENT,
 } from "@fleet-console/protocol/features/computer-use/shared/remote-preview";
+import { RemoteStreamCanvas } from "../../../foundation/remote-stream/index.js";
 import type { Capture, CaptureFailure, CaptureTarget, RemoteFrame } from "./capture-types.js";
 import { useRemoteCaptures } from "./use-remote-captures.js";
 import "../../execution/client/agent/computer-screen-share.css";
@@ -80,29 +77,6 @@ type PermissionKind = "screen-recording" | "accessibility";
 const PermissionRequesterContext = createContext<(kind: PermissionKind) => void>(() => undefined);
 /** 지금 이 창 캡처를 원격 기기가 받아 가는가(서버가 센 시청 세션 수). 호스트 카드의 공유 칩이 읽는다. */
 const RemoteViewersContext = createContext(0);
-
-type FrameGrabber = { grabFrame(): Promise<ImageBitmap> };
-/**
- * 이미 받은 창 캡처 트랙에서 한 장을 뽑아 가로 480px 이하 JPEG로 만든다. 새 캡처를 열지 않는다 — 원격에 나가는 것은
- * 호스트 카드가 보여 주는 바로 그 창(에이전트가 고른 창 1개)뿐이다.
- */
-async function grabRemotePreviewJpeg(track: MediaStreamTrack): Promise<Blob | null> {
-  const ImageCaptureCtor = (globalThis as { ImageCapture?: new (track: MediaStreamTrack) => FrameGrabber }).ImageCapture;
-  if (!ImageCaptureCtor || typeof OffscreenCanvas === "undefined") return null;
-  const bitmap = await new ImageCaptureCtor(track).grabFrame();
-  try {
-    const scale = Math.min(1, REMOTE_PREVIEW_MAX_WIDTH / Math.max(1, bitmap.width));
-    const width = Math.max(1, Math.round(bitmap.width * scale));
-    const height = Math.max(1, Math.round(bitmap.height * scale));
-    const canvas = new OffscreenCanvas(width, height);
-    const context = canvas.getContext("2d");
-    if (!context) return null;
-    context.drawImage(bitmap, 0, 0, width, height);
-    return await canvas.convertToBlob({ type: "image/jpeg", quality: REMOTE_PREVIEW_JPEG_QUALITY });
-  } finally {
-    bitmap.close();
-  }
-}
 
 const EMPTY_CAPTURES: readonly Capture[] = [];
 const CaptureContext = createContext<readonly Capture[]>(EMPTY_CAPTURES);
@@ -189,12 +163,6 @@ function readLocalCaptureSnapshot(value: unknown): ParsedLocalCaptureSnapshot | 
 
 function previewTargetUrl(path: string, targetId: string): string {
   return `${path}?${REMOTE_PREVIEW_TARGET_PARAM}=${encodeURIComponent(targetId)}`;
-}
-
-function uploadPreviewStill(targetId: string, jpeg: Blob, signal: AbortSignal, targetStore?: ServerStore | null) {
-  return requestServer(previewTargetUrl(DESKTOP_REMOTE_PREVIEW_FRAME_PATH, targetId), {
-    method: "POST", headers: { "Content-Type": "image/jpeg" }, body: jpeg, signal,
-  }, targetStore);
 }
 /** 패널 안 허용 요청 — 서버가 붙잡아 둔 호출 하나(합쳐진 도구 이름·시한). 인자·내용은 없다. */
 export interface ObjectiveUseRequest {
@@ -553,44 +521,26 @@ export function ComputerScreenShareProvider({
     }
     const slots = new Map<string, LocalCaptureSlot>();
     let unavailableCaptures: Capture[] = [];
-    // 원격 미리보기 송신 — 서버가 센 원격 시청 세션이 있고 살아 있는 창 캡처가 있을 때만 각 대상별로 1초마다 한 장을 올린다.
-    let viewers = 0;
-    let sender: ReturnType<typeof setInterval> | null = null;
-    const sendingFrames = new Set<string>();
     const stopSlotStream = (slot: LocalCaptureSlot) => {
       slot.stream?.getTracks().forEach((track) => track.stop());
       slot.stream = null;
     };
-    const hasLiveStream = () => {
-      for (const slot of slots.values()) if (slot.stream !== null) return true;
-      return false;
-    };
-    const sendFrameFor = (targetId: string, slot: LocalCaptureSlot) => {
-      const owner = slot.stream;
-      const track = owner?.getVideoTracks()[0];
-      if (sendingFrames.has(targetId) || !owner || !track || track.readyState !== "live") return;
-      sendingFrames.add(targetId);
-      void (async () => {
-        try {
-          const jpeg = await grabRemotePreviewJpeg(track);
-          if (!jpeg || disposed || slots.get(targetId) !== slot || slot.stream !== owner || viewers === 0) return;
-          const uploadRequest = createRequestSignal(3000, controller.signal);
-          try {
-            await uploadPreviewStill(targetId, jpeg, uploadRequest.signal, originServer);
-          } finally {
-            uploadRequest.dispose();
-          }
-        } catch { /* 한 장을 놓쳐도 다음 장이 따라온다. 원격은 갱신 멈춤으로 안다. */ }
-        finally { sendingFrames.delete(targetId); }
-      })();
-    };
-    const sendFrames = () => {
-      for (const [targetId, slot] of slots) sendFrameFor(targetId, slot);
-    };
-    const syncSender = () => {
-      const wanted = !disposed && viewers > 0 && hasLiveStream();
-      if (wanted && sender === null) { sender = setInterval(() => sendFrames(), REMOTE_PREVIEW_INTERVAL_MS); sendFrames(); }
-      if (!wanted && sender !== null) { clearInterval(sender); sender = null; }
+    // 관리 Desktop 공용 송신 포트로 기존 승인된 라이브 MediaStream과 오프스크린 대상 목록만 동기화한다.
+    const syncRemoteSender = () => {
+      const senderPort = resolvedManaged.remoteStreamSender;
+      if (!senderPort) return;
+      const nextTargets: ManagedComputerStreamTarget[] = [];
+      for (const slot of slots.values()) {
+        if (slot.target.offscreen || slot.stream !== null) {
+          nextTargets.push({
+            targetId: slot.target.id,
+            stream: slot.target.offscreen ? null : slot.stream,
+            offscreen: slot.target.offscreen === true,
+            ...(slot.target.minimized === true ? { minimized: true } : {}),
+          });
+        }
+      }
+      senderPort.syncComputerTargets(resolvedConnectionId, nextTargets);
     };
     const publishLocalCaptures = () => {
       if (disposed) return;
@@ -648,13 +598,11 @@ export function ComputerScreenShareProvider({
         slot.stream = next;
         slot.failed = false;
         slot.failure = undefined;
-        const wasRunning = sender !== null;
-        syncSender();
-        if (wasRunning && viewers > 0) sendFrameFor(targetId, slot);
+        syncRemoteSender();
         next.getVideoTracks()[0]?.addEventListener("ended", () => {
           if (slots.get(targetId) !== slot || slot.stream !== next) return;
           stopSlotStream(slot);
-          syncSender();
+          syncRemoteSender();
           if (!disposed) {
             slot.failed = true;
             slot.failure = undefined;
@@ -707,7 +655,7 @@ export function ComputerScreenShareProvider({
               slot.attempted = false;
               slot.failed = false;
               slot.failure = undefined;
-              syncSender();
+              syncRemoteSender();
               publishLocalCaptures();
               pumpAcquire();
             },
@@ -723,7 +671,7 @@ export function ComputerScreenShareProvider({
         failed: true,
         ...(failure ? { failure } : {}),
       }));
-      syncSender();
+      syncRemoteSender();
       publishLocalCaptures();
       // 같은 실패 대상은 자동으로 재시도하지 않는다. 새 대상이나 명시적 재시도만 획득을 재개한다.
       pumpAcquire();
@@ -731,14 +679,12 @@ export function ComputerScreenShareProvider({
     const unsubscribe = subscribeConsoleChannel("computer-capture:state", (payload) => {
       streamed = true;
       apply(payload);
-      syncSender();
     });
-    // 서버는 이 이벤트를 이 Console을 띄운 로컬 Desktop에만 보낸다.
+    // 서버는 이 이벤트를 이 Console을 띄운 로컬 Desktop에만 보낸다(호스트 카드의 원격 공유 칩 표시 전용).
     const unsubscribeViewers = subscribeConsoleChannel(REMOTE_PREVIEW_VIEWERS_EVENT, (payload) => {
       const count = payload && typeof payload === "object" ? (payload as { count?: unknown }).count : 0;
-      viewers = typeof count === "number" && Number.isFinite(count) && count > 0 ? count : 0;
+      const viewers = typeof count === "number" && Number.isFinite(count) && count > 0 ? count : 0;
       setRemoteViewers(viewers);
-      syncSender();
     });
     const releaseOfflineCapture = () => {
       if (getState().connection !== "offline") return;
@@ -750,7 +696,7 @@ export function ComputerScreenShareProvider({
       }
       slots.clear();
       unavailableCaptures = [];
-      syncSender();
+      syncRemoteSender();
       setLocalCaptures(EMPTY_CAPTURES);
     };
     const unsubscribeConnection = subscribeStore(releaseOfflineCapture);
@@ -777,20 +723,17 @@ export function ComputerScreenShareProvider({
       }
       slots.clear();
       unavailableCaptures = [];
-      if (sender !== null) { clearInterval(sender); sender = null; }
+      resolvedManaged.remoteStreamSender?.syncComputerTargets(resolvedConnectionId, []);
       setLocalCaptures(EMPTY_CAPTURES);
       setRemoteViewers(0);
     };
   }, [activeServer, serverCanFetch, localCaptureEnabled, resolvedManaged, resolvedConnectionId]);
-  const hasRemoteViewers = remoteViewers > 0;
   const wantedStillIds = localCaptures
-    .filter((entry) => entry.target.offscreen === true && (visibleStillCards.has(entry.target.id) || hasRemoteViewers))
+    .filter((entry) => entry.target.offscreen === true && visibleStillCards.has(entry.target.id))
     .map((entry) => entry.target.id);
   const wantedStillKey = wantedStillIds.join("\0");
   const visibleStillCardsRef = useRef(visibleStillCards);
   visibleStillCardsRef.current = visibleStillCards;
-  const hasRemoteViewersRef = useRef(hasRemoteViewers);
-  hasRemoteViewersRef.current = hasRemoteViewers;
   const stillPollersRef = useRef<Map<string, { readonly stop: () => void }>>(new Map());
   useEffect(() => {
     const pollers = stillPollersRef.current;
@@ -828,8 +771,7 @@ export function ComputerScreenShareProvider({
       const read = async () => {
         if (fetching || controller.signal.aborted) return;
         const visible = visibleStillCardsRef.current.has(id);
-        const remoteWatching = hasRemoteViewersRef.current;
-        if (!visible && !remoteWatching) return;
+        if (!visible) return;
         fetching = true;
         try {
           let jpeg: Blob;
@@ -856,14 +798,6 @@ export function ComputerScreenShareProvider({
             });
           } else if (url) {
             clearUrl();
-          }
-          if (hasRemoteViewersRef.current) {
-            const uploadRequest = createRequestSignal(3000, controller.signal);
-            try {
-              await uploadPreviewStill(id, jpeg, uploadRequest.signal, originServer);
-            } finally {
-              uploadRequest.dispose();
-            }
           }
         } catch { /* 실패한 장은 다음 간격에 다시 시도한다. */ }
         finally { fetching = false; }
@@ -1053,9 +987,9 @@ function ComputerScreenShareCard({
   }, [stillId, reportStillCardVisibility]);
   const remote = own.remote;
   const remoteLive = remote !== undefined && !remote.off;
-  /** 미리보기 자리(영상 또는 원격 정지 화면)가 있는가 — 크기·최대화·끌기 규칙은 둘이 같다. */
+  /** 미리보기 자리(영상 또는 원격 스트림/로컬 정지 화면)가 있는가 — 크기·최대화·끌기 규칙은 둘이 같다. */
   const media = Boolean(own.stream) || remoteLive || stillId !== null;
-  const stillUrl = remote?.url ?? own.localStillUrl;
+  const localStillUrl = own.localStillUrl ?? null;
   /** 최소화된 창은 정지 화면이 없다 — 호스트 카드와 원격 full 카드가 같은 사유 문구를 쓴다. */
   const minimizedStill = own.target.minimized === true && (remote ? remoteLive : stillId !== null);
   const [now, setNow] = useState(() => Date.now());
@@ -1220,8 +1154,21 @@ function ComputerScreenShareCard({
     {remoteLive || stillId !== null ? (minimizedStill
       // 최소화된 창은 정지 화면을 만들 수 없다(Windows DWM). 빈 자리 대신 사유와 되돌리는 방법을 말한다.
       ? <p className="computer-screen-share-still is-empty is-minimized" role="status">{t("settings.computerUse.shareMinimized")}</p>
-      : stillUrl
-      ? <img className="computer-screen-share-still" src={stillUrl} alt="" draggable={false} onLoad={(event) => { const image = event.currentTarget; if (image.naturalWidth > 0 && image.naturalHeight > 0) setRemoteRatio(image.naturalWidth / image.naturalHeight); }} />
+      : remoteLive
+      ? (
+        <RemoteStreamCanvas
+          className={remote.hasFrame ? "computer-screen-share-still" : "computer-screen-share-still is-empty"}
+          session={remote.session}
+          onSnapshot={(snapshot) => {
+            const last = snapshot.lastFrame;
+            if (last && last.width > 0 && last.height > 0) {
+              setRemoteRatio(last.width / last.height);
+            }
+          }}
+        />
+      )
+      : localStillUrl
+      ? <img className="computer-screen-share-still" src={localStillUrl} alt="" draggable={false} onLoad={(event) => { const image = event.currentTarget; if (image.naturalWidth > 0 && image.naturalHeight > 0) setRemoteRatio(image.naturalWidth / image.naturalHeight); }} />
       : <span className="computer-screen-share-still is-empty" />) : null}
     {remote ? <>
       {!remoteLive ? <p>{t("settings.computerUse.remotePreviewOff")}</p> : null}

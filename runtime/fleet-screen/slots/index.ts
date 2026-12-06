@@ -24,6 +24,8 @@ export interface SlotValue<T> {
 
 export type ConnectionStatus = "connecting" | "open" | "reconnecting" | "unauthorized" | "incompatible" | "closed";
 
+export type SocketKind = "chat" | "remote-stream";
+
 export interface ServerConnection {
   /** Opaque, issued by the runtime. Carries no origin, fingerprint or credential. Stable for one server across app runs. At most 64 characters: it prefixes storage keys. */
   readonly id: string;
@@ -58,7 +60,7 @@ export interface ServerConnection {
    * A socket for the given purpose. Ticket issue and credentials belong to the connection. `fields` and what comes back
    * in `grant` are listed per kind in section 7.2. Rejects with a `SocketOpenError`.
    */
-  socket(kind: "chat", fields: Readonly<Record<string, string>>): Promise<OpenedSocket>;
+  socket(kind: SocketKind, fields: Readonly<Record<string, string>>): Promise<OpenedSocket>;
   /**
    * An address the document may open directly: `<img>` and media, and a download link (`<a download>`) where the runtime
    * saves downloads. A relay answers a download only as an attachment (section 7, relay rule 6).
@@ -299,6 +301,17 @@ export interface ManagedServerState {
   readonly actions: readonly ConsoleLifecycleAction[];
 }
 
+export interface ManagedComputerStreamTarget {
+  readonly targetId: string;
+  readonly stream: MediaStream | null;
+  readonly offscreen: boolean;
+  readonly minimized?: boolean;
+}
+
+export interface ManagedRemoteStreamSender {
+  syncComputerTargets(connectionId: string, targets: readonly ManagedComputerStreamTarget[]): void;
+}
+
 export interface ManagedConsoleControls {
   readonly states: SlotValue<ReadonlyMap<string, ManagedServerState>>;
   /** Connection ids this runtime manages (home, registered WSL). */
@@ -314,6 +327,8 @@ export interface ManagedConsoleControls {
   readonly captureWindow:
     | ((target: string, windowId: string) => Promise<{ readonly ok: true; readonly stream: MediaStream } | { readonly ok: false; readonly reason: "screen-recording-permission" | "unavailable" }>)
     | null;
+  /** Managed Desktop remote stream sender port for Computer Use targets. Null outside managed capture runtimes. */
+  readonly remoteStreamSender?: ManagedRemoteStreamSender | null;
 }
 
 export interface PopupLayerSlot {

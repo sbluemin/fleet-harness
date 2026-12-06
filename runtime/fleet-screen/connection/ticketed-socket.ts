@@ -1,7 +1,8 @@
 // Shared ticket-then-socket helper for runtimes whose document opens sockets directly (web and Mobile).
 // Desktop does not use this module: its tickets and socket URLs never leave the main process.
 // Implements docs/arch-transition-contract.md section 7.2 and section 6.1 pre-handler buffering.
-import type { OpenedSocket, SocketLike, SocketOpenError } from "../slots/index.js";
+import { REMOTE_STREAM_VIEWER_TICKET_PATH } from "@fleet-console/protocol/foundation/remote-stream/contract";
+import type { OpenedSocket, SocketKind, SocketLike, SocketOpenError } from "../slots/index.js";
 import { createSocketOpenError } from "./create-connection.js";
 
 const CHAT_TICKET_PATH = "/api/v1/agent/ticket";
@@ -220,14 +221,17 @@ function awaitOpenAndBuffer(raw: RawSocket): Promise<SocketLike> {
  */
 export async function openTicketedSocket(
   deps: TicketedSocketDeps,
-  _kind: "chat",
+  kind: SocketKind,
   fields: Readonly<Record<string, string>>,
 ): Promise<OpenedSocket> {
-  const body: Readonly<Record<string, string>> = { ...fields, channel: "chat" };
+  const ticketPath = kind === "remote-stream" ? REMOTE_STREAM_VIEWER_TICKET_PATH : CHAT_TICKET_PATH;
+  const body: Readonly<Record<string, string>> = kind === "chat"
+    ? { ...fields, channel: "chat" }
+    : { ...fields };
 
   let response: Response;
   try {
-    response = await deps.requestTicket(CHAT_TICKET_PATH, body);
+    response = await deps.requestTicket(ticketPath, body);
   } catch (error) {
     throw isSocketOpenError(error) ? error : createSocketOpenError("unreachable", null);
   }

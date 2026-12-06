@@ -1,3 +1,4 @@
+import { REMOTE_STREAM_VIEWER_WS_PATH } from "@fleet-console/protocol/foundation/remote-stream/contract";
 import {
   createSocketOpenError,
   createTransportError,
@@ -9,7 +10,7 @@ import {
   type RawSocket,
   type TransportEventStream,
 } from "@fleet-console/screen/connection";
-import type { OpenedSocket, ServerAddResult, ServerManagement } from "@fleet-console/screen/slots";
+import type { OpenedSocket, ServerAddResult, ServerManagement, SocketKind } from "@fleet-console/screen/slots";
 import { type MobileBridgeWindow, readEventDetail } from "./bridge.js";
 import type { MultiplexedEventClient } from "./multiplexed-events.js";
 
@@ -81,7 +82,7 @@ export interface CreateMobileServerTransportOptions {
   /** Optional test override for `ConnectionTransport.openSocket`; defaults to shared `openTicketedSocket`. */
   readonly openSocket?: (
     primitives: MobileSocketPrimitives,
-    kind: "chat",
+    kind: SocketKind,
     fields: Readonly<Record<string, string>>,
   ) => Promise<OpenedSocket>;
 }
@@ -298,11 +299,12 @@ export function createMobileServerTransport(
     if (options.openSocket) {
       return options.openSocket(socketPrimitives, kind, fields);
     }
+    const wsPath = kind === "remote-stream" ? REMOTE_STREAM_VIEWER_WS_PATH : AGENT_WS_PATH;
     return openTicketedSocket(
       {
         requestTicket: (ticketPath, body) => socketPrimitives.requestTicket(ticketPath, body),
         openWithTicket: (ticket) =>
-          socketPrimitives.openWebSocket(`${AGENT_WS_PATH}?ticket=${encodeURIComponent(ticket)}`),
+          socketPrimitives.openWebSocket(`${wsPath}?ticket=${encodeURIComponent(ticket)}`),
       },
       kind,
       fields,
