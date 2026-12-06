@@ -3,12 +3,6 @@ import type { HandlerDetails, Rectangle, Session, WebContents, WebContentsView }
 import {
   DESKTOP_BROWSER_EVENT,
   DESKTOP_BROWSER_EVENTS_PATH,
-  DESKTOP_BROWSER_FRAME_CSS_HEIGHT_HEADER,
-  DESKTOP_BROWSER_FRAME_CSS_WIDTH_HEADER,
-  DESKTOP_BROWSER_FRAME_HEIGHT_HEADER,
-  DESKTOP_BROWSER_FRAME_MAX_BYTES,
-  DESKTOP_BROWSER_FRAME_PATH,
-  DESKTOP_BROWSER_FRAME_WIDTH_HEADER,
   DESKTOP_BROWSER_OWNER_HEADER,
   DESKTOP_BROWSER_PATH,
   DESKTOP_BROWSER_RELAY_PATH,
@@ -105,12 +99,10 @@ export interface DesktopBrowserViewsDeps {
   readonly platform?: DesktopBrowserPlatform;
   readonly accessPath?: DesktopBrowserAccessPath;
   /**
-   * 열람 중인 뷰의 JPEG 한 장. 없으면 프레임을 찍지 않는다. 테스트가 캡처 시각을 대신한다.
-   * CDP 명령 큐와 분리된 경로에서만 부른다. `profile` 은 시청자가 고른 스트리밍 화질이다.
+   * JPEG 폴백(`setStreamJpegFallback`) 시작 직후 정적 페이지의 첫 프레임 1장을 채우는 단발 캡처.
+   * CDP 명령 큐와 분리된 경로에서만 부른다.
    */
   readonly captureViewerFrame?: (view: WebContentsView, options: { readonly profile: ViewerCaptureProfile }) => Promise<ViewerFrame | null>;
-  /** 시청 중 저주파 변경 확인 간격. 250ms 보다 짧아지지 않는다. */
-  readonly viewerPollMs?: number;
   readonly now?: () => number;
   readonly schedule?: (callback: () => void, delayMs: number) => unknown;
   readonly cancel?: (handle: unknown) => void;
@@ -132,8 +124,6 @@ export interface DesktopBrowserViewsDeps {
   readonly onView?: (view: WebContentsView, viewId: string) => void;
   /** 원격 시청(watch) 시작·종료를 main 에 알린다 — 시청 중일 때만 권한 요청을 원격으로 돌린다. */
   readonly onWatch?: (viewId: string, watching: boolean) => void;
-  /** 통합 원격 스트림 송신기(`remote-stream-publisher`)가 시청 프레임을 맡을 때 true — 구 HTTP JPEG 업로드를 끈다. */
-  readonly useUnifiedStreamPublisher?: boolean;
   /** 뷰가 닫히거나 떨어졌을 때 통합 송신기에 알린다. */
   readonly onViewClosed?: (viewId: string) => void;
   /** 뷰의 표시 크기·에뮬레이션 상태가 바뀌었을 때 통합 송신기에 알린다. */
@@ -170,14 +160,8 @@ export interface CapturePlan {
 
 /** CDP 가 jpeg quality 를 받지 않았을 때 Chromium 이 쓰는 값. */
 const DEFAULT_JPEG_QUALITY = 80;
-/**
- * 시청 중 프레임 캡처 간격 — 활성 원격 조작 중 반응형 고빈도 캡처용.
- * 기존 250ms(4fps) 상한을 대체한다. 그 사이에 쌓인 변화는 한 장으로 합친다.
- */
+/** 통합 송신기 JPEG 폴백 프레임 최소 송출 간격(ms). */
 const VIEWER_FRAME_ACTIVE_INTERVAL_MS = 33;
-const VIEWER_FRAME_IDLE_INTERVAL_MS = 50;
-/** 기존 이름 호환용 — 유휴 간격과 같다. */
-const VIEWER_FRAME_INTERVAL_MS = VIEWER_FRAME_IDLE_INTERVAL_MS;
 
 export interface ViewerFrame {
   readonly jpeg: Buffer;
@@ -407,8 +391,6 @@ interface LiveView {
    * 지나므로, 잠긴 동안에는 여기 적힌 것만 통과시킨다. 오래된 것은 버린다.
    */
   agentKeys: { type: "keyDown" | "keyUp"; code: string; at: number }[];
-  /** 열람 세션의 `beginFrameSubscription`. 최소화·가림과 무관하게 프레임 싱크를 붙들고, 열람이 끝나면 놓는다. */
-  frameSubscribed: boolean;
 }
 
 /**
@@ -551,9 +533,6 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
   let captureChain: Promise<void> = Promise.resolve();
   let capturesWaiting = 0;
   const captureTasks = new Set<{ expire: () => void }>();
-  const viewerPollMs = Math.max(VIEWER_FRAME_IDLE_INTERVAL_MS, deps.viewerPollMs ?? VIEWER_FRAME_IDLE_INTERVAL_MS);
-  /** 시청자가 고른 스트리밍 화질 — 이 셸은 시청 프레임 캡처에만 쓴다. 옛 Console 은 값을 싣지 않는다. */
-  let viewerCapture: ViewerCaptureQuality = "balanced";
   /** 지금 Console 이 페이지 팝업을 새 탭으로 받는가(스냅샷의 `popups`). 아니면 팝업을 지금처럼 같은 뷰에서 연다. */
   let popupsAccepted = false;
   /** 지금 Console 이 탭형 열기도 새 탭으로 받는가(스냅샷의 `tabOpens`)와, 더 받지 못하는 뷰. null 이면 옛 Console — 탭형 열기는 같은 뷰에서 연다. */
@@ -585,241 +564,22 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     },
   });
 
-  interface ViewerWatch {
-    watching: boolean;
-    dirty: boolean;
-    inflight: boolean;
-    immediate: boolean;
-    lastStarted: number;
-    lastJpeg: Buffer | null;
-    sent: boolean;
-    /** 업로드 한 건이 진행 중인가 — 폴백 캡처와 스크린캐스트가 같은 줄을 쓴다(순서 보존). */
-    posting: boolean;
-    timer: unknown;
-    poll: unknown;
-  }
-  const watches = new Map<string, ViewerWatch>();
-  const watchOf = (id: string): ViewerWatch => {
-    let watch = watches.get(id);
-    if (!watch) {
-      watch = { watching: false, dirty: false, inflight: false, immediate: false, lastStarted: 0, lastJpeg: null, sent: false, posting: false, timer: null, poll: null };
-      watches.set(id, watch);
-    }
-    return watch;
-  };
-  const clearHandle = (watch: ViewerWatch, key: "timer" | "poll"): void => {
-    if (watch[key] === null) return;
-    cancel(watch[key]);
-    watch[key] = null;
-  };
+  const watched = new Set<string>();
   const setFileChooserIntercept = (id: string, enabled: boolean): void => {
     const entry = live.get(id);
     if (!entry || !entry.attached || entry.view.webContents.isDestroyed()) return;
     if (typeof entry.view.webContents.debugger?.sendCommand !== "function") return;
     void entry.view.webContents.debugger.sendCommand("Page.setInterceptFileChooserDialog", { enabled }).catch(() => undefined);
   };
-  const armFrameSubscription = (id: string): void => {
-    if (deps.useUnifiedStreamPublisher === true) return;
-    const entry = live.get(id);
-    if (!entry || entry.frameSubscribed) return;
-    const contents = entry.view.webContents as WebContents & { beginFrameSubscription?: (callback: () => void) => void };
-    if (typeof contents.isDestroyed === "function" && contents.isDestroyed()) return;
-    if (typeof contents.beginFrameSubscription !== "function") return;
-    try {
-      contents.beginFrameSubscription(() => markDirty(id));
-      entry.frameSubscribed = true;
-    } catch { /* 구독이 없어도 폴링 캡처는 계속한다. */ }
-  };
-  const disarmFrameSubscription = (entry: LiveView): void => {
-    if (!entry.frameSubscribed) return;
-    entry.frameSubscribed = false;
-    // 페이지가 스스로 닫히면(window.close) 뷰가 webContents 를 먼저 잃는다 — 그 뒤의 drop 에서도 정리를 이어 간다.
-    const contents = entry.view.webContents as (WebContents & { endFrameSubscription?: () => void }) | undefined;
-    if (!contents || (typeof contents.isDestroyed === "function" && contents.isDestroyed())) return;
-    if (typeof contents.endFrameSubscription !== "function") return;
-    try { contents.endFrameSubscription(); } catch { /* 뷰가 먼저 끊겼다. */ }
-  };
   const stopWatch = (id: string): void => {
-    const watch = watches.get(id);
-    if (!watch) return;
-    const wasWatching = watch.watching;
-    watch.watching = false;
-    watch.dirty = false;
-    watch.immediate = false;
-    clearHandle(watch, "timer");
-    clearHandle(watch, "poll");
-    if (wasWatching) {
-      const entry = live.get(id);
-      if (entry) disarmFrameSubscription(entry);
-      stopScreencast(id);
-      stopStreamJpegFallback(id);
-      setFileChooserIntercept(id, false);
-      deps.onWatch?.(id, false);
-    }
-  };
-  function armPoll(id: string): void {
-    if (deps.useUnifiedStreamPublisher === true) return;
-    const watch = watches.get(id);
-    if (!watch || !watch.watching || watch.poll !== null || !deps.captureViewerFrame) return;
-    watch.poll = schedule(() => {
-      const current = watches.get(id);
-      if (!current) return;
-      current.poll = null;
-      if (!current.watching) return;
-      current.dirty = true;
-      kick(id);
-      armPoll(id);
-    }, viewerPollMs);
-  }
-  function kick(id: string): void {
-    if (deps.useUnifiedStreamPublisher === true) return;
-    const watch = watches.get(id);
-    if (!watch || !watch.watching || watch.inflight || watch.timer !== null) return;
-    // 스크린캐스트가 프레임을 밀어 주는 동안에는 폴링·입력 캡처가 할 일이 없다.
-    if (screencasts.get(id)?.seen) { watch.dirty = false; watch.immediate = false; return; }
-    if (!watch.dirty && !watch.immediate) return;
-    const elapsed = now() - watch.lastStarted;
-    // 입력·항해 직후(immediate)는 대기 없이 쏘고, 유휴 폴링은 활성 최소 간격으로 묶는다. 화질이 낮으면 간격도 넓다.
-    const activeInterval = Math.max(VIEWER_FRAME_ACTIVE_INTERVAL_MS, VIEWER_CAPTURE_PROFILES[viewerCapture].intervalMs);
-    const wait = watch.immediate || watch.lastStarted === 0 ? 0 : Math.max(0, activeInterval - elapsed);
-    watch.immediate = false;
-    watch.timer = schedule(() => {
-      const current = watches.get(id);
-      if (current) current.timer = null;
-      void captureFrame(id);
-    }, wait);
-  }
-  function markDirty(id: string): void {
-    if (deps.useUnifiedStreamPublisher === true) return;
-    const watch = watches.get(id);
-    if (!watch?.watching) return;
-    // CDP 입력·네비게이션·스크롤 직후 즉시 트리거 — inflight 1건 제한과 dirty 합치기로 묶는다.
-    watch.dirty = true;
-    watch.immediate = true;
-    kick(id);
-  }
-  /**
-   * 시청 프레임 스크린캐스트 — Chromium 이 갱신 때마다 밀어 주는 JPEG 를 디코드·리사이즈 없이 그대로 올린다.
-   * 프레임마다 `Page.getLayoutMetrics`·`Page.captureScreenshot` 를 왕복하던 경로를 대신한다.
-   */
-  interface ViewerScreencast {
-    readonly quality: ViewerCaptureQuality;
-    /** 이 세션의 프레임을 한 장이라도 **올렸는가** — 실패한 업로드는 세지 않는다(그때는 폴링 캡처가 다시 맡는다). */
-    seen: boolean;
-    pending: ViewerFrame | null;
-    timer: unknown;
-  }
-  const screencasts = new Map<string, ViewerScreencast>();
-  const stopScreencast = (id: string, options: { readonly notify?: boolean } = {}): void => {
-    const state = screencasts.get(id);
-    if (!state) return;
-    if (state.timer !== null) cancel(state.timer);
-    screencasts.delete(id);
-    if (options.notify === false) return;
-    const contents = live.get(id)?.view.webContents;
-    if (!contents || (typeof contents.isDestroyed === "function" && contents.isDestroyed())) return;
-    if (typeof contents.debugger?.sendCommand !== "function") return;
-    void contents.debugger.sendCommand("Page.stopScreencast").catch(() => undefined);
-  };
-  /** 감시 중인 뷰에 스크린캐스트를 건다. 지원하지 않는 환경(테스트 목·옛 Chromium)이면 폴링 캡처가 그대로 돈다. */
-  const startScreencast = (id: string): void => {
-    if (deps.useUnifiedStreamPublisher === true) return;
-    stopScreencast(id);
-    const entry = live.get(id);
-    const watch = watches.get(id);
-    if (!entry?.attached || !watch?.watching) return;
-    const contents = entry.view.webContents;
-    if (typeof contents.debugger?.sendCommand !== "function") return;
-    const profile = VIEWER_CAPTURE_PROFILES[viewerCapture];
-    const state: ViewerScreencast = { quality: viewerCapture, seen: false, pending: null, timer: null };
-    screencasts.set(id, state);
-    void contents.debugger.sendCommand("Page.startScreencast", {
-      format: "jpeg",
-      quality: profile.quality,
-      maxWidth: profile.maxWidth,
-      maxHeight: profile.maxHeight,
-      everyNthFrame: 1,
-    }).catch(() => { if (screencasts.get(id) === state) screencasts.delete(id); });
+    if (!watched.delete(id)) return;
+    stopStreamJpegFallback(id);
+    setFileChooserIntercept(id, false);
+    deps.onWatch?.(id, false);
   };
   /**
-   * 프레임을 Console 로 올린다. 같은 JPEG 는 두 번 올리지 않는다 — 폴백 캡처와 스크린캐스트가 같은 줄을 쓴다.
-   * 한 번에 한 건만 올린다: 업로드가 진행 중이면 `busy` 를 돌려주고 시작하지 않는다(늦게 온 옛 장이 새 장을 덮지 않게).
-   */
-  async function postViewerFrame(watch: ViewerWatch, entry: LiveView, frame: ViewerFrame): Promise<"sent" | "duplicate" | "busy" | "failed"> {
-    if (watch.posting) return "busy";
-    const target = origin;
-    if (!target || frame.jpeg.length === 0 || frame.jpeg.length > DESKTOP_BROWSER_FRAME_MAX_BYTES) return "failed";
-    // 동일 JPEG 중복 전송 억제 — 바뀐 장만 올린다. 이미 그 장이 화면에 있으므로 전달된 것으로 친다.
-    if (watch.sent && watch.lastJpeg !== null && watch.lastJpeg.equals(frame.jpeg)) return "duplicate";
-    // CSS 크기는 페이지의 실제 레이아웃 — 원격 맞춤·에뮬레이션이면 뷰 bounds 와 다르다. 스트림·long-poll·입력이 함께 쓴다.
-    const cssWidth = Math.max(1, Math.round(frame.cssWidth ?? entry.lastBounds?.width ?? frame.width));
-    const cssHeight = Math.max(1, Math.round(frame.cssHeight ?? entry.lastBounds?.height ?? frame.height));
-    watch.posting = true;
-    try {
-      const response = await fetchFor(`${target}${DESKTOP_BROWSER_FRAME_PATH}`, {
-        method: "POST",
-        headers: {
-          ...authHeaders(),
-          [DESKTOP_BROWSER_VIEW_HEADER]: entry.spec.id,
-          [DESKTOP_BROWSER_FRAME_WIDTH_HEADER]: String(frame.width),
-          [DESKTOP_BROWSER_FRAME_HEIGHT_HEADER]: String(frame.height),
-          [DESKTOP_BROWSER_FRAME_CSS_WIDTH_HEADER]: String(cssWidth),
-          [DESKTOP_BROWSER_FRAME_CSS_HEIGHT_HEADER]: String(cssHeight),
-          "Content-Type": "image/jpeg",
-          Origin: target,
-        },
-        body: frame.jpeg,
-      });
-      if (!response.ok) return "failed";
-      watch.lastJpeg = Buffer.from(frame.jpeg);
-      watch.sent = true;
-      return "sent";
-    } catch (error) {
-      log(`browser frame failed: ${error instanceof Error ? error.message : "unknown"}`);
-      return "failed";
-    } finally {
-      watch.posting = false;
-      // 이 업로드가 끝날 때까지 쌓인 스크린캐스트 장을 이어서 보낸다 — 순서는 도착 순서 그대로다.
-      const state = screencasts.get(entry.spec.id);
-      if (state?.pending) flushScreencast(entry.spec.id);
-    }
-  }
-  /**
-   * 화질별 최소 간격으로 한 장씩만 올린다 — 그 사이에 온 장은 최신 한 장으로 합치고, 앞 업로드가 끝날 때까지
-   * 다음 업로드를 시작하지 않는다(느린 회선에서 업로드가 쌓여 순서가 뒤집히지 않게). 실패한 업로드는 `seen` 을
-   * 내려 폴링 캡처가 다시 맡게 한다.
-   */
-  const flushScreencast = (id: string): void => {
-    const state = screencasts.get(id);
-    const watch = watches.get(id);
-    if (!state || !state.pending || !watch?.watching || state.timer !== null || watch.posting) return;
-    const interval = Math.max(VIEWER_FRAME_ACTIVE_INTERVAL_MS, VIEWER_CAPTURE_PROFILES[viewerCapture].intervalMs);
-    const send = (): void => {
-      state.timer = null;
-      const current = screencasts.get(id);
-      const pending = current?.pending ?? null;
-      const entry = live.get(id);
-      const currentWatch = watches.get(id);
-      if (!current || !pending || !entry || !currentWatch?.watching || currentWatch.posting) return;
-      current.pending = null;
-      currentWatch.lastStarted = now();
-      void postViewerFrame(currentWatch, entry, pending)
-        .then((outcome) => {
-          // 성공한 장만 "스크린캐스트가 맡았다"로 치고, 실패하면 폴링 캡처가 다시 맡게 한다.
-          if (outcome === "sent" || outcome === "duplicate") current.seen = true;
-          else if (outcome === "failed") current.seen = false;
-          // busy 는 다른 업로드가 막 시작한 경우 — 그 업로드의 finally 가 이 장을 이어서 보낸다.
-          else if (current.pending === null) current.pending = pending;
-        })
-        .catch((error: unknown) => { log(`browser frame failed: ${error instanceof Error ? error.message : "unknown"}`); current.seen = false; });
-    };
-    const wait = Math.max(0, interval - (now() - watch.lastStarted));
-    if (wait === 0) { send(); return; }
-    state.timer = schedule(send, wait);
-  };
-  /**
-   * `Page.screencastFrame` — ack 를 곧바로 보내야 Chromium 이 다음 장을 보낸다. 프레임은 base64 그대로 쓰고,
-   * CSS 크기는 메타데이터의 장치 크기다. 화면이 정지해 첫 장이 오지 않는 경우는 폴링 캡처가 맡는다.
+   * 통합 원격 스트림 송신기의 JPEG 폴백 — GPU 캡처 불가 또는 에뮬레이션 뷰포트일 때만 활성화된다.
+   * `Page.screencastFrame` 은 즉시 ack 하고 `onFrame` 으로 전달하며, 정적 페이지의 첫 1장은 `captureViewerFrame` 단발 캡처로 보장한다.
    */
   interface StreamJpegFallbackState {
     readonly quality: ViewerCaptureQuality;
@@ -907,9 +667,8 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
   };
   const onScreencastFrame = (id: string, params: Record<string, unknown>): void => {
     const fallbackState = streamJpegFallbacks.get(id);
-    const state = screencasts.get(id);
     const entry = live.get(id);
-    if ((!state && !fallbackState) || !entry) return;
+    if (!fallbackState || !entry) return;
     const contents = entry.view.webContents;
     if (typeof contents.debugger?.sendCommand === "function") {
       void contents.debugger.sendCommand("Page.screencastFrameAck", { sessionId: params.sessionId }).catch(() => undefined);
@@ -926,78 +685,24 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     };
     const cssWidth = cssOf(metadata.deviceWidth, Math.max(1, Math.round(entry.lastBounds?.width ?? 1)));
     const cssHeight = cssOf(metadata.deviceHeight, Math.max(1, Math.round(entry.lastBounds?.height ?? 1)));
-    if (fallbackState) {
-      const profile = VIEWER_CAPTURE_PROFILES[fallbackState.quality];
-      const scale = Math.min(1, profile.maxWidth / cssWidth, profile.maxHeight / cssHeight);
-      fallbackState.pending = {
-        jpeg,
-        width: Math.max(1, Math.round(cssWidth * scale)),
-        height: Math.max(1, Math.round(cssHeight * scale)),
-        cssWidth,
-        cssHeight,
-      };
-      flushStreamJpegFallback(id);
-      return;
-    }
-    if (!state) return;
-    // Chromium 이 maxWidth/maxHeight 안에 비율을 유지해 줄인다 — 헤더용 픽셀 크기는 그 비율로 계산한다(디코드 없음).
-    const profile = VIEWER_CAPTURE_PROFILES[state.quality];
+    const profile = VIEWER_CAPTURE_PROFILES[fallbackState.quality];
     const scale = Math.min(1, profile.maxWidth / cssWidth, profile.maxHeight / cssHeight);
-    state.pending = { jpeg, width: Math.max(1, Math.round(cssWidth * scale)), height: Math.max(1, Math.round(cssHeight * scale)), cssWidth, cssHeight };
-    flushScreencast(id);
+    fallbackState.pending = {
+      jpeg,
+      width: Math.max(1, Math.round(cssWidth * scale)),
+      height: Math.max(1, Math.round(cssHeight * scale)),
+      cssWidth,
+      cssHeight,
+    };
+    flushStreamJpegFallback(id);
   };
-  async function captureFrame(id: string): Promise<void> {
-    if (deps.useUnifiedStreamPublisher === true) return;
-    const capture = deps.captureViewerFrame;
-    const watch = watches.get(id);
-    const entry = live.get(id);
-    const contents = entry?.view.webContents;
-    if (!capture || !watch || !watch.watching || watch.inflight || !entry || !contents || (typeof contents.isDestroyed === "function" && contents.isDestroyed())) return;
-    // 스크린캐스트가 이미 프레임을 밀어 주는 동안에는 폴링 캡처를 쉰다 — 프레임당 CDP 왕복 두 번을 없애는 지점이다.
-    if (screencasts.get(id)?.seen) return;
-    watch.inflight = true;
-    watch.dirty = false;
-    watch.lastStarted = now();
-    const token = session;
-    try {
-      const frame = await capture(entry.view, { profile: VIEWER_CAPTURE_PROFILES[viewerCapture] });
-      if (session !== token || !watch.watching || !frame) return;
-      // 기다리는 사이 스크린캐스트가 더 새 장을 올렸으면 이 폴백 장은 버린다 — 오래된 그림이 최신을 덮지 않게.
-      if (screencasts.get(id)?.seen) return;
-      // 업로드가 이미 진행 중이면(스크린캐스트 장) 이 폴백 장은 버린다 — 그 업로드가 순서를 지킨다.
-      if (watch.posting) return;
-      await postViewerFrame(watch, entry, frame);
-    } catch (error) {
-      log(`browser frame failed: ${error instanceof Error ? error.message : "unknown"}`);
-    } finally {
-      watch.inflight = false;
-      if (watch.watching && watch.dirty) kick(id);
-    }
-  }
   function reconcileWatched(ids: ReadonlySet<string>): void {
-    const unified = deps.useUnifiedStreamPublisher === true;
-    if (!unified && !deps.captureViewerFrame) return;
-    for (const id of [...watches.keys()]) if (!ids.has(id) || !live.has(id)) stopWatch(id);
+    for (const id of [...watched]) if (!ids.has(id) || !live.has(id)) stopWatch(id);
     for (const id of ids) {
-      if (!live.has(id)) continue;
-      const watch = watchOf(id);
-      if (watch.watching) continue;
-      watch.watching = true;
-      watch.immediate = true;
-      watch.dirty = true;
-      watch.sent = false;
-      watch.lastJpeg = null;
-      if (!unified) {
-        armFrameSubscription(id);
-        // 화면 갱신은 스크린캐스트가 맡는다 — 첫 장이 오기 전까지는 폴링 캡처가 한 장을 만든다.
-        startScreencast(id);
-      }
+      if (!live.has(id) || watched.has(id)) continue;
+      watched.add(id);
       setFileChooserIntercept(id, true);
       deps.onWatch?.(id, true);
-      if (!unified) {
-        kick(id);
-        armPoll(id);
-      }
     }
   }
 
@@ -1103,7 +808,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     return {
       view: entry.view,
       attached: entry.attached,
-      watching: watches.get(viewId)?.watching === true,
+      watching: watched.has(viewId),
       emulated: metrics.emulated,
       cssWidth: metrics.cssWidth,
       cssHeight: metrics.cssHeight,
@@ -1217,7 +922,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     const target = deps.surface.target();
     const known = target && target.page.width > 0 && target.page.height > 0 ? target.page : deps.surface.lastPage();
     const parkViewport = known ? { width: known.width, height: known.height } : defaultParkViewport(contentBounds);
-    const entry: LiveView = { view, spec, attached: false, parent: shell, lastScale: null, parkViewport, lastBounds: null, lastReportedSize: null, agentKeys: [], frameSubscribed: false };
+    const entry: LiveView = { view, spec, attached: false, parent: shell, lastScale: null, parkViewport, lastBounds: null, lastReportedSize: null, agentKeys: [] };
     live.set(spec.id, entry);
     const contents = view.webContents;
     markSession(contents.session);
@@ -1301,14 +1006,6 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     const releaseDialog = spec.pageDialogs === true ? holdPageDialogs(contents) : () => undefined;
     contents.on("render-process-gone", () => drop(spec.id, true));
     contents.on("destroyed", () => drop(spec.id, true));
-    if (deps.captureViewerFrame && deps.useUnifiedStreamPublisher !== true) {
-      const dirty = (): void => markDirty(spec.id);
-      contents.on("did-stop-loading", dirty);
-      contents.on("did-navigate", dirty);
-      contents.on("did-navigate-in-page", dirty);
-      contents.on("did-frame-navigate", dirty);
-      contents.on("dom-ready", dirty);
-    }
     try {
       contents.debugger.attach("1.3");
       contents.debugger.on("message", (_event, method, params, sessionId) => {
@@ -1400,9 +1097,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     if (pending !== undefined) { clearTimeout(pending); pendingPopups.delete(id); }
     const entry = live.get(id);
     if (!entry) return;
-    disarmFrameSubscription(entry);
-    // 뷰가 사라지면 스크린캐스트 상태도 함께 걷는다 — 디버거는 이어서 떨어지므로 중지 명령은 보내지 않는다.
-    stopScreencast(id, { notify: false });
+    // 뷰가 사라지면 JPEG 폴백 스크린캐스트 상태도 함께 걷는다 — 디버거는 이어서 떨어지므로 중지 명령은 보내지 않는다.
     stopStreamJpegFallback(id, { notify: false });
     live.delete(id);
     stopWatch(id);
@@ -1430,7 +1125,6 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       settled = true;
       // 중지나 다른 콘솔로의 이동 뒤에는 새 연결의 outbox 로 옛 명령의 답을 흘리지 않는다.
       if (session === token) push({ results: [{ id, ...outcome }] });
-      markDirty(entry.spec.id);
     };
     const task = {
       expire: (): void => {
@@ -1486,8 +1180,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     }
     entry.view.webContents.debugger.sendCommand(command.method, command.params)
       .then((result) => { if (session === token) push({ results: [{ id: command.id, result }] }); })
-      .catch((error: unknown) => { if (session === token) push({ results: [{ id: command.id, error: error instanceof Error ? error.message : "desktop_command_failed" }] }); })
-      .finally(() => { if (session === token) markDirty(command.viewId); });
+      .catch((error: unknown) => { if (session === token) push({ results: [{ id: command.id, error: error instanceof Error ? error.message : "desktop_command_failed" }] }); });
   };
 
   const apply = (snapshot: DesktopBrowserSnapshot): void => {
@@ -1502,12 +1195,6 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     else if (snapshot.generation < generation) return;
     epoch = next;
     generation = snapshot.generation;
-    // 시청자가 고른 화질 — 시청 프레임 캡처에만 쓰고, 바뀌면 감시 중인 스크린캐스트를 새 프로필로 다시 건다.
-    const nextCapture = snapshot.viewerCapture ?? "balanced";
-    if (nextCapture !== viewerCapture) {
-      viewerCapture = nextCapture;
-      for (const id of [...screencasts.keys()]) startScreencast(id);
-    }
     if (snapshot.shortcuts !== undefined) {
       registeredShortcuts = new Set(snapshot.shortcuts);
     }

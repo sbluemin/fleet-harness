@@ -660,7 +660,6 @@ async function boot(): Promise<void> {
     ...(browserPlatform ? { platform: browserPlatform } : {}),
     accessPath: connection.accessPath,
     captureViewerFrame,
-    useUnifiedStreamPublisher: true,
     fetch: consoleFetch,
     log: (message) => logger.info(message),
     // 영속·임시 세션을 가리지 않고 모든 뷰에 붙는다 — 스페이스 공유 금고 하나로 자동완성·저장 판정을 한다.
