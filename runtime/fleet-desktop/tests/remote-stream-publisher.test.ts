@@ -88,8 +88,8 @@ describe("main-process RemoteStreamPublisher & window-policy guards", () => {
     expect(parseJpegDimensions(makeSofJpeg(1280, 720))).toEqual({ width: 1280, height: 720 });
     expect(parseJpegDimensions(new Uint8Array([0x00, 0x01, 0x02]))).toBeNull();
 
-    // Landscape 4K -> balanced (maxLongEdge=1600, maxPixels=2,048,000) -> 1600x900
-    expect(computeBrowserRawFrameDimensions(2560, 1440, "balanced")).toEqual({ width: 1600, height: 900 });
+    // Balanced has a 1280px width cap, even though its height cap permits tall tabs.
+    expect(computeBrowserRawFrameDimensions(2560, 1440, "balanced")).toEqual({ width: 1280, height: 720 });
     // Portrait 1080x2160 at balanced -> 800x1600 (exact 1:2 portrait ratio, NOT squashed into landscape box)
     expect(computeBrowserRawFrameDimensions(1080, 2160, "balanced")).toEqual({ width: 800, height: 1600 });
     // Portrait 1080x2160 at low (maxLongEdge=1200) -> 600x1200
@@ -240,8 +240,8 @@ describe("main-process RemoteStreamPublisher & window-policy guards", () => {
       streamKey,
       streamEpoch: firstEpoch,
       frameSeq: 1,
-      width: 1200,
-      height: 674,
+      width: 960,
+      height: 540,
       pixelFormat: "BGRA",
     });
 

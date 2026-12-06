@@ -161,8 +161,7 @@ function makeEvenDimension(value: number): number {
 }
 
 /**
- * Compute even encoded dimensions preserving aspect ratio under the quality profile's
- * pixel-area cap and long-edge cap (does NOT distort portrait/tall views into a landscape box).
+ * Fit within the quality profile's width and height without stretching or upscaling.
  */
 export function computeEncodedDimensions(
   sourceWidth: number,
@@ -172,13 +171,7 @@ export function computeEncodedDimensions(
   const profile = REMOTE_STREAM_QUALITY_PROFILES[quality];
   const srcW = Math.max(2, Math.round(sourceWidth));
   const srcH = Math.max(2, Math.round(sourceHeight));
-  const maxLongEdge = Math.max(profile.maxWidth, profile.maxHeight);
-  const maxPixels = profile.maxWidth * profile.maxHeight;
-  const scale = Math.min(
-    1,
-    maxLongEdge / Math.max(srcW, srcH),
-    Math.sqrt(maxPixels / (srcW * srcH)),
-  );
+  const scale = Math.min(1, profile.maxWidth / srcW, profile.maxHeight / srcH);
   return {
     width: makeEvenDimension(srcW * scale),
     height: makeEvenDimension(srcH * scale),

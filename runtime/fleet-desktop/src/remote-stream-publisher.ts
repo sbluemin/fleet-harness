@@ -221,6 +221,8 @@ export function computeBrowserRawFrameDimensions(
   const maxPixels = Math.min(HARD_MAX_RAW_FRAME_PIXELS, profile.maxWidth * profile.maxHeight);
   const scale = Math.min(
     1,
+    profile.maxWidth / srcW,
+    profile.maxHeight / srcH,
     maxLongEdge / Math.max(srcW, srcH),
     Math.sqrt(maxPixels / (srcW * srcH)),
   );

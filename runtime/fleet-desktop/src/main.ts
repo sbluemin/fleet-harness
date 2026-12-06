@@ -1689,6 +1689,8 @@ async function boot(): Promise<void> {
       }
       return null;
     };
+    const streamConsoleContents = () =>
+      window && !window.isDestroyed() && !window.consoleContents.isDestroyed() ? window.consoleContents : null;
     const ownScreenRemoteStreamPublisher = createRemoteStreamPublisher({
       openPublisherSocket: (params) => openManagedPublisherWebSocket({
         ...params,
@@ -1711,17 +1713,16 @@ async function boot(): Promise<void> {
           .listInternal()
           .find((rec) => rec.managedKey !== null && !rec.requiresJoin && rec.approved && !rec.closed && rec.origin === origin)
           ?.id ?? null,
-      getConsoleContents: () =>
-        window && !window.isDestroyed() && !window.consoleContents.isDestroyed()
-          ? window.consoleContents
-          : null,
+      getConsoleContents: streamConsoleContents,
       getBrowserView: (origin, viewId) => browserHost.getViewForStream(origin, viewId),
       setBrowserJpegFallback: (origin, viewId, options) => browserHost.setStreamJpegFallback(origin, viewId, options),
       emitCommand: (command) => {
-        screenBridge?.emit("streamSender.command", command);
+        const sender = streamConsoleContents();
+        if (sender) screenBridge?.emit("streamSender.command", command, { sender });
       },
       emitRawFrame: (frame) => {
-        screenBridge?.emit("streamSender.frame", frame);
+        const sender = streamConsoleContents();
+        if (sender) screenBridge?.emit("streamSender.frame", frame, { sender });
       },
       userAgent: () =>
         window && !window.isDestroyed() && !window.consoleContents.isDestroyed()
