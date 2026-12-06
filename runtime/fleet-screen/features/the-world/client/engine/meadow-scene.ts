@@ -552,6 +552,54 @@ export function createMeadowScene(
     bumpScale: 0.06,
     roughness: 0.90,
   }));
+  const applyStoneSnowShader = (
+    mat: MeshStandardMaterial,
+    cacheKey: string,
+    opts: { readonly baseStrength: number; readonly creviceBoost: number; readonly normalMin: number; readonly normalMax: number },
+  ): void => {
+    mat.customProgramCacheKey = () => cacheKey;
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms["uNight"] = meadowNightUniform;
+      shader.uniforms["uSnow"] = meadowSnowUniform;
+      shader.vertexShader = `varying vec3 vStoneSnowPos;\nvarying float vStoneSnowNormalY;\n` + shader.vertexShader
+        .replace(
+          "#include <begin_vertex>",
+          /* glsl */ `
+          #include <begin_vertex>
+          #ifdef USE_INSTANCING
+            vec4 ssPos = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
+            vec3 ssNorm = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal);
+          #else
+            vec4 ssPos = modelMatrix * vec4(transformed, 1.0);
+            vec3 ssNorm = normalize(mat3(modelMatrix) * objectNormal);
+          #endif
+          vStoneSnowPos = ssPos.xyz;
+          vStoneSnowNormalY = ssNorm.y;
+          `,
+        );
+      shader.fragmentShader = `uniform float uNight;\nuniform float uSnow;\nvarying vec3 vStoneSnowPos;\nvarying float vStoneSnowNormalY;\n` + shader.fragmentShader
+        .replace(
+          "#include <color_fragment>",
+          /* glsl */ `
+          #include <color_fragment>
+          // 눈 날씨 석재 광장·포석 틈새 은은한 서리/눈결 틴트 (맑음·비 uSnow=0 완전 불변)
+          if (uSnow > 0.005) {
+            float upMask = smoothstep(${opts.normalMin.toFixed(2)}, ${opts.normalMax.toFixed(2)}, vStoneSnowNormalY);
+            float driftA = sin(vStoneSnowPos.x * 0.28 + cos(vStoneSnowPos.z * 0.24) * 1.5) * 0.5 + 0.5;
+            float driftB = cos(vStoneSnowPos.x * 0.92 - vStoneSnowPos.z * 0.84) * 0.5 + 0.5;
+            float drift = clamp(driftA * 0.65 + driftB * 0.35, 0.0, 1.0);
+            float sLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+            float crevice = 1.0 - smoothstep(0.42, 0.74, sLuma);
+            float frostWeight = clamp((${opts.baseStrength.toFixed(2)} * (0.68 + 0.32 * drift) + crevice * ${opts.creviceBoost.toFixed(2)}) * upMask * uSnow, 0.0, 0.62);
+            vec3 frostCol = mix(vec3(0.86, 0.91, 0.96), vec3(0.30, 0.42, 0.60), uNight);
+            vec3 coolStone = mix(diffuseColor.rgb, vec3(sLuma) * mix(vec3(0.95, 0.98, 1.02), vec3(0.76, 0.86, 1.00), uNight), uSnow * upMask * 0.26);
+            diffuseColor.rgb = mix(coolStone, frostCol, frostWeight);
+          }
+          `,
+        );
+    };
+  };
+
   const matStone = ownMat(new MeshStandardMaterial({
     color: 0xc2ccd7,
     map: textures.stoneMap,
@@ -559,6 +607,12 @@ export function createMeadowScene(
     bumpScale: 0.075,
     roughness: 0.86,
   }));
+  applyStoneSnowShader(matStone, "the-world-stone-snow-v1", {
+    baseStrength: 0.26,
+    creviceBoost: 0.14,
+    normalMin: 0.55,
+    normalMax: 0.92,
+  });
   const matStoneDark = ownMat(new MeshStandardMaterial({
     color: 0x8e9cab,
     map: textures.stoneMap,
@@ -566,6 +620,12 @@ export function createMeadowScene(
     bumpScale: 0.08,
     roughness: 0.88,
   }));
+  applyStoneSnowShader(matStoneDark, "the-world-stone-dark-snow-v1", {
+    baseStrength: 0.24,
+    creviceBoost: 0.14,
+    normalMin: 0.55,
+    normalMax: 0.92,
+  });
   // 시냇물 징검돌 전용 자연 강돌 재질 (벽돌 타일 텍스처 없이 매끈한 수변 자갈 톤 + 수면 아래 젖은 어두운 기단)
   const matSteppingStone = ownMat(new MeshStandardMaterial({
     color: 0xb2b7b1,
@@ -763,6 +823,12 @@ export function createMeadowScene(
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   }));
+  applyStoneSnowShader(matVillageFlagstone, "the-world-village-flagstone-snow-v1", {
+    baseStrength: 0.28,
+    creviceBoost: 0.26,
+    normalMin: 0.35,
+    normalMax: 0.82,
+  });
   const matVillageGravel = ownMat(new MeshStandardMaterial({
     color: 0xffffff,
     map: textures.villageGravelMap,
@@ -777,6 +843,12 @@ export function createMeadowScene(
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   }));
+  applyStoneSnowShader(matVillageGravel, "the-world-village-gravel-snow-v1", {
+    baseStrength: 0.32,
+    creviceBoost: 0.18,
+    normalMin: 0.35,
+    normalMax: 0.82,
+  });
   const bannerClothTimeUniform = { value: 0 };
   const matBannerBase = ownMat(new MeshStandardMaterial({
     color: 0xffffff,
@@ -1212,6 +1284,7 @@ export function createMeadowScene(
     polygonOffsetUnits: -1,
     uniforms: {
       uNight: { value: 0 },
+      uSnow: meadowSnowUniform,
       uSunDir: { value: new Vector3(0.5, 0.85, 0.4) },
     },
     vertexShader: ROAD_RIBBON_VERTEX,
@@ -3023,6 +3096,27 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   const villageTrophyEntries = new Map<string, VillageTrophyEntry>();
   // 동적 캠프 반경과 겹쳐 일시 숨김 처리된 정적 GLB(수목·소품) 인스턴스의 원본 행렬 백업
   const hiddenStaticPropMatrices = new Map<InstancedMesh, Map<number, Float32Array>>();
+  // 외형 꾸미기 클로즈업 시 제독·카메라 시야를 관통하는 3D GLB 식생(고사리·들꽃 등) 일시 가림 해제 및 복원 상태
+  const CUSTOMIZER_CLEAR_GLB_SLOTS: ReadonlySet<WorldModelSlot> = new Set([
+    "fern-cluster",
+    "wildflower-cluster",
+    "grass-tuft",
+    "bush",
+    "reeds",
+  ]);
+  interface CustomizerGlbFoliageEntry {
+    readonly mesh: InstancedMesh;
+    readonly cx: number;
+    readonly cz: number;
+    readonly radius: number;
+  }
+  const customizerGlbFoliageMeshes: CustomizerGlbFoliageEntry[] = [];
+  const customizerHiddenGlbMatrices = new Map<InstancedMesh, Map<number, Float32Array>>();
+  let customizerGlbClearActive = false;
+  let customizerGlbSubjX = 0;
+  let customizerGlbSubjZ = 0;
+  let customizerGlbCamX = 0;
+  let customizerGlbCamZ = 0;
   const tmpHideMat = new Matrix4();
   const tmpHideZeroMat = new Matrix4().makeScale(0, 0, 0);
   const districtHitGroup = new Group();
@@ -7472,15 +7566,145 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     );
   }
 
+  function isPointInCustomizerClearance(
+    px: number,
+    pz: number,
+    subjX: number,
+    subjZ: number,
+    camX: number,
+    camZ: number,
+  ): boolean {
+    const dSubjX = px - subjX;
+    const dSubjZ = pz - subjZ;
+    // 3D GLB 고사리·들꽃 잎폭을 고려해 제독 주변 반경(1.65m)과 제독–카메라 시선 통로(1.65m)를 여유 있게 비움
+    if (dSubjX * dSubjX + dSubjZ * dSubjZ <= 1.65 * 1.65) return true;
+    const segX = camX - subjX;
+    const segZ = camZ - subjZ;
+    const segLenSq = segX * segX + segZ * segZ;
+    if (segLenSq < 1e-4) return false;
+    const projT = Math.max(0, Math.min(1.35, (dSubjX * segX + dSubjZ * segZ) / segLenSq));
+    const closeX = subjX + segX * projT;
+    const closeZ = subjZ + segZ * projT;
+    const dCorrX = px - closeX;
+    const dCorrZ = pz - closeZ;
+    return dCorrX * dCorrX + dCorrZ * dCorrZ <= 1.65 * 1.65;
+  }
+
+  function restoreAllCustomizerHiddenGlbFoliage(): void {
+    for (const [mesh, savedMap] of [...customizerHiddenGlbMatrices.entries()]) {
+      const outpostHidden = hiddenStaticPropMatrices.get(mesh);
+      let dirty = false;
+      for (const [idx, origElements] of savedMap.entries()) {
+        if (outpostHidden?.has(idx)) continue;
+        tmpHideMat.fromArray(origElements);
+        mesh.setMatrixAt(idx, tmpHideMat);
+        dirty = true;
+      }
+      if (dirty) mesh.instanceMatrix.needsUpdate = true;
+    }
+    customizerHiddenGlbMatrices.clear();
+  }
+
+  function applyCustomizerClearanceForMesh(entry: CustomizerGlbFoliageEntry): void {
+    const mesh = entry.mesh;
+    const count = mesh.count;
+    if (count <= 0) return;
+    const outpostHidden = hiddenStaticPropMatrices.get(mesh);
+    let savedMap = customizerHiddenGlbMatrices.get(mesh);
+    let dirty = false;
+
+    // 1) 기존에 가림 해제됐으나 현재 시야 반경 밖으로 벗어난 GLB 식생 인스턴스 복원
+    if (savedMap && savedMap.size > 0) {
+      for (const [idx, origElements] of [...savedMap.entries()]) {
+        if (outpostHidden?.has(idx)) {
+          savedMap.delete(idx);
+          continue;
+        }
+        const px = origElements[12]!;
+        const pz = origElements[14]!;
+        if (
+          !customizerGlbClearActive
+          || !isPointInCustomizerClearance(
+            px,
+            pz,
+            customizerGlbSubjX,
+            customizerGlbSubjZ,
+            customizerGlbCamX,
+            customizerGlbCamZ,
+          )
+        ) {
+          tmpHideMat.fromArray(origElements);
+          mesh.setMatrixAt(idx, tmpHideMat);
+          savedMap.delete(idx);
+          dirty = true;
+        }
+      }
+      if (savedMap.size === 0) {
+        customizerHiddenGlbMatrices.delete(mesh);
+        savedMap = undefined;
+      }
+    }
+
+    // 2) 활성 클로즈업 반경·시선 통로 안쪽 3D GLB 식생 일시 가림 해제
+    if (customizerGlbClearActive) {
+      const midX = (customizerGlbSubjX + customizerGlbCamX) * 0.5;
+      const midZ = (customizerGlbSubjZ + customizerGlbCamZ) * 0.5;
+      const halfSpan = Math.hypot(customizerGlbCamX - customizerGlbSubjX, customizerGlbCamZ - customizerGlbSubjZ) * 0.75;
+      const chunkReach = entry.radius + halfSpan + 2.4;
+      const cdx = entry.cx - midX;
+      const cdz = entry.cz - midZ;
+      if (cdx * cdx + cdz * cdz <= chunkReach * chunkReach) {
+        for (let i = 0; i < count; i += 1) {
+          if (savedMap?.has(i) || outpostHidden?.has(i)) continue;
+          mesh.getMatrixAt(i, tmpHideMat);
+          const px = tmpHideMat.elements[12]!;
+          const pz = tmpHideMat.elements[14]!;
+          if (
+            isPointInCustomizerClearance(
+              px,
+              pz,
+              customizerGlbSubjX,
+              customizerGlbSubjZ,
+              customizerGlbCamX,
+              customizerGlbCamZ,
+            )
+          ) {
+            if (!savedMap) {
+              savedMap = new Map();
+              customizerHiddenGlbMatrices.set(mesh, savedMap);
+            }
+            savedMap.set(i, new Float32Array(tmpHideMat.elements));
+            mesh.setMatrixAt(i, tmpHideZeroMat);
+            dirty = true;
+          }
+        }
+      }
+    }
+
+    if (dirty) mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  function syncCustomizerGlbFoliageClearance(): void {
+    for (let i = 0; i < customizerGlbFoliageMeshes.length; i += 1) {
+      applyCustomizerClearanceForMesh(customizerGlbFoliageMeshes[i]!);
+    }
+  }
+
   function hideOverlappingStaticPropsForMesh(mesh: InstancedMesh): void {
     if (outpostEntries.size === 0) return;
     const count = mesh.count;
     if (count <= 0) return;
     let savedMap = hiddenStaticPropMatrices.get(mesh);
+    const custHidden = customizerHiddenGlbMatrices.get(mesh);
     let dirty = false;
     for (let i = 0; i < count; i += 1) {
       if (savedMap?.has(i)) continue;
-      mesh.getMatrixAt(i, tmpHideMat);
+      const custOrig = custHidden?.get(i);
+      if (custOrig) {
+        tmpHideMat.fromArray(custOrig);
+      } else {
+        mesh.getMatrixAt(i, tmpHideMat);
+      }
       const px = tmpHideMat.elements[12]!;
       const pz = tmpHideMat.elements[14]!;
       let insideOutpost = false;
@@ -7498,6 +7722,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           hiddenStaticPropMatrices.set(mesh, savedMap);
         }
         savedMap.set(i, new Float32Array(tmpHideMat.elements));
+        if (custHidden) {
+          custHidden.delete(i);
+          if (custHidden.size === 0) customizerHiddenGlbMatrices.delete(mesh);
+        }
         mesh.setMatrixAt(i, tmpHideZeroMat);
         dirty = true;
       }
@@ -7522,10 +7750,30 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           }
         }
         if (!stillBlocked) {
-          tmpHideMat.fromArray(origElements);
-          mesh.setMatrixAt(idx, tmpHideMat);
+          if (
+            customizerGlbClearActive
+            && customizerGlbFoliageMeshes.some((entry) => entry.mesh === mesh)
+            && isPointInCustomizerClearance(
+              px,
+              pz,
+              customizerGlbSubjX,
+              customizerGlbSubjZ,
+              customizerGlbCamX,
+              customizerGlbCamZ,
+            )
+          ) {
+            let custMap = customizerHiddenGlbMatrices.get(mesh);
+            if (!custMap) {
+              custMap = new Map();
+              customizerHiddenGlbMatrices.set(mesh, custMap);
+            }
+            custMap.set(idx, origElements);
+          } else {
+            tmpHideMat.fromArray(origElements);
+            mesh.setMatrixAt(idx, tmpHideMat);
+            dirty = true;
+          }
           savedMap.delete(idx);
-          dirty = true;
         }
       }
       if (dirty) mesh.instanceMatrix.needsUpdate = true;
@@ -7922,9 +8170,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const seg = cache.seg;
       const segLen = cache.segLen;
       const halfW = cache.halfW;
-      const steps = Math.max(4, Math.ceil(segLen / 0.80));
-      // 교차점/정문 접합부 틈새를 막고 단독 끝단은 합집합 거리로 자연 원형 페이드되도록 양끝 소폭 연장
-      const extT = Math.min(0.22, (halfW * 0.92) / segLen);
+      // 교차점/정문 접합부 틈새를 막고 단독 끝단은 합집합 거리(>= 1.28)로 알파 0까지 둥글게 페이드되도록 연장
+      const extT = Math.min(0.35, (halfW * 1.28) / segLen);
+      const steps = Math.max(6, Math.ceil((segLen * (1 + extT * 2)) / 0.72));
       // 세그먼트별 미세 고도 오프셋(0..0.0085m)으로 평지 교차점에서도 깊이 선패스 단일 승자 확정
       // (최대 yLift 0.0285m < 캐릭터 AO 블롭 0.032m < 가로등 헤일로 0.068m)
       const yLift = 0.020 + (si % 48) * 0.00018;
@@ -7955,14 +8203,23 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           const vy = Math.max(0.12, getTerrainBaseHeight(vx, vz)) + yLift;
           positions.push(vx, vy, vz);
           let edgeVal = evalUnionRoadEdge(vx, vz);
-          // Tier 4~5 석재 광장 안쪽으로 맨흙 도로가 침범하지 않도록 외곽·정문 경계에서 부드럽게 페이드아웃
+          // 석재 포장 광장(Tier 3 이상·citadel) 경계에서 네모 급단절 없이 가장자리부터 둥글게 테이퍼 페이드아웃
           for (let hi = 0; hi < highTierPlazas.length; hi += 1) {
             const hv = highTierPlazas[hi]!;
-            const dPlaza = Math.hypot(vx - hv.x, vz - hv.z);
-            if (dPlaza < hv.radius + 1.55) {
-              const fadeIntoStone = 1 - smoothstep(hv.radius - 0.15, hv.radius + 1.55, dPlaza);
-              const maskedEdge = 0.42 + fadeIntoStone * 1.02;
-              if (maskedEdge > edgeVal) edgeVal = maskedEdge;
+            const dxH = vx - hv.x;
+            const dzH = vz - hv.z;
+            const dPlaza = Math.hypot(dxH, dzH);
+            if (dPlaza < hv.radius + 3.85) {
+              let dGate = Math.abs(Math.atan2(dzH, dxH) - hv.gateAngle);
+              if (dGate > Math.PI) dGate = Math.PI * 2 - dGate;
+              const gateBlend = 1 - smoothstep(0.32, 0.62, dGate);
+              const innerR = hv.radius + (1 - gateBlend) * 0.35 - gateBlend * 0.10;
+              const outerR = hv.radius + 1.65 + (1 - gateBlend) * 2.20;
+              if (dPlaza < outerR) {
+                const fadeIntoStone = 1 - smoothstep(innerR, outerR, dPlaza);
+                const radialEdge = Math.hypot(edgeVal, fadeIntoStone * 1.18) + fadeIntoStone * 0.16;
+                if (radialEdge > edgeVal) edgeVal = radialEdge;
+              }
             }
           }
           roadEdges.push(edgeVal);
@@ -8026,6 +8283,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     dynamicWorldGroup.add(districtHitGroup);
     lodInstancedMeshes.length = 0;
     hiddenStaticPropMatrices.clear();
+    customizerGlbFoliageMeshes.length = 0;
+    customizerHiddenGlbMatrices.clear();
     streetlampAnchors.length = 0;
     lampGroundAnchors.length = 0;
     campfireGroundAnchors.length = 0;
@@ -8114,11 +8373,40 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         ? (v.x >= -2 ? eastSouth : westSouth)
         : { x: 0, z: -1.2 };
       const segLen = Math.hypot(gateOuterX - startPt.x, gateOuterZ - startPt.z);
-      const sign = vi % 2 === 0 ? 1 : -1;
-      const curveAmp = segLen >= 16 ? Math.min(5.2, Math.max(3.2, segLen * 0.115)) * sign : 1.15 * sign;
-      const curveAmp2 = segLen >= 22 ? curveAmp * -0.34 : 0;
+      const baseSign = vi % 2 === 0 ? 1 : -1;
+      const baseCurveAmp = segLen >= 16 ? Math.min(5.2, Math.max(3.2, segLen * 0.115)) : 1.15;
       const curvePhase = (hash2(v.x, v.z) - 0.5) * 0.55;
       const curvePhase2 = 0.65 + (hash2(v.z, v.x) - 0.5) * 0.6;
+      // 중간 경유 마을 석재 담장을 정면 관통하지 않도록 두 곡률 부호의 최소 여유 거리를 비교해 우회 방향 선택
+      const scoreMainRoadSign = (s: number): number => {
+        const cand: RoadSegment = {
+          ax: startPt.x,
+          az: startPt.z,
+          bx: gateOuterX,
+          bz: gateOuterZ,
+          width: 1.35,
+          curveAmp: baseCurveAmp * s,
+          curvePhase,
+          curveAmp2: segLen >= 22 ? baseCurveAmp * s * -0.34 : 0,
+          curvePhase2,
+        };
+        let minMargin = Infinity;
+        for (const st of [0.25, 0.42, 0.58, 0.75]) {
+          const pt = sampleRoadPoint(cand, st);
+          for (let oi = 0; oi < villages.length; oi += 1) {
+            if (oi === vi) continue;
+            const ov = villages[oi]!;
+            const margin = Math.hypot(pt.x - ov.x, pt.z - ov.z) - (ov.radius + 2.6);
+            if (margin < minMargin) minMargin = margin;
+          }
+        }
+        return minMargin;
+      };
+      const posMargin = scoreMainRoadSign(baseSign);
+      const negMargin = posMargin < 0 ? scoreMainRoadSign(-baseSign) : posMargin;
+      const sign = negMargin > posMargin + 0.35 ? -baseSign : baseSign;
+      const curveAmp = baseCurveAmp * sign;
+      const curveAmp2 = segLen >= 22 ? curveAmp * -0.34 : 0;
       roadSegments.push({
         ax: startPt.x,
         az: startPt.z,
@@ -8154,11 +8442,35 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const baseAmp = Math.min(5.4, Math.max(3.2, len * 0.11));
       const dotOrigin = perpX * midX + perpZ * midZ;
       let dirSign = preferOutward ? (dotOrigin >= 0 ? 1 : -1) : (idx % 2 === 0 ? 1 : -1);
-      // 후보 방향의 중점이 어떤 마을과 가까우면 반대 방향으로 자동 우회
-      const candX = midX + perpX * baseAmp * dirSign;
-      const candZ = midZ + perpZ * baseAmp * dirSign;
-      const hitsVillage = villages.some((v) => Math.hypot(candX - v.x, candZ - v.z) < v.radius + 2.4);
-      if (hitsVillage) dirSign = -dirSign;
+      // 후보 곡선의 전 구간(25/50/75%) 중 다른 마을과 겹치는 정도가 적은 방향으로 우회
+      const phase1 = (hash2(ax, bz) - 0.5) * 0.45;
+      const scoreLoopSign = (s: number): number => {
+        const cand: RoadSegment = {
+          ax,
+          az,
+          bx,
+          bz,
+          width: 1.24,
+          curveAmp: baseAmp * s,
+          curvePhase: phase1,
+          curveAmp2: baseAmp * -0.26 * s,
+          curvePhase2: 0.7,
+        };
+        let minMargin = Infinity;
+        for (const st of [0.25, 0.50, 0.75]) {
+          const pt = sampleRoadPoint(cand, st);
+          for (let vi2 = 0; vi2 < villages.length; vi2 += 1) {
+            const v2 = villages[vi2]!;
+            const margin = Math.hypot(pt.x - v2.x, pt.z - v2.z) - (v2.radius + 2.4);
+            if (margin < minMargin) minMargin = margin;
+          }
+        }
+        return minMargin;
+      };
+      const curMargin = scoreLoopSign(dirSign);
+      if (curMargin < 0 && scoreLoopSign(-dirSign) > curMargin + 0.35) {
+        dirSign = -dirSign;
+      }
       roadSegments.push({
         ax,
         az,
@@ -8166,7 +8478,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         bz,
         width: 1.24,
         curveAmp: baseAmp * dirSign,
-        curvePhase: (hash2(ax, bz) - 0.5) * 0.45,
+        curvePhase: phase1,
         curveAmp2: baseAmp * -0.26 * dirSign,
         curvePhase2: 0.7,
         isMainRoad: len >= 20,
@@ -8256,10 +8568,19 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         for (let vi = 0; vi < villages.length; vi += 1) {
           if (!villageStonePaved[vi]) continue;
           const v = villages[vi]!;
-          const dv = Math.hypot(vx - v.x, vz - v.z);
-          if (dv < v.radius + 1.25) {
-            const m = smoothstep(v.radius - 0.15, v.radius + 1.25, dv);
-            if (m < roadMask) roadMask = m;
+          const dxV = vx - v.x;
+          const dzV = vz - v.z;
+          const dv = Math.hypot(dxV, dzV);
+          if (dv < v.radius + 3.45) {
+            let dGate = Math.abs(Math.atan2(dzV, dxV) - v.gateAngle);
+            if (dGate > Math.PI) dGate = Math.PI * 2 - dGate;
+            const gateBlend = 1 - smoothstep(0.32, 0.62, dGate);
+            const innerR = v.radius + (1 - gateBlend) * 0.25 - gateBlend * 0.15;
+            const outerR = v.radius + 1.35 + (1 - gateBlend) * 2.10;
+            if (dv < outerR) {
+              const m = smoothstep(innerR, outerR, dv);
+              if (m < roadMask) roadMask = m;
+            }
           }
         }
         if (roadMask > 0.004) {
@@ -8439,28 +8760,35 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         if (fenceClear) {
           addFenceRun(bucketBuilder, fax, faz, fbx, fbz, 4);
         }
+      }
+    }
 
-        // 길 위 3개 조약돌 디딤돌 악센트 (시골길 디테일 — 석재 포장 광장 내부·정문 석재 경계에는 놓지 않음)
-        const sPt = sampleRoadPoint(seg, 0.88);
-        if (!isInBrookChannel(sPt.x, sPt.z, 1.5)) {
-          for (let ds = -1; ds <= 1; ds += 1) {
-            const sx = sPt.x + sPt.dirX * ds * 1.05 + sPt.perpX * (ds % 2 === 0 ? 0.22 : -0.20);
-            const sz = sPt.z + sPt.dirZ * ds * 1.05 + sPt.perpZ * (ds % 2 === 0 ? 0.22 : -0.20);
-            if (villages.some((v) => isStonePavedVillage(v) && Math.hypot(sx - v.x, sz - v.z) < v.radius + 1.45)) {
-              continue;
-            }
-            const sy = getTerrainBaseHeight(sx, sz);
-            if (sy >= 0.16) {
-              bucketBuilder.addCylinder(
-                ds === 0 ? matStone : matStoneDark,
-                [sx, sy + 0.055, sz],
-                [0.64, 0.036, 0.54],
-                [0, hash2(sx, sz) * Math.PI, 0],
-                { receiveShadow: true },
-              );
-            }
-          }
-        }
+    // 4a-1b. 저티어(석재 미포장) 마을 정문 앞마당 웰컴 디딤돌 (진입 흙길 한가운데 고립 디딤돌 방지 · 정문 아치에 직결)
+    const gateWelcomePalette = [0xd5cbb8, 0xc8bfa9, 0xbeb5a3];
+    for (let vi = 0; vi < villages.length; vi += 1) {
+      const v = villages[vi]!;
+      if (isStonePavedVillage(v)) continue;
+      const gCos = Math.cos(v.gateAngle);
+      const gSin = Math.sin(v.gateAngle);
+      const latX = -gSin;
+      const latZ = gCos;
+      for (let si = 0; si < 3; si += 1) {
+        const distFromCenter = v.radius + 0.72 + si * 0.82;
+        const latOff = (si % 2 === 0 ? 1 : -1) * 0.16;
+        const sx = v.x + gCos * distFromCenter + latX * latOff;
+        const sz = v.z + gSin * distFromCenter + latZ * latOff;
+        if (isInBrookChannel(sx, sz, 1.4)) continue;
+        const sy = getTerrainBaseHeight(sx, sz);
+        if (sy < 0.14) continue;
+        const diam = 0.62 - si * 0.05;
+        const rotY = hash2(sx, sz) * Math.PI;
+        bucketBuilder.addCylinder(
+          si === 1 ? matStoneDark : matStone,
+          [sx, sy + 0.024, sz],
+          [diam, 0.034, diam * 0.84],
+          [0, rotY, 0],
+          { color: gateWelcomePalette[si % gateWelcomePalette.length], receiveShadow: true },
+        );
       }
     }
 
@@ -9427,6 +9755,18 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
             });
             if (lodCategory !== "structure") {
               hideOverlappingStaticPropsForMesh(m);
+            }
+            if (CUSTOMIZER_CLEAR_GLB_SLOTS.has(slot)) {
+              const custEntry: CustomizerGlbFoliageEntry = {
+                mesh: m,
+                cx: Number(m.userData["chunkCenterX"] ?? 0),
+                cz: Number(m.userData["chunkCenterZ"] ?? 0),
+                radius: Number(m.userData["chunkRadius"] ?? 32),
+              };
+              customizerGlbFoliageMeshes.push(custEntry);
+              if (customizerGlbClearActive) {
+                applyCustomizerClearanceForMesh(custEntry);
+              }
             }
           }
           lastLodCamX = Number.NaN;
@@ -11194,6 +11534,23 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       customizerClearActiveUniform.value = active ? 1 : 0;
       if (active) {
         customizerClearSegUniform.value.set(subjectX, subjectZ, camX, camZ);
+        const moved =
+          !customizerGlbClearActive
+          || Math.abs(subjectX - customizerGlbSubjX)
+            + Math.abs(subjectZ - customizerGlbSubjZ)
+            + Math.abs(camX - customizerGlbCamX)
+            + Math.abs(camZ - customizerGlbCamZ) > 0.04;
+        customizerGlbClearActive = true;
+        customizerGlbSubjX = subjectX;
+        customizerGlbSubjZ = subjectZ;
+        customizerGlbCamX = camX;
+        customizerGlbCamZ = camZ;
+        if (moved) {
+          syncCustomizerGlbFoliageClearance();
+        }
+      } else if (customizerGlbClearActive || customizerHiddenGlbMatrices.size > 0) {
+        customizerGlbClearActive = false;
+        restoreAllCustomizerHiddenGlbFoliage();
       }
     },
     getPlacedModelSamples() {
@@ -11210,6 +11567,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
       villageTrophyEntries.clear();
       hiddenStaticPropMatrices.clear();
+      customizerGlbFoliageMeshes.length = 0;
+      customizerHiddenGlbMatrices.clear();
       disposeDynamicSignResources();
       disposeObjectTree(dynamicOutpostGroup);
       disposeObjectTree(dynamicTrophyGroup);
