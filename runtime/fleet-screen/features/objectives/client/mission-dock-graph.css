@@ -109,6 +109,7 @@
 }
 
 .objectives-mission-dock-canvas.is-pannable {
+  touch-action: none;
   cursor: grab;
 }
 
@@ -232,8 +233,7 @@
 }
 
 .objectives-mission-dock-node:hover {
-  border-color: var(--hairline-strong);
-  background: var(--surface-panel-raised);
+  box-shadow: inset 0 0 0 100vmax var(--wash-hover), var(--shadow-soft);
   z-index: 6;
 }
 
