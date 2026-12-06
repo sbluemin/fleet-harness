@@ -21,6 +21,7 @@ import { pushBackLayer } from "../../../core/client/src/chrome/mobile/mobile-bac
 import { pushOverlayHistory, releaseOverlayHistory, runAfterOverlayRelease } from "../../../core/client/src/chrome/mobile/mobile-overlay-history.js";
 import { requestQuotaPanelOpen } from "../../quota/client/toolbar-summary.js";
 
+import type { MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import type { CommodoreLiveEvent, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { CommodoreMobileSessions } from "./deps.js";
 import { actionFailureWord, commodoreChatEntries, commodoreCliFailure, commodoreConsultationCutoff, commodoreConversationEntries, commodoreConversationLiveEntries, errorWord } from "./commodore-chat.js";
@@ -33,7 +34,7 @@ import { CommodoreAvatar, useCommodoreMongleActivity } from "./commodore-avatar.
 import { CommodoreTheaters } from "./commodore-theater-tab.js";
 import { CommodoreMobileMemory } from "./commodore-mobile-memory.js";
 import { CommodoreMapScreen } from "./commodore-map/map-view.js";
-import { mapPanelFacts } from "./commodore-map/map-panel.js";
+import { formatMemoryReviewDraft, mapPanelFacts } from "./commodore-map/map-panel.js";
 import { CommodoreMapGlyph } from "./commodore-map/map-toggle.js";
 import { setCommodoreMapMode, useCommodoreMapMode } from "./commodore-map/map-mode.js";
 import { useCommodoreObjectiveIndex, useCommodoreReferenceHost } from "./commodore-reference-input.js";
@@ -310,6 +311,15 @@ function CommodoreScreen({ t, theaterId, commodoreId, enabled, bar, title, alias
   const fail = useCallback((error: unknown) => setFailure(actionFailureWord(t, error)), [t]);
   const clear = useCallback(() => setFailure(null), []);
   const openLog = useCallback(() => openSection("log"), [openSection]);
+  const requestMapReview = useCallback((entry: MemoryEntry) => {
+    if (!commodoreId) return;
+    fillCommodoreComposerDraft(commodoreId, formatMemoryReviewDraft(t, entry), { preserveExisting: true });
+    setCommodoreMapMode(commodoreId, "chat");
+  }, [commodoreId, t]);
+  const openMapObjective = useCallback((objectiveId: string) => {
+    if (!commodoreId) return;
+    leave(() => openOwnedObjectiveOnPhone(commodoreId, objectiveId));
+  }, [commodoreId, leave]);
   const run = view?.run;
   const editLook = actions && commodoreId ? () => actions.editLook({ commodoreId, label: title, alias }) : null;
 
@@ -352,6 +362,8 @@ function CommodoreScreen({ t, theaterId, commodoreId, enabled, bar, title, alias
               state={view.state}
               facts={mapPanelFacts(view.run, view.defaults.model)}
               showPanel
+              onRequestReview={requestMapReview}
+              onOpenObjective={openMapObjective}
               onExit={() => setCommodoreMapMode(commodoreId, "chat")}
             />
           </div>

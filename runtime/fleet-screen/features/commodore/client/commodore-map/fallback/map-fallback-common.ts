@@ -2,6 +2,9 @@ import { makeGlanceKit, type GlanceKit } from "@fleet-console/ui/glance-kit";
 
 import type { MapEdge, MapGraph, MapNode } from "../map-graph.js";
 import { cssColorToRgb, mapPaletteToRgb, type MapPalette } from "../map-palette.js";
+import { clampMapInsets, type MapFitInsets } from "../map-renderers.js";
+
+export { clampMapInsets, type MapFitInsets };
 
 /**
  * 궤도 지도(휴대폰) 렌더러가 쓰는 작은 도구 상자.
@@ -137,29 +140,43 @@ export function mapEdgeRgb(palette: MapRgbPalette, graph: MapGraph, edge: MapEdg
 
 export const MAP_LABEL_SIZE = 11.5;
 export const MAP_LABEL_STRONG_SIZE = 12.5;
-/** 라벨은 점 오른쪽 `x + r + 4`, 위로 `y − 8`에서 시작한다(시안 placeLabels). */
-export const MAP_LABEL_OFFSET_X = 4;
-export const MAP_LABEL_OFFSET_Y = 8;
+/** 라벨과 노드 외곽(구슬·고리·레티클) 사이 여백(CSS px). */
+export const MAP_LABEL_OFFSET_X = 5;
+export const MAP_LABEL_OFFSET_Y = 5;
 
 /**
- * 라벨 우선순위 — 낮을수록 먼저 자리를 잡는다. 낮은 쪽이 이미 놓인 라벨과 겹치면 생략한다.
- * `forced`(선택)는 언제나 그린다.
+ * 라벨 우선순위 — 낮을수록 먼저 자리를 잡는다. 낮은 쪽이 이미 놓인 라벨·노드와 겹치면 생략한다.
+ * `forced`(선택·호버)는 언제나 그린다. 초점이 있을 때는 직접 이웃이 배경 허브보다 앞선다.
  */
 export const MAP_LABEL_PRIORITY = {
   forced: -1,
-  core: 0,
-  hub: 1,
-  secondary: 2,
-  focus: 3,
-  zoomTopic: 4,
+  focusHub: 0,
+  focusNeighbor: 1,
+  searchHit: 2,
+  core: 3,
+  hub: 4,
+  dimCore: 5,
+  dimHub: 6,
+  zoomTopic: 7,
 } as const;
 
-export interface MapLabelCandidate {
-  readonly text: string;
-  /** 점 중심 — 라벨은 이 점의 오른쪽 위에서 시작한다. */
+export type MapLabelSide = "right" | "left" | "top" | "bottom";
+
+export interface MapLabelObstacle {
+  readonly id: string;
   readonly x: number;
   readonly y: number;
-  /** 그릴 때의 점 반경(호버·선택 확대 포함). */
+  /** 피해야 할 화면 외곽 반지름(CSS px). */
+  readonly radius: number;
+}
+
+export interface MapLabelCandidate {
+  readonly id?: string;
+  readonly text: string;
+  /** 점 중심(CSS px). */
+  readonly x: number;
+  readonly y: number;
+  /** 그릴 때의 외곽 반경(호버·선택 확대, 고리·레티클 포함). */
   readonly radius: number;
   readonly priority: number;
   readonly color: string;
@@ -167,6 +184,8 @@ export interface MapLabelCandidate {
   readonly alpha: number;
   /** 핵·허브·설명은 12.5px 밝게, 나머지는 11.5px/600 흐리게. */
   readonly strong: boolean;
+  /** 우선 시도할 배치 방향(기본 right). */
+  readonly preferSide?: MapLabelSide;
 }
 
 /** 긴 제목은 잘라 그린다. */
@@ -178,9 +197,68 @@ export function truncateLabel(ctx: CanvasRenderingContext2D, text: string, maxWi
   return `${chars.slice(0, cut).join("")}…`;
 }
 
+function sideOrder(prefer: MapLabelSide = "right"): readonly MapLabelSide[] {
+  switch (prefer) {
+    case "left":
+      return ["left", "top", "bottom", "right"];
+    case "top":
+      return ["top", "right", "left", "bottom"];
+    case "bottom":
+      return ["bottom", "right", "left", "top"];
+    case "right":
+      return ["right", "left", "top", "bottom"];
+  }
+}
+
+function circleIntersectsRect(
+  cx: number,
+  cy: number,
+  r: number,
+  rect: { readonly x0: number; readonly y0: number; readonly x1: number; readonly y1: number },
+): boolean {
+  const nearestX = Math.max(rect.x0, Math.min(cx, rect.x1));
+  const nearestY = Math.max(rect.y0, Math.min(cy, rect.y1));
+  const dx = cx - nearestX;
+  const dy = cy - nearestY;
+  return dx * dx + dy * dy < r * r;
+}
+
+function positionForSide(
+  candidate: MapLabelCandidate,
+  side: MapLabelSide,
+  textWidth: number,
+  textHeight: number,
+  width: number,
+  height: number,
+): { readonly x: number; readonly y: number; readonly rect: { readonly x0: number; readonly y0: number; readonly x1: number; readonly y1: number } } {
+  const pad = 4;
+  let x: number;
+  let y: number;
+  if (side === "right") {
+    x = candidate.x + candidate.radius + MAP_LABEL_OFFSET_X;
+    y = candidate.y - textHeight / 2;
+  } else if (side === "left") {
+    x = candidate.x - candidate.radius - MAP_LABEL_OFFSET_X - textWidth;
+    y = candidate.y - textHeight / 2;
+  } else if (side === "top") {
+    x = candidate.x - textWidth / 2;
+    y = candidate.y - candidate.radius - MAP_LABEL_OFFSET_Y - textHeight;
+  } else {
+    x = candidate.x - textWidth / 2;
+    y = candidate.y + candidate.radius + MAP_LABEL_OFFSET_Y;
+  }
+  x = Math.max(pad, Math.min(width - textWidth - pad, x));
+  y = Math.max(pad, Math.min(height - textHeight - pad, y));
+  return {
+    x,
+    y,
+    rect: { x0: x - 1.5, y0: y - 1, x1: x + textWidth + 1.5, y1: y + textHeight + 1 },
+  };
+}
+
 /**
- * 라벨 배치 — 시안 `.gl-labels span`대로 pill 없이 글자에 바탕색 그림자(0 0 6px, 0 0 2px)를
- * 두르고 점 오른쪽 위에서 왼쪽 정렬로 그린다. 우선순위 순으로 놓고 겹치면 낮은 쪽을 버린다.
+ * 라벨 배치 — pill 없이 글자에 바탕색 그림자(halo)를 두르고, 노드 외곽 반지름 바깥에 둔다.
+ * 우선순위 순으로 4방향을 시도해 다른 라벨과 주요 노드 구슬을 모두 피하는 자리를 고른다.
  */
 export function drawMapLabels(
   ctx: CanvasRenderingContext2D,
@@ -190,6 +268,7 @@ export function drawMapLabels(
   width: number,
   height: number,
   maxTextWidth: number,
+  obstacles: readonly MapLabelObstacle[] = [],
 ): void {
   const placed: { x0: number; y0: number; x1: number; y1: number }[] = [];
   const halo = rgbCss(backdrop, 0.9);
@@ -200,17 +279,45 @@ export function drawMapLabels(
     const text = truncateLabel(ctx, candidate.text, maxTextWidth);
     if (!text) continue;
     const textWidth = ctx.measureText(text).width;
-    // 오른쪽 가장자리에서 잘리지 않게 점 왼쪽으로 자연스럽게 넘긴다.
-    let x = candidate.x + candidate.radius + MAP_LABEL_OFFSET_X;
-    if (x + textWidth + 6 > width) {
-      x = Math.max(6, candidate.x - candidate.radius - MAP_LABEL_OFFSET_X - textWidth);
+    const textHeight = size * 1.25;
+    if (textWidth <= 0 || width <= 8 || height <= 8) continue;
+
+    const sides = sideOrder(candidate.preferSide);
+    let chosen: { readonly x: number; readonly y: number; readonly rect: { readonly x0: number; readonly y0: number; readonly x1: number; readonly y1: number } } | null = null;
+    let fallbackChoice: { readonly x: number; readonly y: number; readonly rect: { readonly x0: number; readonly y0: number; readonly x1: number; readonly y1: number }; readonly score: number } | null = null;
+
+    for (const side of sides) {
+      const attempt = positionForSide(candidate, side, textWidth, textHeight, width, height);
+      const hitsSelf = circleIntersectsRect(candidate.x, candidate.y, Math.max(1, candidate.radius - 1), attempt.rect);
+      let labelHits = 0;
+      for (const other of placed) {
+        if (attempt.rect.x0 < other.x1 && other.x0 < attempt.rect.x1 && attempt.rect.y0 < other.y1 && other.y0 < attempt.rect.y1) {
+          labelHits += 1;
+        }
+      }
+      let obstacleHits = 0;
+      for (const obs of obstacles) {
+        if (candidate.id !== undefined && obs.id === candidate.id) continue;
+        if (circleIntersectsRect(obs.x, obs.y, obs.radius + 1.5, attempt.rect)) {
+          obstacleHits += 1;
+        }
+      }
+      if (!hitsSelf && labelHits === 0 && obstacleHits === 0) {
+        chosen = attempt;
+        break;
+      }
+      if (candidate.priority < 0) {
+        // forced(선택·호버) 라벨은 자기 구슬·레티클을 절대 덮지 않고 충돌이 가장 적은 방향을 고른다.
+        const score = (hitsSelf ? 1000 : 0) + obstacleHits * 10 + labelHits;
+        if (!fallbackChoice || score < fallbackChoice.score) {
+          fallbackChoice = { ...attempt, score };
+        }
+      }
     }
-    const y = Math.max(6, Math.min(height - size * 1.35, candidate.y - MAP_LABEL_OFFSET_Y));
-    if (x < 2 || y < 0 || y > height || x > width - 2) continue;
-    const rect = { x0: x - 1.5, y0: y - 1, x1: x + textWidth + 1.5, y1: y + size * 1.25 };
-    const overlaps = placed.some((other) => rect.x0 < other.x1 && other.x0 < rect.x1 && rect.y0 < other.y1 && other.y0 < rect.y1);
-    if (overlaps && candidate.priority >= 0) continue;
-    placed.push(rect);
+
+    const finalChoice = chosen ?? fallbackChoice;
+    if (!finalChoice) continue;
+    placed.push(finalChoice.rect);
     ctx.save();
     ctx.globalAlpha = Math.max(0, Math.min(1, candidate.alpha));
     ctx.textAlign = "left";
@@ -218,9 +325,9 @@ export function drawMapLabels(
     ctx.lineJoin = "round";
     ctx.strokeStyle = halo;
     ctx.lineWidth = 3.2;
-    ctx.strokeText(text, x, y);
+    ctx.strokeText(text, finalChoice.x, finalChoice.y);
     ctx.fillStyle = candidate.color;
-    ctx.fillText(text, x, y);
+    ctx.fillText(text, finalChoice.x, finalChoice.y);
     ctx.restore();
   }
 }
@@ -236,31 +343,8 @@ export interface MapCanvasSurface {
   dispose(): void;
 }
 
-export interface MapFitInsets {
-  readonly top: number;
-  readonly right: number;
-  readonly bottom: number;
-  readonly left: number;
-}
-
 /** `setFitInsets`를 주지 않는 쪽을 위한 기본 여백 — 칩·패널이 없는 무대. */
 export const DEFAULT_MAP_INSETS: MapFitInsets = { top: 32, right: 32, bottom: 32, left: 32 };
-
-/** 계약: 상하 여백은 각 20% 상한, 좌우 여백은 최소 160px 가용 폭을 남기도록 비례 축소한다. 음수는 0으로 본다. */
-export function clampMapInsets(insets: MapFitInsets, width: number, height: number): MapFitInsets {
-  const rawLeft = Math.max(0, insets.left);
-  const rawRight = Math.max(0, insets.right);
-  const maxSumX = Math.max(0, width - Math.min(width, 160));
-  const sumX = rawLeft + rawRight;
-  const scaleX = sumX > maxSumX && sumX > 0 ? maxSumX / sumX : 1;
-  const capY = height * 0.2;
-  return {
-    top: Math.max(0, Math.min(insets.top, capY)),
-    bottom: Math.max(0, Math.min(insets.bottom, capY)),
-    left: rawLeft * scaleX,
-    right: rawRight * scaleX,
-  };
-}
 
 /**
  * 용기에 Canvas를 붙이고 DPR을 맞춘다. 크기 변화는 ResizeObserver가 알리며,

@@ -18,8 +18,16 @@ import {
 import type { MapBranchKey, MapNode } from "../map-graph.js";
 import { mapPaletteToRgb, type MapPalette } from "../map-palette.js";
 import { rng32 } from "../map-random.js";
-import type { MapRenderer, PositionedMapModel } from "../map-renderers.js";
+import {
+  clampMapInsets,
+  type MapFitInsets,
+  type MapProjectedNode,
+  type MapRenderer,
+  type PositionedMapModel,
+} from "../map-renderers.js";
 import { prefersReducedMotion } from "../../motion.js";
+
+export type { MapFitInsets };
 
 /**
  * three.js WebGL2 렌더러 — 생체 시냅스 광학 + 절제된 성도 극좌표(A+B 절충안).
@@ -32,14 +40,6 @@ import { prefersReducedMotion } from "../../motion.js";
  * - 카메라는 정면이 기본이고 자동 회전은 없다(결정 ff40284e) — 끌 때만 돌고 손을 떼면 머문다.
  * - WebGL2 컨텍스트 1개. CSP 때문에 blob 워커·WASM·eval은 쓰지 않는다.
  */
-
-/** 맞춤 보기 여백(CSS px) — 라벨·패널이 덮는 폭. */
-export interface MapFitInsets {
-  readonly top: number;
-  readonly right: number;
-  readonly bottom: number;
-  readonly left: number;
-}
 
 export interface MapWebglRenderer extends MapRenderer {
   /** 맞춤 보기 여백 갈아끼우기. 기본값은 아래 `DEFAULT_INSETS`. */
@@ -54,9 +54,12 @@ const FOV_DEG = 42;
 const FIT_MARGIN = 1.05;
 const Z_SCALE_MAX = 2.4;
 const STRETCH_MAX = 1.85;
+const STRETCH_Y_MAX = 1.25;
 /** 점 스프라이트 반지름 배율 — 0..0.42가 본체, 0.42..1.0이 고리·레티클·광환 몫이다. */
 const SPRITE_K = 4.6;
 const BODY_NORM_R = 0.42;
+/** 설명 마름모의 수평 꼭짓점 반지름 배율(본체 R 대비). */
+const DESCRIPTION_DIAMOND_TIP = 1.22;
 const MAX_SPRITE_CSS = 84;
 const FOCUS_RANGE_MIN = 160;
 const FOCUS_RANGE_RATIO = 0.36;
@@ -68,6 +71,7 @@ const ZOOM_MAX = 2.6;
 const DRAG_RAD_PER_PX = 0.0045;
 const DRAG_THRESHOLD_PX = 3;
 const FIT_TWEEN_MS = 450;
+const FOCUS_TWEEN_MS = 380;
 /** 맥동·시냅스 펄스 간격 — 움직임이 없을 때는 30fps로 절약한다. */
 const PULSE_FRAME_MS = 33;
 /** 밀도 보정 구간 — 규모 40~200 사이에서 반경·알파를 완만하게 조절한다. */
@@ -413,7 +417,7 @@ void main() {
   // 헬퍼: premultiplied-like source-over 누적
   // 1) 배경 광환(다크) 또는 미세 접지 그림자(라이트)
   if (uLight < 0.5) {
-    float isBig = (shape == 1 || shape == 2) ? 1.0 : 0.0;
+    float isBig = (shape == 1 || shape == 2 || shape == 3) ? 1.0 : 0.0;
     float coronaK = shape == 1 ? 3.4 : (isBig > 0.5 ? 4.4 : 6.2);
     float corona = exp(-d * d * coronaK) * smoothstep(1.0, 0.45, d);
     float coronaA = corona * (shape == 1 ? 0.52 : isBig > 0.5 ? 0.36 : 0.24) * vAlpha;
@@ -429,26 +433,27 @@ void main() {
       accCol = vec3(0.08, 0.11, 0.16);
       accA = shadow;
     }
-    if (shape == 1 || shape == 2) {
+    if (shape == 1 || shape == 2 || shape == 3) {
       float tintGlow = exp(-pow((d - R * 0.7) / 0.34, 2.0)) * smoothstep(1.0, 0.5, d) * 0.16 * vAlpha;
       accCol = mix(accCol, vColor, tintGlow / max(accA + tintGlow, 0.0001));
       accA = accA + tintGlow * (1.0 - accA);
     }
   }
 
-  // 2) 본체 SDF (shape: 0=기억 구슬, 1=사령관 핵, 2=갈래 허브, 3=정보 마름모, 4=목표 중공 링, 5=+N 묶음)
+  // 2) 본체 SDF (shape: 0=기억 구슬, 1=사령관 핵, 2=갈래 허브, 3=설명 마름모, 4=목표 중공 링, 5=+N 묶음)
   vec4 body = vec4(0.0);
+  float diamondDist = (abs(p.x) + abs(p.y)) * 0.84;
+  float diamondSize = R * 1.025;
   if (shape == 3) {
-    // 정보: 45도 회전 둥근 마름모 크리스탈
-    vec2 q = abs(p);
-    float diam = (q.x + q.y) * 0.78;
-    float s = R * 1.04;
-    float mask = smoothstep(s + 0.03, s - 0.025, diam);
-    float facet = clamp(0.5 - (p.x + p.y) * 0.65, 0.0, 1.0);
-    vec3 dCol = mix(vColor * 0.78, mix(vColor, vec3(1.0), 0.36), facet);
-    float edge = smoothstep(s - 0.08, s - 0.01, diam) * mask;
-    vec3 rimC = uLight > 0.5 ? vec3(1.0) : mix(vColor, vec3(1.0), 0.45);
-    body = vec4(mix(dCol, rimC, edge * 0.65), mask * 0.96);
+    // 설명: 45도 회전 각면 마름모 크리스탈(아바타 색과 무관하게 허브 구슬과 즉시 구별)
+    float mask = smoothstep(diamondSize + 0.028, diamondSize - 0.022, diamondDist);
+    float grad = clamp(0.5 - (p.x + p.y) * 0.72, 0.0, 1.0);
+    float bevel = step(0.0, -(p.x + p.y)) * 0.12 + step(0.0, p.y - p.x) * 0.05;
+    vec3 baseGem = mix(vColor * mix(0.70, 0.76, uLight), mix(vColor, vec3(1.0), mix(0.42, 0.34, uLight)), grad);
+    baseGem = mix(baseGem, vec3(1.0), bevel * mix(0.65, 0.45, uLight));
+    float edge = smoothstep(diamondSize - 0.085, diamondSize - 0.012, diamondDist) * mask;
+    vec3 rimC = uLight > 0.5 ? vec3(1.0) : mix(vColor, vec3(1.0), 0.58);
+    body = vec4(mix(baseGem, rimC, edge * 0.72), mask * 0.97);
   } else if (shape == 4) {
     // 목표: 얇고 정교한 중공 링 + 미세 중앙 핀(밀집 시 중심 시야를 막지 않게 절제)
     float outerDisc = smoothstep(R * 0.96 + 0.02, R * 0.96 - 0.02, d);
@@ -503,6 +508,12 @@ void main() {
       accCol = mix(accCol, vColor, collar / max(collar + accA * (1.0 - collar), 0.0001));
       accA = collar + accA * (1.0 - collar);
     }
+  } else if (shape == 3) {
+    float dCollar = ringMask(diamondDist, diamondSize * 1.22, 0.024) * 0.52 * vAlpha;
+    if (dCollar > 0.001) {
+      accCol = mix(accCol, vColor, dCollar / max(dCollar + accA * (1.0 - dCollar), 0.0001));
+      accA = dCollar + accA * (1.0 - dCollar);
+    }
   }
 
   // 4) 상태 신호(카테고리 색과 완전 분리) — fresh: 회전 청록 아크, stale: 점선 호박 고리
@@ -510,7 +521,8 @@ void main() {
     float shift = uMotion > 0.5 ? uTime * 0.9 : 0.0;
     float aRel = mod(angle - shift + 6.2831853, 6.2831853);
     float arc = smoothstep(0.0, 0.25, aRel) * (1.0 - smoothstep(3.6, 3.9, aRel));
-    float fRing = ringMask(d, R * 1.36, 0.038) * arc * mix(0.92, 0.85, uLight) * vAlpha;
+    float freshR = shape == 3 ? R * 1.58 : R * 1.36;
+    float fRing = ringMask(d, freshR, 0.038) * arc * mix(0.92, 0.85, uLight) * vAlpha;
     if (fRing > 0.001) {
       accCol = mix(accCol, uFreshRgb, fRing / max(fRing + accA * (1.0 - fRing), 0.0001));
       accA = fRing + accA * (1.0 - fRing);
@@ -529,7 +541,7 @@ void main() {
   // 5) 호버·선택 정밀 4분할 조준 레티클(성도 B 요소)
   if (vActive > 0.5) {
     float quadGap = smoothstep(0.18, 0.30, abs(sin(angle * 2.0)));
-    float ret = ringMask(d, R * 1.72, 0.036) * quadGap * 0.94;
+    float ret = ringMask(d, R * 1.76, 0.036) * quadGap * 0.94;
     if (ret > 0.001) {
       vec3 retCol = vActive > 1.5 ? uInkRgb : mix(vColor, uInkRgb, 0.45);
       accCol = mix(accCol, retCol, ret / max(ret + accA * (1.0 - ret), 0.0001));
@@ -564,7 +576,8 @@ function depthOf(node: MapNode): number {
 function radiusOf(node: MapNode, degree: number): number {
   switch (node.kind) {
     case "core": return 20;
-    case "branch": case "description": return 10.5;
+    case "branch": return 10.5;
+    case "description": return 11;
     case "topic": return 5.2;
     case "objective": return 4.4 + Math.min(2.6, degree * 0.32);
     case "memory": return 4.2 + Math.min(4.8, degree * 0.78);
@@ -574,7 +587,8 @@ function radiusOf(node: MapNode, degree: number): number {
 function shapeCodeOf(node: MapNode): number {
   switch (node.kind) {
     case "core": return 1;
-    case "branch": case "description": return 2;
+    case "branch": return 2;
+    case "description": return 3;
     case "objective": return 4;
     default: return 0;
   }
@@ -681,12 +695,25 @@ class MapWebglRendererImpl implements MapWebglRenderer {
   private width = 0;
   private height = 0;
   private pixelRatio = 1;
+  private maxSpriteCss = MAX_SPRITE_CSS;
   private insets: MapFitInsets = DEFAULT_INSETS;
+  private viewShiftX = 0;
+  private viewShiftY = 0;
   private fitDist = 1200;
   private zoom = 1;
   private readonly orient = new Quaternion();
   private readonly pan = new Vector3();
-  private tween: { t0: number; dur: number; orient0: Quaternion; zoom0: number; pan0: Vector3 } | null = null;
+  private tween: {
+    t0: number;
+    dur: number;
+    orient0: Quaternion;
+    orient1: Quaternion;
+    zoom0: number;
+    zoom1: number;
+    pan0: Vector3;
+    pan1: Vector3;
+    focusId?: string;
+  } | null = null;
   private drag: { id: number; x: number; y: number; active: boolean; pan: boolean } | null = null;
 
   private raf = 0;
@@ -739,7 +766,7 @@ class MapWebglRendererImpl implements MapWebglRenderer {
       this.pan.add(right);
       const up = this.tmp.set(0, 1, 0).applyQuaternion(this.orient).multiplyScalar(dy * perPx);
       this.pan.add(up);
-      const limit = this.extent;
+      const limit = Math.max(this.extent * 1.6, 1);
       this.pan.set(clamp(this.pan.x, -limit, limit), clamp(this.pan.y, -limit, limit), clamp(this.pan.z, -limit, limit));
     } else {
       this.rotateBy(-dx * DRAG_RAD_PER_PX, -dy * DRAG_RAD_PER_PX);
@@ -760,9 +787,36 @@ class MapWebglRendererImpl implements MapWebglRenderer {
   private readonly onWheel = (event: WheelEvent) => {
     event.preventDefault();
     this.tween = null;
+    if (!this.canvas || this.width <= 0 || this.height <= 0) return;
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
-    this.zoom = clamp(this.zoom * Math.exp(event.deltaY * unit * 0.0012), ZOOM_MIN, ZOOM_MAX);
+    const prevZoom = this.zoom;
+    const nextZoom = clamp(prevZoom * Math.exp(event.deltaY * unit * 0.0012), ZOOM_MIN, ZOOM_MAX);
+    if (nextZoom === prevZoom) return;
+
+    // 커서 기준 휠 줌 — 초점 평면에서 커서 아래 놓인 지점이 확대·축소 후에도 같은 화면 좌표에 머무른다.
+    const rect = this.canvas.getBoundingClientRect();
+    const mx = clamp(event.clientX - rect.left, 0, this.width);
+    const my = clamp(event.clientY - rect.top, 0, this.height);
+    const cx = this.width / 2 + this.viewShiftX;
+    const cy = this.height / 2 + this.viewShiftY;
+    const ox = mx - cx;
+    const oy = my - cy;
+    const f = this.focalPx();
+    if (f > 0) {
+      const scale = (this.fitDist * (prevZoom - nextZoom)) / f;
+      const right = this.tmp.set(1, 0, 0).applyQuaternion(this.orient).multiplyScalar(ox * scale);
+      this.pan.add(right);
+      const up = this.tmp.set(0, 1, 0).applyQuaternion(this.orient).multiplyScalar(-oy * scale);
+      this.pan.add(up);
+      const limit = Math.max(this.extent * 1.6, 1);
+      this.pan.set(clamp(this.pan.x, -limit, limit), clamp(this.pan.y, -limit, limit), clamp(this.pan.z, -limit, limit));
+    }
+
+    this.zoom = nextZoom;
     this.viewDirty = true;
+    this.depthDirty = true;
+    this.placeCamera();
+    this.notifyView();
     this.schedule();
   };
 
@@ -846,7 +900,7 @@ class MapWebglRendererImpl implements MapWebglRenderer {
       && insets.bottom === current.bottom
       && insets.left === current.left
     ) return;
-    this.insets = insets;
+    this.insets = { top: insets.top, right: insets.right, bottom: insets.bottom, left: insets.left };
     this.resize(true);
     this.schedule();
   }
@@ -856,13 +910,20 @@ class MapWebglRendererImpl implements MapWebglRenderer {
     this.reducedMotion = reduced;
     this.pulse = !reduced;
     if (reduced && this.tween) {
-      this.orient.identity();
-      this.zoom = 1;
-      this.pan.set(0, 0, 0);
+      this.orient.copy(this.tween.orient1);
+      this.zoom = this.tween.zoom1;
+      const focusIdx = this.tween.focusId !== undefined ? this.index.get(this.tween.focusId) : undefined;
+      if (focusIdx !== undefined) {
+        this.pan.set(this.wx[focusIdx]! - this.center.x, this.wy[focusIdx]! - this.center.y, this.wz[focusIdx]!);
+      } else {
+        this.pan.copy(this.tween.pan1);
+      }
       this.tween = null;
       this.depthDirty = true;
     }
     this.viewDirty = true;
+    this.placeCamera();
+    this.notifyView();
     this.schedule();
   }
 
@@ -874,17 +935,18 @@ class MapWebglRendererImpl implements MapWebglRenderer {
     for (let i = 0; i < this.ids.length; i += 1) {
       const projected = this.screenOf(i);
       if (!projected) continue;
-      const radius = this.visibleRadiusPx(i, projected.depth);
-      const hit = Math.max(radius + 2, MIN_HIT_PX);
+      const bodyRadius = this.visibleRadiusPx(i, projected.depth);
+      const hitRadius = this.nodes[i]?.kind === "description" ? bodyRadius * DESCRIPTION_DIAMOND_TIP : bodyRadius;
+      const hit = Math.max(hitRadius + 2, MIN_HIT_PX);
       const distance = Math.hypot(projected.x - x, projected.y - y);
       if (distance > hit) continue;
-      const score = distance + radius * 0.001;
+      const score = distance + hitRadius * 0.001;
       if (score < bestScore) { bestScore = score; best = this.ids[i]!; }
     }
     return best;
   }
 
-  project(id: string): { readonly x: number; readonly y: number; readonly visible: boolean } | null {
+  project(id: string): MapProjectedNode | null {
     const i = this.index.get(id);
     if (i === undefined || !this.renderer) return null;
     this.camera.updateMatrixWorld();
@@ -893,8 +955,14 @@ class MapWebglRendererImpl implements MapWebglRenderer {
     v.applyMatrix4(this.camera.projectionMatrix);
     const x = (v.x + 1) / 2 * this.width;
     const y = (1 - v.y) / 2 * this.height;
+    const shown = this.isVisible(id);
     const inside = depth > this.camera.near && x >= 0 && x <= this.width && y >= 0 && y <= this.height;
-    return { x, y, visible: inside && this.isVisible(id) };
+    const radius = depth > this.camera.near && shown ? this.visibleRadiusPx(i, depth) : 0;
+    return { x, y, radius, visible: inside && shown };
+  }
+
+  getZoom(): number {
+    return this.zoom > 0 ? 1 / this.zoom : 1;
   }
 
   fit(): void {
@@ -906,13 +974,51 @@ class MapWebglRendererImpl implements MapWebglRenderer {
       this.tween = null;
       this.viewDirty = true;
       this.depthDirty = true;
+      this.placeCamera();
+      this.notifyView();
     } else {
       this.tween = {
-        t0: performance.now(), dur: FIT_TWEEN_MS,
-        orient0: this.orient.clone(), zoom0: this.zoom, pan0: this.pan.clone(),
+        t0: performance.now(),
+        dur: FIT_TWEEN_MS,
+        orient0: this.orient.clone(),
+        orient1: IDENTITY.clone(),
+        zoom0: this.zoom,
+        zoom1: 1,
+        pan0: this.pan.clone(),
+        pan1: new Vector3(0, 0, 0),
+      };
+      this.placeCamera();
+    }
+    this.schedule();
+  }
+
+  focusNode(id: string): void {
+    if (!this.renderer) return;
+    const i = this.index.get(id);
+    if (i === undefined || !this.isVisible(id)) return;
+    const targetPan = new Vector3(this.wx[i]! - this.center.x, this.wy[i]! - this.center.y, this.wz[i]!);
+    const targetZoom = Math.min(this.zoom, 1);
+    if (this.reducedMotion) {
+      this.zoom = targetZoom;
+      this.pan.copy(targetPan);
+      this.tween = null;
+      this.viewDirty = true;
+      this.depthDirty = true;
+      this.placeCamera();
+      this.notifyView();
+    } else {
+      this.tween = {
+        t0: performance.now(),
+        dur: FOCUS_TWEEN_MS,
+        orient0: this.orient.clone(),
+        orient1: this.orient.clone(),
+        zoom0: this.zoom,
+        zoom1: targetZoom,
+        pan0: this.pan.clone(),
+        pan1: targetPan,
+        focusId: id,
       };
     }
-    this.placeCamera();
     this.schedule();
   }
 
@@ -969,6 +1075,7 @@ class MapWebglRendererImpl implements MapWebglRenderer {
 
   private buildMaterials(renderer: WebGLRenderer): void {
     const maxPoint = (renderer.getContext().getParameter(renderer.getContext().ALIASED_POINT_SIZE_RANGE) as Float32Array)[1] ?? 64;
+    this.maxSpriteCss = Math.min(MAX_SPRITE_CSS, maxPoint / Math.max(1, this.pixelRatio));
     this.backdropMat = new ShaderMaterial({
       uniforms: {
         uRadius: { value: 420 },
@@ -1091,7 +1198,10 @@ class MapWebglRendererImpl implements MapWebglRenderer {
       else if (isBranch) { baseAlpha = 0.44; baseWidth = 1.3; }
       this.edgeList.push({ a, b, baseAlpha, baseWidth, kind: edge.kind, isTrunk, isBranch });
     }
-    nodes.forEach((node, i) => { this.radius[i] = radiusOf(node, this.degree[i]!); });
+    nodes.forEach((node, i) => {
+      this.radius[i] = radiusOf(node, this.degree[i]!);
+      this.size[i] = this.baseSize(i);
+    });
     const { minX, maxX, minY, maxY } = layout.bounds;
     this.baseCenter.set(((minX + maxX) / 2) * WORLD_SCALE, -((minY + maxY) / 2) * WORLD_SCALE, 0);
     this.applyShape(this.stretchX, this.stretchY, this.zScale, false);
@@ -1352,20 +1462,13 @@ class MapWebglRendererImpl implements MapWebglRenderer {
   private computeFit(): void {
     const { width, height } = this;
     if (width === 0 || height === 0 || this.nodes.length === 0) return;
-    // 부유 인스펙터가 한쪽을 넓게 차지해도(예: 640px 무대의 316px 패널) 최소 160px 가용 폭만 보장하고
-    // 우측 여백을 그대로 반영해 그래프 중심·맞춤 보기가 패널 아래로 숨지 않게 한다.
-    const rawLeft = Math.max(0, this.insets.left);
-    const rawRight = Math.max(0, this.insets.right);
-    const maxSumX = Math.max(0, width - Math.min(width, 160));
-    const sumX = rawLeft + rawRight;
-    const scaleX = sumX > maxSumX && sumX > 0 ? maxSumX / sumX : 1;
-    const capY = (value: number) => Math.max(0, Math.min(value, height * 0.2));
-    const insets = {
-      top: capY(this.insets.top), bottom: capY(this.insets.bottom),
-      left: rawLeft * scaleX, right: rawRight * scaleX,
-    };
+    // 중심(viewOffset·focusNode)은 패널·상단 바를 뺀 정확한 가용 영역을 보존한다.
+    // 좁은 화면에서 fit이 그래프를 과도하게 축소하지 않도록 배율 계산 폭·높이에는 완만한 하한을 둔다.
+    const insets = clampMapInsets(this.insets, width, height);
     const availW = Math.max(40, width - insets.left - insets.right);
     const availH = Math.max(40, height - insets.top - insets.bottom);
+    const fitW = Math.max(availW, Math.min(width, Math.max(220, width * 0.45)));
+    const fitH = Math.max(availH, Math.min(height, Math.max(220, height * 0.45)));
     const f = this.focalPx();
     let halfW = 1;
     let halfH = 1;
@@ -1373,9 +1476,9 @@ class MapWebglRendererImpl implements MapWebglRenderer {
       halfW = Math.max(halfW, Math.abs(this.bx[i]! - this.baseCenter.x) + this.radius[i]!);
       halfH = Math.max(halfH, Math.abs(this.by[i]! - this.baseCenter.y) + this.radius[i]!);
     }
-    const want = availW / availH / (halfW / halfH);
+    const want = fitW / fitH / (halfW / halfH);
     const sx = want > 1 ? Math.min(want, STRETCH_MAX) : 1;
-    const sy = want < 1 ? Math.min(1 / want, STRETCH_MAX) : 1;
+    const sy = want < 1 ? Math.min(1 / want, STRETCH_Y_MAX) : 1;
     this.applyShape(sx, sy, this.zScale, false);
     let reach = 1;
     let flat = 1;
@@ -1383,7 +1486,7 @@ class MapWebglRendererImpl implements MapWebglRenderer {
       const dx = (Math.abs(this.wx[i]! - this.center.x) + this.radius[i]!) * FIT_MARGIN;
       const dy = (Math.abs(this.wy[i]! - this.center.y) + this.radius[i]!) * FIT_MARGIN;
       reach = Math.max(reach, Math.hypot(dx, dy));
-      flat = Math.max(flat, (dx * f) / (availW / 2), (dy * f) / (availH / 2));
+      flat = Math.max(flat, (dx * f) / (fitW / 2), (dy * f) / (fitH / 2));
     }
     const refDist = reach / Math.tan((FOV_DEG * Math.PI) / 360);
     this.applyShape(sx, sy, clamp(flat / refDist, 1, Z_SCALE_MAX), true);
@@ -1394,15 +1497,19 @@ class MapWebglRendererImpl implements MapWebglRenderer {
       const dx = (Math.abs(this.wx[i]! - this.center.x) + rim) * FIT_MARGIN;
       const dy = (Math.abs(this.wy[i]! - this.center.y) + rim) * FIT_MARGIN;
       extent = Math.max(extent, dx, dy);
-      dist = Math.max(dist, this.wz[i]! + (dx * f) / (availW / 2), this.wz[i]! + (dy * f) / (availH / 2));
+      dist = Math.max(dist, this.wz[i]! + (dx * f) / (fitW / 2), this.wz[i]! + (dy * f) / (fitH / 2));
     }
     this.fitDist = dist;
     this.extent = extent;
     const shiftX = (insets.left - insets.right) / 2;
     const shiftY = (insets.top - insets.bottom) / 2;
     if (Math.abs(shiftX) < 0.5 && Math.abs(shiftY) < 0.5) {
+      this.viewShiftX = 0;
+      this.viewShiftY = 0;
       this.camera.clearViewOffset();
     } else {
+      this.viewShiftX = shiftX;
+      this.viewShiftY = shiftY;
       this.camera.setViewOffset(width, height, -shiftX, -shiftY, width, height);
     }
     this.camera.updateProjectionMatrix();
@@ -1557,8 +1664,9 @@ class MapWebglRendererImpl implements MapWebglRenderer {
   }
 
   private visibleRadiusPx(i: number, depth: number): number {
+    const size = this.dataDirty ? this.baseSize(i) : this.size[i]!;
     const coc = clamp(Math.abs(depth - this.fitDist * this.zoom) / this.focusRange(), 0, 1);
-    const sprite = Math.min(this.size[i]! * SPRITE_K * this.focalPx() / depth * (1 + coc * 0.14), MAX_SPRITE_CSS);
+    const sprite = Math.min((size * SPRITE_K * this.focalPx() / depth) * (1 + coc * 0.14), this.maxSpriteCss);
     return (sprite * 0.5) * BODY_NORM_R;
   }
 
@@ -1587,9 +1695,15 @@ class MapWebglRendererImpl implements MapWebglRenderer {
     if (tween) {
       const t = clamp((now - tween.t0) / tween.dur, 0, 1);
       const e = easeInOut(t);
-      this.orient.slerpQuaternions(tween.orient0, IDENTITY, e);
-      this.zoom = lerp(tween.zoom0, 1, e);
-      this.pan.copy(tween.pan0).multiplyScalar(1 - e);
+      this.orient.slerpQuaternions(tween.orient0, tween.orient1, e);
+      this.zoom = lerp(tween.zoom0, tween.zoom1, e);
+      const focusIdx = tween.focusId !== undefined ? this.index.get(tween.focusId) : undefined;
+      if (focusIdx !== undefined) {
+        this.tmp.set(this.wx[focusIdx]! - this.center.x, this.wy[focusIdx]! - this.center.y, this.wz[focusIdx]!);
+        this.pan.lerpVectors(tween.pan0, this.tmp, e);
+      } else {
+        this.pan.lerpVectors(tween.pan0, tween.pan1, e);
+      }
       if (t >= 1) this.tween = null;
       this.viewDirty = true;
       this.depthDirty = true;
@@ -1612,7 +1726,10 @@ class MapWebglRendererImpl implements MapWebglRenderer {
 
   private notifyView(): void {
     const o = this.orient;
-    const signature = [o.x, o.y, o.z, o.w, this.zoom, this.pan.x, this.pan.y, this.pan.z, this.width, this.height, this.fitDist]
+    const signature = [
+      o.x, o.y, o.z, o.w, this.zoom, this.pan.x, this.pan.y, this.pan.z,
+      this.width, this.height, this.fitDist, this.viewShiftX, this.viewShiftY,
+    ]
       .map((v) => v.toFixed(4)).join(",");
     if (signature === this.lastView) return;
     this.lastView = signature;
@@ -1645,7 +1762,7 @@ class MapWebglRendererImpl implements MapWebglRenderer {
       SECTOR_BRANCHES.forEach((branch, idx) => {
         const hubId = branch === "description" ? "desc" : `mem:${branch}`;
         const hi = this.index.get(hubId);
-        const c = branch === "description" ? rgb.core : rgb[branch];
+        const c = branch === "description" ? rgb.description : rgb[branch];
         bRgb[idx]!.set(c[0] / 255, c[1] / 255, c[2] / 255);
         if (hi !== undefined && this.isVisible(hubId)) {
           bAng[idx] = Math.atan2(this.wy[hi]! - coreY, this.wx[hi]! - coreX);

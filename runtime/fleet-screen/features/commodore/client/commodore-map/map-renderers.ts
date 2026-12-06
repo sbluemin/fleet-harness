@@ -11,6 +11,55 @@ export interface PositionedMapModel {
   readonly layout: MapLayout;
 }
 
+/** 맞춤 보기·포커스 여백(CSS px, 위·오른쪽·아래·왼쪽) — 상세 패널·칩이 덮는 폭. */
+export interface MapFitInsets {
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+  readonly left: number;
+}
+
+/** `project(id)` 결과 — 용기 기준 CSS px 중심 좌표와 현재 보이는 본체 반지름. */
+export interface MapProjectedNode {
+  readonly x: number;
+  readonly y: number;
+  /**
+   * 현재 확대·호버·선택 배율이 반영된 노드 본체의 화면 반지름(CSS px).
+   * 외곽 링(핵 ~1.9×, 갈래 칼라 ~1.38×, 선택·호버 레티클 ~1.76×) 배치는 이 값을 기준으로 계산한다.
+   */
+  readonly radius: number;
+  readonly visible: boolean;
+}
+
+const MIN_FIT_AVAIL_PX = 160;
+
+/**
+ * 여백 보정 — 패널·상단 바의 실제 가용 영역을 그대로 보존하되,
+ * 가로·세로 각각 최소 160px(용기가 더 작으면 용기 크기) 가용 영역을 남기도록 비례 축소한다.
+ */
+export function clampMapInsets(insets: MapFitInsets, width: number, height: number): MapFitInsets {
+  const safeW = Math.max(0, width);
+  const safeH = Math.max(0, height);
+  const rawLeft = Math.max(0, Number.isFinite(insets.left) ? insets.left : 0);
+  const rawRight = Math.max(0, Number.isFinite(insets.right) ? insets.right : 0);
+  const maxSumX = Math.max(0, safeW - Math.min(safeW, MIN_FIT_AVAIL_PX));
+  const sumX = rawLeft + rawRight;
+  const scaleX = sumX > maxSumX && sumX > 0 ? maxSumX / sumX : 1;
+
+  const rawTop = Math.max(0, Number.isFinite(insets.top) ? insets.top : 0);
+  const rawBottom = Math.max(0, Number.isFinite(insets.bottom) ? insets.bottom : 0);
+  const maxSumY = Math.max(0, safeH - Math.min(safeH, MIN_FIT_AVAIL_PX));
+  const sumY = rawTop + rawBottom;
+  const scaleY = sumY > maxSumY && sumY > 0 ? maxSumY / sumY : 1;
+
+  return {
+    top: rawTop * scaleY,
+    bottom: rawBottom * scaleY,
+    left: rawLeft * scaleX,
+    right: rawRight * scaleX,
+  };
+}
+
 export interface MapRenderer {
   /**
    * 용기에 그리기 시작. WebGL 컨텍스트는 1개만 만들고, 터미널 WebGL 코드는 건드리지 않는다.
@@ -28,21 +77,28 @@ export interface MapRenderer {
    * 맞은 점이 없으면 null.
    */
   pick(x: number, y: number): string | null;
-  /** DOM 버튼 층 자리 — 용기 기준 CSS px, 뒤·밖이면 visible false. */
-  project(id: string): { readonly x: number; readonly y: number; readonly visible: boolean } | null;
+  /** DOM 버튼·라벨 층 자리 — 용기 기준 CSS px 좌표와 화면 반지름(CSS px), 뒤·밖·숨김이면 visible false. */
+  project(id: string): MapProjectedNode | null;
+  /** 현재 확대 배율 — 맞춤 보기가 1, 확대하면 1보다 크고 축소하면 1보다 작다. */
+  getZoom(): number;
   /** 맞춤 보기 — 라벨·패널 여백을 포함한 bounds가 들어오게 맞춘다. */
   fit(): void;
   /**
-   * 보기가 바뀌면 알린다(끌기·휠·맞춤 트윈·크기 변경). 화면 DOM 층이 project를 다시 읽는다.
-   * 없어도 된다 — 그때 화면은 제스처 동안만 따라간다. 리스너는 project만 읽고 렌더러를 건드리지 않는다.
+   * 지정한 노드를 패널·상단 여백을 제외한 실제 가용 무대 중앙으로 이동한다.
+   * 동작 줄이기(`setReducedMotion(true)`)일 때는 트윈 없이 즉시 이동한다.
+   */
+  focusNode(id: string): void;
+  /**
+   * 보기가 바뀌면 알린다(끌기·휠·맞춤/포커스 트윈·크기 변경). 화면 DOM 층이 project·getZoom을 다시 읽는다.
+   * 없어도 된다 — 그때 화면은 제스처 동안만 따라간다. 리스너는 읽기만 하고 렌더러를 건드리지 않는다.
    */
   onViewChange?(listener: () => void): () => void;
   /**
-   * 맞춤 보기 여백(CSS px, 위·오른쪽·아래·왼쪽) — 상세 패널·칩이 덮는 폭을 넘긴다.
-   * 계약 밖 선택 사항이라 없어도 된다. 변마다 20%가 상한이다.
+   * 맞춤 보기·포커스 여백(CSS px, 위·오른쪽·아래·왼쪽) — 상세 패널·칩이 덮는 폭을 넘긴다.
+   * 실제 가용 영역을 보존하며, 지나치게 좁은 영역에서는 fit 과도 축소를 막는다.
    */
-  setFitInsets?(insets: { readonly top: number; readonly right: number; readonly bottom: number; readonly left: number }): void;
-  /** 동작 줄이기 전환 — 맥동과 맞춤 트윈을 멈춘다. */
+  setFitInsets?(insets: MapFitInsets): void;
+  /** 동작 줄이기 전환 — 맥동과 맞춤·포커스 트윈을 멈춘다. */
   setReducedMotion?(reduced: boolean): void;
   /** 닫을 때 — rAF·리스너를 걷고 WebGL 컨텍스트를 `loseContext`로 반납한다. */
   dispose(): void;

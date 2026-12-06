@@ -7,7 +7,7 @@ import { useAvatarToneOf } from "../../../workspace/client/avatar-accent.js";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useGlobalSettingsStore, getGlobalSettingsStoreState } from "../../../settings/client/global-settings-store.js";
 import type { CommodoreState } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import type { MemoryBranch } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
+import type { MemoryBranch, MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import { loadCommodoreMemory, useCommodoreMemory } from "../commodore-state.js";
 import { MEMORY_BRANCH_LABEL } from "../commodore-memory.js";
 import type { CommodoreMessageKey } from "../i18n/index.js";
@@ -19,6 +19,7 @@ import {
   type MapBranchKey,
   type MapChipKey,
   type MapNode,
+  type MapStatusFilter,
 } from "./map-graph.js";
 import { MapPanel, mapDisplayLabels, type MapPanelEditors, type MapPanelFacts } from "./map-panel.js";
 import { setCommodoreMapSelection, useCommodoreMapSelection } from "./map-mode.js";
@@ -85,9 +86,34 @@ function FitGlyph() {
 const STAGE_OVERLAY = ".commodore-map-node, .commodore-map-top, .commodore-map-legend, .commodore-map-notice, .commodore-map-stage-panel";
 /** 이 거리(px) 이상 움직인 포인터는 회전·이동 끌기라 release 클릭에서 선택을 바꾸지 않는다. */
 const STAGE_DRAG_THRESHOLD_PX = 4;
+/** 이 폭 미만에서는 데스크톱 부유 인스펙터를 기본으로 접어 그래프 시야를 지킨다. */
+const NARROW_STAGE_PX = 760;
+const NARROW_WINDOW_PX = 1080;
 
 function isHubKind(kind: MapNode["kind"]): boolean {
   return kind === "core" || kind === "description" || kind === "branch";
+}
+
+/** 화면 글자 폭 근사 — 한글·영문 차이를 반영해 좌우 반전과 겹침 판정을 맞춘다. */
+function estimateLabelWidth(label: string, hub: boolean): number {
+  let width = 0;
+  const cjk = hub ? 13 : 11.5;
+  const latin = hub ? 8 : 7;
+  for (let i = 0; i < label.length; i += 1) {
+    width += label.charCodeAt(i) > 0x7f ? cjk : latin;
+  }
+  return Math.min(220, Math.ceil(width) + 10);
+}
+
+/** 실제 투영 반지름(CSS px)과 셰이더 링·4분할 레티클 배율(핵 ~1.9×, 레티클 ~1.76×) 바깥으로 이름표를 띄운다. */
+function labelLift(node: MapNode, radius: number, isFocus: boolean): number {
+  const r = Math.max(3, radius);
+  if (node.kind === "core") return Math.ceil(Math.max(r * 1.98 + 7, 24));
+  if (isFocus) return Math.ceil(Math.max(r * 1.85 + 7, r + 14));
+  if (node.kind === "branch" || node.kind === "description") return Math.ceil(Math.max(r * 1.52 + 7, 16));
+  if (node.stale) return Math.ceil(Math.max(r * 1.58 + 6, 12));
+  if (node.fresh) return Math.ceil(Math.max(r * 1.46 + 6, 12));
+  return Math.ceil(Math.max(r * 1.18 + 6, 10));
 }
 
 function branchChipLabel(t: T, branch: MapBranchKey): string {
@@ -100,7 +126,7 @@ function branchChipLabel(t: T, branch: MapBranchKey): string {
  * MapRenderer 계약에만 기대고, 종류는 환경(모바일·동작 줄이기·WebGL2)으로 고른다.
  * 렌더러 로드·mount 실패는 안내를 둔다. 닫히면 dispose로 반납한다.
  */
-export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNodeActivate, onQuickEdit, showPanel, floatingPanel, editors, onPanelClear, failureLine }: {
+export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNodeActivate, onQuickEdit, showPanel, floatingPanel, editors, onPanelClear, failureLine, onRequestReview, onOpenObjective }: {
   readonly t: T;
   readonly commodoreId: string;
   readonly state: CommodoreState;
@@ -120,6 +146,10 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
   readonly onPanelClear?: () => void;
   /** 편집 오류 줄. */
   readonly failureLine?: ReactNode;
+  /** 기억 상세에서 채팅 초안으로 재검증·수정 요청을 보낸다. */
+  readonly onRequestReview?: (entry: MemoryEntry) => void;
+  /** 출처 목표 상세에서 해당 목표(지휘관 대화)를 바로 연다. */
+  readonly onOpenObjective?: (objectiveId: string) => void;
 }) {
   const memory = useCommodoreMemory(commodoreId);
   const toneOf = useAvatarToneOf();
@@ -139,12 +169,29 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
   const suppressClickRef = useRef(false);
   // 종류 단추는 고르기다 — 비어 있으면 전부, 고르면 고른 종류만 선다.
   const [picks, setPicks] = useState<ReadonlySet<MapChipKey>>(() => new Set());
+  const [statusFilter, setStatusFilter] = useState<MapStatusFilter | null>(null);
   const [query, setQuery] = useState("");
+  const [activeSearchId, setActiveSearchId] = useState<string | null>(null);
+  const [searchDetailOpen, setSearchDetailOpen] = useState(false);
   // 휴대폰 폭에서는 돋보기만 두고 누르면 입력을 편다(질의가 있으면 늘 펴 둔다).
   const [searchOpen, setSearchOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
-  const [inspectorOpen, setInspectorOpen] = useState(true);
-  useEffect(() => { setInspectorOpen(true); }, [commodoreId]);
+  const wasNarrowRef = useRef<boolean | null>(null);
+  const [inspectorOpen, setInspectorOpen] = useState(() => (
+    typeof window === "undefined" ? true : window.innerWidth > NARROW_WINDOW_PX
+  ));
+  useEffect(() => {
+    const stageW = containerRef.current?.clientWidth ?? 0;
+    const narrow = stageW > 0
+      ? stageW < NARROW_STAGE_PX
+      : (typeof window !== "undefined" && window.innerWidth <= NARROW_WINDOW_PX);
+    wasNarrowRef.current = narrow;
+    setInspectorOpen(!narrow);
+    setStatusFilter(null);
+    setQuery("");
+    setActiveSearchId(null);
+    setSearchDetailOpen(false);
+  }, [commodoreId]);
   // 선택은 사령관별 저장소와 동기화한다.
   const selectedId = useCommodoreMapSelection(commodoreId);
   const setSelectedId = useCallback((next: string | null) => {
@@ -155,8 +202,11 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
     onPanelClear?.();
     setCommodoreMapSelection(commodoreId, next);
     if (next !== null) {
+      if (searchingRef.current) setSearchDetailOpen(true);
       if (floatingPanel) setInspectorOpen(true);
       onNodeActivate?.();
+    } else {
+      setSearchDetailOpen(false);
     }
   }, [commodoreId, floatingPanel, onNodeActivate, onPanelClear]);
   const triggerQuickEdit = useCallback((target: "desc") => {
@@ -194,20 +244,21 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
   );
   const layout = useMemo(() => layoutMapGraph(fullGraph), [fullGraph]);
   const model = useMemo(() => ({ graph, layout }), [graph, layout]);
+  const searching = query.trim().length > 0;
   const hits = useMemo(() => matchMapQuery(graph, query), [graph, query]);
-  const visible = useMemo(() => visibleMapIds(graph, picks, hits), [graph, picks, hits]);
+  const visible = useMemo(() => visibleMapIds(graph, picks, hits, statusFilter), [graph, picks, hits, statusFilter]);
   const palette = useMemo(
     () => readMapPalette(typeof document === "undefined" ? null : document.documentElement, coreTone),
     [paletteTick, coreTone],
   );
-  // 칩 숫자는 노드 수가 아니라 기억·설명 개수다. 목표·링크는 그래프 개수.
+  // 칩 숫자는 노드 수가 아니라 기억·설명 개수다. 목표·링크는 전체 그래프 기준이다.
   const chipCounts = useMemo(() => {
     const counts: Record<MapBranchKey, number> = { description: 0, person: 0, theater: 0, lessons: 0, crew: 0 };
     counts.description = state.description.text === "" ? 0 : 1;
     for (const entry of memory.entries) counts[entry.branch] += 1;
     return counts;
   }, [state.description.text, memory.entries]);
-  const objectiveCount = useMemo(() => graph.nodes.filter((node) => node.kind === "objective").length, [graph]);
+  const objectiveCount = useMemo(() => fullGraph.nodes.filter((node) => node.kind === "objective").length, [fullGraph]);
   const linkCount = useMemo(() => fullGraph.edges.filter((edge) => edge.kind === "link").length, [fullGraph]);
   const isEmpty = state.description.text === "" && memory.entries.length === 0;
   const selectedNode = selectedId ? resolveMapDetailNode(graph, selectedId, state, memory.entries) : null;
@@ -217,12 +268,15 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
     if (selectedId === null) return null;
     return graph.byId.has(selectedId) ? selectedId : null;
   }, [selectedId, graph]);
-  // 캔버스 초점 — 호버 우선, 없으면 선택. 가려진 점은 초점으로 삼지 않는다.
+  // 검색 중에는 기존 선택·호버로 인한 캔버스 흐림(dim)을 억제해 일치 노드가 또렷하게 서게 한다.
+  const effectiveCanvasSelection = searching ? null : canvasSelectionId;
+  // 캔버스 초점 — 호버 우선, 없으면 선택. 검색 중이나 가려진 점은 초점으로 삼지 않는다.
   const activeFocusId = useMemo((): string | null => {
+    if (searching) return null;
     if (hoveredId !== null && visible.has(hoveredId)) return hoveredId;
     if (canvasSelectionId !== null && visible.has(canvasSelectionId)) return canvasSelectionId;
     return null;
-  }, [hoveredId, canvasSelectionId, visible]);
+  }, [searching, hoveredId, canvasSelectionId, visible]);
   const focusSet = useMemo((): ReadonlySet<string> | null => {
     if (activeFocusId === null) return null;
     const set = new Set<string>([activeFocusId]);
@@ -236,19 +290,73 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
     ? roving
     : (selectedId !== null && visible.has(selectedId) ? selectedId : (orderedIds[0] ?? null));
   rovingRef.current = rovingId;
-  // 7 — 검색 일치 잎 라벨(상한 60, 겹치면 컬링).
-  const hitLabelIds = useMemo((): readonly string[] => {
-    if (!hits) return [];
+  // 순서화된 검색 일치 노드(기억 우선, 같은 종류 안에서는 그래프 순) — 키보드 순회와 패널 목록이 같은 순서를 공유한다.
+  const searchMatches = useMemo((): readonly string[] => {
+    if (!searching || !hits) return [];
+    const rank: Record<MapNode["kind"], number> = {
+      memory: 0,
+      topic: 1,
+      objective: 2,
+      description: 3,
+      branch: 4,
+      core: 5,
+    };
+    const matched: MapNode[] = [];
+    for (const node of graph.nodes) {
+      if (hits.has(node.id) && visible.has(node.id)) matched.push(node);
+    }
+    matched.sort((a, b) => rank[a.kind] - rank[b.kind]);
+    return matched.map((node) => node.id);
+  }, [searching, hits, graph, visible]);
+  const resolvedActiveSearchId = useMemo((): string | null => {
+    if (!searching || searchMatches.length === 0) return null;
+    if (activeSearchId !== null && searchMatches.includes(activeSearchId)) return activeSearchId;
+    return searchMatches[0] ?? null;
+  }, [searching, searchMatches, activeSearchId]);
+  const searchHighlightId = searching
+    ? (searchDetailOpen && canvasSelectionId !== null && visible.has(canvasSelectionId) ? canvasSelectionId : resolvedActiveSearchId)
+    : null;
+  const visibleMatchCount = searchMatches.length;
+  const visibleMemoryCount = useMemo((): number => {
+    let count = 0;
+    for (const id of visible) {
+      if (graph.byId.get(id)?.kind === "memory") count += 1;
+    }
+    return count;
+  }, [visible, graph]);
+  // 7 — 검색 일치 라벨(상한 60, 겹치면 컬링).
+  const hitLabelIds = useMemo((): readonly string[] => searchMatches.slice(0, 60), [searchMatches]);
+  const hitLabelSet = useMemo(() => new Set(hitLabelIds), [hitLabelIds]);
+  // 주제 노드 정렬 — 갈래별 라운드 로빈 + 연결 수 내림차순으로 줌 단계별(LOD) 노출이 고르게 열리게 한다.
+  const orderedTopicIds = useMemo((): readonly string[] => {
+    const byBranch = new Map<string, { id: string; deg: number }[]>();
+    for (const id of visible) {
+      const node = graph.byId.get(id);
+      if (!node || node.kind !== "topic") continue;
+      const key = node.branch ?? "";
+      const list = byBranch.get(key) ?? [];
+      list.push({ id, deg: graph.adjacent.get(id)?.length ?? 0 });
+      byBranch.set(key, list);
+    }
+    const buckets = [...byBranch.values()].map((list) =>
+      list.sort((a, b) => b.deg - a.deg || (a.id < b.id ? -1 : 1)),
+    );
     const out: string[] = [];
-    for (const id of orderedIds) {
-      if (out.length >= 60) break;
-      if (!hits.has(id)) continue;
-      const kind = graph.byId.get(id)?.kind;
-      if (kind === "memory") out.push(id);
+    let round = 0;
+    while (true) {
+      let added = false;
+      for (const bucket of buckets) {
+        const item = bucket[round];
+        if (item) {
+          out.push(item.id);
+          added = true;
+        }
+      }
+      if (!added) break;
+      round += 1;
     }
     return out;
-  }, [hits, orderedIds, graph]);
-  const hitLabelSet = useMemo(() => new Set(hitLabelIds), [hitLabelIds]);
+  }, [visible, graph]);
   // 호버·선택 점은 잎이어도 이름표를 띄운다. 이웃은 뼈대(허브·주제)를 우선 띄우고,
   // 잎끼리 직접 연결된 경우에만 잎 이웃 이름표를 함께 띄워 허브 선택 시 잎 라벨 난립을 막는다.
   const focusLabelSet = useMemo((): ReadonlySet<string> => {
@@ -279,25 +387,37 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
   selectedRef.current = selectedId;
   const canvasSelectionRef = useRef(canvasSelectionId);
   canvasSelectionRef.current = canvasSelectionId;
+  const effectiveCanvasSelectionRef = useRef(effectiveCanvasSelection);
+  effectiveCanvasSelectionRef.current = effectiveCanvasSelection;
+  const searchingRef = useRef(searching);
+  searchingRef.current = searching;
+  const searchDetailOpenRef = useRef(searchDetailOpen);
+  searchDetailOpenRef.current = searchDetailOpen;
+  const searchHighlightRef = useRef<string | null>(searchHighlightId);
+  searchHighlightRef.current = searchHighlightId;
+  const floatingVisibleRef = useRef(floatingVisible);
+  floatingVisibleRef.current = floatingVisible;
   const activeFocusRef = useRef(activeFocusId);
   activeFocusRef.current = activeFocusId;
   const focusSetRef = useRef(focusSet);
   focusSetRef.current = focusSet;
   const hitLabelsRef = useRef<readonly string[]>([]);
   hitLabelsRef.current = hitLabelIds;
+  const orderedTopicsRef = useRef<readonly string[]>(orderedTopicIds);
+  orderedTopicsRef.current = orderedTopicIds;
   const focusLabelSetRef = useRef<ReadonlySet<string>>(focusLabelSet);
   focusLabelSetRef.current = focusLabelSet;
   const paletteRef = useRef(palette);
   paletteRef.current = palette;
 
-  // D4 — 핵·허브 라벨은 항상, 호버·선택 점은 최우선, 이웃·주제·검색 일치는 겹치지 않을 때만 DOM 층에 띄운다.
-  // 렌더러를 고치지 않고 project 좌표를 읽으므로 끌기·확대 때 따라 움직인다.
+  // D4 — 실제 투영 반지름·레티클 바깥에 이름표를 띄우고, 줌 배율(LOD)에 따라 주제를 단계적으로 연다.
+  // 선택·호버 시 직접 이웃 이름표를 배경 흐림 허브보다 먼저 세워 가리지 않게 한다.
   const syncPositions = useCallback((): void => {
     const renderer = rendererRef.current;
     if (!renderer) return;
     try {
-      const spots = new Map<string, { x: number; y: number }>();
-      const hubSpots: { id: string; x: number; y: number }[] = [];
+      const spots = new Map<string, { x: number; y: number; r: number }>();
+      const hubOrbs: { id: string; x: number; y: number; r: number }[] = [];
       for (const [id, element] of buttonRefs.current) {
         if (!visibleRef.current.has(id)) {
           element.style.display = "none";
@@ -314,77 +434,186 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
           element.tabIndex = id === rovingRef.current ? 0 : -1;
           element.removeAttribute("aria-hidden");
           element.style.transform = `translate(${point.x.toFixed(1)}px, ${point.y.toFixed(1)}px) translate(-50%, -50%)`;
-          spots.set(id, point);
-          const kind = modelRef.current.graph.byId.get(id)?.kind;
-          if (kind && isHubKind(kind)) hubSpots.push({ id, x: point.x, y: point.y });
+          const node = modelRef.current.graph.byId.get(id);
+          const fallbackR = node?.kind === "core" ? 18 : node && isHubKind(node.kind) ? 12 : 6;
+          const r = typeof point.radius === "number" && Number.isFinite(point.radius) && point.radius > 0
+            ? point.radius
+            : fallbackR;
+          spots.set(id, { x: point.x, y: point.y, r });
+          if (node && isHubKind(node.kind)) hubOrbs.push({ id, x: point.x, y: point.y, r });
         }
       }
-      const focusIdNow = activeFocusRef.current;
-      const focusNow = focusSetRef.current;
+      const isSearchingNow = searchingRef.current;
+      const focusIdNow = isSearchingNow ? null : activeFocusRef.current;
+      const focusNow = isSearchingNow ? null : focusSetRef.current;
+      const searchFocusId = isSearchingNow ? searchHighlightRef.current : null;
       const stageW = containerRef.current?.clientWidth ?? 0;
+      const stageH = containerRef.current?.clientHeight ?? 0;
+      const panelW = floatingVisibleRef.current && floatingPanelRef.current ? floatingPanelRef.current.offsetWidth + 20 : 0;
+      const rightLimit = Math.max(120, stageW - panelW - 6);
+      const topLimit = (topRef.current?.offsetHeight ?? 44) + 12;
+      const bottomLimit = Math.max(topLimit + 40, stageH - 12);
+      const rawZoom = renderer.getZoom?.() ?? 1;
+      const zoom = Number.isFinite(rawZoom) && rawZoom > 0 ? rawZoom : 1;
+
       const shown: { x0: number; y0: number; x1: number; y1: number }[] = [];
       const placed = new Set<string>();
-      const rectOf = (x: number, y: number, w: number): { x0: number; y0: number; x1: number; y1: number } => ({ x0: x, y0: y - 10, x1: x + w, y1: y + 10 });
-      const near = (rect: { x0: number; y0: number; x1: number; y1: number }): boolean => shown.some((spot) => rect.x0 < spot.x1 && spot.x0 < rect.x1 && rect.y0 < spot.y1 && spot.y0 < rect.y1);
-      // 점 무리에 묻힌 이름표는 읽히지 않으니 세우지 않는다.
-      const crowded = (id: string, x: number, y: number): boolean => {
-        for (const [other, spot] of spots) {
-          if (other === id) continue;
-          if (Math.hypot(spot.x - x, spot.y - y) < 30) return true;
+      const rectOf = (x: number, y: number, w: number, pad = 2): { x0: number; y0: number; x1: number; y1: number } => (
+        { x0: x - pad, y0: y - 10 - pad * 0.5, x1: x + w + pad, y1: y + 10 + pad * 0.5 }
+      );
+      const near = (rect: { x0: number; y0: number; x1: number; y1: number }): boolean =>
+        shown.some((spot) => rect.x0 < spot.x1 && spot.x0 < rect.x1 && rect.y0 < spot.y1 && spot.y0 < rect.y1);
+      const hitsHubOrb = (id: string, rect: { x0: number; y0: number; x1: number; y1: number }): boolean => {
+        for (const hub of hubOrbs) {
+          if (hub.id === id) continue;
+          const padR = hub.r + 3;
+          if (rect.x0 < hub.x + padR && hub.x - padR < rect.x1 && rect.y0 < hub.y + padR && hub.y - padR < rect.y1) {
+            return true;
+          }
         }
         return false;
       };
-      const place = (id: string, node: MapNode, lift: number, always: boolean, allowCrowded = false): void => {
-        if (placed.has(id)) return;
+      const place = (
+        id: string,
+        node: MapNode,
+        opts: { always: boolean; isFocus?: boolean; pad?: number; checkHubOrbs?: boolean; clipTopBottom?: boolean },
+      ): boolean => {
+        if (placed.has(id)) return false;
         const element = tagRefs.current.get(id);
         const point = spots.get(id);
-        if (!element || !point) return;
-        const w = Math.min(220, node.label.length * 7.5 + 10);
-        const maxX = Math.max(4, stageW - w - 4);
-        const x = Math.max(4, Math.min(point.x + lift, maxX));
-        const y = point.y;
-        const rect = rectOf(x, y, w);
-        if (!always && (near(rect) || (!allowCrowded && crowded(id, x, y)))) {
+        if (!element || !point) return false;
+        if (!opts.always && opts.clipTopBottom && (point.y < topLimit || point.y > bottomLimit)) {
           element.style.display = "none";
-          return;
+          return false;
         }
+        const hub = isHubKind(node.kind);
+        const w = estimateLabelWidth(node.label, hub);
+        const lift = labelLift(node, point.r, opts.isFocus === true);
+        const pad = opts.pad ?? 2;
+        const rightX = point.x + lift;
+        const leftX = point.x - lift - w;
+        const canRight = rightX + w <= rightLimit;
+        const canLeft = leftX >= 6;
+        const candidates: number[] = [];
+        if (canRight) candidates.push(rightX);
+        if (canLeft) candidates.push(leftX);
+        if (candidates.length === 0) {
+          candidates.push(Math.max(6, Math.min(rightX, Math.max(6, rightLimit - w))));
+        }
+
+        let chosenX: number | null = null;
+        let chosenRect: { x0: number; y0: number; x1: number; y1: number } | null = null;
+        for (const candidateX of candidates) {
+          const rect = rectOf(candidateX, point.y, w, pad);
+          const blocked = near(rect) || (opts.checkHubOrbs === true && hitsHubOrb(id, rect));
+          if (!blocked) {
+            chosenX = candidateX;
+            chosenRect = rect;
+            break;
+          }
+        }
+        if (chosenX === null || chosenRect === null) {
+          if (!opts.always) {
+            element.style.display = "none";
+            return false;
+          }
+          chosenX = candidates[0]!;
+          chosenRect = rectOf(chosenX, point.y, w, 2);
+        }
+
         element.style.display = "";
-        element.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(0, -50%)`;
+        element.style.transform = `translate(${chosenX.toFixed(1)}px, ${point.y.toFixed(1)}px) translate(0, -50%)`;
         if (focusNow !== null && !focusNow.has(id)) element.dataset.dim = "true";
         else delete element.dataset.dim;
-        if (id === focusIdNow) element.dataset.focus = "true";
+        if (id === focusIdNow || id === searchFocusId) element.dataset.focus = "true";
         else delete element.dataset.focus;
-        shown.push(rect);
+        shown.push(chosenRect);
         placed.add(id);
+        return true;
       };
+
       for (const [id, element] of tagRefs.current) {
         if (!spots.has(id)) element.style.display = "none";
       }
-      // 1) 지금 가리키거나 고른 점의 이름표를 가장 먼저 세운다(가려지지 않음).
-      if (focusIdNow !== null && visibleRef.current.has(focusIdNow)) {
-        const focusNode = modelRef.current.graph.byId.get(focusIdNow);
-        if (focusNode) place(focusIdNow, focusNode, focusNode.kind === "core" ? 22 : isHubKind(focusNode.kind) ? 18 : 14, true, true);
+
+      if (isSearchingNow) {
+        // 검색 중: 1) 현재 강조 검색 결과 → 2) 허브 → 3) 일치 노드 → 4) 줌 LOD 주제.
+        if (searchFocusId !== null && visibleRef.current.has(searchFocusId)) {
+          const node = modelRef.current.graph.byId.get(searchFocusId);
+          if (node) place(searchFocusId, node, { always: true, isFocus: true });
+        }
+        for (const id of visibleRef.current) {
+          const node = modelRef.current.graph.byId.get(id);
+          if (!node || !isHubKind(node.kind)) continue;
+          place(id, node, { always: searchFocusId === null, pad: 2 });
+        }
+        for (const id of hitLabelsRef.current) {
+          if (placed.has(id) || !visibleRef.current.has(id)) continue;
+          const node = modelRef.current.graph.byId.get(id);
+          if (!node) continue;
+          place(id, node, { always: false, pad: 2, checkHubOrbs: true });
+        }
+      } else if (focusIdNow !== null) {
+        // 초점(호버·선택) 활성: 1) 초점 점 → 2) 직접 이웃(배경 허브보다 우선) → 3) 배경 흐림 허브.
+        if (visibleRef.current.has(focusIdNow)) {
+          const focusNode = modelRef.current.graph.byId.get(focusIdNow);
+          if (focusNode) place(focusIdNow, focusNode, { always: true, isFocus: true });
+        }
+        for (const id of focusLabelSetRef.current) {
+          if (placed.has(id) || !visibleRef.current.has(id)) continue;
+          const node = modelRef.current.graph.byId.get(id);
+          if (!node || !isHubKind(node.kind)) continue;
+          place(id, node, { always: false, pad: 2 });
+        }
+        for (const id of focusLabelSetRef.current) {
+          if (placed.has(id) || !visibleRef.current.has(id)) continue;
+          const node = modelRef.current.graph.byId.get(id);
+          if (!node) continue;
+          place(id, node, { always: false, pad: 2 });
+        }
+        for (const id of visibleRef.current) {
+          if (placed.has(id)) continue;
+          const node = modelRef.current.graph.byId.get(id);
+          if (!node || !isHubKind(node.kind)) continue;
+          place(id, node, { always: false, pad: 2 });
+        }
+      } else {
+        // 기본 상태: 1) 핵·설명·갈래 허브 이름표.
+        for (const id of visibleRef.current) {
+          const node = modelRef.current.graph.byId.get(id);
+          if (!node || !isHubKind(node.kind)) continue;
+          place(id, node, { always: true, pad: 2 });
+        }
       }
-      // 2) 핵·갈래 허브 이름표.
-      for (const id of visibleRef.current) {
-        const node = modelRef.current.graph.byId.get(id);
-        if (!node || !isHubKind(node.kind)) continue;
-        place(id, node, node.kind === "core" ? 20 : 16, true);
-      }
-      // 3) 초점 점과 직접 연결된 이웃(목표·기억·주제·정보) 이름표 — 겹치지 않을 때만.
-      for (const id of focusLabelSetRef.current) {
-        if (placed.has(id) || !visibleRef.current.has(id)) continue;
+
+      // 줌 단계별(LOD) 주제 이름표 — 맞춤(1.0)에서 주요 주제를 균형 있게 열고, 확대할수록 더 많은 주제를 연다.
+      const topicIds = orderedTopicsRef.current;
+      const totalTopics = topicIds.length;
+      const topicProgress = Math.max(0, Math.min(1, (zoom - 1.0) / 1.1));
+      const baseTopics = zoom < 0.7 ? 0 : zoom < 0.9 ? Math.min(4, totalTopics) : Math.min(8, totalTopics);
+      const topicLimit = zoom >= 2.0 ? totalTopics : Math.round(baseTopics + (totalTopics - baseTopics) * topicProgress);
+      const topicPad = Math.round(10 - 8 * topicProgress);
+      let topicsShown = 0;
+      for (const id of topicIds) {
+        if (placed.has(id)) {
+          topicsShown += 1;
+          continue;
+        }
+        if (topicsShown >= topicLimit) {
+          const el = tagRefs.current.get(id);
+          if (el) el.style.display = "none";
+          continue;
+        }
         const node = modelRef.current.graph.byId.get(id);
         if (!node) continue;
-        place(id, node, 12, false, true);
+        if (place(id, node, { always: false, pad: topicPad, checkHubOrbs: true, clipTopBottom: true })) {
+          topicsShown += 1;
+        }
       }
-      // 4) 주제·검색 일치 이름표.
-      for (const id of visibleRef.current) {
-        if (placed.has(id)) continue;
-        const node = modelRef.current.graph.byId.get(id);
-        if (!node) continue;
-        if (node.kind !== "topic" && !hitLabelsRef.current.includes(id)) continue;
-        place(id, node, 12, false);
+
+      // 배치되지 못한 잔여 DOM 태그는 숨긴다.
+      for (const [id, element] of tagRefs.current) {
+        if (!placed.has(id)) element.style.display = "none";
       }
     } catch {
       /* project 실패는 그 프레임을 건너뛴다 */
@@ -419,20 +648,52 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
   }, []);
 
   // (b) setFitInsets는 마운트·크기·부유 인스펙터 열림/닫힘 변경 때 갱신한다.
-  // 데스크톱 부유 인스펙터가 열려 있으면 패널 폭(+우측 12px·숨구멍 24px)만큼 오른쪽 여백을 비워
-  // 그래프와 맞춤 보기(Fit)가 인스펙터 아래로 가려지지 않게 한다.
-  const applyInsets = useCallback((): void => {
-    const topH = topRef.current?.offsetHeight ?? 52;
-    const panelW = floatingVisible ? (floatingPanelRef.current?.offsetWidth ?? 316) : 0;
+  // 데스크톱 부유 인스펙터가 열려 있으면 패널 폭(+우측 12px·숨구멍 20px)만큼 오른쪽 여백을 비워
+  // 그래프와 맞춤 보기(Fit)·노드 포커스(focusNode)가 인스펙터 아래로 가려지지 않게 한다.
+  const applyInsets = useCallback((panelOpenOverride?: boolean): void => {
+    const isOpen = panelOpenOverride ?? floatingVisibleRef.current;
+    const topH = topRef.current?.offsetHeight ?? 48;
+    const defaultPanelW = typeof window !== "undefined" && window.innerWidth <= NARROW_WINDOW_PX ? 280 : 316;
+    const panelW = isOpen ? (floatingPanelRef.current?.offsetWidth || defaultPanelW) : 0;
     rendererRef.current?.setFitInsets?.({
-      top: topH + 20,
-      right: panelW > 0 ? panelW + 36 : 24,
-      bottom: 56,
+      top: topH + 16,
+      right: panelW > 0 ? panelW + 32 : 24,
+      bottom: 52,
       left: 24,
     });
-  }, [floatingVisible]);
+  }, []);
   const applyInsetsRef = useRef(applyInsets);
   applyInsetsRef.current = applyInsets;
+
+  const focusStageNode = useCallback((id: string, openPanel = false): void => {
+    const renderer = rendererRef.current;
+    if (!renderer || !visibleRef.current.has(id)) return;
+    if (openPanel && floatingPanel) applyInsets(true);
+    renderer.focusNode?.(id);
+    trackMotion(700);
+  }, [applyInsets, floatingPanel, trackMotion]);
+
+  const selectFromPanel = useCallback((id: string): void => {
+    onPanelClear?.();
+    setCommodoreMapSelection(commodoreId, id);
+    setRoving(id);
+    if (searchingRef.current) setSearchDetailOpen(true);
+    if (floatingPanel) setInspectorOpen(true);
+    onNodeActivate?.();
+    focusStageNode(id, true);
+  }, [commodoreId, floatingPanel, focusStageNode, onNodeActivate, onPanelClear]);
+
+  const handlePanelClose = useCallback((): void => {
+    const prev = selectedRef.current;
+    if (searchingRef.current && searchDetailOpenRef.current) {
+      setSearchDetailOpen(false);
+      setSelectedId(null);
+      searchRef.current?.focus();
+      return;
+    }
+    setSelectedId(null);
+    if (prev) buttonRefs.current.get(prev)?.focus();
+  }, [setSelectedId]);
 
   // 생성·반납 — 비어 있어도 핵심·갈래 허브 뼈대는 그려 설명·정보를 바로 눌러 편집할 수 있게 한다.
   // 보기 변화 알림(onViewChange)이 오면 DOM 층을 다시 읽는다. 첫 그림·맞춤 트윈이
@@ -462,7 +723,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
         }
         renderer.setReducedMotion?.(reducedRef.current);
         renderer.setFilter(visibleRef.current);
-        renderer.setSelection(canvasSelectionRef.current);
+        renderer.setSelection(effectiveCanvasSelectionRef.current);
         applyInsetsRef.current();
         renderer.fit();
         offView = renderer.onViewChange?.(() => syncPositions()) ?? null;
@@ -510,27 +771,34 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
     }
   }, [model, palette, visible, rovingId, syncPositions]);
 
-  // 호버·선택 변화로 새 이름표가 마운트되거나 흐림 상태가 바뀌면 DOM 위치를 다시 맞춘다.
+  // 호버·선택·검색 강조 변화로 새 이름표가 마운트되거나 흐림 상태가 바뀌면 DOM 위치를 다시 맞춘다.
   useEffect(() => {
     syncPositions();
-  }, [activeFocusId, focusSet, focusLabelSet, syncPositions]);
+  }, [activeFocusId, focusSet, focusLabelSet, searchHighlightId, orderedTopicIds, floatingVisible, syncPositions]);
 
   useEffect(() => {
-    rendererRef.current?.setSelection(canvasSelectionId);
+    rendererRef.current?.setSelection(effectiveCanvasSelection);
     // 패널·경로·키보드로 다른 점을 고르면 커서가 전에 머물던 호버 초점을 비워 새 선택으로 곧장 옮긴다.
-    setHoveredId((prev) => (prev !== null && prev !== canvasSelectionId ? null : prev));
-  }, [canvasSelectionId]);
+    setHoveredId((prev) => (prev !== null && prev !== effectiveCanvasSelection ? null : prev));
+  }, [effectiveCanvasSelection]);
 
-  // 칩 필터가 지금 고른 점을 가리면 선택을 비워 보이지 않는 점 때문에 화면 전체가 흐려지지 않게 한다.
+  // 검색을 시작하면 캔버스 호버도 함께 비워 검색 적중 노드가 어둡게 가려지지 않게 한다.
   useEffect(() => {
-    if (picks.size === 0 || selectedId === null) return;
+    if (!searching) return;
+    rendererRef.current?.setHover(null);
+    setHoveredId(null);
+  }, [searching]);
+
+  // 칩·상태 필터가 지금 고른 점을 가리면 선택을 비워 보이지 않는 점 때문에 화면 전체가 흐려지지 않게 한다.
+  useEffect(() => {
+    if ((picks.size === 0 && statusFilter === null) || selectedId === null || searching) return;
     const kept = graph.byId.has(selectedId)
       ? visible.has(selectedId)
       : selectedId.startsWith("obj:")
-        ? picks.has("objective")
+        ? (statusFilter === null && (picks.size === 0 || picks.has("objective")))
         : false;
     if (!kept) setSelectedId(null);
-  }, [picks, selectedId, graph, visible, setSelectedId]);
+  }, [picks, statusFilter, selectedId, searching, graph, visible, setSelectedId]);
 
   // Esc — 모달·메뉴·범례가 열려 있으면 건드리지 않고(document 버블로 두어 popup-layer 캡처가 먼저 소비한다), 고른 점을 먼저 풀며 없으면 채팅으로 돌아간다.
   useEffect(() => {
@@ -547,8 +815,22 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
         return;
       }
       event.preventDefault();
+      if (searchingRef.current && searchDetailOpenRef.current) {
+        setSearchDetailOpen(false);
+        setSelectedId(null);
+        searchRef.current?.focus();
+        return;
+      }
       const picked = selectedRef.current;
-      if (!picked) { onExit(); return; }
+      if (!picked) {
+        if (searchingRef.current) {
+          setQuery("");
+          setActiveSearchId(null);
+          return;
+        }
+        onExit();
+        return;
+      }
       setSelectedId(null);
       // 패널이 닫히며 포커스가 사라지지 않게 고른 점(없으면 정지점)으로 돌려놓는다.
       const shown = (element: HTMLButtonElement | undefined): element is HTMLButtonElement =>
@@ -563,10 +845,21 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
+    const syncNarrow = (): void => {
+      if (!floatingPanel) return;
+      const w = container.clientWidth;
+      if (w <= 0) return;
+      const narrow = w < NARROW_STAGE_PX;
+      const prev = wasNarrowRef.current;
+      wasNarrowRef.current = narrow;
+      if (narrow && prev !== true) setInspectorOpen(false);
+    };
+    syncNarrow();
     applyInsets();
     syncPositions();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
+      syncNarrow();
       applyInsets();
       syncPositions();
     });
@@ -574,7 +867,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
     if (topRef.current) observer.observe(topRef.current);
     if (floatingPanelRef.current) observer.observe(floatingPanelRef.current);
     return () => observer.disconnect();
-  }, [syncPositions, applyInsets, floatingVisible, memory.loaded, memory.failed, loadError]);
+  }, [syncPositions, applyInsets, floatingPanel, floatingVisible, memory.loaded, memory.failed, loadError]);
 
   const togglePick = (key: MapChipKey): void => {
     setPicks((current) => {
@@ -629,9 +922,21 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
   };
 
   const applyHover = useCallback((id: string | null): void => {
-    rendererRef.current?.setHover(id);
-    setHoveredId((current) => (current === id ? current : id));
+    const effective = searchingRef.current ? null : id;
+    rendererRef.current?.setHover(effective);
+    setHoveredId((current) => (current === effective ? current : effective));
   }, []);
+
+  const stepSearch = (delta: 1 | -1): void => {
+    if (searchMatches.length === 0) return;
+    const idx = resolvedActiveSearchId !== null ? searchMatches.indexOf(resolvedActiveSearchId) : -1;
+    const next = idx < 0
+      ? (delta > 0 ? 0 : searchMatches.length - 1)
+      : (idx + delta + searchMatches.length) % searchMatches.length;
+    setActiveSearchId(searchMatches[next] ?? null);
+    if (searchDetailOpen) setSearchDetailOpen(false);
+    if (floatingPanel && !inspectorOpen) setInspectorOpen(true);
+  };
 
   const handleMouseMove = (event: React.MouseEvent): void => {
     if ((event.target as HTMLElement | null)?.closest(STAGE_OVERLAY)) {
@@ -660,15 +965,9 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
     applyHover(null);
   };
 
-  const searching = query.trim().length > 0;
   // 휴대폰 폭에서 접힌 검색은 돋보기만 보인다 — 그때는 돋보기가 키보드 정지점이다. 보기 방식 바뀜은 위 관찰자가 다시 그리게 한다.
   const searchCollapsed = document.documentElement.dataset.viewMode === "mobile" && !searchOpen && !searching;
-  const visibleMatchCount = useMemo((): number => {
-    if (!hits) return 0;
-    let count = 0;
-    for (const id of hits) if (visible.has(id)) count += 1;
-    return count;
-  }, [hits, visible]);
+  const panelNode = searching && !searchDetailOpen ? null : (selected?.node ?? null);
 
   return (
     <div className="commodore-map-screen" role="group" aria-label={t("commodore.map.title")}>
@@ -687,7 +986,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
               // 점·위쪽 줄(검색·칩·맞춤 보기)·범례·안내·부유 인스펙터를 누른 것은 지도 고르기가 아니다 — 그 아래 점을 고르거나 선택을 풀지 않는다.
               if ((event.target as HTMLElement).closest(STAGE_OVERLAY)) return;
               const id = pickAt(event.clientX, event.clientY);
-              selectNode(id === selectedId ? null : id);
+              selectNode(id === selectedId && (!searching || searchDetailOpen) ? null : id);
               if (id !== null) setRoving(id);
             }}
             onDoubleClick={(event) => {
@@ -763,7 +1062,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
                       tabIndex={rovingId === id ? 0 : -1}
                       onClick={(event) => {
                         event.stopPropagation();
-                        selectNode(selectedId === id ? null : id);
+                        selectNode(selectedId === id && (!searching || searchDetailOpen) ? null : id);
                         setRoving(id);
                       }}
                       onFocus={() => { setRoving(id); applyHover(id); }}
@@ -777,7 +1076,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
                   const node = graph.byId.get(id);
                   if (!node) return null;
                   const hub = isHubKind(node.kind);
-                  if (!hub && node.kind !== "topic" && !hitLabelSet.has(id) && !focusLabelSet.has(id)) return null;
+                  if (!hub && node.kind !== "topic" && !hitLabelSet.has(id) && !focusLabelSet.has(id) && id !== searchHighlightId && id !== canvasSelectionId) return null;
                   return (
                     <div
                       key={id}
@@ -795,7 +1094,6 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
               </div>
               <div ref={topRef} className="commodore-map-top">
               <div className="commodore-map-top-row">
-              <div className="commodore-map-chips" role="group" aria-label={t("commodore.map.chips")}>
                 <div className="commodore-map-search" role="search" data-open={searchOpen || searching ? "true" : undefined}>
                   <button
                     type="button"
@@ -808,12 +1106,41 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
                   <input
                     ref={searchRef}
                     value={query}
-                    onChange={(event) => setQuery(event.target.value)}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      setQuery(next);
+                      setSearchDetailOpen(false);
+                      if (next.trim().length > 0 && floatingPanel) setInspectorOpen(true);
+                    }}
                     onKeyDown={(event) => {
+                      if (event.key === "ArrowDown") {
+                        if (!searching || searchMatches.length === 0) return;
+                        event.preventDefault();
+                        stepSearch(1);
+                        return;
+                      }
+                      if (event.key === "ArrowUp") {
+                        if (!searching || searchMatches.length === 0) return;
+                        event.preventDefault();
+                        stepSearch(-1);
+                        return;
+                      }
+                      if (event.key === "Enter") {
+                        if (!searching || searchMatches.length === 0) return;
+                        event.preventDefault();
+                        const targetId = resolvedActiveSearchId ?? searchMatches[0];
+                        if (targetId) selectFromPanel(targetId);
+                        return;
+                      }
                       if (event.key !== "Escape") return;
                       event.preventDefault();
                       event.stopPropagation();
-                      if (query !== "") { setQuery(""); return; }
+                      if (query !== "") {
+                        setQuery("");
+                        setActiveSearchId(null);
+                        setSearchDetailOpen(false);
+                        return;
+                      }
                       searchRef.current?.blur();
                       setSearchOpen(false);
                     }}
@@ -828,11 +1155,30 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
                     type="button"
                     className="commodore-map-icon-btn commodore-map-search-clear"
                     aria-label={t("commodore.map.clearSearch")}
-                    onClick={() => { setQuery(""); searchRef.current?.focus(); }}
-                    style={{ visibility: searching ? "visible" : "hidden" }}
+                    onClick={() => {
+                      setQuery("");
+                      setActiveSearchId(null);
+                      setSearchDetailOpen(false);
+                      searchRef.current?.focus();
+                    }}
+                    style={searching ? undefined : { display: "none" }}
                     tabIndex={searching ? 0 : -1}
                   >✕</button>
                 </div>
+              <div className="commodore-map-chips" role="group" aria-label={t("commodore.map.chips")}>
+                {statusFilter !== null ? (
+                  <button
+                    type="button"
+                    className="commodore-map-chip is-status"
+                    data-status={statusFilter}
+                    aria-pressed="true"
+                    onClick={() => setStatusFilter(null)}
+                  >
+                    <span className={`commodore-map-sw ${statusFilter === "stale" ? "is-stale" : "is-fresh"}`} aria-hidden="true" />
+                    {t(statusFilter === "stale" ? "commodore.map.stat.stale" : "commodore.map.stat.fresh")}
+                    <span className="commodore-map-n" aria-hidden="true">✕</span>
+                  </button>
+                ) : null}
                 {(["person", "theater", "lessons", "crew", "description"] as const).map((branch) => (
                   <button
                     key={branch}
@@ -842,7 +1188,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
                     onClick={() => togglePick(branch)}
                   >
                     <span
-                      className="commodore-map-sw"
+                      className={branch === "description" ? "commodore-map-sw is-diamond" : "commodore-map-sw"}
                       style={{
                         "--c": branch === "description"
                           ? palette.core
@@ -892,7 +1238,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
               {/* 끌기·휠 조작은 WebGL만 받는다 — 휴대폰 궤도는 좁은 화면이라 시안대로 숨긴다. */}
               {rendererKind === "webgl" ? <div className="commodore-map-hint" aria-hidden="true">{t("commodore.map.hint")}</div> : null}
               </div>
-              {searching && visibleMatchCount === 0 ? (
+              {(searching && visibleMatchCount === 0) || (statusFilter !== null && visibleMemoryCount === 0 && !isEmpty) ? (
                 <div className="commodore-map-notice" role="status">{t("commodore.map.noMatch")}</div>
               ) : isEmpty ? (
                 <div className="commodore-map-notice" role="status">
@@ -912,18 +1258,19 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
                   <summary>{t("commodore.map.legend.title")}</summary>
                   <ul>
                     {[
-                      { sw: "is-core", text: t("commodore.map.legend.core") },
-                      { sw: "is-entry", text: t("commodore.map.legend.entry") },
-                      { sw: "is-objective", text: t("commodore.map.legend.objective") },
-                      { sw: "is-link", text: t("commodore.map.legend.link") },
-                      { sw: "is-shared", text: t("commodore.map.legend.shared") },
-                      { sw: "is-fresh", text: t("commodore.map.legend.fresh") },
-                      { sw: "is-stale", text: t("commodore.map.legend.stale") },
+                      { sw: "is-core", text: t("commodore.map.legend.core"), useCore: true },
+                      { sw: "is-diamond is-description", text: t("commodore.map.legend.description"), useCore: true },
+                      { sw: "is-entry", text: t("commodore.map.legend.entry"), useCore: false },
+                      { sw: "is-objective", text: t("commodore.map.legend.objective"), useCore: false },
+                      { sw: "is-link", text: t("commodore.map.legend.link"), useCore: false },
+                      { sw: "is-shared", text: t("commodore.map.legend.shared"), useCore: false },
+                      { sw: "is-fresh", text: t("commodore.map.legend.fresh"), useCore: false },
+                      { sw: "is-stale", text: t("commodore.map.legend.stale"), useCore: false },
                     ].map((row) => (
-                      <li key={row.text}>
+                      <li key={row.sw}>
                         <span
                           className={`commodore-map-sw ${row.sw}`}
-                          style={row.sw === "is-core" ? { "--c": palette.core } as React.CSSProperties : undefined}
+                          style={row.useCore ? { "--c": palette.core } as React.CSSProperties : undefined}
                           aria-hidden="true"
                         />
                         <span>{row.text}</span>
@@ -939,19 +1286,24 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
                 <MapPanel
                   t={t}
                   commodoreId={commodoreId}
-                  node={selected?.node ?? null}
+                  node={panelNode}
                   state={state}
                   entries={memory.entries}
                   graph={graph}
+                  fullGraph={fullGraph}
                   facts={facts}
                   branchName={branchName}
-                  onSelect={(id) => { setSelectedId(id); }}
-                  onClose={() => {
-                    setSelectedId(null);
-                    if (selectedId) buttonRefs.current.get(selectedId)?.focus();
-                  }}
+                  query={query}
+                  searchMatches={searchMatches}
+                  activeSearchId={resolvedActiveSearchId}
+                  statusFilter={statusFilter}
+                  onStatusFilter={setStatusFilter}
+                  onSelect={selectFromPanel}
+                  onClose={handlePanelClose}
                   onQuickEdit={triggerQuickEdit}
                   onDismiss={() => setInspectorOpen(false)}
+                  onRequestReview={onRequestReview}
+                  onOpenObjective={onOpenObjective}
                   editors={editors?.()}
                 />
                 {failureLine}
@@ -962,17 +1314,22 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
           <MapPanel
             t={t}
             commodoreId={commodoreId}
-            node={selected?.node ?? null}
+            node={panelNode}
             state={state}
             entries={memory.entries}
             graph={graph}
+            fullGraph={fullGraph}
             facts={facts}
             branchName={branchName}
-            onSelect={setSelectedId}
-            onClose={() => {
-              setSelectedId(null);
-              if (selectedId) buttonRefs.current.get(selectedId)?.focus();
-            }}
+            query={query}
+            searchMatches={searchMatches}
+            activeSearchId={resolvedActiveSearchId}
+            statusFilter={statusFilter}
+            onStatusFilter={setStatusFilter}
+            onSelect={selectFromPanel}
+            onClose={handlePanelClose}
+            onRequestReview={onRequestReview}
+            onOpenObjective={onOpenObjective}
           />
           ) : null}
         </div>
