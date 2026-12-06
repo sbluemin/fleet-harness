@@ -55,8 +55,7 @@ import { ObjectiveChipCommodore } from "./objective-chip-commodore.js";
 import { openCommodoreConversation } from "../../../commodore/client/commodore-conversation.js";
 import { openObjectivePopup } from "../../../objectives/client/objectives-panel.js";
 import { PluginObjectiveRenderer } from "../objective-renderer.js";
-import { ConversationParticipantBody } from "./conversation-participant-body.js";
-import { publishConversationClusters, publishConversationStandIn, publishConversationSubject, useConversationBodyRenderer, useConversationObjectiveRename, useConversationStandIn, useConversationStandInComposer, useConversationToolbarTail } from "./conversation-slots.js";
+import { publishConversationClusters, publishConversationStandIn, publishConversationSubject, useConversationBodyRenderer, useConversationObjectiveRename, useConversationStandIn, useConversationStandInComposer } from "./conversation-slots.js";
 import { ConversationPill, ConversationPillContext, PILL_MORPHING_CLASS, useConversationPillHost } from "./pill-takeover.js";
 import { useInlineRename } from "../../../../core/client/src/integration/use-inline-rename.js";
 import { closeConversationSurface, useConversationSurface, useConversationStageEmpty, type ConversationSurfaceSelection } from "./conversation-surface-store.js";
@@ -1394,7 +1393,6 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
   const capabilities = useHostCapabilities();
   const clusterIndex = useClusterIndex();
   const bodyRenderer = useConversationBodyRenderer();
-  const toolbarTailRenderer = useConversationToolbarTail();
   const renameObjective = useConversationObjectiveRename();
   const [profileOpen, setProfileOpen] = useState(false);
   const closeProfile = useCallback(() => setProfileOpen(false), []);
@@ -1459,31 +1457,6 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
     else closeBrowser();
   }, [closeBrowser, openObjectiveBrowser]);
   const hiddenCompanions = browserSurfaceOpen ? NO_HIDDEN_COMPANIONS : CONVERSATION_COMPANION_PANEL_IDS;
-  const closeColumn = useCallback(() => onClose(objectiveRecord.id), [onClose, objectiveRecord.id]);
-  // 원장 분할 화면이 참여자마다 부르는 슬롯. 단일 defaultBody 와 같은 id 를 동시에 세우지 않는다.
-  const renderParticipantBody = useCallback((record: ObjectiveRecord): ReactNode => {
-    const rootPane = record.id === objectiveRecord.id;
-    const participantConfig: Omit<ObjectiveBodyConfig, "geometry" | "onGeometryChange"> = {
-      active: state.activeObjectiveId === objectiveRecord.id,
-      keyboardFocusRequestId: rootPane && state.keyboardFocusRequest?.objectiveId === objectiveRecord.id ? state.keyboardFocusRequest.requestId : 0,
-      objectiveRecord: record,
-      runtimeState: pluginRuntimeState(state.objectiveRecordRuntime, state.objectiveRecordRuntimeHydration, record.id),
-      bodyLive: true,
-      theme: state.activeTheme,
-      language,
-      zoom: 1,
-      onActivate: activate,
-      onClose: rootPane ? closeColumn : noop,
-      ...(offersBrowser ? {
-        onRequestCompanions: noop,
-        companionsOpen: browserSurfaceOpen,
-        hiddenCompanionPanelIds: hiddenCompanions,
-        onSetCompanionPanelVisible: onBodyCompanion,
-      } : {}),
-    };
-    return <ConversationParticipantBody key={record.id} objectiveId={record.id} config={participantConfig} />;
-  }, [activate, browserSurfaceOpen, closeColumn, hiddenCompanions, language, objectiveRecord.id, offersBrowser, onBodyCompanion, state.activeObjectiveId, state.activeTheme, state.keyboardFocusRequest, state.objectiveRecordRuntime, state.objectiveRecordRuntimeHydration]);
-
   const config: ObjectiveBodyConfig = {
     active: state.activeObjectiveId === objectiveRecord.id,
     keyboardFocusRequestId: state.keyboardFocusRequest?.objectiveId === objectiveRecord.id ? state.keyboardFocusRequest.requestId : 0,
@@ -1508,11 +1481,9 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
   const defaultBody = <ObjectiveBodySlot key={bodyOwner.id} objectiveId={bodyOwner.id} config={config} className="conversation-body-slot" />;
   const custom = bodyRenderer?.({
     objectiveRecord, bodyObjective: bodyOwner, nestedObjectiveRecords: nested, language, defaultBody,
-    renderParticipantBody,
     navigate: capabilities.navigate,
     ...(offersBrowser ? { openObjectiveBrowser } : {}),
   }) ?? null;
-  const toolbarTail = toolbarTailRenderer?.({ objectiveRecord, nestedObjectiveRecords: nested, language }) ?? null;
   const captionRender = {
     active: config.active,
     capabilities,
@@ -1587,7 +1558,7 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
         </ConversationPill>
         {/* 사용 표식·시선 말풍선은 pill 바로 뒤의 면 없는 선반에 남긴다. Objective 메뉴는 사이드바 우클릭이 맡는다. */}
         <span className="conversation-caption-shelf"><ObjectiveCaptionContributions objectiveRecord={bodyOwner} language={language} surface="caption" />{shelf}</span>
-        {tools(toolsLead, <span ref={setRailSlot} className="conversation-rail-slot" />, toolbarTail)}
+        {tools(toolsLead, <span ref={setRailSlot} className="conversation-rail-slot" />)}
       </div>
       {profileOpen ? (
         <ConversationProfilePopover
@@ -1606,7 +1577,7 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
           onClose={closeProfile}
         />
       ) : null}
-      {/* 구성원은 pill 의 「구성원 n」과 목표 팝업·원장 분할이 말한다. 본문(그룹 대화든 터미널이든) 위에 노드 줄을 따로 세우지 않는다. */}
+      {/* 구성원은 pill 의 「구성원 n」과 목표 팝업이 말한다. 본문(그룹 대화든 터미널이든) 위에 노드 줄을 따로 세우지 않는다. */}
       <ContextRailHost scope={railScope} slot={railSlot}>
         <div className="conversation-body" ref={bodyRef} onPointerDownCapture={activate}>
           <ConversationPillContext.Provider value={pill.port}>{custom ?? defaultBody}</ConversationPillContext.Provider>

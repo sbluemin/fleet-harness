@@ -39,7 +39,6 @@ import {
 } from "../features/objectives/client/objectives-state.js";
 import { getQuotaSummarySnapshot } from "../features/quota/client/summary-store.js";
 import { getQuotaToolbarSetting } from "../features/quota/client/toolbar-setting.js";
-import { readGroupConversationView } from "../features/execution/client/agent/chat/group/conversation-view.js";
 import { setContextRailEnabled } from "../features/workspace/client/conversation/context-rail/store.js";
 import { getWorkbenchKey, isWorkbenchEntryShown } from "../features/workspace/client/conversation/workbench/workbench-store.js";
 
@@ -102,7 +101,6 @@ interface MutableServerState {
   chatHistoryTexts: Record<string, string[]>;
   standaloneCliLive: boolean;
   standaloneCliPlacement: { commodoreId: string; theaterId: string } | null;
-  conversationView: "chat" | "ledger";
   workbenchEntryId: string | null;
   exposeConsoleRoster?: boolean;
   interceptRequest?: ((reqPath: string, body: string) => Promise<Response> | null) | undefined;
@@ -233,7 +231,6 @@ function makeMutableFakeServer(
           seenFeatureTours: ["commissioning", "taskforce"],
           theme: "dark",
           language: "en",
-          conversationView: state.conversationView,
         }), { status: 200 });
       }
       if (reqPath === "/api/v1/settings/quota") {
@@ -556,7 +553,6 @@ function createDefaultAlphaState(overrides: Partial<MutableServerState> = {}): M
     chatHistoryTexts: { [ALPHA_OBJECTIVE_ID]: ["Alpha timeline v1"] },
     standaloneCliLive: false,
     standaloneCliPlacement: null,
-    conversationView: "chat",
     workbenchEntryId: "alpha-tool-v1",
     ...overrides,
   };
@@ -586,7 +582,6 @@ function createDefaultBetaState(overrides: Partial<MutableServerState> = {}): Mu
     chatHistoryTexts: { [BETA_OBJECTIVE_ID]: ["Beta timeline v1"] },
     standaloneCliLive: false,
     standaloneCliPlacement: null,
-    conversationView: "chat",
     workbenchEntryId: "beta-tool-v1",
     ...overrides,
   };
@@ -1805,25 +1800,5 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     await flushUi(400);
 
     expect(getModelAuthStoreState().state?.providers[0]?.signedIn).toBe(true);
-  });
-
-  it("switch freshness — execution:conversation-view follows refreshed global settings on switch (ratchet)", async () => {
-    const { serverA, shell } = await mountTwoServers();
-    expect(readGroupConversationView()).toBe("chat");
-
-    // Switch A -> B
-    selectConsole(activeHandle, { label: "Beta Server" });
-    await flushUi(500);
-    expect(root.querySelector(".console-shell")).toBe(shell);
-
-    // Mutate Server A global settings while inactive
-    serverA.state.conversationView = "ledger";
-
-    // Switch B -> A
-    selectConsole(activeHandle, { label: "Alpha Server" });
-    await flushUi(500);
-    expect(root.querySelector(".console-shell")).toBe(shell);
-
-    expect(readGroupConversationView()).toBe("ledger");
   });
 });

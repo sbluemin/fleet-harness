@@ -143,9 +143,6 @@ export { REMOTE_AUTO_PORT_MIN, REMOTE_AUTO_PORT_MAX, REMOTE_PORT_MIN, REMOTE_POR
 export type { RemoteAccessPort, RemoteAccessAcknowledgment, RemoteAccessState, RemoteAccessClass, RemoteAccessLinkSummary, RemoteAccessPairedDevice, RemoteAccessInterface, RemoteAccessStatus, RemoteAccessErrorCode, RemoteEndpointRequirement, RemoteEndpointImpact, RemoteForwardRule, RemoteEndpointPresentation, RemoteAccessLink } from "../../../../features/remote-access/client/contracts.js";
 import type { RemoteAccessState } from "../../../../features/remote-access/client/contracts.js";
 
-/** 그룹 대화(지휘관·구성원)의 가운데 칸 화면 — 그룹채팅이나 원장 분할. */
-export type ConversationViewMode = "chat" | "ledger";
-
 export interface GlobalSettingsState {
   readonly consolePortMode: "dynamic" | "static";
   readonly consoleStaticPort: number | null;
@@ -161,8 +158,6 @@ export interface GlobalSettingsState {
   readonly avatarFuzz: number;
   /** 입력 캡슐의 사령관·지휘관 설정 칩 줄을 펼쳐 둘지. 구서버 응답에는 없고, 그때는 접힘(false)이다. */
   readonly commodoreComposerChipsExpanded: boolean;
-  /** 그룹 대화의 가운데 칸 화면(모든 지휘관 공통). null은 settings.json에 키 없음(구서버 응답 포함)이며 그룹채팅으로 읽는다. */
-  readonly conversationView: ConversationViewMode | null;
   readonly lowerUnfocusedFrameRate: boolean;
   /** TaskForce 사령관 말풍선 테두리를 이름 색으로 그릴지 — 구서버 응답에는 없고, 그때는 꺼짐이다. */
   readonly taskforceBubbleColor: boolean;

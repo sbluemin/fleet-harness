@@ -55,7 +55,6 @@ export interface CommanderFlowConversationProps {
   readonly variant: "canvas" | "thread";
   readonly awaitingCheckpoint?: boolean;
   readonly onOpenLedger?: (objectiveId: string) => void;
-  readonly onOpenSplitLedger?: () => void;
   readonly cards?: React.ReactNode;
   readonly composer?: React.ReactNode;
   readonly overlay?: React.ReactNode;
