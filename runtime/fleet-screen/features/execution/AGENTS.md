@@ -1,11 +1,11 @@
 # Execution
 
-Agent and Terminal are one execution feature, not plugins. AI Gateway is a separate Console feature.
+Agent is the execution feature, not a plugin. AI Gateway is a separate Console feature.
 
 ## Constraints
 
-- Console owns Agent and Terminal bodies, session lifecycle, preferences, and terminal assets.
-- Agent prompt settings live in the Console slot's settings file (`agent` section), injected as a port; execution never resolves that path itself. Terminal font is server-durable Console state; renderer choice is browser-local.
+- Console owns Agent chat bodies, session lifecycle, and preferences.
+- Agent prompt settings live in the Console slot's settings file (`agent` section), injected as a port; execution never resolves that path itself.
 - System-font choices are host-classified and consumed through the shared Font Picker boundary.
 - Agent text and thought frames are deltas. Replay and live frames share monotonic event semantics, and thought content must not become the public output tail.
 - Objective activity comes from SDK turn boundaries, pending approvals, and the Chat live job ledger. Background-pending prevents false idle without claiming working. Keep one authority for each activity field.

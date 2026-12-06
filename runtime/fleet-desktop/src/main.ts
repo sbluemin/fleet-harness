@@ -44,7 +44,7 @@ import { createDesktopLogger, describeError, type DesktopLogger } from "./loggin
 import { createDesktopUpdateSynchronizer, createSupervisedConsoleUpdateSubscription } from "./desktop-update-sync.js";
 import { installApplicationMenu } from "./menu.js";
 import { resolveDesktopResourcePaths } from "./resource-paths.js";
-import { createConsoleInstallerDependencies, installConsole, reconcileConsoleInstallations, repairConsoleNativeExecutables } from "./runtime/console-installer.js";
+import { createConsoleInstallerDependencies, installConsole, reconcileConsoleInstallations } from "./runtime/console-installer.js";
 import { bootstrapNodeRuntime, isManagedNodeRuntimeValid, reconcileNodeRuntime, satisfiesNodeEngine, type NodeRuntimeManifest } from "./runtime/node-bootstrap.js";
 import { createReleaseChecker, downloadVerifiedConsoleTarball, selectPackagedConsoleProcurement } from "./runtime/release-check.js";
 import { resolveRuntimePaths } from "./runtime/runtime-paths.js";
@@ -2171,7 +2171,6 @@ async function resolvePackagedRuntime(
     if (!satisfiesNodeEngine(manifest.version, engine)) throw new Error("managed_node_engine_unsupported");
     await reconcileConsoleInstallations(runtimePaths, createInstallerFileSystem());
     const installedVersion = readInstalledVersion(runtimePaths.latest);
-    if (installedVersion) await repairConsoleNativeExecutables(runtimePaths.latest, process.platform, process.arch, createInstallerFileSystem());
     if (!options.skipReleaseCheck || !installedVersion) {
       const result = await releases.check(installedVersion ?? "");
       const decision = selectPackagedConsoleProcurement(result, installedVersion);

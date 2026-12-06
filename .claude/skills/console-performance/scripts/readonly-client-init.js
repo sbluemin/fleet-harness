@@ -1,7 +1,7 @@
 // agent-browser --init-script for a measurement client attached to a live Console.
-// It must be impossible for this client to change server state, spawn a session, or reach a PTY.
+// It must be impossible for this client to change server state or spawn a session.
 (() => {
-  const state = window.__fleetE2E = { errors: [], rejections: [], sockets: [], blockedFetch: [], blockedWs: 0, viewerTickets: 0 };
+  const state = window.__fleetE2E = { errors: [], rejections: [], sockets: [], blockedFetch: [], blockedWs: 0 };
   addEventListener('error', (e) => state.errors.push({ message: e.message }));
   addEventListener('unhandledrejection', (e) => state.rejections.push(String((e.reason && e.reason.message) || e.reason)));
 
@@ -17,15 +17,6 @@
     if (method === 'GET' || method === 'HEAD') return nativeFetch(input, init);
     // Chat sockets replay journals without opening SDK children; chats never need resume.
     if (method === 'POST' && TICKET.test(url) && /"channel":"chat"/.test(body) && !/"role"/.test(body)) return nativeFetch(input, init);
-    // Terminal tickets become viewer tickets: live PTYs only, no input, no resize, no spawn.
-    if (method === 'POST' && TICKET.test(url) && body) {
-      try {
-        const parsed = JSON.parse(body);
-        parsed.role = 'viewer';
-        state.viewerTickets += 1;
-        return nativeFetch(input, { ...init, body: JSON.stringify(parsed) });
-      } catch {}
-    }
     if (method === 'POST' && READ_RPC.test(url)) return nativeFetch(input, init);
     state.blockedFetch.push(`${method} ${String(url).split('?')[0]}`);
     return Promise.resolve(new Response('{}', { status: 503, headers: { 'Content-Type': 'application/json' } }));
@@ -40,9 +31,8 @@
   const Native = window.WebSocket;
   const nativeSend = Native.prototype.send;
   Native.prototype.send = function (data) {
-    // Terminal and chat sockets: nothing leaves (keystrokes, xterm query replies, commands, resize).
-    if (/terminal|pty|agent/i.test(String(this.url || ''))) { state.blockedWs += 1; return; }
-    if (typeof data === 'string' && /"type"\s*:\s*"resize"/.test(data)) { state.blockedWs += 1; return; }
+    // Chat/agent sockets: nothing leaves from a read-only client.
+    if (/agent/i.test(String(this.url || ''))) { state.blockedWs += 1; return; }
     return nativeSend.call(this, data);
   };
   function Tracked(...args) {

@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { access, chmod, constants, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -14,8 +14,6 @@ import { downloadVerifiedConsoleTarball } from "./release-check.js";
 import type { RuntimePaths } from "./runtime-paths.js";
 
 export interface ConsoleInstallerFileSystem {
-  accessExecutable(path: string): Promise<void>;
-  chmod(path: string, mode: number): Promise<void>;
   mkdir(path: string): Promise<void>;
   readFile(path: string): Promise<string>;
   readdir(path: string): Promise<readonly string[]>;
@@ -84,7 +82,6 @@ export async function installConsole(options: InstallConsoleOptions): Promise<In
       await dependencies.fileSystem.rm(download);
     }
     await normalizePrefixInstallation(staging, options.packageName, dependencies.fileSystem);
-    await repairConsoleNativeExecutables(staging, options.platform, options.architecture ?? process.arch, dependencies.fileSystem);
     await verifyInstallation(staging, version, options.nodeRuntimeVersion, dependencies.fileSystem);
     await replaceLatest(options.paths.latest, staging, dependencies.fileSystem);
     return { root: options.paths.latest, version };
@@ -99,8 +96,6 @@ export function createConsoleInstallerDependencies(): ConsoleInstallerDependenci
   return {
     environment: process.env,
     fileSystem: {
-      accessExecutable: async (target) => { await access(target, constants.X_OK); },
-      chmod,
       mkdir: async (target) => { await mkdir(target, { recursive: true }); },
       readFile: async (target) => readFile(target, "utf8"),
       readdir,
@@ -112,17 +107,6 @@ export function createConsoleInstallerDependencies(): ConsoleInstallerDependenci
     randomSuffix: () => Math.random().toString(36).slice(2),
     run: async (command, arguments_, options) => { await promisify(execFile)(command, [...arguments_], { ...options, windowsHide: true }); },
   };
-}
-
-export async function repairConsoleNativeExecutables(root: string, platform: NodeJS.Platform, architecture: string, fileSystem: ConsoleInstallerFileSystem): Promise<void> {
-  if (platform !== "darwin") return;
-  const spawnHelper = path.join(root, "node_modules", "node-pty", "prebuilds", `darwin-${architecture}`, "spawn-helper");
-  await fileSystem.chmod(spawnHelper, 0o755);
-  try {
-    await fileSystem.accessExecutable(spawnHelper);
-  } catch (error) {
-    throw new Error("console_install_node_pty_spawn_helper_not_executable", { cause: error });
-  }
 }
 
 export function createConsoleInstallerEnvironment(source: NodeJS.ProcessEnv = process.env, npmUserConfiguration = path.join(os.tmpdir(), "fleet-desktop-empty.npmrc"), npmGlobalConfiguration = path.join(os.tmpdir(), "fleet-desktop-empty-global.npmrc"), nodeBinDirectory?: string, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
@@ -138,7 +122,7 @@ export function createConsoleInstallerEnvironment(source: NodeJS.ProcessEnv = pr
     if (isPathKey) { pathKey = key; existingPath = value; continue; }
     environment[key] = value;
   }
-  // 번들 node의 bin을 PATH 맨 앞에 둔다. node-pty 등의 npm lifecycle 스크립트는 `sh -c "node …"`로 PATH에서
+  // 번들 node의 bin을 PATH 맨 앞에 둔다. npm lifecycle 스크립트는 `sh -c "node …"`로 PATH에서
   // node를 찾는데, Finder/트레이로 실행된 패키징 앱의 PATH엔 시스템 node가 없어 code 127로 설치가 깨진다.
   // npm은 실행 중인 node의 디렉토리를 자식 스크립트 PATH에 자동으로 넣어주지 않으므로 직접 주입한다.
   const pathSeparator = platform === "win32" ? ";" : ":";
@@ -228,7 +212,6 @@ async function normalizePrefixInstallation(root: string, packageName: string, fi
 async function verifyInstallation(root: string, expectedVersion: string, nodeRuntimeVersion: string, fileSystem: ConsoleInstallerFileSystem): Promise<void> {
   await fileSystem.stat(path.join(root, "dist", "cli.mjs"));
   await fileSystem.stat(path.join(root, "dist", "desktop-protocol.mjs"));
-  await fileSystem.stat(path.join(root, "node_modules", "node-pty"));
   await fileSystem.stat(path.join(root, "node_modules", "ws"));
   const packageJson = JSON.parse(await fileSystem.readFile(path.join(root, "package.json"))) as { version?: unknown; engines?: { node?: unknown } };
   if (packageJson.version !== expectedVersion) throw new Error("console_install_version_mismatch");

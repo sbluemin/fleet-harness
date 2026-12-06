@@ -546,7 +546,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       ["connections.join", { id: remoteId, cause: "open" }],
       ["connections.setClosed", { id: remoteId, closed: true }],
       ["connections.cancelRelay", { relayId: "req-1" }],
-      ["connections.socketOpen", { id: remoteId, kind: "terminal", fields: { cli: "claude" } }],
+      ["connections.socketOpen", { id: remoteId, kind: "chat", fields: { objectiveId: "obj-1" } }],
       ["connections.socketSend", { socketId: "sock-1", data: "hi" }],
       ["connections.socketAck", { socketId: "sock-1", bytes: 10 }],
       ["connections.socketClose", { socketId: "sock-1", code: 1000 }],
@@ -844,7 +844,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
           res.end(JSON.stringify({ access: "full" }));
           return;
         }
-        if (req.url === "/api/v1/standalone-cli/ticket" && req.method === "POST") {
+        if (req.url === "/api/v1/agent/ticket" && req.method === "POST") {
           res.writeHead(200, {
             "Content-Type": "application/json",
             "Set-Cookie": `fleet_console_session_${port}=${SESSION_COOKIE_SECRET}; Path=/; HttpOnly; Secure; SameSite=Strict`,
@@ -852,8 +852,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
           res.end(JSON.stringify({
             ticket: WS_TICKET_SECRET,
             ttlMs: 30_000,
-            channel: "term-channel-1",
-            cols: 80,
+            role: "control",
           }));
           return;
         }
@@ -871,7 +870,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       },
       onUpgrade(_req, socket) {
         // Send one normal text message, then echo close frame when client initiates close.
-        socket.write(encodeServerWsFrame(0x1, Buffer.from("terminal-ready", "utf8")));
+        socket.write(encodeServerWsFrame(0x1, Buffer.from("chat-ready", "utf8")));
         socket.on("data", (chunk: Buffer) => {
           if (chunk.length > 0 && (chunk[0]! & 0x0f) === 0x8) {
             socket.end(encodeServerWsFrame(0x8, Buffer.alloc(0)));
@@ -1222,10 +1221,10 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
 
     const sockOpen = await callAction("connections.socketOpen", {
       id: remoteId,
-      kind: "terminal",
-      fields: { cli: "claude", colorScheme: "dark" },
+      kind: "chat",
+      fields: { objectiveId: "obj-1" },
     });
-    expect(sockOpen).toMatchObject({ ok: true, grant: { channel: "term-channel-1", cols: 80 } });
+    expect(sockOpen).toMatchObject({ ok: true, grant: { role: "control" } });
     const socketId = (sockOpen as { ok: true; socketId: string; grant: Record<string, unknown> }).socketId;
     expect("ticket" in (sockOpen as { grant: Record<string, unknown> }).grant).toBe(false);
     expect("ttlMs" in (sockOpen as { grant: Record<string, unknown> }).grant).toBe(false);

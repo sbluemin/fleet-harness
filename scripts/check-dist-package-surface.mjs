@@ -78,7 +78,6 @@ export const FROZEN_V1_324_0_SURFACE = Object.freeze({
       postinstall: "node postinstall.mjs",
     }),
     externalDependencies: Object.freeze([
-      "node-pty",
       "ws",
       "font-list",
       "koffi",

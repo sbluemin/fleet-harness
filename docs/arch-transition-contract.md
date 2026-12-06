@@ -201,7 +201,7 @@ export interface ServerConnection {
    * A socket for the given purpose. Ticket issue and credentials belong to the connection. `fields` and what comes back
    * in `grant` are listed per kind in section 7.2. Rejects with a `SocketOpenError`.
    */
-  socket(kind: "terminal" | "chat", fields: Readonly<Record<string, string>>): Promise<OpenedSocket>;
+  socket(kind: "chat", fields: Readonly<Record<string, string>>): Promise<OpenedSocket>;
   /**
    * An address the document may open directly: `<img>` and media, and a download link (`<a download>`) where the runtime
    * saves downloads. A relay answers a download only as an attachment ([section 7](#7-transport-constants-shared-by-lanes), relay rule 6).
@@ -621,7 +621,7 @@ How a runtime reaches a server sits behind `ServerConnection` and belongs to tha
 | Web | Same origin as its server. One connection, `kind: "home"`. Browser cookies as today. |
 | Desktop document origin | `fleet-desktop://app` |
 | Desktop HTTP and SSE | Same-origin `/s/<connectionId>/api/v1/…`, relayed in the main process. A remote server is reached over Node TLS sockets that the relay opens per connection and checks against that connection's pinned fingerprint. Not Electron's `net` stack: Chromium decides a certificate per host, and in the Windows measurement that decision mixed ports and WSL servers on one host. The relay does not use the operating system's proxy settings. Home and WSL servers are on loopback and are reached over plain HTTP from the main process. Credentials live only in the main process. The management proof is attached only to the main process's own management calls, never to a relayed document request or a socket ticket request: the relay passes on from the document only allow-listed standard request headers and sets `Sec-Fetch-Site: same-origin` on every request it relays. |
-| Desktop terminal and chat sockets | Relayed by the main process, like HTTP and SSE: a remote socket is upgraded on the same per-connection fingerprint-pinned TLS socket. The document reaches only the app origin: a socket the document opened to a server itself would tell it that server's host and port. `SocketLike` is unchanged; how the relay carries frames to the document is internal to the desktop lane. |
+| Desktop chat sockets | Relayed by the main process, like HTTP and SSE: a remote socket is upgraded on the same per-connection fingerprint-pinned TLS socket. The document reaches only the app origin: a socket the document opened to a server itself would tell it that server's host and port. `SocketLike` is unchanged; how the relay carries frames to the document is internal to the desktop lane. |
 | Mobile | One app-owned local origin; `/s/<connectionId>/…` relayed by the native gateway (Android and iOS). The origin literal is internal to the mobile lane. |
 | `<connectionId>` | `ServerConnection.id`, issued by the runtime when the server is registered. A server never chooses its own routing key: the contract answer itself travels through the relay, a server that predates the contract endpoint has no `server.id` at all, and a self-declared key would let one server claim another's path. |
 
@@ -691,62 +691,40 @@ What a relay (Desktop main process, Mobile gateway) and a server say to each oth
 
 - Idle expiry closes that session's open transports and nothing more. While the pairing is alive the connection attaches again by itself, as in the first row.
 - **Only HTTP answers decide connection status.** The connection does not change its status on the SSE event `control:reclaimed`, and a relay does not either. A server writes that event when a pairing is revoked as well as when a session is disconnected, so it cannot tell `unauthorized` from `closed`; the HTTP answers above can. The event stays for old apps ([section 9](#9-old-app-compatibility)).
-- **How a socket ends.** When a session ends the server drops its terminal and chat sockets without a close frame; the client sees code 1006. After a drop the connection learns the reason from an HTTP request, by the table above.
+- **How a socket ends.** When a session ends the server drops its chat sockets without a close frame; the client sees code 1006. After a drop the connection learns the reason from an HTTP request, by the table above.
 - **The reason check is one request.** After a transport (SSE or socket) drops, the request that learns the reason is a single `GET /api/v1/contract`: `200` means reopen only the transport that dropped, `401` is read by the table above, `404` makes the connection `incompatible`. It is not used for periodic polling — every request that carries a session pushes that session's idle clock.
 - **Liveness on event streams.** Every SSE stream the screen reads — `/api/v1/objectives/events`, `/api/v1/agent/events` and any added later — sends `event: heartbeat` with `data: {}` every 30 seconds. A comment frame is not a liveness signal: it does not reach an `EventSource` listener, so a client cannot see it. The streams a Desktop shell reads, `/api/v1/desktop/**` and `/api/v1/browser/viewer/chrome/events`, keep their signals as they are ([section 9](#9-old-app-compatibility)).
 - A 1.0 server no longer sends `"reason":"superseded"`: another device attaching pushes nobody out.
 
-**Home server and sockets.** HTTP and SSE that the Desktop relay sends to the home server carry the home listener's origin as `Origin`; the server's loopback admission is unchanged. Terminal and chat sockets are opened by the relay, never by the document, and carry the target listener's own origin as `Origin` like the relay's HTTP requests; the server's socket Origin gate is not widened for any app origin. The management proof (the lock file's token as `Authorization: Bearer`) is used, as today, only on management paths.
+**Home server and sockets.** HTTP and SSE that the Desktop relay sends to the home server carry the home listener's origin as `Origin`; the server's loopback admission is unchanged. Chat sockets are opened by the relay, never by the document, and carry the target listener's own origin as `Origin` like the relay's HTTP requests; the server's socket Origin gate is not widened for any app origin. The management proof (the lock file's token as `Authorization: Bearer`) is used, as today, only on management paths.
 
 ### 7.2 Sockets: tickets, fields and refusals
 
-`socket(kind, fields)` becomes one ticket request and one socket. `fields` is the body of that kind's ticket request. Both kinds open `GET /api/v1/terminal/ws?ticket=<value>`; a ticket is good once, within ten seconds. A relay carries frames and does not interpret them.
+`socket(kind, fields)` becomes one ticket request and one socket. `fields` is the body of the ticket request. Chat sockets open `GET /api/v1/agent/ws?ticket=<value>`; a ticket is good once, within ten seconds. A relay carries frames and does not interpret them.
 
 | Kind | Ticket request | `fields` | Success answer |
 |---|---|---|---|
-| `terminal` | `POST /api/v1/standalone-cli/ticket` | `cli?` (today only `"claude"`, the default); `commodoreId?`, `theaterId?` (where to start the CLI; unused when it is already alive); `colorScheme?` (`"light"` or `"dark"`); `role?` (only `"viewer"` means anything) | `{ticket, ttlMs, role, generation?, cli, commodoreId, theaterId}`. The last three say where the CLI really is and may differ from the request. |
 | `chat` | `POST /api/v1/agent/ticket` | `objectiveId` (the relay adds `channel: "chat"`) | `{ticket, ttlMs, role: "control"}` |
-
-- `role` in the answer is the kind of socket, not who holds the input right: `viewer` is read-only for its whole life and is given only when asked for; `control` may type. A 1.0 server gives the kind that was asked for.
-- `generation` is new in 1.0, on terminal tickets only: a number that starts at the server's start time in milliseconds and grows by one for each PTY. It is present when the ticket attaches to a PTY that is already alive, so a screen that attaches again can tell a replay of the same PTY from a new one.
 
 Refusals of the ticket request, as `{"error": …}`:
 
 | Kind | Status | `error` | Meaning |
 |---|---|---|---|
-| terminal | 400 | `invalid_cli` | Unknown `cli` value |
-| terminal | 409 | `theater_required` | No CLI yet and no place given to start one |
-| terminal | 404 | `theater_not_found` | That place does not exist |
-| chat | 400, 404 | `terminal_session_not_found` | `objectiveId` missing, not a string, or unknown |
+| chat | 400, 404 | `chat_session_not_found` | `objectiveId` missing, not a string, or unknown |
 | chat | 409 | `objectiveRecord_busy` | That record is in transition |
 | chat | 409 | `chat_not_active` | That conversation is not open as chat |
 | chat | 404 | `unavailable` | The working folder cannot be confirmed |
-| both | 403 | `monitoring_read_only` | A ticket request is a write; a `monitoring` session cannot open either socket |
-| both | 401 | `unauthorized` | Handled by the connection as in section 7.1, not passed to the screen as a refusal |
-| both | 503 | `console_starting`, `archive_recovery_required` | The server is not ready; the connection treats it as unreachable |
+| chat | 403 | `monitoring_read_only` | A ticket request is a write; a `monitoring` session cannot open a socket |
+| chat | 401 | `unauthorized` | Handled by the connection as in section 7.1, not passed to the screen as a refusal |
+| chat | 503 | `console_starting`, `archive_recovery_required` | The server is not ready; the connection treats it as unreachable |
 
-After the ticket: a refused upgrade is a dropped connection with no answer. Once open, the server closes with `1013 terminal_unavailable` or `1013 chat_unavailable` (nothing to attach to), `4001 terminal_closed` (the PTY ended, or the session went away while the socket was being attached), `1008 terminal_buffer_overflow` (a `control` terminal socket sent more than 64 frames or more than 64 KiB while the server was still attaching it, that is while the session started and its replay was sent: the server discards the frames it had kept for that socket and closes it; the session is unaffected, and the client may reconnect) or `4003 session_ended` (chat). A socket whose session ended drops without a close frame, as section 7.1 says.
+After the ticket: a refused upgrade is a dropped connection with no answer. Once open, the server closes with `1013 chat_unavailable` (nothing to attach to) or `4003 session_ended` (chat). A socket whose session ended drops without a close frame, as section 7.1 says.
 
 ## 8. Concurrent access rules
 
 Fixed (Commodore decision, 2026-12-02, carrying D2 of objective `deca1451`). The core lane owns the server side, screen-web the screens.
 
 - Different devices attach at the same time. One device holds one session; its new session silently replaces its old one, and a join that carries its live session keeps that session ([section 7.1](#71-remote-attach-credentials-flow-and-signals)).
-- Each terminal has **one input right**. Pressing a key or "take input" on another screen moves it there; the rest watch. The terminal grid follows the screen holding the input right; watchers render that grid scaled or letterboxed and show where the input right is.
-- The input right moves **inside the socket, without closing it**. Text frames on a terminal socket, new in 1.0:
-
-  | Direction | Frame | Meaning |
-  |---|---|---|
-  | server → screen | `{"type":"input","held":boolean}` | Whether this socket holds the input right. Sent once after `replay_end` on every attach, then on every change. Always `false` on a `viewer` socket. |
-  | server → screen | `{"type":"grid","cols":number,"rows":number}` | The PTY grid now. Sent once after `replay_end`, then on every change. |
-  | screen → server | `{"type":"take_input"}` | The only thing that moves the input right. `control` sockets only. |
-  | screen → server | input bytes (binary frames, as today) | Delivered to the PTY only from the socket holding the input right. From any other socket the server drops them; they never move the right. |
-  | screen → server | `{"type":"resize","cols":…,"rows":…}`, `flow`, `ack` (as today) | Honoured only from the socket holding the input right; dropped from any other. A screen sends its size when it receives `held: true`. |
-
-  Input bytes cannot move the right because a terminal emulator sends the person's keystrokes and its own answers (cursor-position and device-attribute replies, focus and mouse reports) down the same channel: a watching screen would take the right merely by answering a TUI's query. So the screen does the telling apart. When the person really presses a key or pastes, the screen sends `take_input` first and then that input. While it does not hold the right it sends none of the terminal's own answers. The server handles the frames of one socket in the order they arrive and finishes moving the input right before it reads the next frame, so input bytes that follow `take_input` on the same socket are delivered to the PTY. The screen does not wait for `held: true` before it sends them. "Pressing a key on another screen moves it there" stays true for the person.
-
-  Attaching does not take the input right; a `control` socket that attaches while nobody holds it does. When the holder's socket drops, the right is free until a `control` socket sends `take_input`. The server-to-screen frames `replay_state` and `replay_end` are unchanged.
-- A 1.0 server no longer sends `4002 terminal_control_changed` or `4000 terminal_replaced`, and no longer demotes the local screen's terminal while a remote `full` session exists.
 - Chat sends stay open to every `full` session. The local screen is never curtained. `monitoring` stays read-only.
 - Unpairing, certificate rotation, idle expiry and restart still close that credential's open transports at once. Idle expiry only closes them: while the pairing is alive the shared connection attaches again by itself ([section 7.1](#71-remote-attach-credentials-flow-and-signals)). The Settings "disconnect" action stays.
 - Removed **from the new screen and the new shells** (what a server still answers for old shells is governed by [section 9](#9-old-app-compatibility), which wins where the two meet — `/api/v1/console-roster`, for instance, stays served while old Desktop and old Mobile apps call it): the single remote session and the `superseded` end reason; the console-wide control holder, the curtain, reclaiming control and the `reclaimed` end reason that reclaiming control produced (the `reclaimed` that the Settings "disconnect" action sends stays, with the meaning section 7.1 gives it); confining the window to one Console document as the way a server is chosen; the roster and sidebar relays and their pairing-only admission exception.

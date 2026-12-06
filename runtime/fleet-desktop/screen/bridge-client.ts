@@ -178,7 +178,7 @@ export interface DesktopBridgeClient {
     cancelRelay(input: { readonly relayId: string }): Promise<{ readonly ok: true }>;
     socketOpen(input: {
       readonly id: string;
-      readonly kind: "terminal" | "chat";
+      readonly kind: "chat";
       readonly fields: Readonly<Record<string, string>>;
     }): Promise<BridgeSocketOpenResult>;
     socketSend(input: { readonly socketId: string; readonly data: string | Uint8Array }): Promise<{ readonly ok: boolean }>;
@@ -1158,7 +1158,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         if (
           typeof input?.id !== "string"
           || input.id.length === 0
-          || (input.kind !== "terminal" && input.kind !== "chat")
+          || input.kind !== "chat"
           || !input.fields
           || typeof input.fields !== "object"
         ) {
@@ -1180,9 +1180,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
           return { ok: false, kind: "refused", code: "monitoring_read_only" };
         }
         const socketId = `sock-${nextSocketSeq++}`;
-        const grant: Record<string, string | number> = input.kind === "terminal"
-          ? { role: input.fields.role === "viewer" ? "viewer" : "control", cli: input.fields.cli ?? "claude", generation: 1 }
-          : { role: "control" };
+        const grant: Record<string, string | number> = { role: "control" };
         return { ok: true, socketId, grant };
       },
       async socketSend(input) {

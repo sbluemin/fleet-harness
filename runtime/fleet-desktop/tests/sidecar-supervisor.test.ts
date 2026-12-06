@@ -366,7 +366,7 @@ const consoleFixtures = path.resolve(testsDir, "../../fleet-core/tests/fixtures"
 const FAKE_AGENT = path.join(consoleFixtures, "lifecycle-fake-agent.mjs");
 const LIFECYCLE_KNOWN_DEFECTS = JSON.parse(fs.readFileSync(path.join(consoleFixtures, "lifecycle-known-defects.json"), "utf8")) as ReadonlyArray<{ readonly case: string; readonly followup: string; readonly releasedBy: string }>;
 const SYSTEM_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
-const AGENT_ROLES = new Set(["chat", "chat-mcp", "terminal", "terminal-mcp"]);
+const AGENT_ROLES = new Set(["chat", "chat-mcp"]);
 // Long enough for anything that reaps after the Console is gone: the reaper's own cap, the process-table read it may still
 // be inside when that cap fires, and the escalation margin for a loaded runner.
 const SETTLE_MS = REAPER_DRAIN_MAX_MS + PROCESS_TABLE_TIMEOUT_MS + ESCALATION_MARGIN_MS;

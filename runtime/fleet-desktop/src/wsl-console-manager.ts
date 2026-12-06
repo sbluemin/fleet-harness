@@ -465,7 +465,7 @@ mkdir -p "$runtime/.installer/home" "$runtime/.installer/tmp"
 ${changeConsole ? `env -i ${this.installerEnvironment(record)} PATH="${nodeRoot}/bin:/usr/local/bin:/usr/bin:/bin" npm_config_userconfig="$stage/.no-user-npmrc" npm_config_globalconfig="$stage/.no-global-npmrc" npm_config_update_notifier=false npm install --prefix "$stage/console" --no-audit --no-fund --loglevel=error "$stage/console.tgz" </dev/null` : `cp -a "$runtime/console/latest" "$stage/console"
 cd "$stage/console"
 env -i ${this.installerEnvironment(record)} PATH="${nodeRoot}/bin:/usr/local/bin:/usr/bin:/bin" npm_config_userconfig="$stage/.no-user-npmrc" npm_config_globalconfig="$stage/.no-global-npmrc" npm_config_update_notifier=false npm rebuild --no-audit --no-fund --loglevel=error </dev/null`}
-"${nodeRoot}/bin/node" -e 'const p=process.argv[1]; if(require(p+"/package.json").version!==process.argv[2])process.exit(1); const r=require("node:module").createRequire(p+"/package.json"); r("node-pty"); r("ws")' "$stage/console/node_modules/${this.options.packageName}" "${expectedConsole}"
+"${nodeRoot}/bin/node" -e 'const p=process.argv[1]; if(require(p+"/package.json").version!==process.argv[2])process.exit(1); const r=require("node:module").createRequire(p+"/package.json"); r("ws")' "$stage/console/node_modules/${this.options.packageName}" "${expectedConsole}"
 [ -f "$stage/console/node_modules/${this.options.packageName}/dist/cli.mjs" ]
 ${this.markerCommands(`$stage/console/node_modules/${this.options.packageName}`).join("\n")}
 echo prepared

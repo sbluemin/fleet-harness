@@ -1,10 +1,10 @@
 # Claude state and trust preflight
 
-Use this before booting a host that may launch Claude, including the independent CLI, Objective chat, and other SDK-backed features. Fleet data isolation and Claude state isolation are separate. This is a preparation gate, not permission to edit trust, reuse credentials, or bypass approvals.
+Use this before booting a host that may launch Claude, including Objective chat and other SDK-backed features. Fleet data isolation and Claude state isolation are separate. This is a preparation gate, not permission to edit trust, reuse credentials, or bypass approvals.
 
 ## Record the intended launch
 
-Record the worktree/build, installed terminal CLI and bundled SDK versions, exact Theater real path, owned run directory, and the child route. Resolve directories before launch: they must be absolute, owned by this run, and not symlinks into a user's data or another session. Keep the Claude directory outside the Theater. A fresh directory has no prior trust or login; do not copy a user's home to initialize it.
+Record the worktree/build, installed CLI and bundled SDK versions, exact Theater real path, owned run directory, and the child route. Resolve directories before launch: they must be absolute, owned by this run, and not symlinks into a user's data or another session. Keep the Claude directory outside the Theater. A fresh directory has no prior trust or login; do not copy a user's home to initialize it.
 
 | State | Location / boundary to confirm |
 |---|---|
@@ -21,8 +21,7 @@ Do not print tokens, credential files, full configuration JSON, or a full proces
 
 ## Select a child route, not just an environment variable
 
-- **Terminal Claude:** Console passes the inherited Claude config directory to the CLI. A shell profile or configured executable can still change the environment. Confirm the actual executable and observe where this run's trust/cache/transcript files appear.
-- **Console chat SDK:** chat selects its shared Claude home from the host's `CLAUDE_CONFIG_DIR` (otherwise `HOME/.claude`) and preserves the inherited secure-storage selection. Here “shared” means shared with that host, not necessarily the user's real home. Set the directory before booting Console, not after creating the Objective. The SDK and terminal CLI can be different versions; validate both.
+- **Console chat SDK:** chat selects its shared Claude home from the host's `CLAUDE_CONFIG_DIR` (otherwise `HOME/.claude`) and preserves the inherited secure-storage selection. Here “shared” means shared with that host, not necessarily the user's real home. Set the directory before booting Console, not after creating the Objective. Confirm the actual executable and bundled SDK version.
 - **Other SDK routes:** inspect the call site's home policy before starting it. The isolated-home SDK helper currently sets `CLAUDE_SECURESTORAGE_CONFIG_DIR=""` deliberately to reuse default authentication. That can select the user's default Keychain service and default credential-file directory despite a separate `CLAUDE_CONFIG_DIR`. Do not launch such a route under a no-user-state-change claim until its authentication boundary is resolved. A chat result does not establish every SDK feature's isolation.
 
 On macOS, supported Claude config relocation also changes the Keychain service identity. A blank `CLAUDE_SECURESTORAGE_CONFIG_DIR` removes that separation. Treat this implementation-specific variable as a limitation to inspect, not a portable isolation API. Never set it to an empty string to repair a test login. Do not log in, log out, refresh a token, access a real Keychain credential, or copy credentials without authorization for that effect. If separation cannot be established, stop before launch and name the affected store and the decision required: an authorized credential path, a local fixture, or deferring the lane.
@@ -59,12 +58,12 @@ If startup blocks on trust/authentication, classify that separately from the beh
 
 ## Prove the boundary and finish
 
-After normal trust preparation, run the requested terminal and chat scenarios. Confirm the actual served build and owned PIDs, then capture this run's isolated trust entry and transcript/session locations for **each** route. A successful SDK response alone does not establish where its session was stored. `--no-session-persistence` is not isolation: startup can still create project directories and other state.
+After normal trust preparation, run the requested chat scenarios. Confirm the actual served build and owned PIDs, then capture this run's isolated trust entry and transcript/session locations for **each** route. A successful SDK response alone does not establish where its session was stored. `--no-session-persistence` is not isolation: startup can still create project directories and other state.
 
 After owned children and host stop, compare the baseline and look for this run's exact Theater/session identities in the corresponding real-user locations. Unchanged digests plus isolated run records are stronger than mtimes. Concurrent unrelated writes can change a digest: report the difference and narrow attribution instead of declaring a clean home or blaming the test. Where available, an additional OS-level write-denial policy inherited by the owned host and its children can strengthen a repeat run; verify the denial without writing bytes to user files, record its exact scope, and do not represent it as portable or a replacement for supported config relocation. Do not scan, modify, delete, or restore another session's records. If a run-specific write leaked outside the owned paths, stop further launches, report the precise effect, and ask before cleanup; removing existing global traces is not part of E2E cleanup.
 
-Report the terminal CLI/SDK versions, launch route, config/trust/session paths, trust action, credential boundary, before/after evidence, cleanup and unverified routes. Do not claim all Claude state is sandboxed from a config-directory check.
+Report the CLI/SDK versions, launch route, config/trust/session paths, trust action, credential boundary, before/after evidence, cleanup and unverified routes. Do not claim all Claude state is sandboxed from a config-directory check.
 
 ## Support and source checks
 
-`CLAUDE_CONFIG_DIR` is documented in [Claude Code settings](https://code.claude.com/docs/en/settings); authentication storage is described in [authentication](https://code.claude.com/docs/en/authentication). Version-sensitive trust/config and secure-storage behavior must also be checked against the installed terminal CLI and bundled SDK. Fleet's current boundaries are in `features/execution/host/agent/routes.ts`, `chat-session.ts`, and `foundation/agent-runtime/src/claude/launch-env.ts` under `runtime/fleet-core/`. Recheck those call sites when changing a child route; a helper named “isolated” is not an authentication-isolation guarantee.
+`CLAUDE_CONFIG_DIR` is documented in [Claude Code settings](https://code.claude.com/docs/en/settings); authentication storage is described in [authentication](https://code.claude.com/docs/en/authentication). Version-sensitive trust/config and secure-storage behavior must also be checked against the installed CLI and bundled SDK. Fleet's current boundaries are in `features/execution/host/agent/routes.ts`, `chat-session.ts`, and `foundation/agent-runtime/src/claude/launch-env.ts` under `runtime/fleet-core/`. Recheck those call sites when changing a child route; a helper named “isolated” is not an authentication-isolation guarantee.

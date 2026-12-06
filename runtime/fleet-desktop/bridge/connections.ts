@@ -39,14 +39,7 @@ export const MAX_SOCKET_CLOSE_REASON_BYTES = 123;
 const SAFE_OPAQUE_TOKEN_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u;
 
-/** 계약 7.2절 소켓 종류별 티켓 허용 필드 목록. */
-const TERMINAL_SOCKET_ALLOWED_FIELDS = new Set([
-  "cli",
-  "commodoreId",
-  "theaterId",
-  "colorScheme",
-  "role",
-]);
+/** 계약 7.2절 소켓 티켓 허용 필드 목록. */
 const CHAT_SOCKET_ALLOWED_FIELDS = new Set(["objectiveId"]);
 
 /**
@@ -175,7 +168,7 @@ export interface BridgeConnectionsWakeEvent {
   readonly id?: string;
 }
 
-export type BridgeSocketKind = "terminal" | "chat";
+export type BridgeSocketKind = "chat";
 
 export interface BridgeSocketOpenInput {
   readonly id: string;
@@ -289,9 +282,9 @@ function validateCancelRelayArgs(raw: unknown): { readonly relayId: string } | n
 function validateSocketOpenArgs(raw: unknown): BridgeSocketOpenInput | null {
   if (!isPlainRecord(raw) || !isValidConnectionId(raw.id)) return null;
   const { kind, fields } = raw;
-  if (kind !== "terminal" && kind !== "chat") return null;
+  if (kind !== "chat") return null;
   if (!isPlainRecord(fields)) return null;
-  const allowed = kind === "terminal" ? TERMINAL_SOCKET_ALLOWED_FIELDS : CHAT_SOCKET_ALLOWED_FIELDS;
+  const allowed = CHAT_SOCKET_ALLOWED_FIELDS;
   const entries = Object.entries(fields);
   if (entries.length > allowed.size) return null;
   const validatedFields: Record<string, string> = {};

@@ -19,27 +19,7 @@ If parallel changes can affect the same scene when combined, plan to inspect the
 5. Capture a screenshot only when spatial evidence matters.
 6. After submitting input, compare each value you entered with what the screen then shows (the field, the list row, the detail view). A missing or altered value is a finding even when the action reported success.
 
-For terminal failures, probe the render chain. On Fleet Browser run the inner read-only expression through `javascript_tool`. `window.__fleetE2E` exists only when init instrumentation was installed; its absence is not a clean diagnostics result:
-
-```bash
-cat <<'EOF' | ab --session fleet-console-e2e-20260725-a7c3 eval --stdin
-(() => {
-  const q = s => document.querySelector(s);
-  const canvas = q('.terminal-canvas');
-  return {
-    shell: !!q('.console-shell'),
-    stage: !!q('.terminal-stage'),
-    terminalSize: q('.terminal-stage') ? [q('.terminal-stage').offsetWidth, q('.terminal-stage').offsetHeight] : null,
-    xterm: !!canvas?.querySelector('.xterm'),
-    canvasCount: canvas?.querySelectorAll('canvas').length || 0,
-    appLength: (q('#app') || document.body).innerHTML.length,
-    e2e: window.__fleetE2E,
-  };
-})()
-EOF
-```
-
-Interpret evidence in this order: page errors/rejections, DOM presence and size, WebSocket churn, console/network symptoms, screenshot. A missing React tree, zero-sized layout, absent xterm, and closed-socket flood are different failures.
+Interpret evidence in this order: page errors/rejections, DOM presence and size, WebSocket churn, console/network symptoms, screenshot. A missing React tree, zero-sized layout, and closed-socket flood are different failures.
 
 ## Verify actions after moving an anchor
 
@@ -54,7 +34,6 @@ A reported count, visibility verdict, entered value, or seeded state is only as 
 - **Scoped counts.** A query scoped to a container counts only what renders inside it, and Console portals some controls away from the panel they belong to (a panel's tab buttons and their badges can render in a toolbar outside the panel's container). When a scoped query returns 0 or disagrees with the screen, repeat it document-wide and compare it with the accessible names in the snapshot and with a screenshot. Report the value they agree on, or the disagreement.
 - **Mounted is not visible.** A non-null `querySelector` proves only that the node is mounted. Closed menus and popovers often keep their children mounted under a `[hidden]` or `display: none` ancestor, and the child's own computed style still reads visible. Judge visibility from all of these: no ancestor that is hidden, `display: none`, `visibility: hidden`, or `opacity: 0` (`el.checkVisibility({ opacityProperty: true, visibilityProperty: true })`); the rect, viewport, and `elementFromPoint` check of [Pointer target preflight](#pointer-target-preflight); and a screenshot. Report presence and visibility separately; for a visual claim, exercise and record the relevant reveal action (including hover or keyboard focus where applicable) and inspect the revealed layout in a screenshot. On Desktop, read these values from the owned renderer first, as [Evidence order](desktop.md#evidence-order) directs.
 - When verifying that an element’s size or aspect ratio has been restored, compare its settled rendered width and height with the expected size or ratio, using the pre-transition measurement only under comparable conditions (such as the same viewport); returned content, resumed playback, or intrinsic video dimensions alone do not verify the card’s layout.
-- **Terminal text.** `.xterm-helper-textarea` is xterm's input relay, not the draft: its value can be empty after a switch away and back while the terminal still shows the typed text. The source for terminal text is the xterm buffer: `buffer.active.getLine(buffer.active.baseY + buffer.active.cursorY).translateToString(true)` for the current line. Without buffer access, use a screenshot. *Observed 2026-10-12 at `a0ddb83fc`:* Console exposes no global terminal handle. The `Terminal` was reachable read-only from the visible `.terminal-canvas` through its React fiber, as the `terminalRef` of `runtime/fleet-screen/features/execution/client/terminal/shared/terminal-surface.tsx`. This is internal, so locate it again rather than reusing a fixed fiber depth or hook index.
 - **Product path or fixture path.** Name which component produced the value. A [page-fetch mock](agent-browser.md#mock-page-api-responses-before-navigation) or durable fixture can change what renders. For example, Objectives projects top-level agent Objectives by default (the record selection in `runtime/fleet-core/features/objectives/host/store.ts`), so a mock that hides an Objective from Objectives also changes which conversation body and composer render for it. Label values from a changed path as fixture-path evidence, and identify what the product renders by default for the same state before claiming product behavior.
 - **Consumable seeds.** Some seeded states end when exercised: answering a Commodore ask or a use-request card, dismissing a notice or hint, sending a queued message, accepting an update. Before such an action, read its source state (for a Commodore ask, `state.asks` in `POST /api/v1/commodore/state`). Prefer a check that does not consume the state, such as making a selection and reading whether the submit control becomes enabled, without submitting. When the consuming action itself is under test, run it after the measurements that still need the state, or prepare the re-seed path first. Record each re-seed (time, reason, preceding action), and after it re-measure any value that was read while the state was gone.
 
@@ -124,7 +103,7 @@ When the work implements an adopted proposal or mock, capture the mock and the b
 Before measuring an activation flow, including non-modal surfaces, list its starting states and target control. For each state, check whether another surface covers the target or blocks pointer input; record the covering surface and starting focus. Use a screenshot and [Pointer target preflight](#pointer-target-preflight) to plan and verify each pointer route.
 
 - Verify pointer and keyboard activation paths where available. Keep the requested starting state intact: closing a covering surface or moving a panel creates a separate control case, not evidence for the covered state.
-- When pointer input cannot reach the target, measure through an available user path such as Tab/Shift+Tab followed by Enter or Space as supported. Record the focus origin and actual keys; a terminal may consume Tab. If no supported path reaches the target, report the block rather than forcing activation.
+- When pointer input cannot reach the target, measure through an available user path such as Tab/Shift+Tab followed by Enter or Space as supported. Record the focus origin and actual keys. If no supported path reaches the target, report the block rather than forcing activation.
 - `:focus-visible` follows the last input modality. After a mouse click, a modifier shortcut such as ⌘K does not switch the page to keyboard mode, so a focus-ring defect that needs keyboard mode stays hidden. When the claim depends on it, first press a non-modifier key such as Tab, confirm `document.activeElement.matches(':focus-visible')`, then send the shortcut; run the click-then-shortcut sequence as its own case when the user reported it.
 - Programmatic `focus()` followed by a key is supporting activation-handler evidence only, not proof of normal keyboard reachability or visible focus. Do not remove `inert`, disabled state, focus traps, or pointer blocking to make the scenario pass.
 - Report what each route proves, what remains unverified, and what is not applicable. Keyboard activation can establish the resulting reveal or surface reuse, but not the covered control's pointer handler or hit testing. Mark pointer access not applicable only when intentional blocking is supported by design or implementation evidence; separate that intent judgment from observed behavior and record any untested handler separately. Report observed failures, such as focus hidden behind a covering surface, with their evidence rather than as unverified; judge separately whether they are product defects.

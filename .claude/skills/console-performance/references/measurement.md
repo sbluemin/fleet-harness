@@ -6,12 +6,12 @@ Read when choosing benches, reading traces, or proving a cause. Get the page Web
 
 | Question | Tool | Signal |
 |---|---|---|
-| Does a keystroke cost more than a frame? | [`scripts/cdp-type-bench.mjs`](../scripts/cdp-type-bench.mjs) `<pageWs> composer\|control\|terminal <chars> [bucket]` | per-char latency to the next frame and main-thread task/script/style/layout ms per char |
+| Does a keystroke cost more than a frame? | [`scripts/cdp-type-bench.mjs`](../scripts/cdp-type-bench.mjs) `<pageWs> composer\|control <chars> [bucket]` | per-char latency to the next frame and main-thread task/script/style/layout ms per char |
 | Does idle or streaming cost grow over time or with use? | [`scripts/cdp-metrics-sample.mjs`](../scripts/cdp-metrics-sample.mjs) `<pageWs> <out.jsonl> <intervalSec> <count>` in the background | heap, DOM nodes, JS listeners, and per-interval task/style/script deltas |
 | Which selector turns one change into a document-wide recalc? | [`scripts/cdp-invalidation-trace.mjs`](../scripts/cdp-invalidation-trace.mjs) `<pageWs> <chars>` with the target focused | subtree-invalidating selectors and the stack of large `UpdateLayoutTree` passes |
 | What runs during a drag? | agent-browser `mouse down/move/up` between `profiler start` and `profiler stop` | `UpdateLifecycle`, style/layout, `Commit`, forced layouts, hot functions |
 
-Always run the `control` target (an injected plain textarea) next to `composer` or `terminal`. In the benchmark, `focus` must report `ok` and `final length` must equal the typed count; otherwise the characters went elsewhere and the run is invalid. Pooled chat bodies are in the DOM but `inert`; the script picks the non-inert, on-screen composer.
+Always run the `control` target (an injected plain textarea) next to `composer`. In the benchmark, `focus` must report `ok` and `final length` must equal the typed count; otherwise the characters went elsewhere and the run is invalid. Pooled chat bodies are in the DOM but `inert`; the script picks the non-inert, on-screen composer.
 
 For growth, record a quiet baseline first, then perform the usage pattern (visit panels, stream, toggle modes) and keep sampling. Interleaved interactions contaminate an interval — mark them.
 

@@ -1,17 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 const PKG_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)));
-const NODE_MODULES_DIR = path.join(PKG_ROOT, "node_modules");
-
-if (process.platform === "darwin" && existsSync(NODE_MODULES_DIR)) {
-  for (const filePath of findSpawnHelpers(NODE_MODULES_DIR)) {
-    const mode = statSync(filePath).mode;
-    chmodSync(filePath, mode | 0o755);
-  }
-}
 
 // 설치 끝에 콘솔 서버를 다시 세우고 그 주소를 출력한다. 브라우저는 열지 않는다 —
 // 어디로 갈지는 주소를 읽은 사용자가 정한다. 이 기동은 "데스크탑에서 글로벌 설치"라는
@@ -41,28 +33,4 @@ if (shouldAutoStart) {
       // 자동 기동 실패는 무시한다 — 설치 자체는 성공으로 둔다.
     }
   }
-}
-
-function findSpawnHelpers(dir) {
-  const matches = [];
-  const entries = readdirSync(dir, { withFileTypes: true });
-  for (const entry of entries) {
-    const entryPath = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      matches.push(...findSpawnHelpers(entryPath));
-    } else if (entry.isFile() && isNodePtySpawnHelper(entryPath)) {
-      matches.push(entryPath);
-    }
-  }
-  return matches;
-}
-
-function isNodePtySpawnHelper(filePath) {
-  const segments = filePath.split(path.sep);
-  return (
-    segments.at(-1) === "spawn-helper" &&
-    segments.at(-3) === "prebuilds" &&
-    segments.at(-2)?.startsWith("darwin-") === true &&
-    segments.includes("node-pty")
-  );
 }

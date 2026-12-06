@@ -192,7 +192,7 @@ async function deployConsole(repoRoot, consoleDirectory, sourceRevision) {
     maxBuffer: 32 * 1024 * 1024,
   });
   await access(join(consoleDirectory, "dist", "cli.mjs"));
-  await access(join(consoleDirectory, "node_modules", "node-pty", "prebuilds", `darwin-${process.arch}`, "spawn-helper"));
+  await access(join(consoleDirectory, "node_modules", "ws", "package.json"));
   await writeFile(join(consoleDirectory, DESKTOP_RESOURCE_ROOT_MARKER), DESKTOP_RESOURCE_ROOT_MARKER_CONTENT);
   await writeFile(join(consoleDirectory, IDENTITY_FILE_NAME), `${JSON.stringify(identityDocument(sourceRevision), null, 2)}\n`);
 }

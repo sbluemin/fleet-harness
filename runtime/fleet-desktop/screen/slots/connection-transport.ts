@@ -66,7 +66,7 @@ export interface SocketByteTransportHandle {
 export interface SocketByteTransport {
   open(
     connectionId: string,
-    kind: "terminal" | "chat",
+    kind: "chat",
     fields: Readonly<Record<string, string>>,
     handlers: SocketByteTransportHandlers,
   ): Promise<{ readonly ok: true; readonly handle: SocketByteTransportHandle } | BridgeSocketOpenFailure>;
@@ -81,7 +81,6 @@ function toExactArrayBuffer(bytes: Uint8Array): ArrayBuffer {
 const SOCKET_ACK_THRESHOLD_BYTES = 128 * 1024;
 const SOCKET_ACK_FLUSH_DELAY_MS = 16;
 const MAX_SOCKET_ACK_CHUNK_BYTES = 4 * 1024 * 1024;
-const MAX_SOCKET_SEND_FRAME_BYTES = 256 * 1024;
 const MAX_SOCKET_SEND_RETRIES = 12;
 const MAX_SOCKET_CLOSE_RETRIES = 6;
 const MAX_CANCEL_RELAY_RETRIES = 10;
@@ -89,13 +88,6 @@ const MAX_SET_CLOSED_RETRIES = 4;
 
 function retryDelayMs(attempt: number, baseMs = 20, capMs = 200): number {
   return Math.min(capMs, baseMs * 2 ** Math.max(0, attempt - 1));
-}
-
-function concatUint8Arrays(a: Uint8Array, b: Uint8Array): Uint8Array {
-  const merged = new Uint8Array(a.byteLength + b.byteLength);
-  merged.set(a, 0);
-  merged.set(b, a.byteLength);
-  return merged;
 }
 
 /**
@@ -107,9 +99,8 @@ function concatUint8Arrays(a: Uint8Array, b: Uint8Array): Uint8Array {
  *   = 1/8 of the 1 MiB credit window, or on a short timer for small tails) with single-flight IPC;
  *   if `connections.socketAck` rejects (e.g. rate budget), rejected bytes are returned to
  *   `pendingAckBytes` and retried so main-process credits never stall.
- * - `send`: strict per-socket FIFO queue; adjacent `Uint8Array` chunks on `"terminal"` sockets
- *   coalesce up to 256 KiB while never merging discrete JSON `string` control frames; rejected sends
- *   retry at the head in order and close the socket with error if retries are exhausted (0 silent loss).
+ * - `send`: strict per-socket FIFO queue; rejected sends retry at the head in order and close the
+ *   socket with error if retries are exhausted (0 silent loss).
  * - `close`: retries rejected `connections.socketClose` unless main already closed the socket.
  */
 export function createBridgeSocketByteTransport(bridge: DesktopBridgeClient): SocketByteTransport {
@@ -264,7 +255,7 @@ export function createBridgeSocketByteTransport(bridge: DesktopBridgeClient): So
         );
       };
 
-      // ─── Strict FIFO send queue with safe terminal binary coalescing ──────
+      // ─── Strict FIFO send queue ──────────────────────────────────────────
       let sendInFlight = false;
       let sendRetryAttempt = 0;
 
@@ -338,24 +329,6 @@ export function createBridgeSocketByteTransport(bridge: DesktopBridgeClient): So
           send(data) {
             if (disposed || remoteClosed || closeRequested) return;
             const entry = data instanceof Uint8Array ? new Uint8Array(data) : data;
-            // Coalesce consecutive terminal PTY stdin byte chunks waiting behind the in-flight head
-            // (index >= 1 when sendInFlight, index >= 0 otherwise) without ever merging JSON strings.
-            const minMergeIndex = sendInFlight ? 1 : 0;
-            if (
-              kind === "terminal"
-              && entry instanceof Uint8Array
-              && sendQueue.length > minMergeIndex
-            ) {
-              const tail = sendQueue[sendQueue.length - 1];
-              if (
-                tail instanceof Uint8Array
-                && tail.byteLength + entry.byteLength <= MAX_SOCKET_SEND_FRAME_BYTES
-              ) {
-                sendQueue[sendQueue.length - 1] = concatUint8Arrays(tail, entry);
-                pumpSendQueue();
-                return;
-              }
-            }
             sendQueue.push(entry);
             pumpSendQueue();
           },
@@ -979,12 +952,12 @@ export function createDesktopConnectionTransport(
     };
   };
 
-  const openSocket = async (
-    kind: "terminal" | "chat",
-    fields: Readonly<Record<string, string>>,
-  ): Promise<OpenedSocket> => {
+  const openSocket: ConnectionTransport["openSocket"] = async (kind, fields) => {
+    if ((kind as string) !== "chat") {
+      throw new DesktopSocketOpenError("refused", "unsupported_socket_kind");
+    }
     const buffered = createBufferedSocketForTransport();
-    const opened = await socketTransport.open(record.id, kind, fields, {
+    const opened = await socketTransport.open(record.id, "chat", fields, {
       onMessage(data, byteLength) {
         buffered.pushMessage(data, byteLength);
       },

@@ -391,8 +391,8 @@ describe("ConnectionSlot", () => {
         return res;
       };
 
-      const opened = await home.socket("terminal", { cli: "claude", role: "control" });
-      expect(opened.grant).toEqual({ role: "control", cli: "claude", generation: 1 });
+      const opened = await home.socket("chat", { objectiveId: "obj-1" });
+      expect(opened.grant).toEqual({ role: "control" });
       expect("ticket" in opened.grant).toBe(false);
       expect("ttlMs" in opened.grant).toBe(false);
 
@@ -947,14 +947,13 @@ describe("Conformance against @fleet-console/screen/testing reference doubles", 
     }
 
     // Success case: OpenedSocket { socket, grant } with readyState === 1 and no ticket/ttlMs.
-    const refOpened = await createFakeServerConnection().socket("terminal", { cli: "claude", role: "control" });
+    const refOpened = await createFakeServerConnection().socket("chat", { objectiveId: "obj-1" });
     const fake = createMemoryDesktopBridge();
     const { slot, dispose } = createConnectionSlot(fake.bridge);
     try {
-      const desktopOpened = await slot.home!.socket("terminal", { cli: "claude", role: "control" });
+      const desktopOpened = await slot.home!.socket("chat", { objectiveId: "obj-1" });
       expect(desktopOpened.socket.readyState).toBe(refOpened.socket.readyState);
       expect(desktopOpened.grant.role).toBe(refOpened.grant.role);
-      expect(desktopOpened.grant.cli).toBe(refOpened.grant.cli);
       expect("ticket" in desktopOpened.grant).toBe(false);
       expect("ttlMs" in desktopOpened.grant).toBe(false);
     } finally {

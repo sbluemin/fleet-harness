@@ -1,6 +1,6 @@
 # Browser platform automation
 
-Use this reference when agent-browser availability or the behavior under test depends on the host OS, CPU architecture, keyboard path, PTY, or renderer.
+Use this reference when agent-browser availability or the behavior under test depends on the host OS, CPU architecture, keyboard path, or renderer.
 
 ## Select the automation binary
 
@@ -9,7 +9,7 @@ Record these separately before testing:
 - test host OS and architecture;
 - agent-browser binary OS and architecture;
 - browser engine and headed/headless mode;
-- product layers actually exercised, such as Console, xterm.js, node-pty, ConPTY, and the child CLI.
+- product layers actually exercised, such as Console, browser DOM, WebSocket transport, and the child CLI.
 
 Prefer the official native agent-browser binary matching the host. If the package wrapper fails, preserve the error as environment evidence before applying a supported fallback.
 
@@ -49,9 +49,9 @@ Keep the binary in an owned temporary directory. After closing the owned browser
 
 ## Interpret the evidence correctly
 
-An x64 agent-browser running under Windows ARM64 emulation is a valid CDP automation client. It can exercise a real Windows Console, browser DOM, xterm.js, node-pty, ConPTY, and child CLI path. Its architecture does not establish the architecture of Chrome, Node.js, node-pty, or the child process; record those separately when they matter.
+An x64 agent-browser running under Windows ARM64 emulation is a valid CDP automation client. It can exercise a real Windows Console, browser DOM, WebSocket transport, and child CLI path. Its architecture does not establish the architecture of Chrome, Node.js, or the child process; record those separately when they matter.
 
-`press` and `keyboard` commands create CDP keyboard events, not physical scan-code input. They are valid evidence for browser event handling and downstream PTY behavior once the application receives the event. They do not prove:
+`press` and `keyboard` commands create CDP keyboard events, not physical scan-code input. They are valid evidence for browser event handling once the application receives the event. They do not prove:
 
 - physical keyboard layout or IME hardware behavior;
 - native menu accelerators or OS-level hotkeys;
@@ -59,6 +59,6 @@ An x64 agent-browser running under Windows ARM64 emulation is a valid CDP automa
 
 For a keyboard defect, report both the automated boundary and any remaining manual check. Example:
 
-> Windows ARM64 host; official win32-x64 agent-browser ran under Windows emulation. Headed CDP input exercised Console → xterm.js → node-pty/ConPTY → child CLI. Physical-keyboard scan-code behavior remains unverified.
+> Windows ARM64 host; official win32-x64 agent-browser ran under Windows emulation. Headed CDP input exercised Console → browser DOM → WebSocket → child CLI. Physical-keyboard scan-code behavior remains unverified.
 
 Never shorten this to “native Windows ARM64 agent-browser verification.”

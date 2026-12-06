@@ -106,7 +106,7 @@ Fleet root as a one-time carry-over source, never as the current write destinati
 shows only the Claude entries and it reads as though gateway models were unsupported. They
 are not. Add one first:
 
-Settings → **AI Gateway** (Terminal) → the provider's row in the gateway model section → choose
+Settings → **AI Gateway** → the provider's row in the gateway model section → choose
 the model in that row's combobox → the add-model action (use its current localized label). Launch the Objective afterwards and the
 entry appears, e.g. `Codex-GPT-6-Sol · From gateway`.
 
@@ -188,20 +188,6 @@ output and the transcript before the filter runs, so post-processing cannot rest
 secrecy boundary. The same holds for `console.lock`, `auth.json`, and other credential-bearing
 files: read only the keys you need with `node`/`jq`/`python3`, never `cat` or `sed`-mask them —
 BSD `sed` does not know `\s`, so such a mask can print a live token.
-
-## Typing into the standalone CLI
-
-Objectives have no terminal body, so the standalone CLI (toggled with Ctrl+Backquote) is the
-only terminal to type into. `ab type` and `ab fill` **do not reach xterm**. Only `press` does, one key at a time:
-
-```bash
-for k in "/" m o d e l; do ab --session fleet-console-e2e-20260807-strict press "$k" >/dev/null; done
-ab --session fleet-console-e2e-20260807-strict press Enter
-```
-
-The terminal renders to **canvas**, so `.xterm-rows` is empty and there is no DOM text to
-read. Screenshot to observe state. Click the `region "Terminal"` ref first; refs go stale
-after every rerender, so re-snapshot rather than reusing one across steps.
 
 ## Reading the capture
 

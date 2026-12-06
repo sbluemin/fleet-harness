@@ -142,18 +142,14 @@ describe("bridge/connections contract, validators, and containment", () => {
     expect(CONNECTIONS_BRIDGE_ACTIONS.rename.validate({ id: "remote-1", label: "bad\nlabel" })).toBeNull();
     expect(CONNECTIONS_BRIDGE_ACTIONS.rename.validate({ id: "remote-1", label: "   " })).toBeNull();
 
-    // socketOpen enforces Contract §7.2 field allowlist per kind (blocks injected channel/ticket).
+    // socketOpen accepts chat sockets only and enforces Contract §7.2 field allowlist (blocks injected channel/ticket).
     expect(
       CONNECTIONS_BRIDGE_ACTIONS.socketOpen.validate({
         id: "remote-1",
         kind: "terminal",
         fields: { cli: "claude", role: "viewer", colorScheme: "dark" },
       }),
-    ).toEqual({
-      id: "remote-1",
-      kind: "terminal",
-      fields: { cli: "claude", role: "viewer", colorScheme: "dark" },
-    });
+    ).toBeNull();
     expect(
       CONNECTIONS_BRIDGE_ACTIONS.socketOpen.validate({
         id: "remote-1",
@@ -175,7 +171,7 @@ describe("bridge/connections contract, validators, and containment", () => {
     expect(
       CONNECTIONS_BRIDGE_ACTIONS.socketOpen.validate({
         id: "remote-1",
-        kind: "terminal",
+        kind: "chat",
         fields: { ticket: "forged" },
       }),
     ).toBeNull();
