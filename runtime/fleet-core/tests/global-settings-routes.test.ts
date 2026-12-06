@@ -2,10 +2,10 @@ import type http from "node:http";
 
 import { describe, expect, it } from "vitest";
 
-import { createGlobalSettingsRouter, createSettingsDocumentRouter, sanitizeConsoleSettingsData } from "../features/settings/host/settings-domain.js";
+import { createGlobalSettingsRouter, createSettingsDocumentRouter, readExperimentSettings, sanitizeConsoleSettingsData } from "../features/settings/host/settings-domain.js";
 import type { ConsoleSettingsData, ConsoleGeneralSettings } from "../features/settings/host/settings-domain.js";
 import { DEFAULT_FONTS } from "@fleet-console/protocol/features/settings/shared/fonts";
-import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
+import { DEFAULT_EXPERIMENT_SETTINGS, resolveExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { COMPANION_APPEARANCE_INVALIDATED_HEADER } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { createTheWorldFeature } from "../features/the-world/host/index.js";
 import { THE_WORLD_METRICS_PATH } from "@fleet-console/protocol/features/the-world/shared/world-metrics-contract";
@@ -212,6 +212,37 @@ describe("global settings routes", () => {
     const invalid = createRouterHarness({ body: { experiments: { computerUseRemotePreview: "no" } } });
     await invalid.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
     expect(invalid.writes[0]?.status).toBe(400);
+  });
+
+  it("keeps TaskForce always enabled across missing defaults, legacy false on disk, and old-client false saves", async () => {
+    expect(DEFAULT_EXPERIMENT_SETTINGS.taskforce).toBe(true);
+    expect(resolveExperimentSettings(undefined).taskforce).toBe(true);
+    expect(resolveExperimentSettings({}).taskforce).toBe(true);
+    expect(resolveExperimentSettings({ taskforce: false }).taskforce).toBe(true);
+    expect(sanitizeConsoleSettingsData({ version: 1, general: { experiments: { taskforce: false } } }).general?.experiments?.taskforce).toBe(true);
+
+    const missing = createRouterHarness({});
+    expect(readExperimentSettings(missing.store).taskforce).toBe(true);
+    await missing.router({ req: jsonReq("GET"), res: res(), pathname: "/api/v1/settings/global" });
+    expect(missing.writes[0]?.body).toMatchObject({ experiments: { taskforce: true } });
+
+    const legacyDisk = createRouterHarness({
+      general: { experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, taskforce: false } },
+      body: { experiments: { taskforce: false } },
+    });
+    expect(readExperimentSettings(legacyDisk.store).taskforce).toBe(true);
+    await legacyDisk.router({ req: jsonReq("GET"), res: res(), pathname: "/api/v1/settings/global" });
+    expect(legacyDisk.writes[0]?.body).toMatchObject({ experiments: { taskforce: true } });
+
+    await legacyDisk.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
+    expect(legacyDisk.writes[1]?.status).toBe(200);
+    expect(legacyDisk.writes[1]?.body).toMatchObject({ state: { experiments: { taskforce: true } } });
+    expect(legacyDisk.currentGeneral()?.experiments?.taskforce).toBe(true);
+
+    const invalid = createRouterHarness({ body: { experiments: { taskforce: "no" } } });
+    await invalid.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
+    expect(invalid.writes[0]).toEqual({ status: 400, body: { error: "invalid_experiments" } });
+    expect(invalid.updateCalls).toBe(0);
   });
 
   it("keeps the objectives board experiment off by default and never resets it from a request that omits the key", async () => {

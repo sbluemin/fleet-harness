@@ -291,7 +291,7 @@ function decodeScan(scan: string, expected: string): { readonly resume: Readonly
   }
 }
 
-/** 실험 게이트 등 호스트가 닫은 TF 지원 — 명시 지정은 거절하고 all은 본인 결과를 살린다. */
+/** 호스트가 TF 저장소를 열지 않았을 때 — 명시 지정은 거절하고 all은 본인 결과를 살린다. */
 function taskforceClosed(error: unknown): boolean {
   return error instanceof Error && error.message === "taskforce_unavailable";
 }

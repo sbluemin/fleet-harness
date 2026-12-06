@@ -368,7 +368,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     const retainedMessages = findRetainedHumanMessages(runner.commodoreId, missing);
     const stillMissing = new Set([...missing].filter((id) => !retainedMessages.has(id)));
     // 보드 도구는 참여 검증된 구간의 TaskForce 사람 이미지도 브리핑으로 복사할 수 있다. 사령관 간 1:1 연락에는 열지 않는다.
-    const retainedTaskforce = options.allowTaskforce && stillMissing.size > 0 && tfEnabled() && deps.taskforce
+    const retainedTaskforce = options.allowTaskforce && stillMissing.size > 0 && deps.taskforce
       ? findCoveredTaskforcePersonImages(runner.commodoreId, stillMissing, deps.taskforce)
       : new Map<string, { readonly taskforceId: string; readonly seq: number }>();
     type SelectedAttachment =
@@ -416,7 +416,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       } else {
         const key = `${item.taskforceId}:${item.seq}:${item.id}`;
         if (taskforceImages.has(key)) continue;
-        if (!tfEnabled() || !deps.taskforce) throw unavailable();
+        if (!deps.taskforce) throw unavailable();
         const image = deps.taskforce.readImage(item.taskforceId, item.seq, item.id);
         if (!image) throw unavailable();
         taskforceImages.set(key, { id: item.id, mime: image.mime, bytes: image.bytes });
@@ -476,8 +476,6 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     return messages.map((message) => message.seq);
   };
   const settings = () => { try { return deps.experiments(); } catch { return DEFAULT_EXPERIMENT_SETTINGS; } };
-  /** TF 실험이 켜져 있는가 — 꺼져 있으면 TF 깨움·판단 블록·도구를 쉬고 데이터는 그대로 둔다. */
-  const tfEnabled = () => deps.taskforce !== undefined && settings().taskforce === true;
   const canRun = (commodoreId: string) => !deps.isDeleting?.(commodoreId) && settings().commodore && deps.store.read(commodoreId) !== null && deps.cwd(commodoreId) !== null && deps.board() !== null;
   const resolveLanguage = (commodoreId: string): "en" | "ko" => deps.store.read(commodoreId)?.language ?? deps.board()?.language?.(commodoreId) ?? "en";
   /** 실행 좌표 — Theater 좌표, 없으면 고정 기본값(Opus/High)을 로스터(`agent` 대상)에 대조한다. 턴마다 다시 푼다. */
@@ -525,7 +523,6 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     ...(deps.isolatedAgent ? { isolatedAgent: deps.isolatedAgent } : {}),
     board: deps.board,
     ...(deps.taskforce ? { taskforce: deps.taskforce } : {}),
-    tfEnabled,
     canRun,
     isIdle: isRunnerIdle,
     resolveCoordinates: async (commodoreId) => {
@@ -779,30 +776,9 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       ...(deps.gatewayTools ? { gatewayTools: deps.gatewayTools } : {}),
       onOpenUIFeedback: (note) => { runner.openUIFeedback = note ?? undefined; },
       ...(deps.plugins ? { plugins: () => deps.plugins!(deps.store.read(runner.commodoreId)?.plugins ?? []) } : {}),
-      // 실험 상태는 세션을 연 뒤에도 바뀐다 — 도구 실행 때마다 확인해, 켠 뒤에는 열린 세션도 말할 수 있고 끈 뒤에는 막힌다.
-      // 읽기는 말하기와 같은 문이다: 켜져 있을 때만 참여한 구간의 원장을 본다.
       ...(deps.proposals ? { proposals: deps.proposals(runner.commodoreId) } : {}),
       requestMemoryConsolidation: () => consolidator.requestManual(runner.commodoreId),
-      ...(deps.taskforce ? {
-        taskforce: {
-          append: (...args: Parameters<TaskforceStore["append"]>) => {
-            if (!tfEnabled()) throw new Error("taskforce_unavailable");
-            return deps.taskforce!.append(...args);
-          },
-          list: (...args: Parameters<TaskforceStore["list"]>) => {
-            if (!tfEnabled()) throw new Error("taskforce_unavailable");
-            return deps.taskforce!.list(...args);
-          },
-          read: (...args: Parameters<TaskforceStore["read"]>) => {
-            if (!tfEnabled()) throw new Error("taskforce_unavailable");
-            return deps.taskforce!.read(...args);
-          },
-          readLedger: (...args: Parameters<TaskforceStore["readLedger"]>) => {
-            if (!tfEnabled()) throw new Error("taskforce_unavailable");
-            return deps.taskforce!.readLedger(...args);
-          },
-        },
-      } : {}),
+      ...(deps.taskforce ? { taskforce: deps.taskforce } : {}),
       objective: (objectiveId) => { const objective = deps.board()?.objective(runner.commodoreId, objectiveId); return objective && !objective.removed ? objective : null; },
       onLive: (live) => deps.emit({ op: "live", commodoreId: runner.commodoreId, theaterIds: deps.theaterIds(runner.commodoreId), live }),
       onStep: (step) => {
@@ -970,8 +946,8 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
 
   /** 속한 TF — 판단 블록과 재기동 재실음의 범위다. */
   const memberTaskforces = (commodoreId: string): readonly { readonly id: string; readonly name: string; readonly topic: string; readonly members: readonly string[] }[] => {
-    if (!tfEnabled()) return [];
-    try { return deps.taskforce!.list().filter((tf) => tf.members.includes(commodoreId)); }
+    if (!deps.taskforce) return [];
+    try { return deps.taskforce.list().filter((tf) => tf.members.includes(commodoreId)); }
     catch { return []; }
   };
 
@@ -1074,7 +1050,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     const tfTakeSeqs = new Map<string, number[]>();
     const tfJudgedSeqs = new Map<string, number[]>();
     const tfContextSeqs = new Map<string, number[]>();
-    const taskforce = tfEnabled() ? deps.taskforce : undefined;
+    const taskforce = deps.taskforce;
     if (taskforce) {
       for (const tf of memberTaskforces(commodoreId)) {
         let state: TaskforceState | null = null;
@@ -1177,7 +1153,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         const history: string[] = [];
         const historySeqs: number[] = [];
         // 새 세션만 TF별 최근 20항목 중 나에게 온 말과 그 replyTo만 턴 전체 8,000자 안에 싣는다. 오래된 쪽부터 버리고 경계 항목을 자른다.
-        // 블록이 있을 때만 돈다 — 실험이 꺼져 있으면 블록이 비어 여기는 닿지 않는다.
+        // 블록이 있을 때만 돈다 — TaskForce 저장소가 없거나 속한 TF가 없으면 블록이 비어 여기는 닿지 않는다.
         if (freshSession && deps.taskforce) try {
           const page = deps.taskforce.readLedger(id, { limit: 20, before: watermark + 1 });
           const bySeq = new Map(page.entries.map((entry) => [entry.seq, entry]));

@@ -38,7 +38,7 @@ export const PROFILES = {
   // One commodore per ADVANCED_STATES entry, no theater.
   advanced: { commodores: ADVANCED_STATES.length, theaters: 0, objectives: 0, advanced: true },
   inbox: { commodores: 1, theaters: 1, objectives: 0, inbox: true },
-  // Owned-slot taskforce experiment on (other experiment fields kept as read), two commodores, one taskforce. No theater. Needs the owned fake agent (same --fake-claude-dir gate); creation wakes members.
+  // Two commodores, one taskforce, no theater. Creation wakes members, so the owned fake agent is required.
   taskforce: { commodores: 2, theaters: 0, objectives: 0, taskforce: true },
   // Fixed shape: 1 commodore, 1 theater, commenced objectives with synthetic commander and member turns (ledger.mjs). No count overrides.
   ledger: { commodores: 1, theaters: 1, objectives: 0, ledger: true },

@@ -22,7 +22,7 @@ For long-group measurements, stop the owned Console after seeding `ledger`, run 
 | `details` | `activity` (1 objective by default), with brief, criteria, mission records, sealed results and shared files on its commenced objective; excludes actor-rewritten mission-resume records. |
 | `advanced` | 3 commodores, no theater: auto memory and base system prompt requested on/off/unset (no saved override; product defaults apply). Running Console: on/off only (`--commodores 2`). `commodores[].advanced` separates requested, stored and effective values at seed time. |
 | `inbox` | 1 commodore, 1 theater, three objectives handed to the person (one criteria proposal, one review, one open follow-up) and one open commodore question. No sidebar section and no transcript turns. |
-| `taskforce` | Fixed counts: 2 commodores, 1 taskforce, no theaters or objectives. Enables `taskforce` in the owned slot; other experiments unchanged. Needs the owned fake agent. |
+| `taskforce` | Fixed counts: 2 commodores, 1 taskforce, no theaters or objectives. Does not change experiment settings. Needs the owned fake agent. |
 | `ledger` | Fixed: 1 commodore, 1 theater, commenced objectives whose commanders and members each have several synthetic turns. No count overrides. Needs the owned fake agent and `--claude-config-dir` (the isolated-env `claude` directory, not the console data dir). |
 
 Counts override with the flags, except profiles whose row says the counts are fixed (`taskforce`, `ledger`). Put Theater folders outside every repository as [setup.md](setup.md) requires. Pass an absolute `--root` there if the default (`<os tmpdir>/seed-theaters/<slot hash>`) is inside a checkout, as it is under the isolated wrapper. Remove the folders with the run.

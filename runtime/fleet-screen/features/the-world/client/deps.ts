@@ -130,8 +130,6 @@ export interface TheWorldBridgeDeps {
     readonly initialTopic?: string | undefined;
     readonly onCreated?: ((taskforceId: string) => void) | undefined;
   }) => void) | undefined;
-  readonly openTaskforceSettings?: (() => void) | undefined;
-  readonly isTaskforceEnabled?: (() => boolean) | undefined;
   readonly syncSelectedCommodoreInConsole?: ((commodoreId: string) => void) | undefined;
   readonly useWorldCommandBoardCounts?: (() => WorldCommandBoardSummary) | undefined;
   readonly openCommandBoardInConsole?: ((commodoreId?: string) => void) | undefined;

@@ -13,7 +13,7 @@ import { useFeatureRegistry } from "../../integration/feature-registry.js";
 import { getViewedTheaterId, useViewedCommodoreId } from "../../integration/viewed-theater.js";
 import { requestCommodoreCreate } from "../../../../../features/commodore/client/commodore-create-modal.js";
 import { openTaskforce, requestTaskforceCreate, TaskforceStack } from "../../../../../features/commodore/client/taskforce/taskforce.js";
-import { useTaskforceExperiment, useTaskforces } from "../../../../../features/commodore/client/taskforce/state.js";
+import { useTaskforces } from "../../../../../features/commodore/client/taskforce/state.js";
 import type { TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { taskforceT } from "../../../../../features/commodore/client/taskforce/i18n.js";
 import { openCommodoreConversation } from "../../../../../features/commodore/client/commodore-conversation.js";
@@ -206,14 +206,13 @@ export function ObjectiveSearch({
     [state.objectiveRecordSearchOpen, ownedTheaters, theaterSections, language, desktopView, sectionVersion], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const taskforces = useTaskforces();
-  const taskforceExperiment = useTaskforceExperiment();
-  const taskforceRows = useMemo(() => !taskforceExperiment.enabled ? [] : taskforces
+  const taskforceRows = useMemo(() => taskforces
     .flatMap((taskforce) => {
       const match = text.trim() ? fuzzyMatchPaletteLabel(taskforce.name, text) : { exactTokens: 0, score: 0 };
       return match ? [{ taskforce, match, key: `taskforce:${taskforce.id}` }] : [];
     })
     .sort((left, right) => right.match.exactTokens - left.match.exactTokens || right.match.score - left.match.score),
-  [taskforces, taskforceExperiment.enabled, text]);
+  [taskforces, text]);
   // 이동 모드 주 목록의 렌더 순서 — 선택·키보드·스크롤이 모두 이 배열의 index를 쓴다.
   const primaryRows = useMemo<readonly PrimaryRow[]>(
     () => [...commodoreGroups.flatMap((group) => group.rows.map((row): PrimaryRow => {

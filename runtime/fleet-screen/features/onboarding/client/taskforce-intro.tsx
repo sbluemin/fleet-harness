@@ -4,18 +4,16 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 import { makeGlanceKit, readGlancePalette, type GlanceKit, type GlancePalette } from "@fleet-console/ui/glance-kit";
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
+import { requestTaskforceCreate } from "../../commodore/client/taskforce/taskforce.js";
 import { useGlobalSettingsStore } from "../../settings/client/global-settings-store.js";
-import { openSettingsSurface } from "../../settings/client/settings-door.js";
-import { requestTaskforceRowHighlight } from "../../settings/client/taskforce-highlight.js";
 import type { FeatureCardContentProps, FeatureCardLinkProps } from "./feature-cards.js";
 import "./taskforce-intro.css";
 
-// 태스크포스 소개 카드의 문구 — 승인 시안 v2의 문구표 그대로다. 본문의 굵은 두 대목은
-// 문장 순서가 언어마다 달라 통째로 번역하지 않고 다섯 조각으로 나눠 잇는다.
+// 태스크포스 소개 카드의 문구 — 승인 시안 v2의 문구표에서 정식 기능 승격에 맞춰 실험 안내를 걷어냈다.
+// 본문의 굵은 두 대목은 문장 순서가 언어마다 달라 통째로 번역하지 않고 다섯 조각으로 나눠 잇는다.
 
-export interface TaskforceIntroCopy {
+interface TaskforceIntroCopy {
   readonly eyebrow: string;
-  readonly badge: string;
   readonly title: string;
   readonly bodyPre: string;
   readonly bodyEm1: string;
@@ -25,7 +23,7 @@ export interface TaskforceIntroCopy {
   readonly link: string;
 }
 
-export interface TaskforceIntroCanvasCopy {
+interface TaskforceIntroCanvasCopy {
   readonly topic: string;
   readonly goal: string;
   readonly a: string;
@@ -39,29 +37,27 @@ export interface TaskforceIntroCanvasCopy {
 
 const copyKo: TaskforceIntroCopy = {
   eyebrow: "새 기능",
-  badge: "실험 기능",
   title: "태스크포스: 사령관 여럿이 함께 판단하고 목표를 세워요",
   bodyPre: "사령관 2명 이상이 한 주제를 두고 ",
   bodyEm1: "함께 판단하고",
   bodyMid: ", 그 판단으로 ",
   bodyEm2: "목표를 세워 진행",
-  bodyPost: "까지 이어 가요. 실험 기능이라 기본으로 꺼져 있어요.",
-  link: "설정에서 켜기",
+  bodyPost: "까지 이어 가요.",
+  link: "태스크포스 만들기",
 };
 
 const copyEn: TaskforceIntroCopy = {
   eyebrow: "New",
-  badge: "Experimental",
   title: "TaskForce: Commodores judge together and set the objective",
   bodyPre: "Two or more Commodores ",
   bodyEm1: "judge one topic together",
   bodyMid: ", then turn that judgment into ",
   bodyEm2: "an objective",
-  bodyPost: " and carry it forward. It is experimental and off by default.",
-  link: "Turn on in Settings",
+  bodyPost: " and carry it forward.",
+  link: "Create TaskForce",
 };
 
-export function taskforceIntroCopy(locale: ConsoleLocale): TaskforceIntroCopy {
+function taskforceIntroCopy(locale: ConsoleLocale): TaskforceIntroCopy {
   return locale === "ko" ? copyKo : copyEn;
 }
 
@@ -89,15 +85,15 @@ const canvasEn: TaskforceIntroCanvasCopy = {
   step3: "③ Set the objective and proceed",
 };
 
-export function taskforceIntroCanvas(locale: ConsoleLocale): TaskforceIntroCanvasCopy {
+function taskforceIntroCanvas(locale: ConsoleLocale): TaskforceIntroCanvasCopy {
   return locale === "ko" ? canvasKo : canvasEn;
 }
 
 /** 모션 감소 때 그리는 정지 프레임 — 세 단계가 모두 보이는 시각(초)이다. */
-export const TASKFORCE_INTRO_REST = 12;
+const TASKFORCE_INTRO_REST = 12;
 
 /** 모션 한 바퀴 — 시안 v2와 같은 15초다. */
-export const TASKFORCE_INTRO_LOOP_S = 15;
+const TASKFORCE_INTRO_LOOP_S = 15;
 
 // 승인 시안 v2의 drawTaskforce를 Console로 옮긴 것이다 — 모이기·판단은 '플릿 한눈에 보기'의
 // 태스크포스 장면에서 출발하고, 끝에 목표 수립·진행 단계가 더해졌다. 그리는 도구는 glance의
@@ -116,7 +112,7 @@ const ellPoint = (cx: number, cy: number, rx: number, ry: number, ang: number): 
   cy + ry * Math.sin(ang),
 ];
 
-export function drawTaskforceIntro(
+function drawTaskforceIntro(
   k: GlanceKit,
   c: GlancePalette,
   t: number,
@@ -235,8 +231,8 @@ export function drawTaskforceIntro(
   k.text(L.step3, 22, 64, stepStyle(3, s3));
 }
 
-// 승인 시안 v2의 신규 기능 카드 — 실험 기능을 켜지 않은 기존 사용자에게 데스크톱 콘솔 시작 시
-// 한 번 뜬다(노출 조건은 feature-cards.tsx의 목록 항목). 모션 무대(640×300)와 색(--aurora·--positive·
+// 신규 기능 카드 — 아직 보지 않은 기존 사용자에게 데스크톱 콘솔 시작 시 한 번 뜬다
+// (노출 조건은 feature-cards.tsx의 목록 항목). 모션 무대(640×300)와 색(--aurora·--positive·
 // --text-*·--hairline-strong·--dialog-face)은 시안 그대로고, 그리는 도구는 '플릿 한눈에 보기'의 키트·팔레트를 공유한다.
 
 const INTRO_STAGE_WIDTH = 640;
@@ -308,7 +304,6 @@ export function TaskforceIntroCard({ titleId }: FeatureCardContentProps): React.
     <>
       <div className="tfi-head">
         <span className="tfi-eyebrow">{copy.eyebrow}</span>
-        <span className="tfi-chip">{copy.badge}</span>
       </div>
       <h2 id={titleId} className="tfi-title">{copy.title}</h2>
       <div ref={stageRef} className="tfi-stage">
@@ -325,16 +320,15 @@ export function TaskforceIntroCard({ titleId }: FeatureCardContentProps): React.
   );
 }
 
-/** 카드 아래 줄 왼쪽의 '설정에서 켜기' — 카드를 닫고 실험 기능 행을 짚어 준다. 다시보기에서도 그대로 선다. */
+/** 카드 아래 줄 왼쪽의 '태스크포스 만들기' — 카드를 닫고 태스크포스 생성 모달을 연다. */
 export function TaskforceIntroLink({ onLeave }: FeatureCardLinkProps): React.JSX.Element {
   const copy = taskforceIntroCopy(useConsoleLocale());
-  const goSettings = (): void => {
+  const goCreate = (): void => {
     onLeave();
-    openSettingsSurface("experiments");
-    requestTaskforceRowHighlight();
+    requestTaskforceCreate();
   };
   return (
-    <button type="button" className="tfi-link" onClick={goSettings}>
+    <button type="button" className="tfi-link" onClick={goCreate}>
       {copy.link} <span aria-hidden="true">→</span>
     </button>
   );

@@ -110,8 +110,8 @@ const scenesKo: readonly FleetGlanceSceneCopy[] = [
   {
     chapter: "플릿의 구조",
     title: "태스크포스는 사령관 여럿이 주제 하나에 모여요",
-    body: "사령관 2명 이상이 한 주제를 두고 함께 이야기하는 그룹 대화예요. 각 사령관에게는 마지막으로 읽은 뒤에 나온 새 발언만 전해져요. 설정 › 실험 기능에서 켜요.",
-    tags: ["사령관 2~N", "주제 하나", "새 발언만 전달", "실험 기능"],
+    body: "사령관 2명 이상이 한 주제를 두고 함께 이야기하는 그룹 대화예요. 각 사령관에게는 마지막으로 읽은 뒤에 나온 새 발언만 전해져요.",
+    tags: ["사령관 2~N", "주제 하나", "새 발언만 전달"],
     rest: 5,
     canvas: {
       topic: "주제 하나",
@@ -120,7 +120,6 @@ const scenesKo: readonly FleetGlanceSceneCopy[] = [
       c: "사령관 C",
       d: "사령관 D",
       note: "새로 나온 말만 서로에게 전해져요",
-      lab: "실험 기능",
     },
   },
   {
@@ -291,8 +290,8 @@ const scenesEn: readonly FleetGlanceSceneCopy[] = [
   {
     chapter: "How Fleet is organized",
     title: "A TaskForce gathers several commodores around one topic",
-    body: "A group conversation where two or more commodores talk through a single topic. Each commodore only receives the utterances that arrived after their last read. Turn it on in Settings › Experimental.",
-    tags: ["Commodores ×2–N", "One topic", "Only new utterances", "Experimental"],
+    body: "A group conversation where two or more commodores talk through a single topic. Each commodore only receives the utterances that arrived after their last read.",
+    tags: ["Commodores ×2–N", "One topic", "Only new utterances"],
     rest: 5,
     canvas: {
       topic: "One topic",
@@ -301,7 +300,6 @@ const scenesEn: readonly FleetGlanceSceneCopy[] = [
       c: "Commodore C",
       d: "Commodore D",
       note: "Only new utterances travel between them",
-      lab: "Experimental",
     },
   },
   {

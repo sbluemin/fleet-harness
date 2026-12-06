@@ -532,7 +532,6 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
         return toggleCommandBoard();
       },
       openTaskforce: () => {
-        if (getGlobalSettingsStoreState().state?.experiments.taskforce !== true) return false;
         if (!objectiveRecordsViewVisibleRef.current) navigate("/objectives");
         requestTaskforceCreate();
         return true;

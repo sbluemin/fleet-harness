@@ -6,7 +6,6 @@ import { ConsoleSectionHead, useConsoleSections, type ConsoleSections } from "..
 type SideBarFace =
   | { readonly kind: "commodore"; readonly id: string; readonly section: SidebarCommodore }
   | { readonly kind: "taskforce"; readonly id: string; readonly row: TaskforceSummary };
-const EMPTY_TASKFORCE_SUMMARIES: readonly TaskforceSummary[] = [];
 export { theaterInitials } from "./theater-initials.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
@@ -23,7 +22,7 @@ import type { ObjectiveRuntimeState } from "../../../execution/shared/client-con
 
 import { useT, useConsoleLocale } from "../../../../core/client/src/i18n/index.js";
 import { requestTaskforceCreate, requestTaskforceDelete, TASKFORCE_SURFACE_ID, TaskforceRowMenu, TaskforceStack, openTaskforce } from "../../../commodore/client/taskforce/taskforce.js";
-import { loadTaskforce, readTaskforce, useTaskforceExperiment, useTaskforces } from "../../../commodore/client/taskforce/state.js";
+import { loadTaskforce, readTaskforce, useTaskforces } from "../../../commodore/client/taskforce/state.js";
 import type { TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { taskforceT } from "../../../commodore/client/taskforce/i18n.js";
 import type { ObjectiveRecord } from "../../../../core/client/src/integration/types.js";
@@ -338,11 +337,8 @@ export function ObjectiveRecordsSideBar({
     frame = requestAnimationFrame(() => { attempt(); });
     return () => cancelAnimationFrame(frame);
   }, [arrival, commodoresLoaded]);
-  const taskforceExperiment = useTaskforceExperiment();
   const tfStanding = taskforceT(useConsoleLocale());
-  const allTaskforces = useTaskforces();
-  // 실험이 꺼져 있으면 TF 행을 그리지 않는다 — 순서·소속 저장은 그대로 두어 다시 켜면 돌아온다.
-  const tfSummaries = taskforceExperiment.enabled ? allTaskforces : EMPTY_TASKFORCE_SUMMARIES;
+  const tfSummaries = useTaskforces();
   const sidebarOrder = useSidebarOrder();
   useEffect(() => {
     for (const row of tfSummaries) {
@@ -773,10 +769,10 @@ export function ObjectiveRecordsSideBar({
           <span className="theater-menu-label">{t("sidebar.commodore.settings")}</span>
         </button>
         <div className="theater-menu-divider" aria-hidden="true" />
-        {taskforceExperiment.enabled ? <button type="button" role="menuitem" className="theater-menu-item" onClick={() => { onClose(); requestTaskforceCreate(row.commodoreId); }}>
+        <button type="button" role="menuitem" className="theater-menu-item" onClick={() => { onClose(); requestTaskforceCreate(row.commodoreId); }}>
           <span className="theater-menu-check" aria-hidden="true"><TaskforceIcon /></span>
           <span className="theater-menu-label">{tfStanding("taskforce.fromCommodore")}</span>
-        </button> : null}
+        </button>
         <button type="button" role="menuitem" className="theater-menu-item" onClick={() => { onClose(); openTheaterBrowser(row.commodoreId); }}>
           <span className="theater-menu-check" aria-hidden="true"><FolderIcon /></span>
           <span className="theater-menu-label">{t("sidebar.commodore.addTheater")}</span>
@@ -1167,7 +1163,6 @@ function SideBarStarter({ compact }: { readonly compact: boolean }) {
 function TheaterActionsMenu({ sections, theater, anchor, atCursor = false, onDeleteCommodore, onAddTheater, onEditSettings, onClose }: TheaterActionsMenuProps) {
   const t = useT();
   const tf = taskforceT(useConsoleLocale());
-  const { enabled: taskforceEnabled } = useTaskforceExperiment();
   const layerId = usePopupLayerId();
   const popup = usePopupLayer();
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -1235,10 +1230,10 @@ function TheaterActionsMenu({ sections, theater, anchor, atCursor = false, onDel
             <span className="theater-menu-label">{t("sidebar.commodore.settings")}</span>
           </button>
           <div className="theater-menu-divider" aria-hidden="true" />
-          {taskforceEnabled ? <button type="button" role="menuitem" className="theater-menu-item" onClick={() => { onClose(); requestTaskforceCreate(theater.id); }}>
+          <button type="button" role="menuitem" className="theater-menu-item" onClick={() => { onClose(); requestTaskforceCreate(theater.id); }}>
             <span className="theater-menu-check" aria-hidden="true"><TaskforceIcon /></span>
             <span className="theater-menu-label">{tf("taskforce.fromCommodore")}</span>
-          </button> : null}
+          </button>
           <button type="button" role="menuitem" className="theater-menu-item" onClick={onAddTheater}>
             <span className="theater-menu-check" aria-hidden="true"><FolderIcon /></span>
             <span className="theater-menu-label">{t("sidebar.commodore.addTheater")}</span>
