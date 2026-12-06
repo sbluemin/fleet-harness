@@ -1,3 +1,4 @@
+import "@fleet-console/screen/theme.css";
 import "./companion-overlay.css";
 
 import {

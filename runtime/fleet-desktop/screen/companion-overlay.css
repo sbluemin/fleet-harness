@@ -5,6 +5,8 @@
   box-sizing: border-box;
 }
 
+:root,
+:root[data-theme],
 html,
 body,
 #app {

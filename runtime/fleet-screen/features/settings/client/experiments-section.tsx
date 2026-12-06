@@ -9,12 +9,14 @@ import type { ConsoleExperimentSettings } from "@fleet-console/protocol/features
 
 import { ComputerUseRow } from "./computer-use-row.js";
 import { setGlobalSettingsField } from "./global-settings-store.js";
+import { Select } from "./mobile-host.js";
 import "./settings-mobile.css";
 import { MobileIcon } from "../../../core/client/src/chrome/mobile/mobile-icons.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import { useT } from "../../../core/client/src/i18n/index.js";
 import { SettingsHelp } from "../../../core/client/src/chrome/components/settings-help.js";
 import type { GlobalSettingsState } from "../../../core/client/src/integration/types.js";
+import { usesAppleCommandKey } from "../../../core/client/src/runtime/keyboard-convention.js";
 import { useOptionalActiveServerStore, useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
 import type { DesktopCompanionControls } from "../../../slots/index.js";
 
@@ -66,8 +68,7 @@ const COMPANION_SHORTCUT_PRESETS: readonly string[] = [
 ];
 
 function formatCompanionShortcutLabel(accelerator: string): string {
-  const isMac = typeof navigator !== "undefined" && /mac/i.test(navigator.platform || navigator.userAgent);
-  if (!isMac) return accelerator.replace(/CommandOrControl/g, "Ctrl");
+  if (!usesAppleCommandKey()) return accelerator.replace(/CommandOrControl/g, "Ctrl");
   return accelerator
     .replace(/CommandOrControl/g, "⌘")
     .replace(/Command/g, "⌘")
@@ -146,21 +147,19 @@ function DesktopCompanionRow({
             ) : null}
           </div>
           <div className="experiments-row-controls" style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <select
-              className="settings-select"
-              aria-label={t("settings.desktopCompanion.shortcutTitle")}
+            <Select
+              compact
+              label={t("settings.desktopCompanion.shortcutTitle")}
               value={shortcut.accelerator}
               disabled={saving || !shortcut.enabled}
-              onChange={(event) => {
-                companion.setShortcut?.({ accelerator: event.target.value });
+              options={presetOptions.map((accel) => ({
+                value: accel,
+                label: formatCompanionShortcutLabel(accel),
+              }))}
+              onChange={(nextAccelerator) => {
+                companion.setShortcut?.({ accelerator: nextAccelerator });
               }}
-            >
-              {presetOptions.map((accel) => (
-                <option key={accel} value={accel}>
-                  {formatCompanionShortcutLabel(accel)}
-                </option>
-              ))}
-            </select>
+            />
             <SettingsToggle
               checked={shortcut.enabled}
               busy={false}
