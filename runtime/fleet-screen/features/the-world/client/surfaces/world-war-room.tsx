@@ -57,7 +57,7 @@ export interface WorldWarRoomProps {
 type WarRoomSortMode = "tier" | "activity";
 type WarRoomTopTab = WorldWarRoomTab;
 type WarRoomViewMode = "villages" | "districts";
-type WarRoomDistrictScope = "all" | "shared";
+type WarRoomDistrictScope = "all" | "shared" | "dirty";
 type WarRoomCommodoreFilter = "all" | "attention" | "working";
 
 interface RankedVillage {
@@ -314,16 +314,24 @@ export const WorldWarRoom = memo(function WorldWarRoom({
     && effectiveTargetIds.length === activeCommodoreIds.length
     && activeCommodoreIds.every((id) => effectiveTargetSet.has(id));
 
-  const scopedAtlasTheaters = useMemo(
-    () => (districtScope === "shared" ? theaterSummary.sharedTheaters : theaterSummary.uniqueTheaters),
-    [districtScope, theaterSummary.sharedTheaters, theaterSummary.uniqueTheaters],
-  );
+  const scopedAtlasTheaters = useMemo(() => {
+    if (districtScope === "shared") return theaterSummary.sharedTheaters;
+    if (districtScope === "dirty") {
+      return theaterSummary.uniqueTheaters.filter(
+        (entry) => entry.git?.state === "git" && entry.git.dirtyCount > 0,
+      );
+    }
+    return theaterSummary.uniqueTheaters;
+  }, [districtScope, theaterSummary.sharedTheaters, theaterSummary.uniqueTheaters]);
   const normalizedAtlasQuery = atlasQuery.trim().toLowerCase();
   const visibleAtlasTheaters = useMemo(() => {
     if (!normalizedAtlasQuery) return scopedAtlasTheaters;
     return scopedAtlasTheaters.filter(
       (entry) =>
         entry.label.toLowerCase().includes(normalizedAtlasQuery)
+        || (entry.git?.state === "git"
+          && Boolean(entry.git.branch)
+          && entry.git.branch!.toLowerCase().includes(normalizedAtlasQuery))
         || entry.owners.some((o) => o.commodoreName.toLowerCase().includes(normalizedAtlasQuery)),
     );
   }, [normalizedAtlasQuery, scopedAtlasTheaters]);
@@ -722,22 +730,24 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                       </button>
                     ) : null}
                   </div>
-                  {theaterSummary.sharedTheaterCount > 0 ? (
-                    <div className="the-world-wr-sort" role="group" aria-label={t("theWorld.warRoom.districtAtlasHeading")}>
-                      <button
-                        type="button"
-                        className={`the-world-wr-sort-btn${districtScope === "all" ? " is-active" : ""}`}
-                        aria-pressed={districtScope === "all"}
-                        onClick={() => {
-                          playDistrictHover();
-                          setDistrictScope("all");
-                        }}
-                      >
-                        {t("theWorld.warRoom.districtAtlasAll", { count: theaterSummary.uniqueDistrictCount })}
-                      </button>
+                  <div className="the-world-wr-sort" role="group" aria-label={t("theWorld.warRoom.districtAtlasHeading")}>
+                    <button
+                      type="button"
+                      className={`the-world-wr-sort-btn${districtScope === "all" ? " is-active" : ""}`}
+                      data-warroom-atlas-filter="all"
+                      aria-pressed={districtScope === "all"}
+                      onClick={() => {
+                        playDistrictHover();
+                        setDistrictScope("all");
+                      }}
+                    >
+                      {t("theWorld.warRoom.districtAtlasAll", { count: theaterSummary.uniqueDistrictCount })}
+                    </button>
+                    {theaterSummary.sharedTheaterCount > 0 ? (
                       <button
                         type="button"
                         className={`the-world-wr-sort-btn${districtScope === "shared" ? " is-active" : ""}`}
+                        data-warroom-atlas-filter="shared"
                         aria-pressed={districtScope === "shared"}
                         onClick={() => {
                           playDistrictHover();
@@ -746,8 +756,21 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                       >
                         {t("theWorld.warRoom.districtAtlasSharedOnly", { count: theaterSummary.sharedTheaterCount })}
                       </button>
-                    </div>
-                  ) : null}
+                    ) : null}
+                    <button
+                      type="button"
+                      className={`the-world-wr-sort-btn${districtScope === "dirty" ? " is-active" : ""}${theaterSummary.dirtyTheaterCount > 0 ? " is-has-dirty" : ""}`}
+                      data-warroom-atlas-filter="dirty"
+                      data-dirty-count={theaterSummary.dirtyTheaterCount}
+                      aria-pressed={districtScope === "dirty"}
+                      onClick={() => {
+                        playDistrictHover();
+                        setDistrictScope("dirty");
+                      }}
+                    >
+                      {t("theWorld.warRoom.districtAtlasDirtyOnly", { count: theaterSummary.dirtyTheaterCount })}
+                    </button>
+                  </div>
                 </div>
               ) : null}
             </div>
@@ -842,7 +865,9 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                   <span>
                     {normalizedAtlasQuery.length > 0
                       ? t("theWorld.warRoom.districtAtlasSearchEmpty", { query: atlasQuery.trim() })
-                      : t("theWorld.fastTravel.districtAtlasEmpty")}
+                      : districtScope === "dirty"
+                        ? t("theWorld.warRoom.districtAtlasDirtyEmpty")
+                        : t("theWorld.fastTravel.districtAtlasEmpty")}
                   </span>
                 </div>
               ) : (
@@ -870,12 +895,19 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                         ? [t("theWorld.warRoom.entriesCount", { count: entry.totalEntries.toLocaleString() })]
                         : []),
                     ];
+                    const gitPulse = entry.git?.state === "git" ? entry.git : null;
+                    const gitBranchDisplay = gitPulse
+                      ? (gitPulse.detached
+                        ? (gitPulse.branch ? `HEAD · ${gitPulse.branch}` : "HEAD")
+                        : (gitPulse.branch ?? "HEAD"))
+                      : null;
                     return (
                       <div
                         key={entry.theaterId}
                         className="the-world-wr-atlas-row"
                         data-tone={entry.tone}
                         data-warroom-theater-id={entry.theaterId}
+                        data-warroom-theater-dirty={gitPulse ? gitPulse.dirtyCount : undefined}
                       >
                         <div className="the-world-wr-atlas-main">
                           <button
@@ -905,6 +937,32 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                                     {t("theWorld.fastTravel.soloBadge")}
                                   </span>
                                 )}
+                                {gitPulse && gitBranchDisplay ? (
+                                  <span className="the-world-wr-atlas-git-badges" data-warroom-git-pulse="git">
+                                    <span
+                                      className={`the-world-wr-git-pill is-branch${gitPulse.detached ? " is-detached" : ""}`}
+                                      title={gitBranchDisplay}
+                                    >
+                                      {gitBranchDisplay}
+                                    </span>
+                                    {gitPulse.dirtyCount > 0 ? (
+                                      <span
+                                        className="the-world-wr-git-pill is-dirty"
+                                        data-warroom-git-dirty={gitPulse.dirtyCount}
+                                      >
+                                        {t("theWorld.warRoom.districtAtlasDirtyBadge", { count: gitPulse.dirtyCount })}
+                                      </span>
+                                    ) : null}
+                                    {gitPulse.worktreeCount > 0 ? (
+                                      <span
+                                        className="the-world-wr-git-pill is-worktree"
+                                        data-warroom-git-worktrees={gitPulse.worktreeCount}
+                                      >
+                                        {t("theWorld.warRoom.districtAtlasWorktreeBadge", { count: gitPulse.worktreeCount })}
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                ) : null}
                               </span>
                               {metaParts.length > 0 ? (
                                 <span className="the-world-wr-rank-meta">{metaParts.join(" · ")}</span>

@@ -3547,6 +3547,26 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     requestChatMention(actorId);
   }, [deps]);
 
+  const handleInspectDistrictGit = useCallback((actorId: string, district: WorldDistrictSpec) => {
+    const git = district.git;
+    if (!git || git.state !== "git") return;
+    const tNow = getWorldT(deps.commodore.language());
+    const branchLabel = git.detached
+      ? (git.branch ? `HEAD · ${git.branch}` : "HEAD")
+      : (git.branch ?? "HEAD");
+    const prompt = git.dirtyCount > 0
+      ? tNow("theWorld.district.gitInspectPromptDirty", {
+          district: district.label,
+          branch: branchLabel,
+          count: git.dirtyCount,
+        })
+      : tNow("theWorld.district.gitInspectPromptClean", {
+          district: district.label,
+          branch: branchLabel,
+        });
+    requestChatMention(actorId, prompt, { appendDraft: true });
+  }, [deps]);
+
   const handleSelectDistrictFromInspector = useCallback((district: WorldDistrictSpec) => {
     selectDistrict(district.id);
   }, []);
@@ -6155,6 +6175,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onClose={handleCloseDistrict}
               onRefreshMetrics={handleRefreshMetrics}
               onMentionCommodore={handleMentionCommodore}
+              onInspectGitChanges={handleInspectDistrictGit}
               onTeleportToDistrict={handleTeleportToDistrict}
               onSelectDistrict={handleSelectDistrictFromInspector}
               onVisitCoOwnerDistrict={handleWarpToDistrict}

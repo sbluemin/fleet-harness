@@ -1154,8 +1154,16 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
       return merged;
     });
     if (req.prefillText && req.prefillText.trim().length > 0) {
+      const trimmedPrefill = req.prefillText.trim();
       const formatted = req.prefillText.endsWith(" ") ? req.prefillText : `${req.prefillText} `;
-      setDraft((prev) => (prev.trim().length === 0 ? formatted : prev));
+      setDraft((prev) => {
+        if (prev.trim().length === 0) return formatted;
+        if (req.appendDraft) {
+          if (prev.includes(trimmedPrefill)) return prev;
+          return `${prev.trimEnd()} ${trimmedPrefill}`;
+        }
+        return prev;
+      });
     }
     activateChat();
     window.requestAnimationFrame(() => {

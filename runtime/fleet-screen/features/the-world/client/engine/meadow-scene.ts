@@ -35,6 +35,7 @@ import {
   Vector4,
 } from "three";
 
+import { hasActiveGitPulse } from "@fleet-console/protocol/features/the-world/shared/world-metrics-contract";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import {
   WORLD_NOTICE_BOARD_POS,
@@ -377,7 +378,33 @@ export interface MeadowSceneHandle {
   setCustomizerFoliageClearance(active: boolean, subjectX: number, subjectZ: number, camX: number, camZ: number): void;
   /** 배치된 커스텀 `.glb` 슬롯별 대표 월드 좌표(최대 8개/슬롯, 실측 탐험·장면 캡처 확인용). */
   getPlacedModelSamples(): Readonly<Record<string, readonly { readonly x: number; readonly z: number }[]>>;
+  /** 활성 Git 펄스(미커밋 변경·파생 워크트리) 호박빛 3D 페넌트 요약(실측 검증용). */
+  getGitPulseFlagSummary(): { readonly activeDistricts: number; readonly pennantCount: number };
   dispose(): void;
+}
+
+interface DistrictGitFlagAnchor {
+  readonly x: number;
+  readonly z: number;
+  readonly groundY: number;
+  readonly poleHeight: number;
+  readonly flagY: number;
+  readonly baseRotY: number;
+  readonly fitScale: number;
+  readonly hasExistingPole: boolean;
+}
+
+interface ActiveGitPulsePennant {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly baseRotY: number;
+  readonly phase: number;
+  readonly colorHex: number;
+  readonly width: number;
+  readonly height: number;
+  readonly breezeFreq: number;
+  readonly breezeAmp: number;
 }
 
 interface AnimatedBanner {
@@ -858,6 +885,17 @@ export function createMeadowScene(
     side: DoubleSide,
   }));
   applyPainterlyClothShader(matBannerBase, { mode: "flag", timeUniform: bannerClothTimeUniform });
+  // F1 구역 Git 펄스 전용 호박빛 페넌트 천 머티리얼 (기존 회화풍 깃발 천 셰이더 공유, 과한 발광 없이 은은한 야간 온기만 부여)
+  const matGitPulsePennant = ownMat(new MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: 0xd97706,
+    emissiveIntensity: 0.14,
+    roughness: 0.86,
+    metalness: 0.02,
+    envMapIntensity: 0.45,
+    side: DoubleSide,
+  }));
+  applyPainterlyClothShader(matGitPulsePennant, { mode: "flag", timeUniform: bannerClothTimeUniform });
   const matCrystal = ownMat(new MeshStandardMaterial({
     color: 0xf4ead8,
     emissive: 0xe6b45c,
@@ -1503,6 +1541,29 @@ export function createMeadowScene(
   bannerInstanced.frustumCulled = false;
   bannerInstanced.count = 0;
   root.add(bannerInstanced);
+
+  // F1 구역 Git 펄스 호박빛 깃발 페넌트 풀 (씬 리빌드 없이 syncLiveVillageStates에서 즉시 반영, 기존 unitGeos·bannerInstGeo 재사용)
+  const MAX_GIT_PULSE_POLES = 96;
+  const MAX_GIT_PULSE_PENNANTS = 160;
+  const gitPulsePoleInst = new InstancedMesh(unitGeos.cylinderTapered, matBrass, MAX_GIT_PULSE_POLES);
+  gitPulsePoleInst.castShadow = true;
+  gitPulsePoleInst.frustumCulled = false;
+  gitPulsePoleInst.count = 0;
+  gitPulsePoleInst.visible = false;
+  const gitPulseFinialInst = new InstancedMesh(unitGeos.sphere, matBrass, MAX_GIT_PULSE_POLES);
+  gitPulseFinialInst.frustumCulled = false;
+  gitPulseFinialInst.count = 0;
+  gitPulseFinialInst.visible = false;
+  const gitPulsePennantInst = new InstancedMesh(bannerInstGeo, matGitPulsePennant, MAX_GIT_PULSE_PENNANTS);
+  gitPulsePennantInst.receiveShadow = true;
+  gitPulsePennantInst.instanceMatrix.setUsage(DynamicDrawUsage);
+  gitPulsePennantInst.frustumCulled = false;
+  gitPulsePennantInst.count = 0;
+  gitPulsePennantInst.visible = false;
+  root.add(gitPulsePoleInst, gitPulseFinialInst, gitPulsePennantInst);
+  const districtGitFlagAnchors = new Map<string, DistrictGitFlagAnchor>();
+  let activeGitPulsePennants: ActiveGitPulsePennant[] = [];
+  let activeGitPulseDistrictCount = 0;
 
   /** 부드러운 물방울형 화염 껍질 지오메트리 (단순 원뿔 실루엣 제거, UV.y = 정규화 높이 0..1) */
   function createCampfireFlameGeometry(maxRadius: number, height: number, radialSegs: number, heightSegs: number): BufferGeometry {
@@ -5979,6 +6040,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     }
 
     // 공유 구역(2명 이상 사령관 공동 소유): 정면 우측 마당에 공동 소속 색 합동 깃발 배치 (추가 draw call 0)
+    let recordedGitAnchor = false;
     if (d.sharedCoOwnerTones && d.sharedCoOwnerTones.length >= 2) {
       const jointLocalX = d.tier === 1 ? 1.56 : 1.74;
       const jointLocalZ = d.tier === 1 ? 1.58 : 1.68;
@@ -6013,6 +6075,68 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
             0.24 * fitScale,
           );
         }
+        districtGitFlagAnchors.set(d.id, {
+          x: jfP.x,
+          z: jfP.z,
+          groundY: jfGy,
+          poleHeight: poleH * fitScale,
+          flagY: jfGy + (poleH - 0.18 - flagCount * 0.30) * fitScale,
+          baseRotY: d.rotationY + 0.38,
+          fitScale,
+          hasExistingPole: true,
+        });
+        recordedGitAnchor = true;
+      }
+    }
+
+    if (!recordedGitAnchor) {
+      if (d.tier === 4) {
+        const banP = toWorld(0, 4.86, 0.08);
+        districtGitFlagAnchors.set(d.id, {
+          x: banP.x,
+          z: banP.z,
+          groundY: gy,
+          poleHeight: 0.88 * fitScale,
+          flagY: banP.y - 0.30 * fitScale,
+          baseRotY: d.rotationY + 0.25,
+          fitScale,
+          hasExistingPole: true,
+        });
+      } else if (d.tier === 5) {
+        const isClassicCitadel = !hasCustomDistrict || districtSlot === "district-tier5";
+        const spX = isClassicCitadel ? 1.12 : 1.18;
+        const spBaseY = isClassicCitadel ? 4.18 : 3.32;
+        const spZ = isClassicCitadel ? 0.90 : 0.96;
+        const spH = isClassicCitadel ? 0.96 : 1.18;
+        const spBan = toWorld(spX, spBaseY + spH - 0.44, spZ);
+        districtGitFlagAnchors.set(d.id, {
+          x: spBan.x,
+          z: spBan.z,
+          groundY: gy,
+          poleHeight: spH * fitScale,
+          flagY: spBan.y,
+          baseRotY: d.rotationY + 0.22,
+          fitScale,
+          hasExistingPole: true,
+        });
+      } else {
+        // 공유 구역 합동 깃발과 동일한 정면 우측 여유 마당 좌표를 사용해 천막·린넨 거치대·랜턴 소품과 관통을 방지한다.
+        const localX = d.tier === 0 ? 1.18 : d.tier === 1 ? 1.56 : d.tier === 2 ? 1.66 : 1.74;
+        const localZ = d.tier === 0 ? 1.18 : d.tier === 1 ? 1.58 : d.tier === 2 ? 1.64 : 1.68;
+        const poleHBase = d.tier === 0 ? 2.05 : d.tier === 1 ? 2.42 : d.tier === 2 ? 2.78 : 3.15;
+        const gp = toWorld(localX, 0, localZ);
+        const gpGy = Math.max(0.08, getTerrainBaseHeight(gp.x, gp.z));
+        const poleH = poleHBase * fitScale;
+        districtGitFlagAnchors.set(d.id, {
+          x: gp.x,
+          z: gp.z,
+          groundY: gpGy,
+          poleHeight: poleH,
+          flagY: gpGy + poleH - 0.18 * fitScale,
+          baseRotY: d.rotationY + 0.32,
+          fitScale,
+          hasExistingPole: false,
+        });
       }
     }
 
@@ -8298,6 +8422,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     fishingSpotAnchors = [];
     forestAudioAnchors = [];
     animatedBanners = [];
+    districtGitFlagAnchors.clear();
     animatedFlames = [];
     animatedCrystals = [];
     animatedRoutineWindmills = [];
@@ -10054,6 +10179,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const nextBeacons: AnimatedStatusBeacon[] = [];
     const nextHoloTables: typeof activeHoloTables = [];
     const nextChimneySmokes: typeof activeChimneySmokes = [];
+    const nextGitPoles: { readonly x: number; readonly groundY: number; readonly z: number; readonly height: number; readonly fitScale: number }[] = [];
+    const nextGitPennants: ActiveGitPulsePennant[] = [];
+    let nextGitDistrictCount = 0;
     workingVillageIds.clear();
     villageRoutineStates.clear();
 
@@ -10198,6 +10326,62 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           );
           addedDistrictHolo = true;
         }
+
+        // F1 은은한 3D 공간 연동: 미커밋 변경이나 파생 워크트리가 있는 구역 건물 깃발에 호박빛 페넌트·미풍 부여
+        if (hasActiveGitPulse(d.git)) {
+          nextGitDistrictCount += 1;
+          const git = d.git!;
+          const isDirty = git.dirtyCount > 0;
+          const hasWorktrees = git.worktreeCount > 0;
+          const anchor = districtGitFlagAnchors.get(d.id) ?? {
+            x: d.x + Math.sin(d.rotationY) * 1.15,
+            z: d.z + Math.cos(d.rotationY) * 1.15,
+            groundY: dgy,
+            poleHeight: 2.45,
+            flagY: dgy + 2.28,
+            baseRotY: d.rotationY + 0.28,
+            fitScale: 1,
+            hasExistingPole: false,
+          };
+          if (!anchor.hasExistingPole && nextGitPoles.length < MAX_GIT_PULSE_POLES) {
+            nextGitPoles.push({
+              x: anchor.x,
+              groundY: anchor.groundY,
+              z: anchor.z,
+              height: anchor.poleHeight,
+              fitScale: anchor.fitScale,
+            });
+          }
+          const phase = anchor.x * 0.31 + anchor.z * 0.23;
+          if (nextGitPennants.length < MAX_GIT_PULSE_PENNANTS) {
+            nextGitPennants.push({
+              x: anchor.x,
+              y: anchor.flagY,
+              z: anchor.z,
+              baseRotY: anchor.baseRotY,
+              phase,
+              colorHex: isDirty ? 0xf59e0b : 0xfbbf24,
+              width: 0.76 * anchor.fitScale,
+              height: 0.25 * anchor.fitScale,
+              breezeFreq: hasWorktrees ? 3.05 : 2.55,
+              breezeAmp: hasWorktrees ? 0.18 : 0.13,
+            });
+          }
+          if (hasWorktrees && nextGitPennants.length < MAX_GIT_PULSE_PENNANTS) {
+            nextGitPennants.push({
+              x: anchor.x,
+              y: anchor.flagY - 0.25 * anchor.fitScale,
+              z: anchor.z,
+              baseRotY: anchor.baseRotY + 0.08,
+              phase: phase + 0.85,
+              colorHex: 0xfcd34d,
+              width: 0.56 * anchor.fitScale,
+              height: 0.17 * anchor.fitScale,
+              breezeFreq: 3.35,
+              breezeAmp: 0.21,
+            });
+          }
+        }
       }
 
       if (v.workStep && !emittedOnDistrict) {
@@ -10238,6 +10422,39 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     holoRingInst.visible = false;
 
     activeSmokeInst.count = nextChimneySmokes.length * SMOKE_PUFFS_PER_ROOF;
+
+    activeGitPulseDistrictCount = nextGitDistrictCount;
+    activeGitPulsePennants = nextGitPennants;
+    gitPulsePoleInst.count = nextGitPoles.length;
+    gitPulsePoleInst.visible = nextGitPoles.length > 0;
+    gitPulseFinialInst.count = nextGitPoles.length;
+    gitPulseFinialInst.visible = nextGitPoles.length > 0;
+    if (nextGitPoles.length > 0) {
+      const poleDummy = new Object3D();
+      for (let i = 0; i < nextGitPoles.length; i += 1) {
+        const pole = nextGitPoles[i]!;
+        poleDummy.position.set(pole.x, pole.groundY + pole.height * 0.5, pole.z);
+        poleDummy.rotation.set(0, 0, 0);
+        poleDummy.scale.set(0.056 * pole.fitScale, pole.height, 0.056 * pole.fitScale);
+        poleDummy.updateMatrix();
+        gitPulsePoleInst.setMatrixAt(i, poleDummy.matrix);
+
+        poleDummy.position.set(pole.x, pole.groundY + pole.height + 0.06 * pole.fitScale, pole.z);
+        poleDummy.scale.setScalar(0.11 * pole.fitScale);
+        poleDummy.updateMatrix();
+        gitPulseFinialInst.setMatrixAt(i, poleDummy.matrix);
+      }
+      gitPulsePoleInst.instanceMatrix.needsUpdate = true;
+      gitPulseFinialInst.instanceMatrix.needsUpdate = true;
+    }
+
+    gitPulsePennantInst.count = nextGitPennants.length;
+    gitPulsePennantInst.visible = nextGitPennants.length > 0;
+    for (let i = 0; i < nextGitPennants.length; i += 1) {
+      statusColorScratch.setHex(nextGitPennants[i]!.colorHex);
+      gitPulsePennantInst.setColorAt(i, statusColorScratch);
+    }
+    if (gitPulsePennantInst.instanceColor) gitPulsePennantInst.instanceColor.needsUpdate = true;
   }
 
   // rAF 제로 할당 스크래치 변수
@@ -10811,6 +11028,25 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           bannerInstanced.setMatrixAt(i, animMat);
         }
         bannerInstanced.instanceMatrix.needsUpdate = true;
+      }
+
+      // F1 구역 Git 펄스 호박빛 페넌트 은은한 미풍 연출 (0-GC)
+      if (activeGitPulsePennants.length > 0) {
+        matGitPulsePennant.emissiveIntensity = 0.14 + nightFactor * 0.26;
+        for (let i = 0; i < activeGitPulsePennants.length; i += 1) {
+          const gp = activeGitPulsePennants[i]!;
+          animPos.set(gp.x, gp.y, gp.z);
+          animEuler.set(
+            0,
+            gp.baseRotY + Math.sin(elapsed * gp.breezeFreq + gp.phase) * gp.breezeAmp,
+            Math.sin(elapsed * (gp.breezeFreq * 0.72) + gp.phase) * 0.04,
+          );
+          animQuat.setFromEuler(animEuler);
+          animScale.set(gp.width, gp.height, 1);
+          animMat.compose(animPos, animQuat, animScale);
+          gitPulsePennantInst.setMatrixAt(i, animMat);
+        }
+        gitPulsePennantInst.instanceMatrix.needsUpdate = true;
       }
 
       // Tier 5 성채 석조·등불 피니얼 및 기단 칼라 (차분한 동화풍 톤, 야간에만 은은한 등불 온기)
@@ -11556,6 +11792,12 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     getPlacedModelSamples() {
       return lastPlacedModelSamples;
     },
+    getGitPulseFlagSummary() {
+      return {
+        activeDistricts: activeGitPulseDistrictCount,
+        pennantCount: activeGitPulsePennants.length,
+      };
+    },
     dispose() {
       disposed = true;
       for (const entry of outpostEntries.values()) {
@@ -11610,6 +11852,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       dispatchPoleInst.dispose();
       dispatchPennantInst.dispose();
       dispatchHaloInst.dispose();
+      gitPulsePoleInst.dispose();
+      gitPulseFinialInst.dispose();
+      gitPulsePennantInst.dispose();
       dispatchPoleGeo.dispose();
       dispatchPennantGeo.dispose();
       notePinInst.dispose();

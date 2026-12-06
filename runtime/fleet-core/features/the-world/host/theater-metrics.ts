@@ -1,18 +1,21 @@
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
 import {
   WORLD_METRICS_LIMITS,
+  type WorldTheaterGitPulse,
   type WorldTheaterMetrics,
   type WorldTheaterStatus,
 } from "@fleet-console/protocol/features/the-world/shared/world-metrics-contract";
 
 /**
- * 사령관 소속 Theater 디렉터리의 파일·폴더 수를 안전하고 빠르게 집계하는 제한 BFS 스캐너.
+ * 사령관 소속 Theater 디렉터리의 파일·폴더 수와 읽기 전용 bounded Git 펄스를 집계하는 제한 스캐너.
  *
  * - 노이즈 디렉터리(`.git`, `node_modules`, `dist` 등) 제외
  * - 스캔 전 canonical realpath 일치 및 비심링크 디렉터리 검증, 순회 중 심링크 미추적
  * - 엔트리 수(`maxEntries`) · 깊이(`maxDepth`) · 시간(`maxDurationMs`) 하드 캡 + 주기적 이벤트 루프 양보
+ * - `--no-optional-locks` + 짧은 타임아웃 기반 읽기 전용 Git 요약(비-Git 안전 폴백, 원시 경로 절대 미노출)
  * - canonical `path` 키 기준 TTL 캐시 및 single-flight 병합 (중복 배정 Theater 1회만 스캔)
  */
 
@@ -66,10 +69,12 @@ export interface TheaterMetricsScannerOptions {
   readonly maxEntries?: number;
   readonly maxDepth?: number;
   readonly maxDurationMs?: number;
+  readonly gitTimeoutMs?: number;
   readonly cacheTtlMs?: number;
   readonly refreshCooldownMs?: number;
   readonly concurrency?: number;
   readonly now?: () => number;
+  readonly probeGit?: (canonicalRoot: string, timeoutMs: number) => Promise<WorldTheaterGitPulse>;
 }
 
 interface RawScanResult {
@@ -79,6 +84,202 @@ interface RawScanResult {
   readonly totalEntries: number;
   readonly truncated: boolean;
   readonly scannedAt: number;
+  readonly git?: WorldTheaterGitPulse | undefined;
+}
+
+const NOT_GIT_PULSE: WorldTheaterGitPulse = {
+  state: "not_git",
+  branch: null,
+  detached: false,
+  dirtyCount: 0,
+  worktreeCount: 0,
+  lastCommitSubject: null,
+  lastCommitAt: null,
+};
+
+const UNAVAILABLE_GIT_PULSE: WorldTheaterGitPulse = {
+  state: "unavailable",
+  branch: null,
+  detached: false,
+  dirtyCount: 0,
+  worktreeCount: 0,
+  lastCommitSubject: null,
+  lastCommitAt: null,
+};
+
+const MAX_BRANCH_LENGTH = 80;
+const MAX_SUBJECT_LENGTH = 120;
+
+function sanitizeSingleLine(raw: string, maxLen: number): string | null {
+  const cleaned = raw
+    .replace(/[\r\n\t]+/g, " ")
+    // eslint-disable-next-line no-control-regex -- 의도적으로 ASCII 제어 문자를 제거한다.
+    .replace(/[\x00-\x1f\x7f]/g, "")
+    .trim();
+  if (!cleaned) return null;
+  if (cleaned.length <= maxLen) return cleaned;
+  return `${cleaned.slice(0, Math.max(1, maxLen - 1)).trimEnd()}…`;
+}
+
+function buildCleanGitEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value === undefined) continue;
+    if (key.startsWith("GIT_")) continue;
+    env[key] = value;
+  }
+  env.GIT_TERMINAL_PROMPT = "0";
+  env.GIT_OPTIONAL_LOCKS = "0";
+  env.LC_ALL = "C";
+  return env;
+}
+
+interface GitExecResult {
+  readonly ok: boolean;
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly maxBufferExceeded: boolean;
+}
+
+function runGitReadOnly(
+  cwd: string,
+  args: readonly string[],
+  timeoutMs: number,
+  maxBuffer: number,
+): Promise<GitExecResult> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result: GitExecResult) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+    try {
+      const child = execFile(
+        "git",
+        ["--no-optional-locks", ...args],
+        {
+          cwd,
+          timeout: timeoutMs,
+          maxBuffer,
+          windowsHide: true,
+          encoding: "utf8",
+          env: buildCleanGitEnv(),
+        },
+        (error, stdout, stderr) => {
+          const outText = typeof stdout === "string" ? stdout : String(stdout ?? "");
+          const errText = typeof stderr === "string" ? stderr : String(stderr ?? "");
+          if (!error) {
+            finish({ ok: true, stdout: outText, stderr: errText, maxBufferExceeded: false });
+            return;
+          }
+          const code = (error as NodeJS.ErrnoException | null)?.code;
+          const maxBufferExceeded = code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
+          finish({ ok: false, stdout: outText, stderr: errText, maxBufferExceeded });
+        },
+      );
+      child.on("error", () => {
+        finish({ ok: false, stdout: "", stderr: "", maxBufferExceeded: false });
+      });
+    } catch {
+      finish({ ok: false, stdout: "", stderr: "", maxBufferExceeded: false });
+    }
+  });
+}
+
+function parseStatusHeader(headerLine: string): { readonly branch: string | null; readonly detached: boolean } {
+  const rest = headerLine.slice(3).trim();
+  if (!rest || rest.startsWith("HEAD (no branch)")) {
+    return { branch: null, detached: true };
+  }
+  const noCommitsMatch = /^(?:No commits yet|Initial commit) on (.+)$/.exec(rest);
+  if (noCommitsMatch) {
+    return { branch: sanitizeSingleLine(noCommitsMatch[1] ?? "", MAX_BRANCH_LENGTH), detached: false };
+  }
+  const dotsIdx = rest.indexOf("...");
+  const rawBranch = dotsIdx >= 0 ? rest.slice(0, dotsIdx) : (rest.split(/\s+\[/)[0] ?? rest);
+  const branch = sanitizeSingleLine(rawBranch, MAX_BRANCH_LENGTH);
+  return { branch, detached: branch === null };
+}
+
+async function defaultProbeGitPulse(
+  canonicalRoot: string,
+  timeoutMs: number,
+): Promise<WorldTheaterGitPulse> {
+  const maxBuffer = WORLD_METRICS_LIMITS.gitMaxBufferBytes;
+  const maxDirty = WORLD_METRICS_LIMITS.gitMaxDirtyCount;
+
+  const statusRes = await runGitReadOnly(
+    canonicalRoot,
+    ["status", "--porcelain=v1", "--branch"],
+    timeoutMs,
+    maxBuffer,
+  );
+  if (!statusRes.ok && !statusRes.maxBufferExceeded) {
+    if (/not a git repository/i.test(statusRes.stderr)) {
+      return NOT_GIT_PULSE;
+    }
+    return UNAVAILABLE_GIT_PULSE;
+  }
+
+  const lines = statusRes.stdout.split(/\r?\n/);
+  const firstLine = lines[0] ?? "";
+  const header = firstLine.startsWith("## ")
+    ? parseStatusHeader(firstLine)
+    : { branch: null, detached: false };
+  let dirtyCount = 0;
+  for (let i = firstLine.startsWith("## ") ? 1 : 0; i < lines.length; i += 1) {
+    if ((lines[i] ?? "").length > 0) {
+      dirtyCount += 1;
+      if (dirtyCount >= maxDirty) break;
+    }
+  }
+  if (statusRes.maxBufferExceeded) {
+    dirtyCount = maxDirty;
+  }
+
+  const [worktreeRes, logRes] = await Promise.all([
+    runGitReadOnly(canonicalRoot, ["worktree", "list", "--porcelain"], timeoutMs, maxBuffer),
+    runGitReadOnly(canonicalRoot, ["log", "-1", "--format=%h%x1f%ct%x1f%s"], timeoutMs, maxBuffer),
+  ]);
+
+  let worktreeCount = 0;
+  if (worktreeRes.ok) {
+    let totalWorktrees = 0;
+    for (const line of worktreeRes.stdout.split(/\r?\n/)) {
+      if (line.startsWith("worktree ")) {
+        totalWorktrees += 1;
+      }
+    }
+    worktreeCount = Math.max(0, totalWorktrees - 1);
+  }
+
+  let branch = header.branch;
+  let lastCommitSubject: string | null = null;
+  let lastCommitAt: number | null = null;
+  if (logRes.ok && logRes.stdout.trim().length > 0) {
+    const firstLogLine = logRes.stdout.split(/\r?\n/)[0] ?? "";
+    const parts = firstLogLine.split("\x1f");
+    const shortSha = sanitizeSingleLine(parts[0] ?? "", 24);
+    const epochSec = Number(parts[1] ?? "");
+    if (Number.isFinite(epochSec) && epochSec > 0) {
+      lastCommitAt = Math.floor(epochSec * 1000);
+    }
+    lastCommitSubject = sanitizeSingleLine(parts.slice(2).join(" "), MAX_SUBJECT_LENGTH);
+    if (header.detached && !branch && shortSha) {
+      branch = shortSha;
+    }
+  }
+
+  return {
+    state: "git",
+    branch,
+    detached: header.detached,
+    dirtyCount,
+    worktreeCount,
+    lastCommitSubject,
+    lastCommitAt,
+  };
 }
 
 function yieldToEventLoop(): Promise<void> {
@@ -99,8 +300,10 @@ async function scanDirectoryBounded(
     readonly maxEntries: number;
     readonly maxDepth: number;
     readonly maxDurationMs: number;
+    readonly gitTimeoutMs: number;
   },
   now: () => number,
+  probeGit: (canonicalRoot: string, timeoutMs: number) => Promise<WorldTheaterGitPulse>,
 ): Promise<RawScanResult> {
   const startedAt = now();
 
@@ -125,7 +328,10 @@ async function scanDirectoryBounded(
     return { status, fileCount: 0, dirCount: 0, totalEntries: 0, truncated: false, scannedAt: now() };
   }
 
-  // 2. 제한 BFS 순회 (심링크 미추적, 노이즈 디렉터리 스킵, 하드 캡 적용)
+  // 2. 읽기 전용 bounded Git 펄스 수집을 BFS 순회와 병렬 시작한다.
+  const gitPromise = probeGit(canonicalRoot, limits.gitTimeoutMs).catch(() => UNAVAILABLE_GIT_PULSE);
+
+  // 3. 제한 BFS 순회 (심링크 미추적, 노이즈 디렉터리 스킵, 하드 캡 적용)
   let fileCount = 0;
   let dirCount = 0;
   let truncated = false;
@@ -150,6 +356,7 @@ async function scanDirectoryBounded(
       entries = await fs.promises.readdir(current.dir, { withFileTypes: true });
     } catch {
       if (current.depth === 0) {
+        void gitPromise;
         return { status: "unreadable", fileCount: 0, dirCount: 0, totalEntries: 0, truncated: false, scannedAt: now() };
       }
       continue;
@@ -188,6 +395,8 @@ async function scanDirectoryBounded(
     }
   }
 
+  const git = await gitPromise;
+
   return {
     status: "available",
     fileCount,
@@ -195,6 +404,7 @@ async function scanDirectoryBounded(
     totalEntries: fileCount + dirCount,
     truncated,
     scannedAt: now(),
+    git,
   };
 }
 
@@ -202,10 +412,12 @@ export function createTheaterMetricsScanner(options: TheaterMetricsScannerOption
   const maxEntries = options.maxEntries ?? WORLD_METRICS_LIMITS.maxEntries;
   const maxDepth = options.maxDepth ?? WORLD_METRICS_LIMITS.maxDepth;
   const maxDurationMs = options.maxDurationMs ?? WORLD_METRICS_LIMITS.maxDurationMs;
+  const gitTimeoutMs = options.gitTimeoutMs ?? WORLD_METRICS_LIMITS.gitTimeoutMs;
   const cacheTtlMs = options.cacheTtlMs ?? WORLD_METRICS_LIMITS.cacheTtlMs;
   const refreshCooldownMs = options.refreshCooldownMs ?? WORLD_METRICS_LIMITS.refreshCooldownMs;
   const concurrency = Math.max(1, options.concurrency ?? WORLD_METRICS_LIMITS.concurrency);
   const now = options.now ?? (() => Date.now());
+  const probeGit = options.probeGit ?? defaultProbeGitPulse;
 
   const cache = new Map<string, RawScanResult>();
   const inFlight = new Map<string, Promise<RawScanResult>>();
@@ -222,7 +434,12 @@ export function createTheaterMetricsScanner(options: TheaterMetricsScannerOption
     const existing = inFlight.get(rootPath);
     if (existing) return existing;
 
-    const promise = scanDirectoryBounded(rootPath, { maxEntries, maxDepth, maxDurationMs }, now)
+    const promise = scanDirectoryBounded(
+      rootPath,
+      { maxEntries, maxDepth, maxDurationMs, gitTimeoutMs },
+      now,
+      probeGit,
+    )
       .then((result) => {
         cache.set(rootPath, result);
         return result;
@@ -278,6 +495,7 @@ export function createTheaterMetricsScanner(options: TheaterMetricsScannerOption
           totalEntries: scan.totalEntries,
           truncated: scan.truncated,
           scannedAt: scan.scannedAt,
+          ...(scan.git ? { git: scan.git } : {}),
         };
       }
     }

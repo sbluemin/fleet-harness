@@ -841,6 +841,7 @@ export interface WorldStoreSnapshot {
     readonly actorId: string;
     readonly actorIds?: readonly string[] | undefined;
     readonly prefillText?: string | undefined;
+    readonly appendDraft?: boolean | undefined;
   } | null;
   readonly quickJumpOpen: boolean;
   readonly toolsMenuOpen: boolean;
@@ -1976,7 +1977,11 @@ export function closeDistrictContextMenu(): void {
   emit();
 }
 
-export function requestChatMention(actorId: string, prefillText?: string): void {
+export function requestChatMention(
+  actorId: string,
+  prefillText?: string,
+  options?: { readonly appendDraft?: boolean | undefined },
+): void {
   storeRef.state = {
     ...storeRef.state,
     ...CLOSED_HUD_POPOVERS,
@@ -1989,12 +1994,17 @@ export function requestChatMention(actorId: string, prefillText?: string): void 
       actorId,
       actorIds: [actorId],
       ...(prefillText !== undefined ? { prefillText } : {}),
+      ...(options?.appendDraft ? { appendDraft: true } : {}),
     },
   };
   emit();
 }
 
-export function requestChatMentions(actorIds: readonly string[], prefillText?: string): void {
+export function requestChatMentions(
+  actorIds: readonly string[],
+  prefillText?: string,
+  options?: { readonly appendDraft?: boolean | undefined },
+): void {
   const unique = [...new Set(actorIds.filter((id) => typeof id === "string" && id.length > 0))];
   if (unique.length === 0) return;
   storeRef.state = {
@@ -2010,6 +2020,7 @@ export function requestChatMentions(actorIds: readonly string[], prefillText?: s
       actorId: unique[0]!,
       actorIds: unique,
       ...(prefillText !== undefined ? { prefillText } : {}),
+      ...(options?.appendDraft ? { appendDraft: true } : {}),
     },
   };
   emit();

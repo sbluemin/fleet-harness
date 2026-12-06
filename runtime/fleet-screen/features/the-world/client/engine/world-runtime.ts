@@ -649,6 +649,7 @@ declare global {
           }[];
           readonly placedModels: Readonly<Record<string, readonly { readonly x: number; readonly z: number }[]>>;
           readonly activeMemoryAuras: number;
+          readonly gitPulseFlags?: { readonly activeDistricts: number; readonly pennantCount: number } | undefined;
           readonly warpTo: (
             x: number,
             z: number,
@@ -1367,6 +1368,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     })),
     placedModels: meadow.getPlacedModelSamples(),
     activeMemoryAuras: livingWorkflowFx.getActiveMemoryAuraCount(),
+    gitPulseFlags: meadow.getGitPulseFlagSummary(),
     actorLod: {
       fullRigCount: lastActorLodFullCount,
       farProxyCount: lastActorLodProxyCount,

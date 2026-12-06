@@ -18,6 +18,7 @@ import { playDistrictHover, playDistrictSelect, playFlagPlant } from "../engine/
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
 import {
   cycleDistrictStyleVariant,
+  requestChatMention,
   setDistrictNote,
   setOperationFlag,
   setVillageBiome,
@@ -73,6 +74,7 @@ export interface WorldDistrictInspectorProps {
   readonly onClose: () => void;
   readonly onRefreshMetrics: () => void;
   readonly onMentionCommodore: (actorId: string, districtLabel?: string) => void;
+  readonly onInspectGitChanges?: ((actorId: string, district: WorldDistrictSpec) => void) | undefined;
   readonly onTeleportToDistrict: (x: number, z: number, label: string) => void;
   readonly onSelectDistrict?: ((district: WorldDistrictSpec, village: WorldVillageSpec) => void) | undefined;
   readonly onVisitCoOwnerDistrict?: ((district: WorldDistrictSpec, village: WorldVillageSpec) => void) | undefined;
@@ -186,6 +188,35 @@ function formatNumber(n: number): string {
   return n.toLocaleString();
 }
 
+function formatGitBranchDisplay(branch: string | null, detached: boolean): string {
+  if (detached) {
+    return branch ? `HEAD · ${branch}` : "HEAD";
+  }
+  return branch ?? "HEAD";
+}
+
+function formatRelativeCommitTime(
+  lastCommitAt: number,
+  locale: ConsoleLocale | undefined,
+  t: ReturnType<typeof getWorldT>,
+): string {
+  const diffMs = Math.max(0, Date.now() - lastCommitAt);
+  if (diffMs < 60_000) return t("theWorld.district.gitTimeJustNow");
+  if (diffMs < 3_600_000) {
+    return t("theWorld.district.gitTimeMinutesAgo", { count: Math.floor(diffMs / 60_000) });
+  }
+  if (diffMs < 86_400_000) {
+    return t("theWorld.district.gitTimeHoursAgo", { count: Math.floor(diffMs / 3_600_000) });
+  }
+  if (diffMs < 30 * 86_400_000) {
+    return t("theWorld.district.gitTimeDaysAgo", { count: Math.floor(diffMs / 86_400_000) });
+  }
+  return new Intl.DateTimeFormat(locale === "en" ? "en-US" : "ko-KR", {
+    month: "short",
+    day: "numeric",
+  }).format(new Date(lastCommitAt));
+}
+
 /**
  * 다크 크리스탈 스타일 「구역 정보 카드 (District Inspector)」.
  *
@@ -209,6 +240,7 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
   onClose,
   onRefreshMetrics,
   onMentionCommodore,
+  onInspectGitChanges,
   onTeleportToDistrict,
   onSelectDistrict,
   onVisitCoOwnerDistrict,
@@ -527,6 +559,38 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
       if (onClearOperationFlag) onClearOperationFlag();
       else setOperationFlag(null);
     }
+  };
+
+  const gitPulse = district.git;
+  const gitCardState = gitPulse
+    ? gitPulse.state
+    : isScanning && !district.metricsLoaded
+      ? "loading"
+      : "unavailable";
+  const gitBranchDisplay =
+    gitPulse && gitPulse.state === "git"
+      ? formatGitBranchDisplay(gitPulse.branch, gitPulse.detached)
+      : null;
+
+  const handleInspectGitClick = () => {
+    if (!gitPulse || gitPulse.state !== "git") return;
+    playDistrictSelect();
+    if (onInspectGitChanges) {
+      onInspectGitChanges(commodoreActorId, district);
+      return;
+    }
+    const branchLabel = formatGitBranchDisplay(gitPulse.branch, gitPulse.detached);
+    const prompt = gitPulse.dirtyCount > 0
+      ? t("theWorld.district.gitInspectPromptDirty", {
+          district: district.label,
+          branch: branchLabel,
+          count: gitPulse.dirtyCount,
+        })
+      : t("theWorld.district.gitInspectPromptClean", {
+          district: district.label,
+          branch: branchLabel,
+        });
+    requestChatMention(commodoreActorId, prompt, { appendDraft: true });
   };
 
   return (
@@ -879,6 +943,111 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
             </span>
           </div>
         </div>
+
+        {/* 1.5) 저장소 현황 (Bounded Git 펄스 요약 — 원시 절대경로 미노출) */}
+        <section
+          className="the-world-district-git-card"
+          data-district-git-card={gitCardState}
+          aria-label={t("theWorld.district.gitHeading")}
+        >
+          <div className="the-world-district-git-head">
+            <span className="the-world-district-git-title">
+              <WorldIcon name="compass" size={11} tone={gitPulse?.state === "git" && gitPulse.dirtyCount > 0 ? "amber" : "cerulean"} />
+              <span className="the-world-district-section-label">{t("theWorld.district.gitHeading")}</span>
+            </span>
+            {gitPulse?.state === "git" ? (
+              <span className="the-world-district-git-badges">
+                {gitPulse.dirtyCount > 0 ? (
+                  <span
+                    className="the-world-district-git-badge is-dirty"
+                    data-district-git-dirty={gitPulse.dirtyCount}
+                  >
+                    {t("theWorld.district.gitDirtyBadge", { count: gitPulse.dirtyCount })}
+                  </span>
+                ) : (
+                  <span
+                    className="the-world-district-git-badge is-clean"
+                    data-district-git-dirty="0"
+                  >
+                    {t("theWorld.district.gitCleanBadge")}
+                  </span>
+                )}
+                {gitPulse.worktreeCount > 0 ? (
+                  <span
+                    className="the-world-district-git-badge is-worktree"
+                    data-district-git-worktrees={gitPulse.worktreeCount}
+                  >
+                    {t("theWorld.district.gitWorktreeBadge", { count: gitPulse.worktreeCount })}
+                  </span>
+                ) : null}
+              </span>
+            ) : null}
+          </div>
+
+          {gitPulse?.state === "git" ? (
+            <>
+              <div className="the-world-district-git-branch-row">
+                <span
+                  className={`the-world-district-git-branch${gitPulse.detached ? " is-detached" : ""}`}
+                  data-district-git-branch={gitBranchDisplay ?? ""}
+                  title={gitBranchDisplay ?? undefined}
+                >
+                  {gitBranchDisplay}
+                </span>
+                {gitPulse.detached ? (
+                  <span className="the-world-district-git-detached-tag">
+                    {t("theWorld.district.gitDetachedTag")}
+                  </span>
+                ) : null}
+              </div>
+
+              <div className="the-world-district-git-commit-row">
+                {gitPulse.lastCommitSubject ? (
+                  <>
+                    <span
+                      className="the-world-district-git-commit-subject"
+                      title={gitPulse.lastCommitSubject}
+                    >
+                      {gitPulse.lastCommitSubject}
+                    </span>
+                    {gitPulse.lastCommitAt !== null ? (
+                      <span className="the-world-district-git-commit-time">
+                        {formatRelativeCommitTime(gitPulse.lastCommitAt, locale, t)}
+                      </span>
+                    ) : null}
+                  </>
+                ) : (
+                  <span className="the-world-district-git-fallback">
+                    {t("theWorld.district.gitNoCommits")}
+                  </span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                className="the-world-district-git-inspect-btn"
+                data-district-git-inspect-btn="true"
+                aria-label={t("theWorld.district.gitInspectAria", { name: district.label })}
+                onClick={handleInspectGitClick}
+              >
+                <WorldIcon name="inspect" size={12} tone="amber" />
+                <span>{t("theWorld.district.gitInspectBtn")}</span>
+              </button>
+            </>
+          ) : gitCardState === "not_git" ? (
+            <div className="the-world-district-git-fallback">
+              {t("theWorld.district.gitNotRepo")}
+            </div>
+          ) : gitCardState === "loading" ? (
+            <div className="the-world-district-git-fallback">
+              {t("theWorld.district.gitLoading")}
+            </div>
+          ) : (
+            <div className="the-world-district-git-fallback">
+              {t("theWorld.district.gitUnavailable")}
+            </div>
+          )}
+        </section>
 
         {/* 2) Tier 발전도 5단계 게이지 */}
         <div className="the-world-district-progress-block">
