@@ -20763,20 +20763,109 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-root .the-world-panel.the-world-war-room {
   width: min(716px, calc(100 * var(--console-vw) - 32px));
-  max-height: min(856px, calc(100vh - 36px));
+  max-height: min(868px, calc(100vh - 28px));
 }
 
 .the-world-root .the-world-war-room .the-world-panel-head {
   padding: 8px var(--space-4);
 }
 
+.the-world-root .the-world-war-room .the-world-panel-tabs {
+  padding: 5px var(--space-4);
+}
+
 .the-world-root .the-world-war-room .the-world-wr-body {
-  padding: 8px var(--space-4) 10px;
+  padding: 8px var(--space-4) 14px;
   gap: 7px;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-kpis,
+.the-world-root .the-world-war-room .the-world-wr-rally-btn,
+.the-world-root .the-world-war-room .the-world-wr-broadcast-section {
+  flex: 0 0 auto;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-list-section {
+  flex: 1 1 auto;
+  min-height: 132px;
+  overflow: hidden;
 }
 
 .the-world-root .the-world-war-room .the-world-qb-section {
   gap: 5px;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-section-head {
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-atlas-controls {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-atlas-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  width: min(210px, 100%);
+  flex: 0 1 210px;
+  min-width: 132px;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--world-read-border);
+  background: var(--world-read-card);
+  color: var(--world-hud-ink);
+  transition: border-color var(--duration-fast) var(--ease-soft), background var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-atlas-search:focus-within {
+  border-color: color-mix(in oklch, var(--mongle-cerulean) 56%, var(--world-read-border));
+}
+
+.the-world-root .the-world-war-room .the-world-wr-atlas-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--world-hud-ink-strong);
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  outline: none;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-atlas-search-input::placeholder {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-atlas-search-count {
+  flex: 0 0 auto;
+  font-family: var(--font-code);
+  font-size: var(--t-2xs);
+  color: var(--world-hud-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-atlas-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 92px;
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--world-read-border-subtle);
+  background: var(--world-read-card);
+  color: var(--world-hud-ink-muted);
+  font-size: var(--t-xs);
+  text-align: center;
 }
 
 .the-world-root .the-world-war-room .the-world-wr-kpi {
@@ -20788,8 +20877,51 @@ html[data-window-drag="true"] .the-world-root :is(
   height: 32px;
 }
 
+.the-world-root .the-world-war-room .the-world-wr-ranking-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
 .the-world-root .the-world-war-room .the-world-wr-ranking {
-  max-height: min(334px, 38vh);
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 4px;
+  padding-bottom: 2px;
+  max-height: 312px;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-ranking.is-ranking-mode {
+  max-height: 312px;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-ranking.is-atlas-mode {
+  max-height: 318px;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-rank-row {
+  padding: 2px 6px 2px 4px;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-rank-visit {
+  padding: 3px 6px;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-atlas-main {
+  padding: 4px 8px;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-atlas-visit {
+  padding: 1px 4px;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-atlas-owners {
+  padding: 1px 8px 4px 26px;
+}
+
+.the-world-root .the-world-war-room .the-world-fast-travel-fade {
+  flex: 0 0 auto;
+  margin-top: 4px;
+  height: 24px;
 }
 
 .the-world-root .the-world-war-room .the-world-wr-targets {
