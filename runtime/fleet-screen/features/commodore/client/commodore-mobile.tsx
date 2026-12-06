@@ -18,6 +18,8 @@ import { registerCommodoreDeparture } from "./commodore-delete-events.js";
 import { SettingsCard, SettingsRow } from "../../settings/client/preferences-context.js";
 import { MobileSheet } from "../../../core/client/src/chrome/mobile/mobile-sheet.js";
 import { pushBackLayer } from "../../../core/client/src/chrome/mobile/mobile-back.js";
+import { setMobileDestination, setMobileReturnDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
+import { focusObjective, getState } from "../../../core/client/src/integration/store.js";
 import { pushOverlayHistory, releaseOverlayHistory, runAfterOverlayRelease } from "../../../core/client/src/chrome/mobile/mobile-overlay-history.js";
 import { requestQuotaPanelOpen } from "../../quota/client/toolbar-summary.js";
 
@@ -318,7 +320,17 @@ function CommodoreScreen({ t, theaterId, commodoreId, enabled, bar, title, alias
   }, [commodoreId, t]);
   const openMapObjective = useCallback((objectiveId: string) => {
     if (!commodoreId) return;
-    leave(() => openOwnedObjectiveOnPhone(commodoreId, objectiveId));
+    leave(() => {
+      const hasConversation = getState().objectiveRecords.some((record) => record.id === objectiveId && record.commodoreId === commodoreId);
+      if (!hasConversation) {
+        openOwnedObjectiveOnPhone(commodoreId, objectiveId);
+        return;
+      }
+      // 지휘관 목록에서 열 때와 같은 대화 착지·뒤로 가기 경로를 쓴다. 정보 탭은 열지 않는다.
+      setMobileReturnDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId } });
+      setMobileDestination({ kind: "home" });
+      focusObjective(objectiveId);
+    });
   }, [commodoreId, leave]);
   const run = view?.run;
   const editLook = actions && commodoreId ? () => actions.editLook({ commodoreId, label: title, alias }) : null;
