@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createStableTabNumberRegistry } from "@fleet-console/protocol/desktop/browser-chrome";
+import { commodoreAvatarKey, fallbackMongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { ChromeSnapshot } from "../../bridge/chrome.js";
 import { createChromeTranslator } from "./messages.js";
 import {
@@ -11,6 +12,7 @@ import {
   deriveTabStripModel,
   isSafeFaviconSrc,
   isSafeFrameSrc,
+  resolveSpaceAvatar,
   splitDisplayUrl,
 } from "./model.js";
 import { buildPreviewSnapshot } from "./preview/fixtures.js";
@@ -446,5 +448,160 @@ describe("remote frame coordinate mapping, shortcut exclusion, and input coalesc
       ["t-d", "탭 4"],
       ["t-c", null],
     ]);
+  });
+
+  it("resolves commodore space avatars by owner key, handles promoted/missing/malformed looks, and keeps non-commodore surfaces on default glyphs", () => {
+    const tKo = createChromeTranslator("ko");
+    // Default space always returns null (preserves home icon), even with a stray avatar field.
+    expect(resolveSpaceAvatar({
+      id: "default",
+      kind: "default",
+      label: "",
+      avatar: { base: 5, tone: "amber" },
+      viewportPreset: "responsive",
+      driving: false,
+      agentTabIds: [],
+    })).toBeNull();
+
+    // Plain stored commodore avatar.
+    expect(resolveSpaceAvatar({
+      id: "commodore:cmd-alpha",
+      kind: "commodore",
+      label: "보리",
+      avatar: { base: 5, tone: "amber" },
+      viewportPreset: "responsive",
+      driving: false,
+      agentTabIds: [],
+    })).toEqual({
+      commodoreId: "cmd-alpha",
+      base: 5,
+      tone: "amber",
+      promoted: false,
+      fallback: false,
+    });
+
+    // Promoted commodore avatar (16-18) locks tone to null.
+    expect(resolveSpaceAvatar({
+      id: "commodore:cmd-bori",
+      kind: "commodore",
+      label: "보리",
+      avatar: { base: 17, tone: "rose" },
+      viewportPreset: "responsive",
+      driving: false,
+      agentTabIds: [],
+    })).toEqual({
+      commodoreId: "cmd-bori",
+      base: 17,
+      tone: null,
+      promoted: true,
+      fallback: false,
+    });
+
+    // Missing or malformed avatar falls back deterministically from commodoreAvatarKey(commodoreId),
+    // never guessed from display label.
+    expect(resolveSpaceAvatar({
+      id: "commodore:cmd-missing",
+      kind: "commodore",
+      label: "보리",
+      viewportPreset: "responsive",
+      driving: false,
+      agentTabIds: [],
+    })).toEqual({
+      commodoreId: "cmd-missing",
+      base: fallbackMongleBase(commodoreAvatarKey("cmd-missing")),
+      tone: null,
+      promoted: false,
+      fallback: true,
+    });
+
+    expect(resolveSpaceAvatar({
+      id: "commodore:cmd-bad",
+      kind: "commodore",
+      label: "보리",
+      avatar: { base: 99, tone: "invalid" as unknown as null },
+      viewportPreset: "responsive",
+      driving: false,
+      agentTabIds: [],
+    })).toEqual({
+      commodoreId: "cmd-bad",
+      base: fallbackMongleBase(commodoreAvatarKey("cmd-bad")),
+      tone: null,
+      promoted: false,
+      fallback: true,
+    });
+
+    // Empty stage: commodore-only empty states (local & remote) attach commodoreAvatar,
+    // while default empty, unavailable, disconnected, unmanaged, and waiting keep null (globe).
+    const base = buildPreviewSnapshot({
+      mode: "managed",
+      layout: "vertical-collapsed",
+      scenario: "empty",
+      surfaceMode: "pane",
+      lang: "ko",
+      platform: "darwin",
+      spaceId: "commodore:cmd-bori",
+      activeTabId: null,
+    });
+    const commodoreEmpty: ChromeSnapshot = {
+      ...base,
+      spaceId: "commodore:cmd-bori",
+      chrome: {
+        ...base.chrome!,
+        available: true,
+        activeTabId: null,
+        tabs: [],
+        spaces: [
+          { id: "default", kind: "default", label: "", viewportPreset: "responsive", driving: false, agentTabIds: [] },
+          {
+            id: "commodore:cmd-bori",
+            kind: "commodore",
+            label: "보리",
+            avatar: { base: 17, tone: null },
+            viewportPreset: "responsive",
+            driving: false,
+            agentTabIds: [],
+          },
+        ],
+      },
+    };
+    expect(deriveEmptyStageModel(commodoreEmpty, tKo).commodoreAvatar).toEqual({
+      commodoreId: "cmd-bori",
+      base: 17,
+      tone: null,
+      promoted: true,
+      fallback: false,
+    });
+    expect(deriveEmptyStageModel({ ...commodoreEmpty, spaceId: "default" }, tKo).commodoreAvatar).toBeNull();
+    expect(
+      deriveEmptyStageModel(
+        { ...commodoreEmpty, chrome: { ...commodoreEmpty.chrome!, available: false, reason: "shared" } },
+        tKo,
+      ).commodoreAvatar,
+    ).toBeNull();
+
+    // Remote view-only: connected commodore empty -> avatar; disconnected / unmanaged / waiting / default -> null.
+    const remoteCommodoreEmpty: ChromeSnapshot = {
+      ...commodoreEmpty,
+      viewOnly: { place: "Mac", status: "connected" },
+    };
+    expect(deriveEmptyStageModel(remoteCommodoreEmpty, tKo).commodoreAvatar?.base).toBe(17);
+    expect(
+      deriveEmptyStageModel(
+        { ...remoteCommodoreEmpty, viewOnly: { place: "Mac", status: "manager_disconnected" } },
+        tKo,
+      ).commodoreAvatar,
+    ).toBeNull();
+    expect(
+      deriveEmptyStageModel(
+        { ...remoteCommodoreEmpty, viewOnly: { place: "Mac", status: "unmanaged" } },
+        tKo,
+      ).commodoreAvatar,
+    ).toBeNull();
+    expect(
+      deriveEmptyStageModel(
+        { ...remoteCommodoreEmpty, spaceId: "default" },
+        tKo,
+      ).commodoreAvatar,
+    ).toBeNull();
   });
 });

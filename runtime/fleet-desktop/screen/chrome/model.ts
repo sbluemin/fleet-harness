@@ -5,12 +5,20 @@
  */
 
 import {
+  commodoreOfBrowserSpace,
   countSameOriginOtherTabs,
   createStableTabNumberRegistry,
   isLoginHandoffAttention,
   resolveDuplicateTabNumbers,
+  sanitizeDesktopBrowserSpaceAvatar,
   type StableTabNumberRegistry,
 } from "@fleet-console/protocol/desktop/browser-chrome";
+import {
+  commodoreAvatarKey,
+  fallbackMongleBase,
+  isPromotedBaseId,
+} from "@fleet-console/protocol/features/workspace/shared/avatars";
+import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import type {
   ChromeControl,
   ChromeSnapshot,
@@ -62,6 +70,45 @@ export function spaceHue(id: string): number {
 
 export function spaceInitial(name: string): string {
   return Array.from(name)[0] ?? "";
+}
+
+export interface ResolvedSpaceAvatar {
+  readonly commodoreId: string | null;
+  readonly base: number;
+  readonly tone: IdentityTone | null;
+  readonly promoted: boolean;
+  readonly fallback: boolean;
+}
+
+/**
+ * Resolves the Console Mongle avatar look for a commodore browser space.
+ * Returns `null` for the default space so callers preserve the home icon.
+ * When the stored avatar is absent or invalid, falls back deterministically from
+ * `commodoreAvatarKey(commodoreId)` — matching Console's `resolveMongleLook`.
+ */
+export function resolveSpaceAvatar(
+  space: DesktopBrowserChromeSpace | null | undefined,
+): ResolvedSpaceAvatar | null {
+  if (!space || space.kind !== "commodore") return null;
+  const commodoreId = commodoreOfBrowserSpace(space.id);
+  const sanitized = sanitizeDesktopBrowserSpaceAvatar(space.avatar, space.id);
+  if (sanitized) {
+    return {
+      commodoreId,
+      base: sanitized.base,
+      tone: sanitized.tone,
+      promoted: isPromotedBaseId(sanitized.base),
+      fallback: false,
+    };
+  }
+  const base = fallbackMongleBase(commodoreAvatarKey(commodoreId ?? space.id));
+  return {
+    commodoreId,
+    base,
+    tone: null,
+    promoted: false,
+    fallback: true,
+  };
 }
 
 export function hostOf(url: string): string {
@@ -125,6 +172,7 @@ export interface AddressBarModel {
   readonly spaceDisplayName: string;
   readonly spaceInitialText: string;
   readonly spaceHueDeg: number;
+  readonly spaceAvatar: ResolvedSpaceAvatar | null;
   readonly spaceDisabled: boolean;
   readonly elsewhere: boolean;
   readonly needsYou: boolean;
@@ -417,6 +465,7 @@ export function deriveAddressBarModel(state: ChromeSnapshot, t: ChromeTranslator
     spaceDisplayName: name,
     spaceInitialText: spaceInitial(name),
     spaceHueDeg: spaceHue(state.spaceId),
+    spaceAvatar: resolveSpaceAvatar(space),
     spaceDisabled: chrome === null,
     elsewhere: elsewhere || needsYou,
     needsYou,
@@ -593,6 +642,8 @@ export interface EmptyStageModel {
   readonly visible: boolean;
   readonly title: string;
   readonly body: string | null;
+  /** Non-null only for commodore-owned empty stages (local or remote); general notices keep the globe. */
+  readonly commodoreAvatar: ResolvedSpaceAvatar | null;
 }
 
 export function deriveEmptyStageModel(
@@ -604,8 +655,10 @@ export function deriveEmptyStageModel(
   const space = shownSpaceOf(state);
 
   if (state.viewOnly) {
-    if (hasVisibleRemoteFrame) return { visible: false, title: "", body: null };
+    if (hasVisibleRemoteFrame) return { visible: false, title: "", body: null, commodoreAvatar: null };
     const tab = activeTabOf(state);
+    const inRemoteCommodoreEmpty =
+      state.viewOnly.status === "connected" && !tab && space?.kind === "commodore";
     const title = state.viewOnly.status === "unmanaged"
       ? t("viewOnly.unmanaged")
       : state.viewOnly.status === "manager_disconnected"
@@ -615,13 +668,18 @@ export function deriveEmptyStageModel(
           : space?.kind === "commodore"
             ? t("spaces.emptyTitle", { name: spaceName(t, space) })
             : t("viewOnly.noTabs");
-    return { visible: true, title, body: null };
+    return {
+      visible: true,
+      title,
+      body: null,
+      commodoreAvatar: inRemoteCommodoreEmpty ? resolveSpaceAvatar(space) : null,
+    };
   }
 
   // When a managed active tab exists, the native WebContentsView sits over PageArea.
   // Keep PageArea empty so no placeholder bleeds through when the page is emulated smaller than PageArea.
   if (!chrome || (chrome.available && chrome.activeTabId !== null)) {
-    return { visible: false, title: "", body: null };
+    return { visible: false, title: "", body: null, commodoreAvatar: null };
   }
 
   const unavailable = !chrome.available;
@@ -637,7 +695,12 @@ export function deriveEmptyStageModel(
       ? null
       : t("emptyBody");
 
-  return { visible: true, title, body };
+  return {
+    visible: true,
+    title,
+    body,
+    commodoreAvatar: inCommodore ? resolveSpaceAvatar(space) : null,
+  };
 }
 
 export interface EmulatedFrameInPage {

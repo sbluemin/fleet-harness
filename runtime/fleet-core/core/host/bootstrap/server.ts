@@ -1014,6 +1014,26 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       if (!commodoreId) return "";
       try { return commodore?.label(commodoreId) ?? ""; } catch { return ""; }
     },
+    // 각 사령관 스페이스의 실제 Console 몽글 아바타(base·tone). state() 1회당 avatars.json을 최대 한 번만 읽는다.
+    spaceAvatars: (_browserId, spaceIds) => {
+      const commodoreSpaces: Array<readonly [string, string]> = [];
+      for (const spaceId of spaceIds) {
+        const commodoreId = commodoreOfBrowserSpace(spaceId);
+        if (commodoreId) commodoreSpaces.push([spaceId, commodoreId]);
+      }
+      if (commodoreSpaces.length === 0) return {};
+      try {
+        const book = avatarStore.load().avatars;
+        const out: Record<string, { readonly base: number; readonly tone: typeof book[string]["tone"] }> = {};
+        for (const [spaceId, commodoreId] of commodoreSpaces) {
+          const look = book[commodoreAvatarKey(commodoreId)];
+          if (look) out[spaceId] = { base: look.base, tone: look.tone };
+        }
+        return out;
+      } catch {
+        return {};
+      }
+    },
     // 에이전트 커서에 붙는 이름 — 사령관 세션은 그 사령관의 이름, Objective 세션(지휘관·구성원)은 그 세션의 표시 이름이다.
     actorLabel: (participantId) => {
       try {
@@ -1669,6 +1689,9 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       const commodoreId = commodoreIdOfAvatarKey(key);
       if (commodoreId === null || (before ? mongleVoiceOf(before.base) : null) === mongleVoiceOf(after.base)) return;
       commodore?.replaceSessionNext(commodoreId);
+    },
+    onCommodoreChanged: () => {
+      browserService.spacesChanged();
     },
     canWrite: (key) => key.startsWith("theater:commodore:") ? writableCommodore(key.slice("theater:commodore:".length)) : key.startsWith("objective:") ? writableObjectiveAppearance(key.slice("objective:".length)) : true,
   });

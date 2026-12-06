@@ -625,6 +625,27 @@
   color: var(--fc-space-ink);
 }
 
+.fc-space-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  line-height: 0;
+}
+
+.fc-space-avatar > .mongle-avatar {
+  display: block;
+  flex: none;
+  width: var(--mongle-size, 22px);
+  height: var(--mongle-size, 22px);
+}
+
+.fc-spaces-face[data-kind="commodore"] > .fc-space-mark.is-avatar,
+.fc-space-tile[data-kind="commodore"] .fc-tile-top > .fc-space-mark.is-avatar {
+  background: transparent;
+  overflow: visible;
+}
+
 .fc-space-initial {
   text-transform: uppercase;
 }
@@ -1197,9 +1218,16 @@
 
 .fc-empty-glyph {
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 28px;
   height: 28px;
   color: var(--text-tertiary);
+}
+
+.fc-empty-glyph.is-avatar {
+  width: 36px;
+  height: 36px;
 }
 
 .fc-empty-glyph svg {
@@ -1299,6 +1327,14 @@
   display: inline-flex;
   margin-top: 1px;
   color: var(--popover-icon-ink);
+}
+
+.fc-menu-glyph.is-avatar {
+  margin-top: 0;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
 }
 
 .fc-menu-glyph svg {
@@ -1625,6 +1661,11 @@
 .fc-space-tile[data-kind="commodore"] .fc-tile-top > .fc-space-mark {
   background: var(--fc-space-c);
   color: var(--fc-space-ink);
+}
+
+.fc-space-tile[data-kind="commodore"] .fc-tile-top > .fc-space-mark.is-avatar {
+  width: 24px;
+  height: 24px;
 }
 
 .fc-tile-top {

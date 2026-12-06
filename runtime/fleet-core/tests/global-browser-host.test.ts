@@ -1059,4 +1059,49 @@ describe("session browser host contract", () => {
       expect(fetched).not.toContain("https://www.example.co.uk/favicon.ico");
     } finally { iconFetch.mockRestore(); }
   });
+
+  it("propagates sanitized commodore space avatars into browser state and viewerSnapshot and refreshes on spacesChanged", () => {
+    const engine = new DesktopEngine({ publish: () => {}, log: () => {} });
+    const avatars = new Map<string, { base: number; tone: "amber" | "teal" | null }>([
+      [commodoreBrowserSpaceId("c-bori"), { base: 17, tone: "amber" }],
+      [commodoreBrowserSpaceId("c-world"), { base: 5, tone: "amber" }],
+    ]);
+    let avatarReadCount = 0;
+    const service = new BrowserService({
+      enabled: () => true,
+      availability: () => ({ available: true, reason: null, host: "local" }),
+      desktop: engine,
+      log: () => {},
+      defaultProfile: { read: () => null, write: () => {} },
+      commodores: () => ["c-bori", "c-world", "c-unassigned"],
+      spaceLabel: (_b, spaceId) => spaceId,
+      spaceAvatars: (_b, spaceIds) => {
+        avatarReadCount += 1;
+        const out: Record<string, { base: number; tone: "amber" | "teal" | null }> = {};
+        for (const id of spaceIds) {
+          const look = avatars.get(id);
+          if (look) out[id] = look;
+        }
+        return out;
+      },
+    });
+    const emitted: ReturnType<BrowserService["state"]>[] = [];
+    service.onState((state) => emitted.push(state));
+
+    const initial = service.state(GLOBAL_BROWSER_OWNER_ID);
+    // 4 spaces (default + 3 commodores) must trigger only a single batched avatar read.
+    expect(avatarReadCount).toBe(1);
+    expect(initial.spaces.find((s) => s.id === DESKTOP_BROWSER_DEFAULT_SPACE_ID)?.avatar).toBeUndefined();
+    expect(initial.spaces.find((s) => s.id === commodoreBrowserSpaceId("c-bori"))?.avatar).toEqual({ base: 17, tone: null });
+    expect(initial.spaces.find((s) => s.id === commodoreBrowserSpaceId("c-world"))?.avatar).toEqual({ base: 5, tone: "amber" });
+    expect(initial.spaces.find((s) => s.id === commodoreBrowserSpaceId("c-unassigned"))?.avatar).toBeUndefined();
+
+    // Updating a commodore avatar and calling spacesChanged() emits updated state and updates viewerSnapshot.
+    avatars.set(commodoreBrowserSpaceId("c-world"), { base: 9, tone: "teal" });
+    service.spacesChanged();
+    expect(emitted.at(-1)?.spaces.find((s) => s.id === commodoreBrowserSpaceId("c-world"))?.avatar).toEqual({ base: 9, tone: "teal" });
+    expect(
+      service.viewerSnapshot(GLOBAL_BROWSER_OWNER_ID).chrome?.spaces.find((s) => s.id === commodoreBrowserSpaceId("c-world"))?.avatar,
+    ).toEqual({ base: 9, tone: "teal" });
+  });
 });

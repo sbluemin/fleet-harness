@@ -24,6 +24,7 @@ import type { ChromeBridgeClient, ChromeSnapshot } from "../../bridge/chrome.js"
 import { GlobeGlyph } from "./icons.js";
 import type { ChromeTranslator } from "./messages.js";
 import { deriveEmptyStageModel, isAgentLocked, isSafeFrameSrc } from "./model.js";
+import { SpaceAvatar } from "./SpaceAvatar.js";
 import {
   createRemoteInputSender,
   isComposingKey,
@@ -419,8 +420,12 @@ export function RemoteFrameStage({
 
       {emptyModel.visible && (
         <div className="fc-empty">
-          <span className="fc-empty-glyph">
-            <GlobeGlyph size={28} />
+          <span className={`fc-empty-glyph${emptyModel.commodoreAvatar ? " is-avatar" : ""}`}>
+            {emptyModel.commodoreAvatar ? (
+              <SpaceAvatar avatar={emptyModel.commodoreAvatar} size={36} />
+            ) : (
+              <GlobeGlyph size={28} />
+            )}
           </span>
           <p className="fc-empty-title">{emptyModel.title}</p>
         </div>

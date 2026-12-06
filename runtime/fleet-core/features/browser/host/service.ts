@@ -11,7 +11,7 @@ import { acceptBrowserPasswordResult, browserPasswordDispatchError, BrowserPassw
 import { macEditCommand, modifierBits, parseKeyChord, type Modifiers } from "./keys.js";
 import { applyRemoteInputBatch, applySelectChoice, createRemoteSelectRegistry, probeSelectPresence, probeSelectTarget, RemoteInputError, type RemoteBatchResult, type RemoteInputCommand, type RemotePointerState } from "./remote-input.js";
 import { DESKTOP_BROWSER_POPUP_EVENT, type BrowserPageDialog, type DesktopEngine } from "./desktop-engine.js";
-import { DESKTOP_BROWSER_ANSWER_PERMISSION, DESKTOP_BROWSER_CHROME_PROFILES, DESKTOP_BROWSER_CLEANUP_FILES, DESKTOP_BROWSER_CLEAR_PROFILE, DESKTOP_BROWSER_DEFAULT_PROFILE, DESKTOP_BROWSER_DEFAULT_SPACE_ID, DESKTOP_BROWSER_IMPORT_COOKIES, DESKTOP_BROWSER_PASSWORD_ACTION, DESKTOP_BROWSER_SELECT_POPUP, DESKTOP_BROWSER_STAGE_FILES, DESKTOP_BROWSER_TAB_LIMITS, browserSpaceKindOf, browserSpaceTabLimit, commodoreBrowserSpaceId, commodoreOfBrowserSpace, isRemoteBrowserFileChooserAction, isRemoteBrowserInputBatch, isRemoteBrowserPasswordAction, isRemoteBrowserPermissionAction, isRemoteBrowserSelectPopupAction, type BrowserExecutionHost, type DesktopBrowserActiveAction, type DesktopBrowserAttention, type DesktopBrowserChrome, type DesktopBrowserChromeSpace, type DesktopBrowserControl, type DesktopBrowserPointer, type DesktopBrowserTabViewport, type DesktopBrowserViewerSnapshot, type RemoteBrowserFileChooserPrompt, type RemoteBrowserInputBatch, type RemoteBrowserPasswordAction, type RemoteBrowserPasswordPrompt, type RemoteBrowserPermissionAction, type RemoteBrowserPermissionPrompt, type RemoteBrowserSelectPopup, type RemoteBrowserSelectPopupAction } from "@fleet-console/protocol/desktop";
+import { DESKTOP_BROWSER_ANSWER_PERMISSION, DESKTOP_BROWSER_CHROME_PROFILES, DESKTOP_BROWSER_CLEANUP_FILES, DESKTOP_BROWSER_CLEAR_PROFILE, DESKTOP_BROWSER_DEFAULT_PROFILE, DESKTOP_BROWSER_DEFAULT_SPACE_ID, DESKTOP_BROWSER_IMPORT_COOKIES, DESKTOP_BROWSER_PASSWORD_ACTION, DESKTOP_BROWSER_SELECT_POPUP, DESKTOP_BROWSER_STAGE_FILES, DESKTOP_BROWSER_TAB_LIMITS, browserSpaceKindOf, browserSpaceTabLimit, commodoreBrowserSpaceId, commodoreOfBrowserSpace, isRemoteBrowserFileChooserAction, isRemoteBrowserInputBatch, isRemoteBrowserPasswordAction, isRemoteBrowserPermissionAction, isRemoteBrowserSelectPopupAction, sanitizeDesktopBrowserSpaceAvatar, type BrowserExecutionHost, type DesktopBrowserActiveAction, type DesktopBrowserAttention, type DesktopBrowserChrome, type DesktopBrowserChromeSpace, type DesktopBrowserControl, type DesktopBrowserPointer, type DesktopBrowserSpaceAvatar, type DesktopBrowserTabViewport, type DesktopBrowserViewerSnapshot, type RemoteBrowserFileChooserPrompt, type RemoteBrowserInputBatch, type RemoteBrowserPasswordAction, type RemoteBrowserPasswordPrompt, type RemoteBrowserPermissionAction, type RemoteBrowserPermissionPrompt, type RemoteBrowserSelectPopup, type RemoteBrowserSelectPopupAction } from "@fleet-console/protocol/desktop";
 import type { BrowserChatPreview } from "@fleet-console/protocol/features/browser/shared/chat-preview";
 import { BROWSER_GLOBAL_ID } from "@fleet-console/protocol/features/browser/shared/browser-id";
 
@@ -395,6 +395,8 @@ export interface BrowserServiceDeps {
   readonly defaultProfile: { read(): string | null; write(profile: string | null): void };
   /** 스페이스의 사람이 읽는 이름(사령관 이름). 모르면 빈 문자열. */
   readonly spaceLabel?: (browserId: string, spaceId: string) => string;
+  /** 스페이스 소유 사령관의 저장된 Console 아바타(spaceId -> { base, tone }). state() 호출당 한 번만 읽는다. */
+  readonly spaceAvatars?: (browserId: string, spaceIds: readonly string[]) => Readonly<Record<string, DesktopBrowserSpaceAvatar | null>> | null;
   /** 참가자(도구를 부른 세션)의 표시 이름 — 사령관·지휘관·구성원. 셸이 에이전트 커서에 붙인다. 모르면 빈 문자열. */
   readonly actorLabel?: (participantId: string) => string;
   /** 지금 있는 사령관들의 id — 사령관마다 스페이스가 하나 선다. 없으면 탭이 있는 사령관 스페이스만 안다. */
@@ -1199,10 +1201,15 @@ export class BrowserService {
     const agentTabs = new Set(op.currentTabs.values());
     // 디폴트가 맨 앞, 그 뒤로 지금 있는 사령관들. 목록에 없는데 탭이 남은 스페이스(지워지는 중인 사령관)는 끝에 붙는다.
     const spaceIds = [...new Set([DESKTOP_BROWSER_DEFAULT_SPACE_ID, ...(this.deps.commodores?.() ?? []).map(commodoreBrowserSpaceId), ...[...op.tabs.values()].map((tab) => tab.spaceId), ...[...op.spaces.values()].filter((space) => space.agentSession || space.control === "user").map((space) => space.id)])];
+    const avatarBySpace = this.deps.spaceAvatars?.(objectiveId, spaceIds) ?? null;
     const spaces: BrowserSpaceState[] = spaceIds.map((id) => {
       const space = op.spaces.get(id);
       const tabs = this.spaceTabs(op, id);
-      return { id, kind: browserSpaceKindOf(id), label: this.deps.spaceLabel?.(objectiveId, id) ?? "", driving: space?.agentSession != null, agentTabIds: tabs.filter((tab) => agentTabs.has(tab.id)).map((tab) => tab.id), viewportPreset: space?.viewport.preset ?? "responsive", control: space?.control ?? "agent", attention: this.attentionFor(op, space?.attention), pointer: space?.pointer ?? null, activeAction: space?.activeAction ?? null };
+      const kind = browserSpaceKindOf(id);
+      const avatar = kind === "commodore"
+        ? sanitizeDesktopBrowserSpaceAvatar(avatarBySpace?.[id] ?? null, id)
+        : null;
+      return { id, kind, label: this.deps.spaceLabel?.(objectiveId, id) ?? "", ...(avatar ? { avatar } : {}), driving: space?.agentSession != null, agentTabIds: tabs.filter((tab) => agentTabs.has(tab.id)).map((tab) => tab.id), viewportPreset: space?.viewport.preset ?? "responsive", control: space?.control ?? "agent", attention: this.attentionFor(op, space?.attention), pointer: space?.pointer ?? null, activeAction: space?.activeAction ?? null };
     });
     const activeTab = op.activeTabId ? op.tabs.get(op.activeTabId) ?? null : null;
     const effectiveActiveViewport = activeTab ? this.viewportFor(op, activeTab) : active?.viewport ?? { ...BROWSER_DEFAULT_VIEWPORT, scale: op.pane?.scale ?? 1, preset: "responsive", setBy: null, colorScheme: null };

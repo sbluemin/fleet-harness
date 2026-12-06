@@ -19,7 +19,11 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-function harness(options: { readonly authorized?: boolean; readonly canWrite?: (key: string) => boolean } = {}) {
+function harness(options: {
+  readonly authorized?: boolean;
+  readonly canWrite?: (key: string) => boolean;
+  readonly onCommodoreChanged?: () => void;
+} = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-avatars-"));
   dirs.push(dir);
   const store = createAvatarStore(dir);
@@ -29,6 +33,7 @@ function harness(options: { readonly authorized?: boolean; readonly canWrite?: (
   const router = createAvatarRouter({
     store,
     ...(options.canWrite ? { canWrite: options.canWrite } : {}),
+    ...(options.onCommodoreChanged ? { onCommodoreChanged: options.onCommodoreChanged } : {}),
     isAuthorized: () => options.authorized !== false,
     readJsonBody: async <T,>() => body as T,
     writeJson: (_res, status, payload) => { writes.push({ status, body: payload, headers: currentHeaders }); },
@@ -90,29 +95,33 @@ describe("avatar store", () => {
     expect((await readonly.call("GET")).body).toEqual({ avatars: {} });
   });
 
-  it("marks companion appearance invalidation header ONLY when a commodore avatar actually changes", async () => {
+  it("marks companion appearance invalidation header and fires onCommodoreChanged ONLY when a commodore avatar actually changes", async () => {
     const headerKey = COMPANION_APPEARANCE_INVALIDATED_HEADER.toLowerCase();
+    let commodoreChanges = 0;
     const { call } = harness({
       canWrite: (key) => key !== "theater:commodore:blocked",
+      onCommodoreChanged: () => { commodoreChanges += 1; },
     });
 
-    // Filtered claim that writes nothing still returns 200, MUST NOT emit header.
+    // Filtered claim that writes nothing still returns 200, MUST NOT emit header or callback.
     const filteredClaim = await call("PUT", {
       mode: "claim",
       entries: [{ key: "theater:commodore:blocked", base: 2 }],
     });
     expect(filteredClaim.status).toBe(200);
     expect(filteredClaim.headers.get(headerKey)).toBeUndefined();
+    expect(commodoreChanges).toBe(0);
 
-    // New writable commodore claim writes to store -> emits "avatars".
+    // New writable commodore claim writes to store -> emits "avatars" and fires callback.
     const newClaim = await call("PUT", {
       mode: "claim",
       entries: [{ key: "theater:commodore:c1", base: 4 }],
     });
     expect(newClaim.status).toBe(200);
     expect(newClaim.headers.get(headerKey)).toBe("avatars");
+    expect(commodoreChanges).toBe(1);
 
-    // Duplicate commodore claim (even alongside a new objective claim that DOES write) -> MUST NOT emit header.
+    // Duplicate commodore claim (even alongside a new objective claim that DOES write) -> MUST NOT emit header or callback.
     const dupClaim = await call("PUT", {
       mode: "claim",
       entries: [
@@ -122,8 +131,9 @@ describe("avatar store", () => {
     });
     expect(dupClaim.status).toBe(200);
     expect(dupClaim.headers.get(headerKey)).toBeUndefined();
+    expect(commodoreChanges).toBe(1);
 
-    // Same-value set on commodore -> no-op write, MUST NOT emit header.
+    // Same-value set on commodore -> no-op write, MUST NOT emit header or callback.
     const sameSet = await call("PUT", {
       mode: "set",
       key: "theater:commodore:c1",
@@ -132,8 +142,9 @@ describe("avatar store", () => {
     });
     expect(sameSet.status).toBe(200);
     expect(sameSet.headers.get(headerKey)).toBeUndefined();
+    expect(commodoreChanges).toBe(1);
 
-    // Actual set change on commodore -> emits "avatars".
+    // Actual set change on commodore -> emits "avatars" and fires callback.
     const changedSet = await call("PUT", {
       mode: "set",
       key: "theater:commodore:c1",
@@ -142,8 +153,9 @@ describe("avatar store", () => {
     });
     expect(changedSet.status).toBe(200);
     expect(changedSet.headers.get(headerKey)).toBe("avatars");
+    expect(commodoreChanges).toBe(2);
 
-    // Non-commodore set -> MUST NOT emit header.
+    // Non-commodore set -> MUST NOT emit header or callback.
     const nonCommodoreSet = await call("PUT", {
       mode: "set",
       key: "objective:o1",
@@ -152,6 +164,7 @@ describe("avatar store", () => {
     });
     expect(nonCommodoreSet.status).toBe(200);
     expect(nonCommodoreSet.headers.get(headerKey)).toBeUndefined();
+    expect(commodoreChanges).toBe(2);
 
     // Failed writes (404 owner unavailable, 400 malformed, 401 unauthorized) & GET -> MUST NOT emit header.
     const blockedSet = await call("PUT", {

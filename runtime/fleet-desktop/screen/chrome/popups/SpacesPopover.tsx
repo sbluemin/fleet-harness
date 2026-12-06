@@ -21,7 +21,8 @@ import { resolveDuplicateTabNumbers } from "@fleet-console/protocol/desktop/brow
 import type { ChromeBridgeClient, ChromeSnapshot } from "../../../bridge/chrome.js";
 import { AgentGlyph, GlobeGlyph, HomeGlyph } from "../icons.js";
 import type { ChromeTranslator } from "../messages.js";
-import { hostOf, isSafeFaviconSrc, spaceHue, spaceInitial, spaceName, tabCountLabel } from "../model.js";
+import { hostOf, isSafeFaviconSrc, resolveSpaceAvatar, spaceHue, spaceName, tabCountLabel } from "../model.js";
+import { SpaceAvatar } from "../SpaceAvatar.js";
 import { ChromePopupPortal } from "./ChromePopupPortal.js";
 import type { ViewportRect } from "./geometry.js";
 
@@ -157,6 +158,7 @@ export function SpacesPopover({
           <div ref={gridRef} className="fc-spaces-grid" role="list" onKeyDown={handleGridKeyDown}>
             {tiles.map(({ space, tabs, current, needsYou }) => {
               const name = spaceName(t, space);
+              const avatar = resolveSpaceAvatar(space);
               const count = tabCountLabel(t, tabs.length);
               const ariaLabel = `${t("spaces.tile", { name, tabs: count })}${current ? ` · ${t("spaces.current")}` : ""}${needsYou ? ` · ${t("control.needsYou")}` : space.driving ? ` · ${t("space.driving")}` : ""}`;
               const disabled = chrome !== null && !chrome.available && state.viewOnly === null;
@@ -193,9 +195,9 @@ export function SpacesPopover({
                       }}
                     >
                       <span className="fc-tile-top">
-                        <span className="fc-space-mark">
-                          {space.kind === "commodore" ? (
-                            <span className="fc-space-initial">{spaceInitial(name)}</span>
+                        <span className={`fc-space-mark${avatar ? " is-avatar" : ""}`}>
+                          {avatar ? (
+                            <SpaceAvatar avatar={avatar} size={24} />
                           ) : (
                             <HomeGlyph />
                           )}

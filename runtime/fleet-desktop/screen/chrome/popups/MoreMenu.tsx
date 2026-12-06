@@ -44,6 +44,7 @@ import {
   shownSpaceOf,
   type AddressBarOverflowLayout,
 } from "../model.js";
+import { SpaceAvatar } from "../SpaceAvatar.js";
 import { ChromePopupPortal } from "./ChromePopupPortal.js";
 import { clampToViewport, type ViewportRect } from "./geometry.js";
 import { useChromePopupPool } from "./pool-context.js";
@@ -294,8 +295,12 @@ export function MoreMenu({
                   else onClose();
                 }}
               >
-                <span className="fc-menu-glyph">
-                  <HomeGlyph />
+                <span className={`fc-menu-glyph${addressModel.spaceAvatar ? " is-avatar" : ""}`}>
+                  {addressModel.spaceAvatar ? (
+                    <SpaceAvatar avatar={addressModel.spaceAvatar} size={20} />
+                  ) : (
+                    <HomeGlyph />
+                  )}
                 </span>
                 <span className="fc-menu-body">
                   <strong>{t("spaces.title")}</strong>

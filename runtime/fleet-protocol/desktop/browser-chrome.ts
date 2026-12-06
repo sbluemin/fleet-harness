@@ -1,3 +1,9 @@
+import {
+  isMongleBaseId,
+  isPromotedBaseId,
+} from "../features/workspace/shared/avatars.js";
+import { isIdentityTone, type IdentityTone } from "../features/workspace/shared/identity-tones.js";
+
 /**
  * 플릿 브라우저 크롬 투영·스페이스·페이지 대화상자·포인터·프로필의 공유 계약.
  *
@@ -146,12 +152,39 @@ export interface DesktopBrowserActiveAction {
   readonly startedAt: number;
 }
 
+/** 스페이스 소유 사령관의 Console 몽글 아바타 외형(base·tone). 진급형(16–18)의 tone은 늘 null이다. */
+export interface DesktopBrowserSpaceAvatar {
+  readonly base: number;
+  readonly tone: IdentityTone | null;
+}
+
+/** 스페이스 아바타 외형을 정제한다. 기본 스페이스이거나 잘못된 값이면 null, 진급형의 색은 null로 고정한다. */
+export function sanitizeDesktopBrowserSpaceAvatar(
+  value: unknown,
+  spaceId: string,
+): DesktopBrowserSpaceAvatar | null {
+  if (commodoreOfBrowserSpace(spaceId) === null) return null;
+  if (!isRecord(value) || !isMongleBaseId(value.base)) return null;
+  if (isPromotedBaseId(value.base)) {
+    return { base: value.base, tone: null };
+  }
+  const tone = value.tone === null || value.tone === undefined
+    ? null
+    : isIdentityTone(value.tone)
+      ? value.tone
+      : undefined;
+  if (tone === undefined) return null;
+  return { base: value.base, tone };
+}
+
 /** 크롬 투영의 스페이스 한 칸. 디폴트와 모든 사령관 스페이스가 탭이 없어도 실린다 — 디폴트가 맨 앞이다. */
 export interface DesktopBrowserChromeSpace {
   readonly id: string;
   readonly kind: DesktopBrowserSpaceKind;
   /** 사람이 읽는 이름 — 사령관 이름. 모르면 빈 문자열이고 크롬이 기본 낱말을 쓴다. */
   readonly label: string;
+  /** 이 스페이스 소유 사령관의 Console 몽글 아바타(base·tone). 없으면 렌더러가 키 기준 기본 모양을 쓴다. */
+  readonly avatar?: DesktopBrowserSpaceAvatar | null;
   /** 이 스페이스의 에이전트가 지금 브라우저를 쓰는 중인가. */
   readonly driving: boolean;
   /** 에이전트의 작업 탭인 이 스페이스의 탭들. */
@@ -226,10 +259,18 @@ function isDesktopBrowserPointer(value: unknown): value is DesktopBrowserPointer
     && (value.actor === undefined || isShortText(value.actor, 256));
 }
 
+function isDesktopBrowserSpaceAvatar(value: unknown, spaceId: string): value is DesktopBrowserSpaceAvatar {
+  if (commodoreOfBrowserSpace(spaceId) === null) return false;
+  if (!isRecord(value) || !isMongleBaseId(value.base)) return false;
+  if (isPromotedBaseId(value.base)) return value.tone === null;
+  return value.tone === null || isIdentityTone(value.tone);
+}
+
 export function isDesktopBrowserChrome(value: unknown): value is DesktopBrowserChrome {
   if (!isRecord(value) || !isSafeId(value.browserId) || !Array.isArray(value.spaces) || !Array.isArray(value.tabs) || value.tabs.length > 64 || value.spaces.length > 64) return false;
   const viewport = value.viewport;
   return value.spaces.every((space) => isRecord(space) && isSafeId(space.id) && (space.kind === "commodore" || space.kind === "default") && isShortText(space.label, 512)
+      && (space.avatar === undefined || space.avatar === null || isDesktopBrowserSpaceAvatar(space.avatar, space.id))
       && typeof space.driving === "boolean" && Array.isArray(space.agentTabIds) && space.agentTabIds.every(isSafeId) && ["responsive", "mobile", "tablet"].includes(String(space.viewportPreset))
       && (space.control === undefined || space.control === "agent" || space.control === "user")
       && (space.attention === undefined || space.attention === null || isDesktopBrowserAttention(space.attention))

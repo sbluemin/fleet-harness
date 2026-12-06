@@ -23,9 +23,23 @@
     "./glance-kit": {
       "types": "./glance-kit.ts",
       "default": "./glance-kit.ts"
+    },
+    "./mongle-avatar": {
+      "types": "./mongle-avatar.tsx",
+      "default": "./mongle-avatar.tsx"
+    },
+    "./mongle-avatar.css": "./mongle-avatar.css",
+    "./mongle-3d-renderer": {
+      "types": "./mongle-3d-renderer.ts",
+      "default": "./mongle-3d-renderer.ts"
+    },
+    "./mongle-3d-glsl": {
+      "types": "./mongle-3d-glsl.ts",
+      "default": "./mongle-3d-glsl.ts"
     }
   },
   "dependencies": {
+    "@fleet-console/protocol": "workspace:*",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

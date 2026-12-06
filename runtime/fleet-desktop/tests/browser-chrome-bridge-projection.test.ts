@@ -521,4 +521,70 @@ describe("ChromeSnapshotPublisher", () => {
     expect(JSON.stringify(remoteSnap)).not.toContain("drop-me");
     expect(JSON.stringify(remoteSnap)).not.toContain("session=secret");
   });
+
+  it("whitelists and sanitizes commodore space.avatar across local and remote projections", () => {
+    const base = sampleChrome();
+    const rawChrome: DesktopBrowserChrome = {
+      ...base,
+      spaces: [
+        {
+          ...base.spaces[0]!,
+          id: "default",
+          kind: "default",
+          avatar: { base: 4, tone: "teal" },
+        },
+        {
+          id: "commodore:cmd-plain",
+          kind: "commodore",
+          label: "Alpha",
+          viewportPreset: "responsive",
+          driving: false,
+          agentTabIds: [],
+          avatar: { base: 6, tone: "moss", extraField: "strip-me" } as unknown as { base: number; tone: "moss" },
+        },
+        {
+          id: "commodore:cmd-promoted",
+          kind: "commodore",
+          label: "Bori",
+          viewportPreset: "responsive",
+          driving: false,
+          agentTabIds: [],
+          avatar: { base: 17, tone: "rose" },
+        },
+        {
+          id: "commodore:cmd-bad",
+          kind: "commodore",
+          label: "Bad",
+          viewportPreset: "responsive",
+          driving: false,
+          agentTabIds: [],
+          avatar: { base: 99, tone: "invalid" as unknown as null },
+        },
+      ],
+    };
+
+    const projected = projectChromeSnapshot({
+      surface: { connectionId: "home", surfaceId: "s-1" },
+      lang: "en",
+      platform: "darwin",
+      mode: "pane",
+      chrome: rawChrome,
+      spaceId: "commodore:cmd-promoted",
+      pinned: true,
+      orientation: "vertical",
+      autoExpand: false,
+      zoom: 1,
+      busy: false,
+      notice: null,
+      info: null,
+      suggest: null,
+      draft: null,
+    });
+
+    expect(projected.chrome?.spaces[0]?.avatar).toBeUndefined();
+    expect(projected.chrome?.spaces[1]?.avatar).toEqual({ base: 6, tone: "moss" });
+    expect(projected.chrome?.spaces[2]?.avatar).toEqual({ base: 17, tone: null });
+    expect(projected.chrome?.spaces[3]?.avatar).toBeUndefined();
+    expect(JSON.stringify(projected)).not.toContain("strip-me");
+  });
 });
