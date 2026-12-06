@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { clusterHasPersonDecision, countBoardPersonDecisions, type ObjectiveCluster } from "../../objectives/shared/objective-clusters.js";
-import { sortCommanderRows } from "../client/commander-tab/commander-sort.js";
+import { groupObjectiveCardRows, sortCommanderRows } from "../client/commander-tab/commander-sort.js";
 import type { SideBarRowItem } from "../client/sidebar/side-bar-cluster-row.js";
 
 const cluster = (overrides: Partial<ObjectiveCluster> & Pick<ObjectiveCluster, "id" | "title">): ObjectiveCluster => ({
@@ -39,13 +39,24 @@ describe("person holds in the sidebar", () => {
       rowItem("high", { order: 2, fold: [], progress: { done: 3, total: 4 }, activityAt: 100 }),
       rowItem("wait-low", { order: 3, fold: [], personTurnAt: 10, progress: { done: 1, total: 5 }, activityAt: 100 }),
       rowItem("wait-high", { order: 4, fold: [], personTurnAt: 20, progress: { done: 4, total: 5 }, activityAt: 50 }),
+      rowItem("high-recent", { order: 5, fold: [], progress: { done: 6, total: 8 }, activityAt: 200 }),
+      rowItem("fresh", { order: 6, fold: [], glyph: "fresh", progress: { done: 0, total: 3 } }),
+      rowItem("done-old", { order: 7, fold: [], glyph: "done", doneAt: 300, progress: { done: 7, total: 7 } }),
+      rowItem("done-recent", { order: 8, fold: [], glyph: "done", activityAt: 700 }),
     ]);
     expect(sorted.map((item) => item.layout.cluster.id)).toEqual([
       "wait-high",
       "wait-low",
+      "done-old",
+      "high-recent",
       "high",
       "low",
+      "fresh",
+      "done-recent",
       "no-progress",
     ]);
+    const { open, completed } = groupObjectiveCardRows(sorted);
+    expect(open.map((item) => item.layout.cluster.id)).toEqual(["wait-high", "wait-low", "high-recent", "high", "low", "no-progress", "fresh"]);
+    expect(completed.map((item) => item.layout.cluster.id)).toEqual(["done-recent", "done-old"]);
   });
 });

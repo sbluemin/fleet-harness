@@ -50,6 +50,7 @@
   overflow: clip;
 }
 .commander-tab--card .commander-tab-groups .commander-tab-list { gap: 0; }
+.commander-tab-settled-rule { height: 1px; margin: 6px 12px; background: var(--hairline); }
 /* 작업 탭 카드 — 행 펼침은 없다. 카드 안 행은 같은 배경 위에 hairline으로만 나뉜다. 카드 밖 시작 전·완료에는 적용하지 않는다. */
 .commander-tab--card .commander-tab-groups .commander-tab-list > .side-bar-cluster-row { margin: 0; border: 0; border-radius: 0; }
 .commander-tab--card .commander-tab-groups .commander-tab-list > .side-bar-cluster-row + .side-bar-cluster-row { border-top: 1px solid var(--hairline); }
