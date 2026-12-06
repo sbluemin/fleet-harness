@@ -7,24 +7,29 @@ export type {
   WorldCommodoreGifts,
 } from "../../the-world/shared/world-actor-identity.js";
 
-export type {
-  CompanionActorPerfEntry,
-  CompanionActorPoseState,
-  CompanionActorPositionChange,
-  CompanionActorSelection,
-  CompanionActorSpec,
-  CompanionAnchorPoint,
-  CompanionAttentionKind,
-  CompanionBehaviorKind,
-  CompanionHostTransport,
-  CompanionOverlayHostCallbacks,
-  CompanionOverlayMarker,
-  CompanionRendererInfoSnapshot,
-  CompanionRenderPerfStats,
-  CompanionRenderState,
-  CompanionSavedActorPosition,
-  CompanionSnapEdge,
-  CompanionWorkArea,
+export {
+  COMPANION_ACTOR_KEY_SEPARATOR,
+  buildCompanionActorKey,
+  parseCompanionActorKey,
+  type CompanionActorPerfEntry,
+  type CompanionActorPoseState,
+  type CompanionActorPositionChange,
+  type CompanionActorSelection,
+  type CompanionActorSpec,
+  type CompanionAnchorPoint,
+  type CompanionAttentionKind,
+  type CompanionBehaviorKind,
+  type CompanionConnectionDescriptor,
+  type CompanionConnectionKind,
+  type CompanionHostTransport,
+  type CompanionOverlayHostCallbacks,
+  type CompanionOverlayMarker,
+  type CompanionRendererInfoSnapshot,
+  type CompanionRenderPerfStats,
+  type CompanionRenderState,
+  type CompanionSavedActorPosition,
+  type CompanionSnapEdge,
+  type CompanionWorkArea,
 } from "../shared/companion-types.js";
 
 export {
@@ -68,6 +73,7 @@ export {
   type Companion3dRuntimeHandle,
   type Companion3dRuntimeOptions,
   type CompanionActorProjection,
+  type CompanionPickedActorTarget,
   type CompanionSceneRendererAdapter,
 } from "./companion-3d-runtime.js";
 

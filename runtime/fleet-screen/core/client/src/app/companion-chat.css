@@ -8,9 +8,26 @@
   height: 100%;
   min-width: 0;
   min-height: 0;
+  box-sizing: border-box;
   overflow: hidden;
   background: var(--canvas-abyss);
   color: var(--text-primary);
+  border: 1px solid var(--surface-rim);
+}
+
+/* V2: stronger 1px rim, top highlight, and shadow contrast over dark terminals (#0c0c0c). */
+:root[data-theme="dark"] .companion-chat-shell {
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 12px 32px rgba(0, 0, 0, 0.52);
+}
+
+:root[data-theme="light"] .companion-chat-shell {
+  border-color: rgba(15, 23, 42, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.7),
+    0 10px 28px rgba(15, 23, 42, 0.14);
 }
 
 .companion-chat-head {
@@ -70,8 +87,35 @@
 .companion-chat-name-row {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: 5px;
   min-width: 0;
+}
+
+.companion-chat-server-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  max-width: 96px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--surface-rim);
+  background: var(--wash-hover);
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: var(--weight-medium);
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.companion-chat-server-badge[data-connection-kind="wsl"] {
+  color: var(--aurora);
+  border-color: color-mix(in srgb, var(--aurora) 35%, var(--surface-rim));
+}
+
+.companion-chat-server-badge[data-connection-kind="remote"] {
+  color: var(--text-secondary);
 }
 
 .companion-chat-switcher-caret {
@@ -135,7 +179,8 @@
   transition: background var(--duration-fast) var(--ease-soft);
 }
 
-.companion-chat-switcher-item:hover {
+.companion-chat-switcher-item:hover,
+.companion-chat-switcher-item.is-highlighted {
   background: var(--wash-hover);
 }
 
@@ -153,10 +198,19 @@
   flex-direction: column;
   min-width: 0;
   flex: 1 1 auto;
-  gap: 1px;
+  gap: 2px;
+}
+
+.companion-chat-switcher-item-name-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
 }
 
 .companion-chat-switcher-item-name {
+  flex: 0 1 auto;
+  min-width: 0;
   font-size: var(--t-sm);
   font-weight: var(--weight-medium);
   line-height: 1.25;
@@ -800,6 +854,177 @@
 .companion-chat-action-btn:focus-visible {
   outline: none;
   box-shadow: var(--focus-face);
+}
+
+/* D1: inline tool execution approval host inside companion chat */
+.companion-approval-host {
+  flex: none;
+}
+
+.companion-approval-host .approval-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.companion-approval-banner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0 var(--space-3) var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--surface-rim));
+  border-radius: var(--radius-md);
+  background: var(--surface-panel);
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.companion-approval-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.companion-approval-title {
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--warn);
+}
+
+.companion-approval-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.companion-approval-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--space-2);
+  border-radius: var(--radius-xs);
+  background: var(--canvas-abyss);
+}
+
+.companion-approval-card-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.companion-approval-card-title {
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.companion-approval-card-detail {
+  margin: 0;
+  font-size: var(--t-xs);
+  line-height: 1.35;
+  color: var(--text-secondary);
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+/* D2: sealed evidence viewer, extend form, followups, and retrospective in objective drawer */
+.companion-evidence-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--space-2);
+  border: 1px solid var(--surface-rim);
+  border-radius: var(--radius-md);
+  background: var(--surface-panel);
+  overflow: auto;
+}
+
+.companion-evidence-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-xs);
+}
+
+.companion-objective-extend-input {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  padding: var(--space-2);
+  border: 1px solid var(--surface-rim);
+  border-radius: var(--radius-xs);
+  background: var(--canvas-abyss);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--t-xs);
+  line-height: 1.4;
+}
+
+.companion-objective-extend-input:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.companion-objective-followups {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.companion-objective-followup-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: 6px var(--space-2);
+  border: 1px solid var(--surface-rim);
+  border-radius: var(--radius-xs);
+  background: var(--canvas-abyss);
+  cursor: pointer;
+}
+
+.companion-objective-followup-item.is-selected {
+  background: var(--wash-selected);
+}
+
+.companion-objective-followup-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.companion-objective-followup-title {
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.companion-objective-followup-sub {
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.companion-objective-retro {
+  font-size: var(--t-xs);
+  overflow-x: auto;
+}
+
+.companion-objective-retro .objectives-retro-table {
+  width: 100%;
+  font-size: var(--t-xs);
 }
 
 @media (forced-colors: active) {

@@ -922,11 +922,15 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(Object.keys(overlayApi).sort()).toEqual(["bootstrap", "companion", "on"]);
     expect(Object.keys(overlayApi.companion!).sort()).toEqual([
       "closeChat",
+      "cycleAttention",
+      "gatherToEdge",
       "getState",
       "openMainWindow",
+      "resetPositions",
       "saveActorPosition",
       "selectCommodore",
       "setPointerPassthrough",
+      "setSnoozed",
     ]);
     expect("setEnabled" in overlayApi.companion!).toBe(false);
     expect("openExternal" in overlayApi.companion!).toBe(false);
@@ -935,6 +939,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "companionChatTargetChanged",
       "companionCommodoreGiftsChanged",
       "companionDisplayChanged",
+      "companionLayoutCommand",
       "companionLocaleChanged",
       "companionPointerChanged",
       "companionStateChanged",
@@ -946,6 +951,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(Object.keys(chatApi).sort()).toEqual(["bootstrap", "companion", "on"]);
     expect(Object.keys(chatApi.companion!).sort()).toEqual([
       "closeChat",
+      "cycleAttention",
       "getState",
       "openExternal",
       "openMainWindow",
@@ -1546,5 +1552,158 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
 
     controller.dispose();
     expect(registered.size).toBe(0);
+  });
+
+  it("enforces multi-connection allowlist routing, macOS frontmost focus restore without app.hide, nearby-actor avoidance, cold summon fallback, and F1 snooze/gather/reset controls", async () => {
+    vi.useFakeTimers();
+    try {
+      const desktop: CompanionWorkArea = { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 2 };
+      // P1 nearby actor avoidance: clicking (60, 540) with a nearby actor at (220, 500) avoids covering the nearby actor.
+      const avoided = computeCompanionChatBounds(
+        desktop,
+        { x: 60, y: 540 },
+        { width: 460, height: 620 },
+        [{ x: 220, y: 500 }],
+      );
+      expect(avoided.x).toBeGreaterThanOrEqual(60 + COMPANION_CHAT_ANCHOR_CLEARANCE_X);
+      const overlapsNearby =
+        avoided.x < 220 + 54
+        && avoided.x + avoided.width > 220 - 54
+        && avoided.y < 500 + 36
+        && avoided.y + avoided.height > 500 - 64;
+      expect(overlapsNearby).toBe(false);
+
+      const emitted: Array<{ topic: string; payload: unknown }> = [];
+      const fakeBridge = {
+        attach: vi.fn(() => () => undefined),
+        emit: vi.fn((topic: string, payload: unknown) => { emitted.push({ topic, payload }); }),
+        emitTopic: vi.fn(),
+        dispose: vi.fn(),
+      } as unknown as ScreenBridge;
+      const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
+      const chats: ReturnType<typeof createFakeChatWindow>[] = [];
+      const activateApp = vi.fn();
+      const captureFrontmostApp = vi.fn<() => number | null>(() => 777);
+      const restoreFrontmostApp = vi.fn();
+      const showMain = vi.fn();
+      const resolveColdSummonFallback = vi.fn(async () => ({
+        commodoreId: "comm-remote-1",
+        connectionId: "remote-1",
+        displayLabel: "원격 사령관",
+      }));
+      let saved: CompanionPrefs = { enabled: true };
+      const controller = createCompanionController({
+        platform: "darwin",
+        store: { load: () => saved, save: (next) => { saved = next; } },
+        initialLocale: "ko",
+        initialTheme: "dark",
+        initialHomeConnectionId: "home",
+        initialConnections: [
+          { id: "home", kind: "home", label: "macOS 로컬" },
+          { id: "remote-1", kind: "remote", label: "Build Server" },
+          { id: "wsl-ubuntu", kind: "wsl", label: "Ubuntu WSL" },
+        ],
+        displays: { getPrimaryWorkArea: () => desktop, subscribe: () => () => undefined },
+        activateApp,
+        captureFrontmostApp,
+        restoreFrontmostApp,
+        resolveColdSummonFallback,
+        createOverlayWindow: (wa) => {
+          const fake = createFakeOverlayWindow(wa);
+          overlays.push(fake);
+          return fake.win;
+        },
+        createChatWindow: (bounds) => {
+          const fake = createFakeChatWindow(bounds);
+          chats.push(fake);
+          return fake.win;
+        },
+        hideMainWindow: vi.fn(),
+        showMainWindow: showMain,
+        getBridge: () => fakeBridge,
+      });
+
+      // H1: bootstrap exposes allowed connections without secrets; disallowed connectionId is rejected.
+      expect(controller.getOverlayBootstrapData().connections).toEqual([
+        { id: "home", kind: "home", label: "macOS 로컬" },
+        { id: "remote-1", kind: "remote", label: "Build Server" },
+        { id: "wsl-ubuntu", kind: "wsl", label: "Ubuntu WSL" },
+      ]);
+
+      controller.enter();
+      overlays[0]!.webContents.emit("did-finish-load");
+
+      // Disallowed connectionId must be ignored.
+      controller.selectCommodore({ commodoreId: "comm-x", connectionId: "rogue-conn" });
+      expect(controller.getState().chatOpen).toBe(false);
+
+      // D3 cold summon fallback when lastSelectedCommodoreId === null.
+      controller.summonChat();
+      await vi.advanceTimersByTimeAsync(700);
+      expect(resolveColdSummonFallback).toHaveBeenCalledTimes(1);
+      expect(controller.getState().chatOpen).toBe(true);
+      expect(controller.getState().selectedCommodoreId).toBe("comm-remote-1");
+      expect(controller.getState().selectedConnectionId).toBe("remote-1");
+
+      // P1 macOS focus restore on chat close keeps overlay visible and restores captured external PID.
+      expect(captureFrontmostApp).toHaveBeenCalledTimes(1);
+      controller.closeChat();
+      expect(restoreFrontmostApp).toHaveBeenCalledWith(777);
+      expect(overlays[0]!.win.isVisible()).toBe(true);
+
+      // P1 macOS mouse-click sequence: hover (passthrough -> false) pre-captures external PID 888
+      // before mouseDown activates Fleet (so selectCommodore sees null), and closeChat still restores 888.
+      captureFrontmostApp.mockReturnValueOnce(888).mockReturnValueOnce(null);
+      controller.setPointerPassthrough(false);
+      controller.selectCommodore({
+        commodoreId: "comm-home-1",
+        connectionId: "home",
+        anchor: { x: 200, y: 500 },
+      });
+      controller.closeChat();
+      expect(restoreFrontmostApp).toHaveBeenLastCalledWith(888);
+      expect(overlays[0]!.win.isVisible()).toBe(true);
+
+      // H1 remote select + openAsk + openMainWindow forwards connectionId, and openMainWindow clears focus restore.
+      controller.selectCommodore({
+        commodoreId: "comm-wsl-1",
+        connectionId: "wsl-ubuntu",
+        anchor: { x: 60, y: 540 },
+        openAsk: true,
+      });
+      expect(controller.getChatBootstrapData().connectionId).toBe("wsl-ubuntu");
+      expect(controller.getChatBootstrapData().openAsk).toBe(true);
+      controller.openMainWindow({ connectionId: "wsl-ubuntu", commodoreId: "comm-wsl-1", objectiveId: "obj-9" });
+      expect(showMain).toHaveBeenCalledWith("comm-wsl-1", "obj-9", "wsl-ubuntu");
+
+      // H1 actorPositions: home keeps bare key, remote uses composite key; F1 resetPositions clears all.
+      controller.saveActorPosition({ commodoreId: "comm-home", connectionId: "home", xRatio: 0.2, yRatio: 0.3, snappedEdge: "left" });
+      controller.saveActorPosition({ commodoreId: "comm-remote-1", connectionId: "remote-1", xRatio: 0.8, yRatio: 0.4, snappedEdge: "right" });
+      expect(saved.actorPositions).toEqual({
+        "comm-home": { xRatio: 0.2, yRatio: 0.3, snappedEdge: "left" },
+        "remote-1::comm-remote-1": { xRatio: 0.8, yRatio: 0.4, snappedEdge: "right" },
+      });
+
+      // F1 snooze hides overlay while preserving enabled state, gatherToEdge/resetPositions emit layout commands.
+      const snoozedSnap = controller.setSnoozed(true);
+      expect(snoozedSnap.enabled).toBe(true);
+      expect(snoozedSnap.snoozed).toBe(true);
+      expect(snoozedSnap.overlayVisible).toBe(false);
+      expect(overlays[0]!.win.isVisible()).toBe(false);
+      controller.gatherToEdge();
+      expect(controller.getState().snoozed).toBe(false);
+      expect(emitted.some((e) => e.topic === "companion.layoutCommand" && (e.payload as { command: string }).command === "gather-to-edge")).toBe(true);
+      controller.resetPositions();
+      expect(saved.actorPositions).toBeUndefined();
+      expect(emitted.some((e) => e.topic === "companion.layoutCommand" && (e.payload as { command: string }).command === "reset-positions")).toBe(true);
+
+      // D3 cycleAttention emits cycle=true with current exclusion.
+      controller.cycleAttention();
+      expect(emitted.some((e) => e.topic === "companion.summonRequested" && (e.payload as { cycle?: boolean }).cycle === true)).toBe(true);
+
+      controller.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

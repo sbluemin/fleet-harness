@@ -24,11 +24,15 @@ import {
   type AvatarBook,
   type MongleLook,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import {
+  APPROVAL_CHANNEL,
+  APPROVAL_LIST_ROUTE,
+} from "@fleet-console/protocol/foundation/approval/contract";
 import type { CompanionHostTransport } from "@fleet-console/screen/companion";
 
 import type { HarnessRoster } from "./roster";
 
-export type HarnessCommodoreStateKind = "idle" | "working" | "question" | "approval";
+export type HarnessCommodoreStateKind = "idle" | "working" | "question" | "approval" | "both" | "tool-approval" | "error";
 
 export interface HarnessTransportController {
   readonly transport: CompanionHostTransport;
@@ -43,6 +47,7 @@ export interface HarnessTransportController {
 const OBJECTIVES_EVENTS_PATH = "/api/v1/objectives/events";
 const OBJECTIVES_STATE_API_PATH = "/api/v1/objectives/state";
 const COMMODORE_STATE_API_PATH = "/api/v1/commodore/state";
+const APPROVALS_LIST_API_PATH = `/api/v1/${APPROVAL_LIST_ROUTE}`;
 const GLOBAL_SETTINGS_API_PATH = "/api/v1/settings/global";
 
 function jsonResponse(payload: unknown, status = 200): Response {
@@ -60,10 +65,16 @@ function buildRunStatus(kind: HarnessCommodoreStateKind): CommodoreRunStatus {
       totals: EMPTY_RUN_TOTALS,
     };
   }
-  if (kind === "approval") {
+  if (kind === "approval" || kind === "both" || kind === "tool-approval") {
     return {
       phase: "turn",
       step: "delegate",
+      totals: EMPTY_RUN_TOTALS,
+    };
+  }
+  if (kind === "error") {
+    return {
+      phase: "error",
       totals: EMPTY_RUN_TOTALS,
     };
   }
@@ -94,7 +105,7 @@ function buildApprovalObjective(commodoreId: string): Partial<Objective> & { rea
 }
 
 function buildOpenAsks(commodoreId: string, kind: HarnessCommodoreStateKind, seq: number): readonly CommodoreAsk[] {
-  if (kind === "question") {
+  if (kind === "question" || kind === "both") {
     return [
       {
         id: `harness-ask-question-${commodoreId}-${seq}`,
@@ -206,12 +217,46 @@ export function createHarnessTransport(initialRoster: HarnessRoster): HarnessTra
     return null;
   };
 
+  const buildApprovalSnapshot = () => {
+    const requests = roster.commodores
+      .filter((entry) => states.get(entry.commodoreId) === "tool-approval")
+      .map((entry) => ({
+        id: `harness-approval-${entry.commodoreId}`,
+        type: "computer.use",
+        retention: "memory" as const,
+        status: "pending" as const,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        payload: { commodoreId: entry.commodoreId },
+      }));
+    return { requests };
+  };
+
+  const buildRemoteCommodoreList = (connectionId: string): CommodoreListResponse => {
+    const first = roster.commodores[0];
+    if (!first) return { commodores: [], order: [] };
+    return {
+      commodores: [
+        {
+          commodoreId: first.commodoreId,
+          alias: `${first.label} (${connectionId})`,
+          label: `${first.label} (${connectionId})`,
+          theaters: [],
+          active: true,
+          run: buildRunStatus("idle"),
+        },
+      ],
+      order: [first.commodoreId],
+    };
+  };
+
   const transport: CompanionHostTransport = {
-    async request(_connectionId, contractPath, init) {
+    async request(connectionId, contractPath, init) {
       const path = contractPath.split("?")[0] ?? contractPath;
+      const isRemote = connectionId !== "companion-harness-local";
 
       if (path === COMMODORE_ROUTES.list) {
-        return jsonResponse(buildCommodoreList());
+        return jsonResponse(isRemote ? buildRemoteCommodoreList(connectionId) : buildCommodoreList());
       }
 
       if (path === AVATARS_API_PATH) {
@@ -222,14 +267,29 @@ export function createHarnessTransport(initialRoster: HarnessRoster): HarnessTra
         return jsonResponse({ avatarFuzz: DEFAULT_AVATAR_FUZZ });
       }
 
+      if (path === APPROVALS_LIST_API_PATH) {
+        return jsonResponse(isRemote ? { requests: [] } : buildApprovalSnapshot());
+      }
+
       if (path === OBJECTIVES_STATE_API_PATH) {
+        if (isRemote) return jsonResponse({ objectives: [] });
         const commodoreId = parseRequestedCommodoreId(init);
         const kind = commodoreId ? (states.get(commodoreId) ?? "idle") : "idle";
-        const objectives = commodoreId && kind === "approval" ? [buildApprovalObjective(commodoreId)] : [];
+        const objectives = commodoreId && (kind === "approval" || kind === "both")
+          ? [buildApprovalObjective(commodoreId)]
+          : [];
         return jsonResponse({ objectives });
       }
 
       if (path === COMMODORE_STATE_API_PATH) {
+        if (isRemote) {
+          const commodoreId = parseRequestedCommodoreId(init);
+          return jsonResponse({
+            commodoreId: commodoreId ?? "",
+            asks: { open: 0, objectives: {} },
+            state: buildCommodoreState(commodoreId ?? "", []),
+          });
+        }
         const commodoreId = parseRequestedCommodoreId(init);
         const entry = roster.commodores.find((row) => row.commodoreId === commodoreId);
         const asks = commodoreId ? (asksByCommodore.get(commodoreId) ?? []) : [];
@@ -312,7 +372,7 @@ export function createHarnessTransport(initialRoster: HarnessRoster): HarnessTra
         change: "asks",
         state: buildCommodoreState(entry.label, nextAsks),
       });
-      if (kind === "approval") {
+      if (kind === "approval" || kind === "both") {
         pushSseEvent(OBJECTIVE_CHANNEL, {
           op: "update",
           commodoreId,
@@ -326,6 +386,7 @@ export function createHarnessTransport(initialRoster: HarnessRoster): HarnessTra
           objectiveId: `harness-obj-${commodoreId}`,
         });
       }
+      pushSseEvent(APPROVAL_CHANNEL, buildApprovalSnapshot());
     },
 
     setRoster(nextRoster) {
@@ -355,6 +416,7 @@ export function createHarnessTransport(initialRoster: HarnessRoster): HarnessTra
           objectiveId: `harness-obj-${entry.commodoreId}`,
         });
       }
+      pushSseEvent(APPROVAL_CHANNEL, { requests: [] });
     },
 
     closeStreams() {

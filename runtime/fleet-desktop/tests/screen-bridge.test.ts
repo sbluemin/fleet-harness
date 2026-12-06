@@ -227,6 +227,18 @@ function makeStubHandlers(): DesktopBridgeHandlers {
       selectedCommodoreId: null,
     }),
     "companion.summonChat": () => ({ ok: true }),
+    "companion.cycleAttention": () => ({ ok: true }),
+    "companion.setSnoozed": () => ({
+      enabled: false,
+      overlayVisible: false,
+      snoozed: false,
+      mainWindowVisible: true,
+      homeConnectionId: null,
+      chatOpen: false,
+      selectedCommodoreId: null,
+    }),
+    "companion.gatherToEdge": () => ({ ok: true }),
+    "companion.resetPositions": () => ({ ok: true }),
   };
 }
 

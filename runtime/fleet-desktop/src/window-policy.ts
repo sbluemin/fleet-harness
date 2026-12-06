@@ -218,7 +218,8 @@ export function createSecureCompanionChatWindow(
     icon: options.iconPath,
     webPreferences: {
       ...SECURE_RENDERER_PREFERENCES,
-      backgroundThrottling: false,
+      // 숨긴 상태에서는 Chromium 백그라운드 스로틀을 켜서 유휴 CPU·메모리 낭비를 막는다.
+      backgroundThrottling: true,
       preload: options.screenPreloadPath,
       session: options.screenSession,
     },

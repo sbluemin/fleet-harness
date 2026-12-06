@@ -266,7 +266,11 @@ type SpecResult<S> = S extends BridgeActionSpec<string, unknown, infer R> ? R : 
 type NonMainActionName =
   | "companion.setPointerPassthrough"
   | "companion.openExternal"
-  | "companion.saveActorPosition";
+  | "companion.saveActorPosition"
+  | "companion.cycleAttention"
+  | "companion.setSnoozed"
+  | "companion.gatherToEdge"
+  | "companion.resetPositions";
 type NonMainEventTopic =
   | "companion.displayChanged"
   | "companion.chatTargetChanged"
@@ -275,7 +279,8 @@ type NonMainEventTopic =
   | "companion.commodoreGiftsChanged"
   | "companion.appearanceInvalidated"
   | "companion.pointerChanged"
-  | "companion.summonRequested";
+  | "companion.summonRequested"
+  | "companion.layoutCommand";
 
 type MainDomainClientMethods<TCatalog extends BridgeActionCatalog> = {
   readonly [M in keyof TCatalog as TCatalog[M]["name"] extends NonMainActionName ? never : M]:

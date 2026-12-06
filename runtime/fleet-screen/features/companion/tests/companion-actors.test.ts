@@ -59,11 +59,13 @@ import {
   EMPTY_RUN_TOTALS,
 } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { OBJECTIVE_CHANNEL, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
+import { APPROVAL_CHANNEL, APPROVAL_LIST_ROUTE } from "@fleet-console/protocol/foundation/approval/contract";
 
 import { createChoreographyDirector } from "../../the-world/client/engine/choreography-director.js";
 import { buildWorldActorRigSignature } from "../../the-world/shared/world-actor-identity.js";
 import type { WorldActorSpec } from "../../the-world/shared/world-types.js";
 import {
+  buildCompanionActorKey,
   COMPANION_ACTIVE_TARGET_FPS,
   COMPANION_DRAG_THRESHOLD_PX,
   COMPANION_EDGE_SNAP_THRESHOLD_PX,
@@ -106,6 +108,11 @@ function makeActorSpec(overrides: Partial<CompanionActorSpec> = {}): CompanionAc
     workStep: overrides.workStep === undefined ? null : overrides.workStep,
     needsAttention: overrides.needsAttention ?? false,
     askCount: overrides.askCount ?? 0,
+    ...(overrides.approvalCount !== undefined ? { approvalCount: overrides.approvalCount } : {}),
+    ...(overrides.hasObjectiveAttention !== undefined ? { hasObjectiveAttention: overrides.hasObjectiveAttention } : {}),
+    ...(overrides.hasErrorState !== undefined ? { hasErrorState: overrides.hasErrorState } : {}),
+    ...(overrides.connectionKind !== undefined ? { connectionKind: overrides.connectionKind } : {}),
+    ...(overrides.connectionLabel !== undefined ? { connectionLabel: overrides.connectionLabel } : {}),
   };
 }
 
@@ -1961,6 +1968,289 @@ describe("desktop companion 3D actors", () => {
     expect(savedChanges[0]!.xRatio).toBeGreaterThan(0.15);
     expect(savedChanges[0]!.xRatio).toBeLessThan(0.4);
     expect(savedChanges[0]!.yRatio).toBeGreaterThan(0.9);
+
+    runtime.dispose();
+  });
+
+  it("isolates colliding commodoreIds across connections, projects APPROVAL_CHANNEL, and bounds incremental hydration (H1, D1, P2)", async () => {
+    const encoder = new TextEncoder();
+    const sseByConn = new Map<string, { readonly push: (chunk: string) => void; readonly close: () => void }>();
+    const postCounts: Record<string, number> = {};
+
+    const transport: CompanionHostTransport = {
+      async request(connectionId, contractPath) {
+        postCounts[`${connectionId}:${contractPath}`] = (postCounts[`${connectionId}:${contractPath}`] ?? 0) + 1;
+        if (contractPath === COMMODORE_ROUTES.list) {
+          return new Response(
+            JSON.stringify({
+              commodores: [
+                {
+                  commodoreId: "cmd-shared",
+                  alias: connectionId === "home-1" ? "Home Bori" : "Remote Bori",
+                  label: connectionId === "home-1" ? "Home Bori" : "Remote Bori",
+                  theaters: [],
+                  active: true,
+                  run: {
+                    phase: connectionId === "remote-1" ? "retrying" : "idle",
+                    totals: EMPTY_RUN_TOTALS,
+                  },
+                },
+              ],
+              order: ["cmd-shared"],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (contractPath === AVATARS_API_PATH) {
+          return new Response(JSON.stringify({ avatars: {} }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (contractPath === `/api/v1/${APPROVAL_LIST_ROUTE}`) {
+          return new Response(JSON.stringify({ requests: [] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (contractPath === "/api/v1/commodore/state") {
+          return new Response(
+            JSON.stringify({
+              commodoreId: "cmd-shared",
+              asks: { open: connectionId === "home-1" ? 1 : 0 },
+              state: { alias: "", description: { text: "", rev: 0, updatedAt: 0 }, asks: [] },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (contractPath === "/api/v1/objectives/state") {
+          return new Response(JSON.stringify({ objectives: [] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (contractPath === "/api/v1/objectives/events") {
+          const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+              sseByConn.set(connectionId, {
+                push: (chunk: string) => controller.enqueue(encoder.encode(chunk)),
+                close: () => {
+                  try { controller.close(); } catch { /* ignore */ }
+                },
+              });
+            },
+          });
+          return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+        }
+        return new Response("ok", { status: 200, headers: { "Content-Type": "application/json" } });
+      },
+    };
+
+    const source = createCompanionCommodoreSource({
+      homeConnectionId: "home-1",
+      connections: [
+        { id: "home-1", kind: "home", label: "Home" },
+        { id: "remote-1", kind: "remote", label: "Remote Lab" },
+      ],
+      transport,
+      locale: "ko",
+    });
+
+    await vi.waitFor(() => {
+      const actors = source.getActors();
+      expect(actors).toHaveLength(2);
+      expect(actors.find((a) => a.connectionId === "home-1")?.askCount).toBe(1);
+      expect(actors.find((a) => a.connectionId === "remote-1")?.hasErrorState).toBe(true);
+    });
+
+    // APPROVAL_CHANNEL pushes pending tool approval for remote-1::cmd-shared without affecting home-1::cmd-shared.
+    await vi.waitFor(() => expect(sseByConn.has("remote-1")).toBe(true));
+    sseByConn.get("remote-1")!.push(
+      `event: ${APPROVAL_CHANNEL}\ndata: ${JSON.stringify({
+        requests: [
+          {
+            id: "appr-1",
+            type: "computer.use",
+            retention: "memory",
+            status: "pending",
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+            payload: { commodoreId: "cmd-shared" },
+          },
+        ],
+      })}\n\n`,
+    );
+
+    await vi.waitFor(() => {
+      const remoteActor = source.getActors().find((a) => a.connectionId === "remote-1");
+      expect(remoteActor?.approvalCount).toBe(1);
+      expect(remoteActor?.needsAttention).toBe(true);
+      const homeActor = source.getActors().find((a) => a.connectionId === "home-1");
+      expect(homeActor?.approvalCount).toBe(0);
+    });
+
+    // SSE alias event triggers a debounced list refresh without re-firing 2xN state POSTs for already-hydrated commodores.
+    const statePostsBefore = postCounts["home-1:/api/v1/commodore/state"] ?? 0;
+    const objPostsBefore = postCounts["home-1:/api/v1/objectives/state"] ?? 0;
+    sseByConn.get("home-1")!.push(
+      `event: ${COMMODORE_CHANNEL}\ndata: ${JSON.stringify({
+        op: "state",
+        commodoreId: "cmd-shared",
+        theaterIds: [],
+        change: "alias",
+      })}\n\n`,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    expect(postCounts["home-1:/api/v1/commodore/state"]).toBe(statePostsBefore);
+    expect(postCounts["home-1:/api/v1/objectives/state"]).toBe(objPostsBefore);
+
+    // Simulation isolates colliding commodoreIds by composite key and keeps bare home actorPositions compatible.
+    const sim = createCompanionRoamSimulation(
+      { x: 0, y: 0, width: 1280, height: 720, scaleFactor: 1 },
+      {
+        homeConnectionId: "home-1",
+        initialActorPositions: {
+          "cmd-shared": { xRatio: 0.9, yRatio: 0.4, snappedEdge: "right" },
+        },
+      },
+    );
+    sim.syncActors(source.getActors());
+    const poses = sim.getActorPoses();
+    expect(poses).toHaveLength(2);
+    const homePose = poses.find((p) => p.actorKey === buildCompanionActorKey("home-1", "cmd-shared"));
+    const remotePose = poses.find((p) => p.actorKey === buildCompanionActorKey("remote-1", "cmd-shared"));
+    expect(homePose?.snappedEdge).toBe("right");
+    expect(remotePose?.snappedEdge).toBeNull();
+
+    const selection = sim.getSelectionPayload("cmd-shared", "home-1");
+    expect(selection?.connectionId).toBe("home-1");
+    expect(selection?.openAsk).toBe(true);
+    expect(selection?.nearbyAnchors).toHaveLength(1);
+
+    source.dispose();
+  });
+
+  it("proportionally repositions and separates 18 unsaved actors across narrow/wide workArea roundtrips and F1 layout commands (P3, F1)", () => {
+    const sim = createCompanionRoamSimulation(
+      { x: 0, y: 0, width: 960, height: 540, scaleFactor: 1 },
+      { random: () => 0.42 },
+    );
+    const specs = Array.from({ length: 18 }, (_, i) =>
+      makeActorSpec({
+        commodoreId: `syn-${String(i + 1).padStart(2, "0")}`,
+        name: `Crew-${i + 1}`,
+        baseId: (i % 18) + 1,
+      }),
+    );
+    sim.syncActors(specs);
+
+    const assertNoOverlapAndInBounds = () => {
+      const poses = sim.getActorPoses();
+      const b = sim.getSafeBounds();
+      expect(poses).toHaveLength(18);
+      for (const p of poses) {
+        expect(p.x).toBeGreaterThanOrEqual(b.minX - 0.5);
+        expect(p.x).toBeLessThanOrEqual(b.maxX + 0.5);
+        expect(p.y).toBeGreaterThanOrEqual(b.minY - 0.5);
+        expect(p.y).toBeLessThanOrEqual(b.maxY + 0.5);
+      }
+      let minDist = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < poses.length; i += 1) {
+        for (let j = i + 1; j < poses.length; j += 1) {
+          const d = Math.hypot(poses[i]!.x - poses[j]!.x, poses[i]!.y - poses[j]!.y);
+          if (d < minDist) minDist = d;
+        }
+      }
+      expect(minDist).toBeGreaterThanOrEqual(b.actorSizePx * 0.9);
+    };
+
+    // Roundtrip: 960x540 -> 480x800 -> 960x540 -> 1440x900
+    expect(sim.setWorkArea({ x: 0, y: 0, width: 480, height: 800, scaleFactor: 1 })).toBe(true);
+    assertNoOverlapAndInBounds();
+    expect(sim.setWorkArea({ x: 0, y: 0, width: 960, height: 540, scaleFactor: 1 })).toBe(true);
+    assertNoOverlapAndInBounds();
+    expect(sim.setWorkArea({ x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 })).toBe(true);
+    assertNoOverlapAndInBounds();
+
+    // Expanded 1440x900 must spread actors beyond the old 960x540 top-left quadrant.
+    const expandedPoses = sim.getActorPoses();
+    expect(expandedPoses.some((p) => p.x > 1100)).toBe(true);
+    expect(expandedPoses.some((p) => p.y > 700)).toBe(true);
+
+    // F1: gatherToEdge snaps all actors to edges, resetPositions clears snappedEdge and distributes without overlap.
+    expect(sim.gatherToEdge()).toBe(true);
+    for (let i = 0; i < 60; i += 1) sim.step(0.05);
+    expect(sim.getActorPoses().every((p) => p.snappedEdge !== null)).toBe(true);
+
+    expect(sim.resetPositions()).toBe(true);
+    expect(sim.getActorPoses().every((p) => p.snappedEdge === null)).toBe(true);
+    assertNoOverlapAndInBounds();
+  });
+
+  it("emits compound (?+!) and coral error overlay markers and adapts Retina idle DPR without drift (V1, P2)", () => {
+    const clock = createFakeClock();
+    const { adapter } = createMockRendererAdapter();
+    const observedMarkers: Array<readonly import("../shared/companion-types.js").CompanionOverlayMarker[]> = [];
+
+    const runtime = createCompanion3dRuntime({
+      canvas: makeFakeCanvas(),
+      workArea: { x: 0, y: 0, width: 2560, height: 1440, scaleFactor: 2 },
+      visible: true,
+      initialRoamDelayMs: 60_000,
+      roamConfig: { restMinMs: 60_000, restMaxMs: 60_000 },
+      createRendererAdapter: () => adapter,
+      requestAnimationFrameImpl: clock.requestAnimationFrameImpl,
+      cancelAnimationFrameImpl: clock.cancelAnimationFrameImpl,
+      setTimeoutImpl: clock.setTimeoutImpl,
+      clearTimeoutImpl: clock.clearTimeoutImpl,
+      nowImpl: clock.nowImpl,
+      exposeWindowPerf: false,
+      onOverlayMarkersChange: (markers) => observedMarkers.push(markers),
+    });
+
+    runtime.syncActors([
+      makeActorSpec({
+        commodoreId: "cmd-both",
+        name: "복합 대장",
+        state: "decision",
+        needsAttention: true,
+        askCount: 2,
+        approvalCount: 1,
+        hasObjectiveAttention: true,
+        hat: "explorer",
+      }),
+      makeActorSpec({
+        commodoreId: "cmd-err",
+        name: "오류 대장",
+        state: "error",
+        needsAttention: false,
+        askCount: 0,
+        hasErrorState: true,
+      }),
+    ]);
+
+    clock.flushRaf(16);
+    const latest = observedMarkers.at(-1) ?? [];
+    const bothMarker = latest.find((m) => m.commodoreId === "cmd-both");
+    const errMarker = latest.find((m) => m.commodoreId === "cmd-err");
+    expect(bothMarker?.attentionKind).toBe("both");
+    expect(bothMarker?.hasHat).toBe(true);
+    expect(errMarker?.hasErrorState).toBe(true);
+    expect(runtime.getPerfStats().effectiveDpr).toBe(2);
+
+    // Sustained Retina idle (>1.5s) steps DPR down to 1x, and hover immediately restores 2x.
+    for (let i = 0; i < 20; i += 1) {
+      clock.advanceTimers(COMPANION_IDLE_FRAME_INTERVAL_MS);
+      clock.flushRaf(0);
+    }
+    expect(runtime.getPerfStats().idleThrottled).toBe(true);
+    expect(runtime.getPerfStats().effectiveDpr).toBe(1);
+
+    const target = runtime.getPerfStats().actors[0]!;
+    runtime.handlePointerMove(target.hitX, target.hitY);
+    clock.flushRaf(16);
+    expect(runtime.getPerfStats().idleThrottled).toBe(false);
+    expect(runtime.getPerfStats().effectiveDpr).toBe(2);
 
     runtime.dispose();
   });

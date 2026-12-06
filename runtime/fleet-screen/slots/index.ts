@@ -233,7 +233,7 @@ export interface DesktopCompanionControls {
   setShortcut?(input: { readonly enabled?: boolean; readonly accelerator?: string }): void;
   summonChat?(): void;
   /** Subscribe to commodore/objective focus requests sent when opening the main window from Desktop Companion. */
-  readonly onFocusCommodore?: ((listener: (commodoreId: string | null, objectiveId?: string | null) => void) => () => void) | null;
+  readonly onFocusCommodore?: ((listener: (commodoreId: string | null, objectiveId?: string | null, connectionId?: string | null) => void) => () => void) | null;
 }
 
 export interface WindowControls {

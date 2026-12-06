@@ -5,8 +5,12 @@ import type { NativeUpdateActions } from "./update-controller.js";
 export interface NativeCompanionMenuActions {
   readonly isEnabled: () => boolean;
   readonly isOverlayVisible: () => boolean;
+  readonly isSnoozed?: () => boolean;
   readonly toggleEnabled: () => void;
   readonly toggleSession: () => void;
+  readonly toggleSnoozed?: () => void;
+  readonly gatherToEdge?: () => void;
+  readonly resetPositions?: () => void;
   readonly summonChat?: () => void;
   readonly getShortcutAccelerator?: () => string | null;
   readonly listDisplays?: () => readonly { readonly id: number; readonly label: string; readonly active: boolean }[];
@@ -34,6 +38,9 @@ export interface NativeMenuLabels {
   readonly desktopCompanion: string;
   readonly returnToConsole: string;
   readonly enterCompanion: string;
+  readonly snoozeCompanion: string;
+  readonly gatherCompanionToEdge: string;
+  readonly resetCompanionPositions: string;
   readonly summonCompanionChat: string;
   readonly companionDisplay: string;
   readonly diagnostics: string;
@@ -61,6 +68,9 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
       desktopCompanion: "데스크톱 컴패니언",
       returnToConsole: "Fleet Console로 돌아가기",
       enterCompanion: "데스크톱 컴패니언으로 전환",
+      snoozeCompanion: "잠시 숨기기 (방해 금지)",
+      gatherCompanionToEdge: "가장자리로 모으기",
+      resetCompanionPositions: "배치 초기화",
       summonCompanionChat: "확인 대기 사령관 채팅 열기/닫기",
       companionDisplay: "컴패니언 디스플레이",
       diagnostics: "진단 로그",
@@ -82,6 +92,9 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
     desktopCompanion: "Desktop Companion",
     returnToConsole: "Return to Fleet Console",
     enterCompanion: "Enter Desktop Companion",
+    snoozeCompanion: "Snooze Overlay (Do Not Disturb)",
+    gatherCompanionToEdge: "Gather to Edge",
+    resetCompanionPositions: "Reset Positions",
     summonCompanionChat: "Toggle Attention Commodore Chat",
     companionDisplay: "Companion Display",
     diagnostics: "Diagnostics",
@@ -115,10 +128,31 @@ export function buildCompanionMenuItems(
     },
   ];
   if (enabled) {
+    const snoozed = companion.isSnoozed?.() === true;
     items.push({
-      label: overlayVisible ? labels.returnToConsole : labels.enterCompanion,
+      label: (overlayVisible || snoozed) ? labels.returnToConsole : labels.enterCompanion,
       click: companion.toggleSession,
     });
+    if ((overlayVisible || snoozed) && companion.toggleSnoozed) {
+      items.push({
+        label: labels.snoozeCompanion,
+        type: "checkbox",
+        checked: snoozed,
+        click: companion.toggleSnoozed,
+      });
+    }
+    if (overlayVisible && companion.gatherToEdge) {
+      items.push({
+        label: labels.gatherCompanionToEdge,
+        click: companion.gatherToEdge,
+      });
+    }
+    if (companion.resetPositions) {
+      items.push({
+        label: labels.resetCompanionPositions,
+        click: companion.resetPositions,
+      });
+    }
     if (companion.summonChat) {
       const accelerator = companion.getShortcutAccelerator?.();
       items.push({

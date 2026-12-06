@@ -30,7 +30,7 @@ import { bindConsoleAreaElement, bindConsoleAreaPopupRoot } from "@fleet-console
 import type { ManagedConsoleControls } from "../../../../slots/index.js";
 import { ApprovalHost } from "../../../../features/execution/client/approval/panel.js";
 import { bindExpandedSurfaceCloseNotifier, closeExpandedSurfacesOf, getExpandedSurfaceState, openExpandedSurface } from "../chrome/expanded-surface/store.js";
-import { getGlobalSettingsStoreState, setGlobalSettingsField, subscribe as subscribeGlobalSettings, useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
+import { applyExternalExperiments, getGlobalSettingsStoreState, loadGlobalSettings, setGlobalSettingsField, subscribe as subscribeGlobalSettings, useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
 import { hydrateUpdateProgress, useUpdateProgress } from "../../../../features/updates/client/update-progress-store.js";
 import { installConsoleGlobalShortcuts, resolvePanelShortcutOutcome } from "../integration/global-shortcuts.js";
 import { useConsoleState } from "../hooks/use-store.js";
@@ -49,7 +49,7 @@ import { CommodoreCreateModal } from "../../../../features/commodore/client/comm
 import { requestTaskforceCreate } from "../../../../features/commodore/client/taskforce/taskforce.js";
 import { SettingsModalHost } from "../../../../features/settings/client/settings-modal.js";
 import { TheaterInboxHost } from "../integration/theater-inbox.js";
-import { refreshObserverStatus } from "../integration/objective-records-sse.js";
+import { refreshObserverStatus, subscribeServerConsoleChannel } from "../integration/objective-records-sse.js";
 import {
   closeKeyboardShortcuts,
   closeObjectiveSearch,
@@ -170,23 +170,65 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
   const companionTheWorldLoaded = companionSettingsState === null ? null : companionSettingsState.experiments.theWorld;
   const prevCompanionEnabledRef = useRef<boolean>(companionEnabled);
   const prevCompanionTheWorldRef = useRef<boolean | null>(companionTheWorldLoaded);
+  const pendingAutoEnableTheWorldRef = useRef<boolean>(false);
   const syncingTheWorldForCompanionRef = useRef<boolean>(false);
+  const companionEnabledRef = useRef<boolean>(companionEnabled);
+  companionEnabledRef.current = companionEnabled;
 
-  // 결정 3e9d4e58 + 2차 제안 P3(고칠 것 8): 데스크톱 컴패니언은 홈 서버의 「더 월드」 실험과 연동된다.
-  // - 사용자가 트레이/앱 메뉴에서 컴패니언을 명시적으로 켜면(`false -> true`) theWorld가 꺼져 있더라도
-  //   묵묵히 false로 되돌리지 않고 홈 서버의 theWorld를 자동으로 함께 켠다(저장 실패 시에만 원복).
-  // - 반대로 theWorld가 켜져 있다가 꺼졌거나(`true -> false`), 초기 로드에서 이미 꺼져 있던 경우에는
-  //   컴패니언을 정리해 상태를 일치시킨다.
+  // 고칠 것 3: 외부 PUT /api/v1/settings/global(다른 클라이언트·API 호출 포함)으로 experiments.theWorld가
+  // false로 바뀌어도 숨긴 메인 창 SSE(`settings:experiments`)가 즉시 수신해 컴패니언을 바로 해제한다.
+  useEffect(() => {
+    const targetStore = homeServerStore ?? (isActiveHomeServer ? activeServer : null);
+    if (!targetStore) return;
+    return subscribeServerConsoleChannel(targetStore, "settings:experiments", (raw) => {
+      try {
+        const parsed = (typeof raw === "string" ? JSON.parse(raw) : raw) as { readonly experiments?: unknown } | null;
+        if (!parsed || typeof parsed !== "object") return;
+        const next = applyExternalExperiments(parsed.experiments, targetStore);
+        if (!getGlobalSettingsStoreState(targetStore).state) {
+          void loadGlobalSettings(undefined, targetStore);
+        }
+        if (next.theWorld === false && companion && companionEnabledRef.current && !syncingTheWorldForCompanionRef.current) {
+          pendingAutoEnableTheWorldRef.current = false;
+          companion.setEnabled(false);
+        }
+      } catch {
+        // 잘못된 SSE 프레임 무시
+      }
+    });
+  }, [activeServer, companion, homeServerStore, isActiveHomeServer]);
+
+  // 결정 3e9d4e58 + 2차 제안 P3(고칠 것 8) + 3차 고칠 것 3: 데스크톱 컴패니언은 홈 서버의 「더 월드」 실험과 연동된다.
+  // - 사용자가 트레이/앱 메뉴에서 컴패니언을 명시적으로 켜면(`false -> true`) 초기 설정 미로딩(`null`) 중이더라도
+  //   의도를 기억해 `theWorld`가 `false`로 로드되는 순간 자동으로 함께 켠다(저장 실패 시에만 원복).
+  // - 반대로 theWorld가 켜져 있다가 꺼졌거나(`true -> false`), 초기 로드에서 이미 꺼져 있었고 사용자가 새로 켠 것이
+  //   아닌 경우에는 컴패니언을 즉시 정리해 상태를 일치시킨다.
   useEffect(() => {
     const prevEnabled = prevCompanionEnabledRef.current;
     const prevTheWorld = prevCompanionTheWorldRef.current;
     prevCompanionEnabledRef.current = companionEnabled;
     prevCompanionTheWorldRef.current = companionTheWorldLoaded;
 
-    if (!companion || !companionEnabled) return;
-    if (companionTheWorldLoaded !== false) return;
+    if (!companion) return;
+    if (!companionEnabled) {
+      pendingAutoEnableTheWorldRef.current = false;
+      return;
+    }
+    if (!prevEnabled && companionEnabled && companionTheWorldLoaded === null) {
+      pendingAutoEnableTheWorldRef.current = true;
+      return;
+    }
+    if (companionTheWorldLoaded !== false) {
+      if (companionTheWorldLoaded === true) {
+        pendingAutoEnableTheWorldRef.current = false;
+      }
+      return;
+    }
 
-    const turnedOnFromTrayOrMenu = !prevEnabled && companionEnabled && prevTheWorld === false;
+    const turnedOnFromTrayOrMenu =
+      (!prevEnabled && companionEnabled && prevTheWorld === false)
+      || pendingAutoEnableTheWorldRef.current;
+    pendingAutoEnableTheWorldRef.current = false;
     if (turnedOnFromTrayOrMenu && companionSettingsState && !syncingTheWorldForCompanionRef.current) {
       syncingTheWorldForCompanionRef.current = true;
       void setGlobalSettingsField(

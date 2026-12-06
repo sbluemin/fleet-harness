@@ -58,10 +58,18 @@
   transform: translate(0, -100%);
 }
 
+.companion-overlay-marker[data-has-hat="true"] {
+  margin-top: -11px;
+}
+
 .companion-overlay-marker[data-edge-y="below"] {
   flex-direction: column-reverse;
   margin-top: 4px;
   transform: translate(-50%, 0);
+}
+
+.companion-overlay-marker[data-has-hat="true"][data-edge-y="below"] {
+  margin-top: 6px;
 }
 
 .companion-overlay-marker[data-edge-x="left"][data-edge-y="below"] {
@@ -73,28 +81,99 @@
 }
 
 .companion-overlay-nametag {
-  max-width: 120px;
-  padding: 2px 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 184px;
+  padding: 2px 8px;
   border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.24);
-  background: rgba(20, 20, 22, 0.86);
+  background: rgba(20, 20, 22, 0.88);
   color: #ffffff;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  font-size: 0.6875em;
-  font-weight: bold;
-  line-height: 1.25;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.28;
+  letter-spacing: -0.01em;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.34);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.36);
   pointer-events: none;
+}
+
+.companion-overlay-nametag-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.companion-overlay-nametag-server {
+  flex-shrink: 0;
+  max-width: 64px;
+  padding-left: 5px;
+  border-left: 1px solid rgba(255, 255, 255, 0.24);
+  font-size: 10px;
+  font-weight: 600;
+  opacity: 0.78;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .companion-overlay-stage[data-companion-theme="light"] .companion-overlay-nametag {
   border-color: rgba(20, 20, 22, 0.22);
-  background: rgba(255, 255, 255, 0.92);
+  background: rgba(255, 255, 255, 0.94);
   color: #141416;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+}
+
+.companion-overlay-stage[data-companion-theme="light"] .companion-overlay-nametag-server {
+  border-left-color: rgba(20, 20, 22, 0.2);
+}
+
+.companion-overlay-badge-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  pointer-events: none;
+}
+
+.companion-overlay-attention-compound {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  pointer-events: none;
+}
+
+.companion-overlay-attention-compound .companion-overlay-attention-badge {
+  width: 17px;
+  height: 17px;
+  font-size: 10.5px;
+}
+
+.companion-overlay-error-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  border: 1.5px solid #18080b;
+  background: #fb7185;
+  color: #18080b;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.45), 0 1px 4px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+
+.companion-overlay-stage[data-companion-theme="light"] .companion-overlay-error-badge {
+  border-color: #ffffff;
+  background: #e11d48;
+  color: #ffffff;
+  box-shadow: 0 0 0 1px rgba(24, 8, 11, 0.4), 0 1px 4px rgba(0, 0, 0, 0.34);
 }
 
 .companion-overlay-attention-badge {
@@ -167,7 +246,8 @@
 
 @media (forced-colors: active) {
   .companion-overlay-nametag,
-  .companion-overlay-attention-badge {
+  .companion-overlay-attention-badge,
+  .companion-overlay-error-badge {
     border: 2px solid CanvasText;
     background: Canvas;
     color: CanvasText;
@@ -185,4 +265,58 @@
     background: Canvas;
     color: CanvasText;
   }
+}
+
+/* F1: 우클릭 경량 컨텍스트 메뉴 */
+.companion-overlay-context-menu {
+  position: fixed;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 152px;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(20, 20, 24, 0.94);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  pointer-events: auto;
+}
+
+.companion-overlay-stage[data-companion-theme="light"] .companion-overlay-context-menu {
+  border-color: rgba(20, 20, 24, 0.14);
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.18);
+}
+
+.companion-overlay-menu-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #f4f4f6;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.companion-overlay-menu-item:hover,
+.companion-overlay-menu-item:focus-visible {
+  background: rgba(255, 255, 255, 0.12);
+  outline: none;
+}
+
+.companion-overlay-stage[data-companion-theme="light"] .companion-overlay-menu-item {
+  color: #18181b;
+}
+
+.companion-overlay-stage[data-companion-theme="light"] .companion-overlay-menu-item:hover,
+.companion-overlay-stage[data-companion-theme="light"] .companion-overlay-menu-item:focus-visible {
+  background: rgba(20, 20, 24, 0.08);
 }

@@ -46,6 +46,7 @@ interface MonitorPreset {
 }
 
 const MONITOR_PRESETS: readonly MonitorPreset[] = [
+  { id: "480x800", label: "480 × 800 (Narrow)", width: 480, height: 800 },
   { id: "960x540", label: "960 × 540 (Compact)", width: 960, height: 540 },
   { id: "1280x720", label: "1280 × 720 (HD)", width: 1280, height: 720 },
   { id: "1440x900", label: "1440 × 900 (MacBook)", width: 1440, height: 900 },
@@ -110,6 +111,7 @@ export function HarnessApp() {
   const [scaleFactor, setScaleFactor] = useState<number>(1);
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [locale, setLocale] = useState<"ko" | "en">("ko");
+  const [multiConnectionEnabled, setMultiConnectionEnabled] = useState(false);
 
   const [targetCommodoreId, setTargetCommodoreId] = useState<string>(
     () => roster.commodores[1]?.commodoreId ?? roster.commodores[0]?.commodoreId ?? "",
@@ -262,6 +264,12 @@ export function HarnessApp() {
       workArea: initial.workArea,
       theme: initial.theme,
       locale: initial.locale,
+      connections: multiConnectionEnabled
+        ? [
+            { id: "companion-harness-local", kind: "home", label: "Home" },
+            { id: "companion-harness-remote", kind: "remote", label: "Remote-1" },
+          ]
+        : undefined,
     });
 
     transportRef.current = transportCtrl;
@@ -363,7 +371,7 @@ export function HarnessApp() {
         docHandle.dispose();
       });
     };
-  }, [roster, mountGeneration, executePointerExitReplay]);
+  }, [roster, mountGeneration, multiConnectionEnabled, executePointerExitReplay]);
 
   // Propagate display, theme, and locale updates via real bridge events without remounting.
   useEffect(() => {
@@ -767,6 +775,60 @@ export function HarnessApp() {
             >
               {isKo ? "승인" : "Approval"}
             </button>
+            <button
+              type="button"
+              className="companion-harness-btn"
+              data-testid="harness-state-both"
+              data-active={activeTargetState === "both" ? "true" : "false"}
+              onClick={() => handleInjectState("both")}
+            >
+              {isKo ? "질문+승인" : "Ask+Approval"}
+            </button>
+            <button
+              type="button"
+              className="companion-harness-btn"
+              data-testid="harness-state-tool-approval"
+              data-active={activeTargetState === "tool-approval" ? "true" : "false"}
+              onClick={() => handleInjectState("tool-approval")}
+            >
+              {isKo ? "도구 승인" : "Tool Approval"}
+            </button>
+            <button
+              type="button"
+              className="companion-harness-btn"
+              data-testid="harness-state-error"
+              data-active={activeTargetState === "error" ? "true" : "false"}
+              onClick={() => handleInjectState("error")}
+            >
+              {isKo ? "오류" : "Error"}
+            </button>
+          </div>
+          <div className="companion-harness-btn-row">
+            <button
+              type="button"
+              className="companion-harness-btn"
+              data-testid="harness-gather-edge"
+              onClick={() => bridgeRef.current?.emitLayoutCommand("gather-to-edge")}
+            >
+              {isKo ? "가장자리로 모으기" : "Gather to Edge"}
+            </button>
+            <button
+              type="button"
+              className="companion-harness-btn"
+              data-testid="harness-reset-positions"
+              onClick={() => bridgeRef.current?.emitLayoutCommand("reset-positions")}
+            >
+              {isKo ? "배치 초기화" : "Reset Positions"}
+            </button>
+            <button
+              type="button"
+              className="companion-harness-btn"
+              data-testid="harness-multi-conn-toggle"
+              data-active={multiConnectionEnabled ? "true" : "false"}
+              onClick={() => setMultiConnectionEnabled((prev) => !prev)}
+            >
+              {isKo ? "다중 서버 (H1)" : "Multi-Server (H1)"}
+            </button>
           </div>
           <label className="companion-harness-field">
             <span>{isKo ? "선물 / 모자" : "Gift / Hat"}</span>
@@ -964,7 +1026,7 @@ export function HarnessApp() {
                 const actorGift = bridgeSnapshot.commodoreGifts[actor.commodoreId];
                 return (
                   <li
-                    key={actor.commodoreId}
+                    key={actor.actorKey ?? actor.commodoreId}
                     data-testid={`harness-actor-${actor.commodoreId}`}
                     data-moving={actor.moving ? "true" : "false"}
                     data-state={actor.state}

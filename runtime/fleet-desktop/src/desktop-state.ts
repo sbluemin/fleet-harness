@@ -3,7 +3,7 @@ import path from "node:path";
 import { isViewerCaptureQuality, type ViewerCaptureQuality } from "@fleet-console/protocol/desktop";
 
 import {
-  isValidCompanionCommodoreId,
+  isValidCompanionActorPositionKey,
   isValidCompanionShortcutAccelerator,
   isValidCompanionSnapEdge,
   type CompanionSavedActorPosition,
@@ -185,7 +185,7 @@ function parseCompanionActorPositions(value: unknown): Readonly<Record<string, C
   let count = 0;
   for (const [id, entry] of Object.entries(value as Record<string, unknown>)) {
     if (count >= MAX_SAVED_COMPANION_ACTOR_POSITIONS) break;
-    if (!isValidCompanionCommodoreId(id) || typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
+    if (!isValidCompanionActorPositionKey(id) || typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
     const { xRatio, yRatio, snappedEdge } = entry as Record<string, unknown>;
     if (!isFiniteNumber(xRatio) || !isFiniteNumber(yRatio)) continue;
     if (snappedEdge !== null && !isValidCompanionSnapEdge(snappedEdge)) continue;

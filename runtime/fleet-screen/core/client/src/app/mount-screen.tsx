@@ -1035,10 +1035,10 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMo
   installModalOpenMarker();
   cleanups.push(syncTitleBarToDocument(slots.shell.window?.titleBar ?? null));
   if (slots.shell.companion?.onFocusCommodore) {
-    cleanups.push(slots.shell.companion.onFocusCommodore((commodoreId, objectiveId) => {
-      const home = slots.connections.home;
-      if (home && serverRegistry.activeId.get() !== home.id) {
-        serverRegistry.select(home.id);
+    cleanups.push(slots.shell.companion.onFocusCommodore((commodoreId, objectiveId, connectionId) => {
+      const targetConnectionId = connectionId ?? slots.connections.home?.id ?? null;
+      if (targetConnectionId && serverRegistry.activeId.get() !== targetConnectionId) {
+        serverRegistry.select(targetConnectionId);
       }
       if (objectiveId) {
         syncSelectedObjectiveInConsole(commodoreId, objectiveId);

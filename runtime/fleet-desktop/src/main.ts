@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { promisify } from "node:util";
 import fs from "node:fs";
@@ -103,6 +103,7 @@ import {
   readHomeCommodoreGiftsFromStorage,
   toBridgeAppUpdateState,
   toBridgeConnectionRecords,
+  toCompanionConnections,
 } from "./own-screen-controller.js";
 import {
   createOwnScreenChromeController,
@@ -1577,13 +1578,88 @@ async function boot(): Promise<void> {
       ?? (storedThemeHint === "light" || storedThemeHint === "whites" || storedThemeHint === "daywatch" || storedThemeHint === "drydock"
         ? "light"
         : "dark");
-    let pendingCompanionFocusTarget: { readonly commodoreId?: string; readonly objectiveId?: string } | null = null;
+    let pendingCompanionFocusTarget: {
+      readonly connectionId?: string;
+      readonly commodoreId?: string;
+      readonly objectiveId?: string;
+    } | null = null;
+    const captureDarwinFrontmostAppPid = (): number | null => {
+      if (process.platform !== "darwin") return null;
+      try {
+        const asn = execFileSync("lsappinfo", ["front"], {
+          encoding: "utf8",
+          timeout: 250,
+          stdio: ["ignore", "pipe", "ignore"],
+        }).trim();
+        if (!asn) return null;
+        const info = execFileSync("lsappinfo", ["info", "-only", "pid", "-app", asn], {
+          encoding: "utf8",
+          timeout: 250,
+          stdio: ["ignore", "pipe", "ignore"],
+        });
+        const match = /\bpid\s*=\s*(\d+)/u.exec(info);
+        if (!match) return null;
+        const pid = Number(match[1]);
+        if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return null;
+        return pid;
+      } catch {
+        return null;
+      }
+    };
+    const restoreDarwinFrontmostAppPid = (pid: number): void => {
+      if (process.platform !== "darwin" || !Number.isInteger(pid) || pid <= 0 || pid === process.pid) return;
+      const script = [
+        "function run(argv) {",
+        '  ObjC.import("AppKit");',
+        "  const targetPid = Number(argv[0]);",
+        "  if (!Number.isInteger(targetPid) || targetPid <= 0) return;",
+        "  const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(targetPid);",
+        "  if (app && !app.isNil()) app.activateWithOptions(2);",
+        "}",
+      ].join("\n");
+      execFile(
+        "osascript",
+        ["-l", "JavaScript", "-e", script, "--", String(pid)],
+        { timeout: 1_500 },
+        () => undefined,
+      );
+    };
+    const resolveColdSummonFallback = async (): Promise<{
+      readonly commodoreId: string;
+      readonly connectionId?: string;
+      readonly displayLabel?: string;
+    } | null> => {
+      const allowed = toCompanionConnections(ownScreenRegistry, ownScreenManagedLifecycle.cachedDetails);
+      for (const conn of allowed) {
+        try {
+          const response = await ownScreenRelay.handler(
+            new Request(`fleet-desktop://app/s/${encodeURIComponent(conn.id)}/api/v1/commodore/list`),
+            { connectionId: conn.id, contractPath: "/api/v1/commodore/list", search: "" },
+          );
+          if (!response.ok) continue;
+          const parsed = await response.json() as { readonly commodores?: ReadonlyArray<{ readonly id?: unknown; readonly name?: unknown }> };
+          const list = Array.isArray(parsed?.commodores) ? parsed.commodores : [];
+          const first = list.find((item) => typeof item?.id === "string" && item.id.trim().length > 0);
+          if (first && typeof first.id === "string") {
+            return {
+              commodoreId: first.id.trim(),
+              connectionId: conn.id,
+              ...(typeof first.name === "string" && first.name.trim().length > 0 ? { displayLabel: first.name.trim() } : {}),
+            };
+          }
+        } catch {
+          // 다음 허용 연결로 폴백한다.
+        }
+      }
+      return null;
+    };
     const companionController = createCompanionController({
       platform: process.platform,
       store: desktopState.companion,
       initialLocale: desktopState.locale.load() ?? entryLanguage,
       initialTheme: initialCompanionTheme,
       initialHomeConnectionId: ownScreenRegistry.homeId(),
+      initialConnections: toCompanionConnections(ownScreenRegistry, ownScreenManagedLifecycle.cachedDetails),
       initialMainWindowVisible: true,
       readHomeCommodoreGifts: (homeId) => readHomeCommodoreGiftsFromStorage(ownScreenDeviceStorage, homeId),
       displays: createElectronCompanionDisplaySource(screen),
@@ -1592,6 +1668,9 @@ async function boot(): Promise<void> {
           app.focus({ steal: true });
         }
       },
+      captureFrontmostApp: captureDarwinFrontmostAppPid,
+      restoreFrontmostApp: restoreDarwinFrontmostAppPid,
+      resolveColdSummonFallback,
       globalShortcut: {
         register: (accelerator, callback) => globalShortcut.register(accelerator, callback),
         unregister: (accelerator) => globalShortcut.unregister(accelerator),
@@ -1622,9 +1701,10 @@ async function boot(): Promise<void> {
           },
         }) as unknown as CompanionChatWindowLike,
       hideMainWindow: () => window?.hide(),
-      showMainWindow: async (commodoreId, objectiveId) => {
-        const payload = (commodoreId || objectiveId)
+      showMainWindow: async (commodoreId, objectiveId, connectionId) => {
+        const payload = (connectionId || commodoreId || objectiveId)
           ? {
+              ...(connectionId ? { connectionId } : {}),
               ...(commodoreId ? { commodoreId } : {}),
               ...(objectiveId ? { objectiveId } : {}),
             }
@@ -1720,6 +1800,9 @@ async function boot(): Promise<void> {
     ownScreenUpdateEmitHook = (state) => { screenBridge?.emit("updates.stateChanged", state); };
     const unsubOwnScreenRegistry = ownScreenRegistry.subscribe(() => {
       companionController.setHomeConnectionId(ownScreenRegistry.homeId());
+      companionController.setConnections(
+        toCompanionConnections(ownScreenRegistry, ownScreenManagedLifecycle.cachedDetails),
+      );
       screenBridge?.emit("connections.changed", {
         all: toBridgeConnectionRecords(ownScreenRegistry.listProjections(), ownScreenManagedLifecycle.cachedDetails),
         homeId: ownScreenRegistry.homeId(),
@@ -2131,7 +2214,10 @@ async function boot(): Promise<void> {
     // Quit ends the WSL Consoles this Desktop manages together with its own, each through its stop request.
     await Promise.all([computerUseHost?.stop(), supervisor.stop(), wslConsoles?.stopAll(), persistOpenProfileSessionCookies()]);
   }), {
-    shouldKeepAliveOnWindowAllClosed: () => companionControllerRef?.getState().overlayVisible === true,
+    shouldKeepAliveOnWindowAllClosed: () => {
+      const state = companionControllerRef?.getState();
+      return state?.overlayVisible === true || state?.snoozed === true;
+    },
     onMainWindowHiddenByClose: () => {
       if (companionControllerRef?.isEnabled()) {
         companionControllerRef.enter();
@@ -2196,6 +2282,7 @@ async function boot(): Promise<void> {
     companion: {
       isEnabled: () => companionControllerRef?.isEnabled() ?? desktopState.companion.load().enabled,
       isOverlayVisible: () => companionControllerRef?.getState().overlayVisible ?? false,
+      isSnoozed: () => companionControllerRef?.getState().snoozed === true,
       getLocale: () => desktopState.locale.load() ?? entryLanguage,
       toggleEnabled: () => {
         if (companionControllerRef) {
@@ -2208,12 +2295,24 @@ async function boot(): Promise<void> {
       },
       toggleSession: () => {
         if (!companionControllerRef || !companionControllerRef.isEnabled()) return;
-        if (companionControllerRef.getState().overlayVisible) {
+        const state = companionControllerRef.getState();
+        if (state.overlayVisible || state.snoozed) {
           void lifecycle.show();
         } else {
           companionControllerRef.enter();
         }
         refreshNativeUpdateActions?.();
+      },
+      toggleSnoozed: () => {
+        if (!companionControllerRef || !companionControllerRef.isEnabled()) return;
+        companionControllerRef.toggleSnoozed();
+        refreshNativeUpdateActions?.();
+      },
+      gatherToEdge: () => {
+        companionControllerRef?.gatherToEdge();
+      },
+      resetPositions: () => {
+        companionControllerRef?.resetPositions();
       },
       summonChat: () => {
         companionControllerRef?.summonChat();
