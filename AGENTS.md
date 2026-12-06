@@ -12,7 +12,7 @@ This file defines repository-wide boundaries. Apply child `AGENTS.md` files alon
 | Shared OpenUI judgment engine and language guide | `runtime/fleet-openui/` |
 | `fleet` terminal launcher, Console API server, host features and foundation | `runtime/fleet-core/` |
 | Shared feature screens, screen state, slots, and UI foundation | `runtime/fleet-screen/` |
-| Browser entry, web slots, and legacy shell compatibility | `runtime/fleet-web/` |
+| Browser entry and web slots | `runtime/fleet-web/` |
 | Published `@dotobokuri/fleet-console` packaging (core + web bundle, no source) | `runtime/fleet-console/` |
 | Electron native shell and bundled Desktop screen | `runtime/fleet-desktop/` |
 | Mobile shell and bundled Mobile screen | `runtime/fleet-mobile/` |

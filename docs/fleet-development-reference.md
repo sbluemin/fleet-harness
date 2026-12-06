@@ -6,7 +6,7 @@
 
 - `runtime/fleet-core/cli/` owns `fleet` argv and process lifecycle for Console management and gateway configuration. It does not launch Claude Code.
 - `runtime/fleet-core/core/host/` owns bootstrap, transport, feature composition, and native-shell composition.
-- `runtime/fleet-screen/core/client/src/` owns shared screen composition, chrome, and integration; `runtime/fleet-web/` owns the browser entry, web slots, and legacy shell compatibility.
+- `runtime/fleet-screen/core/client/src/` owns shared screen composition, chrome, and integration; `runtime/fleet-web/` owns the browser entry and web slots.
 - `runtime/fleet-core/features/` (host) and `runtime/fleet-screen/features/` (client) own Execution, AI Gateway, Console Use, Browser, Computer Use, Remote Access, Workspace, Settings, Updates, Onboarding, Commodore, Objectives, and Quota. Console Use is a legacy that no product session requests; the session boundary is in `runtime/fleet-core/AGENTS.md`. Console has no plugin runtime; a new product surface is a feature.
 - `runtime/fleet-core/foundation/` owns Agent runtime, process/infra/approval primitives; `runtime/fleet-screen/foundation/` owns generic React UI helpers, Markdown, and Font Picker; `runtime/fleet-protocol/foundation/` owns lifecycle IO, i18n, and link.
 - `runtime/fleet-protocol/` owns the versioned API contract, shell/lifecycle/release conventions, and per-feature shared contracts (nothing feature-less is collected there).

@@ -10,7 +10,7 @@
 | `../fleet-screen/` | Shared feature screens, screen state, slots, UI foundation, and design invariants (`../fleet-screen/AGENTS.md`) |
 | `../fleet-protocol/` | Versioned API contract, shell/lifecycle/release conventions, and per-feature shared contracts (`../fleet-protocol/AGENTS.md`) |
 | `../fleet-openui/` | Shared OpenUI judgment engine and language guide (`../fleet-openui/AGENTS.md`) |
-| `../fleet-web/` | Browser entry, web slot implementations, and legacy shell compatibility (`../fleet-web/AGENTS.md`) |
+| `../fleet-web/` | Browser entry and web slot implementations (`../fleet-web/AGENTS.md`) |
 | `../fleet-desktop/` | Electron native shell and bundled Desktop screen (`../fleet-desktop/AGENTS.md`) |
 | `../fleet-mobile/` | Mobile shell and bundled Mobile screen |
 
