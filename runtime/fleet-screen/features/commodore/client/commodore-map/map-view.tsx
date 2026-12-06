@@ -765,16 +765,17 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
     const active = document.activeElement;
     if (active instanceof HTMLElement && active.classList.contains("commodore-map-node")
       && (active.style.display === "none" || active.style.visibility === "hidden")) {
-      const fallback = (rovingId !== null ? buttonRefs.current.get(rovingId) : undefined)
+      const stop = rovingRef.current;
+      const fallback = (stop !== null ? buttonRefs.current.get(stop) : undefined)
         ?? [...buttonRefs.current.values()].find((element) => element.style.display !== "none" && element.style.visibility !== "hidden");
       fallback?.focus();
     }
-  }, [model, palette, visible, rovingId, syncPositions]);
+  }, [model, palette, visible, syncPositions]);
 
-  // 호버·선택·검색 강조 변화로 새 이름표가 마운트되거나 흐림 상태가 바뀌면 DOM 위치를 다시 맞춘다.
+  // 키보드 정지점·강조만 바뀌면 DOM만 맞춘다. 궤도 모델을 다시 맞추면 진행 중인 카메라 이동이 취소된다.
   useEffect(() => {
     syncPositions();
-  }, [activeFocusId, focusSet, focusLabelSet, searchHighlightId, orderedTopicIds, floatingVisible, syncPositions]);
+  }, [rovingId, activeFocusId, focusSet, focusLabelSet, searchHighlightId, orderedTopicIds, floatingVisible, syncPositions]);
 
   useEffect(() => {
     rendererRef.current?.setSelection(effectiveCanvasSelection);
