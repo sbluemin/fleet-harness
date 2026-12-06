@@ -161,6 +161,8 @@ export const MAP_LABEL_PRIORITY = {
 } as const;
 
 export type MapLabelSide = "right" | "left" | "top" | "bottom";
+type MapLabelDiagonalSide = "top-right" | "bottom-right" | "top-left" | "bottom-left";
+type MapLabelPlacementSide = MapLabelSide | MapLabelDiagonalSide;
 
 export interface MapLabelObstacle {
   readonly id: string;
@@ -197,17 +199,28 @@ export function truncateLabel(ctx: CanvasRenderingContext2D, text: string, maxWi
   return `${chars.slice(0, cut).join("")}…`;
 }
 
-function sideOrder(prefer: MapLabelSide = "right"): readonly MapLabelSide[] {
+function sideOrder(prefer: MapLabelSide = "right", includeDiagonals = false): readonly MapLabelPlacementSide[] {
+  let cardinal: readonly MapLabelSide[];
+  let diagonal: readonly MapLabelDiagonalSide[];
   switch (prefer) {
     case "left":
-      return ["left", "top", "bottom", "right"];
+      cardinal = ["left", "top", "bottom", "right"];
+      diagonal = ["top-left", "bottom-left", "top-right", "bottom-right"];
+      break;
     case "top":
-      return ["top", "right", "left", "bottom"];
+      cardinal = ["top", "right", "left", "bottom"];
+      diagonal = ["top-right", "top-left", "bottom-right", "bottom-left"];
+      break;
     case "bottom":
-      return ["bottom", "right", "left", "top"];
+      cardinal = ["bottom", "right", "left", "top"];
+      diagonal = ["bottom-right", "bottom-left", "top-right", "top-left"];
+      break;
     case "right":
-      return ["right", "left", "top", "bottom"];
+      cardinal = ["right", "left", "top", "bottom"];
+      diagonal = ["bottom-right", "top-right", "bottom-left", "top-left"];
+      break;
   }
+  return includeDiagonals ? [...cardinal, ...diagonal] : cardinal;
 }
 
 function circleIntersectsRect(
@@ -225,27 +238,49 @@ function circleIntersectsRect(
 
 function positionForSide(
   candidate: MapLabelCandidate,
-  side: MapLabelSide,
+  side: MapLabelPlacementSide,
   textWidth: number,
   textHeight: number,
   width: number,
   height: number,
 ): { readonly x: number; readonly y: number; readonly rect: { readonly x0: number; readonly y0: number; readonly x1: number; readonly y1: number } } {
   const pad = 4;
+  const diag = (candidate.radius + MAP_LABEL_OFFSET_X) * Math.SQRT1_2;
   let x: number;
   let y: number;
-  if (side === "right") {
-    x = candidate.x + candidate.radius + MAP_LABEL_OFFSET_X;
-    y = candidate.y - textHeight / 2;
-  } else if (side === "left") {
-    x = candidate.x - candidate.radius - MAP_LABEL_OFFSET_X - textWidth;
-    y = candidate.y - textHeight / 2;
-  } else if (side === "top") {
-    x = candidate.x - textWidth / 2;
-    y = candidate.y - candidate.radius - MAP_LABEL_OFFSET_Y - textHeight;
-  } else {
-    x = candidate.x - textWidth / 2;
-    y = candidate.y + candidate.radius + MAP_LABEL_OFFSET_Y;
+  switch (side) {
+    case "right":
+      x = candidate.x + candidate.radius + MAP_LABEL_OFFSET_X;
+      y = candidate.y - textHeight / 2;
+      break;
+    case "left":
+      x = candidate.x - candidate.radius - MAP_LABEL_OFFSET_X - textWidth;
+      y = candidate.y - textHeight / 2;
+      break;
+    case "top":
+      x = candidate.x - textWidth / 2;
+      y = candidate.y - candidate.radius - MAP_LABEL_OFFSET_Y - textHeight;
+      break;
+    case "bottom":
+      x = candidate.x - textWidth / 2;
+      y = candidate.y + candidate.radius + MAP_LABEL_OFFSET_Y;
+      break;
+    case "bottom-right":
+      x = candidate.x + diag;
+      y = candidate.y + diag;
+      break;
+    case "top-right":
+      x = candidate.x + diag;
+      y = candidate.y - diag - textHeight;
+      break;
+    case "bottom-left":
+      x = candidate.x - diag - textWidth;
+      y = candidate.y + diag;
+      break;
+    case "top-left":
+      x = candidate.x - diag - textWidth;
+      y = candidate.y - diag - textHeight;
+      break;
   }
   x = Math.max(pad, Math.min(width - textWidth - pad, x));
   y = Math.max(pad, Math.min(height - textHeight - pad, y));
@@ -258,7 +293,8 @@ function positionForSide(
 
 /**
  * 라벨 배치 — pill 없이 글자에 바탕색 그림자(halo)를 두르고, 노드 외곽 반지름 바깥에 둔다.
- * 우선순위 순으로 4방향을 시도해 다른 라벨과 주요 노드 구슬을 모두 피하는 자리를 고른다.
+ * 우선순위 순으로 4방향을 시도하고, 핵·허브·초점 이웃 등 주요 후보가 4방향에서 모두 막히면
+ * 대각선 4방향을 추가로 확인해 구슬·다른 라벨을 덮지 않는 빈 공간을 고른다.
  */
 export function drawMapLabels(
   ctx: CanvasRenderingContext2D,
@@ -282,7 +318,8 @@ export function drawMapLabels(
     const textHeight = size * 1.25;
     if (textWidth <= 0 || width <= 8 || height <= 8) continue;
 
-    const sides = sideOrder(candidate.preferSide);
+    const allowDiagonal = candidate.strong || candidate.priority <= MAP_LABEL_PRIORITY.hub;
+    const sides = sideOrder(candidate.preferSide, allowDiagonal);
     let chosen: { readonly x: number; readonly y: number; readonly rect: { readonly x0: number; readonly y0: number; readonly x1: number; readonly y1: number } } | null = null;
     let fallbackChoice: { readonly x: number; readonly y: number; readonly rect: { readonly x0: number; readonly y0: number; readonly x1: number; readonly y1: number }; readonly score: number } | null = null;
 

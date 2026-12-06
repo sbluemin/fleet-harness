@@ -1220,6 +1220,7 @@
 }
 
 :root[data-view-mode="mobile"] .commodore-map-panel {
+  flex: none;
   border: 1px solid var(--hairline);
   border-radius: var(--radius-lg);
   margin: 10px 12px calc(16px + env(safe-area-inset-bottom, 0px));
