@@ -169,6 +169,94 @@ const TONE_ROOF_HEX: Readonly<Record<IdentityTone, number>> = {
   rose: 0xdc5888,
 };
 
+interface RoofTonePreset {
+  readonly dl: number;
+  readonly satScale: number;
+  readonly undertoneHex: number;
+  readonly undertoneMix: number;
+}
+
+/** 고티어(Tier 4~5) 마을 지붕의 건물별 은은한 명도·채도·온기(슬레이트/테라코타) 변주 프리셋 */
+const HIGH_TIER_ROOF_PRESETS: readonly RoofTonePreset[] = [
+  { dl: 0.0, satScale: 0.94, undertoneHex: 0x6b7280, undertoneMix: 0.04 },
+  { dl: 0.068, satScale: 0.87, undertoneHex: 0xd08c68, undertoneMix: 0.14 },
+  { dl: -0.068, satScale: 0.84, undertoneHex: 0x556073, undertoneMix: 0.16 },
+  { dl: -0.03, satScale: 0.9, undertoneHex: 0xb56648, undertoneMix: 0.15 },
+  { dl: 0.046, satScale: 0.84, undertoneHex: 0x8f97a6, undertoneMix: 0.12 },
+];
+
+function isStonePavedVillage(v: WorldVillageSpec): boolean {
+  return v.overallTier >= 3 || resolveEffectiveVillageTheme(v) === "citadel";
+}
+
+/**
+ * 사령관 정체성 색상은 분명히 유지하면서 고티어(Tier 4~5) 마을 지붕에
+ * 건물별 결정적 ±6~8% 명도·채도 완화와 은은한 슬레이트/테라코타 언더톤을 부여한다.
+ */
+function resolveDistrictRoofTintHex(
+  baseHex: number,
+  districtIndex: number,
+  d: WorldDistrictSpec,
+  villageOverallTier: number,
+): number {
+  if (d.tier < 1 || (villageOverallTier < 4 && d.tier < 4)) {
+    return baseHex;
+  }
+  const r = ((baseHex >> 16) & 0xff) / 255;
+  const g = ((baseHex >> 8) & 0xff) / 255;
+  const b = (baseHex & 0xff) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  let h = 0;
+  let s = 0;
+  const l = (max + min) * 0.5;
+  if (max !== min) {
+    const delta = max - min;
+    s = l > 0.5 ? delta / (2 - max - min) : delta / (max + min);
+    if (max === r) h = ((g - b) / delta + (g < b ? 6 : 0)) / 6;
+    else if (max === g) h = ((b - r) / delta + 2) / 6;
+    else h = ((r - g) / delta + 4) / 6;
+  }
+
+  let idHash = 0;
+  for (let i = 0; i < d.theaterId.length; i += 1) {
+    idHash = ((idHash * 31) + d.theaterId.charCodeAt(i)) | 0;
+  }
+  const preset = HIGH_TIER_ROOF_PRESETS[Math.abs(districtIndex) % HIGH_TIER_ROOF_PRESETS.length]!;
+  const microL = (((Math.abs(idHash) % 9) / 8) - 0.5) * 0.02;
+  const nextS = Math.max(0, Math.min(1, s * preset.satScale));
+  const nextL = Math.max(0.18, Math.min(0.84, l + preset.dl + microL));
+
+  let r1 = nextL;
+  let g1 = nextL;
+  let b1 = nextL;
+  if (nextS > 0) {
+    const q = nextL < 0.5 ? nextL * (1 + nextS) : nextL + nextS - nextL * nextS;
+    const p = 2 * nextL - q;
+    const hueToRgb = (tRaw: number): number => {
+      let t = tRaw;
+      if (t < 0) t += 1;
+      if (t > 1) t -= 1;
+      if (t < 1 / 6) return p + (q - p) * 6 * t;
+      if (t < 1 / 2) return q;
+      if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+      return p;
+    };
+    r1 = hueToRgb(h + 1 / 3);
+    g1 = hueToRgb(h);
+    b1 = hueToRgb(h - 1 / 3);
+  }
+
+  const ur = ((preset.undertoneHex >> 16) & 0xff) / 255;
+  const ug = ((preset.undertoneHex >> 8) & 0xff) / 255;
+  const ub = (preset.undertoneHex & 0xff) / 255;
+  const mix = preset.undertoneMix;
+  const rr = Math.max(0, Math.min(255, Math.round((r1 * (1 - mix) + ur * mix) * 255)));
+  const rg = Math.max(0, Math.min(255, Math.round((g1 * (1 - mix) + ug * mix) * 255)));
+  const rb = Math.max(0, Math.min(255, Math.round((b1 * (1 - mix) + ub * mix) * 255)));
+  return (rr << 16) | (rg << 8) | rb;
+}
+
 const TONE_CRYSTAL_HEX: Readonly<Record<IdentityTone, number>> = {
   crimson: 0xfb7185,
   amber: 0xfbbf24,
@@ -5165,6 +5253,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     parent: Group,
     d: WorldDistrictSpec,
     villageTheme: EffectiveVillageTheme = "meadow",
+    villageOverallTier = d.tier,
+    districtIndex = 0,
   ): void {
     const gy = getTerrainBaseHeight(d.x, d.z);
     if (gy < 0.05) return;
@@ -5178,6 +5268,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           : villageTheme === "snow"
             ? 0x628bb8
             : baseToneHex;
+    const districtRoofHex = resolveDistrictRoofTintHex(toneHex, districtIndex, d, villageOverallTier);
     const crystalHex = TONE_CRYSTAL_HEX[d.tone];
     const fitScale = Math.min(1.06, Math.max(0.76, d.radius / 2.65));
     const DISTRICT_VARIANT_SLOTS: Readonly<Record<1 | 2 | 3 | 4 | 5, readonly [WorldModelSlot, WorldModelSlot, WorldModelSlot]>> = {
@@ -5247,7 +5338,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         z: d.z,
         rotationY: d.rotationY,
         scale: fitScale,
-        roofTintHex: toneHex,
+        roofTintHex: districtRoofHex,
         userData: districtMeta,
       });
     } else b.withFrame(d.x, gy, d.z, d.rotationY, fitScale, () => {
@@ -5311,7 +5402,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           width: 2.02,
           height: 1.48,
           depth: 1.92,
-          roofColor: toneHex,
+          roofColor: districtRoofHex,
           includeGableWall: true,
           castShadow: true,
           receiveShadow: true,
@@ -5354,7 +5445,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           width: 2.18,
           height: 0.98,
           depth: 1.80,
-          roofColor: toneHex,
+          roofColor: districtRoofHex,
           castShadow: true,
           receiveShadow: true,
         });
@@ -5397,7 +5488,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
         // 1층 공방 정문 + 차양
         b.addBox(matWood, [-0.36, 0.56, 0.66], [0.64, 1.02, 0.09]);
-        b.addBox(matRoofBase, [-0.36, 1.16, 0.92], [1.10, 0.08, 0.54], [0.24, 0, 0], { color: toneHex });
+        b.addBox(matRoofBase, [-0.36, 1.16, 0.92], [1.10, 0.08, 0.54], [0.24, 0, 0], { color: districtRoofHex });
 
         // 2층 쌍둥이 격자 창문
         addFramedWindow(b, -0.60, 1.76, 0.76, 0, 0.68, true);
@@ -5411,7 +5502,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           width: 2.58,
           height: 1.08,
           depth: 2.18,
-          roofColor: toneHex,
+          roofColor: districtRoofHex,
           castShadow: true,
           receiveShadow: true,
         });
@@ -5454,7 +5545,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           width: 2.48,
           height: 1.02,
           depth: 1.86,
-          roofColor: toneHex,
+          roofColor: districtRoofHex,
           castShadow: true,
           receiveShadow: true,
         });
@@ -5462,7 +5553,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         // 우측 미니 시계탑
         b.addBox(matStone, [1.20, 1.72, -0.48], [0.88, 3.35, 0.88], undefined, { castShadow: true, receiveShadow: true });
         b.addBox(matStoneDark, [1.20, 3.38, -0.48], [0.98, 0.12, 0.98]);
-        b.addCone(matRoofBase, [1.20, 4.02, -0.48], [1.14, 1.18, 1.14], [0, Math.PI * 0.25, 0], { color: toneHex, castShadow: true });
+        b.addCone(matRoofBase, [1.20, 4.02, -0.48], [1.14, 1.18, 1.14], [0, Math.PI * 0.25, 0], { color: districtRoofHex, castShadow: true });
         b.addSphere(matBrass, [1.20, 4.64, -0.48], [0.16, 0.16, 0.16]);
         // 시계판 (발광)
         b.addCylinder(matLanternGlass, [1.20, 2.86, -0.02], [0.46, 0.06, 0.46], [Math.PI * 0.5, 0, 0]);
@@ -5509,7 +5600,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         width: 2.22,
         height: 0.78,
         depth: 1.76,
-        roofColor: toneHex,
+        roofColor: districtRoofHex,
         castShadow: true,
         receiveShadow: true,
       });
@@ -5528,7 +5619,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         for (const tz of [-1.26, 0.76]) {
           b.addCylinder(matStone, [tx, 1.48, tz], [0.66, 2.62, 0.66], undefined, { castShadow: true, receiveShadow: true });
           b.addCylinder(matMarble, [tx, 2.82, tz], [0.76, 0.12, 0.76]);
-          b.addCone(matRoofBase, [tx, 3.44, tz], [0.84, 1.14, 0.84], undefined, { color: toneHex, castShadow: true });
+          b.addCone(matRoofBase, [tx, 3.44, tz], [0.84, 1.14, 0.84], undefined, { color: districtRoofHex, castShadow: true });
           b.addSphere(matBrass, [tx, 4.04, tz], [0.13, 0.13, 0.13]);
         }
       }
@@ -5546,7 +5637,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         b.addCylinder(matLanternGlass, [gx, 1.78, 1.48], [0.18, 0.24, 0.18]);
       }
       b.addBox(matStoneDark, [0, 1.42, 1.48], [1.56, 0.28, 0.42], undefined, { castShadow: true });
-      b.addBox(matRoofBase, [0, 1.66, 1.48], [1.72, 0.16, 0.52], undefined, { color: toneHex });
+      b.addBox(matRoofBase, [0, 1.66, 1.48], [1.72, 0.16, 0.52], undefined, { color: districtRoofHex });
     });
 
     // 프레임 바깥 월드 좌표 기반 동적 소품 등록 (깃발 · 불꽃 · 가로등 · 크리스탈 등대 · Tier 0 청사진)
@@ -5796,10 +5887,11 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const gateFaceYaw = Math.atan2(gateCos, gateSin);
 
     // 0. 마을 지면 실제 판석·자갈 텍스처 코트야드(지형 곡면 밀착 + 유기적 알파 경계로 초원과 자연스럽게 블렌딩, 평면 단색 원판 탈피)
-    // Tier 4~5 석재 광장은 성벽 안쪽까지 깔끔한 석재 포장을 유지하고, 바깥 길·잔디와 만나는 외곽·정문 경계만 부드럽게 마감한다.
+    // 석재 포장이 깔리는 마을(Tier 3 이상·citadel 바이옴)은 성벽 안쪽까지 깔끔한 석재 포장을 유지하고, 바깥 길·잔디와 만나는 외곽·정문 경계만 부드럽게 마감한다.
+    const useFlagstoneGround = v.overallTier >= 3 || isCitadelBiome;
     const isHighTierStonePlaza = v.overallTier >= 4;
-    const courtyardSpan = (v.radius + (isHighTierStonePlaza ? 1.8 : 1.1)) * 2;
-    const courtyardSeg = isHighTierStonePlaza ? 36 : 24;
+    const courtyardSpan = (v.radius + (useFlagstoneGround ? 1.8 : 1.1)) * 2;
+    const courtyardSeg = useFlagstoneGround ? 36 : 24;
     const courtyardGeo = new PlaneGeometry(courtyardSpan, courtyardSpan, courtyardSeg, courtyardSeg);
     courtyardGeo.rotateX(-Math.PI * 0.5);
     const cPos = courtyardGeo.attributes["position"] as BufferAttribute;
@@ -5811,7 +5903,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       isSnowTheme ? 0.98 : isCitadelBiome ? 0.96 : isSakuraBiome ? 0.95 : isAutumnBiome ? 0.96 : 0.99;
     const themeTintB =
       isSnowTheme ? 1.04 : isCitadelBiome ? 1.02 : isSakuraBiome ? 0.95 : isAutumnBiome ? 0.88 : 0.96;
-    const uvScale = v.overallTier >= 3 || isCitadelBiome ? 0.28 : 0.32;
+    const uvScale = useFlagstoneGround ? 0.28 : 0.32;
     for (let i = 0; i < cPos.count; i += 1) {
       const lx = cPos.getX(i);
       const lz = cPos.getZ(i);
@@ -5828,7 +5920,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         + Math.cos(ang * 3.0 - v.z * 0.6) * 0.46
         + Math.sin(ang * 8.0 + v.x * 1.3) * 0.24;
       let edgeAlpha: number;
-      if (isHighTierStonePlaza) {
+      if (useFlagstoneGround) {
         let dGate = Math.abs(ang - v.gateAngle);
         if (dGate > Math.PI) dGate = Math.PI * 2 - dGate;
         const gateApronW = 1 - smoothstep(0.32, 0.62, dGate);
@@ -5842,7 +5934,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         edgeAlpha = 1 - smoothstep(innerR, outerR, dv);
       }
       const brookMask = isInBrookChannel(wx, wz, 0.4) ? 0 : 1;
-      const peakAlpha = isHighTierStonePlaza ? 0.96 : v.overallTier >= 3 || isCitadelBiome ? 0.92 : 0.86;
+      const peakAlpha = isHighTierStonePlaza ? 0.96 : useFlagstoneGround ? 0.94 : 0.86;
       const subtleVar = 0.94 + ((Math.sin(wx * 0.55 + wz * 0.42) * 0.5 + 0.5) * 0.10);
 
       cRgba[i * 4 + 0] = Math.min(1, themeTintR * subtleVar);
@@ -5854,7 +5946,6 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     cPos.needsUpdate = true;
     cUv.needsUpdate = true;
     courtyardGeo.computeVertexNormals();
-    const useFlagstoneGround = v.overallTier >= 3 || isCitadelBiome;
     const courtyardMesh = new Mesh(courtyardGeo, useFlagstoneGround ? matVillageFlagstone : matVillageGravel);
     courtyardMesh.position.set(v.x, 0, v.z);
     courtyardMesh.receiveShadow = true;
@@ -5878,8 +5969,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       color: stoneInlayHex,
       receiveShadow: true,
     });
-    if (isHighTierStonePlaza) {
-      // Tier 4~5 석재 광장: 불규칙한 방사형 디딤판 대신 메달리온 외곽을 단정하게 감싸는 낮은 석조 연석 링으로 마감
+    if (useFlagstoneGround) {
+      // 석재 포장 광장(Tier 3 이상·citadel): 불규칙한 방사형 디딤판 대신 메달리온 외곽을 단정하게 감싸는 낮은 석조 연석 링으로 마감
       b.addCylinder(outerCurbMat, [v.x, gy + 0.036, v.z], [2.58, 0.036, 2.58], undefined, {
         color: isSnowTheme || isCitadelBiome ? 0xd4dde5 : 0xd0c7b6,
         receiveShadow: true,
@@ -6211,8 +6302,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
     }
 
-    // 3a. 마을 내부 자연 판석·자갈 디딤돌 패스 (Tier 3 이하 마을만 유지; Tier 4~5 석재 타일 광장 내부 중복 디딤돌 생략)
-    if (!isHighTierStonePlaza) {
+    // 3a. 마을 내부 자연 판석·자갈 디딤돌 패스 (석재 미포장 저티어 마을만 유지; 석재 포장 광장 내부 중복 디딤돌 생략)
+    if (!useFlagstoneGround) {
       const pathFlagPalette = isCitadelBiome || isSnowTheme
         ? [0xd5dde5, 0xc7d1db, 0xbfc9d4]
         : isSakuraBiome
@@ -6265,7 +6356,30 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           b.addCylinder(matWood, [0, 0.72, 0], [1.44, 0.10, 1.44]);
           b.addCone(matRoofBase, [0, 2.74, 0], [1.38, 0.92, 1.38], undefined, { color: toneHex, castShadow: true });
           b.addSphere(matBrass, [0, 3.24, 0], [0.16, 0.16, 0.16]);
-          b.addCylinder(matLanternGlass, [0, 1.38, 0.58], [0.24, 0.32, 0.10]);
+          // 외벽(y=1.42 기준 반경 ~0.54m) 밖으로 돌출되는 4면 격자 창(matLanternGlass) + 처마 걸이 등불
+          // 정면(+Z) 날개 회전면(z=0.82)과 충분한 여유를 두고 전방·측면·후면 모두에서 야간 창빛이 켜지도록 배치한다.
+          const winAngles = [0, Math.PI * 0.5, Math.PI, -Math.PI * 0.5];
+          const winY = 1.42;
+          const winR = 0.575;
+          for (let wi = 0; wi < winAngles.length; wi += 1) {
+            const wa = winAngles[wi]!;
+            const sinA = Math.sin(wa);
+            const cosA = Math.cos(wa);
+            b.withFrame(sinA * winR, winY, cosA * winR, wa, 1, () => {
+              b.addBox(matTimber, [0, 0, -0.015], [0.34, 0.42, 0.12]);
+              b.addBox(matLanternGlass, [0, 0, 0.015], [0.25, 0.33, 0.095]);
+              b.addBox(matTimber, [0, 0, 0.056], [0.032, 0.33, 0.024]);
+              b.addBox(matTimber, [0, 0, 0.056], [0.25, 0.032, 0.024]);
+              b.addBox(matWood, [0, -0.225, 0.022], [0.39, 0.048, 0.14]);
+            });
+          }
+          for (const eaveSide of [-1, 1]) {
+            const ex = eaveSide * 0.56;
+            b.addBox(matIron, [eaveSide * 0.49, 2.18, 0], [0.18, 0.032, 0.032]);
+            b.addCylinder(matIron, [ex, 2.13, 0], [0.024, 0.09, 0.024]);
+            b.addCylinder(matLanternGlass, [ex, 2.02, 0], [0.13, 0.17, 0.13]);
+            b.addCone(matIron, [ex, 2.12, 0], [0.18, 0.06, 0.18]);
+          }
           b.addCylinder(matTimber, [0, 2.18, 0.58], [0.15, 0.42, 0.15], [Math.PI * 0.5, 0, 0]);
           b.addSphere(matBrass, [0, 2.18, 0.80], [0.18, 0.18, 0.18]);
         });
@@ -6453,8 +6567,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
       registerFlame(fireX, fireY + 0.10, fireZ, 0.68);
     } else {
-      for (const district of v.districts) {
-        buildDistrict(b, parent, district, theme);
+      for (let di = 0; di < v.districts.length; di += 1) {
+        buildDistrict(b, parent, v.districts[di]!, theme, v.overallTier, di);
       }
     }
 
@@ -6803,7 +6917,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     segments: readonly RoadSegment[],
     villages: readonly WorldVillageSpec[],
   ): Group | null {
-    const highTierPlazas = villages.filter((v) => v.overallTier >= 4);
+    const highTierPlazas = villages.filter((v) => isStonePavedVillage(v));
     interface RoadPolylineCache {
       readonly halfW: number;
       readonly minX: number;
@@ -7087,7 +7201,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const v = villages[vi]!;
       const gCos = Math.cos(v.gateAngle);
       const gSin = Math.sin(v.gateAngle);
-      const gateInnerR = v.overallTier >= 4 ? v.radius + 0.25 : v.radius - 0.15;
+      const gateInnerR = isStonePavedVillage(v) ? v.radius + 0.25 : v.radius - 0.15;
       const gateInnerX = v.x + gCos * gateInnerR;
       const gateInnerZ = v.z + gSin * gateInnerR;
       const gateOuterX = v.x + gCos * (v.radius + 2.8);
@@ -7253,6 +7367,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const cHillMist = new Color(0x5d8b86);
     const tmpCol = new Color();
     const villageThemes: readonly EffectiveVillageTheme[] = villages.map((v) => resolveEffectiveVillageTheme(v));
+    const villageStonePaved: readonly boolean[] = villages.map((v, idx) => v.overallTier >= 3 || villageThemes[idx] === "citadel");
 
     for (let i = 0; i < posAttr.count; i += 1) {
       const vx = posAttr.getX(i);
@@ -7267,13 +7382,13 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const shadePatch = Math.cos((vx - vz) * 0.075 + Math.sin(vx * 0.04) * 1.4) * 0.5 + 0.5;
       tmpCol.lerp(cGrassDeep, shadePatch * 0.34);
 
-      // 오솔길 & 광장 석재 바닥 블렌딩 (시냇물 수로 외부에서는 저지대 절단 없이 100% 연속 유지; Tier 4~5 석재 광장 내부 맨흙 배어남 억제)
+      // 오솔길 & 광장 석재 바닥 블렌딩 (시냇물 수로 외부에서는 저지대 절단 없이 100% 연속 유지; 석재 포장 광장 내부 맨흙 배어남 억제)
       const roadInfo = minRoadDistance(vx, vz);
       if (roadInfo.dist < roadInfo.halfWidth + 1.05 && !isInBrookChannel(vx, vz, 0.25)) {
         let roadMask = 1;
         for (let vi = 0; vi < villages.length; vi += 1) {
+          if (!villageStonePaved[vi]) continue;
           const v = villages[vi]!;
-          if (v.overallTier < 4) continue;
           const dv = Math.hypot(vx - v.x, vz - v.z);
           if (dv < v.radius + 1.25) {
             const m = smoothstep(v.radius - 0.15, v.radius + 1.25, dv);
@@ -7302,8 +7417,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
               tmpCol.lerp(cSnowFloor, coreW * 0.86);
               break;
             }
-          } else if (v.overallTier >= 4 && dv < v.radius + 1.35) {
-            // Tier 4~5 석재 광장: 성벽 안쪽은 균일한 석재 기단 색조를 유지하고 바깥 잔디·길 경계만 부드럽게 블렌딩
+          } else if (villageStonePaved[vi] && dv < v.radius + 1.35) {
+            // 석재 포장 광장(Tier 3 이상·citadel): 성벽 안쪽은 균일한 석재 기단 색조를 유지하고 바깥 잔디·길 경계만 부드럽게 블렌딩
             const vw = 1 - smoothstep(v.radius - 0.25, v.radius + 1.25, dv);
             if (vw > 0.004) {
               const floorColor =
@@ -7458,13 +7573,13 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           addFenceRun(bucketBuilder, fax, faz, fbx, fbz, 4);
         }
 
-        // 길 위 3개 조약돌 디딤돌 악센트 (시골길 디테일 — Tier 4~5 석재 광장 내부·정문 석재 경계에는 놓지 않음)
+        // 길 위 3개 조약돌 디딤돌 악센트 (시골길 디테일 — 석재 포장 광장 내부·정문 석재 경계에는 놓지 않음)
         const sPt = sampleRoadPoint(seg, 0.88);
         if (!isInBrookChannel(sPt.x, sPt.z, 1.5)) {
           for (let ds = -1; ds <= 1; ds += 1) {
             const sx = sPt.x + sPt.dirX * ds * 1.05 + sPt.perpX * (ds % 2 === 0 ? 0.22 : -0.20);
             const sz = sPt.z + sPt.dirZ * ds * 1.05 + sPt.perpZ * (ds % 2 === 0 ? 0.22 : -0.20);
-            if (villages.some((v) => v.overallTier >= 4 && Math.hypot(sx - v.x, sz - v.z) < v.radius + 1.45)) {
+            if (villages.some((v) => isStonePavedVillage(v) && Math.hypot(sx - v.x, sz - v.z) < v.radius + 1.45)) {
               continue;
             }
             const sy = getTerrainBaseHeight(sx, sz);
