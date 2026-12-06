@@ -1272,6 +1272,9 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   const cSnowTop = new Color(0x76a4d6);
   const cSnowHor = new Color(0xdceeff);
   const cSnowSun = new Color(0xeef6ff);
+  const cSnowDayGndAmb = new Color(0x9bb6c9);
+  const cSnowNightGndAmb = new Color(0x284062);
+  const cSnowNightSkyAmb = new Color(0x3a588a);
   const cSakuraHor = new Color(0xffe9f3);
   const cSakuraSun = new Color(0xfff1f0);
 
@@ -1405,8 +1408,17 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
         uSkyTop.lerp(cSnowTop, snowMix * 0.36 * dayWeight);
         uSkyHorizon.lerp(cSnowHor, snowMix * 0.42 * dayWeight);
         dirLight.color.lerp(cSnowSun, snowMix * 0.32);
-        dirLight.intensity *= 1.0 - snowMix * 0.10;
-        hemiLight.intensity *= 1.0 + snowMix * 0.08;
+        dirLight.intensity *= 1.0 - snowMix * 0.10 * dayWeight;
+        // 설원 지면의 은은한 반사광(낮: 차가운 설원 반사, 밤: 부드러운 달빛 설경 반사 — 맑음/노을/비 snowMix=0 불변)
+        const nightSnowW = smoothstep01((night - 0.36) / 0.58);
+        hemiLight.groundColor.lerp(
+          nightSnowW > 0.5 ? cSnowNightGndAmb : cSnowDayGndAmb,
+          snowMix * (0.58 + nightSnowW * 0.16),
+        );
+        if (nightSnowW > 0.005) {
+          hemiLight.color.lerp(cSnowNightSkyAmb, snowMix * nightSnowW * 0.42);
+        }
+        hemiLight.intensity *= 1.0 + snowMix * (0.08 + nightSnowW * 0.12);
       }
       if (sakuraMix > 0.004) {
         uSkyHorizon.lerp(cSakuraHor, sakuraMix * 0.24 * dayWeight);

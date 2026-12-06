@@ -675,6 +675,27 @@ declare global {
             readonly hasContent: boolean;
             readonly screen: { readonly x: number; readonly y: number; readonly visible: boolean };
           }[] | undefined;
+          readonly camera?: {
+            readonly x: number;
+            readonly y: number;
+            readonly z: number;
+            readonly targetX: number;
+            readonly targetY: number;
+            readonly targetZ: number;
+            readonly fov: number;
+            readonly lifecycle: string;
+            readonly loopStarted: boolean;
+            readonly renderedFrames: number;
+            readonly occluderCount: number;
+            readonly visibleVillageSigns: number;
+            readonly visibleActorLabels: number;
+            readonly nearCenterHit: {
+              readonly dist: number;
+              readonly name: string;
+              readonly parentName: string;
+              readonly colorHex: string | null;
+            } | null;
+          };
           readonly warpTo: (
             x: number,
             z: number,
@@ -714,6 +735,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
 
   const scene = new Scene();
   const camera = new PerspectiveCamera(46, 16 / 9, 0.4, 1480);
+  // 초기 카메라가 지면 내부 원점(0,0,0)에 머물러 프리웜 렌더에 노출되지 않도록 개방된 광장 부감으로 초기화한다.
+  camera.position.set(0, 5.2, 16.5);
+  camera.lookAt(0, 1.1, 4.0);
 
   // PMREM 기반 IBL 환경맵: 돌·목재·기와·금속 PBR 재질에 은은한 하늘 반사와 깊이감을 부여한다.
   const pmremGenerator = new PMREMGenerator(renderer);
@@ -768,6 +792,18 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let prewarmTimeoutId: number | null = null;
   let bloomPrewarmed = false;
   let loopStarted = false;
+  let renderedFrames = 0;
+  let occluderRefreshQueued = false;
+
+  const scheduleCameraOccluderRefresh = (): void => {
+    if (disposed || occluderRefreshQueued) return;
+    occluderRefreshQueued = true;
+    queueMicrotask(() => {
+      occluderRefreshQueued = false;
+      if (disposed) return;
+      playerCtrl.setCameraOccluders(meadow.getCameraOccluderObjects());
+    });
+  };
 
   const prewarmObjectShaders = (object: Object3D): void => {
     if (disposed || contextLost) return;
@@ -779,6 +815,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       void renderer.compileAsync(object, camera, scene).catch(() => {});
     }
     renderer.setRenderTarget(prevTarget);
+    scheduleCameraOccluderRefresh();
   };
 
   const skyLighting = createSkyAndLighting(scene);
@@ -1378,7 +1415,64 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   } = { calls: 0, triangles: 0, geometries: 0, textures: 0, programs: 0, bloomEnabled: false };
 
   const getRenderStats = (): WorldRenderStats => ({ ...lastRenderStats });
+  const inspectCenterNdc = new Vector2(0, 0);
+  const probeCameraCenterHit = (): {
+    readonly dist: number;
+    readonly name: string;
+    readonly parentName: string;
+    readonly colorHex: string | null;
+  } | null => {
+    const prevNear = raycaster.near;
+    const prevFar = raycaster.far;
+    try {
+      camera.updateMatrixWorld();
+      raycaster.setFromCamera(inspectCenterNdc, camera);
+      raycaster.near = 0.05;
+      raycaster.far = 6.5;
+      const hits = raycaster.intersectObjects(scene.children, true);
+      for (let i = 0; i < hits.length; i += 1) {
+        const h = hits[i]!;
+        const obj = h.object;
+        if (!obj.visible) continue;
+        if (obj.userData["kind"] === "camera-occluder") continue;
+        const mat = "material" in obj ? (obj as Mesh).material : null;
+        const firstMat = Array.isArray(mat) ? mat[0] : mat;
+        if (firstMat && "visible" in firstMat && firstMat.visible === false) continue;
+        if (firstMat && "opacity" in firstMat && typeof firstMat.opacity === "number" && firstMat.opacity < 0.05) continue;
+        let colorHex: string | null = null;
+        if (firstMat && "color" in firstMat && firstMat.color instanceof Color) {
+          colorHex = `#${firstMat.color.getHexString()}`;
+        }
+        return {
+          dist: Math.round(h.distance * 100) / 100,
+          name: obj.name || obj.type,
+          parentName: obj.parent?.name || "",
+          colorHex,
+        };
+      }
+      return null;
+    } finally {
+      raycaster.near = prevNear;
+      raycaster.far = prevFar;
+    }
+  };
   const getWorldInspect = () => ({
+    camera: {
+      x: Math.round(camera.position.x * 100) / 100,
+      y: Math.round(camera.position.y * 100) / 100,
+      z: Math.round(camera.position.z * 100) / 100,
+      targetX: Math.round(playerCtrl.cameraTarget.x * 100) / 100,
+      targetY: Math.round(playerCtrl.cameraTarget.y * 100) / 100,
+      targetZ: Math.round(playerCtrl.cameraTarget.z * 100) / 100,
+      fov: Math.round(camera.fov * 10) / 10,
+      lifecycle: currentLifecycle,
+      loopStarted,
+      renderedFrames,
+      occluderCount: meadow.getCameraOccluders().length,
+      visibleVillageSigns: villagePosPool.slice(0, framePositions.villageCount).filter((v) => v.visible).length,
+      visibleActorLabels: actorPosPool.slice(0, framePositions.actorCount).filter((a) => a.visible).length,
+      nearCenterHit: probeCameraCenterHit(),
+    },
     player: {
       x: Math.round(playerCtrl.player.x * 100) / 100,
       y: Math.round(playerCtrl.player.y * 100) / 100,
@@ -1674,7 +1768,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let prevPlayerX = playerCtrl.player.x;
   let prevPlayerZ = playerCtrl.player.z;
   let prevNow = performance.now();
-  let lastRenderNow = 0;
+  let lastRenderNow = -1_000;
 
   interface ActorPoseSpring {
     lookYaw: number;
@@ -3987,6 +4081,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       // 주간/평상시 직접 렌더: HalfFloat MSAA 리졸브 + OutputPass 풀스크린 패스 완전 생략
       renderer.render(scene, camera);
     }
+    renderedFrames += 1;
     lastRenderStats.calls = renderer.info.render.calls;
     lastRenderStats.triangles = renderer.info.render.triangles;
     lastRenderStats.geometries = renderer.info.memory.geometries;
@@ -4056,8 +4151,15 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   const startLoop = (): void => {
     if (disposed || contextLost || loopStarted) return;
     loopStarted = true;
-    prevNow = performance.now();
-    rafId = requestAnimationFrame(tick);
+    const now = performance.now();
+    prevNow = now - 16.67;
+    if (rafId !== 0) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    // 프리웜 직후 첫 프레임을 유효 dt로 즉시 동기 렌더해 미초기화 카메라·라벨 미투영 상태가
+    // 브라우저 컴포지터에 노출되지 않게 보장한다(tick 내부에서 다음 rAF 예약).
+    tick(now);
   };
 
   const prewarmAllShaders = (): void => {
@@ -4131,7 +4233,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       }
       startLoop();
     };
-    prewarmTimeoutId = window.setTimeout(finish, 1_500);
+    prewarmTimeoutId = window.setTimeout(finish, 900);
     void Promise.all(tasks).finally(() => {
       fxPrewarmGeo.dispose();
       fxPrewarmStdMat.dispose();

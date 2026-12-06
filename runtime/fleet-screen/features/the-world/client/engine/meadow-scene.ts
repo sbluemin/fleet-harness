@@ -583,6 +583,16 @@ export function createMeadowScene(
     bumpScale: 0.06,
     roughness: 0.90,
   }));
+  const TW_NORMAL_MAT3_GLSL = /* glsl */ `
+mat3 twNormalMat3(mat3 m) {
+  mat3 cof = mat3(
+    cross(m[1], m[2]),
+    cross(m[2], m[0]),
+    cross(m[0], m[1])
+  );
+  return dot(m[0], cof[0]) < 0.0 ? -cof : cof;
+}
+`;
   const applyStoneSnowShader = (
     mat: MeshStandardMaterial,
     cacheKey: string,
@@ -592,17 +602,17 @@ export function createMeadowScene(
     mat.onBeforeCompile = (shader) => {
       shader.uniforms["uNight"] = meadowNightUniform;
       shader.uniforms["uSnow"] = meadowSnowUniform;
-      shader.vertexShader = `varying vec3 vStoneSnowPos;\nvarying float vStoneSnowNormalY;\n` + shader.vertexShader
+      shader.vertexShader = `${TW_NORMAL_MAT3_GLSL}\nvarying vec3 vStoneSnowPos;\nvarying float vStoneSnowNormalY;\n` + shader.vertexShader
         .replace(
           "#include <begin_vertex>",
           /* glsl */ `
           #include <begin_vertex>
           #ifdef USE_INSTANCING
             vec4 ssPos = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
-            vec3 ssNorm = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal);
+            vec3 ssNorm = normalize(twNormalMat3(mat3(modelMatrix) * mat3(instanceMatrix)) * objectNormal);
           #else
             vec4 ssPos = modelMatrix * vec4(transformed, 1.0);
-            vec3 ssNorm = normalize(mat3(modelMatrix) * objectNormal);
+            vec3 ssNorm = normalize(twNormalMat3(mat3(modelMatrix)) * objectNormal);
           #endif
           vStoneSnowPos = ssPos.xyz;
           vStoneSnowNormalY = ssNorm.y;
@@ -613,7 +623,7 @@ export function createMeadowScene(
           "#include <color_fragment>",
           /* glsl */ `
           #include <color_fragment>
-          // 눈 날씨 석재 광장·포석 틈새 은은한 서리/눈결 틴트 (맑음·비 uSnow=0 완전 불변)
+          // 눈 날씨 석재 광장·포석·교대 상향 면 은은한 파우더 적설/서리 틴트 (맑음·비 uSnow=0 완전 불변)
           if (uSnow > 0.005) {
             float upMask = smoothstep(${opts.normalMin.toFixed(2)}, ${opts.normalMax.toFixed(2)}, vStoneSnowNormalY);
             float driftA = sin(vStoneSnowPos.x * 0.28 + cos(vStoneSnowPos.z * 0.24) * 1.5) * 0.5 + 0.5;
@@ -621,9 +631,9 @@ export function createMeadowScene(
             float drift = clamp(driftA * 0.65 + driftB * 0.35, 0.0, 1.0);
             float sLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
             float crevice = 1.0 - smoothstep(0.42, 0.74, sLuma);
-            float frostWeight = clamp((${opts.baseStrength.toFixed(2)} * (0.68 + 0.32 * drift) + crevice * ${opts.creviceBoost.toFixed(2)}) * upMask * uSnow, 0.0, 0.62);
-            vec3 frostCol = mix(vec3(0.86, 0.91, 0.96), vec3(0.30, 0.42, 0.60), uNight);
-            vec3 coolStone = mix(diffuseColor.rgb, vec3(sLuma) * mix(vec3(0.95, 0.98, 1.02), vec3(0.76, 0.86, 1.00), uNight), uSnow * upMask * 0.26);
+            float frostWeight = clamp((${opts.baseStrength.toFixed(2)} * (0.72 + 0.28 * drift) + crevice * ${opts.creviceBoost.toFixed(2)}) * upMask * uSnow, 0.0, 0.72);
+            vec3 frostCol = mix(vec3(0.88, 0.93, 0.98), vec3(0.68, 0.78, 0.91), uNight);
+            vec3 coolStone = mix(diffuseColor.rgb, vec3(sLuma) * mix(vec3(0.95, 0.98, 1.02), vec3(0.80, 0.88, 0.98), uNight), uSnow * upMask * 0.32);
             diffuseColor.rgb = mix(coolStone, frostCol, frostWeight);
           }
           `,
@@ -638,11 +648,11 @@ export function createMeadowScene(
     bumpScale: 0.075,
     roughness: 0.86,
   }));
-  applyStoneSnowShader(matStone, "the-world-stone-snow-v1", {
-    baseStrength: 0.26,
-    creviceBoost: 0.14,
-    normalMin: 0.55,
-    normalMax: 0.92,
+  applyStoneSnowShader(matStone, "the-world-stone-snow-v2", {
+    baseStrength: 0.42,
+    creviceBoost: 0.18,
+    normalMin: 0.50,
+    normalMax: 0.86,
   });
   const matStoneDark = ownMat(new MeshStandardMaterial({
     color: 0x8e9cab,
@@ -651,11 +661,11 @@ export function createMeadowScene(
     bumpScale: 0.08,
     roughness: 0.88,
   }));
-  applyStoneSnowShader(matStoneDark, "the-world-stone-dark-snow-v1", {
-    baseStrength: 0.24,
-    creviceBoost: 0.14,
-    normalMin: 0.55,
-    normalMax: 0.92,
+  applyStoneSnowShader(matStoneDark, "the-world-stone-dark-snow-v2", {
+    baseStrength: 0.38,
+    creviceBoost: 0.18,
+    normalMin: 0.50,
+    normalMax: 0.86,
   });
   // 시냇물 징검돌 전용 자연 강돌 재질 (벽돌 타일 텍스처 없이 매끈한 수변 자갈 톤 + 수면 아래 젖은 어두운 기단)
   const matSteppingStone = ownMat(new MeshStandardMaterial({
@@ -705,21 +715,21 @@ export function createMeadowScene(
     bumpScale: 0.068,
     roughness: 0.74,
   }));
-  matRoofBase.customProgramCacheKey = () => "the-world-roof-snow-v1";
+  matRoofBase.customProgramCacheKey = () => "the-world-roof-snow-v2";
   matRoofBase.onBeforeCompile = (shader) => {
     shader.uniforms["uNight"] = meadowNightUniform;
     shader.uniforms["uSnow"] = meadowSnowUniform;
-    shader.vertexShader = `varying vec3 vRoofWorldPos;\nvarying float vRoofNormalY;\n` + shader.vertexShader
+    shader.vertexShader = `${TW_NORMAL_MAT3_GLSL}\nvarying vec3 vRoofWorldPos;\nvarying float vRoofNormalY;\n` + shader.vertexShader
       .replace(
         "#include <begin_vertex>",
         /* glsl */ `
         #include <begin_vertex>
         #ifdef USE_INSTANCING
           vec4 rwPos = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
-          vec3 rwNorm = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal);
+          vec3 rwNorm = normalize(twNormalMat3(mat3(modelMatrix) * mat3(instanceMatrix)) * objectNormal);
         #else
           vec4 rwPos = modelMatrix * vec4(transformed, 1.0);
-          vec3 rwNorm = normalize(mat3(modelMatrix) * objectNormal);
+          vec3 rwNorm = normalize(twNormalMat3(mat3(modelMatrix)) * objectNormal);
         #endif
         vRoofWorldPos = rwPos.xyz;
         vRoofNormalY = rwNorm.y;
@@ -730,12 +740,16 @@ export function createMeadowScene(
         "#include <color_fragment>",
         /* glsl */ `
         #include <color_fragment>
-        // 눈 날씨 지붕 상단 은은한 서리/설경 틴트 (지붕 고유 색감을 가리지 않고 경사 상단에 얇게 얹힘)
+        // 눈 날씨 중앙 광장 팔각 정자·프로시저럴 지붕 상향 면 파우더 적설·서리 통일 (uSnow=0 완전 불변)
         if (uSnow > 0.005) {
-          float roofUp = smoothstep(0.24, 0.80, vRoofNormalY);
-          float rDrift = 0.78 + 0.22 * (sin(vRoofWorldPos.x * 1.35 + cos(vRoofWorldPos.z * 1.25)) * 0.5 + 0.5);
-          vec3 roofSnowCol = mix(vec3(0.88, 0.93, 0.98), vec3(0.30, 0.42, 0.60), uNight);
-          diffuseColor.rgb = mix(diffuseColor.rgb, roofSnowCol, roofUp * rDrift * uSnow * 0.50);
+          float roofUp = smoothstep(0.22, 0.64, vRoofNormalY);
+          float rDrift = 0.80 + 0.20 * (sin(vRoofWorldPos.x * 1.35 + cos(vRoofWorldPos.z * 1.25)) * 0.5 + 0.5);
+          float frostHi = smoothstep(0.55, 0.90, vRoofNormalY) * 0.10;
+          float rLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+          vec3 cooledRoof = mix(diffuseColor.rgb, vec3(rLuma) * mix(vec3(0.96, 0.98, 1.02), vec3(0.84, 0.90, 0.98), uNight), roofUp * uSnow * 0.45);
+          vec3 roofSnowCol = mix(vec3(0.91, 0.95, 0.99), vec3(0.76, 0.84, 0.95), uNight);
+          float snowAmt = clamp((roofUp * rDrift * 0.78 + frostHi) * uSnow, 0.0, 0.86);
+          diffuseColor.rgb = mix(cooledRoof, roofSnowCol, snowAmt);
         }
         `,
       );
@@ -748,22 +762,22 @@ export function createMeadowScene(
     roughness: 0.88,
     metalness: 0.0,
   }));
-  matFoliageBase.customProgramCacheKey = () => "the-world-foliage-v2";
+  matFoliageBase.customProgramCacheKey = () => "the-world-foliage-v3";
   matFoliageBase.onBeforeCompile = (shader) => {
     shader.uniforms["uWindTime"] = windTimeUniform;
     shader.uniforms["uNight"] = meadowNightUniform;
     shader.uniforms["uSnow"] = meadowSnowUniform;
-    shader.vertexShader = `uniform float uWindTime;\nvarying vec3 vFoliageWorldPos;\nvarying float vFoliageNormalY;\n` + shader.vertexShader
+    shader.vertexShader = `${TW_NORMAL_MAT3_GLSL}\nuniform float uWindTime;\nvarying vec3 vFoliageWorldPos;\nvarying float vFoliageNormalY;\n` + shader.vertexShader
       .replace(
         "#include <begin_vertex>",
         /* glsl */ `
         #include <begin_vertex>
         #ifdef USE_INSTANCING
           vec4 fwPos = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
-          vec3 fwNorm = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal);
+          vec3 fwNorm = normalize(twNormalMat3(mat3(modelMatrix) * mat3(instanceMatrix)) * objectNormal);
         #else
           vec4 fwPos = modelMatrix * vec4(transformed, 1.0);
-          vec3 fwNorm = normalize(mat3(modelMatrix) * objectNormal);
+          vec3 fwNorm = normalize(twNormalMat3(mat3(modelMatrix)) * objectNormal);
         #endif
         float swayAmp = smoothstep(0.55, 3.4, fwPos.y) * 0.036;
         float swayPhase = uWindTime * 1.45 + fwPos.x * 0.28 + fwPos.z * 0.24;
@@ -788,11 +802,11 @@ export function createMeadowScene(
         float fLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
         vec3 nightFoliage = mix(vec3(0.11, 0.17, 0.28), diffuseColor.rgb * vec3(0.36, 0.44, 0.64), 0.58) * max(0.45, fLuma * 1.15);
         diffuseColor.rgb = mix(diffuseColor.rgb, nightFoliage, uNight * 0.66);
-        // 눈 날씨 수관 상단 은은한 서리/설경 틴트 (잎 덩어리 위쪽만 부드럽게 감쌈)
+        // 눈 날씨 수관 상단 은은한 서리/설경 틴트 (야간에도 달빛 설경 알베도 유지)
         if (uSnow > 0.005) {
           float snowCap = smoothstep(0.22, 0.84, vFoliageNormalY) * (0.80 + 0.20 * (dapple * 0.5 + 0.5));
-          vec3 snowCanopyCol = mix(vec3(0.86, 0.92, 0.97), vec3(0.30, 0.43, 0.62), uNight);
-          diffuseColor.rgb = mix(diffuseColor.rgb, snowCanopyCol, snowCap * uSnow * 0.54);
+          vec3 snowCanopyCol = mix(vec3(0.88, 0.93, 0.98), vec3(0.68, 0.78, 0.91), uNight);
+          diffuseColor.rgb = mix(diffuseColor.rgb, snowCanopyCol, snowCap * uSnow * 0.60);
         }
         `,
       );
@@ -802,19 +816,19 @@ export function createMeadowScene(
     roughness: 0.78,
     metalness: 0.0,
   }));
-  matBlossomBase.customProgramCacheKey = () => "the-world-blossom-v3";
+  matBlossomBase.customProgramCacheKey = () => "the-world-blossom-v4";
   matBlossomBase.onBeforeCompile = (shader) => {
     shader.uniforms["uNight"] = meadowNightUniform;
     shader.uniforms["uSnow"] = meadowSnowUniform;
-    shader.vertexShader = `varying float vBlossomNormalY;\n` + shader.vertexShader
+    shader.vertexShader = `${TW_NORMAL_MAT3_GLSL}\nvarying float vBlossomNormalY;\n` + shader.vertexShader
       .replace(
         "#include <begin_vertex>",
         /* glsl */ `
         #include <begin_vertex>
         #ifdef USE_INSTANCING
-          vBlossomNormalY = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal).y;
+          vBlossomNormalY = normalize(twNormalMat3(mat3(modelMatrix) * mat3(instanceMatrix)) * objectNormal).y;
         #else
-          vBlossomNormalY = normalize(mat3(modelMatrix) * objectNormal).y;
+          vBlossomNormalY = normalize(twNormalMat3(mat3(modelMatrix)) * objectNormal).y;
         #endif
         `,
       );
@@ -827,11 +841,11 @@ export function createMeadowScene(
         diffuseColor.rgb *= mix(0.86, 1.08, smoothstep(-0.3, 0.85, vBlossomNormalY));
         // 야간 꽃송이 감광: 원색 사탕 구슬처럼 튀거나 자체 발광하지 않도록 달빛 파스텔 톤으로 자연 감쇠
         diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.32, 0.40, 0.60), uNight * 0.72);
-        // 눈 날씨 꽃송이 상단 은은한 슈거 서리 틴트
+        // 눈 날씨 꽃송이 상단 은은한 슈거 서리 틴트 (야간 달빛 톤 조화)
         if (uSnow > 0.005) {
           float bFrost = smoothstep(0.30, 0.88, vBlossomNormalY) * uSnow;
-          vec3 bSnowCol = mix(vec3(0.91, 0.95, 0.99), vec3(0.36, 0.48, 0.66), uNight);
-          diffuseColor.rgb = mix(diffuseColor.rgb, bSnowCol, bFrost * 0.34);
+          vec3 bSnowCol = mix(vec3(0.91, 0.95, 0.99), vec3(0.72, 0.81, 0.93), uNight);
+          diffuseColor.rgb = mix(diffuseColor.rgb, bSnowCol, bFrost * 0.40);
         }
         `,
       );
@@ -1042,8 +1056,36 @@ export function createMeadowScene(
     depthWrite: false,
     side: DoubleSide,
   }));
+  const applyProceduralAquaticWeather = (mat: MeshStandardMaterial, cacheKey: string): void => {
+    mat.customProgramCacheKey = () => cacheKey;
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms["uNight"] = meadowNightUniform;
+      shader.uniforms["uSnow"] = meadowSnowUniform;
+      shader.fragmentShader = `uniform float uNight;\nuniform float uSnow;\n` + shader.fragmentShader
+        .replace(
+          "#include <color_fragment>",
+          /* glsl */ `
+          #include <color_fragment>
+          if (uNight > 0.005) {
+            float aLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+            vec3 moonFlora = mix(vec3(0.10, 0.16, 0.25), diffuseColor.rgb * vec3(0.42, 0.52, 0.72), 0.62) * max(0.55, aLuma * 1.15);
+            diffuseColor.rgb = mix(diffuseColor.rgb, moonFlora, uNight * 0.58);
+          }
+          if (uSnow > 0.005) {
+            float wLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+            vec3 winterTint = mix(vec3(0.74, 0.78, 0.72), vec3(0.56, 0.66, 0.79), uNight);
+            vec3 winterFlora = mix(diffuseColor.rgb, vec3(wLuma) * winterTint, 0.68);
+            vec3 frostCol = mix(vec3(0.86, 0.91, 0.96), vec3(0.66, 0.76, 0.89), uNight);
+            diffuseColor.rgb = mix(diffuseColor.rgb, mix(winterFlora, frostCol, 0.34), uSnow);
+          }
+          `,
+        );
+    };
+  };
   const matPad = ownMat(new MeshStandardMaterial({ color: 0x3da352, roughness: 0.75 }));
+  applyProceduralAquaticWeather(matPad, "the-world-pad-weather-v1");
   const matLotus = ownMat(new MeshStandardMaterial({ color: 0xf9a8d4, roughness: 0.65 }));
+  applyProceduralAquaticWeather(matLotus, "the-world-lotus-weather-v1");
   const matSnowCap = ownMat(new MeshStandardMaterial({
     color: 0xf0f7ff,
     map: textures.plasterMap,
@@ -1202,7 +1244,7 @@ export function createMeadowScene(
     roughness: 0.90,
     metalness: 0.02,
   });
-  terrainMat.customProgramCacheKey = () => "the-world-terrain-atmo-v2";
+  terrainMat.customProgramCacheKey = () => "the-world-terrain-atmo-v3";
   terrainMat.onBeforeCompile = (shader) => {
     shader.uniforms["uNight"] = meadowNightUniform;
     shader.uniforms["uSnow"] = meadowSnowUniform;
@@ -1235,16 +1277,24 @@ export function createMeadowScene(
           float sMicro = sin(vTerrainWorldPos.x * 0.92 + vTerrainWorldPos.z * 0.78) * 0.5 + 0.5;
           float snowPatch = clamp(sDrift1 * 0.54 + sDrift2 * 0.32 + sMicro * 0.14, 0.0, 1.0);
           float elevBoost = smoothstep(0.15, 2.2, vTerrainWorldPos.y) * 0.10;
-          // 광장 돌바닥·시냇물 바닥 경계는 얇게 서리만 얹혀 보행 동선과 물가를 선명히 유지
+          // 광장 돌바닥·시냇물 수변 경계는 유기적 노이즈로 부드럽게 페이드해 직선 회백 경계 제거
           float plazaSoft = smoothstep(2.4, 6.2, length(vTerrainWorldPos.xz - vec2(0.0, -1.6)));
-          float bankMask = smoothstep(-0.08, 0.28, vTerrainWorldPos.y);
-          float snowCov = clamp((mix(0.28, 0.56, snowPatch) + elevBoost) * mix(0.62, 1.0, plazaSoft) * bankMask, 0.0, 0.64);
-          vec3 snowGroundDay = mix(vec3(0.80, 0.87, 0.92), vec3(0.90, 0.94, 0.98), snowPatch);
-          vec3 snowGroundNight = mix(vec3(0.24, 0.35, 0.52), vec3(0.36, 0.48, 0.66), snowPatch);
+          float bankMask = smoothstep(-0.04, 0.29, vTerrainWorldPos.y + (sMicro - 0.5) * 0.11);
+          float dampEdge = smoothstep(-0.14, 0.08, vTerrainWorldPos.y) * (1.0 - smoothstep(0.06, 0.28, vTerrainWorldPos.y));
+          diffuseColor.rgb *= mix(1.0, 0.86 + sMicro * 0.08, dampEdge * 0.65);
+          float snowCovDay = clamp((mix(0.32, 0.62, snowPatch) + elevBoost) * mix(0.62, 1.0, plazaSoft) * bankMask, 0.0, 0.68);
+          float snowCovNight = clamp((mix(0.48, 0.78, snowPatch) + elevBoost) * mix(0.64, 1.0, plazaSoft) * bankMask, 0.0, 0.82);
+          float snowCov = mix(snowCovDay, snowCovNight, uNight);
+          vec3 snowGroundDay = mix(vec3(0.82, 0.89, 0.94), vec3(0.92, 0.96, 0.99), snowPatch);
+          vec3 snowGroundNight = mix(vec3(0.56, 0.66, 0.80), vec3(0.72, 0.81, 0.93), snowPatch);
           vec3 snowTint = mix(snowGroundDay, snowGroundNight, uNight);
-          // 짙은 여름 초록의 과채도를 먼저 살짝 가라앉힌 뒤 은은한 설경 베일을 합성
+          // 짙은 여름 초록의 과채도를 먼저 가라앉힌 뒤 달빛·주간 설경 베일을 합성 (야간 청녹 침강 해소)
           float tLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-          vec3 cooledBase = mix(diffuseColor.rgb, vec3(tLuma) * mix(vec3(0.92, 0.97, 1.02), vec3(0.68, 0.80, 0.98), uNight), uSnow * 0.34);
+          vec3 cooledBase = mix(
+            diffuseColor.rgb,
+            vec3(tLuma) * mix(vec3(0.94, 0.97, 1.02), vec3(0.82, 0.88, 0.98), uNight),
+            uSnow * mix(0.42, 0.82, uNight)
+          );
           diffuseColor.rgb = mix(cooledBase, snowTint, snowCov * uSnow);
         }
         `,
@@ -1284,10 +1334,12 @@ export function createMeadowScene(
   const brookMat = new ShaderMaterial({
     glslVersion: GLSL3,
     transparent: true,
+    depthWrite: false,
     uniforms: {
       uTime: { value: 0 },
       uNight: { value: 0 },
       uRain: { value: 0 },
+      uSnow: meadowSnowUniform,
       uSunDir: { value: new Vector3(0.5, 0.85, 0.4) },
       uWarmLights: { value: brookWarmLightUniforms },
       uWarmLightCount: { value: 0 },
@@ -2894,11 +2946,17 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         float gLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
         vec3 midnightBlade = mix(vec3(0.16, 0.27, 0.42), vec3(0.24, 0.38, 0.56), vBladeH) * max(0.35, gLuma * 1.45);
         diffuseColor.rgb = mix(diffuseColor.rgb, midnightBlade, uNight * 0.72);
-        // 눈 날씨 풀잎 끝 은은한 서리 틴트 (지면 설경과 자연스럽게 조화)
+        // 눈 날씨 풀잎 끝 은은한 서리 틴트 (지면 설경·야간 달빛 설원과 자연스럽게 조화)
         if (uSnow > 0.005) {
-          float tipFrost = smoothstep(0.20, 1.0, vBladeH);
-          vec3 frostBlade = mix(vec3(0.84, 0.91, 0.96), vec3(0.32, 0.46, 0.65), uNight);
-          diffuseColor.rgb = mix(diffuseColor.rgb, frostBlade, (0.18 + tipFrost * 0.44) * uSnow);
+          float tipFrost = smoothstep(0.18, 1.0, vBladeH);
+          float sBladeLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+          diffuseColor.rgb = mix(
+            diffuseColor.rgb,
+            vec3(sBladeLuma) * mix(vec3(0.93, 0.97, 1.02), vec3(0.76, 0.84, 0.96), uNight),
+            uSnow * mix(0.36, 0.72, uNight)
+          );
+          vec3 frostBlade = mix(vec3(0.86, 0.92, 0.97), vec3(0.62, 0.72, 0.86), uNight);
+          diffuseColor.rgb = mix(diffuseColor.rgb, frostBlade, (mix(0.22, 0.36, uNight) + tipFrost * 0.44) * uSnow);
         }
         `,
       )
@@ -3354,19 +3412,20 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
     }
 
-    // 시냇물 & 연못 수로 조각 (±BROOK_SPAN_HALF_X 전역, 양단 샘물 바위 안쪽까지 연속 굴착 + 수변 침수 쉘프 보장)
+    // 시냇물 & 연못 수로 조각 (±BROOK_SPAN_HALF_X 전역, 양단 샘물 바위 안쪽까지 연속 굴착 + 수면 알파 페이드와 1:1 정렬)
     if (Math.abs(x) < BROOK_SPAN_HALF_X + 2.5) {
       const { centerZ, halfWidth } = brookProfile(x);
       const bd = Math.abs(z - centerZ);
-      if (bd < halfWidth + 2.2) {
-        const bankFactor = 1 - smoothstep(halfWidth * 0.72, halfWidth + 1.85, bd);
-        const waterSubmerge = 1 - smoothstep(halfWidth * 0.98, halfWidth + 0.72, bd);
+      const bankOuter = halfWidth * 1.48 + 0.35;
+      if (bd < bankOuter) {
+        const bankFactor = 1 - smoothstep(halfWidth * 0.56, bankOuter, bd);
+        const waterSubmerge = 1 - smoothstep(halfWidth * 0.78, halfWidth * 1.08, bd);
         const edgeFade = 1 - smoothstep(BROOK_SPAN_HALF_X - 2.5, BROOK_SPAN_HALF_X + 1.5, Math.abs(x));
         const carveW = bankFactor * edgeFade;
         let carved = h * (1 - carveW) + (-0.58) * carveW;
         const subW = waterSubmerge * edgeFade;
         if (subW > 0.001) {
-          const shelfCap = -0.14 * subW + carved * (1 - subW);
+          const shelfCap = -0.11 * subW + carved * (1 - subW);
           carved = Math.min(carved, shelfCap);
         }
         h = carved;
@@ -3966,8 +4025,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   }
 
   /**
-   * 8개 사령관 마을(`도리` 포함) 입구·스폰·착지 직후 3인칭 카메라 후방/측면 시야 회랑 판정.
-   * 이 회랑 안에 대형 수목·벚나무를 심지 않아 착지 직후 시야 가림을 원천 차단한다.
+   * 모든 사령관 마을 입구·스폰·착지 직후 3인칭 카메라 후방/3/4 측면 시야 회랑 판정.
+   * 이 회랑 안에 대형 수목·벚나무를 심지 않아 최초 진입 및 18마을 전환 직후 수관 차폐를 원천 차단한다.
    */
   function isInVillageEntranceSightCorridor(tx: number, tz: number, extraLat = 0): boolean {
     for (let i = 0; i < currentVillages.length; i += 1) {
@@ -3978,7 +4037,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const dz = tz - v.z;
       const along = dx * gCos + dz * gSin;
       const lateral = -dx * gSin + dz * gCos;
-      if (along >= v.radius - 2.6 && along <= v.radius + 11.4 && Math.abs(lateral) < 5.6 + extraLat) {
+      const fanHalfW = 5.8 + Math.max(0, along - (v.radius - 2.6)) * 0.24 + extraLat;
+      if (along >= v.radius - 2.6 && along <= v.radius + 12.8 && Math.abs(lateral) < fanHalfW) {
         return true;
       }
     }
@@ -4299,10 +4359,12 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
     addContactShadow(b, tx, tz, 1.44 * scale, 1.44 * scale);
     addGrassClearZone(tx, tz, 1.22 * scale);
-    // 줄기 + 대형 수관(카메라 고도 1.2~4.6m) 모두 차폐 대상으로 등록해 나뭇잎 카메라 침범 방지
+    // 줄기 + 실측 다층 수관(하단 수관 치마~상단 왕관) 전체를 차폐 대상으로 등록해 카메라 수관 침범 원천 차단
     addCameraOccluder(tx, tz, 0.44 * scale, 1.65 * scale, 0, "tree");
-    const canopyR = (kind === "pine" || kind === "snow-pine" ? 1.12 : 1.32) * scale;
-    addCameraOccluder(tx, tz, canopyR, 4.55 * scale, 1.15 * scale, "tree");
+    const canopyR = (kind === "pine" || kind === "snow-pine" || kind === "cypress" ? 1.38 : 1.72) * scale;
+    const canopyMinY = (kind === "pine" || kind === "snow-pine" || kind === "willow" ? 0.72 : 0.95) * scale;
+    const canopyMaxY = (kind === "pine" || kind === "snow-pine" || kind === "cypress" ? 4.85 : 4.65) * scale;
+    addCameraOccluder(tx, tz, canopyR, canopyMaxY, canopyMinY, "tree");
     if (addCollider) {
       colliders.push({ x: tx, z: tz, r: 0.42 * scale });
     }
@@ -5239,35 +5301,169 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           scaleY: 1.0,
           scaleZ: (bridge.deckHalfWidth * 2) / 2.68,
         });
-        continue;
-      }
-      b.withFrame(bridge.x, 0, bridge.z, bridge.yaw, 1, () => {
-        const halfSpan = bridge.halfSpan;
-        const steps = 12;
-        for (let i = 0; i <= steps; i += 1) {
-          const u = (i / steps) * 2 - 1;
-          const lz = u * halfSpan;
-          const archY = 0.32 + Math.cos(u * Math.PI * 0.5) * 0.44;
-          b.addBox(i % 2 === 0 ? matWood : matWoodLight, [0, archY, lz], [2.45, 0.12, 0.50], undefined, { receiveShadow: true });
-          if (i % 3 === 0) {
-            for (const side of [-1.14, 1.14]) {
-              b.addBox(matTimber, [side, archY + 0.38, lz], [0.11, 0.78, 0.11]);
+      } else {
+        b.withFrame(bridge.x, 0, bridge.z, bridge.yaw, 1, () => {
+          const halfSpan = bridge.halfSpan;
+          const steps = 12;
+          for (let i = 0; i <= steps; i += 1) {
+            const u = (i / steps) * 2 - 1;
+            const lz = u * halfSpan;
+            const archY = 0.32 + Math.cos(u * Math.PI * 0.5) * 0.44;
+            b.addBox(i % 2 === 0 ? matWood : matWoodLight, [0, archY, lz], [2.45, 0.12, 0.50], undefined, { receiveShadow: true });
+            if (i % 3 === 0) {
+              for (const side of [-1.14, 1.14]) {
+                b.addBox(matTimber, [side, archY + 0.38, lz], [0.11, 0.78, 0.11]);
+              }
             }
           }
-        }
-        for (const side of [-1.14, 1.14]) {
-          for (let i = 0; i < steps; i += 1) {
-            const u0 = (i / steps) * 2 - 1;
-            const u1 = ((i + 1) / steps) * 2 - 1;
-            const z0 = u0 * halfSpan;
-            const z1 = u1 * halfSpan;
-            const y0 = 0.74 + Math.cos(u0 * Math.PI * 0.5) * 0.44;
-            const y1 = 0.74 + Math.cos(u1 * Math.PI * 0.5) * 0.44;
-            const segLen = Math.hypot(z1 - z0, y1 - y0);
-            b.addBox(matWood, [side, (y0 + y1) * 0.5, (z0 + z1) * 0.5], [0.08, 0.08, segLen + 0.04], [-Math.atan2(y1 - y0, z1 - z0), 0, 0]);
+          for (const side of [-1.14, 1.14]) {
+            for (let i = 0; i < steps; i += 1) {
+              const u0 = (i / steps) * 2 - 1;
+              const u1 = ((i + 1) / steps) * 2 - 1;
+              const z0 = u0 * halfSpan;
+              const z1 = u1 * halfSpan;
+              const y0 = 0.74 + Math.cos(u0 * Math.PI * 0.5) * 0.44;
+              const y1 = 0.74 + Math.cos(u1 * Math.PI * 0.5) * 0.44;
+              const segLen = Math.hypot(z1 - z0, y1 - y0);
+              b.addBox(matWood, [side, (y0 + y1) * 0.5, (z0 + z1) * 0.5], [0.08, 0.08, segLen + 0.04], [-Math.atan2(y1 - y0, z1 - z0), 0, 0]);
+            }
           }
+        });
+      }
+
+      // V3: 다리 양끝 낮은 회화풍 석재 교대·날개벽·목재 말뚝 받침 및 수변 잔자갈 마감 (보행 폭 |localX| <= walkHalfWidth 완전 보존)
+      b.withFrame(bridge.x, 0, bridge.z, bridge.yaw, 1, () => {
+        const hs = bridge.halfSpan;
+        const hw = bridge.deckHalfWidth;
+        const pierX = hw + 0.16;
+        const pilingZ = hs * 0.52;
+        const pilingArchY = BRIDGE_BANK_Y + Math.cos((pilingZ / hs) * Math.PI * 0.5) * 0.44;
+        const pilingX = hw - 0.22;
+
+        for (const endSign of [-1, 1] as const) {
+          // 1) 다리 데크 하부 석재 기초 턱(sill): 양안 경사와 데크 아래 틈새·회백 평면 노출을 자연스럽게 막음
+          b.addBox(
+            matStoneDark,
+            [0, -0.10, endSign * (hs - 0.76)],
+            [hw * 2.12, 0.96, 1.24],
+            undefined,
+            { castShadow: true, receiveShadow: true },
+          );
+          b.addBox(
+            matStone,
+            [0, 0.34, endSign * (hs - 0.30)],
+            [hw * 2.08, 0.18, 0.92],
+            undefined,
+            { receiveShadow: true },
+          );
+
+          // 2) 좌·우 낮은 회화풍 석재 교대 받침석 & 바깥으로 완만히 벌어진 석재 날개벽(wing wall)
+          for (const side of [-1, 1] as const) {
+            b.addBox(
+              matStoneDark,
+              [side * pierX, -0.02, endSign * (hs - 0.54)],
+              [0.64, 1.06, 1.18],
+              undefined,
+              { castShadow: true, receiveShadow: true },
+            );
+            b.addBox(
+              matStone,
+              [side * pierX, 0.54, endSign * (hs - 0.54)],
+              [0.72, 0.16, 1.26],
+              undefined,
+              { castShadow: true, receiveShadow: true },
+            );
+            // 바깥쪽 단차 석재 날개벽 (제방 경사로 자연스레 스며드는 계단형 마감)
+            b.addBox(
+              matStoneDark,
+              [side * (pierX + 0.36), 0.08, endSign * (hs + 0.06)],
+              [0.52, 0.80, 0.92],
+              [0, -side * endSign * 0.42, 0],
+              { castShadow: true, receiveShadow: true },
+            );
+            b.addBox(
+              matStone,
+              [side * (pierX + 0.36), 0.49, endSign * (hs + 0.06)],
+              [0.58, 0.12, 0.98],
+              [0, -side * endSign * 0.42, 0],
+              { castShadow: true, receiveShadow: true },
+            );
+            b.addBox(
+              matStoneDark,
+              [side * (pierX + 0.68), 0.16, endSign * (hs + 0.56)],
+              [0.44, 0.54, 0.64],
+              [0, -side * endSign * 0.56, 0],
+              { receiveShadow: true },
+            );
+
+            // 3) 수변 물속까지 단단히 박힌 목재 말뚝 받침 + 젖은 강돌 기단 칼라
+            const pilingTop = pilingArchY - 0.08;
+            const pilingH = pilingTop - (-0.72);
+            b.addCylinder(
+              matTimber,
+              [side * pilingX, -0.72 + pilingH * 0.5, endSign * pilingZ],
+              [0.24, pilingH, 0.24],
+              undefined,
+              { tapered: true, castShadow: true, receiveShadow: true },
+            );
+            // 물가 안쪽 보조 말뚝 (수변 결착감 보강)
+            const outerPilingH = 0.62 - (-0.68);
+            b.addCylinder(
+              matTimber,
+              [side * (pierX - 0.04), -0.68 + outerPilingH * 0.5, endSign * (hs - 1.18)],
+              [0.20, outerPilingH, 0.20],
+              undefined,
+              { tapered: true, castShadow: true, receiveShadow: true },
+            );
+            // 말뚝 발치 젖은 강돌 칼라
+            b.addDodeca(
+              matSteppingWet,
+              [side * pilingX, BROOK_WATER_Y - 0.03, endSign * pilingZ],
+              [0.44, 0.24, 0.42],
+              [0.12, side * 0.7 + endSign * 0.4, 0.08],
+              { flat: true, receiveShadow: true },
+            );
+          }
+
+          // 좌·우 말뚝을 묶는 아치 하부 원목 가로보 (교량 하부 구조 일체감)
+          b.addBox(
+            matWood,
+            [0, pilingArchY - 0.16, endSign * pilingZ],
+            [hw * 1.98, 0.14, 0.18],
+            undefined,
+            { castShadow: true, receiveShadow: true },
+          );
         }
       });
+
+      // 4) 다리 양안 수변 잔자갈·강돌 클러스터 (석재 교대·수면 페이드·제방 이음새 자연 마감)
+      const pebbleSeeds: readonly [number, number, number, boolean][] = [
+        [0.46, 0.54, 0.42, true],
+        [0.82, 0.64, 0.34, true],
+        [0.58, 0.78, 0.38, false],
+        [1.04, 0.86, 0.30, false],
+        [0.34, 0.94, 0.28, false],
+      ];
+      for (const endSign of [-1, 1] as const) {
+        for (const side of [-1, 1] as const) {
+          for (let pi = 0; pi < pebbleSeeds.length; pi += 1) {
+            const [latOff, spanFrac, rad, isWet] = pebbleSeeds[pi]!;
+            const lx = side * (bridge.deckHalfWidth + latOff + (hash2(bridge.x + pi, endSign * 3.1 + side) - 0.5) * 0.22);
+            const lz = endSign * (bridge.halfSpan * spanFrac + (hash2(bridge.z + pi, side * 4.7 + endSign) - 0.5) * 0.28);
+            const wp = fromBridgeLocal(bridge, lx, lz);
+            const gy = getTerrainBaseHeight(wp.x, wp.z);
+            const py = isWet ? Math.min(BROOK_WATER_Y + 0.02, Math.max(gy, BROOK_WATER_Y - 0.14)) : gy - 0.02;
+            const sc = rad * (0.85 + hash2(wp.x, wp.z) * 0.35);
+            b.addDodeca(
+              isWet ? matSteppingWet : matSteppingStone,
+              [wp.x, py + sc * 0.18, wp.z],
+              [sc * 1.25, sc * 0.52, sc * 1.05],
+              [0.15 * (pi % 3), hash2(wp.z, wp.x) * Math.PI, 0.1 * ((pi + 1) % 2)],
+              { flat: true, receiveShadow: true },
+            );
+          }
+        }
+      }
     }
 
     const padCoords: [number, number, boolean][] = [];
@@ -6197,7 +6393,15 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     addGrassClearBox(d.x, d.z, padHalf + 0.45, padHalf + 0.45, d.rotationY);
     if (d.tier >= 1) {
       colliders.push({ x: d.x, z: d.z, r: d.radius * 0.42 });
-      addCameraOccluder(d.x, d.z, d.radius * 0.62, districtRoofHeight(d.tier) + 0.6, 0, "building");
+      const occBuildingR = Math.max(
+        d.radius * 0.84,
+        d.tier >= 4 ? 2.65 : d.tier === 3 ? 2.35 : d.tier === 2 ? 2.05 : 1.55,
+      );
+      const occBuildingH = Math.max(
+        districtRoofHeight(d.tier) + 1.15,
+        d.tier >= 4 ? 6.2 : d.tier === 3 ? 5.1 : d.tier === 2 ? 3.9 : 2.6,
+      );
+      addCameraOccluder(d.x, d.z, occBuildingR, occBuildingH, 0, "building");
     }
   }
 
@@ -6867,6 +7071,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     // 마을 외곽 장식 나무 (바이옴·이름 키워드별 수종 차별화 + 울타리 v.radius-0.15 비간섭 반경 + 도로/시냇물/인접 마을·입구 시야 회랑 회피 가드)
     const canPlaceVillageEdgeTree = (tx: number, tz: number): boolean => {
       if (isInBrookChannel(tx, tz, 1.5)) return false;
+      if (isInVillageEntranceSightCorridor(tx, tz)) return false;
       const rd = minRoadDistance(tx, tz);
       if (rd.dist < rd.halfWidth + 1.35) return false;
       for (let oi = 0; oi < currentVillages.length; oi += 1) {
@@ -10823,7 +11028,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       else if (snowStrength > 0.996 && targetSnow === 1) snowStrength = 1;
       meadowSnowUniform.value = snowStrength;
 
-      terrainMat.color.copy(terrainDayTint).lerp(terrainNightTint, nightFactor * 0.72);
+      terrainMat.color.copy(terrainDayTint).lerp(
+        terrainNightTint,
+        nightFactor * (0.72 - snowStrength * 0.24),
+      );
       if (rainStrength > 0.004) {
         // 비 올 때 촉촉하게 젖은 초원·흙바닥 색감 및 미세 광택 보정
         terrainMat.color.multiplyScalar(1 - rainStrength * 0.16);

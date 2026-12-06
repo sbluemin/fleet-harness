@@ -948,17 +948,27 @@ export function ensurePlanarClothAttributes(geo: BufferGeometry): void {
   geo.setAttribute("aClothFlex", new BufferAttribute(flex, 1));
 }
 
+export interface PainterlyClothWeatherUniforms {
+  readonly uNight: { value: number };
+  readonly uSnow: { value: number };
+}
+
 export interface PainterlyClothShaderOptions {
   readonly mode: "flag" | "awning";
   readonly timeUniform: { value: number };
+  readonly weather?: PainterlyClothWeatherUniforms | undefined;
 }
+
+const DEFAULT_CLOTH_NIGHT_UNIFORM = { value: 0 };
+const DEFAULT_CLOTH_SNOW_UNIFORM = { value: 0 };
 
 /**
  * 마을 깃발(`bannerInstanced`)과 시장 천막(`district-tier1*` `RoofTint`)이
- * **단일 WebGL 셰이더 프로그램(`the-world-painterly-cloth-v1`)**을 공유하도록 주입하는 회화풍 천 셰이더.
+ * **단일 WebGL 셰이더 프로그램(`the-world-painterly-cloth-v2`)**을 공유하도록 주입하는 회화풍 천 셰이더.
  *
  * - 무광 린넨 직조·수채화 명암·은은한 줄무늬/테두리 마감(번들거림 없는 `roughness >= 0.90`).
  * - `aClothFlex` 기반 잔잔한 바람 펄럭임 + 법선 기울기 보정으로 낮·밤 조명 모두에 부드러운 천 주름 표현.
+ * - 눈 날씨(`uSnow > 0`)에서는 천막 상향 면(`uClothMode > 0.5`)에 파우더 적설·달빛 설경 알베도를 통일 적용한다.
  */
 export function applyPainterlyClothShader(
   mat: MeshStandardMaterial,
@@ -969,7 +979,7 @@ export function applyPainterlyClothShader(
   mat.roughness = isAwning ? 0.92 : 0.90;
   mat.metalness = 0.0;
   mat.envMapIntensity = isAwning ? 0.44 : 0.42;
-  mat.customProgramCacheKey = () => "the-world-painterly-cloth-v1";
+  mat.customProgramCacheKey = () => "the-world-painterly-cloth-v2";
   mat.onBeforeCompile = (shader) => {
     shader.uniforms["uClothTime"] = options.timeUniform;
     shader.uniforms["uClothMode"] = { value: isAwning ? 1.0 : 0.0 };
@@ -977,6 +987,8 @@ export function applyPainterlyClothShader(
     shader.uniforms["uClothWaveAmp"] = { value: isAwning ? 0.022 : 0.074 };
     shader.uniforms["uClothWaveFreq"] = { value: isAwning ? 4.4 : 5.4 };
     shader.uniforms["uClothSpeed"] = { value: isAwning ? 2.0 : 3.0 };
+    shader.uniforms["uNight"] = options.weather?.uNight ?? DEFAULT_CLOTH_NIGHT_UNIFORM;
+    shader.uniforms["uSnow"] = options.weather?.uSnow ?? DEFAULT_CLOTH_SNOW_UNIFORM;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -994,6 +1006,14 @@ export function applyPainterlyClothShader(
         varying vec3 vClothWorldNorm;
         varying float vClothWave;
         varying float vClothFlex;
+        mat3 twClothNormalMat3(mat3 m) {
+          mat3 cof = mat3(
+            cross(m[1], m[2]),
+            cross(m[2], m[0]),
+            cross(m[0], m[1])
+          );
+          return dot(m[0], cof[0]) < 0.0 ? -cof : cof;
+        }
         `,
       )
       .replace(
@@ -1040,11 +1060,12 @@ export function applyPainterlyClothShader(
         #endif
         cwp = modelMatrix * cwp;
         vClothWorldPos = cwp.xyz;
-        vec3 cwn = objectNormal;
         #ifdef USE_INSTANCING
-          cwn = mat3(instanceMatrix) * cwn;
+          mat3 cNormMat = mat3(modelMatrix) * mat3(instanceMatrix);
+        #else
+          mat3 cNormMat = mat3(modelMatrix);
         #endif
-        vClothWorldNorm = normalize(mat3(modelMatrix) * cwn);
+        vClothWorldNorm = normalize(twClothNormalMat3(cNormMat) * objectNormal);
         `,
       );
 
@@ -1055,6 +1076,8 @@ export function applyPainterlyClothShader(
         #include <common>
         uniform float uClothMode;
         uniform float uClothStripeMix;
+        uniform float uNight;
+        uniform float uSnow;
         varying vec2 vClothUv;
         varying vec3 vClothWorldPos;
         varying vec3 vClothWorldNorm;
@@ -1120,6 +1143,18 @@ export function applyPainterlyClothShader(
             float hemEdge = mix(1.0, 0.88, smoothstep(0.93, 1.0, vClothUv.y));
             diffuseColor.rgb = mix(diffuseColor.rgb, warmLinen, stripeMask * uClothStripeMix);
             diffuseColor.rgb *= ribCrease * mix(1.0, 0.94, valanceBand) * hemEdge * foldShade * (1.0 + wash + weave) * hemi;
+            // 눈 날씨 T1 천막/노점 지붕 상향 면 파우더 적설·서리 통일 (맑음·노을·비 uSnow=0 완전 불변)
+            if (uSnow > 0.005) {
+              float topY = gl_FrontFacing ? wn.y : -wn.y;
+              float awningUp = smoothstep(0.24, 0.68, topY) * (1.0 - valanceBand * 0.75);
+              float drift = 0.80 + 0.20 * twClothNoise(vClothWorldPos * 1.45);
+              float frostHi = smoothstep(0.55, 0.90, topY) * 0.10;
+              float cLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+              vec3 cooledAwning = mix(diffuseColor.rgb, vec3(cLuma) * mix(vec3(0.96, 0.98, 1.02), vec3(0.84, 0.90, 0.98), uNight), awningUp * uSnow * 0.42);
+              vec3 snowCol = mix(vec3(0.91, 0.95, 0.99), vec3(0.76, 0.84, 0.95), uNight);
+              float snowAmt = clamp((awningUp * drift * 0.74 + frostHi) * uSnow, 0.0, 0.82);
+              diffuseColor.rgb = mix(cooledAwning, snowCol, snowAmt);
+            }
           }
         }
         `,
