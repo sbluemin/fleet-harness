@@ -111,8 +111,7 @@ export function ObjectiveRecordsDesktop({
       }
       const active = document.activeElement;
       const editing = active instanceof HTMLElement
-        && active.matches("input, textarea, [contenteditable='true']")
-        && !active.closest(".xterm");
+        && active.matches("input, textarea, [contenteditable='true']");
       if (blocksObjectiveRecordsShortcutWhileEditing(editing, event)) return;
       if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
       const arrowAction = resolveObjectiveRecordsArrowShortcutAction(event.code);

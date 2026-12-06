@@ -9,10 +9,6 @@ import { DEFAULT_BROWSER_SUGGESTION_SETTINGS, suggestionSkipReason, type Browser
 import type { BrowserPasswordShellCommand } from "@fleet-console/protocol/desktop/browser-passwords";
 import { browserPasswordHttpError, browserPasswordId, browserPasswordOrigin, browserPasswordSecret, browserPasswordUsername } from "./passwords.js";
 
-export interface BrowserSetShortcutsInput {
-  readonly shortcuts: readonly string[];
-}
-
 interface BrowserRouteDeps {
   readonly browserService: BrowserService;
   readonly desktopEngine: DesktopEngine;
@@ -27,8 +23,6 @@ interface BrowserRouteDeps {
   readonly objectiveRecords: { get(id: string): { id: string; commodoreId: string; [key: string]: unknown } | null };
   /** 자식 세션 → 브라우저의 주인(루트). 자식 세션은 자기 브라우저를 갖지 않고 루트의 것을 함께 쓴다. 없으면 자기 자신이다. */
   readonly browserOwnerOf?: (objectiveId: string) => string | null;
-  /** Desktop 이 그린 크롬에서 만든 이미지(스크린샷·주석 결과)를 Console 화면의 입력창으로 넘긴다 — 이 라우트가 Console 이 받는 유일한 크롬 결과다. */
-  readonly publishAttach?: (attach: { readonly kind: "screenshot" | "annotation"; readonly mime: "image/png"; readonly data: string }) => boolean;
   readonly isWriteAdmitted: (req: IncomingMessage) => boolean;
   readonly isExactConsoleOrigin: (req: IncomingMessage) => boolean;
   /** 루프백 리스너로 들어왔는가. 원격 리스너의 같은 출처는 여기 해당하지 않는다. */
@@ -63,7 +57,6 @@ interface BrowserRouteDeps {
   readonly withSecurityHeaders: (headers: OutgoingHttpHeaders) => OutgoingHttpHeaders;
 }
 
-const BROWSER_PASTE_MAX_BYTES = 48 * 1024 * 1024;
 const BROWSER_FILE_UPLOAD_MAX_BYTES = 72 * 1024 * 1024;
 
 const VIEWER_FRAME_PATH = "/api/v1/browser/viewer/frame";
@@ -153,27 +146,6 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
         if (error instanceof BrowserPolicyError) writeJson(res, 400, { error: error.code, message: error.message });
         else writeJson(res, 500, { error: "browser_request_failed" });
       }
-      return true;
-    }
-    if (pathname === "/api/v1/browser/attach") {
-      if (req.method !== "POST") { writeJson(res, 405, { error: "method_not_allowed" }); return true; }
-      if (!isExactConsoleOrigin(req) && !isManagingDesktopProcess(req)) { writeJson(res, 403, { error: "unauthorized" }); return true; }
-      const body = await readJsonBody<Record<string, unknown>>(req, BROWSER_PASTE_MAX_BYTES);
-      if (!body || (body.kind !== "screenshot" && body.kind !== "annotation") || body.mime !== "image/png" || typeof body.data !== "string" || body.data.length === 0 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(body.data)) { writeJson(res, 400, { error: "invalid_request" }); return true; }
-      // 받을 Console 화면(Desktop 안의 렌더러)이 없으면 이미지는 갈 곳이 없다.
-      if (!deps.publishAttach?.({ kind: body.kind, mime: "image/png", data: body.data })) { writeJson(res, 409, { error: "no_console_view" }); return true; }
-      writeJson(res, 200, { delivered: true });
-      return true;
-    }
-    if (pathname === "/api/v1/browser/shortcuts") {
-      if (req.method !== "POST") { writeJson(res, 405, { error: "method_not_allowed" }); return true; }
-      if (!isExactConsoleOrigin(req) && !isManagingDesktopProcess(req)) { writeJson(res, 403, { error: "unauthorized" }); return true; }
-      const body = await readJsonBody<Record<string, unknown>>(req);
-      if (!body || !Array.isArray(body.shortcuts) || !body.shortcuts.every((item) => typeof item === "string")) {
-        writeJson(res, 400, { error: "invalid_request" }); return true;
-      }
-      browserService.setShortcuts(body.shortcuts);
-      writeJson(res, 200, { ok: true, shortcuts: body.shortcuts });
       return true;
     }
     const match = /^\/api\/v1\/browser\/objectives\/([^/]+)\/(state|screenshot|tabs|navigate|viewport|inspect|favicon|history|import|profile|clear-profile|surface|control|input|select-popup|permission|password-action|file-chooser)$/u.exec(pathname);
@@ -503,8 +475,8 @@ function passwordCommand(route: "reveal" | "copy" | "save" | "update" | "delete"
   return command;
 }
 
-/** 원격 조작이 열 수 있는 전역·objective 동작. 제안 설정·비밀번호 금고·가져오기·OS 클립보드 붙여넣기는 여기 없다. */
-const REMOTE_GLOBAL_BROWSER_PATHS = new Set(["/api/v1/browser/suggest", "/api/v1/browser/default-profile", "/api/v1/browser/attach", "/api/v1/browser/shortcuts"]);
+/** 원격 조작이 열 수 있는 전역·objective 동작. 제안 설정·비밀번호 금고·가져오기는 여기 없다. */
+const REMOTE_GLOBAL_BROWSER_PATHS = new Set(["/api/v1/browser/suggest", "/api/v1/browser/default-profile"]);
 const REMOTE_BROWSER_CONTROL_ACTIONS = new Set(["navigate", "tabs", "control", "viewport", "inspect", "screenshot", "history", "profile", "clear-profile", "input", "select-popup", "permission", "password-action", "file-chooser"]);
 
 function admitsBrowserWrite(native: boolean, remote: boolean, action: string | null): boolean {

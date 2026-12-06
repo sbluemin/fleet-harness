@@ -16,7 +16,7 @@ import type { OpenedSocket, SlotValue } from "@fleet-console/screen/slots";
 
 const JOIN_PATH = "/api/v1/join";
 const STATUS_PATH = "/api/v1/status";
-const TERMINAL_WS_PATH = "/api/v1/terminal/ws";
+const AGENT_WS_PATH = "/api/v1/agent/ws";
 const CLOSED_STORAGE_KEY = "fleet-web.connection.closed";
 
 export { ConnectionHaltedError, ConnectionHaltedError as WebConnectionClosedError };
@@ -355,7 +355,7 @@ export function createWebTransport(options: CreateWebTransportOptions = {}): Con
   }
 
   function openSocket(
-    kind: "terminal" | "chat",
+    kind: "chat",
     fields: Readonly<Record<string, string>>,
   ): Promise<OpenedSocket> {
     const wsProtocol = loc.protocol === "https:" ? "wss:" : "ws:";
@@ -368,7 +368,7 @@ export function createWebTransport(options: CreateWebTransportOptions = {}): Con
             body: JSON.stringify(body),
           }),
         openWithTicket: (ticket) =>
-          createWebSocketImpl(`${wsProtocol}//${loc.host}${TERMINAL_WS_PATH}?ticket=${encodeURIComponent(ticket)}`),
+          createWebSocketImpl(`${wsProtocol}//${loc.host}${AGENT_WS_PATH}?ticket=${encodeURIComponent(ticket)}`),
       },
       kind,
       fields,

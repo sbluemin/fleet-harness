@@ -135,13 +135,9 @@ export default defineConfig({
     dedupe: ["react", "react-dom"],
     alias: {
       "@openuidev/devtools": path.resolve(webRoot, "openui-devtools-stub.ts"),
-      // Align web bundle on fleet-screen's React 19.2.7 / ReactDOM / xterm instances (distinct from RN React).
+      // Align web bundle on fleet-screen's React 19.2.7 / ReactDOM instances (distinct from RN React).
       react: path.join(screenNodeModules, "react"),
       "react-dom": path.join(screenNodeModules, "react-dom"),
-      "@xterm/addon-fit": path.join(screenNodeModules, "@xterm/addon-fit"),
-      "@xterm/addon-unicode11": path.join(screenNodeModules, "@xterm/addon-unicode11"),
-      "@xterm/addon-webgl": path.join(screenNodeModules, "@xterm/addon-webgl"),
-      "@xterm/xterm": path.join(screenNodeModules, "@xterm/xterm"),
     },
   },
   build: {
@@ -152,13 +148,10 @@ export default defineConfig({
     assetsInlineLimit: (filePath) => (/\.(?:glb|gltf)$/iu.test(filePath) ? false : undefined),
     rollupOptions: {
       output: {
-        // Keep Three.js and xterm out of the entry chunk so initial paint does not parse 3D/terminal code.
+        // Keep Three.js out of the entry chunk so initial paint does not parse 3D code.
         manualChunks(id) {
           if (id.includes("/node_modules/three/") || id.includes("\\node_modules\\three\\")) {
             return "three";
-          }
-          if (id.includes("/node_modules/@xterm/") || id.includes("\\node_modules\\@xterm\\")) {
-            return "xterm";
           }
           return undefined;
         },

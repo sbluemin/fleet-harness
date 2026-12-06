@@ -307,7 +307,7 @@ export type ScriptedJoinStep =
 
 export type ScriptedSocketStep =
   | OpenedSocket
-  | ((kind: "terminal" | "chat", fields: Readonly<Record<string, string>>) => OpenedSocket | Promise<OpenedSocket>);
+  | ((kind: "chat", fields: Readonly<Record<string, string>>) => OpenedSocket | Promise<OpenedSocket>);
 
 export interface FakeConnectionTransportOptions {
   /** When true, `transport.join` is `null` (home server). Defaults to false (paired server). */
@@ -316,7 +316,7 @@ export interface FakeConnectionTransportOptions {
   readonly closedFlag?: FakeClosedFlag;
   readonly onRequest?: (path: string, init?: RequestInit) => Response | Promise<Response>;
   readonly onJoin?: (cause: JoinCause) => JoinOutcome | Promise<JoinOutcome>;
-  readonly onSocket?: (kind: "terminal" | "chat", fields: Readonly<Record<string, string>>) => OpenedSocket | Promise<OpenedSocket>;
+  readonly onSocket?: (kind: "chat", fields: Readonly<Record<string, string>>) => OpenedSocket | Promise<OpenedSocket>;
   readonly mediaUrl?: (path: string) => string;
 }
 
@@ -325,7 +325,7 @@ export interface FakeConnectionTransport extends ConnectionTransport {
   readonly requests: ReadonlyArray<{ readonly path: string; readonly init?: RequestInit }>;
   readonly joins: ReadonlyArray<{ readonly cause: JoinCause }>;
   readonly eventStreams: readonly FakeTransportEventStream[];
-  readonly socketCalls: ReadonlyArray<{ readonly kind: "terminal" | "chat"; readonly fields: Readonly<Record<string, string>> }>;
+  readonly socketCalls: ReadonlyArray<{ readonly kind: "chat"; readonly fields: Readonly<Record<string, string>> }>;
   readonly openedSockets: readonly FakeTransportSocket[];
   readonly mediaUrlCalls: readonly string[];
   openEventStreams(): readonly FakeTransportEventStream[];
@@ -342,7 +342,7 @@ export function createFakeConnectionTransport(
   const requests: Array<{ readonly path: string; readonly init?: RequestInit }> = [];
   const joins: Array<{ readonly cause: JoinCause }> = [];
   const eventStreams: FakeTransportEventStream[] = [];
-  const socketCalls: Array<{ readonly kind: "terminal" | "chat"; readonly fields: Readonly<Record<string, string>> }> = [];
+  const socketCalls: Array<{ readonly kind: "chat"; readonly fields: Readonly<Record<string, string>> }> = [];
   const openedSockets: FakeTransportSocket[] = [];
   const mediaUrlCalls: string[] = [];
 
@@ -360,18 +360,10 @@ export function createFakeConnectionTransport(
 
   const defaultJoin = options.onJoin ?? (() => ({ kind: "joined", access: "full" } as const));
 
-  const defaultSocket = options.onSocket ?? ((kind: "terminal" | "chat", fields: Readonly<Record<string, string>>): OpenedSocket => {
+  const defaultSocket = options.onSocket ?? ((_kind: "chat", _fields: Readonly<Record<string, string>>): OpenedSocket => {
     const sock = createFakeTransportSocket();
     openedSockets.push(sock);
-    const grant: Readonly<Record<string, string | number>> = kind === "terminal"
-      ? {
-        role: fields.role === "viewer" ? "viewer" : "control",
-        cli: fields.cli ?? "claude",
-        commodoreId: fields.commodoreId ?? "cmd-1",
-        theaterId: fields.theaterId ?? "th-1",
-      }
-      : { role: "control" };
-    return { socket: sock, grant };
+    return { socket: sock, grant: { role: "control" } };
   });
 
   const joinFn = options.home
@@ -430,7 +422,7 @@ export function createFakeConnectionTransport(
       eventStreams.push(stream);
       return stream;
     },
-    async openSocket(kind: "terminal" | "chat", fields: Readonly<Record<string, string>>): Promise<OpenedSocket> {
+    async openSocket(kind: "chat", fields: Readonly<Record<string, string>>): Promise<OpenedSocket> {
       socketCalls.push({ kind, fields: { ...fields } });
       const next = socketQueue.shift();
       if (next !== undefined) {

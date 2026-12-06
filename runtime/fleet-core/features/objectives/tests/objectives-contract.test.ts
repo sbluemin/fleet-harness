@@ -855,7 +855,7 @@ describe("Objectives contract", () => {
     vi.stubGlobal("fetch", async (url: string) => {
       const target = String(url);
       if (target.endsWith("/api/v1/objectives/records/catalog")) {
-        return Response.json({ plugins: [{ id: "terminal", kinds: [{ id: "agent", variants: [{ id: "native", label: "Claude", rows: [
+        return Response.json({ plugins: [{ id: "agent", kinds: [{ id: "agent", variants: [{ id: "native", label: "Claude", rows: [
           { id: "opus", label: "Opus", launch: { model: "opus[1m]" }, chips: [{ id: "high", label: "HIGH", launch: { effort: "high" } }] },
           { id: "sonnet[1m]", label: "Sonnet", launch: { model: "sonnet[1m]" }, chips: [{ id: "low", label: "LOW", launch: { effort: "low" } }, { id: "high", label: "HIGH", launch: { effort: "high" } }] },
         ] }] }] }] });
@@ -2178,7 +2178,7 @@ describe("Objectives contract", () => {
     let running: { readonly model: string; readonly effort?: string } | null = judge;
     const coordinates = { model: "xai--grok-4.7", effort: "low" };
     const { ctx, store, launch, workspace, launches, activity, surfaces, objectiveRecords, objectivesDir, objectiveRecordsHost } = harness(() => "http://console.invalid", { commodoreCommander: () => configured, commodoreSession: () => running, commodoreCoordinates: () => coordinates });
-    const catalog = { plugins: [{ id: "terminal", kinds: [{ id: "agent", variants: [{ id: "native", label: "Claude", rows: [
+    const catalog = { plugins: [{ id: "agent", kinds: [{ id: "agent", variants: [{ id: "native", label: "Claude", rows: [
       { id: "sonnet[1m]", label: "Sonnet", launch: { model: "sonnet[1m]" }, chips: [{ id: "low", label: "LOW", launch: { effort: "low" } }, { id: "high", label: "HIGH", launch: { effort: "high" } }] },
       { id: "opus", label: "Opus", launch: { model: "opus[1m]" }, chips: [{ id: "high", label: "HIGH", launch: { effort: "high" } }] },
     ] }, { id: "gateway:xai", label: "xAI", rows: [
@@ -2356,7 +2356,7 @@ describe("Objectives contract", () => {
     const judge = { model: "codex--gpt-6.2-sol", effort: "high" };
     const { ctx, store, launch, call, consoleDetail, route, workspace, launches, activity, outcomes, objectiveRecords, objectiveRecordsHost, objectivesDir, hostChat, hostFault, restart } = harness(() => "http://console.invalid", { commodoreCommander: () => configured, commodoreSession: () => judge });
     // Console 의 실행 카탈로그(루프백) — 모델 메뉴와 사령관의 구성원 모델 선택이 같은 행을 읽는다. 라우팅은 꺼져 있다.
-    const catalog = { plugins: [{ id: "terminal", title: "Terminal", kinds: [{ id: "agent", type: "agent", title: "Agent", variants: [{ id: "native", label: "Claude", rows: [
+    const catalog = { plugins: [{ id: "agent", title: "Agent", kinds: [{ id: "agent", type: "agent", title: "Agent", variants: [{ id: "native", label: "Claude", rows: [
       { id: "sonnet[1m]", label: "Sonnet", launch: { model: "sonnet[1m]" }, chips: [{ id: "low", label: "LOW", launch: { effort: "low" } }] },
       { id: "opus", label: "Opus", launch: { model: "opus[1m]" }, chips: [{ id: "high", label: "HIGH", launch: { effort: "high" } }] },
     ] }, { id: "gateway:xai", label: "xAI", rows: [

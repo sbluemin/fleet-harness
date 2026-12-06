@@ -1,36 +1,34 @@
 # Fleet Console
 
-Standalone loopback web console for observing live output streams and Console-owned Agent and terminal sessions.
+Standalone loopback web console for observing live output streams and Console-owned Agent chat sessions.
 
 ## What It Does
 
-Fleet Console core owns HTTP, Agent execution, Chat, PTYs, tickets, WebSocket transport, and AI Gateway composition. Product surfaces such as Objectives and Quota are Console features composed with explicit dependencies; Console loads no plugins.
+Fleet Console core owns HTTP, Agent execution, Chat, tickets, WebSocket transport, and AI Gateway composition. Product surfaces such as Objectives and Quota are Console features composed with explicit dependencies; Console loads no plugins.
 
-- Console-owned terminal sessions and observed jobs in a navigable rail.
+- Console-owned Agent chat sessions and observed jobs in a navigable rail.
 - Workspace hub sessions created through an in-console directory browser — no OS-native dialog.
-- Console-spawned Agent CLI PTYs with in-process observation.
 - Browser observer snapshots and SSE streams backed by console-owned global observed ids.
-- Browser terminal access through short-lived tickets over WebSocket.
+- Chat WebSocket transport through short-lived one-use tickets.
 
-Agent is a durable Console-owned Objective (`pluginId: null`, `type: "agent"`). Shell is a non-durable surface shared by each commodore and its Objective/member views, with a Console default for keyless callers. Terminal and Chat are Agent execution adapters, not separate features.
+Agent is a durable Console-owned Objective (`pluginId: null`, `type: "agent"`).
 
 ## Runtime Channels
 
 | Channel | Purpose | Token Boundary |
 |---|---|---|
 | `/observer/*` | Browser snapshot and SSE observer surface. | Loopback-only; no browser bearer token. |
-| `POST /api/v1/theaters/folder-listings` | Returns a directory listing (`{ path, parentPath, roots, entries, truncated? }`) for the given path, or the server home directory when `path` is null. Directories only, non-recursive, capped at 500 entries. | Requires the terminal Origin boundary (`isTerminalAuthorized`); no adminToken. |
-| `POST /api/v1/theaters/folder-grants` | Validates the client-supplied absolute path through `validateAbsoluteDirectory` and returns a one-use `{ folderGrantId }`. | Requires the terminal Origin boundary; no adminToken. |
-| `/api/v1/shell/*` | Shell launch and ticket routes for commodore-scoped Shells shared with Objective/member views. | Shell starts at the commodore's Theater root; explicit file actions can move it through server-validated path selectors. Browser receives only one-use terminal tickets. |
-| `/api/v1/agent/*` | Agent launch, session, ticket, job, event, tenant, and state routes for Agent ObjectiveRecords. | Requires the terminal Origin boundary; MCP/session tokens remain server-only. |
-| `/api/v1/terminal/ws` | Console PTY and Chat WebSocket transport. | Short-lived one-use ticket and Origin authorization. |
+| `POST /api/v1/theaters/folder-listings` | Returns a directory listing (`{ path, parentPath, roots, entries, truncated? }`) for the given path, or the server home directory when `path` is null. Directories only, non-recursive, capped at 500 entries. | Requires the Console Origin boundary; no adminToken. |
+| `POST /api/v1/theaters/folder-grants` | Validates the client-supplied absolute path through `validateAbsoluteDirectory` and returns a one-use `{ folderGrantId }`. | Requires the Console Origin boundary; no adminToken. |
+| `/api/v1/agent/*` | Agent chat, ticket, job, event, tenant, and state routes for Agent ObjectiveRecords. | Requires the Console Origin boundary; MCP/session tokens remain server-only. |
+| `/api/v1/agent/ws` | Console Chat WebSocket transport. | Short-lived one-use ticket (`POST /api/v1/agent/ticket`) and Origin authorization. |
 | `/console/` | Static React client served from this package's `dist/client`. | Served directly from the loopback console URL. |
 
-`/observer/tenants` may include `terminalSessionId` for plugin-owned terminal sessions. Shell and Agent routes live under `/api/v1/{shell,agent}/*`; WebSocket transport lives at `/api/v1/terminal/ws`.
+Agent routes live under `/api/v1/agent/*`; WebSocket transport lives at `/api/v1/agent/ws`.
 
 ## Session Binding
 
-When Console creates a terminal session, it generates a session id and resolves every Agent CLI, including AI Gateway objectiveRecords, through the shared fleet-admiral runtime. It keeps the selected absolute cwd server-side and records non-secret session metadata for observer hydration through generic console objectiveRecord and event capabilities.
+When Console creates an Agent chat session, it generates a session id and resolves every Agent CLI, including AI Gateway objectiveRecords, through the shared fleet-admiral runtime. It keeps the selected absolute cwd server-side and records non-secret session metadata for observer hydration through generic console objectiveRecord and event capabilities.
 
 Folder selection is handled entirely in the browser UI: the React directory browser modal calls `POST /api/v1/theaters/folder-listings`, then `POST /api/v1/theaters/folder-grants` once the operator confirms a directory. `POST /api/v1/commodore/theaters/add` consumes the one-use grant with the owning `commodoreId`. Each commodore has its own folder list; the same folder may belong to several lists. Tool requests select `{ commodoreId, theaterId }`, while an explicit `{ objectiveId }` file link resolves that Objective's fixed cwd. Removing a folder from a list does not move an existing Objective or revoke its fixed cwd. Missing or replaced paths remain unavailable rather than falling back to another owner's folder. No OS-native dialog or child process is involved.
 
@@ -52,9 +50,9 @@ Computer Use runs on the machine of the Fleet Desktop that manages this Console,
 
 ## Security Notes
 
-HTTP surfaces are loopback-only. Browser observer routes are directly available on loopback and terminal routes retain their Origin boundary (`isTerminalAuthorized`). MCP session tokens, bootstrap tokens, and selected absolute paths are not exposed through browser payloads, URL query strings, SSE frames, terminal tickets, logs, or static assets.
+HTTP surfaces are loopback-only. Browser observer routes are directly available on loopback and agent/folder routes retain their Origin boundary. MCP session tokens, bootstrap tokens, and selected absolute paths are not exposed through browser payloads, URL query strings, SSE frames, chat tickets, logs, or static assets.
 
-`POST /theaters/folders/list` and `POST /theaters/folders/grants` both require `validateHost` and `isTerminalAuthorized`. No adminToken or bearer auth is used for folder endpoints. Selected absolute paths appear only in list and grant API responses; they are not included in session, Theater, observer, or SSE payloads. When a Theater is registered, the resolved cwd is stored in durable local state (`~/.fleet/console/state.json`, `sensitivity: "sensitive"`) exactly as before; this is a sensitive local file and is not transmitted to the browser.
+`POST /api/v1/theaters/folder-listings` and `POST /api/v1/theaters/folder-grants` both require `validateHost` and Origin authorization. No adminToken or bearer auth is used for folder endpoints. Selected absolute paths appear only in list and grant API responses; they are not included in session, Theater, observer, or SSE payloads. When a Theater is registered, the resolved cwd is stored in durable local state (`~/.fleet/console/state.json`, `sensitivity: "sensitive"`) exactly as before; this is a sensitive local file and is not transmitted to the browser.
 
 
 ## Usage
@@ -84,7 +82,7 @@ The CLI writes the settings file directly, so it works with the Console stopped;
 
 ## Desktop coexistence
 
-Fleet Console Desktop is a thin Electron shell around this service, not a second Console implementation. The packaged shell embeds neither this package nor Node: it procures a checksum-verified managed Node runtime and installs this package under `~/.fleet/desktop/runtime/`, then supervises this package's `dist/cli.mjs serve` as a sidecar process outside Electron and loads exactly `http://127.0.0.1:<verified-port>/console/`. The service remains the owner of HTTP/REST/SSE/WebSocket, PTY, provider policy, plugin runtime, durable JSON state, and the React UI.
+Fleet Console Desktop is a thin Electron shell around this service, not a second Console implementation. The packaged shell embeds neither this package nor Node: it procures a checksum-verified managed Node runtime and installs this package under `~/.fleet/desktop/runtime/`, then supervises this package's `dist/cli.mjs serve` as a sidecar process outside Electron and loads exactly `http://127.0.0.1:<verified-port>/console/`. The service remains the owner of HTTP/REST/SSE/WebSocket, agent execution, provider policy, durable JSON state, and the React UI.
 
 Published stable CLI/browser and Desktop-supervised Console share one canonical stable lock and `~/.fleet/console` durable-state namespace (unless the `FLEET_CONSOLE_DATA_DIR` override — formerly `FLEET_CONSOLE_DIR`, still accepted — is deliberately set). Owner metadata remains provenance/lifecycle compatibility data; it does not alter Console channel, health, update, or CLI-control behavior. Desktop adopts only a Console it launched itself; when another Console, such as one started with `fleet console`, already holds the lock, Desktop asks you to stop it and quits without touching it.
 

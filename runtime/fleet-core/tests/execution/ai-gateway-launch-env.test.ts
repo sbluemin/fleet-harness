@@ -4,8 +4,7 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { prepareAiGatewayLaunchProfile } from "@fleet-console/ai-gateway";
-import { resolveAiGatewaySelection } from "@fleet-console/ai-gateway";
+import { resolveAiGatewaySelection, writeGatewayModelCacheForHome } from "@fleet-console/ai-gateway";
 
 const temporaryDirectories: string[] = [];
 
@@ -15,33 +14,7 @@ afterEach(() => {
   }
 });
 
-describe("Claude gateway launch environment", () => {
-  it("enables Claude Code ToolSearch for a gateway that preserves tool references", () => {
-    const configDir = mkdtempSync(path.join(os.tmpdir(), "fleet-ai-gateway-claude-"));
-    temporaryDirectories.push(configDir);
-
-    const profile = {
-      id: "claude",
-      label: "Claude Gateway",
-      bin: "claude",
-      args: [],
-      cwd: "/workspace",
-      env: { CLAUDE_CONFIG_DIR: configDir },
-      terminalName: "xterm-256color",
-    } as const;
-    const configured = prepareAiGatewayLaunchProfile(profile, {
-      baseUrl: "http://127.0.0.1:4310/api/v1/ai-gateway",
-    });
-
-    expect(configured.env).toMatchObject({
-      ANTHROPIC_BASE_URL: "http://127.0.0.1:4310/api/v1/ai-gateway",
-      CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: "1",
-      ENABLE_TOOL_SEARCH: "true",
-    });
-    expect(configured.env).not.toHaveProperty("ANTHROPIC_MODEL");
-  });
-
-
+describe("Claude gateway model discovery cache", () => {
   it("writes the discovery cache in provider clusters even when membership was interleaved", () => {
     const configDir = mkdtempSync(path.join(os.tmpdir(), "fleet-ai-gateway-claude-"));
     temporaryDirectories.push(configDir);
@@ -55,22 +28,17 @@ describe("Claude gateway launch environment", () => {
         { id: "codex--gpt-6-luna" },
       ],
     });
-    prepareAiGatewayLaunchProfile({
-      id: "claude",
-      label: "Claude Gateway",
-      bin: "claude",
-      args: [],
-      cwd: "/workspace",
-      env: { CLAUDE_CONFIG_DIR: configDir },
-      terminalName: "xterm-256color",
-    } as const, {
+    writeGatewayModelCacheForHome({
       baseUrl: "http://127.0.0.1:4310/api/v1/ai-gateway",
-      selection,
+      configDir,
+      models: selection.models,
     });
 
     const cache = JSON.parse(readFileSync(path.join(configDir, "cache", "gateway-models.json"), "utf8")) as {
+      readonly baseUrl: string;
       readonly models: readonly { readonly id: string }[];
     };
+    expect(cache.baseUrl).toBe("http://127.0.0.1:4310/api/v1/ai-gateway");
     expect(cache.models.map((model) => model.id)).toEqual([
       "claude-gateway--codex--gpt-6.2-sol[1m]",
       "claude-gateway--codex--gpt-6-luna[1m]",
@@ -83,46 +51,16 @@ describe("Claude gateway launch environment", () => {
     const configDir = mkdtempSync(path.join(os.tmpdir(), "fleet-ai-gateway-claude-"));
     temporaryDirectories.push(configDir);
 
-    prepareAiGatewayLaunchProfile({
-      id: "claude",
-      label: "Claude Gateway",
-      bin: "claude",
-      args: [],
-      cwd: "/workspace",
-      env: { CLAUDE_CONFIG_DIR: configDir },
-      terminalName: "xterm-256color",
-    } as const, {
+    const selection = resolveAiGatewaySelection({ version: 1 });
+    writeGatewayModelCacheForHome({
       baseUrl: "http://127.0.0.1:4310/api/v1/ai-gateway",
-      selection: resolveAiGatewaySelection({ version: 1 }),
+      configDir,
+      models: selection.models,
     });
 
     const cache = JSON.parse(readFileSync(path.join(configDir, "cache", "gateway-models.json"), "utf8")) as {
       readonly models: readonly { readonly id: string }[];
     };
     expect(cache.models).toHaveLength(0);
-  });
-
-  it("keeps a profile-provided ANTHROPIC_MODEL over the configured default", () => {
-    const configDir = mkdtempSync(path.join(os.tmpdir(), "fleet-ai-gateway-claude-"));
-    temporaryDirectories.push(configDir);
-
-    const selection = resolveAiGatewaySelection({
-      version: 1,
-      models: [{ id: "codex--gpt-6.2-sol" }],
-    });
-    const configured = prepareAiGatewayLaunchProfile({
-      id: "claude",
-      label: "Claude Gateway",
-      bin: "claude",
-      args: [],
-      cwd: "/workspace",
-      env: { CLAUDE_CONFIG_DIR: configDir, ANTHROPIC_MODEL: "claude-gateway--codex--gpt-6.2-sol" },
-      terminalName: "xterm-256color",
-    } as const, {
-      baseUrl: "http://127.0.0.1:4310/api/v1/ai-gateway",
-      selection,
-    });
-
-    expect(configured.env.ANTHROPIC_MODEL).toBe("claude-gateway--codex--gpt-6.2-sol");
   });
 });

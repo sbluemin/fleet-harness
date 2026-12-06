@@ -14,10 +14,10 @@ import type { ConnectionRegistry } from "./connection-registry.js";
 import { isLoopbackConsoleOrigin, isRemoteConsoleOrigin } from "./console-links.js";
 
 /**
- * Desktop 메인 프로세스 터미널·채팅 WebSocket 중계 (`src/connection-socket-relay.ts`).
+ * Desktop 메인 프로세스 채팅 WebSocket 중계 (`src/connection-socket-relay.ts`).
  *
  * WebSocket 라이브러리 선정(`ws`):
- * - `fleet-core`와 같은 `ws` 라이브러리를 사용해 터미널 입력 경로에서 수제 RFC 6455 구현이
+ * - `fleet-core`와 같은 `ws` 라이브러리를 사용해 수제 RFC 6455 구현이
  *   떠안아야 할 규약 모서리(마스킹, 125바이트 초과 제어 프레임, RSV1~3 비트, 조각 사이 제어 프레임,
  *   UTF-8 검증, 조각 합계 `maxPayload` 상한, 닫힘 핸드셰이크)를 검증된 구현에 맡긴다.
  * - 원격 HTTPS는 `connectPinnedTlsSocket`으로 TLS 핸드셰이크 직후 SHA-256 지문을 직접 대조해
@@ -29,7 +29,7 @@ import { isLoopbackConsoleOrigin, isRemoteConsoleOrigin } from "./console-links.
  *   제거한 `grant`만 받는다.
  */
 
-export type SocketRelayKind = "terminal" | "chat";
+export type SocketRelayKind = "chat";
 
 export interface SocketOpenRequest {
   readonly id: string;
@@ -91,18 +91,10 @@ export interface ConnectionSocketRelay {
   dispose(): void;
 }
 
-const TERMINAL_TICKET_PATH = "/api/v1/standalone-cli/ticket";
 const CHAT_TICKET_PATH = "/api/v1/agent/ticket";
-const TERMINAL_WS_PATH = "/api/v1/terminal/ws";
+const CHAT_WS_PATH = "/api/v1/agent/ws";
 
 /** 계약 7.2절 허용 티켓 요청 필드 목록. */
-const TERMINAL_TICKET_ALLOWED_FIELDS = new Set([
-  "cli",
-  "commodoreId",
-  "theaterId",
-  "colorScheme",
-  "role",
-]);
 const CHAT_TICKET_ALLOWED_FIELDS = new Set(["objectiveId"]);
 
 const DEFAULT_INITIAL_CREDIT_BYTES = 1024 * 1024;
@@ -118,14 +110,8 @@ function filterTicketFields(
   kind: SocketRelayKind,
   rawFields: Readonly<Record<string, string>>,
 ): Record<string, string> | null {
+  if (kind !== "chat") return null;
   const filtered: Record<string, string> = {};
-  if (kind === "terminal") {
-    for (const [key, value] of Object.entries(rawFields)) {
-      if (!TERMINAL_TICKET_ALLOWED_FIELDS.has(key)) continue;
-      if (typeof value === "string") filtered[key] = value;
-    }
-    return filtered;
-  }
   for (const [key, value] of Object.entries(rawFields)) {
     if (!CHAT_TICKET_ALLOWED_FIELDS.has(key)) continue;
     if (typeof value === "string") filtered[key] = value;
@@ -612,8 +598,7 @@ export function createConnectionSocketRelay(deps: ConnectionSocketRelayDeps): Co
       return { ok: false, kind: "unreachable", code: "unknown_connection" };
     }
 
-    // 두 티켓 경로(`/api/v1/standalone-cli/ticket`, `/api/v1/agent/ticket`) 모두 core에서
-    // `isTerminalAuthorized(req)`(`server.ts` 2329~2334행 -> `isAllowedTerminalOrigin`: 리스너 Origin 일치)만
+    // 채팅 티켓 경로(`/api/v1/agent/ticket`)는 core에서 리스너 Origin 일치만
     // 검사하며 관리 락 토큰(`isLockAuthorized`)을 요구하지 않는다. 따라서 문서발 소켓 티켓 요청에도
     // 락 토큰을 싣지 않고 `Sec-Fetch-Site: same-origin` + 대상 리스너 `Origin`(원격은 쿠키)만 보낸다.
     const ticketHeaders: Record<string, string> = {
@@ -624,7 +609,7 @@ export function createConnectionSocketRelay(deps: ConnectionSocketRelayDeps): Co
       ticketHeaders.Cookie = creds.cookieHeader;
     }
 
-    const ticketPath = input.kind === "terminal" ? TERMINAL_TICKET_PATH : CHAT_TICKET_PATH;
+    const ticketPath = CHAT_TICKET_PATH;
 
     let ticketRes;
     let ticketBody: Buffer;
@@ -701,7 +686,7 @@ export function createConnectionSocketRelay(deps: ConnectionSocketRelayDeps): Co
         connectionId: connection.id,
         origin: freshConn.origin,
         expectedFingerprint: isRemote ? freshConn.fingerprint : null,
-        pathWithQuery: `${TERMINAL_WS_PATH}?ticket=${encodeURIComponent(ticket)}`,
+        pathWithQuery: `${CHAT_WS_PATH}?ticket=${encodeURIComponent(ticket)}`,
         cookieHeader: isRemote ? (freshCreds?.cookieHeader ?? null) : null,
         maxIncomingMessageBytes,
         timeoutMs: upgradeTimeoutMs,

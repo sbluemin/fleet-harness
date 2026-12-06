@@ -31,14 +31,12 @@ import type { AgentCliDetector } from "../features/execution/host/agent/agent-cl
 import { canonicalizeTheaterPathSync, workspaceHash } from "../features/workspace/host/theaters/theater-domain.js";
 import type { TheaterRegistration } from "../features/workspace/host/theaters/theater-domain.js";
 import { isClaudePathTrusted, trustClaudeTheater } from "../features/workspace/host/theaters/claude-trust.js";
-import type { TerminalLaunchContext, TerminalLaunchSpec, TerminalPtyHandle } from "../features/execution/host/terminal/terminal-types.js";
-import { createPluginTerminalUpgradeHandler } from "../features/execution/host/terminal/ws.js";
+import { createChatUpgradeHandler } from "../features/execution/host/agent/chat-transport.js";
 
 const fleetAdmiralMock = vi.hoisted(() => ({
   agentRuntimeQueue: [] as unknown[],
   startupGate: null as null | (() => Promise<void>),
   cleanupHooks: new Map<string, () => void | Promise<void>>(),
-  resolveProfile: null as null | ((...args: readonly unknown[]) => unknown),
 }));
 
 vi.mock("@fleet-console/agent-runtime/fleet", async (importOriginal) => {
@@ -47,8 +45,6 @@ vi.mock("@fleet-console/agent-runtime/fleet", async (importOriginal) => {
     ...actual,
     createFleetGatewayAgentRuntimeLifecycle: (deps: Parameters<typeof actual.createFleetGatewayAgentRuntimeLifecycle>[0]) =>
       fleetAdmiralMock.agentRuntimeQueue.shift() ?? actual.createFleetGatewayAgentRuntimeLifecycle(deps),
-    resolveAgentCliProfile: (...args: Parameters<typeof actual.resolveAgentCliProfile>) =>
-      fleetAdmiralMock.resolveProfile?.(...args) ?? actual.resolveAgentCliProfile(...args),
   };
 });
 
@@ -100,10 +96,6 @@ interface FakeConsoleRuntime {
   emit(event: unknown): void;
 }
 
-interface ExitablePty extends TerminalPtyHandle {
-  emitExit(): void;
-}
-
 // Process lifecycle known-defect ratchet, shared with tests/built/fleet-built-smoke.test.ts (which explains it): a listed case
 // asserts its defect's signature until the fix removes the entry. FLEET_LIFECYCLE_RATCHET=off asserts every invariant.
 const LIFECYCLE_KNOWN_DEFECTS = JSON.parse(fs.readFileSync(fileURLToPath(new URL("./fixtures/lifecycle-known-defects.json", import.meta.url)), "utf8")) as ReadonlyArray<{ readonly case: string; readonly followup: string; readonly releasedBy: string }>;
@@ -127,16 +119,13 @@ afterEach(async () => {
   fleetAdmiralMock.cleanupHooks.clear();
   for (const server of servers.splice(0)) await server.stop();
   fleetAdmiralMock.agentRuntimeQueue.length = 0;
-  fleetAdmiralMock.resolveProfile = null;
-  delete (globalThis as { __fleetTerminalLaunch?: unknown }).__fleetTerminalLaunch;
-  delete (globalThis as { __fleetTerminalStartShell?: unknown }).__fleetTerminalStartShell;
   delete (globalThis as { __fleetAgentCliDetector?: unknown }).__fleetAgentCliDetector;
   delete (globalThis as { __fleetAgentChatSdkFactory?: unknown }).__fleetAgentChatSdkFactory;
   for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
   restoreStaticIndex();
 });
 
-describe("console terminal observability", () => {
+describe("console agent observability", () => {
 
   it("serves GET/HEAD /api/v1/contract with a persistent server-id across restarts, port changes, and corrupt-file recovery", async () => {
     const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -418,13 +407,15 @@ describe("console terminal observability", () => {
         capturedAt: "2026-06-16T00:00:00.000Z",
       },
     });
-    const serialized = JSON.stringify({ session, sessions: store.listTerminalSessions() });
+    const serialized = JSON.stringify({ session, sessions: store.listSessions() });
 
     expect(session).toMatchObject({
       sessionId: "session-a",
       status: "dormant",
       resumeAvailable: true,
     });
+    expect(session).not.toHaveProperty("terminalSessionId");
+    expect(serialized).not.toContain("terminalSessionId");
     expect(serialized).not.toContain(dir);
     expect(serialized).not.toContain("provider-session-secret");
     expect(serialized).not.toContain("transcript");
@@ -451,14 +442,11 @@ describe("console terminal observability", () => {
       fs.writeFileSync(file, "keep");
     }
     const quotaSource = path.join(retiredData, "quota", "settings.json");
-    const cliSource = path.join(retiredData, "terminal", "agent-cli-paths.json");
-    for (const file of [quotaSource, cliSource]) fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.mkdirSync(path.dirname(quotaSource), { recursive: true });
     fs.writeFileSync(quotaSource, JSON.stringify({ claudeConnected: true, retiredConnected: true, providerOrder: ["retired-provider"] }));
-    const cliPaths = { version: 1, paths: { claude: path.join(dir, "custom-claude") } };
-    fs.writeFileSync(cliSource, JSON.stringify(cliPaths));
     fs.writeFileSync(path.join(consoleDir, "settings.json"), JSON.stringify({ version: 1, plugins: {
       quota: { toolbarProviders: ["claude"] }, scuttlebutt: { tori: true, grants: { tori: { consoleUse: true } } }, terminal: { chatReadingWidth: "wide" },
-    }, scuttlebutt: { tori: true, introduced: true } }));
+    }, execution: { chatReadingWidth: "wide" }, scuttlebutt: { tori: true, introduced: true } }));
     const winner = createConsoleServer(deps);
     servers.push(winner);
     const starting = winner.start({ dir, lockFile });
@@ -468,7 +456,6 @@ describe("console terminal observability", () => {
       expect(fs.existsSync(retiredData)).toBe(false);
       expect(fs.existsSync(siblingFile)).toBe(false);
       await expect(createQuotaSettingsStore(consoleDir).read()).resolves.toEqual({ claudeConnected: true });
-      await expect(createAgentCliPathStore(consoleDir).read()).resolves.toEqual(cliPaths);
       const migratedSettings = JSON.parse(fs.readFileSync(path.join(consoleDir, "settings.json"), "utf8"));
       expect(migratedSettings).toMatchObject({ quota: { toolbarProviders: ["claude"] }, execution: { chatReadingWidth: "wide" } });
       expect(migratedSettings).not.toHaveProperty("plugins");
@@ -519,7 +506,7 @@ describe("console terminal observability", () => {
     }
   });
 
-  it("migrates independent sources while retaining a failed source for retry", async () => {
+  it("retains a failed quota carry-over source for retry without adopting retired terminal paths", async () => {
     // 회수 전에 읽지 못한 값은 기본값 저장으로도 고아가 되면 안 된다.
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-console-retire-retry-"));
     tempDirs.push(dir);
@@ -536,7 +523,7 @@ describe("console terminal observability", () => {
     expect(ready).toBe(false);
     expect(warn).toHaveBeenCalled();
     expect(fs.readFileSync(quota, "utf8")).toBe("{broken");
-    await expect(createAgentCliPathStore(dir).read()).resolves.toEqual({ version: 1, paths: { claude: "/previous/claude" } });
+    await expect(createAgentCliPathStore(dir).read()).resolves.toEqual({ version: 1, paths: {} });
     expect(fs.existsSync(cli)).toBe(true);
     await expect(store.write({ claudeConnected: false })).rejects.toThrow("quota_migration_pending");
     expect(fs.existsSync(path.join(dir, "quota.json"))).toBe(false);
@@ -545,12 +532,11 @@ describe("console terminal observability", () => {
     fs.mkdirSync(path.join(dir, "quota.json"));
     expect(retireConsoleData(dir, warn)).toBe(false);
     fs.rmdirSync(path.join(dir, "quota.json"));
-    expect(fs.existsSync(cli)).toBe(true);
     fs.writeFileSync(path.join(dir, "quota.json"), JSON.stringify({ claudeConnected: false }));
     ready = retireConsoleData(dir, warn);
     expect(ready).toBe(true);
     await expect(store.read()).resolves.toEqual({ claudeConnected: false });
-    await expect(createAgentCliPathStore(dir).read()).resolves.toEqual({ version: 1, paths: { claude: "/previous/claude" } });
+    await expect(createAgentCliPathStore(dir).read()).resolves.toEqual({ version: 1, paths: {} });
     expect(fs.existsSync(old)).toBe(false);
     expect(retireConsoleData(dir, warn)).toBe(true);
   });
@@ -805,7 +791,7 @@ describe("console static and terminal ticket boundary", () => {
 
       const contract = await fetch(`${fixture.endpoint}api/v1/contract`);
       expect(contract.status).toBe(200);
-      expect(await contract.json()).toMatchObject({ contract: { major: 1, minor: 0 } });
+      expect(await contract.json()).toMatchObject({ contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR } });
 
       for (const method of ["GET", "HEAD"] as const) {
         const root = await fetch(fixture.endpoint, { method, redirect: "manual" });
@@ -839,39 +825,6 @@ describe("console static and terminal ticket boundary", () => {
     }
   });
 
-  it.skip("keeps MCP bearer tokens out of terminal tickets, observer snapshots, SSE frames, static HTML, and launch errors", async () => {
-    const fakeToken = "mcp-token-seeded-secret";
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-console-token-boundary-"));
-    tempDirs.push(dir);
-    const fixture = await startFixture({
-      terminalLaunch: async () => {
-        throw new Error(fakeToken);
-      },
-    });
-    ensureStaticIndex();
-    const headers = { "Content-Type": "application/json" };
-
-    const ticket = await (await fetch(`${fixture.endpoint}terminal/ticket`, { method: "POST", headers })).json();
-    const grant = await issueTheaterFolderGrant(fixture, dir, headers);
-    const failedLaunch = await fetch(`${fixture.endpoint}terminal/sessions`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ folderGrantId: grant.folderGrantId, cliId: "claude" }),
-    });
-    const failedBody = await failedLaunch.json();
-    const terminalSessions = await getJson<unknown>(`${fixture.endpoint}terminal/sessions`);
-    const observerTenants = await getJson<unknown>(`${fixture.endpoint}observer/tenants`);
-    const observerJobs = await getJson<unknown>(`${fixture.endpoint}observer/jobs`);
-    const sse = await readObserverChunk(fixture);
-    const staticHtml = await (await fetch(`${fixture.endpoint}console/`)).text();
-    const serialized = JSON.stringify({ ticket, failedBody, terminalSessions, observerTenants, observerJobs, sse, staticHtml });
-
-    expect(failedLaunch.status).toBe(503);
-    expect(failedBody).toEqual({ error: "terminal_unavailable" });
-    expect(serialized).not.toContain(fakeToken);
-    expect(serialized).not.toContain(dir);
-  });
-
   it("rejects Theater folder routes when the browser Origin is not the console origin", async () => {
     const fixture = await startFixture();
 
@@ -897,69 +850,6 @@ describe("console static and terminal ticket boundary", () => {
 
     expect(response.status).toBe(401);
     await expect(response.json()).resolves.toEqual({ error: "unauthorized" });
-  });
-
-  it.skip("creates terminal sessions from one-use folder grants and rejects raw cwd", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-console-session-"));
-    tempDirs.push(dir);
-    const launches: TerminalLaunchSpec[] = [];
-    const fixture = await startFixture({
-      terminalLaunch: createMockLaunch,
-      terminalStartShell: (launch) => {
-        launches.push(launch);
-        return createMockPty();
-      },
-    });
-    const headers = { "Content-Type": "application/json" };
-
-    const grant = await issueTheaterFolderGrant(fixture, dir, headers);
-    const noCliGrant = await issueTheaterFolderGrant(fixture, dir, headers);
-    const rawCwd = await fetch(`${fixture.endpoint}terminal/sessions`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ cwd: dir }),
-    });
-    const missingCli = await fetch(`${fixture.endpoint}terminal/sessions`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ folderGrantId: noCliGrant.folderGrantId }),
-    });
-    const created = await fetch(`${fixture.endpoint}terminal/sessions`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ folderGrantId: grant.folderGrantId, cliId: "claude" }),
-    });
-    const replay = await fetch(`${fixture.endpoint}terminal/sessions`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ folderGrantId: grant.folderGrantId, cliId: "claude" }),
-    });
-    const list = await fetch(`${fixture.endpoint}terminal/sessions`, { headers });
-    const session = await created.json() as { readonly sessionId: string; readonly status: string; readonly cwd?: unknown };
-
-    expect(rawCwd.status).toBe(400);
-    expect(missingCli.status).toBe(400);
-    await expect(missingCli.json()).resolves.toEqual({ error: "agent_cli_required" });
-    expect(created.status).toBe(200);
-    expect(replay.status).toBe(400);
-    expect(session.status).toBe("terminal-only");
-    expect(session.cwd).toBeUndefined();
-    expect(launches).toHaveLength(1);
-    expect(launches[0]?.cwd).toBe(dir);
-    expect(launches[0]?.env).toMatchObject({
-      FLEET_CONSOLE_SESSION_ID: session.sessionId,
-      INIT_CWD: dir,
-      PWD: dir,
-      TERM: "xterm-256color",
-    });
-    const stateFile = path.join(fixture.fleetDataDir, "console", "state.json");
-    const state = JSON.parse(fs.readFileSync(stateFile, "utf8")) as { version: number; objectiveRecords: Array<{ id?: string; pluginId?: string; type?: string; payload?: { providerSession?: unknown } }> };
-    expect(state.version).toBe(4);
-    expect(state.objectiveRecords).toHaveLength(1);
-    expect(state.objectiveRecords[0]).toMatchObject({ id: session.sessionId, pluginId: "terminal", type: "agent" });
-    expect(state.objectiveRecords[0]?.payload?.providerSession).toBeUndefined();
-    if (process.platform !== "win32") expect(fs.statSync(stateFile).mode & 0o777).toBe(0o600);
-    await expect(list.json()).resolves.toMatchObject({ sessions: [{ sessionId: session.sessionId, status: "terminal-only" }] });
   });
 
   it("preserves unknown registration bytes before retiring the key without guessing from the version", async () => {
@@ -990,7 +880,6 @@ describe("console static and terminal ticket boundary", () => {
     tempDirs.push(dir);
     const realpath = fs.realpathSync.native(dir);
     const theaterId = workspaceHash(realpath);
-    const startedShells: string[] = [];
     const fixture = await startFixture({
       beforeCreateServer: ({ fleetDataDir }) => {
         seedDurableObjectives(fleetDataDir, {
@@ -1014,10 +903,6 @@ describe("console static and terminal ticket boundary", () => {
           ts: { createdAt: 1_000, updatedAt: 1_000 },
         }]);
       },
-      terminalStartShell: (launch) => {
-        startedShells.push(launch.cwd);
-        return createMockPty();
-      },
     });
 
     const sessions = await getJson<{ readonly sessions: readonly Record<string, unknown>[] }>(`${fixture.endpoint}api/v1/agent/sessions`);
@@ -1026,7 +911,6 @@ describe("console static and terminal ticket boundary", () => {
     const saved = JSON.parse(fs.readFileSync(path.join(ownerRoot, ownerId, "objectives/session-a/objective.json"), "utf8"));
     const serialized = JSON.stringify({ sessions });
 
-    expect(startedShells).toEqual([]);
     expect(sessions.sessions[0]).toMatchObject({ sessionId: "session-a", status: "registered", resumeAvailable: true });
     expect(sessions.sessions[0]).toMatchObject({ label: "Durable provider title" });
     expect(saved.session).toMatchObject({ harness: "claude-code", id: "provider-session-secret" });
@@ -1317,23 +1201,23 @@ describe("console static and terminal ticket boundary", () => {
     }
   });
 
-  it("rejects terminal WebSocket upgrades without a valid ticket boundary", () => {
+  it("rejects chat WebSocket upgrades without a valid ticket boundary", () => {
     let destroyed = 0;
-    const handler = createPluginTerminalUpgradeHandler({
+    const handler = createChatUpgradeHandler({
       tickets: { consume: () => null },
-      sessions: { canAttach: () => true, createSession: async () => undefined, attach: async () => undefined, attachViewer: () => false, getSessionMessagePolicy: () => undefined, getSessionRenameCommand: () => undefined, getSessionLastActivityAt: () => null, hasSession: () => false, getSessionGeneration: () => null, getShellLineState: () => null, getForegroundProcess: () => null, resolveSessionIdentity: async () => null, terminate: () => false, terminateAndWait: async () => true, awaitWriterExit: async () => true, stop: async () => undefined, writeToSession: () => false },
       isAuthorized: () => true,
+      attachChat: () => undefined,
     });
 
     const handled = handler.handleUpgrade({
       req: {
-        url: `${"/api/v1/terminal"}/ws`,
+        url: "/api/v1/agent/ws",
         headers: { origin: "http://127.0.0.1:37283" },
         rawHeaders: ["Host", "127.0.0.1:37283"],
       } as never,
       socket: { destroy: () => { destroyed += 1; } } as never,
       head: Buffer.alloc(0),
-      pathname: `${"/api/v1/terminal"}/ws`,
+      pathname: "/api/v1/agent/ws",
     });
 
     expect(handled).toBe(true);
@@ -1341,15 +1225,12 @@ describe("console static and terminal ticket boundary", () => {
     handler.close();
   });
 
-  it("stops and releases the runtime lock while a page still holds a terminal WebSocket", async () => {
+  it("stops and releases the runtime lock while a page still holds an Agent chat WebSocket and refuses /api/v1/terminal/ws", async () => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-console-shell-"));
     tempDirs.push(cwd);
     const realpath = fs.realpathSync.native(cwd);
     const theaterId = workspaceHash(realpath);
-    let killed = 0;
     const fixture = await startFixture({
-      terminalLaunch: createMockLaunch,
-      terminalStartShell: () => ({ ...createMockPty(), kill: () => { killed += 1; } }),
       beforeCreateServer: ({ fleetDataDir }) => {
         seedDurableObjectives(fleetDataDir, {
           id: theaterId,
@@ -1374,7 +1255,13 @@ describe("console static and terminal ticket boundary", () => {
     });
     expect(ticketResponse.status).toBe(200);
     const { ticket } = await ticketResponse.json() as { readonly ticket: string };
-    const socket = new WebSocket(`${fixture.endpoint.replace(/^http/u, "ws")}api/v1/terminal/ws?ticket=${encodeURIComponent(ticket)}`);
+    // 옛 /api/v1/terminal/ws 경로는 등록되지 않아 연결이 거부되어야 하고 티켓도 소비되지 않는다.
+    const retiredSocket = new WebSocket(`${fixture.endpoint.replace(/^http/u, "ws")}api/v1/terminal/ws?ticket=${encodeURIComponent(ticket)}`);
+    await new Promise<void>((resolve) => {
+      retiredSocket.once("error", () => resolve());
+      retiredSocket.once("close", () => resolve());
+    });
+    const socket = new WebSocket(`${fixture.endpoint.replace(/^http/u, "ws")}api/v1/agent/ws?ticket=${encodeURIComponent(ticket)}`);
     await new Promise<void>((resolve, reject) => {
       socket.once("open", () => resolve());
       socket.once("error", reject);
@@ -1385,8 +1272,6 @@ describe("console static and terminal ticket boundary", () => {
     await fixture.server.stop();
 
     expect(fs.existsSync(fixture.lockFile)).toBe(false);
-    // 끝난 목표는 채팅으로 열리므로 이 재개는 PTY를 시작하지 않는다. 열린 소켓이 stop과 lock 해제를 막지 않는지만 본다.
-    expect(killed).toBe(0);
     await socketClosed;
   }, 10_000);
 
@@ -1477,8 +1362,6 @@ async function startFixture(options: {
   readonly agentRuntime?: ConsoleServerDeps["agentRuntime"];
   readonly agentCliDetector?: AgentCliDetector;
   readonly beforeCreateServer?: (paths: { readonly fleetDataDir: string }) => void;
-  readonly terminalLaunch?: (cwd?: string, context?: TerminalLaunchContext) => Promise<TerminalLaunchSpec>;
-  readonly terminalStartShell?: (launch: TerminalLaunchSpec) => TerminalPtyHandle;
   readonly release?: ConsoleServerDeps["release"];
   readonly updateApply?: ConsoleServerDeps["updateApply"];
   readonly updateCheck?: ConsoleServerDeps["updateCheck"];
@@ -1489,19 +1372,12 @@ async function startFixture(options: {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), options.compactPaths ? "d" : "fleet-console-server-"));
   const fleetDataDir = path.join(dir, options.compactPaths ? "f" : "fleet-home");
   options.beforeCreateServer?.({ fleetDataDir });
-  const terminalHooks = globalThis as {
-    __fleetTerminalLaunch?: typeof options.terminalLaunch;
-    __fleetTerminalStartShell?: typeof options.terminalStartShell;
+  const testHooks = globalThis as {
     __fleetAgentCliDetector?: AgentCliDetector;
   };
-  if (options.terminalLaunch) terminalHooks.__fleetTerminalLaunch = options.terminalLaunch;
-  if (options.terminalStartShell) terminalHooks.__fleetTerminalStartShell = options.terminalStartShell;
-  // 플러그인은 호스트와 별개 모듈 인스턴스라 createConsoleServer 인자로는 detector가 닿지 않는다.
   // 설치 여부를 여기서 고정하지 않으면 세션 생성 테스트가 이 기계의 PATH에 Claude Code가 있는지에
   // 좌우된다 — 개발기에서는 통과하고 CI에서만 409로 떨어진다.
-  terminalHooks.__fleetAgentCliDetector = options.agentCliDetector ?? createStubAgentCliDetector();
-  // 설치 판정을 통과해도 실행 스펙을 만들 때 바이너리를 한 번 더 해석한다. terminalLaunch를 주입하지
-  // 않는 테스트는 그 해석까지 도달하므로, 문서화된 오버라이드로 존재하는 실행파일을 가리켜 둔다.
+  testHooks.__fleetAgentCliDetector = options.agentCliDetector ?? createStubAgentCliDetector();
   process.env.CLAUDE_BIN ??= process.execPath;
   tempDirs.push(dir);
   const lockFile = path.join(dir, "console.lock");
@@ -1542,17 +1418,6 @@ function createDeferred<T>(): { readonly promise: Promise<T>; resolve(value: T):
     reject = promiseReject;
   });
   return { promise, resolve, reject };
-}
-
-async function createTerminalSession(fixture: ServerFixture, headers: Record<string, string>, cwd: string): Promise<{ readonly sessionId: string }> {
-  const grant = await issueTheaterFolderGrant(fixture, cwd, headers);
-  const created = await fetch(`${fixture.endpoint}terminal/sessions`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ folderGrantId: grant.folderGrantId, cliId: "claude" }),
-  });
-  expect(created.status).toBe(200);
-  return created.json() as Promise<{ readonly sessionId: string }>;
 }
 
 async function createObjective(fixture: ServerFixture, theaterId: string, input: { readonly type: string; readonly pluginId: string }): Promise<{ readonly id: string }> {
@@ -1638,16 +1503,6 @@ function createFakeConsoleRuntime(
   };
 }
 
-function createFakePty(): TerminalPtyHandle {
-  return {
-    onData: () => ({ dispose: () => undefined }),
-    onExit: () => ({ dispose: () => undefined }),
-    write: () => undefined,
-    resize: () => undefined,
-    kill: () => undefined,
-  };
-}
-
 async function getJson<T>(url: string): Promise<T> {
   const response = await fetch(url);
   expect(response.status).toBe(200);
@@ -1682,65 +1537,6 @@ function restoreStaticIndex(): void {
   }
   previousStaticIndex = undefined;
 }
-
-function createMockPty(): TerminalPtyHandle {
-  return {
-    onData: () => ({ dispose: () => undefined }),
-    onExit: () => ({ dispose: () => undefined }),
-    write: () => undefined,
-    resize: () => undefined,
-    kill: () => undefined,
-  };
-}
-
-function createExitablePty(): ExitablePty {
-  const exitListeners: Array<() => void> = [];
-  return {
-    emitExit() {
-      for (const listener of exitListeners) listener();
-    },
-    onData: () => ({ dispose: () => undefined }),
-    onExit(callback) {
-      exitListeners.push(callback);
-      return {
-        dispose() {
-          const index = exitListeners.indexOf(callback);
-          if (index >= 0) exitListeners.splice(index, 1);
-        },
-      };
-    },
-    write: () => undefined,
-    resize: () => undefined,
-    kill: () => undefined,
-  };
-}
-
-function createRecordingPty(): TerminalPtyHandle & { readonly writes: string[] } {
-  return {
-    writes: [],
-    onData: () => ({ dispose: () => undefined }),
-    onExit: () => ({ dispose: () => undefined }),
-    write(data) {
-      this.writes.push(typeof data === "string" ? data : data.toString("utf8"));
-    },
-    resize: () => undefined,
-    kill: () => undefined,
-  };
-}
-
-async function createMockLaunch(cwd?: string, context?: { readonly sessionId?: string; readonly cliId?: string; readonly resumeSessionId?: string }): Promise<TerminalLaunchSpec> {
-  return {
-    bin: "mock",
-    args: [],
-    cwd: cwd ?? "/",
-    env: {
-      ...(context?.sessionId ? { FLEET_CONSOLE_SESSION_ID: context.sessionId, INIT_CWD: cwd ?? "/", PWD: cwd ?? "/" } : {}),
-      TERM: "xterm-256color",
-    },
-  };
-}
-
-
 
 function putWithHost(url: URL, origin: string, host: string, body: unknown): Promise<number> {
   return requestWithHost(url, origin, host, "PUT", body);

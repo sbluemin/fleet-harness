@@ -239,6 +239,7 @@ describe("socket relay: FIFO ordering, credit flow control, close codes, ticket 
     const serverReceived: Array<{ readonly kind: "text" | "binary"; readonly seq: number }> = [];
     const seenTicketBodies: Array<{ readonly url: string; readonly body: Record<string, unknown>; readonly origin: string | undefined }> = [];
     const seenUpgradeOrigins: Array<string | undefined> = [];
+    const seenUpgradeUrls: Array<string | undefined> = [];
 
     const SECRET_TICKET = "ONE_TIME_SOCKET_TICKET_SECRET_987654321";
 
@@ -250,14 +251,12 @@ describe("socket relay: FIFO ordering, credit flow control, close codes, ticket 
           ticket: SECRET_TICKET,
           ttlMs: 10_000,
           role: "control",
-          generation: 1_700_000_000_001,
-          cli: "claude",
-          commodoreId: "comm-1",
-          theaterId: "th-1",
+          objectiveId: "obj-1",
         }));
       },
       onUpgrade(ws) {
         seenUpgradeOrigins.push(ws.req.headers.origin);
+        seenUpgradeUrls.push(ws.req.url);
         ws.onMessage((kind, payload) => {
           if (kind === "text") {
             const parsed = JSON.parse(payload as string) as { seq: number };
@@ -319,11 +318,9 @@ describe("socket relay: FIFO ordering, credit flow control, close codes, ticket 
     const opened = await socketRelay.socketOpen(
       {
         id: remote.id,
-        kind: "terminal",
+        kind: "chat",
         fields: {
-          cli: "claude",
-          commodoreId: "comm-1",
-          theaterId: "th-1",
+          objectiveId: "obj-1",
           // Unlisted field must be stripped by contract §7.2 allowlist!
           injectedField: "must-be-dropped",
         },
@@ -341,19 +338,17 @@ describe("socket relay: FIFO ordering, credit flow control, close codes, ticket 
     expect(serializedOpen).not.toContain(FP_A);
     expect(opened.grant).toEqual({
       role: "control",
-      generation: 1_700_000_000_001,
-      cli: "claude",
-      commodoreId: "comm-1",
-      theaterId: "th-1",
+      objectiveId: "obj-1",
     });
 
     // Ticket body filtered strictly by allowlist, and both ticket + WS upgrade carry server Origin.
     expect(seenTicketBodies[0]).toEqual({
-      url: "/api/v1/standalone-cli/ticket",
-      body: { cli: "claude", commodoreId: "comm-1", theaterId: "th-1" },
+      url: "/api/v1/agent/ticket",
+      body: { objectiveId: "obj-1", channel: "chat" },
       origin: server.origin,
     });
     expect(seenUpgradeOrigins).toEqual([server.origin]);
+    expect(seenUpgradeUrls).toEqual([`/api/v1/agent/ws?ticket=${encodeURIComponent(SECRET_TICKET)}`]);
 
     // Concurrently send 400 interleaved text (`take_input` style) + binary frames from client -> server!
     for (let i = 0; i < FRAME_COUNT; i += 1) {
@@ -465,7 +460,7 @@ describe("socket relay: FIFO ordering, credit flow control, close codes, ticket 
     const server = await startWsHttpsServer({
       onTicket(_req, body, res) {
         ticketSeq += 1;
-        const mode = String(body.theaterId ?? "control");
+        const mode = String(body.objectiveId ?? "control");
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ ticket: `${mode}-${ticketSeq}`, ttlMs: 10_000, role: "control" }));
       },
@@ -478,7 +473,7 @@ describe("socket relay: FIFO ordering, credit flow control, close codes, ticket 
           }
           activeControlWs = ws;
         } else if (ticket.startsWith("close1013-")) {
-          ws.sendClose(1013, "terminal_unavailable");
+          ws.sendClose(1013, "chat_unavailable");
         } else if (ticket.startsWith("close4001-")) {
           ws.sendClose(4001, "session_expired");
         } else if (ticket.startsWith("close4003-")) {
@@ -511,10 +506,10 @@ describe("socket relay: FIFO ordering, credit flow control, close codes, ticket 
     cleanups.push(() => socketRelay.dispose());
 
     // 1. Second control socket closes first socket with 4000 ("control_superseded")
-    const first = await socketRelay.socketOpen({ id: remote.id, kind: "terminal", fields: { theaterId: "control" } }, owner);
+    const first = await socketRelay.socketOpen({ id: remote.id, kind: "chat", fields: { objectiveId: "control" } }, owner);
     expect(first.ok).toBe(true);
     if (!first.ok) throw new Error("expected ok");
-    const second = await socketRelay.socketOpen({ id: remote.id, kind: "terminal", fields: { theaterId: "control" } }, owner);
+    const second = await socketRelay.socketOpen({ id: remote.id, kind: "chat", fields: { objectiveId: "control" } }, owner);
     expect(second.ok).toBe(true);
     await vi.waitFor(() => {
       expect(closedBySocket.get(first.socketId)).toMatchObject({ code: 4000, reason: "control_superseded" });
@@ -522,13 +517,13 @@ describe("socket relay: FIFO ordering, credit flow control, close codes, ticket 
 
     // 2. 1013, 4001, 4003, and abrupt 1006
     const cases: Array<{ readonly mode: string; readonly expectedCode: number; readonly expectedReason: string }> = [
-      { mode: "close1013", expectedCode: 1013, expectedReason: "terminal_unavailable" },
+      { mode: "close1013", expectedCode: 1013, expectedReason: "chat_unavailable" },
       { mode: "close4001", expectedCode: 4001, expectedReason: "session_expired" },
       { mode: "close4003", expectedCode: 4003, expectedReason: "forbidden" },
       { mode: "drop1006", expectedCode: 1006, expectedReason: "" },
     ];
     for (const tc of cases) {
-      const res = await socketRelay.socketOpen({ id: remote.id, kind: "terminal", fields: { theaterId: tc.mode } }, owner);
+      const res = await socketRelay.socketOpen({ id: remote.id, kind: "chat", fields: { objectiveId: tc.mode } }, owner);
       expect(res.ok).toBe(true);
       if (!res.ok) throw new Error("expected ok");
       await vi.waitFor(() => {
@@ -611,27 +606,27 @@ describe("socket relay: FIFO ordering, credit flow control, close codes, ticket 
     // 2. Ticket 403 monitoring_read_only -> refused
     ticketStatus = 403;
     ticketBody = { error: "monitoring_read_only" };
-    expect(await socketRelay.socketOpen({ id: remote.id, kind: "terminal", fields: {} }, owner))
+    expect(await socketRelay.socketOpen({ id: remote.id, kind: "chat", fields: { objectiveId: "obj-1" } }, owner))
       .toEqual({ ok: false, kind: "refused", code: "monitoring_read_only" });
 
     // 3. Ticket 503 -> unreachable
     ticketStatus = 503;
-    ticketBody = { error: "terminal_unavailable" };
-    expect(await socketRelay.socketOpen({ id: remote.id, kind: "terminal", fields: {} }, owner))
-      .toEqual({ ok: false, kind: "unreachable", code: "terminal_unavailable" });
+    ticketBody = { error: "chat_unavailable" };
+    expect(await socketRelay.socketOpen({ id: remote.id, kind: "chat", fields: { objectiveId: "obj-1" } }, owner))
+      .toEqual({ ok: false, kind: "unreachable", code: "chat_unavailable" });
 
     // 4. Pin mismatch -> unreachable / unauthorized AND ZERO application bytes sent to server!
-    expect(await socketRelay.socketOpen({ id: mismatchConn.id, kind: "terminal", fields: {} }, owner))
+    expect(await socketRelay.socketOpen({ id: mismatchConn.id, kind: "chat", fields: { objectiveId: "obj-1" } }, owner))
       .toEqual({ ok: false, kind: "unreachable", code: "unauthorized" });
     await new Promise((r) => setTimeout(r, 40));
     expect(mismatchAppBytes).toBe(0);
 
     // 5. Unapproved and closed -> rejected with 0 server hits
     const hitsBefore = ticketHits;
-    expect(await socketRelay.socketOpen({ id: unapprovedConn.id, kind: "terminal", fields: {} }, owner))
+    expect(await socketRelay.socketOpen({ id: unapprovedConn.id, kind: "chat", fields: { objectiveId: "obj-1" } }, owner))
       .toEqual({ ok: false, kind: "unreachable", code: "unauthorized" });
     registry.markClosed(remote.id);
-    expect(await socketRelay.socketOpen({ id: remote.id, kind: "terminal", fields: {} }, owner))
+    expect(await socketRelay.socketOpen({ id: remote.id, kind: "chat", fields: { objectiveId: "obj-1" } }, owner))
       .toEqual({ ok: false, kind: "unreachable", code: "closed" });
     expect(ticketHits).toBe(hitsBefore);
   });
@@ -642,7 +637,7 @@ describe("socket relay: FIFO ordering, credit flow control, close codes, ticket 
       onTicket(_req, body, res) {
         ticketSeq += 1;
         res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ ticket: `${String(body.theaterId ?? "x")}-${ticketSeq}`, ttlMs: 10_000, role: "control" }));
+        res.end(JSON.stringify({ ticket: `${String(body.objectiveId ?? "x")}-${ticketSeq}`, ttlMs: 10_000, role: "control" }));
       },
       onUpgrade(ws) {
         const ticket = new URL(ws.req.url ?? "/", "https://localhost").searchParams.get("ticket") ?? "";
@@ -718,7 +713,7 @@ describe("socket relay: FIFO ordering, credit flow control, close codes, ticket 
     ];
 
     for (const c of cases) {
-      const opened = await socketRelay.socketOpen({ id: remote.id, kind: "terminal", fields: { theaterId: c.tag } }, owner);
+      const opened = await socketRelay.socketOpen({ id: remote.id, kind: "chat", fields: { objectiveId: c.tag } }, owner);
       expect(opened.ok).toBe(true);
       if (!opened.ok) throw new Error(`expected ok for ${c.tag}`);
       await vi.waitFor(() => {
@@ -790,13 +785,10 @@ describe("socket relay: FIFO ordering, credit flow control, close codes, ticket 
     cleanups.push(() => socketRelay.dispose());
 
     const owner = { id: "home-owner" };
-    const termRes = await socketRelay.socketOpen({ id: "home", kind: "terminal", fields: { cli: "claude" } }, owner);
-    expect(termRes.ok).toBe(true);
     const chatRes = await socketRelay.socketOpen({ id: "home", kind: "chat", fields: { objectiveId: "obj-1" } }, owner);
     expect(chatRes.ok).toBe(true);
 
     expect(observedTickets).toEqual([
-      { path: "/api/v1/standalone-cli/ticket", origin: homeOrigin, auth: undefined, secFetchSite: "same-origin" },
       { path: "/api/v1/agent/ticket", origin: homeOrigin, auth: undefined, secFetchSite: "same-origin" },
     ]);
   });
@@ -817,7 +809,7 @@ describe("socket relay: FIFO ordering, credit flow control, close codes, ticket 
       connectionId: "remote-pre-err-1",
       origin: server.origin,
       expectedFingerprint: FP_A,
-      pathWithQuery: "/api/v1/terminal/ws?ticket=pre-session-secret-ticket",
+      pathWithQuery: "/api/v1/agent/ws?ticket=pre-session-secret-ticket",
       cookieHeader: null,
       maxIncomingMessageBytes: 4 * 1024 * 1024,
       timeoutMs: 5_000,

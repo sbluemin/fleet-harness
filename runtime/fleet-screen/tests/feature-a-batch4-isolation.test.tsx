@@ -32,11 +32,6 @@ import { createServerStore, type ServerStore } from "../core/client/src/runtime/
 import { resetUnmigratedStoresForConnectionSwitch } from "../core/client/src/runtime/store-classification.js";
 import type { GlobalSettingsState } from "../core/client/src/integration/types.js";
 import { replaceCommodoreList } from "../features/commodore/client/commodore-list.js";
-import {
-  getTerminalPrefsSnapshot,
-  setTerminalInactiveFlush,
-  setTerminalRenderer,
-} from "../features/execution/client/terminal/shared/terminal-preferences.js";
 import { hydrateGlobalSettings } from "../features/settings/client/global-settings-store.js";
 import { CommandBoardStage } from "../features/workspace/client/command-board/command-board.js";
 import {
@@ -667,55 +662,5 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     });
     expect(inboxProbe.current()).toBeNull();
     expect(readTheaterInbox()).toBeNull();
-  });
-
-  it("persists terminal renderer and inactiveFlush preferences in storage.device with exact legacy keys across server switches and reload", () => {
-    const backend = createFakeDeviceStorage();
-    const firstStorage = createScreenStorage({ backend });
-    const unbindFirst = bindScreenStorageForTest(firstStorage);
-    cleanups.push(() => {
-      unbindFirst();
-      firstStorage.dispose();
-    });
-
-    const connA = createFakeServerConnection({ id: "srv-a", kind: "home", status: "open" });
-    const connB = createFakeServerConnection({ id: "srv-b", kind: "remote", status: "open" });
-    const storeA = createServerStore({ connection: connA, screenStorage: firstStorage });
-    const storeB = createServerStore({ connection: connB, screenStorage: firstStorage });
-    cleanups.push(() => storeA.dispose(), () => storeB.dispose());
-
-    act(() => {
-      bindActiveServerForTest(storeA);
-    });
-
-    setTerminalRenderer("dom");
-    setTerminalInactiveFlush("instant");
-    expect(getTerminalPrefsSnapshot().renderer).toBe("dom");
-    expect(getTerminalPrefsSnapshot().inactiveFlush).toBe("instant");
-    expect(firstStorage.device.get("fleet-plugin.terminal.renderer")).toBe("dom");
-    expect(firstStorage.device.get("fleet-plugin.terminal.inactiveFlush")).toBe("instant");
-    firstStorage.flush();
-    expect(backend.get("fleet-plugin.terminal.renderer")).toBe("dom");
-    expect(backend.get("fleet-plugin.terminal.inactiveFlush")).toBe("instant");
-    expect(backend.get("c:srv-a:fleet-plugin.terminal.renderer")).toBeNull();
-    expect(storeB.storage.get("fleet-plugin.terminal.renderer")).toBeNull();
-
-    // Switch A -> B: device preferences remain unchanged
-    act(() => {
-      switchTo(storeB);
-    });
-    expect(getTerminalPrefsSnapshot().renderer).toBe("dom");
-    expect(getTerminalPrefsSnapshot().inactiveFlush).toBe("instant");
-
-    // Cold reload with a fresh ScreenStorage over the same device backend restores both keys
-    firstStorage.flush();
-    const reloadedStorage = createScreenStorage({ backend });
-    const unbindReloaded = bindScreenStorageForTest(reloadedStorage);
-    cleanups.push(() => {
-      unbindReloaded();
-      reloadedStorage.dispose();
-    });
-    expect(getTerminalPrefsSnapshot().renderer).toBe("dom");
-    expect(getTerminalPrefsSnapshot().inactiveFlush).toBe("instant");
   });
 });

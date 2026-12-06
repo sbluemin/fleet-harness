@@ -91,45 +91,11 @@ describe("session browser host contract", () => {
       expect(JSON.stringify(logs)).not.toContain("private");
     } finally { upstream.mockRestore(); }
   });
-  it("hands a Desktop-drawn chrome image to the Console screen only from the exact origin and only when a view can receive it", async () => {
-    const engine = new DesktopEngine({ publish: () => {}, log: () => {} });
-    const service = new BrowserService({ enabled: () => true, availability: () => ({ available: true, reason: null, host: "local" }), desktop: engine, log: () => {}, defaultProfile: { read: () => null, write: () => {} } });
-    let body: Record<string, unknown> = { kind: "annotation", mime: "image/png", data: "aWNvbg==" };
-    let exactOrigin = true;
-    let receiver = true;
-    const delivered: unknown[] = [];
-    let status = 0;
-    const router = createBrowserRouter({
-      browserService: service, browserMcp: { }, objectiveRecords: { get: () => null },
-      publishAttach: (attach) => { if (receiver) delivered.push(attach); return receiver; },
-      desktopEngine: engine, surfaceMode: () => "native", isNativeBrowserWrite: () => true, isManagingDesktopProcess: () => false, viewerFrameRead: () => "ok", isLoopbackListener: () => true, isSameOriginConsoleRead: () => true,
-      isWriteAdmitted: () => true, isExactConsoleOrigin: () => exactOrigin,
-      readJsonBody: async <T>() => body as T,
-      writeJson: (_res, code) => { status = code; },
-      readUrl: () => new URL("http://localhost"), withSecurityHeaders: (headers) => headers,
-    });
-    const request = () => router({ req: { method: "POST" } as IncomingMessage, res: { setHeader: () => {} } as unknown as ServerResponse, pathname: "/api/v1/browser/attach" });
-    exactOrigin = false; await request(); expect(status).toBe(403);
-    exactOrigin = true; body = { kind: "annotation", mime: "image/png", data: "not base64!" }; await request(); expect(status).toBe(400);
-    body = { kind: "annotation", mime: "image/png", data: "aWNvbg==" }; receiver = false; await request(); expect(status).toBe(409);
-    receiver = true; await request(); expect(status).toBe(200);
-    expect(delivered).toEqual([{ kind: "annotation", mime: "image/png", data: "aWNvbg==" }]);
-  });
-  it("includes shortcuts (including empty list) and generalizes viewOwner without fake objectives", async () => {
+  it("generalizes viewOwner without fake objectives", async () => {
     const published: DesktopBrowserSnapshot[] = [];
     const engine = new DesktopEngine({ publish: (s) => published.push(s), log: () => {} });
     engine.subscriberOpened("local");
     engine.setHost("local");
-
-    // 초기 상태(setShortcuts 미호출)는 shortcuts 필드 없음 (옛 Console 호환)
-    expect(published.at(-1)?.shortcuts).toBeUndefined();
-
-    engine.setShortcuts(["Mod+Shift+KeyB", "Mod+KeyK"]);
-    expect(published.at(-1)?.shortcuts).toEqual(["Mod+Shift+KeyB", "Mod+KeyK"]);
-
-    // 단축키를 모두 비웠을 때도 빈 배열이 전달되어 셸이 옛 목록을 지우도록 보장
-    engine.setShortcuts([]);
-    expect(published.at(-1)?.shortcuts).toEqual([]);
 
     // 뷰 생성 후 viewOwner 는 전역 소유자("global")도 정상 식별하여 자기 Console 탭을 shared 로 닫지 않게 한다.
     const context = await engine.send<{ browserContextId: string }>("Target.createBrowserContext", {});
@@ -206,16 +172,17 @@ describe("session browser host contract", () => {
     expect(denied.status).toBe(404);
     writeAdmitted = true;
 
-    // 2. POST /api/v1/browser/shortcuts — 단축키 설정
-    const shortcutsRes = {} as ServerResponse;
-    const handledShortcuts = await router({
-      req: { method: "POST" } as IncomingMessage,
-      res: shortcutsRes,
-      pathname: "/api/v1/browser/shortcuts",
-    });
-    expect(handledShortcuts).toBe(true);
-    expect((shortcutsRes as unknown as { status: number }).status).toBe(200);
-    expect(published.at(-1)?.shortcuts).toEqual(["Mod+Shift+KeyB"]);
+    // 2. 퇴역한 /api/v1/browser/shortcuts · /api/v1/browser/attach 는 더 이상 열리지 않는다.
+    for (const retiredPath of ["/api/v1/browser/shortcuts", "/api/v1/browser/attach"]) {
+      const retiredRes = {} as ServerResponse & { status: number };
+      const handled = await router({
+        req: { method: "POST" } as IncomingMessage,
+        res: retiredRes,
+        pathname: retiredPath,
+      });
+      expect(handled).toBe(true);
+      expect(retiredRes.status).toBe(404);
+    }
 
     // 3. Origin 게이트 검증: 비인가 Origin 요청 시 403 거부
     exactOrigin = false;
@@ -223,7 +190,7 @@ describe("session browser host contract", () => {
     await router({
       req: { method: "POST" } as IncomingMessage,
       res: forbiddenRes,
-      pathname: "/api/v1/browser/shortcuts",
+      pathname: "/api/v1/browser/objectives/global/surface",
     });
     expect((forbiddenRes as unknown as { status: number }).status).toBe(403);
   });
@@ -1069,86 +1036,5 @@ describe("session browser host contract", () => {
       expect(fetched).toEqual(["https://login.example.co.uk/icon.png", "https://login.example.co.uk/favicon.ico"]);
       expect(fetched).not.toContain("https://www.example.co.uk/favicon.ico");
     } finally { iconFetch.mockRestore(); }
-  });
-
-  it("scopes standalone CLI HTTP MCP sessions to the viewed Commodore space and closes only that CLI's tabs on release", async () => {
-    const attached = new Set<string>();
-    const answered = new Set<number>();
-    const engine = new DesktopEngine({
-      publish: (snapshot) => queueMicrotask(() => {
-        const attaching = snapshot.views.filter((view) => !attached.has(view.id));
-        for (const view of attaching) attached.add(view.id);
-        const commands = snapshot.commands.filter((command) => !answered.has(command.id));
-        const results = commands.map((command) => {
-          answered.add(command.id);
-          return { id: command.id, result: {} };
-        });
-        if (attaching.length || results.length) engine.relay("local", { attached: attaching.map((view) => view.id), results });
-      }),
-      log: () => {},
-    });
-    engine.subscriberOpened("local");
-    engine.setHost("local");
-    const service = new BrowserService({
-      enabled: () => true,
-      availability: () => ({ available: true, reason: null, host: "local" }),
-      desktop: engine,
-      log: () => {},
-      defaultProfile: { read: () => null, write: () => {} },
-    });
-    const commodoreId = "00000000-0000-0000-0000-000000000009";
-    const spaceId = commodoreBrowserSpaceId(commodoreId);
-    const commodoreTab = await service.createTab(BROWSER_GLOBAL_ID, "https://example.com/commodore", "agent", {
-      caller: { participantId: `commodore-session:${spaceId}`, spaceId, ownerId: spaceId },
-    });
-    const browser = createBrowserMcpHost({
-      service,
-      screenshots: { save: () => "/tmp/shot.png", release: () => {}, cleanup: () => {} },
-      objectiveRecords: () => [],
-      commodoreExists: (id) => id === commodoreId,
-    });
-    const conn = browser.connect();
-    try {
-      const label = "standalone-cli:claude:test-1";
-      browser.registerStandaloneSession(label, { commodoreId });
-      expect(browser.isSessionOwner(label)).toBe(true);
-      const endpoint = await conn.getEndpoint();
-      const [issued] = conn.issueSessionToken({ label, cwd: "/tmp" });
-      const url = endpoint.servers[0]!.url;
-      const callMcp = async (method: string, params: Record<string, unknown>, sessionId?: string) => {
-        const res = await fetch(url, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Accept: "application/json, text/event-stream",
-            Authorization: `Bearer ${issued!.token}`,
-            Connection: "close",
-            ...(sessionId ? { "mcp-session-id": sessionId } : {}),
-          },
-          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-        });
-        const text = await res.text();
-        return { status: res.status, text, sessionId: res.headers.get("mcp-session-id") ?? undefined };
-      };
-      const init = await callMcp("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "standalone-cli-test", version: "1.0.0" } });
-      expect(init.status).toBe(200);
-      const created = await callMcp("tools/call", { name: "tabs_create", arguments: {} }, init.sessionId);
-      expect(created.status).toBe(200);
-      expect(created.text).not.toContain("browser_not_authorized");
-      expect(created.text).not.toContain('"isError":true');
-      const tabsAfterCreate = service.state(BROWSER_GLOBAL_ID).tabs;
-      const cliTab = tabsAfterCreate.find((tab) => tab.id !== commodoreTab.id);
-      expect(cliTab?.spaceId).toBe(spaceId);
-
-      // PTY 종료 회수: 독립 CLI 가 연 탭만 닫히고, 같은 스페이스의 사령관 탭은 유지된다.
-      await browser.releaseStandaloneSession(label);
-      expect(browser.isSessionOwner(label)).toBe(false);
-      expect(service.state(BROWSER_GLOBAL_ID).tabs.map((tab) => tab.id)).toEqual([commodoreTab.id]);
-      const afterRelease = await callMcp("tools/call", { name: "tabs_create", arguments: {} }, init.sessionId);
-      expect(afterRelease.text).toContain("caller_unresolved");
-    } finally {
-      await conn.dispose();
-      await browser.dispose();
-    }
   });
 });

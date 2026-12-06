@@ -210,7 +210,7 @@ export interface FakeServerConnectionOptions {
   readonly contract?: ApiContractInfo | null;
   readonly onRequest?: (path: string, init?: RequestInit) => Response | Promise<Response>;
   /** `SocketOpenError`를 던지면 `refused`·`unreachable` 실패를 흉내 낼 수 있다. */
-  readonly onSocket?: (kind: "terminal" | "chat", fields: Readonly<Record<string, string>>) => FakeOpenedSocket | Promise<FakeOpenedSocket>;
+  readonly onSocket?: (kind: "chat", fields: Readonly<Record<string, string>>) => FakeOpenedSocket | Promise<FakeOpenedSocket>;
   /** true(기본)이면 reopen() 호출 시 closed·incompatible → connecting → open(마이크로태스크)으로 자동 전이한다. */
   readonly autoOpenOnReopen?: boolean;
   /** `reopen()`이 불렸을 때 커스텀 동작(예: `incompatible` 유지 시뮬레이션). */
@@ -226,7 +226,7 @@ export interface FakeServerConnection extends ServerConnection {
   readonly access: FakeSlotValue<"full" | "monitoring" | null>;
   readonly requests: ReadonlyArray<{ readonly path: string; readonly init?: RequestInit }>;
   readonly sockets: ReadonlyArray<{
-    readonly kind: "terminal" | "chat";
+    readonly kind: "chat";
     readonly fields: Readonly<Record<string, string>>;
     readonly socket: FakeSocketLike;
     readonly grant: OpenedSocket["grant"];
@@ -258,7 +258,7 @@ export function createFakeServerConnection(options: FakeServerConnectionOptions 
   );
   const requests: Array<{ readonly path: string; readonly init?: RequestInit }> = [];
   const sockets: Array<{
-    readonly kind: "terminal" | "chat";
+    readonly kind: "chat";
     readonly fields: Readonly<Record<string, string>>;
     readonly socket: FakeSocketLike;
     readonly grant: OpenedSocket["grant"];
@@ -322,7 +322,7 @@ export function createFakeServerConnection(options: FakeServerConnectionOptions 
       };
     },
 
-    async socket(socketKind: "terminal" | "chat", fields: Readonly<Record<string, string>>): Promise<OpenedSocket> {
+    async socket(socketKind: "chat", fields: Readonly<Record<string, string>>): Promise<OpenedSocket> {
       const currentStatus = status.get();
       if (currentStatus === "closed" || currentStatus === "unauthorized" || currentStatus === "incompatible") {
         throw createSocketOpenError("unavailable", currentStatus, `FakeServerConnection(${id}) is ${currentStatus}`);
@@ -331,14 +331,7 @@ export function createFakeServerConnection(options: FakeServerConnectionOptions 
         ? await options.onSocket(socketKind, fields)
         : {
             socket: createFakeSocket(),
-            grant: socketKind === "terminal"
-              ? {
-                  role: fields.role === "viewer" ? "viewer" : "control",
-                  cli: fields.cli ?? "claude",
-                  commodoreId: fields.commodoreId ?? "c-fake",
-                  theaterId: fields.theaterId ?? "t-fake",
-                }
-              : { role: "control" },
+            grant: { role: "control" },
           };
       sockets.push({ kind: socketKind, fields, socket: opened.socket, grant: opened.grant });
       return opened;

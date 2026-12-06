@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR } from "@fleet-console/protocol/api/contract";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -256,7 +257,7 @@ describe("Desktop ConnectionTransport (shared createConnection seam)", () => {
 });
 
 const CONTRACT_OK = {
-  contract: { major: 1, minor: 0 },
+  contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR },
   server: { id: "srv-remote", version: "1.325.0-dev" },
   capabilities: ["objectives", "browser"],
 };
@@ -828,7 +829,7 @@ describe("Desktop ConnectionTransport + real createConnection + ConnectionSlot i
         { id: "home", kind: "home", closed: false },
       );
       try {
-        const opened = await handle.transport.openSocket("terminal", {});
+        const opened = await handle.transport.openSocket("chat", { objectiveId: "obj-1" });
         let deliveredBytes = 0;
         opened.socket.onmessage = (ev) => {
           deliveredBytes += ev.data instanceof ArrayBuffer ? ev.data.byteLength : String(ev.data).length;
@@ -858,7 +859,7 @@ describe("Desktop ConnectionTransport + real createConnection + ConnectionSlot i
     }
   });
 
-  it("preserves FIFO order, coalesces terminal binary sends, retries rate-limited socketSend/socketClose/cancelRelay/setClosed with zero loss, and fails closed when send retries exhaust", async () => {
+  it("preserves FIFO order, retries rate-limited socketSend/socketClose/cancelRelay/setClosed with zero loss, and fails closed when send retries exhaust", async () => {
     vi.useFakeTimers();
     try {
       const fake = createMemoryDesktopBridge();
@@ -942,25 +943,25 @@ describe("Desktop ConnectionTransport + real createConnection + ConnectionSlot i
         await vi.advanceTimersByTimeAsync(500);
         expect(canceledIds).toHaveLength(1);
 
-        // 3) socketSend: strict FIFO order + adjacent terminal Uint8Array coalescing (never merging JSON string control frames).
+        // 3) socketSend: strict FIFO order across string and binary frames without coalescing.
         fake.setNextSocketOpenResult({ ok: true, socketId: "sock-fifo", grant: {} });
-        const opened = await handle.transport.openSocket("terminal", {});
+        const opened = await handle.transport.openSocket("chat", { objectiveId: "obj-1" });
         const enc = new TextEncoder();
         opened.socket.send(enc.encode("A")); // head (in-flight, fails 3 times before succeeding)
-        opened.socket.send(enc.encode("B")); // queued while head in-flight -> coalesces with "C"
+        opened.socket.send(enc.encode("B"));
         opened.socket.send(enc.encode("C"));
-        opened.socket.send(JSON.stringify({ type: "resize", cols: 120, rows: 40 })); // discrete JSON control frame
+        opened.socket.send(JSON.stringify({ type: "ping" }));
         opened.socket.send(enc.encode("D"));
-        opened.socket.send(enc.encode("E")); // coalesces with "D"
         await vi.advanceTimersByTimeAsync(1_000);
 
         const dec = new TextDecoder();
         const decodedFrames = receivedSends.map((item) => (typeof item === "string" ? `STR:${item}` : `BIN:${dec.decode(item)}`));
         expect(decodedFrames).toEqual([
           "BIN:A",
-          "BIN:BC",
-          `STR:${JSON.stringify({ type: "resize", cols: 120, rows: 40 })}`,
-          "BIN:DE",
+          "BIN:B",
+          "BIN:C",
+          `STR:${JSON.stringify({ type: "ping" })}`,
+          "BIN:D",
         ]);
 
         // 4) socketClose retries after rate-limit rejection.
@@ -971,7 +972,7 @@ describe("Desktop ConnectionTransport + real createConnection + ConnectionSlot i
         // 5) Persistent socketSend rejection fails closed (onerror + onclose 1011, zero silent loss).
         failAllSends = true;
         fake.setNextSocketOpenResult({ ok: true, socketId: "sock-fail", grant: {} });
-        const openedFail = await handle.transport.openSocket("terminal", {});
+        const openedFail = await handle.transport.openSocket("chat", { objectiveId: "obj-1" });
         let errorCount = 0;
         let closedEvent: { code: number; reason: string } | null = null;
         openedFail.socket.onerror = () => { errorCount += 1; };

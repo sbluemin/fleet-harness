@@ -383,7 +383,7 @@ describe("screen session request gate and public-read allowlist", () => {
     expect(gate.beforeRequest("https://img.shields.io/badge/a-b-c", "GET")).toBe(false);
     expect(gate.beforeRequest("https://example.com/", "GET")).toBe(false);
     expect(gate.beforeRequest("http://127.0.0.1:4173/console/", "GET")).toBe(false);
-    expect(gate.beforeRequest("ws://127.0.0.1:4173/api/v1/terminal/ws", "GET")).toBe(false);
+    expect(gate.beforeRequest("ws://127.0.0.1:4173/api/v1/agent/ws", "GET")).toBe(false);
     expect(gate.beforeRequest("file:///etc/passwd", "GET")).toBe(false);
     expect(gate.blocked.length).toBeGreaterThan(0);
 

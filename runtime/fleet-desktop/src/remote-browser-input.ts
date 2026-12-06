@@ -104,7 +104,7 @@ export function matchesConsoleShortcut(input: ChordInput, registered: ReadonlySe
   if (registered.size === 0) return false;
   const chord = formatRemoteChord(input, platform);
   if (chord && registered.has(chord)) return true;
-  // Non-mac 환경에서 "Ctrl+..." 명시적 등록 호환 (예: Ctrl+Space, Ctrl+Backquote) — 실행 측과 같은 규칙.
+  // Non-mac 환경에서 "Ctrl+..." 명시적 등록 호환 (예: Ctrl+Space, Ctrl+KeyK) — 실행 측과 같은 규칙.
   if (platform !== "darwin" && input.ctrl && !input.alt) {
     const fallbackParts: string[] = ["Ctrl"];
     if (input.shift) fallbackParts.push("Shift");

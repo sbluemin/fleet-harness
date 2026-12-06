@@ -94,20 +94,6 @@ export function createClientCapabilities(
     },
     // 채팅 렌더러는 호스트 기능이다 — 사본은 아무것도 그리지 않고, Console이 실제 턴 렌더러로 덮는다.
     chat: { Transcript: () => null, Conversation: () => null, DecisionCard: () => null, Ledger: () => null },
-    terminal: {
-      requestTicket: async (path, objectiveId, signal) => {
-        const response = await requestOnActive(resolveApiPath(path), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ objectiveId }),
-          signal,
-        });
-        if (!response.ok) throw new ApiError(response.status, `Terminal ticket request failed: ${response.status}`);
-        const payload = await response.json() as { readonly ticket?: unknown; readonly ttlMs?: unknown };
-        if (typeof payload.ticket !== "string" || typeof payload.ttlMs !== "number") throw new ApiError(response.status, "Invalid terminal ticket response");
-        return { ticket: payload.ticket, ttlMs: payload.ttlMs };
-      },
-    },
     notifications: {
       emit: () => undefined,
       dismiss: () => undefined,

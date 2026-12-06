@@ -548,7 +548,7 @@ class AppGatewayTest {
         val out = BufferedOutputStream(sock.outputStream)
         HttpCodec.writeHead(
           out,
-          "GET /s/$id/api/v1/terminal/ws?ticket=t1 HTTP/1.1",
+          "GET /s/$id/api/v1/agent/ws?ticket=t1 HTTP/1.1",
           Headers(listOf(
             Header("Host", "${gw.host}:${gw.port}"),
             Header("Cookie", "${AppGateway.COOKIE_NAME}=${gw.secret}"),
@@ -2078,7 +2078,7 @@ class AppGatewayTest {
       val wsSocket = GatewayTestClient.openSocket(gw)
       try {
         wsSocket.soTimeout = 3_000
-        val wsReq = "GET /s/${target.id}/api/v1/terminal/ws?ticket=ok HTTP/1.1\r\n" +
+        val wsReq = "GET /s/${target.id}/api/v1/agent/ws?ticket=ok HTTP/1.1\r\n" +
           "Host: $authority\r\n" +
           "Cookie: ${AppGateway.COOKIE_NAME}=${gw.secret}\r\n" +
           "Connection: Upgrade\r\n" +

@@ -614,7 +614,7 @@ function DiagnosticApp({
     });
   };
 
-  const runOpenSocket = async (kind: "chat" | "terminal"): Promise<void> => {
+  const runOpenSocket = async (kind: "chat"): Promise<void> => {
     if (!activeConnection) {
       recordResult(`conn-socket-${kind}`, "error", { reason: "no_connection" });
       return;
@@ -624,9 +624,7 @@ function DiagnosticApp({
       socketRef.current = null;
       setSocketOpen(false);
     }
-    const fields: Record<string, string> = kind === "terminal"
-      ? { cli: "claude", role: "control" }
-      : {};
+    const fields: Record<string, string> = {};
     try {
       const opened = await activeConnection.socket(kind, fields);
       socketRef.current = opened.socket;
@@ -1100,9 +1098,6 @@ function DiagnosticApp({
           <div className="diag-row">
             <button type="button" className="diag-btn" data-testid="btn-conn-socket-chat" onClick={() => void runOpenSocket("chat")}>
               socket(chat)
-            </button>
-            <button type="button" className="diag-btn" data-testid="btn-conn-socket-terminal" onClick={() => void runOpenSocket("terminal")}>
-              socket(terminal)
             </button>
             <button type="button" className="diag-btn" data-testid="btn-conn-socket-close" disabled={!socketOpen} onClick={closeActiveSocket}>
               Close Socket

@@ -52,53 +52,49 @@ class FakeRawSocket implements RawSocket {
 }
 
 describe("openTicketedSocket (contract section 7.2)", () => {
-  it("routes terminal and chat ticket paths, adds channel='chat' only for chat, and strips ticket and ttlMs from grant", async () => {
+  it("routes chat ticket path with channel='chat' and strips ticket and ttlMs from grant", async () => {
     const requests: Array<{ readonly path: string; readonly body: Readonly<Record<string, string>> }> = [];
     const tickets: string[] = [];
 
-    const termRaw = new FakeRawSocket(0);
-    const termPromise = openTicketedSocket(
+    const firstRaw = new FakeRawSocket(0);
+    const firstPromise = openTicketedSocket(
       {
         async requestTicket(path, body) {
           requests.push({ path, body });
           return createJsonResponse({
-            ticket: "tk-term-99",
+            ticket: "tk-chat-99",
             ttlMs: 10_000,
             role: "control",
             generation: 1700000000042,
-            cli: "claude",
-            commodoreId: "cmd-1",
-            theaterId: "th-1",
+            objectiveId: "obj-99",
           });
         },
         openWithTicket(ticket) {
           tickets.push(ticket);
-          return termRaw;
+          return firstRaw;
         },
       },
-      "terminal",
-      { cli: "claude", commodoreId: "cmd-1", theaterId: "th-1", colorScheme: "dark" },
+      "chat",
+      { objectiveId: "obj-99" },
     );
 
     await flushMicrotasks();
-    expect(tickets).toEqual(["tk-term-99"]);
-    expect(termRaw.binaryType).toBe("arraybuffer");
-    termRaw.emitOpen();
+    expect(tickets).toEqual(["tk-chat-99"]);
+    expect(firstRaw.binaryType).toBe("arraybuffer");
+    firstRaw.emitOpen();
 
-    const termOpened = await termPromise;
+    const firstOpened = await firstPromise;
     expect(requests[0]).toEqual({
-      path: "/api/v1/standalone-cli/ticket",
-      body: { cli: "claude", commodoreId: "cmd-1", theaterId: "th-1", colorScheme: "dark" },
+      path: "/api/v1/agent/ticket",
+      body: { objectiveId: "obj-99", channel: "chat" },
     });
-    expect(termOpened.grant).toEqual({
+    expect(firstOpened.grant).toEqual({
       role: "control",
       generation: 1700000000042,
-      cli: "claude",
-      commodoreId: "cmd-1",
-      theaterId: "th-1",
+      objectiveId: "obj-99",
     });
-    expect("ticket" in termOpened.grant).toBe(false);
-    expect("ttlMs" in termOpened.grant).toBe(false);
+    expect("ticket" in firstOpened.grant).toBe(false);
+    expect("ttlMs" in firstOpened.grant).toBe(false);
 
     // Async openWithTicket resolving an already-opened socket (readyState === 1).
     const chatRaw = new FakeRawSocket(1);
@@ -120,7 +116,7 @@ describe("openTicketedSocket (contract section 7.2)", () => {
       path: "/api/v1/agent/ticket",
       body: { objectiveId: "obj-7", channel: "chat" },
     });
-    expect(tickets).toEqual(["tk-term-99", "tk-chat-7"]);
+    expect(tickets).toEqual(["tk-chat-99", "tk-chat-7"]);
     expect(chatOpened.grant).toEqual({ role: "control" });
     expect("ticket" in chatOpened.grant).toBe(false);
     expect("ttlMs" in chatOpened.grant).toBe(false);
@@ -128,28 +124,20 @@ describe("openTicketedSocket (contract section 7.2)", () => {
 
   it("maps every row of the contract section 7.2 refusal table to SocketOpenError kind and code", async () => {
     const cases: ReadonlyArray<{
-      readonly kind: "terminal" | "chat";
       readonly status: number;
       readonly error: string;
       readonly expectedKind: "refused" | "unreachable";
       readonly expectedCode: string;
     }> = [
-      { kind: "terminal", status: 400, error: "invalid_cli", expectedKind: "refused", expectedCode: "invalid_cli" },
-      { kind: "terminal", status: 409, error: "theater_required", expectedKind: "refused", expectedCode: "theater_required" },
-      { kind: "terminal", status: 404, error: "theater_not_found", expectedKind: "refused", expectedCode: "theater_not_found" },
-      { kind: "chat", status: 400, error: "terminal_session_not_found", expectedKind: "refused", expectedCode: "terminal_session_not_found" },
-      { kind: "chat", status: 404, error: "terminal_session_not_found", expectedKind: "refused", expectedCode: "terminal_session_not_found" },
-      { kind: "chat", status: 409, error: "objectiveRecord_busy", expectedKind: "refused", expectedCode: "objectiveRecord_busy" },
-      { kind: "chat", status: 409, error: "chat_not_active", expectedKind: "refused", expectedCode: "chat_not_active" },
-      { kind: "chat", status: 404, error: "unavailable", expectedKind: "refused", expectedCode: "unavailable" },
-      { kind: "terminal", status: 403, error: "monitoring_read_only", expectedKind: "refused", expectedCode: "monitoring_read_only" },
-      { kind: "chat", status: 403, error: "monitoring_read_only", expectedKind: "refused", expectedCode: "monitoring_read_only" },
-      { kind: "terminal", status: 401, error: "unauthorized", expectedKind: "unreachable", expectedCode: "unauthorized" },
-      { kind: "chat", status: 401, error: "unauthorized", expectedKind: "unreachable", expectedCode: "unauthorized" },
-      { kind: "terminal", status: 503, error: "console_starting", expectedKind: "unreachable", expectedCode: "console_starting" },
-      { kind: "chat", status: 503, error: "console_starting", expectedKind: "unreachable", expectedCode: "console_starting" },
-      { kind: "terminal", status: 503, error: "archive_recovery_required", expectedKind: "unreachable", expectedCode: "archive_recovery_required" },
-      { kind: "chat", status: 503, error: "archive_recovery_required", expectedKind: "unreachable", expectedCode: "archive_recovery_required" },
+      { status: 400, error: "session_not_found", expectedKind: "refused", expectedCode: "session_not_found" },
+      { status: 404, error: "session_not_found", expectedKind: "refused", expectedCode: "session_not_found" },
+      { status: 409, error: "objectiveRecord_busy", expectedKind: "refused", expectedCode: "objectiveRecord_busy" },
+      { status: 409, error: "chat_not_active", expectedKind: "refused", expectedCode: "chat_not_active" },
+      { status: 404, error: "unavailable", expectedKind: "refused", expectedCode: "unavailable" },
+      { status: 403, error: "monitoring_read_only", expectedKind: "refused", expectedCode: "monitoring_read_only" },
+      { status: 401, error: "unauthorized", expectedKind: "unreachable", expectedCode: "unauthorized" },
+      { status: 503, error: "console_starting", expectedKind: "unreachable", expectedCode: "console_starting" },
+      { status: 503, error: "archive_recovery_required", expectedKind: "unreachable", expectedCode: "archive_recovery_required" },
     ];
 
     for (const row of cases) {
@@ -165,8 +153,8 @@ describe("openTicketedSocket (contract section 7.2)", () => {
               return new FakeRawSocket(1);
             },
           },
-          row.kind,
-          row.kind === "chat" ? { objectiveId: "obj-1" } : { cli: "claude" },
+          "chat",
+          { objectiveId: "obj-1" },
         ),
       ).rejects.toMatchObject({
         name: "SocketOpenError",
@@ -185,8 +173,8 @@ describe("openTicketedSocket (contract section 7.2)", () => {
           },
           openWithTicket: () => new FakeRawSocket(1),
         },
-        "terminal",
-        {},
+        "chat",
+        { objectiveId: "obj-1" },
       ),
     ).rejects.toMatchObject({ name: "SocketOpenError", kind: "unreachable", code: null });
 
@@ -228,8 +216,8 @@ describe("openTicketedSocket (contract section 7.2)", () => {
             throw createSocketOpenError("unreachable", "busy");
           },
         },
-        "terminal",
-        {},
+        "chat",
+        { objectiveId: "obj-1" },
       ),
     ).rejects.toMatchObject({ name: "SocketOpenError", kind: "unreachable", code: "busy" });
   });
@@ -244,8 +232,8 @@ describe("openTicketedSocket (contract section 7.2)", () => {
         },
         openWithTicket: () => raw1,
       },
-      "terminal",
-      { cli: "claude" },
+      "chat",
+      { objectiveId: "obj-1" },
     );
     await flushMicrotasks();
     raw1.emitOpen();

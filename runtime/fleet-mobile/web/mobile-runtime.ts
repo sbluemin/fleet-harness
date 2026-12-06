@@ -26,7 +26,7 @@ export interface CreateMobileEntryRuntimeOptions {
   readonly bundledFonts?: readonly string[];
   readonly openSocket?: (
     primitives: MobileSocketPrimitives,
-    kind: "terminal" | "chat",
+    kind: "chat",
     fields: Readonly<Record<string, string>>,
   ) => Promise<OpenedSocket>;
 }

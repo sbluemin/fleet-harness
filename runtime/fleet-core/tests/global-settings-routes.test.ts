@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { createGlobalSettingsRouter, createSettingsDocumentRouter, sanitizeConsoleSettingsData } from "../features/settings/host/settings-domain.js";
 import type { ConsoleSettingsData, ConsoleGeneralSettings } from "../features/settings/host/settings-domain.js";
+import { DEFAULT_FONTS } from "@fleet-console/protocol/features/settings/shared/fonts";
 import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { COMPANION_APPEARANCE_INVALIDATED_HEADER } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { createTheWorldFeature } from "../features/the-world/host/index.js";
@@ -38,47 +39,55 @@ interface RouterHarnessOptions {
 }
 
 describe("global settings routes", () => {
-  it("migrates fonts once with server priority, local fallback, and read-only legacy values", async () => {
-    // 기존 시험은 옛 저장소와 새 모델 사이 무손실 이관을 거치지 않는다. 저장 무결성을 공개 라우트에서 검증한다.
-    const uiFont = { source: "system", familyName: "A Font's Name", size: 15 } as const;
-    const localFont = { source: "custom", customName: "Local Code", cjkFallbackName: "Local CJK", size: 16 };
-    const serverFont = { source: "curated", id: "fira-code", customName: "", cjkFallbackName: "Apple SD Gothic Neo", size: 13 };
-    const options: RouterHarnessOptions = { general: { uiFont }, execution: { font: serverFont }, quota: { toolbarProviders: ["claude"] }, body: { terminal: localFont } };
-    const harness = createRouterHarness(options);
-    await harness.router({ req: jsonReq("POST"), res: res(), pathname: "/api/v1/settings/fonts/migration" });
-    const migrated = harness.currentGeneral()?.fonts;
-    expect(migrated).toEqual({
-      ui: { font: { source: "system", familyName: uiFont.familyName }, size: 15, cjk: "" },
-      content: { font: { source: "inherit" }, size: 15, cjk: "" },
-      code: { font: { source: "builtin", id: "fira-code" }, size: 13, cjk: serverFont.cjkFallbackName }, terminal: null,
+  it("keeps chatReadingWidth and chatHistoryAutoFold on /api/v1/settings/execution while deriving read-only UI font defaults without terminal carryover", async () => {
+    const harness = createRouterHarness({
+      general: { uiFont: { source: "system", familyName: "Inter", size: 16 } },
+      quota: { toolbarProviders: ["claude"] },
+      execution: { font: { source: "curated", id: "fira-code", size: 18 } },
     });
-    const readonlyClient = createRouterHarness({ authorized: false, general: { uiFont }, execution: { font: serverFont } });
-    await readonlyClient.router({ req: jsonReq("GET"), res: res(), pathname: "/api/v1/settings/global" });
-    expect(readonlyClient.writes[0]?.body).toMatchObject({ fonts: migrated, fontsMigrationPending: true });
-    await readonlyClient.router({ req: jsonReq("POST"), res: res(), pathname: "/api/v1/settings/fonts/migration" });
-    expect(readonlyClient.writes[1]?.status).toBe(401);
-    expect(readonlyClient.updateCalls).toBe(0);
-    expect(harness.currentGeneral()?.uiFont).toEqual(uiFont);
-    expect(harness.currentData().execution?.font).toEqual(serverFont);
-    const changed = { ...migrated!, code: { ...migrated!.code, size: 18 } };
-    harness.setBody({ fonts: changed });
-    await harness.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
-    harness.setBody({ terminal: localFont });
-    await harness.router({ req: jsonReq("POST"), res: res(), pathname: "/api/v1/settings/fonts/migration" });
-    expect(harness.currentGeneral()?.fonts).toEqual(changed);
-    expect(harness.currentData().execution?.font).toEqual(serverFont);
-    expect(harness.currentGeneral()?.uiFont).toEqual(uiFont);
+    expect(await harness.router({ req: jsonReq("POST"), res: res(), pathname: "/api/v1/settings/fonts/migration" })).toBe(false);
+    await harness.router({ req: jsonReq("GET"), res: res(), pathname: "/api/v1/settings/global" });
+    expect(harness.writes[0]?.body).not.toHaveProperty("fontsMigrationPending");
+    expect(harness.writes[0]?.body).toMatchObject({
+      fonts: {
+        ui: { font: { source: "system", familyName: "Inter" }, size: 16, cjk: "" },
+        content: { font: { source: "inherit" }, size: 16, cjk: "" },
+        code: DEFAULT_FONTS.code,
+      },
+    });
+    expect(harness.currentGeneral()?.fonts).toBeUndefined();
+
+    const executionWrites: WriteJsonCall[] = [];
     const executionRouter = createSettingsDocumentRouter({
-      consoleSettingsStore: harness.store, isAuthorized: () => true,
-      readJsonBody: async () => ({ font: localFont, chatReadingWidth: "wide" }) as never,
-      writeJson: () => {},
+      consoleSettingsStore: harness.store,
+      isAuthorized: () => true,
+      readJsonBody: async () => ({
+        chatReadingWidth: "wide",
+        chatHistoryAutoFold: false,
+        scrollback: 50_000,
+        copyOnSelect: true,
+        font: { source: "curated", id: "fira-code", size: 13 },
+      }) as never,
+      writeJson: (_res, status, body) => { executionWrites.push({ status, body }); },
     });
     await executionRouter({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/execution" });
-    expect(harness.currentData().execution).toEqual({ font: serverFont, chatReadingWidth: "wide" });
+    expect(executionWrites[0]).toEqual({ status: 200, body: { value: { chatReadingWidth: "wide", chatHistoryAutoFold: false } } });
+    expect(harness.currentData().execution).toEqual({ chatReadingWidth: "wide", chatHistoryAutoFold: false });
     expect(harness.currentData().quota).toEqual({ toolbarProviders: ["claude"] });
-    const local = createRouterHarness({ general: { uiFont }, body: { terminal: localFont } });
-    await local.router({ req: jsonReq("POST"), res: res(), pathname: "/api/v1/settings/fonts/migration" });
-    expect(local.currentGeneral()?.fonts?.code).toEqual({ font: { source: "system", familyName: localFont.customName }, size: 16, cjk: localFont.cjkFallbackName });
+
+    // plugins.terminal 승계나 구 터미널 키 복원은 하지 않는다.
+    const sanitized = sanitizeConsoleSettingsData({
+      version: 1,
+      plugins: { terminal: { chatReadingWidth: "full" }, quota: { toolbarProviders: ["claude"] } },
+      execution: { chatReadingWidth: "reading", chatHistoryAutoFold: true, scrollback: 10_000 },
+    });
+    expect(sanitized.execution).toEqual({ chatReadingWidth: "reading", chatHistoryAutoFold: true });
+    expect(sanitized.quota).toEqual({ toolbarProviders: ["claude"] });
+    const withoutExecution = sanitizeConsoleSettingsData({
+      version: 1,
+      plugins: { terminal: { chatReadingWidth: "full" } },
+    });
+    expect(withoutExecution.execution).toBeUndefined();
   });
 
 

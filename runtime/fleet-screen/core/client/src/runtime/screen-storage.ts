@@ -164,7 +164,7 @@ function isWebStorage(candidate: Storage | DeviceStorage): candidate is Storage 
 /**
  * 옛 접두 없는 서버별 `localStorage` 키를 `c:<connectionId>:<key>`로 **한 번만** 복사한다.
  *
- * - 대상: 옛 모바일 호환 문서(`compat/mobile-legacy`)처럼 원격 Console 출처의 `/console/`을 열지만
+ * - 대상: 원격 Console 출처의 `/console/`을 열지만
  *   연결이 `kind: "remote"`·`home: null`이라 `forServer(..., isHome)`의 자동 이관을 타지 않는 경로.
  * - 이미 `c:<connectionId>:<key>` 값이 있으면 덮지 않는다.
  * - 옛 접두 없는 키는 지우지 않는다(옛 앱 복귀 호환).

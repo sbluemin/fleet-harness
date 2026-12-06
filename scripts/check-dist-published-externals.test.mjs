@@ -13,14 +13,14 @@ test('collects every specifier form a bundle can ask the runtime to resolve', ()
     `import 'side-effect-only';`,
     `export { thing } from 'reexported-pkg';`,
     `const mod = await import('esbuild');`,
-    `const pty = nodePtyRequire("node-pty");`,
+    `const native = nativeRequire("native-pkg");`,
     `const server = require4("ws");`,
   ].join('\n');
 
   assert.deepEqual(names(bundle).sort(), [
     'esbuild',
     'font-list',
-    'node-pty',
+    'native-pkg',
     'reexported-pkg',
     'selfsigned',
     'side-effect-only',
@@ -77,7 +77,6 @@ test('keeps every external the published console install must resolve', () => {
     name: '@dotobokuri/fleet-console',
     private: true,
     dependencies: {
-      'node-pty': '^1.0.0',
       ws: '^8.18.0',
       'font-list': '^2.1.0',
       'koffi': '3.3.2',
@@ -93,7 +92,6 @@ test('keeps every external the published console install must resolve', () => {
   });
 
   assert.deepEqual(manifest.dependencies, {
-    'node-pty': '^1.0.0',
     ws: '^8.18.0',
     'font-list': '^2.1.0',
     'koffi': '3.3.2',

@@ -23,7 +23,6 @@ import {
   readGroupComposerDraftText,
 } from "../features/execution/client/agent/chat/group/group-composer.js";
 import { getComposerDraft } from "../features/execution/client/objective-view-state.js";
-import { selectStandaloneCli } from "../features/execution/client/standalone-cli/store.js";
 import { ensureCommanderExpanded } from "../features/workspace/client/sidebar/commander-expansion.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -65,7 +64,6 @@ interface FakeServerSeed {
     readonly onStarted: (info: { readonly signal: AbortSignal | undefined; readonly release: () => void }) => void;
   };
   readonly liveAgentSession?: boolean;
-  readonly standaloneCliInstalled?: boolean;
 }
 
 interface CapturedRequest {
@@ -283,7 +281,6 @@ function makeFakeServer(seed: FakeServerSeed): {
         const sessions = seed.liveAgentSession
           ? [{
             sessionId: seed.objectiveId,
-            terminalSessionId: `term-${seed.id}-${seed.objectiveId}`,
             cwdLabel: `${seed.id}-repo`,
             status: "live",
             turnState: "ended",
@@ -294,18 +291,6 @@ function makeFakeServer(seed: FakeServerSeed): {
           }]
           : [];
         return new Response(JSON.stringify({ sessions }), { status: 200 });
-      }
-      if (reqPath === "/api/v1/standalone-cli/state") {
-        return new Response(JSON.stringify({
-          slots: {
-            claude: {
-              installed: seed.standaloneCliInstalled === true,
-              live: false,
-              placement: null,
-              generation: 0,
-            },
-          },
-        }), { status: 200 });
       }
       if (reqPath === "/api/v1/approvals/list") {
         return new Response(JSON.stringify({ requests: [] }), { status: 200 });
@@ -351,8 +336,8 @@ function stubJsdomEnv() {
     x: 0, y: 0, width: 80, height: 16, top: 0, right: 80, bottom: 16, left: 0, toJSON: () => ({}),
   });
   HTMLCanvasElement.prototype.getContext = (function (this: HTMLCanvasElement, contextId: string) {
-    // Provide a minimal 2D context for xterm's detached WidthCache / terminal canvases without activating intro or 3D WebGL loops.
-    if (contextId !== "2d" || (this.isConnected && !this.closest(".standalone-cli-layer, .xterm"))) return null;
+    // Provide a minimal 2D context for detached measurement canvases without activating intro or 3D WebGL loops.
+    if (contextId !== "2d" || this.isConnected) return null;
     return {
       measureText: (text: string) => ({ width: Math.max(8, text.length * 8), actualBoundingBoxAscent: 10, actualBoundingBoxDescent: 2 }),
       fillRect() {},
@@ -884,7 +869,7 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
     expect(readSidebarText()).toContain("Alpha Shared Objective");
   });
 
-  it("sends zero Alpha IDs in Server B ticket POSTs, terminal/chat WebSocket fields, and outbound first frames during A -> B", async () => {
+  it("sends zero Alpha IDs in Server B ticket POSTs, chat WebSocket fields, and outbound first frames during A -> B", async () => {
     const serverA = makeFakeServer({
       id: "srv-a",
       kind: "home",
@@ -895,7 +880,6 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
       objectiveId: ALPHA_OBJECTIVE_ID,
       objectiveTitle: "Alpha Objective",
       liveAgentSession: true,
-      standaloneCliInstalled: true,
     });
     const serverB = makeFakeServer({
       id: "srv-b",
@@ -907,7 +891,6 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
       objectiveId: BETA_OBJECTIVE_ID,
       objectiveTitle: "Beta Objective",
       liveAgentSession: true,
-      standaloneCliInstalled: true,
     });
 
     const bundle = createFakeScreenSlots({
@@ -921,46 +904,33 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
     act(() => { activeHandle = mountScreenForTest(root, bundle.slots); });
     await flushUi(600);
 
-    // Mount live Standalone CLI TerminalSurface on Server A alongside the active Objective chat socket
-    await act(async () => {
-      await selectStandaloneCli("claude", { commodoreId: ALPHA_COMMODORE_ID, theaterId: ALPHA_THEATER_ID });
-    });
-    await flushUi(500);
-
-    // Confirm Server A actually opened BOTH live chat AND terminal sockets before switching A -> B
+    // Confirm Server A opened live chat socket before switching A -> B
     expect(serverA.connection.sockets.some((s) => s.kind === "chat")).toBe(true);
-    expect(serverA.connection.sockets.some((s) => s.kind === "terminal")).toBe(true);
 
-    // Clear Server B observations, switch A -> B, and mount Beta's live Standalone CLI terminal as well
+    // Clear Server B observations and switch A -> B
     serverB.captured.length = 0;
     const betaSocketsBefore = serverB.connection.sockets.length;
     selectConsole(activeHandle, { label: "Beta Sockets" });
     await flushUi(600);
-    await act(async () => {
-      await selectStandaloneCli("claude", { commodoreId: BETA_COMMODORE_ID, theaterId: BETA_THEATER_ID });
-    });
-    await flushUi(500);
 
     const alphaTokens = [
       ALPHA_COMMODORE_ID,
       ALPHA_OBJECTIVE_ID,
       ALPHA_THEATER_ID,
       `sess-srv-a-${ALPHA_OBJECTIVE_ID}`,
-      `term-srv-a-${ALPHA_OBJECTIVE_ID}`,
     ];
 
-    // Confirm Server B actually opened both its own chat and terminal sockets after A -> B
+    // Confirm Server B opened its own chat socket after A -> B
     const newBetaSockets = serverB.connection.sockets.slice(betaSocketsBefore);
     expect(newBetaSockets.some((s) => s.kind === "chat")).toBe(true);
-    expect(newBetaSockets.some((s) => s.kind === "terminal")).toBe(true);
 
-    // 1) Terminal & chat ticket POSTs on Server B must contain 0 Alpha IDs
+    // 1) Chat ticket POSTs on Server B must contain 0 Alpha IDs
     const betaTicketLeaks = serverB.captured
       .filter((req) => req.path.endsWith("/ticket"))
       .filter((req) => alphaTokens.some((tok) => req.path.includes(tok) || req.body.includes(tok)));
     expect(betaTicketLeaks).toEqual([]);
 
-    // 2) Terminal & chat WebSocket open fields and outbound first frames on Server B must contain 0 Alpha IDs
+    // 2) Chat WebSocket open fields and outbound first frames on Server B must contain 0 Alpha IDs
     const betaSocketLeaks = newBetaSockets.filter((opened) => {
       const serializedFields = JSON.stringify(opened.fields);
       const serializedFrames = opened.socket.sent

@@ -1,3 +1,4 @@
+import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR } from "@fleet-console/protocol/api/contract";
 import type {
   ConnectionTransport,
   RawSocket,
@@ -142,8 +143,8 @@ describe("createMobileServerTransport", () => {
     expect((inFlightAbort as { transport?: unknown }).transport).toBeUndefined();
 
     expect(transport.mediaUrl("/api/v1/files/1")).toBe("/s/srv-1/api/v1/files/1");
-    expect(transport.socketPrimitives.webSocketUrl("/api/v1/terminal/ws?ticket=t")).toBe(
-      "wss://127.10.20.30:40000/s/srv-1/api/v1/terminal/ws?ticket=t",
+    expect(transport.socketPrimitives.webSocketUrl("/api/v1/agent/ws?ticket=t")).toBe(
+      "wss://127.10.20.30:40000/s/srv-1/api/v1/agent/ws?ticket=t",
     );
 
     eventClient.dispose();
@@ -253,7 +254,7 @@ describe("createMobileServerTransport", () => {
       ticketGwError = gwErr;
       let err: unknown = null;
       try {
-        await transport.socketPrimitives.requestTicket("/api/v1/standalone-cli/ticket", {});
+        await transport.socketPrimitives.requestTicket("/api/v1/agent/ticket", {});
       } catch (caught) {
         err = caught;
       }
@@ -264,7 +265,7 @@ describe("createMobileServerTransport", () => {
     ticketGwError = "busy";
     let busyErr: unknown = null;
     try {
-      await transport.socketPrimitives.requestTicket("/api/v1/standalone-cli/ticket", {});
+      await transport.socketPrimitives.requestTicket("/api/v1/agent/ticket", {});
     } catch (caught) {
       busyErr = caught;
     }
@@ -323,23 +324,23 @@ describe("createMobileServerTransport", () => {
       createWebSocket: createFakeSocket,
     });
 
-    // 1. Terminal socket: ticket POST -> wss relay upgrade -> early frames buffered before onmessage attaches
-    const termPromise = transport.openSocket("terminal", { sessionId: "sess-1" });
+    // 1. Chat socket: ticket POST -> wss relay upgrade -> early frames buffered before onmessage attaches
+    const firstChatPromise = transport.openSocket("chat", { sessionId: "sess-1" });
     await new Promise((r) => setTimeout(r, 0));
     expect(ticketCalls[0]).toEqual({
-      url: "/s/srv-ws/api/v1/standalone-cli/ticket",
-      body: { sessionId: "sess-1" },
+      url: "/s/srv-ws/api/v1/agent/ticket",
+      body: { sessionId: "sess-1", channel: "chat" },
     });
-    expect(openedUrls[0]).toBe("wss://127.10.20.30:40000/s/srv-ws/api/v1/terminal/ws?ticket=tk-1");
+    expect(openedUrls[0]).toBe("wss://127.10.20.30:40000/s/srv-ws/api/v1/agent/ws?ticket=tk-1");
     createdSockets[0]!.emitOpen();
     createdSockets[0]!.emitMessage("early-banner");
-    const termOpened = await termPromise;
-    expect(termOpened.grant).toEqual({ sessionId: "sess-1" });
+    const firstOpened = await firstChatPromise;
+    expect(firstOpened.grant).toEqual({ sessionId: "sess-1" });
     const received: unknown[] = [];
-    termOpened.socket.onmessage = (ev) => received.push(ev.data);
+    firstOpened.socket.onmessage = (ev) => received.push(ev.data);
     expect(received).toEqual(["early-banner"]);
 
-    // 2. Chat socket adds channel: "chat" and still upgrades via /s/<id>/api/v1/terminal/ws
+    // 2. Chat socket adds channel: "chat" and upgrades via /s/<id>/api/v1/agent/ws
     nextTicketResponse = () =>
       new Response(JSON.stringify({ ticket: "tk-chat", ttlMs: 10_000, cursor: 42 }), { status: 200 });
     const chatPromise = transport.openSocket("chat", { conversationId: "conv-1" });
@@ -348,20 +349,20 @@ describe("createMobileServerTransport", () => {
       url: "/s/srv-ws/api/v1/agent/ticket",
       body: { conversationId: "conv-1", channel: "chat" },
     });
-    expect(openedUrls[1]).toBe("wss://127.10.20.30:40000/s/srv-ws/api/v1/terminal/ws?ticket=tk-chat");
+    expect(openedUrls[1]).toBe("wss://127.10.20.30:40000/s/srv-ws/api/v1/agent/ws?ticket=tk-chat");
     createdSockets[1]!.emitOpen();
     const chatOpened = await chatPromise;
     expect(chatOpened.grant).toEqual({ cursor: 42 });
 
     // 3. Server 401 -> unreachable/unauthorized; server 403 -> refused; gateway pin_mismatch -> unreachable/unauthorized
     nextTicketResponse = () => new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 });
-    await expect(transport.openSocket("terminal", {})).rejects.toMatchObject({
+    await expect(transport.openSocket("chat", {})).rejects.toMatchObject({
       kind: "unreachable",
       code: "unauthorized",
     });
 
     nextTicketResponse = () => new Response(JSON.stringify({ error: "read_only" }), { status: 403 });
-    await expect(transport.openSocket("terminal", {})).rejects.toMatchObject({
+    await expect(transport.openSocket("chat", {})).rejects.toMatchObject({
       kind: "refused",
       code: "read_only",
     });
@@ -371,7 +372,7 @@ describe("createMobileServerTransport", () => {
         status: 502,
         headers: { "X-Fleet-Gateway-Error": "pin_mismatch" },
       });
-    await expect(transport.openSocket("terminal", {})).rejects.toMatchObject({
+    await expect(transport.openSocket("chat", {})).rejects.toMatchObject({
       kind: "unreachable",
       code: "unauthorized",
     });
@@ -504,7 +505,7 @@ describe("createMobileServerManagement & createMobileServerRuntime", () => {
         }
         return new Response(
           JSON.stringify({
-            contract: { major: 1, minor: 0 },
+            contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR },
             server: { id: `server-${id}`, version: "1.324.0" },
             capabilities: [],
           }),
@@ -634,7 +635,7 @@ describe("createMobileServerManagement & createMobileServerRuntime", () => {
       if (url === "/s/srv-pin/api/v1/contract") {
         return new Response(
           JSON.stringify({
-            contract: { major: 1, minor: 0 },
+            contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR },
             server: { id: "server-pin", version: "1.324.0" },
             capabilities: [],
           }),

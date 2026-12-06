@@ -135,37 +135,5 @@ export function createRemoteHostsRoutes(deps: RemoteHostsRouteDeps) {
     return { reachable: probe.state !== "unreachable", trusted: probe.state === "match" };
   }
 
-  /**
-   * Desktop이 창을 그 호스트로 보내기 직전에 필요한 것을 한 번에 가져간다. 1회용 자격은 이
-   * 호출로 소진되므로, 링크 하나가 두 창을 열 수는 없다.
-   */
-  async function handleRemoteHostHandoff(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
-    if (req.method !== "POST") {
-      writeJson(res, 405, { error: "Method not allowed" });
-      return true;
-    }
-    if (!isRemoteHostWriteAuthorized(req)) {
-      writeJson(res, 401, { error: "unauthorized" });
-      return true;
-    }
-    const body = await readJsonBody<{ readonly origin?: unknown }>(req);
-    const origin = isPlainObject(body) && typeof body.origin === "string" ? body.origin : "";
-    const handoff = remoteHostStore.takeHandoff(origin);
-    if (!handoff) {
-      writeJson(res, 404, { error: "remote_host_unknown" });
-      return true;
-    }
-    writeJson(res, 200, {
-      origin: handoff.host.origin,
-      // 셸이 전환 중에 「<이름>에 연결하는 중」을 말할 때 쓰는, 사용자가 목록에서 보는 이름이다.
-      label: handoff.host.label,
-      hostname: handoff.host.hostname,
-      port: handoff.host.port,
-      fingerprint: handoff.host.fingerprint,
-      token: handoff.token,
-    });
-    return true;
-  }
-
-  return { handleRemoteHosts, handleLocalConsoles, handleRemoteHostHandoff };
+  return { handleRemoteHosts, handleLocalConsoles };
 }

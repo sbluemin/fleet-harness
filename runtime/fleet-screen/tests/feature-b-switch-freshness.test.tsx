@@ -379,9 +379,6 @@ function makeMutableServer(initial: MutableServerState): {
       if (reqPath === "/api/v1/agent/sessions") {
         return new Response(JSON.stringify({ sessions: [] }), { status: 200 });
       }
-      if (reqPath === "/api/v1/standalone-cli/state") {
-        return new Response(JSON.stringify({ slots: {} }), { status: 200 });
-      }
       if (reqPath === "/api/v1/approvals/list") {
         return new Response(JSON.stringify({ requests: [] }), { status: 200 });
       }

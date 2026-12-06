@@ -1348,7 +1348,7 @@ final class AppGatewayTests: XCTestCase {
     let rec = try registerServer(wsServer, in: store, jar: jar, label: "WS")
     let client = TestTlsClient(gateway: gw)
 
-    let ws = try client.openWebSocket(path: "/s/\(rec.id)/api/v1/terminal/ws?ticket=abc")
+    let ws = try client.openWebSocket(path: "/s/\(rec.id)/api/v1/agent/ws?ticket=abc")
     defer { ws.close() }
 
     let clientReadDone = expectation(description: "client received all 300 server messages")

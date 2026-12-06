@@ -253,7 +253,7 @@ describe('orphan discovery after reparenting (executable prefixes only)', () => 
     assert.equal(isOrphanTarget(`${markers.exe} --remote-debugging-port=1`, markers), true);
     assert.equal(isOrphanTarget(markers.exe, markers), true);
     assert.equal(isOrphanTarget(`${CLI} --extra`, markers), true);
-    assert.equal(isOrphanTarget(`${LATEST}/node_modules/node-pty/prebuilds/x/spawn-helper`, markers), true);
+    assert.equal(isOrphanTarget(`${LATEST}/node_modules/@vscode/ripgrep/bin/rg`, markers), true);
   });
 
   test('owned paths as mere arguments never qualify', () => {

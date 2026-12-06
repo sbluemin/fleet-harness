@@ -128,7 +128,7 @@ export interface ConnectionTransport {
    * becomes `unauthorized`.
    * The returned socket keeps frames and a close that arrive before `onmessage` and `onclose` are set.
    */
-  openSocket(kind: "terminal" | "chat", fields: Readonly<Record<string, string>>): Promise<OpenedSocket>;
+  openSocket(kind: "chat", fields: Readonly<Record<string, string>>): Promise<OpenedSocket>;
   /**
    * An address the document may open directly for a contract path: <img>, downloads. It lies under the document's own
    * origin (web) or is the runtime's relay address; it never carries another console's origin, host or port.

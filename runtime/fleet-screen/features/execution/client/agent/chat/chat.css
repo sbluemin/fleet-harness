@@ -22,7 +22,7 @@
   inset: 0;
   display: flex;
   flex-direction: column;
-  /* 채팅 로그는 Objective 본문이지 그 안의 다른 면이 아니다 — 터미널 뷰와 같은 --surface-panel을
+  /* 채팅 로그는 Objective 본문이지 그 안의 다른 면이 아니다 — 패널과 같은 --surface-panel을
      칠해 캡션부터 로그까지 한 덩어리로 읽힌다. 이 위에 얹히는 카드·버블은
      --surface-panel-raised로 한 칸 물러난다(테마마다 그 방향이 달라 토큰이 진다).
      포커스 워시는 캡션만 진다. 여기 따라가면 활성 채팅 전체가 다른 면으로 바뀐다. */
@@ -35,9 +35,8 @@
   cursor: auto;
   user-select: text;
   -webkit-user-select: text;
-  /* 터미널 글꼴은 토큰에만 흐른다 — 시스템 줄·셸 명령·도구 이름·인자·경로·출력처럼 CLI 화면과
-     글자 단위로 대응해야 하는 자리다. 실제 값은 chat-view가 터미널 설정을 구독해 인라인 커스텀
-     프로퍼티로 얹고, 아래 선언은 그 값이 아직 없을 때(테스트·초기 프레임)의 기본값이다.
+  /* 코드 글꼴(--font-code)은 토큰에만 흐른다 — 시스템 줄·셸 명령·도구 이름·인자·경로·출력처럼
+     글자 단위로 대응해야 하는 자리다.
      크롬(동사·집계 문장·머리줄·힌트·버튼)과 마크다운 본문은 인터페이스 서체를 따른다: 등폭
      체인의 한글 폴백은 코딩체라 한글 UI 라벨이 본문과 다른 물건으로 읽혔다. */
   --agent-chat-font: var(--font-code);
@@ -56,7 +55,6 @@
 }
 
 /* 조상 커서를 auto로 되돌렸으므로 채팅의 인터랙티브 요소는 pointer를 직접 진다. */
-.agent-chat-to-term:not(:disabled),
 .agent-chat-follow,
 .agent-chat-dormant-open:not(:disabled) {
   cursor: pointer;
@@ -864,7 +862,7 @@
   to { background-position: 0% 0; }
 }
 
-/* 도구 이름·인자는 토큰이라 터미널 글꼴로 남는다. 나머지 크롬(동사·집계 문장·힌트·머리줄)은
+/* 도구 이름·인자는 토큰이라 코드 글꼴(--font-code)로 남는다. 나머지 크롬(동사·집계 문장·힌트·머리줄)은
    UI 라벨이므로 UI 서체(--font-ui)를 따른다 — 등폭 체인의 한글 폴백(Nanum Gothic
    Coding)이 한글 라벨까지 코딩체로 그리던 것을 여기서 끊는다. 시스템 줄·셸 명령·경로·출력은
    여전히 --agent-chat-font다. */
@@ -1612,9 +1610,9 @@
   margin-top: var(--space-3);
 }
 
-/* 채팅 안의 등폭은 터미널 서체 하나만 쓴다 — 인터페이스 서체와 다른 물건으로 읽히던
+/* 채팅 안의 등폭은 코드 서체(--font-code) 하나만 쓴다 — 인터페이스 서체와 다른 물건으로 읽히던
    한글 UI 라벨(좌표·이전 대화 띠)은 본문 서체로 바꿨다(아래 history-band·coord 규칙).
-   합자 해제는 필수다 — Cascadia Code 같은 터미널 서체는 합자로 표의 `|---|`를 선 모양으로
+   합자 해제는 필수다 — Cascadia Code 같은 코딩 서체는 합자로 표의 `|---|`를 선 모양으로
    바꾼다. 공용 마크다운 렌더러는 건드리지 않고 .agent-chat 범위로 덮어쓴다. */
 :is(.agent-chat, .group-chat) .markdown-body code,
 :is(.agent-chat, .group-chat) .code-block code {

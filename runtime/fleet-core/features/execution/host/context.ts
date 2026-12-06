@@ -9,7 +9,6 @@ import type { ServerOriginPort } from "@fleet-console/infra/http/host-ports";
 import type { EventPort } from "@fleet-console/infra/http/host-ports";
 import type { McpTransport } from "@fleet-console/infra/http/mcp-transport";
 import type { ClaudeProcessSpawner } from "@fleet-console/agent-runtime/claude";
-import type { LaunchPromptDirectoryAllocator } from "@fleet-console/agent-runtime/fleet";
 import type { AgentOptionsService } from "@fleet-console/infra";
 import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
 import type { RouteHandler, UpgradeHandler } from "@fleet-console/infra/http/routing";
@@ -21,8 +20,6 @@ export type ConsoleRuntimeHost = { readonly mcpTransport?: McpTransport; readonl
     connect(): import("../../browser/host/mcp.js").BrowserMcpConnection;
     revokeObjective(objectiveId: string): void | Promise<void>;
     endAgentSession(objectiveId: string): void;
-    registerStandaloneSession?(sessionLabel: string, options: { readonly commodoreId: string | null }): void;
-    releaseStandaloneSession?(sessionLabel: string): Promise<void>;
   };
   /** 패널 안 허용 요청(컴퓨터 사용). 답하는 라우트와, 턴이 끝날 때 붙잡힌 호출을 푸는 곳이 쓴다. */
   readonly useRequests?: Pick<import("../../computer-use/host/use-requests.js").UseRequestBroker, "answer" | "settle" | "leave" | "revoke" | "list">;
@@ -57,8 +54,6 @@ export interface ConsoleRuntimeContext {
   readonly recordFailure?: (kind: string, error: unknown) => void;
   /** Agent 실행 옵션. 저장 자리(Console 슬롯)는 부트스트랩이 정해 붙인다. */
   readonly agentOptions: AgentOptionsService;
-  /** launch 프롬프트 파일의 자리. 이 Console의 runtime lock 도메인에 묶여 있고, 회수는 부트스트랩이 lock 뒤에 부른다. */
-  readonly launchPromptDirectories?: LaunchPromptDirectoryAllocator;
   /**
    * Spawns every agent CLI this Console's SDK users start (chat, the routing model) into a process group this
    * Console owns. Required: an SDK user without it would spawn children the Console's deadline never ends.

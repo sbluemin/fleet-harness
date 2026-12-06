@@ -70,7 +70,7 @@ async function readChat(sessionId, onEvent, timeoutMs) {
   let ticket = null;
   try { ticket = JSON.parse(ticketText)?.ticket; } catch { /* 아래에서 검증 */ }
   if (typeof ticket !== "string" || !ticket) fail("chat ticket -> invalid response");
-  const url = `${base.replace(/^http/, "ws")}/api/v1/terminal/ws?ticket=${encodeURIComponent(ticket)}`;
+  const url = `${base.replace(/^http/, "ws")}/api/v1/agent/ws?ticket=${encodeURIComponent(ticket)}`;
   await new Promise((resolve, reject) => {
     let done = false;
     let ws = null;

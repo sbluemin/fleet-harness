@@ -473,7 +473,7 @@ describe("settings slot contracts (B2)", () => {
         onSocket: () => {
           const sock = createFakeSocket();
           openedSockets.push(sock);
-          return { socket: sock, grant: { kind: "terminal", expiresAt: Date.now() + 60_000 } };
+          return { socket: sock, grant: { kind: "chat", expiresAt: Date.now() + 60_000 } };
         },
       });
       const server = createServerStore({ connection: conn, screenStorage: storage });

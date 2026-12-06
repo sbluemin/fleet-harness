@@ -4399,19 +4399,12 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   to   { opacity: 0.4; }
 }
 
-/* agent-stream-host: 터미널과 Objective edge handle의 absolute offset parent. */
+/* agent-stream-host: 채팅 본문과 Objective edge handle의 absolute offset parent. */
 .agent-stream-host {
   display: flex;
   flex-direction: column;
   position: relative;
   height: 100%;
-  min-height: 0;
-}
-
-/* 터미널 stage가 Objective body 전체를 유지한다. */
-.agent-stream-host .terminal-stage {
-  position: absolute;
-  inset: 0;
   min-height: 0;
 }
 
@@ -5453,159 +5446,6 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   font-size: var(--t-2xs);
   line-height: 1.45;
   word-break: break-word;
-}
-
-/* ── ObjectiveRecords 터미널 ─────────────────────────────────────────────
-   높이 전파 체인(stage → shell → canvas)을 flex로 확정해 xterm FitAddon이
-   올바른 rows/cols를 계산하도록 한다. 컨테이너 높이가 비면 rows가 1로 붕괴해
-   멀티라인 TUI(예: Claude Code 배너)가 한 줄로 평탄화된다. */
-.terminal-stage {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.terminal-shell {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: 0;
-  /* 이 기본 규칙의 소비처는 레일 Shell 하나다(캔버스 Objective은 아래에서 transparent로 덮는다).
-     슬롯 머리·테두리가 이미 Shell 크롬을 소유하므로 xterm 둘레에 두 번째 내부 여백을 만들지 않는다.
-     Shell은 단일 반투명 terminal tint를 쓴다. xterm도 같은 terminal
-     채널을 읽으므로 카드와 필드 사이에 색 계단을 만들지 않는다. */
-  background: var(--glass-tint-terminal);
-  border: 1px solid var(--surface-rim);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-soft);
-}
-
-.terminal-status {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-2);
-  font-family: var(--font-ui);
-  font-size: var(--t-sm);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--text-tertiary);
-}
-
-.terminal-status-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: var(--radius-pill);
-  background: var(--warn);
-}
-
-/* 실패는 상태 줄을 쓰지 않는다. 한 줄은 "무슨 일"까지만 실을 수 있어 왜와 할 일이 들어갈
-   자리가 없고, 그 자리를 기계 코드가 대신 차지해 왔다. 알림은 캔버스 위쪽에 두어 아래로
-   흐르던 출력을 가리지 않는다. */
-.terminal-failure {
-  flex: 0 0 auto;
-  padding: var(--space-2);
-  max-width: 560px;
-}
-
-/* 관전 배지는 상태 줄과 달리 화면을 대신하지 않는다 — 출력이 계속 흐르는 위에 얹혀
-   "보이지만 칠 수 없다"만 말한다. 상태 줄을 재사용하면 살아 있는 터미널이 오류처럼 읽힌다. */
-.terminal-viewer-badge {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-2);
-  border-bottom: 1px solid color-mix(in oklab, var(--warn) 52%, var(--surface-rim));
-  background: var(--warn-glow);
-  font-size: var(--t-sm);
-}
-
-.terminal-copy-notice {
-  position: absolute;
-  inset-inline-end: var(--space-3);
-  inset-block-end: var(--space-3);
-  z-index: 1;
-  pointer-events: none;
-  max-inline-size: calc(100% - 2 * var(--space-3));
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--surface-rim);
-  border-radius: var(--radius-xs);
-  background: var(--ink-deep);
-  color: var(--text-primary);
-  font-size: var(--t-sm);
-}
-
-.terminal-viewer-badge-dot {
-  width: 8px;
-  height: 8px;
-  flex: none;
-  border-radius: var(--radius-pill);
-  background: var(--warn);
-}
-
-.terminal-viewer-badge-text {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--warn-ink);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.terminal-viewer-badge-action {
-  flex: none;
-  min-height: 22px;
-  padding: 0 var(--space-2);
-  border: 1px solid var(--surface-rim-strong);
-  border-radius: var(--radius-xs);
-  background: var(--surface-glass);
-  color: var(--text-primary);
-  font-family: inherit;
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-  transition: border-color var(--duration-fast) var(--ease-glide);
-}
-
-.terminal-viewer-badge-action:hover {
-  border-color: var(--brass);
-}
-
-.terminal-viewer-badge-action:focus-visible {
-  box-shadow: var(--focus-face);
-}
-
-/* 줌 보정 레이어: position:relative 기준 박스를 제공해 .terminal-canvas의 역스케일(%-기반)이
-   측정 없이 inner 크기에 정확히 맞도록 한다. flex:1로 상태바 아래 남는 공간을 채운다. */
-.terminal-viewport {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-}
-
-/* xterm 마운트 단. 기본은 viewport를 가득 채우고(inset:0), 맵 줌 시 인라인 style로 width/height를 zoom배 +
-   transform:scale(1/zoom)을 받아 부모 scale(zoom)과 net 1로 상쇄된다(좌표 정정). transform-origin은 인라인에서 지정. */
-.terminal-canvas {
-  position: absolute;
-  inset: 0;
-  border-radius: var(--radius-md);
-  overflow: hidden;
-  /* A pinch here resizes the terminal, so the browser must not read it as page zoom. The gesture
-     starts on the compositor, which consults this before any handler runs — a touchmove
-     preventDefault cannot take it back, and the WebView's own zoom switch did not hold. */
-  touch-action: none;
-}
-
-.terminal-canvas .xterm,
-.terminal-canvas .xterm-viewport {
-  height: 100%;
 }
 
 /* 첫 실행 카드 — Theater가 없는 콘솔의 설정 가이드. 한 가지 일(폴더 하나 등록)을 조용히 권한다:
@@ -8065,25 +7905,6 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   border-color: color-mix(in oklab, var(--brass) 52%, var(--surface-rim-strong));
 }
 
-/* 확대 Shell도 전용 terminal 재질 한 장을 slot 루트에서 칠한다. 다른 확대 표면은 위의
-   강한 팝업 재질을 유지하고, Shell은 terminal tint를 쓴다.
-   terminal-shell을 비워 xterm까지 같은 pane을 공유하며, 게이트가 닫히면 불투명 terminal 토큰으로 복원된다. */
-.expanded-surface-pane:has(.terminal-shell) {
-  background:
-    linear-gradient(var(--glass-tint-terminal), var(--glass-tint-terminal)),
-    radial-gradient(150% 420px at 50% -48px, var(--glass-pane-light) 0%, transparent 62%),
-    var(--float-underlay);
-}
-
-/* 터미널은 cols×rows 격자라 첫 줄 끝만 비울 수 없다 — 부유 닫기가 우상단 글자(RPROMPT·TUI 상태)를
-   덮지 않도록 격자 전체를 조작 무리 아래에서 시작한다. 좁은 분할에서 열을 잃는 것보다 행 하나를
-   내주는 편이 싸다. */
-.expanded-surface-pane .terminal-shell {
-  padding-top: var(--expanded-surface-float-block, 0px);
-  background: transparent;
-  box-shadow: none;
-}
-
 /* ── 부유 조작 ──────────────────────────────────────────────────────────
    머리 줄이 없으므로 본문이 페인의 위 가장자리까지 채운다. 닫기(호스트 소유)와 표면의 tools는
    본문 위 오른쪽 모서리에 떠 있다 — 본문과 같은 재질 위에서 읽히도록 유리 칩 한 장을 두른다.
@@ -8091,7 +7912,7 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 .expanded-surface-pane-float {
   position: absolute;
   top: var(--space-2);
-  /* 가림 인셋은 조작부만 이동한다. 본문·터미널 격자의 폭은 그대로 둔다. */
+  /* 가림 인셋은 조작부만 이동한다. 본문의 폭은 그대로 둔다. */
   right: calc(var(--space-2) + var(--expanded-surface-overlay-inset));
   z-index: 2;
   display: inline-flex;
@@ -8146,7 +7967,7 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   box-shadow: var(--focus-face);
 }
 
-/* 본문을 독립 쌓임 맥락으로 가둔다 — 표면 내부의 z-index(xterm link layer z 2 등)가 같은 z의
+/* 본문을 독립 쌓임 맥락으로 가둔다 — 표면 내부의 z-index가 같은 z의
    부유 조작과 DOM 순서로 겨뤄 닫기를 덮으면 클릭이 본문으로 샌다. 가두면 본문 전체가 z 0 한
    층이 되어 부유 조작(z 2)이 언제나 위에 그려지고 히트를 받는다. */
 .expanded-surface-pane-body {

@@ -45,11 +45,11 @@ function notifyListener(listener: ObjectiveActionListener): boolean {
   return true;
 }
 
-type LaunchKindObjective = Pick<ObjectiveRecord, "pluginId" | "type" | "payload">;
+type LaunchKindObjective = Pick<ObjectiveRecord, "type" | "payload">;
 
 export function resolveObjectiveLaunchKind(catalog: readonly ObjectiveCatalogPlugin[], objectiveRecord: LaunchKindObjective): ObjectiveLaunchKind | null {
   const candidates = catalog
-    .find((plugin) => plugin.id === objectiveRecord.pluginId)
-    ?.kinds.filter((kind) => kind.type === objectiveRecord.type) ?? [];
+    .flatMap((plugin) => plugin.kinds)
+    .filter((kind) => kind.type === objectiveRecord.type);
   return candidates.length === 1 ? candidates[0]! : null;
 }

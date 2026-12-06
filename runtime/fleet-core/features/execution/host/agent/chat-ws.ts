@@ -1,5 +1,5 @@
 import type { RequestLifetime } from "../context.js";
-import type { TerminalSocket, TerminalSocketData } from "../terminal/terminal-types.js";
+import type { ChatSocket, ChatSocketData } from "./chat-transport.js";
 
 import type { AgentChatAnswerInput, AgentChatAnswerResult } from "./chat-session.js";
 import type { AgentChatJournalEvent } from "./chat-events.js";
@@ -25,7 +25,7 @@ export interface AgentChatSocketSession {
  * 다시 묻고 끝났으면 거절하고 닫는다. 서버가 세션 종료 때 소켓을 직접 파기하는 것과는 별개의 방어다.
  */
 export function attachAgentChatSocket(
-  socket: TerminalSocket,
+  socket: ChatSocket,
   lifetime: RequestLifetime,
   start: () => Promise<AgentChatSocketSession | { readonly error: string }>,
 ): void {
@@ -111,18 +111,18 @@ export function attachAgentChatSocket(
   });
 }
 
-function sendJson(socket: TerminalSocket, value: unknown): void {
+function sendJson(socket: ChatSocket, value: unknown): void {
   if (socket.readyState !== 1) return;
   socket.send(Buffer.from(JSON.stringify(value), "utf8"), { binary: false });
 }
 
-function decodeSocketText(data: TerminalSocketData): string {
+function decodeSocketText(data: ChatSocketData): string {
   if (Buffer.isBuffer(data)) return data.toString("utf8");
   if (Array.isArray(data)) return Buffer.concat(data).toString("utf8");
   return Buffer.from(data).toString("utf8");
 }
 
-function commandId(data: TerminalSocketData): string | undefined {
+function commandId(data: ChatSocketData): string | undefined {
   try {
     const parsed: unknown = JSON.parse(decodeSocketText(data));
     if (parsed && typeof parsed === "object" && typeof (parsed as { id?: unknown }).id === "string") {

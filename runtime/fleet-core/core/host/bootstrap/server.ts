@@ -9,9 +9,8 @@ import { migrateCommodoreAliases, prepareTheaterRegistryRetirement, createCommod
 import { resolveConsoleFonts } from "../../../features/settings/host/settings-domain.js";
 import { withoutSidebarCommodore } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
 import { CONSOLE_ROSTER_PATH, UNIFIED_SIDEBAR_PATH, isUnifiedSidebarLayout } from "@fleet-console/protocol/desktop/console-section";
-import { isExactLegacyRosterPath, LEGACY_SIDEBAR_RETIRED_STATUS, legacySidebarRetiredBody, lookupFrozenSidebarRoute, withLegacySidebarRuntimeCompat } from "../../../features/remote-access/host/frozen-sidebar-routes.js";
 import { consoleRosterCommanders, consoleRosterRun, rosterCommanderIncluded } from "../../../features/commodore/host/roster.js";
-import { isCommodoreWaiting, livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { PERSON_HOLD_TARGETS, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { COMMODORE_CHANNEL, type CommodoreEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { createRemoteHostsRoutes } from "../../../features/remote-access/host/host-routes.js";
@@ -20,10 +19,7 @@ import { archiveEvent, archiveSessionNodes, ObjectiveArchiveError } from "../../
 import { createObjectiveArchiveCoordinator } from "../../../features/workspace/host/objective-archive.js";
 import { createObjectiveArchiveRouter, OBJECTIVE_ARCHIVE_API_CATALOG } from "../../../features/workspace/host/objective-archive-routes.js";
 import { createAvatarRouter, createAvatarStore } from "../../../features/workspace/host/avatars.js";
-import { createSidebarMotionJournal } from "../../../features/workspace/host/sidebar-motion.js";
-import { sidebarRemotePage } from "../../../features/workspace/host/sidebar-remote.js";
-import type { SidebarRemoteCommodore, SidebarRemoteFace } from "@fleet-console/protocol/features/workspace/shared/sidebar-remote";
-import { commodoreAvatarKey, commodoreIdOfAvatarKey, mongleStateOf, mongleVoiceOf, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { commodoreAvatarKey, commodoreIdOfAvatarKey, mongleVoiceOf, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { createConversationWorkbenchRouter, createConversationWorkbenchStore } from "../../../features/workspace/host/conversation-workbench.js";
 import type { WorkspacePaths } from "../../../features/workspace/host/path-port.js";
 import crypto from "node:crypto";
@@ -51,7 +47,6 @@ import { CORE_AGENT_SENSITIVE_FIELDS, startConsoleExecution } from "./execution.
 
 import { createAiGatewaySettingsStore, resolveAiGatewaySelection } from "@fleet-console/ai-gateway";
 import { reclaimLegacyTrees } from "@fleet-console/agent-runtime/fleet";
-import { createLaunchPromptNamespace } from "../../../features/execution/host/agent/launch-prompt-namespace.js";
 import { adoptLegacyWorkspaces, ensureWorkspaceDirectory, getFleetDataDir, withDirectoryLock } from "@fleet-console/infra";
 import { readLaunchVariantGroups } from "@fleet-console/protocol/features/objectives/shared/records/launch-variants";
 import { OBJECTIVE_LAUNCH_CHANGED_EVENT_CHANNEL, readObjectiveLaunch, type ObjectiveLaunchChangedEvent } from "@fleet-console/protocol/features/objectives/shared/records/types";
@@ -421,30 +416,6 @@ export const SERVER_API_CATALOG: readonly ApiCatalogEntry[] = [
     gate: "loopback",
     transport: "http",
   },
-  {
-    method: "POST",
-    path: "/api/v1/desktop/handoff",
-    summary: "Hand the attached Desktop what it needs to open one remembered console, consuming any pending grant.",
-    category: "Desktop",
-    gate: "origin-write",
-    transport: "http",
-  },
-  {
-    method: "GET",
-    path: "/api/v1/console-roster/runtime",
-    summary: "Read one paginated extended Desktop sidebar runtime slice (commodores, faces, objectives, and preferences).",
-    category: "Desktop",
-    gate: "origin-write",
-    transport: "http",
-  },
-  {
-    method: "GET",
-    path: "/api/v1/console-roster/changes",
-    summary: "Long-poll extended Desktop sidebar turn and state transition motions after a journal cursor.",
-    category: "Desktop",
-    gate: "origin-write",
-    transport: "http",
-  },
   { method: "GET", path: "/api/v1/computer-use", summary: "Read local Computer Use status.", category: "Settings", gate: "loopback", transport: "http" },
   { method: "POST", path: "/api/v1/computer-use/permission-request", summary: "Request missing Computer Use permissions from macOS, or open Privacy & Security when they were requested recently.", category: "Settings", gate: "origin-strict", transport: "http" },
   { method: "POST", path: "/api/v1/computer-use/stop", summary: "Stop Computer Use and revoke session access.", category: "Settings", gate: "origin-strict", transport: "http" },
@@ -474,12 +445,10 @@ export const SERVER_API_CATALOG: readonly ApiCatalogEntry[] = [
   { method: "GET", path: DESKTOP_BROWSER_VIEWER_EVENTS_PATH, summary: "Stream the Fleet Browser projection, including control, pointer, dialog, and prompt changes, to a Desktop shell that does not manage this Console.", category: "Console Execution", gate: "origin-write", transport: "sse" },
   { method: "GET", path: "/api/v1/browser/viewer/frame", summary: "Long-poll the latest JPEG of one open tab for a view-only Desktop shell.", category: "Console Execution", gate: "origin-write", transport: "http" },
   { method: "POST", path: "/api/v1/browser/viewer/unwatch", summary: "Stop view-only capture for one tab immediately.", category: "Console Execution", gate: "origin-write", transport: "http" },
-  { method: "POST", path: "/api/v1/browser/objectives/:objectiveId/paste", summary: "Put the panel's screenshot on this machine's clipboard and press paste in a terminal Objective's CLI.", category: "Console Execution", gate: "origin-strict", transport: "http" },
   { method: "GET", path: "/api/v1/browser/import-sources", summary: "List the Google Chrome profiles on the attached Desktop whose cookies can be imported into an Objective's browser.", category: "Console Execution", gate: "origin-write", transport: "http" },
   { method: "POST", path: "/api/v1/browser/objectives/:objectiveId/import", summary: "Import cookies from a Google Chrome profile on the attached Desktop into an Objective's browser session.", category: "Console Execution", gate: "origin-strict", transport: "http" },
   { method: "POST", path: "/api/v1/browser/objectives/:objectiveId/profile", summary: "Choose whether an Objective's browser uses a temporary session or the persistent profile; open tabs close.", category: "Console Execution", gate: "origin-strict", transport: "http" },
   { method: "POST", path: "/api/v1/browser/objectives/:objectiveId/clear-profile", summary: "Erase the persistent browser profile's cookies, site storage, HTTP and code caches, and browsing history on the attached Desktop.", category: "Console Execution", gate: "origin-strict", transport: "http" },
-  { method: "POST", path: "/api/v1/browser/shortcuts", summary: "Update active Console shortcut bindings for Desktop native view forwarding.", category: "Console Execution", gate: "origin-strict", transport: "http" },
   {
     method: "GET",
     path: "/api/v1/health",
@@ -500,7 +469,6 @@ export const SERVER_API_CATALOG: readonly ApiCatalogEntry[] = [
 
 export const REMOTE_HOSTS_PATH = "/api/v1/remote-hosts";
 export const LOCAL_CONSOLES_PATH = "/api/v1/local-consoles";
-const REMOTE_HOST_HANDOFF_PATH = "/api/v1/desktop/handoff";
 
 /** 사이드바 `personTurnAt` 과 같다 — 사람에게 넘긴 기준·검토·후속이 아직 서 있다. */
 function rosterPersonWaiting(objective: Objective, _commodoreOn: boolean): boolean {
@@ -719,18 +687,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   let commodore: CommodoreFeature | null = null;
   let objectives: ObjectivesFeature | null = null;
   let releaseObjectivesBoard: (() => void) | null = null;
-  const sidebarMotions = createSidebarMotionJournal();
-
-  function recordSidebarCommodoreMotion(channel: string, payload: unknown): void {
-    if (channel !== COMMODORE_CHANNEL || !payload || typeof payload !== "object" || !("op" in payload) || payload.op !== "run") return;
-    const event = payload as Extract<CommodoreEvent, { op: "run" }>;
-    const phase = event.run.phase;
-    sidebarMotions.append({ kind: "commodore", id: event.commodoreId, live: phase === "turn",
-      state: phase === "error" || phase === "retrying" ? "error" : phase === "turn" ? "running" : "idle", activity: event.run.step ?? null });
-  }
 
   function publishPluginEvent(channel: string, payload: unknown, isolateListeners = false): void {
-    recordSidebarCommodoreMotion(channel, payload);
     for (const listener of pluginEventListeners.get(channel) ?? []) {
       if (!isolateListeners) listener(payload);
       else try { listener(payload); } catch (error) { recordFailure("objectiveRecord_lifecycle_listener_failed", error); }
@@ -1416,7 +1374,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     disposeChat: async (objectiveId) => { await consoleControl.disposeChat?.(objectiveId); },
   });
   async function resolveObjectiveCatalog(): Promise<{ readonly plugins: readonly ObjectiveCatalogPlugin[] }> {
-    const result: ObjectiveCatalogPlugin[] = [{ id: "terminal", title: "Agent", kinds: await coreLaunchKinds() }];
+    const result: ObjectiveCatalogPlugin[] = [{ id: "agent", title: "Agent", kinds: await coreLaunchKinds() }];
 
     return { plugins: result };
   }
@@ -1814,12 +1772,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       write: (settings) => { consoleSettingsStore.update((current) => ({ ...current, browser: { ...current.browser, suggestionsEnabled: settings.enabled, suggestionsPrompted: settings.prompted } })); },
     },
     logSuggestion: (event) => { process.stdout.write(`[fleet-browser] ${JSON.stringify(event)}\n`); },
-    publishAttach: (attach) => {
-      const data = encodeSseData("browser:attach", attach);
-      let delivered = false;
-      for (const subscriber of objectiveRecordSseSubscribers) if (subscriber.client === "desktop") { writeObjectiveSse(subscriber, data); delivered = true; }
-      return delivered;
-    },
     isWriteAdmitted, isExactConsoleOrigin, writeJson, readJsonBody, readUrl, withSecurityHeaders,
   }));
   routeRegistry.register("/api/v1/computer-use", createComputerUseRouter({ computerUse, isLoopbackListener, isExactConsoleOrigin, readJsonBody, writeJson }));
@@ -1832,76 +1784,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     if (await desktopWindowCommandRouter(context)) return true;
     if (desktopUpdateRouter(context)) return true;
     return desktopThemeRouter(context);
-  });
-
-  let readSidebarSteps = (): ReadonlyMap<string, SidebarRemoteFace["activity"]> => new Map();
-  let readSidebarOwnWorking = (): ReadonlySet<string> => new Set();
-  routeRegistry.register("/api/v1/console-roster/changes", ({ req, res, pathname }) => {
-    if (pathname !== "/api/v1/console-roster/changes") return false;
-    const after = Number(readUrl(req).searchParams.get("after") ?? "0");
-    if (req.method !== "GET" || !isTerminalAuthorized(req)) { writeJson(res, 403, { error: "unauthorized" }); return true; }
-    if (!Number.isSafeInteger(after) || after < 0) { writeJson(res, 400, { error: "invalid_request" }); return true; }
-    let done = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let unsubscribe = () => {};
-    const finish = () => {
-      if (done) return;
-      done = true; clearTimeout(timer); unsubscribe();
-      const listener = listenerForRequest(req);
-      if (!listener || (listener.audience !== "local" && !pairedDeviceStore.peek(readPairingCookie(req.headers, listener.port), listener.audience))) { writeJson(res, 401, { error: "unauthorized" }); return; }
-      res.setHeader("Cache-Control", "no-store"); writeJson(res, 200, sidebarMotions.read(after));
-    };
-    const pending = sidebarMotions.read(after);
-    if (pending.reset || pending.motions.length > 0) finish();
-    else {
-      unsubscribe = sidebarMotions.subscribe(finish);
-      timer = setTimeout(finish, 10_000); timer.unref();
-      res.once("close", () => { done = true; clearTimeout(timer); unsubscribe(); });
-      // 구독 전후 사이의 전환도 잃지 않는다.
-      if (sidebarMotions.read(after).motions.length > 0) finish();
-    }
-    return true;
-  });
-  const legacySidebarRuntimeRequests = new WeakSet<http.IncomingMessage>();
-  routeRegistry.register("/api/v1/console-roster/runtime", ({ req, res, pathname }) => {
-    if (pathname !== "/api/v1/console-roster/runtime") return false;
-    if (req.method !== "GET" || !isTerminalAuthorized(req)) { writeJson(res, 403, { error: "unauthorized" }); return true; }
-    const params = readUrl(req).searchParams;
-    const offset = Number(params.get("offset") ?? "0");
-    if (!Number.isSafeInteger(offset) || offset < 0) { writeJson(res, 400, { error: "invalid_request" }); return true; }
-    const listener = listenerForRequest(req);
-    const paired = listener && listener.audience !== "local" ? pairedDeviceStore.peek(readPairingCookie(req.headers, listener.port), listener.audience) : null;
-    const boards = objectives?.listAll() ?? [];
-    const enabled = readExperimentSettings(consoleSettingsStore).commodore;
-    const avatars = avatarStore.load().avatars;
-    const using = listObjectiveUse();
-    const steps = readSidebarSteps();
-    const ownWorking = readSidebarOwnWorking();
-    const faceOf = (id: string): Omit<SidebarRemoteFace, "look"> => {
-      const activity = consoleControl.observe(id)?.activity;
-      return { state: mongleStateOf({ activity: activity === "unknown" ? null : activity }), activity: activity === "background" ? "background" : (steps.get(id) ?? null) };
-    };
-    const commodores: SidebarRemoteCommodore[] = (commodore?.sidebarFacts() ?? []).map((fact) => {
-      const decisions = fact.asks + boards.filter((objective) => objective.commodoreId === fact.id && rosterPersonWaiting(objective, enabled)).length;
-      const state: SidebarRemoteFace["state"] = fact.phase === "error" || fact.phase === "retrying" ? "error"
-        : mongleStateOf({ activity: fact.phase === "turn" ? "running" : enabled && boards.some((objective) => objective.commodoreId === fact.id && isCommodoreWaiting(objective)) ? "awaiting" : "idle", personTurn: decisions > 0 });
-      return { id: fact.id, name: fact.name, preview: fact.preview, live: fact.phase === "turn", state, activity: fact.step,
-        decisions, browsing: using.browserCommodores.includes(fact.id), look: avatars[commodoreAvatarKey(fact.id)] ?? null };
-    });
-    const taskforceEnabled = readExperimentSettings(consoleSettingsStore).taskforce === true;
-    if (taskforceEnabled) for (const taskforce of commodore?.taskforce.list() ?? []) commodores.push({
-      id: `taskforce:${taskforce.id}`, name: taskforce.name, preview: taskforce.preview?.text || taskforce.topic, taskforce,
-      live: taskforce.judging.length > 0, state: taskforce.judging.length > 0 ? "running" : "idle", activity: null, decisions: 0, browsing: false, look: null,
-    });
-    const page = sidebarRemotePage({ at: Date.now(), offset, autonomous: enabled, taskforceEnabled, writable: listener?.audience === "local" || paired?.access === "full",
-      commodoreId: params.get("commodoreId"), commodores, objectives: boards, avatars, faceOf,
-      ownWorkingOf: (id) => ownWorking.has(id),
-      personWaiting: (objective) => rosterPersonWaiting(objective, enabled),
-      toolOf: (ids) => using.computer && ids.includes(using.computer) ? { tool: "computer", actor: using.computerActor }
-        : using.browser.find((id) => ids.includes(id)) ? { tool: "browser", actor: using.browser.find((id) => ids.includes(id))! } : null });
-    res.setHeader("Cache-Control", "no-store");
-    writeJson(res, 200, legacySidebarRuntimeRequests.has(req) ? withLegacySidebarRuntimeCompat(page) : page);
-    return true;
   });
 
   // 요청과 업그레이드가 같은 Host 경계를 쓰도록 판정을 한 곳에 둔다.
@@ -1936,19 +1818,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     // 옛 세션을 걷은 뒤 새 세션을 여는데, 이 요청이 옛 세션에 묶여 있으면 그 세션을 닫는 종료 신호가
     // 재합류 응답 자체를 파기한다. 페어링된 기기가 조용히 돌아오는 길이 이 한 줄에 걸려 있다.
     if (pathname === "/api/v1/join") return { admitted: true, sessionHandle: null };
-    const sidebar = lookupFrozenSidebarRoute(req.url, pathname);
-    if (sidebar !== null) {
-      if (req.method !== sidebar.method) return { admitted: false, status: 401 };
-      const paired = pairedDeviceStore.peek(readPairingCookie(req.headers, listener.port), listener.audience);
-      // 미인증·오류 페어링은 항상 401로 통일해 유효 경로 여부를 드러내지 않는다.
-      if (!paired) return { admitted: false, status: 401 };
-      // 사이드바는 화면 접속이 아니다. 고정 18개 정확 일치 경로에 한해 full 페어링만 쓰며 monitoring은 읽기만 하고,
-      // resolveSession/join/lastSeenAt을 전혀 건드리지 않는다.
-      return sidebar.read || paired.access === "full"
-        ? { admitted: true, sessionHandle: null }
-        : { admitted: false, status: 403, error: "monitoring_read_only" };
-    }
-    if (isExactLegacyRosterPath(req.url, pathname)) {
+    if (isExactConsoleRosterPath(req.url, pathname)) {
       if (!isReadOnlyRequest(req)) return { admitted: false, status: 401 };
       // 페어링 명부는 접속이 아니다. 세션 쿠키가 함께 와도 세션을 해석·연장·묶지 않고,
       // peek만 써서 lastSeenAt과 끝난 세션의 사유까지 그대로 둔다.
@@ -2038,16 +1908,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       writeJson(res, 503, { error: "archive_recovery_required" });
       return;
     }
-    const sidebar = lookupFrozenSidebarRoute(req.url, pathname);
-    if (sidebar !== null) {
-      if (req.method !== sidebar.method || !isTerminalAuthorized(req)) { writeJson(res, 403, { error: "sidebar_operation_denied" }); return; }
-      if (sidebar.retired) { writeJson(res, LEGACY_SIDEBAR_RETIRED_STATUS, legacySidebarRetiredBody(sidebar.operation)); return; }
-      if (sidebar.operation === "runtime") legacySidebarRuntimeRequests.add(req);
-      const query = readUrl(req).search;
-      // 입장 판정과 동일한 고정 18개 정확 일치 맵으로만 내부 기능 라우트를 재사용한다.
-      pathname = sidebar.targetPath;
-      req.url = `${pathname}${query}`;
-    }
     if (pathname === UNIFIED_SIDEBAR_PATH) {
       const current = listenerForRequest(req);
       // 통합 배치는 이 콘솔을 집으로 보는 Desktop의 것이다. 원격 리스너에 열면 그 머신의 배치가 된다.
@@ -2113,10 +1973,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     }
     if (pathname === LOCAL_CONSOLES_PATH) {
       runAsyncBooleanHandler(handleLocalConsoles(req, res), res);
-      return;
-    }
-    if (pathname === REMOTE_HOST_HANDOFF_PATH) {
-      runAsyncBooleanHandler(handleRemoteHostHandoff(req, res), res);
       return;
     }
     runAsyncBooleanHandler(routeRegistry.handle({ req, res, pathname }), res, () => {
@@ -3167,7 +3023,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
 
   const { handleRemoteAccessStatus, handleAccessLinkRevoke, handleAccessSessionRevoke, handlePairedDeviceRevoke, handleRemoteIdentityRotation, handleAccessLinkIssue } = createRemoteAdminRoutes({ access, pairedDeviceStore, remoteJoinGuard, remoteIdentityStore, remoteEndpointStore, consoleSettingsStore, readListenerState: () => ({ listeners, remoteFingerprint, remoteLastError }), isLoopbackListener, isAccessAdminAuthorized, writeJson, withSecurityHeaders, reconcileRemoteIdentity, consoleLabel });
 
-  const { handleRemoteHosts, handleLocalConsoles, handleRemoteHostHandoff } = createRemoteHostsRoutes({ remoteHostStore, readListeners: () => listeners, listLocalConsoles, isLoopbackListener, isRemoteHostWriteAuthorized, readJsonBody, writeJson, writeNoContent });
+  const { handleRemoteHosts, handleLocalConsoles } = createRemoteHostsRoutes({ remoteHostStore, readListeners: () => listeners, listLocalConsoles, isLoopbackListener, isRemoteHostWriteAuthorized, readJsonBody, writeJson, writeNoContent });
 
   const returnedServer: ConsoleServer = {
     host,
@@ -3201,8 +3057,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       serverId = ensureConsoleServerId(durablePaths.dir);
       consoleSettingsStore.load();
       await rehydrateDurableState();
-      // launch 프롬프트 파일은 이 lock 도메인의 자리에 둔다. 지난 프로세스가 남긴 것의 회수는 lock을 쓴 뒤에만 한다.
-      const launchPromptDirectories = createLaunchPromptNamespace({ lockFile: lockPaths.lockFile });
       const execution = await startConsoleExecution(createConsoleRuntimeContext({
         consoleControl,
         isCommanderSession: (sessionId) => {
@@ -3213,7 +3067,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         dataDir: durablePaths.dir,
         recordFailure,
         agentOptions,
-        launchPromptDirectories,
         spawnAgentProcess: createAgentProcessSpawner(ownedProcesses, recordFailure),
         routes: routeRegistry, upgrades: upgradeRegistry, catalog: executionApiCatalog,
       }), consoleActions, consoleFeaturePorts.storage, {
@@ -3221,15 +3074,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         commodorePluginDirs: (commodoreId) => commodore?.pluginDirs(commodoreId) ?? [],
         commodorePluginEnv: (commodoreId) => commodore?.pluginEnv(commodoreId) ?? {},
         commodoreAutoMemoryEnabled: (commodoreId) => commodore?.commanderAutoMemoryEnabled(commodoreId) ?? true,
-        globalPlugins: () => commodore?.globalPlugins() ?? [],
       });
-      readSidebarSteps = () => new Map(execution.listSessions().map((session) => [session.sessionId, session.step ?? null]));
-      readSidebarOwnWorking = () => new Set(execution.listSessions().filter((session) => !session.attentionPending && (session.modelActivity === "working" || session.backgroundPending)).map((session) => session.sessionId));
-      executionCleanupCallbacks.add(execution.subscribeSessionChanged((id) => {
-        const activity = consoleControl.observe(id)?.activity;
-        sidebarMotions.append({ kind: "objective", id, state: mongleStateOf({ activity: activity === "unknown" ? null : activity }),
-          activity: activity === "background" ? "background" : (readSidebarSteps().get(id) ?? null), live: activity === "running" || activity === "background" });
-      }));
       coreLaunchKinds = execution.launchKinds;
       attachmentsForPlugin = execution.attachmentsForPlugin;
       ensureClaudeNativeModels = execution.ensureClaudeNativeModels;
@@ -3474,7 +3319,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       deletionCoordinator.sweepExpired();
       // 지난 프로세스의 잔재 회수는 lock 소유자만 한다 — lock을 쓰기 전에 지우면 lock에서 질 프로세스가
       // 서비스 중인 Console의 파일을 지운다.
-      launchPromptDirectories.reclaimLeftovers();
       execution.reclaimAttachmentLeftovers();
       // 인증서·페어링·공표 endpoint를 쓰는 원격 활성화는 lock 소유자만 한다.
       await startRemoteAccessGuarded(result.actualPort);
@@ -4203,6 +4047,17 @@ function isAllowedTerminalOrigin(req: http.IncomingMessage, expectedOrigin: stri
   const origin = req.headers.origin;
   if (origin === undefined) return true;
   return origin === expectedOrigin;
+}
+
+/**
+ * `getPathname(req)`의 WHATWG URL 파싱이 `..`/`.`이나 `//host/...`를 정규화하기 전의 원시 경로를
+ * 확인해 정확히 현행 `/api/v1/console-roster` 경로만 페어링 읽기 예외로 인정한다.
+ */
+function isExactConsoleRosterPath(rawUrl: string | undefined, pathname: string): boolean {
+  if (!rawUrl || !rawUrl.startsWith("/") || rawUrl.startsWith("//")) return false;
+  const queryIndex = rawUrl.indexOf("?");
+  const rawPath = queryIndex === -1 ? rawUrl : rawUrl.slice(0, queryIndex);
+  return rawPath === pathname && rawPath === CONSOLE_ROSTER_PATH;
 }
 
 function isNodeError(error: unknown): error is NodeJS.ErrnoException {

@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** final, document revision v0.55, 2026-12-03. The revision counts edits to this document; it is not the API contract version, which `GET /api/v1/contract` reports as `{ "major": 1, "minor": 0 }` ([section 5](#5-api-contract-version)). Every item was checked against the final code of the pull request (`fa05e9bf9`); the [appendix](#appendix-where-each-section-lives-in-the-final-code) lists where each section lives. The package move: rename-only commits `4ddfb2cd6` and `ad1814780`, import specifiers repointed in `7d2dbf220` and `acb2453af`, buildable baseline `6dc8e0604`.
+- **Status:** final, document revision v0.55, 2026-12-03. The revision counts edits to this document; it is not the API contract version, which `GET /api/v1/contract` reports as `{ "major": 2, "minor": 0 }` ([section 5](#5-api-contract-version)). The original 1.0 assessment was checked against `fa05e9bf9`; the [appendix](#appendix-where-each-section-lives-in-the-final-code) lists where each section lives. The package move: rename-only commits `4ddfb2cd6` and `ad1814780`, import specifiers repointed in `7d2dbf220` and `acb2453af`, buildable baseline `6dc8e0604`.
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What final means:** no item is open. During the work, items marked **OPEN** were settled by the integration objective at the stated point; every one is settled, as the revision log records.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -26,7 +26,7 @@ All under `runtime/`.
 | `fleet-protocol` | `@fleet-console/protocol` (unchanged) | Versioned API contract; shell, lifecycle and release conventions; contracts shared by server and screen | Any import from outside the package |
 | `fleet-core` | `@fleet-console/core` | Harness, API server, CLI | Screen code |
 | `fleet-screen` | `@fleet-console/screen` | Feature screens, screen state, slot definitions, the assembly function, and the one shared implementation of connection behaviour (`@fleet-console/screen/connection`, [section 7.1](#71-remote-attach-credentials-flow-and-signals)) | Entry points, platform detection, platform code |
-| `fleet-web` | `@fleet-console/web` | Browser entry, web slot implementations, compatibility folders for old Desktop and old Mobile apps | Feature screens |
+| `fleet-web` | `@fleet-console/web` | Browser entry and web slot implementations | Feature screens |
 | `fleet-desktop` | `@dotobokuri/fleet-desktop` (unchanged) | Electron main process, the Desktop entry and slot implementations, Fleet Browser chrome in React, the bundled screen | Core implementation |
 | `fleet-mobile` | `@dotobokuri/fleet-mobile` (unchanged) | App shell and native modules, the Mobile entry and slot implementations, the bundled screen | Core implementation |
 | `fleet-console` | `@dotobokuri/fleet-console` (unchanged) | No source. Packs the core build and the web build under the existing published name | Source files |
@@ -109,7 +109,7 @@ Clarifications:
 
 ## 5. API contract version
 
-- The version is `major.minor`. The `1` in `/api/v1` is the major. v0 of this contract sets the first versioned API contract to **1.0**.
+- The server advertises its wire contract as `major.minor` at the stable discovery URL `/api/v1/contract`. Version **2.0** requires the chat-only `/api/v1/agent/ws`; version 1 peers used a different socket and must update rather than fall back. The existing HTTP namespace stays `/api/v1`.
 - Within a major the contract only grows. Removing a path or field, or changing its meaning, raises the major.
 - `GET /api/v1/contract` answers:
 
@@ -201,7 +201,7 @@ export interface ServerConnection {
    * A socket for the given purpose. Ticket issue and credentials belong to the connection. `fields` and what comes back
    * in `grant` are listed per kind in section 7.2. Rejects with a `SocketOpenError`.
    */
-  socket(kind: "terminal" | "chat", fields: Readonly<Record<string, string>>): Promise<OpenedSocket>;
+  socket(kind: "chat", fields: Readonly<Record<string, string>>): Promise<OpenedSocket>;
   /**
    * An address the document may open directly: `<img>` and media, and a download link (`<a download>`) where the runtime
    * saves downloads. A relay answers a download only as an attachment ([section 7](#7-transport-constants-shared-by-lanes), relay rule 6).
@@ -621,7 +621,7 @@ How a runtime reaches a server sits behind `ServerConnection` and belongs to tha
 | Web | Same origin as its server. One connection, `kind: "home"`. Browser cookies as today. |
 | Desktop document origin | `fleet-desktop://app` |
 | Desktop HTTP and SSE | Same-origin `/s/<connectionId>/api/v1/…`, relayed in the main process. A remote server is reached over Node TLS sockets that the relay opens per connection and checks against that connection's pinned fingerprint. Not Electron's `net` stack: Chromium decides a certificate per host, and in the Windows measurement that decision mixed ports and WSL servers on one host. The relay does not use the operating system's proxy settings. Home and WSL servers are on loopback and are reached over plain HTTP from the main process. Credentials live only in the main process. The management proof is attached only to the main process's own management calls, never to a relayed document request or a socket ticket request: the relay passes on from the document only allow-listed standard request headers and sets `Sec-Fetch-Site: same-origin` on every request it relays. |
-| Desktop terminal and chat sockets | Relayed by the main process, like HTTP and SSE: a remote socket is upgraded on the same per-connection fingerprint-pinned TLS socket. The document reaches only the app origin: a socket the document opened to a server itself would tell it that server's host and port. `SocketLike` is unchanged; how the relay carries frames to the document is internal to the desktop lane. |
+| Desktop chat sockets | Relayed by the main process, like HTTP and SSE: a remote socket is upgraded on the same per-connection fingerprint-pinned TLS socket. The document reaches only the app origin: a socket the document opened to a server itself would tell it that server's host and port. `SocketLike` is unchanged; how the relay carries frames to the document is internal to the desktop lane. |
 | Mobile | One app-owned local origin; `/s/<connectionId>/…` relayed by the native gateway (Android and iOS). The origin literal is internal to the mobile lane. |
 | `<connectionId>` | `ServerConnection.id`, issued by the runtime when the server is registered. A server never chooses its own routing key: the contract answer itself travels through the relay, a server that predates the contract endpoint has no `server.id` at all, and a self-declared key would let one server claim another's path. |
 
@@ -690,66 +690,44 @@ What a relay (Desktop main process, Mobile gateway) and a server say to each oth
 | 403 `{"error":"monitoring_read_only"}` to a write | A live `monitoring` session tried to write | Passes the answer on. Does not join again. | Unchanged |
 
 - Idle expiry closes that session's open transports and nothing more. While the pairing is alive the connection attaches again by itself, as in the first row.
-- **Only HTTP answers decide connection status.** The connection does not change its status on the SSE event `control:reclaimed`, and a relay does not either. A server writes that event when a pairing is revoked as well as when a session is disconnected, so it cannot tell `unauthorized` from `closed`; the HTTP answers above can. The event stays for old apps ([section 9](#9-old-app-compatibility)).
-- **How a socket ends.** When a session ends the server drops its terminal and chat sockets without a close frame; the client sees code 1006. After a drop the connection learns the reason from an HTTP request, by the table above.
+- **Only HTTP answers decide connection status.** The connection does not change its status on the SSE event `control:reclaimed`, and a relay does not either. A server writes that event when a pairing is revoked as well as when a session is disconnected, so it cannot tell `unauthorized` from `closed`; the HTTP answers above can.
+- **How a socket ends.** When a session ends the server drops its chat sockets without a close frame; the client sees code 1006. After a drop the connection learns the reason from an HTTP request, by the table above.
 - **The reason check is one request.** After a transport (SSE or socket) drops, the request that learns the reason is a single `GET /api/v1/contract`: `200` means reopen only the transport that dropped, `401` is read by the table above, `404` makes the connection `incompatible`. It is not used for periodic polling — every request that carries a session pushes that session's idle clock.
 - **Liveness on event streams.** Every SSE stream the screen reads — `/api/v1/objectives/events`, `/api/v1/agent/events` and any added later — sends `event: heartbeat` with `data: {}` every 30 seconds. A comment frame is not a liveness signal: it does not reach an `EventSource` listener, so a client cannot see it. The streams a Desktop shell reads, `/api/v1/desktop/**` and `/api/v1/browser/viewer/chrome/events`, keep their signals as they are ([section 9](#9-old-app-compatibility)).
 - A 1.0 server no longer sends `"reason":"superseded"`: another device attaching pushes nobody out.
 
-**Home server and sockets.** HTTP and SSE that the Desktop relay sends to the home server carry the home listener's origin as `Origin`; the server's loopback admission is unchanged. Terminal and chat sockets are opened by the relay, never by the document, and carry the target listener's own origin as `Origin` like the relay's HTTP requests; the server's socket Origin gate is not widened for any app origin. The management proof (the lock file's token as `Authorization: Bearer`) is used, as today, only on management paths.
+**Home server and sockets.** HTTP and SSE that the Desktop relay sends to the home server carry the home listener's origin as `Origin`; the server's loopback admission is unchanged. Chat sockets are opened by the relay, never by the document, and carry the target listener's own origin as `Origin` like the relay's HTTP requests; the server's socket Origin gate is not widened for any app origin. The management proof (the lock file's token as `Authorization: Bearer`) is used, as today, only on management paths.
 
 ### 7.2 Sockets: tickets, fields and refusals
 
-`socket(kind, fields)` becomes one ticket request and one socket. `fields` is the body of that kind's ticket request. Both kinds open `GET /api/v1/terminal/ws?ticket=<value>`; a ticket is good once, within ten seconds. A relay carries frames and does not interpret them.
+`socket(kind, fields)` becomes one ticket request and one socket. `fields` is the body of the ticket request. Chat sockets open `GET /api/v1/agent/ws?ticket=<value>`; a ticket is good once, within ten seconds. A relay carries frames and does not interpret them.
 
 | Kind | Ticket request | `fields` | Success answer |
 |---|---|---|---|
-| `terminal` | `POST /api/v1/standalone-cli/ticket` | `cli?` (today only `"claude"`, the default); `commodoreId?`, `theaterId?` (where to start the CLI; unused when it is already alive); `colorScheme?` (`"light"` or `"dark"`); `role?` (only `"viewer"` means anything) | `{ticket, ttlMs, role, generation?, cli, commodoreId, theaterId}`. The last three say where the CLI really is and may differ from the request. |
 | `chat` | `POST /api/v1/agent/ticket` | `objectiveId` (the relay adds `channel: "chat"`) | `{ticket, ttlMs, role: "control"}` |
-
-- `role` in the answer is the kind of socket, not who holds the input right: `viewer` is read-only for its whole life and is given only when asked for; `control` may type. A 1.0 server gives the kind that was asked for.
-- `generation` is new in 1.0, on terminal tickets only: a number that starts at the server's start time in milliseconds and grows by one for each PTY. It is present when the ticket attaches to a PTY that is already alive, so a screen that attaches again can tell a replay of the same PTY from a new one.
 
 Refusals of the ticket request, as `{"error": …}`:
 
 | Kind | Status | `error` | Meaning |
 |---|---|---|---|
-| terminal | 400 | `invalid_cli` | Unknown `cli` value |
-| terminal | 409 | `theater_required` | No CLI yet and no place given to start one |
-| terminal | 404 | `theater_not_found` | That place does not exist |
-| chat | 400, 404 | `terminal_session_not_found` | `objectiveId` missing, not a string, or unknown |
+| chat | 400, 404 | `chat_session_not_found` | `objectiveId` missing, not a string, or unknown |
 | chat | 409 | `objectiveRecord_busy` | That record is in transition |
 | chat | 409 | `chat_not_active` | That conversation is not open as chat |
 | chat | 404 | `unavailable` | The working folder cannot be confirmed |
-| both | 403 | `monitoring_read_only` | A ticket request is a write; a `monitoring` session cannot open either socket |
-| both | 401 | `unauthorized` | Handled by the connection as in section 7.1, not passed to the screen as a refusal |
-| both | 503 | `console_starting`, `archive_recovery_required` | The server is not ready; the connection treats it as unreachable |
+| chat | 403 | `monitoring_read_only` | A ticket request is a write; a `monitoring` session cannot open a socket |
+| chat | 401 | `unauthorized` | Handled by the connection as in section 7.1, not passed to the screen as a refusal |
+| chat | 503 | `console_starting`, `archive_recovery_required` | The server is not ready; the connection treats it as unreachable |
 
-After the ticket: a refused upgrade is a dropped connection with no answer. Once open, the server closes with `1013 terminal_unavailable` or `1013 chat_unavailable` (nothing to attach to), `4001 terminal_closed` (the PTY ended, or the session went away while the socket was being attached), `1008 terminal_buffer_overflow` (a `control` terminal socket sent more than 64 frames or more than 64 KiB while the server was still attaching it, that is while the session started and its replay was sent: the server discards the frames it had kept for that socket and closes it; the session is unaffected, and the client may reconnect) or `4003 session_ended` (chat). A socket whose session ended drops without a close frame, as section 7.1 says.
+After the ticket: a refused upgrade is a dropped connection with no answer. Once open, the server closes with `1013 chat_unavailable` (nothing to attach to) or `4003 session_ended` (chat). A socket whose session ended drops without a close frame, as section 7.1 says.
 
 ## 8. Concurrent access rules
 
 Fixed (Commodore decision, 2026-12-02, carrying D2 of objective `deca1451`). The core lane owns the server side, screen-web the screens.
 
 - Different devices attach at the same time. One device holds one session; its new session silently replaces its old one, and a join that carries its live session keeps that session ([section 7.1](#71-remote-attach-credentials-flow-and-signals)).
-- Each terminal has **one input right**. Pressing a key or "take input" on another screen moves it there; the rest watch. The terminal grid follows the screen holding the input right; watchers render that grid scaled or letterboxed and show where the input right is.
-- The input right moves **inside the socket, without closing it**. Text frames on a terminal socket, new in 1.0:
-
-  | Direction | Frame | Meaning |
-  |---|---|---|
-  | server → screen | `{"type":"input","held":boolean}` | Whether this socket holds the input right. Sent once after `replay_end` on every attach, then on every change. Always `false` on a `viewer` socket. |
-  | server → screen | `{"type":"grid","cols":number,"rows":number}` | The PTY grid now. Sent once after `replay_end`, then on every change. |
-  | screen → server | `{"type":"take_input"}` | The only thing that moves the input right. `control` sockets only. |
-  | screen → server | input bytes (binary frames, as today) | Delivered to the PTY only from the socket holding the input right. From any other socket the server drops them; they never move the right. |
-  | screen → server | `{"type":"resize","cols":…,"rows":…}`, `flow`, `ack` (as today) | Honoured only from the socket holding the input right; dropped from any other. A screen sends its size when it receives `held: true`. |
-
-  Input bytes cannot move the right because a terminal emulator sends the person's keystrokes and its own answers (cursor-position and device-attribute replies, focus and mouse reports) down the same channel: a watching screen would take the right merely by answering a TUI's query. So the screen does the telling apart. When the person really presses a key or pastes, the screen sends `take_input` first and then that input. While it does not hold the right it sends none of the terminal's own answers. The server handles the frames of one socket in the order they arrive and finishes moving the input right before it reads the next frame, so input bytes that follow `take_input` on the same socket are delivered to the PTY. The screen does not wait for `held: true` before it sends them. "Pressing a key on another screen moves it there" stays true for the person.
-
-  Attaching does not take the input right; a `control` socket that attaches while nobody holds it does. When the holder's socket drops, the right is free until a `control` socket sends `take_input`. The server-to-screen frames `replay_state` and `replay_end` are unchanged.
-- A 1.0 server no longer sends `4002 terminal_control_changed` or `4000 terminal_replaced`, and no longer demotes the local screen's terminal while a remote `full` session exists.
 - Chat sends stay open to every `full` session. The local screen is never curtained. `monitoring` stays read-only.
 - Unpairing, certificate rotation, idle expiry and restart still close that credential's open transports at once. Idle expiry only closes them: while the pairing is alive the shared connection attaches again by itself ([section 7.1](#71-remote-attach-credentials-flow-and-signals)). The Settings "disconnect" action stays.
-- Removed **from the new screen and the new shells** (what a server still answers for old shells is governed by [section 9](#9-old-app-compatibility), which wins where the two meet — `/api/v1/console-roster`, for instance, stays served while old Desktop and old Mobile apps call it): the single remote session and the `superseded` end reason; the console-wide control holder, the curtain, reclaiming control and the `reclaimed` end reason that reclaiming control produced (the `reclaimed` that the Settings "disconnect" action sends stays, with the meaning section 7.1 gives it); confining the window to one Console document as the way a server is chosen; the roster and sidebar relays and their pairing-only admission exception.
+- Removed: the single remote session and the `superseded` end reason; the console-wide control holder, the curtain, reclaiming control and the `reclaimed` end reason that reclaiming control produced (the `reclaimed` that the Settings "disconnect" action sends stays, with the meaning section 7.1 gives it); confining the window to one Console document as the way a server is chosen; the legacy `/api/v1/console-sidebar/*` relays and their pairing-only admission exception.
 - Kept: pairing by single-use access link; certificate fingerprint confirmation; the join failure budget; sensitive-data boundaries (provider session identities, raw transcripts and real paths stay out of screen DTOs).
 - Fleet Browser and Computer Use person/agent control is unchanged.
 
@@ -768,41 +746,15 @@ A packaged Desktop installs a newer Console release on every boot, while the she
 | Data directory `~/.fleet/console`, readable by the new core without a manual step | core |
 | A bundle the old shells' own Node can run: every Desktop from 0.1.0 to 0.49.2 embeds Node 22.23.1 on every platform, so the published `engines.node` stays satisfiable by 22.23.1 (today `>=20.19.0`, build target `node20`); raising it past 22.23.1 makes old shells reject the bundle. A check pins this. | core (packaging), integration (the check) |
 
-### Old shell meets new core
+### Retired legacy shell and REST compatibility
 
-The document a new core serves at `/console/` is the `fleet-web` build. When that document finds itself inside an old Desktop shell or an old Mobile app, it uses a **legacy slot implementation** from `fleet-web/src/compat/`:
+Legacy shell-document compatibility (`fleet-web/src/compat/desktop-legacy/`, `fleet-web/src/compat/mobile-legacy/`) and legacy Desktop/Mobile compatibility REST relays (`/api/v1/console-sidebar/*`, `/api/v1/desktop/handoff`, `/api/v1/browser/attach`, `/api/v1/browser/shortcuts`, and legacy compatibility projections) are retired. The `/console/` document serves the standard `fleet-web` build without legacy shell detection or fallback slots.
 
-- `fleet-web/src/compat/desktop-legacy/`: slot implementations that speak the old shell's seams — the `desktop-surface` navigation signals and shell state published through the server. Its popup layer is an element in the same document with a no-op `hold()`: since Desktop 0.33.0 the window is split into a Console view and a browser column side by side, nothing in a released shell reads the `data-covers-native-view` marker any more (no match in v1.324.0 or on `canary`), and a popup stays inside the Console view as it does today. No marker handling is added for shells older than 0.33.0.
-- `fleet-web/src/compat/mobile-legacy/`: the same for the old Mobile app's gateway and staged switch.
-- Detecting the old shell happens in the `fleet-web` entry (an entry may detect; the shared screen may not).
+What remains in force for current shells and always-latest Console installs:
 
-**Who the four points below are for:** Desktop 0.33.0 through 0.49.2 and the Mobile generations that match them. For anything older (shells back to 0.16.0 may still be in the field) the target is only booting to the main screen and the shell or app update prompt. Old Mobile apps 0.2.0 through 0.10.0 have no in-app update prompt of their own and send the fixed User-Agent `FleetMobile/0.1.0`, so for a Mobile app older than the floor the update prompt is a static banner drawn by the `compat/mobile-legacy` document. The app's version global exists from 0.4.0 on; when it is absent the document treats the app as the generation before that.
-
-What must work for a person on an old shell with a new core:
-
-1. Boot to the main screen of the home server, chat, terminal, objectives, settings.
-2. Fleet Browser working as it did before the transition: popups stay inside the Console view and the browser column sits beside it.
-3. **The shell-update prompt and install**, so the person can leave the old shell.
-4. Remote Console: attaching through the old shell's existing flow keeps working, or fails with a message that says to update the app. It never fails silently.
-
-What may be missing on an old shell: popups crossing page views, several servers at once and seamless switching, anything that needs the new slots.
-
-The core keeps the server endpoints an old shell calls until the compatibility folders are retired. The inventory was measured by the desktop lane from the released shell (`v1.324.0`, Desktop 0.49.2) and is kept in that lane's evidence as `surveys/old-shell-signals.md`; the whole list matches Desktop 0.42.0 through 0.49.2 (the eight calls only earlier shells made are already gone from `canary` and are not brought back), and the boot path and the shell-update way out are the same back to 0.13.0. What it comes down to:
-
-- **Boot:** the lock file an old shell reads (`console.lock` with `owner.kind: "desktop"` and protocol version 1), `GET /api/v1/health` (fallback `GET /health`) with the lock token, and `GET /console/` returning a document that finishes loading.
-- **Entry cover:** the document sets `data-fleet-console-ready` on `<html>` and shows a `[data-fleet-brand-mark]` element once fonts have loaded; without them the old shell waits two seconds before lifting its cover. This is the legacy web implementation's use of `shell.signalReady`.
-- **Before the document loads:** `GET /api/v1/desktop/theme`, `/desktop/update`, `/desktop/shell-update/command`, `/desktop/window/command` and `/desktop/browser` answer at once, never with silence, which costs the old shell a second each. All five stay supported (see Status and Fleet Browser below); none is answered with 404.
-- **Main screen and browser:** `PUT` and `GET /api/v1/desktop/shell` and the `desktop:shell` event on `/api/v1/objectives/events`. An old shell attached to a remote publishes when it arrives there, on the session it joined with; the document it then loads from that remote's `/console/` joins again when it opens, and that join keeps the session ([section 7.1](#71-remote-attach-credentials-flow-and-signals)), so the remote-control capability stays and `GET /api/v1/browser` keeps answering `surfaceMode: "remote"`. `PUT /api/v1/desktop/shell` is not used by old shells alone: the new Desktop shell publishes on it too, on every remote it attaches to at `full`, with the `browser-remote-control` capability for that session (a `monitoring` session is answered `403` and the shell does not retry). It stays when the compatibility folders are retired.
-- **Shell update, the way out of the old shell:** `PUT` and `GET /api/v1/desktop/shell-update`, the `desktop:shell-update` event, `POST` and `GET /api/v1/desktop/shell-update/command` and its `/events` stream.
-- **Switching hosts:** `POST /api/v1/desktop/window/command` with `console-ready` and the `desktop:window-command` event.
-- **Stop and restart:** `POST /api/v1/lifecycle/stop` with the lock token, answered `202`; the `stopRequest` and `lifecycleWire` fields of the health answer; `POST /api/v1/updates/apply` answering `202 {"status":"delegated"}` to a managed Console, with `GET /api/v1/desktop/update` and its `desktop:update` events carrying the request to the shell.
-- **Fleet Browser:** the engine relay between shell and server (`GET /api/v1/desktop/browser` and its `desktop:browser` events, `POST /api/v1/desktop/browser/relay`, `POST /api/v1/desktop/browser/frame`, the `x-fleet-browser-view` header on the event stream); the surface state the old screen and shell exchange (`browser:state` with its `surface` field, `POST /api/v1/browser/objectives/:id/surface`, `POST /api/v1/browser/attach` and the `browser:attach` event, the `toggle-browser-viewer` and `select-browser-space` window commands); the chrome's REST calls; the remote viewer (`GET /api/v1/browser`, `browser:availability`, `POST /api/v1/browser/shortcuts`); and the Computer Use relay. Section 6.4 rule 6 keeps all of this out of the new screen and runtimes.
-- **Remote attach and roster:** `GET`, `POST`, `PATCH` and `DELETE /api/v1/remote-hosts` and `POST /api/v1/remote-hosts/:id/probes`; `GET /api/v1/local-consoles`; `POST /api/v1/desktop/handoff`; `POST /api/v1/join` with the answers of section 7.1 (an old shell reads only that it is 2xx); `GET /api/v1/console-roster`; `GET` and `POST /api/v1/desktop/unified-sidebar`; the eighteen `/api/v1/console-sidebar/<operation>` relays with their pairing-only admission exception; `POST /api/v1/commodore/create` and `PUT /api/v1/avatars` as the shell calls them.
-- **Status:** `GET /api/v1/status` with `name`, `version`, `updateAvailable`, `latestVersion` and `shellUpdateRequired`; `GET /api/v1/desktop/theme` with its events and `PUT /api/v1/desktop/theme/overlay`.
-
-The path-by-path list — who calls each, which fields the shell reads, and what the person loses without it — is section 7 of the core lane's `measure/old-shell-requirements.md`.
-
-**When this goes away.** The sidebar relays and the roster read exist only for compatibility (`PUT /api/v1/desktop/shell` does not: the new shell uses it, see above). They are removed when the compatibility folders are retired, which is the same decision as no longer accepting Desktop 0.49.2 and earlier and Mobile 0.10.0 and earlier.
+- **Published dist shell protocol and Node floor:** `@dotobokuri/fleet-console` keeps its published `./desktop-protocol`, `./access-protocol`, and `./cli` entry points. `verify-desktop-protocol-compatibility.mjs` checks the exact runtime and declaration exports of `./desktop-protocol`; `pnpm check:old-shell-node-floor` keeps the Console runnable on Node 22.23.1.
+- **Current Desktop shell, lifecycle, Fleet Browser, and Computer Use channels:** `console.lock`, `GET /api/v1/health`, `GET /api/v1/status`, `POST /api/v1/lifecycle/stop`, `POST /api/v1/updates/apply`, `/api/v1/desktop/{shell,theme,update,shell-update,browser,unified-sidebar}`, `/api/v1/browser/*` current chrome/viewer routes, and `/api/v1/computer-use/*` stay supported for the current Desktop shell.
+- **Current remote pairing and roster:** `POST /api/v1/join`, `/api/v1/contract`, `/api/v1/remote-hosts`, `/api/v1/local-consoles`, `/api/v1/console-roster`, `/api/v1/access-links`, and paired-device management stay supported under the current session and pairing model ([section 7.1](#71-remote-attach-credentials-flow-and-signals)).
 
 A new shell that meets an old core (a remote server not yet updated) sees 404 on the contract endpoint and reports that one connection as `incompatible` ([section 5](#5-api-contract-version)).
 
@@ -870,14 +822,14 @@ Checked against `fa05e9bf9`, the final commit of the pull request. Every path an
 | [2. Packages](#2-packages) | `runtime/` holds the eight directories of the two tables. `runtime/fleet-console` holds no source: `package.json`, `README.md`, `AGENTS.md`, `postinstall.mjs`, `verify-desktop-protocol-compatibility.mjs` and changelog fragments. Browser entry: `runtime/fleet-web/` `index.html`, `vite.config.ts`, `public/`, `openui-devtools-stub.ts`, `src/main.tsx`. Screen assembly: `runtime/fleet-screen/core/client/src/app/mount-screen.tsx` (`mountScreen`). | Matches. **Fixed sentence:** the entry module is `fleet-web/src/main.tsx`; it was written as `core/client/src/app/main.tsx` still in `fleet-screen`. **Fixed sentence:** the eleven test files that used both sides were split. The violation table is the starting count and stays as it was. |
 | [3. Import rules](#3-import-rules) | `scripts/check-package-boundary.mjs` (R1–R6, the Desktop and Mobile side prefixes, declared exports), `scripts/package-boundary-allowlist.json` (`[]`), run on every pull request by `.github/workflows/core-boundary.yml`. Shared test data: `runtime/fleet-protocol/features/<feature>/shared/vectors/` and `…/shared/<area>/vectors/`. | Matches. **Fixed sentence:** the allow-list is empty in the final commit. `src/web/**` in `fleet-mobile` is a prefix the check keeps; no file is there now. |
 | [4. Ownership](#4-ownership) | The lane directories as listed; pack scripts `scripts/pack-fleet-console-{manifest,release}.mjs` and `scripts/check-dist-{node-protocol,package-surface,published-externals}.mjs`. | Matches. |
-| [5. API contract version](#5-api-contract-version) | `runtime/fleet-protocol/api/contract.ts` (`API_CONTRACT_MAJOR` 1, `API_CONTRACT_MINOR` 0, `API_CONTRACT_PATH`); answered in `runtime/fleet-core/core/host/bootstrap/server.ts`; read by `runtime/fleet-screen/connection/create-connection.ts` (`parseApiContractInfo`) and, before the screen loads, by `runtime/fleet-desktop/src/home-contract.ts`. | Matches. The packed build answers `{"contract":{"major":1,"minor":0},…,"capabilities":[]}`. |
+| [5. API contract version](#5-api-contract-version) | `runtime/fleet-protocol/api/contract.ts` (`API_CONTRACT_MAJOR` 2, `API_CONTRACT_MINOR` 0, `API_CONTRACT_PATH`); answered in `runtime/fleet-core/core/host/bootstrap/server.ts`; read by `runtime/fleet-screen/connection/create-connection.ts` (`parseApiContractInfo`) and, before the screen loads, by `runtime/fleet-desktop/src/home-contract.ts`. | The original 1.0 build and the current 2.0 build return their own major through the same discovery endpoint. |
 | [6. Slots](#6-slots), 6.1–6.6 | Slot types in `runtime/fleet-screen/slots/index.ts` (`ScreenSlots`, `ServerConnection`, `ConnectionSlot`, `ServerAddResult`, `ServerManagement`, `ShellSlot`, `WindowControls`, `TitleBar`, `SystemBars`, `DevicePreferences`, `DeviceStorage`, `BackNavigation`, `ManagedConsoleControls`, `PopupLayerSlot`, `PageSlot`, `FontSlot`, `UpdateSlot`). Shared connection behaviour: `runtime/fleet-screen/connection/`. Implementations: `runtime/fleet-web/src/web-slots.ts` and `web-connection.ts`; `runtime/fleet-desktop/screen/slots/`; `runtime/fleet-mobile/web/` (`mobile-runtime.ts`, `mobile-transport.ts`, `server-runtime.ts`). Popup layer: `runtime/fleet-screen/foundation/ui/popup-layer.tsx` (`PopupPortal`). | Matches: every code name in these sections is in the final tree. The cover marker of 6.3 rule 6 is gone from `fleet-screen`; only the boundary test still names it, as forbidden. |
 | [6.7 Theme tokens](#67-theme-tokens-for-runtime-owned-documents) | `@fleet-console/screen/theme.css`, exported as `./theme.css` → `runtime/fleet-screen/core/client/src/styles/theme.css`. | Matches. |
 | [7. Transport](#7-transport-constants-shared-by-lanes) | Request gate: `runtime/fleet-screen/core/client/src/runtime/request-gate.ts`. Desktop relay: `runtime/fleet-desktop/src/connection-relay.ts` (`RELAY_MAX_SOCKETS_PER_SERVER` 12) and `app-scheme.ts`. Mobile gateways: `runtime/fleet-mobile/modules/fleet-console-view/android/src/main/java/com/dotobokuri/fleet/mobile/AppGateway.kt` and `GatewaySupport.kt` beside it, `runtime/fleet-mobile/modules/fleet-console-view/ios/Core/AppGateway.swift` and `GatewayPolicy.swift` beside it. | Matches; rule 5 was brought to the request gate in v0.54. |
 | [7.1 Remote attach](#71-remote-attach-credentials-flow-and-signals) | `runtime/fleet-core/features/remote-access/host/pairing-routes.ts` and `auth.ts`; request admission in `server.ts`. | Matches; a join that carries its live session keeps it since v0.51. |
-| [7.2 Sockets](#72-sockets-tickets-fields-and-refusals) | Ticket routes and the socket in `runtime/fleet-core/core/host/transport/runtime-context.ts`; terminal sessions in `runtime/fleet-core/features/execution/host/terminal/session-manager.ts`; the screen side in `runtime/fleet-screen/connection/ticketed-socket.ts`. | Matches. |
-| [8. Concurrent access](#8-concurrent-access-rules) | `session-manager.ts`: one input right per terminal, moved only by a `take_input` frame inside the open socket. | Matches. |
-| [9. Old app compatibility](#9-old-app-compatibility) | Compatibility folders `runtime/fleet-web/src/compat/desktop-legacy/` and `mobile-legacy/`; endpoints for old shells in `runtime/fleet-core/core/host/shell/desktop-contract.ts` and `server.ts`; the Node floor check `scripts/check-old-shell-node-floor.mjs`; the export sets `runtime/fleet-console/verify-desktop-protocol-compatibility.mjs`. | Matches. **Fixed sentences:** the folders are under `fleet-web/src/compat/`, not `fleet-web/compat/`. |
+| [7.2 Sockets](#72-sockets-tickets-fields-and-refusals) | Chat ticket and WebSocket transport (`/api/v1/agent/ticket`, `/api/v1/agent/ws`) in `runtime/fleet-core/core/host/transport/runtime-context.ts` and `runtime/fleet-core/features/execution/host/agent/`; the screen side in `runtime/fleet-screen/connection/ticketed-socket.ts`; the Desktop relay in `runtime/fleet-desktop/src/connection-socket-relay.ts`. | Matches (terminal socket retired). |
+| [8. Concurrent access](#8-concurrent-access-rules) | Multi-device sessions and `full`/`monitoring` admission in `runtime/fleet-core/features/remote-access/host/` and `runtime/fleet-core/core/host/bootstrap/server.ts`. | Matches (terminal input-right rules retired). |
+| [9. Old app compatibility](#9-old-app-compatibility) | Node floor check `scripts/check-old-shell-node-floor.mjs`; published dist export sets `runtime/fleet-console/verify-desktop-protocol-compatibility.mjs`; current Desktop shell contract in `runtime/fleet-core/core/host/shell/desktop-contract.ts`. | Matches (legacy `fleet-web/src/compat/` folders and legacy REST relays retired). |
 | 1, 10, 11 | Goals, branches and hand-over, verification environments. | No code location. |
 
 ## Revision log

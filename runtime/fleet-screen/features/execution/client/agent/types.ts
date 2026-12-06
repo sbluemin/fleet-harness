@@ -32,7 +32,6 @@ export interface ObjectiveWorkspace {
 
 export interface SessionInfo {
   readonly sessionId: string;
-  readonly terminalSessionId: string;
   readonly cwdLabel: string;
   /** 실험 기능(Objective 위치 표시)이 켜진 동안만 온다. */
   readonly workspace?: ObjectiveWorkspace;
@@ -69,6 +68,6 @@ export interface AgentClientState {
   readonly agentClis: readonly AgentCliMetadata[];
   readonly sessions: Readonly<Record<string, SessionInfo>>;
   readonly sessionOrder: readonly string[];
-  readonly activeTerminalSessionId: string | null;
+  readonly activeSessionId: string | null;
   readonly turnState: Readonly<Record<string, TurnState>>;
 }

@@ -515,7 +515,7 @@ function toObjectiveSearchEntry(
     ...(commodoreAliasOf(objectiveRecord.commodoreId) ? { commodoreAlias: commodoreAliasOf(objectiveRecord.commodoreId)! } : {}),
     type: "agent",
     objectiveRecordName: objectiveRecord.title,
-    pluginId: "terminal",
+    pluginId: null,
     activity: resolveObjectiveActivity(objectiveRecord, objectiveRecordRuntime),
     launchProvider: launchProviderFromModelId(readSessionModel(objectiveRecord)),
     parentObjectiveId: objectiveRecord.parentObjectiveId,

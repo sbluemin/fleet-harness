@@ -9,8 +9,18 @@ import {
 } from "../../../browser/client/link-open-card.js";
 import { useOptionalScreenSlots } from "../../../../core/client/src/runtime/screen-context.js";
 import { getScreenSlots } from "../../../../core/client/src/runtime/screen-runtime.js";
-import { httpLinkHref } from "../terminal/shared/terminal-options.js";
 import { gestureFromEvent, openInDefaultOsBrowser, type OpenLinkGesture } from "@fleet-console/link/core";
+
+/** 열어도 되는 주소인가. http(s)만 통과하며, 통과한 값은 정규화된 href다. */
+function httpLinkHref(text: string): string | null {
+  try {
+    const url = new URL(text);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * 링크 하나, 두 브라우저 — CLI·채팅에서 주소를 누르면 어디서 열지 먼저 묻는다.

@@ -2,7 +2,7 @@ import path from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { createConsoleInstallerEnvironment, installConsole, reconcileConsoleInstallations, repairConsoleNativeExecutables, replaceLatest } from "../src/runtime/console-installer.js";
+import { createConsoleInstallerEnvironment, installConsole, reconcileConsoleInstallations, replaceLatest } from "../src/runtime/console-installer.js";
 import { resolveRuntimePaths } from "../src/runtime/runtime-paths.js";
 
 function release(version: string) {
@@ -15,8 +15,6 @@ function fileSystem(existing = new Set<string>()) {
   const stat = vi.fn(async (target: string) => { if (!existing.has(target) && !target.replaceAll("\\", "/").includes(".staging-test/")) throw missing(); });
   const rename = vi.fn(async (from: string, to: string) => { if (!existing.has(from) && !from.includes(".staging-test") && !from.endsWith(".package")) throw missing(); existing.delete(from); existing.add(to); });
   return {
-    accessExecutable: vi.fn(async () => undefined),
-    chmod: vi.fn(async () => undefined),
     mkdir: vi.fn(async () => undefined),
     readFile: vi.fn(async (target: string) => target.endsWith("package.json") ? JSON.stringify({ version: "1.2.3", engines: { node: ">=22.12.0" } }) : "1\n"),
     readdir: vi.fn(async (target: string) => target.endsWith(".package") ? ["package.json", "dist"] : []),
@@ -53,11 +51,8 @@ describe("console installer", () => {
     expect(fs.rm).toHaveBeenCalledWith(`${staging}.download`);
     expect(fs.rename).toHaveBeenCalledWith(path.join(staging, "node_modules", "@dotobokuri", "fleet-console"), `${staging}.package`);
     expect(fs.stat).toHaveBeenCalledWith(path.join(staging, "dist", "cli.mjs"));
-    expect(fs.stat).toHaveBeenCalledWith(path.join(staging, "node_modules", "node-pty"));
+    expect(fs.stat).toHaveBeenCalledWith(path.join(staging, "node_modules", "ws"));
     expect(fs.writeFile).toHaveBeenCalledWith(path.join(staging, ".fleet-console-resource-root"), "1\n");
-    const spawnHelper = path.join(staging, "node_modules", "node-pty", "prebuilds", "darwin-arm64", "spawn-helper");
-    expect(fs.chmod).toHaveBeenCalledWith(spawnHelper, 0o755);
-    expect(fs.accessExecutable).toHaveBeenCalledWith(spawnHelper);
   });
 
   it("rejects non-release versions, and experiment builds without an override, before downloading", async () => {
@@ -70,12 +65,6 @@ describe("console installer", () => {
     }
     expect(downloadTarball).not.toHaveBeenCalled();
     expect(run).not.toHaveBeenCalled();
-  });
-
-  it("fails closed when the repaired macOS spawn helper is still not executable", async () => {
-    const fs = fileSystem();
-    fs.accessExecutable.mockRejectedValueOnce(new Error("EACCES"));
-    await expect(repairConsoleNativeExecutables("/console/latest", "darwin", "arm64", fs)).rejects.toThrow("console_install_node_pty_spawn_helper_not_executable");
   });
 
   it("restores the previous latest installation when promotion fails", async () => {

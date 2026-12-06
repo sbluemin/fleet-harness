@@ -30,9 +30,6 @@ import { MongleAvatar } from "../components/mongle-avatar.js";
 import { openCommanderConversation } from "../commander-tab/commander-navigation.js";
 import { openCommanderRowGlyphTab } from "../commander-tab/commander-popups.js";
 import { selectBrowserSpaceForCommodore } from "../../../browser/client/browser-surface.js";
-import { useRemoteSidebarDirectory } from "./remote-sidebar-store.js";
-import { RemoteSidebarRow } from "./remote-sidebar-row.js";
-import type { SidebarRemotePage } from "@fleet-console/protocol/features/workspace/shared/sidebar-remote";
 import { useSideBarState } from "./objective-records-side-bar-store.js";
 import { useLongPress } from "../long-press.js";
 import { CommanderRosterRow, currentRightPanel } from "./console-roster.js";
@@ -158,7 +155,6 @@ export function UnifiedSidebarList({ consoles, list, unified, standingCommodores
   const slots = useOptionalScreenSlots();
   const homeStoreId = slots?.connections.home?.id ?? null;
   const storeById = useMemo(() => new Map(serverStores.map((store) => [store.id, store])), [serverStores]);
-  const remoteDirectory = useRemoteSidebarDirectory(consoles);
   const [drag, setDrag] = useState<UnifiedDragState | null>(null);
   const dragRef = useRef<UnifiedDragState | null>(null);
   const orderedKeysRef = useRef<readonly string[]>([]);
@@ -191,23 +187,8 @@ export function UnifiedSidebarList({ consoles, list, unified, standingCommodores
       rows.push({ consoleId: currentMachine.consoleId, commodoreId: commodore.commodoreId, name: commodore.alias ?? commodore.label,
         home: currentMachine.home, entryId: currentMachine.entryId, machineLabel: currentMachine.label, machineAddress: currentMachine.address, status: currentMachine.status });
     }
-    if (!isScreenMode) {
-      for (const machine of unified.machines) {
-        const entry = unifiedEntryForMachine(consoles.entries, machine);
-        const page = entry && remoteDirectory.get(entry.id);
-        if (!page) continue;
-        for (const commodore of page.commodores) {
-          const existing = rows.findIndex((row) => row.consoleId === machine.consoleId && row.commodoreId === commodore.id);
-          const row = { consoleId: machine.consoleId, commodoreId: commodore.id, name: commodore.name, home: machine.home,
-            entryId: machine.entryId, machineLabel: machine.label, machineAddress: machine.address, status: machine.status };
-          if (existing >= 0) rows[existing] = { ...rows[existing]!, ...row }; else rows.push(row);
-        }
-        // 완전한 페이지 목록이 온 뒤에만 삭제를 반영한다. 예전 명부의 40명 cap을 삭제로 해석하지 않는다.
-        for (let index = rows.length - 1; index >= 0; index--) if (rows[index]!.consoleId === machine.consoleId && !page.commodores.some((item) => item.id === rows[index]!.commodoreId)) rows.splice(index, 1);
-      }
-    }
     return rows;
-  }, [unified.rows, unified.machines, consoles.entries, standingCommodores, commodoresLoaded, remoteDirectory, isScreenMode, activeServerStore]);
+  }, [unified.rows, unified.machines, consoles.entries, standingCommodores, commodoresLoaded, isScreenMode, activeServerStore]);
   const byKey = useMemo(() => {
     const map = new Map<string, UnifiedSidebarRow>();
     for (const row of rows) map.set(unifiedRowKey(row), row);
@@ -333,7 +314,6 @@ export function UnifiedSidebarList({ consoles, list, unified, standingCommodores
     const target = drag?.sectionDrop?.targetId === key;
     const targetStore = isScreenMode && row.entryId ? (storeById.get(row.entryId) ?? null) : null;
     return <UnifiedCommodoreRow key={key} rowKey={key} row={row} consoles={consoles} list={list}
-      remotePage={isScreenMode ? null : (remoteDirectory.get(unifiedEntryForRow(consoles.entries, row)?.id ?? "") ?? null)}
       screenStore={targetStore}
       screenActive={isScreenMode && activeServerStore !== null && row.entryId === activeServerStore.id}
       compact={compact} standingHome={standingHome} unified={unified} owningCommodoreId={owningCommodoreId} onOpenHomeCommodore={onOpenHomeCommodore} standingMenu={standingMenu}
@@ -439,10 +419,9 @@ function UnifiedSection({ sectionId, name, collapsed, count, dropTarget, unified
 }
 
 /** 통합 배치의 사령관 행 — 집 행을 포함한 모든 행의 이름 바로 오른쪽에 머신 칩이 선다. 칩은 행 전환과 따로 머신 관리를 연다. */
-function UnifiedCommodoreRow({ rowKey, row, consoles, list, remotePage, screenStore, screenActive, compact, standingHome, unified, owningCommodoreId, onOpenHomeCommodore, standingMenu, dragging, dragOffsetY, dropBefore, dropAfter, onCancelPendingDrag, onPointerDragStart }: {
+function UnifiedCommodoreRow({ rowKey, row, consoles, list, screenStore, screenActive, compact, standingHome, unified, owningCommodoreId, onOpenHomeCommodore, standingMenu, dragging, dragOffsetY, dropBefore, dropAfter, onCancelPendingDrag, onPointerDragStart }: {
   readonly rowKey: string;
   readonly row: UnifiedSidebarRow;
-  readonly remotePage: SidebarRemotePage | null;
   readonly screenStore: ServerStore | null;
   readonly screenActive: boolean;
   readonly consoles: ConsoleSections;
@@ -567,16 +546,6 @@ function UnifiedCommodoreRow({ rowKey, row, consoles, list, remotePage, screenSt
       onPointerDragStart: (event) => onPointerDragStart(event, rowKey) })}
     {!compact ? standingMenu.renderCommanders(row) : null}
     {menu ? <UnifiedRowMenu anchor={menu} focusFirst={menuFocusFirst} opener={returnFocusRef.current} label={row.name} unified={unified} rowKey={rowKey} onClose={closeMenu} standingRow={standingRow} standingMenu={standingMenu} /> : null}
-    {renderMachineCard()}
-  </li>;
-
-  const remoteSummary = remotePage?.commodores.find((item) => item.id === row.commodoreId);
-  if (!homeHere && entry && remotePage && remoteSummary) return <li
-    className={`side-bar-theater-section${dropBefore ? " side-bar-theater-section--drop-before" : ""}${dropAfter ? " side-bar-theater-section--drop-after" : ""}${dim ? " is-unified-dim" : ""}`}
-    data-theater-id={rowKey} data-commodore-id={row.commodoreId}>
-    <RemoteSidebarRow row={row} console={entry.id} summary={remoteSummary} directory={remotePage} compact={compact}
-      frame={{ accessory: machineChip, dragging, dropTarget: dropBefore, dragOffsetY, menuTarget: false, onMenu: onCancelPendingDrag, onPointerDragStart: (event) => onPointerDragStart(event, rowKey) }}
-      onOpen={open} placement={(close) => <UnifiedPlacementMenu unified={unified} rowKey={rowKey} onClose={close} />} />
     {renderMachineCard()}
   </li>;
 

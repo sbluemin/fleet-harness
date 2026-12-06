@@ -13,7 +13,6 @@ import type { ClientSettingsCapability } from "../../../../features/settings/sha
 import type { ClientPreferencesCapability } from "../../../../features/settings/shared/client-ports.js";
 import type { ClientObjectiveRecordsCapability } from "../../../../features/execution/shared/client-contract.js";
 import type { ClientNotificationsCapability } from "../../../../features/execution/shared/notification-ports.js";
-import type { ClientTerminalCapability } from "../../../../features/execution/shared/client-contract.js";
 import type { ClientLifecycleCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import type { ClientNavigateCapability } from "../../../../features/workspace/shared/navigation.js";
@@ -25,7 +24,6 @@ export interface ConsoleClientCapabilities {
   readonly navigate: ClientNavigateCapability;
   readonly api: ClientApiCapability;
   readonly lifecycle: ClientLifecycleCapability;
-  readonly terminal: ClientTerminalCapability;
   readonly notifications: ClientNotificationsCapability;
   readonly objectiveRecords: ClientObjectiveRecordsCapability;
   readonly preferences: ClientPreferencesCapability;

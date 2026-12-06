@@ -7,7 +7,6 @@ import type { ClientSettingsCapability } from "../../settings/shared/client-port
 import type { ClientPreferencesCapability } from "../../settings/shared/client-ports.js";
 import type { ClientObjectiveRecordsCapability } from "../../execution/shared/client-contract.js";
 import type { ClientNotificationsCapability } from "../../execution/shared/notification-ports.js";
-import type { ClientTerminalCapability } from "../../execution/shared/client-contract.js";
 import type { ClientLifecycleCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import type { ReactNode } from "react";
@@ -65,7 +64,7 @@ export function PluginObjectiveRenderer({
   return render({
     objectiveId: objectiveRecord.id,
     theaterId: objectiveRecord.theaterId,
-    pluginId: "terminal",
+    pluginId: null,
     type: "agent",
     objectiveRecord,
     geometry,
@@ -76,7 +75,6 @@ export function PluginObjectiveRenderer({
     language,
     api: capabilities.api,
     lifecycle: capabilities.lifecycle,
-    terminal: capabilities.terminal,
     notifications: capabilities.notifications,
     objectiveRecords: capabilities.objectiveRecords,
     preferences: capabilities.preferences,
@@ -102,7 +100,6 @@ export function PluginObjectiveRenderer({
 export interface ObjectiveSurfaceDeps {
   readonly api: ClientApiCapability;
   readonly lifecycle: ClientLifecycleCapability;
-  readonly terminal: ClientTerminalCapability;
   readonly notifications: ClientNotificationsCapability;
   readonly objectiveRecords: ClientObjectiveRecordsCapability;
   readonly preferences: ClientPreferencesCapability;

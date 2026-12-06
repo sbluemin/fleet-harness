@@ -94,7 +94,6 @@ describe("startAgentConnection stream lifecycle", () => {
     // 2) Named SSE events update sessions/runtime and drop idle_prompt attention.
     const liveSession = {
       sessionId: "op-1",
-      terminalSessionId: "op-1",
       cwdLabel: "repo",
       status: "live",
       turnState: "running",
@@ -168,7 +167,6 @@ describe("startAgentConnection stream lifecycle", () => {
             return new Response(JSON.stringify({
               sessions: [{
                 sessionId,
-                terminalSessionId: sessionId,
                 cwdLabel: id,
                 status: "live",
                 turnState: "idle",
@@ -232,7 +230,7 @@ describe("startAgentConnection stream lifecycle", () => {
     await vi.waitFor(() => expect(getAgentState().connection).toBe("live"));
 
     serverB.conn.emitEvent("/api/v1/agent/events", "session:attention", JSON.stringify({
-      session: { sessionId: "op-beta", terminalSessionId: "op-beta", cwdLabel: "srv-b", status: "live", turnState: "running", createdAt: 200 },
+      session: { sessionId: "op-beta", cwdLabel: "srv-b", status: "live", turnState: "running", createdAt: 200 },
       reason: "permission_prompt",
     }));
     expect(states.get("op-beta")).toMatchObject({ lifecycle: "live", activity: "awaiting" });
@@ -249,7 +247,7 @@ describe("startAgentConnection stream lifecycle", () => {
     await vi.waitFor(() => expect(getAgentState().connection).toBe("live"));
 
     serverA.conn.emitEvent("/api/v1/agent/events", "session:attention", JSON.stringify({
-      session: { sessionId: "op-alpha", terminalSessionId: "op-alpha", cwdLabel: "srv-a", status: "live", turnState: "running", createdAt: 300 },
+      session: { sessionId: "op-alpha", cwdLabel: "srv-a", status: "live", turnState: "running", createdAt: 300 },
       reason: "permission_prompt",
     }));
     expect(states.get("op-alpha")).toMatchObject({ lifecycle: "live", activity: "awaiting" });

@@ -55,7 +55,6 @@
     "fflate": "0.8.2",
     "font-list": "^2.1.0",
     "koffi": "3.3.2",
-    "node-pty": "^1.0.0",
     "selfsigned": "^5.5.0",
     "tar": "7.5.22",
     "tldts": "7.0.30",

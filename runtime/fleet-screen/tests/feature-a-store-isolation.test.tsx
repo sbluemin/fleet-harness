@@ -52,14 +52,7 @@ import {
 import {
   getComposerDraft,
   installObjectiveViewState,
-  readTerminalViewPosition,
-  saveTerminalViewPosition,
 } from "../features/execution/client/objective-view-state.js";
-import {
-  getStandaloneCliState,
-  selectStandaloneCli,
-  toggleStandaloneCli,
-} from "../features/execution/client/standalone-cli/store.js";
 import {
   isFollowupOpen,
   readSelection,
@@ -122,7 +115,6 @@ import {
   setSideBarWidth,
   trackObjectiveActivityTransitions,
 } from "../features/workspace/client/sidebar/objective-records-side-bar-store.js";
-import "../features/workspace/client/sidebar/remote-sidebar-store.js";
 import "../features/workspace/client/sidebar/unified-sidebar.js";
 import { openTheaterInbox, readTheaterInbox } from "../features/workspace/client/theater-inbox/store.js";
 
@@ -138,7 +130,6 @@ const EXPECTED_FEATURE_A_RESET_KEYS = [
   "workspace:avatar-book",
   "workspace:conversation-slots",
   "workspace:mobile-context-rail",
-  "workspace:remote-sidebar",
 ] as const;
 
 const PROMOTED_RETAINED_KEYS = [
@@ -148,7 +139,6 @@ const PROMOTED_RETAINED_KEYS = [
   "execution:composer-inbox",
   "execution:group-drafts",
   "execution:marks",
-  "execution:standalone-cli",
   "execution:view-state",
   "objectives:followups",
   "objectives:state",
@@ -205,9 +195,6 @@ describe("feature-a store isolation across server switches (Batch 0)", () => {
       if (path === "/api/v1/avatars") {
         return new Response(JSON.stringify({ avatars: { "objective:obj-1": { base: 7, tone: "teal" } } }), { status: 200 });
       }
-      if (path === "/api/v1/standalone-cli/state") {
-        return new Response(JSON.stringify({ slots: { claude: { live: true, installed: true, commodoreId: "c-a", theaterId: "t-a" } } }), { status: 200 });
-      }
       return new Response(JSON.stringify({}), { status: 200 });
     });
     const serverB = createMockServer("srv-b");
@@ -217,7 +204,6 @@ describe("feature-a store isolation across server switches (Batch 0)", () => {
     // 1. Populate execution stores on Server A
     const draftA = getComposerDraft("obj-shared");
     draftA.setText("ALPHA_UNSENT_DRAFT");
-    saveTerminalViewPosition("obj-shared", { following: false, bottomDistance: 240 });
     fillGroupComposerDraft("obj-shared", "ALPHA_GROUP_DRAFT");
     pushComposerInbox("obj-shared", { files: [new File(["img"], "alpha.png", { type: "image/png" })] });
     hydrateSessions([{
@@ -239,7 +225,6 @@ describe("feature-a store isolation across server switches (Batch 0)", () => {
     const unframeLedger = frameCommanderLedger("obj-shared");
     recordObjectiveReveal({ objectiveId: "obj-shared", reason: "alpha-signal", at: 100 });
     demandGroupTimeline("obj-shared");
-    await toggleStandaloneCli({ commodoreId: "c-a", theaterId: "t-a" });
 
     // 2. Populate objectives, ai-gateway, quota stores on Server A
     const rosterPromise = loadModelRoster("launch");
@@ -314,10 +299,9 @@ describe("feature-a store isolation across server switches (Batch 0)", () => {
 
     // Execution stores are clean on Server B
     expect(getComposerDraft("obj-shared").read().text).toBe("");
-    expect(readTerminalViewPosition("obj-shared")).toBeUndefined();
     expect(drainComposerInbox("obj-shared")).toEqual([]);
     expect(getAgentState().sessions).toEqual({});
-    expect(getAgentState().activeTerminalSessionId).toBeNull();
+    expect(getAgentState().activeSessionId).toBeNull();
     expect(getSessionStep("sess-alpha")).toBeUndefined();
     expect(approvalOpen()).toBe(false);
     expect(getDepartureIds().size).toBe(0);
@@ -325,8 +309,6 @@ describe("feature-a store isolation across server switches (Batch 0)", () => {
     expect(getObjectiveStatusDetailSnapshot("obj-shared")).toEqual({ detail: null, activityChangedAt: null });
     expect(isCommanderLedgerChosen("obj-shared")).toBe(false);
     expect(getObjectiveReveal("obj-shared")).toBeNull();
-    expect(getStandaloneCliState().paletteOpen).toBe(false);
-    expect(getStandaloneCliState().activeCli).toBeNull();
 
     // Objectives & quota stores are clean on Server B
     expect(findAnyObjective("obj-shared")).toBeNull();
@@ -387,7 +369,6 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     const draftA = getComposerDraft("obj-shared");
     draftA.setText("ALPHA_UNSENT_DRAFT");
     draftA.quotes.add({ kind: "comment", excerpt: "alpha quote", source: { label: "alpha.ts:10" } });
-    saveTerminalViewPosition("obj-shared", { following: false, bottomDistance: 240 });
     fillGroupComposerDraft("obj-shared", "ALPHA_GROUP_DRAFT");
     pushComposerInbox("obj-shared", { files: [new File(["img"], "alpha.png", { type: "image/png" })] });
 
@@ -416,7 +397,6 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     expect(isConversationStageEmpty()).toBe(false);
     expect(getComposerDraft("obj-shared").read().text).toBe("");
     expect(getComposerDraft("obj-shared").quotes.read()).toEqual([]);
-    expect(readTerminalViewPosition("obj-shared")).toBeUndefined();
     expect(readGroupComposerDraftText("obj-shared")).toBe("");
     expect(drainComposerInbox("obj-shared")).toEqual([]);
 
@@ -424,7 +404,6 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     expect(openConversationSurface("commodore", { commodoreId: "comm-beta" })).toBe(true);
     getComposerDraft("obj-shared").setText("BETA_UNSENT_DRAFT");
     fillGroupComposerDraft("obj-shared", "BETA_GROUP_DRAFT");
-    saveTerminalViewPosition("obj-shared", { following: true, bottomDistance: 0 });
 
     // ── Switch Server B -> Server A: Server A state returns intact, zero Server B leak ──
     unbindServer();
@@ -440,7 +419,6 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     });
     expect(getComposerDraft("obj-shared").read().text).toBe("ALPHA_UNSENT_DRAFT");
     expect(getComposerDraft("obj-shared").quotes.read().map((q) => q.excerpt)).toEqual(["alpha quote"]);
-    expect(readTerminalViewPosition("obj-shared")).toEqual({ following: false, bottomDistance: 240 });
     expect(readGroupComposerDraftText("obj-shared")).toBe("ALPHA_GROUP_DRAFT");
     const drainedA = drainComposerInbox("obj-shared");
     expect(drainedA).toHaveLength(1);
@@ -697,7 +675,6 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     } as ObjectiveRecord);
     const liveSession = (id: string) => ({
       sessionId: id,
-      terminalSessionId: id,
       cwdLabel: "repo",
       status: "live" as const,
       turnState: "running" as const,
@@ -761,14 +738,13 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     await vi.waitFor(() => expect(connA.sockets).toHaveLength(2));
   });
 
-  it("retains execution:agent sessions, steps, and activeTerminalSessionId per server across A -> B -> A", () => {
+  it("retains execution:agent sessions, steps, and activeSessionId per server across A -> B -> A", () => {
     const serverA = createMockServer("srv-a");
     const serverB = createMockServer("srv-b");
 
     unbindServer = bindActiveServerForTest(serverA);
     hydrateSessions([{
       sessionId: "sess-shared",
-      terminalSessionId: "sess-shared",
       cwdLabel: "alpha-repo",
       status: "live",
       createdAt: 100,
@@ -782,47 +758,41 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     unbindServer = bindActiveServerForTest(serverB);
     resetUnmigratedStoresForConnectionSwitch();
     expect(getAgentState().sessions).toEqual({});
-    expect(getAgentState().activeTerminalSessionId).toBeNull();
+    expect(getAgentState().activeSessionId).toBeNull();
     expect(getSessionStep("sess-shared")).toBeUndefined();
 
     // Populate independent Server B session
     hydrateSessions([{
       sessionId: "sess-shared",
-      terminalSessionId: "sess-shared",
       cwdLabel: "beta-repo",
       status: "live",
       createdAt: 200,
       turnState: "idle",
       step: { kind: "tool", label: "write_file" },
     } as never]);
-    selectSession("sess-beta-term");
+    selectSession("sess-beta");
 
-    // Switch B -> A: Server A's sessions, steps, and activeTerminalSessionId are intact!
+    // Switch B -> A: Server A's sessions, steps, and activeSessionId are intact!
     unbindServer();
     unbindServer = bindActiveServerForTest(serverA);
     resetUnmigratedStoresForConnectionSwitch();
     expect(getAgentState().sessions["sess-shared"]?.cwdLabel).toBe("alpha-repo");
-    expect(getAgentState().activeTerminalSessionId).toBe("sess-shared");
+    expect(getAgentState().activeSessionId).toBe("sess-shared");
     expect(getSessionStep("sess-shared")).toEqual({ kind: "tool", label: "read_file" });
 
     // Switch A -> B: Server B's own state is intact too!
     unbindServer();
     unbindServer = bindActiveServerForTest(serverB);
     expect(getAgentState().sessions["sess-shared"]?.cwdLabel).toBe("beta-repo");
-    expect(getAgentState().activeTerminalSessionId).toBe("sess-beta-term");
+    expect(getAgentState().activeSessionId).toBe("sess-beta");
     expect(getSessionStep("sess-shared")).toEqual({ kind: "tool", label: "write_file" });
   });
 
-  it("retains Batch 3b stores (approvals, objective-marks, standalone-cli, commander-ledger) per server across A -> B -> A while closing transient chrome", async () => {
+  it("retains Batch 3b stores (approvals, objective-marks, commander-ledger) per server across A -> B -> A while closing transient chrome", async () => {
     const serverA = createMockServer("srv-a", (path) => {
       if (path === "/api/v1/approvals/list") {
         return new Response(JSON.stringify({
           requests: [{ id: "appr-a1", type: "tool", status: "pending", createdAt: 100, payload: {} }],
-        }), { status: 200, headers: { "content-type": "application/json" } });
-      }
-      if (path === "/api/v1/standalone-cli/state") {
-        return new Response(JSON.stringify({
-          slots: { claude: { live: true, installed: true, commodoreId: "c-a", theaterId: "t-a" } },
         }), { status: 200, headers: { "content-type": "application/json" } });
       }
       return new Response(JSON.stringify({}), { status: 200 });
@@ -831,11 +801,6 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
       if (path === "/api/v1/approvals/list") {
         return new Response(JSON.stringify({
           requests: [{ id: "appr-b1", type: "tool", status: "pending", createdAt: 200, payload: {} }],
-        }), { status: 200, headers: { "content-type": "application/json" } });
-      }
-      if (path === "/api/v1/standalone-cli/state") {
-        return new Response(JSON.stringify({
-          slots: { claude: { live: false, installed: true, commodoreId: null, theaterId: null } },
         }), { status: 200, headers: { "content-type": "application/json" } });
       }
       return new Response(JSON.stringify({}), { status: 200 });
@@ -852,14 +817,6 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     markIdleArrival("obj-shared");
     setObjectiveStatusDetail("obj-shared", "Alpha running");
 
-    await toggleStandaloneCli({ commodoreId: "c-a", theaterId: "t-a" });
-    expect(getStandaloneCliState().paletteOpen).toBe(true);
-    await selectStandaloneCli("claude");
-    expect(getStandaloneCliState().slots.claude.placement).toEqual({ commodoreId: "c-a", theaterId: "t-a" });
-    await toggleStandaloneCli({ commodoreId: "c-a", theaterId: "t-a" }); // hide terminal
-    await toggleStandaloneCli({ commodoreId: "c-a", theaterId: "t-a" }); // open palette transiently
-    expect(getStandaloneCliState().paletteOpen).toBe(true);
-
     setCommanderLedger("obj-shared", true);
     const unframeA = frameCommanderLedger("obj-shared");
     cleanups.push(unframeA);
@@ -874,8 +831,6 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     expect(getDepartureIds().size).toBe(0);
     expect(getIdleArrivalIds().size).toBe(0);
     expect(getObjectiveStatusDetailSnapshot("obj-shared")).toEqual({ detail: null, activityChangedAt: null });
-    expect(getStandaloneCliState().paletteOpen).toBe(false);
-    expect(getStandaloneCliState().slots.claude.placement).toBeNull();
     expect(isCommanderLedgerChosen("obj-shared")).toBe(false);
 
     // ── Switch B -> A: Server A state preserved intact, transient popovers closed ──
@@ -888,8 +843,6 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     expect(getDepartureIds().has("obj-shared")).toBe(true);
     expect(getIdleArrivalIds().has("obj-shared")).toBe(true);
     expect(getObjectiveStatusDetailSnapshot("obj-shared").detail).toBe("Alpha running");
-    expect(getStandaloneCliState().paletteOpen).toBe(false);
-    expect(getStandaloneCliState().slots.claude.placement).toEqual({ commodoreId: "c-a", theaterId: "t-a" });
     expect(isCommanderLedgerChosen("obj-shared")).toBe(true);
   });
 

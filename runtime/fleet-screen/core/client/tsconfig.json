@@ -21,18 +21,6 @@
     ],
     "baseUrl": "../..",
     "paths": {
-      "@xterm/addon-fit": [
-        "node_modules/@xterm/addon-fit"
-      ],
-      "@xterm/addon-unicode11": [
-        "node_modules/@xterm/addon-unicode11"
-      ],
-      "@xterm/addon-webgl": [
-        "node_modules/@xterm/addon-webgl"
-      ],
-      "@xterm/xterm": [
-        "node_modules/@xterm/xterm"
-      ],
       "react": [
         "node_modules/@types/react/index.d.ts"
       ],

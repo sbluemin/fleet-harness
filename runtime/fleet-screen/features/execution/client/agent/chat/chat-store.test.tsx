@@ -16,7 +16,7 @@ import {
 import { createServerStore, type ServerStore } from "../../../../../core/client/src/runtime/server-store.js";
 import { createSocketOpenError } from "../../../../../connection/index.js";
 
-import { connectTerminalSettings } from "../../terminal/shared/terminal-preferences.js";
+import { connectChatSettings } from "../chat-preferences.js";
 import { useAgentChatStream, type AgentChatViewState } from "./chat-store.js";
 import { splitAgentChatTurn, type AgentChatStreamEvent, type AgentChatTurn } from "./chat-events.js";
 import { AgentChatView } from "./chat-view.js";
@@ -35,7 +35,7 @@ import {
   useConversationPreviews,
   useGroupTimeline,
 } from "./group-timeline-store.js";
-import { disposeObjectiveViewState, getComposerDraft, installObjectiveViewState, readTerminalViewPosition, saveTerminalViewPosition } from "../../objective-view-state.js";
+import { disposeObjectiveViewState, getComposerDraft, installObjectiveViewState } from "../../objective-view-state.js";
 import type { ClientConsoleStateCapability } from "../../../../workspace/shared/console-state.js";
 
 let root: Root | null = null;
@@ -46,7 +46,7 @@ let fakeConnection!: FakeServerConnection;
 let fakeServer!: ServerStore;
 let unbindServer: (() => void) | null = null;
 let monitoringNotices: Array<{ readonly connectionId: string; readonly path: string }> = [];
-let nextSocketHandler: ((kind: "terminal" | "chat", fields: Readonly<Record<string, string>>) => FakeOpenedSocket | Promise<FakeOpenedSocket>) | null = null;
+let nextSocketHandler: ((kind: "chat", fields: Readonly<Record<string, string>>) => FakeOpenedSocket | Promise<FakeOpenedSocket>) | null = null;
 
 function Probe({ objectiveId, live }: { readonly objectiveId: string; readonly live: boolean }) {
   latest = useAgentChatStream(objectiveId, live);
@@ -169,8 +169,6 @@ describe("Objective composer lifetime", () => {
     ids = [];
     changed();
     expect(revoke).toHaveBeenCalledWith("blob:owned-draft");
-    saveTerminalViewPosition("op-upload-lifetime", { following: false, bottomDistance: 20 });
-    expect(readTerminalViewPosition("op-upload-lifetime")).toBeUndefined();
     finish(new Response(JSON.stringify({ id: "late-attachment" }), { status: 200, headers: { "content-type": "application/json" } }));
     await vi.waitFor(() => {
       expect(onRequest).toHaveBeenCalledWith("/api/v1/agent/attachments/late-attachment", expect.objectContaining({ method: "DELETE" }));
@@ -439,7 +437,7 @@ describe("AgentChatView history auto-fold", () => {
 
     // 서버 설정에 저장된 꺼짐이 하이드레이트로 돌아오면 열린 패널이 곧바로 펼치고, 새 턴에도 접지 않는다.
     let stored: Record<string, unknown> = { chatReadingWidth: "wide", chatHistoryAutoFold: false };
-    connectTerminalSettings({
+    connectChatSettings({
       read: async () => stored,
       write: async (value) => { stored = value; },
     });
@@ -469,7 +467,7 @@ it("keeps independent group journals alive across view closure, merges only conf
   const board = { objectiveId: "root", members: [{ kind: "member" as const, objectiveId: "member", name: "Verifier", mark: { number: 1, tone: "teal" } }], events: [], decision: null };
   const clusters = [{ id: "objective", theaterId: "theater", title: "Objective", root: "root", members: [], conversation: board }];
   const clusterSource: ObjectiveClusterSource = { get: () => clusters, subscribe: () => () => {} };
-  const session = (id: string) => ({ sessionId: id, terminalSessionId: id, cwdLabel: "fixture", status: "live" as const, turnState: "running" as const, chatActive: true, createdAt: 1, resumeAvailable: true });
+  const session = (id: string) => ({ sessionId: id, cwdLabel: "fixture", status: "live" as const, turnState: "running" as const, chatActive: true, createdAt: 1, resumeAvailable: true });
   setState({ objectiveRecords: [{ id: "root", commodoreId: "c1", theaterId: "theater", title: "Commander",
     ts: { createdAt: 1, updatedAt: 1 }, sessions: [{ id: "member", ts: { createdAt: 2, updatedAt: 2 } },
       { id: "archived", ts: { createdAt: 3, updatedAt: 3 } }, { id: "waking", ts: { createdAt: 4, updatedAt: 4 } }] }],
@@ -582,8 +580,8 @@ it("keeps group timeline sockets and dormant history closed until the conversati
     objectiveRecordRuntime: { root: { lifecycle: "live", activity: "running" }, archived: { lifecycle: "dormant" }, unviewed: { lifecycle: "live", activity: "idle" } } });
   setObjectiveRuntime("root", { lifecycle: "live", activity: "running" });
   setObjectiveRuntime("archived", { lifecycle: "dormant" });
-  const session = { sessionId: "root", terminalSessionId: "root", cwdLabel: "fixture", status: "live" as const, turnState: "running" as const, chatActive: true, createdAt: 1, resumeAvailable: true };
-  setAgentState({ sessions: { root: session, archived: { ...session, sessionId: "archived", terminalSessionId: "archived", status: "dormant" as const, chatActive: false }, unviewed: { ...session, sessionId: "unviewed", terminalSessionId: "unviewed" } } });
+  const session = { sessionId: "root", cwdLabel: "fixture", status: "live" as const, turnState: "running" as const, chatActive: true, createdAt: 1, resumeAvailable: true };
+  setAgentState({ sessions: { root: session, archived: { ...session, sessionId: "archived", status: "dormant" as const, chatActive: false }, unviewed: { ...session, sessionId: "unviewed" } } });
   const historyRequests: string[] = [];
   bindFakeServer(async (path) => {
     historyRequests.push(path);
@@ -644,7 +642,7 @@ it("closes inactive group sockets after grace, trims journal to tail preview, re
   const board = { objectiveId: "root-idle", members: [], events: [], decision: null };
   const clusters = [{ id: "objective", theaterId: "theater", title: "Objective", root: "root-idle", members: [], conversation: board }];
   const clusterSource: ObjectiveClusterSource = { get: () => clusters, subscribe: () => () => {} };
-  const session = { sessionId: "root-idle", terminalSessionId: "root-idle", cwdLabel: "fixture", status: "live" as const, turnState: "running" as const, chatActive: true, createdAt: 1, resumeAvailable: true };
+  const session = { sessionId: "root-idle", cwdLabel: "fixture", status: "live" as const, turnState: "running" as const, chatActive: true, createdAt: 1, resumeAvailable: true };
   setState({
     objectiveRecords: [{ id: "root-idle", commodoreId: "c1", theaterId: "theater", title: "IdleRoot", ts: { createdAt: 1, updatedAt: 1 }, sessions: [] }],
     objectiveRecordRuntime: { "root-idle": { lifecycle: "live", activity: "idle" } },

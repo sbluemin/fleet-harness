@@ -861,7 +861,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(resetErrors.every((err) => isNoActiveConnectionError(err))).toBe(true);
 
       // Verify MobileHome (.mobile-home-console) and MobileSettingsPage (.mobile-console-card) both expose
-      // [data-mobile-console-switcher] for compat/mobile-legacy and open ConsoleSheet when clicked
+      // [data-mobile-console-switcher] and open ConsoleSheet when clicked
       const homePill = root.querySelector<HTMLButtonElement>(".mobile-home-console[data-mobile-console-switcher]");
       expect(homePill).not.toBeNull();
       act(() => { homePill!.click(); });

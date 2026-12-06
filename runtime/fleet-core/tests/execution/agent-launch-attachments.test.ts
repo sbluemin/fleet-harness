@@ -22,8 +22,7 @@ import {
   resolveLaunchAttachmentNamespaceRoot,
   sniffLaunchAttachmentImage,
 } from "../../features/execution/host/agent/launch-attachments.js";
-import type { TerminalRuntime } from "../../features/execution/host/terminal/index.js";
-import { createPluginTerminalTicketRegistry } from "../../features/execution/host/terminal/tickets.js";
+import { createChatTicketRegistry, type AgentChatTransport } from "../../features/execution/host/agent/chat-transport.js";
 
 type TestRequest = http.IncomingMessage & { __body?: Record<string, unknown> };
 
@@ -137,36 +136,11 @@ async function createHarness(options: { readonly attachError?: Error } = {}) {
   const liveSessions = new Set<string>();
   const lifecycleCleanups: Array<() => void | Promise<void>> = [];
   let route: RouteHandler | undefined;
-  let attachError = options.attachError;
-  const tickets = createPluginTerminalTicketRegistry();
-  const attach = vi.fn<TerminalRuntime["attach"]>(async () => {
-    if (attachError) throw attachError;
-  });
-  const terminalRuntime: TerminalRuntime = {
+  const tickets = createChatTicketRegistry();
+  const chatTransport: AgentChatTransport = {
     handleUpgrade: () => false,
     issueTicket: (context) => tickets.issue(context),
     invalidateTicketsForSession: (sessionId) => tickets.invalidateForSession(sessionId),
-    canAttach: () => true,
-    attach,
-    write: (_objectiveId, data) => {
-      writes.push(data);
-      return true;
-    },
-    terminate: () => true,
-    terminateAndWait: async () => true,
-    awaitWriterExit: async () => true,
-    getMessagePolicy: () => ({}),
-    getRenameCommand: () => undefined,
-    getSessionLastActivityAt: (objectiveId) => (liveSessions.has(objectiveId) ? 5 : null),
-    isLive: () => false,
-    getSessionGeneration: () => null,
-    getForegroundProcess: () => null,
-    getShellLineState: () => null,
-    onCwd: () => () => undefined,
-    resolveSessionIdentity: async () => null,
-    onExit: () => () => {},
-    onTitle: () => () => {},
-    registerLaunchResolver: () => () => {},
     bindChatAttach: () => () => {},
     stop: async () => {},
   };
@@ -181,7 +155,7 @@ async function createHarness(options: { readonly attachError?: Error } = {}) {
     agentOptions: agentOptionsStub,
     spawnAgentProcess: () => { throw new Error("unexpected agent CLI spawn"); },
     basePath: "/api/v1",
-    wsBasePath: "/api/v1/terminal/ws",
+    wsBasePath: "/api/v1/agent/ws",
     registerRouter: (_path: string, handler: RouteHandler) => { route = handler; },
     registerWsHandler: () => {},
     host: {
@@ -284,7 +258,7 @@ ts: { createdAt, updatedAt: createdAt }};
       dispose: async () => {},
     };
   };
-  await registerAgentRoutes(ctx, terminalRuntime, {
+  await registerAgentRoutes(ctx, chatTransport, {
     agentOptionsService: agentOptionsStub,
   });
   cleanups.push(async () => {
@@ -301,7 +275,6 @@ ts: { createdAt, updatedAt: createdAt }};
   }
 
   return {
-    attach,
     objectiveRecords,
     responses,
     writes,

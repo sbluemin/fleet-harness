@@ -139,18 +139,13 @@ export function sanitizeObjectiveRecord(value: unknown): ObjectiveRecord | null 
   const id = readNonEmptyString(value.id);
   const theaterId = readNonEmptyString(value.theaterId);
   const type = readNonEmptyString(value.type);
-  const pluginId = remapTerminalPluginId(readNonEmptyString(value.pluginId));
+  const pluginId = readNonEmptyString(value.pluginId);
   const title = readNonEmptyString(value.title);
   const ts = sanitizeObjectiveTimestamps(value.ts);
   if (!id || !theaterId || !title || !ts) return null;
-  // Shell은 콘솔 전역 확대 표면으로 옮겨 갔고 더 이상 Objective이 아니다. 예전 상태 파일이
-  // 실어 온 Shell 노드는 그릴 종류가 없으므로 복원하지 않고 흘려보낸다 — 남겨 두면 캔버스에
-  // 렌더러 없는 패널로 서고, 사용자는 그것을 고장으로 읽는다.
-  //
-  // 종류 이름은 플러그인마다 독립이므로 plugin까지 함께 본다. `type`만 보면 "shell"이라는
-  // 흔한 이름을 쓴 남의 플러그인의 Objective이 재시작마다 조용히 지워진다. 예전 `shell`
-  // 플러그인 id는 remapTerminalPluginId가 이미 terminal로 옮겨 주므로 옛 상태도 걸린다.
-  if (type === "shell" && pluginId === "terminal") return null;
+  // 퇴역한 내장 Shell 목표(`terminal`·`shell`·`agent`)는 더 이상 그릴 표면이 없으므로 복원하지 않고
+  // 흘려보낸다. 다른 플러그인의 `shell` 종류나 기존 채팅·대화/아카이브 레코드는 그대로 보존한다.
+  if (type === "shell" && (pluginId === "terminal" || pluginId === "shell" || pluginId === "agent")) return null;
   const order = readNonNegativeInteger(value.order);
   const childRows = value.sessions ?? value.childSessions;
   const sessions = Array.isArray(childRows) ? childRows.flatMap((entry) => {
@@ -207,10 +202,6 @@ function readOptionalString(value: unknown): string | undefined {
 
 function readRecord(value: unknown): Record<string, unknown> {
   return isRecord(value) ? value : {};
-}
-
-function remapTerminalPluginId(pluginId: string | null): string | null {
-  return pluginId === "agent" || pluginId === "shell" ? "terminal" : pluginId;
 }
 
 function readFiniteNumber(value: unknown): number | null {

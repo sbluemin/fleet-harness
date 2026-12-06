@@ -2057,8 +2057,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       ? Array.from(stageEl.children).filter(
           (child): child is HTMLElement =>
             child instanceof HTMLElement
-            && (!rootEl || !child.contains(rootEl))
-            && !child.classList.contains("standalone-cli-layer"),
+            && (!rootEl || !child.contains(rootEl)),
         )
       : [];
     const shellTargets = Array.from(

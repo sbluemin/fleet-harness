@@ -19,8 +19,8 @@ import { ENABLED_MENU_ITEM_SELECTOR } from "../../../../../core/client/src/chrom
 import { getT } from "../i18n/index.js";
 import { MobileGlyph, useMobileSurface } from "../mobile-surface.js";
 import type { TerminalMessageKey } from "../i18n/index.js";
-import { CHAT_READING_WIDTHS, nextChatReadingWidth, setChatHistoryAutoFold, setChatReadingWidth, useChatHistoryAutoFold, useChatReadingWidth } from "../../terminal/shared/terminal-preferences.js";
-import type { ChatReadingWidth } from "../../terminal/shared/terminal-preferences.js";
+import { CHAT_READING_WIDTHS, nextChatReadingWidth, setChatHistoryAutoFold, setChatReadingWidth, useChatHistoryAutoFold, useChatReadingWidth } from "../chat-preferences.js";
+import type { ChatReadingWidth } from "../chat-preferences.js";
 import type { AgentChatCatalog, AgentChatQueueEntry } from "./chat-events.js";
 import { ChatComposerDeck, renderComposerSpans } from "./composer-deck-view.js";
 import { applyDeckPick, buildDeckSections, flattenDeckRows, readConsoleCommand, readDeckToken, readResolvedTokenRanges } from "./composer-deck.js";

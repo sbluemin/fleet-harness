@@ -36,7 +36,7 @@ afterEach(() => {
 });
 
 describe("Claude Code Codex compact probe", () => {
-  it("shows help before loading dist, credentials, node-pty, or network code", () => {
+  it("shows help before loading dist, credentials, or network code", () => {
     const fixture = copyScriptWithoutDist();
     const result = runScript(fixture.scriptPath, "--help");
 

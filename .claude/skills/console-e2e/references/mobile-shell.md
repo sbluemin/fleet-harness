@@ -160,7 +160,7 @@ After the app is paired, the conversation list is not the group composer. Open t
 
 `XCUIApplication(bundleIdentifier:).activate()` does not relaunch the app: a screen an earlier test left open stays open. Confirm the intended conversation is open rather than treating activation as navigation.
 
-The group composer's text view is labeled `Group conversation message`; its placeholder depends on the current recipient and board state (`group-composer.tsx`). A notice `Can't read <member> — there is no saved record, or the session runs in a terminal.` is expected when the fixture member has no saved transcript; it is not a failed composer. Native behavior still needs its own simulator run; a browser mobile-layout check is not that evidence.
+The group composer's text view is labeled `Group conversation message`; its placeholder depends on the current recipient and board state (`group-composer.tsx`). A notice indicating there is no saved record is expected when the fixture member has no saved transcript; it is not a failed composer. Native behavior still needs its own simulator run; a browser mobile-layout check is not that evidence.
 
 
 ### Simulator language

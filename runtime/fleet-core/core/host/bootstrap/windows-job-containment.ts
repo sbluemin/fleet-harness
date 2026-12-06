@@ -244,8 +244,8 @@ function readKoffiVersion(requireKoffi: NodeRequire): string {
 }
 
 /**
- * createRequire base for the Console package. The bundle lives in `dist/`, and koffi is a dependency of that package,
- * external the way node-pty is. Walks up from this file; `FLEET_CONSOLE_PACKAGE_ROOT` wins when the host has set it.
+ * createRequire base for the Console package. The bundle lives in `dist/`, and koffi is a runtime external dependency
+ * of that package. Walks up from this file; `FLEET_CONSOLE_PACKAGE_ROOT` wins when the host has set it.
  */
 function resolveConsolePackageBase(moduleUrl: string): string {
   const explicit = process.env.FLEET_CONSOLE_PACKAGE_ROOT;

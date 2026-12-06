@@ -2,7 +2,7 @@ import type http from "node:http";
 
 import { startSseKeepaliveLifecycle } from "../../../../core/host/transport/http-infra.js";
 import type { createConsoleObservabilityStore } from "./observability-store.js";
-import type { AgentObservedEvent, AgentSessionAttentionEvent, AgentSessionUpdatedEvent } from "./types.js";
+import type { AgentSessionAttentionEvent, AgentSessionUpdatedEvent } from "./types.js";
 
 /**
  * Agent 세션 SSE — 세션 갱신과 입력 대기 신호만 나른다.
@@ -37,12 +37,12 @@ function writeEvent(res: http.ServerResponse, id: number, event: string, data: u
   res.write(`data: ${JSON.stringify(data)}\n\n`);
 }
 
-function isSessionUpdatedEvent(event: AgentObservedEvent | AgentSessionUpdatedEvent | AgentSessionAttentionEvent): event is AgentSessionUpdatedEvent {
-  return event.type === "session:updated" && "session" in event;
+function isSessionUpdatedEvent(event: AgentSessionUpdatedEvent | AgentSessionAttentionEvent): event is AgentSessionUpdatedEvent {
+  return event.type === "session:updated";
 }
 
-function isSessionAttentionEvent(event: AgentObservedEvent | AgentSessionUpdatedEvent | AgentSessionAttentionEvent): event is AgentSessionAttentionEvent {
-  return event.type === "session:attention" && "session" in event;
+function isSessionAttentionEvent(event: AgentSessionUpdatedEvent | AgentSessionAttentionEvent): event is AgentSessionAttentionEvent {
+  return event.type === "session:attention";
 }
 
 function withAgentSecurityHeaders(headers: Record<string, string>): Record<string, string> {

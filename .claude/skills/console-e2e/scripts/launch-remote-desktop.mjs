@@ -315,7 +315,7 @@ export function isExecPrefix(cmd, exePath) {
  * - exe: the pinned app executable; matched as a command prefix.
  * - nodeCli: `<managed-node> <latest>/dist/cli.mjs serve` prefixes, one per
  *   latest spelling; the managed sidecar runs exactly this argv head.
- * - helpDirs: run-scoped helper directory prefixes (node-pty prebuilds, the
+ * - helpDirs: run-scoped helper directory prefixes (bundled node_modules helpers, the
  *   Computer Use helper bundle).
  */
 export function orphanMarkers({ appPath, latestDir, latestReal, homeDir }) {

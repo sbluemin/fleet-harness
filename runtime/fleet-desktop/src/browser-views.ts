@@ -469,7 +469,7 @@ function matchesRegisteredShortcut(input: {
   if (registered.size === 0) return false;
   const chord = formatBeforeInputChord(input);
   if (chord && registered.has(chord)) return true;
-  // Non-mac 환경에서 "Ctrl+..." 명시적 등록 호환 (예: Ctrl+Space, Ctrl+Backquote)
+  // Non-mac 환경에서 "Ctrl+..." 명시적 등록 호환 (예: Ctrl+Space, Ctrl+KeyK)
   if (process.platform !== "darwin" && input.control && !input.alt) {
     const fallbackParts: string[] = ["Ctrl"];
     if (input.shift) fallbackParts.push("Shift");

@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { withHidden } from "@fleet-console/process";
 
-import { chatChildEnv } from "../terminal/launch-env.js";
+import { chatChildEnv } from "./launch-env.js";
 
 /**
  * 사령관 채팅이 답할 수 있는지 — 설치된 CLI와 *같은 실행 환경*에서 Claude 로그인을 읽기 전용으로 확인한다.

@@ -7,15 +7,13 @@ import { AI_GATEWAY_ROUTE_SEGMENT } from "../../../features/ai-gateway/host/rout
 import { createModelRosterHost, registerModelRosterRoutes } from "../../../features/ai-gateway/host/model-roster.js";
 import { registerExperimentRoutes } from "../../../features/execution/host/agent/experiments-routes.js";
 import { registerAgentRoutes } from "../../../features/execution/host/agent/routes.js";
-import { registerStandaloneCliRoutes } from "../../../features/execution/host/standalone-cli/routes.js";
 import { createAgentCliPathStore, resolveAgentCliBinary } from "../../../features/execution/host/agent/agent-cli-paths.js";
 import type { CommodoreCliStatusView } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 import { antigravityRuntimeHost, locateAgy, runtimeOfModel } from "../../../features/execution/host/agent/runtime-port.js";
 import { probeClaudeAuth } from "../../../features/execution/host/agent/claude-auth-status.js";
-import { createTerminalRuntime } from "../../../features/execution/host/terminal/index.js";
+import { createAgentChatTransport } from "../../../features/execution/host/agent/chat-transport.js";
 import { registerTerminalSettingsRoutes } from "../../../features/settings/host/execution-settings-routes.js";
 import type { CommodoreSystemPromptService } from "../../../features/settings/host/agent-options.js";
-import type { StandaloneCliPlugin } from "../../../features/execution/host/standalone-cli/global-plugins.js";
 
 export const CORE_AGENT_SENSITIVE_FIELDS = ["cwd", "canonicalCwd", "providerTitle", "transcriptPath", "token", "ticket", "prompt", "persona", "toolAllowlist"] as const;
 const OBJECTIVE_DELETED_EVENT_CHANNEL = "objective:deleted";
@@ -29,11 +27,9 @@ export async function startConsoleExecution(
     readonly commodorePluginDirs?: (commodoreId: string) => readonly string[];
     readonly commodorePluginEnv?: (commodoreId: string) => Readonly<Record<string, string>>;
     readonly commodoreAutoMemoryEnabled?: (commodoreId: string) => boolean;
-    /** 사람이 전역으로 설치한 플러그인 — 독립 CLI(Claude Code)가 런치마다 읽는다. */
-    readonly globalPlugins?: () => readonly StandaloneCliPlugin[];
   },
 ) {
-  const { commodoreSystemPrompts, commodorePluginDirs, commodorePluginEnv, commodoreAutoMemoryEnabled, globalPlugins } = commodoreLaunch;
+  const { commodoreSystemPrompts, commodorePluginDirs, commodorePluginEnv, commodoreAutoMemoryEnabled } = commodoreLaunch;
   const agentCliPaths = createAgentCliPathStore(ctx.dataDir);
   // 런치·채팅·플러그인 에이전트가 같은 실행 파일을 쓰도록 한 자리에서 푼다. Windows cmd shim은 SDK가 직접 못 띄운다.
   const resolveClaudeExecutable = async (): Promise<string | undefined> => {
@@ -76,12 +72,12 @@ export async function startConsoleExecution(
     wireLogRuntime: wireLog,
     onAiGatewayChanged: modelRoster.notify,
   });
-  const runtime = createTerminalRuntime(ctx);
-  registerWsHandler(ctx, "/", runtime.handleUpgrade, { method: "GET", path: "", summary: "Open the Terminal WebSocket transport.", category: "Console Execution", gate: "one-use-ticket", transport: "websocket" });
-  ctx.host.lifecycle.registerCleanup(() => runtime.stop());
+  const chatTransport = createAgentChatTransport(ctx);
+  registerWsHandler(ctx, "/", chatTransport.handleUpgrade, { method: "GET", path: "", summary: "Open the Agent Chat WebSocket transport.", category: "Console Execution", gate: "one-use-ticket", transport: "websocket" });
+  ctx.host.lifecycle.registerCleanup(() => chatTransport.stop());
   const unsubscribeDelete = ctx.host.events.subscribe(OBJECTIVE_DELETED_EVENT_CHANNEL, (payload) => {
     if (!isObjectiveDeletedEvent(payload) || payload.pluginId !== null) return;
-    runtime.terminate(payload.objectiveId);
+    chatTransport.invalidateTicketsForSession(payload.objectiveId);
     // 브라우저 컨텍스트(탭·쿠키)도 Objective 과 함께 사라진다 — 남겨 두면 엔진이 유휴 종료에 닿지 못한다.
     ctx.host.browserMcp?.revokeObjective(payload.objectiveId);
     // 닫힌 Objective 이 띄운 허용 요청은 답할 자리가 없다 — 붙잡힌 호출을 푼다.
@@ -90,16 +86,7 @@ export async function startConsoleExecution(
   ctx.host.lifecycle.registerCleanup(unsubscribeDelete);
   registerExperimentRoutes(ctx);
   const aiGatewayRoutePath = `${ctx.basePath}/${AI_GATEWAY_ROUTE_SEGMENT}`;
-  // 사령관·지휘관과 무관한 독립 CLI(Ctrl+₩). Gateway 주소와 사람이 전역으로 설치한 플러그인만 받고, Fleet MCP·사령관별 플러그인·훅
-  // 자격은 받지 않는다.
-  registerStandaloneCliRoutes(ctx, runtime, {
-    aiGateway: { routePath: aiGatewayRoutePath, origin: () => ctx.host.server.origin() },
-    ...(globalPlugins ? { globalPlugins } : {}),
-    readAgentCliPaths: async () => (await agentCliPaths.read()).paths,
-    readAiGatewaySettings: aiGatewayStore.read,
-    readProviderStatuses,
-  });
-  const agent = await registerAgentRoutes(ctx, runtime, {
+  const agent = await registerAgentRoutes(ctx, chatTransport, {
     organize,
     agentOptionsService: ctx.agentOptions,
     commodoreSystemPrompts,
@@ -149,12 +136,9 @@ export async function startConsoleExecution(
     actions: agent.actions,
     listSessions: agent.listSessions,
     subscribeSessionChanged: agent.subscribeSessionChanged,
-    stopForArchive: async (objectiveRecord: import("@fleet-console/protocol/features/objectives/shared/records/types").ObjectiveRecord, preserveState = true) => {
-      runtime.invalidateTicketsForSession(objectiveRecord.id);
-      {
-        await agent.stopForArchive(objectiveRecord.id);
-        if (!preserveState && !await runtime.awaitWriterExit(objectiveRecord.id, 10_000)) throw new Error("archive_stop_failed");
-      }
+    stopForArchive: async (objectiveRecord: import("@fleet-console/protocol/features/objectives/shared/records/types").ObjectiveRecord, _preserveState = true) => {
+      chatTransport.invalidateTicketsForSession(objectiveRecord.id);
+      await agent.stopForArchive(objectiveRecord.id);
       await ctx.host.browserMcp?.revokeObjective(objectiveRecord.id);
       ctx.host.computerUseMcp?.revokeObjective(objectiveRecord.id);
       ctx.host.useRequests?.settle(objectiveRecord.id);

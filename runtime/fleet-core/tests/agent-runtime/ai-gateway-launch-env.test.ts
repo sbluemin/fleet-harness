@@ -1,100 +1,70 @@
-import {
-	chmodSync,
-	mkdtempSync,
-	readFileSync,
-	rmSync,
-	statSync,
-	writeFileSync,
-} from "node:fs";
-import os from "node:os";
-import path from "node:path";
+import { describe, expect, it } from "vitest";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { claudeGatewayLaunchEnv, claudeGatewayModelCache } from "../../foundation/agent-runtime/src/claude/launch-env.js";
 
-import { prepareAiGatewayLaunchProfile } from "@fleet-console/ai-gateway";
-import type { AgentCliProfile } from "../../foundation/agent-runtime/src/fleet/agent-cli/types.js";
+describe("Claude SDK gateway launch environment", () => {
+  it("sets isolated config dir and clears keychain suffix while stripping conflicting auth and model env", () => {
+    const env = claudeGatewayLaunchEnv({
+      ANTHROPIC_AUTH_TOKEN: "stale-token",
+      ANTHROPIC_API_KEY: "stale-key",
+      ANTHROPIC_MODEL: "stale-model",
+      CLAUDE_CODE_AUTO_COMPACT_WINDOW: "200000",
+      KEEP_ME: "yes",
+    }, {
+      baseUrl: "http://127.0.0.1:4310/api/v1/ai-gateway",
+      configDir: "/tmp/fleet-isolated-claude",
+      homeKind: "isolated",
+    });
 
-const temporaryDirectories: string[] = [];
+    expect(env).toMatchObject({
+      ANTHROPIC_BASE_URL: "http://127.0.0.1:4310/api/v1/ai-gateway",
+      CLAUDE_CONFIG_DIR: "/tmp/fleet-isolated-claude",
+      CLAUDE_SECURESTORAGE_CONFIG_DIR: "",
+      CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: "1",
+      ENABLE_TOOL_SEARCH: "true",
+      CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "1",
+      KEEP_ME: "yes",
+    });
+    expect(env.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
+    expect(env.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(env.ANTHROPIC_MODEL).toBeUndefined();
+    expect(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBeUndefined();
+  });
 
-afterEach(() => {
-	for (const directory of temporaryDirectories.splice(0)) {
-		chmodSync(directory, 0o700);
-		rmSync(directory, { force: true, recursive: true });
-	}
+  it("leaves inherited keychain config env untouched for shared native Claude home and preserves explicit spawn depth", () => {
+    const env = claudeGatewayLaunchEnv({
+      CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "0",
+      HOME: "/Users/example",
+    }, {
+      baseUrl: "http://127.0.0.1:4310/api/v1/ai-gateway",
+      configDir: "/Users/example/.claude",
+      homeKind: "shared",
+    });
+
+    expect(env.CLAUDE_CONFIG_DIR).toBeUndefined();
+    expect(env.CLAUDE_SECURESTORAGE_CONFIG_DIR).toBeUndefined();
+    expect(env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH).toBe("0");
+    expect(env.ANTHROPIC_BASE_URL).toBe("http://127.0.0.1:4310/api/v1/ai-gateway");
+  });
+
+  it("builds the gateway model discovery cache filtered to Claude/Anthropic-prefixed ids", () => {
+    const cache = claudeGatewayModelCache({
+      baseUrl: "http://127.0.0.1:4310/api/v1/ai-gateway",
+      fetchedAt: 1_700_000_000_000,
+      models: [
+        { id: "claude-gateway--codex--gpt-6.2-sol[1m]", display_name: "GPT 6.2 Sol" },
+        { id: "anthropic-custom", display_name: "Anthropic Custom" },
+        { id: "non-claude-model", display_name: "Filtered" },
+      ],
+    });
+
+    expect(cache).toEqual({
+      baseUrl: "http://127.0.0.1:4310/api/v1/ai-gateway",
+      fetchedAt: 1_700_000_000_000,
+      models: [
+        { id: "claude-gateway--codex--gpt-6.2-sol[1m]", display_name: "GPT 6.2 Sol" },
+        { id: "anthropic-custom", display_name: "Anthropic Custom" },
+      ],
+    });
+  });
 });
-
-describe("prepareAiGatewayLaunchProfile", () => {
-	it("copies the profile, sets gateway env, preserves Anthropic credentials, and writes the fallback cache", () => {
-		const homeDir = makeTemporaryDirectory();
-		const profile = makeProfile({
-			ANTHROPIC_AUTH_TOKEN: "token",
-			ANTHROPIC_API_KEY: "key",
-			CLAUDE_CODE_AUTO_COMPACT_WINDOW: "200000",
-		});
-
-		const prepared = prepareAiGatewayLaunchProfile(profile, {
-			baseUrl: "http://127.0.0.1:4310/plugins/terminal/ai-gateway",
-			homeDir,
-		});
-
-		expect(prepared).not.toBe(profile);
-		expect(prepared.env).not.toBe(profile.env);
-		expect(profile.env).toMatchObject({
-			ANTHROPIC_AUTH_TOKEN: "token",
-			ANTHROPIC_API_KEY: "key",
-		});
-		expect(prepared.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBeUndefined();
-		const settings = JSON.parse(prepared.args[prepared.args.indexOf("--settings") + 1] ?? "{}") as {
-			modelSettings: Record<string, { autoCompactWindow: number }>;
-		};
-		expect(settings.modelSettings["claude-gateway--codex--gpt-6.2-sol[1m]"]?.autoCompactWindow).toBe(517_000);
-		expect(prepared.env).toMatchObject({
-			ANTHROPIC_AUTH_TOKEN: "token",
-			ANTHROPIC_API_KEY: "key",
-			ANTHROPIC_BASE_URL: "http://127.0.0.1:4310/plugins/terminal/ai-gateway",
-			CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: "1",
-			ENABLE_TOOL_SEARCH: "true",
-		});
-		// 압축 사건은 이제 SDK 세션의 인프로세스 훅이 기록한다 — 자식 env에 토큰이 실리지 않는다.
-		expect(prepared.env.FLEET_COMPACT_BASE_URL).toBeUndefined();
-		expect(prepared.env.FLEET_COMPACT_HOOK_TOKEN).toBeUndefined();
-		expect(prepared.env.CLAUDE_CODE_ENABLE_FUNCTION_HOOKS).toBeUndefined();
-
-		const cachePath = path.join(homeDir, ".claude", "cache", "gateway-models.json");
-		const cache = JSON.parse(readFileSync(cachePath, "utf8")) as {
-			readonly baseUrl: string;
-			readonly models: readonly { readonly id: string }[];
-		};
-		expect(cache.baseUrl).toBe("http://127.0.0.1:4310/plugins/terminal/ai-gateway");
-		expect(cache.models.length).toBeGreaterThan(0);
-		expect(cache.models.every((model) => /^(claude|anthropic)/i.test(model.id))).toBe(true);
-		expect(statSync(cachePath).mode & 0o777).toBe(0o600);
-	});
-
-	it("throws for an invalid base URL before writing a cache", () => {
-		const homeDir = makeTemporaryDirectory();
-		expect(() => prepareAiGatewayLaunchProfile(makeProfile(), {
-			baseUrl: "not a URL",
-			homeDir,
-		})).toThrow();
-		expect(() => readFileSync(path.join(homeDir, ".claude", "cache", "gateway-models.json"))).toThrow();
-	});
-});
-
-function makeTemporaryDirectory(): string {
-	const directory = mkdtempSync(path.join(os.tmpdir(), "fleet-admiral-gateway-env-"));
-	temporaryDirectories.push(directory);
-	return directory;
-}
-
-function makeProfile(env: Record<string, string> = {}): AgentCliProfile {
-	return {
-		id: "claude",
-		label: "Claude Gateway",
-		bin: "claude",
-		args: [],
-		cwd: "/workspace",
-		env,
-		terminalName: "xterm-256color",
-	};
-}

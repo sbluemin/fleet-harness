@@ -39,9 +39,11 @@ describe("agent observability DTO boundary", () => {
         capturedAt: "2026-06-16T00:00:00.000Z",
       },
     });
-    const serialized = JSON.stringify({ session, sessions: store.listTerminalSessions() });
+    const serialized = JSON.stringify({ session, sessions: store.listSessions() });
 
     expect(session.resumeAvailable).toBe(true);
+    expect(session).not.toHaveProperty("terminalSessionId");
+    expect(serialized).not.toContain("terminalSessionId");
     expect(serialized).not.toContain(cwd);
     expect(serialized).not.toContain("provider-session-secret");
     expect(serialized).not.toContain("transcript");
@@ -60,13 +62,14 @@ describe("agent observability DTO boundary", () => {
     expect(JSON.stringify(outside)).not.toContain(os.tmpdir());
 
     const store = createConsoleObservabilityStore({ workspaceHash: () => "theater-a" });
-    store.createPendingTerminalSession({ sessionId: "session-a", cwd: path.join(root, "runtime"), cliId: "claude", createdAt: 1_000 });
-    expect(store.getTerminalSessionInfo("session-a")).not.toHaveProperty("workspace");
-    const withWorkspace = store.setTerminalSessionWorkspace("session-a", { folder: "runtime", outside: false, branch: "canary" });
+    store.createPendingSession({ sessionId: "session-a", cwd: path.join(root, "runtime"), cliId: "claude", createdAt: 1_000 });
+    expect(store.getSessionInfo("session-a")).not.toHaveProperty("workspace");
+    expect(store.getSessionInfo("session-a")).not.toHaveProperty("terminalSessionId");
+    const withWorkspace = store.setSessionWorkspace("session-a", { folder: "runtime", outside: false, branch: "canary" });
     expect(withWorkspace).toMatchObject({ workspace: { folder: "runtime", branch: "canary" } });
     expect(JSON.stringify(withWorkspace)).not.toContain(root);
     // 옵트인을 끄면 축이 DTO에서 사라진다 — 꺼진 Console은 위치를 말하지 않는다.
-    expect(store.setTerminalSessionWorkspace("session-a", null)).not.toHaveProperty("workspace");
+    expect(store.setSessionWorkspace("session-a", null)).not.toHaveProperty("workspace");
   });
 });
 
@@ -75,23 +78,36 @@ describe("agent observability DTO boundary", () => {
 describe("agent activity observability state", () => {
   function createStore() {
     const store = createConsoleObservabilityStore({ workspaceHash: () => "theater-a" });
-    store.createPendingTerminalSession({ sessionId: "session-a", cwd: "/workspace/project", cliId: "claude", createdAt: 1_000 });
+    store.createPendingSession({ sessionId: "session-a", cwd: "/workspace/project", cliId: "claude", createdAt: 1_000 });
     return store;
   }
 
-  it("preserves attentionPending across transitionTerminalSessionToDormant", () => {
+  it("tracks chat session activation, generation, turn step, attention, and dormant resume metadata", () => {
     const store = createStore();
-    store.setTerminalSessionModelActivity("session-a", "not-working");
-    store.notifySessionAttention(store.getTerminalSessionInfo("session-a")!, "permission_prompt");
-    expect(store.getTerminalSessionInfo("session-a")).toMatchObject({ attentionPending: true });
+    const pending = store.getSessionInfo("session-a")!;
+    expect(pending.generation).toBeTruthy();
+    expect(pending).not.toHaveProperty("terminalSessionId");
 
-    const dormant = store.transitionTerminalSessionToDormant("session-a", {
+    const active = store.setSessionChatActive("session-a", true);
+    expect(active).toMatchObject({ status: "registered", chatActive: true, generation: pending.generation });
+    expect(store.setSessionChatWorking("session-a", true)).toMatchObject({ modelActivity: "working" });
+    expect(store.setSessionChatStep("session-a", "read", "routes.ts")).toMatchObject({ step: "read", stepDetail: "routes.ts" });
+    expect(store.setSessionChatAwaiting("session-a", true)).toMatchObject({ attentionPending: true });
+    // 턴 종료는 대기와 단계를 함께 비운다.
+    const ended = store.setSessionChatWorking("session-a", false);
+    expect(ended).toMatchObject({ modelActivity: "not-working" });
+    expect(ended).not.toHaveProperty("attentionPending");
+    expect(ended).not.toHaveProperty("step");
+
+    store.updateSessionProviderSession("session-a", {
       harness: "claude-code",
       id: "provider-session",
       capturedAt: "2026-07-25T00:00:00.000Z",
     });
-    expect(dormant).toMatchObject({ status: "dormant", attentionPending: true });
-    expect(store.getTerminalSessionInfo("session-a")).toMatchObject({ attentionPending: true });
+    const dormant = store.setSessionChatActive("session-a", false);
+    expect(dormant).toMatchObject({ status: "dormant", resumeAvailable: true });
+    expect(dormant).not.toHaveProperty("generation");
+    expect(dormant).not.toHaveProperty("chatActive");
   });
 
   it("emits named heartbeat events every 30s on /api/v1/agent/events and stops writing after close", () => {
@@ -135,7 +151,7 @@ describe("agent activity observability state", () => {
       expect(res.chunks.join("")).toContain("event: heartbeat\ndata: {}\n\n");
       expect(res.chunks.join("")).not.toContain(": keepalive");
 
-      const session = store.getTerminalSessionInfo("session-a")!;
+      const session = store.getSessionInfo("session-a")!;
       store.notifySessionUpdated(session);
       store.notifySessionAttention(session, "permission_prompt");
       const output = res.chunks.join("");

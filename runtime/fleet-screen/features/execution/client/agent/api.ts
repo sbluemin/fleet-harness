@@ -306,7 +306,6 @@ export function assertSessionInfo(value: unknown, status: number): SessionInfo {
   const workspace = readWorkspace(payload.workspace);
   return {
     sessionId: payload.sessionId,
-    terminalSessionId: typeof payload.terminalSessionId === "string" ? payload.terminalSessionId : payload.sessionId,
     cwdLabel: payload.cwdLabel,
     label: typeof payload.label === "string" ? payload.label : undefined,
     status: payload.status,

@@ -113,11 +113,11 @@ class GatewayPolicyTest {
 
   @Test fun preservesWebSocketPathTicketAndUpgradeContract() {
     val request = HttpCodec.readRequest(ByteArrayInputStream(
-      ("GET /api/v1/terminal/ws?ticket=once HTTP/1.1\r\n" +
+      ("GET /api/v1/agent/ws?ticket=once HTTP/1.1\r\n" +
         "Host: 127.0.0.1:4312\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n" +
         "Sec-WebSocket-Key: abc\r\nCookie: fleet_mobile_gateway=secret\r\n\r\n").toByteArray(),
     ))
-    assertEquals("/api/v1/terminal/ws?ticket=once", request.target)
+    assertEquals("/api/v1/agent/ws?ticket=once", request.target)
     assertTrue(request.isWebSocketUpgrade)
     val rewritten = GatewayPolicy.rewriteRequestHeaders(
       request.headers,

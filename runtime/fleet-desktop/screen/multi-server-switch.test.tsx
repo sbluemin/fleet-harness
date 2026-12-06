@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR } from "@fleet-console/protocol/api/contract";
 import { flushSync } from "react-dom";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -55,7 +56,7 @@ function createMultiServerFetchHarness(
     behaviors.set(id, {
       contractStatus: partial.contractStatus ?? 200,
       contractBody: partial.contractBody ?? {
-        contract: { major: 1, minor: 0 },
+        contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR },
         server: { id: `srv-${id}`, version: "1.325.0-test" },
         capabilities: [],
       },
@@ -95,7 +96,7 @@ function createMultiServerFetchHarness(
     const server = behaviors.get(connectionId) ?? {
       contractStatus: 200,
       contractBody: {
-        contract: { major: 1, minor: 0 },
+        contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR },
         server: { id: `srv-${connectionId}`, version: "1.325.0-test" },
         capabilities: [],
       },
@@ -261,7 +262,7 @@ function createMultiServerFetchHarness(
       const prev = behaviors.get(id) ?? {
         contractStatus: 200,
         contractBody: {
-          contract: { major: 1, minor: 0 },
+          contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR },
           server: { id: `srv-${id}`, version: "1.325.0-test" },
           capabilities: [],
         },
@@ -520,11 +521,11 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
       expect(getServerStatus(slotsHandle, "This Mac")).toBe("open");
       expect(getServerStatus(slotsHandle, "Studio Remote")).toBe("open");
 
-      // Upgrade `remote-b` server to contract 1.0 and click "Check again" (reopen without app restart).
+      // Upgrade `remote-b` server to the current contract and click "Check again" (reopen without app restart).
       harness.setServerBehavior("remote-b", {
         contractStatus: 200,
         contractBody: {
-          contract: { major: 1, minor: 0 },
+          contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR },
           server: { id: "srv-remote-b", version: "1.326.0" },
           capabilities: [],
         },
@@ -583,7 +584,7 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
       "remote-future": {
         contractStatus: 200,
         contractBody: {
-          contract: { major: 2, minor: 0 },
+          contract: { major: API_CONTRACT_MAJOR + 1, minor: 0 },
           server: { id: "srv-future", version: "2.0.0" },
           capabilities: [],
         },
@@ -689,7 +690,7 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
       harness.setServerBehavior("remote-old", {
         contractStatus: 200,
         contractBody: {
-          contract: { major: 1, minor: 0 },
+          contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR },
           server: { id: "srv-remote-old", version: "1.326.0" },
           capabilities: [],
         },
