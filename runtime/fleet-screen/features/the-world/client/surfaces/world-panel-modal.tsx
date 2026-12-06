@@ -76,6 +76,7 @@ export interface WorldPanelModalProps {
   readonly districts?: readonly WorldDistrictSpec[] | undefined;
   readonly onSwitchActor?: ((actor: WorldActorSpec, mode: WorldActorPanelMode) => void) | undefined;
   readonly onJumpToDistrict?: ((theaterId: string) => void) | undefined;
+  readonly onOpenRoutineBoard?: ((commodoreId: string) => void) | undefined;
   readonly onStatusBanner?: ((msg: string) => void) | undefined;
 }
 
@@ -94,6 +95,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
   districts,
   onSwitchActor,
   onJumpToDistrict,
+  onOpenRoutineBoard,
   onStatusBanner: _onStatusBanner,
 }: WorldPanelModalProps) {
   const t = getWorldT(deps.commodore.language());
@@ -473,6 +475,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
                 setInspectedObjectiveId(objectiveId);
               },
               onRequestRoutine: () => openActorPanel(actor.id, "chat", null),
+              ...(onOpenRoutineBoard ? { onOpenRoutineBoard } : {}),
               ...(onJumpToDistrict ? { onJumpToDistrict } : {}),
               ...(districts ? { districts } : {}),
             })

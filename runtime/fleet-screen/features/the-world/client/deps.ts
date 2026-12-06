@@ -149,6 +149,7 @@ export interface TheWorldBridgeDeps {
     readonly tab: WorldActorPanelMode;
     readonly onOpenObjective: (objectiveId: string) => void;
     readonly onRequestRoutine?: (() => void) | undefined;
+    readonly onOpenRoutineBoard?: ((commodoreId: string) => void) | undefined;
     readonly onJumpToDistrict?: ((theaterId: string) => void) | undefined;
     readonly districts?: readonly WorldDistrictSpec[] | undefined;
   }) => ReactNode;

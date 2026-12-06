@@ -337,6 +337,8 @@ export interface WorldHudProps {
   readonly onTestLevelUp?: (() => void) | undefined;
   readonly onTestRainbow?: (() => void) | undefined;
   readonly onOpenWarRoom?: (() => void) | undefined;
+  readonly onOpenRoutineBoard?: (() => void) | undefined;
+  readonly routineBoardOpen?: boolean | undefined;
   readonly onOpenAdmiralCustomizer?: (() => void) | undefined;
   readonly weatherMode?: WorldWeatherMode | undefined;
   readonly onSelectWeather?: ((mode: WorldWeatherMode) => void) | undefined;
@@ -403,6 +405,8 @@ export const WorldHud = memo(function WorldHud({
   onTestLevelUp,
   onTestRainbow,
   onOpenWarRoom,
+  onOpenRoutineBoard,
+  routineBoardOpen = false,
   onOpenAdmiralCustomizer,
   weatherMode: weatherModeProp,
   onSelectWeather,
@@ -2409,6 +2413,32 @@ export const WorldHud = memo(function WorldHud({
                     <WorldIcon name="recruit" size={14} tone="amber" />
                     <span className="the-world-tools-item-label">{t("theWorld.hud.recruitLabel")}</span>
                   </button>
+
+                  {onOpenRoutineBoard ? (() => {
+                    const routines = snapshot.routines ?? [];
+                    const routineAttentionCount = routines.filter((r) => r.needsAttention).length;
+                    return (
+                      <button
+                        type="button"
+                        className={`the-world-tools-item is-full-row${routineBoardOpen ? " is-active" : ""}${routineAttentionCount > 0 ? " is-attention" : ""}`}
+                        data-tools-action="routine-board"
+                        aria-label={t("theWorld.hud.routineBoardAria")}
+                        onClick={() => {
+                          if (!routineBoardOpen && !guardDrawerDraftBeforeSwitch()) return;
+                          closeAllPopovers();
+                          onOpenRoutineBoard();
+                        }}
+                      >
+                        <WorldIcon name="windmill" size={14} tone="amber" />
+                        <span className="the-world-tools-item-label">{t("theWorld.hud.routineBoardLabel")}</span>
+                        {routineAttentionCount > 0 ? (
+                          <span className="the-world-hud-badge">{routineAttentionCount}</span>
+                        ) : routines.length > 0 ? (
+                          <span className="the-world-tools-meta">{routines.length}</span>
+                        ) : null}
+                      </button>
+                    );
+                  })() : null}
                 </div>
               </div>
 

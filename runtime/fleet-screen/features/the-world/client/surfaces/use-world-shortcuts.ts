@@ -78,8 +78,10 @@ export interface WorldInteractCandidateInput {
 /**
  * `E` 상호작용 대상과 좌하단 근접 칩이 공유하는 단일 우선순위 해석기.
  *
- * 1. `[G]` 빠른 이동 직후 목적지 랜드마크 의도(`preferredTarget`)가 유효 범위 안이면 최우선.
- * 2. 그 외에는 범위 내 후보 중 실제 최근접 대상(연못·시냇물은 수변 가장자리 기준)을 선택한다.
+ * 1. `[G]`·`루틴 관제 → 마을` 등 워프 직후 목적지 의도(`preferredTarget`)가 유효 범위 안이면 최우선.
+ * 2. 고정 인월드 시설물(`mailbox`·`paradeBell`·`roundtable`·`windmill`·`campfire`·`pond`) 반경 안에서는
+ *    지나가는 사령관(`actor`)보다 시설물을 우선해 프롬프트와 `E` 키를 유지한다(시설물 간에는 최근접 선택).
+ * 3. 고정 시설물 반경 밖에서는 범위 내 사령관(`actor`)과 시냇가 낚시(`fishing`) 중 최근접 대상을 선택한다.
  */
 export function resolveActiveInteractTarget(
   input: Omit<WorldInteractCandidateInput, "nearWindmill" | "windmillDist"> & {
@@ -103,6 +105,33 @@ export function resolveActiveInteractTarget(
   if (pref === "fishing" && input.nearFishingWater) return "fishing";
   if (pref === "actor" && input.nearActor) return "actor";
 
+  let bestFacility: WorldActiveInteractTarget = null;
+  let bestFacilityDist = Number.POSITIVE_INFINITY;
+
+  const considerFacility = (
+    active: boolean,
+    target: Exclude<WorldActiveInteractTarget, null>,
+    dist: number,
+  ) => {
+    if (!active) return;
+    const effective = Number.isFinite(dist) ? dist : Number.POSITIVE_INFINITY - 1;
+    if (effective < bestFacilityDist) {
+      bestFacilityDist = effective;
+      bestFacility = target;
+    }
+  };
+
+  considerFacility(input.nearMailbox, "mailbox", input.mailboxDist);
+  considerFacility(input.nearParadeBell, "paradeBell", input.paradeBellDist);
+  considerFacility(input.nearRoundtable === true, "roundtable", input.roundtableDist ?? Number.POSITIVE_INFINITY);
+  considerFacility(input.nearWindmill === true, "windmill", input.windmillDist ?? Number.POSITIVE_INFINITY);
+  considerFacility(input.nearPond, "pond", input.pondEdgeDist);
+  considerFacility(input.nearCampfire, "campfire", input.campfireDist);
+
+  if (bestFacility !== null) {
+    return bestFacility;
+  }
+
   let bestTarget: WorldActiveInteractTarget = null;
   let bestDist = Number.POSITIVE_INFINITY;
 
@@ -119,12 +148,6 @@ export function resolveActiveInteractTarget(
     }
   };
 
-  consider(input.nearMailbox, "mailbox", input.mailboxDist);
-  consider(input.nearParadeBell, "paradeBell", input.paradeBellDist);
-  consider(input.nearRoundtable === true, "roundtable", input.roundtableDist ?? Number.POSITIVE_INFINITY);
-  consider(input.nearWindmill === true, "windmill", input.windmillDist ?? Number.POSITIVE_INFINITY);
-  consider(input.nearPond, "pond", input.pondEdgeDist);
-  consider(input.nearCampfire, "campfire", input.campfireDist);
   consider(input.nearFishingWater, "fishing", input.brookEdgeDist);
   consider(input.nearActor, "actor", input.actorDist);
 

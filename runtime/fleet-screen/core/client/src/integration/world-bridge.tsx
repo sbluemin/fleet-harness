@@ -1284,6 +1284,7 @@ function WorldCommodorePanelBody({
   tab,
   onOpenObjective,
   onRequestRoutine,
+  onOpenRoutineBoard,
   onJumpToDistrict,
   districts,
 }: {
@@ -1291,6 +1292,7 @@ function WorldCommodorePanelBody({
   readonly tab: WorldActorPanelMode;
   readonly onOpenObjective: (objectiveId: string) => void;
   readonly onRequestRoutine?: (() => void) | undefined;
+  readonly onOpenRoutineBoard?: ((commodoreId: string) => void) | undefined;
   readonly onJumpToDistrict?: ((theaterId: string) => void) | undefined;
   readonly districts?: readonly WorldDistrictSpec[] | undefined;
 }) {
@@ -1355,7 +1357,18 @@ function WorldCommodorePanelBody({
                 <WorldIcon name="routine" size={14} tone="amber" />
                 <span>{t("commodore.tasks.routines")}</span>
               </h4>
-              {routines.length === 0 && onRequestRoutine ? (
+              {onOpenRoutineBoard ? (
+                <button
+                  type="button"
+                  className="the-world-btn"
+                  data-routine-board-link="drawer"
+                  aria-label={wt("theWorld.bridge.openRoutineBoardAria")}
+                  onClick={() => onOpenRoutineBoard(commodoreId)}
+                >
+                  <WorldIcon name="windmill" size={12} tone="amber" />
+                  <span>{wt("theWorld.bridge.openRoutineBoard")}</span>
+                </button>
+              ) : routines.length === 0 && onRequestRoutine ? (
                 <button
                   type="button"
                   className="the-world-btn"
@@ -1503,6 +1516,7 @@ export function renderCommodorePanel(props: {
   readonly tab: WorldActorPanelMode;
   readonly onOpenObjective: (objectiveId: string) => void;
   readonly onRequestRoutine?: (() => void) | undefined;
+  readonly onOpenRoutineBoard?: ((commodoreId: string) => void) | undefined;
   readonly onJumpToDistrict?: ((theaterId: string) => void) | undefined;
   readonly districts?: readonly WorldDistrictSpec[] | undefined;
 }): ReactNode {

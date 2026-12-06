@@ -545,6 +545,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     readonly target: WorldLandmarkInteractTarget;
     readonly originX: number;
     readonly originZ: number;
+    arrived: boolean;
   } | null>(null);
   const [resolvedInteractTarget, setResolvedInteractTarget] = useState<WorldActiveInteractTarget>(null);
   const resolvedInteractTargetRef = useRef<WorldActiveInteractTarget>(null);
@@ -590,10 +591,16 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     pz: number,
     nearActorDist: number,
     brookEdgeDist: number,
+    fromFrame = false,
   ) => {
     const pref = preferredInteractRef.current;
-    if (pref && Number.isFinite(px) && Number.isFinite(pz)) {
-      if (Math.hypot(px - pref.originX, pz - pref.originZ) > 2.2) {
+    if (pref && fromFrame && Number.isFinite(px) && Number.isFinite(pz)) {
+      const distFromOrigin = Math.hypot(px - pref.originX, pz - pref.originZ);
+      if (!pref.arrived) {
+        if (distFromOrigin <= 2.2) {
+          pref.arrived = true;
+        }
+      } else if (distFromOrigin > 2.2) {
         preferredInteractRef.current = null;
       }
     }
@@ -686,7 +693,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       nearWindmillVillageIdRef.current = bestWindmillId;
       setNearWindmillVillageId(bestWindmillId);
     }
-    syncResolvedInteractTarget(px, pz, positions.nearActorDist, positions.brookEdgeDist);
+    syncResolvedInteractTarget(px, pz, positions.nearActorDist, positions.brookEdgeDist, true);
 
     const prev = lastPlayerPoseRef.current;
     if (
@@ -808,15 +815,27 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     closeRoundtable();
   }, []);
 
+  const handleOpenRoutineBoard = useCallback((commodoreId?: string | null) => {
+    closeAllWorldModals();
+    setPondViewOpen(false);
+    setControlsGuideOpen(false);
+    setApprovalDrawerOpen(false);
+    playDistrictSelect();
+    setRoutineBoardCommodoreId(commodoreId ?? null);
+    setRoutineBoardOpen(true);
+  }, []);
+
+  const handleOpenRoutineBoardFromHud = useCallback(() => {
+    handleOpenRoutineBoard(null);
+  }, [handleOpenRoutineBoard]);
+
   const handleOpenWindmillRoutineBoard = useCallback((village?: WorldVillageSpec | null) => {
     const target = village
       ?? (nearWindmillVillageIdRef.current
         ? villagesRef.current.find((v) => v.id === nearWindmillVillageIdRef.current) ?? null
         : null);
-    playDistrictSelect();
-    setRoutineBoardCommodoreId(target?.commodoreId ?? null);
-    setRoutineBoardOpen(true);
-  }, []);
+    handleOpenRoutineBoard(target?.commodoreId ?? null);
+  }, [handleOpenRoutineBoard]);
 
   const handleCloseRoutineBoard = useCallback(() => {
     setRoutineBoardOpen(false);
@@ -993,7 +1012,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     setControlsGuideOpen(false);
     closeAllWorldModals();
     preferredInteractRef.current = options?.interactTarget
-      ? { target: options.interactTarget, originX: x, originZ: z }
+      ? { target: options.interactTarget, originX: x, originZ: z, arrived: false }
       : null;
     if (options?.interactTarget === "roundtable") {
       nearRoundtableRef.current = true;
@@ -1045,6 +1064,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, []);
 
   const handleWarpAndChat = useCallback((village: WorldVillageSpec, district?: WorldDistrictSpec) => {
+    preferredInteractRef.current = null;
     clearPendingDiveArrival();
     closeQuickJump();
     dismissFishCatch();
@@ -1988,6 +2008,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [clearPendingDiveArrival, deps]);
 
   const handleFocusWorkingActor = useCallback((actorId: string) => {
+    preferredInteractRef.current = null;
     const snap = getWorldStoreSnapshot();
     if (snap.cinemaMode) setCinemaMode(false);
     if (snap.overviewMode) {
@@ -3128,6 +3149,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, []);
 
   const handleWarpToVillage = useCallback((village: WorldVillageSpec) => {
+    preferredInteractRef.current = null;
     closeQuickJump();
     dismissFishCatch();
     setPondViewOpen(false);
@@ -5482,6 +5504,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             onTestLevelUp={handleTestLevelUp}
             onTestRainbow={handleTestRainbow}
             onOpenWarRoom={handleOpenWarRoom}
+            onOpenRoutineBoard={handleOpenRoutineBoardFromHud}
+            routineBoardOpen={routineBoardOpen}
             onOpenGazette={handleOpenGazette}
             onOpenMailbox={handleOpenMailbox}
             onRingParadeBell={handleRingParadeBell}
@@ -5871,6 +5895,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               districts={selectedActorDistricts}
               onSwitchActor={handleSwitchPanelActor}
               onJumpToDistrict={handleJumpToPanelDistrict}
+              onOpenRoutineBoard={handleOpenRoutineBoard}
               onStatusBanner={pushToast}
             />
           ) : null}
