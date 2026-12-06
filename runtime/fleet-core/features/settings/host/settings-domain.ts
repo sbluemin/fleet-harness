@@ -1,4 +1,4 @@
-import { DEFAULT_FONTS, readFontSettings, UI_FONT_SIZE_RANGE, type ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
+import { migrateFontSettings, readFontSettings, UI_FONT_SIZE_RANGE, type ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
 import crypto from "node:crypto";
 import type { CommodoreSidebarLayout } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
 import { sanitizeCommodoreSidebarLayout } from "../../commodore/host/schemas/sidebar-layout.js";
@@ -942,7 +942,7 @@ function isExecutionSettingsJsonRequest(req: http.IncomingMessage): boolean {
 
 /** Console만 영속 값을 읽는다. Desktop에는 공개 프로토콜의 해석된 스택만 전달한다. */
 export function resolveConsoleFonts(data: ConsoleSettingsData): ConsoleFontSettings {
-  return data.general?.fonts ?? DEFAULT_FONTS;
+  return data.general?.fonts ?? migrateFontSettings(data.general?.uiFont);
 }
 
 /** 실행 설정 문서에서 채팅 선호 두 키(`chatReadingWidth`, `chatHistoryAutoFold`)만 보존한다. */

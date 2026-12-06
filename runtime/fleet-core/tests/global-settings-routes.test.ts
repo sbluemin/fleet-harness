@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { createGlobalSettingsRouter, createSettingsDocumentRouter, sanitizeConsoleSettingsData } from "../features/settings/host/settings-domain.js";
 import type { ConsoleSettingsData, ConsoleGeneralSettings } from "../features/settings/host/settings-domain.js";
+import { DEFAULT_FONTS } from "@fleet-console/protocol/features/settings/shared/fonts";
 import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { COMPANION_APPEARANCE_INVALIDATED_HEADER } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { createTheWorldFeature } from "../features/the-world/host/index.js";
@@ -38,11 +39,23 @@ interface RouterHarnessOptions {
 }
 
 describe("global settings routes", () => {
-  it("keeps chatReadingWidth and chatHistoryAutoFold on /api/v1/settings/execution while dropping retired terminal keys and font migration", async () => {
-    const harness = createRouterHarness({ quota: { toolbarProviders: ["claude"] } });
+  it("keeps chatReadingWidth and chatHistoryAutoFold on /api/v1/settings/execution while deriving read-only UI font defaults without terminal carryover", async () => {
+    const harness = createRouterHarness({
+      general: { uiFont: { source: "system", familyName: "Inter", size: 16 } },
+      quota: { toolbarProviders: ["claude"] },
+      execution: { font: { source: "curated", id: "fira-code", size: 18 } },
+    });
     expect(await harness.router({ req: jsonReq("POST"), res: res(), pathname: "/api/v1/settings/fonts/migration" })).toBe(false);
     await harness.router({ req: jsonReq("GET"), res: res(), pathname: "/api/v1/settings/global" });
     expect(harness.writes[0]?.body).not.toHaveProperty("fontsMigrationPending");
+    expect(harness.writes[0]?.body).toMatchObject({
+      fonts: {
+        ui: { font: { source: "system", familyName: "Inter" }, size: 16, cjk: "" },
+        content: { font: { source: "inherit" }, size: 16, cjk: "" },
+        code: DEFAULT_FONTS.code,
+      },
+    });
+    expect(harness.currentGeneral()?.fonts).toBeUndefined();
 
     const executionWrites: WriteJsonCall[] = [];
     const executionRouter = createSettingsDocumentRouter({
