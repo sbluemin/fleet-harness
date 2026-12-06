@@ -1230,6 +1230,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
           || (input.kind !== "chat" && input.kind !== "remote-stream")
           || !input.fields
           || typeof input.fields !== "object"
+          || (input.kind === "remote-stream" && Object.keys(input.fields).length > 0)
         ) {
           throw createBridgeRejectionError("invalid_args");
         }

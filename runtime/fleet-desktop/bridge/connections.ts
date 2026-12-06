@@ -9,11 +9,6 @@
  */
 
 import {
-  isRemoteStreamChannel,
-  isRemoteStreamTargetId,
-} from "@fleet-console/protocol/foundation/remote-stream/contract";
-
-import {
   utf8ByteLength,
   type BridgeActionSpec,
   type BridgeEventAudience,
@@ -44,9 +39,9 @@ export const MAX_SOCKET_CLOSE_REASON_BYTES = 123;
 const SAFE_OPAQUE_TOKEN_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u;
 
-/** 계약 7.2절 소켓 티켓 허용 필드 목록. */
+/** 계약 7.2절 소켓 티켓 허용 필드 목록. `remote-stream` 티켓은 빈 객체 `{}`만 허용하며 대상 선택은 WS `subscribe`에서만 수행한다. */
 const CHAT_SOCKET_ALLOWED_FIELDS = new Set(["objectiveId"]);
-const REMOTE_STREAM_SOCKET_ALLOWED_FIELDS = new Set(["channel", "targetId"]);
+const REMOTE_STREAM_SOCKET_ALLOWED_FIELDS = new Set<string>();
 
 /**
  * 계약 6.1절 `ServerAddResult` 실패 사유 허용 목록(12개 코드).
@@ -299,14 +294,7 @@ function validateSocketOpenArgs(raw: unknown): BridgeSocketOpenInput | null {
     if (typeof value !== "string" || value.length > MAX_SOCKET_FIELD_VALUE_LENGTH || value.includes("\0")) {
       return null;
     }
-    if (kind === "remote-stream") {
-      if (key === "channel" && !isRemoteStreamChannel(value)) return null;
-      if (key === "targetId" && !isRemoteStreamTargetId(value)) return null;
-    }
     validatedFields[key] = value;
-  }
-  if (kind === "remote-stream" && validatedFields.targetId !== undefined && validatedFields.channel === undefined) {
-    return null;
   }
   return { id: raw.id, kind, fields: validatedFields };
 }

@@ -1029,6 +1029,7 @@ async function boot(): Promise<void> {
     let screenBridge: ScreenBridge | null = null;
     const ownScreenSocketRelay = createConnectionSocketRelay({
       registry: ownScreenRegistry,
+      userAgent: ownScreenUserAgent,
       emitMessage: (ownerSender, event) => {
         screenBridge?.emit(
           "connections.socketMessage",
@@ -1479,9 +1480,12 @@ async function boot(): Promise<void> {
       },
       fetchManagedConsole: ownScreenFetchManagedConsole,
       createRemoteFetch: (connectionId) => createRelayBackedRemoteFetch(connectionId, ownScreenRelay.handler),
-      openRemoteStreamSocket: (params) => openRemoteViewerStreamWebSocket({
+      openRemoteStreamSocket: ({ connectionId, onMessage, onClose }) => openRemoteViewerStreamWebSocket({
         registry: ownScreenRegistry,
-        ...params,
+        connectionId,
+        userAgent: ownScreenUserAgent,
+        onMessage,
+        onClose,
         log: (message) => logger.info(message),
       }),
       getWindowMetrics: (windowId) => {
