@@ -59,8 +59,10 @@ export const TF_PERSON_MAX_MS = 30_000;
 export const TF_COMMODORE_MAX_MS = 90_000;
 const TF_COMMODORE_POLL_MS = 1_000;
 const RECENT_ACTIONS = 12;
-/** 마지막 턴이 끝난 지 이 시간이 지나면 다음 깨움에 세션을 새로 연다 — 1시간 프롬프트 캐시가 만료돼 같은 세션을 이으면 대화를 통째로 다시 쓰기 때문이다. */
+/** 마지막 턴이 끝난 지 이 시간이 지나면 다음 깨움에 세션을 새로 연다 — 1시간 프롬프트 캐시가 만료돼 같은 세션을 이으면 대화를 통째로 다시 쓰기 때문이다. 유휴 타이머도 같은 기준으로 세션을 먼저 회수한다. */
 export const COMMODORE_IDLE_ROTATE_MS = 60 * 60_000;
+/** 백그라운드 메모리 정리 등 일시적 유휴 보호가 걸려 있을 때 유휴 회수를 다시 확인하는 간격. */
+const IDLE_RECLAIM_RETRY_MS = 30_000;
 
 export interface CommodoreSupervisorDeps {
   readonly store: CommodoreStore;
@@ -281,8 +283,11 @@ interface Runner {
   routineTimer: ReturnType<typeof setTimeout> | null;
   routineTimes: Map<string, { at: number; revision: string }>;
   retry: ReturnType<typeof setTimeout> | null;
+  idleTimer: ReturnType<typeof setTimeout> | null;
   retryAttempt: number;
   inflight: Promise<void> | null;
+  /** 진행 중인 유휴 세션 회수 — 다음 턴·종료는 이전 자식이 완전히 닫힌 뒤에 진행한다. */
+  reclaiming: Promise<void> | null;
   /** runTurn 동기 도입부에서 async IIFE가 inflight를 채우기 전에도 턴 진행 중임을 표시한다. */
   turning: boolean;
   stopping: boolean;
@@ -292,6 +297,10 @@ interface Runner {
   lastInputTokens: number;
   /** 마지막 턴이 끝난 시각(ms, now()) — 유휴 교대 판정용. 아직 돈 턴이 없으면 null. */
   lastTurnAt: number | null;
+  /** 마지막으로 세션을 연 시각(ms, now()) — 첫 턴 없이 빈 깨움으로만 열린 세션도 유휴 회수한다. */
+  sessionOpenedAt: number | null;
+  /** 유휴 만료로 세션을 먼저 회수했다 — 다음 깨움은 기존 조용한 유휴 교대("replaced")로 새 세션을 연다. */
+  idleReclaimed: boolean;
   /** 지금 세션의 모델 창. 마지막 입력 토큰과 짝이다. */
   contextWindow: number;
   /** 지금 세션이 대화를 요약할 지점(토큰). 실행 경로가 정하는데 호스트도 모르면 null 이다. */
@@ -503,6 +512,8 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       && !runner.stopping
       && !runner.turning
       && !runner.inflight
+      && !runner.reclaiming
+      && runner.session?.hasBackgroundTasks() !== true
       && runner.phase === "idle"
       && runner.pending.size === 0
       && runner.messages.length === 0
@@ -556,16 +567,78 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     record(runner, { kind: "error", code, ...(detail ? { detail } : {}) });
     setPhase(runner, "error", code);
   };
-  const clearTimer = (runner: Runner, key: "coalesce" | "routineTimer" | "retry") => {
+  const clearTimer = (runner: Runner, key: "coalesce" | "routineTimer" | "retry" | "idleTimer") => {
     const timer = runner[key];
     if (timer) clearTimeout(timer);
     runner[key] = null;
   };
-  const schedule = (runner: Runner, key: "coalesce" | "routineTimer" | "retry", delayMs: number, run: () => void) => {
+  const schedule = (runner: Runner, key: "coalesce" | "routineTimer" | "retry" | "idleTimer", delayMs: number, run: () => void) => {
     clearTimer(runner, key);
     const timer = setTimeout(() => { runner[key] = null; if (!runner.stopping && !disposed) run(); }, Math.max(0, delayMs));
     timer.unref?.();
     runner[key] = timer;
+  };
+
+  /** 사람 답을 기다리거나 사령관이 아직 읽지 않은 질문이 있으면 유휴 회수를 막는다(실패 시 fail-closed). */
+  const hasOpenAsks = (commodoreId: string): boolean => {
+    try {
+      const asks = deps.store.read(commodoreId)?.asks ?? [];
+      return asks.some((ask) => !ask.settled || (ask.settled.outcome === "answered" && ask.readAt === undefined));
+    } catch {
+      return true;
+    }
+  };
+  const canScheduleIdleReclaim = (runner: Runner): boolean =>
+    !disposed
+    && !runner.stopping
+    && !runner.turning
+    && !runner.inflight
+    && !runner.reclaiming
+    && runner.session !== null
+    && !runner.session.hasBackgroundTasks()
+    && runner.phase === "idle"
+    && runner.pending.size === 0
+    && runner.messages.length === 0
+    && runner.mail.length === 0
+    && runner.hosted.size === 0
+    && runner.coalesce === null
+    && runner.retry === null
+    && !tfWaits.has(runner.commodoreId)
+    && !hasOpenAsks(runner.commodoreId);
+  const scheduleIdleReclaim = (runner: Runner) => {
+    clearTimer(runner, "idleTimer");
+    if (!canScheduleIdleReclaim(runner)) return;
+    const idleSince = runner.lastTurnAt ?? runner.sessionOpenedAt;
+    if (idleSince === null) return;
+    const remaining = idleSince + COMMODORE_IDLE_ROTATE_MS + 1 - now();
+    if (consolidator.isRunning(runner.commodoreId)) {
+      schedule(runner, "idleTimer", Math.min(Math.max(IDLE_RECLAIM_RETRY_MS, remaining), 2_147_483_647), () => { reclaimIdleSession(runner); });
+      return;
+    }
+    schedule(runner, "idleTimer", Math.min(Math.max(0, remaining), 2_147_483_647), () => { reclaimIdleSession(runner); });
+  };
+  const reclaimIdleSession = (runner: Runner) => {
+    if (!canScheduleIdleReclaim(runner)) return;
+    const idleSince = runner.lastTurnAt ?? runner.sessionOpenedAt;
+    if (idleSince === null) return;
+    if (consolidator.isRunning(runner.commodoreId)) {
+      schedule(runner, "idleTimer", IDLE_RECLAIM_RETRY_MS, () => { reclaimIdleSession(runner); });
+      return;
+    }
+    if (now() - idleSince <= COMMODORE_IDLE_ROTATE_MS) {
+      scheduleIdleReclaim(runner);
+      return;
+    }
+    const session = runner.session;
+    if (!session) return;
+    clearTimer(runner, "idleTimer");
+    runner.session = null;
+    runner.idleReclaimed = true;
+    publish(runner);
+    const work = session.dispose().catch(() => undefined).finally(() => {
+      if (runner.reclaiming === work) runner.reclaiming = null;
+    });
+    runner.reclaiming = work;
   };
 
   /**
@@ -588,7 +661,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     // 격리한 말이 이 턴의 유일한 입력이었으면 빈 깨움을 남기지 않는다.
     if (!runner.messages.length) runner.pending.delete("message");
     setPhase(runner, "idle");
-    if (!runner.messages.length) { scheduleRoutines(runner); return; }
+    if (!runner.messages.length) { scheduleRoutines(runner); scheduleIdleReclaim(runner); return; }
     // 뒤에 남은 정상 메시지는 재시도 간격을 기다리지 않고 곧바로 다음 턴이 읽는다.
     wake(runner, "message");
     if (runner.inflight || runner.turning) { runner.immediateNext = true; return; }
@@ -621,8 +694,9 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
   const wake = (runner: Runner, code: WakeCode, input: { readonly count?: number; readonly bump?: boolean; readonly detail?: string; readonly tf?: { readonly kind: "person" | "commodore"; readonly taskforceId: string; readonly blockers: ReadonlySet<string> } } = {}) => {
     if (runner.stopping) return;
     if (!canRun(runner.commodoreId)) return;
-    // 사람·보드·루틴·TF가 최우선이다 — 유휴 메모리 정리가 돌고 있으면 즉시 취소한다.
+    // 사람·보드·루틴·TF가 최우선이다 — 유휴 메모리 정리와 유휴 회수 타이머를 즉시 걷는다.
     consolidator.cancel(runner.commodoreId);
+    clearTimer(runner, "idleTimer");
     if (input.tf) {
       const t = now();
       const wait = tfWaits.get(runner.commodoreId) ?? { kind: input.tf.kind, first: t, last: t, blockers: new Map<string, Set<string>>() };
@@ -750,10 +824,17 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         runner.messages.splice(at < 0 ? runner.messages.length : at, 0, message);
         wake(runner, "message");
       },
+      onBackgroundTasks: (active) => {
+        if (runner.session !== session || runner.stopping || disposed) return;
+        if (active) clearTimer(runner, "idleTimer");
+        else scheduleIdleReclaim(runner);
+      },
       ...(deps.recordFailure ? { recordFailure: deps.recordFailure } : {}),
     });
     await session.start();
     runner.session = session;
+    runner.sessionOpenedAt = now();
+    runner.idleReclaimed = false;
     runner.sessionFirstTurn = true;
     runner.replacementSummary = runner.recentActions.length ? runner.recentActions.slice(-RECENT_ACTIONS) : undefined;
     runner.coordinates = coordinates;
@@ -872,7 +953,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       if (runner && !runner.inflight && !runner.turning && runner.pending.has("taskforce") && !tfWakeable(member)) {
         runner.pending.delete("taskforce");
         tfWaits.delete(member);
-        if (!runner.pending.size) clearTimer(runner, "coalesce");
+        if (!runner.pending.size) { clearTimer(runner, "coalesce"); scheduleIdleReclaim(runner); }
       }
     }
     if (changed) {
@@ -1164,13 +1245,15 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         try { left = deps.taskforce.pending(tfId, runner.commodoreId).filter((entry) => tfNeedsJudgment(entry, runner.commodoreId)).length; } catch { continue; }
         if (!left) judgingDropQuiet(tfId, runner.commodoreId);
       }
-      if (!runner.pending.size) { setPhase(runner, "idle"); scheduleRoutines(runner); return; }
+      if (!runner.pending.size) { setPhase(runner, "idle"); scheduleRoutines(runner); scheduleIdleReclaim(runner); return; }
     }
-    clearTimer(runner, "coalesce"); clearTimer(runner, "retry");
+    clearTimer(runner, "coalesce"); clearTimer(runner, "retry"); clearTimer(runner, "idleTimer");
     runner.turning = true;
     let turnSucceeded = false;
     let turnQuiet = false;
     runner.inflight = (async () => {
+      if (runner.reclaiming) await runner.reclaiming;
+      if (runner.stopping || disposed) return;
       // 이미 수락한 말은 순서를 지키며 나눈다. 초과분은 다음 턴에 남고 빠지지 않는다.
       let batchBytes = 0;
       let batchBase64Bytes = 0;
@@ -1244,7 +1327,8 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         batchBytes += taskforceInput.tfImageBytes;
         batchBase64Bytes += taskforceInput.tfImageBase64Bytes;
         const sizedOut = session !== null && (coordinatesChanged(runner) || runner.sessionImageBytes + batchBytes > MAX_COMMODORE_SESSION_IMAGE_BYTES || runner.sessionImageBase64Bytes + batchBase64Bytes > MAX_COMMODORE_SESSION_IMAGE_BASE64_BYTES);
-        const idleExpired = session !== null && runner.lastTurnAt !== null && now() - runner.lastTurnAt > COMMODORE_IDLE_ROTATE_MS;
+        const idleProtected = (session?.hasBackgroundTasks() === true) || hasOpenAsks(runner.commodoreId);
+        const idleExpired = runner.idleReclaimed || (!idleProtected && session !== null && runner.lastTurnAt !== null && now() - runner.lastTurnAt > COMMODORE_IDLE_ROTATE_MS);
         // 실패 뒤 폴백으로 여는 턴 — 같은 배치가 또 실패하면 메시지 자체가 원인이다.
         failureFallback = runner.rotateNext === "replaced" && runner.failedBatch !== null;
         const rotate = runner.rotateNext ?? (sizedOut || idleExpired ? "replaced" : null);
@@ -1254,6 +1338,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
           const event = rotate ?? "opened";
           session = await openSession(runner, event);
           runner.rotateNext = null;
+          runner.idleReclaimed = false;
           if (event === "replaced" && !silentIdle) wake(runner, "rotated");
         }
       } catch (error) {
@@ -1480,8 +1565,11 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         runner.immediateNext = false;
         // 일반 턴(조용한 TF 턴 제외)이 정상 종료되어 유휴 상태일 때만 1회 메모리 정리 자격을 본다.
         if (turnSucceeded && !turnQuiet && !stoppedTurn && !runner.pending.size && !runner.stopping && !disposed && runner.phase === "idle") {
-          void consolidator.onIdle(runner.commodoreId);
+          void consolidator.onIdle(runner.commodoreId)?.finally(() => {
+            if (!disposed && !runner.stopping) scheduleIdleReclaim(runner);
+          });
         }
+        scheduleIdleReclaim(runner);
         return;
       }
       // 격리 직후의 후속 메시지는 재시도 간격 없이 바로 다음 턴으로 넘긴다.
@@ -1560,7 +1648,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     if (runner && !runner.stopping) return;
     // 기동 자체는 깨움이 아니다 — 지난 종료가 듣지 못했다고 남긴 보드 깨움만 다시 본다. Clear 는 지우기 전에 읽어 건넨다.
     const unheard = carried !== undefined ? carried : unheardOf(commodoreId);
-    runner = { commodoreId, contextDetail: null, session: null, sessionFirstTurn: false, phase: "idle", step: null, pending: new Map(), messages: [], mail: [], tfPosts: [], turnSent: new Set(), hosted: new Map(), turnMessages: [], turnMail: [], sessionImageBytes: 0, sessionImageBase64Bytes: 0, transientFailures: 0, failedBatch: null, cliUndelivered: new Set(), immediateNext: false, coalesce: null, routineTimer: null, routineTimes: new Map(), retry: null, retryAttempt: 0, inflight: null, turning: false, stopping: false, turnStopRequested: false, lastTurnAt: null, lastInputTokens: 0, contextWindow: 0, compactAt: 0, coordinates: null, language: "en", rotateNext: reason === "restart" ? "restarted" : null, recentActions: restoreRecentActions(commodoreId), board: null, stalledReported: new Set(), unheard: { codes: new Set(), ids: new Set(), all: false } };
+    runner = { commodoreId, contextDetail: null, session: null, sessionFirstTurn: false, phase: "idle", step: null, pending: new Map(), messages: [], mail: [], tfPosts: [], turnSent: new Set(), hosted: new Map(), turnMessages: [], turnMail: [], sessionImageBytes: 0, sessionImageBase64Bytes: 0, transientFailures: 0, failedBatch: null, cliUndelivered: new Set(), immediateNext: false, coalesce: null, routineTimer: null, routineTimes: new Map(), retry: null, idleTimer: null, retryAttempt: 0, inflight: null, reclaiming: null, turning: false, stopping: false, turnStopRequested: false, lastTurnAt: null, sessionOpenedAt: null, idleReclaimed: false, lastInputTokens: 0, contextWindow: 0, compactAt: 0, coordinates: null, language: "en", rotateNext: reason === "restart" ? "restarted" : null, recentActions: restoreRecentActions(commodoreId), board: null, stalledReported: new Set(), unheard: { codes: new Set(), ids: new Set(), all: false } };
     const current = runner;
     current.board = deps.board()?.watch(commodoreId, {
       automatic: () => !current.stopping && canRun(commodoreId),
@@ -1634,7 +1722,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     runner.stopping = true;
     consolidator.cancel(commodoreId, { clearManualQueue: true });
     runner.board?.dispose();
-    clearTimer(runner, "coalesce"); clearTimer(runner, "routineTimer"); clearTimer(runner, "retry");
+    clearTimer(runner, "coalesce"); clearTimer(runner, "routineTimer"); clearTimer(runner, "retry"); clearTimer(runner, "idleTimer");
     keepUnheard(runner, runner.pending);
     runner.pending.clear();
     runner.nextWakeAt = undefined;
@@ -1642,6 +1730,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     if (!runner.inflight) setPhase(runner, "off", reason);
     const work = (async () => {
       try { await runner.inflight; } catch { /* 턴 결말은 세션이 삼킨다 */ }
+      try { await runner.reclaiming; } catch { /* 유휴 회수 오류는 이미 삼킨다 */ }
       runner.board?.dispose();
       // 세션이 아직 읽지 않은 주입 메시지도 폐기 전에 보존한다. dispose 뒤의 SDK 사건은 세션이 받지 않는다.
       runner.messages.push(...runner.hosted.values());
@@ -1686,6 +1775,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       if (event.change === "created") { sync(); return; }
       if (!runner) return;
       if (event.change === "routines") { scheduleRoutines(runner); return; }
+      if (event.change === "asks") { scheduleIdleReclaim(runner); return; }
       if (event.change === "description" && meta?.wake !== false) wake(runner, "description", { detail: `rev ${event.state.description.rev}` });
       else if (event.change === "coordinates" || event.change === "plugins") { runner.rotateNext ??= "replaced"; }
       return;

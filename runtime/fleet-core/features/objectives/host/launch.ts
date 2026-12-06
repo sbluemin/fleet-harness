@@ -1577,6 +1577,31 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     quietTimer.unref?.();
   };
 
+  /** 기동·소집 중이거나 지휘관이 일하는 중인 목표의 완료를 거절한다. */
+  const assertCompletable = (id: string) => {
+    assertIdle(id);
+    if (working(id)) throw new ObjectiveStoreError("objective_busy");
+  };
+  /** 진행 중 턴·백그라운드 작업·입력/권한 대기가 남아 있는 세션은 완료 회수에서 끊지 않는다. */
+  const sessionProtected = (sessionId: string): boolean => {
+    const observation = ctx.consoleControl?.observe(sessionId);
+    if (!observation || observation.lifecycle === "dormant") return false;
+    if (observation.activity === "running" || observation.activity === "background" || observation.activity === "awaiting") return true;
+    return observation.attention?.kind === "input" || observation.attention?.kind === "permission";
+  };
+  /** 완료된 목표의 유휴 지휘관·구성원 채팅 프로세스만 즉시 회수한다. 보호 중인 세션은 건너뛰어 작업 종료 뒤 유휴 타이머가 회수하게 두고, markNextOpenFresh는 걸지 않는다. */
+  const disposeCompletedChats = async (current: Objective): Promise<void> => {
+    const ids = [...new Set([
+      ...(ctx.objectiveRecords.get(current.id) ? [current.id] : []),
+      ...current.members.filter((candidate) => !!ctx.objectiveRecords.get(candidate.id)).map((candidate) => candidate.id),
+    ])];
+    const ready = ids.filter((sessionId) => !sessionProtected(sessionId));
+    // 보호 판정 직후 같은 동기 턴에서 유휴 전용 disposeChat을 시작해 검사~회수 사이 경합과 비관측 작업(셸 잡·예약 깨움 등) 절단을 막는다.
+    await Promise.all(ready.map(async (sessionId) => {
+      try { await ctx.consoleControl?.disposeChat?.(sessionId, { ifIdle: true }); } catch { /* 정리 실패는 무시 */ }
+    }));
+  };
+
   const service: LaunchService = {
     describe: () => ({ available: !!ctx.consoleControl }),
 
@@ -1613,12 +1638,17 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
 
     completeWithFollowups: (objectiveId, selection, options) => orderedObjectiveRequest(objectiveId, async () => {
       const current = objective(objectiveId);
-      if (!current.done) assertIdle(objectiveId);
+      const wasDone = !!current.done;
+      if (!wasDone) assertCompletable(objectiveId);
       // 완료는 지휘관 Objective 을 보관하지 않는다 — 보관은 사람이 따로 한다.
-      store.completeWithFollowups(objectiveId, {
+      const completed = store.completeWithFollowups(objectiveId, {
         ...selection,
         launch: { language: languageOf(options) },
       }, options?.actor);
+      if (!wasDone || completed.fresh) {
+        forgetOutcome(objectiveId);
+        await disposeCompletedChats(completed.objective);
+      }
       service.resumeFollowups(objectiveId);
       return objective(objectiveId);
     }),
@@ -1704,10 +1734,12 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
 
     complete: (objectiveId, options) => orderedObjectiveRequest(objectiveId, async () => {
       const current = objective(objectiveId);
-      if (!current.done) assertIdle(objectiveId);
+      const wasDone = !!current.done;
+      if (!wasDone) assertCompletable(objectiveId);
       // 완료는 지휘관 Objective 을 보관하지 않는다 — 사람·사령관 완료 모두 제자리에 남고, 보관은 사람이 따로 한다.
-      store.complete(objectiveId, options?.actor);
+      const completed = store.complete(objectiveId, options?.actor);
       forgetOutcome(objectiveId);
+      if (!wasDone) await disposeCompletedChats(completed);
       return objective(objectiveId);
     }),
 

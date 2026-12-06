@@ -654,6 +654,18 @@ async function openLoop(
       emit({ kind: event.kind, turnId: current?.id ?? event.id, inputId: event.id });
       return;
     }
+    if (event.kind === "task-started") {
+      emit({ kind: "task", phase: "started", taskId: event.taskId });
+      return;
+    }
+    if (event.kind === "task-ended") {
+      emit({ kind: "task", phase: "ended", taskId: event.taskId });
+      return;
+    }
+    if (event.kind === "tasks") {
+      emit({ kind: "tasks", tasks: event.taskIds.map((taskId) => ({ taskId })) });
+      return;
+    }
     if (event.kind === "compacted") {
       emit({ kind: "compaction", phase: "completed", trigger: event.trigger, beforeTokens: event.preTokens,
         ...(event.postTokens === undefined ? {} : { afterTokens: event.postTokens }) });

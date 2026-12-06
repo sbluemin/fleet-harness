@@ -45,6 +45,6 @@ export interface ConsoleControlHost {
   isNextOpenFresh?(objectiveId: string): boolean;
   /** 새 세션 첫 턴 안내 표시를 소비한다. */
   consumeFreshNotice?(objectiveId: string): boolean;
-  /** 살아 있는 채팅 자식 인스턴스를 dispose한다(중단 뒤 재개 등에서 새 세션으로 열기 위함). */
-  disposeChat?(objectiveId: string): Promise<void>;
+  /** 살아 있는 채팅 자식 인스턴스를 dispose한다. `ifIdle: true`이면 유휴 상태일 때만 원자적으로 회수한다. */
+  disposeChat?(objectiveId: string, options?: { readonly ifIdle?: boolean }): Promise<void>;
 }

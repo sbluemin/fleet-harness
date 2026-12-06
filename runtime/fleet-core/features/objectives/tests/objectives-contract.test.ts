@@ -194,6 +194,9 @@ ts: child.ts};
   // 휴면 채팅을 깨운 send 가 그 순간 읽은 기동 좌표. 기록 패치만으로는 바뀌지 않는다.
   const woken: { objectiveId: string; model: string; effort: string | null }[] = [];
   const resumed: string[] = [];
+  const disposedChats: string[] = [];
+  const disposeChatCalls: { readonly objectiveId: string; readonly ifIdle?: boolean }[] = [];
+  const markedFresh: string[] = [];
   // 호스트처럼 표면은 채팅 표식이 말하고, 살아 있는 세션은 지금 보이는 표면으로 덮을 수 있다.
   const surfaces = new Map<string, "chat" | "terminal">();
   // 떠 있는 채팅의 호스트 좌표 — 호스트처럼 턴이 돌면 예약만, 유휴면 곧바로 적용하고 세션 좌표를 고친다. 강도는 모델의 칩만 받는다.
@@ -348,6 +351,11 @@ title: input.title});
         }
         return { ok: true, applied: "now" };
       },
+      disposeChat: async (objectiveId: string, options?: { readonly ifIdle?: boolean }) => {
+        disposedChats.push(objectiveId);
+        disposeChatCalls.push({ objectiveId, ...(options?.ifIdle !== undefined ? { ifIdle: options.ifIdle } : {}) });
+      },
+      markNextOpenFresh: (objectiveId: string) => { markedFresh.push(objectiveId); },
     },
     ...(options?.commodoreCommander ? { commodoreCommander: options.commodoreCommander } : {}),
     ...(options?.commodoreSession ? { commodoreSession: options.commodoreSession } : {}),
@@ -402,7 +410,7 @@ title: input.title});
   return { ctx, store, events, launch, call, consoleTool, consoleDetail, route, resultFile, objectiveRecords, archivedObjectiveRecords, archiveCalls, accessCalls, objectiveRecordsHost, add, sent, deliveries, launches, woken, deleted, objectivesDir, objectiveFile, savedObjective, savedIds, workspace, activity, outcomes, outputDetails, turnEndListeners, emitTurnEnd: (id: string) => {
     const output = { status: "unavailable" as const, outcome: outcomes.get(id) ?? "unknown", ...outputDetails.get(id) };
     for (const listener of turnEndListeners) listener({ objectiveId: id, output });
-  }, interrupted, resumed, surfaces, hostChat, hostFault, restart, advertised, advanceClock: (ms: number) => { clock += ms; } };
+  }, interrupted, resumed, disposedChats, disposeChatCalls, markedFresh, surfaces, hostChat, hostFault, restart, advertised, advanceClock: (ms: number) => { clock += ms; } };
 }
 
 const PNG = Buffer.from("89504e470d0a1a0a0000000d4948445200000002000000030806000000", "hex");
@@ -3915,5 +3923,88 @@ describe("Objectives contract", () => {
     ]);
     expect(groups[0]?.rows[0]?.quotaScopes).toEqual(["model:gemini-4-argon"]);
     expect(groups[0]?.rows[1]?.quotaScopes).toEqual(["pool:claude-gpt", "model:claude-opus-5.5"]);
+  });
+
+  it("reclaims only the completed objective's idle chats without markNextOpenFresh, skips protected sessions, and preserves resume", async () => {
+    const h = harness();
+    const a = await h.launch.create({
+      commodoreId: "c1", theaterId: "t1", title: "Primary objective",
+      missions: [{ text: "do a" }],
+    });
+    const idleMember = h.store.memberAdd(a.id, { role: "Idle Worker", launch: { mode: "model", model: "sonnet[1m]" } }, "human").members.at(-1)!.id;
+    const busyMember = h.store.memberAdd(a.id, { role: "Busy Worker", launch: { mode: "model", model: "sonnet[1m]" } }, "human").members.at(-1)!.id;
+    h.store.missionPatch(a.id, a.missions[0]!.id, { member: idleMember });
+    await h.launch.startCommander(a.id);
+    await h.launch.muster(a.id);
+    // 다른 목표는 완료 회수의 영향을 받지 않고 계속 살아 있어야 한다.
+    const b = await h.launch.create({
+      commodoreId: "c1", theaterId: "t1", title: "Sibling objective",
+      missions: [{ text: "do b" }],
+    });
+    const siblingMember = h.store.memberAdd(b.id, { role: "Sibling Worker", launch: { mode: "model", model: "sonnet[1m]" } }, "human").members.at(-1)!.id;
+    h.store.missionPatch(b.id, b.missions[0]!.id, { member: siblingMember });
+    await h.launch.startCommander(b.id);
+    await h.launch.muster(b.id);
+
+    // 지휘관이 실행 중·백그라운드 작업 중이면 완료를 거절하고 아무 세션도 회수하지 않는다.
+    h.activity.set(a.id, "running");
+    await expect(h.launch.complete(a.id)).rejects.toThrow("objective_busy");
+    h.activity.set(a.id, "background");
+    await expect(h.launch.complete(a.id)).rejects.toThrow("objective_busy");
+    expect(h.disposedChats).toEqual([]);
+
+    // 기존 awaiting 완료 계약은 유지하되, 보호 세션(awaiting 지휘관·background 구성원)은 즉시 끊지 않고 유휴 구성원만 즉시 회수한다.
+    h.activity.set(a.id, "awaiting");
+    h.activity.set(idleMember, "idle");
+    h.activity.set(busyMember, "background");
+    h.activity.set(b.id, "idle");
+    h.activity.set(siblingMember, "idle");
+    await h.launch.complete(a.id);
+    expect(h.store.find(a.id)?.done).toBeTruthy();
+    expect(h.disposedChats).toEqual([idleMember]);
+    expect(h.disposeChatCalls).toEqual([{ objectiveId: idleMember, ifIdle: true }]);
+    expect(h.disposedChats).not.toContain(b.id);
+    expect(h.disposedChats).not.toContain(siblingMember);
+    expect(h.markedFresh).toEqual([]);
+
+    // 완료 후 지휘관 후속 입력·재개는 markNextOpenFresh 없이 기존 세션으로 전달된다.
+    h.activity.set(a.id, "idle");
+    await h.launch.message(a.id, null, "follow-up after done");
+    expect(h.sent.at(-1)).toEqual({ objectiveId: a.id, text: "follow-up after done" });
+    await h.launch.reopen(a.id);
+    expect(h.markedFresh).toEqual([]);
+
+    // stop()은 기존 강제 dispose 의미를 유지한다(ifIdle 없음 + markNextOpenFresh).
+    h.disposeChatCalls.length = 0;
+    await h.launch.stop(b.id);
+    expect(h.disposeChatCalls).toEqual([{ objectiveId: b.id }, { objectiveId: siblingMember }]);
+    expect(h.markedFresh).toEqual([b.id, siblingMember]);
+    h.markedFresh.length = 0;
+
+    // completeWithFollowups도 유휴 지휘관·구성원만 ifIdle 모드로 즉시 회수하고 markNextOpenFresh를 걸지 않는다.
+    h.disposedChats.length = 0;
+    h.disposeChatCalls.length = 0;
+    const c = await h.launch.create({
+      commodoreId: "c1", theaterId: "t1", title: "Followup completion",
+      missions: [{ text: "do c" }],
+      criteria: ["done"],
+    });
+    const cMember = h.store.memberAdd(c.id, { role: "Followup Worker", launch: { mode: "model", model: "sonnet[1m]" } }, "human").members.at(-1)!.id;
+    h.store.missionPatch(c.id, c.missions[0]!.id, { member: cMember });
+    await h.launch.startCommander(c.id);
+    await h.launch.muster(c.id);
+    h.store.missionDone(c.id, c.missions[0]!.id, ["done"]);
+    h.store.criterionMet(c.id, c.criteria[0]!.id, "verified");
+    const followup = h.store.followupAdd(c.id, {
+      title: "Next step", summary: "continue", userImpact: "better", fromMission: c.missions[0]!.id, brief: "continue work",
+      evidence: [{ kind: "file", path: "launch.ts", line: 1705 }],
+    }).followups[0]!;
+    h.store.handOff(c.id, { by: "human" });
+    h.activity.set(c.id, "idle");
+    h.activity.set(cMember, "idle");
+    await h.launch.completeWithFollowups(c.id, { batchId: "batch-reclaim", followups: [{ id: followup.id, rev: followup.rev }] });
+    expect(h.disposedChats.sort()).toEqual([c.id, cMember].sort());
+    expect(h.disposeChatCalls.every((entry) => entry.ifIdle === true)).toBe(true);
+    expect(h.markedFresh).toEqual([]);
   });
 });

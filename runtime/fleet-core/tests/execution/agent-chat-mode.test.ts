@@ -19,6 +19,9 @@ import { createConsoleControl } from "../../features/execution/host/console-cont
 import { resolveAgentCliBinary } from "../../features/execution/host/agent/agent-cli-paths.js";
 import { LAUNCH_ATTACHMENT_INSTRUCTION_PREFIX, resolveLaunchAttachmentNamespaceRoot } from "../../features/execution/host/agent/launch-attachments.js";
 import { createChatTicketRegistry, type AgentChatTransport, type ChatSocket } from "../../features/execution/host/agent/chat-transport.js";
+import { createLaunchService } from "../../features/objectives/host/launch.js";
+import { createObjectiveStore } from "../../features/objectives/host/store.js";
+import type { ObjectivesFeatureDeps } from "../../features/objectives/host/deps.js";
 
 const CHAT_MODE_VECTORS = JSON.parse(
   readFileSync(
@@ -556,6 +559,65 @@ describe("agent chat mode routes", () => {
     await harness.post(sessionId, "chat-stop");
     const recordAfter = harness.getRecord(sessionId);
     expect((recordAfter?.session as { previousSessions?: unknown[] })?.previousSessions).toHaveLength(2);
+  });
+
+  it("does not dispose a chat session on objective complete() when a background shell job is live even though observe() reports idle", async () => {
+    const harness = await createHarness({ cliId: "claude" });
+    const sessionId = await harness.createSession();
+    const record = harness.getRecord(sessionId)!;
+    const objectivesDir = path.join(harness.fleetDataDir, "objectives");
+    const objectiveRecords = {
+      get: (id: string) => (id === sessionId ? record : null),
+      list: () => [record],
+      create: () => record,
+      patch: (_id: string, input: ObjectiveRecordPatchInput) => Object.assign(record, input),
+      delete: () => true,
+      describe: (id: string) => (id === sessionId ? { objectiveRecord: record, location: "active" as const, rootObjectiveId: sessionId, archivedAt: null } : null),
+      access: async () => ({ targetId: sessionId, rootObjectiveId: sessionId, restoredIds: [], objectiveRecords: [record] }),
+    };
+    const store = createObjectiveStore({
+      dirOf: () => objectivesDir,
+      commodoreIds: () => [record.commodoreId],
+      objectiveRecords,
+      emit: () => {},
+      observe: (id) => harness.consoleControl.observe(id),
+    });
+    store.adopt(sessionId, { note: "background shell guard" });
+    const launch = createLaunchService({
+      objectiveRecords,
+      consoleControl: {
+        observe: (id: string) => harness.consoleControl.observe(id),
+        disposeChat: (id: string, options?: { readonly ifIdle?: boolean }) => harness.consoleControl.disposeChat(id, options),
+        markNextOpenFresh: (id: string) => harness.consoleControl.markNextOpenFresh?.(id),
+      },
+      server: { origin: () => "http://127.0.0.1:9" },
+      paths: { workspaceHash: () => record.theaterId, resolveObjectivePath: () => path.join(harness.fleetDataDir, "theater") },
+    } as unknown as ObjectivesFeatureDeps, store);
+
+    try {
+      const frames = await harness.openChatSocket(sessionId);
+      await harness.post(sessionId, "message", { text: "run shell in background" });
+      await vi.waitFor(() => expect(harness.sends).toContain("run shell in background"));
+      await vi.waitFor(() => expect(harness.consoleControl.observe(sessionId)?.activity).toBe("idle"));
+      harness.emitToLatest({ type: "system", subtype: "task_started", task_id: "bg-shell-1", task_type: "local_bash", description: "long shell" });
+      await vi.waitFor(() => expect(frames.some((frame) => frame.event.kind === "job")).toBe(true));
+      expect(harness.consoleControl.observe(sessionId)?.activity).toBe("idle");
+      const closesBefore = harness.closeChat.mock.calls.length;
+
+      // 관측은 idle이지만 백그라운드 셸 잡이 살아 있으므로 complete()가 세션을 끊지 않는다.
+      await launch.complete(sessionId);
+      expect(store.find(sessionId)?.done).toBeTruthy();
+      expect(harness.closeChat.mock.calls.length).toBe(closesBefore);
+
+      // 셸 잡이 끝나면 유휴 전용 dispose가 즉시 세션을 회수한다.
+      harness.emitToLatest({ type: "system", subtype: "task_notification", task_id: "bg-shell-1", status: "completed", summary: "done" });
+      await vi.waitFor(async () => {
+        await harness.consoleControl.disposeChat(sessionId, { ifIdle: true });
+        expect(harness.closeChat.mock.calls.length).toBe(closesBefore + 1);
+      });
+    } finally {
+      launch.dispose();
+    }
   });
 
 });

@@ -124,8 +124,8 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
     };
     const gateway = gatewayModelWindow(options.model);
     const emit = (event: AgentEvent) => {
-      // 건넨 말의 행방은 중지 뒤에도 호출자에게 닿아야 한다 — 그래야 모델에 닿지 못한 말을 다시 보낼 수 있다.
-      if (closed || (cancelled && event.kind !== "input-cancelled" && event.kind !== "input-started")) return;
+      // 건넨 말의 행방과 백그라운드 작업 활성은 턴 중지 뒤에도 호출자에게 닿아야 한다.
+      if (closed || (cancelled && event.kind !== "input-cancelled" && event.kind !== "input-started" && event.kind !== "background-tasks")) return;
       // 좌표를 바꾸는 것은 압축과 사용량을 실은 결과뿐이다 — 스트림 delta마다 Gateway 설정을 읽지 않는다.
       const reframes = event.kind === "compacted" || (event.kind === "result" && event.usage !== undefined);
       const framed = gateway === undefined || !reframes ? event : inGatewayFrame(event, gateway, deps.compactCeiling?.() ?? null, options.compactAt);
@@ -135,6 +135,14 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
     const primaryTurns = new Set<string>();
     const turnWaiters = new Map<string, (result: RuntimeTurnResult) => void>();
     const toolNames = new Map<string, string>();
+    const activeBackgroundTasks = new Set<string>();
+    let backgroundTasksActive = false;
+    const syncBackgroundTasks = () => {
+      const next = activeBackgroundTasks.size > 0;
+      if (next === backgroundTasksActive) return;
+      backgroundTasksActive = next;
+      emit({ kind: "background-tasks", active: next });
+    };
     const read = async (session: RuntimeSession): Promise<void> => {
       for await (const event of session.events) {
         switch (event.kind) {
@@ -161,6 +169,16 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
           case "input-started": case "input-cancelled":
             if (!primaryTurns.has(event.inputId)) emit({ kind: event.kind, id: event.inputId });
             break;
+          case "task":
+            if (event.phase === "started") activeBackgroundTasks.add(event.taskId);
+            else if (event.phase === "ended") activeBackgroundTasks.delete(event.taskId);
+            syncBackgroundTasks();
+            break;
+          case "tasks":
+            activeBackgroundTasks.clear();
+            for (const task of event.tasks) activeBackgroundTasks.add(task.taskId);
+            syncBackgroundTasks();
+            break;
           case "turn-ended": {
             primaryTurns.delete(event.turnId);
             if (event.result.status === "cancelled" && interrupting && !closed) options.onEvent?.({ kind: "cancelled" });
@@ -176,6 +194,8 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
             break;
         }
       }
+      activeBackgroundTasks.clear();
+      syncBackgroundTasks();
       for (const wake of turnWaiters.values()) wake({ status: "failed", failure: { code: "disconnected" } });
       turnWaiters.clear();
     };

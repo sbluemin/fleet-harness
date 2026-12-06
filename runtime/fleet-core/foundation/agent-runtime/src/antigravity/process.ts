@@ -28,10 +28,19 @@ export interface AgyProcessSpawnRequest {
 }
 
 /**
- * Host port that starts the child with stdin/stdout/stderr piped, without a shell (`windowsHide` on Windows), inside a
- * process group the Console owns (OwnedProcessPort rules). This package only signals the child it was given.
+ * Child returned by a host spawner. When the host spawns the CLI inside an owned process group (or Windows job),
+ * exposing `killGroup` lets `close()` end both the parent `agy acp` and any `--worker` descendants together.
  */
-export type AgyProcessSpawner = (request: AgyProcessSpawnRequest) => ChildProcess;
+export type AgySpawnedProcess = ChildProcess & {
+  readonly killGroup?: (signal?: NodeJS.Signals) => boolean;
+};
+
+/**
+ * Host port that starts the child with stdin/stdout/stderr piped, without a shell (`windowsHide` on Windows), inside a
+ * process group the Console owns (OwnedProcessPort rules). This package only signals the child (or its owned group)
+ * it was given.
+ */
+export type AgyProcessSpawner = (request: AgyProcessSpawnRequest) => AgySpawnedProcess;
 
 export type AgyExit =
   | { readonly kind: "exit"; readonly code: number | null; readonly signal: NodeJS.Signals | null }
@@ -77,14 +86,45 @@ export function startAgyProcess(spawn: AgyProcessSpawner, request: AgyProcessSpa
     } finally { clearTimeout(timer); }
   };
 
+  const waitMs = (ms: number): Promise<void> => new Promise((resolve) => {
+    const timer = setTimeout(resolve, Math.max(0, ms));
+    timer.unref?.();
+  });
+
+  const killGroup = typeof child.killGroup === "function" ? child.killGroup.bind(child) : undefined;
+  const signalProcess = (signal: NodeJS.Signals): boolean => {
+    try {
+      return killGroup ? killGroup(signal) : child.kill(signal);
+    } catch {
+      /* The host registry still owns the group. */
+      return false;
+    }
+  };
+
   let closing: Promise<void> | undefined;
   const close = (): Promise<void> => closing ??= (async () => {
     try {
       stdin?.end();
-      for (const signal of ["SIGTERM", "SIGKILL"] as const) {
-        if (await waitExit()) return;
-        try { child.kill(signal); } catch { /* The host registry still owns the group. */ }
+      if (await waitExit()) {
+        // Parent exited during stdin EOF grace (or earlier). Clean up any worker still alive in its owned group.
+        if (killGroup && signalProcess("SIGTERM")) {
+          await waitMs(EXIT_GRACE_MS);
+          signalProcess("SIGKILL");
+        }
+        return;
       }
+      const termSentAt = Date.now();
+      const termSignalled = signalProcess("SIGTERM");
+      if (await waitExit()) {
+        // Parent exited after SIGTERM; let the remaining SIGTERM grace finish before escalating stubborn workers.
+        if (killGroup && termSignalled) {
+          const remaining = EXIT_GRACE_MS - (Date.now() - termSentAt);
+          if (remaining > 0) await waitMs(remaining);
+          signalProcess("SIGKILL");
+        }
+        return;
+      }
+      signalProcess("SIGKILL");
       await waitExit();
     } finally {
       for (const stream of [stdin, stdout, stderr]) stream?.destroy();

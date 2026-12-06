@@ -218,4 +218,26 @@ describe("AgentChatRegistry — interactive tools", () => {
     await expect(decision).resolves.toMatchObject({ behavior: "deny" });
     expect(awaitingLog.at(-1)).toBe(false);
   });
+
+  it("does not idle-evict a child while a plan/permission ask is parked, and reclaims it once settled", async () => {
+    const sdk = createPausedSdkFactory();
+    const registry = new AgentChatRegistry(sdk.factory, { idleTtlMs: 50 });
+    try {
+      const { session } = await startSession(registry, sdk, []);
+      const pending = sdk.ask("ExitPlanMode", { plan: "1. ship" }, "plan-idle-guard");
+      await vi.waitFor(() => { expect(session.awaiting).toBe(true); });
+
+      // 유휴 TTL을 넘겨도 대기 중인 승인 요청은 끊지 않는다.
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      expect(session.hasChild).toBe(true);
+      expect(session.awaiting).toBe(true);
+
+      expect(session.answer("plan-idle-guard", { approve: true })).toEqual({ ok: true, outcome: "approved" });
+      await expect(pending).resolves.toMatchObject({ behavior: "allow" });
+      sdk.finish();
+      await vi.waitFor(() => { expect(session.hasChild).toBe(false); });
+    } finally {
+      await registry.disposeAll();
+    }
+  });
 });

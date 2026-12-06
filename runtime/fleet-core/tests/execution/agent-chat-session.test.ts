@@ -1592,6 +1592,328 @@ describe("dormant transcript history", () => {
   });
 });
 
+describe("AgentChatRegistry — idle child eviction", () => {
+  it("reclaims an idle Claude child without dropping subscribers, handles prepare-only/rotation/clear, and resumes the latest persisted session", async () => {
+    const claudeHome = tempDir("chat-idle-claude-");
+    const projectDir = path.join(claudeHome, "projects", "-tmp-workspace");
+    mkdirSync(projectDir, { recursive: true });
+    const touchTranscript = (sid: string) => {
+      writeFileSync(path.join(projectDir, `${sid}.jsonl`), JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: sid }] } }) + "\n");
+    };
+    const openRequests: Record<string, unknown>[] = [];
+    const releasedTokens: number[] = [];
+    const { factory, openSession } = createFakeSdkFactory([
+      { messages: [{ type: "system", subtype: "init", session_id: "sid-1" }, { type: "assistant", message: { content: [{ type: "text", text: "first" }] } }, { type: "result", subtype: "success", is_error: false, duration_ms: 1 }] },
+      { messages: [{ type: "system", subtype: "init", session_id: "sid-2" }, { type: "assistant", message: { content: [{ type: "text", text: "second" }] } }, { type: "result", subtype: "success", is_error: false, duration_ms: 1 }] },
+      { messages: [{ type: "conversation_reset", session_id: "sid-2" }, { type: "result", subtype: "success", is_error: false, duration_ms: 1 }] },
+      { messages: [{ type: "system", subtype: "init", session_id: "sid-3" }, { type: "assistant", message: { content: [{ type: "text", text: "after clear" }] } }, { type: "result", subtype: "success", is_error: false, duration_ms: 1 }] },
+    ]);
+    const recordingFactory = vi.fn(async (options: Record<string, unknown>) => {
+      const sdk = await (factory as (opts: Record<string, unknown>) => Promise<{ openSession: (req: Record<string, unknown>) => Promise<unknown> }>)(options);
+      return {
+        ...sdk,
+        openSession: vi.fn(async (req: Record<string, unknown>) => {
+          openRequests.push(req);
+          return sdk.openSession(req);
+        }),
+      };
+    }) as never;
+
+    const registry = new AgentChatRegistry(recordingFactory, { idleTtlMs: 50 });
+    try {
+      const chat = await registry.ensure("claude-idle", () => ({
+        ...freshSeedFor(claudeHome),
+        releaseFleetMcpServers: () => { releasedTokens.push(releasedTokens.length + 1); },
+      }));
+      const liveEvents: AgentChatJournalEvent[] = [];
+      chat.subscribe((entry) => liveEvents.push(entry));
+
+      // 1) prepare-only(첫 입력·전사록 전) 유휴 회수 -> 재개 시 없는 파일 resume이 아니라 초기 fresh 요청 유지
+      await chat.prepare();
+      expect(chat.hasChild).toBe(true);
+      await vi.waitFor(() => expect(chat.hasChild).toBe(false));
+      expect(releasedTokens.length).toBe(1);
+      expect(liveEvents.some((entry) => entry.event.kind === "error" && entry.event.code === "chat_session_lost")).toBe(false);
+
+      // 2) Turn 1(sid-1 전사록 생성) -> 유휴 회수 -> Turn 2는 sid-1 resume, 기존 구독자가 계속 수신
+      touchTranscript("sid-1");
+      chat.send("turn 1");
+      await drainTurn(registry, "claude-idle");
+      expect(openRequests[1]).toMatchObject({ sessionId: "11111111-2222-4333-8444-555555555555" });
+      expect(openRequests[1]).not.toHaveProperty("resume");
+      await vi.waitFor(() => expect(chat.hasChild).toBe(false));
+
+      touchTranscript("sid-2");
+      chat.send("turn 2");
+      await drainTurn(registry, "claude-idle");
+      expect(openRequests[2]).toMatchObject({ resume: "sid-1" });
+      expect(openRequests[2]).not.toHaveProperty("sessionId");
+      expect(liveEvents.some((entry) => entry.event.kind === "text" && entry.event.text === "second")).toBe(true);
+
+      // 3) 회전된 sid-2 뒤 /clear -> 새 전사록 없이 유휴 회수 -> 다음 턴은 과거 sid-2를 되살리지 않고 새 세션
+      chat.send("/clear");
+      await drainTurn(registry, "claude-idle");
+      await vi.waitFor(() => expect(chat.hasChild).toBe(false));
+
+      chat.send("after clear");
+      await drainTurn(registry, "claude-idle");
+      expect(openRequests[3]).not.toHaveProperty("resume");
+      expect(typeof openRequests[3]?.sessionId).toBe("string");
+      expect(openRequests[3]?.sessionId).not.toBe("sid-2");
+      expect(openSession).toHaveBeenCalledTimes(4);
+      expect(liveEvents.some((entry) => entry.event.kind === "error" && entry.event.code === "chat_session_lost")).toBe(false);
+    } finally {
+      await registry.disposeAll();
+    }
+  });
+
+  it("reclaims an idle Antigravity child and resumes the same ACP session without replaying duplicate history", async () => {
+    const cwd = tempDir("chat-idle-agy-");
+    const methodLog = path.join(cwd, "methods.log");
+    const script = `
+      const fs = require('node:fs');
+      const input = require('node:readline').createInterface({ input: process.stdin });
+      input.on('line', (line) => {
+        const { id, method, params } = JSON.parse(line);
+        fs.appendFileSync(${JSON.stringify(methodLog)}, JSON.stringify({ method, sessionId: params?.sessionId ?? null }) + '\\n');
+        const send = (frame) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\\n');
+        if (method === 'initialize') send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {}, close: {} }, _meta: { antigravity: { systemPrompt: { append: true } } } } } });
+        if (method === 'session/new') send({ id, result: { sessionId: 'agy-idle-1', configOptions: [{ id: 'model', currentValue: 'gemini-4-neon' }, { id: 'thought_level', currentValue: 'medium' }] } });
+        if (method === 'session/resume') send({ id, result: { configOptions: [{ id: 'model', currentValue: 'gemini-4-neon' }, { id: 'thought_level', currentValue: 'medium' }] } });
+        if (method === 'session/set_config_option') send({ id, result: { configOptions: [{ id: 'model', currentValue: 'gemini-4-neon' }, { id: 'thought_level', currentValue: params.value ?? 'medium' }] } });
+        if (method === 'session/prompt') {
+          send({ method: 'session/update', params: { sessionId: params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'reply:' + params.sessionId } } } });
+          send({ id, result: { stopReason: 'end_turn' } });
+        }
+        if (method === 'session/close') send({ id, result: {} });
+      });
+    `;
+    const spawnProcess = vi.fn(() => spawn(process.execPath, ["-e", script], { stdio: "pipe" }));
+    const { factory } = createFakeSdkFactory([]);
+    const registry = new AgentChatRegistry(factory, { idleTtlMs: 80 });
+    try {
+      const chat = await registry.ensure("agy-idle", () => ({
+        ...freshSeedFor(cwd),
+        cwd,
+        model: "antigravity--gemini-4-neon",
+        effort: undefined,
+        runtimes: { antigravity: { geminiDir: path.join(cwd, "agy"), spawnProcess, executableOverride: () => process.execPath } },
+      }));
+      const liveEvents: AgentChatJournalEvent[] = [];
+      chat.subscribe((entry) => liveEvents.push(entry));
+
+      chat.send("first agy turn");
+      await drainTurn(registry, "agy-idle");
+      expect(chat.hasChild).toBe(true);
+
+      await vi.waitFor(() => expect(chat.hasChild).toBe(false));
+      expect(liveEvents.some((entry) => entry.event.kind === "error" && entry.event.code === "chat_session_lost")).toBe(false);
+
+      chat.send("second agy turn");
+      await drainTurn(registry, "agy-idle");
+      expect(spawnProcess).toHaveBeenCalledTimes(2);
+      const calls = readFileSync(methodLog, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { method: string; sessionId: string | null });
+      expect(calls.filter((call) => call.method === "session/new")).toHaveLength(1);
+      expect(calls.filter((call) => call.method === "session/close")).toHaveLength(1);
+      expect(calls.filter((call) => call.method === "session/resume")).toEqual([{ method: "session/resume", sessionId: "agy-idle-1" }]);
+      expect(calls.filter((call) => call.method === "session/load")).toEqual([]);
+      expect(liveEvents.filter((entry) => entry.event.kind === "text" && entry.event.text === "reply:agy-idle-1")).toHaveLength(2);
+    } finally {
+      await registry.disposeAll();
+    }
+  });
+
+  it("protects active turns, background jobs, and scheduled wakeups from idle eviction, then reclaims once idle", async () => {
+    const claudeHome = tempDir("chat-idle-protect-");
+    const { factory, liveSession } = createFakeSdkFactory([
+      // Turn 1은 수동으로 열릴 때까지 진행 중 상태를 유지하고, 끝날 때 백그라운드 잡을 남긴다.
+      { messages: [{ type: "system", subtype: "init", session_id: "sid-prot" }] },
+    ]);
+    const registry = new AgentChatRegistry(factory, { idleTtlMs: 50 });
+    try {
+      const chat = await registry.ensure("protected", () => freshSeedFor(claudeHome));
+      chat.send("long turn");
+      await vi.waitFor(() => expect(liveSession()).not.toBeNull());
+      const live = liveSession()!;
+
+      // 진행 중 턴은 유휴 TTL을 넘겨도 회수되지 않는다.
+      await new Promise((resolve) => setTimeout(resolve, 110));
+      expect(chat.hasChild).toBe(true);
+
+      // 백그라운드 잡이 살아 있는 채로 턴이 닫혀도 회수되지 않는다.
+      live.emit(
+        { type: "system", subtype: "task_started", task_id: "bg-1", task_type: "local_agent", description: "bg worker" },
+        { type: "result", subtype: "success", is_error: false, duration_ms: 5 },
+      );
+      await drainTurn(registry, "protected");
+      await new Promise((resolve) => setTimeout(resolve, 110));
+      expect(chat.hasChild).toBe(true);
+
+      // 백그라운드 잡이 끝나면 유휴 만료로 회수된다.
+      live.emit({ type: "system", subtype: "task_notification", task_id: "bg-1", status: "completed", summary: "done" });
+      await vi.waitFor(() => expect(chat.hasChild).toBe(false));
+
+      // ScheduleWakeup 성공 뒤에는 예약 깨움 대기 중이므로 회수되지 않고, 다음 턴이 끝나면 회수된다.
+      const wakeFactory = createFakeSdkFactory([
+        {
+          messages: [
+            { type: "assistant", message: { content: [{ type: "tool_use", id: "w-1", name: "ScheduleWakeup", input: { delaySeconds: 30 } }] } },
+            { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "w-1", content: "scheduled", is_error: false }] } },
+            { type: "result", subtype: "success", is_error: false, duration_ms: 2 },
+          ],
+        },
+        { messages: [{ type: "result", subtype: "success", is_error: false, duration_ms: 2 }] },
+      ]);
+      const wakeRegistry = new AgentChatRegistry(wakeFactory.factory, { idleTtlMs: 50 });
+      try {
+        const wakeChat = await wakeRegistry.ensure("scheduled", () => freshSeedFor(claudeHome));
+        wakeChat.send("schedule wake");
+        await drainTurn(wakeRegistry, "scheduled");
+        await new Promise((resolve) => setTimeout(resolve, 110));
+        expect(wakeChat.hasChild).toBe(true);
+
+        wakeChat.send("after wake");
+        await drainTurn(wakeRegistry, "scheduled");
+        await vi.waitFor(() => expect(wakeChat.hasChild).toBe(false));
+      } finally {
+        await wakeRegistry.disposeAll();
+      }
+    } finally {
+      await registry.disposeAll();
+    }
+  });
+
+  it("serializes a send racing with in-flight idle eviction without double-opening or losing the turn", async () => {
+    const claudeHome = tempDir("chat-idle-race-");
+    const projectDir = path.join(claudeHome, "projects", "-tmp-workspace");
+    mkdirSync(projectDir, { recursive: true });
+    writeFileSync(path.join(projectDir, "sid-race.jsonl"), JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "t1" }] } }) + "\n");
+
+    let occupied = false;
+    let releaseClose: (() => void) | null = null;
+    let closeStarted!: () => void;
+    const closeStartedPromise = new Promise<void>((resolve) => { closeStarted = resolve; });
+    const openRequests: Record<string, unknown>[] = [];
+    const turns: FakeTurn[] = [
+      { messages: [{ type: "system", subtype: "init", session_id: "sid-race" }, { type: "result", subtype: "success", is_error: false, duration_ms: 1 }] },
+      { messages: [{ type: "assistant", message: { content: [{ type: "text", text: "raced ok" }] } }, { type: "result", subtype: "success", is_error: false, duration_ms: 1 }] },
+    ];
+    let opens = 0;
+    let disposes = 0;
+    const openSession = vi.fn(async (request: Record<string, unknown>) => {
+      if (occupied) throw new Error("A turn or session is already running on this instance.");
+      occupied = true;
+      opens += 1;
+      openRequests.push(request);
+      const inner = fakeSession(turns);
+      return {
+        ...inner,
+        close: () => {
+          inner.close();
+        },
+      };
+    });
+    const factory = (async ({ models }: { readonly models: readonly string[] }) => ({
+      configDir: claudeHome,
+      models,
+      startTurn: async () => { throw new Error("session only"); },
+      openSession,
+      dispose: async () => {
+        disposes += 1;
+        if (disposes === 1) {
+          closeStarted();
+          await new Promise<void>((resolve) => { releaseClose = resolve; });
+        }
+        occupied = false;
+      },
+    })) as never;
+
+    const registry = new AgentChatRegistry(factory, { idleTtlMs: 40 });
+    try {
+      const chat = await registry.ensure("race", () => freshSeedFor(claudeHome));
+      const events: AgentChatJournalEvent[] = [];
+      chat.subscribe((entry) => events.push(entry));
+      chat.send("turn 1");
+      await drainTurn(registry, "race");
+
+      // 유휴 회수가 close()를 진행하는 도중에 새 입력이 도착한다.
+      await closeStartedPromise;
+      expect(chat.hasChild).toBe(true);
+      chat.send("racing turn");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      // 이전 자식 종료가 끝나기 전에는 두 번째 openSession을 호출하지 않는다.
+      expect(openSession).toHaveBeenCalledTimes(1);
+
+      releaseClose!();
+      await drainTurn(registry, "race");
+      expect(openSession).toHaveBeenCalledTimes(2);
+      expect(openRequests[1]).toMatchObject({ resume: "sid-race" });
+      expect(events.some((entry) => entry.event.kind === "text" && entry.event.text === "raced ok")).toBe(true);
+    } finally {
+      await registry.disposeAll();
+    }
+  });
+
+  it("keeps a background shell job reported as idle alive on atomic ifIdle dispose, reclaims after job end, and preserves forced dispose", async () => {
+    const claudeHome = tempDir("chat-ifidle-shell-");
+    const workingLog: boolean[] = [];
+    const bgLog: boolean[] = [];
+    const { factory, liveSession } = createFakeSdkFactory([
+      {
+        messages: [
+          { type: "system", subtype: "init", session_id: "sid-shell" },
+          { type: "system", subtype: "task_started", task_id: "shell-1", task_type: "local_bash", description: "build watcher" },
+          { type: "result", subtype: "success", is_error: false, duration_ms: 2 },
+        ],
+      },
+      {
+        messages: [
+          { type: "system", subtype: "init", session_id: "sid-force" },
+          { type: "system", subtype: "task_started", task_id: "shell-2", task_type: "local_bash", description: "forced stop job" },
+          { type: "result", subtype: "success", is_error: false, duration_ms: 2 },
+        ],
+      },
+    ]);
+    const registry = new AgentChatRegistry(factory, { idleTtlMs: null });
+    try {
+      const chat = await registry.ensure("shell-bg", () => ({
+        ...freshSeedFor(claudeHome),
+        reportActivity: (working) => { workingLog.push(working); return true; },
+        reportBackgroundPending: (pending) => { bgLog.push(pending); },
+      }));
+      chat.send("start background shell");
+      await drainTurn(registry, "shell-bg");
+      // 활동 보고는 idle이고 백그라운드 대기 배지도 false(셸 잡)지만 liveJobs는 살아 있다.
+      expect(workingLog.at(-1)).toBe(false);
+      expect(bgLog.every((pending) => pending === false)).toBe(true);
+
+      const genBefore = registry.generation("shell-bg");
+      await registry.dispose("shell-bg", { ifIdle: true });
+      expect(registry.has("shell-bg")).toBe(true);
+      expect(chat.hasChild).toBe(true);
+      expect(registry.generation("shell-bg")).toBe(genBefore);
+
+      // 셸 잡이 종료되면 유휴 전용 dispose가 즉시 회수한다.
+      liveSession()!.emit({ type: "system", subtype: "task_notification", task_id: "shell-1", status: "completed", summary: "done" });
+      await vi.waitFor(async () => {
+        await registry.dispose("shell-bg", { ifIdle: true });
+        expect(registry.has("shell-bg")).toBe(false);
+      });
+      expect(chat.hasChild).toBe(false);
+
+      // 기존 강제 dispose(stop/archive 경로)는 셸 잡이 있어도 즉시 회수한다.
+      const forced = await registry.ensure("shell-force", () => freshSeedFor(claudeHome));
+      forced.send("start another shell");
+      await drainTurn(registry, "shell-force");
+      await registry.dispose("shell-force");
+      expect(registry.has("shell-force")).toBe(false);
+      expect(forced.hasChild).toBe(false);
+    } finally {
+      await registry.disposeAll();
+    }
+  });
+});
+
 /**
  * 잡 상세를 읽는 자리.
  *
