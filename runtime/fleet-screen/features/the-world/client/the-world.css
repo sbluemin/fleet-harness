@@ -23171,7 +23171,7 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root .the-world-memory-select-menu {
   position: absolute;
   top: calc(100% + 4px);
-  left: 0;
+  right: 0;
   z-index: 30;
   min-width: 100%;
   max-width: 320px;
@@ -23183,8 +23183,15 @@ html[data-window-drag="true"] .the-world-root :is(
   padding: 4px;
   border-radius: 9px;
   border: 1px solid var(--world-read-border);
-  background: oklch(16% 0.022 258 / 97%);
+  background: var(--world-read-glass-strong);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
   box-shadow: var(--shadow-floating);
+}
+
+.the-world-root .the-world-memory-compare-select .the-world-memory-select-menu {
+  left: 0;
+  right: auto;
 }
 
 .the-world-root .the-world-memory-select-option {
