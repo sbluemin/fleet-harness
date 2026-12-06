@@ -2,6 +2,7 @@ import type { IdentityTone } from "@fleet-console/protocol/features/workspace/sh
 import type {
   WorldDevelopmentTier,
   WorldDistrictSpec,
+  WorldTheaterGitPulse,
   WorldTheaterStatus,
   WorldVillageSpec,
 } from "./world-types.js";
@@ -47,6 +48,7 @@ export interface WorldUniqueTheaterEntry {
   readonly needsAttention: boolean;
   readonly activeWorkStep: string | null;
   readonly hasError: boolean;
+  readonly git?: WorldTheaterGitPulse | undefined;
 }
 
 export interface WorldTheaterAggregation {
@@ -58,6 +60,10 @@ export interface WorldTheaterAggregation {
   readonly assignedDistrictCount: number;
   /** 2명 이상의 사령관이 공유하는 고유 `theaterId` 수. */
   readonly sharedTheaterCount: number;
+  /** 미커밋 변경(`dirtyCount > 0`)이 있는 고유 Git 극장 수. */
+  readonly dirtyTheaterCount: number;
+  /** 파생 워크트리(`worktreeCount > 0`)가 있는 고유 Git 극장 수. */
+  readonly worktreeTheaterCount: number;
   /** 공유 구역이 하나라도 존재하는지 여부. */
   readonly hasSharedTheaters: boolean;
   /** `theaterId`별 공유 중인 고유 사령관 수. */
@@ -119,6 +125,7 @@ export function aggregateWorldTheaters(
     needsAttention: boolean;
     activeWorkStep: string | null;
     hasError: boolean;
+    git: WorldTheaterGitPulse | undefined;
   }
 
   const byTheater = new Map<string, MutableTheaterBucket>();
@@ -150,6 +157,7 @@ export function aggregateWorldTheaters(
           needsAttention: district.needsAttention,
           activeWorkStep: district.activeWorkStep,
           hasError: district.hasError,
+          git: district.git,
         };
         byTheater.set(key, bucket);
       } else {
@@ -171,6 +179,9 @@ export function aggregateWorldTheaters(
           bucket.activeWorkStep = district.activeWorkStep;
         }
         if (district.hasError) bucket.hasError = true;
+        if (district.git && (!bucket.git || (bucket.git.state !== "git" && district.git.state === "git"))) {
+          bucket.git = district.git;
+        }
       }
 
       if (ownerId && !bucket.commodoreIds.has(ownerId)) {
@@ -204,6 +215,8 @@ export function aggregateWorldTheaters(
 
   let uniqueTotalEntries = 0;
   let sharedTheaterCount = 0;
+  let dirtyTheaterCount = 0;
+  let worktreeTheaterCount = 0;
   const theaterCommodoreCounts = new Map<string, number>();
   const theaterById = new Map<string, WorldUniqueTheaterEntry>();
   const uniqueTheaters: WorldUniqueTheaterEntry[] = [];
@@ -215,6 +228,12 @@ export function aggregateWorldTheaters(
     const isShared = shareCount > 1;
     if (isShared) {
       sharedTheaterCount += 1;
+    }
+    if (bucket.git?.state === "git" && bucket.git.dirtyCount > 0) {
+      dirtyTheaterCount += 1;
+    }
+    if (bucket.git?.state === "git" && bucket.git.worktreeCount > 0) {
+      worktreeTheaterCount += 1;
     }
     const entry: WorldUniqueTheaterEntry = {
       theaterId,
@@ -233,6 +252,7 @@ export function aggregateWorldTheaters(
       needsAttention: bucket.needsAttention,
       activeWorkStep: bucket.activeWorkStep,
       hasError: bucket.hasError,
+      ...(bucket.git ? { git: bucket.git } : {}),
     };
     theaterById.set(theaterId, entry);
     uniqueTheaters.push(entry);
@@ -263,6 +283,8 @@ export function aggregateWorldTheaters(
     uniqueDistrictCount,
     assignedDistrictCount,
     sharedTheaterCount,
+    dirtyTheaterCount,
+    worktreeTheaterCount,
     hasSharedTheaters,
     theaterCommodoreCounts,
     sharedDistrictsByCommodore,

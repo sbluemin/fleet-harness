@@ -444,7 +444,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       }
 
       act(() => { root!.render(wrap(<WarRoomHarness />)); });
-      const broadcastInput = mountNode!.querySelector<HTMLInputElement>(".the-world-war-room input")!;
+      const broadcastInput = mountNode!.querySelector<HTMLInputElement>(".the-world-war-room .the-world-wr-broadcast-input")!;
       expect(broadcastInput).not.toBeNull();
       setInputValue(broadcastInput, "All hands");
       act(() => { broadcastInput.focus(); });
@@ -1264,7 +1264,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         );
       }
       act(() => { root!.render(wrap(<WarRoomDismissHarness />)); });
-      const wrInput = mountNode!.querySelector<HTMLInputElement>(".the-world-war-room input")!;
+      const wrInput = mountNode!.querySelector<HTMLInputElement>(".the-world-war-room .the-world-wr-broadcast-input")!;
       setInputValue(wrInput, "All hands");
       act(() => { wrInput.focus(); });
       act(() => { getController()!.dismissAllLayers(); });
@@ -1292,19 +1292,26 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       expect(document.activeElement).not.toBe(chatComposer);
     });
 
-    it(`handles WorldPanelModal jump picker, overlay mutual exclusion, < / > + Alt+Arrows, and resolvedStatus forwarding (${mode})`, () => {
+    it(`handles WorldPanelModal jump picker overlay mutual exclusion, Escape LIFO, status filtering, hidden draft guard, and resolvedStatus forwarding (${mode})`, () => {
       const { wrap, flushRaf } = setupHost(withProvider);
       const renderedPanelCalls: Array<{ readonly commodoreId: string; readonly resolvedStatus?: { readonly kind: string } | undefined }> = [];
+      let hiddenDraftCommodoreId: string | null = null;
+      const draftListeners = new Set<() => void>();
       const baseDeps = createStubDeps();
       const deps: TheWorldClientDeps = {
         ...baseDeps,
+        hasCommodoreChatDraft: (commodoreId) => commodoreId === hiddenDraftCommodoreId,
+        subscribeCommodoreChatDraft: (_commodoreId, listener) => {
+          draftListeners.add(listener);
+          return () => { draftListeners.delete(listener); };
+        },
         renderCommodorePanel: (props) => {
           renderedPanelCalls.push({ commodoreId: props.commodoreId, resolvedStatus: props.resolvedStatus });
           return <div className="stub-commodore-panel" data-status-kind={props.resolvedStatus?.kind ?? "none"} />;
         },
       };
       const actors: WorldActorSpec[] = [
-        { ...SAMPLE_ACTOR, id: "commodore:cmd-1", commodoreId: "cmd-1", name: "Tori", state: "decision", needsAttention: true, askCount: 1, theaterLabels: ["nebula-kit"] },
+        { ...SAMPLE_ACTOR, id: "commodore:cmd-1", commodoreId: "cmd-1", name: "Tori", state: "decision", workStep: "edit", needsAttention: true, askCount: 1, theaterLabels: ["nebula-kit"] },
         { ...SAMPLE_ACTOR, id: "commodore:cmd-2", commodoreId: "cmd-2", name: "Mongi", state: "running", needsAttention: false, askCount: 0, theaterLabels: ["meadow-arcade"] },
         { ...SAMPLE_ACTOR, id: "commodore:cmd-3", commodoreId: "cmd-3", name: "Gureumi", state: "idle", needsAttention: false, askCount: 0, theaterLabels: ["cloud-docs"] },
       ];
@@ -1314,13 +1321,20 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         const store = useWorldStore();
         const [activeId, setActiveId] = useState("commodore:cmd-2");
         const activeActor = actors.find((a) => a.id === activeId) ?? actors[0]!;
+        const panelMode =
+          store.interactionMode === "chat"
+          || store.interactionMode === "goals"
+          || store.interactionMode === "info"
+          || store.interactionMode === "settings"
+            ? store.interactionMode
+            : null;
         return (
           <div className="the-world-root">
-            {store.interactionMode === "info" ? (
+            {panelMode ? (
               <WorldPanelModal
                 actor={activeActor}
                 actors={actors}
-                mode="info"
+                mode={panelMode}
                 inspectedObjectiveId={null}
                 deps={deps}
                 onSwitchActor={(next, nextMode) => {
@@ -1336,15 +1350,14 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       act(() => { openActorPanel("commodore:cmd-2", "info", null); });
       act(() => { root!.render(wrap(<JumpPickerHarness />)); });
 
-      // Bug #5: profile panel receives unified resolvedStatus matching header ("running").
+      // Profile panel receives unified resolvedStatus matching header ("running").
       expect(renderedPanelCalls[renderedPanelCalls.length - 1]).toEqual({
         commodoreId: "cmd-2",
         resolvedStatus: expect.objectContaining({ kind: "running" }),
       });
 
-      // Position counter 2/3 is rendered and opening jump picker closes open HUD tools menu.
+      // Opening jump picker closes open HUD tools menu (mutual exclusion).
       const trigger = mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-jump-trigger"]')!;
-      expect(trigger.textContent?.trim()).toBe("2/3");
       act(() => { setToolsMenuOpen(true); });
       expect(getWorldStoreSnapshot().toolsMenuOpen).toBe(true);
       act(() => { trigger.click(); });
@@ -1356,7 +1369,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       act(() => { setToolsMenuOpen(true); });
       expect(mountNode!.querySelector('[data-testid="world-drawer-jump-popover"]')).toBeNull();
 
-      // Re-open via header name trigger, test status filters + search + Escape LIFO.
+      // Re-open via header name trigger, verify dual attention+working filter inclusion, search, and Escape LIFO.
       act(() => {
         mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-name-jump-trigger"]')!.click();
       });
@@ -1369,6 +1382,13 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       });
       expect(mountNode!.querySelectorAll('[data-testid^="world-drawer-jump-item-"]').length).toBe(1);
       expect(mountNode!.querySelector('[data-testid="world-drawer-jump-item-cmd-1"]')).not.toBeNull();
+
+      act(() => {
+        mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-jump-filter-working"]')!.click();
+      });
+      expect(mountNode!.querySelectorAll('[data-testid^="world-drawer-jump-item-"]').length).toBe(2);
+      expect(mountNode!.querySelector('[data-testid="world-drawer-jump-item-cmd-1"]')).not.toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-drawer-jump-item-cmd-2"]')).not.toBeNull();
 
       act(() => {
         mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-jump-filter-all"]')!.click();
@@ -1393,17 +1413,22 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-jump-item-cmd-3"]')!.click();
       });
       expect(switched[switched.length - 1]).toEqual({ id: "commodore:cmd-3", mode: "info" });
-      expect(mountNode!.querySelector('[data-testid="world-drawer-jump-trigger"]')?.textContent?.trim()).toBe("3/3");
 
-      // Existing < / > buttons and Alt+ArrowLeft/ArrowRight continue stepping cleanly.
+      // Hidden chat draft on a non-chat tab blocks commodore switch via jump picker and returns to chat tab.
       act(() => {
-        mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-prev-commodore"]')!.click();
+        hiddenDraftCommodoreId = "cmd-3";
+        for (const listener of draftListeners) listener();
       });
-      expect(mountNode!.querySelector('[data-testid="world-drawer-jump-trigger"]')?.textContent?.trim()).toBe("2/3");
-      pressKey(window, "ArrowRight", { altKey: true });
-      expect(mountNode!.querySelector('[data-testid="world-drawer-jump-trigger"]')?.textContent?.trim()).toBe("3/3");
-      pressKey(window, "ArrowLeft", { altKey: true });
-      expect(mountNode!.querySelector('[data-testid="world-drawer-jump-trigger"]')?.textContent?.trim()).toBe("2/3");
+      const switchedCountBeforeGuard = switched.length;
+      act(() => {
+        mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-jump-trigger"]')!.click();
+      });
+      flushRaf();
+      act(() => {
+        mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-jump-item-cmd-1"]')!.click();
+      });
+      expect(switched.length).toBe(switchedCountBeforeGuard);
+      expect(getWorldStoreSnapshot().interactionMode).toBe("chat");
     });
   }
 });

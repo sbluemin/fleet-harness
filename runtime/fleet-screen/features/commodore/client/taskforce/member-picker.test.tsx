@@ -79,4 +79,31 @@ describe("MemberPicker inside the mobile sheet", () => {
     scroll(document);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it("omits group presets by default and picks remaining members when optional groups are supplied", () => {
+    expect(document.querySelector('[data-testid="taskforce-picker-groups"]')).toBeNull();
+    const onPickGroup = vi.fn<(ids: readonly string[]) => void>();
+    act(() => {
+      root.render(createElement(MemberPicker, {
+        anchor,
+        candidates: [
+          { id: "a", name: "Alpha", avatar: null },
+          { id: "b", name: "Beta", avatar: null },
+        ],
+        searchPlaceholder: "Search",
+        emptyText: "None",
+        listLabel: "Members",
+        groups: [{ id: "g1", label: "shared-kit", memberIds: ["a", "b", "already-picked"] }],
+        groupsLabel: "Shared districts",
+        onPick: () => {},
+        onPickGroup,
+        onClose,
+      }));
+    });
+    const groupBtn = document.querySelector<HTMLButtonElement>('[data-testid="taskforce-picker-group-btn"]');
+    expect(groupBtn).not.toBeNull();
+    act(() => { groupBtn!.click(); });
+    expect(onPickGroup).toHaveBeenCalledWith(["a", "b"]);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });

@@ -811,6 +811,7 @@ export function buildWorldSnapshot(
         activeWorkStep: districtActiveWorkStep,
         needsAttention: districtNeedsAttention,
         hasError: isError,
+        ...(status === "available" && metric?.git ? { git: metric.git } : {}),
       };
     });
 

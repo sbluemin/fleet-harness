@@ -37,7 +37,7 @@ import { pushOverlayHistory, releaseOverlayHistory } from "../../../../core/clie
 import { useViewMode } from "../../../../core/client/src/integration/view-mode-store.js";
 import { MobileContextRail } from "../../../workspace/client/conversation/context-rail/mobile.js";
 import { taskforceT } from "./i18n.js";
-import { MemberPicker, type MemberPickerCandidate } from "./member-picker.js";
+import { MemberPicker, type MemberPickerCandidate, type MemberPickerGroup } from "./member-picker.js";
 import { TaskforceChainLimitRow } from "./chain-limit.js";
 import { loadTaskforce, loadTaskforceActions, mutateTaskforce, readTaskforce, readTaskforces, subscribeTaskforces, useTaskforce, useTaskforces, wasTaskforceRemoved } from "./state.js";
 import { useCommodoreSpeakerSection } from "../sidebar-sections.js";
@@ -54,6 +54,8 @@ export interface TaskforceCreateRequestOptions {
   readonly preselectedMembers?: readonly string[] | undefined;
   readonly initialName?: string | undefined;
   readonly initialTopic?: string | undefined;
+  readonly memberGroups?: readonly MemberPickerGroup[] | undefined;
+  readonly memberGroupsLabel?: string | undefined;
   readonly onCreated?: ((id: string) => void) | undefined;
   readonly appearance?: TaskforceCreateAppearance | undefined;
 }
@@ -93,6 +95,8 @@ export function requestTaskforceCreate(
         : {}),
       ...(preselectedOrOptions.initialName ? { initialName: preselectedOrOptions.initialName } : {}),
       ...(preselectedOrOptions.initialTopic ? { initialTopic: preselectedOrOptions.initialTopic } : {}),
+      ...(preselectedOrOptions.memberGroups?.length ? { memberGroups: preselectedOrOptions.memberGroups } : {}),
+      ...(preselectedOrOptions.memberGroupsLabel ? { memberGroupsLabel: preselectedOrOptions.memberGroupsLabel } : {}),
       ...(preselectedOrOptions.onCreated ? { onCreated: preselectedOrOptions.onCreated } : {}),
       ...(preselectedOrOptions.appearance ? { appearance: preselectedOrOptions.appearance } : {}),
     };
@@ -225,11 +229,13 @@ function Dialog({ title, appearance, onClose, children }: {
   );
 }
 
-export function TaskforceCreateDialog({ preselected, preselectedMembers, initialName, initialTopic, onCreated, appearance, onClose, adapter }: {
+export function TaskforceCreateDialog({ preselected, preselectedMembers, initialName, initialTopic, memberGroups, memberGroupsLabel, onCreated, appearance, onClose, adapter }: {
   readonly preselected?: string | undefined;
   readonly preselectedMembers?: readonly string[] | undefined;
   readonly initialName?: string | undefined;
   readonly initialTopic?: string | undefined;
+  readonly memberGroups?: readonly MemberPickerGroup[] | undefined;
+  readonly memberGroupsLabel?: string | undefined;
   readonly onCreated?: ((id: string) => void) | undefined;
   readonly appearance?: TaskforceCreateAppearance | undefined;
   readonly onClose: () => void;
@@ -277,7 +283,32 @@ export function TaskforceCreateDialog({ preselected, preselectedMembers, initial
       <fieldset><legend>{t("taskforce.members")}</legend>
         {currentMembers.length ? <div className="taskforce-picked">{currentMembers.map((id) => <div className="taskforce-member" key={id}><span className="taskforce-member-picked">{avatar(id)}<strong>{person(id)?.name}</strong></span><button type="button" className="taskforce-text-button taskforce-member-remove" disabled={busy} onClick={() => setMembers(currentMembers.filter((member) => member !== id))}>{t("taskforce.remove")}</button></div>)}</div> : null}
         <button ref={addRef} type="button" className="commodore-theaters-add" disabled={busy || currentMembers.length >= MAX_TASKFORCE_MEMBERS} aria-expanded={picking} onClick={() => setPicking(!picking)}><span className="objectives-row-ic objectives-plus" aria-hidden="true"><PlusGlyph /></span><span>{t("taskforce.add")}</span></button>
-        {picking ? <MemberPicker anchor={addRef.current} candidates={candidates} searchPlaceholder={t("taskforce.searchCommodores")} emptyText={t("taskforce.noMatchingCommodores")} listLabel={t("taskforce.members")} appearance={appearance} onPick={(id) => { if (currentMembers.length < MAX_TASKFORCE_MEMBERS) setMembers([...currentMembers, id]); }} onClose={() => setPicking(false)} /> : null}
+        {picking ? (
+          <MemberPicker
+            anchor={addRef.current}
+            candidates={candidates}
+            searchPlaceholder={t("taskforce.searchCommodores")}
+            emptyText={t("taskforce.noMatchingCommodores")}
+            listLabel={t("taskforce.members")}
+            appearance={appearance}
+            groups={memberGroups}
+            groupsLabel={memberGroupsLabel}
+            onPick={(id) => { if (currentMembers.length < MAX_TASKFORCE_MEMBERS) setMembers([...currentMembers, id]); }}
+            onPickGroup={memberGroups?.length ? (ids) => {
+              const existing = new Set(currentMembers);
+              const next = [...currentMembers];
+              for (const id of ids) {
+                if (next.length >= MAX_TASKFORCE_MEMBERS) break;
+                if (!existing.has(id) && commodores.some((row) => row.id === id)) {
+                  existing.add(id);
+                  next.push(id);
+                }
+              }
+              if (next.length !== currentMembers.length) setMembers(next);
+            } : undefined}
+            onClose={() => setPicking(false)}
+          />
+        ) : null}
       </fieldset>
       <label>{t("taskforce.name")}<input required maxLength={MAX_TASKFORCE_NAME} value={name} placeholder={t("taskforce.namePlaceholder")} onChange={(event) => { setEditedName(true); setName(event.target.value); }} /></label>
       {failed ? <p className="taskforce-error" role="alert">{t("taskforce.failed")}</p> : null}

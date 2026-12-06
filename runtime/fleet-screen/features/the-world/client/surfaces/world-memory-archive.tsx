@@ -26,6 +26,9 @@ export interface WorldMemoryArchiveContentProps {
   readonly snapshot: WorldSnapshot;
   readonly deps: TheWorldClientDeps;
   readonly locale: ConsoleLocale | undefined;
+  readonly initialMode?: MemoryArchiveMode | undefined;
+  readonly initialSharedTheaterId?: string | undefined;
+  readonly deepLinkNonce?: number | undefined;
   readonly onQuoteToCommodore?: ((commodoreId: string) => void) | undefined;
   readonly onConsolidationTriggered?: ((commodoreId: string) => void) | undefined;
 }
@@ -295,15 +298,18 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
   snapshot,
   deps,
   locale,
+  initialMode,
+  initialSharedTheaterId,
+  deepLinkNonce,
   onQuoteToCommodore,
   onConsolidationTriggered,
 }: WorldMemoryArchiveContentProps) {
   const t = getWorldT(locale);
-  const [mode, setMode] = useState<MemoryArchiveMode>("search");
+  const [mode, setMode] = useState<MemoryArchiveMode>(initialMode ?? "search");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCommodoreId, setSelectedCommodoreId] = useState<string>("all");
   const [selectedBranch, setSelectedBranch] = useState<MemoryBranchFilter>("all");
-  const [selectedSharedTheaterId, setSelectedSharedTheaterId] = useState<string>("");
+  const [selectedSharedTheaterId, setSelectedSharedTheaterId] = useState<string>(initialSharedTheaterId ?? "");
   const [showAllCompareEntries, setShowAllCompareEntries] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [consolidatingId, setConsolidatingId] = useState<string | null>(null);
@@ -356,6 +362,16 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
     [snapshot.villages],
   );
   const sharedTheaters = theaterSummary.sharedTheaters;
+
+  useEffect(() => {
+    if (deepLinkNonce === undefined) return;
+    if (initialMode) {
+      setMode(initialMode);
+    }
+    if (initialSharedTheaterId) {
+      setSelectedSharedTheaterId(initialSharedTheaterId);
+    }
+  }, [deepLinkNonce, initialMode, initialSharedTheaterId]);
 
   useEffect(() => {
     if (sharedTheaters.length === 0) {
@@ -527,7 +543,7 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
       playDistrictSelect();
       const branchLabel = t(BRANCH_LABEL_KEYS[entry.branch]);
       const draft = buildMemoryQuoteDraft(entry, branchLabel, t("theWorld.memory.quotePrefix"));
-      deps.fillCommodoreChatDraft?.(commodoreId, draft);
+      deps.fillCommodoreChatDraft?.(commodoreId, draft, { preserveExisting: true });
       onQuoteToCommodore?.(commodoreId);
     },
     [deps, onQuoteToCommodore, t],

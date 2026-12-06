@@ -2659,6 +2659,13 @@ export function openCreateTaskforce(options?: {
   readonly preselectedMembers?: readonly string[] | undefined;
   readonly initialName?: string | undefined;
   readonly initialTopic?: string | undefined;
+  readonly memberGroups?: readonly {
+    readonly id: string;
+    readonly label: string;
+    readonly memberIds: readonly string[];
+    readonly meta?: string | undefined;
+  }[] | undefined;
+  readonly memberGroupsLabel?: string | undefined;
   readonly onCreated?: ((taskforceId: string) => void) | undefined;
 }): void {
   requestTaskforceCreate({
@@ -2734,9 +2741,12 @@ export function consolidateCommodoreMemoryInWorld(
 export function fillCommodoreChatDraftInWorld(
   commodoreId: string,
   text: string,
+  options?: { readonly preserveExisting?: boolean | undefined },
 ): void {
   if (!commodoreId || !text) return;
-  fillCommodoreComposerDraft(commodoreId, text);
+  fillCommodoreComposerDraft(commodoreId, text, {
+    preserveExisting: options?.preserveExisting ?? true,
+  });
 }
 
 export function hasCommodoreChatDraftInWorld(commodoreId: string): boolean {

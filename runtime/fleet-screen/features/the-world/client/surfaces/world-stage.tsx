@@ -868,13 +868,25 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const handleCreateTaskforceFromRoundtable = useCallback(() => {
     closeRoundtable();
     if (deps.openCreateTaskforce) {
+      const tNow = getWorldT(deps.commodore.language());
+      const memberGroups = aggregateWorldTheaters(snapshot.villages).sharedTheaters.map((shared) => ({
+        id: shared.theaterId,
+        label: shared.label,
+        memberIds: shared.owners.map((owner) => owner.commodoreId),
+      }));
       deps.openCreateTaskforce({
+        ...(memberGroups.length > 0
+          ? {
+              memberGroups,
+              memberGroupsLabel: tNow("theWorld.warRoom.targetSharedGroupLabel"),
+            }
+          : {}),
         onCreated: (createdId) => {
           openRoundtableMeeting(createdId);
         },
       });
     }
-  }, [deps]);
+  }, [deps, snapshot.villages]);
 
   const LANDING_DRAWER_BEAT_MS = 180;
   const pendingDiveArrivalRef = useRef<{
@@ -3530,6 +3542,26 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     requestChatMention(actorId);
   }, [deps]);
 
+  const handleInspectDistrictGit = useCallback((actorId: string, district: WorldDistrictSpec) => {
+    const git = district.git;
+    if (!git || git.state !== "git") return;
+    const tNow = getWorldT(deps.commodore.language());
+    const branchLabel = git.detached
+      ? (git.branch ? `HEAD · ${git.branch}` : "HEAD")
+      : (git.branch ?? "HEAD");
+    const prompt = git.dirtyCount > 0
+      ? tNow("theWorld.district.gitInspectPromptDirty", {
+          district: district.label,
+          branch: branchLabel,
+          count: git.dirtyCount,
+        })
+      : tNow("theWorld.district.gitInspectPromptClean", {
+          district: district.label,
+          branch: branchLabel,
+        });
+    requestChatMention(actorId, prompt, { appendDraft: true });
+  }, [deps]);
+
   const handleSelectDistrictFromInspector = useCallback((district: WorldDistrictSpec) => {
     selectDistrict(district.id);
   }, []);
@@ -3875,16 +3907,32 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     const tNow = getWorldT(deps.commodore.language());
     const memberIds = sharedTheater.owners.map((owner) => owner.commodoreId);
     if (memberIds.length < 2) return;
+    const memberGroups = aggregateWorldTheaters(snapshot.villages).sharedTheaters.map((shared) => ({
+      id: shared.theaterId,
+      label: shared.label,
+      memberIds: shared.owners.map((owner) => owner.commodoreId),
+    }));
     selectDistrict(null);
     deps.openCreateTaskforce({
       preselectedMembers: memberIds,
       initialName: tNow("theWorld.district.sharedRoundtableDefaultName", { name: sharedTheater.label }),
       initialTopic: tNow("theWorld.district.sharedRoundtableDefaultTopic", { name: sharedTheater.label }),
+      ...(memberGroups.length > 0
+        ? {
+            memberGroups,
+            memberGroupsLabel: tNow("theWorld.warRoom.targetSharedGroupLabel"),
+          }
+        : {}),
       onCreated: (createdId) => {
         openRoundtableMeeting(createdId);
       },
     });
-  }, [deps]);
+  }, [deps, snapshot.villages]);
+
+  const handleOpenCoOwnerRoundtableFromWarRoom = useCallback((sharedTheater: WorldUniqueTheaterEntry) => {
+    closeWarRoom();
+    handleOpenCoOwnerRoundtable(sharedTheater);
+  }, [handleOpenCoOwnerRoundtable]);
 
   const districtLinkedObjectives = useMemo<readonly WorldDistrictLinkedObjective[]>(() => {
     if (!selectedDistrict || selectedDistrict.linkedObjectiveIds.length === 0) return [];
@@ -5169,7 +5217,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               </>
             );
           })() : null}
-          {store.overviewMode && store.interactionMode === "closed" && !anyModalOpen && !store.photoMode && !store.cinemaMode ? (
+          {store.overviewMode && store.interactionMode === "closed" && !anyModalOpen && !store.photoMode && !store.cinemaMode && !store.chatActive ? (
             <button
               type="button"
               className="the-world-overview-banner"
@@ -6053,6 +6101,11 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onVisitWindmill={handleVisitWindmill}
               onVisitDistrict={handleWarpToDistrict}
               onToggleSharedArc={handleToggleSharedArc}
+              onOpenCoOwnerRoundtable={
+                deps.openCreateTaskforce && (deps.isTaskforceEnabled?.() ?? true)
+                  ? handleOpenCoOwnerRoundtableFromWarRoom
+                  : undefined
+              }
               onChatVillage={handleChatVillageFromWarRoom}
               onQuoteToCommodore={handleQuoteToCommodore}
               onConsolidationTriggered={handleMemoryConsolidationTriggered}
@@ -6114,6 +6167,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onClose={handleCloseDistrict}
               onRefreshMetrics={handleRefreshMetrics}
               onMentionCommodore={handleMentionCommodore}
+              onInspectGitChanges={handleInspectDistrictGit}
               onTeleportToDistrict={handleTeleportToDistrict}
               onSelectDistrict={handleSelectDistrictFromInspector}
               onVisitCoOwnerDistrict={handleWarpToDistrict}

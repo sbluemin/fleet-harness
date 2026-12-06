@@ -96,6 +96,7 @@ export function computeVillageActivityRank(
   let questCompleted = 0;
   let reviewCount = 0;
   let questActive = 0;
+  let questDormant = 0;
   let progressDoneCount = 0;
   let questAsks = 0;
 
@@ -117,6 +118,11 @@ export function computeVillageActivityRank(
         progressDoneCount += clampNonNegativeInt(mission.progressDone);
       }
     }
+    for (const mission of questData.dormantMissions ?? []) {
+      if (mission.commodoreId === commodoreId) {
+        questDormant += 1;
+      }
+    }
     for (const ask of questData.asks) {
       if (ask.commodoreId === commodoreId) {
         questAsks += 1;
@@ -128,10 +134,12 @@ export function computeVillageActivityRank(
     clampNonNegativeInt(village.completedObjectiveCount),
     questCompleted,
   );
-  // `village.activeObjectiveCount`는 검토 대기 목표를 포함할 수 있으므로 questData가 있으면 중복 합산을 피한다.
+  // `village.activeObjectiveCount`는 검토 대기·진행 중·미착수(fresh) 열린 목표 전체를 포함하므로
+  // questData가 있으면 검토 대기(reviewCount) 중복만 제외하고 미착수 목표까지 일관되게 반영한다.
+  const openFromVillage = clampNonNegativeInt(village.activeObjectiveCount);
   const activeCount = questData
-    ? questActive
-    : clampNonNegativeInt(village.activeObjectiveCount);
+    ? Math.max(questActive + questDormant, Math.max(0, openFromVillage - reviewCount))
+    : openFromVillage;
   const routineCount = clampNonNegativeInt(village.routineCount);
   const openAsksCount = Math.max(clampNonNegativeInt(village.openAsksCount), questAsks);
   const isActivelyWorking = Boolean(

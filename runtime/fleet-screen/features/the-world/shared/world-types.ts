@@ -6,6 +6,8 @@ import type {
   WorldDevelopmentTier,
   WorldDevelopmentTierCode,
   WorldMetricsResponse,
+  WorldTheaterGitPulse,
+  WorldTheaterGitState,
   WorldTheaterMetrics,
   WorldTheaterStatus,
 } from "@fleet-console/protocol/features/the-world/shared/world-metrics-contract";
@@ -30,6 +32,8 @@ export type {
   WorldDevelopmentTier,
   WorldDevelopmentTierCode,
   WorldMetricsResponse,
+  WorldTheaterGitPulse,
+  WorldTheaterGitState,
   WorldTheaterMetrics,
   WorldTheaterStatus,
 };
@@ -176,6 +180,8 @@ export interface WorldDistrictSpec {
   readonly sharedCoOwnerCount?: number | undefined;
   /** 공유 구역의 공동 소속 사령관 톤 목록(본인 톤 우선, 중복 제거). 원시 경로는 싣지 않는다. */
   readonly sharedCoOwnerTones?: readonly IdentityTone[] | undefined;
+  /** 읽기 전용 bounded Git 펄스 요약(브랜치·dirty·워크트리·최근 커밋, 원시 경로 미노출). */
+  readonly git?: WorldTheaterGitPulse | undefined;
 }
 
 /** 사령관 마을 분위기(바이옴) 테마. */

@@ -97,6 +97,78 @@ describe("world-activity-rank 2-axis contract", () => {
     expect(computeVillageActivityRank(veteranVillage).level).toBe(5);
     expect(hasActivityCitadelAchievement([idleLargeRepo, veteranVillage])).toBe(true);
   });
+
+  it("counts dormant (fresh) objectives consistently with village.activeObjectiveCount without double-counting reviews", () => {
+    const tori = makeVillage({
+      id: "village:tori",
+      commodoreId: "tori",
+      label: "Tori",
+      activeObjectiveCount: 3,
+    });
+    const questData: WorldQuestBoardData = {
+      asks: [],
+      pendingApprovalsCount: 0,
+      pendingApprovals: [],
+      reviewMissions: [
+        {
+          id: "m-rev",
+          objectiveId: "obj-rev",
+          title: "Review op",
+          commodoreId: "tori",
+          commodoreActorId: "commodore:tori",
+          commodoreName: "Tori",
+          commodoreTone: "amber",
+          status: "review",
+          progressDone: 2,
+          progressTotal: 2,
+          personWaiting: true,
+          activityAt: 100,
+          doneAt: null,
+        },
+      ],
+      activeMissions: [
+        {
+          id: "m-act",
+          objectiveId: "obj-act",
+          title: "Active op",
+          commodoreId: "tori",
+          commodoreActorId: "commodore:tori",
+          commodoreName: "Tori",
+          commodoreTone: "amber",
+          status: "active",
+          progressDone: 1,
+          progressTotal: 3,
+          personWaiting: false,
+          activityAt: 200,
+          doneAt: null,
+        },
+      ],
+      dormantMissions: [
+        {
+          id: "m-fresh",
+          objectiveId: "obj-fresh",
+          title: "Fresh op",
+          commodoreId: "tori",
+          commodoreActorId: "commodore:tori",
+          commodoreName: "Tori",
+          commodoreTone: "amber",
+          status: "dormant",
+          progressDone: 0,
+          progressTotal: 0,
+          personWaiting: false,
+          activityAt: 300,
+          doneAt: null,
+        },
+      ],
+      completedMissions: [],
+      totalUrgentCount: 1,
+    };
+
+    const rank = computeVillageActivityRank(tori, questData);
+    expect(rank.reviewCount).toBe(1);
+    expect(rank.activeCount).toBe(2);
+    expect(rank.activeCount + rank.reviewCount).toBe(3);
+  });
 });
 
 describe("world-gazette live articles contract", () => {

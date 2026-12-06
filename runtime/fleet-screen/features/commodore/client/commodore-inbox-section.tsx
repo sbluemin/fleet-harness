@@ -662,20 +662,21 @@ function consumePendingCommodoreDraftFocus(theaterId: string, server?: ServerSto
 
 /**
  * 사령관 입력창에 초안 텍스트를 채우고(전송하지 않음) 데스크톱 입력창에 초점을 옮긴다.
- * `preserveExisting`이 켜져 있고 기존 초안이 비어 있지 않으면 기존 글·참조를 유지한 채 빈 줄 뒤에 이어 붙인다.
+ * `preserveExisting`이 켜져 있고 기존 초안(글·참조)이 비어 있지 않으면 기존 글·참조를 유지한 채 빈 줄 뒤에 이어 붙인다.
  * 입력창이 아직 마운트되지 않았으면(지도 모드에서 채팅으로 돌아오는 중 등) 마운트 직후 초점만 한 번 예약한다.
  */
 export function fillCommodoreComposerDraft(
   theaterId: string,
   text: string,
-  options?: { readonly preserveExisting?: boolean },
+  options?: { readonly preserveExisting?: boolean | undefined },
 ): void {
   const bucket = resolveDraftsBucket();
   let draft = bucket.drafts.get(theaterId);
   if (!draft) { draft = createCommodoreDraft(); bucket.drafts.set(theaterId, draft); }
   const current = draft.read();
-  const preserve = options?.preserveExisting === true && current.text.trim().length > 0;
-  const nextText = preserve
+  const hasExistingText = current.text.trim().length > 0;
+  const preserve = options?.preserveExisting === true && (hasExistingText || current.references.length > 0);
+  const nextText = preserve && hasExistingText
     ? (current.text.includes(text) ? current.text : `${current.text.trimEnd()}\n\n${text}`)
     : text;
   draft.update({

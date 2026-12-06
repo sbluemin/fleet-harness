@@ -30,6 +30,7 @@ import {
 } from "../world-store.js";
 import {
   formatCommodoreStatusLabel,
+  isCommodoreActivelyWorking,
   resolveCommodoreStatusFromActor,
   type ResolvedCommodoreStatus,
 } from "../../shared/commodore-status-projection.js";
@@ -303,19 +304,79 @@ export const WorldPanelModal = memo(function WorldPanelModal({
     setJumpPickerOpen(true);
   }, [currentCommodoreIndex, jumpPickerOpen, showQuickSwitch]);
 
-  const handleSelectJumpCommodore = useCallback((target: WorldActorSpec) => {
+  const switchCommodoreActor = useCallback((target: WorldActorSpec) => {
     setJumpPickerOpen(false);
     if (target.id === actor.id) return;
+    if (!guardDrawerDraft(drawerRef.current, onStatusBanner, t)) {
+      return;
+    }
     playDistrictHover();
     if (onSwitchActor) onSwitchActor(target, mode);
     else openActorPanel(target.id, mode, null);
-  }, [actor.id, mode, onSwitchActor]);
+  }, [actor.id, mode, onStatusBanner, onSwitchActor, t]);
+
+  const handleSelectJumpCommodore = useCallback((target: WorldActorSpec) => {
+    switchCommodoreActor(target);
+  }, [switchCommodoreActor]);
+
+  const workingCommodoreIds = useMemo(() => {
+    const working = new Set<string>();
+    if (!showQuickSwitch) return working;
+
+    for (const item of actors ?? []) {
+      if (item.role !== "commodore" && item.commodoreId && (item.state === "running" || Boolean(item.workStep))) {
+        working.add(item.commodoreId);
+      }
+    }
+
+    for (const item of commodoreActors) {
+      if (!item.commodoreId) continue;
+      const snap = deps.commodore?.read?.(item.commodoreId);
+      if (snap?.view?.run.phase === "turn") {
+        working.add(item.commodoreId);
+      }
+    }
+
+    const clusters = deps.clusters?.get?.().filter((cluster) => !cluster.row?.commodore);
+    if (clusters && clusters.length > 0) {
+      const records = deps.readObjectiveRecords?.() ?? [];
+      const recordById = new Map(records.map((rec) => [rec.id, rec]));
+      for (const cluster of clusters) {
+        if (!cluster.commodoreId || cluster.row?.glyph === "done") continue;
+        const rootRec = cluster.root ? recordById.get(cluster.root) : undefined;
+        const rootLive = cluster.root ? deps.getSessionWorkStep?.(cluster.root) : undefined;
+        const clusterRowActive =
+          cluster.row !== undefined
+          && cluster.row.glyph !== "fresh"
+          && cluster.row.glyph !== "review"
+          && cluster.row.personTurnAt === undefined;
+        if (rootRec?.status === "running" || rootLive?.working === true || clusterRowActive) {
+          working.add(cluster.commodoreId);
+          continue;
+        }
+        for (const member of cluster.members) {
+          if (member.pending || member.progress === "done") continue;
+          const memLive = deps.getSessionWorkStep?.(member.objectiveId);
+          if (member.progress === "running" || memLive?.working === true) {
+            working.add(cluster.commodoreId);
+            break;
+          }
+        }
+      }
+    }
+
+    return working;
+  }, [actors, commodoreActors, deps, showQuickSwitch]);
 
   const jumpEntries = useMemo(() => {
     if (!showQuickSwitch) return [];
     return commodoreActors.map((item, idx) => {
       const resolved = resolveCommodoreStatusFromActor(item);
       const kind = resolveDrawerStatusKind(resolved);
+      const isAttention = kind === "attention";
+      const isWorking =
+        isCommodoreActivelyWorking({ actor: item })
+        || Boolean(item.commodoreId && workingCommodoreIds.has(item.commodoreId));
       const label = formatCommodoreStatusLabel(resolved, locale);
       const districtSummary = formatJumpDistrictSummary(item.theaterLabels);
       const searchText = [
@@ -328,19 +389,21 @@ export const WorldPanelModal = memo(function WorldPanelModal({
         actor: item,
         position: idx + 1,
         statusKind: kind,
+        isAttention,
+        isWorking,
         statusLabel: label,
         districtSummary,
         searchText,
       };
     });
-  }, [commodoreActors, locale, showQuickSwitch]);
+  }, [commodoreActors, locale, showQuickSwitch, workingCommodoreIds]);
 
   const jumpFilterCounts = useMemo(() => {
     let attention = 0;
     let working = 0;
     for (const entry of jumpEntries) {
-      if (entry.statusKind === "attention") attention += 1;
-      else if (entry.statusKind === "working") working += 1;
+      if (entry.isAttention) attention += 1;
+      if (entry.isWorking) working += 1;
     }
     return {
       all: jumpEntries.length,
@@ -352,8 +415,8 @@ export const WorldPanelModal = memo(function WorldPanelModal({
   const filteredJumpEntries = useMemo(() => {
     const q = jumpQuery.trim().toLowerCase();
     return jumpEntries.filter((entry) => {
-      if (jumpFilter === "attention" && entry.statusKind !== "attention") return false;
-      if (jumpFilter === "working" && entry.statusKind !== "working") return false;
+      if (jumpFilter === "attention" && !entry.isAttention) return false;
+      if (jumpFilter === "working" && !entry.isWorking) return false;
       if (q.length > 0 && !entry.searchText.includes(q)) return false;
       return true;
     });
@@ -373,11 +436,8 @@ export const WorldPanelModal = memo(function WorldPanelModal({
     const idx = commodoreActors.findIndex((a) => a.id === actor.id);
     if (idx < 0) return;
     const next = commodoreActors[(idx + delta + commodoreActors.length) % commodoreActors.length]!;
-    setJumpPickerOpen(false);
-    playDistrictHover();
-    if (onSwitchActor) onSwitchActor(next, mode);
-    else openActorPanel(next.id, mode, null);
-  }, [actor.id, commodoreActors, mode, onSwitchActor, showQuickSwitch]);
+    switchCommodoreActor(next);
+  }, [actor.id, commodoreActors, showQuickSwitch, switchCommodoreActor]);
 
   useEffect(() => {
     if (!showQuickSwitch) return;
@@ -677,6 +737,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
                 type="search"
                 className="the-world-drawer-jump-input"
                 data-testid="world-drawer-jump-search"
+                data-world-draft-clean="true"
                 value={jumpQuery}
                 placeholder={t("theWorld.drawer.jumpSearchPlaceholder")}
                 aria-label={t("theWorld.drawer.jumpSearchAria")}
@@ -820,10 +881,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
                 aria-current={isCurrent ? "true" : undefined}
                 aria-label={t("theWorld.drawer.switchToAria", { name: item.name })}
                 onClick={() => {
-                  if (isCurrent) return;
-                  playDistrictHover();
-                  if (onSwitchActor) onSwitchActor(item, mode);
-                  else openActorPanel(item.id, mode, null);
+                  switchCommodoreActor(item);
                 }}
               >
                 <MongleAvatar

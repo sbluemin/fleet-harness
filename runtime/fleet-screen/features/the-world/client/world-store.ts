@@ -88,7 +88,7 @@ const REDUCED_TRANSITION_MS = 180;
 // 기기 선호 8키 (`storage.device`)
 const SOUND_MUTED_STORAGE_KEY = "fleet.theWorld.soundMuted.v1";
 const BGM_ENABLED_STORAGE_KEY = "fleet.theWorld.bgmEnabled.v1";
-const WEATHER_MODE_STORAGE_KEY = "fleet.theWorld.weatherMode.v1";
+const WEATHER_MODE_STORAGE_KEY = "fleet.theWorld.weatherMode.v2";
 const ADMIRAL_STYLE_STORAGE_KEY = "fleet.theWorld.admiralStyle.v2";
 const AURORA_ENABLED_STORAGE_KEY = "fleet.theWorld.auroraEnabled.v1";
 const AMBIENT_CHAT_COLLAPSED_STORAGE_KEY = "fleet.theWorld.ambientChatCollapsed.v1";
@@ -132,7 +132,7 @@ interface DeviceWorldPrefs {
 const DEFAULT_DEVICE_PREFS: DeviceWorldPrefs = {
   soundMuted: false,
   bgmEnabled: false,
-  weatherMode: "clear",
+  weatherMode: "snow",
   admiralStyle: { tone: "amber", hat: "admiral", cape: "starlight", trail: "stardust" },
   auroraEnabled: true,
   ambientChatCollapsed: false,
@@ -585,9 +585,9 @@ function persistVillageBiomes(biomes: Readonly<Record<string, WorldVillageBiome>
 function readInitialWeatherMode(store: KeyValueStore | null): WorldWeatherMode {
   try {
     const raw = store?.get(WEATHER_MODE_STORAGE_KEY) ?? null;
-    return isWeatherMode(raw) ? raw : "clear";
+    return isWeatherMode(raw) ? raw : DEFAULT_DEVICE_PREFS.weatherMode;
   } catch {
-    return "clear";
+    return DEFAULT_DEVICE_PREFS.weatherMode;
   }
 }
 
@@ -841,6 +841,7 @@ export interface WorldStoreSnapshot {
     readonly actorId: string;
     readonly actorIds?: readonly string[] | undefined;
     readonly prefillText?: string | undefined;
+    readonly appendDraft?: boolean | undefined;
   } | null;
   readonly quickJumpOpen: boolean;
   readonly toolsMenuOpen: boolean;
@@ -1976,7 +1977,11 @@ export function closeDistrictContextMenu(): void {
   emit();
 }
 
-export function requestChatMention(actorId: string, prefillText?: string): void {
+export function requestChatMention(
+  actorId: string,
+  prefillText?: string,
+  options?: { readonly appendDraft?: boolean | undefined },
+): void {
   storeRef.state = {
     ...storeRef.state,
     ...CLOSED_HUD_POPOVERS,
@@ -1989,12 +1994,17 @@ export function requestChatMention(actorId: string, prefillText?: string): void 
       actorId,
       actorIds: [actorId],
       ...(prefillText !== undefined ? { prefillText } : {}),
+      ...(options?.appendDraft ? { appendDraft: true } : {}),
     },
   };
   emit();
 }
 
-export function requestChatMentions(actorIds: readonly string[], prefillText?: string): void {
+export function requestChatMentions(
+  actorIds: readonly string[],
+  prefillText?: string,
+  options?: { readonly appendDraft?: boolean | undefined },
+): void {
   const unique = [...new Set(actorIds.filter((id) => typeof id === "string" && id.length > 0))];
   if (unique.length === 0) return;
   storeRef.state = {
@@ -2010,6 +2020,7 @@ export function requestChatMentions(actorIds: readonly string[], prefillText?: s
       actorId: unique[0]!,
       actorIds: unique,
       ...(prefillText !== undefined ? { prefillText } : {}),
+      ...(options?.appendDraft ? { appendDraft: true } : {}),
     },
   };
   emit();

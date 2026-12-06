@@ -19,6 +19,28 @@ export type WorldDevelopmentTierCode =
 
 export type WorldTheaterStatus = "available" | "missing" | "unreadable";
 
+export type WorldTheaterGitState = "git" | "not_git" | "unavailable";
+
+/**
+ * Theater 디렉터리의 읽기 전용 bounded Git 펄스 요약.
+ * 보안 불변식: 원시 파일시스템 절대경로(`path` · 워크트리 경로 등)는 절대 포함하지 않는다.
+ */
+export interface WorldTheaterGitPulse {
+  readonly state: WorldTheaterGitState;
+  /** 현재 브랜치명 (detached HEAD일 경우 짧은 HEAD SHA 또는 null, 비-Git이면 null). */
+  readonly branch: string | null;
+  /** detached HEAD 상태 여부. */
+  readonly detached: boolean;
+  /** 미커밋 변경 건수(staged + unstaged + untracked 합계, 최대 캡 적용). */
+  readonly dirtyCount: number;
+  /** 기본 작업 트리 외 파생(추가) 워크트리 수(총 워크트리 수 - 1, 최소 0). */
+  readonly worktreeCount: number;
+  /** 최근 커밋 1줄 제목(제어문자 제거·최대 길이 트림, 커밋 없으면 null). */
+  readonly lastCommitSubject: string | null;
+  /** 최근 커밋 시각(epoch ms, 커밋 없으면 null). */
+  readonly lastCommitAt: number | null;
+}
+
 export interface WorldTheaterMetrics {
   readonly theaterId: string;
   readonly status: WorldTheaterStatus;
@@ -27,6 +49,12 @@ export interface WorldTheaterMetrics {
   readonly totalEntries: number;
   readonly truncated: boolean;
   readonly scannedAt: number;
+  readonly git?: WorldTheaterGitPulse | undefined;
+}
+
+/** 미커밋 변경 또는 파생 워크트리가 있는 활성 Git 펄스 여부를 판정한다. */
+export function hasActiveGitPulse(git: WorldTheaterGitPulse | null | undefined): boolean {
+  return Boolean(git && git.state === "git" && (git.dirtyCount > 0 || git.worktreeCount > 0));
 }
 
 export interface WorldMetricsResponse {
@@ -49,6 +77,9 @@ export const WORLD_METRICS_LIMITS = {
   cacheTtlMs: 60_000,
   refreshCooldownMs: 5_000,
   concurrency: 3,
+  gitTimeoutMs: 1_200,
+  gitMaxBufferBytes: 128 * 1024,
+  gitMaxDirtyCount: 999,
 } as const;
 
 /** 각 발전도 티어 진입 최소 엔트리 수 (`totalEntries = fileCount + dirCount`). */

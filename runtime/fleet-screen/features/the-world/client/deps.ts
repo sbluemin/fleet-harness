@@ -128,6 +128,13 @@ export interface TheWorldBridgeDeps {
     readonly preselectedMembers?: readonly string[] | undefined;
     readonly initialName?: string | undefined;
     readonly initialTopic?: string | undefined;
+    readonly memberGroups?: readonly {
+      readonly id: string;
+      readonly label: string;
+      readonly memberIds: readonly string[];
+      readonly meta?: string | undefined;
+    }[] | undefined;
+    readonly memberGroupsLabel?: string | undefined;
     readonly onCreated?: ((taskforceId: string) => void) | undefined;
   }) => void) | undefined;
   readonly syncSelectedCommodoreInConsole?: ((commodoreId: string) => void) | undefined;
@@ -149,8 +156,12 @@ export interface TheWorldBridgeDeps {
   readonly refreshCommodoreMemories?: ((commodoreIds: readonly string[]) => Promise<void>) | undefined;
   /** 기존 기억 정리 라우트(`POST /api/v1/commodore/memory/consolidate`)를 1회 호출한다. */
   readonly consolidateCommodoreMemory?: ((commodoreId: string) => Promise<WorldMemoryConsolidationResult>) | undefined;
-  /** 사령관 대화 입력창에 기억 인용 초안을 채우고 초점을 옮긴다(자동 전송하지 않음). */
-  readonly fillCommodoreChatDraft?: ((commodoreId: string, text: string) => void) | undefined;
+  /** 사령관 대화 입력창에 기억 인용 초안을 채우고 초점을 옮긴다(자동 전송하지 않음, 기존 초안은 보존). */
+  readonly fillCommodoreChatDraft?: ((
+    commodoreId: string,
+    text: string,
+    options?: { readonly preserveExisting?: boolean | undefined },
+  ) => void) | undefined;
   /** 사령관 대화 입력창에 전송 전 초안(본문·첨부·인용)이 남아 있는지 조회한다. */
   readonly hasCommodoreChatDraft?: ((commodoreId: string) => boolean) | undefined;
   /** 사령관 대화 입력창 초안 변경을 구독한다. */
