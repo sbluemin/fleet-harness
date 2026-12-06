@@ -95,7 +95,7 @@ function setup(installed = true, options?: { readonly appConcurrency?: boolean; 
     return child;
   });
   const runtime = { spawn: spawnHelper };
-  const onCaptureTarget = vi.fn();
+  const onCaptureTargets = vi.fn();
   const finish = vi.fn(async (): Promise<ClipboardRestoration> => "preserved_newer_contents");
   const preparePaste = vi.fn(async (): Promise<ClipboardLease> => ({ finish }));
   const diagnostic = vi.fn();
@@ -104,7 +104,7 @@ function setup(installed = true, options?: { readonly appConcurrency?: boolean; 
   const resolveApp = vi.fn(async (target: string): Promise<ResolvedApp> => ({ app: target }));
   const openApp = vi.fn(async () => ({ requestDispatched: true, windowReady: true }));
   const service = new ComputerUseService({
-    enabled: () => enabled, onCaptureTarget, diagnostic,
+    enabled: () => enabled, onCaptureTargets, diagnostic,
     platform: {
       supported: () => true, host: () => ({ status: "connected", platform, osRelease: "25.5.0", hostLabel: null }), inspectInstallation: async () => installed,
       createClient: () => new FleetHelperClient(runtime.spawn),
@@ -116,7 +116,7 @@ function setup(installed = true, options?: { readonly appConcurrency?: boolean; 
   const invoke = (tool: DeviceTool, args: unknown, owner = "owner", actor?: string) => service.execute(tool, args, owner, undefined, { actor });
   const calls = (method: string) => replies.mock.calls.filter(([req]) => req.method === method).map(([req]) => req.params);
   const action = (args: Record<string, unknown>, actor?: string) => invoke("computer_action", { window: "w1", reason: "test", ...args }, "owner", actor);
-  return { service, invoke, action, runtime, spawned, calls, replies, onCaptureTarget, preparePaste, finish, diagnostic, readPermissions, openPrivacySettings, resolveApp, openApp,
+  return { service, invoke, action, runtime, spawned, calls, replies, onCaptureTargets, preparePaste, finish, diagnostic, readPermissions, openPrivacySettings, resolveApp, openApp,
     enable: (value: boolean) => { enabled = value; }, check: (value: boolean | typeof selfCheck) => { selfCheck = typeof value === "boolean" ? { ok: value } : value; }, recheck: (...values: typeof rechecks) => { rechecks.push(...values); }, grant: (value: typeof granted) => { granted = value; }, holder: (value: string | undefined) => { holder = value; },
     get rows() { return rows; }, set rows(value) { rows = value; }, get elements() { return elements; }, set elements(value) { elements = value; } };
 }
@@ -149,13 +149,13 @@ describe("Fleet Computer Use", () => {
     expect(text(await f.invoke("computer_session", { op: "status" }))).toBe("status: enabled · helper ready · permissions ok · idle");
     const observation = await f.invoke("computer_state", { window: "w1" });
     expect(observation.content).toHaveLength(1);
-    expect(f.onCaptureTarget).toHaveBeenLastCalledWith({ pid: 5, windowId: 10, processStartedAt: 100, title: "Test window", owner: "owner" });
+    expect(f.onCaptureTargets).toHaveBeenLastCalledWith([{ pid: 5, windowId: 10, processStartedAt: 100, title: "Test window", owner: "owner" }]);
     expect(text(await f.invoke("computer_apps", {}, "outsider"))).toContain("computer_use_busy");
     expect(text(await f.invoke("computer_session", { op: "end" }, "outsider"))).toContain("computer_use_foreign_session");
     expect(text(await f.invoke("computer_session", { op: "end" }))).toBe("end: left; device released");
     expect(f.calls("shutdown")).toHaveLength(1);
     expect(f.service.activeOwner()).toBeNull();
-    expect(f.onCaptureTarget).toHaveBeenLastCalledWith(null);
+    expect(f.onCaptureTargets).toHaveBeenLastCalledWith([]);
   });
 
   it.each([
@@ -304,7 +304,7 @@ describe("Fleet Computer Use", () => {
       await vi.advanceTimersByTimeAsync(5 * 60_000);
       await f.service.waitForRelease();
       expect(f.calls("shutdown")).toHaveLength(1);
-      expect(f.onCaptureTarget.mock.calls.every(([target]) => target === null)).toBe(true);
+      expect(f.onCaptureTargets.mock.calls.every(([targets]) => Array.isArray(targets) && targets.length === 0)).toBe(true);
       expect(f.service.activeOwner()).toBeNull();
       // 넘겨받은 헬퍼가 있는 동안 에이전트가 시작하면 새로 띄우지 않고 그 헬퍼를 이어 쓴다.
       expect(await press()).toEqual([200, { opened: true }]);
@@ -382,7 +382,7 @@ describe("Fleet Computer Use", () => {
     const state = await f.invoke("computer_state", { window: "w1", image: true });
     expect(state.content[1]).toMatchObject({ type: "image" });
     expect((await f.action({ action: "click", target: "e1" })).isError).toBe(false);
-    expect(f.onCaptureTarget.mock.calls).toEqual([[null], [null]]);
+    expect(f.onCaptureTargets.mock.calls).toEqual([[[]], [[]]]);
     expect(f.calls("act")[0]).toMatchObject({ processStartedAt: sample.processStartedAt });
   });
 
@@ -1251,13 +1251,24 @@ describe("Fleet Computer Use", () => {
       expect(ops).toHaveLength(2);
       expect(ops.map((op) => host.objectiveIdForOwner(op.owner))).toEqual(["root", "root"]);
       expect(new Set(ops.map((op) => host.actorForOwner(op.owner)))).toEqual(new Set(["root", "peer"]));
+      expect(f.service.captureTargets()).toEqual(expect.arrayContaining([
+        expect.objectContaining({ pid: 10, windowId: 101, title: "Alpha 1" }),
+        expect.objectContaining({ pid: 20, windowId: 201, title: "Beta 1" }),
+      ]));
+      expect(f.service.captureTargets()).toHaveLength(2);
+      expect(f.onCaptureTargets).toHaveBeenLastCalledWith(f.service.captureTargets());
       host.endParticipant("root");
       await f.service.waitForRelease();
       expect(f.service.activeOperators().map((op) => host.actorForOwner(op.owner))).toEqual(["peer"]);
+      expect(f.service.captureTargets()).toEqual([
+        expect.objectContaining({ pid: 20, windowId: 201, title: "Beta 1" }),
+      ]);
+      expect(f.onCaptureTargets).toHaveBeenLastCalledWith(f.service.captureTargets());
       expect((await call(tokPeer, "computer_state", { window: peerBeta })).isError).not.toBe(true);
       host.revokeObjective("root");
       await f.service.waitForRelease();
       expect(f.service.activeOperators()).toEqual([]);
+      expect(f.service.captureTargets()).toEqual([]);
     } finally { await host.dispose(); }
   });
 

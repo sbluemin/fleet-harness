@@ -331,3 +331,86 @@ it("applies reservation TTL only until claim, allows a 6s cold helper run, abort
 
   capture.dispose();
 });
+
+it("resolves exact windowId from multi-target snapshots, overlaps in-flight verifications safely, and rejects colliding unclaimed prepares", async () => {
+  const origin = "http://127.0.0.1:4681";
+  const mainFrame = { url: `${DESKTOP_APP_ORIGIN}/index.html` } as WebFrameMain;
+  let handler: ((request: DisplayMediaRequestHandlerHandlerRequest, callback: (streams: Streams) => void) => void) | null = null;
+  const contents = {
+    mainFrame,
+    session: {
+      setDisplayMediaRequestHandler: (next: typeof handler) => {
+        handler = next;
+      },
+    },
+  } as unknown as WebContents;
+
+  const targetA = { id: "sel-a", pid: 10, windowId: 101, processStartedAt: 1_767_225_600_000, title: "Alpha" };
+  const targetB = { id: "sel-b", pid: 20, windowId: 202, processStartedAt: 1_767_225_700_000, title: "Beta" };
+  let servedTargets = [targetA, targetB];
+  const fetchFor = vi.fn(async (input: string) =>
+    input.endsWith(DESKTOP_SCREEN_PERMISSION_PATH)
+      ? new Response(null, { status: 204 })
+      : Response.json({ targets: servedTargets, target: null }),
+  );
+  mocks.getSources.mockResolvedValue([{ id: "window:101:0" }, { id: "window:202:0" }]);
+
+  const capture = createOwnScreenComputerCapture({
+    resolveManagedOrigin: (target) => (target === "home" ? origin : null),
+    fetch: fetchFor as unknown as typeof fetch,
+    verifier: { executable: "test-helper", env: {} },
+    log: vi.fn(),
+    platform: "win32",
+    reservationTtlMs: 2_000,
+  });
+  capture.attach(contents);
+
+  const request = () =>
+    new Promise<Streams>((resolve) =>
+      handler!(
+        {
+          frame: mainFrame,
+          securityOrigin: `${DESKTOP_APP_ORIGIN}/`,
+          videoRequested: true,
+          audioRequested: false,
+          userGesture: true,
+        },
+        resolve,
+      ),
+    );
+
+  // 1. Overlapping unclaimed prepare is rejected without overwriting the first reservation.
+  expect(await capture.prepare({ target: "home", windowId: "sel-a" })).toEqual({ ok: true, expiresInMs: 2_000 });
+  expect(await capture.prepare({ target: "home", windowId: "sel-b" })).toEqual({ ok: false, reason: "unavailable" });
+
+  // 2. Once sel-a is claimed and in-flight, sel-b can be prepared and claimed concurrently without aborting sel-a.
+  const releaseFirstVerify: Array<() => void> = [];
+  mocks.execFileImpl = (_options, finish) => {
+    releaseFirstVerify.push(() => finish(null, JSON.stringify({ version: 1, ok: true, result: { identity: "matches" } })));
+  };
+  const promiseA = request();
+  expect(await capture.prepare({ target: "home", windowId: "sel-b" })).toEqual({ ok: true, expiresInMs: 2_000 });
+  const promiseB = request();
+  await vi.waitFor(() => expect(releaseFirstVerify.length).toBeGreaterThanOrEqual(2));
+  while (releaseFirstVerify.length > 0) releaseFirstVerify.shift()!();
+  // Second verification pass for both A and B.
+  await vi.waitFor(() => expect(releaseFirstVerify.length).toBeGreaterThanOrEqual(2));
+  while (releaseFirstVerify.length > 0) releaseFirstVerify.shift()!();
+  expect(await promiseA).toEqual({ video: { id: "window:101:0", name: "Alpha" } });
+  expect(await promiseB).toEqual({ video: { id: "window:202:0", name: "Beta" } });
+  expect(capture.isReservationActive()).toBe(false);
+
+  // 3. Removing sel-a mid-flight rejects sel-a while sel-b remains capturable.
+  mocks.execFileImpl = null;
+  await capture.prepare({ target: "home", windowId: "sel-a" });
+  mocks.getSources.mockImplementationOnce(async () => {
+    servedTargets = [targetB];
+    return [{ id: "window:101:0" }, { id: "window:202:0" }];
+  });
+  expect(await request()).toEqual({});
+
+  await capture.prepare({ target: "home", windowId: "sel-b" });
+  expect(await request()).toEqual({ video: { id: "window:202:0", name: "Beta" } });
+
+  capture.dispose();
+});

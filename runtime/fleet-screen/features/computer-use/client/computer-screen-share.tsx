@@ -10,42 +10,25 @@ import { COMPUTER_USE_STOP_OPERATOR_PATH, type ComputerUseOperator } from "@flee
 import {
   DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH,
   DESKTOP_REMOTE_PREVIEW_FRAME_PATH,
-  REMOTE_PREVIEW_AFTER_PARAM,
-  REMOTE_PREVIEW_AGE_HEADER,
-  REMOTE_PREVIEW_FRAME_PATH,
   REMOTE_PREVIEW_INTERVAL_MS,
   REMOTE_PREVIEW_JPEG_QUALITY,
   REMOTE_PREVIEW_MAX_WIDTH,
-  REMOTE_PREVIEW_SEQ_HEADER,
   REMOTE_PREVIEW_STALE_MS,
-  REMOTE_PREVIEW_STATE_EVENT,
-  REMOTE_PREVIEW_STATE_PATH,
   REMOTE_PREVIEW_TARGET_PARAM,
   REMOTE_PREVIEW_VIEWERS_EVENT,
-  readRemotePreviewState,
 } from "@fleet-console/protocol/features/computer-use/shared/remote-preview";
+import type { Capture, CaptureFailure, CaptureTarget, RemoteFrame } from "./capture-types.js";
+import { useRemoteCaptures } from "./use-remote-captures.js";
 import "../../execution/client/agent/computer-screen-share.css";
 
-/**
- * 화면의 주인과 지금 조작하는 참가자(actor). 주인은 목표(objectiveId — 공유 컨텍스트면 루트)이거나 사령관(commodoreId)이다.
- * `ownerKind` 가 없는 프레임은 목표 소유로 읽는다.
- */
-type CaptureTarget = { id: string; ownerKind?: "objective" | "commodore"; objectiveId: string | null; commodoreId?: string | null; actor: string | null; title: string; offscreen?: boolean; minimized?: boolean };
+export type { Capture, CaptureFailure, CaptureTarget, RemoteFrame };
+
 /** 이 화면의 주인이 그 목표/사령관인가. 사령관을 묻는 쪽은 목표 id 로 겹쳐 읽히지 않는다. */
 function targetOwnedBy(target: CaptureTarget, owner: { readonly objectiveId?: string; readonly commodoreId?: string }): boolean {
   return owner.commodoreId !== undefined
     ? target.ownerKind === "commodore" && target.commodoreId === owner.commodoreId
     : target.ownerKind !== "commodore" && target.objectiveId === owner.objectiveId;
 }
-/** 공유 불가의 사람이 고칠 수 있는 원인(서버의 비민감 사유 코드). 없으면 일반 식별 실패다. */
-type CaptureFailure = "accessibility_permission_required" | "screen_recording_permission_required";
-/**
- * 원격 full 화면이 받는 정지 화면(결정 8cd1a62d). `url`은 마지막으로 받아 아직 가리지 않은 이미지다.
- * 지연은 마지막 이미지를 두고 경과 시간만 알리고, 거부(403 등)는 이전 이미지를 바로 가린다. `off`는 호스트 설정이 꺼졌음을
- * 서버 상태로 확인했을 때만 참이다 — 거부만으로 꺼졌다고 단정하지 않는다.
- */
-type RemoteFrame = { readonly url: string | null; readonly lastFrameAt: number | null; readonly waitingSince: number; readonly off: boolean };
-type Capture = { target: CaptureTarget; stream: MediaStream | null; failed: boolean; retry?: () => void; failure?: CaptureFailure; remote?: RemoteFrame; localStillUrl?: string | null };
 const SCREEN_RECORDING_PERMISSION_REASON = "screen_recording_permission_required" as const;
 
 export type ComputerCaptureResult =
@@ -120,8 +103,88 @@ async function grabRemotePreviewJpeg(track: MediaStreamTrack): Promise<Blob | nu
   }
 }
 
-const CaptureContext = createContext<Capture | null>(null);
+const EMPTY_CAPTURES: readonly Capture[] = [];
+const CaptureContext = createContext<readonly Capture[]>(EMPTY_CAPTURES);
 const VisibleStillCardContext = createContext<(targetId: string, visible: boolean) => void>(() => undefined);
+
+function readCaptureTarget(raw: unknown): CaptureTarget | null {
+  if (!raw || typeof raw !== "object") return null;
+  const record = raw as Record<string, unknown>;
+  if (typeof record.id !== "string" || record.id.length === 0) return null;
+  const ownerKind = record.ownerKind === "commodore" ? "commodore" : record.ownerKind === "objective" ? "objective" : undefined;
+  const objectiveId = typeof record.objectiveId === "string" && record.objectiveId.length > 0 ? record.objectiveId : null;
+  const commodoreId = typeof record.commodoreId === "string" && record.commodoreId.length > 0 ? record.commodoreId : null;
+  const actor = typeof record.actor === "string" && record.actor.length > 0 ? record.actor : null;
+  const title = typeof record.title === "string" ? record.title : "";
+  return {
+    id: record.id,
+    ...(ownerKind ? { ownerKind } : {}),
+    objectiveId,
+    commodoreId,
+    actor,
+    title,
+    ...(typeof record.offscreen === "boolean" ? { offscreen: record.offscreen } : {}),
+    ...(record.minimized === true ? { minimized: true } : {}),
+  };
+}
+
+interface ParsedLocalCaptureSnapshot {
+  readonly targets: readonly CaptureTarget[];
+  readonly unavailabilities: readonly { readonly target: CaptureTarget; readonly failure?: CaptureFailure }[];
+}
+
+function readLocalCaptureSnapshot(value: unknown): ParsedLocalCaptureSnapshot | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as Record<string, unknown>;
+  const targets: CaptureTarget[] = [];
+  if (Array.isArray(raw.targets)) {
+    const seen = new Set<string>();
+    for (const item of raw.targets) {
+      const parsed = readCaptureTarget(item);
+      if (parsed && !seen.has(parsed.id)) {
+        seen.add(parsed.id);
+        targets.push(parsed);
+      }
+    }
+  } else {
+    const single = readCaptureTarget(raw.target);
+    if (single) targets.push(single);
+  }
+  const unavailabilities: { readonly target: CaptureTarget; readonly failure?: CaptureFailure }[] = [];
+  if (Array.isArray(raw.unavailabilities)) {
+    const seen = new Set<string>();
+    for (const item of raw.unavailabilities) {
+      if (!item || typeof item !== "object") continue;
+      const rec = item as Record<string, unknown>;
+      const ownerKind = rec.ownerKind === "commodore" ? "commodore" : "objective";
+      const objectiveId = typeof rec.objectiveId === "string" && rec.objectiveId.length > 0 ? rec.objectiveId : null;
+      const commodoreId = typeof rec.commodoreId === "string" && rec.commodoreId.length > 0 ? rec.commodoreId : null;
+      const actor = typeof rec.actor === "string" && rec.actor.length > 0 ? rec.actor : null;
+      if (!objectiveId && !commodoreId) continue;
+      const id = typeof rec.id === "string" && rec.id.length > 0
+        ? rec.id
+        : `unavailable:${ownerKind}:${objectiveId ?? commodoreId ?? ""}:${actor ?? ""}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const failure: CaptureFailure | undefined = rec.reason === "accessibility_permission_required" ? rec.reason : undefined;
+      unavailabilities.push({
+        target: { id, ownerKind, objectiveId, commodoreId, actor, title: "" },
+        ...(failure ? { failure } : {}),
+      });
+    }
+  } else if (targets.length === 0) {
+    const unavailableObjectiveId = typeof raw.unavailableObjectiveId === "string" && raw.unavailableObjectiveId.length > 0 ? raw.unavailableObjectiveId : null;
+    const unavailableCommodoreId = typeof raw.unavailableCommodoreId === "string" && raw.unavailableCommodoreId.length > 0 ? raw.unavailableCommodoreId : null;
+    if (unavailableObjectiveId || unavailableCommodoreId) {
+      const failure: CaptureFailure | undefined = raw.unavailableReason === "accessibility_permission_required" ? raw.unavailableReason : undefined;
+      const target: CaptureTarget = unavailableObjectiveId
+        ? { id: `unavailable:${unavailableObjectiveId}`, ownerKind: "objective", objectiveId: unavailableObjectiveId, commodoreId: null, actor: null, title: "" }
+        : { id: `unavailable:${unavailableCommodoreId}`, ownerKind: "commodore", objectiveId: null, commodoreId: unavailableCommodoreId, actor: null, title: "" };
+      unavailabilities.push({ target, ...(failure ? { failure } : {}) });
+    }
+  }
+  return { targets, unavailabilities };
+}
 
 function previewTargetUrl(path: string, targetId: string): string {
   return `${path}?${REMOTE_PREVIEW_TARGET_PARAM}=${encodeURIComponent(targetId)}`;
@@ -402,7 +465,7 @@ export function ComputerScreenShareProvider({
   const requestPermission = useCallback((kind: PermissionKind) => {
     void requestManagedPermission(resolvedManaged, resolvedConnectionId, kind).catch(() => undefined);
   }, [resolvedManaged, resolvedConnectionId]);
-  const [capture, setCapture] = useState<Capture | null>(null);
+  const [localCaptures, setLocalCaptures] = useState<readonly Capture[]>(EMPTY_CAPTURES);
   const [visibleStillCards, setVisibleStillCards] = useState<ReadonlyMap<string, number>>(() => new Map());
   const reportStillCardVisibility = useCallback((id: string, visible: boolean) => {
     setVisibleStillCards((previous) => {
@@ -413,9 +476,9 @@ export function ComputerScreenShareProvider({
       return next;
     });
   }, []);
-  const [localStill, setLocalStill] = useState<{ id: string; url: string } | null>(null);
-  const [remoteCapture, setRemoteCapture] = useState<Capture | null>(null);
+  const [localStills, setLocalStills] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [remoteViewers, setRemoteViewers] = useState(0);
+  const remoteCaptures = useRemoteCaptures(activeServer, resolvedConnectionId, serverCanFetch);
   const [activity, setActivity] = useState<ObjectiveUseActivity>(EMPTY_ACTIVITY);
   const refreshActivityRef = useRef<() => Promise<void>>(async () => undefined);
   useEffect(() => {
@@ -477,106 +540,194 @@ export function ComputerScreenShareProvider({
     if (!serverCanFetch || !localCaptureEnabled || resolvedManaged === null || resolvedConnectionId === null) return;
     const originServer = activeServer;
     let disposed = false;
-    let currentId: string | null = null;
-    let stream: MediaStream | null = null;
     let acquiring = false;
-    let desiredTarget: CaptureTarget | null = null;
-    let attemptedId: string | null = null;
     let streamed = false;
-    let captureGeneration = 0;
     const controller = new AbortController();
-    // 원격 미리보기 송신 — 서버가 센 원격 시청 세션이 있고 이 창 캡처가 살아 있을 때만 1초마다 한 장을 올린다.
+    interface LocalCaptureSlot {
+      target: CaptureTarget;
+      stream: MediaStream | null;
+      failed: boolean;
+      failure?: CaptureFailure;
+      attempted: boolean;
+      generation: number;
+      readonly retry: () => void;
+    }
+    const slots = new Map<string, LocalCaptureSlot>();
+    let unavailableCaptures: Capture[] = [];
+    // 원격 미리보기 송신 — 서버가 센 원격 시청 세션이 있고 살아 있는 창 캡처가 있을 때만 각 대상별로 1초마다 한 장을 올린다.
     let viewers = 0;
     let sender: ReturnType<typeof setInterval> | null = null;
-    let sendingFrame = false;
-    const sendFrame = async () => {
-      const owner = stream;
-      const targetId = currentId;
+    const sendingFrames = new Set<string>();
+    const stopSlotStream = (slot: LocalCaptureSlot) => {
+      slot.stream?.getTracks().forEach((track) => track.stop());
+      slot.stream = null;
+    };
+    const hasLiveStream = () => {
+      for (const slot of slots.values()) if (slot.stream !== null) return true;
+      return false;
+    };
+    const sendFrameFor = (targetId: string, slot: LocalCaptureSlot) => {
+      const owner = slot.stream;
       const track = owner?.getVideoTracks()[0];
-      if (sendingFrame || !owner || !targetId || !track || track.readyState !== "live") return;
-      sendingFrame = true;
-      try {
-        const jpeg = await grabRemotePreviewJpeg(track);
-        if (!jpeg || disposed || stream !== owner || currentId !== targetId || viewers === 0) return;
-        const uploadRequest = createRequestSignal(3000, controller.signal);
+      if (sendingFrames.has(targetId) || !owner || !track || track.readyState !== "live") return;
+      sendingFrames.add(targetId);
+      void (async () => {
         try {
-          await uploadPreviewStill(targetId, jpeg, uploadRequest.signal, originServer);
-        } finally {
-          uploadRequest.dispose();
-        }
-      } catch { /* 한 장을 놓쳐도 다음 장이 따라온다. 원격은 갱신 멈춤으로 안다. */ }
-      finally { sendingFrame = false; }
+          const jpeg = await grabRemotePreviewJpeg(track);
+          if (!jpeg || disposed || slots.get(targetId) !== slot || slot.stream !== owner || viewers === 0) return;
+          const uploadRequest = createRequestSignal(3000, controller.signal);
+          try {
+            await uploadPreviewStill(targetId, jpeg, uploadRequest.signal, originServer);
+          } finally {
+            uploadRequest.dispose();
+          }
+        } catch { /* 한 장을 놓쳐도 다음 장이 따라온다. 원격은 갱신 멈춤으로 안다. */ }
+        finally { sendingFrames.delete(targetId); }
+      })();
+    };
+    const sendFrames = () => {
+      for (const [targetId, slot] of slots) sendFrameFor(targetId, slot);
     };
     const syncSender = () => {
-      const wanted = !disposed && viewers > 0 && stream !== null && currentId !== null;
-      if (wanted && sender === null) { sender = setInterval(() => void sendFrame(), REMOTE_PREVIEW_INTERVAL_MS); void sendFrame(); }
+      const wanted = !disposed && viewers > 0 && hasLiveStream();
+      if (wanted && sender === null) { sender = setInterval(() => sendFrames(), REMOTE_PREVIEW_INTERVAL_MS); sendFrames(); }
       if (!wanted && sender !== null) { clearInterval(sender); sender = null; }
     };
-    const stop = () => { stream?.getTracks().forEach((track) => track.stop()); stream = null; syncSender(); };
-    const startCapture = () => {
-      const target = desiredTarget;
-      if (disposed || !target || target.offscreen || stream || acquiring || attemptedId === target.id) return;
-      attemptedId = target.id;
-      void acquire(target);
+    const publishLocalCaptures = () => {
+      if (disposed) return;
+      const next: Capture[] = [];
+      for (const slot of slots.values()) {
+        if (slot.target.offscreen) {
+          next.push({ target: slot.target, stream: null, failed: false });
+        } else if (slot.stream) {
+          next.push({ target: slot.target, stream: slot.stream, failed: false });
+        } else if (slot.failed) {
+          next.push({
+            target: slot.target,
+            stream: null,
+            failed: true,
+            retry: slot.retry,
+            ...(slot.failure ? { failure: slot.failure } : {}),
+          });
+        }
+      }
+      if (unavailableCaptures.length > 0) next.push(...unavailableCaptures);
+      setLocalCaptures(next.length > 0 ? next : EMPTY_CAPTURES);
     };
-    const retry = () => {
-      if (!disposed && !acquiring) { attemptedId = null; setCapture(null); startCapture(); }
+    const nextAcquireSlot = (): LocalCaptureSlot | null => {
+      for (const slot of slots.values()) {
+        if (!slot.target.offscreen && !slot.stream && !slot.attempted) return slot;
+      }
+      return null;
     };
-    const acquire = async (target: CaptureTarget) => {
-      const generation = captureGeneration;
+    const pumpAcquire = () => {
+      if (disposed || acquiring) return;
+      const slot = nextAcquireSlot();
+      if (!slot) return;
+      slot.attempted = true;
+      void acquireSlot(slot);
+    };
+    const acquireSlot = async (slot: LocalCaptureSlot) => {
+      const targetId = slot.target.id;
+      const generation = slot.generation;
       acquiring = true;
       try {
-        const acquired = await captureManagedWindow(resolvedManaged, resolvedConnectionId, target.id);
-        if (disposed || generation !== captureGeneration || currentId !== target.id) {
+        const acquired = await captureManagedWindow(resolvedManaged, resolvedConnectionId, targetId);
+        const liveSlot = slots.get(targetId);
+        if (disposed || liveSlot !== slot || slot.generation !== generation || slot.target.offscreen) {
           if (acquired.ok) acquired.stream.getTracks().forEach((track) => track.stop());
           return;
         }
         if (!acquired.ok) {
-          setCapture({ target, stream: null, failed: true, retry, ...(acquired.failure ? { failure: acquired.failure } : {}) });
+          slot.stream = null;
+          slot.failed = true;
+          slot.failure = acquired.failure;
+          publishLocalCaptures();
           return;
         }
         const next = acquired.stream;
-        stream = next;
+        slot.stream = next;
+        slot.failed = false;
+        slot.failure = undefined;
+        const wasRunning = sender !== null;
         syncSender();
+        if (wasRunning && viewers > 0) sendFrameFor(targetId, slot);
         next.getVideoTracks()[0]?.addEventListener("ended", () => {
-          if (stream !== next) return;
-          stop();
-          if (!disposed) setCapture({ target, stream: null, failed: true, retry });
+          if (slots.get(targetId) !== slot || slot.stream !== next) return;
+          stopSlotStream(slot);
+          syncSender();
+          if (!disposed) {
+            slot.failed = true;
+            slot.failure = undefined;
+            publishLocalCaptures();
+          }
         }, { once: true });
-        setCapture({ target, stream: next, failed: false });
-      } finally { acquiring = false; startCapture(); }
+        publishLocalCaptures();
+      } finally {
+        acquiring = false;
+        pumpAcquire();
+      }
     };
     const apply = (value: unknown) => {
-      if (disposed || !value || typeof value !== "object") return;
-      const raw = value as { target: (Omit<CaptureTarget, "actor"> & { actor?: unknown }) | null; unavailableObjectiveId?: string | null; unavailableCommodoreId?: string | null; unavailableReason?: unknown };
-      const target: CaptureTarget | null = raw.target ? { ...raw.target, actor: typeof raw.target.actor === "string" ? raw.target.actor : null } : null;
-      const unavailableObjectiveId = raw.unavailableObjectiveId;
-      const unavailableCommodoreId = raw.unavailableCommodoreId;
-      const modeChanged = (target?.offscreen === true) !== (desiredTarget?.offscreen === true);
-      desiredTarget = target;
-      if (!target && (unavailableObjectiveId || unavailableCommodoreId)) {
-        captureGeneration++;
-        stop();
-        currentId = null;
-        attemptedId = null;
-        const failure: CaptureFailure | undefined = raw.unavailableReason === "accessibility_permission_required" ? raw.unavailableReason : undefined;
-        const unavailable: CaptureTarget = unavailableObjectiveId
-          ? { id: `unavailable:${unavailableObjectiveId}`, objectiveId: unavailableObjectiveId, actor: null, title: "" }
-          : { id: `unavailable:${unavailableCommodoreId}`, ownerKind: "commodore", objectiveId: null, commodoreId: unavailableCommodoreId ?? null, actor: null, title: "" };
-        setCapture({ target: unavailable, stream: null, failed: true, ...(failure ? { failure } : {}) });
-        return;
+      if (disposed) return;
+      const parsed = readLocalCaptureSnapshot(value);
+      if (!parsed) return;
+      const nextIds = new Set(parsed.targets.map((target) => target.id));
+      for (const [id, slot] of [...slots]) {
+        if (!nextIds.has(id)) {
+          slot.generation++;
+          stopSlotStream(slot);
+          slots.delete(id);
+        }
       }
-      if ((target?.id ?? null) !== currentId || modeChanged) {
-        captureGeneration++;
-        stop();
-        currentId = target?.id ?? null;
-        attemptedId = null;
-        setCapture(null);
+      const ordered = new Map<string, LocalCaptureSlot>();
+      for (const target of parsed.targets) {
+        const existing = slots.get(target.id);
+        if (existing) {
+          const modeChanged = (target.offscreen === true) !== (existing.target.offscreen === true);
+          existing.target = target;
+          if (modeChanged) {
+            existing.generation++;
+            stopSlotStream(existing);
+            existing.attempted = false;
+            existing.failed = false;
+            existing.failure = undefined;
+          }
+          ordered.set(target.id, existing);
+        } else {
+          const slot: LocalCaptureSlot = {
+            target,
+            stream: null,
+            failed: false,
+            attempted: false,
+            generation: 0,
+            retry: () => {
+              if (disposed || slots.get(target.id) !== slot || slot.target.offscreen) return;
+              slot.generation++;
+              stopSlotStream(slot);
+              slot.attempted = false;
+              slot.failed = false;
+              slot.failure = undefined;
+              syncSender();
+              publishLocalCaptures();
+              pumpAcquire();
+            },
+          };
+          ordered.set(target.id, slot);
+        }
       }
-      if (target?.offscreen) setCapture({ target, stream: null, failed: false });
-      else if (!target) setCapture(null);
+      slots.clear();
+      for (const [id, slot] of ordered) slots.set(id, slot);
+      unavailableCaptures = parsed.unavailabilities.map(({ target, failure }) => ({
+        target,
+        stream: null,
+        failed: true,
+        ...(failure ? { failure } : {}),
+      }));
+      syncSender();
+      publishLocalCaptures();
       // 같은 실패 대상은 자동으로 재시도하지 않는다. 새 대상이나 명시적 재시도만 획득을 재개한다.
-      startCapture();
+      pumpAcquire();
     };
     const unsubscribe = subscribeConsoleChannel("computer-capture:state", (payload) => {
       streamed = true;
@@ -594,12 +745,14 @@ export function ComputerScreenShareProvider({
       if (getState().connection !== "offline") return;
       // 마지막 해제 프레임 없이 끊겨도 로컬 캡처는 멈춘다. 늦은 GET·획득 결과도 되살리지 못한다.
       streamed = true;
-      captureGeneration++;
-      stop();
-      currentId = null;
-      attemptedId = null;
-      desiredTarget = null;
-      setCapture(null);
+      for (const slot of slots.values()) {
+        slot.generation++;
+        stopSlotStream(slot);
+      }
+      slots.clear();
+      unavailableCaptures = [];
+      syncSender();
+      setLocalCaptures(EMPTY_CAPTURES);
     };
     const unsubscribeConnection = subscribeStore(releaseOfflineCapture);
     releaseOfflineCapture();
@@ -613,167 +766,129 @@ export function ComputerScreenShareProvider({
       })
       .catch(() => undefined)
       .finally(initialCapture.dispose);
-    return () => { disposed = true; controller.abort(); unsubscribe(); unsubscribeViewers(); unsubscribeConnection(); stop(); setCapture(null); setRemoteViewers(0); };
+    return () => {
+      disposed = true;
+      controller.abort();
+      unsubscribe();
+      unsubscribeViewers();
+      unsubscribeConnection();
+      for (const slot of slots.values()) {
+        slot.generation++;
+        stopSlotStream(slot);
+      }
+      slots.clear();
+      unavailableCaptures = [];
+      if (sender !== null) { clearInterval(sender); sender = null; }
+      setLocalCaptures(EMPTY_CAPTURES);
+      setRemoteViewers(0);
+    };
   }, [activeServer, serverCanFetch, localCaptureEnabled, resolvedManaged, resolvedConnectionId]);
-  const stillId = capture?.target.offscreen ? capture.target.id : null;
-  const visibleStill = stillId !== null && visibleStillCards.has(stillId);
   const hasRemoteViewers = remoteViewers > 0;
-  const wantsStill = visibleStill || hasRemoteViewers;
-  const stillDemand = useRef({ visibleStill, hasRemoteViewers });
-  stillDemand.current = { visibleStill, hasRemoteViewers };
+  const wantedStillIds = localCaptures
+    .filter((entry) => entry.target.offscreen === true && (visibleStillCards.has(entry.target.id) || hasRemoteViewers))
+    .map((entry) => entry.target.id);
+  const wantedStillKey = wantedStillIds.join("\0");
+  const visibleStillCardsRef = useRef(visibleStillCards);
+  visibleStillCardsRef.current = visibleStillCards;
+  const hasRemoteViewersRef = useRef(hasRemoteViewers);
+  hasRemoteViewersRef.current = hasRemoteViewers;
+  const stillPollersRef = useRef<Map<string, { readonly stop: () => void }>>(new Map());
   useEffect(() => {
-    if (!stillId || !wantsStill) return;
-    const originServer = activeServer;
-    const controller = new AbortController();
-    let url: string | null = null;
-    let fetching = false;
-    const hide = () => { if (url) URL.revokeObjectURL(url); url = null; setLocalStill(null); };
-    const read = async () => {
-      if (fetching || controller.signal.aborted) return;
-      const demand = stillDemand.current;
-      if (!demand.visibleStill && !demand.hasRemoteViewers) return;
-      fetching = true;
-      try {
-        let jpeg: Blob;
-        const fetchRequest = createRequestSignal(5000, controller.signal);
-        try {
-          const response = await requestServer(previewTargetUrl(DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, stillId), {
-            method: "POST", cache: "no-store", signal: fetchRequest.signal,
-          }, originServer);
-          if (controller.signal.aborted) return;
-          if (response.status !== 200) return;
-          jpeg = await response.blob();
-        } finally {
-          fetchRequest.dispose();
-        }
-        if (controller.signal.aborted) return;
-        if (stillDemand.current.visibleStill) {
-          if (url) URL.revokeObjectURL(url);
-          url = URL.createObjectURL(jpeg);
-          setLocalStill({ id: stillId, url });
-        }
-        if (stillDemand.current.hasRemoteViewers) {
-          const uploadRequest = createRequestSignal(3000, controller.signal);
-          try {
-            await uploadPreviewStill(stillId, jpeg, uploadRequest.signal, originServer);
-          } finally {
-            uploadRequest.dispose();
-          }
-        }
-      } catch { /* 실패한 장은 다음 간격에 다시 시도한다. */ }
-      finally { fetching = false; }
+    const pollers = stillPollersRef.current;
+    return () => {
+      for (const poller of pollers.values()) poller.stop();
+      pollers.clear();
+      setLocalStills(new Map());
     };
-    void read();
-    const timer = setInterval(() => void read(), REMOTE_PREVIEW_INTERVAL_MS);
-    return () => { controller.abort(); clearInterval(timer); hide(); };
-  }, [activeServer, stillId, wantsStill]);
+  }, [activeServer]);
   useEffect(() => {
-    // 원격 full 화면 — 서버는 미리보기 상태를 원격 full 구독자에게만 보낸다. 로컬 화면에는 이 이벤트가 오지 않는다.
-    if (!serverCanFetch) {
-      setRemoteCapture(null);
-      return undefined;
+    const pollers = stillPollersRef.current;
+    const wantedIds = wantedStillKey ? wantedStillKey.split("\0") : [];
+    const wantedSet = new Set(wantedIds);
+    for (const [id, poller] of [...pollers]) {
+      if (!wantedSet.has(id)) {
+        poller.stop();
+        pollers.delete(id);
+      }
     }
-    const originServer = activeServer;
-    let disposed = false;
-    let target: CaptureTarget | null = null;
-    let sending = false;
-    let loop: AbortController | null = null;
-    let url: string | null = null;
-    let afterSeq = 0;
-    let lastFrameAt: number | null = null;
-    let waitingSince = Date.now();
-    const hide = () => { if (url) URL.revokeObjectURL(url); url = null; };
-    const publish = () => {
-      if (disposed) return;
-      setRemoteCapture(target ? { target, stream: null, failed: false, remote: { url, lastFrameAt, waitingSince, off: !sending } } : null);
-    };
-    const reset = () => { loop?.abort(); loop = null; hide(); afterSeq = 0; lastFrameAt = null; waitingSince = Date.now(); };
-    const pause = (signal: AbortSignal) => new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, REMOTE_PREVIEW_INTERVAL_MS);
-      signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
-    });
-    const run = async (signal: AbortSignal) => {
-      while (!signal.aborted) {
-        let response: Response;
+    for (const id of wantedIds) {
+      if (pollers.has(id)) continue;
+      const originServer = activeServer;
+      const controller = new AbortController();
+      let url: string | null = null;
+      let fetching = false;
+      const clearUrl = () => {
+        if (url) { URL.revokeObjectURL(url); url = null; }
+        setLocalStills((previous) => {
+          if (!previous.has(id)) return previous;
+          const next = new Map(previous);
+          next.delete(id);
+          return next;
+        });
+      };
+      const read = async () => {
+        if (fetching || controller.signal.aborted) return;
+        const visible = visibleStillCardsRef.current.has(id);
+        const remoteWatching = hasRemoteViewersRef.current;
+        if (!visible && !remoteWatching) return;
+        fetching = true;
         try {
-          response = await requestServer(`${REMOTE_PREVIEW_FRAME_PATH}?${REMOTE_PREVIEW_AFTER_PARAM}=${afterSeq}`, { cache: "no-store", signal }, originServer);
-        } catch {
-          // 네트워크 지연·끊김 — 마지막 이미지는 그대로 두고 경과 시간으로 알린다.
-          if (signal.aborted) return;
-          await pause(signal);
-          continue;
-        }
-        if (signal.aborted) return;
-        if (response.status === 200) {
-          const seq = Number(response.headers.get(REMOTE_PREVIEW_SEQ_HEADER));
-          const age = Number(response.headers.get(REMOTE_PREVIEW_AGE_HEADER));
-          let blob: Blob;
-          try { blob = await response.blob(); } catch { continue; }
-          if (signal.aborted) return;
-          hide();
-          url = URL.createObjectURL(blob);
-          if (Number.isFinite(seq) && seq > afterSeq) afterSeq = seq;
-          lastFrameAt = Date.now() - (Number.isFinite(age) && age > 0 ? age : 0);
-          publish();
-          continue;
-        }
-        if (response.status === 204) continue;
-        // 거부(401·403·409 등)는 이전 이미지를 바로 가린다. 꺼졌다는 판단은 서버 상태(`sending: false`)로만 한다.
-        hide();
-        publish();
-        await pause(signal);
-      }
-    };
-    const apply = (payload: unknown) => {
-      if (disposed) return;
-      const next = readRemotePreviewState(payload);
-      const nextTarget: CaptureTarget | null = next.target
-        ? { id: next.target.id, ownerKind: next.target.ownerKind, objectiveId: next.target.objectiveId, commodoreId: next.target.commodoreId, actor: next.target.actor, title: "", ...(next.target.minimized ? { minimized: true } : {}) }
-        : null;
-      const changed = (nextTarget?.id ?? null) !== (target?.id ?? null);
-      if (changed || !next.sending) reset();
-      else if (target?.minimized === true && nextTarget?.minimized !== true) {
-        // 복원 — 최소화 동안은 새 장이 없었다. 그 공백을 지연으로 세지 않고 다시 기다리기 시작한 때부터 센다.
-        lastFrameAt = null;
-        waitingSince = Date.now();
-      } else if (nextTarget?.minimized === true && target?.minimized !== true) hide();
-      target = nextTarget;
-      sending = next.sending;
-      if (target && sending && loop === null) {
-        loop = new AbortController();
-        void run(loop.signal);
-      }
-      publish();
-    };
-    // 스트림이 먼저 말을 걸었는가. 늦게 돌아온 1회 조회가 더 새 상태를 되돌리지 않게 한다.
-    let streamed = false;
-    const unsubscribe = subscribeConsoleChannel(REMOTE_PREVIEW_STATE_EVENT, (payload) => { streamed = true; apply(payload); });
-    // 채널은 지난 프레임을 다시 보내지 않는다 — 핸드셰이크 뒤에 붙은 화면이 진행 중인 사용을 놓치지 않게 1회 읽는다.
-    // 원격 full이 아니면(로컬 화면 404, monitoring 403) 아무것도 하지 않는다.
-    const initial = new AbortController();
-    const initialRequest = createRequestSignal(3000, initial.signal);
-    void requestServer(REMOTE_PREVIEW_STATE_PATH, { cache: "no-store", signal: initialRequest.signal }, originServer)
-      .then(async (response) => {
-        if (!response.ok) return;
-        const body: unknown = await response.json();
-        if (!streamed) apply(body);
-      })
-      .catch(() => undefined)
-      .finally(initialRequest.dispose);
-    const releaseOffline = () => {
-      if (getState().connection !== "offline" || target === null) return;
-      // 끊기면 다시 붙을 때 서버가 지금 상태를 다시 보낸다. 그 사이 낡은 이미지를 남기지 않는다.
-      reset();
-      target = null;
-      publish();
-    };
-    const unsubscribeConnection = subscribeStore(releaseOffline);
-    return () => { disposed = true; initial.abort(); reset(); unsubscribe(); unsubscribeConnection(); setRemoteCapture(null); };
-  }, [activeServer, resolvedConnectionId, serverCanFetch]);
-  const visibleCapture = stillId !== null && capture
-    ? { ...capture, localStillUrl: visibleStill && localStill?.id === stillId ? localStill.url : null }
-    : capture ?? remoteCapture;
-  return <ObjectiveUseContext.Provider value={activity}><StopComputerOperatorContext.Provider value={stopComputerOperator}><RemoteViewersContext.Provider value={remoteViewers}><PermissionRequesterContext.Provider value={requestPermission}><VisibleStillCardContext.Provider value={reportStillCardVisibility}><CaptureContext.Provider value={visibleCapture}>{children}</CaptureContext.Provider></VisibleStillCardContext.Provider></PermissionRequesterContext.Provider></RemoteViewersContext.Provider></StopComputerOperatorContext.Provider></ObjectiveUseContext.Provider>;
+          let jpeg: Blob;
+          const fetchRequest = createRequestSignal(5000, controller.signal);
+          try {
+            const response = await requestServer(previewTargetUrl(DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, id), {
+              method: "POST", cache: "no-store", signal: fetchRequest.signal,
+            }, originServer);
+            if (controller.signal.aborted) return;
+            if (response.status !== 200) return;
+            jpeg = await response.blob();
+          } finally {
+            fetchRequest.dispose();
+          }
+          if (controller.signal.aborted) return;
+          if (visibleStillCardsRef.current.has(id)) {
+            if (url) URL.revokeObjectURL(url);
+            url = URL.createObjectURL(jpeg);
+            const nextUrl = url;
+            setLocalStills((previous) => {
+              const next = new Map(previous);
+              next.set(id, nextUrl);
+              return next;
+            });
+          } else if (url) {
+            clearUrl();
+          }
+          if (hasRemoteViewersRef.current) {
+            const uploadRequest = createRequestSignal(3000, controller.signal);
+            try {
+              await uploadPreviewStill(id, jpeg, uploadRequest.signal, originServer);
+            } finally {
+              uploadRequest.dispose();
+            }
+          }
+        } catch { /* 실패한 장은 다음 간격에 다시 시도한다. */ }
+        finally { fetching = false; }
+      };
+      void read();
+      const timer = setInterval(() => void read(), REMOTE_PREVIEW_INTERVAL_MS);
+      pollers.set(id, {
+        stop: () => {
+          controller.abort();
+          clearInterval(timer);
+          clearUrl();
+        },
+      });
+    }
+  }, [activeServer, wantedStillKey]);
+  const visibleLocalCaptures: readonly Capture[] = localCaptures.length > 0
+    ? localCaptures.map((entry) => (
+      entry.target.offscreen
+        ? { ...entry, localStillUrl: visibleStillCards.has(entry.target.id) ? (localStills.get(entry.target.id) ?? null) : null }
+        : entry
+    ))
+    : EMPTY_CAPTURES;
+  const visibleCaptures: readonly Capture[] = visibleLocalCaptures.length > 0 ? visibleLocalCaptures : remoteCaptures;
+  return <ObjectiveUseContext.Provider value={activity}><StopComputerOperatorContext.Provider value={stopComputerOperator}><RemoteViewersContext.Provider value={remoteViewers}><PermissionRequesterContext.Provider value={requestPermission}><VisibleStillCardContext.Provider value={reportStillCardVisibility}><CaptureContext.Provider value={visibleCaptures}>{children}</CaptureContext.Provider></VisibleStillCardContext.Provider></PermissionRequesterContext.Provider></RemoteViewersContext.Provider></StopComputerOperatorContext.Provider></ObjectiveUseContext.Provider>;
 }
 
 /** 이 Objective(공유 컨텍스트면 루트)의 화면을 지금 공유하는 중인가 — 영상 수명은 Desktop 셸만 가진다. */
