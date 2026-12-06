@@ -108,8 +108,13 @@ const STANDUP_PILL_BOX_WIDTH_PX = 96;
 const STANDUP_PILL_BOX_HEIGHT_PX = 26;
 const STANDUP_CARD_MAX_SHIFT_PX = 108;
 const STANDUP_MAX_FULL_CARDS = 4;
+/** 5명 이상 다열 점호에서는 뒷줄 사령관 얼굴 가림을 막기 위해 상단 풀 요약 카드를 접고 콤팩트 필로 통일한다. */
+const STANDUP_FULL_CARD_MAX_PARTICIPANTS = 4;
 const STANDUP_DOCK_CLEARANCE_H_PX = 296;
 const STANDUP_DOCK_HALF_W_PX = 390;
+const STANDUP_ACTOR_FACE_HALF_W_PX = 38;
+const STANDUP_ACTOR_FACE_TOP_OFFSET_PX = 4;
+const STANDUP_ACTOR_FACE_BOTTOM_OFFSET_PX = 90;
 const STANDUP_FULL_OFFSETS: readonly (readonly [number, number])[] = [
   [0, 0],
   [0, -34],
@@ -126,22 +131,27 @@ const STANDUP_FULL_OFFSETS: readonly (readonly [number, number])[] = [
 ];
 const STANDUP_PILL_OFFSETS: readonly (readonly [number, number])[] = [
   [0, 0],
-  [0, -28],
-  [0, 26],
-  [34, -14],
-  [-34, -14],
-  [28, -42],
-  [-28, -42],
-  [0, -54],
-  [48, -32],
-  [-48, -32],
-  [64, 0],
-  [-64, 0],
-  [58, -40],
-  [-58, -40],
-  [0, -82],
-  [44, 0],
-  [-44, 0],
+  [0, -24],
+  [-36, -16],
+  [36, -16],
+  [0, -48],
+  [-48, -36],
+  [48, -36],
+  [0, -72],
+  [-62, -56],
+  [62, -56],
+  [0, -98],
+  [-74, -84],
+  [74, -84],
+  [0, -124],
+  [-88, -110],
+  [88, -110],
+  [0, -150],
+  [-102, -136],
+  [102, -136],
+  [-56, -156],
+  [56, -156],
+  [0, -176],
 ];
 
 interface DeclutterSlot {
@@ -393,6 +403,8 @@ export const WorldLabelsOverlay = memo(
     const standupFullCardIds = useMemo(() => {
       const ids = new Set<string>();
       if (!standupOpen || !standupEntriesByActorId) return ids;
+      // 다열(5명+) 점호에서는 하단 점호 도크가 상세 지표를 이미 보여주므로 앞줄 풀 요약 카드로 뒷줄 얼굴을 가리지 않는다.
+      if (standupEntriesByActorId.size > STANDUP_FULL_CARD_MAX_PARTICIPANTS) return ids;
       if (standupFocusedCommodoreId) {
         ids.add(standupFocusedCommodoreId);
       }
@@ -1169,8 +1181,24 @@ export const WorldLabelsOverlay = memo(
         }
 
         if (isStandup && slotCount > 0) {
-          // 점호 3D 요약 카드(포커스·확인 필요 소수) + 콤팩트 이름표(나머지) 2D 근접 비겹침 배치:
-          // 각 아바타 투영 좌표 근처에만 국소 보정해 허공 부유(종·우물·풍차 위)와 우측 경계 중첩을 원천 차단한다.
+          // 점호 3D 요약 카드(소규모 단일 열) + 콤팩트 이름표(다열 5명+ 전원) 2D 비겹침 배치:
+          // 다른 라벨뿐 아니라 모든 점호 사령관의 얼굴·머리 투영 박스도 회피 구역으로 등록해 뒷줄 얼굴 가림을 차단한다.
+          const actorFaceBoxes: Array<{
+            readonly left: number;
+            readonly right: number;
+            readonly top: number;
+            readonly bottom: number;
+          }> = [];
+          for (let i = 0; i < slotCount; i += 1) {
+            const s = pool[i]!;
+            actorFaceBoxes.push({
+              left: s.x - STANDUP_ACTOR_FACE_HALF_W_PX,
+              right: s.x + STANDUP_ACTOR_FACE_HALF_W_PX,
+              top: s.y + STANDUP_ACTOR_FACE_TOP_OFFSET_PX,
+              bottom: s.y + STANDUP_ACTOR_FACE_BOTTOM_OFFSET_PX,
+            });
+          }
+
           for (let i = 1; i < slotCount; i += 1) {
             const current = pool[i]!;
             let j = i - 1;
@@ -1215,12 +1243,22 @@ export const WorldLabelsOverlay = memo(
               if (oy <= 0) continue;
               overlapArea += ox * oy;
             }
+            for (let fi = 0; fi < actorFaceBoxes.length; fi += 1) {
+              const face = actorFaceBoxes[fi]!;
+              const ox = Math.min(cx + halfW + 4, face.right) - Math.max(cx - halfW - 4, face.left);
+              if (ox <= 0) continue;
+              const oy = Math.min(cy + 4, face.bottom) - Math.max(top - 4, face.top);
+              if (oy <= 0) continue;
+              // 얼굴 가림에는 높은 가중치를 부여해 라벨이 아바타 얼굴 위가 아닌 상단 여백으로 올라가도록 유도한다.
+              overlapArea += ox * oy * 4;
+            }
             return overlapArea;
           };
 
           for (let i = 0; i < slotCount; i += 1) {
             const slot = pool[i]!;
-            const isFull = slot.priority <= 1;
+            const isFull = slot.boxHeight >= STANDUP_CARD_BOX_HEIGHT_PX;
+            const mustShow = isFull || slot.priority === 0;
             const halfW = slot.boxWidth * 0.5;
             const minSafeX = EDGE_SAFE_PADDING_PX + halfW;
             const maxSafeX = Math.max(minSafeX, vw - EDGE_SAFE_PADDING_PX - halfW);
@@ -1257,7 +1295,7 @@ export const WorldLabelsOverlay = memo(
               }
             }
 
-            if (foundClean || isFull) {
+            if (foundClean || mustShow) {
               slot.x = chosenX;
               slot.y = chosenY;
               placed.push(slot);
@@ -1274,7 +1312,7 @@ export const WorldLabelsOverlay = memo(
                 true,
               );
             } else {
-              // 포커스 풀 카드 바로 뒤에 가려진 유휴 콤팩트 이름표는 허공이나 경계로 밀지 않고 조용히 숨긴다.
+              // 다른 라벨이나 아바타 얼굴을 가리지 않는 자리가 없는 유휴 이름표는 조용히 숨긴다.
               applyAnchorPosition(slot.key, slot.el, anchorX, anchorY, false);
             }
           }
@@ -1940,8 +1978,8 @@ export const WorldLabelsOverlay = memo(
                 ) : (
                   <button
                     type="button"
-                    className={`the-world-standup-pill${standupEntry.attentionCount > 0 && !isCleared ? " is-attention" : ""}${isCleared ? " is-cleared" : ""}${isCelebrated ? " is-celebrated" : ""}`}
-                    aria-pressed={false}
+                    className={`the-world-standup-pill${isFocused ? " is-focused" : ""}${standupEntry.attentionCount > 0 && !isCleared ? " is-attention" : ""}${isCleared ? " is-cleared" : ""}${isCelebrated ? " is-celebrated" : ""}`}
+                    aria-pressed={isFocused}
                     aria-label={t("theWorld.standup.overheadCardAria", {
                       name: standupEntry.name,
                       done: standupEntry.doneCount,

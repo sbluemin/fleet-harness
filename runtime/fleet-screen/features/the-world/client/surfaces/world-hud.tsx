@@ -325,6 +325,7 @@ export interface WorldHudProps {
   readonly hideBottom: boolean;
   readonly urgentQuestCount?: number | undefined;
   readonly attentionItemsCount?: number | undefined;
+  readonly standupAgendaCount?: number | undefined;
   readonly attentionCommodoreIds?: ReadonlySet<string> | undefined;
   readonly pendingApprovalsCount?: number | undefined;
   readonly approvalCardCollapsed?: boolean | undefined;
@@ -393,6 +394,7 @@ export const WorldHud = memo(function WorldHud({
   hideBottom,
   urgentQuestCount,
   attentionItemsCount,
+  standupAgendaCount,
   attentionCommodoreIds,
   pendingApprovalsCount,
   approvalCardCollapsed = false,
@@ -488,6 +490,9 @@ export const WorldHud = memo(function WorldHud({
   const effectiveAttentionCount = attentionItemsCount !== undefined
     ? Math.max(0, attentionItemsCount)
     : Math.max(0, (urgentQuestCount ?? snapshot.attentionCount) - effectiveApprovalsCount);
+  const effectiveStandupBadgeCount = standupAgendaCount !== undefined
+    ? Math.max(0, standupAgendaCount)
+    : effectiveAttentionCount;
   const effectiveActiveQuestCount = Math.max(0, activeQuestCount ?? 0);
   const hasSplitMailCounts = pendingMailCount !== undefined || unreadNewsMailCount !== undefined;
   const effectiveUnreadNewsMail = Math.max(
@@ -1717,7 +1722,7 @@ export const WorldHud = memo(function WorldHud({
                       {filteredLandmarks.map((landmark) => {
                         const lmIdx = fastTravelIndexByKey.get(`lm:${landmark.id}`);
                         const lmSelected = lmIdx !== undefined && fastTravelActiveIdx === lmIdx;
-                        const showStandupBadge = landmark.id === "standup" && effectiveAttentionCount > 0;
+                        const showStandupBadge = landmark.id === "standup" && effectiveStandupBadgeCount > 0;
                         return (
                           <button
                             key={landmark.id}
@@ -1726,7 +1731,7 @@ export const WorldHud = memo(function WorldHud({
                             data-ft-idx={lmIdx}
                             data-ft-landmark={landmark.id}
                             aria-current={lmSelected ? "true" : undefined}
-                            className={`the-world-fast-travel-landmark-btn${lmSelected ? " is-kbd-active" : ""}${showStandupBadge ? " is-attention" : ""}`}
+                            className={`the-world-fast-travel-landmark-btn${lmSelected ? " is-kbd-active" : ""}${showStandupBadge && effectiveAttentionCount > 0 ? " is-attention" : ""}`}
                             title={t(landmark.subKey)}
                             onMouseEnter={() => {
                               if (lmIdx !== undefined) setFastTravelActiveIdx(lmIdx);
@@ -1736,7 +1741,7 @@ export const WorldHud = memo(function WorldHud({
                             <WorldIcon name={landmark.icon} size={12} tone={landmark.tone} />
                             <span className="the-world-fast-travel-landmark-name">{t(landmark.labelKey)}</span>
                             {showStandupBadge ? (
-                              <span className="the-world-hud-badge">{effectiveAttentionCount}</span>
+                              <span className="the-world-hud-badge">{effectiveStandupBadgeCount}</span>
                             ) : null}
                           </button>
                         );
@@ -2359,8 +2364,8 @@ export const WorldHud = memo(function WorldHud({
                     >
                       <WorldIcon name="bell" size={14} tone="amber" />
                       <span className="the-world-tools-item-label">{t("theWorld.standup.toolLabel")}</span>
-                      {effectiveAttentionCount > 0 ? (
-                        <span className="the-world-hud-badge">{effectiveAttentionCount}</span>
+                      {effectiveStandupBadgeCount > 0 ? (
+                        <span className="the-world-hud-badge">{effectiveStandupBadgeCount}</span>
                       ) : null}
                     </button>
                   ) : null}

@@ -1867,6 +1867,7 @@ export function selectDistrict(districtId: string | null): void {
     && !storeRef.state.questBoardOpen
     && !storeRef.state.warRoomOpen
     && !storeRef.state.admiralCustomizerOpen
+    && !storeRef.state.standupOpen
     && !storeRef.state.photoMode
     && !storeRef.state.overviewMode
   ) {
@@ -1890,6 +1891,7 @@ export function selectDistrict(districtId: string | null): void {
     mailboxOpen: false,
     roundtableOpen: false,
     ...ROUNDTABLE_MEETING_RESET,
+    ...STANDUP_RESET,
     ...CINEMA_RESET,
     photoMode: false,
     overviewMode: false,
@@ -1965,7 +1967,7 @@ export function consumeChatMention(nonce: number): void {
 }
 
 export function setPhotoMode(enabled: boolean): void {
-  if (storeRef.state.photoMode === enabled) return;
+  if (storeRef.state.photoMode === enabled && (!enabled || !storeRef.state.standupOpen)) return;
   storeRef.state = {
     ...storeRef.state,
     photoMode: enabled,
@@ -1988,6 +1990,7 @@ export function setPhotoMode(enabled: boolean): void {
           mailboxOpen: false,
           roundtableOpen: false,
           ...ROUNDTABLE_MEETING_RESET,
+          ...STANDUP_RESET,
           ...CINEMA_RESET,
           chatActive: false,
         }
@@ -2030,6 +2033,7 @@ export function openWarRoom(): void {
     && storeRef.state.districtContextMenu === null
     && !storeRef.state.questBoardOpen
     && !storeRef.state.admiralCustomizerOpen
+    && !storeRef.state.standupOpen
     && !storeRef.state.photoMode
     && !storeRef.state.overviewMode
   ) {
@@ -2053,6 +2057,7 @@ export function openWarRoom(): void {
     mailboxOpen: false,
     roundtableOpen: false,
     ...ROUNDTABLE_MEETING_RESET,
+    ...STANDUP_RESET,
     ...CINEMA_RESET,
     chatActive: false,
     photoMode: false,
@@ -2107,6 +2112,7 @@ export function openGazette(): void {
     && !storeRef.state.warRoomOpen
     && !storeRef.state.admiralCustomizerOpen
     && !storeRef.state.stampBookOpen
+    && !storeRef.state.standupOpen
     && !storeRef.state.cinemaMode
     && !storeRef.state.photoMode
     && !storeRef.state.overviewMode
@@ -2131,6 +2137,7 @@ export function openGazette(): void {
     mailboxOpen: false,
     roundtableOpen: false,
     ...ROUNDTABLE_MEETING_RESET,
+    ...STANDUP_RESET,
     ...CINEMA_RESET,
     chatActive: false,
     photoMode: false,
@@ -2178,6 +2185,7 @@ export function setStampBookOpen(open: boolean): void {
     && !storeRef.state.admiralCustomizerOpen
     && !storeRef.state.gazetteOpen
     && !storeRef.state.mailboxOpen
+    && !storeRef.state.standupOpen
     && !storeRef.state.cinemaMode
     && !storeRef.state.photoMode
     && !storeRef.state.overviewMode
@@ -2191,6 +2199,7 @@ export function setStampBookOpen(open: boolean): void {
     mailboxOpen: false,
     roundtableOpen: false,
     ...ROUNDTABLE_MEETING_RESET,
+    ...STANDUP_RESET,
     selectedActorId: null,
     interactionMode: "closed",
     inspectedObjectiveId: null,
@@ -2223,7 +2232,7 @@ export function toggleStampBook(): void {
 }
 
 export function setCinemaMode(enabled: boolean): void {
-  if (storeRef.state.cinemaMode === enabled) return;
+  if (storeRef.state.cinemaMode === enabled && (!enabled || !storeRef.state.standupOpen)) return;
   storeRef.state = {
     ...storeRef.state,
     ...(enabled
@@ -2248,6 +2257,7 @@ export function setCinemaMode(enabled: boolean): void {
           mailboxOpen: false,
           roundtableOpen: false,
           ...ROUNDTABLE_MEETING_RESET,
+          ...STANDUP_RESET,
           chatActive: false,
           photoMode: false,
           overviewMode: false,
@@ -2401,6 +2411,7 @@ export function openAdmiralCustomizer(options?: {
     && storeRef.state.districtContextMenu === null
     && !storeRef.state.questBoardOpen
     && !storeRef.state.warRoomOpen
+    && !storeRef.state.standupOpen
     && !storeRef.state.photoMode
     && !storeRef.state.overviewMode
   ) {
@@ -2426,6 +2437,7 @@ export function openAdmiralCustomizer(options?: {
     mailboxOpen: false,
     roundtableOpen: false,
     ...ROUNDTABLE_MEETING_RESET,
+    ...STANDUP_RESET,
     ...CINEMA_RESET,
     photoMode: false,
     overviewMode: false,
@@ -2621,6 +2633,7 @@ export function openQuestBoard(): void {
     && storeRef.state.districtContextMenu === null
     && !storeRef.state.warRoomOpen
     && !storeRef.state.admiralCustomizerOpen
+    && !storeRef.state.standupOpen
     && !storeRef.state.photoMode
     && !storeRef.state.overviewMode
   ) {
@@ -2644,6 +2657,7 @@ export function openQuestBoard(): void {
     mailboxOpen: false,
     roundtableOpen: false,
     ...ROUNDTABLE_MEETING_RESET,
+    ...STANDUP_RESET,
     ...CINEMA_RESET,
     chatActive: false,
     photoMode: false,
@@ -2704,8 +2718,7 @@ export function setOverviewMode(enabled: boolean): void {
           mailboxOpen: false,
           roundtableOpen: false,
           ...ROUNDTABLE_MEETING_RESET,
-          standupOpen: false,
-          standupFocusedCommodoreId: null,
+          ...STANDUP_RESET,
           ...CINEMA_RESET,
           sittingAtCampfire: false,
         }
@@ -3185,6 +3198,7 @@ export function setMailboxOpen(open: boolean): void {
     && !storeRef.state.admiralCustomizerOpen
     && !storeRef.state.gazetteOpen
     && !storeRef.state.stampBookOpen
+    && !storeRef.state.standupOpen
     && !storeRef.state.cinemaMode
     && !storeRef.state.photoMode
     && !storeRef.state.overviewMode
@@ -3209,6 +3223,7 @@ export function setMailboxOpen(open: boolean): void {
     stampBookOpen: false,
     roundtableOpen: false,
     ...ROUNDTABLE_MEETING_RESET,
+    ...STANDUP_RESET,
     ...CINEMA_RESET,
     chatActive: false,
     photoMode: false,
@@ -3248,6 +3263,7 @@ export function setRoundtableOpen(open: boolean): void {
     && !storeRef.state.gazetteOpen
     && !storeRef.state.stampBookOpen
     && !storeRef.state.mailboxOpen
+    && !storeRef.state.standupOpen
     && !storeRef.state.cinemaMode
     && !storeRef.state.photoMode
     && !storeRef.state.overviewMode
@@ -3271,6 +3287,7 @@ export function setRoundtableOpen(open: boolean): void {
     gazetteOpen: false,
     stampBookOpen: false,
     mailboxOpen: false,
+    ...STANDUP_RESET,
     ...CINEMA_RESET,
     chatActive: false,
     photoMode: false,

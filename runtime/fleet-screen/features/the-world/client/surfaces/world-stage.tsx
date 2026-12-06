@@ -2258,6 +2258,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     closeAllWorldModals();
     closeActorInteraction();
     closeRoundtableMeeting();
+    closeStandup();
     selectDistrict(null);
     setControlsGuideOpen(false);
     setPondViewOpen(false);
@@ -5478,6 +5479,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             }
             urgentQuestCount={questBoardData.totalUrgentCount}
             attentionItemsCount={attentionItemsCount}
+            standupAgendaCount={standupAgendaEntries.length}
             attentionCommodoreIds={attentionCommodoreIds}
             pendingApprovalsCount={questBoardData.pendingApprovalsCount}
             approvalCardCollapsed={approvalCardCollapsed}
@@ -5562,6 +5564,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               && !pondViewOpen
               && panelMode === null
               && !approvalDrawerOpen
+              && selectedDistrict === null
               && store.interactionMode === "closed"
             }
             entries={visibleStandupEntries}

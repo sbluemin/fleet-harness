@@ -17300,6 +17300,15 @@ html[data-window-drag="true"] .the-world-root :is(
   border-color: color-mix(in oklch, var(--mongle-amber) 52%, var(--world-read-border));
 }
 
+.the-world-root .the-world-standup-pill.is-focused {
+  border-color: color-mix(in oklch, var(--mongle-amber) 72%, var(--world-read-border));
+  background: color-mix(in oklch, var(--mongle-amber) 14%, var(--world-read-glass-strong));
+  box-shadow:
+    var(--world-read-shadow),
+    0 0 0 1px color-mix(in oklch, var(--mongle-amber) 28%, transparent),
+    inset 0 1px 0 var(--world-read-highlight);
+}
+
 .the-world-root .the-world-standup-pill-count {
   background: color-mix(in oklch, var(--mongle-amber) 20%, var(--world-read-card));
   color: var(--world-ink-amber);

@@ -31,6 +31,7 @@ import {
   getWorldStoreSnapshot,
   openActorPanel,
   openActorRadialMenu,
+  openStandup,
   openWarRoom,
   closeWarRoom,
   selectDistrict,
@@ -1201,7 +1202,11 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         expect(getWorldStoreSnapshot().focusTimerOpen).toBe(true);
         act(() => { setFocusTimerOpen(false); });
 
+        act(() => { openStandup("cmd-1"); });
+        expect(getWorldStoreSnapshot().standupOpen).toBe(true);
         act(() => { openWarRoom(); });
+        expect(getWorldStoreSnapshot().standupOpen).toBe(false);
+        expect(getWorldStoreSnapshot().standupFocusedCommodoreId).toBeNull();
         act(() => {
           setQuickJumpOpen(true);
           setToolsMenuOpen(true);
@@ -1213,8 +1218,11 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         vi.useRealTimers();
       }
 
-      // Tools popover: opening closes an open District Inspector, single Escape closes, stacked external modal 2x Escape LIFO, dismissAllLayers closes.
+      // Opening District Inspector clears an active standup session, and opening tools popover closes District Inspector.
+      act(() => { openStandup("cmd-1"); });
+      expect(getWorldStoreSnapshot().standupOpen).toBe(true);
       act(() => { selectDistrict(SAMPLE_DISTRICT.id); });
+      expect(getWorldStoreSnapshot().standupOpen).toBe(false);
       expect(getWorldStoreSnapshot().selectedDistrictId).toBe(SAMPLE_DISTRICT.id);
       act(() => { setToolsMenuOpen(true); });
       expect(getWorldStoreSnapshot().selectedDistrictId).toBeNull();
