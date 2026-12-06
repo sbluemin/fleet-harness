@@ -77,7 +77,7 @@ afterEach(() => {
   closeActorInteraction();
   setFocusTimerOpen(false);
   setOverviewMode(false);
-  exitTheWorld({ reducedMotion: true });
+  exitTheWorld({ immediate: true });
   document.documentElement.removeAttribute("data-modal-open");
   while (cleanups.length > 0) cleanups.pop()?.();
   vi.restoreAllMocks();

@@ -1694,9 +1694,58 @@ export function enterTheWorld(options?: { readonly reducedMotion?: boolean; read
   }
 }
 
-export function exitTheWorld(options?: { readonly reducedMotion?: boolean; readonly onExited?: () => void }): void {
+export function exitTheWorld(options?: { readonly reducedMotion?: boolean; readonly immediate?: boolean; readonly onExited?: () => void }): void {
   const { bucket, server } = resolveBucket();
-  if (bucket.disposed || bucket.state.lifecycle === "closed" || bucket.state.lifecycle === "escaping") return;
+  if (bucket.disposed) return;
+  if (options?.immediate) {
+    clearBucketTransitionTimer(bucket);
+    if (bucket.state.lifecycle === "closed") {
+      options.onExited?.();
+      return;
+    }
+    bucket.state = {
+      ...bucket.state,
+      ...CLOSED_HUD_POPOVERS,
+      lifecycle: "closed",
+      currentZone: null,
+      nearActorId: null,
+      selectedActorId: null,
+      interactionMode: "closed",
+      selectedDistrictId: null,
+      hoveredDistrictId: null,
+      sharedTheaterArcId: null,
+      districtContextMenu: null,
+      companionActorIds: [],
+      emoteWheelOpen: false,
+      skyQuickMenu: null,
+      photoSnapshotPreview: null,
+      pendingChatMention: null,
+      questBoardOpen: false,
+      warRoomOpen: false,
+      admiralCustomizerOpen: false,
+      admiralCustomizerTab: "self",
+      admiralCustomizerFocusCommodoreId: null,
+      gazetteOpen: false,
+      stampBookOpen: false,
+      mailboxOpen: false,
+      roundtableOpen: false,
+      ...ROUNDTABLE_MEETING_RESET,
+      ...STANDUP_RESET,
+      focusTimerOpen: false,
+      ...CINEMA_RESET,
+      chatActive: false,
+      photoMode: false,
+      photoFov: DEFAULT_PHOTO_FOV,
+      sittingAtCampfire: false,
+      overviewMode: false,
+      fishingPhase: "idle",
+      lastFishCatch: null,
+    };
+    emitBucket(bucket, server);
+    options.onExited?.();
+    return;
+  }
+  if (bucket.state.lifecycle === "closed" || bucket.state.lifecycle === "escaping") return;
   clearBucketTransitionTimer(bucket);
   const duration = options?.reducedMotion ? REDUCED_TRANSITION_MS : ESCAPE_DURATION_MS;
   bucket.state = {
