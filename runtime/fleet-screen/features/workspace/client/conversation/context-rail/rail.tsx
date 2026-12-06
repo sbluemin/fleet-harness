@@ -40,8 +40,8 @@ export function ContextRailHost({ scope, slot, hidden, children }: {
       {children}
       {providers.map((Provider, index) => (
         <Provider key={index} scope={scope}>
-          {(sessions, extras = EMPTY_EXTRAS, pinnedControl) => (sessions.length > 0 || extras.length > 0)
-            ? <ContextRail sessions={sessions} extras={extras} pinnedControl={pinnedControl} slot={slot} hidden={hidden === true} />
+          {(sessions, extras = EMPTY_EXTRAS, options) => (sessions.length > 0 || extras.length > 0)
+            ? <ContextRail sessions={sessions} extras={extras} pinned={options?.pinned === true} control={options?.control} slot={slot} hidden={hidden === true} />
             : null}
         </Provider>
       ))}
@@ -49,10 +49,11 @@ export function ContextRailHost({ scope, slot, hidden, children }: {
   );
 }
 
-function ContextRail({ sessions, extras, pinnedControl, slot, hidden }: {
+function ContextRail({ sessions, extras, pinned, control, slot, hidden }: {
   readonly sessions: readonly ContextRailSession[];
   readonly extras: readonly ContextRailExtraItem[];
-  readonly pinnedControl?: React.ReactNode;
+  readonly pinned: boolean;
+  readonly control?: React.ReactNode;
   readonly slot: HTMLElement | null;
   readonly hidden: boolean;
 }) {
@@ -70,7 +71,6 @@ function ContextRail({ sessions, extras, pinnedControl, slot, hidden }: {
   const focusId = React.useRef<string | null>(null);
   const [bubbleId, setBubbleId] = React.useState<string | null>(null);
   const broughtIntoView = React.useRef<string | null>(null);
-  const pinned = pinnedControl != null;
   const showSessions = (pinned || state.enabled) && ordered.length > 0;
   const showOverlay = !hidden && (showSessions || extras.length > 0);
   const openSession = showSessions ? ordered.find((session) => session.id === state.flyout) ?? null : null;
@@ -211,7 +211,7 @@ function ContextRail({ sessions, extras, pinnedControl, slot, hidden }: {
                 />
               </div>
             )) : null}
-            {pinned ? <div className="context-rail-chip-slot">{pinnedControl}</div> : null}
+            {control != null ? <div className="context-rail-chip-slot">{control}</div> : null}
             {showSessions && extras[0]?.separateFromSessions ? <hr className="context-rail-divider" /> : null}
             {extras.map((item) => {
               const key = contextRailExtraFlyoutId(item.id);
