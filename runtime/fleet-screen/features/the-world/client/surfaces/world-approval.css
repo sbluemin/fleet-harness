@@ -241,113 +241,139 @@
 }
 
 .the-world-approval-diff-wrap {
-  max-height: 128px;
+  max-height: 140px;
   overflow-y: auto;
   border-radius: var(--radius-md);
-  border: 1px solid var(--world-hud-border, var(--surface-rim));
-  background: color-mix(in oklch, var(--world-hud-glass-hover, var(--surface-glass)) 62%, transparent);
+  border: 1px solid var(--world-read-border-subtle, var(--world-hud-border, var(--surface-rim)));
+  background: var(--world-read-card, var(--surface-glass));
 }
 
-.the-world-approval-drawer .the-world-approval-diff-wrap {
+.the-world-approval-drawer .the-world-approval-diff-wrap,
+.the-world-quest-board .the-world-approval-diff-wrap {
   max-height: none;
   overflow-y: visible;
 }
 
 .the-world-approval-card .approval-diff,
-.the-world-approval-drawer .approval-diff {
+.the-world-approval-drawer .approval-diff,
+.the-world-quest-board .approval-diff {
   border-radius: inherit;
   box-shadow: none;
   font-size: var(--t-xs);
-  line-height: 1.55;
+  line-height: 1.6;
   color: var(--world-hud-ink, var(--text-primary));
 }
 
 .the-world-approval-card .approval-diff-line,
-.the-world-approval-drawer .approval-diff-line {
+.the-world-approval-drawer .approval-diff-line,
+.the-world-quest-board .approval-diff-line {
   display: grid;
-  grid-template-columns: 48px 1fr;
+  grid-template-columns: 44px 1fr;
   gap: 8px;
-  padding: 8px 10px;
+  padding: 8px 10px 8px 9px;
+  border-left: 2px solid transparent;
 }
 
+.the-world-approval-card .approval-diff-line:not(.is-after),
+.the-world-approval-drawer .approval-diff-line:not(.is-after),
+.the-world-quest-board .approval-diff-line:not(.is-after),
 .the-world-approval-card .approval-diff-line.is-before,
-.the-world-approval-drawer .approval-diff-line.is-before {
+.the-world-approval-drawer .approval-diff-line.is-before,
+.the-world-quest-board .approval-diff-line.is-before {
   background: color-mix(in oklch, var(--world-ink-crimson, var(--coral)) 6%, transparent);
+  border-left-color: color-mix(in oklch, var(--world-ink-crimson, var(--coral)) 62%, transparent);
 }
 
 .the-world-approval-card .approval-diff-line.is-after,
-.the-world-approval-drawer .approval-diff-line.is-after {
-  background: color-mix(in oklch, var(--world-ink-moss, var(--positive)) 8%, transparent);
+.the-world-approval-drawer .approval-diff-line.is-after,
+.the-world-quest-board .approval-diff-line.is-after {
+  background: color-mix(in oklch, var(--world-ink-moss, var(--positive)) 7%, transparent);
+  border-left-color: color-mix(in oklch, var(--world-ink-moss, var(--positive)) 68%, transparent);
 }
 
 .the-world-approval-card .approval-diff-line + .approval-diff-line,
-.the-world-approval-drawer .approval-diff-line + .approval-diff-line {
+.the-world-approval-drawer .approval-diff-line + .approval-diff-line,
+.the-world-quest-board .approval-diff-line + .approval-diff-line {
   border-top: 1px solid var(--world-read-border-subtle, var(--world-hud-border, var(--surface-rim)));
 }
 
 .the-world-approval-card .approval-diff-tag,
-.the-world-approval-drawer .approval-diff-tag {
+.the-world-approval-drawer .approval-diff-tag,
+.the-world-quest-board .approval-diff-tag {
   font-size: var(--t-2xs);
   font-weight: var(--weight-bold);
   color: var(--world-hud-ink-muted, var(--text-secondary));
   padding-top: 2px;
 }
 
+.the-world-approval-card .approval-diff-line:not(.is-after) .approval-diff-tag,
+.the-world-approval-drawer .approval-diff-line:not(.is-after) .approval-diff-tag,
+.the-world-quest-board .approval-diff-line:not(.is-after) .approval-diff-tag,
 .the-world-approval-card .approval-diff-line.is-before .approval-diff-tag,
-.the-world-approval-drawer .approval-diff-line.is-before .approval-diff-tag {
-  color: var(--world-ink-crimson, var(--coral));
+.the-world-approval-drawer .approval-diff-line.is-before .approval-diff-tag,
+.the-world-quest-board .approval-diff-line.is-before .approval-diff-tag {
+  color: color-mix(in oklch, var(--world-ink-crimson, var(--coral)) 72%, var(--world-hud-ink-strong, var(--text-primary)));
 }
 
 .the-world-approval-card .approval-diff-line.is-after .approval-diff-tag,
-.the-world-approval-drawer .approval-diff-line.is-after .approval-diff-tag {
-  color: var(--world-ink-moss, var(--positive));
+.the-world-approval-drawer .approval-diff-line.is-after .approval-diff-tag,
+.the-world-quest-board .approval-diff-line.is-after .approval-diff-tag {
+  color: color-mix(in oklch, var(--world-ink-moss, var(--positive)) 68%, var(--world-hud-ink-strong, var(--text-primary)));
 }
 
 .the-world-approval-card .approval-diff-body,
-.the-world-approval-drawer .approval-diff-body {
+.the-world-approval-drawer .approval-diff-body,
+.the-world-quest-board .approval-diff-body {
   color: var(--world-hud-ink, var(--text-primary));
   overflow-wrap: anywhere;
+  line-height: 1.6;
 }
 
 .the-world-approval-card .approval-diff-line.is-after .approval-diff-body,
-.the-world-approval-drawer .approval-diff-line.is-after .approval-diff-body {
+.the-world-approval-drawer .approval-diff-line.is-after .approval-diff-body,
+.the-world-quest-board .approval-diff-line.is-after .approval-diff-body {
   color: var(--world-hud-ink-strong, var(--text-primary));
 }
 
 .the-world-approval-card .approval-none,
-.the-world-approval-drawer .approval-none {
+.the-world-approval-drawer .approval-none,
+.the-world-quest-board .approval-none {
   color: var(--world-hud-ink-muted, var(--text-secondary));
   font-style: italic;
 }
 
+/* 단어별 둥근 박스를 제거해 연속 문단 줄 리듬을 살리고, 낮·노을·밤 전 시간대 WCAG AA 대비를 보장한다. */
 .the-world-approval-card .approval-diff del,
-.the-world-approval-drawer .approval-diff del {
-  padding: 1px 4px;
-  border-radius: 4px;
-  background: color-mix(in oklch, var(--world-ink-crimson, var(--coral)) 14%, transparent);
-  color: var(--world-ink-crimson, var(--coral));
+.the-world-approval-drawer .approval-diff del,
+.the-world-quest-board .approval-diff del {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: color-mix(in oklch, var(--world-ink-crimson, var(--coral)) 42%, var(--world-hud-ink-strong, var(--text-primary)));
   text-decoration: line-through;
   text-decoration-color: color-mix(in oklch, var(--world-ink-crimson, var(--coral)) 78%, transparent);
   text-decoration-thickness: 1.5px;
-  box-decoration-break: clone;
-  -webkit-box-decoration-break: clone;
 }
 
 .the-world-approval-card .approval-diff ins,
-.the-world-approval-drawer .approval-diff ins {
-  padding: 1px 4px;
-  border-radius: 4px;
-  background: color-mix(in oklch, var(--world-ink-moss, var(--positive)) 15%, transparent);
+.the-world-approval-drawer .approval-diff ins,
+.the-world-quest-board .approval-diff ins {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--world-hud-ink-strong, var(--text-primary));
-  text-decoration: none;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklch, var(--world-ink-moss, var(--positive)) 76%, transparent);
+  text-decoration-thickness: 1.75px;
+  text-underline-offset: 3px;
+  text-decoration-skip-ink: auto;
   font-weight: var(--weight-medium);
-  box-decoration-break: clone;
-  -webkit-box-decoration-break: clone;
 }
 
 /* LifeRing 2D 위젯 스카이 페이즈 가독성 보강 */
 .the-world-approval-card .approval-life,
-.the-world-approval-drawer .approval-life {
+.the-world-approval-drawer .approval-life,
+.the-world-quest-board .approval-life {
   --p: 1;
   position: relative;
   width: 15px;
@@ -357,7 +383,8 @@
 }
 
 .the-world-approval-card .approval-life svg,
-.the-world-approval-drawer .approval-life svg {
+.the-world-approval-drawer .approval-life svg,
+.the-world-quest-board .approval-life svg {
   width: 15px;
   height: 15px;
   transform: rotate(-90deg);
@@ -365,19 +392,22 @@
 }
 
 .the-world-approval-card .approval-life .track,
-.the-world-approval-drawer .approval-life .track {
+.the-world-approval-drawer .approval-life .track,
+.the-world-quest-board .approval-life .track {
   stroke: var(--world-hud-border, var(--surface-rim));
 }
 
 .the-world-approval-card .approval-life .arc,
-.the-world-approval-drawer .approval-life .arc {
+.the-world-approval-drawer .approval-life .arc,
+.the-world-quest-board .approval-life .arc {
   stroke: var(--world-hud-attention-ink, var(--mongle-amber));
   stroke-dasharray: 37.7;
   stroke-dashoffset: calc(37.7 * (1 - var(--p)));
 }
 
 .the-world-approval-card .approval-life.is-low .arc,
-.the-world-approval-drawer .approval-life.is-low .arc {
+.the-world-approval-drawer .approval-life.is-low .arc,
+.the-world-quest-board .approval-life.is-low .arc {
   stroke: var(--coral);
 }
 
@@ -616,4 +646,114 @@
   outline: none;
   border-color: var(--world-hud-attention-ink, var(--mongle-amber));
   box-shadow: 0 0 0 2px color-mix(in oklch, var(--world-hud-attention-ink, var(--mongle-amber)) 42%, transparent);
+}
+
+/* ── 제독 퀘스트 게시판 「긴급 처리」 유형·사령관 필터 & 인라인 승인 카드 ── */
+
+.the-world-qb-urgent-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 11px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--world-read-border-subtle, var(--world-hud-border, var(--surface-rim)));
+  background: var(--world-read-glass-sub, var(--world-read-card, var(--surface-glass)));
+}
+
+.the-world-qb-filter-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.the-world-qb-filter-row-label {
+  flex-shrink: 0;
+  min-width: 44px;
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  color: var(--world-hud-ink-muted, var(--text-secondary));
+}
+
+.the-world-qb-filter-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.the-world-qb-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--world-read-border-subtle, var(--world-hud-border, var(--surface-rim)));
+  background: var(--world-read-chip, var(--surface-glass));
+  color: var(--world-hud-ink, var(--text-primary));
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft), opacity var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-qb-filter-chip:hover {
+  background: var(--world-read-chip-hover, var(--world-hud-glass-hover, var(--surface-glass)));
+  border-color: var(--world-read-border, var(--world-hud-border, var(--surface-rim)));
+  color: var(--world-hud-ink-strong, var(--text-primary));
+}
+
+.the-world-qb-filter-chip:focus-visible {
+  outline: none;
+  border-color: var(--world-hud-attention-ink, var(--mongle-amber));
+  box-shadow: 0 0 0 2px color-mix(in oklch, var(--world-hud-attention-ink, var(--mongle-amber)) 42%, transparent);
+}
+
+.the-world-qb-filter-chip.is-active {
+  border-color: color-mix(in oklch, var(--world-ink-amber, var(--mongle-amber)) 62%, var(--world-read-border, var(--surface-rim)));
+  background: color-mix(in oklch, var(--world-ink-amber, var(--mongle-amber)) 16%, var(--world-read-card, var(--surface-glass)));
+  color: var(--world-hud-ink-strong, var(--text-primary));
+  font-weight: var(--weight-bold);
+}
+
+.the-world-qb-filter-chip.is-zero:not(.is-active) {
+  opacity: 0.62;
+}
+
+.the-world-qb-filter-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--world-read-chip, var(--surface-glass));
+  color: var(--world-hud-ink, var(--text-primary));
+  font-family: var(--font-code);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+}
+
+.the-world-qb-filter-chip.is-active .the-world-qb-filter-count {
+  background: color-mix(in oklch, var(--world-ink-amber, var(--mongle-amber)) 24%, var(--world-read-card, transparent));
+  color: var(--world-hud-ink-strong, var(--text-primary));
+}
+
+.the-world-qb-approval-item {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px 13px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in oklch, var(--world-ink-amber, var(--mongle-amber)) 40%, var(--world-read-border-subtle, var(--surface-rim)));
+  background: var(--world-read-card, var(--surface-glass));
+  box-shadow: inset 0 1px 0 var(--world-read-highlight, var(--hairline));
+  color: var(--world-hud-ink, var(--text-primary));
 }
