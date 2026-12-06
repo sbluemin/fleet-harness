@@ -752,6 +752,7 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
     if (!isLoopbackConsoleOrigin(connSlot.connection.origin)) return;
 
     connSlot.connecting = true;
+    let shouldReconnect = false;
     try {
       const socket = await deps.openPublisherSocket({
         connectionId: effectiveConnectionId(connSlot),
@@ -782,9 +783,12 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
       });
     } catch (error) {
       log(`remote-stream publisher connect failed key=${connSlot.connection.key}: ${error instanceof Error ? error.message : "unknown"}`);
-      scheduleReconnect(connSlot);
+      shouldReconnect = true;
     } finally {
       connSlot.connecting = false;
+    }
+    if (shouldReconnect) {
+      scheduleReconnect(connSlot);
     }
   };
 
@@ -917,10 +921,22 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
     },
 
     reportCapabilities(nextCapabilities) {
+      const changed = JSON.stringify(nextCapabilities) !== JSON.stringify(capabilities);
       capabilities = nextCapabilities;
+      if (!changed) {
+        return { ok: true };
+      }
       for (const connSlot of managedSlots.values()) {
         for (const slot of connSlot.targets.values()) {
-          slot.fsm = { ...slot.fsm, capabilities };
+          const unlockStartupFallback =
+            nextCapabilities.codecs.length > 0
+            && slot.fsm.fallbackLockedForDemand
+            && slot.fsm.fallbackReason === "webcodecs-unsupported";
+          slot.fsm = {
+            ...slot.fsm,
+            capabilities,
+            ...(unlockStartupFallback ? { fallbackLockedForDemand: false, fallbackReason: null } : {}),
+          };
         }
         if (connSlot.socket?.isOpen()) {
           sendControl(connSlot, {

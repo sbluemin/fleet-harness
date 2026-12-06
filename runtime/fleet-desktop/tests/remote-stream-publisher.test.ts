@@ -394,4 +394,121 @@ describe("main-process RemoteStreamPublisher & window-policy tab capture guard",
     expect(requestPerm(fakeContents, "media", { requestingUrl: "https://evil.example/", isMainFrame: true, mediaTypes: ["video"] })).toBe(false);
     expect(requestPerm({}, "media", { requestingUrl: mainUrl, isMainFrame: true, mediaTypes: ["video"] })).toBe(false);
   });
+
+  it("retries after an initial publisher socket open rejection, deduplicates identical hello updates, and upgrades from startup webcodecs-unsupported fallback when codecs arrive", async () => {
+    const scheduled: Array<{ readonly id: number; readonly delayMs: number; readonly callback: () => void; cancelled: boolean }> = [];
+    let nextTimerId = 1;
+    let openAttempts = 0;
+    let hubOnMessage: ((data: Uint8Array | string) => void) | null = null;
+    let socketOpen = false;
+    const sentPackets: RemoteStreamPacket[] = [];
+    const emittedCommands: BridgeStreamSenderCommand[] = [];
+
+    const publisher = createRemoteStreamPublisher({
+      openPublisherSocket: async ({ onMessage }) => {
+        openAttempts += 1;
+        if (openAttempts === 1) {
+          throw new Error("socket hang up");
+        }
+        hubOnMessage = onMessage;
+        socketOpen = true;
+        return {
+          send(data) {
+            if (!socketOpen || typeof data === "string") return false;
+            const decoded = decodeRemoteStreamPacket(data);
+            if (decoded.ok) sentPackets.push(decoded.packet);
+            return true;
+          },
+          close() {
+            socketOpen = false;
+          },
+          isOpen: () => socketOpen,
+        };
+      },
+      resolveConnection: (id) =>
+        id === "home"
+          ? { id: "home", origin: "http://127.0.0.1:41234", requiresJoin: false, approved: true, closed: false }
+          : null,
+      resolveConnectionIdByOrigin: (origin) => (origin === "http://127.0.0.1:41234" ? "home" : null),
+      getConsoleContents: () => ({ isDestroyed: () => false } as unknown as WebContents),
+      getBrowserView: () => null,
+      setBrowserJpegFallback: () => {},
+      emitCommand: (cmd) => emittedCommands.push(cmd),
+      userAgent: () => "FleetDesktop Electron/43.1.0",
+      schedule: (callback, delayMs) => {
+        const entry = { id: nextTimerId++, delayMs, callback, cancelled: false };
+        scheduled.push(entry);
+        return entry.id as unknown as ReturnType<typeof setTimeout>;
+      },
+      cancel: (handle) => {
+        const entry = scheduled.find((item) => item.id === (handle as unknown as number));
+        if (entry) entry.cancelled = true;
+      },
+    });
+
+    publisher.syncManagedConnections([makeManagedConn()]);
+    await vi.waitFor(() => {
+      expect(openAttempts).toBe(1);
+      expect(scheduled.filter((s) => !s.cancelled)).toHaveLength(1);
+    });
+    expect(scheduled[0]!.delayMs).toBeGreaterThan(0);
+
+    // Fire the scheduled reconnect -> 2nd attempt succeeds and sends exactly 1 initial hello.
+    scheduled[0]!.callback();
+    await vi.waitFor(() => {
+      expect(openAttempts).toBe(2);
+      expect(sentPackets.filter((p) => p.kind === "control" && p.message.type === "hello")).toHaveLength(1);
+    });
+
+    publisher.syncComputerTargets({
+      connectionId: "home",
+      targets: [{ targetId: "win-1", hasTrack: true, minimized: false, offscreen: false }],
+    });
+
+    // Startup demand arrives before renderer finishes probing codecs -> falls back with webcodecs-unsupported.
+    hubOnMessage!(
+      encodeRemoteStreamPacket({
+        kind: "control",
+        message: {
+          type: "target-demand",
+          channel: "computer-use",
+          targetId: "win-1",
+          viewerCount: 1,
+          mode: "jpeg",
+          quality: "balanced",
+          keyframeRequestSeq: 1,
+        },
+      }),
+    );
+
+    // Identical capabilities must NOT emit duplicate hello packets.
+    publisher.reportCapabilities({ codecs: [], jpeg: true, maxWidth: 1920, maxHeight: 1080 });
+    expect(sentPackets.filter((p) => p.kind === "control" && p.message.type === "hello")).toHaveLength(1);
+
+    // Once renderer reports real H.264 support, publisher sends 1 updated hello and unlocks startup fallback.
+    publisher.reportCapabilities({ codecs: ["h264"], jpeg: true, maxWidth: 1920, maxHeight: 1080 });
+    expect(sentPackets.filter((p) => p.kind === "control" && p.message.type === "hello")).toHaveLength(2);
+    // Repeated identical report emits 0 additional hellos.
+    publisher.reportCapabilities({ codecs: ["h264"], jpeg: true, maxWidth: 1920, maxHeight: 1080 });
+    expect(sentPackets.filter((p) => p.kind === "control" && p.message.type === "hello")).toHaveLength(2);
+
+    // Hub re-negotiates demand to h264 -> publisher immediately emits start-video for win-1.
+    hubOnMessage!(
+      encodeRemoteStreamPacket({
+        kind: "control",
+        message: {
+          type: "target-demand",
+          channel: "computer-use",
+          targetId: "win-1",
+          viewerCount: 1,
+          mode: "h264",
+          quality: "balanced",
+          keyframeRequestSeq: 2,
+        },
+      }),
+    );
+    expect(emittedCommands.some((c) => c.op === "start-video" && c.channel === "computer-use" && c.targetId === "win-1" && c.codec === "h264")).toBe(true);
+
+    publisher.dispose();
+  });
 });
