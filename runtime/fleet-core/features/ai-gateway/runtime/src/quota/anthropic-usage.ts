@@ -3,7 +3,7 @@
  *
  * 크레딧 잔액은 어떤 API로도 읽을 수 없다(2026-11-18 지휘관 실측: 워크스페이스 키 401, 조직 범위 키 403).
  * 그래서 게이트웨이가 응답마다 본 사실을 이 포트로 넘기고, 원장(호스트가 주입)이 토큰 × 단가로 지출을
- * 센다. 게이트웨이는 단가·월 경계·예산을 모르고, 원장은 와이어 형식을 모른다(Gemini 포트와 같은 분업).
+ * 센다. 게이트웨이는 단가·예산을 모르고, 원장은 와이어 형식을 모른다(Gemini 포트와 같은 분업).
  *
  * 호출 규칙:
  * - `observeUsage`는 한 턴이 **정상 종료**(스트림이 `message_stop`까지 완결)했고 최종 usage를 읽었을 때 한 번만
@@ -22,7 +22,7 @@ export interface AnthropicUsagePort {
 export interface AnthropicUsageObservation {
   /** 상류 와이어 id(Claude Code 동기화가 알려 준 값, 예 `claude-opus-5-5`). 단가는 이 값으로 찾는다. */
   readonly model: string;
-  /** 턴이 끝난 시각(epoch ms). 원장이 월 경계를 이 값으로 고른다. */
+  /** 턴이 끝난 시각(epoch ms). 원장이 추정·미단가 기록의 마지막 시각에 쓴다. */
   readonly at: number;
   /** `usage.input_tokens` — 마지막 캐시 중단점 뒤의 캐시 밖 입력. */
   readonly inputTokens: number;

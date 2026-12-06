@@ -4,8 +4,8 @@ import type { GeminiModelId } from "../upstream/gemini/coordinates.js";
  * Gemini 업스트림 → 지출 원장 포트.
  *
  * Gemini API는 잔액·지출·한도를 API로 주지 않는다. 그래서 게이트웨이가 응답마다 본 사실을
- * 이 포트로 넘기고, 원장(호스트가 주입)이 토큰 × 단가로 이번 주 지출을 센다. 게이트웨이는 단가·
- * 주 경계·예산을 모르고, 원장은 wire 형식을 모른다.
+ * 이 포트로 넘기고, 원장(호스트가 주입)이 토큰 × 단가로 누적 지출을 센다. 게이트웨이는 단가·
+ * 예산을 모르고, 원장은 wire 형식을 모른다.
  *
  * 호출 규칙:
  * - `observeUsage`는 한 턴이 정상 종료(스트림 완결)했을 때 한 번만 부른다. 스트리밍 응답의
@@ -23,7 +23,7 @@ export interface GeminiUsagePort {
 
 export interface GeminiUsageObservation {
   readonly model: GeminiModelId;
-  /** 턴이 끝난 시각(epoch ms). 원장이 월 경계와 단가 전환일을 이 값으로 고른다. */
+  /** 턴이 끝난 시각(epoch ms). 원장이 단가 전환일을 이 값으로 고른다. */
   readonly at: number;
   /** `usageMetadata.serviceTier` 원문(예: "standard"). 없으면 생략한다. 단가 tier 선택에 쓴다. */
   readonly serviceTier?: string;

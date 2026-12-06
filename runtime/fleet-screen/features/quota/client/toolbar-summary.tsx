@@ -25,7 +25,7 @@ import type { ProviderDto, QuotaSummaryDto, QuotaWindow } from "@fleet-console/p
 import { isManualQuotaProvider, sanitizeProviderOrder, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { providerGlyph } from "./cli-glyphs.js";
 import { getT, type QuotaMessageKey } from "./i18n/index.js";
-import { blockMessage, formatSpendUsd, isSpendProvider, spendSeverity } from "./spend-section.js";
+import { blockMessage, formatSpendSummary, isSpendProvider, spendSeverity } from "./spend-section.js";
 import {
   displayPlanName,
   elapsed,
@@ -124,7 +124,7 @@ export function toolbarReadings(
     .map((id) => {
       const provider = providerDtoOf(data, id);
       const lines = summaryLines(readableWindows(id, provider));
-      const spendPercent = lines.length === 0 ? provider?.spend?.usedPercent : undefined;
+      const spendPercent = lines.length === 0 && provider?.spend?.budget !== undefined ? provider.spend.usedPercent : undefined;
       return { id, lines, ...(spendPercent !== undefined ? { spendPercent } : {}) };
     });
 }
@@ -684,14 +684,7 @@ function QuotaHoverCard({
   const spendPct = spend?.budget !== undefined ? spend.usedPercent : undefined;
   const spendSev: RingSeverity = spendPct !== undefined ? spendSeverity(spendPct) : "normal";
   const spendText = spendProvider !== undefined && spend !== undefined
-    ? (spend.budget !== undefined
-      ? t(spendProvider === "gemini" ? "quota.gemini.spend.withBudget" : "quota.anthropic.spend.withBudget", {
-        spent: formatSpendUsd(locale, spend.spent),
-        budget: formatSpendUsd(locale, spend.budget),
-      })
-      : t(spendProvider === "gemini" ? "quota.gemini.spend.withoutBudget" : "quota.anthropic.spend.withoutBudget", {
-        spent: formatSpendUsd(locale, spend.spent),
-      }))
+    ? formatSpendSummary(spendProvider, spend, locale, t)
     : null;
 
   const isShown = visible && entered;
@@ -720,10 +713,10 @@ function QuotaHoverCard({
         <p className="quota-hover-card__status">{statusNote()}</p>
       ) : (
         <div className="quota-hover-card__rows">
-          {spend !== undefined ? (
+          {spend !== undefined && spendText !== null ? (
             <div className={`quota-hover-card__row quota-hover-card__row--${spendSev}`}>
-              <div className="quota-hover-card__row-top">
-                <span className="quota-hover-card__label">{t("quota.meter.weekly")}</span>
+              <div className={`quota-hover-card__row-top${spendPct === undefined ? " quota-hover-card__row-top--solo" : ""}`}>
+                <span className="quota-hover-card__label quota-hover-card__spend">{spendText}</span>
                 {spendPct !== undefined ? (
                   <span className="quota-hover-card__val">{Math.round(spendPct)}%</span>
                 ) : null}
@@ -733,10 +726,6 @@ function QuotaHoverCard({
                   <span className="quota-hover-card__fill" style={{ width: `${Math.min(100, Math.max(0, spendPct))}%` }} />
                 </div>
               ) : null}
-              <div className="quota-hover-card__meta">
-                <span>{spendText}</span>
-                <span>{t("quota.meter.resets", { t: formatCountdown(spend.resetsAt, now) })}</span>
-              </div>
             </div>
           ) : null}
 

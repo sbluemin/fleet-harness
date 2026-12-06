@@ -757,8 +757,6 @@ function ProviderCard({
           {...(provider.block !== undefined ? { block: provider.block } : {})}
           locale={locale}
           t={t}
-          resetText={t("quota.meter.resets", { t: formatCountdown(provider.spend.resetsAt, now) })}
-          resetTitle={resetCaption(provider.spend.resetsAt, now, locale, t)}
           editor={budgetEditor}
         />
       ) : null}

@@ -504,29 +504,25 @@ describe("quota service", () => {
 });
 
 describe("gemini spend ledger", () => {
-  it("prices turns, keeps the Pacific week, doubles Carbon on December 1, and clears a block on the next usage", () => {
+  it("accumulates across week boundaries and restarts, resets on first/same-amount save and clear, and keeps blocks until usage", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "gemini-spend-"));
     const filePath = path.join(directory, "gemini-spend.json");
     // 11-16(월, PST)이 시작하는 주와, Carbon 단가가 2배가 된 뒤의 다른 주(11-30 월요일이 시작).
     const firstWeek = Date.UTC(2026, 10, 18, 12);
     const laterWeek = Date.UTC(2026, 11, 1, 9);
     try {
-      // 주 단위 전환 전의 달 누적은 지우지 않고 남긴다 — 화면과 계산은 이번 주만 본다(A3).
-      fs.writeFileSync(filePath, JSON.stringify({ version: 1, months: { "2026-11": "5000000000000" } }));
-      const ledger = createGeminiSpendLedger({ filePath });
-      // 11-16 00:00 PST(-8)에 시작해 11-23 00:00 PST에 리셋한다.
+      const ledger = createGeminiSpendLedger({ filePath, now: () => firstWeek });
+      // 레거시 v1 주 경계 계산(11-16 PST, DST 3-02 PST→3-09 PDT)과 단가 전환일(태평양시 12-01 00:00)은 그대로다.
       expect(spendWeekBounds(firstWeek)).toEqual({
         key: "2026-11-16",
         periodStart: Date.UTC(2026, 10, 16, 8),
         resetsAt: Date.UTC(2026, 10, 23, 8),
       });
-      // DST가 끼는 주는 시작(3-02 PST)과 리셋(3-09 PDT)의 오프셋이 다르다.
       expect(spendWeekBounds(Date.UTC(2026, 2, 4, 12))).toEqual({
         key: "2026-03-02",
         periodStart: Date.UTC(2026, 2, 2, 8),
         resetsAt: Date.UTC(2026, 2, 9, 7),
       });
-      // 단가 전환은 태평양시 12-01 00:00 정각부터다. Neon은 고정 단가다.
       expect(geminiTokenPrice("gemini-4-carbon", "standard", Date.UTC(2026, 11, 1, 8) - 1).input).toBe(2_000_000n);
       expect(geminiTokenPrice("gemini-4-carbon", "standard", Date.UTC(2026, 11, 1, 8)).input).toBe(4_000_000n);
       expect(geminiTokenPrice("gemini-4-neon", "standard", Date.UTC(2026, 11, 1, 8))).toEqual({
@@ -537,42 +533,136 @@ describe("gemini spend ledger", () => {
       expect(geminiTokenPrice("gemini-4-neon", "flex", firstWeek).output).toBe(7_500_000n);
       expect(geminiTokenPrice("gemini-4-neon", "priority", firstWeek).output).toBe(27_000_000n);
 
-      // Hydrogen: (100−40)×1.5 + 40×0.075(캐시) + (10+10)×7.5 = 0.000243 USD.
+      // Hydrogen: 0.000243 + Carbon(11월): 0.0004 + Neon: 0.000543 = 0.001186 USD.
       ledger.observeUsage({ model: "gemini-4-hydrogen", at: firstWeek, serviceTier: "standard", promptTokens: 100, cachedTokens: 40, candidatesTokens: 10, thoughtsTokens: 10 });
-      // Carbon(11월): 100×2 + 20×10 = 0.0004 USD.
       ledger.observeUsage({ model: "gemini-4-carbon", at: firstWeek, serviceTier: "standard", promptTokens: 100, cachedTokens: 0, candidatesTokens: 10, thoughtsTokens: 10 });
-      // Neon: (100−20)×3 + 20×0.15(캐시) + (10+10)×15 = 0.000543 USD.
       ledger.observeUsage({ model: "gemini-4-neon", at: firstWeek, serviceTier: "standard", promptTokens: 100, cachedTokens: 20, candidatesTokens: 10, thoughtsTokens: 10 });
-      // 레거시 달 누적(US$5)은 이번 주 지출에 더하지 않는다.
-      expect(ledger.read(firstWeek).spend).toMatchObject({ currency: "USD", spent: "0.001186", basis: "fleet_measured" });
-      // 다음 주 Carbon은 2배다: 100×4 + 20×20 = 0.0008 USD. 첫 주 누적은 그대로 남는다.
-      ledger.observeUsage({ model: "gemini-4-carbon", at: laterWeek, serviceTier: "standard", promptTokens: 100, cachedTokens: 0, candidatesTokens: 10, thoughtsTokens: 10 });
-      expect(ledger.read(laterWeek).spend.spent).toBe("0.0008");
-      expect(ledger.read(firstWeek).spend.spent).toBe("0.001186");
+      const initialSpend = ledger.read(firstWeek).spend;
+      expect(initialSpend).toEqual({ currency: "USD", spent: "0.001186", basis: "fleet_measured" });
+      expect("periodStart" in initialSpend).toBe(false);
+      expect("resetsAt" in initialSpend).toBe(false);
 
-      // 예산은 주를 넘어 유지되고, 사용률은 이번 주 누적에만 걸린다.
+      // 주 경계를 넘겨도 초기화되지 않고, 12월 Carbon(2배 = 0.0008 USD)이 그대로 누적된다.
+      ledger.observeUsage({ model: "gemini-4-carbon", at: laterWeek, serviceTier: "standard", promptTokens: 100, cachedTokens: 0, candidatesTokens: 10, thoughtsTokens: 10 });
+      expect(ledger.read(laterWeek).spend.spent).toBe("0.001986");
+      expect(createGeminiSpendLedger({ filePath, now: () => laterWeek }).read(laterWeek).spend.spent).toBe("0.001986");
+
+      // 첫 예산 저장: 유효한 저장이면 기존 무예산 누적도 0으로 초기화한다. 오류 입력은 상태를 바꾸지 않는다.
       expect(budgetUsedPercent(5n * 10n ** 12n, 10n * 10n ** 12n)).toBe(50);
-      expect(ledger.setBudget("10")).toBe(true);
       expect(ledger.setBudget("0")).toBe(false);
       expect(ledger.setBudget("-3")).toBe(false);
       expect(ledger.setBudget("abc")).toBe(false);
-      expect(ledger.read(firstWeek).spend).toMatchObject({ budget: "10", usedPercent: 0 });
-      // 재시작해도 누적·예산·레거시 달 기록이 남는다 — 파일이 원장의 유일한 저장소다.
-      expect(createGeminiSpendLedger({ filePath }).read(laterWeek).spend).toMatchObject({ spent: "0.0008", budget: "10" });
-      expect(JSON.parse(fs.readFileSync(filePath, "utf8")).months).toEqual({ "2026-11": "5000000000000" });
+      expect(ledger.read(laterWeek).spend).toEqual({ currency: "USD", spent: "0.001986", basis: "fleet_measured" });
+      expect(ledger.setBudget("10")).toBe(true);
+      expect(ledger.read(laterWeek).spend).toEqual({ currency: "USD", spent: "0", budget: "10", usedPercent: 0, basis: "fleet_measured" });
 
-      // 402는 사유·시각과 함께 남고, 지난주의 차단은 이번 주 카드에 서지 않는다.
+      // 예산 설정 후 누적 → 주 경계·재시작을 넘겨도 유지된다.
+      ledger.observeUsage({ model: "gemini-4-carbon", at: firstWeek, serviceTier: "standard", promptTokens: 100, cachedTokens: 0, candidatesTokens: 10, thoughtsTokens: 10 });
+      expect(ledger.read(laterWeek).spend).toEqual({ currency: "USD", spent: "0.0004", budget: "10", usedPercent: 0, basis: "fleet_measured" });
+      expect(createGeminiSpendLedger({ filePath, now: () => laterWeek }).read(laterWeek).spend).toEqual({
+        currency: "USD",
+        spent: "0.0004",
+        budget: "10",
+        usedPercent: 0,
+        basis: "fleet_measured",
+      });
+
+      // 같은 금액으로 다시 저장해도 누적이 0으로 초기화되고 재시작 뒤에도 유지된다.
+      expect(ledger.setBudget("10")).toBe(true);
+      expect(ledger.read(laterWeek).spend).toEqual({ currency: "USD", spent: "0", budget: "10", usedPercent: 0, basis: "fleet_measured" });
+      expect(createGeminiSpendLedger({ filePath, now: () => laterWeek }).read(laterWeek).spend.spent).toBe("0");
+
+      // 402 차단은 주가 바뀌어도 유지되고, 다음 성공 사용량이 걷는다.
       ledger.observeBlock({ model: "gemini-4-carbon", at: firstWeek, httpStatus: 402, reason: "balance_depleted", code: "payment_required", message: "Prepay credit balance is depleted." });
       expect(ledger.read(firstWeek).block).toMatchObject({ httpStatus: 402, reason: "balance_depleted", code: "payment_required" });
+      expect(ledger.read(laterWeek).block).toMatchObject({ httpStatus: 402, reason: "balance_depleted", code: "payment_required" });
+      ledger.observeUsage({ model: "gemini-4-carbon", at: laterWeek, serviceTier: "standard", promptTokens: 100, cachedTokens: 0, candidatesTokens: 10, thoughtsTokens: 10 });
       expect(ledger.read(laterWeek).block).toBeUndefined();
-      // 다음 성공 사용량이 차단 표시를 걷는다.
-      ledger.observeUsage({ model: "gemini-4-carbon", at: laterWeek, serviceTier: "standard", promptTokens: 1, cachedTokens: 0, candidatesTokens: 0, thoughtsTokens: 0 });
-      expect(ledger.read(laterWeek).block).toBeUndefined();
-      expect(ledger.read(firstWeek).block).toBeUndefined();
+      expect(ledger.read(laterWeek).spend.spent).toBe("0.0008");
 
+      // 예산 삭제: 상한 미설정·누적 0으로 초기화되고, 이후 무예산 지출도 주 경계·재시작을 넘어 누적된다.
       ledger.clearBudget();
-      expect(ledger.read(laterWeek).spend.budget).toBeUndefined();
-      expect(ledger.read(laterWeek).spend.usedPercent).toBeUndefined();
+      expect(ledger.read(laterWeek).spend).toEqual({ currency: "USD", spent: "0", basis: "fleet_measured" });
+      expect(createGeminiSpendLedger({ filePath, now: () => laterWeek }).read(laterWeek).spend).toEqual({
+        currency: "USD",
+        spent: "0",
+        basis: "fleet_measured",
+      });
+      ledger.observeUsage({ model: "gemini-4-carbon", at: laterWeek, serviceTier: "standard", promptTokens: 100, cachedTokens: 0, candidatesTokens: 10, thoughtsTokens: 10 });
+      const nextMonth = Date.UTC(2026, 11, 15, 9);
+      expect(createGeminiSpendLedger({ filePath, now: () => nextMonth }).read(nextMonth).spend).toEqual({
+        currency: "USD",
+        spent: "0.0008",
+        basis: "fleet_measured",
+      });
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("migrates a legacy v1 weekly ledger once using only the transition week's spend and existing budget", () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "gemini-spend-legacy-"));
+    const filePath = path.join(directory, "gemini-spend.json");
+    const transitionAt = Date.UTC(2026, 10, 18, 12); // week "2026-11-16"
+    const nextWeekAt = Date.UTC(2026, 10, 26, 12); // week "2026-11-23"
+    const previousWeekAt = Date.UTC(2026, 10, 10, 12); // week "2026-11-09"
+    try {
+      fs.writeFileSync(filePath, JSON.stringify({
+        version: 1,
+        months: { "2026-11": "5000000000000" },
+        weeks: {
+          "2026-11-09": "9000000000000",
+          "2026-11-16": "34150000000000",
+        },
+        budgetUsd: "100",
+        block: { httpStatus: 429, reason: "rate_limited", at: previousWeekAt, model: "gemini-4-carbon" },
+      }));
+      const migrated = createGeminiSpendLedger({ filePath, now: () => transitionAt });
+      // 전환 주의 사용액($34.15)과 기존 상한($100)만 승계하고, 지난주($9)·달($5)·지난주 차단은 더하거나 살리지 않는다.
+      expect(migrated.read(transitionAt)).toEqual({
+        spend: { currency: "USD", spent: "34.15", budget: "100", usedPercent: 34.2, basis: "fleet_measured" },
+      });
+      const stored = JSON.parse(fs.readFileSync(filePath, "utf8")) as { version: number; spentPicoUsd: string; months: unknown; weeks: unknown };
+      expect(stored.version).toBe(2);
+      expect(stored.spentPicoUsd).toBe("34150000000000");
+      expect(stored.months).toEqual({ "2026-11": "5000000000000" });
+
+      // 추가 사용 없이 다음 주에 재시작해도 전환 결과가 유지된다(1회 승계 완료).
+      const afterRestart = createGeminiSpendLedger({ filePath, now: () => nextWeekAt });
+      expect(afterRestart.read(nextWeekAt).spend).toEqual({
+        currency: "USD",
+        spent: "34.15",
+        budget: "100",
+        usedPercent: 34.2,
+        basis: "fleet_measured",
+      });
+
+      // 동액 재저장 후 재시작해도 레거시 주 사용액을 다시 승계하지 않는다.
+      expect(afterRestart.setBudget("100")).toBe(true);
+      expect(createGeminiSpendLedger({ filePath, now: () => transitionAt }).read(transitionAt).spend).toEqual({
+        currency: "USD",
+        spent: "0",
+        budget: "100",
+        usedPercent: 0,
+        basis: "fleet_measured",
+      });
+
+      // 전환 주 기록이 비어 있던 레거시 v1 파일은 지난주·달 누적을 더하지 않고 0과 기존 상한만 승계한다.
+      const emptyWeekPath = path.join(directory, "gemini-spend-empty-week.json");
+      fs.writeFileSync(emptyWeekPath, JSON.stringify({
+        version: 1,
+        months: { "2026-11": "5000000000000" },
+        weeks: { "2026-11-09": "9000000000000" },
+        budgetUsd: "50",
+      }));
+      const emptyWeekLedger = createGeminiSpendLedger({ filePath: emptyWeekPath, now: () => transitionAt });
+      expect(emptyWeekLedger.read(transitionAt).spend).toEqual({
+        currency: "USD",
+        spent: "0",
+        budget: "50",
+        usedPercent: 0,
+        basis: "fleet_measured",
+      });
     } finally {
       fs.rmSync(directory, { recursive: true, force: true });
     }
@@ -583,7 +673,7 @@ describe("anthropic spend ledger", () => {
   const cost = (observation: Parameters<typeof priceAnthropicTurn>[0]) => priceAnthropicTurn(observation)?.costPicoUsd;
   const turn = { at: Date.UTC(2026, 10, 18, 12), inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWrite5mTokens: 0, cacheWrite1hTokens: 0, webSearchRequests: 0 } as const;
 
-  it("prices every token class, splits Haiku at 100k, keeps the week and budget on disk, and tells credit exhaustion from other refusals", () => {
+  it("prices every token class, splits Haiku at 100k, accumulates across weeks/restarts, resets on save/clear, and tells credit exhaustion from other refusals", () => {
     // Sonnet 5.5: 1000×2 + 500×10 + 200×0.10 + 100×2.5 + 100×4 = 7,670 µ$ → 0.00767 USD.
     expect(cost({ ...turn, model: "claude-sonnet-5-5", inputTokens: 1000, outputTokens: 500, cacheReadTokens: 200, cacheWrite5mTokens: 100, cacheWrite1hTokens: 100 })).toBe(7_670_000_000n);
     // Haiku 5.5는 요청의 모든 입력(캐시 포함)이 100,000을 넘어야 높은 단가다 — 입력 50k + 캐시 읽기 50,001.
@@ -597,17 +687,46 @@ describe("anthropic spend ledger", () => {
     const firstWeek = Date.UTC(2026, 10, 18, 12);
     const laterWeek = Date.UTC(2026, 11, 1, 9);
     try {
-      const ledger = createAnthropicSpendLedger({ filePath });
+      const ledger = createAnthropicSpendLedger({ filePath, now: () => firstWeek });
       ledger.observeUsage({ ...turn, model: "claude-opus-5-5", at: firstWeek, inputTokens: 1000, outputTokens: 100 });
-      // 4×1000 + 20×100 = 6,000 µ$.
-      expect(ledger.read(firstWeek).spend).toMatchObject({ currency: "USD", spent: "0.006", basis: "fleet_measured" });
-      expect(ledger.read(laterWeek).spend.spent).toBe("0");
-      expect(ledger.setBudget("10")).toBe(true);
+      // 4×1000 + 20×100 = 6,000 µ$. 주 경계를 넘겨도 유지되고 주간 필드는 없다.
+      const firstRead = ledger.read(firstWeek).spend;
+      expect(firstRead).toEqual({ currency: "USD", spent: "0.006", basis: "fleet_measured" });
+      expect("periodStart" in firstRead).toBe(false);
+      expect("resetsAt" in firstRead).toBe(false);
+      expect(ledger.read(laterWeek).spend.spent).toBe("0.006");
+
+      // 오류 입력은 누적·예산을 건드리지 않는다. 첫 예산 저장은 누적을 0으로 초기화한다.
       expect(ledger.setBudget("0")).toBe(false);
       expect(ledger.setBudget("abc")).toBe(false);
-      // 재시작해도 누적·예산이 남고, 파일에는 키·본문이 없다.
-      expect(createAnthropicSpendLedger({ filePath }).read(firstWeek).spend).toMatchObject({ spent: "0.006", budget: "10" });
+      expect(ledger.read(laterWeek).spend.spent).toBe("0.006");
+      expect(ledger.setBudget("10")).toBe(true);
+      expect(ledger.read(laterWeek).spend).toEqual({ currency: "USD", spent: "0", budget: "10", usedPercent: 0, basis: "fleet_measured" });
+
+      // 예산 설정 후 누적은 주 경계·재시작을 넘어 유지되고, 파일에는 키·본문이 없다.
+      ledger.observeUsage({ ...turn, model: "claude-opus-5-5", at: firstWeek, inputTokens: 1000, outputTokens: 100 });
+      ledger.observeUsage({ ...turn, model: "claude-opus-5-5", at: laterWeek, inputTokens: 1000, outputTokens: 100 });
+      expect(createAnthropicSpendLedger({ filePath, now: () => laterWeek }).read(laterWeek).spend).toEqual({
+        currency: "USD",
+        spent: "0.012",
+        budget: "10",
+        usedPercent: 0.1,
+        basis: "fleet_measured",
+      });
       expect(fs.readFileSync(filePath, "utf8")).not.toMatch(/sk-ant|authorization/i);
+
+      // 동액 저장 시 0으로 초기화, 삭제 시 미설정·0으로 초기화 후 무예산 누적 계속.
+      expect(ledger.setBudget("10")).toBe(true);
+      expect(ledger.read(laterWeek).spend).toEqual({ currency: "USD", spent: "0", budget: "10", usedPercent: 0, basis: "fleet_measured" });
+      ledger.observeUsage({ ...turn, model: "claude-opus-5-5", at: laterWeek, inputTokens: 1000, outputTokens: 100 });
+      ledger.clearBudget();
+      expect(ledger.read(laterWeek).spend).toEqual({ currency: "USD", spent: "0", basis: "fleet_measured" });
+      ledger.observeUsage({ ...turn, model: "claude-opus-5-5", at: laterWeek, inputTokens: 1000, outputTokens: 100 });
+      expect(createAnthropicSpendLedger({ filePath, now: () => laterWeek }).read(laterWeek).spend).toEqual({
+        currency: "USD",
+        spent: "0.006",
+        basis: "fleet_measured",
+      });
 
       // 잔액 소진은 400·402 어느 쪽으로 와도 같은 사유다. 모델 제약 400·인증 401은 차단이 아니다.
       const depleted400 = classifyAnthropicBlock(400, { type: "error", error: { type: "invalid_request_error", message: "Your credit balance is too low to access the Anthropic API." } });
@@ -619,12 +738,66 @@ describe("anthropic spend ledger", () => {
       expect(classifyAnthropicBlock(400, { error: { type: "invalid_request_error", message: "max_tokens: too large" } })).toBeUndefined();
       expect(classifyAnthropicBlock(401, { error: { type: "authentication_error", message: "invalid x-api-key" } })).toBeUndefined();
 
+      // 차단은 주 경계로 자동 해제되지 않고 다음 성공 사용량이 걷는다.
       ledger.observeBlock({ model: "claude-opus-5-5", at: firstWeek, ...depleted402! });
       expect(ledger.read(firstWeek)).toMatchObject({ block: { httpStatus: 402, reason: "balance_depleted" } });
-      // 지난주 차단은 이번 주 카드에 서지 않고, 다음 성공 사용량이 걷는다.
+      expect(ledger.read(laterWeek)).toMatchObject({ block: { httpStatus: 402, reason: "balance_depleted" } });
+      ledger.observeUsage({ ...turn, model: "claude-opus-5-5", at: laterWeek, inputTokens: 1, outputTokens: 1 });
       expect(ledger.read(laterWeek).block).toBeUndefined();
-      ledger.observeUsage({ ...turn, model: "claude-opus-5-5", at: firstWeek, inputTokens: 1, outputTokens: 1 });
-      expect(ledger.read(firstWeek).block).toBeUndefined();
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("migrates a legacy v1 weekly ledger once with only the transition week's spend, budget, and model diagnostics", () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "anthropic-spend-legacy-"));
+    const filePath = path.join(directory, "anthropic-spend.json");
+    const transitionAt = Date.UTC(2026, 10, 18, 12); // week "2026-11-16"
+    const nextWeekAt = Date.UTC(2026, 10, 26, 12); // week "2026-11-23"
+    try {
+      fs.writeFileSync(filePath, JSON.stringify({
+        version: 1,
+        months: { "2026-11": "25000000000000" },
+        weeks: {
+          "2026-11-09": "40000000000000",
+          "2026-11-16": "127540000000000",
+        },
+        budgetUsd: "200",
+        estimates: {
+          "2026-11-09": { "claude-opus-5-6": { pricedAs: "claude-opus-5-5", turns: 9, costPicoUsd: "54000000000", lastAt: transitionAt - 604_800_000 } },
+          "2026-11-16": { "claude-opus-5-6": { pricedAs: "claude-opus-5-5", turns: 2, costPicoUsd: "12000000000", lastAt: transitionAt } },
+        },
+        unpriced: {
+          "2026-11-16": { "claude-ember-1-0": { turns: 1, lastAt: transitionAt } },
+        },
+      }));
+      const migrated = createAnthropicSpendLedger({ filePath, now: () => transitionAt });
+      expect(migrated.read(transitionAt).spend).toEqual({
+        currency: "USD",
+        spent: "127.54",
+        budget: "200",
+        usedPercent: 63.8,
+        basis: "fleet_measured",
+      });
+      const stored = JSON.parse(fs.readFileSync(filePath, "utf8")) as { version: number; estimates?: unknown; unpriced?: unknown };
+      expect(stored.version).toBe(2);
+      expect(stored.estimates).toEqual({ "claude-opus-5-6": { pricedAs: "claude-opus-5-5", turns: 2, costPicoUsd: "12000000000", lastAt: transitionAt } });
+      expect(stored.unpriced).toEqual({ "claude-ember-1-0": { turns: 1, lastAt: transitionAt } });
+
+      // 다음 주 재시작 뒤에도 승계된 지출·예산이 유지되고, 예산 삭제 시 누적과 모델 진단 기록이 함께 초기화된다.
+      const restarted = createAnthropicSpendLedger({ filePath, now: () => nextWeekAt });
+      expect(restarted.read(nextWeekAt).spend).toEqual({
+        currency: "USD",
+        spent: "127.54",
+        budget: "200",
+        usedPercent: 63.8,
+        basis: "fleet_measured",
+      });
+      restarted.clearBudget();
+      const afterClear = JSON.parse(fs.readFileSync(filePath, "utf8")) as { spentPicoUsd: string; estimates?: unknown; unpriced?: unknown };
+      expect(afterClear.spentPicoUsd).toBe("0");
+      expect(afterClear.estimates).toBeUndefined();
+      expect(afterClear.unpriced).toBeUndefined();
     } finally {
       fs.rmSync(directory, { recursive: true, force: true });
     }
@@ -634,7 +807,7 @@ describe("anthropic spend ledger", () => {
 describe("anthropic pricing for versions and families the table does not list", () => {
   const base = { at: Date.UTC(2026, 10, 18, 12), inputTokens: 1000, outputTokens: 100, cacheReadTokens: 0, cacheWrite5mTokens: 0, cacheWrite1hTokens: 0, webSearchRequests: 0 } as const;
 
-  it("estimates a newer version at the latest priced version of its family and records it, and never invents a cost for an unknown family", () => {
+  it("estimates a newer version at the latest priced version of its family and records it across weeks, and resets diagnostics with budget", () => {
     // 같은 가족의 가장 최근 표 버전(5.5)으로 추정하고, 날짜 접미가 붙어도 같은 가족·버전으로 읽는다.
     expect(priceAnthropicTurn({ ...base, model: "claude-opus-5-5" })).toMatchObject({ pricedAs: "claude-opus-5-5", estimated: false });
     const estimated = priceAnthropicTurn({ ...base, model: "claude-opus-5-6-20261201" });
@@ -645,19 +818,25 @@ describe("anthropic pricing for versions and families the table does not list", 
 
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "anthropic-estimate-"));
     const filePath = path.join(directory, "anthropic-spend.json");
+    const nextWeekAt = Date.UTC(2026, 10, 26, 12);
     try {
-      const ledger = createAnthropicSpendLedger({ filePath });
+      const ledger = createAnthropicSpendLedger({ filePath, now: () => base.at });
       ledger.observeUsage({ ...base, model: "claude-opus-5-5" });
       ledger.observeUsage({ ...base, model: "claude-opus-5-6" });
-      ledger.observeUsage({ ...base, model: "claude-opus-5-6" });
-      ledger.observeUsage({ ...base, model: "claude-ember-1-0" });
-      // 4×1000 + 20×100 = 6,000 µ$ 가 세 번(정확 1 + 추정 2). 모르는 가족은 합계에 들어가지 않는다.
-      expect(ledger.read(base.at).spend.spent).toBe("0.018");
+      ledger.observeUsage({ ...base, at: nextWeekAt, model: "claude-opus-5-6" });
+      ledger.observeUsage({ ...base, at: nextWeekAt, model: "claude-ember-1-0" });
+      // 4×1000 + 20×100 = 6,000 µ$ 가 세 번(정확 1 + 추정 2). 주 경계를 넘어도 같은 모델 기록에 누적된다.
+      expect(ledger.read(nextWeekAt).spend.spent).toBe("0.018");
       const stored = JSON.parse(fs.readFileSync(filePath, "utf8")) as { estimates: unknown; unpriced: unknown };
-      // 어떤 버전을 어느 단가로 셌는지, 못 센 턴이 몇 번인지 파일에 남고 재시작해도 읽힌다.
-      expect(stored.estimates).toEqual({ "2026-11-16": { "claude-opus-5-6": { pricedAs: "claude-opus-5-5", turns: 2, costPicoUsd: "12000000000", lastAt: base.at } } });
-      expect(stored.unpriced).toEqual({ "2026-11-16": { "claude-ember-1-0": { turns: 1, lastAt: base.at } } });
-      expect(createAnthropicSpendLedger({ filePath }).read(base.at).spend.spent).toBe("0.018");
+      expect(stored.estimates).toEqual({ "claude-opus-5-6": { pricedAs: "claude-opus-5-5", turns: 2, costPicoUsd: "12000000000", lastAt: nextWeekAt } });
+      expect(stored.unpriced).toEqual({ "claude-ember-1-0": { turns: 1, lastAt: nextWeekAt } });
+      expect(createAnthropicSpendLedger({ filePath, now: () => nextWeekAt }).read(nextWeekAt).spend.spent).toBe("0.018");
+
+      // 예산 저장으로 누적이 0이 되면 현재 누적 기간의 estimates·unpriced도 함께 비운다.
+      expect(ledger.setBudget("50")).toBe(true);
+      const resetStored = JSON.parse(fs.readFileSync(filePath, "utf8")) as { estimates?: unknown; unpriced?: unknown };
+      expect(resetStored.estimates).toBeUndefined();
+      expect(resetStored.unpriced).toBeUndefined();
     } finally {
       fs.rmSync(directory, { recursive: true, force: true });
     }
@@ -666,7 +845,7 @@ describe("anthropic pricing for versions and families the table does not list", 
 
 describe("gemini quota provider", () => {
   it("serves spend from the ledger without making it a window, and signed_out without a stored key", async () => {
-    const spend: ProviderSpend = { currency: "USD", spent: "0.000643", periodStart: 1, resetsAt: 2, basis: "fleet_measured" };
+    const spend: ProviderSpend = { currency: "USD", spent: "0.000643", basis: "fleet_measured" };
     const fetchGemini = vi.fn(async (): Promise<ProviderResult> => ({ status: "ok", fetchedAt: 5, spend }));
     const service = createQuotaService({
       now: () => 10,

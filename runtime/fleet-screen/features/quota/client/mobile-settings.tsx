@@ -60,7 +60,6 @@ function UsageList({ api }: { readonly api: ClientApiCapability }) {
                   {...(provider.block !== undefined ? { block: provider.block } : {})}
                   locale={locale}
                   t={t}
-                  resetText={t("mobile.usage.reset", { t: countdownText(provider.spend.resetsAt - now, locale) })}
                   saveBudget={(usd) => saveBudget(id, usd)}
                 />
               ) : null}
