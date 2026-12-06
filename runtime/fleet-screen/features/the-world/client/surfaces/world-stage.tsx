@@ -5653,6 +5653,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           />
           <WorldChatLog
             actors={snapshot.actors}
+            sharedTheaters={theaterAggregation.sharedTheaters}
             deps={deps}
             hidden={
               panelMode !== null

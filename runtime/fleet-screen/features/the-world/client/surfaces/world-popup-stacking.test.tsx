@@ -13,6 +13,7 @@ import {
 } from "@fleet-console/ui/popup-layer";
 import { bindScreenSlotsForTest, bindTestStorage, createFakeScreenSlots } from "../../../../core/client/src/runtime/fake-slots.js";
 import type { TheWorldClientDeps } from "../deps.js";
+import type { WorldUniqueTheaterEntry } from "../../shared/world-theater-aggregation.js";
 import type {
   WorldActorSpec,
   WorldChatFeedEntry,
@@ -1291,4 +1292,97 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       expect(document.activeElement).not.toBe(chatComposer);
     });
   }
+});
+
+describe("WorldChatLog @mention picker contract", () => {
+  it("shows live status dots and shared theater groups, inserts shared chip without auto-send, dedupes delivery, and preserves @all", async () => {
+    const { wrap, flushRaf } = setupHost(true);
+    const deps = createStubDeps();
+    const sendToCommodore = deps.sendMessageToCommodore as ReturnType<typeof vi.fn>;
+
+    const actors: WorldActorSpec[] = [
+      { ...SAMPLE_ACTOR, id: "commodore:cmd-1", commodoreId: "cmd-1", name: "토리", state: "awaiting", needsAttention: true },
+      { ...SAMPLE_ACTOR, id: "commodore:cmd-2", commodoreId: "cmd-2", name: "보리", state: "running", workStep: "edit", tone: "teal" },
+      { ...SAMPLE_ACTOR, id: "commodore:cmd-3", commodoreId: "cmd-3", name: "꽃이", state: "idle", tone: "rose" },
+      { ...SAMPLE_ACTOR, id: "commodore:cmd-4", commodoreId: "cmd-4", name: "몽이", state: "idle", tone: "cerulean" },
+    ];
+    const sharedTheaters: WorldUniqueTheaterEntry[] = [
+      {
+        theaterId: "th-nebula",
+        label: "nebula-design-kit",
+        status: "available",
+        tone: "plum",
+        tier: 4,
+        fileCount: 80,
+        dirCount: 12,
+        totalEntries: 92,
+        truncated: false,
+        metricsLoaded: true,
+        isShared: true,
+        linkedObjectives: [],
+        needsAttention: true,
+        activeWorkStep: "edit",
+        hasError: false,
+        owners: [
+          { commodoreId: "cmd-1", commodoreName: "토리", villageId: "v-1", villageTone: "amber", villageX: 0, villageZ: 0, districtId: "d-1", district: SAMPLE_DISTRICT, village: SAMPLE_VILLAGE },
+          { commodoreId: "cmd-2", commodoreName: "보리", villageId: "v-2", villageTone: "teal", villageX: 0, villageZ: 0, districtId: "d-2", district: SAMPLE_DISTRICT, village: SAMPLE_VILLAGE },
+          { commodoreId: "cmd-3", commodoreName: "꽃이", villageId: "v-3", villageTone: "rose", villageX: 0, villageZ: 0, districtId: "d-3", district: SAMPLE_DISTRICT, village: SAMPLE_VILLAGE },
+        ],
+      },
+    ];
+
+    act(() => { activateChat(); });
+    act(() => {
+      root!.render(wrap(
+        <div className="the-world-root">
+          <WorldChatLog actors={actors} sharedTheaters={sharedTheaters} feed={[]} deps={deps} onStatusBanner={vi.fn()} />
+        </div>,
+      ));
+    });
+    flushRaf();
+
+    const atBtn = mountNode!.querySelector<HTMLButtonElement>(".the-world-chat-at-btn")!;
+    act(() => { atBtn.click(); });
+    flushRaf();
+
+    // 1. Live actor status dots + shared theater group appear in @ popover.
+    expect(mountNode!.querySelector('[data-mention-kind="actor"][data-actor-id="commodore:cmd-1"][data-status="attention"]')).not.toBeNull();
+    expect(mountNode!.querySelector('[data-mention-kind="actor"][data-actor-id="commodore:cmd-2"][data-status="working"]')).not.toBeNull();
+    expect(mountNode!.querySelector('[data-mention-kind="actor"][data-actor-id="commodore:cmd-3"][data-status="idle"]')).not.toBeNull();
+
+    const sharedOpt = mountNode!.querySelector<HTMLButtonElement>('[data-mention-kind="shared"][data-shared-theater-id="th-nebula"]')!;
+    expect(sharedOpt).not.toBeNull();
+
+    // 2. Selecting shared theater inserts one shared chip with ZERO auto-send.
+    act(() => { sharedOpt.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })); });
+    flushRaf();
+    expect(sendToCommodore).not.toHaveBeenCalled();
+    expect(mountNode!.querySelectorAll(".the-world-chat-mention-chip.is-shared")).toHaveLength(1);
+    expect(mountNode!.querySelector('.the-world-chat-mention-chip.is-shared[data-shared-theater-id="th-nebula"]')).not.toBeNull();
+
+    // 3. Combining shared chip + overlapping individual actor chip and sending dedupes to the 3 owners only.
+    const input = mountNode!.querySelector<HTMLInputElement>(".the-world-chat-input")!;
+    setInputValue(input, "@토리");
+    const toriOpt = mountNode!.querySelector<HTMLButtonElement>('[data-mention-kind="actor"][data-actor-id="commodore:cmd-1"]')!;
+    act(() => { toriOpt.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })); });
+    flushRaf();
+    expect(sendToCommodore).not.toHaveBeenCalled();
+
+    setInputValue(input, "디자인 토큰 점검 부탁");
+    const sendBtn = mountNode!.querySelector<HTMLButtonElement>(".the-world-chat-send")!;
+    await act(async () => { sendBtn.click(); });
+    expect(sendToCommodore.mock.calls.map((c) => c[0])).toEqual(["cmd-1", "cmd-2", "cmd-3"]);
+    expect(sendToCommodore.mock.calls.every((c) => c[1] === "디자인 토큰 점검 부탁")).toBe(true);
+
+    // 4. Existing @all broadcast still sends to all 4 commodores.
+    sendToCommodore.mockClear();
+    setInputValue(input, "@all");
+    const allOpt = mountNode!.querySelector<HTMLButtonElement>('[data-mention-kind="broadcast"]')!;
+    act(() => { allOpt.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })); });
+    flushRaf();
+    expect(sendToCommodore).not.toHaveBeenCalled();
+    setInputValue(input, "전체 브리핑");
+    await act(async () => { sendBtn.click(); });
+    expect(sendToCommodore.mock.calls.map((c) => c[0])).toEqual(["cmd-1", "cmd-2", "cmd-3", "cmd-4"]);
+  });
 });
