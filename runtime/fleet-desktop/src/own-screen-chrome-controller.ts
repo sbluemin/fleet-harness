@@ -556,6 +556,8 @@ function createRemoteBrowserStreamClient(params: {
           if (generation !== capturedGen) return;
           socket = null;
           sentCapabilitiesJson = null;
+          // End the old local stream too: a new publisher can restart its wire epoch at 1.
+          params.onClearTab(tabId);
           scheduleReconnect(tabId, capturedGen);
         },
       });

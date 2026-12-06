@@ -101,6 +101,7 @@ export interface RemoteStreamRendererCallbacks {
   readonly onFrame?: (metrics: RemoteStreamFrameMetrics) => void;
   readonly onLocalFallback?: (reason: RemoteStreamFallbackReason, codec?: RemoteStreamVideoCodec) => void;
   readonly onBackpressure?: () => void;
+  readonly onVideoSurfaceAttached?: () => void;
 }
 
 export interface RemoteStreamRenderer {
@@ -263,19 +264,18 @@ export function createRemoteStreamRenderer(
   let disposed = false;
 
   /**
-   * Monotonic fence incremented on every decoder reset, surface clear, canvas swap,
-   * target switch, permission revocation, or dispose. Any async callback with a mismatched
-   * generation MUST close its GPU resource and MUST NOT paint.
+   * Invalidate codec callbacks on stream resets, not on remount of the same stream's canvas.
+   * Surface bindings have their own fence for pictures already in flight.
    */
   let renderGeneration = 0;
+  let surfaceGeneration = 0;
 
   let decoder: WebCodecsVideoDecoderLike | null = null;
   let decoderReady = false;
   let configuring = false;
   let activeConfigHeader: RemoteStreamDecoderConfigHeader | null = null;
   let activeDecoderConfig: WebCodecsVideoDecoderConfigLike | null = null;
-  let lastVideoHeader: RemoteStreamVideoChunkHeader | null = null;
-  const pendingChunks: Array<{ readonly header: RemoteStreamVideoChunkHeader; readonly data: Uint8Array }> = [];
+  const pendingChunks: Array<{ readonly header: RemoteStreamVideoChunkHeader; readonly data: Uint8Array; readonly surface: number }> = [];
   const headerByTimestamp = new Map<number, RemoteStreamVideoChunkHeader>();
 
   let jpegInFlight = false;
@@ -290,7 +290,6 @@ export function createRemoteStreamRenderer(
     headerByTimestamp.clear();
     activeConfigHeader = null;
     activeDecoderConfig = null;
-    lastVideoHeader = null;
     if (decoder !== null) {
       const stale = decoder;
       decoder = null;
@@ -341,44 +340,43 @@ export function createRemoteStreamRenderer(
       if (disposed || gen !== renderGeneration || canvas === null || ctx === null) {
         return;
       }
-      const meta = headerByTimestamp.get(frame.timestamp) ?? lastVideoHeader;
-      if (meta !== null) {
-        headerByTimestamp.delete(frame.timestamp);
-      }
-      const activeEpoch = activeConfigHeader?.streamEpoch ?? meta?.streamEpoch ?? -1;
-      if (meta !== null && activeEpoch >= 0 && meta.streamEpoch < activeEpoch) {
+      const meta = headerByTimestamp.get(frame.timestamp);
+      if (!meta) return; // No picture from an earlier surface may paint on the replacement.
+      headerByTimestamp.delete(frame.timestamp);
+      const activeEpoch = activeConfigHeader?.streamEpoch ?? meta.streamEpoch;
+      if (meta.streamEpoch < activeEpoch) {
         return;
       }
       const width = frame.displayWidth && frame.displayWidth > 0
         ? frame.displayWidth
         : frame.codedWidth > 0
           ? frame.codedWidth
-          : (meta?.width ?? activeConfigHeader?.codedWidth ?? 0);
+          : meta.width;
       const height = frame.displayHeight && frame.displayHeight > 0
         ? frame.displayHeight
         : frame.codedHeight > 0
           ? frame.codedHeight
-          : (meta?.height ?? activeConfigHeader?.codedHeight ?? 0);
+          : meta.height;
 
       if (!paintDrawable(frame as unknown as CanvasImageSource, width, height)) {
         return;
       }
 
-      const seq = meta?.seq ?? 0;
-      const streamEpoch = meta?.streamEpoch ?? activeConfigHeader?.streamEpoch ?? 0;
+      const seq = meta.seq;
+      const streamEpoch = meta.streamEpoch;
       lastPaintedEpoch = streamEpoch;
       lastPaintedSeq = seq;
-      const css = resolveCssDimensions(meta ?? {}, activeConfigHeader);
+      const css = resolveCssDimensions(meta, activeConfigHeader);
       callbacks.onFrame?.({
         width,
         height,
         cssWidth: css.cssWidth,
         cssHeight: css.cssHeight,
-        capturedAtMs: meta?.capturedAtMs ?? now(),
+        capturedAtMs: meta.capturedAtMs,
         renderedAtMs: now(),
         seq,
         streamEpoch,
-        mode: meta?.codec ?? activeConfigHeader?.codec ?? "h264",
+        mode: meta.codec,
       });
     } finally {
       safeCloseFrame(frame);
@@ -396,6 +394,7 @@ export function createRemoteStreamRenderer(
     gen: number,
     header: RemoteStreamVideoChunkHeader,
     data: Uint8Array,
+    surface: number,
   ): void => {
     if (disposed || gen !== renderGeneration || decoder === null || !decoderReady || !EncodedVideoChunkCtor) {
       return;
@@ -424,8 +423,7 @@ export function createRemoteStreamRenderer(
       return;
     }
 
-    lastVideoHeader = header;
-    headerByTimestamp.set(header.timestampUs, header);
+    if (canvas && surface === surfaceGeneration) headerByTimestamp.set(header.timestampUs, header);
     if (headerByTimestamp.size > MAX_TRACKED_TIMESTAMPS) {
       const oldestKey = headerByTimestamp.keys().next().value;
       if (oldestKey !== undefined) headerByTimestamp.delete(oldestKey);
@@ -451,13 +449,14 @@ export function createRemoteStreamRenderer(
     if (item.gen !== renderGeneration || canvas === null || ctx === null) return;
     if (!createImageBitmapImpl) return;
 
+    const surface = surfaceGeneration;
     jpegInFlight = true;
     const blob = new Blob([copyBytes(item.data)], { type: "image/jpeg" });
     void createImageBitmapImpl(blob).then(
       (bitmap) => {
         jpegInFlight = false;
         try {
-          if (disposed || item.gen !== renderGeneration || canvas === null || ctx === null) {
+          if (disposed || surface !== surfaceGeneration || item.gen !== renderGeneration || canvas === null || ctx === null) {
             return;
           }
           if (item.header.streamEpoch === lastPaintedEpoch && item.header.seq <= lastPaintedSeq) {
@@ -497,11 +496,14 @@ export function createRemoteStreamRenderer(
   return {
     attachCanvas(nextCanvas) {
       if (disposed || nextCanvas === canvas) return;
-      bumpGeneration();
+      surfaceGeneration += 1;
+      headerByTimestamp.clear();
+      pendingJpeg = null;
       canvas = nextCanvas;
       ctx = nextCanvas ? nextCanvas.getContext("2d") : null;
       lastPaintedEpoch = -1;
       lastPaintedSeq = 0;
+      if (ctx && activeConfigHeader) callbacks.onVideoSurfaceAttached?.();
     },
 
     configureDecoder(header, description) {
@@ -559,7 +561,7 @@ export function createRemoteStreamRenderer(
           const queued = pendingChunks.splice(0, pendingChunks.length);
           for (const item of queued) {
             if (disposed || gen !== renderGeneration || !decoderReady) break;
-            submitChunkToDecoder(gen, item.header, item.data);
+            submitChunkToDecoder(gen, item.header, item.data, item.surface);
           }
         } catch {
           failVideoDecoder(gen, "decoder-init-failed", header.codec);
@@ -578,13 +580,13 @@ export function createRemoteStreamRenderer(
             return;
           }
         }
-        pendingChunks.push({ header, data: copyBytes(data) });
+        pendingChunks.push({ header, data: copyBytes(data), surface: surfaceGeneration });
         return;
       }
       if (!decoderReady || decoder === null) {
         return;
       }
-      submitChunkToDecoder(gen, header, data);
+      submitChunkToDecoder(gen, header, data, surfaceGeneration);
     },
 
     renderJpeg(header, data) {

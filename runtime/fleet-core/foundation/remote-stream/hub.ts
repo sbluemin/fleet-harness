@@ -192,12 +192,9 @@ export class RemoteStreamHub {
       if (conn.closed) return;
       this.#handlePublisherMessage(conn, data, isBinary);
     });
-    socket.on("error", () => {
-      this.#detachPublisher(conn);
-    });
-    socket.once("close", () => {
-      this.#detachPublisher(conn);
-    });
+    const onTransportLoss = () => this.#detachPublisher(conn, "transport-loss");
+    socket.on("error", onTransportLoss);
+    socket.once("close", onTransportLoss);
 
     // Push current active target demands for channels that had waiting viewers before any publisher connected.
     for (const slot of this.#slots.values()) {
@@ -320,7 +317,7 @@ export class RemoteStreamHub {
   revokePublishers(reason: RemoteStreamEndReason = "publisher-disconnected"): void {
     const publishers = new Set(this.#publishersByChannel.values());
     for (const pub of publishers) {
-      this.#detachPublisher(pub, 1008, "publisher_revoked", reason);
+      this.#detachPublisher(pub, "revoke", reason);
     }
   }
 
@@ -611,7 +608,7 @@ export class RemoteStreamHub {
   #ensurePublisherLive(conn: PublisherConn): boolean {
     if (conn.closed) return false;
     if (conn.context.isLive && !conn.context.isLive()) {
-      this.#detachPublisher(conn, 1008, "publisher_revoked", "publisher-disconnected");
+      this.#detachPublisher(conn, "revoke");
       return false;
     }
     return true;
@@ -619,8 +616,7 @@ export class RemoteStreamHub {
 
   #detachPublisher(
     conn: PublisherConn,
-    closeCode?: number,
-    closeReason?: string,
+    cause: "transport-loss" | "revoke" | "detach" = "detach",
     endReason: RemoteStreamEndReason = "publisher-disconnected",
   ): void {
     if (conn.closed) return;
@@ -632,7 +628,22 @@ export class RemoteStreamHub {
         ownedChannels.push(channel);
       }
     }
-    this.#closeQuietly(conn.socket, closeCode, closeReason);
+    if (cause === "revoke") this.#closeQuietly(conn.socket, 1008, "publisher_revoked");
+    else this.#closeQuietly(conn.socket);
+    // A socket loss is not a terminal target removal. Clear its pictures and let only
+    // affected clients reopen through the ordinary ticket and target authorization path.
+    if (cause === "transport-loss" && conn.context.isLive?.() !== false) {
+      const affected = new Set<ViewerConn>();
+      for (const slot of this.#slots.values()) {
+        if (!ownedChannels.includes(slot.channel)) continue;
+        this.#broadcastStreamState(slot, {
+          type: "stream-state", channel: slot.channel, targetId: slot.viewerTargetId,
+          streamEpoch: slot.streamEpoch, mode: slot.negotiatedMode, status: "paused",
+        });
+        for (const sub of slot.viewers.values()) affected.add(sub.viewer);
+      }
+      for (const viewer of affected) this.#detachViewer(viewer, 1012, "publisher_reconnecting");
+    }
     for (const channel of ownedChannels) {
       this.endChannel(channel, endReason);
     }

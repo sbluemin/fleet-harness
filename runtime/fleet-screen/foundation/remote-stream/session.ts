@@ -149,6 +149,10 @@ export function createRemoteStreamTargetSession(
           ...(codec !== undefined ? { codec } : {}),
         });
       },
+      onVideoSurfaceAttached() {
+        if (disposed || !state.target || state.paused || !state.decoderConfigured) return;
+        options.sendControl?.({ type: "request-keyframe", ...state.target, reason: "decoder-recovery" });
+      },
       onBackpressure() {
         if (disposed || state.target === null || state.paused) return;
         if (state.phase !== "streaming-video" && state.phase !== "awaiting-keyframe") return;

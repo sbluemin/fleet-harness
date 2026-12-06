@@ -109,7 +109,6 @@ describe("remote-stream receiver foundation (WebCodecs, JPEG fallback, generatio
         maxDecodeQueueSize: 2,
       },
     });
-    session.attachCanvas(canvas);
     session.subscribeTarget({ channel: "browser", targetId: "tab-1" });
 
     session.handlePacket({
@@ -139,6 +138,8 @@ describe("remote-stream receiver foundation (WebCodecs, JPEG fallback, generatio
       description: new Uint8Array([1, 2, 3]),
     });
 
+    // A hidden target may already be configuring before the first canvas mounts.
+    session.attachCanvas(canvas);
     // Chunk arriving while isConfigSupported is in flight is queued and drained once configured.
     session.handlePacket({
       kind: "video-chunk",
@@ -169,6 +170,28 @@ describe("remote-stream receiver foundation (WebCodecs, JPEG fallback, generatio
     expect(session.getSnapshot().mode).toBe("h264");
     expect(session.getSnapshot().hasFrame).toBe(true);
 
+    // The same subscribed target can attach a new React canvas without a new wire config.
+    session.attachCanvas(null);
+    const replacement = createMockCanvas();
+    session.attachCanvas(replacement.canvas);
+    expect(controls.at(-1)).toMatchObject({ type: "request-keyframe", reason: "decoder-recovery" });
+    const staleMountClose = vi.fn();
+    outputCb!({ codedWidth: 1280, codedHeight: 720, timestamp: 1_000, close: staleMountClose });
+    expect(replacement.drawn).toHaveLength(0);
+    expect(staleMountClose).toHaveBeenCalledOnce();
+    const paintAfterMount = vi.fn();
+    session.handlePacket({
+      kind: "video-chunk",
+      header: { channel: "browser", targetId: "tab-1", streamEpoch: 1, seq: 2, codec: "h264", chunkType: "key", timestampUs: 1_500, capturedAtMs: 510, width: 1280, height: 720 },
+      data: new Uint8Array([2]),
+    });
+    await vi.waitFor(() => expect(currentDecoder?.decodedCount).toBeGreaterThan(0));
+    outputCb!({ codedWidth: 1280, codedHeight: 720, timestamp: 1_500, close: paintAfterMount });
+    expect(replacement.drawn).toHaveLength(1);
+    expect(drawn).toHaveLength(1);
+    expect(paintAfterMount).toHaveBeenCalledOnce();
+    session.attachCanvas(canvas);
+
     // Backpressure on slow viewer requests individual keyframe without triggering JPEG fallback.
     currentDecoder!.queueSize = 5;
     session.handlePacket({
@@ -177,7 +200,7 @@ describe("remote-stream receiver foundation (WebCodecs, JPEG fallback, generatio
         channel: "browser",
         targetId: "tab-1",
         streamEpoch: 1,
-        seq: 2,
+        seq: 3,
         codec: "h264",
         chunkType: "delta",
         timestampUs: 2_000,

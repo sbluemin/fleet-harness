@@ -342,6 +342,39 @@ describe("RemoteStreamHub core scheduling, negotiation, backpressure, and recove
     expect(latestFor("win-b")).toMatchObject({ mode: "jpeg", fallbackReason: "decoder-error", viewerCount: 1 });
   });
 
+  it("lets affected viewers reopen after publisher transport loss without replaying the old generation", () => {
+    const hub = new RemoteStreamHub();
+    hub.registerAdapter({ channel: "computer-use", authorizeViewer: (_v, id) => ({ ok: true, publisherTargetId: id }), authorizePublisher: (_p, id) => ({ ok: true, viewerTargetId: id }) });
+    const caps = { codecs: ["h264"] as const, jpeg: true as const };
+    const publisher = () => {
+      const ws = new MockStreamSocket();
+      hub.attachPublisher(ws, { publisherId: "manager", authorizedChannels: new Set(["computer-use"]), isLive: () => true });
+      ws.receive(hello(caps));
+      return ws;
+    };
+    const watch = () => {
+      const ws = new MockStreamSocket();
+      hub.attachViewer(ws, viewerContext());
+      ws.receive(hello(caps));
+      ws.receive({ kind: "control", message: { type: "subscribe", channel: "computer-use", targetId: "win-1" } });
+      return ws;
+    };
+    const first = publisher();
+    const viewer = watch();
+    first.receive(decoderConfig("computer-use", "win-1", 5));
+    first.receive(videoChunk("computer-use", "win-1", 1, "key", 5));
+    first.close();
+    expect(hub.hasCachedMedia("computer-use", "win-1")).toBe(false);
+    expect(viewer.closedCode).toBe(1012); // existing clients reacquire a ticket on transport close
+    const fresh = watch();
+    const resumed = publisher();
+    expect(controlMessages(resumed)).toContainEqual(expect.objectContaining({ type: "target-demand", targetId: "win-1", viewerCount: 1 }));
+    resumed.receive(decoderConfig("computer-use", "win-1", 1));
+    resumed.receive(videoChunk("computer-use", "win-1", 1, "key", 1));
+    expect(fresh.sent.filter(p => p.kind === "video-chunk").map(p => p.header.streamEpoch)).toEqual([1]);
+    hub.dispose();
+  });
+
   it("stops an open publisher immediately when manager proof is revoked and purges epochs, caches, and demands on revocation or replacement", () => {
     const demandHistory: Array<{ targetId: string; viewerCount: number }> = [];
     const hub = new RemoteStreamHub();
