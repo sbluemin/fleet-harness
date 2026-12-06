@@ -3769,6 +3769,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         });
       }
     });
+    // 석조 원형 화단 테두리(외곽 반경 ~0.73*scale) 충돌체 등록: 아바타·제독 배회 시 화단 파고듦 방지
+    colliders.push({ x: fx, z: fz, r: 0.88 * scale });
   }
 
   function addTree(
@@ -5762,8 +5764,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const gateFaceYaw = Math.atan2(gateCos, gateSin);
 
     // 0. 마을 지면 실제 판석·자갈 텍스처 코트야드(지형 곡면 밀착 + 유기적 알파 경계로 초원과 자연스럽게 블렌딩, 평면 단색 원판 탈피)
-    const courtyardSpan = (v.radius + 1.1) * 2;
-    const courtyardSeg = 24;
+    // Tier 4~5 석재 광장은 성벽 안쪽까지 깔끔한 석재 포장을 유지하고, 바깥 길·잔디와 만나는 외곽·정문 경계만 부드럽게 마감한다.
+    const isHighTierStonePlaza = v.overallTier >= 4;
+    const courtyardSpan = (v.radius + (isHighTierStonePlaza ? 1.8 : 1.1)) * 2;
+    const courtyardSeg = isHighTierStonePlaza ? 36 : 24;
     const courtyardGeo = new PlaneGeometry(courtyardSpan, courtyardSpan, courtyardSeg, courtyardSeg);
     courtyardGeo.rotateX(-Math.PI * 0.5);
     const cPos = courtyardGeo.attributes["position"] as BufferAttribute;
@@ -5791,11 +5795,22 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         Math.sin(ang * 5.0 + v.x * 0.7) * 0.58
         + Math.cos(ang * 3.0 - v.z * 0.6) * 0.46
         + Math.sin(ang * 8.0 + v.x * 1.3) * 0.24;
-      const innerR = Math.max(2.2, v.radius - 2.55 + edgeWave);
-      const outerR = v.radius + 0.05 + edgeWave;
-      const edgeAlpha = 1 - smoothstep(innerR, outerR, dv);
+      let edgeAlpha: number;
+      if (isHighTierStonePlaza) {
+        let dGate = Math.abs(ang - v.gateAngle);
+        if (dGate > Math.PI) dGate = Math.PI * 2 - dGate;
+        const gateApronW = 1 - smoothstep(0.32, 0.62, dGate);
+        const subtleWave = edgeWave * 0.14;
+        const innerR = v.radius - 0.35 + gateApronW * 0.45 + subtleWave * 0.5;
+        const outerR = v.radius + 0.65 + gateApronW * 0.95 + subtleWave;
+        edgeAlpha = 1 - smoothstep(innerR, outerR, dv);
+      } else {
+        const innerR = Math.max(2.2, v.radius - 2.55 + edgeWave);
+        const outerR = v.radius + 0.05 + edgeWave;
+        edgeAlpha = 1 - smoothstep(innerR, outerR, dv);
+      }
       const brookMask = isInBrookChannel(wx, wz, 0.4) ? 0 : 1;
-      const peakAlpha = v.overallTier >= 3 || isCitadelBiome ? 0.92 : 0.86;
+      const peakAlpha = isHighTierStonePlaza ? 0.96 : v.overallTier >= 3 || isCitadelBiome ? 0.92 : 0.86;
       const subtleVar = 0.94 + ((Math.sin(wx * 0.55 + wz * 0.42) * 0.5 + 0.5) * 0.10);
 
       cRgba[i * 4 + 0] = Math.min(1, themeTintR * subtleVar);
@@ -5831,25 +5846,33 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       color: stoneInlayHex,
       receiveShadow: true,
     });
-    const medallionFlagPalette = isSnowTheme || isCitadelBiome
-      ? [0xd2dbe3, 0xc4cfd9, 0xbdc8d4]
-      : [0xd2c9b7, 0xc7bea9, 0xbdb5a4];
-    for (let ri = 0; ri < 12; ri += 1) {
-      const ra = (ri / 12) * Math.PI * 2 + v.gateAngle;
-      const rx = v.x + Math.cos(ra) * 2.54;
-      const rz = v.z + Math.sin(ra) * 2.54;
-      const ry = getTerrainBaseHeight(rx, rz);
-      if (ry < 0.05) continue;
-      const wStone = 0.58 + (ri % 3) * 0.06;
-      const dStone = 0.40 + ((ri + 1) % 2) * 0.06;
-      b.addBox(
-        ri % 2 === 0 ? matStone : matStoneDark,
-        [rx, ry + 0.048, rz],
-        [wStone, 0.048, dStone],
-        [0, -ra + (hash2(rx, rz) - 0.5) * 0.14, 0],
-        { color: medallionFlagPalette[ri % medallionFlagPalette.length], receiveShadow: true },
-      );
-      addContactShadow(b, rx, rz, wStone * 0.62, dStone * 0.62, -ra);
+    if (isHighTierStonePlaza) {
+      // Tier 4~5 석재 광장: 불규칙한 방사형 디딤판 대신 메달리온 외곽을 단정하게 감싸는 낮은 석조 연석 링으로 마감
+      b.addCylinder(outerCurbMat, [v.x, gy + 0.036, v.z], [2.58, 0.036, 2.58], undefined, {
+        color: isSnowTheme || isCitadelBiome ? 0xd4dde5 : 0xd0c7b6,
+        receiveShadow: true,
+      });
+    } else {
+      const medallionFlagPalette = isSnowTheme || isCitadelBiome
+        ? [0xd2dbe3, 0xc4cfd9, 0xbdc8d4]
+        : [0xd2c9b7, 0xc7bea9, 0xbdb5a4];
+      for (let ri = 0; ri < 12; ri += 1) {
+        const ra = (ri / 12) * Math.PI * 2 + v.gateAngle;
+        const rx = v.x + Math.cos(ra) * 2.54;
+        const rz = v.z + Math.sin(ra) * 2.54;
+        const ry = getTerrainBaseHeight(rx, rz);
+        if (ry < 0.05) continue;
+        const wStone = 0.58 + (ri % 3) * 0.06;
+        const dStone = 0.40 + ((ri + 1) % 2) * 0.06;
+        b.addBox(
+          ri % 2 === 0 ? matStone : matStoneDark,
+          [rx, ry + 0.048, rz],
+          [wStone, 0.048, dStone],
+          [0, -ra + (hash2(rx, rz) - 0.5) * 0.14, 0],
+          { color: medallionFlagPalette[ri % medallionFlagPalette.length], receiveShadow: true },
+        );
+        addContactShadow(b, rx, rz, wStone * 0.62, dStone * 0.62, -ra);
+      }
     }
 
     // 1b. 제독 커스텀 마을 중앙 랜드마크 (#4: 분수대 / 벚꽃 정자 / 별빛 시계탑 / 모닥불 쉼터 / 황금 트로피)
@@ -6156,43 +6179,45 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
     }
 
-    // 3a. 마을 내부 자연 판석·자갈 디딤돌 패스 (정문 ↔ 마을 중앙 메달리온 ↔ 각 구역 입구, 추가 draw call 0)
-    const pathFlagPalette = isCitadelBiome || isSnowTheme
-      ? [0xd5dde5, 0xc7d1db, 0xbfc9d4]
-      : isSakuraBiome
-        ? [0xe2d3cf, 0xd4c6bf, 0xc9bdb5]
-        : [0xd5cbb8, 0xc8bfa9, 0xbeb5a3, 0xcfc4b0];
-    const laySteppingPath = (ax: number, az: number, bx: number, bz: number, startMargin: number, endMargin: number) => {
-      const dx = bx - ax;
-      const dz = bz - az;
-      const dist = Math.hypot(dx, dz);
-      const usable = dist - startMargin - endMargin;
-      if (usable < 0.55) return;
-      const steps = Math.max(2, Math.round(usable / 0.82));
-      const dirX = dx / dist;
-      const dirZ = dz / dist;
-      const latX = -dirZ;
-      const latZ = dirX;
-      for (let si = 0; si <= steps; si += 1) {
-        const dAlong = startMargin + (si / steps) * usable;
-        const jitter = ((si % 2 === 0 ? 1 : -1) * 0.16) + (hash2(ax + si, az - si) - 0.5) * 0.12;
-        const sx = ax + dirX * dAlong + latX * jitter;
-        const sz = az + dirZ * dAlong + latZ * jitter;
-        const sy = getTerrainBaseHeight(sx, sz);
-        if (sy < 0.05) continue;
-        const stoneMat = si % 3 === 0 ? matStoneDark : matStone;
-        const diam = 0.64 + hash2(sx * 2.1, sz * 1.9) * 0.26;
-        const stoneRot = hash2(sx, sz) * Math.PI;
-        b.addCylinder(stoneMat, [sx, sy + 0.022, sz], [diam, 0.042, diam * 0.84], [0, stoneRot, 0], {
-          color: pathFlagPalette[si % pathFlagPalette.length],
-          receiveShadow: true,
-        });
-        addContactShadow(b, sx, sz, diam * 0.54, diam * 0.48, stoneRot);
+    // 3a. 마을 내부 자연 판석·자갈 디딤돌 패스 (Tier 3 이하 마을만 유지; Tier 4~5 석재 타일 광장 내부 중복 디딤돌 생략)
+    if (!isHighTierStonePlaza) {
+      const pathFlagPalette = isCitadelBiome || isSnowTheme
+        ? [0xd5dde5, 0xc7d1db, 0xbfc9d4]
+        : isSakuraBiome
+          ? [0xe2d3cf, 0xd4c6bf, 0xc9bdb5]
+          : [0xd5cbb8, 0xc8bfa9, 0xbeb5a3, 0xcfc4b0];
+      const laySteppingPath = (ax: number, az: number, bx: number, bz: number, startMargin: number, endMargin: number) => {
+        const dx = bx - ax;
+        const dz = bz - az;
+        const dist = Math.hypot(dx, dz);
+        const usable = dist - startMargin - endMargin;
+        if (usable < 0.55) return;
+        const steps = Math.max(2, Math.round(usable / 0.82));
+        const dirX = dx / dist;
+        const dirZ = dz / dist;
+        const latX = -dirZ;
+        const latZ = dirX;
+        for (let si = 0; si <= steps; si += 1) {
+          const dAlong = startMargin + (si / steps) * usable;
+          const jitter = ((si % 2 === 0 ? 1 : -1) * 0.16) + (hash2(ax + si, az - si) - 0.5) * 0.12;
+          const sx = ax + dirX * dAlong + latX * jitter;
+          const sz = az + dirZ * dAlong + latZ * jitter;
+          const sy = getTerrainBaseHeight(sx, sz);
+          if (sy < 0.05) continue;
+          const stoneMat = si % 3 === 0 ? matStoneDark : matStone;
+          const diam = 0.64 + hash2(sx * 2.1, sz * 1.9) * 0.26;
+          const stoneRot = hash2(sx, sz) * Math.PI;
+          b.addCylinder(stoneMat, [sx, sy + 0.022, sz], [diam, 0.042, diam * 0.84], [0, stoneRot, 0], {
+            color: pathFlagPalette[si % pathFlagPalette.length],
+            receiveShadow: true,
+          });
+          addContactShadow(b, sx, sz, diam * 0.54, diam * 0.48, stoneRot);
+        }
+      };
+      laySteppingPath(gx, gz, v.x, v.z, 0.75, 1.35);
+      for (const district of v.districts) {
+        laySteppingPath(v.x, v.z, district.x, district.z, 1.35, Math.max(1.55, district.radius * 0.66));
       }
-    };
-    laySteppingPath(gx, gz, v.x, v.z, 0.75, 1.35);
-    for (const district of v.districts) {
-      laySteppingPath(v.x, v.z, district.x, district.z, 1.35, Math.max(1.55, district.radius * 0.66));
     }
 
     // 3b. 루틴 풍차 ((routineTotalCount ?? routineCount) > 0): 마을 입구 좌측 외곽에 미니 목조 풍차탑 + 회전 날개
@@ -6742,7 +6767,11 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
    * - 5점 횡단면(0..1)과 전체 도로 합집합 정규 거리(`aRoadEdge`)로 교차로 내부 어두운 경계 띠를 없애고,
    *   정적 가로등/모닥불 온기(`aLampWarm`)를 정점에 베이킹해 야간 가로등 아래만 은은한 호박빛이 스미게 한다.
    */
-  function buildRoadRibbonMesh(segments: readonly RoadSegment[]): Group | null {
+  function buildRoadRibbonMesh(
+    segments: readonly RoadSegment[],
+    villages: readonly WorldVillageSpec[],
+  ): Group | null {
+    const highTierPlazas = villages.filter((v) => v.overallTier >= 4);
     interface RoadPolylineCache {
       readonly halfW: number;
       readonly minX: number;
@@ -6891,7 +6920,18 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           const vz = cz + sideZ * halfW * offsetFrac;
           const vy = Math.max(0.12, getTerrainBaseHeight(vx, vz)) + yLift;
           positions.push(vx, vy, vz);
-          roadEdges.push(evalUnionRoadEdge(vx, vz));
+          let edgeVal = evalUnionRoadEdge(vx, vz);
+          // Tier 4~5 석재 광장 안쪽으로 맨흙 도로가 침범하지 않도록 외곽·정문 경계에서 부드럽게 페이드아웃
+          for (let hi = 0; hi < highTierPlazas.length; hi += 1) {
+            const hv = highTierPlazas[hi]!;
+            const dPlaza = Math.hypot(vx - hv.x, vz - hv.z);
+            if (dPlaza < hv.radius + 1.55) {
+              const fadeIntoStone = 1 - smoothstep(hv.radius - 0.15, hv.radius + 1.55, dPlaza);
+              const maskedEdge = 0.42 + fadeIntoStone * 1.02;
+              if (maskedEdge > edgeVal) edgeVal = maskedEdge;
+            }
+          }
+          roadEdges.push(edgeVal);
           lampWarms.push(evalLampWarmth(vx, vz));
         }
 
@@ -7015,8 +7055,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const v = villages[vi]!;
       const gCos = Math.cos(v.gateAngle);
       const gSin = Math.sin(v.gateAngle);
-      const gateInnerX = v.x + gCos * (v.radius - 0.15);
-      const gateInnerZ = v.z + gSin * (v.radius - 0.15);
+      const gateInnerR = v.overallTier >= 4 ? v.radius + 0.25 : v.radius - 0.15;
+      const gateInnerX = v.x + gCos * gateInnerR;
+      const gateInnerZ = v.z + gSin * gateInnerR;
       const gateOuterX = v.x + gCos * (v.radius + 2.8);
       const gateOuterZ = v.z + gSin * (v.radius + 2.8);
       const isSouth = v.z > brookProfile(v.x).centerZ + 1.5;
@@ -7194,12 +7235,24 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const shadePatch = Math.cos((vx - vz) * 0.075 + Math.sin(vx * 0.04) * 1.4) * 0.5 + 0.5;
       tmpCol.lerp(cGrassDeep, shadePatch * 0.34);
 
-      // 오솔길 & 광장 석재 바닥 블렌딩 (시냇물 수로 외부에서는 저지대 절단 없이 100% 연속 유지)
+      // 오솔길 & 광장 석재 바닥 블렌딩 (시냇물 수로 외부에서는 저지대 절단 없이 100% 연속 유지; Tier 4~5 석재 광장 내부 맨흙 배어남 억제)
       const roadInfo = minRoadDistance(vx, vz);
       if (roadInfo.dist < roadInfo.halfWidth + 1.05 && !isInBrookChannel(vx, vz, 0.25)) {
-        const rw = 1 - smoothstep(roadInfo.halfWidth * 0.62, roadInfo.halfWidth + 1.05, roadInfo.dist);
-        const isPlazaCore = Math.hypot(vx, vz + 1.6) < 5.0;
-        tmpCol.lerp(isPlazaCore ? cCobble : cPath, rw * 0.88);
+        let roadMask = 1;
+        for (let vi = 0; vi < villages.length; vi += 1) {
+          const v = villages[vi]!;
+          if (v.overallTier < 4) continue;
+          const dv = Math.hypot(vx - v.x, vz - v.z);
+          if (dv < v.radius + 1.25) {
+            const m = smoothstep(v.radius - 0.15, v.radius + 1.25, dv);
+            if (m < roadMask) roadMask = m;
+          }
+        }
+        if (roadMask > 0.004) {
+          const rw = (1 - smoothstep(roadInfo.halfWidth * 0.62, roadInfo.halfWidth + 1.05, roadInfo.dist)) * roadMask;
+          const isPlazaCore = Math.hypot(vx, vz + 1.6) < 5.0;
+          tmpCol.lerp(isPlazaCore ? cCobble : cPath, rw * 0.88);
+        }
       }
 
       // 사령관별 마을 테라스 바닥 승격 (실효 테마 + 종합 발전도 연동 · 일반 테마는 울타리 boundaryR=v.radius-0.15 안쪽으로 정합)
@@ -7217,6 +7270,23 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
               tmpCol.lerp(cSnowFloor, coreW * 0.86);
               break;
             }
+          } else if (v.overallTier >= 4 && dv < v.radius + 1.35) {
+            // Tier 4~5 석재 광장: 성벽 안쪽은 균일한 석재 기단 색조를 유지하고 바깥 잔디·길 경계만 부드럽게 블렌딩
+            const vw = 1 - smoothstep(v.radius - 0.25, v.radius + 1.25, dv);
+            if (vw > 0.004) {
+              const floorColor =
+                theme === "citadel" ? cCitadelFloor
+                  : theme === "sakura" ? cSakuraFloor
+                    : theme === "autumn" ? cAutumnFloor
+                      : cCourtyard;
+              const strength =
+                theme === "citadel" ? 0.56
+                  : theme === "autumn" ? 0.54
+                    : theme === "sakura" ? 0.52
+                      : 0.54;
+              tmpCol.lerp(floorColor, vw * strength);
+            }
+            break;
           } else if (dv < v.radius + 0.45) {
             const ang = Math.atan2(vz - v.z, vx - v.x);
             const edgeWave =
@@ -7356,12 +7426,15 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           addFenceRun(bucketBuilder, fax, faz, fbx, fbz, 4);
         }
 
-        // 길 위 3개 조약돌 디딤돌 악센트 (시골길 디테일)
+        // 길 위 3개 조약돌 디딤돌 악센트 (시골길 디테일 — Tier 4~5 석재 광장 내부·정문 석재 경계에는 놓지 않음)
         const sPt = sampleRoadPoint(seg, 0.88);
         if (!isInBrookChannel(sPt.x, sPt.z, 1.5)) {
           for (let ds = -1; ds <= 1; ds += 1) {
             const sx = sPt.x + sPt.dirX * ds * 1.05 + sPt.perpX * (ds % 2 === 0 ? 0.22 : -0.20);
             const sz = sPt.z + sPt.dirZ * ds * 1.05 + sPt.perpZ * (ds % 2 === 0 ? 0.22 : -0.20);
+            if (villages.some((v) => v.overallTier >= 4 && Math.hypot(sx - v.x, sz - v.z) < v.radius + 1.45)) {
+              continue;
+            }
             const sy = getTerrainBaseHeight(sx, sz);
             if (sy >= 0.16) {
               bucketBuilder.addCylinder(
@@ -8253,7 +8326,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     worldEpochGroup.add(bucketBuilder.build("meadow-instanced-world"));
 
     // 4a. 끊김 없는 연속 곡선 오솔길 리본 메쉬 (가로등·모닥불 앵커 수집 완료 후 정점 온기 베이킹 + 교차로 깊이 선패스)
-    const roadRibbonMesh = buildRoadRibbonMesh(roadSegments);
+    const roadRibbonMesh = buildRoadRibbonMesh(roadSegments, villages);
     if (roadRibbonMesh) {
       worldEpochGroup.add(roadRibbonMesh);
     }
