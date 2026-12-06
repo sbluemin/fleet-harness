@@ -668,7 +668,6 @@ describe("commodore fleet-memory consolidation execution policy", () => {
           summary: "status=done | decision: pnpm remains build tool",
         }],
       }),
-      tfEnabled: () => false,
       canRun: () => true,
       isIdle: () => true,
       resolveCoordinates: async () => ({ model: "sonnet" }),

@@ -395,7 +395,6 @@ function gatherConsolidationEvidence(
     readonly store: CommodoreStore;
     readonly board: () => CommodoreBoardAdapter | null;
     readonly taskforce?: MemorySearchTaskforce;
-    readonly tfEnabled: () => boolean;
   },
 ): GatheredEvidence[] {
   const gathered: GatheredEvidence[] = [];
@@ -451,7 +450,7 @@ function gatherConsolidationEvidence(
   const alias = deps.store.read(commodoreId)?.alias ?? null;
   const searchDeps = {
     store: deps.store,
-    ...(deps.tfEnabled() && deps.taskforce ? { taskforce: deps.taskforce } : {}),
+    ...(deps.taskforce ? { taskforce: deps.taskforce } : {}),
   };
   const prioritized = [
     ...candidates.filter((candidate) => candidate.inspected.stale || !refsWithEvidence.has(candidate.entry.ref)),
@@ -475,7 +474,7 @@ function gatherConsolidationEvidence(
       searched = searchCommodoreLedger(
         commodoreId,
         alias,
-        { target: deps.tfEnabled() && deps.taskforce ? "all" : "own", query, limit: 2 },
+        { target: deps.taskforce ? "all" : "own", query, limit: 2 },
         searchDeps,
       ) as typeof searched;
     } catch {
@@ -551,7 +550,6 @@ export interface CommodoreMemoryConsolidatorDeps {
   readonly isolatedAgent?: ConsoleIsolatedAgentHost;
   readonly board: () => CommodoreBoardAdapter | null;
   readonly taskforce?: MemorySearchTaskforce;
-  readonly tfEnabled: () => boolean;
   readonly canRun: (commodoreId: string) => boolean;
   readonly isIdle: (commodoreId: string) => boolean;
   readonly resolveCoordinates: (commodoreId: string) => Promise<Pick<CommodoreSessionCoordinates, "model" | "effort"> | null>;
@@ -744,7 +742,6 @@ export function createCommodoreMemoryConsolidator(deps: CommodoreMemoryConsolida
           store: deps.store,
           board: deps.board,
           ...(deps.taskforce ? { taskforce: deps.taskforce } : {}),
-          tfEnabled: deps.tfEnabled,
         });
         const { input, kept } = buildBoundedModelInput(
           {

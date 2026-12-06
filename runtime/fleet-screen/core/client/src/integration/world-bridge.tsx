@@ -12,7 +12,6 @@ import { CommodoreComposerSettings } from "../../../../features/commodore/client
 import { openCommodoreConversation } from "../../../../features/commodore/client/commodore-conversation.js";
 import type { AgentConversationProps } from "../../../../features/execution/shared/chat-renderer.js";
 import { readCommodoreList, setZoneCommodore, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
-import { openSettingsSurface } from "../../../../features/settings/client/settings-door.js";
 import { requestCommodoreCreate } from "../../../../features/commodore/client/commodore-create-modal.js";
 import {
   CommodoreDescription,
@@ -132,7 +131,6 @@ import {
   useTaskforces,
   wasTaskforceRemoved,
 } from "../../../../features/commodore/client/taskforce/state.js";
-import { getGlobalSettingsStoreState } from "../../../../features/settings/client/global-settings-store.js";
 import { useCommandBoardCounts } from "../../../../features/workspace/client/command-board/command-board-data.js";
 import { closeCommandBoard, openCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { useCommanderRows } from "../../../../features/workspace/client/commander-tab/commander-rows.js";
@@ -2667,14 +2665,6 @@ export function openCreateTaskforce(options?: {
     ...options,
     appearance: "world-light",
   });
-}
-
-export function openTaskforceSettingsInConsole(): void {
-  openSettingsSurface("experiments");
-}
-
-export function isTaskforceEnabled(): boolean {
-  return getGlobalSettingsStoreState().state?.experiments.taskforce === true;
 }
 
 export function syncSelectedCommodoreInConsole(commodoreId: string): void {

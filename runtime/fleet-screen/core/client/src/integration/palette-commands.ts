@@ -227,9 +227,7 @@ export function buildPaletteCommands(
       glyph: "theater",
     });
   }
-  if (getGlobalSettingsStoreState().state?.experiments.taskforce === true) {
-    push({ commandId: "new-taskforce", label: taskforceT(language)("taskforce.new"), aliasLabel: taskforceT(language === "ko" ? "en" : "ko")("taskforce.new"), action: { kind: "new-taskforce" }, group: "console", glyph: "taskforce-new", shortcut: "console.new-taskforce" });
-  }
+  push({ commandId: "new-taskforce", label: taskforceT(language)("taskforce.new"), aliasLabel: taskforceT(language === "ko" ? "en" : "ko")("taskforce.new"), action: { kind: "new-taskforce" }, group: "console", glyph: "taskforce-new", shortcut: "console.new-taskforce" });
   push({ commandId: "new-theater", label: t("palette.newTheater"), aliasLabel: alias("palette.newTheater"), action: { kind: "new-theater" }, group: "theater", glyph: "theater-add" });
   if (activeTheater) {
     const theaterObjectiveRecords = current.objectiveRecords.filter((objectiveRecord) => objectiveRecord.theaterId === activeTheater.id);

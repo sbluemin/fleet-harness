@@ -1069,11 +1069,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     deps.deleteTaskforceInConsole?.(taskforceId);
   }, [deps]);
 
-  const handleOpenTaskforceSettingsFromRoundtable = useCallback(() => {
-    closeRoundtable();
-    deps.openTaskforceSettings?.();
-  }, [deps]);
-
   const handleOpenWarRoomFromRoundtable = useCallback(() => {
     closeRoundtable();
     openWarRoom();
@@ -3877,7 +3872,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
   const handleOpenCoOwnerRoundtable = useCallback((sharedTheater: WorldUniqueTheaterEntry) => {
     if (!deps.openCreateTaskforce) return;
-    if (deps.isTaskforceEnabled && !deps.isTaskforceEnabled()) return;
     const tNow = getWorldT(deps.commodore.language());
     const memberIds = sharedTheater.owners.map((owner) => owner.commodoreId);
     if (memberIds.length < 2) return;
@@ -5984,11 +5978,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             taskforces={taskforces}
             actors={snapshot.actors}
             activeTaskforceId={activeRoundtableTaskforceId}
-            taskforceEnabled={deps.isTaskforceEnabled?.() ?? false}
             locale={locale}
             onOpenTaskforce={handleOpenTaskforceFromRoundtable}
             onCreateTaskforce={deps.openCreateTaskforce ? handleCreateTaskforceFromRoundtable : undefined}
-            onOpenTaskforceSettings={deps.openTaskforceSettings ? handleOpenTaskforceSettingsFromRoundtable : undefined}
             onOpenWarRoom={handleOpenWarRoomFromRoundtable}
             onClose={handleCloseRoundtable}
           />
@@ -6126,7 +6118,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onSelectDistrict={handleSelectDistrictFromInspector}
               onVisitCoOwnerDistrict={handleWarpToDistrict}
               onOpenCoOwnerRoundtable={
-                deps.openCreateTaskforce && (deps.isTaskforceEnabled?.() ?? true)
+                deps.openCreateTaskforce
                   ? handleOpenCoOwnerRoundtable
                   : undefined
               }

@@ -3,7 +3,7 @@ import { useChromeHeightProperty } from "@fleet-console/ui/react";
 
 import { commodoreSectionLabel, selectMobileCommodore, useCommodoreList } from "../../../../../features/commodore/client/commodore-list.js";
 import { openTaskforce, TaskforceStack } from "../../../../../features/commodore/client/taskforce/taskforce.js";
-import { useTaskforceExperiment, useTaskforces } from "../../../../../features/commodore/client/taskforce/state.js";
+import { useTaskforces } from "../../../../../features/commodore/client/taskforce/state.js";
 import { theaterFolderName, theaterLabelOf } from "../../../../../features/commodore/client/theater-owner.js";
 import { KeyedAvatar } from "../../../../../features/workspace/client/avatars.js";
 import { useObjectiveClusters } from "../../../../../features/workspace/client/objective-clusters.js";
@@ -34,7 +34,6 @@ function ConversationSearch({ state, onBack }: { readonly state: ConsoleState; r
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<SearchKind>("all");
   const commodores = useCommodoreList();
-  const taskforceExperiment = useTaskforceExperiment();
   const taskforces = useTaskforces();
   const conversations = useMobileConversations(state);
   const clusters = useObjectiveClusters();
@@ -58,10 +57,10 @@ function ConversationSearch({ state, onBack }: { readonly state: ConsoleState; r
     return commodore.theaters.some((theater) => theater.label.toLowerCase().includes(needle));
   }), [commodores, fallbackCommodore, kind, needle]);
 
-  const foundTaskforces = useMemo(() => (!taskforceExperiment.enabled || (kind !== "all" && kind !== "commodore")) ? [] : taskforces.filter((tf) => {
+  const foundTaskforces = useMemo(() => (kind !== "all" && kind !== "commodore") ? [] : taskforces.filter((tf) => {
     if (needle === "") return true;
     return tf.name.toLowerCase().includes(needle) || (tf.topic?.toLowerCase().includes(needle) ?? false);
-  }), [kind, needle, taskforceExperiment.enabled, taskforces]);
+  }), [kind, needle, taskforces]);
 
   const found = useMemo(() => (kind !== "all" && kind !== "conversation") ? [] : conversations
     .filter((conversation) => {

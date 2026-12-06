@@ -16,7 +16,7 @@ import type { AgentEvent, AgentInputBlock } from "../features/execution/shared/a
 import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import type { ConsoleMcpTool } from "../features/execution/shared/tools.js";
 import type { CommodoreBoardAdapter, CommodoreBoardWakeCode } from "../features/objectives/shared/commodore-board.js";
-import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
+import { DEFAULT_EXPERIMENT_SETTINGS, type ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import type { CommodoreEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 
 /**
@@ -137,7 +137,10 @@ interface StubSession {
   readonly tools: ReadonlyMap<string, ConsoleMcpTool>;
 }
 
-function runtimeHarness(extraBoardTools: readonly ConsoleMcpTool[] = []) {
+function runtimeHarness(
+  extraBoardTools: readonly ConsoleMcpTool[] = [],
+  experiments: () => ConsoleExperimentSettings = () => DEFAULT_EXPERIMENT_SETTINGS,
+) {
   const consoleDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-taskforce-runtime-"));
   dirs.push(consoleDataDir);
   const theaterRoot = path.join(consoleDataDir, "theater");
@@ -192,7 +195,7 @@ function runtimeHarness(extraBoardTools: readonly ConsoleMcpTool[] = []) {
     agent,
     theaterIds: () => [],
     cwd: (id) => (id === a || id === b ? theaterRoot : null),
-    experiments: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true, taskforce: true }),
+    experiments,
     theater: () => ({ label: "x", root: theaterRoot }),
     board: () => board,
     taskforce,
@@ -245,7 +248,8 @@ describe("taskforce runtime", () => {
   it("delivers simultaneous posts once and adds history only to a new session's first turn without self-waking", async () => {
     vi.useFakeTimers();
     try {
-      const h = runtimeHarness();
+      // 옛 설정의 taskforce: false 스냅샷이 와도 깨움·판단 블록·TF 도구는 상시 동작한다.
+      const h = runtimeHarness([], () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, taskforce: false }));
       const { a, b } = h.ids;
       const { state } = h.taskforce.create({ name: "동시 판단 TF", topic: "공유 대화", members: [a, b] });
       const taskforceId = state.id;

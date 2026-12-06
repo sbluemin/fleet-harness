@@ -252,7 +252,7 @@ it("keeps one sidebar row order for Commodores and TaskForces", async () => {
   let result: { status: number; value: any };
   const authorized = true;
   const events: CommodoreEvent[] = [];
-  let taskforceEnabled = true;
+  let experiments: { readonly read: () => ReturnType<typeof resolveExperimentSettings> } | undefined = { read: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS }) };
   const create = () => createCommodoreFeature({
     paths: { fleetDataDir: dir, consoleDataDir: dir, resolveCommodoreTheaterPath: () => null, resolveObjectiveOwner: () => null, listCommodoreTheaters: () => [], workspaceHash,
       canonicalizeTheaterPath: (cwd) => fs.realpathSync.native(cwd),
@@ -265,7 +265,7 @@ it("keeps one sidebar row order for Commodores and TaskForces", async () => {
     http: { readJsonBody: async () => body, writeJson: (_res: unknown, status: number, value: unknown) => { result = { status, value }; } } as never,
     security: { isTerminalAuthorized: () => authorized } as never,
     agent: { baseUrl: () => "http://127.0.0.1", resolveExecutablePath: async () => { throw new Error("unexpected_agent_launch"); } } as never,
-    experiments: { read: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, taskforce: taskforceEnabled }) }, models: undefined, attachments: undefined,
+    experiments, models: undefined, attachments: undefined,
   });
   let feature = create();
   const call = async (name: string, input: unknown = {}) => {
@@ -305,14 +305,16 @@ it("keeps one sidebar row order for Commodores and TaskForces", async () => {
     expect(settings.load().commodoreOrder).toEqual([stale, b, a]);
     expect((await call("commodore/list")).value.order).toEqual([b, a]);
     expect((await call("commodore/list")).value.sidebarLayout.membership).toEqual({ [a]: section });
-    // 실험을 끄면 TF 경로는 거절되지만 데이터는 남고, 다시 켜면 이어진다.
+    // 정식 기능 승격 뒤에는 옛 false 설정이나 experiments 부재에서도 TF 경로가 항상 열린다.
     const tf2 = (await call("taskforce/create", { name: "TF2", topic: "topic", members: [a, b] })).value.taskforce.id as string;
-    taskforceEnabled = false;
-    expect((await call("taskforce/list")).status).toBe(404);
-    expect((await call("taskforce/list")).value).toEqual({ error: "taskforce_unavailable" });
-    expect((await call("taskforce/read", { taskforceId: tf2 })).status).toBe(404);
-    expect((await call("taskforce/post", { taskforceId: tf2, text: "hi" })).status).toBe(404);
-    taskforceEnabled = true;
+    experiments = { read: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, taskforce: false }) };
+    await feature.dispose(); feature = create();
+    expect((await call("taskforce/list")).status).toBe(200);
+    expect((await call("taskforce/read", { taskforceId: tf2 })).status).toBe(200);
+    expect((await call("taskforce/post", { taskforceId: tf2, text: "hi" })).status).toBe(200);
+    experiments = undefined;
+    await feature.dispose(); feature = create();
+    expect((await call("taskforce/list")).status).toBe(200);
     expect((await call("taskforce/read", { taskforceId: tf2 })).status).toBe(200);
     expect((await call("taskforce/post", { taskforceId: tf2, text: "hi again" })).status).toBe(200);
   } finally { await feature.dispose(); }
@@ -2123,7 +2125,7 @@ describe("commodore fleet-memory", () => {
     expect((await search({ before: 2 })).structuredContent).toMatchObject({ error: "invalid_arguments" });
     // TF 호스트가 없으면 TF 지정 검색은 거절, all은 본인만 보고 표시한다.
     expect((await search({ target: "taskforce", taskforceId: "00000000-0000-4000-8000-000000000001" })).structuredContent).toMatchObject({ error: "taskforce_unavailable" });
-    // TF 호스트가 닫혀도(실험 OFF) all은 본인 결과를 살린다.
+    // TF 호스트가 taskforce_unavailable을 던져도 all은 본인 결과를 살린다.
     const gate = {
       append() { throw new Error("taskforce_unavailable"); },
       list() { throw new Error("taskforce_unavailable"); },

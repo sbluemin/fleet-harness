@@ -46,7 +46,7 @@ export interface ConsoleExperimentSettings {
   readonly commodore: boolean;
   readonly commodoreModel: string;
   readonly commodoreEffort: ExperimentEffort;
-  /** TaskForce — 여러 사령관의 합동 판단. 옵트인이며 기본 꺼짐이다. */
+  /** 옛 클라이언트·플러그인 응답 호환 필드. TaskForce는 상시 제공하며 옛 false 값도 true로 해석한다. */
   readonly taskforce: boolean;
   /** 목표 보드(지휘판) — 사이드바 '목표' 진입과 보드 화면. 옵트인이며 기본 꺼짐이다. */
   readonly commandBoard: boolean;
@@ -71,7 +71,7 @@ export const DEFAULT_EXPERIMENT_SETTINGS: ConsoleExperimentSettings = {
   commodore: true,
   commodoreModel: COMMODORE_DEFAULT_SELECTION.model,
   commodoreEffort: COMMODORE_DEFAULT_SELECTION.effort,
-  taskforce: false,
+  taskforce: true,
   commandBoard: false,
   theWorld: false,
 };
@@ -118,7 +118,7 @@ export function resolveExperimentSettings(value: unknown): ConsoleExperimentSett
     // 옛 설정과 응답의 필드 모양은 유지하되, 저장된 기본 좌표는 더 이상 읽지 않는다.
     commodoreModel: COMMODORE_DEFAULT_SELECTION.model,
     commodoreEffort: COMMODORE_DEFAULT_SELECTION.effort,
-    taskforce: record.taskforce === true,
+    taskforce: true,
     commandBoard: record.commandBoard === true,
     theWorld: record.theWorld === true,
   };

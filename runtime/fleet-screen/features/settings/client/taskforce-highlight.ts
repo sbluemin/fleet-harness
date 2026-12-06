@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 /**
- * 설정 › 실험의 특정 실험 기능 행(태스크포스 · 더 월드)을 가리키는 작은 신호.
+ * 설정 › 실험의 특정 실험 기능 행(더 월드)을 가리키는 작은 신호.
  *
  * 소개 카드의 링크는 카드를 닫고 설정 표면을 연 뒤 해당 행을 두 번 반짝인다.
  * 켜기는 사용자가 토글로 직접 한다. 숨은 교차 계층 조회 없이, 이 명시적 포트로만
@@ -36,15 +36,7 @@ function createRowHighlightChannel() {
   return { request, take, useHighlight };
 }
 
-const taskforceChannel = createRowHighlightChannel();
 const theWorldChannel = createRowHighlightChannel();
-
-/** 태스크포스 행을 두 번 반짝이라고 요청한다 — 설정 표면이 열리는 앞뒤 어디서든 부를 수 있다. */
-export const requestTaskforceRowHighlight = taskforceChannel.request;
-/** 대기 중인 태스크포스 요청을 꺼내 쓴다 — 같은 토큰을 두 번 쓰지 않으므로 0을 돌려주며 지운다. */
-export const takeTaskforceRowHighlight = taskforceChannel.take;
-/** 실험 섹션의 태스크포스 행이 읽는 요청 토큰 — 0이 아니면 반짝일 차례다. */
-export const useTaskforceRowHighlight = taskforceChannel.useHighlight;
 
 /** 더 월드 행을 두 번 반짝이라고 요청한다 — 설정 표면이 열리는 앞뒤 어디서든 부를 수 있다. */
 export const requestTheWorldRowHighlight = theWorldChannel.request;

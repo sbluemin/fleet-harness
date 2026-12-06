@@ -62,7 +62,6 @@ import { useCommodoreList } from "../../../commodore/client/commodore-list.js";
 import { ConsoleGlyph } from "../../../remote-access/client/console-section.js";
 import { consoleSectionManageable, useConsoleSections } from "../../../remote-access/client/console-sections.js";
 import { ConsoleManageIcon } from "../sidebar/sidebar-menu-icons.js";
-import { useTaskforceExperiment } from "../../../commodore/client/taskforce/state.js";
 import { theaterLabelOf as theaterLabelFromOwner } from "../../../commodore/client/theater-owner.js";
 import { ConversationWorkbench } from "./workbench/conversation-workbench.js";
 import type { WorkbenchTile } from "@fleet-console/protocol/features/workspace/shared/conversation-workbench";
@@ -118,14 +117,11 @@ const PlusGlyph = () => (
 
 /**
  * 사이드바 맨 위 줄 오른쪽 — 찾기(⌘K)와 만들기 메뉴. 「+」에서 새 사령관과 새 TaskForce를 고른다.
- * TF 실험이 꺼져 있으면 메뉴 없이 바로 사령관 만들기로 간다(TF 도입 전 동작).
- * Desktop 셸이 콘솔 추가를 받을 때는 TF가 꺼져 있어도 메뉴로 열고, 맨 아래에 구분선과 콘솔 추가를 둔다.
- * 브라우저로 연 Console은 콘솔 추가가 없으므로 지금과 같다. 좁은 열에는 +가 없다.
+ * Desktop 셸이 콘솔 추가를 받을 때는 맨 아래에 구분선과 콘솔 추가를 둔다. 좁은 열에는 +가 없다.
  * 새 Theater는 새 세션 화면의 「Theater 추가…」와 팔레트(⌘K)에 있다.
  */
 export function ConversationSideBarActions() {
   const t = useT();
-  const { enabled } = useTaskforceExperiment();
   const compact = useSideBarState().compact;
   // 목록 쪽 훅이 상태를 묻는다. 여기서는 능력만 읽어 주기를 겹치지 않는다.
   const consoles = useConsoleSections({ refresh: false });
@@ -135,7 +131,6 @@ export function ConversationSideBarActions() {
   // 좁은 열은 아바타 열만 남기되, 플릿 브라우저 버튼 하나는 유지한다 — 여는 문이 화면이 붐빌 때 사라지면
   // 그 가치(늘 같은 자리)가 가장 필요한 순간에 없어진다. 찾기(⌘K)와 만들기는 팔레트·단축키로 닿는다.
   if (compact) return <span className="conversation-side-actions is-compact"><SideBarBrowserButton /></span>;
-  const menu = enabled || canAddServer || consoles.capable;
   // 콘솔이 둘 이상이면 지금 콘솔에 머리글이 없다. 관리·이름 바꾸기가 가능할 때만 메뉴에 둔다.
   const active = consoles.capable && consoles.entries.length > 1 ? consoles.active : null;
   const canManage = active !== null && consoleSectionManageable(active);
@@ -154,7 +149,7 @@ export function ConversationSideBarActions() {
       <button type="button" className="conversation-round" onClick={toggleObjectiveSearch} aria-label={t("conversation.side.search")} title={t("conversation.side.search")}>
         <SearchGlyph />
       </button>
-      {menu ? <TaskforceCreateMenu taskforce={enabled} extraCount={trailing} extra={canAddServer ? (close) => (
+      <TaskforceCreateMenu extraCount={trailing} extra={canAddServer ? (close) => (
         <button type="button" role="menuitem" className="theater-menu-item" onClick={() => { close(); openAddServerModal(); }}>
           <span className="theater-menu-check" aria-hidden="true"><ConsoleGlyph remote /></span>
           <span className="theater-menu-label">{t("chrome.hosts.add")}</span>
@@ -168,7 +163,7 @@ export function ConversationSideBarActions() {
           <span className="theater-menu-check" aria-hidden="true"><ConsoleManageIcon /></span>
           <span className="theater-menu-label">{t("chrome.consoles.manageThis")}</span>
         </button> : null}
-      </> : undefined}><PlusGlyph /></TaskforceCreateMenu> : <button type="button" className="conversation-round" onClick={() => requestCommodoreCreate()} aria-label={t("sidebar.commodore.createTitle")} title={t("sidebar.commodore.createTitle")}><PlusGlyph /></button>}
+      </> : undefined}><PlusGlyph /></TaskforceCreateMenu>
     </span>
   );
 }

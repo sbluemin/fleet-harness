@@ -48,8 +48,8 @@ export interface FeatureCard {
 export const FEATURE_CARDS: readonly FeatureCard[] = [
   {
     seenKey: TASKFORCE_INTRO_SEEN_KEY,
-    // 이미 실험 기능을 켠 사람에게는 소개할 것이 없다.
-    autoShow: (settings) => settings.experiments.taskforce !== true,
+    // 정식 기능이므로 아직 안 본 사용자에게 보여 준다.
+    autoShow: () => true,
     Content: TaskforceIntroCard,
     Link: TaskforceIntroLink,
   },

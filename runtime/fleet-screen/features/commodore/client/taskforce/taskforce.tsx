@@ -39,7 +39,7 @@ import { MobileContextRail } from "../../../workspace/client/conversation/contex
 import { taskforceT } from "./i18n.js";
 import { MemberPicker, type MemberPickerCandidate } from "./member-picker.js";
 import { TaskforceChainLimitRow } from "./chain-limit.js";
-import { loadTaskforce, loadTaskforceActions, mutateTaskforce, readTaskforce, readTaskforceExperiment, readTaskforces, subscribeTaskforces, useTaskforce, useTaskforceExperiment, useTaskforces, wasTaskforceRemoved } from "./state.js";
+import { loadTaskforce, loadTaskforceActions, mutateTaskforce, readTaskforce, readTaskforces, subscribeTaskforces, useTaskforce, useTaskforces, wasTaskforceRemoved } from "./state.js";
 import { useCommodoreSpeakerSection } from "../sidebar-sections.js";
 import "./taskforce.css";
 
@@ -83,9 +83,6 @@ export function connectTaskforceConversation(port: ClientConversationCapability 
 export function requestTaskforceCreate(
   preselectedOrOptions?: string | TaskforceCreateRequestOptions,
 ): void {
-  // 실험이 꺼져 있으면 만들지 않는다 — 보이는 입구는 숨고, 남은 요청 경로는 여기서 막힌다.
-  const experiment = readTaskforceExperiment();
-  if (experiment.known && !experiment.enabled) return;
   if (typeof preselectedOrOptions === "string") {
     createRequest = { preselected: preselectedOrOptions };
   } else if (preselectedOrOptions) {
@@ -296,7 +293,6 @@ export function TaskforceHost() {
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
   const rows = useTaskforces();
   const selection = useConversationSurface();
-  const experiment = useTaskforceExperiment();
   // 모바일 화면이 열려 있는 채로 모바일 단계를 벗어나면 같은 TaskForce 의 데스크톱 대화로 넘어간다 — 그 폭의 레일과 컨텍스트 단추가 서는 자리다.
   // 데스크톱 대화를 세울 수 없으면(open 이 거절) 모바일 화면이 그대로 남는다.
   const viewMode = useViewMode().effective;
@@ -313,16 +309,6 @@ export function TaskforceHost() {
     if (selection?.surfaceId === SURFACE && wasTaskforceRemoved(idOf(selection.params))) conversation?.close(SURFACE);
     if (mobile && wasTaskforceRemoved(mobile)) releaseMobileTaskforce();
   }, [rows, selection, mobile]);
-  // 실험이 꺼지면 열려 있던 TF 대화·화면을 닫는다. 저장된 TF와 읽음 커서는 그대로 둔다.
-  useEffect(() => {
-    if (!experiment.known || experiment.enabled) return;
-    createRequest = null;
-    deleteRequest = null;
-    if (selection?.surfaceId === SURFACE) conversation?.close(SURFACE);
-    if (mobileId !== null || getMobileDestination().kind === "taskforce") releaseMobileTaskforce();
-    else emit();
-  }, [experiment.known, experiment.enabled, selection]);
-  if (!experiment.enabled && experiment.known) return null;
   return <>{request ? <TaskforceCreateDialog {...request} onClose={() => { createRequest = null; emit(); }} /> : null}{deleting ? <DeleteDialog key={deleting} id={deleting} language={language} onClose={() => { deleteRequest = null; emit(); }} /> : null}{mobile ? <TaskforceMobileScreen id={mobile} language={language} onClose={() => releaseMobileTaskforce()} /> : null}</>;
 }
 
@@ -617,8 +603,7 @@ export const taskforceConversationSurface: ConversationSurfaceDescriptor = {
   mark: () => <CurrentStack />,
   subscribe: (listener) => { const off = subscribeTaskforces(listener); const offList = subscribeCommodoreList(listener); return () => { off(); offList(); }; },
   rename: (ctx) => (name) => { void mutateTaskforce("update", { taskforceId: idOf(ctx.params), name: name.slice(0, MAX_TASKFORCE_NAME) }).catch(() => {}); },
-  // 실험이 꺼져 있으면 대화 본문을 세우지 않는다 — 열려 있던 대화는 TaskforceHost가 닫는다.
-  render: (ctx) => { const experiment = readTaskforceExperiment(); if (experiment.known && !experiment.enabled) return null; return <TaskforceBody key={idOf(ctx.params)} id={idOf(ctx.params)} language={ctx.language} />; },
+  render: (ctx) => <TaskforceBody key={idOf(ctx.params)} id={idOf(ctx.params)} language={ctx.language} />,
   // 플릿 브라우저의 주석·스크린샷은 이 TF의 공용 입력창에 붙는다 — 사령관 대화와 같은 수신함 길이다.
   sessionBrowser: (ctx) => {
     const taskforceId = idOf(ctx.params);

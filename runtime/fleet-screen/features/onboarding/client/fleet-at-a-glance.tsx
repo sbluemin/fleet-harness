@@ -253,7 +253,6 @@ function drawTaskforce(k: GlanceKit, c: GlancePalette, t: number, reduced: boole
     k.text(names[i] ?? "", x, y + 20, { size: 11, color: c.ink2, a });
   });
   k.text(L.note ?? "", cx, 284, { color: c.ink2, size: 11, weight: 500, a: atTime(t, 3) });
-  k.tag(L.lab ?? "", 590, 22, { size: 10.5, color: c.ink2, a: atTime(t, 0.4) });
 }
 
 function drawContextLens(k: GlanceKit, c: GlancePalette, t: number, _reduced: boolean, L: GlanceLabels): void {

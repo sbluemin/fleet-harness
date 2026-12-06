@@ -2,9 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { ExperimentalBadge, SettingsCard, SettingsRow, SettingsToggle } from "./preferences-context.js";
 import {
-  takeTaskforceRowHighlight,
   takeTheWorldRowHighlight,
-  useTaskforceRowHighlight,
   useTheWorldRowHighlight,
 } from "./taskforce-highlight.js";
 import type { ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
@@ -115,7 +113,6 @@ function DesktopExperiments({ state, saving }: { readonly state: GlobalSettingsS
   const homeConnectionId = slots?.connections.home?.id ?? null;
   const isHomeServer = homeConnectionId === null || activeServer === null || activeServer.id === homeConnectionId;
   const save = (next: ConsoleExperimentSettings) => void setGlobalSettingsField("experiments", next);
-  const taskforceTarget = useExperimentRowFlash(useTaskforceRowHighlight, takeTaskforceRowHighlight);
   const theWorldTarget = useExperimentRowFlash(useTheWorldRowHighlight, takeTheWorldRowHighlight);
 
   return (
@@ -126,24 +123,6 @@ function DesktopExperiments({ state, saving }: { readonly state: GlobalSettingsS
         <ExperimentalBadge>{t("common.experimental")}</ExperimentalBadge>
       </h3>
       <ComputerUseRow enabled={experiments.computerUse} saving={saving} onChange={(computerUse) => save({ ...experiments, computerUse })} remotePreview={experiments.computerUseRemotePreview} onRemotePreviewChange={(computerUseRemotePreview) => save({ ...experiments, computerUseRemotePreview })} />
-      {/* 컴퓨터 사용 행과 같은 틀 — 제목 옆 「?」에 설명을 두고 오른쪽에 토글을 둔다. */}
-      <div className={`global-settings-row experiments-row${taskforceTarget ? " is-taskforce-target" : ""}`}>
-        <div className="global-settings-row-text">
-          <p className="global-settings-resp-title">
-            {t("settings.taskforce.title")}
-            <SettingsHelp title={t("settings.taskforce.title")}><p>{t("settings.taskforce.help")}</p></SettingsHelp>
-          </p>
-        </div>
-        <div className="experiments-row-controls">
-          <SettingsToggle
-            checked={experiments.taskforce}
-            busy={saving}
-            disabled={saving || !experiments.commodore}
-            ariaLabel={t("settings.taskforce.title")}
-            onChange={(next) => save({ ...experiments, taskforce: next })}
-          />
-        </div>
-      </div>
       <div className="global-settings-row experiments-row">
         <div className="global-settings-row-text">
           <p className="global-settings-resp-title">
@@ -161,7 +140,7 @@ function DesktopExperiments({ state, saving }: { readonly state: GlobalSettingsS
           />
         </div>
       </div>
-      <div className={`global-settings-row experiments-row${theWorldTarget ? " is-taskforce-target" : ""}`}>
+      <div className={`global-settings-row experiments-row${theWorldTarget ? " is-experiment-target" : ""}`}>
         <div className="global-settings-row-text">
           <p className="global-settings-resp-title">
             {t("settings.theWorld.title")}
@@ -204,15 +183,6 @@ function MobileExperiments({ state, saving }: { readonly state: GlobalSettingsSt
     <>
     <SettingsCard title={<>{t("settings.experiments.aiCard")}<ExperimentalBadge>{t("common.experimental")}</ExperimentalBadge></>}>
       <ComputerUseRow mobile enabled={experiments.computerUse} saving={saving} onChange={(computerUse) => saveExperiments({ ...experiments, computerUse })} remotePreview={experiments.computerUseRemotePreview} onRemotePreviewChange={(computerUseRemotePreview) => saveExperiments({ ...experiments, computerUseRemotePreview })} />
-      <SettingsRow label={t("settings.taskforce.title")} hint={t("settings.taskforce.help")} icon={<MobileIcon name="layout" />} disabled={!experiments.commodore}>
-        <SettingsToggle
-          checked={experiments.taskforce}
-          busy={saving}
-          disabled={saving || !experiments.commodore}
-          ariaLabel={t("settings.taskforce.title")}
-          onChange={(next) => saveExperiments({ ...experiments, taskforce: next })}
-        />
-      </SettingsRow>
       <SettingsRow label={t("settings.commandBoard.title")} hint={t("settings.commandBoard.help")} icon={<MobileIcon name="layout" />}>
         <SettingsToggle
           checked={experiments.commandBoard}

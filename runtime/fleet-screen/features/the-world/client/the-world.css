@@ -13663,17 +13663,6 @@ html[data-window-drag="true"] .the-world-root :is(
   max-width: 340px;
 }
 
-.the-world-roundtable-empty-hint {
-  margin: 4px 0 0;
-  padding: 4px 10px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklch, var(--mongle-amber) 14%, oklch(16% 0.015 255));
-  border: 1px solid color-mix(in oklch, var(--mongle-amber) 34%, transparent);
-  font-family: var(--font-ui);
-  font-size: var(--t-2xs);
-  color: oklch(93% 0.01 85);
-}
-
 .the-world-roundtable-actions {
   display: flex;
   align-items: center;
@@ -21020,8 +21009,7 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-hud-ink);
 }
 
-.the-world-root .the-world-roundtable-badge.is-judging,
-.the-world-root .the-world-roundtable-empty-hint {
+.the-world-root .the-world-roundtable-badge.is-judging {
   background: color-mix(in oklch, var(--mongle-amber) 16%, var(--world-read-card));
   border-color: color-mix(in oklch, var(--mongle-amber) 48%, transparent);
   color: var(--world-ink-amber);

@@ -165,8 +165,6 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
         deleteTaskforceInConsole: bridge.deleteTaskforceInConsole,
         openTaskforceInConsole: bridge.openTaskforceInConsole,
         openCreateTaskforce: bridge.openCreateTaskforce,
-        openTaskforceSettings: bridge.openTaskforceSettingsInConsole,
-        isTaskforceEnabled: bridge.isTaskforceEnabled,
         syncSelectedCommodoreInConsole: bridge.syncSelectedCommodoreInConsole,
         useWorldCommandBoardCounts: bridge.useWorldCommandBoardCounts,
         openCommandBoardInConsole: bridge.openCommandBoardInConsole,

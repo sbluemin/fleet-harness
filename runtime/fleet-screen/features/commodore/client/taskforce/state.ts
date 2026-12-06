@@ -25,11 +25,6 @@ type Snapshot = {
 const EMPTY: Snapshot = { entries: [], judging: [], judgingAt: -1, hasMore: false, loaded: false, error: false, actionEntries: [], actionsLoaded: false, actionsLoading: false, actionsError: false };
 type ReadResult = TaskforceLedgerPage & { readonly taskforce: TaskforceState; readonly judging: TaskforceJudgingStatus };
 
-// useSyncExternalStore 스냅숏은 같은 상태에 같은 객체여야 한다 — 매번 새 객체를 내면 렌더가 끝없이 되풀이된다.
-const EXPERIMENT_UNKNOWN = { known: false, enabled: false } as const;
-const EXPERIMENT_OFF = { known: true, enabled: false } as const;
-const EXPERIMENT_ON = { known: true, enabled: true } as const;
-
 interface TaskforcesBucket {
   readonly snapshots: Map<string, Snapshot>;
   readonly removed: Set<string>;
@@ -37,10 +32,6 @@ interface TaskforcesBucket {
   version: number;
   refreshFlight: Promise<void> | null;
   readonly flights: Map<string, Promise<void>>;
-  /** TF 실험 — 사령관 실험 위에서 돌아가는 옵트인이다. 읽기 전에는 꺼져 있는 것으로 다룬다. */
-  taskforceEnabledSnapshot: boolean;
-  taskforceExperimentsKnown: boolean;
-  retryTimer: ReturnType<typeof setTimeout> | null;
   readonly listeners: Set<() => void>;
   disposed: boolean;
 }
@@ -53,9 +44,6 @@ function createTaskforcesBucket(): TaskforcesBucket {
     version: 0,
     refreshFlight: null,
     flights: new Map(),
-    taskforceEnabledSnapshot: false,
-    taskforceExperimentsKnown: false,
-    retryTimer: null,
     listeners: new Set(),
     disposed: false,
   };
@@ -63,17 +51,11 @@ function createTaskforcesBucket(): TaskforcesBucket {
 
 function disposeTaskforcesBucket(bucket: TaskforcesBucket): void {
   bucket.disposed = true;
-  if (bucket.retryTimer !== null) {
-    clearTimeout(bucket.retryTimer);
-    bucket.retryTimer = null;
-  }
   bucket.refreshFlight = null;
   bucket.flights.clear();
   bucket.snapshots.clear();
   bucket.removed.clear();
   bucket.summaries = [];
-  bucket.taskforceEnabledSnapshot = false;
-  bucket.taskforceExperimentsKnown = false;
   bucket.listeners.clear();
 }
 
@@ -131,11 +113,7 @@ function emitBucket(bucket: TaskforcesBucket, server: ServerStore | null): void 
  */
 export function notifyTaskforcesActiveServerChanged(): void {
   lastNotifiedServer = getActiveServer();
-  const { bucket } = resolveBucket();
-  if (!bucket.disposed && installedDeps) {
-    bucket.taskforceEnabledSnapshot = installedDeps.experiments.read()?.taskforce === true;
-    bucket.taskforceExperimentsKnown = (installedDeps.experiments.read() ?? null) !== null;
-  }
+  resolveBucket();
   for (const listener of [...activeListeners]) listener();
 }
 
@@ -154,20 +132,6 @@ function readBucketTaskforce(bucket: TaskforcesBucket, id: string): Snapshot {
   return bucket.snapshots.get(id) ?? EMPTY;
 }
 
-function readBucketExperiment(bucket: TaskforcesBucket): { readonly known: boolean; readonly enabled: boolean } {
-  return !bucket.taskforceExperimentsKnown ? EXPERIMENT_UNKNOWN : bucket.taskforceEnabledSnapshot ? EXPERIMENT_ON : EXPERIMENT_OFF;
-}
-
-export function readTaskforceExperiment(): { readonly known: boolean; readonly enabled: boolean } {
-  return readBucketExperiment(resolveBucket().bucket);
-}
-/** TF가 켜져 있는가 — 꺼져 있으면 사이드바 행·만들기 입구가 숨고 판단이 멈춘다. */
-export function useTaskforceExperiment(): { readonly known: boolean; readonly enabled: boolean } {
-  const contextServer = useOptionalActiveServerStore();
-  const subscribe = useCallback((listener: () => void) => subscribeServerBucket(contextServer, listener), [contextServer]);
-  const getSnapshot = useCallback(() => readBucketExperiment(resolveBucket(contextServer ?? undefined).bucket), [contextServer]);
-  return useSyncExternalStore(subscribe, getSnapshot, () => EXPERIMENT_UNKNOWN);
-}
 export const subscribeTaskforces = (listener: () => void): (() => void) => {
   ensureConsoleSwitchWatcher();
   activeListeners.add(listener);
@@ -338,37 +302,8 @@ export async function mutateTaskforce(route: Exclude<keyof typeof TASKFORCE_ROUT
 export function installTaskforces(next: CommodoreClientDeps): () => void {
   installedDeps = next;
   const initial = resolveBucket();
-  const readEnabled = () => next.experiments.read()?.taskforce === true;
-  const readKnown = () => (next.experiments.read() ?? null) !== null;
-  initial.bucket.taskforceEnabledSnapshot = readEnabled();
-  initial.bucket.taskforceExperimentsKnown = readKnown();
   emitBucket(initial.bucket, initial.server);
   void refreshTaskforces(initial.server).catch(() => {});
-  const offExperiments = next.experiments.subscribe(() => {
-    if (installedDeps !== next) return;
-    const { bucket, server } = resolveBucket();
-    if (bucket.disposed) return;
-    const enabled = readEnabled();
-    const known = readKnown();
-    if (enabled === bucket.taskforceEnabledSnapshot && known === bucket.taskforceExperimentsKnown) return;
-    const was = bucket.taskforceEnabledSnapshot;
-    bucket.taskforceEnabledSnapshot = enabled;
-    bucket.taskforceExperimentsKnown = known;
-    emitBucket(bucket, server);
-    // 다시 켜면 저장된 TF가 그대로 이어진다 — 목록을 다시 읽는다. 설정 저장이 서버에 닿기 전에 읽으면
-    // 아직 꺼진 것으로 거절되므로, 켜져 있는 동안은 몇 번 간격을 두고 다시 읽는다.
-    if (!was && enabled && (server === null || server.connection.status.get() === "open")) {
-      const retry = (attempt: number) => void refreshTaskforces(server).catch(() => {
-        if (!bucket.disposed && installedDeps === next && bucket.taskforceEnabledSnapshot && (server === null || getActiveServer() === server) && attempt < 5) {
-          bucket.retryTimer = setTimeout(() => {
-            bucket.retryTimer = null;
-            retry(attempt + 1);
-          }, 300 * (attempt + 1));
-        }
-      });
-      retry(0);
-    }
-  });
   const off = next.consoleEvents.subscribe("commodore", (payload) => {
     if (installedDeps !== next) return;
     const { bucket, server } = resolveBucket();
@@ -396,12 +331,7 @@ export function installTaskforces(next: CommodoreClientDeps): () => void {
   return () => {
     off();
     offReconnect?.();
-    offExperiments();
     const { bucket } = resolveBucket();
-    if (bucket.retryTimer !== null) {
-      clearTimeout(bucket.retryTimer);
-      bucket.retryTimer = null;
-    }
     if (installedDeps === next) {
       installedDeps = null;
       bucket.flights.clear();

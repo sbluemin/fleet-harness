@@ -3,7 +3,7 @@ import { useChromeHeightProperty } from "@fleet-console/ui/react";
 
 import { commodoreListLoaded, commodoreSectionLabel, useCommodoreList, useSidebarOrder } from "../../../../../features/commodore/client/commodore-list.js";
 import { openTaskforce, TaskforceStack } from "../../../../../features/commodore/client/taskforce/taskforce.js";
-import { useTaskforceExperiment, useTaskforces } from "../../../../../features/commodore/client/taskforce/state.js";
+import { useTaskforces } from "../../../../../features/commodore/client/taskforce/state.js";
 import type { TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { commodoreSidebarBuckets, useCommodoreSidebarCommands } from "../../../../../features/commodore/client/sidebar-sections.js";
@@ -107,7 +107,6 @@ export function MobileHome({ state }: { readonly state: ConsoleState }) {
   const updateReady = useMobileUpdateReady();
   const commodores = useCommodoreList();
   const sections = useCommodoreSidebarCommands();
-  const taskforceExperiment = useTaskforceExperiment();
   const allTaskforces = useTaskforces();
   const order = useSidebarOrder();
   const clusters = useObjectiveClusters();
@@ -134,14 +133,14 @@ export function MobileHome({ state }: { readonly state: ConsoleState }) {
     }
     return map;
   }, [clusters, state]);
-  // 사령관과 TF는 데스크톱 사이드바처럼 한 목록이다 — 서버가 내린 전체 순서로 섞고, 순위에 없는 행은 뒤에 붙는다. 실험이 꺼져 있으면 TF 행을 그리지 않는다.
+  // 사령관과 TF는 데스크톱 사이드바처럼 한 목록이다 — 서버가 내린 전체 순서로 섞고, 순위에 없는 행은 뒤에 붙는다.
   const faces = useMemo((): readonly HomeFace[] => {
     const rank = (id: string) => { const index = order.indexOf(id); return index === -1 ? order.length : index; };
     return [
       ...commodores.map((commodore): HomeFace => ({ kind: "commodore", id: commodore.commodoreId, commodore })),
-      ...(taskforceExperiment.enabled ? allTaskforces : []).map((taskforce): HomeFace => ({ kind: "taskforce", id: taskforce.id, taskforce })),
+      ...allTaskforces.map((taskforce): HomeFace => ({ kind: "taskforce", id: taskforce.id, taskforce })),
     ].sort((left, right) => rank(left.id) - rank(right.id));
-  }, [commodores, allTaskforces, taskforceExperiment.enabled, order]);
+  }, [commodores, allTaskforces, order]);
   const buckets = commodoreSidebarBuckets(sections.layout, faces, (face) => face.id);
   const time = useConversationTime();
   // 사령관 얼굴은 몽글 아바타다 — 아직 모습이 없는 키를 한 번 묶음째 뽑아 저장한다.
