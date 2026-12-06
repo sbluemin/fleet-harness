@@ -33,13 +33,11 @@ import { loadModelRoster, readModelRoster } from "../features/ai-gateway/client/
 import { drainComposerInbox, pushComposerInbox } from "../features/execution/client/agent/chat/composer-inbox.js";
 import { demandGroupTimeline, installGroupTimeline, resetGroupTimelineStore, useGroupTimeline } from "../features/execution/client/agent/chat/group-timeline-store.js";
 import { frameCommanderLedger, isCommanderLedgerChosen, setCommanderLedger } from "../features/execution/client/agent/chat/group/commander-ledger.js";
-import "../features/execution/client/agent/chat/group/conversation-view.js";
 import { fillGroupComposerDraft, getGroupComposerDraft, readGroupComposerDraftText } from "../features/execution/client/agent/chat/group/group-composer.js";
 import { agentExecution } from "../features/execution/client/agent/index.js";
 import { useAttachmentUpload } from "../features/objectives/client/attachments.js";
 import { GroupConversation, type ConversationLogSnapshot } from "../features/execution/client/agent/chat/group/group-conversation.js";
 import { ConversationCommodoreContext } from "../features/execution/client/agent/chat/group/speaker-mark.js";
-import { markLedgerSplitPane } from "../features/execution/client/agent/chat/group/ledger-split-panes.js";
 import { getObjectiveReveal, recordObjectiveReveal } from "../features/execution/client/agent/experiments-api.js";
 import { getAgentState, getSessionStep, hydrateSessions, selectSession } from "../features/execution/client/agent/store.js";
 import { approvalItems, approvalOpen, installApprovals, openApprovalList } from "../features/execution/client/approval/store.js";
@@ -131,7 +129,6 @@ import { openTheaterInbox, readTheaterInbox } from "../features/workspace/client
 const EXPECTED_FEATURE_A_RESET_KEYS = [
   "ai-gateway:model-roster",
   "execution:group-timeline",
-  "execution:ledger-split-panes",
   "execution:objective-reveals",
   "objectives:result-window",
   "objectives:shared-folder-count",
@@ -149,7 +146,6 @@ const PROMOTED_RETAINED_KEYS = [
   "execution:approvals",
   "execution:commander-ledger",
   "execution:composer-inbox",
-  "execution:conversation-view",
   "execution:group-drafts",
   "execution:marks",
   "execution:standalone-cli",
@@ -241,7 +237,6 @@ describe("feature-a store isolation across server switches (Batch 0)", () => {
     setObjectiveStatusDetail("obj-shared", "Alpha working");
     setCommanderLedger("obj-shared", true);
     const unframeLedger = frameCommanderLedger("obj-shared");
-    const unmarkSplit = markLedgerSplitPane("obj-shared", { kind: "member", name: "Alpha", objectiveId: "obj-shared" });
     recordObjectiveReveal({ objectiveId: "obj-shared", reason: "alpha-signal", at: 100 });
     demandGroupTimeline("obj-shared");
     await toggleStandaloneCli({ commodoreId: "c-a", theaterId: "t-a" });
@@ -358,7 +353,6 @@ describe("feature-a store isolation across server switches (Batch 0)", () => {
 
     // Clean up local test handles
     unframeLedger();
-    unmarkSplit();
     disconnectToolbarSetting();
     disposeBodyRenderer();
     resetGroupTimelineStore();

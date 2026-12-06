@@ -18,10 +18,6 @@
   padding-right: max(84px, clamp(var(--space-4), 4cqi, 48px));
 }
 
-:root:not([data-view-mode="mobile"]) .group-ledger-split .commander-flow-log {
-  padding-right: clamp(var(--space-4), 4cqi, 48px);
-}
-
 .commander-flow-column {
   gap: var(--space-5);
 }

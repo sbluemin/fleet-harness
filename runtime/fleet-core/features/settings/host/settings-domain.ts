@@ -39,9 +39,6 @@ export type UiFontSettings =
   | { readonly source: "builtin"; readonly id: ConsoleUiFontId; readonly size: number }
   | { readonly source: "system"; readonly familyName: string; readonly size: number };
 
-/** 그룹 대화의 가운데 칸 화면 — 그룹채팅이나 원장 분할. */
-export type ConversationViewMode = "chat" | "ledger";
-
 export const REMOTE_AUTO_PORT_MIN = 49152;
 export const REMOTE_AUTO_PORT_MAX = 65535;
 export const REMOTE_AUTO_PORT_ATTEMPTS = 12;
@@ -105,11 +102,6 @@ export interface ConsoleGeneralSettings {
    * 한 번 펼친 사람만 그 상태를 이어 받는다. 사령관 대화와 목표 그룹 대화가 이 값 하나를 함께 쓴다.
    */
   readonly commodoreComposerChipsExpanded?: boolean;
-  /**
-   * 그룹 대화(지휘관·구성원)의 가운데 칸 화면 — 그룹채팅(`chat`)이냐 원장 분할(`ledger`)이냐. 모든 지휘관에 공통이다.
-   * 부재는 한 번도 저장된 적 없음(그룹채팅)이다. Console 포트가 재시작마다 바뀔 수 있어 localStorage 캐시를 두지 않는다.
-   */
-  readonly conversationView?: ConversationViewMode;
   /** 창이 비포커스일 때만 같은 저프레임 모드를 쓴다. 부재는 기본 켜짐이다. */
   readonly lowerUnfocusedFrameRate?: boolean;
   /** TaskForce 사령관 말풍선 테두리를 이름 색으로 그릴지. 부재는 기본 꺼짐(중립 테두리)이다. */
@@ -375,7 +367,6 @@ function readConsoleGeneralSettings(value: unknown): ConsoleGeneralSettings | nu
   const calmAvatars = typeof value.calmAvatars === "boolean" ? value.calmAvatars : undefined;
   const avatarFuzz = sanitizeAvatarFuzz(value.avatarFuzz);
   const commodoreComposerChipsExpanded = typeof value.commodoreComposerChipsExpanded === "boolean" ? value.commodoreComposerChipsExpanded : undefined;
-  const conversationView = readConversationViewMode(value.conversationView);
   const lowerUnfocusedFrameRate = typeof value.lowerUnfocusedFrameRate === "boolean" ? value.lowerUnfocusedFrameRate : undefined;
   const taskforceBubbleColor = typeof value.taskforceBubbleColor === "boolean" ? value.taskforceBubbleColor : undefined;
   const experiments = value.experiments !== undefined ? resolveExperimentSettings(value.experiments) : undefined;
@@ -396,7 +387,6 @@ function readConsoleGeneralSettings(value: unknown): ConsoleGeneralSettings | nu
     ...(calmAvatars !== undefined ? { calmAvatars } : {}),
     ...(avatarFuzz !== undefined ? { avatarFuzz } : {}),
     ...(commodoreComposerChipsExpanded !== undefined ? { commodoreComposerChipsExpanded } : {}),
-    ...(conversationView !== undefined ? { conversationView } : {}),
     ...(lowerUnfocusedFrameRate !== undefined ? { lowerUnfocusedFrameRate } : {}),
     ...(taskforceBubbleColor !== undefined ? { taskforceBubbleColor } : {}),
     ...(uiFont !== undefined ? { uiFont } : {}),
@@ -405,10 +395,6 @@ function readConsoleGeneralSettings(value: unknown): ConsoleGeneralSettings | nu
     ...(shortcuts !== undefined ? { shortcuts } : {}),
     ...(archiveRetentionDays !== undefined ? { archiveRetentionDays } : {}),
   };
-}
-
-function readConversationViewMode(value: unknown): ConversationViewMode | undefined {
-  return value === "chat" || value === "ledger" ? value : undefined;
 }
 
 /**
@@ -538,7 +524,6 @@ interface GlobalSettingsBody {
   readonly lightMotion?: unknown;
   readonly avatarFuzz?: unknown;
   readonly commodoreComposerChipsExpanded?: unknown;
-  readonly conversationView?: unknown;
   readonly lowerUnfocusedFrameRate?: unknown;
   readonly taskforceBubbleColor?: unknown;
   readonly uiFont?: unknown;
@@ -680,11 +665,6 @@ async function mutateGlobalSettings(
     deps.writeJson(res, 400, { error: "invalid_commodore_composer_chips_expanded" });
     return;
   }
-  const conversationView = body.conversationView === undefined ? undefined : readConversationViewMode(body.conversationView);
-  if (body.conversationView !== undefined && conversationView === undefined) {
-    deps.writeJson(res, 400, { error: "invalid_conversation_view" });
-    return;
-  }
   if (body.lowerUnfocusedFrameRate !== undefined && typeof body.lowerUnfocusedFrameRate !== "boolean") {
     deps.writeJson(res, 400, { error: "invalid_lower_unfocused_frame_rate" });
     return;
@@ -763,7 +743,6 @@ async function mutateGlobalSettings(
         ...(typeof body.lightMotion === "boolean" ? { lightMotion: body.lightMotion } : {}),
         ...(avatarFuzz !== undefined ? { avatarFuzz } : {}),
         ...(typeof body.commodoreComposerChipsExpanded === "boolean" ? { commodoreComposerChipsExpanded: body.commodoreComposerChipsExpanded } : {}),
-        ...(conversationView !== undefined ? { conversationView } : {}),
         ...(typeof body.lowerUnfocusedFrameRate === "boolean" ? { lowerUnfocusedFrameRate: body.lowerUnfocusedFrameRate } : {}),
         ...(typeof body.taskforceBubbleColor === "boolean" ? { taskforceBubbleColor: body.taskforceBubbleColor } : {}),
         // uiFont는 한 릴리스 읽기 전용으로 남긴다. 새 쓰기는 세 축만 바꾼다.
@@ -850,7 +829,6 @@ function toGlobalSettingsState(data: ConsoleSettingsData): GlobalSettingsState {
     // 키 없음·손상 값은 접힘이다 — 이 선호를 저장한 적 없는 화면은 칩을 물러 두고 시작한다.
     commodoreComposerChipsExpanded: general.commodoreComposerChipsExpanded === true,
     // 키 없음·손상 값은 null이다 — 화면은 그룹채팅으로 읽는다.
-    conversationView: readConversationViewMode(general.conversationView) ?? null,
     lowerUnfocusedFrameRate: general.lowerUnfocusedFrameRate ?? true,
     taskforceBubbleColor: general.taskforceBubbleColor ?? false,
     uiFont: general.uiFont ?? DEFAULT_UI_FONT_SETTINGS,

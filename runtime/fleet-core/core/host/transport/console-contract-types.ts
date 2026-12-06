@@ -3,7 +3,7 @@ import type { ConsoleUpdateFailureReason, ConsoleUpdateFailureStage, ConsoleUpda
 import type { ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
 import type { ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import type { ShortcutBindings } from "@fleet-console/protocol/features/settings/shared/shortcuts";
-import type { ConsoleThemeId, ConversationViewMode, UiFontSettings } from "../../../features/settings/host/settings-domain.js";
+import type { ConsoleThemeId, UiFontSettings } from "../../../features/settings/host/settings-domain.js";
 
 export interface ConsoleLockPayload {
   readonly pid: number;
@@ -320,8 +320,6 @@ export interface GlobalSettingsState {
   readonly avatarFuzz: number;
   /** 입력 캡슐의 사령관·지휘관 설정 칩 줄을 펼쳐 둘지. 기본은 접힘(false)이다. */
   readonly commodoreComposerChipsExpanded: boolean;
-  /** 그룹 대화의 가운데 칸 화면. null은 키 없음(그룹채팅)이다. */
-  readonly conversationView: ConversationViewMode | null;
   readonly lowerUnfocusedFrameRate: boolean;
   /** TaskForce 사령관 말풍선 테두리를 이름 색으로 그릴지 — 기본은 꺼짐. */
   readonly taskforceBubbleColor: boolean;

@@ -171,7 +171,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
     focus: true,
     avatar: <CommodoreAvatar commodoreId={commodoreId} state={railMongleState(view)} size={26} label="" decorative />,
     ...(footnote ? { footnote } : {}),
-  }], extras, <CommodoreMapToggle commodoreId={commodoreId} language={language} placement="rail" />)}</>;
+  }], extras, { pinned: true, control: <CommodoreMapToggle commodoreId={commodoreId} language={language} placement="rail" /> })}</>;
 };
 
 /**

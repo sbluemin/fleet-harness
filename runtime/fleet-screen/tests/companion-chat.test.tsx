@@ -668,7 +668,6 @@ function makeGlobalSettingsState(
     lightMotion: false,
     avatarFuzz: 1.05,
     commodoreComposerChipsExpanded: false,
-    conversationView: null,
     lowerUnfocusedFrameRate: true,
     taskforceBubbleColor: false,
     shortcuts: {},

@@ -39,7 +39,6 @@ export const NON_STORE_UTILITY_MODULES: Readonly<Record<string, string>> = {
   "features/execution/client/composer-primitives/attachment-store.ts": "모듈 가변 상태 없는 첨부 상태 팩토리(인스턴스는 서버별 초안 스토어 소유)",
   "features/the-world/client/village-aura-state.ts": "마을 작업 상태 오라 순수 팔레트·분류 유틸리티(모듈 가변 상태 없음)",
   "features/updates/client/release-state.ts": "릴리스 노트 키 순수 계산 함수(상태는 core:console-state 보유)",
-  "features/workspace/client/commander-tab/commander-server-sync.ts": "모듈 가변 상태 없는 서버 동기화 값 팩토리(인스턴스는 호출 스토어 소유)",
 };
 
 export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntry[] = [
@@ -76,7 +75,6 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/ai-gateway/client/model-auth.ts", category: "per-server", owner: "feature-a", retainKey: "ai-gateway:model-auth" },
   { path: "features/execution/client/agent/chat/composer-inbox.ts", category: "per-server", owner: "feature-a", retainKey: "execution:composer-inbox" },
   { path: "features/execution/client/agent/chat/group/commander-ledger.ts", category: "per-server", owner: "feature-a", retainKey: "execution:commander-ledger" },
-  { path: "features/execution/client/agent/chat/group/conversation-view.tsx", category: "per-server", owner: "feature-a", retainKey: "execution:conversation-view" },
   { path: "features/execution/client/agent/chat/group/group-composer.tsx", category: "per-server", owner: "feature-a", retainKey: "execution:group-drafts" },
   { path: "features/execution/client/agent/connection.ts", category: "per-server", owner: "feature-a", retainKey: "execution:agent-connection" },
   { path: "features/execution/client/agent/index.tsx", category: "per-server", owner: "feature-a", retainKey: "execution:launch-attachment-origins" },
@@ -122,7 +120,6 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   // ── (다) 미분리 기능 스토어 — 전환 시 동기 초기화 대상 (기능 A 소유, M3·M4 이관 예정) ──
   { path: "features/ai-gateway/client/model-roster-store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('ai-gateway:model-roster') 등록" },
   { path: "features/execution/client/agent/chat/group-timeline-store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:group-timeline') 등록" },
-  { path: "features/execution/client/agent/chat/group/ledger-split-panes.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:ledger-split-panes') 등록" },
   { path: "features/execution/client/agent/experiments-api.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:objective-reveals') 등록" },
   { path: "features/objectives/client/result-window.tsx", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('objectives:result-window') 등록" },
   { path: "features/objectives/client/shared-folder-count.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('objectives:shared-folder-count') 등록" },

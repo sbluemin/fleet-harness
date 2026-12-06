@@ -125,7 +125,6 @@ describe("settings modal Select popup stacking inside PopupLayerProvider", () =>
         lightMotion: false,
         avatarFuzz: 0.5,
         commodoreComposerChipsExpanded: false,
-        conversationView: null,
         lowerUnfocusedFrameRate: true,
         taskforceBubbleColor: false,
         uiFont: null,
