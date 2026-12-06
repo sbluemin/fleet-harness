@@ -130,7 +130,7 @@ function readCatalogPlugin(value: unknown): ObjectiveCatalogPlugin | null {
   if (!isRecord(value) || (value.id !== null && typeof value.id !== "string") || typeof value.title !== "string" || !Array.isArray(value.kinds)) return null;
   const kinds = value.kinds.map(readLaunchKind).filter((kind): kind is ObjectiveLaunchKind => kind !== null);
   if (kinds.length === 0) return null;
-  return { id: value.id === "terminal" ? null : value.id, title: value.title, kinds };
+  return { id: value.id === "agent" ? null : value.id, title: value.title, kinds };
 }
 
 function readLaunchKind(value: unknown): ObjectiveLaunchKind | null {

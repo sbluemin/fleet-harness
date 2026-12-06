@@ -242,7 +242,7 @@ function PooledObjectiveBody({ objectiveRecord, descriptor, config, capabilities
   const context = {
     objectiveId: objectiveRecord.id,
     theaterId: objectiveRecord.theaterId,
-    pluginId: "terminal",
+    pluginId: null,
     type: "agent",
     objectiveRecord,
     geometry: current.geometry,
@@ -253,7 +253,6 @@ function PooledObjectiveBody({ objectiveRecord, descriptor, config, capabilities
     language: current.language,
     api: capabilities.api,
     lifecycle: capabilities.lifecycle,
-    terminal: capabilities.terminal,
     notifications: capabilities.notifications,
     objectiveRecords: capabilities.objectiveRecords,
     preferences: capabilities.preferences,

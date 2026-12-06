@@ -359,7 +359,7 @@ describe("dev-multi relay security, isolation, SSE, WS, and root 404 detector (i
       const req = http.request({
         host: "127.0.0.1",
         port: relay.port,
-        path: "/api/v1/terminal/ws?ticket=secret-ws-ticket",
+        path: "/api/v1/agent/ws?ticket=secret-ws-ticket",
         headers: {
           Connection: "Upgrade",
           Upgrade: "websocket",
@@ -393,7 +393,7 @@ describe("dev-multi relay security, isolation, SSE, WS, and root 404 detector (i
       const req = http.request({
         host: "127.0.0.1",
         port: relay.port,
-        path: "/s/srv-b/api/v1/terminal/ws?ticket=live-ticket-xyz",
+        path: "/s/srv-b/api/v1/agent/ws?ticket=live-ticket-xyz",
         headers: {
           Origin: relay.origin,
           Connection: "Upgrade",
@@ -434,7 +434,7 @@ describe("dev-multi relay security, isolation, SSE, WS, and root 404 detector (i
     expect(diag.rootBypass404Count).toBe(2);
     expect(diag.rootBypass404s.map((b) => `${b.kind}:${b.pathname}`)).toEqual([
       "http:/api/v1/status",
-      "ws:/api/v1/terminal/ws",
+      "ws:/api/v1/agent/ws",
     ]);
     expect(diag.requestCountsByServer.home?.http).toBe(2);
     expect(diag.requestCountsByServer["srv-b"]?.sse).toBe(1);
@@ -635,7 +635,7 @@ describe("dev-multi relay security, isolation, SSE, WS, and root 404 detector (i
       const req = http.request({
         host: "127.0.0.1",
         port: relay.port,
-        path: "/s/home/api/v1/terminal/ws?ticket=r6-ws",
+        path: "/s/home/api/v1/agent/ws?ticket=r6-ws",
         headers: {
           Origin: relay.origin,
           Connection: "Upgrade",
@@ -727,7 +727,7 @@ describe("createMultiServerSlots & createMultiServerTransport", () => {
     expect(relayPrefixForServer("srv-2")).toBe("/s/srv-2");
     expect(transport.mediaUrl("/api/v1/objectives/result/file?id=1")).toBe("/s/srv-2/api/v1/objectives/result/file?id=1");
     await transport.openSocket("chat", { objectiveId: "obj-1" });
-    expect(openedWsUrls).toEqual(["ws://127.0.0.1:41234/s/srv-2/api/v1/terminal/ws?ticket=tk-1"]);
+    expect(openedWsUrls).toEqual(["ws://127.0.0.1:41234/s/srv-2/api/v1/agent/ws?ticket=tk-1"]);
 
     const storeMap = new Map<string, string>([
       ["c:srv-2:fleet-console.rail.activePanelId", "wiki"],

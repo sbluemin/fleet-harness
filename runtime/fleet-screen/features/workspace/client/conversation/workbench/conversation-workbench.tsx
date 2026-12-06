@@ -87,7 +87,7 @@ export function ConversationWorkbench({ layerRef, insets, geometry, layout, focu
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
       const origin = event.target instanceof Element ? event.target : null;
-      if (origin?.closest('input, textarea, select, [contenteditable="true"], .xterm, [role="menu"], [role="dialog"], [aria-modal="true"]')) return;
+      if (origin?.closest('input, textarea, select, [contenteditable="true"], [role="menu"], [role="dialog"], [aria-modal="true"]')) return;
       event.preventDefault();
       setWorkbenchExpanded(null);
     };

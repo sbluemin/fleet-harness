@@ -11,7 +11,7 @@ import { BrowserActivityLines } from "../../../../browser/client/browser-activit
 import { getT } from "../i18n/index.js";
 import { useViewMode } from "../../../../../core/client/src/integration/view-mode-store.js";
 import { MobileGlyph, useMobileSurface } from "../mobile-surface.js";
-import { getTerminalPrefsSnapshot, useChatHistoryAutoFold, useChatReadingWidth, nextChatReadingWidth, setChatReadingWidth } from "../../terminal/shared/terminal-preferences.js";
+import { getChatPrefsSnapshot, useChatHistoryAutoFold, useChatReadingWidth, nextChatReadingWidth, setChatReadingWidth } from "../chat-preferences.js";
 import { CaptionReadingWidthGlyph } from "../../../../workspace/client/components/caption-actions.js";
 import { messageAgentSession, readAgentChatJobDetail, stopAgentChatJob } from "../api.js";
 import { getComposerDraft } from "../../objective-view-state.js";
@@ -185,7 +185,7 @@ export function AgentChatView({
   const autoFold = useChatHistoryAutoFold() && !wholeThread;
   const autoFoldRef = React.useRef(autoFold);
   autoFoldRef.current = autoFold;
-  const [historyOpen, setHistoryOpen] = React.useState(() => wholeThread || !getTerminalPrefsSnapshot().chatHistoryAutoFold);
+  const [historyOpen, setHistoryOpen] = React.useState(() => wholeThread || !getChatPrefsSnapshot().chatHistoryAutoFold);
   const [openJobId, setOpenJobId] = React.useState<string | null>(null);
   /** 시트가 대화를 얼마나 덮는가. 이 패널이 사는 동안만 기억한다 — 영속 선호가 아니다. */
   const [workTall, setWorkTall] = React.useState(false);

@@ -3,26 +3,22 @@ import { AGENT_OBJECTIVE_KIND } from "../../shared/objective-kind.js";
 import type { ExecutionClientDeps } from "../deps.js";
 import { OpenUINavigationContext } from "./openui-boundary.js";
 import { MarkdownLinkBoundary } from "./markdown-link-boundary.js";
-import { getGlobalSettingsStoreState, subscribe as subscribeGlobalSettings } from "../../../settings/client/global-settings-store.js";
 import "@fleet-console/font-picker/styles.css";
 import { CaptionBrowserUseGlyph, CaptionComputerUseGlyph } from "../../../workspace/client/components/caption-actions.js";
-import { launchProviderGlyph } from "../../../ai-gateway/client/components/launch-provider-glyphs.js";
 import type { ClientModelsCapability } from "../../../ai-gateway/shared/model-ports.js";
-import type { ConsoleLocale } from "@fleet-console/i18n";
 import { defineNotificationKind } from "../notifications.js";
 import type { ClientFeatureDescriptor } from "../../../workspace/shared/feature-surfaces.js";
 import type { ObjectiveMenuContext, ObjectiveRenderContext } from "../../shared/client-contract.js";
 import * as React from "react";
-import { SegmentedThumb } from "@fleet-console/ui/react";
 import { Select } from "../../../settings/client/mobile-host.js";
-import { SettingsCheckbox, SettingsGroup, SettingsHelpTip, SettingsItem, SettingsSegments, SettingsToggle, defineSettingsSection } from "../../../settings/client/preferences-context.js";
+import { SettingsGroup, SettingsHelpTip, SettingsItem, SettingsToggle, defineSettingsSection } from "../../../settings/client/preferences-context.js";
 import { focusObjective as focusConsoleObjective, requestObjectiveKeyboardFocus } from "../../../../core/client/src/integration/store.js";
 import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { ComputerUseStopButton, useObjectiveComputerOperators, useObjectiveUse } from "../../../computer-use/client/computer-screen-share.js";
 import { disposeObjectiveViewState, installObjectiveViewState } from "../objective-view-state.js";
-import type { ChatReadingWidth, TerminalInactiveFlush, TerminalRenderer } from "../terminal/shared/terminal-preferences.js";
-import { getTerminalPrefsSnapshot, setChatReadingWidth, setTerminalInactiveFlush, setTerminalRenderer, setTerminalCopyOnSelect, setTerminalScrollback, TERMINAL_SCROLLBACK_CHOICES, useChatReadingWidth, useTerminalPrefs } from "../terminal/shared/terminal-preferences.js";
+import type { ChatReadingWidth } from "./chat-preferences.js";
+import { getEffectiveChatReadingWidth, setChatHistoryAutoFold, setChatReadingWidth, subscribeChatPrefs, useChatHistoryAutoFold, useChatReadingWidth } from "./chat-preferences.js";
 import "./agent-cli.css";
 import { BROWSER_COMPANION_ID, openBrowserCompanion } from "./browser-companion.js";
 import { useObjectiveLinks } from "./objective-links.js";
@@ -35,39 +31,11 @@ import { getT, useTerminalLocale } from "./i18n/index.js";
 import { aiGatewaySettingsSection as agentSettingsSection } from "../../../ai-gateway/client/settings.js";
 import { discardLaunchAttachment, messageAgentSession, terminateAgentSession, uploadLaunchAttachment } from "./api.js";
 import { AgentChatView } from "./chat/chat-view.js";
-import { HistoryFoldButton } from "./chat/composer.js";
+import { HistoryFoldButton, READING_WIDTH_LABEL_KEY } from "./chat/composer.js";
 import { installGroupTimeline, useGroupClusters, useGroupConversationStatus, useHasGroupConversation } from "./chat/group-timeline-store.js";
 import { installGroupConversationSurface, MobileGroupConversation } from "./chat/group/index.js";
 import { startAgentConnection } from "./connection.js";
 import { removeSession, useAgentState } from "./store.js";
-
-interface SettingToggleRowProps {
-  readonly title: string;
-  readonly help: string;
-  readonly value: boolean;
-  readonly disabled: boolean;
-  readonly onToggle: () => void;
-}
-
-interface PinnedScrollLocal {
-  readonly containerRef: React.RefObject<HTMLDivElement | null>;
-  readonly contentRef: React.RefObject<HTMLDivElement | null>;
-}
-
-const RENDERER_IDS = ["webgl", "dom"] as const satisfies readonly TerminalRenderer[];
-// 절약 → 즉시 순서로 둔다 — 세그먼트를 오른쪽으로 갈수록 더 자주 그리는 축으로 읽게 한다.
-const INACTIVE_FLUSH_IDS = ["saving", "balanced", "instant"] as const satisfies readonly TerminalInactiveFlush[];
-
-const PIN_SLACK_PX = 56;
-
-const TRACK_PHASE_COPY_KEYS = {
-  live: "terminal.streams.status.live",
-  done: "terminal.streams.status.done",
-  error: "terminal.streams.status.error",
-} as const;
-
-// 상태줄 3행(cwd·모델·권한 모드) + 입력 컴포저 3행(테두리 2 + 프롬프트 1) + 사이 여백 1행.
-const AGENT_PREVIEW_CHROME_ROWS = 7;
 
 export const agentObjectiveKind: ObjectiveKindDescriptor = ({
   ...AGENT_OBJECTIVE_KIND,
@@ -80,12 +48,6 @@ export const agentObjectiveKind: ObjectiveKindDescriptor = ({
   captionViewSwitch: (context) => <AgentCaptionActions context={context} part="view-switch" />,
   // 켜진 스위치는 사이드바 칩에도 마크로 선다 — 목록에서 "이 세션은 콘솔을 잡고 있다"가 읽히게.
   objectiveRecordMarks: (context) => <AgentObjectiveMarks context={context} />,
-  // 에이전트 CLI TUI는 화면 바닥에 입력 컴포저와 상태줄(cwd·모델·권한 모드)을 고정으로 그린다 —
-  // 실행 중에도 갱신되지 않으므로 호스트 프리뷰는 이 밴드를 프레임 밖으로 밀어낼 수 있다.
-  // 밴드의 단위는 px가 아니라 행이다: 셀 높이가 글꼴 크기를 따르므로(TERMINAL_OPTIONS.lineHeight
-  // = 1) 현재 글꼴 크기를 곱해 지원 범위(10~22px) 어디서도 같은 행 수가 잘리게 한다.
-  // 순정 셸(shellObjectiveKind)은 바닥까지 출력이 흐르므로 이 값을 선언하지 않는다.
-  previewBottomChrome: () => AGENT_PREVIEW_CHROME_ROWS * getTerminalPrefsSnapshot().font.size,
   canOpenCompanions: () => true,
   companions: [
     // 플릿 브라우저 — 표면(칸·독립 창)과 그 안의 화면은 Desktop 셸이 그린다. 이 선언은 캡션의 지구본 문과 Alt+B 만 맡고 Console 에는 그릴 것이 없다.
@@ -93,34 +55,22 @@ export const agentObjectiveKind: ObjectiveKindDescriptor = ({
   ],
 });
 
-export const generalSettingsSection = defineSettingsSection({
-  id: "general",
-  title: (locale) => getT(locale)("terminal.settings.general"),
+export const chatSettingsSection = defineSettingsSection({
+  id: "chat",
+  title: (locale) => getT(locale)("terminal.settings.chatGroup"),
   group: "work",
-  // 이 섹션이 실제로 보여 주는 행 이름을 그대로 싣는다 — 화면에 있는 이름으로 못 찾는 검색은
-  // "모든 설정 검색"이라는 약속을 지키지 못한다. 개념어는 그 뒤에 더한다.
   keywords: [
     (locale) => [
-      getT(locale)("terminal.settings.terminalFont"),
-      getT(locale)("terminal.settings.cjkFallback"),
       getT(locale)("terminal.settings.chatReadingWidthTitle"),
-      getT(locale)("terminal.settings.terminalRenderer"),
-      getT(locale)("terminal.settings.inactiveFlush"),
-      getT(locale)("terminal.settings.scrollback"),
-      getT(locale)("terminal.settings.copyOnSelect"),
+      getT(locale)("terminal.settings.chatHistoryAutoFoldTitle"),
     ].join(" "),
-    "terminal font typeface monospace renderer webgl canvas reading width cjk fallback korean japanese chinese hangul kana han glyph coverage",
-    "터미널 글꼴 서체 고정폭 렌더러 읽기 폭 폴백 한글 일본어 중국어 가나 한자 글리프 커버리지",
+    "chat reading width auto fold earlier turns history",
+    "채팅 읽기 폭 이전 대화 자동 접기",
   ],
-  render: () => <GeneralSection />,
-  // 폰의 설정 목록 보조 줄 — 터미널 글자 크기(터미널 전용 값이 없으면 코드 축을 따른다).
+  render: () => <ChatSettingsCard />,
   mobile: {
-    summary: (locale) => {
-      const fonts = getGlobalSettingsStoreState().state?.fonts;
-      if (!fonts) return null;
-      return getT(locale)("terminal.settings.mobileSummary", { size: fonts.terminal?.size ?? fonts.code.size });
-    },
-    subscribe: subscribeGlobalSettings,
+    summary: (locale) => getT(locale)(READING_WIDTH_LABEL_KEY[getEffectiveChatReadingWidth()]),
+    subscribe: subscribeChatPrefs,
   },
 });
 
@@ -141,7 +91,7 @@ const agentEndedNotification = defineNotificationKind({
 export const agentExecution: ClientFeatureDescriptor = {
   id: null,
   objectiveRecordKinds: [agentObjectiveKind],
-  settingsSections: [generalSettingsSection, agentSettingsSection],
+  settingsSections: [chatSettingsSection, agentSettingsSection],
   notificationKinds: [agentAttentionNotification, agentEndedNotification],
   closeObjective: async (objectiveId) => {
     const originatingStore = getActiveServer();
@@ -257,103 +207,6 @@ export function installAgentExecution(ctx: ExecutionClientDeps): () => void {
     disposeArchive();
     disposeViewState();
   };
-}
-
-// core를 import하지 않고 pin-to-bottom 패턴을 플러그인 로컬로 복제한다.
-function usePinnedScrollLocal(resetKey: unknown, contentKey: unknown): PinnedScrollLocal {
-  const containerRef = React.useRef<HTMLDivElement | null>(null);
-  const contentRef = React.useRef<HTMLDivElement | null>(null);
-  const pinnedRef = React.useRef(true);
-
-  const updatePinned = React.useCallback((next: boolean) => {
-    if (pinnedRef.current === next) return;
-    pinnedRef.current = next;
-  }, []);
-
-  // resetKey가 바뀌면 컬럼별 새 스크롤 컨테이너에 listener를 재부착한다.
-  React.useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-    const handleScroll = () => {
-      const distance = container.scrollHeight - container.scrollTop - container.clientHeight;
-      updatePinned(distance <= PIN_SLACK_PX);
-    };
-    container.addEventListener("scroll", handleScroll, { passive: true });
-    return () => container.removeEventListener("scroll", handleScroll);
-  }, [resetKey, updatePinned]);
-
-  React.useLayoutEffect(() => {
-    updatePinned(true);
-    const container = containerRef.current;
-    if (container) container.scrollTop = container.scrollHeight;
-  }, [resetKey, updatePinned]);
-
-  React.useLayoutEffect(() => {
-    const container = containerRef.current;
-    if (!container || !pinnedRef.current) return;
-    container.scrollTop = container.scrollHeight;
-  }, [contentKey]);
-
-  React.useEffect(() => {
-    if (typeof ResizeObserver === "undefined") return;
-    const container = containerRef.current;
-    const content = contentRef.current;
-    if (!container || !content) return;
-    const observer = new ResizeObserver(() => {
-      // pinnedRef 직독 — 예약된 콜백이 렌더 시점 pinned를 읽으면 사용자의 unpin을 하단 재고정으로 되돌린다.
-      if (pinnedRef.current) container.scrollTop = container.scrollHeight;
-    });
-    observer.observe(content);
-    return () => observer.disconnect();
-  }, [resetKey]);
-
-  return { containerRef, contentRef };
-}
-
-function formatElapsedDuration(elapsedMs: number): string {
-  const totalSeconds = Math.max(0, Math.floor(elapsedMs / 1000));
-  if (totalSeconds < 60) return `${totalSeconds}s`;
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${minutes}m ${seconds}s`;
-}
-
-function useElapsed(startedAt: number | undefined, finishedAt: number | undefined): string {
-  const [now, setNow] = React.useState(Date.now);
-
-  React.useEffect(() => {
-    if (startedAt === undefined || finishedAt !== undefined) return;
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [startedAt, finishedAt]);
-
-  if (startedAt === undefined) return "";
-  return formatElapsedDuration((finishedAt ?? now) - startedAt);
-}
-
-function isCompanionPanelVisible(context: ObjectiveRenderContext, companionId: string): boolean {
-  return Boolean(context.companionsOpen) && !(context.hiddenCompanionPanelIds ?? []).includes(companionId);
-}
-
-function toggleCompanionPanel(
-  context: ObjectiveRenderContext,
-  companionId: string,
-  clusterIds: readonly string[] = [companionId],
-): void {
-  if (!context.onSetCompanionPanelVisible) {
-    context.onRequestCompanions?.(!context.companionsOpen);
-    return;
-  }
-  const currentlyVisible = isCompanionPanelVisible(context, companionId);
-  const nextVisible = !currentlyVisible;
-  if (nextVisible) {
-    if (!context.companionsOpen) context.onRequestCompanions?.(true);
-    context.onSetCompanionPanelVisible(companionId, true);
-    return;
-  }
-  // 숨기기만 요청한다 — companion 배치를 걷는 판단은 호스트 몫이다. 여기서 함께 걷으면
-  // 나란히 열어 둔 다른 패널까지 사라진다.
-  for (const id of clusterIds) context.onSetCompanionPanelVisible(id, false);
 }
 
 /**
@@ -523,21 +376,7 @@ function AgentObjectiveMarks({ context }: { readonly context: ObjectiveMenuConte
   );
 }
 
-function GeneralSection() {
-  const { renderer: terminalRenderer, inactiveFlush: terminalInactiveFlush } = useTerminalPrefs();
-
-  // 카드를 Fragment로 직접 반환한다. 카드 간 간격은 호스트의 .global-settings-detail(그리드 gap)이
-  // 제공하므로, 플러그인은 자체 래퍼로 감싸 그 간격을 가로채지 않는다(간격은 호스트 소관).
-  return (
-    <>
-      <ChatReadingWidthSettingsCard />
-      <TerminalDrawingCard terminalRenderer={terminalRenderer} terminalInactiveFlush={terminalInactiveFlush} />
-      <TerminalBehaviorCard />
-    </>
-  );
-}
-
-/** 이 플러그인 설정 표면의 '?' — 접근성 이름("{제목} 도움말")을 터미널 카탈로그에서 조립한다. */
+/** 이 설정 표면의 '?' — 접근성 이름("{제목} 도움말")을 조립한다. */
 function SettingsHelp({ title, id, children }: {
   readonly title: string;
   readonly id?: string;
@@ -551,19 +390,20 @@ function SettingsHelp({ title, id, children }: {
   );
 }
 
-/** 채팅 폭 — 컴포저의 폭 글리프와 같은 선호를 읽고 쓰는 설정 표면. */
-function ChatReadingWidthSettingsCard() {
+/** 채팅 설정 — 채팅 읽기 폭과 이전 대화 자동 접기를 기존 /api/v1/settings/execution 키로 읽고 쓴다. */
+function ChatSettingsCard() {
   const t = getT(useTerminalLocale());
   const width = useChatReadingWidth();
+  const autoFold = useChatHistoryAutoFold();
   return (
     <SettingsGroup ariaLabel={t("terminal.settings.chatReadingWidthAria")} title={t("terminal.settings.chatGroup")}>
       <SettingsItem
         label={t("terminal.settings.chatReadingWidthTitle")}
-        labelId="terminal-chat-reading-width-label"
+        labelId="chat-reading-width-label"
         helpTip={<SettingsHelp title={t("terminal.settings.chatReadingWidthTitle")}>{t("terminal.settings.chatReadingWidthHelp")}</SettingsHelp>}
       >
         <Select
-          aria-labelledby="terminal-chat-reading-width-label"
+          aria-labelledby="chat-reading-width-label"
           value={width}
           options={[
             { value: "reading", label: t("terminal.chat.readingWidth.reading") },
@@ -573,133 +413,17 @@ function ChatReadingWidthSettingsCard() {
           onChange={(value) => { setChatReadingWidth(value as ChatReadingWidth); }}
         />
       </SettingsItem>
-    </SettingsGroup>
-  );
-}
-
-function SettingToggleRow({ title, help, value, disabled, onToggle }: SettingToggleRowProps) {
-  return (
-    <div className="global-settings-row">
-      <div className="global-settings-row-text">
-        <p className="global-settings-resp-title">
-          {title}
-          <SettingsHelp title={title}>
-            {help}
-          </SettingsHelp>
-        </p>
-      </div>
-      {/* 켬/끔은 콘솔 전체에서 SDK 스위치 한 모양이다 — 예전의 "Off" 글자 버튼은 스타일 없는 세 번째 문법이었다. */}
-      <SettingsToggle
-        checked={value}
-        disabled={disabled}
-        ariaLabel={title}
-        onChange={onToggle}
-      />
-    </div>
-  );
-}
-
-// 렌더러와 갱신 주기는 같은 축이다 — 둘 다 이 브라우저가 터미널을 그리는 방식이고, 둘 다 브라우저
-// 로컬에 남는다. 그래서 한 카드의 두 행으로 둔다(카드의 접근성 이름은 두 행을 아우른다).
-function TerminalDrawingCard({ terminalRenderer, terminalInactiveFlush }: {
-  readonly terminalRenderer: TerminalRenderer;
-  readonly terminalInactiveFlush: TerminalInactiveFlush;
-}) {
-  const t = getT(useTerminalLocale());
-  const rendererLabels = { webgl: t("terminal.settings.webgl"), dom: t("terminal.settings.dom") } as const;
-  const inactiveFlushLabels = {
-    saving: t("terminal.settings.inactiveFlushSaving"),
-    balanced: t("terminal.settings.inactiveFlushBalanced"),
-    instant: t("terminal.settings.inactiveFlushInstant"),
-  } as const;
-  return (
-    <SettingsGroup ariaLabel={t("terminal.settings.terminalDrawingAria")} title={t("terminal.settings.terminalGroup")}>
       <SettingsItem
-        label={t("terminal.settings.terminalRenderer")}
-        helpTip={(
-          <SettingsHelp title={t("terminal.settings.terminalRenderer")}>
-            <p>{t("terminal.settings.terminalRendererHelp")}</p>
-          </SettingsHelp>
-        )}
+        label={t("terminal.settings.chatHistoryAutoFoldTitle")}
+        helpTip={<SettingsHelp title={t("terminal.settings.chatHistoryAutoFoldTitle")}>{t("terminal.settings.chatHistoryAutoFoldHelp")}</SettingsHelp>}
       >
-        <SettingsSegments
-          ariaLabel={t("terminal.settings.terminalRendererAria")}
-          value={terminalRenderer}
-          options={RENDERER_IDS.map((rendererId) => ({ value: rendererId, label: rendererLabels[rendererId] }))}
-          onChange={setTerminalRenderer}
-        />
-      </SettingsItem>
-      <SettingsItem
-        label={t("terminal.settings.inactiveFlush")}
-        helpTip={(
-          <SettingsHelp title={t("terminal.settings.inactiveFlush")}>
-            <p>{t("terminal.settings.inactiveFlushHelp")}</p>
-          </SettingsHelp>
-        )}
-      >
-        <SettingsSegments
-          ariaLabel={t("terminal.settings.inactiveFlushAria")}
-          value={terminalInactiveFlush}
-          options={INACTIVE_FLUSH_IDS.map((inactiveFlushId) => ({ value: inactiveFlushId, label: inactiveFlushLabels[inactiveFlushId] }))}
-          onChange={setTerminalInactiveFlush}
+        <SettingsToggle
+          checked={autoFold}
+          ariaLabel={t("terminal.settings.chatHistoryAutoFoldTitle")}
+          onChange={(next) => { setChatHistoryAutoFold(next); }}
         />
       </SettingsItem>
     </SettingsGroup>
-  );
-}
-
-// 스크롤백과 선택 복사는 터미널이 출력을 **다루는** 방식이다 — 그리는 방식(위 카드)과 갈라 둔다.
-// 둘 다 서버 영속이라 콘솔을 따라다니고, 바꾸면 열린 터미널에도 곧바로 적용된다.
-function TerminalBehaviorCard() {
-  const locale = useTerminalLocale();
-  const t = getT(locale);
-  const { scrollback, copyOnSelect } = useTerminalPrefs();
-  const numberFormat = new Intl.NumberFormat(locale);
-  return (
-    <SettingsGroup ariaLabel={t("terminal.settings.terminalBehaviorAria")}>
-      <SettingsItem
-        label={t("terminal.settings.scrollback")}
-        helpTip={(
-          <SettingsHelp title={t("terminal.settings.scrollback")}>
-            <p>{t("terminal.settings.scrollbackHelp")}</p>
-          </SettingsHelp>
-        )}
-      >
-        <SettingsSegments
-          ariaLabel={t("terminal.settings.scrollbackAria")}
-          value={scrollback}
-          options={TERMINAL_SCROLLBACK_CHOICES.map((choice) => ({ value: choice, label: t("terminal.settings.scrollbackLines", { count: numberFormat.format(choice) }) }))}
-          onChange={setTerminalScrollback}
-        />
-      </SettingsItem>
-      <SettingsItem
-        label={t("terminal.settings.copyOnSelect")}
-        helpTip={(
-          <SettingsHelp title={t("terminal.settings.copyOnSelect")}>
-            <p>{t("terminal.settings.copyOnSelectHelp")}</p>
-          </SettingsHelp>
-        )}
-      >
-        <SettingsSegments
-          toggle
-          ariaLabel={t("terminal.settings.copyOnSelect")}
-          value={copyOnSelect}
-          options={([true, false] as const).map((value) => ({ value, label: t(value ? "terminal.settings.toggleOn" : "terminal.settings.toggleOff") }))}
-          onChange={setTerminalCopyOnSelect}
-        />
-      </SettingsItem>
-    </SettingsGroup>
-  );
-}
-
-
-function AgentGlyph() {
-  // Agent CLI — 에이전트 플러그인이 자기 드롭다운 아이콘을 소유한다(호스트는 모른다).
-  return (
-    <svg viewBox="0 0 16 16" aria-hidden="true">
-      <path d="M8 2.6 12.6 5.2v5.6L8 13.4 3.4 10.8V5.2Z" fill="none" stroke="currentColor" strokeWidth="1.15" strokeLinejoin="round" />
-      <path d="M6.2 7.9h3.6M8 6.1v3.6" fill="none" stroke="currentColor" strokeWidth="1.15" strokeLinecap="round" />
-    </svg>
   );
 }
 

@@ -22,8 +22,6 @@ import { createServerStore } from "../core/client/src/runtime/server-store.js";
 import { FeatureRegistryProvider, useFeatureRegistry } from "../core/client/src/integration/feature-registry.js";
 import { getState } from "../core/client/src/integration/store.js";
 import { GraphPopup } from "../features/objectives/client/graph-popup.js";
-import { StandaloneCliLayer } from "../features/execution/client/standalone-cli/layer.js";
-import { closeStandaloneCliPalette, switchStandaloneCli } from "../features/execution/client/standalone-cli/store.js";
 import { ConversationStage } from "../features/workspace/client/conversation/conversation-shell.js";
 import { closeConversationSurface, openConversationSurface } from "../features/workspace/client/conversation/conversation-surface-store.js";
 
@@ -129,7 +127,7 @@ function pointerDown(target: Element) {
   });
 }
 
-describe("feature-a PopupPortal migrations (GraphPopup, StandaloneCliLayer, ConversationProfilePopover)", () => {
+describe("feature-a PopupPortal migrations (GraphPopup, ConversationProfilePopover)", () => {
   it("GraphPopup portals into Console area popup root, obeys LIFO Escape when stacked over a modal, and closes on dismissAllLayers", () => {
     const host = setupHost();
     const boundary = document.createElement("div");
@@ -207,77 +205,6 @@ describe("feature-a PopupPortal migrations (GraphPopup, StandaloneCliLayer, Conv
     act(() => { host.getController().dismissAllLayers(); });
     expect(host.popupHost.querySelector("#test-graph-popup")).toBeNull();
     expect(host.popupHost.querySelector("[data-test-parent-modal]")).toBeNull();
-  });
-
-  it("StandaloneCliLayer palette portals as blocking modal, closes on Escape/scrim/dismissAllLayers, and restores opener focus", async () => {
-    const host = setupHost();
-    const fakeConn = createFakeServerConnection({
-      id: "s1",
-      onRequest: async () => new Response(JSON.stringify({ installed: { claude: true }, live: {} }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      }),
-    });
-    const store = createServerStore({ connection: fakeConn, screenStorage: host.testStorage.storage });
-    cleanups.push(() => store.dispose());
-    cleanups.push(bindActiveServerForTest(store));
-    cleanups.push(() => closeStandaloneCliPalette(store));
-
-    host.render(
-      <>
-        <button type="button" data-test-opener="">Opener</button>
-        <StandaloneCliLayer
-          language="en"
-          theme="dark"
-          shortcutLabel="Ctrl+`"
-        />
-      </>,
-    );
-
-    const opener = host.mountNode.querySelector<HTMLButtonElement>("[data-test-opener]")!;
-    opener.focus();
-    expect(document.activeElement).toBe(opener);
-
-    await act(async () => {
-      await switchStandaloneCli({ commodoreId: "c1", theaterId: "t1" }, store);
-    });
-
-    const overlay = host.popupHost.querySelector(".standalone-cli-palette-overlay");
-    expect(overlay).not.toBeNull();
-    expect(host.mountNode.querySelector(".standalone-cli-palette-overlay")).toBeNull();
-    expect(host.popupHost.querySelector('[data-popup-blocking="true"]')).not.toBeNull();
-    expect(overlay?.contains(document.activeElement)).toBe(true);
-
-    // 0) Tab focus trap keeps focus inside palette card
-    const card = overlay!.querySelector<HTMLElement>(".standalone-cli-palette-card")!;
-    const option = card.querySelector<HTMLButtonElement>("[data-standalone-cli-option='claude']")!;
-    option.focus();
-    act(() => {
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
-    });
-    expect(card.contains(document.activeElement)).toBe(true);
-
-    // 1) Escape closes palette and restores opener focus
-    pressEscape();
-    expect(host.popupHost.querySelector(".standalone-cli-palette-overlay")).toBeNull();
-    expect(document.activeElement).toBe(opener);
-
-    // 2) Scrim click closes palette (canary parity)
-    await act(async () => {
-      await switchStandaloneCli({ commodoreId: "c1", theaterId: "t1" }, store);
-    });
-    const overlay2 = host.popupHost.querySelector(".standalone-cli-palette-overlay")!;
-    expect(overlay2).not.toBeNull();
-    pointerDown(overlay2);
-    expect(host.popupHost.querySelector(".standalone-cli-palette-overlay")).toBeNull();
-
-    // 3) dismissAllLayers closes palette
-    await act(async () => {
-      await switchStandaloneCli({ commodoreId: "c1", theaterId: "t1" }, store);
-    });
-    expect(host.popupHost.querySelector(".standalone-cli-palette-overlay")).not.toBeNull();
-    act(() => { host.getController().dismissAllLayers(); });
-    expect(host.popupHost.querySelector(".standalone-cli-palette-overlay")).toBeNull();
   });
 
   it("ConversationProfilePopover portals into Console area popup root, obeys LIFO Escape with AvatarEditor and inline rename, and closes on dismissAllLayers", () => {

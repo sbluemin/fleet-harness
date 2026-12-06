@@ -28,7 +28,6 @@ import { selectMobileCommodore } from "../features/commodore/client/commodore-li
 import { getAgentState } from "../features/execution/client/agent/store.js";
 import { fetchAgentCliStatus } from "../features/execution/client/agent/api.js";
 import { approvalItems } from "../features/execution/client/approval/store.js";
-import { getStandaloneCliState, toggleStandaloneCli } from "../features/execution/client/standalone-cli/store.js";
 import { subscribeFinishedObjectives } from "../features/objectives/client/mobile.js";
 import {
   ensureFinishedObjectives,
@@ -99,8 +98,6 @@ interface MutableServerState {
   sessions: MutableSessionSeed[];
   agentCliAvailable: boolean;
   chatHistoryTexts: Record<string, string[]>;
-  standaloneCliLive: boolean;
-  standaloneCliPlacement: { commodoreId: string; theaterId: string } | null;
   workbenchEntryId: string | null;
   exposeConsoleRoster?: boolean;
   interceptRequest?: ((reqPath: string, body: string) => Promise<Response> | null) | undefined;
@@ -461,7 +458,6 @@ function makeMutableFakeServer(
         return new Response(JSON.stringify({
           sessions: state.sessions.map((session) => ({
             sessionId: session.sessionId,
-            terminalSessionId: `term-${state.id}-${session.sessionId}`,
             cwdLabel: session.cwdLabel,
             status: session.live ? "live" : "dormant",
             turnState: "ended",
@@ -483,23 +479,6 @@ function makeMutableFakeServer(
             event: { kind: "dispatch", text },
           })),
           truncated: false,
-        }), { status: 200 });
-      }
-      if (reqPath === "/api/v1/standalone-cli/state") {
-        return new Response(JSON.stringify({
-          slots: {
-            claude: {
-              installed: true,
-              live: state.standaloneCliLive,
-              ...(state.standaloneCliPlacement
-                ? {
-                  commodoreId: state.standaloneCliPlacement.commodoreId,
-                  theaterId: state.standaloneCliPlacement.theaterId,
-                }
-                : {}),
-              generation: 1,
-            },
-          },
         }), { status: 200 });
       }
       if (reqPath === "/api/v1/status") {
@@ -551,8 +530,6 @@ function createDefaultAlphaState(overrides: Partial<MutableServerState> = {}): M
     sessions: [{ sessionId: ALPHA_OBJECTIVE_ID, cwdLabel: "alpha-repo-v1", live: true }],
     agentCliAvailable: false,
     chatHistoryTexts: { [ALPHA_OBJECTIVE_ID]: ["Alpha timeline v1"] },
-    standaloneCliLive: false,
-    standaloneCliPlacement: null,
     workbenchEntryId: "alpha-tool-v1",
     ...overrides,
   };
@@ -580,8 +557,6 @@ function createDefaultBetaState(overrides: Partial<MutableServerState> = {}): Mu
     sessions: [{ sessionId: BETA_OBJECTIVE_ID, cwdLabel: "beta-repo-v1", live: true }],
     agentCliAvailable: true,
     chatHistoryTexts: { [BETA_OBJECTIVE_ID]: ["Beta timeline v1"] },
-    standaloneCliLive: false,
-    standaloneCliPlacement: null,
     workbenchEntryId: "beta-tool-v1",
     ...overrides,
   };
@@ -598,7 +573,7 @@ function stubJsdomEnv() {
     x: 0, y: 0, width: 80, height: 16, top: 0, right: 80, bottom: 16, left: 0, toJSON: () => ({}),
   });
   HTMLCanvasElement.prototype.getContext = (function (this: HTMLCanvasElement, contextId: string) {
-    if (contextId !== "2d" || (this.isConnected && !this.closest(".standalone-cli-layer, .xterm"))) return null;
+    if (contextId !== "2d" || this.isConnected) return null;
     return {
       measureText: (text: string) => ({ width: Math.max(8, text.length * 8), actualBoundingBoxAscent: 10, actualBoundingBoxDescent: 2 }),
       fillRect() {}, clearRect() {}, fillText() {}, strokeRect() {},
@@ -1743,39 +1718,6 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     expect(root.querySelector(".console-shell")).toBe(shell);
 
     expect(root.textContent).toContain("Alpha timeline v2");
-  });
-
-  it("switch freshness — execution:standalone-cli refreshes slot state when reopened after switch (ratchet)", async () => {
-    const { serverA, shell } = await mountTwoServers();
-    await act(async () => {
-      await toggleStandaloneCli({ commodoreId: ALPHA_COMMODORE_ID, theaterId: ALPHA_THEATER_ID });
-    });
-    await flushUi(200);
-    expect(getStandaloneCliState().slots.claude.live).toBe(false);
-
-    // Switch A -> B (palette closes on switch)
-    selectConsole(activeHandle, { label: "Beta Server" });
-    await flushUi(500);
-    expect(root.querySelector(".console-shell")).toBe(shell);
-
-    // Mutate Server A standalone-cli state while inactive
-    serverA.state.standaloneCliLive = true;
-    serverA.state.standaloneCliPlacement = { commodoreId: ALPHA_COMMODORE_ID, theaterId: ALPHA_THEATER_ID };
-
-    // Switch B -> A and reopen palette
-    selectConsole(activeHandle, { label: "Alpha Server" });
-    await flushUi(500);
-    expect(root.querySelector(".console-shell")).toBe(shell);
-    await act(async () => {
-      await toggleStandaloneCli({ commodoreId: ALPHA_COMMODORE_ID, theaterId: ALPHA_THEATER_ID });
-    });
-    await flushUi(200);
-
-    expect(getStandaloneCliState().slots.claude.live).toBe(true);
-    expect(getStandaloneCliState().slots.claude.serverPlacement).toEqual({
-      commodoreId: ALPHA_COMMODORE_ID,
-      theaterId: ALPHA_THEATER_ID,
-    });
   });
 
   it("switch freshness — ai-gateway:model-auth refreshes provider sign-in state when settings reopened after switch (ratchet)", async () => {

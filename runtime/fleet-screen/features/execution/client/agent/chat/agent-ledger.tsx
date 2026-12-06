@@ -3,7 +3,7 @@ import type { AgentLedgerProps } from "../../../shared/chat-renderer.js";
 import * as React from "react";
 import { useChromeHeightProperty } from "@fleet-console/ui/react";
 
-import { useChatReadingWidth } from "../../terminal/shared/terminal-preferences.js";
+import { useChatReadingWidth } from "../chat-preferences.js";
 import { getT } from "../i18n/index.js";
 import { useMobileSurface } from "../mobile-surface.js";
 import { ChatReferenceContext } from "./chat-reference.js";

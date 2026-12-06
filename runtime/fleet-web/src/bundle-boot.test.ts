@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,20 +28,6 @@ afterEach(() => {
     const dir = tempDirs.pop()!;
     rmSync(dir, { recursive: true, force: true });
   }
-});
-
-it("ships the terminal symbol face in the stylesheets available to the desktop-layout font preload", () => {
-  const dist = path.join(WEB_ROOT, "dist");
-  const html = readFileSync(path.join(dist, "index.html"), "utf8");
-  const linkedCss = Array.from(html.matchAll(/<link\b[^>]*>/gi), ([tag]) => {
-    const href = tag.match(/\bhref="([^"]+)"/)?.[1];
-    if (!href || !/\brel="stylesheet"/.test(tag)) return "";
-    return readFileSync(path.join(dist, href.replace(/^\/console\//, "")), "utf8");
-  }).join("\n");
-  // A family name in a fallback stack is not a registered face; loading it would match nothing.
-  expect(linkedCss.match(/@font-face\s*\{[^}]*\}/gi)?.some(rule =>
-    /font-family:\s*["']?Symbols Nerd Font Mono["']?\s*[;}]/i.test(rule) && /src:\s*url\(/i.test(rule),
-  )).toBe(true);
 });
 
 describe("fleet-web bundle boot smoke script", () => {

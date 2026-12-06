@@ -1526,7 +1526,6 @@ describe("Console Area foundation (contract v0.42 6.3 rule 1)", () => {
     const themeCss = readCss("core/client/src/styles/theme.css");
     const componentsCss = readCss("core/client/src/styles/components.css");
     const mobileCss = readCss("core/client/src/styles/mobile.css");
-    const standaloneCliCss = readCss("features/execution/client/standalone-cli/standalone-cli.css");
 
     const baseTokens = new Map<string, string>();
     for (const [key, value] of extractRuleProps(themeCss, ":root")) {
@@ -1569,14 +1568,12 @@ describe("Console Area foundation (contract v0.42 6.3 rule 1)", () => {
       "nested .mobile-sheet",
     );
     const choiceScrimZ = resolveZIndex(extractRuleProps(mobileCss, ".mobile-choice-scrim").get("z-index"), baseTokens, ".mobile-choice-scrim");
-    const standalonePaletteZ = resolveZIndex(extractRuleProps(standaloneCliCss, ".standalone-cli-palette-overlay").get("z-index"), baseTokens, ".standalone-cli-palette-overlay");
     const confirmScrimZ = resolveZIndex(extractRuleProps(componentsCss, ".fc-confirm-scrim").get("z-index"), baseTokens, ".fc-confirm-scrim");
 
-    // Base Select sits below MobileSheet & standalone palette, while nested PopupPortal Select rises strictly above them and below ConfirmDialog.
+    // Base Select sits below MobileSheet, while nested PopupPortal Select rises strictly above it and below ConfirmDialog.
     expect(baseSelectZ).toBeLessThan(sheetZ);
     expect(nestedSelectZ).toBeGreaterThan(sheetZ);
     expect(nestedSelectZ).toBeGreaterThan(stackedSheetSiblingZ);
-    expect(nestedSelectZ).toBeGreaterThan(standalonePaletteZ);
     expect(nestedSelectZ).toBeLessThan(confirmScrimZ);
 
     // Stacked MobileSheet rises above the first sheet's panel (so its scrim is never buried behind sheet #1) while staying below MobileChoicePopup.

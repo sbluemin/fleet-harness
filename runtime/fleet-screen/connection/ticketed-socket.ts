@@ -4,7 +4,6 @@
 import type { OpenedSocket, SocketLike, SocketOpenError } from "../slots/index.js";
 import { createSocketOpenError } from "./create-connection.js";
 
-const TERMINAL_TICKET_PATH = "/api/v1/standalone-cli/ticket";
 const CHAT_TICKET_PATH = "/api/v1/agent/ticket";
 
 /** Minimal browser `WebSocket` surface used by `openTicketedSocket`. */
@@ -221,17 +220,14 @@ function awaitOpenAndBuffer(raw: RawSocket): Promise<SocketLike> {
  */
 export async function openTicketedSocket(
   deps: TicketedSocketDeps,
-  kind: "terminal" | "chat",
+  _kind: "chat",
   fields: Readonly<Record<string, string>>,
 ): Promise<OpenedSocket> {
-  const ticketPath = kind === "terminal" ? TERMINAL_TICKET_PATH : CHAT_TICKET_PATH;
-  const body: Readonly<Record<string, string>> = kind === "chat"
-    ? { ...fields, channel: "chat" }
-    : { ...fields };
+  const body: Readonly<Record<string, string>> = { ...fields, channel: "chat" };
 
   let response: Response;
   try {
-    response = await deps.requestTicket(ticketPath, body);
+    response = await deps.requestTicket(CHAT_TICKET_PATH, body);
   } catch (error) {
     throw isSocketOpenError(error) ? error : createSocketOpenError("unreachable", null);
   }

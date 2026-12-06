@@ -44,7 +44,7 @@ import {
   type InstallWebConnectionWakeOptions,
 } from "../src/web-wake.js";
 
-const TERMINAL_WS_PATH = "/api/v1/terminal/ws";
+const AGENT_WS_PATH = "/api/v1/agent/ws";
 const STATUS_PATH = "/api/v1/status";
 const CONTROL_PREFIX = "/_multi";
 const EXTERNAL_ADD_EVENT = "fleet-dev-multi:external-add";
@@ -346,7 +346,7 @@ export function createMultiServerTransport(
   }
 
   function openSocket(
-    socketKind: "terminal" | "chat",
+    socketKind: "chat",
     fields: Readonly<Record<string, string>>,
   ): Promise<OpenedSocket> {
     const wsProtocol = loc.protocol === "https:" ? "wss:" : "ws:";
@@ -360,7 +360,7 @@ export function createMultiServerTransport(
           }),
         openWithTicket: (ticket) =>
           createWebSocketImpl(
-            `${wsProtocol}//${loc.host}${prefix}${TERMINAL_WS_PATH}?ticket=${encodeURIComponent(ticket)}`,
+            `${wsProtocol}//${loc.host}${prefix}${AGENT_WS_PATH}?ticket=${encodeURIComponent(ticket)}`,
           ),
       },
       socketKind,

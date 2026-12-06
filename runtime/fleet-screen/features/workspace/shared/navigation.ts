@@ -11,7 +11,7 @@ export interface OpenFileRequest {
   readonly pathKind: "theater-relative" | "absolute";
   readonly line?: number;
   readonly column?: number;
-  readonly source: "palette" | "agent-terminal" | "agent-chat" | "other";
+  readonly source: "palette" | "agent-chat" | "other";
 }
 
 export type OpenResult = { readonly ok: true } | {

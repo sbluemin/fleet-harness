@@ -21,7 +21,7 @@ function createInitialState(): AgentClientState {
     agentClis: [],
     sessions: {},
     sessionOrder: [],
-    activeTerminalSessionId: null,
+    activeSessionId: null,
     turnState: {},
   };
 }
@@ -143,13 +143,13 @@ export function removeSession(sessionId: string, targetStore?: ServerStore | nul
   setAgentState({
     sessions,
     sessionOrder: bucket.state.sessionOrder.filter((id) => id !== sessionId),
-    activeTerminalSessionId: bucket.state.activeTerminalSessionId === sessionId ? null : bucket.state.activeTerminalSessionId,
+    activeSessionId: bucket.state.activeSessionId === sessionId ? null : bucket.state.activeSessionId,
     turnState,
   }, targetStore);
 }
 
 export function selectSession(sessionId: string | null, targetStore?: ServerStore | null): void {
-  setAgentState({ activeTerminalSessionId: sessionId }, targetStore);
+  setAgentState({ activeSessionId: sessionId }, targetStore);
 }
 
 // ── 지금 하는 일(step) — 세션 목록과 따로 산다. 몽글 아바타만 Objective 하나씩 구독한다. ──

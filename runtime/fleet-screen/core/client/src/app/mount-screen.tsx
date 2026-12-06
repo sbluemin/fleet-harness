@@ -17,7 +17,6 @@ import { closeSettingsModal } from "../../../../features/settings/client/setting
 import { installModelRosterSync } from "../../../../features/ai-gateway/client/model-roster-store.js";
 import { bindGroupClusterSource, GroupClusterProvider } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
 import { closeApprovalList } from "../../../../features/execution/client/approval/store.js";
-import { closeStandaloneCliPalette } from "../../../../features/execution/client/standalone-cli/store.js";
 import { AddHostDialog } from "../../../../features/remote-access/client/add-host-dialog.js";
 import { hydrateUpdateProgress } from "../../../../features/updates/client/update-progress-store.js";
 import { abortReleaseNotesFetch } from "../../../../features/updates/client/whatsnew.js";
@@ -601,7 +600,6 @@ function resetBuiltinUnmigratedFeatureStores(): void {
   abortReleaseNotesFetch();
   closeCommanderRowMenu();
   closeApprovalList();
-  closeStandaloneCliPalette();
   closeSettingsModal();
 }
 
@@ -622,7 +620,6 @@ function dismissAllForStopOverlay(): void {
   clearMobileToast();
   closeSettingsModal();
   closeApprovalList();
-  closeStandaloneCliPalette();
   closeCommanderRowMenu();
   closeTheaterInbox();
   closeAddServerModal();

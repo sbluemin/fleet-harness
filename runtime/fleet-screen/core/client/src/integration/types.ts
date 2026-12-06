@@ -163,7 +163,6 @@ export interface GlobalSettingsState {
   readonly taskforceBubbleColor: boolean;
   readonly uiFont: UiFontSettings;
   readonly fonts: ConsoleFontSettings;
-  readonly fontsMigrationPending?: boolean;
   readonly language: ConsoleLanguagePreference;
   /** 실험 기능과 모델 좌석 — 구서버 응답에는 없을 수 있고, 그때는 전부 꺼짐으로 정규화한다. */
   readonly experiments: ConsoleExperimentSettings;

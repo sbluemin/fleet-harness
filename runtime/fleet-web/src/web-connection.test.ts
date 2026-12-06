@@ -250,19 +250,20 @@ describe("createWebTransport and createWebConnection (web adapter)", () => {
       },
     });
 
-    const termPromise = transport.openSocket("terminal", { cli: "claude", commodoreId: "cmd-1", theaterId: "th-1" });
+    const chatPromise = transport.openSocket("chat", { objectiveId: "obj-7" });
     await flushTurns();
     expect(sockets).toHaveLength(1);
-    expect(sockets[0]?.url).toBe("wss://console.local:443/api/v1/terminal/ws?ticket=tk-term-1");
+    expect(sockets[0]?.url).toBe("wss://console.local:443/api/v1/agent/ws?ticket=tk-term-1");
     expect(sockets[0]?.binaryType).toBe("arraybuffer");
     sockets[0]?.emitOpen();
 
     // Frames and close arriving before the screen assigns handlers are buffered in order.
     sockets[0]?.emitMessage(new Uint8Array([9, 8, 7]).buffer);
     sockets[0]?.emitMessage("{\"type\":\"replay_end\"}");
-    sockets[0]?.emitClose(4001, "terminal_closed");
+    sockets[0]?.emitClose(4001, "chat_closed");
 
-    const opened = await termPromise;
+    const opened = await chatPromise;
+    expect(ticketCalls[0]).toEqual({ path: "/api/v1/agent/ticket", body: { objectiveId: "obj-7", channel: "chat" } });
     expect(opened.grant).toEqual({
       role: "control",
       generation: 42,
@@ -278,14 +279,14 @@ describe("createWebTransport and createWebConnection (web adapter)", () => {
     opened.socket.onmessage = (ev) => {
       delivered.push(typeof ev.data === "string" ? `text:${ev.data}` : `bin:${ev.data.byteLength}`);
     };
-    expect(delivered).toEqual(["bin:3", "text:{\"type\":\"replay_end\"}", "close:4001:terminal_closed"]);
+    expect(delivered).toEqual(["bin:3", "text:{\"type\":\"replay_end\"}", "close:4001:chat_closed"]);
 
     nextTicket = () => jsonResponse({ ticket: "tk-chat", ttlMs: 10_000, role: "control" });
-    const chatPromise = transport.openSocket("chat", { objectiveId: "obj-7" });
+    const chatPromise2 = transport.openSocket("chat", { objectiveId: "obj-8" });
     await flushTurns();
     sockets[1]?.emitOpen();
-    const chat = await chatPromise;
-    expect(ticketCalls[1]).toEqual({ path: "/api/v1/agent/ticket", body: { objectiveId: "obj-7", channel: "chat" } });
+    const chat = await chatPromise2;
+    expect(ticketCalls[1]).toEqual({ path: "/api/v1/agent/ticket", body: { objectiveId: "obj-8", channel: "chat" } });
     expect(chat.grant).toEqual({ role: "control" });
 
     // Ticket 401 maps to unreachable + "unauthorized" for createConnection's single retry.
@@ -297,13 +298,13 @@ describe("createWebTransport and createWebConnection (web adapter)", () => {
     });
 
     nextTicket = () => jsonResponse({ error: "monitoring_read_only" }, 403);
-    await expect(transport.openSocket("terminal", { cli: "claude" })).rejects.toMatchObject({
+    await expect(transport.openSocket("chat", { objectiveId: "obj-7" })).rejects.toMatchObject({
       kind: "refused",
       code: "monitoring_read_only",
     });
 
     nextTicket = () => jsonResponse({ error: "console_starting" }, 503);
-    await expect(transport.openSocket("terminal", { cli: "claude" })).rejects.toMatchObject({
+    await expect(transport.openSocket("chat", { objectiveId: "obj-7" })).rejects.toMatchObject({
       kind: "unreachable",
       code: "console_starting",
     });

@@ -1,7 +1,6 @@
 import { SCREEN_BUNDLED_FONTS } from "@fleet-console/screen/fonts";
 import { describe, expect, it } from "vitest";
 
-import { detectWebShell } from "./detect-shell.js";
 import { createWebSlots, isSafeExternalUrl } from "./web-slots.js";
 
 function createMinimalDocument() {
@@ -323,7 +322,7 @@ describe("createWebSlots and detectWebShell", () => {
     expect(docListeners.get("visibilitychange")?.size ?? 0).toBe(0);
   });
 
-  it("returns null from listDeviceFonts when unsupported or denied and classifies legacy shells by User-Agent", async () => {
+  it("returns null from listDeviceFonts when unsupported or denied", async () => {
     const handle = createWebSlots({
       document: null,
       window: {
@@ -335,9 +334,5 @@ describe("createWebSlots and detectWebShell", () => {
     });
     expect(await handle.slots.fonts.listDeviceFonts()).toBeNull();
     handle.dispose();
-
-    expect(detectWebShell("Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 FleetMobile/0.1.0")).toBe("mobile-legacy");
-    expect(detectWebShell("Mozilla/5.0 (Macintosh) Chrome/136.0.0.0 Electron/43.1.0 Safari/537.36")).toBe("desktop-legacy");
-    expect(detectWebShell("Mozilla/5.0 (Macintosh) Chrome/136.0.0.0 Safari/537.36")).toBe("web");
   });
 });

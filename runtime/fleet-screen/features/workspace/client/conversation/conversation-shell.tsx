@@ -16,9 +16,6 @@ import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js"
 import type { ArenaInsets } from "./arena-insets.js";
 import type { ConsoleState, ObjectiveGeometry, ObjectiveRecord } from "../../../../core/client/src/integration/types.js";
 import { getState, selectNestedBody, setActiveObjective, toggleObjectiveSearch } from "../../../../core/client/src/integration/store.js";
-import { useStandaloneCliShortcutLabel } from "../../../../core/client/src/integration/shortcuts.js";
-import { StandaloneCliLayer } from "../../../execution/client/standalone-cli/layer.js";
-import { isStandaloneCliLayerOpen, subscribeStandaloneCli } from "../../../execution/client/standalone-cli/store.js";
 import { useFeatureRegistry, type ResolvedConversationSurface } from "../../../../core/client/src/integration/feature-registry.js";
 import { useHostCapabilities } from "../../../../core/client/src/integration/use-host-capabilities.js";
 import { ObjectiveBodySlot, type ObjectiveBodyConfig } from "../../../../core/client/src/chrome/mobile/objective-body-pool.js";
@@ -47,7 +44,7 @@ import { CaptionBrowserUseGlyph } from "../components/caption-actions.js";
 import { desktopPickerAnchor, desktopPickerUrl, PICKER_SURFACE_OPEN, useDesktopHomeOrigin, useDesktopTransparentTitleBarOverlay } from "../../../../core/client/src/integration/desktop-shell.js";
 import { useOptionalScreenSlots } from "../../../../core/client/src/runtime/screen-context.js";
 import { openAddServerModal, usePendingServerJump, type PendingServerJump } from "../../../../core/client/src/runtime/server-navigation.js";
-import { setChatReadingWidthDefault } from "../../../execution/client/terminal/shared/terminal-preferences.js";
+import { setChatReadingWidthDefault } from "../../../execution/client/agent/chat-preferences.js";
 import { ObjectiveCaptionContributions } from "../objective-contributions.js";
 import { useClusterIndex, useObjectiveClusters } from "../objective-clusters.js";
 import { commanderOwnerOf } from "../commander-tab/commander-rows.js";
@@ -588,7 +585,6 @@ function useStageSubject(state: ConsoleState, pendingJump: PendingServerJump | n
 
 export function ConversationStage({ state, insets, language, objectiveRecordKinds, onClose, toolContext }: ConversationStageProps) {
   const t = useT();
-  const standaloneCliShortcut = useStandaloneCliShortcutLabel();
   const activeServer = useOptionalActiveServerStore();
   const pendingJump = usePendingServerJump(activeServer?.id ?? null);
   const subject = useStageSubject(state, pendingJump);
@@ -751,7 +747,6 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
   const activeStageView = activeStageViewId === null ? null : stageViews.find((view) => view.id === activeStageViewId) ?? null;
   const stageViewOpen = activeStageView !== null;
   useEffect(() => onStageViewOpen(() => { if (theWorld.isActive()) theWorld.close(); }), [theWorld]);
-  const standaloneCliOpen = useSyncExternalStore(subscribeStandaloneCli, isStandaloneCliLayerOpen, isStandaloneCliLayerOpen);
   useDesktopTransparentTitleBarOverlay(worldActive && insets.right === 0 && browserSurface?.mode !== "pane");
   const commandBoardOpen = useCommandBoardOpen();
   const server = useManagedServer(activeServer);
@@ -777,7 +772,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
     />
     <section
       ref={setStageElement}
-      className={`conversation-stage${worldActive ? " is-the-world-open" : ""}${standaloneCliOpen ? " has-standalone-cli-open" : ""}`}
+      className={`conversation-stage${worldActive ? " is-the-world-open" : ""}`}
       // 세 열은 창 높이 전체를 쓰고 서로 붙는다 — 사이드바의 실제 폭이 곧 이 칸의 좌우다. 도구 분할이 서면 그 폭(오른쪽)과
       // 대화 아래 줄 높이(아래)만큼 더 비킨다. 비킨 폭은 머리 pill 줄이 그만큼 오른쪽으로 더 뻗어 맨 위 줄 전체에 걸칠 때 쓴다.
       style={{ left: insets.left, right: insets.right + splitRight, bottom: splitBottom, "--conversation-split-right": `${splitRight}px` } as CSSProperties}
@@ -829,8 +824,6 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
         </div>
       )}
       </ConversationDockHost.Provider>
-      {/* 독립 Claude Code CLI(Ctrl+₩) — 칸 위에 서고, 닫으면 밑에 그대로 있던 대화가 다시 보인다. */}
-      <StandaloneCliLayer language={language} theme={state.activeTheme} shortcutLabel={standaloneCliShortcut} />
       {/* 더 월드 3D 초원 — 좌측 사이드바를 유지한 채 메인 스테이지 위에 서고, 사이드바에서 다시 누르면 콘솔로 돌아온다. */}
       <theWorld.Layer />
     </section>

@@ -228,9 +228,6 @@ function hasExternalConsoleSurface(rootEl: HTMLElement | null, popupDoc: Documen
 
 export function isHiddenBehindTheWorld(el: HTMLElement, rootEl: HTMLElement | null): boolean {
   if (!rootEl || rootEl.contains(el)) return false;
-  if (el.closest(".standalone-cli-layer.is-open, [data-standalone-cli='open'], .standalone-cli-palette-overlay")) {
-    return false;
-  }
   if (el.closest(EXTERNAL_CONSOLE_SURFACE_SELECTOR)) return false;
   const stage = rootEl.closest(".conversation-stage");
   if (stage?.contains(el)) return true;

@@ -70,16 +70,6 @@ export function CaptionChatGlyph() {
   );
 }
 
-/** 터미널 — 프롬프트 갈매기와 커서 자리. ❯ 표식과 같은 뜻이다. */
-export function CaptionTerminalGlyph() {
-  return (
-    <CaptionGlyph>
-      <path d="M4.4 4.9 7.6 8l-3.2 3.1" {...STROKE} />
-      <path d="M9.4 11.1h2.6" {...STROKE} />
-    </CaptionGlyph>
-  );
-}
-
 export type CaptionReadingWidthPreset = "reading" | "wide" | "full";
 
 /**

@@ -130,7 +130,7 @@ describe("createConnection (contract sections 5, 6.1, 7.1, 7.2)", () => {
     expect(blockedStream.state.get()).toBe("connecting");
     expect(transport.eventStreams).toHaveLength(0);
 
-    await expect(conn.socket("terminal", { cli: "claude" })).rejects.toMatchObject({
+    await expect(conn.socket("chat", { objectiveId: "obj-1" })).rejects.toMatchObject({
       name: "SocketOpenError",
       kind: "unavailable",
       code: "incompatible",
@@ -298,7 +298,7 @@ describe("createConnection (contract sections 5, 6.1, 7.1, 7.2)", () => {
     const closedTimeStream = conn.events("/api/v1/objectives/events");
     expect(closedTimeStream.state.get()).toBe("connecting");
     closedTimeStream.close();
-    await expect(conn.socket("terminal", { cli: "claude" })).rejects.toMatchObject({
+    await expect(conn.socket("chat", { objectiveId: "obj-1" })).rejects.toMatchObject({
       kind: "unavailable",
       code: "closed",
     });
@@ -507,7 +507,7 @@ describe("createConnection (contract sections 5, 6.1, 7.1, 7.2)", () => {
     transport.enqueueSocket(() => {
       throw createSocketOpenError("refused", "monitoring_read_only");
     });
-    await expect(conn.socket("terminal", { cli: "claude" })).rejects.toMatchObject({
+    await expect(conn.socket("chat", { objectiveId: "obj-1" })).rejects.toMatchObject({
       kind: "refused",
       code: "monitoring_read_only",
     });
@@ -650,7 +650,7 @@ describe("createConnection (contract sections 5, 6.1, 7.1, 7.2)", () => {
     transport.enqueueRequestFor(API_CONTRACT_PATH, createJsonResponse({ error: "unauthorized" }, 401));
     transport.enqueueRequestFor(API_CONTRACT_PATH, createJsonResponse(DEFAULT_CONNECTION_TEST_CONTRACT, 200));
 
-    const opened = await conn.socket("terminal", { cli: "claude" });
+    const opened = await conn.socket("chat", { objectiveId: "obj-1" });
     // Shared layer does not wrap the transport's socket object.
     expect(opened.socket).toBe(expectedSocket);
     expect(opened.grant).toEqual({ role: "control", cli: "claude", commodoreId: "c1", theaterId: "t1" });
@@ -681,7 +681,7 @@ describe("createConnection (contract sections 5, 6.1, 7.1, 7.2)", () => {
     tUnsent.enqueueRequestFor(API_CONTRACT_PATH, () => {
       throw createTransportError("pairing-needed", "fingerprint mismatch");
     });
-    await expect(cUnsent.socket("terminal", { cli: "claude" })).rejects.toMatchObject({
+    await expect(cUnsent.socket("chat", { objectiveId: "obj-1" })).rejects.toMatchObject({
       kind: "unavailable",
       code: "unauthorized",
     });
@@ -1465,7 +1465,7 @@ describe("createConnection (contract sections 5, 6.1, 7.1, 7.2)", () => {
     const stream2 = conn.events("/api/v1/agent/events");
     transport.eventStreams[0]?.emitOpen();
     transport.eventStreams[1]?.emitOpen();
-    const sock = await conn.socket("terminal", { cli: "claude" });
+    const sock = await conn.socket("chat", { objectiveId: "obj-1" });
 
     // Trigger a pending retry timer on stream1 and a pending reconnect timer.
     transport.eventStreams[0]?.emitError();

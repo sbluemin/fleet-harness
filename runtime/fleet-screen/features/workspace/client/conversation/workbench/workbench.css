@@ -235,15 +235,6 @@
 .conversation-workbench-gutter:focus-visible { outline: none; }
 .conversation-workbench-gutter:focus-visible::after { opacity: 1; background: var(--brass); }
 
-/* 터미널(Shell)은 대화 본문의 터미널처럼 상자 없이 칸 바탕 위에 놓이고, 격자는 칸 경계에서 가로 여백만큼 물러나 시작한다. */
-.workbench-tile .terminal-shell {
-  padding-inline: var(--conversation-surface-gutter);
-  border: 0;
-  border-radius: 0;
-}
-
-.workbench-tile .terminal-canvas { border-radius: 0; }
-
 /* 경계·칸을 끄는 동안에는 대화 칸도 전이 없이 포인터를 바로 따라간다. */
 .console-body.is-conversation:has(.conversation-workbench.is-resizing) .conversation-stage { transition: none; }
 

@@ -58,7 +58,7 @@ export interface ServerConnection {
    * A socket for the given purpose. Ticket issue and credentials belong to the connection. `fields` and what comes back
    * in `grant` are listed per kind in section 7.2. Rejects with a `SocketOpenError`.
    */
-  socket(kind: "terminal" | "chat", fields: Readonly<Record<string, string>>): Promise<OpenedSocket>;
+  socket(kind: "chat", fields: Readonly<Record<string, string>>): Promise<OpenedSocket>;
   /**
    * An address the document may open directly: `<img>` and media, and a download link (`<a download>`) where the runtime
    * saves downloads. A relay answers a download only as an attachment (section 7, relay rule 6).

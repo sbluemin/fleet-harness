@@ -29,7 +29,6 @@ import { BrowserColumnHost } from "../../../../features/browser/client/browser-c
 import { bindConsoleAreaElement, bindConsoleAreaPopupRoot } from "@fleet-console/ui/console-area";
 import type { ManagedConsoleControls } from "../../../../slots/index.js";
 import { ApprovalHost } from "../../../../features/execution/client/approval/panel.js";
-import { getStandaloneCliState, switchStandaloneCli, toggleStandaloneCli } from "../../../../features/execution/client/standalone-cli/store.js";
 import { bindExpandedSurfaceCloseNotifier, closeExpandedSurfacesOf, getExpandedSurfaceState, openExpandedSurface } from "../chrome/expanded-surface/store.js";
 import { getGlobalSettingsStoreState, subscribe as subscribeGlobalSettings, useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
 import { hydrateUpdateProgress, useUpdateProgress } from "../../../../features/updates/client/update-progress-store.js";
@@ -536,21 +535,6 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
         if (getGlobalSettingsStoreState().state?.experiments.taskforce !== true) return false;
         if (!objectiveRecordsViewVisibleRef.current) navigate("/objectives");
         requestTaskforceCreate();
-        return true;
-      },
-      // 독립 CLI 패널과 팔레트는 데스크톱 대화 배치의 가운데 칸 위에 선다 — 모바일 셸에는 그릴 자리가 없다.
-      toggleStandaloneCli: () => {
-        if (getViewModeSnapshot().effective === "mobile") return false;
-        const current = getStandaloneCliState();
-        if (current.activeCli === null && !current.paletteOpen && !objectiveRecordsViewVisibleRef.current) navigate("/objectives");
-        void toggleStandaloneCli({ commodoreId: getViewedCommodoreId(), theaterId: getViewedTheaterId() });
-        return true;
-      },
-      switchStandaloneCli: () => {
-        if (getViewModeSnapshot().effective === "mobile") return false;
-        const current = getStandaloneCliState();
-        if (!current.paletteOpen && !objectiveRecordsViewVisibleRef.current) navigate("/objectives");
-        void switchStandaloneCli({ commodoreId: getViewedCommodoreId(), theaterId: getViewedTheaterId() });
         return true;
       },
       toggleRailSurface: (entryId) => {

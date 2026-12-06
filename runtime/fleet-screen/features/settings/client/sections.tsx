@@ -1,5 +1,5 @@
 import { FontMenu } from "./font-menu.js";
-import { fontCjkScripts } from "../../execution/client/terminal/shared/cjk-coverage.js";
+import { fontCjkScripts } from "./cjk-coverage.js";
 import { DEFAULT_FONTS, FONT_BUILT_INS, FONT_SIZE_RANGES, fontFamilyForAxis, type FontAxis, type FontAxisSettings, type ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
 import { type FontPickerInstalledFont, type FontPickerLabels } from "@fleet-console/font-picker/browser";
 import { correctHostMonospace } from "@fleet-console/font-picker/local-fonts";
@@ -405,7 +405,7 @@ export function collectPluginSettingsSections(
 }
 
 function formatPluginLabel(pluginId: string | null, t: T): string {
-  if (pluginId === null || pluginId === "terminal") return t("settings.plugin.terminal");
+  if (pluginId === null) return t("settings.plugin.execution");
   return pluginId.split(/[-_]/g).filter(Boolean).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ") || pluginId;
 }
 
@@ -712,23 +712,22 @@ export function TypographyCard({ state, saving }: { readonly state: GlobalSettin
   // 로딩 전(!state)만 native disabled다. 저장 중은 aria-disabled로 막는다 — 키보드로 막 누른 컨트롤에서 포커스가 문서로 빠지지 않게.
   const unavailable = !state;
   const labelFor = (selection: FontAxisSettings["font"]) => selection.source === "inherit" ? t("settings.fonts.inherit") : selection.source === "system" ? selection.familyName : FONT_BUILT_INS[selection.id].label;
-  const axisRow = (axis: FontAxis | "terminal") => {
-    const value = fonts[axis]!;
-    const role = axis === "terminal" ? "code" : axis;
-    const range = FONT_SIZE_RANGES[role];
-    const axisFonts = pickerFonts.filter((font) => role === "code" ? font.monospace : font.uiSuitable);
+  const axisRow = (axis: FontAxis) => {
+    const value = fonts[axis];
+    const range = FONT_SIZE_RANGES[axis];
+    const axisFonts = pickerFonts.filter((font) => axis === "code" ? font.monospace : font.uiSuitable);
     const label = t(`settings.fonts.${axis}`);
     const setAxis = (next: typeof value) => save({ ...fonts, [axis]: next });
     const selected = value.font.source === "inherit" ? { source: "builtin" as const, id: "inherit" } : value.font;
-    const choices: { id: string; label: string; family: string }[] = Object.entries(FONT_BUILT_INS).filter(([id]) => role === "code" ? id !== "manrope" : id !== "cascadia" && id !== "fira-code").map(([id, font]) => ({ id, label: font.label, family: font.family }));
-    if (role === "content") choices.unshift({ id: "inherit", label: t("settings.fonts.inherit"), family: fontFamilyForAxis(fonts, "ui") });
+    const choices: { id: string; label: string; family: string }[] = Object.entries(FONT_BUILT_INS).filter(([id]) => axis === "code" ? id !== "manrope" : id !== "cascadia" && id !== "fira-code").map(([id, font]) => ({ id, label: font.label, family: font.family }));
+    if (axis === "content") choices.unshift({ id: "inherit", label: t("settings.fonts.inherit"), family: fontFamilyForAxis(fonts, "ui") });
     return <div key={axis} className="global-settings-row settings-font-row" data-font-axis={axis}>
       <div className="global-settings-row-text"><p className="global-settings-resp-title">{label}</p><p className="global-settings-help">{t(`settings.fonts.${axis}Hint`)}</p></div>
       <div className="settings-font-controls">
         <FontMenu label={label} selectedLabel={labelFor(value.font)} builtIns={choices} installedFonts={axisFonts} selected={selected}
           selectedSystemFont={value.font.source === "system" ? value.font.familyName : null}
           selectedSystemFontAvailable={value.font.source === "system" ? deviceFontAvailable(value.font.familyName) : undefined}
-          fallbackStack={fontFamilyForAxis(fonts, role)} previewText={t("settings.typography.preview")} loading={fontsLoading} error={fontsError} disabled={unavailable} busy={saving}
+          fallbackStack={fontFamilyForAxis(fonts, axis)} previewText={t("settings.typography.preview")} loading={fontsLoading} error={fontsError} disabled={unavailable} busy={saving}
         labels={pickerLabels} footer={pickerFooter(axisFonts)}
           onSelectionChange={(selection) => setAxis({ ...value, font: selection.source === "builtin" && selection.id === "inherit" ? { source: "inherit" } : selection as FontAxisSettings["font"] })}
         />
@@ -768,10 +767,6 @@ export function TypographyCard({ state, saving }: { readonly state: GlobalSettin
               onSelectionChange={(selection) => save({ ...fonts, [axis]: { ...fonts[axis], cjk: selection.source === "system" ? selection.familyName : "" } })} />
           </div>
         </div>)}
-        <div className="global-settings-row"><div className="global-settings-row-text"><p className="global-settings-resp-title">{t("settings.fonts.separateTerminal")}</p></div>
-          <SettingsToggle checked={!!fonts.terminal} ariaLabel={t("settings.fonts.separateTerminal")} disabled={unavailable} busy={saving} onChange={(enabled) => save({ ...fonts, terminal: enabled ? { font: fonts.code.font, size: fonts.code.size } : null })} />
-        </div>
-        {fonts.terminal ? axisRow("terminal") : null}
       </details>
     </div>
   </section>;

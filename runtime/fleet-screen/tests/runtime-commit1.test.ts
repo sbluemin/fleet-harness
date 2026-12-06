@@ -51,7 +51,7 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
     const closedErr = await store.request("/api/v1/status").catch((err: unknown) => err);
     expect(closedErr).toBeInstanceOf(ConnectionClosedError);
     expect(isConnectionClosedError(closedErr)).toBe(true);
-    const closedSockErr = await store.socket("terminal", { cli: "claude" }).catch((err: unknown) => err);
+    const closedSockErr = await store.socket("chat", { objectiveId: "obj-1" }).catch((err: unknown) => err);
     expect(isSocketOpenError(closedSockErr)).toBe(true);
     if (isSocketOpenError(closedSockErr)) {
       expect(closedSockErr.kind).toBe("unavailable");
@@ -82,7 +82,7 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
     agentStream.close();
     const reopenedAgent = store.events("/api/v1/agent/events");
     expect(reopenedAgent.state.get()).toBe("open");
-    const openedSock = await store.socket("terminal", { cli: "claude" });
+    const openedSock = await store.socket("chat", { objectiveId: "obj-1" });
     expect(openedSock.socket.readyState).toBe(1);
     const res = await store.request("/api/v1/status");
     expect(res.status).toBe(200);
@@ -265,8 +265,8 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
     const binaryChunk = new Uint8Array([0x1b, 0x5b, 0x48]).buffer;
     const connC = createFakeServerConnection({
       id: "srv-c",
-      onSocket: (kind) => {
-        if (kind === "chat") throw createSocketOpenError("refused", "chat_not_active");
+      onSocket: (_kind, fields) => {
+        if (fields.objectiveId === "o1") throw createSocketOpenError("refused", "chat_not_active");
         preBufferedSock.receive(binaryChunk);
         preBufferedSock.receive(JSON.stringify({ type: "input", held: true }));
         preBufferedSock.triggerClose(1000, "eof");
@@ -274,7 +274,7 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
       },
     });
     const storeC = createServerStore({ connection: connC, screenStorage: storage });
-    const opened = await storeC.socket("terminal", { cli: "claude" });
+    const opened = await storeC.socket("chat", { objectiveId: "obj-1" });
     expect(opened.grant).toEqual({ role: "control", generation: 1001, cli: "claude", commodoreId: "c1", theaterId: "t1" });
     const received: Array<string | ArrayBuffer> = [];
     let closedEvt: { readonly code: number; readonly reason: string } | null = null;

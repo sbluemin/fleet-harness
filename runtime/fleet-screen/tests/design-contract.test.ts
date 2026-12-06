@@ -43,7 +43,6 @@ const PRODUCT_SOURCE_SKIP_DIR_NAMES = new Set([
 const JSX_FACTORY_NAMES = new Set(["createElement", "jsx", "jsxs"]);
 const TERMINAL_AGENT_PATH = new URL("../features/execution/client/agent/index.tsx", import.meta.url);
 const TERMINAL_AGENT_CLI_CSS_PATH = new URL("../features/execution/client/agent/agent-cli.css", import.meta.url);
-const TERMINAL_SURFACE_PATH = new URL("../features/execution/client/terminal/shared/terminal-surface.tsx", import.meta.url);
 const TERMINAL_CHAT_VIEW_PATH = new URL("../features/execution/client/agent/chat/chat-view.tsx", import.meta.url);
 const TERMINAL_CHAT_COMPOSER_PATH = new URL("../features/execution/client/agent/chat/composer.tsx", import.meta.url);
 const TERMINAL_CHAT_COORDINATE_MENU_PATH = new URL("../features/execution/client/agent/chat/coordinate-menu.tsx", import.meta.url);
@@ -658,26 +657,6 @@ describe("Console core design contract", () => {
     // 라이트는 게이트 밖이라 재료 자체가 없다(별칭 한 줄도 남기지 않는다).
     expect((theme.match(/--glass-on-tint-field: transparent;/g) ?? []).length).toBe(1);
     expect(theme).not.toMatch(/--glass-on-tint-field: var\(/);
-  });
-
-  /* 비운 터미널 필드의 RGB는 검정이 아니라 유리 톤이어야 한다. xterm은 dim(SGR 2)을 배경 워드의
-     플래그로 실어 기본 배경 셀에도 배경 사각형을 만들고, 그 사각형만 알파를 1로 강제한다 —
-     RGB가 (0,0,0)이면 dim 셀이 유리 위에서 순수 검정으로 드러난다(Claude Code diff 거터 실측). */
-  it("clears the dark glass terminal field to a glass-toned floor", () => {
-    const theme = source("styles/theme.css");
-    const surface = fs.readFileSync(fileURLToPath(TERMINAL_SURFACE_PATH), "utf8");
-
-    // 닫힌 게이트의 기본값은 곧 현행 불투명 계약이다 — floor가 따로 놀면 게이트를 닫아도 색이 갈린다.
-    expect(theme).toContain("--glass-tint-terminal-floor: var(--glass-tint-terminal);");
-    expect(theme).toContain("--glass-tint-terminal-floor: var(--glass-on-tint-terminal-floor);");
-    // Objective 패널용 floor는 60% panel tint를 캔버스 대기광 위에 sRGB alpha 합성한 불투명 근사다.
-    expect(theme).toContain("--glass-on-tint-terminal-floor: oklch(17.5% 0.026 245);");
-
-    // Objective은 floor, 독립 Shell은 terminal tint 계산값을 읽어 알파만 0으로 눕힌다.
-    expect(surface).toContain('surface === "shell" ? "--glass-tint-terminal" : "--glass-tint-terminal-floor"');
-    expect(surface).toContain("return glassFieldClearColor(");
-    // 검정 리터럴을 그대로 돌려주면 dim 셀 회귀가 재발한다 — 반환은 폴백 두 곳뿐이다.
-    expect((surface.match(/return "rgba\(0, 0, 0, 0\)";/g) ?? []).length).toBe(2);
   });
 
   /* 베벨·부양·워시·블룸 넷은 라이트 유리 전용 재료였다. 라이트가 게이트에서 빠지면서 어느
@@ -1694,45 +1673,7 @@ describe("Console core design contract", () => {
   });
 
   it("keeps every Objective panel body on the one panel surface", () => {
-    const theme = source("styles/theme.css");
-    const surface = fs.readFileSync(fileURLToPath(TERMINAL_SURFACE_PATH), "utf8");
     const chat = fs.readFileSync(fileURLToPath(TERMINAL_CHAT_CSS_PATH), "utf8");
-
-    // xterm은 CSS 변수를 못 받으므로 계산값을 읽어 넘긴다 — 이 경로가 사라지면 터미널 필드가
-    // 토큰과 갈라져 캡션 이음새가 되살아난다.
-    expect(surface).toContain("const rootStyle = getComputedStyle(document.documentElement);");
-    expect(surface).toContain('rootStyle.getPropertyValue("--glass-tint-terminal")');
-    expect(surface).toContain("...base, background: resolvePanelSurface(");
-
-    // allowTransparency는 상수가 아니라 해석된 배경의 알파에서 파생된다 — 상수 true는 불투명
-    // 필드(라이트 종이·게이트 닫힘)에서도 글리프를 투명 위에 그려 GPU가 감마 미보정 sRGB로
-    // 재합성하게 만들고, 획 잉크가 18.2% 사라진다(dpr=2 실측). 상수로 되돌리면 그 회귀가 재발한다.
-    const options = fs.readFileSync(fileURLToPath(new URL("../features/execution/client/terminal/shared/terminal-options.ts", import.meta.url)), "utf8");
-    expect(options).not.toMatch(/^\s*allowTransparency:/m);
-    expect(surface).toContain("allowTransparency: terminalFieldIsTranslucent(terminalTheme.background ?? \"\")");
-    expect(surface).toContain("terminal.options.allowTransparency = terminalFieldIsTranslucent(terminalTheme.background ?? \"\")");
-    // 뷰포트 인라인 배경이 먼저다 — 순서가 뒤집히면 xterm의 :not(.allow-transparency) 규칙이
-    // background-color:#000을 한 프레임 드러낸다.
-    const applyBlock = surface.slice(surface.indexOf("const applyTerminalTheme = () => {"));
-    expect(applyBlock.indexOf("syncTerminalViewportBackground(container, terminalTheme)")).toBeLessThan(
-      applyBlock.indexOf("terminal.options.allowTransparency ="),
-    );
-
-    // ITheme의 background 리터럴은 토큰을 못 읽는 환경의 폴백일 뿐이다 — 테마별로 theme.css의
-    // --surface-panel과 같은 값이어야 폴백이 다른 면을 그리지 않는다.
-    const themeBlockOf = (selector: string) => {
-      const start = theme.indexOf(selector);
-      return start < 0 ? "" : theme.slice(start, theme.indexOf("\n}", start));
-    };
-    const fallbackOf = (constName: string) => {
-      const start = surface.indexOf(`const ${constName}: ITheme = {`);
-      const block = start < 0 ? "" : surface.slice(start, surface.indexOf("\n};", start));
-      return block.match(/background: "([^"]+)"/)?.[1] ?? "";
-    };
-    const baseTheme = theme.slice(0, theme.indexOf(':root[data-theme="'));
-    const inkDeepOf = (block: string) => block.match(/--ink-deep: (oklch\([^)]*\));/)?.[1] ?? "";
-    expect(fallbackOf("DARK_TERMINAL_THEME")).toBe(inkDeepOf(baseTheme));
-    expect(fallbackOf("LIGHT_TERMINAL_THEME")).toBe("oklch(100% 0 0)");
 
     // 채팅 뷰도 같은 본문이다 — 자기 면(ink-abyss)으로 되돌아가면 채팅 패널만 두 장으로 읽힌다.
     const chatRootBlock = chat.match(/^\.agent-chat \{[^}]*\}/m)?.[0] ?? "";

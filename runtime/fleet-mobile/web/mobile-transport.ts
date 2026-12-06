@@ -16,7 +16,7 @@ import type { MultiplexedEventClient } from "./multiplexed-events.js";
 export { createSocketOpenError, createTransportError };
 
 const GATEWAY_ERROR_HEADER = "X-Fleet-Gateway-Error";
-const TERMINAL_WS_PATH = "/api/v1/terminal/ws";
+const AGENT_WS_PATH = "/api/v1/agent/ws";
 const PAIRING_NEEDED_GW_ERRORS = new Set(["pin_mismatch", "unpaired"]);
 const PAIRING_NEEDED_JOIN_REASONS = new Set(["unauthorized", "host_mismatch", "pin_mismatch"]);
 
@@ -81,7 +81,7 @@ export interface CreateMobileServerTransportOptions {
   /** Optional test override for `ConnectionTransport.openSocket`; defaults to shared `openTicketedSocket`. */
   readonly openSocket?: (
     primitives: MobileSocketPrimitives,
-    kind: "terminal" | "chat",
+    kind: "chat",
     fields: Readonly<Record<string, string>>,
   ) => Promise<OpenedSocket>;
 }
@@ -302,7 +302,7 @@ export function createMobileServerTransport(
       {
         requestTicket: (ticketPath, body) => socketPrimitives.requestTicket(ticketPath, body),
         openWithTicket: (ticket) =>
-          socketPrimitives.openWebSocket(`${TERMINAL_WS_PATH}?ticket=${encodeURIComponent(ticket)}`),
+          socketPrimitives.openWebSocket(`${AGENT_WS_PATH}?ticket=${encodeURIComponent(ticket)}`),
       },
       kind,
       fields,

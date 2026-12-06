@@ -24,17 +24,6 @@ export interface LaunchContext {
 }
 
 
-export interface TerminalTicket {
-  readonly ticket: string;
-  readonly ttlMs: number;
-}
-
-
-export interface ClientTerminalCapability {
-  requestTicket(path: string, objectiveId: string, signal?: AbortSignal): Promise<TerminalTicket>;
-}
-
-
 export interface ClientObjectiveRuntimeCapability {
   set(objectiveId: string, state: ObjectiveRuntimeState): void;
   clear(objectiveId: string): void;
@@ -125,15 +114,6 @@ export interface ObjectiveKindDescriptor {
    * nothing to mark. Each mark is a 12px glyph the host tints; give it a `title`.
    */
   readonly objectiveRecordMarks?: (context: ObjectiveMenuContext) => ReactNode;
-  /**
-   * Current height in panel pixels of fixed bottom chrome this body always paints below its live
-   * content (e.g. an agent CLI's input composer and status lines). A host preview that crops the
-   * body may push that band out of frame so the live area fills the preview. The host reads it
-   * each time it builds a preview, so a band that follows a user preference (a terminal font size,
-   * say) reports its height at that moment. Omit it when the body streams all the way to its
-   * bottom edge, as a bare terminal does.
-   */
-  readonly previewBottomChrome?: () => number;
   readonly companions?: readonly CompanionPanelDescriptor[];
   readonly canOpenCompanions?: (context: ObjectiveCompanionAvailabilityContext) => boolean | Promise<boolean>;
 }
@@ -215,7 +195,6 @@ export interface ObjectiveRenderContext extends ObjectiveContext {
   readonly language?: "en" | "ko";
   readonly api: ClientApiCapability;
   readonly lifecycle: ClientLifecycleCapability;
-  readonly terminal: ClientTerminalCapability;
   readonly notifications: ClientNotificationsCapability;
   readonly objectiveRecords: ClientObjectiveRecordsCapability;
   readonly preferences: ClientPreferencesCapability;
