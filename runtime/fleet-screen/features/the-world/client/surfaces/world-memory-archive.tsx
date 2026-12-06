@@ -56,6 +56,99 @@ interface ConsolidateFeedbackState {
   readonly reason?: string | undefined;
 }
 
+interface MemorySelectOption {
+  readonly value: string;
+  readonly label: string;
+}
+
+function MemorySelect({
+  ariaLabel,
+  className,
+  testId,
+  value,
+  options,
+  onChange,
+}: {
+  readonly ariaLabel: string;
+  readonly className?: string | undefined;
+  readonly testId?: string | undefined;
+  readonly value: string;
+  readonly options: readonly MemorySelectOption[];
+  readonly onChange: (value: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        setOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [open]);
+
+  const active = options.find((opt) => opt.value === value) ?? options[0];
+
+  return (
+    <div
+      ref={wrapRef}
+      className={`the-world-memory-select-wrap${className ? ` ${className}` : ""}`}
+    >
+      <button
+        type="button"
+        className={`the-world-memory-select${open ? " is-open" : ""}`}
+        aria-label={ariaLabel}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        data-testid={testId}
+        onClick={() => {
+          playDistrictHover();
+          setOpen((prev) => !prev);
+        }}
+      >
+        <span className="the-world-memory-select-label">{active?.label ?? ""}</span>
+        <span className="the-world-memory-select-caret" aria-hidden="true">▾</span>
+      </button>
+      {open ? (
+        <div className="the-world-memory-select-menu" role="listbox" aria-label={ariaLabel}>
+          {options.map((opt) => {
+            const selected = opt.value === value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                role="option"
+                aria-selected={selected}
+                className={`the-world-memory-select-option${selected ? " is-selected" : ""}`}
+                onClick={() => {
+                  playDistrictHover();
+                  onChange(opt.value);
+                  setOpen(false);
+                }}
+              >
+                <span>{opt.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 const EMPTY_MEMORY_MAP: Readonly<Record<string, WorldCommodoreMemoryState>> = {};
 
 function useEmptyCommodoreMemories(): Readonly<Record<string, WorldCommodoreMemoryState>> {
@@ -737,27 +830,21 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
               ) : null}
             </div>
 
-            <select
-              className="the-world-memory-select"
-              aria-label={t("theWorld.memory.filterCommodoreAria")}
+            <MemorySelect
+              ariaLabel={t("theWorld.memory.filterCommodoreAria")}
               value={selectedCommodoreId}
-              onChange={(e) => {
-                playDistrictHover();
-                setSelectedCommodoreId(e.target.value);
-              }}
-            >
-              <option value="all">
-                {t("theWorld.memory.filterCommodoreAll", { count: commodores.length })}
-              </option>
-              {sortedCommodoresForSelect.map((c) => {
-                const count = memoryByCommodore[c.commodoreId]?.entries.length ?? 0;
-                return (
-                  <option key={c.commodoreId} value={c.commodoreId}>
-                    {c.name} ({count})
-                  </option>
-                );
-              })}
-            </select>
+              options={[
+                {
+                  value: "all",
+                  label: t("theWorld.memory.filterCommodoreAll", { count: commodores.length }),
+                },
+                ...sortedCommodoresForSelect.map((c) => {
+                  const count = memoryByCommodore[c.commodoreId]?.entries.length ?? 0;
+                  return { value: c.commodoreId, label: `${c.name} (${count})` };
+                }),
+              ]}
+              onChange={(next) => setSelectedCommodoreId(next)}
+            />
 
             {deps.consolidateCommodoreMemory && toolbarConsolidateTarget ? (
               <button
@@ -845,25 +932,20 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
           ) : (
             <>
               <div className="the-world-memory-compare-bar">
-                <select
-                  className="the-world-memory-select the-world-memory-compare-select"
-                  data-testid="world-memory-compare-theater"
-                  aria-label={t("theWorld.memory.compareTheaterAria")}
+                <MemorySelect
+                  className="the-world-memory-compare-select"
+                  testId="world-memory-compare-theater"
+                  ariaLabel={t("theWorld.memory.compareTheaterAria")}
                   value={selectedSharedTheater?.theaterId ?? ""}
-                  onChange={(e) => {
-                    playDistrictHover();
-                    setSelectedSharedTheaterId(e.target.value);
-                  }}
-                >
-                  {sharedTheaters.map((st) => (
-                    <option key={st.theaterId} value={st.theaterId}>
-                      {t("theWorld.memory.compareTheaterOption", {
-                        label: st.label,
-                        count: st.owners.length,
-                      })}
-                    </option>
-                  ))}
-                </select>
+                  options={sharedTheaters.map((st) => ({
+                    value: st.theaterId,
+                    label: t("theWorld.memory.compareTheaterOption", {
+                      label: st.label,
+                      count: st.owners.length,
+                    }),
+                  }))}
+                  onChange={(next) => setSelectedSharedTheaterId(next)}
+                />
 
                 <button
                   type="button"

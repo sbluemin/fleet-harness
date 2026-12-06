@@ -4467,7 +4467,7 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-drawer-name-caret {
-  font-size: 10px;
+  font-size: var(--t-2xs);
   line-height: 1;
   color: var(--world-hud-ink-muted, oklch(76% 0.012 255));
   flex-shrink: 0;
@@ -4764,7 +4764,7 @@ html[data-window-drag="true"] .the-world-root :is(
   width: 18px;
   text-align: right;
   font-family: var(--font-code);
-  font-size: 10px;
+  font-size: var(--t-2xs);
   font-variant-numeric: tabular-nums;
   color: oklch(72% 0.01 255);
   flex-shrink: 0;
@@ -4803,7 +4803,7 @@ html[data-window-drag="true"] .the-world-root :is(
   border: 1px solid color-mix(in oklch, var(--mongle-amber) 42%, transparent);
   background: color-mix(in oklch, var(--mongle-amber) 16%, transparent);
   font-family: var(--font-ui);
-  font-size: 10px;
+  font-size: var(--t-2xs);
   font-weight: var(--weight-bold);
   color: var(--mongle-amber);
   flex-shrink: 0;
@@ -4811,7 +4811,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-drawer-jump-districts {
   font-family: var(--font-ui);
-  font-size: 11px;
+  font-size: var(--t-xs);
   color: oklch(74% 0.012 255);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -23031,7 +23031,7 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-root .the-world-memory-feedback-title {
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
   color: var(--world-hud-ink-strong);
   white-space: nowrap;
 }
@@ -23122,8 +23122,20 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-hud-ink-strong);
 }
 
+.the-world-root .the-world-memory-select-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
 .the-world-root .the-world-memory-select {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   height: 30px;
+  max-width: 100%;
   padding: 0 9px;
   border-radius: 8px;
   border: 1px solid var(--world-read-border-subtle);
@@ -23131,6 +23143,72 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-hud-ink-strong);
   font-size: var(--t-xs);
   cursor: pointer;
+}
+
+.the-world-root .the-world-memory-select:hover,
+.the-world-root .the-world-memory-select.is-open {
+  border-color: var(--world-read-border);
+}
+
+.the-world-root .the-world-memory-select:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.the-world-root .the-world-memory-select-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.the-world-root .the-world-memory-select-caret {
+  font-size: var(--t-2xs);
+  line-height: 1;
+  color: var(--world-hud-ink-muted);
+  flex-shrink: 0;
+}
+
+.the-world-root .the-world-memory-select-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 30;
+  min-width: 100%;
+  max-width: 320px;
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 9px;
+  border: 1px solid var(--world-read-border);
+  background: oklch(16% 0.022 258 / 97%);
+  box-shadow: var(--shadow-floating);
+}
+
+.the-world-root .the-world-memory-select-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--world-hud-ink-strong);
+  font-size: var(--t-xs);
+  text-align: left;
+  cursor: pointer;
+}
+
+.the-world-root .the-world-memory-select-option:hover,
+.the-world-root .the-world-memory-select-option.is-selected {
+  background: color-mix(in oklch, var(--mongle-teal) 18%, var(--world-read-card));
+}
+
+.the-world-root .the-world-memory-select-option.is-selected {
+  font-weight: var(--weight-medium);
 }
 
 .the-world-root .the-world-memory-consolidate-toolbar-btn {
@@ -23200,7 +23278,7 @@ html[data-window-drag="true"] .the-world-root :is(
   padding: 0 4px;
   border-radius: var(--radius-pill);
   background: color-mix(in oklch, var(--world-hud-ink-strong) 10%, transparent);
-  font-size: 10px;
+  font-size: var(--t-2xs);
   font-variant-numeric: tabular-nums;
 }
 
@@ -23285,7 +23363,7 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root .the-world-memory-card-title {
   margin: 0;
   font-size: var(--t-sm);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
   color: var(--world-hud-ink-strong);
   line-height: 1.35;
 }
@@ -23397,6 +23475,10 @@ html[data-window-drag="true"] .the-world-root :is(
   min-width: 0;
 }
 
+.the-world-root .the-world-memory-compare-select .the-world-memory-select {
+  width: 100%;
+}
+
 .the-world-root .the-world-memory-compare-summary {
   display: flex;
   flex-wrap: wrap;
@@ -23473,7 +23555,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-root .the-world-memory-compare-owner-name {
   font-size: var(--t-xs);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
   color: var(--world-hud-ink-strong);
   overflow: hidden;
   text-overflow: ellipsis;
