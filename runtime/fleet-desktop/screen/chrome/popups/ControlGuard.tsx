@@ -80,6 +80,7 @@ export function ControlGuard({
   const [clickSeq, setClickSeq] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [expanded, setExpanded] = useState(false);
+  const [minimized, setMinimized] = useState(false);
   const detailsId = useId();
 
   const agent = control.holder === "agent";
@@ -91,6 +92,7 @@ export function ControlGuard({
   useEffect(() => {
     if (!isAsked) {
       setExpanded(false);
+      setMinimized(false);
     }
   }, [isAsked, attention?.requestedAt, attention?.reason, control.reason]);
 
@@ -164,6 +166,7 @@ export function ControlGuard({
     attention?.expiresAt,
     attention?.tabTitle,
     expanded,
+    minimized,
     handoff.isDifferentTab,
     handoff.requestedTabLabel,
     handoff.sameSiteOtherTabCount,
@@ -373,7 +376,7 @@ export function ControlGuard({
 
         <div
           ref={pillRef}
-          className={`fc-guard-pill${nudgeTick > 0 ? " is-nudge" : ""}${isAsked && expanded ? " is-expanded" : ""}`}
+          className={`fc-guard-pill${nudgeTick > 0 ? " is-nudge" : ""}${isAsked && expanded && !minimized ? " is-expanded" : ""}${isAsked && minimized ? " is-minimized" : ""}`}
           role="group"
           aria-label={pillAriaLabel}
           title=""
@@ -381,7 +384,43 @@ export function ControlGuard({
           onAnimationEnd={() => setNudgeTick(0)}
           onKeyDown={handlePillKeyDown}
         >
-          {isAsked ? (
+          {isAsked && minimized ? (
+            <>
+              <span className="fc-guard-mark" aria-hidden="true">
+                <PointerGlyph size={12} />
+              </span>
+              {secondsLeft !== null ? (
+                <span className={`fc-guard-countdown${isLowTime ? " is-low" : ""}`}>
+                  {formatCountdown(secondsLeft)}
+                </span>
+              ) : (
+                <strong className="fc-guard-slim-title" title={fullReason}>
+                  {titleText}
+                </strong>
+              )}
+              <button
+                className="fc-guard-button is-return-primary"
+                type="button"
+                onClick={() => {
+                  void actions.setControl({
+                    surface: state.surface,
+                    control: "return",
+                    outcome: "completed",
+                  });
+                }}
+              >
+                {t("control.returnCompleted")}
+              </button>
+              <button
+                className="fc-guard-button is-expand"
+                type="button"
+                aria-expanded={false}
+                onClick={() => setMinimized(false)}
+              >
+                {t("control.expand")}
+              </button>
+            </>
+          ) : isAsked ? (
             <>
               <div className="fc-guard-header">
                 <span className="fc-guard-mark" aria-hidden="true">
@@ -408,6 +447,18 @@ export function ControlGuard({
                   onClick={() => setExpanded((prev) => !prev)}
                 >
                   {t(expanded ? "control.detailsCollapse" : "control.detailsExpand")}
+                </button>
+                <button
+                  className="fc-guard-button is-minimize"
+                  type="button"
+                  title={t("control.minimizeTitle")}
+                  aria-label={t("control.minimize")}
+                  onClick={() => {
+                    setExpanded(false);
+                    setMinimized(true);
+                  }}
+                >
+                  {t("control.minimize")}
                 </button>
               </div>
 

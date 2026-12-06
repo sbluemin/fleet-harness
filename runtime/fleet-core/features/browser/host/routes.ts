@@ -280,6 +280,11 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
         if (!space || (body.action !== "take" && body.action !== "return" && body.action !== "stop" && body.action !== "extend")) { writeJson(res, 400, { error: "invalid_request" }); return true; }
         const extendMs = typeof body.extendMs === "number" && Number.isFinite(body.extendMs) ? body.extendMs : undefined;
         if (body.outcome !== undefined && !isDesktopBrowserHandoffOutcome(body.outcome)) { writeJson(res, 400, { error: "invalid_request" }); return true; }
+        const rawParticipantId = body.participantId;
+        if (rawParticipantId !== undefined && (body.action !== "stop" || typeof rawParticipantId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/u.test(rawParticipantId))) {
+          writeJson(res, 400, { error: "invalid_request" }); return true;
+        }
+        const participantId = typeof rawParticipantId === "string" ? rawParticipantId : undefined;
         const outcome: DesktopBrowserHandoffOutcome | undefined = body.action === "return" ? body.outcome : undefined;
         const setControl = browserService.setControl as (
           objectiveId: string,
@@ -287,9 +292,10 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
           action: "take" | "return" | "stop" | "extend",
           extendMs?: number,
           outcome?: DesktopBrowserHandoffOutcome,
+          participantId?: string,
         ) => DesktopBrowserControl;
-        const control = setControl.call(browserService, objectiveId, space, body.action, extendMs, outcome);
-        writeJson(res, 200, body.action === "return" ? { spaceId: space, control, outcome: outcome ?? "unknown" } : { spaceId: space, control }); return true;
+        const control = setControl.call(browserService, objectiveId, space, body.action, extendMs, outcome, participantId);
+        writeJson(res, 200, body.action === "return" ? { spaceId: space, control, outcome: outcome ?? "unknown" } : { spaceId: space, control, ...(participantId ? { participantId } : {}) }); return true;
       }
       if (action === "input") { writeJson(res, 200, { accepted: true, ...await browserService.dispatchRemoteInput(objectiveId, body) }); return true; }
       if (action === "select-popup") { await browserService.selectPopup(objectiveId, body); writeJson(res, 200, { accepted: true }); return true; }

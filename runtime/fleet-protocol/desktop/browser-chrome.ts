@@ -87,6 +87,8 @@ export interface DesktopBrowserChromeTab {
   readonly viewport?: DesktopBrowserTabViewport;
   /** C2: 이 탭을 최근·현재 조작 중인 에이전트 표시 이름. */
   readonly activeActor?: string;
+  /** C3: 이 탭을 현재 조작 중인 에이전트 참가자 id(개별 중지 대상 식별용). */
+  readonly activeParticipantId?: string;
   /** V1: 탭 생성 시 부여되어 닫힐 때까지 바뀌지 않는 고정 번호(중복 제목 구분표용). */
   readonly displayNumber?: number;
 }
@@ -152,6 +154,14 @@ export interface DesktopBrowserActiveAction {
   readonly startedAt: number;
 }
 
+/** C3: 같은 스페이스 안에서 현재 브라우저를 병렬 조작 중인 개별 에이전트 요약(개별 표시·중지용). */
+export interface DesktopBrowserSpaceOperator {
+  readonly participantId: string;
+  readonly actor: string;
+  readonly tabId: string | null;
+  readonly active: boolean;
+}
+
 /** 스페이스 소유 사령관의 Console 몽글 아바타 외형(base·tone). 진급형(16–18)의 tone은 늘 null이다. */
 export interface DesktopBrowserSpaceAvatar {
   readonly base: number;
@@ -198,6 +208,8 @@ export interface DesktopBrowserChromeSpace {
   readonly pointer?: DesktopBrowserPointer | null;
   /** C2: 스페이스 내 현재 에이전트 동작(사람이 다른 탭을 보는 중에도 백그라운드 작업 칩으로 표시). */
   readonly activeAction?: DesktopBrowserActiveAction | null;
+  /** C3: 같은 스페이스 안에서 현재 브라우저를 병렬 조작 중인 개별 에이전트 목록(개별 표시·중지용). */
+  readonly activeOperators?: readonly DesktopBrowserSpaceOperator[];
 }
 
 /** Console 이 소유한 브라우저 상태의 크롬용 투영. 셸은 이것을 그리기만 하고 바꾸는 일은 Console 의 REST 로 요청한다. */
@@ -253,6 +265,14 @@ function isDesktopBrowserActiveAction(value: unknown): value is DesktopBrowserAc
     && isFiniteNumber(value.startedAt) && value.startedAt >= 0;
 }
 
+function isDesktopBrowserSpaceOperator(value: unknown): value is DesktopBrowserSpaceOperator {
+  return isRecord(value)
+    && isSafeId(value.participantId)
+    && isShortText(value.actor, 256)
+    && (value.tabId === null || isSafeId(value.tabId))
+    && typeof value.active === "boolean";
+}
+
 function isDesktopBrowserPointer(value: unknown): value is DesktopBrowserPointer {
   return isRecord(value) && isSafeId(value.tabId) && isFiniteNumber(value.x) && isFiniteNumber(value.y)
     && (value.kind === "move" || value.kind === "click" || value.kind === "type" || value.kind === "scroll") && Number.isSafeInteger(value.seq)
@@ -275,12 +295,14 @@ export function isDesktopBrowserChrome(value: unknown): value is DesktopBrowserC
       && (space.control === undefined || space.control === "agent" || space.control === "user")
       && (space.attention === undefined || space.attention === null || isDesktopBrowserAttention(space.attention))
       && (space.pointer === undefined || space.pointer === null || isDesktopBrowserPointer(space.pointer))
-      && (space.activeAction === undefined || space.activeAction === null || isDesktopBrowserActiveAction(space.activeAction)))
+      && (space.activeAction === undefined || space.activeAction === null || isDesktopBrowserActiveAction(space.activeAction))
+      && (space.activeOperators === undefined || (Array.isArray(space.activeOperators) && space.activeOperators.length <= 32 && space.activeOperators.every(isDesktopBrowserSpaceOperator))))
     && value.tabs.every((tab) => isRecord(tab) && isSafeId(tab.id) && isSafeId(tab.spaceId) && isShortText(tab.url, 4096) && isShortText(tab.title, 1024) && isFaviconUrl(tab.favicon)
       && typeof tab.loading === "boolean" && typeof tab.canGoBack === "boolean" && typeof tab.canGoForward === "boolean"
       && (tab.dialog === undefined || (isRecord(tab.dialog) && isSafeId(tab.dialog.id) && (tab.dialog.type === "alert" || tab.dialog.type === "confirm") && isShortText(tab.dialog.message, 2000) && (tab.dialog.origin === undefined || isShortText(tab.dialog.origin, 512))))
       && (tab.viewport === undefined || isDesktopBrowserTabViewport(tab.viewport))
       && (tab.activeActor === undefined || isShortText(tab.activeActor, 256))
+      && (tab.activeParticipantId === undefined || isSafeId(tab.activeParticipantId))
       && (tab.displayNumber === undefined || (Number.isSafeInteger(tab.displayNumber) && Number(tab.displayNumber) >= 1)))
     && (value.activeTabId === null || isSafeId(value.activeTabId))
     && isRecord(viewport) && ["responsive", "mobile", "tablet"].includes(String(viewport.preset)) && isFiniteNumber(viewport.width) && isFiniteNumber(viewport.height)

@@ -26,6 +26,7 @@ import {
   type DesktopBrowserPageDialog,
   type DesktopBrowserPointer,
   type DesktopBrowserSpaceKind,
+  type DesktopBrowserSpaceOperator,
   type DesktopBrowserTabViewport,
   type DesktopBrowserViewportPreset,
 } from "@fleet-console/protocol/desktop/browser-chrome";
@@ -63,6 +64,7 @@ export type {
   DesktopBrowserPageDialog,
   DesktopBrowserPointer,
   DesktopBrowserSpaceKind,
+  DesktopBrowserSpaceOperator,
   DesktopBrowserTabViewport,
   DesktopBrowserViewportPreset,
 };
@@ -278,6 +280,7 @@ export type ChromeBridgeTopic = (typeof CHROME_BRIDGE_TOPICS)[keyof typeof CHROM
 
 const PROFILES = new Set<unknown>([null, "default"]);
 const SAFE_ID_RE = /^[A-Za-z0-9._:-]{1,120}$/u;
+const PARTICIPANT_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/u;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -290,6 +293,9 @@ const isNonEmptyStr = (value: unknown, max: number): value is string =>
 
 const isSafeId = (value: unknown): value is string =>
   typeof value === "string" && SAFE_ID_RE.test(value);
+
+const isParticipantId = (value: unknown): value is string =>
+  typeof value === "string" && PARTICIPANT_ID_RE.test(value);
 
 const isFiniteInRange = (value: unknown, min: number, max: number): value is number =>
   typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
@@ -696,6 +702,8 @@ export const CHROME_BRIDGE_ACTIONS = {
       readonly control: "take" | "return" | "stop" | "extend";
       readonly extendMs?: number;
       readonly outcome?: DesktopBrowserHandoffOutcome;
+      readonly participantId?: string;
+      readonly spaceId?: string;
     } | null => {
       if (!isRecord(raw)) return null;
       const surface = validateSurfaceRef(raw.surface);
@@ -705,22 +713,39 @@ export const CHROME_BRIDGE_ACTIONS = {
       ) {
         return null;
       }
+      const result: {
+        surface: ChromeSurfaceRef;
+        control: "take" | "return" | "stop" | "extend";
+        extendMs?: number;
+        outcome?: DesktopBrowserHandoffOutcome;
+        participantId?: string;
+        spaceId?: string;
+      } = { surface, control: raw.control };
       if (raw.outcome !== undefined) {
         if (raw.control !== "return" || !isDesktopBrowserHandoffOutcome(raw.outcome)) {
           return null;
         }
+        result.outcome = raw.outcome;
       }
       if (raw.extendMs !== undefined) {
         if (typeof raw.extendMs !== "number" || !Number.isInteger(raw.extendMs) || raw.extendMs < 1_000 || raw.extendMs > 600_000) {
           return null;
         }
-        return { surface, control: raw.control, extendMs: raw.extendMs };
+        result.extendMs = raw.extendMs;
       }
-      return {
-        surface,
-        control: raw.control,
-        ...(raw.control === "return" && raw.outcome !== undefined ? { outcome: raw.outcome } : {}),
-      };
+      if (raw.participantId !== undefined) {
+        if (raw.control !== "stop" || !isParticipantId(raw.participantId)) {
+          return null;
+        }
+        result.participantId = raw.participantId;
+      }
+      if (raw.spaceId !== undefined) {
+        if (!isParticipantId(raw.spaceId)) {
+          return null;
+        }
+        result.spaceId = raw.spaceId;
+      }
+      return result;
     },
   }),
 

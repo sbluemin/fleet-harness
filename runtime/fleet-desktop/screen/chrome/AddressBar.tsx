@@ -486,16 +486,21 @@ export function AddressBar({
 
         {model.bgActiveAction && (
           <button
-            className="fc-bg-action-chip"
+            className={`fc-bg-action-chip${effectiveOverflow.compactBgChip ? " is-compact" : ""}`}
             type="button"
-            title={`${model.bgActiveAction.actor} · ${model.bgActiveAction.summary}`}
+            title={`${t("bgAction.working")} — ${model.bgActiveAction.actor} · ${model.bgActiveAction.summary}`}
+            aria-label={`${t("bgAction.working")} — ${model.bgActiveAction.actor} · ${model.bgActiveAction.summary}`}
             onClick={() => {
               void actions.selectTab({ surface: state.surface, tabId: model.bgActiveAction!.tabId });
             }}
           >
             <span className="fc-bg-action-dot" aria-hidden="true" />
-            <span className="fc-bg-action-text">{t("bgAction.working")}</span>
-            <span className="fc-bg-action-go">→ {t("bgAction.go")}</span>
+            {!effectiveOverflow.compactBgChip && (
+              <span className="fc-bg-action-text">{t("bgAction.working")}</span>
+            )}
+            <span className="fc-bg-action-go" aria-hidden={effectiveOverflow.compactBgChip || undefined}>
+              {effectiveOverflow.compactBgChip ? "→" : `→ ${t("bgAction.go")}`}
+            </span>
           </button>
         )}
 

@@ -27,8 +27,16 @@ import type {
   ChromeSuggestSettings,
 } from "../../bridge/chrome.js";
 import { AddressBar, type AddressBarSubmitHandle } from "./AddressBar.js";
+import { CrossSpaceHandoffBanner } from "./CrossSpaceHandoffBanner.js";
 import { createChromeTranslator } from "./messages.js";
-import { activeTabOf, deriveAddressBarOverflowLayout, isAgentLocked, isChromeViewLocked, shownSpaceOf } from "./model.js";
+import {
+  activeTabOf,
+  deriveAddressBarOverflowLayout,
+  deriveCrossSpaceHandoff,
+  isAgentLocked,
+  isChromeViewLocked,
+  shownSpaceOf,
+} from "./model.js";
 import { PageArea } from "./PageArea.js";
 import {
   AnnotateOverlay,
@@ -418,6 +426,8 @@ function BrowserChromeInner({
     return Boolean(vp && vp.preset !== "responsive" && vp.width > 0 && vp.height > 0);
   }, [activeTab?.viewport, state.chrome?.viewport]);
 
+  const crossSpaceHandoff = useMemo(() => deriveCrossSpaceHandoff(state, t), [state, t]);
+
   const addressBarOverflow = useMemo(
     () =>
       deriveAddressBarOverflowLayout({
@@ -427,7 +437,8 @@ function BrowserChromeInner({
         showNav: !viewLocked,
         showClose: state.mode === "pane" || viewing,
         showViewMark: viewing,
-        extraChipPx: (hasBgChip ? 148 : 0) + (hasViewportChip ? 168 : 0),
+        hasBgChip,
+        extraChipPx: hasViewportChip ? 168 : 0,
       }),
     [stripWidthPx, horizontal, state.leading, state.trailing, viewLocked, state.mode, viewing, hasBgChip, hasViewportChip],
   );
@@ -577,6 +588,7 @@ function BrowserChromeInner({
     remoteFileChooser ? "rfile" : "",
     remotePermissionPrompt ? "rperm" : "",
     state.control?.holder ?? "",
+    crossSpaceHandoff?.spaceId ?? "",
     toastRendered ? "toast" : "",
     flyoutRendered ? "flyout" : "",
   ].join(":");
@@ -655,6 +667,14 @@ function BrowserChromeInner({
             submitApiRef={submitApiRef}
             overflow={addressBarOverflow}
           />
+          {crossSpaceHandoff && (
+            <CrossSpaceHandoffBanner
+              state={state}
+              handoff={crossSpaceHandoff}
+              t={t}
+              actions={actions}
+            />
+          )}
           <PageArea
             state={state}
             t={t}
@@ -681,6 +701,14 @@ function BrowserChromeInner({
             submitApiRef={submitApiRef}
             overflow={addressBarOverflow}
           />
+          {crossSpaceHandoff && (
+            <CrossSpaceHandoffBanner
+              state={state}
+              handoff={crossSpaceHandoff}
+              t={t}
+              actions={actions}
+            />
+          )}
           <div className="fc-chrome-body">
             <TabStrip
               state={state}
@@ -715,10 +743,10 @@ function BrowserChromeInner({
           onCollapseComplete={() => setFlyoutClosing(false)}
           onPointerEnter={handleFlyoutPointerEnter}
           onPointerLeave={handleFlyoutPointerLeave}
-          onContextMenu={(x, y) => {
+          onContextMenu={(x, y, tabId) => {
             clearFlyoutLeaveTimer();
             setFlyoutClosing(false);
-            handlePopoverChange({ kind: "tabs-menu", x, y });
+            handlePopoverChange({ kind: "tabs-menu", x, y, ...(tabId ? { tabId } : {}) });
           }}
           onClose={closePopover}
         />
@@ -730,6 +758,7 @@ function BrowserChromeInner({
           t={t}
           actions={actions}
           at={{ x: activePopover.x, y: activePopover.y }}
+          tabId={activePopover.tabId}
           onClose={closePopover}
         />
       )}

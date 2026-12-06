@@ -11,6 +11,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
@@ -39,7 +40,7 @@ export interface TabRailFlyoutProps {
   readonly onCollapseComplete?: () => void;
   readonly onPointerEnter: (event: PointerEvent<HTMLDivElement>) => void;
   readonly onPointerLeave: (event: PointerEvent<HTMLDivElement>) => void;
-  readonly onContextMenu: (x: number, y: number) => void;
+  readonly onContextMenu: (x: number, y: number, tabId?: string) => void;
   readonly onClose: () => void;
 }
 
@@ -192,7 +193,9 @@ export function TabRailFlyout({
           event.preventDefault();
           // Convert from content-sized `rail` slot coordinates into host screen CSS coordinates.
           const offset = poolCtx?.pool.mode === "view-pool" ? poolCtx.pool.getSlotOffset("rail") : { x: 0, y: 0 };
-          onContextMenu(event.clientX + offset.x, event.clientY + offset.y);
+          const tabEl = (event.target as Element | null)?.closest?.("[data-id]");
+          const tabId = tabEl?.getAttribute("data-id") ?? undefined;
+          onContextMenu(event.clientX + offset.x, event.clientY + offset.y, tabId);
         }}
       >
         <button
@@ -221,47 +224,78 @@ export function TabRailFlyout({
             aria-label={model.listLabel}
             hidden={model.tabs.length === 0}
           >
-            {model.tabs.map((tab) => (
-              <div
-                key={tab.id}
-                className={`fc-tab${tab.active ? " is-active" : ""}${tab.loading ? " is-loading" : ""}${tab.isAgent ? " is-agent" : ""}`}
-                role="tab"
-                tabIndex={0}
-                data-id={tab.id}
-                aria-selected={tab.active}
-                aria-label={[tab.title, tab.disambiguator].filter(Boolean).join(" · ")}
-                title={tab.tooltip}
-                onMouseDown={(event) => handleTabMouseDown(event, tab)}
-                onClick={() => handleTabClick(tab)}
-                onKeyDown={(event) => handleTabKeyDown(event, tab)}
-              >
-                <FlyoutTabFavicon src={tab.favicon} />
-                <span className="fc-tab-title">{tab.title}</span>
-                {tab.disambiguator && <span className="fc-tab-disambiguator">{tab.disambiguator}</span>}
-                {tab.isAgent && (
-                  <span className="fc-tab-agent" role="img" aria-label={t("space.agentTab")}>
-                    <AgentGlyph />
+            {model.tabs.map((tab) => {
+              const hasStatus = tab.isWorking || tab.isAgent;
+              return (
+                <div
+                  key={tab.id}
+                  className={`fc-tab${tab.active ? " is-active" : ""}${tab.loading ? " is-loading" : ""}${tab.isAgent ? " is-agent" : ""}${tab.isWorking ? " is-working" : ""}`}
+                  role="tab"
+                  tabIndex={0}
+                  data-id={tab.id}
+                  aria-selected={tab.active}
+                  aria-label={[tab.title, tab.disambiguator, tab.activeActor ? t("tab.workingBy", { actor: tab.activeActor }) : null].filter(Boolean).join(" · ")}
+                  title={tab.tooltip}
+                  onMouseDown={(event) => handleTabMouseDown(event, tab)}
+                  onClick={() => handleTabClick(tab)}
+                  onKeyDown={(event) => handleTabKeyDown(event, tab)}
+                >
+                  <FlyoutTabFavicon src={tab.favicon} />
+                  <span className="fc-tab-title">{tab.title}</span>
+                  {tab.activeActor && (
+                    <span
+                      className="fc-tab-operator"
+                      style={{ "--fc-op-hue": String(tab.operatorHueDeg) } as CSSProperties}
+                      title={t("tab.workingBy", { actor: tab.activeActor })}
+                    >
+                      <span className="fc-tab-operator-avatar" aria-hidden="true">
+                        {tab.operatorInitial}
+                      </span>
+                      <span className="fc-tab-operator-name">{tab.activeActor}</span>
+                    </span>
+                  )}
+                  <span className="fc-tab-tail">
+                    {tab.disambiguator && <span className="fc-tab-disambiguator">{tab.disambiguator}</span>}
+                    {(hasStatus || !model.viewLocked) && (
+                      <span className={`fc-tab-action-slot${hasStatus ? " has-status" : ""}${tab.closeLocked ? " is-close-locked" : ""}`}>
+                        {hasStatus && (
+                          <span className="fc-tab-status-group">
+                            {tab.isWorking && <span className="fc-tab-pulse" aria-hidden="true" />}
+                            {tab.isAgent && (
+                              <span
+                                className="fc-tab-agent"
+                                role="img"
+                                title={tab.activeActor ? t("tab.workingBy", { actor: tab.activeActor }) : t("space.agentTab")}
+                                aria-label={tab.activeActor ? t("tab.workingBy", { actor: tab.activeActor }) : t("space.agentTab")}
+                              >
+                                <AgentGlyph />
+                              </span>
+                            )}
+                          </span>
+                        )}
+                        {!model.viewLocked && (
+                          <button
+                            className="fc-tab-close"
+                            type="button"
+                            disabled={tab.closeLocked}
+                            title={tab.closeTitle}
+                            aria-label={t("closeTab")}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              if (!tab.closeLocked) {
+                                void actions.closeTab({ surface: state.surface, tabId: tab.id });
+                              }
+                            }}
+                          >
+                            ×
+                          </button>
+                        )}
+                      </span>
+                    )}
                   </span>
-                )}
-                {!model.viewLocked && (
-                  <button
-                    className="fc-tab-close"
-                    type="button"
-                    disabled={tab.closeLocked}
-                    title={tab.closeTitle}
-                    aria-label={t("closeTab")}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      if (!tab.closeLocked) {
-                        void actions.closeTab({ surface: state.surface, tabId: tab.id });
-                      }
-                    }}
-                  >
-                    ×
-                  </button>
-                )}
-              </div>
-            ))}
+                </div>
+              );
+            })}
           </div>
 
           {!model.newTabHidden && (

@@ -337,4 +337,90 @@ describe("Chrome menus and popovers over @fleet-console/ui/popup-layer", () => {
     });
     expect(fake.popups.getHoldCount()).toBe(0);
   });
+
+  it("supports C1 attention-tab pinning and C3 per-operator stop in TabsContextMenu and SpacesPopover", () => {
+    const base = makeSnapshot({ mode: "managed", layout: "vertical-pinned", scenario: "active" });
+    const snapshot: ChromeSnapshot = {
+      ...base,
+      spaceId: "commodore:alpha",
+      chrome: {
+        ...base.chrome!,
+        activeTabId: "tab-op-1",
+        spaces: [
+          { ...base.chrome!.spaces[0]!, id: "default", kind: "default", label: "기본", control: "agent", driving: false, agentTabIds: [] },
+          {
+            ...base.chrome!.spaces[0]!,
+            id: "commodore:alpha",
+            kind: "commodore",
+            label: "알파",
+            control: "agent",
+            driving: true,
+            agentTabIds: ["tab-op-1", "tab-op-2"],
+            activeOperators: [
+              { participantId: "part-a", actor: "실측-1", tabId: "tab-op-1", active: true },
+              { participantId: "part-b", actor: "실측-2", tabId: "tab-op-2", active: true },
+            ],
+          },
+          {
+            ...base.chrome!.spaces[0]!,
+            id: "commodore:beta",
+            kind: "commodore",
+            label: "베타",
+            control: "user",
+            driving: false,
+            agentTabIds: ["tab-b4"],
+            attention: { reason: "2FA 로그인", actor: "베타-요원", tabId: "tab-b4", expiresAt: Date.now() + 60_000 },
+          },
+        ],
+        tabs: [
+          { ...base.chrome!.tabs[0]!, id: "tab-op-1", spaceId: "commodore:alpha", title: "작업 A", activeActor: "실측-1", activeParticipantId: "part-a" },
+          { ...base.chrome!.tabs[0]!, id: "tab-op-2", spaceId: "commodore:alpha", title: "작업 B", activeActor: "실측-2", activeParticipantId: "part-b" },
+          { ...base.chrome!.tabs[0]!, id: "tab-b1", spaceId: "commodore:beta", title: "탭 1" },
+          { ...base.chrome!.tabs[0]!, id: "tab-b2", spaceId: "commodore:beta", title: "탭 2" },
+          { ...base.chrome!.tabs[0]!, id: "tab-b3", spaceId: "commodore:beta", title: "탭 3" },
+          { ...base.chrome!.tabs[0]!, id: "tab-b4", spaceId: "commodore:beta", title: "로그인 요청 탭" },
+        ],
+      },
+    };
+    const { host, popupRoot, actions } = mountChrome(snapshot);
+
+    // C3: Right-clicking an active agent tab offers individual stop for that participant only.
+    const tabB = host.querySelector<HTMLElement>('.fc-tab[data-id="tab-op-2"]')!;
+    expect(tabB.querySelector(".fc-tab-operator-name")?.textContent).toBe("실측-2");
+    act(() => {
+      tabB.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 60, clientY: 120 }));
+    });
+    const stopItem = Array.from(popupRoot.querySelectorAll<HTMLButtonElement>(".fc-tabs-menu .fc-menu-item")).find((btn) =>
+      btn.textContent?.includes("이 에이전트 작업 중지 (실측-2)"),
+    )!;
+    expect(stopItem).toBeTruthy();
+    act(() => stopItem.click());
+    expect(actions.setControl).toHaveBeenCalledWith({
+      surface: snapshot.surface,
+      control: "stop",
+      participantId: "part-b",
+      spaceId: "commodore:alpha",
+    });
+
+    // C1 + C3: SpacesPopover pins attention tab first within TILE_TABS_LIMIT=3 and stops operators without selecting space/tab.
+    act(() => host.querySelector<HTMLButtonElement>(".fc-spaces-button")!.click());
+    const betaCell = popupRoot.querySelector<HTMLElement>('.fc-spaces-cell:has([data-space-id="commodore:beta"])')
+      ?? Array.from(popupRoot.querySelectorAll<HTMLElement>(".fc-spaces-cell")).find((el) => el.textContent?.includes("베타"))!;
+    const betaRows = Array.from(betaCell.querySelectorAll<HTMLElement>(".fc-tile-tab-row"));
+    expect(betaRows).toHaveLength(3);
+    expect(betaRows[0]!.textContent).toContain("로그인 요청 탭");
+    expect(betaRows[0]!.querySelector(".fc-tile-tab-attention")).not.toBeNull();
+
+    const alphaStopBtn = popupRoot.querySelector<HTMLButtonElement>('.fc-tile-operator-stop[aria-label*="실측-1"]')!;
+    expect(alphaStopBtn).toBeTruthy();
+    act(() => alphaStopBtn.click());
+    expect(actions.setControl).toHaveBeenLastCalledWith({
+      surface: snapshot.surface,
+      control: "stop",
+      participantId: "part-a",
+      spaceId: "commodore:alpha",
+    });
+    expect(actions.selectSpace).not.toHaveBeenCalled();
+    expect(actions.selectTab).not.toHaveBeenCalled();
+  });
 });

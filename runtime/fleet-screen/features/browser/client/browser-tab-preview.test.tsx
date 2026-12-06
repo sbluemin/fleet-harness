@@ -280,12 +280,13 @@ describe("BrowserTabPreviewCard", () => {
     );
     await flushMicrotasks();
 
-    // Only CMD_1's 4 sessions render; CMD_2 is isolated
-    const cards = Array.from(node.querySelectorAll<HTMLButtonElement>(".browser-tab-preview-card"));
+    // Only CMD_1's 4 sessions render as <aside> cards; CMD_2 is isolated
+    const cards = Array.from(node.querySelectorAll<HTMLElement>(".browser-tab-preview-card"));
     expect(cards).toHaveLength(4);
+    expect(cards.every((card) => card.tagName === "ASIDE")).toBe(true);
     expect(node.querySelector('[data-browser-preview-tab="tab-other"]')).toBeNull();
 
-    // Visible chip name === accessible button aria-label actor name (including empty/role-only & duplicate disambiguation)
+    // Visible chip name === accessible card & dedicated open-button aria-label actor name
     const expectedActors = [
       { label: "Admiral Bori", title: "Commodore Console" },
       { label: "Auth Refactor", title: "OAuth Guide" },
@@ -299,6 +300,12 @@ describe("BrowserTabPreviewCard", () => {
       expect(card.getAttribute("aria-label")).toBe(
         getBrowserT("en")("terminal.browser.preview.cardAria", { actor: expected.label, title: expected.title }),
       );
+      expect(card.querySelector(".browser-tab-preview-open")?.getAttribute("aria-label")).toBe(
+        getBrowserT("en")("terminal.browser.preview.openInBrowser", { actor: expected.label, title: expected.title }),
+      );
+      // H2 A안: no separate footer row; floating status capsule sits inside the stage
+      expect(card.querySelector(".browser-tab-preview-footer")).toBeNull();
+      expect(card.querySelector(".browser-tab-preview-stage > .browser-tab-preview-status")).not.toBeNull();
     }
     expect(cards[1]!.querySelector(".browser-tab-preview-action")?.textContent).toBe(
       formatBrowserPreviewAction("navigate", getBrowserT("en")),
@@ -325,13 +332,68 @@ describe("BrowserTabPreviewCard", () => {
     // Frame updates must not re-run actor resolution
     expect(resolveActors.mock.calls.length).toBe(resolvesBeforeFrames);
 
-    // Clicking a member card opens its spaceId + tabId
+    // Clicking the card body does NOT open the browser; only the dedicated ↗ open button opens its spaceId + tabId
+    const mem1Card = node.querySelector('[data-browser-preview-tab="tab-mem-1"]') as HTMLElement;
     act(() => {
-      (node.querySelector('[data-browser-preview-tab="tab-mem-1"]') as HTMLButtonElement).click();
+      mem1Card.click();
+    });
+    await flushMicrotasks();
+    expect(selectSpaceSpy).not.toHaveBeenCalled();
+
+    act(() => {
+      (mem1Card.querySelector(".browser-tab-preview-open") as HTMLButtonElement).click();
     });
     await flushMicrotasks();
     expect(selectSpaceSpy).toHaveBeenCalledWith(expect.anything(), `commodore:${CMD_1}`);
     expect(tabSelectBodies).toEqual([{ action: "select", tabId: "tab-mem-1" }]);
+
+    // H1 A안: pointer drag move, pointer+keyboard resize, and maximize/restore toggle
+    const overlay = node.querySelector(".browser-tab-preview") as HTMLElement;
+    Object.defineProperty(overlay, "clientWidth", { value: 900, configurable: true });
+    Object.defineProperty(overlay, "clientHeight", { value: 700, configurable: true });
+    Object.defineProperty(overlay, "offsetWidth", { value: 900, configurable: true });
+    Object.defineProperty(overlay, "offsetHeight", { value: 700, configurable: true });
+    overlay.getBoundingClientRect = () => new DOMRect(0, 0, 900, 700);
+    mem1Card.getBoundingClientRect = () => new DOMRect(600, 380, 264, 225);
+    Object.defineProperty(mem1Card, "offsetWidth", { value: 264, configurable: true });
+    Object.defineProperty(mem1Card, "offsetHeight", { value: 225, configurable: true });
+
+    act(() => {
+      mem1Card.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 650, clientY: 400 }));
+    });
+    act(() => {
+      mem1Card.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 500, clientY: 280 }));
+    });
+    act(() => {
+      mem1Card.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 500, clientY: 280 }));
+    });
+    expect(mem1Card.style.left).toBe("450px");
+    expect(mem1Card.style.top).toBe("260px");
+
+    const resizeBtn = mem1Card.querySelector(".browser-tab-preview-resize") as HTMLButtonElement;
+    expect(resizeBtn).not.toBeNull();
+    const widthBeforeResize = Number.parseInt(mem1Card.style.width, 10);
+    const heightBeforeResize = Number.parseInt(mem1Card.style.height, 10);
+    act(() => {
+      resizeBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+      resizeBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    });
+    expect(Number.parseInt(mem1Card.style.width, 10)).toBe(widthBeforeResize + 16);
+    expect(Number.parseInt(mem1Card.style.height, 10)).toBe(heightBeforeResize + 16);
+
+    const maxBtn = mem1Card.querySelector(".browser-tab-preview-maximize") as HTMLButtonElement;
+    act(() => {
+      maxBtn.click();
+    });
+    expect(mem1Card.classList.contains("is-maximized")).toBe(true);
+    expect(maxBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(mem1Card.querySelector(".browser-tab-preview-resize")).toBeNull();
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(mem1Card.classList.contains("is-maximized")).toBe(false);
+    expect(mem1Card.querySelector(".browser-tab-preview-resize")).not.toBeNull();
 
     // Partial docking: dock tab-cmd and advance one poll interval -> 0 new requests for tab-cmd, remaining tabs keep polling
     const surface = selectSpaceSpy.mock.calls[0]![0];

@@ -19,7 +19,7 @@ export type ChromePopoverRequest =
   | { readonly kind: "menu" }
   | { readonly kind: "spaces" }
   | { readonly kind: "suggestions"; readonly query: string }
-  | { readonly kind: "tabs-menu"; readonly x: number; readonly y: number }
+  | { readonly kind: "tabs-menu"; readonly x: number; readonly y: number; readonly tabId?: string }
   | { readonly kind: "rail-flyout" };
 
 /** Local modal dialogs and full-page overlays initiated from chrome controls. */

@@ -2,36 +2,47 @@ import { BrowserPolicyError, type BrowserService } from "./service.js";
 
 /** 대상은 정확히 한 가지 방식으로 고른다. 범위도 유일해야 하며 첫 일치로 추측하지 않는다. */
 export interface BrowserTarget { ref?: string; role?: string; name?: string; exact?: boolean; selector?: string; within?: Omit<BrowserTarget, "within"> }
-export interface BrowserCondition { target?: BrowserTarget; state?: "visible" | "hidden" | "enabled" | "disabled" | "checked" | "unchecked"; attribute?: string; equals?: string; value?: string; url?: string }
+export interface BrowserCondition { target?: BrowserTarget; state?: "visible" | "hidden" | "enabled" | "disabled" | "checked" | "unchecked"; attribute?: string; equals?: string; value?: string; text?: string; text_contains?: string; url?: string; url_prefix?: string; url_contains?: string }
 export interface BrowserElementState { tag: string; type: string | null; editable: boolean; connected: boolean; visible: boolean; enabled: boolean; checked: boolean | null; value: string | null; text: string; attributes: Record<string, string | null> }
 
 /** 조건 대기는 관측만 반복한다. 시간 초과나 후속 관측 실패 때문에 입력을 다시 보내지 않는다. */
 export async function waitForBrowser(service: BrowserService, objectiveId: string, condition: BrowserCondition, tabId: string | null | undefined, signal: AbortSignal, timeoutMs = 5000) {
   if ((condition.attribute !== undefined) !== (condition.equals !== undefined) || condition.attribute === "") throw new BrowserPolicyError("browser_condition_invalid", "attribute and equals must be supplied together, with a non-empty attribute name.");
+  const hasUrl = condition.url !== undefined || condition.url_prefix !== undefined || condition.url_contains !== undefined;
   const started = Date.now();
   const deadline = started + Math.min(30000, Math.max(0, timeoutMs));
   let last: unknown = null;
   do {
     if (signal.aborted) throw new Error("browser_call_interrupted");
     try {
-      if (condition.url !== undefined) {
-        if (condition.target || condition.state || condition.attribute || condition.value !== undefined) throw new BrowserPolicyError("browser_condition_invalid", "URL cannot be combined with an element condition.");
+      if (hasUrl) {
+        if (condition.target || condition.state || condition.attribute || condition.value !== undefined || condition.text !== undefined || condition.text_contains !== undefined) throw new BrowserPolicyError("browser_condition_invalid", "URL condition cannot be combined with an element condition.");
         const result = await service.evaluate<string>(objectiveId, "location.href", tabId);
         last = result.value;
-        if (!result.error && result.value === condition.url) return { matched: true, elapsedMs: Date.now() - started, actual: last };
+        const href = typeof result.value === "string" ? result.value : "";
+        const urlOk = !result.error && typeof result.value === "string"
+          && (condition.url === undefined || href === condition.url)
+          && (condition.url_prefix === undefined || href.startsWith(condition.url_prefix))
+          && (condition.url_contains === undefined || href.includes(condition.url_contains));
+        if (urlOk) return { matched: true, elapsedMs: Date.now() - started, actual: last };
       } else {
         if (!condition.target) throw new BrowserPolicyError("browser_condition_invalid", "An element condition requires target.");
         const ref = await service.targetRef(objectiveId, condition.target, tabId);
         const state = await service.elementState(objectiveId, ref, condition.attribute ? [condition.attribute] : [], tabId);
         last = state;
-        const expected = condition.state ?? (condition.attribute || condition.value !== undefined ? undefined : "visible");
+        const hasOtherCheck = condition.attribute !== undefined || condition.value !== undefined || condition.text !== undefined || condition.text_contains !== undefined;
+        const expected = condition.state ?? (hasOtherCheck ? undefined : "visible");
         const stateMatches = expected === undefined || ({ visible: state.visible, hidden: !state.visible, enabled: state.enabled, disabled: !state.enabled, checked: state.checked === true, unchecked: state.checked === false })[expected];
-        if (stateMatches && (condition.attribute === undefined || state.attributes[condition.attribute] === condition.equals) && (condition.value === undefined || state.value === condition.value)) return { matched: true, elapsedMs: Date.now() - started, actual: state };
+        const attrMatches = condition.attribute === undefined || state.attributes[condition.attribute] === condition.equals;
+        const valueMatches = condition.value === undefined || state.value === condition.value;
+        const textMatches = condition.text === undefined || state.text.trim() === condition.text.trim();
+        const textContainsMatches = condition.text_contains === undefined || state.text.includes(condition.text_contains);
+        if (stateMatches && attrMatches && valueMatches && textMatches && textContainsMatches) return { matched: true, elapsedMs: Date.now() - started, actual: state };
       }
     } catch (error) {
       if (!(error instanceof BrowserPolicyError) || !["browser_target_missing", "browser_ref_unknown"].includes(error.code)) throw error;
       last = { error: error.code };
-      if (condition.state === "hidden" && condition.attribute === undefined && condition.value === undefined) return { matched: true, elapsedMs: Date.now() - started, actual: last };
+      if (condition.state === "hidden" && condition.attribute === undefined && condition.value === undefined && condition.text === undefined && condition.text_contains === undefined) return { matched: true, elapsedMs: Date.now() - started, actual: last };
     }
     const remaining = deadline - Date.now();
     if (remaining <= 0) break;
@@ -161,28 +172,61 @@ export async function findInBrowser(
     : `No elements match "${query}" by role/name. Use observe or read_page to see the tree, or pass ref to look up a specific ref ID.`;
 }
 
-/** A3: 모호한 타깃 후보 요약. 동일하게 보이는 후보에만 주변 영역명(region)과 구별 가능한 경우 검증 가능한 ref를 붙인다. */
+/** A3: 모호한 타깃 후보 요약. 동일하게 보이는 후보에만 주변 영역명(region)·행 대표 문맥(row)과 구별 가능한 경우 검증 가능한 ref를 붙인다. */
 export interface BrowserAmbiguousCandidate {
   readonly role: string;
   readonly name: string;
   readonly selector: string;
   readonly visible: boolean;
   readonly region?: string;
+  readonly row?: string;
   readonly ref?: string;
 }
 
-/** A3: DOM 요소의 가장 가까운 영역·제목·행 문맥을 추출하는 페이지 내 헬퍼 함수 문자열. */
-export const CANDIDATE_REGION_HELPER = `const regionOf = (el) => {
+/** A3: DOM 요소의 가장 가까운 영역·제목·행 문맥을 추출하는 페이지 내 헬퍼 함수 문자열. Shadow Root 경계도 따라 올라간다. */
+export const CANDIDATE_REGION_HELPER = `const parentStep = (node) => {
+  if (!node) return null;
+  if (node.parentElement) return node.parentElement;
+  const root = node.getRootNode && node.getRootNode();
+  return root && root.host ? root.host : null;
+};
+const rowOf = (el) => {
+  const clean = (s) => (s || "").replace(/\\s+/g, " ").trim().slice(0, 80);
+  const ownText = clean(el.innerText || el.value || (el.getAttribute && el.getAttribute("aria-label")) || "");
+  for (let cur = parentStep(el); cur; cur = parentStep(cur)) {
+    const tag = cur.tagName || "";
+    const role = (cur.getAttribute && cur.getAttribute("role")) || "";
+    if (tag === "TR" || role === "row" || tag === "LI" || role === "listitem") {
+      const cells = tag === "TR" ? Array.from(cur.querySelectorAll(":scope > th, :scope > td")) : Array.from(cur.querySelectorAll(":scope > [role='gridcell'], :scope > [role='cell'], :scope > [role='rowheader']"));
+      if (cells.length > 0) {
+        const parts = [];
+        for (const cell of cells) {
+          if (cell.contains(el)) continue;
+          const t = clean(cell.innerText || cell.textContent || "");
+          if (t && t !== ownText && !parts.includes(t)) parts.push(t);
+          if (parts.length >= 3) break;
+        }
+        const joined = clean(parts.join(" · "));
+        if (joined) return joined;
+      }
+      const raw = clean((cur.innerText || cur.textContent || "").replace(ownText, ""));
+      if (raw) return raw;
+    }
+  }
+  return "";
+};
+const regionOf = (el) => {
+  const doc = el.ownerDocument || document;
   const clean = (s) => (s || "").replace(/\\s+/g, " ").trim().slice(0, 80);
   const labelledBy = (node) => {
     const ids = (node.getAttribute && node.getAttribute("aria-labelledby") || "").trim().split(/\\s+/).filter(Boolean);
     if (!ids.length) return "";
-    return clean(ids.map((id) => { const target = document.getElementById(id); return target ? (target.innerText || target.textContent || "") : ""; }).join(" "));
+    return clean(ids.map((id) => { const target = doc.getElementById(id); return target ? (target.innerText || target.textContent || "") : ""; }).join(" "));
   };
   const LANDMARK_TAGS = new Set(["SECTION", "ARTICLE", "ASIDE", "NAV", "MAIN", "HEADER", "FOOTER", "FORM", "DIALOG", "FIELDSET", "TR", "LI"]);
   const LANDMARK_ROLES = new Set(["region", "dialog", "alertdialog", "form", "navigation", "main", "complementary", "article", "listitem", "row", "group", "tabpanel"]);
   const ownText = clean(el.innerText || el.value || (el.getAttribute && el.getAttribute("aria-label")) || "");
-  for (let cur = el.parentElement; cur && cur !== document.body && cur !== document.documentElement; cur = cur.parentElement) {
+  for (let cur = parentStep(el); cur && cur !== doc.body && cur !== doc.documentElement; cur = parentStep(cur)) {
     const ariaLabel = clean(cur.getAttribute && cur.getAttribute("aria-label"));
     if (ariaLabel) return ariaLabel;
     const byId = labelledBy(cur);
@@ -199,7 +243,9 @@ export const CANDIDATE_REGION_HELPER = `const regionOf = (el) => {
     if (isContainer) {
       const anyHeading = cur.querySelector("h1, h2, h3, h4, h5, h6, [role='heading']");
       if (anyHeading) { const t = clean(anyHeading.innerText || anyHeading.textContent); if (t) return t; }
-      if (tag === "TR" || tag === "LI") {
+      if (tag === "TR" || tag === "LI" || role === "row" || role === "listitem") {
+        const rText = rowOf(el);
+        if (rText) return rText;
         const cloneText = clean((cur.innerText || "").replace(ownText, ""));
         if (cloneText) return cloneText;
       }
@@ -224,9 +270,9 @@ export function hasIdenticalCandidates(candidates: readonly BrowserAmbiguousCand
 }
 
 /**
- * A3: 동일하게 보이는 후보가 있을 때만 주변 영역명(region)으로 구별 가능 여부를 판정하고,
+ * A3: 동일하게 보이는 후보가 있을 때만 주변 영역명(region)·행 문맥(row)으로 구별 가능 여부를 판정하고,
  * 문맥이 충분하고 전체 후보가 잘리지 않았을 때만 검증 가능한 후보별 ref를 발급한다.
- * 구별 불가이거나 후보 목록이 잘려(>5) 검증할 수 없으면 ref를 발급하지 않아 근거 없는 클릭을 막는다.
+ * 구별 불가이거나 후보 목록이 잘려 검증할 수 없으면 ref를 발급하지 않아 근거 없는 클릭을 막는다.
  */
 export function finalizeAmbiguousCandidates(
   candidates: readonly (BrowserAmbiguousCandidate & { readonly backendNodeId?: number })[],
@@ -245,12 +291,13 @@ export function finalizeAmbiguousCandidates(
   }
   if (truncated) {
     return {
-      candidates: candidates.map(({ role, name, selector, visible, region }) => ({
+      candidates: candidates.map(({ role, name, selector, visible, region, row }) => ({
         role,
         name,
         selector,
         visible,
         ...(region ? { region } : {}),
+        ...(row ? { row } : {}),
       })),
       distinguishable: false,
       truncated: true,
@@ -260,18 +307,19 @@ export function finalizeAmbiguousCandidates(
   const contextKeys = new Set<string>();
   let distinguishable = true;
   for (const candidate of candidates) {
-    const key = JSON.stringify([candidate.role, candidate.name, candidate.selector, candidate.visible, (candidate.region ?? "").trim()]);
+    const key = JSON.stringify([candidate.role, candidate.name, candidate.selector, candidate.visible, (candidate.region ?? "").trim(), (candidate.row ?? "").trim()]);
     if (contextKeys.has(key)) { distinguishable = false; break; }
     contextKeys.add(key);
   }
   if (!distinguishable) {
     return {
-      candidates: candidates.map(({ role, name, selector, visible, region }) => ({
+      candidates: candidates.map(({ role, name, selector, visible, region, row }) => ({
         role,
         name,
         selector,
         visible,
         ...(region ? { region } : {}),
+        ...(row ? { row } : {}),
       })),
       distinguishable: false,
       truncated: false,
@@ -287,12 +335,13 @@ export function finalizeAmbiguousCandidates(
         selector: candidate.selector,
         visible: candidate.visible,
         ...(candidate.region ? { region: candidate.region } : {}),
+        ...(candidate.row ? { row: candidate.row } : {}),
         ...(ref ? { ref } : {}),
       };
     }),
     distinguishable: true,
     truncated: false,
-    message: "More than one element matches. Identical candidates are distinguished by surrounding region and verifiable ref; pick the matching candidate ref on your next call, or narrow with within.",
+    message: "More than one element matches. Identical candidates are distinguished by surrounding region/row context and verifiable ref; pick the matching candidate ref on your next call, or narrow with within.",
   };
 }
 

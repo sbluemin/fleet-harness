@@ -327,6 +327,19 @@ describe("browser chrome bridge handler table & surface authorization", () => {
     await expect(
       bundle.dispatch("chrome.setControl", { surface: ref, control: "return", outcome: "bogus" }, caller),
     ).rejects.toThrow();
+
+    // C3: Per-operator stop forwards participantId and spaceId even when current tab has no active control guard.
+    fake.setControl(null);
+    await bundle.dispatch(
+      "chrome.setControl",
+      { surface: ref, control: "stop", participantId: "part-2", spaceId: "commodore:alpha" },
+      caller,
+    );
+    expect(fake.consoleCalls[fake.consoleCalls.length - 1]).toEqual({
+      path: "/api/v1/browser/objectives/global/control",
+      method: "POST",
+      body: { spaceId: "commodore:alpha", action: "stop", participantId: "part-2" },
+    });
     fake.setControl({ holder: "agent", spaceId: "default", reason: null, pointer: null });
 
     // Local password actions go ONLY to local vault/autofill and tear down reveal overlay (zero Console REST).
