@@ -278,7 +278,7 @@ export interface DesktopBridgeClient {
     syncComputerTargets(input: BridgeStreamSenderSyncComputerTargetsInput): Promise<{ readonly ok: true }>;
     sendPacket(input: BridgeStreamSenderSendPacketInput): Promise<{ readonly ok: boolean }>;
     reportTargetEvent(input: BridgeStreamSenderTargetEvent): Promise<{ readonly ok: true }>;
-    clearTabCapture(input: { readonly streamKey: string }): Promise<{ readonly ok: true }>;
+    clearTabCapture(input: { readonly streamKey: string; readonly streamEpoch?: number }): Promise<{ readonly ok: true }>;
   };
   readonly on: {
     connectionsChanged(listener: (payload: { readonly all: readonly BridgeConnectionRecord[]; readonly homeId: string | null }) => void): BridgeUnsubscribe;

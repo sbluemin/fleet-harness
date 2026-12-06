@@ -188,8 +188,14 @@ function validateReportTargetEventArgs(raw: unknown): BridgeStreamSenderTargetEv
   return null;
 }
 
-function validateClearTabCaptureArgs(raw: unknown): { readonly streamKey: string } | null {
+function validateClearTabCaptureArgs(
+  raw: unknown,
+): { readonly streamKey: string; readonly streamEpoch?: number } | null {
   if (!isPlainRecord(raw) || !isValidStreamKey(raw.streamKey)) return null;
+  if (raw.streamEpoch !== undefined) {
+    if (!isNonNegativeSafeInt(raw.streamEpoch)) return null;
+    return { streamKey: raw.streamKey, streamEpoch: raw.streamEpoch };
+  }
   return { streamKey: raw.streamKey };
 }
 
@@ -257,7 +263,7 @@ export const STREAM_SENDER_BRIDGE_ACTIONS = {
   }),
   clearTabCapture: defineStreamSenderAction<
     "streamSender.clearTabCapture",
-    { readonly streamKey: string },
+    { readonly streamKey: string; readonly streamEpoch?: number },
     { readonly ok: true }
   >({
     name: "streamSender.clearTabCapture",

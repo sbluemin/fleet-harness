@@ -139,9 +139,15 @@ describe("main-process RemoteStreamPublisher & window-policy tab capture guard",
     });
     expect(jpegFallbackCalls.every((c) => c.active === false)).toBe(true);
     const streamKey = emittedCommands[0]!.streamKey;
+    const firstEpoch = emittedCommands[0]!.op === "start-video" ? emittedCommands[0]!.streamEpoch : 0;
+    expect(firstEpoch).toBeGreaterThan(0);
 
-    // Renderer clears reservation right after getUserMedia resolves.
-    publisher.clearTabCapture(streamKey);
+    // Delayed clearTabCapture from a different/stale streamEpoch MUST NOT erase the active reservation!
+    publisher.clearTabCapture(streamKey, firstEpoch + 99);
+    expect(publisher.isTabCaptureReservationActive()).toBe(true);
+
+    // Matching epoch clears reservation cleanly right after getUserMedia resolves.
+    publisher.clearTabCapture(streamKey, firstEpoch);
     expect(publisher.isTabCaptureReservationActive()).toBe(false);
 
     // Security boundary on sendPacket: rejects forged control packets, stale epochs, and wrong targets.

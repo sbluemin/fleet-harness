@@ -65,7 +65,7 @@ export interface DesktopStreamSenderBridge {
     syncComputerTargets(input: BridgeStreamSenderSyncComputerTargetsInput): Promise<{ readonly ok: true }>;
     sendPacket(input: BridgeStreamSenderSendPacketInput): Promise<{ readonly ok: boolean }>;
     reportTargetEvent(input: BridgeStreamSenderTargetEvent): Promise<{ readonly ok: true }>;
-    clearTabCapture(input: { readonly streamKey: string }): Promise<{ readonly ok: true }>;
+    clearTabCapture(input: { readonly streamKey: string; readonly streamEpoch?: number }): Promise<{ readonly ok: true }>;
   };
   readonly on: {
     streamSenderCommand(listener: (command: BridgeStreamSenderCommand) => void): () => void;
@@ -75,7 +75,11 @@ export interface DesktopStreamSenderBridge {
 export interface DesktopStreamSenderOptions extends TargetEncoderEnv {
   readonly getTabMediaStream?: (mediaSourceId: string) => Promise<MediaStream>;
   readonly probeCapabilities?: () => Promise<RemoteStreamCapabilities>;
+  /** Maximum wait for `getUserMedia` to settle when opening a watched browser tab GPU track. */
+  readonly tabCaptureAcquireTimeoutMs?: number;
 }
+
+const DEFAULT_TAB_CAPTURE_ACQUIRE_TIMEOUT_MS = 2_000;
 
 export interface DesktopStreamSenderHandle {
   /** Inject directly into `ManagedConsoleControls.remoteStreamSender`. */
@@ -164,6 +168,9 @@ export function createDesktopStreamSender(
   }
 
   const getTabMediaStream = options.getTabMediaStream ?? defaultGetTabMediaStream;
+  const scheduleTimer = options.setTimeout ?? ((cb: () => void, ms: number) => setTimeout(cb, ms));
+  const cancelTimer = options.clearTimeout ?? ((handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>));
+  const tabCaptureAcquireTimeoutMs = options.tabCaptureAcquireTimeoutMs ?? DEFAULT_TAB_CAPTURE_ACQUIRE_TIMEOUT_MS;
   const probeCapabilities = options.probeCapabilities
     ?? (() => probeWebCodecsEncoderCapabilities(
       options.VideoEncoder,
@@ -173,8 +180,28 @@ export function createDesktopStreamSender(
   let disposed = false;
   const slots = new Map<string, ActiveSlotRecord>();
   const startGenerations = new Map<string, number>();
+  const pendingTabAcquireTimers = new Map<string, { readonly generation: number; readonly handle: unknown }>();
   const computerTargetsByConn = new Map<string, Map<string, TrackedComputerEntry>>();
   const lastMetaJsonByConn = new Map<string, string>();
+
+  const stopOwnedStream = (stream: MediaStream | null): void => {
+    if (!stream || typeof stream.getTracks !== "function") return;
+    for (const track of stream.getTracks()) {
+      try {
+        track.stop();
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const clearPendingAcquireTimer = (streamKey: string, onlyGeneration?: number): void => {
+    const pending = pendingTabAcquireTimers.get(streamKey);
+    if (!pending) return;
+    if (onlyGeneration !== undefined && pending.generation !== onlyGeneration) return;
+    pendingTabAcquireTimers.delete(streamKey);
+    cancelTimer(pending.handle);
+  };
 
   const bumpGeneration = (streamKey: string): number => {
     const next = (startGenerations.get(streamKey) ?? 0) + 1;
@@ -184,6 +211,7 @@ export function createDesktopStreamSender(
 
   const stopSlot = (streamKey: string): void => {
     bumpGeneration(streamKey);
+    clearPendingAcquireTimer(streamKey);
     const active = slots.get(streamKey);
     if (!active) return;
     slots.delete(streamKey);
@@ -318,59 +346,79 @@ export function createDesktopStreamSender(
       return;
     }
 
-    void (async () => {
-      let stream: MediaStream | null = null;
-      try {
-        stream = await getTabMediaStream(mediaSourceId);
-      } catch {
-        stream = null;
-      } finally {
-        void bridge.streamSender.clearTabCapture({ streamKey: command.streamKey }).catch(() => undefined);
-      }
+    const isCurrentGeneration = (): boolean =>
+      !disposed && startGenerations.get(command.streamKey) === generation;
 
-      if (disposed || startGenerations.get(command.streamKey) !== generation) {
-        if (stream) {
-          for (const t of stream.getTracks()) {
-            try { t.stop(); } catch { /* ignore */ }
-          }
-        }
-        return;
-      }
-
-      const track = liveVideoTrackOf(stream);
-      if (!stream || !track) {
-        if (stream) {
-          for (const t of stream.getTracks()) {
-            try { t.stop(); } catch { /* ignore */ }
-          }
-        }
+    let settled = false;
+    if (tabCaptureAcquireTimeoutMs > 0) {
+      const handle = scheduleTimer(() => {
+        clearPendingAcquireTimer(command.streamKey, generation);
+        if (settled || !isCurrentGeneration()) return;
+        settled = true;
+        void bridge.streamSender
+          .clearTabCapture({ streamKey: command.streamKey, streamEpoch: command.streamEpoch })
+          .catch(() => undefined);
         callbacks.onCaptureUnavailable(command.streamEpoch, "capture-unavailable");
-        return;
-      }
+      }, tabCaptureAcquireTimeoutMs);
+      pendingTabAcquireTimers.set(command.streamKey, { generation, handle });
+    }
 
-      const encoder = createTargetStreamEncoder(
-        {
+    void getTabMediaStream(mediaSourceId).then(
+      (stream) => {
+        clearPendingAcquireTimer(command.streamKey, generation);
+        if (settled || !isCurrentGeneration()) {
+          // Late resolution after timeout, stop, replacement, or dispose: stop self-opened tracks
+          // immediately and never emit stale events or clear a newer generation's reservation.
+          stopOwnedStream(stream);
+          return;
+        }
+        settled = true;
+        void bridge.streamSender
+          .clearTabCapture({ streamKey: command.streamKey, streamEpoch: command.streamEpoch })
+          .catch(() => undefined);
+
+        const track = liveVideoTrackOf(stream);
+        if (!stream || !track) {
+          stopOwnedStream(stream);
+          callbacks.onCaptureUnavailable(command.streamEpoch, "capture-unavailable");
+          return;
+        }
+
+        const encoder = createTargetStreamEncoder(
+          {
+            channel: "browser",
+            targetId: command.targetId,
+            streamEpoch: command.streamEpoch,
+            mode,
+            quality: command.quality,
+            track,
+            ownsStream: true,
+            ownedStream: stream,
+            ...(viewport ? { viewport } : {}),
+          },
+          callbacks,
+          options,
+        );
+        slots.set(command.streamKey, {
+          streamKey: command.streamKey,
+          connectionId: command.connectionId,
           channel: "browser",
           targetId: command.targetId,
-          streamEpoch: command.streamEpoch,
-          mode,
-          quality: command.quality,
-          track,
-          ownsStream: true,
-          ownedStream: stream,
-          ...(viewport ? { viewport } : {}),
-        },
-        callbacks,
-        options,
-      );
-      slots.set(command.streamKey, {
-        streamKey: command.streamKey,
-        connectionId: command.connectionId,
-        channel: "browser",
-        targetId: command.targetId,
-        encoder,
-      });
-    })();
+          encoder,
+        });
+      },
+      () => {
+        clearPendingAcquireTimer(command.streamKey, generation);
+        if (settled || !isCurrentGeneration()) {
+          return;
+        }
+        settled = true;
+        void bridge.streamSender
+          .clearTabCapture({ streamKey: command.streamKey, streamEpoch: command.streamEpoch })
+          .catch(() => undefined);
+        callbacks.onCaptureUnavailable(command.streamEpoch, "capture-unavailable");
+      },
+    );
   };
 
   const unsubscribeCommands = bridge.on.streamSenderCommand((command) => {
@@ -510,6 +558,9 @@ export function createDesktopStreamSender(
         activeSenderByBridge.delete(bridge);
       }
       unsubscribeCommands();
+      for (const streamKey of [...pendingTabAcquireTimers.keys()]) {
+        clearPendingAcquireTimer(streamKey);
+      }
       for (const streamKey of [...slots.keys()]) {
         stopSlot(streamKey);
       }

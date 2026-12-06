@@ -114,7 +114,7 @@ export interface RemoteStreamPublisher {
   }): { readonly ok: true };
   sendPacket(input: { readonly streamKey: string; readonly packet: Uint8Array }): { readonly ok: boolean };
   reportTargetEvent(input: BridgeStreamSenderTargetEvent): { readonly ok: true };
-  clearTabCapture(streamKey: string): { readonly ok: true };
+  clearTabCapture(streamKey: string, streamEpoch?: number): { readonly ok: true };
   isTabCaptureReservationActive(): boolean;
   onBrowserWatchChanged(origin: string, viewId: string, watching: boolean): void;
   onBrowserViewClosed(origin: string, viewId: string): void;
@@ -234,24 +234,32 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
 
   const managedSlots = new Map<string, ManagedConnectionSlot>();
   const streamKeyIndex = new Map<string, { readonly connSlot: ManagedConnectionSlot; readonly slot: PublisherTargetSlot }>();
-  const tabCaptureReservations = new Map<string, number>();
+  const tabCaptureReservations = new Map<string, { readonly streamEpoch: number; readonly expiresAt: number }>();
 
   const pruneReservations = (): void => {
     const t = now();
-    for (const [key, expiresAt] of [...tabCaptureReservations.entries()]) {
-      if (t >= expiresAt) {
+    for (const [key, reservation] of [...tabCaptureReservations.entries()]) {
+      if (t >= reservation.expiresAt) {
         tabCaptureReservations.delete(key);
       }
     }
   };
 
-  const clearReservation = (streamKey: string): void => {
+  const clearReservation = (streamKey: string, streamEpoch?: number): void => {
+    const existing = tabCaptureReservations.get(streamKey);
+    if (!existing) return;
+    if (streamEpoch !== undefined && existing.streamEpoch !== streamEpoch) {
+      return;
+    }
     tabCaptureReservations.delete(streamKey);
   };
 
-  const armReservation = (streamKey: string): void => {
+  const armReservation = (streamKey: string, streamEpoch: number): void => {
     pruneReservations();
-    tabCaptureReservations.set(streamKey, now() + TAB_CAPTURE_RESERVATION_TTL_MS);
+    tabCaptureReservations.set(streamKey, {
+      streamEpoch,
+      expiresAt: now() + TAB_CAPTURE_RESERVATION_TTL_MS,
+    });
   };
 
   const sendControl = (connSlot: ManagedConnectionSlot, message: RemoteStreamControlMessage): boolean => {
@@ -626,7 +634,7 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
             dispatchFsm(connSlot, slot, { type: "capture-unavailable", reason: "capture-unavailable" });
             break;
           }
-          armReservation(slot.streamKey);
+          armReservation(slot.streamKey, action.streamEpoch);
           slot.activeMode = "video";
           deps.emitCommand({
             op: "start-video",
@@ -1091,12 +1099,12 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
         return { ok: true };
       }
       if (input.event === "capture-unavailable") {
-        clearReservation(slot.streamKey);
+        clearReservation(slot.streamKey, input.streamEpoch);
         dispatchFsm(connSlot, slot, { type: "capture-unavailable", reason: input.reason });
         return { ok: true };
       }
       if (input.event === "encoder-failed") {
-        clearReservation(slot.streamKey);
+        clearReservation(slot.streamKey, input.streamEpoch);
         dispatchFsm(connSlot, slot, { type: "encoder-failed", codec: input.codec, reason: input.reason });
         return { ok: true };
       }
@@ -1107,8 +1115,8 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
       return { ok: true };
     },
 
-    clearTabCapture(streamKey) {
-      clearReservation(streamKey);
+    clearTabCapture(streamKey, streamEpoch) {
+      clearReservation(streamKey, streamEpoch);
       return { ok: true };
     },
 

@@ -214,7 +214,7 @@ describe("Desktop screen remote stream sender (shared WebCodecs encoder & track 
     const synced: Array<{ connectionId: string; targets: readonly unknown[] }> = [];
     const sentPackets: Array<{ streamKey: string; packet: Uint8Array }> = [];
     const events: BridgeStreamSenderTargetEvent[] = [];
-    const clearedTabCaptures: string[] = [];
+    const clearedTabCaptures: Array<{ readonly streamKey: string; readonly streamEpoch?: number }> = [];
     const capabilities: unknown[] = [];
 
     const bridge: DesktopStreamSenderBridge = {
@@ -236,7 +236,7 @@ describe("Desktop screen remote stream sender (shared WebCodecs encoder & track 
           return { ok: true };
         },
         async clearTabCapture(input) {
-          clearedTabCaptures.push(input.streamKey);
+          clearedTabCaptures.push(input);
           return { ok: true };
         },
       },
@@ -368,7 +368,7 @@ describe("Desktop screen remote stream sender (shared WebCodecs encoder & track 
     });
 
     await vi.waitFor(() => {
-      expect(fake.clearedTabCaptures).toContain("rs-1-browser-view-1");
+      expect(fake.clearedTabCaptures.some((c) => c.streamKey === "rs-1-browser-view-1")).toBe(true);
     });
 
     tabTrack.pushFrame(makeFakeFrame(0));
@@ -379,5 +379,161 @@ describe("Desktop screen remote stream sender (shared WebCodecs encoder & track 
     // Stopping browser tab stream MUST stop the self-opened track!
     fake.emit({ op: "stop", streamKey: "rs-1-browser-view-1" });
     expect(tabTrack.stopSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("times out hung browser tab getUserMedia to JPEG fallback, stops late-resolved tracks, and isolates stale generations from newer reservations", async () => {
+    const wc = installFakeWebCodecs();
+    cleanups.push(wc.restore);
+    const fake = createFakeBridge();
+
+    const timers: Array<{ readonly id: number; readonly delayMs: number; readonly cb: () => void; cancelled: boolean }> = [];
+    let nextTimerId = 1;
+    const pendingResolvers: Array<{
+      readonly sourceId: string;
+      readonly resolve: (stream: MediaStream) => void;
+      readonly reject: (err: Error) => void;
+    }> = [];
+
+    const sender = createDesktopStreamSender(fake.bridge, {
+      getTabMediaStream: (sourceId) =>
+        new Promise<MediaStream>((resolve, reject) => {
+          pendingResolvers.push({ sourceId, resolve, reject });
+        }),
+      setTimeout: (cb, delayMs) => {
+        const entry = { id: nextTimerId++, delayMs, cb, cancelled: false };
+        timers.push(entry);
+        return entry.id;
+      },
+      clearTimeout: (handle) => {
+        const entry = timers.find((t) => t.id === handle);
+        if (entry) entry.cancelled = true;
+      },
+    });
+    cleanups.push(() => sender.dispose());
+
+    // 1. First start-video hangs in getTabMediaStream -> finite acquire timer must fire and fall back ONLY epoch 1.
+    fake.emit({
+      op: "start-video",
+      streamKey: "rs-1-browser-view-1",
+      connectionId: "home",
+      channel: "browser",
+      targetId: "view-1",
+      streamEpoch: 1,
+      codec: "h264",
+      quality: "balanced",
+      mediaSourceId: "tab:source-hung-1",
+      cssWidth: 1280,
+      cssHeight: 800,
+    });
+    expect(pendingResolvers).toHaveLength(1);
+    const acquireTimer1 = timers.find((t) => !t.cancelled);
+    expect(acquireTimer1).toBeDefined();
+    expect(acquireTimer1!.delayMs).toBeGreaterThan(0);
+
+    acquireTimer1!.cb();
+    expect(fake.events).toEqual([
+      {
+        streamKey: "rs-1-browser-view-1",
+        streamEpoch: 1,
+        event: "capture-unavailable",
+        reason: "capture-unavailable",
+      },
+    ]);
+    expect(fake.clearedTabCaptures).toEqual([{ streamKey: "rs-1-browser-view-1", streamEpoch: 1 }]);
+
+    // Late resolution of epoch 1's hung getUserMedia MUST immediately stop all its tracks and emit 0 extra events/clears!
+    const lateTrack1 = createFakeStreamTrack("late-track-1");
+    pendingResolvers[0]!.resolve(lateTrack1.stream);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(lateTrack1.stopSpy).toHaveBeenCalledTimes(1);
+    expect(fake.events).toHaveLength(1);
+    expect(fake.clearedTabCaptures).toHaveLength(1);
+
+    // 2. Generation 2 hangs, then gets stopped & replaced by generation 3 (epoch 3):
+    //    stale generation 2 resolving/rejecting late MUST NOT report events, cancel gen 3's timer, or clear gen 3's reservation!
+    fake.emit({
+      op: "start-video",
+      streamKey: "rs-1-browser-view-1",
+      connectionId: "home",
+      channel: "browser",
+      targetId: "view-1",
+      streamEpoch: 2,
+      codec: "h264",
+      quality: "balanced",
+      mediaSourceId: "tab:source-hung-2",
+    });
+    expect(pendingResolvers).toHaveLength(2);
+    const acquireTimer2 = timers.find((t) => !t.cancelled && t.id !== acquireTimer1!.id);
+    expect(acquireTimer2).toBeDefined();
+
+    fake.emit({ op: "stop", streamKey: "rs-1-browser-view-1" });
+    expect(acquireTimer2!.cancelled).toBe(true);
+
+    fake.emit({
+      op: "start-video",
+      streamKey: "rs-1-browser-view-1",
+      connectionId: "home",
+      channel: "browser",
+      targetId: "view-1",
+      streamEpoch: 3,
+      codec: "h264",
+      quality: "balanced",
+      mediaSourceId: "tab:source-live-3",
+    });
+    expect(pendingResolvers).toHaveLength(3);
+    const acquireTimer3 = timers.find((t) => !t.cancelled && t.id !== acquireTimer1!.id && t.id !== acquireTimer2!.id);
+    expect(acquireTimer3).toBeDefined();
+
+    // Late resolution of superseded epoch 2 stops its own late track, leaves epoch 3 timer & reservation untouched, and emits 0 events!
+    const lateTrack2 = createFakeStreamTrack("late-track-2");
+    pendingResolvers[1]!.resolve(lateTrack2.stream);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(lateTrack2.stopSpy).toHaveBeenCalledTimes(1);
+    expect(acquireTimer3!.cancelled).toBe(false);
+    expect(fake.events).toHaveLength(1);
+    expect(fake.clearedTabCaptures).toHaveLength(1);
+
+    // Epoch 3 succeeds cleanly and clears ONLY epoch 3's reservation.
+    const liveTrack3 = createFakeStreamTrack("live-track-3");
+    pendingResolvers[2]!.resolve(liveTrack3.stream);
+    await vi.waitFor(() => {
+      expect(fake.clearedTabCaptures).toEqual([
+        { streamKey: "rs-1-browser-view-1", streamEpoch: 1 },
+        { streamKey: "rs-1-browser-view-1", streamEpoch: 3 },
+      ]);
+    });
+    expect(acquireTimer3!.cancelled).toBe(true);
+    expect(liveTrack3.stopSpy).not.toHaveBeenCalled();
+
+    fake.emit({ op: "stop", streamKey: "rs-1-browser-view-1" });
+    expect(liveTrack3.stopSpy).toHaveBeenCalledTimes(1);
+
+    // 3. Disposing while a tab getUserMedia is pending cancels its acquire timer and stops late tracks with 0 bridge calls.
+    fake.emit({
+      op: "start-video",
+      streamKey: "rs-1-browser-view-1",
+      connectionId: "home",
+      channel: "browser",
+      targetId: "view-1",
+      streamEpoch: 4,
+      codec: "h264",
+      quality: "balanced",
+      mediaSourceId: "tab:source-hung-4",
+    });
+    expect(pendingResolvers).toHaveLength(4);
+    const acquireTimer4 = timers.find((t) => !t.cancelled && t.id > acquireTimer3!.id);
+    expect(acquireTimer4).toBeDefined();
+
+    sender.dispose();
+    expect(acquireTimer4!.cancelled).toBe(true);
+    const lateTrack4 = createFakeStreamTrack("late-track-4");
+    pendingResolvers[3]!.resolve(lateTrack4.stream);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(lateTrack4.stopSpy).toHaveBeenCalledTimes(1);
+    expect(fake.events).toHaveLength(1);
+    expect(fake.clearedTabCaptures).toHaveLength(2);
   });
 });

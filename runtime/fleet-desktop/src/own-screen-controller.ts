@@ -891,8 +891,8 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       return { ok: true as const };
     },
 
-    "streamSender.clearTabCapture": ({ streamKey }) => {
-      if (deps.streamSender) return deps.streamSender.clearTabCapture(streamKey);
+    "streamSender.clearTabCapture": ({ streamKey, streamEpoch }) => {
+      if (deps.streamSender) return deps.streamSender.clearTabCapture(streamKey, streamEpoch);
       return { ok: true as const };
     },
   };
