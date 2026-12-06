@@ -610,11 +610,11 @@ describe("objectiveRecord browser tool target admission", () => {
     screenshots.cleanup();
   });
 
-  it("advertises flat single-type schemas across all 20 browser tools for Antigravity compatibility", () => {
+  it("advertises flat single-type schemas across all 21 browser tools for Antigravity compatibility", () => {
     const { screenshots } = store();
     const specs = createBrowserToolSpecs({ service: {} as never, screenshots });
     expect(specs.map((spec) => spec.id)).toContain("act");
-    expect(specs).toHaveLength(20);
+    expect(specs).toHaveLength(21);
     const walk = (node: unknown, trail: string): void => {
       if (!node || typeof node !== "object") return;
       const rec = node as Record<string, unknown>;
@@ -673,6 +673,25 @@ describe("objectiveRecord browser tool target admission", () => {
       const state = service.state(OBJECTIVE);
       expect(state.tabs.find((t) => t.id === tabA.id)?.viewport?.width).toBe(375);
       expect(state.tabs.find((t) => t.id === tabB.id)?.viewport).toBeUndefined();
+
+      // Color alone follows the native pane. An explicit desktop tab, unlike an inheriting
+      // sibling, also stays native when its space is mobile.
+      await service.setViewport(OBJECTIVE, { preset: "responsive" }, "user", tabA.spaceId);
+      desktop.deviceMetrics.length = 0;
+      await service.setViewport(OBJECTIVE, { colorScheme: "dark" }, "agent", tabA.spaceId, { tabId: tabA.id });
+      desktop.setPaneSize({ width: 1460, height: 890 }, "view-stub-1");
+      expect(await service.geometryVersion(OBJECTIVE, tabA.id)).toContain(":1460x890:");
+      expect(desktop.deviceMetrics).toHaveLength(0);
+      await service.setViewport(OBJECTIVE, { preset: "mobile" }, "agent", tabA.spaceId);
+      expect(await service.geometryVersion(OBJECTIVE, tabA.id)).toContain(":375x812:");
+      const native = await service.setViewport(OBJECTIVE, { preset: "responsive", colorScheme: null }, "agent", tabA.spaceId, { tabId: tabA.id });
+      expect(native).toMatchObject({ preset: "responsive", width: 1460, height: 890, colorScheme: null });
+      expect(desktop.cdpCalls.slice(-2).map(call => call.method)).toEqual(["Emulation.clearDeviceMetricsOverride", "Emulation.setEmulatedMedia"]);
+      expect(await service.geometryVersion(OBJECTIVE, tabB.id)).toContain(":375x812:");
+      desktop.setPaneSize({ width: 1390, height: 820 }, "view-stub-1");
+      expect(await service.geometryVersion(OBJECTIVE, tabA.id)).toContain(":1390x820:");
+      await service.setViewport(OBJECTIVE, { preset: "responsive" }, "agent", tabA.spaceId);
+      expect(service.state(OBJECTIVE).tabs.every(t => t.viewport === undefined)).toBe(true);
 
       // Fix #7 & A3: console Electron warning filter + network data: exclusion and resourceType filter
       desktop.emit({ method: "Runtime.consoleAPICalled", params: { type: "warning", args: [{ value: "%cElectron Security Warning (Insecure Content-Security-Policy)" }] }, sessionId: "view-stub-1" });

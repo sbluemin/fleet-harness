@@ -229,7 +229,7 @@ export function TabRailFlyout({
                 tabIndex={0}
                 data-id={tab.id}
                 aria-selected={tab.active}
-                aria-label={tab.title}
+                aria-label={[tab.title, tab.disambiguator].filter(Boolean).join(" · ")}
                 title={tab.tooltip}
                 onMouseDown={(event) => handleTabMouseDown(event, tab)}
                 onClick={() => handleTabClick(tab)}
@@ -237,6 +237,7 @@ export function TabRailFlyout({
               >
                 <FlyoutTabFavicon src={tab.favicon} />
                 <span className="fc-tab-title">{tab.title}</span>
+                {tab.disambiguator && <span className="fc-tab-disambiguator">{tab.disambiguator}</span>}
                 {tab.isAgent && (
                   <span className="fc-tab-agent" role="img" aria-label={t("space.agentTab")}>
                     <AgentGlyph />

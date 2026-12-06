@@ -823,11 +823,11 @@
   text-overflow: ellipsis;
 }
 
-.fc-rail :is(.fc-label, .fc-tab-title, .fc-tab-close) {
+.fc-rail :is(.fc-label, .fc-tab-title, .fc-tab-disambiguator, .fc-tab-close) {
   transition: opacity 140ms ease 60ms, visibility 0s;
 }
 
-.fc-rail:not(.is-open):not(.is-horizontal) :is(.fc-label, .fc-tab-title, .fc-tab-close) {
+.fc-rail:not(.is-open):not(.is-horizontal) :is(.fc-label, .fc-tab-title, .fc-tab-disambiguator, .fc-tab-close) {
   opacity: 0;
   visibility: hidden;
   transition: opacity 90ms ease, visibility 0s 90ms;
@@ -907,6 +907,19 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fc-tab-disambiguator {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklch, currentColor 11%, transparent);
+  color: var(--text-secondary);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
   white-space: nowrap;
 }
 
@@ -2481,12 +2494,93 @@
 }
 
 .fc-guard.is-user.is-asked .fc-guard-pill {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  width: min(520px, var(--fc-guard-room, 520px));
+  max-width: min(560px, var(--fc-guard-room, 560px));
+  padding: 10px 12px;
+  border-radius: var(--radius-lg);
   background: color-mix(in oklab, var(--aurora) 16%, var(--popover-face));
   box-shadow:
     var(--popover-surface-shadow),
     0 0 0 1.5px color-mix(in oklab, var(--aurora) 75%, transparent),
     0 10px 30px -10px oklch(0% 0 0 / 55%),
     0 0 24px -4px color-mix(in oklab, var(--aurora) 40%, transparent);
+}
+
+.fc-guard-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.fc-guard-details {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: color-mix(in oklab, var(--popover-face) 76%, transparent);
+  border: 1px solid color-mix(in oklab, var(--aurora) 30%, transparent);
+}
+
+.fc-guard-detail-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.fc-guard-detail-label {
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}
+
+.fc-guard-detail-value {
+  margin: 0;
+  font-size: var(--t-sm);
+  line-height: 1.45;
+  color: var(--text-primary);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.fc-guard-scope {
+  margin: 0;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklab, var(--aurora) 12%, transparent);
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.fc-guard-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fc-guard-button.is-details {
+  padding: 4px 10px;
+  font-size: var(--t-xs);
+}
+
+.fc-guard-button.is-view-tab {
+  background: color-mix(in oklab, var(--aurora) 22%, transparent);
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+
+.fc-guard-button.is-return-incomplete {
+  background: color-mix(in oklch, currentColor 11%, transparent);
+  color: var(--text-primary);
 }
 
 .fc-guard.is-user.is-asked.is-low-time .fc-guard-pill {

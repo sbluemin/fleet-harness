@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
+import { createStableTabNumberRegistry } from "@fleet-console/protocol/desktop/browser-chrome";
 import type { ChromeSnapshot } from "../../bridge/chrome.js";
 import { createChromeTranslator } from "./messages.js";
 import {
   ADDRESS_BAR_MIN_USABLE_WIDTH_PX,
   deriveAddressBarModel,
   deriveAddressBarOverflowLayout,
+  deriveControlHandoffModel,
   deriveEmptyStageModel,
   deriveTabStripModel,
   isSafeFaviconSrc,
@@ -371,5 +373,78 @@ describe("remote frame coordinate mapping, shortcut exclusion, and input coalesc
       collapseSpaces: false,
       hasCollapsed: false,
     });
+  });
+
+  it("assigns stable duplicate-only tab disambiguators across tab list and handoff details without exposing query URLs", () => {
+    const tKo = createChromeTranslator("ko");
+    const base = buildPreviewSnapshot({
+      mode: "managed",
+      layout: "vertical-pinned",
+      scenario: "active",
+      surfaceMode: "pane",
+      lang: "ko",
+      platform: "darwin",
+      spaceId: "default",
+      activeTabId: "t-b",
+    });
+    const registry = createStableTabNumberRegistry();
+    const withDups: ChromeSnapshot = {
+      ...base,
+      chrome: {
+        ...base.chrome!,
+        activeTabId: "t-b",
+        tabs: [
+          { ...base.chrome!.tabs[0]!, id: "t-a", spaceId: "default", title: "공유 상태", url: "https://app.example.com/a?secret=123", displayNumber: 1 },
+          { ...base.chrome!.tabs[0]!, id: "t-b", spaceId: "default", title: "공유 상태", url: "https://app.example.com/b?secret=456", displayNumber: 2 },
+          { ...base.chrome!.tabs[0]!, id: "t-c", spaceId: "default", title: "단독 탭", url: "https://other.example.com/c?token=xyz", displayNumber: 3 },
+        ],
+      },
+    };
+    const stripBefore = deriveTabStripModel(withDups, tKo, registry);
+    expect(stripBefore.tabs.map((tab) => [tab.id, tab.disambiguator])).toEqual([
+      ["t-a", "탭 1"],
+      ["t-b", "탭 2"],
+      ["t-c", null],
+    ]);
+    // Sensitive query params must not appear in tooltips.
+    expect(stripBefore.tabs[0]!.tooltip).not.toContain("secret=123");
+    expect(stripBefore.tabs[2]!.tooltip).not.toContain("token=xyz");
+
+    // Handoff detail matches list disambiguator and flags mismatch + same-origin fallback for login requests.
+    const handoff = deriveControlHandoffModel(
+      withDups,
+      {
+        holder: "user",
+        spaceId: "default",
+        reason: "로그인을 완료해 주세요",
+        attention: { reason: "로그인을 완료해 주세요", tabId: "t-a", tabTitle: "공유 상태" },
+        pointer: null,
+      },
+      tKo,
+      registry,
+    );
+    expect(handoff.requestedTabLabel).toBe("공유 상태 · 탭 1");
+    expect(handoff.isDifferentTab).toBe(true);
+    expect(handoff.sameSiteOtherTabCount).toBe(1);
+    expect(handoff.sameSiteScopeText).toContain("같은 출처");
+
+    // Closing t-a while opening t-d with the same title keeps t-b fixed at 탭 2 (never renumbered to 탭 1).
+    const afterClose: ChromeSnapshot = {
+      ...withDups,
+      chrome: {
+        ...withDups.chrome!,
+        tabs: [
+          withDups.chrome!.tabs[1]!,
+          { ...base.chrome!.tabs[0]!, id: "t-d", spaceId: "default", title: "공유 상태", url: "https://app.example.com/d", displayNumber: 4 },
+          withDups.chrome!.tabs[2]!,
+        ],
+      },
+    };
+    const stripAfter = deriveTabStripModel(afterClose, tKo, registry);
+    expect(stripAfter.tabs.map((tab) => [tab.id, tab.disambiguator])).toEqual([
+      ["t-b", "탭 2"],
+      ["t-d", "탭 4"],
+      ["t-c", null],
+    ]);
   });
 });

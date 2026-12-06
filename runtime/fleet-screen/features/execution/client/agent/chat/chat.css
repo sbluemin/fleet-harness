@@ -220,6 +220,16 @@
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
+.agent-chat-browser-handoff-scope {
+  margin: 0;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklab, var(--aurora) 14%, transparent);
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
 .agent-chat-browser-handoff-actions {
   display: flex;
   align-items: center;

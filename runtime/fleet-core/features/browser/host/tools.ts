@@ -2,8 +2,11 @@ import type { AgentToolCtx, AgentToolSpec } from "@fleet-console/agent-runtime/t
 import { DESKTOP_BROWSER_DEFAULT_SPACE_ID } from "@fleet-console/protocol/desktop";
 import { BROWSER_HANDOFF_MAX_MS, BrowserPolicyError, type BrowserCaller, type BrowserService } from "./service.js";
 import { PageDialogOpenError, type BrowserPageDialog } from "./desktop-engine.js";
-import { actOnBrowser, waitForBrowser, type BrowserCondition, type BrowserTarget } from "./semantic.js";
+import { actOnBrowser, batchStepConditionFailure, compareTabsInBrowser, findInBrowser, waitForBrowser, type BrowserCompareExpect, type BrowserCompareKind, type BrowserCondition, type BrowserTarget } from "./semantic.js";
 import type { BrowserScreenshotStore } from "./screenshot-store.js";
+
+export type BrowserHandoffOutcome = "completed" | "incomplete" | "unknown";
+export type BrowserHandoffKind = "login" | "general";
 
 export interface BrowserToolDeps {
   readonly service: BrowserService;
@@ -97,6 +100,7 @@ function summarizeActionLabel(tool: string, args: Record<string, any>): string {
     case "capture": return "capture";
     case "resize_window": return `resize_window ${String(args.preset ?? `${args.width ?? ""}x${args.height ?? ""}`)}`;
     case "handoff": return `handoff ${String(args.action ?? "")}`;
+    case "compare_tabs": return `compare_tabs ${String(args.kind ?? "")}`;
     default: return tool;
   }
 }
@@ -219,9 +223,15 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     if (args.target) { const ref = await service.targetRef(objectiveId, args.target as BrowserTarget, args.tabId); return text({ ref, ...await service.elementState(objectiveId, ref, args.attributes ?? [], args.tabId) }); }
     return text(await service.readPage(objectiveId, { tabId: args.tabId, within: args.within, filter: args.filter ?? "interactive", maxDepth: args.max_depth, maxChars: args.max_chars }));
   });
-  const waitFor = spec("wait_for", "Wait for a declared URL or element condition without sending input. Exact URL, visible/hidden/enabled/disabled/checked/unchecked, attribute equals, or value. Timeouts return matched=false. Does not retry a prior action. Prefer this to sleeps.", {
-    type: "object", properties: { condition: conditionSchema, timeout_ms: { type: "integer", minimum: 0, maximum: 30000 }, tabId: TAB_ID }, required: ["condition"], additionalProperties: false,
-  }, "read", async (args, objectiveId, signal) => text(await waitForBrowser(service, objectiveId, args.condition as BrowserCondition, args.tabId, signal, args.timeout_ms)));
+  const waitFor = spec("wait_for", "Wait for a declared URL or element condition without sending input. Exact URL, visible/hidden/enabled/disabled/checked/unchecked, attribute equals, or value. Timeouts return matched=false unless require_match=true (which returns browser_condition_unmet and stops a browser_batch). Does not retry a prior action. Prefer this to sleeps.", {
+    type: "object", properties: { condition: conditionSchema, timeout_ms: { type: "integer", minimum: 0, maximum: 30000 }, require_match: { type: "boolean", description: "When true, return an error (browser_condition_unmet) on timeout so browser_batch stops before subsequent steps. Default false." }, tabId: TAB_ID }, required: ["condition"], additionalProperties: false,
+  }, "read", async (args, objectiveId, signal) => {
+    const result = await waitForBrowser(service, objectiveId, args.condition as BrowserCondition, args.tabId, signal, args.timeout_ms);
+    if (args.require_match === true && !result.matched) {
+      return text({ error: "browser_condition_unmet", ...result, retryInput: false }, true);
+    }
+    return text(result);
+  });
   const act = spec("act", "Act on a unique element: click, fill, select, check, uncheck. Use ref from observe/read_page or role/name/selector with optional within. No automatic screenshot. An optional expect checks a postcondition without retrying input; observed success is separate from input dispatch. Optional observe returns snapshot (optionally scoped with observe_within/observe_max_chars) or screenshot after input. Never automatically repeat an action after a postcondition timeout.", {
     type: "object", properties: { action: { type: "string", enum: ["click", "fill", "select", "check", "uncheck"] }, target: targetSchema, value: { type: "string", description: 'Value for fill or select (or "true"/"false" for check/uncheck; booleans and numbers are also accepted).' }, expect: conditionSchema, timeout_ms: { type: "integer", minimum: 0, maximum: 30000 }, observe: { type: "string", enum: ["none", "snapshot", "screenshot"] }, observe_within: scopeSchema, observe_max_chars: { type: "integer", minimum: 200, maximum: 50000, description: "Max chars for post-action snapshot (default 6000)." }, tabId: TAB_ID }, required: ["action", "target"], additionalProperties: false,
   }, "write", async (args, objectiveId, signal, caller) => {
@@ -318,9 +328,9 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     type: "object", properties: { filter: { type: "string", enum: ["interactive", "all"] }, max_chars: { type: "number" }, tabId: TAB_ID }, additionalProperties: false,
   }, "read", async (args, objectiveId) => { const page = await service.readPage(objectiveId, { tabId: args.tabId ?? null, filter: args.filter, maxChars: typeof args.max_chars === "number" ? args.max_chars : 50_000 }); return text(page.text || "(empty page)"); });
 
-  const find = spec("find", "Search the page's accessibility tree for elements whose role or name contains every word of the query. Returns matching lines with their ref ids without clearing prior observe refs.", {
-    type: "object", properties: { query: { type: "string", minLength: 1, maxLength: 400 }, tabId: TAB_ID }, required: ["query"], additionalProperties: false,
-  }, "read", async (args, objectiveId) => text(await service.find(objectiveId, String(args.query), args.tabId ?? null)));
+  const find = spec("find", "Search the page's accessibility tree by role and display name (query), or look up a specific element by ref ID (ref). Name/role search never matches ref IDs. Pass either query or ref, not both. Preserves prior observe refs.", {
+    type: "object", properties: { query: { type: "string", minLength: 1, maxLength: 400, description: "Search words matched against element role and accessible name only (never ref IDs)." }, ref: { type: "string", minLength: 1, maxLength: 128, description: "Exact element ref ID to look up separately from role/name search." }, tabId: TAB_ID }, additionalProperties: false,
+  }, "read", async (args, objectiveId) => text(await findInBrowser(service, objectiveId, { query: typeof args.query === "string" ? args.query : undefined, ref: typeof args.ref === "string" ? args.ref : undefined, tabId: args.tabId ?? null })));
 
   const formInput = spec("form_input", "Set a form control's value by element ref from observe, read_page, or find. Pass \"true\"/\"false\" (or boolean) for checkboxes/radios, option value or text for selects, strings for text inputs and editable areas. Fires input/change events.", {
     type: "object", properties: { ref: { type: "string" }, value: { type: "string", description: 'Value to set: string for text/select, or "true"/"false" for checkboxes/radios (booleans and numbers are also accepted).' }, tabId: TAB_ID }, required: ["ref", "value"], additionalProperties: false,
@@ -370,28 +380,104 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     return text(tabsContext(objectiveId, caller));
   });
 
+  const compareTabs = spec("compare_tabs", "Compare element state or page dimensions across two distinct owned tabs in your space in one call. Returns both observed values, each observation timestamp, and the equality verdict. Does not guarantee atomic simultaneity and refuses foreign-space or read-only tabs.", {
+    type: "object",
+    properties: {
+      left_tab_id: { type: "string", minLength: 1, description: "First owned tab ID in your space." },
+      right_tab_id: { type: "string", minLength: 1, description: "Second distinct owned tab ID in your space." },
+      kind: { type: "string", enum: ["element_state", "page_dimensions"], description: 'Comparison item: "element_state" (requires target) or "page_dimensions" (innerWidth, innerHeight, devicePixelRatio, documentWidth, documentHeight).' },
+      target: targetSchema,
+      attributes: { type: "array", maxItems: 20, items: { type: "string" }, description: 'Optional DOM attributes to include when kind is "element_state".' },
+      fields: { type: "array", maxItems: 20, items: { type: "string" }, description: "Optional subset of fields to compare for equality." },
+      expect: { type: "string", enum: ["equal", "different"], description: 'Declared verdict criterion: "equal" (default) or "different".' },
+    },
+    required: ["left_tab_id", "right_tab_id", "kind"],
+    additionalProperties: false,
+  }, "none", async (args, objectiveId, _signal, caller) => {
+    const leftTabId = String(args.left_tab_id ?? "").trim();
+    const rightTabId = String(args.right_tab_id ?? "").trim();
+    if (!leftTabId || !rightTabId || leftTabId === rightTabId) {
+      throw new BrowserPolicyError("browser_compare_invalid", "Pass two distinct owned tab IDs (left_tab_id and right_tab_id).");
+    }
+    service.assertOwnTab(objectiveId, caller, leftTabId);
+    service.assertOwnTab(objectiveId, caller, rightTabId);
+    for (const tabId of [leftTabId, rightTabId]) {
+      const open = service.tabDialog(objectiveId, tabId);
+      if (open) return text({ error: "browser_dialog_open", message: service.pageDialogNotice(objectiveId, caller.spaceId, tabId, open, false), dialog_id: open.id, tabId }, true);
+    }
+    return text(await compareTabsInBrowser(service, objectiveId, {
+      leftTabId,
+      rightTabId,
+      kind: args.kind as BrowserCompareKind,
+      target: args.target as BrowserTarget | undefined,
+      attributes: Array.isArray(args.attributes) ? args.attributes.map(String) : undefined,
+      fields: Array.isArray(args.fields) ? args.fields.map(String) : undefined,
+      expect: args.expect as BrowserCompareExpect | undefined,
+    }));
+  });
+
   /**
    * 제어권 주고받기. 결과의 note 는 상황마다 다음 행동 하나를 말한다 — 돌아왔으면 다시 읽고, 아직이면 다시 기다린다.
    * 이 도구의 설명·note 는 '프롬프트 자문'을 거친 문구다.
    */
-  const handoff = spec("handoff", `action "wait": wait for control without changing the existing request. action "request": when you have control, give the person control and display reason for a step that requires them, then wait. Returns when you have control or timeout_ms expires (default and maximum ${BROWSER_HANDOFF_MAX_MS}).`, {
-    type: "object", properties: { action: { type: "string", enum: ["wait", "request"] }, reason: { type: "string", maxLength: 200, description: "The person's next step, in one sentence. Required for request." }, timeout_ms: { type: "integer", minimum: 0, maximum: BROWSER_HANDOFF_MAX_MS } }, required: ["action"], additionalProperties: false,
+  const handoff = spec("handoff", `action "wait": wait for control without changing the existing request. action "request": when you have control, give the person control and display reason for a step that requires them, then wait. Optional kind ("login" or "general") marks login/2FA requests. Returns when you have control or timeout_ms expires (default and maximum ${BROWSER_HANDOFF_MAX_MS}). When control returns, outcome is "completed", "incomplete", or "unknown" (null while still waiting); never treat control return or self-reported completion as proof of authentication or payment.`, {
+    type: "object", properties: { action: { type: "string", enum: ["wait", "request"] }, reason: { type: "string", maxLength: 200, description: "The person's next step, in one sentence. Required for request." }, kind: { type: "string", enum: ["login", "general"], description: 'Optional request kind: "login" for sign-in/2FA steps (shows same-site scope notice) or "general".' }, timeout_ms: { type: "integer", minimum: 0, maximum: BROWSER_HANDOFF_MAX_MS } }, required: ["action"], additionalProperties: false,
   }, "none", async (args, objectiveId, signal, caller) => {
     if (args.action !== "wait" && args.action !== "request") throw new BrowserPolicyError("browser_action_invalid", `Unknown action ${String(args.action)}.`);
-    const result = await service.handoff(objectiveId, caller, { action: args.action, reason: args.reason, timeoutMs: typeof args.timeout_ms === "number" ? args.timeout_ms : undefined }, signal);
-    return text({ ...result, note: result.returned ? "You have control. Read the page again before resuming; control return is not task completion or approval." : 'The person still has control. Call handoff with action "wait" again.' });
+    const kind: BrowserHandoffKind | undefined = args.kind === "login" || args.kind === "general" ? args.kind : undefined;
+    const handoffInput = {
+      action: args.action as "wait" | "request",
+      reason: args.reason,
+      timeoutMs: typeof args.timeout_ms === "number" ? args.timeout_ms : undefined,
+      ...(kind ? { kind } : {}),
+    };
+    const result = await service.handoff(objectiveId, caller, handoffInput, signal);
+    const rawOutcome = (result as { outcome?: unknown }).outcome;
+    if (!result.returned) {
+      const outcome: BrowserHandoffOutcome | null = rawOutcome === "completed" || rawOutcome === "incomplete" || rawOutcome === "unknown" ? rawOutcome : null;
+      return text({ ...result, outcome, note: 'The person still has control. Call handoff with action "wait" again.' });
+    }
+    const outcome: BrowserHandoffOutcome = rawOutcome === "completed" || rawOutcome === "incomplete" || rawOutcome === "unknown" ? rawOutcome : "unknown";
+    const note = outcome === "completed"
+      ? "You have control. The person self-reported the step as completed, which is not proof of authentication, payment, or page state — read the page again to verify before resuming."
+      : outcome === "incomplete"
+        ? "You have control. The person marked the requested step incomplete (cancelled or deferred). Do not assume it succeeded; read the page before deciding next steps."
+        : "You have control, but the step outcome is unknown (no completion choice recorded). Read the page again before resuming; control return is not task completion or approval.";
+    return text({ ...result, outcome, note });
   });
 
-  const singles = [observe, act, waitFor, capture, navigate, computer, readPage, find, formInput, getPageText, consoleMessages, network, javascript, resizeWindow, tabsContextTool, tabsCreate, tabsClose, tabsSelect];
+  const singles = [observe, act, waitFor, capture, navigate, computer, readPage, find, formInput, getPageText, consoleMessages, network, javascript, resizeWindow, tabsContextTool, tabsCreate, tabsClose, tabsSelect, compareTabs];
   // handoff 는 배치에 넣지 않는다 — 제어가 돌아온 뒤 페이지를 다시 읽지 않고 뒤 스텝이 이어지면 안 된다.
   const byName = new Map(singles.map((tool) => [tool.id, tool]));
 
   const batch: AgentToolSpec = {
     id: "browser_batch", tag: "browser_batch", title: "browser_batch", promptSnippet: "", whenToUse: [], whenNotToUse: [], usageGuidelines: [],
-    description: "Execute a sequence of browser tool calls in ONE round trip. Each item is {name, input} exactly as you would pass to that tool standalone. Actions run sequentially and stop on the first error. Coordinates you write in the batch refer to the screenshot taken BEFORE this call. browser_batch cannot be nested.",
-    parameters: { type: "object", properties: { actions: { type: "array", minItems: 1, maxItems: 20, items: { type: "object", properties: { name: { type: "string" }, input: { type: "object" } }, required: ["name"] } } }, required: ["actions"], additionalProperties: false },
+    description: "Execute a sequence of browser tool calls in ONE round trip. Each item is {name, input, require_match?, only_if?}. Actions run sequentially and stop on the first error, unmet only_if guard, or unmet require_match step without retrying prior actions. Coordinates you write in the batch refer to the screenshot taken BEFORE this call. browser_batch cannot be nested.",
+    parameters: {
+      type: "object",
+      properties: {
+        actions: {
+          type: "array",
+          minItems: 1,
+          maxItems: 20,
+          items: {
+            type: "object",
+            properties: {
+              name: { type: "string" },
+              input: { type: "object" },
+              require_match: { type: "boolean", description: "When true on wait_for, act (with expect), or compare_tabs, stop the batch with browser_condition_unmet if the declared condition did not match. Never retries prior actions." },
+              only_if: conditionSchema,
+            },
+            required: ["name"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["actions"],
+      additionalProperties: false,
+    },
     execute: async (args, context) => {
-      const actions = (args as { actions?: { name: string; input?: Record<string, unknown> }[] }).actions ?? [];
+      const actions = (args as { actions?: { name: string; input?: Record<string, unknown>; require_match?: boolean; only_if?: BrowserCondition }[] }).actions ?? [];
       const content: BrowserContent[] = [];
       // 스텝마다 새 호출이 열리므로 「중단」은 세대로 이어 본다 — 한 번 눌렸으면 남은 스텝은 시작하지 않는다.
       const objectiveId = context.sessionLabel ?? "";
@@ -401,9 +487,34 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
         if (service.interruptSerial(objectiveId, participantId) !== serial) { content.push({ type: "text", text: `Step ${index + 1}: batch stopped — the user interrupted the browser. Do not retry automatically; read the page again if you continue.` }); return { content, isError: true }; }
         const tool = byName.get(action.name);
         if (!tool || action.name === "browser_batch") { content.push({ type: "text", text: `Step ${index + 1}: unknown tool ${action.name}; batch stopped.` }); return { content, isError: true }; }
+        if (action.require_match === true && action.name !== "wait_for" && action.name !== "compare_tabs" && !(action.name === "act" && action.input?.expect)) {
+          content.push({ type: "text", text: JSON.stringify({ error: "browser_condition_invalid", step: index + 1, message: "require_match needs wait_for, act with expect, or compare_tabs. No action sent for this step." }) });
+          return { content, isError: true };
+        }
+        if (action.only_if) {
+          const guardInput: Record<string, unknown> = {
+            condition: action.only_if,
+            timeout_ms: 0,
+            require_match: true,
+            ...(typeof action.input?.tabId === "string" ? { tabId: action.input.tabId } : {}),
+          };
+          const guard = await waitFor.execute(guardInput, context) as ToolResult;
+          if (guard.isError) {
+            content.push({ type: "text", text: `— step ${index + 1}: ${action.name} (skipped: only_if condition not met)` }, ...guard.content);
+            return { content, isError: true };
+          }
+        }
         const result = await tool.execute(action.input ?? {}, context) as ToolResult;
         content.push({ type: "text", text: `— step ${index + 1}: ${action.name}` }, ...result.content);
         if (result.isError) return { content, isError: true };
+        if (action.require_match === true) {
+          const firstText = result.content.find((block): block is TextBlock => block.type === "text")?.text ?? "";
+          const failed = batchStepConditionFailure(action.name, firstText);
+          if (failed) {
+            content.push({ type: "text", text: JSON.stringify({ error: "browser_condition_unmet", step: index + 1, tool: action.name, matched: false, reason: failed.reason, retryInput: false }) });
+            return { content, isError: true };
+          }
+        }
       }
       return { content, isError: false };
     },

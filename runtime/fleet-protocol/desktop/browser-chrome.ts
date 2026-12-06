@@ -81,11 +81,31 @@ export interface DesktopBrowserChromeTab {
   readonly viewport?: DesktopBrowserTabViewport;
   /** C2: 이 탭을 최근·현재 조작 중인 에이전트 표시 이름. */
   readonly activeActor?: string;
+  /** V1: 탭 생성 시 부여되어 닫힐 때까지 바뀌지 않는 고정 번호(중복 제목 구분표용). */
+  readonly displayNumber?: number;
 }
 
 export type DesktopBrowserViewportPreset = "responsive" | "mobile" | "tablet";
 /** 스페이스의 에이전트 탭을 누가 모는가. 사람이 가져가면 돌려줄 때까지 `user` 다. */
 export type DesktopBrowserControl = "agent" | "user";
+/**
+ * C2: 사람이 제어권을 돌려줄 때 함께 남기는 자기 보고 결과.
+ * - `completed`: 사람이 요청 단계를 마쳤다고 선택하고 반환함(인증·결제 성공 증거가 아님)
+ * - `incomplete`: 사람이 요청 단계를 마치지 않고(취소·보류) 반환함
+ * - `unknown`: 선택 없이 반환되어 결과가 미확인임
+ */
+export type DesktopBrowserHandoffOutcome = "completed" | "incomplete" | "unknown";
+
+export function isDesktopBrowserHandoffOutcome(value: unknown): value is DesktopBrowserHandoffOutcome {
+  return value === "completed" || value === "incomplete" || value === "unknown";
+}
+
+/** C3: 인계 요청 성격. `"login"` 이면 같은 사이트 로그인 영향 범위를 함께 표시한다. */
+export type DesktopBrowserHandoffKind = "login" | "general";
+
+export function isDesktopBrowserHandoffKind(value: unknown): value is DesktopBrowserHandoffKind {
+  return value === "login" || value === "general";
+}
 
 /** 에이전트가 마지막으로 보낸 포인터 — 셸이 페이지 위에 커서를 그린다. 좌표는 그 탭 뷰포트의 CSS px 이고, `seq` 는 같은 자리의 연속 동작도 가른다. */
 export interface DesktopBrowserPointer {
@@ -111,6 +131,10 @@ export interface DesktopBrowserAttention {
   readonly tabTitle?: string;
   /** 요청을 보낸 에이전트 표시 이름(목표/구성원). */
   readonly actor?: string;
+  /** C3: 인계 요청 성격(`"login"` 일 때 같은 사이트 로그인 공유 범위를 표시). */
+  readonly kind?: DesktopBrowserHandoffKind;
+  /** C3: 서버(PSL 기준)가 계산한 같은 사이트의 다른 열린 탭 수. */
+  readonly sameSiteOtherTabCount?: number;
 }
 
 /** C2: 스페이스 안에서 지금 실행 중이거나 막 끝난 에이전트 동작 요약(백그라운드 탭 포함). */
@@ -182,7 +206,9 @@ function isDesktopBrowserAttention(value: unknown): value is DesktopBrowserAtten
     && (value.requestedAt === undefined || (isFiniteNumber(value.requestedAt) && value.requestedAt >= 0))
     && (value.tabId === undefined || isSafeId(value.tabId))
     && (value.tabTitle === undefined || isShortText(value.tabTitle, 1024))
-    && (value.actor === undefined || isShortText(value.actor, 256));
+    && (value.actor === undefined || isShortText(value.actor, 256))
+    && (value.kind === undefined || isDesktopBrowserHandoffKind(value.kind))
+    && (value.sameSiteOtherTabCount === undefined || (Number.isSafeInteger(value.sameSiteOtherTabCount) && Number(value.sameSiteOtherTabCount) >= 0 && Number(value.sameSiteOtherTabCount) <= 64));
 }
 
 function isDesktopBrowserActiveAction(value: unknown): value is DesktopBrowserActiveAction {
@@ -213,11 +239,131 @@ export function isDesktopBrowserChrome(value: unknown): value is DesktopBrowserC
       && typeof tab.loading === "boolean" && typeof tab.canGoBack === "boolean" && typeof tab.canGoForward === "boolean"
       && (tab.dialog === undefined || (isRecord(tab.dialog) && isSafeId(tab.dialog.id) && (tab.dialog.type === "alert" || tab.dialog.type === "confirm") && isShortText(tab.dialog.message, 2000) && (tab.dialog.origin === undefined || isShortText(tab.dialog.origin, 512))))
       && (tab.viewport === undefined || isDesktopBrowserTabViewport(tab.viewport))
-      && (tab.activeActor === undefined || isShortText(tab.activeActor, 256)))
+      && (tab.activeActor === undefined || isShortText(tab.activeActor, 256))
+      && (tab.displayNumber === undefined || (Number.isSafeInteger(tab.displayNumber) && Number(tab.displayNumber) >= 1)))
     && (value.activeTabId === null || isSafeId(value.activeTabId))
     && isRecord(viewport) && ["responsive", "mobile", "tablet"].includes(String(viewport.preset)) && isFiniteNumber(viewport.width) && isFiniteNumber(viewport.height)
     && (viewport.setBy === null || viewport.setBy === "user" || viewport.setBy === "agent")
     && typeof value.driving === "boolean" && (value.profile === null || (typeof value.profile === "string" && DESKTOP_BROWSER_PROFILE_ID.test(value.profile)))
     && (value.defaultProfile === null || (typeof value.defaultProfile === "string" && DESKTOP_BROWSER_PROFILE_ID.test(value.defaultProfile)))
     && typeof value.available === "boolean" && (value.reason === null || value.reason === "desktop_required" || value.reason === "shared");
+}
+
+const LOGIN_HANDOFF_REASON_RE = /\b(?:log\s*in|sign\s*in|signin|login|2fa|mfa|otp|sso|passkey|auth(?:enticat\w*)?)\b|로그인|인증|본인\s*확인|2단계/iu;
+
+/** C3: 로그인·인증 성격의 인계 요청인지 판별한다. 명시 `kind` 가 있으면 그것을 우선한다. */
+export function isLoginHandoffAttention(
+  attention: Pick<DesktopBrowserAttention, "reason" | "kind"> | null | undefined,
+): boolean {
+  if (!attention) return false;
+  if (attention.kind === "login") return true;
+  if (attention.kind === "general") return false;
+  return LOGIN_HANDOFF_REASON_RE.test(attention.reason);
+}
+
+/** C3: http(s) 탭 URL 에서 origin 을 추출한다. 그 밖의 스킴은 null. */
+export function httpOriginOfTabUrl(url: string): string | null {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return parsed.origin && parsed.origin !== "null" ? parsed.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * C3 폴백: 서버가 PSL 기반 `sameSiteOtherTabCount` 를 싣지 않았을 때 같은 origin 의 다른 열린 탭 수만 센다.
+ * 서브도메인·포트 차이를 같은 사이트로 과장하지 않으며 계정·쿠키 값은 읽지 않는다.
+ */
+export function countSameOriginOtherTabs(
+  tabs: readonly { readonly id: string; readonly url: string }[],
+  targetTabId: string | null | undefined,
+): number {
+  if (!targetTabId) return 0;
+  const target = tabs.find((tab) => tab.id === targetTabId);
+  if (!target) return 0;
+  const origin = httpOriginOfTabUrl(target.url);
+  if (!origin) return 0;
+  let count = 0;
+  for (const tab of tabs) {
+    if (tab.id !== target.id && httpOriginOfTabUrl(tab.url) === origin) count += 1;
+  }
+  return count;
+}
+
+/** V1: `displayNumber` 가 없는 구버전 투영에서도 탭이 닫힐 때까지 번호가 바뀌지 않도록 기억하는 레지스트리. */
+export interface StableTabNumberRegistry {
+  next: number;
+  readonly assigned: Map<string, number>;
+}
+
+export function createStableTabNumberRegistry(): StableTabNumberRegistry {
+  return { next: 1, assigned: new Map() };
+}
+
+function normalizedTabGroupKey(tab: { readonly spaceId: string; readonly title: string; readonly url: string }): string {
+  const trimmed = tab.title.trim();
+  if (trimmed) return `${tab.spaceId}\0${trimmed}`;
+  try {
+    const host = new URL(tab.url).host;
+    if (host) return `${tab.spaceId}\0${host}`;
+  } catch { /* ignore invalid URL */ }
+  return `${tab.spaceId}\0`;
+}
+
+/**
+ * V1: 같은 스페이스에서 표시 제목이 겹치는 탭에만 고정 구분 번호를 돌려준다.
+ * - 제목이 유일한 탭은 맵에 포함하지 않는다.
+ * - `tab.displayNumber` 가 있으면 그대로 써서 목록·요청 상세가 항상 일치하고 탭이 닫혀도 번호가 바뀌지 않는다.
+ * - `tab.displayNumber` 가 없으면 `registry` 로 탭 수명 동안 고정 번호를 배정한다.
+ */
+export function resolveDuplicateTabNumbers(
+  tabs: readonly {
+    readonly id: string;
+    readonly spaceId: string;
+    readonly title: string;
+    readonly url: string;
+    readonly displayNumber?: number;
+  }[],
+  registry?: StableTabNumberRegistry,
+): ReadonlyMap<string, number> {
+  if (registry) {
+    const liveIds = new Set<string>();
+    for (const tab of tabs) {
+      liveIds.add(tab.id);
+      if (typeof tab.displayNumber === "number" && Number.isSafeInteger(tab.displayNumber) && tab.displayNumber >= 1) {
+        registry.assigned.set(tab.id, tab.displayNumber);
+        if (tab.displayNumber >= registry.next) registry.next = tab.displayNumber + 1;
+      } else if (!registry.assigned.has(tab.id)) {
+        registry.assigned.set(tab.id, registry.next);
+        registry.next += 1;
+      }
+    }
+    for (const id of [...registry.assigned.keys()]) {
+      if (!liveIds.has(id)) registry.assigned.delete(id);
+    }
+  }
+
+  const groups = new Map<string, number[]>();
+  tabs.forEach((tab, index) => {
+    const key = normalizedTabGroupKey(tab);
+    const list = groups.get(key);
+    if (list) list.push(index);
+    else groups.set(key, [index]);
+  });
+
+  const result = new Map<string, number>();
+  for (const indices of groups.values()) {
+    if (indices.length < 2) continue;
+    for (const index of indices) {
+      const tab = tabs[index]!;
+      const num =
+        typeof tab.displayNumber === "number" && Number.isSafeInteger(tab.displayNumber) && tab.displayNumber >= 1
+          ? tab.displayNumber
+          : registry?.assigned.get(tab.id) ?? (index + 1);
+      result.set(tab.id, num);
+    }
+  }
+  return result;
 }

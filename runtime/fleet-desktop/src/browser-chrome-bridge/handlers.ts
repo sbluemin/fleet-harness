@@ -783,6 +783,7 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
           spaceId: held.spaceId,
           action: args.control,
           ...(args.control === "extend" && args.extendMs !== undefined ? { extendMs: args.extendMs } : {}),
+          ...(args.control === "return" && args.outcome !== undefined ? { outcome: args.outcome } : {}),
         },
         { quiet: true },
       );

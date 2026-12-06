@@ -562,8 +562,10 @@ describe("session browser host contract", () => {
           service.setControl(BROWSER_GLOBAL_ID, scopeId, "return");
           const asked = client.callTool({ name: "handoff", arguments: { action: "request", reason: "Sign in" } });
           await vi.waitFor(() => expect(controlOf()).toMatchObject({ control: "user", attention: { reason: "Sign in" } }));
-          service.setControl(BROWSER_GLOBAL_ID, scopeId, "return");
-          expect(JSON.parse(((await asked).content as { text: string }[])[0]!.text)).toMatchObject({ control: "agent", returned: true });
+          service.setControl(BROWSER_GLOBAL_ID, scopeId, "return", undefined, "incomplete");
+          expect(JSON.parse(((await asked).content as { text: string }[])[0]!.text)).toMatchObject({ control: "agent", returned: true, outcome: "incomplete" });
+          const unrelatedWait = await service.handoff(BROWSER_GLOBAL_ID, { participantId: "member", spaceId: scopeId, ownerId: "objective-x" }, { action: "wait" }, new AbortController().signal);
+          expect(unrelatedWait.outcome).toBe("unknown");
           expect(controlOf()).toMatchObject({ control: "agent", attention: null });
           expect((await client.callTool({ name: "tabs_select", arguments: { tabId: own.id } })).isError).not.toBe(true);
           // Objective 를 거두면 그 Objective 가 연 탭만 닫힌다 — 같은 스페이스의 사령관 탭은 남는다.

@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
+import { getDomain } from "tldts";
+import { isLoginHandoffAttention, type DesktopBrowserHandoffOutcome } from "@fleet-console/protocol/desktop/browser-chrome";
 import { capturePixels } from "./capture-geometry.js";
-import type { BrowserTarget, BrowserElementState } from "./semantic.js";
+import { CANDIDATE_REGION_HELPER, finalizeAmbiguousCandidates, findInBrowser, hasIdenticalCandidates, type BrowserAmbiguousCandidate, type BrowserElementState, type BrowserTarget } from "./semantic.js";
 import { CdpError, type CdpClient, type CdpEvent } from "./cdp.js";
 import { BrowserHistory, type HistoryScope, type HistorySuggestion } from "./history.js";
 import { DESKTOP_BROWSER_CHROME_HISTORY, type BrowserHistoryVisit } from "@fleet-console/protocol/desktop/browser-history";
@@ -61,7 +63,7 @@ export interface BrowserAvailability {
 
 export type ViewportPreset = "responsive" | "mobile" | "tablet";
 export interface BrowserViewport { readonly width: number; readonly height: number; /** 뷰가 놓인 화면의 배율 — 스크린샷 픽셀을 CSS px 로 되돌릴 때 쓴다. */ readonly scale: number; readonly preset: ViewportPreset; readonly setBy: "user" | "agent" | null; readonly colorScheme: "light" | "dark" | null }
-export interface BrowserTabState { readonly id: string; readonly url: string; readonly title: string; readonly favicon: string | null; readonly loading: boolean; readonly canGoBack: boolean; readonly canGoForward: boolean; readonly spaceId: string; readonly dialog?: BrowserPageDialog; readonly viewport?: DesktopBrowserTabViewport; readonly activeActor?: string }
+export interface BrowserTabState { readonly id: string; readonly displayNumber: number; readonly url: string; readonly title: string; readonly favicon: string | null; readonly loading: boolean; readonly canGoBack: boolean; readonly canGoForward: boolean; readonly spaceId: string; readonly dialog?: BrowserPageDialog; readonly viewport?: DesktopBrowserTabViewport; readonly activeActor?: string }
 
 /** Console 전역 브라우저 id의 호스트 호환 이름. Objective·세션 id 로는 계속 예약한다. */
 export const GLOBAL_BROWSER_OWNER_ID = BROWSER_GLOBAL_ID;
@@ -175,6 +177,7 @@ export function invalidTargetMessage(target: unknown, scope = false): string {
 }
 
 interface Tab {
+  readonly displayNumber: number;
   lastHistoryUrl?: string;
   readonly id: string;
   /** 이 탭이 속한 스페이스. 만들 때 정해지고 바뀌지 않는다. */
@@ -223,8 +226,10 @@ interface Tab {
   viewportReapply?: ReturnType<typeof setTimeout>;
   /** 이 문서에 `<select>` 가 있는지 — 클릭마다 좌표 프로브를 하지 않기 위한 탭 단위 캐시. */
   selectProbe: { hasSelect: boolean; at: number } | null;
-  /** A3: 탭 단위 뷰포트 에뮬레이션(지정 시 형제 탭과 격리). 없으면 스페이스 뷰포트를 따른다. */
-  viewport?: BrowserViewport;
+  /** 없으면 스페이스를 상속한다. pane은 스페이스의 에뮬레이션과 무관하게 이 탭만 실제 페이지 자리를 따른다. */
+  viewport?: "pane" | Pick<BrowserViewport, "preset" | "width" | "height" | "setBy">;
+  /** 색 구성은 크기와 독립이다. undefined는 상속, null은 시스템 색이다. */
+  colorScheme?: BrowserViewport["colorScheme"];
   /** C2: 이 탭을 현재·최근 조작 중인 에이전트 표시 이름. */
   activeActor?: string;
 }
@@ -253,6 +258,8 @@ interface Space {
   control: DesktopBrowserControl;
   /** 에이전트가 `handoff` 로 사람에게 부탁한 일. 사람이 제어를 돌려주면 지운다. */
   attention: DesktopBrowserAttention | null;
+  /** 요청자에게만 전달할 마지막 자기보고. 새 요청이나 수동 인수로 교체하며 기록으로 남기지 않는다. */
+  handoffResult?: { requester: string; outcome: DesktopBrowserHandoffOutcome | null };
   /** 에이전트가 마지막으로 보낸 포인터 — 셸이 페이지 위에 커서를 그린다. 사용 세션이 닫히면 지운다. */
   pointer: DesktopBrowserPointer | null;
   /** C2: 이 스페이스에서 지금 실행 중인 에이전트 동작 요약(백그라운드 탭 포함). */
@@ -280,6 +287,7 @@ interface ObjectiveBrowser {
    * 에이전트 `tabs_context`·셸 탭줄이 모두 이 순서를 쓴다. 사람의 재정렬 기능은 아직 없다 — 생기면 이 배열을 고친다.
    */
   tabOrder: string[];
+  nextTabNumber: number;
   /** 사람 화면에 띄운 탭(표시 탭). 사람의 선택과 `tabs_select(show)` 만 바꾼다. 셸이 탭 없는 스페이스를 띄우면 null 이다. */
   activeTabId: string | null;
   spaces: Map<string, Space>;
@@ -805,7 +813,7 @@ export class BrowserService {
     if (!op) {
       // 전역 브라우저는 사람이 정해 둔 기본 세션으로 시작한다 — 모르는 이름이면 임시로 떨어진다.
       const preferred = this.deps.defaultProfile.read();
-      op = { objectiveId, contextId: "", contextPending: null, resetGeneration: 0, profile: preferred === DESKTOP_BROWSER_DEFAULT_PROFILE ? preferred : null, tabs: new Map(), tabOrder: [], activeTabId: null, spaces: new Map(), currentTabs: new Map(), participantSpaces: new Map(), participantOwners: new Map(), pane: null, agentCalls: new Set(), callParticipants: new Map(), participantSerials: new Map(), interruptSerial: 0, pointer: null, pendingTabs: 0, pendingSpaces: new Map(), spaceGenerations: new Map(), ownerGenerations: new Map() };
+      op = { objectiveId, contextId: "", contextPending: null, resetGeneration: 0, profile: preferred === DESKTOP_BROWSER_DEFAULT_PROFILE ? preferred : null, tabs: new Map(), tabOrder: [], nextTabNumber: 0, activeTabId: null, spaces: new Map(), currentTabs: new Map(), participantSpaces: new Map(), participantOwners: new Map(), pane: null, agentCalls: new Set(), callParticipants: new Map(), participantSerials: new Map(), interruptSerial: 0, pointer: null, pendingTabs: 0, pendingSpaces: new Map(), spaceGenerations: new Map(), ownerGenerations: new Map() };
       this.objectiveRecords.set(objectiveId, op);
     }
     return op;
@@ -1120,6 +1128,24 @@ export class BrowserService {
     else if (action === "close") this.deps.desktop.closeSurface(id);
   }
 
+  /** 로그인 공유 가능성만 알린다. 현재 열린 같은 사이트의 개수 외에 탭 주소·저장 상태는 내보내지 않는다. */
+  private attentionFor(op: ObjectiveBrowser, attention?: DesktopBrowserAttention | null): DesktopBrowserAttention | null {
+    if (!attention?.tabId || !isLoginHandoffAttention(attention)) return attention ?? null;
+    const target = op.tabs.get(attention.tabId);
+    if (!target) return attention;
+    const siteOf = (url: string): string | null => {
+      const parsed = parseUrl(url);
+      if (!parsed || (parsed.protocol !== "https:" && parsed.protocol !== "http:")) return null;
+      const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
+      return `${parsed.protocol}//${getDomain(host, { allowPrivateDomains: true }) ?? host}`;
+    };
+    const site = siteOf(target.url);
+    if (site === null) return attention;
+    let count = 0;
+    for (const tab of op.tabs.values()) if (tab !== target && siteOf(tab.url) === site) count++;
+    return { ...attention, sameSiteOtherTabCount: count };
+  }
+
   state(objectiveId: string): BrowserObjectiveState {
     const op = this.objectiveRecord(objectiveId);
     const { available, reason, executionHost } = this.availability();
@@ -1130,10 +1156,10 @@ export class BrowserService {
     const spaces: BrowserSpaceState[] = spaceIds.map((id) => {
       const space = op.spaces.get(id);
       const tabs = this.spaceTabs(op, id);
-      return { id, kind: browserSpaceKindOf(id), label: this.deps.spaceLabel?.(objectiveId, id) ?? "", driving: space?.agentSession != null, agentTabIds: tabs.filter((tab) => agentTabs.has(tab.id)).map((tab) => tab.id), viewportPreset: space?.viewport.preset ?? "responsive", control: space?.control ?? "agent", attention: space?.attention ?? null, pointer: space?.pointer ?? null, activeAction: space?.activeAction ?? null };
+      return { id, kind: browserSpaceKindOf(id), label: this.deps.spaceLabel?.(objectiveId, id) ?? "", driving: space?.agentSession != null, agentTabIds: tabs.filter((tab) => agentTabs.has(tab.id)).map((tab) => tab.id), viewportPreset: space?.viewport.preset ?? "responsive", control: space?.control ?? "agent", attention: this.attentionFor(op, space?.attention), pointer: space?.pointer ?? null, activeAction: space?.activeAction ?? null };
     });
     const activeTab = op.activeTabId ? op.tabs.get(op.activeTabId) ?? null : null;
-    const effectiveActiveViewport = activeTab?.viewport ?? active?.viewport ?? { ...BROWSER_DEFAULT_VIEWPORT, scale: op.pane?.scale ?? 1, preset: "responsive", setBy: null, colorScheme: null };
+    const effectiveActiveViewport = activeTab ? this.viewportFor(op, activeTab) : active?.viewport ?? { ...BROWSER_DEFAULT_VIEWPORT, scale: op.pane?.scale ?? 1, preset: "responsive", setBy: null, colorScheme: null };
     return {
       owner: { kind: "objectiveRecord", objectiveId },
       objectiveId,
@@ -1145,7 +1171,7 @@ export class BrowserService {
       available,
       reason,
       executionHost,
-      tabs: this.orderedTabs(op).map((tab) => this.tabState(tab)),
+      tabs: this.orderedTabs(op).map((tab) => this.tabState(op,tab)),
       activeTabId: op.activeTabId,
       viewport: effectiveActiveViewport,
       driving: [...op.spaces.values()].some((space) => space.agentSession !== null),
@@ -1160,7 +1186,7 @@ export class BrowserService {
       browserId: state.browserId,
       spaces: state.spaces,
       // 크롬 문서는 `img-src data:` 만 연다 — 아이콘은 Console 이 받아 바꾼 data: URL 을 싣는다.
-      tabs: state.tabs.map((tab) => ({ id: tab.id, spaceId: tab.spaceId, url: tab.url, title: tab.title, favicon: op.tabs.get(tab.id)?.faviconData ?? null, loading: tab.loading, canGoBack: tab.canGoBack, canGoForward: tab.canGoForward, ...(tab.dialog ? { dialog: tab.dialog } : {}), ...(tab.viewport ? { viewport: tab.viewport } : {}), ...(tab.activeActor ? { activeActor: tab.activeActor } : {}) })),
+      tabs: state.tabs.map((tab) => ({ id: tab.id, displayNumber: tab.displayNumber, spaceId: tab.spaceId, url: tab.url, title: tab.title, favicon: op.tabs.get(tab.id)?.faviconData ?? null, loading: tab.loading, canGoBack: tab.canGoBack, canGoForward: tab.canGoForward, ...(tab.dialog ? { dialog: tab.dialog } : {}), ...(tab.viewport ? { viewport: tab.viewport } : {}), ...(tab.activeActor ? { activeActor: tab.activeActor } : {}) })),
       activeTabId: state.activeTabId,
       viewport: { preset: state.viewport.preset, width: state.viewport.width, height: state.viewport.height, setBy: state.viewport.setBy },
       driving: state.driving,
@@ -1441,7 +1467,7 @@ export class BrowserService {
    * 사람의 제어 동작. `take` 는 그 스페이스의 조작 호출을 거절하기 시작하고, `return` 은 에이전트에게 돌려주며 기다리던 `handoff` 를 깨운다.
    * `stop` 은 그 스페이스의 진행 중 호출을 끊고 사용 세션을 닫은 뒤 제어를 에이전트로 되돌린다 — 다른 스페이스의 호출은 그대로다.
    */
-  setControl(objectiveId: string, spaceId: string, action: "take" | "return" | "stop" | "extend", extendMs?: number): DesktopBrowserControl {
+  setControl(objectiveId: string, spaceId: string, action: "take" | "return" | "stop" | "extend", extendMs?: number, outcome?: DesktopBrowserHandoffOutcome): DesktopBrowserControl {
     const op = this.objectiveRecord(objectiveId);
     const space = op.spaces.get(spaceId);
     if (!space) throw new BrowserPolicyError("browser_space_not_found", "That space does not exist. Check tabs_context(all:true).", { spaceId });
@@ -1458,7 +1484,7 @@ export class BrowserService {
       return space.control;
     }
     if (action === "take") {
-      if (space.control !== "user") { space.control = "user"; this.deps.log(`control taken by the person in ${op.objectiveId} space ${spaceId}`); }
+      if (space.control !== "user") { space.handoffResult = undefined; space.control = "user"; this.deps.log(`control taken by the person in ${op.objectiveId} space ${spaceId}`); }
       // 사람이 제어를 가져오면 시청 측 맞춤은 그 자리에서 끝난다 — 실행 측은 자기 크기로 돌아간다.
       this.clearRemoteFit(op, space, { reapply: true });
       this.emitState(op);
@@ -1469,6 +1495,9 @@ export class BrowserService {
       const participants = new Set([...op.participantSpaces].filter(([, id]) => id === spaceId).map(([participant]) => participant));
       for (const participant of participants) op.participantSerials.set(participant, (op.participantSerials.get(participant) ?? 0) + 1);
       for (const [call, participant] of [...op.callParticipants]) if (participants.has(participant)) { call.abort(); op.agentCalls.delete(call); op.callParticipants.delete(call); }
+    }
+    if (space.control === "user" && space.attention && space.handoffResult) {
+      space.handoffResult.outcome = action === "return" ? outcome ?? "unknown" : "unknown";
     }
     this.releaseControl(space);
     // 사람이 제어를 놓으면 시청 측이 선언한 원격 맞춤도 함께 걷는다 — 실행 측 뷰포트가 곧바로 돌아온다.
@@ -1496,7 +1525,7 @@ export class BrowserService {
    * 에이전트의 `handoff`. `request` 는 사람에게 제어를 넘기고 부탁을 띄운다 — 이미 사람이 제어 중이면 상태를 바꾸지 않고 거절한다.
    * 두 갈래 모두 제어가 돌아오거나 시간이 다할 때까지 기다린다. 확인과 변경은 한 동기 구간이라 사이에 사람의 동작이 끼어들지 못한다.
    */
-  async handoff(objectiveId: string, caller: BrowserCaller, input: { action: "wait" | "request"; reason?: string; timeoutMs?: number }, signal: AbortSignal): Promise<{ control: DesktopBrowserControl; returned: boolean; waitedMs: number }> {
+  async handoff(objectiveId: string, caller: BrowserCaller, input: { action: "wait" | "request"; reason?: string; kind?: "login" | "general"; timeoutMs?: number }, signal: AbortSignal): Promise<{ control: DesktopBrowserControl; returned: boolean; waitedMs: number; outcome: DesktopBrowserHandoffOutcome | null }> {
     const op = this.objectiveRecord(objectiveId);
     const space = this.space(op, caller.spaceId);
     const started = Date.now();
@@ -1509,11 +1538,13 @@ export class BrowserService {
       const currentTab = currentTabId ? op.tabs.get(currentTabId) : undefined;
       const actor = this.resolveActorLabel(caller.participantId) || this.deps.spaceLabel?.(objectiveId, space.id) || "";
       space.control = "user";
+      space.handoffResult = { requester: caller.participantId, outcome: null };
       space.attention = {
         reason: reason.slice(0, 200),
+        ...(input.kind ? { kind: input.kind } : {}),
         requestedAt: started,
         expiresAt: started + limit,
-        ...(currentTab ? { tabId: currentTab.id, tabTitle: currentTab.title } : {}),
+        ...(currentTab?.spaceId === caller.spaceId ? { tabId: currentTab.id, tabTitle: currentTab.title } : {}),
         ...(actor ? { actor } : {}),
       };
       this.deps.log(`control handed to the person in ${op.objectiveId} space ${space.id}`);
@@ -1522,7 +1553,8 @@ export class BrowserService {
       space.attention = { ...space.attention, expiresAt: Math.max(space.attention.expiresAt ?? 0, started + limit) };
       this.emitState(op);
     }
-    if (space.control === "agent") return { control: "agent", returned: true, waitedMs: 0 };
+    const request = space.handoffResult?.requester === caller.participantId ? space.handoffResult : undefined;
+    if (space.control === "agent") return { control: "agent", returned: true, waitedMs: 0, outcome: request?.outcome ?? "unknown" };
     await new Promise<void>((resolve) => {
       let timer: ReturnType<typeof setTimeout> | null = null;
       const done = () => {
@@ -1548,13 +1580,13 @@ export class BrowserService {
     if (signal.aborted) throw new Error("browser_call_interrupted");
     // 기다리는 사이 사람이 돌려줬을 수 있다 — 위에서 좁혀진 타입이 아니라 지금 값을 읽는다.
     const control = space.control as DesktopBrowserControl;
-    return { control, returned: control === "agent", waitedMs: Date.now() - started };
+    return { control, returned: control === "agent", waitedMs: Date.now() - started, outcome: control === "agent" ? request?.outcome ?? "unknown" : null };
   }
 
   /** 에이전트가 보낸 포인터를 적는다 — 셸이 그 좌표로 커서를 옮긴다. 페이지에는 아무것도 넣지 않는다. */
   private notePointer(op: ObjectiveBrowser, tab: Tab, kind: DesktopBrowserPointer["kind"], at?: { x: number; y: number }): void {
     const space = this.spaceOfTab(op, tab);
-    const activeViewport = tab.viewport ?? space.viewport;
+    const activeViewport = this.viewportFor(op, tab);
     // 좌표 없는 입력(글자·키)은 마지막 포인터 자리에, 그것도 없으면 뷰포트 가운데에 선다.
     const point = at ?? (space.pointer?.tabId === tab.id ? space.pointer : { x: activeViewport.width / 2, y: activeViewport.height / 2 });
     this.pointerSeq += 1;
@@ -1762,9 +1794,11 @@ export class BrowserService {
     return tab;
   }
 
-  private tabState(tab: Tab): BrowserTabState {
+  private tabState(op: ObjectiveBrowser, tab: Tab): BrowserTabState {
+    const viewport = tab.viewport !== undefined ? this.viewportFor(op, tab) : undefined;
     return {
       id: tab.id,
+      displayNumber: tab.displayNumber,
       url: tab.url,
       title: tab.title,
       favicon: tab.favicon,
@@ -1773,7 +1807,7 @@ export class BrowserService {
       canGoForward: tab.history.index < tab.history.length - 1,
       spaceId: tab.spaceId,
       ...this.dialogOf(tab),
-      ...(tab.viewport ? { viewport: { preset: tab.viewport.preset, width: tab.viewport.width, height: tab.viewport.height, setBy: tab.viewport.setBy } } : {}),
+      ...(viewport ? { viewport: { preset: viewport.preset, width: viewport.width, height: viewport.height, setBy: viewport.setBy } } : {}),
       ...(tab.activeActor ? { activeActor: tab.activeActor } : {}),
     };
   }
@@ -1859,7 +1893,7 @@ export class BrowserService {
         const attached = await client.send<{ sessionId: string }>("Target.attachToTarget", { targetId: created.targetId, flatten: true });
         this.assertContextGeneration(op, generation);
         assertSpace();
-        tab = { id: crypto.randomUUID().slice(0, 8), spaceId, ownerId, targetId: created.targetId, sessionId: attached.sessionId, url: "about:blank", title: "", favicon: null, faviconData: null, faviconSource: null, frameId: null, loading: false, history: { index: 0, length: 1, leadingBlank: true }, console: [], consoleErrors: 0, network: new Map(), refs: new Map(), selectProbe: null };
+        tab = { id: crypto.randomUUID().slice(0, 8), displayNumber: ++op.nextTabNumber, spaceId, ownerId, targetId: created.targetId, sessionId: attached.sessionId, url: "about:blank", title: "", favicon: null, faviconData: null, faviconSource: null, frameId: null, loading: false, history: { index: 0, length: 1, leadingBlank: true }, console: [], consoleErrors: 0, network: new Map(), refs: new Map(), selectProbe: null };
         // 사람의 새 탭·에이전트 `tabs_create` 는 그 스페이스 끝에 선다 — 크롬 Ctrl+T 와 같고 삽입 관계가 없다.
         this.registerTab(op, tab, Number.MAX_SAFE_INTEGER);
       } catch (error) {
@@ -1878,7 +1912,7 @@ export class BrowserService {
     if (actor === "user" || options.show) await this.selectTab(objectiveId, tab.id);
     else this.emitState(op);
     if (target) await this.navigateTab(op, tab, target.href);
-    return this.tabState(this.tab(op, tab.id));
+    return this.tabState(op,this.tab(op, tab.id));
   }
 
   /** 부착한 탭을 첫 이동 전에 준비한다 — 도메인·UA·Chrome 표면·관찰 스크립트·뷰 묶음·뷰포트. */
@@ -1939,7 +1973,7 @@ export class BrowserService {
       const attached = await client.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
       // 준비 중에 팝업이 스스로 닫혀도(detachedFromTarget) 이 탭을 찾아 접을 수 있게 먼저 등록한다.
       const slot = this.popupOrderTarget(op, opener, flags.background === true);
-      tab = { id: crypto.randomUUID().slice(0, 8), spaceId, ownerId: opener.ownerId, openerTabId: opener.id, ...(flags.windowPopup === true ? { windowPopup: true } : {}), ...(slot.openerId !== null ? { orderOpener: slot.openerId } : {}), targetId, sessionId: attached.sessionId, url: "about:blank", title: "", favicon: null, faviconData: null, faviconSource: null, frameId: null, loading: false, history: { index: 0, length: 1, leadingBlank: true }, console: [], consoleErrors: 0, network: new Map(), refs: new Map(), selectProbe: null };
+      tab = { id: crypto.randomUUID().slice(0, 8), displayNumber: ++op.nextTabNumber, spaceId, ownerId: opener.ownerId, openerTabId: opener.id, ...(flags.windowPopup === true ? { windowPopup: true } : {}), ...(slot.openerId !== null ? { orderOpener: slot.openerId } : {}), targetId, sessionId: attached.sessionId, url: "about:blank", title: "", favicon: null, faviconData: null, faviconSource: null, frameId: null, loading: false, history: { index: 0, length: 1, leadingBlank: true }, console: [], consoleErrors: 0, network: new Map(), refs: new Map(), selectProbe: null };
       // 앞으로 여는 열기는 이 스페이스에 살아 있던 삽입 관계를 모두 지운 뒤 새 탭만 opener 에 매단다(크롬과 같다).
       if (!flags.background && slot.openerId !== null) this.forgetOrderOpeners(op, spaceId);
       this.registerTab(op, tab, slot.index);
@@ -2143,7 +2177,7 @@ export class BrowserService {
       const history = await client.send<{ currentIndex: number; entries: { id: number }[] }>("Page.getNavigationHistory", {}, tab.sessionId);
       const index = history.currentIndex + (target === "back" ? -1 : 1);
       const entry = history.entries[index];
-      if (!entry) return { tab: this.tabState(this.tab(op, tab.id)), ok: false, error: `cannot go ${target}` };
+      if (!entry) return { tab: this.tabState(op,this.tab(op, tab.id)), ok: false, error: `cannot go ${target}` };
       await client.send("Page.navigateToHistoryEntry", { entryId: entry.id }, tab.sessionId);
       await new Promise((resolve) => setTimeout(resolve, 400));
       await this.refreshTab(client, tab);
@@ -2160,7 +2194,7 @@ export class BrowserService {
       if (actor === "user") this.forgetOrderOpeners(op, tab.spaceId);
       outcome = await this.navigateTab(op, tab, url.href);
     }
-    return { tab: this.tabState(this.tab(op, tab.id)), ...outcome };
+    return { tab: this.tabState(op,this.tab(op, tab.id)), ...outcome };
   }
 
   private async refreshTab(client: CdpClient, tab: Tab): Promise<void> {
@@ -2574,19 +2608,30 @@ export class BrowserService {
     if (changed) this.emitState(op);
   }
 
+  /** 탭 고유 크기·색만 덧씌운다. 반응형 복귀는 저장한 크기 대신 매번 실제 페이지 자리를 읽는다. */
+  private viewportFor(op: ObjectiveBrowser, tab: Tab): BrowserViewport {
+    const inherited = this.spaceOfTab(op, tab).viewport;
+    if (tab.viewport === undefined && tab.colorScheme === undefined) return inherited;
+    const pane = this.paneOfTab(tab) ?? op.pane;
+    const geometry = tab.viewport === "pane"
+      ? { width: pane?.width ?? BROWSER_DEFAULT_VIEWPORT.width, height: pane?.height ?? BROWSER_DEFAULT_VIEWPORT.height, preset: "responsive" as const, setBy: null }
+      : tab.viewport;
+    return { ...inherited, ...geometry, scale: pane?.scale ?? inherited.scale, colorScheme: tab.colorScheme === undefined ? inherited.colorScheme : tab.colorScheme };
+  }
+
   /** 원격 맞춤이 서 있는 동안은 언제나 에뮬레이션이다 — 실행 측 창/표면 크기를 따르지 않는다. */
   private usesNativeLayout(space: Space, tab?: Tab): boolean {
     if (space.remoteFit !== null) return false;
-    if (tab?.viewport) return false;
+    if (tab?.viewport !== undefined) return tab.viewport === "pane";
     return space.viewportFollowsPane;
   }
 
   /** 이 스페이스/탭에서 페이지가 지금 배치되는 논리 크기 — 원격 맞춤 > 탭 단위 뷰포트 > 스페이스 에뮬레이션 > pane. */
   private effectiveViewport(space: Space, pane: { readonly width: number; readonly height: number } | null, tab?: Tab): { width: number; height: number } | null {
     if (space.remoteFit) return { width: space.remoteFit.width, height: space.remoteFit.height };
-    if (tab?.viewport) return { width: tab.viewport.width, height: tab.viewport.height };
-    if (!space.viewportFollowsPane) return { width: space.viewport.width, height: space.viewport.height };
-    return pane ? { width: pane.width, height: pane.height } : null;
+    if (this.usesNativeLayout(space, tab)) return pane ? { width: pane.width, height: pane.height } : null;
+    const fixed = tab?.viewport && tab.viewport !== "pane" ? tab.viewport : space.viewport;
+    return { width: fixed.width, height: fixed.height };
   }
 
   /** 전이적 원격 맞춤을 세우고 리스를 건다 — 리스가 만료되면 실행 측 뷰포트로 스스로 돌아간다. */
@@ -2653,7 +2698,7 @@ export class BrowserService {
   private async applyViewport(client: CdpClient, tab: Tab, op: ObjectiveBrowser, options: { media?: boolean } = {}): Promise<void> {
     this.cancelViewportReapply(tab);
     const space = this.spaceOfTab(op, tab);
-    const viewport = tab.viewport ?? space.viewport;
+    const viewport = this.viewportFor(op, tab);
     const fit = space.remoteFit;
     if (fit) {
       await client.send("Emulation.setDeviceMetricsOverride", { width: fit.width, height: fit.height, deviceScaleFactor: 0, mobile: false, screenWidth: fit.width, screenHeight: fit.height }, tab.sessionId);
@@ -2694,53 +2739,20 @@ export class BrowserService {
     if (options?.tabId) {
       const tab = this.tab(op, options.tabId);
       const space = this.spaceOfTab(op, tab);
-      const current = tab.viewport ?? space.viewport;
+      const current = this.viewportFor(op, tab);
       const explicitSize = request.width !== undefined && request.height !== undefined;
       const displayOnly = request.preset === undefined && request.width === undefined && request.height === undefined;
-      const scale = this.paneOfTab(tab)?.scale ?? op.pane?.scale ?? current.scale;
-      if (displayOnly) {
-        const nextScheme = request.colorScheme === undefined ? current.colorScheme : request.colorScheme;
-        tab.viewport = tab.viewport ? { ...tab.viewport, colorScheme: nextScheme } : { ...current, colorScheme: nextScheme };
-        if (this.client) await this.applyViewport(this.client, tab, op).catch(() => undefined);
-        this.emitState(op);
-        return tab.viewport;
+      if (!displayOnly) {
+        const preset = request.preset ?? (explicitSize || request.width || request.height ? "responsive" : current.preset);
+        const resolved = resolveBrowserViewportSize({ preset, width: request.width, height: request.height, current, pane: this.paneOfTab(tab) ?? this.paneOf(op) });
+        tab.viewport = resolved.followsPane
+          ? (space.viewportFollowsPane ? undefined : "pane")
+          : { width: resolved.width, height: resolved.height, preset, setBy: actor };
       }
-      const preset = request.preset ?? (explicitSize || request.width || request.height ? "responsive" : current.preset);
-      const resolved = resolveBrowserViewportSize({
-        preset,
-        width: request.width,
-        height: request.height,
-        current,
-        pane: this.paneOfTab(tab) ?? this.paneOf(op),
-      });
-      if (resolved.followsPane) {
-        tab.viewport = undefined;
-        if (request.colorScheme !== undefined) {
-          space.viewport = { ...space.viewport, colorScheme: request.colorScheme };
-        }
-        if (this.client) await this.applyViewport(this.client, tab, op).catch(() => undefined);
-        this.emitState(op);
-        const layout = this.layoutViewport(op, tab);
-        return {
-          width: layout?.width ?? resolved.width,
-          height: layout?.height ?? resolved.height,
-          scale,
-          preset: "responsive",
-          setBy: null,
-          colorScheme: request.colorScheme === undefined ? space.viewport.colorScheme : request.colorScheme,
-        };
-      }
-      tab.viewport = {
-        width: resolved.width,
-        height: resolved.height,
-        scale,
-        preset,
-        setBy: actor,
-        colorScheme: request.colorScheme === undefined ? current.colorScheme : request.colorScheme,
-      };
-      if (this.client) await this.applyViewport(this.client, tab, op).catch(() => undefined);
+      if (request.colorScheme !== undefined) tab.colorScheme = request.colorScheme;
+      if (this.client) await this.applyViewport(this.client, tab, op);
       this.emitState(op);
-      return tab.viewport;
+      return this.viewportFor(op, tab);
     }
     if (spaceId !== undefined) this.admitSpace(spaceId);
     const targetSpace = spaceId ?? this.activeSpace(op)?.id ?? null;
@@ -2794,8 +2806,11 @@ export class BrowserService {
     space.viewport = { width: resolved.width, height: resolved.height, scale, preset, setBy, colorScheme: request.colorScheme === undefined ? space.viewport.colorScheme : request.colorScheme };
     const tabs = this.spaceTabs(op, space.id);
     // 사람이 스페이스를 반응형으로 복원할 때는 이 스페이스의 탭 단위 뷰포트도 함께 해제해 기대대로 복구한다.
-    if (resolved.followsPane && actor === "user") {
-      for (const tab of tabs) tab.viewport = undefined;
+    if (resolved.followsPane) {
+      for (const tab of tabs) {
+        if (actor === "user" || tab.viewport === "pane") tab.viewport = undefined;
+        if (actor === "user") tab.colorScheme = undefined;
+      }
     }
     if (this.client) {
       for (const tab of tabs) await this.applyViewport(this.client, tab, op).catch(() => undefined);
@@ -3014,7 +3029,7 @@ export class BrowserService {
     }
     if (!ready || !layout || !pane) throw new BrowserPolicyError("browser_capture_not_ready", "Native pane geometry is not ready. Observe the page and request capture again; do not retry input.");
     // heal 전에 저장된 논리 뷰포트와 실측 layout 불일치를 잡는다 — 이전 스크린샷 좌표를 믿지 말라는 신호.
-    const storedBeforeHeal = tab.viewport ? { width: tab.viewport.width, height: tab.viewport.height } : { width: space.viewport.width, height: space.viewport.height };
+    const storedBeforeHeal = this.viewportFor(op, tab);
     // 저장된 뷰포트는 띄운(활성) 탭의 실측을 따라간다 — 띄우지 않은 탭(다른 스페이스의 뷰)이나 사람이 정한 원격 맞춤(요청 비율만 기억)은 실제 위젯 bounds 와 다를 수 있어 낡은 좌표 신호가 아니다.
     const ownsStored = space.remoteFit === null && (!this.usesNativeLayout(space, tab) || tab.id === op.activeTabId);
     const staleViewport = ownsStored && !options.clip && layout !== null && (layout.width !== storedBeforeHeal.width || layout.height !== storedBeforeHeal.height);
@@ -3041,7 +3056,7 @@ export class BrowserService {
     if (!after || after.width !== layout.width || after.height !== layout.height || !paneAfter || paneAfter.width !== pane.width || paneAfter.height !== pane.height || paneAfter.scale !== pane.scale) {
       throw new BrowserPolicyError("browser_capture_changed", "Viewport changed during capture; capture again before coordinate input.");
     }
-    const reportedViewport = tab.viewport ?? space.viewport;
+    const reportedViewport = this.viewportFor(op, tab);
     return {
       pixels,
       geometryVersion: `${tab.id}:${layout.width}x${layout.height}:${pane.scale}`,
@@ -3236,10 +3251,7 @@ export class BrowserService {
   }
 
   async find(objectiveId: string, query: string, tabId?: string | null): Promise<string> {
-    const page = await this.readPage(objectiveId, { tabId, filter: "all", maxChars: 400_000, preserveRefs: true });
-    const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
-    const hits = page.text.split("\n").filter((line) => { if (/^\s*- (InlineTextBox|StaticText)\b/.test(line)) return false; const lower = line.toLowerCase(); return terms.every((term) => lower.includes(term)); }).slice(0, 40);
-    return hits.length ? hits.map((line) => line.trim()).join("\n") : `No elements match "${query}". Use observe or read_page to see the tree.`;
+    return findInBrowser(this, objectiveId, { query, tabId }) as Promise<string>;
   }
 
   /** AX 이름을 사용하며 accessible name을 임의로 추측하지 않는다. 대상과 범위는 항상 유일해야 한다. */
@@ -3274,24 +3286,87 @@ export class BrowserService {
           if (nameAttr) return tag + '[name="' + nameAttr.replace(/"/g, '\\\\"') + '"]';
           return tag + (cls.length ? "." + cls.map(esc).join(".") : "");
         };
+        ${CANDIDATE_REGION_HELPER}
         const candidates = list.slice(0, 5).map((el) => {
           const r = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 0, height: 0 };
           const cs = el.nodeType === 1 ? getComputedStyle(el) : null;
           const visible = Boolean(el.isConnected && r.width > 0 && r.height > 0 && cs && cs.visibility !== "hidden" && cs.display !== "none");
           const role = (el.getAttribute && el.getAttribute("role")) || (el.tagName ? el.tagName.toLowerCase() : "");
           const name = ((el.getAttribute && (el.getAttribute("aria-label") || el.getAttribute("title") || el.getAttribute("placeholder"))) || el.innerText || el.value || "").trim().slice(0, 80);
-          return { role, name, selector: shortSel(el), visible };
+          return { role, name, selector: shortSel(el), visible, region: regionOf(el) };
         });
         return { total, candidates };
       }`;
       const evalRes = scope
-        ? await client.send<{ result: { value?: { invalid?: boolean; total?: number; candidates?: { role: string; name: string; selector: string; visible: boolean }[] } }; exceptionDetails?: unknown }>("Runtime.callFunctionOn", { objectId: scope.objectId, functionDeclaration: selectorFn, arguments: [{ value: target.selector }, { value: true }], returnByValue: true }, tab.sessionId)
-        : await client.send<{ result: { value?: { invalid?: boolean; total?: number; candidates?: { role: string; name: string; selector: string; visible: boolean }[] } }; exceptionDetails?: unknown }>("Runtime.evaluate", { expression: `(${selectorFn})(${JSON.stringify(target.selector)}, false)`, returnByValue: true }, tab.sessionId);
+        ? await client.send<{ result: { value?: { invalid?: boolean; total?: number; candidates?: BrowserAmbiguousCandidate[] } }; exceptionDetails?: unknown }>("Runtime.callFunctionOn", { objectId: scope.objectId, functionDeclaration: selectorFn, arguments: [{ value: target.selector }, { value: true }], returnByValue: true }, tab.sessionId)
+        : await client.send<{ result: { value?: { invalid?: boolean; total?: number; candidates?: BrowserAmbiguousCandidate[] } }; exceptionDetails?: unknown }>("Runtime.evaluate", { expression: `(${selectorFn})(${JSON.stringify(target.selector)}, false)`, returnByValue: true }, tab.sessionId);
       const summary = evalRes.result.value;
       if (evalRes.exceptionDetails || !summary || summary.invalid) throw new BrowserPolicyError("browser_target_invalid", "Invalid CSS selector.");
       if ((summary.total ?? 0) === 0) throw new BrowserPolicyError("browser_target_missing", "No matching element.");
       if ((summary.total ?? 0) > 1) {
-        throw new BrowserPolicyError("browser_target_ambiguous", "More than one element matches; narrow the target with within or a more specific selector/role/name.", { matches: summary.total, candidates: summary.candidates ?? [] });
+        const totalMatches = summary.total ?? 0;
+        const rawCandidates = summary.candidates ?? [];
+        let finalSource: (BrowserAmbiguousCandidate & { backendNodeId?: number })[] = rawCandidates;
+        let effectiveTotal = totalMatches;
+        // 동일하게 보이는 후보가 5건 이하이고 문맥으로 구별 가능해 보일 때만 단일 관찰 스냅샷의 동일 노드 핸들에서 요약과 backendNodeId를 함께 추출한다.
+        if (totalMatches <= 5 && hasIdenticalCandidates(rawCandidates) && finalizeAmbiguousCandidates(rawCandidates, undefined, { totalMatches }).distinguishable) {
+          const listFn = scope
+            ? `function(sel){ const scopeEl = this; return Array.from(document.querySelectorAll(sel)).filter((el) => { for (let n = el; n; n = n.parentNode || n.host) { if (n === scopeEl) return true; } return false; }); }`
+            : `Array.from(document.querySelectorAll(${JSON.stringify(target.selector)}))`;
+          const listRes = scope
+            ? await client.send<{ result: { objectId?: string } }>("Runtime.callFunctionOn", { objectId: scope.objectId, functionDeclaration: listFn, arguments: [{ value: target.selector }], returnByValue: false }, tab.sessionId).catch(() => null)
+            : await client.send<{ result: { objectId?: string } }>("Runtime.evaluate", { expression: listFn, returnByValue: false }, tab.sessionId).catch(() => null);
+          const listObjectId = listRes?.result?.objectId;
+          if (listObjectId) {
+            const itemObjectIds: string[] = [];
+            try {
+              const props = await client.send<{ result: { name: string; value?: { objectId?: string } }[] }>("Runtime.getProperties", { objectId: listObjectId, ownProperties: true }, tab.sessionId);
+              const indexed = props.result
+                .filter((prop) => /^\d+$/.test(prop.name) && prop.value?.objectId)
+                .sort((a, b) => Number(a.name) - Number(b.name));
+              effectiveTotal = indexed.length;
+              const describeOneFn = `function(){
+                const el = this;
+                const esc = (v) => (window.CSS && CSS.escape ? CSS.escape(v) : v);
+                const tag = el.tagName ? el.tagName.toLowerCase() : "node";
+                let selector = tag;
+                if (el.id) selector = tag + "#" + esc(el.id);
+                else if (el.getAttribute && el.getAttribute("name")) selector = tag + '[name="' + el.getAttribute("name").replace(/"/g, '\\\\"') + '"]';
+                else if (el.classList && el.classList.length) selector = tag + "." + Array.from(el.classList).filter((c) => c.length < 32).slice(0, 2).map(esc).join(".");
+                ${CANDIDATE_REGION_HELPER}
+                const r = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 0, height: 0 };
+                const cs = el.nodeType === 1 ? getComputedStyle(el) : null;
+                const visible = Boolean(el.isConnected && r.width > 0 && r.height > 0 && cs && cs.visibility !== "hidden" && cs.display !== "none");
+                const role = (el.getAttribute && el.getAttribute("role")) || tag;
+                const name = ((el.getAttribute && (el.getAttribute("aria-label") || el.getAttribute("title") || el.getAttribute("placeholder"))) || el.innerText || el.value || "").trim().slice(0, 80);
+                return { role, name, selector, visible, region: regionOf(el) };
+              }`;
+              const inspected: (BrowserAmbiguousCandidate & { backendNodeId?: number })[] = [];
+              for (const prop of indexed.slice(0, 5)) {
+                const itemId = prop.value!.objectId!;
+                itemObjectIds.push(itemId);
+                const [info, described] = await Promise.all([
+                  client.send<{ result: { value?: BrowserAmbiguousCandidate } }>("Runtime.callFunctionOn", { objectId: itemId, functionDeclaration: describeOneFn, returnByValue: true }, tab.sessionId),
+                  client.send<{ node: { backendNodeId: number } }>("DOM.describeNode", { objectId: itemId }, tab.sessionId),
+                ]);
+                if (info.result.value) inspected.push({ ...info.result.value, backendNodeId: described.node.backendNodeId });
+              }
+              if (inspected.length > 0) finalSource = inspected;
+            } catch {
+              // 동일 핸들 추출 실패 시 ref 없이 안전하게 폴백한다.
+            } finally {
+              for (const itemId of itemObjectIds) await client.send("Runtime.releaseObject", { objectId: itemId }, tab.sessionId).catch(() => undefined);
+              await client.send("Runtime.releaseObject", { objectId: listObjectId }, tab.sessionId).catch(() => undefined);
+            }
+          }
+        }
+        const obsId = ++this.observationSerial;
+        const finalized = finalizeAmbiguousCandidates(finalSource, (backendNodeId, idx) => {
+          const ref = `ref_c${obsId}_${idx + 1}`;
+          this.rememberRef(tab, ref, backendNodeId);
+          return ref;
+        }, { totalMatches: effectiveTotal });
+        throw new BrowserPolicyError("browser_target_ambiguous", finalized.message, { matches: effectiveTotal, distinguishable: finalized.distinguishable, truncated: finalized.truncated, candidates: finalized.candidates });
       }
       // 정확히 1건 일치 — 단 1회만 DOM.describeNode를 호출한다.
       const singleExpr = scope
@@ -3325,8 +3400,14 @@ export class BrowserService {
       }
       if (!nodes.length) throw new BrowserPolicyError("browser_target_missing", "No matching element.");
       if (nodes.length !== 1) {
-        const candidates = await this.describeCandidates(client, tab, nodes.slice(0, 5), axByBackend);
-        throw new BrowserPolicyError("browser_target_ambiguous", "More than one element matches; narrow the target with within.", { matches: nodes.length, candidates });
+        const described = await this.describeCandidates(client, tab, nodes.slice(0, 5), axByBackend);
+        const obsId = ++this.observationSerial;
+        const finalized = finalizeAmbiguousCandidates(described, (backendNodeId, idx) => {
+          const ref = `ref_c${obsId}_${idx + 1}`;
+          this.rememberRef(tab, ref, backendNodeId);
+          return ref;
+        }, { totalMatches: nodes.length });
+        throw new BrowserPolicyError("browser_target_ambiguous", finalized.message, { matches: nodes.length, distinguishable: finalized.distinguishable, truncated: finalized.truncated, candidates: finalized.candidates });
       }
     }
     nodes = [...new Set(nodes)];
@@ -3337,15 +3418,15 @@ export class BrowserService {
     return ref;
   }
 
-  private async describeCandidates(client: CdpClient, tab: Tab, backendNodeIds: readonly number[], axByBackend: ReadonlyMap<number, AxNode>): Promise<{ role: string; name: string; selector: string; visible: boolean }[]> {
-    const out: { role: string; name: string; selector: string; visible: boolean }[] = [];
+  private async describeCandidates(client: CdpClient, tab: Tab, backendNodeIds: readonly number[], axByBackend: ReadonlyMap<number, AxNode>): Promise<(BrowserAmbiguousCandidate & { backendNodeId: number })[]> {
+    const out: (BrowserAmbiguousCandidate & { backendNodeId: number })[] = [];
     for (const backendNodeId of backendNodeIds) {
       const ax = axByBackend.get(backendNodeId);
       const fallbackRole = ax?.role?.value ?? "";
       const fallbackName = (ax?.name?.value ?? "").slice(0, 80);
       try {
         const resolved = await client.send<{ object: { objectId: string } }>("DOM.resolveNode", { backendNodeId }, tab.sessionId);
-        const info = await client.send<{ result: { value?: { selector: string; visible: boolean } } }>("Runtime.callFunctionOn", {
+        const info = await client.send<{ result: { value?: { selector: string; visible: boolean; region: string } } }>("Runtime.callFunctionOn", {
           objectId: resolved.object.objectId,
           returnByValue: true,
           functionDeclaration: `function(){
@@ -3356,15 +3437,16 @@ export class BrowserService {
             if (el.id) selector = tag + "#" + esc(el.id);
             else if (el.getAttribute && el.getAttribute("name")) selector = tag + '[name="' + el.getAttribute("name").replace(/"/g, '\\\\"') + '"]';
             else if (el.classList && el.classList.length) selector = tag + "." + Array.from(el.classList).filter((c) => c.length < 32).slice(0, 2).map(esc).join(".");
+            ${CANDIDATE_REGION_HELPER}
             const r = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 0, height: 0 };
             const cs = el.nodeType === 1 ? getComputedStyle(el) : null;
             const visible = Boolean(el.isConnected && r.width > 0 && r.height > 0 && cs && cs.visibility !== "hidden" && cs.display !== "none");
-            return { selector, visible };
+            return { selector, visible, region: regionOf(el) };
           }`,
         }, tab.sessionId);
-        out.push({ role: fallbackRole, name: fallbackName, selector: info.result.value?.selector ?? "", visible: info.result.value?.visible ?? false });
+        out.push({ role: fallbackRole, name: fallbackName, selector: info.result.value?.selector ?? "", visible: info.result.value?.visible ?? false, region: info.result.value?.region ?? "", backendNodeId });
       } catch {
-        out.push({ role: fallbackRole, name: fallbackName, selector: "", visible: false });
+        out.push({ role: fallbackRole, name: fallbackName, selector: "", visible: false, region: "", backendNodeId });
       }
     }
     return out;

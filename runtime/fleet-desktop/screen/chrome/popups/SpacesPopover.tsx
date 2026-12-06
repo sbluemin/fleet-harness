@@ -17,6 +17,7 @@ import {
   type RefObject,
 } from "react";
 
+import { resolveDuplicateTabNumbers } from "@fleet-console/protocol/desktop/browser-chrome";
 import type { ChromeBridgeClient, ChromeSnapshot } from "../../../bridge/chrome.js";
 import { AgentGlyph, GlobeGlyph, HomeGlyph } from "../icons.js";
 import type { ChromeTranslator } from "../messages.js";
@@ -64,6 +65,10 @@ export function SpacesPopover({
   const gridRef = useRef<HTMLDivElement | null>(null);
   const currentTileRef = useRef<HTMLButtonElement | null>(null);
   const chrome = state.chrome;
+  const duplicateNumbers = useMemo(
+    () => resolveDuplicateTabNumbers(chrome?.tabs ?? []),
+    [chrome?.tabs],
+  );
 
   const tiles = useMemo(() => {
     if (!chrome) return [];
@@ -212,13 +217,17 @@ export function SpacesPopover({
                       <div className="fc-tile-tabs">
                         {tabs.slice(0, TILE_TABS_LIMIT).map((tab) => {
                           const tabTitle = tab.title || hostOf(tab.url) || t("newTab");
+                          const dupNum = duplicateNumbers.get(tab.id);
+                          const disambiguator = dupNum !== undefined ? t("tab.disambiguator", { n: String(dupNum) }) : null;
+                          const host = hostOf(tab.url);
+                          const tipHost = host && host !== tabTitle ? ` — ${host}` : "";
                           return (
                             <button
                               key={tab.id}
                               type="button"
                               className="fc-tile-tab-row"
                               disabled={disabled}
-                              title={`${tabTitle} — ${tab.url}`}
+                              title={`${tabTitle}${disambiguator ? ` · ${disambiguator}` : ""}${tipHost}`}
                               onClick={() => {
                                 void actions.selectTab({ surface: state.surface, tabId: tab.id });
                                 onClose();
@@ -226,6 +235,7 @@ export function SpacesPopover({
                             >
                               <TileFavicon src={tab.favicon} />
                               <span className="fc-tile-tab-title">{tabTitle}</span>
+                              {disambiguator && <span className="fc-tab-disambiguator">{disambiguator}</span>}
                               <span className="fc-tile-tab-go" aria-hidden="true">→</span>
                             </button>
                           );

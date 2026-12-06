@@ -310,6 +310,25 @@ describe("browser chrome bridge handler table & surface authorization", () => {
       body: { spaceId: "default", action: "take" },
     });
 
+    // User control forwards explicit C2 return outcomes (`completed` / `incomplete`) and rejects invalid outcomes.
+    fake.setControl({ holder: "user", spaceId: "default", reason: "Sign in", pointer: null });
+    await bundle.dispatch("chrome.setControl", { surface: ref, control: "return", outcome: "completed" }, caller);
+    await bundle.dispatch("chrome.setControl", { surface: ref, control: "return", outcome: "incomplete" }, caller);
+    expect(fake.consoleCalls[1]).toEqual({
+      path: "/api/v1/browser/objectives/global/control",
+      method: "POST",
+      body: { spaceId: "default", action: "return", outcome: "completed" },
+    });
+    expect(fake.consoleCalls[2]).toEqual({
+      path: "/api/v1/browser/objectives/global/control",
+      method: "POST",
+      body: { spaceId: "default", action: "return", outcome: "incomplete" },
+    });
+    await expect(
+      bundle.dispatch("chrome.setControl", { surface: ref, control: "return", outcome: "bogus" }, caller),
+    ).rejects.toThrow();
+    fake.setControl({ holder: "agent", spaceId: "default", reason: null, pointer: null });
+
     // Local password actions go ONLY to local vault/autofill and tear down reveal overlay (zero Console REST).
     const revealRect: ChromeCssRect = { x: 100, y: 200, width: 160, height: 22 };
     await bundle.dispatch("chrome.setPasswordRevealRect", { surface: ref, promptId: "password-tab-1", rect: revealRect }, caller);

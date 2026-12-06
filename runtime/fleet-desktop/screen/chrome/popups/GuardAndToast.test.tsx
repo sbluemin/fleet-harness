@@ -178,17 +178,29 @@ describe("Chrome ControlGuard and Toast over @fleet-console/ui/popup-layer", () 
     act(() => buttons[0]!.click());
     expect(actions.setControl).toHaveBeenCalledWith({ surface: base.surface, control: "take" });
 
-    // User mode with attention: page-area wrapper is pointer-events: none; ONLY the pill is pointer-events: auto, with countdown + extend.
+    // User mode with attention on the SAME tab: no "View requested tab" button, explicit completed/incomplete return,
+    // C3 login scope shown only for login requests, and V2 keyboard-accessible details expansion.
     renderWith({
       ...base,
+      chrome: {
+        ...base.chrome!,
+        activeTabId: "tab-1",
+        tabs: [
+          { ...base.chrome!.tabs[0]!, id: "tab-1", title: "Sign in", url: "https://auth.example.com/login?token=secret", displayNumber: 1 },
+          { ...base.chrome!.tabs[1]!, id: "tab-2", title: "Sign in", url: "https://auth.example.com/billing", displayNumber: 2 },
+        ],
+      },
       control: {
         holder: "user",
         spaceId: "default",
-        reason: "Complete 2FA login",
+        reason: "Complete 2FA login for this workspace account before continuing",
         attention: {
-          reason: "Complete 2FA login",
+          reason: "Complete 2FA login for this workspace account before continuing",
           actor: "M3",
+          tabId: "tab-1",
           tabTitle: "Sign in",
+          kind: "login",
+          sameSiteOtherTabCount: 1,
           expiresAt: Date.now() + 90_000,
         },
         pointer: null,
@@ -202,16 +214,90 @@ describe("Chrome ControlGuard and Toast over @fleet-console/ui/popup-layer", () 
     const userPill = popupRoot.querySelector<HTMLElement>(".fc-guard-pill")!;
     expect(userPill.style.pointerEvents).toBe("auto");
     expect(userPill.textContent).toContain("Complete 2FA login");
+    expect(userPill.textContent).toContain("Sign in · Tab 1");
     expect(userPill.textContent).toContain("Needs your action");
+    expect(userPill.textContent).not.toContain("token=secret");
     expect(userPill.querySelector(".fc-guard-countdown")).not.toBeNull();
+    // C1: same tab -> no "View requested tab" button.
+    expect(userPill.querySelector(".fc-guard-button.is-view-tab")).toBeNull();
+    // C3: login request with 1 same-site other tab shows scope note without leaking cookies/tokens.
+    expect(userPill.querySelector(".fc-guard-scope")?.textContent).toContain("1 other open tab on the same site");
 
-    const userButtons = userPill.querySelectorAll<HTMLButtonElement>(".fc-guard-button");
-    act(() => userButtons[0]!.click());
+    // V2: expand details and collapse via Escape.
+    const detailsBtn = userPill.querySelector<HTMLButtonElement>(".fc-guard-button.is-details")!;
+    expect(detailsBtn.getAttribute("aria-expanded")).toBe("false");
+    act(() => detailsBtn.click());
+    expect(detailsBtn.getAttribute("aria-expanded")).toBe("true");
+    expect(userPill.classList.contains("is-expanded")).toBe(true);
+    expect(userPill.querySelector(".fc-guard-details")?.textContent).toContain("Complete 2FA login for this workspace account before continuing");
+    expect(userPill.querySelector(".fc-guard-details")?.textContent).toContain("Sign in · Tab 1");
+    act(() => {
+      userPill.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(detailsBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(userPill.querySelector(".fc-guard-details")).toBeNull();
+
+    // C2: extend, completed return, incomplete return, stop.
+    act(() => userPill.querySelector<HTMLButtonElement>(".fc-guard-button.is-extend")!.click());
     expect(actions.setControl).toHaveBeenCalledWith({ surface: base.surface, control: "extend", extendMs: 120_000 });
-    act(() => userButtons[1]!.click());
-    expect(actions.setControl).toHaveBeenCalledWith({ surface: base.surface, control: "return" });
-    act(() => userButtons[2]!.click());
+    act(() => userPill.querySelector<HTMLButtonElement>(".fc-guard-button.is-return-primary")!.click());
+    expect(actions.setControl).toHaveBeenCalledWith({ surface: base.surface, control: "return", outcome: "completed" });
+    act(() => userPill.querySelector<HTMLButtonElement>(".fc-guard-button.is-return-incomplete")!.click());
+    expect(actions.setControl).toHaveBeenCalledWith({ surface: base.surface, control: "return", outcome: "incomplete" });
+    act(() => userPill.querySelector<HTMLButtonElement>(".fc-guard-button.is-stop")!.click());
     expect(actions.setControl).toHaveBeenCalledWith({ surface: base.surface, control: "stop" });
+
+    // C1: when displayed tab differs from requested tab, "View requested tab" appears and switches only on click.
+    renderWith({
+      ...base,
+      chrome: {
+        ...base.chrome!,
+        activeTabId: "tab-2",
+        tabs: [
+          { ...base.chrome!.tabs[0]!, id: "tab-1", title: "Sign in", url: "https://auth.example.com/login", displayNumber: 1 },
+          { ...base.chrome!.tabs[1]!, id: "tab-2", title: "Sign in", url: "https://auth.example.com/billing", displayNumber: 2 },
+        ],
+      },
+      control: {
+        holder: "user",
+        spaceId: "default",
+        reason: "Approve checkout form",
+        attention: {
+          reason: "Approve checkout form",
+          actor: "M3",
+          tabId: "tab-1",
+          tabTitle: "Sign in",
+          kind: "general",
+          sameSiteOtherTabCount: 1,
+          expiresAt: Date.now() + 90_000,
+        },
+        pointer: null,
+      },
+    });
+    expect(actions.selectTab).not.toHaveBeenCalled();
+    const mismatchPill = popupRoot.querySelector<HTMLElement>(".fc-guard-pill")!;
+    // C3: general (non-login) request does NOT show same-site login scope note.
+    expect(mismatchPill.querySelector(".fc-guard-scope")).toBeNull();
+    const viewTabBtn = mismatchPill.querySelector<HTMLButtonElement>(".fc-guard-button.is-view-tab")!;
+    expect(viewTabBtn).not.toBeNull();
+    act(() => viewTabBtn.click());
+    expect(actions.selectTab).toHaveBeenCalledWith({ surface: base.surface, tabId: "tab-1" });
+
+    // Manual user takeover (non-asked) uses plain return without outcome (unknown).
+    renderWith({
+      ...base,
+      control: {
+        holder: "user",
+        spaceId: "default",
+        reason: null,
+        attention: null,
+        pointer: null,
+      },
+    });
+    const manualPill = popupRoot.querySelector<HTMLElement>(".fc-guard-pill")!;
+    const manualReturnBtn = manualPill.querySelectorAll<HTMLButtonElement>(".fc-guard-button")[0]!;
+    act(() => manualReturnBtn.click());
+    expect(actions.setControl).toHaveBeenCalledWith({ surface: base.surface, control: "return" });
   });
 
   it("renders ChromeToast in show(), keeps non-action notices pointer-transparent, and elevates action toast to hold() on keyboard Tab entry", () => {

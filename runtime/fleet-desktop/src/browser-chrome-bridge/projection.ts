@@ -341,6 +341,7 @@ function projectBrowserChrome(raw: DesktopBrowserChrome | null): DesktopBrowserC
           }
         : {}),
       ...(tab.activeActor !== undefined ? { activeActor: tab.activeActor } : {}),
+      ...(tab.displayNumber !== undefined ? { displayNumber: tab.displayNumber } : {}),
     })),
     spaces: raw.spaces.map((space) => ({
       id: space.id,
@@ -360,6 +361,10 @@ function projectBrowserChrome(raw: DesktopBrowserChrome | null): DesktopBrowserC
                   ...(space.attention.tabId !== undefined ? { tabId: space.attention.tabId } : {}),
                   ...(space.attention.tabTitle !== undefined ? { tabTitle: space.attention.tabTitle } : {}),
                   ...(space.attention.actor !== undefined ? { actor: space.attention.actor } : {}),
+                  ...(space.attention.kind !== undefined ? { kind: space.attention.kind } : {}),
+                  ...(space.attention.sameSiteOtherTabCount !== undefined
+                    ? { sameSiteOtherTabCount: space.attention.sameSiteOtherTabCount }
+                    : {}),
                 }
               : null,
           }

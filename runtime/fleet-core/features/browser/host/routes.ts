@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse, OutgoingHttpHeaders } from "node:http";
 import type { RouteHandler } from "@fleet-console/infra/http/routing";
-import { DESKTOP_BROWSER_VIEWER_EVENTS_PATH, DESKTOP_BROWSER_VIEWER_PATH, DESKTOP_BROWSER_VIEWER_QUALITY_PARAM, DESKTOP_BROWSER_VIEWER_STREAM_PATH, DESKTOP_BROWSER_FRAME_AT_HEADER, DESKTOP_BROWSER_FRAME_HEIGHT_HEADER, DESKTOP_BROWSER_FRAME_SEQ_HEADER, DESKTOP_BROWSER_FRAME_WIDTH_HEADER, viewerCaptureQualityOf, type BrowserExecutionHost, type BrowserSurfaceModeKind } from "@fleet-console/protocol/desktop";
+import { DESKTOP_BROWSER_VIEWER_EVENTS_PATH, DESKTOP_BROWSER_VIEWER_PATH, DESKTOP_BROWSER_VIEWER_QUALITY_PARAM, DESKTOP_BROWSER_VIEWER_STREAM_PATH, DESKTOP_BROWSER_FRAME_AT_HEADER, DESKTOP_BROWSER_FRAME_HEIGHT_HEADER, DESKTOP_BROWSER_FRAME_SEQ_HEADER, DESKTOP_BROWSER_FRAME_WIDTH_HEADER, isDesktopBrowserHandoffOutcome, viewerCaptureQualityOf, type BrowserExecutionHost, type BrowserSurfaceModeKind, type DesktopBrowserControl, type DesktopBrowserHandoffOutcome } from "@fleet-console/protocol/desktop";
 import { BrowserPolicyError, GLOBAL_BROWSER_OWNER_ID, type BrowserService } from "./service.js";
 import { ViewerFrameClosedError, ViewerFrameDisconnectedError, ViewerFrameTimeoutError, type DesktopEngine } from "./desktop-engine.js";
 import { serveViewerStream } from "./viewer-stream.js";
@@ -262,7 +262,17 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
         const space = spaceId(body);
         if (!space || (body.action !== "take" && body.action !== "return" && body.action !== "stop" && body.action !== "extend")) { writeJson(res, 400, { error: "invalid_request" }); return true; }
         const extendMs = typeof body.extendMs === "number" && Number.isFinite(body.extendMs) ? body.extendMs : undefined;
-        writeJson(res, 200, { spaceId: space, control: browserService.setControl(objectiveId, space, body.action, extendMs) }); return true;
+        if (body.outcome !== undefined && !isDesktopBrowserHandoffOutcome(body.outcome)) { writeJson(res, 400, { error: "invalid_request" }); return true; }
+        const outcome: DesktopBrowserHandoffOutcome | undefined = body.action === "return" ? body.outcome : undefined;
+        const setControl = browserService.setControl as (
+          objectiveId: string,
+          spaceId: string,
+          action: "take" | "return" | "stop" | "extend",
+          extendMs?: number,
+          outcome?: DesktopBrowserHandoffOutcome,
+        ) => DesktopBrowserControl;
+        const control = setControl.call(browserService, objectiveId, space, body.action, extendMs, outcome);
+        writeJson(res, 200, body.action === "return" ? { spaceId: space, control, outcome: outcome ?? "unknown" } : { spaceId: space, control }); return true;
       }
       if (action === "input") { writeJson(res, 200, { accepted: true, ...await browserService.dispatchRemoteInput(objectiveId, body) }); return true; }
       if (action === "select-popup") { await browserService.selectPopup(objectiveId, body); writeJson(res, 200, { accepted: true }); return true; }

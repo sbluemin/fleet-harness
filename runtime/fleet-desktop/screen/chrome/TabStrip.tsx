@@ -279,7 +279,7 @@ export function TabStrip({
               tabIndex={0}
               data-id={tab.id}
               aria-selected={tab.active}
-              aria-label={tab.activeActor ? `${tab.title} · ${t("tab.workingBy", { actor: tab.activeActor })}` : tab.title}
+              aria-label={[tab.title, tab.disambiguator, tab.activeActor ? t("tab.workingBy", { actor: tab.activeActor }) : null].filter(Boolean).join(" · ")}
               title={tab.tooltip}
               onMouseDown={(event) => handleTabMouseDown(event, tab)}
               onClick={() => handleTabClick(tab)}
@@ -287,6 +287,7 @@ export function TabStrip({
             >
               <TabFavicon src={tab.favicon} />
               <span className="fc-tab-title">{tab.title}</span>
+              {tab.disambiguator && <span className="fc-tab-disambiguator">{tab.disambiguator}</span>}
               {tab.isWorking && <span className="fc-tab-pulse" aria-hidden="true" />}
               {tab.isAgent && (
                 <span
