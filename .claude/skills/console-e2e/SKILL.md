@@ -29,6 +29,7 @@ Read references only when starting the corresponding activity.
 | Any run that may start Claude CLI or an SDK child, including chat and fake Claude | [Claude state and trust preflight](references/claude-state.md), before booting the host or launching an Objective; its Theater-trust step for objective Commence runs after boot, before the first prompt |
 | A display or input symptom reported only in the user's environment | [Compare display settings before attributing a build difference](references/setup.md#compare-reported-display-settings), then follow the applicable browser or Desktop route |
 | Companion appearance, roaming or selection in a browser without Desktop | [Companion harness](references/companion-harness.md) instead of booting or seeding a Console; use the browser driver below |
+| Preparing fixtures, helper binaries, or an empty-slot run | [Stage fixtures and check a new run](references/setup.md#stage-fixtures-and-check-a-new-run) before registration or launch |
 | Browser build and boot | [Isolated Console setup](references/setup.md); [shared seed profiles](references/seed.md) when existing test data is needed before the first navigation |
 | Check an owned Console's response or look up its Gateway configuration (browser or Desktop) | [Console health and Gateway configuration](references/setup.md#console-health-and-gateway-configuration) |
 | Browser connection, interaction, diagnostics, session cleanup | [agent-browser](references/agent-browser.md) — default driver |
