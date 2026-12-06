@@ -1505,9 +1505,54 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
           options: [{ id: "ship", label: "Ship now" }],
           multiSelect: false,
         },
+        {
+          id: "q-rem-note",
+          text: "Release note?",
+          options: [],
+          multiSelect: false,
+        },
       ],
     };
+    const remoteProposalObj: Objective = {
+      commodoreId: COMMODORE_B,
+      id: "obj-remote-live",
+      theaterId: THEATER_B,
+      title: "Remote Canary Gate",
+      createdAt: 1_700_000_021_000,
+      commander: { sessionName: null, started: false },
+      note: "",
+      attachments: [],
+      results: [],
+      planning: true,
+      criteriaOpen: true,
+      stoppedAt: null,
+      dueDate: null,
+      today: false,
+      addedBy: null,
+      requestSource: null,
+      done: null,
+      awaitingHandoff: false,
+      awaitingReview: false,
+      handoff: null,
+      extensions: [],
+      extensionActive: false,
+      criteria: [],
+      criteriaProposals: [{ id: "cp-rem-1", kind: "add", text: "Pass remote canary checks" }],
+      members: [],
+      missions: [],
+      followups: [],
+      followupBatches: [],
+      followupHistory: null,
+      origin: null,
+      consultations: [],
+      decisions: [],
+      personHolds: [],
+      commenced: false,
+      removed: null,
+      merged: [],
+    };
     let remoteHasAsk = false;
+    let remoteHasProposal = false;
 
     const remoteConn = createFakeServerConnection({
       id: "remote-lab",
@@ -1534,12 +1579,20 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
             makeCommodoreView(COMMODORE_B, "Beta Remote", THEATER_B, remoteHasAsk ? [remoteAsk] : []),
           );
         }
+        if (path === "/api/v1/commodore/transcript") return jsonResponse({ entries: [], hasMore: false, clearedThrough: 0 });
+        if (path === "/api/v1/commodore/cli-status") return jsonResponse({ status: "ready" });
         if (path === "/api/v1/commodore/ask/answer") {
           answeredRemoteAsks.push(body);
           remoteHasAsk = false;
           return jsonResponse(makeCommodoreView(COMMODORE_B, "Beta Remote", THEATER_B, []));
         }
-        if (path === "/api/v1/objectives/state") return jsonResponse({ objectives: [], launch: { available: true } });
+        if (path === "/api/v1/objectives/state") {
+          return jsonResponse({
+            objectives: remoteHasProposal ? [remoteProposalObj] : [],
+            launch: { available: true },
+          });
+        }
+        if (path === "/api/v1/objectives/finished") return jsonResponse({ objectives: [] });
         if (path === "/api/v1/approvals/list") return jsonResponse({ requests: [] });
         return jsonResponse({ error: "not_found" }, 404);
       },
@@ -1556,9 +1609,8 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       handle = mountCompanionChat(root, bundle.slots, {
         initialTarget: {
           open: true,
-          commodoreId: COMMODORE_A,
-          connectionId: "home",
-          openMode: "approvals",
+          commodoreId: COMMODORE_B,
+          connectionId: "remote-lab",
         },
         initialLocale: "en",
         connectionMetaById: {
@@ -1571,8 +1623,20 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     });
     await flushUi(120);
 
-    // D2: Inactive Remote server receives live SSE commodore ask event while Home is active.
+    // Switch back to Home after Remote was visited once (cached readCommodore/readBoard snapshots remain on remote-lab).
+    act(() => {
+      handle?.setTarget({
+        open: true,
+        commodoreId: COMMODORE_A,
+        connectionId: "home",
+        openMode: "approvals",
+      });
+    });
+    await flushUi(120);
+
+    // D2: Inactive Remote server receives live SSE commodore ask + objective proposal events while Home is active.
     remoteHasAsk = true;
+    remoteHasProposal = true;
     act(() => {
       remoteConn.emitEvent(
         "/api/v1/objectives/events",
@@ -1583,15 +1647,20 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
           view: makeCommodoreView(COMMODORE_B, "Beta Remote", THEATER_B, [remoteAsk]),
         }),
       );
+      remoteConn.emitEvent(
+        "/api/v1/objectives/events",
+        "objectives:objective",
+        JSON.stringify({ objective: remoteProposalObj }),
+      );
     });
     await flushUi(80);
 
-    // Header queue counter reflects both Home approval + Remote live ask (2 pending).
+    // Header queue counter reflects Home approval + Remote live ask + Remote live objective proposal (3 pending).
     expect(remoteConn.openStreams.has("/api/v1/objectives/events")).toBe(true);
     const queueBtn = root.querySelector<HTMLButtonElement>('[data-companion-queue-toggle="true"]');
-    expect(queueBtn?.getAttribute("data-queue-count")).toBe("2");
+    expect(queueBtn?.getAttribute("data-queue-count")).toBe("3");
 
-    // D2: Switcher search filters by server label and displays ask type badge + full server tooltip.
+    // D2: Switcher search filters by server label and displays ask + objective badges + full server tooltip.
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true }));
     });
@@ -1608,11 +1677,24 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     expect(filteredItems).toHaveLength(1);
     expect(filteredItems[0]?.getAttribute("data-companion-switcher-item")).toBe(COMMODORE_B);
     expect(filteredItems[0]?.querySelector('[data-badge-kind="ask"]')?.textContent).toBe("? 1");
+    expect(filteredItems[0]?.querySelector('[data-badge-kind="objective"]')?.textContent).toBe("! 1");
     expect(filteredItems[0]?.querySelector('[data-companion-server-badge="switcher"]')?.getAttribute("title")).toBe("Sub Remote Console Lab");
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
     await flushUi(20);
+
+    // Resolving the remote objective elsewhere via background SSE removes it even with cached readBoard present.
+    remoteHasProposal = false;
+    act(() => {
+      remoteConn.emitEvent(
+        "/api/v1/objectives/events",
+        "objectives:objective",
+        JSON.stringify({ objective: { ...remoteProposalObj, criteriaProposals: [], done: { at: Date.now() } } }),
+      );
+    });
+    await flushUi(60);
+    expect(queueBtn?.getAttribute("data-queue-count")).toBe("2");
 
     // D1: openMode === "objectives" immediately opens objective drawer.
     act(() => {
@@ -1636,7 +1718,7 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     expect(queueRoot?.getAttribute("data-pending-count")).toBe("2");
     expect(root.querySelector('[data-companion-queue-current]')?.getAttribute("data-queue-kind")).toBe("approval");
 
-    // Approve first item -> auto-advances to Remote ask item!
+    // Approve first item -> auto-advances to Remote multi-question ask item!
     act(() => {
       root.querySelector<HTMLButtonElement>('[data-companion-queue-approve="true"]')?.click();
     });
@@ -1644,20 +1726,38 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     expect(answeredApprovals).toEqual([{ id: "appr-home-1", decision: "approve" }]);
     expect(root.querySelector('[data-companion-queue-current]')?.getAttribute("data-queue-kind")).toBe("ask");
     expect(root.textContent).toContain("Ship remote build?");
+    expect(root.textContent).toContain("Release note?");
 
-    // Pick option & submit Remote ask -> auto-advances to clean empty state!
+    // Answering only Q1 must keep submit disabled until Q2's free-text input is answered.
     act(() => {
       root.querySelector<HTMLButtonElement>('[data-companion-queue-option="ship"]')?.click();
     });
     await flushUi(20);
+    const submitBtn = root.querySelector<HTMLButtonElement>('[data-companion-queue-ask-submit="true"]');
+    expect(submitBtn?.disabled).toBe(true);
+
+    const q2Input = root.querySelector<HTMLInputElement>('[data-companion-queue-ask-question="q-rem-note"]');
+    expect(q2Input).not.toBeNull();
     act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-queue-ask-submit="true"]')?.click();
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(q2Input, "Ready for canary");
+      q2Input?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await flushUi(20);
+    expect(submitBtn?.disabled).toBe(false);
+
+    act(() => {
+      submitBtn?.click();
     });
     await flushUi(80);
     expect(answeredRemoteAsks).toHaveLength(1);
     expect(answeredRemoteAsks[0]).toMatchObject({
       commodoreId: COMMODORE_B,
       askId: "ask-remote-live",
+      answers: [
+        { questionId: "q-rem", selectedOptionIds: ["ship"], text: "" },
+        { questionId: "q-rem-note", selectedOptionIds: [], text: "Ready for canary" },
+      ],
     });
     expect(root.querySelector('[data-companion-queue-empty="true"]')).not.toBeNull();
   });
