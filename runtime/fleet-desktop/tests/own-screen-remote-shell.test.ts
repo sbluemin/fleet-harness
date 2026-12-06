@@ -552,6 +552,50 @@ describe("own-screen remote browser shell", () => {
     }
   });
 
+  it("subscribes to the new tab while the previous tab's socket open is pending", async () => {
+    let finishFirst!: () => void;
+    const firstPending = new Promise<void>((resolve) => { finishFirst = resolve; });
+    const opened: string[] = [];
+    const subscribed: string[] = [];
+    const closed: string[] = [];
+    const harness = createTestHarness({
+      connections: new Map([[REMOTE_SURFACE.connectionId, { ...REMOTE_SURFACE, managed: false, origin: REMOTE_ORIGIN }]]),
+      remoteFetch: () => async (input) => String(input).includes("/events")
+        ? new Response(new ReadableStream(), { headers: { "Content-Type": "text/event-stream" } })
+        : Response.json(viewerSnapshot(false)),
+      openRemoteStreamSocket: async ({ targetId }) => {
+        opened.push(targetId);
+        if (targetId === "tab-1") await firstPending;
+        return { ok: true, socket: {
+          isOpen: () => !closed.includes(targetId),
+          close: () => { closed.push(targetId); },
+          send: (bytes) => {
+            if (typeof bytes === "string") return false;
+            const packet = decodeRemoteStreamPacket(bytes);
+            if (packet.ok && packet.packet.kind === "control" && packet.packet.message.type === "subscribe") {
+              subscribed.push(packet.packet.message.targetId);
+            }
+            return true;
+          },
+        } };
+      },
+    });
+    try {
+      harness.pageSlots.attach({ ...REMOTE_SURFACE, bounds: { x: 0, y: 0, width: 800, height: 600 } }, PAGE_MAIN_CALLER);
+      await vi.waitFor(() => expect(harness.latestFor("main")?.chrome?.activeTabId).toBe("tab-1"));
+      await harness.chromeCtrl.byActionName["chrome.remoteStreamControl"]({ surface: REMOTE_SURFACE, tabId: "tab-1", action: "capabilities", capabilities: { codecs: ["h264"], jpeg: true } }, CHROME_MAIN_CALLER);
+      expect(opened).toEqual(["tab-1"]);
+      await harness.chromeCtrl.byActionName["chrome.selectTab"]({ surface: REMOTE_SURFACE, tabId: "tab-2" }, CHROME_MAIN_CALLER);
+      await vi.waitFor(() => expect(subscribed).toEqual(["tab-2"]));
+      finishFirst();
+      await vi.waitFor(() => expect(closed).toEqual(["tab-1"]));
+      expect(subscribed).toEqual(["tab-2"]);
+    } finally {
+      finishFirst();
+      harness.dispose();
+    }
+  });
+
   it("sends clearRemoteFit on surface close but not when remote control disconnects via SSE", async () => {
     const viewports: Array<Record<string, unknown>> = [];
     let pushSse: ((body: DesktopBrowserViewerSnapshot) => void) | null = null;

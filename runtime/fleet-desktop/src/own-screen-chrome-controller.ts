@@ -461,7 +461,8 @@ function createRemoteBrowserStreamClient(params: {
   let capabilities: RemoteStreamCapabilities | null = null;
   let sentCapabilitiesJson: string | null = null;
   let socket: ManagedStreamWebSocket | null = null;
-  let connecting = false;
+  // An obsolete tab's pending upgrade must neither block nor clear the current tab's attempt.
+  let openingGeneration: number | null = null;
   let generation = 0;
   let reconnectAttempt = 0;
   let reconnectTimer: unknown = null;
@@ -536,10 +537,10 @@ function createRemoteBrowserStreamClient(params: {
   };
 
   const connect = async (tabId: string, capturedGen: number): Promise<void> => {
-    if (disposed || capabilities === null || connecting || generation !== capturedGen || watchedTabId !== tabId || !params.openSocket) {
+    if (disposed || capabilities === null || openingGeneration === capturedGen || generation !== capturedGen || watchedTabId !== tabId || !params.openSocket) {
       return;
     }
-    connecting = true;
+    openingGeneration = capturedGen;
     let result: RemoteViewerStreamOpenResult;
     try {
       result = await params.openSocket({
@@ -559,12 +560,12 @@ function createRemoteBrowserStreamClient(params: {
         },
       });
     } catch (error) {
-      connecting = false;
       params.log(`remote browser stream open failed tab=${tabId}: ${error instanceof Error ? error.message : "unknown"}`);
       scheduleReconnect(tabId, capturedGen);
       return;
+    } finally {
+      if (openingGeneration === capturedGen) openingGeneration = null;
     }
-    connecting = false;
 
     if (!result.ok) {
       if (result.code === "unauthorized" || result.code === "closed" || result.code === "unknown_connection") {
@@ -674,7 +675,7 @@ function createRemoteBrowserStreamClient(params: {
             // Confirmed capabilities changed after an existing open (e.g., timeout fallback before late report):
             // reopen upstream WS without clearing the local /chrome-frames/ stream.
             reopenForActiveTab();
-          } else if (wasUnprobed && !socket && !connecting && params.openSocket && reconnectTimer === null) {
+          } else if (wasUnprobed && !socket && openingGeneration !== generation && params.openSocket && reconnectTimer === null) {
             void connect(input.tabId, generation);
           }
         }
