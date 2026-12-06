@@ -1387,7 +1387,7 @@ export function GroupLedgerFrame({ speaker, language, onBack, notice, children }
   readonly language: ConsoleLocale | undefined;
   /** 원장을 닫고 그룹 대화로 돌아간다. */
   readonly onBack?: () => void;
-  /** 머리 아래 한 줄 — 공유 화면처럼 이 원장에 서지 않고 대화에 서는 것을 알리고 그리로 데려간다. */
+  /** 원장 머리 아래의 조작 상태와 중지 동작. */
   readonly notice?: React.ReactNode;
   readonly children: React.ReactNode;
 }) {

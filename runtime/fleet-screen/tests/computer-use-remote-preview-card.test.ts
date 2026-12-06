@@ -33,7 +33,6 @@ const {
   ComputerScreenShare,
   ComputerScreenShareCards,
   ComputerScreenShareProvider,
-  targetOwnedBy,
   useObjectivesToolUse,
   useStopComputerUseOperator,
 } = await import("../features/computer-use/client/computer-screen-share.js");
@@ -826,29 +825,6 @@ it("places sidebar stop button after hover-revealed rowGlyphs and stops only the
   }
 });
 
-it("routes commodore-owned objectives to their commodore chat without duplicating in objective chat, while preserving commodore-less and legacy targets", () => {
-  const selfTarget = { id: "t-self", ownerKind: "commodore" as const, objectiveId: null, commodoreId: "comm-a", actor: "comm-a", title: "Self" };
-  const ownedObjTarget = { id: "t-owned", ownerKind: "objective" as const, objectiveId: "obj-1", commodoreId: "comm-a", actor: "mem-1", title: "Owned" };
-  const otherCommTarget = { id: "t-other", ownerKind: "objective" as const, objectiveId: "obj-2", commodoreId: "comm-b", actor: "obj-2", title: "Other" };
-  const standaloneTarget = { id: "t-solo", ownerKind: "objective" as const, objectiveId: "obj-solo", commodoreId: null, actor: "obj-solo", title: "Solo" };
-  const legacyTarget = { id: "t-legacy", ownerKind: "objective" as const, objectiveId: "obj-legacy", actor: "obj-legacy", title: "Legacy" };
-
-  expect(targetOwnedBy(selfTarget, { commodoreId: "comm-a" })).toBe(true);
-  expect(targetOwnedBy(ownedObjTarget, { commodoreId: "comm-a" })).toBe(true);
-  expect(targetOwnedBy(otherCommTarget, { commodoreId: "comm-a" })).toBe(false);
-  expect(targetOwnedBy(standaloneTarget, { commodoreId: "comm-a" })).toBe(false);
-  expect(targetOwnedBy(legacyTarget, { commodoreId: "comm-a" })).toBe(false);
-
-  // 사령관 소속 목표는 지휘관/목표 채팅에 중복 표시하지 않는다.
-  expect(targetOwnedBy(ownedObjTarget, { objectiveId: "obj-1" })).toBe(false);
-  expect(targetOwnedBy(selfTarget, { objectiveId: "comm-a" })).toBe(false);
-
-  // 사령관 없는 목표와 구서버(commodoreId 미포함) 프레임은 기존 목표 채팅에 남긴다.
-  expect(targetOwnedBy(standaloneTarget, { objectiveId: "obj-solo" })).toBe(true);
-  expect(targetOwnedBy(legacyTarget, { objectiveId: "obj-legacy" })).toBe(true);
-  expect(targetOwnedBy(standaloneTarget, { objectiveId: "obj-other" })).toBe(false);
-});
-
 it("renders multiple distinct cards per commodore with safe per-card stop controls, surviving video nodes, and mobile actor chips without local operators", async () => {
   HTMLMediaElement.prototype.play = () => Promise.resolve();
   fetchMock.mockImplementation(async (input: string) => {
@@ -896,19 +872,15 @@ it("renders multiple distinct cards per commodore with safe per-card stop contro
     return createElement("span", { className: "group-share-actor", "data-share-actor-kind": speaker.kind }, `${speaker.name} operating`);
   };
 
-  // 1. Desktop wide container: 3 comm-a cards side-by-side, comm-b excluded, obj-1 chat does not duplicate.
+  // 1. Desktop wide container: only comm-a cards; other Commodores, standalone and ownerless legacy frames are excluded.
   const desktopHost = document.createElement("div");
   Object.defineProperties(desktopHost, { clientWidth: { value: 1200, configurable: true }, clientHeight: { value: 800, configurable: true } });
-  const objectiveHost = document.createElement("div");
-  document.body.append(desktopHost, objectiveHost);
+  document.body.append(desktopHost);
   const desktopRoot = createRoot(desktopHost);
-  const objectiveRoot = createRoot(objectiveHost);
-  mounted.push(
-    () => { act(() => desktopRoot.unmount()); desktopHost.remove(); },
-    () => { act(() => objectiveRoot.unmount()); objectiveHost.remove(); },
-  );
-
-  const available = [capSelf, capCommander, capMember, capOtherComm];
+  mounted.push(() => { act(() => desktopRoot.unmount()); desktopHost.remove(); });
+  const standalone = { ...capCommander, stream: makeStream(640, 480), target: { ...capCommander.target, id: "t-solo", objectiveId: "obj-solo", commodoreId: null } };
+  const { commodoreId: _omitted, ...legacyTarget } = standalone.target;
+  const available = [capSelf, capCommander, capMember, capOtherComm, standalone, { ...standalone, stream: makeStream(640, 480), target: { ...legacyTarget, id: "t-legacy" } }];
   const captureWindow = vi.fn(async (_connectionId: string, id: string) => {
     const source = available.find((capture) => capture.target.id === id);
     if (!source) throw new Error("Unknown capture target");
@@ -925,15 +897,7 @@ it("renders multiple distinct cards per commodore with safe per-card stop contro
     emit("computer-capture:state", { targets: captures.map(({ target }) => target) });
   });
   await renderDesktop(available);
-  await act(async () => {
-    objectiveRoot.render(createElement(
-      ComputerScreenShareProvider,
-      { children: createElement(ComputerScreenShareCards, { captures: [capSelf, capCommander, capMember], objectiveId: "obj-1" }) },
-    ));
-  });
   await flush(0);
-
-  expect(objectiveHost.querySelectorAll(".computer-screen-share")).toHaveLength(0);
   const cards = [...desktopHost.querySelectorAll<HTMLElement>(".computer-screen-share")];
   expect(cards.map((el) => el.dataset.captureTargetId)).toEqual(["t-self", "t-cmd", "t-mem"]);
   expect(cards.map((el) => el.querySelector(".group-share-actor")?.textContent)).toEqual([

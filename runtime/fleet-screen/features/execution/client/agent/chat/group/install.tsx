@@ -15,7 +15,7 @@ import {
 import { stopAgentChatTurn } from "../../api.js";
 import { CliFailureCard } from "../../../../../commodore/client/commodore-cli-status.js";
 import { getT as getCommodoreT } from "../../../../../commodore/client/i18n/index.js";
-import { ComputerScreenShare, ComputerUseStopButton, useAllObjectiveUseRequests, useComputerActor, useObjectiveComputerOperators, type ObjectiveUseRequest } from "../../../../../computer-use/client/computer-screen-share.js";
+import { ComputerUseStopButton, useAllObjectiveUseRequests, useComputerActor, useObjectiveComputerOperators, type ObjectiveUseRequest } from "../../../../../computer-use/client/computer-screen-share.js";
 import { BrowserActivityLines } from "../../../../../browser/client/browser-activity.js";
 import { getT } from "../../i18n/index.js";
 import { MarkdownLinkBoundary } from "../../markdown-link-boundary.js";
@@ -172,10 +172,6 @@ function RootConversation({ root, language, phone = false, fileLinkError = null 
   // 답이 받아들여진 요청은 보드가 요청을 걷기 전에도 카드를 내린다. 답은 보드가 결정으로 남긴 대화 줄로 그 시각 자리에 선다.
   const [answered, setAnswered] = React.useState<readonly string[]>([]);
   React.useEffect(() => setAnswered([]), [root.id]);
-  const speakerOf = (objectiveId: string) => snapshot.participants.find((participant) => participant.speaker.objectiveId === objectiveId)?.speaker ?? null;
-  // 지휘관과 구성원은 컴퓨터 하나를 함께 쓴다(호스트의 공유 컨텍스트) — 화면공유는 원장이 아니라 이 대화에 선다.
-  const shared = useConsoleState().nestedObjectiveRecords.some((objectiveRecord) => objectiveRecord.parentObjectiveId === root.id);
-  const t = getGroupT(language);
   const cliT = getCommodoreT(language);
   const commander = snapshot.participants.find((participant) => participant.speaker.kind === "commander")?.speaker ?? null;
   const decision = snapshot.decision && !answered.includes(snapshot.decision.id) ? snapshot.decision : null;
@@ -239,16 +235,6 @@ function RootConversation({ root, language, phone = false, fileLinkError = null 
         cards={cards}
         composer={composer}
         {...(actions ? { onOpenUISend: sendOpenUI, onOpenUIDraft: draftOpenUI } : {})}
-        overlay={phone || !shared ? null : (
-          <ComputerScreenShare
-            objectiveId={root.id}
-            className="is-group"
-            actor={(id) => {
-              const speaker = speakerOf(id);
-              return speaker ? <span className="group-share-actor"><span className="group-share-actor-dot" aria-hidden="true" /><SpeakerMark speaker={speaker} size="sm" /><span className="group-share-actor-label">{t("group.share.actor", { name: speaker.name })}</span></span> : null;
-            }}
-          />
-        )}
       />
     </OpenUINavigationContext.Provider>
   );
@@ -286,7 +272,7 @@ function MemberLedger({ root, member, language, children }: {
     ?? { kind: commander ? "commander" : "member", name: member.title, objectiveId: member.id };
   // 지휘관 본문은 평소 입력 틀을 가진 채팅이다 — 이 틀 안에 선 동안만 구성원 원장처럼 입력 틀을 뺀다(commander-ledger).
   React.useLayoutEffect(() => (commander ? frameCommanderLedger(root.id) : undefined), [commander, root.id]);
-  // 컴퓨터는 목표가 함께 쓰고 그 화면은 대화에만 선다 — 원장을 보는 동안 공유 중이면 머리 아래 한 줄이 대화로 데려간다.
+  // 원장에서는 공유창 대신 조작 상태와 개별 중지 동작만 제공한다.
   const shared = useConsoleState().nestedObjectiveRecords.some((objectiveRecord) => objectiveRecord.parentObjectiveId === root.id);
   const actorId = useComputerActor(root.id);
   const operators = useObjectiveComputerOperators([root.id]);
@@ -294,7 +280,7 @@ function MemberLedger({ root, member, language, children }: {
   const actor = shared && actorId ? speakerOfActor(actorId) : null;
   const t = getGroupT(language);
   const notice = shared && operators.length > 0 ? (
-    <div className="group-ledger-share" role="status">
+    <div className="group-ledger-operators" role="status">
       {operators.map((operator) => {
         const opSpeaker = speakerOfActor(operator.actor);
         const appsText = operator.apps.join(", ");
@@ -303,18 +289,16 @@ function MemberLedger({ root, member, language, children }: {
         return (
           <span key={operator.id} className="agent-computer-operator" data-computer-operator-id={operator.id}>
             {opSpeaker ? <SpeakerMark speaker={opSpeaker} size="sm" /> : null}
-            <span>{appsText ? `${t("group.share.ledger", { name: who })} (${appsText})` : t("group.share.ledger", { name: who })}</span>
+            <span>{appsText ? `${t("group.computer.operating", { name: who })} (${appsText})` : t("group.computer.operating", { name: who })}</span>
             <ComputerUseStopButton operatorId={operator.id} target={target} />
           </span>
         );
       })}
-      <button type="button" className="group-chat-link" onClick={() => openLedger(root.id, null)}>{t("group.share.ledgerOpen")}</button>
     </div>
   ) : actor ? (
-    <div className="group-ledger-share" role="status">
+    <div className="group-ledger-operators" role="status">
       <SpeakerMark speaker={actor} size="sm" />
-      <span>{t("group.share.ledger", { name: actor.name })}</span>
-      <button type="button" className="group-chat-link" onClick={() => openLedger(root.id, null)}>{t("group.share.ledgerOpen")}</button>
+      <span>{t("group.computer.operating", { name: actor.name })}</span>
     </div>
   ) : null;
   return (

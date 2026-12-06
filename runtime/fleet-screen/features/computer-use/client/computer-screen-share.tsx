@@ -28,19 +28,6 @@ function targetCommodoreId(target: CaptureTarget): string | null {
   return typeof target.commodoreId === "string" && target.commodoreId.length > 0 ? target.commodoreId : null;
 }
 
-/**
- * 이 화면의 주인이 그 목표/사령관인가.
- * - 사령관 채팅(`owner.commodoreId`): 사령관 자신(`ownerKind === "commodore"`)과 그 사령관 소속 목표(`target.commodoreId === owner.commodoreId`)의 창을 모두 받는다.
- * - 목표 채팅(`owner.objectiveId`): 사령관이 없는 목표(`target.commodoreId` 없음)와 구서버 호환 프레임만 받는다. 사령관 소속 목표 창은 중복 표시하지 않는다.
- */
-export function targetOwnedBy(target: CaptureTarget, owner: { readonly objectiveId?: string; readonly commodoreId?: string }): boolean {
-  const commodoreId = targetCommodoreId(target);
-  if (owner.commodoreId !== undefined) {
-    return owner.commodoreId.length > 0 && commodoreId === owner.commodoreId;
-  }
-  if (owner.objectiveId === undefined || owner.objectiveId.length === 0) return false;
-  return target.ownerKind !== "commodore" && commodoreId === null && target.objectiveId === owner.objectiveId;
-}
 const SCREEN_RECORDING_PERMISSION_REASON = "screen_recording_permission_required" as const;
 
 export type ComputerCaptureResult =
@@ -851,12 +838,6 @@ export function ComputerScreenShareProvider({
   return <ObjectiveUseContext.Provider value={activity}><StopComputerOperatorContext.Provider value={stopComputerOperator}><RemoteViewersContext.Provider value={remoteViewers}><PermissionRequesterContext.Provider value={requestPermission}><VisibleStillCardContext.Provider value={reportStillCardVisibility}><CaptureContext.Provider value={visibleCaptures}>{children}</CaptureContext.Provider></VisibleStillCardContext.Provider></PermissionRequesterContext.Provider></RemoteViewersContext.Provider></StopComputerOperatorContext.Provider></ObjectiveUseContext.Provider>;
 }
 
-/** 이 Objective(공유 컨텍스트면 루트)의 화면을 지금 공유하는 중인가 — 영상 수명은 Desktop 셸만 가진다. */
-export function useComputerShareActive(objectiveId: string): boolean {
-  const captures = useContext(CaptureContext);
-  return captures.some((capture) => targetOwnedBy(capture.target, { objectiveId }));
-}
-
 /** `actor` 콜백이 사령관 자기 자신·지휘관·구성원을 구분할 때 읽는 창 식별자. */
 export type ComputerScreenShareActorTarget = Pick<CaptureTarget, "id" | "ownerKind" | "objectiveId" | "commodoreId" | "actor">;
 
@@ -951,7 +932,7 @@ function ComputerScreenShareCard({
   onReportHeight,
 }: {
   readonly own: Capture;
-  readonly commodoreId?: string;
+  readonly commodoreId: string;
   readonly actor?: (participantId: string, target: ComputerScreenShareActorTarget) => ReactNode;
   readonly className?: string;
   readonly index: number;
@@ -970,7 +951,7 @@ function ComputerScreenShareCard({
   const visibleOperators = matchOperatorsForTarget(activity.computerOperators, own.target);
   const cardActorId = own.target.actor
     ?? (own.target.ownerKind === "commodore" || own.target.objectiveId === null
-      ? targetCommodoreId(own.target) ?? commodoreId ?? null
+      ? commodoreId
       : own.target.objectiveId);
   const card = useRef<HTMLElement | null>(null);
   const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
@@ -1224,10 +1205,9 @@ function ComputerScreenShareCard({
 }
 
 /** 소유 범위로 걸러낸 창 목록을 카드별로 그린다 — 다중 캡처 통합 테스트와 본체(`ComputerScreenShare`)가 같은 경로를 쓴다. */
-export function ComputerScreenShareCards({ captures, objectiveId, commodoreId, actor, className }: {
+export function ComputerScreenShareCards({ captures, commodoreId, actor, className }: {
   readonly captures: readonly Capture[];
-  readonly objectiveId?: string;
-  readonly commodoreId?: string;
+  readonly commodoreId: string;
   readonly actor?: (participantId: string, target: ComputerScreenShareActorTarget) => ReactNode;
   readonly className?: string;
 }) {
@@ -1246,12 +1226,8 @@ export function ComputerScreenShareCards({ captures, objectiveId, commodoreId, a
   const handleReportHeight = useCallback((targetId: string, height: number) => {
     setCardHeights((previous) => (previous[targetId] === height ? previous : { ...previous, [targetId]: height }));
   }, []);
-  const owner = commodoreId !== undefined
-    ? { commodoreId }
-    : objectiveId !== undefined
-      ? { objectiveId }
-      : {};
-  const owned = captures.filter((capture) => targetOwnedBy(capture.target, owner));
+  if (!commodoreId) return null;
+  const owned = captures.filter(({ target }) => target.commodoreId === commodoreId);
   if (owned.length === 0) return null;
   const offsets = computeCardOffsets(owned.map((capture) => capture.target), parentMetrics, cardHeights);
   return (
@@ -1260,7 +1236,7 @@ export function ComputerScreenShareCards({ captures, objectiveId, commodoreId, a
         <ComputerScreenShareCard
           key={capture.target.id}
           own={capture}
-          {...(commodoreId !== undefined ? { commodoreId } : {})}
+          commodoreId={commodoreId}
           {...(actor !== undefined ? { actor } : {})}
           {...(className !== undefined ? { className } : {})}
           index={index}
@@ -1275,17 +1251,12 @@ export function ComputerScreenShareCards({ captures, objectiveId, commodoreId, a
   );
 }
 
-/**
- * 떠 있는 화면공유 미리보기. `actor` 를 주면 미리보기 왼쪽 위에 조작자 칩을 그린다(사령관 채팅·공유 컨텍스트의 그룹채팅 —
- * 누가 조작하는지는 그 화면이 안다). `className` 은 놓이는 자리의 배치 손잡이다.
- */
-export function ComputerScreenShare({ objectiveId, commodoreId, actor, className }: { objectiveId?: string; commodoreId?: string; actor?: (participantId: string, target: ComputerScreenShareActorTarget) => ReactNode; className?: string }) {
+export function ComputerScreenShare({ commodoreId, actor, className }: { commodoreId: string; actor?: (participantId: string, target: ComputerScreenShareActorTarget) => ReactNode; className?: string }) {
   const captures = useContext(CaptureContext);
   return (
     <ComputerScreenShareCards
       captures={captures}
-      {...(objectiveId !== undefined ? { objectiveId } : {})}
-      {...(commodoreId !== undefined ? { commodoreId } : {})}
+      commodoreId={commodoreId}
       {...(actor !== undefined ? { actor } : {})}
       {...(className !== undefined ? { className } : {})}
     />
