@@ -4036,7 +4036,11 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         })),
       );
       skyLighting.setStreetlampAnchors(meadow.streetlampAnchors);
-      skyLighting.setWarmGlowAnchors(meadow.lampGroundAnchors, meadow.campfireGroundAnchors);
+      skyLighting.setWarmGlowAnchors(
+        meadow.lampGroundAnchors,
+        meadow.campfireGroundAnchors,
+        meadow.windowGroundAnchors,
+      );
       director.syncActors(snapshot.actors);
       director.syncVillagePatrols(snapshot.villages, snapshot.zones);
 

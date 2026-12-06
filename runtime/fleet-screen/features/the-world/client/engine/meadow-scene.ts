@@ -56,6 +56,7 @@ import {
   type BrookBridgeSpec,
 } from "./brook-geometry.js";
 import { PLAZA_LAYOUT } from "./plaza-layout.js";
+import type { WindowGroundGlowAnchor } from "./sky-and-lighting.js";
 import { applyPainterlyClothShader, createFlagClothGeometry } from "./world-prop-geometry.js";
 import {
   createInstancedBucketBuilder,
@@ -308,6 +309,7 @@ export interface MeadowSceneHandle {
   readonly streetlampAnchors: readonly Vector3[];
   readonly lampGroundAnchors: readonly Vector3[];
   readonly campfireGroundAnchors: readonly Vector3[];
+  readonly windowGroundAnchors: readonly WindowGroundGlowAnchor[];
   syncZones(zones: readonly WorldZoneSpec[], villages?: readonly WorldVillageSpec[]): boolean;
   setDistrictHighlight(hovered: WorldDistrictSpec | null, selected: WorldDistrictSpec | null): void;
   /** `theaterId`(또는 `districtId`) 기준으로 구역 호버 하이라이트 링·은은한 발광을 부드럽게 켜고 끈다. */
@@ -2964,6 +2966,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   const streetlampAnchors: Vector3[] = [];
   const lampGroundAnchors: Vector3[] = [];
   const campfireGroundAnchors: Vector3[] = [];
+  const windowGroundAnchors: WindowGroundGlowAnchor[] = [];
   let lastHoveredDistrict: WorldDistrictSpec | null = null;
   let lastSelectedDistrict: WorldDistrictSpec | null = null;
 
@@ -4370,6 +4373,24 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     }
 
     addContactShadow(b, hx, hz + 0.15, 3.55, 2.75);
+    // 야간 길드 회관 좌/우 창빛의 바닥 온기 번짐 (동적 PointLight 미추가, nightFactor 연동 저알파 글로우)
+    const hallYaw = PLAZA_LAYOUT.guildHall.rotationY;
+    const hallCos = Math.cos(hallYaw);
+    const hallSin = Math.sin(hallYaw);
+    for (const localWinX of [-1.52, 1.52]) {
+      const localWinZ = 3.05;
+      const gwx = hx + localWinX * hallCos + localWinZ * hallSin;
+      const gwz = hz - localWinX * hallSin + localWinZ * hallCos;
+      const gwy = Math.max(gy, getTerrainBaseHeight(gwx, gwz));
+      windowGroundAnchors.push({
+        x: gwx,
+        y: gwy,
+        z: gwz,
+        yaw: hallYaw,
+        width: 3.95,
+        depth: 3.35,
+      });
+    }
     addGrassClearZone(hx, hz + 0.15, 3.95);
     addGrassClearBox(hx, hz + 0.15, 3.35, 2.55, 0);
     addCameraOccluder(hx, hz + 0.15, 2.85, 5.4, 0, "building");
@@ -5863,6 +5884,22 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
     const padHalf = (d.tier >= 5 ? 2.38 : d.tier >= 4 ? 2.24 : d.tier >= 3 ? 2.08 : 1.92) * fitScale;
     addContactShadow(b, d.x, d.z, d.radius * 0.92, d.radius * 0.92);
+    // Tier 2~5 마을 주택 정면 창빛의 바닥 온기 번짐 (동적 PointLight 추가 없이 nightFactor 연동)
+    if (d.tier >= 2 && d.tier <= 5) {
+      const spillLocalZ = d.tier >= 5 ? 3.15 : d.tier === 4 ? 2.95 : d.tier === 3 ? 2.68 : 2.38;
+      const spillW = (d.tier >= 5 ? 5.15 : d.tier === 4 ? 4.75 : d.tier === 3 ? 4.10 : 3.45) * fitScale;
+      const spillD = (d.tier >= 5 ? 3.45 : d.tier === 4 ? 3.25 : d.tier === 3 ? 2.85 : 2.55) * fitScale;
+      const winSpillPos = toWorld(0, 0, spillLocalZ);
+      const winSpillY = Math.max(gy, getTerrainBaseHeight(winSpillPos.x, winSpillPos.z));
+      windowGroundAnchors.push({
+        x: winSpillPos.x,
+        y: winSpillY,
+        z: winSpillPos.z,
+        yaw: d.rotationY,
+        width: spillW,
+        depth: spillD,
+      });
+    }
     addGrassClearZone(d.x, d.z, Math.max(d.radius * 0.98, padHalf + 0.35));
     addGrassClearBox(d.x, d.z, padHalf + 0.45, padHalf + 0.45, d.rotationY);
     if (d.tier >= 1) {
@@ -7140,6 +7177,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     streetlampAnchors.length = 0;
     lampGroundAnchors.length = 0;
     campfireGroundAnchors.length = 0;
+    windowGroundAnchors.length = 0;
     colliders = [];
     grassClearZones = [];
     grassClearBoxes = [];
@@ -9125,6 +9163,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     streetlampAnchors,
     lampGroundAnchors,
     campfireGroundAnchors,
+    windowGroundAnchors,
     syncZones(zones, villages = []) {
       const zoneSig = zones
         .filter((z) => z.kind !== "village")

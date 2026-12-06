@@ -366,15 +366,18 @@ interface GlbWeatherUniforms {
 /**
  * 회화풍 자연물 소품(이끼 바위·전경 들꽃) 전용 무광 수채화 셰이더.
  * 높은 거칠기(`roughness = 0.93`)로 번들거림을 차단하고, `aSway` 속성으로 들꽃만 잔잔하게 흔들며
- * 이끼 바위(`aSway = 0`)와 단일 WebGL 프로그램(`the-world-glb-organic-prop-v1`)을 공유한다.
+ * 야간(`uNight`)에는 들꽃 꽃잎·잎을 달빛 파스텔 톤으로 은은하게 감광한다.
+ * 이끼 바위(`aSway = 0`)와 단일 WebGL 프로그램(`the-world-glb-organic-prop-v2`)을 공유한다.
  */
 function applyOrganicPropShader(
   mat: MeshStandardMaterial,
   timeUniform: { value: number },
+  weather: GlbWeatherUniforms,
 ): void {
-  mat.customProgramCacheKey = () => "the-world-glb-organic-prop-v1";
+  mat.customProgramCacheKey = () => "the-world-glb-organic-prop-v2";
   mat.onBeforeCompile = (shader) => {
     shader.uniforms["uOrganicTime"] = timeUniform;
+    shader.uniforms["uNight"] = weather.uNight;
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",
@@ -384,12 +387,14 @@ function applyOrganicPropShader(
         uniform float uOrganicTime;
         varying vec3 vWorldPosDetail;
         varying vec3 vWorldNormDetail;
+        varying float vOrganicSway;
         `,
       )
       .replace(
         "#include <begin_vertex>",
         /* glsl */ `
         #include <begin_vertex>
+        vOrganicSway = aSway;
         if (aSway > 0.001) {
           vec3 propOrigin = vec3(modelMatrix[3][0], modelMatrix[3][1], modelMatrix[3][2]);
           #ifdef USE_INSTANCING
@@ -417,7 +422,7 @@ function applyOrganicPropShader(
         `,
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", `#include <common>\n${GLB_WORLD_NOISE_GLSL}`)
+      .replace("#include <common>", `#include <common>\nuniform float uNight;\nvarying float vOrganicSway;\n${GLB_WORLD_NOISE_GLSL}`)
       .replace(
         "#include <color_fragment>",
         /* glsl */ `
@@ -429,6 +434,13 @@ function applyOrganicPropShader(
           float wash = (nCoarse * 0.68 + nFine * 0.32 - 0.5) * 0.105;
           vec3 hemiTint = mix(vec3(0.90, 0.92, 0.96), vec3(1.04, 1.03, 0.99), smoothstep(-0.35, 0.78, wn.y));
           diffuseColor.rgb *= hemiTint * (1.0 + wash);
+          // 야간 3D 들꽃 감광: 흰/노란 꽃잎이 과명도로 튀거나 어두운 덩어리로 죽지 않도록 달빛 파스텔 톤으로 은은하게 가라앉힘
+          float plantMask = smoothstep(0.04, 0.45, vOrganicSway);
+          if (uNight > 0.005 && plantMask > 0.005) {
+            vec3 moonTint = vec3(0.34, 0.44, 0.64);
+            float dimWeight = uNight * mix(0.42, 0.68, smoothstep(0.35, 0.95, vOrganicSway));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * moonTint, dimWeight * plantMask);
+          }
         }
         `,
       );
@@ -747,7 +759,7 @@ export function createWorldAssetRegistry(
     envMapIntensity: 0.46,
     side: DoubleSide,
   });
-  applyOrganicPropShader(mergedOrganicPropMaterial, clothTimeUniform);
+  applyOrganicPropShader(mergedOrganicPropMaterial, clothTimeUniform, glbWeatherUniforms);
   markSharedMaterial(mergedOrganicPropMaterial);
   const mergedMatteMaterial = new MeshStandardMaterial({
     color: 0xffffff,

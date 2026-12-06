@@ -436,6 +436,15 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 }
 `;
 
+export interface WindowGroundGlowAnchor {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly yaw: number;
+  readonly width: number;
+  readonly depth: number;
+}
+
 export interface SkyAndLightingRig {
   readonly group: Group;
   readonly sunDir: Vector3;
@@ -463,7 +472,11 @@ export interface SkyAndLightingRig {
     cameraPos?: Vector3,
   ): void;
   setStreetlampAnchors(anchors: readonly Vector3[]): void;
-  setWarmGlowAnchors(lampGroundAnchors: readonly Vector3[], campfireGroundAnchors: readonly Vector3[]): void;
+  setWarmGlowAnchors(
+    lampGroundAnchors: readonly Vector3[],
+    campfireGroundAnchors: readonly Vector3[],
+    windowGroundAnchors?: readonly WindowGroundGlowAnchor[],
+  ): void;
   setGroundHeightSampler(sampler: (x: number, z: number) => number): void;
   dispose(): void;
 }
@@ -501,6 +514,7 @@ const MAX_NIGHT_LAMP_LIGHTS = 6;
 const MAX_ANTENNA_LIGHTS = 4;
 const MAX_LAMP_GROUND_HALOS = 192;
 const MAX_CAMPFIRE_GROUND_HALOS = 48;
+const MAX_WINDOW_GROUND_HALOS = 128;
 const MAX_GOLDEN_FIREFLIES = 240;
 const MAX_SKY_METEORS = 3;
 const MAX_WEATHER_PARTICLES = 760;
@@ -949,6 +963,27 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   lampHaloInst.visible = false;
   group.add(lampHaloInst);
 
+  // 야간 길드 회관·마을 주택 창빛의 바닥 온기 번짐 (동적 PointLight 추가 없이 단일 InstancedMesh, 주간 visible=false → Draw Call 0)
+  const windowHaloMat = new MeshBasicMaterial({
+    color: 0xffc066,
+    map: warmGroundGlowTex,
+    transparent: true,
+    opacity: 0,
+    blending: AdditiveBlending,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const windowHaloInst = new InstancedMesh(warmHaloGeo, windowHaloMat, MAX_WINDOW_GROUND_HALOS);
+  const windowHaloBounds = new Sphere(new Vector3(0, 0.4, 0), 1.0);
+  windowHaloInst.boundingSphere = windowHaloBounds;
+  windowHaloInst.frustumCulled = true;
+  windowHaloInst.renderOrder = 2;
+  windowHaloInst.count = 0;
+  windowHaloInst.visible = false;
+  group.add(windowHaloInst);
+
   // 날씨 파티클 풀 (단일 InstancedMesh 760기 — 월드 좌표 토로이달 래핑 + 동적 바운딩 스피어 프러스텀 컬링)
   const petalWeatherGeo = createCurvedPetalGeometry();
   const billboardWeatherGeo = new PlaneGeometry(1, 1);
@@ -1127,9 +1162,11 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   let lampGroundAnchors: readonly Vector3[] = [];
   const defaultCampfireAnchor = new Vector3(WORLD_CAMPFIRE_BENCH_POS.faceX, 0.36, WORLD_CAMPFIRE_BENCH_POS.faceZ);
   let campfireGroundAnchors: readonly Vector3[] = [defaultCampfireAnchor];
+  let windowGroundAnchorCount = 0;
+  const windowHaloUpAxis = new Vector3(0, 1, 0);
 
   function updateAnchorBoundingSphere(
-    anchors: readonly Vector3[],
+    anchors: readonly { readonly x: number; readonly y: number; readonly z: number }[],
     maxCount: number,
     padRadius: number,
     out: Sphere,
@@ -1274,11 +1311,26 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
       allLampAnchors = anchors;
       lampsDirty = true;
     },
-    setWarmGlowAnchors(lampGround, campfireGround) {
+    setWarmGlowAnchors(lampGround, campfireGround, windowGround = []) {
       lampGroundAnchors = lampGround;
       campfireGroundAnchors = campfireGround.length > 0 ? campfireGround : [defaultCampfireAnchor];
       updateAnchorBoundingSphere(lampGroundAnchors, MAX_LAMP_GROUND_HALOS, 3.6, lampHaloBounds);
       updateAnchorBoundingSphere(campfireGroundAnchors, MAX_CAMPFIRE_GROUND_HALOS, 4.2, campfireHaloBounds);
+
+      windowGroundAnchorCount = Math.min(windowGround.length, MAX_WINDOW_GROUND_HALOS);
+      updateAnchorBoundingSphere(windowGround, MAX_WINDOW_GROUND_HALOS, 3.2, windowHaloBounds);
+      for (let i = 0; i < windowGroundAnchorCount; i += 1) {
+        const wa = windowGround[i]!;
+        wPos.set(wa.x, wa.y + 0.064, wa.z);
+        wQuat.setFromAxisAngle(windowHaloUpAxis, wa.yaw);
+        wScale.set(wa.width, 1, wa.depth);
+        wMat4.compose(wPos, wQuat, wScale);
+        windowHaloInst.setMatrixAt(i, wMat4);
+      }
+      windowHaloInst.count = windowGroundAnchorCount;
+      if (windowGroundAnchorCount > 0) {
+        windowHaloInst.instanceMatrix.needsUpdate = true;
+      }
     },
     setGroundHeightSampler(sampler) {
       sampleGroundHeight = sampler;
@@ -1449,6 +1501,16 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
         }
         lampHaloMat.opacity = Math.min(0.52, lampStrength * (0.50 + Math.sin(elapsed * 4.2) * 0.022));
         lampHaloInst.instanceMatrix.needsUpdate = true;
+      }
+
+      // 야간 길드 회관·마을 주택 창빛 바닥 온기 글로우 (nightFactor 연동 저알파 · 낮 완전 비노출)
+      const windowGlowStrength = smoothstep01((night - 0.14) / 0.68);
+      const showWindowHalos = windowGlowStrength > 0.02 && windowGroundAnchorCount > 0;
+      windowHaloInst.visible = showWindowHalos;
+      if (showWindowHalos) {
+        windowHaloMat.opacity = Math.min(0.38, windowGlowStrength * (0.36 + Math.sin(elapsed * 2.4) * 0.012));
+      } else {
+        windowHaloMat.opacity = 0;
       }
 
       for (let i = 0; i < MAX_ANTENNA_LIGHTS; i += 1) {
@@ -1676,9 +1738,11 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
       warmGroundGlowTex.dispose();
       campfireHaloInst.dispose();
       lampHaloInst.dispose();
+      windowHaloInst.dispose();
       warmHaloGeo.dispose();
       campfireHaloMat.dispose();
       lampHaloMat.dispose();
+      windowHaloMat.dispose();
       rainbowGeo.dispose();
       rainbowMat.dispose();
       auroraGeo.dispose();
