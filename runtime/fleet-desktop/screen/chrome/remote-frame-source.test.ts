@@ -162,17 +162,26 @@ describe("createAppSchemeRemoteFrameSource (D1 FRS1 renderer consumer)", () => {
       },
       data: makeJpeg(0x02),
     };
-    const bytes1 = encodeRemoteStreamPacket(jpeg1);
+    // Split across 4 chunks: mid-prefix (byte 7), mid-header, mid-payload of a multi-KB JPEG,
+    // and final tail coalesced with a complete second packet (zero-copy fast path).
+    const bigJpeg1 = new Uint8Array(4096);
+    bigJpeg1[0] = 0xff;
+    bigJpeg1[1] = 0xd8;
+    bigJpeg1[2] = 0xff;
+    bigJpeg1[3] = 0x01;
+    const bytes1 = encodeRemoteStreamPacket({ ...jpeg1, data: bigJpeg1 });
     const bytes2 = encodeRemoteStreamPacket(jpeg2);
 
-    // Split the first 16-byte FRS1 prefix mid-header, then send the rest + coalesced second packet.
     const combined = new Uint8Array(subscribedBytes.byteLength + bytes1.byteLength + bytes2.byteLength);
     combined.set(subscribedBytes, 0);
     combined.set(bytes1, subscribedBytes.byteLength);
     combined.set(bytes2, subscribedBytes.byteLength + bytes1.byteLength);
 
+    const p1Start = subscribedBytes.byteLength;
     controllers[0]!.enqueue(combined.subarray(0, 7));
-    controllers[0]!.enqueue(combined.subarray(7));
+    controllers[0]!.enqueue(combined.subarray(7, p1Start + 24));
+    controllers[0]!.enqueue(combined.subarray(p1Start + 24, p1Start + 1500));
+    controllers[0]!.enqueue(combined.subarray(p1Start + 1500));
 
     await vi.waitFor(() => expect(packets.length).toBeGreaterThanOrEqual(1));
     expect(packets.at(-1)).toEqual({
@@ -182,6 +191,29 @@ describe("createAppSchemeRemoteFrameSource (D1 FRS1 renderer consumer)", () => {
     });
     expect(drawCalls.length).toBeGreaterThanOrEqual(1);
     expect(closedBitmaps.length).toBe(drawCalls.length);
+
+    // Subsequent frame with identical CSS dimensions paints on canvas without redundant React packet emits.
+    const emitsBeforeSameSize = packets.length;
+    const drawsBeforeSameSize = drawCalls.length;
+    controllers[0]!.enqueue(
+      encodeRemoteStreamPacket({
+        kind: "jpeg",
+        header: {
+          channel: "browser",
+          targetId: "tab-1",
+          streamEpoch: 1,
+          seq: 3,
+          capturedAtMs: 120,
+          width: 1280,
+          height: 800,
+          cssWidth: 640,
+          cssHeight: 400,
+        },
+        data: makeJpeg(0x03),
+      }),
+    );
+    await vi.waitFor(() => expect(drawCalls.length).toBeGreaterThan(drawsBeforeSameSize));
+    expect(packets.length).toBe(emitsBeforeSameSize);
 
     // Switching tabs clears stale packet/canvas immediately and opens a fresh ticket for tab-2.
     const clearsBeforeSwitch = clearCalls.length;

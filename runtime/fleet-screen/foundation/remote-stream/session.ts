@@ -135,14 +135,14 @@ export function createRemoteStreamTargetSession(
     {
       onFrame(metrics) {
         if (disposed) return;
-        if (state.phase === "idle" || state.phase === "ended" || state.target === null) {
+        if (state.phase === "idle" || state.phase === "ended" || state.target === null || state.paused) {
           return;
         }
         lastFrame = metrics;
         emitSnapshot();
       },
       onLocalFallback(reason, codec) {
-        if (disposed) return;
+        if (disposed || state.paused) return;
         applyEvent({
           type: "local-fallback",
           reason,
@@ -150,7 +150,7 @@ export function createRemoteStreamTargetSession(
         });
       },
       onBackpressure() {
-        if (disposed || state.target === null) return;
+        if (disposed || state.target === null || state.paused) return;
         if (state.phase !== "streaming-video" && state.phase !== "awaiting-keyframe") return;
         const target = state.target;
         // Re-enter awaiting-keyframe locally (decoder remains configured for next keyframe)

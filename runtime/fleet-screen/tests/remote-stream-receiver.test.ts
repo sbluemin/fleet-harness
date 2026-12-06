@@ -351,4 +351,140 @@ describe("remote-stream receiver foundation (WebCodecs, JPEG fallback, generatio
 
     client.dispose();
   });
+
+  it("gates media, fallback, and late async decoder/bitmap callbacks while paused (protocol a771a523f) and resumes cleanly", async () => {
+    const controls: RemoteStreamViewerControlMessage[] = [];
+    let outputCb: ((frame: WebCodecsVideoFrameLike) => void) | null = null;
+    let errorCb: ((err: unknown) => void) | null = null;
+    let decoderCount = 0;
+
+    class MockVideoDecoder implements WebCodecsVideoDecoderLike {
+      state: "unconfigured" | "configured" | "closed" = "unconfigured";
+      decodeQueueSize = 0;
+      constructor(init: { output: (frame: WebCodecsVideoFrameLike) => void; error: (err: unknown) => void }) {
+        outputCb = init.output;
+        errorCb = init.error;
+        decoderCount += 1;
+      }
+      static async isConfigSupported() {
+        return { supported: true };
+      }
+      configure() {
+        this.state = "configured";
+      }
+      decode() {}
+      reset() {
+        this.state = "unconfigured";
+      }
+      close() {
+        this.state = "closed";
+      }
+    }
+    class MockEncodedVideoChunk {
+      constructor(readonly init: unknown) {}
+    }
+
+    let resolvePausedBitmap!: (bitmap: ImageBitmapLike) => void;
+    const createImageBitmapMock = vi.fn(
+      () => new Promise<ImageBitmapLike>((resolve) => { resolvePausedBitmap = resolve; }),
+    );
+
+    const { canvas, drawn, cleared } = createMockCanvas();
+    const session = createRemoteStreamTargetSession({
+      capabilities: { codecs: ["h264"], jpeg: true },
+      sendControl: (msg) => controls.push(msg),
+      rendererDeps: {
+        VideoDecoderCtor: MockVideoDecoder,
+        EncodedVideoChunkCtor: MockEncodedVideoChunk,
+        createImageBitmap: createImageBitmapMock,
+      },
+    });
+    session.attachCanvas(canvas);
+    session.subscribeTarget({ channel: "computer-use", targetId: "win-1" });
+    session.handlePacket({
+      kind: "control",
+      message: { type: "subscribed", channel: "computer-use", targetId: "win-1", streamEpoch: 1, mode: "h264", quality: "balanced" },
+    });
+    session.handlePacket({
+      kind: "decoder-config",
+      header: { channel: "computer-use", targetId: "win-1", streamEpoch: 1, codec: "h264", codecString: "avc1.42001f", codedWidth: 640, codedHeight: 360 },
+      description: new Uint8Array([1, 2]),
+    });
+    session.handlePacket({
+      kind: "video-chunk",
+      header: { channel: "computer-use", targetId: "win-1", streamEpoch: 1, seq: 1, codec: "h264", chunkType: "key", timestampUs: 1_000, capturedAtMs: 100, width: 640, height: 360 },
+      data: new Uint8Array([1, 2, 3]),
+    });
+    await vi.waitFor(() => expect(decoderCount).toBe(1));
+    const prePauseOutput = outputCb!;
+    const prePauseError = errorCb!;
+
+    // Paint initial frame, then start a pending JPEG decode right before pause.
+    prePauseOutput({ codedWidth: 640, codedHeight: 360, timestamp: 1_000, close: vi.fn() });
+    expect(drawn).toHaveLength(1);
+
+    session.handlePacket({
+      kind: "jpeg",
+      header: { channel: "computer-use", targetId: "win-1", streamEpoch: 1, seq: 2, capturedAtMs: 120, width: 640, height: 360 },
+      data: makeJpeg(0x21),
+    });
+    await vi.waitFor(() => expect(createImageBitmapMock).toHaveBeenCalledTimes(1));
+
+    // Pause arrives: clears surface, bumps renderGeneration, ignores late callbacks & new packets.
+    const clearsBeforePause = cleared.length;
+    const controlsBeforePause = controls.length;
+    session.handlePacket({
+      kind: "control",
+      message: { type: "stream-state", channel: "computer-use", targetId: "win-1", streamEpoch: 1, mode: "h264", status: "paused" },
+    });
+    expect(cleared.length).toBeGreaterThan(clearsBeforePause);
+    expect(session.getSnapshot().hasFrame).toBe(false);
+
+    // Late VideoFrame output, late VideoDecoder error, and late ImageBitmap resolution MUST NOT paint or send fallback.
+    const lateVideoClose = vi.fn();
+    prePauseOutput({ codedWidth: 640, codedHeight: 360, timestamp: 2_000, close: lateVideoClose });
+    prePauseError(new Error("late_decoder_err"));
+    const lateBitmapClose = vi.fn();
+    resolvePausedBitmap({ width: 640, height: 360, close: lateBitmapClose });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(lateVideoClose).toHaveBeenCalledTimes(1);
+    expect(lateBitmapClose).toHaveBeenCalledTimes(1);
+    expect(drawn).toHaveLength(1);
+    expect(controls.length).toBe(controlsBeforePause);
+
+    // New JPEG and decoder-config arriving while paused are gated by protocol a771a523f.
+    session.handlePacket({
+      kind: "jpeg",
+      header: { channel: "computer-use", targetId: "win-1", streamEpoch: 1, seq: 3, capturedAtMs: 150, width: 640, height: 360 },
+      data: makeJpeg(0x22),
+    });
+    expect(createImageBitmapMock).toHaveBeenCalledTimes(1);
+    expect(session.getSnapshot().hasFrame).toBe(false);
+
+    // Resume via stream-state live -> accepts fresh config + keyframe and paints again.
+    session.handlePacket({
+      kind: "control",
+      message: { type: "stream-state", channel: "computer-use", targetId: "win-1", streamEpoch: 2, mode: "h264", status: "live" },
+    });
+    session.handlePacket({
+      kind: "decoder-config",
+      header: { channel: "computer-use", targetId: "win-1", streamEpoch: 2, codec: "h264", codecString: "avc1.42001f", codedWidth: 640, codedHeight: 360 },
+      description: new Uint8Array([1, 2]),
+    });
+    session.handlePacket({
+      kind: "video-chunk",
+      header: { channel: "computer-use", targetId: "win-1", streamEpoch: 2, seq: 1, codec: "h264", chunkType: "key", timestampUs: 3_000, capturedAtMs: 200, width: 640, height: 360 },
+      data: new Uint8Array([4, 5, 6]),
+    });
+    await vi.waitFor(() => expect(decoderCount).toBe(2));
+    const resumedFrameClose = vi.fn();
+    outputCb!({ codedWidth: 640, codedHeight: 360, timestamp: 3_000, close: resumedFrameClose });
+    expect(drawn).toHaveLength(2);
+    expect(resumedFrameClose).toHaveBeenCalledTimes(1);
+    expect(session.getSnapshot().hasFrame).toBe(true);
+
+    session.dispose();
+  });
 });

@@ -999,8 +999,9 @@ function ComputerScreenShareCard({
     const timer = setInterval(() => setNow(Date.now()), 500);
     return () => clearInterval(timer);
   }, [remoteLive]);
-  // 첫 장 전이면 기다리기 시작한 때부터, 이후엔 마지막 새 이미지부터 센다.
-  const remoteSince = remote ? remote.lastFrameAt ?? remote.waitingSince : null;
+  // 첫 장 전이면 기다리기 시작한 때부터, 이후엔 마지막 새 프레임부터 센다(정상 재생 중 React 재렌더 없이 최신 시각 읽기).
+  const remoteLastFrameAt = remote ? (remote.getLastFrameAt ? remote.getLastFrameAt() : remote.lastFrameAt) : null;
+  const remoteSince = remote ? remoteLastFrameAt ?? remote.waitingSince : null;
   const staleSeconds = remoteLive && !minimizedStill && remoteSince !== null && now - remoteSince > REMOTE_PREVIEW_STALE_MS ? Math.floor((now - remoteSince) / 1000) : null;
   const stale = staleSeconds !== null;
   /** 스크린리더에는 지연이 시작될 때 한 번만 알린다. 초수는 매초 읽히지 않는다. */
@@ -1162,7 +1163,10 @@ function ComputerScreenShareCard({
           onSnapshot={(snapshot) => {
             const last = snapshot.lastFrame;
             if (last && last.width > 0 && last.height > 0) {
-              setRemoteRatio(last.width / last.height);
+              const nextRatio = last.width / last.height;
+              setRemoteRatio((previous) => (
+                previous !== null && Math.abs(previous - nextRatio) < 0.001 ? previous : nextRatio
+              ));
             }
           }}
         />

@@ -1105,7 +1105,9 @@ it("useRemoteCaptures isolates per-target WS sessions, minimized/revocation/end 
   });
 
   let latest: ReturnType<typeof useRemoteCaptures> = [];
+  let probeRenders = 0;
   function Probe({ canFetch = true }: { readonly canFetch?: boolean }) {
+    probeRenders += 1;
     latest = useRemoteCaptures(boundServer, "srv-home", canFetch);
     return null;
   }
@@ -1141,6 +1143,23 @@ it("useRemoteCaptures isolates per-target WS sessions, minimized/revocation/end 
   await flush();
   expect(latest.find((c) => c.target.id === "target-a")?.remote?.hasFrame).toBe(true);
   expect(latest.find((c) => c.target.id === "target-b")?.remote?.hasFrame).toBe(true);
+
+  // 정상 연속 프레임은 캔버스만 갱신하고 captures React 상태를 매 seq마다 교체하지 않는다.
+  const rendersAfterFirstFrames = probeRenders;
+  const firstFrameAtA = latest.find((c) => c.target.id === "target-a")?.remote?.getLastFrameAt?.() ?? null;
+  await flush(100);
+  await act(async () => {
+    sock.pushJpeg("target-a");
+    sock.pushJpeg("target-b");
+  });
+  await flush(100);
+  await act(async () => {
+    sock.pushJpeg("target-a");
+  });
+  await flush();
+  expect(probeRenders).toBe(rendersAfterFirstFrames);
+  const nextFrameAtA = latest.find((c) => c.target.id === "target-a")?.remote?.getLastFrameAt?.() ?? null;
+  expect(nextFrameAtA).toBeGreaterThan(firstFrameAtA ?? 0);
 
   // 2. target-a가 최소화되어도 target-b의 세션과 화면은 유지된다.
   await act(async () => {

@@ -28,6 +28,8 @@ export type RemoteFrame = {
   readonly session: RemoteStreamTargetSession | null;
   readonly hasFrame: boolean;
   readonly lastFrameAt: number | null;
+  /** Mutable timestamp reader so steady canvas frames never trigger per-frame React state updates. */
+  readonly getLastFrameAt?: () => number | null;
   readonly waitingSince: number;
   readonly off: boolean;
 };

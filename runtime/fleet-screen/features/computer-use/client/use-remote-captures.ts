@@ -5,6 +5,7 @@ import { subscribeConsoleChannel } from "../../../core/client/src/integration/ob
 import { requestServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import {
+  REMOTE_PREVIEW_STALE_MS,
   REMOTE_PREVIEW_STATE_EVENT,
   REMOTE_PREVIEW_STATE_PATH,
   readRemotePreviewState,
@@ -100,6 +101,7 @@ export function useRemoteCaptures(
             session: entry.session,
             hasFrame: entry.hasFrame,
             lastFrameAt: entry.lastFrameAt,
+            getLastFrameAt: () => entry.lastFrameAt,
             waitingSince: entry.waitingSince,
             off: !sending,
           },
@@ -115,21 +117,30 @@ export function useRemoteCaptures(
       entry.session = session;
       entry.unsubscribeSession = session.subscribe((snapshot) => {
         if (disposed || entries.get(targetId) !== entry || entry.session !== session) return;
-        let changed = false;
+        let shouldPublish = false;
         if (snapshot.lastFrame !== null) {
           const { streamEpoch, seq, renderedAtMs } = snapshot.lastFrame;
           if (!entry.hasFrame || streamEpoch !== entry.lastFrameEpoch || seq !== entry.lastFrameSeq) {
+            const wasEmpty = !entry.hasFrame;
+            const prevFrameAt = entry.lastFrameAt;
+            const wasStale = prevFrameAt !== null && renderedAtMs - prevFrameAt > REMOTE_PREVIEW_STALE_MS;
             entry.hasFrame = true;
             entry.lastFrameEpoch = streamEpoch;
             entry.lastFrameSeq = seq;
             entry.lastFrameAt = renderedAtMs;
-            changed = true;
+            // 정상 연속 프레임은 캔버스만 갱신하고 React 상태 교체는 최초 프레임·stale 복구 전이 때만 수행한다.
+            if (wasEmpty || wasStale) {
+              shouldPublish = true;
+            }
           }
         } else if (entry.hasFrame) {
           entry.hasFrame = false;
-          changed = true;
+          entry.lastFrameAt = null;
+          entry.lastFrameEpoch = -1;
+          entry.lastFrameSeq = 0;
+          shouldPublish = true;
         }
-        if (changed) publish();
+        if (shouldPublish) publish();
       });
     };
 

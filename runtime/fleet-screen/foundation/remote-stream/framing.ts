@@ -2,6 +2,12 @@
  * Incremental 16-byte `FRS1` binary packet splitter for byte-stream transports
  * (e.g. Desktop D1 local app-scheme `ReadableStream` carrying multiplexed/chunked `FRS1` frames).
  *
+ * Linear O(N) buffering:
+ * - Complete packets within a single read chunk are decoded zero-copy via `subarray`.
+ * - Split 16-byte prefixes accumulate in a fixed 16-byte scratch array.
+ * - Fragmented packets allocate one exact-sized `Uint8Array(packetLength)` once the prefix is
+ *   validated and fill it linearly by offset across reads (zero quadratic re-copying).
+ *
  * Leaf module under `runtime/fleet-screen/foundation/remote-stream/`:
  * imports ONLY `@fleet-console/protocol/foundation/remote-stream/{contract,wire}`.
  */
@@ -41,7 +47,7 @@ export class RemoteStreamFramingError extends Error {
 
 /**
  * Create an incremental byte-stream feeder that restores individual `FRS1` packets from arbitrary
- * byte chunks (split or coalesced) and validates every packet with `decodeRemoteStreamPacket`.
+ * byte chunks (split or coalesced) in linear time and validates every packet with `decodeRemoteStreamPacket`.
  */
 export function createRemoteStreamPacketSplitter(
   onPacket: (packet: RemoteStreamPacket) => void,
@@ -54,82 +60,122 @@ export function createRemoteStreamPacketSplitter(
     REMOTE_STREAM_MAX_PACKET_BYTES,
   );
 
-  let buffer: Uint8Array = new Uint8Array(0);
+  const prefix = new Uint8Array(REMOTE_STREAM_ENVELOPE_HEADER_BYTES);
+  let prefixFilled = 0;
+  let packetBuf: Uint8Array | null = null;
+  let packetFilled = 0;
+
+  const reset = (): void => {
+    prefixFilled = 0;
+    packetBuf = null;
+    packetFilled = 0;
+  };
+
+  const parsePacketLength = (bytes: Uint8Array, offset: number): number => {
+    if (
+      bytes[offset] !== MAGIC_0
+      || bytes[offset + 1] !== MAGIC_1
+      || bytes[offset + 2] !== MAGIC_2
+      || bytes[offset + 3] !== MAGIC_3
+    ) {
+      reset();
+      throw new RemoteStreamFramingError("invalid_magic");
+    }
+    if (bytes[offset + 4] !== REMOTE_STREAM_PROTOCOL_VERSION) {
+      reset();
+      throw new RemoteStreamFramingError("unsupported_version");
+    }
+
+    const view = new DataView(bytes.buffer, bytes.byteOffset + offset, REMOTE_STREAM_ENVELOPE_HEADER_BYTES);
+    const headerLength = view.getUint32(8, false);
+    const payloadLength = view.getUint32(12, false);
+
+    if (headerLength < 2 || headerLength > maxHeaderBytes) {
+      reset();
+      throw new RemoteStreamFramingError("header_too_large");
+    }
+    if (payloadLength > maxMediaPayloadBytes) {
+      reset();
+      throw new RemoteStreamFramingError("payload_too_large");
+    }
+
+    const packetLength = REMOTE_STREAM_ENVELOPE_HEADER_BYTES + headerLength + payloadLength;
+    if (packetLength > maxPacketBytes) {
+      reset();
+      throw new RemoteStreamFramingError("payload_too_large");
+    }
+    return packetLength;
+  };
+
+  const emitPacket = (slice: Uint8Array): void => {
+    const decoded = decodeRemoteStreamPacket(slice, options);
+    if (!decoded.ok) {
+      reset();
+      throw new RemoteStreamFramingError(decoded.error);
+    }
+    onPacket(decoded.packet);
+  };
 
   return (chunk: Uint8Array): void => {
-    if (chunk.byteLength === 0) return;
-
-    if (buffer.byteLength === 0) {
-      buffer = chunk;
-    } else {
-      const merged = new Uint8Array(buffer.byteLength + chunk.byteLength);
-      merged.set(buffer, 0);
-      merged.set(chunk, buffer.byteLength);
-      buffer = merged;
-    }
-
     let offset = 0;
-    while (buffer.byteLength - offset >= REMOTE_STREAM_ENVELOPE_HEADER_BYTES) {
-      if (
-        buffer[offset] !== MAGIC_0
-        || buffer[offset + 1] !== MAGIC_1
-        || buffer[offset + 2] !== MAGIC_2
-        || buffer[offset + 3] !== MAGIC_3
-      ) {
-        buffer = new Uint8Array(0);
-        throw new RemoteStreamFramingError("invalid_magic");
-      }
-      if (buffer[offset + 4] !== REMOTE_STREAM_PROTOCOL_VERSION) {
-        buffer = new Uint8Array(0);
-        throw new RemoteStreamFramingError("unsupported_version");
+    const total = chunk.byteLength;
+
+    while (offset < total) {
+      // 1. Continue filling an already-allocated fragmented packet linearly.
+      if (packetBuf !== null) {
+        const take = Math.min(packetBuf.byteLength - packetFilled, total - offset);
+        packetBuf.set(chunk.subarray(offset, offset + take), packetFilled);
+        packetFilled += take;
+        offset += take;
+        if (packetFilled === packetBuf.byteLength) {
+          const completed = packetBuf;
+          packetBuf = null;
+          packetFilled = 0;
+          emitPacket(completed);
+        }
+        continue;
       }
 
-      const view = new DataView(buffer.buffer, buffer.byteOffset + offset, REMOTE_STREAM_ENVELOPE_HEADER_BYTES);
-      const headerLength = view.getUint32(8, false);
-      const payloadLength = view.getUint32(12, false);
-
-      if (headerLength < 2 || headerLength > maxHeaderBytes) {
-        buffer = new Uint8Array(0);
-        throw new RemoteStreamFramingError("header_too_large");
-      }
-      if (payloadLength > maxMediaPayloadBytes) {
-        buffer = new Uint8Array(0);
-        throw new RemoteStreamFramingError("payload_too_large");
-      }
-
-      const packetLength = REMOTE_STREAM_ENVELOPE_HEADER_BYTES + headerLength + payloadLength;
-      if (packetLength > maxPacketBytes) {
-        buffer = new Uint8Array(0);
-        throw new RemoteStreamFramingError("payload_too_large");
-      }
-
-      if (buffer.byteLength - offset < packetLength) {
-        break;
+      // 2. Fast path: at packet boundary with a full 16-byte prefix available in this chunk.
+      if (prefixFilled === 0 && total - offset >= REMOTE_STREAM_ENVELOPE_HEADER_BYTES) {
+        const packetLength = parsePacketLength(chunk, offset);
+        if (total - offset >= packetLength) {
+          // Complete packet fits inside this chunk -> zero-copy decode.
+          const slice = chunk.subarray(offset, offset + packetLength);
+          offset += packetLength;
+          emitPacket(slice);
+        } else {
+          // Packet spans subsequent chunks -> allocate once at exact validated length.
+          const nextBuf = new Uint8Array(packetLength);
+          const remaining = total - offset;
+          nextBuf.set(chunk.subarray(offset, total), 0);
+          packetBuf = nextBuf;
+          packetFilled = remaining;
+          offset = total;
+        }
+        continue;
       }
 
-      const packetSlice = buffer.subarray(offset, offset + packetLength);
-      const decoded = decodeRemoteStreamPacket(packetSlice, options);
-      offset += packetLength;
-      if (!decoded.ok) {
-        buffer = new Uint8Array(0);
-        throw new RemoteStreamFramingError(decoded.error);
-      }
-      onPacket(decoded.packet);
-    }
+      // 3. Accumulate a split 16-byte prefix into the fixed scratch buffer.
+      const takePrefix = Math.min(REMOTE_STREAM_ENVELOPE_HEADER_BYTES - prefixFilled, total - offset);
+      prefix.set(chunk.subarray(offset, offset + takePrefix), prefixFilled);
+      prefixFilled += takePrefix;
+      offset += takePrefix;
 
-    if (offset > 0) {
-      if (offset >= buffer.byteLength) {
-        buffer = new Uint8Array(0);
-      } else {
-        const remaining = new Uint8Array(buffer.byteLength - offset);
-        remaining.set(buffer.subarray(offset));
-        buffer = remaining;
+      if (prefixFilled === REMOTE_STREAM_ENVELOPE_HEADER_BYTES) {
+        const packetLength = parsePacketLength(prefix, 0);
+        const nextBuf = new Uint8Array(packetLength);
+        nextBuf.set(prefix, 0);
+        prefixFilled = 0;
+        packetBuf = nextBuf;
+        packetFilled = REMOTE_STREAM_ENVELOPE_HEADER_BYTES;
+        if (packetFilled === packetLength) {
+          const completed = packetBuf;
+          packetBuf = null;
+          packetFilled = 0;
+          emitPacket(completed);
+        }
       }
-    } else if (buffer === chunk) {
-      // Detach from caller's reusable chunk buffer when carrying trailing bytes across reads.
-      const copy = new Uint8Array(chunk.byteLength);
-      copy.set(chunk);
-      buffer = copy;
     }
   };
 }

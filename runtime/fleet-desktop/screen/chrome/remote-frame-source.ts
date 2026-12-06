@@ -162,8 +162,8 @@ export function createAppSchemeRemoteFrameSource(
     }
   };
 
-  let lastEmittedEpoch = -1;
-  let lastEmittedSeq = 0;
+  let lastEmittedCssWidth = 0;
+  let lastEmittedCssHeight = 0;
 
   const unsubscribeSession = session.subscribe((snapshot) => {
     if (disposed) return;
@@ -177,26 +177,26 @@ export function createAppSchemeRemoteFrameSource(
 
     if (matchesCurrent) {
       const frame = snapshot.lastFrame!;
+      const cssWidth = frame.cssWidth ?? frame.width;
+      const cssHeight = frame.cssHeight ?? frame.height;
       if (
         currentPacket !== null
         && currentPacket.tabId === tabId
-        && frame.streamEpoch === lastEmittedEpoch
-        && frame.seq === lastEmittedSeq
+        && cssWidth === lastEmittedCssWidth
+        && cssHeight === lastEmittedCssHeight
       ) {
         return;
       }
-      lastEmittedEpoch = frame.streamEpoch;
-      lastEmittedSeq = frame.seq;
-      const cssWidth = frame.cssWidth ?? frame.width;
-      const cssHeight = frame.cssHeight ?? frame.height;
+      lastEmittedCssWidth = cssWidth;
+      lastEmittedCssHeight = cssHeight;
       emit({
         tabId,
         src: null,
         meta: cssWidth > 0 && cssHeight > 0 ? { cssWidth, cssHeight } : null,
       });
     } else if (currentPacket !== null) {
-      lastEmittedEpoch = -1;
-      lastEmittedSeq = 0;
+      lastEmittedCssWidth = 0;
+      lastEmittedCssHeight = 0;
       emit(null);
     }
   });
@@ -214,8 +214,8 @@ export function createAppSchemeRemoteFrameSource(
     activeController = null;
     prev?.abort();
     if (clearPacket) {
-      lastEmittedEpoch = -1;
-      lastEmittedSeq = 0;
+      lastEmittedCssWidth = 0;
+      lastEmittedCssHeight = 0;
       if (currentPacket !== null) emit(null);
     }
   };
