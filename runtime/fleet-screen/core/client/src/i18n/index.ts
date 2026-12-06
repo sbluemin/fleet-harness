@@ -42,6 +42,13 @@ export function setDeviceLocale(
   storage.device.set(LOCALE_STORAGE_KEY, locale);
 }
 
+/** 기기 표시 언어 고정을 해제해 서버 설정·시스템 언어 해석으로 되돌린다. */
+export function clearDeviceLocale(
+  storage: ScreenStorage = getScreenStorage(),
+): void {
+  storage.device.set(LOCALE_STORAGE_KEY, null);
+}
+
 function subscribeDeviceLocale(listener: () => void): () => void {
   return getScreenStorage().device.subscribe(LOCALE_STORAGE_KEY, listener);
 }

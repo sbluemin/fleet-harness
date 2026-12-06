@@ -244,6 +244,15 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     }),
     "companion.gatherToEdge": () => ({ ok: true }),
     "companion.resetPositions": () => ({ ok: true }),
+    "companion.setPreferences": () => ({
+      enabled: false,
+      overlayVisible: false,
+      mainWindowVisible: true,
+      homeConnectionId: null,
+      chatOpen: false,
+      selectedCommodoreId: null,
+    }),
+    "companion.openAttentionQueue": () => ({ ok: true }),
   };
 }
 

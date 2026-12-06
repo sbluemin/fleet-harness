@@ -3,11 +3,14 @@ import {
   type CompanionAppearanceInvalidationKind,
   type WorldCommodoreGifts,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import type {
-  CompanionAnchorPoint,
-  CompanionConnectionDescriptor,
-  CompanionSavedActorPosition,
-  CompanionWorkArea,
+import {
+  DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
+  type CompanionAnchorPoint,
+  type CompanionBehaviorPreferences,
+  type CompanionChatOpenMode,
+  type CompanionConnectionDescriptor,
+  type CompanionSavedActorPosition,
+  type CompanionWorkArea,
 } from "@fleet-console/screen/companion";
 
 import type {
@@ -28,6 +31,7 @@ export interface HarnessSelectionRecord {
   readonly anchor: { readonly x: number; readonly y: number };
   readonly nearbyAnchors?: readonly CompanionAnchorPoint[] | undefined;
   readonly openAsk?: boolean | undefined;
+  readonly openMode?: CompanionChatOpenMode | undefined;
   readonly at: number;
 }
 
@@ -46,6 +50,8 @@ export interface HarnessBridgeSnapshot {
   readonly lastExternalPointer: CompanionPointerChangedPayload | null;
   readonly commodoreGifts: WorldCommodoreGifts;
   readonly actorPositions: Readonly<Record<string, CompanionSavedActorPosition>>;
+  readonly preferences: CompanionBehaviorPreferences;
+  readonly attentionQueueOpenCount: number;
 }
 
 export interface HarnessBridgeOptions {
@@ -103,6 +109,7 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
   const appearanceInvalidated = createTopic<{ readonly kind: CompanionAppearanceInvalidationKind }>();
   const pointerChanged = createTopic<CompanionPointerChangedPayload>();
   const layoutCommand = createTopic<CompanionLayoutCommandPayload>();
+  const preferencesChanged = createTopic<{ readonly preferences: CompanionBehaviorPreferences }>();
 
   const snapshotListeners = new Set<(snapshot: HarnessBridgeSnapshot) => void>();
 
@@ -113,6 +120,8 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
   let lastExternalPointer: CompanionPointerChangedPayload | null = null;
   let commodoreGifts: WorldCommodoreGifts = {};
   let actorPositions: Readonly<Record<string, CompanionSavedActorPosition>> = {};
+  let preferences: CompanionBehaviorPreferences = { ...DEFAULT_COMPANION_BEHAVIOR_PREFERENCES };
+  let attentionQueueOpenCount = 0;
 
   const getSnapshot = (): HarnessBridgeSnapshot => ({
     selectionRequests: [...selectionRequests],
@@ -125,6 +134,8 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
     lastExternalPointer,
     commodoreGifts,
     actorPositions,
+    preferences,
+    attentionQueueOpenCount,
   });
 
   const notifySnapshot = (): void => {
@@ -148,6 +159,7 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
     selectedCommodoreId: null,
     overlayVisible: true,
     commodoreGifts,
+    preferences,
   };
 
   const emitChatTargetChanged = (payload: CompanionChatTargetChangedPayload): void => {
@@ -197,6 +209,7 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
           },
           nearbyAnchors: args.nearbyAnchors,
           openAsk: args.openAsk,
+          openMode: args.openMode,
           at: Date.now(),
         };
         selectionRequests = [...selectionRequests, record];
@@ -220,6 +233,7 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
             xRatio: args.xRatio,
             yRatio: args.yRatio,
             snappedEdge: args.snappedEdge,
+            ...(args.pinned !== undefined ? { pinned: args.pinned } : {}),
           },
         };
         notifySnapshot();
@@ -235,6 +249,17 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
         layoutCommand.emit({ command: "reset-positions" });
         return { ok: true };
       },
+      async setPreferences(patch) {
+        preferences = { ...preferences, ...patch };
+        preferencesChanged.emit({ preferences });
+        notifySnapshot();
+        return { ok: true, preferences };
+      },
+      async openAttentionQueue() {
+        attentionQueueOpenCount += 1;
+        notifySnapshot();
+        return { ok: true };
+      },
     },
     on: {
       companionStateChanged: stateChanged.subscribe,
@@ -246,6 +271,7 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
       companionAppearanceInvalidated: appearanceInvalidated.subscribe,
       companionPointerChanged: pointerChanged.subscribe,
       companionLayoutCommand: layoutCommand.subscribe,
+      companionPreferencesChanged: preferencesChanged.subscribe,
     },
   };
 
@@ -301,7 +327,10 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
       lastExternalPointer = null;
       commodoreGifts = {};
       actorPositions = {};
+      preferences = { ...DEFAULT_COMPANION_BEHAVIOR_PREFERENCES };
+      attentionQueueOpenCount = 0;
       commodoreGiftsChanged.emit({ commodoreGifts: {} });
+      preferencesChanged.emit({ preferences });
       notifySnapshot();
     },
   };

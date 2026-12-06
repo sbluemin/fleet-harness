@@ -1437,6 +1437,594 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     expect(onOpenMainWindow).not.toHaveBeenCalled();
   });
 
+  it("supports Phase 4 background Remote/WSL SSE, searchable switcher with type badges, openMode routing, and F1 Attention Queue auto-advance", async () => {
+    const answeredApprovals: Array<Record<string, unknown>> = [];
+    const answeredRemoteAsks: Array<Record<string, unknown>> = [];
+    const onOpenAttentionQueue = vi.fn();
+
+    const homeConn = createFakeServerConnection({
+      id: "home",
+      kind: "home",
+      label: "macOS local",
+      status: "open",
+      access: "full",
+      onRequest: async (path, init) => {
+        const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+        if (path === "/api/v1/commodore/list") {
+          return jsonResponse({
+            commodores: [
+              {
+                commodoreId: COMMODORE_A,
+                label: "Alpha",
+                alias: "Alpha Home",
+                theaters: [{ theaterId: THEATER_A, label: "Alpha Theater", status: "available" }],
+              },
+            ],
+          });
+        }
+        if (path === "/api/v1/commodore/state") {
+          return jsonResponse(makeCommodoreView(COMMODORE_A, "Alpha Home", THEATER_A));
+        }
+        if (path === "/api/v1/commodore/transcript") {
+          return jsonResponse({ entries: [], hasMore: false, clearedThrough: 0 });
+        }
+        if (path === "/api/v1/commodore/cli-status") return jsonResponse({ status: "ready" });
+        if (path === "/api/v1/objectives/state") return jsonResponse({ objectives: [], launch: { available: true } });
+        if (path === "/api/v1/approvals/list") {
+          return jsonResponse({
+            requests: answeredApprovals.length > 0
+              ? []
+              : [
+                  {
+                    id: "appr-home-1",
+                    type: "computer.use",
+                    status: "pending",
+                    createdAt: 1_700_000_010_000,
+                    payload: { summary: "Approve home tool", targetId: COMMODORE_A },
+                  },
+                ],
+          });
+        }
+        if (path === "/api/v1/approvals/answer") {
+          answeredApprovals.push(body);
+          return jsonResponse({ ok: true });
+        }
+        return jsonResponse({ error: "not_found" }, 404);
+      },
+    });
+
+    const remoteAsk: CommodoreAsk = {
+      id: "ask-remote-live",
+      at: 1_700_000_020_000,
+      reason: "Remote deployment",
+      objectiveId: null,
+      questions: [
+        {
+          id: "q-rem",
+          text: "Ship remote build?",
+          options: [{ id: "ship", label: "Ship now" }],
+          multiSelect: false,
+        },
+        {
+          id: "q-rem-note",
+          text: "Release note?",
+          options: [],
+          multiSelect: false,
+        },
+      ],
+    };
+    const remoteProposalObj: Objective = {
+      commodoreId: COMMODORE_B,
+      id: "obj-remote-live",
+      theaterId: THEATER_B,
+      title: "Remote Canary Gate",
+      createdAt: 1_700_000_021_000,
+      commander: { sessionName: null, started: false },
+      note: "",
+      attachments: [],
+      results: [],
+      planning: true,
+      criteriaOpen: true,
+      stoppedAt: null,
+      dueDate: null,
+      today: false,
+      addedBy: null,
+      requestSource: null,
+      done: null,
+      awaitingHandoff: false,
+      awaitingReview: false,
+      handoff: null,
+      extensions: [],
+      extensionActive: false,
+      criteria: [],
+      criteriaProposals: [{ id: "cp-rem-1", kind: "add", text: "Pass remote canary checks" }],
+      members: [],
+      missions: [],
+      followups: [],
+      followupBatches: [],
+      followupHistory: null,
+      origin: null,
+      consultations: [],
+      decisions: [],
+      personHolds: [],
+      commenced: false,
+      removed: null,
+      merged: [],
+    };
+    let remoteHasAsk = false;
+    let remoteHasProposal = false;
+
+    const remoteConn = createFakeServerConnection({
+      id: "remote-lab",
+      kind: "remote",
+      label: "Sub Remote Console Lab",
+      status: "open",
+      access: "full",
+      onRequest: async (path, init) => {
+        const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+        if (path === "/api/v1/commodore/list") {
+          return jsonResponse({
+            commodores: [
+              {
+                commodoreId: COMMODORE_B,
+                label: "Beta",
+                alias: "Beta Remote",
+                theaters: [{ theaterId: THEATER_B, label: "Beta Theater", status: "available" }],
+              },
+            ],
+          });
+        }
+        if (path === "/api/v1/commodore/state") {
+          return jsonResponse(
+            makeCommodoreView(COMMODORE_B, "Beta Remote", THEATER_B, remoteHasAsk ? [remoteAsk] : []),
+          );
+        }
+        if (path === "/api/v1/commodore/transcript") return jsonResponse({ entries: [], hasMore: false, clearedThrough: 0 });
+        if (path === "/api/v1/commodore/cli-status") return jsonResponse({ status: "ready" });
+        if (path === "/api/v1/commodore/ask/answer") {
+          answeredRemoteAsks.push(body);
+          remoteHasAsk = false;
+          return jsonResponse(makeCommodoreView(COMMODORE_B, "Beta Remote", THEATER_B, []));
+        }
+        if (path === "/api/v1/objectives/state") {
+          return jsonResponse({
+            objectives: remoteHasProposal ? [remoteProposalObj] : [],
+            launch: { available: true },
+          });
+        }
+        if (path === "/api/v1/objectives/finished") return jsonResponse({ objectives: [] });
+        if (path === "/api/v1/approvals/list") return jsonResponse({ requests: [] });
+        return jsonResponse({ error: "not_found" }, 404);
+      },
+    });
+
+    const bundle = createFakeScreenSlots({
+      connections: [homeConn, remoteConn],
+      home: homeConn,
+      preferred: "home",
+      layout: "wide",
+    });
+
+    act(() => {
+      handle = mountCompanionChat(root, bundle.slots, {
+        initialTarget: {
+          open: true,
+          commodoreId: COMMODORE_B,
+          connectionId: "remote-lab",
+        },
+        initialLocale: "en",
+        connectionMetaById: {
+          home: { kind: "home", label: "macOS local" },
+          "remote-lab": { kind: "remote", label: "Sub Remote Console Lab" },
+        },
+        onClose: () => undefined,
+        onOpenAttentionQueue,
+      });
+    });
+    await flushUi(120);
+
+    // Switch back to Home after Remote was visited once (cached readCommodore/readBoard snapshots remain on remote-lab).
+    act(() => {
+      handle?.setTarget({
+        open: true,
+        commodoreId: COMMODORE_A,
+        connectionId: "home",
+        openMode: "approvals",
+      });
+    });
+    await flushUi(120);
+
+    // D2: Inactive Remote server receives live SSE commodore ask + objective proposal events while Home is active.
+    remoteHasAsk = true;
+    remoteHasProposal = true;
+    act(() => {
+      remoteConn.emitEvent(
+        "/api/v1/objectives/events",
+        "commodore",
+        JSON.stringify({
+          op: "state",
+          commodoreId: COMMODORE_B,
+          view: makeCommodoreView(COMMODORE_B, "Beta Remote", THEATER_B, [remoteAsk]),
+        }),
+      );
+      remoteConn.emitEvent(
+        "/api/v1/objectives/events",
+        "objectives:objective",
+        JSON.stringify({ objective: remoteProposalObj }),
+      );
+    });
+    await flushUi(80);
+
+    // Header queue counter reflects Home approval + Remote live ask + Remote live objective proposal (3 pending).
+    expect(remoteConn.openStreams.has("/api/v1/objectives/events")).toBe(true);
+    const queueBtn = root.querySelector<HTMLButtonElement>('[data-companion-queue-toggle="true"]');
+    expect(queueBtn?.getAttribute("data-queue-count")).toBe("3");
+
+    // D2: Switcher search filters by server label and displays ask + objective badges + full server tooltip.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    await flushUi(30);
+    const searchInput = root.querySelector<HTMLInputElement>('[data-companion-switcher-search="true"]');
+    expect(searchInput).not.toBeNull();
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(searchInput, "Sub Remote");
+      searchInput?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await flushUi(30);
+    const filteredItems = root.querySelectorAll('[data-companion-switcher-item]');
+    expect(filteredItems).toHaveLength(1);
+    expect(filteredItems[0]?.getAttribute("data-companion-switcher-item")).toBe(COMMODORE_B);
+    expect(filteredItems[0]?.querySelector('[data-badge-kind="ask"]')?.textContent).toBe("? 1");
+    expect(filteredItems[0]?.querySelector('[data-badge-kind="objective"]')?.textContent).toBe("! 1");
+    expect(filteredItems[0]?.querySelector('[data-companion-server-badge="switcher"]')?.getAttribute("title")).toBe("Sub Remote Console Lab");
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    await flushUi(20);
+
+    // Resolving the remote objective elsewhere via background SSE removes it even with cached readBoard present.
+    remoteHasProposal = false;
+    act(() => {
+      remoteConn.emitEvent(
+        "/api/v1/objectives/events",
+        "objectives:objective",
+        JSON.stringify({ objective: { ...remoteProposalObj, criteriaProposals: [], done: { at: Date.now() } } }),
+      );
+    });
+    await flushUi(60);
+    expect(queueBtn?.getAttribute("data-queue-count")).toBe("2");
+
+    // D1: openMode === "objectives" immediately opens objective drawer.
+    act(() => {
+      handle?.setTarget({
+        open: true,
+        commodoreId: COMMODORE_A,
+        connectionId: "home",
+        openMode: "objectives",
+      });
+    });
+    await flushUi(40);
+    expect(root.querySelector('[data-companion-objective-drawer="true"]')).not.toBeNull();
+
+    // F1: Alt+Shift+A opens Attention Queue and calls onOpenAttentionQueue.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "A", code: "KeyA", altKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+    });
+    await flushUi(40);
+    expect(onOpenAttentionQueue).toHaveBeenCalledTimes(1);
+    const queueRoot = root.querySelector('[data-companion-attention-queue="true"]');
+    expect(queueRoot?.getAttribute("data-pending-count")).toBe("2");
+    expect(root.querySelector('[data-companion-queue-current]')?.getAttribute("data-queue-kind")).toBe("approval");
+
+    // Approve first item -> auto-advances to Remote multi-question ask item!
+    act(() => {
+      root.querySelector<HTMLButtonElement>('[data-companion-queue-approve="true"]')?.click();
+    });
+    await flushUi(80);
+    expect(answeredApprovals).toEqual([{ id: "appr-home-1", decision: "approve" }]);
+    expect(root.querySelector('[data-companion-queue-current]')?.getAttribute("data-queue-kind")).toBe("ask");
+    expect(root.textContent).toContain("Ship remote build?");
+    expect(root.textContent).toContain("Release note?");
+
+    // Answering only Q1 must keep submit disabled until Q2's free-text input is answered.
+    act(() => {
+      root.querySelector<HTMLButtonElement>('[data-companion-queue-option="ship"]')?.click();
+    });
+    await flushUi(20);
+    const submitBtn = root.querySelector<HTMLButtonElement>('[data-companion-queue-ask-submit="true"]');
+    expect(submitBtn?.disabled).toBe(true);
+
+    const q2Input = root.querySelector<HTMLInputElement>('[data-companion-queue-ask-question="q-rem-note"]');
+    expect(q2Input).not.toBeNull();
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(q2Input, "Ready for canary");
+      q2Input?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await flushUi(20);
+    expect(submitBtn?.disabled).toBe(false);
+
+    act(() => {
+      submitBtn?.click();
+    });
+    await flushUi(80);
+    expect(answeredRemoteAsks).toHaveLength(1);
+    expect(answeredRemoteAsks[0]).toMatchObject({
+      commodoreId: COMMODORE_B,
+      askId: "ask-remote-live",
+      answers: [
+        { questionId: "q-rem", selectedOptionIds: ["ship"], text: "" },
+        { questionId: "q-rem-note", selectedOptionIds: [], text: "Ready for canary" },
+      ],
+    });
+    expect(root.querySelector('[data-companion-queue-empty="true"]')).not.toBeNull();
+  });
+
+  it("supports Phase 4 D1/D3 active objective controls (mission records, steer, stop, consult reply), quick new goal, and error retry / turn stop", async () => {
+    const steerCalls: Array<Record<string, unknown>> = [];
+    const stopObjCalls: Array<Record<string, unknown>> = [];
+    const consultMsgCalls: Array<Record<string, unknown>> = [];
+    const createdRecords: Array<Record<string, unknown>> = [];
+    const retryCalls: Array<Record<string, unknown>> = [];
+    const stopCommodoreCalls: Array<Record<string, unknown>> = [];
+
+    const activeObj: Objective = {
+      commodoreId: COMMODORE_A,
+      id: "obj-active-1",
+      theaterId: THEATER_A,
+      title: "Phase 4 Active Goal",
+      createdAt: 1_700_000_000_000,
+      commander: { sessionName: "cmd-1", started: true },
+      note: "",
+      attachments: [],
+      results: [],
+      planning: false,
+      criteriaOpen: false,
+      stoppedAt: null,
+      dueDate: null,
+      today: false,
+      addedBy: null,
+      requestSource: null,
+      done: null,
+      awaitingHandoff: false,
+      awaitingReview: false,
+      handoff: null,
+      extensions: [],
+      extensionActive: false,
+      criteria: [{ id: "c1", text: "Ship clean build", by: "human" }],
+      criteriaProposals: [],
+      members: [{ id: "m1", role: "Builder", by: "commander", launch: null, sessionName: "s1", switchesLive: false, next: null }],
+      missions: [
+        {
+          id: "mis-1",
+          title: "Compile core",
+          text: "Compile core and check output",
+          done: true,
+          prerequisites: [],
+          why: {},
+          member: "m1",
+          objectiveId: null,
+          sessionName: null,
+          records: [{ id: "rec-1", at: 1_700_000_005_000, kind: "done", lines: ["Built cleanly in 2.4s"] }],
+          seen: 1,
+        },
+      ],
+      followups: [],
+      followupBatches: [],
+      followupHistory: null,
+      origin: null,
+      consultations: [
+        {
+          id: "cons-1",
+          question: "Should we keep backward compatibility?",
+          at: 1_700_000_006_000,
+          by: "commander",
+        },
+      ],
+      decisions: [],
+      personHolds: [],
+      commenced: true,
+      removed: null,
+      merged: [],
+    };
+
+    let currentPhase: "error" | "turn" = "error";
+    const makeCurrentView = (): CommodoreStateView => ({
+      ...makeCommodoreView(COMMODORE_A, "Alpha Commodore", THEATER_A),
+      run: {
+        phase: currentPhase,
+        ...(currentPhase === "error" ? { reason: "rate_limited" } : {}),
+        totals: { session: 1, costUsd: 0, actions: 0 },
+      },
+    });
+
+    const conn = createFakeServerConnection({
+      id: "home",
+      kind: "home",
+      label: "Local Console",
+      status: "open",
+      access: "full",
+      onRequest: async (path, init) => {
+        const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+        if (path === "/api/v1/commodore/list") {
+          return jsonResponse({
+            commodores: [
+              {
+                commodoreId: COMMODORE_A,
+                label: "Alpha",
+                alias: "Alpha Commodore",
+                theaters: [{ theaterId: THEATER_A, label: "Alpha Theater", status: "available" }],
+              },
+            ],
+          });
+        }
+        if (path === "/api/v1/commodore/state") return jsonResponse(makeCurrentView());
+        if (path === "/api/v1/commodore/transcript") return jsonResponse({ entries: [], hasMore: false, clearedThrough: 0 });
+        if (path === "/api/v1/commodore/cli-status") return jsonResponse({ status: "ready" });
+        if (path === "/api/v1/commodore/retry") {
+          retryCalls.push(body);
+          currentPhase = "turn";
+          return jsonResponse(makeCurrentView());
+        }
+        if (path === "/api/v1/commodore/stop") {
+          stopCommodoreCalls.push(body);
+          return jsonResponse(makeCurrentView());
+        }
+        if (path === "/api/v1/approvals/list") return jsonResponse({ requests: [] });
+        if (path === "/api/v1/objectives/state") return jsonResponse({ objectives: [activeObj], launch: { available: true } });
+        if (path === "/api/v1/objectives/finished") return jsonResponse({ objectives: [] });
+        if (path === "/api/v1/objectives/objective/get") {
+          if (body.objectiveId === "obj-created-9") {
+            return jsonResponse({
+              objective: { ...activeObj, id: "obj-created-9", title: "Quick New Goal", commenced: false, commander: { sessionName: null, started: false } },
+            });
+          }
+          return jsonResponse({ objective: activeObj });
+        }
+        if (path === "/api/v1/objectives/commander/steer") {
+          steerCalls.push(body);
+          return jsonResponse({ objective: activeObj });
+        }
+        if (path === "/api/v1/objectives/commander/stop") {
+          stopObjCalls.push(body);
+          return jsonResponse({ objective: { ...activeObj, stoppedAt: Date.now() } });
+        }
+        if (path === "/api/v1/objectives/commander/message") {
+          consultMsgCalls.push(body);
+          return jsonResponse({ objective: activeObj });
+        }
+        if (path === "/api/v1/objectives/records") {
+          createdRecords.push(body);
+          return jsonResponse({
+            objectiveRecord: {
+              id: "obj-created-9",
+              commodoreId: COMMODORE_A,
+              theaterId: THEATER_A,
+              title: String(body.title ?? ""),
+              ts: { createdAt: Date.now(), updatedAt: Date.now() },
+            },
+          }, 201);
+        }
+        if (path === "/api/v1/objectives/objective/patch") {
+          return jsonResponse({ objective: activeObj });
+        }
+        return jsonResponse({ error: "not_found" }, 404);
+      },
+    });
+
+    const bundle = createFakeScreenSlots({
+      connections: [conn],
+      home: conn,
+      preferred: "home",
+      layout: "wide",
+    });
+
+    act(() => {
+      handle = mountCompanionChat(root, bundle.slots, {
+        initialTarget: {
+          open: true,
+          commodoreId: COMMODORE_A,
+          connectionId: "home",
+        },
+        initialLocale: "en",
+        onClose: () => undefined,
+      });
+    });
+    await flushUi(120);
+
+    // D3: Error banner renders with one-click Retry; clicking switches to turn phase where Stop button appears.
+    expect(root.querySelector('[data-companion-error-banner="true"]')).not.toBeNull();
+    act(() => {
+      root.querySelector<HTMLButtonElement>('[data-companion-commodore-retry="true"]')?.click();
+    });
+    await flushUi(80);
+    expect(retryCalls).toHaveLength(1);
+    const stopTurnBtn = root.querySelector<HTMLButtonElement>('[data-companion-commodore-stop="true"]');
+    expect(stopTurnBtn).not.toBeNull();
+    act(() => {
+      stopTurnBtn?.click();
+    });
+    await flushUi(60);
+    expect(stopCommodoreCalls).toHaveLength(1);
+
+    // Open objective drawer -> inspect active objective -> expand mission records, steer, consult reply, stop.
+    act(() => {
+      root.querySelector<HTMLButtonElement>('[data-companion-objectives-toggle="true"]')?.click();
+    });
+    await flushUi(60);
+    act(() => {
+      root.querySelector<HTMLButtonElement>('[data-companion-objective-item="obj-active-1"]')?.click();
+    });
+    await flushUi(60);
+
+    act(() => {
+      root.querySelector<HTMLButtonElement>('[data-companion-mission-toggle="mis-1"]')?.click();
+    });
+    await flushUi(20);
+    expect(root.querySelector('[data-companion-mission-records="mis-1"]')?.textContent).toContain("Built cleanly in 2.4s");
+
+    const steerInput = root.querySelector<HTMLInputElement>('[data-companion-objective-steer-input="true"]');
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(steerInput, "Focus on typecheck first");
+      steerInput?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await flushUi(20);
+    act(() => {
+      root.querySelector<HTMLButtonElement>('[data-companion-objective-steer-submit="true"]')?.click();
+    });
+    await flushUi(60);
+    expect(steerCalls[0]).toMatchObject({ objectiveId: "obj-active-1", context: "Focus on typecheck first" });
+
+    const consultInput = root.querySelector<HTMLInputElement>('[data-companion-consult-input="cons-1"]');
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(consultInput, "Yes, preserve existing keys");
+      consultInput?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await flushUi(20);
+    act(() => {
+      root.querySelector<HTMLButtonElement>('[data-companion-consult-submit="cons-1"]')?.click();
+    });
+    await flushUi(60);
+    expect(consultMsgCalls[0]).toMatchObject({ objectiveId: "obj-active-1", text: "Yes, preserve existing keys" });
+
+    act(() => {
+      root.querySelector<HTMLButtonElement>('[data-companion-objective-stop="true"]')?.click();
+    });
+    await flushUi(60);
+    expect(stopObjCalls[0]).toMatchObject({ objectiveId: "obj-active-1" });
+
+    // D3: Back to list -> "+ New goal" quick create posts to /api/v1/objectives/records and opens created goal.
+    act(() => {
+      root.querySelector<HTMLButtonElement>('[data-companion-objective-back="true"]')?.click();
+    });
+    await flushUi(30);
+    act(() => {
+      root.querySelector<HTMLButtonElement>('[data-companion-objective-new-toggle="true"]')?.click();
+    });
+    await flushUi(20);
+    const titleInput = root.querySelector<HTMLInputElement>('[data-companion-objective-new-title="true"]');
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(titleInput, "Quick New Goal");
+      titleInput?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await flushUi(20);
+    act(() => {
+      root.querySelector<HTMLButtonElement>('[data-companion-objective-new-submit="true"]')?.click();
+    });
+    await flushUi(80);
+    expect(createdRecords[0]).toMatchObject({
+      commodoreId: COMMODORE_A,
+      theaterId: THEATER_A,
+      title: "Quick New Goal",
+    });
+    expect(root.querySelector('[data-companion-objective-detail="obj-created-9"]')).not.toBeNull();
+  });
+
   it("deriveObjectiveSignal projects commenced objectives (even when commander.started is false) as active and non-hold criteriaProposals as attention", () => {
     const base: Objective = {
       commodoreId: COMMODORE_A,

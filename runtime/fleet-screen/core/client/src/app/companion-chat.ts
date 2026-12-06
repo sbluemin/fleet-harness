@@ -4,6 +4,7 @@ export {
   type CompanionChatAnchor,
   type CompanionChatHandle,
   type CompanionChatLocale,
+  type CompanionChatOpenMode,
   type CompanionChatOptions,
   type CompanionChatTarget,
   type CompanionChatTheme,

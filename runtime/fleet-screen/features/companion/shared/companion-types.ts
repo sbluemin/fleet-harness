@@ -49,6 +49,32 @@ export interface CompanionAnchorPoint {
   readonly y: number;
 }
 
+export type CompanionMotionMode = "calm" | "lively" | "still";
+
+export type CompanionRoamRange = "edge-band" | "free" | "pinned";
+
+export type CompanionChatOpenMode = "chat" | "ask" | "approvals" | "objectives" | "queue";
+
+export interface CompanionBehaviorPreferences {
+  readonly motionMode: CompanionMotionMode;
+  readonly roamRange: CompanionRoamRange;
+  readonly interactionsEnabled: boolean;
+  readonly cursorYieldEnabled: boolean;
+  readonly bottomSafeMarginEnabled: boolean;
+  readonly remoteIndicatorEnabled: boolean;
+}
+
+export type CompanionBehaviorPreferencesPatch = Partial<CompanionBehaviorPreferences>;
+
+export const DEFAULT_COMPANION_BEHAVIOR_PREFERENCES: CompanionBehaviorPreferences = {
+  motionMode: "calm",
+  roamRange: "edge-band",
+  interactionsEnabled: true,
+  cursorYieldEnabled: false,
+  bottomSafeMarginEnabled: false,
+  remoteIndicatorEnabled: true,
+};
+
 export interface CompanionActorSelection {
   readonly commodoreId: string;
   readonly connectionId: string;
@@ -56,6 +82,7 @@ export interface CompanionActorSelection {
   readonly nearbyAnchors?: readonly CompanionAnchorPoint[] | undefined;
   readonly displayLabel: string;
   readonly openAsk?: boolean | undefined;
+  readonly openMode?: CompanionChatOpenMode | undefined;
 }
 
 export interface CompanionActorSpec extends WorldCommodoreActorSpec {
@@ -69,6 +96,7 @@ export interface CompanionActorSpec extends WorldCommodoreActorSpec {
 
 export type CompanionRenderState =
   | "moving"
+  | "calm-motion"
   | "transition"
   | "idle-animating"
   | "empty-stopped"
@@ -80,6 +108,7 @@ export interface CompanionSavedActorPosition {
   readonly xRatio: number;
   readonly yRatio: number;
   readonly snappedEdge: CompanionSnapEdge | null;
+  readonly pinned?: boolean | undefined;
 }
 
 export interface CompanionActorPositionChange extends CompanionSavedActorPosition {
@@ -106,6 +135,8 @@ export interface CompanionOverlayMarker {
   readonly hasHat?: boolean | undefined;
   readonly attentionKind: CompanionAttentionKind | null;
   readonly isHovered: boolean;
+  readonly isSelected?: boolean | undefined;
+  readonly hoverFrozen?: boolean | undefined;
 }
 
 export type CompanionBehaviorKind =
@@ -123,7 +154,10 @@ export type CompanionBehaviorKind =
   | "attention"
   | "work"
   | "drag"
-  | "step-aside";
+  | "step-aside"
+  | "interact"
+  | "hover-freeze"
+  | "cursor-yield";
 
 export interface CompanionActorPerfEntry {
   readonly actorKey?: string | undefined;
@@ -148,6 +182,9 @@ export interface CompanionActorPerfEntry {
   readonly hat?: WorldAdmiralHat | null | undefined;
   readonly dragging: boolean;
   readonly snappedEdge: CompanionSnapEdge | null;
+  readonly pinned?: boolean | undefined;
+  readonly hoverFrozen?: boolean | undefined;
+  readonly interactingWithActorKey?: string | null | undefined;
   readonly behaviorKind: CompanionBehaviorKind;
   readonly actorSizePx: number;
   readonly rigScale: number;
@@ -184,6 +221,8 @@ export interface CompanionRenderPerfStats {
   readonly draggingActorKey?: string | null | undefined;
   readonly pointerPassthrough: boolean;
   readonly lastRenderAt: number;
+  readonly pairInteractionCount?: number | undefined;
+  readonly behaviorPreferences?: CompanionBehaviorPreferences | undefined;
   readonly renderer: CompanionRendererInfoSnapshot;
   readonly actors: readonly CompanionActorPerfEntry[];
 }
@@ -227,4 +266,6 @@ export interface CompanionOverlayHostCallbacks {
   readonly onSnooze?: (() => void) | undefined;
   readonly onGatherToEdge?: (() => void) | undefined;
   readonly onResetPositions?: (() => void) | undefined;
+  readonly onPreferencesChange?: ((patch: CompanionBehaviorPreferencesPatch) => void) | undefined;
+  readonly onOpenAttentionQueue?: (() => void) | undefined;
 }

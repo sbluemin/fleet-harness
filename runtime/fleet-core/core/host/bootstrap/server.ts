@@ -1460,6 +1460,15 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         }
       }
     },
+    onLanguageChanged: (nextLanguage) => {
+      if (objectiveRecordSseSubscribers.size > 0) {
+        const frame = encodeSseData("settings:language", { language: nextLanguage });
+        for (const subscriber of objectiveRecordSseSubscribers) {
+          if (subscriber.res.destroyed) continue;
+          writeObjectiveSse(subscriber, frame);
+        }
+      }
+    },
     onRemoteAccessChanged: (change) => reconcileRemoteAccess(change),
   });
   const desktopThemeRouter = createDesktopThemeRouter({

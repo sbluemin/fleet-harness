@@ -8,9 +8,12 @@ import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
 import { closeFeatureCardsReplay, COMMISSIONING_SEEN_KEY, readStoredCommissioningSeen } from "../../../core/client/src/integration/store.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import type { GlobalSettingsState } from "../../../core/client/src/integration/types.js";
+import { useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
+import type { DesktopCompanionControls } from "../../../slots/index.js";
 import { useGlobalSettingsStore } from "../../settings/client/global-settings-store.js";
 import { readCommodoreList } from "../../commodore/client/commodore-list.js";
 import {
+  DESKTOP_COMPANION_INTRO_SEEN_KEY,
   OBJECTIVES_BOARD_INTRO_SEEN_KEY,
   QUAKER_PROMOTION_SEEN_KEY,
   TASKFORCE_INTRO_SEEN_KEY,
@@ -21,6 +24,7 @@ import { TaskforceIntroCard, TaskforceIntroLink } from "./taskforce-intro.js";
 import { QuakerPromotionCard, QuakerPromotionLink } from "./quaker-promotion-card.js";
 import { ObjectivesBoardIntroCard, ObjectivesBoardIntroLink } from "./objectives-board-intro.js";
 import { TheWorldIntroCard, TheWorldIntroLink } from "./the-world-intro.js";
+import { DesktopCompanionIntroCard, DesktopCompanionIntroLink } from "./desktop-companion-intro.js";
 
 // 새 기능 카드 — 지금까지 나온 카드의 유일한 목록이다. 첫 실행 노출과 도움말 › 새 기능 다시보기가
 // 같은 목록을 같은 순서로 읽는다. 새 카드는 이 목록 끝에 한 항목을 더하면 두 곳 모두에 이어진다.
@@ -35,11 +39,15 @@ export interface FeatureCardLinkProps {
   readonly onLeave: () => void;
 }
 
+export interface FeatureCardAutoShowContext {
+  readonly companion: DesktopCompanionControls | null;
+}
+
 export interface FeatureCard {
   /** 본 기록 키(seenFeatureTours) — 한 번 배포한 키는 바꾸지 않는다. 바꾸면 이미 본 사람에게 다시 선다. */
   readonly seenKey: string;
   /** 첫 실행 노출 조건. 거짓이면 띄우지 않고 본 기록만 조용히 남긴다. 다시보기는 이 조건을 보지 않는다. */
-  readonly autoShow: (settings: GlobalSettingsState) => boolean;
+  readonly autoShow: (settings: GlobalSettingsState, context: FeatureCardAutoShowContext) => boolean;
   readonly Content: (props: FeatureCardContentProps) => React.JSX.Element;
   /** 아래 줄 왼쪽에 서는 카드 자신의 링크. */
   readonly Link?: (props: FeatureCardLinkProps) => React.JSX.Element;
@@ -73,6 +81,13 @@ export const FEATURE_CARDS: readonly FeatureCard[] = [
     autoShow: (settings) => settings.experiments.theWorld !== true,
     Content: TheWorldIntroCard,
     Link: TheWorldIntroLink,
+  },
+  {
+    seenKey: DESKTOP_COMPANION_INTRO_SEEN_KEY,
+    // Fleet Desktop에서 컴패니언이 꺼져 있을 때만 첫 실행 자동 노출한다(웹·모바일·이미 켠 사용자는 조용히 본 기록만 남긴다).
+    autoShow: (_settings, context) => context.companion !== null && context.companion.enabled.get() !== true,
+    Content: DesktopCompanionIntroCard,
+    Link: DesktopCompanionIntroLink,
   },
 ];
 
@@ -196,6 +211,8 @@ export function FeatureCardsDialog({ cards, onClose }: { readonly cards: readonl
 export function FeatureCardsHost(): React.JSX.Element | null {
   const state = useConsoleState();
   const settings = useGlobalSettingsStore();
+  const slots = useOptionalScreenSlots();
+  const companion = slots?.shell.companion ?? null;
   // 모바일 레이아웃에는 띄우지 않고 본 기록만 남긴다 — 닫으면 다시 열 길이 없어서다.
   const mobileLayout = useViewMode().effective === "mobile";
   const [autoCards, setAutoCards] = useState<readonly FeatureCard[] | null>(null);
@@ -226,7 +243,10 @@ export function FeatureCardsHost(): React.JSX.Element | null {
       classifiedRef.current = returning ? "returning" : "fresh";
     }
     const current = settings.state;
-    const shown = classifiedRef.current === "fresh" || mobileLayout ? [] : unseen.filter((card) => card.autoShow(current));
+    const autoShowContext: FeatureCardAutoShowContext = { companion };
+    const shown = classifiedRef.current === "fresh" || mobileLayout
+      ? []
+      : unseen.filter((card) => card.autoShow(current, autoShowContext));
     // 처음 설치한 사람·모바일 화면·조건에 맞지 않는 카드는 띄우지 않고 본 기록만 조용히 남긴다.
     const silent = unseen.filter((card) => !shown.includes(card));
     if (silent.length > 0) rememberSeen(silent.map((card) => card.seenKey));
@@ -240,6 +260,7 @@ export function FeatureCardsHost(): React.JSX.Element | null {
     rememberSeen(shown.map((card) => card.seenKey));
   }, [
     autoCards,
+    companion,
     mobileLayout,
     state.bootstrapped,
     state.featureCardsReplayOpen,

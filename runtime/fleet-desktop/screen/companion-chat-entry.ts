@@ -25,6 +25,7 @@ import {
   mountCompanionChat as defaultMountCompanionChat,
   type CompanionChatAnchor,
   type CompanionChatHandle,
+  type CompanionChatOpenMode,
   type CompanionChatOptions,
   type CompanionChatTarget,
   type CompanionChatTheme,
@@ -69,6 +70,7 @@ export interface CompanionChatBootstrapData {
   readonly anchor: CompanionChatAnchor | null;
   readonly displayLabel: string | null;
   readonly openAsk?: boolean;
+  readonly openMode?: CompanionChatOpenMode;
 }
 
 export interface CompanionChatTargetChangedEvent {
@@ -78,6 +80,7 @@ export interface CompanionChatTargetChangedEvent {
   readonly anchor?: CompanionChatAnchor | null;
   readonly displayLabel?: string | null;
   readonly openAsk?: boolean;
+  readonly openMode?: CompanionChatOpenMode;
 }
 
 export interface CompanionChatStateChangedEvent {
@@ -100,8 +103,10 @@ export interface CompanionChatBridgeClient {
       readonly connectionId?: string | null;
       readonly displayLabel?: string | null;
       readonly openAsk?: boolean;
+      readonly openMode?: CompanionChatOpenMode;
     }) => Promise<unknown>;
     readonly cycleAttention?: () => Promise<{ readonly ok: true }>;
+    readonly openAttentionQueue?: () => Promise<{ readonly ok: true }>;
   };
   readonly on: {
     companionChatTargetChanged(listener: (payload: CompanionChatTargetChangedEvent) => void): () => void;
@@ -221,6 +226,12 @@ function normalizeAnchor(raw: unknown): CompanionChatAnchor | null {
   };
 }
 
+function normalizeOpenMode(raw: unknown): CompanionChatOpenMode | undefined {
+  return raw === "chat" || raw === "ask" || raw === "approvals" || raw === "objectives" || raw === "queue"
+    ? raw
+    : undefined;
+}
+
 function normalizeBootstrap(raw: unknown): CompanionChatBootstrapData {
   const rec = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
   const platform: CompanionChatPlatform =
@@ -240,6 +251,7 @@ function normalizeBootstrap(raw: unknown): CompanionChatBootstrapData {
   const displayLabel = typeof rec.displayLabel === "string" && rec.displayLabel.trim().length > 0
     ? rec.displayLabel.trim()
     : null;
+  const openMode = normalizeOpenMode(rec.openMode);
   return {
     schemaVersion: 1,
     document: "companion-chat",
@@ -256,6 +268,7 @@ function normalizeBootstrap(raw: unknown): CompanionChatBootstrapData {
     anchor: normalizeAnchor(rec.anchor),
     displayLabel,
     ...(rec.openAsk === true ? { openAsk: true } : {}),
+    ...(openMode !== undefined ? { openMode } : {}),
   };
 }
 
@@ -268,13 +281,15 @@ function normalizeTargetPayload(raw: unknown): CompanionChatTargetChangedEvent {
   const displayLabel = typeof rec.displayLabel === "string" && rec.displayLabel.trim().length > 0
     ? rec.displayLabel.trim()
     : null;
+  const openMode = normalizeOpenMode(rec.openMode);
   return {
-    open: rec.open === true && commodoreId !== null,
+    open: rec.open === true && (commodoreId !== null || openMode === "queue"),
     commodoreId,
     connectionId,
     anchor: normalizeAnchor(rec.anchor),
     displayLabel,
     ...(rec.openAsk === true ? { openAsk: true } : {}),
+    ...(openMode !== undefined ? { openMode } : {}),
   };
 }
 
@@ -282,6 +297,7 @@ export interface MemoryCompanionChatBridge {
   readonly bridge: CompanionChatBridgeClient;
   readonly closeCalls: number;
   readonly cycleAttentionCalls: number;
+  readonly openAttentionQueueCalls: number;
   readonly openMainWindowCalls: ReadonlyArray<{
     readonly connectionId?: string | null;
     readonly commodoreId?: string | null;
@@ -293,6 +309,7 @@ export interface MemoryCompanionChatBridge {
     readonly connectionId?: string | null;
     readonly displayLabel?: string | null;
     readonly openAsk?: boolean;
+    readonly openMode?: CompanionChatOpenMode;
   }>;
   emitTargetChanged(payload: CompanionChatTargetChangedEvent): void;
   emitThemeChanged(theme: CompanionChatTheme): void;
@@ -307,6 +324,7 @@ export function createMemoryCompanionChatBridge(
     readonly includeOpenExternal?: boolean;
     readonly includeSelectCommodore?: boolean;
     readonly includeCycleAttention?: boolean;
+    readonly includeOpenAttentionQueue?: boolean;
   } = {},
 ): MemoryCompanionChatBridge {
   const bootstrap: CompanionChatBootstrapData = {
@@ -325,10 +343,12 @@ export function createMemoryCompanionChatBridge(
     anchor: overrides.anchor ?? null,
     displayLabel: overrides.displayLabel ?? null,
     ...(overrides.openAsk !== undefined ? { openAsk: overrides.openAsk } : {}),
+    ...(overrides.openMode !== undefined ? { openMode: overrides.openMode } : {}),
   };
 
   let closeCalls = 0;
   let cycleAttentionCalls = 0;
+  let openAttentionQueueCalls = 0;
   const openMainWindowCalls: Array<{
     readonly connectionId?: string | null;
     readonly commodoreId?: string | null;
@@ -340,6 +360,7 @@ export function createMemoryCompanionChatBridge(
     readonly connectionId?: string | null;
     readonly displayLabel?: string | null;
     readonly openAsk?: boolean;
+    readonly openMode?: CompanionChatOpenMode;
   }> = [];
   const targetListeners = new Set<(payload: CompanionChatTargetChangedEvent) => void>();
   const themeListeners = new Set<(payload: { readonly theme: CompanionChatTheme }) => void>();
@@ -378,6 +399,7 @@ export function createMemoryCompanionChatBridge(
             readonly connectionId?: string | null;
             readonly displayLabel?: string | null;
             readonly openAsk?: boolean;
+            readonly openMode?: CompanionChatOpenMode;
           }) {
             selectCommodoreCalls.push(args);
             return { ok: true };
@@ -388,6 +410,14 @@ export function createMemoryCompanionChatBridge(
       ? {
           async cycleAttention() {
             cycleAttentionCalls += 1;
+            return { ok: true };
+          },
+        }
+      : {}),
+    ...(options.includeOpenAttentionQueue !== false
+      ? {
+          async openAttentionQueue() {
+            openAttentionQueueCalls += 1;
             return { ok: true };
           },
         }
@@ -424,6 +454,9 @@ export function createMemoryCompanionChatBridge(
     },
     get cycleAttentionCalls() {
       return cycleAttentionCalls;
+    },
+    get openAttentionQueueCalls() {
+      return openAttentionQueueCalls;
     },
     openMainWindowCalls,
     openExternalCalls,
@@ -499,11 +532,16 @@ export function resolveCompanionChatBridge(
         readonly connectionId?: string | null;
         readonly displayLabel?: string | null;
         readonly openAsk?: boolean;
+        readonly openMode?: CompanionChatOpenMode;
       }) => Promise<unknown>)
     : undefined;
 
   const cycleAttentionFn = typeof rawCompanion.cycleAttention === "function"
     ? (rawCompanion.cycleAttention as () => Promise<{ readonly ok: true }>)
+    : undefined;
+
+  const openAttentionQueueFn = typeof rawCompanion.openAttentionQueue === "function"
+    ? (rawCompanion.openAttentionQueue as () => Promise<{ readonly ok: true }>)
     : undefined;
 
   const stateChangedFn = typeof rawOn.companionStateChanged === "function"
@@ -531,6 +569,7 @@ export function resolveCompanionChatBridge(
       ...(openExternalFn ? { openExternal: (args) => openExternalFn(args) } : {}),
       ...(selectCommodoreFn ? { selectCommodore: (args) => selectCommodoreFn(args) } : {}),
       ...(cycleAttentionFn ? { cycleAttention: () => cycleAttentionFn() } : {}),
+      ...(openAttentionQueueFn ? { openAttentionQueue: () => openAttentionQueueFn() } : {}),
     },
     on: {
       companionChatTargetChanged: subscribeTopic<CompanionChatTargetChangedEvent>("companionChatTargetChanged"),
@@ -1146,13 +1185,15 @@ export function mountDesktopCompanionChat(
     initialConnectionId = currentHomeConnectionId;
   }
 
+  const initialOpenMode = normalizeOpenMode(bootstrap.openMode);
   const initialTarget: CompanionChatTarget = {
-    open: bootstrap.open && initialCommodoreId !== null,
+    open: bootstrap.open && (initialCommodoreId !== null || initialOpenMode === "queue"),
     commodoreId: initialCommodoreId,
     ...(initialConnectionId !== null ? { connectionId: initialConnectionId } : {}),
     displayLabel: bootstrap.displayLabel,
     anchor: bootstrap.anchor,
     ...(bootstrap.openAsk === true ? { openAsk: true } : {}),
+    ...(initialOpenMode !== undefined ? { openMode: initialOpenMode } : {}),
   };
 
   const openMainWindow = typeof bridge.companion.openMainWindow === "function"
@@ -1186,6 +1227,12 @@ export function mountDesktopCompanionChat(
       }
     : null;
 
+  const openAttentionQueue = typeof bridge.companion.openAttentionQueue === "function"
+    ? (): void => {
+        void bridge.companion.openAttentionQueue?.().catch(() => undefined);
+      }
+    : null;
+
   const handle = mountFn(rootEl, slotsHandle.slots, {
     initialTarget,
     initialTheme: bootstrap.theme,
@@ -1197,6 +1244,7 @@ export function mountDesktopCompanionChat(
     ...(openMainWindow ? { onOpenMainWindow: openMainWindow } : {}),
     ...(selectCommodore ? { onSelectCommodore: selectCommodore } : {}),
     ...(cycleAttention ? { onCycleAttention: cycleAttention } : {}),
+    ...(openAttentionQueue ? { onOpenAttentionQueue: openAttentionQueue } : {}),
   });
 
   const unsubTarget = bridge.on.companionChatTargetChanged((rawPayload) => {
@@ -1212,6 +1260,7 @@ export function mountDesktopCompanionChat(
       displayLabel: next.displayLabel ?? null,
       anchor: next.anchor ?? null,
       ...(next.openAsk === true ? { openAsk: true } : {}),
+      ...(next.openMode !== undefined ? { openMode: next.openMode } : {}),
     });
   });
 

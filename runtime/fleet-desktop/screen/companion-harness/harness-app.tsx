@@ -4,10 +4,11 @@ import {
   isWorldAdmiralHat,
   type WorldAdmiralHat,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import type {
-  Companion3dRuntimeHandle,
-  CompanionRenderPerfStats,
-  CompanionWorkArea,
+import {
+  DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
+  type Companion3dRuntimeHandle,
+  type CompanionRenderPerfStats,
+  type CompanionWorkArea,
 } from "@fleet-console/screen/companion";
 
 import {
@@ -112,6 +113,14 @@ export function HarnessApp() {
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [locale, setLocale] = useState<"ko" | "en">("ko");
   const [multiConnectionEnabled, setMultiConnectionEnabled] = useState(false);
+  const [autonomousRoamEnabled, setAutonomousRoamEnabled] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      return new URLSearchParams(window.location.search).get("autonomous") === "1";
+    } catch {
+      return false;
+    }
+  });
 
   const [targetCommodoreId, setTargetCommodoreId] = useState<string>(
     () => roster.commodores[1]?.commodoreId ?? roster.commodores[0]?.commodoreId ?? "",
@@ -128,6 +137,8 @@ export function HarnessApp() {
     lastExternalPointer: null,
     commodoreGifts: {},
     actorPositions: {},
+    preferences: { ...DEFAULT_COMPANION_BEHAVIOR_PREFERENCES },
+    attentionQueueOpenCount: 0,
   });
   const [perfStats, setPerfStats] = useState<CompanionRenderPerfStats | null>(null);
   const [replayArmed, setReplayArmed] = useState(false);
@@ -283,16 +294,28 @@ export function HarnessApp() {
       setBridgeSnapshot(snap);
     });
 
+    // 고칠 것 11: 리마운트 시 이전 microtask unmount 완료 전 같은 hostEl에 createRoot()를
+    // 재호출하던 경고를 막기 위해 마운트 세대마다 독립 자식 컨테이너를 만들어 붙이고 정리 시 즉시 분리한다.
+    const mountEl = document.createElement("div");
+    mountEl.style.position = "relative";
+    mountEl.style.width = "100%";
+    mountEl.style.height = "100%";
+    hostEl.appendChild(mountEl);
+
     const seededRandom = createSeededRandom(HARNESS_ROAM_SEED);
-    const docHandle = mountCompanionOverlayDocument(hostEl, bridgeCtrl.bridge, {
+    const docHandle = mountCompanionOverlayDocument(mountEl, bridgeCtrl.bridge, {
       transport: transportCtrl.transport,
-      initialRoamDelayMs: HARNESS_LONG_DELAY_MS,
-      roamConfig: {
-        walkSpeedPxPerSec: HARNESS_WALK_SPEED_PX_PER_SEC,
-        restMinMs: HARNESS_LONG_DELAY_MS,
-        restMaxMs: HARNESS_LONG_DELAY_MS,
-        random: seededRandom,
-      },
+      initialRoamDelayMs: autonomousRoamEnabled ? 600 : HARNESS_LONG_DELAY_MS,
+      roamConfig: autonomousRoamEnabled
+        ? {
+            random: seededRandom,
+          }
+        : {
+            walkSpeedPxPerSec: HARNESS_WALK_SPEED_PX_PER_SEC,
+            restMinMs: HARNESS_LONG_DELAY_MS,
+            restMaxMs: HARNESS_LONG_DELAY_MS,
+            random: seededRandom,
+          },
       onRuntimeReady(rt) {
         runtimeRef.current = rt;
       },
@@ -321,7 +344,7 @@ export function HarnessApp() {
 
       const rt = runtimeRef.current;
       const secondId = movingActorIdRef.current;
-      if (rt && secondId && roster.commodores.length >= 2) {
+      if (!autonomousRoamEnabled && rt && secondId && roster.commodores.length >= 2) {
         const secondActor = stats.actors.find((actor) => actor.commodoreId === secondId);
         if (
           secondActor
@@ -367,11 +390,12 @@ export function HarnessApp() {
       if (bridgeRef.current === bridgeCtrl) bridgeRef.current = null;
       if (transportRef.current === transportCtrl) transportRef.current = null;
       runtimeRef.current = null;
+      mountEl.remove();
       queueMicrotask(() => {
         docHandle.dispose();
       });
     };
-  }, [roster, mountGeneration, multiConnectionEnabled, executePointerExitReplay]);
+  }, [roster, mountGeneration, multiConnectionEnabled, autonomousRoamEnabled, executePointerExitReplay]);
 
   // Propagate display, theme, and locale updates via real bridge events without remounting.
   useEffect(() => {
@@ -828,6 +852,15 @@ export function HarnessApp() {
               onClick={() => setMultiConnectionEnabled((prev) => !prev)}
             >
               {isKo ? "다중 서버 (H1)" : "Multi-Server (H1)"}
+            </button>
+            <button
+              type="button"
+              className="companion-harness-btn"
+              data-testid="harness-autonomous-toggle"
+              data-active={autonomousRoamEnabled ? "true" : "false"}
+              onClick={() => setAutonomousRoamEnabled((prev) => !prev)}
+            >
+              {isKo ? "자율 산책·교류 (H1)" : "Autonomous Stroll (H1)"}
             </button>
           </div>
           <label className="companion-harness-field">

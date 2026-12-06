@@ -666,6 +666,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.layoutCommand",
       "companion.localeChanged",
       "companion.pointerChanged",
+      "companion.preferencesChanged",
       "companion.stateChanged",
       "companion.summonRequested",
       "companion.themeChanged",
@@ -729,6 +730,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.enter",
       "companion.gatherToEdge",
       "companion.getState",
+      "companion.openAttentionQueue",
       "companion.openExternal",
       "companion.openMainWindow",
       "companion.resetPositions",
@@ -736,6 +738,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.selectCommodore",
       "companion.setEnabled",
       "companion.setPointerPassthrough",
+      "companion.setPreferences",
       "companion.setShortcut",
       "companion.setSnoozed",
       "companion.summonChat",
@@ -1468,6 +1471,22 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       {},
     );
     documentBoundSamples.push({ label: "action:companion.resetPositions", value: resetPosResult });
+    exercisedActions.add("companion.setPreferences");
+    const setPrefsResult = await ipc.invokeCall(
+      companionOverlayDoc.contents,
+      companionOverlayDoc.mainFrame,
+      "companion.setPreferences",
+      { motionMode: "calm", roamRange: "edge-band", interactionsEnabled: true },
+    );
+    documentBoundSamples.push({ label: "action:companion.setPreferences", value: setPrefsResult });
+    exercisedActions.add("companion.openAttentionQueue");
+    const openQueueResult = await ipc.invokeCall(
+      companionOverlayDoc.contents,
+      companionOverlayDoc.mainFrame,
+      "companion.openAttentionQueue",
+      {},
+    );
+    documentBoundSamples.push({ label: "action:companion.openAttentionQueue", value: openQueueResult });
     exercisedActions.add("companion.openExternal");
     const companionExternalResult = await ipc.invokeCall(
       companionChatDoc.contents,
@@ -1516,6 +1535,16 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     bridge.emit("companion.pointerChanged", { inside: true, x: 240, y: 180 });
     bridge.emit("companion.focusCommodore", { commodoreId: "f2878677-5f2f-4c08-859f-06731367fe32" });
     bridge.emit("companion.layoutCommand", { command: "gather-to-edge" });
+    bridge.emit("companion.preferencesChanged", {
+      preferences: {
+        motionMode: "calm",
+        roamRange: "edge-band",
+        interactionsEnabled: true,
+        cursorYieldEnabled: false,
+        bottomSafeMarginEnabled: false,
+        remoteIndicatorEnabled: true,
+      },
+    });
     bridge.emit("companion.summonRequested", { lastCommodoreId: "f2878677-5f2f-4c08-859f-06731367fe32" });
 
     // Trigger remaining shell push topics: shell.insetsChanged, shell.windowStateChanged, shell.titleBarCutoutsChanged, connections.wake(resume).

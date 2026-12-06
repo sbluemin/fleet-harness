@@ -46,6 +46,12 @@ export const OBJECTIVES_BOARD_INTRO_SEEN_KEY = "objectives-board-intro";
  */
 export const THE_WORLD_INTRO_SEEN_KEY = "the-world-intro";
 
+/**
+ * 데스크톱 컴패니언(실험 기능) 소개 카드의 본 기록 키 — Fleet Desktop에서 컴패니언을 켜지 않은 기존 사용자에게 시작 시 한 번 뜬다.
+ * 한 번 배포한 키는 바꾸지 않는다. 바꾸면 이미 본 사람에게 같은 안내가 다시 선다.
+ */
+export const DESKTOP_COMPANION_INTRO_SEEN_KEY = "desktop-companion-intro";
+
 export function appendSeen(seen: readonly string[], key: string): readonly string[] {
   return seen.includes(key) ? seen : [...seen, key].slice(-SEEN_LIMIT);
 }

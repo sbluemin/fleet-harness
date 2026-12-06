@@ -261,6 +261,8 @@ export type OwnScreenCompanionPort = Pick<
   | "setSnoozed"
   | "gatherToEdge"
   | "resetPositions"
+  | "setPreferences"
+  | "openAttentionQueue"
   | "setPointerPassthrough"
   | "selectCommodore"
   | "saveActorPosition"
@@ -868,6 +870,23 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
 
     "companion.resetPositions": () => {
       if (deps.companion) return deps.companion.resetPositions();
+      return { ok: true as const };
+    },
+
+    "companion.setPreferences": (patch): CompanionStateSnapshot => {
+      if (deps.companion) return deps.companion.setPreferences(patch);
+      return {
+        enabled: false,
+        overlayVisible: false,
+        mainWindowVisible: true,
+        homeConnectionId: deps.connections?.registry.homeId() ?? null,
+        chatOpen: false,
+        selectedCommodoreId: null,
+      };
+    },
+
+    "companion.openAttentionQueue": () => {
+      if (deps.companion) return deps.companion.openAttentionQueue();
       return { ok: true as const };
     },
 

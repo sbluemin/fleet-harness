@@ -65,6 +65,8 @@ import {
 } from "../integration/store.js";
 import { commodoreListLoaded, refreshCommodoreList, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { theaterLabelOf } from "../../../../features/commodore/client/theater-owner.js";
+import { resolveConsoleLanguage } from "../../../../features/updates/client/whatsnew-i18n.js";
+import { setDeviceLocale } from "../i18n/index.js";
 import { abortReleaseNotesFetch, requestReleaseNotes } from "../../../../features/updates/client/whatsnew.js";
 import { subscribeObjectiveActivityTracking } from "../../../../features/workspace/client/sidebar/objective-records-side-bar-store.js";
 import { MobileFrame } from "../chrome/mobile/mobile-frame.js";
@@ -180,7 +182,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
   useEffect(() => {
     const targetStore = homeServerStore ?? (isActiveHomeServer ? activeServer : null);
     if (!targetStore) return;
-    return subscribeServerConsoleChannel(targetStore, "settings:experiments", (raw) => {
+    const unsubExperiments = subscribeServerConsoleChannel(targetStore, "settings:experiments", (raw) => {
       try {
         const parsed = (typeof raw === "string" ? JSON.parse(raw) : raw) as { readonly experiments?: unknown } | null;
         if (!parsed || typeof parsed !== "object") return;
@@ -196,6 +198,23 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
         // 잘못된 SSE 프레임 무시
       }
     });
+    // P3(고칠 것 8): 외부 PUT /api/v1/settings/global 언어 변경도 숨긴 데스크톱 메인 창이 즉시 수신해
+    // ScreenAppearanceBridge -> shell.setLocale -> macOS 앱/트레이·열린 컴패니언 메뉴까지 단일 동기화한다.
+    const unsubLanguage = subscribeServerConsoleChannel(targetStore, "settings:language", (raw) => {
+      try {
+        const parsed = (typeof raw === "string" ? JSON.parse(raw) : raw) as { readonly language?: unknown } | null;
+        const nextLang = parsed?.language;
+        if (nextLang !== "auto" && nextLang !== "en" && nextLang !== "ko") return;
+        setDeviceLocale(resolveConsoleLanguage(nextLang));
+        void loadGlobalSettings(undefined, targetStore);
+      } catch {
+        // 잘못된 SSE 프레임 무시
+      }
+    });
+    return () => {
+      unsubExperiments();
+      unsubLanguage();
+    };
   }, [activeServer, companion, homeServerStore, isActiveHomeServer]);
 
   // 결정 3e9d4e58 + 2차 제안 P3(고칠 것 8) + 3차 고칠 것 3: 데스크톱 컴패니언은 홈 서버의 「더 월드」 실험과 연동된다.

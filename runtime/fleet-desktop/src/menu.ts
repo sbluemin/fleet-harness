@@ -1,5 +1,10 @@
 import type { Menu, MenuItemConstructorOptions } from "electron";
 
+import {
+  DEFAULT_COMPANION_QUEUE_SHORTCUT_ACCELERATOR,
+  type CompanionBehaviorPreferences,
+  type CompanionBehaviorPreferencesPatch,
+} from "../bridge/companion.js";
 import type { NativeUpdateActions } from "./update-controller.js";
 
 export interface NativeCompanionMenuActions {
@@ -12,6 +17,9 @@ export interface NativeCompanionMenuActions {
   readonly gatherToEdge?: () => void;
   readonly resetPositions?: () => void;
   readonly summonChat?: () => void;
+  readonly openAttentionQueue?: () => void;
+  readonly getPreferences?: () => CompanionBehaviorPreferences;
+  readonly setPreferences?: (patch: CompanionBehaviorPreferencesPatch) => void;
   readonly getShortcutAccelerator?: () => string | null;
   readonly listDisplays?: () => readonly { readonly id: number; readonly label: string; readonly active: boolean }[];
   readonly selectDisplay?: (displayId: number) => void;
@@ -42,9 +50,30 @@ export interface NativeMenuLabels {
   readonly gatherCompanionToEdge: string;
   readonly resetCompanionPositions: string;
   readonly summonCompanionChat: string;
+  readonly openAttentionQueue: string;
+  readonly companionMotion: string;
+  readonly companionMotionCalm: string;
+  readonly companionMotionLively: string;
+  readonly companionMotionStill: string;
+  readonly companionRange: string;
+  readonly companionRangeEdgeBand: string;
+  readonly companionRangeFree: string;
+  readonly companionRangePinned: string;
+  readonly companionInteractions: string;
+  readonly companionCursorYield: string;
+  readonly companionBottomSafeMargin: string;
+  readonly companionRemoteIndicator: string;
   readonly companionDisplay: string;
   readonly diagnostics: string;
   readonly quit: string;
+  readonly quitApp: string;
+  readonly edit: string;
+  readonly undo: string;
+  readonly redo: string;
+  readonly cut: string;
+  readonly copy: string;
+  readonly paste: string;
+  readonly selectAll: string;
   readonly view: string;
   readonly window: string;
   readonly closeWindow: string;
@@ -74,9 +103,30 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
       gatherCompanionToEdge: "가장자리로 모으기",
       resetCompanionPositions: "배치 초기화",
       summonCompanionChat: "확인 대기 사령관 채팅 열기/닫기",
+      openAttentionQueue: "통합 결재함 열기",
+      companionMotion: "움직임",
+      companionMotionCalm: "차분하게",
+      companionMotionLively: "활발하게",
+      companionMotionStill: "가만히",
+      companionRange: "이동 범위",
+      companionRangeEdgeBand: "가장자리 산책",
+      companionRangeFree: "화면 자유 배회",
+      companionRangePinned: "현재 자리 고정",
+      companionInteractions: "사령관끼리 상호작용",
+      companionCursorYield: "커서 근접 시 비켜주기",
+      companionBottomSafeMargin: "하단 입력줄 안전 여백",
+      companionRemoteIndicator: "원격 서버 미세 표식",
       companionDisplay: "컴패니언 디스플레이",
       diagnostics: "진단 로그",
       quit: "종료",
+      quitApp: "Fleet Console 종료",
+      edit: "편집",
+      undo: "실행 취소",
+      redo: "다시 실행",
+      cut: "오려두기",
+      copy: "복사하기",
+      paste: "붙여넣기",
+      selectAll: "전체 선택",
       view: "보기",
       window: "창",
       closeWindow: "창 닫기",
@@ -100,9 +150,30 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
     gatherCompanionToEdge: "Gather to Edge",
     resetCompanionPositions: "Reset Positions",
     summonCompanionChat: "Toggle Attention Commodore Chat",
+    openAttentionQueue: "Open Attention Queue",
+    companionMotion: "Motion",
+    companionMotionCalm: "Calm",
+    companionMotionLively: "Lively",
+    companionMotionStill: "Still",
+    companionRange: "Roam Range",
+    companionRangeEdgeBand: "Edge Stroll",
+    companionRangeFree: "Free Roam",
+    companionRangePinned: "Pinned in Place",
+    companionInteractions: "Commodore Interactions",
+    companionCursorYield: "Yield Near Cursor",
+    companionBottomSafeMargin: "Bottom Input Safe Margin",
+    companionRemoteIndicator: "Remote Server Indicator",
     companionDisplay: "Companion Display",
     diagnostics: "Diagnostics",
     quit: "Quit",
+    quitApp: "Quit Fleet Console",
+    edit: "Edit",
+    undo: "Undo",
+    redo: "Redo",
+    cut: "Cut",
+    copy: "Copy",
+    paste: "Paste",
+    selectAll: "Select All",
     view: "View",
     window: "Window",
     closeWindow: "Close Window",
@@ -167,6 +238,86 @@ export function buildCompanionMenuItems(
         click: companion.summonChat,
       });
     }
+    if (companion.openAttentionQueue) {
+      items.push({
+        label: labels.openAttentionQueue,
+        accelerator: DEFAULT_COMPANION_QUEUE_SHORTCUT_ACCELERATOR,
+        click: companion.openAttentionQueue,
+      });
+    }
+    if (companion.getPreferences && companion.setPreferences) {
+      const prefs = companion.getPreferences();
+      items.push({
+        label: labels.companionMotion,
+        submenu: [
+          {
+            label: labels.companionMotionCalm,
+            type: "radio",
+            checked: prefs.motionMode === "calm",
+            click: () => companion.setPreferences?.({ motionMode: "calm" }),
+          },
+          {
+            label: labels.companionMotionLively,
+            type: "radio",
+            checked: prefs.motionMode === "lively",
+            click: () => companion.setPreferences?.({ motionMode: "lively" }),
+          },
+          {
+            label: labels.companionMotionStill,
+            type: "radio",
+            checked: prefs.motionMode === "still",
+            click: () => companion.setPreferences?.({ motionMode: "still" }),
+          },
+        ],
+      });
+      items.push({
+        label: labels.companionRange,
+        submenu: [
+          {
+            label: labels.companionRangeEdgeBand,
+            type: "radio",
+            checked: prefs.roamRange === "edge-band",
+            click: () => companion.setPreferences?.({ roamRange: "edge-band" }),
+          },
+          {
+            label: labels.companionRangeFree,
+            type: "radio",
+            checked: prefs.roamRange === "free",
+            click: () => companion.setPreferences?.({ roamRange: "free" }),
+          },
+          {
+            label: labels.companionRangePinned,
+            type: "radio",
+            checked: prefs.roamRange === "pinned",
+            click: () => companion.setPreferences?.({ roamRange: "pinned" }),
+          },
+        ],
+      });
+      items.push({
+        label: labels.companionInteractions,
+        type: "checkbox",
+        checked: prefs.interactionsEnabled,
+        click: () => companion.setPreferences?.({ interactionsEnabled: !prefs.interactionsEnabled }),
+      });
+      items.push({
+        label: labels.companionCursorYield,
+        type: "checkbox",
+        checked: prefs.cursorYieldEnabled,
+        click: () => companion.setPreferences?.({ cursorYieldEnabled: !prefs.cursorYieldEnabled }),
+      });
+      items.push({
+        label: labels.companionBottomSafeMargin,
+        type: "checkbox",
+        checked: prefs.bottomSafeMarginEnabled,
+        click: () => companion.setPreferences?.({ bottomSafeMarginEnabled: !prefs.bottomSafeMarginEnabled }),
+      });
+      items.push({
+        label: labels.companionRemoteIndicator,
+        type: "checkbox",
+        checked: prefs.remoteIndicatorEnabled,
+        click: () => companion.setPreferences?.({ remoteIndicatorEnabled: !prefs.remoteIndicatorEnabled }),
+      });
+    }
     const displays = companion.listDisplays?.() ?? [];
     if (displays.length > 1 && companion.selectDisplay) {
       items.push({
@@ -216,10 +367,21 @@ export function installApplicationMenu(MenuCtor: typeof Menu, actions: Applicati
         ...buildUpdateMenuItems(actions),
         { type: "separator" },
         { label: labels.diagnostics, click: actions.diagnostics },
-        { role: "quit", click: actions.quit },
+        { label: labels.quitApp, role: "quit", click: actions.quit },
       ],
     },
-    { role: "editMenu" },
+    {
+      label: labels.edit,
+      submenu: [
+        { label: labels.undo, role: "undo" },
+        { label: labels.redo, role: "redo" },
+        { type: "separator" },
+        { label: labels.cut, role: "cut" },
+        { label: labels.copy, role: "copy" },
+        { label: labels.paste, role: "paste" },
+        { label: labels.selectAll, role: "selectAll" },
+      ],
+    },
     { label: labels.view, submenu: darwinConsoleActions(actions, labels) },
     {
       label: labels.window,

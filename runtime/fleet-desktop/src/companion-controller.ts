@@ -2,14 +2,20 @@ import type { Display, Screen } from "electron";
 
 import {
   areWorldCommodoreGiftsEqual,
+  DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
+  DEFAULT_COMPANION_QUEUE_SHORTCUT_ACCELERATOR,
   DEFAULT_COMPANION_SHORTCUT_ACCELERATOR,
   formatCompanionActorPositionKey,
   isValidCompanionShortcutAccelerator,
+  normalizeCompanionBehaviorPreferences,
   sanitizeCompanionConnectionLabel,
   sanitizeWorldCommodoreGifts,
   type CompanionAnchor,
   type CompanionAppearanceInvalidationKind,
+  type CompanionBehaviorPreferences,
+  type CompanionBehaviorPreferencesPatch,
   type CompanionChatBootstrapData,
+  type CompanionChatOpenMode,
   type CompanionChatTarget,
   type CompanionConnectionDescriptor,
   type CompanionOpenMainWindowInput,
@@ -152,8 +158,8 @@ export interface CompanionControllerDeps {
   readonly showMainWindow: (commodoreId?: string, objectiveId?: string, connectionId?: string) => void | Promise<unknown>;
   readonly getMainWindowBounds?: () => CompanionBounds | null;
   readonly activateApp?: () => void;
-  /** macOS: 채팅 창을 열기 직전의 전면 외부 앱 PID를 기록한다(`app.hide()` 회귀 없이 포커스 복원). */
-  readonly captureFrontmostApp?: () => number | null;
+  /** macOS: 채팅 창을 열기 직전의 전면 외부 앱 PID를 기록한다(`app.hide()` 회귀 없이 포커스 복원). 비동기 반환도 허용한다. */
+  readonly captureFrontmostApp?: () => number | null | Promise<number | null>;
   /** macOS: 채팅 창을 닫은 뒤 기록해 둔 직전 전면 외부 앱으로 OS 포커스를 복원한다. */
   readonly restoreFrontmostApp?: (pid: number) => void;
   /** 콜드 소환(`lastSelectedCommodoreId === null`) 시 오버레이 응답이 늦을 때 사용할 서버 조회 폴백. */
@@ -174,6 +180,9 @@ export interface CompanionController {
   isEnabled(): boolean;
   getState(): CompanionStateSnapshot;
   getShortcut(): CompanionShortcutState;
+  getPreferences(): CompanionBehaviorPreferences;
+  setPreferences(patch: CompanionBehaviorPreferencesPatch): CompanionStateSnapshot;
+  openAttentionQueue(): { readonly ok: true };
   getOverlayBootstrapData(): CompanionOverlayBootstrapData;
   getChatBootstrapData(): CompanionChatBootstrapData;
   setEnabled(enabled: boolean): CompanionStateSnapshot;
@@ -508,13 +517,19 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       ? prefs.shortcut.accelerator
       : DEFAULT_COMPANION_SHORTCUT_ACCELERATOR;
   let registeredShortcutAccelerator: string | null = null;
+  let registeredQueueShortcutAccelerator: string | null = null;
   let shortcutStatus: CompanionShortcutStatus = "disabled";
+  let behaviorPreferences: CompanionBehaviorPreferences = normalizeCompanionBehaviorPreferences(
+    prefs.preferences,
+    DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
+  );
   const savePrefs = (): void => {
     const hasPositions = Object.keys(actorPositions).length > 0;
     deps.store.save({
       enabled,
       chatSize: preferredSize,
       shortcut: { enabled: shortcutEnabled, accelerator: shortcutAccelerator },
+      preferences: behaviorPreferences,
       ...(pinnedDisplayId !== undefined ? { displayId: pinnedDisplayId } : {}),
       ...(hasPositions ? { actorPositions: { ...actorPositions } } : {}),
     });
@@ -604,6 +619,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let selectedNearbyAnchors: readonly CompanionAnchor[] = [];
   let selectedDisplayLabel: string | null = null;
   let selectedOpenAsk = false;
+  let selectedOpenMode: CompanionChatOpenMode | undefined = undefined;
   let previousFrontAppPid: number | null = null;
   let pendingSummonOnOverlayLoad = false;
   let summonFallbackTimer: ReturnType<typeof setTimeout> | null = null;
@@ -629,6 +645,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     selectedCommodoreId,
     selectedConnectionId,
     shortcut: currentShortcutState(),
+    preferences: { ...behaviorPreferences },
   });
 
   const currentChatTarget = (): CompanionChatTarget => ({
@@ -638,6 +655,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     anchor: selectedAnchor ? { x: selectedAnchor.x, y: selectedAnchor.y } : null,
     displayLabel: selectedDisplayLabel,
     ...(selectedOpenAsk ? { openAsk: true } : {}),
+    ...(selectedOpenMode !== undefined ? { openMode: selectedOpenMode } : {}),
   });
 
   const emitStateChanged = (): void => {
@@ -902,6 +920,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     selectedNearbyAnchors = [];
     selectedDisplayLabel = null;
     selectedOpenAsk = false;
+    selectedOpenMode = undefined;
   };
 
   const ensureOverlayWindow = (): void => {
@@ -1157,6 +1176,37 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
   };
 
+  const captureFrontmostAppNonBlocking = (): void => {
+    if (platform !== "darwin" || !deps.captureFrontmostApp) return;
+    try {
+      const result = deps.captureFrontmostApp();
+      if (typeof result === "number") {
+        if (Number.isInteger(result) && result > 0) previousFrontAppPid = result;
+        return;
+      }
+      if (result && typeof (result as Promise<number | null>).then === "function") {
+        void (result as Promise<number | null>).then((pid) => {
+          if (disposed || quitting) return;
+          if (typeof pid === "number" && Number.isInteger(pid) && pid > 0) {
+            previousFrontAppPid = pid;
+          }
+        }).catch(() => undefined);
+      }
+    } catch {
+      // 포커스 선캡처 실패는 오버레이 조작을 막지 않는다.
+    }
+  };
+
+  const restoreMainWindowIfHeadlessAfterDisable = (wasSessionActive: boolean): void => {
+    if (!wasSessionActive || mainWindowVisible || quitting || disposed) return;
+    // P3(고칠 것 10): 메인 콘솔 창이 닫힌 상태에서 컴패니언이 해제(theWorld=false·메뉴 끄기)되면
+    // 무창 공백(visible: false)으로 방치하지 않고 메인 콘솔 창을 즉시 복원한다.
+    previousFrontAppPid = null;
+    void Promise.resolve(deps.showMainWindow()).catch((error: unknown) => {
+      deps.log?.(`companion restoreMainWindow failed: ${error instanceof Error ? error.message : String(error)}`);
+    });
+  };
+
   const unregisterGlobalShortcut = (): void => {
     if (registeredShortcutAccelerator !== null && deps.globalShortcut) {
       try {
@@ -1166,6 +1216,14 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       }
     }
     registeredShortcutAccelerator = null;
+    if (registeredQueueShortcutAccelerator !== null && deps.globalShortcut) {
+      try {
+        deps.globalShortcut.unregister(registeredQueueShortcutAccelerator);
+      } catch {
+        // 이미 해제된 단축키는 무시한다.
+      }
+    }
+    registeredQueueShortcutAccelerator = null;
   };
 
   const summonChatInternal = (): { readonly ok: true } => {
@@ -1175,10 +1233,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       return { ok: true };
     }
     if (platform === "darwin") {
-      const captured = deps.captureFrontmostApp?.();
-      if (typeof captured === "number" && Number.isInteger(captured) && captured > 0) {
-        previousFrontAppPid = captured;
-      }
+      captureFrontmostAppNonBlocking();
     }
     if (snoozed) {
       snoozed = false;
@@ -1260,6 +1315,42 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     return { ok: true };
   };
 
+  const openAttentionQueueInternal = (): { readonly ok: true } => {
+    if (!enabled || quitting || disposed) return { ok: true };
+    if (platform === "darwin" && !chatOpen) {
+      captureFrontmostAppNonBlocking();
+    }
+    if (snoozed) {
+      snoozed = false;
+    }
+    if (!sessionActive) {
+      sessionActive = true;
+      try {
+        ensureOverlayWindow();
+        deps.hideMainWindow();
+        mainWindowVisible = false;
+      } catch (error) {
+        sessionActive = false;
+        teardownWindowsForDisableOrQuit(true);
+        deps.log?.(`companion queue enter failed: ${error instanceof Error ? error.message : String(error)}`);
+        return { ok: true };
+      }
+    } else if (!overlayVisible) {
+      ensureOverlayWindow();
+    }
+    clearPendingSummon();
+    chatOpen = true;
+    selectedOpenAsk = false;
+    selectedOpenMode = "queue";
+    if (!selectedCommodoreId && lastSelectedCommodoreId) {
+      selectedCommodoreId = lastSelectedCommodoreId;
+      selectedConnectionId = lastSelectedConnectionId ?? homeConnectionId;
+    }
+    clearOverlayHover();
+    ensureAndShowChatWindow();
+    return { ok: true };
+  };
+
   const syncGlobalShortcut = (): void => {
     const shouldRegister = enabled && shortcutEnabled && !quitting && !disposed && deps.globalShortcut !== undefined;
     if (!shouldRegister) {
@@ -1267,7 +1358,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       shortcutStatus = "disabled";
       return;
     }
-    if (registeredShortcutAccelerator === shortcutAccelerator && shortcutStatus === "registered") {
+    if (
+      registeredShortcutAccelerator === shortcutAccelerator
+      && shortcutStatus === "registered"
+      && (registeredQueueShortcutAccelerator !== null || shortcutAccelerator === DEFAULT_COMPANION_QUEUE_SHORTCUT_ACCELERATOR)
+    ) {
       return;
     }
     unregisterGlobalShortcut();
@@ -1288,6 +1383,19 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       shortcutStatus = "conflict";
       deps.log?.(`companion globalShortcut register failed: ${error instanceof Error ? error.message : String(error)}`);
     }
+    // F1: 바탕화면 통합 결재함 단축키(`Alt+Shift+A`)도 보조 등록한다(충돌 시 summon 상태는 유지).
+    if (shortcutAccelerator !== DEFAULT_COMPANION_QUEUE_SHORTCUT_ACCELERATOR) {
+      try {
+        const queueOk = deps.globalShortcut!.register(DEFAULT_COMPANION_QUEUE_SHORTCUT_ACCELERATOR, () => {
+          openAttentionQueueInternal();
+        });
+        if (queueOk) {
+          registeredQueueShortcutAccelerator = DEFAULT_COMPANION_QUEUE_SHORTCUT_ACCELERATOR;
+        }
+      } catch {
+        // 보조 단축키 등록 실패는 컴패니언 동작을 막지 않는다.
+      }
+    }
   };
 
   // 초기 기동 시 이미 컴패니언이 켜져 있으면 전역 단축키를 동기화한다.
@@ -1304,6 +1412,31 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
     getShortcut(): CompanionShortcutState {
       return currentShortcutState();
+    },
+
+    getPreferences(): CompanionBehaviorPreferences {
+      return { ...behaviorPreferences };
+    },
+
+    setPreferences(patch: CompanionBehaviorPreferencesPatch): CompanionStateSnapshot {
+      const next = normalizeCompanionBehaviorPreferences({ ...behaviorPreferences, ...patch }, behaviorPreferences);
+      const changed =
+        next.motionMode !== behaviorPreferences.motionMode
+        || next.roamRange !== behaviorPreferences.roamRange
+        || next.interactionsEnabled !== behaviorPreferences.interactionsEnabled
+        || next.cursorYieldEnabled !== behaviorPreferences.cursorYieldEnabled
+        || next.bottomSafeMarginEnabled !== behaviorPreferences.bottomSafeMarginEnabled
+        || next.remoteIndicatorEnabled !== behaviorPreferences.remoteIndicatorEnabled;
+      if (!changed) return currentState();
+      behaviorPreferences = next;
+      savePrefs();
+      deps.getBridge()?.emit("companion.preferencesChanged", { preferences: { ...behaviorPreferences } });
+      emitStateChanged();
+      return currentState();
+    },
+
+    openAttentionQueue(): { readonly ok: true } {
+      return openAttentionQueueInternal();
     },
 
     getOverlayBootstrapData(): CompanionOverlayBootstrapData {
@@ -1326,6 +1459,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         selectedConnectionId,
         commodoreGifts: { ...commodoreGifts },
         ...(Object.keys(actorPositions).length > 0 ? { actorPositions: { ...actorPositions } } : {}),
+        preferences: { ...behaviorPreferences },
       };
     },
 
@@ -1346,6 +1480,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         anchor: selectedAnchor ? { x: selectedAnchor.x, y: selectedAnchor.y } : null,
         displayLabel: selectedDisplayLabel,
         ...(selectedOpenAsk ? { openAsk: true } : {}),
+        ...(selectedOpenMode !== undefined ? { openMode: selectedOpenMode } : {}),
       };
     },
 
@@ -1356,8 +1491,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       savePrefs();
       syncGlobalShortcut();
       if (!enabled) {
+        const wasSessionActive = sessionActive;
         sessionActive = false;
         teardownWindowsForDisableOrQuit(true);
+        restoreMainWindowIfHeadlessAfterDisable(wasSessionActive);
       } else {
         emitStateChanged();
       }
@@ -1366,11 +1503,13 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
     toggleEnabled(): CompanionStateSnapshot {
       if (enabled) {
+        const wasSessionActive = sessionActive;
         enabled = false;
         savePrefs();
         syncGlobalShortcut();
         sessionActive = false;
         teardownWindowsForDisableOrQuit(true);
+        restoreMainWindowIfHeadlessAfterDisable(wasSessionActive);
         return currentState();
       }
       enabled = true;
@@ -1529,12 +1668,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       }
       const becomingInteractive = passthrough !== true && overlayPassthrough === true;
       if (becomingInteractive && platform === "darwin" && !chatOpen) {
-        // macOS에서는 오버레이 몽글에 mouseDown이 닿는 순간 OS가 Fleet을 먼저 활성화하므로,
-        // 클릭 직전 호버(passthrough -> interactive) 진입 시점에 외부 전면 앱 PID를 선캡처한다.
-        const captured = deps.captureFrontmostApp?.();
-        if (typeof captured === "number" && Number.isInteger(captured) && captured > 0) {
-          previousFrontAppPid = captured;
-        }
+        // P1(고칠 것 6): 호버 진입 시 메인 스레드를 블로킹하지 않고 비동기·캐시 방식으로 전면 외부 앱 PID를 갱신한다.
+        captureFrontmostAppNonBlocking();
       }
       applyOverlayPassthrough(passthrough === true);
       return { ok: true };
@@ -1552,10 +1687,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       clearPendingSummon();
       const hadOpenChat = chatOpen && chatWindow !== null && !chatWindow.isDestroyed() && chatWindow.isVisible();
       if (!hadOpenChat && platform === "darwin") {
-        const captured = deps.captureFrontmostApp?.();
-        if (typeof captured === "number" && Number.isInteger(captured) && captured > 0) {
-          previousFrontAppPid = captured;
-        }
+        captureFrontmostAppNonBlocking();
       }
       // 창 생성/로드 전에 권위 상태를 먼저 갱신해 첫 선택·재선택 부트스트랩 경합을 제거한다.
       chatOpen = true;
@@ -1563,7 +1695,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       selectedConnectionId = targetConnectionId;
       lastSelectedCommodoreId = input.commodoreId;
       lastSelectedConnectionId = targetConnectionId;
-      selectedOpenAsk = input.openAsk === true;
+      selectedOpenAsk = input.openAsk === true || input.openMode === "ask";
+      selectedOpenMode = input.openMode !== undefined
+        ? input.openMode
+        : (input.openAsk === true ? "ask" : undefined);
       if (input.anchor) {
         selectedAnchor = { x: input.anchor.x, y: input.anchor.y };
         selectedNearbyAnchors = input.nearbyAnchors ? input.nearbyAnchors.map((a) => ({ x: a.x, y: a.y })) : [];
@@ -1593,6 +1728,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         xRatio: Math.min(1, Math.max(0, input.xRatio)),
         yRatio: Math.min(1, Math.max(0, input.yRatio)),
         snappedEdge: input.snappedEdge,
+        ...(typeof input.pinned === "boolean" ? { pinned: input.pinned } : {}),
       };
       // 상한(64) 초과 시 가장 오래된 항목부터 정리한다.
       const keys = Object.keys(actorPositions);

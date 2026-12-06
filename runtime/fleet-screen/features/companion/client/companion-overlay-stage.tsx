@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import {
   DEFAULT_AVATAR_FUZZ,
@@ -7,17 +7,23 @@ import {
 
 import "./companion-overlay.css";
 import type { WorldCommodoreGifts } from "../../the-world/shared/world-actor-identity.js";
-import type {
-  CompanionActorPositionChange,
-  CompanionActorSelection,
-  CompanionAttentionKind,
-  CompanionConnectionDescriptor,
-  CompanionHostTransport,
-  CompanionOverlayHostCallbacks,
-  CompanionOverlayMarker,
-  CompanionRenderPerfStats,
-  CompanionSavedActorPosition,
-  CompanionWorkArea,
+import {
+  buildCompanionActorKey,
+  DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
+  type CompanionActorPositionChange,
+  type CompanionActorSelection,
+  type CompanionBehaviorPreferences,
+  type CompanionBehaviorPreferencesPatch,
+  type CompanionChatOpenMode,
+  type CompanionConnectionDescriptor,
+  type CompanionHostTransport,
+  type CompanionMotionMode,
+  type CompanionOverlayHostCallbacks,
+  type CompanionOverlayMarker,
+  type CompanionRenderPerfStats,
+  type CompanionRoamRange,
+  type CompanionSavedActorPosition,
+  type CompanionWorkArea,
 } from "../shared/companion-types.js";
 import {
   createCompanion3dRuntime,
@@ -40,9 +46,55 @@ const OVERLAY_MARKER_TOP_FLIP_RATIO_ZONE = 0.07;
 const OVERLAY_MARKER_BELOW_ACTOR_OFFSET_PX = 48;
 const OVERLAY_MARKER_ABOVE_MIN_TOP_PX = 26;
 const OVERLAY_MARKER_BELOW_BOTTOM_RESERVE_PX = 28;
-const CONTEXT_MENU_ESTIMATED_WIDTH_PX = 168;
-const CONTEXT_MENU_ESTIMATED_HEIGHT_PX = 152;
+const CONTEXT_MENU_ESTIMATED_WIDTH_PX = 248;
+const CONTEXT_MENU_ESTIMATED_HEIGHT_PX = 360;
 const CONTEXT_MENU_EDGE_MARGIN_PX = 10;
+const CONTEXT_MENU_ACTOR_CLEARANCE_PX = 44;
+
+export function computeContextMenuPosition(params: {
+  readonly actorX: number;
+  readonly actorY: number;
+  readonly clickX: number;
+  readonly clickY: number;
+  readonly menuWidth: number;
+  readonly menuHeight: number;
+  readonly viewportWidth: number;
+  readonly viewportHeight: number;
+}): { readonly leftPx: number; readonly topPx: number } {
+  const margin = CONTEXT_MENU_EDGE_MARGIN_PX;
+  const maxLeft = Math.max(margin, params.viewportWidth - params.menuWidth - margin);
+  const maxTop = Math.max(margin, params.viewportHeight - params.menuHeight - margin);
+  const clampLeft = (v: number): number => Math.max(margin, Math.min(maxLeft, Math.round(v)));
+  const clampTop = (v: number): number => Math.max(margin, Math.min(maxTop, Math.round(v)));
+
+  const ax0 = params.actorX - CONTEXT_MENU_ACTOR_CLEARANCE_PX;
+  const ax1 = params.actorX + CONTEXT_MENU_ACTOR_CLEARANCE_PX;
+  const ay0 = params.actorY - CONTEXT_MENU_ACTOR_CLEARANCE_PX;
+  const ay1 = params.actorY + CONTEXT_MENU_ACTOR_CLEARANCE_PX;
+
+  // 액터 본체를 가리지 않는 우·좌·상·하 후보 중 뷰포트 안에서 겹침이 0이고 클릭 지점에 가장 가까운 위치를 선택한다.
+  const candidates: readonly { readonly left: number; readonly top: number }[] = [
+    { left: clampLeft(ax1 + 8), top: clampTop(params.clickY - params.menuHeight * 0.25) },
+    { left: clampLeft(ax0 - params.menuWidth - 8), top: clampTop(params.clickY - params.menuHeight * 0.25) },
+    { left: clampLeft(params.actorX - params.menuWidth / 2), top: clampTop(ay0 - params.menuHeight - 8) },
+    { left: clampLeft(params.actorX - params.menuWidth / 2), top: clampTop(ay1 + 8) },
+  ];
+
+  let best = candidates[0]!;
+  let bestScore = Number.POSITIVE_INFINITY;
+  for (const cand of candidates) {
+    const ix = Math.max(0, Math.min(cand.left + params.menuWidth, ax1) - Math.max(cand.left, ax0));
+    const iy = Math.max(0, Math.min(cand.top + params.menuHeight, ay1) - Math.max(cand.top, ay0));
+    const overlapArea = ix * iy;
+    const dist = Math.hypot(cand.left - params.clickX, cand.top - params.clickY);
+    const score = overlapArea * 100 + dist;
+    if (score < bestScore) {
+      bestScore = score;
+      best = cand;
+    }
+  }
+  return { leftPx: best.left, topPx: best.top };
+}
 
 export interface CompanionOverlayMarkerLayout {
   readonly edgeX: "left" | "center" | "right";
@@ -104,6 +156,10 @@ interface OverlayContextMenuState {
   readonly target: CompanionPickedActorTarget;
   readonly clientX: number;
   readonly clientY: number;
+  readonly cssClickX: number;
+  readonly cssClickY: number;
+  readonly cssActorX: number;
+  readonly cssActorY: number;
   readonly leftPx: number;
   readonly topPx: number;
 }
@@ -120,6 +176,7 @@ export interface CompanionOverlayStageProps {
   readonly selectedConnectionId?: string | null | undefined;
   readonly commodoreGifts?: WorldCommodoreGifts | undefined;
   readonly actorPositions?: Readonly<Record<string, CompanionSavedActorPosition>> | undefined;
+  readonly behaviorPreferences?: CompanionBehaviorPreferences | undefined;
   readonly callbacks?: CompanionOverlayHostCallbacks | undefined;
   readonly initialRoamDelayMs?: number | undefined;
   readonly roamConfig?: CompanionRoamConfig | undefined;
@@ -139,6 +196,7 @@ export function CompanionOverlayStage({
   selectedConnectionId,
   commodoreGifts,
   actorPositions,
+  behaviorPreferences,
   callbacks,
   initialRoamDelayMs,
   roamConfig,
@@ -150,6 +208,7 @@ export function CompanionOverlayStage({
   const menuRef = useRef<HTMLDivElement | null>(null);
   const runtimeRef = useRef<Companion3dRuntimeHandle | null>(null);
   const sourceRef = useRef<CompanionCommodoreSource | null>(null);
+  const hoveredBadgeCountRef = useRef(0);
   const callbacksRef = useRef<CompanionOverlayHostCallbacks | undefined>(callbacks);
   callbacksRef.current = callbacks;
   const onSourceReadyRef = useRef<((source: CompanionCommodoreSource | null) => void) | undefined>(onSourceReady);
@@ -158,6 +217,23 @@ export function CompanionOverlayStage({
   onRuntimeReadyRef.current = onRuntimeReady;
   const workAreaRef = useRef<CompanionWorkArea>(workArea);
   workAreaRef.current = workArea;
+
+  const [localPreferences, setLocalPreferences] = useState<CompanionBehaviorPreferences>(
+    () => behaviorPreferences ?? DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
+  );
+  useEffect(() => {
+    if (behaviorPreferences) {
+      setLocalPreferences(behaviorPreferences);
+    }
+  }, [behaviorPreferences]);
+  const effectivePreferences = behaviorPreferences ?? localPreferences;
+
+  const applyPreferencesPatch = (patch: CompanionBehaviorPreferencesPatch): void => {
+    const next: CompanionBehaviorPreferences = { ...effectivePreferences, ...patch };
+    setLocalPreferences(next);
+    runtimeRef.current?.setBehaviorPreferences(next);
+    callbacksRef.current?.onPreferencesChange?.(patch);
+  };
 
   const initialPropsRef = useRef({
     homeConnectionId,
@@ -171,6 +247,7 @@ export function CompanionOverlayStage({
     selectedConnectionId,
     commodoreGifts,
     actorPositions,
+    behaviorPreferences: effectivePreferences,
     initialRoamDelayMs,
     roamConfig,
   });
@@ -193,6 +270,34 @@ export function CompanionOverlayStage({
       setContextMenu(null);
     }
   }, [visible, contextMenu]);
+
+  // P2(고칠 것 7): 고정 추정 높이(152px) 대신 실제 렌더된 메뉴 DOM 크기를 측정해
+  // 뷰포트 클램프 및 액터 본체 비가림 방향(우/좌/상/하)으로 동적 배치한다.
+  useLayoutEffect(() => {
+    if (contextMenu === null) return;
+    const menuEl = menuRef.current;
+    const canvasEl = canvasRef.current;
+    if (!menuEl || !canvasEl) return;
+    const menuRect = menuEl.getBoundingClientRect();
+    const canvasRect = canvasEl.getBoundingClientRect();
+    const cssW = Math.max(1, canvasRect.width || workAreaRef.current.width);
+    const cssH = Math.max(1, canvasRect.height || workAreaRef.current.height);
+    const menuW = Math.max(120, Math.ceil(menuRect.width || CONTEXT_MENU_ESTIMATED_WIDTH_PX));
+    const menuH = Math.max(80, Math.ceil(menuRect.height || CONTEXT_MENU_ESTIMATED_HEIGHT_PX));
+    const nextPos = computeContextMenuPosition({
+      actorX: contextMenu.cssActorX,
+      actorY: contextMenu.cssActorY,
+      clickX: contextMenu.cssClickX,
+      clickY: contextMenu.cssClickY,
+      menuWidth: menuW,
+      menuHeight: menuH,
+      viewportWidth: cssW,
+      viewportHeight: cssH,
+    });
+    if (Math.abs(nextPos.leftPx - contextMenu.leftPx) >= 1 || Math.abs(nextPos.topPx - contextMenu.topPx) >= 1) {
+      setContextMenu((prev) => (prev ? { ...prev, leftPx: nextPos.leftPx, topPx: nextPos.topPx } : null));
+    }
+  }, [contextMenu, locale, workArea.width, workArea.height]);
 
   useEffect(() => {
     if (contextMenu === null) return undefined;
@@ -239,6 +344,7 @@ export function CompanionOverlayStage({
       fuzz: DEFAULT_AVATAR_FUZZ,
       initialRoamDelayMs: initial.initialRoamDelayMs,
       roamConfig: mergedRoamConfig,
+      behaviorPreferences: initial.behaviorPreferences,
       onDragStateChange(dragging) {
         setIsDraggingActor(dragging);
       },
@@ -350,7 +456,13 @@ export function CompanionOverlayStage({
       event.preventDefault();
       const [localX, localY] = localPoint(event);
       const cb = callbacksRef.current;
-      const hasMenuCallbacks = Boolean(cb?.onSnooze || cb?.onGatherToEdge || cb?.onResetPositions);
+      const hasMenuCallbacks = Boolean(
+        cb?.onSnooze
+        || cb?.onGatherToEdge
+        || cb?.onResetPositions
+        || cb?.onPreferencesChange
+        || cb?.onOpenAttentionQueue,
+      );
       if (!hasMenuCallbacks) {
         runtime.handleContextMenu(localX, localY);
         return;
@@ -363,22 +475,32 @@ export function CompanionOverlayStage({
       const rect = canvas.getBoundingClientRect();
       const cssW = Math.max(1, rect.width || workAreaRef.current.width);
       const cssH = Math.max(1, rect.height || workAreaRef.current.height);
-      const rawLeft = event.clientX - rect.left;
-      const rawTop = event.clientY - rect.top;
-      const leftPx = Math.max(
-        CONTEXT_MENU_EDGE_MARGIN_PX,
-        Math.min(cssW - CONTEXT_MENU_ESTIMATED_WIDTH_PX - CONTEXT_MENU_EDGE_MARGIN_PX, rawLeft),
-      );
-      const topPx = Math.max(
-        CONTEXT_MENU_EDGE_MARGIN_PX,
-        Math.min(cssH - CONTEXT_MENU_ESTIMATED_HEIGHT_PX - CONTEXT_MENU_EDGE_MARGIN_PX, rawTop),
-      );
+      const scaleX = workAreaRef.current.width > 0 ? cssW / workAreaRef.current.width : 1;
+      const scaleY = workAreaRef.current.height > 0 ? cssH / workAreaRef.current.height : 1;
+      const cssClickX = event.clientX - rect.left;
+      const cssClickY = event.clientY - rect.top;
+      const cssActorX = picked.hitX * scaleX;
+      const cssActorY = picked.hitY * scaleY;
+      const initialPos = computeContextMenuPosition({
+        actorX: cssActorX,
+        actorY: cssActorY,
+        clickX: cssClickX,
+        clickY: cssClickY,
+        menuWidth: CONTEXT_MENU_ESTIMATED_WIDTH_PX,
+        menuHeight: CONTEXT_MENU_ESTIMATED_HEIGHT_PX,
+        viewportWidth: cssW,
+        viewportHeight: cssH,
+      });
       setContextMenu({
         target: picked,
         clientX: localX,
         clientY: localY,
-        leftPx,
-        topPx,
+        cssClickX,
+        cssClickY,
+        cssActorX,
+        cssActorY,
+        leftPx: initialPos.leftPx,
+        topPx: initialPos.topPx,
       });
     };
 
@@ -451,7 +573,67 @@ export function CompanionOverlayStage({
     }
   }, [actorPositions]);
 
+  useEffect(() => {
+    runtimeRef.current?.setBehaviorPreferences(effectivePreferences);
+  }, [effectivePreferences]);
+
+  useEffect(() => {
+    if (!visible) {
+      hoveredBadgeCountRef.current = 0;
+      runtimeRef.current?.setBadgeHovering(false);
+    }
+  }, [visible]);
+
+  const handleBadgePointerEnter = (): void => {
+    hoveredBadgeCountRef.current += 1;
+    runtimeRef.current?.setBadgeHovering(true);
+  };
+
+  const handleBadgePointerLeave = (): void => {
+    hoveredBadgeCountRef.current = Math.max(0, hoveredBadgeCountRef.current - 1);
+    if (hoveredBadgeCountRef.current === 0) {
+      runtimeRef.current?.setBadgeHovering(false);
+    }
+  };
+
+  const handleBadgeClick = (
+    event: React.MouseEvent<HTMLButtonElement>,
+    actorKey: string,
+    openMode: CompanionChatOpenMode,
+  ): void => {
+    event.preventDefault();
+    event.stopPropagation();
+    closeContextMenu();
+    hoveredBadgeCountRef.current = 0;
+    runtimeRef.current?.setBadgeHovering(false);
+    runtimeRef.current?.selectActorByKey(actorKey, openMode);
+  };
+
   const isKo = resolveCompanionLocale(locale) === "ko";
+  const selectedActorKey = selectedCommodoreId
+    ? buildCompanionActorKey(selectedConnectionId ?? homeConnectionId ?? "", selectedCommodoreId)
+    : null;
+
+  const isTargetActorPinned = (() => {
+    if (!contextMenu) return false;
+    const stats = runtimeRef.current?.getPerfStats();
+    const entry = stats?.actors.find(
+      (a) => (a.actorKey ?? buildCompanionActorKey(a.connectionId, a.commodoreId)) === contextMenu.target.actorKey,
+    );
+    return entry?.pinned === true;
+  })();
+
+  const motionOptions: readonly { readonly value: CompanionMotionMode; readonly label: string }[] = [
+    { value: "calm", label: t("companion.menu.motionCalm") },
+    { value: "lively", label: t("companion.menu.motionLively") },
+    { value: "still", label: t("companion.menu.motionStill") },
+  ];
+
+  const rangeOptions: readonly { readonly value: CompanionRoamRange; readonly label: string }[] = [
+    { value: "edge-band", label: t("companion.menu.rangeEdgeBand") },
+    { value: "free", label: t("companion.menu.rangeFree") },
+    { value: "pinned", label: t("companion.menu.rangePinned") },
+  ];
 
   return (
     <div
@@ -470,33 +652,43 @@ export function CompanionOverlayStage({
         <div className="companion-overlay-markers">
           {overlayMarkers.map((marker) => {
             const layout = computeOverlayMarkerLayout(marker, workArea);
-            const hasSecondary = marker.hasObjectiveAttention === true || (marker.approvalCount ?? 0) > 0;
-            const attentionKind: CompanionAttentionKind | null = marker.attentionKind
-              ?? (marker.needsAttention
-                ? marker.askCount > 0 && hasSecondary
-                  ? "both"
-                  : marker.askCount > 0
-                    ? "ask"
-                    : "objective"
-                : null);
+            const hasAsk = marker.askCount > 0;
+            const hasToolApproval = (marker.approvalCount ?? 0) > 0;
+            const hasObjective = marker.hasObjectiveAttention === true
+              || (marker.needsAttention && !hasAsk && !hasToolApproval);
             const hasErrorState = marker.hasErrorState === true;
-            const badgeAriaLabel = attentionKind === "both"
-              ? (isKo ? `${marker.name}: 질문 및 승인 확인 대기` : `${marker.name}: Question and approval waiting`)
-              : attentionKind === "ask"
-                ? (isKo ? `${marker.name}: 질문 답변 대기` : `${marker.name}: Question waiting for reply`)
-                : attentionKind === "objective"
-                  ? (isKo ? `${marker.name}: 목표·승인 확인 대기` : `${marker.name}: Objective or approval awaiting review`)
-                  : undefined;
-            const errorAriaLabel = hasErrorState
-              ? (isKo ? `${marker.name}: 오류 또는 재시도 대기` : `${marker.name}: Error or retrying`)
-              : undefined;
+            const markerKey = marker.actorKey ?? marker.commodoreId;
+            const isSelected = marker.isSelected === true
+              || (selectedCommodoreId !== null
+                && marker.commodoreId === selectedCommodoreId
+                && (selectedActorKey === markerKey || !marker.connectionId || marker.connectionId === (selectedConnectionId ?? homeConnectionId)));
+            // V1: 클릭 직후 채팅이 열린 대상 몽글에서는 중복 호버 이름표 잔류를 억제한다.
+            const showNametag = marker.isHovered && !isSelected;
+            const isRemoteConnection =
+              marker.connectionKind !== undefined && marker.connectionKind !== "home";
             const showRemoteServerSuffix =
-              marker.isHovered
-              && marker.connectionKind !== undefined
-              && marker.connectionKind !== "home"
+              showNametag
+              && isRemoteConnection
               && typeof marker.connectionLabel === "string"
               && marker.connectionLabel.length > 0;
-            const markerKey = marker.actorKey ?? marker.commodoreId;
+            // V1: 비호버 상태에서도 원격/WSL 사령관을 미세 표식으로 구분(우클릭 옵션 토글).
+            const showRemoteIndicator =
+              isRemoteConnection
+              && !showNametag
+              && effectivePreferences.remoteIndicatorEnabled;
+
+            const askAriaLabel = isKo
+              ? `${marker.name}: 질문 답변 열기`
+              : `${marker.name}: Open waiting question`;
+            const approvalAriaLabel = isKo
+              ? `${marker.name}: 도구 실행 승인 열기`
+              : `${marker.name}: Open tool approval`;
+            const objectiveAriaLabel = isKo
+              ? `${marker.name}: 목표 검토 열기`
+              : `${marker.name}: Open objective review`;
+            const errorAriaLabel = isKo
+              ? `${marker.name}: 오류 원인·재시도 열기`
+              : `${marker.name}: Open error details and retry`;
 
             return (
               <div
@@ -504,12 +696,13 @@ export function CompanionOverlayStage({
                 className="companion-overlay-marker"
                 data-companion-marker={marker.commodoreId}
                 data-companion-actor-key={markerKey}
+                data-companion-selected={isSelected ? "true" : "false"}
                 data-edge-x={layout.edgeX}
                 data-edge-y={layout.edgeY}
                 data-has-hat={marker.hasHat ? "true" : "false"}
                 style={layout.style}
               >
-                {marker.isHovered && (
+                {showNametag && (
                   <span
                     className="companion-overlay-nametag"
                     data-companion-nametag={marker.commodoreId}
@@ -521,51 +714,114 @@ export function CompanionOverlayStage({
                     )}
                   </span>
                 )}
-                {(attentionKind !== null || hasErrorState) && (
+                {(hasAsk || hasToolApproval || hasObjective || hasErrorState || showRemoteIndicator) && (
                   <span className="companion-overlay-badge-row">
-                    {attentionKind === "both" ? (
+                    {showRemoteIndicator && (
                       <span
-                        className="companion-overlay-attention-compound"
-                        data-companion-attention-badge={marker.commodoreId}
-                        data-attention-kind="both"
-                        role="img"
-                        aria-label={badgeAriaLabel}
+                        className="companion-overlay-remote-indicator"
+                        data-companion-remote-indicator={marker.connectionKind}
+                        title={marker.connectionLabel ?? (marker.connectionKind === "wsl" ? "WSL" : "Remote")}
+                        aria-hidden="true"
                       >
-                        <span
-                          className="companion-overlay-attention-badge"
-                          data-attention-kind="ask"
+                        {marker.connectionKind === "wsl" ? "W" : "R"}
+                      </span>
+                    )}
+                    {hasAsk && (
+                      <button
+                        type="button"
+                        className="companion-overlay-attention-badge companion-overlay-badge-btn"
+                        data-companion-attention-badge={marker.commodoreId}
+                        data-companion-badge-button="ask"
+                        data-attention-kind="ask"
+                        aria-label={askAriaLabel}
+                        title={askAriaLabel}
+                        onPointerEnter={handleBadgePointerEnter}
+                        onPointerLeave={handleBadgePointerLeave}
+                        onPointerDown={(event) => {
+                          if (event.button === 0) event.stopPropagation();
+                        }}
+                        onClick={(event) => handleBadgeClick(event, markerKey, "ask")}
+                      >
+                        ?
+                      </button>
+                    )}
+                    {hasToolApproval && (
+                      <button
+                        type="button"
+                        className="companion-overlay-attention-badge companion-overlay-badge-btn"
+                        data-companion-attention-badge={marker.commodoreId}
+                        data-companion-tool-approval-badge={marker.commodoreId}
+                        data-companion-badge-button="tool-approval"
+                        data-attention-kind="tool-approval"
+                        aria-label={approvalAriaLabel}
+                        title={approvalAriaLabel}
+                        onPointerEnter={handleBadgePointerEnter}
+                        onPointerLeave={handleBadgePointerLeave}
+                        onPointerDown={(event) => {
+                          if (event.button === 0) event.stopPropagation();
+                        }}
+                        onClick={(event) => handleBadgeClick(event, markerKey, "approvals")}
+                      >
+                        <svg
+                          className="companion-overlay-badge-icon"
+                          viewBox="0 0 12 12"
+                          width="10"
+                          height="10"
+                          fill="none"
                           aria-hidden="true"
                         >
-                          ?
-                        </span>
-                        <span
-                          className="companion-overlay-attention-badge"
-                          data-attention-kind="objective"
-                          aria-hidden="true"
-                        >
-                          !
-                        </span>
-                      </span>
-                    ) : attentionKind !== null ? (
-                      <span
-                        className="companion-overlay-attention-badge"
+                          <path
+                            d="M6 1.2L2.1 2.8v3.1c0 2.3 1.6 4.2 3.9 4.9 2.3-.7 3.9-2.6 3.9-4.9V2.8L6 1.2Z"
+                            stroke="currentColor"
+                            strokeWidth="1.35"
+                            strokeLinejoin="round"
+                          />
+                          <path
+                            d="M4.3 6.1l1.2 1.2 2.3-2.5"
+                            stroke="currentColor"
+                            strokeWidth="1.3"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                      </button>
+                    )}
+                    {hasObjective && (
+                      <button
+                        type="button"
+                        className="companion-overlay-attention-badge companion-overlay-badge-btn"
                         data-companion-attention-badge={marker.commodoreId}
-                        data-attention-kind={attentionKind}
-                        role="img"
-                        aria-label={badgeAriaLabel}
-                      >
-                        {attentionKind === "ask" ? "?" : "!"}
-                      </span>
-                    ) : null}
-                    {hasErrorState && (
-                      <span
-                        className="companion-overlay-error-badge"
-                        data-companion-error-badge={marker.commodoreId}
-                        role="img"
-                        aria-label={errorAriaLabel}
+                        data-companion-badge-button="objective"
+                        data-attention-kind="objective"
+                        aria-label={objectiveAriaLabel}
+                        title={objectiveAriaLabel}
+                        onPointerEnter={handleBadgePointerEnter}
+                        onPointerLeave={handleBadgePointerLeave}
+                        onPointerDown={(event) => {
+                          if (event.button === 0) event.stopPropagation();
+                        }}
+                        onClick={(event) => handleBadgeClick(event, markerKey, "objectives")}
                       >
                         !
-                      </span>
+                      </button>
+                    )}
+                    {hasErrorState && (
+                      <button
+                        type="button"
+                        className="companion-overlay-error-badge companion-overlay-badge-btn"
+                        data-companion-error-badge={marker.commodoreId}
+                        data-companion-badge-button="error"
+                        aria-label={errorAriaLabel}
+                        title={errorAriaLabel}
+                        onPointerEnter={handleBadgePointerEnter}
+                        onPointerLeave={handleBadgePointerLeave}
+                        onPointerDown={(event) => {
+                          if (event.button === 0) event.stopPropagation();
+                        }}
+                        onClick={(event) => handleBadgeClick(event, markerKey, "chat")}
+                      >
+                        ×
+                      </button>
                     )}
                   </span>
                 )}
@@ -583,45 +839,143 @@ export function CompanionOverlayStage({
           data-companion-context-menu={contextMenu.target.commodoreId}
           style={{ left: `${contextMenu.leftPx}px`, top: `${contextMenu.topPx}px` }}
         >
-          {callbacks?.onSnooze && (
+          <div className="companion-overlay-menu-header">
+            <span className="companion-overlay-menu-actor-name">{contextMenu.target.name}</span>
+          </div>
+          <button
+            type="button"
+            role="menuitem"
+            className="companion-overlay-menu-item"
+            data-companion-menu-action="open-chat"
+            onClick={() => {
+              const targetKey = contextMenu.target.actorKey;
+              closeContextMenu();
+              runtimeRef.current?.selectActorByKey(targetKey, "chat");
+            }}
+          >
+            {t("companion.menu.openChat")}
+          </button>
+          {callbacks?.onOpenAttentionQueue && (
             <button
               type="button"
               role="menuitem"
               className="companion-overlay-menu-item"
-              data-companion-menu-action="snooze"
+              data-companion-menu-action="open-attention-queue"
               onClick={() => {
                 closeContextMenu();
-                callbacks.onSnooze?.();
+                callbacks.onOpenAttentionQueue?.();
               }}
             >
-              {t("companion.menu.snooze")}
+              <span>{t("companion.menu.openAttentionQueue")}</span>
+              <span className="companion-overlay-menu-kbd">Alt+⇧+A</span>
             </button>
           )}
+          <div className="companion-overlay-menu-sep" role="separator" />
+          <div className="companion-overlay-menu-group" data-companion-menu-group="motion">
+            <span className="companion-overlay-menu-label">{t("companion.menu.motionSection")}</span>
+            <div className="companion-overlay-menu-segmented" role="group" aria-label={t("companion.menu.motionSection")}>
+              {motionOptions.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={effectivePreferences.motionMode === opt.value}
+                  className={`companion-overlay-menu-seg${effectivePreferences.motionMode === opt.value ? " is-active" : ""}`}
+                  data-companion-menu-motion={opt.value}
+                  onClick={() => applyPreferencesPatch({ motionMode: opt.value })}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="companion-overlay-menu-group" data-companion-menu-group="range">
+            <span className="companion-overlay-menu-label">{t("companion.menu.rangeSection")}</span>
+            <div className="companion-overlay-menu-segmented" role="group" aria-label={t("companion.menu.rangeSection")}>
+              {rangeOptions.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={effectivePreferences.roamRange === opt.value}
+                  className={`companion-overlay-menu-seg${effectivePreferences.roamRange === opt.value ? " is-active" : ""}`}
+                  data-companion-menu-range={opt.value}
+                  onClick={() => applyPreferencesPatch({ roamRange: opt.value })}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
           <button
             type="button"
-            role="menuitem"
-            className="companion-overlay-menu-item"
-            data-companion-menu-action="gather-to-edge"
-            onClick={() => {
-              closeContextMenu();
-              runtimeRef.current?.gatherToEdge();
-              callbacks?.onGatherToEdge?.();
-            }}
+            role="menuitemcheckbox"
+            aria-checked={effectivePreferences.interactionsEnabled}
+            className="companion-overlay-menu-item companion-overlay-menu-toggle"
+            data-companion-menu-action="toggle-interactions"
+            onClick={() => applyPreferencesPatch({ interactionsEnabled: !effectivePreferences.interactionsEnabled })}
           >
-            {t("companion.menu.gatherToEdge")}
+            <span>{t("companion.menu.interactions")}</span>
+            <span className="companion-overlay-menu-check" aria-hidden="true">
+              {effectivePreferences.interactionsEnabled ? "✓" : ""}
+            </span>
           </button>
           <button
             type="button"
-            role="menuitem"
-            className="companion-overlay-menu-item"
-            data-companion-menu-action="reset-positions"
+            role="menuitemcheckbox"
+            aria-checked={effectivePreferences.cursorYieldEnabled}
+            className="companion-overlay-menu-item companion-overlay-menu-toggle"
+            data-companion-menu-action="toggle-cursor-yield"
+            onClick={() => applyPreferencesPatch({ cursorYieldEnabled: !effectivePreferences.cursorYieldEnabled })}
+          >
+            <span>{t("companion.menu.cursorYield")}</span>
+            <span className="companion-overlay-menu-check" aria-hidden="true">
+              {effectivePreferences.cursorYieldEnabled ? "✓" : ""}
+            </span>
+          </button>
+          <button
+            type="button"
+            role="menuitemcheckbox"
+            aria-checked={effectivePreferences.bottomSafeMarginEnabled}
+            className="companion-overlay-menu-item companion-overlay-menu-toggle"
+            data-companion-menu-action="toggle-bottom-safe-margin"
+            onClick={() => applyPreferencesPatch({ bottomSafeMarginEnabled: !effectivePreferences.bottomSafeMarginEnabled })}
+          >
+            <span>{t("companion.menu.bottomSafeMargin")}</span>
+            <span className="companion-overlay-menu-check" aria-hidden="true">
+              {effectivePreferences.bottomSafeMarginEnabled ? "✓" : ""}
+            </span>
+          </button>
+          <button
+            type="button"
+            role="menuitemcheckbox"
+            aria-checked={effectivePreferences.remoteIndicatorEnabled}
+            className="companion-overlay-menu-item companion-overlay-menu-toggle"
+            data-companion-menu-action="toggle-remote-indicator"
+            onClick={() => applyPreferencesPatch({ remoteIndicatorEnabled: !effectivePreferences.remoteIndicatorEnabled })}
+          >
+            <span>{t("companion.menu.remoteIndicator")}</span>
+            <span className="companion-overlay-menu-check" aria-hidden="true">
+              {effectivePreferences.remoteIndicatorEnabled ? "✓" : ""}
+            </span>
+          </button>
+          <div className="companion-overlay-menu-sep" role="separator" />
+          <button
+            type="button"
+            role="menuitemcheckbox"
+            aria-checked={isTargetActorPinned}
+            className="companion-overlay-menu-item companion-overlay-menu-toggle"
+            data-companion-menu-action="pin-actor"
             onClick={() => {
+              const targetKey = contextMenu.target.actorKey;
               closeContextMenu();
-              runtimeRef.current?.resetPositions();
-              callbacks?.onResetPositions?.();
+              runtimeRef.current?.setActorPinned(targetKey, !isTargetActorPinned);
             }}
           >
-            {t("companion.menu.resetPositions")}
+            <span>{t("companion.menu.pinActor")}</span>
+            <span className="companion-overlay-menu-check" aria-hidden="true">
+              {isTargetActorPinned ? "✓" : ""}
+            </span>
           </button>
           <button
             type="button"
@@ -636,6 +990,53 @@ export function CompanionOverlayStage({
           >
             {t("companion.menu.stepAside")}
           </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="companion-overlay-menu-item"
+            data-companion-menu-action="gather-to-edge"
+            onClick={() => {
+              closeContextMenu();
+              // P2(고칠 것 7): 호스트 IPC 콜백이 연결된 경우 layoutCommand 1회로 단일 실행한다(이중 실행 제거).
+              if (callbacks?.onGatherToEdge) {
+                callbacks.onGatherToEdge();
+              } else {
+                runtimeRef.current?.gatherToEdge();
+              }
+            }}
+          >
+            {t("companion.menu.gatherToEdge")}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="companion-overlay-menu-item"
+            data-companion-menu-action="reset-positions"
+            onClick={() => {
+              closeContextMenu();
+              if (callbacks?.onResetPositions) {
+                callbacks.onResetPositions();
+              } else {
+                runtimeRef.current?.resetPositions();
+              }
+            }}
+          >
+            {t("companion.menu.resetPositions")}
+          </button>
+          {callbacks?.onSnooze && (
+            <button
+              type="button"
+              role="menuitem"
+              className="companion-overlay-menu-item"
+              data-companion-menu-action="snooze"
+              onClick={() => {
+                closeContextMenu();
+                callbacks.onSnooze?.();
+              }}
+            >
+              {t("companion.menu.snooze")}
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -653,6 +1054,7 @@ export interface CompanionOverlayMountState {
   readonly selectedConnectionId?: string | null | undefined;
   readonly commodoreGifts?: WorldCommodoreGifts | undefined;
   readonly actorPositions?: Readonly<Record<string, CompanionSavedActorPosition>> | undefined;
+  readonly behaviorPreferences?: CompanionBehaviorPreferences | undefined;
 }
 
 export interface CompanionOverlayMountOptions {
@@ -721,6 +1123,7 @@ export function mountCompanionOverlay(
         selectedConnectionId={state.selectedConnectionId}
         commodoreGifts={state.commodoreGifts}
         actorPositions={state.actorPositions}
+        behaviorPreferences={state.behaviorPreferences}
         callbacks={options.callbacks}
         initialRoamDelayMs={options.initialRoamDelayMs}
         roamConfig={options.roamConfig}
@@ -749,6 +1152,25 @@ export function mountCompanionOverlay(
     syncExternalPointer(pointer) {
       if (unmounted) return;
       if (activeRuntime) {
+        // D1(고칠 것 3): macOS 외부 포인터 폴링에서도 배지 버튼 위 호버를 감지해 클릭 통과를 해제한다.
+        let overBadge = false;
+        if (pointer !== null) {
+          const canvasEl = container.querySelector<HTMLCanvasElement>(".companion-overlay-canvas");
+          const canvasRect = canvasEl?.getBoundingClientRect();
+          if (canvasRect && canvasRect.width > 0 && canvasRect.height > 0 && state.workArea.width > 0 && state.workArea.height > 0) {
+            const clientX = canvasRect.left + (pointer.x * canvasRect.width) / state.workArea.width;
+            const clientY = canvasRect.top + (pointer.y * canvasRect.height) / state.workArea.height;
+            const badgeButtons = container.querySelectorAll<HTMLElement>("[data-companion-badge-button]");
+            for (const btn of badgeButtons) {
+              const r = btn.getBoundingClientRect();
+              if (clientX >= r.left - 3 && clientX <= r.right + 3 && clientY >= r.top - 3 && clientY <= r.bottom + 3) {
+                overBadge = true;
+                break;
+              }
+            }
+          }
+        }
+        activeRuntime.setBadgeHovering(overBadge);
         activeRuntime.syncExternalPointer(pointer);
       } else {
         pendingExternalPointer = { value: pointer };

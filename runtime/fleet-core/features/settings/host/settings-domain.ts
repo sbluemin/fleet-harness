@@ -502,6 +502,8 @@ interface GlobalSettingsRouteDeps {
   readonly onRemoteAccessChanged?: (change: RemoteAccessSettingsChange) => void | Promise<void>;
   /** 실험 설정이 저장된 직후 — 상주 작업이 옵트인 전환을 요청 없이도 따라가게 한다. */
   readonly onExperimentsChanged?: (next: ConsoleExperimentSettings) => void | Promise<void>;
+  /** 표시 언어가 저장된 직후 — 숨긴 데스크톱 메인 창·네이티브 메뉴·컴패니언이 즉시 따라가게 한다. */
+  readonly onLanguageChanged?: (language: "auto" | "en" | "ko") => void | Promise<void>;
 }
 
 interface GlobalSettingsRouteContext {
@@ -729,6 +731,7 @@ async function mutateGlobalSettings(
   });
   if (theme !== undefined || body.fonts !== undefined) deps.onThemeChanged?.(updated.general?.theme ?? "dark");
   if (body.experiments !== undefined) await deps.onExperimentsChanged?.(updated.general?.experiments ?? DEFAULT_EXPERIMENT_SETTINGS);
+  if (body.language !== undefined) await deps.onLanguageChanged?.(updated.general?.language ?? "auto");
   if (body.remoteAccess !== undefined) await deps.onRemoteAccessChanged?.({ previous: previousRemoteAccess, next: nextRemoteAccess });
   /**
    * 응답은 조정이 끝난 뒤의 저장값으로 짓는다. Auto 대체 포트를 고르는 경로는 이 콜백 안에서
