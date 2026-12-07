@@ -498,6 +498,13 @@ function createThreeCompanionRendererAdapter(
       selectionRingMat.dispose();
       releaseSharedMongleRigResources();
       renderer.dispose();
+      try {
+        renderer.forceContextLoss();
+      } catch {
+        // 테스트·가상 WebGL 컨텍스트는 forceContextLoss가 없을 수 있다.
+      }
+      canvas.width = 0;
+      canvas.height = 0;
     },
   };
 }

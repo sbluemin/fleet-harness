@@ -22,7 +22,7 @@ import { finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, o
 import { getT as getCommodoreT } from "../i18n/index.js";
 import { commodoreSectionLabel, readCommodoreList, subscribeCommodoreList, useCommodoreList } from "../commodore-list.js";
 import { openCommodoreConversation } from "../commodore-conversation.js";
-import { attachToCommodoreComposer, CommodoreComposer } from "../commodore-inbox-section.js";
+import { attachToCommodoreComposer, CommodoreComposer, disposeCommodoreDraft, subscribeCommodoreDraftsDisposed } from "../commodore-inbox-section.js";
 import { commodoreConversationRenderer, openCommodoreMobile } from "../commodore-state.js";
 import { openReferencedObjective } from "../commodore-reference-input.js";
 import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
@@ -35,11 +35,15 @@ import { MobileSheet } from "../../../../core/client/src/chrome/mobile/mobile-sh
 import { pushBackLayer } from "../../../../core/client/src/chrome/mobile/mobile-back.js";
 import { pushOverlayHistory, releaseOverlayHistory } from "../../../../core/client/src/chrome/mobile/mobile-overlay-history.js";
 import { useViewMode } from "../../../../core/client/src/integration/view-mode-store.js";
+import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
+import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
+import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
 import { MobileContextRail } from "../../../workspace/client/conversation/context-rail/mobile.js";
 import { taskforceT } from "./i18n.js";
 import { MemberPicker, type MemberPickerCandidate, type MemberPickerGroup } from "./member-picker.js";
 import { TaskforceChainLimitRow } from "./chain-limit.js";
-import { loadTaskforce, loadTaskforceActions, mutateTaskforce, readTaskforce, readTaskforces, subscribeTaskforces, useTaskforce, useTaskforces, wasTaskforceRemoved } from "./state.js";
+import { loadTaskforce, loadTaskforceActions, mutateTaskforce, readTaskforce, readTaskforces, subscribeTaskforceRemoved, subscribeTaskforces, useTaskforce, useTaskforces, wasTaskforceRemoved } from "./state.js";
 import { useCommodoreSpeakerSection } from "../sidebar-sections.js";
 import "./taskforce.css";
 
@@ -115,7 +119,35 @@ export function openTaskforce(id: string, options: { readonly focusComposer?: bo
  * 저장 위치·크기 제한은 사령관 채팅의 기존 규칙을 재사용한다: 한 번에 15장, 장당 8 MiB, png/jpeg/gif/webp.
  */
 const TF_ALLOWED_MIMES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
-const taskforceImagePayloads = new Map<string, { readonly name: string; readonly mime: string; readonly dataBase64: string }>();
+interface TaskforceImagePayload {
+  readonly taskforceId: string;
+  readonly name: string;
+  readonly mime: string;
+  readonly dataBase64: string;
+}
+const TASKFORCE_IMAGE_PAYLOADS_RETAIN_KEY = "commodore:taskforce-image-payloads";
+const taskforceImageBuckets = createServerBucket<Map<string, TaskforceImagePayload>>({
+  key: TASKFORCE_IMAGE_PAYLOADS_RETAIN_KEY,
+  create: () => new Map(),
+  dispose: (map) => { map.clear(); },
+});
+function clearTaskforceImagePayloads(taskforceId: string, server?: ServerStore | null): void {
+  const map = server !== undefined ? taskforceImageBuckets.peek(server) : taskforceImageBuckets.peek(getActiveServer());
+  if (!map) return;
+  for (const [imageId, payload] of [...map]) {
+    if (payload.taskforceId === taskforceId) map.delete(imageId);
+  }
+}
+subscribeTaskforceRemoved((taskforceId, server) => {
+  clearTaskforceImagePayloads(taskforceId, server);
+  disposeCommodoreDraft(taskforceId, server);
+});
+subscribeCommodoreDraftsDisposed((disposedIds, server) => {
+  for (const id of disposedIds) clearTaskforceImagePayloads(id, server);
+});
+registerConnectionSwitchReset("commodore:taskforce-image-payloads-unbound", () => {
+  taskforceImageBuckets.unbound.clear();
+});
 const fileToBase64 = (file: Blob): Promise<string> => new Promise((resolve, reject) => {
   const reader = new FileReader();
   reader.onload = () => {
@@ -127,7 +159,7 @@ const fileToBase64 = (file: Blob): Promise<string> => new Promise((resolve, reje
   reader.onerror = () => reject(new Error("attachment_failed"));
   reader.readAsDataURL(file);
 });
-const taskforceAttachmentPort = () => ({
+const taskforceAttachmentPort = (taskforceId: string, server: ServerStore | null) => ({
   upload: async (file: Blob) => {
     const mime = file.type;
     if (!TF_ALLOWED_MIMES.has(mime)) throw new Error("attachment_unsupported");
@@ -136,10 +168,12 @@ const taskforceAttachmentPort = () => ({
     if (dataBase64.length > 16 * 1024 * 1024) throw new Error("attachment_too_large");
     const id = crypto.randomUUID();
     const name = file instanceof File && file.name.trim() ? file.name : "pasted image";
-    taskforceImagePayloads.set(id, { name, mime, dataBase64 });
+    taskforceImageBuckets.current(server ?? getActiveServer()).set(id, { taskforceId, name, mime, dataBase64 });
     return { id };
   },
-  discard: async (id: string) => { taskforceImagePayloads.delete(id); },
+  discard: async (id: string) => {
+    taskforceImageBuckets.peek(server ?? getActiveServer())?.delete(id);
+  },
 });
 const memberName = (id: string, language: string) => {
   const row = readCommodoreList().find((row) => row.commodoreId === id);
@@ -497,17 +531,19 @@ export function TaskforceBody({ id, language, onOpenObjective }: TaskforceBodyPr
     return { ...(entry.speaker.kind === "person" && entry.mentions.length ? { body: <MentionText entry={entry} language={language} speaker={speaker} /> } : {}), ...(footer ? { footer } : {}) };
   };
   const cards = <>{state && state.chain.paused ? <div className="taskforce-paused"><span aria-hidden="true">Ⅱ</span><div><strong>{t("taskforce.paused", { n: state.chain.count })}</strong><small>{t("taskforce.pausedHint")}</small></div><span><button type="button" className="fc-btn fc-btn--primary" disabled={busy} onClick={() => void run("continue")}>{t("taskforce.continue")}</button></span></div> : null}</>;
+  const activeServer = useOptionalActiveServerStore();
   // 판단 중 표시는 사령관 1:1 채팅과 같은 자리·형태(대화 독의 working 줄)로 낸다. 별도 cards 줄을 세우지 않는다.
   const working = useMemo(() => judging.map((member) => speaker(member)), [judging, book, language, state?.members]);
-  const port = useMemo(() => taskforceAttachmentPort(), [id]);
+  const port = useMemo(() => taskforceAttachmentPort(id, activeServer), [id, activeServer]);
   const composerT = getCommodoreT(language);
   // 자리표는 사령관 입력과 같은 성격(상태·대상 정보, 사용법 설명 없음) — 판단할 성원 이름을 " · "로 잇는다.
   const composerPlaceholder = state ? state.members.map((id) => memberName(id, language)).join(" · ") : "";
   const renderComposer = (trailing?: ReactNode) => <div className="taskforce-foot">{failure || snapshot.error ? <p className="taskforce-error" role="alert">{t("taskforce.failed")} {snapshot.error ? <button type="button" className="taskforce-link" onClick={() => void loadTaskforce(id)}>{t("taskforce.retry")}</button> : null}</p> : null}
     {state ? <CommodoreComposer t={composerT} theaterId={state.id} active placeholder={composerPlaceholder} ariaLabel={t("taskforce.aria.composer")} allowedCommodoreIds={state.members} attachmentPort={port} attachmentLimits={{ max: MAX_TASKFORCE_IMAGES, bytes: MAX_TASKFORCE_IMAGE_BYTES }} trailing={trailing} sender={async ({ text, attachmentIds, references }) => {
       const mentions = references.flatMap((reference) => typeof reference === "string" ? [] : reference.kind === "commodore" && state.members.includes(reference.id) ? [reference.id] : []);
+      const payloads = taskforceImageBuckets.current(activeServer ?? getActiveServer());
       const images = attachmentIds.flatMap((imageId) => {
-        const payload = taskforceImagePayloads.get(imageId);
+        const payload = payloads.get(imageId);
         return payload ? [{ name: payload.name, mime: payload.mime as "image/png" | "image/jpeg" | "image/gif" | "image/webp", dataBase64: payload.dataBase64 }] : [];
       });
       // 한 발언의 이미지 합계는 사령관 1:1 메시지와 같은 상한이다 — host가 거절하기 전에 같은 안내로 막는다.
@@ -520,7 +556,7 @@ export function TaskforceBody({ id, language, onOpenObjective }: TaskforceBodyPr
         return reference && typeof reference !== "string" && reference.kind === "commodore" ? `@${memberName(reference.id, language)}` : "";
       }).trim();
       await mutateTaskforce("post", { taskforceId: state.id, text: plain, ...(mentions.length ? { mentions } : {}), ...(images.length ? { images } : {}) });
-      for (const imageId of attachmentIds) taskforceImagePayloads.delete(imageId);
+      for (const imageId of attachmentIds) payloads.delete(imageId);
     }} onFail={() => setFailure(true)} onClear={() => setFailure(false)} /> : null}</div>;
   return <div className="taskforce-conversation">{Conversation ? <Conversation entries={items} participants={participants} working={working} language={language} speakerSection={speakerSection} accessibleNames={{ log: t("taskforce.aria.log"), composer: t("taskforce.aria.composer") }} loading={!snapshot.loaded && !snapshot.error} empty={snapshot.error ? t("taskforce.failed") : t("taskforce.empty")} messageContent={messageContent} openBoardAction={{ label: t("taskforce.openNotice"), open: (entry) => { if (entry.speaker.commodoreId) (onOpenObjective ?? openReferencedObjective)(entry.speaker.commodoreId, entry.objectiveId); } }} older={snapshot.hasMore ? { label: t("taskforce.older"), loading: older, load: () => { setOlder(true); void loadTaskforce(id, true).finally(() => setOlder(false)); } } : null} cards={cards} composer={({ trailing }) => renderComposer(trailing)} composerTopEntries /> : <>{t("taskforce.loading")}{renderComposer(null)}</>}</div>;
 }

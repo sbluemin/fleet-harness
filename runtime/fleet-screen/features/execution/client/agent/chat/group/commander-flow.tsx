@@ -284,7 +284,10 @@ export function CommanderFlowConversation({
     setVirtualTick((v) => v + 1);
   }, [captureViewportAnchor]);
 
+  const hasMissionDock = renderMissionGraph !== undefined;
+
   React.useEffect(() => {
+    void hasMissionDock;
     const log = logRef.current;
     const column = log?.firstElementChild;
     if (!log || !column || typeof ResizeObserver === "undefined") return;
@@ -310,9 +313,10 @@ export function CommanderFlowConversation({
     observer.observe(column);
     observer.observe(log);
     return () => observer.disconnect();
-  }, [captureViewportAnchor]);
+  }, [captureViewportAnchor, hasMissionDock]);
 
   React.useEffect(() => {
+    void hasMissionDock;
     const log = logRef.current;
     if (!log || typeof IntersectionObserver === "undefined") return;
     const io = new IntersectionObserver(
@@ -341,7 +345,7 @@ export function CommanderFlowConversation({
       io.disconnect();
       if (observerRef.current === io) observerRef.current = null;
     };
-  }, [reconcileModes]);
+  }, [reconcileModes, hasMissionDock]);
 
   React.useEffect(() => {
     if (typeof document === "undefined") return;
@@ -479,7 +483,6 @@ export function CommanderFlowConversation({
   }, [onOpenLedger]);
 
   const showOutcomeMark = React.useMemo(() => showsSpeakerMarks(snapshot.participants), [snapshot.participants]);
-  const hasMissionDock = renderMissionGraph !== undefined;
 
   const logElement = (
     <div

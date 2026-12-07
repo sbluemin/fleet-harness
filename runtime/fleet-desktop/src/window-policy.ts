@@ -356,3 +356,63 @@ export function applyOwnScreenWindowPolicy(
     callback(allowed || deny(permission, "request"));
   });
 }
+
+export interface DetachedSessionPermissionOptions {
+  /** 현재 살아 있는 떼어낸 브라우저 창 문서(`consoleContents`) 여부. */
+  readonly isDetachedContents: (contents: WebContents) => boolean;
+  readonly onPermissionDenied?: (permission: string, phase: "check" | "request") => void;
+}
+
+/**
+ * 떼어낸 브라우저 창이 공유하는 전용 세션(`DESKTOP_DETACHED_WINDOW_PARTITION`)의 권한 처리기를 1회만 설치한다.
+ * 창을 열 때마다 처리기를 덮어쓰며 닫힌 `WebContents` 참조를 붙잡지 않도록 활성 창 집합으로 판별한다.
+ */
+export function installDetachedSessionPermissionHandlers(
+  targetSession: Session,
+  options: DetachedSessionPermissionOptions,
+): void {
+  const permitsClipboardWrite = (
+    requestingContents: WebContents | null,
+    permission: string,
+    requestingUrl: string,
+  ): boolean =>
+    permission === "clipboard-sanitized-write"
+    && (requestingContents === null || options.isDetachedContents(requestingContents))
+    && isAllowedDesktopDocumentUrl(requestingUrl, "detached");
+
+  const permitsLocalFonts = (
+    requestingContents: WebContents | null,
+    isMainFrame: boolean,
+    permission: string,
+    requestingUrl: string,
+  ): boolean =>
+    permission === "local-fonts"
+    && requestingContents !== null
+    && options.isDetachedContents(requestingContents)
+    && isMainFrame
+    && isAllowedDesktopDocumentUrl(requestingUrl, "detached");
+
+  const reportedDenials = new Set<string>();
+  const deny = (permission: string, phase: "check" | "request"): false => {
+    const key = `${phase}\u0000${permission}`;
+    if (!reportedDenials.has(key)) {
+      reportedDenials.add(key);
+      options.onPermissionDenied?.(permission, phase);
+    }
+    return false;
+  };
+
+  targetSession.setPermissionCheckHandler((requestingContents, permission, requestingOrigin, details) => {
+    const requestingUrl = details.requestingUrl ?? requestingOrigin;
+    return (
+      permitsClipboardWrite(requestingContents, permission, requestingUrl)
+      || permitsLocalFonts(requestingContents, details.isMainFrame, permission, requestingUrl)
+    ) || deny(permission, "check");
+  });
+
+  targetSession.setPermissionRequestHandler((wc, permission, callback, details) => {
+    const allowed = permitsClipboardWrite(wc, permission, details.requestingUrl)
+      || permitsLocalFonts(wc, details.isMainFrame, permission, details.requestingUrl);
+    callback(allowed || deny(permission, "request"));
+  });
+}

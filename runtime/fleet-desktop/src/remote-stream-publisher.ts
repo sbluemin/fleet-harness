@@ -1273,7 +1273,8 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
     prev: BridgeComputerStreamTargetMeta | undefined,
     next: BridgeComputerStreamTargetMeta | undefined,
   ): void => {
-    const slot = connSlot.targets.get(targetMapKey("computer-use", targetId));
+    const mapKey = targetMapKey("computer-use", targetId);
+    const slot = connSlot.targets.get(mapKey);
     if (!slot) return;
 
     if (!next) {
@@ -1281,6 +1282,9 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
       if (slot.fsm.viewerCount > 0 || (slot.fsm.status !== "idle" && slot.fsm.status !== "ended")) {
         dispatchFsm(connSlot, slot, { type: "target-ended", reason: "target-closed" });
       }
+      slot.lastSentJpeg = null;
+      connSlot.targets.delete(mapKey);
+      streamKeyIndex.delete(slot.streamKey);
       return;
     }
 
@@ -1677,10 +1681,14 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
       if (disposed) return;
       const connSlot = managedSlots.get(origin);
       if (!connSlot) return;
-      const slot = connSlot.targets.get(targetMapKey("browser", viewId));
+      const mapKey = targetMapKey("browser", viewId);
+      const slot = connSlot.targets.get(mapKey);
       if (!slot) return;
       stopTargetActivity(connSlot, slot);
       dispatchFsm(connSlot, slot, { type: "target-ended", reason: "target-closed" });
+      slot.lastSentJpeg = null;
+      connSlot.targets.delete(mapKey);
+      streamKeyIndex.delete(slot.streamKey);
     },
 
     onBrowserViewViewportChanged(origin, viewId, info) {

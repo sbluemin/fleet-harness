@@ -449,8 +449,51 @@ export const createConnection: CreateConnection = (
 
   function trackSocket(sock: SocketLike): void {
     pruneClosedSockets();
-    if (sock.readyState !== 3) {
-      activeSockets.add(sock);
+    if (sock.readyState === 3) {
+      return;
+    }
+    activeSockets.add(sock);
+    const untrack = (): void => {
+      activeSockets.delete(sock);
+    };
+    // Evict closed sockets immediately without wrapping/replacing the socket object identity.
+    const origClose = sock.close;
+    if (typeof origClose === "function") {
+      try {
+        sock.close = (code?: number, reason?: string) => {
+          untrack();
+          origClose.call(sock, code, reason);
+        };
+      } catch {
+        // Read-only socket; pruned on next open or teardown.
+      }
+    }
+    const desc = Object.getOwnPropertyDescriptor(sock, "onclose");
+    if (desc && desc.configurable && desc.get && desc.set) {
+      try {
+        let userHandler: SocketLike["onclose"] = desc.get.call(sock) as SocketLike["onclose"];
+        Object.defineProperty(sock, "onclose", {
+          configurable: true,
+          enumerable: desc.enumerable ?? true,
+          get() {
+            return userHandler;
+          },
+          set(handler: SocketLike["onclose"]) {
+            userHandler = handler;
+            if (handler === null) {
+              desc.set!.call(sock, null);
+              if (sock.readyState === 3) untrack();
+              return;
+            }
+            desc.set!.call(sock, (event: { readonly code: number; readonly reason: string }) => {
+              untrack();
+              handler(event);
+            });
+          },
+        });
+      } catch {
+        // Non-configurable property; pruned on next open or teardown.
+      }
     }
   }
 

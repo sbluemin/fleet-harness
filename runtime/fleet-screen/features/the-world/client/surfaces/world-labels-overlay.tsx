@@ -217,6 +217,13 @@ interface DeclutterSlot {
   speechOffsetY: number;
 }
 
+function clearUnusedDeclutterSlots(pool: DeclutterSlot[], fromIndex: number): void {
+  for (let i = fromIndex; i < pool.length; i += 1) {
+    const slot = pool[i];
+    if (slot) slot.el = null;
+  }
+}
+
 const SPEECH_BADGES: Readonly<Record<string, { readonly icon: WorldIconName; readonly tone: WorldIconTone }>> = {
   wake: { icon: "systemWake", tone: "amber" },
   ask: { icon: "question", tone: "amber" },
@@ -562,6 +569,10 @@ export const WorldLabelsOverlay = memo(
 
     // 60Hz 프레임 루프에서 DOM 쿼리·레이아웃 재계산을 피하기 위해 ResizeObserver로 스테이지 크기를 캐시한다.
     useEffect(() => {
+      if (suppressAllLabels) {
+        clearUnusedDeclutterSlots(declutterPoolRef.current, 0);
+        return;
+      }
       const el = labelsRootRef.current;
       if (!el) return;
       const sync = () => {
@@ -572,12 +583,19 @@ export const WorldLabelsOverlay = memo(
       };
       sync();
       if (typeof ResizeObserver === "undefined") {
-        return subscribeConsoleAreaResize(sync);
+        const off = subscribeConsoleAreaResize(sync);
+        return () => {
+          off();
+          clearUnusedDeclutterSlots(declutterPoolRef.current, 0);
+        };
       }
       const ro = new ResizeObserver(sync);
       ro.observe(el);
-      return () => ro.disconnect();
-    }, []);
+      return () => {
+        ro.disconnect();
+        clearUnusedDeclutterSlots(declutterPoolRef.current, 0);
+      };
+    }, [suppressAllLabels]);
 
     // Keep priority, role & active-speech actor lookups fresh for 0-GC frame decluttering without adding hook deps.
     selectedActorIdsRef.current.clear();
@@ -1576,6 +1594,7 @@ export const WorldLabelsOverlay = memo(
               applyAnchorPosition(slot.key, slot.el, anchorX, anchorY, false);
             }
           }
+          clearUnusedDeclutterSlots(pool, slotCount);
           return;
         }
 
@@ -1930,6 +1949,7 @@ export const WorldLabelsOverlay = memo(
             slot.hideSpeech,
           );
         }
+        clearUnusedDeclutterSlots(pool, slotCount);
       },
       getLastPlayerScreenPoint() {
         return lastPlayerScreenRef.current;

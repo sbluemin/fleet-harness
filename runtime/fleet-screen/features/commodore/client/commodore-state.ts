@@ -607,6 +607,16 @@ function isMissingCommodoreError(error: unknown): boolean {
 }
 
 /** 서버별 버킷에서만 사라진 사령관을 정리한다 — 전역 `removed`를 오염시키지 않아 복제 서버의 동일 UUID에 영향이 없다. */
+const commodorePrunedListeners = new Set<(commodoreId: string, server: ServerStore | null) => void>();
+
+/** 사령관이 제거되거나 재연결 목록에서 사라질 때 초안·첨부 등 연관 자원을 함께 정리할 수 있도록 알린다. */
+export function subscribeCommodorePruned(
+  listener: (commodoreId: string, server: ServerStore | null) => void,
+): () => void {
+  commodorePrunedListeners.add(listener);
+  return () => { commodorePrunedListeners.delete(listener); };
+}
+
 function pruneMissingCommodoreInBucket(
   bucket: CommodoreStateBucket,
   server: ServerStore | null,
@@ -622,6 +632,7 @@ function pruneMissingCommodoreInBucket(
   bucket.openAskMemo.delete(commodoreId);
   removeFromTranscriptLru(bucket, commodoreId);
   if (bucket.peekCommodore === commodoreId) bucket.peekCommodore = null;
+  for (const listener of [...commodorePrunedListeners]) listener(commodoreId, server);
   if (emit) emitBucket(bucket, server);
 }
 

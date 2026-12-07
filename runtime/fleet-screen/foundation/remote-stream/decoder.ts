@@ -539,8 +539,9 @@ export function createRemoteStreamRenderer(
           return;
         }
 
+        let instance: WebCodecsVideoDecoderLike | null = null;
         try {
-          const instance = new VideoDecoderCtor({
+          instance = new VideoDecoderCtor({
             output: (frame) => handleVideoFrameOutput(gen, frame),
             error: () => failVideoDecoder(gen, "decoder-error", header.codec),
           });
@@ -564,6 +565,13 @@ export function createRemoteStreamRenderer(
             submitChunkToDecoder(gen, item.header, item.data, item.surface);
           }
         } catch {
+          if (instance !== null && instance !== decoder) {
+            try {
+              if (instance.state !== "closed") instance.close();
+            } catch {
+              /* Ignore. */
+            }
+          }
           failVideoDecoder(gen, "decoder-init-failed", header.codec);
         }
       })();

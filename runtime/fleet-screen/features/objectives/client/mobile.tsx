@@ -26,6 +26,7 @@ import { FollowupBatchResults, FollowupCandidateList, FollowupDiscardedTrace } f
 import { Retrospective } from "./retrospective.js";
 import { detailTabOf, type DetailTab } from "./objectives-panel.js";
 import { loadObjective, ensureFinishedObjectives, findAnyObjective, finishedObjectives, focusObjective, followMobileFinishedObjectives, objectiveRecordSummaries, openObjectiveOnPhone, patchOwnerView, post, readAllTheaters, readBoard, subscribeFinishedObjectivesStore, subscribeObjective, subscribeObjectiveOrFinished, takeReveal, upsertObjectiveLocally, useOwnerView, useObjectiveSummaries, useReveal } from "./objectives-state.js";
+import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import "./mobile.css";
 
 /**
@@ -157,7 +158,13 @@ const useObjective = (objectiveId: string) => useSyncExternalStore(subscribeObje
 // ── 「확인 필요」 행 ──
 
 const NO_ITEMS: readonly RailEntryAttentionItem[] = [];
+const MAX_ATTENTION_MEMO = 32;
 const attentionMemo = new Map<string, { readonly source: readonly Objective[]; readonly asks: readonly CommodoreAsk[]; readonly locale: ConsoleLocale; readonly answering: boolean; readonly items: readonly RailEntryAttentionItem[] }>();
+
+registerConnectionSwitchReset("objectives:mobile-memo", () => {
+  rowValueCache = null;
+  attentionMemo.clear();
+});
 
 /** 「확인 필요」 행의 갱신 신호 — 목표 상태와 사령관 상태(답하는 중 메모)가 모두 행을 바꾼다. */
 export function subscribeDecisionAttention(listener: () => void): () => void {
@@ -186,7 +193,11 @@ export function decisionAttentionItems(commodoreId: string | null, locale: Conso
   const answering = commodoreId !== null && commodoreBoardOf(commodoreId).active;
   const asks = openAsks(commodoreId);
   const hit = attentionMemo.get(key);
-  if (hit && hit.source === source && hit.asks === asks && hit.locale === locale && hit.answering === answering) return hit.items;
+  if (hit && hit.source === source && hit.asks === asks && hit.locale === locale && hit.answering === answering) {
+    attentionMemo.delete(key);
+    attentionMemo.set(key, hit);
+    return hit.items;
+  }
   const t = getT(locale, true);
   const pending = source.filter((objective) => isListedObjective(objective) && personTurnAt(objective) !== null);
   const items = pending.length === 0 && asks.length === 0 ? NO_ITEMS : [
@@ -199,7 +210,13 @@ export function decisionAttentionItems(commodoreId: string | null, locale: Conso
       open: () => openObjectiveOnPhone(objective.id, objective.theaterId),
     })),
   ];
+  attentionMemo.delete(key);
   attentionMemo.set(key, { source, asks, locale, answering, items });
+  while (attentionMemo.size > MAX_ATTENTION_MEMO) {
+    const oldest = attentionMemo.keys().next().value;
+    if (oldest === undefined) break;
+    attentionMemo.delete(oldest);
+  }
   return items;
 }
 

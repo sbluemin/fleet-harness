@@ -379,6 +379,7 @@ function holdPageDialogs(contents: WebContents): (accept: boolean | null) => voi
 interface LiveView {
   readonly view: WebContentsView;
   readonly spec: DesktopBrowserView;
+  readonly session: Session | undefined;
   attached: boolean;
   parent: PageHost | null;
   lastScale: number | null;
@@ -922,9 +923,9 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     const target = deps.surface.target();
     const known = target && target.page.width > 0 && target.page.height > 0 ? target.page : deps.surface.lastPage();
     const parkViewport = known ? { width: known.width, height: known.height } : defaultParkViewport(contentBounds);
-    const entry: LiveView = { view, spec, attached: false, parent: shell, lastScale: null, parkViewport, lastBounds: null, lastReportedSize: null, agentKeys: [] };
-    live.set(spec.id, entry);
     const contents = view.webContents;
+    const entry: LiveView = { view, spec, session: contents?.session, attached: false, parent: shell, lastScale: null, parkViewport, lastBounds: null, lastReportedSize: null, agentKeys: [] };
+    live.set(spec.id, entry);
     markSession(contents.session);
     // 비밀번호 격리 월드 — 페이지 JS 와 같은 DOM 을 보되 실행·리스너는 분리된다.
     // 제출·포커스 보고는 뷰별 비공개 접두 콘솔 줄로 오고, 디버거 릴레이는 이를 걸러 Console 에 넘기지 않는다.
@@ -1097,6 +1098,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     if (pending !== undefined) { clearTimeout(pending); pendingPopups.delete(id); }
     const entry = live.get(id);
     if (!entry) return;
+    const entrySession = entry.session;
     // 뷰가 사라지면 JPEG 폴백 스크린캐스트 상태도 함께 걷는다 — 디버거는 이어서 떨어지므로 중지 명령은 보내지 않는다.
     stopStreamJpegFallback(id, { notify: false });
     live.delete(id);
@@ -1107,6 +1109,20 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     try { if (shell && !shell.isDestroyed()) shell.remove(entry.view); } catch { /* 창이 먼저 닫혔다. */ }
     try { if (entry.view.webContents.debugger.isAttached()) entry.view.webContents.debugger.detach(); } catch { /* 이미 떨어졌다. */ }
     try { entry.view.webContents.close(); } catch { /* 이미 죽은 렌더러. */ }
+    // 임시 세션(`fleet-browser-<uuid>`)이나 마지막 탭이 닫힌 세션이 `markedSessions`에 영구 고정되지 않도록 해제한다.
+    if (entrySession && markedSessions.has(entrySession)) {
+      let stillUsed = false;
+      for (const remaining of live.values()) {
+        if (remaining.session === entrySession) {
+          stillUsed = true;
+          break;
+        }
+      }
+      if (!stillUsed) {
+        setRequestGuardExtra(entrySession, null);
+        markedSessions.delete(entrySession);
+      }
+    }
     if (report) push({ detached: [id] });
   };
 

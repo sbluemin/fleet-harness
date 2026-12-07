@@ -2,7 +2,7 @@ import { useViewedCommodoreId } from "../../integration/viewed-theater.js";
 import { theaterLabelOf } from "../../../../../features/commodore/client/theater-owner.js";
 import { usePaneOverlay } from "../pane/use-pane-overlay.js";
 import { useHostCapabilities } from "../../integration/use-host-capabilities.js";
-import { Fragment, memo, useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { getConsoleAreaWidth, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
 
 import type { ConsoleLocale } from "@fleet-console/i18n";
@@ -243,8 +243,16 @@ export const RightRail = memo(function RightRail({ theaterId, api, onLaunchObjec
   usePaneOverlay(wholeOverlay && !hidden, rootRef, () => { if (activePanelId) dismissRailPanel(activePanelId); });
 
 
+  const resizeDragCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => {
+    resizeDragCleanupRef.current?.();
+    resizeDragCleanupRef.current = null;
+  }, []);
+
   const handleResizeDragStart = useCallback((e: React.PointerEvent) => {
     e.preventDefault();
+    resizeDragCleanupRef.current?.();
+    resizeDragCleanupRef.current = null;
     const startX = e.clientX;
     const startWidth = cardWidthRef.current;
     // 끌기의 주인은 손잡이를 잡은 그 도구다 — 시작점의 다른 값들과 함께 여기서 고정한다.
@@ -265,9 +273,15 @@ export const RightRail = memo(function RightRail({ theaterId, api, onLaunchObjec
       setCardWidthState(next);
     };
 
-    const onUp = () => {
+    const cleanup = () => {
       document.removeEventListener("pointermove", onMove);
       document.removeEventListener("pointerup", onUp);
+      document.removeEventListener("pointercancel", onUp);
+      if (resizeDragCleanupRef.current === cleanup) resizeDragCleanupRef.current = null;
+    };
+
+    const onUp = () => {
+      cleanup();
       setIsDragging(false);
       if (soloPane !== null) setPaneWidth(soloPane.id, cardWidthRef.current - RAIL_CARD_BORDER_WIDTH);
       else if (dragPanelId !== null) {
@@ -276,8 +290,10 @@ export const RightRail = memo(function RightRail({ theaterId, api, onLaunchObjec
       }
     };
 
+    resizeDragCleanupRef.current = cleanup;
     document.addEventListener("pointermove", onMove);
     document.addEventListener("pointerup", onUp);
+    document.addEventListener("pointercancel", onUp);
   }, []);
 
   const handleResizeKeyDown = useCallback((event: React.KeyboardEvent) => {

@@ -1014,4 +1014,74 @@ describe("Desktop ConnectionTransport + real createConnection + ConnectionSlot i
       dispose();
     }
   });
+
+  it("unsubscribes preload socketMessage/socketClosed listeners on quiet close and remote close even without onclose", async () => {
+    const fake = createMemoryDesktopBridge();
+    let activeMsgListeners = 0;
+    let activeCloseListeners = 0;
+    const origOnMsg = fake.bridge.on.socketMessage;
+    const origOnClose = fake.bridge.on.socketClosed;
+    const trackedBridge = {
+      ...fake.bridge,
+      on: {
+        ...fake.bridge.on,
+        socketMessage(listener: Parameters<typeof origOnMsg>[0]) {
+          activeMsgListeners += 1;
+          const unsub = origOnMsg(listener);
+          let removed = false;
+          return () => {
+            if (removed) return;
+            removed = true;
+            activeMsgListeners -= 1;
+            unsub();
+          };
+        },
+        socketClosed(listener: Parameters<typeof origOnClose>[0]) {
+          activeCloseListeners += 1;
+          const unsub = origOnClose(listener);
+          let removed = false;
+          return () => {
+            if (removed) return;
+            removed = true;
+            activeCloseListeners -= 1;
+            unsub();
+          };
+        },
+      },
+    };
+
+    const handle = createDesktopConnectionTransport(
+      trackedBridge,
+      { id: "home", kind: "home", closed: false },
+    );
+    try {
+      // 1) Quiet close without assigning onclose/onmessage releases both bridge listeners immediately.
+      fake.setNextSocketOpenResult({ ok: true, socketId: "sock-quiet-1", grant: {} });
+      const s1 = await handle.transport.openSocket("chat", {});
+      expect(activeMsgListeners).toBe(1);
+      expect(activeCloseListeners).toBe(1);
+      fake.emitSocketMessage("sock-quiet-1", "buffered-before-close");
+      s1.socket.close(1000, "quiet_close");
+      expect(activeMsgListeners).toBe(0);
+      expect(activeCloseListeners).toBe(0);
+
+      // 2) Remote close without assigning onclose releases both bridge listeners while preserving pre-attach buffering.
+      fake.setNextSocketOpenResult({ ok: true, socketId: "sock-remote-2", grant: {} });
+      const s2 = await handle.transport.openSocket("chat", {});
+      expect(activeMsgListeners).toBe(1);
+      expect(activeCloseListeners).toBe(1);
+      fake.emitSocketMessage("sock-remote-2", "early-frame");
+      fake.emitSocketClosed("sock-remote-2", 1000, "remote_done");
+      expect(activeMsgListeners).toBe(0);
+      expect(activeCloseListeners).toBe(0);
+
+      // Pre-attach FIFO delivery still works if caller later attaches handlers.
+      const delivered: string[] = [];
+      s2.socket.onmessage = (ev) => delivered.push(`msg:${String(ev.data)}`);
+      s2.socket.onclose = (ev) => delivered.push(`close:${ev.code}`);
+      expect(delivered).toEqual(["msg:early-frame", "close:1000"]);
+    } finally {
+      handle.dispose();
+    }
+  });
 });

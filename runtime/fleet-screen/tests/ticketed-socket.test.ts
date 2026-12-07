@@ -285,4 +285,37 @@ describe("openTicketedSocket (contract section 7.2)", () => {
     await flushMicrotasks();
     expect(closes).toEqual([{ code: 4003, reason: "session_ended" }]);
   });
+
+  it("clears raw.onopen after upgrade and detaches raw handlers on quiet close", async () => {
+    const raw = new FakeRawSocket(0);
+    const p = openTicketedSocket(
+      {
+        async requestTicket() {
+          return createJsonResponse({ ticket: "tk-quiet", ttlMs: 10_000, role: "control" });
+        },
+        openWithTicket: () => raw,
+      },
+      "chat",
+      { objectiveId: "obj-quiet" },
+    );
+    await flushMicrotasks();
+    raw.emitOpen();
+    expect(raw.onopen).toBeNull();
+
+    const opened = await p;
+    raw.emitMessage("buffered-before-quiet-close");
+    opened.socket.close(1000, "quiet_teardown");
+
+    expect(raw.onmessage).toBeNull();
+    expect(raw.onerror).toBeNull();
+    expect(raw.onclose).toBeNull();
+    expect(raw.closeCalls).toEqual([{ code: 1000, reason: "quiet_teardown" }]);
+
+    // Buffered frames and close were discarded by quiet close.
+    const received: unknown[] = [];
+    opened.socket.onmessage = (ev) => received.push(ev.data);
+    opened.socket.onclose = (ev) => received.push(ev);
+    await flushMicrotasks();
+    expect(received).toEqual([]);
+  });
 });

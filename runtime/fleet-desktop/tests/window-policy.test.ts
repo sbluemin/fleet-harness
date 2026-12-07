@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { HandlerDetails, WindowOpenHandlerResponse } from "electron";
 
 import { DESKTOP_APP_ORIGIN } from "../src/app-scheme.js";
-import { applyOwnScreenWindowPolicy, createSecureShellWindow, INITIAL_WINDOWS_TITLE_BAR_OVERLAY } from "../src/window-policy.js";
+import { applyOwnScreenWindowPolicy, createSecureShellWindow, INITIAL_WINDOWS_TITLE_BAR_OVERLAY, installDetachedSessionPermissionHandlers } from "../src/window-policy.js";
 
 describe("secure window policy", () => {
   it("creates a BaseWindow shell with sandboxed Console view and no Node privilege", () => {
@@ -179,5 +179,58 @@ describe("secure window policy", () => {
     expect(detachedNav(`${DESKTOP_APP_ORIGIN}/objectives`)).toHaveBeenCalledOnce();
     expect(detachedNav(`${DESKTOP_APP_ORIGIN}/popup.html?slot=primary`)).toHaveBeenCalledOnce();
     expect(detachedNav(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/evil`)).toHaveBeenCalledOnce();
+  });
+
+  it("tracks multiple active detached windows on a shared session without overwriting handlers or retaining closed ones", () => {
+    const sharedSession = {
+      setPermissionCheckHandler: vi.fn(),
+      setPermissionRequestHandler: vi.fn(),
+    };
+    const active = new Set<unknown>();
+    const denied: Array<readonly [string, string]> = [];
+    installDetachedSessionPermissionHandlers(sharedSession as never, {
+      isDetachedContents: (wc) => active.has(wc),
+      onPermissionDenied: (permission, phase) => denied.push([permission, phase]),
+    });
+
+    const wc1 = { on: vi.fn(), setWindowOpenHandler: vi.fn(), session: sharedSession };
+    const wc2 = { on: vi.fn(), setWindowOpenHandler: vi.fn(), session: sharedSession };
+    active.add(wc1);
+    active.add(wc2);
+    applyOwnScreenWindowPolicy(wc1 as never, { role: "detached", installSessionPermissionHandlers: false });
+    applyOwnScreenWindowPolicy(wc2 as never, { role: "detached", installSessionPermissionHandlers: false });
+
+    // Session handlers were installed once, never overwritten per detached window.
+    expect(sharedSession.setPermissionCheckHandler).toHaveBeenCalledTimes(1);
+    expect(sharedSession.setPermissionRequestHandler).toHaveBeenCalledTimes(1);
+
+    const check = sharedSession.setPermissionCheckHandler.mock.calls[0]![0] as (
+      requestingContents: unknown,
+      permission: string,
+      requestingOrigin: string,
+      details: { requestingUrl?: string; isMainFrame: boolean },
+    ) => boolean;
+    const request = sharedSession.setPermissionRequestHandler.mock.calls[0]![0] as (
+      wc: unknown,
+      permission: string,
+      callback: (allowed: boolean) => void,
+      details: { requestingUrl: string; isMainFrame: boolean },
+    ) => void;
+
+    const detachedUrl = `${DESKTOP_APP_ORIGIN}/browser-window.html`;
+    expect(check(wc1, "clipboard-sanitized-write", DESKTOP_APP_ORIGIN, { requestingUrl: detachedUrl, isMainFrame: true })).toBe(true);
+    expect(check(wc2, "local-fonts", DESKTOP_APP_ORIGIN, { requestingUrl: detachedUrl, isMainFrame: true })).toBe(true);
+
+    // Removing wc1 immediately revokes its permissions while wc2 remains authorized.
+    active.delete(wc1);
+    expect(check(wc1, "clipboard-sanitized-write", DESKTOP_APP_ORIGIN, { requestingUrl: detachedUrl, isMainFrame: true })).toBe(false);
+    expect(check(wc2, "clipboard-sanitized-write", DESKTOP_APP_ORIGIN, { requestingUrl: detachedUrl, isMainFrame: true })).toBe(true);
+
+    const cb = vi.fn();
+    request(wc1, "local-fonts", cb, { requestingUrl: detachedUrl, isMainFrame: true });
+    expect(cb).toHaveBeenLastCalledWith(false);
+    request(wc2, "local-fonts", cb, { requestingUrl: detachedUrl, isMainFrame: true });
+    expect(cb).toHaveBeenLastCalledWith(true);
+    expect(denied).toContainEqual(["local-fonts", "request"]);
   });
 });

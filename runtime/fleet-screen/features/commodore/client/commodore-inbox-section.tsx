@@ -63,10 +63,12 @@ import {
   setCommodoreCommander,
   setCommodoreCoordinates,
   subscribeCommodore,
+  subscribeCommodorePruned,
   useCommodore,
   commodoreTabOf,
   type CommodoreTab,
 } from "./commodore-state.js";
+import { subscribeCommodoreLifecycle } from "./commodore-delete-events.js";
 import { getT, type CommodoreMessageKey } from "./i18n/index.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { getOptionalScreenStorage } from "../../../core/client/src/runtime/screen-runtime.js";
@@ -595,6 +597,7 @@ function createCommodoreDraft(port?: ComposerAttachmentPort, limits?: ComposerAt
 type CommodoreDraftStore = ReturnType<typeof createCommodoreDraft>;
 
 interface CommodoreDraftsBucket {
+  readonly server: ServerStore | null;
   readonly drafts: Map<string, CommodoreDraftStore>;
   readonly focusListeners: Map<string, Set<() => void>>;
   readonly pendingFocus: Set<string>;
@@ -602,8 +605,19 @@ interface CommodoreDraftsBucket {
   readonly inboxListeners: Map<string, Set<() => void>>;
 }
 
-function createCommodoreDraftsBucket(): CommodoreDraftsBucket {
+const draftsDisposedListeners = new Set<(theaterIds: readonly string[], server: ServerStore | null) => void>();
+
+/** 사령관/TF 초안이 정리될 때 외부 첨부 페이로드(예: TF 로컬 이미지 캐시)도 함께 비울 수 있게 알린다. */
+export function subscribeCommodoreDraftsDisposed(
+  listener: (theaterIds: readonly string[], server: ServerStore | null) => void,
+): () => void {
+  draftsDisposedListeners.add(listener);
+  return () => { draftsDisposedListeners.delete(listener); };
+}
+
+function createCommodoreDraftsBucket(server: ServerStore | null): CommodoreDraftsBucket {
   return {
+    server,
     drafts: new Map(),
     focusListeners: new Map(),
     pendingFocus: new Set(),
@@ -613,17 +627,53 @@ function createCommodoreDraftsBucket(): CommodoreDraftsBucket {
 }
 
 function disposeCommodoreDraftsBucket(bucket: CommodoreDraftsBucket): void {
+  const disposedIds = [...bucket.drafts.keys()];
+  for (const draft of bucket.drafts.values()) {
+    draft.attachments.dispose({ remoteDiscard: false });
+  }
   bucket.drafts.clear();
   bucket.focusListeners.clear();
   bucket.pendingFocus.clear();
   bucket.inbox.clear();
   bucket.inboxListeners.clear();
+  if (disposedIds.length > 0) {
+    for (const listener of [...draftsDisposedListeners]) listener(disposedIds, bucket.server);
+  }
 }
 
 const draftsBuckets = createServerBucket<CommodoreDraftsBucket>({
   key: COMMODORE_DRAFTS_RETAIN_KEY,
-  create: () => createCommodoreDraftsBucket(),
+  create: (server) => createCommodoreDraftsBucket(server),
   dispose: disposeCommodoreDraftsBucket,
+});
+
+/** 삭제·정리된 사령관 또는 TF의 입력 초안과 미리보기 blob URL을 즉시 회수한다. */
+export function disposeCommodoreDraft(theaterId: string, server?: ServerStore | null): void {
+  const resolvedServer = server !== undefined ? server : getActiveServer();
+  const bucket = draftsBuckets.peek(resolvedServer);
+  if (!bucket) return;
+  const draft = bucket.drafts.get(theaterId);
+  if (draft) {
+    draft.attachments.dispose({ remoteDiscard: false });
+    bucket.drafts.delete(theaterId);
+  }
+  bucket.focusListeners.delete(theaterId);
+  bucket.pendingFocus.delete(theaterId);
+  bucket.inbox.delete(theaterId);
+  bucket.inboxListeners.delete(theaterId);
+  if (draft) {
+    for (const listener of [...draftsDisposedListeners]) listener([theaterId], resolvedServer);
+  }
+}
+
+subscribeCommodorePruned((commodoreId, server) => {
+  disposeCommodoreDraft(commodoreId, server);
+});
+
+subscribeCommodoreLifecycle((event) => {
+  if (event.op !== "removed") return;
+  disposeCommodoreDraft(event.commodoreId);
+  for (const theaterId of event.theaterIds) disposeCommodoreDraft(theaterId);
 });
 
 /** 서버별 사령관 입력 초안·수신함 저장소(`ServerStore.retain("commodore:drafts")`). 서버 전환 뒤 돌아와도 작성 중 글·첨부가 유지된다. */
