@@ -15,7 +15,7 @@ import {
 } from "@fleet-console/protocol/desktop/browser-chrome";
 import { BROWSER_GLOBAL_ID } from "@fleet-console/protocol/features/browser/shared/browser-id";
 
-import type { PageSlot, PageSurface } from "../../../slots/index.js";
+import type { PageSurface } from "../../../slots/index.js";
 import { useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
 import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
 import { createServerBucket, getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
@@ -27,14 +27,13 @@ import {
   selectBrowserSpaceForSurface,
   triggerBrowserSurfaceAction,
   usePagePresentation,
-  type PagePresentationState,
 } from "./browser-page-slot.js";
 
 /**
  * 플릿 브라우저 표면(메인 창 오른쪽 칸 또는 독립 창)의 화면 쪽 손잡이(계약 6.4).
  *
  * - 표면 표시(`attached` · `detached` · `none`), 창 포커스, 스페이스 선택은 `slots.pages`(`PageSlot`) 단일 경계를 탄다.
- * - 에이전트 구동 여부(`driving`)와 열린 탭 수(`tabCount`)는 서버의 `browser:state` 채널과 `GET .../state`로 서버별로 유지한다.
+ * - 에이전트 구동 여부(`driving`), 활성 탭(`activeTabId`), 핸드오프 대기(`handoffs`)는 서버의 `browser:state` 채널과 `GET .../state`로 서버별로 유지한다.
  * - `slots.pages === null`(웹·모바일)이면 표면은 항상 `null`이고 네이티브 열기·포커스 동작은 실행되지 않는다.
  */
 
@@ -102,7 +101,7 @@ export function resetBrowserSurfaceStateForTests(): void {
   for (const listener of columnOpenListeners) listener();
 }
 
-// ---------- 서버별 메타 상태(`driving` · `tabCount` · `closedTabs` · `handoffs`) ----------
+// ---------- 서버별 메타 상태(`driving` · `activeTabId` · `handoffs`) ----------
 
 /** C1: 에이전트가 `handoff`로 사람 조치를 기다리는 브라우저 스페이스 요약. */
 export interface BrowserHandoffItem {
@@ -134,13 +133,10 @@ interface ServerBrowserSurfaceStore {
   readonly paneSurface: DesktopBrowserSurface;
   readonly windowSurface: DesktopBrowserSurface;
   driving: boolean;
-  tabCount: number;
   readonly activeTabId: string | null;
-  closedTabs: number | null;
   handoffs: readonly BrowserHandoffItem[];
   readonly listeners: Set<() => void>;
   ensureStarted(): void;
-  syncPresentationSubscription(pages: PageSlot | null): void;
   dispose(): void;
 }
 
@@ -275,7 +271,6 @@ function readMeta(
   return {
     activeTabId: typeof frame.activeTabId === "string" ? frame.activeTabId : null,
     driving: frame.driving === true,
-    tabCount: Array.isArray(frame.tabs) ? frame.tabs.length : 0,
     handoffs: readHandoffs(frame.spaces, frame.tabs, frame.activeTabId, registry),
   };
 }
@@ -289,8 +284,6 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
 
   let driving = false;
   let activeTabId: string | null = null;
-  let tabCount = 0;
-  let closedTabs: number | null = null;
   let handoffs: readonly BrowserHandoffItem[] = EMPTY_HANDOFFS;
   let hasMetaFrame = false;
   let started = false;
@@ -298,9 +291,6 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
   let fetchGeneration = 0;
   let unsubscribeSse: (() => void) | null = null;
   let unsubscribeReconnect: (() => void) | null = null;
-  let subscribedPages: PageSlot | null = null;
-  let unsubscribePresentation: (() => void) | null = null;
-  let lastPresentation: PagePresentationState = "none";
 
   const notify = () => {
     for (const listener of listeners) listener();
@@ -308,31 +298,11 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
 
   const applyMeta = (next: ReturnType<typeof readMeta>) => {
     hasMetaFrame = true;
-    if (next.activeTabId === activeTabId && next.driving === driving && next.tabCount === tabCount && sameHandoffs(next.handoffs, handoffs)) return;
+    if (next.activeTabId === activeTabId && next.driving === driving && sameHandoffs(next.handoffs, handoffs)) return;
     activeTabId = next.activeTabId;
     driving = next.driving;
-    tabCount = next.tabCount;
     handoffs = next.handoffs;
     notify();
-  };
-
-  const applyPresentation = (next: PagePresentationState) => {
-    const previous = lastPresentation;
-    if (previous === next) return;
-    lastPresentation = next;
-    let changed = false;
-    if (next !== "none") {
-      if (closedTabs !== null) {
-        closedTabs = null;
-        changed = true;
-      }
-    } else if (previous !== "none") {
-      if (closedTabs !== tabCount) {
-        closedTabs = tabCount;
-        changed = true;
-      }
-    }
-    if (changed) notify();
   };
 
   const receive = (payload: unknown) => {
@@ -362,10 +332,6 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
     get activeTabId() { return activeTabId; },
     get driving() { return driving; },
     set driving(value: boolean) { driving = value; },
-    get tabCount() { return tabCount; },
-    set tabCount(value: number) { tabCount = value; },
-    get closedTabs() { return closedTabs; },
-    set closedTabs(value: number | null) { closedTabs = value; },
     get handoffs() { return handoffs; },
     set handoffs(value: readonly BrowserHandoffItem[]) { handoffs = value; },
     listeners,
@@ -380,25 +346,6 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
       });
       refreshState(true);
     },
-    syncPresentationSubscription(pages: PageSlot | null) {
-      if (disposed || pages === subscribedPages) return;
-      unsubscribePresentation?.();
-      unsubscribePresentation = null;
-      subscribedPages = pages;
-      if (pages === null) {
-        lastPresentation = "none";
-        return;
-      }
-      const presentationValue = pages.presentation(surface);
-      lastPresentation = presentationValue.get();
-      if (lastPresentation !== "none" && closedTabs !== null) {
-        closedTabs = null;
-        notify();
-      }
-      unsubscribePresentation = presentationValue.subscribe(() => {
-        applyPresentation(presentationValue.get());
-      });
-    },
     dispose() {
       disposed = true;
       fetchGeneration += 1;
@@ -406,9 +353,6 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
       unsubscribeSse = null;
       unsubscribeReconnect?.();
       unsubscribeReconnect = null;
-      unsubscribePresentation?.();
-      unsubscribePresentation = null;
-      subscribedPages = null;
       listeners.clear();
       setBrowserColumnOpen(surface, false);
     },
@@ -424,18 +368,16 @@ const surfaceBuckets = createServerBucket<ServerBrowserSurfaceStore | null>({
 });
 
 function useServerBrowserMeta<T>(select: (store: ServerBrowserSurfaceStore) => T, fallback: T): T {
-  const pages = useOptionalScreenSlots()?.pages ?? null;
   const store = surfaceBuckets.useActive();
 
   const subscribeMeta = React.useCallback(
     (listener: () => void) => {
       if (store === null) return NOOP_UNSUBSCRIBE;
       store.ensureStarted();
-      store.syncPresentationSubscription(pages);
       store.listeners.add(listener);
       return () => { store.listeners.delete(listener); };
     },
-    [store, pages],
+    [store],
   );
 
   const getSnapshot = React.useCallback(
@@ -456,8 +398,6 @@ export function useDockedBrowserTabId(): string | null {
 }
 
 const selectDriving = (store: ServerBrowserSurfaceStore): boolean => store.driving;
-const selectTabCount = (store: ServerBrowserSurfaceStore): number => store.tabCount;
-const selectClosedTabs = (store: ServerBrowserSurfaceStore): number | null => store.closedTabs;
 const selectHandoffs = (store: ServerBrowserSurfaceStore): readonly BrowserHandoffItem[] => store.handoffs;
 
 /** 지금 열려 있는 표면(`PageSlot.presentation` 투영). `pages === null`이거나 닫혀 있으면 null. */
@@ -465,10 +405,6 @@ export function useBrowserSurface(): DesktopBrowserSurface | null {
   const pages = useOptionalScreenSlots()?.pages ?? null;
   const activeStore = surfaceBuckets.useActive();
   const store = pages !== null ? activeStore : null;
-
-  React.useEffect(() => {
-    store?.syncPresentationSubscription(pages);
-  }, [store, pages]);
 
   const presentation = usePagePresentation(pages, store?.surface ?? null);
   if (pages === null || store === null) return null;
@@ -480,16 +416,6 @@ export function useBrowserSurface(): DesktopBrowserSurface | null {
 /** 에이전트가 이 Console 의 브라우저를 쓰고 있는가 — 사이드바 버튼의 aurora 신호. */
 export function useBrowserDriving(): boolean {
   return useServerBrowserMeta(selectDriving, false);
-}
-
-/** 지금 열린 탭 수. 닫힌 뒤에도 마지막 수를 남긴다 — 「다시 열기」 줄이 그 수를 말한다. */
-export function useBrowserTabCount(): number {
-  return useServerBrowserMeta(selectTabCount, 0);
-}
-
-/** 브라우저가 닫혔고 그때 탭이 남아 있었으면 그 수, 아니면 null. 한 번의 닫힘에 한 줄만 서게 한다. */
-export function useBrowserClosedTabs(): number | null {
-  return useServerBrowserMeta(selectClosedTabs, null);
 }
 
 /** C1: 지금 사람 조치를 기다리는 플릿 브라우저 핸드오프 목록(칸이 닫혀 있거나 다른 화면이어도 즉시 반영). */

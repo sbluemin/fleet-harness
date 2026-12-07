@@ -5,16 +5,11 @@ import { useBrowserEngine } from "./browser-engine.js";
 import {
   extendBrowserHandoff,
   openBrowserHandoffTab,
-  openBrowserPane,
   returnBrowserHandoff,
-  useBrowserClosedTabs,
-  useBrowserDriving,
   useBrowserHandoffs,
   useBrowserSurface,
-  useBrowserTabCount,
   type BrowserHandoffItem,
 } from "./browser-surface.js";
-import { useManagedDesktopConnection, useObjectiveUse } from "../../computer-use/client/computer-screen-share.js";
 import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
 import { useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
@@ -137,29 +132,21 @@ function BrowserHandoffCard({
 }
 
 /**
- * 대화 타임라인의 플릿 브라우저 사건 줄.
+ * 대화 타임라인의 플릿 브라우저 핸드오프 카드.
  *
- * 칸이 열려 있으면 무엇을 하는지 한 줄로 말하고(에이전트가 쓰는 동안은 그 사실이 먼저다), 칸이 닫히면 마지막 탭 수와
- * 「다시 열기」를 남긴다. 사건마다 줄을 쌓지 않는다 — 지금 상태 하나가 한 줄이고, 다시 열면 닫힘 줄은 사라진다.
- * 그래서 연속으로 여닫아도 타임라인이 도배되지 않는다.
- * C1: 사람 조치가 필요한 핸드오프가 열려 있으면 즉시 고대비 액션 카드로 승격해 보여 준다.
+ * 사람 조치가 필요한 핸드오프가 열려 있을 때만 고대비 액션 카드로 보여 주고, 그 외에는 아무것도 그리지 않는다.
  */
 export function BrowserActivityLines({ objectiveId }: { readonly objectiveId: string }) {
   const t = getBrowserT(useConsoleLocale());
   const engine = useBrowserEngine();
   const surface = useBrowserSurface();
-  const driving = useBrowserDriving();
-  const tabs = useBrowserTabCount();
-  const closedTabs = useBrowserClosedTabs();
   const handoffs = useBrowserHandoffs();
   const state = useConsoleState();
-  const agentUsing = useObjectiveUse(objectiveId).browser;
   const hasNativePages = useOptionalScreenSlots()?.pages != null;
   const viewer = !hasNativePages || engine?.surfaceMode === "viewer";
   const streamedShell = viewer || engine?.surfaceMode === "remote";
   const engineMissing = !streamedShell && engine !== null && !engine.available;
   const canLaunch = hasNativePages && !engineMissing;
-  const managed = useManagedDesktopConnection();
 
   const objectiveCommodoreId =
     state.objectiveRecords.find((record) => record.id === objectiveId)?.commodoreId
@@ -169,52 +156,6 @@ export function BrowserActivityLines({ objectiveId }: { readonly objectiveId: st
     ? (handoffs.find((item) => item.commodoreId === objectiveCommodoreId) ?? null)
     : (handoffs.find((item) => item.commodoreId === null) ?? handoffs[0] ?? null);
 
-  if (activeHandoff) {
-    return <BrowserHandoffCard handoff={activeHandoff} canOpen={canLaunch} surfaceOpen={surface !== null} t={t} />;
-  }
-
-  // 로컬 Desktop의 목표 타임라인에는 시작·종료 줄을 남기지 않는다. 사람 조치가 필요한 핸드오프만 위에서 남긴다.
-  if (managed && !streamedShell && hasNativePages) return null;
-
-  const openAction = () => {
-    openBrowserPane();
-  };
-  // 에이전트가 이 대화의 세션으로 쓰는 중이거나, 전역 브라우저가 구동 중이면 그 사실이 먼저다.
-  // 칸이 닫혀 있어도 에이전트가 쓰는 동안은 이 줄이 남는다 — 보기로 다시 열 수 있다.
-  const live = driving || agentUsing;
-  if (surface !== null || live) {
-    const label = live
-      ? t("terminal.browser.activity.agentUsing", { count: tabs })
-      : t("terminal.browser.activity.open", { count: tabs });
-    const canOpen = canLaunch && (streamedShell || surface === null || surface.mode === "window");
-    return (
-      <div className="agent-chat-browser-line is-live">
-        <span className="agent-chat-browser-dot" aria-hidden="true" />
-        <span className="agent-chat-browser-text">{label}</span>
-        {canOpen ? (
-          <button
-            type="button"
-            className="agent-chat-browser-action"
-            onClick={openAction}
-          >
-            {t(surface?.mode === "window" ? "terminal.browser.activity.focus" : "terminal.browser.activity.view")}
-          </button>
-        ) : null}
-      </div>
-    );
-  }
-  // 닫힘 줄은 이 화면에서 브라우저를 한 번 연 뒤에만 선다 — 한 번도 연 적 없는 화면에 "닫힘"을 말하지 않는다.
-  if (closedTabs !== null && closedTabs > 0) {
-    return (
-      <div className="agent-chat-browser-line">
-        <span className="agent-chat-browser-text">{t("terminal.browser.activity.closed", { count: closedTabs })}</span>
-        {canLaunch ? (
-          <button type="button" className="agent-chat-browser-action" onClick={openAction}>
-            {t("terminal.browser.activity.reopen")}
-          </button>
-        ) : null}
-      </div>
-    );
-  }
-  return null;
+  if (!activeHandoff) return null;
+  return <BrowserHandoffCard handoff={activeHandoff} canOpen={canLaunch} surfaceOpen={surface !== null} t={t} />;
 }
