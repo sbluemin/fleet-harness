@@ -249,31 +249,31 @@
   }
 }
 
-/* 백그라운드 상주(suspended): 깨어 있는 상태를 은은한 신호 워시로 구분한다. */
+/* 백그라운드 상주(suspended): 기존 사이드바 톤에 스며드는 은은한 상주 워시로 구분한다. */
 .the-world-portal-btn.is-suspended {
-  background: color-mix(in oklch, var(--aurora) 11%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--aurora) 24%, transparent);
+  background: color-mix(in oklch, var(--aurora) 3.5%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--aurora) 11%, transparent);
   color: var(--text-primary);
   font-weight: var(--weight-medium);
 }
 
 .the-world-portal-line:hover > .the-world-portal-btn.is-suspended,
 .the-world-portal-btn.is-suspended:hover {
-  background: color-mix(in oklch, var(--aurora) 16%, var(--wash-hover));
+  background: color-mix(in oklch, var(--aurora) 6%, var(--wash-hover));
   color: var(--text-primary);
 }
 
-/* 현재 포그라운드 표시 중(open): 선택 면과 신호 강조를 결합해 백그라운드 상주와 명확히 구분한다. */
+/* 현재 포그라운드 표시 중(open): 기존 선택 행 면 위에 아주 은은한 신호 숨결만 얹어 상주와 구분한다. */
 .the-world-portal-btn.is-active {
-  background: color-mix(in oklch, var(--aurora) 16%, var(--surface-row-selected));
-  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--aurora) 42%, transparent);
+  background: color-mix(in oklch, var(--aurora) 5.5%, var(--surface-row-selected));
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--aurora) 17%, transparent);
   color: var(--text-primary);
   font-weight: var(--weight-bold);
 }
 
 .the-world-portal-line:hover > .the-world-portal-btn.is-active,
 .the-world-portal-btn.is-active:hover {
-  background: color-mix(in oklch, var(--aurora) 20%, var(--surface-row-selected));
+  background: color-mix(in oklch, var(--aurora) 8%, var(--surface-row-selected));
   color: var(--text-primary);
 }
 
@@ -292,9 +292,12 @@
   color: var(--text-primary);
 }
 
-.the-world-portal-btn.is-active .the-world-portal-icon,
 .the-world-portal-btn.is-suspended .the-world-portal-icon {
-  color: var(--aurora-ink);
+  color: color-mix(in oklch, var(--aurora-ink) 45%, var(--text-primary));
+}
+
+.the-world-portal-btn.is-active .the-world-portal-icon {
+  color: color-mix(in oklch, var(--aurora-ink) 62%, var(--text-primary));
 }
 
 .the-world-portal-label {
@@ -340,15 +343,15 @@
 }
 
 .the-world-portal-compact.is-suspended {
-  background: color-mix(in oklch, var(--aurora) 12%, var(--control-rest));
-  border-color: color-mix(in oklch, var(--aurora) 34%, var(--hairline));
-  color: var(--aurora-ink);
+  background: color-mix(in oklch, var(--aurora) 4%, var(--control-rest));
+  border-color: color-mix(in oklch, var(--aurora) 14%, var(--hairline));
+  color: color-mix(in oklch, var(--aurora-ink) 48%, var(--text-primary));
 }
 
 .the-world-portal-compact.is-active {
-  background: color-mix(in oklch, var(--aurora) 18%, var(--surface-row-selected));
-  border-color: color-mix(in oklch, var(--aurora) 52%, var(--hairline-strong));
-  color: var(--aurora-ink);
+  background: color-mix(in oklch, var(--aurora) 6%, var(--surface-row-selected));
+  border-color: color-mix(in oklch, var(--aurora) 22%, var(--hairline-strong));
+  color: color-mix(in oklch, var(--aurora-ink) 64%, var(--text-primary));
 }
 
 .the-world-portal-compact-live {
@@ -358,11 +361,11 @@
   width: 5px;
   height: 5px;
   border-radius: var(--radius-pill);
-  background: var(--aurora);
+  background: color-mix(in oklch, var(--aurora) 70%, transparent);
 }
 
 .the-world-portal-compact-live.is-suspended {
-  opacity: 0.65;
+  opacity: 0.48;
 }
 
 .the-world-rest-compact {
