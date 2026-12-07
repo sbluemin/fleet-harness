@@ -244,36 +244,27 @@
   .the-world-rest-btn,
   .the-world-rest-label-wrap,
   .the-world-rest-compact,
-  .the-world-rest-compact-tip {
+  .the-world-rest-compact-tip,
+  .the-world-glyph,
+  .the-world-glyph-shell,
+  .the-world-glyph-facet,
+  .the-world-glyph-core {
     transition: none;
   }
 }
 
-/* 백그라운드 상주(suspended): 기존 사이드바 톤에 스며드는 은은한 상주 워시로 구분한다. */
-.the-world-portal-btn.is-suspended {
-  background: color-mix(in oklch, var(--aurora) 3.5%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--aurora) 11%, transparent);
-  color: var(--text-primary);
-  font-weight: var(--weight-medium);
-}
-
-.the-world-portal-line:hover > .the-world-portal-btn.is-suspended,
-.the-world-portal-btn.is-suspended:hover {
-  background: color-mix(in oklch, var(--aurora) 6%, var(--wash-hover));
-  color: var(--text-primary);
-}
-
-/* 현재 포그라운드 표시 중(open): 기존 선택 행 면 위에 아주 은은한 신호 숨결만 얹어 상주와 구분한다. */
+/* 포그라운드 열림(open): 콘솔 표준 사이드바 선택 행(.side-bar-command-board-row.is-active) 톤만 유지한다.
+   종료(closed)·백그라운드 상주(suspended)는 컬러 배경·테두리 없이 일반 사이드바 기본 행을 유지하고,
+   상태 변화는 20면체 글리프(.the-world-glyph)로만 표현한다. */
 .the-world-portal-btn.is-active {
-  background: color-mix(in oklch, var(--aurora) 5.5%, var(--surface-row-selected));
-  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--aurora) 17%, transparent);
+  background: var(--surface-row-selected);
   color: var(--text-primary);
   font-weight: var(--weight-bold);
 }
 
 .the-world-portal-line:hover > .the-world-portal-btn.is-active,
 .the-world-portal-btn.is-active:hover {
-  background: color-mix(in oklch, var(--aurora) 8%, var(--surface-row-selected));
+  background: var(--surface-row-selected);
   color: var(--text-primary);
 }
 
@@ -292,12 +283,89 @@
   color: var(--text-primary);
 }
 
-.the-world-portal-btn.is-suspended .the-world-portal-icon {
-  color: color-mix(in oklch, var(--aurora-ink) 45%, var(--text-primary));
+/* 20면체 글리프(TheWorldGlyph) 다크·라이트 맞춤 3상태 */
+.the-world-glyph {
+  overflow: visible;
+  transition:
+    color var(--duration-fast) var(--ease-soft),
+    filter var(--duration-fast) var(--ease-soft);
 }
 
-.the-world-portal-btn.is-active .the-world-portal-icon {
-  color: color-mix(in oklch, var(--aurora-ink) 62%, var(--text-primary));
+.the-world-glyph-shell,
+.the-world-glyph-facet {
+  fill: transparent;
+  transition: fill var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-glyph-core {
+  transition:
+    fill var(--duration-fast) var(--ease-soft),
+    opacity var(--duration-fast) var(--ease-soft);
+}
+
+/* 백그라운드 상주(suspended): 은은한 액센트 틴트 + 내부 면 미세 채움 + 미세 코어 점등 */
+.the-world-glyph[data-glyph-state="suspended"] {
+  color: color-mix(in oklch, var(--aurora) 70%, var(--text-primary));
+}
+
+.the-world-glyph[data-glyph-state="suspended"] .the-world-glyph-facet {
+  fill: color-mix(in oklch, var(--aurora) 14%, transparent);
+}
+
+.the-world-glyph[data-glyph-state="suspended"] .the-world-glyph-core {
+  fill: var(--aurora);
+  opacity: 0.92;
+  filter: drop-shadow(0 0 2px var(--aurora-glow));
+}
+
+/* 현재 열림(open): 선명한 액센트 스트로크 + 외곽·내부 면 소프트 채움 + 코어 점등 */
+.the-world-glyph[data-glyph-state="open"] {
+  color: var(--aurora);
+  filter: drop-shadow(0 0 4px var(--aurora-glow));
+}
+
+.the-world-glyph[data-glyph-state="open"] .the-world-glyph-shell {
+  fill: color-mix(in oklch, var(--aurora) 15%, transparent);
+}
+
+.the-world-glyph[data-glyph-state="open"] .the-world-glyph-facet {
+  fill: color-mix(in oklch, var(--aurora) 36%, transparent);
+}
+
+.the-world-glyph[data-glyph-state="open"] .the-world-glyph-core {
+  fill: var(--aurora);
+}
+
+/* 라이트 모드: 과한 글로우 없이 명도 대비가 또렷한 깊은 액센트 잉크·소프트 면 채움으로 보정 */
+:root[data-theme="light"] .the-world-glyph[data-glyph-state="suspended"] {
+  color: color-mix(in oklch, var(--aurora-ink) 74%, var(--text-primary));
+}
+
+:root[data-theme="light"] .the-world-glyph[data-glyph-state="suspended"] .the-world-glyph-facet {
+  fill: color-mix(in oklch, var(--aurora) 13%, transparent);
+}
+
+:root[data-theme="light"] .the-world-glyph[data-glyph-state="suspended"] .the-world-glyph-core {
+  fill: var(--aurora-deep);
+  opacity: 0.92;
+  filter: none;
+}
+
+:root[data-theme="light"] .the-world-glyph[data-glyph-state="open"] {
+  color: var(--aurora-deep);
+  filter: none;
+}
+
+:root[data-theme="light"] .the-world-glyph[data-glyph-state="open"] .the-world-glyph-shell {
+  fill: color-mix(in oklch, var(--aurora) 14%, transparent);
+}
+
+:root[data-theme="light"] .the-world-glyph[data-glyph-state="open"] .the-world-glyph-facet {
+  fill: color-mix(in oklch, var(--aurora) 30%, transparent);
+}
+
+:root[data-theme="light"] .the-world-glyph[data-glyph-state="open"] .the-world-glyph-core {
+  fill: var(--aurora-deep);
 }
 
 .the-world-portal-label {
@@ -342,30 +410,10 @@
   color: var(--text-primary);
 }
 
-.the-world-portal-compact.is-suspended {
-  background: color-mix(in oklch, var(--aurora) 4%, var(--control-rest));
-  border-color: color-mix(in oklch, var(--aurora) 14%, var(--hairline));
-  color: color-mix(in oklch, var(--aurora-ink) 48%, var(--text-primary));
-}
-
 .the-world-portal-compact.is-active {
-  background: color-mix(in oklch, var(--aurora) 6%, var(--surface-row-selected));
-  border-color: color-mix(in oklch, var(--aurora) 22%, var(--hairline-strong));
-  color: color-mix(in oklch, var(--aurora-ink) 64%, var(--text-primary));
-}
-
-.the-world-portal-compact-live {
-  position: absolute;
-  bottom: 4px;
-  right: 4px;
-  width: 5px;
-  height: 5px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklch, var(--aurora) 70%, transparent);
-}
-
-.the-world-portal-compact-live.is-suspended {
-  opacity: 0.48;
+  background: var(--surface-row-selected);
+  border-color: var(--hairline-strong);
+  color: var(--text-primary);
 }
 
 .the-world-rest-compact {

@@ -15,14 +15,29 @@ import {
   unloadTheWorld,
 } from "../world-store.js";
 
+export type WorldGlyphState = "closed" | "suspended" | "open";
+
 /**
- * 사이드바 「목표」 글리프(`CommandBoardGlyph`, 16×16 · strokeWidth 1.4)와 톤·선 굵기를 맞춘 단색 20면체(D20) 로우폴리 글리프.
+ * 사이드바 「목표」 글리프(`CommandBoardGlyph`, 16×16 · strokeWidth 1.4)와 톤·선 굵기를 맞춘 20면체(D20) 로우폴리 글리프.
  * 플릿 브라우저 지구본(`CaptionBrowserUseGlyph`)과 외곽 실루엣을 갈라 사이드바·⌘K 팔레트에서 함께 쓴다.
+ * - `closed`: 일반 사이드바 아이콘과 동일한 단색 와이어프레임
+ * - `suspended`: 은은한 액센트 틴트와 미세 코어 점등(백그라운드 상주 신호)
+ * - `open`: 선명한 액센트 스트로크·내부 면 소프트 채움·코어 점등(현재 열림 신호)
  */
-export function TheWorldGlyph({ size, strokeWidth = 1.4 }: { readonly size?: number; readonly strokeWidth?: number }) {
+export function TheWorldGlyph({
+  size,
+  strokeWidth = 1.4,
+  state = "closed",
+}: {
+  readonly size?: number;
+  readonly strokeWidth?: number;
+  readonly state?: WorldGlyphState;
+}) {
   const innerStroke = Number(((strokeWidth * 1.1) / 1.4).toFixed(2));
   return (
     <svg
+      className="the-world-glyph"
+      data-glyph-state={state}
       width={size}
       height={size}
       viewBox="0 0 16 16"
@@ -33,11 +48,20 @@ export function TheWorldGlyph({ size, strokeWidth = 1.4 }: { readonly size?: num
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      <path d="M8 1.9 13.3 4.95v6.1L8 14.1 2.7 11.05v-6.1Z" />
-      <path d="M8 4.8 11.1 10.1H4.9Z" strokeWidth={innerStroke} />
-      <path d="M8 1.9v2.9" strokeWidth={innerStroke} />
-      <path d="M2.7 4.95 4.9 10.1 8 14.1" strokeWidth={innerStroke} />
-      <path d="M13.3 4.95 11.1 10.1 8 14.1" strokeWidth={innerStroke} />
+      <path className="the-world-glyph-shell" d="M8 1.9 13.3 4.95v6.1L8 14.1 2.7 11.05v-6.1Z" />
+      <path className="the-world-glyph-facet" d="M8 4.8 11.1 10.1H4.9Z" strokeWidth={innerStroke} />
+      <path className="the-world-glyph-rib" d="M8 1.9v2.9" strokeWidth={innerStroke} />
+      <path className="the-world-glyph-rib" d="M2.7 4.95 4.9 10.1 8 14.1" strokeWidth={innerStroke} />
+      <path className="the-world-glyph-rib" d="M13.3 4.95 11.1 10.1 8 14.1" strokeWidth={innerStroke} />
+      {state !== "closed" ? (
+        <circle
+          className="the-world-glyph-core"
+          cx="8"
+          cy="8.35"
+          r={state === "open" ? 1.35 : 1.15}
+          stroke="none"
+        />
+      ) : null}
     </svg>
   );
 }
@@ -226,8 +250,7 @@ function PortalDockEntryContent({
           aria-label={portalAria}
           onClick={handleToggle}
         >
-          <TheWorldGlyph size={16} />
-          {worldLoaded ? <span className={`the-world-portal-compact-live${worldSuspended ? " is-suspended" : ""}`} aria-hidden="true" /> : null}
+          <TheWorldGlyph size={16} state={worldStateAttr} />
           {hasAttention ? <span className="the-world-portal-dot" aria-hidden="true" /> : null}
         </button>
         {worldLoaded ? (
@@ -276,7 +299,7 @@ function PortalDockEntryContent({
       onClick={handleToggle}
     >
       <span className="the-world-portal-icon" aria-hidden="true">
-        <TheWorldGlyph size={14} />
+        <TheWorldGlyph size={14} state={worldStateAttr} />
       </span>
       <span className="the-world-portal-label">{t("portal.label")}</span>
       {hasAttention ? <span className="the-world-portal-attention" aria-hidden="true" /> : null}
