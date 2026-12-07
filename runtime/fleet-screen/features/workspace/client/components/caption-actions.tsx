@@ -70,69 +70,6 @@ export function CaptionChatGlyph() {
   );
 }
 
-export type CaptionReadingWidthPreset = "reading" | "wide" | "full";
-
-/**
- * 읽기 폭 — 라벨이 곧 값이던 칩을 글리프로 옮기면 값이 사라진다. 그래서 값을 **그린다**:
- * 두 기둥 사이가 넓어지고, 전체에서는 가운데 선이 서서 판을 꽉 채웠음을 말한다.
- */
-export function CaptionReadingWidthGlyph({ preset }: { readonly preset: CaptionReadingWidthPreset }) {
-  if (preset === "full") {
-    return (
-      <CaptionGlyph>
-        <path d="M2.4 4v8" {...STROKE} />
-        <path d="M13.6 4v8" {...STROKE} />
-        <path d="M4.2 8h7.6" {...STROKE} />
-        <path d="M5.1 7.1 4.2 8l.9.9" {...STROKE} />
-        <path d="M10.9 7.1l.9.9-.9.9" {...STROKE} />
-        <path d="M8 5.8v4.4" {...STROKE} />
-      </CaptionGlyph>
-    );
-  }
-  if (preset === "wide") {
-    return (
-      <CaptionGlyph>
-        <path d="M2.4 4v8" {...STROKE} />
-        <path d="M13.6 4v8" {...STROKE} />
-        <path d="M4.9 8h6.2" {...STROKE} />
-        <path d="M5.8 7.1 4.9 8l.9.9" {...STROKE} />
-        <path d="M10.2 7.1l.9.9-.9.9" {...STROKE} />
-      </CaptionGlyph>
-    );
-  }
-  return (
-    <CaptionGlyph>
-      <path d="M3.3 4v8" {...STROKE} />
-      <path d="M12.7 4v8" {...STROKE} />
-      <path d="M6.1 8h3.8" {...STROKE} />
-      <path d="M7 7.1 6.1 8l.9.9" {...STROKE} />
-      <path d="M9 7.1l.9.9-.9.9" {...STROKE} />
-    </CaptionGlyph>
-  );
-}
-
-/**
- * 이전 대화 자동 접기 — 켬/끔을 글리프가 그린다. 켜짐은 접힌 앞선 문답(두 줄) 아래 마지막 문답
- * 한 칸이고, 꺼짐은 두 칸이 나란히 펼친 채 선다. 눌림 여부는 `aria-pressed`가 함께 말한다.
- */
-export function CaptionHistoryFoldGlyph({ autoFold }: { readonly autoFold: boolean }) {
-  if (autoFold) {
-    return (
-      <CaptionGlyph>
-        <path d="M3 3.2h10" {...STROKE} />
-        <path d="M3 5.9h10" {...STROKE} />
-        <rect x="3" y="8.6" width="10" height="4.8" rx="1.3" {...STROKE} />
-      </CaptionGlyph>
-    );
-  }
-  return (
-    <CaptionGlyph>
-      <rect x="3" y="2.6" width="10" height="4.6" rx="1.3" {...STROKE} />
-      <rect x="3" y="8.8" width="10" height="4.6" rx="1.3" {...STROKE} />
-    </CaptionGlyph>
-  );
-}
-
 export interface CaptionTipHostProps {
   /** 말풍선에 적히는 문장. 버튼의 접근 이름과 같은 문자열이어야 한다. */
   readonly label: string;

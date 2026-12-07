@@ -255,7 +255,6 @@ function PooledObjectiveBody({ objectiveRecord, descriptor, config, capabilities
     notifications: capabilities.notifications,
     objectiveRecords: capabilities.objectiveRecords,
     preferences: capabilities.preferences,
-    settings: capabilities.settings,
     runtime: capabilities.runtime,
     runtimeState: current.runtimeState,
     // 주차는 슬롯이 없다는 뜻이다. config가 live라고 말해도 화면 밖에 있으면 스트림을 열지 않는다.

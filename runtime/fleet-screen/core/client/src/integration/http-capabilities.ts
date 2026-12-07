@@ -174,24 +174,6 @@ export function createClientCapabilities(
       read: (key, fallback) => readPreference(key, fallback),
       write: (key, value) => writePreference(key, value),
     },
-    settings: {
-      read: async () => {
-        const response = await requestOnActive(resolveExecutionSettingsPath());
-        if (!response.ok) throw new ApiError(response.status, `Plugin settings read failed: ${response.status}`);
-        const payload = await response.json() as { readonly value?: unknown };
-        const value = payload.value;
-        if (typeof value === "object" && value !== null && !Array.isArray(value)) return value as Record<string, unknown>;
-        return null;
-      },
-      write: async (value) => {
-        const response = await requestOnActive(resolveExecutionSettingsPath(), {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(value),
-        });
-        if (!response.ok) throw new ApiError(response.status, `Plugin settings write failed: ${response.status}`);
-      },
-    },
     runtime: {
       set: () => undefined,
       clear: () => undefined,
@@ -219,7 +201,6 @@ function resolveApiPath(path: string): string {
   if (suffix.includes("..")) throw new ApiError(400, "Invalid API path");
   return `/api/v1${suffix}`;
 }
-function resolveExecutionSettingsPath(): string { return "/api/v1/settings/execution"; }
 
 function readPreference<T>(key: string, fallback: T): T {
   try {

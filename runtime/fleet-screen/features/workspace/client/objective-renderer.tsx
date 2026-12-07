@@ -3,7 +3,6 @@ import type { ClientNavigateCapability } from "../shared/navigation.js";
 import type { ClientComposerCapability } from "../../execution/shared/composer-ports.js";
 import type { ClientObjectiveStatusDetailCapability } from "../../execution/shared/client-contract.js";
 import type { ClientObjectiveRuntimeCapability } from "../../execution/shared/client-contract.js";
-import type { ClientSettingsCapability } from "../../settings/shared/client-ports.js";
 import type { ClientPreferencesCapability } from "../../settings/shared/client-ports.js";
 import type { ClientObjectiveRecordsCapability } from "../../execution/shared/client-contract.js";
 import type { ClientNotificationsCapability } from "../../execution/shared/notification-ports.js";
@@ -78,7 +77,6 @@ export function PluginObjectiveRenderer({
     notifications: capabilities.notifications,
     objectiveRecords: capabilities.objectiveRecords,
     preferences: capabilities.preferences,
-    settings: capabilities.settings,
     runtime: capabilities.runtime,
     runtimeState,
     ...(bodyLive === undefined ? {} : { bodyLive }),
@@ -103,7 +101,6 @@ export interface ObjectiveSurfaceDeps {
   readonly notifications: ClientNotificationsCapability;
   readonly objectiveRecords: ClientObjectiveRecordsCapability;
   readonly preferences: ClientPreferencesCapability;
-  readonly settings: ClientSettingsCapability;
   readonly runtime: ClientObjectiveRuntimeCapability;
   readonly statusDetail: ClientObjectiveStatusDetailCapability;
   readonly composer: ClientComposerCapability;

@@ -33,17 +33,15 @@ interface RouterHarnessOptions {
   readonly bodyNull?: boolean;
   readonly general?: ConsoleGeneralSettings;
   readonly quota?: ConsoleSettingsData["quota"];
-  readonly execution?: ConsoleSettingsData["execution"];
   readonly onThemeChanged?: (theme: "dark" | "light") => void;
   readonly onRemoteAccessChanged?: (change: { readonly previous: ConsoleGeneralSettings["remoteAccess"] & {}; readonly next: ConsoleGeneralSettings["remoteAccess"] & {} }) => void;
 }
 
 describe("global settings routes", () => {
-  it("keeps chatReadingWidth and chatHistoryAutoFold on /api/v1/settings/execution while deriving read-only UI font defaults without terminal carryover", async () => {
+  it("drops retired execution settings on load and serves only /api/v1/settings/quota while deriving read-only UI font defaults", async () => {
     const harness = createRouterHarness({
       general: { uiFont: { source: "system", familyName: "Inter", size: 16 } },
       quota: { toolbarProviders: ["claude"] },
-      execution: { font: { source: "curated", id: "fira-code", size: 18 } },
     });
     expect(await harness.router({ req: jsonReq("POST"), res: res(), pathname: "/api/v1/settings/fonts/migration" })).toBe(false);
     await harness.router({ req: jsonReq("GET"), res: res(), pathname: "/api/v1/settings/global" });
@@ -57,37 +55,27 @@ describe("global settings routes", () => {
     });
     expect(harness.currentGeneral()?.fonts).toBeUndefined();
 
-    const executionWrites: WriteJsonCall[] = [];
-    const executionRouter = createSettingsDocumentRouter({
+    const docWrites: WriteJsonCall[] = [];
+    const docRouter = createSettingsDocumentRouter({
       consoleSettingsStore: harness.store,
       isAuthorized: () => true,
-      readJsonBody: async () => ({
-        chatReadingWidth: "wide",
-        chatHistoryAutoFold: false,
-        scrollback: 50_000,
-        copyOnSelect: true,
-        font: { source: "curated", id: "fira-code", size: 13 },
-      }) as never,
-      writeJson: (_res, status, body) => { executionWrites.push({ status, body }); },
+      readJsonBody: async () => ({ toolbarProviders: ["claude", "codex"] }) as never,
+      writeJson: (_res, status, body) => { docWrites.push({ status, body }); },
     });
-    await executionRouter({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/execution" });
-    expect(executionWrites[0]).toEqual({ status: 200, body: { value: { chatReadingWidth: "wide", chatHistoryAutoFold: false } } });
-    expect(harness.currentData().execution).toEqual({ chatReadingWidth: "wide", chatHistoryAutoFold: false });
-    expect(harness.currentData().quota).toEqual({ toolbarProviders: ["claude"] });
+    expect(await docRouter({ req: jsonReq("GET"), res: res(), pathname: "/api/v1/settings/execution" })).toBe(false);
+    expect(await docRouter({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/execution" })).toBe(false);
+    expect(await docRouter({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/quota" })).toBe(true);
+    expect(docWrites[0]).toEqual({ status: 200, body: { value: { toolbarProviders: ["claude", "codex"] } } });
+    expect(harness.currentData().quota).toEqual({ toolbarProviders: ["claude", "codex"] });
 
-    // plugins.terminal 승계나 구 터미널 키 복원은 하지 않는다.
+    // 기존 설정 파일에 예전 execution·plugins.terminal 필드가 남아 있어도 무리 없이 로드되고 퇴역 키는 정리된다.
     const sanitized = sanitizeConsoleSettingsData({
       version: 1,
       plugins: { terminal: { chatReadingWidth: "full" }, quota: { toolbarProviders: ["claude"] } },
-      execution: { chatReadingWidth: "reading", chatHistoryAutoFold: true, scrollback: 10_000 },
+      execution: { chatReadingWidth: "reading", chatHistoryAutoFold: false, scrollback: 10_000 },
     });
-    expect(sanitized.execution).toEqual({ chatReadingWidth: "reading", chatHistoryAutoFold: true });
+    expect(sanitized).not.toHaveProperty("execution");
     expect(sanitized.quota).toEqual({ toolbarProviders: ["claude"] });
-    const withoutExecution = sanitizeConsoleSettingsData({
-      version: 1,
-      plugins: { terminal: { chatReadingWidth: "full" } },
-    });
-    expect(withoutExecution.execution).toBeUndefined();
   });
 
 
@@ -506,7 +494,7 @@ describe("global settings routes", () => {
 function createRouterHarness(options: RouterHarnessOptions = {}) {
   const writes: WriteJsonCall[] = [];
   let body = options.body;
-  let data: ConsoleSettingsData = { version: 1, general: { remoteAccess: DEFAULT_REMOTE_ACCESS, ...options.general }, quota: options.quota, execution: options.execution };
+  let data: ConsoleSettingsData = { version: 1, general: { remoteAccess: DEFAULT_REMOTE_ACCESS, ...options.general }, quota: options.quota };
   let updateCalls = 0;
   const store: Parameters<typeof createGlobalSettingsRouter>[0]["consoleSettingsStore"] = {
       path: "/fake/settings.json",

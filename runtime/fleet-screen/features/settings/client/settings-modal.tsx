@@ -251,9 +251,6 @@ const GLYPHS: Readonly<Record<string, ReactNode>> = {
   shortcuts: (
     <svg viewBox="0 0 16 16"><rect x="1.8" y="4" width="12.4" height="8" rx="1.8" {...stroke} /><path d="M4.4 6.6h.01M6.8 6.6h.01M9.2 6.6h.01M11.6 6.6h.01M5.6 9.4h4.8" {...stroke} /></svg>
   ),
-  [pluginSettingsSectionId(null, "chat")]: (
-    <svg viewBox="0 0 16 16"><path d="M2.6 4.2A1.8 1.8 0 0 1 4.4 2.4h7.2a1.8 1.8 0 0 1 1.8 1.8v5.6a1.8 1.8 0 0 1-1.8 1.8H6.4L3.2 13.8V11.6h-.6A1.8 1.8 0 0 1 2.6 9.8Z" {...stroke} /></svg>
-  ),
   [pluginSettingsSectionId(null, "agent-cli")]: (
     <svg viewBox="0 0 16 16"><circle cx="3.6" cy="8" r="1.6" {...stroke} /><circle cx="12.4" cy="3.8" r="1.6" {...stroke} /><circle cx="12.4" cy="12.2" r="1.6" {...stroke} /><path d="M5.2 8h2.4l3.2-3.4M7.6 8l3.2 3.4" {...stroke} /></svg>
   ),

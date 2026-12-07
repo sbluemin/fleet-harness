@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, createElement, Fragment } from "react";
+import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -16,11 +16,9 @@ import {
 import { createServerStore, type ServerStore } from "../../../../../core/client/src/runtime/server-store.js";
 import { createSocketOpenError } from "../../../../../connection/index.js";
 
-import { connectChatSettings } from "../chat-preferences.js";
 import { useAgentChatStream, type AgentChatViewState } from "./chat-store.js";
 import { splitAgentChatTurn, type AgentChatStreamEvent, type AgentChatTurn } from "./chat-events.js";
 import { AgentChatView } from "./chat-view.js";
-import { HistoryFoldButton } from "./composer.js";
 import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
 import type { GroupTimelineSnapshot } from "../../../shared/conversation/types.js";
 import type { ObjectiveClusterSource } from "../../../../objectives/shared/objective-clusters.js";
@@ -397,16 +395,13 @@ describe("useAgentChatStream", () => {
 });
 
 describe("AgentChatView history auto-fold", () => {
-  it("folds earlier turns on a new turn by default and keeps them open once the persisted setting is off", async () => {
+  it("folds earlier turns on a new turn by default and allows manual expand/collapse through the band", async () => {
     container = document.createElement("div");
     document.body.append(container);
     root = createRoot(container);
     const context = { objectiveId: "op-fold", language: "en", bodyLive: true, objectiveRecord: { id: "op-fold", payload: {} }, runtimeState: null } as never;
     act(() => {
-      root!.render(createElement(Fragment, null,
-        createElement(AgentChatView, { context }),
-        createElement(HistoryFoldButton, { language: "en", caption: true }),
-      ));
+      root!.render(createElement(AgentChatView, { context }));
     });
     await act(async () => {
       await Promise.resolve();
@@ -428,35 +423,16 @@ describe("AgentChatView history auto-fold", () => {
     );
     newTurn("second");
 
-    // 기본(켜짐)은 현행 그대로다 — 손으로 펼친 이전 대화도 새 턴이 서면 다시 접힌다.
+    // 기본(자동 접기 고정) — 이전 턴은 접히고, 밴드 클릭으로 수동 펼침·접기가 되며, 새 턴이 서면 다시 접힌다.
+    expect(history().hidden).toBe(true);
+    act(() => container!.querySelector<HTMLElement>(".fc-history-band")!.click());
+    expect(history().hidden).toBe(false);
+    act(() => container!.querySelector<HTMLElement>(".fc-history-band")!.click());
     expect(history().hidden).toBe(true);
     act(() => container!.querySelector<HTMLElement>(".fc-history-band")!.click());
     expect(history().hidden).toBe(false);
     newTurn("third");
     expect(history().hidden).toBe(true);
-
-    // 서버 설정에 저장된 꺼짐이 하이드레이트로 돌아오면 열린 패널이 곧바로 펼치고, 새 턴에도 접지 않는다.
-    let stored: Record<string, unknown> = { chatReadingWidth: "wide", chatHistoryAutoFold: false };
-    connectChatSettings({
-      read: async () => stored,
-      write: async (value) => { stored = value; },
-    });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    expect(history().hidden).toBe(false);
-    newTurn("fourth");
-    expect(history().hidden).toBe(false);
-
-    // 글리프로 다시 켜면 접히고, 값은 같은 설정 레코드에 다른 키를 지우지 않고 병합된다.
-    const toggle = container!.querySelector<HTMLButtonElement>("button[aria-pressed]")!;
-    expect(toggle.getAttribute("aria-pressed")).toBe("false");
-    await act(async () => {
-      toggle.click();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    expect(history().hidden).toBe(true);
-    expect(stored).toEqual({ chatReadingWidth: "wide", chatHistoryAutoFold: true });
   });
 });
 

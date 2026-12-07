@@ -3,12 +3,11 @@ import type { AgentLedgerProps } from "../../../shared/chat-renderer.js";
 import * as React from "react";
 import { useChromeHeightProperty } from "@fleet-console/ui/react";
 
-import { useChatReadingWidth } from "../chat-preferences.js";
 import { getT } from "../i18n/index.js";
 import { useMobileSurface } from "../mobile-surface.js";
 import { ChatReferenceContext } from "./chat-reference.js";
 import { TranscriptLines, useTranscriptReveal } from "./chat-transcript.js";
-import { MemberWidthButton, SessionCoordinate } from "./chat-view.js";
+import { SessionCoordinate } from "./chat-view.js";
 import { GroupLedgerFrame } from "./group/group-conversation.js";
 import { getGroupT } from "./group/group-chat-i18n.js";
 import { ConversationCommodoreContext, commodoreDisplayName } from "./group/speaker-mark.js";
@@ -23,12 +22,11 @@ const FOLLOW_SLACK_PX = 48;
  * 참여자의 원장 — SDK `ctx.chat.Ledger` 의 호스트 구현. 그룹 대화가 지휘관 원장을 여는 그 모습을 플러그인 기록에 준다.
  *
  * 머리는 그룹 원장 틀(`GroupLedgerFrame`: 표식 · 「…의 원장 · 읽기 전용」 · 「대화로 돌아가기」)이고, 본문은 Objective 채팅의 면
- * (`.agent-chat` · 스크롤 주체인 `.agent-chat-log` · 같은 거터와 컬럼, 채팅 폭 선호)이며, 바닥은 구성원 원장과 같은 읽기 전용 좌표
+ * (`.agent-chat` · 스크롤 주체인 `.agent-chat-log` · 같은 거터와 전체 폭 컬럼)이며, 바닥은 구성원 원장과 같은 읽기 전용 좌표
  * 줄이다. 턴은 기록 면(`ctx.chat.Transcript`)과 같은 렌더러로 선다 — 둘의 차이는 담는 그릇뿐이다. 입력 틀은 서지 않는다.
  */
 export function AgentLedger({ speaker, commodoreId, language, onBack, entries, reveal = null, older = null, references, coordinates = null, openui = false, openUIOpen }: AgentLedgerProps) {
   const t = getT(language);
-  const readingWidth = useChatReadingWidth();
   const logRef = React.useRef<HTMLDivElement | null>(null);
   const footRef = React.useRef<HTMLDivElement | null>(null);
   // 모바일 화면이면 바닥 줄도 원장 위에 떠 있는 독이다 — 로그가 그 뒤까지 내려가고 바닥 줄 높이(`--m-dock-h`)만큼 아래를 비운다(chat.css).
@@ -59,7 +57,6 @@ export function AgentLedger({ speaker, commodoreId, language, onBack, entries, r
           <section
             ref={sectionRef}
             className="agent-chat agent-ledger"
-            data-reading-width={readingWidth}
             style={{ "--agent-chat-font": "var(--font-code)" } as React.CSSProperties}
             aria-label={t("terminal.chat.aria")}
           >
@@ -81,12 +78,8 @@ export function AgentLedger({ speaker, commodoreId, language, onBack, entries, r
               </div>
               <div className="agent-chat-member-foot" ref={footRef}>
                 <div className="agent-chat-composer-meta">
-                  {/* 세 칸 그리드(좌표 · 가운데 · 도구)라 좌표가 없어도 첫 칸은 비워 둔다 — 도구가 오른쪽 끝을 지킨다. */}
                   {session ? <SessionCoordinate coordinates={session} t={t} /> : <span aria-hidden="true" />}
                   <span className="agent-chat-composer-gap" aria-hidden="true" />
-                  <span className="agent-chat-member-tools">
-                    <MemberWidthButton hostRef={footRef} language={language} />
-                  </span>
                 </div>
               </div>
             </div>

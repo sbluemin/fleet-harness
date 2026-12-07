@@ -10,29 +10,24 @@ import { defineNotificationKind } from "../notifications.js";
 import type { ClientFeatureDescriptor } from "../../../workspace/shared/feature-surfaces.js";
 import type { ObjectiveMenuContext, ObjectiveRenderContext } from "../../shared/client-contract.js";
 import * as React from "react";
-import { Select } from "../../../settings/client/mobile-host.js";
-import { SettingsGroup, SettingsHelpTip, SettingsItem, SettingsToggle, defineSettingsSection } from "../../../settings/client/preferences-context.js";
 import { focusObjective as focusConsoleObjective, requestObjectiveKeyboardFocus } from "../../../../core/client/src/integration/store.js";
 import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { ComputerUseStopButton, useObjectiveComputerOperators, useObjectiveUse } from "../../../computer-use/client/computer-screen-share.js";
 import { disposeObjectiveViewState, installObjectiveViewState } from "../objective-view-state.js";
-import type { ChatReadingWidth } from "./chat-preferences.js";
-import { getEffectiveChatReadingWidth, setChatHistoryAutoFold, setChatReadingWidth, subscribeChatPrefs, useChatHistoryAutoFold, useChatReadingWidth } from "./chat-preferences.js";
 import "./agent-cli.css";
 import { BROWSER_COMPANION_ID, openBrowserCompanion } from "./browser-companion.js";
 import { useObjectiveLinks } from "./objective-links.js";
 import { MobileSurfaceProvider, mobileObjectiveOf, useMobileSurface } from "./mobile-surface.js";
 import { pushComposerInbox } from "./chat/composer-inbox.js";
 import { OBJECTIVE_REVEAL_EVENT_CHANNEL, getObjectiveReveal, isObjectiveRevealEvent, recordObjectiveReveal, subscribeObjectiveReveals, type ObjectiveReveal } from "./experiments-api.js";
-import { getT, useTerminalLocale } from "./i18n/index.js";
+import { getT } from "./i18n/index.js";
 
 
 import { aiGatewaySettingsSection as agentSettingsSection } from "../../../ai-gateway/client/settings.js";
 import { discardLaunchAttachment, messageAgentSession, terminateAgentSession, uploadLaunchAttachment } from "./api.js";
 import { AgentChatView } from "./chat/chat-view.js";
-import { HistoryFoldButton, READING_WIDTH_LABEL_KEY } from "./chat/composer.js";
-import { installGroupTimeline, useGroupClusters, useGroupConversationStatus, useHasGroupConversation } from "./chat/group-timeline-store.js";
+import { installGroupTimeline, useGroupClusters, useGroupConversationStatus } from "./chat/group-timeline-store.js";
 import { installGroupConversationSurface, MobileGroupConversation } from "./chat/group/index.js";
 import { startAgentConnection } from "./connection.js";
 import { removeSession, useAgentState } from "./store.js";
@@ -42,10 +37,8 @@ export const agentObjectiveKind: ObjectiveKindDescriptor = ({
   title: (locale) => getT(locale)("terminal.kind.agent"),
   subtitle: () => "Claude Code",
   render: (context) => <AgentObjectiveView context={context} />,
-  // 뷰 전환·읽기 폭은 캡션 밴드가 진다 — 본문 위에 떠 있던 칩 줄이 하던 일이다.
   // 플릿 브라우저의 직접 여는 문은 대화 머리가 아니라 왼쪽 사이드바의 찾기 왼쪽 버튼이다(시안 3 1단계).
-  captionActions: (context) => <AgentCaptionActions context={context} part="shelf" />,
-  captionViewSwitch: (context) => <AgentCaptionActions context={context} part="view-switch" />,
+  captionActions: (context) => <AgentCaptionActions context={context} />,
   // 켜진 스위치는 사이드바 칩에도 마크로 선다 — 목록에서 "이 세션은 콘솔을 잡고 있다"가 읽히게.
   objectiveRecordMarks: (context) => <AgentObjectiveMarks context={context} />,
   canOpenCompanions: () => true,
@@ -53,25 +46,6 @@ export const agentObjectiveKind: ObjectiveKindDescriptor = ({
     // 플릿 브라우저 — 표면(칸·독립 창)과 그 안의 화면은 Desktop 셸이 그린다. 이 선언은 캡션의 지구본 문과 Alt+B 만 맡고 Console 에는 그릴 것이 없다.
     { id: BROWSER_COMPANION_ID, title: (locale) => getT(locale)("terminal.companion.browser"), defaultHidden: true, shortcut: { code: "KeyB", label: "B" }, render: () => null },
   ],
-});
-
-export const chatSettingsSection = defineSettingsSection({
-  id: "chat",
-  title: (locale) => getT(locale)("terminal.settings.chatGroup"),
-  group: "work",
-  keywords: [
-    (locale) => [
-      getT(locale)("terminal.settings.chatReadingWidthTitle"),
-      getT(locale)("terminal.settings.chatHistoryAutoFoldTitle"),
-    ].join(" "),
-    "chat reading width auto fold earlier turns history",
-    "채팅 읽기 폭 이전 대화 자동 접기",
-  ],
-  render: () => <ChatSettingsCard />,
-  mobile: {
-    summary: (locale) => getT(locale)(READING_WIDTH_LABEL_KEY[getEffectiveChatReadingWidth()]),
-    subscribe: subscribeChatPrefs,
-  },
 });
 
 export { aiGatewaySettingsSection as agentSettingsSection } from "../../../ai-gateway/client/settings.js";
@@ -91,7 +65,7 @@ const agentEndedNotification = defineNotificationKind({
 export const agentExecution: ClientFeatureDescriptor = {
   id: null,
   objectiveRecordKinds: [agentObjectiveKind],
-  settingsSections: [chatSettingsSection, agentSettingsSection],
+  settingsSections: [agentSettingsSection],
   notificationKinds: [agentAttentionNotification, agentEndedNotification],
   closeObjective: async (objectiveId) => {
     const originatingStore = getActiveServer();
@@ -214,17 +188,13 @@ export function installAgentExecution(ctx: ExecutionClientDeps): () => void {
  * 비워 막대 빈칸에 칩이 끼지 않게 한다. 창구의 유무는 한 마운트 동안 바뀌지 않지만, 훅 순서를 판정에
  * 걸지 않으려고 안쪽 컴포넌트로 가른다.
  */
-/** 대화 머리가 요청하는 조각. shelf 는 표식·말풍선만, 전환은 보기 캡슐이 가져간다. */
-type AgentCaptionPart = "shelf" | "view-switch";
-
-function AgentCaptionActions({ context, part = "shelf" }: { readonly context: ObjectiveRenderContext; readonly part?: AgentCaptionPart }) {
+function AgentCaptionActions({ context }: { readonly context: ObjectiveRenderContext }) {
   if (mobileObjectiveOf(context)) return null;
-  return <AgentCaptionActionsBody context={context} part={part} />;
+  return <AgentCaptionActionsBody context={context} />;
 }
 
-function AgentCaptionActionsBody({ context, part }: { readonly context: ObjectiveRenderContext; readonly part: AgentCaptionPart }) {
+function AgentCaptionActionsBody({ context }: { readonly context: ObjectiveRenderContext }) {
   const t = getT(context.language ?? "en");
-  const groupConversation = useHasGroupConversation(context.objectiveRecord.parentObjectiveId ?? context.objectiveId);
 
   // 브라우저 문 — 대화 중심 화면에서는 이 Session 의 브라우저를 바로 연다. 허용은 패널 안에서 켠다.
   // 자식 세션(목표 구성원)은 루트의 브라우저를 함께 쓴다 — 쓰는 중인지도 루트의 것을 읽는다.
@@ -240,8 +210,6 @@ function AgentCaptionActionsBody({ context, part }: { readonly context: Objectiv
     ? <span className="session-watch-host"><RevealBubble context={context} reveal={liveReveal} /></span>
     : null;
 
-  // 그룹 대화는 구성원 턴을 항상 접는다. 1:1 채팅만 이전 문답 자동 접기 전환을 보탠다.
-  if (part === "view-switch") return !groupConversation ? <HistoryFoldButton language={context.language ?? "en"} caption /> : null;
   // 표식·말풍선이 없을 때는 빈 조각을 넘기지 않는다 — 머리 줄이 빈 캡슐을 세우지 않게.
   if (!using.computer && computerOperators.length === 0 && bubble === null) return null;
   return (
@@ -373,57 +341,6 @@ function AgentObjectiveMarks({ context }: { readonly context: ObjectiveMenuConte
       <ObjectiveUseBadge active={using.computer} kind="computer" label={t("terminal.experiments.computerUse")} />
       <ObjectiveUseBadge active={using.browser} kind="browser" label={t("terminal.browser.agentUsing")} />
     </span>
-  );
-}
-
-/** 이 설정 표면의 '?' — 접근성 이름("{제목} 도움말")을 조립한다. */
-function SettingsHelp({ title, id, children }: {
-  readonly title: string;
-  readonly id?: string;
-  readonly children: React.ReactNode;
-}) {
-  const t = getT(useTerminalLocale());
-  return (
-    <SettingsHelpTip ariaLabel={t("terminal.settings.helpTipAria", { title })} id={id}>
-      {children}
-    </SettingsHelpTip>
-  );
-}
-
-/** 채팅 설정 — 채팅 읽기 폭과 이전 대화 자동 접기를 기존 /api/v1/settings/execution 키로 읽고 쓴다. */
-function ChatSettingsCard() {
-  const t = getT(useTerminalLocale());
-  const width = useChatReadingWidth();
-  const autoFold = useChatHistoryAutoFold();
-  return (
-    <SettingsGroup ariaLabel={t("terminal.settings.chatReadingWidthAria")} title={t("terminal.settings.chatGroup")}>
-      <SettingsItem
-        label={t("terminal.settings.chatReadingWidthTitle")}
-        labelId="chat-reading-width-label"
-        helpTip={<SettingsHelp title={t("terminal.settings.chatReadingWidthTitle")}>{t("terminal.settings.chatReadingWidthHelp")}</SettingsHelp>}
-      >
-        <Select
-          aria-labelledby="chat-reading-width-label"
-          value={width}
-          options={[
-            { value: "reading", label: t("terminal.chat.readingWidth.reading") },
-            { value: "wide", label: t("terminal.chat.readingWidth.wide") },
-            { value: "full", label: t("terminal.chat.readingWidth.full") },
-          ]}
-          onChange={(value) => { setChatReadingWidth(value as ChatReadingWidth); }}
-        />
-      </SettingsItem>
-      <SettingsItem
-        label={t("terminal.settings.chatHistoryAutoFoldTitle")}
-        helpTip={<SettingsHelp title={t("terminal.settings.chatHistoryAutoFoldTitle")}>{t("terminal.settings.chatHistoryAutoFoldHelp")}</SettingsHelp>}
-      >
-        <SettingsToggle
-          checked={autoFold}
-          ariaLabel={t("terminal.settings.chatHistoryAutoFoldTitle")}
-          onChange={(next) => { setChatHistoryAutoFold(next); }}
-        />
-      </SettingsItem>
-    </SettingsGroup>
   );
 }
 

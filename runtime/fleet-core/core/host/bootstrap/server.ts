@@ -1696,7 +1696,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     writeJson,
     writeNoContent: (res) => { res.writeHead(204, withSecurityHeaders({})); res.end(); },
   });
-  const executionSettingsRouter = createSettingsDocumentRouter({
+  const settingsDocumentRouter = createSettingsDocumentRouter({
     consoleSettingsStore,
     isAuthorized: isTerminalAuthorized,
     readJsonBody,
@@ -1809,7 +1809,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       handleObserverApiCatalog(req, res);
       return true;
     }
-    if (await executionSettingsRouter(ctx)) return true;
+    if (await settingsDocumentRouter(ctx)) return true;
     if (await systemFontsRouter(ctx)) return true;
     return globalSettingsRouter(ctx);
   });

@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import type { LocalizedText } from "@fleet-console/i18n";
 import type { ObjectiveLaunchKind, ObjectiveRecord, ObjectiveGeometry } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ClientComposerCapability } from "./composer-ports.js";
-import type { ClientPreferencesCapability, ClientSettingsCapability } from "../../settings/shared/client-ports.js";
+import type { ClientPreferencesCapability } from "../../settings/shared/client-ports.js";
 import type { ClientRailCapability } from "../../workspace/shared/navigation-ports.js";
 import type { ClientApiCapability, ClientLifecycleCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import type { ClientNotificationsCapability } from "./notification-ports.js";
@@ -88,14 +88,11 @@ export interface ObjectiveKindDescriptor {
    * places the shelf, and paints the surface. Build the buttons with
    * `Workspace caption-actions` so one band cannot carry two grammars.
    *
-   * A conversation header splits that shelf into two capsules and reads these slots when they
-   * are set. `captionViewSwitch` stands with the conversation's view control (turn fold);
-   * `captionToolsLead` stands at the front of the tool capsule and is not collapsed into the
-   * overflow menu. Omit both and the host keeps the whole shelf in `captionActions`.
+   * A conversation header splits that shelf into two capsules and reads `captionToolsLead` when
+   * set: it stands at the front of the tool capsule and is not collapsed into the overflow menu.
+   * Omit it and the host keeps the whole shelf in `captionActions`.
    */
   readonly captionActions?: (context: ObjectiveRenderContext) => ReactNode;
-  /** Conversation header only — the view-switch button, beside the conversation's own view control. */
-  readonly captionViewSwitch?: (context: ObjectiveRenderContext) => ReactNode;
   /** Conversation header only — the leading tool-capsule button (the session browser). Never overflow-collapsed. */
   readonly captionToolsLead?: (context: ObjectiveRenderContext) => ReactNode;
   /**
@@ -198,7 +195,6 @@ export interface ObjectiveRenderContext extends ObjectiveContext {
   readonly notifications: ClientNotificationsCapability;
   readonly objectiveRecords: ClientObjectiveRecordsCapability;
   readonly preferences: ClientPreferencesCapability;
-  readonly settings: ClientSettingsCapability;
   readonly runtime: ClientObjectiveRuntimeCapability;
   readonly statusDetail: ClientObjectiveStatusDetailCapability;
   readonly composer: ClientComposerCapability;
