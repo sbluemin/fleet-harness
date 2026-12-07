@@ -3149,6 +3149,7 @@ export class BrowserService {
     const pointerBase = { x: Math.round(input.x), y: Math.round(input.y) };
     this.guardInput(op, tab);
     const scale = await this.ensureInputScale(client, tab, op);
+    this.guardInput(op, tab);
     const base = { ...this.scaleCdpPoint(input.x, input.y, scale), modifiers };
     const pointerKind = input.type === "wheel" ? "scroll" : input.type === "down" || input.type === "click" ? "click" : "move";
     if (!input.silentPointer) this.notePointer(op, tab, pointerKind, pointerBase);
@@ -3175,6 +3176,7 @@ export class BrowserService {
     const pointerBase = { x: Math.round(x), y: Math.round(y) };
     this.guardInput(op, tab);
     const scale = await this.ensureInputScale(client, tab, op);
+    this.guardInput(op, tab);
     const base = { ...this.scaleCdpPoint(x, y, scale), modifiers: 0 };
     this.notePointer(op, tab, "click", pointerBase);
     // 고칠 것 #5: mouseMoved를 단독 await하면 저Hz/백그라운드 Chromium(Win ARM64 1Hz BeginMainFrame)에서 ~1,000ms 병합 대기가 발생한다.
@@ -4334,7 +4336,60 @@ export class BrowserService {
       throw new BrowserPolicyError("browser_upload_invalid", "Target <input type=\"file\"> does not allow multiple files.", { ref });
     }
     this.guardInput(op, tab);
-    await client.send("DOM.setFileInputFiles", { backendNodeId, files: canonicalFiles }, tab.sessionId);
+    const { executionHost } = this.availability();
+    const stageOnDesktop = executionHost.accessPath === "wsl"
+      || (executionHost.platform !== null && executionHost.platform !== process.platform);
+    let stagedId: string | null = null;
+    let targetFiles = canonicalFiles;
+    if (stageOnDesktop) {
+      const payload: { readonly name: string; readonly contentBase64: string }[] = [];
+      let stagedBytes = 0;
+      for (const realFile of canonicalFiles) {
+        let data: Buffer;
+        try {
+          data = await fs.readFile(realFile);
+        } catch {
+          throw new BrowserPolicyError("browser_upload_invalid", `Upload file does not exist or cannot be read: ${path.basename(realFile)}`);
+        }
+        if (data.byteLength > UPLOAD_MAX_FILE_BYTES) {
+          throw new BrowserPolicyError("browser_upload_invalid", `Upload file exceeds the ${UPLOAD_MAX_FILE_BYTES} byte per-file limit: ${path.basename(realFile)}`);
+        }
+        stagedBytes += data.byteLength;
+        if (stagedBytes > UPLOAD_MAX_TOTAL_BYTES) {
+          throw new BrowserPolicyError("browser_upload_invalid", `Total upload size exceeds the ${UPLOAD_MAX_TOTAL_BYTES} byte limit.`);
+        }
+        payload.push({ name: path.basename(realFile), contentBase64: data.toString("base64") });
+      }
+      this.guardInput(op, tab);
+      const staged = await client.send<{ stagingId?: unknown; paths?: unknown }>(DESKTOP_BROWSER_STAGE_FILES, {
+        viewId: tab.targetId,
+        files: payload,
+      });
+      stagedId = typeof staged?.stagingId === "string" ? staged.stagingId : null;
+      const stagedPaths = Array.isArray(staged?.paths) ? staged.paths.filter((item): item is string => typeof item === "string") : [];
+      if (stagedPaths.length !== canonicalFiles.length) {
+        if (stagedId) void client.send(DESKTOP_BROWSER_CLEANUP_FILES, { stagingId: stagedId }).catch(() => undefined);
+        throw new BrowserPolicyError("browser_file_stage_failed", "The selected files could not be staged on the managing Desktop.");
+      }
+      targetFiles = stagedPaths;
+    }
+    try {
+      this.guardInput(op, tab);
+      await client.send("DOM.setFileInputFiles", { backendNodeId, files: targetFiles }, tab.sessionId);
+      if (stagedId) {
+        this.cleanupStagedWhere((entry) => entry.tabId === tab.id && entry.backendNodeId === backendNodeId);
+        if (op.tabs.get(tab.id) !== tab) {
+          void client.send(DESKTOP_BROWSER_CLEANUP_FILES, { stagingId: stagedId }).catch(() => undefined);
+        } else {
+          const timer = setTimeout(() => { this.cleanupStagedEntry(stagedId!); }, REMOTE_STAGED_FILES_TTL_MS);
+          timer.unref?.();
+          this.stagedFiles.set(stagedId, { stagingId: stagedId, objectiveId: op.objectiveId, tabId: tab.id, spaceId: tab.spaceId, backendNodeId, timer });
+        }
+      }
+    } catch (error) {
+      if (stagedId) void client.send(DESKTOP_BROWSER_CLEANUP_FILES, { stagingId: stagedId }).catch(() => undefined);
+      throw error;
+    }
     const after = await client.send<{ result?: { value?: { count: number } } }>("Runtime.callFunctionOn", {
       objectId,
       returnByValue: true,

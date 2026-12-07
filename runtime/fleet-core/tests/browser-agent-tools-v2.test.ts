@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createBrowserToolSpecs } from "../features/browser/host/tools.js";
 import { BrowserPolicyError, BrowserService } from "../features/browser/host/service.js";
 import type { CdpEvent, CdpListener } from "../features/browser/host/cdp.js";
@@ -1162,6 +1162,150 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       expect(respClick?.params.y).toBe(338);
     } finally {
       await service.dispose();
+    }
+  });
+
+  it("rechecks control after awaiting ensureInputScale in both click and mouse when user takes control mid-resize", async () => {
+    let releaseMetrics: (() => void) | null = null;
+    let holdMetrics = false;
+    const desktop = createV3StubDesktop((method) => {
+      if (method === "Emulation.setDeviceMetricsOverride" && holdMetrics) {
+        return new Promise<Record<string, unknown>>((resolve) => {
+          releaseMetrics = () => resolve({});
+        });
+      }
+      return undefined;
+    });
+    desktop.viewSize = () => ({ width: 320, height: 640, scale: 2 });
+    const service = new BrowserService({
+      enabled: () => true,
+      availability: () => ({ available: true, reason: null, host: "manager" }),
+      log: () => {},
+      desktop: desktop as unknown as DesktopEngine,
+      defaultProfile: { read: () => null, write: () => {} },
+    });
+    const caller = { participantId: "p1", spaceId: "commodore:c1", ownerId: "op-1" };
+    try {
+      const tab = await service.createTab(OBJECTIVE, null, "agent", { caller, show: true });
+      const viewId = (desktop.cdpCalls.find((c) => c.method === "Target.attachToTarget")?.params.targetId as string) ?? "view-v3-1";
+      await service.setViewport(OBJECTIVE, { preset: "mobile", width: 375, height: 812 }, "agent", caller.spaceId);
+
+      // 1) click() while pending resize awaits Emulation.setDeviceMetricsOverride -> user takes control mid-await
+      holdMetrics = true;
+      desktop.emit({ method: "Fleet.viewResized", params: { width: 300, height: 600, scale: 2 }, sessionId: viewId });
+      desktop.cdpCalls.length = 0;
+      desktop.dispatchBatches.length = 0;
+      const pendingClick = service.click(OBJECTIVE, 100, 200, {}, tab.id);
+      await vi.waitFor(() => { expect(releaseMetrics).not.toBeNull(); });
+      service.setControl(OBJECTIVE, caller.spaceId, "take");
+      releaseMetrics!();
+      releaseMetrics = null;
+      await expect(pendingClick).rejects.toMatchObject({ code: "browser_user_in_control" });
+      expect(desktop.cdpCalls.filter((c) => c.method === "Input.dispatchMouseEvent")).toHaveLength(0);
+      expect(desktop.dispatchBatches).toHaveLength(0);
+
+      // 2) mouse() while pending resize awaits Emulation.setDeviceMetricsOverride -> user takes control mid-await
+      service.setControl(OBJECTIVE, caller.spaceId, "return");
+      desktop.emit({ method: "Fleet.viewResized", params: { width: 290, height: 580, scale: 2 }, sessionId: viewId });
+      desktop.cdpCalls.length = 0;
+      const pendingMouse = service.mouse(OBJECTIVE, { type: "wheel", x: 100, y: 200, deltaX: 0, deltaY: 120 }, tab.id);
+      await vi.waitFor(() => { expect(releaseMetrics).not.toBeNull(); });
+      service.setControl(OBJECTIVE, caller.spaceId, "take");
+      releaseMetrics!();
+      releaseMetrics = null;
+      await expect(pendingMouse).rejects.toMatchObject({ code: "browser_user_in_control" });
+      expect(desktop.cdpCalls.filter((c) => c.method === "Input.dispatchMouseEvent")).toHaveLength(0);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it("F1 WSL: stages validated upload files onto managing Desktop and cleans up on tab close or takeover", async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-upload-wsl-"));
+    const allowedDir = path.join(tmpRoot, "theater");
+    fs.mkdirSync(allowedDir, { recursive: true });
+    const allowedFile = path.join(allowedDir, "invoice.txt");
+    fs.writeFileSync(allowedFile, "wsl-file-bytes");
+
+    const stagedRequests: Array<{ viewId?: unknown; files?: Array<{ name: string; contentBase64: string }> }> = [];
+    const setFileInputCalls: string[][] = [];
+    const cleanedStagingIds: string[] = [];
+    let stageSeq = 0;
+    let holdStage = false;
+    let releaseStage: (() => void) | null = null;
+    const desktop = createV3StubDesktop((method, params) => {
+      if (method === "DOM.resolveNode") return { object: { objectId: "obj-file" } };
+      if (method === "Runtime.callFunctionOn") {
+        const fn = String(params.functionDeclaration ?? "");
+        if (fn.includes("isFileInput")) return { result: { value: { connected: true, isFileInput: true, multiple: true, disabled: false } } };
+        if (fn.includes("this.files ? this.files.length")) return { result: { value: { count: setFileInputCalls.at(-1)?.length ?? 0 } } };
+      }
+      if (method === "Fleet.stageRemoteFiles") {
+        const id = `stage-wsl-${++stageSeq}`;
+        stagedRequests.push(params as { viewId?: unknown; files?: Array<{ name: string; contentBase64: string }> });
+        const result = { stagingId: id, paths: [`C:\\Users\\dev\\AppData\\Local\\Temp\\${id}\\invoice.txt`] };
+        if (holdStage) {
+          return new Promise((resolve) => {
+            releaseStage = () => resolve(result);
+          });
+        }
+        return result;
+      }
+      if (method === "Fleet.cleanupRemoteFiles") {
+        cleanedStagingIds.push(String(params.stagingId));
+        return { cleaned: true };
+      }
+      if (method === "DOM.setFileInputFiles") {
+        setFileInputCalls.push((params.files as string[]) ?? []);
+        return {};
+      }
+      return undefined;
+    });
+    const service = new BrowserService({
+      enabled: () => true,
+      availability: () => ({
+        available: true,
+        reason: null,
+        host: "manager",
+        executionHost: { managed: true, connected: true, status: "connected", hostLabel: "win-host", platform: "win32", accessPath: "wsl" },
+      }),
+      log: () => {},
+      desktop: desktop as unknown as DesktopEngine,
+      defaultProfile: { read: () => null, write: () => {} },
+      allowedUploadRoots: () => [allowedDir],
+    });
+    const caller = { participantId: "p1", spaceId: "commodore:c1", ownerId: "op-1" };
+    try {
+      const tab = await service.createTab(OBJECTIVE, null, "agent", { caller });
+      (service as unknown as { objectiveRecords: Map<string, { tabs: Map<string, { refs: Map<string, number> }> }> })
+        .objectiveRecords.get(OBJECTIVE)!.tabs.get(tab.id)!.refs.set("ref_file", 606);
+
+      // 1) WSL managing Desktop receives base64 staged bytes and DOM.setFileInputFiles receives Windows staged path
+      const ok = await service.uploadFiles(OBJECTIVE, caller, "ref_file", [allowedFile], tab.id);
+      expect(ok.count).toBe(1);
+      expect(ok.files).toEqual(["invoice.txt"]);
+      expect(stagedRequests).toHaveLength(1);
+      expect(stagedRequests[0]!.files).toEqual([{ name: "invoice.txt", contentBase64: Buffer.from("wsl-file-bytes").toString("base64") }]);
+      expect(setFileInputCalls).toEqual([["C:\\Users\\dev\\AppData\\Local\\Temp\\stage-wsl-1\\invoice.txt"]]);
+
+      // 2) User taking control during staging aborts before DOM.setFileInputFiles and cleans up staged dir immediately
+      holdStage = true;
+      setFileInputCalls.length = 0;
+      const pendingUpload = service.uploadFiles(OBJECTIVE, caller, "ref_file", [allowedFile], tab.id);
+      await vi.waitFor(() => { expect(releaseStage).not.toBeNull(); });
+      service.setControl(OBJECTIVE, caller.spaceId, "take");
+      releaseStage!();
+      releaseStage = null;
+      await expect(pendingUpload).rejects.toMatchObject({ code: "browser_user_in_control" });
+      expect(setFileInputCalls).toHaveLength(0);
+      expect(cleanedStagingIds).toContain("stage-wsl-2");
+
+      // 3) Closing the tab cleans up the earlier successful staging
+      await service.closeTab(OBJECTIVE, tab.id);
+      expect(cleanedStagingIds).toContain("stage-wsl-1");
+    } finally {
+      await service.dispose();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
 });
