@@ -45,7 +45,7 @@ import {
 } from "../features/settings/client/global-settings-store.js";
 import type { TheWorldCoreDeps } from "../features/the-world/client/deps.js";
 import { PortalDockEntry } from "../features/the-world/client/surfaces/portal-dock-entry.js";
-import { exitTheWorld, getWorldStoreSnapshot } from "../features/the-world/client/world-store.js";
+import { exitTheWorld, getWorldStoreSnapshot, suspendTheWorld, unloadTheWorld } from "../features/the-world/client/world-store.js";
 import type { DesktopCompanionControls, ScreenSlots } from "../slots/index.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -2916,7 +2916,7 @@ describe("PortalDockEntry Desktop Companion hover entry chip", () => {
   let reactRoot: Root | null = null;
 
   beforeEach(() => {
-    exitTheWorld({ reducedMotion: true });
+    unloadTheWorld();
     host = document.createElement("div");
     document.body.appendChild(host);
   });
@@ -2929,7 +2929,7 @@ describe("PortalDockEntry Desktop Companion hover entry chip", () => {
         closing.unmount();
       });
     }
-    exitTheWorld({ reducedMotion: true });
+    unloadTheWorld();
     host.remove();
   });
 
@@ -3022,6 +3022,78 @@ describe("PortalDockEntry Desktop Companion hover entry chip", () => {
     });
     expect(host.querySelector(".the-world-portal-compact")).not.toBeNull();
     expect(host.querySelector("[data-companion-entry-chip]")).toBeNull();
+    expect(host.querySelector("[data-world-rest-btn]")).not.toBeNull();
+  });
+
+  it("distinguishes closed/open/suspended highlight states, coexists crescent Rest World with Companion chip, and unloads cleanly on click or Companion entry", () => {
+    const enter = vi.fn();
+    const deps = createPortalDeps({
+      isEnabled: () => true,
+      subscribeEnabled: () => () => undefined,
+      enter,
+    });
+
+    reactRoot = createRoot(host);
+    act(() => {
+      reactRoot?.render(<PortalDockEntry deps={deps} locale="ko" />);
+    });
+
+    // Closed state: no crescent rest button, neutral state attribute.
+    const portalBtn = () => host.querySelector<HTMLButtonElement>(".the-world-portal-btn")!;
+    expect(portalBtn().dataset.worldState).toBe("closed");
+    expect(host.querySelector("[data-world-rest-btn]")).toBeNull();
+
+    // Enter The World -> foreground open/diving highlight + sibling crescent Rest World button coexisting with Companion chip.
+    act(() => {
+      portalBtn().click();
+    });
+    expect(portalBtn().dataset.worldState).toBe("open");
+    expect(portalBtn().classList.contains("is-active")).toBe(true);
+    const restBtn = host.querySelector<HTMLButtonElement>("[data-world-rest-btn]");
+    const chipBtn = host.querySelector<HTMLButtonElement>("[data-companion-entry-chip]");
+    expect(restBtn).not.toBeNull();
+    expect(chipBtn).not.toBeNull();
+    expect(portalBtn().contains(restBtn)).toBe(false);
+    expect(restBtn?.textContent).toContain("월드 재우기");
+
+    // Suspend to background -> distinct suspended highlight while staying loaded & keeping crescent button.
+    act(() => {
+      suspendTheWorld();
+    });
+    expect(getWorldStoreSnapshot().lifecycle).toBe("suspended");
+    expect(portalBtn().dataset.worldState).toBe("suspended");
+    expect(portalBtn().classList.contains("is-suspended")).toBe(true);
+    expect(portalBtn().classList.contains("is-active")).toBe(false);
+    expect(host.querySelector("[data-world-rest-btn]")).not.toBeNull();
+
+    // Clicking portal while suspended resumes without unloading (resumeDive === true).
+    act(() => {
+      portalBtn().click();
+    });
+    expect(getWorldStoreSnapshot().lifecycle).toBe("diving");
+    expect(getWorldStoreSnapshot().resumeDive).toBe(true);
+
+    // Clicking crescent Rest World explicitly unloads to closed and removes highlight & button.
+    act(() => {
+      host.querySelector<HTMLButtonElement>("[data-world-rest-btn]")?.click();
+    });
+    expect(getWorldStoreSnapshot().lifecycle).toBe("closed");
+    expect(portalBtn().dataset.worldState).toBe("closed");
+    expect(host.querySelector("[data-world-rest-btn]")).toBeNull();
+
+    // Entering Desktop Companion while The World is loaded unloads The World first.
+    act(() => {
+      portalBtn().click();
+    });
+    expect(getWorldStoreSnapshot().lifecycle).not.toBe("closed");
+    act(() => {
+      host.querySelector<HTMLButtonElement>("[data-companion-entry-chip]")?.click();
+    });
+    expect(getWorldStoreSnapshot().lifecycle).toBe("closed");
+    expect(enter).toHaveBeenCalledTimes(1);
+
+    // Clean up for isolation
+    unloadTheWorld();
   });
 });
 

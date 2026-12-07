@@ -60,6 +60,7 @@ import { useConversationSubject } from "../conversation/conversation-slots.js";
 import { useConversationSurface } from "../conversation/conversation-surface-store.js";
 import { SidebarCommanderList } from "../commander-tab/commander-sidebar-list.js";
 import { openCommanderConversation } from "../commander-tab/commander-navigation.js";
+import { createSidebarContextNavigator } from "./sidebar-context-navigator.js";
 import { clusterHasPersonDecision } from "../../../objectives/shared/objective-clusters.js";
 import { useClusterIndex } from "../objective-clusters.js";
 import { ensureCommanderExpanded, noteCommanderNavigated, reselectCommander, useCommanderExpanded } from "./commander-expansion.js";
@@ -416,14 +417,7 @@ export function ObjectiveRecordsSideBar({
     onEscape: closeActiveContextMenu,
   });
 
-  // 활성 사령관을 한 번 더 골랐다 — 머리의 이름 쪽이든 아바타(표식) 쪽이든 같은 규칙이다. 대화 중심
-  // 화면에서는 그 사령관 대화가 이미 서 있을 때만 목록을 접는다 — 지휘관 대화를 보다가 머리를 누른 것은 사령관 대화로
-  // 돌아가는 이동이므로 펼침을 유지한다(접혀 있으면 펼친다).
-  const reselectActiveCommodore = (commodoreId: string) => {
-    if (registry.theWorld.isActive()) {
-      registry.theWorld.focusCommodore(commodoreId);
-      return;
-    }
+  const reselectCommodoreInConsole = (commodoreId: string) => {
     if (stageOverlayOpen) return;
     if (commodoreId !== owningCommodoreId) return;
     if (isCommodoreConversationActive() && !isCommodoreConversationOpen(commodoreId)) {
@@ -433,27 +427,43 @@ export function ObjectiveRecordsSideBar({
     reselectCommander(commodoreId);
   };
 
-  // 사령관 머리 — 그 사령관의 대화. 대화를 세울 수 없으면 첫 칸은 기여가 정한다(예: 자율 운영이 켜졌으면 사령관 기록). 아무도
-  // 정하지 않으면 사령관 기록 칸이다.
+  const sidebarNav = createSidebarContextNavigator({
+    theWorld: registry.theWorld,
+    openCommodoreInConsole: (commodoreId, returnFocus, wasOverlayOpen) => {
+      if (!wasOverlayOpen) reselectCommodoreInConsole(commodoreId);
+      setZoneCommodore(commodoreId);
+      selectBrowserSpaceForCommodore(commodoreId);
+      if (openCommodoreConversation(commodoreId)) return;
+      const landing = resolveTheaterInboxLanding(registry.theaterContributions, commodoreId);
+      if (landing) openTheaterInbox({ theaterId: commodoreId, ...landing, returnFocus });
+      else openTheaterInbox({ theaterId: commodoreId, sectionId: "commodore:commodore", pageId: "log", returnFocus });
+    },
+    reselectCommodoreInConsole,
+    syncCommodoreInWorld: (commodoreId) => {
+      setZoneCommodore(commodoreId);
+      selectBrowserSpaceForCommodore(commodoreId);
+      openCommodoreConversation(commodoreId);
+    },
+    openObjectiveInConsole: (commodoreId, objectiveId) => {
+      openCommanderConversation(commodoreId, objectiveId);
+      selectBrowserSpaceForCommodore(commodoreId);
+    },
+    openTaskforceInConsole: openTaskforce,
+    closeStageView,
+  });
+
+  // 활성 사령관을 한 번 더 골랐다 — 머리의 이름 쪽이든 아바타(표식) 쪽이든 현재 화면 컨텍스트 맵이 처리한다.
+  const reselectActiveCommodore = (commodoreId: string) => {
+    sidebarNav.reselectCommodore(commodoreId);
+  };
+
+  // 사령관 머리 — 현재 화면 컨텍스트("console" vs "world")에 따라 일반 콘솔 대화 또는 인월드 점프로 분배한다.
   const openTheaterHeaderInbox = (theater: SideBarHead, returnFocus: HTMLElement | null) => {
     setActiveContextMenu(null);
     const wasOverlayOpen = stageOverlayOpen;
     closeCommandBoard();
     closeStageView();
-    if (registry.theWorld.isActive()) {
-      setZoneCommodore(theater.id);
-      selectBrowserSpaceForCommodore(theater.id);
-      openCommodoreConversation(theater.id);
-      registry.theWorld.focusCommodore(theater.id);
-      return;
-    }
-    if (!wasOverlayOpen) reselectActiveCommodore(theater.id);
-    setZoneCommodore(theater.id);
-    selectBrowserSpaceForCommodore(theater.id);
-    if (openCommodoreConversation(theater.id)) return;
-    const landing = resolveTheaterInboxLanding(registry.theaterContributions, theater.id);
-    if (landing) openTheaterInbox({ theaterId: theater.id, ...landing, returnFocus });
-    else openTheaterInbox({ theaterId: theater.id, sectionId: "commodore:commodore", pageId: "log", returnFocus });
+    sidebarNav.openCommodore(theater.id, returnFocus, wasOverlayOpen);
   };
 
   // 통합 배치에서 집 행을 지금 문서(집)에서 여는 일 — 로컬 사령관 머리 열기와 같다.
@@ -530,7 +540,7 @@ export function ObjectiveRecordsSideBar({
         editingAlias={false} clampAlias={clampAlias} onStartAliasEdit={() => {}} onFinishAliasEdit={() => {}}
         showStatusLiveTick={false} liveOverride={taskforce.judging.length > 0} selectedOverride={!stageOverlayOpen && taskforce.id === selectedTaskforceId}
         dragging={frame.dragging} dropTarget={frame.dropTarget} dragOffsetY={frame.dragOffsetY}
-        accessory={frame.accessory} onOpenInbox={() => { closeStageView(); if (registry.theWorld.isActive()) { registry.theWorld.openTaskforce(taskforce.id); return; } openTaskforce(taskforce.id); }} onContextMenu={frame.onMenu} menuTarget={frame.menuTarget} onPointerDragStart={frame.onPointerDragStart}
+        accessory={frame.accessory} onOpenInbox={() => sidebarNav.openTaskforce(taskforce.id)} onContextMenu={frame.onMenu} menuTarget={frame.menuTarget} onPointerDragStart={frame.onPointerDragStart}
         avatarOverride={<span className="side-bar-theater-anchor is-avatar" aria-hidden="true"><TaskforceStack members={taskforce.members} judging={taskforce.judging} /></span>} />;
       const theater = standingTheaterFor(row);
       return <TheaterSectionHeader theater={theater} active={!stageOverlayOpen && theater.id === owningCommodoreId} selectedOverride={!stageOverlayOpen && theater.id === owningCommodoreId}
@@ -587,7 +597,7 @@ export function ObjectiveRecordsSideBar({
     if (pendingJump.commanderId !== null && !objectiveRecordsHydrated) return;
     const consumed = consumePendingServerJump(activeServerStore.id);
     if (!consumed) return;
-    if (registry.theWorld.isActive()) registry.theWorld.close();
+    registry.theWorld.unload();
     if (commandBoardOpen) closeCommandBoard();
     if (stageViewOpen) closeStageView();
     if (consumed.commanderId !== null) {
@@ -640,14 +650,7 @@ export function ObjectiveRecordsSideBar({
             aria-pressed={commandBoardOpen}
             aria-label={t("commandBoard.sidebarTooltip", { fresh: commandBoardCounts.fresh, review: commandBoardCounts.review, shortcut: commandBoardShortcut })}
             title={t("commandBoard.sidebarTooltip", { fresh: commandBoardCounts.fresh, review: commandBoardCounts.review, shortcut: commandBoardShortcut })}
-            onClick={() => {
-              if (registry.theWorld.isActive()) {
-                registry.theWorld.close();
-                openCommandBoard();
-                return;
-              }
-              toggleCommandBoard();
-            }}
+            onClick={() => sidebarNav.openConsoleSurface(openCommandBoard, toggleCommandBoard)}
           >
             <CommandBoardGlyph size={16} />
             {commandBoardCounts.review > 0 || commandBoardCounts.overdue > 0 ? <span className="side-bar-command-board-dot" aria-hidden="true" /> : null}
@@ -659,14 +662,7 @@ export function ObjectiveRecordsSideBar({
             className={`side-bar-command-board-row${commandBoardOpen ? " is-active" : ""}`}
             aria-pressed={commandBoardOpen}
             title={t("commandBoard.sidebarTooltip", { fresh: commandBoardCounts.fresh, review: commandBoardCounts.review, shortcut: commandBoardShortcut })}
-            onClick={() => {
-              if (registry.theWorld.isActive()) {
-                registry.theWorld.close();
-                openCommandBoard();
-                return;
-              }
-              toggleCommandBoard();
-            }}
+            onClick={() => sidebarNav.openConsoleSurface(openCommandBoard, toggleCommandBoard)}
           >
             <span className="side-bar-command-board-icon" aria-hidden="true"><CommandBoardGlyph size={15} /></span>
             <span className="side-bar-command-board-label">{t("commandBoard.title")}</span>
@@ -715,7 +711,7 @@ export function ObjectiveRecordsSideBar({
                 dropAfter={theaterDropAfter}
                 menuTarget={activeContextMenu?.theaterId === face.id}
                 clampAlias={clampAlias}
-                onOpen={() => { closeStageView(); if (registry.theWorld.isActive()) { registry.theWorld.openTaskforce(face.id); return; } openTaskforce(face.id); }}
+                onOpen={() => sidebarNav.openTaskforce(face.id)}
                 onMenu={(anchor, returnFocus, atCursor, focusFirst) => openTheaterMenu(face.id, anchor, returnFocus, atCursor, focusFirst)}
                 onPointerDragStart={beginTheaterPointerDrag}
               />

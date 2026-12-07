@@ -14,7 +14,7 @@ import { ReconnectButton } from "../chrome/components/reconnect-button.js";
 import { Toast, ToastHost } from "../chrome/components/toast.js";
 import { UpdateCurtain } from "../../../../features/updates/client/update-curtain.js";
 import { appendPendingUndo, archiveUndo, deletionUndo, latestPendingUndo, undoCountdownSeconds, type PendingUndo } from "../integration/deletion-undo.js";
-import { openConsoleArchive } from "../../../../features/settings/client/settings-door.js";
+import { openConsoleArchive, useSettingsModal } from "../../../../features/settings/client/settings-door.js";
 import { openCommandBoard, toggleCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { isCommandBoardEnabled } from "../../../../features/workspace/client/command-board/command-board-experiment.js";
 import type { ArchiveOutcome } from "../integration/objective-actions.js";
@@ -767,6 +767,12 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
     registry.theWorld.isActive,
     registry.theWorld.isActive,
   );
+  const settingsModalOpen = useSettingsModal().open;
+  useEffect(() => {
+    if (settingsModalOpen) {
+      registry.theWorld.suspend?.();
+    }
+  }, [registry.theWorld, settingsModalOpen]);
 
   return (
     <ComputerScreenShareProvider managed={managed} connectionId={connectionId}>

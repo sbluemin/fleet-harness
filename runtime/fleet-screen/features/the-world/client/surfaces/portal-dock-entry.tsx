@@ -1,9 +1,19 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import { useCallback, useSyncExternalStore } from "react";
+import { PopupPortal } from "@fleet-console/ui/popup-layer";
+import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 
+import type { WorldLifecycleState } from "../../shared/world-types.js";
 import type { TheWorldCoreDeps } from "../deps.js";
 import { getPortalT } from "../portal-i18n.js";
-import { enterTheWorld, exitTheWorld, getWorldStoreSnapshot, subscribeWorldStore } from "../world-store.js";
+import {
+  enterTheWorld,
+  getWorldStoreSnapshot,
+  isWorldForegroundLifecycle,
+  isWorldLoadedLifecycle,
+  subscribeWorldStore,
+  suspendTheWorld,
+  unloadTheWorld,
+} from "../world-store.js";
 
 /**
  * 사이드바 「목표」 글리프(`CommandBoardGlyph`, 16×16 · strokeWidth 1.4)와 톤·선 굵기를 맞춘 단색 20면체(D20) 로우폴리 글리프.
@@ -32,6 +42,25 @@ export function TheWorldGlyph({ size, strokeWidth = 1.4 }: { readonly size?: num
   );
 }
 
+/** 더 월드 명시적 종료(「월드 재우기」) 초승달 글리프. */
+function CrescentMoonGlyph({ size = 13 }: { readonly size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.45}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M13.2 9.6A5.6 5.6 0 0 1 6.4 2.8a5.8 5.8 0 1 0 6.8 6.8Z" />
+    </svg>
+  );
+}
+
 function DesktopCompanionGlyph() {
   return (
     <svg
@@ -51,8 +80,8 @@ function DesktopCompanionGlyph() {
   );
 }
 
-function readWorldOpen(): boolean {
-  return getWorldStoreSnapshot().lifecycle !== "closed";
+function readWorldLifecycle(): WorldLifecycleState {
+  return getWorldStoreSnapshot().lifecycle;
 }
 
 /**
@@ -135,7 +164,11 @@ function PortalDockEntryContent({
   readonly locale?: ConsoleLocale | undefined;
 }) {
   const hasAttention = useHasWorldAttention(deps);
-  const worldOpen = useSyncExternalStore(subscribeWorldStore, readWorldOpen, readWorldOpen);
+  const lifecycle = useSyncExternalStore(subscribeWorldStore, readWorldLifecycle, readWorldLifecycle);
+  const worldLoaded = isWorldLoadedLifecycle(lifecycle);
+  const worldForeground = isWorldForegroundLifecycle(lifecycle);
+  const worldSuspended = lifecycle === "suspended";
+  const worldStateAttr = worldForeground ? "open" : worldSuspended ? "suspended" : "closed";
   const companionPort = deps.desktopCompanion ?? null;
   const subscribeCompanion = useCallback(
     (listener: () => void) => (companionPort ? companionPort.subscribeEnabled(listener) : () => undefined),
@@ -146,44 +179,98 @@ function PortalDockEntryContent({
     [companionPort],
   );
   const companionEnabled = useSyncExternalStore(subscribeCompanion, readCompanionEnabled, readCompanionEnabled);
+  const compactRestTriggerRef = useRef<HTMLButtonElement>(null);
+  const [compactRestTip, setCompactRestTip] = useState<DOMRect | null>(null);
   const t = getPortalT(locale ?? deps.commodore.language());
 
   const handleToggle = () => {
-    if (worldOpen) {
-      exitTheWorld({ reducedMotion: deps.isReducedMotion() });
+    if (worldForeground) {
+      suspendTheWorld();
       return;
     }
     deps.closeCommandBoard?.();
     enterTheWorld({
       reducedMotion: deps.isReducedMotion(),
-      initialActorId: resolveInitialActorId(deps),
+      initialActorId: worldSuspended ? null : resolveInitialActorId(deps),
     });
   };
 
-  const portalTitle = worldOpen ? t("portal.exitTitle") : t("portal.title");
-  const portalAria = worldOpen ? t("portal.exitAria") : t("portal.aria");
+  const handleRestWorld = () => {
+    setCompactRestTip(null);
+    unloadTheWorld();
+  };
+
+  const portalTitle = worldForeground
+    ? t("portal.exitTitle")
+    : worldSuspended
+      ? t("portal.resumeTitle")
+      : t("portal.title");
+  const portalAria = worldForeground
+    ? t("portal.exitAria")
+    : worldSuspended
+      ? t("portal.resumeAria")
+      : t("portal.aria");
 
   if (compact) {
+    const showCompactRestTip = () => {
+      setCompactRestTip(compactRestTriggerRef.current?.getBoundingClientRect() ?? null);
+    };
     return (
-      <button
-        type="button"
-        className={`the-world-portal-compact${worldOpen ? " is-active" : ""}`}
-        aria-pressed={worldOpen}
-        title={portalTitle}
-        aria-label={portalAria}
-        onClick={handleToggle}
-      >
-        <TheWorldGlyph size={16} />
-        {hasAttention ? <span className="the-world-portal-dot" aria-hidden="true" /> : null}
-      </button>
+      <div className="the-world-portal-compact-wrap" data-world-state={worldStateAttr}>
+        <button
+          type="button"
+          className={`the-world-portal-compact${worldForeground ? " is-active" : ""}${worldSuspended ? " is-loaded is-suspended" : ""}`}
+          data-world-state={worldStateAttr}
+          aria-pressed={worldForeground}
+          title={portalTitle}
+          aria-label={portalAria}
+          onClick={handleToggle}
+        >
+          <TheWorldGlyph size={16} />
+          {worldLoaded ? <span className={`the-world-portal-compact-live${worldSuspended ? " is-suspended" : ""}`} aria-hidden="true" /> : null}
+          {hasAttention ? <span className="the-world-portal-dot" aria-hidden="true" /> : null}
+        </button>
+        {worldLoaded ? (
+          <>
+            <button
+              ref={compactRestTriggerRef}
+              type="button"
+              className="the-world-rest-compact"
+              data-world-rest-btn=""
+              title={t("portal.restTitle")}
+              aria-label={t("portal.restAria")}
+              onClick={handleRestWorld}
+              onPointerEnter={showCompactRestTip}
+              onPointerLeave={() => setCompactRestTip(null)}
+              onFocus={showCompactRestTip}
+              onBlur={() => setCompactRestTip(null)}
+            >
+              <CrescentMoonGlyph size={12} />
+            </button>
+            <PopupPortal open={Boolean(compactRestTip)} mode="passive">
+              {compactRestTip ? (
+                <span
+                  className="the-world-rest-compact-tip"
+                  role="tooltip"
+                  style={{ left: compactRestTip.right + 10, top: compactRestTip.top + compactRestTip.height / 2 }}
+                >
+                  {t("portal.restLabel")}
+                </span>
+              ) : null}
+            </PopupPortal>
+          </>
+        ) : null}
+      </div>
     );
   }
 
+  const showCompanion = companionEnabled && companionPort !== null;
   const portalButton = (
     <button
       type="button"
-      className={`the-world-portal-btn${worldOpen ? " is-active" : ""}`}
-      aria-pressed={worldOpen}
+      className={`the-world-portal-btn${worldForeground ? " is-active" : ""}${worldSuspended ? " is-loaded is-suspended" : ""}`}
+      data-world-state={worldStateAttr}
+      aria-pressed={worldForeground}
       title={portalTitle}
       aria-label={portalAria}
       onClick={handleToggle}
@@ -196,24 +283,51 @@ function PortalDockEntryContent({
     </button>
   );
 
-  if (!companionEnabled || !companionPort) {
+  if (!showCompanion && !worldLoaded) {
     return portalButton;
   }
 
   return (
-    <div className="the-world-portal-line has-companion-chip">
+    <div
+      className={`the-world-portal-line${showCompanion ? " has-companion-chip" : ""}${worldLoaded ? " has-rest-action" : ""}`}
+      data-world-state={worldStateAttr}
+    >
       {portalButton}
-      <button
-        type="button"
-        className="the-world-companion-chip"
-        data-companion-entry-chip=""
-        title={t("portal.companionTitle")}
-        aria-label={t("portal.companionAria")}
-        onClick={() => companionPort.enter()}
-      >
-        <DesktopCompanionGlyph />
-        <span className="the-world-companion-chip-label">{t("portal.companionLabel")}</span>
-      </button>
+      <div className="the-world-portal-actions">
+        {showCompanion ? (
+          <button
+            type="button"
+            className="the-world-companion-chip"
+            data-companion-entry-chip=""
+            title={t("portal.companionTitle")}
+            aria-label={t("portal.companionAria")}
+            onClick={() => {
+              unloadTheWorld();
+              companionPort.enter();
+            }}
+          >
+            <DesktopCompanionGlyph />
+            <span className="the-world-companion-chip-label">{t("portal.companionLabel")}</span>
+          </button>
+        ) : null}
+        {worldLoaded ? (
+          <button
+            type="button"
+            className="the-world-rest-btn"
+            data-world-rest-btn=""
+            title={t("portal.restTitle")}
+            aria-label={t("portal.restAria")}
+            onClick={handleRestWorld}
+          >
+            <span className="the-world-rest-icon" aria-hidden="true">
+              <CrescentMoonGlyph size={13} />
+            </span>
+            <span className="the-world-rest-label-wrap">
+              <span className="the-world-rest-label">{t("portal.restLabel")}</span>
+            </span>
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 }

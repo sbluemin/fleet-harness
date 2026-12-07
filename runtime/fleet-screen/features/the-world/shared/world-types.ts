@@ -45,7 +45,9 @@ export type {
  * 통신해, 콘솔 채팅 리렌더와 60fps 3D 게임 루프가 서로 결합되지 않게 한다.
  */
 
-export type WorldLifecycleState = "closed" | "diving" | "open" | "escaping";
+export type WorldLifecycleState = "closed" | "diving" | "open" | "suspended" | "escaping";
+
+export type WorldForegroundContext = "console" | "world";
 
 export type WorldTimeMode = "realtime" | "day" | "sunset" | "night" | "cycle";
 

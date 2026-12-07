@@ -30,12 +30,26 @@
   transition:
     background var(--duration-fast) var(--ease-soft),
     color var(--duration-fast) var(--ease-soft),
+    box-shadow var(--duration-fast) var(--ease-soft),
     padding-right var(--duration-base) var(--ease-spring);
+}
+
+.the-world-portal-line.has-rest-action > .the-world-portal-btn {
+  padding-right: 32px;
 }
 
 .the-world-portal-line.has-companion-chip:hover > .the-world-portal-btn,
 .the-world-portal-line.has-companion-chip:focus-within > .the-world-portal-btn {
-  padding-right: 78px;
+  padding-right: 84px;
+}
+
+.the-world-portal-line.has-companion-chip.has-rest-action:hover > .the-world-portal-btn,
+.the-world-portal-line.has-companion-chip.has-rest-action:focus-within > .the-world-portal-btn {
+  padding-right: 112px;
+}
+
+.the-world-portal-line.has-rest-action:has(.the-world-rest-btn:hover, .the-world-rest-btn:focus-visible) > .the-world-portal-btn {
+  padding-right: 98px;
 }
 
 .the-world-portal-line:hover > .the-world-portal-btn,
@@ -44,16 +58,27 @@
   color: var(--text-primary);
 }
 
-/* 「더 월드」 행 끝의 데스크톱 컴패니언 진입 칩 — 무테 미니멀(border 없음, 평소 투명·숨김 → hover/focus-within 슬라이드+페이드). */
-.the-world-companion-chip {
+/* 「더 월드」 행 우측 보조 액션 묶음(컴패니언 칩 · 초승달 「월드 재우기」 버튼) — 겹침 없이 한 줄에서 공존한다. */
+.the-world-portal-actions {
   position: absolute;
   top: 50%;
-  right: 6px;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+/* 「더 월드」 행 끝의 데스크톱 컴패니언 진입 칩 — 무테 미니멀(border 없음, 평소 투명·숨김 → hover/focus-within 슬라이드+페이드). */
+.the-world-companion-chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   height: 22px;
-  padding: 0 6px;
+  max-width: 0;
+  padding: 0;
+  overflow: hidden;
   border: 0;
   border-radius: var(--radius-pill);
   background: transparent;
@@ -66,10 +91,12 @@
   cursor: pointer;
   opacity: 0;
   pointer-events: none;
-  transform: translate(4px, -50%);
+  transform: translateX(4px);
   transition:
-    opacity var(--duration-fast) var(--ease-spring) 80ms,
-    transform var(--duration-base) var(--ease-spring) 80ms,
+    opacity var(--duration-fast) var(--ease-spring) 60ms,
+    transform var(--duration-base) var(--ease-spring) 60ms,
+    max-width var(--duration-base) var(--ease-spring) 60ms,
+    padding var(--duration-base) var(--ease-spring) 60ms,
     background var(--duration-fast) var(--ease-soft),
     color var(--duration-fast) var(--ease-soft);
 }
@@ -83,9 +110,21 @@
 .the-world-portal-line:hover .the-world-companion-chip,
 .the-world-portal-line:focus-within .the-world-companion-chip {
   opacity: 1;
+  max-width: 96px;
+  padding: 0 6px;
   pointer-events: auto;
   color: var(--text-secondary);
-  transform: translate(0, -50%);
+  transform: translateX(0);
+}
+
+/* 초승달 「월드 재우기」가 펼쳐질 때 컴패니언 칩이 자리를 부드럽게 양보해 좁은 사이드바에서도 겹침을 막는다. */
+.the-world-portal-actions:has(.the-world-rest-btn:hover, .the-world-rest-btn:focus-visible) .the-world-companion-chip {
+  opacity: 0;
+  max-width: 0;
+  padding: 0;
+  pointer-events: none;
+  transform: translateX(4px);
+  transition-delay: 0ms;
 }
 
 .the-world-companion-chip:hover {
@@ -95,27 +134,105 @@
 
 .the-world-companion-chip:focus-visible {
   opacity: 1;
+  max-width: 96px;
+  padding: 0 6px;
   pointer-events: auto;
-  transform: translate(0, -50%);
+  transform: translateX(0);
   transition-delay: 0ms;
   outline: none;
   box-shadow: var(--focus-face);
   color: var(--text-primary);
 }
 
+/* 「더 월드」 명시적 종료(초승달 글리프 + hover/focus 시 「월드 재우기」 문구 부드러운 노출). */
+.the-world-rest-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  min-width: 22px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  line-height: 1;
+  cursor: pointer;
+  pointer-events: auto;
+  transition:
+    padding var(--duration-base) var(--ease-spring),
+    background var(--duration-fast) var(--ease-soft),
+    color var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-rest-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+
+.the-world-rest-label-wrap {
+  display: grid;
+  grid-template-columns: 0fr;
+  opacity: 0;
+  margin-left: 0;
+  transition:
+    grid-template-columns var(--duration-base) var(--ease-spring),
+    opacity var(--duration-fast) var(--ease-soft),
+    margin-left var(--duration-base) var(--ease-spring);
+}
+
+.the-world-rest-label {
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  line-height: 1;
+}
+
+.the-world-rest-btn:hover,
+.the-world-rest-btn:focus-visible {
+  padding: 0 8px 0 6px;
+  background: var(--wash-selected);
+  color: var(--text-primary);
+}
+
+.the-world-rest-btn:hover .the-world-rest-label-wrap,
+.the-world-rest-btn:focus-visible .the-world-rest-label-wrap {
+  grid-template-columns: 1fr;
+  opacity: 1;
+  margin-left: 4px;
+}
+
+.the-world-rest-btn:focus-visible,
+.the-world-rest-compact:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
 @media (hover: none) {
   .the-world-portal-line.has-companion-chip > .the-world-portal-btn {
-    padding-right: 78px;
+    padding-right: 84px;
+  }
+  .the-world-portal-line.has-companion-chip.has-rest-action > .the-world-portal-btn {
+    padding-right: 112px;
   }
   .the-world-companion-chip {
     opacity: 1;
+    max-width: 96px;
+    padding: 0 6px;
     pointer-events: auto;
-    transform: translate(0, -50%);
+    transform: translateX(0);
   }
 }
 
 @media (forced-colors: active) {
-  .the-world-companion-chip:focus-visible {
+  .the-world-companion-chip:focus-visible,
+  .the-world-rest-btn:focus-visible,
+  .the-world-rest-compact:focus-visible {
     outline: 2px solid CanvasText;
     outline-offset: 2px;
   }
@@ -123,15 +240,41 @@
 
 @media (prefers-reduced-motion: reduce) {
   .the-world-portal-btn,
-  .the-world-companion-chip {
+  .the-world-companion-chip,
+  .the-world-rest-btn,
+  .the-world-rest-label-wrap,
+  .the-world-rest-compact,
+  .the-world-rest-compact-tip {
     transition: none;
   }
 }
 
+/* 백그라운드 상주(suspended): 깨어 있는 상태를 은은한 신호 워시로 구분한다. */
+.the-world-portal-btn.is-suspended {
+  background: color-mix(in oklch, var(--aurora) 11%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--aurora) 24%, transparent);
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+
+.the-world-portal-line:hover > .the-world-portal-btn.is-suspended,
+.the-world-portal-btn.is-suspended:hover {
+  background: color-mix(in oklch, var(--aurora) 16%, var(--wash-hover));
+  color: var(--text-primary);
+}
+
+/* 현재 포그라운드 표시 중(open): 선택 면과 신호 강조를 결합해 백그라운드 상주와 명확히 구분한다. */
 .the-world-portal-btn.is-active {
-  background: var(--surface-row-selected);
+  background: color-mix(in oklch, var(--aurora) 16%, var(--surface-row-selected));
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--aurora) 42%, transparent);
   color: var(--text-primary);
   font-weight: var(--weight-bold);
+}
+
+.the-world-portal-line:hover > .the-world-portal-btn.is-active,
+.the-world-portal-btn.is-active:hover {
+  background: color-mix(in oklch, var(--aurora) 20%, var(--surface-row-selected));
+  color: var(--text-primary);
 }
 
 .the-world-portal-btn:focus-visible,
@@ -149,6 +292,11 @@
   color: var(--text-primary);
 }
 
+.the-world-portal-btn.is-active .the-world-portal-icon,
+.the-world-portal-btn.is-suspended .the-world-portal-icon {
+  color: var(--aurora-ink);
+}
+
 .the-world-portal-label {
   flex: 1;
   min-width: 0;
@@ -163,6 +311,13 @@
   height: 6px;
   border-radius: var(--radius-pill);
   background: var(--warn);
+}
+
+.the-world-portal-compact-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
 }
 
 .the-world-portal-compact {
@@ -184,10 +339,71 @@
   color: var(--text-primary);
 }
 
+.the-world-portal-compact.is-suspended {
+  background: color-mix(in oklch, var(--aurora) 12%, var(--control-rest));
+  border-color: color-mix(in oklch, var(--aurora) 34%, var(--hairline));
+  color: var(--aurora-ink);
+}
+
 .the-world-portal-compact.is-active {
-  background: var(--surface-row-selected);
+  background: color-mix(in oklch, var(--aurora) 18%, var(--surface-row-selected));
+  border-color: color-mix(in oklch, var(--aurora) 52%, var(--hairline-strong));
+  color: var(--aurora-ink);
+}
+
+.the-world-portal-compact-live {
+  position: absolute;
+  bottom: 4px;
+  right: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: var(--aurora);
+}
+
+.the-world-portal-compact-live.is-suspended {
+  opacity: 0.65;
+}
+
+.the-world-rest-compact {
+  display: inline-grid;
+  place-items: center;
+  width: 38px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--control-rest);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition:
+    background var(--duration-fast) var(--ease-soft),
+    border-color var(--duration-fast) var(--ease-soft),
+    color var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-rest-compact:hover,
+.the-world-rest-compact:focus-visible {
+  background: var(--wash-hover);
   border-color: var(--hairline-strong);
   color: var(--text-primary);
+}
+
+.the-world-rest-compact-tip {
+  position: fixed;
+  transform: translateY(-50%);
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--popover-face);
+  border: 1px solid var(--popover-rim);
+  box-shadow: var(--popover-shadow);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  line-height: 1.2;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .the-world-portal-dot {

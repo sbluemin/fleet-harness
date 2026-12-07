@@ -23,6 +23,7 @@ import type {
   WorldCameraMode,
   WorldChoreographyCommand,
   WorldChoreographyKind,
+  WorldForegroundContext,
   WorldGraphicsQuality,
   WorldInteractionMode,
   WorldLifecycleState,
@@ -86,8 +87,21 @@ export interface WorldOperationFlag extends WorldOperationFlagDeployInput {
 export const THE_WORLD_RETAIN_KEY = "the-world:state";
 
 const DIVE_DURATION_MS = 1_120;
+const RESUME_DIVE_DURATION_MS = 380;
 const ESCAPE_DURATION_MS = 820;
 const REDUCED_TRANSITION_MS = 180;
+
+export function isWorldLoadedLifecycle(lifecycle: WorldLifecycleState): boolean {
+  return lifecycle !== "closed";
+}
+
+export function isWorldForegroundLifecycle(lifecycle: WorldLifecycleState): boolean {
+  return lifecycle === "diving" || lifecycle === "open" || lifecycle === "escaping";
+}
+
+export function resolveWorldForegroundContext(lifecycle: WorldLifecycleState): WorldForegroundContext {
+  return isWorldForegroundLifecycle(lifecycle) ? "world" : "console";
+}
 // 기기 선호 8키 (`storage.device`)
 const SOUND_MUTED_STORAGE_KEY = "fleet.theWorld.soundMuted.v1";
 const BGM_ENABLED_STORAGE_KEY = "fleet.theWorld.bgmEnabled.v1";
@@ -845,6 +859,8 @@ export interface WorldCinemaStopItem {
 
 export interface WorldStoreSnapshot {
   readonly lifecycle: WorldLifecycleState;
+  /** 백그라운드 절전 상주(`suspended`)에서 재진입 중일 때 짧은 진입 애니메이션을 구동한다. */
+  readonly resumeDive: boolean;
   readonly selectedActorId: string | null;
   readonly nearActorId: string | null;
   readonly interactionMode: WorldInteractionMode;
@@ -1015,6 +1031,7 @@ function createInitialWorldState(server: ServerStore | null, prefs: DeviceWorldP
   const serverStore = readServerStorage(server);
   return {
     lifecycle: "closed",
+    resumeDive: false,
     selectedActorId: null,
     nearActorId: null,
     interactionMode: "closed",
@@ -1166,6 +1183,7 @@ function syncDevicePrefsIntoBucket(bucket: WorldBucket): void {
 }
 
 const activeListeners = new Set<() => void>();
+const retainedServerBuckets = new WeakMap<ServerStore, WorldBucket>();
 let unboundBucket: WorldBucket | null = null;
 let lastNotifiedServer: ServerStore | null | undefined = undefined;
 let consoleWatcherInstalled = false;
@@ -1195,9 +1213,17 @@ function resolveBucket(target?: ServerStore | null): { readonly bucket: WorldBuc
   }
   const bucket = server.retain(
     THE_WORLD_RETAIN_KEY,
-    () => createWorldBucket(server),
-    disposeWorldBucket,
+    () => {
+      const created = createWorldBucket(server);
+      retainedServerBuckets.set(server, created);
+      return created;
+    },
+    (disposing) => {
+      retainedServerBuckets.delete(server);
+      disposeWorldBucket(disposing);
+    },
   );
+  retainedServerBuckets.set(server, bucket);
   syncDevicePrefsIntoBucket(bucket);
   return { bucket, server };
 }
@@ -1220,7 +1246,21 @@ function emitBucket(bucket: WorldBucket, server: ServerStore | null): void {
 
 /** 활성 서버 전환 시 더 월드 구독자를 깨워 새 서버의 보존 상태와 현재 기기 선호를 즉시 읽게 한다. */
 export function notifyWorldStoreActiveServerChanged(): void {
-  lastNotifiedServer = getActiveServer();
+  const previousServer = lastNotifiedServer;
+  const nextServer = getActiveServer();
+  if (previousServer && previousServer !== nextServer) {
+    const prevBucket = retainedServerBuckets.get(previousServer);
+    if (prevBucket && !prevBucket.disposed && prevBucket.state.lifecycle === "suspended") {
+      clearBucketTransitionTimer(prevBucket);
+      prevBucket.state = {
+        ...prevBucket.state,
+        ...CLOSED_HUD_POPOVERS,
+        lifecycle: "closed",
+        resumeDive: false,
+      };
+    }
+  }
+  lastNotifiedServer = nextServer;
   resolveBucket();
   for (const listener of [...activeListeners]) listener();
 }
@@ -1276,7 +1316,9 @@ function useWorldSelector<T>(select: (snap: WorldStoreSnapshot) => T): T {
 }
 
 const selectSnapshot = (snap: WorldStoreSnapshot): WorldStoreSnapshot => snap;
-const selectWorldActive = (snap: WorldStoreSnapshot): boolean => snap.lifecycle !== "closed";
+const selectWorldLifecycle = (snap: WorldStoreSnapshot): WorldLifecycleState => snap.lifecycle;
+const selectWorldLoaded = (snap: WorldStoreSnapshot): boolean => isWorldLoadedLifecycle(snap.lifecycle);
+const selectWorldForeground = (snap: WorldStoreSnapshot): boolean => isWorldForegroundLifecycle(snap.lifecycle);
 const selectVillageBiomes = (snap: WorldStoreSnapshot): Readonly<Record<string, WorldVillageBiome>> => snap.villageBiomes;
 const selectVillageLandmarks = (snap: WorldStoreSnapshot): Readonly<Record<string, WorldVillageLandmark>> => snap.villageLandmarks;
 const selectVillageEmblems = (snap: WorldStoreSnapshot): Readonly<Record<string, WorldVillageEmblem>> => snap.villageEmblems;
@@ -1293,8 +1335,20 @@ export function useWorldStore(): WorldStoreSnapshot {
   return useWorldSelector(selectSnapshot);
 }
 
+export function useWorldLifecycle(): WorldLifecycleState {
+  return useWorldSelector(selectWorldLifecycle);
+}
+
+export function useWorldLoaded(): boolean {
+  return useWorldSelector(selectWorldLoaded);
+}
+
+export function useWorldForeground(): boolean {
+  return useWorldSelector(selectWorldForeground);
+}
+
 export function useWorldActive(): boolean {
-  return useWorldSelector(selectWorldActive);
+  return useWorldSelector(selectWorldForeground);
 }
 
 export function useWorldServerKey(): string {
@@ -1692,75 +1746,123 @@ export function enterTheWorld(options?: { readonly reducedMotion?: boolean; read
   const { bucket, server } = resolveBucket();
   if (bucket.disposed || bucket.state.lifecycle === "open" || bucket.state.lifecycle === "diving") return;
   clearBucketTransitionTimer(bucket);
-  const duration = options?.reducedMotion ? REDUCED_TRANSITION_MS : DIVE_DURATION_MS;
-  bucket.state = {
-    ...bucket.state,
-    lifecycle: "diving",
-    interactionMode: "closed",
-    selectedActorId: null,
-    selectedDistrictId: null,
-    hoveredDistrictId: null,
-    sharedTheaterArcId: null,
-    districtContextMenu: null,
-    companionActorIds: [],
-    emoteWheelOpen: false,
-    skyQuickMenu: null,
-    photoSnapshotPreview: null,
-    pendingChatMention: null,
-    ...CLOSED_HUD_POPOVERS,
-    currentZone: null,
-    questBoardOpen: false,
-    questBoardInitialTab: null,
-    questBoardInitialCommodoreId: null,
-    questBoardInitialSection: null,
-    questBoardInitialCampaignId: null,
-    campaignComposerOpen: false,
-    campaignComposerSeed: null,
-    campaignComposerDraftId: null,
-    warRoomOpen: false,
-    admiralCustomizerOpen: false,
-    admiralCustomizerTab: "self",
-    admiralCustomizerFocusCommodoreId: null,
-    gazetteOpen: false,
-    stampBookOpen: false,
-    mailboxOpen: false,
-    roundtableOpen: false,
-    ...ROUNDTABLE_MEETING_RESET,
-    ...STANDUP_RESET,
-    focusTimerOpen: false,
-    ...CINEMA_RESET,
-    chatActive: false,
-    photoMode: false,
-    photoFov: DEFAULT_PHOTO_FOV,
-    sittingAtCampfire: false,
-    overviewMode: false,
-    fishingPhase: "idle",
-    lastFishCatch: null,
-  };
+  const resumingFromSuspend = bucket.state.lifecycle === "suspended";
+  const duration = options?.reducedMotion
+    ? REDUCED_TRANSITION_MS
+    : resumingFromSuspend
+      ? RESUME_DIVE_DURATION_MS
+      : DIVE_DURATION_MS;
+  if (resumingFromSuspend) {
+    // 백그라운드 상주 복귀: 3D 씬·카메라·월드 상태를 보존한 채 짧은 진입 애니메이션만 재생한다.
+    bucket.state = {
+      ...bucket.state,
+      ...CLOSED_HUD_POPOVERS,
+      lifecycle: "diving",
+      resumeDive: true,
+      emoteWheelOpen: false,
+      skyQuickMenu: null,
+      districtContextMenu: null,
+    };
+  } else {
+    bucket.state = {
+      ...bucket.state,
+      lifecycle: "diving",
+      resumeDive: false,
+      interactionMode: "closed",
+      selectedActorId: null,
+      selectedDistrictId: null,
+      hoveredDistrictId: null,
+      sharedTheaterArcId: null,
+      districtContextMenu: null,
+      companionActorIds: [],
+      emoteWheelOpen: false,
+      skyQuickMenu: null,
+      photoSnapshotPreview: null,
+      pendingChatMention: null,
+      ...CLOSED_HUD_POPOVERS,
+      currentZone: null,
+      questBoardOpen: false,
+      questBoardInitialTab: null,
+      questBoardInitialCommodoreId: null,
+      questBoardInitialSection: null,
+      questBoardInitialCampaignId: null,
+      campaignComposerOpen: false,
+      campaignComposerSeed: null,
+      campaignComposerDraftId: null,
+      warRoomOpen: false,
+      admiralCustomizerOpen: false,
+      admiralCustomizerTab: "self",
+      admiralCustomizerFocusCommodoreId: null,
+      gazetteOpen: false,
+      stampBookOpen: false,
+      mailboxOpen: false,
+      roundtableOpen: false,
+      ...ROUNDTABLE_MEETING_RESET,
+      ...STANDUP_RESET,
+      focusTimerOpen: false,
+      ...CINEMA_RESET,
+      chatActive: false,
+      photoMode: false,
+      photoFov: DEFAULT_PHOTO_FOV,
+      sittingAtCampfire: false,
+      overviewMode: false,
+      fishingPhase: "idle",
+      lastFishCatch: null,
+    };
+  }
   emitBucket(bucket, server);
   if (typeof window !== "undefined") {
     bucket.transitionTimer = setTimeout(() => {
       bucket.transitionTimer = null;
       if (bucket.disposed || bucket.state.lifecycle !== "diving") return;
-      bucket.state = { ...bucket.state, lifecycle: "open" };
+      bucket.state = { ...bucket.state, lifecycle: "open", resumeDive: false };
       emitBucket(bucket, server);
     }, duration);
   }
 }
 
+/**
+ * 더 월드의 3D 씬·WebGL 리소스를 메모리에 유지한 채 포그라운드만 즉시 콘솔(`"console"`)로 전환한다.
+ * 백그라운드 동안 rAF·오디오·단축키·구독은 일시 정지된다.
+ */
+export function suspendTheWorld(): void {
+  const { bucket, server } = resolveBucket();
+  if (bucket.disposed) return;
+  if (bucket.state.lifecycle === "closed" || bucket.state.lifecycle === "suspended") return;
+  clearBucketTransitionTimer(bucket);
+  bucket.state = {
+    ...bucket.state,
+    ...CLOSED_HUD_POPOVERS,
+    lifecycle: "suspended",
+    resumeDive: false,
+    emoteWheelOpen: false,
+    skyQuickMenu: null,
+    districtContextMenu: null,
+    chatActive: false,
+    sidebarFocusRequest: null,
+  };
+  emitBucket(bucket, server);
+}
+
+/** 명시적 종료(월드 재우기·실험 OFF·컴패니언 진입 등): 3D 씬과 WebGL 리소스를 즉시 완전 언로드한다. */
+export function unloadTheWorld(onUnloaded?: () => void): void {
+  exitTheWorld({ immediate: true, ...(onUnloaded ? { onExited: onUnloaded } : {}) });
+}
+
 export function exitTheWorld(options?: { readonly reducedMotion?: boolean; readonly immediate?: boolean; readonly onExited?: () => void }): void {
   const { bucket, server } = resolveBucket();
   if (bucket.disposed) return;
-  if (options?.immediate) {
+  if (options?.immediate || bucket.state.lifecycle === "suspended") {
     clearBucketTransitionTimer(bucket);
     if (bucket.state.lifecycle === "closed") {
-      options.onExited?.();
+      options?.onExited?.();
       return;
     }
     bucket.state = {
       ...bucket.state,
       ...CLOSED_HUD_POPOVERS,
       lifecycle: "closed",
+      resumeDive: false,
       currentZone: null,
       nearActorId: null,
       selectedActorId: null,
@@ -1803,7 +1905,7 @@ export function exitTheWorld(options?: { readonly reducedMotion?: boolean; reado
       lastFishCatch: null,
     };
     emitBucket(bucket, server);
-    options.onExited?.();
+    options?.onExited?.();
     return;
   }
   if (bucket.state.lifecycle === "closed" || bucket.state.lifecycle === "escaping") return;
@@ -1812,6 +1914,7 @@ export function exitTheWorld(options?: { readonly reducedMotion?: boolean; reado
   bucket.state = {
     ...bucket.state,
     lifecycle: "escaping",
+    resumeDive: false,
     interactionMode: "closed",
     selectedActorId: null,
     selectedDistrictId: null,
@@ -1862,6 +1965,7 @@ export function exitTheWorld(options?: { readonly reducedMotion?: boolean; reado
         ...bucket.state,
         ...CLOSED_HUD_POPOVERS,
         lifecycle: "closed",
+        resumeDive: false,
         currentZone: null,
         nearActorId: null,
         selectedActorId: null,
@@ -3282,7 +3386,7 @@ export function requestWorldTeleport(
 }
 
 export function requestSidebarFocusCommodore(commodoreId: string): void {
-  if (!commodoreId || storeRef.state.lifecycle === "closed") return;
+  if (!commodoreId || !isWorldForegroundLifecycle(storeRef.state.lifecycle)) return;
   storeRef.state = {
     ...storeRef.state,
     sidebarFocusRequest: {
@@ -3295,7 +3399,7 @@ export function requestSidebarFocusCommodore(commodoreId: string): void {
 }
 
 export function requestSidebarFocusObjective(commodoreId: string, objectiveId: string): void {
-  if (!commodoreId || !objectiveId || storeRef.state.lifecycle === "closed") return;
+  if (!commodoreId || !objectiveId || !isWorldForegroundLifecycle(storeRef.state.lifecycle)) return;
   storeRef.state = {
     ...storeRef.state,
     sidebarFocusRequest: {
@@ -3309,7 +3413,7 @@ export function requestSidebarFocusObjective(commodoreId: string, objectiveId: s
 }
 
 export function requestSidebarOpenTaskforce(taskforceId: string): void {
-  if (!taskforceId || storeRef.state.lifecycle === "closed") return;
+  if (!taskforceId || !isWorldForegroundLifecycle(storeRef.state.lifecycle)) return;
   storeRef.state = {
     ...storeRef.state,
     sidebarFocusRequest: {

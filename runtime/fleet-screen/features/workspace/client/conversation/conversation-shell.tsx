@@ -737,7 +737,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
   const activeStageViewId = useActiveStageViewId();
   const activeStageView = activeStageViewId === null ? null : stageViews.find((view) => view.id === activeStageViewId) ?? null;
   const stageViewOpen = activeStageView !== null;
-  useEffect(() => onStageViewOpen(() => { if (theWorld.isActive()) theWorld.close(); }), [theWorld]);
+  useEffect(() => onStageViewOpen(() => { theWorld.suspend(); }), [theWorld]);
   useDesktopTransparentTitleBarOverlay(worldActive && insets.right === 0 && browserSurface?.mode !== "pane");
   const commandBoardOpen = useCommandBoardOpen();
   const hasCommodores = useCommodoreList().length > 0;

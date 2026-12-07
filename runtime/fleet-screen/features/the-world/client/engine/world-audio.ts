@@ -12,6 +12,7 @@ import type { WorldWeatherMode } from "../../shared/world-types.js";
 let audioCtx: AudioContext | null = null;
 let masterGain: GainNode | null = null;
 let muted = false;
+let audioSuspended = false;
 
 let lastHoverAt = 0;
 let lastChimeAt = 0;
@@ -78,7 +79,7 @@ export function prewarmWorldAudio(): void {
 }
 
 function ensureAudioEngine(): { readonly ctx: AudioContext; readonly out: GainNode } | null {
-  if (muted) return null;
+  if (muted || audioSuspended) return null;
   if (typeof window === "undefined") return null;
 
   const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -146,6 +147,35 @@ function scheduleTone(
   osc.stop(tEnd + 0.01);
 }
 
+export function setWorldAudioSuspended(nextSuspended: boolean): void {
+  if (audioSuspended === nextSuspended) return;
+  audioSuspended = nextSuspended;
+  if (audioSuspended) {
+    stopRainAmbienceInternal();
+    stopBgmInternal();
+    stopSpatialAmbienceInternal();
+    if (audioCtx && audioCtx.state === "running") {
+      void audioCtx.suspend().catch(() => {
+        // 일시정지 실패는 무해하므로 무시한다.
+      });
+    }
+    return;
+  }
+  if (!muted && (typeof document === "undefined" || !document.hidden)) {
+    if (audioCtx && audioCtx.state === "suspended") {
+      void audioCtx.resume().catch(() => {
+        // 사용자 제스처 이전 자동 재생 차단은 무시한다.
+      });
+    }
+    if (rainDesired) {
+      startRainAmbienceInternal();
+    }
+    if (bgmDesired) {
+      startBgmInternal();
+    }
+  }
+}
+
 export function setWorldAudioMuted(nextMuted: boolean): void {
   muted = nextMuted;
   if (masterGain && audioCtx && audioCtx.state !== "closed") {
@@ -159,7 +189,7 @@ export function setWorldAudioMuted(nextMuted: boolean): void {
     stopRainAmbienceInternal();
     stopBgmInternal();
     stopSpatialAmbienceInternal();
-  } else {
+  } else if (!audioSuspended) {
     if (rainDesired) {
       startRainAmbienceInternal();
     }
@@ -740,7 +770,7 @@ function stopRainAmbienceInternal(): void {
 }
 
 function startRainAmbienceInternal(): void {
-  if (rainSource || muted) return;
+  if (rainSource || muted || audioSuspended) return;
   if (typeof document !== "undefined" && document.hidden) return;
   bindAudioVisibilityOnce();
   const eng = getAudioEngine();
@@ -1116,7 +1146,7 @@ function bindAudioVisibilityOnce(): void {
       stopBgmInternal();
       stopRainAmbienceInternal();
       stopSpatialAmbienceInternal();
-    } else if (!muted) {
+    } else if (!muted && !audioSuspended) {
       if (bgmDesired) startBgmInternal();
       if (rainDesired) startRainAmbienceInternal();
     }
@@ -1124,7 +1154,7 @@ function bindAudioVisibilityOnce(): void {
 }
 
 function startBgmInternal(): void {
-  if (!bgmDesired || muted || typeof window === "undefined") return;
+  if (!bgmDesired || muted || audioSuspended || typeof window === "undefined") return;
   if (typeof document !== "undefined" && document.hidden) return;
   bindAudioVisibilityOnce();
   // AudioContext 활성화 시도 (사용자 클릭 직후 resume)
@@ -1597,7 +1627,7 @@ export interface SpatialAmbienceOptions {
  * 사용자 오디오 제스처 이전이나 음소거·비활성 시 안전하게 무음 유지/해제한다.
  */
 export function updateSpatialAmbience(opts: SpatialAmbienceOptions): void {
-  if (!opts.active || muted) {
+  if (!opts.active || muted || audioSuspended) {
     if (spatialNodes) {
       stopSpatialAmbienceInternal();
     }

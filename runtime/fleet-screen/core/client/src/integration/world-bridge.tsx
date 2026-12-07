@@ -76,7 +76,7 @@ import { StreamedMarkdown } from "../../../../features/execution/client/agent/st
 import { pluginRuntimeState } from "../../../../features/execution/client/objective-activity.js";
 import type { ObjectiveRenderContext } from "../../../../features/execution/shared/client-contract.js";
 import type { OpenUIOpenPort } from "@fleet-console/markdown/openui";
-import { exitTheWorld } from "../../../../features/the-world/client/world-store.js";
+import { suspendTheWorld } from "../../../../features/the-world/client/world-store.js";
 import { stopAgentChatTurn } from "../../../../features/execution/client/agent/api.js";
 import { getAgentState, getSessionStep, getSessionStepDetail, subscribe as subscribeAgent, subscribeAllSessionSteps } from "../../../../features/execution/client/agent/store.js";
 import { CommanderFlowConversation } from "../../../../features/execution/client/agent/chat/group/commander-flow.js";
@@ -1167,7 +1167,7 @@ function WorldLinkBoundary({ port, language, children }: Omit<OriginBoundaryProp
     open: (target, at) => {
       if (!port.accepts(target)) return;
       port.open(target, at);
-      exitTheWorld({ reducedMotion: true });
+      suspendTheWorld();
     },
   }), [port]);
   return <OpenUIPluginBoundary port={navigation} language={language}>{children}</OpenUIPluginBoundary>;
@@ -1378,7 +1378,7 @@ function WorldCommodoreConversationHost({
     onOpenObjective,
     onOpenCommandBoard: (targetCommodoreId) => {
       openCommandBoard({ commodoreId: targetCommodoreId });
-      exitTheWorld();
+      suspendTheWorld();
     },
   }), [onOpenObjective]);
 

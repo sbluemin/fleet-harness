@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import { useAvatarBook } from "../../workspace/client/avatar-events.js";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
@@ -1179,19 +1179,31 @@ export function buildWorldSnapshot(
   };
 }
 
-export function useWorldSnapshot(deps: TheWorldClientDeps): WorldSnapshot {
+export function useWorldSnapshot(deps: TheWorldClientDeps, active = true): WorldSnapshot {
   const book = useAvatarBook();
-  const isWorldActive = useWorldActive();
+  const isWorldActive = useWorldActive() && active;
   const villageBiomes = useVillageBiomes();
   const villageLandmarks = useVillageLandmarks();
   const villageEmblems = useVillageEmblems();
   const districtStyles = useDistrictStyles();
   const commodoreGifts = useCommodoreGifts();
-  const commodores = useSyncExternalStore(deps.subscribeCommodores, deps.readCommodores, deps.readCommodores);
-  const clusters = useSyncExternalStore(deps.clusters.subscribe, deps.clusters.get, deps.clusters.get);
-  const records = useSyncExternalStore(deps.subscribeObjectiveRecords, deps.readObjectiveRecords, deps.readObjectiveRecords);
+  const commodores = useSyncExternalStore(
+    active ? deps.subscribeCommodores : NOOP_SUBSCRIBE,
+    deps.readCommodores,
+    deps.readCommodores,
+  );
+  const clusters = useSyncExternalStore(
+    active ? deps.clusters.subscribe : NOOP_SUBSCRIBE,
+    deps.clusters.get,
+    deps.clusters.get,
+  );
+  const records = useSyncExternalStore(
+    active ? deps.subscribeObjectiveRecords : NOOP_SUBSCRIBE,
+    deps.readObjectiveRecords,
+    deps.readObjectiveRecords,
+  );
   const theaterMetrics = useSyncExternalStore(
-    deps.subscribeTheaterMetrics,
+    active ? deps.subscribeTheaterMetrics : NOOP_SUBSCRIBE,
     deps.readTheaterMetrics,
     deps.readTheaterMetrics,
   );
@@ -1230,7 +1242,7 @@ export function useWorldSnapshot(deps: TheWorldClientDeps): WorldSnapshot {
   }, [deps]);
 
   const coarseCommodoreKey = useSyncExternalStore(
-    deps.commodore.subscribe,
+    active ? deps.commodore.subscribe : NOOP_SUBSCRIBE,
     readCoarseCommodoreKey,
     readCoarseCommodoreKey,
   );
@@ -1257,7 +1269,7 @@ export function useWorldSnapshot(deps: TheWorldClientDeps): WorldSnapshot {
   }, [deps]);
 
   const sessionStepsKey = useSyncExternalStore(
-    deps.subscribeSessionWorkSteps ?? NOOP_SUBSCRIBE,
+    active ? (deps.subscribeSessionWorkSteps ?? NOOP_SUBSCRIBE) : NOOP_SUBSCRIBE,
     readSessionStepsKey,
     readSessionStepsKey,
   );
@@ -1279,7 +1291,7 @@ export function useWorldSnapshot(deps: TheWorldClientDeps): WorldSnapshot {
   }, [deps]);
 
   const trophyRollupsKey = useSyncExternalStore(
-    deps.subscribeTrophyObjectives ?? NOOP_SUBSCRIBE,
+    active ? (deps.subscribeTrophyObjectives ?? NOOP_SUBSCRIBE) : NOOP_SUBSCRIBE,
     readTrophyRollupsKey,
     readTrophyRollupsKey,
   );
@@ -1301,9 +1313,17 @@ export function useWorldSnapshot(deps: TheWorldClientDeps): WorldSnapshot {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deps, isWorldActive, theaterSetKey]);
 
-  return useMemo(
-    () => buildWorldSnapshot(deps, book, villageBiomes, districtStyles, villageLandmarks, villageEmblems, commodoreGifts),
+  const lastSnapshotRef = useRef<WorldSnapshot | null>(null);
+  const nextSnapshot = useMemo(
+    () => {
+      if (!active && lastSnapshotRef.current !== null) {
+        return lastSnapshotRef.current;
+      }
+      return buildWorldSnapshot(deps, book, villageBiomes, districtStyles, villageLandmarks, villageEmblems, commodoreGifts);
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- coarseCommodoreKey·sessionStepsKey·trophyRollupsKey·theaterMetrics가 외부 스토어 변화를 반영한다.
-    [deps, book, villageBiomes, villageLandmarks, villageEmblems, districtStyles, commodoreGifts, coarseCommodoreKey, sessionStepsKey, trophyRollupsKey, commodores, clusters, records, theaterMetrics],
+    [active, deps, book, villageBiomes, villageLandmarks, villageEmblems, districtStyles, commodoreGifts, coarseCommodoreKey, sessionStepsKey, trophyRollupsKey, commodores, clusters, records, theaterMetrics],
   );
+  lastSnapshotRef.current = nextSnapshot;
+  return nextSnapshot;
 }

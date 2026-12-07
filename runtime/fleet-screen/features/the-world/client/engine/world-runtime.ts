@@ -319,12 +319,15 @@ export interface WorldRuntimeHandle {
   applySnapshot(snapshot: WorldSnapshot): void;
   setMode(options: {
     readonly lifecycle: WorldLifecycleState;
+    readonly resumeDive?: boolean | undefined;
     readonly timeMode: WorldTimeMode;
     readonly cameraMode: WorldCameraMode;
     readonly interactionMode: WorldInteractionMode;
     readonly selectedActorId: string | null;
     readonly overlayLocked?: boolean | undefined;
   }): void;
+  /** 숨겨진 상주 상태에서 복귀할 때 캔버스/카메라 종횡비를 즉시 동기화한다. */
+  syncSize(): void;
   setOverviewMode(enabled: boolean): void;
   setAuroraEnabled(enabled: boolean): void;
   setCinemaMode(enabled: boolean): void;
@@ -1149,6 +1152,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let currentHoveredTrophyVillage: WorldVillageSpec | null = null;
 
   let currentLifecycle: WorldLifecycleState = "diving";
+  let currentResumeDive = false;
+  let prewarmCompleted = false;
   let currentTimeMode: WorldTimeMode = "day";
   let currentCameraMode: WorldCameraMode = "follow";
   let currentInteractionMode: WorldInteractionMode = "closed";
@@ -1204,6 +1209,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       && !contextLost
       && !document.hidden
       && currentLifecycle !== "closed"
+      && currentLifecycle !== "suspended"
     ) {
       lastRenderNow = -1_000;
       if (lastRenderStats.bloomEnabled && bloomPipeline) {
@@ -2396,14 +2402,32 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     config.onMeteorLanded?.(fromSky);
   };
 
+  const shouldRunLoop = (): boolean =>
+    !disposed
+    && !contextLost
+    && !document.hidden
+    && currentLifecycle !== "closed"
+    && currentLifecycle !== "suspended";
+
+  const stopLoop = (): void => {
+    loopStarted = false;
+    if (rafId !== 0) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+  };
+
   const tick = (now: number) => {
-    if (disposed || contextLost) return;
-    rafId = requestAnimationFrame(tick);
-    if (document.hidden || currentLifecycle === "closed") {
+    rafId = 0;
+    if (!shouldRunLoop()) {
+      loopStarted = false;
       prevNow = now;
       return;
     }
     if (config.isLowerUnfocusedFrameRate() && !document.hasFocus() && now - lastRenderNow < 80) {
+      if (shouldRunLoop() && rafId === 0) {
+        rafId = requestAnimationFrame(tick);
+      }
       return;
     }
     lastRenderNow = now;
@@ -2493,6 +2517,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     playerCtrl.update({
       dt,
       lifecycle: currentLifecycle,
+      resumeDive: currentResumeDive,
       cameraMode: currentCameraMode,
       reducedMotion: config.isReducedMotion(),
       inputLocked: interacting || customizerOpen || cinemaActiveNow || isFishingActive || pondViewOpen || overlayInputLocked,
@@ -4161,6 +4186,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     });
 
     config.onFramePositions(framePositions);
+    if (shouldRunLoop() && rafId === 0) {
+      rafId = requestAnimationFrame(tick);
+    }
   };
 
   const prewarmBloomShaders = (pipeline: BloomComposerPipeline): Promise<void> => {
@@ -4205,7 +4233,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   };
 
   const startLoop = (): void => {
-    if (disposed || contextLost || loopStarted) return;
+    if (!shouldRunLoop() || loopStarted) return;
     loopStarted = true;
     const now = performance.now();
     prevNow = now - 16.67;
@@ -4217,6 +4245,18 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     // 브라우저 컴포지터에 노출되지 않게 보장한다(tick 내부에서 다음 rAF 예약).
     tick(now);
   };
+
+  const onDocVisibilityChange = (): void => {
+    if (document.hidden) {
+      stopLoop();
+      return;
+    }
+    if (prewarmCompleted && shouldRunLoop() && !loopStarted) {
+      syncSize();
+      startLoop();
+    }
+  };
+  document.addEventListener("visibilitychange", onDocVisibilityChange);
 
   const prewarmAllShaders = (): void => {
     if (disposed || contextLost) return;
@@ -4288,6 +4328,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     const finish = (shadersReady: boolean): void => {
       if (finished) return;
       finished = true;
+      prewarmCompleted = true;
       if (prewarmTimeoutId !== null) {
         window.clearTimeout(prewarmTimeoutId);
         prewarmTimeoutId = null;
@@ -4474,10 +4515,12 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       }
     },
     setMode(opts) {
+      const prevLifecycle = currentLifecycle;
       if (opts.timeMode !== currentTimeMode || opts.lifecycle !== currentLifecycle) {
         markShadowDirty(2);
       }
       currentLifecycle = opts.lifecycle;
+      currentResumeDive = opts.resumeDive === true;
       currentTimeMode = opts.timeMode;
       currentCameraMode = opts.cameraMode;
       currentInteractionMode = opts.interactionMode;
@@ -4492,7 +4535,27 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         }
       }
       prevSelectedActorId = opts.selectedActorId;
+      const isPaused = opts.lifecycle === "closed" || opts.lifecycle === "suspended";
+      playerCtrl.setSuspended(isPaused);
+      if (isPaused) {
+        stopLoop();
+        updateSpatialAmbience({
+          brookDist: 999,
+          campfireDist: 999,
+          forestDist: 999,
+          isNight: false,
+          isRain: false,
+          active: false,
+        });
+        setRainAmbience(false);
+      } else if (prevLifecycle === "suspended" || prevLifecycle === "closed") {
+        syncSize();
+        if (prewarmCompleted && !loopStarted && shouldRunLoop()) {
+          startLoop();
+        }
+      }
     },
+    syncSize,
     setOverviewMode(enabled) {
       if (enabled) {
         cancelFishingInternal();
@@ -5646,6 +5709,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         delete window.__fleetWorldInspect;
       }
       resizeObserver.disconnect();
+      document.removeEventListener("visibilitychange", onDocVisibilityChange);
       config.canvas.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
@@ -5702,10 +5766,17 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       // React StrictMode나 runtimeRetryNonce 재시도처럼 같은 <canvas> 위에 런타임을 다시 세울 때는
       // 컨텍스트를 영구 유실시키지 않도록 DOM에서 떨어진 캔버스(!isConnected)만 즉시 해제한다.
       // 닫힘 시 캔버스가 아직 붙어 있는 경로가 있으면 다음 런타임이 재사용하거나 GC 수거 시 컨텍스트가 풀린다.
+      const releaseContextIfDetached = () => {
+        if (!config.canvas.isConnected) {
+          renderer.forceContextLoss();
+          config.canvas.width = 0;
+          config.canvas.height = 0;
+        }
+      };
       if (!config.canvas.isConnected) {
-        renderer.forceContextLoss();
-        config.canvas.width = 0;
-        config.canvas.height = 0;
+        releaseContextIfDetached();
+      } else if (typeof queueMicrotask === "function") {
+        queueMicrotask(releaseContextIfDetached);
       }
     },
   };

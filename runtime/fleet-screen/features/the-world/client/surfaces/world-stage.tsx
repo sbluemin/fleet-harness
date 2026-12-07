@@ -1,6 +1,6 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import "../the-world.css";
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
@@ -56,6 +56,7 @@ import {
   playWarp,
   setBgmEnabled,
   setWorldAudioMuted,
+  setWorldAudioSuspended,
 } from "../engine/world-audio.js";
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
 import { useWorldSnapshot } from "../world-projection.js";
@@ -82,6 +83,8 @@ import {
   deactivateChat,
   exitTheWorld,
   getWorldStoreSnapshot,
+  isWorldForegroundLifecycle,
+  suspendTheWorld,
   openActorDialogue,
   openActorPanel,
   openActorRadialMenu,
@@ -456,12 +459,16 @@ export const WorldPondCard = memo(function WorldPondCard({
   );
 });
 
+const NOOP_SUBSCRIBE = () => () => {};
+
 export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps }) {
   const store = useWorldStore();
+  const isSuspended = store.lifecycle === "suspended";
+  const isForeground = isWorldForegroundLifecycle(store.lifecycle);
   const currentZone = useCurrentZone();
   const mailboxReadKeys = useMailboxReadKeys();
   const releasedFishIds = useReleasedFishIds();
-  const snapshot = useWorldSnapshot(deps);
+  const snapshot = useWorldSnapshot(deps, isForeground);
   const questBoardData = deps.useWorldQuestBoard(snapshot.actors);
   const readTaskforces = deps.useWorldTaskforces ?? useFallbackTaskforces;
   const taskforces = readTaskforces();
@@ -476,7 +483,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const unreadMailCountRef = useRef(unreadMailCount);
   unreadMailCountRef.current = unreadMailCount;
   const metricsLoading = useSyncExternalStore(
-    deps.subscribeTheaterMetrics,
+    isForeground ? deps.subscribeTheaterMetrics : NOOP_SUBSCRIBE,
     deps.isTheaterMetricsLoading,
     deps.isTheaterMetricsLoading,
   );
@@ -1144,7 +1151,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     );
     if (!targetActor) {
       deps.openObjectiveInConsole(commodoreId, objectiveId);
-      exitTheWorld({ reducedMotion: deps.isReducedMotion() });
+      suspendTheWorld();
       return;
     }
     closeRoundtableMeeting();
@@ -1160,7 +1167,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     const taskforceId = getWorldStoreSnapshot().activeRoundtableTaskforceId;
     if (!taskforceId || !deps.openTaskforceInConsole) return;
     deps.openTaskforceInConsole(taskforceId);
-    exitTheWorld({ reducedMotion: deps.isReducedMotion() });
+    suspendTheWorld();
   }, [deps]);
 
   const handleDeleteRoundtableTaskforce = useCallback(() => {
@@ -1429,18 +1436,23 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     runtimeRef.current?.spawnCourierBetweenActors(fromActorId, targetName);
   }, []);
 
-  // 프로시저럴 오디오 음소거 · 힐링 BGM 상태 동기화
+  // 프로시저럴 오디오 음소거 · 힐링 BGM · 백그라운드 상주 절전 동기화
+  useEffect(() => {
+    setWorldAudioSuspended(!isForeground);
+  }, [isForeground]);
+
   useEffect(() => {
     setWorldAudioMuted(store.soundMuted);
   }, [store.soundMuted]);
 
   useEffect(() => {
-    setBgmEnabled(store.bgmEnabled);
-  }, [store.bgmEnabled]);
+    setBgmEnabled(isForeground && store.bgmEnabled);
+  }, [isForeground, store.bgmEnabled]);
 
   useEffect(() => () => {
     clearPendingDiveArrival();
     setBgmEnabled(false);
+    setWorldAudioSuspended(false);
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
     if (celebrationTimerRef.current !== null) window.clearTimeout(celebrationTimerRef.current);
     if (liveEventTimerRef.current !== null) window.clearTimeout(liveEventTimerRef.current);
@@ -1726,6 +1738,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     const prevIds = prevCompletedIdsRef.current;
     const newlyCompleted = missions.filter((m) => !prevIds.has(m.id));
     prevCompletedIdsRef.current = new Set(missions.map((m) => m.id));
+    if (!isForeground) return;
     if (newlyCompleted.length > 0) {
       triggerStamp("objective_celebration");
       const first = newlyCompleted[0]!;
@@ -1752,6 +1765,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [store.lifecycle]);
 
   useEffect(() => {
+    if (!isForeground) return;
     const runtime = runtimeRef.current;
     if (!runtime) return;
     runtime.applySnapshot(snapshot);
@@ -1765,7 +1779,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         }
       }
     }
-  }, [deps, snapshot]);
+  }, [deps, isForeground, snapshot]);
 
   // 전환/시간/카메라/상호작용/오버레이 잠금 상태 동기화
   const overlayInputLocked = store.questBoardOpen
@@ -1790,6 +1804,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   useEffect(() => {
     runtimeRef.current?.setMode({
       lifecycle: store.lifecycle,
+      resumeDive: store.resumeDive,
       timeMode: store.timeMode,
       cameraMode: store.cameraMode,
       interactionMode: store.interactionMode,
@@ -1801,9 +1816,16 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     store.cameraMode,
     store.interactionMode,
     store.lifecycle,
+    store.resumeDive,
     store.selectedActorId,
     store.timeMode,
   ]);
+
+  // 숨겨진 상주(`display: none`)에서 포그라운드로 복귀한 직후 페인트 전에 캔버스 크기·종횡비를 즉시 맞춘다.
+  useLayoutEffect(() => {
+    if (!isForeground) return;
+    runtimeRef.current?.syncSize();
+  }, [isForeground]);
 
   useEffect(() => {
     runtimeRef.current?.setOverviewMode(store.overviewMode);
@@ -1916,21 +1938,26 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
   const [hudSkyPhase, setHudSkyPhase] = useState<HudSkyPhase>(() => resolveHudSkyPhase(store.timeMode));
   useEffect(() => {
+    if (!isForeground) return undefined;
     setHudSkyPhase(resolveHudSkyPhase(store.timeMode));
     if (store.timeMode !== "realtime") return undefined;
     const timer = window.setInterval(() => {
       setHudSkyPhase(resolveHudSkyPhase("realtime"));
     }, 30_000);
     return () => window.clearInterval(timer);
-  }, [store.timeMode]);
+  }, [isForeground, store.timeMode]);
 
   useEffect(() => {
     const docEl = document.documentElement;
+    if (!isForeground) {
+      delete docEl.dataset.theWorldSkyPhase;
+      return;
+    }
     docEl.dataset.theWorldSkyPhase = hudSkyPhase;
     return () => {
       delete docEl.dataset.theWorldSkyPhase;
     };
-  }, [hudSkyPhase]);
+  }, [hudSkyPhase, isForeground]);
 
   useEffect(() => {
     runtimeRef.current?.setPhotoFov?.(store.photoMode ? store.photoFov : null);
@@ -2136,6 +2163,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   // 더 월드가 열려 있는 동안 하부 콘솔 영역을 inert/aria-hidden으로 격리해 포커스·스크린리더 누수를 차단하고
   // 루트 문서에 `data-the-world-open`을 표시해 전역 ApprovalHost 팝오버가 3D 캔버스 위 다크 크리스탈 톤으로 정렬되게 한다.
   useEffect(() => {
+    if (!isForeground) return;
     const docEl = document.documentElement;
     docEl.dataset.theWorldOpen = "true";
 
@@ -2197,7 +2225,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         }
       }
     };
-  }, []);
+  }, [isForeground]);
 
   // 더 월드 진입 시 배경 콘솔에 남은 포커스를 해제해 즉시 `Enter` 채팅이 동작하도록 한다.
   useEffect(() => {
@@ -2944,6 +2972,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
   // 전역 키보드 단축키 (`use-world-shortcuts.ts`)
   useWorldShortcuts({
+    enabled: isForeground,
     rootRef,
     controlsGuideOpenRef,
     fastTravelOpenRef,
@@ -4029,7 +4058,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     rt.setSharedTheaterArcs(arcs, nodes);
   }, [activeSharedArcTheater, runtimeRetryNonce]);
 
-  const worldCampaignState = useWorldCampaigns(deps);
+  const worldCampaignState = useWorldCampaigns(deps, isForeground);
 
   const campaignBottleneckCommodoreIds = useMemo(() => {
     const ids = new Set<string>();
@@ -4588,7 +4617,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       }
       case "console": {
         playDistrictSelect();
-        exitTheWorld({ reducedMotion: deps.isReducedMotion() });
+        suspendTheWorld();
         return true;
       }
       default:
@@ -5291,7 +5320,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   return (
     <div
       ref={rootRef}
-      className={`the-world-root${store.lifecycle === "diving" ? " is-diving" : ""}${store.lifecycle === "escaping" ? " is-escaping" : ""}${store.photoMode ? " is-photo-mode" : ""}${store.cinemaMode ? " is-cinema-mode" : ""}${store.chatActive ? " is-chat-active" : ""}${panelMode !== null || approvalDrawerOpen ? " is-drawer-open" : ""}${anyModalOpen ? " is-modal-open" : ""}`}
+      className={`the-world-root${isSuspended ? " is-suspended" : ""}${store.lifecycle === "diving" ? " is-diving" : ""}${store.lifecycle === "diving" && store.resumeDive ? " is-resume-dive" : ""}${store.lifecycle === "escaping" ? " is-escaping" : ""}${store.photoMode ? " is-photo-mode" : ""}${store.cinemaMode ? " is-cinema-mode" : ""}${store.chatActive ? " is-chat-active" : ""}${panelMode !== null || approvalDrawerOpen ? " is-drawer-open" : ""}${anyModalOpen ? " is-modal-open" : ""}`}
+      data-world-lifecycle={store.lifecycle}
       data-sky-phase={hudSkyPhase}
       data-flying={store.overviewMode ? "true" : undefined}
       data-quality={store.graphicsQuality}
@@ -5300,6 +5330,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       data-campaign-arcs-enabled={store.campaignStarlightArcsEnabled ? "1" : "0"}
       data-campaign-starlight-arcs={campaignArcLayout.arcs.length}
       data-motion-scope="independent"
+      aria-hidden={isSuspended || undefined}
       role="region"
       aria-label={t("theWorld.stage.aria")}
       onContextMenu={handleRootContextMenu}
@@ -5353,7 +5384,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       ) : null}
 
       <div
-        className={`the-world-warp-veil${store.lifecycle === "diving" ? " is-diving" : store.lifecycle === "escaping" ? " is-escaping" : ""}`}
+        className={`the-world-warp-veil${store.lifecycle === "diving" ? " is-diving" : store.lifecycle === "escaping" ? " is-escaping" : ""}${store.lifecycle === "diving" && store.resumeDive ? " is-resume-dive" : ""}`}
         aria-hidden="true"
       >
         {store.lifecycle === "diving" || store.lifecycle === "escaping" ? (

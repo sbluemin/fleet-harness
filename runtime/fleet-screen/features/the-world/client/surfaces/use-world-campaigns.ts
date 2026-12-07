@@ -20,17 +20,20 @@ const EMPTY_STATE: WorldCampaignsStateResponse = {
 const NOOP_SUBSCRIBE = () => () => {};
 const EMPTY_READ = () => EMPTY_STATE;
 
-export function useWorldCampaigns(deps?: TheWorldClientDeps | null): WorldCampaignsStateResponse {
-  const subscribe = deps?.subscribeWorldCampaigns ?? NOOP_SUBSCRIBE;
+export function useWorldCampaigns(
+  deps?: TheWorldClientDeps | null,
+  active = true,
+): WorldCampaignsStateResponse {
+  const subscribe = active ? (deps?.subscribeWorldCampaigns ?? NOOP_SUBSCRIBE) : NOOP_SUBSCRIBE;
   const read = deps?.readWorldCampaigns ?? EMPTY_READ;
   const state = useSyncExternalStore(subscribe, read, read);
   const ensure = deps?.ensureWorldCampaigns;
 
   useEffect(() => {
-    if (ensure) {
+    if (active && ensure) {
       void ensure();
     }
-  }, [ensure]);
+  }, [active, ensure]);
 
   return state;
 }

@@ -168,6 +168,8 @@ export function resolveActiveInteractTarget(
 }
 
 export interface UseWorldShortcutsOptions {
+  /** 백그라운드 절전 상주(`suspended`) 시 전역 keydown 리스너를 즉시 해제한다. */
+  readonly enabled?: boolean | undefined;
   readonly rootRef: RefObject<HTMLDivElement | null>;
   readonly controlsGuideOpenRef: RefObject<boolean>;
   readonly fastTravelOpenRef: RefObject<boolean>;
@@ -260,6 +262,7 @@ export function blurStrandedHudControl(rootEl: HTMLElement | null): void {
 }
 
 export function useWorldShortcuts({
+  enabled = true,
   rootRef,
   controlsGuideOpenRef,
   fastTravelOpenRef,
@@ -288,6 +291,7 @@ export function useWorldShortcuts({
 }: UseWorldShortcutsOptions): void {
   const popupLayer = usePopupLayer();
   useEffect(() => {
+    if (!enabled) return;
     const popupDoc = () => popupLayer?.getPopupDocument() ?? null;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.target instanceof HTMLElement) {
@@ -823,6 +827,7 @@ export function useWorldShortcuts({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
+    enabled,
     activeInteractTargetRef,
     controlsGuideOpenRef,
     fastTravelOpenRef,

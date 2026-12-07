@@ -18,7 +18,7 @@ import type { TheWorldClientDeps } from "../deps.js";
 import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
 import { getWorldT } from "../i18n/index.js";
 import { resolveApprovalCommodoreId } from "../standup/standup-status-adapter.js";
-import { exitTheWorld } from "../world-store.js";
+import { suspendTheWorld } from "../world-store.js";
 import { useApprovalClock, WorldApprovalItem } from "./world-approval-card.js";
 import { WorldCampaignBoard } from "./world-campaign-board.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
@@ -459,7 +459,7 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
               onClick={() => {
                 playDistrictSelect();
                 deps.openObjectiveInConsole(mission.commodoreId!, mission.objectiveId!);
-                exitTheWorld({ reducedMotion: deps.isReducedMotion() });
+                suspendTheWorld();
               }}
             >
               <WorldIcon name="portalExit" size={13} tone="cerulean" />

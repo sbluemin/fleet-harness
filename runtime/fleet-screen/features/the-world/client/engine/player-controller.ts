@@ -147,9 +147,12 @@ export interface PlayerAndCameraController {
   setCameraOccluders(objects: readonly Object3D[]): void;
   /** 마을 텔레포트·유성 착지 시 석문 기둥 뒤를 피해 탁 트인 광장 진입 지점과 정면 카메라 각도를 계산할 마을 배치 힌트를 동기화한다. */
   setVillageHints(villages: readonly LandingVillageHint[]): void;
+  /** 백그라운드 절전 상주(suspended) 시 키보드 입력을 즉시 차단·해제한다. */
+  setSuspended(suspended: boolean): void;
   update(options: {
     readonly dt: number;
     readonly lifecycle: WorldLifecycleState;
+    readonly resumeDive?: boolean | undefined;
     readonly cameraMode: WorldCameraMode;
     readonly reducedMotion: boolean;
     readonly inputLocked: boolean;
@@ -296,6 +299,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   let cineProgress = 0;
   let prevLifecycle: WorldLifecycleState = "closed";
   let lastInputLocked = false;
+  let inputSuspended = false;
   let prevFocusFraming: CameraFocusFraming = "none";
   let prevFocusActorX = Number.NaN;
   let prevFocusActorZ = Number.NaN;
@@ -770,6 +774,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   }
 
   const onKeyDown = (event: KeyboardEvent) => {
+    if (inputSuspended) return;
     if (event.metaKey || event.ctrlKey || event.altKey) {
       // macOS에서는 Meta 조합 중 keyup이 누락되어 이동 키가 고착될 수 있으므로 수정자 입력 시 눌린 키를 즉시 비운다.
       if (event.key === "Meta" || event.key === "Control" || event.metaKey || event.ctrlKey) {
@@ -790,6 +795,10 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     }
   };
   const onKeyUp = (event: KeyboardEvent) => {
+    if (inputSuspended) {
+      keys.clear();
+      return;
+    }
     if (event.key === "Meta" || event.key === "Control") {
       keys.clear();
       return;
@@ -813,6 +822,12 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   return {
     player,
     cameraTarget,
+    setSuspended(suspended) {
+      inputSuspended = suspended;
+      if (suspended) {
+        keys.clear();
+      }
+    },
     setCameraOccluders(objects) {
       occSourceObjects.length = 0;
       for (let i = 0; i < objects.length; i += 1) {
@@ -1377,6 +1392,11 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       // 지수 보간(1 - exp(-dt * k))이 음수로 폭주하는 현상을 원천 차단한다.
       const safeDt = Number.isFinite(rawOpts.dt) ? Math.max(0, Math.min(0.1, rawOpts.dt)) : 0;
       const opts = safeDt === rawOpts.dt ? rawOpts : { ...rawOpts, dt: safeDt };
+      if (opts.lifecycle === "suspended") {
+        keys.clear();
+        prevLifecycle = "suspended";
+        return;
+      }
       if (opts.lifecycle !== prevLifecycle) {
         if (opts.lifecycle === "diving" || opts.lifecycle === "escaping") {
           cineProgress = 0;
@@ -1406,7 +1426,8 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       lastInputLocked = opts.inputLocked;
 
       if (opts.lifecycle === "diving") {
-        cineProgress = Math.max(0, Math.min(1, cineProgress + opts.dt / 1.1));
+        const diveSec = opts.resumeDive ? 0.36 : 1.1;
+        cineProgress = Math.max(0, Math.min(1, cineProgress + opts.dt / diveSec));
       } else if (opts.lifecycle === "escaping") {
         cineProgress = Math.max(0, Math.min(1, cineProgress + opts.dt / 0.8));
       }
@@ -3358,10 +3379,17 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       if (!reduceMotion) {
         if (opts.lifecycle === "diving") {
           const ease = 1 - Math.pow(1 - cineProgress, 3);
-          effDist = 52 + (effDist - 52) * ease;
-          effPitch = 1.15 + (effPitch - 1.15) * ease;
-          effYaw = (effYaw - 1.05) + 1.05 * ease;
-          effFov = 68 + (46 - 68) * ease;
+          if (opts.resumeDive) {
+            // 백그라운드 상주 복귀: 카메라 방향·위치를 보존한 채 짧고 가벼운 줌인 진입만 재생한다.
+            effDist = effDist + 9.5 * (1 - ease);
+            effPitch = effPitch + 0.16 * (1 - ease);
+            effFov = 54 + (46 - 54) * ease;
+          } else {
+            effDist = 52 + (effDist - 52) * ease;
+            effPitch = 1.15 + (effPitch - 1.15) * ease;
+            effYaw = (effYaw - 1.05) + 1.05 * ease;
+            effFov = 68 + (46 - 68) * ease;
+          }
         } else if (opts.lifecycle === "escaping") {
           const ease = Math.pow(cineProgress, 2);
           effDist += 52 * ease;

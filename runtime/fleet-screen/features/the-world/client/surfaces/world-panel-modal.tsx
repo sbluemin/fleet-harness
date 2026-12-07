@@ -23,7 +23,7 @@ import {
   addCompanionActorId,
   closeActorInteraction,
   closeAllHudPopovers,
-  exitTheWorld,
+  suspendTheWorld,
   openActorPanel,
   removeCompanionActorId,
   setInspectedObjectiveId,
@@ -510,7 +510,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
     } else if (isCommodore) {
       deps.openCommodoreInConsole(actor.commodoreId, { tab: "log" });
     }
-    exitTheWorld({ reducedMotion: deps.isReducedMotion() });
+    suspendTheWorld();
   };
 
   return (

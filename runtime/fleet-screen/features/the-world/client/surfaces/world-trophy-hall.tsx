@@ -16,7 +16,7 @@ import type {
 } from "../../shared/world-types.js";
 import type { TheWorldClientDeps } from "../deps.js";
 import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
-import { exitTheWorld } from "../world-store.js";
+import { suspendTheWorld } from "../world-store.js";
 import { getWorldT } from "../i18n/index.js";
 import { useWorldCampaigns } from "./use-world-campaigns.js";
 import { WorldIcon } from "./world-icons.js";
@@ -1500,7 +1500,7 @@ function WorldTrophyHallInner({
     (commodoreId: string, objectiveId: string) => {
       playDistrictSelect();
       deps.openObjectiveInConsole(commodoreId, objectiveId);
-      exitTheWorld({ reducedMotion: deps.isReducedMotion() });
+      suspendTheWorld();
     },
     [deps],
   );
