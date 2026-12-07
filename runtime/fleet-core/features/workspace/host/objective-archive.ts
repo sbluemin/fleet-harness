@@ -18,8 +18,8 @@ interface ObjectiveArchiveDeps {
   readonly now?: () => number;
   readonly setTimer?: typeof setTimeout;
   readonly clearTimer?: typeof clearTimeout;
-  /** 최신 보관 일수. null·부재·허용 밖은 꺼짐이다. 저장 요청 안에서는 지우지 않는다. */
-  readonly readRetentionDays?: () => 7 | 30 | 90 | null;
+  /** 최신 보관 일수(1–365 정수). null·부재·허용 밖은 꺼짐이다. 저장 요청 안에서는 지우지 않는다. */
+  readonly readRetentionDays?: () => number | null;
 }
 
 const RETENTION_INTERVAL_MS = 60_000;
@@ -226,9 +226,9 @@ export function createObjectiveArchiveCoordinator(deps: ObjectiveArchiveDeps) {
     deps.publishChanged();
     return { objectiveIds: batch.receipt.objectiveIds, revision: revision() };
   });
-  function retentionDays(): 7 | 30 | 90 | null {
+  function retentionDays(): number | null {
     const value = deps.readRetentionDays?.();
-    return value === 7 || value === 30 || value === 90 ? value : null;
+    return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 365 ? value : null;
   }
   function isExpired(entry: ArchivedObjective, currentNow: number, limit: number): boolean {
     return Number.isSafeInteger(entry.archivedAt) && entry.archivedAt >= 0 && entry.archivedAt <= currentNow && currentNow - entry.archivedAt >= limit;

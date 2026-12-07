@@ -215,7 +215,7 @@ function SettingsModal({ section }: { readonly section: string | null }) {
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
           </button>
           {/* 섹션 전환은 재마운트다 — 한 플러그인 섹션의 렌더 실패가 다음 섹션으로 번지지 않고, 스크롤도 맨 위에서 선다. */}
-          <div key={activeId} id={`${id}-panel`} className="settings-modal-scroll" role="tabpanel" aria-labelledby={`${id}-tab-${activeId}`}>
+          <div key={activeId} id={`${id}-panel`} className="settings-modal-scroll" data-section={activeId} role="tabpanel" aria-labelledby={`${id}-tab-${activeId}`}>
             <header className="settings-modal-head">
               <h2 id={`${id}-title`} className="settings-modal-title">
                 {active?.label ?? t("settings.title")}

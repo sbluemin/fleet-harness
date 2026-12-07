@@ -178,6 +178,34 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
   scrollbar-color: color-mix(in oklch, var(--text-primary) 16%, transparent) transparent;
 }
 
+/* 보관함은 상단 정책·검색 바와 하단 선택 바를 고정하고 목록 본문만 내부 스크롤한다. */
+.settings-modal-scroll[data-section="archive"] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.settings-modal-scroll[data-section="archive"] > .settings-modal-head {
+  flex-shrink: 0;
+  padding: 22px 64px 8px 32px;
+}
+@container (max-width: 520px) {
+  .settings-modal-scroll[data-section="archive"] > .settings-modal-head {
+    padding: 18px 52px 8px 16px;
+  }
+}
+.settings-modal-scroll[data-section="archive"] > .settings-pane.settings-modal-sections {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 4px 0 0;
+  gap: 0;
+}
+.settings-modal-scroll[data-section="archive"] .archive-sheet {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
 .settings-modal-head { padding: 28px 64px 4px 40px; }
 .settings-modal-title {
   display: flex;

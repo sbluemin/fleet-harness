@@ -1016,11 +1016,11 @@
 
 /* 보관함은 데스크톱 카드 골격을 공유하지만 모바일 행과 행동은 터치 크기를 지킨다. */
 :root[data-view-mode="mobile"] .archive-sheet { --focus-face: inset 0 0 0 100vmax var(--wash-hover); }
-:root[data-view-mode="mobile"] .archive-sheet button { min-width: 44px; min-height: 44px; font-size: var(--m-fs-list); }
-:root[data-view-mode="mobile"] .archive-sheet-item { grid-template-columns: minmax(0, 1fr); min-height: 44px; border-radius: var(--popover-row-radius); }
+:root[data-view-mode="mobile"] .archive-sheet button:not(.archive-sheet-check) { min-width: 44px; min-height: 44px; font-size: var(--m-fs-list); }
+:root[data-view-mode="mobile"] .archive-sheet-check { width: 22px; height: 22px; opacity: 0.72; }
+:root[data-view-mode="mobile"] .archive-sheet-item { grid-template-columns: 24px minmax(0, 1fr); min-height: 48px; border-radius: var(--popover-row-radius); }
 :root[data-view-mode="mobile"] .archive-sheet-item-title { font-size: var(--m-fs-list); }
-:root[data-view-mode="mobile"] .archive-sheet-actions { position: static; grid-area: auto; justify-content: flex-end; max-width: 100%; opacity: 1; pointer-events: auto; background: transparent; }
-:root[data-view-mode="mobile"] .archive-sheet-item + .archive-sheet-item::before { height: var(--popover-divider-width); }
+:root[data-view-mode="mobile"] .archive-sheet-actions { position: static; grid-column: 2; justify-content: flex-start; max-width: 100%; opacity: 1; pointer-events: auto; background: transparent; }
 :root[data-view-mode="mobile"] .archive-sheet-commodore + .archive-sheet-commodore,
 :root[data-view-mode="mobile"] .archive-sheet-other-archives { border-top: var(--popover-divider-width) solid var(--popover-divider); }
 

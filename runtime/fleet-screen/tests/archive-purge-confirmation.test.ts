@@ -7,13 +7,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bindTestStorage, type BoundTestStorage } from "../core/client/src/runtime/fake-slots.js";
 
 vi.mock("../core/client/src/integration/feature-registry.js", () => ({ useFeatureRegistry: () => ({ archiveSections: [] }) }));
-const mocks = vi.hoisted(() => ({ fetchArchive: vi.fn(), preview: vi.fn(), purge: vi.fn(), undo: vi.fn(), restore: vi.fn() }));
+const mocks = vi.hoisted(() => ({ fetchArchive: vi.fn(), preview: vi.fn(), purge: vi.fn(), undo: vi.fn(), restore: vi.fn(), saveSetting: vi.fn() }));
 vi.mock("../features/execution/client/objective-records.js", async (original) => ({
   ...await original<object>(), fetchObjectiveArchive: mocks.fetchArchive, previewObjectivePurge: mocks.preview,
   purgeArchivedObjectiveRecords: mocks.purge, undoObjectivePurge: mocks.undo, restoreObjectiveCluster: mocks.restore,
 }));
 vi.mock("../core/client/src/integration/api.js", () => ({ fetchObjectiveRecords: async () => [] }));
-import { ArchiveContent, ArchivePurgeButton } from "../features/workspace/client/archive/archive-sheet.js";
+vi.mock("../features/settings/client/global-settings-store.js", async (original) => {
+  const actual = await original<typeof import("../features/settings/client/global-settings-store.js")>();
+  return { ...actual, setGlobalSettingsField: mocks.saveSetting };
+});
+import { ArchiveContent, ArchivePurgeButton, ArchiveRetention } from "../features/workspace/client/archive/archive-sheet.js";
+import { hydrateGlobalSettings } from "../features/settings/client/global-settings-store.js";
 import { SettingsSectionEscape } from "../features/settings/client/settings-door.js";
 import { refreshObjectiveArchive } from "../core/client/src/integration/objective-archive.js";
 
@@ -125,5 +130,51 @@ describe("archive destructive action safeguards", () => {
     expect(document.querySelector(".archive-sheet")).not.toBeNull();
     expect(document.activeElement).toBe(row("c").querySelector(".archive-sheet-restore"));
     expect(row("b").querySelector(".archive-sheet-open")).not.toBeNull();
+  });
+
+  it("blocks invalid custom retention days and requires confirmation when items would be deleted immediately", async () => {
+    mocks.saveSetting.mockReset().mockResolvedValue(true);
+    const DAY = 86_400_000;
+    const now = Date.now();
+    hydrateGlobalSettings({ archiveRetentionDays: 30 } as never);
+    const container = document.createElement("div"); document.body.append(container);
+    const root = createRoot(container);
+    const onOpenChange = vi.fn();
+    cleanup = () => { act(() => root.unmount()); container.remove(); };
+    await act(async () => {
+      root.render(createElement(ArchiveRetention, {
+        open: true,
+        onOpenChange,
+        archivedAts: [now - 2 * DAY, now - 16 * DAY],
+      }));
+    });
+    const chips = () => [...container.querySelectorAll<HTMLButtonElement>(".archive-retention-chip")];
+    const applyBtn = () => container.querySelector<HTMLButtonElement>(".archive-retention-apply")!;
+    // Custom mode rejects out-of-range values without calling save.
+    await act(async () => { chips().at(-1)!.click(); });
+    const input = container.querySelector<HTMLInputElement>(".archive-retention-custom-input")!;
+    const setInput = async (val: string) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      await act(async () => {
+        setter.call(input, val);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    await setInput("0");
+    await act(async () => { applyBtn().click(); });
+    expect(mocks.saveSetting).not.toHaveBeenCalled();
+    await setInput("366");
+    await act(async () => { applyBtn().click(); });
+    expect(mocks.saveSetting).not.toHaveBeenCalled();
+    // Valid custom 14 days expires 1 archived item -> blocked until confirmation checkbox is checked.
+    await setInput("14");
+    expect(applyBtn().getAttribute("aria-disabled")).toBe("true");
+    await act(async () => { applyBtn().click(); });
+    expect(mocks.saveSetting).not.toHaveBeenCalled();
+    const confirmBox = container.querySelector<HTMLInputElement>(".archive-retention-confirm input")!;
+    await act(async () => { confirmBox.click(); });
+    expect(applyBtn().getAttribute("aria-disabled")).toBeNull();
+    await act(async () => { applyBtn().click(); });
+    expect(mocks.saveSetting).toHaveBeenCalledExactlyOnceWith("archiveRetentionDays", 14);
   });
 });

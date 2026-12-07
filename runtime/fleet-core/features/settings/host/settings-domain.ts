@@ -119,16 +119,26 @@ export interface ConsoleGeneralSettings {
    */
   readonly shortcuts?: ShortcutBindings;
   /**
-   * 보관 Objective 자동 정리 일수. null·부재는 꺼짐이다. 7·30·90만 유효하다.
+   * 보관 Objective 자동 정리 일수(1–365 정수). null·부재는 꺼짐이다.
    */
   readonly archiveRetentionDays?: ArchiveRetentionDays;
 }
 
-/** 보관 자동 정리. null 은 꺼짐이고, 그 밖의 값은 저장·응답 모두에서 null 로 읽는다. */
-export type ArchiveRetentionDays = 7 | 30 | 90 | null;
+export const ARCHIVE_RETENTION_MIN_DAYS = 1;
+export const ARCHIVE_RETENTION_MAX_DAYS = 365;
+
+/** 보관 자동 정리(1–365 정수). null 은 꺼짐이고, 그 밖의 값은 저장·응답 모두에서 null 로 읽는다. */
+export type ArchiveRetentionDays = number | null;
+
+export function isValidArchiveRetentionDays(value: unknown): value is number {
+  return typeof value === "number"
+    && Number.isInteger(value)
+    && value >= ARCHIVE_RETENTION_MIN_DAYS
+    && value <= ARCHIVE_RETENTION_MAX_DAYS;
+}
 
 export function readArchiveRetentionDays(value: unknown): ArchiveRetentionDays {
-  return value === 7 || value === 30 || value === 90 ? value : null;
+  return isValidArchiveRetentionDays(value) ? value : null;
 }
 
 /** 바인드 주소는 IPv4 리터럴이거나 단순 호스트명만 허용한다. */
@@ -368,7 +378,7 @@ function readConsoleGeneralSettings(value: unknown): ConsoleGeneralSettings | nu
   const taskforceBubbleColor = typeof value.taskforceBubbleColor === "boolean" ? value.taskforceBubbleColor : undefined;
   const experiments = value.experiments !== undefined ? resolveExperimentSettings(value.experiments) : undefined;
   const shortcuts = sanitizeShortcutBindings(value.shortcuts);
-  const archiveRetentionDays = value.archiveRetentionDays === 7 || value.archiveRetentionDays === 30 || value.archiveRetentionDays === 90 || value.archiveRetentionDays === null
+  const archiveRetentionDays = value.archiveRetentionDays === null || isValidArchiveRetentionDays(value.archiveRetentionDays)
     ? value.archiveRetentionDays
     : undefined;
   return {
@@ -691,8 +701,8 @@ async function mutateGlobalSettings(
     deps.writeJson(res, 400, { error: "invalid_shortcuts" });
     return;
   }
-  // 허용 일수·null 외에는 저장하지 않는다. 잘못된 값을 꺼짐으로 접으면 화면이 저장됐다고 믿는다.
-  if (body.archiveRetentionDays !== undefined && body.archiveRetentionDays !== null && body.archiveRetentionDays !== 7 && body.archiveRetentionDays !== 30 && body.archiveRetentionDays !== 90) {
+  // 허용 일수(1–365 정수)·null 외에는 저장하지 않는다. 잘못된 값을 꺼짐으로 접으면 화면이 저장됐다고 믿는다.
+  if (body.archiveRetentionDays !== undefined && body.archiveRetentionDays !== null && !isValidArchiveRetentionDays(body.archiveRetentionDays)) {
     deps.writeJson(res, 400, { error: "invalid_archive_retention_days" });
     return;
   }
@@ -725,7 +735,7 @@ async function mutateGlobalSettings(
         ...(body.fonts !== undefined ? { fonts: readFontSettings(body.fonts)! } : {}),
         ...(body.experiments !== undefined ? { experiments: nextExperiments } : {}),
         ...(isShortcutBindingsInput(body.shortcuts) ? { shortcuts: body.shortcuts } : {}),
-        ...(body.archiveRetentionDays === null || body.archiveRetentionDays === 7 || body.archiveRetentionDays === 30 || body.archiveRetentionDays === 90 ? { archiveRetentionDays: body.archiveRetentionDays } : {}),
+        ...(body.archiveRetentionDays === null || isValidArchiveRetentionDays(body.archiveRetentionDays) ? { archiveRetentionDays: body.archiveRetentionDays } : {}),
       },
     };
   });
