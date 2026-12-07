@@ -560,13 +560,23 @@ export function createServerStoreRegistry(options: CreateServerStoreRegistryOpti
   };
 
   const pickFallbackId = (list: readonly ServerConnection[], allowPreferred: boolean): string | null => {
-    const ids = new Set(list.map((c) => c.id));
+    const byId = new Map(list.map((c) => [c.id, c]));
+    const homeId = connections.home?.id ?? null;
+    const isSelectableStartupTarget = (id: string | null): id is string => {
+      if (id === null) return false;
+      const candidate = byId.get(id);
+      if (!candidate) return false;
+      if (homeId !== null && candidate.id !== homeId && isStoppedStatus(candidate.status.get())) {
+        return false;
+      }
+      return true;
+    };
     if (allowPreferred) {
       const stored = screenStorage.device.get(ACTIVE_CONNECTION_STORAGE_KEY);
-      if (stored !== null && ids.has(stored)) return stored;
-      if (connections.preferred !== null && ids.has(connections.preferred)) return connections.preferred;
+      if (isSelectableStartupTarget(stored)) return stored;
+      if (isSelectableStartupTarget(connections.preferred)) return connections.preferred;
     }
-    if (connections.home !== null && ids.has(connections.home.id)) return connections.home.id;
+    if (homeId !== null && byId.has(homeId)) return homeId;
     return list[0]?.id ?? null;
   };
 

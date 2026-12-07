@@ -3,16 +3,15 @@ import { openConsoleMenu } from "./console-menu.js";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  CONSOLE_SECTION_EVENT,
-  CONSOLE_UNIFIED_SIDEBAR_EVENT,
   UNIFIED_SIDEBAR_HOME,
   UNIFIED_SIDEBAR_PATH,
-  projectUnifiedSidebar,
   type UnifiedSidebarLayout,
 } from "@fleet-console/protocol/desktop/console-section";
 
 import type { ManagedServerState, MountScreen } from "../slots/index.js";
 import { mountScreen } from "../index.js";
+import { mountScreenForTest } from "../core/client/src/app/mount-screen.js";
+import { ACTIVE_CONNECTION_STORAGE_KEY } from "../core/client/src/runtime/screen-storage.js";
 import { preloadObjectiveRecordsDesktop } from "../features/workspace/client/objective-records.js";
 import {
   createFakeScreenSlots,
@@ -54,7 +53,7 @@ interface FakeUnifiedServerSeed {
   readonly machineId?: string;
   readonly kind: "home" | "remote";
   readonly label: string;
-  readonly status?: "open" | "connecting" | "reconnecting" | "closed";
+  readonly status?: "open" | "connecting" | "reconnecting" | "closed" | "unauthorized" | "incompatible";
   readonly commodores: readonly {
     readonly id: string;
     readonly name: string;
@@ -604,18 +603,21 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect((window as { __ext3DocMarker?: string }).__ext3DocMarker).toBe("no-reload-alive");
     expect(homeServer.captured.some((req) => req.path === "/api/v1/commodore/state" && req.body.includes(HOME_COMMODORE_ID))).toBe(true);
 
-    // 5. Remote disconnects (reconnecting): remote rows drop and saved section membership survives. The app menu lists no consoles.
+    // 5. Remote disconnects (reconnecting): remote rows drop, ScreenMachineNotices surfaces recovery actions, and saved section membership survives. The app menu lists no consoles.
     act(() => { remoteServer.connection.status.set("reconnecting"); });
     await flushUi(300);
     expect(root.querySelector(`[data-commodore-id="${REMOTE_COMMODORE_ID}"]`)).toBeNull();
-    expect(root.querySelector(".unified-machine-notice")).toBeNull();
+    const reconnectingNotice = root.querySelector<HTMLLIElement>(`.unified-machine-notice[data-server-id="${REMOTE_MACHINE_ID}"]`);
+    expect(reconnectingNotice).not.toBeNull();
+    expect(reconnectingNotice?.dataset.status).toBe("reconnecting");
     expect(openConsoleMenu(root).querySelectorAll('[role="menuitemradio"]')).toHaveLength(0);
     expect(homeServer.getStoredLayout()?.membership.find((m) => m.consoleId === REMOTE_MACHINE_ID && m.commodoreId === REMOTE_COMMODORE_ID)?.sectionId).toBe("sec-meta");
 
-    // Remote recovers -> row returns to "플릿 메타" automatically.
+    // Remote recovers -> row returns to "플릿 메타" automatically and the notice disappears.
     act(() => { remoteServer.connection.status.set("open"); });
     await flushUi(600);
     expect(root.querySelector(`[data-sidebar-section="sec-meta"] [data-commodore-id="${REMOTE_COMMODORE_ID}"]`)).not.toBeNull();
+    expect(root.querySelector(`.unified-machine-notice[data-server-id="${REMOTE_MACHINE_ID}"]`)).toBeNull();
   });
 
   it("keeps commodore-list loading, failure, and empty recovery apart, keeps the home failure bar informational and opens WSL details from its chip without switching, and keeps the app menu to Help and Settings", async () => {
@@ -695,8 +697,12 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(bundle.managed!.openDetailsCalls).toEqual([]);
     expect(document.querySelector(".unified-machine-card")).toBeNull();
 
-    // A stopped WSL without commodores gets no row, notice, or app-menu entry: the menu holds only Help and Settings.
-    expect(root.querySelector(".unified-machine-notice")).toBeNull();
+    // A stopped WSL without commodores gets a ScreenMachineNotices entry (Start + Manage, 0 auto-starts),
+    // while the app menu holds only Help and Settings.
+    const stoppedWslNotice = root.querySelector<HTMLLIElement>(`.unified-machine-notice[data-server-id="${WSL_CONNECTION_ID}"]`);
+    expect(stoppedWslNotice).not.toBeNull();
+    expect(stoppedWslNotice?.querySelector('[data-action="managed-start"]')).not.toBeNull();
+    expect(stoppedWslNotice?.querySelector('[data-action="managed-details"]')).not.toBeNull();
     const menu = openConsoleMenu(root);
     expect(menu.children).toHaveLength(2);
     expect(menu.querySelectorAll('[role="menuitemradio"]')).toHaveLength(0);
@@ -786,7 +792,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(cardBundle.managed!.openDetailsCalls).toEqual([WSL_CONNECTION_ID, WSL_CONNECTION_ID]);
   });
 
-  it("keeps 1-server Desktop unified while leaving Browser, Mobile (home:null regardless of layout), and Old Desktop Shell unchanged", async () => {
+  it("keeps 1-server Desktop unified while leaving Browser and Mobile (home:null regardless of layout) unchanged", async () => {
     const homeLayout: UnifiedSidebarLayout = {
       v: 1,
       seeded: true,
@@ -878,68 +884,6 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
       expect(root.querySelector('[data-sidebar-section="sec-fleet"]'), `mobile layout=${mobileLayout} must keep unified sidebar off`).toBeNull();
       act(() => { activeHandle!.unmount(); activeHandle = null; });
     }
-
-    // (4) Old Desktop Shell (wide, window, manage: null, 1 server) -> screen does not fetch unified-sidebar; legacy event still works
-    const legacyHome = makeFakeServer({
-      id: "home",
-      kind: "home",
-      label: "Legacy Home",
-      commodores: [{ id: HOME_COMMODORE_ID, name: "옛 셸 사령관", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }],
-    });
-    const legacyBundle = createFakeScreenSlots({
-      connections: [legacyHome.connection],
-      home: legacyHome.connection,
-      layout: "wide",
-      withWindow: true,
-      withManage: false,
-      popupRoot: document.body,
-      routeBase: "",
-      storageInitial: { "fleet-console.locale": "en" },
-    });
-    act(() => { activeHandle = mountScreen(root, legacyBundle.slots); });
-    await flushUi(400);
-    expect(legacyHome.captured.filter((r) => r.path === UNIFIED_SIDEBAR_PATH)).toHaveLength(0);
-
-    const legacyLayout: UnifiedSidebarLayout = {
-      v: 1,
-      seeded: true,
-      sections: [{ id: "sec-legacy", name: "옛 섹션", collapsed: false }],
-      membership: [{ consoleId: UNIFIED_SIDEBAR_HOME, commodoreId: HOME_COMMODORE_ID, sectionId: "sec-legacy" }],
-      order: [{ consoleId: UNIFIED_SIDEBAR_HOME, commodoreId: HOME_COMMODORE_ID }],
-      unsectionedCollapsed: false,
-    };
-    const legacyState = projectUnifiedSidebar(legacyLayout, [{
-      consoleId: UNIFIED_SIDEBAR_HOME,
-      label: "Legacy Home",
-      address: "127.0.0.1:4173",
-      home: true,
-      kind: "local",
-      status: "ready",
-      entryId: "legacy-entry-home",
-      roster: { status: "ok", more: 0, sections: [], commodores: [{ id: HOME_COMMODORE_ID, name: "옛 셸 사령관" }] },
-    }]);
-    act(() => {
-      window.dispatchEvent(new CustomEvent(CONSOLE_SECTION_EVENT, {
-        detail: {
-          v: 1,
-          expanded: true,
-          entries: [{
-            id: "legacy-entry-home",
-            kind: "local",
-            label: "Legacy Home",
-            address: "127.0.0.1:4173",
-            version: "1.0.0",
-            active: true,
-            home: true,
-            status: "ready",
-          }],
-        },
-      }));
-      window.dispatchEvent(new CustomEvent(CONSOLE_UNIFIED_SIDEBAR_EVENT, { detail: legacyState }));
-    });
-    await flushUi(200);
-    expect(root.querySelector('[data-sidebar-section="sec-legacy"]')).not.toBeNull();
-    expect(legacyHome.captured.filter((r) => r.path === UNIFIED_SIDEBAR_PATH)).toHaveLength(0);
   });
 
   it("flushes unsaved unified sidebar edits in one POST after home reconnects from closed", async () => {
@@ -1236,5 +1180,162 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
 
     expect((window as { __ext3DocMarker?: string }).__ext3DocMarker).toBe("no-reload-settings-open");
     expect(root.querySelector<HTMLElement>("aside.objective-records-side-bar")?.dataset.activeServerId).toBe(REMOTE_MACHINE_ID);
+  });
+
+  it("shows ScreenMachineNotices for stopped WSL (0 auto-start) and stopped remotes, and isolates non-home failure inside ConversationStage while keeping local shell and sidebar active", async () => {
+    const home = makeFakeServer({
+      id: "home",
+      machineId: UNIFIED_SIDEBAR_HOME,
+      kind: "home",
+      label: "This computer",
+      commodores: [{ id: HOME_COMMODORE_ID, name: "Home Commodore", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }],
+    });
+    const wslStopped = makeFakeServer({
+      id: WSL_CONNECTION_ID,
+      machineId: WSL_MACHINE_ID,
+      kind: "remote",
+      label: "Ubuntu",
+      status: "closed",
+      commodores: [],
+    });
+    const remoteClosed = makeFakeServer({
+      id: "rem-closed",
+      machineId: "rem-closed",
+      kind: "remote",
+      label: "Closed Mac",
+      status: "closed",
+      commodores: [],
+    });
+    const remoteUnauth = makeFakeServer({
+      id: "rem-unauth",
+      machineId: "rem-unauth",
+      kind: "remote",
+      label: "Unauth Mac",
+      status: "unauthorized",
+      commodores: [],
+    });
+    const remoteIncompat = makeFakeServer({
+      id: "rem-incompat",
+      machineId: "rem-incompat",
+      kind: "remote",
+      label: "Old Mac",
+      status: "incompatible",
+      commodores: [],
+    });
+    const remoteLive = makeFakeServer({
+      id: REMOTE_MACHINE_ID,
+      machineId: REMOTE_MACHINE_ID,
+      kind: "remote",
+      label: "Live Mac",
+      status: "open",
+      commodores: [{ id: REMOTE_COMMODORE_ID, name: "Secret Remote Commodore", theaterId: REMOTE_THEATER_ID, objectiveId: REMOTE_OBJECTIVE_ID }],
+    });
+
+    const bundle = createFakeScreenSlots({
+      connections: [
+        home.connection,
+        wslStopped.connection,
+        remoteClosed.connection,
+        remoteUnauth.connection,
+        remoteIncompat.connection,
+        remoteLive.connection,
+      ],
+      home: home.connection,
+      layout: "wide",
+      withWindow: true,
+      withManage: true,
+      withManaged: true,
+      popupRoot: document.body,
+      routeBase: "",
+      // Startup safety: stored active id points to a stopped non-home server -> must boot on home!
+      storageInitial: {
+        "fleet-console.locale": "en",
+        [ACTIVE_CONNECTION_STORAGE_KEY]: "rem-closed",
+      },
+    });
+    bundle.managed!.targets.set(["home", WSL_CONNECTION_ID]);
+    setManagedStates(bundle.managed!, [
+      ["home", { lifecycle: "running", actions: ["restart", "stop"] }],
+      [WSL_CONNECTION_ID, { lifecycle: "stopped", actions: ["start"] }],
+    ]);
+
+    let testMount!: ReturnType<typeof mountScreenForTest>;
+    act(() => {
+      testMount = mountScreenForTest(root, bundle.slots);
+      activeHandle = testMount;
+    });
+    await flushUi(500);
+
+    // 1) Startup fallback: booted onto home instead of stopped remote, and 0 WSL auto-starts occurred.
+    expect(root.querySelector<HTMLElement>("aside.objective-records-side-bar")?.dataset.activeServerId).toBe("home");
+    expect(bundle.managed!.runCalls).toEqual([]);
+    expect(wslStopped.connection.requests).toEqual([]);
+
+    // 2) ScreenMachineNotices renders stopped WSL (WSL tag + Start + Manage) and closed/unauthorized/incompatible remotes.
+    const wslNotice = root.querySelector<HTMLLIElement>(`.unified-machine-notice[data-server-id="${WSL_CONNECTION_ID}"]`);
+    expect(wslNotice).not.toBeNull();
+    expect(wslNotice!.querySelector(".side-console-tag")?.textContent).toBe("WSL");
+    const wslStartBtn = wslNotice!.querySelector<HTMLButtonElement>('[data-action="managed-start"]');
+    const wslManageBtn = wslNotice!.querySelector<HTMLButtonElement>('[data-action="managed-details"]');
+    expect(wslStartBtn).not.toBeNull();
+    expect(wslManageBtn).not.toBeNull();
+    expect(bundle.managed!.runCalls).toEqual([]);
+
+    // Clicking Start calls shellManaged.run(WSL_CONNECTION_ID, "start") ONLY on user click.
+    act(() => { wslStartBtn!.click(); });
+    expect(bundle.managed!.runCalls).toEqual([{ target: WSL_CONNECTION_ID, action: "start" }]);
+    act(() => { wslManageBtn!.click(); });
+    expect(bundle.managed!.openDetailsCalls).toEqual([WSL_CONNECTION_ID]);
+
+    const closedNotice = root.querySelector<HTMLLIElement>('.unified-machine-notice[data-server-id="rem-closed"]');
+    expect(closedNotice?.querySelector('[data-action="reconnect"]')).not.toBeNull();
+    expect(closedNotice?.querySelector('[data-action="open-server"]')).not.toBeNull();
+    expect(closedNotice?.querySelector('[data-action="forget-server"]')).not.toBeNull();
+
+    const unauthNotice = root.querySelector<HTMLLIElement>('.unified-machine-notice[data-server-id="rem-unauth"]');
+    expect(unauthNotice?.querySelector('[data-action="repair"]')).not.toBeNull();
+    expect(unauthNotice?.querySelector('[data-action="forget-server"]')).not.toBeNull();
+
+    const incompatNotice = root.querySelector<HTMLLIElement>('.unified-machine-notice[data-server-id="rem-incompat"]');
+    expect(incompatNotice?.querySelector('[data-action="check-again"]')).not.toBeNull();
+    expect(incompatNotice?.querySelector('[data-action="forget-server"]')).not.toBeNull();
+
+    // 3) Switch to open remote, then transition it to closed / unauthorized / incompatible:
+    //    Local shell (<App />) and unified sidebar stay mounted, NOT inert, NO root stop overlay,
+    //    and ConversationStage renders scoped recovery card without exposing remote conversation body!
+    act(() => { testMount.servers.select(REMOTE_MACHINE_ID); });
+    await flushUi(400);
+    expect(root.querySelector<HTMLElement>("aside.objective-records-side-bar")?.dataset.activeServerId).toBe(REMOTE_MACHINE_ID);
+    expect(root.querySelector(".conversation-stage-connection-state")).toBeNull();
+
+    for (const stoppedStatus of ["closed", "unauthorized", "incompatible"] as const) {
+      act(() => { remoteLive.connection.status.set(stoppedStatus); });
+      await flushUi(200);
+
+      // Root App shell and sidebar stay active and non-inert!
+      expect(root.querySelector(".screen-stop-overlay")).toBeNull();
+      expect(root.querySelector(".screen-workspace-app")?.hasAttribute("inert")).toBe(false);
+      expect(root.querySelector(".screen-workspace-app")?.getAttribute("aria-hidden")).toBeNull();
+      expect(root.querySelector("aside.objective-records-side-bar")).not.toBeNull();
+
+      // Stage isolates failure with scoped card and hides conversation body & right rail.
+      const stageCard = root.querySelector<HTMLElement>(".conversation-stage-connection-state");
+      expect(stageCard, `stage recovery card for ${stoppedStatus}`).not.toBeNull();
+      expect(stageCard?.dataset.screenState).toBe(stoppedStatus);
+      if (stoppedStatus === "unauthorized") {
+        expect(stageCard?.dataset.opaque).toBe("true");
+      }
+      expect(root.querySelector(".conversation-column")).toBeNull();
+      expect(root.querySelector(".conversation-stage-view")).toBeNull();
+      expect(stageCard?.querySelector('.screen-status-switch-btn[data-server-id="home"]')).not.toBeNull();
+    }
+
+    // Clicking a home commodore in the still-active left sidebar seamlessly returns to home!
+    const homeRowBtn = root.querySelector<HTMLButtonElement>(`[data-commodore-id="${HOME_COMMODORE_ID}"] .side-bar-theater-activate`);
+    expect(homeRowBtn).not.toBeNull();
+    act(() => { homeRowBtn!.click(); });
+    await flushUi(400);
+    expect(root.querySelector<HTMLElement>("aside.objective-records-side-bar")?.dataset.activeServerId).toBe("home");
+    expect(root.querySelector(".conversation-stage-connection-state")).toBeNull();
   });
 });

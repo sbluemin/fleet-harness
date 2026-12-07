@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 
 import { SettingsHelp } from "../../../core/client/src/chrome/components/settings-help.js";
 import { renderMessage, useT, type CoreMessageKey } from "../../../core/client/src/i18n/index.js";
-import { useOptionalActiveServerStore, useOptionalScreenRuntime, useOptionalScreenSlots, useOptionalServerStores, useOptionalSlotValue, useSlotValue } from "../../../core/client/src/runtime/screen-context.js";
+import { useOptionalActiveServerStore, useOptionalScreenRuntime, useOptionalServerStores, useOptionalSlotValue, useSlotValue } from "../../../core/client/src/runtime/screen-context.js";
 import { serverStatusMessageKey } from "../../../core/client/src/runtime/server-navigation.js";
 import { resolveServerMark, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import type { ConnectionStatus } from "../../../slots/index.js";
@@ -429,7 +429,7 @@ function ManagedServerHostRow({ store, isActive }: { readonly store: ServerStore
           className="remote-host-open"
           disabled={openDisabled}
           onClick={() => {
-            if (needsReopen) store.connection.reopen();
+            if (needsReopen) store.reopenByUser();
             runtime?.servers.select(store.id);
           }}
         >
@@ -455,9 +455,6 @@ function RemoteHostRow({ host, reach }: { readonly host: RemoteHost; readonly re
   const [label, setLabel] = useState(host.label);
   const [busy, setBusy] = useState(false);
   const live = reach !== undefined && reach !== "checking" && reach.trusted;
-  const answered = reach === undefined || reach === "checking" || reach.reachable;
-  // 여는 것만 셸이 필요하다 — 추가·이름 변경·삭제는 서버가 하는 일이라 브라우저에서도 그대로다.
-  const canOpen = (useOptionalScreenSlots()?.shell.window ?? null) !== null;
 
   return (
     <li className="remote-host">
@@ -477,17 +474,8 @@ function RemoteHostRow({ host, reach }: { readonly host: RemoteHost; readonly re
             void renameRemoteHost(host.id, next).catch(() => setLabel(host.label)).finally(() => setBusy(false));
           }}
         />
-        <small>{`${host.hostname}:${host.port} · ${canOpen ? reachLabel(reach, t) : t("settings.remote.hosts.desktopOnly")}`}</small>
+        <small>{`${host.hostname}:${host.port} · ${reachLabel(reach, t)} · ${t("settings.remote.hosts.desktopOnly")}`}</small>
       </span>
-      <button
-        type="button"
-        className="remote-host-open"
-        title={canOpen ? undefined : t("settings.remote.hosts.desktopOnly")}
-        disabled={busy || !answered || !canOpen}
-        onClick={() => location.assign(new URL("/console/", `${host.origin}/`).toString())}
-      >
-        {t("settings.remote.hosts.open")}
-      </button>
       <button
         type="button"
         className="remote-revoke"

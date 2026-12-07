@@ -1,6 +1,5 @@
 import { useManagedServer } from "../../../../core/client/src/runtime/managed-server.js";
 import { FolderIcon, PencilIcon, PlusIcon, TaskforceIcon, TrashIcon } from "./sidebar-menu-icons.js";
-import { ConsoleSectionHead, useConsoleSections, type ConsoleSections } from "../../../remote-access/client/console-sections.js";
 
 /** 사령관·TF 한 줄 — 서버가 내린 전체 순서(order)로 섞어 세운다. 행 id는 두 종류의 UUID를 함께 든다. */
 type SideBarFace =
@@ -30,7 +29,7 @@ import { useSearchShortcutLabel } from "../../../../core/client/src/integration/
 import { DirectoryBrowserModal } from "../../../../core/client/src/chrome/components/directory-browser-modal.js";
 import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
 import { captureElementScrollSnapshot, getServerScrollMemory, restoreElementScrollSnapshot, type ScrollSnapshot } from "../../../../core/client/src/runtime/scroll-memory.js";
-import { commodoreRailTab, isCommodoreConversationActive, isCommodoreConversationOpen, openCommodoreConversation } from "../../../commodore/client/commodore-conversation.js";
+import { isCommodoreConversationActive, isCommodoreConversationOpen, openCommodoreConversation } from "../../../commodore/client/commodore-conversation.js";
 import { requestCommodoreDelete } from "../../../commodore/client/commodore-delete-modal.js";
 import { requestCommodoreCreate } from "../../../commodore/client/commodore-create-modal.js";
 import { refreshCommodoreList, replaceCommodoreList, replaceSidebarOrder, setZoneCommodore, useCommodoreListFailed, useCommodoreListLoaded, useSidebarCommodores, useSidebarOrder, type SidebarCommodore } from "../../../commodore/client/commodore-list.js";
@@ -48,8 +47,6 @@ import { CommodoreSidebarSection, CommodoreSectionMoveMenu, useCommodoreSidebarS
 import { UnifiedSidebarList, type UnifiedStandingMenu } from "./unified-sidebar-sections.js";
 import type { UnifiedSidebarRow } from "@fleet-console/protocol/desktop/console-section";
 import { useUnifiedSidebar } from "./unified-sidebar.js";
-import { closeRailPanel, getRailStoreSnapshot, openRailPanel } from "../../../../core/client/src/chrome/rail/rail-store.js";
-import { ConsoleRosterSection } from "./console-roster.js";
 import {
   useOptionalActiveServerStore,
   useOptionalSlotValue,
@@ -135,31 +132,6 @@ interface TheaterActionsMenuProps {
   readonly onClose: () => void;
 }
 
-/**
- * 지금 떠 있는 콘솔의 목록.
- * 콘솔이 하나뿐이면 예전과 같다 — 꺼져 있거나 시작·종료 중일 때만 캡슐 머리글이 서고, 아니면 목록을 그대로 돌려준다.
- * 콘솔이 둘 이상이면 머리글 없이 목록만 맨 위에 둔다. 그때의 상자는 호버 독을 가둬, 아래 붙은 콘솔 행 위로 올라오지 않게 한다.
- */
-function ActiveConsoleSection({ entry, folded, count, sections, compact, headed = false, children }: {
-  readonly entry: ConsoleSections["active"];
-  readonly folded: boolean;
-  readonly count: number;
-  readonly sections: ConsoleSections;
-  readonly compact: boolean;
-  /** 심리스일 때 집이 아닌 활성 콘솔도 제자리에 머리글을 세운다. */
-  readonly headed?: boolean;
-  readonly children: ReactNode;
-}) {
-  if (!entry) return <>{children}</>;
-  if (sections.ownHead || headed) {
-    return <li className="side-console is-active" data-console-id={entry.id}>
-      <ConsoleSectionHead entry={entry} folded={folded} count={count} sections={sections} compact={compact} appearance={headed ? "row" : "plate"} />
-      {folded ? null : <ol className="side-console-own" aria-label={entry.label}>{children}</ol>}
-    </li>;
-  }
-  return <li className="side-console-own"><ol>{children}</ol></li>;
-}
-
 const DRAG_THRESHOLD_PX = 6;
 const AUTO_SCROLL_EDGE_PX = 34;
 const AUTO_SCROLL_STEP_PX = 18;
@@ -187,14 +159,13 @@ export function ObjectiveRecordsSideBar({
   const surface = useConversationSurface();
   const expandedCommanders = useCommanderExpanded();
   const sidebarSections = useCommodoreSidebarSections();
-  const consoles = useConsoleSections();
   const unified = useUnifiedSidebar();
   const activeServerStore = useOptionalActiveServerStore();
   const activeServerLabel = useOptionalSlotValue(activeServerStore?.connection.label ?? null, null);
   const activeServerStatus = useOptionalSlotValue(activeServerStore?.connection.status ?? null, null);
   const activeServerManaged = useManagedServer(activeServerStore);
   const pendingJump = usePendingServerJump(activeServerStore?.id ?? null);
-  // 새 Desktop 다중 서버 길이나 옛 셸이 통합 배치를 활성화하면 서버 머리글 없이 한 벌로 그린다. 브라우저·모바일·비통합 옛 셸은 아래 기존 경로 그대로다.
+  // Desktop 다중 서버 길이 통합 배치를 활성화하면 서버 머리글 없이 한 벌로 그린다. 브라우저·모바일은 아래 로컬 경로 그대로다.
   const unifiedReady = unified.active && unified.layout !== null;
   const sidebarSectionsRef = useRef(sidebarSections);
   const { objectiveRecordRuntime, objectiveRecordsHydrated, pendingSideBarAddTheater, activeObjectiveId } = useConsoleState();
@@ -234,109 +205,6 @@ export function ObjectiveRecordsSideBar({
   // 순위에 없는 행(저장 전 새 행)은 뒤에 붙는다. TF 미리보기가 비었으면 원장을 읽어 채운다.
   const commodoreSections = useSidebarCommodores(objectiveRecords, t("sidebar.commodore.fallback"));
   const commodoresLoaded = useCommodoreListLoaded();
-  // 다른 콘솔에서 사령관을 눌러 넘어온 화면 — 눌렀던 높이에 그 행을 맞추고 그 사령관의 대화를 연다.
-  // 대화 화면은 첫 목록을 칠한 뒤에야 열 수 있으므로, 열릴 때까지 프레임마다 다시 시도한다. 그 사령관이 더는 없으면 도착만 알린다.
-  const arrival = consoles.arrival;
-  const consoleArrived = useRef(consoles.arrived);
-  consoleArrived.current = consoles.arrived;
-  // 대화를 열면 목록이 다시 그려진다. 목록을 의존성에 두면 그 갱신이 이 효과를 다시 불러 끝없이 돈다 — 최신 목록은 ref로 읽는다.
-  const arrivalSections = useRef(commodoreSections);
-  arrivalSections.current = commodoreSections;
-  const arrivalRecords = useRef(objectiveRecords);
-  arrivalRecords.current = objectiveRecords;
-  // 스크롤 목표는 arrival이 지워진 뒤에도 유지한다. 사람 입력이나 3초, 또는 로드 후 300ms 정지가 끝낸다.
-  const scrollJob = useRef<{ key: string; top: number; deadline: number; stableSince: number | null; lastHeight: number; stop: boolean } | null>(null);
-  const [scrollHoldOn, setScrollHoldOn] = useState(false);
-  const arrivalOpened = useRef<string | null>(null);
-  const arrivalPanelApplied = useRef<string | null>(null);
-  useEffect(() => {
-    if (!arrival || !commodoresLoaded) return;
-    const known = arrivalSections.current.some((section) => section.commodoreId === arrival.commodore);
-    const openKey = `${arrival.commodore}\0${arrival.commander ?? ""}`;
-    let frame = 0;
-    const deadline = performance.now() + 3_000;
-    // open → 펼침 레이아웃이 반영될 프레임 → 그 다음에야 스크롤을 잠근다.
-    let phase: "open" | "settle" | "done" = arrivalOpened.current === openKey ? "settle" : "open";
-    const place = () => {
-      if (arrival.scrollTop !== null) return;
-      const list = listRef.current;
-      // 통합 배치에서는 행 id가 「콘솔\사령관」 합성키라 사령관 id로는 data-commodore-id로 찾는다.
-      const row = known && list ? list.querySelector<HTMLElement>(`.side-bar-theater-section[data-theater-id="${CSS.escape(arrival.commodore)}"], .side-bar-theater-section[data-commodore-id="${CSS.escape(arrival.commodore)}"]`) : null;
-      if (!list || !row) return;
-      // 옛 셸은 scrollTop 없이 anchorY만 보낸다. 도착한 목록은 맨 위에서 시작하므로, 고른 행이 보이게만 한다.
-      (row.querySelector<HTMLElement>(".side-bar-theater-header") ?? row).scrollIntoView({ block: "nearest" });
-      const overflow = row.getBoundingClientRect().bottom - list.getBoundingClientRect().bottom;
-      if (overflow > 0 && overflow <= 8) list.scrollTop += overflow;
-    };
-    const attempt = () => {
-      const past = performance.now() > deadline;
-      // 효과 시작 시점의 known은 목록이 아직 비어 있으면 그대로 굳는다. 매 프레임 다시 읽는다.
-      if (arrival.commodore.startsWith("taskforce:")) {
-        openTaskforce(arrival.commodore.slice("taskforce:".length));
-        place(); consoleArrived.current(); return;
-      }
-      const knownNow = arrivalSections.current.some((section) => section.commodoreId === arrival.commodore);
-      const commanderId = arrival.commander;
-      const commanderKnown = commanderId !== null && arrivalRecords.current.some((record) => record.id === commanderId && record.commodoreId === arrival.commodore);
-      const commodoreOpen = isCommodoreConversationOpen(arrival.commodore);
-      if (phase === "open") {
-        // 지휘관이 없으면 그 사령관 대화가 실제로 열릴 때까지 다시 연다. 포트가 아직 없거나 마지막 선택 복원이 덮어써도 한 번에 포기하지 않는다.
-        // 3초는 목록에 끝내 없을 때의 탈출구다.
-        if (commanderId !== null) {
-          if (!(knownNow && commanderKnown) && !past) {
-            frame = requestAnimationFrame(attempt);
-            return;
-          }
-          place();
-          if (knownNow && commanderKnown && arrivalOpened.current !== openKey) openCommanderConversation(arrival.commodore, commanderId);
-          else if (past && knownNow && !commodoreOpen && arrivalOpened.current !== openKey) openCommodoreConversation(arrival.commodore);
-        } else if (!knownNow && !past) {
-          frame = requestAnimationFrame(attempt);
-          return;
-        } else if (knownNow && !commodoreOpen) {
-          const opened = openCommodoreConversation(arrival.commodore);
-          if (!opened && !past) {
-            frame = requestAnimationFrame(attempt);
-            return;
-          }
-        }
-        if (arrivalOpened.current !== openKey && knownNow && (commanderId === null || commanderKnown || past)) {
-          selectBrowserSpaceForCommodore(arrival.commodore);
-        }
-        arrivalOpened.current = openKey;
-        phase = "settle";
-        if (!past) {
-          frame = requestAnimationFrame(attempt);
-          return;
-        }
-      }
-      // 잠그기 전에 마지막 선택 복원이 사령관 행 도착을 덮어썼으면 다시 연다. 지휘관 도착은 이미 그 화면을 연 경로라 여기서 건드리지 않는다.
-      if (commanderId === null && knownNow && !isCommodoreConversationOpen(arrival.commodore) && !past) {
-        openCommodoreConversation(arrival.commodore);
-        frame = requestAnimationFrame(attempt);
-        return;
-      }
-      if (phase === "settle" && !past) {
-        phase = "done";
-        frame = requestAnimationFrame(attempt);
-        return;
-      }
-      // 스크롤 복원은 아래 효과가 arrival이 지워진 뒤에도 이어 간다. 여기서는 대화와 우측 사이드바만 마무리한다.
-      if (arrival.rightPanel && arrivalPanelApplied.current !== openKey) {
-        arrivalPanelApplied.current = openKey;
-        const current = getRailStoreSnapshot().activePanelId;
-        if (!arrival.rightPanel.open) { if (current !== null) closeRailPanel(current); }
-        // 옛 Console 이 넘긴 퇴역 사령관 사이드바 탭은 무시한다.
-        else if (arrival.rightPanel.tab) {
-          const nextTab = commodoreRailTab(arrival.rightPanel.tab);
-          if (nextTab !== null) openRailPanel(nextTab);
-        }
-      }
-      consoleArrived.current();
-    };
-    frame = requestAnimationFrame(() => { attempt(); });
-    return () => cancelAnimationFrame(frame);
-  }, [arrival, commodoresLoaded]);
   const tfStanding = taskforceT(useConsoleLocale());
   const tfSummaries = useTaskforces();
   const sidebarOrder = useSidebarOrder();
@@ -346,85 +214,10 @@ export function ObjectiveRecordsSideBar({
       if (!snapshot.loaded && !snapshot.error && row.preview && (!row.preview.text.trim() || row.preview.speaker.kind === "system" && row.preview.speaker.code !== "created")) void loadTaskforce(row.id);
     }
   }, [tfSummaries]);
-  const arrivalScrollKey = arrival && arrival.scrollTop !== null ? `${arrival.commodore}\0${arrival.commander ?? ""}\0${arrival.scrollTop}` : null;
-  const rosterStamp = consoles.entries.map((entry) => {
-    const roster = consoles.roster(entry.id);
-    const nested = roster?.commodores.reduce((sum, commodore) => sum + (commodore.commanders?.length ?? 0), 0) ?? 0;
-    return `${entry.id}:${roster?.commodores.length ?? -1}:${nested}`;
-  }).join("|");
-  const rosterReady = !consoles.entries.some((entry) => !entry.active) || consoles.rosterFrame;
-  const applyHeldScroll = () => {
-    const job = scrollJob.current;
-    const list = listRef.current;
-    if (!job || job.stop || !list) return;
-    const max = Math.max(0, list.scrollHeight - list.clientHeight);
-    const next = Math.min(job.top, max);
-    if (list.scrollTop !== next) list.scrollTop = next;
-  };
-  useLayoutEffect(() => {
-    if (arrivalScrollKey !== null && arrival?.scrollTop != null && scrollJob.current?.key !== arrivalScrollKey) {
-      scrollJob.current = { key: arrivalScrollKey, top: arrival.scrollTop, deadline: performance.now() + 3_000, stableSince: null, lastHeight: -1, stop: false };
-      setScrollHoldOn(true);
-    }
-    applyHeldScroll();
-  }, [arrival, arrivalScrollKey, rosterStamp, commodoreSections, tfSummaries, expandedCommanders]);
-  useEffect(() => {
-    if (!scrollHoldOn) return;
-    let frame = 0;
-    const tick = () => {
-      const job = scrollJob.current;
-      if (!job || job.stop) return;
-      const list = listRef.current;
-      const now = performance.now();
-      if (list) {
-        const height = list.scrollHeight;
-        const max = Math.max(0, height - list.clientHeight);
-        const next = Math.min(job.top, max);
-        if (list.scrollTop !== next) list.scrollTop = next;
-        const ready = commodoresLoaded && objectiveRecordsHydrated && rosterReady;
-        if (!ready) job.stableSince = null;
-        else if (job.stableSince === null || height !== job.lastHeight) {
-          job.lastHeight = height;
-          job.stableSince = now;
-        }
-        if (now > job.deadline || (ready && job.stableSince !== null && now - job.stableSince >= 300 && height === job.lastHeight)) {
-          job.stop = true;
-          setScrollHoldOn(false);
-          return;
-        }
-      }
-      frame = requestAnimationFrame(tick);
-    };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [scrollHoldOn, commodoresLoaded, objectiveRecordsHydrated, rosterReady]);
-  useEffect(() => {
-    const list = listRef.current;
-    if (!list || !scrollHoldOn) return;
-    const stop = () => {
-      const job = scrollJob.current;
-      if (!job || job.stop) return;
-      job.stop = true;
-      setScrollHoldOn(false);
-    };
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      if (!["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End", " "].includes(event.key)) return;
-      if (event.target instanceof Element && event.target.closest("input, textarea, [contenteditable='true']")) return;
-      stop();
-    };
-    list.addEventListener("wheel", stop, { passive: true });
-    list.addEventListener("touchmove", stop, { passive: true });
-    window.addEventListener("keydown", onKey);
-    return () => {
-      list.removeEventListener("wheel", stop);
-      list.removeEventListener("touchmove", stop);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [scrollHoldOn]);
   // 서버별 사이드바 스크롤 기억(`core:scroll-memory`, 메모리 전용) — 서버 전환 뒤에도 보던 자리를 복원한다.
   const sidebarScrollBindingRef = useRef<string | null>(null);
   const pendingSidebarScrollRef = useRef<ScrollSnapshot | null>(null);
-  const sidebarReady = commodoresLoaded && objectiveRecordsHydrated && rosterReady && !scrollHoldOn;
+  const sidebarReady = commodoresLoaded && objectiveRecordsHydrated;
   useLayoutEffect(() => {
     const list = listRef.current;
     const bindingId = activeServerStore ? `${activeServerStore.id}\0sidebar:wide` : null;
@@ -432,7 +225,7 @@ export function ObjectiveRecordsSideBar({
       sidebarScrollBindingRef.current = bindingId;
       const saved = activeServerStore ? getServerScrollMemory(activeServerStore).read("sidebar:wide") : null;
       pendingSidebarScrollRef.current = saved;
-      if (!saved && list && !scrollHoldOn) {
+      if (!saved && list) {
         list.scrollTop = 0;
       }
     }
@@ -443,10 +236,10 @@ export function ObjectiveRecordsSideBar({
     if (maxScroll >= pending.scrollTop || pending.scrollTop === 0) {
       pendingSidebarScrollRef.current = null;
     }
-  }, [activeServerStore, sidebarReady, scrollHoldOn, commodoreSections.length, tfSummaries.length, expandedCommanders]);
+  }, [activeServerStore, sidebarReady, commodoreSections.length, tfSummaries.length, expandedCommanders]);
   useEffect(() => {
     const list = listRef.current;
-    if (!list || !activeServerStore || scrollHoldOn) return;
+    if (!list || !activeServerStore) return;
     const memory = getServerScrollMemory(activeServerStore);
     const cancelPending = () => { pendingSidebarScrollRef.current = null; };
     const onScroll = () => {
@@ -465,7 +258,7 @@ export function ObjectiveRecordsSideBar({
       list.removeEventListener("pointerdown", cancelPending);
       list.removeEventListener("scroll", onScroll);
     };
-  }, [activeServerStore, scrollHoldOn]);
+  }, [activeServerStore]);
   const faces = useMemo((): readonly SideBarFace[] => {
     const order = pendingOrder ?? sidebarOrder;
     const rank = (id: string) => { const index = order.indexOf(id); return index === -1 ? order.length : index; };
@@ -814,17 +607,6 @@ export function ObjectiveRecordsSideBar({
     }
   }, [activeServerStore, commandBoardOpen, commodoreSections, commodoresLoaded, objectiveRecords, objectiveRecordsHydrated, pendingJump, registry.theWorld, stageViewOpen]);
 
-  // 심리스 셸은 entries 순서 그대로 그리고, 지금 콘솔의 목록만 그 자리에 둔다. 옛 셸은 지금 콘솔을 맨 위에 둔다.
-  // 집 콘솔의 머리글은 사령관 묶음이 대신한다. 집이 아닌 활성 콘솔만 자기 이름 머리글을 제자리에 세운다.
-  const seamOrder = consoles.seamless && consoles.sectioned && consoles.active !== null;
-  const activeIndex = consoles.entries.findIndex((entry) => entry.active);
-  const ownHeaded = seamOrder && consoles.active !== null && !consoles.active.home;
-  const ownFoldable = !compact && consoles.active !== null && ((consoles.ownHead && !ownHeaded) || ownHeaded);
-  const ownConsoleFolded = consoles.active !== null && ownFoldable && consoles.folded(consoles.active.id);
-  const rosterSection = (entry: (typeof consoles.entries)[number]) => <ConsoleRosterSection key={entry.id} entry={entry} sections={consoles} list={() => listRef.current} compact={compact} />;
-  const otherConsoles = consoles.sectioned ? consoles.entries.filter((entry) => !entry.active).map(rosterSection) : null;
-  const beforeConsoles = seamOrder ? consoles.entries.slice(0, Math.max(0, activeIndex)).map(rosterSection) : null;
-  const afterConsoles = seamOrder ? consoles.entries.slice(activeIndex + 1).map(rosterSection) : otherConsoles;
   const topEntries: ReactNode[] = [];
   const lastTopEntries: ReactNode[] = [];
   for (const { id, placement, render: Render } of registry.sidebarTopEntries) {
@@ -834,7 +616,7 @@ export function ObjectiveRecordsSideBar({
 
   return (
     <aside
-      className={`objective-records-side-bar${compact ? " is-compact" : ""}${consoles.sectioned ? " has-consoles" : ""}`}
+      className={`objective-records-side-bar${compact ? " is-compact" : ""}`}
       ref={rootRef}
       data-active-server-id={activeServerStore?.id}
       data-active-server-label={activeServerLabel ?? undefined}
@@ -902,17 +684,14 @@ export function ObjectiveRecordsSideBar({
       {aliasError ? <p className="side-bar-theater-error" role="alert">{aliasError}</p> : null}
       {orderError ? <p className="side-bar-theater-error" role="alert">{orderError}</p> : null}
       {sidebarSections.error ? <p className="side-bar-theater-error" role="alert">{t("sidebar.commodoreSection.error")}</p> : null}
-      <ol className="objective-records-side-bar-chips" ref={listRef} aria-label={t("sidebar.list.aria")} data-scroll-hold={scrollHoldOn ? "1" : undefined}>
+      <ol className="objective-records-side-bar-chips" ref={listRef} aria-label={t("sidebar.list.aria")}>
         {unifiedReady ? <>
-          <UnifiedSidebarList consoles={consoles} list={() => listRef.current} unified={unified}
+          <UnifiedSidebarList list={() => listRef.current} unified={unified}
             standingCommodores={faces.map((face): SidebarCommodore => face.kind === "commodore" ? face.section : { commodoreId: `taskforce:${face.id}`, label: face.row.name, theaters: [] })}
             commodoresLoaded={commodoresLoaded}
             owningCommodoreId={selectedTaskforceId ? `taskforce:${selectedTaskforceId}` : owningCommodoreId} onOpenHomeCommodore={openUnifiedHomeCommodore} standingMenu={standingMenu} />
           {unified.rows.length === 0 && faces.length === 0 && commodoresLoaded && activeServerManaged.canCreate ? <SideBarStarter compact={compact} /> : null}
         </> : <>
-        {beforeConsoles}
-        <ActiveConsoleSection entry={consoles.sectioned ? consoles.active : null} folded={ownConsoleFolded} count={faces.length} sections={consoles} compact={compact} headed={ownHeaded}>
-        {ownConsoleFolded ? null : <>
         {sidebarBuckets.map((bucket) => {
           const rows = bucket.rows.map((face) => {
           const theaterIndex = faces.indexOf(face);
@@ -989,7 +768,7 @@ export function ObjectiveRecordsSideBar({
                 menuTarget={activeContextMenu?.theaterId === theater.id}
                 onPointerDragStart={beginTheaterPointerDrag}
               />
-              {(!compact && (sectionExpanded || (consoles.seamless && consoles.sectioned))) ? (
+              {!compact && sectionExpanded ? (
                 <div className="side-bar-commander-list" data-keep-objective-active="">
                   <SidebarCommanderList
                     commodoreId={theater.id}
@@ -1005,9 +784,6 @@ export function ObjectiveRecordsSideBar({
             dropTarget={!!drag?.dragging && !!drag.sectionDrop && !drag.sectionDrop.targetId && drag.sectionDrop.sectionId === bucket.id}>{rows}</CommodoreSidebarSection>;
         })}
         {faces.length === 0 && commodoresLoaded ? <SideBarStarter compact={compact} /> : null}
-        </>}
-        </ActiveConsoleSection>
-        {afterConsoles}
         </>}
       </ol>
       </div>

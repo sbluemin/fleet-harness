@@ -1,21 +1,14 @@
-import { useCallback, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import {
-  CONSOLE_COMMODORE_CREATE_EVENT,
-  CONSOLE_UNIFIED_SIDEBAR_CAPABILITY,
-  CONSOLE_UNIFIED_SIDEBAR_EVENT,
   UNIFIED_SIDEBAR_HOME,
   UNIFIED_SIDEBAR_PATH,
   applyUnifiedSidebarCommand,
-  consoleSectionCommandUrl,
-  isConsoleCommodoreCreateResult,
   isUnifiedSidebarLayout,
-  isUnifiedSidebarState,
   projectUnifiedSidebar,
   reconcileUnifiedSidebar,
   seedUnifiedFromSnapshots,
   withoutUnifiedConsole,
   type ConsoleCommodoreCreateResult,
-  type ConsoleSectionEntry,
   type UnifiedCommodoreLook,
   type UnifiedCreateReason,
   type UnifiedMachineSnapshot,
@@ -27,7 +20,6 @@ import {
 } from "@fleet-console/protocol/desktop/console-section";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { ScreenSlots } from "../../../../slots/index.js";
-import { useDesktopHomeOrigin } from "../../../../core/client/src/integration/desktop-shell.js";
 import { createListenerSet } from "../../../../core/client/src/integration/listener-set.js";
 import { useOptionalScreenRuntime, useOptionalServerStores, type ScreenRuntimeValue } from "../../../../core/client/src/runtime/screen-context.js";
 import {
@@ -42,14 +34,12 @@ import { isMonitoringReadOnlyError, type ServerStore } from "../../../../core/cl
 /**
  * Desktop 심리스 사이드바가 통합 배치를 읽고 쓰는 자리.
  *
- * - 새 Desktop(자리 기반): `isScreenUnifiedSidebar(slots, serverCount)`가 참일 때 `homeStore`에 유지되는
+ * - 슬롯 기반 단일 경로: `isScreenUnifiedSidebar(slots, serverCount)`가 참일 때 `homeStore`에 유지되는
  *   화면 컨트롤러가 모든 연결 서버의 `core:attention` 명부로 스냅숏을 만들고, 집 연결 `UNIFIED_SIDEBAR_PATH`로
- *   배치를 읽고 직렬 저장한다(`location.assign` 없음).
- * - 옛 Desktop 셸(`manage: null`, 1대): 기존 `CONSOLE_UNIFIED_SIDEBAR_EVENT`·능력 경로를 그대로 유지한다.
+ *   배치를 읽고 직렬 저장한다.
  * - 브라우저(`manage: null`, 1대)·모바일(`home: null`, `layout` 무관): `active`가 거짓이고 각 호스트 기존 경로를 유지한다.
  */
 
-const CREATE_TIMEOUT_MS = 15_000;
 const SCREEN_UNIFIED_RETAIN_KEY = "workspace:unified-sidebar";
 const EMPTY_EPHEMERAL_LAYOUT: UnifiedSidebarLayout = {
   v: 1,
@@ -60,26 +50,10 @@ const EMPTY_EPHEMERAL_LAYOUT: UnifiedSidebarLayout = {
   unsectionedCollapsed: false,
 };
 
-let legacyUnifiedState: UnifiedSidebarState | null = null;
-const legacyStateListeners = new Set<() => void>();
-const legacyCreateListeners = new Set<(result: ConsoleCommodoreCreateResult) => void>();
-const emitLegacyState = (): void => { for (const listener of legacyStateListeners) listener(); };
-if (typeof window !== "undefined") {
-  window.addEventListener(CONSOLE_UNIFIED_SIDEBAR_EVENT, (event) => {
-    const value: unknown = (event as CustomEvent).detail;
-    if (isUnifiedSidebarState(value)) { legacyUnifiedState = value; emitLegacyState(); }
-  });
-  window.addEventListener(CONSOLE_COMMODORE_CREATE_EVENT, (event) => {
-    const value: unknown = (event as CustomEvent).detail;
-    if (!isConsoleCommodoreCreateResult(value)) return;
-    for (const listener of legacyCreateListeners) listener(value);
-  });
-}
-
 /**
  * 자리 값만으로 화면 관리 통합 사이드바 활성 여부를 판정한다(플랫폼·UA 판별 없음).
- * - 새 Desktop(1·2대+): `wide` + `home!=null` + `manage!=null` → true
- * - 브라우저(`auto`, `manage:null`, 1대) / 옛 Desktop(`wide`, `manage:null`, 1대) → false
+ * - Desktop(1·2대+): `wide` + `home!=null` + (`manage!=null` || `serverCount > 1`) → true
+ * - 브라우저(`auto`, `manage:null`, 1대) → false
  * - 모바일(`home:null`, `layout` 무관) → false
  */
 export function isScreenUnifiedSidebar(slots: ScreenSlots | null, serverCount: number): boolean {
@@ -96,10 +70,8 @@ export function resolveStoreMachineId(store: ServerStore, homeStoreId: string): 
 }
 
 export interface UnifiedSidebarController {
-  /** 화면 다중 서버 길 또는 옛 셸이 통합 배치를 활성화했는가. 거짓이면 기존 섹션 경로를 유지한다. */
+  /** 화면 다중 서버 길이 통합 배치를 활성화했는가. 거짓이면 로컬 섹션 경로를 유지한다. */
   readonly active: boolean;
-  /** `"screen"`이면 새 다중 서버 자리 컨트롤러, `"legacy"`이면 옛 셸 이벤트 경로다. */
-  readonly mode?: "screen" | "legacy";
   readonly layout: UnifiedSidebarLayout | null;
   readonly machines: readonly UnifiedSidebarMachine[];
   readonly rows: readonly UnifiedSidebarRow[];
@@ -124,7 +96,7 @@ function mapMachineStatus(
   store: ServerStore,
   isManaged: boolean,
   lifecycle: "running" | "stopped" | "starting" | "stopping" | "failed" | null,
-): ConsoleSectionEntry["status"] {
+): UnifiedSidebarMachine["status"] {
   if (isManaged && lifecycle && lifecycle !== "running") {
     if (lifecycle === "stopping") return "stopping";
     if (lifecycle === "starting") return null;
@@ -182,9 +154,9 @@ function createScreenUnifiedController(
       const attention = getServerAttentionSnapshot(store);
 
       // 원격·관리 서버가 연결 해제·멈춤 상태이면 명부를 비워 행은 내리고(배치 멤버십은 유지)
-      // 콘솔 자체의 상태와 전환은 앱 메뉴에서 확인한다.
+      // 하단 머신 알림 줄에서 상태와 복구 동작을 제공한다.
       let roster: UnifiedMachineSnapshot["roster"] = null;
-      if (connStatus === "open") {
+      if (connStatus === "open" && (!isManaged || !lifecycle || lifecycle === "running")) {
         if (attention.rosterStatus === "ok" && attention.roster !== null) {
           roster = {
             status: "ok",
@@ -540,6 +512,9 @@ function getOrCreateScreenUnifiedController(
 
 const NOOP_SUBSCRIBE = () => () => undefined;
 const NULL_SNAPSHOT = () => null;
+const NOOP_RUN = (): void => undefined;
+const UNSUPPORTED_CREATE = (input: { readonly consoleId: string; readonly alias: string; readonly look?: UnifiedCommodoreLook }) =>
+  Promise.resolve(unsupported(input.consoleId));
 
 export function useUnifiedSidebar(): UnifiedSidebarController {
   const runtime = useOptionalScreenRuntime();
@@ -558,41 +533,9 @@ export function useUnifiedSidebar(): UnifiedSidebarController {
     NULL_SNAPSHOT,
   );
 
-  const shell = useDesktopHomeOrigin();
-  const legacyState = useSyncExternalStore(
-    (listener) => { legacyStateListeners.add(listener); return () => { legacyStateListeners.delete(listener); }; },
-    () => legacyUnifiedState,
-    () => null,
-  );
-
-  const legacyActive = legacyState !== null || shell.capabilities.includes(CONSOLE_UNIFIED_SIDEBAR_CAPABILITY);
-  const legacyRun = useCallback((command: UnifiedSidebarCommand) => {
-    if (!legacyActive) return;
-    location.assign(consoleSectionCommandUrl(location.origin, { unified: command }));
-  }, [legacyActive]);
-  const legacyCreateCommodore = useCallback((input: { readonly consoleId: string; readonly alias: string; readonly look?: UnifiedCommodoreLook }) => {
-    if (!legacyActive) return Promise.resolve(unsupported(input.consoleId));
-    const request = crypto.randomUUID();
-    return new Promise<ConsoleCommodoreCreateResult>((resolve) => {
-      const finish = (result: ConsoleCommodoreCreateResult) => {
-        if (result.request !== request) return;
-        legacyCreateListeners.delete(finish);
-        window.clearTimeout(timer);
-        resolve(result);
-      };
-      const timer = window.setTimeout(() => {
-        legacyCreateListeners.delete(finish);
-        resolve({ v: 1, request, consoleId: input.consoleId, ok: false, reason: "unavailable" });
-      }, CREATE_TIMEOUT_MS);
-      legacyCreateListeners.add(finish);
-      location.assign(consoleSectionCommandUrl(location.origin, { createCommodore: { consoleId: input.consoleId, alias: input.alias, request, ...(input.look ? { look: { base: input.look.base, tone: input.look.tone } } : {}) } }));
-    });
-  }, [legacyActive]);
-
   if (controller !== null) {
     return {
       active: true,
-      mode: "screen",
       layout: screenState?.layout ?? null,
       machines: screenState?.machines ?? [],
       rows: screenState?.rows ?? [],
@@ -602,12 +545,11 @@ export function useUnifiedSidebar(): UnifiedSidebarController {
   }
 
   return {
-    active: legacyActive,
-    mode: "legacy",
-    layout: legacyState?.layout ?? null,
-    machines: legacyState?.machines ?? [],
-    rows: legacyState?.rows ?? [],
-    run: legacyRun,
-    createCommodore: legacyCreateCommodore,
+    active: false,
+    layout: null,
+    machines: [],
+    rows: [],
+    run: NOOP_RUN,
+    createCommodore: UNSUPPORTED_CREATE,
   };
 }

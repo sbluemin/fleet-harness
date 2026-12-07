@@ -23,7 +23,9 @@ export { ConversationSideBarBottom } from "./conversation-dock.js";
 import { MIN_PANEL_WIDTH, RightRail, RailToolIcons, type RailToolContext } from "../../../../core/client/src/chrome/rail/right-rail.js";
 import { ToolbarTipLayer } from "../../../../core/client/src/chrome/toolbar/toolbar-tip.js";
 import { dismissRailPanel, getRailStoreSnapshot, openRailPanel, useRailActivePanelId } from "../../../../core/client/src/chrome/rail/rail-store.js";
-import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
+import { useOptionalActiveServerStore, useOptionalScreenSlots, useOptionalSlotValue } from "../../../../core/client/src/runtime/screen-context.js";
+import { useServerBootState } from "../../../../core/client/src/runtime/server-boot.js";
+import { StoppedConnectionCard } from "../../../../core/client/src/app/connection-status-card.js";
 import { mountConversationObjectiveTabsHost, useConversationObjectiveTabPanels, type ConversationTabSection } from "../../../../core/client/src/chrome/rail/objective-tabs.js";
 import { useTheaterLabel } from "../../../../core/client/src/hooks/use-store.js";
 import { useTheaterInboxState } from "../theater-inbox/store.js";
@@ -41,9 +43,14 @@ import { toggleBrowserViewerShell, useBrowserViewerShell } from "../../../browse
 import { publishBrowserPluginAttach } from "../../../browser/client/browser-engine.js";
 import { getT as getBrowserT } from "../../../browser/client/i18n.js";
 import { CaptionBrowserUseGlyph } from "../components/caption-actions.js";
-import { desktopPickerAnchor, desktopPickerUrl, PICKER_SURFACE_OPEN, useDesktopHomeOrigin, useDesktopTransparentTitleBarOverlay } from "../../../../core/client/src/integration/desktop-shell.js";
-import { useOptionalScreenSlots } from "../../../../core/client/src/runtime/screen-context.js";
-import { openAddServerModal, usePendingServerJump, type PendingServerJump } from "../../../../core/client/src/runtime/server-navigation.js";
+import { useDesktopTransparentTitleBarOverlay } from "../../../../core/client/src/integration/desktop-shell.js";
+import {
+  isNonHomeScopedRecoveryMode,
+  isServerConnectionStoppedForStage,
+  openAddServerModal,
+  usePendingServerJump,
+  type PendingServerJump,
+} from "../../../../core/client/src/runtime/server-navigation.js";
 import { setChatReadingWidthDefault } from "../../../execution/client/agent/chat-preferences.js";
 import { ObjectiveCaptionContributions } from "../objective-contributions.js";
 import { useClusterIndex, useObjectiveClusters } from "../objective-clusters.js";
@@ -59,9 +66,7 @@ import { closeConversationSurface, useConversationSurface, useConversationStageE
 import { TaskforceCreateMenu } from "../../../commodore/client/taskforce/create-menu.js";
 import { requestCommodoreCreate } from "../../../commodore/client/commodore-create-modal.js";
 import { useCommodoreList } from "../../../commodore/client/commodore-list.js";
-import { ConsoleGlyph } from "../../../remote-access/client/console-section.js";
-import { consoleSectionManageable, useConsoleSections } from "../../../remote-access/client/console-sections.js";
-import { ConsoleManageIcon } from "../sidebar/sidebar-menu-icons.js";
+import { ConsoleGlyph } from "../sidebar/sidebar-menu-icons.js";
 import { theaterLabelOf as theaterLabelFromOwner } from "../../../commodore/client/theater-owner.js";
 import { ConversationWorkbench } from "./workbench/conversation-workbench.js";
 import type { WorkbenchTile } from "@fleet-console/protocol/features/workspace/shared/conversation-workbench";
@@ -123,47 +128,23 @@ const PlusGlyph = () => (
 export function ConversationSideBarActions() {
   const t = useT();
   const compact = useSideBarState().compact;
-  // 목록 쪽 훅이 상태를 묻는다. 여기서는 능력만 읽어 주기를 겹치지 않는다.
-  const consoles = useConsoleSections({ refresh: false });
   const slots = useOptionalScreenSlots();
   const canAddServer = slots?.connections.manage !== null && slots !== null;
-  const home = useDesktopHomeOrigin();
   // 좁은 열은 아바타 열만 남기되, 플릿 브라우저 버튼 하나는 유지한다 — 여는 문이 화면이 붐빌 때 사라지면
   // 그 가치(늘 같은 자리)가 가장 필요한 순간에 없어진다. 찾기(⌘K)와 만들기는 팔레트·단축키로 닿는다.
   if (compact) return <span className="conversation-side-actions is-compact"><SideBarBrowserButton /></span>;
-  // 콘솔이 둘 이상이면 지금 콘솔에 머리글이 없다. 관리·이름 바꾸기가 가능할 때만 메뉴에 둔다.
-  const active = consoles.capable && consoles.entries.length > 1 ? consoles.active : null;
-  const canManage = active !== null && consoleSectionManageable(active);
-  const canRename = active !== null && active.kind === "remote";
-  const openRename = (trigger: HTMLElement | null) => {
-    if (!home.origin) return;
-    // 집의 관리 목록(intent=manage, 대상 없음)은 원격 콘솔의 연필을 연다. 셸이 이 항해를 이미 가로챈다.
-    const url = new URL(desktopPickerUrl(home.origin, PICKER_SURFACE_OPEN, location.origin, desktopPickerAnchor(trigger)));
-    url.searchParams.set("intent", "manage");
-    location.assign(url.toString());
-  };
-  const trailing = canAddServer ? 1 : (consoles.capable ? 1 + (canManage || canRename ? 1 : 0) : 0);
   return (
     <span className="conversation-side-actions">
       <SideBarBrowserButton />
       <button type="button" className="conversation-round" onClick={toggleObjectiveSearch} aria-label={t("conversation.side.search")} title={t("conversation.side.search")}>
         <SearchGlyph />
       </button>
-      <TaskforceCreateMenu extraCount={trailing} extra={canAddServer ? (close) => (
+      <TaskforceCreateMenu extraCount={canAddServer ? 1 : 0} extra={canAddServer ? (close) => (
         <button type="button" role="menuitem" className="theater-menu-item" onClick={() => { close(); openAddServerModal(); }}>
           <span className="theater-menu-check" aria-hidden="true"><ConsoleGlyph remote /></span>
           <span className="theater-menu-label">{t("chrome.hosts.add")}</span>
         </button>
-      ) : consoles.capable ? (close, trigger) => <>
-        <button type="button" role="menuitem" className="theater-menu-item" onClick={() => { close(); consoles.command({ add: true }); }}>
-          <span className="theater-menu-check" aria-hidden="true"><ConsoleGlyph remote /></span>
-          <span className="theater-menu-label">{t("chrome.hosts.add")}</span>
-        </button>
-        {canManage || canRename ? <button type="button" role="menuitem" className="theater-menu-item" onClick={() => { const anchor = trigger(); close(); if (canManage && active) consoles.command({ manage: active.id }); else openRename(anchor); }}>
-          <span className="theater-menu-check" aria-hidden="true"><ConsoleManageIcon /></span>
-          <span className="theater-menu-label">{t("chrome.consoles.manageThis")}</span>
-        </button> : null}
-      </> : undefined}><PlusGlyph /></TaskforceCreateMenu>
+      ) : undefined}><PlusGlyph /></TaskforceCreateMenu>
     </span>
   );
 }
@@ -213,6 +194,13 @@ function SideBarBrowserButton() {
  * 가운데 대화 머리 줄의 공통 도구모음(ConversationToolbar)에 선다.
  */
 export function ConversationRightRail(props: ComponentProps<typeof RightRail>) {
+  const slots = useOptionalScreenSlots();
+  const activeServer = useOptionalActiveServerStore();
+  const activeServerStatus = useOptionalSlotValue(activeServer?.connection.status ?? null, "open");
+  const activeServerBoot = useServerBootState(activeServer);
+  const activeServerManaged = useManagedServer(activeServer);
+  const stageConnectionStopped = isNonHomeScopedRecoveryMode(slots, activeServer, false)
+    && isServerConnectionStoppedForStage(activeServerStatus, activeServerBoot, activeServerManaged.lifecycle);
   const surface = useConversationSurface();
   const { conversationSurfaces, stageViews } = useFeatureRegistry();
   const activeStageViewId = useActiveStageViewId();
@@ -229,7 +217,7 @@ export function ConversationRightRail(props: ComponentProps<typeof RightRail>) {
   // 설정·파일 같은 전역/작전구역 도구는 중립으로 남고, 대화에 딸린 탭만 주인의 색을 받는다.
   const tabs = useConversationObjectiveTabPanels();
   const ownedPanel = tabs.some((tab) => tab.id === activeId) || entries.some(({ entry }) => entry.id === activeId && isConversationTab(entry));
-  return <RightRail {...props} hidden={props.hidden === true || stageViewOpen} {...(ownedPanel && accent ? { panelClassName: "workspace-avatar-panel", panelStyle: accent } : {})} />;
+  return <RightRail {...props} hidden={props.hidden === true || stageViewOpen || stageConnectionStopped} {...(ownedPanel && accent ? { panelClassName: "workspace-avatar-panel", panelStyle: accent } : {})} />;
 }
 
 export function ConversationPanelHeader({ context }: { readonly context: RailToolContext }) {
@@ -580,7 +568,11 @@ function useStageSubject(state: ConsoleState, pendingJump: PendingServerJump | n
 
 export function ConversationStage({ state, insets, language, objectiveRecordKinds, onClose, toolContext }: ConversationStageProps) {
   const t = useT();
+  const slots = useOptionalScreenSlots();
   const activeServer = useOptionalActiveServerStore();
+  const activeServerStatus = useOptionalSlotValue(activeServer?.connection.status ?? null, "open");
+  const activeServerLabel = useOptionalSlotValue(activeServer?.connection.label ?? null, "");
+  const activeServerBoot = useServerBootState(activeServer);
   const pendingJump = usePendingServerJump(activeServer?.id ?? null);
   const subject = useStageSubject(state, pendingJump);
   // 플러그인 대화(사령관 등)가 가운데 칸을 가지면 Objective 대신 선다.
@@ -588,7 +580,11 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
   const { conversationSurfaces } = useFeatureRegistry();
   const surfaceDescriptor = surface === null ? null : conversationSurfaces.find((descriptor) => descriptor.id === surface.surfaceId) ?? null;
   const stageSubject = subject;
-  useEffect(() => { publishConversationSubject(surfaceDescriptor ? null : stageSubject); }, [stageSubject, surfaceDescriptor]);
+  const server = useManagedServer(activeServer);
+  const stageConnectionStopped = activeServer !== null
+    && isNonHomeScopedRecoveryMode(slots, activeServer, false)
+    && isServerConnectionStoppedForStage(activeServerStatus, activeServerBoot, server.lifecycle);
+  useEffect(() => { publishConversationSubject(stageConnectionStopped || surfaceDescriptor ? null : stageSubject); }, [stageConnectionStopped, stageSubject, surfaceDescriptor]);
   // 플러그인 대화가 아직 서지 않은 Objective 을 대신하면(시작 전 목표) 가운데 목표 대화를 세운다 — 우측 패널은 같은 사령관을 유지한다.
   let standInId: string | null = null;
   if (surfaceDescriptor?.standInObjectiveId && surface) {
@@ -744,13 +740,34 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
   useEffect(() => onStageViewOpen(() => { if (theWorld.isActive()) theWorld.close(); }), [theWorld]);
   useDesktopTransparentTitleBarOverlay(worldActive && insets.right === 0 && browserSurface?.mode !== "pane");
   const commandBoardOpen = useCommandBoardOpen();
-  const server = useManagedServer(activeServer);
   const hasCommodores = useCommodoreList().length > 0;
   useConversationSidebarCompact(stageElement, viewport, insets.right);
   const tools = (lead: ReactNode = null, trail: ReactNode = null, tail: ReactNode = null) => <ConversationToolbar context={scopedToolContext} lead={lead} trail={trail} tail={tail} band={band} />;
 
-  const splitRight = commandBoardOpen || worldActive || stageViewOpen ? 0 : geometry.conversationRight;
-  const splitBottom = commandBoardOpen || worldActive || stageViewOpen ? 0 : geometry.conversationBottom;
+  const splitRight = stageConnectionStopped || commandBoardOpen || worldActive || stageViewOpen ? 0 : geometry.conversationRight;
+  const splitBottom = stageConnectionStopped || commandBoardOpen || worldActive || stageViewOpen ? 0 : geometry.conversationBottom;
+
+  if (stageConnectionStopped && activeServer !== null) {
+    const opaque = activeServerStatus === "unauthorized" || !activeServerBoot.everOpened;
+    return (
+      <section
+        ref={setStageElement}
+        className="conversation-stage"
+        style={{ left: insets.left, right: insets.right, bottom: 0, "--conversation-split-right": "0px" } as CSSProperties}
+        aria-label={t("conversation.stage.aria")}
+      >
+        <section
+          className="conversation-stage-connection-state"
+          role="region"
+          aria-label={activeServerLabel || t("conversation.stage.aria")}
+          data-screen-state={activeServerStatus}
+          data-opaque={opaque ? "true" : undefined}
+        >
+          <StoppedConnectionCard store={activeServer} scoped />
+        </section>
+      </section>
+    );
+  }
 
   return (
     <>

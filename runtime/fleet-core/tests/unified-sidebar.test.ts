@@ -6,9 +6,7 @@ import {
   UNIFIED_CREATE_ALIAS_MAX,
   UNIFIED_SIDEBAR_HOME,
   applyUnifiedSidebarCommand,
-  isConsoleSectionState,
   isUnifiedSidebarLayout,
-  parseConsoleSectionCommand,
   projectUnifiedSidebar,
   reconcileUnifiedSidebar,
   seedUnifiedSidebar,
@@ -74,20 +72,7 @@ describe("unified sidebar contract", () => {
     expect(forgotten.sections.map((section) => section.name)).toEqual(["플릿"]);
   });
 
-  it("accepts additive commands and still rejects a mixed command", () => {
-    expect(parseConsoleSectionCommand(JSON.stringify({ request: "state" }))).toEqual({ request: "state" });
-    expect(parseConsoleSectionCommand(JSON.stringify({
-      unified: { op: "move", row: { consoleId: "machine-mac", commodoreId: "commodore-remote" }, sectionId: null },
-    }))).toEqual({ unified: { op: "move", row: { consoleId: "machine-mac", commodoreId: "commodore-remote" }, sectionId: null } });
-    expect(parseConsoleSectionCommand(JSON.stringify({
-      createCommodore: { consoleId: UNIFIED_SIDEBAR_HOME, alias: "새 사령관", request: "req-1" },
-    }))).toEqual({ createCommodore: { consoleId: UNIFIED_SIDEBAR_HOME, alias: "새 사령관", request: "req-1" } });
-    expect(parseConsoleSectionCommand(JSON.stringify({
-      createCommodore: { consoleId: UNIFIED_SIDEBAR_HOME, alias: "새 사령관", request: "req-2", look: { base: 4, tone: "amber" } },
-    }))).toEqual({ createCommodore: { consoleId: UNIFIED_SIDEBAR_HOME, alias: "새 사령관", request: "req-2", look: { base: 4, tone: "amber" } } });
-    expect(parseConsoleSectionCommand(JSON.stringify({ createCommodore: { consoleId: "machine-mac", alias: "x".repeat(41), request: "req-1" } }))).toBeNull();
-    expect(parseConsoleSectionCommand(JSON.stringify({ createCommodore: { consoleId: "machine-mac", alias: "Nuri", request: "req-1", look: { base: -1, tone: null } } }))).toBeNull();
-    expect(parseConsoleSectionCommand(JSON.stringify({ unified: { op: "state" }, request: "state" }))).toBeNull();
+  it("matches the commodore alias length cap", () => {
     expect(UNIFIED_CREATE_ALIAS_MAX).toBe(COMMODORE_ALIAS_MAX_LENGTH);
   });
 
@@ -164,20 +149,5 @@ describe("unified sidebar contract", () => {
     const state = projectUnifiedSidebar(layout, [machine("machine-a", "entry-a", "commodore-a"), machine("machine-b", "entry-b", "commodore-b")]);
     expect(state.rows.map((row) => row.entryId)).toEqual(["entry-a", "entry-b"]);
     expect(JSON.stringify(state.layout)).not.toContain("entry-");
-  });
-});
-
-describe("console section state", () => {
-  /** A start refused because Desktop could not judge the slot keeps the failure every page knows and adds a flag. */
-  it("carries an undecided start refusal as an additive flag on the known failure", () => {
-    const state = (managed: Record<string, unknown>) => ({
-      v: 1, expanded: true,
-      entries: [{ id: "managed:wsl:one", kind: "local", label: "Ubuntu", address: "wsl", version: null, active: false, home: false, status: null, path: "wsl", lifecycle: "stopped", managed }],
-    });
-    expect(isConsoleSectionState(state({ failure: "other-owner", unverified: true }))).toBe(true);
-    expect(isConsoleSectionState(state({ failure: "other-owner" }))).toBe(true);
-    expect(isConsoleSectionState(state({ failure: "other-owner", unverified: false }))).toBe(false);
-    // A new failure value would make a page from before it drop the whole section, so none travels.
-    expect(isConsoleSectionState(state({ failure: "unverified" }))).toBe(false);
   });
 });

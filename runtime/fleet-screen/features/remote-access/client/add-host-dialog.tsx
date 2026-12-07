@@ -1,14 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 
-import { CONSOLE_WSL_CAPABILITY } from "@fleet-console/protocol/desktop/console-section";
-
 import type { ServerAddResult } from "../../../slots/index.js";
-import { useDesktopHomeOrigin } from "../../../core/client/src/integration/desktop-shell.js";
 import { useT, type CoreMessageKey } from "../../../core/client/src/i18n/index.js";
 import { describeServerAddResult } from "../../../core/client/src/runtime/server-add-result.js";
 import { useOptionalScreenRuntime } from "../../../core/client/src/runtime/screen-context.js";
-import { AddWslConsole } from "./add-wsl-console.js";
 import { addRemoteHost } from "./remote-hosts.js";
 
 type AddHostError =
@@ -36,11 +32,6 @@ export function AddHostDialog({ onClose, openerRef }: {
   const runtime = useOptionalScreenRuntime();
   const manage = runtime?.slots.connections.manage ?? null;
   const managed = runtime?.slots.shell.managed ?? null;
-  // WSL 배포판은 Windows의 Desktop이 집 Console의 덮개에서 이 카드를 열었을 때만 고를 수 있다 — 그 밖에서는 물을 셸이 없다.
-  const shell = useDesktopHomeOrigin();
-  const wsl = !managed?.openAddManaged
-    && shell.capabilities.includes(CONSOLE_WSL_CAPABILITY)
-    && new URLSearchParams(location.search).get("desktop-surface") === "host-picker";
   const [link, setLink] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<AddHostError | null>(null);
@@ -116,7 +107,15 @@ export function AddHostDialog({ onClose, openerRef }: {
           if (!aliveRef.current) return;
           const outcome = describeServerAddResult(result, t);
           if (outcome.kind === "added") {
-            runtime?.servers.select(outcome.id);
+            const home = runtime?.slots.connections.home ?? null;
+            if (home === null) {
+              runtime?.servers.select(outcome.id);
+            } else {
+              const added = runtime?.servers.get(outcome.id);
+              if (added?.connection.status.get() === "open") {
+                runtime?.servers.select(outcome.id);
+              }
+            }
             onClose();
             return;
           }
@@ -242,7 +241,6 @@ export function AddHostDialog({ onClose, openerRef }: {
             </button>
           </div>
         ) : null}
-        {wsl ? <AddWslConsole onAdded={onClose} /> : null}
       </div>
       </div>
     </PopupPortal>

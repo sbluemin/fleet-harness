@@ -322,28 +322,12 @@ function findActiveSidebar(root: HTMLElement, label: string): HTMLElement | null
   return null;
 }
 
-function findStoppedSwitchBtn(root: HTMLElement, label: string): HTMLButtonElement | null {
-  for (const btn of root.querySelectorAll<HTMLButtonElement>(".screen-status-switch-btn")) {
-    if (btn.querySelector(".screen-status-switch-label")?.textContent?.trim() === label) {
-      return btn;
-    }
-  }
-  return null;
-}
-
 function getServerStatus(runtime: ReturnType<typeof createDesktopScreenSlots>, label: string) {
   return runtime.slots.connections.all.get().find(connection => connection.label.get() === label)?.status.get();
 }
 
 function isServerActive(root: HTMLElement, label: string): boolean {
   return findActiveSidebar(root, label) !== null;
-}
-
-/** The stopped-screen switcher lists every other server whatever its state. */
-function clickStoppedSwitch(root: HTMLElement, label: string): void {
-  const btn = findStoppedSwitchBtn(root, label);
-  if (!btn) throw new Error(`Stopped-screen switch for ${label} is missing`);
-  btn.click();
 }
 
 describe("Desktop real mountScreen multi-server concurrent connections and zero-reload switching", () => {
@@ -398,10 +382,9 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
     document.body.innerHTML = "";
   });
 
-  // The app menu no longer lists consoles, so a stopped WSL with no commodores has no Start there (product decision; no
-  // new entry replaces it). What remains: it stays out of the sidebar and nothing starts or restarts it on its own.
-  // Starting a managed WSL is the runtime details dialog's job (`runtime-ui/runtime-ui.test.tsx`, ManagedDetailsDialog).
-  it("keeps a registered stopped WSL without commodores out of the sidebar and the app menu, and never starts or restarts it on its own", async () => {
+  // The app menu no longer lists consoles (Help and Settings only). A stopped WSL with no commodores appears in
+  // ScreenMachineNotices with Start/Manage buttons, and nothing starts or restarts it on its own.
+  it("surfaces a registered stopped WSL without commodores in ScreenMachineNotices while keeping it out of the app menu and never auto-starting it", async () => {
     const id = "wsl-ubuntu";
     const fake = createMemoryDesktopBridge({ bootstrap: {
       locale: "en", platform: "win32",
@@ -423,7 +406,10 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
       expect(menu.children).toHaveLength(2);
       expect(menu.querySelectorAll('[role="menuitemradio"]')).toHaveLength(0);
       expect(menu.textContent).not.toMatch(/Start|Restart/);
-      expect(rootEl.querySelector(".unified-machine-notice")).toBeNull();
+      const notice = rootEl.querySelector<HTMLLIElement>(`.unified-machine-notice[data-server-id="${id}"]`);
+      expect(notice).not.toBeNull();
+      expect(notice?.querySelector('[data-action="managed-start"]')).not.toBeNull();
+      expect(notice?.querySelector('[data-action="managed-details"]')).not.toBeNull();
       expect(rootEl.querySelector(`[data-server-id="${id}"] .unified-machine-chip`)).toBeNull();
       expect(fake.calls.filter((call) => call.action === "shell.managedRun")).toEqual([]);
       expect(isServerActive(rootEl, "Home")).toBe(true);
@@ -615,8 +601,11 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
       expect(getServerStatus(slotsHandle, "Home Mac")).toBe("open");
       expect(getServerStatus(slotsHandle, "Closed Server")).toBe("closed");
 
-      // From the incompatible screen's switcher, select the closed server directly and reconnect from its status screen.
-      await act(async () => { clickStoppedSwitch(rootEl, "Closed Server"); await flush(20); });
+      // Local shell and unified sidebar stay active on incompatible non-home server: open the closed server directly from ScreenMachineNotices and reconnect from its scoped stage card.
+      expect(rootEl.querySelector(".screen-stop-overlay")).toBeNull();
+      const closedOpenBtn = rootEl.querySelector<HTMLButtonElement>('.unified-machine-notice[data-server-id="remote-closed"] [data-action="open-server"]');
+      expect(closedOpenBtn).not.toBeNull();
+      await act(async () => { closedOpenBtn!.click(); await flush(20); });
       expect(harness.requestsByServer.get("remote-closed") ?? []).toHaveLength(0);
       expect(getServerStatus(slotsHandle, "Future Server")).toBe("incompatible");
       const reconnectBtn = rootEl.querySelector<HTMLButtonElement>('[data-screen-state="closed"] .screen-server-btn.is-primary')!;
@@ -632,8 +621,10 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
       await openRemoteFromSettings(rootEl, "remote-unauth");
       await waitUntil(() => rootEl.querySelector('[data-screen-state="unauthorized"] .screen-server-add-form') !== null, 2_000, "unauthorized screen");
       expect(getServerStatus(slotsHandle, "Closed Server")).toBe("open");
-      // Return to `Home Mac` through the unauthorized screen's switcher.
-      await act(async () => { clickStoppedSwitch(rootEl, "Home Mac"); await flush(20); });
+      // Return to `Home Mac` through the scoped stage card's "Return to this computer" button.
+      const returnHomeBtn = rootEl.querySelector<HTMLButtonElement>('[data-screen-state="unauthorized"] .screen-status-switch-btn[data-server-id="home"]');
+      expect(returnHomeBtn).not.toBeNull();
+      await act(async () => { returnHomeBtn!.click(); await flush(20); });
       expect(isServerActive(rootEl, "Home Mac")).toBe(true);
       const unauthConnBefore = slotsHandle.slots.connections.all.get().find((c) => c.id === "remote-unauth")!;
       unauthPaired = true;

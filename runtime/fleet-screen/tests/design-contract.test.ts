@@ -512,7 +512,6 @@ describe("Console core design contract", () => {
 
     expect(layout).not.toContain(".command-band-mode-seg");
     expect(layout).not.toContain(".command-band-mode-tool");
-    expect(source("../../../features/remote-access/client/console-section.css")).toContain('.console-section-row:hover:not([aria-disabled="true"])');
     expect(components).toContain('.fleet-caption-action:hover:not(:disabled):not([aria-pressed="true"])');
 
     for (const css of [components]) {
@@ -2193,16 +2192,9 @@ describe("Console core design contract", () => {
     expect(components).not.toMatch(/remote-[^\n{]*\{[^}]*#[0-9a-f]{3,8}/i);
   });
 
-  it("keeps the access-link entry in the console section and out of Settings", () => {
-    const consoleSection = source("../../../features/remote-access/client/console-section.tsx");
+  it("keeps the access-link entry in AddHostDialog and out of Settings", () => {
     const settings = source("../../../features/remote-access/client/settings-section.tsx");
     const dialog = source("../../../features/remote-access/client/add-host-dialog.tsx");
-
-    // 추가는 관리보다 위에 선다 — 목록을 고르러 온 사람이 먼저 만나는 것은 새 콘솔을 붙이는 일이다.
-    const addAt = consoleSection.indexOf('t("chrome.hosts.add")');
-    const manageAt = consoleSection.indexOf('t("chrome.hosts.manage")');
-    expect(addAt).toBeGreaterThan(-1);
-    expect(manageAt).toBeGreaterThan(addAt);
 
     // 입력 화면은 팝업 하나가 소유한다. 설정에 두 번째 폼이 생기면 오류 문장과 검증이 갈라진다.
     // (.remote-link-field는 발급된 액세스 링크를 **보여 주는** 자리에도 쓰이므로 클래스로 판정하지
