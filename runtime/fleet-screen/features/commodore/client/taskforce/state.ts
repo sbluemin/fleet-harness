@@ -189,10 +189,21 @@ function rememberJudging(bucket: TaskforcesBucket, status: TaskforceJudgingStatu
   bucket.summaries = bucket.summaries.map((row) => row.id === status.taskforceId ? { ...row, judging: status.judging } : row);
 }
 
-function forgetTaskforce(bucket: TaskforcesBucket, id: string): void {
+const taskforceRemovedListeners = new Set<(taskforceId: string, server: ServerStore | null) => void>();
+
+/** TF가 삭제될 때 입력 초안과 로컬 이미지 페이로드를 함께 정리할 수 있도록 알린다. */
+export function subscribeTaskforceRemoved(
+  listener: (taskforceId: string, server: ServerStore | null) => void,
+): () => void {
+  taskforceRemovedListeners.add(listener);
+  return () => { taskforceRemovedListeners.delete(listener); };
+}
+
+function forgetTaskforce(bucket: TaskforcesBucket, server: ServerStore | null, id: string): void {
   bucket.removed.add(id);
   bucket.summaries = bucket.summaries.filter((row) => row.id !== id);
   bucket.snapshots.delete(id);
+  for (const listener of [...taskforceRemovedListeners]) listener(id, server);
 }
 
 async function taskforceRequestWithDeps<T>(deps: CommodoreClientDeps | null, route: keyof typeof TASKFORCE_ROUTE_NAMES, body: unknown): Promise<T> {
@@ -294,7 +305,7 @@ export async function mutateTaskforce(route: Exclude<keyof typeof TASKFORCE_ROUT
     if ((readBucketTaskforce(bucket, id).state?.lastSeq ?? -1) <= result.taskforce.lastSeq) rememberState(bucket, result.taskforce);
     if (result.entry) rememberEntries(bucket, id, [result.entry]);
   }
-  if (result.deleted) forgetTaskforce(bucket, result.deleted);
+  if (result.deleted) forgetTaskforce(bucket, server, result.deleted);
   emitBucket(bucket, server);
   return result.taskforce;
 }
@@ -313,7 +324,7 @@ export function installTaskforces(next: CommodoreClientDeps): () => void {
     const id = event.taskforceId;
     if (event.op === "taskforce-state") rememberState(bucket, event.state);
     if (event.op === "taskforce-ledger") rememberEntries(bucket, id, [event.entry]);
-    if (event.op === "taskforce-removed") forgetTaskforce(bucket, id);
+    if (event.op === "taskforce-removed") forgetTaskforce(bucket, server, id);
     if (event.op === "taskforce-judging") rememberJudging(bucket, event);
     emitBucket(bucket, server);
   });

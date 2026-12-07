@@ -604,4 +604,74 @@ describe("http loopback view session guard", () => {
     expect(marked.requestHeaders?.Cookie).toBe(kept);
     views.stop();
   });
+
+  it("clears the extra request guard and unmarks an ephemeral session as soon as its last view is dropped", async () => {
+    const sse = `${ORIGIN}/api/v1/objectives/events`;
+    const record: { filter: { urls: readonly string[] } | null; listener: ViewRequestListener | null } = { filter: null, listener: null };
+    const encoder = new TextEncoder();
+    let sseController: ReadableStreamDefaultController<Uint8Array> | null = null;
+    const fetch = vi.fn(async (input: string | URL | Request): Promise<Response> => {
+      const { pathname } = new URL(String(input));
+      if (pathname === DESKTOP_BROWSER_RELAY_PATH) return new Response(null, { status: 204 });
+      if (pathname === DESKTOP_BROWSER_PATH) return Response.json({ generation: 1, epoch: "life", views: [view("view-ephemeral")], commands: [] });
+      if (pathname === DESKTOP_BROWSER_EVENTS_PATH) {
+        return new Response(new ReadableStream<Uint8Array>({
+          start(controller) { sseController = controller; },
+        }), { status: 200, headers: { "Content-Type": "text/event-stream" } });
+      }
+      return new Response(null, { status: 404 });
+    });
+    const shell = { isDestroyed: () => false, contentBounds: () => ({ x: 0, y: 0, width: 800, height: 600 }), park: vi.fn(), present: vi.fn(), remove: vi.fn(), scale: () => 1, reclaimFocus: vi.fn() } satisfies PageHost;
+    const ephemeralSession = {
+      webRequest: {
+        onBeforeSendHeaders(filter: { urls: readonly string[] }, listener: ViewRequestListener) {
+          record.filter = filter;
+          record.listener = listener;
+        },
+        onHeadersReceived() {},
+      },
+    };
+    const views = createDesktopBrowserViews({
+      shell: () => shell,
+      consoleContents: () => null,
+      surface: { apply: vi.fn(), target: () => null, lastPage: () => null, inputLocked: () => false, refresh: vi.fn(), dispose: vi.fn() },
+      createView: () => {
+        const contents = Object.assign(new EventEmitter(), {
+          id: 52,
+          session: ephemeralSession,
+          debugger: Object.assign(new EventEmitter(), { attach() {}, detach() {}, isAttached: () => true, sendCommand: () => Promise.resolve({}) }),
+          setWindowOpenHandler() {},
+          loadURL: async () => {},
+          isFocused: () => false,
+          isDestroyed: () => false,
+          close() {},
+        });
+        return { webContents: contents, setBorderRadius() {}, setBounds: vi.fn(), setVisible() {} } as unknown as WebContentsView;
+      },
+      product: () => "Chrome/150.0",
+      userAgent: () => "Mozilla/5.0 Chrome/150.0",
+      fetch: fetch as typeof globalThis.fetch,
+    });
+
+    await views.start(ORIGIN);
+    const beforeDrop = deliverViewRequest(record.filter, record.listener, {
+      url: sse,
+      requestHeaders: { [DESKTOP_BROWSER_VIEW_HEADER]: "spoofed" },
+      webContentsId: 52,
+    });
+    expect(beforeDrop.requestHeaders?.[DESKTOP_BROWSER_VIEW_HEADER]).toBe("view-ephemeral");
+
+    // Closing the tab via SSE snapshot drop clears the session's extra header hook without waiting for views.stop().
+    await vi.waitFor(() => { expect(sseController).not.toBeNull(); });
+    sseController!.enqueue(encoder.encode(`event: ${DESKTOP_BROWSER_EVENT}\ndata: ${JSON.stringify({ generation: 2, epoch: "life", views: [], commands: [] })}\n\n`));
+    await vi.waitFor(() => {
+      const afterDrop = deliverViewRequest(record.filter, record.listener, {
+        url: sse,
+        requestHeaders: { [DESKTOP_BROWSER_VIEW_HEADER]: "spoofed" },
+        webContentsId: 52,
+      });
+      expect(afterDrop.requestHeaders?.[DESKTOP_BROWSER_VIEW_HEADER]).toBe("spoofed");
+    });
+    views.stop();
+  });
 });

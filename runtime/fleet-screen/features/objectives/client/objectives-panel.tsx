@@ -217,6 +217,16 @@ export function ObjectivePopupHost({ language, mobile }: { readonly language?: C
   const request = useSyncExternalStore(subscribeObjectivePopup, getObjectivePopupRequest, () => null);
   const objective = useSyncExternalStore(subscribeObjectiveOrFinished, () => request ? findAnyObjective(request.objectiveId) : null, () => null);
   const accent = useAvatarAccent(objective ? commodoreAvatarKey(objective.commodoreId) : null);
+  const trackedRef = useRef<{ request: typeof request; seenObjective: boolean }>({ request: null, seenObjective: false });
+  if (trackedRef.current.request !== request) {
+    trackedRef.current = { request, seenObjective: objective !== null };
+  } else if (objective !== null) {
+    trackedRef.current.seenObjective = true;
+  }
+  const disappeared = request !== null && objective === null && trackedRef.current.seenObjective;
+  useEffect(() => {
+    if (request !== null && (mobile || disappeared)) resetObjectivePopup();
+  }, [request, mobile, disappeared]);
   if (mobile || !request || !objective) return null;
   const Dialog = request.tab === "crew" ? CommanderMissionsDialog : CommanderGoalDialog;
   return <Dialog key={request.objectiveId + ":" + request.tab + ":" + (request.missionId ?? "")} commodoreId={objective.commodoreId} objectiveId={objective.id} title={objective.title}

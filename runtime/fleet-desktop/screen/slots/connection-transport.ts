@@ -145,14 +145,16 @@ export function createBridgeSocketByteTransport(bridge: DesktopBridgeClient): So
         handlers.onClose(code, reason, hadError);
       };
 
+      let bridgeEventsUnsubscribed = false;
+
       const unsubMsg = bridge.on.socketMessage((ev) => {
         if (disposed) return;
+        if (socketId !== null && ev.socketId !== socketId) return;
         const normalized: string | ArrayBuffer = typeof ev.data === "string" ? ev.data : toExactArrayBuffer(ev.data);
         if (socketId === null) {
           preIdBuffer.push({ socketId: ev.socketId, kind: "msg", data: normalized, byteLength: ev.byteLength });
           return;
         }
-        if (ev.socketId !== socketId) return;
         handlers.onMessage(normalized, ev.byteLength);
       });
       const unsubClose = bridge.on.socketClosed((ev) => {
@@ -169,11 +171,19 @@ export function createBridgeSocketByteTransport(bridge: DesktopBridgeClient): So
         }
         if (ev.socketId !== socketId) return;
         remoteClosed = true;
+        unsubscribeBridgeEvents();
         clearTimers();
         sendQueue.length = 0;
         pendingAckBytes = 0;
         notifyCloseOnce(ev.code, ev.reason, ev.hadError);
       });
+
+      const unsubscribeBridgeEvents = (): void => {
+        if (bridgeEventsUnsubscribed) return;
+        bridgeEventsUnsubscribed = true;
+        unsubMsg();
+        unsubClose();
+      };
 
       const dispose = (): void => {
         if (disposed) return;
@@ -182,8 +192,7 @@ export function createBridgeSocketByteTransport(bridge: DesktopBridgeClient): So
         preIdBuffer.length = 0;
         sendQueue.length = 0;
         pendingAckBytes = 0;
-        unsubMsg();
-        unsubClose();
+        unsubscribeBridgeEvents();
       };
 
       let result: BridgeSocketOpenResult;
@@ -212,6 +221,7 @@ export function createBridgeSocketByteTransport(bridge: DesktopBridgeClient): So
         if (item.kind === "msg") handlers.onMessage(item.data, item.byteLength);
         else {
           remoteClosed = true;
+          unsubscribeBridgeEvents();
           notifyCloseOnce(item.code, item.reason, item.hadError);
         }
       }
@@ -479,6 +489,7 @@ function createBufferedSocketForTransport(): {
   let pendingClose: { readonly code: number; readonly reason: string; readonly hadError?: boolean } | null = null;
   let closeDelivered = false;
   let closeFallbackScheduled = false;
+  let closedLocally = false;
   let errorDelivered = false;
   let unackedDeliveredBytes = 0;
 
@@ -495,6 +506,15 @@ function createBufferedSocketForTransport(): {
       errorDelivered = true;
       onerrorHandler();
     }
+    if (closedLocally && !oncloseHandler) {
+      pendingMessages.length = 0;
+      pendingClose = null;
+      closeDelivered = true;
+      onmessageHandler = null;
+      onerrorHandler = null;
+      handle?.dispose();
+      return;
+    }
     if (pendingMessages.length > 0) {
       if (oncloseHandler && !closeDelivered && !closeFallbackScheduled) {
         closeFallbackScheduled = true;
@@ -503,6 +523,8 @@ function createBufferedSocketForTransport(): {
           if (!closeDelivered && pendingClose && oncloseHandler && !onmessageHandler) {
             closeDelivered = true;
             const ev = pendingClose;
+            pendingClose = null;
+            pendingMessages.length = 0;
             handle?.dispose();
             oncloseHandler({ code: ev.code, reason: ev.reason });
           }
@@ -513,6 +535,7 @@ function createBufferedSocketForTransport(): {
     if (oncloseHandler && !closeDelivered) {
       closeDelivered = true;
       const ev = pendingClose;
+      pendingClose = null;
       handle?.dispose();
       oncloseHandler({ code: ev.code, reason: ev.reason });
     }
@@ -562,9 +585,28 @@ function createBufferedSocketForTransport(): {
       handle.send(toUint8Array(data));
     },
     close(code, reason) {
-      if (readyState === 2 || readyState === 3) return;
+      closedLocally = true;
+      if (!onmessageHandler) {
+        pendingMessages.length = 0;
+      }
+      if (readyState === 2 || readyState === 3) {
+        if (!onmessageHandler && !oncloseHandler) {
+          pendingClose = null;
+          closeDelivered = true;
+          onerrorHandler = null;
+          handle?.dispose();
+        }
+        return;
+      }
       readyState = 2;
       handle?.close(code, reason);
+      if (!onmessageHandler && !oncloseHandler) {
+        pendingMessages.length = 0;
+        pendingClose = null;
+        closeDelivered = true;
+        onerrorHandler = null;
+        handle?.dispose();
+      }
     },
   };
 
@@ -572,9 +614,14 @@ function createBufferedSocketForTransport(): {
     socket,
     bindHandle(next) {
       handle = next;
+      if (closedLocally && !onmessageHandler && !oncloseHandler) {
+        next.dispose();
+        return;
+      }
       flushAck();
     },
     pushMessage(data, byteLength) {
+      if (readyState === 3 || (closedLocally && !onmessageHandler)) return;
       if (onmessageHandler) {
         onmessageHandler({ data });
         unackedDeliveredBytes += byteLength;
@@ -983,8 +1030,16 @@ export function createDesktopConnectionTransport(
       buffered.socket.close(1001, "transport_disposed");
       opened.handle.dispose();
     };
+    const rawDispose = opened.handle.dispose;
+    const trackedHandle: SocketByteTransportHandle = {
+      ...opened.handle,
+      dispose() {
+        activeSocketCloses.delete(closeSocket);
+        rawDispose();
+      },
+    };
     activeSocketCloses.add(closeSocket);
-    buffered.bindHandle(opened.handle);
+    buffered.bindHandle(trackedHandle);
 
     return {
       socket: buffered.socket,

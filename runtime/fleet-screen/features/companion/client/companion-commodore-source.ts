@@ -1005,6 +1005,12 @@ export function createCompanionCommodoreSource(
 
     void (async () => {
       let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+      const onAbort = (): void => {
+        if (reader) {
+          void reader.cancel().catch(() => {});
+        }
+      };
+      controller.signal.addEventListener("abort", onAbort, { once: true });
       try {
         const response = await transport.request(bucket.descriptor.id, OBJECTIVES_EVENTS_PATH, {
           method: "GET",
@@ -1084,6 +1090,7 @@ export function createCompanionCommodoreSource(
           scheduleSseReconnect(bucket, gen);
         }
       } finally {
+        controller.signal.removeEventListener("abort", onAbort);
         if (bucket.sseController === controller) {
           bucket.sseController = null;
         }
@@ -1221,6 +1228,7 @@ export function createCompanionCommodoreSource(
       if (!visible) {
         for (const bucket of buckets.values()) {
           clearBucketTimers(bucket);
+          stopBucketSse(bucket);
         }
         return;
       }

@@ -47,7 +47,7 @@ const CHIRP_COOLDOWN_MS = 140;
 const FOOTSTEP_COOLDOWN_MS = 280;
 const BOOST_COOLDOWN_MS = 380;
 
-function getAudioEngine(): { readonly ctx: AudioContext; readonly out: GainNode } | null {
+function ensureAudioEngine(): { readonly ctx: AudioContext; readonly out: GainNode } | null {
   if (muted) return null;
   if (typeof window === "undefined") return null;
 
@@ -60,6 +60,12 @@ function getAudioEngine(): { readonly ctx: AudioContext; readonly out: GainNode 
       masterGain = audioCtx.createGain();
       masterGain.gain.value = MASTER_VOLUME;
       masterGain.connect(audioCtx.destination);
+      audioCtx.onstatechange = () => {
+        if (!muted && audioCtx && audioCtx.state === "running") {
+          if (rainDesired && !rainSource) startRainAmbienceInternal();
+          if (bgmDesired && bgmIntervalId === null) startBgmInternal();
+        }
+      };
     }
     if (audioCtx.state === "suspended") {
       void audioCtx.resume().catch(() => {
@@ -71,6 +77,13 @@ function getAudioEngine(): { readonly ctx: AudioContext; readonly out: GainNode 
   } catch {
     return null;
   }
+}
+
+function getAudioEngine(): { readonly ctx: AudioContext; readonly out: GainNode } | null {
+  const eng = ensureAudioEngine();
+  // suspended 상태에서는 오디오 시계가 흐르지 않아 원샷 노드와 onended 리스너가 무한 누적되므로 생성하지 않는다.
+  if (!eng || eng.ctx.state !== "running") return null;
+  return eng;
 }
 
 function scheduleTone(
@@ -86,6 +99,7 @@ function scheduleTone(
     readonly attack?: number | undefined;
   },
 ): void {
+  if (ctx.state !== "running") return;
   const t0 = ctx.currentTime + (opts.delay ?? 0);
   const attack = Math.min(opts.attack ?? 0.012, opts.duration * 0.45);
   const tEnd = t0 + opts.duration;
@@ -105,6 +119,7 @@ function scheduleTone(
   osc.connect(env);
   env.connect(out);
   osc.onended = () => {
+    osc.onended = null;
     osc.disconnect();
     env.disconnect();
   };
@@ -368,6 +383,7 @@ function scheduleFilteredNoise(
     readonly attack?: number | undefined;
   },
 ): void {
+  if (ctx.state !== "running") return;
   const buf = getShortNoiseBuffer(ctx);
   if (!buf) return;
   const t0 = ctx.currentTime + (opts.delay ?? 0);
@@ -391,6 +407,7 @@ function scheduleFilteredNoise(
   filter.connect(env);
   env.connect(out);
   src.onended = () => {
+    src.onended = null;
     src.disconnect();
     filter.disconnect();
     env.disconnect();
@@ -791,6 +808,7 @@ export function playRallyHorn(): void {
     filter.connect(env);
     env.connect(eng.out);
     osc.onended = () => {
+      osc.onended = null;
       osc.disconnect();
       filter.disconnect();
       env.disconnect();
@@ -1091,7 +1109,7 @@ function startBgmInternal(): void {
   if (typeof document !== "undefined" && document.hidden) return;
   bindAudioVisibilityOnce();
   // AudioContext 활성화 시도 (사용자 클릭 직후 resume)
-  const eng = getAudioEngine();
+  const eng = ensureAudioEngine();
   if (!eng) return;
   if (bgmIntervalId !== null) return;
   scheduleBgmStep();

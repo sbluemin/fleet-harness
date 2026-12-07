@@ -38,7 +38,9 @@ export function CommanderRowMenuLayer({
   }, [popup]);
 
   useEffect(() => {
-    if (request?.item.anchor && objective === null) closeCommanderRowMenu();
+    if (request !== null && objective === null && (Boolean(request.item.anchor) || request.item.row.archive === undefined)) {
+      closeCommanderRowMenu();
+    }
   }, [objective, request]);
 
   useContextMenuKeyboard({

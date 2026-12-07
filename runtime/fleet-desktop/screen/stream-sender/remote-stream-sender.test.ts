@@ -513,5 +513,100 @@ describe("Desktop screen remote stream sender (shared WebCodecs encoder & track 
     expect(timer2).toBeDefined();
     timer2!.cb();
     expect(fake.events.some((e) => e.streamEpoch === 2 && e.event === "capture-unavailable")).toBe(true);
+
+    // 3. Stopping a browser stream with multiple queued raw frames closes every queued VideoFrame deterministically.
+    const countBeforeBurst = rawVf.created.length;
+    fake.emit({
+      op: "start-video",
+      streamKey: "rs-1-browser-view-2",
+      connectionId: "home",
+      channel: "browser",
+      targetId: "view-2",
+      streamEpoch: 1,
+      codec: "h264",
+      quality: "balanced",
+      cssWidth: 640,
+      cssHeight: 360,
+    });
+    for (let seq = 1; seq <= 4; seq += 1) {
+      fake.emitFrame({
+        streamKey: "rs-1-browser-view-2",
+        streamEpoch: 1,
+        frameSeq: seq,
+        width: 640,
+        height: 360,
+        timestampUs: seq * 16_666,
+        pixelFormat: "BGRA",
+        bgra: new Uint8Array(640 * 360 * 4),
+      });
+    }
+    fake.emit({ op: "stop", streamKey: "rs-1-browser-view-2" });
+    await vi.waitFor(() => {
+      const burstFrames = rawVf.created.slice(countBeforeBurst);
+      expect(burstFrames).toHaveLength(4);
+      expect(burstFrames.every((f) => f.closed)).toBe(true);
+    });
+  });
+
+  it("closes newly constructed VideoEncoder if configure() throws synchronously", async () => {
+    const createdRecords: Array<{ closed: boolean }> = [];
+    class ThrowingConfigureVideoEncoder {
+      state = "unconfigured";
+      encodeQueueSize = 0;
+      private readonly rec = { closed: false };
+      static async isConfigSupported() {
+        return { supported: true };
+      }
+      constructor() {
+        createdRecords.push(this.rec);
+      }
+      configure() {
+        throw new Error("configure_boom");
+      }
+      encode() {}
+      close() {
+        this.state = "closed";
+        this.rec.closed = true;
+      }
+    }
+
+    const fake = createFakeBridge();
+    const rawVf = createFakeRawVideoFrameCtor();
+    const sender = createDesktopStreamSender(fake.bridge, {
+      VideoEncoder: ThrowingConfigureVideoEncoder as never,
+      VideoFrame: rawVf.Ctor,
+      probeCapabilities: async () => ({ codecs: ["h264"], jpeg: false }),
+      setTimeout: (() => 1) as never,
+      clearTimeout: () => {},
+    });
+    cleanups.push(() => sender.dispose());
+
+    fake.emit({
+      op: "start-video",
+      streamKey: "rs-1-browser-throw",
+      connectionId: "home",
+      channel: "browser",
+      targetId: "view-throw",
+      streamEpoch: 1,
+      codec: "h264",
+      quality: "balanced",
+    });
+    fake.emitFrame({
+      streamKey: "rs-1-browser-throw",
+      streamEpoch: 1,
+      frameSeq: 1,
+      width: 320,
+      height: 240,
+      timestampUs: 1_000,
+      pixelFormat: "BGRA",
+      bgra: new Uint8Array(320 * 240 * 4),
+    });
+
+    await vi.waitFor(() => {
+      expect(fake.events.some((e) => e.streamKey === "rs-1-browser-throw" && e.event === "encoder-failed")).toBe(true);
+    });
+    expect(createdRecords).toHaveLength(1);
+    expect(createdRecords[0]!.closed).toBe(true);
+    expect(rawVf.created.every((f) => f.closed)).toBe(true);
   });
 });

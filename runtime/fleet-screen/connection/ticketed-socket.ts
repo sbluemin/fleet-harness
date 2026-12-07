@@ -75,6 +75,14 @@ export function bufferRawSocket(raw: RawSocket): SocketLike {
   let pendingError = false;
   let closeDelivered = false;
   let closeFallbackScheduled = false;
+  let closedLocally = false;
+
+  const detachRaw = (): void => {
+    raw.onopen = null;
+    raw.onmessage = null;
+    raw.onerror = null;
+    raw.onclose = null;
+  };
 
   const deliverPendingCloseIfReady = (): void => {
     if (closeDelivered || pendingClose === null || oncloseHandler === null) return;
@@ -87,6 +95,7 @@ export function bufferRawSocket(raw: RawSocket): SocketLike {
           if (!closeDelivered && pendingClose !== null && oncloseHandler !== null && onmessageHandler === null) {
             const event = pendingClose;
             pendingClose = null;
+            pendingMessages.length = 0;
             closeDelivered = true;
             oncloseHandler(event);
           }
@@ -109,6 +118,7 @@ export function bufferRawSocket(raw: RawSocket): SocketLike {
   };
 
   raw.onmessage = (event) => {
+    if (closedLocally && onmessageHandler === null) return;
     const data = normalizeSocketData(event.data);
     if (data === null) return;
     if (onmessageHandler !== null) {
@@ -121,15 +131,28 @@ export function bufferRawSocket(raw: RawSocket): SocketLike {
   raw.onerror = () => {
     if (onerrorHandler !== null) {
       onerrorHandler();
-    } else {
+    } else if (!closedLocally) {
       pendingError = true;
     }
   };
 
   raw.onclose = (event) => {
+    detachRaw();
     const code = typeof event.code === "number" ? event.code : 1006;
     const reason = typeof event.reason === "string" ? event.reason : "";
-    if (closeDelivered) return;
+    if (closeDelivered) {
+      pendingMessages.length = 0;
+      return;
+    }
+    if (closedLocally && oncloseHandler === null) {
+      pendingMessages.length = 0;
+      pendingClose = null;
+      pendingError = false;
+      closeDelivered = true;
+      onmessageHandler = null;
+      onerrorHandler = null;
+      return;
+    }
     if (oncloseHandler !== null && pendingMessages.length === 0) {
       closeDelivered = true;
       oncloseHandler({ code, reason });
@@ -144,6 +167,17 @@ export function bufferRawSocket(raw: RawSocket): SocketLike {
       raw.send(data);
     },
     close(code?: number, reason?: string) {
+      closedLocally = true;
+      if (onmessageHandler === null) {
+        pendingMessages.length = 0;
+      }
+      if (onmessageHandler === null && oncloseHandler === null) {
+        pendingClose = null;
+        pendingError = false;
+        closeDelivered = true;
+        onerrorHandler = null;
+        detachRaw();
+      }
       raw.close(code, reason);
     },
     get onmessage() {
@@ -183,6 +217,7 @@ export function bufferRawSocket(raw: RawSocket): SocketLike {
 function awaitOpenAndBuffer(raw: RawSocket): Promise<SocketLike> {
   raw.binaryType = "arraybuffer";
   if (raw.readyState === 1) {
+    raw.onopen = null;
     return Promise.resolve(bufferRawSocket(raw));
   }
   if (raw.readyState >= 2) {
@@ -194,6 +229,7 @@ function awaitOpenAndBuffer(raw: RawSocket): Promise<SocketLike> {
     raw.onopen = () => {
       if (settled) return;
       settled = true;
+      raw.onopen = null;
       // Install buffering synchronously inside `onopen` before resolving so early frames are never lost.
       resolve(bufferRawSocket(raw));
     };

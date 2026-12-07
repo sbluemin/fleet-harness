@@ -28,6 +28,12 @@ export function useCodeBlockCopy(t: ReturnType<typeof getT>) {
     // 빈 문자열은 복사할 코드다. 속성 자체가 없을 때만 대상이 아니다.
     const code = button.closest("pre")?.getAttribute("data-code");
     if (code === null || code === undefined) return;
+    for (const [el, held] of buttons.current) {
+      if (!el.isConnected) {
+        if (held.timer !== null) window.clearTimeout(held.timer);
+        buttons.current.delete(el);
+      }
+    }
     const entry = buttons.current.get(button) ?? { timer: null, seq: 0 };
     buttons.current.set(button, entry);
     entry.seq += 1;
@@ -36,7 +42,11 @@ export function useCodeBlockCopy(t: ReturnType<typeof getT>) {
     entry.timer = null;
     const settle = (state: "copied" | "failed") => {
       // 스트리밍 재렌더가 버튼을 갈아끼웠거나 그 사이 다시 눌렸다면 이 결과는 낡았다.
-      if (entry.seq !== seq || !button.isConnected) return;
+      if (entry.seq !== seq) return;
+      if (!button.isConnected) {
+        buttons.current.delete(button);
+        return;
+      }
       const message = t(state === "copied" ? "terminal.markdown.copied" : "terminal.markdown.copyFailed");
       button.textContent = message;
       button.dataset.copyState = state;
@@ -44,7 +54,9 @@ export function useCodeBlockCopy(t: ReturnType<typeof getT>) {
       requestAnimationFrame(() => setAnnouncement(message));
       entry.timer = window.setTimeout(() => {
         entry.timer = null;
-        if (entry.seq !== seq || !button.isConnected) return;
+        if (entry.seq !== seq) return;
+        buttons.current.delete(button);
+        if (!button.isConnected) return;
         button.textContent = t("terminal.markdown.copy");
         delete button.dataset.copyState;
         setAnnouncement("");

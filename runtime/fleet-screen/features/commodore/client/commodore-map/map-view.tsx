@@ -620,10 +620,14 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
     }
   }, []);
 
+  const trackEndCleanupRef = useRef<(() => void) | null>(null);
+
   const stopTracking = useCallback((): void => {
     cancelAnimationFrame(trackRaf.current);
     trackRaf.current = 0;
     window.clearTimeout(trackTail.current);
+    trackEndCleanupRef.current?.();
+    trackEndCleanupRef.current = null;
   }, []);
 
   const trackMotion = useCallback((tailMs: number): void => {
@@ -633,8 +637,42 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
       trackRaf.current = requestAnimationFrame(tick);
     };
     trackRaf.current = requestAnimationFrame(tick);
-    if (tailMs < Infinity) trackTail.current = window.setTimeout(stopTracking, tailMs);
+    if (tailMs < Infinity) {
+      trackTail.current = window.setTimeout(stopTracking, tailMs);
+    } else if (typeof window !== "undefined") {
+      // 창 밖에서 포인터가 풀리거나 포커스를 잃어도 무한 60Hz 추적이 남지 않게 일회성 종료 가드를 건다.
+      const finishDrag = (event: Event): void => {
+        trackEndCleanupRef.current?.();
+        trackEndCleanupRef.current = null;
+        const drag = dragRef.current;
+        if (event.type === "pointerup" && drag) {
+          if (drag.moved) suppressClickRef.current = true;
+          dragRef.current = null;
+          window.clearTimeout(trackTail.current);
+          trackTail.current = window.setTimeout(stopTracking, 800);
+          return;
+        }
+        dragRef.current = null;
+        suppressClickRef.current = false;
+        stopTracking();
+      };
+      window.addEventListener("pointerup", finishDrag, { once: true });
+      window.addEventListener("pointercancel", finishDrag, { once: true });
+      window.addEventListener("blur", finishDrag, { once: true });
+      trackEndCleanupRef.current = () => {
+        window.removeEventListener("pointerup", finishDrag);
+        window.removeEventListener("pointercancel", finishDrag);
+        window.removeEventListener("blur", finishDrag);
+      };
+    }
   }, [stopTracking, syncPositions]);
+
+  // 로딩·오류 등으로 렌더러 마운트 효과가 조기 반환한 경우에도 언마운트 시 rAF·추적 리스너를 무조건 걷는다.
+  useEffect(() => () => {
+    stopTracking();
+    cancelAnimationFrame(hoverRafRef.current);
+    hoverRafRef.current = 0;
+  }, [stopTracking]);
 
   // 테마·보기 방식 전환 — 토큰을 다시 읽어 렌더러에 갈아끼우고, 모바일 전환 시 렌더러를 바꾼다.
   useEffect(() => {
@@ -992,7 +1030,8 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
             }}
             onDoubleClick={(event) => {
               if ((event.target as HTMLElement).closest(STAGE_OVERLAY)) return;
-              rendererRef.current?.fit();
+              if (!rendererRef.current) return;
+              rendererRef.current.fit();
               trackMotion(600);
             }}
             onMouseMove={handleMouseMove}
@@ -1000,6 +1039,8 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
             onKeyDown={handleStageKeyDown}
             onPointerDown={(event) => {
               if ((event.target as HTMLElement).closest(STAGE_OVERLAY)) return;
+              if (!rendererRef.current) return;
+              if (event.pointerType === "mouse" && event.button !== 0 && event.button !== 2) return;
               suppressClickRef.current = false;
               dragRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: event.button !== 0 };
               trackMotion(Infinity);
@@ -1018,7 +1059,8 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
                 if (drag.moved) suppressClickRef.current = true;
                 dragRef.current = null;
               }
-              trackMotion(800);
+              if (rendererRef.current) trackMotion(800);
+              else stopTracking();
             }}
             onPointerCancel={() => {
               dragRef.current = null;

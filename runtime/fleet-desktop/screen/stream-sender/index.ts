@@ -145,7 +145,8 @@ interface ActiveSlotRecord {
   readonly channel: "browser" | "computer-use";
   readonly targetId: string;
   readonly encoder: TargetStreamEncoder;
-  readonly frameController: ReadableStreamDefaultController<VideoFrameLike> | null;
+  readonly enqueueFrame: ((frame: VideoFrameLike) => void) | null;
+  readonly closeFrameStream: (() => void) | null;
   readonly onCaptureUnavailable: (streamEpoch: number, reason: "capture-unavailable" | "offscreen-capture") => void;
 }
 
@@ -189,13 +190,7 @@ export function createDesktopStreamSender(
     const active = slots.get(streamKey);
     if (!active) return;
     slots.delete(streamKey);
-    if (active.frameController) {
-      try {
-        active.frameController.close();
-      } catch {
-        // Ignore already-closed controller.
-      }
-    }
+    active.closeFrameStream?.();
     active.encoder.stop();
   };
 
@@ -315,7 +310,8 @@ export function createDesktopStreamSender(
         channel: "computer-use",
         targetId: command.targetId,
         encoder,
-        frameController: null,
+        enqueueFrame: null,
+        closeFrameStream: null,
         onCaptureUnavailable: callbacks.onCaptureUnavailable,
       });
       return;
@@ -328,12 +324,82 @@ export function createDesktopStreamSender(
       return;
     }
 
+    const pendingFrames: VideoFrameLike[] = [];
     let frameController: ReadableStreamDefaultController<VideoFrameLike> | null = null;
-    const frameStream = new ReadableStream<VideoFrameLike>({
-      start(controller) {
-        frameController = controller;
+    let pullWaiting = false;
+    let streamClosed = false;
+
+    const closePendingFrames = (): void => {
+      while (pendingFrames.length > 0) {
+        const queued = pendingFrames.shift()!;
+        try {
+          queued.close();
+        } catch {
+          // Ignore already-closed frame.
+        }
+      }
+    };
+
+    const frameStream = new ReadableStream<VideoFrameLike>(
+      {
+        start(controller) {
+          frameController = controller;
+        },
+        pull(controller) {
+          if (pendingFrames.length > 0) {
+            pullWaiting = false;
+            controller.enqueue(pendingFrames.shift()!);
+          } else {
+            pullWaiting = true;
+          }
+        },
+        cancel() {
+          streamClosed = true;
+          pullWaiting = false;
+          closePendingFrames();
+        },
       },
-    });
+      // Keep unconsumed VideoFrames in `pendingFrames` so cancel()/stopSlot() closes every one deterministically.
+      { highWaterMark: 0 },
+    );
+
+    const enqueueFrame = (frame: VideoFrameLike): void => {
+      if (streamClosed || !frameController) {
+        try {
+          frame.close();
+        } catch {
+          // Ignore already-closed frame.
+        }
+        return;
+      }
+      if (pullWaiting) {
+        pullWaiting = false;
+        try {
+          frameController.enqueue(frame);
+        } catch {
+          try {
+            frame.close();
+          } catch {
+            // Ignore already-closed frame.
+          }
+        }
+      } else {
+        pendingFrames.push(frame);
+      }
+    };
+
+    const closeFrameStream = (): void => {
+      streamClosed = true;
+      pullWaiting = false;
+      closePendingFrames();
+      if (frameController) {
+        try {
+          frameController.close();
+        } catch {
+          // Ignore already-closed controller.
+        }
+      }
+    };
 
     const encoder = createTargetStreamEncoder(
       {
@@ -369,7 +435,8 @@ export function createDesktopStreamSender(
       channel: "browser",
       targetId: command.targetId,
       encoder,
-      frameController,
+      enqueueFrame,
+      closeFrameStream,
       onCaptureUnavailable: callbacks.onCaptureUnavailable,
     });
   };
@@ -381,7 +448,7 @@ export function createDesktopStreamSender(
       !slot
       || slot.channel !== "browser"
       || slot.encoder.streamEpoch !== payload.streamEpoch
-      || !slot.frameController
+      || !slot.enqueueFrame
     ) {
       return;
     }
@@ -417,15 +484,7 @@ export function createDesktopStreamSender(
       return;
     }
     frameSeqByFrame.set(frame, payload.frameSeq);
-    try {
-      slot.frameController.enqueue(frame);
-    } catch {
-      try {
-        frame.close();
-      } catch {
-        // Ignore already-closed frame.
-      }
-    }
+    slot.enqueueFrame(frame);
   };
 
   const unsubscribeFrames = bridge.on.streamSenderFrame(handleIncomingRawFrame);

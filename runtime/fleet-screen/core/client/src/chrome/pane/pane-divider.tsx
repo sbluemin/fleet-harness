@@ -1,4 +1,4 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 
 import { useT } from "../../i18n/index.js";
 import {
@@ -41,9 +41,17 @@ export function PaneDivider({
   const limitsRef = useRef(limits);
   limitsRef.current = limits;
 
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => {
+    dragCleanupRef.current?.();
+    dragCleanupRef.current = null;
+  }, []);
+
   const handlePointerDown = useCallback((event: React.PointerEvent) => {
     if (!state.canResize) return;
     event.preventDefault();
+    dragCleanupRef.current?.();
+    dragCleanupRef.current = null;
     const startX = event.clientX;
     const startWidth = state.currentWidth;
     onDragStateChange?.(true);
@@ -52,13 +60,20 @@ export function PaneDivider({
       // 분할선은 primary 왼쪽 경계다 — 오른쪽으로 끌면 primary가 좁아진다.
       onWidthChange(clampPrimaryWidth(startWidth - (moveEvent.clientX - startX), limitsRef.current));
     };
-    const onUp = () => {
+    const cleanup = () => {
       document.removeEventListener("pointermove", onMove);
       document.removeEventListener("pointerup", onUp);
+      document.removeEventListener("pointercancel", onUp);
+      if (dragCleanupRef.current === cleanup) dragCleanupRef.current = null;
+    };
+    const onUp = () => {
+      cleanup();
       onDragStateChange?.(false);
     };
+    dragCleanupRef.current = cleanup;
     document.addEventListener("pointermove", onMove);
     document.addEventListener("pointerup", onUp);
+    document.addEventListener("pointercancel", onUp);
   }, [onDragStateChange, onWidthChange, state.canResize, state.currentWidth]);
 
   const handleKeyDown = useCallback((event: React.KeyboardEvent) => {

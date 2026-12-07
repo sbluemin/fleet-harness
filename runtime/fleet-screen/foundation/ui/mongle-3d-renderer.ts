@@ -1443,7 +1443,7 @@ const mounted = new Map<HTMLCanvasElement, MountedAvatar>();
 const visibleObserved = new Set<MountedAvatar>();
 let mountedVersion = 0;
 let idleReleaseTimer: ReturnType<typeof setTimeout> | null = null;
-const scrollerEntriesCache = new WeakMap<Element, { readonly version: number; readonly entries: readonly MountedAvatar[] }>();
+let scrollerEntriesCache = new WeakMap<Element, { readonly version: number; readonly entries: readonly MountedAvatar[] }>();
 
 /** 정지(frozen) 아바타 2D 스프라이트 소형 LRU 캐시 — 빠른 스크롤 점프 시 WebGL 재드로우·GPU 동기화 없이 즉시 복사한다. */
 const FROZEN_SPRITE_CACHE_LIMIT = 64;
@@ -2549,6 +2549,8 @@ export function mountMongle3DCanvas(canvas: HTMLCanvasElement, spec: Mongle3DSpe
     mounted.delete(canvas);
     visibleObserved.delete(entry);
     mountedVersion += 1;
+    // 이전 스크롤 캐시에 분리된 MountedAvatar/HTMLCanvasElement 참조가 남지 않도록 즉시 교체한다.
+    scrollerEntriesCache = new WeakMap();
     releaseCanvasBacking(entry);
     if (mounted.size === 0) {
       if (idleReleaseTimer !== null) {

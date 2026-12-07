@@ -534,12 +534,21 @@ export function createTargetStreamEncoder(
         return false;
       }
       closeEncoder();
+      let created: VideoEncoderLike | null = null;
       try {
-        const created = new VideoEncoderCtor({
+        created = new VideoEncoderCtor({
           output: (chunk, metadata) => emitVideoChunk(chunk, metadata),
           error: () => failEncoder("encoder-error"),
         });
         created.configure(selected.config);
+        if (stopped) {
+          try {
+            if (created.state !== "closed") created.close();
+          } catch {
+            // Ignore close errors during teardown.
+          }
+          return false;
+        }
         encoder = created;
         configuredWidth = width;
         configuredHeight = height;
@@ -551,6 +560,13 @@ export function createTargetStreamEncoder(
         sendConfigBeforeNextKey = true;
         return true;
       } catch {
+        if (created !== null && created !== encoder) {
+          try {
+            if (created.state !== "closed") created.close();
+          } catch {
+            // Ignore close errors after configure failure.
+          }
+        }
         failEncoder("encoder-init-failed");
         return false;
       }

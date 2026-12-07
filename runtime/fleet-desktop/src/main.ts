@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { app, BaseWindow, BrowserWindow, clipboard, dialog, globalShortcut, Menu, nativeImage, powerMonitor, protocol, safeStorage, screen, session, shell, systemPreferences, Tray, WebContentsView, type Session } from "electron";
+import { app, BaseWindow, BrowserWindow, clipboard, dialog, globalShortcut, Menu, nativeImage, powerMonitor, protocol, safeStorage, screen, session, shell, systemPreferences, Tray, WebContentsView, type Session, type WebContents } from "electron";
 
 import { recoverConsoleLockSlot } from "@fleet-console/lifecycle";
 import { DESKTOP_BROWSER_CLEAR_PROFILE, DESKTOP_BROWSER_FRAME_MAX_BYTES, DESKTOP_BROWSER_PROFILE_ID, REMOTE_FILE_CHOOSER_MAX_FILE_BYTES, REMOTE_FILE_CHOOSER_MAX_FILES, REMOTE_FILE_CHOOSER_MAX_TOTAL_BYTES, type DesktopBrowserPlatform, type RemoteBrowserUploadFile, type ViewerCaptureProfile } from "@fleet-console/protocol/desktop";
@@ -72,6 +72,7 @@ import {
   createSecureCompanionChatWindow,
   createSecureCompanionOverlayWindow,
   createSecureShellWindow,
+  installDetachedSessionPermissionHandlers,
   INITIAL_WINDOWS_TITLE_BAR_OVERLAY,
   CONVERSATION_TOP_ROW,
   trafficLightPosition,
@@ -1013,6 +1014,7 @@ async function boot(): Promise<void> {
       });
     }
     const ownScreenDetachedSession = session.fromPartition(DESKTOP_DETACHED_WINDOW_PARTITION);
+    const ownScreenDetachedContents = new Set<WebContents>();
     if (!ownScreenDetachedSession.protocol.isProtocolHandled(DESKTOP_APP_SCHEME)) {
       ownScreenDetachedSession.protocol.handle(
         DESKTOP_APP_SCHEME,
@@ -1024,6 +1026,11 @@ async function boot(): Promise<void> {
       );
       installDetachedWindowRequestGate(ownScreenDetachedSession, {
         onBlocked: (originOrScheme) => logger.info(`own-screen detached blocked request: ${originOrScheme}`),
+      });
+      installDetachedSessionPermissionHandlers(ownScreenDetachedSession, {
+        isDetachedContents: (wc) => ownScreenDetachedContents.has(wc),
+        onPermissionDenied: (permission, phase) =>
+          logger.info(`own-screen detached permission ${phase} denied permission=${permission}`),
       });
     }
     let screenBridge: ScreenBridge | null = null;
@@ -1317,8 +1324,13 @@ async function boot(): Promise<void> {
               detachedShell.stack.resolvePointerTargetBelow(sourceView, point),
             log: (message) => logger.info(message),
           });
+          ownScreenDetachedContents.add(detachedShell.consoleContents);
+          detachedShell.consoleContents.once("destroyed", () => {
+            ownScreenDetachedContents.delete(detachedShell.consoleContents);
+          });
           applyOwnScreenWindowPolicy(detachedShell.consoleContents, {
             role: "detached",
+            installSessionPermissionHandlers: false,
             allowPopupWindowOpen: (details) => detachedPool.handleWindowOpen(details),
             onPermissionDenied: (permission, phase) =>
               logger.info(`own-screen detached permission ${phase} denied permission=${permission}`),
@@ -1353,6 +1365,7 @@ async function boot(): Promise<void> {
             }
           });
           detachedShell.base.once("closed", () => {
+            ownScreenDetachedContents.delete(detachedShell.consoleContents);
             if (caption) {
               caption.stop();
               detachedOverlays.delete(caption);
@@ -1360,6 +1373,7 @@ async function boot(): Promise<void> {
             ownScreenDetachedShells.delete(windowId);
             ownScreenPasswordReveal?.clearForWindow(windowId);
             detachDetachedChrome();
+            detachDetachedBridge();
             onClosed();
           });
           void detachedShell.loadURL(DESKTOP_BROWSER_WINDOW_URL).catch((error: unknown) => {
@@ -1391,6 +1405,7 @@ async function boot(): Promise<void> {
               detachDetachedBridge();
             },
             closeDocument: () => {
+              ownScreenDetachedContents.delete(detachedShell.consoleContents);
               ownScreenDetachedShells.delete(windowId);
               ownScreenPasswordReveal?.clearForWindow(windowId);
               try {

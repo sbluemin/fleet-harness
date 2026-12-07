@@ -1,4 +1,5 @@
 import { getViewModeSnapshot } from "../../../core/client/src/integration/view-mode-store.js";
+import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import { findAnyObjective, loadObjective, openObjectiveOnPhone } from "./objectives-state.js";
 
 /** 목표·구성원 팝업과 폰 상세의 본문 탭. 증거는 별도 뷰어를 연다. */
@@ -28,9 +29,18 @@ export function resetObjectivePopup(): void {
   notifyPopup();
 }
 
+registerConnectionSwitchReset("objectives:popup", () => {
+  if (popupRequest !== null) resetObjectivePopup();
+});
+
 export function openObjectivePopup(objectiveId: string, tab: DetailTab = "goal", missionId?: string, opener?: HTMLElement): void {
   if (getViewModeSnapshot().effective === "mobile") { openObjectiveOnPhone(objectiveId); return; }
-  popupRequest = { objectiveId, tab, ...(missionId ? { missionId } : {}), opener: opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null) };
+  const nextRequest: ObjectivePopupRequest = { objectiveId, tab, ...(missionId ? { missionId } : {}), opener: opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null) };
+  popupRequest = nextRequest;
   notifyPopup();
-  if (!findAnyObjective(objectiveId)) void loadObjective(objectiveId).catch(() => undefined);
+  if (!findAnyObjective(objectiveId)) {
+    void loadObjective(objectiveId).catch(() => {
+      if (popupRequest === nextRequest) resetObjectivePopup();
+    });
+  }
 }

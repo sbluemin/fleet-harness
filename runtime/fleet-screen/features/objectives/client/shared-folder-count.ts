@@ -13,9 +13,9 @@ import { sharedListUrl } from "./file-urls.js";
  * 목표 객체가 바뀌거나 행을 새로 가리킬 때 다시 읽고, 같은 객체의 진행 중 요청은 한 번만 나간다. 읽는 곳(행 글리프·목록·펼침 본문)이 이 캐시를 함께 쓴다.
  * 값이 null 이면 아직 모르거나 읽지 못한 것이다 — 비었다고 단정하지 않는다.
  */
-type Entry = { readonly objective: Objective; readonly count: number | null };
-
-const cache = new Map<string, Entry>();
+const MAX_COUNT_CACHE = 256;
+const countById = new Map<string, number | null>();
+let fetchedObjectives = new WeakSet<Objective>();
 const pending = new Map<string, Objective>();
 const listeners = new Set<() => void>();
 let version = 0;
@@ -26,17 +26,28 @@ function publish(): void {
   for (const listener of listeners) listener();
 }
 
+function rememberCount(id: string, count: number | null): void {
+  countById.delete(id);
+  countById.set(id, count);
+  while (countById.size > MAX_COUNT_CACHE) {
+    const oldest = countById.keys().next().value;
+    if (oldest === undefined) break;
+    countById.delete(oldest);
+  }
+}
+
 registerConnectionSwitchReset("objectives:shared-folder-count", () => {
   switchGeneration += 1;
-  if (cache.size === 0 && pending.size === 0) return;
-  cache.clear();
+  fetchedObjectives = new WeakSet<Objective>();
+  if (countById.size === 0 && pending.size === 0) return;
+  countById.clear();
   pending.clear();
   publish();
 });
 
 function load(objective: Objective, fresh = false): void {
   const id = objective.id;
-  if ((!fresh && cache.get(id)?.objective === objective) || pending.get(id) === objective) return;
+  if ((!fresh && fetchedObjectives.has(objective) && countById.has(id)) || pending.get(id) === objective) return;
   const capturedGeneration = switchGeneration;
   const originStore = getActiveServer();
   pending.set(id, objective);
@@ -46,14 +57,16 @@ function load(objective: Objective, fresh = false): void {
       return (await response.json()) as SharedFolderList;
     })
     .then(
-      (list) => ({ objective, count: list.entries.length }) as Entry | null,
-      (error: unknown) => (isConnectionSwitchedError(error) || isNoActiveConnectionError(error) ? null : ({ objective, count: null }) as Entry),
+      (list) => ({ count: list.entries.length }) as { readonly count: number | null } | null,
+      (error: unknown) => (isConnectionSwitchedError(error) || isNoActiveConnectionError(error) ? null : { count: null }),
     )
     .then((entry) => {
-      if (capturedGeneration !== switchGeneration || originStore !== getActiveServer() || pending.get(id) !== objective) return;
-      pending.delete(id);
+      const isCurrentPending = pending.get(id) === objective;
+      if (isCurrentPending) pending.delete(id);
+      if (capturedGeneration !== switchGeneration || originStore !== getActiveServer() || !isCurrentPending) return;
       if (entry === null) return;
-      cache.set(id, entry);
+      fetchedObjectives.add(objective);
+      rememberCount(id, entry.count);
       publish();
     });
 }
@@ -69,7 +82,7 @@ export function useSharedFileCount(objective: Objective | null, armed: boolean):
   const latest = useRef(objective);
   latest.current = objective;
   useEffect(() => { if (armed && latest.current !== null) load(latest.current, true); }, [armed]);
-  return objective === null ? null : cache.get(objective.id)?.count ?? null;
+  return objective === null ? null : countById.get(objective.id) ?? null;
 }
 
 type Load = { readonly server: ServerStore | null; readonly objectiveId: string; readonly list: SharedFolderList | null; readonly failed: boolean };
