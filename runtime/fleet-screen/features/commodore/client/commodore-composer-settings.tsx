@@ -28,7 +28,7 @@ import { setCommodoreCommander, setCommodoreCoordinates, useCommodoreName, useCo
 import { CommodoreTheaters } from "./commodore-theater-tab.js";
 import { useCommodoreList } from "./commodore-list.js";
 import { requestQuotaPanelOpen } from "../../quota/client/toolbar-summary.js";
-import { isSavingGlobalSettingsField, setGlobalSettingsField, useGlobalSettingsStore } from "../../settings/client/global-settings-store.js";
+import { isSavingGlobalSettingsField, setGlobalSettingsField, useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
 import { Select } from "../../settings/client/mobile-host.js";
 import type { CommodoreMessageKey } from "./i18n/index.js";
 
@@ -139,7 +139,7 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
   const layerId = usePopupLayerId();
   const panelId = useId();
   const titleId = useId();
-  const settingsStore = useGlobalSettingsStore();
+  const settingsStore = useDeviceDisplaySettingsStore();
   const chipsExpanded = tempExpanded || (chipsIntent ?? settingsStore.state?.commodoreComposerChipsExpanded === true);
   const name = useCommodoreName(commodoreId, t);
   const theaterCount = useCommodoreList().find((row) => row.commodoreId === commodoreId)?.theaters.length ?? 0;

@@ -5,7 +5,7 @@ import { PlusGlyph } from "@fleet-console/ui/react";
 
 import { useAvatarToneOf } from "../../../workspace/client/avatar-accent.js";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import { useGlobalSettingsStore, getGlobalSettingsStoreState } from "../../../settings/client/global-settings-store.js";
+import { useDeviceDisplaySettingsStore, getDisplaySettingsStoreState } from "../../../settings/client/global-settings-store.js";
 import type { CommodoreState } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { MemoryBranch, MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import { loadCommodoreMemory, useCommodoreMemory } from "../commodore-state.js";
@@ -154,7 +154,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
   const memory = useCommodoreMemory(commodoreId);
   const toneOf = useAvatarToneOf();
   const coreTone = toneOf(commodoreAvatarKey(commodoreId));
-  const settings = useGlobalSettingsStore();
+  const settings = useDeviceDisplaySettingsStore();
   const osReduced = useOsReducedMotion();
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasHostRef = useRef<HTMLDivElement>(null);
@@ -226,7 +226,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
   );
   const trackRaf = useRef(0);
   const trackTail = useRef(0);
-  const reduced = osReduced || getGlobalSettingsStoreState().state?.lightMotion === true || settings.state?.lightMotion === true;
+  const reduced = osReduced || getDisplaySettingsStoreState().state?.lightMotion === true || settings.state?.lightMotion === true;
   const reducedRef = useRef(reduced);
   reducedRef.current = reduced;
 

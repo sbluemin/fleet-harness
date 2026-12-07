@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { Select } from "../../settings/client/mobile-host.js";
 
-import { useGlobalSettingsStore } from "../../settings/client/global-settings-store.js";
+import { useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
 import { useT, type CoreMessageKey } from "../../../core/client/src/i18n/index.js";
 import { deriveWhatsNewOverview, deriveWhatsNewTabs, filterWhatsNewSections, isWhatsNewTabAvailable, requestReleaseNotes, type WhatsNewTabId } from "./whatsnew.js";
 import { closeWhatsNew, selectReleaseNote } from "../../../core/client/src/integration/store.js";
@@ -33,11 +33,11 @@ export function WhatsNewModal({ state }: WhatsNewModalProps) {
   const cardRef = useRef<HTMLElement | null>(null);
   const tabRefs = useRef(new Map<WhatsNewTabId, HTMLButtonElement>());
   const [activeTab, setActiveTab] = useState<WhatsNewTabId>("overview");
-  const globalSettings = useGlobalSettingsStore();
+  const displaySettings = useDeviceDisplaySettingsStore();
   const mobileLayout = useViewMode().effective === "mobile";
   // 본문은 마지막으로 적용된 릴리스 노트 언어를 따르고, 첫 fetch 전만 Console 언어에서 기본값을 얻는다.
   // 모달 chrome은 별도로 useT()를 사용하므로 Settings의 Auto/명시 언어를 계속 따른다.
-  const locale = state.releaseNotesLocale ?? resolveReleaseNotesLocale(globalSettings.state?.language ?? "auto");
+  const locale = state.releaseNotesLocale ?? resolveReleaseNotesLocale(displaySettings.state?.language ?? "auto");
   const selectedKey = state.selectedReleaseNoteKey ?? releaseNoteKey(state.releaseNotes[0]?.version ?? "", 0);
   const selectedIndex = state.releaseNotes.findIndex((note, index) => releaseNoteKey(note.version, index) === selectedKey);
   const selected = state.releaseNotes[selectedIndex] ?? state.releaseNotes[0];

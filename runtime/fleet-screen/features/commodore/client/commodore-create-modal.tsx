@@ -10,7 +10,6 @@ import { MongleBaseGrid, MonglePreviewStates, MongleToneDots, type MongleAvatarP
 import { MongleAvatar } from "../../workspace/client/components/mongle-avatar.js";
 import { useT, useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { UNIFIED_SIDEBAR_HOME, type UnifiedCreateReason, type UnifiedSidebarMachine } from "@fleet-console/protocol/desktop/console-section";
-import { useConsoleSections } from "../../remote-access/client/console-sections.js";
 import { useUnifiedSidebar } from "../../workspace/client/sidebar/unified-sidebar.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import { pushBackLayer } from "../../../core/client/src/chrome/mobile/mobile-back.js";
@@ -59,12 +58,10 @@ export function CommodoreCreateDialog({ onClose }: { readonly onClose: () => voi
   const [createReason, setCreateReason] = useState<UnifiedCreateReason | null>(null);
   const [targetId, setTargetId] = useState<string>(UNIFIED_SIDEBAR_HOME);
   const unified = useUnifiedSidebar();
-  const consoles = useConsoleSections();
   const activeServer = useOptionalActiveServerStore();
   const slots = useOptionalScreenSlots();
-  const standingOnOther = activeServer !== null && slots?.connections.home !== null && slots !== null
-    ? activeServer.id !== slots.connections.home.id
-    : consoles.active?.home === false;
+  const standingOnOther = activeServer !== null && slots !== null && slots.connections.home !== null
+    && activeServer.id !== slots.connections.home.id;
   // 페어링된 다른 머신이 있을 때만 맨 위에 「만들 머신」이 선다. 없으면 아래 기존 흐름과 완전히 같다.
   const otherMachines = unified.active ? unified.machines.filter((machine) => !machine.home) : [];
   const blockedReason = (consoleId: string): UnifiedCreateReason | null => {

@@ -254,7 +254,10 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
 
     try {
       act(() => { activeHandle = mountScreenForTest(root, multiBundle.slots); });
-      await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+      await act(async () => {
+        await preloadObjectiveRecordsDesktop();
+        await vi.advanceTimersByTimeAsync(500);
+      });
       const alphaObjectivesStream = connA.openStreams.get("/api/v1/objectives/events");
       expect(alphaObjectivesStream).not.toBeUndefined();
       expect(connA.openStreams.size).toBeLessThanOrEqual(2);

@@ -7,7 +7,6 @@ import type { Translate } from "@fleet-console/i18n";
 import { refreshConsole, useConsoleUpdateAction, useVersionRefresh } from "./console-update-action.js";
 import { fetchPublicGithubStars, isGithubStarCacheFresh, isPublicReadDisabledForLayout, readCachedGithubStars, writeCachedGithubStars } from "../../runtime/public-read.js";
 import { useOptionalActiveServerStore, useOptionalScreenSlots } from "../../runtime/screen-context.js";
-import { PICKER_ANCHOR_PARAM, PICKER_AT_PARAM, PICKER_PLACE_PARAM, PICKER_PLACE_SIDE, PICKER_SURFACE_OPEN, PICKER_SURFACE_PARAM, useDesktopHomeOrigin, type DesktopShellHome } from "../../integration/desktop-shell.js";
 import { requestDesktopShellUpdate, type DesktopShellUpdate } from "../../integration/desktop-shell-update.js";
 import { useUpdateSignals } from "./update-notice-bubble.js";
 import { useConsoleState } from "../../hooks/use-store.js";
@@ -27,65 +26,6 @@ interface GithubStarsState {
 const GITHUB_REPO_URL = "https://github.com/sbluemin/fleet-harness";
 const GITHUB_STARGAZERS_URL = "https://github.com/sbluemin/fleet-harness/stargazers";
 const GITHUB_LATEST_RELEASE_URL = "https://github.com/sbluemin/fleet-harness/releases/latest";
-
-/** 창 좌표로 말이 되는 상한. 이보다 큰 값은 칩의 자리가 아니다. */
-const PICKER_ANCHOR_LIMIT = 100_000;
-
-/**
- * 목록을 부른 칩의 자리 — 부른 콘솔의 뷰포트 CSS px. 덮개는 창 전체를 덮으므로 배율만 다를 뿐 같은
- * 자리를 가리키고, 그 배율 차이는 덮개가 뷰포트 폭의 비로 되돌린다.
- */
-export interface HostPickerAnchor {
-  readonly left: number;
-  readonly top: number;
-  readonly right: number;
-  readonly bottom: number;
-  readonly viewportWidth: number;
-  readonly viewportHeight: number;
-}
-
-export interface HostPickerContext {
-  /** 이 목록을 부른 콘솔. 현재 줄을 표시하는 데만 쓴다. */
-  readonly at: string | null;
-  /** 판을 매달 칩의 자리. 없거나 말이 안 되면 null이고, 판은 창 모서리에 선다. */
-  readonly anchor: HostPickerAnchor | null;
-  /** 부른 자리가 메뉴 항목이면 판은 그 옆에 서브메뉴로 선다. 도구모음 칩이면 위·아래에 매달린다. */
-  readonly side: boolean;
-}
-
-/**
- * 이 화면이 "집의 목록만 펼치는 표면"으로 서빙됐는가.
- *
- * 부른 쪽이 실어 보낸 값은 그대로 믿지 않는다 — 화면에 그릴 값이므로 모양을 먼저 본다.
- */
-export function readHostPickerSurface(search: string): HostPickerContext | null {
-  const params = new URLSearchParams(search);
-  if (params.get(PICKER_SURFACE_PARAM) !== PICKER_SURFACE_OPEN) return null;
-  const at = params.get(PICKER_AT_PARAM);
-  return {
-    at: at !== null && isConsoleOriginShape(at) ? at : null,
-    anchor: parsePickerAnchor(params.get(PICKER_ANCHOR_PARAM)),
-    side: params.get(PICKER_PLACE_PARAM) === PICKER_PLACE_SIDE,
-  };
-}
-
-/** 정수 여섯 개(left,top,right,bottom,뷰포트 폭,높이)만 받는다. 칩이 뷰포트 안에 서지 않으면 버린다. */
-function parsePickerAnchor(value: string | null): HostPickerAnchor | null {
-  if (value === null || !/^\d{1,6}(,\d{1,6}){5}$/.test(value)) return null;
-  const [left, top, right, bottom, viewportWidth, viewportHeight] = value.split(",").map(Number) as [number, number, number, number, number, number];
-  if (viewportWidth === 0 || viewportHeight === 0 || viewportWidth > PICKER_ANCHOR_LIMIT || viewportHeight > PICKER_ANCHOR_LIMIT) return null;
-  if (left > right || top > bottom || right > viewportWidth || bottom > viewportHeight) return null;
-  return { left, top, right, bottom, viewportWidth, viewportHeight };
-}
-
-function isConsoleOriginShape(origin: string): boolean {
-  try {
-    const parsed = new URL(origin);
-    return parsed.origin === origin && (parsed.protocol === "http:" || parsed.protocol === "https:");
-  } catch {
-    return false;
-  }
-}
 
 /** 도움말 메뉴 — 도구모음의 한 칸이다. 상단 바에서는 아래로, 독의 메뉴 항목에서는 호스트와 같이 옆으로 열린다. */
 export function ConsoleHelpMenu({ menuItem = false, sideSubmenuGroup }: { readonly menuItem?: boolean; readonly sideSubmenuGroup?: SideSubmenuGroup } = {}) {

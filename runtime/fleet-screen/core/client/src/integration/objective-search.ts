@@ -10,7 +10,7 @@ import type { TheaterInboxSectionDescriptor } from "../../../../features/workspa
 
 import { launchProviderFromModelId, type LaunchProviderGlyphId } from "../../../../features/ai-gateway/client/components/launch-provider-glyphs.js";
 import { readCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
-import { getGlobalSettingsStoreState } from "../../../../features/settings/client/global-settings-store.js";
+import { getDisplaySettingsStoreState } from "../../../../features/settings/client/global-settings-store.js";
 import { resolveObjectiveActivity } from "../../../../features/execution/client/objective-activity.js";
 import { fuzzyMatchPaletteLabel, searchTokens } from "./palette-match.js";
 
@@ -137,7 +137,7 @@ export async function searchRailPanels(
   signal: AbortSignal,
   commodoreId?: string | null,
 ): Promise<readonly RailSearchGroup[]> {
-  const language = resolveConsoleLanguage(getGlobalSettingsStoreState().state?.language ?? "auto");
+  const language = resolveConsoleLanguage(getDisplaySettingsStoreState().state?.language ?? "auto");
   const groups = await Promise.all(panels.map(async (panel): Promise<RailSearchGroup | null> => {
     if (!panel.search) return null;
     const reference = panel.fileReferences ? parseFileRef(query) : null;

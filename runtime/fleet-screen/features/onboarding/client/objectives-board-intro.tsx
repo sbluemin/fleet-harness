@@ -4,7 +4,7 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { usesAppleCommandKey } from "../../../core/client/src/runtime/keyboard-convention.js";
-import { useGlobalSettingsStore } from "../../settings/client/global-settings-store.js";
+import { useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
 import { openCommandBoard } from "../../workspace/client/command-board/command-board-store.js";
 import { openSettingsSurface } from "../../settings/client/settings-door.js";
 import { isCommandBoardEnabled } from "../../workspace/client/command-board/command-board-experiment.js";
@@ -190,7 +190,7 @@ export function ObjectivesBoardIntroCard({ titleId }: FeatureCardContentProps): 
   const locale: ConsoleLocale = useConsoleLocale();
   const copy = boardCopy(locale);
   const osReduced = useOsReducedMotion();
-  const settingReduced = useGlobalSettingsStore().state?.lightMotion === true;
+  const settingReduced = useDeviceDisplaySettingsStore().state?.lightMotion === true;
   const reduced = osReduced || settingReduced;
 
   const [items, setItems] = useState<readonly MiniObjective[]>(INITIAL_ITEMS);

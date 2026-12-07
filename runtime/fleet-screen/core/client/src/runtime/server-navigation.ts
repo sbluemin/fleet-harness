@@ -1,5 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import type { ConnectionStatus } from "../../../../slots/index.js";
+import type { ConsoleManagedLifecycle } from "@fleet-console/protocol/lifecycle/management";
+import type { ConnectionStatus, ScreenSlots, ServerAddResult } from "../../../../slots/index.js";
 import type { CoreMessageKey } from "../i18n/index.js";
 import { createListenerSet } from "../integration/listener-set.js";
 import {
@@ -8,6 +9,7 @@ import {
   subscribeServerAttention,
   type ServerAttentionSnapshot,
 } from "./server-attention.js";
+import type { ServerBootSnapshot } from "./server-boot.js";
 import type { ServerStore, ServerStoreRegistry } from "./server-store.js";
 
 /**
@@ -31,6 +33,49 @@ const jumpListeners = createListenerSet();
 
 let addServerModalOpen = false;
 const addServerModalListeners = createListenerSet();
+
+export type ServerAddNoticeFailure = Extract<ServerAddResult, { readonly ok: false }>;
+const serverAddNoticeListeners = new Set<(result: ServerAddNoticeFailure) => void>();
+
+export function emitServerAddNotice(result: ServerAddNoticeFailure): void {
+  for (const listener of [...serverAddNoticeListeners]) listener(result);
+}
+
+export function subscribeServerAddNotice(listener: (result: ServerAddNoticeFailure) => void): () => void {
+  serverAddNoticeListeners.add(listener);
+  return () => { serverAddNoticeListeners.delete(listener); };
+}
+
+/**
+ * 데스크톱 등 집 연결(`home`)을 둔 넓은 배치에서 비홈(WSL·원격) 서버가 활성일 때
+ * 루트 셸을 덮지 않고 대화 스테이지 내부만 복구 카드로 격리하는 모드인지 판정한다.
+ */
+export function isNonHomeScopedRecoveryMode(
+  slots: ScreenSlots | null,
+  activeStore: ServerStore | null,
+  isMobileLayout: boolean,
+): boolean {
+  if (isMobileLayout || slots === null || slots.connections.home === null || activeStore === null) return false;
+  return activeStore.id !== slots.connections.home.id;
+}
+
+/**
+ * 비홈 서버가 대화 스테이지에서 본문을 내리고 복구 카드를 보여야 하는 정지 상태인지 판정한다.
+ * 미인증(`unauthorized`)·계약 불일치(`incompatible`)·끊김(`closed`)·연결 중(`connecting`)·
+ * 관리 대상 `stopped`/`failed`(및 미개봉 `starting`)에서는 원격 본문을 일절 렌더하지 않는다.
+ */
+export function isServerConnectionStoppedForStage(
+  status: ConnectionStatus,
+  bootState: Pick<ServerBootSnapshot, "everOpened" | "settingsBooted">,
+  managedLifecycle: ConsoleManagedLifecycle | null | undefined = null,
+): boolean {
+  if (managedLifecycle === "stopped" || managedLifecycle === "failed") return true;
+  if (managedLifecycle === "starting" && !bootState.everOpened) return true;
+  return status === "closed"
+    || status === "unauthorized"
+    || status === "incompatible"
+    || status === "connecting";
+}
 
 export function requestServerJump(
   registry: ServerStoreRegistry,

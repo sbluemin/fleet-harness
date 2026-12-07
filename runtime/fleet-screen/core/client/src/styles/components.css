@@ -844,28 +844,6 @@
   vertical-align: middle;
 }
 
-/* ── 집이 펼친 호스트 목록 표면 ────────────────────────────────────────
-   원격 콘솔을 보고 있을 때 목록은 집이 그려 이 위에 얹힌다. 판 자체는 위와 같은 문법을 쓰고,
-   여기서 바꾸는 것은 "무엇 위에 서 있는가"뿐이다 — 아래에 깔린 콘솔이 비쳐야 사용자가 자기가
-   어디에 서 있었는지를 잃지 않는다. 그래서 이 화면에서만 문서 바탕을 비운다. */
-:root[data-host-picker="true"],
-:root[data-host-picker="true"] body {
-  background: transparent;
-}
-
-.host-picker-surface {
-  position: fixed;
-  inset: 0;
-  display: flex;
-  align-items: flex-start;
-  justify-content: flex-end;
-  padding: calc(var(--chrome-band-height) + var(--space-2)) var(--space-3) var(--space-3);
-  background: color-mix(in oklch, var(--ink-abyss) 62%, transparent);
-}
-
-/* 메뉴 항목 옆에 선 판은 서브메뉴다 — 아래에 깔린 부모 메뉴가 그대로 보여야 같은 메뉴의 한 단으로 읽힌다. */
-.host-picker-surface[data-place="side"] { background: transparent; }
-
 /* ── 콘솔 추가 팝업 ───────────────────────────────────────────────────
    스위처와 설정의 "콘솔 추가..." 버튼이 함께 여는 한 장. 오버레이 지오메트리는
    .directory-browser-*의 계약을 승계한다 — 둘 다 배타적인 모달이라 같은 층에 산다.
@@ -2430,7 +2408,6 @@ button.remote-step-head:hover .remote-step-change { color: var(--text-primary); 
 .segmented:has(> .segmented-thumb.is-placed) .segmented-option.is-active,
 .fleet-caption-action[aria-pressed="true"],
 .fc-select__option[aria-selected="true"],
-.console-section-row.is-current,
 .remote-subtab.is-active,
 .remote-interface-preset.is-selected,
 .theme-card.is-active,

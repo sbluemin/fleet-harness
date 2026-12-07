@@ -7,7 +7,7 @@ import type { LocalizedText, Translate } from "@fleet-console/i18n";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 
 import { CORE_SHORTCUT_COMMANDS } from "./shortcut-bindings.js";
-import { getGlobalSettingsStoreState } from "../../../../features/settings/client/global-settings-store.js";
+import { getDisplaySettingsStoreState, getGlobalSettingsStoreState } from "../../../../features/settings/client/global-settings-store.js";
 import { isCommandBoardEnabled } from "../../../../features/workspace/client/command-board/command-board-experiment.js";
 import { getT, type CoreMessageKey } from "../i18n/index.js";
 import { fuzzyMatchPaletteLabel, searchTokens, type PaletteCommandMatch } from "./palette-match.js";
@@ -320,7 +320,7 @@ export function filterPaletteCommands(commands: readonly PaletteCommandEntry[], 
 }
 
 function resolveActiveLocale() {
-  const preference = getGlobalSettingsStoreState().state?.language ?? "auto";
+  const preference = getDisplaySettingsStoreState().state?.language ?? "auto";
   const navigatorLanguage =
     typeof navigator !== "undefined" && typeof navigator.language === "string"
       ? navigator.language.toLowerCase()

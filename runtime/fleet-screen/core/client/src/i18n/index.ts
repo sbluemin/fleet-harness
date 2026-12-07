@@ -3,7 +3,7 @@ import { useMemo, useSyncExternalStore } from "react";
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import { createTranslator } from "@fleet-console/i18n/translate";
 
-import { useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
+import { useDeviceDisplaySettingsStore } from "../../../../features/settings/client/global-settings-store.js";
 import { resolveConsoleLanguage } from "../../../../features/updates/client/whatsnew-i18n.js";
 import type { ConsoleLanguagePreference } from "../integration/types.js";
 import { LOCALE_STORAGE_KEY, type ScreenStorage } from "../runtime/screen-storage.js";
@@ -59,9 +59,9 @@ function getStoredDeviceLocale(): ConsoleLocale | null {
 
 export function useConsoleLocale(): ConsoleLocale {
   const deviceLocale = useSyncExternalStore(subscribeDeviceLocale, getStoredDeviceLocale, () => null);
-  const globalSettings = useGlobalSettingsStore();
+  const displaySettings = useDeviceDisplaySettingsStore();
   if (deviceLocale !== null) return deviceLocale;
-  return resolveConsoleLanguage(globalSettings.state?.language ?? "auto");
+  return resolveConsoleLanguage(displaySettings.state?.language ?? "auto");
 }
 
 const mobileMessages = {

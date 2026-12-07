@@ -2,26 +2,21 @@
  * Unified sidebar placement for one viewing computer.
  *
  * The home Console stores this. It is not that Console's own `commodoreSidebar`: other machines'
- * commodores are named here, and writing this never rewrites a machine's own sections. A document
- * reads and edits it only through the shell (`CONSOLE_UNIFIED_SIDEBAR_EVENT` / `unified` commands).
- * The shell persists it on the home Console with `UNIFIED_SIDEBAR_PATH`. An old shell has no
- * capability and ignores the commands; an old page never sends them.
+ * commodores are named here, and writing this never rewrites a machine's own sections. The screen's
+ * slot-based controller persists it on the home Console with `UNIFIED_SIDEBAR_PATH`.
  *
  * `consoleId` is durable: `UNIFIED_SIDEBAR_HOME` for this computer's home Console, a known-hosts
  * record id for a remote Console, or a managed-console registration key. It is never the
  * window-opaque section id. Disconnect keeps the rows. Forgetting a machine drops only its rows
  * (`withoutUnifiedConsole`).
  *
- * The shell seeds once, when the stored layout is absent, from the home sections plus each other
+ * The screen seeds once, when the stored layout is absent, from the home sections plus each other
  * machine's roster (`seedUnifiedSidebar`). The home Console cannot seed: it does not hold the
- * other rosters. After `seeded`, the shell does not seed again.
+ * other rosters. After `seeded`, seeding does not run again.
  */
 
 export const UNIFIED_SIDEBAR_HOME = "home";
-export const CONSOLE_UNIFIED_SIDEBAR_CAPABILITY = "console-unified-sidebar";
-export const CONSOLE_UNIFIED_SIDEBAR_EVENT = "fleet:console-unified-sidebar-state";
-export const CONSOLE_COMMODORE_CREATE_EVENT = "fleet:console-commodore-create";
-/** Loopback listener of the home Console only. The shell's main process calls it; a document does not. */
+/** Loopback listener of the home Console only. */
 export const UNIFIED_SIDEBAR_PATH = "/api/v1/desktop/unified-sidebar";
 export const UNIFIED_SIDEBAR_MAX_SECTIONS = 100;
 export const UNIFIED_SIDEBAR_MAX_ROWS = 200;
@@ -131,7 +126,6 @@ export interface UnifiedSeedMachine {
 const CONTROL = /[\u0000-\u001f\u007f]/u;
 const clean = (value: unknown, max: number): value is string => typeof value === "string" && value.length > 0 && value.length <= max && !CONTROL.test(value);
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
-const aliasOk = (value: unknown): value is string => typeof value === "string" && [...value.trim()].length > 0 && [...value.trim()].length <= UNIFIED_CREATE_ALIAS_MAX && !CONTROL.test(value.trim());
 const asRef = (value: unknown): UnifiedSidebarRef | null => record(value) && consoleIdOk(value.consoleId) && clean(value.commodoreId, 128) ? { consoleId: value.consoleId, commodoreId: value.commodoreId } : null;
 const consoleIdOk = (value: unknown): value is string => value === UNIFIED_SIDEBAR_HOME || clean(value, 128);
 const sectionName = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0 && value.trim().length <= 80 && !CONTROL.test(value.trim());
@@ -479,44 +473,4 @@ export function isConsoleCommodoreCreateResult(value: unknown): value is Console
   if (!record(value) || value.v !== 1 || !clean(value.request, 128) || !consoleIdOk(value.consoleId) || typeof value.ok !== "boolean") return false;
   if (value.ok === true) return clean(value.commodoreId, 128);
   return reasonOk(value.reason);
-}
-
-export function parseUnifiedSidebarCommand(value: Record<string, unknown>): UnifiedSidebarCommand | null {
-  const command = value.unified;
-  if (!record(command)) return null;
-  const keys = Object.keys(command);
-  if (command.op === "state" && keys.length === 1) return { op: "state" };
-  const moveRow = command.op === "move" ? asRef(command.row) : null;
-  const moveTarget = command.op === "move" && command.target !== undefined ? asRef(command.target) : null;
-  if (command.op === "move" && moveRow && (command.sectionId === null || clean(command.sectionId, 128))
-    && (command.target === undefined || moveTarget) && (command.after === undefined || typeof command.after === "boolean")
-    && keys.every((key) => key === "op" || key === "row" || key === "sectionId" || key === "target" || key === "after")) {
-    return { op: "move", row: moveRow, sectionId: command.sectionId, ...(moveTarget ? { target: moveTarget } : {}), ...(command.after === true ? { after: true } : {}) };
-  }
-  const createRow = command.op === "create" && command.row !== undefined ? asRef(command.row) : null;
-  if (command.op === "create" && sectionName(command.name) && (command.afterId === undefined || clean(command.afterId, 128)) && (command.row === undefined || createRow)
-    && keys.every((key) => key === "op" || key === "name" || key === "afterId" || key === "row")) {
-    return { op: "create", name: command.name.trim(), ...(command.afterId ? { afterId: command.afterId } : {}), ...(createRow ? { row: createRow } : {}) };
-  }
-  if (command.op === "rename" && keys.length === 3 && clean(command.sectionId, 128) && sectionName(command.name)) return { op: "rename", sectionId: command.sectionId, name: command.name.trim() };
-  if (command.op === "reorder" && keys.length === 3 && clean(command.sectionId, 128) && (command.direction === "up" || command.direction === "down")) return { op: "reorder", sectionId: command.sectionId, direction: command.direction };
-  if (command.op === "collapse" && keys.length === 3 && (command.sectionId === null || clean(command.sectionId, 128)) && typeof command.collapsed === "boolean") return { op: "collapse", sectionId: command.sectionId, collapsed: command.collapsed };
-  if (command.op === "delete" && keys.length === 3 && clean(command.sectionId, 128) && command.confirm === true) return { op: "delete", sectionId: command.sectionId, confirm: true };
-  return null;
-}
-
-const lookOk = (value: unknown): value is UnifiedCommodoreLook => record(value) && Number.isSafeInteger(value.base) && (value.base as number) >= 0 && (value.base as number) < 10_000 && (value.tone === null || clean(value.tone, 64));
-
-/**
- * `look` is additive. A command without it still parses, and a shell from before it stores the alias only.
- * The target Console applies the face with its existing avatar write; if that Console has no such write, creation still stands.
- */
-export function parseCreateCommodoreCommand(value: Record<string, unknown>): { readonly consoleId: string; readonly alias: string; readonly request: string; readonly look?: UnifiedCommodoreLook } | null {
-  const command = value.createCommodore;
-  if (!record(command) || !consoleIdOk(command.consoleId) || !clean(command.request, 128) || !aliasOk(command.alias)) return null;
-  const keys = Object.keys(command);
-  if (!keys.every((key) => key === "consoleId" || key === "alias" || key === "request" || key === "look")) return null;
-  if (command.look !== undefined && !lookOk(command.look)) return null;
-  const look = lookOk(command.look) ? { base: command.look.base, tone: command.look.tone } : undefined;
-  return { consoleId: command.consoleId, alias: command.alias.trim(), request: command.request, ...(look ? { look } : {}) };
 }

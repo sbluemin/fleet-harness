@@ -5,7 +5,7 @@ import { mongleBase } from "@fleet-console/protocol/features/workspace/shared/av
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
-import { setGlobalSettingsField, useGlobalSettingsStore } from "../../settings/client/global-settings-store.js";
+import { setGlobalSettingsField, useDeviceDisplaySettingsStore, useGlobalSettingsStore } from "../../settings/client/global-settings-store.js";
 import { openSettingsSurface } from "../../settings/client/settings-door.js";
 import {
   requestDesktopCompanionRowHighlight,
@@ -359,7 +359,7 @@ export function DesktopCompanionIntroCard({ titleId }: FeatureCardContentProps):
   const locale: ConsoleLocale = useConsoleLocale();
   const copy = companionIntroCopy(locale);
   const osReduced = useOsReducedMotion();
-  const settingReduced = useGlobalSettingsStore().state?.lightMotion === true;
+  const settingReduced = useDeviceDisplaySettingsStore().state?.lightMotion === true;
   const reduced = osReduced || settingReduced;
 
   const canvasRef = useRef<HTMLCanvasElement>(null);

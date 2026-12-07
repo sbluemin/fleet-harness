@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
-import { useGlobalSettingsStore } from "../../settings/client/global-settings-store.js";
+import { useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
 import { openSettingsSurface } from "../../settings/client/settings-door.js";
 import { requestTheWorldRowHighlight } from "../../settings/client/taskforce-highlight.js";
 import { MongleAvatar } from "../../workspace/client/components/mongle-avatar.js";
@@ -755,7 +755,7 @@ export function TheWorldIntroCard({ titleId }: FeatureCardContentProps): React.J
   const locale: ConsoleLocale = useConsoleLocale();
   const copy = worldIntroCopy(locale);
   const osReduced = useOsReducedMotion();
-  const settingReduced = useGlobalSettingsStore().state?.lightMotion === true;
+  const settingReduced = useDeviceDisplaySettingsStore().state?.lightMotion === true;
   const reduced = osReduced || settingReduced;
 
   const canvasRef = useRef<HTMLCanvasElement>(null);

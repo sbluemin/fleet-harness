@@ -2,10 +2,7 @@ import { FontMenu } from "./font-menu.js";
 import { fontCjkScripts } from "./cjk-coverage.js";
 import { DEFAULT_FONTS, FONT_BUILT_INS, FONT_SIZE_RANGES, fontFamilyForAxis, type FontAxis, type FontAxisSettings, type ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
 import { type FontPickerInstalledFont, type FontPickerLabels } from "@fleet-console/font-picker/browser";
-import { correctHostMonospace } from "@fleet-console/font-picker/local-fonts";
-import { fontResolves } from "@fleet-console/font-picker/resolve";
 import "@fleet-console/font-picker/styles.css";
-import { SystemFontsFetchError, fetchSystemFonts } from "@fleet-console/protocol/foundation/font-picker/system-fonts";
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import { MenuCheckGlyph, FeatureErrorBoundary, SegmentedThumb } from "@fleet-console/ui/react";
@@ -40,9 +37,9 @@ import { persistDisplayLanguage } from "./appearance-preferences.js";
 import { useOptionalActiveServerStore, useOptionalScreenSlots, useOptionalScreenStorage } from "../../../core/client/src/runtime/screen-context.js";
 import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
 import type { KeyValueStore } from "../../../core/client/src/runtime/screen-storage.js";
-import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { ExperimentsSection } from "./experiments-section.js";
-import { isSavingGlobalSettingsField, setGlobalSettingsField, type GlobalSettingsField } from "./global-settings-store.js";
+import { isSavingGlobalSettingsField, setGlobalSettingsField, type GlobalSettingsField, type GlobalSettingsStoreState } from "./global-settings-store.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import { ShortcutsCard } from "./shortcuts-section.js";
 import { pluginSettingsSectionId } from "./settings-entry.js";
@@ -316,7 +313,20 @@ export function PluginSettingsSectionBody({ render }: { readonly render: () => R
   return <>{render()}</>;
 }
 
-export function renderSettingsSection(sectionId: SettingsSectionId, state: GlobalSettingsState | null, saving: ReadonlySet<GlobalSettingsField>, pluginSections: readonly PluginSettingsNavItem[], t: T) {
+export function isDisplaySettingsSection(sectionId: SettingsSectionId): boolean {
+  return sectionId === "appearance" || sectionId === "language" || sectionId === "shortcuts";
+}
+
+export function renderSettingsSection(
+  sectionId: SettingsSectionId,
+  state: GlobalSettingsState | null,
+  saving: ReadonlySet<GlobalSettingsField>,
+  pluginSections: readonly PluginSettingsNavItem[],
+  t: T,
+  display?: Pick<GlobalSettingsStoreState, "state" | "savingFields">,
+) {
+  const displayState = display ? display.state : state;
+  const displaySaving = display ? display.savingFields : saving;
   if (sectionId.includes(":")) {
     const pluginSection = pluginSections.find((section) => section.id === sectionId);
     return pluginSection?.render ? (
@@ -331,16 +341,16 @@ export function renderSettingsSection(sectionId: SettingsSectionId, state: Globa
     case "appearance":
       return (
         <>
-          {state === null ? null : <LanguageCard state={state} saving={saving.has("language")} />}
-          <ThemeCard state={state} saving={saving} />
-          <AvatarCard state={state} saving={saving} />
-          <TypographyCard state={state} saving={saving.has("fonts")} />
+          {displayState === null ? null : <LanguageCard state={displayState} saving={displaySaving.has("language")} />}
+          <ThemeCard state={displayState} saving={displaySaving} />
+          <AvatarCard state={displayState} saving={displaySaving} />
+          <TypographyCard state={displayState} saving={displaySaving.has("fonts")} />
         </>
       );
     // 언어는 겉모습에 품겨 있다 — 주소로 직접 들어온 옛 링크만 이 가지를 탄다.
     case "language":
-      if (state === null) return <p className="global-settings-help">{t("settings.general.loading")}</p>;
-      return <LanguageCard state={state} saving={saving.has("language")} />;
+      if (displayState === null) return <p className="global-settings-help">{t("settings.general.loading")}</p>;
+      return <LanguageCard state={displayState} saving={displaySaving.has("language")} />;
     case "connectivity":
       if (state === null) return <p className="global-settings-help">{t("settings.general.loading")}</p>;
       return (
@@ -351,7 +361,7 @@ export function renderSettingsSection(sectionId: SettingsSectionId, state: Globa
         </>
       );
     case "shortcuts":
-      return <ShortcutsCard state={state} saving={saving.has("shortcuts")} />;
+      return <ShortcutsCard state={displayState} saving={displaySaving.has("shortcuts")} />;
     case "browser":
       return <><BrowserSuggestionsCard /><PasswordManagerCard /></>;
     case "advanced":
@@ -570,33 +580,11 @@ export function AvatarCard({
 
 export function TypographyCard({ state, saving }: { readonly state: GlobalSettingsState | null; readonly saving: boolean }) {
   const t = useT();
-  const activeServer = useOptionalActiveServerStore() ?? getActiveServer();
   const fonts = state?.fonts ?? DEFAULT_FONTS;
-  const [installedFonts, setInstalledFonts] = useState<readonly (FontPickerInstalledFont & { readonly uiSuitable: boolean })[]>([]);
-  const [fontsLoading, setFontsLoading] = useState(true);
-  const [fontsError, setFontsError] = useState<string | null>(null);
   const [advanced, setAdvanced] = useState(false);
   const card = useRef<HTMLElement>(null);
   const [cjkFonts, setCjkFonts] = useState<readonly FontPickerInstalledFont[]>([]);
   const [scanning, setScanning] = useState(false);
-  useEffect(() => {
-    const originServer = activeServer;
-    const controller = new AbortController();
-    setInstalledFonts([]);
-    setFontsLoading(true);
-    setFontsError(null);
-    void fetchSystemFonts({
-      signal: controller.signal,
-      fetchImpl: (input, init) => requestServer(String(input), init, originServer),
-    }).then((response) => {
-      if (controller.signal.aborted) return;
-      setInstalledFonts(response.fonts);
-      setFontsError(null);
-    }).catch((error: unknown) => {
-      if (!controller.signal.aborted) setFontsError(error instanceof SystemFontsFetchError ? t("settings.typography.fontsLoadError") : String(error));
-    }).finally(() => { if (!controller.signal.aborted) setFontsLoading(false); });
-    return () => controller.abort();
-  }, [activeServer, t]);
   const fontsSlot = useOptionalScreenSlots()?.fonts ?? null;
   const deviceFonts = useDeviceFonts();
   const deviceAvailability = useDeviceFontsAvailability(fontsSlot);
@@ -620,29 +608,23 @@ export function TypographyCard({ state, saving }: { readonly state: GlobalSettin
       void loadDeviceFontsFromSlot(fontsSlot);
     }
   }, [fontsSlot, pageVisible, deviceAvailability, deviceFonts.status]);
-  // 이 기기의 목록을 받았으면 그것이 진실이다. 호스트에만 있는 family는 "이 기기에 없음"으로 내린다.
-  // Windows 호스트 목록은 등폭 여부가 비어 온다 — 이 화면이 그릴 수 있는 것은 여기서 재서 고친다.
-  const hostFonts = useMemo(() => correctHostMonospace(installedFonts, (family) => fontResolves(family)), [installedFonts]);
-  const pickerFonts = useMemo(() => {
-    if (deviceFonts.status !== "loaded") return hostFonts;
-    const deviceKeys = new Set(deviceFonts.fonts.map((font) => font.family.toLocaleLowerCase()));
-    return [
-      ...deviceFonts.fonts.map((font) => ({ ...font, available: true })),
-      // 호스트에만 있는 이름이 이 기기에 없다는 뜻은 아니다 — Windows 호스트는 GDI 이름("Segoe UI Semibold")을,
-      // 렌더러 목록은 DirectWrite family("Segoe UI")를 준다. 그래서 단정하지 않고 폭 탐침에 맡긴다.
-      ...hostFonts.filter((font) => !deviceKeys.has(font.family.toLocaleLowerCase())),
-    ];
-  }, [deviceFonts, hostFonts]);
+  // 계약 6.5: 화면은 로컬·원격 어느 서버에도 시스템 글꼴(`/api/v1/system-fonts`)을 묻지 않는다.
+  // 오직 이 기기의 `FontSlot.listDeviceFonts()` 목록과 번들 글꼴, 로컬 캔버스 CJK 스캔만 사용한다.
+  const pickerFonts = useMemo<readonly (FontPickerInstalledFont & { readonly uiSuitable: boolean })[]>(
+    () => (deviceFonts.status === "loaded"
+      ? deviceFonts.fonts.map((font) => ({ ...font, available: true }))
+      : []),
+    [deviceFonts],
+  );
   useEffect(() => {
     if (!advanced) return;
     let cancelled = false;
     setScanning(true);
     void (async () => {
       const candidates: FontPickerInstalledFont[] = [];
-      const scanned = pickerFonts.filter((font) => font.available !== false);
-      for (let index = 0; index < scanned.length; index += 24) {
+      for (let index = 0; index < pickerFonts.length; index += 24) {
         if (cancelled) return;
-        for (const font of scanned.slice(index, index + 24)) {
+        for (const font of pickerFonts.slice(index, index + 24)) {
           if ((await fontCjkScripts(font.family)).length) candidates.push({ ...font, available: true });
         }
         await new Promise((resolve) => setTimeout(resolve, 0));
@@ -651,10 +633,6 @@ export function TypographyCard({ state, saving }: { readonly state: GlobalSettin
     })();
     return () => { cancelled = true; };
   }, [advanced, pickerFonts]);
-  // 목록은 Console 호스트의 것이고 판정은 이 화면의 것이다. 둘이 다른 기기임을 아는 쪽은 렌더러뿐이라,
-  // 그 축에 보이는 호스트 서체 대부분을 여기서 그릴 수 없을 때만 알린다. 폭 탐침은 라틴으로 묻기 때문에
-  // 같은 기기라도 라틴이 없는 서체는 없는 것으로 읽힌다 — 그래서 원인(WSL·원격·라틴 없음)은 단정하지 않는다.
-  const hostMismatch = (axisFonts: readonly FontPickerInstalledFont[]): boolean => axisFonts.length > 0 && axisFonts.filter((font) => !fontResolves(font.family)).length * 2 >= axisFonts.length;
   // 저장된 서체가 축 목록에서 빠져도(예: 등폭 서체를 UI 축에 저장) 이 기기의 목록이 있으면 그것으로 답한다.
   // 목록에서 찾으면 있는 것이고, 못 찾았다고 없는 것은 아니다(이름 체계가 다를 수 있다) — 그때는 폭 탐침에 맡긴다.
   const deviceFontAvailable = (family: string): true | undefined => deviceFonts.status === "loaded" && deviceFonts.fonts.some((font) => font.family.toLocaleLowerCase() === family.toLocaleLowerCase()) ? true : undefined;
@@ -662,17 +640,6 @@ export function TypographyCard({ state, saving }: { readonly state: GlobalSettin
     ? { button: false, note: null as "denied" | "failed" | null }
     : resolveDeviceFontsUi(deviceAvailability, deviceFonts.status);
   const canLoadDeviceFonts = deviceUi.button;
-  const pickerFooter = (axisFonts: readonly FontPickerInstalledFont[]): ReactNode => {
-    const mismatch = !deviceLoaded && hostMismatch(axisFonts);
-    const notes = [
-      mismatch ? <p key="mismatch" className="settings-font-note">{t("settings.typography.picker.hostMismatch")}{canLoadDeviceFonts ? ` ${t("settings.typography.picker.hostMismatchLoad")}` : ""}</p> : null,
-      canLoadDeviceFonts ? deviceFontsAction : null,
-      deviceUi.note === "denied" ? <p key="denied" className="settings-font-note" role="status">{t("settings.typography.picker.deviceFontsDenied")}</p> : null,
-      deviceUi.note === "failed" ? <p key="failed" className="settings-font-note" role="status">{t("settings.typography.picker.deviceFontsFailed")}</p> : null,
-      mismatch ? <p key="wsl" className="settings-font-note">{t("settings.typography.picker.wslFontsHint")}</p> : null,
-    ].filter(Boolean);
-    return notes.length ? notes : null;
-  };
   const deviceFontsBusy = deviceFonts.status === "loading";
   const deviceFontsAction = <div key="device" className="settings-device-fonts">
       <button type="button" className="settings-device-fonts-button" aria-disabled={deviceFontsBusy || undefined} onClick={(event) => {
@@ -683,6 +650,14 @@ export function TypographyCard({ state, saving }: { readonly state: GlobalSettin
       }}>{t(deviceFonts.status === "loading" ? "settings.typography.picker.deviceFontsLoading" : "settings.typography.picker.loadDeviceFonts")}</button>
       <p className="settings-font-note">{t("settings.typography.picker.deviceFontsPrivacy")}</p>
     </div>;
+  const pickerFooter = (): ReactNode => {
+    const notes = [
+      canLoadDeviceFonts ? deviceFontsAction : null,
+      deviceUi.note === "denied" ? <p key="denied" className="settings-font-note" role="status">{t("settings.typography.picker.deviceFontsDenied")}</p> : null,
+      deviceUi.note === "failed" ? <p key="failed" className="settings-font-note" role="status">{t("settings.typography.picker.deviceFontsFailed")}</p> : null,
+    ].filter(Boolean);
+    return notes.length ? notes : null;
+  };
   const pickerLabels: FontPickerLabels = {
     browserAria: t("settings.typography.picker.browserAria"),
     searchLabel: t("settings.typography.picker.searchLabel"),
@@ -726,8 +701,8 @@ export function TypographyCard({ state, saving }: { readonly state: GlobalSettin
         <FontMenu label={label} selectedLabel={labelFor(value.font)} builtIns={choices} installedFonts={axisFonts} selected={selected}
           selectedSystemFont={value.font.source === "system" ? value.font.familyName : null}
           selectedSystemFontAvailable={value.font.source === "system" ? deviceFontAvailable(value.font.familyName) : undefined}
-          fallbackStack={fontFamilyForAxis(fonts, axis)} previewText={t("settings.typography.preview")} loading={fontsLoading} error={fontsError} disabled={unavailable} busy={saving}
-        labels={pickerLabels} footer={pickerFooter(axisFonts)}
+          fallbackStack={fontFamilyForAxis(fonts, axis)} previewText={t("settings.typography.preview")} loading={deviceFontsBusy} error={null} disabled={unavailable} busy={saving}
+        labels={pickerLabels} footer={pickerFooter()}
           onSelectionChange={(selection) => setAxis({ ...value, font: selection.source === "builtin" && selection.id === "inherit" ? { source: "inherit" } : selection as FontAxisSettings["font"] })}
         />
         <div className="settings-font-size" role="group" aria-label={t("settings.fonts.sizeAria", { axis: label })}>
@@ -761,7 +736,7 @@ export function TypographyCard({ state, saving }: { readonly state: GlobalSettin
             <FontMenu label={t("settings.fonts.cjkAxis", { axis: t(`settings.fonts.${axis}`) })} selectedLabel={fonts[axis].cjk || t("settings.fonts.automatic")} selected={fonts[axis].cjk ? { source: "system", familyName: fonts[axis].cjk } : { source: "builtin", id: "auto" }}
               selectedSystemFontAvailable={fonts[axis].cjk ? deviceFontAvailable(fonts[axis].cjk) : undefined}
               builtIns={[{ id: "auto", label: t("settings.fonts.automatic"), family: fontFamilyForAxis({ ...fonts, [axis]: { ...fonts[axis], cjk: "" } }, axis) }]}
-              installedFonts={cjkFonts} fallbackStack={fontFamilyForAxis(fonts, axis)} previewText={t("settings.typography.preview")} loading={fontsLoading || scanning} error={fontsError} disabled={unavailable} busy={saving}
+              installedFonts={cjkFonts} fallbackStack={fontFamilyForAxis(fonts, axis)} previewText={t("settings.typography.preview")} loading={deviceFontsBusy || scanning} error={null} disabled={unavailable} busy={saving}
               labels={pickerLabels}
               onSelectionChange={(selection) => save({ ...fonts, [axis]: { ...fonts[axis], cjk: selection.source === "system" ? selection.familyName : "" } })} />
           </div>

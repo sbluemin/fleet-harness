@@ -8,11 +8,14 @@ import "../styles/mobile-press.css";
 import "../styles/layout.css";
 import "../styles/components.css";
 import "../../../../features/settings/client/settings-pane.css";
-import "../../../../features/remote-access/client/console-section.css";
 
-import type { MountScreen, ScreenHandle, ScreenSlots, ServerAddResult, TitleBar } from "../../../../slots/index.js";
+import type { MountScreen, ScreenHandle, ScreenSlots, TitleBar } from "../../../../slots/index.js";
 import { fetchGlobalSettingsState } from "../../../../features/settings/client/global-settings-api.js";
-import { failGlobalSettingsLoad, hydrateGlobalSettings, useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
+import {
+  failGlobalSettingsLoad,
+  hydrateGlobalSettings,
+  useDeviceDisplaySettingsStore,
+} from "../../../../features/settings/client/global-settings-store.js";
 import { closeSettingsModal } from "../../../../features/settings/client/settings-door.js";
 import { installModelRosterSync } from "../../../../features/ai-gateway/client/model-roster-store.js";
 import { bindGroupClusterSource, GroupClusterProvider } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
@@ -68,12 +71,11 @@ import { bindViewModeLayoutPolicy } from "../integration/view-mode-store.js";
 import { createLayoutPolicyStore } from "../runtime/layout-policy.js";
 import { readTokenColorHex } from "../runtime/appearance-color.js";
 import { describeServerAddResult } from "../runtime/server-add-result.js";
-import { markServerAttentionRead, useServerAttention } from "../runtime/server-attention.js";
+import { markServerAttentionRead } from "../runtime/server-attention.js";
 import {
   clearPendingServerJump,
   closeAddServerModal,
-  serverStatusMessageKey,
-  serverUrgentCount,
+  subscribeServerAddNotice,
   useAddServerModalOpen,
 } from "../runtime/server-navigation.js";
 import {
@@ -99,11 +101,11 @@ import { resetUnmigratedStoresForConnectionSwitch } from "../runtime/store-class
 import {
   ScreenRuntimeProvider,
   useActiveServerStore,
+  useOptionalSlotValue,
   useScreenSlots,
   useScreenStorage,
   useScreenViewMode,
   useServerRegistry,
-  useServerStores,
   useSlotValue,
 } from "../runtime/screen-context.js";
 import { bindScreenRuntimeHost } from "../runtime/screen-runtime.js";
@@ -111,17 +113,19 @@ import { createScreenStorage, LOCALE_STORAGE_KEY } from "../runtime/screen-stora
 import {
   createServerStoreRegistry,
   isConnectionStoppedError,
-  judgeConnectionCompatibility,
-  resolveServerMark,
   type ServerStore,
   type ServerStoreRegistry,
 } from "../runtime/server-store.js";
 import { App } from "./app.js";
+import {
+  AddServerForm,
+  StoppedConnectionCard,
+  type ServerAddFailure,
+} from "./connection-status-card.js";
 
 const DEFAULT_TITLE_BAR_BAND_PX = 52;
 /** 부팅 중 일시적인 연결·로딩 카드가 빠른 부팅에서 깜빡이지 않도록 기다리는 유예 시간(ms). */
 export const BOOT_STATUS_REVEAL_DELAY_MS = 600;
-const CHECK_AGAIN_COOLDOWN_MS = 1_000;
 const MONITORING_NOTICE_AUTO_DISMISS_MS = 5_000;
 const ADD_NOTICE_AUTO_DISMISS_MS = 8_000;
 const TITLEBAR_CSS_VARS = [
@@ -222,12 +226,15 @@ function syncTitleBarToDocument(titleBar: TitleBar | null): () => void {
 function ScreenAppearanceBridge() {
   const slots = useScreenSlots();
   const storage = useScreenStorage();
+  const registry = useServerRegistry();
   const activeServer = useActiveServerStore();
   const consoleState = useConsoleState();
   const viewMode = useScreenViewMode();
   const mobileAppearance = useMobileAppearance();
   const locale = useConsoleLocale();
-  const globalSettings = useGlobalSettingsStore();
+  const homeStore = slots.connections.home ? registry.get(slots.connections.home.id) : null;
+  const displaySettingsOwner = homeStore ?? activeServer;
+  const globalSettings = useDeviceDisplaySettingsStore();
   const syncedServerLangRef = useRef<{
     readonly serverId: string | null;
     readonly language: "auto" | "en" | "ko" | undefined;
@@ -240,10 +247,10 @@ function ScreenAppearanceBridge() {
   }, [locale, slots]);
 
   // 초기 로드 시에는 기존 기기 키(fleet-console.locale)를 존중하고 비어 있을 때만 서버 언어로 채운다.
-  // 같은 서버에서 전역 설정 language가 바뀐 경우(설정 UI·외부 PUT /api/v1/settings/global 동기화 포함)에는
+  // 같은 소유자(홈 우선, 없으면 활성 서버)에서 전역 설정 language가 바뀐 경우에만
   // 기기 키와 useConsoleLocale() → slots.shell.setLocale()을 즉시 단일 동기화한다.
   useEffect(() => {
-    const serverId = activeServer?.id ?? null;
+    const serverId = displaySettingsOwner?.id ?? null;
     const lang = globalSettings.state?.language;
     const prev = syncedServerLangRef.current;
     if (prev.serverId !== serverId) {
@@ -270,7 +277,7 @@ function ScreenAppearanceBridge() {
     } else if (storage.device.get(LOCALE_STORAGE_KEY) !== null) {
       clearDeviceLocale(storage);
     }
-  }, [activeServer?.id, globalSettings.state?.language, storage]);
+  }, [displaySettingsOwner?.id, globalSettings.state?.language, storage]);
 
   useEffect(() => {
     const isMobile = viewMode.effective === "mobile";
@@ -300,167 +307,6 @@ function ScreenAppearanceBridge() {
   return null;
 }
 
-type ServerAddFailure = Extract<ServerAddResult, { readonly ok: false }>;
-
-function AddServerForm({
-  onAdded,
-  onAddNotice,
-  submitLabel,
-  placeholder,
-}: {
-  readonly onAdded?: (id: string) => void;
-  readonly onAddNotice?: (result: ServerAddFailure) => void;
-  readonly submitLabel: string;
-  readonly placeholder: string;
-}) {
-  const slots = useScreenSlots();
-  const t = useT();
-  const manage = slots.connections.manage;
-  const [link, setLink] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [errorState, setErrorState] = useState<ServerAddFailure | "generic" | null>(null);
-
-  const errorMessage = useMemo(() => {
-    if (errorState === null) return null;
-    if (errorState === "generic") return t("screen.addError.generic");
-    const outcome = describeServerAddResult(errorState, t);
-    return outcome.kind === "error" || outcome.kind === "self" ? outcome.message : null;
-  }, [errorState, t]);
-
-  if (!manage) return null;
-
-  const submit = async (raw: string): Promise<void> => {
-    const trimmed = raw.trim();
-    if (!trimmed || busy) return;
-    setBusy(true);
-    setErrorState(null);
-    try {
-      const result = await manage.add(trimmed);
-      const outcome = describeServerAddResult(result, t);
-      if (outcome.kind === "added") {
-        setLink("");
-        onAdded?.(outcome.id);
-      } else if (outcome.kind === "canceled") {
-        // 사람이 런타임 확인을 스스로 취소 — 실패 알림을 띄우지 않고 입력을 그대로 둔다.
-        setErrorState(null);
-      } else if (outcome.kind === "self") {
-        if (slots.connections.home) {
-          onAddNotice?.(result as ServerAddFailure);
-          onAdded?.(slots.connections.home.id);
-        } else {
-          setErrorState(result as ServerAddFailure);
-        }
-      } else {
-        setErrorState(result as ServerAddFailure);
-      }
-    } catch (err) {
-      // 예외 원문은 사람에게 절대 보이지 않고 일반 문장과 콘솔 기록으로만 다룬다.
-      console.error("[fleet-screen] ServerManagement.add failed", err);
-      setErrorState("generic");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const scan = async (): Promise<void> => {
-    if (!manage.scanAccessLink || busy) return;
-    const scanned = await manage.scanAccessLink();
-    if (scanned) await submit(scanned);
-  };
-
-  return (
-    <form
-      className="screen-server-add-form"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void submit(link);
-      }}
-    >
-      <input
-        type="text"
-        className="screen-server-add-input"
-        value={link}
-        onChange={(event) => setLink(event.target.value)}
-        placeholder={placeholder}
-        disabled={busy}
-      />
-      <div className="screen-server-add-actions">
-        <button type="submit" className="screen-server-btn is-primary" disabled={busy || link.trim().length === 0}>
-          {submitLabel}
-        </button>
-        {manage.scanAccessLink ? (
-          <button type="button" className="screen-server-btn" disabled={busy} onClick={() => { void scan(); }}>
-            {t("screen.servers.scanQr")}
-          </button>
-        ) : null}
-      </div>
-      {errorMessage ? <p className="screen-server-error" role="alert">{errorMessage}</p> : null}
-    </form>
-  );
-}
-
-function StoppedSwitchTargetRow({
-  store,
-  onSelect,
-}: {
-  readonly store: ServerStore;
-  readonly onSelect: (id: string) => void;
-}) {
-  const t = useT();
-  const label = useSlotValue(store.connection.label);
-  const status = useSlotValue(store.connection.status);
-  const mark = resolveServerMark(store.connection);
-  const attention = useServerAttention(status === "open" ? store : null);
-  const urgent = serverUrgentCount(attention);
-
-  return (
-    <button
-      type="button"
-      className="screen-status-switch-btn"
-      data-server-id={store.id}
-      data-status={status}
-      onClick={() => onSelect(store.id)}
-    >
-      <span className="screen-server-mark" data-tone={mark.tone} aria-hidden="true">{mark.letters}</span>
-      <span className="screen-status-switch-label">{label}</span>
-      <span className="screen-status-switch-status">{t(serverStatusMessageKey(status))}</span>
-      {urgent > 0 ? (
-        <span className="screen-attention-pill is-urgent" aria-label={t("screen.servers.attentionUrgent", { count: String(urgent) })}>
-          {urgent}
-        </span>
-      ) : attention.unread > 0 ? (
-        <span className="screen-attention-pill" aria-label={t("screen.servers.attentionUnread", { count: String(attention.unread) })}>
-          {attention.unread}
-        </span>
-      ) : null}
-      <span className="screen-server-dot" data-status={status} aria-hidden="true" />
-    </button>
-  );
-}
-
-function StoppedCardServerSwitcher({ currentId }: { readonly currentId: string }) {
-  const stores = useServerStores();
-  const registry = useServerRegistry();
-  const t = useT();
-  const others = stores.filter((item) => item.id !== currentId);
-  if (others.length === 0) return null;
-
-  return (
-    <nav className="screen-status-switcher" aria-label={t("screen.servers.switchOther")}>
-      <p className="screen-status-switcher-title">{t("screen.servers.switchOther")}</p>
-      <div className="screen-status-switcher-list">
-        {others.map((other) => (
-          <StoppedSwitchTargetRow
-            key={other.id}
-            store={other}
-            onSelect={(id) => registry.select(id)}
-          />
-        ))}
-      </div>
-    </nav>
-  );
-}
-
 function ZeroConnectionsScreen({
   onAddNotice,
 }: {
@@ -482,104 +328,6 @@ function ZeroConnectionsScreen({
         />
       </div>
     </section>
-  );
-}
-
-function StoppedConnectionCard({
-  store,
-  onAddNotice,
-  overlay = false,
-}: {
-  readonly store: ServerStore;
-  readonly onAddNotice: (result: ServerAddFailure) => void;
-  readonly overlay?: boolean;
-}) {
-  const slots = useScreenSlots();
-  const serverRegistry = useServerRegistry();
-  const t = useT();
-  const label = useSlotValue(store.connection.label);
-  const detail = useSlotValue(store.connection.detail);
-  const status = useSlotValue(store.connection.status);
-  useSlotValue(store.connection.contract);
-  const mark = resolveServerMark(store.connection);
-  const compatibility = judgeConnectionCompatibility(store.connection);
-  const [checkingAgain, setCheckingAgain] = useState(false);
-
-  useEffect(() => {
-    if (status !== "incompatible") {
-      setCheckingAgain(false);
-      return;
-    }
-    if (!checkingAgain) return;
-    const timer = setTimeout(() => setCheckingAgain(false), CHECK_AGAIN_COOLDOWN_MS);
-    return () => clearTimeout(timer);
-  }, [checkingAgain, status]);
-
-  const handleCheckAgain = (): void => {
-    if (checkingAgain) return;
-    setCheckingAgain(true);
-    store.reopenByUser();
-  };
-
-  return (
-    <div className="screen-status-card">
-      <span className="screen-server-mark is-large" data-tone={mark.tone} data-fleet-brand-mark="true" aria-hidden="true">{mark.letters}</span>
-      <h1>{label}</h1>
-      {detail !== null ? <p className="screen-status-detail">{detail}</p> : null}
-
-      {status === "closed" ? (
-        <>
-          <p>{t("screen.status.closedBody")}</p>
-          <button type="button" className="screen-server-btn is-primary" onClick={() => store.reopenByUser()}>
-            {t("screen.servers.reconnect")}
-          </button>
-        </>
-      ) : status === "unauthorized" ? (
-        <>
-          <p>{t("screen.status.unauthorizedBody")}</p>
-          <AddServerForm
-            submitLabel={t("screen.status.repairSubmit")}
-            placeholder={t("screen.status.repairPlaceholder")}
-            onAdded={(id) => serverRegistry.select(id)}
-            onAddNotice={onAddNotice}
-          />
-        </>
-      ) : status === "incompatible" ? (
-        <>
-          <p>
-            {compatibility === "update-screen"
-              ? t("screen.status.incompatibleUpdateScreen")
-              : t("screen.status.incompatibleUpdateServer")}
-          </p>
-          <div className="screen-server-add-actions">
-            {compatibility === "update-screen" && slots.updates ? (
-              <button type="button" className="screen-server-btn is-primary" onClick={() => { void slots.updates?.install(); }}>
-                {t("screen.status.updateApp")}
-              </button>
-            ) : null}
-            <button
-              type="button"
-              className={`screen-server-btn${compatibility === "update-screen" && slots.updates ? "" : " is-primary"}`}
-              data-action="check-again"
-              disabled={checkingAgain}
-              onClick={handleCheckAgain}
-            >
-              {t("screen.status.checkAgain")}
-            </button>
-          </div>
-        </>
-      ) : (
-        <>
-          <p>{t("screen.status.connectingBody")}</p>
-          {overlay ? (
-            <button type="button" className="screen-server-btn is-primary" disabled>
-              {t("screen.status.connectingBody")}
-            </button>
-          ) : null}
-        </>
-      )}
-      <StoppedCardServerSwitcher currentId={store.id} />
-    </div>
   );
 }
 
@@ -670,10 +418,15 @@ function ActiveServerAppHost({
 }) {
   const slots = useScreenSlots();
   const serverRegistry = useServerRegistry();
+  const viewMode = useScreenViewMode();
   const t = useT();
   const status = useSlotValue(store.connection.status);
   const access = useSlotValue(store.connection.access);
   const bootState = useServerBootState(store);
+  const homeStore = slots.connections.home ? serverRegistry.get(slots.connections.home.id) : null;
+  const homeStatus = useOptionalSlotValue(homeStore?.connection.status ?? null, null);
+  const homeBootState = useServerBootState(homeStore);
+  const isNonHomeWithHomeShell = homeStore !== null && store.id !== homeStore.id && viewMode.effective !== "mobile";
   const activeOnline = status === "open" || status === "reconnecting";
   const isIncompatible = status === "incompatible";
   // 오프라인 재연결(`reconnecting`) 상태는 upstream 설정 응답 없이도 이미 저장된 테마·언어로
@@ -681,8 +434,12 @@ function ActiveServerAppHost({
   const bootingSettings = status === "open" && !bootState.settingsBooted;
   const [hasMountedApp, setHasMountedApp] = useState(() => status === "reconnecting" || (status === "open" && bootState.settingsBooted));
   const appLayerRef = useRef<HTMLDivElement | null>(null);
-  const shouldMountApp = !isIncompatible && (hasMountedApp || status === "reconnecting" || (status === "open" && bootState.settingsBooted));
-  const showStopOverlay = shouldMountApp && (status === "closed" || status === "unauthorized" || status === "connecting");
+  const shouldMountApp = isNonHomeWithHomeShell
+    ? true
+    : (!isIncompatible && (hasMountedApp || status === "reconnecting" || (status === "open" && bootState.settingsBooted)));
+  const showStopOverlay = isNonHomeWithHomeShell
+    ? false
+    : (shouldMountApp && (status === "closed" || status === "unauthorized" || status === "connecting"));
   const opaqueOverlay = status === "unauthorized" || !bootState.everOpened;
   const showConnectingCard = useDelayedReveal(!shouldMountApp && (status === "connecting" || bootingSettings));
 
@@ -692,17 +449,20 @@ function ActiveServerAppHost({
     }
   }, [status, bootState.settingsBooted, hasMountedApp]);
 
-  // 계약 불일치(`incompatible`): 서버 API 계약이 바뀌었으므로 `<App />`을 언마운트하고
-  // 서버 DTO 캐시·부팅 상태만 초기화한다. 사람 초안(`ServerStore.retain`)은 보존한다.
+  // 계약 불일치(`incompatible`): 서버 API 계약이 바뀌었으므로 서버 DTO 캐시·부팅 상태를 초기화한다.
+  // 홈이 살아 있는 데스크톱 비홈 서버에서는 로컬 셸(`<App />`)을 내리지 않고 스테이지 내부 복구 카드로 격리한다.
+  // 사람 초안(`ServerStore.retain`)은 보존한다.
   useEffect(() => {
     if (!isIncompatible) return;
-    setHasMountedApp(false);
+    if (!isNonHomeWithHomeShell) {
+      setHasMountedApp(false);
+    }
     resetServerBootState(store);
     resetServerConsoleDtoCache(store);
     if (lastHydratedSettingsServerIdRef.current === store.id) {
       lastHydratedSettingsServerIdRef.current = null;
     }
-  }, [isIncompatible, lastHydratedSettingsServerIdRef, store]);
+  }, [isIncompatible, isNonHomeWithHomeShell, lastHydratedSettingsServerIdRef, store]);
 
   useLayoutEffect(() => {
     const appLayer = appLayerRef.current;
@@ -716,6 +476,31 @@ function ActiveServerAppHost({
     }
   }, [showStopOverlay, store.id]);
 
+  // 비홈이 활성인 상태에서도 홈 서버가 열려 있고 설정이 아직 수화되지 않았다면 1회 수화해 기기 표시 설정을 채운다.
+  useEffect(() => {
+    if (homeStore === null || homeStore.id === store.id) return undefined;
+    if (homeStatus !== "open" || homeBootState.settingsBooted) return undefined;
+    let cancelled = false;
+    const controller = new AbortController();
+    void fetchGlobalSettingsState(controller.signal, homeStore)
+      .then((settings) => {
+        if (cancelled) return;
+        setActiveTheme(settings.theme);
+        hydrateGlobalSettings(settings, homeStore);
+      })
+      .catch((error: unknown) => {
+        if (cancelled || isConnectionStoppedError(error)) return;
+        failGlobalSettingsLoad(error, homeStore);
+      })
+      .finally(() => {
+        if (!cancelled && isServerBootAuthorized(homeStore)) markServerSettingsBooted(homeStore);
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [homeBootState.settingsBooted, homeStatus, homeStore, store.id]);
+
   useEffect(() => {
     if (!isServerBootAuthorized(store)) return undefined;
     let cancelled = false;
@@ -728,17 +513,19 @@ function ActiveServerAppHost({
 
     const needsSettingsFetch = !bootState.settingsBooted || lastHydratedSettingsServerIdRef.current !== store.id;
     if (needsSettingsFetch) {
-      void fetchGlobalSettingsState(controller.signal)
+      void fetchGlobalSettingsState(controller.signal, store)
         .then(async (settings) => {
           if (cancelled || serverRegistry.activeId.get() !== store.id) return;
           lastHydratedSettingsServerIdRef.current = store.id;
-          setActiveTheme(settings.theme);
-          hydrateGlobalSettings(settings);
+          if (homeStore === null || store.id === homeStore.id) {
+            setActiveTheme(settings.theme);
+          }
+          hydrateGlobalSettings(settings, store);
           await migrateStoredCommissioningSeen().catch(() => false);
         })
         .catch((error: unknown) => {
           if (cancelled || serverRegistry.activeId.get() !== store.id || isConnectionStoppedError(error)) return;
-          failGlobalSettingsLoad(error);
+          failGlobalSettingsLoad(error, store);
         })
         .finally(() => {
           if (!cancelled && isServerBootAuthorized(store)) markServerSettingsBooted(store);
@@ -749,7 +536,7 @@ function ActiveServerAppHost({
       cancelled = true;
       controller.abort();
     };
-  }, [store, activeOnline, bootState.settingsBooted, lastHydratedSettingsServerIdRef, serverRegistry]);
+  }, [store, activeOnline, bootState.settingsBooted, homeStore, lastHydratedSettingsServerIdRef, serverRegistry]);
 
   // 첫 의미 있는 프레임 완료 시 signalReady를 1회 호출한다.
   useEffect(() => {
@@ -757,6 +544,9 @@ function ActiveServerAppHost({
       return announceDesktopReady({ signalReady: slots.shell.signalReady, immediate: true });
     }
     if (status === "connecting" || bootingSettings) {
+      if (isNonHomeWithHomeShell) {
+        return announceDesktopReady({ signalReady: slots.shell.signalReady, immediate: true });
+      }
       if (!showConnectingCard) return undefined;
       return announceDesktopReady({ signalReady: slots.shell.signalReady, immediate: true });
     }
@@ -766,7 +556,7 @@ function ActiveServerAppHost({
       return announceDesktopReady({ signalReady: slots.shell.signalReady, immediate: true });
     }
     return announceDesktopReady({ signalReady: slots.shell.signalReady });
-  }, [slots.shell.signalReady, status, store.id, bootingSettings, showConnectingCard, showStopOverlay]);
+  }, [slots.shell.signalReady, status, store.id, bootingSettings, showConnectingCard, showStopOverlay, isNonHomeWithHomeShell]);
 
   if (!shouldMountApp) {
     if (status === "connecting" || bootingSettings) {
@@ -822,7 +612,6 @@ function MountedScreenRoot({
   const slots = useScreenSlots();
   const storage = useScreenStorage();
   const registry = useServerRegistry();
-  const stores = useServerStores();
   const activeStore = useActiveServerStore();
   const t = useT();
   const [featureRegistry, setFeatureRegistry] = useState<FeatureRegistry | null>(null);
@@ -836,6 +625,8 @@ function MountedScreenRoot({
     setExternalAddNotice({ result, nonce: externalAddNoticeSeqRef.current });
   }, []);
 
+  useEffect(() => subscribeServerAddNotice(showAddNotice), [showAddNotice]);
+
   // 계약 v0.45: OS 링크 등으로 런타임이 스스로 시작한 서버 추가 결과를 구독한다.
   const onExternalAdd = slots.connections.manage?.onExternalAdd ?? null;
   useEffect(() => {
@@ -843,7 +634,15 @@ function MountedScreenRoot({
     return onExternalAdd((result) => {
       if (result.ok) {
         setExternalAddNotice(null);
-        registry.select(result.id);
+        const homeId = slots.connections.home?.id ?? null;
+        if (homeId === null || result.id === homeId) {
+          registry.select(result.id);
+        } else {
+          const added = registry.get(result.id);
+          if (added?.connection.status.get() === "open") {
+            registry.select(result.id);
+          }
+        }
         return;
       }
       if (result.reason === "approval_canceled") {
