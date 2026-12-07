@@ -307,7 +307,7 @@ export interface DesktopBrowserViews {
 
 export interface EmulatedViewportFit {
   readonly rect: Rectangle;
-  /** V1: Proportional fit scale (`0.25..1`) applied via `setZoomFactor` when the emulated viewport exceeds the container. */
+  /** V1: Proportional fit scale (`0.25..1`) matched with `Emulation.setDeviceMetricsOverride({ scale })` when the emulated viewport exceeds the container. */
   readonly scale: number;
   readonly emulated: boolean;
 }

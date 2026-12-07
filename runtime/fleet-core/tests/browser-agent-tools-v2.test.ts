@@ -1054,4 +1054,114 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
+
+  it("V1(3) fitScale < 1: scales CDP Input.dispatchMouseEvent by fitScale, converts visualViewport offset, keeps ControlGuard pointer unscaled, flushes pending resize, and resets on responsive", async () => {
+    let paneSize = { width: 323, height: 668, scale: 2 };
+    const desktop = createV3StubDesktop((method, params) => {
+      if (method === "DOM.resolveNode") return { object: { objectId: "obj-btn" } };
+      if (method === "Runtime.callFunctionOn") {
+        const fn = String(params.functionDeclaration ?? "");
+        if (fn.includes("isConnected") && fn.includes("hasBox")) {
+          return { result: { value: { connected: true, scrolled: false, hasBox: true } } };
+        }
+        if (fn.includes("elementFromPoint")) {
+          // Execute the actual HIT_TEST_FUNCTION against a fake element & visualViewport (offsetTop=131.5 like mobile overflow)
+          const fakeBtn: Record<string, unknown> = {
+            nodeType: 1,
+            tagName: "BUTTON",
+            id: "prompt-btn",
+            innerText: "실행",
+            disabled: false,
+            classList: [],
+            getBoundingClientRect: () => ({ left: 35, top: 521, width: 160, height: 32, right: 195, bottom: 553 }),
+            getAttribute: () => null,
+            closest: () => null,
+            contains: (other: unknown) => other === fakeBtn,
+            getRootNode: () => fakeDoc,
+          };
+          const fakeDoc: Record<string, unknown> = {
+            elementFromPoint: (x: number, y: number) => (x >= 35 && x <= 195 && y >= 521 && y <= 553 ? fakeBtn : null),
+            defaultView: null as unknown,
+          };
+          const fakeWin: Record<string, unknown> = {
+            visualViewport: { offsetLeft: 0, offsetTop: 131.5, scale: 1, width: 375, height: 812 },
+          };
+          fakeWin.top = fakeWin;
+          fakeDoc.defaultView = fakeWin;
+          fakeBtn.ownerDocument = fakeDoc;
+          const compiled = new Function("window", "document", `return (${fn}).call(this);`);
+          const value = compiled.call(fakeBtn, fakeWin, fakeDoc);
+          return { result: { value } };
+        }
+      }
+      return undefined;
+    });
+    desktop.viewSize = () => paneSize;
+
+    const service = new BrowserService({
+      enabled: () => true,
+      availability: () => ({ available: true, reason: null, host: "manager" }),
+      log: () => {},
+      desktop: desktop as unknown as DesktopEngine,
+      defaultProfile: { read: () => null, write: () => {} },
+    });
+    const caller = { participantId: "p1", spaceId: "commodore:c1", ownerId: "op-1" };
+    try {
+      const tab = await service.createTab(OBJECTIVE, null, "agent", { caller, show: true });
+      const viewId = (desktop.cdpCalls.find((c) => c.method === "Target.attachToTarget")?.params.targetId as string) ?? "view-v3-1";
+      await service.setViewport(OBJECTIVE, { preset: "mobile", width: 375, height: 812 }, "agent", caller.spaceId);
+
+      const fitScale1 = 668 / 812;
+      const metricsCall = [...desktop.cdpCalls].reverse().find((c) => c.method === "Emulation.setDeviceMetricsOverride");
+      expect(metricsCall?.params).toMatchObject({ width: 375, height: 812, mobile: true });
+      expect(Number(metricsCall?.params.scale)).toBeCloseTo(fitScale1, 5);
+
+      // Register ref and invoke clickRef under fitScale < 1 + visualViewport.offsetTop = 131.5
+      (service as unknown as { objectiveRecords: Map<string, { tabs: Map<string, { refs: Map<string, number> }> }> })
+        .objectiveRecords.get(OBJECTIVE)!.tabs.get(tab.id)!.refs.set("ref_prompt", 701);
+      desktop.dispatchBatches.length = 0;
+      const clicked = await service.clickRef(OBJECTIVE, "ref_prompt", {}, tab.id);
+
+      // Visual-viewport CSS center is (115, 537 - 131.5 = 405.5 -> rounded 406)
+      expect(clicked.x).toBe(115);
+      expect(clicked.y).toBe(406);
+      // ControlGuard pointer stays in unscaled visual-viewport CSS coords so ControlGuard multiplies by emulatedFrame.scale once
+      const spaceAfterClick = service.state(OBJECTIVE).spaces.find((s) => s.id === caller.spaceId)!;
+      expect(spaceAfterClick.pointer).toMatchObject({ x: 115, y: 406, kind: "click" });
+      // CDP Input.dispatchMouseEvent coordinates are scaled by fitScale1
+      const cdpMouse = desktop.dispatchBatches.at(-1)!.filter((c) => c.method === "Input.dispatchMouseEvent");
+      expect(cdpMouse).toHaveLength(3);
+      for (const ev of cdpMouse) {
+        expect(Number(ev.params.x)).toBeCloseTo(115 * fitScale1, 1);
+        expect(Number(ev.params.y)).toBeCloseTo(405.5 * fitScale1, 1);
+      }
+
+      // mouse(wheel) also scales CDP x/y by fitScale1 while preserving unscaled pointer
+      desktop.cdpCalls.length = 0;
+      await service.mouse(OBJECTIVE, { type: "wheel", x: 140, y: 475, deltaX: 0, deltaY: 120 }, tab.id);
+      const wheelEv = desktop.cdpCalls.find((c) => c.method === "Input.dispatchMouseEvent" && c.params.type === "mouseWheel");
+      expect(Number(wheelEv?.params.x)).toBeCloseTo(140 * fitScale1, 1);
+      expect(Number(wheelEv?.params.y)).toBeCloseTo(475 * fitScale1, 1);
+
+      // Pending Fleet.viewResized flushes applyViewport before click so new fitScale2 is used immediately
+      paneSize = { width: 302, height: 600, scale: 2 };
+      desktop.emit({ method: "Fleet.viewResized", params: paneSize, sessionId: viewId });
+      desktop.dispatchBatches.length = 0;
+      await service.click(OBJECTIVE, 100, 400, {}, tab.id);
+      const fitScale2 = 600 / 812;
+      const resizedClick = desktop.dispatchBatches.at(-1)!.find((c) => c.method === "Input.dispatchMouseEvent" && c.params.type === "mousePressed");
+      expect(Number(resizedClick?.params.x)).toBeCloseTo(100 * fitScale2, 1);
+      expect(Number(resizedClick?.params.y)).toBeCloseTo(400 * fitScale2, 1);
+
+      // Returning to responsive restores 1:1 unscaled integer CDP coordinates
+      await service.setViewport(OBJECTIVE, { preset: "responsive" }, "user", caller.spaceId);
+      desktop.dispatchBatches.length = 0;
+      await service.click(OBJECTIVE, 115, 338, {}, tab.id);
+      const respClick = desktop.dispatchBatches.at(-1)!.find((c) => c.method === "Input.dispatchMouseEvent" && c.params.type === "mousePressed");
+      expect(respClick?.params.x).toBe(115);
+      expect(respClick?.params.y).toBe(338);
+    } finally {
+      await service.dispose();
+    }
+  });
 });

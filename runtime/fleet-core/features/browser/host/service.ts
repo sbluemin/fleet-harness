@@ -240,6 +240,8 @@ interface Tab {
   refs: Map<string, number>;
   /** 마지막으로 보낸 prefers-color-scheme(`""` 은 시스템). 아직 보내지 않았으면 없다. */
   emulatedScheme?: string;
+  /** V1(3): Emulation.setDeviceMetricsOverride 에 현재 적용된 비례 축소 배율(`0.25..1`). CDP 포인터 좌표 보정에 쓴다. */
+  emulatedScale?: number;
   /** 뷰 크기 변경 뒤 정한 크기를 다시 거는 대기 — 연속 변경(사이드바 애니메이션)을 마지막 한 번으로 모은다. */
   viewportReapply?: ReturnType<typeof setTimeout>;
   /** 이 문서에 `<select>` 가 있는지 — 클릭마다 좌표 프로브를 하지 않기 위한 탭 단위 캐시. */
@@ -1883,7 +1885,7 @@ export class BrowserService {
             return popup;
           },
           // 배치의 명령을 한 왕복으로 보낸다 — 이벤트 수만큼 스냅샷/relay 를 오가지 않는다.
-          dispatch: (commands) => this.dispatchRemoteCommands(client, tab, commands),
+          dispatch: (commands) => this.dispatchRemoteCommands(client, op, tab, commands),
         });
         if (outcome.pointer) this.remotePointers.set(tab.id, outcome.pointer);
         else this.remotePointers.delete(tab.id);
@@ -1904,13 +1906,23 @@ export class BrowserService {
   }
 
   /** 원격 입력 명령 묶음 — 엔진이 배치 디스패치를 지원하면 한 스냅샷으로, 아니면 순서대로 보낸다. */
-  private async dispatchRemoteCommands(client: CdpClient, tab: Tab, commands: readonly RemoteInputCommand[]): Promise<void> {
+  private async dispatchRemoteCommands(client: CdpClient, op: ObjectiveBrowser, tab: Tab, commands: readonly RemoteInputCommand[]): Promise<void> {
     if (commands.length === 0) return;
+    const scale = await this.ensureInputScale(client, tab, op);
+    const prepared = scale < 1
+      ? commands.map((command) => {
+        if (command.method !== "Input.dispatchMouseEvent") return command;
+        const x = command.params.x;
+        const y = command.params.y;
+        if (typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x) || !Number.isFinite(y)) return command;
+        return { ...command, params: { ...command.params, ...this.scaleCdpPoint(x, y, scale) } };
+      })
+      : commands;
     if (client.dispatchMany) {
-      await client.dispatchMany(commands.map((command) => ({ method: command.method, params: command.params, sessionId: tab.sessionId })));
+      await client.dispatchMany(prepared.map((command) => ({ method: command.method, params: command.params, sessionId: tab.sessionId })));
       return;
     }
-    for (const command of commands) await client.send(command.method, command.params, tab.sessionId);
+    for (const command of prepared) await client.send(command.method, command.params, tab.sessionId);
   }
 
   /** 원격 `<select>` 팝업의 선택·취소. CDP 선택 레지스트리가 연 팝업이면 페이지에 바로 반영하고, 아니면 셸 명령으로 보낸다. */
@@ -2948,6 +2960,29 @@ export class BrowserService {
     for (const tab of this.spaceTabs(op, space.id)) void this.applyViewport(client, tab, op).catch(() => undefined);
   }
 
+  private computeFitScale(viewport: { readonly width: number; readonly height: number }, pane: { readonly width: number; readonly height: number } | null): number {
+    if (!pane || pane.width <= 0 || pane.height <= 0) return 1;
+    if (viewport.width <= pane.width && viewport.height <= pane.height) return 1;
+    return Math.max(0.25, Math.min(1, pane.width / viewport.width, pane.height / viewport.height));
+  }
+
+  /**
+   * V1(3): Emulation.setDeviceMetricsOverride({ scale }) 가 활성화된 동안 Chromium Input.dispatchMouseEvent 는
+   * 전달된 좌표를 scale 로 나눠 페이지에 적중시킨다. 대기 중인 리사이즈 재적용을 먼저 비워 실제 적용 배율과 맞춘다.
+   */
+  private async ensureInputScale(client: CdpClient, tab: Tab, op: ObjectiveBrowser): Promise<number> {
+    if (tab.viewportReapply !== undefined) {
+      await this.applyViewport(client, tab, op).catch(() => undefined);
+    }
+    const scale = tab.emulatedScale;
+    return typeof scale === "number" && Number.isFinite(scale) && scale > 0 && scale < 1 ? scale : 1;
+  }
+
+  private scaleCdpPoint(x: number, y: number, scale: number): { readonly x: number; readonly y: number } {
+    if (scale >= 1) return { x: Math.round(x), y: Math.round(y) };
+    return { x: Number((x * scale).toFixed(2)), y: Number((y * scale).toFixed(2)) };
+  }
+
   /**
    * 뷰의 크기는 셸이 패널 자리에 맞춰 놓는다 — 반응형이면 에뮬레이션을 걷고, 프리셋·임의 크기·원격 맞춤은 뷰 안에서 흉내 낸다.
    * 원격 맞춤은 실행 측 창과 무관하게 시청 측이 선언한 크기를 그대로 에뮬레이션한다.
@@ -2961,14 +2996,14 @@ export class BrowserService {
     const fit = space.remoteFit;
     if (fit) {
       await client.send("Emulation.setDeviceMetricsOverride", { width: fit.width, height: fit.height, deviceScaleFactor: 0, mobile: false, screenWidth: fit.width, screenHeight: fit.height }, tab.sessionId);
+      tab.emulatedScale = 1;
     } else if (this.usesNativeLayout(space, tab)) {
       await client.send("Emulation.clearDeviceMetricsOverride", {}, tab.sessionId).catch(() => undefined);
+      tab.emulatedScale = 1;
     } else {
       const mobile = viewport.preset === "mobile" || viewport.preset === "tablet";
       const pane = this.paneOfTab(tab) ?? op.pane;
-      const fitScale = pane && pane.width > 0 && pane.height > 0 && (viewport.width > pane.width || viewport.height > pane.height)
-        ? Math.max(0.25, Math.min(1, pane.width / viewport.width, pane.height / viewport.height))
-        : 1;
+      const fitScale = this.computeFitScale(viewport, pane);
       await client.send("Emulation.setDeviceMetricsOverride", {
         width: viewport.width,
         height: viewport.height,
@@ -2978,6 +3013,7 @@ export class BrowserService {
         screenHeight: viewport.height,
         ...(fitScale < 1 ? { scale: fitScale } : {}),
       }, tab.sessionId);
+      tab.emulatedScale = fitScale;
     }
     const scheme = viewport.colorScheme ?? "";
     if (!options.media && tab.emulatedScheme === scheme) return;
@@ -3109,11 +3145,13 @@ export class BrowserService {
     const client = await this.engineClient();
     const button = input.button ?? "left";
     const modifiers = modifierBits(input.modifiers ?? { alt: false, ctrl: false, meta: false, shift: false });
-    // 페이지 마우스 이벤트의 clientX/Y 는 정수다 — 보내는 값과 보고하는 값이 같도록 보내기 전에 한 방식으로 반올림한다.
-    const base = { x: Math.round(input.x), y: Math.round(input.y), modifiers };
+    // 페이지 마우스 이벤트의 clientX/Y 는 정수다 — ControlGuard(notePointer)에는 비축소 CSS 좌표를, CDP 에는 fitScale 보정 좌표를 보낸다.
+    const pointerBase = { x: Math.round(input.x), y: Math.round(input.y) };
     this.guardInput(op, tab);
+    const scale = await this.ensureInputScale(client, tab, op);
+    const base = { ...this.scaleCdpPoint(input.x, input.y, scale), modifiers };
     const pointerKind = input.type === "wheel" ? "scroll" : input.type === "down" || input.type === "click" ? "click" : "move";
-    if (!input.silentPointer) this.notePointer(op, tab, pointerKind, base);
+    if (!input.silentPointer) this.notePointer(op, tab, pointerKind, pointerBase);
     if (input.type === "wheel") { await client.send("Input.dispatchMouseEvent", { ...base, type: "mouseWheel", deltaX: input.deltaX ?? 0, deltaY: input.deltaY ?? 0 }, tab.sessionId); return; }
     if (input.type === "move") {
       // 누른 채 움직이면 드래그다 — Chromium 은 mouseMoved 에 실린 button/buttons 로 드래그·선택을 이어간다.
@@ -3134,9 +3172,11 @@ export class BrowserService {
     const button = options.button ?? "left";
     const count = options.clickCount ?? 1;
     const buttons = button === "left" ? 1 : button === "right" ? 2 : 4;
-    const base = { x: Math.round(x), y: Math.round(y), modifiers: 0 };
+    const pointerBase = { x: Math.round(x), y: Math.round(y) };
     this.guardInput(op, tab);
-    this.notePointer(op, tab, "click", base);
+    const scale = await this.ensureInputScale(client, tab, op);
+    const base = { ...this.scaleCdpPoint(x, y, scale), modifiers: 0 };
+    this.notePointer(op, tab, "click", pointerBase);
     // 고칠 것 #5: mouseMoved를 단독 await하면 저Hz/백그라운드 Chromium(Win ARM64 1Hz BeginMainFrame)에서 ~1,000ms 병합 대기가 발생한다.
     // mouseMoved·mousePressed·mouseReleased를 단일 배치(dispatchMany)로 파이프라인 전송해 즉시 플러시하고 왕복도 1회로 줄인다.
     const held = op.pointer;
@@ -3200,7 +3240,12 @@ export class BrowserService {
           const inView = (node, w) => {
             if (!node.getBoundingClientRect || !w) return false;
             const r = node.getBoundingClientRect();
-            return r.width >= 1 && r.height >= 1 && r.top >= 0 && r.left >= 0 && r.bottom <= w.innerHeight && r.right <= w.innerWidth;
+            if (r.width < 1 || r.height < 1) return false;
+            const vv = w === window.top ? w.visualViewport : null;
+            if (vv && Number.isFinite(vv.width) && Number.isFinite(vv.height) && vv.width > 0 && vv.height > 0) {
+              return r.top >= vv.offsetTop && r.left >= vv.offsetLeft && r.bottom <= vv.offsetTop + vv.height && r.right <= vv.offsetLeft + vv.width;
+            }
+            return r.top >= 0 && r.left >= 0 && r.bottom <= w.innerHeight && r.right <= w.innerWidth;
           };
           let scrolled = false;
           const frames = [];
@@ -3268,7 +3313,12 @@ export class BrowserService {
           const inView = (node, w) => {
             if (!node.getBoundingClientRect || !w) return false;
             const r = node.getBoundingClientRect();
-            return r.width >= 1 && r.height >= 1 && r.top >= 0 && r.left >= 0 && r.bottom <= w.innerHeight && r.right <= w.innerWidth;
+            if (r.width < 1 || r.height < 1) return false;
+            const vv = w === window.top ? w.visualViewport : null;
+            if (vv && Number.isFinite(vv.width) && Number.isFinite(vv.height) && vv.width > 0 && vv.height > 0) {
+              return r.top >= vv.offsetTop && r.left >= vv.offsetLeft && r.bottom <= vv.offsetTop + vv.height && r.right <= vv.offsetLeft + vv.width;
+            }
+            return r.top >= 0 && r.left >= 0 && r.bottom <= w.innerHeight && r.right <= w.innerWidth;
           };
           let scrolled = false;
           const frames = [];
@@ -3293,7 +3343,11 @@ export class BrowserService {
             vy += fr.top + (frameEl.clientTop || 0);
             walkWin = walkWin.parent;
           }
-          return { connected: true, visible: true, scrolled, x: vx, y: vy };
+          const vv = window.visualViewport;
+          const vvScale = vv && Number.isFinite(vv.scale) && vv.scale > 0 ? vv.scale : 1;
+          const vvLeft = vv && Number.isFinite(vv.offsetLeft) ? vv.offsetLeft : 0;
+          const vvTop = vv && Number.isFinite(vv.offsetTop) ? vv.offsetTop : 0;
+          return { connected: true, visible: true, scrolled, x: (vx - vvLeft) * vvScale, y: (vy - vvTop) * vvScale };
         }`,
       }, tab.sessionId);
       const prepVal = prep?.result?.value;
@@ -3382,7 +3436,7 @@ export class BrowserService {
   private async probePoint(objectiveId: string, x: number, y: number, tabId?: string | null): Promise<BrowserClickDispatch["hit"]> {
     const info = await this.inspectAt(objectiveId, x, y, tabId);
     if (!info) return null;
-    const disabled = await this.evaluate<boolean>(objectiveId, `(() => { const el = document.elementFromPoint(${Math.round(x)}, ${Math.round(y)}); if (!el) return false; const node = el; return !!(node.disabled || node.getAttribute?.('aria-disabled') === 'true' || node.closest?.('[disabled], [aria-disabled="true"]')); })()`, tabId);
+    const disabled = await this.evaluate<boolean>(objectiveId, `(() => { const vv = window.visualViewport; const s = vv && Number.isFinite(vv.scale) && vv.scale > 0 ? vv.scale : 1; const lx = (${Math.round(x)} / s) + (vv && Number.isFinite(vv.offsetLeft) ? vv.offsetLeft : 0); const ly = (${Math.round(y)} / s) + (vv && Number.isFinite(vv.offsetTop) ? vv.offsetTop : 0); const el = document.elementFromPoint(lx, ly); if (!el) return false; const node = el; return !!(node.disabled || node.getAttribute?.('aria-disabled') === 'true' || node.closest?.('[disabled], [aria-disabled="true"]')); })()`, tabId);
     return { tag: info.tag, id: info.id, text: info.text.slice(0, 120), disabled: disabled.value === true, selector: info.selector };
   }
 
@@ -4635,17 +4689,27 @@ const HIT_TEST_FUNCTION = `function () {
     }
     curWin = curWin.parent;
   }
-  const rect = { x: Math.round(x - r.width / 2), y: Math.round(y - r.height / 2), width: Math.round(r.width), height: Math.round(r.height) };
-  if (!top) return { ok: false, reason: 'no_hit', x, y, rect, disabled, hit: null };
+  const vv = window.visualViewport;
+  const vvScale = vv && Number.isFinite(vv.scale) && vv.scale > 0 ? vv.scale : 1;
+  const vvLeft = vv && Number.isFinite(vv.offsetLeft) ? vv.offsetLeft : 0;
+  const vvTop = vv && Number.isFinite(vv.offsetTop) ? vv.offsetTop : 0;
+  const vx = (x - vvLeft) * vvScale;
+  const vy = (y - vvTop) * vvScale;
+  const rect = { x: Math.round((x - r.width / 2 - vvLeft) * vvScale), y: Math.round((y - r.height / 2 - vvTop) * vvScale), width: Math.round(r.width * vvScale), height: Math.round(r.height * vvScale) };
+  if (!top) return { ok: false, reason: 'no_hit', x: vx, y: vy, rect, disabled, hit: null };
   const within = el === top || el.contains(top);
   const hit = desc(top);
-  if (!within) return { ok: false, reason: 'occluded', x, y, rect, disabled, hit };
-  if (disabled) return { ok: false, reason: 'disabled', x, y, rect, disabled: true, hit };
-  return { ok: true, x, y, rect, disabled: false, hit };
+  if (!within) return { ok: false, reason: 'occluded', x: vx, y: vy, rect, disabled, hit };
+  if (disabled) return { ok: false, reason: 'disabled', x: vx, y: vy, rect, disabled: true, hit };
+  return { ok: true, x: vx, y: vy, rect, disabled: false, hit };
 }`;
 
 /** 페이지 안에서 실행 — 뷰포트 좌표에서 포인터 입력이 닿는 요소. 열린 shadow root 와 변환되지 않은 같은 출처 프레임은 안쪽 요소까지 내려간다. */
 const ELEMENT_AT_POINT_FUNCTION = `function (x, y) {
+  const vv = window.visualViewport;
+  const vvScale = vv && Number.isFinite(vv.scale) && vv.scale > 0 ? vv.scale : 1;
+  x = (x / vvScale) + (vv && Number.isFinite(vv.offsetLeft) ? vv.offsetLeft : 0);
+  y = (y / vvScale) + (vv && Number.isFinite(vv.offsetTop) ? vv.offsetTop : 0);
   let doc = document, el = null;
   for (let depth = 0; depth < 16; depth += 1) {
     let cur = doc.elementFromPoint(x, y);
