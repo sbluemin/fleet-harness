@@ -15,11 +15,12 @@ import { closeRailPanel, openRailPanel, useRailActivePanelId } from "../../../co
 import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
 import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry.js";
 import { useBrowserEngine } from "../../browser/client/browser-engine.js";
-import { loadGlobalSettings, useGlobalSettingsStore } from "./global-settings-store.js";
+import { ensureDisplaySettingsLoaded, loadGlobalSettings, useDeviceDisplaySettingsStore, useGlobalSettingsStore } from "./global-settings-store.js";
 import {
   browserSettingsSectionVisible,
   buildCoreSettingsSections,
   collectPluginSettingsSections,
+  isDisplaySettingsSection,
   renderSettingsSection,
   resolveSettingsSectionId,
   SearchIcon,
@@ -71,9 +72,10 @@ function SettingsModal({ section }: { readonly section: string | null }) {
   const t = useT();
   const locale = useConsoleLocale();
   const registry = useFeatureRegistry();
-  const settings = useGlobalSettingsStore();
-  const state = settings.state;
-  const saving = settings.savingFields;
+  const serverSettings = useGlobalSettingsStore();
+  const displaySettings = useDeviceDisplaySettingsStore();
+  const state = serverSettings.state;
+  const saving = serverSettings.savingFields;
   const [query, setQuery] = useState("");
   const dialogRef = useRef<HTMLDivElement>(null);
   const navRef = useRef<HTMLDivElement>(null);
@@ -84,6 +86,7 @@ function SettingsModal({ section }: { readonly section: string | null }) {
   useEffect(() => {
     const controller = new AbortController();
     void loadGlobalSettings(controller.signal);
+    void ensureDisplaySettingsLoaded(controller.signal);
     return () => controller.abort();
   }, []);
 
@@ -115,7 +118,7 @@ function SettingsModal({ section }: { readonly section: string | null }) {
   const active = chips.find((chip) => chip.id === activeId) ?? null;
   const trimmed = query.trim().toLowerCase();
   const listed = trimmed === "" ? chips : chips.filter((chip) => chip.haystack.includes(trimmed));
-  // 검색이 고른 섹션을 걸러 냈으면 첫 결과가 목록의 Tab 정지점이 된다.
+  const activeError = isDisplaySettingsSection(activeId) ? displaySettings.error : serverSettings.error;
   const activeListed = listed.some((chip) => chip.id === activeId);
 
   const select = (next: SettingsSectionId) => {
@@ -219,11 +222,11 @@ function SettingsModal({ section }: { readonly section: string | null }) {
                 {active?.help ? <SettingsHelp title={active.label}>{active.help}</SettingsHelp> : null}
               </h2>
             </header>
-            {settings.error ? <p className="global-settings-error" role="alert">{settings.error}</p> : null}
+            {activeError ? <p className="global-settings-error" role="alert">{activeError}</p> : null}
             {/* 카드·행 문법은 레일 페인의 것을 그대로 받고(settings-pane), 모달 그릇의 여백·둥근 면만 덧입힌다(settings-modal.css). */}
             <div className="settings-pane settings-modal-sections">
               <SettingsSectionEscape.Provider value={sectionEscape}>
-                {renderSettingsSection(activeId, state, saving, pluginSections, t)}
+                {renderSettingsSection(activeId, state, saving, pluginSections, t, displaySettings)}
               </SettingsSectionEscape.Provider>
             </div>
           </div>

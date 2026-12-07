@@ -7,7 +7,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type Compone
 import { fetchObjectiveRecords, renameObjective } from "../../../core/client/src/integration/api.js";
 import { archiveObjectiveFromUi, type ArchiveOutcome } from "../../../core/client/src/integration/objective-actions.js";
 import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry.js";
-import { useGlobalSettingsStore } from "../../settings/client/global-settings-store.js";
+import { useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
 import { consumeObjectiveFocus, hydrateObjectiveRecords, requestObjectiveKeyboardFocus, revealObjectiveStage, setActiveObjective } from "../../../core/client/src/integration/store.js";
 import type { ConsoleState, ObjectiveGeometry, ObjectiveRecord } from "../../../core/client/src/integration/types.js";
 import { MobileShell } from "../../../core/client/src/chrome/mobile/mobile-shell.js";
@@ -58,8 +58,8 @@ export function ObjectiveRecords({ aliasEditor, state, onArchived, deletionToast
   const viewedTheaterId = useViewedTheaterId();
   const registry = useFeatureRegistry();
   const viewMode = useViewMode();
-  const globalSettings = useGlobalSettingsStore();
-  const language = resolveConsoleLanguage(globalSettings.state?.language ?? "auto");
+  const displaySettings = useDeviceDisplaySettingsStore();
+  const language = resolveConsoleLanguage(displaySettings.state?.language ?? "auto");
   const [mutationError, setMutationError] = useState<{ readonly retry: () => void } | null>(null);
 
   // 검색·ALERTS 등에서 들어온 일회성 이동 요청을 처리한다.

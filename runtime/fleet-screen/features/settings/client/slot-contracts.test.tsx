@@ -218,12 +218,16 @@ describe("settings slot contracts (B2)", () => {
       });
     });
 
+    const serverRequests: string[] = [];
     const server = createServerStore({
       connection: createFakeServerConnection({
         id: "srv-fonts",
         kind: "home",
         status: "open",
-        onRequest: () => Response.json({ fonts: [] }),
+        onRequest: (path) => {
+          serverRequests.push(path);
+          return Response.json({ fonts: [] });
+        },
       }),
       screenStorage: testStorage!.storage,
     });
@@ -373,6 +377,8 @@ describe("settings slot contracts (B2)", () => {
     expect(listDeviceFonts).toHaveBeenCalledTimes(2);
     expect(loadButton(popover)).toBeNull();
     expect(statusNotes(popover)).toEqual([]);
+    // Contract 6.5: TypographyCard never asks home or remote servers for /api/v1/system-fonts.
+    expect(serverRequests.filter((path) => path.includes("/api/v1/system-fonts"))).toEqual([]);
   });
 
   it("maps every (deviceFonts availability x internal status) pair in resolveDeviceFontsUi", () => {
@@ -626,6 +632,9 @@ describe("settings slot contracts (B2)", () => {
     }
     expect(afterReassembly.querySelector(".settings-device-fonts-button")).not.toBeNull();
     assertAllSinksClean([serverB], PROBES);
+    // Contract 6.5: neither remote server ever receives /api/v1/system-fonts.
+    expect(serverA.requests.filter((req) => req.url.includes("/api/v1/system-fonts"))).toEqual([]);
+    expect(serverB.requests.filter((req) => req.url.includes("/api/v1/system-fonts"))).toEqual([]);
   });
 
   it("gates Desktop Companion feature card autoShow, link fallback, and highlights DesktopCompanionRow on request", async () => {

@@ -14,7 +14,7 @@ import type { RailEntryDescriptor, RailPanelContext } from "../../../../../featu
 import { useExpandedSurfaces } from "../expanded-surface/store.js";
 import "../../styles/rail.css";
 import { CORE_SHORTCUT_COMMANDS, shortcutCommandLabel, useShortcutOverrides } from "../../integration/shortcut-bindings.js";
-import { useGlobalSettingsStore } from "../../../../../features/settings/client/global-settings-store.js";
+import { useDeviceDisplaySettingsStore } from "../../../../../features/settings/client/global-settings-store.js";
 import { useT } from "../../i18n/index.js";
 import { ReconnectButton } from "../components/reconnect-button.js";
 import { getState, subscribe } from "../../integration/store.js";
@@ -423,8 +423,8 @@ export function useRailPanelContext(
     () => theaterFallback,
   );
   const theme = useSyncExternalStore(subscribe, () => getState().activeTheme, () => "dark" as const);
-  const globalSettings = useGlobalSettingsStore();
-  const language = resolveConsoleLanguage(globalSettings.state?.language ?? "auto");
+  const displaySettings = useDeviceDisplaySettingsStore();
+  const language = resolveConsoleLanguage(displaySettings.state?.language ?? "auto");
   return useMemo(() => ({
     theaterId,
     commodoreId,

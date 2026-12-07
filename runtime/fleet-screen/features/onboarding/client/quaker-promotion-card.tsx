@@ -4,7 +4,7 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { requestCommodoreCreate } from "../../commodore/client/commodore-create-modal.js";
-import { useGlobalSettingsStore } from "../../settings/client/global-settings-store.js";
+import { useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
 import { MongleAvatar } from "../../workspace/client/components/mongle-avatar.js";
 import type { FeatureCardContentProps, FeatureCardLinkProps } from "./feature-cards.js";
 import "./quaker-promotion-card.css";
@@ -93,7 +93,7 @@ export function QuakerPromotionCard({ titleId }: FeatureCardContentProps): React
   const locale: ConsoleLocale = useConsoleLocale();
   const copy = promotionCopy(locale);
   const osReduced = useOsReducedMotion();
-  const settingReduced = useGlobalSettingsStore().state?.lightMotion === true;
+  const settingReduced = useDeviceDisplaySettingsStore().state?.lightMotion === true;
   const reduced = osReduced || settingReduced;
   const [replayKey, setReplayKey] = useState(0);
 

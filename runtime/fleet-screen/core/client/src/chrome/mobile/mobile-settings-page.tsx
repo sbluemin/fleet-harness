@@ -6,12 +6,13 @@ import { SettingsRow, SettingsToggle } from "../../../../../features/settings/cl
 
 import { useLocation, useNavigate } from "react-router-dom";
 
-import { loadGlobalSettings, setGlobalSettingsField, useGlobalSettingsStore } from "../../../../../features/settings/client/global-settings-store.js";
+import { ensureDisplaySettingsLoaded, loadGlobalSettings, setGlobalSettingsField, useDeviceDisplaySettingsStore, useGlobalSettingsStore } from "../../../../../features/settings/client/global-settings-store.js";
 import { useConsoleLocale, useT, type CoreMessageKey } from "../../i18n/index.js";
 import { useClaimMobileBar } from "./mobile-bar-context.js";
 import { pushBackLayer } from "./mobile-back.js";
 import {
   collectPluginSettingsSections,
+  isDisplaySettingsSection,
   renderSettingsSection,
   resolveSettingsSectionId,
   type PluginSettingsNavItem,
@@ -100,8 +101,9 @@ export function MobileSettingsPage({ embedded = false }: {
   readonly embedded?: boolean;
 } = {}) {
   const settings = useGlobalSettingsStore();
+  const displaySettings = useDeviceDisplaySettingsStore();
   const state = settings.state;
-  const saving = settings.savingFields.size > 0;
+  const saving = settings.savingFields.size > 0 || displaySettings.savingFields.size > 0;
   const registry = useFeatureRegistry();
   const locale = useConsoleLocale();
   const t = useT();
@@ -119,6 +121,7 @@ export function MobileSettingsPage({ embedded = false }: {
   useEffect(() => {
     const controller = new AbortController();
     void loadGlobalSettings(controller.signal);
+    void ensureDisplaySettingsLoaded(controller.signal);
     return () => controller.abort();
   }, []);
 
@@ -134,7 +137,7 @@ export function MobileSettingsPage({ embedded = false }: {
     navigate({ pathname: "/settings", search: `?section=${encodeURIComponent(id)}` }, { state: entry });
   };
   const versionRefresh = useVersionRefresh(refreshConsole);
-  const groups = buildMobileSettingsGroups({ state, savingFields: settings.savingFields, appearance, version: consoleState.version, update: { available: consoleState.updateAvailable, latestVersion: consoleState.latestVersion, shellRequired: consoleState.shellUpdateRequired, refresh: versionRefresh }, pluginSections, t, locale });
+  const groups = buildMobileSettingsGroups({ state, displayState: displaySettings.state, displaySavingFields: displaySettings.savingFields, appearance, version: consoleState.version, update: { available: consoleState.updateAvailable, latestVersion: consoleState.latestVersion, shellRequired: consoleState.shellUpdateRequired, refresh: versionRefresh }, pluginSections, t, locale });
   const rows = groups.flatMap((group) => group.rows);
   const requested = embedded ? null : new URLSearchParams(location.search).get("section");
   // 폰 전용 상세는 그대로, 그 밖의 옛 id와 상대 레이아웃이 만든 id는 데스크톱과 같은 판정으로 옮긴다.
@@ -205,18 +208,21 @@ export function MobileSettingsPage({ embedded = false }: {
   }, [active, location.state, navigate, requested, state]);
 
   if (active !== null) {
+    const detailError = !LOCAL_IDS.has(active.id) && isDisplaySettingsSection(active.id as SettingsSectionId)
+      ? displaySettings.error
+      : settings.error;
     return (
       <section className="mobile-settings-page" aria-labelledby="mobile-settings-detail-title">
         <h1 id="mobile-settings-detail-title" className="mobile-visually-hidden">{active.title}</h1>
         <span className="mobile-settings-saving" role="status" aria-live="polite">{saving ? t("settings.saving") : ""}</span>
         <div className="mobile-settings-scroll" ref={detailScrollRef}>
           <div className="mobile-settings-detail">
-            {settings.error !== null ? <p className="global-settings-error" role="alert">{settings.error}</p> : null}
+            {detailError !== null ? <p className="global-settings-error" role="alert">{detailError}</p> : null}
             {subScreen !== null
               ? subScreen.render()
               : LOCAL_IDS.has(active.id)
               ? <LocalDetail id={active.id as LocalSectionId} />
-              : renderSettingsSection(active.id as SettingsSectionId, state, settings.savingFields, pluginSections, t)}
+              : renderSettingsSection(active.id as SettingsSectionId, state, settings.savingFields, pluginSections, t, displaySettings)}
           </div>
         </div>
       </section>
@@ -317,8 +323,9 @@ function LocalDetail({ id: _id }: { readonly id: LocalSectionId }) {
  * 두 레이아웃이 같은 주소를 공유하므로 한쪽만 아는 섹션이 생기면 그 링크가 다른 쪽에서 끊긴다.
  * 각 행은 열지 않고도 지금 무엇이 들어 있는지 말한다. 행의 대응은 spec-decisions D37.
  */
-function buildMobileSettingsGroups({ state, savingFields, appearance, version, update, pluginSections, t, locale }: {
-  readonly savingFields: ReadonlySet<string>;
+function buildMobileSettingsGroups({ state, displayState, displaySavingFields, appearance, version, update, pluginSections, t, locale }: {
+  readonly displayState: GlobalSettingsState | null;
+  readonly displaySavingFields: ReadonlySet<string>;
   readonly state: GlobalSettingsState | null;
   readonly appearance: MobileAppearanceSnapshot;
   readonly version: string;
@@ -359,8 +366,8 @@ function buildMobileSettingsGroups({ state, savingFields, appearance, version, u
   ];
   const display: MobileSettingsRow[] = [
     {
-      id: "language", title: t("mobile.settings.language"), value: state === null ? null : languageLabel(state, t, locale), icon: <MobileIcon name="globe" />,
-      act: state === null ? () => undefined : choose(t("mobile.settings.language"), state.language, [
+      id: "language", title: t("mobile.settings.language"), value: displayState === null ? null : languageLabel(displayState, t, locale), icon: <MobileIcon name="globe" />,
+      act: displayState === null ? () => undefined : choose(t("mobile.settings.language"), displayState.language, [
         { value: "auto", label: t("mobile.settings.language.auto"), description: `${t("mobile.settings.language.autoSub")} · ${locale === "ko" ? t("settings.language.ko") : t("settings.language.en")}` },
         { value: "en", label: t("settings.language.en") },
         { value: "ko", label: t("settings.language.ko") },
@@ -385,7 +392,7 @@ function buildMobileSettingsGroups({ state, savingFields, appearance, version, u
   // 「가벼운 모션」은 겉모습 섹션을 숨겨도 폰에서 뜻이 있다 — 화면 묶음 끝의 토글 행(D42).
   display.push({
     id: "reduce-motion", title: t("settings.motion.light" as CoreMessageKey), value: null, icon: <MobileIcon name="spark" />,
-    toggle: { checked: state?.lightMotion === true, busy: savingFields.has("lightMotion"), disabled: state === null, hint: t("settings.motion.lightHelp" as CoreMessageKey), onChange: (next) => { void setGlobalSettingsField("lightMotion", next); } },
+    toggle: { checked: displayState?.lightMotion === true, busy: displaySavingFields.has("lightMotion"), disabled: displayState === null, hint: t("settings.motion.lightHelp" as CoreMessageKey), onChange: (next) => { void setGlobalSettingsField("lightMotion", next); } },
   });
   agent.push({ id: "advanced", title: t("settings.core.advanced.label"), value: null, icon: <MobileIcon name="gate" /> });
   use.push(

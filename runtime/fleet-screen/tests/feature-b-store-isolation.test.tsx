@@ -77,7 +77,11 @@ import {
 } from "../core/client/src/runtime/fake-slots.js";
 import { createLayoutPolicyStore } from "../core/client/src/runtime/layout-policy.js";
 import { ScreenRuntimeProvider } from "../core/client/src/runtime/screen-context.js";
-import { requestServer } from "../core/client/src/runtime/server-bucket.js";
+import {
+  bindActiveServerController,
+  createActiveServerController,
+  requestServer,
+} from "../core/client/src/runtime/server-bucket.js";
 import { createServerStore, createServerStoreRegistry, type ServerStore } from "../core/client/src/runtime/server-store.js";
 import { resetUnmigratedStoresForConnectionSwitch } from "../core/client/src/runtime/store-classification.js";
 import {
@@ -156,11 +160,14 @@ import {
 } from "../features/computer-use/client/computer-screen-share.js";
 import { rememberSeen } from "../features/onboarding/client/seen-store.js";
 import {
+  getDisplaySettingsOwnerServer,
+  getDisplaySettingsStoreState,
   getGlobalSettingsStoreState,
   hydrateGlobalSettings,
   isSavingGlobalSettingsField,
   setGlobalSettingsField,
   subscribe as subscribeGlobalSettings,
+  useDeviceDisplaySettingsStore,
   useGlobalSettingsStore,
 } from "../features/settings/client/global-settings-store.js";
 import { createTheWorldClient } from "../features/the-world/client/index.js";
@@ -663,7 +670,155 @@ describe("feature-b (다) store multi-server isolation", () => {
     expect(combined).toContain("[Quote] Memory summary");
   });
 
-  it("retains settings:global per server, immediately re-applies document fonts/shortcuts/theme on switch, and isolates in-flight saves", async () => {
+  it("keeps device display settings home-owned across home <-> remote switches while isolating server settings", async () => {
+    const homeRequests: Array<{ readonly path: string; readonly method: string; readonly body: string }> = [];
+    const remoteRequests: Array<{ readonly path: string; readonly method: string; readonly body: string }> = [];
+    const homeSettings = makeGlobalSettings({
+      theme: "light",
+      language: "ko",
+      lightMotion: true,
+      fonts: {
+        ...DEFAULT_FONTS,
+        ui: { ...DEFAULT_FONTS.ui, size: 18 },
+      },
+      shortcuts: { "commandPalette": ["Mod+Shift+K"] },
+      experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true, theWorld: true },
+    });
+    const remoteSettings = makeGlobalSettings({
+      theme: "dark",
+      language: "en",
+      lightMotion: false,
+      fonts: {
+        ...DEFAULT_FONTS,
+        ui: { ...DEFAULT_FONTS.ui, size: 15 },
+      },
+      shortcuts: { "commandPalette": ["Mod+P"] },
+      experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, commodore: false, theWorld: false },
+    });
+
+    const homeConn = createFakeServerConnection({
+      id: "srv-home",
+      kind: "home",
+      status: "open",
+      onRequest: (path, init) => {
+        const body = typeof init?.body === "string" ? init.body : "";
+        homeRequests.push({ path, method: init?.method ?? "GET", body });
+        if (path === "/api/v1/settings/global" && init?.method === "PUT") {
+          const patch = JSON.parse(body) as Partial<GlobalSettingsState>;
+          return Response.json({ state: { ...homeSettings, ...patch } });
+        }
+        if (path === "/api/v1/settings/global") return Response.json(homeSettings);
+        return new Response(null, { status: 404 });
+      },
+    });
+    const remoteConn = createFakeServerConnection({
+      id: "srv-remote",
+      kind: "remote",
+      status: "open",
+      onRequest: (path, init) => {
+        const body = typeof init?.body === "string" ? init.body : "";
+        remoteRequests.push({ path, method: init?.method ?? "GET", body });
+        if (path === "/api/v1/settings/global" && init?.method === "PUT") {
+          const patch = JSON.parse(body) as Partial<GlobalSettingsState>;
+          return Response.json({ state: { ...remoteSettings, ...patch } });
+        }
+        if (path === "/api/v1/settings/global") return Response.json(remoteSettings);
+        return new Response(null, { status: 404 });
+      },
+    });
+
+    const bundle = createFakeScreenSlots({
+      connections: [homeConn, remoteConn],
+      home: homeConn,
+    });
+    const registry = createServerStoreRegistry({
+      connections: bundle.slots.connections,
+      screenStorage: testStorage!.storage,
+    });
+    const controller = createActiveServerController(registry);
+    cleanups.push(() => {
+      controller.dispose();
+      registry.disposeAll();
+    });
+    const homeStore = registry.get("srv-home")!;
+    const remoteStore = registry.get("srv-remote")!;
+
+    cleanups.push(bindScreenSlotsForTest(bundle.slots));
+    cleanups.push(bindActiveServerController(controller));
+
+    const serverProbe = mountProbe(() => useGlobalSettingsStore());
+    const displayProbe = mountProbe(() => useDeviceDisplaySettingsStore());
+
+    // 1. Hydrate home: document styles and display store reflect home.
+    act(() => {
+      hydrateGlobalSettings(homeSettings, homeStore);
+    });
+    expect(getDisplaySettingsOwnerServer()).toBe(homeStore);
+    expect(displayProbe.current().state?.theme).toBe("light");
+    expect(displayProbe.current().state?.lightMotion).toBe(true);
+    expect(document.documentElement.style.getPropertyValue("--font-ui-size")).toBe("18px");
+    expect(getShortcutOverrides()).toEqual({ "commandPalette": ["Mod+Shift+K"] });
+    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
+    expect(getConsoleState().activeTheme).toBe("light");
+
+    // 2. Switch home -> remote: remote server bucket is pending, but document styles and display store stay 100% invariant.
+    act(() => {
+      registry.select("srv-remote");
+      controller.commitSwitch(remoteStore);
+    });
+    expect(getDisplaySettingsOwnerServer()).toBe(homeStore);
+    expect(serverProbe.current().loadStatus).toBe("pending");
+    expect(displayProbe.current().loadStatus).toBe("ready");
+    expect(displayProbe.current().state?.lightMotion).toBe(true);
+    expect(document.documentElement.style.getPropertyValue("--font-ui-size")).toBe("18px");
+    expect(getShortcutOverrides()).toEqual({ "commandPalette": ["Mod+Shift+K"] });
+    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
+    expect(getConsoleState().activeTheme).toBe("light");
+
+    // 3. Hydrate remote with distinct display/server settings: server experiments isolate to remote, document styles stay home-owned.
+    act(() => {
+      hydrateGlobalSettings(remoteSettings, remoteStore);
+    });
+    expect(serverProbe.current().state?.experiments.theWorld).toBe(false);
+    expect(displayProbe.current().state?.theme).toBe("light");
+    expect(displayProbe.current().state?.lightMotion).toBe(true);
+    expect(getDisplaySettingsStoreState().state?.fonts.ui.size).toBe(18);
+    expect(document.documentElement.style.getPropertyValue("--font-ui-size")).toBe("18px");
+    expect(getShortcutOverrides()).toEqual({ "commandPalette": ["Mod+Shift+K"] });
+    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
+    expect(getConsoleState().activeTheme).toBe("light");
+
+    // 4. Editing a display field while viewing remote PUTs ONLY to home, never to remote.
+    await act(async () => {
+      await setGlobalSettingsField("theme", "dark");
+    });
+    expect(homeRequests.filter((r) => r.method === "PUT" && r.path === "/api/v1/settings/global")).toHaveLength(1);
+    expect(remoteRequests.filter((r) => r.method === "PUT")).toHaveLength(0);
+    expect(displayProbe.current().state?.theme).toBe("dark");
+    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+    expect(getConsoleState().activeTheme).toBe("dark");
+
+    // 5. Editing a server field (experiments) while viewing remote PUTs ONLY to remote, leaving home experiments untouched.
+    await act(async () => {
+      await setGlobalSettingsField("experiments", { ...DEFAULT_EXPERIMENT_SETTINGS, theWorld: true });
+    });
+    expect(remoteRequests.filter((r) => r.method === "PUT" && r.path === "/api/v1/settings/global")).toHaveLength(1);
+    expect(homeRequests.filter((r) => r.method === "PUT" && r.path === "/api/v1/settings/global")).toHaveLength(1);
+    expect(serverProbe.current().state?.experiments.theWorld).toBe(true);
+    expect(getGlobalSettingsStoreState(homeStore).state?.experiments.commodore).toBe(true);
+
+    // 6. Switch remote -> home: home display settings and document styles remain invariant.
+    act(() => {
+      registry.select("srv-home");
+      controller.commitSwitch(homeStore);
+    });
+    expect(document.documentElement.style.getPropertyValue("--font-ui-size")).toBe("18px");
+    expect(getShortcutOverrides()).toEqual({ "commandPalette": ["Mod+Shift+K"] });
+    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+    expect(getConsoleState().activeTheme).toBe("dark");
+  });
+
+  it("falls back to active server when home is null (mobile/standalone) and isolates per-server settings and in-flight saves", async () => {
     const deferredPutA = createDeferred<Response>();
     const settingsA = makeGlobalSettings({
       theme: "light",

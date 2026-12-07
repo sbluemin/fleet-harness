@@ -30,7 +30,7 @@ import { bindConsoleAreaElement, bindConsoleAreaPopupRoot } from "@fleet-console
 import type { ManagedConsoleControls } from "../../../../slots/index.js";
 import { ApprovalHost } from "../../../../features/execution/client/approval/panel.js";
 import { bindExpandedSurfaceCloseNotifier, closeExpandedSurfacesOf, getExpandedSurfaceState, openExpandedSurface } from "../chrome/expanded-surface/store.js";
-import { applyExternalExperiments, getGlobalSettingsStoreState, loadGlobalSettings, setGlobalSettingsField, subscribe as subscribeGlobalSettings, useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
+import { applyExternalExperiments, getGlobalSettingsStoreState, loadGlobalSettings, setGlobalSettingsField, subscribe as subscribeGlobalSettings, useDeviceDisplaySettingsStore, useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
 import { hydrateUpdateProgress, useUpdateProgress } from "../../../../features/updates/client/update-progress-store.js";
 import { installConsoleGlobalShortcuts, resolvePanelShortcutOutcome } from "../integration/global-shortcuts.js";
 import { useConsoleState } from "../hooks/use-store.js";
@@ -113,7 +113,7 @@ export interface AppProps {
 }
 
 export function App({ managed, connectionId, stopOverlayOpen }: AppProps = {}) {
-  const settings = useGlobalSettingsStore();
+  const settings = useDeviceDisplaySettingsStore();
   const lightMotion = settings.state?.lightMotion === true;
   const lowerUnfocusedFrameRate = settings.state?.lowerUnfocusedFrameRate !== false;
   useEffect(() => observeStateMotion({ reduceMotion: lightMotion, lowerUnfocusedFrameRate }), [lightMotion, lowerUnfocusedFrameRate]);
@@ -148,6 +148,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
   const registry = useFeatureRegistry();
   const surfaceDescriptors = useExpandedSurfaceDescriptors();
   const globalSettings = useGlobalSettingsStore();
+  const displaySettings = useDeviceDisplaySettingsStore();
   const slots = useOptionalScreenSlots();
   const companion = slots?.shell.companion ?? null;
   const companionEnabled = useOptionalSlotValue(companion?.enabled ?? null, false);
@@ -291,7 +292,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
   const visibleUndoNotice = sameUndoServer ? undoNotice : null;
   const t = useT();
   const consoleLocale = useConsoleLocale();
-  const releaseNotesLocale = resolveReleaseNotesLocale(globalSettings.state?.language ?? "auto");
+  const releaseNotesLocale = resolveReleaseNotesLocale(displaySettings.state?.language ?? "auto");
   const connectionLostTime = state.connectionLostAt === null
     ? ""
     : new Date(state.connectionLostAt).toLocaleTimeString(consoleLocale);

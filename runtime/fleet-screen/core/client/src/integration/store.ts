@@ -9,7 +9,13 @@ import type { ClientNotification } from "../../../../features/execution/shared/n
 import type { ObjectiveRuntimeHydration, ObjectiveRuntimeState } from "../../../../features/execution/shared/client-contract.js";
 
 import { buildObjectiveSearchEntries } from "./objective-search.js";
-import { getGlobalSettingsStoreState, setGlobalSettingsField, subscribe as subscribeGlobalSettings } from "../../../../features/settings/client/global-settings-store.js";
+import {
+  getDisplaySettingsOwnerServer,
+  getDisplaySettingsStoreState,
+  getGlobalSettingsStoreState,
+  setGlobalSettingsField,
+  subscribeDisplaySettings,
+} from "../../../../features/settings/client/global-settings-store.js";
 import { readCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { theaterFolderName, theaterLabelOf } from "../../../../features/commodore/client/theater-labels.js";
 import { acknowledgeIdleArrival } from "../../../../features/execution/client/objective-marks.js";
@@ -441,20 +447,20 @@ export function setActiveTheme(theme: ThemeId): void {
   setState({ activeTheme: theme });
 }
 
-let lastSyncedThemeServer: ServerStore | null | undefined = undefined;
+let lastSyncedThemeOwner: ServerStore | null | undefined = undefined;
 let lastSyncedThemeSettings: GlobalSettingsState | null = null;
 
 function syncActiveThemeFromGlobalSettings(): void {
-  const activeServer = buckets.activeServer();
-  const settingsState = getGlobalSettingsStoreState().state;
-  if (activeServer === lastSyncedThemeServer && settingsState === lastSyncedThemeSettings) return;
+  const displayOwner = getDisplaySettingsOwnerServer();
+  const settingsState = getDisplaySettingsStoreState().state;
+  if (displayOwner === lastSyncedThemeOwner && settingsState === lastSyncedThemeSettings) return;
   if (!settingsState?.theme) {
-    lastSyncedThemeServer = activeServer;
+    lastSyncedThemeOwner = displayOwner;
     lastSyncedThemeSettings = settingsState;
     return;
   }
   if (!hasScreenStorage()) return;
-  lastSyncedThemeServer = activeServer;
+  lastSyncedThemeOwner = displayOwner;
   lastSyncedThemeSettings = settingsState;
   const docTheme = typeof document !== "undefined" ? document.documentElement.getAttribute("data-theme") : settingsState.theme;
   if (getState().activeTheme !== settingsState.theme || docTheme !== settingsState.theme) {
@@ -462,7 +468,7 @@ function syncActiveThemeFromGlobalSettings(): void {
   }
 }
 
-subscribeGlobalSettings(syncActiveThemeFromGlobalSettings);
+subscribeDisplaySettings(syncActiveThemeFromGlobalSettings);
 
 function applyObserverStatusInBucket(bucket: ServerConsoleBucket, status: ObserverStatus): void {
   // 서버가 이 문서와 다른 버전이 됐다면 화면은 옛 번들이다 — 상태를 옛 화면에 그리는 대신 새로 받는다.

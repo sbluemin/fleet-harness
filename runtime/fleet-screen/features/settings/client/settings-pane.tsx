@@ -5,7 +5,7 @@ import type { PaneContext, PaneDescriptor, PaneSearchProvider } from "../../work
 import type { RailEntryDescriptor } from "../../workspace/shared/rail.js";
 import type { SettingsSectionDescriptor, SettingsSectionGroup } from "../shared/types.js";
 
-import { getGlobalSettingsStoreState, loadGlobalSettings, useGlobalSettingsStore } from "./global-settings-store.js";
+import { ensureDisplaySettingsLoaded, getGlobalSettingsStoreState, loadGlobalSettings, useDeviceDisplaySettingsStore, useGlobalSettingsStore } from "./global-settings-store.js";
 import { getT, useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
 import { getBrowserEngineSnapshot, useBrowserEngine } from "../../browser/client/browser-engine.js";
 import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry-context.js";
@@ -14,6 +14,7 @@ import {
   browserSettingsSectionVisible,
   buildCoreSettingsSections,
   collectPluginSettingsSections,
+  isDisplaySettingsSection,
   readNativeBrowserSettingsCapability,
   renderSettingsSection,
   resolveSettingsSectionId,
@@ -161,9 +162,10 @@ function SettingsPaneBody({ ctx }: { readonly ctx: PaneContext }) {
   const t = useT();
   const locale = useConsoleLocale();
   const registry = useFeatureRegistry();
-  const settings = useGlobalSettingsStore();
-  const state = settings.state;
-  const saving = settings.savingFields;
+  const serverSettings = useGlobalSettingsStore();
+  const displaySettings = useDeviceDisplaySettingsStore();
+  const state = serverSettings.state;
+  const saving = serverSettings.savingFields;
   const [query, setQuery] = useState("");
   const tabs = useRef<HTMLDivElement>(null);
   const tabId = useId();
@@ -171,6 +173,7 @@ function SettingsPaneBody({ ctx }: { readonly ctx: PaneContext }) {
 
   useEffect(() => {
     void loadGlobalSettings(ctx.signal);
+    void ensureDisplaySettingsLoaded(ctx.signal);
   }, [ctx.signal]);
 
   const engine = useBrowserEngine();
@@ -180,6 +183,7 @@ function SettingsPaneBody({ ctx }: { readonly ctx: PaneContext }) {
   const chips = useMemo(() => buildChips(coreSections, pluginSections), [coreSections, pluginSections]);
   const available = useMemo(() => new Set<string>(chips.map((chip) => chip.id)), [chips]);
   const activeId = resolveSettingsSectionId(hostSectionOf(ctx.params.section ?? null, coreSections, pluginSections), available) ?? "appearance";
+  const activeError = isDisplaySettingsSection(activeId) ? displaySettings.error : serverSettings.error;
 
   const selectSection = (id: SettingsSectionId) => {
     setQuery("");
@@ -253,7 +257,7 @@ function SettingsPaneBody({ ctx }: { readonly ctx: PaneContext }) {
           {chips.map((chip, index) => <button key={chip.id} id={`${tabId}-${index}`} type="button" className="settings-index-tab" role="tab" aria-selected={chip.id === activeId} aria-description={chip.help} title={chip.help} tabIndex={chip.id === activeId ? 0 : -1} aria-controls={matches === null ? `${tabId}-panel` : undefined} onClick={() => selectSection(chip.id)}>{chip.label}</button>)}
         </div>
       </div>
-      {settings.error ? <p className="global-settings-error" role="alert">{settings.error}</p> : null}
+      {activeError ? <p className="global-settings-error" role="alert">{activeError}</p> : null}
       {matches !== null ? (
         <div className="settings-pane-results" role="group" aria-label={t("settings.pane.resultsAria")}>
           {matches.length === 0 ? <p className="settings-nav-empty">{t("settings.search.empty")}</p> : matches.map((match) => (
@@ -267,7 +271,7 @@ function SettingsPaneBody({ ctx }: { readonly ctx: PaneContext }) {
         /* 섹션 전환은 재마운트다 — 키가 없으면 한 플러그인 섹션의 렌더 실패(hasError)가
            경계 인스턴스 재사용을 타고 다음 섹션까지 전염된다(옛 페이지의 key 계약 계승). */
         <div key={activeId} id={`${tabId}-panel`} role="tabpanel" aria-labelledby={`${tabId}-${chips.findIndex((chip) => chip.id === activeId)}`} className="settings-pane-sections">
-          {renderSettingsSection(activeId, state, saving, pluginSections, t)}
+          {renderSettingsSection(activeId, state, saving, pluginSections, t, displaySettings)}
         </div>
       )}
     </div>

@@ -1,6 +1,6 @@
 import type { ObjectiveActivity, ObjectiveRuntimeHydration, ObjectiveRuntimeState } from "../shared/client-contract.js";
 
-import { getGlobalSettingsStoreState } from "../../settings/client/global-settings-store.js";
+import { getDisplaySettingsStoreState } from "../../settings/client/global-settings-store.js";
 import { getT } from "../../../core/client/src/i18n/index.js";
 import type { ObjectiveRecord } from "../../../core/client/src/integration/types.js";
 import { resolveConsoleLanguage } from "../../updates/client/whatsnew-i18n.js";
@@ -113,7 +113,7 @@ export function objectiveRecordActivityVisual(status: ObjectiveActivityVisual | 
 // 마크 라벨을 그리는 다른 조형(종류 글리프)도 같은 로케일 해석을 쓴다 — 한 화면의 두 마크가
 // 서로 다른 언어로 낭독되면 안 된다.
 export function resolveActiveLocale() {
-  const preference = getGlobalSettingsStoreState().state?.language ?? "auto";
+  const preference = getDisplaySettingsStoreState().state?.language ?? "auto";
   const navigatorLanguage =
     typeof navigator !== "undefined" && typeof navigator.language === "string"
       ? navigator.language.toLowerCase()

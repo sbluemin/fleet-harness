@@ -5,7 +5,7 @@ import { makeGlanceKit, readGlancePalette, type GlanceKit, type GlancePalette } 
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { requestTaskforceCreate } from "../../commodore/client/taskforce/taskforce.js";
-import { useGlobalSettingsStore } from "../../settings/client/global-settings-store.js";
+import { useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
 import type { FeatureCardContentProps, FeatureCardLinkProps } from "./feature-cards.js";
 import "./taskforce-intro.css";
 
@@ -261,7 +261,7 @@ export function TaskforceIntroCard({ titleId }: FeatureCardContentProps): React.
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const osReduced = useOsReducedMotion();
   // Console 설정의 모션 감소 — OS 감속 모션과는 별개라 둘을 따로 잰다(한눈에 보기와 같은 판정).
-  const settingReduced = useGlobalSettingsStore().state?.lightMotion === true;
+  const settingReduced = useDeviceDisplaySettingsStore().state?.lightMotion === true;
   const reduced = osReduced || settingReduced;
 
   // 모션 감소 때는 모든 단계가 보이는 정지 프레임 하나로 멈춘다.

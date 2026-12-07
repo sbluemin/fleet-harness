@@ -15,7 +15,7 @@ import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
 import {
   closeFleetAtAGlance,
 } from "../../../core/client/src/integration/store.js";
-import { useGlobalSettingsStore } from "../../settings/client/global-settings-store.js";
+import { useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
 import {
   fleetGlanceChrome,
   fleetGlanceScenes,
@@ -853,8 +853,8 @@ export function FleetAtAGlanceDialog({ onClose }: { readonly onClose: () => void
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const osReduced = useOsReducedMotion();
   // Console 설정의 모션 감소 — OS 감속 모션과는 별개라 둘을 따로 잰다.
-  const globalSettings = useGlobalSettingsStore();
-  const settingReduced = globalSettings.state?.lightMotion === true;
+  const displaySettings = useDeviceDisplaySettingsStore();
+  const settingReduced = displaySettings.state?.lightMotion === true;
   const [replayToken, setReplayToken] = useState(0);
   const scene: FleetGlanceSceneCopy = scenes[index] ?? scenes[0]!;
   const draw = SCENE_DRAWS[index] ?? null;

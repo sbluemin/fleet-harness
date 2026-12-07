@@ -21,7 +21,7 @@ import { createClientCapabilities } from "./http-capabilities.js";
 import type { ActiveServerAccess } from "../runtime/server-bucket.js";
 
 import { loadModelRoster, readModelRoster, refreshModelRoster, rosterModelOptions, subscribeModelRoster } from "../../../../features/ai-gateway/client/model-roster-store.js";
-import { getGlobalSettingsStoreState, isSavingGlobalSettingsField, setGlobalSettingsField, subscribe as subscribeGlobalSettings } from "../../../../features/settings/client/global-settings-store.js";
+import { getDisplaySettingsStoreState, getGlobalSettingsStoreState, isSavingGlobalSettingsField, setGlobalSettingsField, subscribe as subscribeGlobalSettings } from "../../../../features/settings/client/global-settings-store.js";
 import { applySearchParams, navigateConsoleRoute, subscribeConsoleLocation } from "./console-location.js";
 import { closeExpandedSurface, closeExpandedSurfacesOf, isExpandedSurfaceShown, openExpandedSurface } from "../chrome/expanded-surface/store.js";
 import { resolveObjectiveRuntimeActivity } from "../../../../features/execution/client/objective-activity.js";
@@ -58,7 +58,7 @@ function landingOwner(theaterId: string, commodoreId: string | null): string | n
 function chooseLandingCommodore(theaterId: string, land: (commodoreId: string) => void): boolean {
   const owners = theaterOwners(theaterId);
   if (getViewModeSnapshot().effective !== "mobile" || owners.length < 2) return false;
-  const t = getT(resolveConsoleLanguage(getGlobalSettingsStoreState().state?.language ?? "auto"), true);
+  const t = getT(resolveConsoleLanguage(getDisplaySettingsStoreState().state?.language ?? "auto"), true);
   openMobileChoice({
     title: t("chrome.landing.chooseCommodore"),
     value: "",
