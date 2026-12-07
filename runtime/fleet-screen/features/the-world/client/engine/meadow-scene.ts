@@ -530,7 +530,9 @@ export function createMeadowScene(
   const windTimeUniform = { value: 0 };
   const meadowNightUniform = { value: 0 };
   const meadowSnowUniform = { value: 0 };
+  const meadowSunsetUniform = { value: 0 };
   const meadowAtmoColorUniform = { value: new Color(0xcce6f2) };
+  const meadowAtmoHighColorUniform = { value: new Color(0xd8eef9) };
   const customizerClearSegUniform = { value: new Vector4(0, 0, 0, 0) };
   const customizerClearActiveUniform = { value: 0 };
   const sharedMaterials: (MeshStandardMaterial | MeshBasicMaterial)[] = [];
@@ -1233,8 +1235,11 @@ mat3 twNormalMat3(mat3 m) {
     opacity: 0.86,
   }));
   const matCloud = ownMat(new MeshStandardMaterial({ color: 0xfafcff, roughness: 0.96, emissive: new Color(0x000000), emissiveIntensity: 0.0 }));
-  const cloudDayTint = new Color(0xfafcff);
-  const cloudNightTint = new Color(0x8ba3cc);
+  const cloudDayTint = new Color(0xffffff);
+  const cloudSunsetTint = new Color(0xffe6d6);
+  const cloudNightTint = new Color(0x8fa8d4);
+  const cloudDayEmissive = new Color(0xdfefff);
+  const cloudSunsetEmissive = new Color(0x52322b);
   const cloudNightEmissive = new Color(0x283e66);
   const smokeDayTint = new Color(0xeef2f6);
   const smokeNightTint = new Color(0x4c5d78);
@@ -1344,7 +1349,43 @@ mat3 twNormalMat3(mat3 m) {
   const matInvisibleHit = ownMat(new MeshBasicMaterial({ visible: false }));
 
   // 공용 표지판/배너 쿼드 · 구역 레이캐스트 히트 프록시 실린더 지오메트리 (dispose 시 일괄 해제)
+  // 양면 정방향 현판/배너 지오메트리는 앞면(z=0, +Z 법선)과 뒷면(z=-depthOffset, -Z 법선, X 반전 정방향 UV)을
+  // 단일 메시로 결합해 드로우콜 증가 없이 성문 앞·뒤 어느 방향에서도 글자 좌우 반전을 원천 차단한다.
+  function createBackToBackPlaqueGeometry(depthOffset: number): BufferGeometry {
+    const geo = new BufferGeometry();
+    const positions = new Float32Array([
+      // 앞면 (+Z 법선, 정방향 좌→우 UV)
+      -0.5, -0.5, 0,
+       0.5, -0.5, 0,
+       0.5,  0.5, 0,
+      -0.5,  0.5, 0,
+      // 뒷면 (-Z 법선, -Z 시야 기준 좌(+0.5)→우(-0.5) 정방향 UV)
+       0.5, -0.5, -depthOffset,
+      -0.5, -0.5, -depthOffset,
+      -0.5,  0.5, -depthOffset,
+       0.5,  0.5, -depthOffset,
+    ]);
+    const normals = new Float32Array([
+      0, 0,  1, 0, 0,  1, 0, 0,  1, 0, 0,  1,
+      0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1,
+    ]);
+    const uvs = new Float32Array([
+      0, 0, 1, 0, 1, 1, 0, 1,
+      0, 0, 1, 0, 1, 1, 0, 1,
+    ]);
+    geo.setAttribute("position", new BufferAttribute(positions, 3));
+    geo.setAttribute("normal", new BufferAttribute(normals, 3));
+    geo.setAttribute("uv", new BufferAttribute(uvs, 2));
+    geo.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
+    geo.computeBoundingBox();
+    geo.computeBoundingSphere();
+    return markSharedGeometry(geo);
+  }
   const signPlaqueGeo = markSharedGeometry(new PlaneGeometry(1, 1));
+  const stoneGatePlaqueGeo = createBackToBackPlaqueGeometry(0.80);
+  const woodGatePlaqueGeo = createBackToBackPlaqueGeometry(0.119);
+  const fallbackStoneGatePlaqueGeo = createBackToBackPlaqueGeometry(0.42);
+  const woodGateBannerGeo = createBackToBackPlaqueGeometry(0.102);
   const districtHitGeo = markSharedGeometry(new CylinderGeometry(1, 1, 1, 10));
   districtHitGeo.translate(0, 0.5, 0);
   const dynamicSignTextures: CanvasTexture[] = [];
@@ -1464,31 +1505,49 @@ mat3 twNormalMat3(mat3 m) {
     roughness: 0.90,
     metalness: 0.02,
   });
-  terrainMat.customProgramCacheKey = () => "the-world-terrain-atmo-v3";
+  terrainMat.customProgramCacheKey = () => "the-world-terrain-atmo-v5";
   terrainMat.onBeforeCompile = (shader) => {
     shader.uniforms["uNight"] = meadowNightUniform;
     shader.uniforms["uSnow"] = meadowSnowUniform;
+    shader.uniforms["uSunset"] = meadowSunsetUniform;
     shader.uniforms["uAtmoColor"] = meadowAtmoColorUniform;
-    shader.vertexShader = `varying vec3 vTerrainWorldPos;\n` + shader.vertexShader
+    shader.uniforms["uAtmoHighColor"] = meadowAtmoHighColorUniform;
+    shader.vertexShader = `varying vec3 vTerrainWorldPos;\nvarying vec3 vTerrainWorldNormal;\n` + shader.vertexShader
       .replace(
         "#include <begin_vertex>",
         /* glsl */ `
         #include <begin_vertex>
         vTerrainWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vTerrainWorldNormal = normalize(mat3(modelMatrix) * objectNormal);
         `,
       );
-    shader.fragmentShader = `uniform float uNight;\nuniform float uSnow;\nuniform vec3 uAtmoColor;\nvarying vec3 vTerrainWorldPos;\n` + shader.fragmentShader
+    shader.fragmentShader = `uniform float uNight;\nuniform float uSnow;\nuniform float uSunset;\nuniform vec3 uAtmoColor;\nuniform vec3 uAtmoHighColor;\nvarying vec3 vTerrainWorldPos;\nvarying vec3 vTerrainWorldNormal;\n` + shader.fragmentShader
       .replace(
         "#include <color_fragment>",
         /* glsl */ `
         #include <color_fragment>
-        // 176m 외곽 언덕에 완만한 초원 붓터치 명암 변주를 더해 단조로운 단색 곡면 느낌 완화
-        float hillMask = smoothstep(166.0, 212.0, length(vTerrainWorldPos.xz));
+        // 176m 외곽 언덕: 고도별 3단 능선 음영·주름 변주를 더해 단색 원뿔 벽 느낌을 완화
+        float outerDistColor = length(vTerrainWorldPos.xz);
+        float hillMask = smoothstep(166.0, 208.0, outerDistColor);
+        float hAng = 0.0;
         if (hillMask > 0.001) {
+          hAng = atan(vTerrainWorldPos.z, vTerrainWorldPos.x);
+          float ridgeFold = sin(hAng * 14.0 + outerDistColor * 0.022 + sin(hAng * 7.0) * 0.8) * 0.5 + 0.5;
+          float slopeStrata = sin(vTerrainWorldPos.y * 0.12 + sin(hAng * 9.0 + outerDistColor * 0.015) * 1.4) * 0.5 + 0.5;
           float hPatch1 = sin(vTerrainWorldPos.x * 0.042 + cos(vTerrainWorldPos.z * 0.038) * 1.8) * 0.5 + 0.5;
           float hPatch2 = cos((vTerrainWorldPos.x - vTerrainWorldPos.z) * 0.085) * 0.5 + 0.5;
-          float hGrain = (hPatch1 * 0.65 + hPatch2 * 0.35) * 2.0 - 1.0;
-          diffuseColor.rgb *= 1.0 + hGrain * 0.085 * hillMask;
+          float hGrain = (hPatch1 * 0.42 + hPatch2 * 0.23 + ridgeFold * 0.35) * 2.0 - 1.0;
+          // 원경 수목(y~15m) 위로 기슭-중턱-능선 3단 고도 대역이 읽히도록 전이 구간 설정
+          float foothillBand = 1.0 - smoothstep(12.0, 44.0, vTerrainWorldPos.y);
+          float highRidgeBand = smoothstep(34.0, 68.0, vTerrainWorldPos.y);
+          float slopeSteep = clamp(1.0 - vTerrainWorldNormal.y, 0.0, 1.0);
+          vec3 foothillShade = mix(vec3(0.72, 0.82, 0.83), vec3(0.64, 0.70, 0.86), uNight);
+          foothillShade = mix(foothillShade, vec3(0.66, 0.64, 0.78), uSunset * 0.78);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * foothillShade, hillMask * foothillBand * 0.66);
+          vec3 upperRidgeTint = mix(vec3(0.62, 0.76, 0.72), vec3(0.38, 0.50, 0.66), uNight);
+          upperRidgeTint = mix(upperRidgeTint, vec3(0.84, 0.64, 0.61), uSunset * 0.76);
+          diffuseColor.rgb = mix(diffuseColor.rgb, upperRidgeTint, hillMask * highRidgeBand * (0.40 + slopeStrata * 0.14));
+          diffuseColor.rgb *= 1.0 + (hGrain * 0.135 - slopeSteep * 0.18) * hillMask;
         }
         // 눈 날씨 초원·언덕 은은한 서리/설경 틴트 (한여름 짙은 초록을 톤 다운하고 유기적 눈결 베일 적용)
         if (uSnow > 0.005) {
@@ -1515,6 +1574,23 @@ mat3 twNormalMat3(mat3 m) {
             vec3(tLuma) * mix(vec3(0.94, 0.97, 1.02), vec3(0.82, 0.88, 0.98), uNight),
             uSnow * mix(0.42, 0.82, uNight)
           );
+          // 외곽 언덕 겨울 설선(snowline): 원경 수목 위로 서리 낀 침엽·청회 사면(y<34)에서 설선(y=26..56) 위 맑은 적설 봉우리로 점진 전이
+          if (hillMask > 0.001) {
+            float snowWave = (sDrift1 * 0.6 + sDrift2 * 0.4 - 0.5) * 9.0 + sin(hAng * 11.0) * 5.2;
+            float snowlineT = smoothstep(26.0, 56.0, vTerrainWorldPos.y + snowWave);
+            float gentleSlope = smoothstep(0.76, 0.96, vTerrainWorldNormal.y);
+            float hillSnowCovDay = clamp(mix(0.14, 0.90, snowlineT) + gentleSlope * 0.09 * snowlineT, 0.12, 0.94);
+            float hillSnowCovNight = clamp(mix(0.18, 0.90, snowlineT) + gentleSlope * 0.08 * snowlineT, 0.16, 0.94);
+            float hillSnowCov = mix(hillSnowCovDay, hillSnowCovNight, uNight);
+            snowCov = mix(snowCov, hillSnowCov, hillMask);
+            vec3 winterFoothillDay = vec3(0.40, 0.55, 0.65);
+            vec3 winterFoothillNight = vec3(0.18, 0.28, 0.44);
+            vec3 winterFoothill = mix(winterFoothillDay, winterFoothillNight, uNight);
+            cooledBase = mix(cooledBase, winterFoothill, hillMask * (1.0 - snowlineT) * 0.78);
+            vec3 peakSnowDay = mix(vec3(0.88, 0.94, 0.98), vec3(0.97, 0.99, 1.00), snowlineT);
+            vec3 peakSnowNight = mix(vec3(0.52, 0.65, 0.81), vec3(0.74, 0.84, 0.96), snowlineT);
+            snowTint = mix(snowTint, mix(peakSnowDay, peakSnowNight, uNight), hillMask);
+          }
           diffuseColor.rgb = mix(cooledBase, snowTint, snowCov * uSnow);
         }
         `,
@@ -1523,13 +1599,18 @@ mat3 twNormalMat3(mat3 m) {
         "#include <fog_fragment>",
         /* glsl */ `
         #include <fog_fragment>
-        // 176m 외곽 언덕 거리·고도 기반 은은한 대기 원근 안개 (낮·노을·밤 모두 탁해지지 않는 절제된 깊이감)
+        // 176m 외곽 언덕 거리·고도 기반 3단 대기 원근 연무 (기슭 골짜기 안개 · 중턱 설선 명료도 · 상부 능선 하늘 동화)
         float outerDist = length(vTerrainWorldPos.xz);
         float outerT = smoothstep(166.0, 344.0, outerDist);
         if (outerT > 0.001) {
-          float valleyMist = smoothstep(28.0, 2.0, vTerrainWorldPos.y);
-          float atmoStrength = clamp(outerT * mix(0.46, 0.30, uNight) + valleyMist * outerT * mix(0.16, 0.10, uNight), 0.0, 0.56);
-          gl_FragColor.rgb = mix(gl_FragColor.rgb, uAtmoColor, atmoStrength);
+          float valleyMist = smoothstep(22.0, 2.0, vTerrainWorldPos.y) * smoothstep(166.0, 224.0, outerDist);
+          float crestVeil = smoothstep(40.0, 72.0, vTerrainWorldPos.y) * smoothstep(245.0, 348.0, outerDist);
+          float midAtmo = outerT * mix(0.14, 0.11, uNight);
+          float valleyAtmo = valleyMist * mix(0.18, 0.12, uNight);
+          float crestAtmo = crestVeil * mix(0.22, 0.16, uNight);
+          vec3 layeredAtmoColor = mix(uAtmoColor, uAtmoHighColor, clamp(crestVeil * 0.88, 0.0, 1.0));
+          float atmoStrength = clamp(midAtmo + valleyAtmo + crestAtmo, 0.0, 0.36);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, layeredAtmoColor, atmoStrength);
         }
         `,
       );
@@ -1548,11 +1629,17 @@ mat3 twNormalMat3(mat3 m) {
   const brookWarmTopIdx = new Int32Array(BROOK_MAX_WARM_LIGHTS);
   const brookWarmTopDist2 = new Float64Array(BROOK_MAX_WARM_LIGHTS);
   const atmoDayColor = new Color(0xcbe6f2);
-  const atmoSunsetColor = new Color(0xe3a586);
+  const atmoSunsetColor = new Color(0xdf9f90);
   const atmoNightColor = new Color(0x162540);
   const atmoRainColor = new Color(0x8fa6ba);
   const atmoSnowDayColor = new Color(0xdceaf5);
   const atmoSnowNightColor = new Color(0x1d314f);
+  const atmoHighDayColor = new Color(0xd8eef9);
+  const atmoHighSunsetColor = new Color(0xebb09e);
+  const atmoHighNightColor = new Color(0x1f3559);
+  const atmoHighRainColor = new Color(0x9fb4c6);
+  const atmoHighSnowDayColor = new Color(0xe3eff8);
+  const atmoHighSnowNightColor = new Color(0x284066);
   const brookMat = new ShaderMaterial({
     glslVersion: GLSL3,
     transparent: true,
@@ -1657,34 +1744,38 @@ mat3 twNormalMat3(mat3 m) {
       { ox: 0.15, oy: 1.38, oz: -0.1, sx: 2.4, sy: 1.48, sz: 2.2 },
     ],
   ];
-  // 바람 방향 (+X, +0.32Z) 정규화
+  // 바람 방향 (+X, +0.32Z) 정규화 — 외곽 언덕 능선(최대 ~72.6m, r=176..348m) 위로 고도·반경 상향 분리
   const CLOUD_WIND_LEN = Math.hypot(1.0, 0.32);
   const CLOUD_WIND_X = 1.0 / CLOUD_WIND_LEN;
   const CLOUD_WIND_Z = 0.32 / CLOUD_WIND_LEN;
   const CLOUD_PERP_X = -CLOUD_WIND_Z;
   const CLOUD_PERP_Z = CLOUD_WIND_X;
-  const CLOUD_DRIFT_HALF = 290;
+  const CLOUD_DRIFT_HALF = 470;
   const CLOUD_DRIFT_SPAN = CLOUD_DRIFT_HALF * 2;
 
   const driftingClouds: readonly DriftingCloudSpec[] = [
-    { startAlong: -258, cross: -176, altY: 36.0, speed: 1.45, scale: 1.85, puffs: CLOUD_PUFF_SHAPES[0]! },
-    { startAlong: -188, cross: -86, altY: 40.5, speed: 1.82, scale: 2.02, puffs: CLOUD_PUFF_SHAPES[3]! },
-    { startAlong: -102, cross: -192, altY: 44.0, speed: 1.28, scale: 1.75, puffs: CLOUD_PUFF_SHAPES[1]! },
-    { startAlong: -24, cross: -112, altY: 35.2, speed: 1.95, scale: 1.65, puffs: CLOUD_PUFF_SHAPES[2]! },
-    { startAlong: 82, cross: -168, altY: 42.5, speed: 1.56, scale: 1.98, puffs: CLOUD_PUFF_SHAPES[0]! },
-    { startAlong: 186, cross: -78, altY: 47.0, speed: 1.20, scale: 2.15, puffs: CLOUD_PUFF_SHAPES[3]! },
-    { startAlong: -232, cross: 14, altY: 38.0, speed: 1.68, scale: 1.78, puffs: CLOUD_PUFF_SHAPES[1]! },
-    { startAlong: -124, cross: 64, altY: 34.4, speed: 2.10, scale: 1.62, puffs: CLOUD_PUFF_SHAPES[2]! },
-    { startAlong: 34, cross: 28, altY: 49.2, speed: 1.15, scale: 2.08, puffs: CLOUD_PUFF_SHAPES[3]! },
-    { startAlong: 152, cross: 52, altY: 37.2, speed: 1.74, scale: 1.82, puffs: CLOUD_PUFF_SHAPES[0]! },
-    { startAlong: -206, cross: 154, altY: 43.5, speed: 1.38, scale: 1.92, puffs: CLOUD_PUFF_SHAPES[1]! },
-    { startAlong: -78, cross: 184, altY: 41.0, speed: 1.62, scale: 1.88, puffs: CLOUD_PUFF_SHAPES[0]! },
-    { startAlong: 54, cross: 142, altY: 36.8, speed: 1.88, scale: 1.68, puffs: CLOUD_PUFF_SHAPES[2]! },
-    { startAlong: 168, cross: 174, altY: 45.8, speed: 1.32, scale: 2.05, puffs: CLOUD_PUFF_SHAPES[3]! },
-    { startAlong: 254, cross: -16, altY: 39.0, speed: 1.52, scale: 1.74, puffs: CLOUD_PUFF_SHAPES[1]! },
-    { startAlong: -16, cross: -28, altY: 46.5, speed: 1.40, scale: 1.88, puffs: CLOUD_PUFF_SHAPES[0]! },
-    { startAlong: -158, cross: -146, altY: 44.5, speed: 1.55, scale: 1.80, puffs: CLOUD_PUFF_SHAPES[1]! },
-    { startAlong: 122, cross: -124, altY: 38.8, speed: 1.72, scale: 1.76, puffs: CLOUD_PUFF_SHAPES[2]! },
+    // +Z 원경 하늘대 (별빛 비행 기본 시야 능선 위 상공)
+    { startAlong: 245, cross: 355, altY: 104.0, speed: 1.72, scale: 3.18, puffs: CLOUD_PUFF_SHAPES[3]! },
+    { startAlong: 58, cross: 410, altY: 98.5, speed: 2.02, scale: 2.86, puffs: CLOUD_PUFF_SHAPES[0]! },
+    { startAlong: -120, cross: 432, altY: 95.5, speed: 1.58, scale: 3.04, puffs: CLOUD_PUFF_SHAPES[1]! },
+    { startAlong: -315, cross: 382, altY: 102.0, speed: 1.88, scale: 2.74, puffs: CLOUD_PUFF_SHAPES[2]! },
+    { startAlong: 415, cross: 392, altY: 106.5, speed: 1.48, scale: 2.95, puffs: CLOUD_PUFF_SHAPES[0]! },
+    // -Z 원경 하늘대
+    { startAlong: -260, cross: -365, altY: 101.0, speed: 1.66, scale: 3.08, puffs: CLOUD_PUFF_SHAPES[0]! },
+    { startAlong: -75, cross: -415, altY: 97.0, speed: 1.92, scale: 2.90, puffs: CLOUD_PUFF_SHAPES[3]! },
+    { startAlong: 115, cross: -428, altY: 105.0, speed: 1.50, scale: 2.82, puffs: CLOUD_PUFF_SHAPES[1]! },
+    { startAlong: 310, cross: -378, altY: 99.5, speed: 1.80, scale: 2.70, puffs: CLOUD_PUFF_SHAPES[2]! },
+    // +X / -X 측면 원경 하늘대
+    { startAlong: 365, cross: -195, altY: 103.0, speed: 1.54, scale: 3.12, puffs: CLOUD_PUFF_SHAPES[3]! },
+    { startAlong: 425, cross: -20, altY: 98.0, speed: 1.76, scale: 2.88, puffs: CLOUD_PUFF_SHAPES[1]! },
+    { startAlong: 380, cross: 185, altY: 104.5, speed: 1.62, scale: 2.98, puffs: CLOUD_PUFF_SHAPES[0]! },
+    { startAlong: -375, cross: -185, altY: 100.5, speed: 1.68, scale: 2.92, puffs: CLOUD_PUFF_SHAPES[1]! },
+    { startAlong: -430, cross: 24, altY: 96.5, speed: 1.96, scale: 2.78, puffs: CLOUD_PUFF_SHAPES[2]! },
+    { startAlong: -360, cross: 205, altY: 107.0, speed: 1.44, scale: 3.22, puffs: CLOUD_PUFF_SHAPES[3]! },
+    // 천정 고고도 구름층 (내부 상공 통과 시에도 지형 시야선 위로 완전 분리)
+    { startAlong: -145, cross: -165, altY: 112.0, speed: 1.42, scale: 2.68, puffs: CLOUD_PUFF_SHAPES[0]! },
+    { startAlong: 135, cross: -135, altY: 116.0, speed: 1.35, scale: 2.84, puffs: CLOUD_PUFF_SHAPES[1]! },
+    { startAlong: -40, cross: 155, altY: 114.5, speed: 1.52, scale: 2.60, puffs: CLOUD_PUFF_SHAPES[2]! },
   ];
   const totalCloudPuffs = driftingClouds.reduce((sum, c) => sum + c.puffs.length, 0);
   const cloudInst = new InstancedMesh(unitGeos.sphere, matCloud, totalCloudPuffs);
@@ -4635,8 +4726,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     height: number,
     rotY: number,
     rotX = 0,
+    geo: BufferGeometry = signPlaqueGeo,
   ): Mesh {
-    const m = new Mesh(signPlaqueGeo, mat);
+    const m = new Mesh(geo, mat);
     m.position.set(x, y, z);
     m.rotation.set(rotX, rotY, 0, "YXZ");
     m.scale.set(width, height, 1);
@@ -7634,21 +7726,32 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
     }
 
-    // 성문 중앙 현판 & 좌/우 문장 배너 캔버스 텍스처 부착 (빈 판자/단색 천 제거, path/cwd 절대 미포함)
+    // 성문 중앙 현판 & 좌/우 문장 배너 캔버스 텍스처 부착 (단면 컬링 + 양면 정방향 부착으로 뒷면 미러링 차단, path/cwd 절대 미포함)
     if (gpy >= 0.05) {
       const gatePlaqueMat = createOwnedSignMaterial(
         createGatePlaqueTexture(v.label, toneHex, v.overallTier),
-        true,
+        false,
       );
       const gateBannerMat = createOwnedSignMaterial(
         createGateBannerTexture(v.label, toneHex, theme, v.emblem ?? "star"),
-        true,
+        false,
       );
 
       if (hasCustomGate && isStoneWall) {
-        // village-gate-stone.glb 상인방 정면(z=+0.27) + 좌우 기둥 배너(x=±2.22, y=1.82)
+        // village-gate-stone.glb 상인방 정면(z=+0.27) & 뒷면(z=-0.53) 정방향 양면 현판 + 좌우 기둥 배너(x=±2.22, y=1.82)
         const plaquePos = toGateWorld(gx, gpy, gz, 0, 2.74, 0.27);
-        mountTexturedPlaque(parent, gatePlaqueMat, plaquePos.x, plaquePos.y, plaquePos.z, 1.38, 0.42, gateFaceYaw);
+        mountTexturedPlaque(
+          parent,
+          gatePlaqueMat,
+          plaquePos.x,
+          plaquePos.y,
+          plaquePos.z,
+          1.38,
+          0.42,
+          gateFaceYaw,
+          0,
+          stoneGatePlaqueGeo,
+        );
         for (const side of [-1, 1]) {
           const bFront = toGateWorld(gx, gpy, gz, side * 2.22, 1.82, 0.005);
           mountTexturedPlaque(parent, gateBannerMat, bFront.x, bFront.y, bFront.z, 0.38, 1.18, gateFaceYaw);
@@ -7656,16 +7759,49 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           mountTexturedPlaque(parent, gateBannerMat, bBack.x, bBack.y, bBack.z, 0.38, 1.18, gateFaceYaw + Math.PI);
         }
       } else if (hasCustomGate && !isStoneWall) {
-        // village-gate-wood.glb CenterPlaque 정면(z=+0.205, y=2.52) + 좌우 목재 문주 배너(x=±1.70, y=1.75)
+        // village-gate-wood.glb CenterPlaque 정면(z=+0.205) & 뒷면(z=+0.086) 정방향 양면 현판 + 좌우 목재 문주 양면 배너
         const plaquePos = toGateWorld(gx, gpy, gz, 0, 2.52, 0.205);
-        mountTexturedPlaque(parent, gatePlaqueMat, plaquePos.x, plaquePos.y, plaquePos.z, 0.72, 0.28, gateFaceYaw);
+        mountTexturedPlaque(
+          parent,
+          gatePlaqueMat,
+          plaquePos.x,
+          plaquePos.y,
+          plaquePos.z,
+          0.72,
+          0.28,
+          gateFaceYaw,
+          0,
+          woodGatePlaqueGeo,
+        );
         for (const side of [-1, 1]) {
           const bFront = toGateWorld(gx, gpy, gz, side * 1.70, 1.75, 0.11);
-          mountTexturedPlaque(parent, gateBannerMat, bFront.x, bFront.y, bFront.z, 0.28, 0.84, gateFaceYaw);
+          mountTexturedPlaque(
+            parent,
+            gateBannerMat,
+            bFront.x,
+            bFront.y,
+            bFront.z,
+            0.28,
+            0.84,
+            gateFaceYaw,
+            0,
+            woodGateBannerGeo,
+          );
         }
       } else if (isStoneWall) {
         const plaquePos = toGateWorld(gx, gpy, gz, 0, 2.26, 0.21);
-        mountTexturedPlaque(parent, gatePlaqueMat, plaquePos.x, plaquePos.y, plaquePos.z, 1.32, 0.38, gateFaceYaw);
+        mountTexturedPlaque(
+          parent,
+          gatePlaqueMat,
+          plaquePos.x,
+          plaquePos.y,
+          plaquePos.z,
+          1.32,
+          0.38,
+          gateFaceYaw,
+          0,
+          fallbackStoneGatePlaqueGeo,
+        );
       }
     }
 
@@ -10038,18 +10174,18 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         }
       }
 
-      // 176m 외곽 언덕: 단조로운 민트색 단색 대신 햇살 능선·초원 사면·그늘 골짜기 톤 변주
+      // 176m 외곽 언덕: 기슭 그늘·중턱 초원 사면·상부 햇살 능선으로 전체 고도(0..72m)를 3단 변주
       const rDist = Math.hypot(vx, vz);
       if (rDist > WORLD_PLAY_RADIUS - 4) {
-        const hillT = smoothstep(WORLD_PLAY_RADIUS - 4, 295, rDist);
+        const hillT = smoothstep(WORLD_PLAY_RADIUS - 4, 305, rDist);
         const slopeWave = Math.sin(vx * 0.026 + Math.cos(vz * 0.024) * 1.6) * 0.5 + 0.5;
-        const crestFactor = smoothstep(3.5, 28.0, vy);
-        const hollowFactor = 1 - smoothstep(1.2, 14.0, vy);
-        tmpCol.lerp(cHillSlope, hillT * 0.48);
-        tmpCol.lerp(cHillCrest, hillT * crestFactor * (0.28 + slopeWave * 0.24));
-        tmpCol.lerp(cHillHollow, hillT * hollowFactor * 0.28);
-        const farMistT = smoothstep(230, 345, rDist);
-        tmpCol.lerp(cHillMist, farMistT * 0.36);
+        const crestFactor = smoothstep(10.0, 58.0, vy);
+        const hollowFactor = 1 - smoothstep(1.2, 18.0, vy);
+        tmpCol.lerp(cHillSlope, hillT * 0.50);
+        tmpCol.lerp(cHillCrest, hillT * crestFactor * (0.30 + slopeWave * 0.24));
+        tmpCol.lerp(cHillHollow, hillT * hollowFactor * 0.34);
+        const farMistT = smoothstep(245, 355, rDist);
+        tmpCol.lerp(cHillMist, farMistT * 0.28);
       }
 
       terrainColorAttr.setXYZ(i, tmpCol.r, tmpCol.g, tmpCol.b);
@@ -12240,17 +12376,28 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       terrainMat.metalness = 0.02 + rainStrength * 0.07;
       // 176m 외곽 언덕·원경 수목 대기 원근 안개 색상을 낮·노을·밤·비·눈 시간대와 은은하게 동기화
       const sunsetWeight = Math.max(0, 1 - Math.abs(nightFactor - 0.38) * 2.6);
+      meadowSunsetUniform.value = sunsetWeight;
+      const deepNightWeight = smoothstep(0.32, 0.94, nightFactor);
       meadowAtmoColorUniform.value
         .copy(atmoDayColor)
         .lerp(atmoSunsetColor, sunsetWeight * 0.72)
-        .lerp(atmoNightColor, smoothstep(0.32, 0.94, nightFactor));
+        .lerp(atmoNightColor, deepNightWeight);
+      meadowAtmoHighColorUniform.value
+        .copy(atmoHighDayColor)
+        .lerp(atmoHighSunsetColor, sunsetWeight * 0.76)
+        .lerp(atmoHighNightColor, deepNightWeight);
       if (rainStrength > 0.004) {
         meadowAtmoColorUniform.value.lerp(atmoRainColor, rainStrength * 0.48 * (1 - nightFactor * 0.65));
+        meadowAtmoHighColorUniform.value.lerp(atmoHighRainColor, rainStrength * 0.48 * (1 - nightFactor * 0.65));
       }
       if (snowStrength > 0.004) {
         meadowAtmoColorUniform.value.lerp(
           nightFactor > 0.5 ? atmoSnowNightColor : atmoSnowDayColor,
           snowStrength * 0.38,
+        );
+        meadowAtmoHighColorUniform.value.lerp(
+          nightFactor > 0.5 ? atmoHighSnowNightColor : atmoHighSnowDayColor,
+          snowStrength * 0.44,
         );
       }
       horizonCanopyMat.color
@@ -12261,10 +12408,18 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       horizonTrunkMat.color.copy(horizonTrunkDayTint).lerp(horizonTrunkNightTint, nightFactor * 0.78);
       matSmoke.color.copy(smokeDayTint).lerp(smokeNightTint, nightFactor * 0.78);
       matSmoke.opacity = 0.62 - nightFactor * 0.14;
-      // 밤하늘 뭉게구름이 어두운 회색 덩어리로 보이지 않도록 은은한 달빛 실버-남색 림 보정
-      matCloud.color.copy(cloudDayTint).lerp(cloudNightTint, nightFactor * 0.72);
-      matCloud.emissive.copy(cloudNightEmissive);
-      matCloud.emissiveIntensity = nightFactor * 0.42;
+      // 낮·노을·밤 하늘 톤에 맞춘 고고도 뭉게구름 색감 (노을 회색화 방지 · 밤 달빛 실버-남색 림 유지)
+      const cloudNightBlend = smoothstep(0.35, 0.95, nightFactor);
+      const cloudDayWeight = Math.max(0, 1 - sunsetWeight * 0.85 - cloudNightBlend);
+      matCloud.color
+        .copy(cloudDayTint)
+        .lerp(cloudSunsetTint, sunsetWeight * 0.72)
+        .lerp(cloudNightTint, cloudNightBlend * 0.74);
+      matCloud.emissive
+        .copy(cloudDayEmissive)
+        .lerp(cloudSunsetEmissive, sunsetWeight)
+        .lerp(cloudNightEmissive, smoothstep(0.32, 0.85, nightFactor));
+      matCloud.emissiveIntensity = cloudDayWeight * 0.12 + sunsetWeight * 0.24 + smoothstep(0.30, 0.92, nightFactor) * 0.42;
       // 중앙 광장 「별빛 연못」 수면 카우스틱 · 야간 반사 · 우천 빗방울 파문 갱신
       pondWaterMat.uniforms["uTime"]!.value = elapsed;
       pondWaterMat.uniforms["uNight"]!.value = nightFactor;
@@ -13050,7 +13205,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       matWindow.emissiveIntensity = 0.12 + nightFactor * 1.45;
       matLanternGlass.emissiveIntensity = 0.18 + nightFactor * 1.85;
 
-      // 바람 방향(+X, +0.32Z)으로 각자 다른 속도로 유유히 흘러가는 15개 비대칭 지브리 뭉게구름 (0-GC, 1 draw call)
+      // 바람 방향(+X, +0.32Z)으로 각자 다른 속도로 외곽 능선 상공을 유유히 흘러가는 18개 비대칭 지브리 뭉게구름 (0-GC, 1 draw call)
       animQuat.identity();
       let cloudPuffIdx = 0;
       for (let ci = 0; ci < driftingClouds.length; ci += 1) {
@@ -13058,14 +13213,17 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         const rawAlong = cl.startAlong + elapsed * cl.speed;
         const wrapped = ((((rawAlong + CLOUD_DRIFT_HALF) % CLOUD_DRIFT_SPAN) + CLOUD_DRIFT_SPAN) % CLOUD_DRIFT_SPAN) - CLOUD_DRIFT_HALF;
         const edgeMargin = CLOUD_DRIFT_HALF - Math.abs(wrapped);
-        const edgeFade = smoothstep(0, 18, edgeMargin);
+        const edgeFade = smoothstep(0, 46, edgeMargin);
         const cx = wrapped * CLOUD_WIND_X + cl.cross * CLOUD_PERP_X;
         const cz = wrapped * CLOUD_WIND_Z + cl.cross * CLOUD_PERP_Z;
-        const bobY = Math.sin(elapsed * 0.25 + ci * 1.3) * 0.28;
+        const horizDist = Math.hypot(cx, cz);
+        const innerLift = (1 - smoothstep(210, 360, horizDist)) * 12.0;
+        const bobY = Math.sin(elapsed * 0.25 + ci * 1.3) * 0.32;
+        const cloudY = cl.altY + innerLift + bobY;
         const effScale = cl.scale * Math.max(0.01, edgeFade);
         for (let pi = 0; pi < cl.puffs.length; pi += 1) {
           const pf = cl.puffs[pi]!;
-          animPos.set(cx + pf.ox * effScale, cl.altY + bobY + pf.oy * effScale, cz + pf.oz * effScale);
+          animPos.set(cx + pf.ox * effScale, cloudY + pf.oy * effScale, cz + pf.oz * effScale);
           animScale.set(pf.sx * effScale, pf.sy * effScale, pf.sz * effScale);
           animMat.compose(animPos, animQuat, animScale);
           cloudInst.setMatrixAt(cloudPuffIdx, animMat);
@@ -13305,6 +13463,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       upgradeRingGeo.dispose();
       upgradeRingMat.dispose();
       signPlaqueGeo.dispose();
+      stoneGatePlaqueGeo.dispose();
+      woodGatePlaqueGeo.dispose();
+      fallbackStoneGatePlaqueGeo.dispose();
+      woodGateBannerGeo.dispose();
       districtHitGeo.dispose();
       hoverAuraGeo.dispose();
       highlightGeo.dispose();

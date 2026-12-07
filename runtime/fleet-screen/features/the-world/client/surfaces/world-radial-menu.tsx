@@ -131,13 +131,6 @@ export function WorldRadialMenu({
           label: t("theWorld.radial.profile"),
           run: () => openActorPanel(actor.id, "info"),
         },
-        {
-          id: "settings",
-          icon: "settings",
-          iconTone: "indigo",
-          label: t("theWorld.radial.settings"),
-          run: () => openActorPanel(actor.id, "settings"),
-        },
         ...(actor.commodoreId
           ? [
               {

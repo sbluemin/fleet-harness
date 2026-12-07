@@ -249,14 +249,16 @@
 }
 
 .the-world-approval-drawer .the-world-approval-diff-wrap,
-.the-world-quest-board .the-world-approval-diff-wrap {
+.the-world-quest-board .the-world-approval-diff-wrap,
+.the-world-standup-dock .the-world-approval-diff-wrap {
   max-height: none;
   overflow-y: visible;
 }
 
 .the-world-approval-card .approval-diff,
 .the-world-approval-drawer .approval-diff,
-.the-world-quest-board .approval-diff {
+.the-world-quest-board .approval-diff,
+.the-world-standup-dock .approval-diff {
   border-radius: inherit;
   box-shadow: none;
   font-size: var(--t-xs);
@@ -266,7 +268,8 @@
 
 .the-world-approval-card .approval-diff-line,
 .the-world-approval-drawer .approval-diff-line,
-.the-world-quest-board .approval-diff-line {
+.the-world-quest-board .approval-diff-line,
+.the-world-standup-dock .approval-diff-line {
   display: grid;
   grid-template-columns: 44px 1fr;
   gap: 8px;
@@ -277,29 +280,34 @@
 .the-world-approval-card .approval-diff-line:not(.is-after),
 .the-world-approval-drawer .approval-diff-line:not(.is-after),
 .the-world-quest-board .approval-diff-line:not(.is-after),
+.the-world-standup-dock .approval-diff-line:not(.is-after),
 .the-world-approval-card .approval-diff-line.is-before,
 .the-world-approval-drawer .approval-diff-line.is-before,
-.the-world-quest-board .approval-diff-line.is-before {
+.the-world-quest-board .approval-diff-line.is-before,
+.the-world-standup-dock .approval-diff-line.is-before {
   background: color-mix(in oklch, var(--world-ink-crimson, var(--coral)) 6%, transparent);
   border-left-color: color-mix(in oklch, var(--world-ink-crimson, var(--coral)) 62%, transparent);
 }
 
 .the-world-approval-card .approval-diff-line.is-after,
 .the-world-approval-drawer .approval-diff-line.is-after,
-.the-world-quest-board .approval-diff-line.is-after {
+.the-world-quest-board .approval-diff-line.is-after,
+.the-world-standup-dock .approval-diff-line.is-after {
   background: color-mix(in oklch, var(--world-ink-moss, var(--positive)) 7%, transparent);
   border-left-color: color-mix(in oklch, var(--world-ink-moss, var(--positive)) 68%, transparent);
 }
 
 .the-world-approval-card .approval-diff-line + .approval-diff-line,
 .the-world-approval-drawer .approval-diff-line + .approval-diff-line,
-.the-world-quest-board .approval-diff-line + .approval-diff-line {
+.the-world-quest-board .approval-diff-line + .approval-diff-line,
+.the-world-standup-dock .approval-diff-line + .approval-diff-line {
   border-top: 1px solid var(--world-read-border-subtle, var(--world-hud-border, var(--surface-rim)));
 }
 
 .the-world-approval-card .approval-diff-tag,
 .the-world-approval-drawer .approval-diff-tag,
-.the-world-quest-board .approval-diff-tag {
+.the-world-quest-board .approval-diff-tag,
+.the-world-standup-dock .approval-diff-tag {
   font-size: var(--t-2xs);
   font-weight: var(--weight-bold);
   color: var(--world-hud-ink-muted, var(--text-secondary));
@@ -309,21 +317,25 @@
 .the-world-approval-card .approval-diff-line:not(.is-after) .approval-diff-tag,
 .the-world-approval-drawer .approval-diff-line:not(.is-after) .approval-diff-tag,
 .the-world-quest-board .approval-diff-line:not(.is-after) .approval-diff-tag,
+.the-world-standup-dock .approval-diff-line:not(.is-after) .approval-diff-tag,
 .the-world-approval-card .approval-diff-line.is-before .approval-diff-tag,
 .the-world-approval-drawer .approval-diff-line.is-before .approval-diff-tag,
-.the-world-quest-board .approval-diff-line.is-before .approval-diff-tag {
+.the-world-quest-board .approval-diff-line.is-before .approval-diff-tag,
+.the-world-standup-dock .approval-diff-line.is-before .approval-diff-tag {
   color: color-mix(in oklch, var(--world-ink-crimson, var(--coral)) 72%, var(--world-hud-ink-strong, var(--text-primary)));
 }
 
 .the-world-approval-card .approval-diff-line.is-after .approval-diff-tag,
 .the-world-approval-drawer .approval-diff-line.is-after .approval-diff-tag,
-.the-world-quest-board .approval-diff-line.is-after .approval-diff-tag {
+.the-world-quest-board .approval-diff-line.is-after .approval-diff-tag,
+.the-world-standup-dock .approval-diff-line.is-after .approval-diff-tag {
   color: color-mix(in oklch, var(--world-ink-moss, var(--positive)) 68%, var(--world-hud-ink-strong, var(--text-primary)));
 }
 
 .the-world-approval-card .approval-diff-body,
 .the-world-approval-drawer .approval-diff-body,
-.the-world-quest-board .approval-diff-body {
+.the-world-quest-board .approval-diff-body,
+.the-world-standup-dock .approval-diff-body {
   color: var(--world-hud-ink, var(--text-primary));
   overflow-wrap: anywhere;
   line-height: 1.6;
@@ -331,13 +343,15 @@
 
 .the-world-approval-card .approval-diff-line.is-after .approval-diff-body,
 .the-world-approval-drawer .approval-diff-line.is-after .approval-diff-body,
-.the-world-quest-board .approval-diff-line.is-after .approval-diff-body {
+.the-world-quest-board .approval-diff-line.is-after .approval-diff-body,
+.the-world-standup-dock .approval-diff-line.is-after .approval-diff-body {
   color: var(--world-hud-ink-strong, var(--text-primary));
 }
 
 .the-world-approval-card .approval-none,
 .the-world-approval-drawer .approval-none,
-.the-world-quest-board .approval-none {
+.the-world-quest-board .approval-none,
+.the-world-standup-dock .approval-none {
   color: var(--world-hud-ink-muted, var(--text-secondary));
   font-style: italic;
 }
@@ -345,7 +359,8 @@
 /* 단어별 둥근 박스를 제거해 연속 문단 줄 리듬을 살리고, 낮·노을·밤 전 시간대 WCAG AA 대비를 보장한다. */
 .the-world-approval-card .approval-diff del,
 .the-world-approval-drawer .approval-diff del,
-.the-world-quest-board .approval-diff del {
+.the-world-quest-board .approval-diff del,
+.the-world-standup-dock .approval-diff del {
   padding: 0;
   border-radius: 0;
   background: transparent;
@@ -357,7 +372,8 @@
 
 .the-world-approval-card .approval-diff ins,
 .the-world-approval-drawer .approval-diff ins,
-.the-world-quest-board .approval-diff ins {
+.the-world-quest-board .approval-diff ins,
+.the-world-standup-dock .approval-diff ins {
   padding: 0;
   border-radius: 0;
   background: transparent;
@@ -373,7 +389,8 @@
 /* LifeRing 2D 위젯 스카이 페이즈 가독성 보강 */
 .the-world-approval-card .approval-life,
 .the-world-approval-drawer .approval-life,
-.the-world-quest-board .approval-life {
+.the-world-quest-board .approval-life,
+.the-world-standup-dock .approval-life {
   --p: 1;
   position: relative;
   width: 15px;
@@ -384,7 +401,8 @@
 
 .the-world-approval-card .approval-life svg,
 .the-world-approval-drawer .approval-life svg,
-.the-world-quest-board .approval-life svg {
+.the-world-quest-board .approval-life svg,
+.the-world-standup-dock .approval-life svg {
   width: 15px;
   height: 15px;
   transform: rotate(-90deg);
@@ -393,13 +411,15 @@
 
 .the-world-approval-card .approval-life .track,
 .the-world-approval-drawer .approval-life .track,
-.the-world-quest-board .approval-life .track {
+.the-world-quest-board .approval-life .track,
+.the-world-standup-dock .approval-life .track {
   stroke: var(--world-hud-border, var(--surface-rim));
 }
 
 .the-world-approval-card .approval-life .arc,
 .the-world-approval-drawer .approval-life .arc,
-.the-world-quest-board .approval-life .arc {
+.the-world-quest-board .approval-life .arc,
+.the-world-standup-dock .approval-life .arc {
   stroke: var(--world-hud-attention-ink, var(--mongle-amber));
   stroke-dasharray: 37.7;
   stroke-dashoffset: calc(37.7 * (1 - var(--p)));
@@ -407,7 +427,8 @@
 
 .the-world-approval-card .approval-life.is-low .arc,
 .the-world-approval-drawer .approval-life.is-low .arc,
-.the-world-quest-board .approval-life.is-low .arc {
+.the-world-quest-board .approval-life.is-low .arc,
+.the-world-standup-dock .approval-life.is-low .arc {
   stroke: var(--coral);
 }
 
@@ -657,7 +678,8 @@
   padding: 9px 11px;
   border-radius: var(--radius-md);
   border: 1px solid var(--world-read-border-subtle, var(--world-hud-border, var(--surface-rim)));
-  background: var(--world-read-glass-sub, var(--world-read-card, var(--surface-glass)));
+  background: var(--world-glass-well, var(--world-read-glass-sub, var(--surface-glass)));
+  box-shadow: var(--world-glass-well-shadow, none);
 }
 
 .the-world-qb-filter-row {
@@ -692,7 +714,8 @@
   padding: 3px 9px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--world-read-border-subtle, var(--world-hud-border, var(--surface-rim)));
-  background: var(--world-read-chip, var(--surface-glass));
+  background: var(--world-glass-chip, var(--world-read-chip, var(--surface-glass)));
+  box-shadow: var(--world-glass-chip-shadow, none);
   color: var(--world-hud-ink, var(--text-primary));
   font-size: var(--t-xs);
   font-weight: var(--weight-medium);
@@ -703,7 +726,7 @@
 }
 
 .the-world-qb-filter-chip:hover {
-  background: var(--world-read-chip-hover, var(--world-hud-glass-hover, var(--surface-glass)));
+  background: var(--world-glass-chip-hover, var(--world-read-chip-hover, var(--surface-glass)));
   border-color: var(--world-read-border, var(--world-hud-border, var(--surface-rim)));
   color: var(--world-hud-ink-strong, var(--text-primary));
 }
@@ -715,8 +738,9 @@
 }
 
 .the-world-qb-filter-chip.is-active {
-  border-color: color-mix(in oklch, var(--world-ink-amber, var(--mongle-amber)) 62%, var(--world-read-border, var(--surface-rim)));
-  background: color-mix(in oklch, var(--world-ink-amber, var(--mongle-amber)) 16%, var(--world-read-card, var(--surface-glass)));
+  border-color: var(--world-glass-chip-active-border, color-mix(in oklch, var(--mongle-amber) 48%, var(--world-read-border, var(--surface-rim))));
+  background: var(--world-glass-chip-active-bg, color-mix(in oklch, var(--mongle-amber) 14%, var(--world-read-card, var(--surface-glass))));
+  box-shadow: var(--world-glass-chip-shadow, none);
   color: var(--world-hud-ink-strong, var(--text-primary));
   font-weight: var(--weight-bold);
 }
@@ -733,8 +757,8 @@
   height: 17px;
   padding: 0 5px;
   border-radius: var(--radius-pill);
-  background: var(--world-read-chip, var(--surface-glass));
-  color: var(--world-hud-ink, var(--text-primary));
+  background: color-mix(in oklch, var(--world-glass-pill-meta, var(--surface-glass)) 62%, transparent);
+  color: var(--world-hud-ink-muted, var(--text-secondary));
   font-family: var(--font-code);
   font-size: var(--t-2xs);
   font-weight: var(--weight-bold);
@@ -742,18 +766,33 @@
 }
 
 .the-world-qb-filter-chip.is-active .the-world-qb-filter-count {
-  background: color-mix(in oklch, var(--world-ink-amber, var(--mongle-amber)) 24%, var(--world-read-card, transparent));
-  color: var(--world-hud-ink-strong, var(--text-primary));
+  background: color-mix(in oklch, var(--mongle-amber) 16%, transparent);
+  color: var(--world-ink-amber, var(--world-hud-ink-strong, var(--text-primary)));
 }
 
-.the-world-qb-approval-item {
+.the-world-qb-approval-item,
+.the-world-standup-approval-item {
   display: flex;
   flex-direction: column;
   gap: 9px;
-  padding: 12px 13px;
+  padding: 11px 12px;
   border-radius: var(--radius-md);
   border: 1px solid color-mix(in oklch, var(--world-ink-amber, var(--mongle-amber)) 40%, var(--world-read-border-subtle, var(--surface-rim)));
   background: var(--world-read-card, var(--surface-glass));
   box-shadow: inset 0 1px 0 var(--world-read-highlight, var(--hairline));
   color: var(--world-hud-ink, var(--text-primary));
+}
+
+.the-world-standup-approvals-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.the-world-standup-unassigned-heading {
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  color: var(--world-hud-ink-muted, var(--text-secondary));
+  padding: 0 2px;
 }

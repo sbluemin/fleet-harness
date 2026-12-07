@@ -61,7 +61,10 @@ function describeComputerTool(
 
 export interface WorldApprovalItemProps {
   readonly approval: WorldQuestApprovalSummary;
-  readonly deps: TheWorldClientDeps;
+  readonly deps: Pick<
+    TheWorldClientDeps,
+    "commodore" | "answerApproval" | "renderApprovalDiff" | "renderApprovalLifeRing"
+  >;
   readonly now: number;
   readonly headerExtra?: ReactNode;
   readonly onFocusActor?: ((actorId: string) => void) | undefined;

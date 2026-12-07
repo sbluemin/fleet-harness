@@ -33,7 +33,11 @@ import {
   requestWorldTeleport,
   useWorldStore,
 } from "../world-store.js";
+import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
+
+/** 기사 목록이 매우 길 때도 WebGL2 캔버스 수를 상한 내로 유지한다. */
+const GAZETTE_ARTICLE_AVATAR_CAP = 16;
 import { WorldInlineMarkdown } from "./world-inline-markdown.js";
 import type { WorldMailboxItem } from "./world-mailbox.js";
 
@@ -237,6 +241,18 @@ export const WorldGazette = memo(function WorldGazette({
     () => rankVillagesByActivity(snapshot.villages, questData),
     [questData, snapshot.villages],
   );
+
+  const { actorById, actorByCommodoreId } = useMemo(() => {
+    const byId = new Map<string, WorldActorSpec>();
+    const byCommodore = new Map<string, WorldActorSpec>();
+    for (const actor of snapshot.actors) {
+      byId.set(actor.id, actor);
+      if (actor.role === "commodore" && actor.commodoreId) {
+        byCommodore.set(actor.commodoreId, actor);
+      }
+    }
+    return { actorById: byId, actorByCommodoreId: byCommodore };
+  }, [snapshot.actors]);
 
   const rankedByCommodore = useMemo(() => {
     const map = new Map<string, WorldRankedVillageEntry>();
@@ -666,8 +682,16 @@ export const WorldGazette = memo(function WorldGazette({
                     className="the-world-gazette-list"
                     onScroll={updateArticlesScrollHint}
                   >
-                    {articles.map((article) => {
+                    {articles.map((article, articleIndex) => {
                     const iconMeta = ARTICLE_ICON_META[article.kind];
+                    const articleActor =
+                      articleIndex < GAZETTE_ARTICLE_AVATAR_CAP
+                        ? (
+                            (article.actorId ? actorById.get(article.actorId) : undefined)
+                            ?? (article.commodoreId ? actorByCommodoreId.get(article.commodoreId) : undefined)
+                            ?? (article.village?.commodoreId ? actorByCommodoreId.get(article.village.commodoreId) : undefined)
+                          )
+                        : undefined;
                     const canNavigate = Boolean(article.actorId || article.village);
                     const handleActivate = () => {
                       if (article.kind === "mvp" && article.village) {
@@ -706,7 +730,24 @@ export const WorldGazette = memo(function WorldGazette({
                           }
                         }}
                       >
-                        <span className="the-world-gazette-tone-dot" data-tone={article.tone} aria-hidden="true" />
+                        {articleActor ? (
+                          <span className="the-world-gazette-avatar" aria-hidden="true">
+                            <MongleAvatar
+                              base={articleActor.baseId}
+                              tone={articleActor.tone}
+                              role={articleActor.role}
+                              state={articleActor.state}
+                              activity={articleActor.activity}
+                              size={16}
+                              label={articleActor.name}
+                              hideBadge
+                              placement="transcript"
+                              decorative
+                            />
+                          </span>
+                        ) : (
+                          <span className="the-world-gazette-tone-dot" data-tone={article.tone} aria-hidden="true" />
+                        )}
                         <div className="the-world-gazette-row-copy">
                           <div className="the-world-gazette-row-top">
                             <span className="the-world-gazette-row-title">{article.headline}</span>
@@ -848,10 +889,25 @@ export const WorldGazette = memo(function WorldGazette({
                           className={`the-world-gazette-row is-digest-row${statusClass}`}
                           data-tone={actor.tone}
                         >
-                          <span className="the-world-gazette-tone-dot" data-tone={actor.tone} aria-hidden="true" />
+                          <span className="the-world-gazette-avatar" aria-hidden="true">
+                            <MongleAvatar
+                              base={actor.baseId}
+                              tone={actor.tone}
+                              role={actor.role}
+                              state={actor.state}
+                              activity={actor.activity}
+                              size={18}
+                              label={actor.name}
+                              hideBadge
+                              placement="transcript"
+                              decorative
+                            />
+                          </span>
                           <div className="the-world-gazette-row-copy">
                             <div className="the-world-gazette-row-top">
                               <span className="the-world-gazette-row-title">{actor.name}</span>
+                            </div>
+                            <div className="the-world-gazette-row-sub">
                               {village && rank ? (
                                 <span className="the-world-gazette-row-chips">
                                   <span className="the-world-gazette-mini-chip is-activity">
@@ -867,8 +923,8 @@ export const WorldGazette = memo(function WorldGazette({
                                   ) : null}
                                 </span>
                               ) : null}
+                              <span className="the-world-gazette-row-meta">{digestLine}</span>
                             </div>
-                            <span className="the-world-gazette-row-meta">{digestLine}</span>
                           </div>
                           <div className="the-world-gazette-row-actions">
                             {village ? (

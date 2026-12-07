@@ -94,7 +94,7 @@ function ContextRail({ sessions, extras, pinned, control, slot, hidden }: {
   // 떠 있는 카드는 밖을 누르거나 Esc로 닫는다. 포털로 body에 띄운 하위 메뉴·대화상자 클릭과 Esc는 먼저 그쪽이 처리한다.
   const flyoutId = state.flyout;
   React.useEffect(() => {
-    if (flyoutId === null) return;
+    if (!showOverlay || flyoutId === null) return;
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Element | null;
       if (target?.closest("[data-context-rail-keep]")) return;
@@ -118,14 +118,14 @@ function ContextRail({ sessions, extras, pinned, control, slot, hidden }: {
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [flyoutId]);
+  }, [flyoutId, showOverlay]);
 
   React.useEffect(() => {
-    if (state.flyout === null) return;
+    if (!showOverlay || state.flyout === null) return;
     const validSession = showSessions && ordered.some((session) => session.id === state.flyout);
     const validExtra = extras.some((item) => contextRailExtraFlyoutId(item.id) === state.flyout);
     if (!validSession && !validExtra) setContextFlyout(null);
-  }, [ordered, extras, showSessions, state.flyout]);
+  }, [ordered, extras, showSessions, showOverlay, state.flyout]);
 
   const placeFloating = React.useCallback((scrollIntoView: boolean) => {
     const stack = stackRef.current;

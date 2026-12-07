@@ -1,4 +1,7 @@
+import fs from "node:fs";
 import type http from "node:http";
+import os from "node:os";
+import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
@@ -8,6 +11,12 @@ import { DEFAULT_FONTS } from "@fleet-console/protocol/features/settings/shared/
 import { DEFAULT_EXPERIMENT_SETTINGS, resolveExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { COMPANION_APPEARANCE_INVALIDATED_HEADER } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { createTheWorldFeature } from "../features/the-world/host/index.js";
+import {
+  THE_WORLD_CAMPAIGN_DISPATCH_PATH,
+  THE_WORLD_CAMPAIGN_STATUS_PATH,
+  THE_WORLD_CAMPAIGNS_PATH,
+  THE_WORLD_PLAYBOOKS_PATH,
+} from "@fleet-console/protocol/features/the-world/shared/world-campaign-contract";
 import { THE_WORLD_METRICS_PATH } from "@fleet-console/protocol/features/the-world/shared/world-metrics-contract";
 
 const DEFAULT_REMOTE_ACCESS = {
@@ -308,6 +317,134 @@ describe("global settings routes", () => {
     await invalidWorld.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
     expect(invalidWorld.writes[0]?.status).toBe(400);
     worldFeature.dispose();
+  });
+
+  it("enforces explicit confirmation, theater ownership, and reload persistence for The World joint campaigns and playbooks", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-world-campaigns-test-"));
+    try {
+      let enabled = false;
+      let nextBody: unknown = null;
+      const writes: WriteJsonCall[] = [];
+      const createdCalls: Array<{ commodoreId: string; theaterId: string; title: string; note: string }> = [];
+
+      const makeFeature = () => createTheWorldFeature({
+        isEnabled: () => enabled,
+        listCommodoreTheaters: () => [],
+        storageDir: tmpDir,
+        listOwnedTheaterIds: (commodoreId) => (commodoreId === "cmdr-a" ? ["th-shared", "th-a"] : ["th-shared"]),
+        createCampaignObjective: async (input) => {
+          createdCalls.push({
+            commodoreId: input.commodoreId,
+            theaterId: input.theaterId,
+            title: input.title,
+            note: input.note,
+          });
+          return {
+            id: `obj-${createdCalls.length}`,
+            commodoreId: input.commodoreId,
+            theaterId: input.theaterId,
+            title: input.title,
+          };
+        },
+        http: {
+          writeJson: (_res, status, body) => { writes.push({ status, body }); },
+          readJsonBody: async <T,>() => nextBody as T,
+          securityHeaders: () => ({}),
+        },
+        security: {
+          validateHost: () => true,
+          isTerminalAuthorized: () => true,
+          isLockAuthorized: () => true,
+          isWriteAdmitted: () => true,
+          expectedOrigin: () => "http://127.0.0.1",
+        },
+      });
+
+      const feature = makeFeature();
+      const route = (pathname: string) => feature.routes.find((r) => r.path === pathname)!;
+
+      // Feature disabled blocks campaign endpoints.
+      await route(THE_WORLD_CAMPAIGNS_PATH).handler({ req: jsonReq("GET"), res: res(), pathname: THE_WORLD_CAMPAIGNS_PATH });
+      expect(writes.at(-1)).toEqual({ status: 403, body: { error: "the_world_disabled" } });
+
+      enabled = true;
+      // 1. Draft save must persist without creating any objective.
+      nextBody = {
+        title: "릴리스 전 동시 점검",
+        summary: "공유 구역 동기화",
+        sourceKind: "roundtable",
+        sourceId: "tf-1",
+        sourceLabel: "원탁 회의",
+        executionMode: "sequential",
+        slots: [
+          { commodoreId: "cmdr-a", theaterId: "th-shared", theaterLabel: "orbit-gateway", role: "API 검증", objectiveTitle: "게이트웨이 회귀 점검", briefSummary: "계약 확인", stage: 1 },
+          { commodoreId: "cmdr-b", theaterId: "th-shared", theaterLabel: "orbit-gateway", role: "UI 검증", objectiveTitle: "화면 정합성 확인", briefSummary: "1단계 후 점검", stage: 2 },
+        ],
+      };
+      await route(THE_WORLD_CAMPAIGNS_PATH).handler({ req: jsonReq("POST"), res: res(), pathname: THE_WORLD_CAMPAIGNS_PATH });
+      expect(writes.at(-1)?.status).toBe(200);
+      const savedDraft = (writes.at(-1)?.body as { campaign: { id: string; revision: number; status: string; slots: Array<{ objectiveId: string | null }> } }).campaign;
+      expect(savedDraft.status).toBe("draft");
+      expect(savedDraft.slots.every((s) => s.objectiveId === null)).toBe(true);
+      expect(createdCalls).toHaveLength(0);
+
+      // 2. Unconfirmed or stale-revision dispatch is refused with 0 objectives created.
+      nextBody = { campaignId: savedDraft.id, revision: savedDraft.revision, expectedSlotCount: 2, confirmed: false };
+      await route(THE_WORLD_CAMPAIGN_DISPATCH_PATH).handler({ req: jsonReq("POST"), res: res(), pathname: THE_WORLD_CAMPAIGN_DISPATCH_PATH });
+      expect(writes.at(-1)).toEqual({ status: 400, body: { error: "confirmation_required" } });
+      expect(createdCalls).toHaveLength(0);
+
+      nextBody = { campaignId: savedDraft.id, revision: savedDraft.revision + 9, expectedSlotCount: 2, confirmed: true };
+      await route(THE_WORLD_CAMPAIGN_DISPATCH_PATH).handler({ req: jsonReq("POST"), res: res(), pathname: THE_WORLD_CAMPAIGN_DISPATCH_PATH });
+      expect(writes.at(-1)?.status).toBe(409);
+      expect(createdCalls).toHaveLength(0);
+
+      // 3. Explicit confirmed dispatch creates dormant objectives and blocks duplicate dispatch.
+      nextBody = { campaignId: savedDraft.id, revision: savedDraft.revision, expectedSlotCount: 2, confirmed: true, language: "ko" };
+      await route(THE_WORLD_CAMPAIGN_DISPATCH_PATH).handler({ req: jsonReq("POST"), res: res(), pathname: THE_WORLD_CAMPAIGN_DISPATCH_PATH });
+      expect(writes.at(-1)?.status).toBe(200);
+      expect(createdCalls).toHaveLength(2);
+      expect(createdCalls[1]?.note).toContain("순차 진행 안내");
+      const dispatched = (writes.at(-1)?.body as { campaign: { id: string; status: string; slots: Array<{ objectiveId: string | null }> } }).campaign;
+      expect(dispatched.status).toBe("active");
+      expect(dispatched.slots.map((s) => s.objectiveId)).toEqual(["obj-1", "obj-2"]);
+
+      // Duplicate dispatch refused.
+      await route(THE_WORLD_CAMPAIGN_DISPATCH_PATH).handler({ req: jsonReq("POST"), res: res(), pathname: THE_WORLD_CAMPAIGN_DISPATCH_PATH });
+      expect(writes.at(-1)).toEqual({ status: 409, body: { error: "campaign_not_draft" } });
+      expect(createdCalls).toHaveLength(2);
+
+      // 4. Playbook save + campaign status update persist across a fresh store reload.
+      nextBody = {
+        action: "save",
+        name: "릴리스 2인 템플릿",
+        description: "공유 구역 점검용",
+        executionMode: "parallel",
+        slots: [
+          { commodoreId: "cmdr-a", theaterId: "th-shared", theaterLabel: "orbit-gateway", role: "API", objectiveTitle: "API 점검", briefSummary: "점검", stage: 1 },
+        ],
+      };
+      await route(THE_WORLD_PLAYBOOKS_PATH).handler({ req: jsonReq("POST"), res: res(), pathname: THE_WORLD_PLAYBOOKS_PATH });
+      expect(writes.at(-1)?.status).toBe(200);
+
+      nextBody = { campaignId: dispatched.id, action: "complete" };
+      await route(THE_WORLD_CAMPAIGN_STATUS_PATH).handler({ req: jsonReq("POST"), res: res(), pathname: THE_WORLD_CAMPAIGN_STATUS_PATH });
+      expect(writes.at(-1)?.status).toBe(200);
+      feature.dispose();
+
+      // Reload from disk in a fresh instance.
+      const reloaded = makeFeature();
+      const reloadedRoute = reloaded.routes.find((r) => r.path === THE_WORLD_CAMPAIGNS_PATH)!;
+      await reloadedRoute.handler({ req: jsonReq("GET"), res: res(), pathname: THE_WORLD_CAMPAIGNS_PATH });
+      expect(writes.at(-1)?.status).toBe(200);
+      const persisted = writes.at(-1)?.body as { campaigns: Array<{ id: string; status: string }>; playbooks: Array<{ name: string }> };
+      expect(persisted.campaigns[0]?.id).toBe(dispatched.id);
+      expect(persisted.campaigns[0]?.status).toBe("completed");
+      expect(persisted.playbooks[0]?.name).toBe("릴리스 2인 템플릿");
+      reloaded.dispose();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 
   it("migrates retired theme ids to dark/light on stored reads and PUT bodies", async () => {

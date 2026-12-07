@@ -687,7 +687,7 @@ const ChatLogLine = memo(function ChatLogLine({
             >
               {ambient && !grouped ? (
                 <span className="the-world-chat-ambient-head">
-                  <span className="the-world-tone-dot" data-tone={entry.actorTone} />
+                  {!actor ? <span className="the-world-tone-dot" data-tone={entry.actorTone} /> : null}
                   <span className="the-world-chat-ambient-name">{displayActorName}</span>
                   {senderContextLabel ? (
                     <span className="the-world-chat-sender-context" title={senderContextLabel}>
@@ -712,7 +712,7 @@ const ChatLogLine = memo(function ChatLogLine({
             >
               {ambient && !grouped ? (
                 <div className="the-world-chat-ambient-head">
-                  <span className="the-world-tone-dot" data-tone={entry.actorTone} />
+                  {!actor ? <span className="the-world-tone-dot" data-tone={entry.actorTone} /> : null}
                   <button
                     type="button"
                     className="the-world-chat-ambient-name"
@@ -1096,6 +1096,7 @@ interface WorldChatComposerHandle {
   readonly focusInput: (moveCaretToEnd?: boolean) => void;
   readonly blurInput: () => void;
   readonly resetPopovers: () => void;
+  readonly dismissActivePopover: () => boolean;
   readonly addReplyMention: (actorId: string) => void;
 }
 
@@ -1151,6 +1152,11 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
   const optimisticSeqRef = useRef(0);
   const actorsRef = useRef(actors);
   actorsRef.current = actors;
+  const activePopoverStateRef = useRef<{
+    readonly slashVisible: boolean;
+    readonly mentionVisible: boolean;
+    readonly draft: string;
+  }>({ slashVisible: false, mentionVisible: false, draft: "" });
 
   useImperativeHandle(ref, () => ({
     focusInput(moveCaretToEnd = false) {
@@ -1175,6 +1181,18 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
       setMentionDismissedAt(null);
       setMentionScope("all");
       setSlashDismissedAt(null);
+    },
+    dismissActivePopover() {
+      const current = activePopoverStateRef.current;
+      if (current.slashVisible) {
+        setSlashDismissedAt(current.draft);
+        return true;
+      }
+      if (current.mentionVisible) {
+        setMentionDismissedAt(current.draft);
+        return true;
+      }
+      return false;
     },
     addReplyMention(actorId: string) {
       if (!actorsRef.current.some((a) => a.id === actorId)) return;
@@ -1660,6 +1678,13 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
     chatActive
     && mentionOpen
     && (mentionCandidates.length > 0 || (effectiveMentionScope !== "all" && sharedGroups.length > 0));
+  activePopoverStateRef.current = {
+    slashVisible: chatActive && slashOpen && slashCandidates.length > 0,
+    mentionVisible:
+      chatActive
+      && (showMentionPopover || (mentionOpen && Boolean(trailingToken) && matchesAlreadySelectedMention)),
+    draft,
+  };
   const showSectionHeaders =
     effectiveMentionScope === "all"
     && matchedActorCandidates.length > 0
@@ -1927,11 +1952,6 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
                         size={18}
                         label={actor.name}
                         decorative
-                      />
-                      <span
-                        className={`the-world-chat-mention-status-dot is-${status}`}
-                        title={statusLabel}
-                        aria-hidden="true"
                       />
                       <span className="the-world-chat-mention-name">
                         {actor.name}
@@ -2397,6 +2417,26 @@ export const WorldChatLog = memo(function WorldChatLog({
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [chatActive]);
+
+  // 플로팅 채팅창 본체를 popup-layer LIFO 스택에 등록해 다른 월드 오버레이와 동일하게 Escape 단계 닫기
+  // (@멘션·슬래시 팝오버 → 채팅 패널 축소/닫기) 및 상위 중첩 모달·전술 지도 우선 양보를 보장한다.
+  usePopupDismiss({
+    open: chatActive,
+    enabled: store.minimapMode !== "expanded",
+    surfaceRef: panelRef,
+    dismissOnOutsidePointer: false,
+    outsidePolicy: "topmost",
+    onDismiss: (reason) => {
+      if (reason === "escape" && composerRef.current?.dismissActivePopover()) {
+        return;
+      }
+      setSettingsOpen(false);
+      setSearchOpen(false);
+      setSearchQuery("");
+      deactivateChat();
+      composerRef.current?.blurInput();
+    },
+  });
 
   usePopupDismiss({
     open: chatActive && searchOpen,

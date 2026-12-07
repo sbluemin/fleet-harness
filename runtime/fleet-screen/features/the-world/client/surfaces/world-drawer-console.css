@@ -1,0 +1,1225 @@
+/* 더 월드 사령관·지휘관·구성원 드로어 공용 콘솔 글래스 모듈
+   - 대상: ContextRailHost, CommanderFlowConversation, MissionDockSplit, GroupComposer,
+           DecisionCard / UseRequestGroupCard / CliFailureCard / BrowserActivityLines,
+           MemberLedger / GroupLedgerFrame / AgentLedger, CommodoreMapScreen
+   - 원칙: .the-world-root[data-sky-phase="day"|"sunset"|"night"] 글래스 토큰에 은은히 어우러지며
+           콘솔 전역 테마(:root[data-theme="light"|"dark"])와 무관하게 대비와 가독성을 보장한다. */
+
+
+/* ── 0. the-world.css 적응 글래스 토큰 브리지 (부모 .the-world-drawer 에서 해석해 자식 순환 참조 방지) ── */
+.the-world-root .the-world-drawer {
+  --wdc-glass: var(--world-read-glass, var(--surface-capsule));
+  --wdc-glass-strong: var(--world-read-glass-strong, var(--dialog-face));
+  --wdc-glass-sub: var(--world-read-glass-sub, var(--surface-panel));
+  --wdc-card: var(--world-read-card, var(--surface-panel));
+  --wdc-card-hover: var(--world-read-card-hover, var(--surface-panel-raised));
+  --wdc-field: var(--world-read-field, var(--control-field));
+  --wdc-chip: var(--world-read-chip, var(--control-wash));
+  --wdc-chip-hover: var(--world-read-chip-hover, var(--control-wash-hover));
+  --wdc-glass-chip: oklch(98% 0.012 248 / 8%);
+  --wdc-glass-chip-hover: oklch(98% 0.012 248 / 15%);
+  --wdc-glass-pill: oklch(96% 0.014 248 / 9%);
+  --wdc-glass-active-bg: color-mix(in oklch, var(--mongle-amber) 18%, oklch(23% 0.024 258 / 84%));
+  --wdc-glass-active-border: color-mix(in oklch, var(--mongle-amber) 54%, oklch(86% 0.022 248 / 24%));
+  --wdc-border: var(--world-read-border, var(--hairline-strong));
+  --wdc-border-subtle: var(--world-read-border-subtle, var(--hairline));
+  --wdc-highlight: var(--world-read-highlight, var(--hairline));
+  --wdc-shadow: var(--world-read-shadow, var(--shadow-soft));
+  --wdc-hud-shadow: var(--world-hud-shadow, var(--shadow-soft));
+  --wdc-hud-sep: var(--world-hud-sep, var(--hairline));
+  --wdc-active: var(--world-hud-glass-active, var(--wash-selected));
+  --wdc-ink-strong: var(--world-hud-ink-strong, var(--text-primary));
+  --wdc-ink: var(--world-hud-ink, var(--text-secondary));
+  --wdc-ink-muted: var(--world-hud-ink-muted, var(--text-tertiary));
+  --wdc-ink-amber: var(--world-ink-amber, var(--mongle-amber));
+  --wdc-ink-teal: var(--world-ink-teal, var(--mongle-teal));
+  --wdc-ink-cerulean: var(--world-ink-cerulean, var(--mongle-cerulean));
+  --wdc-ink-indigo: var(--world-ink-indigo, var(--mongle-indigo));
+  --wdc-ink-crimson: var(--world-ink-crimson, var(--mongle-crimson));
+  --wdc-ink-moss: var(--world-ink-moss, var(--mongle-moss));
+  --wdc-ink-plum: var(--world-ink-plum, var(--mongle-plum));
+  --wdc-ink-rose: var(--world-ink-rose, var(--mongle-rose));
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-drawer {
+  --wdc-chip: oklch(99.5% 0.005 94 / 76%);
+  --wdc-chip-hover: oklch(100% 0.003 94 / 94%);
+  --wdc-glass-chip: oklch(99.5% 0.005 94 / 76%);
+  --wdc-glass-chip-hover: oklch(100% 0.003 94 / 94%);
+  --wdc-glass-pill: oklch(96.4% 0.009 92 / 80%);
+  --wdc-glass-active-bg: color-mix(in oklch, var(--mongle-amber) 14%, oklch(99.8% 0.004 94 / 94%));
+  --wdc-glass-active-border: color-mix(in oklch, var(--mongle-amber) 52%, oklch(72% 0.022 86 / 40%));
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-drawer {
+  --wdc-chip: oklch(98% 0.022 68 / 10%);
+  --wdc-chip-hover: oklch(98% 0.022 68 / 18%);
+  --wdc-glass-chip: oklch(98% 0.022 68 / 10%);
+  --wdc-glass-chip-hover: oklch(98% 0.022 68 / 18%);
+  --wdc-glass-pill: oklch(98% 0.022 68 / 11%);
+  --wdc-glass-active-bg: color-mix(in oklch, var(--mongle-amber) 22%, oklch(28% 0.026 36 / 84%));
+  --wdc-glass-active-border: color-mix(in oklch, var(--mongle-amber) 58%, oklch(92% 0.024 68 / 26%));
+}
+
+.the-world-root[data-sky-phase="night"] .the-world-drawer {
+  --wdc-chip: oklch(98% 0.012 248 / 8%);
+  --wdc-chip-hover: oklch(98% 0.012 248 / 15%);
+  --wdc-glass-chip: oklch(98% 0.012 248 / 8%);
+  --wdc-glass-chip-hover: oklch(98% 0.012 248 / 15%);
+  --wdc-glass-pill: oklch(96% 0.014 248 / 10%);
+  --wdc-glass-active-bg: color-mix(in oklch, var(--mongle-amber) 18%, oklch(23% 0.024 258 / 86%));
+  --wdc-glass-active-border: color-mix(in oklch, var(--mongle-amber) 54%, oklch(86% 0.022 248 / 24%));
+}
+
+/* ── 1. 드로어 폭·풀하이트 채팅/플로우 호스트·서브바 ──────────────────────── */
+
+.the-world-root .the-world-drawer.is-chat-mode {
+  /* 1440×900 기준 우측 58px 컨텍스트 레일 + 좌향 플라이아웃을 수용하면서 좌측 3D 초원 50%+ 시야 유지 */
+  width: clamp(480px, 46%, 640px);
+  max-width: calc(100% - 24px);
+}
+
+.the-world-root .the-world-drawer.has-custom-width,
+.the-world-root .the-world-drawer.is-chat-mode.has-custom-width {
+  width: min(var(--world-drawer-width, 540px), calc(100% - 24px));
+}
+
+/* 사령관 드로어 인월드 목표 드릴다운 복귀 바 */
+.the-world-root .the-world-drawer-subbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 6px var(--space-3);
+  border-bottom: 1px solid var(--wdc-border-subtle);
+  background: var(--wdc-glass-sub);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  flex-shrink: 0;
+}
+
+.the-world-root .the-world-drawer-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--wdc-border);
+  border-radius: var(--radius-xs);
+  background: var(--wdc-card);
+  color: var(--wdc-ink);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  box-shadow: inset 0 1px 0 var(--wdc-highlight);
+  transition:
+    background var(--duration-fast) var(--ease-soft),
+    border-color var(--duration-fast) var(--ease-soft),
+    color var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-root .the-world-drawer-back-btn:hover {
+  background: var(--wdc-card-hover);
+  border-color: color-mix(in oklch, var(--mongle-amber) 50%, var(--wdc-border));
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root .the-world-drawer-back-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+/* ── 2. 실시간 콘솔 호스트 레이아웃 및 시간대별 시맨틱 토큰 매핑 ───────────── */
+
+.the-world-root .the-world-real-chat-host {
+  /* 드로어 헤더가 바깥에 있으므로 컨텍스트 레일 상단 기준을 드로어 본문 우상단으로 당긴다. */
+  --conversation-top-row: 4px;
+  --conversation-overlay-top: 8px;
+  --conversation-surface: transparent;
+  --context-rail-chip-width: 58px;
+  --world-drawer-rail-clearance: 78px;
+
+  /* 기본(밤) 글래스 시맨틱 매핑 — 콘솔 공용 컴포넌트가 추가 분기 없이 은은히 스며들도록 정렬 */
+  --text-primary: var(--wdc-ink-strong);
+  --text-secondary: var(--wdc-ink);
+  --text-tertiary: var(--wdc-ink-muted);
+  --surface-panel: var(--wdc-card);
+  --surface-panel-raised: var(--wdc-card-hover);
+  --surface-capsule: var(--wdc-glass);
+  --surface-rim: var(--wdc-border-subtle);
+  --surface-rim-strong: var(--wdc-border);
+  --hairline: var(--wdc-border-subtle);
+  --hairline-column: var(--wdc-border-subtle);
+  --hairline-strong: var(--wdc-border);
+  --control-wash: var(--wdc-chip);
+  --control-wash-hover: var(--wdc-chip-hover);
+  --control-rest: var(--wdc-card);
+  --control-rest-hover: var(--wdc-card-hover);
+  --control-field: var(--wdc-field);
+  --wash-hover: var(--wdc-chip-hover);
+  --wash-selected: var(--wdc-active);
+  --popover-face: var(--wdc-glass-strong);
+  --popover-divider: var(--wdc-border-subtle);
+  --popover-surface-shadow: inset 0 1px 0 var(--wdc-highlight), var(--wdc-shadow);
+  --dialog-face: var(--wdc-glass-strong);
+  --context-rail-accent: color-mix(in oklch, var(--drawer-tone, var(--mongle-cerulean)) 82%, var(--wdc-ink-strong));
+  --world-drawer-fly-bg: oklch(15% 0.022 258 / 88%);
+  --world-drawer-dock-fade: oklch(14% 0.022 258 / 72%);
+  --world-drawer-canvas-tint: oklch(14% 0.022 258 / 64%);
+  --world-drawer-bubble-bg: oklch(94% 0.010 248 / 96%);
+  --world-drawer-bubble-ink: oklch(15% 0.022 258);
+  --world-drawer-bubble-sub: oklch(34% 0.018 258);
+  --map-stage-core: oklch(19% 0.024 256 / 84%);
+  --map-stage-edge: oklch(12% 0.022 258 / 90%);
+  --map-stage-grid: oklch(84% 0.024 248 / 9%);
+
+  container-type: inline-size;
+  min-width: 0;
+  width: 100%;
+}
+
+/* 낮: 밝은 웜 프로스트 글래스 + 또렷한 어두운 슬레이트 잉크 */
+.the-world-root[data-sky-phase="day"] :is(.the-world-real-chat-host, .the-world-taskforce-host) {
+  --canvas-abyss: oklch(97.5% 0.008 98 / 90%);
+  --ink-abyss: oklch(97% 0.008 98);
+  --ink-mid: oklch(93% 0.010 98);
+  --ink-veil: oklch(95.5% 0.010 92 / 78%);
+  --ink-rim: oklch(32% 0.020 252 / 26%);
+  --ink-fog: oklch(40% 0.018 252);
+  --ink-spectral: oklch(26% 0.022 252);
+  --control-wash: var(--wdc-glass-chip);
+  --control-wash-hover: var(--wdc-glass-chip-hover);
+  /* 낮 드로어·원탁 발화자 정체성 및 모델 공급자 아이콘 고대비 재매핑 (다크 전제 파스텔 차단) */
+  --id-amber: var(--wdc-ink-amber);
+  --id-teal: var(--wdc-ink-teal);
+  --id-cerulean: var(--wdc-ink-cerulean);
+  --id-indigo: var(--wdc-ink-indigo);
+  --id-crimson: var(--wdc-ink-crimson);
+  --id-moss: var(--wdc-ink-moss);
+  --id-plum: var(--wdc-ink-plum);
+  --id-rose: var(--wdc-ink-rose);
+  --provider-claude: var(--wdc-ink-amber);
+  --provider-codex: var(--wdc-ink);
+  --provider-xai: var(--wdc-ink-indigo);
+  --provider-opencode: var(--wdc-ink-teal);
+  --provider-gemini: var(--wdc-ink-cerulean);
+  --provider-antigravity: var(--wdc-ink-plum);
+  --provider-anthropic: var(--wdc-ink-crimson);
+  --context-rail-accent: color-mix(in oklch, var(--drawer-tone, var(--mongle-teal)) 74%, oklch(20% 0.024 252));
+  --world-drawer-fly-bg: oklch(98.4% 0.007 98 / 92%);
+  --world-drawer-dock-fade: oklch(97.4% 0.008 98 / 82%);
+  --world-drawer-canvas-tint: oklch(96.6% 0.008 98 / 76%);
+  --world-drawer-bubble-bg: oklch(20% 0.024 252 / 94%);
+  --world-drawer-bubble-ink: oklch(98.5% 0.005 98);
+  --world-drawer-bubble-sub: oklch(82% 0.012 248);
+  --map-stage-core: oklch(98.6% 0.007 98 / 86%);
+  --map-stage-edge: oklch(94.8% 0.010 102 / 90%);
+  --map-stage-grid: oklch(32% 0.022 245 / 10%);
+}
+
+/* 노을: 따뜻한 황혼 살구·호박 스모크 글래스 + 밝은 아이보리 잉크 */
+.the-world-root[data-sky-phase="sunset"] :is(.the-world-real-chat-host, .the-world-taskforce-host) {
+  --canvas-abyss: color-mix(in oklch, var(--mongle-amber) 10%, oklch(20% 0.024 32 / 90%));
+  --ink-abyss: oklch(19% 0.022 32);
+  --ink-mid: oklch(25% 0.024 34);
+  --ink-veil: oklch(92% 0.020 72 / 16%);
+  --ink-rim: color-mix(in oklch, var(--mongle-amber) 24%, oklch(88% 0.024 62 / 28%));
+  --ink-fog: oklch(82% 0.020 68);
+  --ink-spectral: oklch(94% 0.016 74);
+  --id-teal: color-mix(in oklch, var(--mongle-teal) 76%, oklch(93% 0.024 72));
+  --id-cerulean: color-mix(in oklch, var(--mongle-cerulean) 74%, oklch(93% 0.024 72));
+  --id-indigo: color-mix(in oklch, var(--mongle-indigo) 74%, oklch(93% 0.024 72));
+  --id-moss: color-mix(in oklch, var(--mongle-moss) 78%, oklch(93% 0.024 72));
+  --context-rail-accent: color-mix(in oklch, var(--mongle-amber) 84%, oklch(96% 0.012 78));
+  --world-drawer-fly-bg: color-mix(in oklch, var(--mongle-amber) 11%, oklch(21% 0.024 32 / 90%));
+  --world-drawer-dock-fade: color-mix(in oklch, var(--mongle-amber) 10%, oklch(20% 0.024 32 / 78%));
+  --world-drawer-canvas-tint: color-mix(in oklch, var(--mongle-amber) 9%, oklch(21% 0.024 32 / 68%));
+  --world-drawer-bubble-bg: oklch(96% 0.016 76 / 96%);
+  --world-drawer-bubble-ink: oklch(20% 0.024 32);
+  --world-drawer-bubble-sub: oklch(38% 0.022 34);
+  --map-stage-core: color-mix(in oklch, var(--mongle-amber) 12%, oklch(24% 0.024 34 / 86%));
+  --map-stage-edge: color-mix(in oklch, var(--mongle-amber) 8%, oklch(17% 0.022 30 / 90%));
+  --map-stage-grid: color-mix(in oklch, var(--mongle-amber) 24%, oklch(92% 0.020 70 / 10%));
+}
+
+/* 밤: 차분한 별빛 남색 글래스 */
+.the-world-root[data-sky-phase="night"] .the-world-real-chat-host {
+  --canvas-abyss: oklch(14% 0.022 258 / 90%);
+  --ink-abyss: oklch(13% 0.022 258);
+  --ink-mid: oklch(19% 0.022 258);
+  --ink-veil: oklch(86% 0.020 248 / 15%);
+  --ink-rim: oklch(84% 0.026 245 / 26%);
+  --ink-fog: oklch(78% 0.014 248);
+  --ink-spectral: oklch(93% 0.010 248);
+}
+
+/* ContextRailHost 내부 구조: .the-world-real-chat-host > .conversation-main > (본문 + .context-rail-overlay) */
+.the-world-root .the-world-real-chat-host > .conversation-main {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  height: 100%;
+  width: 100%;
+  display: flex;
+}
+
+.the-world-root .the-world-real-chat-host > .conversation-main > .conversation-body,
+.the-world-root .the-world-real-chat-host .objectives-commodore-conversation,
+.the-world-root .the-world-real-chat-host .commander-flow,
+.the-world-root .the-world-real-chat-host .group-ledger,
+.the-world-root .the-world-real-chat-host .agent-ledger-host,
+.the-world-root .the-world-real-chat-host .world-objective-flow-body,
+.the-world-root .the-world-real-chat-host .world-commodore-chat-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── 3. 우측 ContextRailHost 칩 스택·플라이아웃·목표/루틴 패널 ─────────────── */
+
+.the-world-root .the-world-real-chat-host .context-rail-overlay {
+  top: calc(var(--conversation-top-row, 4px) + var(--space-2) - var(--context-rail-pad, 4px));
+  right: calc(var(--space-2) - var(--context-rail-pad, 4px));
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-overlay[data-fade-top]::before {
+  background: linear-gradient(to bottom, var(--world-drawer-dock-fade), transparent);
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-overlay[data-fade-bottom]::after {
+  background: linear-gradient(to top, var(--world-drawer-dock-fade), transparent);
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-divider {
+  border-top-color: var(--world-hud-sep, var(--wdc-border-subtle));
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-chip {
+  --context-rail-ink: var(--wdc-ink-strong);
+  border-color: var(--wdc-border-subtle);
+  background: var(--wdc-card);
+  backdrop-filter: blur(14px) saturate(130%);
+  -webkit-backdrop-filter: blur(14px) saturate(130%);
+  color: var(--wdc-ink-strong);
+  box-shadow: inset 0 1px 0 var(--wdc-highlight), var(--wdc-hud-shadow);
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-chip:hover,
+.the-world-root .the-world-real-chat-host .context-rail-chip:focus-visible {
+  background: var(--wdc-card-hover);
+  border-color: var(--wdc-border);
+  box-shadow:
+    inset 0 1px 0 var(--wdc-highlight),
+    0 0 0 3px color-mix(in oklch, var(--context-rail-accent) 20%, transparent);
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-chip[aria-expanded="true"],
+.the-world-root .the-world-real-chat-host .context-rail-chip[aria-pressed="true"],
+.the-world-root .the-world-real-chat-host .context-rail-chip[aria-expanded="true"]:hover,
+.the-world-root .the-world-real-chat-host .context-rail-chip[aria-pressed="true"]:hover {
+  background: var(--wdc-active);
+  border-color: color-mix(in oklch, var(--context-rail-accent) 72%, var(--wdc-border));
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-chip.is-extra {
+  color: var(--wdc-ink);
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-chip.is-extra:hover,
+.the-world-root .the-world-real-chat-host .context-rail-chip.is-extra:focus-visible,
+.the-world-root .the-world-real-chat-host .context-rail-chip.is-extra[aria-expanded="true"],
+.the-world-root .the-world-real-chat-host .context-rail-chip.is-extra[aria-pressed="true"] {
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-chip.is-warn {
+  --context-rail-ink: var(--warn-ink, var(--mongle-amber));
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-chip.is-critical {
+  --context-rail-ink: var(--coral-ink, var(--mongle-crimson));
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-ring-track {
+  stroke: color-mix(in oklch, var(--wdc-ink-strong) 14%, transparent);
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-ring-track.is-dashed {
+  stroke: var(--wdc-ink-muted);
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-pct {
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-pct.is-none {
+  color: var(--wdc-ink-muted);
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-extra-dot {
+  background: var(--context-rail-accent);
+}
+
+/* 칩 좌측 말풍선 툴팁 — 시간대 무관 고대비 */
+.the-world-root .the-world-real-chat-host .context-rail-bubble {
+  background: var(--world-drawer-bubble-bg);
+  color: var(--world-drawer-bubble-ink);
+  box-shadow: var(--wdc-shadow);
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-bubble::after {
+  border-left-color: var(--world-drawer-bubble-bg);
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-bubble-usage,
+.the-world-root .the-world-real-chat-host .context-rail-bubble-plain {
+  color: var(--world-drawer-bubble-sub);
+}
+
+/* 좌향 플라이아웃 카드·패널 — 드로어 내부 가용 폭(100cqi - 82px) 이하로 안전 클램프 */
+.the-world-root .the-world-real-chat-host .context-rail-fly {
+  width: min(300px, calc(100cqi - 82px));
+  max-width: calc(100cqi - 82px);
+  border-radius: var(--popover-radius);
+  box-shadow: var(--popover-surface-shadow);
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-fly.is-panel {
+  width: min(352px, calc(100cqi - 82px));
+  max-width: calc(100cqi - 82px);
+  border: 1px solid var(--wdc-border);
+  background: var(--world-drawer-fly-bg);
+  backdrop-filter: blur(20px) saturate(140%);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-card {
+  border: 1px solid var(--wdc-border);
+  background: var(--world-drawer-fly-bg);
+  backdrop-filter: blur(20px) saturate(140%);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  color: var(--wdc-ink);
+  box-shadow: inset 0 1px 0 var(--wdc-highlight);
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-card.is-focus {
+  border-color: color-mix(in oklch, var(--context-rail-accent) 48%, var(--wdc-border));
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-card-name,
+.the-world-root .the-world-real-chat-host .context-rail-big strong {
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-name,
+.the-world-root .the-world-real-chat-host .context-rail-big span,
+.the-world-root .the-world-real-chat-host .context-rail-detail-head {
+  color: var(--wdc-ink);
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-muted,
+.the-world-root .the-world-real-chat-host .context-rail-tokens,
+.the-world-root .the-world-real-chat-host .context-rail-share,
+.the-world-root .the-world-real-chat-host .context-rail-count,
+.the-world-root .the-world-real-chat-host .context-rail-origin-head,
+.the-world-root .the-world-real-chat-host .context-rail-foot {
+  color: var(--wdc-ink-muted);
+}
+
+/* 콘솔 전역 :root[data-theme="light"] 규칙보다 시간대 규칙이 우선하도록 명시 */
+:root[data-theme="light"] .the-world-root .the-world-real-chat-host .context-rail-bar,
+.the-world-root .the-world-real-chat-host .context-rail-bar {
+  background: var(--ink-veil);
+}
+
+:root[data-theme="light"] .the-world-root .the-world-real-chat-host .context-rail-bar > i.is-reserved,
+:root[data-theme="light"] .the-world-root .the-world-real-chat-host .context-rail-swatch.is-reserved,
+.the-world-root .the-world-real-chat-host .context-rail-bar > i.is-reserved,
+.the-world-root .the-world-real-chat-host .context-rail-swatch.is-reserved {
+  background: var(--ink-rim);
+}
+
+:root[data-theme="light"] .the-world-root .the-world-real-chat-host .context-rail-swatch.is-free,
+.the-world-root .the-world-real-chat-host .context-rail-swatch.is-free {
+  border-color: var(--ink-rim);
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-panel {
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-panel-head {
+  border-bottom-color: var(--wdc-border-subtle);
+  background: var(--wdc-glass-sub);
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-panel-title {
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-panel-sub,
+.the-world-root .the-world-real-chat-host .context-rail-panel-close {
+  color: var(--wdc-ink-muted);
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-panel-close:hover {
+  background: var(--wdc-chip-hover);
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-panel-foot {
+  border-top-color: var(--wdc-border-subtle);
+  background: var(--wdc-glass-sub);
+}
+
+.the-world-root .the-world-real-chat-host .commodore-edge-empty {
+  color: var(--wdc-ink-muted);
+}
+
+.the-world-root .the-world-real-chat-host .commodore-edge-board-link {
+  color: var(--wdc-ink);
+}
+
+.the-world-root .the-world-real-chat-host .commodore-edge-board-link:hover {
+  background: var(--wdc-chip-hover);
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root .the-world-real-chat-host .commodore-edge-board-link-main svg {
+  color: var(--world-ink-amber, var(--mongle-amber));
+}
+
+.the-world-root .the-world-real-chat-host .commodore-edge-board-link-meta {
+  color: var(--wdc-ink-muted);
+}
+
+/* ── 4. 로그 우측 여백(58px 레일 겹침 방지) ────────────────────────────────── */
+
+:root:not([data-view-mode="mobile"]) .the-world-root .the-world-real-chat-host .objectives-commodore-conversation .group-chat-log,
+:root:not([data-view-mode="mobile"]) .the-world-root .the-world-real-chat-host .commander-flow:not(.has-mission-dock) .commander-flow-log {
+  padding-left: var(--space-3);
+  padding-right: var(--world-drawer-rail-clearance);
+}
+
+:root:not([data-view-mode="mobile"]) .the-world-root .the-world-real-chat-host .commander-flow.has-mission-dock .commander-flow-log {
+  padding-left: var(--space-3);
+  padding-right: var(--space-3);
+}
+
+:root:not([data-view-mode="mobile"]) .the-world-root .the-world-real-chat-host .agent-chat-log {
+  padding-left: var(--space-3);
+  padding-right: var(--world-drawer-rail-clearance);
+}
+
+/* ── 5. CommanderFlowConversation · MissionDockSplit · GroupComposer ──────── */
+
+.the-world-root .the-world-real-chat-host .commander-flow {
+  background: transparent;
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root .the-world-real-chat-host .commander-flow-empty,
+.the-world-root .the-world-real-chat-host .commander-flow-notice {
+  color: var(--wdc-ink-muted);
+}
+
+.the-world-root .the-world-real-chat-host .commander-flow-spine {
+  background: var(--wdc-border);
+}
+
+.the-world-root .the-world-real-chat-host .commander-flow-plate-ribbon,
+.the-world-root .the-world-real-chat-host .commander-flow-plate-outcome,
+.the-world-root .the-world-real-chat-host .commander-flow-ribbon,
+.the-world-root .the-world-real-chat-host .commander-flow-thread-anchor,
+.the-world-root .the-world-real-chat-host .commander-flow-pending,
+.the-world-root .the-world-real-chat-host .commander-flow-report-card {
+  border-color: var(--wdc-border-subtle);
+  background: var(--wdc-card);
+  color: var(--wdc-ink-strong);
+  box-shadow: inset 0 1px 0 var(--wdc-highlight);
+}
+
+.the-world-root .the-world-real-chat-host .commander-flow-ribbon:hover {
+  border-color: var(--wdc-border);
+  background: var(--wdc-card-hover);
+}
+
+.the-world-root .the-world-real-chat-host .commander-flow-mini-chip {
+  border-color: var(--wdc-border-subtle);
+  background: var(--wdc-chip);
+  color: var(--wdc-ink);
+}
+
+/* 플로우 도트 그리드 캔버스 — 불투명 박스 대신 반투명 글래스 캔버스 */
+.the-world-root .the-world-real-chat-host .commander-flow-shell {
+  border-color: var(--wdc-border);
+  background-color: var(--world-drawer-canvas-tint);
+  background-image: radial-gradient(
+    circle,
+    color-mix(in oklch, var(--wdc-ink-strong) 11%, transparent) 1px,
+    transparent 1px
+  );
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: inset 0 1px 0 var(--wdc-highlight);
+}
+
+.the-world-root .the-world-real-chat-host .commander-flow-head {
+  border-bottom-color: var(--wdc-border-subtle);
+  background: var(--wdc-glass-sub);
+}
+
+.the-world-root .the-world-real-chat-host .commander-flow-collapse-btn,
+.the-world-root .the-world-real-chat-host .commander-flow-record-btn {
+  border-color: var(--wdc-border-subtle);
+  background: var(--wdc-chip);
+  color: var(--wdc-ink);
+}
+
+.the-world-root .the-world-real-chat-host .commander-flow-collapse-btn:hover,
+.the-world-root .the-world-real-chat-host .commander-flow-record-btn:hover {
+  border-color: var(--wdc-border);
+  background: var(--wdc-chip-hover);
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root .the-world-real-chat-host .commander-flow-node {
+  border-color: var(--wdc-border-subtle);
+  background: var(--wdc-card);
+  color: var(--wdc-ink-strong);
+  box-shadow: inset 0 1px 0 var(--wdc-highlight), var(--shadow-soft);
+}
+
+.the-world-root .the-world-real-chat-host .commander-flow-node:hover {
+  border-color: var(--wdc-border);
+  background: var(--wdc-card-hover);
+}
+
+.the-world-root .the-world-real-chat-host .commander-flow-node.is-error {
+  border-color: color-mix(in oklch, var(--coral) 56%, var(--wdc-border));
+  background: color-mix(in oklch, var(--coral) 12%, var(--wdc-card));
+}
+
+.the-world-root .the-world-real-chat-host .commander-flow-node.is-await {
+  border-color: color-mix(in oklch, var(--aurora) 54%, var(--wdc-border));
+  background: color-mix(in oklch, var(--aurora) 11%, var(--wdc-card));
+}
+
+.the-world-root .the-world-real-chat-host .commander-flow-port,
+.the-world-root .the-world-real-chat-host .commander-flow-wire-badge {
+  border-color: var(--wdc-border);
+  background: var(--wdc-glass-strong);
+  color: var(--wdc-ink);
+}
+
+.the-world-root .the-world-real-chat-host .commander-flow-inspector {
+  border-top-color: var(--wdc-border-subtle);
+  background: var(--wdc-glass-sub);
+}
+
+.the-world-root .the-world-real-chat-host .commander-flow-waypoint-dot {
+  border-color: var(--wdc-border);
+  background: var(--wdc-glass-strong);
+  color: var(--wdc-ink-muted);
+}
+
+.the-world-root .the-world-real-chat-host .commander-flow-directive {
+  border-color: var(--wdc-border-subtle);
+  background: var(--wdc-card);
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root .the-world-real-chat-host .commander-flow-stage-body {
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root .the-world-real-chat-host .commander-flow-stage-body.is-folded::after {
+  background: linear-gradient(180deg, transparent 0%, var(--world-drawer-dock-fade) 100%);
+}
+
+.the-world-root .the-world-real-chat-host .commander-flow-alert {
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: inset 0 1px 0 var(--wdc-highlight);
+}
+
+.the-world-root .the-world-real-chat-host .commander-flow-action-btn {
+  border-color: var(--wdc-border);
+  background: var(--wdc-card);
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root .the-world-real-chat-host .commander-flow-action-btn:hover {
+  background: var(--wdc-card-hover);
+}
+
+/* MissionDockSplit — 우측 58px 레일 여백과 글래스 리사이저·스위치 정렬 */
+.the-world-root .the-world-real-chat-host .mission-dock-split {
+  --mission-dock-rail-reserve: var(--world-drawer-rail-clearance);
+  --mission-dock-top-inset: var(--space-2);
+  --mission-dock-inline-start: var(--space-3);
+}
+
+.the-world-root .the-world-real-chat-host .mission-dock-resizer-pill {
+  background: var(--wdc-border);
+}
+
+.the-world-root .the-world-real-chat-host .mission-dock-resize-readout {
+  border-color: var(--wdc-border);
+  background: var(--world-drawer-fly-bg);
+  color: var(--wdc-ink-strong);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.the-world-root .the-world-real-chat-host .mission-dock-switch {
+  border-color: var(--wdc-border-subtle);
+  background: var(--wdc-glass-sub);
+}
+
+.the-world-root .the-world-real-chat-host .mission-dock-glyph-btn {
+  color: var(--wdc-ink-muted);
+}
+
+.the-world-root .the-world-real-chat-host .mission-dock-glyph-btn[aria-checked="true"] {
+  background: var(--wdc-card-hover);
+  color: var(--wdc-ink-strong);
+  box-shadow: inset 0 0 0 0.5px var(--wdc-border);
+}
+
+/* GroupComposer · 하단 독 · 팝오버 · 멘션 덱 */
+:root:not([data-view-mode="mobile"]) .the-world-root .the-world-real-chat-host .group-chat-dock {
+  --group-chat-dock-face: var(--world-drawer-dock-fade);
+}
+
+.the-world-root .the-world-real-chat-host .group-composer-wrap {
+  padding: 0 var(--space-3) var(--space-3);
+}
+
+.the-world-root .the-world-real-chat-host .group-chat-working {
+  padding-inline: var(--space-3);
+  color: var(--wdc-ink);
+}
+
+.the-world-root .the-world-real-chat-host .group-composer-pop,
+.the-world-root .the-world-real-chat-host .group-composer-panel,
+.the-world-root .the-world-real-chat-host .fc-composer-deck {
+  border: 1px solid var(--wdc-border);
+  background: var(--world-drawer-fly-bg);
+  backdrop-filter: blur(18px) saturate(135%);
+  -webkit-backdrop-filter: blur(18px) saturate(135%);
+  box-shadow: var(--popover-surface-shadow);
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root .the-world-real-chat-host .group-composer-action {
+  border-color: var(--board-line, var(--wdc-border));
+  background: var(--wdc-chip);
+  color: var(--board-ink, var(--wdc-ink));
+}
+
+.the-world-root .the-world-real-chat-host .group-composer-chip.is-action {
+  border: 1px solid var(--wdc-border-subtle);
+  background: var(--wdc-card);
+  color: var(--wdc-ink-strong);
+}
+
+/* CLI 실패 카드 · 브라우저 활동 안내 줄 */
+.the-world-root .the-world-real-chat-host .objectives-commodore-cli-gate,
+.the-world-root .the-world-real-chat-host .objectives-commodore-cli-card {
+  background: var(--wdc-card);
+  box-shadow: inset 0 0 0 1px var(--wdc-border);
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root .the-world-real-chat-host .objectives-commodore-cli-gate-copy span,
+.the-world-root .the-world-real-chat-host .objectives-commodore-cli-card p {
+  color: var(--wdc-ink-muted);
+}
+
+.the-world-root .the-world-real-chat-host .agent-chat-browser-line {
+  border-color: var(--wdc-border-subtle);
+  background: var(--wdc-card);
+  color: var(--wdc-ink);
+}
+
+.the-world-root .the-world-real-chat-host .agent-chat-browser-handoff {
+  border-color: var(--wdc-border);
+  background: var(--wdc-card);
+  color: var(--wdc-ink-strong);
+  box-shadow: inset 0 1px 0 var(--wdc-highlight);
+}
+
+.the-world-root .the-world-real-chat-host .agent-chat-browser-handoff-btn {
+  border-color: var(--wdc-border);
+  background: var(--wdc-chip);
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root .the-world-real-chat-host .agent-chat-browser-handoff-btn:hover {
+  background: var(--wdc-chip-hover);
+}
+
+/* ── 6. MemberLedger / GroupLedgerFrame / AgentLedger ─────────────────────── */
+
+.the-world-root .the-world-real-chat-host .group-ledger {
+  background: transparent;
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root .the-world-real-chat-host .group-ledger-head {
+  max-width: none;
+  width: auto;
+  margin: var(--space-2) var(--world-drawer-rail-clearance) 0 var(--space-3);
+  border-color: var(--wdc-border-subtle);
+  background: var(--wdc-card);
+  color: var(--wdc-ink);
+  box-shadow: inset 0 1px 0 var(--wdc-highlight);
+}
+
+.the-world-root .the-world-real-chat-host .group-ledger-back {
+  padding: 3px 8px;
+  border: 1px solid var(--wdc-border-subtle);
+  border-radius: var(--radius-xs);
+  background: var(--wdc-chip);
+  color: var(--wdc-ink-strong);
+  font-weight: var(--weight-medium);
+}
+
+.the-world-root .the-world-real-chat-host .group-ledger-back:hover {
+  border-color: color-mix(in oklch, var(--mongle-amber) 48%, var(--wdc-border));
+  background: var(--wdc-chip-hover);
+}
+
+.the-world-root .the-world-real-chat-host .group-ledger-operators {
+  max-width: none;
+  width: auto;
+  margin: var(--space-2) var(--world-drawer-rail-clearance) 0 var(--space-3);
+  padding: 0;
+  color: var(--wdc-ink-muted);
+}
+
+.the-world-root .the-world-real-chat-host .agent-ledger-host {
+  position: relative;
+  background: transparent;
+}
+
+.the-world-root .the-world-real-chat-host .agent-ledger {
+  background: transparent;
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root .the-world-real-chat-host .agent-chat-member-foot {
+  border-top-color: var(--wdc-border-subtle);
+  background: var(--wdc-glass-sub);
+  padding: var(--space-2) var(--space-3);
+  color: var(--wdc-ink-muted);
+}
+
+.the-world-root .the-world-real-chat-host .agent-chat-follow {
+  border-color: color-mix(in oklch, var(--aurora) 48%, var(--wdc-border));
+  background: var(--world-drawer-fly-bg);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+/* ── 7. CommodoreMapScreen (드로어 신경망 모드) ───────────────────────────── */
+
+.the-world-root .the-world-real-chat-host .objectives-commodore-conversation[data-map-with-rail] > .commodore-map-screen {
+  margin-inline-end: calc(var(--context-rail-chip-width, 58px) + var(--space-2));
+  margin-top: var(--space-1);
+}
+
+.the-world-root .the-world-real-chat-host .commodore-map-screen {
+  color: var(--wdc-ink-strong);
+}
+
+/* #6: 좁은 더 월드 드로어 폭에서 신경망 상단 툴바를 2행 래핑해 4개 갈래 칩(사람·작전 구역·교훈·편성) 잘림·겹침 완전 해소 */
+.the-world-root .the-world-real-chat-host .commodore-map-top-row {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.the-world-root .the-world-real-chat-host .commodore-map-top-row > .commodore-map-search {
+  order: 1;
+  flex: 1 1 130px;
+  min-width: 112px;
+  max-width: none;
+}
+
+.the-world-root .the-world-real-chat-host .commodore-map-top-row > .commodore-map-top-actions {
+  order: 2;
+  margin-left: auto;
+  flex: none;
+}
+
+.the-world-root .the-world-real-chat-host .commodore-map-top-row > .commodore-map-chips {
+  order: 3;
+  flex: 1 0 100%;
+  width: 100%;
+  flex-wrap: wrap;
+  overflow-x: visible;
+  overflow-y: visible;
+  gap: 5px;
+  padding: 0;
+  margin: 0;
+}
+
+.the-world-root .the-world-real-chat-host .commodore-map-stage {
+  /* 드로어 폭 안에서 인스펙터가 과도하게 캔버스를 가리지 않도록 안전 폭을 설정한다. */
+  --map-panel-w: min(292px, calc(100% - 16px));
+  margin: 4px 8px 10px 10px;
+  min-height: 260px;
+  border-color: var(--wdc-border);
+  box-shadow: inset 0 1px 0 var(--wdc-highlight);
+}
+
+.the-world-root .the-world-real-chat-host .commodore-map-search,
+.the-world-root .the-world-real-chat-host .commodore-map-chip,
+.the-world-root .the-world-real-chat-host .commodore-map-fit,
+.the-world-root .the-world-real-chat-host .commodore-map-panel-open,
+.the-world-root .the-world-real-chat-host .commodore-map-legend details,
+.the-world-root .the-world-real-chat-host .commodore-map-notice {
+  border-color: var(--wdc-border);
+  background: var(--world-drawer-fly-bg);
+  backdrop-filter: blur(14px) saturate(135%);
+  -webkit-backdrop-filter: blur(14px) saturate(135%);
+  color: var(--wdc-ink);
+  box-shadow: inset 0 1px 0 var(--wdc-highlight);
+}
+
+.the-world-root .the-world-real-chat-host .commodore-map-chip:hover,
+.the-world-root .the-world-real-chat-host .commodore-map-panel-open:hover,
+.the-world-root .the-world-real-chat-host .commodore-map-fit:hover {
+  background: var(--wdc-card-hover);
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root .the-world-real-chat-host .commodore-map-chip[aria-pressed="true"] {
+  border-color: color-mix(in oklch, var(--context-rail-accent) 62%, var(--wdc-border));
+  background: var(--wdc-active);
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root .the-world-real-chat-host .commodore-map-stage-panel {
+  top: 8px;
+  right: 8px;
+  bottom: 8px;
+  border: 1px solid var(--wdc-border);
+  background: var(--world-drawer-fly-bg);
+  backdrop-filter: blur(20px) saturate(140%);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  box-shadow: var(--popover-surface-shadow);
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root .the-world-real-chat-host .commodore-map-panel {
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root .the-world-real-chat-host .commodore-map-stat,
+.the-world-root .the-world-real-chat-host .commodore-map-action-btn,
+.the-world-root .the-world-real-chat-host .commodore-map-quick-btn,
+.the-world-root .the-world-real-chat-host .commodore-map-notice-btn {
+  border-color: var(--wdc-border-subtle);
+  background: var(--wdc-card);
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root .the-world-real-chat-host .commodore-map-stat.is-interactive:hover,
+.the-world-root .the-world-real-chat-host .commodore-map-action-btn:hover,
+.the-world-root .the-world-real-chat-host .commodore-map-quick-btn:hover,
+.the-world-root .the-world-real-chat-host .commodore-map-notice-btn:hover {
+  border-color: var(--wdc-border);
+  background: var(--wdc-card-hover);
+}
+
+.the-world-root .the-world-real-chat-host .commodore-map-picked,
+.the-world-root .the-world-real-chat-host .commodore-map-search-item[data-active="true"] {
+  border-color: var(--wdc-border);
+  background: var(--wdc-active);
+}
+
+.the-world-root .the-world-real-chat-host .commodore-map-more-btn {
+  border-color: var(--wdc-border);
+  color: var(--wdc-ink);
+}
+
+.the-world-root .the-world-real-chat-host .commodore-map-more-btn:hover {
+  background: var(--wdc-chip-hover);
+  color: var(--wdc-ink-strong);
+}
+
+/* ── 7b. V9 · #9: 드로어 말풍선 · 화자명 · 헤더 스테퍼 · 1/18 피커 · 공급자 아이콘 · 원장 액션 3시간대 정렬 ── */
+
+/* V9: 낮 사용자 발화 버블을 쿨그레이에서 웜 아이보리-앰버 소프트 유리 틴트로 정렬 */
+.the-world-root[data-sky-phase="day"] .the-world-drawer :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-bubble.is-human,
+:root[data-theme="light"]:not([data-view-mode="mobile"]) .the-world-root[data-sky-phase="day"] .the-world-drawer :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-bubble.is-human.is-pending {
+  background: linear-gradient(
+    135deg,
+    color-mix(in oklch, var(--mongle-amber) 15%, oklch(99.2% 0.006 94 / 94%)) 0%,
+    color-mix(in oklch, var(--mongle-amber) 9%, oklch(97.8% 0.009 90 / 92%)) 100%
+  );
+  border-color: color-mix(in oklch, var(--mongle-amber) 38%, var(--wdc-border));
+  color: var(--wdc-ink-strong);
+  box-shadow:
+    inset 0 1px 0 var(--wdc-highlight),
+    0 4px 12px -6px oklch(24% 0.020 82 / 14%);
+}
+
+/* V9 · #9: 낮 드로어·원탁 발화자 이름(사령관·지휘관·구성원)을 --wdc-ink-*(--world-ink-* 브리지)로 대비 보강 */
+.the-world-root[data-sky-phase="day"] .the-world-drawer :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-name.is-tone-amber { color: var(--wdc-ink-amber); }
+.the-world-root[data-sky-phase="day"] .the-world-drawer :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-name.is-tone-teal { color: var(--wdc-ink-teal); }
+.the-world-root[data-sky-phase="day"] .the-world-drawer :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-name.is-tone-cerulean { color: var(--wdc-ink-cerulean); }
+.the-world-root[data-sky-phase="day"] .the-world-drawer :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-name.is-tone-indigo { color: var(--wdc-ink-indigo); }
+.the-world-root[data-sky-phase="day"] .the-world-drawer :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-name.is-tone-crimson { color: var(--wdc-ink-crimson); }
+.the-world-root[data-sky-phase="day"] .the-world-drawer :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-name.is-tone-moss { color: var(--wdc-ink-moss); }
+.the-world-root[data-sky-phase="day"] .the-world-drawer :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-name.is-tone-plum { color: var(--wdc-ink-plum); }
+.the-world-root[data-sky-phase="day"] .the-world-drawer :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-name.is-tone-rose { color: var(--wdc-ink-rose); }
+.the-world-root[data-sky-phase="day"] .the-world-drawer :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-name.is-commander,
+.the-world-root[data-sky-phase="day"] .the-world-drawer :is(.the-world-real-chat-host, .the-world-taskforce-host) .commander-flow-stage-speaker.is-commander,
+.the-world-root[data-sky-phase="day"] .the-world-drawer :is(.the-world-real-chat-host, .the-world-taskforce-host) .commander-flow-node-title.is-commander {
+  color: var(--wdc-ink-crimson);
+}
+
+/* V9: 드로어 헤더 < 2/18 > 스테퍼 · 상태 배지 · 하단 기준 배지 · 컴포저 원형 버튼 · 원장 칩/임무 번호 유리 통일 */
+.the-world-root .the-world-drawer .the-world-drawer-switcher {
+  border-color: var(--wdc-border);
+  background: var(--wdc-glass-chip);
+  box-shadow: inset 0 1px 0 var(--wdc-highlight);
+}
+
+.the-world-root .the-world-drawer .the-world-drawer-switch-btn:hover,
+.the-world-root .the-world-drawer .the-world-drawer-jump-count-btn:hover {
+  background: var(--wdc-glass-chip-hover);
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root .the-world-drawer .the-world-drawer-jump-count-btn.is-open {
+  background: var(--wdc-glass-active-bg);
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root .the-world-drawer .the-world-rpg-status,
+.the-world-root .the-world-drawer .the-world-objective-status-pill {
+  border: 1px solid var(--wdc-border-subtle);
+  background: var(--wdc-glass-pill);
+  color: var(--wdc-ink);
+  box-shadow: inset 0 1px 0 var(--wdc-highlight);
+}
+
+.the-world-root .the-world-drawer .the-world-rpg-status.is-attention,
+.the-world-root .the-world-drawer .the-world-rpg-status.is-error,
+.the-world-root .the-world-drawer .the-world-objective-status-pill.is-attention,
+.the-world-root .the-world-drawer .the-world-objective-status-pill.is-criteria,
+.the-world-root .the-world-drawer .the-world-objective-status-pill.is-review {
+  border-color: var(--wdc-glass-active-border);
+  background: var(--wdc-glass-active-bg);
+  color: var(--wdc-ink-amber);
+}
+
+.the-world-root .the-world-drawer .the-world-rpg-status.is-attention .the-world-rpg-status-dot,
+.the-world-root .the-world-drawer .the-world-rpg-status.is-error .the-world-rpg-status-dot {
+  background: var(--wdc-ink-amber);
+}
+
+.the-world-root .the-world-drawer .the-world-rpg-status.is-working {
+  border-color: color-mix(in oklch, var(--mongle-teal) 44%, var(--wdc-border-subtle));
+  background: color-mix(in oklch, var(--mongle-teal) 12%, var(--wdc-glass-chip));
+  color: var(--wdc-ink-teal);
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-drawer .the-world-rpg-status.is-working {
+  border-color: color-mix(in oklch, var(--mongle-teal) 36%, var(--wdc-border));
+  color: color-mix(in oklch, var(--mongle-teal) 76%, oklch(94% 0.022 76));
+}
+
+/* 1/18 점프 피커 필터 칩 · 현재 배지 · 확인 필요 배지 3시간대 유리 통일 */
+.the-world-root .the-world-drawer .the-world-drawer-jump-filter-btn {
+  border-color: var(--wdc-border);
+  background: var(--wdc-glass-chip);
+  color: var(--wdc-ink);
+  box-shadow: inset 0 1px 0 var(--wdc-highlight);
+}
+
+.the-world-root .the-world-drawer .the-world-drawer-jump-filter-btn:hover {
+  border-color: var(--wdc-glass-active-border);
+  background: var(--wdc-glass-chip-hover);
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root .the-world-drawer .the-world-drawer-jump-filter-btn.is-active,
+.the-world-root .the-world-drawer .the-world-drawer-jump-filter-btn.is-attention.is-active {
+  border-color: var(--wdc-glass-active-border);
+  background: var(--wdc-glass-active-bg);
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root .the-world-drawer .the-world-drawer-jump-filter-btn.is-working.is-active {
+  border-color: color-mix(in oklch, var(--mongle-teal) 50%, var(--wdc-border));
+  background: color-mix(in oklch, var(--mongle-teal) 15%, var(--wdc-glass-chip));
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root .the-world-drawer .the-world-drawer-jump-current-tag {
+  border-color: var(--wdc-glass-active-border);
+  background: var(--wdc-glass-active-bg);
+  color: var(--wdc-ink-amber);
+  box-shadow: inset 0 1px 0 var(--wdc-highlight);
+}
+
+/* 사령관 드로어 하단 기준 배지 · 결정 내비게이션 · 컴포저 버튼 유리 통일 */
+.the-world-root .the-world-drawer .the-world-real-chat-host .commodore-decision-kind {
+  border: 1px solid var(--wdc-border);
+  background: var(--wdc-glass-chip);
+  color: var(--wdc-ink);
+  box-shadow: inset 0 1px 0 var(--wdc-highlight);
+}
+
+.the-world-root .the-world-drawer .the-world-real-chat-host .commodore-decision-kind.is-ask,
+.the-world-root .the-world-drawer .the-world-real-chat-host .commodore-decision-kind.is-criteria,
+.the-world-root .the-world-drawer .the-world-real-chat-host .commodore-decision-kind.is-review {
+  border-color: var(--wdc-glass-active-border);
+  background: var(--wdc-glass-active-bg);
+  color: var(--wdc-ink-amber);
+}
+
+.the-world-root[data-sky-phase] .the-world-drawer :is(.the-world-real-chat-host, .the-world-taskforce-host) .fc-composer-capsule .fc-composer-circle,
+:root[data-theme="light"]:not([data-view-mode="mobile"]) .the-world-root[data-sky-phase] .the-world-drawer :is(.the-world-real-chat-host, .the-world-taskforce-host) .fc-composer-capsule .fc-composer-plus:not(:hover):not(:focus-visible):not([aria-expanded="true"]) {
+  border: 1px solid var(--wdc-border);
+  background: var(--wdc-glass-chip);
+  color: var(--wdc-ink);
+  box-shadow: inset 0 1px 0 var(--wdc-highlight);
+}
+
+.the-world-root[data-sky-phase] .the-world-drawer :is(.the-world-real-chat-host, .the-world-taskforce-host) .fc-composer-capsule .fc-composer-circle:hover {
+  border-color: var(--wdc-glass-active-border);
+  background: var(--wdc-glass-chip-hover);
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root[data-sky-phase] .the-world-drawer :is(.the-world-real-chat-host, .the-world-taskforce-host) .fc-composer-capsule .fc-composer-send.is-idle {
+  border: 1px solid var(--wdc-border-subtle);
+  background: var(--wdc-glass-pill);
+  color: var(--wdc-ink-muted);
+  box-shadow: inset 0 1px 0 var(--wdc-highlight);
+}
+
+/* 지휘관 원장 보고 펼치기 · 임무 번호 배지 유리 통일 */
+.the-world-root .the-world-drawer .the-world-real-chat-host .commander-flow-collapse-btn,
+.the-world-root .the-world-drawer .the-world-real-chat-host .commander-flow-record-btn,
+.the-world-root .the-world-drawer .the-world-real-chat-host .commander-flow-mini-chip {
+  border-color: var(--wdc-border);
+  background: var(--wdc-glass-chip);
+  color: var(--wdc-ink);
+  box-shadow: inset 0 1px 0 var(--wdc-highlight);
+}
+
+.the-world-root .the-world-drawer .the-world-real-chat-host .commander-flow-collapse-btn:hover,
+.the-world-root .the-world-drawer .the-world-real-chat-host .commander-flow-record-btn:hover {
+  border-color: var(--wdc-glass-active-border);
+  background: var(--wdc-glass-chip-hover);
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root .the-world-drawer .the-world-real-chat-host .objectives-mission-dock-num {
+  border: 1px solid var(--wdc-border);
+  background: var(--wdc-glass-pill);
+  color: var(--wdc-ink);
+  box-shadow: inset 0 1px 0 var(--wdc-highlight);
+}
+
+/* #9: 낮 지휘관 드로어 · 합동 작전 원탁 컴포저 위 공급자 원형 아이콘 대비 복원 */
+.the-world-root[data-sky-phase="day"] .the-world-drawer :is(.the-world-real-chat-host, .the-world-taskforce-host) .quota-toolbar-summary__ring {
+  background: oklch(99.6% 0.004 94 / 76%);
+  box-shadow:
+    inset 0 0 0 1px var(--wdc-border),
+    inset 0 1px 0 var(--wdc-highlight);
+  color: var(--wdc-ink);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-drawer :is(.the-world-real-chat-host, .the-world-taskforce-host) .quota-toolbar-summary__ring:hover,
+.the-world-root[data-sky-phase="day"] .the-world-drawer :is(.the-world-real-chat-host, .the-world-taskforce-host) .quota-toolbar-summary__ring.is-hovered {
+  background: oklch(100% 0.003 94 / 94%);
+  box-shadow:
+    inset 0 0 0 1px var(--wdc-glass-active-border),
+    inset 0 1px 0 var(--wdc-highlight);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-drawer :is(.the-world-real-chat-host, .the-world-taskforce-host) .quota-toolbar-summary__track {
+  stroke: color-mix(in oklch, var(--wdc-ink) 30%, transparent);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-drawer :is(.the-world-real-chat-host, .the-world-taskforce-host) .quota-toolbar-summary__glyph {
+  color: var(--wdc-ink);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-drawer :is(.the-world-real-chat-host, .the-world-taskforce-host) .quota-toolbar-summary__ring--muted .quota-toolbar-summary__glyph {
+  opacity: 0.74;
+  filter: none;
+  color: var(--wdc-ink);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-drawer :is(.the-world-real-chat-host, .the-world-taskforce-host) .objective-launch-provider-glyph {
+  border-color: color-mix(in oklch, var(--launch-provider-tone, var(--wdc-ink)) 46%, var(--wdc-border));
+  background: color-mix(in oklch, var(--launch-provider-tone, var(--wdc-ink)) 14%, oklch(99.6% 0.004 94 / 86%));
+  color: var(--launch-provider-tone, var(--wdc-ink));
+}
+
+/* #9: 낮 지휘관 원장 하단 개시 / 다시 구상 버튼 고대비 유리 틴트 보강 */
+.the-world-root[data-sky-phase="day"] .the-world-drawer .the-world-real-chat-host .group-composer-action {
+  border-color: color-mix(in oklch, var(--mongle-amber) 48%, var(--wdc-border));
+  background: color-mix(in oklch, var(--mongle-amber) 12%, oklch(99.6% 0.004 94 / 90%));
+  color: var(--wdc-ink-amber);
+  font-weight: var(--weight-bold);
+  box-shadow: inset 0 1px 0 var(--wdc-highlight);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-drawer .the-world-real-chat-host .group-composer-action:not([aria-disabled="true"]):hover,
+.the-world-root[data-sky-phase="day"] .the-world-drawer .the-world-real-chat-host .group-composer-action:not([aria-disabled="true"]):focus-visible {
+  border-color: color-mix(in oklch, var(--mongle-amber) 68%, var(--wdc-border));
+  background: color-mix(in oklch, var(--mongle-amber) 20%, oklch(99.8% 0.004 94 / 96%));
+  color: var(--wdc-ink-amber);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-drawer .the-world-real-chat-host .group-composer-action.is-primary,
+.the-world-root[data-sky-phase="day"] .the-world-drawer .the-world-real-chat-host .group-composer-action[aria-pressed="true"] {
+  border-color: color-mix(in oklch, var(--mongle-crimson) 50%, var(--wdc-border));
+  background: color-mix(in oklch, var(--mongle-crimson) 14%, oklch(99.6% 0.004 94 / 92%));
+  color: var(--wdc-ink-crimson);
+  font-weight: var(--weight-bold);
+  box-shadow: inset 0 1px 0 var(--wdc-highlight);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-drawer .the-world-real-chat-host .group-composer-action.is-primary:not([aria-disabled="true"]):hover,
+.the-world-root[data-sky-phase="day"] .the-world-drawer .the-world-real-chat-host .group-composer-action[aria-pressed="true"]:not([aria-disabled="true"]):hover,
+.the-world-root[data-sky-phase="day"] .the-world-drawer .the-world-real-chat-host .group-composer-action.is-primary:not([aria-disabled="true"]):focus-visible,
+.the-world-root[data-sky-phase="day"] .the-world-drawer .the-world-real-chat-host .group-composer-action[aria-pressed="true"]:not([aria-disabled="true"]):focus-visible {
+  border-color: color-mix(in oklch, var(--mongle-crimson) 68%, var(--wdc-border));
+  background: color-mix(in oklch, var(--mongle-crimson) 22%, oklch(99.8% 0.004 94 / 96%));
+  color: var(--wdc-ink-crimson);
+}
+
+/* ── 8. 모션 축소 및 고대비 접근성 ────────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .the-world-root .the-world-drawer-back-btn {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .the-world-root .the-world-real-chat-host .context-rail-chip,
+  .the-world-root .the-world-real-chat-host .context-rail-card,
+  .the-world-root .the-world-real-chat-host .context-rail-fly.is-panel,
+  .the-world-root .the-world-real-chat-host .commodore-map-stage-panel,
+  .the-world-root .the-world-real-chat-host .group-ledger-head {
+    border: 1px solid ButtonText;
+  }
+}

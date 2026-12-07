@@ -1374,9 +1374,7 @@ describe("feature-b (다) store multi-server isolation", () => {
         openCreateCommodore: () => undefined,
         openApprovals: () => undefined,
         renderActorConversation: () => null,
-        renderCommodorePanel: () => null,
         renderCommodoreAsks: () => null,
-        renderObjectivePanel: () => null,
       }),
     };
 

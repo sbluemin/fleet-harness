@@ -1,28 +1,46 @@
 import type { ConsoleLocale, LocalizedText } from "@fleet-console/i18n";
+import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useConsoleState } from "../hooks/use-store.js";
 import { useOptionalActiveServerStore } from "../runtime/screen-context.js";
 import { subscribeServerRouteSwitch } from "../runtime/server-route.js";
 import { createServerBucket, getActiveServer, requestServer } from "../runtime/server-bucket.js";
 import type { ServerStore } from "../runtime/server-store.js";
+import type { ObjectiveGeometry, ObjectiveRecord } from "./types.js";
+import { useHostCapabilities } from "./use-host-capabilities.js";
 
 import { CommodoreAskCard } from "../../../../features/commodore/client/commodore-ask.js";
-import { actionWord, errorWord, failureWord, reasonWord } from "../../../../features/commodore/client/commodore-chat.js";
+import { actionFailureWord, actionWord, errorWord, failureWord, reasonWord } from "../../../../features/commodore/client/commodore-chat.js";
 import { CommodoreChatPane } from "../../../../features/commodore/client/commodore-chat-pane.js";
+import { CliFailureCard } from "../../../../features/commodore/client/commodore-cli-status.js";
 import { CommodoreComposerSettings } from "../../../../features/commodore/client/commodore-composer-settings.js";
-import { openCommodoreConversation } from "../../../../features/commodore/client/commodore-conversation.js";
+import {
+  CommodoreContextRailNavigationContext,
+  type CommodoreContextRailNavigation,
+} from "../../../../features/commodore/client/commodore-context-rail.js";
+import {
+  CommodoreBrowserTabPreviews,
+  CommodoreComputerScreenShare,
+  COMMODORE_SURFACE_ID,
+  openCommodoreConversation,
+} from "../../../../features/commodore/client/commodore-conversation.js";
 import type { AgentConversationProps } from "../../../../features/execution/shared/chat-renderer.js";
 import { readCommodoreList, setZoneCommodore, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { requestCommodoreCreate } from "../../../../features/commodore/client/commodore-create-modal.js";
 import {
   CommodoreDescription,
-  CommodoreSettings,
   fillCommodoreComposerDraft,
   hasCommodoreComposerDraft,
   subscribeCommodoreComposerDraft,
 } from "../../../../features/commodore/client/commodore-inbox-section.js";
-import { setCommodoreMapMode } from "../../../../features/commodore/client/commodore-map/map-mode.js";
-import { MEMORY_BRANCH_LABEL, useCommodoreMemoryTree } from "../../../../features/commodore/client/commodore-memory.js";
-import { CommodoreRoutines } from "../../../../features/commodore/client/commodore-routines.js";
+import {
+  requestCommodoreMapEdit,
+  setCommodoreMapMode,
+  useCommodoreMapEditRequest,
+  useCommodoreMapMode,
+} from "../../../../features/commodore/client/commodore-map/map-mode.js";
+import { formatMemoryReviewDraft, mapPanelFacts } from "../../../../features/commodore/client/commodore-map/map-panel.js";
+import { CommodoreMapScreen } from "../../../../features/commodore/client/commodore-map/map-view.js";
 import {
   commodoreLanguage,
   commodoreRevision,
@@ -33,7 +51,6 @@ import {
   openAsks,
   readCommodore,
   removeCommodoreRoutine,
-  renameCommodore,
   retryCommodore,
   skipCommodoreFailed,
   stopCommodore,
@@ -44,23 +61,28 @@ import {
   useCommodore,
 } from "../../../../features/commodore/client/commodore-state.js";
 import { getT as getCommodoreT } from "../../../../features/commodore/client/i18n/index.js";
+import type { MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import type { CommodoreLiveEvent, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import {
-  formatCommodoreStatusLabel,
   formatCommodoreStepLabel,
   resolveCommodoreStatus,
-  type ResolvedCommodoreStatus,
 } from "../../../../features/the-world/shared/commodore-status-projection.js";
 import { useCommodoreOpenUIPort } from "../../../../features/commodore/client/openui-ports.js";
-import { OpenUIPluginBoundary } from "../../../../features/execution/client/agent/openui-boundary.js";
+import { BrowserActivityLines } from "../../../../features/browser/client/browser-activity.js";
+import { useAllObjectiveUseRequests, type ObjectiveUseRequest } from "../../../../features/computer-use/client/computer-screen-share.js";
+import { agentObjectiveKind, ComposerTopEntries } from "../../../../features/execution/client/agent/index.js";
+import { OpenUINavigationContext, OpenUIPluginBoundary } from "../../../../features/execution/client/agent/openui-boundary.js";
 import { StreamedMarkdown } from "../../../../features/execution/client/agent/streamed-markdown.js";
+import { pluginRuntimeState } from "../../../../features/execution/client/objective-activity.js";
+import type { ObjectiveRenderContext } from "../../../../features/execution/shared/client-contract.js";
 import type { OpenUIOpenPort } from "@fleet-console/markdown/openui";
-import { exitTheWorld } from "../../../../features/the-world/client/world-store.js";
+import { suspendTheWorld } from "../../../../features/the-world/client/world-store.js";
 import { stopAgentChatTurn } from "../../../../features/execution/client/agent/api.js";
 import { getAgentState, getSessionStep, getSessionStepDetail, subscribe as subscribeAgent, subscribeAllSessionSteps } from "../../../../features/execution/client/agent/store.js";
-import { DecisionCard } from "../../../../features/execution/client/agent/chat/group/group-cards.js";
-import { GroupComposer } from "../../../../features/execution/client/agent/chat/group/group-composer.js";
-import { GroupConversation } from "../../../../features/execution/client/agent/chat/group/group-conversation.js";
+import { CommanderFlowConversation } from "../../../../features/execution/client/agent/chat/group/commander-flow.js";
+import { DecisionCard, UseRequestGroupCard } from "../../../../features/execution/client/agent/chat/group/group-cards.js";
+import { fillGroupComposerDraft, GroupComposer } from "../../../../features/execution/client/agent/chat/group/group-composer.js";
+import { MemberLedger } from "../../../../features/execution/client/agent/chat/group/install.js";
 import { useLocalizedSnapshot } from "../../../../features/execution/client/agent/chat/group/speaker-mark.js";
 import { demandGroupTimeline, useGroupClusters, useGroupTimeline, useGroupTimelines } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
 import { ApprovalDiff, LifeRing } from "../../../../features/execution/client/approval/cards.js";
@@ -68,18 +90,14 @@ import { answerApproval, approvalItems, approvalTick, openApprovalList, subscrib
 import { getState as getConsoleState } from "./store.js";
 import type { ConversationSpeaker, GroupTimelineEntry } from "../../../../features/execution/shared/conversation/types.js";
 import { followupsJudgeable, livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
-import { missionTitle, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
-import { bandReason, objectiveBoardActions } from "../../../../features/objectives/client/board-actions.js";
+import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
+import { bandReason } from "../../../../features/objectives/client/board-actions.js";
 import { resultFileUrl } from "../../../../features/objectives/client/file-urls.js";
-import { discardedFollowups, isFollowupSelectable, newBatchId, openFollowups, steeredEdits } from "../../../../features/objectives/client/followups.js";
-import { FollowupCandidateList, FollowupDiscardedTrace } from "../../../../features/objectives/client/followups-view.js";
+import { newBatchId, openFollowups } from "../../../../features/objectives/client/followups.js";
 import { getT as getObjectivesT } from "../../../../features/objectives/client/i18n/index.js";
-import { LinkText } from "../../../../features/objectives/client/link-text.js";
-import { CommanderRowPanel } from "../../../../features/objectives/client/objectives-panel.js";
 import {
   applyObjectiveResponse,
   ensureFinishedObjectives,
-  extendObjective,
   findAnyObjective,
   findFinishedObjective,
   finishedObjectives,
@@ -90,14 +108,13 @@ import {
   objectivesApi,
   post,
   readAllObjectives,
-  returnPersonHold,
   subscribeFinishedObjectivesStore,
   subscribeObjective,
   subscribeObjectiveOrFinished,
 } from "../../../../features/objectives/client/objectives-state.js";
 import { openObjectiveConversation } from "../../../../features/objectives/client/fresh-conversation.js";
 import { EvidenceTextContent, safeExternalResultUrl } from "../../../../features/objectives/client/result-content.js";
-import type { WorldObjectiveLiveSummary } from "../../../../features/the-world/client/deps.js";
+import type { WorldConversationInitialIntent, WorldObjectiveLiveSummary } from "../../../../features/the-world/client/deps.js";
 import type { ObjectiveClusterSource } from "../../../../features/objectives/shared/objective-clusters.js";
 import {
   THE_WORLD_METRICS_PATH,
@@ -106,7 +123,6 @@ import {
 } from "@fleet-console/protocol/features/the-world/shared/world-metrics-contract";
 import type {
   WorldActorConversationState,
-  WorldActorPanelMode,
   WorldActorSpec,
   WorldApprovalDecision,
   WorldChatFeedEntry,
@@ -115,7 +131,6 @@ import type {
   WorldDeliverableArtifactItem,
   WorldDeliverableEvidenceItem,
   WorldDeliverablePrItem,
-  WorldDistrictSpec,
   WorldFollowupAdoptResult,
   WorldMemoryConsolidationResult,
   WorldMissionItem,
@@ -134,7 +149,6 @@ import type {
   WorldTrophyVillageRollup,
 } from "../../../../features/the-world/shared/world-types.js";
 import { getWorldT, type TheWorldMessageKey } from "../../../../features/the-world/client/i18n/index.js";
-import { WorldIcon } from "../../../../features/the-world/client/surfaces/world-icons.js";
 import {
   openTaskforce,
   requestTaskforceCreate,
@@ -150,8 +164,10 @@ import {
 } from "../../../../features/commodore/client/taskforce/state.js";
 import { useCommandBoardCounts } from "../../../../features/workspace/client/command-board/command-board-data.js";
 import { closeCommandBoard, openCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
-import { useCommanderRows } from "../../../../features/workspace/client/commander-tab/commander-rows.js";
-import { TasksCommanderList } from "../../../../features/workspace/client/commander-tab/commander-tasks-list.js";
+import { ContextRailHost } from "../../../../features/workspace/client/conversation/context-rail/rail.js";
+import { contextRailExtraFlyoutId, setContextFlyout } from "../../../../features/workspace/client/conversation/context-rail/store.js";
+import { ConversationDockHost } from "../../../../features/workspace/client/conversation/conversation-dock-height.js";
+import type { ContextRailScope } from "../../../../features/workspace/shared/context-rail.js";
 
 /**
  * 코어 조립 계층에서 `features/the-world`로 넘기는 실시간 대화·시스템 로그·인월드 패널 브리지.
@@ -708,6 +724,18 @@ export function ensureTheaterMetrics(options?: { readonly refresh?: boolean }): 
   return bucket.inFlight;
 }
 
+export {
+  deleteWorldPlaybook,
+  dispatchWorldCampaign,
+  ensureWorldCampaigns,
+  readWorldCampaigns,
+  saveWorldCampaignDraft,
+  saveWorldPlaybook,
+  subscribeWorldCampaigns,
+  updateWorldCampaignStatus,
+  WORLD_CAMPAIGNS_RETAIN_KEY,
+} from "./world-campaigns-store.js";
+
 interface CommodoreFeedCacheEntry {
   readonly actor: WorldActorSpec;
   readonly entries: readonly CommodoreTranscriptEntry[];
@@ -869,7 +897,7 @@ function WorldLinkBoundary({ port, language, children }: Omit<OriginBoundaryProp
     open: (target, at) => {
       if (!port.accepts(target)) return;
       port.open(target, at);
-      exitTheWorld({ reducedMotion: true });
+      suspendTheWorld();
     },
   }), [port]);
   return <OpenUIPluginBoundary port={navigation} language={language}>{children}</OpenUIPluginBoundary>;
@@ -1012,171 +1040,481 @@ function WorldCommodoreAsksView({ commodoreId }: { readonly commodoreId: string 
 
 function WorldCommodoreConversationHost({
   commodoreId,
+  initialIntent = null,
   onOpenObjective,
+  onOpenCommodore,
   onClose,
 }: {
   readonly commodoreId: string;
+  readonly initialIntent?: WorldConversationInitialIntent | undefined;
   readonly onOpenObjective: (objectiveId: string) => void;
+  readonly onOpenCommodore?: ((commodoreId: string) => void) | undefined;
   readonly onClose: () => void;
 }) {
   const locale = activeLocale();
   const ct = getCommodoreT(locale);
   const { view } = useCommodore(commodoreId);
+  const [hostEl, setHostEl] = useState<HTMLDivElement | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [ledgerOpen, setLedgerOpen] = useState(false);
+  const [mapFailure, setMapFailure] = useState<string | null>(null);
+
+  const mapMode = useCommodoreMapMode(commodoreId);
+  const editRequest = useCommodoreMapEditRequest(commodoreId);
 
   useEffect(() => {
     ensureCommodoreTranscript(commodoreId);
-    setCommodoreMapMode(commodoreId, "chat");
+    setCommodoreMapMode(commodoreId, initialIntent === "map" ? "map" : "chat");
     setSettingsOpen(false);
     setFailure(null);
+    setMapFailure(null);
     setLedgerOpen(false);
-  }, [commodoreId]);
+    if (initialIntent === "goals") {
+      setContextFlyout(contextRailExtraFlyoutId("goals"));
+    } else {
+      setContextFlyout(null);
+    }
+    return () => {
+      setContextFlyout(null);
+    };
+  }, [commodoreId, initialIntent]);
 
-  const openUIOpen = useCommodoreOpenUIPort(commodoreId, onOpenObjective);
+  const openUIOpen = useCommodoreOpenUIPort(commodoreId, onOpenObjective, onOpenCommodore);
   const openBoardAction = useMemo<AgentConversationProps["openBoardAction"]>(() => ({
     label: ct("commodore.trail.open"),
     open: (entry) => {
-      if (entry.objectiveId && !entry.objectiveId.startsWith("commodore:")) {
+      if (entry.objectiveId.startsWith("commodore:")) {
+        const targetCommodoreId = entry.objectiveId.slice("commodore:".length);
+        if (targetCommodoreId) onOpenCommodore?.(targetCommodoreId);
+      } else if (entry.objectiveId) {
         onOpenObjective(entry.objectiveId);
       }
     },
-  }), [ct, onOpenObjective]);
+  }), [ct, onOpenObjective, onOpenCommodore]);
+
+  const failMap = useCallback((error: unknown) => setMapFailure(actionFailureWord(ct, error)), [ct]);
+  const clearMapFailure = useCallback(() => setMapFailure(null), []);
+  const requestMapReview = useCallback((entry: MemoryEntry) => {
+    fillCommodoreComposerDraft(commodoreId, formatMemoryReviewDraft(ct, entry), { preserveExisting: true });
+    setCommodoreMapMode(commodoreId, "chat");
+  }, [commodoreId, ct]);
+
+  const railScope = useMemo<ContextRailScope>(
+    () => ({ kind: "surface", surfaceId: COMMODORE_SURFACE_ID, params: { commodoreId } }),
+    [commodoreId],
+  );
+  const railNav = useMemo<CommodoreContextRailNavigation>(() => ({
+    onOpenObjective,
+    onOpenCommandBoard: (targetCommodoreId) => {
+      openCommandBoard({ commodoreId: targetCommodoreId });
+      suspendTheWorld();
+    },
+  }), [onOpenObjective]);
 
   const topSettings = view ? (
     <CommodoreComposerSettings
       t={ct}
       commodoreId={commodoreId}
       view={view}
-      onFail={(error) => setFailure(errorWord(ct, error instanceof Error ? error.message : String(error)))}
+      onFail={(error) => setFailure(actionFailureWord(ct, error))}
       onClear={() => setFailure(null)}
       onOpenChange={setSettingsOpen}
     />
   ) : null;
 
+  const mapScreen = mapMode === "map" && view ? (
+    <CommodoreMapScreen
+      t={ct}
+      commodoreId={commodoreId}
+      state={view.state}
+      facts={mapPanelFacts(view.run, view.defaults.model)}
+      floatingPanel
+      onQuickEdit={(target) => { clearMapFailure(); requestCommodoreMapEdit(commodoreId, target); }}
+      onPanelClear={clearMapFailure}
+      editors={() => ({
+        description: (
+          <CommodoreDescription
+            key={commodoreId}
+            t={ct}
+            commodoreId={commodoreId}
+            description={view.state.description}
+            {...(editRequest?.target === "desc" ? { autoEditKey: editRequest.nonce } : {})}
+            onFail={failMap}
+            onClear={clearMapFailure}
+          />
+        ),
+      })}
+      failureLine={mapFailure ? <p className="objectives-commodore-failure" role="alert">{mapFailure}</p> : null}
+      onRequestReview={requestMapReview}
+      onOpenObjective={onOpenObjective}
+      onExit={() => setCommodoreMapMode(commodoreId, "chat")}
+    />
+  ) : null;
+
   return (
-    <div className="the-world-real-chat-host" data-role="commodore">
-      <CommodoreChatPane
-        commodoreId={commodoreId}
-        language={locale}
-        readOnly={false}
-        onBack={onClose}
-        openBoardAction={openBoardAction}
-        openUIOpen={openUIOpen}
-        composerTopEnd={topSettings}
-        composerTopEntries
-        ledgerOpen={ledgerOpen}
-        onLedgerOpenChange={setLedgerOpen}
-        failure={failure}
-        onFailureChange={setFailure}
-        dataSettingsOpen={settingsOpen}
-      />
+    <div ref={setHostEl} className="the-world-real-chat-host" data-role="commodore">
+      <ConversationDockHost.Provider value={hostEl}>
+        <CommodoreContextRailNavigationContext.Provider value={railNav}>
+          <ContextRailHost scope={railScope} slot={null}>
+            <div className="world-commodore-chat-body">
+              <CommodoreChatPane
+                commodoreId={commodoreId}
+                language={locale}
+                readOnly={false}
+                onBack={onClose}
+                openBoardAction={openBoardAction}
+                openUIOpen={openUIOpen}
+                composerTopEnd={topSettings}
+                composerTopEntries
+                ledgerOpen={ledgerOpen}
+                onLedgerOpenChange={setLedgerOpen}
+                failure={failure}
+                onFailureChange={setFailure}
+                alternateBody={mapScreen}
+                afterLog={mapMode === "chat" ? (
+                  <>
+                    <CommodoreComputerScreenShare commodoreId={commodoreId} language={locale} />
+                    <CommodoreBrowserTabPreviews commodoreId={commodoreId} language={locale} />
+                  </>
+                ) : null}
+                dataSettingsOpen={settingsOpen}
+              />
+            </div>
+          </ContextRailHost>
+        </CommodoreContextRailNavigationContext.Provider>
+      </ConversationDockHost.Provider>
     </div>
   );
 }
 
 function stopObjectiveParticipant(speaker: ConversationSpeaker): Promise<void> {
-  return speaker.objectiveId ? stopAgentChatTurn(speaker.objectiveId) : Promise.resolve();
+  return speaker.objectiveId ? stopAgentChatTurn(speaker.objectiveId, undefined, getActiveServer()) : Promise.resolve();
+}
+
+const WORLD_LEDGER_DEFAULT_GEOMETRY: ObjectiveGeometry = { x: 0, y: 0, width: 560, height: 720, zIndex: 0 };
+function noopLedgerAction(): void {}
+
+/** 더 월드 드로어 안의 읽기 전용 원장 본문 — 콘솔 본문 풀과 충돌하지 않게 `agentObjectiveKind.render`를 직접 감싼다. */
+function WorldObjectiveLedgerBody({
+  objectiveRecord,
+  language,
+  onClose,
+}: {
+  readonly objectiveRecord: ObjectiveRecord;
+  readonly language: ConsoleLocale;
+  readonly onClose: () => void;
+}) {
+  const consoleState = useConsoleState();
+  const capabilities = useHostCapabilities();
+  const runtimeState = pluginRuntimeState(
+    consoleState.objectiveRecordRuntime,
+    consoleState.objectiveRecordRuntimeHydration,
+    objectiveRecord.id,
+  );
+  const renderContext = useMemo<ObjectiveRenderContext>(() => ({
+    objectiveId: objectiveRecord.id,
+    theaterId: objectiveRecord.theaterId,
+    pluginId: null,
+    type: "agent",
+    objectiveRecord,
+    geometry: WORLD_LEDGER_DEFAULT_GEOMETRY,
+    active: true,
+    zoom: 1,
+    theme: consoleState.activeTheme,
+    language,
+    api: capabilities.api,
+    lifecycle: capabilities.lifecycle,
+    notifications: capabilities.notifications,
+    objectiveRecords: capabilities.objectiveRecords,
+    preferences: capabilities.preferences,
+    settings: capabilities.settings,
+    runtime: capabilities.runtime,
+    runtimeState,
+    bodyLive: true,
+    statusDetail: capabilities.statusDetail,
+    composer: capabilities.composer,
+    navigate: capabilities.navigate,
+    rail: capabilities.rail,
+    onActivate: noopLedgerAction,
+    onClose,
+    onGeometryChange: noopLedgerAction,
+  }), [objectiveRecord, consoleState.activeTheme, language, capabilities, runtimeState, onClose]);
+
+  if (!agentObjectiveKind.render) return null;
+  return (
+    <FeatureErrorBoundary fallback={null}>
+      {agentObjectiveKind.render(renderContext) as ReactNode}
+    </FeatureErrorBoundary>
+  );
+}
+
+function useWorldGroupUseRequests(rootObjectiveId: string): readonly ObjectiveUseRequest[] {
+  const state = useConsoleState();
+  const requests = useAllObjectiveUseRequests();
+  return useMemo(() => {
+    const ids = new Set([
+      rootObjectiveId,
+      ...state.nestedObjectiveRecords
+        .filter((record) => record.parentObjectiveId === rootObjectiveId)
+        .map((record) => record.id),
+    ]);
+    return requests.filter((request) => ids.has(request.objectiveId));
+  }, [rootObjectiveId, state.nestedObjectiveRecords, requests]);
 }
 
 function WorldObjectiveConversationHost({
   actor,
   rootObjectiveId,
+  initialFocusObjectiveId = null,
+  initialLedgerObjectiveId = null,
   onOpenObjective,
+  onOpenCommodore,
+  onClose,
 }: {
   readonly actor: WorldActorSpec;
   readonly rootObjectiveId: string;
+  readonly initialFocusObjectiveId?: string | null | undefined;
+  readonly initialLedgerObjectiveId?: string | null | undefined;
   readonly onOpenObjective: (objectiveId: string) => void;
+  readonly onOpenCommodore?: ((commodoreId: string) => void) | undefined;
+  readonly onClose: () => void;
 }) {
   const locale = activeLocale();
+  const cliT = getCommodoreT(locale);
+  const consoleState = useConsoleState();
   const rawSnapshot = useGroupTimeline(rootObjectiveId);
   const snapshot = useLocalizedSnapshot(rawSnapshot, locale);
   const clusters = useGroupClusters();
+  const useRequests = useWorldGroupUseRequests(rootObjectiveId);
+  const [hostEl, setHostEl] = useState<HTMLDivElement | null>(null);
   const [answered, setAnswered] = useState<readonly string[]>([]);
+  const [openLedgerId, setOpenLedgerId] = useState<string | null>(initialLedgerObjectiveId ?? null);
 
   useEffect(() => {
     ensureObjectiveTimeline(rootObjectiveId);
     setAnswered([]);
-  }, [rootObjectiveId]);
+    setOpenLedgerId(initialLedgerObjectiveId ?? null);
+    setContextFlyout(null);
+    return () => {
+      setContextFlyout(null);
+    };
+  }, [rootObjectiveId, initialLedgerObjectiveId]);
 
   const conversation = useMemo(
     () => clusters.find((cluster) => cluster.conversation?.objectiveId === rootObjectiveId)?.conversation ?? null,
     [clusters, rootObjectiveId],
   );
   const actions = conversation?.actions ?? null;
+  const renderGraph = conversation?.renderMissionGraph;
+  const recordedObjective = conversation?.recordedObjective === true;
   const commander = useMemo(
     () => snapshot.participants.find((participant) => participant.speaker.kind === "commander")?.speaker ?? null,
     [snapshot.participants],
   );
   const decision = snapshot.decision && !answered.includes(snapshot.decision.id) ? snapshot.decision : null;
 
+  const resendCliFailure = useCallback(() => {
+    if (!actions || !snapshot.cliFailurePrompt) return;
+    void actions.send({ kind: "commander" }, snapshot.cliFailurePrompt).catch(() => undefined);
+  }, [actions, snapshot.cliFailurePrompt]);
+
   const sendOpenUI = useCallback((text: string, speaker: ConversationSpeaker) => {
     void actions?.send({ kind: speaker.kind === "commodore" ? "commodore" : "commander" }, text).catch(() => undefined);
   }, [actions]);
 
-  const handleOpenBoardAction = useCallback((request: { readonly objectiveId: string }) => {
-    if (request.objectiveId) onOpenObjective(request.objectiveId);
-  }, [onOpenObjective]);
+  const draftOpenUI = useCallback((text: string) => {
+    fillGroupComposerDraft(rootObjectiveId, text);
+  }, [rootObjectiveId]);
 
-  const cards = decision ? (
-    <DecisionCard
-      decision={decision}
+  const baseOpenUIOpen = conversation?.openUIOpen ?? null;
+  const worldOpenUIOpen = useMemo<OpenUIOpenPort | null>(() => {
+    if (!baseOpenUIOpen) return null;
+    return {
+      accepts: baseOpenUIOpen.accepts,
+      resolve: baseOpenUIOpen.resolve,
+      open: (target, origin) => {
+        if (target.kind === "objective") {
+          onOpenObjective(target.id);
+          return;
+        }
+        if (target.kind === "commodore" && onOpenCommodore) {
+          onOpenCommodore(target.id);
+          return;
+        }
+        baseOpenUIOpen.open(target, origin);
+      },
+    };
+  }, [baseOpenUIOpen, onOpenObjective, onOpenCommodore]);
+
+  const resolveRecord = useCallback((objectiveId: string, isMember: boolean): ObjectiveRecord => {
+    const found = consoleState.objectiveRecords.find((record) => record.id === objectiveId)
+      ?? consoleState.nestedObjectiveRecords.find((record) => record.id === objectiveId);
+    if (found) return found;
+    const boardObjective = findAnyObjective(rootObjectiveId);
+    const participant = snapshot.participants.find((item) => item.speaker.objectiveId === objectiveId);
+    return {
+      id: objectiveId,
+      commodoreId: boardObjective?.commodoreId ?? actor.commodoreId ?? "",
+      theaterId: boardObjective?.theaterId ?? "",
+      title: participant?.speaker.name ?? boardObjective?.title ?? actor.name,
+      ...(isMember ? { parentObjectiveId: rootObjectiveId } : {}),
+      ts: { createdAt: 0, updatedAt: 0 },
+    };
+  }, [consoleState.objectiveRecords, consoleState.nestedObjectiveRecords, rootObjectiveId, snapshot.participants, actor.commodoreId, actor.name]);
+
+  const handleOpenLedger = useCallback((objectiveId: string) => {
+    setContextFlyout(null);
+    setOpenLedgerId(objectiveId);
+  }, []);
+
+  const handleCloseLedger = useCallback(() => {
+    setContextFlyout(null);
+    setOpenLedgerId(null);
+  }, []);
+
+  const bodyObjectiveId = openLedgerId ?? initialFocusObjectiveId ?? rootObjectiveId;
+  const railScope = useMemo<ContextRailScope>(
+    () => ({ kind: "objective", objectiveId: rootObjectiveId, bodyObjectiveId }),
+    [rootObjectiveId, bodyObjectiveId],
+  );
+
+  const cards = (
+    <>
+      {decision ? (
+        <DecisionCard
+          decision={decision}
+          actions={actions}
+          asker={commander}
+          language={locale}
+          onAnswered={(id) => setAnswered((current) => (current.includes(id) ? current : [...current, id]))}
+        />
+      ) : null}
+      {useRequests.map((request) => <UseRequestGroupCard key={request.id} request={request} />)}
+      {snapshot.cliFailure ? (
+        <CliFailureCard
+          t={cliT}
+          cause={snapshot.cliFailure}
+          canResend={Boolean(actions && snapshot.cliFailurePrompt)}
+          onResend={resendCliFailure}
+        />
+      ) : null}
+    </>
+  );
+
+  const composer = (
+    <GroupComposer
+      key={rootObjectiveId}
+      rootObjectiveId={rootObjectiveId}
+      snapshot={snapshot}
       actions={actions}
-      asker={commander}
       language={locale}
-      onAnswered={(id) => setAnswered((current) => (current.includes(id) ? current : [...current, id]))}
+      topEntries={recordedObjective ? <ComposerTopEntries /> : null}
+      renderControls={conversation?.renderComposerControls}
+      cliFailure={snapshot.cliFailure ?? null}
+      onStopOne={stopObjectiveParticipant}
     />
-  ) : null;
+  );
+
+  const rootRecord = useMemo(() => resolveRecord(rootObjectiveId, false), [resolveRecord, rootObjectiveId]);
+  const ledgerRecord = useMemo(
+    () => (openLedgerId ? resolveRecord(openLedgerId, openLedgerId !== rootObjectiveId) : null),
+    [openLedgerId, resolveRecord, rootObjectiveId],
+  );
 
   return (
-    <div className="the-world-real-chat-host" data-role={actor.role}>
-      <GroupConversation
-        snapshot={snapshot}
-        language={locale}
-        fold
-        cards={cards}
-        onOpenCommodoreRecord={handleOpenBoardAction}
-        {...(actions ? { onOpenUISend: sendOpenUI } : {})}
-        composer={(
-          <GroupComposer
-            key={rootObjectiveId}
-            rootObjectiveId={rootObjectiveId}
-            snapshot={snapshot}
-            actions={actions}
-            language={locale}
-            cliFailure={snapshot.cliFailure ?? null}
-            onStopOne={stopObjectiveParticipant}
-          />
-        )}
-      />
+    <div ref={setHostEl} className="the-world-real-chat-host" data-role={actor.role === "commodore" ? "commander" : actor.role}>
+      <ConversationDockHost.Provider value={hostEl}>
+        <ContextRailHost scope={railScope} slot={null}>
+          <div className="world-objective-flow-body">
+            {openLedgerId && ledgerRecord ? (
+              <MemberLedger
+                root={rootRecord}
+                member={ledgerRecord}
+                language={locale}
+                onBack={handleCloseLedger}
+              >
+                <WorldObjectiveLedgerBody
+                  key={ledgerRecord.id}
+                  objectiveRecord={ledgerRecord}
+                  language={locale}
+                  onClose={onClose}
+                />
+              </MemberLedger>
+            ) : (
+              <OpenUINavigationContext.Provider value={worldOpenUIOpen}>
+                <CommanderFlowConversation
+                  snapshot={snapshot}
+                  language={locale}
+                  variant="canvas"
+                  awaitingCheckpoint={Boolean(decision) || useRequests.length > 0}
+                  onOpenLedger={handleOpenLedger}
+                  cards={cards}
+                  composer={composer}
+                  browserNotice={<BrowserActivityLines objectiveId={rootObjectiveId} />}
+                  {...(renderGraph ? { renderMissionGraph: (direction, controls) => renderGraph(direction, controls, locale) } : {})}
+                  {...(actions ? { onOpenUISend: sendOpenUI, onOpenUIDraft: draftOpenUI } : {})}
+                />
+              </OpenUINavigationContext.Provider>
+            )}
+          </div>
+        </ContextRailHost>
+      </ConversationDockHost.Provider>
     </div>
   );
 }
 
 export function renderActorConversation(props: {
   readonly actor: WorldActorSpec;
+  readonly inspectedObjectiveId?: string | null | undefined;
+  readonly initialIntent?: WorldConversationInitialIntent | undefined;
   readonly onOpenObjective: (objectiveId: string) => void;
+  readonly onOpenCommodore?: ((commodoreId: string) => void) | undefined;
   readonly onClose: () => void;
 }): ReactNode {
+  // 사령관 드로어 안에서 목표를 클릭해 드릴다운한 경우: 콘솔과 동일한 지휘관 플로우·원장·우측 카드로 전환한다.
+  if (props.actor.role === "commodore" && props.inspectedObjectiveId) {
+    return (
+      <WorldObjectiveConversationHost
+        key={props.inspectedObjectiveId}
+        actor={props.actor}
+        rootObjectiveId={props.inspectedObjectiveId}
+        onOpenObjective={props.onOpenObjective}
+        onOpenCommodore={props.onOpenCommodore}
+        onClose={props.onClose}
+      />
+    );
+  }
   if (props.actor.role === "commodore" && props.actor.commodoreId) {
     return (
       <WorldCommodoreConversationHost
         key={props.actor.commodoreId}
         commodoreId={props.actor.commodoreId}
+        initialIntent={props.initialIntent}
         onOpenObjective={props.onOpenObjective}
+        onOpenCommodore={props.onOpenCommodore}
         onClose={props.onClose}
       />
     );
   }
-  const rootObjectiveId = props.actor.rootObjectiveId ?? props.actor.objectiveId ?? null;
+  const rootObjectiveId = props.inspectedObjectiveId ?? props.actor.rootObjectiveId ?? props.actor.objectiveId ?? null;
   if (rootObjectiveId) {
+    const memberObjectiveId = props.actor.role === "member" && props.actor.objectiveId && props.actor.objectiveId !== rootObjectiveId
+      ? props.actor.objectiveId
+      : null;
+    const initialLedgerObjectiveId = props.initialIntent === "ledger"
+      ? (memberObjectiveId ?? rootObjectiveId)
+      : null;
     return (
       <WorldObjectiveConversationHost
-        key={rootObjectiveId}
+        key={`${rootObjectiveId}:${memberObjectiveId ?? ""}`}
         actor={props.actor}
         rootObjectiveId={rootObjectiveId}
+        initialFocusObjectiveId={memberObjectiveId}
+        initialLedgerObjectiveId={initialLedgerObjectiveId}
         onOpenObjective={props.onOpenObjective}
+        onOpenCommodore={props.onOpenCommodore}
+        onClose={props.onClose}
       />
     );
   }
@@ -1189,430 +1527,8 @@ export function renderActorConversation(props: {
   );
 }
 
-function WorldCommodoreMemorySection({ commodoreId }: { readonly commodoreId: string }) {
-  const locale = activeLocale();
-  const t = getCommodoreT(locale);
-  const wt = getWorldT(locale);
-  const [query, setQuery] = useState("");
-  const { memory, branches } = useCommodoreMemoryTree(commodoreId, query);
-
-  useEffect(() => {
-    void loadCommodoreMemory(commodoreId);
-  }, [commodoreId]);
-
-  return (
-    <section
-      className="the-world-panel-card"
-      data-empty={branches.length === 0 ? "true" : "false"}
-    >
-      <div className="the-world-panel-card-head">
-        <h4 className="the-world-panel-title-row">
-          <WorldIcon name="memory" size={15} tone="plum" />
-          <span>{wt("theWorld.bridge.memoryHeading", { count: memory.entries.length })}</span>
-        </h4>
-        {memory.entries.length > 0 ? (
-          <input
-            type="search"
-            className="the-world-input the-world-panel-search"
-            value={query}
-            placeholder={wt("theWorld.panel.memorySearchPlaceholder")}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        ) : null}
-      </div>
-      {branches.length === 0 ? (
-        <p className="the-world-panel-empty">
-          {wt("theWorld.bridge.memoryEmpty")}
-        </p>
-      ) : (
-        <div className="the-world-memory-list">
-          {branches.map((group) => (
-            <div key={group.branch} className="the-world-memory-branch">
-              <div className="the-world-memory-branch-title">
-                {t(MEMORY_BRANCH_LABEL[group.branch])} ({group.count})
-              </div>
-              {group.topics.map((topic) => (
-                <div key={topic.topic} className="the-world-memory-topic">
-                  {topic.entries.map((entry, idx) => (
-                    <div key={`${entry.branch}:${entry.topic}:${entry.title}:${idx}`} className="the-world-memory-entry">
-                      <strong>{entry.title}</strong>
-                      <span>{entry.description}</span>
-                    </div>
-                  ))}
-                </div>
-              ))}
-            </div>
-          ))}
-        </div>
-      )}
-    </section>
-  );
-}
-
-function WorldCommodoreGoalsCard({
-  commodoreId,
-  heading,
-  locale,
-  onOpenObjective,
-  onAssignInChat,
-}: {
-  readonly commodoreId: string;
-  readonly heading: string;
-  readonly locale: ConsoleLocale;
-  readonly onOpenObjective: (objectiveId: string) => void;
-  readonly onAssignInChat?: (() => void) | undefined;
-}) {
-  const wt = getWorldT(locale);
-  const { sorted } = useCommanderRows(commodoreId, null);
-
-  if (sorted.length === 0) {
-    return (
-      <section className="the-world-panel-card" data-empty="true">
-        <div className="the-world-panel-card-head">
-          <h4 className="the-world-panel-subtitle the-world-panel-title-row">
-            <WorldIcon name="questMap" size={14} tone="moss" />
-            <span>{heading}</span>
-          </h4>
-          {onAssignInChat ? (
-            <button
-              type="button"
-              className="the-world-btn"
-              onClick={onAssignInChat}
-            >
-              <WorldIcon name="chat" size={12} tone="amber" />
-              <span>{wt("theWorld.bridge.assignInChat")}</span>
-            </button>
-          ) : null}
-        </div>
-        <p className="the-world-panel-empty">
-          {wt("theWorld.bridge.goalsEmpty")}
-        </p>
-      </section>
-    );
-  }
-
-  return (
-    <section className="the-world-panel-card" data-empty="false">
-      <TasksCommanderList
-        commodoreId={commodoreId}
-        selectedId={null}
-        heading={heading}
-        onSelect={({ objectiveId }) => {
-          if (objectiveId) onOpenObjective(objectiveId);
-        }}
-      />
-    </section>
-  );
-}
-
-function WorldCommodorePanelBody({
-  commodoreId,
-  tab,
-  resolvedStatus,
-  onOpenObjective,
-  onRequestRoutine,
-  onOpenRoutineBoard,
-  onJumpToDistrict,
-  districts,
-}: {
-  readonly commodoreId: string;
-  readonly tab: WorldActorPanelMode;
-  readonly resolvedStatus?: ResolvedCommodoreStatus | undefined;
-  readonly onOpenObjective: (objectiveId: string) => void;
-  readonly onRequestRoutine?: (() => void) | undefined;
-  readonly onOpenRoutineBoard?: ((commodoreId: string) => void) | undefined;
-  readonly onJumpToDistrict?: ((theaterId: string) => void) | undefined;
-  readonly districts?: readonly WorldDistrictSpec[] | undefined;
-}) {
-  const locale = activeLocale();
-  const t = getCommodoreT(locale);
-  const wt = getWorldT(locale);
-  const { view } = useCommodore(commodoreId);
-  const [failure, setFailure] = useState<string | null>(null);
-  const [aliasDraft, setAliasDraft] = useState("");
-  const [aliasBusy, setAliasBusy] = useState(false);
-
-  useEffect(() => {
-    ensureCommodoreTranscript(commodoreId);
-  }, [commodoreId]);
-
-  useEffect(() => {
-    setAliasDraft(view?.state.alias ?? "");
-  }, [view?.state.alias]);
-
-  const onFail = useCallback((error: unknown) => {
-    setFailure(failureWord(t, error instanceof Error ? error.message : String(error)));
-  }, [t]);
-  const onClear = useCallback(() => setFailure(null), []);
-
-  if (!view) {
-    return (
-      <div className="the-world-panel-empty">
-        {wt("theWorld.bridge.loading")}
-      </div>
-    );
-  }
-
-  const run = view.run;
-  const routines = view.state.routines ?? [];
-  const ctxPct = run.context && run.context.window > 0
-    ? Math.min(100, Math.round((run.context.inputTokens / run.context.window) * 100))
-    : null;
-
-  return (
-    <div className="the-world-console-host">
-      {failure ? (
-        <div className="the-world-dialogue-feedback is-error" role="alert">
-          {failure}
-        </div>
-      ) : null}
-
-      {tab === "goals" ? (
-        <div className="the-world-panel-stack">
-          <WorldCommodoreGoalsCard
-            commodoreId={commodoreId}
-            heading={t("commodore.tasks.goals")}
-            locale={locale}
-            onOpenObjective={onOpenObjective}
-            onAssignInChat={onRequestRoutine}
-          />
-          <section
-            className="the-world-panel-card"
-            data-empty={routines.length === 0 ? "true" : "false"}
-          >
-            <div className="the-world-panel-card-head">
-              <h4 className="the-world-panel-subtitle the-world-panel-title-row">
-                <WorldIcon name="routine" size={14} tone="amber" />
-                <span>{t("commodore.tasks.routines")}</span>
-              </h4>
-              {onOpenRoutineBoard ? (
-                <button
-                  type="button"
-                  className="the-world-btn"
-                  data-routine-board-link="drawer"
-                  aria-label={wt("theWorld.bridge.openRoutineBoardAria")}
-                  onClick={() => onOpenRoutineBoard(commodoreId)}
-                >
-                  <WorldIcon name="windmill" size={12} tone="amber" />
-                  <span>{wt("theWorld.bridge.openRoutineBoard")}</span>
-                </button>
-              ) : routines.length === 0 && onRequestRoutine ? (
-                <button
-                  type="button"
-                  className="the-world-btn"
-                  onClick={onRequestRoutine}
-                >
-                  <WorldIcon name="chat" size={12} tone="amber" />
-                  <span>{wt("theWorld.bridge.setupRoutineInChat")}</span>
-                </button>
-              ) : null}
-            </div>
-            <CommodoreRoutines commodoreId={commodoreId} language={locale} />
-          </section>
-        </div>
-      ) : null}
-
-      {tab === "info" ? (
-        <div className="the-world-panel-stack">
-          <section className="the-world-drawer-stats">
-            <span className="the-world-drawer-stat">
-              <span className="the-world-drawer-stat-label">{wt("theWorld.bridge.statPhase")}</span>
-              <strong
-                className="the-world-drawer-stat-value"
-                data-testid="world-drawer-profile-status"
-              >
-                {formatCommodoreStatusLabel(
-                  resolvedStatus ?? resolveCommodoreStatus({ run, openAsksCount: openAsks(commodoreId).length }),
-                  locale,
-                )}
-              </strong>
-            </span>
-            <span className="the-world-drawer-stat">
-              <span className="the-world-drawer-stat-label">{wt("theWorld.bridge.statSessions")}</span>
-              <strong className="the-world-drawer-stat-value">{run.totals.session} · {run.totals.actions}</strong>
-            </span>
-            <span className="the-world-drawer-stat">
-              <span className="the-world-drawer-stat-label">{wt("theWorld.bridge.statCost")}</span>
-              <strong className="the-world-drawer-stat-value">${run.totals.costUsd.toFixed(3)}</strong>
-            </span>
-            {ctxPct !== null ? (
-              <span className="the-world-drawer-stat">
-                <span className="the-world-drawer-stat-label">{wt("theWorld.bridge.statContext")}</span>
-                <strong className="the-world-drawer-stat-value">{ctxPct}%</strong>
-              </span>
-            ) : null}
-          </section>
-
-          <section
-            className="the-world-panel-card"
-            data-empty={view.state.description.text.trim().length === 0 ? "true" : "false"}
-          >
-            <CommodoreDescription
-              key={commodoreId}
-              t={t}
-              commodoreId={commodoreId}
-              description={view.state.description}
-              onFail={onFail}
-              onClear={onClear}
-            />
-          </section>
-
-          <WorldCommodoreMemorySection commodoreId={commodoreId} />
-        </div>
-      ) : null}
-
-      {tab === "settings" ? (
-        <div className="the-world-panel-stack">
-          <section className="the-world-panel-card">
-            <div className="the-world-alias-row">
-              <label className="the-world-stat-label" htmlFor={`world-alias-${commodoreId}`}>
-                {wt("theWorld.bridge.aliasLabel")}
-              </label>
-              <div className="the-world-dialogue-composer">
-                <input
-                  id={`world-alias-${commodoreId}`}
-                  type="text"
-                  className="the-world-input"
-                  value={aliasDraft}
-                  data-world-draft-clean={aliasDraft.trim() === (view.state.alias ?? "") ? "true" : undefined}
-                  placeholder={wt("theWorld.panel.aliasPlaceholder")}
-                  onChange={(e) => setAliasDraft(e.target.value)}
-                />
-                <button
-                  type="button"
-                  className="the-world-primary-action"
-                  disabled={aliasBusy || aliasDraft.trim() === (view.state.alias ?? "")}
-                  onClick={() => {
-                    setAliasBusy(true);
-                    onClear();
-                    void renameCommodore(commodoreId, aliasDraft.trim())
-                      .catch(onFail)
-                      .finally(() => setAliasBusy(false));
-                  }}
-                >
-                  {wt("theWorld.bridge.saveBtn")}
-                </button>
-              </div>
-            </div>
-          </section>
-
-          {districts && districts.length > 0 ? (
-            <section className="the-world-panel-card">
-              <div className="the-world-panel-card-head">
-                <h4 className="the-world-panel-subtitle the-world-panel-title-row">
-                  <WorldIcon name="mapOverview" size={14} tone="teal" />
-                  <span>{wt("theWorld.bridge.districtsHeading", { count: districts.length })}</span>
-                </h4>
-                <span className="the-world-stat-label">
-                  {wt("theWorld.bridge.clickToWarp")}
-                </span>
-              </div>
-              <div className="the-world-drawer-districts">
-                {districts.map((district) => (
-                  <button
-                    key={district.id}
-                    type="button"
-                    className="the-world-drawer-district-chip"
-                    data-tone={district.tone}
-                    aria-label={wt("theWorld.district.teleportAria", { name: district.label })}
-                    onClick={() => onJumpToDistrict?.(district.theaterId)}
-                  >
-                    <span className="the-world-drawer-district-name">{district.label}</span>
-                    <span className="the-world-drawer-district-tier">
-                      {wt("theWorld.tier.badge", { tier: district.tier })}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </section>
-          ) : null}
-
-          <section className="the-world-panel-card">
-            <CommodoreSettings
-              t={t}
-              language={locale}
-              theaterId={commodoreId}
-              view={view}
-              onFail={onFail}
-              onClear={onClear}
-            />
-          </section>
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-export function renderCommodorePanel(props: {
-  readonly commodoreId: string;
-  readonly tab: WorldActorPanelMode;
-  readonly resolvedStatus?: ResolvedCommodoreStatus | undefined;
-  readonly onOpenObjective: (objectiveId: string) => void;
-  readonly onRequestRoutine?: (() => void) | undefined;
-  readonly onOpenRoutineBoard?: ((commodoreId: string) => void) | undefined;
-  readonly onJumpToDistrict?: ((theaterId: string) => void) | undefined;
-  readonly districts?: readonly WorldDistrictSpec[] | undefined;
-}): ReactNode {
-  return <WorldCommodorePanelBody {...props} />;
-}
-
 export function renderCommodoreAsks(commodoreId: string): ReactNode {
   return <WorldCommodoreAsksView commodoreId={commodoreId} />;
-}
-
-type LiveObjectiveStatusTone = "done" | "review" | "criteria" | "attention" | "running" | "fresh";
-
-function normalizeActivity(activity: string | undefined): string {
-  if (!activity) return "closed";
-  return activity === "background" ? "running" : activity;
-}
-
-function resolveObjectiveLiveStatus(
-  objective: Objective,
-  summaryById: ReadonlyMap<string, { readonly activity?: string; readonly ownActivity?: string }>,
-  wt: ReturnType<typeof getWorldT>,
-): {
-  readonly tone: LiveObjectiveStatusTone;
-  readonly label: string;
-  readonly working: boolean;
-} {
-  const commanderSummary = summaryById.get(objective.id);
-  const commanderAct = normalizeActivity(commanderSummary ? (commanderSummary.ownActivity ?? commanderSummary.activity) : undefined);
-  const commanderStep = getSessionWorkStep(objective.id);
-  const memberActs = objective.members.map((member) => {
-    const act = member.sessionName !== null ? normalizeActivity(summaryById.get(member.id)?.activity) : "closed";
-    const step = member.sessionName !== null ? getSessionWorkStep(member.id) : { working: false, step: null, detail: null };
-    return { act, working: act === "running" || step.working };
-  });
-  const working = !objective.done && (
-    commanderAct === "running"
-    || commanderStep.working
-    || memberActs.some((entry) => entry.working)
-  );
-  const awaiting = !objective.done && (
-    commanderAct === "awaiting"
-    || memberActs.some((entry) => entry.act === "awaiting")
-  );
-  if (objective.done) {
-    return { tone: "done", label: wt("theWorld.ops.statusDone"), working: false };
-  }
-  if (objective.awaitingReview || livePersonHold(objective, "review")) {
-    return { tone: "review", label: wt("theWorld.ops.statusReview"), working };
-  }
-  if (objective.criteriaProposals.length > 0 || livePersonHold(objective, "criteria")) {
-    return { tone: "criteria", label: wt("theWorld.ops.statusCriteria"), working };
-  }
-  if (objective.awaitingHandoff) {
-    return { tone: "review", label: wt("theWorld.ops.statusHandoff"), working };
-  }
-  if (awaiting) {
-    return { tone: "attention", label: wt("theWorld.ops.statusAttention"), working };
-  }
-  const hasLiveSession = Boolean(commanderSummary) || objective.commander.started || objective.hasSession === true || working;
-  if (hasLiveSession) {
-    return { tone: "running", label: wt("theWorld.ops.statusRunning"), working };
-  }
-  return { tone: "fresh", label: wt("theWorld.ops.statusFresh"), working: false };
 }
 
 export function useWorldObjectiveSnapshots(): Readonly<Record<string, WorldObjectiveLiveSummary>> {
@@ -1648,867 +1564,6 @@ export function useWorldObjectiveSnapshots(): Readonly<Record<string, WorldObjec
     }
     return out;
   }, [objectives, summaries]);
-}
-
-async function postObjectiveAction(
-  objectiveId: string,
-  language: ConsoleLocale,
-  path: string,
-  body: Record<string, unknown> = {},
-): Promise<void> {
-  const api = objectivesApi();
-  if (!api) throw new Error("objectives_unavailable");
-  const result = await post<{ objective?: Objective }>(api, path, { objectiveId, language, ...body });
-  if (result?.objective) applyObjectiveResponse(result.objective);
-  else void loadObjective(objectiveId).catch(() => undefined);
-}
-
-function WorldObjectiveActionBar({
-  objective,
-  language,
-  working,
-}: {
-  readonly objective: Objective;
-  readonly language: ConsoleLocale;
-  readonly working: boolean;
-}) {
-  const t = getObjectivesT(language);
-  const wt = getWorldT(language);
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [expandedActionId, setExpandedActionId] = useState<string | null>(null);
-  const [contextText, setContextText] = useState("");
-  const [rejectOpen, setRejectOpen] = useState(false);
-  const [rejectText, setRejectText] = useState("");
-  const [noteProposalId, setNoteProposalId] = useState<string | null>(null);
-  const [followupPicks, setFollowupPicks] = useState<ReadonlyMap<string, number>>(new Map());
-  const [followupOpenId, setFollowupOpenId] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-
-  useEffect(() => {
-    setBusyId(null);
-    setExpandedActionId(null);
-    setContextText("");
-    setRejectOpen(false);
-    setRejectText("");
-    setNoteProposalId(null);
-    setFollowupPicks(new Map());
-    setFollowupOpenId(null);
-    setNotice(null);
-  }, [objective.id]);
-
-  if (objective.removed) return null;
-
-  const reviewHold = livePersonHold(objective, "review");
-  const criteriaHold = livePersonHold(objective, "criteria");
-  const proposals = objective.criteriaProposals;
-  const showCriteriaCard = !objective.done && (proposals.length > 0 || Boolean(criteriaHold));
-  const showReviewCard = !objective.done && (objective.awaitingReview || Boolean(reviewHold));
-
-  const runGuarded = async (actionKey: string, task: () => Promise<void>) => {
-    if (busyId) return;
-    setBusyId(actionKey);
-    setNotice(null);
-    try {
-      await task();
-    } catch (error) {
-      setNotice(wt("theWorld.ops.actionError", { reason: bandReason(t, error) }));
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const board = objectiveBoardActions(objective);
-  const boardActions = [...board.suggestions, ...(board.more ?? [])];
-  const expandedAction = expandedActionId
-    ? boardActions.find((item) => item.id === expandedActionId) ?? null
-    : null;
-
-  const runBoardAction = async (actionId: string, context = "") => {
-    await runGuarded(`board:${actionId}`, async () => {
-      const result = await board.run(actionId, context);
-      if (result.outcome === "failed") {
-        setNotice(result.notice ? readLocalized(result.notice.text, language) : wt("theWorld.ops.actionError", { reason: "unknown" }));
-      } else {
-        setExpandedActionId(null);
-        setContextText("");
-        void loadObjective(objective.id).catch(() => undefined);
-      }
-    });
-  };
-
-  const candidates = openFollowups(objective);
-  const followupSelectable = isFollowupSelectable(objective);
-  const chosenFollowups = candidates.filter((candidate) => followupPicks.get(candidate.id) === candidate.rev);
-  const reviewBlocked = proposals.length > 0 || steeredEdits(objective);
-
-  const showBoardBar = !showReviewCard && (boardActions.length > 0 || working || Boolean(board.note));
-  if (!showCriteriaCard && !showReviewCard && !showBoardBar && !notice) return null;
-
-  return (
-    <div className="the-world-objective-review-slot" data-testid="world-ops-action-bar">
-      {showCriteriaCard ? (
-        <section className="the-world-ops-action-card is-criteria" data-testid="world-ops-criteria-card">
-          <div className="the-world-ops-action-card-head">
-            <span className="the-world-ops-action-card-title">
-              <WorldIcon name="inspect" size={13} tone="amber" />
-              <span>{wt("theWorld.ops.criteriaPendingHeading", { count: proposals.length })}</span>
-            </span>
-            {proposals.length > 1 ? (
-              <button
-                type="button"
-                className="the-world-objective-review-btn is-primary"
-                data-world-ops-action="criteria-approve-all"
-                disabled={busyId !== null}
-                aria-busy={busyId === "criteria:approve-all" || undefined}
-                onClick={() => {
-                  void runGuarded("criteria:approve-all", () =>
-                    postObjectiveAction(objective.id, language, "/criterion/approve-all"),
-                  );
-                }}
-              >
-                {t("objectives.criteria.approveAll")}
-              </button>
-            ) : null}
-          </div>
-          {criteriaHold?.reason ? (
-            <p className="the-world-ops-action-card-sub">{criteriaHold.reason}</p>
-          ) : null}
-          <div className="the-world-ops-proposal-list">
-            {proposals.map((proposal) => {
-              const targetIdx = proposal.target
-                ? objective.criteria.findIndex((criterion) => criterion.id === proposal.target)
-                : -1;
-              const target = targetIdx >= 0 ? objective.criteria[targetIdx]! : null;
-              const n = targetIdx + 1;
-              const kindLabel = proposal.kind === "add"
-                ? t("objectives.proposal.add")
-                : t(
-                  proposal.kind === "revise"
-                    ? "objectives.proposal.revise"
-                    : proposal.kind === "recheck"
-                      ? "objectives.proposal.recheck"
-                      : "objectives.proposal.retire",
-                  { n },
-                );
-              return (
-                <div
-                  key={proposal.id}
-                  className="the-world-ops-proposal-row"
-                  data-proposal-id={proposal.id}
-                  role="group"
-                  aria-label={kindLabel}
-                >
-                  <div className="the-world-ops-proposal-body">
-                    <span className="the-world-ops-proposal-kind">{kindLabel}</span>
-                    {proposal.kind === "revise" && target ? (
-                      <del className="the-world-ops-proposal-del"><LinkText text={target.text} /></del>
-                    ) : null}
-                    <p className="the-world-ops-proposal-text">
-                      {proposal.kind === "retire" ? (
-                        <del><LinkText text={target?.text ?? ""} /></del>
-                      ) : proposal.kind === "recheck" ? (
-                        <LinkText text={target?.text ?? ""} />
-                      ) : (
-                        <LinkText text={proposal.text ?? ""} />
-                      )}
-                    </p>
-                    {proposal.reason && (proposal.kind === "retire" || proposal.kind === "recheck") ? (
-                      <p className="the-world-ops-proposal-reason">
-                        <LinkText text={t("objectives.proposal.reason", { reason: proposal.reason })} />
-                      </p>
-                    ) : null}
-                  </div>
-                  <div className="the-world-ops-proposal-acts">
-                    <button
-                      type="button"
-                      className="the-world-objective-review-btn is-primary"
-                      data-world-ops-action="criteria-approve"
-                      disabled={busyId !== null}
-                      aria-busy={busyId === `criteria:approve:${proposal.id}` || undefined}
-                      onClick={() => {
-                        void runGuarded(`criteria:approve:${proposal.id}`, () =>
-                          postObjectiveAction(objective.id, language, "/criterion/approve", { proposalId: proposal.id }),
-                        );
-                      }}
-                    >
-                      {t("objectives.proposal.approve")}
-                    </button>
-                    <button
-                      type="button"
-                      className="the-world-objective-review-btn"
-                      data-world-ops-action="criteria-reject"
-                      disabled={busyId !== null}
-                      aria-busy={busyId === `criteria:reject:${proposal.id}` || undefined}
-                      onClick={() => {
-                        void runGuarded(`criteria:reject:${proposal.id}`, () =>
-                          postObjectiveAction(objective.id, language, "/criterion/reject", { proposalId: proposal.id }),
-                        );
-                      }}
-                    >
-                      {t("objectives.proposal.reject")}
-                    </button>
-                    <button
-                      type="button"
-                      className="the-world-objective-review-btn"
-                      disabled={busyId !== null}
-                      aria-expanded={noteProposalId === proposal.id}
-                      onClick={() => setNoteProposalId((cur) => (cur === proposal.id ? null : proposal.id))}
-                    >
-                      {t(proposal.annotation ? "objectives.proposal.annotateEdit" : "objectives.proposal.annotate")}
-                    </button>
-                  </div>
-                  {noteProposalId === proposal.id ? (
-                    <textarea
-                      className="the-world-objective-review-input"
-                      rows={2}
-                      maxLength={300}
-                      defaultValue={proposal.annotation ?? ""}
-                      aria-label={t("objectives.proposal.annotationAria")}
-                      onKeyDown={(event) => event.stopPropagation()}
-                      onBlur={(event) => {
-                        const value = event.target.value.trim();
-                        if (value !== (proposal.annotation ?? "")) {
-                          void runGuarded(`criteria:annotate:${proposal.id}`, () =>
-                            postObjectiveAction(objective.id, language, "/criterion/annotate", {
-                              proposalId: proposal.id,
-                              annotation: value,
-                            }),
-                          );
-                        }
-                      }}
-                    />
-                  ) : null}
-                </div>
-              );
-            })}
-          </div>
-          {criteriaHold ? (
-            <div className="the-world-ops-action-card-foot">
-              <button
-                type="button"
-                className="the-world-objective-review-btn"
-                data-world-ops-action="criteria-return"
-                disabled={busyId !== null}
-                onClick={() => {
-                  void runGuarded("criteria:return", () => returnPersonHold(objective.id, "criteria"));
-                }}
-              >
-                {t("objectives.decision.giveBack")}
-              </button>
-            </div>
-          ) : null}
-        </section>
-      ) : null}
-
-      {showReviewCard ? (
-        <section className="the-world-ops-action-card is-review" data-testid="world-ops-review-card">
-          <div className="the-world-ops-action-card-head">
-            <span className="the-world-ops-action-card-title">
-              <WorldIcon name="trophy" size={13} tone="moss" />
-              <span>{wt("theWorld.ops.reviewHeading")}</span>
-            </span>
-          </div>
-          <p className="the-world-ops-action-card-sub">
-            {reviewBlocked
-              ? t(proposals.length > 0 ? "objectives.followup.bodyGated" : "objectives.followup.bodyEdited")
-              : reviewHold?.reason
-                ? reviewHold.reason
-                : objective.criteria.length > 0
-                  ? t("objectives.review.subCriteria")
-                  : t("objectives.review.sub")}
-          </p>
-          {followupSelectable && candidates.length > 0 ? (
-            <div className="the-world-ops-followups">
-              <FollowupCandidateList
-                candidates={candidates}
-                selectable
-                rowDiscard={false}
-                selection={new Set(chosenFollowups.map((candidate) => candidate.id))}
-                t={t}
-                idPrefix={`world-ops-review-${objective.id}`}
-                openId={followupOpenId}
-                onOpenChange={setFollowupOpenId}
-                onToggleCheck={(candidateId, checked) => {
-                  const rev = candidates.find((candidate) => candidate.id === candidateId)?.rev ?? 1;
-                  setFollowupPicks((current) => {
-                    const next = new Map(current);
-                    if (checked) next.set(candidateId, rev);
-                    else next.delete(candidateId);
-                    return next;
-                  });
-                }}
-              />
-              <FollowupDiscardedTrace discarded={discardedFollowups(objective)} t={t} />
-            </div>
-          ) : null}
-          <div className="the-world-objective-review-actions">
-            <button
-              type="button"
-              className="the-world-objective-review-btn is-primary"
-              data-world-ops-action="review-accept"
-              disabled={busyId !== null || reviewBlocked}
-              aria-busy={busyId === "review:accept" || undefined}
-              onClick={() => {
-                if (reviewBlocked) return;
-                void runGuarded("review:accept", async () => {
-                  if (!followupSelectable || chosenFollowups.length === 0) {
-                    await postObjectiveAction(objective.id, language, "/objective/complete");
-                  } else {
-                    await postObjectiveAction(objective.id, language, "/objective/complete", {
-                      batchId: newBatchId(),
-                      followups: chosenFollowups.map(({ id, rev }) => ({ id, rev })),
-                    });
-                  }
-                  setFollowupPicks(new Map());
-                });
-              }}
-            >
-              {wt("theWorld.ops.reviewAccept")}
-            </button>
-            <button
-              type="button"
-              className={`the-world-objective-review-btn is-reject${rejectOpen ? " is-active" : ""}`}
-              data-world-ops-action="review-reject"
-              aria-expanded={rejectOpen}
-              disabled={busyId !== null}
-              onClick={() => setRejectOpen((prev) => !prev)}
-            >
-              {wt("theWorld.ops.reviewReject")}
-            </button>
-            {reviewHold ? (
-              <button
-                type="button"
-                className="the-world-objective-review-btn"
-                data-world-ops-action="review-return"
-                disabled={busyId !== null}
-                onClick={() => {
-                  void runGuarded("review:return", () => returnPersonHold(objective.id, "review"));
-                }}
-              >
-                {t("objectives.decision.giveBack")}
-              </button>
-            ) : null}
-          </div>
-          {rejectOpen ? (
-            <form
-              className="the-world-objective-review-form"
-              data-testid="world-ops-reject-form"
-              onSubmit={(event) => {
-                event.preventDefault();
-                const trimmed = rejectText.trim();
-                if (!trimmed) return;
-                void runGuarded("review:reject", async () => {
-                  await extendObjective(objective.id, language, trimmed);
-                  setRejectOpen(false);
-                  setRejectText("");
-                });
-              }}
-            >
-              <textarea
-                className="the-world-objective-review-input"
-                data-testid="world-ops-reject-input"
-                rows={2}
-                maxLength={2000}
-                value={rejectText}
-                placeholder={wt("theWorld.ops.reviewRejectPlaceholder")}
-                onKeyDown={(event) => event.stopPropagation()}
-                onChange={(event) => setRejectText(event.target.value)}
-              />
-              <div className="the-world-objective-review-form-foot">
-                <button
-                  type="button"
-                  className="the-world-objective-review-btn"
-                  disabled={busyId !== null}
-                  onClick={() => {
-                    setRejectOpen(false);
-                    setRejectText("");
-                  }}
-                >
-                  {t("objectives.panel.close")}
-                </button>
-                <button
-                  type="submit"
-                  className="the-world-objective-review-btn is-primary"
-                  data-testid="world-ops-reject-submit"
-                  disabled={busyId !== null || !rejectText.trim()}
-                >
-                  {wt("theWorld.ops.reviewRejectSubmit")}
-                </button>
-              </div>
-            </form>
-          ) : null}
-        </section>
-      ) : null}
-
-      {showBoardBar ? (
-        <div className="the-world-objective-review-bar" data-testid="world-ops-board-bar">
-          {board.note ? (
-            <span className="the-world-objective-review-sub">
-              {readLocalized(board.note.text, language)}
-            </span>
-          ) : null}
-          <div className="the-world-objective-review-actions">
-            {boardActions.map((action) => {
-              const label = readLocalized(action.label, language);
-              const isPrimary = action.emphasis === "review" || action.emphasis === "primary";
-              const needsInput = Boolean(action.context?.required);
-              return (
-                <button
-                  key={action.id}
-                  type="button"
-                  className={`the-world-objective-review-btn${isPrimary ? " is-primary" : ""}`}
-                  data-world-ops-action={`board-${action.id}`}
-                  disabled={busyId !== null || Boolean(action.unavailable)}
-                  aria-busy={busyId === `board:${action.id}` || undefined}
-                  title={action.unavailable ? readLocalized(action.unavailable, language) : undefined}
-                  onClick={() => {
-                    if (needsInput) {
-                      setExpandedActionId((cur) => (cur === action.id ? null : action.id));
-                      return;
-                    }
-                    void runBoardAction(action.id);
-                  }}
-                >
-                  {label}
-                </button>
-              );
-            })}
-            {working ? (
-              <button
-                type="button"
-                className="the-world-objective-review-btn is-reject"
-                data-world-ops-action="board-stop"
-                disabled={busyId !== null}
-                aria-busy={busyId === "board:stop" || undefined}
-                onClick={() => {
-                  void runGuarded("board:stop", () =>
-                    postObjectiveAction(objective.id, language, "/commander/stop"),
-                  );
-                }}
-              >
-                {wt("theWorld.ops.stopBtn")}
-              </button>
-            ) : null}
-          </div>
-          {expandedAction?.context ? (
-            <form
-              className="the-world-objective-review-form"
-              onSubmit={(event) => {
-                event.preventDefault();
-                const trimmed = contextText.trim();
-                if (expandedAction.context?.required && !trimmed) return;
-                void runBoardAction(expandedAction.id, trimmed);
-              }}
-            >
-              <textarea
-                className="the-world-objective-review-input"
-                rows={2}
-                maxLength={expandedAction.context.maxLength}
-                value={contextText}
-                placeholder={readLocalized(expandedAction.context.placeholder, language)}
-                onKeyDown={(event) => event.stopPropagation()}
-                onChange={(event) => setContextText(event.target.value)}
-              />
-              <div className="the-world-objective-review-form-foot">
-                <button
-                  type="button"
-                  className="the-world-objective-review-btn"
-                  disabled={busyId !== null}
-                  onClick={() => {
-                    setExpandedActionId(null);
-                    setContextText("");
-                  }}
-                >
-                  {t("objectives.panel.close")}
-                </button>
-                <button
-                  type="submit"
-                  className="the-world-objective-review-btn is-primary"
-                  disabled={busyId !== null || (expandedAction.context.required && !contextText.trim())}
-                >
-                  {readLocalized(expandedAction.label, language)}
-                </button>
-              </div>
-            </form>
-          ) : null}
-        </div>
-      ) : null}
-
-      {notice ? (
-        <p className="the-world-objective-review-error" role="alert">
-          {notice}
-        </p>
-      ) : null}
-    </div>
-  );
-}
-
-function WorldObjectiveLiveOverview({
-  objective,
-  language,
-  summaryById,
-}: {
-  readonly objective: Objective;
-  readonly language: ConsoleLocale;
-  readonly summaryById: ReadonlyMap<string, { readonly activity?: string; readonly ownActivity?: string }>;
-}) {
-  const wt = getWorldT(language);
-  const t = getObjectivesT(language);
-  const doneMissions = objective.missions.filter((m) => m.done).length;
-  const totalMissions = objective.missions.length;
-  const pct = totalMissions > 0
-    ? Math.round((doneMissions / totalMissions) * 100)
-    : objective.done ? 100 : 0;
-  const metCriteria = objective.criteria.filter((c) => Boolean(c.met)).length;
-  const totalCriteria = objective.criteria.length;
-  const memberRoleById = useMemo(
-    () => new Map(objective.members.map((m) => [m.id, m.role])),
-    [objective.members],
-  );
-  const missionDoneById = useMemo(
-    () => new Set(objective.missions.filter((m) => m.done).map((m) => m.id)),
-    [objective.missions],
-  );
-
-  const crewRows = useMemo(() => {
-    const resolveMemberStatus = (
-      id: string,
-      hasSession: boolean,
-      ownOnly: boolean,
-    ): { readonly tone: "working" | "awaiting" | "idle" | "ended" | "standby"; readonly label: string; readonly detail: string | null } => {
-      const rec = summaryById.get(id);
-      const act = normalizeActivity(rec ? (ownOnly ? (rec.ownActivity ?? rec.activity) : rec.activity) : undefined);
-      const step = getSessionWorkStep(id);
-      if (act === "running" || step.working) {
-        return {
-          tone: "working",
-          label: wt("theWorld.ops.crewWorking"),
-          detail: step.detail ?? (step.step ? formatCommodoreStepLabel(step.step, language) : null),
-        };
-      }
-      if (act === "awaiting") {
-        return { tone: "awaiting", label: wt("theWorld.ops.crewAwaiting"), detail: null };
-      }
-      if (act === "idle") {
-        return { tone: "idle", label: wt("theWorld.ops.crewIdle"), detail: null };
-      }
-      if (act === "ended" || (hasSession && act === "closed")) {
-        return { tone: "ended", label: wt("theWorld.ops.crewEnded"), detail: null };
-      }
-      return { tone: "standby", label: wt("theWorld.ops.crewUnstarted"), detail: null };
-    };
-
-    const commanderHasSession = objective.commander.started || objective.hasSession === true || summaryById.has(objective.id);
-    const list: Array<{
-      readonly id: string;
-      readonly role: string;
-      readonly isCommander: boolean;
-      readonly tone: "working" | "awaiting" | "idle" | "ended" | "standby";
-      readonly label: string;
-      readonly detail: string | null;
-    }> = [
-      {
-        id: objective.id,
-        role: wt("theWorld.ops.commanderRole"),
-        isCommander: true,
-        ...resolveMemberStatus(objective.id, commanderHasSession, true),
-      },
-      ...objective.members.map((member) => ({
-        id: member.id,
-        role: member.role,
-        isCommander: false,
-        ...resolveMemberStatus(member.id, member.sessionName !== null, false),
-      })),
-    ];
-    return list;
-  }, [language, objective, summaryById, wt]);
-
-  const activeCrewCount = crewRows.filter((row) => row.tone === "working").length;
-
-  return (
-    <div className="the-world-ops-overview" data-testid="world-ops-live-overview">
-      {/* 1. 실시간 진행률 및 핵심 지표 */}
-      <section className="the-world-ops-summary-card">
-        <div className="the-world-ops-progress-head">
-          <span className="the-world-ops-section-title">{wt("theWorld.ops.progressLabel")}</span>
-          <span className="the-world-ops-progress-val">
-            {doneMissions}/{totalMissions} ({pct}%)
-          </span>
-        </div>
-        <div className="the-world-ops-progress-track" aria-hidden="true">
-          <span className="the-world-ops-progress-fill" style={{ width: `${pct}%` }} />
-        </div>
-        <div className="the-world-ops-stat-row">
-          <span className="the-world-ops-stat-chip">
-            <span>{wt("theWorld.ops.criteriaStat")}</span>
-            <strong>
-              {objective.criteriaProposals.length > 0
-                ? `${metCriteria}/${totalCriteria} (+${objective.criteriaProposals.length})`
-                : `${metCriteria}/${totalCriteria}`}
-            </strong>
-          </span>
-          <span className="the-world-ops-stat-chip">
-            <span>{wt("theWorld.ops.crewStat")}</span>
-            <strong>{activeCrewCount > 0 ? `${activeCrewCount}/${crewRows.length}` : `${crewRows.length}`}</strong>
-          </span>
-        </div>
-      </section>
-
-      {/* 2. 미션 체크리스트 */}
-      <section className="the-world-ops-section" data-testid="world-ops-missions">
-        <div className="the-world-ops-section-head">
-          <h4 className="the-world-ops-section-title">{wt("theWorld.ops.missionsHeading")}</h4>
-          <span className="the-world-ops-section-count">{doneMissions}/{totalMissions}</span>
-        </div>
-        {objective.missions.length === 0 ? (
-          <p className="the-world-ops-empty">{wt("theWorld.ops.missionsEmpty")}</p>
-        ) : (
-          <ul className="the-world-ops-mission-list">
-            {objective.missions.map((mission, idx) => {
-              const ownerId = mission.member ?? objective.id;
-              const ownerRole = mission.member
-                ? (memberRoleById.get(mission.member) ?? wt("theWorld.ops.commanderRole"))
-                : wt("theWorld.ops.commanderRole");
-              const ownerRec = summaryById.get(ownerId);
-              const ownerRunning = !mission.done && (
-                normalizeActivity(ownerRec?.activity) === "running" || getSessionWorkStep(ownerId).working
-              );
-              const hasIncompletePrereq = !mission.done
-                && mission.prerequisites.some((preId) => !missionDoneById.has(preId));
-              const isUnplacedOnly = !mission.done && Boolean(mission.unplaced) && !hasIncompletePrereq;
-              const stateKind = mission.done
-                ? "done"
-                : hasIncompletePrereq
-                  ? "blocked"
-                  : isUnplacedOnly
-                    ? "unplaced"
-                    : ownerRunning
-                      ? "running"
-                      : "ready";
-              const stateText = stateKind === "done"
-                ? wt("theWorld.ops.missionDone")
-                : stateKind === "blocked"
-                  ? wt("theWorld.ops.missionBlocked")
-                  : stateKind === "unplaced"
-                    ? wt("theWorld.ops.missionUnplaced")
-                    : stateKind === "running"
-                      ? wt("theWorld.ops.missionRunning")
-                      : wt("theWorld.ops.missionReady");
-              const lastLine = mission.records?.at(-1)?.lines?.[0] ?? null;
-              return (
-                <li key={mission.id} className={`the-world-ops-mission-item is-${stateKind}`}>
-                  <span className="the-world-ops-mission-num" aria-hidden="true">
-                    {mission.done ? "✓" : idx + 1}
-                  </span>
-                  <div className="the-world-ops-mission-body">
-                    <div className="the-world-ops-mission-top">
-                      <span className="the-world-ops-mission-title">{missionTitle(mission)}</span>
-                      <span className={`the-world-ops-mission-badge is-${stateKind}`}>{stateText}</span>
-                    </div>
-                    <div className="the-world-ops-mission-meta">
-                      <span className="the-world-ops-mission-owner">{ownerRole}</span>
-                      {lastLine ? <span className="the-world-ops-mission-record">{lastLine}</span> : null}
-                    </div>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
-
-      {/* 3. 구성원 실시간 작업 상태 */}
-      <section className="the-world-ops-section" data-testid="world-ops-crew">
-        <div className="the-world-ops-section-head">
-          <h4 className="the-world-ops-section-title">{wt("theWorld.ops.crewHeading")}</h4>
-          <span className="the-world-ops-section-count">{crewRows.length}</span>
-        </div>
-        <ul className="the-world-ops-crew-list">
-          {crewRows.map((row) => (
-            <li key={row.id} className={`the-world-ops-crew-item is-${row.tone}`}>
-              <div className="the-world-ops-crew-top">
-                <span className="the-world-ops-crew-role">{row.role}</span>
-                <span className={`the-world-ops-crew-badge is-${row.tone}`}>
-                  <span className="the-world-ops-crew-dot" aria-hidden="true" />
-                  <span>{row.label}</span>
-                </span>
-              </div>
-              {row.detail ? (
-                <p className="the-world-ops-crew-detail">{row.detail}</p>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      {/* 4. 성공 기준 */}
-      <section className="the-world-ops-section" data-testid="world-ops-criteria">
-        <div className="the-world-ops-section-head">
-          <h4 className="the-world-ops-section-title">{wt("theWorld.ops.criteriaHeading")}</h4>
-          <span className="the-world-ops-section-count">{metCriteria}/{totalCriteria}</span>
-        </div>
-        {objective.criteria.length === 0 ? (
-          <p className="the-world-ops-empty">{wt("theWorld.ops.criteriaEmpty")}</p>
-        ) : (
-          <ul className="the-world-ops-criteria-list">
-            {objective.criteria.map((criterion, idx) => (
-              <li key={criterion.id} className={`the-world-ops-criterion-item${criterion.met ? " is-met" : ""}`}>
-                <span className="the-world-ops-criterion-num" aria-hidden="true">
-                  {criterion.met ? "✓" : idx + 1}
-                </span>
-                <div className="the-world-ops-criterion-body">
-                  <span className="the-world-ops-criterion-text">{criterion.text}</span>
-                  {criterion.met ? (
-                    <span className="the-world-ops-criterion-evidence">{criterion.met}</span>
-                  ) : null}
-                </div>
-                <span className={`the-world-ops-criterion-state${criterion.met ? " is-met" : ""}`}>
-                  {t(criterion.met ? "objectives.criteria.met" : "objectives.criteria.unchecked")}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      {/* 5. 브리핑 요약 (내용이 있을 때만 은은하게 표시) */}
-      {objective.note.trim().length > 0 ? (
-        <section className="the-world-ops-section" data-testid="world-ops-brief">
-          <div className="the-world-ops-section-head">
-            <h4 className="the-world-ops-section-title">{wt("theWorld.ops.briefHeading")}</h4>
-          </div>
-          <p className="the-world-ops-brief-text">{objective.note.trim()}</p>
-        </section>
-      ) : null}
-    </div>
-  );
-}
-
-function WorldObjectiveDetailView(props: {
-  readonly commodoreId: string;
-  readonly objectiveId: string;
-  readonly tab: "live" | "goal" | "crew";
-  readonly onSwitchTab: (tab: "live" | "goal" | "crew") => void;
-  readonly onOpenObjective: (objectiveId: string) => void;
-}) {
-  const locale = activeLocale();
-  const t = getObjectivesT(locale);
-  const wt = getWorldT(locale);
-  const objective = useSyncExternalStore(
-    subscribeObjectiveOrFinished,
-    () => findAnyObjective(props.objectiveId),
-    () => null,
-  );
-  const summaries = useSyncExternalStore(
-    subscribeObjective,
-    listedObjectiveSummaries,
-    listedObjectiveSummaries,
-  );
-  // 지휘관·구성원 실시간 도구 작업 단계 변화 구독
-  useSyncExternalStore(
-    subscribeSessionWorkSteps,
-    () => {
-      const ids = objective ? [objective.id, ...objective.members.map((m) => m.id)] : [props.objectiveId];
-      return ids
-        .map((id) => {
-          const step = getSessionWorkStep(id);
-          return `${id}:${step.working ? 1 : 0}:${step.step ?? ""}:${step.detail ?? ""}`;
-        })
-        .join("|");
-    },
-    () => "",
-  );
-
-  useEffect(() => {
-    void loadObjective(props.objectiveId).catch(() => undefined);
-  }, [props.objectiveId]);
-
-  const summaryById = useMemo(
-    () => new Map(summaries.map((item) => [item.id, item])),
-    [summaries],
-  );
-  const liveStatus = objective ? resolveObjectiveLiveStatus(objective, summaryById, wt) : null;
-
-  return (
-    <div className="the-world-console-host the-world-objective-detail-host" data-testid="world-ops-drawer">
-      {objective && liveStatus ? (
-        <header className="the-world-objective-header">
-          <div className="the-world-objective-title-row">
-            <h3 className="the-world-objective-title">{objective.title}</h3>
-            <span
-              className={`the-world-objective-status-pill is-${liveStatus.tone}`}
-              data-testid="world-ops-status-pill"
-              data-status-tone={liveStatus.tone}
-            >
-              {liveStatus.label}
-            </span>
-          </div>
-          <div className="the-world-objective-subtabs" role="tablist" aria-label={t("objectives.tabs.aria")}>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={props.tab === "live"}
-              className={`the-world-objective-subtab${props.tab === "live" ? " is-active" : ""}`}
-              onClick={() => props.onSwitchTab("live")}
-            >
-              {wt("theWorld.ops.tabLive")}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={props.tab === "goal"}
-              className={`the-world-objective-subtab${props.tab === "goal" ? " is-active" : ""}`}
-              onClick={() => props.onSwitchTab("goal")}
-            >
-              {t("objectives.tabs.goal")}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={props.tab === "crew"}
-              className={`the-world-objective-subtab${props.tab === "crew" ? " is-active" : ""}`}
-              onClick={() => props.onSwitchTab("crew")}
-            >
-              {t("objectives.missions.title")}
-            </button>
-          </div>
-        </header>
-      ) : null}
-      {objective && liveStatus ? (
-        <WorldObjectiveActionBar
-          objective={objective}
-          language={locale}
-          working={liveStatus.working}
-        />
-      ) : null}
-      {props.tab === "live" && objective ? (
-        <WorldObjectiveLiveOverview
-          objective={objective}
-          language={locale}
-          summaryById={summaryById}
-        />
-      ) : (
-        <CommanderRowPanel
-          commodoreId={props.commodoreId}
-          objectiveId={props.objectiveId}
-          language={locale}
-          tab={props.tab === "crew" ? "crew" : "goal"}
-          onGlyphTab={(nextTab) => props.onSwitchTab(nextTab)}
-          onOpenObjective={props.onOpenObjective}
-        />
-      )}
-    </div>
-  );
-}
-
-export function renderObjectivePanel(props: {
-  readonly commodoreId: string;
-  readonly objectiveId: string;
-  readonly tab: "live" | "goal" | "crew";
-  readonly onSwitchTab: (tab: "live" | "goal" | "crew") => void;
-  readonly onOpenObjective: (objectiveId: string) => void;
-}): ReactNode {
-  return <WorldObjectiveDetailView {...props} />;
 }
 
 export function openCreateCommodore(): void {
@@ -2843,56 +1898,132 @@ export function subscribeTrophyObjectives(listener: () => void): () => void {
   return subscribeObjectiveOrFinished(listener);
 }
 
-function collectAllVisibleObjectives(): readonly Objective[] {
-  const byId = new Map<string, Objective>();
-  for (const obj of readAllObjectives()) {
-    if (!obj.removed) byId.set(obj.id, obj);
+interface MutableRollupCounts {
+  completedCount: number;
+  prCount: number;
+  mergedPrCount: number;
+  openPrCount: number;
+  evidenceCount: number;
+  openFollowupCount: number;
+}
+
+interface DeliverableStats {
+  readonly theaterId: string;
+  readonly theaterLabel: string;
+  readonly prCount: number;
+  readonly mergedPrCount: number;
+  readonly openPrCount: number;
+  readonly evidenceCount: number;
+  readonly openFollowupCount: number;
+}
+
+interface TrophyRollupCacheEntry {
+  finishedRev: number;
+  commodoreListRef: ReturnType<typeof readCommodoreList> | null;
+  finishedCounts: Map<string, MutableRollupCounts>;
+  finishedObjectiveIds: Set<string>;
+  combinedLiveRef: readonly Objective[] | null;
+  combinedResult: Readonly<Record<string, WorldTrophyVillageRollup>>;
+}
+
+function createTrophyRollupCacheEntry(): TrophyRollupCacheEntry {
+  return {
+    finishedRev: -1,
+    commodoreListRef: null,
+    finishedCounts: new Map(),
+    finishedObjectiveIds: new Set(),
+    combinedLiveRef: null,
+    combinedResult: {},
+  };
+}
+
+// 파생 집계 전용 메모 캐시 — ServerStore 인스턴스별로 격리하며 별도 도메인 스토어를 추가하지 않는다.
+const trophyRollupCacheByServer = new WeakMap<ServerStore, TrophyRollupCacheEntry>();
+const defaultTrophyRollupCache = createTrophyRollupCacheEntry();
+
+function getTrophyRollupCacheEntry(): TrophyRollupCacheEntry {
+  const server = getActiveServer();
+  if (!server) return defaultTrophyRollupCache;
+  let entry = trophyRollupCacheByServer.get(server);
+  if (!entry) {
+    entry = createTrophyRollupCacheEntry();
+    trophyRollupCacheByServer.set(server, entry);
   }
-  for (const row of readCommodoreList()) {
-    if (!row.commodoreId) continue;
-    for (const obj of finishedObjectives(row.commodoreId)) {
-      if (!obj.removed) byId.set(obj.id, obj);
+  return entry;
+}
+
+function accumulateRollupCounts(counts: Map<string, MutableRollupCounts>, obj: Objective): void {
+  let entry = counts.get(obj.commodoreId);
+  if (!entry) {
+    entry = {
+      completedCount: 0,
+      prCount: 0,
+      mergedPrCount: 0,
+      openPrCount: 0,
+      evidenceCount: 0,
+      openFollowupCount: 0,
+    };
+    counts.set(obj.commodoreId, entry);
+  }
+  if (obj.done) entry.completedCount += 1;
+  for (const res of obj.results) {
+    if (res.kind === "pr") {
+      entry.prCount += 1;
+      if (res.observation.state === "merged") entry.mergedPrCount += 1;
+      else if (res.observation.state === "open") entry.openPrCount += 1;
+    } else if (res.kind === "evidence") {
+      entry.evidenceCount += 1;
     }
   }
-  return [...byId.values()];
+  entry.openFollowupCount += openFollowups(obj).length;
 }
 
 export function readTrophyVillageRollups(): Readonly<Record<string, WorldTrophyVillageRollup>> {
-  const counts = new Map<string, {
-    completedCount: number;
-    prCount: number;
-    mergedPrCount: number;
-    openPrCount: number;
-    evidenceCount: number;
-    openFollowupCount: number;
-  }>();
-  for (const obj of collectAllVisibleObjectives()) {
-    let entry = counts.get(obj.commodoreId);
-    if (!entry) {
-      entry = {
-        completedCount: 0,
-        prCount: 0,
-        mergedPrCount: 0,
-        openPrCount: 0,
-        evidenceCount: 0,
-        openFollowupCount: 0,
-      };
-      counts.set(obj.commodoreId, entry);
-    }
-    if (obj.done) entry.completedCount += 1;
-    for (const res of obj.results) {
-      if (res.kind === "pr") {
-        entry.prCount += 1;
-        if (res.observation.state === "merged") entry.mergedPrCount += 1;
-        else if (res.observation.state === "open") entry.openPrCount += 1;
-      } else if (res.kind === "evidence") {
-        entry.evidenceCount += 1;
+  const cache = getTrophyRollupCacheEntry();
+  const liveObjectives = readAllObjectives();
+  const commodoreList = readCommodoreList();
+  const finishedRev = finishedObjectivesRevision();
+
+  if (
+    cache.finishedRev === finishedRev
+    && cache.commodoreListRef === commodoreList
+    && cache.combinedLiveRef === liveObjectives
+  ) {
+    return cache.combinedResult;
+  }
+
+  // 보관된 `/finished` 목표 수백 건은 finishedRevision·사령관 목록이 바뀔 때만 재집계한다.
+  if (cache.finishedRev !== finishedRev || cache.commodoreListRef !== commodoreList) {
+    const finishedById = new Map<string, Objective>();
+    for (const row of commodoreList) {
+      if (!row.commodoreId) continue;
+      for (const obj of finishedObjectives(row.commodoreId)) {
+        if (!obj.removed) finishedById.set(obj.id, obj);
       }
     }
-    entry.openFollowupCount += openFollowups(obj).length;
+    const nextFinishedCounts = new Map<string, MutableRollupCounts>();
+    const nextFinishedIds = new Set<string>();
+    for (const obj of finishedById.values()) {
+      nextFinishedIds.add(obj.id);
+      accumulateRollupCounts(nextFinishedCounts, obj);
+    }
+    cache.finishedCounts = nextFinishedCounts;
+    cache.finishedObjectiveIds = nextFinishedIds;
+    cache.finishedRev = finishedRev;
+    cache.commodoreListRef = commodoreList;
   }
+
+  const mergedCounts = new Map<string, MutableRollupCounts>();
+  for (const [commodoreId, c] of cache.finishedCounts) {
+    mergedCounts.set(commodoreId, { ...c });
+  }
+  for (const obj of liveObjectives) {
+    if (obj.removed || cache.finishedObjectiveIds.has(obj.id)) continue;
+    accumulateRollupCounts(mergedCounts, obj);
+  }
+
   const out: Record<string, WorldTrophyVillageRollup> = {};
-  for (const [commodoreId, c] of counts) {
+  for (const [commodoreId, c] of mergedCounts) {
     out[commodoreId] = {
       ...c,
       hasTrophyContent:
@@ -2902,6 +2033,8 @@ export function readTrophyVillageRollups(): Readonly<Record<string, WorldTrophyV
         || c.openFollowupCount > 0,
     };
   }
+  cache.combinedLiveRef = liveObjectives;
+  cache.combinedResult = out;
   return out;
 }
 
@@ -2978,12 +2111,327 @@ export function renderEvidencePreviewInWorld(props: {
   );
 }
 
+interface QuestBoardCommodoreMeta {
+  readonly commodoreActorById: ReadonlyMap<string, WorldActorSpec>;
+  readonly commodoreNameById: ReadonlyMap<string, string>;
+  readonly theaterLabelById: ReadonlyMap<string, string>;
+  readonly resolveMediaUrl: (path: string) => string;
+}
+
+interface CompiledTrophyCollection {
+  readonly ids: ReadonlySet<string>;
+  readonly objectives: readonly WorldTrophyObjectiveItem[];
+  readonly prs: readonly WorldDeliverablePrItem[];
+  readonly evidences: readonly WorldDeliverableEvidenceItem[];
+  readonly artifacts: readonly WorldDeliverableArtifactItem[];
+  readonly openFollowups: readonly WorldOpenFollowupItem[];
+  readonly rollupMap: ReadonlyMap<string, MutableRollupCounts>;
+  readonly deliverableStats: ReadonlyMap<string, DeliverableStats>;
+  readonly mergedPrCount: number;
+}
+
+function resolveCommodoreMetaName(meta: QuestBoardCommodoreMeta, commodoreId: string): string {
+  return (
+    meta.commodoreActorById.get(commodoreId)?.name
+    ?? meta.commodoreNameById.get(commodoreId)
+    ?? (commodoreId ? commodoreId.slice(0, 8) : "")
+  );
+}
+
+function compileTrophyObjectives(
+  objectives: Iterable<Objective>,
+  meta: QuestBoardCommodoreMeta,
+): CompiledTrophyCollection {
+  const ids = new Set<string>();
+  const trophyObjectives: WorldTrophyObjectiveItem[] = [];
+  const allPrs: WorldDeliverablePrItem[] = [];
+  const allEvidences: WorldDeliverableEvidenceItem[] = [];
+  const allArtifacts: WorldDeliverableArtifactItem[] = [];
+  const allOpenFollowups: WorldOpenFollowupItem[] = [];
+  const rollupMap = new Map<string, MutableRollupCounts>();
+  const deliverableStats = new Map<string, DeliverableStats>();
+  let totalMergedPrCount = 0;
+
+  for (const obj of objectives) {
+    ids.add(obj.id);
+    const ownerActor = meta.commodoreActorById.get(obj.commodoreId);
+    const commodoreName = resolveCommodoreMetaName(meta, obj.commodoreId);
+    const commodoreTone = ownerActor?.tone ?? "moss";
+    const theaterLabel = meta.theaterLabelById.get(obj.theaterId) ?? (obj.theaterId ? obj.theaterId.slice(0, 8) : "");
+
+    const prs: WorldDeliverablePrItem[] = [];
+    const evidences: WorldDeliverableEvidenceItem[] = [];
+    const artifacts: WorldDeliverableArtifactItem[] = [];
+    let mergedPrCount = 0;
+    let openPrCount = 0;
+
+    for (const res of obj.results) {
+      if (res.kind === "pr") {
+        const safeUrl = safeExternalResultUrl(res.url) ?? "";
+        const prItem: WorldDeliverablePrItem = {
+          id: res.id,
+          objectiveId: obj.id,
+          objectiveTitle: obj.title,
+          commodoreId: obj.commodoreId,
+          commodoreActorId: ownerActor?.id ?? null,
+          commodoreName,
+          commodoreTone,
+          theaterId: obj.theaterId,
+          theaterLabel,
+          owner: res.owner,
+          repo: res.repo,
+          number: res.number,
+          url: safeUrl,
+          label: res.label ?? null,
+          title: res.observation.title ?? null,
+          note: res.note ?? null,
+          state: res.observation.state,
+          errorCode: res.observation.state === "error" ? res.observation.error.code : null,
+          stale: res.observation.stale,
+          checkedAt: res.observation.checkedAt,
+          addedAt: res.createdAt,
+        };
+        prs.push(prItem);
+        allPrs.push(prItem);
+        if (res.observation.state === "merged") {
+          mergedPrCount += 1;
+          totalMergedPrCount += 1;
+        } else if (res.observation.state === "open") {
+          openPrCount += 1;
+        }
+      } else if (res.kind === "evidence") {
+        const isImage = res.mediaType !== "text/plain";
+        const isMarkdown = res.mediaType === "text/plain" && /\.(md|markdown)$/i.test(res.name);
+        const evItem: WorldDeliverableEvidenceItem = {
+          id: res.id,
+          evidenceId: res.evidenceId,
+          objectiveId: obj.id,
+          objectiveTitle: obj.title,
+          commodoreId: obj.commodoreId,
+          commodoreActorId: ownerActor?.id ?? null,
+          commodoreName,
+          commodoreTone,
+          theaterId: obj.theaterId,
+          theaterLabel,
+          name: res.name,
+          label: res.label ?? null,
+          note: res.note ?? null,
+          mediaType: res.mediaType,
+          isImage,
+          isMarkdown,
+          bytes: res.bytes,
+          width: res.width,
+          height: res.height,
+          capturedAt: res.capturedAt,
+          addedAt: res.createdAt,
+          mediaUrl: meta.resolveMediaUrl(resultFileUrl(obj.id, res)),
+        };
+        evidences.push(evItem);
+        allEvidences.push(evItem);
+      } else if (res.kind === "artifact") {
+        const safeUrl = safeExternalResultUrl(res.url) ?? "";
+        const artItem: WorldDeliverableArtifactItem = {
+          id: res.id,
+          objectiveId: obj.id,
+          objectiveTitle: obj.title,
+          commodoreId: obj.commodoreId,
+          commodoreActorId: ownerActor?.id ?? null,
+          commodoreName,
+          commodoreTone,
+          theaterId: obj.theaterId,
+          theaterLabel,
+          url: safeUrl,
+          label: res.label ?? null,
+          note: res.note ?? null,
+          addedAt: res.createdAt,
+        };
+        artifacts.push(artItem);
+        allArtifacts.push(artItem);
+      }
+    }
+
+    // 서버 `POST /api/v1/objectives/followup/adopt`는 완료(`done`)·검토 대기(`awaitingReview`) 모두에서 채택을 허용한다.
+    const canAdoptObjective = followupsJudgeable(obj);
+    const objOpenFollowups: WorldOpenFollowupItem[] = openFollowups(obj).map((fu) => ({
+      id: fu.id,
+      rev: fu.rev,
+      objectiveId: obj.id,
+      objectiveTitle: obj.title,
+      objectiveDone: Boolean(obj.done),
+      objectiveAwaitingReview: obj.awaitingReview,
+      canAdopt: canAdoptObjective,
+      commodoreId: obj.commodoreId,
+      commodoreActorId: ownerActor?.id ?? null,
+      commodoreName,
+      commodoreTone,
+      theaterId: obj.theaterId,
+      theaterLabel,
+      title: fu.title,
+      summary: fu.summary,
+      userImpact: fu.userImpact,
+      brief: fu.brief,
+      evidenceCount: fu.evidence.length,
+      evidence: fu.evidence.map((ev) => ({
+        kind: ev.kind,
+        path: ev.path,
+        line: ev.line,
+        text: ev.text,
+        note: ev.note,
+      })),
+      at: fu.at,
+      updatedAt: fu.updatedAt,
+    }));
+    for (const fu of objOpenFollowups) allOpenFollowups.push(fu);
+
+    deliverableStats.set(obj.id, {
+      theaterId: obj.theaterId,
+      theaterLabel,
+      prCount: prs.length,
+      mergedPrCount,
+      openPrCount,
+      evidenceCount: evidences.length,
+      openFollowupCount: objOpenFollowups.length,
+    });
+
+    let rollup = rollupMap.get(obj.commodoreId);
+    if (!rollup) {
+      rollup = {
+        completedCount: 0,
+        prCount: 0,
+        mergedPrCount: 0,
+        openPrCount: 0,
+        evidenceCount: 0,
+        openFollowupCount: 0,
+      };
+      rollupMap.set(obj.commodoreId, rollup);
+    }
+    if (obj.done) rollup.completedCount += 1;
+    rollup.prCount += prs.length;
+    rollup.mergedPrCount += mergedPrCount;
+    rollup.openPrCount += openPrCount;
+    rollup.evidenceCount += evidences.length;
+    rollup.openFollowupCount += objOpenFollowups.length;
+
+    // 완료·보관 목표 목록에는 실제로 완료된 목표만 포함해 함대 일보·우체통 수치와 일치시킨다.
+    // 검토 대기(미완료) 목표의 열린 후속 안건·결과물은 위의 각 섹션 컬렉션에 독립 수집된다.
+    if (Boolean(obj.done)) {
+      let progressDone = 0;
+      for (const m of obj.missions) {
+        if (m.done) progressDone += 1;
+      }
+      const rawRetro = obj.handoff?.retrospective ?? null;
+      trophyObjectives.push({
+        objectiveId: obj.id,
+        title: obj.title,
+        commodoreId: obj.commodoreId,
+        commodoreActorId: ownerActor?.id ?? null,
+        commodoreName,
+        commodoreTone,
+        theaterId: obj.theaterId,
+        theaterLabel,
+        doneAt: obj.done?.at ?? null,
+        activityAt: obj.done?.at ?? obj.boardUpdatedAt ?? obj.createdAt,
+        archived: obj.archived === true,
+        done: Boolean(obj.done),
+        awaitingReview: obj.awaitingReview,
+        progressDone,
+        progressTotal: obj.missions.length,
+        prs,
+        evidences,
+        artifacts,
+        openFollowups: objOpenFollowups,
+        retrospective: rawRetro
+          ? { wentWell: rawRetro.wentWell, fellShort: rawRetro.fellShort }
+          : null,
+      });
+    }
+  }
+
+  trophyObjectives.sort((a, b) => (b.doneAt ?? b.activityAt) - (a.doneAt ?? a.activityAt));
+  allPrs.sort((a, b) => b.addedAt - a.addedAt);
+  allEvidences.sort((a, b) => b.capturedAt - a.capturedAt);
+  allArtifacts.sort((a, b) => b.addedAt - a.addedAt);
+  allOpenFollowups.sort((a, b) => b.updatedAt - a.updatedAt);
+
+  return {
+    ids,
+    objectives: trophyObjectives,
+    prs: allPrs,
+    evidences: allEvidences,
+    artifacts: allArtifacts,
+    openFollowups: allOpenFollowups,
+    rollupMap,
+    deliverableStats,
+    mergedPrCount: totalMergedPrCount,
+  };
+}
+
+function buildLiveTrophySignature(objectives: readonly Objective[]): string {
+  if (objectives.length === 0) return "";
+  let sig = "";
+  for (let i = 0; i < objectives.length; i += 1) {
+    const obj = objectives[i]!;
+    const doneAt = obj.done?.at ?? 0;
+    const isDone = Boolean(obj.done);
+    const hasResults = obj.results.length > 0;
+    const fups = openFollowups(obj);
+    if (!isDone && !hasResults && fups.length === 0) continue;
+    let mDone = 0;
+    if (isDone) {
+      for (const m of obj.missions) if (m.done) mDone += 1;
+    }
+    sig += `${obj.id}|${obj.commodoreId}|${obj.theaterId}|${obj.title}|${doneAt}|${obj.boardUpdatedAt}|${obj.createdAt}|${obj.archived ? 1 : 0}|${obj.awaitingReview ? 1 : 0}|${mDone}/${obj.missions.length}|`;
+    for (const res of obj.results) {
+      if (res.kind === "pr") {
+        const errCode = res.observation.state === "error" ? res.observation.error.code : "";
+        sig += `p:${res.id}:${res.url}:${res.owner}/${res.repo}#${res.number}:${res.label ?? ""}:${res.note ?? ""}:${res.observation.state}:${res.observation.title ?? ""}:${errCode}:${res.observation.stale ? 1 : 0}:${res.observation.checkedAt ?? 0}:${res.createdAt};`;
+      } else if (res.kind === "evidence") {
+        sig += `e:${res.id}:${res.evidenceId}:${res.name}:${res.label ?? ""}:${res.note ?? ""}:${res.mediaType}:${res.bytes}:${res.width ?? 0}x${res.height ?? 0}:${res.capturedAt}:${res.createdAt};`;
+      } else {
+        sig += `a:${res.id}:${res.url}:${res.label ?? ""}:${res.note ?? ""}:${res.createdAt};`;
+      }
+    }
+    if (fups.length > 0) {
+      sig += `j:${followupsJudgeable(obj) ? 1 : 0}:`;
+      for (const fu of fups) {
+        sig += `f:${fu.id}:${fu.rev}:${fu.title}:${fu.summary}:${fu.userImpact}:${fu.brief}:${fu.at}:${fu.updatedAt}:`;
+        for (const ev of fu.evidence) {
+          sig += `${ev.kind}/${ev.path ?? ""}/${ev.line ?? ""}/${ev.text ?? ""}/${ev.note ?? ""};`;
+        }
+      }
+    }
+    const retro = obj.handoff?.retrospective;
+    if (retro) {
+      sig += `r:${retro.wentWell.map((e) => `${e.point}|${e.because}`).join(",")}/${retro.fellShort.map((e) => `${e.point}|${e.ifOnly}`).join(",")};`;
+    }
+    sig += "\n";
+  }
+  return sig;
+}
+
+function toRollupRecord(
+  map: ReadonlyMap<string, MutableRollupCounts>,
+): Record<string, WorldTrophyVillageRollup> {
+  const out: Record<string, WorldTrophyVillageRollup> = {};
+  for (const [commodoreId, c] of map) {
+    out[commodoreId] = {
+      ...c,
+      hasTrophyContent:
+        c.completedCount > 0
+        || c.prCount > 0
+        || c.evidenceCount > 0
+        || c.openFollowupCount > 0,
+    };
+  }
+  return out;
+}
+
 /**
  * 제독 퀘스트 게시판 데이터 훅 생성기.
  *
  * - 사령관별 열린 질문(`openAsks`)은 굵은 시그니처 키로 구독해 LLM 스트리밍 중 리렌더를 차단한다.
- * - 전역 승인 대기 목록(`approvalItems`) 및 목표 클러스터(`review`·`active`·`completed`)와
- *   완료/보관 목표의 PR·봉인 증거·열린 후속 안건(`trophyHall`)을 통합 집계한다.
+ * - 보관 완료 목표(`/finished`) 집계와 실시간 상태(질문·승인·클러스터·라이브 목표)의 메모 경계를 분리해,
+ *   스트리밍·승인·진행 중 목표 갱신마다 수백 건의 완료 목표가 재순회·재정렬되지 않도록 한다.
  */
 export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource) {
   return function useWorldQuestBoard(
@@ -3064,15 +2512,188 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
       }
     }, [approvalVer]);
 
-    return useMemo<WorldQuestBoardData>(() => {
+    // 1. 사령관·극장 정체성 메타데이터(3D 위치·활동 변화와 무관하게 고정 참조 유지)
+    let metaSig = "";
+    for (let i = 0; i < actors.length; i += 1) {
+      const actor = actors[i]!;
+      if (actor.role !== "commodore" || !actor.commodoreId) continue;
+      metaSig += `a:${actor.commodoreId}:${actor.id}:${actor.name}:${actor.tone}|`;
+    }
+    for (let i = 0; i < commodoreList.length; i += 1) {
+      const row = commodoreList[i]!;
+      metaSig += `c:${row.commodoreId}:${row.alias ?? ""}:${row.label ?? ""}:`;
+      for (let j = 0; j < row.theaters.length; j += 1) {
+        const th = row.theaters[j]!;
+        metaSig += `${th.theaterId}=${th.label ?? ""},`;
+      }
+      metaSig += "|";
+    }
+    const stableMeta = useMemo<QuestBoardCommodoreMeta>(() => {
       const commodoreActorById = new Map<string, WorldActorSpec>();
-      const asks: WorldQuestAskSummary[] = [];
-
       for (const actor of actors) {
-        if (actor.role !== "commodore" || !actor.commodoreId) continue;
-        commodoreActorById.set(actor.commodoreId, actor);
+        if (actor.role === "commodore" && actor.commodoreId) {
+          commodoreActorById.set(actor.commodoreId, actor);
+        }
+      }
+      const commodoreNameById = new Map<string, string>();
+      const theaterLabelById = new Map<string, string>();
+      for (const row of commodoreList) {
+        if (row.commodoreId) {
+          const name = row.alias || row.label;
+          if (name) commodoreNameById.set(row.commodoreId, name);
+        }
+        for (const th of row.theaters) {
+          if (th.theaterId && th.label && !theaterLabelById.has(th.theaterId)) {
+            theaterLabelById.set(th.theaterId, th.label);
+          }
+        }
+      }
+      const resolveMediaUrl = (path: string): string =>
+        (activeServer ?? getActiveServer())?.mediaUrl(path) ?? path;
+      return {
+        commodoreActorById,
+        commodoreNameById,
+        theaterLabelById,
+        resolveMediaUrl,
+      };
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- metaSig가 actors·commodoreList의 정체성 필드 변화만 추적한다.
+    }, [metaSig, activeServer]);
+
+    // 2. 보관된 완료 목표(`/finished`) 인덱스 — finishedKey·정체성 메타 변경 시에만 재계산
+    const finishedIndex = useMemo<{
+      readonly loading: boolean;
+      readonly compiled: CompiledTrophyCollection;
+      readonly byCommodoreId: Readonly<Record<string, WorldTrophyVillageRollup>>;
+    }>(() => {
+      const finishedById = new Map<string, Objective>();
+      let anyFinishedLoading = false;
+      for (const row of commodoreList) {
+        if (!row.commodoreId) continue;
+        if (finishedObjectivesLoading(row.commodoreId)) anyFinishedLoading = true;
+        for (const obj of finishedObjectives(row.commodoreId)) {
+          if (!obj.removed) finishedById.set(obj.id, obj);
+        }
+      }
+      const compiled = compileTrophyObjectives(finishedById.values(), stableMeta);
+      return {
+        loading: anyFinishedLoading,
+        compiled,
+        byCommodoreId: toRollupRecord(compiled.rollupMap),
+      };
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- finishedKey가 finishedObjectives 저장소 리비전과 로딩 상태를 반영한다.
+    }, [finishedKey, stableMeta]);
+
+    // 3. 살아 있는 목표의 전과 기여만 분리 집계해, 라이브 스트리밍·진행 틱 중 전과관 참조를 유지한다.
+    const liveCandidates = useMemo(() => {
+      const out: Objective[] = [];
+      for (const obj of liveObjectives) {
+        if (!obj.removed && !finishedIndex.compiled.ids.has(obj.id)) {
+          out.push(obj);
+        }
+      }
+      return out;
+    }, [liveObjectives, finishedIndex]);
+
+    const liveTrophySig = useMemo(() => buildLiveTrophySignature(liveCandidates), [liveCandidates]);
+
+    const trophyBundle = useMemo<{
+      readonly trophyHall: WorldTrophyHallData;
+      readonly deliverableStatsByObjectiveId: ReadonlyMap<string, DeliverableStats>;
+    }>(() => {
+      const base = finishedIndex.compiled;
+      if (liveTrophySig.length === 0) {
+        return {
+          trophyHall: {
+            loading: finishedIndex.loading,
+            objectives: base.objectives,
+            prs: base.prs,
+            evidences: base.evidences,
+            artifacts: base.artifacts,
+            openFollowups: base.openFollowups,
+            byCommodoreId: finishedIndex.byCommodoreId,
+            totalCompletedCount: base.objectives.length,
+            totalPrCount: base.prs.length,
+            totalMergedPrCount: base.mergedPrCount,
+            totalEvidenceCount: base.evidences.length,
+            totalOpenFollowupCount: base.openFollowups.length,
+          },
+          deliverableStatsByObjectiveId: base.deliverableStats,
+        };
+      }
+
+      const liveCompiled = compileTrophyObjectives(liveCandidates, stableMeta);
+      const objectives = liveCompiled.objectives.length === 0
+        ? base.objectives
+        : [...liveCompiled.objectives, ...base.objectives].sort(
+            (a, b) => (b.doneAt ?? b.activityAt) - (a.doneAt ?? a.activityAt),
+          );
+      const prs = liveCompiled.prs.length === 0
+        ? base.prs
+        : [...liveCompiled.prs, ...base.prs].sort((a, b) => b.addedAt - a.addedAt);
+      const evidences = liveCompiled.evidences.length === 0
+        ? base.evidences
+        : [...liveCompiled.evidences, ...base.evidences].sort((a, b) => b.capturedAt - a.capturedAt);
+      const artifacts = liveCompiled.artifacts.length === 0
+        ? base.artifacts
+        : [...liveCompiled.artifacts, ...base.artifacts].sort((a, b) => b.addedAt - a.addedAt);
+      const openFollowupItems = liveCompiled.openFollowups.length === 0
+        ? base.openFollowups
+        : [...liveCompiled.openFollowups, ...base.openFollowups].sort((a, b) => b.updatedAt - a.updatedAt);
+
+      let byCommodoreId: Readonly<Record<string, WorldTrophyVillageRollup>> = finishedIndex.byCommodoreId;
+      if (liveCompiled.rollupMap.size > 0) {
+        const mergedRollup = new Map<string, MutableRollupCounts>();
+        for (const [cid, c] of base.rollupMap) mergedRollup.set(cid, { ...c });
+        for (const [cid, c] of liveCompiled.rollupMap) {
+          const existing = mergedRollup.get(cid);
+          if (existing) {
+            existing.completedCount += c.completedCount;
+            existing.prCount += c.prCount;
+            existing.mergedPrCount += c.mergedPrCount;
+            existing.openPrCount += c.openPrCount;
+            existing.evidenceCount += c.evidenceCount;
+            existing.openFollowupCount += c.openFollowupCount;
+          } else {
+            mergedRollup.set(cid, { ...c });
+          }
+        }
+        byCommodoreId = toRollupRecord(mergedRollup);
+      }
+
+      let deliverableStatsByObjectiveId: ReadonlyMap<string, DeliverableStats> = base.deliverableStats;
+      if (liveCompiled.deliverableStats.size > 0) {
+        const mergedStats = new Map<string, DeliverableStats>(base.deliverableStats);
+        for (const [oid, stats] of liveCompiled.deliverableStats) mergedStats.set(oid, stats);
+        deliverableStatsByObjectiveId = mergedStats;
+      }
+
+      return {
+        trophyHall: {
+          loading: finishedIndex.loading,
+          objectives,
+          prs,
+          evidences,
+          artifacts,
+          openFollowups: openFollowupItems,
+          byCommodoreId,
+          totalCompletedCount: objectives.length,
+          totalPrCount: prs.length,
+          totalMergedPrCount: base.mergedPrCount + liveCompiled.mergedPrCount,
+          totalEvidenceCount: evidences.length,
+          totalOpenFollowupCount: openFollowupItems.length,
+        },
+        deliverableStatsByObjectiveId,
+      };
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTrophySig가 liveCandidates의 전과 관련 필드 변경만 추적한다.
+    }, [finishedIndex, liveTrophySig, stableMeta]);
+
+    // 4. 사령관 열린 질문 메모
+    const asks = useMemo<readonly WorldQuestAskSummary[]>(() => {
+      const list: WorldQuestAskSummary[] = [];
+      for (const actor of stableMeta.commodoreActorById.values()) {
+        if (!actor.commodoreId) continue;
         for (const ask of openAsks(actor.commodoreId)) {
-          asks.push({
+          list.push({
             id: `${actor.commodoreId}:${ask.id}`,
             askId: ask.id,
             commodoreId: actor.commodoreId,
@@ -3087,20 +2708,16 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
           });
         }
       }
-      asks.sort((a, b) => b.at - a.at);
+      list.sort((a, b) => b.at - a.at);
+      return list;
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- asksKey가 openAsks 저장소 변경을 반영한다.
+    }, [stableMeta, asksKey]);
 
-      const resolveCommodoreName = (id: string): string => {
-        const listed = commodoreList.find((row) => row.commodoreId === id);
-        if (listed?.alias) return listed.alias;
-        if (listed?.label) return listed.label;
-        const actor = commodoreActorById.get(id);
-        if (actor) return actor.name;
-        return id ? id.slice(0, 8) : "";
-      };
-
+    // 5. 승인 대기 목록 메모
+    const pendingApprovals = useMemo<readonly WorldQuestApprovalSummary[]>(() => {
       const objectiveRecords = getConsoleState().objectiveRecords;
       const rawApprovals = approvalItems();
-      const pendingApprovals: WorldQuestApprovalSummary[] = rawApprovals.map((item) => {
+      return rawApprovals.map((item) => {
         if (item.type === "computer.use") {
           const objectiveId = typeof item.payload.objectiveId === "string" ? item.payload.objectiveId : null;
           const tools = Array.isArray(item.payload.tools)
@@ -3113,7 +2730,7 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
           const commodoreId = record?.commodoreId ?? null;
           const matchedActor =
             (objectiveId ? actors.find((a) => a.objectiveId === objectiveId || a.rootObjectiveId === objectiveId) : undefined)
-            ?? (commodoreId ? commodoreActorById.get(commodoreId) : undefined);
+            ?? (commodoreId ? stableMeta.commodoreActorById.get(commodoreId) : undefined);
           const requestedBy = requestedByIds.map((rid) => {
             const found = actors.find((a) => a.objectiveId === rid || a.rootObjectiveId === rid);
             if (found) return found.name;
@@ -3138,11 +2755,11 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
           const targetId = typeof item.payload.targetId === "string" ? item.payload.targetId : null;
           const proposedText = typeof item.payload.text === "string" ? item.payload.text : null;
           const currentText = targetId ? (readCommodore(targetId).view?.state.description.text ?? null) : null;
-          const proposerName = proposerId ? resolveCommodoreName(proposerId) : null;
-          const targetName = targetId ? resolveCommodoreName(targetId) : null;
+          const proposerName = proposerId ? resolveCommodoreMetaName(stableMeta, proposerId) : null;
+          const targetName = targetId ? resolveCommodoreMetaName(stableMeta, targetId) : null;
           const matchedActor =
-            (targetId ? commodoreActorById.get(targetId) : undefined)
-            ?? (proposerId ? commodoreActorById.get(proposerId) : undefined);
+            (targetId ? stableMeta.commodoreActorById.get(targetId) : undefined)
+            ?? (proposerId ? stableMeta.commodoreActorById.get(proposerId) : undefined);
           return {
             id: item.id,
             type: item.type,
@@ -3167,280 +2784,17 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
           ...(item.expiresAt !== undefined ? { expiresAt: item.expiresAt } : {}),
         };
       });
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- approvalVer·approvalDescKey가 승인 저장소 변화를 반영한다.
+    }, [actors, stableMeta, approvalVer, approvalDescKey]);
 
+    // 6. 진행·검토·대기·최근 완료(상한 30건) 작전 버킷 메모
+    const missionBuckets = useMemo(() => {
       const reviewMissions: WorldQuestMissionSummary[] = [];
       const activeMissions: WorldQuestMissionSummary[] = [];
       const dormantMissions: WorldQuestMissionSummary[] = [];
       const completedMissions: WorldQuestMissionSummary[] = [];
-
-      // 사령관별·극장별 표시명 조회 맵(원시 파일 경로 금지, label만 사용)
-      const theaterLabelById = new Map<string, string>();
-      for (const row of commodoreList) {
-        for (const th of row.theaters) {
-          if (th.theaterId && th.label && !theaterLabelById.has(th.theaterId)) {
-            theaterLabelById.set(th.theaterId, th.label);
-          }
-        }
-      }
-
-      // 살아 있는 목표 + 완료/보관 목표를 id 기준으로 중복 제거해 수집한다.
-      const objectiveById = new Map<string, Objective>();
-      for (const obj of liveObjectives) {
-        if (!obj.removed) objectiveById.set(obj.id, obj);
-      }
-      let anyFinishedLoading = false;
-      for (const row of commodoreList) {
-        if (!row.commodoreId) continue;
-        if (finishedObjectivesLoading(row.commodoreId)) anyFinishedLoading = true;
-        for (const obj of finishedObjectives(row.commodoreId)) {
-          if (!obj.removed) objectiveById.set(obj.id, obj);
-        }
-      }
-
-      const resolveMediaUrl = (path: string): string =>
-        (activeServer ?? getActiveServer())?.mediaUrl(path) ?? path;
-
-      const trophyObjectives: WorldTrophyObjectiveItem[] = [];
-      const allPrs: WorldDeliverablePrItem[] = [];
-      const allEvidences: WorldDeliverableEvidenceItem[] = [];
-      const allArtifacts: WorldDeliverableArtifactItem[] = [];
-      const allOpenFollowups: WorldOpenFollowupItem[] = [];
-      const rollupMap = new Map<string, {
-        completedCount: number;
-        prCount: number;
-        mergedPrCount: number;
-        openPrCount: number;
-        evidenceCount: number;
-        openFollowupCount: number;
-      }>();
-      const deliverableStatsByObjectiveId = new Map<string, {
-        theaterId: string;
-        theaterLabel: string;
-        prCount: number;
-        mergedPrCount: number;
-        openPrCount: number;
-        evidenceCount: number;
-        openFollowupCount: number;
-      }>();
-
-      for (const obj of objectiveById.values()) {
-        const ownerActor = commodoreActorById.get(obj.commodoreId);
-        const commodoreName = ownerActor?.name ?? resolveCommodoreName(obj.commodoreId);
-        const commodoreTone = ownerActor?.tone ?? "moss";
-        const theaterLabel = theaterLabelById.get(obj.theaterId) ?? (obj.theaterId ? obj.theaterId.slice(0, 8) : "");
-
-        const prs: WorldDeliverablePrItem[] = [];
-        const evidences: WorldDeliverableEvidenceItem[] = [];
-        const artifacts: WorldDeliverableArtifactItem[] = [];
-
-        for (const res of obj.results) {
-          if (res.kind === "pr") {
-            const safeUrl = safeExternalResultUrl(res.url) ?? "";
-            const prItem: WorldDeliverablePrItem = {
-              id: res.id,
-              objectiveId: obj.id,
-              objectiveTitle: obj.title,
-              commodoreId: obj.commodoreId,
-              commodoreActorId: ownerActor?.id ?? null,
-              commodoreName,
-              commodoreTone,
-              theaterId: obj.theaterId,
-              theaterLabel,
-              owner: res.owner,
-              repo: res.repo,
-              number: res.number,
-              url: safeUrl,
-              label: res.label ?? null,
-              title: res.observation.title ?? null,
-              note: res.note ?? null,
-              state: res.observation.state,
-              errorCode: res.observation.state === "error" ? res.observation.error.code : null,
-              stale: res.observation.stale,
-              checkedAt: res.observation.checkedAt,
-              addedAt: res.createdAt,
-            };
-            prs.push(prItem);
-            allPrs.push(prItem);
-          } else if (res.kind === "evidence") {
-            const isImage = res.mediaType !== "text/plain";
-            const isMarkdown = res.mediaType === "text/plain" && /\.(md|markdown)$/i.test(res.name);
-            const evItem: WorldDeliverableEvidenceItem = {
-              id: res.id,
-              evidenceId: res.evidenceId,
-              objectiveId: obj.id,
-              objectiveTitle: obj.title,
-              commodoreId: obj.commodoreId,
-              commodoreActorId: ownerActor?.id ?? null,
-              commodoreName,
-              commodoreTone,
-              theaterId: obj.theaterId,
-              theaterLabel,
-              name: res.name,
-              label: res.label ?? null,
-              note: res.note ?? null,
-              mediaType: res.mediaType,
-              isImage,
-              isMarkdown,
-              bytes: res.bytes,
-              width: res.width,
-              height: res.height,
-              capturedAt: res.capturedAt,
-              addedAt: res.createdAt,
-              mediaUrl: resolveMediaUrl(resultFileUrl(obj.id, res)),
-            };
-            evidences.push(evItem);
-            allEvidences.push(evItem);
-          } else if (res.kind === "artifact") {
-            const safeUrl = safeExternalResultUrl(res.url) ?? "";
-            const artItem: WorldDeliverableArtifactItem = {
-              id: res.id,
-              objectiveId: obj.id,
-              objectiveTitle: obj.title,
-              commodoreId: obj.commodoreId,
-              commodoreActorId: ownerActor?.id ?? null,
-              commodoreName,
-              commodoreTone,
-              theaterId: obj.theaterId,
-              theaterLabel,
-              url: safeUrl,
-              label: res.label ?? null,
-              note: res.note ?? null,
-              addedAt: res.createdAt,
-            };
-            artifacts.push(artItem);
-            allArtifacts.push(artItem);
-          }
-        }
-
-        // 서버 `POST /api/v1/objectives/followup/adopt`는 완료(`done`)·검토 대기(`awaitingReview`) 모두에서 채택을 허용한다.
-        const canAdoptObjective = followupsJudgeable(obj);
-        const objOpenFollowups: WorldOpenFollowupItem[] = openFollowups(obj).map((fu) => ({
-          id: fu.id,
-          rev: fu.rev,
-          objectiveId: obj.id,
-          objectiveTitle: obj.title,
-          objectiveDone: Boolean(obj.done),
-          objectiveAwaitingReview: obj.awaitingReview,
-          canAdopt: canAdoptObjective,
-          commodoreId: obj.commodoreId,
-          commodoreActorId: ownerActor?.id ?? null,
-          commodoreName,
-          commodoreTone,
-          theaterId: obj.theaterId,
-          theaterLabel,
-          title: fu.title,
-          summary: fu.summary,
-          userImpact: fu.userImpact,
-          brief: fu.brief,
-          evidenceCount: fu.evidence.length,
-          evidence: fu.evidence.map((ev) => ({
-            kind: ev.kind,
-            path: ev.path,
-            line: ev.line,
-            text: ev.text,
-            note: ev.note,
-          })),
-          at: fu.at,
-          updatedAt: fu.updatedAt,
-        }));
-        for (const fu of objOpenFollowups) allOpenFollowups.push(fu);
-
-        const mergedPrCount = prs.filter((p) => p.state === "merged").length;
-        const openPrCount = prs.filter((p) => p.state === "open").length;
-        deliverableStatsByObjectiveId.set(obj.id, {
-          theaterId: obj.theaterId,
-          theaterLabel,
-          prCount: prs.length,
-          mergedPrCount,
-          openPrCount,
-          evidenceCount: evidences.length,
-          openFollowupCount: objOpenFollowups.length,
-        });
-
-        let rollup = rollupMap.get(obj.commodoreId);
-        if (!rollup) {
-          rollup = {
-            completedCount: 0,
-            prCount: 0,
-            mergedPrCount: 0,
-            openPrCount: 0,
-            evidenceCount: 0,
-            openFollowupCount: 0,
-          };
-          rollupMap.set(obj.commodoreId, rollup);
-        }
-        if (obj.done) rollup.completedCount += 1;
-        rollup.prCount += prs.length;
-        rollup.mergedPrCount += mergedPrCount;
-        rollup.openPrCount += openPrCount;
-        rollup.evidenceCount += evidences.length;
-        rollup.openFollowupCount += objOpenFollowups.length;
-
-        // 완료·보관 목표 목록에는 실제로 완료된 목표만 포함해 함대 일보·우체통 수치와 일치시킨다.
-        // 검토 대기(미완료) 목표의 열린 후속 안건·결과물은 위의 각 섹션 컬렉션에 독립 수집된다.
-        if (Boolean(obj.done)) {
-          const progressDone = obj.missions.filter((m) => m.done).length;
-          const progressTotal = obj.missions.length;
-          const rawRetro = obj.handoff?.retrospective ?? null;
-          trophyObjectives.push({
-            objectiveId: obj.id,
-            title: obj.title,
-            commodoreId: obj.commodoreId,
-            commodoreActorId: ownerActor?.id ?? null,
-            commodoreName,
-            commodoreTone,
-            theaterId: obj.theaterId,
-            theaterLabel,
-            doneAt: obj.done?.at ?? null,
-            activityAt: obj.done?.at ?? obj.boardUpdatedAt ?? obj.createdAt,
-            archived: obj.archived === true,
-            done: Boolean(obj.done),
-            awaitingReview: obj.awaitingReview,
-            progressDone,
-            progressTotal,
-            prs,
-            evidences,
-            artifacts,
-            openFollowups: objOpenFollowups,
-            retrospective: rawRetro
-              ? { wentWell: rawRetro.wentWell, fellShort: rawRetro.fellShort }
-              : null,
-          });
-        }
-      }
-
-      trophyObjectives.sort((a, b) => (b.doneAt ?? b.activityAt) - (a.doneAt ?? a.activityAt));
-      allPrs.sort((a, b) => b.addedAt - a.addedAt);
-      allEvidences.sort((a, b) => b.capturedAt - a.capturedAt);
-      allArtifacts.sort((a, b) => b.addedAt - a.addedAt);
-      allOpenFollowups.sort((a, b) => b.updatedAt - a.updatedAt);
-
-      const byCommodoreId: Record<string, WorldTrophyVillageRollup> = {};
-      for (const [commodoreId, c] of rollupMap) {
-        byCommodoreId[commodoreId] = {
-          ...c,
-          hasTrophyContent:
-            c.completedCount > 0
-            || c.prCount > 0
-            || c.evidenceCount > 0
-            || c.openFollowupCount > 0,
-        };
-      }
-
-      const trophyHall: WorldTrophyHallData = {
-        loading: anyFinishedLoading,
-        objectives: trophyObjectives,
-        prs: allPrs,
-        evidences: allEvidences,
-        artifacts: allArtifacts,
-        openFollowups: allOpenFollowups,
-        byCommodoreId,
-        totalCompletedCount: trophyObjectives.filter((o) => o.done).length,
-        totalPrCount: allPrs.length,
-        totalMergedPrCount: allPrs.filter((p) => p.state === "merged").length,
-        totalEvidenceCount: allEvidences.length,
-        totalOpenFollowupCount: allOpenFollowups.length,
-      };
+      const fallbackCommodoreLabel = getWorldT(activeLocale())("theWorld.role.commodore");
+      const { deliverableStatsByObjectiveId, trophyHall } = trophyBundle;
 
       const resolveObjectiveId = (cluster: (typeof clusters)[number]): string | null => {
         const raw = cluster.root
@@ -3454,7 +2808,7 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
       const seenCompletedObjectiveIds = new Set<string>();
       for (const cluster of clusters) {
         if (cluster.row?.commodore) continue;
-        const ownerActor = cluster.commodoreId ? commodoreActorById.get(cluster.commodoreId) : undefined;
+        const ownerActor = cluster.commodoreId ? stableMeta.commodoreActorById.get(cluster.commodoreId) : undefined;
         const isDone = cluster.row?.glyph === "done";
         const personWaiting = !isDone && (
           cluster.row?.glyph === "review"
@@ -3473,7 +2827,7 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
           title: cluster.title,
           commodoreId: cluster.commodoreId ?? null,
           commodoreActorId: ownerActor?.id ?? null,
-          commodoreName: ownerActor?.name ?? getWorldT(activeLocale())("theWorld.role.commodore"),
+          commodoreName: ownerActor?.name ?? fallbackCommodoreLabel,
           commodoreTone: ownerActor?.tone ?? "moss",
           ...(dStats ? {
             theaterId: dStats.theaterId,
@@ -3500,10 +2854,12 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
         else activeMissions.push(summary);
       }
 
-      // 보관된 완료 목표(`/finished`)도 완료 보고 목록에 통합해 일보·우체통·전과관이 일관되게 소비하도록 한다.
-      for (const item of trophyObjectives) {
+      // 보관된 완료 목표(`/finished`)는 이미 최신순 정렬되어 있으므로 상위 30건까지만 병합한다.
+      let addedFinished = 0;
+      for (const item of trophyHall.objectives) {
         if (!item.done || seenCompletedObjectiveIds.has(item.objectiveId)) continue;
         seenCompletedObjectiveIds.add(item.objectiveId);
+        const dStats = deliverableStatsByObjectiveId.get(item.objectiveId);
         completedMissions.push({
           id: `objective:${item.objectiveId}`,
           objectiveId: item.objectiveId,
@@ -3520,12 +2876,14 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
           personWaiting: false,
           activityAt: item.activityAt,
           doneAt: item.doneAt,
-          prCount: item.prs.length,
-          mergedPrCount: item.prs.filter((p) => p.state === "merged").length,
-          openPrCount: item.prs.filter((p) => p.state === "open").length,
-          evidenceCount: item.evidences.length,
-          openFollowupCount: item.openFollowups.length,
+          prCount: dStats?.prCount ?? item.prs.length,
+          mergedPrCount: dStats?.mergedPrCount ?? 0,
+          openPrCount: dStats?.openPrCount ?? 0,
+          evidenceCount: dStats?.evidenceCount ?? item.evidences.length,
+          openFollowupCount: dStats?.openFollowupCount ?? item.openFollowups.length,
         });
+        addedFinished += 1;
+        if (addedFinished >= 30) break;
       }
 
       reviewMissions.sort((a, b) => b.activityAt - a.activityAt);
@@ -3534,20 +2892,27 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
       completedMissions.sort((a, b) => (b.doneAt ?? b.activityAt) - (a.doneAt ?? a.activityAt));
 
       const cappedCompleted = completedMissions.length > 30 ? completedMissions.slice(0, 30) : completedMissions;
-      const totalUrgentCount = asks.length + pendingApprovals.length + reviewMissions.length;
-
       return {
-        asks,
-        pendingApprovalsCount: pendingApprovals.length,
-        pendingApprovals,
         reviewMissions,
         activeMissions,
         dormantMissions,
         completedMissions: cappedCompleted,
-        totalUrgentCount,
-        trophyHall,
       };
-      // eslint-disable-next-line react-hooks/exhaustive-deps -- asksKey·approvalVer·approvalDescKey·finishedKey가 외부 스토어 변화를 반영한다.
-    }, [actors, activeServer, asksKey, approvalVer, approvalDescKey, commodoreList, clusters, liveObjectives, finishedKey]);
+    }, [clusters, stableMeta, trophyBundle]);
+
+    return useMemo<WorldQuestBoardData>(
+      () => ({
+        asks,
+        pendingApprovalsCount: pendingApprovals.length,
+        pendingApprovals,
+        reviewMissions: missionBuckets.reviewMissions,
+        activeMissions: missionBuckets.activeMissions,
+        dormantMissions: missionBuckets.dormantMissions,
+        completedMissions: missionBuckets.completedMissions,
+        totalUrgentCount: asks.length + pendingApprovals.length + missionBuckets.reviewMissions.length,
+        trophyHall: trophyBundle.trophyHall,
+      }),
+      [asks, pendingApprovals, missionBuckets, trophyBundle.trophyHall],
+    );
   };
 }

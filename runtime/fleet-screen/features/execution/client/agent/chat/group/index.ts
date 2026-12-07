@@ -4,4 +4,4 @@
  * 원장 보기는 셸의 구성원 본문 선택(코어 `selectNestedBody`)이 고르고, `GroupLedgerFrame` 이 기존 본문을 감싼다.
  */
 export { GroupConversation, GroupLedgerFrame, GroupWorkingLine, type BoardActionRecordRequest, type GroupConversationProps } from "./group-conversation.js";
-export { installGroupConversationSurface, ledgerObjectiveId, MobileGroupConversation, openLedger, subscribeLedger } from "./install.js";
+export { installGroupConversationSurface, ledgerObjectiveId, MemberLedger, MobileGroupConversation, openLedger, subscribeLedger } from "./install.js";

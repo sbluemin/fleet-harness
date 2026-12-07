@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { useAvatarAccent } from "../../workspace/client/avatar-accent.js";
@@ -42,12 +42,21 @@ const CommandBoardLinkGlyph = () => (
   </svg>
 );
 
+/** 더 월드 등 임베드 호스트가 우측 엣지 카드의 목표·지휘 보드 탐색을 자체 경로로 가로챌 때 쓰는 선택적 컨텍스트. */
+export interface CommodoreContextRailNavigation {
+  readonly onOpenObjective?: (objectiveId: string) => void;
+  readonly onOpenCommandBoard?: (commodoreId: string) => void;
+}
+
+export const CommodoreContextRailNavigationContext = createContext<CommodoreContextRailNavigation | null>(null);
+
 /**
  * 사령관 대화의 우측 부유 엣지 스택 제공자. 컨텍스트 창 링 칩 아래에 신경망·목표·루틴 미니 칩을 세로로 적층한다.
  * 사령관의 75% 요약·이어 가기 같은 내부 정책은 호스트가 그대로 쥐고 있고, 여기는 보이는 방식만 통일한다.
  * 사령관 기록을 읽기 전용으로 보는 목표 화면에서는 그리지 않는다.
  */
 const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
+  const nav = useContext(CommodoreContextRailNavigationContext);
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
   const t = getT(language);
   const commodoreId = scope.kind === "surface" && scope.surfaceId === COMMODORE_SURFACE_ID && scope.params.readOnly !== true && typeof scope.params.commodoreId === "string"
@@ -123,6 +132,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
                 close();
                 if (objectiveId !== null) {
                   if (onOpenObjective) onOpenObjective(commodoreId, objectiveId);
+                  else if (nav?.onOpenObjective) nav.onOpenObjective(objectiveId);
                   else openCommanderConversation(commodoreId, objectiveId);
                 } else {
                   open?.();
@@ -140,7 +150,8 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
           className="commodore-edge-board-link"
           onClick={() => {
             close();
-            openCommandBoard({ commodoreId });
+            if (nav?.onOpenCommandBoard) nav.onOpenCommandBoard(commodoreId);
+            else openCommandBoard({ commodoreId });
           }}
         >
           <span className="commodore-edge-board-link-main">

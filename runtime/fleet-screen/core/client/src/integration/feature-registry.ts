@@ -28,6 +28,7 @@ import { currentAvatarFuzz } from "../../../../features/workspace/client/compone
 import { readCommodoreList, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { getDisplaySettingsStoreState, getGlobalSettingsStoreState, subscribe as subscribeGlobalSettings } from "../../../../features/settings/client/global-settings-store.js";
 import { createTheWorldClient } from "../../../../features/the-world/client/index.js";
+import { unloadTheWorld } from "../../../../features/the-world/client/world-store.js";
 import { closeCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { closeStageView } from "../../../../features/workspace/client/conversation/stage-view-store.js";
 import { getState, subscribe } from "./store.js";
@@ -135,6 +136,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
       },
       enter: () => {
         if (getGlobalSettingsStoreState().state?.experiments.theWorld !== true) return;
+        unloadTheWorld();
         getScreenSlots()?.shell.companion?.enter();
       },
     },
@@ -184,10 +186,16 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
         fillCommodoreChatDraft: bridge.fillCommodoreChatDraftInWorld,
         hasCommodoreChatDraft: bridge.hasCommodoreChatDraftInWorld,
         subscribeCommodoreChatDraft: bridge.subscribeCommodoreChatDraftInWorld,
+        readWorldCampaigns: bridge.readWorldCampaigns,
+        subscribeWorldCampaigns: bridge.subscribeWorldCampaigns,
+        ensureWorldCampaigns: bridge.ensureWorldCampaigns,
+        saveWorldCampaignDraft: bridge.saveWorldCampaignDraft,
+        dispatchWorldCampaign: bridge.dispatchWorldCampaign,
+        updateWorldCampaignStatus: bridge.updateWorldCampaignStatus,
+        saveWorldPlaybook: bridge.saveWorldPlaybook,
+        deleteWorldPlaybook: bridge.deleteWorldPlaybook,
         renderActorConversation: bridge.renderActorConversation,
-        renderCommodorePanel: bridge.renderCommodorePanel,
         renderCommodoreAsks: bridge.renderCommodoreAsks,
-        renderObjectivePanel: bridge.renderObjectivePanel,
       };
     },
   });

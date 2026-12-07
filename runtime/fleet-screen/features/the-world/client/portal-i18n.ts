@@ -10,8 +10,13 @@ export type TheWorldPortalKey =
   | "portal.label"
   | "portal.title"
   | "portal.aria"
+  | "portal.resumeTitle"
+  | "portal.resumeAria"
   | "portal.exitTitle"
   | "portal.exitAria"
+  | "portal.restLabel"
+  | "portal.restTitle"
+  | "portal.restAria"
   | "portal.companionLabel"
   | "portal.companionTitle"
   | "portal.companionAria"
@@ -26,8 +31,13 @@ const EN: Readonly<Record<TheWorldPortalKey, string>> = {
   "portal.label": "The World",
   "portal.title": "Enter The World (⌘⇧W)",
   "portal.aria": "Enter The World",
-  "portal.exitTitle": "Return to Console (⌘⇧W)",
-  "portal.exitAria": "Return from The World to Fleet Console",
+  "portal.resumeTitle": "Return to The World (⌘⇧W)",
+  "portal.resumeAria": "Return to The World",
+  "portal.exitTitle": "Switch to Console (⌘⇧W)",
+  "portal.exitAria": "Switch from The World to Fleet Console",
+  "portal.restLabel": "Rest World",
+  "portal.restTitle": "Rest World (unload 3D scene and free memory)",
+  "portal.restAria": "Rest World",
   "portal.companionLabel": "Companion",
   "portal.companionTitle": "Enter Desktop Companion (moves Fleet Desktop to tray)",
   "portal.companionAria": "Enter Desktop Companion",
@@ -43,8 +53,13 @@ const KO: Readonly<Record<TheWorldPortalKey, string>> = {
   "portal.label": "더 월드",
   "portal.title": "더 월드로 들어가기 (⌘⇧W)",
   "portal.aria": "더 월드로 들어가기",
-  "portal.exitTitle": "콘솔로 돌아가기 (⌘⇧W)",
-  "portal.exitAria": "더 월드에서 플릿 콘솔로 돌아가기",
+  "portal.resumeTitle": "더 월드로 돌아가기 (⌘⇧W)",
+  "portal.resumeAria": "더 월드로 돌아가기",
+  "portal.exitTitle": "콘솔로 전환하기 (⌘⇧W)",
+  "portal.exitAria": "더 월드에서 플릿 콘솔로 전환하기",
+  "portal.restLabel": "월드 재우기",
+  "portal.restTitle": "월드 재우기 (3D 씬·WebGL 완전 종료)",
+  "portal.restAria": "월드 재우기",
   "portal.companionLabel": "컴패니언",
   "portal.companionTitle": "데스크톱 컴패니언 진입 (메인 창은 트레이로 이동)",
   "portal.companionAria": "데스크톱 컴패니언 진입",

@@ -27,7 +27,9 @@ import { disposeObjectTree as disposeNonSharedTree, markSharedGeometry, markShar
 import {
   applyPainterlyClothShader,
   buildMarketAwningGeometry,
+  buildSmoothFernClusterGeometry,
   buildSmoothMossyBoulderGeometry,
+  buildSmoothReedsGeometry,
   buildSmoothWildflowerClusterGeometry,
   ensurePlanarClothAttributes,
 } from "./world-prop-geometry.js";
@@ -262,8 +264,11 @@ function isRoofSurfaceMaterial(mat: Material | null | undefined, slot?: WorldMod
   if (!(mat instanceof MeshStandardMaterial)) return false;
   const lower = mat.name.toLowerCase();
   if (lower.includes("roof")) return true;
+  if (slot === "parade-bell" && (lower.includes("crimson") || lower.includes("plaster"))) {
+    return true;
+  }
   if (
-    (slot === "parade-bell" || slot === "mailbox" || slot === "village-signpost")
+    (slot === "mailbox" || slot === "village-signpost")
     && lower.includes("crimson")
   ) {
     return true;
@@ -271,9 +276,16 @@ function isRoofSurfaceMaterial(mat: Material | null | undefined, slot?: WorldMod
   return false;
 }
 
+function isPergolaFoliageMaterial(mat: Material | null | undefined, slot?: WorldModelSlot): boolean {
+  if (!(mat instanceof MeshStandardMaterial)) return false;
+  if (slot !== "plaza-pergola") return false;
+  const lower = mat.name.toLowerCase();
+  return lower.includes("sage") || lower.includes("vine") || lower.includes("leaf") || lower.includes("foliage");
+}
+
 function isAquaticFloraMaterial(mat: Material | null | undefined, slot?: WorldModelSlot): boolean {
   if (!(mat instanceof MeshStandardMaterial)) return false;
-  if (slot === "reeds" || slot === "lilypad") return true;
+  if (slot === "lilypad") return true;
   if (slot === "starlight-pond-rim") {
     const lower = mat.name.toLowerCase();
     return lower.includes("lilypad") || lower.includes("lotus");
@@ -410,7 +422,7 @@ function applyOrganicPropShader(
   timeUniform: { value: number },
   weather: GlbWeatherUniforms,
 ): void {
-  mat.customProgramCacheKey = () => "the-world-glb-organic-prop-v3";
+  mat.customProgramCacheKey = () => "the-world-glb-organic-prop-v4";
   mat.onBeforeCompile = (shader) => {
     shader.uniforms["uOrganicTime"] = timeUniform;
     shader.uniforms["uNight"] = weather.uNight;
@@ -485,17 +497,24 @@ function applyOrganicPropShader(
             float dimWeight = uNight * mix(0.42, 0.68, smoothstep(0.35, 0.95, vOrganicSway));
             diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * moonTint, dimWeight * plantMask);
           }
-          // 눈 날씨 이끼 바위 상단 적설 및 들꽃 은은한 서리 톤 (uSnow=0 완전 불변)
+          // 눈 날씨 이끼 바위 상단 적설 및 들꽃·고사리·갈대 겨울 저채도·끝단 은은한 서리/적설 (uSnow=0 완전 불변)
           if (uSnow > 0.005) {
             vec3 snowCol = mix(vec3(0.90, 0.94, 0.98), vec3(0.72, 0.81, 0.93), uNight);
-            if (plantMask < 0.5) {
-              float rockCap = smoothstep(0.46, 0.82, wn.y) * (0.78 + 0.22 * nCoarse);
-              diffuseColor.rgb = mix(diffuseColor.rgb, snowCol, rockCap * uSnow * 0.68);
-            } else {
-              float pLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(pLuma) * mix(vec3(0.92, 0.96, 1.0), vec3(0.74, 0.83, 0.95), uNight), uSnow * 0.42);
-              diffuseColor.rgb = mix(diffuseColor.rgb, snowCol, smoothstep(0.25, 0.85, wn.y) * uSnow * 0.34);
-            }
+            float rockCap = smoothstep(0.46, 0.82, wn.y) * (0.78 + 0.22 * nCoarse);
+            vec3 rockWinter = mix(diffuseColor.rgb, snowCol, rockCap * uSnow * 0.68);
+
+            float pLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+            vec3 winterPlantTone = mix(
+              diffuseColor.rgb,
+              vec3(pLuma) * mix(vec3(0.84, 0.90, 0.91), vec3(0.66, 0.76, 0.89), uNight),
+              0.56
+            );
+            vec3 cooledPlant = mix(diffuseColor.rgb, winterPlantTone, uSnow * 0.88);
+            float topFrost = smoothstep(0.20, 0.80, wn.y) * (0.34 + 0.14 * nCoarse);
+            float tipFrost = smoothstep(0.44, 0.96, vOrganicSway) * (0.28 + 0.14 * nCoarse);
+            vec3 plantWinter = mix(cooledPlant, snowCol, clamp((topFrost + tipFrost) * uSnow, 0.0, 0.66));
+
+            diffuseColor.rgb = mix(rockWinter, plantWinter, plantMask);
           }
         }
         `,
@@ -515,12 +534,15 @@ function applyMatteSurfaceShader(
     readonly cacheKey: string;
     readonly snowStrength: number;
     readonly trophyPedestalUplight?: boolean | undefined;
+    readonly deckEdgeFrost?: boolean | undefined;
   } = {
     cacheKey: "the-world-glb-matte-surface-v3",
     snowStrength: 0.74,
   },
 ): void {
   const enableUplight = opts.trophyPedestalUplight === true;
+  const enableDeckEdgeFrost = opts.deckEdgeFrost === true;
+  const needsLocalPos = enableUplight || enableDeckEdgeFrost;
   mat.customProgramCacheKey = () => opts.cacheKey;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms["uNight"] = weather.uNight;
@@ -528,20 +550,20 @@ function applyMatteSurfaceShader(
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",
-        enableUplight
-          ? `${GLB_WORLD_VERTEX_COMMON}\nvarying vec3 vTrophyLocalPos;`
+        needsLocalPos
+          ? `${GLB_WORLD_VERTEX_COMMON}\nvarying vec3 vMatteLocalPos;`
           : GLB_WORLD_VERTEX_COMMON,
       )
       .replace(
         "#include <begin_vertex>",
-        enableUplight
-          ? `${GLB_WORLD_VERTEX_INJECT}\nvTrophyLocalPos = transformed;`
+        needsLocalPos
+          ? `${GLB_WORLD_VERTEX_INJECT}\nvMatteLocalPos = transformed;`
           : GLB_WORLD_VERTEX_INJECT,
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "#include <common>",
-        `#include <common>\nuniform float uNight;\nuniform float uSnow;\n${enableUplight ? "varying vec3 vTrophyLocalPos;\n" : ""}${GLB_WORLD_NOISE_GLSL}`,
+        `#include <common>\nuniform float uNight;\nuniform float uSnow;\n${needsLocalPos ? "varying vec3 vMatteLocalPos;\n" : ""}${GLB_WORLD_NOISE_GLSL}`,
       )
       .replace(
         "#include <color_fragment>",
@@ -556,15 +578,24 @@ function applyMatteSurfaceShader(
           float course = (sin(vWorldPosDetail.y * 13.5 + nCoarse * 1.4) * 0.5 + 0.5) * 0.024 * wallMask;
           float hemi = mix(0.91, 1.05, clamp(wn.y * 0.5 + 0.5, 0.0, 1.0));
           diffuseColor.rgb *= (1.0 + grain - course) * hemi;
-          // 눈 날씨 석조 아치 문 상단·돌담·퍼걸러 상향 면(normal.y > 0.55) 파우더 적설·서리 하이라이트 (uSnow=0 완전 불변)
+          // 눈 날씨 석조 아치 문 상단·돌담·퍼걸러·목재 다리 난간/가장자리 상향 면 파우더 적설·서리 (uSnow=0 완전 불변)
           if (uSnow > 0.005) {
-            float topMask = smoothstep(0.46, 0.80, wn.y);
+            float topMask = smoothstep(${enableDeckEdgeFrost ? "0.42" : "0.46"}, ${enableDeckEdgeFrost ? "0.76" : "0.80"}, wn.y);
             float drift = 0.78 + 0.22 * nCoarse;
             float frostHi = smoothstep(0.70, 0.94, wn.y) * 0.08;
+            float localSnowStrength = ${opts.snowStrength.toFixed(2)};
+            ${enableDeckEdgeFrost ? `
+            // 목재 다리 난간 상단(y > 0.92), 교판 좌우 가장자리(|z| > 0.74), 양안 석재 교대(|x| > 2.70)에 은은한 서리·적설 마감
+            float edgeDrift = smoothstep(0.72, 1.16, abs(vMatteLocalPos.z) + (nCoarse - 0.5) * 0.24);
+            float railTop = smoothstep(0.90, 1.24, vMatteLocalPos.y);
+            float approachCap = smoothstep(2.68, 3.42, abs(vMatteLocalPos.x) + (nCoarse - 0.5) * 0.28);
+            float deckSnowZone = max(max(edgeDrift * 0.88, railTop), approachCap * 0.94);
+            localSnowStrength = mix(${opts.snowStrength.toFixed(2)}, 0.76, deckSnowZone);
+            ` : ""}
             float mLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-            vec3 cooled = mix(diffuseColor.rgb, vec3(mLuma) * mix(vec3(0.96, 0.98, 1.02), vec3(0.84, 0.90, 0.98), uNight), topMask * uSnow * 0.36);
+            vec3 cooled = mix(diffuseColor.rgb, vec3(mLuma) * mix(vec3(0.96, 0.98, 1.02), vec3(0.84, 0.90, 0.98), uNight), topMask * uSnow * 0.38);
             vec3 frostCol = mix(vec3(0.90, 0.94, 0.98), vec3(0.74, 0.83, 0.94), uNight);
-            float snowAmt = clamp((topMask * drift * ${opts.snowStrength.toFixed(2)} + frostHi * ${(opts.snowStrength / 0.74).toFixed(2)}) * uSnow, 0.0, 0.82);
+            float snowAmt = clamp((topMask * drift * localSnowStrength + frostHi * (localSnowStrength / 0.74)) * uSnow, 0.0, 0.82);
             diffuseColor.rgb = mix(cooled, frostCol, snowAmt);
           }
         }
@@ -578,9 +609,9 @@ function applyMatteSurfaceShader(
         if (uNight > 0.01) {
           float nightUp = smoothstep(0.14, 0.82, uNight);
           // 받침 하단(원본 GLB y=0.0..1.48)에서 위로 부드럽게 감싸는 저강도 온백 업라이트 반사 (상단 별 과노출·빛기둥 금지)
-          float hNorm = clamp((vTrophyLocalPos.y - 0.02) / 1.48, 0.0, 1.0);
-          float verticalWash = pow(1.0 - hNorm, 2.15) * smoothstep(-0.02, 0.14, vTrophyLocalPos.y);
-          float azAngle = atan(vTrophyLocalPos.z, vTrophyLocalPos.x);
+          float hNorm = clamp((vMatteLocalPos.y - 0.02) / 1.48, 0.0, 1.0);
+          float verticalWash = pow(1.0 - hNorm, 2.15) * smoothstep(-0.02, 0.14, vMatteLocalPos.y);
+          float azAngle = atan(vMatteLocalPos.z, vMatteLocalPos.x);
           float scallop = 0.78 + 0.22 * cos(azAngle * 4.0 + 3.14159265);
           float graze = 0.52 + 0.48 * smoothstep(0.65, -0.35, normalize(vWorldNormDetail).y);
           float snowSoften = mix(1.0, 0.88, uSnow);
@@ -597,8 +628,13 @@ function applyMatteSurfaceShader(
  * 수변 식생(수련잎·연꽃·부들/갈대) 전용 계절·야간 조화 셰이더.
  * 맑음·노을·비(uSnow=0) 주간은 원본 색감을 보존하고, 야간 감광 및 눈 날씨 겨울 습지 톤·서리 마감을 적용한다.
  */
-function applyAquaticFloraShader(mat: MeshStandardMaterial, weather: GlbWeatherUniforms): void {
-  mat.customProgramCacheKey = () => "the-world-glb-aquatic-flora-v1";
+function applyAquaticFloraShader(
+  mat: MeshStandardMaterial,
+  weather: GlbWeatherUniforms,
+  opts?: { readonly canopySnow?: boolean | undefined },
+): void {
+  const isCanopySnow = opts?.canopySnow === true;
+  mat.customProgramCacheKey = () => (isCanopySnow ? "the-world-glb-pergola-foliage-v1" : "the-world-glb-aquatic-flora-v1");
   mat.onBeforeCompile = (shader) => {
     shader.uniforms["uNight"] = weather.uNight;
     shader.uniforms["uSnow"] = weather.uSnow;
@@ -618,19 +654,24 @@ function applyAquaticFloraShader(mat: MeshStandardMaterial, weather: GlbWeatherU
           float grain = (nCoarse * 0.65 + nFine * 0.35 - 0.5) * 0.090;
           float hemi = mix(0.91, 1.05, clamp(wn.y * 0.5 + 0.5, 0.0, 1.0));
           diffuseColor.rgb *= (1.0 + grain) * hemi;
-          // 야간 수변 식생 자연 감광 (한여름 형광 초록·분홍으로 들뜨지 않도록 달빛 톤으로 차분히 가라앉힘)
+          // 야간 식생 자연 감광 (한여름 형광 초록·분홍으로 들뜨지 않도록 달빛 톤으로 차분히 가라앉힘)
           if (uNight > 0.005) {
             float aLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
             vec3 moonFlora = mix(vec3(0.10, 0.16, 0.25), diffuseColor.rgb * vec3(0.42, 0.52, 0.72), 0.62) * max(0.55, aLuma * 1.15);
             diffuseColor.rgb = mix(diffuseColor.rgb, moonFlora, uNight * 0.58);
           }
-          // 눈 날씨 겨울 수변 식생(수련·부들) 톤 보정: 여름 채도를 차분한 겨울 갈대·서리 세이지 톤으로 조화
+          // 눈 날씨 겨울 식생 톤 보정 및 상단 적설 (uSnow=0 맑음·노을 완전 불변)
           if (uSnow > 0.005) {
             float wLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-            vec3 winterTint = mix(vec3(0.74, 0.78, 0.72), vec3(0.56, 0.66, 0.79), uNight);
-            vec3 winterFlora = mix(diffuseColor.rgb, vec3(wLuma) * winterTint, 0.68);
-            float frostMask = clamp(smoothstep(0.24, 0.82, wn.y) * 0.44 + (0.14 + 0.10 * nCoarse), 0.0, 0.58);
-            vec3 frostCol = mix(vec3(0.86, 0.91, 0.96), vec3(0.66, 0.76, 0.89), uNight);
+            vec3 winterTint = mix(vec3(0.74, 0.78, 0.74), vec3(0.56, 0.66, 0.79), uNight);
+            vec3 winterFlora = mix(diffuseColor.rgb, vec3(wLuma) * winterTint, ${isCanopySnow ? "0.74" : "0.68"});
+            float frostMask = clamp(
+              smoothstep(${isCanopySnow ? "0.14" : "0.24"}, ${isCanopySnow ? "0.72" : "0.82"}, wn.y) * ${isCanopySnow ? "0.62" : "0.44"}
+              + (${isCanopySnow ? "0.20" : "0.14"} + 0.10 * nCoarse),
+              0.0,
+              ${isCanopySnow ? "0.82" : "0.58"}
+            );
+            vec3 frostCol = mix(vec3(0.89, 0.94, 0.98), vec3(0.70, 0.80, 0.93), uNight);
             diffuseColor.rgb = mix(diffuseColor.rgb, mix(winterFlora, frostCol, frostMask), uSnow);
           }
         }
@@ -765,8 +806,13 @@ function applyCitadelRoofTileShader(mat: MeshStandardMaterial, weather: GlbWeath
  * `RoofTint` 지붕 머티리얼에 경사면·돔 전용 월드 좌표 기와/널판지 겹침 음영을 주입한다.
  * 드로우콜 0 증가로 모든 Tier 1~5 지붕과 돔에 입체 기와 결을 부여한다.
  */
-function applyRoofShingleShader(mat: MeshStandardMaterial, weather: GlbWeatherUniforms): void {
-  mat.customProgramCacheKey = () => "the-world-glb-roof-shingle-v3";
+function applyRoofShingleShader(
+  mat: MeshStandardMaterial,
+  weather: GlbWeatherUniforms,
+  opts?: { readonly canopySnow?: boolean | undefined },
+): void {
+  const isCanopySnow = opts?.canopySnow === true;
+  mat.customProgramCacheKey = () => (isCanopySnow ? "the-world-glb-roof-shingle-canopy-v1" : "the-world-glb-roof-shingle-v3");
   mat.onBeforeCompile = (shader) => {
     shader.uniforms["uNight"] = weather.uNight;
     shader.uniforms["uSnow"] = weather.uSnow;
@@ -799,14 +845,23 @@ function applyRoofShingleShader(mat: MeshStandardMaterial, weather: GlbWeatherUn
           diffuseColor.rgb *= shingleFactor * roofHemi;
           // 눈 날씨 길드 회관·18마을(T2~T3)·정자·종각·우물·풍차 지붕 파우더 적설 통일 + 야간 달빛 설경 유지 (uSnow=0 불변)
           if (uSnow > 0.005) {
-            float roofUp = smoothstep(0.22, 0.64, wn.y);
+            float roofUp = smoothstep(${isCanopySnow ? "-0.22" : "0.22"}, ${isCanopySnow ? "0.32" : "0.64"}, wn.y);
             float drift = 0.80 + 0.20 * twValueNoise3D(vWorldPosDetail * 1.35);
             float frostHi = smoothstep(0.55, 0.90, wn.y) * 0.10;
             float rLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+            ${isCanopySnow ? `
+            // 소집종 지붕의 돌출 리브·처마 측면까지 겨울 저채도·적설로 통일(아랫면은 은은한 음영 유지)
+            float eaveWrap = smoothstep(-0.32, 0.10, wn.y);
+            vec3 cooledRoof = mix(diffuseColor.rgb, vec3(rLuma) * mix(vec3(0.94, 0.96, 1.00), vec3(0.80, 0.87, 0.96), uNight), eaveWrap * uSnow * 0.72);
+            vec3 roofSnowCol = mix(vec3(0.91, 0.95, 0.99), vec3(0.76, 0.84, 0.95), uNight);
+            float snowAmt = clamp((roofUp * drift * 0.78 + frostHi + eaveWrap * 0.28) * uSnow, 0.0, 0.90);
+            diffuseColor.rgb = mix(cooledRoof, roofSnowCol, snowAmt);
+            ` : `
             vec3 cooledRoof = mix(diffuseColor.rgb, vec3(rLuma) * mix(vec3(0.96, 0.98, 1.02), vec3(0.84, 0.90, 0.98), uNight), roofUp * uSnow * 0.45);
             vec3 roofSnowCol = mix(vec3(0.91, 0.95, 0.99), vec3(0.76, 0.84, 0.95), uNight);
             float snowAmt = clamp((roofUp * drift * 0.78 + frostHi) * uSnow, 0.0, 0.86);
             diffuseColor.rgb = mix(cooledRoof, roofSnowCol, snowAmt);
+            `}
           }
         }
         `,
@@ -953,8 +1008,9 @@ export function createWorldAssetRegistry(
     envMapIntensity: 0.72,
   });
   applyMatteSurfaceShader(mergedDeckMatteMaterial, glbWeatherUniforms, {
-    cacheKey: "the-world-glb-deck-matte-v1",
-    snowStrength: 0.30,
+    cacheKey: "the-world-glb-deck-matte-v2",
+    snowStrength: 0.28,
+    deckEdgeFrost: true,
   });
   markSharedMaterial(mergedDeckMatteMaterial);
   const mergedAquaticFloraMaterial = new MeshStandardMaterial({
@@ -966,6 +1022,15 @@ export function createWorldAssetRegistry(
   });
   applyAquaticFloraShader(mergedAquaticFloraMaterial, glbWeatherUniforms);
   markSharedMaterial(mergedAquaticFloraMaterial);
+  const mergedPergolaFoliageMaterial = new MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 0.85,
+    metalness: 0.0,
+    envMapIntensity: 0.62,
+  });
+  applyAquaticFloraShader(mergedPergolaFoliageMaterial, glbWeatherUniforms, { canopySnow: true });
+  markSharedMaterial(mergedPergolaFoliageMaterial);
   const mergedCitadelStoneMaterial = new MeshStandardMaterial({
     color: 0xffffff,
     vertexColors: true,
@@ -1064,7 +1129,7 @@ export function createWorldAssetRegistry(
     mat: Material,
     isRoofTint: boolean,
     slot?: WorldModelSlot,
-  ): "matte" | "metallic" | null {
+  ): "matte" | "metallic" | "pergolaFoliage" | null {
     if (isRoofTint || isRoofSurfaceMaterial(mat, slot) || isWindowGlowMaterial(mat)) return null;
     if (slot === "starlight-pond-rim" && isAquaticFloraMaterial(mat, slot)) return null;
     if (!(mat instanceof MeshStandardMaterial)) return null;
@@ -1085,6 +1150,7 @@ export function createWorldAssetRegistry(
     if (mat.emissiveIntensity > 0.01 && (mat.emissive.r + mat.emissive.g + mat.emissive.b) > 0.01) {
       return null;
     }
+    if (isPergolaFoliageMaterial(mat, slot)) return "pergolaFoliage";
     if (mat.metalness >= 0.35) return "metallic";
     // 반짝이는 유리/수면 재질(roughness < 0.35)은 별도 유지해 온실 유리 반사감을 보존한다.
     if (mat.roughness < 0.35) return null;
@@ -1212,12 +1278,14 @@ export function createWorldAssetRegistry(
   ): TemplateSubMesh[] {
     const matte: TemplateSubMesh[] = [];
     const metallic: TemplateSubMesh[] = [];
+    const pergolaFoliage: TemplateSubMesh[] = [];
     const passthrough: TemplateSubMesh[] = [];
     for (let i = 0; i < raw.length; i += 1) {
       const item = raw[i]!;
       const bucket = classifyMergeBucket(item.material, item.isRoofTint, slot);
       if (bucket === "matte") matte.push(item);
       else if (bucket === "metallic") metallic.push(item);
+      else if (bucket === "pergolaFoliage") pergolaFoliage.push(item);
       else passthrough.push(item);
     }
     const result: TemplateSubMesh[] = [];
@@ -1225,6 +1293,7 @@ export function createWorldAssetRegistry(
     else result.push(...matte);
     if (metallic.length >= 2) result.push(mergeVertexColorBucket(metallic, mergedMetallicMaterial));
     else result.push(...metallic);
+    if (pergolaFoliage.length >= 1) result.push(mergeVertexColorBucket(pergolaFoliage, mergedPergolaFoliageMaterial));
     result.push(...passthrough);
     return result;
   }
@@ -1260,8 +1329,13 @@ export function createWorldAssetRegistry(
   }
 
   function applySlotGeometryPolish(slot: WorldModelSlot, root: Object3D): void {
-    if (slot === "mossy-boulder" || slot === "wildflower-cluster") {
-      // V2: 각진 flat-shaded 로우폴리 GLB를 부드러운 회화풍 곡면 + 수채화 그라데이션 단일 메시로 교체한다(드로우콜 +0).
+    if (
+      slot === "mossy-boulder"
+      || slot === "wildflower-cluster"
+      || slot === "fern-cluster"
+      || slot === "reeds"
+    ) {
+      // 각진 flat-shaded 로우폴리 자연물 GLB를 부드러운 회화풍 곡면 + 수채화 그라데이션 단일 메시로 교체한다(드로우콜 +0).
       const prevChildren = [...root.children];
       for (const ch of prevChildren) {
         root.remove(ch);
@@ -1270,7 +1344,11 @@ export function createWorldAssetRegistry(
       const smoothGeo =
         slot === "mossy-boulder"
           ? buildSmoothMossyBoulderGeometry()
-          : buildSmoothWildflowerClusterGeometry();
+          : slot === "wildflower-cluster"
+            ? buildSmoothWildflowerClusterGeometry()
+            : slot === "fern-cluster"
+              ? buildSmoothFernClusterGeometry()
+              : buildSmoothReedsGeometry();
       const smoothMesh = new Mesh(smoothGeo, mergedOrganicPropMaterial);
       smoothMesh.name = `${slot}_painterly`;
       root.add(smoothMesh);
@@ -1477,6 +1555,7 @@ export function createWorldAssetRegistry(
       for (const mat of mats) {
         if (!mat) continue;
         markSharedMaterial(mat);
+        if (mat === mergedOrganicPropMaterial) continue;
         if (mat instanceof MeshStandardMaterial) {
           if (isWindowGlowMaterial(mat)) {
             mat.envMapIntensity = Math.max(mat.envMapIntensity, 0.75);
@@ -1495,13 +1574,13 @@ export function createWorldAssetRegistry(
               if (roofStyle === "citadel") {
                 applyCitadelRoofTileShader(mat, glbWeatherUniforms);
               } else {
-                applyRoofShingleShader(mat, glbWeatherUniforms);
+                applyRoofShingleShader(mat, glbWeatherUniforms, { canopySnow: slot === "parade-bell" });
               }
             }
           } else if (isAquaticFloraMaterial(mat, slot)) {
             mat.envMapIntensity = Math.max(mat.envMapIntensity, 0.62);
             applyAquaticFloraShader(mat, glbWeatherUniforms);
-          } else if (mat !== mergedOrganicPropMaterial) {
+          } else {
             mat.envMapIntensity = Math.max(mat.envMapIntensity, 0.75);
           }
         }
@@ -1627,7 +1706,7 @@ export function createWorldAssetRegistry(
           ? mergedCitadelStoneMaterial
           : slot === "trophy-statue"
             ? mergedTrophyStatueMaterial
-            : slot === "reeds" || slot === "lilypad"
+            : slot === "lilypad"
               ? mergedAquaticFloraMaterial
               : isWalkableDeckSlot(slot)
                 ? mergedDeckMatteMaterial
@@ -2105,6 +2184,7 @@ export function createWorldAssetRegistry(
       mergedMatteMaterial.dispose();
       mergedDeckMatteMaterial.dispose();
       mergedAquaticFloraMaterial.dispose();
+      mergedPergolaFoliageMaterial.dispose();
       mergedCitadelStoneMaterial.dispose();
       mergedTrophyStatueMaterial.dispose();
       mergedMetallicMaterial.dispose();

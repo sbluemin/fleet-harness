@@ -644,7 +644,12 @@ describe("Objectives contract", () => {
     const listeners = new Set<(event: ObjectiveEvent) => void>();
     const push = events.push.bind(events);
     events.push = (...added: ObjectiveEvent[]) => { for (const event of added) for (const listener of listeners) listener(event); return push(...added); };
-    const watch = createCommodoreBoardWatch({ objectives: (commodoreId) => store.list(commodoreId), subscribeObjectives: (listener) => { listeners.add(listener); return () => listeners.delete(listener); } }, "c1",
+    const silentIds = new Set<string>();
+    const watch = createCommodoreBoardWatch({
+      objectives: (commodoreId) => store.list(commodoreId),
+      subscribeObjectives: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
+      isSilentCreation: (objectiveId) => silentIds.has(objectiveId),
+    }, "c1",
       { automatic: () => true, wake: (code, input) => { wakes.push({ code, input }); }, forget: () => {}, stalledChanged: () => {} });
     try {
       expect(await asBoard({ action: "hand_to_person", objectiveId: id, target: "review", reason: "Pick the direction" })).toMatchObject({ ok: true });
@@ -678,6 +683,15 @@ describe("Objectives contract", () => {
       expect(wakes).toContainEqual({ code: "planned", input: expect.objectContaining({ count: 1 }) });
       // 새 회차가 열린 목표는 더 이상 검토 대기가 아니라서 같은 항목으로 다시 확장되지 않는다.
       expect((await route("objective/extend", { objectiveId: id, context: "again" })).value.error).toBe("not_in_review");
+      // 합동 캠페인 일괄 확정처럼 silentCreation으로 등록된 휴면 목표는 사령관 자동 턴을 깨우지 않는다.
+      const silentObjId = "silent-campaign-obj-1";
+      silentIds.add(silentObjId);
+      const wakesBeforeSilent = wakes.length;
+      await launch.create({ objectiveId: silentObjId, commodoreId: "c1", theaterId: "t1", title: "Campaign Silent Slot", note: "brief" }, { actor: "human" });
+      expect(wakes.slice(wakesBeforeSilent).filter((w) => w.code === "status" && w.input?.objectiveId === silentObjId)).toEqual([]);
+      // 일반 신규 목표는 종전대로 사령관 상태 깨움을 낸다.
+      const loudCreated = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Regular Loud Slot", note: "brief" }, { actor: "human" });
+      expect(wakes.slice(wakesBeforeSilent)).toContainEqual({ code: "status", input: expect.objectContaining({ objectiveId: loudCreated.id }) });
     } finally {
       watch.dispose();
       launch.dispose();

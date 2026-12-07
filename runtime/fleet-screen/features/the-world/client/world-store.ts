@@ -19,9 +19,11 @@ import type {
   WorldAdmiralHat,
   WorldAdmiralStyle,
   WorldAdmiralTrail,
+  WorldCampaignDraftSeed,
   WorldCameraMode,
   WorldChoreographyCommand,
   WorldChoreographyKind,
+  WorldForegroundContext,
   WorldGraphicsQuality,
   WorldInteractionMode,
   WorldLifecycleState,
@@ -85,8 +87,21 @@ export interface WorldOperationFlag extends WorldOperationFlagDeployInput {
 export const THE_WORLD_RETAIN_KEY = "the-world:state";
 
 const DIVE_DURATION_MS = 1_120;
+const RESUME_DIVE_DURATION_MS = 380;
 const ESCAPE_DURATION_MS = 820;
 const REDUCED_TRANSITION_MS = 180;
+
+export function isWorldLoadedLifecycle(lifecycle: WorldLifecycleState): boolean {
+  return lifecycle !== "closed";
+}
+
+export function isWorldForegroundLifecycle(lifecycle: WorldLifecycleState): boolean {
+  return lifecycle === "diving" || lifecycle === "open" || lifecycle === "escaping";
+}
+
+export function resolveWorldForegroundContext(lifecycle: WorldLifecycleState): WorldForegroundContext {
+  return isWorldForegroundLifecycle(lifecycle) ? "world" : "console";
+}
 // 기기 선호 8키 (`storage.device`)
 const SOUND_MUTED_STORAGE_KEY = "fleet.theWorld.soundMuted.v1";
 const BGM_ENABLED_STORAGE_KEY = "fleet.theWorld.bgmEnabled.v1";
@@ -96,6 +111,7 @@ const AURORA_ENABLED_STORAGE_KEY = "fleet.theWorld.auroraEnabled.v1";
 const AMBIENT_CHAT_COLLAPSED_STORAGE_KEY = "fleet.theWorld.ambientChatCollapsed.v1";
 const MINIMAP_COLLAPSED_STORAGE_KEY = "fleet.theWorld.minimapCollapsed.v1";
 const GRAPHICS_QUALITY_STORAGE_KEY = "fleet.theWorld.graphicsQuality.v1";
+const CAMPAIGN_ARCS_ENABLED_STORAGE_KEY = "fleet.theWorld.campaignArcsEnabled.v1";
 // 서버별 영속 13키 (`server.storage`, `LEGACY_SERVER_STORAGE_KEYS` 집 서버 1회 이관 대상)
 const VILLAGE_BIOMES_STORAGE_KEY = "fleet.theWorld.villageBiomes.v1";
 const VILLAGE_LANDMARKS_STORAGE_KEY = "fleet.theWorld.villageLandmarks.v1";
@@ -126,6 +142,7 @@ interface DeviceWorldPrefs {
   weatherMode: WorldWeatherMode;
   admiralStyle: WorldAdmiralStyle;
   auroraEnabled: boolean;
+  campaignStarlightArcsEnabled: boolean;
   ambientChatCollapsed: boolean;
   minimapCollapsed: boolean;
   graphicsQuality: WorldGraphicsQuality;
@@ -137,6 +154,7 @@ const DEFAULT_DEVICE_PREFS: DeviceWorldPrefs = {
   weatherMode: "snow",
   admiralStyle: { tone: "amber", hat: "admiral", cape: "starlight", trail: "stardust" },
   auroraEnabled: true,
+  campaignStarlightArcsEnabled: true,
   ambientChatCollapsed: false,
   minimapCollapsed: false,
   graphicsQuality: "auto",
@@ -355,6 +373,23 @@ function persistAuroraEnabled(enabled: boolean): void {
   updateDevicePref("auroraEnabled", enabled);
   try {
     readDeviceStorage()?.set(AURORA_ENABLED_STORAGE_KEY, enabled ? "1" : "0");
+  } catch {
+    // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
+  }
+}
+
+function readInitialCampaignStarlightArcsEnabled(store: KeyValueStore | null): boolean {
+  try {
+    return (store?.get(CAMPAIGN_ARCS_ENABLED_STORAGE_KEY) ?? null) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+function persistCampaignStarlightArcsEnabled(enabled: boolean): void {
+  updateDevicePref("campaignStarlightArcsEnabled", enabled);
+  try {
+    readDeviceStorage()?.set(CAMPAIGN_ARCS_ENABLED_STORAGE_KEY, enabled ? "1" : "0");
   } catch {
     // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
   }
@@ -824,6 +859,8 @@ export interface WorldCinemaStopItem {
 
 export interface WorldStoreSnapshot {
   readonly lifecycle: WorldLifecycleState;
+  /** 백그라운드 절전 상주(`suspended`)에서 재진입 중일 때 짧은 진입 애니메이션을 구동한다. */
+  readonly resumeDive: boolean;
   readonly selectedActorId: string | null;
   readonly nearActorId: string | null;
   readonly interactionMode: WorldInteractionMode;
@@ -854,6 +891,11 @@ export interface WorldStoreSnapshot {
   readonly questBoardInitialTab: WorldQuestBoardTab | null;
   readonly questBoardInitialCommodoreId: string | null;
   readonly questBoardInitialSection: WorldTrophyHallSection | null;
+  readonly questBoardInitialCampaignId: string | null;
+  readonly campaignComposerOpen: boolean;
+  readonly campaignComposerSeed: WorldCampaignDraftSeed | null;
+  readonly campaignComposerDraftId: string | null;
+  readonly campaignStarlightArcsEnabled: boolean;
   readonly warRoomOpen: boolean;
   readonly admiralCustomizerOpen: boolean;
   readonly admiralCustomizerTab: "self" | "gifts";
@@ -968,6 +1010,7 @@ function readDeviceWorldPrefs(store: KeyValueStore | null): DeviceWorldPrefs {
     weatherMode: readInitialWeatherMode(store),
     admiralStyle: readInitialAdmiralStyle(store),
     auroraEnabled: readInitialAuroraEnabled(store),
+    campaignStarlightArcsEnabled: readInitialCampaignStarlightArcsEnabled(store),
     ambientChatCollapsed: readInitialAmbientChatCollapsed(store),
     minimapCollapsed: readInitialMinimapCollapsed(store),
     graphicsQuality: readInitialGraphicsQuality(store),
@@ -988,6 +1031,7 @@ function createInitialWorldState(server: ServerStore | null, prefs: DeviceWorldP
   const serverStore = readServerStorage(server);
   return {
     lifecycle: "closed",
+    resumeDive: false,
     selectedActorId: null,
     nearActorId: null,
     interactionMode: "closed",
@@ -1008,6 +1052,11 @@ function createInitialWorldState(server: ServerStore | null, prefs: DeviceWorldP
     questBoardInitialTab: null,
     questBoardInitialCommodoreId: null,
     questBoardInitialSection: null,
+    questBoardInitialCampaignId: null,
+    campaignComposerOpen: false,
+    campaignComposerSeed: null,
+    campaignComposerDraftId: null,
+    campaignStarlightArcsEnabled: prefs.campaignStarlightArcsEnabled,
     warRoomOpen: false,
     admiralCustomizerOpen: false,
     admiralCustomizerTab: "self",
@@ -1107,6 +1156,7 @@ function syncDevicePrefsIntoBucket(bucket: WorldBucket): void {
     && s.weatherMode === prefs.weatherMode
     && s.admiralStyle === prefs.admiralStyle
     && s.auroraEnabled === prefs.auroraEnabled
+    && s.campaignStarlightArcsEnabled === prefs.campaignStarlightArcsEnabled
     && s.ambientChatCollapsed === prefs.ambientChatCollapsed
     && s.minimapCollapsed === prefs.minimapCollapsed
     && s.graphicsQuality === prefs.graphicsQuality
@@ -1120,6 +1170,7 @@ function syncDevicePrefsIntoBucket(bucket: WorldBucket): void {
     weatherMode: prefs.weatherMode,
     admiralStyle: prefs.admiralStyle,
     auroraEnabled: prefs.auroraEnabled,
+    campaignStarlightArcsEnabled: prefs.campaignStarlightArcsEnabled,
     ambientChatCollapsed: prefs.ambientChatCollapsed,
     minimapCollapsed: prefs.minimapCollapsed,
     minimapMode: prefs.minimapCollapsed
@@ -1132,6 +1183,7 @@ function syncDevicePrefsIntoBucket(bucket: WorldBucket): void {
 }
 
 const activeListeners = new Set<() => void>();
+const retainedServerBuckets = new WeakMap<ServerStore, WorldBucket>();
 let unboundBucket: WorldBucket | null = null;
 let lastNotifiedServer: ServerStore | null | undefined = undefined;
 let consoleWatcherInstalled = false;
@@ -1161,9 +1213,17 @@ function resolveBucket(target?: ServerStore | null): { readonly bucket: WorldBuc
   }
   const bucket = server.retain(
     THE_WORLD_RETAIN_KEY,
-    () => createWorldBucket(server),
-    disposeWorldBucket,
+    () => {
+      const created = createWorldBucket(server);
+      retainedServerBuckets.set(server, created);
+      return created;
+    },
+    (disposing) => {
+      retainedServerBuckets.delete(server);
+      disposeWorldBucket(disposing);
+    },
   );
+  retainedServerBuckets.set(server, bucket);
   syncDevicePrefsIntoBucket(bucket);
   return { bucket, server };
 }
@@ -1186,7 +1246,21 @@ function emitBucket(bucket: WorldBucket, server: ServerStore | null): void {
 
 /** 활성 서버 전환 시 더 월드 구독자를 깨워 새 서버의 보존 상태와 현재 기기 선호를 즉시 읽게 한다. */
 export function notifyWorldStoreActiveServerChanged(): void {
-  lastNotifiedServer = getActiveServer();
+  const previousServer = lastNotifiedServer;
+  const nextServer = getActiveServer();
+  if (previousServer && previousServer !== nextServer) {
+    const prevBucket = retainedServerBuckets.get(previousServer);
+    if (prevBucket && !prevBucket.disposed && prevBucket.state.lifecycle === "suspended") {
+      clearBucketTransitionTimer(prevBucket);
+      prevBucket.state = {
+        ...prevBucket.state,
+        ...CLOSED_HUD_POPOVERS,
+        lifecycle: "closed",
+        resumeDive: false,
+      };
+    }
+  }
+  lastNotifiedServer = nextServer;
   resolveBucket();
   for (const listener of [...activeListeners]) listener();
 }
@@ -1242,7 +1316,9 @@ function useWorldSelector<T>(select: (snap: WorldStoreSnapshot) => T): T {
 }
 
 const selectSnapshot = (snap: WorldStoreSnapshot): WorldStoreSnapshot => snap;
-const selectWorldActive = (snap: WorldStoreSnapshot): boolean => snap.lifecycle !== "closed";
+const selectWorldLifecycle = (snap: WorldStoreSnapshot): WorldLifecycleState => snap.lifecycle;
+const selectWorldLoaded = (snap: WorldStoreSnapshot): boolean => isWorldLoadedLifecycle(snap.lifecycle);
+const selectWorldForeground = (snap: WorldStoreSnapshot): boolean => isWorldForegroundLifecycle(snap.lifecycle);
 const selectVillageBiomes = (snap: WorldStoreSnapshot): Readonly<Record<string, WorldVillageBiome>> => snap.villageBiomes;
 const selectVillageLandmarks = (snap: WorldStoreSnapshot): Readonly<Record<string, WorldVillageLandmark>> => snap.villageLandmarks;
 const selectVillageEmblems = (snap: WorldStoreSnapshot): Readonly<Record<string, WorldVillageEmblem>> => snap.villageEmblems;
@@ -1259,8 +1335,20 @@ export function useWorldStore(): WorldStoreSnapshot {
   return useWorldSelector(selectSnapshot);
 }
 
+export function useWorldLifecycle(): WorldLifecycleState {
+  return useWorldSelector(selectWorldLifecycle);
+}
+
+export function useWorldLoaded(): boolean {
+  return useWorldSelector(selectWorldLoaded);
+}
+
+export function useWorldForeground(): boolean {
+  return useWorldSelector(selectWorldForeground);
+}
+
 export function useWorldActive(): boolean {
-  return useWorldSelector(selectWorldActive);
+  return useWorldSelector(selectWorldForeground);
 }
 
 export function useWorldServerKey(): string {
@@ -1619,6 +1707,10 @@ export function dismissTopOverlayLayer(): boolean {
     closeAdmiralCustomizer();
     return true;
   }
+  if (storeRef.state.campaignComposerOpen) {
+    closeCampaignComposer();
+    return true;
+  }
   if (storeRef.state.questBoardOpen) {
     closeQuestBoard();
     return true;
@@ -1654,71 +1746,123 @@ export function enterTheWorld(options?: { readonly reducedMotion?: boolean; read
   const { bucket, server } = resolveBucket();
   if (bucket.disposed || bucket.state.lifecycle === "open" || bucket.state.lifecycle === "diving") return;
   clearBucketTransitionTimer(bucket);
-  const duration = options?.reducedMotion ? REDUCED_TRANSITION_MS : DIVE_DURATION_MS;
-  bucket.state = {
-    ...bucket.state,
-    lifecycle: "diving",
-    interactionMode: "closed",
-    selectedActorId: null,
-    selectedDistrictId: null,
-    hoveredDistrictId: null,
-    sharedTheaterArcId: null,
-    districtContextMenu: null,
-    companionActorIds: [],
-    emoteWheelOpen: false,
-    skyQuickMenu: null,
-    photoSnapshotPreview: null,
-    pendingChatMention: null,
-    ...CLOSED_HUD_POPOVERS,
-    currentZone: null,
-    questBoardOpen: false,
-    questBoardInitialTab: null,
-    questBoardInitialCommodoreId: null,
-    questBoardInitialSection: null,
-    warRoomOpen: false,
-    admiralCustomizerOpen: false,
-    admiralCustomizerTab: "self",
-    admiralCustomizerFocusCommodoreId: null,
-    gazetteOpen: false,
-    stampBookOpen: false,
-    mailboxOpen: false,
-    roundtableOpen: false,
-    ...ROUNDTABLE_MEETING_RESET,
-    ...STANDUP_RESET,
-    focusTimerOpen: false,
-    ...CINEMA_RESET,
-    chatActive: false,
-    photoMode: false,
-    photoFov: DEFAULT_PHOTO_FOV,
-    sittingAtCampfire: false,
-    overviewMode: false,
-    fishingPhase: "idle",
-    lastFishCatch: null,
-  };
+  const resumingFromSuspend = bucket.state.lifecycle === "suspended";
+  const duration = options?.reducedMotion
+    ? REDUCED_TRANSITION_MS
+    : resumingFromSuspend
+      ? RESUME_DIVE_DURATION_MS
+      : DIVE_DURATION_MS;
+  if (resumingFromSuspend) {
+    // 백그라운드 상주 복귀: 3D 씬·카메라·월드 상태를 보존한 채 짧은 진입 애니메이션만 재생한다.
+    bucket.state = {
+      ...bucket.state,
+      ...CLOSED_HUD_POPOVERS,
+      lifecycle: "diving",
+      resumeDive: true,
+      emoteWheelOpen: false,
+      skyQuickMenu: null,
+      districtContextMenu: null,
+    };
+  } else {
+    bucket.state = {
+      ...bucket.state,
+      lifecycle: "diving",
+      resumeDive: false,
+      interactionMode: "closed",
+      selectedActorId: null,
+      selectedDistrictId: null,
+      hoveredDistrictId: null,
+      sharedTheaterArcId: null,
+      districtContextMenu: null,
+      companionActorIds: [],
+      emoteWheelOpen: false,
+      skyQuickMenu: null,
+      photoSnapshotPreview: null,
+      pendingChatMention: null,
+      ...CLOSED_HUD_POPOVERS,
+      currentZone: null,
+      questBoardOpen: false,
+      questBoardInitialTab: null,
+      questBoardInitialCommodoreId: null,
+      questBoardInitialSection: null,
+      questBoardInitialCampaignId: null,
+      campaignComposerOpen: false,
+      campaignComposerSeed: null,
+      campaignComposerDraftId: null,
+      warRoomOpen: false,
+      admiralCustomizerOpen: false,
+      admiralCustomizerTab: "self",
+      admiralCustomizerFocusCommodoreId: null,
+      gazetteOpen: false,
+      stampBookOpen: false,
+      mailboxOpen: false,
+      roundtableOpen: false,
+      ...ROUNDTABLE_MEETING_RESET,
+      ...STANDUP_RESET,
+      focusTimerOpen: false,
+      ...CINEMA_RESET,
+      chatActive: false,
+      photoMode: false,
+      photoFov: DEFAULT_PHOTO_FOV,
+      sittingAtCampfire: false,
+      overviewMode: false,
+      fishingPhase: "idle",
+      lastFishCatch: null,
+    };
+  }
   emitBucket(bucket, server);
   if (typeof window !== "undefined") {
     bucket.transitionTimer = setTimeout(() => {
       bucket.transitionTimer = null;
       if (bucket.disposed || bucket.state.lifecycle !== "diving") return;
-      bucket.state = { ...bucket.state, lifecycle: "open" };
+      bucket.state = { ...bucket.state, lifecycle: "open", resumeDive: false };
       emitBucket(bucket, server);
     }, duration);
   }
 }
 
+/**
+ * 더 월드의 3D 씬·WebGL 리소스를 메모리에 유지한 채 포그라운드만 즉시 콘솔(`"console"`)로 전환한다.
+ * 백그라운드 동안 rAF·오디오·단축키·구독은 일시 정지된다.
+ */
+export function suspendTheWorld(): void {
+  const { bucket, server } = resolveBucket();
+  if (bucket.disposed) return;
+  if (bucket.state.lifecycle === "closed" || bucket.state.lifecycle === "suspended") return;
+  clearBucketTransitionTimer(bucket);
+  bucket.state = {
+    ...bucket.state,
+    ...CLOSED_HUD_POPOVERS,
+    lifecycle: "suspended",
+    resumeDive: false,
+    emoteWheelOpen: false,
+    skyQuickMenu: null,
+    districtContextMenu: null,
+    chatActive: false,
+    sidebarFocusRequest: null,
+  };
+  emitBucket(bucket, server);
+}
+
+/** 명시적 종료(월드 재우기·실험 OFF·컴패니언 진입 등): 3D 씬과 WebGL 리소스를 즉시 완전 언로드한다. */
+export function unloadTheWorld(onUnloaded?: () => void): void {
+  exitTheWorld({ immediate: true, ...(onUnloaded ? { onExited: onUnloaded } : {}) });
+}
+
 export function exitTheWorld(options?: { readonly reducedMotion?: boolean; readonly immediate?: boolean; readonly onExited?: () => void }): void {
   const { bucket, server } = resolveBucket();
   if (bucket.disposed) return;
-  if (options?.immediate) {
+  if (options?.immediate || bucket.state.lifecycle === "suspended") {
     clearBucketTransitionTimer(bucket);
     if (bucket.state.lifecycle === "closed") {
-      options.onExited?.();
+      options?.onExited?.();
       return;
     }
     bucket.state = {
       ...bucket.state,
       ...CLOSED_HUD_POPOVERS,
       lifecycle: "closed",
+      resumeDive: false,
       currentZone: null,
       nearActorId: null,
       selectedActorId: null,
@@ -1733,6 +1877,13 @@ export function exitTheWorld(options?: { readonly reducedMotion?: boolean; reado
       photoSnapshotPreview: null,
       pendingChatMention: null,
       questBoardOpen: false,
+      questBoardInitialTab: null,
+      questBoardInitialCommodoreId: null,
+      questBoardInitialSection: null,
+      questBoardInitialCampaignId: null,
+      campaignComposerOpen: false,
+      campaignComposerSeed: null,
+      campaignComposerDraftId: null,
       warRoomOpen: false,
       admiralCustomizerOpen: false,
       admiralCustomizerTab: "self",
@@ -1754,7 +1905,7 @@ export function exitTheWorld(options?: { readonly reducedMotion?: boolean; reado
       lastFishCatch: null,
     };
     emitBucket(bucket, server);
-    options.onExited?.();
+    options?.onExited?.();
     return;
   }
   if (bucket.state.lifecycle === "closed" || bucket.state.lifecycle === "escaping") return;
@@ -1763,6 +1914,7 @@ export function exitTheWorld(options?: { readonly reducedMotion?: boolean; reado
   bucket.state = {
     ...bucket.state,
     lifecycle: "escaping",
+    resumeDive: false,
     interactionMode: "closed",
     selectedActorId: null,
     selectedDistrictId: null,
@@ -1780,6 +1932,10 @@ export function exitTheWorld(options?: { readonly reducedMotion?: boolean; reado
     questBoardInitialTab: null,
     questBoardInitialCommodoreId: null,
     questBoardInitialSection: null,
+    questBoardInitialCampaignId: null,
+    campaignComposerOpen: false,
+    campaignComposerSeed: null,
+    campaignComposerDraftId: null,
     warRoomOpen: false,
     admiralCustomizerOpen: false,
     admiralCustomizerTab: "self",
@@ -1809,6 +1965,7 @@ export function exitTheWorld(options?: { readonly reducedMotion?: boolean; reado
         ...bucket.state,
         ...CLOSED_HUD_POPOVERS,
         lifecycle: "closed",
+        resumeDive: false,
         currentZone: null,
         nearActorId: null,
         selectedActorId: null,
@@ -2708,17 +2865,21 @@ export interface WorldQuestBoardOpenOptions {
   readonly tab?: WorldQuestBoardTab | null | undefined;
   readonly commodoreId?: string | null | undefined;
   readonly section?: WorldTrophyHallSection | null | undefined;
+  readonly campaignId?: string | null | undefined;
 }
 
 export function openQuestBoard(options?: WorldQuestBoardOpenOptions): void {
   const nextTab = options?.tab ?? null;
   const nextCommodoreId = options?.commodoreId ?? null;
   const nextSection = options?.section ?? null;
+  const nextCampaignId = options?.campaignId ?? null;
   if (
     storeRef.state.questBoardOpen
     && storeRef.state.questBoardInitialTab === nextTab
     && storeRef.state.questBoardInitialCommodoreId === nextCommodoreId
     && storeRef.state.questBoardInitialSection === nextSection
+    && storeRef.state.questBoardInitialCampaignId === nextCampaignId
+    && !storeRef.state.campaignComposerOpen
     && storeRef.state.selectedActorId === null
     && storeRef.state.interactionMode === "closed"
     && storeRef.state.selectedDistrictId === null
@@ -2738,6 +2899,10 @@ export function openQuestBoard(options?: WorldQuestBoardOpenOptions): void {
     questBoardInitialTab: nextTab,
     questBoardInitialCommodoreId: nextCommodoreId,
     questBoardInitialSection: nextSection,
+    questBoardInitialCampaignId: nextCampaignId,
+    campaignComposerOpen: false,
+    campaignComposerSeed: null,
+    campaignComposerDraftId: null,
     selectedActorId: null,
     interactionMode: "closed",
     inspectedObjectiveId: null,
@@ -2764,11 +2929,13 @@ export function openQuestBoard(options?: WorldQuestBoardOpenOptions): void {
 export function openTrophyHall(options?: {
   readonly commodoreId?: string | null | undefined;
   readonly section?: WorldTrophyHallSection | null | undefined;
+  readonly campaignId?: string | null | undefined;
 }): void {
   openQuestBoard({
     tab: "completed",
     commodoreId: options?.commodoreId ?? null,
     section: options?.section ?? null,
+    campaignId: options?.campaignId ?? null,
   });
 }
 
@@ -2780,8 +2947,71 @@ export function closeQuestBoard(): void {
     questBoardInitialTab: null,
     questBoardInitialCommodoreId: null,
     questBoardInitialSection: null,
+    questBoardInitialCampaignId: null,
   };
   emit();
+}
+
+export function openCampaignComposer(options?: {
+  readonly seed?: WorldCampaignDraftSeed | null | undefined;
+  readonly draftId?: string | null | undefined;
+}): void {
+  storeRef.state = {
+    ...storeRef.state,
+    ...CLOSED_HUD_POPOVERS,
+    campaignComposerOpen: true,
+    campaignComposerSeed: options?.seed ?? null,
+    campaignComposerDraftId: options?.draftId ?? null,
+    selectedActorId: null,
+    interactionMode: "closed",
+    inspectedObjectiveId: null,
+    selectedDistrictId: null,
+    districtContextMenu: null,
+    emoteWheelOpen: false,
+    skyQuickMenu: null,
+    questBoardOpen: false,
+    questBoardInitialTab: null,
+    questBoardInitialCommodoreId: null,
+    questBoardInitialSection: null,
+    questBoardInitialCampaignId: null,
+    warRoomOpen: false,
+    admiralCustomizerOpen: false,
+    gazetteOpen: false,
+    stampBookOpen: false,
+    mailboxOpen: false,
+    roundtableOpen: false,
+    ...ROUNDTABLE_MEETING_RESET,
+    ...STANDUP_RESET,
+    ...CINEMA_RESET,
+    chatActive: false,
+    photoMode: false,
+    overviewMode: false,
+  };
+  emit();
+}
+
+export function closeCampaignComposer(): void {
+  if (!storeRef.state.campaignComposerOpen) return;
+  storeRef.state = {
+    ...storeRef.state,
+    campaignComposerOpen: false,
+    campaignComposerSeed: null,
+    campaignComposerDraftId: null,
+  };
+  emit();
+}
+
+export function setCampaignStarlightArcsEnabled(enabled: boolean): void {
+  if (storeRef.state.campaignStarlightArcsEnabled === enabled) return;
+  persistCampaignStarlightArcsEnabled(enabled);
+  storeRef.state = { ...storeRef.state, campaignStarlightArcsEnabled: enabled };
+  emit();
+}
+
+export function toggleCampaignStarlightArcs(): boolean {
+  const next = !storeRef.state.campaignStarlightArcsEnabled;
+  setCampaignStarlightArcsEnabled(next);
+  return next;
 }
 
 export function toggleQuestBoard(): void {
@@ -3156,7 +3386,7 @@ export function requestWorldTeleport(
 }
 
 export function requestSidebarFocusCommodore(commodoreId: string): void {
-  if (!commodoreId || storeRef.state.lifecycle === "closed") return;
+  if (!commodoreId || !isWorldForegroundLifecycle(storeRef.state.lifecycle)) return;
   storeRef.state = {
     ...storeRef.state,
     sidebarFocusRequest: {
@@ -3169,7 +3399,7 @@ export function requestSidebarFocusCommodore(commodoreId: string): void {
 }
 
 export function requestSidebarFocusObjective(commodoreId: string, objectiveId: string): void {
-  if (!commodoreId || !objectiveId || storeRef.state.lifecycle === "closed") return;
+  if (!commodoreId || !objectiveId || !isWorldForegroundLifecycle(storeRef.state.lifecycle)) return;
   storeRef.state = {
     ...storeRef.state,
     sidebarFocusRequest: {
@@ -3183,7 +3413,7 @@ export function requestSidebarFocusObjective(commodoreId: string, objectiveId: s
 }
 
 export function requestSidebarOpenTaskforce(taskforceId: string): void {
-  if (!taskforceId || storeRef.state.lifecycle === "closed") return;
+  if (!taskforceId || !isWorldForegroundLifecycle(storeRef.state.lifecycle)) return;
   storeRef.state = {
     ...storeRef.state,
     sidebarFocusRequest: {

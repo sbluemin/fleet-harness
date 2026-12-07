@@ -59,6 +59,7 @@ export interface WorldRoundtableDrawerProps {
   readonly onOpenObjective: (commodoreId: string, objectiveId: string) => void;
   readonly onOpenInConsole?: (() => void) | undefined;
   readonly onDeleteTaskforce?: (() => void) | undefined;
+  readonly onBundleCampaign?: (() => void) | undefined;
   readonly onClose: () => void;
 }
 
@@ -80,6 +81,7 @@ export const WorldRoundtableDrawer = memo(function WorldRoundtableDrawer({
   onOpenObjective,
   onOpenInConsole,
   onDeleteTaskforce,
+  onBundleCampaign,
   onClose,
 }: WorldRoundtableDrawerProps) {
   const t = getWorldT(deps.commodore.language());
@@ -345,6 +347,24 @@ export const WorldRoundtableDrawer = memo(function WorldRoundtableDrawer({
           }) ?? null
         )}
       </div>
+
+      {!isUnavailable && members.length > 0 && onBundleCampaign ? (
+        <footer className="the-world-roundtable-campaign-foot">
+          <button
+            type="button"
+            className="the-world-btn is-active the-world-roundtable-campaign-btn"
+            data-testid="world-roundtable-bundle-campaign"
+            onMouseEnter={() => playDistrictHover()}
+            onClick={() => {
+              playDistrictSelect();
+              onBundleCampaign();
+            }}
+          >
+            <WorldIcon name="questMap" size={13} tone="amber" />
+            <span>{t("theWorld.campaign.bundleAction")}</span>
+          </button>
+        </footer>
+      ) : null}
     </aside>
   );
 });

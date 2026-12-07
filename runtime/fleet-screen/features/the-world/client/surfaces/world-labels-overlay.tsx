@@ -78,7 +78,7 @@ const LANDMARK_BOX_WIDTH_PX = 148;
 const LANDMARK_WIDE_BOX_WIDTH_PX = 176;
 const COLLIDE_MAX_SHIFT_PX = 76;
 const COLLIDE_FAR_DISTANCE_M = 18;
-const COLLIDE_FADED_OPACITY = 0.24;
+const COLLIDE_FADED_OPACITY = 0.5;
 const SPEECH_HIDE_DISTANCE_M = 32;
 const VILLAGE_FADE_START_M = 36;
 const SKY_PIN_FADE_START_M = 24;
@@ -102,6 +102,10 @@ const MINIMAP_CLEARANCE_W_PX = 196;
 const MINIMAP_CLEARANCE_H_PX = 196;
 const EXPANDED_CHAT_HALF_W_PX = 285;
 const EXPANDED_CHAT_HEIGHT_PX = 340;
+const AMBIENT_CHAT_SAFE_PAD_X_PX = 10;
+const AMBIENT_CHAT_SAFE_PAD_Y_PX = 10;
+const AMBIENT_CHAT_MAX_LIFT_PX = 260;
+const AMBIENT_CHAT_MAX_SIDE_SHIFT_PX = 140;
 const STANDUP_CARD_BOX_WIDTH_PX = 180;
 const STANDUP_CARD_BOX_HEIGHT_PX = 76;
 const STANDUP_PILL_BOX_HEIGHT_PX = 22;
@@ -494,6 +498,147 @@ export const WorldLabelsOverlay = memo(
     const lastZoneIdRef = useRef<string>("");
 
     const labelsRootRef = useRef<HTMLDivElement | null>(null);
+    const ambientChatRectRef = useRef<{
+      readonly left: number;
+      readonly right: number;
+      readonly top: number;
+      readonly bottom: number;
+      readonly hasLines: boolean;
+    } | null>(null);
+    useEffect(() => {
+      if (standupOpen || chatActive) {
+        ambientChatRectRef.current = null;
+        return;
+      }
+      const measureAmbientChat = () => {
+        const rootEl = labelsRootRef.current;
+        const stageRoot = rootEl?.closest<HTMLElement>(".the-world-root") ?? null;
+        const shellEl = stageRoot?.querySelector<HTMLElement>(".the-world-chat-shell") ?? null;
+        if (!stageRoot || !shellEl || shellEl.classList.contains("is-hidden") || shellEl.classList.contains("is-active")) {
+          ambientChatRectRef.current = null;
+          return;
+        }
+        const stageRect = stageRoot.getBoundingClientRect();
+        if (stageRect.width <= 0 || stageRect.height <= 0) {
+          ambientChatRectRef.current = null;
+          return;
+        }
+        let minLeft = Number.POSITIVE_INFINITY;
+        let maxRight = Number.NEGATIVE_INFINITY;
+        let minTop = Number.POSITIVE_INFINITY;
+        let maxBottom = Number.NEGATIVE_INFINITY;
+        let hasLines = false;
+        const includeRect = (rect: DOMRect) => {
+          if (rect.width <= 0 || rect.height <= 0) return;
+          const l = rect.left - stageRect.left;
+          const r = rect.right - stageRect.left;
+          const t = rect.top - stageRect.top;
+          const b = rect.bottom - stageRect.top;
+          if (l < minLeft) minLeft = l;
+          if (r > maxRight) maxRight = r;
+          if (t < minTop) minTop = t;
+          if (b > maxBottom) maxBottom = b;
+        };
+        const barEl = shellEl.querySelector<HTMLElement>(".the-world-chat-ambient-bar");
+        if (barEl) {
+          includeRect(barEl.getBoundingClientRect());
+        }
+        const ambientEl = shellEl.querySelector<HTMLElement>(".the-world-chat-ambient");
+        const linesEl = shellEl.querySelector<HTMLElement>(".the-world-chat-ambient-lines");
+        if (
+          ambientEl
+          && !ambientEl.classList.contains("is-collapsed")
+          && linesEl
+          && !linesEl.classList.contains("is-faded")
+        ) {
+          const lineParts = linesEl.querySelectorAll<HTMLElement>(
+            ".the-world-chat-bubble, .the-world-chat-avatar-slot, .the-world-chat-notice",
+          );
+          if (lineParts.length > 0) {
+            for (const part of lineParts) {
+              const rect = part.getBoundingClientRect();
+              if (rect.width > 0 && rect.height > 0) {
+                includeRect(rect);
+                hasLines = true;
+              }
+            }
+          } else {
+            const rect = linesEl.getBoundingClientRect();
+            if (rect.width > 0 && rect.height > 0) {
+              includeRect(rect);
+              hasLines = true;
+            }
+          }
+        }
+        if (Number.isFinite(minLeft) && Number.isFinite(minTop) && maxRight > minLeft && maxBottom > minTop) {
+          ambientChatRectRef.current = {
+            left: minLeft,
+            right: maxRight,
+            top: minTop,
+            bottom: maxBottom,
+            hasLines,
+          };
+        } else {
+          ambientChatRectRef.current = null;
+        }
+      };
+
+      let pendingRafId = 0;
+      const scheduleMeasureAmbientChat = () => {
+        measureAmbientChat();
+        if (pendingRafId !== 0) {
+          window.cancelAnimationFrame(pendingRafId);
+        }
+        pendingRafId = window.requestAnimationFrame(() => {
+          pendingRafId = 0;
+          measureAmbientChat();
+        });
+      };
+
+      scheduleMeasureAmbientChat();
+      const stageRoot = labelsRootRef.current?.closest<HTMLElement>(".the-world-root") ?? null;
+      const shellEl = stageRoot?.querySelector<HTMLElement>(".the-world-chat-shell") ?? null;
+      const ambientEl = shellEl?.querySelector<HTMLElement>(".the-world-chat-ambient") ?? null;
+      const linesEl = shellEl?.querySelector<HTMLElement>(".the-world-chat-ambient-lines") ?? null;
+      let ro: ResizeObserver | null = null;
+      if (typeof ResizeObserver !== "undefined") {
+        ro = new ResizeObserver(scheduleMeasureAmbientChat);
+        if (shellEl) ro.observe(shellEl);
+        if (ambientEl) ro.observe(ambientEl);
+        if (linesEl) ro.observe(linesEl);
+      }
+      let mo: MutationObserver | null = null;
+      if (typeof MutationObserver !== "undefined") {
+        mo = new MutationObserver(scheduleMeasureAmbientChat);
+        if (shellEl) {
+          mo.observe(shellEl, {
+            subtree: true,
+            childList: true,
+            attributes: true,
+            attributeFilter: ["class", "style", "aria-hidden"],
+          });
+        }
+        if (stageRoot) {
+          mo.observe(stageRoot, {
+            childList: !shellEl,
+            attributes: true,
+            attributeFilter: ["data-approval-card-open", "data-tactical-map-open"],
+          });
+        }
+      }
+      const onTransitionEnd = () => scheduleMeasureAmbientChat();
+      shellEl?.addEventListener("transitionend", onTransitionEnd);
+      window.addEventListener("resize", scheduleMeasureAmbientChat);
+      return () => {
+        if (pendingRafId !== 0) {
+          window.cancelAnimationFrame(pendingRafId);
+        }
+        ro?.disconnect();
+        mo?.disconnect();
+        shellEl?.removeEventListener("transitionend", onTransitionEnd);
+        window.removeEventListener("resize", scheduleMeasureAmbientChat);
+      };
+    }, [chatActive, lifecycle, standupOpen, suppressAllLabels]);
     useEffect(() => {
       if (!standupOpen) {
         standupDockClearanceRef.current = STANDUP_DOCK_CLEARANCE_H_PX;
@@ -1088,7 +1233,7 @@ export const WorldLabelsOverlay = memo(
               (actorPlayerDist - ACTOR_GROUND_FADE_START_M)
                 / (ACTOR_GROUND_HIDE_DISTANCE_M - ACTOR_GROUND_FADE_START_M),
             );
-            actorOpacity *= 1 - tFade * 0.88;
+            actorOpacity *= Math.max(0.56, 1 - tFade * 0.44);
             actorScale *= 1 - tFade * 0.12;
           } else if (isFlying && !isPriority && !activeSpeech && !hasTicker) {
             const tPlayerFade = actorPlayerDist > ACTOR_FLIGHT_FADE_START_M
@@ -1847,9 +1992,79 @@ export const WorldLabelsOverlay = memo(
             if (slot.y > vh - EXPANDED_CHAT_HEIGHT_PX && Math.abs(slot.x - vw * 0.5) < EXPANDED_CHAT_HALF_W_PX + halfW * 0.45) {
               slot.opacity = 0;
             }
-          } else if (slot.y > vh - 72 && Math.abs(slot.x - vw * 0.5) < 175) {
-            const chatRatio = Math.max(0, (vh - 72 - (slot.y - 26)) / 26);
-            slot.opacity *= chatRatio;
+          } else if (slot.opacity > 0.03) {
+            const ambientRect = ambientChatRectRef.current;
+            const safeLeft = (ambientRect ? ambientRect.left : vw * 0.5 - 175) - AMBIENT_CHAT_SAFE_PAD_X_PX;
+            const safeRight = (ambientRect ? ambientRect.right : vw * 0.5 + 175) + AMBIENT_CHAT_SAFE_PAD_X_PX;
+            const safeTop = (ambientRect ? ambientRect.top : vh - 72) - AMBIENT_CHAT_SAFE_PAD_Y_PX;
+            const safeBottom = ambientRect ? ambientRect.bottom : vh;
+            const slotLeft = slot.x - halfW;
+            const slotRight = slot.x + halfW;
+            const slotTop = slot.y - slot.boxHeight;
+            const slotBottom = slot.y;
+            const hitsAmbient =
+              slotRight > safeLeft
+              && slotLeft < safeRight
+              && slotBottom > safeTop
+              && slotTop < safeBottom;
+            if (hitsAmbient) {
+              const overlapsPriorAt = (candX: number, candY: number): boolean => {
+                const candTop = candY - slot.boxHeight;
+                for (let j = 0; j < i; j += 1) {
+                  const other = pool[j]!;
+                  if (other.opacity <= 0.15) continue;
+                  const combinedHalfW = (slot.boxWidth + other.boxWidth) * 0.5;
+                  if (Math.abs(candX - other.x) >= combinedHalfW) continue;
+                  const otherTop = other.y - other.boxHeight;
+                  const yMargin = slot.hasSpeech || other.hasSpeech ? 6 : 3;
+                  if (candTop < other.y + yMargin && otherTop < candY + yMargin) {
+                    return true;
+                  }
+                }
+                return false;
+              };
+              const liftedY = safeTop - 2;
+              const canLift =
+                liftedY < slot.y
+                && slot.y - liftedY <= AMBIENT_CHAT_MAX_LIFT_PX
+                && liftedY - slot.boxHeight >= hudCeiling
+                && !overlapsPriorAt(slot.x, liftedY);
+              if (canLift) {
+                slot.y = liftedY;
+              } else {
+                const safeCenterX = (safeLeft + safeRight) * 0.5;
+                const sideCandX = slot.x < safeCenterX
+                  ? safeLeft - halfW - 2
+                  : safeRight + halfW + 2;
+                const canShiftSide =
+                  Math.abs(sideCandX - slot.x) <= AMBIENT_CHAT_MAX_SIDE_SHIFT_PX
+                  && sideCandX >= minSafeX
+                  && sideCandX <= maxSafeX
+                  && !overlapsPriorAt(sideCandX, slot.y);
+                if (canShiftSide) {
+                  slot.x = sideCandX;
+                } else if (slot.hasSpeech && !slot.hideSpeech) {
+                  slot.hideSpeech = true;
+                  slot.hasSpeech = false;
+                  slot.boxWidth = slot.compactBoxWidth;
+                  slot.boxHeight = slot.compactBoxHeight;
+                  const compactHalfW = slot.boxWidth * 0.5;
+                  const compactStillHits =
+                    slot.x + compactHalfW > safeLeft
+                    && slot.x - compactHalfW < safeRight
+                    && slot.y > safeTop
+                    && slot.y - slot.boxHeight < safeBottom;
+                  if (compactStillHits) {
+                    slot.opacity = 0;
+                  }
+                } else if (ambientRect?.hasLines) {
+                  slot.opacity = 0;
+                } else {
+                  const chatRatio = Math.max(0, (vh - 72 - (slot.y - 26)) / 26);
+                  slot.opacity *= chatRatio;
+                }
+              }
+            }
           }
 
           // 우하단 원형 레이더 미니맵 영역과 겹치는 3D 라벨 페이드

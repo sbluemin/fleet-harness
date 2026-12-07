@@ -2,6 +2,7 @@ import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 import { lazy, Suspense, useEffect, useState, useSyncExternalStore, type ComponentType } from "react";
 
 import type { ClientFeatureDescriptor } from "../../workspace/shared/feature-surfaces.js";
+import type { WorldForegroundContext } from "../shared/world-types.js";
 import type { TheWorldBootstrapDeps, TheWorldClientDeps } from "./deps.js";
 import "./portal-entry.css";
 import { getPortalT } from "./portal-i18n.js";
@@ -11,11 +12,16 @@ import {
   enterTheWorld,
   exitTheWorld,
   getWorldStoreSnapshot,
+  isWorldForegroundLifecycle,
+  isWorldLoadedLifecycle,
   requestSidebarFocusCommodore,
   requestSidebarFocusObjective,
   requestSidebarOpenTaskforce,
+  resolveWorldForegroundContext,
   subscribeWorldStore,
-  useWorldActive,
+  suspendTheWorld,
+  unloadTheWorld,
+  useWorldLoaded,
   useWorldServerKey,
 } from "./world-store.js";
 
@@ -143,8 +149,20 @@ export interface TheWorldClient {
   readonly Layer: () => React.JSX.Element | null;
   readonly isEnabled: () => boolean;
   readonly subscribeEnabled: (listener: () => void) => () => void;
+  /** 현재 화면 포그라운드가 더 월드(`"world"`)인지 여부. 백그라운드 상주(`suspended`) 중에는 false. */
   readonly isActive: () => boolean;
   readonly subscribeActive: (listener: () => void) => () => void;
+  /** 현재 포그라운드 컨텍스트(`"console"` | `"world"`). */
+  readonly getContext: () => WorldForegroundContext;
+  readonly subscribeContext: (listener: () => void) => () => void;
+  /** 3D 씬·WebGL 리소스가 메모리에 상주 중인지 여부(`open` | `diving` | `suspended` | `escaping`). */
+  readonly isLoaded: () => boolean;
+  readonly subscribeLoaded: (listener: () => void) => () => void;
+  /** 백그라운드 절전 상주로 전환한다(리소스는 유지, 포그라운드만 즉시 `"console"`로 전환). */
+  readonly suspend: () => void;
+  /** WebGL 컨텍스트·지오메트리·텍스처·리스너를 즉시 완전 언로드(`closed`)한다. */
+  readonly unload: () => void;
+  /** 기존 호환 별칭 — 백그라운드 절전 상주로 내린다. */
   readonly close: () => void;
   readonly focusCommodore: (commodoreId: string) => void;
   readonly focusObjective: (commodoreId: string, objectiveId: string) => void;
@@ -202,14 +220,14 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
   function Layer() {
     const serverKey = useWorldServerKey();
     const enabled = useSyncExternalStore(deps.subscribeEnabled, deps.isEnabled, deps.isEnabled);
-    const worldOpen = useWorldActive();
+    const worldLoaded = useWorldLoaded();
     const [retryKey, setRetryKey] = useState(0);
     useEffect(() => {
-      if (!enabled && worldOpen) {
-        exitTheWorld({ reducedMotion: true });
+      if (!enabled && worldLoaded) {
+        unloadTheWorld();
       }
-    }, [enabled, worldOpen]);
-    if (!enabled || !worldOpen) return null;
+    }, [enabled, worldLoaded]);
+    if (!enabled || !worldLoaded) return null;
     const StageComponent = LazyWorldStage;
     return (
       <FeatureErrorBoundary
@@ -233,7 +251,16 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
   }
 
   function isActive(): boolean {
-    return deps.isEnabled() && getWorldStoreSnapshot().lifecycle !== "closed";
+    return deps.isEnabled() && isWorldForegroundLifecycle(getWorldStoreSnapshot().lifecycle);
+  }
+
+  function getContext(): WorldForegroundContext {
+    if (!deps.isEnabled()) return "console";
+    return resolveWorldForegroundContext(getWorldStoreSnapshot().lifecycle);
+  }
+
+  function isLoaded(): boolean {
+    return deps.isEnabled() && isWorldLoadedLifecycle(getWorldStoreSnapshot().lifecycle);
   }
 
   function subscribeActive(listener: () => void): () => void {
@@ -245,10 +272,16 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
     };
   }
 
+  function suspend(): void {
+    suspendTheWorld();
+  }
+
+  function unload(): void {
+    unloadTheWorld();
+  }
+
   function close(): void {
-    if (getWorldStoreSnapshot().lifecycle !== "closed") {
-      exitTheWorld({ reducedMotion: deps.isReducedMotion() });
-    }
+    suspendTheWorld();
   }
 
   function focusCommodore(commodoreId: string): void {
@@ -269,13 +302,13 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
   function toggleShortcut(): boolean {
     if (!deps.isEnabled()) return false;
     const current = getWorldStoreSnapshot().lifecycle;
-    if (current === "closed") {
+    if (current === "closed" || current === "suspended") {
       deps.closeCommandBoard?.();
       enterTheWorld({ reducedMotion: deps.isReducedMotion() });
       return true;
     }
-    if (current === "open") {
-      exitTheWorld({ reducedMotion: deps.isReducedMotion() });
+    if (current === "open" || current === "diving") {
+      suspendTheWorld();
       return true;
     }
     return false;
@@ -288,6 +321,12 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
     subscribeEnabled: deps.subscribeEnabled,
     isActive,
     subscribeActive,
+    getContext,
+    subscribeContext: subscribeActive,
+    isLoaded,
+    subscribeLoaded: subscribeActive,
+    suspend,
+    unload,
     close,
     focusCommodore,
     focusObjective,

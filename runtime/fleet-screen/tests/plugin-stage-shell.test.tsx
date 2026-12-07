@@ -26,6 +26,8 @@ import { getContextRailState, setContextFlyout, setContextRailEnabled } from "..
 import { ConversationRightRail, ConversationShellHost, ConversationStage } from "../features/workspace/client/conversation/conversation-shell.js";
 import { openConversationSurface } from "../features/workspace/client/conversation/conversation-surface-store.js";
 import { __resetStageViewStoreForTests, isStageViewOpen, openStageView } from "../features/workspace/client/conversation/stage-view-store.js";
+import { createSidebarContextNavigator, dispatchSidebarObjectiveSelection } from "../features/workspace/client/sidebar/sidebar-context-navigator.js";
+import { enterTheWorld, getWorldStoreSnapshot, resolveWorldForegroundContext, suspendTheWorld, unloadTheWorld } from "../features/the-world/client/world-store.js";
 import { openWorkbenchTile, resetWorkbenchForTest } from "../features/workspace/client/conversation/workbench/workbench-store.js";
 import type { ConversationSurfaceDescriptor } from "../features/workspace/shared/conversation-surfaces.js";
 
@@ -100,6 +102,28 @@ function createTestRegistry(base: FeatureRegistry, options: {
       subscribeActive: (listener) => {
         worldListeners.add(listener);
         return () => { worldListeners.delete(listener); };
+      },
+      getContext: () => (options.worldActiveRef.current ? "world" : "console"),
+      subscribeContext: (listener) => {
+        worldListeners.add(listener);
+        return () => { worldListeners.delete(listener); };
+      },
+      isLoaded: () => options.worldActiveRef.current,
+      subscribeLoaded: (listener) => {
+        worldListeners.add(listener);
+        return () => { worldListeners.delete(listener); };
+      },
+      suspend: () => {
+        if (!options.worldActiveRef.current) return;
+        options.worldActiveRef.current = false;
+        options.onWorldClose();
+        for (const listener of worldListeners) listener();
+      },
+      unload: () => {
+        if (!options.worldActiveRef.current) return;
+        options.worldActiveRef.current = false;
+        options.onWorldClose();
+        for (const listener of worldListeners) listener();
       },
       close: () => {
         if (!options.worldActiveRef.current) return;
@@ -439,5 +463,67 @@ describe("plugin stage shell integration", () => {
       await Promise.resolve();
     });
     expect(popupHost!.querySelector(".commodore-palette")).not.toBeNull();
+  });
+
+  it("dispatches sidebar commodore/objective/taskforce actions strictly by foreground context across world -> suspend -> console -> world re-entry", () => {
+    unloadTheWorld();
+    const calls: string[] = [];
+    const theWorldPort = {
+      getContext: () => resolveWorldForegroundContext(getWorldStoreSnapshot().lifecycle),
+      suspend: () => {
+        calls.push("world:suspend");
+        suspendTheWorld();
+      },
+      focusCommodore: (id: string) => calls.push(`world:commodore:${id}`),
+      focusObjective: (cid: string, oid: string) => calls.push(`world:objective:${cid}/${oid}`),
+      openTaskforce: (id: string) => calls.push(`world:taskforce:${id}`),
+    };
+    const nav = createSidebarContextNavigator({
+      theWorld: theWorldPort,
+      openCommodoreInConsole: (id) => calls.push(`console:commodore:${id}`),
+      reselectCommodoreInConsole: (id) => calls.push(`console:reselect:${id}`),
+      syncCommodoreInWorld: (id) => calls.push(`world:sync:${id}`),
+      openObjectiveInConsole: (cid, oid) => calls.push(`console:objective:${cid}/${oid}`),
+      openTaskforceInConsole: (id) => calls.push(`console:taskforce:${id}`),
+      closeStageView: () => calls.push("stage:close"),
+    });
+
+    // 1. Enter The World -> foreground is "world", opening Objectives suspends The World without unloading.
+    enterTheWorld({ reducedMotion: true });
+    expect(getWorldStoreSnapshot().lifecycle).toBe("diving");
+    nav.openConsoleSurface(() => calls.push("console:commandBoard"), () => calls.push("console:toggleCommandBoard"));
+    expect(getWorldStoreSnapshot().lifecycle).toBe("suspended");
+    expect(calls).toEqual(["world:suspend", "console:commandBoard"]);
+
+    // 2. While suspended in background, sidebar clicks MUST route to normal Console chat, never in-world jump.
+    calls.length = 0;
+    nav.openCommodore("cmd-1", null, false);
+    dispatchSidebarObjectiveSelection(theWorldPort, "cmd-1", "obj-1", (cid, oid) => calls.push(`console:objective:${cid}/${oid}`));
+    nav.openTaskforce("tf-1");
+    expect(calls).toEqual([
+      "console:commodore:cmd-1",
+      "console:objective:cmd-1/obj-1",
+      "stage:close",
+      "console:taskforce:tf-1",
+    ]);
+
+    // 3. Explicitly re-entering The World switches foreground back to "world" (resumeDive=true) and restores in-world dispatch.
+    calls.length = 0;
+    enterTheWorld({ reducedMotion: true });
+    expect(getWorldStoreSnapshot().lifecycle).toBe("diving");
+    expect(getWorldStoreSnapshot().resumeDive).toBe(true);
+    nav.openCommodore("cmd-2", null, false);
+    dispatchSidebarObjectiveSelection(theWorldPort, "cmd-2", "obj-2", (cid, oid) => calls.push(`console:objective:${cid}/${oid}`));
+    nav.openTaskforce("tf-2");
+    expect(calls).toEqual([
+      "world:sync:cmd-2",
+      "world:commodore:cmd-2",
+      "console:objective:cmd-2/obj-2",
+      "world:objective:cmd-2/obj-2",
+      "stage:close",
+      "world:taskforce:tf-2",
+    ]);
+
+    unloadTheWorld();
   });
 });
