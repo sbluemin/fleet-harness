@@ -51,7 +51,8 @@ import {
 import { noteCommandRun, readRecentCommandIds, recentObjectiveRank } from "../../integration/palette-recent.js";
 import { PaletteActionGlyph, PaletteCommandGlyph, PaletteRailIcon } from "./palette-glyphs.js";
 import { resolveObjectiveActivity, resolveObjectiveDisplayActivity, resolveObjectiveMarkVisual } from "../../../../../features/execution/client/objective-activity.js";
-import { useObjectiveClusters } from "../../../../../features/workspace/client/objective-clusters.js";
+import { useClusterIndex } from "../../../../../features/workspace/client/objective-clusters.js";
+import { ClusterRowProgressRing, COMPACT_STATUS_CHIP_KEY, CompactObjectiveStatusChip, compactObjectiveTone } from "../../../../../features/workspace/client/sidebar/side-bar-cluster-row.js";
 import { CONVERSATION_ROW_PHRASE } from "../../../../../features/workspace/client/sidebar/side-bar-row-style.js";
 import { archiveObjectiveFromUi, type ArchiveOutcome } from "../../integration/objective-actions.js";
 import { openCommandBoard } from "../../../../../features/workspace/client/command-board/command-board-store.js";
@@ -164,7 +165,21 @@ export function ObjectiveSearch({
   const commodoreRunPhase = useMemo(() => new Map(commodores.map((row) => [row.commodoreId, row.run.phase] as const)), [commodores]);
   // 구성원 이름·검색어는 보드 로스터의 역할이다 — 대화 명부 줄과 같은 출처(클러스터 구성원의 name).
   // 스토어 nested 타이틀(잘린 id) 대신 이것을 쓴다.
-  const clusters = useObjectiveClusters();
+  const clusterIndex = useClusterIndex();
+  const clusters = clusterIndex.clusters;
+  const clusterRowById = useMemo(() => {
+    const map = new Map<string, NonNullable<(typeof clusterIndex.rows)[number]["cluster"]["row"]>>();
+    for (const [id, layout] of clusterIndex.rowOf) {
+      if (layout.cluster.row) map.set(id, layout.cluster.row);
+    }
+    for (const layout of clusterIndex.rows) {
+      const row = layout.cluster.row;
+      if (!row) continue;
+      if (layout.cluster.avatarObjectiveId && !map.has(layout.cluster.avatarObjectiveId)) map.set(layout.cluster.avatarObjectiveId, row);
+      if (!map.has(layout.cluster.id)) map.set(layout.cluster.id, row);
+    }
+    return map;
+  }, [clusterIndex]);
   const memberNames = useMemo(() => {
     const names = new Map<string, string>();
     for (const cluster of clusters) {
@@ -901,11 +916,13 @@ export function ObjectiveSearch({
                     const resultKey = objectiveRecordResultKey(entry.objectiveId);
                     const stripOpen = actionsFor === entry.objectiveId;
                     const actions = stripOpen ? rowActions(entry) : [];
-                    // 오른쪽 상태는 한 단어다(칩 아님) — 사이드바 지휘관 행과 같은 출처·같은 말
-                    // (CONVERSATION_ROW_PHRASE, idle은 "대기 중").
+                    const clusterRow = clusterRowById.get(entry.objectiveId);
+                    // 좌측 사이드바 컴팩트 지휘관 행과 같은 판정 — 이름 앞 상태 칩과 우측 분수·원형 링으로 맞춘다.
                     const mark = resolveObjectiveMarkVisual({ activity: entry.activity, objectiveId: entry.objectiveId, idleArrivalIds });
-                    const status = t(CONVERSATION_ROW_PHRASE[mark]);
-                    const statusTone = row.context ? "" : mark === "running" ? " is-running" : mark === "awaiting" ? " is-awaiting" : "";
+                    const rowState = clusterRow?.glyph ?? mark;
+                    const tone = compactObjectiveTone(clusterRow, rowState);
+                    const chipLabel = t(COMPACT_STATUS_CHIP_KEY[tone]);
+                    const progress = clusterRow?.progress && clusterRow.progress.total > 0 ? clusterRow.progress : null;
                     return (
                       <div key={entry.objectiveId} className={`objective-search-row${stripOpen ? " has-actions" : ""}`}>
                         <button
@@ -927,13 +944,22 @@ export function ObjectiveSearch({
                             <ObjectiveNameMark
                               objectiveRecord={{ id: entry.objectiveId, parentObjectiveId: entry.parentObjectiveId }}
                               status={mark}
+                              size={20}
+                              decorative
                             />
                           </span>
                           <span className="objective-search-result-text">
+                            {row.context ? null : <CompactObjectiveStatusChip tone={tone} label={chipLabel} />}
                             <strong>{highlightText(entry.objectiveRecordName, tokens)}</strong>
-                            <span className="objective-search-sr-only">{t("chrome.objectiveRecordSearch.roleCommander")}</span>
+                            <span className="objective-search-sr-only">
+                              {[t("chrome.objectiveRecordSearch.roleCommander"), row.context ? "" : chipLabel, !row.context && progress ? `${progress.done}/${progress.total}` : ""].filter(Boolean).join(", ")}
+                            </span>
                           </span>
-                          {row.context ? null : <span className={`objective-search-status${statusTone}`}>{status}</span>}
+                          {row.context || !progress ? null : (
+                            <span className="side-bar-cluster-row-progress-static objective-search-objective-progress" aria-hidden="true">
+                              <ClusterRowProgressRing progress={progress} />
+                            </span>
+                          )}
                           <ChevronGlyph direction={stripOpen ? "left" : "right"} className="objective-search-row-arrow" />
                         </button>
                         {stripOpen ? (

@@ -6217,8 +6217,153 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 .objective-search-section-tag.is-tone-indigo { --palette-section-ink: var(--id-indigo); --palette-section-face: var(--mongle-indigo); }
 .objective-search-section-tag.is-tone-crimson { --palette-section-ink: var(--id-crimson); --palette-section-face: var(--mongle-crimson); }
 
+/* 좌측 사이드바·'@' 멘션·CMD+K가 공유하는 지휘관 컴팩트 상태 칩과 원형 진행 링. */
+.side-bar-cluster-row-status-chip {
+  --compact-status-ink: color-mix(in oklab, var(--text-secondary) 75%, var(--text-primary));
+  --palette-section-ink: var(--compact-status-ink);
+  --palette-section-face: var(--compact-status-ink);
+  box-sizing: border-box;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: calc(2em + 14px);
+  max-width: none;
+}
+
+.side-bar-cluster-row-status-chip:lang(en) {
+  min-width: calc(3.8em + 14px);
+}
+
+.side-bar-cluster-row-status-chip:is([data-compact-tone="running"], [data-compact-tone="awaiting"]) {
+  --compact-status-ink: var(--aurora-ink);
+}
+
+.side-bar-cluster-row-status-chip[data-compact-tone="stalled"] {
+  --compact-status-ink: var(--warn-ink);
+}
+
+.side-bar-cluster-row-status-chip[data-compact-tone="review"] {
+  --compact-status-ink: var(--apex-ink);
+}
+
+.side-bar-cluster-row-status-chip:is([data-compact-tone="done"], [data-compact-tone="unseen"]) {
+  --compact-status-ink: var(--positive-ink);
+}
+
+.side-bar-cluster-row-progress-static {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+}
+
+.side-bar-cluster-row-progress-static .side-bar-cluster-row-fraction {
+  flex: none;
+  color: color-mix(in oklch, var(--text-secondary) 55%, var(--text-tertiary));
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  white-space: nowrap;
+  transition: color var(--duration-slow) var(--ease-soft);
+}
+
+.side-bar-cluster-row-ring {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.side-bar-cluster-row-ring-svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+  overflow: visible;
+  transform: rotate(-90deg);
+}
+
+.side-bar-cluster-row-ring-track {
+  fill: none;
+  stroke: color-mix(in oklch, var(--text-primary) 16%, transparent);
+  transition: stroke var(--duration-slow) var(--ease-soft);
+}
+
+.side-bar-cluster-row-ring-arc {
+  fill: none;
+  stroke: color-mix(in oklch, var(--text-secondary) 65%, var(--text-tertiary));
+  stroke-linecap: round;
+  transition: stroke var(--duration-slow) var(--ease-soft), stroke-dashoffset var(--duration-slow) var(--ease-spring);
+}
+
+.side-bar-cluster-row-ring.is-complete .side-bar-cluster-row-ring-arc {
+  stroke: color-mix(in oklch, var(--positive-ink) 64%, var(--text-tertiary));
+}
+
 .objective-search-objective-row {
   padding-left: 46px;
+}
+
+.objective-search-objective-row > .objective-search-result-text {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.objective-search-objective-row:not(.is-context) > .objective-search-result-text > strong {
+  font-weight: var(--weight-regular);
+  color: color-mix(in oklab, var(--text-secondary) 55%, var(--text-tertiary));
+  transition: color var(--duration-slow) var(--ease-soft);
+}
+
+.objective-search-objective-row:not(.is-context):is(:hover, .is-active) > .objective-search-result-text > strong {
+  color: var(--text-primary);
+  transition-duration: var(--duration-base);
+}
+
+.objective-search-objective-row:is(:hover, .is-active) .objective-search-objective-progress .side-bar-cluster-row-fraction {
+  color: color-mix(in oklch, var(--text-primary) 35%, var(--text-secondary));
+  transition-duration: var(--duration-base);
+}
+
+.objective-search-objective-row:is(:hover, .is-active) .objective-search-objective-progress .side-bar-cluster-row-ring-track {
+  stroke: color-mix(in oklch, var(--text-primary) 24%, transparent);
+  transition-duration: var(--duration-base);
+}
+
+.objective-search-objective-row:is(:hover, .is-active) .objective-search-objective-progress .side-bar-cluster-row-ring-arc {
+  stroke: var(--text-primary);
+  transition-duration: var(--duration-base), var(--duration-slow);
+}
+
+.objective-search-objective-row:is(:hover, .is-active) .objective-search-objective-progress .side-bar-cluster-row-ring.is-complete .side-bar-cluster-row-ring-arc {
+  stroke: var(--positive-ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .side-bar-cluster-row-progress-static .side-bar-cluster-row-fraction,
+  .side-bar-cluster-row-ring-track,
+  .side-bar-cluster-row-ring-arc,
+  .objective-search-objective-row:not(.is-context) > .objective-search-result-text > strong {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .side-bar-cluster-row-status-chip {
+    border: 1px solid CanvasText;
+  }
+  .side-bar-cluster-row-ring-track {
+    stroke: GrayText;
+  }
+  .side-bar-cluster-row-ring-arc {
+    stroke: CanvasText;
+  }
+  .side-bar-cluster-row-ring.is-complete .side-bar-cluster-row-ring-arc {
+    stroke: Highlight;
+  }
 }
 
 .objective-search-member-row {
