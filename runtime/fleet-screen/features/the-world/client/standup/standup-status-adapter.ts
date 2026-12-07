@@ -22,9 +22,25 @@ import type {
 } from "../../shared/world-types.js";
 import { getWorldT } from "../i18n/index.js";
 
-/** 권한 승인 요청을 담당 사령관 ID로 귀속시킨다(퀘스트 긴급 처리·전술 지도와 동일 기준). */
-export function resolveApprovalCommodoreId(approval: WorldQuestApprovalSummary): string | null {
+/** 권한 승인 요청을 담당 사령관 ID로 귀속시킨다(아침 점호 · 퀘스트 긴급 처리 · 전술 지도 · 탐색 허브 3종 공용). */
+export function resolveApprovalCommodoreId(
+  approval: Pick<WorldQuestApprovalSummary, "proposerId" | "commodoreId" | "targetId">,
+): string | null {
   return approval.proposerId ?? approval.commodoreId ?? approval.targetId ?? null;
+}
+
+/** 승인 대기 요청 목록을 사령관 ID별 건수 맵으로 집계한다. */
+export function countPendingApprovalsByCommodore(
+  approvals?: readonly Pick<WorldQuestApprovalSummary, "proposerId" | "commodoreId" | "targetId">[] | undefined,
+): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>();
+  if (!approvals || approvals.length === 0) return counts;
+  for (const approval of approvals) {
+    const cid = resolveApprovalCommodoreId(approval);
+    if (!cid) continue;
+    counts.set(cid, (counts.get(cid) ?? 0) + 1);
+  }
+  return counts;
 }
 
 function formatStandupApprovalSummary(

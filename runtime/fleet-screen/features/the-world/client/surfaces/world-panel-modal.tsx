@@ -14,10 +14,12 @@ import type {
   WorldActorPanelMode,
   WorldActorSpec,
   WorldDistrictSpec,
+  WorldQuestApprovalSummary,
 } from "../../shared/world-types.js";
 import type { TheWorldClientDeps } from "../deps.js";
 import { playCompanionCall, playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
+import { countPendingApprovalsByCommodore } from "../standup/standup-status-adapter.js";
 import {
   addCompanionActorId,
   closeActorInteraction,
@@ -51,8 +53,8 @@ const STATE_LABEL_KEY: Record<WorldActorSpec["state"], TheWorldMessageKey> = {
   error: "theWorld.state.error",
 };
 
-type DrawerStatusKind = "attention" | "working" | "error" | "idle";
-type JumpFilterKind = "all" | "attention" | "working";
+type DrawerStatusKind = "approval" | "attention" | "working" | "error" | "idle";
+type JumpFilterKind = "all" | "approval" | "attention" | "working";
 
 function resolveDrawerStatusKind(status: ResolvedCommodoreStatus): DrawerStatusKind {
   if (status.kind === "decision") return "attention";
@@ -172,6 +174,7 @@ export interface WorldPanelModalProps {
   readonly inspectedObjectiveId: string | null;
   readonly deps: TheWorldClientDeps;
   readonly districts?: readonly WorldDistrictSpec[] | undefined;
+  readonly pendingApprovals?: readonly WorldQuestApprovalSummary[] | undefined;
   readonly onSwitchActor?: ((actor: WorldActorSpec, mode: WorldActorPanelMode) => void) | undefined;
   readonly onJumpToDistrict?: ((theaterId: string) => void) | undefined;
   readonly onOpenRoutineBoard?: ((commodoreId: string) => void) | undefined;
@@ -191,6 +194,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
   inspectedObjectiveId,
   deps,
   districts,
+  pendingApprovals,
   onSwitchActor,
   onJumpToDistrict,
   onOpenRoutineBoard,
@@ -375,16 +379,28 @@ export const WorldPanelModal = memo(function WorldPanelModal({
     return working;
   }, [actors, commodoreActors, deps, showQuickSwitch]);
 
+  const pendingApprovalCountByCommodoreId = useMemo(
+    () => countPendingApprovalsByCommodore(pendingApprovals),
+    [pendingApprovals],
+  );
+
   const jumpEntries = useMemo(() => {
     if (!showQuickSwitch) return [];
     return commodoreActors.map((item, idx) => {
       const resolved = resolveCommodoreStatusFromActor(item);
-      const kind = resolveDrawerStatusKind(resolved);
-      const isAttention = kind === "attention";
+      const baseKind = resolveDrawerStatusKind(resolved);
+      const approvalCount = item.commodoreId ? (pendingApprovalCountByCommodoreId.get(item.commodoreId) ?? 0) : 0;
+      const hasPendingApproval = approvalCount > 0;
+      const kind: DrawerStatusKind = hasPendingApproval ? "approval" : baseKind;
+      const isAttention = baseKind === "attention";
       const isWorking =
         isCommodoreActivelyWorking({ actor: item })
         || Boolean(item.commodoreId && workingCommodoreIds.has(item.commodoreId));
-      const label = formatCommodoreStatusLabel(resolved, locale);
+      const label = hasPendingApproval
+        ? (approvalCount > 1
+            ? t("theWorld.fastTravel.statusApprovalCount", { count: approvalCount })
+            : t("theWorld.fastTravel.statusApproval"))
+        : formatCommodoreStatusLabel(resolved, locale);
       const districtSummary = formatJumpDistrictSummary(item.theaterLabels);
       const searchText = [
         item.name,
@@ -396,6 +412,8 @@ export const WorldPanelModal = memo(function WorldPanelModal({
         actor: item,
         position: idx + 1,
         statusKind: kind,
+        approvalCount,
+        hasPendingApproval,
         isAttention,
         isWorking,
         statusLabel: label,
@@ -403,25 +421,35 @@ export const WorldPanelModal = memo(function WorldPanelModal({
         searchText,
       };
     });
-  }, [commodoreActors, locale, showQuickSwitch, workingCommodoreIds]);
+  }, [commodoreActors, locale, pendingApprovalCountByCommodoreId, showQuickSwitch, t, workingCommodoreIds]);
 
   const jumpFilterCounts = useMemo(() => {
+    let approval = 0;
     let attention = 0;
     let working = 0;
     for (const entry of jumpEntries) {
+      if (entry.hasPendingApproval) approval += 1;
       if (entry.isAttention) attention += 1;
       if (entry.isWorking) working += 1;
     }
     return {
       all: jumpEntries.length,
+      approval,
       attention,
       working,
     };
   }, [jumpEntries]);
 
+  useEffect(() => {
+    if (jumpFilter === "approval" && jumpFilterCounts.approval === 0) {
+      setJumpFilter("all");
+    }
+  }, [jumpFilter, jumpFilterCounts.approval]);
+
   const filteredJumpEntries = useMemo(() => {
     const q = jumpQuery.trim().toLowerCase();
     return jumpEntries.filter((entry) => {
+      if (jumpFilter === "approval" && !entry.hasPendingApproval) return false;
       if (jumpFilter === "attention" && !entry.isAttention) return false;
       if (jumpFilter === "working" && !entry.isWorking) return false;
       if (q.length > 0 && !entry.searchText.includes(q)) return false;
@@ -488,18 +516,29 @@ export const WorldPanelModal = memo(function WorldPanelModal({
   const hasSavedChatDraft = useSyncExternalStore(subscribeChatDraft, readChatDraft, readChatDraft);
   const hasHiddenChatDraft = !isChatMode && hasSavedChatDraft;
   const commodoreStatus = isCommodore ? resolveCommodoreStatusFromActor(actor) : null;
-  const statusKind: DrawerStatusKind = commodoreStatus
-    ? resolveDrawerStatusKind(commodoreStatus)
-    : actor.state === "error"
-      ? "error"
-      : actor.needsAttention
-        ? "attention"
-        : actor.state === "running"
-          ? "working"
-          : "idle";
-  const statusLabel = commodoreStatus
-    ? formatCommodoreStatusLabel(commodoreStatus, locale)
-    : t(STATE_LABEL_KEY[actor.state]);
+  const activeActorApprovalCount =
+    isCommodore && actor.commodoreId
+      ? (pendingApprovalCountByCommodoreId.get(actor.commodoreId) ?? 0)
+      : 0;
+  const activeActorHasPendingApproval = activeActorApprovalCount > 0;
+  const statusKind: DrawerStatusKind = activeActorHasPendingApproval
+    ? "approval"
+    : commodoreStatus
+      ? resolveDrawerStatusKind(commodoreStatus)
+      : actor.state === "error"
+        ? "error"
+        : actor.needsAttention
+          ? "attention"
+          : actor.state === "running"
+            ? "working"
+            : "idle";
+  const statusLabel = activeActorHasPendingApproval
+    ? (activeActorApprovalCount > 1
+        ? t("theWorld.fastTravel.statusApprovalCount", { count: activeActorApprovalCount })
+        : t("theWorld.fastTravel.statusApproval"))
+    : commodoreStatus
+      ? formatCommodoreStatusLabel(commodoreStatus, locale)
+      : t(STATE_LABEL_KEY[actor.state]);
 
   const tabs = isCommodore ? COMMODORE_TABS : OBJECTIVE_ACTOR_TABS;
   const effectiveObjectiveTab: "live" | "goal" | "crew" = mode === "info" ? "crew" : subObjectiveTab;
@@ -776,15 +815,19 @@ export const WorldPanelModal = memo(function WorldPanelModal({
             >
               {([
                 { id: "all", label: t("theWorld.drawer.jumpFilterAll"), count: jumpFilterCounts.all },
+                ...(jumpFilterCounts.approval > 0
+                  ? [{ id: "approval" as const, label: t("theWorld.drawer.jumpFilterApproval"), count: jumpFilterCounts.approval }]
+                  : []),
                 { id: "attention", label: t("theWorld.drawer.jumpFilterAttention"), count: jumpFilterCounts.attention },
                 { id: "working", label: t("theWorld.drawer.jumpFilterWorking"), count: jumpFilterCounts.working },
               ] as const).map((filterItem) => {
                 const active = jumpFilter === filterItem.id;
+                const isApproval = filterItem.id === "approval";
                 return (
                   <button
                     key={filterItem.id}
                     type="button"
-                    className={`the-world-drawer-jump-filter-btn is-${filterItem.id}${active ? " is-active" : ""}`}
+                    className={`the-world-drawer-jump-filter-btn is-${filterItem.id}${isApproval ? " has-approval" : ""}${active ? " is-active" : ""}`}
                     data-testid={`world-drawer-jump-filter-${filterItem.id}`}
                     aria-pressed={active}
                     onClick={() => {
@@ -793,6 +836,9 @@ export const WorldPanelModal = memo(function WorldPanelModal({
                       jumpSearchInputRef.current?.focus();
                     }}
                   >
+                    {isApproval ? (
+                      <span className="the-world-approval-dot" aria-hidden="true" />
+                    ) : null}
                     <span>{filterItem.label}</span>
                     <span className="the-world-drawer-jump-filter-count">{filterItem.count}</span>
                   </button>
@@ -820,10 +866,11 @@ export const WorldPanelModal = memo(function WorldPanelModal({
                       type="button"
                       role="option"
                       aria-selected={isCurrent}
-                      className={`the-world-drawer-jump-item${isCurrent ? " is-current" : ""}${isHighlighted ? " is-highlighted" : ""}${entry.statusKind === "attention" ? " is-attention" : ""}`}
+                      className={`the-world-drawer-jump-item${isCurrent ? " is-current" : ""}${isHighlighted ? " is-highlighted" : ""}${entry.statusKind === "approval" ? " is-approval" : entry.statusKind === "attention" ? " is-attention" : ""}`}
                       data-testid={`world-drawer-jump-item-${entry.actor.commodoreId ?? entry.actor.id}`}
                       data-commodore-name={entry.actor.name}
                       data-status-kind={entry.statusKind}
+                      data-pending-approval={entry.hasPendingApproval ? String(entry.approvalCount) : undefined}
                       onMouseEnter={() => setJumpActiveIndex(idx)}
                       onClick={() => handleSelectJumpCommodore(entry.actor)}
                     >

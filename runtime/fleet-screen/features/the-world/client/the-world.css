@@ -11788,6 +11788,9 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-fast-travel-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   flex-shrink: 0;
   padding: 1px 6px;
   border-radius: var(--radius-pill);
@@ -24369,4 +24372,139 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-root .the-world-gazette-highlight-chip.is-deliverable-followup {
   border-color: color-mix(in oklch, var(--mongle-amber) 44%, var(--world-read-border));
+}
+
+/* ============================================================================
+ * U1·U3. 탐색 허브 3종 승인 대기 표식·필터 동기화 & 기억 서고 직통 배지
+ * ============================================================================ */
+
+.the-world-approval-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--danger-fill);
+  flex-shrink: 0;
+}
+
+/* [G] 빠른 이동 — 조건부 '승인 대기 N' 칩 & 행 표식 */
+.the-world-root .the-world-fast-travel-filter-btn.is-approval.has-approval {
+  border-color: color-mix(in oklch, var(--danger-fill) 52%, var(--world-read-border-subtle));
+}
+
+.the-world-root .the-world-fast-travel-filter-btn.is-approval.has-approval .the-world-fast-travel-filter-count {
+  color: color-mix(in oklch, var(--danger-fill) 32%, var(--text-on-coral));
+}
+
+.the-world-root .the-world-fast-travel-filter-btn.is-approval.is-active {
+  border-color: color-mix(in oklch, var(--danger-fill) 78%, transparent);
+  background: color-mix(in oklch, var(--danger-fill) 22%, var(--world-read-card));
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-fast-travel-filter-btn.is-approval.has-approval .the-world-fast-travel-filter-count {
+  color: var(--danger-fill);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-fast-travel-filter-btn.is-approval.is-active {
+  border-color: var(--danger-fill);
+  background: color-mix(in oklch, var(--danger-fill) 14%, var(--world-read-card));
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-fast-travel-status.is-approval {
+  background: color-mix(in oklch, var(--danger-fill) 20%, var(--world-read-card));
+  border-color: color-mix(in oklch, var(--danger-fill) 52%, var(--world-read-border-subtle));
+  color: var(--world-ink-crimson);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-fast-travel-status.is-approval {
+  background: color-mix(in oklch, var(--danger-fill) 12%, var(--world-read-card));
+  border-color: color-mix(in oklch, var(--danger-fill) 58%, transparent);
+  color: var(--world-ink-crimson);
+}
+
+/* 상황실 사령관별 — 조건부 '승인 대기 (N)' 칩 & 행 강조 */
+.the-world-root .the-world-wr-sort-btn.is-approval.has-approval {
+  color: var(--world-hud-ink-strong);
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--danger-fill) 52%, transparent);
+}
+
+.the-world-root .the-world-wr-sort-btn.is-approval.is-active {
+  background: color-mix(in oklch, var(--danger-fill) 22%, var(--world-read-card));
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--danger-fill) 78%, transparent);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-wr-sort-btn.is-approval.has-approval {
+  color: var(--world-ink-crimson);
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--danger-fill) 58%, transparent);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-wr-sort-btn.is-approval.is-active {
+  background: color-mix(in oklch, var(--danger-fill) 14%, var(--world-read-card));
+  box-shadow: inset 0 0 0 1px var(--danger-fill);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-wr-rank-row.is-approval {
+  border-color: color-mix(in oklch, var(--danger-fill) 36%, var(--world-read-border-subtle));
+}
+
+/* 드로어 1/18 점프 피커 — 조건부 '승인 대기 N' 칩 & 행/헤더 상태 필 */
+.the-world-root .the-world-drawer-jump-filter-btn.is-approval.has-approval {
+  border-color: color-mix(in oklch, var(--danger-fill) 52%, var(--world-read-border-subtle));
+}
+
+.the-world-root .the-world-drawer-jump-filter-btn.is-approval.has-approval .the-world-drawer-jump-filter-count {
+  color: color-mix(in oklch, var(--danger-fill) 32%, var(--text-on-coral));
+  opacity: 1;
+}
+
+.the-world-root .the-world-drawer-jump-filter-btn.is-approval.is-active {
+  background: color-mix(in oklch, var(--danger-fill) 22%, var(--world-read-card));
+  border-color: color-mix(in oklch, var(--danger-fill) 78%, transparent);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-drawer-jump-filter-btn.is-approval.has-approval .the-world-drawer-jump-filter-count {
+  color: var(--danger-fill);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-drawer-jump-filter-btn.is-approval.is-active {
+  background: color-mix(in oklch, var(--danger-fill) 14%, var(--world-read-card));
+  border-color: var(--danger-fill);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-rpg-status.is-approval {
+  background: color-mix(in oklch, var(--danger-fill) 18%, var(--world-read-card));
+  border-color: color-mix(in oklch, var(--danger-fill) 54%, var(--world-read-border-subtle));
+  color: var(--world-ink-crimson);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-rpg-status.is-approval {
+  background: color-mix(in oklch, var(--danger-fill) 12%, var(--world-read-card));
+  border-color: color-mix(in oklch, var(--danger-fill) 58%, transparent);
+  color: var(--world-ink-crimson);
+}
+
+.the-world-root .the-world-rpg-status.is-approval .the-world-rpg-status-dot {
+  background: var(--danger-fill);
+}
+
+/* [G] 광장 랜드마크 누적 기억 건수 배지 */
+.the-world-root .the-world-fast-travel-landmark-count {
+  flex-shrink: 0;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--world-read-chip);
+  color: var(--world-ink-teal);
+  font-family: var(--font-code);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+  text-align: center;
 }

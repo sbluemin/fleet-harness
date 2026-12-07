@@ -14,6 +14,7 @@ import {
 } from "../../shared/world-types.js";
 import { BROOK_SPAN_HALF_X, brookProfile } from "../engine/brook-geometry.js";
 import { getWorldT } from "../i18n/index.js";
+import { countPendingApprovalsByCommodore } from "../standup/standup-status-adapter.js";
 import type { WorldMinimapMode, WorldOperationFlag } from "../world-store.js";
 import { WorldIcon } from "./world-icons.js";
 
@@ -47,10 +48,6 @@ type TacticalStatusFilter = "all" | "approval" | "attention" | "working";
 
 /** 승인 대기 시맨틱 배지·범례 공용 방패 실루엣 경로 (확인 필요 원형 `!` 배지와 형태·토큰 모두 분리). */
 const APPROVAL_SHIELD_PATH = "M0 -6.4 L5.5 -3.7 L5.0 1.8 C4.5 4.4 2.3 5.9 0 6.8 C-2.3 5.9 -4.5 4.4 -5.0 1.8 L-5.5 -3.7 Z";
-
-function resolveApprovalCommodoreId(approval: WorldQuestApprovalSummary): string | null {
-  return approval.proposerId ?? approval.commodoreId ?? approval.targetId ?? null;
-}
 
 interface SharedTheaterOption {
   readonly theaterId: string;
@@ -448,15 +445,10 @@ export const WorldMinimap = memo(
       return map;
     }, [actors]);
 
-    const pendingApprovalCountByCommodoreId = useMemo(() => {
-      const counts = new Map<string, number>();
-      for (const approval of pendingApprovals) {
-        const cid = resolveApprovalCommodoreId(approval);
-        if (!cid) continue;
-        counts.set(cid, (counts.get(cid) ?? 0) + 1);
-      }
-      return counts;
-    }, [pendingApprovals]);
+    const pendingApprovalCountByCommodoreId = useMemo(
+      () => countPendingApprovalsByCommodore(pendingApprovals),
+      [pendingApprovals],
+    );
 
     const mappedVillages = useMemo(() => {
       return villages.map((v) => {

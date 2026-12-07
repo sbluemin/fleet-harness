@@ -25,6 +25,7 @@ import type {
 } from "../../shared/world-types.js";
 import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
+import { countPendingApprovalsByCommodore } from "../standup/standup-status-adapter.js";
 import type { TheWorldClientDeps } from "../deps.js";
 import { usePinnedDestinations } from "../world-store.js";
 import { WorldIcon } from "./world-icons.js";
@@ -58,7 +59,7 @@ type WarRoomSortMode = "tier" | "activity";
 type WarRoomTopTab = WorldWarRoomTab;
 type WarRoomViewMode = "villages" | "districts";
 type WarRoomDistrictScope = "all" | "shared" | "dirty";
-type WarRoomCommodoreFilter = "all" | "attention" | "working";
+type WarRoomCommodoreFilter = "all" | "approval" | "attention" | "working";
 
 interface RankedVillage {
   readonly village: WorldVillageSpec;
@@ -92,7 +93,9 @@ const BROADCAST_PRESETS: readonly {
 function computeVillageStatusPriority(
   village: WorldVillageSpec,
   actor: WorldActorSpec | undefined,
+  hasPendingApproval: boolean,
 ): number {
+  if (hasPendingApproval) return COMMODORE_STATUS_PRIORITY.decision + 1;
   if (actor) return resolveCommodoreStatusFromActor(actor).priority;
   if (village.needsAttention || village.openAsksCount > 0) return COMMODORE_STATUS_PRIORITY.decision;
   if (village.workStep) return COMMODORE_STATUS_PRIORITY.running;
@@ -235,6 +238,11 @@ export const WorldWarRoom = memo(function WorldWarRoom({
     return map;
   }, [snapshot.actors]);
 
+  const pendingApprovalCountByCommodoreId = useMemo(
+    () => countPendingApprovalsByCommodore(questData?.pendingApprovals),
+    [questData?.pendingApprovals],
+  );
+
   const {
     rankedVillages,
     theaterSummary,
@@ -253,7 +261,11 @@ export const WorldWarRoom = memo(function WorldWarRoom({
         village,
         activityRank,
         totalEntries: villageEntries,
-        statusPriority: computeVillageStatusPriority(village, actorByCommodoreId.get(village.commodoreId)),
+        statusPriority: computeVillageStatusPriority(
+          village,
+          actorByCommodoreId.get(village.commodoreId),
+          (pendingApprovalCountByCommodoreId.get(village.commodoreId) ?? 0) > 0,
+        ),
       };
     });
     ranked.sort((a, b) =>
@@ -266,7 +278,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
       theaterSummary: summary,
       topActivityLevel: maxActivityLevel,
     };
-  }, [actorByCommodoreId, questData, snapshot.villages, sortMode]);
+  }, [actorByCommodoreId, pendingApprovalCountByCommodoreId, questData, snapshot.villages, sortMode]);
 
   const allCommodoreIds = useMemo(
     () => rankedVillages.map((item) => item.village.commodoreId),
@@ -341,6 +353,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
     filteredRankedVillages,
     commodoreFilterCounts,
   } = useMemo(() => {
+    let approvalCount = 0;
     let attentionCount = 0;
     let workingCount = 0;
     const rows: { readonly entry: RankedVillage; readonly rankIndex: number }[] = [];
@@ -349,6 +362,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
       const { village } = entry;
       const actor = actorByCommodoreId.get(village.commodoreId);
       const resolved = actor ? resolveCommodoreStatusFromActor(actor) : null;
+      const hasPendingApproval = (pendingApprovalCountByCommodoreId.get(village.commodoreId) ?? 0) > 0;
       const isAttention =
         village.needsAttention
         || village.openAsksCount > 0
@@ -357,8 +371,10 @@ export const WorldWarRoom = memo(function WorldWarRoom({
         Boolean(village.workStep)
         || village.districts.some((d) => Boolean(d.activeWorkStep))
         || Boolean(resolved?.isRunning || resolved?.isQueued);
+      if (hasPendingApproval) approvalCount += 1;
       if (isAttention) attentionCount += 1;
       if (isWorking) workingCount += 1;
+      if (commodoreStatusFilter === "approval" && !hasPendingApproval) continue;
       if (commodoreStatusFilter === "attention" && !isAttention) continue;
       if (commodoreStatusFilter === "working" && !isWorking) continue;
       if (normalizedCommodoreQuery) {
@@ -372,11 +388,18 @@ export const WorldWarRoom = memo(function WorldWarRoom({
       filteredRankedVillages: rows,
       commodoreFilterCounts: {
         all: rankedVillages.length,
+        approval: approvalCount,
         attention: attentionCount,
         working: workingCount,
       },
     };
-  }, [actorByCommodoreId, commodoreStatusFilter, normalizedCommodoreQuery, rankedVillages]);
+  }, [actorByCommodoreId, commodoreStatusFilter, normalizedCommodoreQuery, pendingApprovalCountByCommodoreId, rankedVillages]);
+
+  useEffect(() => {
+    if (commodoreStatusFilter === "approval" && commodoreFilterCounts.approval === 0) {
+      setCommodoreStatusFilter("all");
+    }
+  }, [commodoreFilterCounts.approval, commodoreStatusFilter]);
 
   const normalizedSharedQuery = sharedTargetQuery.trim().toLowerCase();
   const filteredSharedTargets = useMemo(() => {
@@ -831,6 +854,21 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                   >
                     {t("theWorld.warRoom.commodoreFilterAll", { count: commodoreFilterCounts.all })}
                   </button>
+                  {commodoreFilterCounts.approval > 0 ? (
+                    <button
+                      type="button"
+                      data-testid="world-war-room-commodore-filter-approval"
+                      className={`the-world-wr-sort-btn is-approval has-approval${commodoreStatusFilter === "approval" ? " is-active" : ""}`}
+                      aria-pressed={commodoreStatusFilter === "approval"}
+                      onClick={() => {
+                        playDistrictHover();
+                        setCommodoreStatusFilter("approval");
+                      }}
+                    >
+                      <span className="the-world-approval-dot" aria-hidden="true" />
+                      <span>{t("theWorld.warRoom.commodoreFilterApproval", { count: commodoreFilterCounts.approval })}</span>
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     data-testid="world-war-room-commodore-filter-attention"
@@ -1124,31 +1162,39 @@ export const WorldWarRoom = memo(function WorldWarRoom({
               >
                 {filteredRankedVillages.map(({ entry: { village, activityRank, totalEntries: vEntries }, rankIndex: idx }) => {
                   const actor = actorByCommodoreId.get(village.commodoreId) ?? null;
+                  const pendingApprovalCount = pendingApprovalCountByCommodoreId.get(village.commodoreId) ?? 0;
+                  const hasPendingApproval = pendingApprovalCount > 0;
                   const resolvedStatus = actor ? resolveCommodoreStatusFromActor(actor) : null;
-                  const statusKind = resolvedStatus
-                    ? (resolvedStatus.kind === "decision"
+                  const statusKind = hasPendingApproval
+                    ? "approval"
+                    : resolvedStatus
+                      ? (resolvedStatus.kind === "decision"
+                          ? "attention"
+                          : resolvedStatus.kind === "running" || resolvedStatus.kind === "queued"
+                            ? "working"
+                            : resolvedStatus.kind === "error"
+                              ? "error"
+                              : "idle")
+                      : village.needsAttention || village.openAsksCount > 0
                         ? "attention"
-                        : resolvedStatus.kind === "running" || resolvedStatus.kind === "queued"
+                        : village.workStep
                           ? "working"
-                          : resolvedStatus.kind === "error"
+                          : village.hasError
                             ? "error"
-                            : "idle")
-                    : village.needsAttention || village.openAsksCount > 0
-                      ? "attention"
-                      : village.workStep
-                        ? "working"
-                        : village.hasError
-                          ? "error"
-                          : "idle";
-                  const statusLabel = resolvedStatus
-                    ? formatCommodoreStatusLabel(resolvedStatus, locale)
-                    : statusKind === "attention"
-                      ? t("theWorld.fastTravel.statusAttention")
-                      : statusKind === "working"
-                        ? t("theWorld.fastTravel.statusWorking")
-                        : statusKind === "error"
-                          ? t("theWorld.fastTravel.statusError")
-                          : t("theWorld.fastTravel.statusIdle");
+                            : "idle";
+                  const statusLabel = hasPendingApproval
+                    ? (pendingApprovalCount > 1
+                        ? t("theWorld.fastTravel.statusApprovalCount", { count: pendingApprovalCount })
+                        : t("theWorld.fastTravel.statusApproval"))
+                    : resolvedStatus
+                      ? formatCommodoreStatusLabel(resolvedStatus, locale)
+                      : statusKind === "attention"
+                        ? t("theWorld.fastTravel.statusAttention")
+                        : statusKind === "working"
+                          ? t("theWorld.fastTravel.statusWorking")
+                          : statusKind === "error"
+                            ? t("theWorld.fastTravel.statusError")
+                            : t("theWorld.fastTravel.statusIdle");
                   const sharedDistrictCount = theaterSummary.sharedDistrictsByCommodore.get(village.commodoreId) ?? 0;
                   const totalOpenObjectives = activityRank.activeCount + activityRank.reviewCount;
                   const metaParts = [
@@ -1187,8 +1233,10 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                   return (
                     <div
                       key={village.id}
-                      className="the-world-wr-rank-row"
+                      className={`the-world-wr-rank-row${hasPendingApproval ? " is-approval" : ""}`}
                       data-tone={village.tone}
+                      data-commodore-id={village.commodoreId}
+                      data-pending-approval={hasPendingApproval ? String(pendingApprovalCount) : undefined}
                     >
                       <button
                         type="button"
@@ -1235,8 +1283,14 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                             {metaParts.join(" · ")}
                           </span>
                         </div>
-                        <span className={`the-world-fast-travel-status is-${statusKind}`}>
-                          {statusLabel}
+                        <span
+                          className={`the-world-fast-travel-status is-${statusKind}`}
+                          data-status-kind={statusKind}
+                        >
+                          {hasPendingApproval ? (
+                            <span className="the-world-approval-dot" aria-hidden="true" />
+                          ) : null}
+                          <span>{statusLabel}</span>
                         </span>
                         <span className="the-world-wr-rank-badges">
                           <span

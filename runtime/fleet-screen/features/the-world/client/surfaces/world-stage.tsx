@@ -21,6 +21,7 @@ import {
   type WorldActorSpec,
   type WorldAdmiralHat,
   type WorldAdmiralStyle,
+  type WorldCommodoreMemoryState,
   type WorldDevelopmentTier,
   type WorldDistrictSpec,
   type WorldPlayerEmote,
@@ -216,6 +217,11 @@ import { WorldSkyCommand, type WorldSkyHoverTarget } from "./world-sky-command.j
 import { WorldStampBook, type WorldStampBookTab } from "./world-stamp-book.js";
 import { WorldStandupOverlay } from "./world-standup-overlay.js";
 import { WorldWarRoom } from "./world-war-room.js";
+
+const EMPTY_WORLD_MEMORIES: Readonly<Record<string, WorldCommodoreMemoryState>> = {};
+function useEmptyWorldMemories(): Readonly<Record<string, WorldCommodoreMemoryState>> {
+  return EMPTY_WORLD_MEMORIES;
+}
 
 const TOAST_DURATION_MS = 2_800;
 const CELEBRATION_TOAST_DURATION_MS = 3_800;
@@ -912,6 +918,17 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const handleOpenTrophyHallFromHud = useCallback(() => {
     handleOpenTrophyHall(null, null);
   }, [handleOpenTrophyHall]);
+
+  const handleOpenMemoryArchiveFromHud = useCallback(() => {
+    setPondViewOpen(false);
+    setControlsGuideOpen(false);
+    setApprovalDrawerOpen(false);
+    setRoutineBoardOpen(false);
+    setRoutineBoardCommodoreId(null);
+    playDistrictSelect();
+    setWarRoomInitialTab("memory");
+    openWarRoom();
+  }, []);
 
   const handleOpenTrophyStatue = useCallback((village?: WorldVillageSpec | null) => {
     const target = village
@@ -2587,6 +2604,33 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   );
   const attentionItemsCount = decisionSummary.attentionCount;
   const attentionCommodoreIds = decisionSummary.attentionCommodoreIds;
+
+  const memoryCommodoreIds = useMemo(() => {
+    const ids: string[] = [];
+    const seen = new Set<string>();
+    for (const v of snapshot.villages) {
+      if (v.commodoreId && !seen.has(v.commodoreId)) {
+        seen.add(v.commodoreId);
+        ids.push(v.commodoreId);
+      }
+    }
+    for (const a of snapshot.actors) {
+      if (a.role === "commodore" && a.commodoreId && !seen.has(a.commodoreId)) {
+        seen.add(a.commodoreId);
+        ids.push(a.commodoreId);
+      }
+    }
+    return ids;
+  }, [snapshot.actors, snapshot.villages]);
+  const useWorldMemories = deps.useAllCommodoreMemories ?? useEmptyWorldMemories;
+  const worldMemoryByCommodore = useWorldMemories(memoryCommodoreIds, { enabled: true });
+  const memoryTotalCount = useMemo(() => {
+    let total = 0;
+    for (const id of memoryCommodoreIds) {
+      total += worldMemoryByCommodore[id]?.entries.length ?? 0;
+    }
+    return total;
+  }, [memoryCommodoreIds, worldMemoryByCommodore]);
 
   useEffect(() => {
     if (questBoardData.pendingApprovalsCount === 0 && (approvalCardManualCollapsed || approvalCardAutoCollapsed)) {
@@ -5975,6 +6019,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             attentionItemsCount={attentionItemsCount}
             standupAgendaCount={standupAgendaEntries.length}
             attentionCommodoreIds={attentionCommodoreIds}
+            pendingApprovals={questBoardData.pendingApprovals}
             pendingApprovalsCount={decisionSummary.approvalsCount}
             approvalCardCollapsed={approvalCardCollapsed}
             activeQuestCount={activeQuestCount}
@@ -6005,6 +6050,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             trophyCompletedCount={questBoardData.trophyHall?.totalCompletedCount ?? questBoardData.completedMissions.length}
             onOpenRoutineBoard={handleOpenRoutineBoardFromHud}
             routineBoardOpen={routineBoardOpen}
+            onOpenMemoryArchive={handleOpenMemoryArchiveFromHud}
+            memoryArchiveOpen={store.warRoomOpen && warRoomInitialTab === "memory"}
+            memoryTotalCount={memoryTotalCount}
             onOpenGazette={handleOpenGazette}
             onOpenMailbox={handleOpenMailbox}
             onRingParadeBell={handleRingParadeBell}
@@ -6414,6 +6462,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               inspectedObjectiveId={store.inspectedObjectiveId}
               deps={deps}
               districts={selectedActorDistricts}
+              pendingApprovals={questBoardData.pendingApprovals}
               onSwitchActor={handleSwitchPanelActor}
               onJumpToDistrict={handleJumpToPanelDistrict}
               onOpenRoutineBoard={handleOpenRoutineBoard}
