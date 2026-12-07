@@ -360,6 +360,11 @@ export function createWorldCampaignStore(options: WorldCampaignStoreOptions) {
       throw new WorldCampaignStoreError(409, "campaign_limit_reached");
     }
 
+    const existingSlotsById = new Map<string, WorldCampaignSlot>();
+    for (const prev of existing?.slots ?? []) {
+      existingSlotsById.set(prev.slotId, prev);
+    }
+    const seenDispatchedSlotIds = new Set<string>();
     const slots: WorldCampaignSlot[] = [];
     for (const rawSlot of input.slots) {
       const commodoreId = cleanSingleLine(rawSlot.commodoreId, 128);
@@ -371,8 +376,22 @@ export function createWorldCampaignStore(options: WorldCampaignStoreOptions) {
       if (!role || !objectiveTitle) {
         throw new WorldCampaignStoreError(400, "invalid_slot_content");
       }
+      const slotId = cleanSingleLine(rawSlot.slotId, 128) || randomUUID();
+      const prevSlot = existingSlotsById.get(slotId);
+      if (prevSlot?.objectiveId) {
+        if (seenDispatchedSlotIds.has(slotId)) {
+          throw new WorldCampaignStoreError(409, "dispatched_slot_locked");
+        }
+        seenDispatchedSlotIds.add(slotId);
+        // 부분 발주 복구 중 이미 생성된 목표 슬롯은 링크 유실·중복 발주를 막기 위해 기존 할당과 objectiveId를 보존한다.
+        slots.push({
+          ...prevSlot,
+          stage: clampStage(rawSlot.stage, executionMode),
+        });
+        continue;
+      }
       slots.push({
-        slotId: cleanSingleLine(rawSlot.slotId, 128) || randomUUID(),
+        slotId,
         commodoreId,
         theaterId,
         theaterLabel,
@@ -383,6 +402,11 @@ export function createWorldCampaignStore(options: WorldCampaignStoreOptions) {
         objectiveId: null,
         dispatchedAt: null,
       });
+    }
+    for (const prev of existing?.slots ?? []) {
+      if (prev.objectiveId && !seenDispatchedSlotIds.has(prev.slotId)) {
+        throw new WorldCampaignStoreError(409, "dispatched_slot_locked");
+      }
     }
 
     const now = Date.now();
