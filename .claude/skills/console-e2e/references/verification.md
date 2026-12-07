@@ -41,6 +41,8 @@ A reported count, visibility verdict, entered value, or seeded state is only as 
 
 Before real pointer input, especially near rails, captions, floating panels, or overlays, establish that the intended control receives the planned coordinate:
 
+If more than one control matches by name, use a fresh snapshot to narrow the candidates to the intended screen region (such as a panel, row, or dialog). If that still does not identify exactly one control, stop before sending input rather than taking the first match. Once the target is clear, use the checks below and [measure the expected effect of that control](#measure-from-the-source). If the effect differs from what you expected, observe the target and state again before retrying.
+
 1. Confirm the actual viewport and scroll position, visible overlays, and settled layout with a fresh snapshot and screenshot when spatial evidence matters. Use [Fresh-window chrome preflight](#fresh-window-chrome-preflight) when applicable. Do not reuse coordinates after scrolling, resizing, rerendering, or a transition.
 2. Resolve the current target and inspect its center with `elementFromPoint` in the same document and viewport coordinate system as `getBoundingClientRect`. For example, with `target` set to the intended control:
 
