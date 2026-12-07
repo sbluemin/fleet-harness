@@ -51,13 +51,15 @@ export function browserSpaceTabLimit(spaceId: string): number {
 }
 
 /**
- * 페이지가 띄워 답을 기다리는 alert·confirm. 크롬은 페이지 위에 그리고, 답은 Console 의 REST 로 보낸다. `id` 는 대화상자마다
- * 새로 붙는다 — 답은 이 id 를 함께 보내고, 이미 닫힌 대화상자에 대한 늦은 답이 다음 대화상자에 적용되지 않게 한다.
+ * 페이지가 띄워 답을 기다리는 alert·confirm·prompt. 크롬은 페이지 위에 그리고, 답은 Console 의 REST 로 보낸다. `id` 는
+ * 대화상자마다 새로 붙는다 — 답은 이 id 를 함께 보내고, 이미 닫힌 대화상자에 대한 늦은 답이 다음 대화상자에 적용되지 않게 한다.
  */
 export interface DesktopBrowserPageDialog {
   readonly id: string;
-  readonly type: "alert" | "confirm";
+  readonly type: "alert" | "confirm" | "prompt";
   readonly message: string;
+  /** `type === "prompt"` 일 때 페이지가 넘긴 기본 입력값. */
+  readonly defaultPrompt?: string;
   /**
    * 대화상자를 띄운 프레임의 출처 — 끼워 넣은 다른 출처의 페이지가 탭의 이름으로 말하지 못하게 크롬이 이 출처를 보인다.
    * 주소 전체가 아니라 출처만 실어 길이로 잘려 나가는 일이 없다. 불투명 출처(sandbox·data:)는 `"null"` 이다.
@@ -299,7 +301,7 @@ export function isDesktopBrowserChrome(value: unknown): value is DesktopBrowserC
       && (space.activeOperators === undefined || (Array.isArray(space.activeOperators) && space.activeOperators.length <= 32 && space.activeOperators.every(isDesktopBrowserSpaceOperator))))
     && value.tabs.every((tab) => isRecord(tab) && isSafeId(tab.id) && isSafeId(tab.spaceId) && isShortText(tab.url, 4096) && isShortText(tab.title, 1024) && isFaviconUrl(tab.favicon)
       && typeof tab.loading === "boolean" && typeof tab.canGoBack === "boolean" && typeof tab.canGoForward === "boolean"
-      && (tab.dialog === undefined || (isRecord(tab.dialog) && isSafeId(tab.dialog.id) && (tab.dialog.type === "alert" || tab.dialog.type === "confirm") && isShortText(tab.dialog.message, 2000) && (tab.dialog.origin === undefined || isShortText(tab.dialog.origin, 512))))
+      && (tab.dialog === undefined || (isRecord(tab.dialog) && isSafeId(tab.dialog.id) && (tab.dialog.type === "alert" || tab.dialog.type === "confirm" || tab.dialog.type === "prompt") && isShortText(tab.dialog.message, 2000) && (tab.dialog.defaultPrompt === undefined || isShortText(tab.dialog.defaultPrompt, 2000)) && (tab.dialog.origin === undefined || isShortText(tab.dialog.origin, 512))))
       && (tab.viewport === undefined || isDesktopBrowserTabViewport(tab.viewport))
       && (tab.activeActor === undefined || isShortText(tab.activeActor, 256))
       && (tab.activeParticipantId === undefined || isSafeId(tab.activeParticipantId))

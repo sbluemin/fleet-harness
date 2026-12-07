@@ -21,15 +21,7 @@ import { hostOf, isAgentLocked } from "../model.js";
 import { DialogSheet } from "./DialogSheet.js";
 import type { ViewportRect } from "./geometry.js";
 
-export type PageDialogView =
-  | DesktopBrowserPageDialog
-  | {
-      readonly id: string;
-      readonly type: "prompt";
-      readonly message: string;
-      readonly defaultPrompt?: string;
-      readonly origin?: string;
-    };
+export type PageDialogView = DesktopBrowserPageDialog;
 
 export interface PageDialogCardProps {
   readonly state: ChromeSnapshot;

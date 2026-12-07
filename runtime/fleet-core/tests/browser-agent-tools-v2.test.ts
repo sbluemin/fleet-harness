@@ -1,9 +1,13 @@
-import { describe, expect, it } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import { createBrowserToolSpecs } from "../features/browser/host/tools.js";
 import { BrowserPolicyError, BrowserService } from "../features/browser/host/service.js";
 import type { CdpEvent, CdpListener } from "../features/browser/host/cdp.js";
-import type { DesktopEngine } from "../features/browser/host/desktop-engine.js";
+import { DesktopEngine } from "../features/browser/host/desktop-engine.js";
 import { finalizeAmbiguousCandidates, filterAccessibilityLines } from "../features/browser/host/semantic.js";
+import { resolveBrowserAllowedUploadRoots } from "../core/host/bootstrap/server.js";
 
 const OBJECTIVE = "global";
 
@@ -23,6 +27,10 @@ function makeBaseService(overrides: Record<string, unknown> = {}) {
     tabDialog: () => null,
     pageDialogNotice: () => "dialog open",
     interruptSerial: () => 0,
+    elementState: async () => ({
+      tag: "button", type: null, editable: false, connected: true, visible: true, enabled: true, checked: null,
+      value: null, text: "", attributes: {},
+    }),
     ...overrides,
   };
 }
@@ -691,6 +699,613 @@ describe("browser agent tools v3 (A1~A3, F1, fixes #1/#2/#5, C3 host)", () => {
       await callB;
     } finally {
       await service.dispose();
+    }
+  });
+});
+
+describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
+  it("A1: wait_for network_url_contains/network_idle_ms, collectSideEffects 500ms + pendingRequests, errors_only, and responseBody race retry", async () => {
+    let bodyAttempts = 0;
+    const desktop = createV3StubDesktop((method, params) => {
+      if (method === "Network.getResponseBody" && params.requestId === "req-race") {
+        bodyAttempts += 1;
+        if (bodyAttempts < 2) throw new Error("Network.getResponseBody: No data found for resource with given identifier");
+        return { body: JSON.stringify({ error: "slow_500_recovered" }), base64Encoded: false };
+      }
+      return undefined;
+    });
+    const service = new BrowserService({
+      enabled: () => true,
+      availability: () => ({ available: true, reason: null, host: "manager" }),
+      log: () => {},
+      desktop: desktop as unknown as DesktopEngine,
+      defaultProfile: { read: () => null, write: () => {} },
+    });
+    const specs = createBrowserToolSpecs({ service, screenshots: {} as never });
+    const waitFor = specs.find((s) => s.id === "wait_for")!;
+    const readNet = specs.find((s) => s.id === "read_network_requests")!;
+    const caller = { participantId: "p1", spaceId: "commodore:c1", ownerId: "op-1" };
+    const ctx = { sessionLabel: OBJECTIVE, participantId: "p1", spaceId: "commodore:c1", ownerId: "op-1", signal: new AbortController().signal } as never;
+    try {
+      const tab = await service.createTab(OBJECTIVE, null, "agent", { caller });
+      const viewId = service.viewIdOfTab(OBJECTIVE, tab.id)!;
+
+      // 0B clean sideEffects when nothing is pending
+      const cleanBaseline = service.captureSideEffectBaseline(OBJECTIVE, caller.spaceId, tab.id);
+      expect(await service.collectSideEffects(OBJECTIVE, caller.spaceId, tab.id, cleanBaseline)).toBeUndefined();
+
+      // Slow 260ms 500 request caught by 500ms settle window
+      const failBaseline = service.captureSideEffectBaseline(OBJECTIVE, caller.spaceId, tab.id);
+      desktop.emit({ method: "Network.requestWillBeSent", params: { requestId: "req-slow-500", loaderId: "l1", type: "Fetch", request: { method: "POST", url: "http://127.0.0.1/api/slow-fail" } }, sessionId: viewId });
+      setTimeout(() => {
+        desktop.emit({ method: "Network.responseReceived", params: { requestId: "req-slow-500", response: { status: 500, mimeType: "application/json" } }, sessionId: viewId });
+        desktop.emit({ method: "Network.loadingFinished", params: { requestId: "req-slow-500", encodedDataLength: 32 }, sessionId: viewId });
+      }, 220);
+      const caught = await service.collectSideEffects(OBJECTIVE, caller.spaceId, tab.id, failBaseline);
+      expect(caught?.failedRequests?.[0]?.requestId).toBe("req-slow-500");
+      expect(caught?.failedRequests?.[0]?.status).toBe(500);
+
+      // Pending request exceeding 500ms cap is surfaced in pendingRequests
+      const pendBaseline = service.captureSideEffectBaseline(OBJECTIVE, caller.spaceId, tab.id);
+      desktop.emit({ method: "Network.requestWillBeSent", params: { requestId: "req-very-slow", loaderId: "l1", type: "XHR", request: { method: "POST", url: "http://127.0.0.1/api/still-running" } }, sessionId: viewId });
+      const pendingEffects = await service.collectSideEffects(OBJECTIVE, caller.spaceId, tab.id, pendBaseline);
+      expect(pendingEffects?.pendingRequests).toEqual([{ method: "POST", path: "/api/still-running", requestId: "req-very-slow" }]);
+
+      // wait_for(network_url_contains) catches in-flight request when it completes
+      setTimeout(() => {
+        desktop.emit({ method: "Network.responseReceived", params: { requestId: "req-very-slow", response: { status: 200, mimeType: "application/json" } }, sessionId: viewId });
+        desktop.emit({ method: "Network.loadingFinished", params: { requestId: "req-very-slow", encodedDataLength: 16 }, sessionId: viewId });
+      }, 40);
+      const waitRes = parseJson(await waitFor.execute({
+        condition: { network_url_contains: "/api/still-running", status_min: 200, status_max: 299 },
+        timeout_ms: 1000,
+      }, ctx) as { content: { type: string; text: string }[] });
+      expect(waitRes.matched).toBe(true);
+      expect((waitRes.request as Record<string, unknown>).requestId).toBe("req-very-slow");
+
+      // wait_for(network_idle_ms) resolves once all requests are finished
+      const idleRes = parseJson(await waitFor.execute({ condition: { network_idle_ms: 40 }, timeout_ms: 1000 }, ctx) as { content: { type: string; text: string }[] });
+      expect(idleRes.matched).toBe(true);
+      expect(idleRes.pendingCount).toBe(0);
+
+      // read_network_requests(errors_only: true) excludes 200 and keeps 500
+      const errorsRes = await readNet.execute({ errors_only: true }, ctx) as { content: { type: string; text: string }[] };
+      expect(errorsRes.content[0]!.text).toContain("req-slow-500");
+      expect(errorsRes.content[0]!.text).not.toContain("req-very-slow");
+
+      // responseBody recovers after transient No data found race
+      desktop.emit({ method: "Network.requestWillBeSent", params: { requestId: "req-race", loaderId: "l1", type: "Fetch", request: { method: "POST", url: "http://127.0.0.1/api/race" } }, sessionId: viewId });
+      desktop.emit({ method: "Network.responseReceived", params: { requestId: "req-race", response: { status: 500, mimeType: "application/json" } }, sessionId: viewId });
+      const recovered = await service.responseBody(OBJECTIVE, "req-race", tab.id);
+      expect(recovered.body).toContain("slow_500_recovered");
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it("A2 + Fix #2: visibility pre-check before click/hover, act(hover/press/fill+submit_key), and computer(hover, ref)", async () => {
+    const calls: string[] = [];
+    let visible = false;
+    const service = makeBaseService({
+      targetRef: async () => "ref_target",
+      elementState: async () => ({
+        tag: "input", type: "text", editable: true, connected: true, visible, enabled: true, checked: null,
+        value: "", text: "", attributes: {},
+      }),
+      clickRef: async () => { calls.push("clickRef"); return { dispatched: true, x: 1, y: 1, button: "left", clickCount: 1, ref: "ref_target", hit: null, note: null }; },
+      hoverRef: async (_op: string, ref: string) => { calls.push(`hoverRef:${ref}`); return { dispatched: true, ref, method: "hover", x: 12, y: 34 }; },
+      focusRef: async (_op: string, ref: string) => { calls.push(`focusRef:${ref}`); },
+      formInput: async (_op: string, ref: string, value: unknown) => { calls.push(`formInput:${ref}:${String(value)}`); return "set"; },
+      keyChord: async (_op: string, chord: string) => { calls.push(`keyChord:${chord}`); },
+    });
+    const specs = createBrowserToolSpecs({ service: service as never, screenshots: {} as never });
+    const act = specs.find((s) => s.id === "act")!;
+    const computer = specs.find((s) => s.id === "computer")!;
+    const ctx = { sessionLabel: OBJECTIVE, signal: new AbortController().signal } as never;
+
+    // Fix #2: hidden element fails with browser_ref_not_visible before clickRef/hoverRef
+    const hiddenClick = await act.execute({ action: "click", target: { selector: "#hidden-btn" } }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
+    expect(hiddenClick.isError).toBe(true);
+    expect(parseJson(hiddenClick).error).toBe("browser_ref_not_visible");
+    expect(calls).toEqual([]);
+
+    visible = true;
+    const hoverOk = parseJson(await act.execute({ action: "hover", target: { selector: "#row" } }, ctx) as { content: { type: string; text: string }[] });
+    expect((hoverOk.input as Record<string, unknown>).method).toBe("hover");
+
+    const fillSubmit = parseJson(await act.execute({ action: "fill", target: { selector: "#combo" }, value: "tag-a", submit_key: "Enter" }, ctx) as { content: { type: string; text: string }[] });
+    expect((fillSubmit.input as Record<string, unknown>).submittedWith).toBe("Enter");
+
+    const pressOk = parseJson(await act.execute({ action: "press", target: { selector: "#combo" }, value: "Escape" }, ctx) as { content: { type: string; text: string }[] });
+    expect((pressOk.input as Record<string, unknown>).method).toBe("press");
+
+    const compHover = await computer.execute({ action: "hover", ref: "ref_target" }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
+    expect(compHover.isError).toBe(false);
+    expect(compHover.content[0]!.text).toContain("ref=ref_target");
+
+    const compBoth = await computer.execute({ action: "hover", ref: "ref_target", coordinate: [10, 20] }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
+    expect(compBoth.isError).toBe(true);
+    expect(parseJson(compBoth).error).toBe("browser_hover_target_ambiguous");
+
+    expect(calls).toEqual(["hoverRef:ref_target", "formInput:ref_target:tag-a", "keyChord:Enter", "focusRef:ref_target", "keyChord:Escape", "hoverRef:ref_target"]);
+  });
+
+  it("A3: readPage(interactive) exposes cross-origin iframe metadata, role=alert text, and expanded=false", async () => {
+    const desktop = createV3StubDesktop((method, params) => {
+      if (method === "Page.getFrameTree") {
+        return {
+          frameTree: {
+            frame: { id: "main", url: "http://127.0.0.1:4100/checkout" },
+            childFrames: [{ frame: { id: "xo", url: "http://127.0.0.1:4101/3ds" } }],
+          },
+        };
+      }
+      if (method === "DOM.getFrameOwner" && params.frameId === "xo") return { backendNodeId: 901 };
+      if (method === "DOM.getBoxModel" && params.backendNodeId === 901) return { model: { border: [35, 257, 519, 257, 519, 471, 35, 471] } };
+      if (method === "Accessibility.getFullAXTree") {
+        return {
+          nodes: [
+            { nodeId: "1", role: { value: "RootWebArea" }, name: { value: "Checkout" }, childIds: ["2", "3", "4"] },
+            { nodeId: "2", parentId: "1", role: { value: "Iframe" }, name: { value: "외부 결제 승인 프레임" }, backendDOMNodeId: 901 },
+            { nodeId: "3", parentId: "1", role: { value: "button" }, name: { value: "상세 펼치기" }, backendDOMNodeId: 902, properties: [{ name: "expanded", value: { value: false } }] },
+            { nodeId: "4", parentId: "1", role: { value: "alert" }, name: { value: "" }, childIds: ["5"] },
+            { nodeId: "5", parentId: "4", role: { value: "StaticText" }, name: { value: "카드 번호를 입력하세요" } },
+          ],
+        };
+      }
+      return undefined;
+    });
+    const service = new BrowserService({
+      enabled: () => true,
+      availability: () => ({ available: true, reason: null, host: "manager" }),
+      log: () => {},
+      desktop: desktop as unknown as DesktopEngine,
+      defaultProfile: { read: () => null, write: () => {} },
+    });
+    try {
+      const tab = await service.createTab(OBJECTIVE, null, "agent", { caller: { participantId: "p1", spaceId: "commodore:c1", ownerId: "op-1" } });
+      const page = await service.readPage(OBJECTIVE, { tabId: tab.id, filter: "interactive" });
+      expect(page.text).toContain('[cross-origin origin="http://127.0.0.1:4101" rect=35,257,484x214; use handoff for user input]');
+      expect(page.text).toContain("expanded=false");
+      expect(page.text).toContain('- alert "카드 번호를 입력하세요"');
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it("F1 + Fix #1: form_input rejects file inputs/exceptions and act(upload) enforces realpath root containment and symlink escape rejection", async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-upload-test-"));
+    const allowedDir = path.join(tmpRoot, "theater");
+    const outsideDir = path.join(tmpRoot, "outside");
+    fs.mkdirSync(allowedDir, { recursive: true });
+    fs.mkdirSync(outsideDir, { recursive: true });
+    const allowedFile = path.join(allowedDir, "receipt.txt");
+    const outsideFile = path.join(outsideDir, "secret.txt");
+    const symlinkEscape = path.join(allowedDir, "escape.txt");
+    fs.writeFileSync(allowedFile, "ok-receipt");
+    fs.writeFileSync(outsideFile, "top-secret");
+    fs.symlinkSync(outsideFile, symlinkEscape);
+
+    const setFileInputCalls: { backendNodeId: number; files: string[] }[] = [];
+    let inputMultiple = false;
+    const desktop = createV3StubDesktop((method, params) => {
+      if (method === "DOM.resolveNode") return { object: { objectId: "obj-file" } };
+      if (method === "DOM.setFileInputFiles") {
+        setFileInputCalls.push({ backendNodeId: Number(params.backendNodeId), files: (params.files as string[]) ?? [] });
+        return {};
+      }
+      if (method === "Runtime.callFunctionOn") {
+        const fn = String(params.functionDeclaration ?? "");
+        if (fn.includes("file input cannot be set")) return { result: { value: { status: 'file input cannot be set with form_input; use act(action: "upload")', invalid: true } } };
+        if (fn.includes("isFileInput")) return { result: { value: { connected: true, isFileInput: true, multiple: inputMultiple, disabled: false } } };
+        if (fn.includes("this.files ? this.files.length")) return { result: { value: { count: setFileInputCalls.at(-1)?.files.length ?? 0 } } };
+      }
+      return undefined;
+    });
+    const service = new BrowserService({
+      enabled: () => true,
+      availability: () => ({ available: true, reason: null, host: "manager" }),
+      log: () => {},
+      desktop: desktop as unknown as DesktopEngine,
+      defaultProfile: { read: () => null, write: () => {} },
+      allowedUploadRoots: () => [allowedDir],
+    });
+    const caller = { participantId: "p1", spaceId: "commodore:c1", ownerId: "op-1" };
+    try {
+      const tab = await service.createTab(OBJECTIVE, null, "agent", { caller });
+      (service as unknown as { objectiveRecords: Map<string, { tabs: Map<string, { refs: Map<string, number> }> }> }).objectiveRecords.get(OBJECTIVE)!.tabs.get(tab.id)!.refs.set("ref_file", 505);
+
+      // Fix #1: form_input rejects <input type="file">
+      await expect(service.formInput(OBJECTIVE, "ref_file", allowedFile, tab.id)).rejects.toMatchObject({ code: "browser_control_invalid" });
+
+      // F1: allowed file succeeds
+      const ok = await service.uploadFiles(OBJECTIVE, caller, "ref_file", [allowedFile], tab.id);
+      expect(ok.count).toBe(1);
+      expect(ok.files).toEqual(["receipt.txt"]);
+      expect(setFileInputCalls).toHaveLength(1);
+      expect(setFileInputCalls[0]!.files).toEqual([fs.realpathSync(allowedFile)]);
+
+      // F1: outside file & symlink escape are denied fail-closed
+      await expect(service.uploadFiles(OBJECTIVE, caller, "ref_file", [outsideFile], tab.id)).rejects.toMatchObject({ code: "browser_upload_path_denied" });
+      await expect(service.uploadFiles(OBJECTIVE, caller, "ref_file", [symlinkEscape], tab.id)).rejects.toMatchObject({ code: "browser_upload_path_denied" });
+      await expect(service.uploadFiles(OBJECTIVE, caller, "ref_file", [path.join(allowedDir, "missing.txt")], tab.id)).rejects.toMatchObject({ code: "browser_upload_invalid" });
+
+      // F1: multiple files rejected when input does not have multiple
+      await expect(service.uploadFiles(OBJECTIVE, caller, "ref_file", [allowedFile, allowedFile], tab.id)).rejects.toMatchObject({ code: "browser_upload_invalid" });
+      inputMultiple = true;
+      const multiOk = await service.uploadFiles(OBJECTIVE, caller, "ref_file", [allowedFile, allowedFile], tab.id);
+      expect(multiOk.count).toBe(2);
+    } finally {
+      await service.dispose();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("Fix #3: DesktopEngine supports window.prompt() with defaultPrompt and accept_dialog forwards prompt_text", async () => {
+    const snapshots: unknown[] = [];
+    const engine = new DesktopEngine({ publish: (snap) => snapshots.push(snap), log: () => {} });
+    engine.subscriberOpened("manager");
+    engine.setHost("manager");
+    const { browserContextId } = await engine.send<{ browserContextId: string }>("Target.createBrowserContext", {});
+    const createPromise = engine.send<{ targetId: string }>("Target.createTarget", { browserContextId, url: "http://127.0.0.1/prompt" });
+    const viewId = engine.snapshot().views[0]!.id;
+    engine.relay("manager", { attached: [viewId] });
+    await createPromise;
+
+    engine.relay("manager", {
+      events: [{ viewId, method: "Page.javascriptDialogOpening", params: { type: "prompt", message: "Enter code", defaultPrompt: "1234", url: "http://127.0.0.1/prompt" } }],
+    });
+    const dialog = engine.viewDialog(viewId);
+    expect(dialog?.type).toBe("prompt");
+    expect(dialog?.defaultPrompt).toBe("1234");
+
+    const answerPromise = engine.send("Page.handleJavaScriptDialog", { accept: true, dialogId: dialog!.id, promptText: "9999" }, viewId);
+    const cmd = engine.snapshot().commands.find((c) => c.method === "Page.handleJavaScriptDialog");
+    expect(cmd?.params).toEqual({ accept: true, promptText: "9999" });
+    engine.relay("manager", { results: [{ id: cmd!.id, result: {} }] });
+    await answerPromise;
+    await engine.close();
+  });
+
+  it("C1 + C3: chatPreviews retains handoff card with expiresAt/reason while excluding ordinary takeover, and clears idle tab activeActor", async () => {
+    const desktop = createV3StubDesktop();
+    const service = new BrowserService({
+      enabled: () => true,
+      availability: () => ({ available: true, reason: null, host: "manager" }),
+      log: () => {},
+      desktop: desktop as unknown as DesktopEngine,
+      defaultProfile: { read: () => null, write: () => {} },
+      objectiveCommodore: () => "c1",
+      actorLabel: (id) => (id === "part-a" ? "목표 알파" : id),
+    });
+    const callerA = { participantId: "part-a", spaceId: "commodore:c1", ownerId: "op-a" };
+    try {
+      const tab1 = await service.createTab(OBJECTIVE, null, "agent", { caller: callerA });
+      const tab2 = await service.createTab(OBJECTIVE, null, "agent", { caller: callerA });
+
+      // C3: beginActiveAction sets badge on tab1; moving to tab2 clears tab1; endActiveAction clears tab2
+      const tok1 = service.beginActiveAction(OBJECTIVE, callerA, "act", tab1.id, "click 1");
+      expect(service.state(OBJECTIVE).tabs.find((t) => t.id === tab1.id)?.activeParticipantId).toBe("part-a");
+      const tok2 = service.beginActiveAction(OBJECTIVE, callerA, "act", tab2.id, "click 2");
+      expect(service.state(OBJECTIVE).tabs.find((t) => t.id === tab1.id)?.activeParticipantId).toBeUndefined();
+      expect(service.state(OBJECTIVE).tabs.find((t) => t.id === tab2.id)?.activeParticipantId).toBe("part-a");
+      service.endActiveAction(OBJECTIVE, callerA, tok2);
+      expect(service.state(OBJECTIVE).tabs.find((t) => t.id === tab2.id)?.activeParticipantId).toBeUndefined();
+      expect(tok1).toBeGreaterThan(0);
+
+      // C1: handoff(request) keeps chatPreview with action="handoff", handoffExpiresAt, handoffReason
+      const specs = createBrowserToolSpecs({ service, screenshots: {} as never });
+      const handoffTool = specs.find((s) => s.id === "handoff")!;
+      const ac = new AbortController();
+      const handoffCtx = { sessionLabel: OBJECTIVE, participantId: callerA.participantId, spaceId: callerA.spaceId, ownerId: callerA.ownerId, signal: ac.signal } as never;
+      const handoffPromise = handoffTool.execute({ action: "request", reason: "2단계 인증 입력", timeout_ms: 60_000 }, handoffCtx);
+      const duringHandoff = service.chatPreviews();
+      expect(duringHandoff).toHaveLength(1);
+      expect(duringHandoff[0]).toMatchObject({
+        participantId: "part-a",
+        tabId: tab2.id,
+        action: "handoff",
+        handoffReason: "2단계 인증 입력",
+      });
+      expect(typeof duringHandoff[0]!.handoffExpiresAt).toBe("number");
+
+      // Return control, then ordinary person takeover (no attention) excludes preview
+      service.setControl(OBJECTIVE, "commodore:c1", "return", undefined, "completed");
+      await handoffPromise;
+      service.setControl(OBJECTIVE, "commodore:c1", "take");
+      expect(service.chatPreviews()).toHaveLength(0);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it("F1: resolveBrowserAllowedUploadRoots restores bound Theater root via board.theaterId after Console restart and stays fail-closed when deleting", () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-upload-roots-"));
+    const theaterDir = path.join(tmpRoot, "theater-a");
+    const boardBase = path.join(tmpRoot, "objectives");
+    const sharedDir = path.join(boardBase, "obj-1", "shared");
+    fs.mkdirSync(theaterDir, { recursive: true });
+    fs.mkdirSync(sharedDir, { recursive: true });
+    try {
+      // Simulate Console restart: objectiveRecordFromDocument overwrites record.theaterId with workspaceHash(cwd),
+      // while boardFromDocument preserves placementTheaterId on board.theaterId.
+      const caller = { ownerId: "obj-1", participantId: "member-1", spaceId: "commodore:c1" };
+      const roots = resolveBrowserAllowedUploadRoots(caller, {
+        objectiveRecord: (id) => (id === "obj-1" ? { id: "obj-1", commodoreId: "c1", theaterId: "cwd-hash-unregistered" } : undefined),
+        findBoard: () => ({ id: "obj-1", commodoreId: "c1", theaterId: "registered-theater-1" }),
+        isDeletingCommodore: () => false,
+        theaterPath: (cid, tid) => (cid === "c1" && tid === "registered-theater-1" ? theaterDir : null),
+        theaterSummaries: () => [{ theaterId: "registered-theater-1" }],
+        boardDirectory: () => boardBase,
+      });
+      expect(roots).toEqual([theaterDir, sharedDir]);
+
+      // Fail-closed when commodore is being deleted
+      const denied = resolveBrowserAllowedUploadRoots(caller, {
+        objectiveRecord: () => ({ id: "obj-1", commodoreId: "c1", theaterId: "registered-theater-1" }),
+        findBoard: () => ({ id: "obj-1", commodoreId: "c1", theaterId: "registered-theater-1" }),
+        isDeletingCommodore: () => true,
+        theaterPath: () => theaterDir,
+        theaterSummaries: () => [{ theaterId: "registered-theater-1" }],
+        boardDirectory: () => boardBase,
+      });
+      expect(denied).toEqual([]);
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("V1(3) fitScale < 1: scales CDP Input.dispatchMouseEvent by fitScale, converts visualViewport offset, keeps ControlGuard pointer unscaled, flushes pending resize, and resets on responsive", async () => {
+    let paneSize = { width: 323, height: 668, scale: 2 };
+    const desktop = createV3StubDesktop((method, params) => {
+      if (method === "DOM.resolveNode") return { object: { objectId: "obj-btn" } };
+      if (method === "Runtime.callFunctionOn") {
+        const fn = String(params.functionDeclaration ?? "");
+        if (fn.includes("isConnected") && fn.includes("hasBox")) {
+          return { result: { value: { connected: true, scrolled: false, hasBox: true } } };
+        }
+        if (fn.includes("elementFromPoint")) {
+          // Execute the actual HIT_TEST_FUNCTION against a fake element & visualViewport (offsetTop=131.5 like mobile overflow)
+          const fakeBtn: Record<string, unknown> = {
+            nodeType: 1,
+            tagName: "BUTTON",
+            id: "prompt-btn",
+            innerText: "실행",
+            disabled: false,
+            classList: [],
+            getBoundingClientRect: () => ({ left: 35, top: 521, width: 160, height: 32, right: 195, bottom: 553 }),
+            getAttribute: () => null,
+            closest: () => null,
+            contains: (other: unknown) => other === fakeBtn,
+            getRootNode: () => fakeDoc,
+          };
+          const fakeDoc: Record<string, unknown> = {
+            elementFromPoint: (x: number, y: number) => (x >= 35 && x <= 195 && y >= 521 && y <= 553 ? fakeBtn : null),
+            defaultView: null as unknown,
+          };
+          const fakeWin: Record<string, unknown> = {
+            visualViewport: { offsetLeft: 0, offsetTop: 131.5, scale: 1, width: 375, height: 812 },
+          };
+          fakeWin.top = fakeWin;
+          fakeDoc.defaultView = fakeWin;
+          fakeBtn.ownerDocument = fakeDoc;
+          const compiled = new Function("window", "document", `return (${fn}).call(this);`);
+          const value = compiled.call(fakeBtn, fakeWin, fakeDoc);
+          return { result: { value } };
+        }
+      }
+      return undefined;
+    });
+    desktop.viewSize = () => paneSize;
+
+    const service = new BrowserService({
+      enabled: () => true,
+      availability: () => ({ available: true, reason: null, host: "manager" }),
+      log: () => {},
+      desktop: desktop as unknown as DesktopEngine,
+      defaultProfile: { read: () => null, write: () => {} },
+    });
+    const caller = { participantId: "p1", spaceId: "commodore:c1", ownerId: "op-1" };
+    try {
+      const tab = await service.createTab(OBJECTIVE, null, "agent", { caller, show: true });
+      const viewId = (desktop.cdpCalls.find((c) => c.method === "Target.attachToTarget")?.params.targetId as string) ?? "view-v3-1";
+      await service.setViewport(OBJECTIVE, { preset: "mobile", width: 375, height: 812 }, "agent", caller.spaceId);
+
+      const fitScale1 = 668 / 812;
+      const metricsCall = [...desktop.cdpCalls].reverse().find((c) => c.method === "Emulation.setDeviceMetricsOverride");
+      expect(metricsCall?.params).toMatchObject({ width: 375, height: 812, mobile: true });
+      expect(Number(metricsCall?.params.scale)).toBeCloseTo(fitScale1, 5);
+
+      // Register ref and invoke clickRef under fitScale < 1 + visualViewport.offsetTop = 131.5
+      (service as unknown as { objectiveRecords: Map<string, { tabs: Map<string, { refs: Map<string, number> }> }> })
+        .objectiveRecords.get(OBJECTIVE)!.tabs.get(tab.id)!.refs.set("ref_prompt", 701);
+      desktop.dispatchBatches.length = 0;
+      const clicked = await service.clickRef(OBJECTIVE, "ref_prompt", {}, tab.id);
+
+      // Visual-viewport CSS center is (115, 537 - 131.5 = 405.5 -> rounded 406)
+      expect(clicked.x).toBe(115);
+      expect(clicked.y).toBe(406);
+      // ControlGuard pointer stays in unscaled visual-viewport CSS coords so ControlGuard multiplies by emulatedFrame.scale once
+      const spaceAfterClick = service.state(OBJECTIVE).spaces.find((s) => s.id === caller.spaceId)!;
+      expect(spaceAfterClick.pointer).toMatchObject({ x: 115, y: 406, kind: "click" });
+      // CDP Input.dispatchMouseEvent coordinates are scaled by fitScale1
+      const cdpMouse = desktop.dispatchBatches.at(-1)!.filter((c) => c.method === "Input.dispatchMouseEvent");
+      expect(cdpMouse).toHaveLength(3);
+      for (const ev of cdpMouse) {
+        expect(Number(ev.params.x)).toBeCloseTo(115 * fitScale1, 1);
+        expect(Number(ev.params.y)).toBeCloseTo(405.5 * fitScale1, 1);
+      }
+
+      // mouse(wheel) also scales CDP x/y by fitScale1 while preserving unscaled pointer
+      desktop.cdpCalls.length = 0;
+      await service.mouse(OBJECTIVE, { type: "wheel", x: 140, y: 475, deltaX: 0, deltaY: 120 }, tab.id);
+      const wheelEv = desktop.cdpCalls.find((c) => c.method === "Input.dispatchMouseEvent" && c.params.type === "mouseWheel");
+      expect(Number(wheelEv?.params.x)).toBeCloseTo(140 * fitScale1, 1);
+      expect(Number(wheelEv?.params.y)).toBeCloseTo(475 * fitScale1, 1);
+
+      // Pending Fleet.viewResized flushes applyViewport before click so new fitScale2 is used immediately
+      paneSize = { width: 302, height: 600, scale: 2 };
+      desktop.emit({ method: "Fleet.viewResized", params: paneSize, sessionId: viewId });
+      desktop.dispatchBatches.length = 0;
+      await service.click(OBJECTIVE, 100, 400, {}, tab.id);
+      const fitScale2 = 600 / 812;
+      const resizedClick = desktop.dispatchBatches.at(-1)!.find((c) => c.method === "Input.dispatchMouseEvent" && c.params.type === "mousePressed");
+      expect(Number(resizedClick?.params.x)).toBeCloseTo(100 * fitScale2, 1);
+      expect(Number(resizedClick?.params.y)).toBeCloseTo(400 * fitScale2, 1);
+
+      // Returning to responsive restores 1:1 unscaled integer CDP coordinates
+      await service.setViewport(OBJECTIVE, { preset: "responsive" }, "user", caller.spaceId);
+      desktop.dispatchBatches.length = 0;
+      await service.click(OBJECTIVE, 115, 338, {}, tab.id);
+      const respClick = desktop.dispatchBatches.at(-1)!.find((c) => c.method === "Input.dispatchMouseEvent" && c.params.type === "mousePressed");
+      expect(respClick?.params.x).toBe(115);
+      expect(respClick?.params.y).toBe(338);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it("rechecks control after awaiting ensureInputScale in both click and mouse when user takes control mid-resize", async () => {
+    let releaseMetrics: (() => void) | null = null;
+    let holdMetrics = false;
+    const desktop = createV3StubDesktop((method) => {
+      if (method === "Emulation.setDeviceMetricsOverride" && holdMetrics) {
+        return new Promise<Record<string, unknown>>((resolve) => {
+          releaseMetrics = () => resolve({});
+        });
+      }
+      return undefined;
+    });
+    desktop.viewSize = () => ({ width: 320, height: 640, scale: 2 });
+    const service = new BrowserService({
+      enabled: () => true,
+      availability: () => ({ available: true, reason: null, host: "manager" }),
+      log: () => {},
+      desktop: desktop as unknown as DesktopEngine,
+      defaultProfile: { read: () => null, write: () => {} },
+    });
+    const caller = { participantId: "p1", spaceId: "commodore:c1", ownerId: "op-1" };
+    try {
+      const tab = await service.createTab(OBJECTIVE, null, "agent", { caller, show: true });
+      const viewId = (desktop.cdpCalls.find((c) => c.method === "Target.attachToTarget")?.params.targetId as string) ?? "view-v3-1";
+      await service.setViewport(OBJECTIVE, { preset: "mobile", width: 375, height: 812 }, "agent", caller.spaceId);
+
+      // 1) click() while pending resize awaits Emulation.setDeviceMetricsOverride -> user takes control mid-await
+      holdMetrics = true;
+      desktop.emit({ method: "Fleet.viewResized", params: { width: 300, height: 600, scale: 2 }, sessionId: viewId });
+      desktop.cdpCalls.length = 0;
+      desktop.dispatchBatches.length = 0;
+      const pendingClick = service.click(OBJECTIVE, 100, 200, {}, tab.id);
+      await vi.waitFor(() => { expect(releaseMetrics).not.toBeNull(); });
+      service.setControl(OBJECTIVE, caller.spaceId, "take");
+      releaseMetrics!();
+      releaseMetrics = null;
+      await expect(pendingClick).rejects.toMatchObject({ code: "browser_user_in_control" });
+      expect(desktop.cdpCalls.filter((c) => c.method === "Input.dispatchMouseEvent")).toHaveLength(0);
+      expect(desktop.dispatchBatches).toHaveLength(0);
+
+      // 2) mouse() while pending resize awaits Emulation.setDeviceMetricsOverride -> user takes control mid-await
+      service.setControl(OBJECTIVE, caller.spaceId, "return");
+      desktop.emit({ method: "Fleet.viewResized", params: { width: 290, height: 580, scale: 2 }, sessionId: viewId });
+      desktop.cdpCalls.length = 0;
+      const pendingMouse = service.mouse(OBJECTIVE, { type: "wheel", x: 100, y: 200, deltaX: 0, deltaY: 120 }, tab.id);
+      await vi.waitFor(() => { expect(releaseMetrics).not.toBeNull(); });
+      service.setControl(OBJECTIVE, caller.spaceId, "take");
+      releaseMetrics!();
+      releaseMetrics = null;
+      await expect(pendingMouse).rejects.toMatchObject({ code: "browser_user_in_control" });
+      expect(desktop.cdpCalls.filter((c) => c.method === "Input.dispatchMouseEvent")).toHaveLength(0);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it("F1 WSL: stages validated upload files onto managing Desktop and cleans up on tab close or takeover", async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-upload-wsl-"));
+    const allowedDir = path.join(tmpRoot, "theater");
+    fs.mkdirSync(allowedDir, { recursive: true });
+    const allowedFile = path.join(allowedDir, "invoice.txt");
+    fs.writeFileSync(allowedFile, "wsl-file-bytes");
+
+    const stagedRequests: Array<{ viewId?: unknown; files?: Array<{ name: string; contentBase64: string }> }> = [];
+    const setFileInputCalls: string[][] = [];
+    const cleanedStagingIds: string[] = [];
+    let stageSeq = 0;
+    let holdStage = false;
+    let releaseStage: (() => void) | null = null;
+    const desktop = createV3StubDesktop((method, params) => {
+      if (method === "DOM.resolveNode") return { object: { objectId: "obj-file" } };
+      if (method === "Runtime.callFunctionOn") {
+        const fn = String(params.functionDeclaration ?? "");
+        if (fn.includes("isFileInput")) return { result: { value: { connected: true, isFileInput: true, multiple: true, disabled: false } } };
+        if (fn.includes("this.files ? this.files.length")) return { result: { value: { count: setFileInputCalls.at(-1)?.length ?? 0 } } };
+      }
+      if (method === "Fleet.stageRemoteFiles") {
+        const id = `stage-wsl-${++stageSeq}`;
+        stagedRequests.push(params as { viewId?: unknown; files?: Array<{ name: string; contentBase64: string }> });
+        const result = { stagingId: id, paths: [`C:\\Users\\dev\\AppData\\Local\\Temp\\${id}\\invoice.txt`] };
+        if (holdStage) {
+          return new Promise((resolve) => {
+            releaseStage = () => resolve(result);
+          });
+        }
+        return result;
+      }
+      if (method === "Fleet.cleanupRemoteFiles") {
+        cleanedStagingIds.push(String(params.stagingId));
+        return { cleaned: true };
+      }
+      if (method === "DOM.setFileInputFiles") {
+        setFileInputCalls.push((params.files as string[]) ?? []);
+        return {};
+      }
+      return undefined;
+    });
+    const service = new BrowserService({
+      enabled: () => true,
+      availability: () => ({
+        available: true,
+        reason: null,
+        host: "manager",
+        executionHost: { managed: true, connected: true, status: "connected", hostLabel: "win-host", platform: "win32", accessPath: "wsl" },
+      }),
+      log: () => {},
+      desktop: desktop as unknown as DesktopEngine,
+      defaultProfile: { read: () => null, write: () => {} },
+      allowedUploadRoots: () => [allowedDir],
+    });
+    const caller = { participantId: "p1", spaceId: "commodore:c1", ownerId: "op-1" };
+    try {
+      const tab = await service.createTab(OBJECTIVE, null, "agent", { caller });
+      (service as unknown as { objectiveRecords: Map<string, { tabs: Map<string, { refs: Map<string, number> }> }> })
+        .objectiveRecords.get(OBJECTIVE)!.tabs.get(tab.id)!.refs.set("ref_file", 606);
+
+      // 1) WSL managing Desktop receives base64 staged bytes and DOM.setFileInputFiles receives Windows staged path
+      const ok = await service.uploadFiles(OBJECTIVE, caller, "ref_file", [allowedFile], tab.id);
+      expect(ok.count).toBe(1);
+      expect(ok.files).toEqual(["invoice.txt"]);
+      expect(stagedRequests).toHaveLength(1);
+      expect(stagedRequests[0]!.files).toEqual([{ name: "invoice.txt", contentBase64: Buffer.from("wsl-file-bytes").toString("base64") }]);
+      expect(setFileInputCalls).toEqual([["C:\\Users\\dev\\AppData\\Local\\Temp\\stage-wsl-1\\invoice.txt"]]);
+
+      // 2) User taking control during staging aborts before DOM.setFileInputFiles and cleans up staged dir immediately
+      holdStage = true;
+      setFileInputCalls.length = 0;
+      const pendingUpload = service.uploadFiles(OBJECTIVE, caller, "ref_file", [allowedFile], tab.id);
+      await vi.waitFor(() => { expect(releaseStage).not.toBeNull(); });
+      service.setControl(OBJECTIVE, caller.spaceId, "take");
+      releaseStage!();
+      releaseStage = null;
+      await expect(pendingUpload).rejects.toMatchObject({ code: "browser_user_in_control" });
+      expect(setFileInputCalls).toHaveLength(0);
+      expect(cleanedStagingIds).toContain("stage-wsl-2");
+
+      // 3) Closing the tab cleans up the earlier successful staging
+      await service.closeTab(OBJECTIVE, tab.id);
+      expect(cleanedStagingIds).toContain("stage-wsl-1");
+    } finally {
+      await service.dispose();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
 });

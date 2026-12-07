@@ -645,6 +645,7 @@ async function boot(): Promise<void> {
       const view = guest ? new WebContentsView({ webContents: guest }) : new WebContentsView({
         webPreferences: {
           ...(profile === null ? { partition } : { session: browserProfileSession(profile) }),
+          preload: desktopResources.browserPromptPreloadPath,
           focusOnNavigation: false, nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, backgroundThrottling: false,
         },
       });

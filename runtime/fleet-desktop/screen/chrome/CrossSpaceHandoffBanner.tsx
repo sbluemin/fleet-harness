@@ -20,6 +20,7 @@ export interface CrossSpaceHandoffBannerProps {
   readonly handoff: CrossSpaceHandoffModel;
   readonly t: ChromeTranslator;
   readonly actions: ChromeBridgeClient;
+  readonly onOpenSpaces?: () => void;
 }
 
 export function CrossSpaceHandoffBanner({
@@ -27,6 +28,7 @@ export function CrossSpaceHandoffBanner({
   handoff,
   t,
   actions,
+  onOpenSpaces,
 }: CrossSpaceHandoffBannerProps): ReactElement {
   const [now, setNow] = useState(() => Date.now());
   const hasCountdown = handoff.expiresAt !== null;
@@ -41,7 +43,8 @@ export function CrossSpaceHandoffBanner({
   const secondsLeft = handoff.expiresAt !== null
     ? Math.max(0, Math.ceil((handoff.expiresAt - now) / 1_000))
     : null;
-  const isLowTime = secondsLeft !== null && secondsLeft <= 30;
+  const isExpired = secondsLeft !== null && secondsLeft <= 0;
+  const isLowTime = !isExpired && secondsLeft !== null && secondsLeft <= 30;
   const disabled = state.chrome !== null && !state.chrome.available && state.viewOnly === null;
 
   const summaryParts = [
@@ -50,6 +53,7 @@ export function CrossSpaceHandoffBanner({
   ].filter(Boolean);
   const summaryText = summaryParts.join(" · ");
   const fullTitle = [summaryText, handoff.reason].filter(Boolean).join(" — ");
+  const extraPending = Math.max(0, handoff.pendingCount - 1);
 
   const handleJump = (): void => {
     if (handoff.targetTabId) {
@@ -61,18 +65,34 @@ export function CrossSpaceHandoffBanner({
 
   return (
     <div
-      className={`fc-handoff-banner${isLowTime ? " is-low-time" : ""}`}
+      className={`fc-handoff-banner${isExpired ? " is-expired" : isLowTime ? " is-low-time" : ""}`}
       role="region"
       aria-label={t("handoffBanner.aria", { space: handoff.spaceName })}
       data-space-id={handoff.spaceId}
+      data-pending-count={handoff.pendingCount}
     >
       <span className="fc-handoff-banner-dot" aria-hidden="true" />
       <span className="fc-handoff-banner-text" title={fullTitle}>
-        {summaryText}
+        <span className="fc-handoff-banner-summary">{summaryText}</span>
+        {handoff.reason && (
+          <span className="fc-handoff-banner-reason">{` · ${handoff.reason}`}</span>
+        )}
       </span>
+      {extraPending > 0 && (
+        <button
+          className="fc-handoff-banner-more"
+          type="button"
+          disabled={disabled || !onOpenSpaces}
+          aria-label={t("handoffBanner.morePendingAria", { count: String(handoff.pendingCount) })}
+          title={t("handoffBanner.morePendingAria", { count: String(handoff.pendingCount) })}
+          onClick={() => onOpenSpaces?.()}
+        >
+          {t("handoffBanner.morePending", { count: String(extraPending) })}
+        </button>
+      )}
       {secondsLeft !== null && (
-        <span className={`fc-handoff-banner-countdown${isLowTime ? " is-low" : ""}`}>
-          {formatCountdown(secondsLeft)}
+        <span className={`fc-handoff-banner-countdown${isExpired ? " is-expired" : isLowTime ? " is-low" : ""}`}>
+          {isExpired ? t("handoffBanner.expired") : formatCountdown(secondsLeft)}
         </span>
       )}
       <button

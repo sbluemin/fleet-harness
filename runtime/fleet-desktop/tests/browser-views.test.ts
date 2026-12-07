@@ -675,3 +675,119 @@ describe("http loopback view session guard", () => {
     views.stop();
   });
 });
+
+describe("V1 emulated viewport fit and Fix #3 prompt dialog holding", () => {
+  const ORIGIN = "https://127.0.0.1:4310";
+
+  it("proportionally scales emulated viewports that exceed the pane and restores zoomFactor 1.0 on responsive", async () => {
+    const { computeEmulatedViewportFit } = await import("../src/browser-views.js");
+    const narrowFit = computeEmulatedViewportFit(
+      { x: 0, y: 0, width: 302, height: 650 },
+      { preset: "mobile", width: 375, height: 812 },
+    );
+    expect(narrowFit.emulated).toBe(true);
+    expect(narrowFit.scale).toBeCloseTo(650 / 812, 3);
+    expect(narrowFit.rect.width).toBeLessThanOrEqual(302);
+    expect(narrowFit.rect.height).toBeLessThanOrEqual(650);
+
+    const wideFit = computeEmulatedViewportFit(
+      { x: 0, y: 0, width: 900, height: 900 },
+      { preset: "mobile", width: 375, height: 812 },
+    );
+    expect(wideFit.scale).toBe(1);
+    expect(wideFit.rect).toEqual({ x: 262, y: 44, width: 375, height: 812 });
+
+    const respFit = computeEmulatedViewportFit(
+      { x: 0, y: 0, width: 302, height: 650 },
+      { preset: "responsive", width: 302, height: 650 },
+    );
+    expect(respFit.emulated).toBe(false);
+    expect(respFit.scale).toBe(1);
+  });
+
+  it("bridges window.prompt IPC dialogs into Page.javascriptDialogOpening and resolves via Page.handleJavaScriptDialog", async () => {
+    let contentsRef: (EventEmitter & { ipc: EventEmitter }) | null = null;
+    const relayed: DesktopBrowserRelay[] = [];
+    let nextSnapshot: Record<string, unknown> = {
+      generation: 1,
+      epoch: "life-prompt",
+      views: [{ ...view("view-prompt"), visible: true, pageDialogs: true }],
+      commands: [],
+    };
+    let sseController: ReadableStreamDefaultController<Uint8Array> | null = null;
+    const fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const { pathname } = new URL(String(input));
+      if (pathname === DESKTOP_BROWSER_RELAY_PATH) {
+        relayed.push(JSON.parse(String(init?.body ?? "{}")) as DesktopBrowserRelay);
+        return new Response(null, { status: 204 });
+      }
+      if (pathname === DESKTOP_BROWSER_PATH) return Response.json(nextSnapshot);
+      if (pathname === DESKTOP_BROWSER_EVENTS_PATH) {
+        return new Response(new ReadableStream<Uint8Array>({ start(controller) { sseController = controller; } }));
+      }
+      return new Response(null, { status: 404 });
+    });
+    const shell = { isDestroyed: () => false, contentBounds: () => ({ x: 0, y: 0, width: 302, height: 650 }), park: vi.fn(), present: vi.fn(), remove: vi.fn(), scale: () => 1, reclaimFocus: vi.fn() } satisfies PageHost;
+    const views = createDesktopBrowserViews({
+      shell: () => shell,
+      consoleContents: () => null,
+      surface: {
+        apply: vi.fn(),
+        target: () => ({ host: shell, page: { x: 0, y: 0, width: 302, height: 650 } }),
+        lastPage: () => null,
+        inputLocked: () => false,
+        refresh: vi.fn(),
+        dispose: vi.fn(),
+      },
+      createView: () => {
+        const ipc = new EventEmitter();
+        const contents = Object.assign(new EventEmitter(), {
+          id: 99,
+          ipc,
+          session: { webRequest: { onBeforeSendHeaders() {}, onHeadersReceived() {} } },
+          debugger: Object.assign(new EventEmitter(), { attach() {}, detach() {}, isAttached: () => true, sendCommand: () => Promise.resolve({}) }),
+          setWindowOpenHandler() {},
+          getURL: () => "http://127.0.0.1:4123/v4-interactions",
+          loadURL: async () => {},
+          isFocused: () => false,
+          isDestroyed: () => false,
+          close() {},
+        });
+        contentsRef = contents;
+        return { webContents: contents, setBorderRadius() {}, setBounds: vi.fn(), setVisible() {} } as unknown as WebContentsView;
+      },
+      product: () => "Chrome/150.0",
+      userAgent: () => "Mozilla/5.0 Chrome/150.0",
+      fetch: fetch as typeof globalThis.fetch,
+    });
+
+    await views.start(ORIGIN);
+    expect(contentsRef).not.toBeNull();
+    const syncEvent: { returnValue?: unknown; senderFrame?: { url?: string } } = { senderFrame: { url: "http://127.0.0.1:4123/v4-interactions" } };
+    contentsRef!.ipc.emit("fleet-browser:prompt", syncEvent, { message: "확인 코드를 입력하세요", defaultPrompt: "DEFAULT-CODE" });
+    // Held until Page.handleJavaScriptDialog answers.
+    expect(syncEvent.returnValue).toBeUndefined();
+    await new Promise((r) => setTimeout(r, 40));
+    const opened = relayed.flatMap((b) => b.events ?? []).find((e) => e.method === "Page.javascriptDialogOpening");
+    expect(opened?.params).toMatchObject({ type: "prompt", message: "확인 코드를 입력하세요", defaultPrompt: "DEFAULT-CODE" });
+
+    // Answer via SSE snapshot command Page.handleJavaScriptDialog.
+    nextSnapshot = {
+      generation: 2,
+      epoch: "life-prompt",
+      views: [{ ...view("view-prompt"), visible: true, pageDialogs: true }],
+      commands: [{ id: 1, viewId: "view-prompt", method: "Page.handleJavaScriptDialog", params: { accept: true, promptText: "CONFIRM-42" } }],
+    };
+    sseController!.enqueue(new TextEncoder().encode(`event: ${DESKTOP_BROWSER_EVENT}\ndata: ${JSON.stringify(nextSnapshot)}\n\n`));
+    await new Promise((r) => setTimeout(r, 60));
+    expect(syncEvent.returnValue).toBe("CONFIRM-42");
+    expect(relayed.flatMap((b) => b.events ?? []).some((e) => e.method === "Page.javascriptDialogClosed")).toBe(true);
+
+    // Cancel path on navigation away returns null so renderer never deadlocks.
+    const cancelEvent: { returnValue?: unknown } = {};
+    contentsRef!.ipc.emit("fleet-browser:prompt", cancelEvent, { message: "cancel?", defaultPrompt: "" });
+    contentsRef!.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+    expect(cancelEvent.returnValue).toBeNull();
+    views.stop();
+  });
+});

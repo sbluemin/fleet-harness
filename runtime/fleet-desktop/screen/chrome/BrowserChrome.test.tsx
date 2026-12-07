@@ -733,5 +733,97 @@ describe("Fleet Browser React chrome (mountBrowserChrome)", () => {
       surface: detachedNoTabs.surface,
       spaceId: "commodore:ops",
     });
+    detached.unmountNow();
+
+    // C2: Multiple waiting spaces surface reason, clickable +N badge opening SpacesPopover, and expired distinction.
+    const now = Date.now();
+    const multiHandoffSnapshot: ChromeSnapshot = {
+      ...crossSpaceSnapshot,
+      chrome: {
+        ...crossSpaceSnapshot.chrome!,
+        spaces: [
+          crossSpaceSnapshot.chrome!.spaces[0]!,
+          {
+            ...crossSpaceSnapshot.chrome!.spaces[1]!,
+            id: "commodore:ops",
+            label: "사령관 A",
+            attention: {
+              actor: "목표 베타",
+              reason: "2단계 인증 코드 입력",
+              tabId: "tab-handoff",
+              expiresAt: now + 90_000,
+            },
+          },
+          {
+            ...crossSpaceSnapshot.chrome!.spaces[1]!,
+            id: "commodore:ops-2",
+            label: "사령관 B",
+            attention: {
+              actor: "목표 감마",
+              reason: "승인 확인",
+              tabId: "tab-handoff-2",
+              expiresAt: now - 5_000,
+            },
+          },
+        ],
+        tabs: [
+          ...crossSpaceSnapshot.chrome!.tabs,
+          { ...base.chrome!.tabs[0]!, id: "tab-handoff-2", spaceId: "commodore:ops-2", title: "승인" },
+        ],
+      },
+    };
+    const multi = mountHarness(multiHandoffSnapshot);
+    const multiBanner = multi.host.querySelector<HTMLElement>(".fc-handoff-banner")!;
+    expect(multiBanner.textContent).toContain("2단계 인증 코드 입력");
+    const moreBtn = multiBanner.querySelector<HTMLButtonElement>(".fc-handoff-banner-more")!;
+    expect(moreBtn).not.toBeNull();
+    expect(moreBtn.textContent).toContain("외 1건");
+    act(() => {
+      moreBtn.click();
+    });
+    expect(multi.host.ownerDocument.querySelector('[data-fc-popup="spaces"]')).not.toBeNull();
+    multi.unmountNow();
+
+    // C2: Expired handoff renders .is-expired + "시간 만료" instead of a live 0:00 countdown.
+    const expiredSnapshot: ChromeSnapshot = {
+      ...crossSpaceSnapshot,
+      chrome: {
+        ...crossSpaceSnapshot.chrome!,
+        spaces: [
+          crossSpaceSnapshot.chrome!.spaces[0]!,
+          {
+            ...crossSpaceSnapshot.chrome!.spaces[1]!,
+            attention: {
+              actor: "목표 베타",
+              reason: "로그인",
+              tabId: "tab-handoff",
+              expiresAt: now - 10_000,
+            },
+          },
+        ],
+      },
+    };
+    const expired = mountHarness(expiredSnapshot);
+    const expiredBanner = expired.host.querySelector<HTMLElement>(".fc-handoff-banner")!;
+    expect(expiredBanner.classList.contains("is-expired")).toBe(true);
+    expect(expiredBanner.querySelector(".fc-handoff-banner-countdown.is-expired")?.textContent).toBe("시간 만료");
+    expired.unmountNow();
+
+    // V2: Active-operator tabs in vertical rail carry .has-operator for 2-row layout.
+    const opSnapshot: ChromeSnapshot = {
+      ...base,
+      pinned: true,
+      orientation: "vertical",
+      chrome: {
+        ...base.chrome!,
+        tabs: [
+          { ...base.chrome!.tabs[0]!, id: "tab-op", title: "실시간 작업보드", activeActor: "목표 알파", activeParticipantId: "part-1" },
+        ],
+      },
+    };
+    const opHarness = mountHarness(opSnapshot);
+    const opTab = opHarness.host.querySelector<HTMLElement>('.fc-tab[data-id="tab-op"]')!;
+    expect(opTab.classList.contains("has-operator")).toBe(true);
+    expect(opTab.querySelector(".fc-tab-operator-name")?.textContent).toBe("목표 알파");
   });
 });

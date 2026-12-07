@@ -477,6 +477,11 @@
   border-bottom-color: color-mix(in oklab, var(--coral) 42%, transparent);
 }
 
+.fc-handoff-banner.is-expired {
+  background: color-mix(in oklab, var(--text-tertiary) 12%, var(--fc-chrome-toolbar));
+  border-bottom-color: color-mix(in oklab, var(--text-tertiary) 32%, transparent);
+}
+
 .fc-handoff-banner-dot {
   flex: none;
   width: 7px;
@@ -491,6 +496,11 @@
   box-shadow: 0 0 0 2px color-mix(in oklab, var(--coral) 28%, transparent);
 }
 
+.fc-handoff-banner.is-expired .fc-handoff-banner-dot {
+  background: var(--text-tertiary);
+  box-shadow: none;
+}
+
 .fc-handoff-banner-text {
   flex: 1 1 auto;
   min-width: 0;
@@ -498,6 +508,36 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: var(--weight-medium);
+}
+
+.fc-handoff-banner-reason {
+  color: var(--text-secondary);
+  font-weight: var(--weight-regular);
+}
+
+.fc-handoff-banner-more {
+  flex: none;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid color-mix(in oklab, var(--aurora) 42%, transparent);
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--aurora) 16%, transparent);
+  color: var(--aurora);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.fc-handoff-banner-more:hover:not(:disabled),
+.fc-handoff-banner-more:focus-visible {
+  background: color-mix(in oklab, var(--aurora) 26%, transparent);
+  outline: none;
+}
+
+.fc-handoff-banner-more:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .fc-handoff-banner-countdown {
@@ -515,6 +555,11 @@
 .fc-handoff-banner-countdown.is-low {
   background: color-mix(in oklab, var(--coral) 22%, transparent);
   color: var(--coral);
+}
+
+.fc-handoff-banner-countdown.is-expired {
+  background: color-mix(in oklab, var(--text-tertiary) 20%, transparent);
+  color: var(--text-secondary);
 }
 
 .fc-handoff-banner-go {
@@ -559,6 +604,20 @@
   font-size: var(--t-2xs);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.fc-viewport-chip.is-compact {
+  flex: none;
+  gap: 3px;
+  max-width: 82px;
+  padding: 0 2px 0 6px;
+}
+
+.fc-viewport-chip.is-compact .fc-viewport-reset {
+  width: 18px;
+  padding: 0;
+  font-size: var(--t-xs);
+  line-height: 1;
 }
 
 .fc-viewport-chip-text {
@@ -1076,6 +1135,41 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* V2: In expanded vertical rails, give active-operator tabs a 2-row layout so both title and actor name remain legible. */
+.fc-rail.is-open:not(.is-horizontal) .fc-tab.has-operator {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 3px;
+  height: auto;
+  min-height: 48px;
+  padding: 6px 8px 6px 12px;
+}
+
+.fc-rail.is-open:not(.is-horizontal) .fc-tab.has-operator .fc-tab-icon {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.fc-rail.is-open:not(.is-horizontal) .fc-tab.has-operator .fc-tab-title {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.fc-rail.is-open:not(.is-horizontal) .fc-tab.has-operator .fc-tab-tail {
+  grid-column: 3;
+  grid-row: 1;
+}
+
+.fc-rail.is-open:not(.is-horizontal) .fc-tab.has-operator .fc-tab-operator {
+  grid-column: 2 / -1;
+  grid-row: 2;
+  justify-self: start;
+  max-width: 100%;
 }
 
 .fc-tab-tail {

@@ -413,6 +413,8 @@ describe("Chrome menus and popovers over @fleet-console/ui/popup-layer", () => {
 
     const alphaStopBtn = popupRoot.querySelector<HTMLButtonElement>('.fc-tile-operator-stop[aria-label*="실측-1"]')!;
     expect(alphaStopBtn).toBeTruthy();
+    // C3: Duplicate per-tab stop buttons are omitted from tile tab rows (operator header row + tab context menu own stop).
+    expect(popupRoot.querySelectorAll(".fc-tile-tab-stop")).toHaveLength(0);
     act(() => alphaStopBtn.click());
     expect(actions.setControl).toHaveBeenLastCalledWith({
       surface: snapshot.surface,

@@ -35,6 +35,7 @@ import {
   deriveCrossSpaceHandoff,
   isAgentLocked,
   isChromeViewLocked,
+  shouldAutoCollapseRail,
   shownSpaceOf,
 } from "./model.js";
 import { PageArea } from "./PageArea.js";
@@ -265,9 +266,13 @@ function BrowserChromeInner({
     }
   }, []);
 
+  const horizontal = state.orientation === "horizontal";
+  const railAutoCollapsed = shouldAutoCollapseRail(stripWidthPx, horizontal);
+  const effectivePinned = state.pinned && !railAutoCollapsed;
+
   const handleFlyoutPointerEnter = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
-      if (event.pointerType === "touch" || state.orientation === "horizontal" || state.pinned || !state.autoExpand) {
+      if (event.pointerType === "touch" || horizontal || effectivePinned || !state.autoExpand) {
         return;
       }
       clearFlyoutLeaveTimer();
@@ -275,12 +280,12 @@ function BrowserChromeInner({
         handlePopoverChange({ kind: "rail-flyout" });
       }
     },
-    [state.orientation, state.pinned, state.autoExpand, clearFlyoutLeaveTimer, activeModal, handlePopoverChange],
+    [horizontal, effectivePinned, state.autoExpand, clearFlyoutLeaveTimer, activeModal, handlePopoverChange],
   );
 
   const handleFlyoutPointerLeave = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
-      if (event.pointerType === "touch" || state.orientation === "horizontal" || state.pinned) return;
+      if (event.pointerType === "touch" || horizontal || effectivePinned) return;
       clearFlyoutLeaveTimer();
       hoverLeaveTimerRef.current = setTimeout(() => {
         hoverLeaveTimerRef.current = null;
@@ -289,7 +294,7 @@ function BrowserChromeInner({
         }
       }, HOVER_LEAVE_MS);
     },
-    [state.orientation, state.pinned, clearFlyoutLeaveTimer, handlePopoverChange],
+    [horizontal, effectivePinned, clearFlyoutLeaveTimer, handlePopoverChange],
   );
 
   const handlePickSuggestion = useCallback((value: string) => {
@@ -388,7 +393,6 @@ function BrowserChromeInner({
   }, [actions, state.surface, handleModalChange, showLocalToast, t]);
 
   const activeTab = useMemo(() => activeTabOf(state), [state]);
-  const horizontal = state.orientation === "horizontal";
   const viewing = state.viewOnly !== null;
   const viewLocked = isChromeViewLocked(state.viewOnly);
   const agentLocked = isAgentLocked(state);
@@ -423,7 +427,7 @@ function BrowserChromeInner({
 
   const hasViewportChip = useMemo(() => {
     const vp = activeTab?.viewport ?? state.chrome?.viewport ?? null;
-    return Boolean(vp && vp.preset !== "responsive" && vp.width > 0 && vp.height > 0);
+    return Boolean(vp && vp.setBy === "agent" && vp.width > 0 && vp.height > 0);
   }, [activeTab?.viewport, state.chrome?.viewport]);
 
   const crossSpaceHandoff = useMemo(() => deriveCrossSpaceHandoff(state, t), [state, t]);
@@ -438,7 +442,7 @@ function BrowserChromeInner({
         showClose: state.mode === "pane" || viewing,
         showViewMark: viewing,
         hasBgChip,
-        extraChipPx: hasViewportChip ? 168 : 0,
+        hasViewportChip,
       }),
     [stripWidthPx, horizontal, state.leading, state.trailing, viewLocked, state.mode, viewing, hasBgChip, hasViewportChip],
   );
@@ -507,13 +511,13 @@ function BrowserChromeInner({
 
   // In view-pool mode, transition `rail` and `toast` synchronously into `.is-closing` without
   // unmounting for an intermediate render, keeping their slot views expanded until `transitionend`.
-  const flyoutOpen = activePopover?.kind === "rail-flyout" && !horizontal && !state.pinned;
+  const flyoutOpen = activePopover?.kind === "rail-flyout" && !horizontal && !effectivePinned;
   if (prevFlyoutOpen !== flyoutOpen) {
     setPrevFlyoutOpen(flyoutOpen);
     if (chromePool) {
       if (flyoutOpen) {
         if (flyoutClosing) setFlyoutClosing(false);
-      } else if (!horizontal && !state.pinned) {
+      } else if (!horizontal && !effectivePinned) {
         if (!flyoutClosing) setFlyoutClosing(true);
       } else if (flyoutClosing) {
         setFlyoutClosing(false);
@@ -521,7 +525,7 @@ function BrowserChromeInner({
     } else if (flyoutClosing) {
       setFlyoutClosing(false);
     }
-  } else if (flyoutClosing && (!chromePool || horizontal || state.pinned)) {
+  } else if (flyoutClosing && (!chromePool || horizontal || effectivePinned)) {
     setFlyoutClosing(false);
   }
 
@@ -673,6 +677,7 @@ function BrowserChromeInner({
               handoff={crossSpaceHandoff}
               t={t}
               actions={actions}
+              onOpenSpaces={() => handlePopoverChange({ kind: "spaces" })}
             />
           )}
           <PageArea
@@ -707,6 +712,7 @@ function BrowserChromeInner({
               handoff={crossSpaceHandoff}
               t={t}
               actions={actions}
+              onOpenSpaces={() => handlePopoverChange({ kind: "spaces" })}
             />
           )}
           <div className="fc-chrome-body">
@@ -717,6 +723,7 @@ function BrowserChromeInner({
               activePopover={activePopover}
               onPopoverChange={handlePopoverChange}
               railRef={railRef}
+              autoCollapsed={railAutoCollapsed}
               onFlyoutPointerEnter={handleFlyoutPointerEnter}
               onFlyoutPointerLeave={handleFlyoutPointerLeave}
             />

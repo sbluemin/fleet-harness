@@ -590,6 +590,7 @@ describe("objectiveRecord browser tool target admission", () => {
       assertAgentControl: () => {},
       tabDialog: () => null,
       agentTabs: () => ({ viewport: { width: 1404, height: 1177 } }),
+      elementState: async () => ({ tag: "button", type: null, editable: false, connected: true, visible: true, enabled: true, checked: null, value: null, text: "", attributes: {} }),
     };
     const computer = createBrowserToolSpecs({ service: service as never, screenshots }).find((spec) => spec.id === "computer")!;
 

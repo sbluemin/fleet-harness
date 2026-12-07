@@ -306,12 +306,24 @@ export class DesktopEngine implements CdpClient {
     for (const event of body.events ?? []) {
       const view = this.views.get(event.viewId);
       if (!view) continue;
-      // beforeunload 는 셸이 곧바로 결정하고 prompt 는 거절하므로, 답을 기다리는 대화상자는 alert·confirm 뿐이다.
-      if (event.method === "Page.javascriptDialogOpening" && (event.params.type === "alert" || event.params.type === "confirm")) {
+      // beforeunload 는 셸이 곧바로 결정하므로, 답을 기다리는 대화상자는 alert·confirm·prompt 다.
+      if (event.method === "Page.javascriptDialogOpening" && (event.params.type === "alert" || event.params.type === "confirm" || event.params.type === "prompt")) {
         const message = String(event.params.message ?? "");
+        const rawDefaultPrompt = event.params.type === "prompt" && typeof event.params.defaultPrompt === "string"
+          ? event.params.defaultPrompt
+          : undefined;
+        const defaultPrompt = rawDefaultPrompt !== undefined
+          ? (rawDefaultPrompt.length > DIALOG_MESSAGE_MAX ? `${rawDefaultPrompt.slice(0, DIALOG_MESSAGE_MAX - 1)}…` : rawDefaultPrompt)
+          : undefined;
         // 띄운 프레임을 알 수 없으면 탭으로 돌아가지 않고 불투명 출처로 둔다 — 탭의 이름을 빌려 줄 수는 없다.
         const origin = ((): string => { try { const value = new URL(String(event.params.url ?? "")).origin; return value.length <= 512 ? value : "null"; } catch { return "null"; } })();
-        view.dialog = { id: `dialog-${++this.dialogSerial}`, type: event.params.type, message: message.length > DIALOG_MESSAGE_MAX ? `${message.slice(0, DIALOG_MESSAGE_MAX - 1)}…` : message, origin };
+        view.dialog = {
+          id: `dialog-${++this.dialogSerial}`,
+          type: event.params.type,
+          message: message.length > DIALOG_MESSAGE_MAX ? `${message.slice(0, DIALOG_MESSAGE_MAX - 1)}…` : message,
+          ...(defaultPrompt !== undefined ? { defaultPrompt } : {}),
+          origin,
+        };
         view.answering = null;
         const opened = view.dialog;
         this.failPendingFor(view.id, (method) => new PageDialogOpenError(method, opened));

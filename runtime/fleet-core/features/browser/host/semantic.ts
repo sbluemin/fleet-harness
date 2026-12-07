@@ -1,22 +1,109 @@
-import { BrowserPolicyError, type BrowserService } from "./service.js";
+import { BrowserPolicyError, type BrowserCaller, type BrowserService } from "./service.js";
 
 /** 대상은 정확히 한 가지 방식으로 고른다. 범위도 유일해야 하며 첫 일치로 추측하지 않는다. */
 export interface BrowserTarget { ref?: string; role?: string; name?: string; exact?: boolean; selector?: string; within?: Omit<BrowserTarget, "within"> }
-export interface BrowserCondition { target?: BrowserTarget; state?: "visible" | "hidden" | "enabled" | "disabled" | "checked" | "unchecked"; attribute?: string; equals?: string; value?: string; text?: string; text_contains?: string; url?: string; url_prefix?: string; url_contains?: string }
+export interface BrowserCondition {
+  target?: BrowserTarget;
+  state?: "visible" | "hidden" | "enabled" | "disabled" | "checked" | "unchecked";
+  attribute?: string;
+  equals?: string;
+  value?: string;
+  text?: string;
+  text_contains?: string;
+  url?: string;
+  url_prefix?: string;
+  url_contains?: string;
+  network_url_contains?: string;
+  status_min?: number;
+  status_max?: number;
+  network_idle_ms?: number;
+}
 export interface BrowserElementState { tag: string; type: string | null; editable: boolean; connected: boolean; visible: boolean; enabled: boolean; checked: boolean | null; value: string | null; text: string; attributes: Record<string, string | null> }
+
+/** `act` 직후 호출된 `wait_for(network_url_contains)`가 방금 완료된 요청을 놓치지 않도록 허용하는 최근 회고 창. */
+const RECENT_NETWORK_WINDOW_MS = 2_000;
 
 /** 조건 대기는 관측만 반복한다. 시간 초과나 후속 관측 실패 때문에 입력을 다시 보내지 않는다. */
 export async function waitForBrowser(service: BrowserService, objectiveId: string, condition: BrowserCondition, tabId: string | null | undefined, signal: AbortSignal, timeoutMs = 5000) {
   if ((condition.attribute !== undefined) !== (condition.equals !== undefined) || condition.attribute === "") throw new BrowserPolicyError("browser_condition_invalid", "attribute and equals must be supplied together, with a non-empty attribute name.");
   const hasUrl = condition.url !== undefined || condition.url_prefix !== undefined || condition.url_contains !== undefined;
+  const hasNetworkUrl = condition.network_url_contains !== undefined;
+  const hasNetworkIdle = condition.network_idle_ms !== undefined;
+  const hasStatusBounds = condition.status_min !== undefined || condition.status_max !== undefined;
+  if (hasStatusBounds && !hasNetworkUrl) throw new BrowserPolicyError("browser_condition_invalid", "status_min and status_max require network_url_contains.");
+  if (hasNetworkUrl && condition.network_url_contains === "") throw new BrowserPolicyError("browser_condition_invalid", "network_url_contains must be a non-empty string.");
+  if (condition.status_min !== undefined && condition.status_max !== undefined && condition.status_min > condition.status_max) {
+    throw new BrowserPolicyError("browser_condition_invalid", "status_min cannot exceed status_max.");
+  }
+  if (hasNetworkIdle && (typeof condition.network_idle_ms !== "number" || !Number.isFinite(condition.network_idle_ms) || condition.network_idle_ms < 0 || condition.network_idle_ms > 10_000)) {
+    throw new BrowserPolicyError("browser_condition_invalid", "network_idle_ms must be an integer between 0 and 10000.");
+  }
+  const hasNetwork = hasNetworkUrl || hasNetworkIdle;
+  const hasElement = Boolean(condition.target || condition.state || condition.attribute || condition.value !== undefined || condition.text !== undefined || condition.text_contains !== undefined);
+  if (hasNetwork && (hasUrl || hasElement)) {
+    throw new BrowserPolicyError("browser_condition_invalid", "Network condition cannot be combined with URL or element conditions.");
+  }
   const started = Date.now();
   const deadline = started + Math.min(30000, Math.max(0, timeoutMs));
   let last: unknown = null;
+  let idleSince: number | null = null;
   do {
     if (signal.aborted) throw new Error("browser_call_interrupted");
     try {
-      if (hasUrl) {
-        if (condition.target || condition.state || condition.attribute || condition.value !== undefined || condition.text !== undefined || condition.text_contains !== undefined) throw new BrowserPolicyError("browser_condition_invalid", "URL condition cannot be combined with an element condition.");
+      if (hasNetwork) {
+        const entries = service.networkRequests(objectiveId, { tabId, includeDataUrls: false, limit: 400 });
+        let matchedRequest: { requestId: string; method: string; url: string; status: number | null; failed?: string } | null = null;
+        if (hasNetworkUrl) {
+          for (let i = entries.length - 1; i >= 0; i -= 1) {
+            const entry = entries[i]!;
+            if (!entry.finished) continue;
+            if ((entry.finishedAt ?? entry.at) < started - RECENT_NETWORK_WINDOW_MS) continue;
+            if (!entry.url.includes(condition.network_url_contains!)) continue;
+            if (condition.status_min !== undefined && (entry.status === null || entry.status < condition.status_min)) continue;
+            if (condition.status_max !== undefined && (entry.status === null || entry.status > condition.status_max)) continue;
+            matchedRequest = {
+              requestId: entry.requestId,
+              method: entry.method,
+              url: entry.url,
+              status: entry.status,
+              ...(entry.failed ? { failed: entry.failed } : {}),
+            };
+            break;
+          }
+        }
+        let idleOk = !hasNetworkIdle;
+        let currentIdleMs = 0;
+        const pendingCount = entries.filter((entry) => !entry.finished).length;
+        if (hasNetworkIdle) {
+          const now = Date.now();
+          if (pendingCount > 0) {
+            idleSince = null;
+          } else {
+            let latestFinish = 0;
+            for (const entry of entries) {
+              if (entry.finishedAt && entry.finishedAt > latestFinish) latestFinish = entry.finishedAt;
+            }
+            if (idleSince === null) idleSince = Math.max(started, latestFinish);
+            else if (latestFinish > idleSince) idleSince = latestFinish;
+            currentIdleMs = Math.max(0, now - idleSince);
+            idleOk = currentIdleMs >= condition.network_idle_ms!;
+          }
+        }
+        last = {
+          pendingCount,
+          ...(hasNetworkIdle ? { idleMs: currentIdleMs } : {}),
+          ...(matchedRequest ? { request: matchedRequest } : {}),
+        };
+        if ((!hasNetworkUrl || matchedRequest !== null) && idleOk) {
+          return {
+            matched: true,
+            elapsedMs: Date.now() - started,
+            ...(matchedRequest ? { request: matchedRequest } : {}),
+            ...(hasNetworkIdle ? { idleMs: currentIdleMs, pendingCount } : {}),
+          };
+        }
+      } else if (hasUrl) {
+        if (hasElement) throw new BrowserPolicyError("browser_condition_invalid", "URL condition cannot be combined with an element condition.");
         const result = await service.evaluate<string>(objectiveId, "location.href", tabId);
         last = result.value;
         const href = typeof result.value === "string" ? result.value : "";
@@ -46,9 +133,10 @@ export async function waitForBrowser(service: BrowserService, objectiveId: strin
     }
     const remaining = deadline - Date.now();
     if (remaining <= 0) break;
+    const pollStep = hasNetwork ? 25 : 100;
     await new Promise<void>((resolve) => {
       const done = () => { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(); };
-      const timer = setTimeout(done, Math.min(100, remaining));
+      const timer = setTimeout(done, Math.min(pollStep, remaining));
       signal.addEventListener("abort", done, { once: true });
       if (signal.aborted) done();
     });
@@ -57,14 +145,52 @@ export async function waitForBrowser(service: BrowserService, objectiveId: strin
   return { matched: false, elapsedMs: Date.now() - started, actual: last, reason: "timeout" };
 }
 
-export async function actOnBrowser(service: BrowserService, objectiveId: string, input: { action: string; target: BrowserTarget; value?: string | number | boolean; tabId?: string | null }, signal: AbortSignal) {
+export async function actOnBrowser(
+  service: BrowserService,
+  objectiveId: string,
+  input: {
+    action: string;
+    target: BrowserTarget;
+    value?: string | number | boolean;
+    submitKey?: string;
+    files?: readonly string[];
+    caller?: BrowserCaller;
+    tabId?: string | null;
+  },
+  signal: AbortSignal,
+) {
   const ref = await service.targetRef(objectiveId, input.target, input.tabId);
   if (signal.aborted) throw new Error("browser_call_interrupted");
-  if (input.action === "click") return service.clickRef(objectiveId, ref, { signal }, input.tabId);
   const state = await service.elementState(objectiveId, ref, [], input.tabId);
   if (!state.connected) throw new BrowserPolicyError("browser_ref_unknown", "Element was detached; observe again.");
+  if (input.action === "upload") {
+    if (!state.enabled) throw new BrowserPolicyError("browser_ref_disabled", "Element is disabled.");
+    if (state.tag !== "input" || state.type !== "file") {
+      throw new BrowserPolicyError("browser_control_invalid", 'upload requires an <input type="file"> element.');
+    }
+    if (!Array.isArray(input.files) || input.files.length === 0) {
+      throw new BrowserPolicyError("browser_upload_invalid", "files is required for upload (1 to 10 file paths).");
+    }
+    if (!input.caller) {
+      throw new BrowserPolicyError("browser_upload_path_denied", "Upload caller context is unavailable.");
+    }
+    if (signal.aborted) throw new Error("browser_call_interrupted");
+    return service.uploadFiles(objectiveId, input.caller, ref, input.files, input.tabId);
+  }
+  // 고칠 것 #2: click·hover 경로에서도 DOM.getBoxModel 호출 전에 가시성을 검사해 display:none 요소에 구조화 오류를 반환한다.
+  if (!state.visible) throw new BrowserPolicyError("browser_ref_not_visible", "Element is not visible.", { ref });
+  if (input.action === "click") return service.clickRef(objectiveId, ref, { signal }, input.tabId);
+  if (input.action === "hover") return service.hoverRef(objectiveId, ref, { signal }, input.tabId);
   if (!state.enabled) throw new BrowserPolicyError("browser_ref_disabled", "Element is disabled.");
-  if (!state.visible) throw new BrowserPolicyError("browser_ref_not_visible", "Element is not visible.");
+  if (input.action === "press") {
+    const key = typeof input.value === "string" ? input.value.trim() : "";
+    if (!key) throw new BrowserPolicyError("browser_value_required", "value (key name or chord, e.g. Enter) is required for press.");
+    if (signal.aborted) throw new Error("browser_call_interrupted");
+    await service.focusRef(objectiveId, ref, input.tabId);
+    if (signal.aborted) throw new Error("browser_call_interrupted");
+    await service.keyChord(objectiveId, key, input.tabId);
+    return { dispatched: true, ref, method: "press", key };
+  }
   if (input.action === "check" || input.action === "uncheck") {
     if (state.checked === null) throw new BrowserPolicyError("browser_control_invalid", "check/uncheck requires a checkbox or radio control.");
     const desired = input.action === "check";
@@ -72,13 +198,19 @@ export async function actOnBrowser(service: BrowserService, objectiveId: string,
     if (state.checked === desired) return { dispatched: false, unchanged: true, ref };
     return service.clickRef(objectiveId, ref, { signal }, input.tabId);
   }
-  if (input.action !== "fill" && input.action !== "select") throw new BrowserPolicyError("browser_action_invalid", "Use click, fill, select, check or uncheck.");
+  if (input.action !== "fill" && input.action !== "select") throw new BrowserPolicyError("browser_action_invalid", "Use click, fill, select, check, uncheck, hover, press, or upload.");
   if (input.action === "select" && state.tag !== "select") throw new BrowserPolicyError("browser_control_invalid", "select requires a select element.");
   if (input.action === "fill" && !(state.editable || state.tag === "textarea" || (state.tag === "input" && !["checkbox", "radio", "file", "button", "submit", "reset", "image"].includes(state.type ?? "")))) throw new BrowserPolicyError("browser_control_invalid", "fill requires an editable text control.");
   if (input.value === undefined) throw new BrowserPolicyError("browser_value_required", "value is required.");
   if (signal.aborted) throw new Error("browser_call_interrupted");
   const result = await service.formInput(objectiveId, ref, input.value, input.tabId);
   if (!/^(set|selected )/.test(result)) throw new BrowserPolicyError("browser_control_invalid", result);
+  const submitKey = input.action === "fill" && typeof input.submitKey === "string" ? input.submitKey.trim() : "";
+  if (submitKey) {
+    if (signal.aborted) throw new Error("browser_call_interrupted");
+    await service.keyChord(objectiveId, submitKey, input.tabId);
+    return { dispatched: true, ref, method: "form_input", result, submittedWith: submitKey };
+  }
   return { dispatched: true, ref, method: "form_input", result };
 }
 

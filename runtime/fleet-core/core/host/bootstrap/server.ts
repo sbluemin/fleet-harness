@@ -183,6 +183,60 @@ interface ConsolePortListenPlan {
 const BROWSER_STATE_EVENT = "browser:state";
 
 /**
+ * F1: 파일 업로드 허용 루트를 계산한다.
+ * Console 재기동 후 디스크에서 복원된 Objective 레코드(`objectiveRecordFromDocument`)와 구성원 세션의
+ * `record.theaterId`는 실행 위치 해시(`workspaceHash(cwd)`)로 돌아가므로, 보드의 배치 Theater(`board.theaterId`,
+ * 저장 시 `placementTheaterId`)도 함께 조회해 대상 Theater 작업 디렉터리와 Objective `shared/`만 fail-closed로 허용한다.
+ */
+export function resolveBrowserAllowedUploadRoots(
+  caller: { readonly ownerId: string; readonly participantId: string; readonly spaceId: string },
+  deps: {
+    readonly objectiveRecord: (id: string) => { readonly id: string; readonly commodoreId?: string; readonly theaterId?: string } | null | undefined;
+    readonly findBoard: (recordId: string, participantId: string) => { readonly id: string; readonly commodoreId?: string; readonly theaterId?: string } | null;
+    readonly isDeletingCommodore: (commodoreId: string) => boolean;
+    readonly theaterPath: (commodoreId: string, theaterId: string) => string | null;
+    readonly theaterSummaries: (commodoreId: string) => readonly { readonly theaterId: string }[];
+    readonly boardDirectory: (commodoreId: string) => string | null | undefined;
+  },
+): string[] {
+  try {
+    const roots = new Set<string>();
+    const record = deps.objectiveRecord(caller.ownerId) ?? deps.objectiveRecord(caller.participantId);
+    if (record) {
+      if (!record.commodoreId || deps.isDeletingCommodore(record.commodoreId)) return [];
+      const board = deps.findBoard(record.id, caller.participantId);
+      const boardCommodoreId = board?.commodoreId ?? record.commodoreId;
+      if (!boardCommodoreId || deps.isDeletingCommodore(boardCommodoreId)) return [];
+      for (const candidateTheaterId of [record.theaterId, board?.theaterId]) {
+        if (!candidateTheaterId) continue;
+        const theaterRoot = deps.theaterPath(boardCommodoreId, candidateTheaterId);
+        if (theaterRoot) roots.add(theaterRoot);
+      }
+      try {
+        const boardObjectiveId = board?.id ?? record.id;
+        const objectivesDir = deps.boardDirectory(boardCommodoreId);
+        if (objectivesDir && /^[A-Za-z0-9._-]+$/u.test(boardObjectiveId)) {
+          const shared = path.join(objectivesDir, boardObjectiveId, "shared");
+          const stat = fs.lstatSync(shared);
+          if (!stat.isSymbolicLink() && stat.isDirectory()) roots.add(shared);
+        }
+      } catch { /* Objective shared 디렉터리가 없으면 Theater 루트만 유지한다. */ }
+      return [...roots];
+    }
+    const commodoreId = commodoreOfBrowserSpace(caller.spaceId);
+    if (commodoreId && !deps.isDeletingCommodore(commodoreId)) {
+      for (const summary of deps.theaterSummaries(commodoreId)) {
+        const theaterRoot = deps.theaterPath(commodoreId, summary.theaterId);
+        if (theaterRoot) roots.add(theaterRoot);
+      }
+    }
+    return [...roots];
+  } catch {
+    return [];
+  }
+}
+
+/**
  * SSE 구독자는 이제 자기가 어느 리스너에서 왔는지를 들고 다닌다. 제어권 이벤트의 수신자가
  * 구독자마다 다르기 때문이다 — 보유자 정보는 루프백만, 회수 통지는 끊긴 세션 하나만 받는다.
  * 평면 Set으로 두면 원격 화면에 다른 기기의 이름이 실려 나간다.
@@ -1068,6 +1122,15 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     commodores: () => {
       try { return (commodore?.commodoreIds() ?? ownership?.entities.ids() ?? []).filter((id) => !ownership?.isDeleting(id)); } catch { return []; }
     },
+    // F1: 파일 업로드 허용 루트 — 대상 Theater 작업 디렉터리(ownership.theaterPath, 재기동 후 복원된 board.theaterId 포함)와 현재 Objective의 shared/ 디렉터리만 허용한다.
+    allowedUploadRoots: (caller) => resolveBrowserAllowedUploadRoots(caller, {
+      objectiveRecord: (id) => objectiveRecords.get(id),
+      findBoard: (recordId, participantId) => objectives?.listAll().find((entry) => entry.id === recordId || entry.members.some((member) => member.id === participantId)) ?? null,
+      isDeletingCommodore: (commodoreId) => ownership?.isDeleting(commodoreId) ?? false,
+      theaterPath: (commodoreId, theaterId) => ownership?.theaterPath(commodoreId, theaterId) ?? null,
+      theaterSummaries: (commodoreId) => ownership?.theaterSummaries(commodoreId) ?? [],
+      boardDirectory: (commodoreId) => archiveStorage.board.directory(commodoreId),
+    }),
   });
   // 관리 Desktop 의 relay 본문에 실린 select·권한·비밀번호 프롬프트를 투영에 반영한다.
   // desktop-engine 은 그 필드를 보관하지 않으므로, 호스트가 올린 본문만 서비스로 넘긴다.
