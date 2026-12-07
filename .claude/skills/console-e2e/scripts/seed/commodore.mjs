@@ -93,13 +93,24 @@ export async function prepareSeedCommodore({ api, consoleDir, fakeDir, commodore
 }
 
 export async function addSeedObjectives(turn, make, commodoreId, theaterId, titles) {
+  // Match the execution-only toolTitle in runtime/fleet-core/features/objectives/host/console-tools.ts.
+  // Validate the whole title batch before dispatch; the tool still receives the original titles.
+  const maxTitleCodePoints = 20;
+  const expectedTitles = Array.from(titles, (title, i) => {
+    const trimmed = typeof title === "string" ? title.trim() : "";
+    if (!trimmed) throw new Error(`Seed objective title #${i + 1} must be a non-empty string after trimming`);
+    if (Array.from(trimmed).length > maxTitleCodePoints) {
+      throw new Error(`Seed objective title #${i + 1} exceeds ${maxTitleCodePoints} Unicode code points after trimming`);
+    }
+    return trimmed;
+  });
   const results = await turn.call(titles.map((title) => ({
     server: "fleet-commodore", tool: "objective_run", args: { action: "add", title, theaterId },
   })), `Create ${titles.join(", ")}`);
   const owned = await make.objectives(commodoreId);
   return results.map((result, i) => {
     const found = owned.find((item) => item.id === result.objectiveId);
-    if (result.ok !== true || found?.title !== titles[i] || found.theaterId !== theaterId) {
+    if (result.ok !== true || found?.title !== expectedTitles[i] || found.theaterId !== theaterId) {
       throw new Error(`SDK result for "${titles[i]}" did not match the objective read back for Commodore ${commodoreId} in Theater ${theaterId}`);
     }
     return found;
