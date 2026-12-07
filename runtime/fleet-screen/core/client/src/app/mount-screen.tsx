@@ -13,9 +13,8 @@ import type { MountScreen, ScreenHandle, ScreenSlots, TitleBar } from "../../../
 import { fetchGlobalSettingsState } from "../../../../features/settings/client/global-settings-api.js";
 import {
   failGlobalSettingsLoad,
-  getGlobalSettingsStoreState,
   hydrateGlobalSettings,
-  subscribe as subscribeGlobalSettings,
+  useDeviceDisplaySettingsStore,
 } from "../../../../features/settings/client/global-settings-store.js";
 import { closeSettingsModal } from "../../../../features/settings/client/settings-door.js";
 import { installModelRosterSync } from "../../../../features/ai-gateway/client/model-roster-store.js";
@@ -235,19 +234,7 @@ function ScreenAppearanceBridge() {
   const locale = useConsoleLocale();
   const homeStore = slots.connections.home ? registry.get(slots.connections.home.id) : null;
   const displaySettingsOwner = homeStore ?? activeServer;
-  const subscribeDisplayOwner = useCallback(
-    (listener: () => void) => subscribeGlobalSettings(listener, displaySettingsOwner ?? undefined),
-    [displaySettingsOwner],
-  );
-  const getDisplayOwnerSettings = useCallback(
-    () => getGlobalSettingsStoreState(displaySettingsOwner ?? undefined),
-    [displaySettingsOwner],
-  );
-  const globalSettings = useSyncExternalStore(
-    subscribeDisplayOwner,
-    getDisplayOwnerSettings,
-    getDisplayOwnerSettings,
-  );
+  const globalSettings = useDeviceDisplaySettingsStore();
   const syncedServerLangRef = useRef<{
     readonly serverId: string | null;
     readonly language: "auto" | "en" | "ko" | undefined;
@@ -647,7 +634,8 @@ function MountedScreenRoot({
     return onExternalAdd((result) => {
       if (result.ok) {
         setExternalAddNotice(null);
-        if (slots.connections.home === null) {
+        const homeId = slots.connections.home?.id ?? null;
+        if (homeId === null || result.id === homeId) {
           registry.select(result.id);
         } else {
           const added = registry.get(result.id);

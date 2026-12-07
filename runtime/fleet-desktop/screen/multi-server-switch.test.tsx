@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR } from "@fleet-console/protocol/api/contract";
+import { DEFAULT_FONTS } from "@fleet-console/protocol/features/settings/shared/fonts";
 import { flushSync } from "react-dom";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -49,7 +50,11 @@ interface HarnessCommodore {
  */
 function createMultiServerFetchHarness(
   initialServers: Record<string, Partial<ServerMockBehavior>>,
-  options: { readonly roster?: Record<string, readonly HarnessCommodore[]>; readonly remoteAccess?: boolean } = {},
+  options: {
+    readonly roster?: Record<string, readonly HarnessCommodore[]>;
+    readonly remoteAccess?: boolean;
+    readonly globalSettings?: Record<string, Record<string, unknown>>;
+  } = {},
 ) {
   const behaviors = new Map<string, ServerMockBehavior>();
   for (const [id, partial] of Object.entries(initialServers)) {
@@ -168,6 +173,7 @@ function createMultiServerFetchHarness(
                 acknowledgment: null,
               },
             } : {}),
+            ...(options.globalSettings?.[connectionId] ?? {}),
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         ),
@@ -437,6 +443,20 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
     }, {
       roster: { home: [{ id: "c-home", name: "Mac Boss" }], "remote-a": [{ id: "c-studio", name: "Studio Boss" }] },
       remoteAccess: true,
+      globalSettings: {
+        home: {
+          theme: "dark",
+          language: "en",
+          fonts: { ...DEFAULT_FONTS, ui: { ...DEFAULT_FONTS.ui, size: 14 } },
+          shortcuts: {},
+        },
+        "remote-a": {
+          theme: "light",
+          language: "ko",
+          fonts: { ...DEFAULT_FONTS, ui: { ...DEFAULT_FONTS.ui, size: 18 } },
+          shortcuts: { commandPalette: ["Mod+Shift+K"] },
+        },
+      },
     });
     globalThis.fetch = harness.fetchMock as unknown as typeof globalThis.fetch;
 
@@ -483,6 +503,15 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
         expect(getServerStatus(slotsHandle, "This Mac")).toBe("open");
         expect(getServerStatus(slotsHandle, "Studio Remote")).toBe("open");
         expect(getServerStatus(slotsHandle, "Legacy Remote")).toBe("incompatible");
+        // Device display preferences remain single-owned by home across every switch.
+        expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+        expect(document.documentElement.style.getPropertyValue("--font-ui-size")).toBe("14px");
+        expect(document.documentElement.lang).toBe("en");
+      }
+
+      // Never asks any server for device system fonts (Contract §6.5).
+      for (const reqs of harness.requestsByServer.values()) {
+        expect(reqs.filter((r) => r.path === "/api/v1/system-fonts")).toHaveLength(0);
       }
 
       // Zero document reload across all 5 switches.
