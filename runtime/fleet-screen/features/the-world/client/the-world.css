@@ -25971,3 +25971,273 @@ html[data-window-drag="true"] .the-world-root :is(
   border-color: var(--wr-hairline-strong);
   color: var(--world-hud-ink-strong);
 }
+
+/* ============================================================================
+ * V10. 3D 오버레이(작업 칩 · 원거리 네임태그 · 낮 tone-dot) & 구역 인스펙터 3시간대 유리 정렬
+ * (L17000~17400 공통 토큰 블록 무수정 · companion-overlay 및 일반 다크 콘솔 무영향)
+ * ============================================================================ */
+
+/* 1) 작업 스텝 칩(.the-world-work-chip) 낮·노을·밤 전용 유리 분기 */
+.the-world-root[data-sky-phase="day"] .the-world-work-chip {
+  background: oklch(99% 0.006 94 / 92%);
+  border-color: color-mix(in oklch, var(--mongle-teal) 46%, var(--world-read-border));
+  color: var(--world-ink-teal);
+  box-shadow:
+    inset 0 1px 0 var(--world-read-highlight),
+    0 5px 14px -4px oklch(22% 0.022 220 / 22%);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-work-chip .the-world-work-chip-dot {
+  background: var(--world-ink-teal);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-work-chip[data-tone="amber"] {
+  border-color: color-mix(in oklch, var(--mongle-amber) 54%, var(--world-read-border));
+  color: var(--world-ink-amber);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-work-chip[data-tone="amber"] .the-world-work-chip-dot {
+  background: var(--world-ink-amber);
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-work-chip {
+  background: color-mix(in oklch, var(--mongle-amber) 14%, oklch(20% 0.024 32 / 90%));
+  border-color: color-mix(in oklch, var(--mongle-amber) 42%, oklch(92% 0.024 68 / 24%));
+  color: color-mix(in oklch, var(--mongle-teal) 72%, oklch(94% 0.022 76));
+  box-shadow:
+    inset 0 1px 0 var(--world-read-highlight),
+    0 6px 16px -4px oklch(12% 0.024 25 / 44%);
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-work-chip .the-world-work-chip-dot {
+  background: color-mix(in oklch, var(--mongle-teal) 74%, oklch(94% 0.022 76));
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-work-chip[data-tone="amber"] {
+  border-color: color-mix(in oklch, var(--mongle-amber) 60%, oklch(92% 0.024 68 / 24%));
+  color: color-mix(in oklch, var(--mongle-amber) 82%, oklch(97% 0.014 82));
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-work-chip[data-tone="amber"] .the-world-work-chip-dot {
+  background: var(--mongle-amber);
+}
+
+.the-world-root[data-sky-phase="night"] .the-world-work-chip {
+  background: oklch(15% 0.022 258 / 88%);
+  border-color: color-mix(in oklch, var(--mongle-teal) 50%, oklch(86% 0.020 248 / 20%));
+  color: oklch(96% 0.010 210);
+  box-shadow:
+    inset 0 1px 0 var(--world-read-highlight),
+    0 6px 16px -4px oklch(6% 0.016 258 / 48%);
+}
+
+/* 2) 원거리 3D 네임태그 최소 불투명도 · 외곽 그림자 보강 & 낮 tone-dot 미세 외곽 링 */
+.the-world-root .the-world-actor-anchor.is-distant {
+  opacity: 0.86;
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-nametag {
+  background: oklch(99% 0.006 94 / 92%);
+  border-color: oklch(30% 0.022 230 / 22%);
+  box-shadow:
+    inset 0 1px 0 oklch(100% 0 0 / 90%),
+    0 4px 14px -2px oklch(20% 0.024 220 / 24%),
+    0 1px 3px oklch(18% 0.020 220 / 16%);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-actor-anchor.is-distant .the-world-nametag {
+  background: oklch(99.2% 0.006 94 / 94%);
+  border-color: oklch(28% 0.022 230 / 26%);
+  box-shadow:
+    inset 0 1px 0 oklch(100% 0 0 / 90%),
+    0 5px 16px -2px oklch(18% 0.024 220 / 28%),
+    0 1px 4px oklch(16% 0.020 220 / 20%);
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-actor-anchor.is-distant .the-world-nametag,
+.the-world-root[data-sky-phase="night"] .the-world-actor-anchor.is-distant .the-world-nametag {
+  box-shadow:
+    inset 0 1px 0 var(--world-hud-border-highlight),
+    0 5px 16px -2px oklch(8% 0.020 250 / 48%),
+    0 1px 4px oklch(8% 0.016 250 / 32%);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-tone-dot {
+  box-shadow: 0 0 0 1px oklch(28% 0.020 252 / 24%);
+}
+
+/* 3) 구역 인스펙터(.the-world-district-card) 3시간대 유리 정렬 · 액션 위계 · 노을 아이콘 조율 */
+.the-world-root .the-world-district-card {
+  --di-glass-chip: oklch(98% 0.012 248 / 8%);
+  --di-glass-chip-hover: oklch(98% 0.012 248 / 15%);
+  --di-glass-well: oklch(12% 0.020 258 / 52%);
+  --di-glass-active-bg: color-mix(in oklch, var(--mongle-amber) 18%, oklch(23% 0.024 258 / 86%));
+  --di-glass-active-border: color-mix(in oklch, var(--mongle-amber) 54%, oklch(86% 0.022 248 / 24%));
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-district-card {
+  --di-glass-chip: oklch(99.5% 0.005 94 / 78%);
+  --di-glass-chip-hover: oklch(100% 0.003 94 / 94%);
+  --di-glass-well: oklch(94.6% 0.011 92 / 64%);
+  --di-glass-active-bg: color-mix(in oklch, var(--mongle-amber) 15%, oklch(99.8% 0.004 94 / 94%));
+  --di-glass-active-border: color-mix(in oklch, var(--mongle-amber) 54%, oklch(72% 0.022 86 / 40%));
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-district-card {
+  --di-glass-chip: oklch(98% 0.022 68 / 10%);
+  --di-glass-chip-hover: oklch(98% 0.022 68 / 18%);
+  --di-glass-well: color-mix(in oklch, var(--mongle-amber) 8%, oklch(16% 0.022 32 / 52%));
+  --di-glass-active-bg: color-mix(in oklch, var(--mongle-amber) 22%, oklch(28% 0.026 36 / 84%));
+  --di-glass-active-border: color-mix(in oklch, var(--mongle-amber) 58%, oklch(92% 0.024 68 / 26%));
+}
+
+/* 구역 인스펙터 구분선 전 시간대 선명도 복원 */
+.the-world-root .the-world-district-card .the-world-district-head,
+.the-world-root .the-world-district-card .the-world-district-switch-bar {
+  border-bottom-color: var(--world-read-border-subtle);
+}
+
+.the-world-root .the-world-district-card .the-world-district-style-row,
+.the-world-root .the-world-district-card .the-world-district-actions {
+  border-top-color: var(--world-read-border-subtle);
+}
+
+/* Tier 1 · #id · 연결 목표 상태 배지 · < / > · 저장 버튼 · 발전도 빈 트랙 유리 정렬 */
+.the-world-root .the-world-district-card .the-world-district-tier-pill {
+  background: color-mix(in oklch, var(--district-tone, var(--mongle-amber)) 14%, var(--di-glass-chip));
+  border-color: color-mix(in oklch, var(--district-tone, var(--mongle-amber)) 42%, var(--world-read-border));
+  box-shadow: inset 0 1px 0 var(--world-read-highlight);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-district-card .the-world-district-id-chip,
+.the-world-root .the-world-district-card .the-world-district-objective-status {
+  background: var(--di-glass-chip);
+  border-color: var(--world-read-border);
+  box-shadow: inset 0 1px 0 var(--world-read-highlight);
+  color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-district-card .the-world-district-objective-status.is-active {
+  border-color: color-mix(in oklch, var(--mongle-cerulean) 44%, var(--world-read-border));
+  background: color-mix(in oklch, var(--mongle-cerulean) 14%, var(--di-glass-chip));
+  color: var(--world-ink-cerulean);
+}
+
+.the-world-root .the-world-district-card .the-world-district-objective-status.is-review,
+.the-world-root .the-world-district-card .the-world-district-objective-status.is-criteria {
+  border-color: var(--di-glass-active-border);
+  background: var(--di-glass-active-bg);
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-district-card .the-world-district-objective-status.is-done {
+  border-color: color-mix(in oklch, var(--mongle-moss) 44%, var(--world-read-border));
+  background: color-mix(in oklch, var(--mongle-moss) 14%, var(--di-glass-chip));
+  color: var(--world-ink-moss);
+}
+
+.the-world-root .the-world-district-card .the-world-district-switch-nav,
+.the-world-root .the-world-district-card .the-world-district-note-btn {
+  background: var(--di-glass-chip);
+  border-color: var(--world-read-border);
+  box-shadow: inset 0 1px 0 var(--world-read-highlight);
+  color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-district-card .the-world-district-switch-nav:hover,
+.the-world-root .the-world-district-card .the-world-district-note-btn:hover:not(:disabled) {
+  background: var(--di-glass-chip-hover);
+  border-color: var(--di-glass-active-border);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-district-card .the-world-district-tier-seg {
+  background: var(--di-glass-well);
+  box-shadow: inset 0 1px 2px oklch(24% 0.020 82 / 12%);
+}
+
+/* 하단 액션 위계: Primary(지시하기) vs Secondary(작전 깃발 꽂고 지시 · 바로 꽂기) */
+.the-world-root .the-world-district-card .the-world-district-opflag-trigger {
+  background: var(--di-glass-chip);
+  border-color: var(--world-read-border);
+  box-shadow: inset 0 1px 0 var(--world-read-highlight);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-district-card .the-world-district-opflag-trigger:hover,
+.the-world-root .the-world-district-card .the-world-district-opflag-trigger.is-active {
+  background: var(--di-glass-chip-hover);
+  border-color: var(--di-glass-active-border);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-district-card .the-world-district-note-btn.is-save:not(:disabled) {
+  background: var(--di-glass-chip);
+  border-color: color-mix(in oklch, var(--mongle-amber) 40%, var(--world-read-border));
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-district-card .the-world-district-note-btn.is-save:hover:not(:disabled) {
+  background: var(--di-glass-active-bg);
+  border-color: var(--di-glass-active-border);
+}
+
+.the-world-root .the-world-district-card .the-world-district-action.is-primary {
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklch, var(--mongle-amber) 24%, var(--di-glass-active-bg)) 0%,
+    var(--di-glass-active-bg) 100%
+  );
+  border-color: var(--di-glass-active-border);
+  box-shadow:
+    inset 0 1px 0 var(--world-read-highlight),
+    0 4px 12px -6px oklch(22% 0.022 60 / 28%);
+  color: var(--world-hud-ink-strong);
+  font-weight: var(--weight-bold);
+}
+
+.the-world-root .the-world-district-card .the-world-district-action.is-primary:hover {
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklch, var(--mongle-amber) 34%, var(--di-glass-active-bg)) 0%,
+    color-mix(in oklch, var(--mongle-amber) 22%, var(--di-glass-active-bg)) 100%
+  );
+  border-color: color-mix(in oklch, var(--mongle-amber) 72%, var(--world-read-border));
+}
+
+/* 구역 인스펙터 낮 고대비 아이콘 & 노을 한색 아이콘·점 황혼 톤 정렬 */
+.the-world-root[data-sky-phase="day"] .the-world-district-card .the-world-icon.is-tone-amber { color: var(--world-ink-amber); }
+.the-world-root[data-sky-phase="day"] .the-world-district-card .the-world-icon.is-tone-teal { color: var(--world-ink-teal); }
+.the-world-root[data-sky-phase="day"] .the-world-district-card .the-world-icon.is-tone-cerulean { color: var(--world-ink-cerulean); }
+.the-world-root[data-sky-phase="day"] .the-world-district-card .the-world-icon.is-tone-moss { color: var(--world-ink-moss); }
+.the-world-root[data-sky-phase="day"] .the-world-district-card .the-world-icon.is-tone-rose { color: var(--world-ink-rose); }
+.the-world-root[data-sky-phase="day"] .the-world-district-card .the-world-icon.is-tone-indigo { color: var(--world-ink-indigo); }
+.the-world-root[data-sky-phase="day"] .the-world-district-card .the-world-icon.is-tone-plum { color: var(--world-ink-plum); }
+
+.the-world-root[data-sky-phase="sunset"] .the-world-district-card .the-world-icon.is-tone-cerulean {
+  color: color-mix(in oklch, var(--mongle-amber) 48%, oklch(90% 0.024 74));
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-district-card .the-world-icon.is-tone-teal,
+.the-world-root[data-sky-phase="sunset"] .the-world-district-card .the-world-icon.is-tone-moss {
+  color: color-mix(in oklch, var(--mongle-moss) 64%, oklch(92% 0.024 74));
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-district-card .the-world-icon.is-tone-indigo {
+  color: color-mix(in oklch, var(--mongle-plum) 62%, oklch(92% 0.024 72));
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-district-card .the-world-district-objective-status.is-active {
+  border-color: color-mix(in oklch, var(--mongle-amber) 40%, var(--world-read-border));
+  background: color-mix(in oklch, var(--mongle-amber) 14%, var(--di-glass-chip));
+  color: color-mix(in oklch, var(--mongle-amber) 68%, oklch(94% 0.022 76));
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-district-card .the-world-drawer-switch-dot.is-working {
+  background: color-mix(in oklch, var(--mongle-amber) 54%, oklch(92% 0.024 74));
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-district-card .the-world-district-status.is-available {
+  color: color-mix(in oklch, var(--mongle-moss) 68%, oklch(92% 0.024 74));
+}

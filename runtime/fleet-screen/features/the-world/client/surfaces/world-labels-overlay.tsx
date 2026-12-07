@@ -78,7 +78,7 @@ const LANDMARK_BOX_WIDTH_PX = 148;
 const LANDMARK_WIDE_BOX_WIDTH_PX = 176;
 const COLLIDE_MAX_SHIFT_PX = 76;
 const COLLIDE_FAR_DISTANCE_M = 18;
-const COLLIDE_FADED_OPACITY = 0.24;
+const COLLIDE_FADED_OPACITY = 0.5;
 const SPEECH_HIDE_DISTANCE_M = 32;
 const VILLAGE_FADE_START_M = 36;
 const SKY_PIN_FADE_START_M = 24;
@@ -1233,7 +1233,7 @@ export const WorldLabelsOverlay = memo(
               (actorPlayerDist - ACTOR_GROUND_FADE_START_M)
                 / (ACTOR_GROUND_HIDE_DISTANCE_M - ACTOR_GROUND_FADE_START_M),
             );
-            actorOpacity *= 1 - tFade * 0.88;
+            actorOpacity *= Math.max(0.56, 1 - tFade * 0.44);
             actorScale *= 1 - tFade * 0.12;
           } else if (isFlying && !isPriority && !activeSpeech && !hasTicker) {
             const tPlayerFade = actorPlayerDist > ACTOR_FLIGHT_FADE_START_M
