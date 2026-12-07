@@ -1,0 +1,819 @@
+/**
+ * 「더 월드」 마을 3D 전과 기념비(`trophy-statue.glb`) 명판 각인·성과 등급 장식 & 은은한 야간 받침 조명 모듈.
+ *
+ * - 정규화된 `trophy-statue.glb`(`targetHeight = 2.45m`)의 정면 황동 명판(`X=[-0.163,+0.178], Y=[0.637,0.835], Z=+0.453`)과
+ *   팔각 석조 기단(`BaseStep1` r≈0.73m, `PedestalShaft` Y=[0.38,1.06]) 좌표에 밀착 정렬된다.
+ * - 마을 완료 목표 수 · PR 수 · 봉인 결과물 수로 1~5단계 성과 등급을 산출해
+ *   고해상도 음각 월계관·각인선 황동 명판 + 실제 3D 입체 별표 릴리프(1~5성) + 등급별 상단 문장/기단 장식을 차별화한다.
+ * - 야간(`nightFactor`)에는 기단 하단 4모서리의 소형 매립 업라이트 렌즈, 부드러운 바닥 온백 링,
+ *   받침 하단을 낮게 감싸는 저강도 프레넬 업라이트 워시만 켜져 과한 빛기둥·블룸 과노출 없이 '은은함'을 유지한다.
+ */
+
+import {
+  AdditiveBlending,
+  BoxGeometry,
+  BufferAttribute,
+  BufferGeometry,
+  CanvasTexture,
+  Color,
+  CylinderGeometry,
+  DoubleSide,
+  ExtrudeGeometry,
+  Group,
+  Mesh,
+  MeshStandardMaterial,
+  PlaneGeometry,
+  RingGeometry,
+  ShaderMaterial,
+  Shape,
+  SRGBColorSpace,
+} from "three";
+
+import { markSharedGeometry } from "./instanced-buckets.js";
+
+export type TrophyMonumentRank = 1 | 2 | 3 | 4 | 5;
+
+export interface TrophyMonumentMetrics {
+  readonly completedCount: number;
+  readonly prCount: number;
+  readonly evidenceCount: number;
+  readonly overallTier?: number | undefined;
+}
+
+export interface TrophyMonumentOrnamentOptions extends TrophyMonumentMetrics {
+  readonly toneHex: number;
+}
+
+export interface TrophyMonumentOrnamentHandle {
+  readonly root: Group;
+  readonly rank: TrophyMonumentRank;
+  /** 야간·눈 상태에 맞춰 은은한 하단 업라이트와 명판 미세 반사를 0-GC로 갱신한다. */
+  update(elapsed: number, nightFactor: number, snowStrength: number): void;
+  /** 전용 머티리얼·캔버스 텍스처를 정리하고 부모에서 분리한다. */
+  dispose(): void;
+}
+
+/**
+ * 마을의 완료 목표 수 · PR 수 · 봉인 결과물 수를 바탕으로 1~5성 기념비 등급을 산출한다.
+ *
+ * - Rank 1 (1성): 전과관 진입(열린 후속 안건·검토 증거 등) — 단정한 고전 청동·황동 명판 + 잔가지 월계 + 중앙 1성
+ * - Rank 2 (2성): 완료 1 + PR 1 (score 4~5) — 따뜻한 새틴 황동 + 대칭 쌍월계관 + 2성 + 상단 크레스트 바
+ * - Rank 3 (3성): 완료 1 + PR 1 + 다수 증거(score 6~7) 또는 완료 2+ — 도금 황금 + 이중 월계관 + 3성 + 사령관 톤 문장 보석 + 기단 숄더 월계
+ * - Rank 4 (4성): score 8~11 — 4성 아치 + 풍성한 쌍월계 + 상단 문장 보석 + 기단 숄더 장식
+ * - Rank 5 (5성): score 12+ — 5성 왕관 아치 + 최상위 월계 + 기단 숄더·하단 금테 장식
+ */
+export function computeTrophyMonumentRank(metrics: TrophyMonumentMetrics): TrophyMonumentRank {
+  const completed = Math.max(0, Math.floor(metrics.completedCount));
+  const pr = Math.max(0, Math.floor(metrics.prCount));
+  const evidence = Math.max(0, Math.floor(metrics.evidenceCount));
+  const score = completed * 2 + pr * 2 + Math.min(3, evidence);
+  if (score >= 12) return 5;
+  if (score >= 8) return 4;
+  if (score >= 6) return 3;
+  if (score >= 4) return 2;
+  return 1;
+}
+
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = clamp01((x - edge0) / (edge1 - edge0));
+  return t * t * (3 - 2 * t);
+}
+
+// `trophy-statue.glb` 정규화(targetHeight=2.45m) 기준 정면 황동 명판 좌표
+const PLAQUE_CX = 0.00765;
+const PLAQUE_CY = 0.7359;
+const PLAQUE_FRONT_Z = 0.4532;
+const PLAQUE_W = 0.336;
+const PLAQUE_H = 0.192;
+
+interface SharedOrnamentGeos {
+  readonly plaquePlate: PlaneGeometry;
+  readonly plaqueBezelTop: BoxGeometry;
+  readonly plaqueBezelSide: BoxGeometry;
+  readonly starRelief: BufferGeometry;
+  readonly crestBar: BoxGeometry;
+  readonly crestGem: CylinderGeometry;
+  readonly shoulderLeaf: BufferGeometry;
+  readonly baseFillet: RingGeometry;
+  readonly puckBody: CylinderGeometry;
+  readonly puckLens: CylinderGeometry;
+  readonly groundPool: PlaneGeometry;
+  readonly uplightSkirt: BufferGeometry;
+}
+
+let sharedGeos: SharedOrnamentGeos | null = null;
+
+function createStarReliefGeometry(): BufferGeometry {
+  const shape = new Shape();
+  const points = 5;
+  const outerR = 1.0;
+  const innerR = 0.44;
+  for (let i = 0; i < points * 2; i += 1) {
+    const r = i % 2 === 0 ? outerR : innerR;
+    const ang = (i * Math.PI) / points + Math.PI * 0.5;
+    const x = Math.cos(ang) * r;
+    const y = Math.sin(ang) * r;
+    if (i === 0) shape.moveTo(x, y);
+    else shape.lineTo(x, y);
+  }
+  shape.closePath();
+  const geo = new ExtrudeGeometry(shape, {
+    depth: 0.24,
+    bevelEnabled: true,
+    bevelThickness: 0.09,
+    bevelSize: 0.08,
+    bevelSegments: 2,
+    curveSegments: 4,
+  });
+  geo.center();
+  return markSharedGeometry(geo);
+}
+
+function createShoulderLeafGeometry(): BufferGeometry {
+  const shape = new Shape();
+  shape.moveTo(0, 0);
+  shape.quadraticCurveTo(0.036, 0.018, 0.072, 0.004);
+  shape.quadraticCurveTo(0.038, -0.016, 0, 0);
+  const geo = new ExtrudeGeometry(shape, {
+    depth: 0.012,
+    bevelEnabled: true,
+    bevelThickness: 0.003,
+    bevelSize: 0.003,
+    bevelSegments: 1,
+    curveSegments: 6,
+  });
+  geo.center();
+  return markSharedGeometry(geo);
+}
+
+/**
+ * 기단 하단(`y=0.03..0.82m`)에 밀착해 위로 부드럽게 사라지는 저프로파일 팔각 업라이트 워시 스커트.
+ * 수직 빛기둥이 생기지 않도록 높이를 받침 하단(0.82m)으로 제한하고 UV.y로 0까지 완전 감쇠시킨다.
+ */
+function createUplightSkirtGeometry(): BufferGeometry {
+  const segs = 24;
+  const rings = 4;
+  const ringHeights = [0.03, 0.20, 0.48, 0.82];
+  const ringRadii = [0.785, 0.715, 0.615, 0.505];
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let ri = 0; ri < rings; ri += 1) {
+    const y = ringHeights[ri]!;
+    const r = ringRadii[ri]!;
+    const v = ri / (rings - 1);
+    for (let si = 0; si <= segs; si += 1) {
+      const u = si / segs;
+      const ang = u * Math.PI * 2;
+      const cosA = Math.cos(ang);
+      const sinA = Math.sin(ang);
+      positions.push(cosA * r, y, sinA * r);
+      normals.push(cosA, 0.22, sinA);
+      uvs.push(u, v);
+    }
+  }
+  const stride = segs + 1;
+  for (let ri = 0; ri < rings - 1; ri += 1) {
+    for (let si = 0; si < segs; si += 1) {
+      const a = ri * stride + si;
+      const b = a + 1;
+      const c = a + stride;
+      const d = c + 1;
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+
+  const geo = new BufferGeometry();
+  geo.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
+  geo.setAttribute("normal", new BufferAttribute(new Float32Array(normals), 3));
+  geo.setAttribute("uv", new BufferAttribute(new Float32Array(uvs), 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return markSharedGeometry(geo);
+}
+
+function getSharedGeos(): SharedOrnamentGeos {
+  if (sharedGeos) return sharedGeos;
+  const groundPool = new PlaneGeometry(2.55, 2.55);
+  groundPool.rotateX(-Math.PI * 0.5);
+  const baseFillet = new RingGeometry(0.71, 0.76, 8);
+  baseFillet.rotateX(-Math.PI * 0.5);
+  baseFillet.rotateY(Math.PI / 8);
+
+  sharedGeos = {
+    plaquePlate: markSharedGeometry(new PlaneGeometry(PLAQUE_W, PLAQUE_H)),
+    plaqueBezelTop: markSharedGeometry(new BoxGeometry(PLAQUE_W + 0.016, 0.011, 0.012)),
+    plaqueBezelSide: markSharedGeometry(new BoxGeometry(0.011, PLAQUE_H + 0.010, 0.012)),
+    starRelief: createStarReliefGeometry(),
+    crestBar: markSharedGeometry(new BoxGeometry(0.155, 0.016, 0.014)),
+    crestGem: markSharedGeometry(new CylinderGeometry(0.018, 0.022, 0.012, 8)),
+    shoulderLeaf: createShoulderLeafGeometry(),
+    baseFillet: markSharedGeometry(baseFillet),
+    puckBody: markSharedGeometry(new CylinderGeometry(0.056, 0.068, 0.044, 10)),
+    puckLens: markSharedGeometry(new CylinderGeometry(0.042, 0.044, 0.016, 10)),
+    groundPool: markSharedGeometry(groundPool),
+    uplightSkirt: createUplightSkirtGeometry(),
+  };
+  return sharedGeos;
+}
+
+function drawLaurelLeaf(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  angle: number,
+  len: number,
+  wid: number,
+  fill: string,
+  stroke?: string,
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.quadraticCurveTo(len * 0.48, -wid, len, 0);
+  ctx.quadraticCurveTo(len * 0.48, wid, 0, 0);
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawEngravedStarOutline(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  outerR: number,
+  innerR: number,
+  fill: string,
+  stroke: string,
+): void {
+  ctx.save();
+  ctx.beginPath();
+  for (let i = 0; i < 10; i += 1) {
+    const r = i % 2 === 0 ? outerR : innerR;
+    const a = (i * Math.PI) / 5 - Math.PI * 0.5;
+    const x = cx + Math.cos(a) * r;
+    const y = cy + Math.sin(a) * r;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = 2.0;
+  ctx.stroke();
+  ctx.restore();
+}
+
+function createPlaqueTextures(
+  rank: TrophyMonumentRank,
+  prCount: number,
+  completedCount: number,
+): { readonly albedo: CanvasTexture; readonly bump: CanvasTexture } | null {
+  if (typeof document === "undefined") return null;
+  const W = 512;
+  const H = 288;
+
+  const albedoCanvas = document.createElement("canvas");
+  albedoCanvas.width = W;
+  albedoCanvas.height = H;
+  const ctx = albedoCanvas.getContext("2d");
+
+  const bumpCanvas = document.createElement("canvas");
+  bumpCanvas.width = W;
+  bumpCanvas.height = H;
+  const bctx = bumpCanvas.getContext("2d");
+  if (!ctx || !bctx) return null;
+
+  // 등급별 황동 팔레트 (Rank 1 고전 청동 → Rank 2 새틴 황동 → Rank 3+ 깊은 도금 황금)
+  const bgTop = rank >= 3 ? "#7b5418" : rank === 2 ? "#6e4d1c" : "#5e431f";
+  const bgMid = rank >= 3 ? "#9b6d22" : rank === 2 ? "#865f24" : "#735327";
+  const bgBot = rank >= 3 ? "#624011" : rank === 2 ? "#573c14" : "#4b3518";
+  const reliefBright = rank >= 3 ? "#ffe7a3" : rank === 2 ? "#f6d687" : "#e5c273";
+  const reliefMid = rank >= 3 ? "#e4b247" : rank === 2 ? "#d4a23f" : "#c1923d";
+  const grooveDark = "#2d1d08";
+
+  // 1. 바탕: 브러시드 황동 그라데이션 + 미세 수평 결
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, bgTop);
+  grad.addColorStop(0.42, bgMid);
+  grad.addColorStop(1, bgBot);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  bctx.fillStyle = "#767676";
+  bctx.fillRect(0, 0, W, H);
+
+  // 은은한 브러시드 결
+  ctx.globalAlpha = 0.08;
+  for (let y = 6; y < H - 6; y += 5) {
+    ctx.fillStyle = y % 10 === 0 ? "#fff3cc" : "#221506";
+    ctx.fillRect(10, y, W - 20, 1.5);
+  }
+  ctx.globalAlpha = 1;
+
+  // 2. 이중 음각/양각 테두리 + 4모서리 리벳
+  const drawFrame = (target: CanvasRenderingContext2D, outerCol: string, grooveCol: string, innerCol: string) => {
+    target.strokeStyle = outerCol;
+    target.lineWidth = 9;
+    target.strokeRect(10, 10, W - 20, H - 20);
+
+    target.strokeStyle = grooveCol;
+    target.lineWidth = 4;
+    target.strokeRect(20, 20, W - 40, H - 40);
+
+    target.strokeStyle = innerCol;
+    target.lineWidth = 3;
+    target.strokeRect(27, 27, W - 54, H - 54);
+  };
+  drawFrame(ctx, reliefBright, grooveDark, reliefMid);
+  drawFrame(bctx, "#ebebeb", "#242424", "#d6d6d6");
+
+  // 코너 장식 리벳 4개
+  const rivets: readonly [number, number][] = [
+    [40, 40],
+    [W - 40, 40],
+    [40, H - 40],
+    [W - 40, H - 40],
+  ];
+  for (const [rx, ry] of rivets) {
+    ctx.beginPath();
+    ctx.arc(rx, ry, 7, 0, Math.PI * 2);
+    ctx.fillStyle = reliefBright;
+    ctx.fill();
+    ctx.strokeStyle = grooveDark;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    bctx.beginPath();
+    bctx.arc(rx, ry, 7, 0, Math.PI * 2);
+    bctx.fillStyle = "#f2f2f2";
+    bctx.fill();
+  }
+
+  // 3. 좌우 대칭 월계관 가지 릴리프 (등급이 높을수록 잎 수·아치 폭 확장)
+  const leafPairs = rank >= 4 ? 7 : rank === 3 ? 6 : rank === 2 ? 5 : 4;
+  const cx = W * 0.5;
+  const wreathBaseY = H - 56;
+  const wreathSpanX = rank >= 3 ? 168 : rank === 2 ? 156 : 142;
+
+  for (const side of [-1, 1] as const) {
+    const drawStemAndLeaves = (
+      target: CanvasRenderingContext2D,
+      stemColor: string,
+      leafFill: string,
+      leafEdge: string,
+    ) => {
+      target.save();
+      target.strokeStyle = stemColor;
+      target.lineWidth = 4.2;
+      target.lineCap = "round";
+      target.beginPath();
+      target.moveTo(cx + side * 14, wreathBaseY + 4);
+      target.bezierCurveTo(
+        cx + side * (wreathSpanX * 0.65),
+        wreathBaseY + 2,
+        cx + side * (wreathSpanX * 1.06),
+        H * 0.58,
+        cx + side * (wreathSpanX * 0.86),
+        62,
+      );
+      target.stroke();
+
+      for (let i = 0; i < leafPairs; i += 1) {
+        const t = (i + 0.55) / (leafPairs + 0.35);
+        // 3차 베지에 점과 접선 근사
+        const u = 1 - t;
+        const p0x = cx + side * 14;
+        const p0y = wreathBaseY + 4;
+        const p1x = cx + side * (wreathSpanX * 0.65);
+        const p1y = wreathBaseY + 2;
+        const p2x = cx + side * (wreathSpanX * 1.06);
+        const p2y = H * 0.58;
+        const p3x = cx + side * (wreathSpanX * 0.86);
+        const p3y = 62;
+
+        const px = u * u * u * p0x + 3 * u * u * t * p1x + 3 * u * t * t * p2x + t * t * t * p3x;
+        const py = u * u * u * p0y + 3 * u * u * t * p1y + 3 * u * t * t * p2y + t * t * t * p3y;
+        const tx = 3 * u * u * (p1x - p0x) + 6 * u * t * (p2x - p1x) + 3 * t * t * (p3x - p2x);
+        const ty = 3 * u * u * (p1y - p0y) + 6 * u * t * (p2y - p1y) + 3 * t * t * (p3y - p2y);
+        const baseAng = Math.atan2(ty, tx);
+
+        const len = 30 - t * 6 + (rank >= 3 ? 3 : 0);
+        const wid = 9.5 - t * 1.6;
+        // 바깥 잎 + 안쪽 잎 한 쌍
+        drawLaurelLeaf(target, px, py, baseAng - side * 0.54, len, wid, leafFill, leafEdge);
+        drawLaurelLeaf(target, px, py, baseAng + side * 0.48, len * 0.88, wid * 0.90, leafFill, leafEdge);
+      }
+      target.restore();
+    };
+
+    // 먼저 음각 그림자 살짝 오프셋 → 그 위에 양각 금빛 월계
+    ctx.save();
+    ctx.translate(0, 2.5);
+    drawStemAndLeaves(ctx, grooveDark, grooveDark, grooveDark);
+    ctx.restore();
+    drawStemAndLeaves(ctx, reliefMid, reliefBright, "#6d480f");
+    drawStemAndLeaves(bctx, "#d8d8d8", "#f6f6f6", "#303030");
+  }
+
+  // 하단 월계 리본 매듭
+  ctx.beginPath();
+  ctx.arc(cx, wreathBaseY + 2, 10, 0, Math.PI * 2);
+  ctx.fillStyle = reliefBright;
+  ctx.fill();
+  ctx.strokeStyle = grooveDark;
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+
+  bctx.beginPath();
+  bctx.arc(cx, wreathBaseY + 2, 10, 0, Math.PI * 2);
+  bctx.fillStyle = "#f4f4f4";
+  bctx.fill();
+
+  // 4. 중앙 별자리 음각 시트 (실제 3D 별 릴리프 뒤의 얕은 금빛 받침 고리)
+  const starCount = rank;
+  const starSpacing = starCount >= 5 ? 42 : starCount === 4 ? 48 : starCount === 3 ? 56 : starCount === 2 ? 62 : 0;
+  for (let i = 0; i < starCount; i += 1) {
+    const centered = i - (starCount - 1) * 0.5;
+    const sx = cx + centered * starSpacing;
+    const archDrop = Math.abs(centered) * (starCount >= 3 ? 6.5 : 0);
+    const sy = 104 + archDrop;
+    const isCenterStar = starCount % 2 === 1 && Math.abs(centered) < 0.01;
+    const rOut = isCenterStar && starCount >= 3 ? 25 : 21;
+    drawEngravedStarOutline(ctx, sx, sy, rOut, rOut * 0.45, "#6b4813", reliefBright);
+    drawEngravedStarOutline(bctx, sx, sy, rOut, rOut * 0.45, "#424242", "#e8e8e8");
+  }
+
+  // 5. 별 아래 은은한 전과 각인선(완료 목표·PR 수에 따라 1~3줄 문양 각인, 가독 불가 미세 글자 대신 조형 선)
+  const lineRows = completedCount > 0 || prCount > 0 ? (rank >= 3 ? 3 : 2) : 1;
+  const lineWidths = [164, 122, 86];
+  for (let li = 0; li < lineRows; li += 1) {
+    const ly = 158 + li * 21;
+    const halfW = (lineWidths[li] ?? 90) * 0.5;
+    ctx.strokeStyle = grooveDark;
+    ctx.lineWidth = 4.5;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(cx - halfW, ly + 2);
+    ctx.lineTo(cx + halfW, ly + 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = li === 0 ? reliefBright : reliefMid;
+    ctx.lineWidth = 3.0;
+    ctx.beginPath();
+    ctx.moveTo(cx - halfW, ly);
+    ctx.lineTo(cx + halfW, ly);
+    ctx.stroke();
+
+    bctx.strokeStyle = "#2b2b2b";
+    bctx.lineWidth = 4.0;
+    bctx.beginPath();
+    bctx.moveTo(cx - halfW, ly + 1);
+    bctx.lineTo(cx + halfW, ly + 1);
+    bctx.stroke();
+
+    bctx.strokeStyle = "#e6e6e6";
+    bctx.lineWidth = 2.6;
+    bctx.beginPath();
+    bctx.moveTo(cx - halfW, ly - 1);
+    bctx.lineTo(cx + halfW, ly - 1);
+    bctx.stroke();
+  }
+
+  // PR 성과 보유 시 중앙 각인선 양옆 다이아몬드 문양 추가
+  if (prCount > 0) {
+    const dY = 158;
+    const dOffset = 94;
+    for (const s of [-1, 1] as const) {
+      const dx = cx + s * dOffset;
+      ctx.beginPath();
+      ctx.moveTo(dx, dY - 6);
+      ctx.lineTo(dx + 6, dY);
+      ctx.lineTo(dx, dY + 6);
+      ctx.lineTo(dx - 6, dY);
+      ctx.closePath();
+      ctx.fillStyle = reliefBright;
+      ctx.fill();
+      ctx.strokeStyle = grooveDark;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      bctx.beginPath();
+      bctx.moveTo(dx, dY - 6);
+      bctx.lineTo(dx + 6, dY);
+      bctx.lineTo(dx, dY + 6);
+      bctx.lineTo(dx - 6, dY);
+      bctx.closePath();
+      bctx.fillStyle = "#f2f2f2";
+      bctx.fill();
+    }
+  }
+
+  const albedo = new CanvasTexture(albedoCanvas);
+  albedo.colorSpace = SRGBColorSpace;
+  albedo.anisotropy = 4;
+  albedo.needsUpdate = true;
+
+  const bump = new CanvasTexture(bumpCanvas);
+  bump.anisotropy = 4;
+  bump.needsUpdate = true;
+
+  return { albedo, bump };
+}
+
+export function createTrophyMonumentOrnament(
+  options: TrophyMonumentOrnamentOptions,
+): TrophyMonumentOrnamentHandle {
+  const rank = computeTrophyMonumentRank(options);
+  const geos = getSharedGeos();
+  const root = new Group();
+  root.name = `trophy-monument-ornament:rank-${rank}`;
+
+  const ownedMaterials: (MeshStandardMaterial | ShaderMaterial)[] = [];
+  const ownedTextures: CanvasTexture[] = [];
+
+  const textures = createPlaqueTextures(rank, options.prCount, options.completedCount);
+  if (textures) {
+    ownedTextures.push(textures.albedo, textures.bump);
+  }
+
+  // 1. 각인 황동 명판 본체 (기존 무지 황동 사각형 정면에 1.4mm 밀착 안착)
+  const plaqueMat = new MeshStandardMaterial({
+    color: textures ? 0xffffff : 0xb8862b,
+    map: textures?.albedo ?? null,
+    bumpMap: textures?.bump ?? null,
+    bumpScale: 0.018,
+    roughness: rank >= 3 ? 0.34 : 0.42,
+    metalness: rank >= 3 ? 0.72 : 0.62,
+    emissive: new Color(0xffe1aa),
+    emissiveIntensity: 0,
+  });
+  ownedMaterials.push(plaqueMat);
+
+  const plaqueMesh = new Mesh(geos.plaquePlate, plaqueMat);
+  plaqueMesh.position.set(PLAQUE_CX, PLAQUE_CY, PLAQUE_FRONT_Z + 0.0018);
+  plaqueMesh.castShadow = false;
+  plaqueMesh.receiveShadow = true;
+  root.add(plaqueMesh);
+
+  // 2. 입체 황동 테두리 몰딩 + 3D 양각 별표 릴리프 (1~5성)
+  const brassTrimMat = new MeshStandardMaterial({
+    color: rank >= 3 ? 0xf5cc62 : rank === 2 ? 0xe4b54a : 0xc89a3e,
+    roughness: 0.28,
+    metalness: 0.80,
+    emissive: new Color(0xffdfa0),
+    emissiveIntensity: 0,
+  });
+  ownedMaterials.push(brassTrimMat);
+
+  const topBezel = new Mesh(geos.plaqueBezelTop, brassTrimMat);
+  topBezel.position.set(PLAQUE_CX, PLAQUE_CY + PLAQUE_H * 0.5 + 0.003, PLAQUE_FRONT_Z + 0.003);
+  const botBezel = new Mesh(geos.plaqueBezelTop, brassTrimMat);
+  botBezel.position.set(PLAQUE_CX, PLAQUE_CY - PLAQUE_H * 0.5 - 0.003, PLAQUE_FRONT_Z + 0.003);
+  const leftBezel = new Mesh(geos.plaqueBezelSide, brassTrimMat);
+  leftBezel.position.set(PLAQUE_CX - PLAQUE_W * 0.5 - 0.003, PLAQUE_CY, PLAQUE_FRONT_Z + 0.003);
+  const rightBezel = new Mesh(geos.plaqueBezelSide, brassTrimMat);
+  rightBezel.position.set(PLAQUE_CX + PLAQUE_W * 0.5 + 0.003, PLAQUE_CY, PLAQUE_FRONT_Z + 0.003);
+  root.add(topBezel, botBezel, leftBezel, rightBezel);
+
+  // 실제 3D 양각 5각 별표 릴리프 (명판 상단 아치 정렬)
+  const starSpacing = rank >= 5 ? 0.036 : rank === 4 ? 0.041 : rank === 3 ? 0.048 : rank === 2 ? 0.054 : 0;
+  const starBaseY = PLAQUE_CY + 0.026;
+  for (let i = 0; i < rank; i += 1) {
+    const centered = i - (rank - 1) * 0.5;
+    const isCenterHero = rank % 2 === 1 && Math.abs(centered) < 0.01 && rank >= 3;
+    const starScale = isCenterHero ? 0.022 : 0.0185;
+    const archDrop = Math.abs(centered) * (rank >= 3 ? 0.0055 : 0);
+    const starMesh = new Mesh(geos.starRelief, brassTrimMat);
+    starMesh.position.set(
+      PLAQUE_CX + centered * starSpacing,
+      starBaseY - archDrop,
+      PLAQUE_FRONT_Z + 0.0072,
+    );
+    starMesh.scale.set(starScale, starScale, 0.015);
+    starMesh.castShadow = false;
+    starMesh.receiveShadow = false;
+    root.add(starMesh);
+  }
+
+  // 3. 등급별 차별화 장식 (Rank 2+: 상단 크레스트 바 / Rank 3+: 사령관 톤 법랑 문장 + 기단 숄더 월계 릴리프 / Rank 5: 하단 금테)
+  let gemMat: MeshStandardMaterial | null = null;
+  if (rank >= 2) {
+    const crestBar = new Mesh(geos.crestBar, brassTrimMat);
+    crestBar.position.set(PLAQUE_CX, PLAQUE_CY + PLAQUE_H * 0.5 + 0.016, PLAQUE_FRONT_Z + 0.001);
+    crestBar.scale.set(rank >= 3 ? 1.15 : 0.88, 1, 1);
+    root.add(crestBar);
+  }
+  if (rank >= 3) {
+    const enamelCol = new Color(options.toneHex).lerp(new Color(0xf6d379), 0.36);
+    gemMat = new MeshStandardMaterial({
+      color: enamelCol,
+      roughness: 0.24,
+      metalness: 0.32,
+      emissive: enamelCol.clone(),
+      emissiveIntensity: 0.06,
+    });
+    ownedMaterials.push(gemMat);
+    const gemMesh = new Mesh(geos.crestGem, gemMat);
+    gemMesh.rotation.x = Math.PI * 0.5;
+    gemMesh.position.set(PLAQUE_CX, PLAQUE_CY + PLAQUE_H * 0.5 + 0.019, PLAQUE_FRONT_Z + 0.008);
+    root.add(gemMesh);
+
+    // 상단 기단 턱(y≈1.195) 정면 좌우 은은한 금빛 월계 잎 장식 (3쌍 / Rank 4+ 4쌍)
+    const pairCount = rank >= 4 ? 4 : 3;
+    for (const side of [-1, 1] as const) {
+      for (let li = 0; li < pairCount; li += 1) {
+        const ang = side * (0.20 + li * 0.19);
+        const leaf = new Mesh(geos.shoulderLeaf, brassTrimMat);
+        const r = 0.458;
+        leaf.position.set(
+          PLAQUE_CX + Math.sin(ang) * r,
+          1.198 + li * 0.012,
+          Math.cos(ang) * r,
+        );
+        leaf.rotation.set(0.18, ang, side * (0.28 + li * 0.08));
+        leaf.scale.setScalar(1.0 + (pairCount - li) * 0.07);
+        root.add(leaf);
+      }
+    }
+  }
+  if (rank >= 5) {
+    const baseFilletMesh = new Mesh(geos.baseFillet, brassTrimMat);
+    baseFilletMesh.position.set(PLAQUE_CX, 0.204, 0);
+    root.add(baseFilletMesh);
+  }
+
+  // 4. 은은한 야간 받침 업라이트 (4모서리 소형 매립 조명 + 부드러운 바닥 온백 링 + 저프로파일 받침 워시)
+  const puckHousingMat = new MeshStandardMaterial({
+    color: 0x3b352c,
+    roughness: 0.72,
+    metalness: 0.48,
+  });
+  const puckLensMat = new MeshStandardMaterial({
+    color: 0xf4ebd8,
+    roughness: 0.25,
+    metalness: 0.05,
+    emissive: new Color(0xffe9c2),
+    emissiveIntensity: 0,
+  });
+  ownedMaterials.push(puckHousingMat, puckLensMat);
+
+  const puckAngles = [Math.PI * 0.25, Math.PI * 0.75, -Math.PI * 0.25, -Math.PI * 0.75] as const;
+  for (let pi = 0; pi < puckAngles.length; pi += 1) {
+    const a = puckAngles[pi]!;
+    const px = PLAQUE_CX + Math.cos(a) * 0.735;
+    const pz = Math.sin(a) * 0.735;
+    const body = new Mesh(geos.puckBody, puckHousingMat);
+    body.position.set(px, 0.024, pz);
+    const lens = new Mesh(geos.puckLens, puckLensMat);
+    lens.position.set(px, 0.048, pz);
+    root.add(body, lens);
+  }
+
+  // 4b. 바닥 온백 은은한 반사 풀 (과노출 금지, 받침 가장자리 r≈0.70m 부근에서 부드럽게 감쇠)
+  const groundPoolMat = new ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: AdditiveBlending,
+    uniforms: {
+      uOpacity: { value: 0 },
+      uColor: { value: new Color(0xffebd0) },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uOpacity;
+      uniform vec3 uColor;
+      varying vec2 vUv;
+      void main() {
+        vec2 p = (vUv - 0.5) * 2.0;
+        float r = length(p);
+        float innerMask = smoothstep(0.36, 0.56, r);
+        float outerFade = pow(max(0.0, 1.0 - smoothstep(0.54, 1.0, r)), 1.9);
+        float ang = atan(p.y, p.x);
+        float scallop = 0.80 + 0.20 * cos(ang * 4.0 + 3.14159265);
+        float alpha = innerMask * outerFade * scallop * uOpacity;
+        if (alpha < 0.002) discard;
+        gl_FragColor = vec4(uColor * alpha, alpha);
+      }
+    `,
+  });
+  ownedMaterials.push(groundPoolMat);
+  const groundPoolMesh = new Mesh(geos.groundPool, groundPoolMat);
+  groundPoolMesh.position.set(PLAQUE_CX, 0.026, 0);
+  groundPoolMesh.renderOrder = 2;
+  groundPoolMesh.visible = false;
+  root.add(groundPoolMesh);
+
+  // 4c. 받침 하단(y=0.03..0.82m)에 밀착해 위로 부드럽게 감싸는 저강도 프레넬 업라이트 워시 (빛기둥 절대 없음)
+  const uplightSkirtMat = new ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: DoubleSide,
+    blending: AdditiveBlending,
+    uniforms: {
+      uOpacity: { value: 0 },
+      uColor: { value: new Color(0xffe9c7) },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vWorldNormal;
+      varying vec3 vWorldPos;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uOpacity;
+      uniform vec3 uColor;
+      varying vec2 vUv;
+      varying vec3 vWorldNormal;
+      varying vec3 vWorldPos;
+      void main() {
+        float h = vUv.y;
+        float bottomIn = smoothstep(0.0, 0.14, h);
+        float topOut = pow(max(0.0, 1.0 - h), 2.55);
+        float ang = vUv.x * 6.2831853;
+        float scallop = 0.72 + 0.28 * cos(ang * 4.0 + 3.14159265);
+        vec3 viewDir = normalize(cameraPosition - vWorldPos);
+        float facing = pow(abs(dot(normalize(vWorldNormal), viewDir)), 1.25);
+        float alpha = bottomIn * topOut * scallop * facing * uOpacity;
+        if (alpha < 0.002) discard;
+        gl_FragColor = vec4(uColor * alpha, alpha);
+      }
+    `,
+  });
+  ownedMaterials.push(uplightSkirtMat);
+  const uplightSkirtMesh = new Mesh(geos.uplightSkirt, uplightSkirtMat);
+  uplightSkirtMesh.position.set(PLAQUE_CX, 0, 0);
+  uplightSkirtMesh.renderOrder = 3;
+  uplightSkirtMesh.visible = false;
+  root.add(uplightSkirtMesh);
+
+  let disposed = false;
+
+  return {
+    root,
+    rank,
+    update(elapsed, nightFactor, snowStrength) {
+      if (disposed) return;
+      const nightFade = smoothstep(0.14, 0.82, nightFactor);
+      const snowSoften = 1.0 - clamp01(snowStrength) * 0.16;
+      // 아주 미세한 숨결(±4%)만 주어 정적인 플라스틱 발광을 피하고 은은함을 유지
+      const breath = 0.96 + 0.04 * Math.sin(elapsed * 1.15);
+
+      const active = nightFade > 0.01;
+      // 블룸 임계값(1.08)보다 충분히 낮게 유지해 과노출·백색 빛기둥 원천 차단
+      puckLensMat.emissiveIntensity = active ? nightFade * 0.64 * breath : 0;
+      plaqueMat.emissiveIntensity = active ? nightFade * 0.20 * snowSoften : 0;
+      brassTrimMat.emissiveIntensity = active ? nightFade * 0.26 * snowSoften : 0;
+      if (gemMat) {
+        gemMat.emissiveIntensity = 0.05 + nightFade * 0.26;
+      }
+
+      groundPoolMesh.visible = active;
+      uplightSkirtMesh.visible = active;
+      if (active) {
+        groundPoolMat.uniforms["uOpacity"]!.value = nightFade * 0.19 * snowSoften * breath;
+        uplightSkirtMat.uniforms["uOpacity"]!.value = nightFade * 0.12 * snowSoften * breath;
+      }
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      root.removeFromParent();
+      for (const tex of ownedTextures) {
+        tex.dispose();
+      }
+      ownedTextures.length = 0;
+      for (const mat of ownedMaterials) {
+        mat.dispose();
+      }
+      ownedMaterials.length = 0;
+    },
+  };
+}

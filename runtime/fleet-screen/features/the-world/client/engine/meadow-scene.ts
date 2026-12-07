@@ -43,6 +43,7 @@ import {
   computeVillageWindmillPos,
   type WorldDistrictSpec,
   computeVillageTrophyStatueCandidates,
+  isVillageTrophyStatueSpotClear,
   type WorldGraphicsQuality,
   type WorldVillageBiome,
   type WorldVillageSpec,
@@ -61,6 +62,7 @@ import { PLAZA_LAYOUT } from "./plaza-layout.js";
 import type { WindowGroundGlowAnchor } from "./sky-and-lighting.js";
 import { applyPainterlyClothShader, createFlagClothGeometry } from "./world-prop-geometry.js";
 import { createProceduralLanternArch, type ProceduralLanternArchHandle } from "./lantern-arch-prop.js";
+import { createTrophyMonumentOrnament, type TrophyMonumentOrnamentHandle } from "./trophy-monument-ornament.js";
 import {
   createInstancedBucketBuilder,
   disposeObjectTree,
@@ -289,6 +291,8 @@ export interface CameraOccluder {
   readonly height: number;
   /** 차폐 하단 시작 높이(m, 예: 수목 수관·성문 상인방). 미지정 시 0. */
   readonly minY?: number | undefined;
+  /** 생성 시 1회 선계산된 지면 기준 높이(m). 매 프레임 getGroundHeight 재호출을 생략한다. */
+  readonly baseY?: number | undefined;
   readonly kind?: "gate" | "wall" | "tree" | "building" | "prop" | "foliage" | undefined;
 }
 
@@ -343,6 +347,8 @@ export interface MeadowSceneHandle {
   getSurfaceMaterial(x: number, z: number): MeadowFootstepSurface;
   /** 카메라 스프링-암 가림 방지용 경량 수직 실린더 목록(가로등·나무 수관·건물·성문·담장)을 반환한다. */
   getCameraOccluders(): readonly CameraOccluder[];
+  /** 2D 공간 격자로 XZ AABB와 겹치는 카메라 차폐 실린더만 0-GC로 조회한다. */
+  queryCameraOccludersInBox(minX: number, minZ: number, maxX: number, maxZ: number, out: CameraOccluder[]): number;
   /** `Raycaster` 기반 3인칭 카메라 차폐 회피(`setCameraOccluders`)에 등록할 경량 차폐 오브젝트 목록(0 렌더 비용). */
   getCameraOccluderObjects(): readonly Object3D[];
   /** 시냇가 상시 3D 낚시 포인트 표식 좌표 목록을 반환한다. */
@@ -762,7 +768,7 @@ mat3 twNormalMat3(mat3 m) {
     roughness: 0.88,
     metalness: 0.0,
   }));
-  matFoliageBase.customProgramCacheKey = () => "the-world-foliage-v3";
+  matFoliageBase.customProgramCacheKey = () => "the-world-foliage-v4";
   matFoliageBase.onBeforeCompile = (shader) => {
     shader.uniforms["uWindTime"] = windTimeUniform;
     shader.uniforms["uNight"] = meadowNightUniform;
@@ -798,15 +804,41 @@ mat3 twNormalMat3(mat3 m) {
         vec3 canopyGrad = mix(vec3(0.76, 0.80, 0.84), vec3(1.07, 1.06, 0.99), canopyTop);
         canopyGrad *= 1.0 + dapple * 0.048;
         diffuseColor.rgb *= canopyGrad;
+        // 야간 감광 전에 원 수종 색상(벚꽃·단풍·활엽/침엽)을 판별해 낮·밤 동일하게 겨울 조화 적용
+        vec3 baseCanopyRgb = diffuseColor.rgb;
         // 야간 자연 감광: 낮처럼 밝게 튀지 않고 달빛 숲 톤으로 차분히 가라앉힘
         float fLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
         vec3 nightFoliage = mix(vec3(0.11, 0.17, 0.28), diffuseColor.rgb * vec3(0.36, 0.44, 0.64), 0.58) * max(0.45, fLuma * 1.15);
         diffuseColor.rgb = mix(diffuseColor.rgb, nightFoliage, uNight * 0.66);
-        // 눈 날씨 수관 상단 은은한 서리/설경 틴트 (야간에도 달빛 설경 알베도 유지)
+        // 눈 날씨(uSnow > 0) 전용: 벚꽃·단풍 측면 채도를 겨울 서리 로즈·차분한 황토 톤으로 가라앉히고 전 수종 상단 적설 커버리지 통일 (맑음·노을 uSnow=0 완전 불변)
         if (uSnow > 0.005) {
-          float snowCap = smoothstep(0.22, 0.84, vFoliageNormalY) * (0.80 + 0.20 * (dapple * 0.5 + 0.5));
-          vec3 snowCanopyCol = mix(vec3(0.88, 0.93, 0.98), vec3(0.68, 0.78, 0.91), uNight);
-          diffuseColor.rgb = mix(diffuseColor.rgb, snowCanopyCol, snowCap * uSnow * 0.60);
+          float redExcess = max(0.0, baseCanopyRgb.r - baseCanopyRgb.g);
+          float warmCanopy = smoothstep(0.03, 0.12, redExcess);
+          float blossomMask = warmCanopy * smoothstep(-0.01, 0.035, baseCanopyRgb.b - baseCanopyRgb.g);
+          float autumnMask = warmCanopy * (1.0 - blossomMask);
+          float snowLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+          vec3 coolAir = mix(vec3(0.95, 0.97, 1.01), vec3(0.76, 0.84, 0.96), uNight);
+          vec3 winterGreen = mix(diffuseColor.rgb, vec3(snowLuma) * coolAir, 0.16);
+          vec3 winterRose = mix(
+            vec3(snowLuma) * mix(vec3(0.96, 0.93, 0.98), vec3(0.76, 0.83, 0.95), uNight),
+            diffuseColor.rgb * mix(vec3(0.84, 0.87, 0.94), vec3(0.75, 0.83, 0.95), uNight),
+            0.34
+          );
+          vec3 winterOchre = mix(
+            vec3(snowLuma) * mix(vec3(0.94, 0.91, 0.88), vec3(0.74, 0.82, 0.94), uNight),
+            diffuseColor.rgb * mix(vec3(0.80, 0.84, 0.90), vec3(0.73, 0.81, 0.93), uNight),
+            0.32
+          );
+          vec3 winterBody = mix(winterGreen, winterOchre, autumnMask);
+          winterBody = mix(winterBody, winterRose, blossomMask);
+          diffuseColor.rgb = mix(diffuseColor.rgb, winterBody, uSnow * mix(0.84, 0.96, warmCanopy));
+
+          float snowUp = smoothstep(0.14, 0.72, vFoliageNormalY);
+          float snowDrift = 0.82 + 0.18 * (dapple * 0.5 + 0.5);
+          float rimFrost = smoothstep(-0.08, 0.36, vFoliageNormalY) * mix(0.08, 0.18, warmCanopy);
+          vec3 snowCanopyCol = mix(vec3(0.91, 0.95, 0.99), vec3(0.70, 0.80, 0.93), uNight);
+          float capAmt = clamp((snowUp * snowDrift * mix(0.76, 0.84, warmCanopy) + rimFrost) * uSnow, 0.0, 0.88);
+          diffuseColor.rgb = mix(diffuseColor.rgb, snowCanopyCol, capAmt);
         }
         `,
       );
@@ -816,7 +848,7 @@ mat3 twNormalMat3(mat3 m) {
     roughness: 0.78,
     metalness: 0.0,
   }));
-  matBlossomBase.customProgramCacheKey = () => "the-world-blossom-v4";
+  matBlossomBase.customProgramCacheKey = () => "the-world-blossom-v5";
   matBlossomBase.onBeforeCompile = (shader) => {
     shader.uniforms["uNight"] = meadowNightUniform;
     shader.uniforms["uSnow"] = meadowSnowUniform;
@@ -841,11 +873,199 @@ mat3 twNormalMat3(mat3 m) {
         diffuseColor.rgb *= mix(0.86, 1.08, smoothstep(-0.3, 0.85, vBlossomNormalY));
         // 야간 꽃송이 감광: 원색 사탕 구슬처럼 튀거나 자체 발광하지 않도록 달빛 파스텔 톤으로 자연 감쇠
         diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.32, 0.40, 0.60), uNight * 0.72);
-        // 눈 날씨 꽃송이 상단 은은한 슈거 서리 틴트 (야간 달빛 톤 조화)
+        // 눈 날씨 꽃송이 측면 채도 겨울 서리 톤 완화 + 상단 파우더 적설 통일 (맑음·노을 uSnow=0 불변)
         if (uSnow > 0.005) {
-          float bFrost = smoothstep(0.30, 0.88, vBlossomNormalY) * uSnow;
+          float bLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+          vec3 bFrostTone = mix(
+            diffuseColor.rgb,
+            vec3(bLuma) * mix(vec3(0.95, 0.95, 1.00), vec3(0.75, 0.83, 0.95), uNight),
+            0.52
+          );
+          diffuseColor.rgb = mix(diffuseColor.rgb, bFrostTone, uSnow * 0.88);
+          float bFrost = smoothstep(0.18, 0.78, vBlossomNormalY) * uSnow;
           vec3 bSnowCol = mix(vec3(0.91, 0.95, 0.99), vec3(0.72, 0.81, 0.93), uNight);
-          diffuseColor.rgb = mix(diffuseColor.rgb, bSnowCol, bFrost * 0.40);
+          diffuseColor.rgb = mix(diffuseColor.rgb, bSnowCol, bFrost * 0.60);
+        }
+        `,
+      );
+  };
+
+  // V1 마을·광장 정제 3D 화단 전용 머티리얼 (베벨 석재 연석·흙 침대·아치형 잎 로제트·5엽 꽃송이, 계절 적설 연동)
+  const matFlowerbedStone = ownMat(new MeshStandardMaterial({
+    color: 0xffffff,
+    map: textures.stoneMap,
+    bumpMap: textures.stoneBump,
+    bumpScale: 0.036,
+    roughness: 0.84,
+    metalness: 0.02,
+    vertexColors: true,
+  }));
+  applyStoneSnowShader(matFlowerbedStone, "the-world-flowerbed-stone-v1", {
+    baseStrength: 0.64,
+    creviceBoost: 0.16,
+    normalMin: 0.34,
+    normalMax: 0.78,
+  });
+
+  const matFlowerbedSoil = ownMat(new MeshStandardMaterial({
+    color: 0xffffff,
+    map: textures.barkMap,
+    bumpMap: textures.barkBump,
+    bumpScale: 0.042,
+    roughness: 0.96,
+    metalness: 0.0,
+    vertexColors: true,
+  }));
+  matFlowerbedSoil.customProgramCacheKey = () => "the-world-flowerbed-soil-v1";
+  matFlowerbedSoil.onBeforeCompile = (shader) => {
+    shader.uniforms["uNight"] = meadowNightUniform;
+    shader.uniforms["uSnow"] = meadowSnowUniform;
+    shader.vertexShader = `${TW_NORMAL_MAT3_GLSL}\nvarying vec3 vSoilWorldPos;\nvarying float vSoilNormalY;\nvarying float vSoilRadial;\n` + shader.vertexShader
+      .replace(
+        "#include <begin_vertex>",
+        /* glsl */ `
+        #include <begin_vertex>
+        #ifdef USE_INSTANCING
+          vec4 soilWPos = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
+          vec3 soilWNorm = normalize(twNormalMat3(mat3(modelMatrix) * mat3(instanceMatrix)) * objectNormal);
+        #else
+          vec4 soilWPos = modelMatrix * vec4(transformed, 1.0);
+          vec3 soilWNorm = normalize(twNormalMat3(mat3(modelMatrix)) * objectNormal);
+        #endif
+        vSoilWorldPos = soilWPos.xyz;
+        vSoilNormalY = soilWNorm.y;
+        vSoilRadial = uv.x;
+        `,
+      );
+    shader.fragmentShader = `uniform float uNight;\nuniform float uSnow;\nvarying vec3 vSoilWorldPos;\nvarying float vSoilNormalY;\nvarying float vSoilRadial;\n` + shader.fragmentShader
+      .replace(
+        "#include <color_fragment>",
+        /* glsl */ `
+        #include <color_fragment>
+        // 야간 자연 감광 (맑음·노을·비에서는 풍부한 정원 흙 질감 유지)
+        diffuseColor.rgb *= mix(vec3(1.0), vec3(0.46, 0.54, 0.72), uNight * 0.62);
+        // 눈 날씨: 연석 안쪽 가장자리에 은은하게 쌓인 파우더 적설 + 중앙 서리 분진
+        if (uSnow > 0.005) {
+          float sGrain = sin(vSoilWorldPos.x * 5.2 + cos(vSoilWorldPos.z * 4.7) * 1.4) * 0.5 + 0.5;
+          float rimDrift = smoothstep(0.42, 0.94, vSoilRadial) * (0.76 + 0.24 * sGrain);
+          float crownDust = smoothstep(0.45, 0.92, vSoilNormalY) * (0.18 + 0.16 * sGrain);
+          float soilLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+          vec3 frostedEarth = mix(diffuseColor.rgb, vec3(soilLuma) * mix(vec3(0.86, 0.90, 0.96), vec3(0.66, 0.74, 0.88), uNight), uSnow * 0.45);
+          vec3 soilSnowCol = mix(vec3(0.89, 0.94, 0.98), vec3(0.66, 0.76, 0.89), uNight);
+          float snowMix = clamp((rimDrift * 0.78 + crownDust) * uSnow, 0.0, 0.84);
+          diffuseColor.rgb = mix(frostedEarth, soilSnowCol, snowMix);
+        }
+        `,
+      );
+  };
+
+  const matFlowerbedFoliage = ownMat(new MeshStandardMaterial({
+    color: 0xffffff,
+    map: textures.foliageMap,
+    bumpMap: textures.foliageBump,
+    bumpScale: 0.045,
+    roughness: 0.85,
+    metalness: 0.0,
+    vertexColors: true,
+    side: DoubleSide,
+  }));
+  matFlowerbedFoliage.customProgramCacheKey = () => "the-world-flowerbed-foliage-v1";
+  matFlowerbedFoliage.onBeforeCompile = (shader) => {
+    shader.uniforms["uWindTime"] = windTimeUniform;
+    shader.uniforms["uNight"] = meadowNightUniform;
+    shader.uniforms["uSnow"] = meadowSnowUniform;
+    shader.vertexShader = `${TW_NORMAL_MAT3_GLSL}\nuniform float uWindTime;\nvarying vec3 vFbLeafWorldPos;\nvarying float vFbLeafNormalY;\n` + shader.vertexShader
+      .replace(
+        "#include <begin_vertex>",
+        /* glsl */ `
+        #include <begin_vertex>
+        #ifdef USE_INSTANCING
+          vec4 flWPos = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
+          vec3 flWNorm = normalize(twNormalMat3(mat3(modelMatrix) * mat3(instanceMatrix)) * objectNormal);
+        #else
+          vec4 flWPos = modelMatrix * vec4(transformed, 1.0);
+          vec3 flWNorm = normalize(twNormalMat3(mat3(modelMatrix)) * objectNormal);
+        #endif
+        float flSway = smoothstep(0.18, 0.44, transformed.y) * 0.012;
+        float flPhase = uWindTime * 1.6 + flWPos.x * 0.65 + flWPos.z * 0.55;
+        transformed.x += sin(flPhase) * flSway;
+        transformed.z += cos(flPhase * 0.9) * flSway * 0.8;
+        vFbLeafWorldPos = flWPos.xyz;
+        vFbLeafNormalY = flWNorm.y;
+        `,
+      );
+    shader.fragmentShader = `uniform float uNight;\nuniform float uSnow;\nvarying vec3 vFbLeafWorldPos;\nvarying float vFbLeafNormalY;\n` + shader.fragmentShader
+      .replace(
+        "#include <color_fragment>",
+        /* glsl */ `
+        #include <color_fragment>
+        float leafTop = smoothstep(-0.25, 0.85, vFbLeafNormalY);
+        float leafDapple = sin(vFbLeafWorldPos.x * 4.2 + vFbLeafWorldPos.z * 3.7) * 0.5 + 0.5;
+        diffuseColor.rgb *= mix(vec3(0.78, 0.82, 0.85), vec3(1.06, 1.05, 0.99), leafTop);
+        float flLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+        vec3 flNight = mix(vec3(0.10, 0.16, 0.27), diffuseColor.rgb * vec3(0.36, 0.44, 0.64), 0.58) * max(0.45, flLuma * 1.12);
+        diffuseColor.rgb = mix(diffuseColor.rgb, flNight, uNight * 0.66);
+        if (uSnow > 0.005) {
+          float sl = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+          vec3 frostSage = mix(diffuseColor.rgb, vec3(sl) * mix(vec3(0.88, 0.95, 1.00), vec3(0.70, 0.80, 0.93), uNight), 0.52);
+          diffuseColor.rgb = mix(diffuseColor.rgb, frostSage, uSnow * 0.85);
+          float leafFrost = smoothstep(0.22, 0.82, vFbLeafNormalY) * (0.72 + 0.28 * leafDapple) * uSnow;
+          vec3 leafSnowCol = mix(vec3(0.90, 0.95, 0.99), vec3(0.68, 0.78, 0.91), uNight);
+          diffuseColor.rgb = mix(diffuseColor.rgb, leafSnowCol, clamp(leafFrost * 0.64, 0.0, 0.74));
+        }
+        `,
+      );
+  };
+
+  const matFlowerbedBlossom = ownMat(new MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.74,
+    metalness: 0.0,
+    vertexColors: true,
+    side: DoubleSide,
+  }));
+  matFlowerbedBlossom.customProgramCacheKey = () => "the-world-flowerbed-blossom-v1";
+  matFlowerbedBlossom.onBeforeCompile = (shader) => {
+    shader.uniforms["uWindTime"] = windTimeUniform;
+    shader.uniforms["uNight"] = meadowNightUniform;
+    shader.uniforms["uSnow"] = meadowSnowUniform;
+    shader.vertexShader = `${TW_NORMAL_MAT3_GLSL}\nuniform float uWindTime;\nvarying float vFbPetalNormalY;\n` + shader.vertexShader
+      .replace(
+        "#include <begin_vertex>",
+        /* glsl */ `
+        #include <begin_vertex>
+        #ifdef USE_INSTANCING
+          vec4 fpWPos = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
+          vec3 fpWNorm = normalize(twNormalMat3(mat3(modelMatrix) * mat3(instanceMatrix)) * objectNormal);
+        #else
+          vec4 fpWPos = modelMatrix * vec4(transformed, 1.0);
+          vec3 fpWNorm = normalize(twNormalMat3(mat3(modelMatrix)) * objectNormal);
+        #endif
+        float fpSway = smoothstep(0.22, 0.50, transformed.y) * 0.011;
+        float fpPhase = uWindTime * 1.7 + fpWPos.x * 0.68 + fpWPos.z * 0.58;
+        transformed.x += sin(fpPhase) * fpSway;
+        transformed.z += cos(fpPhase * 0.92) * fpSway * 0.8;
+        vFbPetalNormalY = fpWNorm.y;
+        `,
+      );
+    shader.fragmentShader = `uniform float uNight;\nuniform float uSnow;\nvarying float vFbPetalNormalY;\n` + shader.fragmentShader
+      .replace(
+        "#include <color_fragment>",
+        /* glsl */ `
+        #include <color_fragment>
+        diffuseColor.rgb *= mix(0.88, 1.07, smoothstep(-0.25, 0.85, vFbPetalNormalY));
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.34, 0.42, 0.62), uNight * 0.70);
+        if (uSnow > 0.005) {
+          float pLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+          vec3 winterPetal = mix(
+            diffuseColor.rgb,
+            vec3(pLuma) * mix(vec3(0.95, 0.96, 1.00), vec3(0.74, 0.83, 0.95), uNight),
+            0.54
+          );
+          diffuseColor.rgb = mix(diffuseColor.rgb, winterPetal, uSnow * 0.88);
+          float pFrost = smoothstep(0.24, 0.82, vFbPetalNormalY) * uSnow;
+          vec3 pSnowCol = mix(vec3(0.91, 0.95, 0.99), vec3(0.70, 0.80, 0.92), uNight);
+          diffuseColor.rgb = mix(diffuseColor.rgb, pSnowCol, pFrost * 0.54);
         }
         `,
       );
@@ -1316,6 +1536,8 @@ mat3 twNormalMat3(mat3 m) {
   };
   const terrainMesh = new Mesh(terrainGeo, terrainMat);
   terrainMesh.receiveShadow = true;
+  terrainMesh.matrixAutoUpdate = false;
+  terrainMesh.updateMatrix();
   root.add(terrainMesh);
 
   // 2. 시냇물 & 연못 수면 메쉬 (|x| <= 172, S자 곡류 전체 커버 · 픽셀 단위 해석 수변 블렌딩)
@@ -2983,6 +3205,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     chunk.frustumCulled = true;
     chunk.count = 0;
     chunk.visible = false;
+    chunk.matrixAutoUpdate = false;
+    chunk.updateMatrix();
     root.add(chunk);
     grassChunks.push(chunk);
   }
@@ -3110,6 +3334,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     fChunk.frustumCulled = true;
     fChunk.count = 0;
     fChunk.visible = false;
+    fChunk.matrixAutoUpdate = false;
+    fChunk.updateMatrix();
     root.add(fChunk);
     flowerChunks.push(fChunk);
   }
@@ -3136,6 +3362,281 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   const BRIDGE_WEST = BRIDGES[1]!;
   const BRIDGE_EAST_OUTER = BRIDGES[2]!;
   const BRIDGE_WEST_OUTER = BRIDGES[3]!;
+  const BRIDGE_CACHE = BRIDGES.map((spec) => {
+    const maxDeckR = Math.hypot(spec.deckHalfWidth, spec.halfSpan + 0.18);
+    const maxTerraceR = Math.hypot(spec.deckHalfWidth + 3.4, spec.halfSpan + 3.8);
+    return {
+      spec,
+      cosYaw: Math.cos(spec.yaw),
+      sinYaw: Math.sin(spec.yaw),
+      maxDeckR2: maxDeckR * maxDeckR,
+      maxTerraceR2: maxTerraceR * maxTerraceR,
+    };
+  });
+
+  // 0-GC 정적 2D 균일 격자 (콜라이더·도로·제초 구역·카메라 차폐 실린더 O(1) 조회)
+  class SpatialGrid2D {
+    readonly halfExtent: number;
+    readonly cellSize: number;
+    readonly invCellSize: number;
+    readonly dim: number;
+    private readonly heads: Int32Array;
+    private next: Int32Array;
+    private itemIndices: Int32Array;
+    private entryCount = 0;
+    private visitStamp: Uint32Array;
+    private stampSeq = 1;
+
+    constructor(halfExtent: number, cellSize: number, initialCap = 2048) {
+      this.halfExtent = halfExtent;
+      this.cellSize = cellSize;
+      this.invCellSize = 1 / cellSize;
+      this.dim = Math.ceil((halfExtent * 2) / cellSize);
+      this.heads = new Int32Array(this.dim * this.dim);
+      this.heads.fill(-1);
+      this.next = new Int32Array(initialCap);
+      this.itemIndices = new Int32Array(initialCap);
+      this.visitStamp = new Uint32Array(256);
+    }
+
+    clear(itemCapacity: number): void {
+      this.heads.fill(-1);
+      this.entryCount = 0;
+      if (itemCapacity > this.visitStamp.length) {
+        this.visitStamp = new Uint32Array(Math.max(itemCapacity, this.visitStamp.length * 2));
+        this.stampSeq = 1;
+      }
+    }
+
+    private growEntries(): void {
+      const nextCap = Math.max(256, this.next.length * 2);
+      const nextArr = new Int32Array(nextCap);
+      nextArr.set(this.next);
+      this.next = nextArr;
+      const idxArr = new Int32Array(nextCap);
+      idxArr.set(this.itemIndices);
+      this.itemIndices = idxArr;
+    }
+
+    insertAABB(itemIndex: number, minX: number, minZ: number, maxX: number, maxZ: number): void {
+      const h = this.halfExtent;
+      const inv = this.invCellSize;
+      const maxC = this.dim - 1;
+      const cx0 = Math.max(0, Math.min(maxC, Math.floor((minX + h) * inv)));
+      const cx1 = Math.max(0, Math.min(maxC, Math.floor((maxX + h) * inv)));
+      const cz0 = Math.max(0, Math.min(maxC, Math.floor((minZ + h) * inv)));
+      const cz1 = Math.max(0, Math.min(maxC, Math.floor((maxZ + h) * inv)));
+      for (let cz = cz0; cz <= cz1; cz += 1) {
+        const rowOff = cz * this.dim;
+        for (let cx = cx0; cx <= cx1; cx += 1) {
+          if (this.entryCount >= this.next.length) this.growEntries();
+          const cell = rowOff + cx;
+          const e = this.entryCount++;
+          this.itemIndices[e] = itemIndex;
+          this.next[e] = this.heads[cell]!;
+          this.heads[cell] = e;
+        }
+      }
+    }
+
+    queryBox(minX: number, minZ: number, maxX: number, maxZ: number, out: number[]): number {
+      out.length = 0;
+      if (this.entryCount === 0) return 0;
+      const h = this.halfExtent;
+      if (maxX < -h || minX > h || maxZ < -h || minZ > h) return 0;
+      let stamp = this.stampSeq + 1;
+      if (stamp >= 0x7ffffff0) {
+        this.visitStamp.fill(0);
+        stamp = 1;
+      }
+      this.stampSeq = stamp;
+      const inv = this.invCellSize;
+      const maxC = this.dim - 1;
+      const cx0 = Math.max(0, Math.min(maxC, Math.floor((minX + h) * inv)));
+      const cx1 = Math.max(0, Math.min(maxC, Math.floor((maxX + h) * inv)));
+      const cz0 = Math.max(0, Math.min(maxC, Math.floor((minZ + h) * inv)));
+      const cz1 = Math.max(0, Math.min(maxC, Math.floor((maxZ + h) * inv)));
+      const heads = this.heads;
+      const next = this.next;
+      const itemIndices = this.itemIndices;
+      const visitStamp = this.visitStamp;
+      for (let cz = cz0; cz <= cz1; cz += 1) {
+        const rowOff = cz * this.dim;
+        for (let cx = cx0; cx <= cx1; cx += 1) {
+          let e = heads[rowOff + cx]!;
+          while (e !== -1) {
+            const idx = itemIndices[e]!;
+            if (visitStamp[idx] !== stamp) {
+              visitStamp[idx] = stamp;
+              out.push(idx);
+            }
+            e = next[e]!;
+          }
+        }
+      }
+      return out.length;
+    }
+  }
+
+  function freezeStaticObjectTree(obj: Object3D): void {
+    obj.traverse((child) => {
+      child.updateMatrix();
+      child.matrixAutoUpdate = false;
+    });
+    obj.updateMatrixWorld(true);
+  }
+
+  interface TerrainTerraceCache {
+    readonly x: number;
+    readonly z: number;
+    readonly innerR: number;
+    readonly outerR: number;
+    readonly outerR2: number;
+    readonly targetH: number;
+  }
+
+  interface PrecomputedRoadSeg {
+    readonly seg: RoadSegment;
+    readonly vx: number;
+    readonly vz: number;
+    readonly len2: number;
+    readonly invLen: number;
+    readonly perpX: number;
+    readonly perpZ: number;
+    readonly minX: number;
+    readonly maxX: number;
+    readonly minZ: number;
+    readonly maxZ: number;
+    readonly hasCurve: boolean;
+  }
+
+  let terrainZoneCache: TerrainTerraceCache[] = [];
+  let terrainVillageCache: TerrainTerraceCache[] = [];
+  let precomputedRoads: PrecomputedRoadSeg[] = [];
+  const roadGrid = new SpatialGrid2D(186, 16, 2048);
+  const colliderGrid = new SpatialGrid2D(186, 8, 8192);
+  const grassClearGrid = new SpatialGrid2D(186, 8, 4096);
+  const grassBoxGrid = new SpatialGrid2D(186, 8, 2048);
+  const occluderGrid = new SpatialGrid2D(186, 12, 8192);
+  let maxColliderRadius = 1.5;
+  let maxGrassClearRadius = 2.0;
+  const gridQueryScratch: number[] = [];
+  const roadQueryScratch: number[] = [];
+  const occGridQueryScratch: number[] = [];
+  const minRoadDistScratch = { dist: 999, halfWidth: 1.35 };
+
+  function syncTerrainTerraceCaches(
+    zones: readonly WorldZoneSpec[],
+    villages: readonly WorldVillageSpec[],
+  ): void {
+    const nextZones: TerrainTerraceCache[] = [];
+    for (let i = 0; i < zones.length; i += 1) {
+      const zone = zones[i]!;
+      if (zone.kind === "village") continue;
+      const flatR = zone.kind === "plaza" ? 17.0 : 6.4;
+      const outerR = flatR + 5.5;
+      nextZones.push({
+        x: zone.x,
+        z: zone.z,
+        innerR: flatR - 1.2,
+        outerR,
+        outerR2: outerR * outerR,
+        targetH: zone.kind === "plaza" ? 0.36 : zone.kind === "garden" ? 0.58 : 0.44,
+      });
+    }
+    terrainZoneCache = nextZones;
+
+    const nextVillages: TerrainTerraceCache[] = [];
+    for (let i = 0; i < villages.length; i += 1) {
+      const village = villages[i]!;
+      const flatR = village.radius + 0.9;
+      const outerR = flatR + 4.8;
+      nextVillages.push({
+        x: village.x,
+        z: village.z,
+        innerR: flatR - 0.8,
+        outerR,
+        outerR2: outerR * outerR,
+        targetH: 0.44 + Math.min(0.24, village.overallTier * 0.045),
+      });
+    }
+    terrainVillageCache = nextVillages;
+  }
+
+  function rebuildRoadSpatialIndex(): void {
+    const list: PrecomputedRoadSeg[] = new Array(roadSegments.length);
+    roadGrid.clear(roadSegments.length);
+    for (let i = 0; i < roadSegments.length; i += 1) {
+      const seg = roadSegments[i]!;
+      const vx = seg.bx - seg.ax;
+      const vz = seg.bz - seg.az;
+      const len2 = Math.max(0.001, vx * vx + vz * vz);
+      const invLen = 1 / Math.sqrt(len2);
+      const perpX = -vz * invLen;
+      const perpZ = vx * invLen;
+      const maxCurve = Math.abs(seg.curveAmp) + Math.abs(seg.curveAmp2 ?? 0);
+      const pad = seg.width + maxCurve + 4.5;
+      const minX = Math.min(seg.ax, seg.bx) - pad;
+      const maxX = Math.max(seg.ax, seg.bx) + pad;
+      const minZ = Math.min(seg.az, seg.bz) - pad;
+      const maxZ = Math.max(seg.az, seg.bz) + pad;
+      list[i] = {
+        seg,
+        vx,
+        vz,
+        len2,
+        invLen,
+        perpX,
+        perpZ,
+        minX,
+        maxX,
+        minZ,
+        maxZ,
+        hasCurve: maxCurve > 0.001,
+      };
+      roadGrid.insertAABB(i, minX, minZ, maxX, maxZ);
+    }
+    precomputedRoads = list;
+  }
+
+  function rebuildColliderSpatialIndex(): void {
+    colliderGrid.clear(colliders.length);
+    let maxR = 1.5;
+    for (let i = 0; i < colliders.length; i += 1) {
+      const c = colliders[i]!;
+      if (c.r > maxR) maxR = c.r;
+      colliderGrid.insertAABB(i, c.x - c.r, c.z - c.r, c.x + c.r, c.z + c.r);
+    }
+    maxColliderRadius = maxR;
+  }
+
+  function rebuildGrassClearSpatialIndices(): void {
+    grassClearGrid.clear(grassClearZones.length);
+    let maxR = 1.5;
+    for (let i = 0; i < grassClearZones.length; i += 1) {
+      const z = grassClearZones[i]!;
+      if (z.r > maxR) maxR = z.r;
+      grassClearGrid.insertAABB(i, z.x - z.r, z.z - z.r, z.x + z.r, z.z + z.r);
+    }
+    maxGrassClearRadius = maxR;
+
+    grassBoxGrid.clear(grassClearBoxes.length);
+    for (let i = 0; i < grassClearBoxes.length; i += 1) {
+      const b = grassClearBoxes[i]!;
+      const extX = Math.abs(b.cosY) * b.halfW + Math.abs(b.sinY) * b.halfD + 0.35;
+      const extZ = Math.abs(b.sinY) * b.halfW + Math.abs(b.cosY) * b.halfD + 0.35;
+      grassBoxGrid.insertAABB(i, b.cx - extX, b.cz - extZ, b.cx + extX, b.cz + extZ);
+    }
+  }
+
+  function rebuildOccluderSpatialIndex(): void {
+    occluderGrid.clear(cameraOccluders.length);
+    for (let i = 0; i < cameraOccluders.length; i += 1) {
+      const occ = cameraOccluders[i]!;
+      const r = occ.radius + 1.0;
+      occluderGrid.insertAABB(i, occ.x - r, occ.z - r, occ.x + r, occ.z + r);
+    }
+  }
 
   let currentSignature = "";
   let currentZones: readonly WorldZoneSpec[] = [];
@@ -3212,6 +3713,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     readonly streetlampAnchors: readonly Vector3[];
     readonly ownedMaterials: MeshStandardMaterial[];
     readonly lanternArch: ProceduralLanternArchHandle | null;
+    readonly statueOrnament: TrophyMonumentOrnamentHandle | null;
     readonly statuePos: { readonly x: number; readonly y: number; readonly z: number } | null;
     state: "entering" | "steady";
     animT: number;
@@ -3221,7 +3723,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   const villageTrophyEntries = new Map<string, VillageTrophyEntry>();
   // 동적 캠프 반경과 겹쳐 일시 숨김 처리된 정적 GLB(수목·소품) 인스턴스의 원본 행렬 백업
   const hiddenStaticPropMatrices = new Map<InstancedMesh, Map<number, Float32Array>>();
-  // 외형 꾸미기 클로즈업 시 제독·카메라 시야를 관통하는 3D GLB 식생(고사리·들꽃 등) 일시 가림 해제 및 복원 상태
+  // 외형 꾸미기 클로즈업 시 제독·카메라 시야를 관통하는 3D GLB 식생 및 근접 비수목 소품(가로등·표지판 등) 일시 숨김·복원 상태
+  type CustomizerClearMode = "foliage" | "lowProp" | "tallProp";
   const CUSTOMIZER_CLEAR_GLB_SLOTS: ReadonlySet<WorldModelSlot> = new Set([
     "fern-cluster",
     "wildflower-cluster",
@@ -3229,14 +3732,37 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     "bush",
     "reeds",
   ]);
-  interface CustomizerGlbFoliageEntry {
-    readonly mesh: InstancedMesh;
+  const CUSTOMIZER_CLEAR_TALL_PROP_SLOTS: ReadonlySet<WorldModelSlot> = new Set([
+    "streetlamp",
+    "village-signpost",
+    "signpost",
+    "road-milestone",
+    "lantern-arch",
+  ]);
+  const CUSTOMIZER_CLEAR_LOW_PROP_SLOTS: ReadonlySet<WorldModelSlot> = new Set([
+    "bench",
+    "hay-bale",
+    "mossy-boulder",
+    "fallen-log",
+  ]);
+  interface CustomizerGlbClearGroup {
+    readonly meshes: readonly InstancedMesh[];
     readonly cx: number;
     readonly cz: number;
     readonly radius: number;
+    readonly mode: CustomizerClearMode;
   }
-  const customizerGlbFoliageMeshes: CustomizerGlbFoliageEntry[] = [];
+  interface CustomizerClearableObject {
+    readonly obj: Object3D;
+    readonly x: number;
+    readonly z: number;
+    readonly mode: CustomizerClearMode;
+    readonly ownerId?: string | undefined;
+  }
+  const customizerGlbClearGroups: CustomizerGlbClearGroup[] = [];
   const customizerHiddenGlbMatrices = new Map<InstancedMesh, Map<number, Float32Array>>();
+  const customizerClearableObjects: CustomizerClearableObject[] = [];
+  const customizerHiddenObjects = new Map<Object3D, boolean>();
   let customizerGlbClearActive = false;
   let customizerGlbSubjX = 0;
   let customizerGlbSubjZ = 0;
@@ -3290,32 +3816,41 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     };
   }
 
-  /** 도로까지 최단 거리 계산 (포장도로 정점 컬러 & 풀잎 제외 마스크용, 0-GC) */
+  /** 도로까지 최단 거리 계산 (포장도로 정점 컬러 & 풀잎 제외 마스크용, 0-GC 공간 격자 조회) */
   function minRoadDistance(x: number, z: number): { dist: number; halfWidth: number } {
-    const plazaCourtDist = Math.hypot(x, z + 1.6);
-    if (plazaCourtDist < 4.6) {
-      return { dist: 0, halfWidth: 4.6 };
+    const pz = z + 1.6;
+    if (x * x + pz * pz < 4.6 * 4.6) {
+      minRoadDistScratch.dist = 0;
+      minRoadDistScratch.halfWidth = 4.6;
+      return minRoadDistScratch;
     }
-    let bestDist = 999;
+    let bestDist2 = 999 * 999;
     let bestW = 1.35;
-    for (const seg of roadSegments) {
-      const vx = seg.bx - seg.ax;
-      const vz = seg.bz - seg.az;
-      const len2 = Math.max(0.001, vx * vx + vz * vz);
-      const t = Math.max(0, Math.min(1, ((x - seg.ax) * vx + (z - seg.az) * vz) / len2));
-      const invLen = 1 / Math.sqrt(len2);
-      const perpX = -vz * invLen;
-      const perpZ = vx * invLen;
-      const curve = evalRoadCurveOffset(seg, t);
-      const px = seg.ax + vx * t + perpX * curve;
-      const pz = seg.az + vz * t + perpZ * curve;
-      const d = Math.hypot(x - px, z - pz);
-      if (d < bestDist) {
-        bestDist = d;
+    const hitCount = roadGrid.queryBox(x, z, x, z, roadQueryScratch);
+    for (let k = 0; k < hitCount; k += 1) {
+      const ps = precomputedRoads[roadQueryScratch[k]!]!;
+      if (x < ps.minX || x > ps.maxX || z < ps.minZ || z > ps.maxZ) continue;
+      const seg = ps.seg;
+      const rawT = ((x - seg.ax) * ps.vx + (z - seg.az) * ps.vz) / ps.len2;
+      const t = rawT < 0 ? 0 : rawT > 1 ? 1 : rawT;
+      let px = seg.ax + ps.vx * t;
+      let pz2 = seg.az + ps.vz * t;
+      if (ps.hasCurve) {
+        const curve = evalRoadCurveOffset(seg, t);
+        px += ps.perpX * curve;
+        pz2 += ps.perpZ * curve;
+      }
+      const dx = x - px;
+      const dz = z - pz2;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < bestDist2) {
+        bestDist2 = d2;
         bestW = seg.width;
       }
     }
-    return { dist: bestDist, halfWidth: bestW };
+    minRoadDistScratch.dist = bestDist2 < 999 * 999 ? Math.sqrt(bestDist2) : 999;
+    minRoadDistScratch.halfWidth = bestW;
+    return minRoadDistScratch;
   }
 
   function toBridgeLocal(bridge: BrookBridgeSpec, x: number, z: number): { localX: number; localZ: number } {
@@ -3341,8 +3876,14 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   const BRIDGE_BANK_Y = 0.44;
 
   function getBridgeDeckHeight(x: number, z: number): number | null {
-    for (const bridge of BRIDGES) {
-      const { localX, localZ } = toBridgeLocal(bridge, x, z);
+    for (let bi = 0; bi < BRIDGE_CACHE.length; bi += 1) {
+      const bc = BRIDGE_CACHE[bi]!;
+      const bridge = bc.spec;
+      const dx = x - bridge.x;
+      const dz = z - bridge.z;
+      if (dx * dx + dz * dz > bc.maxDeckR2) continue;
+      const localX = dx * bc.cosYaw - dz * bc.sinYaw;
+      const localZ = dx * bc.sinYaw + dz * bc.cosYaw;
       if (Math.abs(localX) <= bridge.deckHalfWidth && Math.abs(localZ) <= bridge.halfSpan + 0.18) {
         const u = Math.min(1, Math.abs(localZ) / bridge.halfSpan);
         const arch = Math.cos(u * Math.PI * 0.5);
@@ -3354,17 +3895,18 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
   /** 연속 초원 지형 높이 계산 (마을 테라스 평탄화 + 88m 이후 산맥 상승 + 마른 골짜기 음수 침하 방지) */
   function getTerrainBaseHeight(x: number, z: number): number {
-    const rCenter = Math.hypot(x, z);
+    const rCenter2 = x * x + z * z;
 
     // 기본 초원 높이를 0.56으로 안정화하고 마른 저지대 하한을 0.24m로 클램프 → 오직 시냇물 수로만 0 이하로 파짐
     let h = 0.56
       + Math.sin(x * 0.065) * Math.cos(z * 0.062) * 0.42
       + Math.sin((x + z) * 0.11) * 0.14
       + Math.cos((x - z * 1.2) * 0.045) * 0.22;
-    h = Math.max(0.24, h);
+    if (h < 0.24) h = 0.24;
 
     // 원경 목초지 언덕 & 산맥 실루엣 (r > 176m 부터 부드럽게 솟아오름)
-    if (rCenter > WORLD_PLAY_RADIUS) {
+    if (rCenter2 > WORLD_PLAY_RADIUS * WORLD_PLAY_RADIUS) {
+      const rCenter = Math.sqrt(rCenter2);
       const rimT = smoothstep(WORLD_PLAY_RADIUS, 348, rCenter);
       const ang = Math.atan2(z, x);
       const ridge = 1.0 + 0.46 * Math.sin(ang * 5.0 + 0.7) + 0.26 * Math.cos(ang * 9.0);
@@ -3372,38 +3914,38 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     }
 
     // 광장 · 정원 · 아웃포스트 평탄화 테라스
-    for (const zone of currentZones) {
-      if (zone.kind === "village") continue;
-      const d = Math.hypot(x - zone.x, z - zone.z);
-      const flatR = zone.kind === "plaza" ? 17.0 : 6.4;
-      if (d < flatR + 5.5) {
-        const w = 1 - smoothstep(flatR - 1.2, flatR + 5.5, d);
-        const targetH = zone.kind === "plaza" ? 0.36 : zone.kind === "garden" ? 0.58 : 0.44;
-        h = h * (1 - w) + targetH * w;
+    for (let zi = 0; zi < terrainZoneCache.length; zi += 1) {
+      const zc = terrainZoneCache[zi]!;
+      const dx = x - zc.x;
+      const dz = z - zc.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < zc.outerR2) {
+        const w = 1 - smoothstep(zc.innerR, zc.outerR, Math.sqrt(d2));
+        h = h * (1 - w) + zc.targetH * w;
       }
     }
 
     // 사령관별 마을 평탄화 테라스 (발전도가 높을수록 살짝 돋운 기단 테라스)
-    for (const village of currentVillages) {
-      const d = Math.hypot(x - village.x, z - village.z);
-      const flatR = village.radius + 0.9;
-      if (d < flatR + 4.8) {
-        const w = 1 - smoothstep(flatR - 0.8, flatR + 4.8, d);
-        const targetH = 0.44 + Math.min(0.24, village.overallTier * 0.045);
-        h = h * (1 - w) + targetH * w;
+    for (let vi = 0; vi < terrainVillageCache.length; vi += 1) {
+      const vc = terrainVillageCache[vi]!;
+      const dx = x - vc.x;
+      const dz = z - vc.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < vc.outerR2) {
+        const w = 1 - smoothstep(vc.innerR, vc.outerR, Math.sqrt(d2));
+        h = h * (1 - w) + vc.targetH * w;
       }
     }
 
     // 4개 목교 양안 교대 진입부 완만 평탄화 (양끝이 BRIDGE_BANK_Y=0.44m 지반과 턱·침수 없이 자연 접합)
-    for (let bi = 0; bi < BRIDGES.length; bi += 1) {
-      const br = BRIDGES[bi]!;
+    for (let bi = 0; bi < BRIDGE_CACHE.length; bi += 1) {
+      const bc = BRIDGE_CACHE[bi]!;
+      const br = bc.spec;
       const dxB = x - br.x;
       const dzB = z - br.z;
-      const maxR = br.halfSpan + 4.8;
-      if (dxB * dxB + dzB * dzB > maxR * maxR) continue;
-      const { localX, localZ } = toBridgeLocal(br, x, z);
-      const absX = Math.abs(localX);
-      const absZ = Math.abs(localZ);
+      if (dxB * dxB + dzB * dzB > bc.maxTerraceR2) continue;
+      const absX = Math.abs(dxB * bc.cosYaw - dzB * bc.sinYaw);
+      const absZ = Math.abs(dxB * bc.sinYaw + dzB * bc.cosYaw);
       if (absX < br.deckHalfWidth + 3.4 && absZ < br.halfSpan + 3.8) {
         const wx = 1 - smoothstep(br.deckHalfWidth + 0.6, br.deckHalfWidth + 3.4, absX);
         const wz = 1 - smoothstep(br.halfSpan + 0.8, br.halfSpan + 3.8, absZ);
@@ -3817,6 +4359,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   if (horizonCanopyInst.instanceColor) horizonCanopyInst.instanceColor.needsUpdate = true;
   horizonTrunkInst.computeBoundingSphere();
   horizonCanopyInst.computeBoundingSphere();
+  horizonTrunkInst.matrixAutoUpdate = false;
+  horizonTrunkInst.updateMatrix();
+  horizonCanopyInst.matrixAutoUpdate = false;
+  horizonCanopyInst.updateMatrix();
   root.add(horizonTrunkInst, horizonCanopyInst);
 
   function getGroundHeight(x: number, z: number): number {
@@ -3826,15 +4372,31 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   }
 
   function isWaterBlocked(x: number, z: number): boolean {
+    if (Math.abs(x) >= BROOK_SPAN_HALF_X + 2.5) return false;
+    const bp = brookProfile(x);
+    if (Math.abs(z - bp.centerZ) >= bp.halfWidth * 1.48 + 0.35) return false;
     if (getBridgeDeckHeight(x, z) !== null) return false;
     return getTerrainBaseHeight(x, z) < -0.02;
   }
 
   function isWalkable(x: number, z: number, actorRadius = 0.46): boolean {
-    if (Math.hypot(x, z) > WORLD_PLAY_RADIUS - 0.5) return false;
+    const lim = WORLD_PLAY_RADIUS - 0.5;
+    if (x * x + z * z > lim * lim) return false;
     if (isWaterBlocked(x, z)) return false;
-    for (const col of colliders) {
-      if (Math.hypot(x - col.x, z - col.z) < col.r + actorRadius) return false;
+    const queryPad = actorRadius + maxColliderRadius;
+    const hitCount = colliderGrid.queryBox(
+      x - queryPad,
+      z - queryPad,
+      x + queryPad,
+      z + queryPad,
+      gridQueryScratch,
+    );
+    for (let k = 0; k < hitCount; k += 1) {
+      const col = colliders[gridQueryScratch[k]!]!;
+      const minR = col.r + actorRadius;
+      const dx = x - col.x;
+      const dz = z - col.z;
+      if (dx * dx + dz * dz < minR * minR) return false;
     }
     return true;
   }
@@ -3844,25 +4406,35 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     let rz = nextZ;
 
     // 1. 외곽 목장 경계 (반경 88m 부드러운 원형 클램프)
-    const distFromOrigin = Math.hypot(rx, rz);
-    if (distFromOrigin > WORLD_PLAY_RADIUS) {
-      const s = WORLD_PLAY_RADIUS / distFromOrigin;
+    const distFromOrigin2 = rx * rx + rz * rz;
+    if (distFromOrigin2 > WORLD_PLAY_RADIUS * WORLD_PLAY_RADIUS) {
+      const s = WORLD_PLAY_RADIUS / Math.sqrt(distFromOrigin2);
       rx *= s;
       rz *= s;
     }
 
-    // 2. 건물·나무·우물·모닥불 원형 슬라이딩 충돌 해소 (2패스 반복으로 인접 콜라이더 간 끼임·관통 방지)
+    // 2. 건물·나무·우물·모닥불 원형 슬라이딩 충돌 해소 (2패스 반복으로 인접 콜라이더 간 끼임·관통 방지, 0-GC 공간 격자 조회)
+    const queryPad = actorRadius + maxColliderRadius;
     for (let pass = 0; pass < 2; pass += 1) {
       let pushed = false;
-      for (const col of colliders) {
+      const hitCount = colliderGrid.queryBox(
+        rx - queryPad,
+        rz - queryPad,
+        rx + queryPad,
+        rz + queryPad,
+        gridQueryScratch,
+      );
+      for (let k = 0; k < hitCount; k += 1) {
+        const col = colliders[gridQueryScratch[k]!]!;
         const minR = col.r + actorRadius;
         const dx = rx - col.x;
         const dz = rz - col.z;
-        const d = Math.hypot(dx, dz);
-        if (d < minR) {
-          if (d > 0.0001) {
-            rx = col.x + (dx / d) * minR;
-            rz = col.z + (dz / d) * minR;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < minR * minR) {
+          if (d2 > 0.0001 * 0.0001) {
+            const invD = minR / Math.sqrt(d2);
+            rx = col.x + dx * invD;
+            rz = col.z + dz * invD;
           } else {
             rx = curX;
             rz = curZ;
@@ -3993,8 +4565,15 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   }
 
   function isPointInGrassClearBoxes(x: number, z: number, extraPad = 0): boolean {
-    for (let i = 0; i < grassClearBoxes.length; i += 1) {
-      const box = grassClearBoxes[i]!;
+    const hitCount = grassBoxGrid.queryBox(
+      x - extraPad,
+      z - extraPad,
+      x + extraPad,
+      z + extraPad,
+      gridQueryScratch,
+    );
+    for (let k = 0; k < hitCount; k += 1) {
+      const box = grassClearBoxes[gridQueryScratch[k]!]!;
       const dx = x - box.cx;
       const dz = z - box.cz;
       const localX = dx * box.cosY - dz * box.sinY;
@@ -4019,6 +4598,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       z,
       radius,
       height,
+      baseY: getGroundHeight(x, z),
       ...(minY !== undefined ? { minY } : {}),
       ...(kind !== undefined ? { kind } : {}),
     });
@@ -4117,8 +4697,368 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     0xdecbf0, // 소프트 라일락
   ] as const;
 
+  // V1: 정제된 원형 화단 공용 지오메트리 빌더 (베벨 곡면 석재 연석 · 둥근 흙 침대 · 아치형 잎 로제트 · 5엽 꽃송이)
+  function createFlowerbedCurbGeometry(): BufferGeometry {
+    const stoneCount = 12;
+    const segsPerStone = 4;
+    const radialSegs = stoneCount * segsPerStone;
+    // 외곽 바닥 → 외벽 → 외곽 베벨 → 둥근 상단 크레스트 → 내곽 베벨 → 내벽
+    const profile: readonly [number, number][] = [
+      [0.775, -0.02],
+      [0.76, 0.13],
+      [0.722, 0.212],
+      [0.665, 0.24],
+      [0.608, 0.212],
+      [0.575, 0.115],
+    ];
+    const stoneTones = [0xd6dce3, 0xc9d1da, 0xc0c9d3, 0xd4d0c8] as const;
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const colors: number[] = [];
+    const indices: number[] = [];
+    const tmpCol = new Color();
+    const row = radialSegs + 1;
+
+    for (let ip = 0; ip < profile.length; ip += 1) {
+      const [baseR, baseY] = profile[ip]!;
+      const profT = ip / (profile.length - 1);
+      for (let ix = 0; ix <= radialSegs; ix += 1) {
+        const wrappedIx = ix % radialSegs;
+        const theta = (wrappedIx / radialSegs) * Math.PI * 2;
+        const stoneIdx = Math.floor(wrappedIx / segsPerStone) % stoneCount;
+        const inStone = wrappedIx % segsPerStone;
+        const isJoint = inStone === 0;
+        const stoneHeightOffset = ((stoneIdx * 5 + 3) % 3 - 1) * 0.011;
+        const midR = 0.668;
+        const rScale = isJoint ? 0.87 : 1.0 + (inStone === 2 ? 0.035 : 0.0);
+        const r = midR + (baseR - midR) * rScale;
+        const y = baseY <= 0 ? baseY : baseY + stoneHeightOffset - (isJoint ? 0.018 : 0.0);
+        positions.push(Math.cos(theta) * r, y, Math.sin(theta) * r);
+        uvs.push((ix / radialSegs) * 4.0, profT);
+
+        tmpCol.setHex(stoneTones[stoneIdx % stoneTones.length]!);
+        const seamShade = isJoint ? 0.84 : 1.0;
+        const aoShade = ip === 0 ? 0.82 : ip === 5 ? 0.88 : 1.0;
+        colors.push(tmpCol.r * seamShade * aoShade, tmpCol.g * seamShade * aoShade, tmpCol.b * seamShade * aoShade);
+      }
+    }
+
+    for (let ip = 0; ip < profile.length - 1; ip += 1) {
+      for (let ix = 0; ix < radialSegs; ix += 1) {
+        const a = ip * row + ix;
+        const b = a + 1;
+        const c = a + row;
+        const d = c + 1;
+        indices.push(a, c, b, b, c, d);
+      }
+    }
+
+    const geo = new BufferGeometry();
+    geo.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
+    geo.setAttribute("uv", new BufferAttribute(new Float32Array(uvs), 2));
+    geo.setAttribute("color", new BufferAttribute(new Float32Array(colors), 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    geo.computeBoundingSphere();
+    return markSharedGeometry(geo);
+  }
+
+  function createFlowerbedSoilGeometry(): BufferGeometry {
+    const radialSegs = 20;
+    const rings: readonly [number, number][] = [
+      [0.21, 0.218],
+      [0.43, 0.192],
+      [0.615, 0.148],
+    ];
+    const positions: number[] = [0, 0.228, 0];
+    const uvs: number[] = [0, 0];
+    const colors: number[] = [];
+    const indices: number[] = [];
+    const cCenter = new Color(0x5f4534);
+    const cEdge = new Color(0x4a3527);
+    const tmpCol = new Color();
+    colors.push(cCenter.r, cCenter.g, cCenter.b);
+
+    for (let ri = 0; ri < rings.length; ri += 1) {
+      const [r, yBase] = rings[ri]!;
+      const radNorm = r / 0.615;
+      for (let ix = 0; ix < radialSegs; ix += 1) {
+        const theta = (ix / radialSegs) * Math.PI * 2;
+        const ripple = Math.sin(theta * 3 + ri * 1.7) * 0.007;
+        positions.push(Math.cos(theta) * r, yBase + ripple, Math.sin(theta) * r);
+        uvs.push(radNorm, (ix / radialSegs) * 2.0);
+        tmpCol.copy(cCenter).lerp(cEdge, radNorm * 0.85);
+        colors.push(tmpCol.r, tmpCol.g, tmpCol.b);
+      }
+    }
+
+    // 중심 팬 (+Y 상향 와인딩)
+    for (let ix = 0; ix < radialSegs; ix += 1) {
+      const curr = 1 + ix;
+      const next = 1 + ((ix + 1) % radialSegs);
+      indices.push(0, next, curr);
+    }
+    // 동심 링 (+Y 상향 와인딩)
+    for (let ri = 0; ri < rings.length - 1; ri += 1) {
+      const innerStart = 1 + ri * radialSegs;
+      const outerStart = 1 + (ri + 1) * radialSegs;
+      for (let ix = 0; ix < radialSegs; ix += 1) {
+        const nextIx = (ix + 1) % radialSegs;
+        const i0 = innerStart + ix;
+        const i1 = innerStart + nextIx;
+        const o0 = outerStart + ix;
+        const o1 = outerStart + nextIx;
+        indices.push(i0, i1, o0, i1, o1, o0);
+      }
+    }
+
+    const geo = new BufferGeometry();
+    geo.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
+    geo.setAttribute("uv", new BufferAttribute(new Float32Array(uvs), 2));
+    geo.setAttribute("color", new BufferAttribute(new Float32Array(colors), 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    geo.computeBoundingSphere();
+    return markSharedGeometry(geo);
+  }
+
+  function createFlowerbedFoliageGeometry(): BufferGeometry {
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const colors: number[] = [];
+    const indices: number[] = [];
+    const tmpCol = new Color();
+
+    const pushVert = (x: number, y: number, z: number, u: number, v: number, hex: number): number => {
+      const idx = positions.length / 3;
+      positions.push(x, y, z);
+      uvs.push(u, v);
+      tmpCol.setHex(hex);
+      colors.push(tmpCol.r, tmpCol.g, tmpCol.b);
+      return idx;
+    };
+
+    // 1) 중심부 낮은 부드러운 이끼/잎 쿠션 돔 (틈새 방지 + 입체 볼륨)
+    const domes: readonly [number, number, number, number, number, number, number][] = [
+      [0.0, 0.21, 0.0, 0.42, 0.145, 0.40, 0x457d4a],
+      [0.18, 0.20, 0.12, 0.27, 0.115, 0.26, 0x518b52],
+      [-0.17, 0.195, -0.11, 0.26, 0.11, 0.25, 0x3e7244],
+    ];
+    for (const [cx, cy, cz, rx, ry, rz, baseHex] of domes) {
+      const segs = 12;
+      const topIdx = pushVert(cx, cy + ry, cz, 0.5, 0.5, 0x5d995b);
+      const midRingStart = positions.length / 3;
+      for (let i = 0; i < segs; i += 1) {
+        const a = (i / segs) * Math.PI * 2;
+        const wob = 1.0 + Math.sin(a * 3 + cx * 5) * 0.08;
+        pushVert(cx + Math.cos(a) * rx * 0.62 * wob, cy + ry * 0.62, cz + Math.sin(a) * rz * 0.62 * wob, 0.5 + Math.cos(a) * 0.3, 0.5 + Math.sin(a) * 0.3, baseHex);
+      }
+      const baseRingStart = positions.length / 3;
+      for (let i = 0; i < segs; i += 1) {
+        const a = (i / segs) * Math.PI * 2;
+        const wob = 1.0 + Math.cos(a * 4 + cz * 5) * 0.07;
+        pushVert(cx + Math.cos(a) * rx * wob, cy, cz + Math.sin(a) * rz * wob, 0.5 + Math.cos(a) * 0.5, 0.5 + Math.sin(a) * 0.5, 0x35643b);
+      }
+      for (let i = 0; i < segs; i += 1) {
+        const n = (i + 1) % segs;
+        indices.push(topIdx, midRingStart + n, midRingStart + i);
+        indices.push(midRingStart + i, midRingStart + n, baseRingStart + i);
+        indices.push(midRingStart + n, baseRingStart + n, baseRingStart + i);
+      }
+    }
+
+    // 2) 자연스럽게 휘어진 아치형 원예 잎사귀 16장 (외곽 10장 + 내곽 6장)
+    const addArchingLeaf = (
+      ox: number,
+      oy: number,
+      oz: number,
+      yaw: number,
+      len: number,
+      width: number,
+      archH: number,
+      tipDrop: number,
+      baseHex: number,
+      tipHex: number,
+    ): void => {
+      const c = Math.cos(yaw);
+      const s = Math.sin(yaw);
+      const toW = (lx: number, ly: number, lz: number): [number, number, number] => [
+        ox + c * lx - s * lz,
+        oy + ly,
+        oz + s * lx + c * lz,
+      ];
+      const v0 = pushVert(...toW(0, 0, 0), 0.5, 0.0, baseHex);
+      const v1L = pushVert(...toW(len * 0.34, archH * 0.68, -width * 0.44), 0.15, 0.35, baseHex);
+      const v1C = pushVert(...toW(len * 0.36, archH * 0.58, 0), 0.5, 0.35, baseHex);
+      const v1R = pushVert(...toW(len * 0.34, archH * 0.68, width * 0.44), 0.85, 0.35, baseHex);
+      const v2L = pushVert(...toW(len * 0.72, archH * 0.96, -width * 0.36), 0.2, 0.72, tipHex);
+      const v2C = pushVert(...toW(len * 0.74, archH * 0.88, 0), 0.5, 0.72, tipHex);
+      const v2R = pushVert(...toW(len * 0.72, archH * 0.96, width * 0.36), 0.8, 0.72, tipHex);
+      const vTip = pushVert(...toW(len, archH - tipDrop, 0), 0.5, 1.0, tipHex);
+      indices.push(
+        v0, v1L, v1C,
+        v0, v1C, v1R,
+        v1L, v2L, v2C,
+        v1L, v2C, v1C,
+        v1C, v2C, v2R,
+        v1C, v2R, v1R,
+        v2L, vTip, v2C,
+        v2C, vTip, v2R,
+      );
+    };
+
+    for (let i = 0; i < 10; i += 1) {
+      const ang = (i / 10) * Math.PI * 2 + (i % 2) * 0.14;
+      const startR = 0.20 + (i % 3) * 0.04;
+      addArchingLeaf(
+        Math.cos(ang) * startR,
+        0.215,
+        Math.sin(ang) * startR,
+        ang,
+        0.37 + (i % 3) * 0.035,
+        0.18 + (i % 2) * 0.03,
+        0.13 + (i % 2) * 0.025,
+        0.085,
+        i % 2 === 0 ? 0x3b6e41 : 0x457c4a,
+        i % 3 === 0 ? 0x6ea965 : 0x5d985a,
+      );
+    }
+    for (let i = 0; i < 6; i += 1) {
+      const ang = (i / 6) * Math.PI * 2 + 0.32;
+      const startR = 0.06 + (i % 2) * 0.04;
+      addArchingLeaf(
+        Math.cos(ang) * startR,
+        0.245,
+        Math.sin(ang) * startR,
+        ang,
+        0.29 + (i % 2) * 0.03,
+        0.16,
+        0.17 + (i % 2) * 0.025,
+        0.045,
+        0x447b49,
+        0x72ad68,
+      );
+    }
+
+    const geo = new BufferGeometry();
+    geo.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
+    geo.setAttribute("uv", new BufferAttribute(new Float32Array(uvs), 2));
+    geo.setAttribute("color", new BufferAttribute(new Float32Array(colors), 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    geo.computeBoundingSphere();
+    return markSharedGeometry(geo);
+  }
+
+  function createFlowerbedBlossomGeometry(isSakura: boolean): BufferGeometry {
+    const palette = isSakura ? SAKURA_FLOWERBED_PALETTE : PASTEL_BLOSSOM_PALETTE;
+    const positions: number[] = [];
+    const colors: number[] = [];
+    const indices: number[] = [];
+    const tmpPetal = new Color();
+    const tmpThroat = new Color();
+    const tmpCenter = new Color(isSakura ? 0xfae7a8 : 0xf7df86);
+    const upVec = new Vector3(0, 1, 0);
+    const tiltDir = new Vector3();
+    const qRot = new Quaternion();
+    const vTmp = new Vector3();
+
+    const pushVert = (x: number, y: number, z: number, col: Color): number => {
+      const idx = positions.length / 3;
+      positions.push(x, y, z);
+      colors.push(col.r, col.g, col.b);
+      return idx;
+    };
+
+    // 잎 쿠션 위로 자연스럽게 고개를 내민 5엽 컵형 꽃송이 11송이
+    const blooms: readonly [number, number, number, number, number, number][] = [
+      [0.02, 0.41, 0.02, 0.132, 0.10, 0.25],
+      [0.24, 0.365, 0.15, 0.122, 0.34, 0.55],
+      [-0.23, 0.36, 0.14, 0.12, 0.36, 2.55],
+      [0.16, 0.365, -0.22, 0.118, 0.35, -0.92],
+      [-0.19, 0.355, -0.18, 0.116, 0.36, -2.35],
+      [0.34, 0.32, -0.05, 0.106, 0.48, -0.12],
+      [-0.02, 0.355, 0.29, 0.112, 0.42, 1.62],
+      [-0.33, 0.315, -0.02, 0.102, 0.46, 3.04],
+      [0.05, 0.335, -0.32, 0.105, 0.44, -1.42],
+      [0.26, 0.31, 0.27, 0.098, 0.50, 0.78],
+      [-0.26, 0.315, 0.26, 0.098, 0.50, 2.32],
+    ];
+
+    for (let bi = 0; bi < blooms.length; bi += 1) {
+      const [bx, by, bz, radius, tiltRad, azim] = blooms[bi]!;
+      const hex = palette[bi % palette.length]!;
+      tmpPetal.setHex(hex);
+      tmpThroat.copy(tmpPetal).lerp(tmpCenter, 0.28);
+
+      tiltDir.set(Math.cos(azim) * Math.sin(tiltRad), Math.cos(tiltRad), Math.sin(azim) * Math.sin(tiltRad)).normalize();
+      qRot.setFromUnitVectors(upVec, tiltDir);
+      const toW = (lx: number, ly: number, lz: number): [number, number, number] => {
+        vTmp.set(lx, ly, lz).applyQuaternion(qRot);
+        return [bx + vTmp.x, by + vTmp.y, bz + vTmp.z];
+      };
+
+      const petals = 5;
+      const spin = bi * 0.68;
+      // 1) 중심 수술 돔
+      const cTop = pushVert(...toW(0, radius * 0.34, 0), tmpCenter);
+      const cRing: number[] = [];
+      for (let pi = 0; pi < petals; pi += 1) {
+        const a = spin + (pi / petals) * Math.PI * 2;
+        cRing.push(pushVert(...toW(Math.cos(a) * radius * 0.26, radius * 0.12, Math.sin(a) * radius * 0.26), tmpCenter));
+      }
+      for (let pi = 0; pi < petals; pi += 1) {
+        const next = (pi + 1) % petals;
+        indices.push(cTop, cRing[next]!, cRing[pi]!);
+      }
+
+      // 2) 부드럽게 오목한 5장 꽃잎
+      for (let pi = 0; pi < petals; pi += 1) {
+        const a = spin + (pi / petals) * Math.PI * 2;
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        const px = -sa;
+        const pz = ca;
+        const base = pushVert(...toW(ca * radius * 0.18, radius * 0.06, sa * radius * 0.18), tmpThroat);
+        const midL = pushVert(...toW(ca * radius * 0.64 + px * radius * 0.34, radius * 0.24, sa * radius * 0.64 + pz * radius * 0.34), tmpPetal);
+        const midR = pushVert(...toW(ca * radius * 0.64 - px * radius * 0.34, radius * 0.24, sa * radius * 0.64 - pz * radius * 0.34), tmpPetal);
+        const tipL = pushVert(...toW(ca * radius * 0.96 + px * radius * 0.19, radius * 0.29, sa * radius * 0.96 + pz * radius * 0.19), tmpPetal);
+        const tipR = pushVert(...toW(ca * radius * 0.96 - px * radius * 0.19, radius * 0.29, sa * radius * 0.96 - pz * radius * 0.19), tmpPetal);
+        indices.push(
+          base, midL, midR,
+          midL, tipL, tipR,
+          midL, tipR, midR,
+        );
+      }
+    }
+
+    const geo = new BufferGeometry();
+    geo.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
+    geo.setAttribute("color", new BufferAttribute(new Float32Array(colors), 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    geo.computeBoundingSphere();
+    return markSharedGeometry(geo);
+  }
+
+  const flowerbedCurbGeo = createFlowerbedCurbGeometry();
+  const flowerbedSoilGeo = createFlowerbedSoilGeometry();
+  const flowerbedFoliageGeo = createFlowerbedFoliageGeometry();
+  const flowerbedBlossomStdGeo = createFlowerbedBlossomGeometry(false);
+  const flowerbedBlossomSakuraGeo = createFlowerbedBlossomGeometry(true);
+
+  interface FlowerbedPlacement {
+    readonly x: number;
+    readonly y: number;
+    readonly z: number;
+    readonly rotY: number;
+    readonly scale: number;
+    readonly isSakura: boolean;
+  }
+  const flowerbedPlacements: FlowerbedPlacement[] = [];
+
   function addStorybookFlowerbed(
-    b: InstancedBucketBuilder,
+    _b: InstancedBucketBuilder,
     fx: number,
     fz: number,
     rotY: number,
@@ -4127,62 +5067,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   ): void {
     const gy = getTerrainBaseHeight(fx, fz);
     if (gy < 0.05) return;
-    const seed = hash2(fx * 1.37, fz * 1.73);
-    const palette = isSakura ? SAKURA_FLOWERBED_PALETTE : PASTEL_BLOSSOM_PALETTE;
-    b.withFrame(fx, gy, fz, rotY, scale, () => {
-      // 따뜻한 풍화 석조 원형 화단 테두리 (Tier 5 석조 성채·판석 광장과 톤 통일)
-      const stoneCount = 10;
-      const ringR = 0.64;
-      for (let si = 0; si < stoneCount; si += 1) {
-        const ang = (si / stoneCount) * Math.PI * 2;
-        const sx = Math.cos(ang) * ringR;
-        const sz = Math.sin(ang) * ringR;
-        const stoneH = 0.22 + ((si * 3 + Math.floor(seed * 7)) % 3) * 0.025;
-        b.addBox(
-          si % 3 === 0 ? matStoneDark : matStone,
-          [sx, stoneH * 0.5, sz],
-          [0.36, stoneH, 0.18],
-          [0, -ang + Math.PI * 0.5, 0],
-          { receiveShadow: true },
-        );
-      }
-      // 화단 내부 흙 침대
-      b.addCylinder(matBark, [0, 0.11, 0], [1.14, 0.18, 1.14], undefined, { receiveShadow: true });
-
-      // 부드러운 다층 잎 쿠션 (꽃송이가 상단 표면에 또렷이 피어 보이도록 높이 정돈)
-      const foliageTufts: readonly [number, number, number, number, number, number, number][] = [
-        [0.0, 0.24, 0.0, 0.78, 0.30, 0.76, 0x569458],
-        [0.24, 0.22, 0.16, 0.54, 0.26, 0.52, 0x67a461],
-        [-0.24, 0.21, -0.14, 0.52, 0.25, 0.52, 0x4b8750],
-      ];
-      for (const [tx, ty, tz, sx, sy, sz, hex] of foliageTufts) {
-        b.addDodeca(matFoliageBase, [tx, ty, tz], [sx, sy, sz], [tx * 1.4, tz * 1.6, 0], {
-          color: hex,
-          receiveShadow: true,
-        });
-      }
-
-      // 차분한 파스텔 꽃송이 다발 (잎 쿠션 상단 표면 위로 또렷이 개화 + 야간 감광 연동)
-      const blossomSpots: readonly [number, number, number, number][] = [
-        [0.02, 0.44, 0.04, 0.21],
-        [0.28, 0.39, 0.18, 0.19],
-        [-0.26, 0.38, 0.15, 0.19],
-        [0.18, 0.39, -0.24, 0.18],
-        [-0.20, 0.38, -0.20, 0.18],
-        [0.36, 0.34, -0.06, 0.16],
-        [-0.02, 0.38, 0.31, 0.17],
-      ];
-      for (let bi = 0; bi < blossomSpots.length; bi += 1) {
-        const [bx, by, bz, bs] = blossomSpots[bi]!;
-        const colHex = palette[(bi + Math.floor(seed * palette.length)) % palette.length]!;
-        b.addDodeca(matBlossomBase, [bx, by, bz], [bs * 1.24, bs * 0.76, bs * 1.18], [bi * 0.7, bi * 1.3, 0], {
-          color: colHex,
-          flat: true,
-          receiveShadow: true,
-        });
-      }
-    });
-    // 석조 원형 화단 테두리(외곽 반경 ~0.73*scale) 충돌체 등록: 아바타·제독 배회 시 화단 파고듦 방지
+    flowerbedPlacements.push({ x: fx, y: gy, z: fz, rotY, scale, isSakura });
+    // 석조 원형 화단 테두리(외곽 반경 ~0.77*scale) 충돌체 등록: 아바타·제독 배회 시 화단 파고듦 방지
     colliders.push({ x: fx, z: fz, r: 0.88 * scale });
   }
 
@@ -4512,28 +5398,49 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   ): void {
     const sy = getTerrainBaseHeight(sx, sz);
     if (sy < 0.08) return;
-    b.withFrame(sx, sy, sz, yaw, 1, () => {
-      b.addCylinder(matBark, [0, 0.88, 0], [0.17, 1.78, 0.17], undefined, { tapered: true, castShadow: true });
-      b.addBox(matWoodLight, [0.22, 1.50, 0], [0.94, 0.20, 0.06], [0, 0.34, 0]);
-      b.addBox(matWood, [-0.20, 1.22, 0], [0.86, 0.20, 0.06], [0, -0.44, 0]);
-      b.addSphere(matBrass, [0, 1.80, 0], [0.14, 0.14, 0.14]);
-    });
+    // 외형 꾸미기 클로즈업 시 근접 나무 이정표 전체(기둥·표지판·데칼)를 함께 숨기고 원복할 수 있도록 단일 그룹으로 마운트
+    const signGroup = new Group();
+    signGroup.name = isPlaza ? "plaza-wooden-signpost" : "road-wooden-signpost";
+    signGroup.position.set(sx, sy, sz);
+    signGroup.rotation.y = yaw;
+
+    const post = new Mesh(unitGeos.cylinderTapered, matBark);
+    post.position.set(0, 0.88, 0);
+    post.scale.set(0.17, 1.78, 0.17);
+    post.castShadow = true;
+    signGroup.add(post);
+
+    const topArm = new Mesh(unitGeos.box, matWoodLight);
+    topArm.position.set(0.22, 1.50, 0);
+    topArm.scale.set(0.94, 0.20, 0.06);
+    topArm.rotation.y = 0.34;
+    signGroup.add(topArm);
+
+    const botArm = new Mesh(unitGeos.box, matWood);
+    botArm.position.set(-0.20, 1.22, 0);
+    botArm.scale.set(0.86, 0.20, 0.06);
+    botArm.rotation.y = -0.44;
+    signGroup.add(botArm);
+
+    const finial = new Mesh(unitGeos.sphere, matBrass);
+    finial.position.set(0, 1.80, 0);
+    finial.scale.set(0.14, 0.14, 0.14);
+    signGroup.add(finial);
+
     // 빈 나무 판자 방지: 양쪽 방향 화살표 안내 캔버스 텍스처 부착
-    const cosY = Math.cos(yaw);
-    const sinY = Math.sin(yaw);
     const topMat = isPlaza ? matPlazaSignRight : matRoadSignRight;
     const botMat = isPlaza ? matPlazaSignLeft : matRoadSignLeft;
     const placeArmDecals = (lx: number, ly: number, width: number, armRotY: number, mat: MeshStandardMaterial) => {
-      const worldX = sx + lx * cosY;
-      const worldZ = sz - lx * sinY;
-      const totalYaw = yaw + armRotY;
-      const nX = Math.sin(totalYaw) * 0.036;
-      const nZ = Math.cos(totalYaw) * 0.036;
-      mountTexturedPlaque(parent, mat, worldX + nX, sy + ly, worldZ + nZ, width, 0.17, totalYaw);
-      mountTexturedPlaque(parent, mat, worldX - nX, sy + ly, worldZ - nZ, width, 0.17, totalYaw + Math.PI);
+      const nX = Math.sin(armRotY) * 0.036;
+      const nZ = Math.cos(armRotY) * 0.036;
+      mountTexturedPlaque(signGroup, mat, lx + nX, ly, nZ, width, 0.17, armRotY);
+      mountTexturedPlaque(signGroup, mat, lx - nX, ly, -nZ, width, 0.17, armRotY + Math.PI);
     };
     placeArmDecals(0.22, 1.50, 0.88, 0.34, topMat);
     placeArmDecals(-0.20, 1.22, 0.80, -0.44, botMat);
+
+    parent.add(signGroup);
+    customizerClearableObjects.push({ obj: signGroup, x: sx, z: sz, mode: "tallProp" });
 
     addContactShadow(b, sx, sz, 0.52, 0.52);
     addGrassClearZone(sx, sz, 0.90);
@@ -5032,6 +5939,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const spy = getTerrainBaseHeight(spx, spz);
     pondWaterSurfaceY = spy + 0.155;
     pondWaterMesh.position.set(spx, spy + 0.135, spz);
+    pondWaterMesh.updateMatrix();
+    pondWaterMesh.updateMatrixWorld(true);
     if (assetRegistry.hasCustomModel("starlight-pond-rim")) {
       const pondRimGroup = new Group();
       pondRimGroup.position.set(spx, spy, spz);
@@ -6805,10 +7714,12 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       if (hasCustomSignpost) {
         // village-signpost.glb SignFace 정면 (center 0.01, 1.11, z=+0.132)
         const sp = toGateWorld(signX, signY, signZ, 0.01, 1.11, 0.132);
-        mountTexturedPlaque(parent, villageSignMat, sp.x, sp.y, sp.z, 0.80, 0.37, gateFaceYaw);
+        const signPlaque = mountTexturedPlaque(parent, villageSignMat, sp.x, sp.y, sp.z, 0.80, 0.37, gateFaceYaw);
+        customizerClearableObjects.push({ obj: signPlaque, x: signX, z: signZ, mode: "tallProp" });
       } else {
         const sp = toGateWorld(signX, signY, signZ, 0, 1.18, 0.09);
-        mountTexturedPlaque(parent, villageSignMat, sp.x, sp.y, sp.z, 1.02, 0.36, gateFaceYaw);
+        const signPlaque = mountTexturedPlaque(parent, villageSignMat, sp.x, sp.y, sp.z, 1.02, 0.36, gateFaceYaw);
+        customizerClearableObjects.push({ obj: signPlaque, x: signX, z: signZ, mode: "tallProp" });
       }
       addContactShadow(b, signX, signZ, 0.56, 0.56);
       addGrassClearZone(signX, signZ, 1.18);
@@ -7419,6 +8330,17 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
             mountFallback: () => {},
           });
           innerGroup.add(lampGroup);
+          const clearEntry: CustomizerClearableObject = {
+            obj: lampGroup,
+            x: lx,
+            z: lz,
+            mode: "tallProp",
+            ownerId: zone.id,
+          };
+          customizerClearableObjects.push(clearEntry);
+          if (customizerGlbClearActive) {
+            applyCustomizerClearanceForObject(clearEntry);
+          }
         } else {
           b.withFrame(lx, lgy, lz, armYaw, 1, () => {
             b.addCylinder(matIron, [0, 0.12, 0], [0.38, 0.24, 0.38], undefined, { tapered: true });
@@ -7537,6 +8459,13 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   }
 
   function disposeOutpostEntry(entry: OutpostEntry): void {
+    for (let i = customizerClearableObjects.length - 1; i >= 0; i -= 1) {
+      const item = customizerClearableObjects[i]!;
+      if (item.ownerId === entry.id) {
+        customizerHiddenObjects.delete(item.obj);
+        customizerClearableObjects.splice(i, 1);
+      }
+    }
     dynamicOutpostGroup.remove(entry.group);
     disposeObjectTree(entry.group);
     if (entry.roadGroup) {
@@ -7552,13 +8481,15 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   function computeVillageTrophySig(v: WorldVillageSpec): string {
     const theme = resolveEffectiveVillageTheme(v);
     const trophyCount = Math.min(5, Math.max(0, v.completedObjectiveCount));
+    const prCount = Math.max(0, v.deliverablePrCount ?? 0);
+    const evidenceCount = Math.max(0, v.deliverableEvidenceCount ?? 0);
     const hasTrophyHallContent =
       v.completedObjectiveCount > 0
       || (v.openFollowupCount ?? 0) > 0
-      || (v.deliverablePrCount ?? 0) > 0
-      || (v.deliverableEvidenceCount ?? 0) > 0;
+      || prCount > 0
+      || evidenceCount > 0;
     const dSig = v.districts.map((d) => `${d.x}:${d.z}:${d.radius}`).join(",");
-    return `${v.id}:${v.x}:${v.z}:${v.radius}:${v.gateAngle}:${v.tone}:${theme}:${v.overallTier}:${trophyCount}:${hasTrophyHallContent ? 1 : 0}[${dSig}]`;
+    return `${v.id}:${v.x}:${v.z}:${v.radius}:${v.gateAngle}:${v.tone}:${theme}:${v.overallTier}:${trophyCount}:${prCount}:${evidenceCount}:${hasTrophyHallContent ? 1 : 0}[${dSig}]`;
   }
 
   function buildVillageTrophyEntry(v: WorldVillageSpec, animateEntrance: boolean): VillageTrophyEntry | null {
@@ -7656,16 +8587,41 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     }
 
     let statuePos: { readonly x: number; readonly y: number; readonly z: number } | null = null;
+    let statueOrnament: TrophyMonumentOrnamentHandle | null = null;
     if (hasStatue) {
       const statueCandidates = computeVillageTrophyStatueCandidates(v);
+      let chosenStatue: readonly [number, number, number] | null = null;
       for (const [sx, sz] of statueCandidates) {
         const sy = getTerrainBaseHeight(sx, sz);
-        if (sy < 0.05) continue;
-        const hitsDistrict = v.districts.some((d) => Math.hypot(sx - d.x, sz - d.z) < d.radius * 0.75 + 1.05);
-        if (hitsDistrict) continue;
+        if (sy < 0.05 || isInBrookChannel(sx, sz, 1.0)) continue;
+        if (!isVillageTrophyStatueSpotClear(v, sx, sz)) continue;
+        chosenStatue = [sx, sy, sz];
+        break;
+      }
+      if (!chosenStatue) {
+        for (const [sx, sz] of statueCandidates) {
+          const sy = getTerrainBaseHeight(sx, sz);
+          if (sy < 0.05 || isInBrookChannel(sx, sz, 0.8)) continue;
+          const hitsDistrict = v.districts.some((d) => Math.hypot(sx - d.x, sz - d.z) < d.radius * 0.85 + 1.05);
+          if (hitsDistrict) continue;
+          chosenStatue = [sx, sy, sz];
+          break;
+        }
+      }
+      if (chosenStatue) {
+        const [sx, sy, sz] = chosenStatue;
+        // 정면 명판이 마을 진입 통로를 자연스럽게 바라보도록 좌·우측 배치에 맞춰 진입로 쪽으로 미세 정렬(~8°)
+        const latProj = (sx - v.x) * perpX + (sz - v.z) * perpZ;
+        const inwardSign = latProj < -0.25 ? 1 : latProj > 0.25 ? -1 : 0;
+        const faceCos = Math.cos(0.14);
+        const faceSin = Math.sin(0.14) * inwardSign;
+        const statueYaw = Math.atan2(
+          gateCos * faceCos + perpX * faceSin,
+          gateSin * faceCos + perpZ * faceSin,
+        );
         const statueGroup = new Group();
         statueGroup.position.set(sx, sy, sz);
-        statueGroup.rotation.y = gateFaceYaw;
+        statueGroup.rotation.y = statueYaw;
         assetRegistry.mountSlot({
           slot: "trophy-statue",
           container: statueGroup,
@@ -7674,13 +8630,22 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           receiveShadow: true,
           mountFallback: () => {},
         });
+        const ornament = createTrophyMonumentOrnament({
+          completedCount: v.completedObjectiveCount,
+          prCount: v.deliverablePrCount ?? 0,
+          evidenceCount: v.deliverableEvidenceCount ?? 0,
+          overallTier: v.overallTier,
+          toneHex,
+        });
+        ornament.update(0, meadowNightUniform.value, snowStrength);
+        statueGroup.add(ornament.root);
+        statueOrnament = ornament;
         innerGroup.add(statueGroup);
         addContactShadow(b, sx, sz, 0.96, 0.96);
-        localClearZones.push({ x: sx, z: sz, r: 1.25 });
+        localClearZones.push({ x: sx, z: sz, r: 1.35 });
         localColliders.push({ x: sx, z: sz, r: 0.72 });
         localOccluders.push({ x: sx, z: sz, radius: 0.72, height: 2.45, minY: 0, kind: "prop" });
         statuePos = { x: sx, y: sy, z: sz };
-        break;
       }
     }
 
@@ -7714,6 +8679,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       streetlampAnchors: localLampAnchors,
       ownedMaterials,
       lanternArch: lanternArchHandle,
+      statueOrnament,
       statuePos,
       state: useAnim ? "entering" : "steady",
       animT: useAnim ? 0 : 1,
@@ -7722,6 +8688,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
   function disposeVillageTrophyEntry(entry: VillageTrophyEntry): void {
     entry.lanternArch?.dispose();
+    entry.statueOrnament?.dispose();
     dynamicTrophyGroup.remove(entry.group);
     disposeObjectTree(entry.group);
     if (entry.occluderProxy) {
@@ -7869,21 +8836,50 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     subjZ: number,
     camX: number,
     camZ: number,
+    mode: CustomizerClearMode = "foliage",
   ): boolean {
+    const subjR = mode === "tallProp" ? 3.25 : mode === "lowProp" ? 1.80 : 1.65;
+    const corrR = mode === "tallProp" ? 2.35 : mode === "lowProp" ? 1.75 : 1.65;
+    const minT = mode === "tallProp" ? -0.45 : mode === "lowProp" ? -0.10 : 0.0;
+    const maxT = mode === "tallProp" ? 1.40 : 1.35;
     const dSubjX = px - subjX;
     const dSubjZ = pz - subjZ;
-    // 3D GLB 고사리·들꽃 잎폭을 고려해 제독 주변 반경(1.65m)과 제독–카메라 시선 통로(1.65m)를 여유 있게 비움
-    if (dSubjX * dSubjX + dSubjZ * dSubjZ <= 1.65 * 1.65) return true;
+    // 3D GLB 식생 및 근접 가로등·표지판 등 차폐 소품을 제독 주변 반경과 제독–카메라 시선 통로에서 여유 있게 비움
+    if (dSubjX * dSubjX + dSubjZ * dSubjZ <= subjR * subjR) return true;
     const segX = camX - subjX;
     const segZ = camZ - subjZ;
     const segLenSq = segX * segX + segZ * segZ;
     if (segLenSq < 1e-4) return false;
-    const projT = Math.max(0, Math.min(1.35, (dSubjX * segX + dSubjZ * segZ) / segLenSq));
+    const projT = Math.max(minT, Math.min(maxT, (dSubjX * segX + dSubjZ * segZ) / segLenSq));
     const closeX = subjX + segX * projT;
     const closeZ = subjZ + segZ * projT;
     const dCorrX = px - closeX;
     const dCorrZ = pz - closeZ;
-    return dCorrX * dCorrX + dCorrZ * dCorrZ <= 1.65 * 1.65;
+    return dCorrX * dCorrX + dCorrZ * dCorrZ <= corrR * corrR;
+  }
+
+  function applyCustomizerClearanceForObject(item: CustomizerClearableObject): void {
+    const shouldHide =
+      customizerGlbClearActive
+      && isPointInCustomizerClearance(
+        item.x,
+        item.z,
+        customizerGlbSubjX,
+        customizerGlbSubjZ,
+        customizerGlbCamX,
+        customizerGlbCamZ,
+        item.mode,
+      );
+    if (shouldHide) {
+      if (!customizerHiddenObjects.has(item.obj)) {
+        customizerHiddenObjects.set(item.obj, item.obj.visible);
+        item.obj.visible = false;
+      }
+    } else if (customizerHiddenObjects.has(item.obj)) {
+      const origVisible = customizerHiddenObjects.get(item.obj) ?? true;
+      item.obj.visible = origVisible;
+      customizerHiddenObjects.delete(item.obj);
+    }
   }
 
   function restoreAllCustomizerHiddenGlbFoliage(): void {
@@ -7899,90 +8895,143 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       if (dirty) mesh.instanceMatrix.needsUpdate = true;
     }
     customizerHiddenGlbMatrices.clear();
+    for (const [obj, origVisible] of [...customizerHiddenObjects.entries()]) {
+      obj.visible = origVisible;
+    }
+    customizerHiddenObjects.clear();
   }
 
-  function applyCustomizerClearanceForMesh(entry: CustomizerGlbFoliageEntry): void {
-    const mesh = entry.mesh;
-    const count = mesh.count;
+  function applyCustomizerClearanceForGroup(entry: CustomizerGlbClearGroup): void {
+    const meshes = entry.meshes;
+    if (meshes.length === 0) return;
+    const count = meshes[0]!.count;
     if (count <= 0) return;
-    const outpostHidden = hiddenStaticPropMatrices.get(mesh);
-    let savedMap = customizerHiddenGlbMatrices.get(mesh);
-    let dirty = false;
+    const dirtyMeshes = new Set<InstancedMesh>();
 
-    // 1) 기존에 가림 해제됐으나 현재 시야 반경 밖으로 벗어난 GLB 식생 인스턴스 복원
-    if (savedMap && savedMap.size > 0) {
-      for (const [idx, origElements] of [...savedMap.entries()]) {
-        if (outpostHidden?.has(idx)) {
-          savedMap.delete(idx);
-          continue;
-        }
-        const px = origElements[12]!;
-        const pz = origElements[14]!;
-        if (
-          !customizerGlbClearActive
-          || !isPointInCustomizerClearance(
-            px,
-            pz,
-            customizerGlbSubjX,
-            customizerGlbSubjZ,
-            customizerGlbCamX,
-            customizerGlbCamZ,
-          )
-        ) {
-          tmpHideMat.fromArray(origElements);
-          mesh.setMatrixAt(idx, tmpHideMat);
-          savedMap.delete(idx);
-          dirty = true;
-        }
-      }
-      if (savedMap.size === 0) {
-        customizerHiddenGlbMatrices.delete(mesh);
-        savedMap = undefined;
-      }
+    // 1) 기존에 숨김 처리됐으나 현재 시야 반경 밖으로 벗어난 인스턴스를 서브메시 일괄 복원
+    const previouslyHiddenIndices = new Set<number>();
+    for (let mi = 0; mi < meshes.length; mi += 1) {
+      const savedMap = customizerHiddenGlbMatrices.get(meshes[mi]!);
+      if (!savedMap) continue;
+      for (const idx of savedMap.keys()) previouslyHiddenIndices.add(idx);
     }
 
-    // 2) 활성 클로즈업 반경·시선 통로 안쪽 3D GLB 식생 일시 가림 해제
-    if (customizerGlbClearActive) {
-      const midX = (customizerGlbSubjX + customizerGlbCamX) * 0.5;
-      const midZ = (customizerGlbSubjZ + customizerGlbCamZ) * 0.5;
-      const halfSpan = Math.hypot(customizerGlbCamX - customizerGlbSubjX, customizerGlbCamZ - customizerGlbSubjZ) * 0.75;
-      const chunkReach = entry.radius + halfSpan + 2.4;
-      const cdx = entry.cx - midX;
-      const cdz = entry.cz - midZ;
-      if (cdx * cdx + cdz * cdz <= chunkReach * chunkReach) {
-        for (let i = 0; i < count; i += 1) {
-          if (savedMap?.has(i) || outpostHidden?.has(i)) continue;
-          mesh.getMatrixAt(i, tmpHideMat);
-          const px = tmpHideMat.elements[12]!;
-          const pz = tmpHideMat.elements[14]!;
-          if (
-            isPointInCustomizerClearance(
-              px,
-              pz,
-              customizerGlbSubjX,
-              customizerGlbSubjZ,
-              customizerGlbCamX,
-              customizerGlbCamZ,
-            )
-          ) {
-            if (!savedMap) {
-              savedMap = new Map();
-              customizerHiddenGlbMatrices.set(mesh, savedMap);
+    if (previouslyHiddenIndices.size > 0) {
+      for (const idx of previouslyHiddenIndices) {
+        let stillBlocked = false;
+        if (customizerGlbClearActive) {
+          for (let mi = 0; mi < meshes.length; mi += 1) {
+            const mesh = meshes[mi]!;
+            const origElements = customizerHiddenGlbMatrices.get(mesh)?.get(idx);
+            let px: number;
+            let pz: number;
+            if (origElements) {
+              px = origElements[12]!;
+              pz = origElements[14]!;
+            } else {
+              mesh.getMatrixAt(idx, tmpHideMat);
+              px = tmpHideMat.elements[12]!;
+              pz = tmpHideMat.elements[14]!;
             }
-            savedMap.set(i, new Float32Array(tmpHideMat.elements));
-            mesh.setMatrixAt(i, tmpHideZeroMat);
-            dirty = true;
+            if (
+              isPointInCustomizerClearance(
+                px,
+                pz,
+                customizerGlbSubjX,
+                customizerGlbSubjZ,
+                customizerGlbCamX,
+                customizerGlbCamZ,
+                entry.mode,
+              )
+            ) {
+              stillBlocked = true;
+              break;
+            }
+          }
+        }
+        if (!stillBlocked) {
+          for (let mi = 0; mi < meshes.length; mi += 1) {
+            const mesh = meshes[mi]!;
+            const savedMap = customizerHiddenGlbMatrices.get(mesh);
+            const origElements = savedMap?.get(idx);
+            if (!savedMap || !origElements) continue;
+            const outpostHidden = hiddenStaticPropMatrices.get(mesh);
+            if (!outpostHidden?.has(idx)) {
+              tmpHideMat.fromArray(origElements);
+              mesh.setMatrixAt(idx, tmpHideMat);
+              dirtyMeshes.add(mesh);
+            }
+            savedMap.delete(idx);
+            if (savedMap.size === 0) customizerHiddenGlbMatrices.delete(mesh);
           }
         }
       }
     }
 
-    if (dirty) mesh.instanceMatrix.needsUpdate = true;
+    // 2) 활성 클로즈업 반경·시선 통로 안쪽 3D GLB 식생·가로등·표지판 서브메시 원자적 일시 숨김
+    if (customizerGlbClearActive) {
+      const midX = (customizerGlbSubjX + customizerGlbCamX) * 0.5;
+      const midZ = (customizerGlbSubjZ + customizerGlbCamZ) * 0.5;
+      const halfSpan = Math.hypot(customizerGlbCamX - customizerGlbSubjX, customizerGlbCamZ - customizerGlbSubjZ) * 0.75;
+      const chunkReach = entry.radius + halfSpan + 4.8;
+      const cdx = entry.cx - midX;
+      const cdz = entry.cz - midZ;
+      if (cdx * cdx + cdz * cdz <= chunkReach * chunkReach) {
+        for (let i = 0; i < count; i += 1) {
+          if (previouslyHiddenIndices.has(i)) continue;
+          let hitsClearance = false;
+          for (let mi = 0; mi < meshes.length; mi += 1) {
+            const mesh = meshes[mi]!;
+            if (hiddenStaticPropMatrices.get(mesh)?.has(i)) continue;
+            mesh.getMatrixAt(i, tmpHideMat);
+            const px = tmpHideMat.elements[12]!;
+            const pz = tmpHideMat.elements[14]!;
+            if (
+              isPointInCustomizerClearance(
+                px,
+                pz,
+                customizerGlbSubjX,
+                customizerGlbSubjZ,
+                customizerGlbCamX,
+                customizerGlbCamZ,
+                entry.mode,
+              )
+            ) {
+              hitsClearance = true;
+              break;
+            }
+          }
+          if (hitsClearance) {
+            for (let mi = 0; mi < meshes.length; mi += 1) {
+              const mesh = meshes[mi]!;
+              if (hiddenStaticPropMatrices.get(mesh)?.has(i)) continue;
+              let savedMap = customizerHiddenGlbMatrices.get(mesh);
+              if (savedMap?.has(i)) continue;
+              mesh.getMatrixAt(i, tmpHideMat);
+              if (!savedMap) {
+                savedMap = new Map();
+                customizerHiddenGlbMatrices.set(mesh, savedMap);
+              }
+              savedMap.set(i, new Float32Array(tmpHideMat.elements));
+              mesh.setMatrixAt(i, tmpHideZeroMat);
+              dirtyMeshes.add(mesh);
+            }
+          }
+        }
+      }
+    }
+
+    for (const mesh of dirtyMeshes) {
+      mesh.instanceMatrix.needsUpdate = true;
+    }
   }
 
   function syncCustomizerGlbFoliageClearance(): void {
-    for (let i = 0; i < customizerGlbFoliageMeshes.length; i += 1) {
-      applyCustomizerClearanceForMesh(customizerGlbFoliageMeshes[i]!);
+    for (let i = 0; i < customizerGlbClearGroups.length; i += 1) {
+      applyCustomizerClearanceForGroup(customizerGlbClearGroups[i]!);
+    }
+    for (let i = 0; i < customizerClearableObjects.length; i += 1) {
+      applyCustomizerClearanceForObject(customizerClearableObjects[i]!);
     }
   }
 
@@ -8046,9 +9095,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           }
         }
         if (!stillBlocked) {
+          const matchedGroup = customizerGlbClearGroups.find((entry) => entry.meshes.includes(mesh));
           if (
             customizerGlbClearActive
-            && customizerGlbFoliageMeshes.some((entry) => entry.mesh === mesh)
+            && matchedGroup
             && isPointInCustomizerClearance(
               px,
               pz,
@@ -8056,6 +9106,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
               customizerGlbSubjZ,
               customizerGlbCamX,
               customizerGlbCamZ,
+              matchedGroup.mode,
             )
           ) {
             let custMap = customizerHiddenGlbMatrices.get(mesh);
@@ -8116,7 +9167,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           dynamicColliders.push(c);
         }
         for (let i = 0; i < entry.occluders.length; i += 1) {
-          cameraOccluders.push(entry.occluders[i]!);
+          const occ = entry.occluders[i]!;
+          cameraOccluders.push(
+            occ.baseY !== undefined ? occ : { ...occ, baseY: getGroundHeight(occ.x, occ.z) },
+          );
         }
         if (entry.occluderProxy) {
           cameraOccluderObjects.push(entry.occluderProxy);
@@ -8136,7 +9190,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         dynamicColliders.push(c);
       }
       for (let i = 0; i < entry.occluders.length; i += 1) {
-        cameraOccluders.push(entry.occluders[i]!);
+        const occ = entry.occluders[i]!;
+        cameraOccluders.push(
+          occ.baseY !== undefined ? occ : { ...occ, baseY: getGroundHeight(occ.x, occ.z) },
+        );
       }
       if (entry.occluderProxy) {
         cameraOccluderObjects.push(entry.occluderProxy);
@@ -8146,6 +9203,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
     }
 
+    rebuildColliderSpatialIndex();
+    rebuildOccluderSpatialIndex();
     navGrid.applyDynamicColliders(dynamicColliders, (x, z) => getBridgeDeckHeight(x, z) !== null);
 
     const tmpInstColor = new Color();
@@ -8579,8 +9638,16 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     dynamicWorldGroup.add(districtHitGroup);
     lodInstancedMeshes.length = 0;
     hiddenStaticPropMatrices.clear();
-    customizerGlbFoliageMeshes.length = 0;
+    customizerGlbClearGroups.length = 0;
     customizerHiddenGlbMatrices.clear();
+    for (let i = customizerClearableObjects.length - 1; i >= 0; i -= 1) {
+      const item = customizerClearableObjects[i]!;
+      if (!item.ownerId) {
+        customizerHiddenObjects.delete(item.obj);
+        customizerClearableObjects.splice(i, 1);
+      }
+    }
+    flowerbedPlacements.length = 0;
     streetlampAnchors.length = 0;
     lampGroundAnchors.length = 0;
     campfireGroundAnchors.length = 0;
@@ -8603,6 +9670,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     assetRegistry.clearActiveMixers();
     currentZones = zones;
     currentVillages = villages;
+    syncTerrainTerraceCaches(zones, villages);
 
     // 1. 광장 ↔ 사령관 마을 정문 자연 S자 시골 오솔길 + 외곽 순환 산책로(전 목교 연동) 생성
     roadSegments = [];
@@ -8818,6 +9886,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         });
       }
     }
+    rebuildRoadSpatialIndex();
 
     // 2. 지형 정점 높이 & 정점 컬러 페인팅 (지브리 수채화 초원 패치 + 마을 테라스 바닥 승격)
     const posAttr = terrainGeo.attributes["position"] as BufferAttribute;
@@ -8891,8 +9960,12 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       if (!isInBrookChannel(vx, vz, 0.2)) {
         for (let vi = 0; vi < villages.length; vi += 1) {
           const v = villages[vi]!;
+          const dxV = vx - v.x;
+          const dzV = vz - v.z;
+          const maxVR = v.radius + 2.6;
+          if (dxV * dxV + dzV * dzV >= maxVR * maxVR) continue;
           const theme = villageThemes[vi]!;
-          const dv = Math.hypot(vx - v.x, vz - v.z);
+          const dv = Math.sqrt(dxV * dxV + dzV * dzV);
           if (theme === "snow") {
             const outerR = v.radius + 2.6;
             if (dv < outerR) {
@@ -9962,12 +11035,80 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
     }
 
-    worldEpochGroup.add(bucketBuilder.build("meadow-instanced-world"));
+    const instancedWorldGroup = bucketBuilder.build("meadow-instanced-world");
+    worldEpochGroup.add(instancedWorldGroup);
+    freezeStaticObjectTree(instancedWorldGroup);
+
+    // V1: 정제된 원형 3D 화단 배치 컴파일 (베벨 석재 연석·흙 침대·아치형 잎 로제트·5엽 꽃송이, 4~5 draw calls)
+    if (flowerbedPlacements.length > 0) {
+      const fbGroup = new Group();
+      fbGroup.name = "meadow-storybook-flowerbeds";
+      const totalBeds = flowerbedPlacements.length;
+      const stdBeds = flowerbedPlacements.filter((fp) => !fp.isSakura);
+      const sakuraBeds = flowerbedPlacements.filter((fp) => fp.isSakura);
+
+      const curbInst = new InstancedMesh(flowerbedCurbGeo, matFlowerbedStone, totalBeds);
+      curbInst.castShadow = true;
+      curbInst.receiveShadow = true;
+      const soilInst = new InstancedMesh(flowerbedSoilGeo, matFlowerbedSoil, totalBeds);
+      soilInst.receiveShadow = true;
+      const foliageInst = new InstancedMesh(flowerbedFoliageGeo, matFlowerbedFoliage, totalBeds);
+      foliageInst.castShadow = true;
+      foliageInst.receiveShadow = true;
+
+      const fbMat = new Matrix4();
+      const fbPos = new Vector3();
+      const fbQuat = new Quaternion();
+      const fbEuler = new Euler();
+      const fbScale = new Vector3();
+
+      for (let i = 0; i < totalBeds; i += 1) {
+        const fp = flowerbedPlacements[i]!;
+        fbPos.set(fp.x, fp.y, fp.z);
+        fbEuler.set(0, fp.rotY, 0);
+        fbQuat.setFromEuler(fbEuler);
+        fbScale.set(fp.scale, fp.scale, fp.scale);
+        fbMat.compose(fbPos, fbQuat, fbScale);
+        curbInst.setMatrixAt(i, fbMat);
+        soilInst.setMatrixAt(i, fbMat);
+        foliageInst.setMatrixAt(i, fbMat);
+      }
+      curbInst.instanceMatrix.needsUpdate = true;
+      soilInst.instanceMatrix.needsUpdate = true;
+      foliageInst.instanceMatrix.needsUpdate = true;
+      curbInst.computeBoundingSphere();
+      soilInst.computeBoundingSphere();
+      foliageInst.computeBoundingSphere();
+      fbGroup.add(curbInst, soilInst, foliageInst);
+
+      const mountBlossomLayer = (beds: readonly FlowerbedPlacement[], geo: BufferGeometry) => {
+        if (beds.length === 0) return;
+        const blossomInst = new InstancedMesh(geo, matFlowerbedBlossom, beds.length);
+        blossomInst.receiveShadow = true;
+        for (let i = 0; i < beds.length; i += 1) {
+          const fp = beds[i]!;
+          fbPos.set(fp.x, fp.y, fp.z);
+          fbEuler.set(0, fp.rotY, 0);
+          fbQuat.setFromEuler(fbEuler);
+          fbScale.set(fp.scale, fp.scale, fp.scale);
+          fbMat.compose(fbPos, fbQuat, fbScale);
+          blossomInst.setMatrixAt(i, fbMat);
+        }
+        blossomInst.instanceMatrix.needsUpdate = true;
+        blossomInst.computeBoundingSphere();
+        fbGroup.add(blossomInst);
+      };
+      mountBlossomLayer(stdBeds, flowerbedBlossomStdGeo);
+      mountBlossomLayer(sakuraBeds, flowerbedBlossomSakuraGeo);
+      worldEpochGroup.add(fbGroup);
+      freezeStaticObjectTree(fbGroup);
+    }
 
     // 4a. 끊김 없는 연속 곡선 오솔길 리본 메쉬 (가로등·모닥불 앵커 수집 완료 후 정점 온기 베이킹 + 교차로 깊이 선패스)
     const roadRibbonMesh = buildRoadRibbonMesh(roadSegments, villages);
     if (roadRibbonMesh) {
       worldEpochGroup.add(roadRibbonMesh);
+      freezeStaticObjectTree(roadRibbonMesh);
     }
 
     // 시냇물 수면 야간·노을 등불/모닥불 호박빛 반사용 근접 광원 후보 수집 (강변 18m 이내)
@@ -10029,7 +11170,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           : TREE_LOD_SLOTS.has(slot)
             ? "tree"
             : "structure";
-      const chunkSize = lodCategory === "structure" ? 88 : 64;
+      const chunkSize = lodCategory === "structure" ? 128 : lodCategory === "tree" ? 96 : 88;
       assetRegistry.mountInstancedSlot({
         slot,
         container: worldEpochGroup,
@@ -10040,29 +11181,58 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         receiveShadow: true,
         chunkSize,
         onMounted: (meshes) => {
+          const custClearMode: CustomizerClearMode | null = CUSTOMIZER_CLEAR_GLB_SLOTS.has(slot)
+            ? "foliage"
+            : CUSTOMIZER_CLEAR_TALL_PROP_SLOTS.has(slot)
+              ? "tallProp"
+              : CUSTOMIZER_CLEAR_LOW_PROP_SLOTS.has(slot)
+                ? "lowProp"
+                : null;
+          const chunkBuckets = custClearMode
+            ? new Map<string, { meshes: InstancedMesh[]; cx: number; cz: number; radius: number }>()
+            : null;
           for (let mi = 0; mi < meshes.length; mi += 1) {
             const m = meshes[mi]!;
+            m.updateMatrix();
+            m.updateMatrixWorld(true);
+            m.matrixAutoUpdate = false;
+            const cx = Number(m.userData["chunkCenterX"] ?? 0);
+            const cz = Number(m.userData["chunkCenterZ"] ?? 0);
+            const radius = Number(m.userData["chunkRadius"] ?? 32);
             lodInstancedMeshes.push({
               mesh: m,
               category: lodCategory,
-              cx: Number(m.userData["chunkCenterX"] ?? 0),
-              cz: Number(m.userData["chunkCenterZ"] ?? 0),
-              radius: Number(m.userData["chunkRadius"] ?? 32),
+              cx,
+              cz,
+              radius,
               baseCastShadow: Boolean(m.userData["baseCastShadow"]),
             });
             if (lodCategory !== "structure") {
               hideOverlappingStaticPropsForMesh(m);
             }
-            if (CUSTOMIZER_CLEAR_GLB_SLOTS.has(slot)) {
-              const custEntry: CustomizerGlbFoliageEntry = {
-                mesh: m,
-                cx: Number(m.userData["chunkCenterX"] ?? 0),
-                cz: Number(m.userData["chunkCenterZ"] ?? 0),
-                radius: Number(m.userData["chunkRadius"] ?? 32),
+            if (chunkBuckets) {
+              const cKey = `${cx.toFixed(2)}|${cz.toFixed(2)}|${m.count}`;
+              let bucket = chunkBuckets.get(cKey);
+              if (!bucket) {
+                bucket = { meshes: [], cx, cz, radius };
+                chunkBuckets.set(cKey, bucket);
+              }
+              bucket.meshes.push(m);
+              if (radius > bucket.radius) bucket.radius = radius;
+            }
+          }
+          if (chunkBuckets && custClearMode) {
+            for (const bucket of chunkBuckets.values()) {
+              const custGroup: CustomizerGlbClearGroup = {
+                meshes: bucket.meshes,
+                cx: bucket.cx,
+                cz: bucket.cz,
+                radius: bucket.radius,
+                mode: custClearMode,
               };
-              customizerGlbFoliageMeshes.push(custEntry);
+              customizerGlbClearGroups.push(custGroup);
               if (customizerGlbClearActive) {
-                applyCustomizerClearanceForMesh(custEntry);
+                applyCustomizerClearanceForGroup(custGroup);
               }
             }
           }
@@ -10071,39 +11241,11 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       });
     }
     lastPlacedModelSamples = placedModelSamples;
-    if (cameraOccluders.length > 0) {
-      const quadBuckets: [CameraOccluder[], CameraOccluder[], CameraOccluder[], CameraOccluder[]] = [[], [], [], []];
-      for (let i = 0; i < cameraOccluders.length; i += 1) {
-        const occ = cameraOccluders[i]!;
-        if (occ.kind === "foliage") continue;
-        const qIdx = (occ.x >= 0 ? 1 : 0) + (occ.z >= 0 ? 2 : 0);
-        quadBuckets[qIdx]!.push(occ);
-      }
-      const occDummy = new Object3D();
-      for (let qi = 0; qi < quadBuckets.length; qi += 1) {
-        const list = quadBuckets[qi]!;
-        if (list.length === 0) continue;
-        const proxyInst = new InstancedMesh(districtHitGeo, matInvisibleHit, list.length);
-        proxyInst.name = `camera-occluder-proxy-q${qi}`;
-        proxyInst.userData["kind"] = "camera-occluder";
-        for (let i = 0; i < list.length; i += 1) {
-          const occ = list[i]!;
-          const minY = occ.minY ?? 0;
-          const gy = Math.max(0, getTerrainBaseHeight(occ.x, occ.z));
-          const spanY = Math.max(0.25, occ.height - minY);
-          occDummy.position.set(occ.x, gy + minY, occ.z);
-          occDummy.rotation.set(0, 0, 0);
-          occDummy.scale.set(occ.radius, spanY, occ.radius);
-          occDummy.updateMatrix();
-          proxyInst.setMatrixAt(i, occDummy.matrix);
-        }
-        proxyInst.instanceMatrix.needsUpdate = true;
-        proxyInst.computeBoundingBox();
-        proxyInst.computeBoundingSphere();
-        worldEpochGroup.add(proxyInst);
-        cameraOccluderObjects.push(proxyInst);
-      }
-    }
+    // 정적 실린더 카메라 차폐체는 player-controller가 2D 공간 격자(queryCameraOccludersInBox) +
+    // 4-위스커 해석적 실린더 교차로 직접 검사하므로, 중복 4-사분면 InstancedMesh 삼각형 레이캐스트 프록시를 생략한다.
+    rebuildColliderSpatialIndex();
+    rebuildGrassClearSpatialIndices();
+    rebuildOccluderSpatialIndex();
 
     // 동적 인스턴스 색상 초기화 (깃발 · 크리스탈 등대)
     const tmpInstColor = new Color();
@@ -10155,6 +11297,41 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const tempGrassPosXZ: number[][] = Array.from({ length: GRASS_CHUNK_COUNT }, () => []);
     grassMaskedChunks.clear();
     let gCount = 0;
+    const isInsideAnyVillage = (px: number, pz: number, extraPad: number): boolean => {
+      for (let vi = 0; vi < villages.length; vi += 1) {
+        const v = villages[vi]!;
+        const r = v.radius + extraPad;
+        const dx = px - v.x;
+        const dz = pz - v.z;
+        if (dx * dx + dz * dz < r * r) return true;
+      }
+      return false;
+    };
+    const hitsAnyCollider = (px: number, pz: number, extraPad: number): boolean => {
+      const qPad = extraPad + maxColliderRadius;
+      const n = colliderGrid.queryBox(px - qPad, pz - qPad, px + qPad, pz + qPad, gridQueryScratch);
+      for (let k = 0; k < n; k += 1) {
+        const c = colliders[gridQueryScratch[k]!]!;
+        const r = c.r + extraPad;
+        const dx = px - c.x;
+        const dz = pz - c.z;
+        if (dx * dx + dz * dz < r * r) return true;
+      }
+      return false;
+    };
+    const hitsAnyGrassClearZone = (px: number, pz: number, extraPad: number): boolean => {
+      const qPad = extraPad + maxGrassClearRadius;
+      const n = grassClearGrid.queryBox(px - qPad, pz - qPad, px + qPad, pz + qPad, gridQueryScratch);
+      for (let k = 0; k < n; k += 1) {
+        const z = grassClearZones[gridQueryScratch[k]!]!;
+        const r = z.r + extraPad;
+        const dx = px - z.x;
+        const dz = pz - z.z;
+        if (dx * dx + dz * dz < r * r) return true;
+      }
+      return false;
+    };
+
     const INNER_GRASS_QUOTA = 6000;
     for (let attempt = 0; attempt < MAX_GRASS * 3 && gCount < MAX_GRASS; attempt += 1) {
       const u1 = hash2(attempt * 1.13, 7.31);
@@ -10175,14 +11352,15 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const curInChunk = chunkCounts[cIdx]!;
       if (curInChunk >= MAX_GRASS_PER_CHUNK) continue;
 
+      const gzPlaza = gz + 1.6;
+      if (gx * gx + gzPlaza * gzPlaza < 4.4 * 4.4) continue;
+      if (isInsideAnyVillage(gx, gz, 0.90)) continue;
       const gy = getTerrainBaseHeight(gx, gz);
       if (gy < 0.14) continue;
-      if (Math.hypot(gx, gz + 1.6) < 4.4) continue;
       const rd = minRoadDistance(gx, gz);
       if (rd.dist < rd.halfWidth + 0.45) continue;
-      if (villages.some((v) => Math.hypot(gx - v.x, gz - v.z) < v.radius + 0.90)) continue;
-      if (colliders.some((c) => Math.hypot(gx - c.x, gz - c.z) < c.r + 0.34)) continue;
-      if (grassClearZones.some((z) => Math.hypot(gx - z.x, gz - z.z) < z.r + 0.14)) continue;
+      if (hitsAnyCollider(gx, gz, 0.34)) continue;
+      if (hitsAnyGrassClearZone(gx, gz, 0.14)) continue;
       if (isPointInGrassClearBoxes(gx, gz, 0.14)) continue;
 
       dummy.position.set(gx, gy - 0.02, gz);
@@ -10259,14 +11437,15 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         const rad = glade.minR + hash2(glade.z + k * 1.7, glade.x) * glade.spread;
         const fx = glade.x + Math.cos(ang) * rad;
         const fz = glade.z + Math.sin(ang) * rad;
+        const fzPlaza = fz + 1.6;
+        if (fx * fx + fzPlaza * fzPlaza < 4.4 * 4.4) continue;
+        if (isInsideAnyVillage(fx, fz, 0.95)) continue;
         const fy = getTerrainBaseHeight(fx, fz);
         if (fy < 0.18 || isInBrookChannel(fx, fz, 0.8)) continue;
-        if (Math.hypot(fx, fz + 1.6) < 4.4) continue;
         const rd = minRoadDistance(fx, fz);
         if (rd.dist < rd.halfWidth + 0.58) continue;
-        if (villages.some((v) => Math.hypot(fx - v.x, fz - v.z) < v.radius + 0.95)) continue;
-        if (colliders.some((c) => Math.hypot(fx - c.x, fz - c.z) < c.r + 0.36)) continue;
-        if (grassClearZones.some((z) => Math.hypot(fx - z.x, fz - z.z) < z.r + 0.18)) continue;
+        if (hitsAnyCollider(fx, fz, 0.36)) continue;
+        if (hitsAnyGrassClearZone(fx, fz, 0.18)) continue;
         if (isPointInGrassClearBoxes(fx, fz, 0.18)) continue;
         placeFlower(fx, fz, fy, 0.88 + hash2(fz, fx) * 0.62, flowerPalette[(gi * 3 + k) % flowerPalette.length]!);
       }
@@ -10282,14 +11461,15 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const ang = u2 * Math.PI * 2;
       const fx = Math.cos(ang) * rad;
       const fz = Math.sin(ang) * rad;
+      const fzPlaza = fz + 1.6;
+      if (fx * fx + fzPlaza * fzPlaza < 4.4 * 4.4) continue;
+      if (isInsideAnyVillage(fx, fz, 0.95)) continue;
       const fy = getTerrainBaseHeight(fx, fz);
       if (fy < 0.18) continue;
-      if (Math.hypot(fx, fz + 1.6) < 4.4) continue;
       const rd = minRoadDistance(fx, fz);
       if (rd.dist < rd.halfWidth + 0.58) continue;
-      if (villages.some((v) => Math.hypot(fx - v.x, fz - v.z) < v.radius + 0.95)) continue;
-      if (colliders.some((c) => Math.hypot(fx - c.x, fz - c.z) < c.r + 0.38)) continue;
-      if (grassClearZones.some((z) => Math.hypot(fx - z.x, fz - z.z) < z.r + 0.20)) continue;
+      if (hitsAnyCollider(fx, fz, 0.38)) continue;
+      if (hitsAnyGrassClearZone(fx, fz, 0.20)) continue;
       if (isPointInGrassClearBoxes(fx, fz, 0.20)) continue;
       placeFlower(fx, fz, fy, 0.78 + hash2(fz, fx) * 0.62, flowerPalette[attempt % flowerPalette.length]!);
     }
@@ -10311,6 +11491,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       if (fChunk.instanceColor) fChunk.instanceColor.needsUpdate = true;
       if (cnt > 0) fChunk.computeBoundingSphere();
     }
+    freezeStaticObjectTree(districtHitGroup);
     staticColliders = [...colliders];
     staticCameraOccluders = [...cameraOccluders];
     staticCameraOccluderObjects = [...cameraOccluderObjects];
@@ -10644,6 +11825,17 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   let currentGraphicsQuality: WorldGraphicsQuality = "auto";
   const navGrid = createWorldNavGrid();
 
+  root.matrixAutoUpdate = false;
+  root.updateMatrix();
+  dynamicWorldGroup.matrixAutoUpdate = false;
+  dynamicWorldGroup.updateMatrix();
+  brookMesh.matrixAutoUpdate = false;
+  brookMesh.updateMatrix();
+  brookMesh.updateMatrixWorld(true);
+  // rebuildWorld()가 평탄화된 광장 높이로 position을 갱신할 때 updateMatrix()/updateMatrixWorld(true)를 함께 호출한다.
+  pondWaterMesh.matrixAutoUpdate = false;
+  pondWaterMesh.updateMatrix();
+  pondWaterMesh.updateMatrixWorld(true);
   scene.add(root);
 
   let lastLodCamX = Number.NaN;
@@ -10660,8 +11852,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     if (
       Number.isFinite(lastLodCamX)
       && isFlying === lastLodFlying
-      && movedSq < 2.25
-      && lodFrameTick % 4 !== 0
+      && (movedSq < 0.04 || (movedSq < 2.25 && lodFrameTick % 4 !== 0))
     ) {
       return;
     }
@@ -10802,6 +11993,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
       currentZones = zones;
       currentVillages = villages;
+      syncTerrainTerraceCaches(zones, villages);
       const outpostsChanged = syncOutposts(outpostZones, villages, staticRebuilt);
       const trophiesChanged = syncVillageTrophies(villages, staticRebuilt);
       if (staticRebuilt || outpostsChanged || trophiesChanged) {
@@ -10941,6 +12133,14 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     },
     getCameraOccluders() {
       return cameraOccluders;
+    },
+    queryCameraOccludersInBox(minX, minZ, maxX, maxZ, out) {
+      out.length = 0;
+      const n = occluderGrid.queryBox(minX, minZ, maxX, maxZ, occGridQueryScratch);
+      for (let k = 0; k < n; k += 1) {
+        out.push(cameraOccluders[occGridQueryScratch[k]!]!);
+      }
+      return out.length;
     },
     getLiveWorkshopEmitters() {
       return liveWorkshopEmitters;
@@ -11086,6 +12286,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       assetRegistry.setSnowFactor(snowStrength);
       for (const entry of villageTrophyEntries.values()) {
         entry.lanternArch?.update(elapsed, nightFactor, snowStrength, rainStrength, currentWeather);
+        entry.statueOrnament?.update(elapsed, nightFactor, snowStrength);
       }
 
       // 구역 호버 부드러운 페이드 인/아웃 링 & 은은한 수직 아우라 + 선택 링 셰이더 갱신 (0-GC)
@@ -11965,7 +13166,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         if (moved) {
           syncCustomizerGlbFoliageClearance();
         }
-      } else if (customizerGlbClearActive || customizerHiddenGlbMatrices.size > 0) {
+      } else if (customizerGlbClearActive || customizerHiddenGlbMatrices.size > 0 || customizerHiddenObjects.size > 0) {
         customizerGlbClearActive = false;
         restoreAllCustomizerHiddenGlbFoliage();
       }
@@ -11990,8 +13191,16 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
       villageTrophyEntries.clear();
       hiddenStaticPropMatrices.clear();
-      customizerGlbFoliageMeshes.length = 0;
+      customizerGlbClearGroups.length = 0;
       customizerHiddenGlbMatrices.clear();
+      customizerClearableObjects.length = 0;
+      customizerHiddenObjects.clear();
+      flowerbedPlacements.length = 0;
+      flowerbedCurbGeo.dispose();
+      flowerbedSoilGeo.dispose();
+      flowerbedFoliageGeo.dispose();
+      flowerbedBlossomStdGeo.dispose();
+      flowerbedBlossomSakuraGeo.dispose();
       disposeDynamicSignResources();
       disposeObjectTree(dynamicOutpostGroup);
       disposeObjectTree(dynamicTrophyGroup);

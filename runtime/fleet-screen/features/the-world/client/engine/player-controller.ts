@@ -72,6 +72,8 @@ export interface CameraOccluder {
   readonly height: number;
   /** 선택적 하단 높이 (예: 지면에서 떠 있는 대형 수목 수관). 미지정 시 지면 높이를 사용한다. */
   readonly minY?: number | undefined;
+  /** 선계산된 지면 기준 높이(m). 지정 시 매 프레임 getGroundHeight 호출을 생략한다. */
+  readonly baseY?: number | undefined;
   readonly kind?: "gate" | "wall" | "tree" | "building" | "prop" | "foliage" | undefined;
 }
 
@@ -160,6 +162,7 @@ export interface PlayerAndCameraController {
     readonly getGroundHeight: (x: number, z: number) => number;
     readonly resolveMovement: (curX: number, curZ: number, nextX: number, nextZ: number, radius?: number) => { x: number; z: number };
     readonly getCameraOccluders?: (() => readonly CameraOccluder[]) | undefined;
+    readonly queryCameraOccludersInBox?: ((minX: number, minZ: number, maxX: number, maxZ: number, out: CameraOccluder[]) => number) | undefined;
     readonly onDustParticle: (x: number, y: number, z: number) => void;
     readonly onOverviewAutoExit?: (() => void) | undefined;
     readonly onJump?: (() => void) | undefined;
@@ -357,6 +360,8 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   } | null = null;
   let sittingAtCampfire = false;
   let jumpedFromGround = false;
+  // 최초 스폰·리셋 직후 첫 프레임에서 cameraTarget을 보간 지연·이상치 없이 즉시 스냅한다.
+  let snapCameraTargetOnNextFrame = true;
 
   const CAMPFIRE_BENCH_X = WORLD_CAMPFIRE_BENCH_POS.x;
   const CAMPFIRE_BENCH_Z = WORLD_CAMPFIRE_BENCH_POS.z;
@@ -472,7 +477,26 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   const occRayDir = new Vector3();
   const occDesiredCam = new Vector3();
   const occSegmentBox = new Box3();
+  const occCylinderQueryScratch: CameraOccluder[] = [];
   let occBoundsDirty = false;
+  let occCacheVersion = 0;
+
+  // 정지·대기 중 스프링-암 차폐 재계산 생략 캐시 (카메라·타깃·차폐체 불변 시 0ms)
+  let lastSpringArmValid = false;
+  let lastSpringArmOriginX = 0;
+  let lastSpringArmOriginY = 0;
+  let lastSpringArmOriginZ = 0;
+  let lastSpringArmYaw = 0;
+  let lastSpringArmPitch = 0;
+  let lastSpringArmDist = 0;
+  let lastSpringArmOrbit = false;
+  let lastSpringArmExclX = Number.NaN;
+  let lastSpringArmExclZ = Number.NaN;
+  let lastSpringArmExclR = 0;
+  let lastSpringArmOccVersion = -1;
+  let lastSpringArmOccRef: readonly CameraOccluder[] | null = null;
+  let lastSpringArmOccLen = -1;
+  let lastSpringArmMinAllowed = 0;
 
   // 마을 텔레포트·유성 착지 시 석문 기둥 뒤 회피 및 광장 정면 카메라 보정용 힌트 캐시
   let villageHints: readonly LandingVillageHint[] = [];
@@ -656,7 +680,8 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     }
 
     const safe = resolveMovement(fromX, fromZ, desiredX, desiredZ, 0.55);
-    const endGy = Math.max(0.05, getGroundHeight(safe.x, safe.z));
+    const rawEndGy = getGroundHeight(safe.x, safe.z);
+    const endGy = Number.isFinite(rawEndGy) ? Math.max(0.05, rawEndGy) : 0.44;
 
     let faceYaw: number;
     if (lookX !== undefined && lookZ !== undefined && Math.hypot(lookX - safe.x, lookZ - safe.z) > 0.35) {
@@ -798,6 +823,8 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       occCandidates.length = 0;
       occHits.length = 0;
       occBoundsDirty = occSourceObjects.length > 0;
+      occCacheVersion += 1;
+      lastSpringArmValid = false;
       if (autoWarpCam && !autoWarpCam.exactWarp) {
         autoWarpCam.clearChecked = false;
       }
@@ -942,6 +969,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         snapSpringArmOnNextFrame = true;
         if (snapCam) {
           cameraTarget.set(landing.x, Math.max(-0.05, landing.endGy) + 1.12, landing.z);
+          snapCameraTargetOnNextFrame = true;
           camYaw = warpCamYaw;
           camPitch = warpPitch;
           targetCamDist = warpDist;
@@ -1344,13 +1372,21 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         targetCamDist = Math.max(4.2, Math.min(52.0, targetCamDist * Math.exp(clamped * 0.0012)));
       }
     },
-    update(opts) {
+    update(rawOpts) {
+      // rAF 타임스탬프가 동기 startLoop(performance.now)보다 앞설 때 음수 dt가 들어와
+      // 지수 보간(1 - exp(-dt * k))이 음수로 폭주하는 현상을 원천 차단한다.
+      const safeDt = Number.isFinite(rawOpts.dt) ? Math.max(0, Math.min(0.1, rawOpts.dt)) : 0;
+      const opts = safeDt === rawOpts.dt ? rawOpts : { ...rawOpts, dt: safeDt };
       if (opts.lifecycle !== prevLifecycle) {
         if (opts.lifecycle === "diving" || opts.lifecycle === "escaping") {
           cineProgress = 0;
         }
+        if (opts.lifecycle === "closed") {
+          snapCameraTargetOnNextFrame = true;
+        }
         if (prevLifecycle === "diving" && opts.lifecycle === "open") {
           snapSpringArmOnNextFrame = true;
+          snapCameraTargetOnNextFrame = true;
           if (autoWarpCam && !autoWarpCam.exactWarp) {
             autoWarpCam.clearChecked = false;
           }
@@ -1370,9 +1406,9 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       lastInputLocked = opts.inputLocked;
 
       if (opts.lifecycle === "diving") {
-        cineProgress = Math.min(1, cineProgress + opts.dt / 1.1);
+        cineProgress = Math.max(0, Math.min(1, cineProgress + opts.dt / 1.1));
       } else if (opts.lifecycle === "escaping") {
-        cineProgress = Math.min(1, cineProgress + opts.dt / 0.8);
+        cineProgress = Math.max(0, Math.min(1, cineProgress + opts.dt / 0.8));
       }
 
       if (pendingChargeCue) {
@@ -1973,8 +2009,19 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         const exclCenterR2 = excludeBuilding ? Math.pow(Math.max(1.2, excludeBuilding.radius * 0.55), 2) : 0;
         const exclHitR2 = excludeBuilding ? Math.pow(excludeBuilding.radius * 0.72 + 0.28, 2) : 0;
 
-        if (opts.getCameraOccluders) {
-          const occluders = opts.getCameraOccluders();
+        if (opts.queryCameraOccludersInBox || opts.getCameraOccluders) {
+          let occluders: readonly CameraOccluder[];
+          if (opts.queryCameraOccludersInBox) {
+            const qMinX = Math.min(tx, bcx) - 1.6;
+            const qMaxX = Math.max(tx, bcx) + 1.6;
+            const qMinZ = Math.min(tz, bcz) - 1.6;
+            const qMaxZ = Math.max(tz, bcz) + 1.6;
+            opts.queryCameraOccludersInBox(qMinX, qMinZ, qMaxX, qMaxZ, occCylinderQueryScratch);
+            occluders = occCylinderQueryScratch;
+          } else {
+            occluders = opts.getCameraOccluders!();
+          }
+          const topDy = desiredD > 0.001 ? (bcy + 0.34 - ty) / desiredD : dy;
           for (let i = 0; i < occluders.length; i += 1) {
             const occ = occluders[i]!;
             if (!includeFoliage && occ.kind === "foliage") continue;
@@ -1983,7 +2030,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
               const exDz = occ.z - excludeBuilding.z;
               if (exDx * exDx + exDz * exDz <= exclCenterR2) continue;
             }
-            const occBaseY = opts.getGroundHeight(occ.x, occ.z);
+            const occBaseY = occ.baseY ?? opts.getGroundHeight(occ.x, occ.z);
             const occMinY = occBaseY + (occ.minY ?? 0);
             const occMaxY = occBaseY + occ.height + 0.42;
             const isTree = occ.kind === "tree";
@@ -2033,6 +2080,26 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
               );
               if (cleared < best) best = cleared;
             }
+            // 4번째 상단 위스커(+0.34m, 석문 상인방·수관 돌출부 해석적 검사)
+            const topCleared = computeCylinderSegmentClearance(
+              tx,
+              ty,
+              tz,
+              bcx - tx,
+              bcz - tz,
+              topDy,
+              desiredD,
+              occ.x,
+              occ.z,
+              occ.radius + (isTree ? 0.56 : 0.42),
+              coreR2,
+              occMinY,
+              occMaxY,
+              1.2,
+              0.42,
+              isTree ? 1.08 : 1.0,
+            );
+            if (topCleared < best) best = topCleared;
           }
         }
 
@@ -2161,9 +2228,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         tx: number,
         tz: number,
       ): number => {
-        if (!opts.getCameraOccluders) return desiredD;
-        const occluders = opts.getCameraOccluders();
-        if (occluders.length === 0) return desiredD;
+        if (!opts.queryCameraOccludersInBox && !opts.getCameraOccluders) return desiredD;
         const horizD = Math.cos(desiredP) * desiredD;
         const sinY = Math.sin(candYaw);
         const cosY = Math.cos(candYaw);
@@ -2173,6 +2238,21 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         const fwdZ = -cosY;
         const rightX = cosY;
         const rightZ = -sinY;
+        let occluders: readonly CameraOccluder[];
+        if (opts.queryCameraOccludersInBox) {
+          const pad = horizD * 0.56 + 2.4;
+          opts.queryCameraOccludersInBox(
+            Math.min(tx, camX) - pad,
+            Math.min(tz, camZ) - pad,
+            Math.max(tx, camX) + pad,
+            Math.max(tz, camZ) + pad,
+            occCylinderQueryScratch,
+          );
+          occluders = occCylinderQueryScratch;
+        } else {
+          occluders = opts.getCameraOccluders!();
+        }
+        if (occluders.length === 0) return desiredD;
         let best = desiredD;
         for (let i = 0; i < occluders.length; i += 1) {
           const occ = occluders[i]!;
@@ -3130,17 +3210,47 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         desiredTargetZ = player.z + (opts.focusActorPos.z - player.z) * 0.42;
       }
       const inFocusFraming = drawerFraming || customizerFraming || pondFraming;
-      const targetLerp = reduceMotion
-        ? 1
-        : 1 - Math.exp(-opts.dt * (takeoffCharging ? 15.0 : takeoffAscending ? 16.0 : player.diving ? 10.5 : aceChaseFraming ? 12.5 : cinemaFraming ? 2.2 : overviewMode ? 5.8 : sittingAtCampfire ? 4.5 : inFocusFraming ? 7.2 : 8.5));
-      cameraTarget.x += (desiredTargetX - cameraTarget.x) * targetLerp;
-      // 이륙 상승 구간에는 타깃 Y를 1:1 직접 동기화해 빙글빙글 오르는 제독이 절대 화면 아래로 밀리지 않도록 보장
-      if (takeoffAscending) {
-        cameraTarget.y = desiredTargetY;
+      const finiteGy = Number.isFinite(gy) ? gy : 0.44;
+      const minValidTargetY = Math.max(-2.0, finiteGy - 1.5);
+      const maxValidTargetY = Math.max(finiteGy + 64.0, 72.0);
+      const safeDesiredX = Number.isFinite(desiredTargetX) ? desiredTargetX : player.x;
+      const safeDesiredY = Number.isFinite(desiredTargetY)
+        ? Math.max(minValidTargetY, Math.min(maxValidTargetY, desiredTargetY))
+        : finiteGy + 1.12;
+      const safeDesiredZ = Number.isFinite(desiredTargetZ) ? desiredTargetZ : player.z;
+      const targetOutOfRange =
+        !Number.isFinite(cameraTarget.x)
+        || !Number.isFinite(cameraTarget.y)
+        || !Number.isFinite(cameraTarget.z)
+        || cameraTarget.y < minValidTargetY
+        || cameraTarget.y > maxValidTargetY;
+      if (snapCameraTargetOnNextFrame || targetOutOfRange) {
+        cameraTarget.set(safeDesiredX, safeDesiredY, safeDesiredZ);
+        if (opts.lifecycle === "open") {
+          snapCameraTargetOnNextFrame = false;
+        }
       } else {
-        cameraTarget.y += (desiredTargetY - cameraTarget.y) * targetLerp;
+        const targetLerp = reduceMotion
+          ? 1
+          : Math.max(
+              0,
+              Math.min(
+                1,
+                1 - Math.exp(-opts.dt * (takeoffCharging ? 15.0 : takeoffAscending ? 16.0 : player.diving ? 10.5 : aceChaseFraming ? 12.5 : cinemaFraming ? 2.2 : overviewMode ? 5.8 : sittingAtCampfire ? 4.5 : inFocusFraming ? 7.2 : 8.5)),
+              ),
+            );
+        cameraTarget.x += (safeDesiredX - cameraTarget.x) * targetLerp;
+        // 이륙 상승 구간에는 타깃 Y를 1:1 직접 동기화해 빙글빙글 오르는 제독이 절대 화면 아래로 밀리지 않도록 보장
+        if (takeoffAscending) {
+          cameraTarget.y = safeDesiredY;
+        } else {
+          cameraTarget.y = Math.max(
+            minValidTargetY,
+            Math.min(maxValidTargetY, cameraTarget.y + (safeDesiredY - cameraTarget.y) * targetLerp),
+          );
+        }
+        cameraTarget.z += (safeDesiredZ - cameraTarget.z) * targetLerp;
       }
-      cameraTarget.z += (desiredTargetZ - cameraTarget.z) * targetLerp;
 
       // 줌 거리 및 추적↔조망↔2단계 이륙↔에이스 추격↔하늘 비행↔유성 급강하↔구역 포커스↔RPG/드로어/드레스업/시네마/연못↔불멍 전환 보간
       const zoomLerp = reduceMotion ? 1 : 1 - Math.exp(-opts.dt * 10.0);
@@ -3301,11 +3411,49 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         const baseCamX = armOriginX + dirX * effDist;
         const baseCamY = armOriginY + dirY * effDist;
         const baseCamZ = armOriginZ + dirZ * effDist;
+        const curOccRef = hasCylinderOccluders ? opts.getCameraOccluders!() : null;
+        const curOccLen = curOccRef ? curOccRef.length : 0;
+        const exclX = exclBuilding ? exclBuilding.x : Number.NaN;
+        const exclZ = exclBuilding ? exclBuilding.z : Number.NaN;
+        const exclR = exclBuilding ? exclBuilding.radius : 0;
+        const sameExcl = exclBuilding
+          ? (Math.abs(exclX - lastSpringArmExclX) < 1e-5 && Math.abs(exclZ - lastSpringArmExclZ) < 1e-5 && Math.abs(exclR - lastSpringArmExclR) < 1e-5)
+          : Number.isNaN(lastSpringArmExclX);
+        const canReuseSpringArm =
+          lastSpringArmValid
+          && !occBoundsDirty
+          && !snapSpringArmOnNextFrame
+          && sameExcl
+          && isOrbitOverview === lastSpringArmOrbit
+          && occCacheVersion === lastSpringArmOccVersion
+          && curOccRef === lastSpringArmOccRef
+          && curOccLen === lastSpringArmOccLen
+          && Math.abs(armOriginX - lastSpringArmOriginX) < 1e-4
+          && Math.abs(armOriginY - lastSpringArmOriginY) < 1e-4
+          && Math.abs(armOriginZ - lastSpringArmOriginZ) < 1e-4
+          && Math.abs(effYaw - lastSpringArmYaw) < 1e-4
+          && Math.abs(effPitch - lastSpringArmPitch) < 1e-4
+          && Math.abs(effDist - lastSpringArmDist) < 1e-4;
+
         let minAllowedDist = effDist;
 
+        if (canReuseSpringArm) {
+          minAllowedDist = lastSpringArmMinAllowed;
+        } else {
         if (hasCylinderOccluders) {
-          const occluders = opts.getCameraOccluders!();
+          let occluders: readonly CameraOccluder[];
+          if (opts.queryCameraOccludersInBox) {
+            const qMinX = Math.min(armOriginX, baseCamX) - 1.6;
+            const qMaxX = Math.max(armOriginX, baseCamX) + 1.6;
+            const qMinZ = Math.min(armOriginZ, baseCamZ) - 1.6;
+            const qMaxZ = Math.max(armOriginZ, baseCamZ) + 1.6;
+            opts.queryCameraOccludersInBox(qMinX, qMinZ, qMaxX, qMaxZ, occCylinderQueryScratch);
+            occluders = occCylinderQueryScratch;
+          } else {
+            occluders = curOccRef!;
+          }
           if (occluders.length > 0) {
+            const topDirY = effDist > 0.001 ? (baseCamY + 0.34 - armOriginY) / effDist : dirY;
             for (let i = 0; i < occluders.length; i += 1) {
               const occ = occluders[i]!;
               if (occ.kind === "foliage") continue;
@@ -3314,7 +3462,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
                 const exDz = occ.z - exclBuilding.z;
                 if (exDx * exDx + exDz * exDz <= exclCenterR2) continue;
               }
-              const occBaseY = opts.getGroundHeight(occ.x, occ.z);
+              const occBaseY = occ.baseY ?? opts.getGroundHeight(occ.x, occ.z);
               const occMinY = occBaseY + (occ.minY ?? 0);
               const occMaxY = occBaseY + occ.height + 0.42;
               const isTree = occ.kind === "tree";
@@ -3350,6 +3498,28 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
                 if (pulled < minAllowedDist) {
                   minAllowedDist = pulled;
                 }
+              }
+              // 4번째 상단 위스커(+0.34m, 석문 상인방·수목 수관 돌출부 해석적 검사)
+              const topPulled = computeCylinderSegmentClearance(
+                armOriginX,
+                armOriginY,
+                armOriginZ,
+                baseCamX - armOriginX,
+                baseCamZ - armOriginZ,
+                topDirY,
+                effDist,
+                occ.x,
+                occ.z,
+                occ.radius + (isTree ? 0.56 : 0.42),
+                coreR2,
+                occMinY,
+                occMaxY,
+                MIN_SPRING_ARM_DIST,
+                0.42,
+                isTree ? 1.08 : 1.0,
+              );
+              if (topPulled < minAllowedDist) {
+                minAllowedDist = topPulled;
               }
               // 최종 카메라 렌즈 좌표 자체가 수목 수관·건물·석문 실린더 내부에 파묻히지 않도록 2차 차단
               const isSolidTall =
@@ -3447,6 +3617,22 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
               occCandidates.length = 0;
             }
           }
+        }
+        lastSpringArmValid = true;
+        lastSpringArmOriginX = armOriginX;
+        lastSpringArmOriginY = armOriginY;
+        lastSpringArmOriginZ = armOriginZ;
+        lastSpringArmYaw = effYaw;
+        lastSpringArmPitch = effPitch;
+        lastSpringArmDist = effDist;
+        lastSpringArmOrbit = isOrbitOverview;
+        lastSpringArmExclX = exclX;
+        lastSpringArmExclZ = exclZ;
+        lastSpringArmExclR = exclR;
+        lastSpringArmOccVersion = occCacheVersion;
+        lastSpringArmOccRef = curOccRef;
+        lastSpringArmOccLen = curOccLen;
+        lastSpringArmMinAllowed = minAllowedDist;
         }
 
         if (snapSpringArmOnNextFrame) {

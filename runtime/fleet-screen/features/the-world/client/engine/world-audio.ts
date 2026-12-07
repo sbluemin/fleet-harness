@@ -47,6 +47,36 @@ const CHIRP_COOLDOWN_MS = 140;
 const FOOTSTEP_COOLDOWN_MS = 280;
 const BOOST_COOLDOWN_MS = 380;
 
+function initAudioContext(Ctx: typeof AudioContext): AudioContext {
+  const ctx = new Ctx();
+  audioCtx = ctx;
+  masterGain = ctx.createGain();
+  masterGain.gain.value = MASTER_VOLUME;
+  masterGain.connect(ctx.destination);
+  ctx.onstatechange = () => {
+    if (!muted && audioCtx && audioCtx.state === "running") {
+      if (rainDesired && !rainSource) startRainAmbienceInternal();
+      if (bgmDesired && bgmIntervalId === null) startBgmInternal();
+    }
+  };
+  return ctx;
+}
+
+/**
+ * 웜홀 진입 시 Web Audio HAL(CoreAudio)을 미리 1회 생성해 최초 발걸음 rAF 프레임의
+ * 동기 AudioContext 초기화 스톨(~140~190ms)을 방지한다(resume 미호출 → 자동재생 경고 없음).
+ */
+export function prewarmWorldAudio(): void {
+  if (muted || audioCtx || typeof window === "undefined") return;
+  const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Ctx) return;
+  try {
+    initAudioContext(Ctx);
+  } catch {
+    // headless·권한 차단 환경에서는 조용히 무시한다.
+  }
+}
+
 function ensureAudioEngine(): { readonly ctx: AudioContext; readonly out: GainNode } | null {
   if (muted) return null;
   if (typeof window === "undefined") return null;
@@ -55,25 +85,14 @@ function ensureAudioEngine(): { readonly ctx: AudioContext; readonly out: GainNo
   if (!Ctx) return null;
 
   try {
-    if (!audioCtx) {
-      audioCtx = new Ctx();
-      masterGain = audioCtx.createGain();
-      masterGain.gain.value = MASTER_VOLUME;
-      masterGain.connect(audioCtx.destination);
-      audioCtx.onstatechange = () => {
-        if (!muted && audioCtx && audioCtx.state === "running") {
-          if (rainDesired && !rainSource) startRainAmbienceInternal();
-          if (bgmDesired && bgmIntervalId === null) startBgmInternal();
-        }
-      };
-    }
-    if (audioCtx.state === "suspended") {
-      void audioCtx.resume().catch(() => {
+    const ctx = audioCtx ?? initAudioContext(Ctx);
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => {
         // 사용자 제스처 이전 자동 재생 차단은 조용히 무시한다.
       });
     }
-    if (audioCtx.state === "closed" || !masterGain) return null;
-    return { ctx: audioCtx, out: masterGain };
+    if (ctx.state === "closed" || !masterGain) return null;
+    return { ctx, out: masterGain };
   } catch {
     return null;
   }

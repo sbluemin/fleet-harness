@@ -2379,15 +2379,17 @@ export const WorldLabelsOverlay = memo(
                 </button>
               ) : null}
               {showActorEPrompt ? (
-                <button
-                  type="button"
-                  className="the-world-interact-prompt"
-                  aria-label={t("theWorld.labels.interactShortcutAria", { name: lbl.name })}
-                  onClick={() => onInteractActor(lbl.actorId)}
-                >
-                  <span className="the-world-keycap">E</span>
-                  <span>{t("theWorld.labels.interact")}</span>
-                </button>
+                <span className="the-world-interact-prompt-bob">
+                  <button
+                    type="button"
+                    className="the-world-interact-prompt"
+                    aria-label={t("theWorld.labels.interactShortcutAria", { name: lbl.name })}
+                    onClick={() => onInteractActor(lbl.actorId)}
+                  >
+                    <span className="the-world-keycap">E</span>
+                    <span>{t("theWorld.labels.interact")}</span>
+                  </button>
+                </span>
               ) : null}
               <button
                 type="button"

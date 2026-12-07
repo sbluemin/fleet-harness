@@ -158,7 +158,19 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
     if (!stagePromise) {
       stagePromise = Promise.all([
         import("./surfaces/world-stage.js"),
-        deps.loadBridge(),
+        deps.loadBridge().then(async (bridgeDeps) => {
+          // 최초 진입 시 Theater 지표가 아직 비어 있으면 웜홀 로딩 중 선조회해
+          // 마운트 직후 Tier 0 → 실제 Tier로 2회 연속 전체 씬 리빌드가 도는 병목을 제거한다(최대 180ms 상한).
+          if (Object.keys(bridgeDeps.readTheaterMetrics()).length === 0) {
+            await Promise.race([
+              bridgeDeps.ensureTheaterMetrics().catch(() => undefined),
+              new Promise<void>((resolve) => {
+                window.setTimeout(resolve, 180);
+              }),
+            ]);
+          }
+          return bridgeDeps;
+        }),
       ]).then(
         ([stageMod, bridgeDeps]) => {
           const Stage = stageMod.default;

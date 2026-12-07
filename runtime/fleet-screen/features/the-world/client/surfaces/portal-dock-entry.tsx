@@ -201,7 +201,7 @@ function PortalDockEntryContent({
   }
 
   return (
-    <div className="the-world-portal-line">
+    <div className="the-world-portal-line has-companion-chip">
       {portalButton}
       <button
         type="button"

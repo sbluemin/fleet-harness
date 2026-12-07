@@ -130,7 +130,7 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
   const totalOpenOpsCount = runningMissions.length + dormantMissions.length;
   const trophyBadgeCount = Math.max(
     data.completedMissions.length,
-    data.trophyHall?.objectives.length ?? 0,
+    data.trophyHall?.totalCompletedCount ?? 0,
   );
   const [tab, setTab] = useState<QuestBoardTab>(
     () => initialTab ?? (data.totalUrgentCount > 0 ? "urgent" : "active"),

@@ -71,7 +71,9 @@ export type WorldIconName =
   | "gift"
   | "pin"
   | "expand"
-  | "collapse";
+  | "collapse"
+  | "chevronDown"
+  | "chevronUp";
 
 export type WorldIconTone =
   | "inherit"
@@ -194,9 +196,7 @@ const ICON_PATHS: Record<WorldIconName, () => ReactElement> = {
   chat: () => (
     <>
       <path d="M4.5 6.8A2.8 2.8 0 0 1 7.3 4h9.4a2.8 2.8 0 0 1 2.8 2.8v6.9a2.8 2.8 0 0 1-2.8 2.8H11l-4.2 3.2v-3.2H7.3a2.8 2.8 0 0 1-2.8-2.8V6.8Z" fill="currentColor" fillOpacity="0.22" />
-      <circle cx="9.2" cy="10.2" r="0.9" fill="currentColor" />
-      <circle cx="12" cy="10.2" r="0.9" fill="currentColor" />
-      <circle cx="14.8" cy="10.2" r="0.9" fill="currentColor" />
+      <path d="M9.2 9.3a.9.9 0 1 0 0 1.8.9.9 0 1 0 0-1.8ZM12 9.3a.9.9 0 1 0 0 1.8.9.9 0 1 0 0-1.8ZM14.8 9.3a.9.9 0 1 0 0 1.8.9.9 0 1 0 0-1.8Z" fill="currentColor" />
     </>
   ),
   questMap: () => (
@@ -532,6 +532,16 @@ const ICON_PATHS: Record<WorldIconName, () => ReactElement> = {
   collapse: () => (
     <>
       <path d="M7.5 6.5L12 11l4.5-4.5M7.5 13.5L12 18l4.5-4.5" />
+    </>
+  ),
+  chevronDown: () => (
+    <>
+      <path d="M6.5 9.5L12 15l5.5-5.5" />
+    </>
+  ),
+  chevronUp: () => (
+    <>
+      <path d="M6.5 14.5L12 9l5.5 5.5" />
     </>
   ),
 };

@@ -19,10 +19,14 @@ import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js"
 import { exitTheWorld } from "../world-store.js";
 import { WorldIcon } from "./world-icons.js";
 import {
-  getPrStateLabel,
+  classifyPrDisplayState,
+  formatPrBreakdown,
+  getPrDisplayStateLabel,
+  getPrErrorReasonLabel,
   getSectionLabel,
   getTrophyHallT,
   type TrophyTranslate,
+  type WorldPrBreakdownCounts,
 } from "./world-trophy-hall-i18n.js";
 import "./world-trophy-hall.css";
 
@@ -103,6 +107,31 @@ function followupKey(fu: Pick<WorldOpenFollowupItem, "objectiveId" | "id">): str
   return `${fu.objectiveId}:${fu.id}`;
 }
 
+function matchesSearchQuery(
+  normalizedQuery: string,
+  fields: readonly (string | number | null | undefined)[],
+): boolean {
+  if (!normalizedQuery) return true;
+  const haystack = fields
+    .filter((value): value is string | number => value !== null && value !== undefined && value !== "")
+    .map((value) => String(value).toLowerCase())
+    .join(" ");
+  if (!haystack) return false;
+  const tokens = normalizedQuery.split(/\s+/).filter(Boolean);
+  return tokens.every((token) => haystack.includes(token));
+}
+
+function objectivePrPillTone(prs: readonly WorldDeliverablePrItem[]): string {
+  if (prs.length === 0) return "is-unchecked";
+  const states = prs.map(classifyPrDisplayState);
+  if (states.every((s) => s === "merged")) return "is-merged";
+  if (states.some((s) => s === "open")) return "is-open";
+  if (states.some((s) => s === "error")) return "is-error";
+  if (states.some((s) => s === "unavailable")) return "is-unavailable";
+  if (states.every((s) => s === "closed")) return "is-closed";
+  return "is-unchecked";
+}
+
 /**
  * 「함대 전과·PR & 후속 안건 전시관」 서브컴포넌트 (`React.memo`).
  *
@@ -132,12 +161,14 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
     () => initialCommodoreId ?? "all",
   );
   const [selectedTheaterId, setSelectedTheaterId] = useState<string>("all");
+  const [searchQuery, setSearchQuery] = useState<string>("");
   const [expandedRetroIds, setExpandedRetroIds] = useState<Readonly<Record<string, boolean>>>({});
   const [expandedFollowupIds, setExpandedFollowupIds] = useState<Readonly<Record<string, boolean>>>({});
   const [followupActions, setFollowupActions] = useState<Readonly<Record<string, FollowupActionState>>>({});
   const [settledFollowups, setSettledFollowups] = useState<readonly WorldOpenFollowupItem[]>([]);
   const [previewItem, setPreviewItem] = useState<WorldDeliverableEvidenceItem | null>(null);
   const [previewPlain, setPreviewPlain] = useState<boolean>(false);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   // Sync external navigation props (e.g., clicking a village trophy statue or gazette deep link)
   useEffect(() => {
@@ -188,8 +219,27 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [previewItem, closePreview]);
 
+  // Capture-phase Escape guard for the search input: clears non-empty query before document-capture usePopupDismiss blurs it.
+  useEffect(() => {
+    if (previewItem || searchQuery.length === 0) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (event.target !== searchInputRef.current) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      setSearchQuery("");
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [previewItem, searchQuery]);
+
   const trophyHall = data.trophyHall;
-  const allObjectives = useMemo(() => trophyHall?.objectives ?? [], [trophyHall?.objectives]);
+  // 완료·보관 목표만 집계·표시해 미완료 '검토 대기' 혼입을 차단한다.
+  const allObjectives = useMemo(
+    () => (trophyHall?.objectives ?? []).filter((item) => item.done),
+    [trophyHall?.objectives],
+  );
   const allPrs = useMemo(() => trophyHall?.prs ?? [], [trophyHall?.prs]);
   const allEvidences = useMemo(() => trophyHall?.evidences ?? [], [trophyHall?.evidences]);
   const allArtifacts = useMemo(() => trophyHall?.artifacts ?? [], [trophyHall?.artifacts]);
@@ -288,6 +338,8 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
     return theaterOptions.some((opt) => opt.id === selectedTheaterId) ? selectedTheaterId : "all";
   }, [selectedTheaterId, theaterOptions]);
 
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+
   const matchesFilters = useCallback(
     (commodoreId: string, theaterId: string) => {
       if (selectedCommodoreId !== "all" && commodoreId !== selectedCommodoreId) return false;
@@ -298,34 +350,127 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
   );
 
   const filteredObjectives = useMemo(
-    () => allObjectives.filter((item) => matchesFilters(item.commodoreId, item.theaterId)),
-    [allObjectives, matchesFilters],
+    () =>
+      allObjectives.filter(
+        (item) =>
+          matchesFilters(item.commodoreId, item.theaterId)
+          && matchesSearchQuery(normalizedSearch, [
+            item.title,
+            item.commodoreName,
+            item.theaterLabel,
+            ...item.prs.flatMap((pr) => [
+              `${pr.owner}/${pr.repo}`,
+              `#${pr.number}`,
+              `pr #${pr.number}`,
+              pr.number,
+              pr.title,
+              pr.label,
+              pr.note,
+            ]),
+            ...item.evidences.flatMap((ev) => [ev.name, ev.label, ev.note]),
+            ...item.artifacts.flatMap((art) => [art.label, art.note, art.url]),
+            ...item.openFollowups.flatMap((fu) => [fu.title, fu.summary, fu.userImpact, fu.brief]),
+            ...(item.retrospective
+              ? [
+                ...item.retrospective.wentWell.flatMap((e) => [e.point, e.because]),
+                ...item.retrospective.fellShort.flatMap((e) => [e.point, e.ifOnly]),
+              ]
+              : []),
+          ]),
+      ),
+    [allObjectives, matchesFilters, normalizedSearch],
   );
   const filteredPrs = useMemo(
-    () => allPrs.filter((item) => matchesFilters(item.commodoreId, item.theaterId)),
-    [allPrs, matchesFilters],
+    () =>
+      allPrs.filter(
+        (item) =>
+          matchesFilters(item.commodoreId, item.theaterId)
+          && matchesSearchQuery(normalizedSearch, [
+            item.owner,
+            item.repo,
+            `${item.owner}/${item.repo}`,
+            `#${item.number}`,
+            `pr #${item.number}`,
+            item.number,
+            item.title,
+            item.label,
+            item.note,
+            item.objectiveTitle,
+            item.commodoreName,
+            item.theaterLabel,
+          ]),
+      ),
+    [allPrs, matchesFilters, normalizedSearch],
   );
   const filteredEvidences = useMemo(
-    () => allEvidences.filter((item) => matchesFilters(item.commodoreId, item.theaterId)),
-    [allEvidences, matchesFilters],
+    () =>
+      allEvidences.filter(
+        (item) =>
+          matchesFilters(item.commodoreId, item.theaterId)
+          && matchesSearchQuery(normalizedSearch, [
+            item.name,
+            item.label,
+            item.note,
+            item.mediaType,
+            item.objectiveTitle,
+            item.commodoreName,
+            item.theaterLabel,
+          ]),
+      ),
+    [allEvidences, matchesFilters, normalizedSearch],
   );
   const filteredArtifacts = useMemo(
-    () => allArtifacts.filter((item) => matchesFilters(item.commodoreId, item.theaterId)),
-    [allArtifacts, matchesFilters],
+    () =>
+      allArtifacts.filter(
+        (item) =>
+          matchesFilters(item.commodoreId, item.theaterId)
+          && matchesSearchQuery(normalizedSearch, [
+            item.label,
+            item.note,
+            item.url,
+            item.objectiveTitle,
+            item.commodoreName,
+            item.theaterLabel,
+          ]),
+      ),
+    [allArtifacts, matchesFilters, normalizedSearch],
   );
   const filteredFollowups = useMemo(
-    () => allFollowups.filter((item) => matchesFilters(item.commodoreId, item.theaterId)),
-    [allFollowups, matchesFilters],
+    () =>
+      allFollowups.filter(
+        (item) =>
+          matchesFilters(item.commodoreId, item.theaterId)
+          && matchesSearchQuery(normalizedSearch, [
+            item.title,
+            item.summary,
+            item.userImpact,
+            item.brief,
+            item.objectiveTitle,
+            item.commodoreName,
+            item.theaterLabel,
+            ...item.evidence.flatMap((ev) => [ev.path, ev.text, ev.note]),
+          ]),
+      ),
+    [allFollowups, matchesFilters, normalizedSearch],
   );
 
-  const mergedPrCount = useMemo(
-    () => filteredPrs.filter((pr) => pr.state === "merged").length,
-    [filteredPrs],
-  );
-  const openPrCount = useMemo(
-    () => filteredPrs.filter((pr) => pr.state === "open").length,
-    [filteredPrs],
-  );
+  const prBreakdown = useMemo<WorldPrBreakdownCounts>(() => {
+    let merged = 0;
+    let open = 0;
+    let closed = 0;
+    let unverified = 0;
+    let error = 0;
+    for (const pr of filteredPrs) {
+      const displayState = classifyPrDisplayState(pr);
+      if (displayState === "merged") merged += 1;
+      else if (displayState === "open") open += 1;
+      else if (displayState === "closed") closed += 1;
+      else if (displayState === "unchecked" || displayState === "unavailable") unverified += 1;
+      else error += 1;
+    }
+    return { merged, open, closed, unverified, error };
+  }, [filteredPrs]);
+  const prBreakdownText = useMemo(() => formatPrBreakdown(prBreakdown, t), [prBreakdown, t]);
 
   const hasAnyUnfilteredContent =
     allObjectives.length > 0
@@ -458,8 +603,6 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
                 <span className="the-world-th-badge is-closed">{t("objectiveArchived")}</span>
               ) : item.done ? (
                 <span className="the-world-th-badge is-positive">{t("objectiveDone")}</span>
-              ) : item.awaitingReview ? (
-                <span className="the-world-th-badge is-warn">{t("objectiveReview")}</span>
               ) : null}
             </div>
             <div className="the-world-th-card-meta">
@@ -542,7 +685,7 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
         {(item.prs.length > 0 || item.evidences.length > 0 || item.openFollowups.length > 0) ? (
           <div className="the-world-th-pill-row">
             {item.prs.length > 0 ? (
-              <span className="the-world-th-badge is-merged">
+              <span className={`the-world-th-badge ${objectivePrPillTone(item.prs)}`}>
                 {t("objectivePrPill", { count: item.prs.length })}
               </span>
             ) : null}
@@ -572,7 +715,7 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
                 }))
               }
             >
-              <WorldIcon name={retroOpen ? "collapse" : "expand"} size={12} tone="brass" />
+              <WorldIcon name={retroOpen ? "chevronUp" : "chevronDown"} size={12} tone="brass" />
               <span>{t("objectiveRetroToggle", { count: retroCount })}</span>
             </button>
             {retroOpen ? (
@@ -622,16 +765,25 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
   const renderPrCard = (pr: WorldDeliverablePrItem) => {
     const repoSlug = `${pr.owner}/${pr.repo}`;
     const displayTitle = pr.title ?? pr.label ?? `${repoSlug} #${pr.number}`;
+    const displayState = classifyPrDisplayState(pr);
+    const reasonLabel = pr.state === "error" ? getPrErrorReasonLabel(pr.errorCode, t) : null;
     return (
       <article key={pr.id} className="the-world-th-card">
         <div className="the-world-th-card-top">
           <div className="the-world-th-card-main">
             <div className="the-world-th-card-title-row">
-              <span className={`the-world-th-badge is-${pr.state}`}>
-                {getPrStateLabel(pr.state, t)}
+              <span
+                className={`the-world-th-badge is-${displayState}`}
+                data-pr-display-state={displayState}
+                title={reasonLabel ?? undefined}
+              >
+                {getPrDisplayStateLabel(displayState, t)}
               </span>
+              {reasonLabel ? (
+                <span className="the-world-th-pr-reason">{reasonLabel}</span>
+              ) : null}
               <span className="the-world-th-code">{`${repoSlug} #${pr.number}`}</span>
-              {pr.stale ? (
+              {pr.stale && displayState !== "unchecked" && displayState !== "unavailable" && displayState !== "error" ? (
                 <span className="the-world-th-badge is-warn">{t("prStaleBadge")}</span>
               ) : null}
             </div>
@@ -842,7 +994,7 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
                 setExpandedFollowupIds((prev) => ({ ...prev, [key]: !prev[key] }))
               }
             >
-              <WorldIcon name={isExpanded ? "collapse" : "expand"} size={12} tone="brass" />
+              <WorldIcon name={isExpanded ? "chevronUp" : "chevronDown"} size={12} tone="brass" />
               <span>
                 {isExpanded
                   ? t("followupEvidenceHide")
@@ -1052,8 +1204,8 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
             <span>{t("kpiPrs")}</span>
           </span>
           <span className="the-world-th-kpi-value">{filteredPrs.length}</span>
-          <span className="the-world-th-kpi-sub">
-            {t("kpiPrBreakdown", { merged: mergedPrCount, open: openPrCount })}
+          <span className="the-world-th-kpi-sub" data-trophy-pr-breakdown="true" title={prBreakdownText}>
+            {prBreakdownText}
           </span>
         </button>
 
@@ -1084,8 +1236,55 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
         </button>
       </div>
 
-      {/* 섹션 전환 & 사령관 / 구역 필터 바 */}
+      {/* 섹션 전환 & 사령관 / 구역 / 키워드 필터 바 */}
       <div className="the-world-th-toolbar">
+        <div className="the-world-th-search-row">
+          <div className="the-world-th-search-wrap">
+            <WorldIcon name="inspect" size={13} tone="cerulean" />
+            <input
+              ref={searchInputRef}
+              type="text"
+              role="searchbox"
+              className="the-world-th-search-input"
+              data-trophy-search-input="true"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  if (searchQuery.length > 0) {
+                    setSearchQuery("");
+                  } else {
+                    e.currentTarget.blur();
+                  }
+                }
+              }}
+              placeholder={t("searchPlaceholder")}
+              aria-label={t("searchAria")}
+            />
+            {normalizedSearch.length > 0 ? (
+              <span className="the-world-th-search-count" data-trophy-search-count="true">
+                {t("searchResultCount", { count: sectionCounts[section] })}
+              </span>
+            ) : null}
+            {searchQuery.length > 0 ? (
+              <button
+                type="button"
+                className="the-world-th-search-clear"
+                data-trophy-search-clear="true"
+                aria-label={t("searchClearAria")}
+                onClick={() => {
+                  setSearchQuery("");
+                  searchInputRef.current?.focus();
+                }}
+              >
+                <WorldIcon name="close" size={11} />
+              </button>
+            ) : null}
+          </div>
+        </div>
+
         <div
           className="the-world-th-section-tabs"
           role="tablist"
@@ -1226,14 +1425,19 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
       {section === "all" && !hasAnyFilteredContent ? (
         <div className="the-world-th-empty">
           <WorldIcon name="trophy" size={24} tone="amber" />
-          <span>{t("emptyFiltered")}</span>
-          {(selectedCommodoreId !== "all" || effectiveTheaterId !== "all") ? (
+          <span>
+            {normalizedSearch.length > 0
+              ? t("emptySearch", { query: searchQuery.trim() })
+              : t("emptyFiltered")}
+          </span>
+          {(selectedCommodoreId !== "all" || effectiveTheaterId !== "all" || normalizedSearch.length > 0) ? (
             <button
               type="button"
               className="the-world-th-btn"
               onClick={() => {
                 setSelectedCommodoreId("all");
                 setSelectedTheaterId("all");
+                setSearchQuery("");
               }}
             >
               <span>{t("filterResetAll")}</span>
@@ -1271,7 +1475,20 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
           {filteredPrs.length === 0 ? (
             <div className="the-world-th-empty">
               <WorldIcon name="flag" size={20} tone="plum" />
-              <span>{t("emptyPrs")}</span>
+              <span>
+                {normalizedSearch.length > 0
+                  ? t("emptySearch", { query: searchQuery.trim() })
+                  : t("emptyPrs")}
+              </span>
+              {normalizedSearch.length > 0 ? (
+                <button
+                  type="button"
+                  className="the-world-th-btn"
+                  onClick={() => setSearchQuery("")}
+                >
+                  <span>{t("filterResetAll")}</span>
+                </button>
+              ) : null}
             </div>
           ) : (
             <div className="the-world-th-list">{filteredPrs.map(renderPrCard)}</div>
@@ -1293,7 +1510,20 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
           {filteredEvidences.length === 0 && filteredArtifacts.length === 0 ? (
             <div className="the-world-th-empty">
               <WorldIcon name="camera" size={20} tone="cerulean" />
-              <span>{t("emptyEvidences")}</span>
+              <span>
+                {normalizedSearch.length > 0
+                  ? t("emptySearch", { query: searchQuery.trim() })
+                  : t("emptyEvidences")}
+              </span>
+              {normalizedSearch.length > 0 ? (
+                <button
+                  type="button"
+                  className="the-world-th-btn"
+                  onClick={() => setSearchQuery("")}
+                >
+                  <span>{t("filterResetAll")}</span>
+                </button>
+              ) : null}
             </div>
           ) : (
             <>
@@ -1326,6 +1556,20 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
           if (openKeys.has(followupKey(fu))) return false;
           if (selectedCommodoreId !== "all" && fu.commodoreId !== selectedCommodoreId) return false;
           if (effectiveTheaterId !== "all" && fu.theaterId !== effectiveTheaterId) return false;
+          if (
+            !matchesSearchQuery(normalizedSearch, [
+              fu.title,
+              fu.summary,
+              fu.userImpact,
+              fu.brief,
+              fu.objectiveTitle,
+              fu.commodoreName,
+              fu.theaterLabel,
+              ...fu.evidence.flatMap((ev) => [ev.path, ev.text, ev.note]),
+            ])
+          ) {
+            return false;
+          }
           return true;
         });
         const displayFollowups = [...retainedSettled, ...filteredFollowups];
@@ -1344,7 +1588,20 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
             {displayFollowups.length === 0 ? (
               <div className="the-world-th-empty">
                 <WorldIcon name="sparkle" size={20} tone="amber" />
-                <span>{t("emptyFollowups")}</span>
+                <span>
+                  {normalizedSearch.length > 0
+                    ? t("emptySearch", { query: searchQuery.trim() })
+                    : t("emptyFollowups")}
+                </span>
+                {normalizedSearch.length > 0 ? (
+                  <button
+                    type="button"
+                    className="the-world-th-btn"
+                    onClick={() => setSearchQuery("")}
+                  >
+                    <span>{t("filterResetAll")}</span>
+                  </button>
+                ) : null}
               </div>
             ) : (
               <div className="the-world-th-list">{displayFollowups.map(renderFollowupCard)}</div>

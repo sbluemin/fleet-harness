@@ -87,10 +87,8 @@
 
 .the-world-th-kpi-sub {
   font-size: var(--t-2xs);
+  line-height: 1.35;
   color: var(--th-ink-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   max-width: 100%;
 }
 
@@ -104,6 +102,83 @@
   border-radius: var(--radius-md);
   background: var(--th-glass-sub);
   border: 1px solid var(--th-border-subtle);
+}
+
+.the-world-th-search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.the-world-th-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 30px;
+  padding: 0 9px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--th-border-subtle);
+  background: var(--th-field);
+  transition: border-color 130ms ease;
+}
+
+.the-world-th-search-wrap:focus-within {
+  border-color: var(--control-open-rim, var(--th-border));
+}
+
+.the-world-th-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 5px 0;
+  border: 0;
+  background: transparent;
+  color: var(--th-ink-strong);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-regular);
+  outline: none;
+  box-shadow: none;
+}
+
+.the-world-th-search-input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.the-world-th-search-input::placeholder {
+  color: var(--th-ink-muted);
+}
+
+.the-world-th-search-count {
+  flex-shrink: 0;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--th-chip);
+  font-family: var(--font-code);
+  font-size: var(--t-2xs);
+  color: var(--th-ink);
+  line-height: 1.5;
+}
+
+.the-world-th-search-clear {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--th-ink-muted);
+  cursor: pointer;
+}
+
+.the-world-th-search-clear:hover {
+  background: var(--th-chip);
+  color: var(--th-ink-strong);
 }
 
 .the-world-th-section-tabs {
@@ -468,10 +543,22 @@
   color: var(--th-ink);
 }
 
+.the-world-th-badge.is-unavailable {
+  background: color-mix(in oklch, var(--warn) 14%, var(--th-card));
+  border: 1px dashed color-mix(in oklch, var(--warn) 52%, var(--th-border));
+  color: var(--th-attention-ink);
+}
+
 .the-world-th-badge.is-error {
   background: color-mix(in oklch, var(--coral) 16%, var(--th-card));
   border-color: color-mix(in oklch, var(--coral) 46%, var(--th-border));
   color: var(--th-ink-strong);
+}
+
+.the-world-th-pr-reason {
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  color: var(--th-ink-muted);
 }
 
 .the-world-th-badge.is-warn {

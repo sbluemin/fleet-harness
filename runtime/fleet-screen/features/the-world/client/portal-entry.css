@@ -33,8 +33,8 @@
     padding-right var(--duration-base) var(--ease-spring);
 }
 
-.the-world-portal-line:has(.the-world-companion-chip):hover > .the-world-portal-btn,
-.the-world-portal-line:has(.the-world-companion-chip):focus-within > .the-world-portal-btn {
+.the-world-portal-line.has-companion-chip:hover > .the-world-portal-btn,
+.the-world-portal-line.has-companion-chip:focus-within > .the-world-portal-btn {
   padding-right: 78px;
 }
 
@@ -104,7 +104,7 @@
 }
 
 @media (hover: none) {
-  .the-world-portal-line:has(.the-world-companion-chip) > .the-world-portal-btn {
+  .the-world-portal-line.has-companion-chip > .the-world-portal-btn {
     padding-right: 78px;
   }
   .the-world-companion-chip {

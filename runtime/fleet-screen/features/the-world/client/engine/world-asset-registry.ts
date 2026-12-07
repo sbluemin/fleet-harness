@@ -511,20 +511,38 @@ function applyOrganicPropShader(
 function applyMatteSurfaceShader(
   mat: MeshStandardMaterial,
   weather: GlbWeatherUniforms,
-  opts: { readonly cacheKey: string; readonly snowStrength: number } = {
+  opts: {
+    readonly cacheKey: string;
+    readonly snowStrength: number;
+    readonly trophyPedestalUplight?: boolean | undefined;
+  } = {
     cacheKey: "the-world-glb-matte-surface-v3",
     snowStrength: 0.74,
   },
 ): void {
+  const enableUplight = opts.trophyPedestalUplight === true;
   mat.customProgramCacheKey = () => opts.cacheKey;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms["uNight"] = weather.uNight;
     shader.uniforms["uSnow"] = weather.uSnow;
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", GLB_WORLD_VERTEX_COMMON)
-      .replace("#include <begin_vertex>", GLB_WORLD_VERTEX_INJECT);
+      .replace(
+        "#include <common>",
+        enableUplight
+          ? `${GLB_WORLD_VERTEX_COMMON}\nvarying vec3 vTrophyLocalPos;`
+          : GLB_WORLD_VERTEX_COMMON,
+      )
+      .replace(
+        "#include <begin_vertex>",
+        enableUplight
+          ? `${GLB_WORLD_VERTEX_INJECT}\nvTrophyLocalPos = transformed;`
+          : GLB_WORLD_VERTEX_INJECT,
+      );
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", `#include <common>\nuniform float uNight;\nuniform float uSnow;\n${GLB_WORLD_NOISE_GLSL}`)
+      .replace(
+        "#include <common>",
+        `#include <common>\nuniform float uNight;\nuniform float uSnow;\n${enableUplight ? "varying vec3 vTrophyLocalPos;\n" : ""}${GLB_WORLD_NOISE_GLSL}`,
+      )
       .replace(
         "#include <color_fragment>",
         /* glsl */ `
@@ -552,6 +570,25 @@ function applyMatteSurfaceShader(
         }
         `,
       );
+    if (enableUplight) {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <emissivemap_fragment>",
+        /* glsl */ `
+        #include <emissivemap_fragment>
+        if (uNight > 0.01) {
+          float nightUp = smoothstep(0.14, 0.82, uNight);
+          // 받침 하단(원본 GLB y=0.0..1.48)에서 위로 부드럽게 감싸는 저강도 온백 업라이트 반사 (상단 별 과노출·빛기둥 금지)
+          float hNorm = clamp((vTrophyLocalPos.y - 0.02) / 1.48, 0.0, 1.0);
+          float verticalWash = pow(1.0 - hNorm, 2.15) * smoothstep(-0.02, 0.14, vTrophyLocalPos.y);
+          float azAngle = atan(vTrophyLocalPos.z, vTrophyLocalPos.x);
+          float scallop = 0.78 + 0.22 * cos(azAngle * 4.0 + 3.14159265);
+          float graze = 0.52 + 0.48 * smoothstep(0.65, -0.35, normalize(vWorldNormDetail).y);
+          float snowSoften = mix(1.0, 0.88, uSnow);
+          totalEmissiveRadiance += vec3(1.0, 0.90, 0.74) * (verticalWash * scallop * graze * nightUp * snowSoften * 0.31);
+        }
+        `,
+      );
+    }
   };
   mat.needsUpdate = true;
 }
@@ -938,6 +975,19 @@ export function createWorldAssetRegistry(
   });
   applyCitadelStoneShader(mergedCitadelStoneMaterial, glbWeatherUniforms);
   markSharedMaterial(mergedCitadelStoneMaterial);
+  const mergedTrophyStatueMaterial = new MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 0.80,
+    metalness: 0.04,
+    envMapIntensity: 0.80,
+  });
+  applyMatteSurfaceShader(mergedTrophyStatueMaterial, glbWeatherUniforms, {
+    cacheKey: "the-world-glb-trophy-pedestal-v1",
+    snowStrength: 0.50,
+    trophyPedestalUplight: true,
+  });
+  markSharedMaterial(mergedTrophyStatueMaterial);
   const mergedMetallicMaterial = new MeshStandardMaterial({
     color: 0xffffff,
     vertexColors: true,
@@ -1575,11 +1625,13 @@ export function createWorldAssetRegistry(
         // Tier 4~5 성채는 전용 석조 아슐라, 수변 식생은 겨울·야간 습지, 보행 목재 데크는 경량 서리 버킷을 적용한다.
         const targetMatteMaterial = isCitadelDistrictSlot(slot)
           ? mergedCitadelStoneMaterial
-          : slot === "reeds" || slot === "lilypad"
-            ? mergedAquaticFloraMaterial
-            : isWalkableDeckSlot(slot)
-              ? mergedDeckMatteMaterial
-              : mergedMatteMaterial;
+          : slot === "trophy-statue"
+            ? mergedTrophyStatueMaterial
+            : slot === "reeds" || slot === "lilypad"
+              ? mergedAquaticFloraMaterial
+              : isWalkableDeckSlot(slot)
+                ? mergedDeckMatteMaterial
+                : mergedMatteMaterial;
         const compacted = compactStaticSubMeshes(
           rawSubMeshes,
           targetMatteMaterial,
@@ -1753,8 +1805,9 @@ export function createWorldAssetRegistry(
     }
 
     // 공간 청크 분할(chunkSize 지정 시): 넓은 176m 맵에서 프러스텀·거리 LOD·그림자 컷을 청크 단위로 적용한다.
+    // 소수 인스턴스(count < 20)는 단일 InstancedMesh로 유지하고, 1~2개짜리 희소 셀은 인접 셀로 병합해 드로우콜 폭발을 방지한다.
     const groups: (readonly InstancedSlotTransform[])[] = [];
-    if (opts.chunkSize && opts.chunkSize > 0 && count > 6) {
+    if (opts.chunkSize && opts.chunkSize > 0 && count >= 20) {
       const invChunk = 1 / opts.chunkSize;
       const cellMap = new Map<string, InstancedSlotTransform[]>();
       for (let i = 0; i < count; i += 1) {
@@ -1767,8 +1820,43 @@ export function createWorldAssetRegistry(
         }
         list.push(tf);
       }
+      const dense: { list: InstancedSlotTransform[]; cx: number; cz: number }[] = [];
+      const sparse: InstancedSlotTransform[] = [];
       for (const list of cellMap.values()) {
-        groups.push(list);
+        if (list.length >= 3) {
+          let sx = 0;
+          let sz = 0;
+          for (let i = 0; i < list.length; i += 1) {
+            sx += list[i]!.x;
+            sz += list[i]!.z;
+          }
+          dense.push({ list, cx: sx / list.length, cz: sz / list.length });
+        } else {
+          for (let i = 0; i < list.length; i += 1) sparse.push(list[i]!);
+        }
+      }
+      if (dense.length === 0) {
+        groups.push(opts.transforms);
+      } else {
+        for (let si = 0; si < sparse.length; si += 1) {
+          const tf = sparse[si]!;
+          let bestIdx = 0;
+          let bestD2 = Number.POSITIVE_INFINITY;
+          for (let di = 0; di < dense.length; di += 1) {
+            const d = dense[di]!;
+            const dx = tf.x - d.cx;
+            const dz = tf.z - d.cz;
+            const d2 = dx * dx + dz * dz;
+            if (d2 < bestD2) {
+              bestD2 = d2;
+              bestIdx = di;
+            }
+          }
+          dense[bestIdx]!.list.push(tf);
+        }
+        for (let di = 0; di < dense.length; di += 1) {
+          groups.push(dense[di]!.list);
+        }
       }
     } else {
       groups.push(opts.transforms);
@@ -2018,6 +2106,7 @@ export function createWorldAssetRegistry(
       mergedDeckMatteMaterial.dispose();
       mergedAquaticFloraMaterial.dispose();
       mergedCitadelStoneMaterial.dispose();
+      mergedTrophyStatueMaterial.dispose();
       mergedMetallicMaterial.dispose();
       for (const geo of ownedExtractedGeos) {
         geo.dispose();
