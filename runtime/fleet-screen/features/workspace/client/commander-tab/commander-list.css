@@ -248,6 +248,10 @@
 .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective {
   --compact-title-dim: color-mix(in oklab, var(--text-secondary) 55%, var(--text-tertiary));
   --compact-title-vivid: var(--text-primary);
+  --compact-title-tool-dim: var(--agent-control-badge-title-dim);
+  --compact-title-tool-vivid: var(--agent-control-badge-title-vivid);
+  --compact-title-tool-crest-dim: var(--agent-control-badge-title-crest-dim);
+  --compact-title-tool-crest-vivid: var(--agent-control-badge-title-crest-vivid);
   grid-template-columns: 30px minmax(0, 1fr) auto;
   min-height: 40px;
   padding: 6px 10px 6px 8px;
@@ -268,10 +272,64 @@
   align-self: center;
   height: auto;
 }
+.side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective .side-bar-cluster-row-title-slot {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective .side-bar-cluster-row-title-box {
+  position: relative;
+  display: block;
+  flex: 0 1 auto;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
 .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective .side-bar-cluster-row-title {
+  display: block;
   font-weight: var(--weight-regular);
   color: var(--compact-title-dim);
   transition: color var(--duration-slow) var(--ease-soft);
+}
+/* 지휘관·구성원이 브라우저·컴퓨터를 제어하는 동안 제목을 보라색 dim→vivid 톤으로 바꾸고 GPU 합성 물결을 흘린다.
+   마스크 창과 안쪽 사본이 반대 방향으로 transform 해 긴 제목 말줄임과 부드러운 색상 전환을 그대로 유지한다. */
+.side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective.is-tool-using .side-bar-cluster-row-title {
+  color: var(--compact-title-tool-dim);
+}
+.side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective .side-bar-cluster-row-title-crest {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  font-family: var(--font-ui);
+  font-size: var(--t-md);
+  font-weight: var(--weight-regular);
+  line-height: 1.4;
+  white-space: nowrap;
+  color: var(--compact-title-tool-crest-dim);
+  -webkit-mask-image: linear-gradient(90deg, transparent 28%, #000 45% 55%, transparent 72%);
+  mask-image: linear-gradient(90deg, transparent 28%, #000 45% 55%, transparent 72%);
+  pointer-events: none;
+  transform: translateX(-76%);
+  transition: color var(--duration-slow) var(--ease-soft);
+  animation: side-bar-title-tool-crest 3.2s ease-in-out infinite;
+  animation-name: var(--state-motion, side-bar-title-tool-crest);
+}
+.side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective .side-bar-cluster-row-title-crest > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transform: translateX(76%);
+  animation: side-bar-title-tool-crest-text 3.2s ease-in-out infinite;
+  animation-name: var(--state-motion, side-bar-title-tool-crest-text);
+}
+@keyframes side-bar-title-tool-crest {
+  0% { transform: translateX(-76%); }
+  62%, 100% { transform: translateX(76%); }
+}
+@keyframes side-bar-title-tool-crest-text {
+  0% { transform: translateX(76%); }
+  62%, 100% { transform: translateX(-76%); }
 }
 .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective .side-bar-cluster-row-glyph {
   opacity: 0.76;
@@ -332,6 +390,13 @@
   color: var(--compact-title-vivid);
   transition-duration: var(--duration-base);
 }
+.side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective.is-tool-using:is(:hover, :has(:focus-visible)) .side-bar-cluster-row-title {
+  color: var(--compact-title-tool-vivid);
+}
+.side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective.is-tool-using:is(:hover, :has(:focus-visible)) .side-bar-cluster-row-title-crest {
+  color: var(--compact-title-tool-crest-vivid);
+  transition-duration: var(--duration-base);
+}
 .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective:is(:hover, :has(:focus-visible)) .side-bar-cluster-row-glyph {
   opacity: 1;
   transition-duration: var(--duration-base), var(--duration-fast);
@@ -359,8 +424,13 @@
   .side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation,
   .side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation :is(.side-bar-cluster-row-title, .side-bar-cluster-row-fraction, .side-bar-cluster-row-preview, .side-bar-cluster-row-glyph, .side-bar-cluster-row-gauge),
   .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective,
-  .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective :is(.side-bar-cluster-row-title, .side-bar-cluster-row-fraction, .side-bar-cluster-row-glyph, .side-bar-cluster-row-ring-track, .side-bar-cluster-row-ring-arc) {
+  .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective :is(.side-bar-cluster-row-title, .side-bar-cluster-row-title-crest, .side-bar-cluster-row-fraction, .side-bar-cluster-row-glyph, .side-bar-cluster-row-ring-track, .side-bar-cluster-row-ring-arc) {
     transition: none;
+  }
+  .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective .side-bar-cluster-row-title-crest,
+  .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective .side-bar-cluster-row-title-crest > span {
+    display: none;
+    animation: none;
   }
 }
 
@@ -368,5 +438,8 @@
   .side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation :is(.side-bar-cluster-row-glyph, .side-bar-cluster-row-gauge),
   .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective .side-bar-cluster-row-glyph {
     opacity: 1;
+  }
+  .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective .side-bar-cluster-row-title-crest {
+    display: none;
   }
 }
