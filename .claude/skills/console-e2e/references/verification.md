@@ -86,6 +86,16 @@ Before attempting an intermittent or first-entry visual reproduction, reserve a 
 
 When first entry or startup may matter, record two conditions separately for each capture: whether the browser session was fresh and whether the server was already running or cold-started for that attempt. Verify a claimed cold start from server startup evidence, such as the owned process's launch log. A new browser session alone is not evidence of a server restart. Mark either condition as unknown if it was not verified.
 
+## Validate headless PNG evidence
+
+For an **owned headless browser page**, keep the same driver/CDP connection through setup, observation, and capture when possible. Reattaching to the same page does not establish that the earlier viewport, emulation, or scene still applies.
+
+1. Define the intended CSS viewport, device pixel ratio (DPR), capture region/mode (viewport, crop, or full page), expected PNG pixel dimensions for that mode, and text or visual landmark that must be visible.
+2. Before capturing, verify the intended page and read the actual CSS viewport and DPR from the connection that will take the PNG (for example, `innerWidth`, `innerHeight`, `devicePixelRatio`). After any reconnect or handoff, reapply needed settings and verify them again on the new connection. Confirm the relevant scene or target frame has rendered. Check focus or visibility only if the scene depends on it. Do not reuse observations from the earlier connection.
+3. Read the saved PNG's dimensions and inspect the image itself for the expected text or scene; a matching DOM or file size alone is not enough. Record expected and observed values. If a required condition is wrong or unconfirmed, exclude that PNG from the verdict and recapture after rechecking. Keep a rejected original separately if it is useful for diagnosis.
+
+Focus emulation is only a setup aid for a page state that needs it. A solid-color image can be a diagnostic clue, not a universal rejection test. Neither establishes actual app/window focus or performance; Desktop native claims still follow [Desktop evidence order](desktop.md#evidence-order).
+
 ## Compare before and after
 
 When verifying a fix for a visual defect cited in a report or proposal, link the original and identify the scene and the visible symptom to look for. On the unedited baseline, replay that scene and check that the reported defect is actually visible. A matching pair from a different scene does not establish reproduction. If the defect is not observed on the baseline, record it as **not reproduced**, note what was tried and what was missing, and do not use those captures as evidence of a fix. If the baseline was not exercised, report reproduction as unverified.
