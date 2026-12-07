@@ -351,6 +351,21 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
     if (disposed) return;
 
     const previousManagedIds = new Set(registry.managedTargetIds().filter((id) => id !== HOME_CONNECTION_ID));
+    const previousDetailsJson = new Map<string, string | undefined>();
+    for (const id of previousManagedIds) {
+      const prev = lastDetailsByTarget.get(id);
+      previousDetailsJson.set(id, prev ? JSON.stringify(prev) : undefined);
+    }
+
+    // `registry.syncManagedTargets`가 구독자를 동기 호출할 때 구 `lifecycle: "stopped"` 캐시로
+    // 관리 WSL 연결이 누락되지 않도록 이미 등록된 대상의 상세 캐시를 먼저 최신 상태로 맞춘다.
+    for (const view of views) {
+      const existing = registry.findByManagedKey(view.key);
+      if (existing) {
+        lastDetailsByTarget.set(existing.id, buildWslDetails(existing.id, view.label || existing.label, view));
+      }
+    }
+
     registry.syncManagedTargets(
       views.map((view) => ({
         managedKey: view.key,
@@ -369,7 +384,12 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
       const registered = registry.findByManagedKey(view.key);
       if (registered) {
         activeTargetIds.add(registered.id);
-        emitDetailsIfChanged(registered.id, buildWslDetails(registered.id, registered.label, view));
+        const nextDetails = buildWslDetails(registered.id, registered.label, view);
+        const nextJson = JSON.stringify(nextDetails);
+        lastDetailsByTarget.set(registered.id, nextDetails);
+        if (!disposed && previousDetailsJson.get(registered.id) !== nextJson) {
+          deps.emitManagedDetailsChanged?.({ target: registered.id, details: nextDetails });
+        }
       }
       const isProvenRunning =
         view.state.management === "this-desktop"

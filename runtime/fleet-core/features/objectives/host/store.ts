@@ -393,7 +393,7 @@ export interface ObjectiveStore {
    */
   consultAsk(objectiveId: string, input: { readonly question: string; readonly missionId?: string }): { readonly objective: Objective; readonly consultation: StoredConsultation };
   /** 소유 사령관의 답. 생략은 추가 의견 없음으로 한 번 닫고, 같은 자문의 재답은 거절한다. */
-  consultAnswer(objectiveId: string, input: { readonly consultId: string; readonly answer?: string; readonly by: Extract<ObjectiveActor, { kind: "commodore" }> }): { readonly objective: Objective; readonly consultation: StoredConsultation };
+  consultAnswer(objectiveId: string, input: { readonly consultId: string; readonly answer?: string; readonly by: ObjectiveReviewer }): { readonly objective: Objective; readonly consultation: StoredConsultation };
   /**
    * pending만 sending으로 바꾼다. 이 store의 동기 구간에서 한 번만 성공하고, 저장이 된 뒤에 캐시를 갱신한다. 다른 상태면 false.
    * 일반 읽기는 sending을 건드리지 않는다.
@@ -2199,7 +2199,9 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       const current = (located.stored.consultations ?? []).find((entry) => entry.id === input.consultId);
       if (!current) throw new ObjectiveStoreError("unknown_consultation");
       if (current.reply) throw new ObjectiveStoreError("consultation_answered");
-      const by = { kind: "commodore" as const, commodoreId: input.by.commodoreId };
+      const by: ObjectiveReviewer = typeof input.by === "object" && input.by.kind === "commodore"
+        ? { kind: "commodore" as const, commodoreId: input.by.commodoreId }
+        : input.by;
       const reply = input.answer === undefined
         ? { kind: "no-additional-advice" as const, at: now(), by }
         : { kind: "advice" as const, text: input.answer, at: now(), by };

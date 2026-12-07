@@ -18,7 +18,7 @@ import type { PrStatusService } from "./pr-status.js";
 import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
 import { SHARED_FOLDER_LIMITS, type SharedFolderEntry, type SharedFolderKind, type SharedFolderList, type SharedFileChunk } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 import { ObjectiveArchiveError } from "../../workspace/host/objective-archive-storage.js";
-import { MAX_CONTEXT, PERSON_HOLD_TARGETS, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
+import { MAX_CONSULTATION_TEXT, MAX_CONTEXT, PERSON_HOLD_TARGETS, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { criterionAddSchema, criterionPatchSchema, followupSelectionSchema, memberAddSchema, memberPatchSchema, missionAddSchema, missionPatchSchema, patchObjectiveSchema } from "./schemas/types.js";
 
 /**
@@ -215,7 +215,7 @@ export function createObjectiveRoutes(ctx: ObjectivesFeatureDeps, store: Objecti
     return true;
   };
   const fail = (res: http.ServerResponse, error: unknown) => {
-    if (error instanceof ObjectiveStoreError) { ctx.http.writeJson(res, ["unknown_objective", "unknown_mission", "unknown_member", "unknown_attachment", "unknown_criterion", "unknown_proposal", "unknown_followup", "unknown_evidence", "unknown_result"].includes(error.code) ? 404 : 409, { error: error.code }); return; }
+    if (error instanceof ObjectiveStoreError) { ctx.http.writeJson(res, ["unknown_objective", "unknown_mission", "unknown_member", "unknown_attachment", "unknown_criterion", "unknown_proposal", "unknown_followup", "unknown_evidence", "unknown_result", "unknown_consultation"].includes(error.code) ? 404 : 409, { error: error.code }); return; }
     if (error instanceof ObjectiveArchiveError) { ctx.http.writeJson(res, error.status, { error: error.message }); return; }
     const code = error instanceof Error ? error.message : "objective_failed";
     ctx.http.writeJson(res, 500, { error: code.length <= 64 && /^[a-z_]+$/.test(code) ? code : "objective_failed" });
@@ -444,6 +444,7 @@ export function createObjectiveRoutes(ctx: ObjectivesFeatureDeps, store: Objecti
     { name: "criterion/approve-all", method: "POST", summary: "Approve all proposed success criterion changes.", handler: json(objectiveRef, actions.approveAll) },
     { name: "criterion/reject", method: "POST", summary: "Reject one proposed success criterion change.", handler: json(objectiveRef.extend({ proposalId: ids }), actions.reject) },
     { name: "criterion/annotate", method: "POST", summary: "Annotate a proposed success criterion change (empty text removes the annotation).", handler: json(objectiveRef.extend({ proposalId: ids, annotation: z.string().max(300) }), actions.annotate) },
+    { name: "consult/answer", method: "POST", summary: "Persist a reply to a Commander consultation and deliver notice to the Commander.", handler: json(objectiveRef.extend({ consultId: ids, answer: z.string().trim().min(1).max(MAX_CONSULTATION_TEXT).optional() }), actions.consultAnswer) },
     { name: "result/file", method: "GET", summary: "Read preserved evidence by objectiveId and resultId; images are inline and documents are plain UTF-8 text.", handler: resultFile },
     { name: "attachment/add", method: "POST", summary: "Attach an image to an objective's brief (raw PNG/JPEG/WebP/GIF body, up to 10 MB, 20 per objective).", handler: attachmentAdd },
     { name: "attachment/file", method: "GET", summary: "Read an attached image by id.", handler: attachmentFile },

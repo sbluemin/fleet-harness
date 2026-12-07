@@ -63,6 +63,9 @@ export interface NativeMenuLabels {
   readonly companionCursorYield: string;
   readonly companionBottomSafeMargin: string;
   readonly companionRemoteIndicator: string;
+  readonly companionHideOnFullScreen: string;
+  readonly companionStillOnBattery: string;
+  readonly companionTaskforceNotify: string;
   readonly companionDisplay: string;
   readonly diagnostics: string;
   readonly quit: string;
@@ -116,6 +119,9 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
       companionCursorYield: "커서 근접 시 비켜주기",
       companionBottomSafeMargin: "하단 입력줄 안전 여백",
       companionRemoteIndicator: "원격 서버 미세 표식",
+      companionHideOnFullScreen: "전체화면 앱 위에서 자동 숨기기",
+      companionStillOnBattery: "배터리 사용 시 가만히 전환",
+      companionTaskforceNotify: "단체방 오버레이 알림",
       companionDisplay: "컴패니언 디스플레이",
       diagnostics: "진단 로그",
       quit: "종료",
@@ -163,6 +169,9 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
     companionCursorYield: "Yield Near Cursor",
     companionBottomSafeMargin: "Bottom Input Safe Margin",
     companionRemoteIndicator: "Remote Server Indicator",
+    companionHideOnFullScreen: "Auto-Hide Over Full-Screen Apps",
+    companionStillOnBattery: "Switch to Still on Battery",
+    companionTaskforceNotify: "Taskforce Overlay Notifications",
     companionDisplay: "Companion Display",
     diagnostics: "Diagnostics",
     quit: "Quit",
@@ -316,6 +325,24 @@ export function buildCompanionMenuItems(
         type: "checkbox",
         checked: prefs.remoteIndicatorEnabled,
         click: () => companion.setPreferences?.({ remoteIndicatorEnabled: !prefs.remoteIndicatorEnabled }),
+      });
+      items.push({
+        label: labels.companionHideOnFullScreen,
+        type: "checkbox",
+        checked: prefs.hideOnFullScreen,
+        click: () => companion.setPreferences?.({ hideOnFullScreen: !prefs.hideOnFullScreen }),
+      });
+      items.push({
+        label: labels.companionStillOnBattery,
+        type: "checkbox",
+        checked: prefs.stillOnBattery,
+        click: () => companion.setPreferences?.({ stillOnBattery: !prefs.stillOnBattery }),
+      });
+      items.push({
+        label: labels.companionTaskforceNotify,
+        type: "checkbox",
+        checked: prefs.taskforceNotifyEnabled,
+        click: () => companion.setPreferences?.({ taskforceNotifyEnabled: !prefs.taskforceNotifyEnabled }),
       });
     }
     const displays = companion.listDisplays?.() ?? [];

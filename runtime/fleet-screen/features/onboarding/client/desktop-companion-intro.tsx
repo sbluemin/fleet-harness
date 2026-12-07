@@ -5,9 +5,12 @@ import { mongleBase } from "@fleet-console/protocol/features/workspace/shared/av
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
-import { useGlobalSettingsStore } from "../../settings/client/global-settings-store.js";
+import { setGlobalSettingsField, useGlobalSettingsStore } from "../../settings/client/global-settings-store.js";
 import { openSettingsSurface } from "../../settings/client/settings-door.js";
-import { requestDesktopCompanionRowHighlight } from "../../settings/client/taskforce-highlight.js";
+import {
+  requestDesktopCompanionRowHighlight,
+  requestTheWorldRowHighlight,
+} from "../../settings/client/taskforce-highlight.js";
 import { MongleAvatar } from "../../workspace/client/components/mongle-avatar.js";
 import type { FeatureCardContentProps, FeatureCardLinkProps } from "./feature-cards.js";
 import "./desktop-companion-intro.css";
@@ -22,6 +25,7 @@ interface DesktopCompanionIntroCopy {
   readonly bodyEm2: string;
   readonly bodyPost: string;
   readonly link: string;
+  readonly enableWithTheWorld: string;
   readonly desktopOnlyNote: string;
   readonly clickHint: string;
   readonly calmMode: string;
@@ -56,6 +60,7 @@ const copyKo: DesktopCompanionIntroCopy = {
   bodyEm2: "미니 플로팅 채팅으로 이어집니다",
   bodyPost: ". Fleet Desktop 전용 실험 기능이라 기본으로 꺼져 있으며, 「더 월드」를 켜야 사용할 수 있어요.",
   link: "설정에서 켜기",
+  enableWithTheWorld: "더 월드와 함께 켜기",
   desktopOnlyNote: "Fleet Desktop 앱의 설정 › 실험에서 켤 수 있어요.",
   clickHint: "몽글 · ? / ! 배지를 눌러 체험",
   calmMode: "차분하게",
@@ -90,6 +95,7 @@ const copyEn: DesktopCompanionIntroCopy = {
   bodyEm2: "mini floating chat in one click",
   bodyPost: ". It is a Fleet Desktop experimental feature, off by default, and requires The World to be enabled.",
   link: "Turn on in Settings",
+  enableWithTheWorld: "Turn on with The World",
   desktopOnlyNote: "Available in Settings › Experiments on Fleet Desktop.",
   clickHint: "Click a Mongle or ? / ! badge",
   calmMode: "Calm stroll",
@@ -629,17 +635,49 @@ export function DesktopCompanionIntroCard({ titleId }: FeatureCardContentProps):
 export function DesktopCompanionIntroLink({ onLeave }: FeatureCardLinkProps): React.JSX.Element {
   const copy = companionIntroCopy(useConsoleLocale());
   const slots = useOptionalScreenSlots();
-  const hasDesktopCompanion = slots?.shell.companion != null;
+  const globalSettings = useGlobalSettingsStore();
+  const companion = slots?.shell.companion ?? null;
+  const hasDesktopCompanion = companion != null;
 
   if (!hasDesktopCompanion) {
     return <span className="dci-desktop-only-note">{copy.desktopOnlyNote}</span>;
   }
 
+  const theWorldEnabled = globalSettings.state?.experiments.theWorld === true;
+
   const goSettings = (): void => {
     onLeave();
     openSettingsSurface("experiments");
+    if (!theWorldEnabled) {
+      requestTheWorldRowHighlight();
+    }
     requestDesktopCompanionRowHighlight();
   };
+
+  if (!theWorldEnabled && globalSettings.state) {
+    const experiments = globalSettings.state.experiments;
+    const enableWithTheWorld = (): void => {
+      void setGlobalSettingsField("experiments", { ...experiments, theWorld: true });
+      companion.setEnabled(true);
+      onLeave();
+    };
+    return (
+      <div className="dci-link-actions">
+        <button
+          type="button"
+          className="dci-oneclick-btn"
+          data-companion-enable-with-world=""
+          onClick={enableWithTheWorld}
+        >
+          {copy.enableWithTheWorld}
+        </button>
+        <button type="button" className="tfi-link" onClick={goSettings}>
+          {copy.link} <span aria-hidden="true">→</span>
+        </button>
+      </div>
+    );
+  }
+
   return (
     <button type="button" className="tfi-link" onClick={goSettings}>
       {copy.link} <span aria-hidden="true">→</span>

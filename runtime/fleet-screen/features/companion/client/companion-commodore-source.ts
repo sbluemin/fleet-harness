@@ -27,6 +27,7 @@ import {
 import {
   APPROVAL_CHANNEL,
   APPROVAL_LIST_ROUTE,
+  APPROVAL_NOTICE_CHANNEL,
   type ApprovalRequestView,
   type ApprovalSnapshot,
 } from "@fleet-console/protocol/foundation/approval/contract";
@@ -35,13 +36,15 @@ import {
   areWorldCommodoreGiftsEqual,
   projectWorldCommodoreActor,
   sanitizeWorldCommodoreGifts,
+  type WorldAdmiralHat,
   type WorldCommodoreGifts,
 } from "../../the-world/shared/world-actor-identity.js";
-import type {
-  CompanionActorSpec,
-  CompanionConnectionDescriptor,
-  CompanionConnectionKind,
-  CompanionHostTransport,
+import {
+  buildCompanionActorKey,
+  type CompanionActorSpec,
+  type CompanionConnectionDescriptor,
+  type CompanionConnectionKind,
+  type CompanionHostTransport,
 } from "../shared/companion-types.js";
 
 /**
@@ -133,6 +136,9 @@ interface ConnectionBucket {
   approvals: readonly PendingApprovalRecord[];
   readonly approvalCountsByCommodoreId: Map<string, number>;
   approvalsStreamed: boolean;
+  readonly taskforceMembersById: Map<string, Set<string>>;
+  readonly taskforceUnreadByTaskforceId: Map<string, Set<string>>;
+  readonly taskforceUnreadCommodoreIds: Set<string>;
   listRefreshInFlight: Promise<void> | null;
   listRefreshAgain: boolean;
   listRefreshForceAgain: boolean;
@@ -195,20 +201,30 @@ export function projectCommodoresToCompanionActors(
   objectiveSignalsByCommodoreId?: ReadonlyMap<string, CompanionObjectiveSignal>,
   approvalCountsByCommodoreId?: ReadonlyMap<string, number>,
   connectionMeta?: { readonly kind?: CompanionConnectionKind | undefined; readonly label?: string | undefined },
+  taskforceUnreadCommodoreIds?: ReadonlySet<string>,
 ): readonly CompanionActorSpec[] {
   const actors: CompanionActorSpec[] = [];
+  const isRemoteConnection = connectionMeta?.kind !== undefined && connectionMeta.kind !== "home";
+  const scopedGifts: Record<string, WorldAdmiralHat> = {};
+  for (let i = 0; i < commodores.length; i += 1) {
+    const cid = commodores[i]!.commodoreId;
+    const compositeKey = buildCompanionActorKey(connectionId, cid);
+    const gift = commodoreGifts[compositeKey] ?? (!isRemoteConnection ? commodoreGifts[cid] : undefined);
+    if (gift !== undefined) scopedGifts[cid] = gift;
+  }
   for (let i = 0; i < commodores.length; i += 1) {
     const row = commodores[i]!;
     const signal = objectiveSignalsByCommodoreId?.get(row.commodoreId);
     const approvalCount = Math.max(0, approvalCountsByCommodoreId?.get(row.commodoreId) ?? 0);
     const hasObjectiveAttention = signal?.hasObjectiveAttention === true;
     const hasErrorState = row.run.phase === "error" || row.run.phase === "retrying";
+    const hasTaskforceUnread = taskforceUnreadCommodoreIds?.has(row.commodoreId) === true;
     const shared = projectWorldCommodoreActor({
       commodore: row,
       avatarBook,
       openAsksCount: openAsksByCommodoreId.get(row.commodoreId) ?? 0,
       locale,
-      commodoreGifts,
+      commodoreGifts: scopedGifts,
       hasActiveObjective: signal?.hasActiveObjective,
       hasObjectiveAttention: hasObjectiveAttention || approvalCount > 0,
       objectiveWorkStep: signal?.objectiveWorkStep,
@@ -221,6 +237,7 @@ export function projectCommodoresToCompanionActors(
       approvalCount,
       hasObjectiveAttention,
       hasErrorState,
+      ...(hasTaskforceUnread ? { hasTaskforceUnread: true } : {}),
     });
   }
   return actors;
@@ -260,6 +277,66 @@ function parseCommodoreEvent(raw: string): CommodoreEvent | null {
     const rec = parsed as Record<string, unknown>;
     if (typeof rec.op !== "string" || typeof rec.commodoreId !== "string") return null;
     return parsed as CommodoreEvent;
+  } catch {
+    return null;
+  }
+}
+
+type ParsedTaskforceSseEvent =
+  | { readonly op: "taskforce-state"; readonly taskforceId: string; readonly memberIds: readonly string[] }
+  | {
+    readonly op: "taskforce-ledger";
+    readonly taskforceId: string;
+    readonly speakerKind: string;
+    readonly commodoreId: string | null;
+  }
+  | { readonly op: "taskforce-removed"; readonly taskforceId: string };
+
+function parseTaskforceEvent(raw: string, eventName?: string): ParsedTaskforceSseEvent | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) return null;
+    const rec = parsed as Record<string, unknown>;
+    const taskforceId = typeof rec.taskforceId === "string" && rec.taskforceId.length > 0 ? rec.taskforceId : null;
+    if (!taskforceId) return null;
+    const op = typeof rec.op === "string"
+      ? rec.op
+      : eventName === "taskforce:removed" || eventName === "taskforce:deleted"
+        ? "taskforce-removed"
+        : eventName === "taskforce:ledger" || eventName === "taskforce:post"
+          ? "taskforce-ledger"
+          : eventName === "taskforce:state"
+            ? "taskforce-state"
+            : null;
+    if (op === "taskforce-removed") {
+      return { op: "taskforce-removed", taskforceId };
+    }
+    if (op === "taskforce-state") {
+      const state = rec.state && typeof rec.state === "object" ? (rec.state as Record<string, unknown>) : null;
+      const rawMembers = Array.isArray(state?.members) ? state.members : [];
+      const memberIds: string[] = [];
+      for (const m of rawMembers) {
+        if (typeof m === "string" && m.length > 0) {
+          memberIds.push(m);
+        } else if (m && typeof m === "object" && typeof (m as Record<string, unknown>).commodoreId === "string") {
+          const id = (m as Record<string, unknown>).commodoreId as string;
+          if (id.length > 0) memberIds.push(id);
+        }
+      }
+      return { op: "taskforce-state", taskforceId, memberIds };
+    }
+    if (op === "taskforce-ledger") {
+      const entry = rec.entry && typeof rec.entry === "object" ? (rec.entry as Record<string, unknown>) : null;
+      const speaker = entry?.speaker && typeof entry.speaker === "object"
+        ? (entry.speaker as Record<string, unknown>)
+        : null;
+      const speakerKind = typeof speaker?.kind === "string" ? speaker.kind : "";
+      const commodoreId = typeof speaker?.commodoreId === "string" && speaker.commodoreId.length > 0
+        ? speaker.commodoreId
+        : null;
+      return { op: "taskforce-ledger", taskforceId, speakerKind, commodoreId };
+    }
+    return null;
   } catch {
     return null;
   }
@@ -382,6 +459,9 @@ function createConnectionBucket(descriptor: CompanionConnectionDescriptor): Conn
     approvals: [],
     approvalCountsByCommodoreId: new Map(),
     approvalsStreamed: false,
+    taskforceMembersById: new Map(),
+    taskforceUnreadByTaskforceId: new Map(),
+    taskforceUnreadCommodoreIds: new Set(),
     listRefreshInFlight: null,
     listRefreshAgain: false,
     listRefreshForceAgain: false,
@@ -462,6 +542,9 @@ export function createCompanionCommodoreSource(
     bucket.objectivesHydratedIds.clear();
     bucket.approvals = [];
     bucket.approvalCountsByCommodoreId.clear();
+    bucket.taskforceMembersById.clear();
+    bucket.taskforceUnreadByTaskforceId.clear();
+    bucket.taskforceUnreadCommodoreIds.clear();
   };
 
   const recomputeObjectiveSignal = (bucket: ConnectionBucket, commodoreId: string): boolean => {
@@ -523,6 +606,64 @@ export function createCompanionCommodoreSource(
     return true;
   };
 
+  const recomputeTaskforceUnread = (bucket: ConnectionBucket): boolean => {
+    const nextIds = new Set<string>();
+    for (const memberSet of bucket.taskforceUnreadByTaskforceId.values()) {
+      for (const id of memberSet) {
+        nextIds.add(id);
+      }
+    }
+    let changed = nextIds.size !== bucket.taskforceUnreadCommodoreIds.size;
+    if (!changed) {
+      for (const id of nextIds) {
+        if (!bucket.taskforceUnreadCommodoreIds.has(id)) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (!changed) return false;
+    bucket.taskforceUnreadCommodoreIds.clear();
+    for (const id of nextIds) {
+      bucket.taskforceUnreadCommodoreIds.add(id);
+    }
+    return true;
+  };
+
+  const handleTaskforceEvent = (bucket: ConnectionBucket, ev: ParsedTaskforceSseEvent, gen: number): void => {
+    if (!isBucketActive(bucket, gen)) return;
+    if (ev.op === "taskforce-state") {
+      bucket.taskforceMembersById.set(ev.taskforceId, new Set(ev.memberIds));
+      return;
+    }
+    if (ev.op === "taskforce-removed") {
+      bucket.taskforceMembersById.delete(ev.taskforceId);
+      bucket.taskforceUnreadByTaskforceId.delete(ev.taskforceId);
+      if (recomputeTaskforceUnread(bucket) && bucket.commodores.length > 0) {
+        emitActors();
+      }
+      return;
+    }
+    if (ev.op === "taskforce-ledger") {
+      if (ev.speakerKind === "person") {
+        bucket.taskforceUnreadByTaskforceId.delete(ev.taskforceId);
+      } else if (ev.speakerKind === "commodore") {
+        const unread = bucket.taskforceUnreadByTaskforceId.get(ev.taskforceId) ?? new Set<string>();
+        if (ev.commodoreId) unread.add(ev.commodoreId);
+        const members = bucket.taskforceMembersById.get(ev.taskforceId);
+        if (members) {
+          for (const memberId of members) unread.add(memberId);
+        }
+        bucket.taskforceUnreadByTaskforceId.set(ev.taskforceId, unread);
+      } else {
+        return;
+      }
+      if (recomputeTaskforceUnread(bucket) && bucket.commodores.length > 0) {
+        emitActors();
+      }
+    }
+  };
+
   const emitActors = (): void => {
     const next: CompanionActorSpec[] = [];
     for (const connId of connectionOrder) {
@@ -538,6 +679,7 @@ export function createCompanionCommodoreSource(
         bucket.objectiveSignalsByCommodoreId,
         bucket.approvalCountsByCommodoreId,
         { kind: bucket.descriptor.kind, label: bucket.descriptor.label },
+        bucket.taskforceUnreadCommodoreIds,
       );
       for (let i = 0; i < projected.length; i += 1) {
         next.push(projected[i]!);
@@ -1043,12 +1185,29 @@ export function createCompanionCommodoreSource(
           if (!isBucketActive(bucket, gen) || controller.signal.aborted) return;
           if (name === COMMODORE_CHANNEL) {
             const parsed = parseCommodoreEvent(payload);
-            if (parsed) handleCommodoreEvent(bucket, parsed, gen);
+            if (parsed) {
+              handleCommodoreEvent(bucket, parsed, gen);
+            } else {
+              const tfEvent = parseTaskforceEvent(payload);
+              if (tfEvent) handleTaskforceEvent(bucket, tfEvent, gen);
+            }
           } else if (name === OBJECTIVE_CHANNEL) {
             const parsed = parseObjectiveEvent(payload);
             if (parsed) handleObjectiveEvent(bucket, parsed, gen);
           } else if (name === APPROVAL_CHANNEL) {
             handleApprovalSnapshotPayload(bucket, payload, gen);
+          } else if (name === APPROVAL_NOTICE_CHANNEL) {
+            void fetchApprovals(bucket, gen, true);
+          } else if (
+            name === "theater:registered"
+            || name === "theater:forgotten"
+            || name === "theater:restored"
+            || name === "theater:updated"
+          ) {
+            scheduleDebouncedListRefresh(bucket, gen);
+          } else if (name.startsWith("taskforce:")) {
+            const tfEvent = parseTaskforceEvent(payload, name);
+            if (tfEvent) handleTaskforceEvent(bucket, tfEvent, gen);
           } else if (name === "objective:archived" || name === OBJECTIVE_PURGED_EVENT) {
             const objectiveId = parseObjectiveIdPayload(payload);
             if (objectiveId) handleObjectiveRemovedById(bucket, objectiveId, gen);
@@ -1129,6 +1288,9 @@ export function createCompanionCommodoreSource(
     bucket.approvals = [];
     bucket.approvalCountsByCommodoreId.clear();
     bucket.approvalsStreamed = false;
+    bucket.taskforceMembersById.clear();
+    bucket.taskforceUnreadByTaskforceId.clear();
+    bucket.taskforceUnreadCommodoreIds.clear();
 
     void fetchCommodoreListNow(bucket, gen, false);
     void fetchAvatars(bucket, gen);

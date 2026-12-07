@@ -384,6 +384,73 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
     captured.options?.onOpenAttentionQueue?.();
     expect(fake.openAttentionQueueCalls).toBe(1);
 
+    // Phase 5: openMode === "taskforce" forwards even with commodoreId === null, and locale en->ko re-localizes default home label.
+    fake.emitTargetChanged({
+      open: true,
+      commodoreId: null,
+      openMode: "taskforce",
+    });
+    expect(targetUpdates.at(-1)).toEqual({
+      open: true,
+      commodoreId: null,
+      displayLabel: null,
+      anchor: null,
+      openMode: "taskforce",
+    });
+
+    const metaCountBeforeLocale = metaUpdates.length;
+    fake.emitLocaleChanged("ko");
+    expect(metaUpdates.length).toBe(metaCountBeforeLocale + 1);
+    expect(metaUpdates.at(-1)?.home).toEqual({ kind: "home", label: "macOS 로컬" });
+
+    handle.setLocale("en");
+    expect(metaUpdates.at(-1)?.home).toEqual({ kind: "home", label: "macOS local" });
+
+    handle.unmount();
+  });
+
+  it("localizes unknown-platform home label from 'This computer' to '이 컴퓨터' on en->ko switch and allows cold taskforce bootstrap", () => {
+    const root = document.createElement("div");
+    const fake = createMemoryCompanionChatBridge({
+      platform: "unknown",
+      locale: "en",
+      open: true,
+      commodoreId: null,
+      openMode: "taskforce",
+      homeConnectionId: "home",
+      connections: [{ id: "home", kind: "home", label: "This computer" }],
+    });
+
+    const captured: {
+      options: CompanionChatOptions | null;
+    } = { options: null };
+    const metaUpdates: Array<Readonly<Record<string, unknown>>> = [];
+    const mockMount = vi.fn(
+      (_root: HTMLElement, _slots: unknown, options: CompanionChatOptions): CompanionChatHandle => {
+        captured.options = options;
+        return {
+          setTarget: () => undefined,
+          setTheme: () => undefined,
+          setLocale: () => undefined,
+          setConnectionMeta: (meta) => { metaUpdates.push(meta); },
+          unmount: () => undefined,
+        };
+      },
+    );
+
+    const handle = mountDesktopCompanionChat(root, fake.bridge, {
+      mountCompanionChat: mockMount,
+      fetch: vi.fn(async () => new Response("{}", { status: 503 })) as unknown as typeof globalThis.fetch,
+      targetWindow: null,
+    });
+
+    expect(captured.options?.initialTarget.open).toBe(true);
+    expect(captured.options?.initialTarget.openMode).toBe("taskforce");
+    expect(captured.options?.connectionMetaById?.home).toEqual({ kind: "home", label: "This computer" });
+
+    fake.emitLocaleChanged("ko");
+    expect(metaUpdates.at(-1)?.home).toEqual({ kind: "home", label: "이 컴퓨터" });
+
     handle.unmount();
   });
 });

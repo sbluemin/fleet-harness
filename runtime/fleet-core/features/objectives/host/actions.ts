@@ -168,5 +168,15 @@ export function createObjectiveActions(ctx: ObjectivesFeatureDeps, store: Object
       return objective(store.personHoldReturn(objectiveId, target, actor));
     },
     annotate: ({ objectiveId, proposalId, annotation }: Ref & { proposalId: string; annotation: string }) => objective(store.proposalAnnotate(objectiveId, proposalId, annotation, actor)),
+    consultAnswer: async ({ objectiveId, consultId, answer }: Ref & { readonly consultId: string; readonly answer?: string }) => {
+      const answered = store.consultAnswer(objectiveId, {
+        consultId,
+        ...(answer !== undefined ? { answer } : {}),
+        by: actor,
+      });
+      await launch.deliverConsultations(objectiveId);
+      const shown = store.find(objectiveId) ?? answered.objective;
+      return { objective: shown, consultId: answered.consultation.id };
+    },
   };
 }

@@ -253,6 +253,7 @@ function makeStubHandlers(): DesktopBridgeHandlers {
       selectedCommodoreId: null,
     }),
     "companion.openAttentionQueue": () => ({ ok: true }),
+    "companion.selectDisplay": () => ({ ok: true }),
   };
 }
 

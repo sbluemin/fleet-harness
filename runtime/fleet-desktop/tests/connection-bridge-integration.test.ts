@@ -666,6 +666,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.layoutCommand",
       "companion.localeChanged",
       "companion.pointerChanged",
+      "companion.powerPaused",
       "companion.preferencesChanged",
       "companion.stateChanged",
       "companion.summonRequested",
@@ -736,6 +737,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.resetPositions",
       "companion.saveActorPosition",
       "companion.selectCommodore",
+      "companion.selectDisplay",
       "companion.setEnabled",
       "companion.setPointerPassthrough",
       "companion.setPreferences",
@@ -1487,6 +1489,14 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       {},
     );
     documentBoundSamples.push({ label: "action:companion.openAttentionQueue", value: openQueueResult });
+    exercisedActions.add("companion.selectDisplay");
+    const selectDisplayResult = await ipc.invokeCall(
+      companionOverlayDoc.contents,
+      companionOverlayDoc.mainFrame,
+      "companion.selectDisplay",
+      { displayId: 1 },
+    );
+    documentBoundSamples.push({ label: "action:companion.selectDisplay", value: selectDisplayResult });
     exercisedActions.add("companion.openExternal");
     const companionExternalResult = await ipc.invokeCall(
       companionChatDoc.contents,
@@ -1543,8 +1553,12 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
         cursorYieldEnabled: false,
         bottomSafeMarginEnabled: false,
         remoteIndicatorEnabled: true,
+        hideOnFullScreen: false,
+        stillOnBattery: false,
+        taskforceNotifyEnabled: false,
       },
     });
+    bridge.emit("companion.powerPaused", { paused: false });
     bridge.emit("companion.summonRequested", { lastCommodoreId: "f2878677-5f2f-4c08-859f-06731367fe32" });
 
     // Trigger remaining shell push topics: shell.insetsChanged, shell.windowStateChanged, shell.titleBarCutoutsChanged, connections.wake(resume).

@@ -15,7 +15,7 @@ import { Select } from "./mobile-host.js";
 import "./settings-mobile.css";
 import { MobileIcon } from "../../../core/client/src/chrome/mobile/mobile-icons.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
-import { useT } from "../../../core/client/src/i18n/index.js";
+import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
 import { SettingsHelp } from "../../../core/client/src/chrome/components/settings-help.js";
 import type { GlobalSettingsState } from "../../../core/client/src/integration/types.js";
 import { usesAppleCommandKey } from "../../../core/client/src/runtime/keyboard-convention.js";
@@ -83,12 +83,17 @@ function DesktopCompanionRow({
   companion,
   theWorldEnabled,
   saving,
+  onEnableWithTheWorld,
+  onTargetActiveChange,
 }: {
   readonly companion: DesktopCompanionControls;
   readonly theWorldEnabled: boolean;
   readonly saving: boolean;
+  readonly onEnableWithTheWorld?: () => void;
+  readonly onTargetActiveChange?: (active: boolean) => void;
 }) {
   const t = useT();
+  const locale = useConsoleLocale();
   const enabled = useSyncExternalStore(companion.enabled.subscribe, companion.enabled.get, companion.enabled.get);
   const shortcutSlot = companion.shortcut ?? null;
   const shortcut = useSyncExternalStore(
@@ -100,6 +105,9 @@ function DesktopCompanionRow({
   const checked = theWorldEnabled && enabled;
   const desktopCompanionTarget = useExperimentRowFlash(useDesktopCompanionRowHighlight, takeDesktopCompanionRowHighlight);
   const rowRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    onTargetActiveChange?.(desktopCompanionTarget);
+  }, [desktopCompanionTarget, onTargetActiveChange]);
   useEffect(() => {
     if (!desktopCompanionTarget) return;
     rowRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
@@ -127,7 +135,18 @@ function DesktopCompanionRow({
             </p>
           ) : null}
         </div>
-        <div className="experiments-row-controls">
+        <div className="experiments-row-controls" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          {locked && onEnableWithTheWorld ? (
+            <button
+              type="button"
+              className="settings-password-add"
+              data-companion-enable-with-world=""
+              disabled={saving}
+              onClick={onEnableWithTheWorld}
+            >
+              {locale === "ko" ? "더 월드와 함께 켜기" : "Turn on with The World"}
+            </button>
+          ) : null}
           <SettingsToggle
             checked={checked}
             busy={false}
@@ -195,6 +214,8 @@ function DesktopExperiments({ state, saving }: { readonly state: GlobalSettingsS
   const isHomeServer = homeConnectionId === null || activeServer === null || activeServer.id === homeConnectionId;
   const save = (next: ConsoleExperimentSettings) => void setGlobalSettingsField("experiments", next);
   const theWorldTarget = useExperimentRowFlash(useTheWorldRowHighlight, takeTheWorldRowHighlight);
+  const [companionTargetActive, setCompanionTargetActive] = useState(false);
+  const highlightTheWorld = theWorldTarget || (!experiments.theWorld && companionTargetActive);
 
   return (
     <>
@@ -221,7 +242,7 @@ function DesktopExperiments({ state, saving }: { readonly state: GlobalSettingsS
           />
         </div>
       </div>
-      <div className={`global-settings-row experiments-row${theWorldTarget ? " is-experiment-target" : ""}`}>
+      <div className={`global-settings-row experiments-row${highlightTheWorld ? " is-experiment-target" : ""}`} data-the-world-row="">
         <div className="global-settings-row-text">
           <p className="global-settings-resp-title">
             {t("settings.theWorld.title")}
@@ -243,7 +264,18 @@ function DesktopExperiments({ state, saving }: { readonly state: GlobalSettingsS
           />
         </div>
       </div>
-      {companion ? <DesktopCompanionRow companion={companion} theWorldEnabled={experiments.theWorld} saving={saving} /> : null}
+      {companion ? (
+        <DesktopCompanionRow
+          companion={companion}
+          theWorldEnabled={experiments.theWorld}
+          saving={saving}
+          onEnableWithTheWorld={() => {
+            save({ ...experiments, theWorld: true });
+            companion.setEnabled(true);
+          }}
+          onTargetActiveChange={setCompanionTargetActive}
+        />
+      ) : null}
     </section>
     </>
   );

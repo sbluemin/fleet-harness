@@ -9,6 +9,7 @@ import {
   type CompanionBehaviorPreferences,
   type CompanionChatOpenMode,
   type CompanionConnectionDescriptor,
+  type CompanionDisplayDescriptor,
   type CompanionSavedActorPosition,
   type CompanionWorkArea,
 } from "@fleet-console/screen/companion";
@@ -51,6 +52,8 @@ export interface HarnessBridgeSnapshot {
   readonly commodoreGifts: WorldCommodoreGifts;
   readonly actorPositions: Readonly<Record<string, CompanionSavedActorPosition>>;
   readonly preferences: CompanionBehaviorPreferences;
+  readonly displays: readonly CompanionDisplayDescriptor[];
+  readonly powerPaused: boolean;
   readonly attentionQueueOpenCount: number;
 }
 
@@ -60,12 +63,14 @@ export interface HarnessBridgeOptions {
   readonly locale: string;
   readonly homeConnectionId?: string | undefined;
   readonly connections?: readonly CompanionConnectionDescriptor[] | undefined;
+  readonly displays?: readonly CompanionDisplayDescriptor[] | undefined;
 }
 
 export interface HarnessBridgeController {
   readonly bridge: CompanionOverlayBridgeApi;
   readonly emitPointerChanged: (payload: CompanionPointerChangedPayload) => void;
-  emitDisplayChanged(workArea: CompanionWorkArea): void;
+  emitDisplayChanged(workArea: CompanionWorkArea, displays?: readonly CompanionDisplayDescriptor[]): void;
+  emitPowerPaused(paused: boolean): void;
   emitThemeChanged(theme: "dark" | "light"): void;
   emitLocaleChanged(locale: string): void;
   emitChatTargetChanged(payload: CompanionChatTargetChangedPayload): void;
@@ -79,6 +84,10 @@ export interface HarnessBridgeController {
 }
 
 const DEFAULT_HOME_CONNECTION_ID = "companion-harness-local";
+const DEFAULT_HARNESS_DISPLAYS: readonly CompanionDisplayDescriptor[] = [
+  { id: 1, label: "Display 1 (Primary)", active: true },
+  { id: 2, label: "Display 2 (External)", active: false },
+];
 
 function createTopic<T>() {
   const listeners = new Set<(payload: T) => void>();
@@ -110,6 +119,7 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
   const pointerChanged = createTopic<CompanionPointerChangedPayload>();
   const layoutCommand = createTopic<CompanionLayoutCommandPayload>();
   const preferencesChanged = createTopic<{ readonly preferences: CompanionBehaviorPreferences }>();
+  const powerPausedTopic = createTopic<{ readonly paused: boolean }>();
 
   const snapshotListeners = new Set<(snapshot: HarnessBridgeSnapshot) => void>();
 
@@ -121,6 +131,9 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
   let commodoreGifts: WorldCommodoreGifts = {};
   let actorPositions: Readonly<Record<string, CompanionSavedActorPosition>> = {};
   let preferences: CompanionBehaviorPreferences = { ...DEFAULT_COMPANION_BEHAVIOR_PREFERENCES };
+  let displays: readonly CompanionDisplayDescriptor[] = options.displays ?? DEFAULT_HARNESS_DISPLAYS;
+  let currentWorkArea: CompanionWorkArea = { ...options.workArea };
+  let powerPaused = false;
   let attentionQueueOpenCount = 0;
 
   const getSnapshot = (): HarnessBridgeSnapshot => ({
@@ -135,6 +148,8 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
     commodoreGifts,
     actorPositions,
     preferences,
+    displays,
+    powerPaused,
     attentionQueueOpenCount,
   });
 
@@ -154,6 +169,8 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
     mainWindowVisible: false,
     homeConnectionId,
     connections: options.connections,
+    displays,
+    paused: powerPaused,
     workArea: { ...options.workArea },
     chatOpen: false,
     selectedCommodoreId: null,
@@ -260,6 +277,13 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
         notifySnapshot();
         return { ok: true };
       },
+      async selectDisplay(args) {
+        if (!displays.some((d) => d.id === args.displayId)) return { ok: true };
+        displays = displays.map((d) => ({ ...d, active: d.id === args.displayId }));
+        displayChanged.emit({ workArea: { ...currentWorkArea }, displays });
+        notifySnapshot();
+        return { ok: true };
+      },
     },
     on: {
       companionStateChanged: stateChanged.subscribe,
@@ -272,14 +296,25 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
       companionPointerChanged: pointerChanged.subscribe,
       companionLayoutCommand: layoutCommand.subscribe,
       companionPreferencesChanged: preferencesChanged.subscribe,
+      companionPowerPaused: powerPausedTopic.subscribe,
     },
   };
 
   return {
     bridge,
     emitPointerChanged,
-    emitDisplayChanged(workArea) {
-      displayChanged.emit({ workArea: { ...workArea } });
+    emitDisplayChanged(workArea, nextDisplays) {
+      currentWorkArea = { ...workArea };
+      if (nextDisplays !== undefined) {
+        displays = nextDisplays;
+      }
+      displayChanged.emit({ workArea: { ...workArea }, displays });
+      notifySnapshot();
+    },
+    emitPowerPaused(paused) {
+      powerPaused = paused;
+      powerPausedTopic.emit({ paused });
+      notifySnapshot();
     },
     emitThemeChanged(theme) {
       themeChanged.emit({ theme });
@@ -328,9 +363,12 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
       commodoreGifts = {};
       actorPositions = {};
       preferences = { ...DEFAULT_COMPANION_BEHAVIOR_PREFERENCES };
+      displays = options.displays ?? DEFAULT_HARNESS_DISPLAYS;
+      powerPaused = false;
       attentionQueueOpenCount = 0;
       commodoreGiftsChanged.emit({ commodoreGifts: {} });
       preferencesChanged.emit({ preferences });
+      powerPausedTopic.emit({ paused: false });
       notifySnapshot();
     },
   };

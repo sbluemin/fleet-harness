@@ -3754,6 +3754,19 @@ describe("Objectives contract", () => {
     expect(store.find(objective.id)!.consultations.find((entry) => entry.id === failingId)?.delivery).toBe("uncertain");
     await launch.deliverConsultations(objective.id);
     expect(sent.filter((entry) => entry.text.includes(failingId)).length).toBe(0);
+
+    // HTTP consult/answer route persists human reply, survives restart, delivers notice, and rejects duplicates/unknown ids.
+    hostFault.sendError = null;
+    activity.set(objective.id, "idle");
+    const httpAsked = await call("consult_ask", { question: "Answer from HTTP route?" }, objective.id);
+    const httpConsultId = httpAsked.structuredContent.consultId as string;
+    const httpAnswered = await h.route("consult/answer", { objectiveId: objective.id, consultId: httpConsultId, answer: "Confirmed by human." });
+    expect(httpAnswered.status).toBe(200);
+    expect(store.find(objective.id)!.consultations.find((entry) => entry.id === httpConsultId)?.reply).toMatchObject({ kind: "advice", text: "Confirmed by human.", by: "human" });
+    expect(store.find(objective.id)!.consultations.find((entry) => entry.id === httpConsultId)?.delivery).toBe("submitted");
+    expect(h.restart().store.find(objective.id)!.consultations.find((entry) => entry.id === httpConsultId)?.reply).toMatchObject({ kind: "advice", text: "Confirmed by human.", by: "human" });
+    expect((await h.route("consult/answer", { objectiveId: objective.id, consultId: httpConsultId, answer: "Duplicate." })).status).toBe(409);
+    expect((await h.route("consult/answer", { objectiveId: objective.id, consultId: "missing-consult", answer: "Missing." })).status).toBe(404);
   });
 
   it("retries a consultation notice from the live-outcome sweep after a certain busy race", async () => {

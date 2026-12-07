@@ -32,7 +32,15 @@ import type { CompanionHostTransport } from "@fleet-console/screen/companion";
 
 import type { HarnessRoster } from "./roster";
 
-export type HarnessCommodoreStateKind = "idle" | "working" | "question" | "approval" | "both" | "tool-approval" | "error";
+export type HarnessCommodoreStateKind =
+  | "idle"
+  | "working"
+  | "working-edit"
+  | "question"
+  | "approval"
+  | "both"
+  | "tool-approval"
+  | "error";
 
 export interface HarnessTransportController {
   readonly transport: CompanionHostTransport;
@@ -59,6 +67,13 @@ function jsonResponse(payload: unknown, status = 200): Response {
 
 function buildRunStatus(kind: HarnessCommodoreStateKind): CommodoreRunStatus {
   if (kind === "working") {
+    // V2 안 A: step을 비워 폴백 포즈 리듬(work-think/read/edit) 순환을 검증할 수 있게 한다.
+    return {
+      phase: "turn",
+      totals: EMPTY_RUN_TOTALS,
+    };
+  }
+  if (kind === "working-edit") {
     return {
       phase: "turn",
       step: "edit",

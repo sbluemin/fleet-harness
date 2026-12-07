@@ -153,6 +153,7 @@ export interface ConnectionRegistryOptions {
   readonly pins?: RemoteCertificatePins;
   readonly fileSystem?: ConnectionRegistryFileSystem;
   readonly now?: () => number;
+  readonly initialLocale?: string;
   readonly randomId?: () => string;
   readonly log?: (message: string) => void;
 }
@@ -223,6 +224,8 @@ export interface ConnectionRegistry {
 
   /** 집 서버 등록/갱신(재기동·포트 변경 시에도 `id: "home"` 유지). */
   registerHome(input: RegisterHomeInput): RegisteredConnection;
+  /** 앱 표시 로케일 변경 시 기본 집 서버 라벨("This computer" / "이 컴퓨터")을 동기화한다. */
+  setLocale(locale: string): void;
   /** 관리 WSL 서버 동기화(등록 유지, 중지 시 origin=null). */
   syncManagedTargets(targets: readonly RegisterManagedTargetInput[]): void;
   /** 기존 `known-hosts.json` 또는 집 `/api/v1/remote-hosts` 목록을 비파괴적으로 반영한다. */
@@ -364,6 +367,16 @@ interface InternalEntry {
 function sanitizeLabel(raw: string, fallback: string): string {
   const cleaned = raw.replace(CONTROL_CHAR_RE, "").replace(/\s+/gu, " ").trim().slice(0, MAX_CONNECTION_LABEL_LENGTH);
   return cleaned.length > 0 ? cleaned : fallback;
+}
+
+export function resolveDefaultHomeConnectionLabel(locale?: string | null): string {
+  return typeof locale === "string" && locale.trim().toLowerCase().startsWith("ko")
+    ? "이 컴퓨터"
+    : "This computer";
+}
+
+function isDefaultHomeConnectionLabel(label: string): boolean {
+  return label === "This computer" || label === "이 컴퓨터" || label === "Home";
 }
 
 function parseOriginHostPort(origin: string): { readonly hostname: string; readonly port: number } | null {
@@ -512,6 +525,7 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
   const fileSystem = options.fileSystem ?? fs;
   const now = options.now ?? (() => Date.now());
   const randomId = options.randomId ?? (() => crypto.randomUUID());
+  let currentLocale = options.initialLocale ?? "en";
 
   const entries = new Map<string, InternalEntry>();
   const idByOrigin = new Map<string, string>();
@@ -1031,7 +1045,9 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
       if (!parsed) throw new Error("connection_registry_invalid_home_origin");
 
       const existing = entries.get(HOME_CONNECTION_ID);
-      const label = sanitizeLabel(input.label ?? existing?.label ?? "This computer", "This computer");
+      const defaultLabel = resolveDefaultHomeConnectionLabel(currentLocale);
+      const existingLabel = existing && !isDefaultHomeConnectionLabel(existing.label) ? existing.label : undefined;
+      const label = sanitizeLabel(input.label ?? existingLabel ?? defaultLabel, defaultLabel);
       const entry: InternalEntry = existing ?? {
         id: HOME_CONNECTION_ID,
         kind: "home",
@@ -1060,6 +1076,17 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
       if (preferredConnectionId === null) preferredConnectionId = HOME_CONNECTION_ID;
       notifyIfChanged();
       return toRegistered(entry);
+    },
+
+    setLocale(nextLocale: string): void {
+      if (typeof nextLocale !== "string" || nextLocale.trim().length === 0) return;
+      currentLocale = nextLocale;
+      const home = entries.get(HOME_CONNECTION_ID);
+      if (!home || !isDefaultHomeConnectionLabel(home.label)) return;
+      const nextLabel = resolveDefaultHomeConnectionLabel(currentLocale);
+      if (home.label === nextLabel) return;
+      home.label = nextLabel;
+      notifyIfChanged();
     },
 
     syncManagedTargets(targets: readonly RegisterManagedTargetInput[]): void {

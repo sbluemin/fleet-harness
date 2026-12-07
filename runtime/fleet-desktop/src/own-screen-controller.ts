@@ -34,7 +34,7 @@ import type { ChromeBridgeWireHandlerMap } from "./browser-chrome-bridge/types.j
 import type { CompanionController } from "./companion-controller.js";
 import type { RemoteStreamPublisher } from "./remote-stream-publisher.js";
 import type { ConnectionJoinExecutor } from "./connection-join.js";
-import type { ConnectionProjection, ConnectionRegistry } from "./connection-registry.js";
+import { HOME_CONNECTION_ID, type ConnectionProjection, type ConnectionRegistry } from "./connection-registry.js";
 import type { ConnectionRelay } from "./connection-relay.js";
 import type { ConnectionSocketRelay } from "./connection-socket-relay.js";
 import type { DesktopState } from "./desktop-state.js";
@@ -44,8 +44,6 @@ import { pickDetachedThemeStorageEntries, type PageSlotController } from "./page
 import { bindChromeBridgeHandlersToDispatcher, type ScreenBridge } from "./screen-bridge.js";
 import type { ShellUpdateSnapshot } from "./shell-update.js";
 import { CANVAS_FAR_BACKGROUND_COLOR, CONVERSATION_TOP_ROW, INITIAL_WINDOWS_TITLE_BAR_OVERLAY } from "./window-policy.js";
-
-import { isWslConnectionKey } from "./wsl-console-manager.js";
 
 export function toCompanionConnections(
   registry: ConnectionRegistry,
@@ -61,7 +59,7 @@ export function toCompanionConnections(
     const kind =
       entry.kind === "home"
         ? "home"
-        : (reg.managedKey !== null && isWslConnectionKey(reg.managedKey))
+        : (details?.path === "wsl" || (reg.managedKey !== null && reg.managedKey !== HOME_CONNECTION_ID))
           ? "wsl"
           : "remote";
     result.push({
@@ -263,6 +261,7 @@ export type OwnScreenCompanionPort = Pick<
   | "resetPositions"
   | "setPreferences"
   | "openAttentionQueue"
+  | "selectDisplay"
   | "setPointerPassthrough"
   | "selectCommodore"
   | "saveActorPosition"
@@ -887,6 +886,11 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
 
     "companion.openAttentionQueue": () => {
       if (deps.companion) return deps.companion.openAttentionQueue();
+      return { ok: true as const };
+    },
+
+    "companion.selectDisplay": ({ displayId }) => {
+      if (deps.companion) return deps.companion.selectDisplay(displayId);
       return { ok: true as const };
     },
 
