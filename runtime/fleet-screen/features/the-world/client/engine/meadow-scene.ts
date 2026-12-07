@@ -43,6 +43,7 @@ import {
   computeVillageWindmillPos,
   type WorldDistrictSpec,
   computeVillageTrophyStatueCandidates,
+  isVillageTrophyStatueSpotClear,
   type WorldGraphicsQuality,
   type WorldVillageBiome,
   type WorldVillageSpec,
@@ -61,6 +62,7 @@ import { PLAZA_LAYOUT } from "./plaza-layout.js";
 import type { WindowGroundGlowAnchor } from "./sky-and-lighting.js";
 import { applyPainterlyClothShader, createFlagClothGeometry } from "./world-prop-geometry.js";
 import { createProceduralLanternArch, type ProceduralLanternArchHandle } from "./lantern-arch-prop.js";
+import { createTrophyMonumentOrnament, type TrophyMonumentOrnamentHandle } from "./trophy-monument-ornament.js";
 import {
   createInstancedBucketBuilder,
   disposeObjectTree,
@@ -3426,6 +3428,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     readonly streetlampAnchors: readonly Vector3[];
     readonly ownedMaterials: MeshStandardMaterial[];
     readonly lanternArch: ProceduralLanternArchHandle | null;
+    readonly statueOrnament: TrophyMonumentOrnamentHandle | null;
     readonly statuePos: { readonly x: number; readonly y: number; readonly z: number } | null;
     state: "entering" | "steady";
     animT: number;
@@ -8137,13 +8140,15 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   function computeVillageTrophySig(v: WorldVillageSpec): string {
     const theme = resolveEffectiveVillageTheme(v);
     const trophyCount = Math.min(5, Math.max(0, v.completedObjectiveCount));
+    const prCount = Math.max(0, v.deliverablePrCount ?? 0);
+    const evidenceCount = Math.max(0, v.deliverableEvidenceCount ?? 0);
     const hasTrophyHallContent =
       v.completedObjectiveCount > 0
       || (v.openFollowupCount ?? 0) > 0
-      || (v.deliverablePrCount ?? 0) > 0
-      || (v.deliverableEvidenceCount ?? 0) > 0;
+      || prCount > 0
+      || evidenceCount > 0;
     const dSig = v.districts.map((d) => `${d.x}:${d.z}:${d.radius}`).join(",");
-    return `${v.id}:${v.x}:${v.z}:${v.radius}:${v.gateAngle}:${v.tone}:${theme}:${v.overallTier}:${trophyCount}:${hasTrophyHallContent ? 1 : 0}[${dSig}]`;
+    return `${v.id}:${v.x}:${v.z}:${v.radius}:${v.gateAngle}:${v.tone}:${theme}:${v.overallTier}:${trophyCount}:${prCount}:${evidenceCount}:${hasTrophyHallContent ? 1 : 0}[${dSig}]`;
   }
 
   function buildVillageTrophyEntry(v: WorldVillageSpec, animateEntrance: boolean): VillageTrophyEntry | null {
@@ -8241,16 +8246,41 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     }
 
     let statuePos: { readonly x: number; readonly y: number; readonly z: number } | null = null;
+    let statueOrnament: TrophyMonumentOrnamentHandle | null = null;
     if (hasStatue) {
       const statueCandidates = computeVillageTrophyStatueCandidates(v);
+      let chosenStatue: readonly [number, number, number] | null = null;
       for (const [sx, sz] of statueCandidates) {
         const sy = getTerrainBaseHeight(sx, sz);
-        if (sy < 0.05) continue;
-        const hitsDistrict = v.districts.some((d) => Math.hypot(sx - d.x, sz - d.z) < d.radius * 0.75 + 1.05);
-        if (hitsDistrict) continue;
+        if (sy < 0.05 || isInBrookChannel(sx, sz, 1.0)) continue;
+        if (!isVillageTrophyStatueSpotClear(v, sx, sz)) continue;
+        chosenStatue = [sx, sy, sz];
+        break;
+      }
+      if (!chosenStatue) {
+        for (const [sx, sz] of statueCandidates) {
+          const sy = getTerrainBaseHeight(sx, sz);
+          if (sy < 0.05 || isInBrookChannel(sx, sz, 0.8)) continue;
+          const hitsDistrict = v.districts.some((d) => Math.hypot(sx - d.x, sz - d.z) < d.radius * 0.85 + 1.05);
+          if (hitsDistrict) continue;
+          chosenStatue = [sx, sy, sz];
+          break;
+        }
+      }
+      if (chosenStatue) {
+        const [sx, sy, sz] = chosenStatue;
+        // 정면 명판이 마을 진입 통로를 자연스럽게 바라보도록 좌·우측 배치에 맞춰 진입로 쪽으로 미세 정렬(~8°)
+        const latProj = (sx - v.x) * perpX + (sz - v.z) * perpZ;
+        const inwardSign = latProj < -0.25 ? 1 : latProj > 0.25 ? -1 : 0;
+        const faceCos = Math.cos(0.14);
+        const faceSin = Math.sin(0.14) * inwardSign;
+        const statueYaw = Math.atan2(
+          gateCos * faceCos + perpX * faceSin,
+          gateSin * faceCos + perpZ * faceSin,
+        );
         const statueGroup = new Group();
         statueGroup.position.set(sx, sy, sz);
-        statueGroup.rotation.y = gateFaceYaw;
+        statueGroup.rotation.y = statueYaw;
         assetRegistry.mountSlot({
           slot: "trophy-statue",
           container: statueGroup,
@@ -8259,13 +8289,22 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           receiveShadow: true,
           mountFallback: () => {},
         });
+        const ornament = createTrophyMonumentOrnament({
+          completedCount: v.completedObjectiveCount,
+          prCount: v.deliverablePrCount ?? 0,
+          evidenceCount: v.deliverableEvidenceCount ?? 0,
+          overallTier: v.overallTier,
+          toneHex,
+        });
+        ornament.update(0, meadowNightUniform.value, snowStrength);
+        statueGroup.add(ornament.root);
+        statueOrnament = ornament;
         innerGroup.add(statueGroup);
         addContactShadow(b, sx, sz, 0.96, 0.96);
-        localClearZones.push({ x: sx, z: sz, r: 1.25 });
+        localClearZones.push({ x: sx, z: sz, r: 1.35 });
         localColliders.push({ x: sx, z: sz, r: 0.72 });
         localOccluders.push({ x: sx, z: sz, radius: 0.72, height: 2.45, minY: 0, kind: "prop" });
         statuePos = { x: sx, y: sy, z: sz };
-        break;
       }
     }
 
@@ -8299,6 +8338,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       streetlampAnchors: localLampAnchors,
       ownedMaterials,
       lanternArch: lanternArchHandle,
+      statueOrnament,
       statuePos,
       state: useAnim ? "entering" : "steady",
       animT: useAnim ? 0 : 1,
@@ -8307,6 +8347,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
   function disposeVillageTrophyEntry(entry: VillageTrophyEntry): void {
     entry.lanternArch?.dispose();
+    entry.statueOrnament?.dispose();
     dynamicTrophyGroup.remove(entry.group);
     disposeObjectTree(entry.group);
     if (entry.occluderProxy) {
@@ -11853,6 +11894,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       assetRegistry.setSnowFactor(snowStrength);
       for (const entry of villageTrophyEntries.values()) {
         entry.lanternArch?.update(elapsed, nightFactor, snowStrength, rainStrength, currentWeather);
+        entry.statueOrnament?.update(elapsed, nightFactor, snowStrength);
       }
 
       // 구역 호버 부드러운 페이드 인/아웃 링 & 은은한 수직 아우라 + 선택 링 셰이더 갱신 (0-GC)

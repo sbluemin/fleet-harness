@@ -357,6 +357,8 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   } | null = null;
   let sittingAtCampfire = false;
   let jumpedFromGround = false;
+  // 최초 스폰·리셋 직후 첫 프레임에서 cameraTarget을 보간 지연·이상치 없이 즉시 스냅한다.
+  let snapCameraTargetOnNextFrame = true;
 
   const CAMPFIRE_BENCH_X = WORLD_CAMPFIRE_BENCH_POS.x;
   const CAMPFIRE_BENCH_Z = WORLD_CAMPFIRE_BENCH_POS.z;
@@ -656,7 +658,8 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     }
 
     const safe = resolveMovement(fromX, fromZ, desiredX, desiredZ, 0.55);
-    const endGy = Math.max(0.05, getGroundHeight(safe.x, safe.z));
+    const rawEndGy = getGroundHeight(safe.x, safe.z);
+    const endGy = Number.isFinite(rawEndGy) ? Math.max(0.05, rawEndGy) : 0.44;
 
     let faceYaw: number;
     if (lookX !== undefined && lookZ !== undefined && Math.hypot(lookX - safe.x, lookZ - safe.z) > 0.35) {
@@ -942,6 +945,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         snapSpringArmOnNextFrame = true;
         if (snapCam) {
           cameraTarget.set(landing.x, Math.max(-0.05, landing.endGy) + 1.12, landing.z);
+          snapCameraTargetOnNextFrame = true;
           camYaw = warpCamYaw;
           camPitch = warpPitch;
           targetCamDist = warpDist;
@@ -1344,13 +1348,21 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         targetCamDist = Math.max(4.2, Math.min(52.0, targetCamDist * Math.exp(clamped * 0.0012)));
       }
     },
-    update(opts) {
+    update(rawOpts) {
+      // rAF 타임스탬프가 동기 startLoop(performance.now)보다 앞설 때 음수 dt가 들어와
+      // 지수 보간(1 - exp(-dt * k))이 음수로 폭주하는 현상을 원천 차단한다.
+      const safeDt = Number.isFinite(rawOpts.dt) ? Math.max(0, Math.min(0.1, rawOpts.dt)) : 0;
+      const opts = safeDt === rawOpts.dt ? rawOpts : { ...rawOpts, dt: safeDt };
       if (opts.lifecycle !== prevLifecycle) {
         if (opts.lifecycle === "diving" || opts.lifecycle === "escaping") {
           cineProgress = 0;
         }
+        if (opts.lifecycle === "closed") {
+          snapCameraTargetOnNextFrame = true;
+        }
         if (prevLifecycle === "diving" && opts.lifecycle === "open") {
           snapSpringArmOnNextFrame = true;
+          snapCameraTargetOnNextFrame = true;
           if (autoWarpCam && !autoWarpCam.exactWarp) {
             autoWarpCam.clearChecked = false;
           }
@@ -1370,9 +1382,9 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       lastInputLocked = opts.inputLocked;
 
       if (opts.lifecycle === "diving") {
-        cineProgress = Math.min(1, cineProgress + opts.dt / 1.1);
+        cineProgress = Math.max(0, Math.min(1, cineProgress + opts.dt / 1.1));
       } else if (opts.lifecycle === "escaping") {
-        cineProgress = Math.min(1, cineProgress + opts.dt / 0.8);
+        cineProgress = Math.max(0, Math.min(1, cineProgress + opts.dt / 0.8));
       }
 
       if (pendingChargeCue) {
@@ -3130,17 +3142,47 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         desiredTargetZ = player.z + (opts.focusActorPos.z - player.z) * 0.42;
       }
       const inFocusFraming = drawerFraming || customizerFraming || pondFraming;
-      const targetLerp = reduceMotion
-        ? 1
-        : 1 - Math.exp(-opts.dt * (takeoffCharging ? 15.0 : takeoffAscending ? 16.0 : player.diving ? 10.5 : aceChaseFraming ? 12.5 : cinemaFraming ? 2.2 : overviewMode ? 5.8 : sittingAtCampfire ? 4.5 : inFocusFraming ? 7.2 : 8.5));
-      cameraTarget.x += (desiredTargetX - cameraTarget.x) * targetLerp;
-      // 이륙 상승 구간에는 타깃 Y를 1:1 직접 동기화해 빙글빙글 오르는 제독이 절대 화면 아래로 밀리지 않도록 보장
-      if (takeoffAscending) {
-        cameraTarget.y = desiredTargetY;
+      const finiteGy = Number.isFinite(gy) ? gy : 0.44;
+      const minValidTargetY = Math.max(-2.0, finiteGy - 1.5);
+      const maxValidTargetY = Math.max(finiteGy + 64.0, 72.0);
+      const safeDesiredX = Number.isFinite(desiredTargetX) ? desiredTargetX : player.x;
+      const safeDesiredY = Number.isFinite(desiredTargetY)
+        ? Math.max(minValidTargetY, Math.min(maxValidTargetY, desiredTargetY))
+        : finiteGy + 1.12;
+      const safeDesiredZ = Number.isFinite(desiredTargetZ) ? desiredTargetZ : player.z;
+      const targetOutOfRange =
+        !Number.isFinite(cameraTarget.x)
+        || !Number.isFinite(cameraTarget.y)
+        || !Number.isFinite(cameraTarget.z)
+        || cameraTarget.y < minValidTargetY
+        || cameraTarget.y > maxValidTargetY;
+      if (snapCameraTargetOnNextFrame || targetOutOfRange) {
+        cameraTarget.set(safeDesiredX, safeDesiredY, safeDesiredZ);
+        if (opts.lifecycle === "open") {
+          snapCameraTargetOnNextFrame = false;
+        }
       } else {
-        cameraTarget.y += (desiredTargetY - cameraTarget.y) * targetLerp;
+        const targetLerp = reduceMotion
+          ? 1
+          : Math.max(
+              0,
+              Math.min(
+                1,
+                1 - Math.exp(-opts.dt * (takeoffCharging ? 15.0 : takeoffAscending ? 16.0 : player.diving ? 10.5 : aceChaseFraming ? 12.5 : cinemaFraming ? 2.2 : overviewMode ? 5.8 : sittingAtCampfire ? 4.5 : inFocusFraming ? 7.2 : 8.5)),
+              ),
+            );
+        cameraTarget.x += (safeDesiredX - cameraTarget.x) * targetLerp;
+        // 이륙 상승 구간에는 타깃 Y를 1:1 직접 동기화해 빙글빙글 오르는 제독이 절대 화면 아래로 밀리지 않도록 보장
+        if (takeoffAscending) {
+          cameraTarget.y = safeDesiredY;
+        } else {
+          cameraTarget.y = Math.max(
+            minValidTargetY,
+            Math.min(maxValidTargetY, cameraTarget.y + (safeDesiredY - cameraTarget.y) * targetLerp),
+          );
+        }
+        cameraTarget.z += (safeDesiredZ - cameraTarget.z) * targetLerp;
       }
-      cameraTarget.z += (desiredTargetZ - cameraTarget.z) * targetLerp;
 
       // 줌 거리 및 추적↔조망↔2단계 이륙↔에이스 추격↔하늘 비행↔유성 급강하↔구역 포커스↔RPG/드로어/드레스업/시네마/연못↔불멍 전환 보간
       const zoomLerp = reduceMotion ? 1 : 1 - Math.exp(-opts.dt * 10.0);

@@ -2362,7 +2362,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     }
     lastRenderNow = now;
 
-    const dt = Math.min(0.05, (now - prevNow) * 0.001);
+    const rawDeltaMs = now - prevNow;
+    const dt = Number.isFinite(rawDeltaMs) ? Math.max(0, Math.min(0.05, rawDeltaMs * 0.001)) : 0;
     prevNow = now;
     elapsed += dt;
 

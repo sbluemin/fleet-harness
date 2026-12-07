@@ -673,6 +673,37 @@ export function computeVillageWindmillPos(
 /** 마을 3D 전과 기념비(`trophy-statue.glb`) 근접 상호작용 반경 및 후보 좌표 계산 단일 소스. */
 export const WORLD_TROPHY_STATUE_INTERACT_RADIUS = 3.25;
 
+/**
+ * 3D 전과 기념비 좌표가 모든 구역 건물 본체 및 정면 접근/카메라 시야 여유를 확보하는지 검증한다.
+ * T5(7+ 구역) 고밀도 마을에서도 온실·이웃 건물 뒤에 가리거나 근접 시 스프링-암이 벽에 밀리지 않도록 보장한다.
+ */
+export function isVillageTrophyStatueSpotClear(
+  village: Pick<WorldVillageSpec, "x" | "z" | "radius" | "gateAngle" | "districts">,
+  sx: number,
+  sz: number,
+): boolean {
+  const gateCos = Math.cos(village.gateAngle);
+  const gateSin = Math.sin(village.gateAngle);
+  const frontNearX = sx + gateCos * 1.65;
+  const frontNearZ = sz + gateSin * 1.65;
+  const frontCamX = sx + gateCos * 2.95;
+  const frontCamZ = sz + gateSin * 2.95;
+
+  for (let i = 0; i < village.districts.length; i += 1) {
+    const d = village.districts[i]!;
+    if (Math.hypot(sx - d.x, sz - d.z) < d.radius + 1.25) {
+      return false;
+    }
+    if (Math.hypot(frontNearX - d.x, frontNearZ - d.z) < d.radius + 0.95) {
+      return false;
+    }
+    if (Math.hypot(frontCamX - d.x, frontCamZ - d.z) < d.radius + 0.90) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function computeVillageTrophyStatueCandidates(
   village: Pick<WorldVillageSpec, "x" | "z" | "radius" | "gateAngle">,
 ): readonly (readonly [number, number])[] {
@@ -681,12 +712,46 @@ export function computeVillageTrophyStatueCandidates(
   const gateDist = village.radius - 0.25;
   const perpX = -gateSin;
   const perpZ = gateCos;
-  const gateHalfW = 1.95;
+
+  const toWorld = (fwd: number, lat: number): readonly [number, number] => [
+    village.x + gateCos * fwd + perpX * lat,
+    village.z + gateSin * fwd + perpZ * lat,
+  ];
+
+  // T5 포함 대형 2중 링 마을(radius >= 11m): 내부 건물 링(3.56m)과 정문(12.95m) 사이의 탁 트인 정면 진입 광장 좌·우측
+  if (village.radius >= 11.0) {
+    return [
+      toWorld(gateDist * 0.57, -2.65),
+      toWorld(gateDist * 0.57, 2.65),
+      toWorld(gateDist * 0.70, -2.55),
+      toWorld(gateDist * 0.70, 2.55),
+      toWorld(gateDist * 0.48, -2.25),
+      toWorld(gateDist * 0.48, 2.25),
+    ];
+  }
+
+  // 중형 단일 링 마을(2~6구역, radius 8~10.9m): 건물 링과 석문 기둥(gateDist, ±1.95m) 모두와 충분한 여유를 둔 개방 정면 광장
+  if (village.radius >= 8.0) {
+    const fwdPrimary = gateDist * 0.55;
+    const fwdAlt = gateDist * 0.48;
+    return [
+      toWorld(fwdPrimary, -1.18),
+      toWorld(fwdPrimary, 1.18),
+      toWorld(fwdAlt, -1.35),
+      toWorld(fwdAlt, 1.35),
+      toWorld(gateDist * 0.64, -1.75),
+      toWorld(gateDist * 0.64, 1.75),
+    ];
+  }
+
+  // 소형 개척지 마을(0~1구역, radius < 8m): 뒤쪽 단일 건물·중앙 메달리온·화단을 피한 개방 측후방·전방 광장
   return [
-    [village.x - perpX * 2.35 - gateCos * 0.85, village.z - perpZ * 2.35 - gateSin * 0.85],
-    [village.x + perpX * 2.35 - gateCos * 0.85, village.z + perpZ * 2.35 - gateSin * 0.85],
-    [village.x - gateCos * 2.45, village.z - gateSin * 2.45],
-    [village.x + perpX * (gateHalfW + 1.65) + gateCos * (gateDist * 0.72), village.z + perpZ * (gateHalfW + 1.65) + gateSin * (gateDist * 0.72)],
+    toWorld(-1.50, -3.90),
+    toWorld(-1.50, 3.90),
+    toWorld(gateDist * 0.56, -1.75),
+    toWorld(gateDist * 0.56, 1.75),
+    toWorld(-0.85, -2.55),
+    toWorld(-0.85, 2.55),
   ];
 }
 
@@ -695,8 +760,13 @@ export function computeVillageTrophyStatuePos(
 ): { readonly x: number; readonly z: number } {
   const candidates = computeVillageTrophyStatueCandidates(village);
   for (const [sx, sz] of candidates) {
+    if (isVillageTrophyStatueSpotClear(village, sx, sz)) {
+      return { x: sx, z: sz };
+    }
+  }
+  for (const [sx, sz] of candidates) {
     const hitsDistrict = village.districts.some(
-      (d) => Math.hypot(sx - d.x, sz - d.z) < d.radius * 0.75 + 1.05,
+      (d) => Math.hypot(sx - d.x, sz - d.z) < d.radius * 0.85 + 1.05,
     );
     if (!hitsDistrict) {
       return { x: sx, z: sz };
