@@ -36,6 +36,30 @@ Counts override with the flags, except profiles whose row says the counts are fi
 - Composition lives in [`scripts/seed/lib.mjs`](../scripts/seed/lib.mjs) (API calls, ownership order) and [`fixtures.mjs`](../scripts/seed/fixtures.mjs) (profiles). Use a shared profile as the baseline; keep scenario-specific additions in the objective’s fixture, reusing the helpers.
 - **Members.** The `objectives` roster is one default `worker` with no model chosen. An exact roster is not a profile option: on a fresh slot, have the Commodore `add` a new objective as [`ledger.mjs`](../scripts/seed/ledger.mjs) does, then `make.member(found.id, { role, launch: { mode: "model", model } })` for each intended member, with `model` an ID the target build offers (`make.model()`). This is the call pattern, not the `ledger` profile. For a board-only check, stop after the members: no Plan or Commence. Read back with `make.objectives`: `members[].launch` is the saved selection, while `members[].model` and `effort` are the running session's values, absent until it starts.
 
+## Avatar for one synthetic Commodore
+
+From the target checkout root, run this once against a fresh, running [owned Console](setup.md#isolate-the-console) before first navigation, instead of running a seed profile. Set `E2E_DIR` to that run's directory. No agent turn or provider credentials are needed.
+
+```bash
+node --input-type=module - "${E2E_DIR:?set E2E_DIR to the owned run directory}/console" <<'EOF'
+import assert from "node:assert/strict";
+import { assemble, openConsole } from "./.claude/skills/console-e2e/scripts/seed/lib.mjs";
+
+const { api } = openConsole(process.argv[2]);
+const commodoreId = await assemble(api).commodore("Avatar fixture");
+assert.ok(typeof commodoreId === "string" && commodoreId, "Expected a commodoreId");
+const key = `theater:commodore:${commodoreId}`;
+const look = { base: 2, tone: "teal" };
+await api("PUT", "/api/v1/avatars", { mode: "set", key, ...look });
+const { avatars } = await api("GET", "/api/v1/avatars");
+const avatar = avatars[key];
+assert.deepEqual({ base: avatar?.base, tone: avatar?.tone }, look);
+console.log(JSON.stringify({ commodoreId, key, avatar }));
+EOF
+```
+
+`assemble(api).commodore(alias)` returns the create response's `commodoreId` string, not the response object. Use that ID, not the alias or a Theater ID. `mode: "set"` changes only the selected avatar; verify the saved `base` and `tone` at `avatars[key]` in the separate `GET`, not just a successful write.
+
 ## Multiple synthetic Commodores
 
 Use a fresh isolated slot and empty throwaway folders outside every repository (`--root`). Use one seed invocation per slot; do not send other turns to those Commodores while it runs. For objective data, use `--profile objectives --commodores N` with at least one Theater per Commodore. The seed creates each folder grant and registers it on the intended owner's Theater list before preparing that owner. It never grants Claude folder trust.
