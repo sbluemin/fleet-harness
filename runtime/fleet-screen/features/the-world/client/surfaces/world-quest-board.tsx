@@ -4,6 +4,7 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import type {
   WorldActorSpec,
+  WorldCampaignDraftSeed,
   WorldDistrictSpec,
   WorldQuestApprovalSummary,
   WorldQuestBoardData,
@@ -19,6 +20,7 @@ import { getWorldT } from "../i18n/index.js";
 import { resolveApprovalCommodoreId } from "../standup/standup-status-adapter.js";
 import { exitTheWorld } from "../world-store.js";
 import { useApprovalClock, WorldApprovalItem } from "./world-approval-card.js";
+import { WorldCampaignBoard } from "./world-campaign-board.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
 import { WorldRoutineHubContent } from "./world-routine-board.js";
 import { WorldTrophyHall } from "./world-trophy-hall.js";
@@ -57,6 +59,13 @@ export interface WorldQuestBoardModalProps {
   readonly initialTab?: WorldQuestBoardTab | null | undefined;
   readonly initialCommodoreId?: string | null | undefined;
   readonly initialSection?: WorldTrophyHallSection | null | undefined;
+  readonly initialCampaignId?: string | null | undefined;
+  readonly starlightArcsEnabled?: boolean | undefined;
+  readonly onToggleStarlightArcs?: (() => void) | undefined;
+  readonly onOpenCampaignComposer?: ((options?: {
+    readonly seed?: WorldCampaignDraftSeed | null;
+    readonly draftId?: string | null;
+  }) => void) | undefined;
 }
 
 /**
@@ -99,6 +108,10 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
   initialTab,
   initialCommodoreId,
   initialSection,
+  initialCampaignId,
+  starlightArcsEnabled = true,
+  onToggleStarlightArcs,
+  onOpenCampaignComposer,
 }: WorldQuestBoardModalProps) {
   const t = getWorldT(deps.commodore.language());
   const readCmdCounts = deps.useWorldCommandBoardCounts ?? useFallbackCommandBoardCounts;
@@ -136,11 +149,17 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
   const [tab, setTab] = useState<QuestBoardTab>(
     () => initialTab ?? (data.totalUrgentCount > 0 ? "urgent" : "active"),
   );
+  const [activeTrophyCampaignId, setActiveTrophyCampaignId] = useState<string | null>(
+    () => initialCampaignId ?? null,
+  );
   useEffect(() => {
     if (initialTab) {
       setTab(initialTab);
     }
-  }, [initialTab, initialCommodoreId, initialSection]);
+  }, [initialTab, initialCommodoreId, initialSection, initialCampaignId]);
+  useEffect(() => {
+    setActiveTrophyCampaignId(initialCampaignId ?? null);
+  }, [initialCampaignId]);
   const [urgentTypeFilter, setUrgentTypeFilter] = useState<UrgentFilterType>("all");
   const [urgentCommodoreId, setUrgentCommodoreId] = useState<string | null>(null);
   const hasExpiringApproval = tab === "urgent" && data.pendingApprovals.some((item) => item.expiresAt !== undefined);
@@ -864,71 +883,89 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
               </>
             )
           ) : tab === "active" ? (
-            totalOpenOpsCount === 0 ? (
-              <div className="the-world-qb-empty">
-                <WorldIcon name="questMap" size={24} tone="cerulean" />
-                <span>{t("theWorld.questBoard.activeEmpty")}</span>
-                {(onOpenGazette || onOpenWarRoom) ? (
-                  <div className="the-world-empty-actions">
-                    {onOpenWarRoom ? (
-                      <button
-                        type="button"
-                        className="the-world-btn is-active"
-                        onClick={() => {
-                          playDistrictSelect();
-                          onClose();
-                          onOpenWarRoom();
-                        }}
-                      >
-                        <WorldIcon name="warRoom" size={13} tone="teal" />
-                        <span>{t("theWorld.questBoard.emptyActionWarRoom")}</span>
-                      </button>
-                    ) : null}
-                    {onOpenGazette ? (
-                      <button
-                        type="button"
-                        className="the-world-btn"
-                        onClick={() => {
-                          playDistrictSelect();
-                          onClose();
-                          onOpenGazette();
-                        }}
-                      >
-                        <WorldIcon name="gazette" size={13} tone="amber" />
-                        <span>{t("theWorld.questBoard.openGazetteBtn")}</span>
-                      </button>
-                    ) : null}
-                  </div>
-                ) : null}
-              </div>
-            ) : (
-              <>
-                {runningMissions.length > 0 ? (
-                  <div className="the-world-qb-section">
-                    <h3 className="the-world-qb-section-title">
-                      <WorldIcon name="sparkle" size={13} tone="cerulean" />
-                      <span>{t("theWorld.questBoard.runningHeading")}</span>
-                      <span className="the-world-qb-section-count">{runningMissions.length}</span>
-                    </h3>
-                    <div className="the-world-qb-stack">
-                      {runningMissions.map((m) => renderMissionCard(m, "active"))}
+            <>
+              {onOpenCampaignComposer && onToggleStarlightArcs ? (
+                <WorldCampaignBoard
+                  questData={data}
+                  actors={actors}
+                  deps={deps}
+                  starlightArcsEnabled={starlightArcsEnabled}
+                  onToggleStarlightArcs={onToggleStarlightArcs}
+                  onOpenComposer={onOpenCampaignComposer}
+                  onVisitCommodore={onVisitCommodore}
+                  onInspectObjective={onInspectObjective}
+                  onOpenTrophyRecap={(campaignId) => {
+                    setActiveTrophyCampaignId(campaignId);
+                    setTab("completed");
+                  }}
+                />
+              ) : null}
+              {totalOpenOpsCount === 0 ? (
+                <div className="the-world-qb-empty">
+                  <WorldIcon name="questMap" size={24} tone="cerulean" />
+                  <span>{t("theWorld.questBoard.activeEmpty")}</span>
+                  {(onOpenGazette || onOpenWarRoom) ? (
+                    <div className="the-world-empty-actions">
+                      {onOpenWarRoom ? (
+                        <button
+                          type="button"
+                          className="the-world-btn is-active"
+                          onClick={() => {
+                            playDistrictSelect();
+                            onClose();
+                            onOpenWarRoom();
+                          }}
+                        >
+                          <WorldIcon name="warRoom" size={13} tone="teal" />
+                          <span>{t("theWorld.questBoard.emptyActionWarRoom")}</span>
+                        </button>
+                      ) : null}
+                      {onOpenGazette ? (
+                        <button
+                          type="button"
+                          className="the-world-btn"
+                          onClick={() => {
+                            playDistrictSelect();
+                            onClose();
+                            onOpenGazette();
+                          }}
+                        >
+                          <WorldIcon name="gazette" size={13} tone="amber" />
+                          <span>{t("theWorld.questBoard.openGazetteBtn")}</span>
+                        </button>
+                      ) : null}
                     </div>
-                  </div>
-                ) : null}
-                {dormantMissions.length > 0 ? (
-                  <div className="the-world-qb-section">
-                    <h3 className="the-world-qb-section-title">
-                      <WorldIcon name="questMap" size={13} tone="moss" />
-                      <span>{t("theWorld.questBoard.dormantHeading")}</span>
-                      <span className="the-world-qb-section-count">{dormantMissions.length}</span>
-                    </h3>
-                    <div className="the-world-qb-stack">
-                      {dormantMissions.map((m) => renderMissionCard(m, "dormant"))}
+                  ) : null}
+                </div>
+              ) : (
+                <>
+                  {runningMissions.length > 0 ? (
+                    <div className="the-world-qb-section">
+                      <h3 className="the-world-qb-section-title">
+                        <WorldIcon name="sparkle" size={13} tone="cerulean" />
+                        <span>{t("theWorld.questBoard.runningHeading")}</span>
+                        <span className="the-world-qb-section-count">{runningMissions.length}</span>
+                      </h3>
+                      <div className="the-world-qb-stack">
+                        {runningMissions.map((m) => renderMissionCard(m, "active"))}
+                      </div>
                     </div>
-                  </div>
-                ) : null}
-              </>
-            )
+                  ) : null}
+                  {dormantMissions.length > 0 ? (
+                    <div className="the-world-qb-section">
+                      <h3 className="the-world-qb-section-title">
+                        <WorldIcon name="questMap" size={13} tone="moss" />
+                        <span>{t("theWorld.questBoard.dormantHeading")}</span>
+                        <span className="the-world-qb-section-count">{dormantMissions.length}</span>
+                      </h3>
+                      <div className="the-world-qb-stack">
+                        {dormantMissions.map((m) => renderMissionCard(m, "dormant"))}
+                      </div>
+                    </div>
+                  ) : null}
+                </>
+              )}
+            </>
           ) : tab === "routines" && snapshot ? (
             <WorldRoutineHubContent
               snapshot={snapshot}
@@ -955,6 +992,7 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
               deps={deps}
               initialCommodoreId={initialCommodoreId}
               initialSection={initialSection}
+              initialCampaignId={activeTrophyCampaignId}
               onVisitCommodore={onVisitCommodore}
               onOpenDialogue={onOpenDialogue}
               onInspectObjective={onInspectObjective}

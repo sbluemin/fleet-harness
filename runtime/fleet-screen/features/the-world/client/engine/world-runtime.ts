@@ -59,6 +59,8 @@ import {
   type WorldAdmiralStyle,
   type WorldAdmiralTrail,
   type WorldCameraMode,
+  type WorldCampaignArcInput,
+  type WorldCampaignArcNode,
   type WorldChoreographyCommand,
   type WorldDistrictSpec,
   type WorldGraphicsQuality,
@@ -351,6 +353,10 @@ export interface WorldRuntimeHandle {
   setSharedTheaterArcs(
     arcs: readonly SharedTheaterArcInput[],
     nodes?: readonly SharedTheaterNodeInput[],
+  ): void;
+  setCampaignStarlightArcs(
+    arcs: readonly WorldCampaignArcInput[],
+    nodes?: readonly WorldCampaignArcNode[],
   ): void;
   setMailboxUnread(hasUnread: boolean): void;
   pickMailboxAt(clientX: number, clientY: number): boolean;
@@ -4699,6 +4705,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     },
     setSharedTheaterArcs(arcs, nodes) {
       livingWorkflowFx.setSharedTheaterArcs(arcs, nodes);
+    },
+    setCampaignStarlightArcs(arcs, nodes) {
+      livingWorkflowFx.setCampaignStarlightArcs(arcs, nodes);
     },
     setMailboxUnread(hasUnread) {
       meadow.setMailboxUnread(hasUnread);

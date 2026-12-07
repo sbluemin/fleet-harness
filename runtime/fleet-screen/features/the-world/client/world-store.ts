@@ -19,6 +19,7 @@ import type {
   WorldAdmiralHat,
   WorldAdmiralStyle,
   WorldAdmiralTrail,
+  WorldCampaignDraftSeed,
   WorldCameraMode,
   WorldChoreographyCommand,
   WorldChoreographyKind,
@@ -96,6 +97,7 @@ const AURORA_ENABLED_STORAGE_KEY = "fleet.theWorld.auroraEnabled.v1";
 const AMBIENT_CHAT_COLLAPSED_STORAGE_KEY = "fleet.theWorld.ambientChatCollapsed.v1";
 const MINIMAP_COLLAPSED_STORAGE_KEY = "fleet.theWorld.minimapCollapsed.v1";
 const GRAPHICS_QUALITY_STORAGE_KEY = "fleet.theWorld.graphicsQuality.v1";
+const CAMPAIGN_ARCS_ENABLED_STORAGE_KEY = "fleet.theWorld.campaignArcsEnabled.v1";
 // 서버별 영속 13키 (`server.storage`, `LEGACY_SERVER_STORAGE_KEYS` 집 서버 1회 이관 대상)
 const VILLAGE_BIOMES_STORAGE_KEY = "fleet.theWorld.villageBiomes.v1";
 const VILLAGE_LANDMARKS_STORAGE_KEY = "fleet.theWorld.villageLandmarks.v1";
@@ -126,6 +128,7 @@ interface DeviceWorldPrefs {
   weatherMode: WorldWeatherMode;
   admiralStyle: WorldAdmiralStyle;
   auroraEnabled: boolean;
+  campaignStarlightArcsEnabled: boolean;
   ambientChatCollapsed: boolean;
   minimapCollapsed: boolean;
   graphicsQuality: WorldGraphicsQuality;
@@ -137,6 +140,7 @@ const DEFAULT_DEVICE_PREFS: DeviceWorldPrefs = {
   weatherMode: "snow",
   admiralStyle: { tone: "amber", hat: "admiral", cape: "starlight", trail: "stardust" },
   auroraEnabled: true,
+  campaignStarlightArcsEnabled: true,
   ambientChatCollapsed: false,
   minimapCollapsed: false,
   graphicsQuality: "auto",
@@ -355,6 +359,23 @@ function persistAuroraEnabled(enabled: boolean): void {
   updateDevicePref("auroraEnabled", enabled);
   try {
     readDeviceStorage()?.set(AURORA_ENABLED_STORAGE_KEY, enabled ? "1" : "0");
+  } catch {
+    // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
+  }
+}
+
+function readInitialCampaignStarlightArcsEnabled(store: KeyValueStore | null): boolean {
+  try {
+    return (store?.get(CAMPAIGN_ARCS_ENABLED_STORAGE_KEY) ?? null) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+function persistCampaignStarlightArcsEnabled(enabled: boolean): void {
+  updateDevicePref("campaignStarlightArcsEnabled", enabled);
+  try {
+    readDeviceStorage()?.set(CAMPAIGN_ARCS_ENABLED_STORAGE_KEY, enabled ? "1" : "0");
   } catch {
     // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
   }
@@ -854,6 +875,11 @@ export interface WorldStoreSnapshot {
   readonly questBoardInitialTab: WorldQuestBoardTab | null;
   readonly questBoardInitialCommodoreId: string | null;
   readonly questBoardInitialSection: WorldTrophyHallSection | null;
+  readonly questBoardInitialCampaignId: string | null;
+  readonly campaignComposerOpen: boolean;
+  readonly campaignComposerSeed: WorldCampaignDraftSeed | null;
+  readonly campaignComposerDraftId: string | null;
+  readonly campaignStarlightArcsEnabled: boolean;
   readonly warRoomOpen: boolean;
   readonly admiralCustomizerOpen: boolean;
   readonly admiralCustomizerTab: "self" | "gifts";
@@ -968,6 +994,7 @@ function readDeviceWorldPrefs(store: KeyValueStore | null): DeviceWorldPrefs {
     weatherMode: readInitialWeatherMode(store),
     admiralStyle: readInitialAdmiralStyle(store),
     auroraEnabled: readInitialAuroraEnabled(store),
+    campaignStarlightArcsEnabled: readInitialCampaignStarlightArcsEnabled(store),
     ambientChatCollapsed: readInitialAmbientChatCollapsed(store),
     minimapCollapsed: readInitialMinimapCollapsed(store),
     graphicsQuality: readInitialGraphicsQuality(store),
@@ -1008,6 +1035,11 @@ function createInitialWorldState(server: ServerStore | null, prefs: DeviceWorldP
     questBoardInitialTab: null,
     questBoardInitialCommodoreId: null,
     questBoardInitialSection: null,
+    questBoardInitialCampaignId: null,
+    campaignComposerOpen: false,
+    campaignComposerSeed: null,
+    campaignComposerDraftId: null,
+    campaignStarlightArcsEnabled: prefs.campaignStarlightArcsEnabled,
     warRoomOpen: false,
     admiralCustomizerOpen: false,
     admiralCustomizerTab: "self",
@@ -1107,6 +1139,7 @@ function syncDevicePrefsIntoBucket(bucket: WorldBucket): void {
     && s.weatherMode === prefs.weatherMode
     && s.admiralStyle === prefs.admiralStyle
     && s.auroraEnabled === prefs.auroraEnabled
+    && s.campaignStarlightArcsEnabled === prefs.campaignStarlightArcsEnabled
     && s.ambientChatCollapsed === prefs.ambientChatCollapsed
     && s.minimapCollapsed === prefs.minimapCollapsed
     && s.graphicsQuality === prefs.graphicsQuality
@@ -1120,6 +1153,7 @@ function syncDevicePrefsIntoBucket(bucket: WorldBucket): void {
     weatherMode: prefs.weatherMode,
     admiralStyle: prefs.admiralStyle,
     auroraEnabled: prefs.auroraEnabled,
+    campaignStarlightArcsEnabled: prefs.campaignStarlightArcsEnabled,
     ambientChatCollapsed: prefs.ambientChatCollapsed,
     minimapCollapsed: prefs.minimapCollapsed,
     minimapMode: prefs.minimapCollapsed
@@ -1619,6 +1653,10 @@ export function dismissTopOverlayLayer(): boolean {
     closeAdmiralCustomizer();
     return true;
   }
+  if (storeRef.state.campaignComposerOpen) {
+    closeCampaignComposer();
+    return true;
+  }
   if (storeRef.state.questBoardOpen) {
     closeQuestBoard();
     return true;
@@ -1675,6 +1713,10 @@ export function enterTheWorld(options?: { readonly reducedMotion?: boolean; read
     questBoardInitialTab: null,
     questBoardInitialCommodoreId: null,
     questBoardInitialSection: null,
+    questBoardInitialCampaignId: null,
+    campaignComposerOpen: false,
+    campaignComposerSeed: null,
+    campaignComposerDraftId: null,
     warRoomOpen: false,
     admiralCustomizerOpen: false,
     admiralCustomizerTab: "self",
@@ -1733,6 +1775,13 @@ export function exitTheWorld(options?: { readonly reducedMotion?: boolean; reado
       photoSnapshotPreview: null,
       pendingChatMention: null,
       questBoardOpen: false,
+      questBoardInitialTab: null,
+      questBoardInitialCommodoreId: null,
+      questBoardInitialSection: null,
+      questBoardInitialCampaignId: null,
+      campaignComposerOpen: false,
+      campaignComposerSeed: null,
+      campaignComposerDraftId: null,
       warRoomOpen: false,
       admiralCustomizerOpen: false,
       admiralCustomizerTab: "self",
@@ -1780,6 +1829,10 @@ export function exitTheWorld(options?: { readonly reducedMotion?: boolean; reado
     questBoardInitialTab: null,
     questBoardInitialCommodoreId: null,
     questBoardInitialSection: null,
+    questBoardInitialCampaignId: null,
+    campaignComposerOpen: false,
+    campaignComposerSeed: null,
+    campaignComposerDraftId: null,
     warRoomOpen: false,
     admiralCustomizerOpen: false,
     admiralCustomizerTab: "self",
@@ -2708,17 +2761,21 @@ export interface WorldQuestBoardOpenOptions {
   readonly tab?: WorldQuestBoardTab | null | undefined;
   readonly commodoreId?: string | null | undefined;
   readonly section?: WorldTrophyHallSection | null | undefined;
+  readonly campaignId?: string | null | undefined;
 }
 
 export function openQuestBoard(options?: WorldQuestBoardOpenOptions): void {
   const nextTab = options?.tab ?? null;
   const nextCommodoreId = options?.commodoreId ?? null;
   const nextSection = options?.section ?? null;
+  const nextCampaignId = options?.campaignId ?? null;
   if (
     storeRef.state.questBoardOpen
     && storeRef.state.questBoardInitialTab === nextTab
     && storeRef.state.questBoardInitialCommodoreId === nextCommodoreId
     && storeRef.state.questBoardInitialSection === nextSection
+    && storeRef.state.questBoardInitialCampaignId === nextCampaignId
+    && !storeRef.state.campaignComposerOpen
     && storeRef.state.selectedActorId === null
     && storeRef.state.interactionMode === "closed"
     && storeRef.state.selectedDistrictId === null
@@ -2738,6 +2795,10 @@ export function openQuestBoard(options?: WorldQuestBoardOpenOptions): void {
     questBoardInitialTab: nextTab,
     questBoardInitialCommodoreId: nextCommodoreId,
     questBoardInitialSection: nextSection,
+    questBoardInitialCampaignId: nextCampaignId,
+    campaignComposerOpen: false,
+    campaignComposerSeed: null,
+    campaignComposerDraftId: null,
     selectedActorId: null,
     interactionMode: "closed",
     inspectedObjectiveId: null,
@@ -2764,11 +2825,13 @@ export function openQuestBoard(options?: WorldQuestBoardOpenOptions): void {
 export function openTrophyHall(options?: {
   readonly commodoreId?: string | null | undefined;
   readonly section?: WorldTrophyHallSection | null | undefined;
+  readonly campaignId?: string | null | undefined;
 }): void {
   openQuestBoard({
     tab: "completed",
     commodoreId: options?.commodoreId ?? null,
     section: options?.section ?? null,
+    campaignId: options?.campaignId ?? null,
   });
 }
 
@@ -2780,8 +2843,71 @@ export function closeQuestBoard(): void {
     questBoardInitialTab: null,
     questBoardInitialCommodoreId: null,
     questBoardInitialSection: null,
+    questBoardInitialCampaignId: null,
   };
   emit();
+}
+
+export function openCampaignComposer(options?: {
+  readonly seed?: WorldCampaignDraftSeed | null | undefined;
+  readonly draftId?: string | null | undefined;
+}): void {
+  storeRef.state = {
+    ...storeRef.state,
+    ...CLOSED_HUD_POPOVERS,
+    campaignComposerOpen: true,
+    campaignComposerSeed: options?.seed ?? null,
+    campaignComposerDraftId: options?.draftId ?? null,
+    selectedActorId: null,
+    interactionMode: "closed",
+    inspectedObjectiveId: null,
+    selectedDistrictId: null,
+    districtContextMenu: null,
+    emoteWheelOpen: false,
+    skyQuickMenu: null,
+    questBoardOpen: false,
+    questBoardInitialTab: null,
+    questBoardInitialCommodoreId: null,
+    questBoardInitialSection: null,
+    questBoardInitialCampaignId: null,
+    warRoomOpen: false,
+    admiralCustomizerOpen: false,
+    gazetteOpen: false,
+    stampBookOpen: false,
+    mailboxOpen: false,
+    roundtableOpen: false,
+    ...ROUNDTABLE_MEETING_RESET,
+    ...STANDUP_RESET,
+    ...CINEMA_RESET,
+    chatActive: false,
+    photoMode: false,
+    overviewMode: false,
+  };
+  emit();
+}
+
+export function closeCampaignComposer(): void {
+  if (!storeRef.state.campaignComposerOpen) return;
+  storeRef.state = {
+    ...storeRef.state,
+    campaignComposerOpen: false,
+    campaignComposerSeed: null,
+    campaignComposerDraftId: null,
+  };
+  emit();
+}
+
+export function setCampaignStarlightArcsEnabled(enabled: boolean): void {
+  if (storeRef.state.campaignStarlightArcsEnabled === enabled) return;
+  persistCampaignStarlightArcsEnabled(enabled);
+  storeRef.state = { ...storeRef.state, campaignStarlightArcsEnabled: enabled };
+  emit();
+}
+
+export function toggleCampaignStarlightArcs(): boolean {
+  const next = !storeRef.state.campaignStarlightArcsEnabled;
+  setCampaignStarlightArcsEnabled(next);
+  return next;
 }
 
 export function toggleQuestBoard(): void {

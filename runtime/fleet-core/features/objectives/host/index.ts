@@ -12,6 +12,7 @@ import { createGhPrLookup, createPrStatusService, type PrStatusService } from ".
 import { createObjectiveRoutes } from "./routes.js";
 import { createObjectiveStore } from "./store.js";
 import { ObjectiveStoreError } from "./store.js";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { OBJECTIVE_CHANNEL, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
 import { RESULT_LIMITS } from "@fleet-console/protocol/features/objectives/shared/results";
@@ -137,6 +138,8 @@ export function createObjectivesFeature(deps: ObjectivesFeatureDeps) {
     catch (error) { console.warn(`[objectives] report quiet watch skipped: ${error instanceof Error ? error.message : String(error)}`); }
 
     const routes = createObjectiveRoutes(deps, store, launch, prStatus);
+    // 합동 캠페인 일괄 확정으로 생성한 휴면 목표는 사령관 SDK 자동 턴을 깨우지 않는다(명시적 개시 전 무과금 안전장치).
+    const silentCreationIds = new Set<string>();
 
     // 사령관은 Console feature다. 보드 의미와 도구만 명시 계약으로 건넨다.
     const board: CommodoreBoardAdapter = {
@@ -146,6 +149,7 @@ export function createObjectivesFeature(deps: ObjectivesFeatureDeps) {
         subscribeObjectives: (listener) => deps.events.subscribe(OBJECTIVE_CHANNEL, (payload) => listener(payload as ObjectiveEvent)),
         ...(deps.consoleControl ? { observe: (objectiveId) => launch.observeBoard(objectiveId) } : {}),
         notifyCommanderRest: (objectiveId) => launch.notifyCommanderRest(objectiveId),
+        isSilentCreation: (objectiveId) => silentCreationIds.has(objectiveId),
         resumeFailures: { take: (id) => launch.takeResumeFailures(id), subscribe: (listener) => launch.subscribeResumeFailures(listener) },
       }, commodoreId, sink),
       objective: (commodoreId, id) => {
@@ -216,7 +220,53 @@ export function createObjectivesFeature(deps: ObjectivesFeatureDeps) {
       refusal: "not_member",
       alwaysLoad: true,
     }));
-    return { routes, board, dispose, listAll: store.all, isCommanderSession: (sessionId: string) => store.findMember(sessionId) === null && store.find(sessionId) !== null, forgetOwner: store.forgetOwner };
+    const createDormantObjective = async (input: {
+      readonly commodoreId: string;
+      readonly theaterId: string;
+      readonly title: string;
+      readonly note?: string | undefined;
+      readonly requestSource?: { readonly kind: "direct" } | { readonly kind: "taskforce"; readonly taskforceId: string; readonly seq?: number | undefined } | undefined;
+      readonly language?: "ko" | "en" | undefined;
+    }) => {
+      const objectiveId = randomUUID();
+      if (silentCreationIds.size >= 500) {
+        const oldest = silentCreationIds.values().next().value;
+        if (oldest !== undefined) silentCreationIds.delete(oldest);
+      }
+      silentCreationIds.add(objectiveId);
+      try {
+        const created = await launch.create(
+          {
+            objectiveId,
+            commodoreId: input.commodoreId,
+            theaterId: input.theaterId,
+            theaterIdSpecified: Boolean(input.theaterId),
+            title: input.title,
+            ...(input.note ? { note: input.note } : {}),
+            ...(input.requestSource ? { requestSource: input.requestSource } : {}),
+          },
+          { language: input.language ?? "ko", actor: "human" },
+        );
+        return {
+          id: created.id,
+          commodoreId: created.commodoreId,
+          theaterId: created.theaterId,
+          title: created.title,
+        };
+      } catch (error) {
+        silentCreationIds.delete(objectiveId);
+        throw error;
+      }
+    };
+    return {
+      routes,
+      board,
+      dispose,
+      listAll: store.all,
+      createDormantObjective,
+      isCommanderSession: (sessionId: string) => store.findMember(sessionId) === null && store.find(sessionId) !== null,
+      forgetOwner: store.forgetOwner,
+    };
   } catch (error) {
     dispose();
     throw error;

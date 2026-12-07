@@ -24498,3 +24498,650 @@ html[data-window-drag="true"] .the-world-root :is(
   line-height: 16px;
   text-align: center;
 }
+
+/* ─── 인월드 합동 캠페인 & 플레이북 보드 ─────────────────────────────────── */
+
+.the-world-root .the-world-roundtable-campaign-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--world-read-border);
+  background: color-mix(in oklch, var(--world-read-chip) 70%, transparent);
+  flex-shrink: 0;
+}
+
+.the-world-root .the-world-roundtable-campaign-btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.the-world-root .the-world-wr-campaign-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in oklch, var(--mongle-indigo, #818cf8) 34%, var(--world-read-border));
+  background: color-mix(in oklch, var(--mongle-indigo, #818cf8) 8%, var(--world-read-chip));
+}
+
+.the-world-root .the-world-wr-campaign-strip-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.the-world-root .the-world-wr-campaign-strip-title {
+  font-size: var(--t-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-wr-campaign-strip-meta {
+  font-size: var(--t-2xs);
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-wr-campaign-strip-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.the-world-root .the-world-wr-atlas-btn.is-campaign {
+  border-color: color-mix(in oklch, var(--mongle-amber) 42%, var(--world-read-border));
+  background: color-mix(in oklch, var(--mongle-amber) 12%, var(--world-read-chip));
+}
+
+.the-world-root .the-world-campaign-board {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in oklch, var(--mongle-indigo, #818cf8) 32%, var(--world-read-border));
+  background: color-mix(in oklch, var(--mongle-indigo, #818cf8) 6%, var(--world-read-chip));
+}
+
+.the-world-root .the-world-campaign-board-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.the-world-root .the-world-campaign-board-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.the-world-root .the-world-campaign-empty {
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--world-read-border);
+  font-size: var(--t-xs);
+  color: var(--world-hud-ink-muted);
+  text-align: center;
+}
+
+.the-world-root .the-world-campaign-empty.is-compact {
+  padding: 8px 10px;
+}
+
+.the-world-root .the-world-campaign-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.the-world-root .the-world-campaign-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--world-read-border);
+  background: color-mix(in oklch, var(--world-read-surface, var(--world-read-chip)) 88%, transparent);
+}
+
+.the-world-root .the-world-campaign-card.has-bottleneck {
+  border-color: color-mix(in oklch, var(--mongle-amber) 54%, var(--world-read-border));
+}
+
+.the-world-root .the-world-campaign-card.is-completed {
+  border-color: color-mix(in oklch, var(--mongle-moss) 46%, var(--world-read-border));
+}
+
+.the-world-root .the-world-campaign-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.the-world-root .the-world-campaign-card-title-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.the-world-root .the-world-campaign-card-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.the-world-root .the-world-campaign-card-title {
+  font-size: var(--t-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-campaign-progress-meta {
+  font-size: var(--t-2xs);
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-campaign-pct {
+  font-size: var(--t-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--world-hud-ink-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.the-world-root .the-world-campaign-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--world-read-border);
+  background: var(--world-read-chip);
+  font-size: var(--t-2xs);
+  color: var(--world-hud-ink-muted);
+  white-space: nowrap;
+}
+
+.the-world-root .the-world-campaign-pill.is-active {
+  border-color: color-mix(in oklch, var(--mongle-cerulean) 46%, var(--world-read-border));
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-campaign-pill.is-completed {
+  border-color: color-mix(in oklch, var(--mongle-moss) 48%, var(--world-read-border));
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-campaign-pill.is-draft {
+  border-color: color-mix(in oklch, var(--mongle-amber) 48%, var(--world-read-border));
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-campaign-progress-track {
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklch, var(--world-read-border) 55%, transparent);
+  overflow: hidden;
+}
+
+.the-world-root .the-world-campaign-progress-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(
+    90deg,
+    color-mix(in oklch, var(--mongle-cerulean) 80%, #dbeafe),
+    color-mix(in oklch, var(--mongle-amber) 70%, #fef08a)
+  );
+  transition: width 220ms ease;
+}
+
+.the-world-root .the-world-campaign-seq-banner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in oklch, var(--mongle-cerulean) 36%, var(--world-read-border));
+  background: color-mix(in oklch, var(--mongle-cerulean) 10%, var(--world-read-chip));
+  font-size: var(--t-2xs);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-campaign-slot-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.the-world-root .the-world-campaign-slot-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in oklch, var(--world-read-border) 70%, transparent);
+  background: color-mix(in oklch, var(--world-read-chip) 65%, transparent);
+}
+
+.the-world-root .the-world-campaign-slot-item.is-bottleneck {
+  border-color: color-mix(in oklch, var(--mongle-amber) 56%, var(--world-read-border));
+  background: color-mix(in oklch, var(--mongle-amber) 10%, var(--world-read-chip));
+}
+
+.the-world-root .the-world-campaign-slot-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.the-world-root .the-world-campaign-slot-name {
+  font-size: var(--t-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-campaign-slot-role {
+  font-size: var(--t-xs);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-campaign-slot-theater {
+  font-size: var(--t-2xs);
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-campaign-stage-chip {
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in oklch, var(--mongle-cerulean) 38%, var(--world-read-border));
+  font-size: var(--t-2xs);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-campaign-bottleneck-pill {
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklch, var(--mongle-amber) 24%, transparent);
+  border: 1px solid color-mix(in oklch, var(--mongle-amber) 58%, var(--world-read-border));
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-semibold);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-campaign-slot-actions,
+.the-world-root .the-world-campaign-card-foot,
+.the-world-root .the-world-campaign-mini-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.the-world-root .the-world-campaign-card-foot {
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in oklch, var(--world-read-border) 60%, transparent);
+}
+
+.the-world-root .the-world-campaign-subblock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in oklch, var(--world-read-border) 55%, transparent);
+}
+
+.the-world-root .the-world-campaign-subhead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-campaign-mini-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.the-world-root .the-world-campaign-mini-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--world-read-border);
+  background: color-mix(in oklch, var(--world-read-chip) 70%, transparent);
+}
+
+.the-world-root .the-world-campaign-mini-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.the-world-root .the-world-campaign-mini-meta {
+  font-size: var(--t-2xs);
+  color: var(--world-hud-ink-muted);
+}
+
+/* 캠페인 초안·발주 확정 모달 */
+
+.the-world-root .the-world-campaign-composer {
+  width: min(860px, calc(100vw - 48px));
+  max-height: min(820px, calc(100vh - 56px));
+}
+
+.the-world-root .the-world-campaign-composer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.the-world-root .the-world-campaign-pb-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--world-read-border);
+  background: var(--world-read-chip);
+}
+
+.the-world-root .the-world-campaign-pb-strip-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-campaign-pb-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.the-world-root .the-world-campaign-form-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+}
+
+.the-world-root .the-world-campaign-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.the-world-root .the-world-campaign-field.is-full {
+  grid-column: 1 / -1;
+}
+
+.the-world-root .the-world-campaign-label {
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-semibold);
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-campaign-input,
+.the-world-root .the-world-campaign-textarea,
+.the-world-root .the-world-campaign-select {
+  padding: 6px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--world-read-border);
+  background: color-mix(in oklch, var(--world-read-chip) 84%, transparent);
+  color: var(--world-hud-ink-strong);
+  font-family: inherit;
+  font-size: var(--t-xs);
+  min-width: 0;
+}
+
+.the-world-root .the-world-campaign-mode-toggle {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.the-world-root .the-world-campaign-slots-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.the-world-root .the-world-campaign-slots-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.the-world-root .the-world-campaign-pb-save-box {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 6px;
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in oklch, var(--mongle-amber) 40%, var(--world-read-border));
+  background: color-mix(in oklch, var(--mongle-amber) 8%, var(--world-read-chip));
+}
+
+.the-world-root .the-world-campaign-pb-save-box.is-inline {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+.the-world-root .the-world-campaign-slot-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.the-world-root .the-world-campaign-slot-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--world-read-border);
+  background: color-mix(in oklch, var(--world-read-chip) 70%, transparent);
+}
+
+.the-world-root .the-world-campaign-slot-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.the-world-root .the-world-campaign-slot-who {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.the-world-root .the-world-campaign-slot-inputs {
+  display: grid;
+  grid-template-columns: minmax(120px, 0.85fr) minmax(160px, 1.1fr) minmax(180px, 1.4fr);
+  gap: 6px;
+}
+
+.the-world-root .the-world-campaign-safety-callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in oklch, var(--mongle-amber) 54%, var(--world-read-border));
+  background: color-mix(in oklch, var(--mongle-amber) 12%, var(--world-read-chip));
+  font-size: var(--t-xs);
+  line-height: 1.45;
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-campaign-confirm-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.the-world-root .the-world-campaign-review-table-wrap {
+  overflow-x: auto;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--world-read-border);
+}
+
+.the-world-root .the-world-campaign-review-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--t-xs);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-campaign-review-table th,
+.the-world-root .the-world-campaign-review-table td {
+  padding: 8px 10px;
+  text-align: left;
+  border-bottom: 1px solid color-mix(in oklch, var(--world-read-border) 65%, transparent);
+  vertical-align: top;
+}
+
+.the-world-root .the-world-campaign-review-table th {
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-semibold);
+  color: var(--world-hud-ink-muted);
+  background: color-mix(in oklch, var(--world-read-chip) 82%, transparent);
+}
+
+.the-world-root .the-world-campaign-review-table th:last-child,
+.the-world-root .the-world-campaign-review-table td:last-child {
+  white-space: nowrap;
+}
+
+.the-world-root .the-world-campaign-table-actor {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.the-world-root .the-world-campaign-table-sub {
+  font-size: var(--t-2xs);
+  color: var(--world-hud-ink-muted);
+  margin-top: 2px;
+}
+
+.the-world-root .the-world-campaign-confirm-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in oklch, var(--mongle-cerulean) 38%, var(--world-read-border));
+  background: color-mix(in oklch, var(--mongle-cerulean) 8%, var(--world-read-chip));
+  font-size: var(--t-xs);
+  color: var(--world-hud-ink-strong);
+  cursor: pointer;
+}
+
+.the-world-root .the-world-campaign-inline-msg {
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  font-size: var(--t-xs);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-campaign-inline-msg.is-ok {
+  border: 1px solid color-mix(in oklch, var(--mongle-moss) 48%, var(--world-read-border));
+  background: color-mix(in oklch, var(--mongle-moss) 12%, var(--world-read-chip));
+}
+
+.the-world-root .the-world-campaign-inline-msg.is-error {
+  border: 1px solid color-mix(in oklch, var(--mongle-rose, #f87171) 52%, var(--world-read-border));
+  background: color-mix(in oklch, var(--mongle-rose, #f87171) 12%, var(--world-read-chip));
+}
+
+.the-world-root .the-world-campaign-composer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 16px 14px;
+  border-top: 1px solid var(--world-read-border);
+  flex-shrink: 0;
+}
+
+/* 전과관 캠페인 묶음 회고 배너 */
+
+.the-world-root .the-world-th-campaign-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in oklch, var(--mongle-indigo, #818cf8) 42%, var(--world-read-border));
+  background: color-mix(in oklch, var(--mongle-indigo, #818cf8) 10%, var(--world-read-chip));
+}
+
+.the-world-root .the-world-th-campaign-banner-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.the-world-root .the-world-th-campaign-banner-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: var(--t-sm);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-th-campaign-slots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.the-world-root .the-world-th-campaign-slot-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--world-read-border);
+  background: var(--world-read-chip);
+  font-size: var(--t-2xs);
+  color: var(--world-hud-ink-strong);
+}

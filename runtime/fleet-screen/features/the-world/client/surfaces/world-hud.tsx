@@ -63,6 +63,7 @@ import {
   setWorldTimeMode,
   toggleAuroraEnabled,
   toggleBgm,
+  toggleCampaignStarlightArcs,
   toggleCinemaActiveOnly,
   toggleCinemaMode,
   toggleCinemaPickerOpen,
@@ -2992,6 +2993,25 @@ export const WorldHud = memo(function WorldHud({
                   >
                     <WorldIcon name="rainbow" size={13} tone={store.auroraEnabled ? "amber" : "teal"} />
                     <span>{t("theWorld.hud.auroraToggle")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`the-world-debug-pill${store.campaignStarlightArcsEnabled ? " is-active" : ""}`}
+                    aria-label={t("theWorld.campaign.arcToggleTitle")}
+                    title={t("theWorld.campaign.arcToggleTitle")}
+                    aria-pressed={store.campaignStarlightArcsEnabled}
+                    data-testid="world-hud-campaign-arcs-toggle"
+                    onClick={() => {
+                      playDistrictHover();
+                      toggleCampaignStarlightArcs();
+                    }}
+                  >
+                    <WorldIcon name="sparkle" size={13} tone={store.campaignStarlightArcsEnabled ? "amber" : "cerulean"} />
+                    <span>
+                      {store.campaignStarlightArcsEnabled
+                        ? t("theWorld.campaign.arcToggleOn")
+                        : t("theWorld.campaign.arcToggleOff")}
+                    </span>
                   </button>
                 </div>
               </div>

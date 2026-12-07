@@ -17,6 +17,8 @@ import type {
 import type { TheWorldClientDeps } from "../deps.js";
 import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
 import { exitTheWorld } from "../world-store.js";
+import { getWorldT } from "../i18n/index.js";
+import { useWorldCampaigns } from "./use-world-campaigns.js";
 import { WorldIcon } from "./world-icons.js";
 import {
   classifyPrDisplayState,
@@ -37,6 +39,7 @@ export interface WorldTrophyHallProps {
   readonly deps: TheWorldClientDeps;
   readonly initialCommodoreId?: string | null | undefined;
   readonly initialSection?: WorldTrophyHallSection | null | undefined;
+  readonly initialCampaignId?: string | null | undefined;
   readonly onVisitCommodore: (actorId: string, objectiveId?: string | null) => void;
   readonly onOpenDialogue: (actorId: string) => void;
   readonly onInspectObjective: (commodoreActorId: string, objectiveId: string) => void;
@@ -145,6 +148,7 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
   deps,
   initialCommodoreId,
   initialSection,
+  initialCampaignId,
   onVisitCommodore,
   onOpenDialogue,
   onInspectObjective,
@@ -153,9 +157,14 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
 }: WorldTrophyHallProps) {
   const language: ConsoleLocale = deps.commodore.language() === "en" ? "en" : "ko";
   const t = useMemo(() => getTrophyHallT(language), [language]);
+  const wt = useMemo(() => getWorldT(language), [language]);
+  const campaignState = useWorldCampaigns(deps);
 
   const [section, setSection] = useState<WorldTrophyHallSection>(
     () => initialSection ?? "all",
+  );
+  const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(
+    () => initialCampaignId ?? null,
   );
   const [selectedCommodoreId, setSelectedCommodoreId] = useState<string>(
     () => initialCommodoreId ?? "all",
@@ -183,6 +192,12 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
       setSelectedTheaterId("all");
     }
   }, [initialCommodoreId]);
+
+  useEffect(() => {
+    if (initialCampaignId !== undefined) {
+      setSelectedCampaignId(initialCampaignId ?? null);
+    }
+  }, [initialCampaignId]);
 
   const previewBackdropRef = useRef<HTMLDivElement | null>(null);
   const previewDialogRef = useRef<HTMLDivElement | null>(null);
@@ -452,33 +467,54 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
     return theaterOptions.some((opt) => opt.id === selectedTheaterId) ? selectedTheaterId : "all";
   }, [selectedTheaterId, theaterOptions]);
 
+  const activeCampaign = useMemo(
+    () => (selectedCampaignId ? campaignState.campaigns.find((c) => c.id === selectedCampaignId) ?? null : null),
+    [selectedCampaignId, campaignState.campaigns],
+  );
+
+  const activeCampaignScope = useMemo(() => {
+    if (!activeCampaign) return null;
+    const objectiveIds = new Set(
+      activeCampaign.slots.map((s) => s.objectiveId).filter((id): id is string => Boolean(id)),
+    );
+    const commodoreIds = new Set(activeCampaign.slots.map((s) => s.commodoreId));
+    const hasDirectObjectiveMatch = allObjectives.some((item) => objectiveIds.has(item.objectiveId));
+    return { objectiveIds, commodoreIds, hasDirectObjectiveMatch };
+  }, [activeCampaign, allObjectives]);
   const matchesFilters = useCallback(
-    (commodoreId: string, theaterId: string) => {
+    (commodoreId: string, theaterId: string, objectiveId?: string) => {
+      if (activeCampaignScope) {
+        if (activeCampaignScope.hasDirectObjectiveMatch && objectiveId) {
+          if (!activeCampaignScope.objectiveIds.has(objectiveId)) return false;
+        } else if (!activeCampaignScope.commodoreIds.has(commodoreId)) {
+          return false;
+        }
+      }
       if (selectedCommodoreId !== "all" && commodoreId !== selectedCommodoreId) return false;
       if (effectiveTheaterId !== "all" && theaterId !== effectiveTheaterId) return false;
       return true;
     },
-    [selectedCommodoreId, effectiveTheaterId],
+    [activeCampaignScope, selectedCommodoreId, effectiveTheaterId],
   );
 
   const filteredObjectives = useMemo(
-    () => searchMatchedObjectives.filter((item) => matchesFilters(item.commodoreId, item.theaterId)),
+    () => searchMatchedObjectives.filter((item) => matchesFilters(item.commodoreId, item.theaterId, item.objectiveId)),
     [searchMatchedObjectives, matchesFilters],
   );
   const filteredPrs = useMemo(
-    () => searchMatchedPrs.filter((item) => matchesFilters(item.commodoreId, item.theaterId)),
+    () => searchMatchedPrs.filter((item) => matchesFilters(item.commodoreId, item.theaterId, item.objectiveId)),
     [searchMatchedPrs, matchesFilters],
   );
   const filteredEvidences = useMemo(
-    () => searchMatchedEvidences.filter((item) => matchesFilters(item.commodoreId, item.theaterId)),
+    () => searchMatchedEvidences.filter((item) => matchesFilters(item.commodoreId, item.theaterId, item.objectiveId)),
     [searchMatchedEvidences, matchesFilters],
   );
   const filteredArtifacts = useMemo(
-    () => searchMatchedArtifacts.filter((item) => matchesFilters(item.commodoreId, item.theaterId)),
+    () => searchMatchedArtifacts.filter((item) => matchesFilters(item.commodoreId, item.theaterId, item.objectiveId)),
     [searchMatchedArtifacts, matchesFilters],
   );
   const filteredFollowups = useMemo(
-    () => searchMatchedFollowups.filter((item) => matchesFilters(item.commodoreId, item.theaterId)),
+    () => searchMatchedFollowups.filter((item) => matchesFilters(item.commodoreId, item.theaterId, item.objectiveId)),
     [searchMatchedFollowups, matchesFilters],
   );
 
@@ -1206,6 +1242,43 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
 
   return (
     <div className="the-world-th-root" data-trophy-hall="true">
+      {activeCampaign ? (
+        <div className="the-world-th-campaign-banner" data-testid="world-trophy-campaign-banner">
+          <div className="the-world-th-campaign-banner-head">
+            <div className="the-world-th-campaign-banner-title">
+              <WorldIcon name="crew" size={14} tone="indigo" />
+              <strong>{wt("theWorld.campaign.trophyFilterLabel", { title: activeCampaign.title })}</strong>
+              <span className="the-world-campaign-pill">
+                {activeCampaign.executionMode === "sequential"
+                  ? wt("theWorld.campaign.modeSequentialShort")
+                  : wt("theWorld.campaign.modeParallelShort")}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="the-world-btn"
+              data-testid="world-trophy-campaign-clear"
+              onClick={() => setSelectedCampaignId(null)}
+            >
+              <span>{wt("theWorld.campaign.trophyFilterClear")}</span>
+            </button>
+          </div>
+          <div className="the-world-th-campaign-slots">
+            {activeCampaign.slots.map((slot) => {
+              const actor = actorByCommodoreId.get(slot.commodoreId);
+              return (
+                <span key={slot.slotId} className="the-world-th-campaign-slot-chip">
+                  <span>{actor?.name ?? slot.commodoreId}</span>
+                  <span>·</span>
+                  <span>{slot.role}</span>
+                  {slot.theaterLabel ? <span>({slot.theaterLabel})</span> : null}
+                </span>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+
       {/* 상단 KPI 요약 */}
       <div className="the-world-th-kpi-grid">
         <button
