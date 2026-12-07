@@ -203,8 +203,10 @@ export const WorldGazette = memo(function WorldGazette({
   const store = useWorldStore();
   const t = getWorldT(locale);
   const [copiedBrief, setCopiedBrief] = useState(false);
+  const [articlesHasMoreBelow, setArticlesHasMoreBelow] = useState(false);
   const [digestHasMoreBelow, setDigestHasMoreBelow] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
+  const articlesListRef = useRef<HTMLDivElement | null>(null);
   const digestListRef = useRef<HTMLDivElement | null>(null);
   const activeWeather = weatherModeProp ?? store.weatherMode;
   const activeTime = timeModeProp ?? store.timeMode;
@@ -315,6 +317,15 @@ export const WorldGazette = memo(function WorldGazette({
     ],
   );
 
+  const updateArticlesScrollHint = useCallback(() => {
+    const el = articlesListRef.current;
+    if (!el) {
+      setArticlesHasMoreBelow(false);
+      return;
+    }
+    setArticlesHasMoreBelow(el.scrollHeight - el.clientHeight - el.scrollTop > 6);
+  }, []);
+
   const updateDigestScrollHint = useCallback(() => {
     const el = digestListRef.current;
     if (!el) {
@@ -326,12 +337,28 @@ export const WorldGazette = memo(function WorldGazette({
 
   useEffect(() => {
     if (!open) {
+      setArticlesHasMoreBelow(false);
       setDigestHasMoreBelow(false);
       return;
     }
-    const id = window.requestAnimationFrame(updateDigestScrollHint);
-    return () => window.cancelAnimationFrame(id);
-  }, [commodores.length, open, updateDigestScrollHint]);
+    const syncHints = () => {
+      updateArticlesScrollHint();
+      updateDigestScrollHint();
+    };
+    const id = window.requestAnimationFrame(syncHints);
+    window.addEventListener("resize", syncHints);
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(syncHints);
+      if (articlesListRef.current) observer.observe(articlesListRef.current);
+      if (digestListRef.current) observer.observe(digestListRef.current);
+    }
+    return () => {
+      window.cancelAnimationFrame(id);
+      window.removeEventListener("resize", syncHints);
+      observer?.disconnect();
+    };
+  }, [articles.length, commodores.length, open, updateArticlesScrollHint, updateDigestScrollHint]);
 
   const handleCopyDailyBrief = useCallback(() => {
     playDistrictSelect();
@@ -633,8 +660,13 @@ export const WorldGazette = memo(function WorldGazette({
                   <span>{t("theWorld.gazette.dispatchesEmpty")}</span>
                 </div>
               ) : (
-                <div className="the-world-gazette-list">
-                  {articles.map((article) => {
+                <div className={`the-world-wr-ranking-wrap${articlesHasMoreBelow ? " is-scrollable-bottom" : ""}`}>
+                  <div
+                    ref={articlesListRef}
+                    className="the-world-gazette-list"
+                    onScroll={updateArticlesScrollHint}
+                  >
+                    {articles.map((article) => {
                     const iconMeta = ARTICLE_ICON_META[article.kind];
                     const canNavigate = Boolean(article.actorId || article.village);
                     const handleActivate = () => {
@@ -763,6 +795,18 @@ export const WorldGazette = memo(function WorldGazette({
                       </div>
                     );
                   })}
+                  </div>
+                  {articlesHasMoreBelow ? (
+                    <button
+                      type="button"
+                      className="the-world-fast-travel-fade"
+                      onClick={() => {
+                        articlesListRef.current?.scrollBy({ top: 180, behavior: "smooth" });
+                      }}
+                    >
+                      <span>{t("theWorld.fastTravel.moreBelow")} ▾</span>
+                    </button>
+                  ) : null}
                 </div>
               )}
             </section>

@@ -1,5 +1,6 @@
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import "@fleet-console/markdown/styles.css";
+import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import {
   Fragment,
@@ -11,6 +12,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -762,9 +764,39 @@ const ChatLogLine = memo(function ChatLogLine({
 const MENTION_ALL_ID = "__all__";
 const MENTION_SHARED_PREFIX = "shared:";
 const BROADCAST_MENTION_TOKENS = ["all", "everyone", "전체", "모두"] as const;
+const MENTION_SCOPES = ["all", "actors", "shared"] as const;
+const EMPTY_COMMODORE_SUMMARIES: readonly ConsoleCommodoreSummary[] = [];
+const NOOP_SUBSCRIBE = () => () => undefined;
+const readEmptyCommodoreSummaries = () => EMPTY_COMMODORE_SUMMARIES;
 
-type MentionScope = "all" | "actors" | "shared";
+type MentionScope = (typeof MENTION_SCOPES)[number];
 type MentionActorStatusKind = "error" | "attention" | "working" | "idle";
+type MentionActorPriorityTier = "error" | "attention" | "working" | "recent" | "idle";
+
+const MENTION_TIER_RANK: Record<MentionActorPriorityTier, number> = {
+  error: 0,
+  attention: 1,
+  working: 2,
+  recent: 3,
+  idle: 4,
+};
+
+const MENTION_ROLE_RANK: Record<WorldActorSpec["role"], number> = {
+  commodore: 0,
+  commander: 1,
+  member: 2,
+};
+
+function resolveMentionActorTier(
+  status: MentionActorStatusKind,
+  recentChatAt: number,
+): MentionActorPriorityTier {
+  if (status === "error") return "error";
+  if (status === "attention") return "attention";
+  if (status === "working") return "working";
+  if (recentChatAt > 0) return "recent";
+  return "idle";
+}
 
 interface SharedMentionGroup {
   readonly id: string;
@@ -778,8 +810,21 @@ interface SharedMentionGroup {
 
 type MentionCandidate =
   | { readonly kind: "broadcast"; readonly id: typeof MENTION_ALL_ID; readonly count: number }
-  | { readonly kind: "shared"; readonly id: string; readonly group: SharedMentionGroup }
-  | { readonly kind: "actor"; readonly id: string; readonly actor: WorldActorSpec; readonly status: MentionActorStatusKind };
+  | {
+      readonly kind: "shared";
+      readonly id: string;
+      readonly group: SharedMentionGroup;
+      readonly tier: MentionActorPriorityTier;
+      readonly recentChatAt: number;
+    }
+  | {
+      readonly kind: "actor";
+      readonly id: string;
+      readonly actor: WorldActorSpec;
+      readonly status: MentionActorStatusKind;
+      readonly tier: MentionActorPriorityTier;
+      readonly recentChatAt: number;
+    };
 
 type SelectedMentionToken =
   | { readonly kind: "actor"; readonly id: string; readonly actor: WorldActorSpec }
@@ -1057,6 +1102,7 @@ interface WorldChatComposerHandle {
 interface WorldChatComposerProps {
   readonly actors: readonly WorldActorSpec[];
   readonly sharedTheaters?: readonly WorldUniqueTheaterEntry[] | undefined;
+  readonly recentActorAtById: ReadonlyMap<string, number>;
   readonly nearActor: WorldActorSpec | null;
   readonly chatActive: boolean;
   readonly pendingChatMention: ReturnType<typeof useWorldStore>["pendingChatMention"];
@@ -1075,6 +1121,7 @@ interface WorldChatComposerProps {
 const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComposerProps>(function WorldChatComposer({
   actors,
   sharedTheaters,
+  recentActorAtById,
   nearActor,
   chatActive,
   pendingChatMention,
@@ -1096,6 +1143,7 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
   const [sending, setSending] = useState(false);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const mentionListRef = useRef<HTMLDivElement | null>(null);
   const activeMentionItemRef = useRef<HTMLButtonElement | null>(null);
   const sentHistoryRef = useRef<string[]>([]);
   const historyCursorRef = useRef(-1);
@@ -1274,27 +1322,56 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
 
   const matchedActorCandidates = useMemo<readonly Extract<MentionCandidate, { kind: "actor" }>[]>(() => {
     if (!mentionOpen || !trailingToken) return [];
-    const list: Extract<MentionCandidate, { kind: "actor" }>[] = [];
-    for (const actor of actors) {
+    const list: Array<Extract<MentionCandidate, { kind: "actor" }> & { readonly rosterIndex: number }> = [];
+    for (let rosterIndex = 0; rosterIndex < actors.length; rosterIndex += 1) {
+      const actor = actors[rosterIndex]!;
       if (mentionIds.includes(actor.id)) continue;
       if (broadcastMentionActive && actor.role === "commodore" && actor.commodoreId) continue;
       if (!matchesActorQuery(actor, trailingToken.query, t)) continue;
-      list.push({ kind: "actor", id: actor.id, actor, status: resolveMentionActorStatus(actor) });
+      const status = resolveMentionActorStatus(actor);
+      const recentChatAt = recentActorAtById.get(actor.id) ?? 0;
+      const tier = resolveMentionActorTier(status, recentChatAt);
+      list.push({ kind: "actor", id: actor.id, actor, status, tier, recentChatAt, rosterIndex });
     }
+    list.sort((a, b) => {
+      const tierDiff = MENTION_TIER_RANK[a.tier] - MENTION_TIER_RANK[b.tier];
+      if (tierDiff !== 0) return tierDiff;
+      if (a.tier === "recent" && a.recentChatAt !== b.recentChatAt) {
+        return b.recentChatAt - a.recentChatAt;
+      }
+      const roleDiff = MENTION_ROLE_RANK[a.actor.role] - MENTION_ROLE_RANK[b.actor.role];
+      if (roleDiff !== 0) return roleDiff;
+      return a.rosterIndex - b.rosterIndex;
+    });
     return list;
-  }, [actors, broadcastMentionActive, mentionIds, mentionOpen, t, trailingToken]);
+  }, [actors, broadcastMentionActive, mentionIds, mentionOpen, recentActorAtById, t, trailingToken]);
 
   const matchedSharedCandidates = useMemo<readonly Extract<MentionCandidate, { kind: "shared" }>[]>(() => {
     if (!mentionOpen || !trailingToken || sharedGroups.length === 0) return [];
-    const list: Extract<MentionCandidate, { kind: "shared" }>[] = [];
-    for (const group of sharedGroups) {
+    const list: Array<Extract<MentionCandidate, { kind: "shared" }> & { readonly originalIndex: number }> = [];
+    for (let originalIndex = 0; originalIndex < sharedGroups.length; originalIndex += 1) {
+      const group = sharedGroups[originalIndex]!;
       if (mentionIds.includes(group.id)) continue;
       if (broadcastMentionActive) continue;
       if (!matchesSharedGroupQuery(group, trailingToken.query)) continue;
-      list.push({ kind: "shared", id: group.id, group });
+      let recentChatAt = 0;
+      for (const member of group.members) {
+        const at = recentActorAtById.get(member.id) ?? 0;
+        if (at > recentChatAt) recentChatAt = at;
+      }
+      const tier = resolveMentionActorTier(group.status, recentChatAt);
+      list.push({ kind: "shared", id: group.id, group, tier, recentChatAt, originalIndex });
     }
+    list.sort((a, b) => {
+      const tierDiff = MENTION_TIER_RANK[a.tier] - MENTION_TIER_RANK[b.tier];
+      if (tierDiff !== 0) return tierDiff;
+      if (a.tier === "recent" && a.recentChatAt !== b.recentChatAt) {
+        return b.recentChatAt - a.recentChatAt;
+      }
+      return a.originalIndex - b.originalIndex;
+    });
     return list;
-  }, [broadcastMentionActive, mentionIds, mentionOpen, sharedGroups, trailingToken]);
+  }, [broadcastMentionActive, mentionIds, mentionOpen, recentActorAtById, sharedGroups, trailingToken]);
 
   const matchedBroadcastCandidate = useMemo<Extract<MentionCandidate, { kind: "broadcast" }> | null>(() => {
     if (!mentionOpen || !trailingToken) return null;
@@ -1313,14 +1390,14 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
   const mentionCandidates = useMemo<readonly MentionCandidate[]>(() => {
     if (!mentionOpen || !trailingToken) return [];
     const list: MentionCandidate[] = [];
+    if (effectiveMentionScope !== "shared" && matchedBroadcastCandidate) {
+      list.push(matchedBroadcastCandidate);
+    }
     if (effectiveMentionScope !== "shared") {
       list.push(...matchedActorCandidates);
     }
     if (effectiveMentionScope !== "actors") {
       list.push(...matchedSharedCandidates);
-    }
-    if (effectiveMentionScope !== "shared" && matchedBroadcastCandidate) {
-      list.push(matchedBroadcastCandidate);
     }
     return list;
   }, [
@@ -1331,6 +1408,17 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
     mentionOpen,
     trailingToken,
   ]);
+
+  const defaultMentionIndex = useMemo(() => {
+    if (
+      mentionCandidates.length > 1
+      && mentionCandidates[0]?.kind === "broadcast"
+      && (trailingToken?.query.trim().length ?? 0) === 0
+    ) {
+      return 1;
+    }
+    return 0;
+  }, [mentionCandidates, trailingToken?.query]);
 
   const matchesAlreadySelectedMention = useMemo(() => {
     if (!mentionOpen || !trailingToken) return false;
@@ -1353,8 +1441,11 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
   }, [broadcastMentionActive, commodoreActors, mentionOpen, selectedMentionTokens, sharedGroups, t, trailingToken]);
 
   useEffect(() => {
-    setMentionIndex(0);
-  }, [trailingToken?.query, effectiveMentionScope, mentionCandidates.length]);
+    setMentionIndex(defaultMentionIndex);
+    if (mentionListRef.current) {
+      mentionListRef.current.scrollTop = 0;
+    }
+  }, [defaultMentionIndex, trailingToken?.query, effectiveMentionScope, mentionCandidates.length]);
 
   const activeMentionIndex = mentionCandidates.length > 0
     ? Math.min(mentionIndex, mentionCandidates.length - 1)
@@ -1690,9 +1781,13 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
                   </button>
                 );
               })}
+              <span className="the-world-chat-mention-scope-hint" aria-hidden="true">
+                <kbd className="the-world-keycap">Tab</kbd>
+                <span>{t("theWorld.chat.mentionScopeTabHint")}</span>
+              </span>
             </div>
           ) : null}
-          <div className="the-world-chat-mention-list">
+          <div ref={mentionListRef} className="the-world-chat-mention-list">
             {mentionCandidates.length === 0 ? (
               <div className="the-world-chat-mention-empty">
                 {t("theWorld.chat.mentionEmpty", { query: trailingToken?.query.trim() ?? "" })}
@@ -1704,9 +1799,6 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
                 if (candidate.kind === "broadcast") {
                   return (
                     <Fragment key={candidate.id}>
-                      {idx > 0 ? (
-                        <div className="the-world-chat-mention-divider" role="separator" />
-                      ) : null}
                       <button
                         ref={active ? activeMentionItemRef : undefined}
                         type="button"
@@ -1733,18 +1825,21 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
                           {t("theWorld.chat.mentionAllRole", { count: candidate.count })}
                         </span>
                       </button>
+                      {idx < mentionCandidates.length - 1 ? (
+                        <div className="the-world-chat-mention-divider" role="separator" />
+                      ) : null}
                     </Fragment>
                   );
                 }
                 if (candidate.kind === "shared") {
-                  const { group } = candidate;
+                  const { group, tier } = candidate;
                   const showSharedHeading = showSectionHeaders && prevCandidate?.kind !== "shared";
                   const statusLabel = resolveMentionStatusLabel(group.status, t);
                   return (
                     <Fragment key={group.id}>
                       {showSharedHeading ? (
                         <>
-                          {idx > 0 ? (
+                          {idx > 0 && prevCandidate?.kind !== "broadcast" ? (
                             <div className="the-world-chat-mention-divider" role="separator" />
                           ) : null}
                           <div className="the-world-chat-mention-section-head">
@@ -1760,6 +1855,7 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
                         data-mention-kind="shared"
                         data-shared-theater-id={group.theaterId}
                         data-status={group.status}
+                        data-mention-tier={tier}
                         title={`@${group.label} · ${group.memberNames}`}
                         className={`the-world-chat-mention-item is-shared${active ? " is-active" : ""}`}
                         onMouseEnter={() => setMentionIndex(idx)}
@@ -1789,10 +1885,12 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
                     </Fragment>
                   );
                 }
-                const { actor, status } = candidate;
-                const showActorsHeading = showSectionHeaders && idx === 0;
+                const { actor, status, tier } = candidate;
+                const showActorsHeading = showSectionHeaders && prevCandidate?.kind !== "actor";
                 const objectiveTitle = extractCommanderObjectiveTitle(actor, t);
-                const statusLabel = resolveMentionStatusLabel(status, t);
+                const statusLabel = status === "idle" && tier === "recent"
+                  ? t("theWorld.chat.mentionStatusRecent")
+                  : resolveMentionStatusLabel(status, t);
                 const displayLabel = objectiveTitle
                   ? `${actor.name} · ${objectiveTitle} (${statusLabel})`
                   : `${actor.name} (${statusLabel})`;
@@ -1811,6 +1909,7 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
                       data-mention-kind="actor"
                       data-actor-id={actor.id}
                       data-status={status}
+                      data-mention-tier={tier}
                       title={displayLabel}
                       className={`the-world-chat-mention-item${active ? " is-active" : ""}`}
                       onMouseEnter={() => setMentionIndex(idx)}
@@ -1842,6 +1941,10 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
                       </span>
                       {status !== "idle" ? (
                         <span className={`the-world-chat-mention-status-tag is-${status}`}>
+                          {statusLabel}
+                        </span>
+                      ) : tier === "recent" ? (
+                        <span className="the-world-chat-mention-status-tag is-recent">
                           {statusLabel}
                         </span>
                       ) : null}
@@ -2011,6 +2114,26 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
                   return;
                 }
               }
+              if (
+                showMentionPopover
+                && sharedGroups.length > 0
+                && !composing
+                && e.key === "Tab"
+                && !e.altKey
+                && !e.ctrlKey
+                && !e.metaKey
+              ) {
+                e.preventDefault();
+                e.stopPropagation();
+                const currentIdx = MENTION_SCOPES.indexOf(effectiveMentionScope);
+                const step = e.shiftKey ? -1 : 1;
+                const nextScope = MENTION_SCOPES[(currentIdx + step + MENTION_SCOPES.length) % MENTION_SCOPES.length] ?? "all";
+                setMentionScope(nextScope);
+                if (mentionListRef.current) {
+                  mentionListRef.current.scrollTop = 0;
+                }
+                return;
+              }
               if (mentionOpen && mentionCandidates.length > 0) {
                 if (!composing && e.key === "ArrowDown") {
                   e.preventDefault();
@@ -2022,8 +2145,12 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
                   setMentionIndex((prev) => (prev - 1 + mentionCandidates.length) % mentionCandidates.length);
                   return;
                 }
-                if ((e.key === "Tab" || e.key === "Enter") && !composing) {
+                if (
+                  !composing
+                  && (e.key === "Enter" || (e.key === "Tab" && sharedGroups.length === 0))
+                ) {
                   e.preventDefault();
+                  e.stopPropagation();
                   const chosen = mentionCandidates[activeMentionIndex];
                   if (chosen) commitMentionCandidate(chosen);
                   return;
@@ -2035,7 +2162,10 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
                   return;
                 }
               } else if (mentionOpen && trailingToken && matchesAlreadySelectedMention) {
-                if ((e.key === "Tab" || e.key === "Enter") && !composing) {
+                if (
+                  !composing
+                  && (e.key === "Enter" || (e.key === "Tab" && !showMentionPopover))
+                ) {
                   e.preventDefault();
                   e.stopPropagation();
                   const before = draft.slice(0, trailingToken.start).trimEnd();
@@ -2158,6 +2288,9 @@ export const WorldChatLog = memo(function WorldChatLog({
   const chatActive = store.chatActive && !hidden;
   const subscribedFeed = deps.useWorldChatFeed(actors);
   const feed = feedProp ?? subscribedFeed;
+  const subscribeCommodores = deps.subscribeCommodores ?? NOOP_SUBSCRIBE;
+  const readCommodores = deps.readCommodores ?? readEmptyCommodoreSummaries;
+  const commodoreSummaries = useSyncExternalStore(subscribeCommodores, readCommodores, readCommodores);
   const rawLocale = deps.commodore.language();
   const locale: ConsoleLocale = rawLocale === "ko" ? "ko" : "en";
   const t = getWorldT(rawLocale);
@@ -2488,6 +2621,51 @@ export const WorldChatLog = memo(function WorldChatLog({
     () => (store.nearActorId ? actors.find((a) => a.id === store.nearActorId) ?? null : null),
     [actors, store.nearActorId],
   );
+
+  // 사령관 요약(last/lastResponse)과 실시간 통합 채팅 피드에서 대상별 최근 대화 시각을 집계해 `@멘션` 정렬에 쓴다.
+  const recentActorAtById = useMemo<ReadonlyMap<string, number>>(() => {
+    const map = new Map<string, number>();
+    const bump = (actorId: string, at: number) => {
+      if (!Number.isFinite(at) || at <= 0) return;
+      const prev = map.get(actorId) ?? 0;
+      if (at > prev) map.set(actorId, at);
+    };
+
+    const commodoreActorIdByCommodoreId = new Map<string, string>();
+    const actorIdByName = new Map<string, string>();
+    for (const actor of actors) {
+      if (actor.role === "commodore" && actor.commodoreId) {
+        commodoreActorIdByCommodoreId.set(actor.commodoreId, actor.id);
+      }
+      if (!actorIdByName.has(actor.name) || actor.role === "commodore") {
+        actorIdByName.set(actor.name, actor.id);
+      }
+    }
+
+    for (const summary of commodoreSummaries) {
+      const actorId = commodoreActorIdByCommodoreId.get(summary.commodoreId);
+      if (!actorId) continue;
+      const latestAt = Math.max(summary.last?.at ?? 0, summary.lastResponse?.at ?? 0);
+      if (latestAt > 0) bump(actorId, latestAt);
+    }
+
+    for (const entry of mergedFeed) {
+      if (entry.at <= 0) continue;
+      if (entry.kind === "player" && entry.targetName) {
+        const targetId = actorIdByName.get(entry.targetName);
+        if (targetId) bump(targetId, entry.at);
+        continue;
+      }
+      if (
+        (entry.kind === "speech" || entry.kind === "peer" || entry.kind === "ask")
+        && actorsById.has(entry.actorId)
+      ) {
+        bump(entry.actorId, entry.at);
+      }
+    }
+
+    return map;
+  }, [actors, actorsById, commodoreSummaries, mergedFeed]);
 
   const handleFocusActor = useCallback((actorId: string) => {
     if (!actorsRef.current.some((a) => a.id === actorId)) return;
@@ -3139,6 +3317,7 @@ export const WorldChatLog = memo(function WorldChatLog({
                 ref={composerRef}
                 actors={actors}
                 sharedTheaters={sharedTheaters}
+                recentActorAtById={recentActorAtById}
                 nearActor={nearActor}
                 chatActive={chatActive}
                 pendingChatMention={store.pendingChatMention}

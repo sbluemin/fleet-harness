@@ -3310,7 +3310,7 @@ html[data-window-drag="true"] .the-world-root :is(
   bottom: calc(100% + 6px);
   display: flex;
   flex-direction: column;
-  max-height: min(300px, calc(100dvh - 180px));
+  max-height: min(292px, calc(100dvh - 180px));
   border-radius: var(--radius-md);
   background: oklch(13% 0.014 255 / 95%);
   backdrop-filter: blur(18px);
@@ -3364,13 +3364,33 @@ html[data-window-drag="true"] .the-world-root :is(
   opacity: 0.78;
 }
 
+.the-world-chat-mention-scope-hint {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: oklch(72% 0.01 255);
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  line-height: 1.2;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.the-world-chat-mention-scope-hint .the-world-keycap {
+  height: 17px;
+  padding: 0 5px;
+  font-size: var(--t-2xs);
+  line-height: 15px;
+}
+
 .the-world-chat-mention-list {
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  max-height: min(236px, calc(100dvh - 236px));
+  max-height: min(232px, calc(100dvh - 236px));
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 5px;
@@ -3443,6 +3463,12 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--warn);
 }
 
+.the-world-chat-mention-status-tag.is-recent {
+  border-color: oklch(100% 0 0 / 12%);
+  background: oklch(100% 0 0 / 6%);
+  color: oklch(78% 0.01 255);
+}
+
 .the-world-chat-mention-shared-badge {
   width: 18px;
   height: 18px;
@@ -3476,7 +3502,7 @@ html[data-window-drag="true"] .the-world-root :is(
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 5px 8px;
+  padding: 4px 8px;
   border: 1px solid transparent;
   border-radius: var(--radius-xs);
   background: transparent;
@@ -3508,7 +3534,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-chat-mention-divider {
   height: 1px;
-  margin: 3px 4px;
+  margin: 2px 4px;
   background: oklch(100% 0 0 / 12%);
   flex-shrink: 0;
 }
@@ -18404,6 +18430,16 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-hud-ink-strong);
 }
 
+.the-world-root .the-world-chat-mention-scope-hint {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-chat-mention-scope-hint .the-world-keycap {
+  background: var(--world-hud-keycap-bg);
+  border-color: var(--world-hud-keycap-border);
+  color: var(--world-hud-ink);
+}
+
 .the-world-root .the-world-chat-mention-section-head,
 .the-world-root .the-world-chat-mention-empty {
   color: var(--world-hud-ink-muted);
@@ -18426,6 +18462,12 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root .the-world-chat-mention-status-tag.is-error {
   background: color-mix(in oklch, var(--warn) 14%, var(--world-read-card));
   color: var(--warn);
+}
+
+.the-world-root .the-world-chat-mention-status-tag.is-recent {
+  border-color: var(--world-read-border-subtle);
+  background: var(--world-read-chip);
+  color: var(--world-hud-ink-muted);
 }
 
 .the-world-root .the-world-chat-mention-shared-badge {
@@ -20619,16 +20661,64 @@ html[data-window-drag="true"] .the-world-root :is(
 /* 스크롤 힌트('아래로 스크롤 ▾'): 행 절단 없는 은은한 글래스 푸터 + 부드러운 경계 */
 .the-world-root .the-world-panel .the-world-wr-ranking,
 .the-world-root .the-world-panel .the-world-gazette-list {
-  padding-bottom: 6px;
+  padding-bottom: 12px;
+  scroll-padding-bottom: 12px;
 }
 
 .the-world-root .the-world-panel .the-world-fast-travel-fade {
-  margin-top: 4px;
+  margin-top: 6px;
   height: 26px;
   border-radius: var(--radius-xs);
   border: 1px solid var(--world-read-border-subtle);
   background: var(--world-read-chip);
   color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-panel.the-world-gazette-modal {
+  max-height: min(706px, calc(100vh - 48px));
+}
+
+.the-world-root .the-world-gazette-modal .the-world-gazette-col:last-child .the-world-gazette-row.is-digest-row {
+  padding: 6px 10px;
+}
+
+.the-world-root .the-world-gazette-modal .the-world-gazette-body {
+  overflow: hidden;
+  padding-bottom: var(--space-4);
+}
+
+.the-world-root .the-world-gazette-modal .the-world-gazette-kpis,
+.the-world-root .the-world-gazette-modal .the-world-gazette-highlight {
+  flex: 0 0 auto;
+}
+
+.the-world-root .the-world-gazette-modal .the-world-gazette-columns {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.the-world-root .the-world-gazette-modal .the-world-gazette-col,
+.the-world-root .the-world-gazette-modal .the-world-wr-ranking-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.the-world-root .the-world-gazette-modal .the-world-gazette-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  padding-bottom: 14px;
+  scroll-padding-bottom: 14px;
+}
+
+@media (max-height: 620px), (max-width: 780px) {
+  .the-world-root .the-world-gazette-modal .the-world-gazette-body {
+    overflow-y: auto;
+  }
+
+  .the-world-root .the-world-gazette-modal .the-world-gazette-list {
+    max-height: min(336px, 42vh);
+  }
 }
 
 .the-world-root .the-world-panel .the-world-fast-travel-fade:hover {
@@ -21630,16 +21720,16 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-root .the-world-war-room .the-world-panel-head {
-  padding: 8px var(--space-4);
+  padding: 7px var(--space-4);
 }
 
 .the-world-root .the-world-war-room .the-world-panel-tabs {
-  padding: 5px var(--space-4);
+  padding: 4px var(--space-4);
 }
 
 .the-world-root .the-world-war-room .the-world-wr-body {
-  padding: 8px var(--space-4) 14px;
-  gap: 7px;
+  padding: 7px var(--space-4) 12px;
+  gap: 6px;
 }
 
 .the-world-root .the-world-war-room .the-world-wr-kpis,
@@ -21732,12 +21822,12 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-root .the-world-war-room .the-world-wr-kpi {
-  padding: 6px var(--space-3);
+  padding: 5px var(--space-3);
   gap: 1px;
 }
 
 .the-world-root .the-world-war-room .the-world-wr-rally-btn {
-  height: 32px;
+  height: 30px;
 }
 
 .the-world-root .the-world-war-room .the-world-wr-ranking-wrap {
@@ -21749,12 +21839,13 @@ html[data-window-drag="true"] .the-world-root :is(
   flex: 1 1 auto;
   min-height: 0;
   gap: 4px;
-  padding-bottom: 2px;
-  max-height: 312px;
+  padding-bottom: 12px;
+  scroll-padding-bottom: 12px;
+  max-height: 308px;
 }
 
 .the-world-root .the-world-war-room .the-world-wr-ranking.is-ranking-mode {
-  max-height: 312px;
+  max-height: 308px;
 }
 
 .the-world-root .the-world-war-room .the-world-wr-ranking.is-atlas-mode {
@@ -21766,7 +21857,7 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-root .the-world-war-room .the-world-wr-rank-visit {
-  padding: 3px 6px;
+  padding: 2px 6px;
 }
 
 .the-world-root .the-world-war-room .the-world-wr-atlas-main {
@@ -21783,20 +21874,20 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-root .the-world-war-room .the-world-fast-travel-fade {
   flex: 0 0 auto;
-  margin-top: 4px;
-  height: 24px;
+  margin-top: 6px;
+  height: 26px;
 }
 
 .the-world-root .the-world-war-room .the-world-wr-targets {
-  gap: 5px 6px;
-  padding: 6px 8px;
+  gap: 4px 6px;
+  padding: 5px 8px;
 }
 
 .the-world-root .the-world-war-room .the-world-wr-shared-targets {
   flex-direction: column;
   align-items: stretch;
-  gap: 6px;
-  padding: 6px 8px;
+  gap: 4px;
+  padding: 5px 8px;
 }
 
 .the-world-root .the-world-war-room .the-world-wr-shared-targets-head {
