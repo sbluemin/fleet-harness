@@ -41,7 +41,7 @@
   scroll-padding-bottom: var(--space-3);
 }
 
-/* 브라우저 안내 줄 — 도킹 분할 아래, 컴포저 위에 고정 배치한다. */
+/* 브라우저 핸드오프 안내 — 도킹 분할 아래, 컴포저 위에 고정 배치한다. */
 .commander-flow-browser-notice {
   flex: none;
   min-width: 0;

@@ -141,7 +141,7 @@ export function resolveBrowserSurfaceMode(
 export type BrowserSurfaceTriggerOutcome = "opened" | "closed" | "focused" | "unavailable";
 
 /**
- * 지구본·활동 줄의 브라우저 열기/닫기/포커스 동작을 `PageSlot` 상태에 맞게 분기한다.
+ * 지구본의 브라우저 열기/닫기/포커스 동작을 `PageSlot` 상태에 맞게 분기한다.
  * - `pages === null`: `"unavailable"` (비네이티브 화면에서는 열기 동작 없음)
  * - `presentation === "detached"`: `pages.focusWindow(surface)` (분리 창 포커스; 옛 셸 호환에서는 pane 닫기/원격 토글)
  * - `presentation === "attached"`: 칸 접기(`closeColumn`)
