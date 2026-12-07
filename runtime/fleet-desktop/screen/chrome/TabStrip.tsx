@@ -36,6 +36,8 @@ export interface TabStripProps {
   readonly activePopover: ChromePopoverRequest | null;
   readonly onPopoverChange: (next: ChromePopoverRequest | null) => void;
   readonly railRef?: RefObject<HTMLDivElement | null>;
+  /** V1: True when a narrow pane temporarily auto-collapses a pinned vertical rail without mutating user prefs. */
+  readonly autoCollapsed?: boolean;
   readonly onFlyoutPointerEnter?: (event: PointerEvent<HTMLDivElement>) => void;
   readonly onFlyoutPointerLeave?: (event: PointerEvent<HTMLDivElement>) => void;
 }
@@ -61,10 +63,11 @@ export function TabStrip({
   activePopover,
   onPopoverChange,
   railRef,
+  autoCollapsed = false,
   onFlyoutPointerEnter,
   onFlyoutPointerLeave,
 }: TabStripProps): ReactElement {
-  const model = useMemo(() => deriveTabStripModel(state, t), [state, t]);
+  const model = useMemo(() => deriveTabStripModel(state, t, undefined, autoCollapsed), [state, t, autoCollapsed]);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const tabsRef = useRef<HTMLDivElement | null>(null);
   const hoverLeaveRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -279,7 +282,7 @@ export function TabStrip({
             return (
               <div
                 key={tab.id}
-                className={`fc-tab${tab.active ? " is-active" : ""}${tab.loading ? " is-loading" : ""}${tab.isAgent ? " is-agent" : ""}${tab.isWorking ? " is-working" : ""}`}
+                className={`fc-tab${tab.active ? " is-active" : ""}${tab.loading ? " is-loading" : ""}${tab.isAgent ? " is-agent" : ""}${tab.isWorking ? " is-working" : ""}${tab.activeActor ? " has-operator" : ""}`}
                 role="tab"
                 tabIndex={0}
                 data-id={tab.id}

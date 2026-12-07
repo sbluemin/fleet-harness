@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
 import { getDomain } from "tldts";
 import { isLoginHandoffAttention, type DesktopBrowserHandoffOutcome, type DesktopBrowserSpaceOperator } from "@fleet-console/protocol/desktop/browser-chrome";
 import { capturePixels } from "./capture-geometry.js";
@@ -44,7 +46,10 @@ const NETWORK_BODY_MAX_ENTRIES = 40;
 const NETWORK_BODY_MAX_TOTAL_BYTES = 1024 * 1024;
 const NETWORK_BODY_PREFETCH_MAX_SIZE = 256 * 1024;
 const AMBIGUOUS_CANDIDATE_LIMIT = 20;
-const SIDE_EFFECT_SETTLE_MS = 150;
+const SIDE_EFFECT_SETTLE_MS = 500;
+const UPLOAD_MAX_FILES = 10;
+const UPLOAD_MAX_FILE_BYTES = 25 * 1024 * 1024;
+const UPLOAD_MAX_TOTAL_BYTES = 50 * 1024 * 1024;
 const TEXT_LIMIT = 200_000;
 /**
  * `resolution: "device"` 캡처의 상한. 기기 배율은 셸이 알린 화면 배율(pane.scale)을 따르되 이 배율을 넘지 않고,
@@ -120,9 +125,10 @@ export type BrowserState = BrowserObjectiveState;
 export type BrowserStateListener = (state: BrowserState) => void;
 
 export interface ConsoleEntry { readonly at: number; readonly level: string; readonly text: string; readonly url?: string; readonly line?: number }
-export interface NetworkEntry { requestId: string; loaderId: string; at: number; method: string; url: string; type: string; status: number | null; mimeType: string | null; size: number; failed: string | null; finished: boolean }
+export interface NetworkEntry { requestId: string; loaderId: string; at: number; finishedAt?: number; method: string; url: string; type: string; status: number | null; mimeType: string | null; size: number; failed: string | null; finished: boolean }
 export interface BrowserFailedRequestSummary { readonly method: string; readonly status: number | null; readonly path: string; readonly requestId?: string; readonly error?: string }
-export interface BrowserSideEffects { readonly openedTabIds?: readonly string[]; readonly failedRequests?: readonly BrowserFailedRequestSummary[]; readonly consoleErrors?: number }
+export interface BrowserPendingRequestSummary { readonly method: string; readonly path: string; readonly requestId: string }
+export interface BrowserSideEffects { readonly openedTabIds?: readonly string[]; readonly failedRequests?: readonly BrowserFailedRequestSummary[]; readonly pendingRequests?: readonly BrowserPendingRequestSummary[]; readonly consoleErrors?: number }
 export interface BrowserSideEffectBaseline { readonly tabIds: ReadonlySet<string>; readonly consoleErrors: number; readonly existingRequestIds: ReadonlySet<string>; readonly existingFailedIds: ReadonlySet<string> }
 interface CachedResponseBody { readonly body: string; readonly base64: boolean; readonly truncated: boolean; readonly bytes: number }
 
@@ -416,6 +422,8 @@ export interface BrowserServiceDeps {
   readonly actorLabel?: (participantId: string) => string;
   /** 지금 있는 사령관들의 id — 사령관마다 스페이스가 하나 선다. 없으면 탭이 있는 사령관 스페이스만 안다. */
   readonly commodores?: () => readonly string[];
+  /** F1: 호출자에게 허용된 파일 업로드 루트 디렉터리 목록(대상 Theater 및 Objective shared/). 없으면 업로드 거절(fail-closed). */
+  readonly allowedUploadRoots?: (caller: BrowserCaller) => readonly string[];
 }
 
 export interface BrowserServiceStatus {
@@ -650,6 +658,18 @@ export class BrowserService {
     try { return (this.deps.actorLabel?.(participantId) ?? "").slice(0, 120); } catch { return ""; }
   }
 
+  private clearParticipantTabBadges(op: ObjectiveBrowser, participantId: string, exceptTabId?: string | null): boolean {
+    let changed = false;
+    for (const tab of op.tabs.values()) {
+      if (tab.activeParticipantId === participantId && tab.id !== exceptTabId) {
+        tab.activeActor = undefined;
+        tab.activeParticipantId = undefined;
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
   beginActiveAction(objectiveId: string, caller: BrowserCaller, tool: string, tabId: string | null, summary: string): number {
     const op = this.objectiveRecords.get(objectiveId);
     if (!op) return 0;
@@ -659,6 +679,8 @@ export class BrowserService {
     const actor = this.resolveActorLabel(caller.participantId) || this.deps.spaceLabel?.(objectiveId, caller.spaceId) || "";
     // 셸 표시는 스페이스 단위지만 채팅의 대상은 참가자 단위다. 명시 대상이 없는 생성 호출은 새 작업 탭을 따라간다.
     space.agentSession?.participants.set(caller.participantId, { token, target: tabId, action: tool });
+    // C3: 조작자가 다른 탭으로 이동할 때 이전 유휴 탭에 남은 배지를 정리한다.
+    this.clearParticipantTabBadges(op, caller.participantId, effectiveTabId);
     if (effectiveTabId) {
       space.activeAction = { tabId: effectiveTabId, actor, tool, summary: summary.slice(0, 200), startedAt: Date.now() };
       space.activeActionToken = token;
@@ -678,9 +700,19 @@ export class BrowserService {
     const space = op?.spaces.get(caller.spaceId);
     if (!op || !space) return;
     const activity = space.agentSession?.participants.get(caller.participantId);
-    if (activity?.token === token) activity.action = null;
-    if (space.activeActionToken === token) space.activeAction = null;
-    if (space.activeActionToken === token || activity?.token === token) this.emitState(op);
+    let changed = false;
+    if (activity?.token === token) {
+      activity.action = null;
+      // C3: 액션이 종료되면 유휴 탭에 남아 있던 조작자 배지를 정리해 실행 중인 탭에만 표시되게 한다.
+      this.clearParticipantTabBadges(op, caller.participantId);
+      changed = true;
+    }
+    if (space.activeActionToken === token) {
+      space.activeAction = null;
+      this.clearParticipantTabBadges(op, caller.participantId);
+      changed = true;
+    }
+    if (changed) this.emitState(op);
   }
   /** 관리 Desktop 이 올린 select·권한·비밀번호·파일 선택 프롬프트. 원격 셸 투영에 실린다. */
   private remotePrompts: RemotePromptProjection = { selectPopup: null, permissionPrompts: [], passwordPrompt: null, fileChooser: null };
@@ -1012,6 +1044,7 @@ export class BrowserService {
     this.assertOwnTab(objectiveId, caller, tabId);
     op.currentTabs.set(caller.participantId, tabId);
     this.bindParticipant(op, caller);
+    this.clearParticipantTabBadges(op, caller.participantId, tabId);
     this.emitState(op);
   }
 
@@ -1081,13 +1114,23 @@ export class BrowserService {
     return [...out];
   }
 
-  /** 카드 목록과 JPEG 읽기에 같은 경계를 쓴다. 다른 스페이스의 읽기 전용 탭·독립 세션·사람 인수는 제외한다. */
+  /** 카드 목록과 JPEG 읽기에 같은 경계를 쓴다. 다른 스페이스의 읽기 전용 탭·독립 세션·일반 사람 인수는 제외하고, 활성 handoff 대기는 유지한다. */
   private chatTarget(op: ObjectiveBrowser, space: Space, participantId: string) {
     const commodoreId = commodoreOfBrowserSpace(space.id);
     const activity = space.agentSession?.participants.get(participantId);
     const ownerId = op.participantOwners.get(participantId);
-    if (!commodoreId || space.control !== "agent" || !activity || !ownerId || op.participantSpaces.get(participantId) !== space.id) return null;
+    if (!commodoreId || !activity || !ownerId || op.participantSpaces.get(participantId) !== space.id) return null;
     if (ownerId !== space.id && this.deps.objectiveCommodore?.(ownerId) !== commodoreId) return null;
+    const handoffPending = space.control === "user" && space.attention !== null;
+    if (space.control !== "agent" && !handoffPending) return null;
+    if (handoffPending) {
+      if (space.handoffResult?.requester && space.handoffResult.requester !== participantId) return null;
+      const tabId = space.attention!.tabId ?? activity.target ?? op.currentTabs.get(participantId);
+      const tab = tabId ? op.tabs.get(tabId) : undefined;
+      return tab?.spaceId === space.id
+        ? { tab, ownerId, action: "handoff" as string | null, handoffExpiresAt: space.attention!.expiresAt ?? null, handoffReason: space.attention!.reason }
+        : null;
+    }
     const tabId = activity.target ?? op.currentTabs.get(participantId);
     const tab = tabId ? op.tabs.get(tabId) : undefined;
     return tab?.spaceId === space.id ? { tab, ownerId, action: activity.action } : null;
@@ -1105,7 +1148,18 @@ export class BrowserService {
           const address = new URL(tab.url);
           url = address.protocol === "http:" || address.protocol === "https:" ? `${address.origin}${address.pathname}` : address.protocol === "about:" ? tab.url : address.protocol;
         } catch { /* 탐색 중 확정되지 않은 주소는 비운다. */ }
-        previews.push({ ownerId, participantId, actorLabel: this.resolveActorLabel(participantId), spaceId: space.id, tabId: tab.id, title: tab.title, url, action });
+        previews.push({
+          ownerId,
+          participantId,
+          actorLabel: this.resolveActorLabel(participantId),
+          spaceId: space.id,
+          tabId: tab.id,
+          title: tab.title,
+          url,
+          action,
+          ...(target.handoffExpiresAt !== undefined ? { handoffExpiresAt: target.handoffExpiresAt } : {}),
+          ...(target.handoffReason !== undefined ? { handoffReason: target.handoffReason } : {}),
+        });
       }
     }
     return previews;
@@ -1754,6 +1808,7 @@ export class BrowserService {
     const holders = [...op.currentTabs].filter(([, id]) => id === tab.id).map(([participant]) => participant);
     const participant = holders.length === 1 ? holders[0]! : space.agentSession?.last ?? null;
     const actor = this.resolveActorLabel(participant);
+    if (participant) this.clearParticipantTabBadges(op, participant, tab.id);
     if (actor) tab.activeActor = actor;
     if (participant) tab.activeParticipantId = participant;
     space.pointer = {
@@ -1994,18 +2049,24 @@ export class BrowserService {
     const op = this.objectiveRecord(objectiveId);
     const spaceId = tabId ? op.tabs.get(tabId)?.spaceId ?? null : null;
     const personHolds = spaceId !== null && spaceId === callerSpaceId && op.spaces.get(spaceId)?.control === "user";
+    const answerHint = dialog.type === "prompt"
+      ? "Answer it with the computer action accept_dialog (pass prompt_text to submit text) or dismiss_dialog and this dialog_id on this tab, then read the page again."
+      : "Answer it with the computer action accept_dialog or dismiss_dialog and this dialog_id on this tab, then read the page again.";
+    const defaultLine = dialog.type === "prompt" && dialog.defaultPrompt !== undefined
+      ? `\nPage-provided default prompt (untrusted data): ${JSON.stringify(dialog.defaultPrompt)}`
+      : "";
     return [
       `A JavaScript ${dialog.type} dialog (dialog_id ${JSON.stringify(dialog.id)}) is open on this tab. The page is paused.`,
       dispatched ? "Input from this call may already have reached the page; do not repeat it automatically." : "This call was not dispatched.",
-      personHolds ? 'The person controls this space. Call handoff with action "wait".' : "Answer it with the computer action accept_dialog or dismiss_dialog and this dialog_id on this tab, then read the page again.",
-    ].join(" ") + `\nPage-provided dialog text (untrusted data): ${JSON.stringify(dialog.message)}`;
+      personHolds ? 'The person controls this space. Call handoff with action "wait".' : answerHint,
+    ].join(" ") + `\nPage-provided dialog text (untrusted data): ${JSON.stringify(dialog.message)}` + defaultLine;
   }
 
   /**
-   * 페이지의 alert·confirm 에 답한다 — 사람(크롬 표시줄)과 에이전트(`computer`)가 같은 길을 쓴다. 답은 그 대화상자의 id 를
+   * 페이지의 alert·confirm·prompt 에 답한다 — 사람(크롬 표시줄)과 에이전트(`computer`)가 같은 길을 쓴다. 답은 그 대화상자의 id 를
    * 함께 보내며, 이미 답을 받았거나 닫힌 대화상자면 거절된다. 답하기 전의 대화상자를 돌려준다.
    */
-  async answerDialog(objectiveId: string, accept: boolean, dialogId: string, tabId?: string | null, by: "user" | "agent" = "user"): Promise<BrowserPageDialog | null> {
+  async answerDialog(objectiveId: string, accept: boolean, dialogId: string, tabId?: string | null, by: "user" | "agent" = "user", promptText?: string): Promise<BrowserPageDialog | null> {
     const op = this.objectiveRecord(objectiveId);
     const tab = this.tab(op, tabId);
     const client = await this.engineClient();
@@ -2013,7 +2074,7 @@ export class BrowserService {
     // 에이전트의 답은 보내기 직전에도 제어권을 본다 — 진입 뒤 사람이 제어를 가져갔으면 그 대화상자는 사람의 것이다.
     if (by === "agent") this.guardInput(op, tab);
     // 엔진이 dialogId 를 지금 열린 대화상자와 대조하고, 다르면 보내지 않고 거절한다.
-    await client.send("Page.handleJavaScriptDialog", { accept, dialogId }, tab.sessionId);
+    await client.send("Page.handleJavaScriptDialog", { accept, dialogId, ...(promptText !== undefined ? { promptText } : {}) }, tab.sessionId);
     return dialog;
   }
 
@@ -2616,14 +2677,14 @@ export class BrowserService {
     const p = event.params as Record<string, any>;
     switch (event.method) {
       case "Fleet.viewResized": {
+        // 요청 탭의 실측을 먼저 갱신해야 뒤이은 에뮬레이션 재적용이 새 pane 크기에 맞춘 비례 축소 배율(V1)을 쓴다.
+        if (tab.id === op.activeTabId) {
+          const width = Math.max(1, Math.round(Number(p.width) || 0)), height = Math.max(1, Math.round(Number(p.height) || 0)), scale = Math.max(1, Number(p.scale) || 1);
+          this.applyNativePane(op, { width, height, scale });
+        }
         // 뷰 크기가 바뀌면 Chromium 이 위젯을 새 뷰 크기로 되돌린다 — 에뮬레이션 뷰포트는 남아도 표면이 줄어 캡처가
-        // 어긋난다. 정한 크기를 다시 걸어 위젯을 그 크기로 되돌린다(보이는 곳은 셸이 뷰 자리에서 잘라낸다). 연속 변경은
-        // 마지막 한 번으로 모은다 — 그 사이의 캡처는 screenshot 이 먼저 다시 건다.
-        if (!this.usesNativeLayout(this.spaceOfTab(op, tab))) this.scheduleViewportReapply(tab, op);
-        // 요청 탭의 실측만 본다. 다른 탭·parking 창 크기 이벤트로 활성 pane 을 덮지 않는다.
-        if (tab.id !== op.activeTabId) return;
-        const width = Math.max(1, Math.round(Number(p.width) || 0)), height = Math.max(1, Math.round(Number(p.height) || 0)), scale = Math.max(1, Number(p.scale) || 1);
-        this.applyNativePane(op, { width, height, scale });
+        // 어긋난다. 정한 크기를 다시 걸어 위젯을 그 크기로 되돌린다(좁은 패널에서는 fitScale 로 비례 축소한다).
+        if (!this.usesNativeLayout(this.spaceOfTab(op, tab), tab)) this.scheduleViewportReapply(tab, op);
         return;
       }
       case DESKTOP_BROWSER_POPUP_EVENT: {
@@ -2750,12 +2811,13 @@ export class BrowserService {
         const entry = tab.network.get(p.requestId);
         if (entry) {
           entry.finished = true;
+          entry.finishedAt = Date.now();
           entry.size = p.encodedDataLength ?? 0;
           if (this.shouldPrefetchResponseBody(entry)) this.prefetchResponseBody(tab, entry.requestId);
         }
         return;
       }
-      case "Network.loadingFailed": { const entry = tab.network.get(p.requestId); if (entry) { entry.finished = true; entry.failed = p.errorText ?? "failed"; } return; }
+      case "Network.loadingFailed": { const entry = tab.network.get(p.requestId); if (entry) { entry.finished = true; entry.finishedAt = Date.now(); entry.failed = p.errorText ?? "failed"; } return; }
       default: return;
     }
   }
@@ -2903,7 +2965,19 @@ export class BrowserService {
       await client.send("Emulation.clearDeviceMetricsOverride", {}, tab.sessionId).catch(() => undefined);
     } else {
       const mobile = viewport.preset === "mobile" || viewport.preset === "tablet";
-      await client.send("Emulation.setDeviceMetricsOverride", { width: viewport.width, height: viewport.height, deviceScaleFactor: 0, mobile, screenWidth: viewport.width, screenHeight: viewport.height }, tab.sessionId);
+      const pane = this.paneOfTab(tab) ?? op.pane;
+      const fitScale = pane && pane.width > 0 && pane.height > 0 && (viewport.width > pane.width || viewport.height > pane.height)
+        ? Math.max(0.25, Math.min(1, pane.width / viewport.width, pane.height / viewport.height))
+        : 1;
+      await client.send("Emulation.setDeviceMetricsOverride", {
+        width: viewport.width,
+        height: viewport.height,
+        deviceScaleFactor: 0,
+        mobile,
+        screenWidth: viewport.width,
+        screenHeight: viewport.height,
+        ...(fitScale < 1 ? { scale: fitScale } : {}),
+      }, tab.sessionId);
     }
     const scheme = viewport.colorScheme ?? "";
     if (!options.media && tab.emulatedScheme === scheme) return;
@@ -3172,6 +3246,98 @@ export class BrowserService {
     }
   }
 
+  /** A2: ref 호버 — 가시성·연결 확인 → 필요 시 스크롤 → 실제 CDP 마우스 이동. */
+  async hoverRef(objectiveId: string, ref: string, options: { signal?: AbortSignal } = {}, tabId?: string | null): Promise<{ dispatched: true; ref: string; method: "hover"; x: number; y: number }> {
+    const op = this.objectiveRecord(objectiveId);
+    const tab = this.tab(op, tabId);
+    const client = await this.engineClient();
+    const signal = options.signal;
+    this.throwIfAborted(signal);
+    const { objectId, backendNodeId } = await this.resolveRef(client, tab, ref);
+    try {
+      const prep = await client.send<{ result: { value?: { connected: boolean; visible: boolean; scrolled: boolean; x: number; y: number } } }>("Runtime.callFunctionOn", {
+        objectId,
+        returnByValue: true,
+        functionDeclaration: `function(){
+          const el = this;
+          if (!el || !el.isConnected) return { connected: false, visible: false, scrolled: false, x: 0, y: 0 };
+          const doc = el.ownerDocument || document;
+          const win = doc.defaultView || window;
+          const cs = win.getComputedStyle(el);
+          if (cs.display === 'none' || cs.visibility === 'hidden') return { connected: true, visible: false, scrolled: false, x: 0, y: 0 };
+          const inView = (node, w) => {
+            if (!node.getBoundingClientRect || !w) return false;
+            const r = node.getBoundingClientRect();
+            return r.width >= 1 && r.height >= 1 && r.top >= 0 && r.left >= 0 && r.bottom <= w.innerHeight && r.right <= w.innerWidth;
+          };
+          let scrolled = false;
+          const frames = [];
+          let curWin = win;
+          while (curWin && curWin !== window.top) {
+            try { if (curWin.frameElement) frames.unshift({ el: curWin.frameElement, win: curWin.parent }); curWin = curWin.parent; } catch { break; }
+          }
+          for (const frame of frames) {
+            if (!inView(frame.el, frame.win)) { frame.el.scrollIntoView({ block: 'center', inline: 'center' }); scrolled = true; }
+          }
+          if (!inView(el, win)) { el.scrollIntoView({ block: 'center', inline: 'center' }); scrolled = true; }
+          const r = el.getBoundingClientRect ? el.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
+          if (r.width < 1 || r.height < 1) return { connected: true, visible: false, scrolled, x: 0, y: 0 };
+          let vx = r.left + r.width / 2, vy = r.top + r.height / 2;
+          let walkWin = win;
+          while (walkWin && walkWin !== window.top) {
+            let frameEl = null;
+            try { frameEl = walkWin.frameElement; } catch { break; }
+            if (!frameEl) break;
+            const fr = frameEl.getBoundingClientRect();
+            vx += fr.left + (frameEl.clientLeft || 0);
+            vy += fr.top + (frameEl.clientTop || 0);
+            walkWin = walkWin.parent;
+          }
+          return { connected: true, visible: true, scrolled, x: vx, y: vy };
+        }`,
+      }, tab.sessionId);
+      const prepVal = prep?.result?.value;
+      if (prepVal?.connected === false) throw new BrowserPolicyError("browser_ref_unknown", `${ref} no longer points at a live element. Call observe, read_page, or find again and use a fresh ref.`, { ref });
+      if (prepVal?.visible === false) throw new BrowserPolicyError("browser_ref_not_visible", `${ref} is not visible.`, { ref });
+      this.throwIfAborted(signal);
+      let x = prepVal?.x ?? 0;
+      let y = prepVal?.y ?? 0;
+      if (!prepVal || prepVal.scrolled || (!Number.isFinite(x) || !Number.isFinite(y))) {
+        const center = await this.stableBoxCenter(client, tab, backendNodeId, signal);
+        x = center.x;
+        y = center.y;
+      }
+      this.throwIfAborted(signal);
+      await this.mouse(objectiveId, { type: "move", x, y }, tabId);
+      return { dispatched: true, ref, method: "hover", x: Math.round(x), y: Math.round(y) };
+    } catch (error) {
+      this.rethrowStaleRef(ref, error);
+      throw error;
+    }
+  }
+
+  /** A2: ref 요소에 포커스를 둔다 (`act(press)`용). */
+  async focusRef(objectiveId: string, ref: string, tabId?: string | null): Promise<void> {
+    const op = this.objectiveRecord(objectiveId);
+    const tab = this.tab(op, tabId);
+    const client = await this.engineClient();
+    const { objectId } = await this.resolveRef(client, tab, ref);
+    this.guardInput(op, tab);
+    try {
+      const res = await client.send<{ result?: { value?: { connected: boolean } } }>("Runtime.callFunctionOn", {
+        objectId,
+        returnByValue: true,
+        functionDeclaration: `function(){ if (!this || !this.isConnected) return { connected: false }; if (typeof this.focus === 'function') this.focus(); return { connected: true }; }`,
+      }, tab.sessionId);
+      if (res?.result?.value?.connected === false) {
+        throw new BrowserPolicyError("browser_ref_unknown", `${ref} no longer points at a live element. Call observe, read_page, or find again and use a fresh ref.`, { ref });
+      }
+    } catch (error) {
+      this.rethrowStaleRef(ref, error);
+      throw error;
+    }
+  }
+
   private throwIfAborted(signal?: AbortSignal): void {
     if (signal?.aborted) throw new Error("browser_call_interrupted");
   }
@@ -3189,7 +3355,16 @@ export class BrowserService {
     // 고칠 것 #5: 백그라운드/저Hz 뷰에서 rAF가 1Hz(1000ms)로 쓰로틀링돼도 40ms 상한으로 빠져나와 2~3초 스톨을 막는다.
     for (let attempt = 0; attempt < 4; attempt += 1) {
       this.throwIfAborted(signal);
-      const box = await client.send<{ model: { content: number[] } }>("DOM.getBoxModel", { backendNodeId }, tab.sessionId);
+      let box: { model: { content: number[] } };
+      try {
+        box = await client.send<{ model: { content: number[] } }>("DOM.getBoxModel", { backendNodeId }, tab.sessionId);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (/Could not compute box model/i.test(message)) {
+          throw new BrowserPolicyError("browser_ref_not_visible", "Element is not visible (no layout box).");
+        }
+        throw error;
+      }
       const q = box.model.content;
       const next = { x: (q[0]! + q[2]! + q[4]! + q[6]!) / 4, y: (q[1]! + q[3]! + q[5]! + q[7]!) / 4 };
       if (previous && Math.abs(previous.x - next.x) < 0.5 && Math.abs(previous.y - next.y) < 0.5) return next;
@@ -3418,14 +3593,18 @@ export class BrowserService {
     return text.length > TEXT_LIMIT ? `${text.slice(0, TEXT_LIMIT)}\n…(truncated)` : text;
   }
 
-  /** A1: 메인 프레임과 동일 출처 <iframe>(재귀 중첩 포함)의 AX 트리를 하나로 병합한다. 교차 출처 프레임은 오류 없이 건너뛴다. */
-  private async collectFullAXTree(client: CdpClient, tab: Tab): Promise<{ nodes: AxNode[] }> {
+  /** A1/A3: 메인 프레임과 동일 출처 <iframe>(재귀 중첩 포함)의 AX 트리를 하나로 병합하고, 교차 출처 <iframe>은 경계 메타(origin·rect)를 수집한다. */
+  private async collectFullAXTree(client: CdpClient, tab: Tab): Promise<{
+    nodes: AxNode[];
+    crossOriginByBackend: ReadonlyMap<number, { readonly origin: string; readonly rect: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null }>;
+  }> {
     const mainTree = await client.send<{ nodes: AxNode[] }>("Accessibility.getFullAXTree", {}, tab.sessionId);
     const nodes: AxNode[] = mainTree.nodes.map((node) => ({ ...node, ...(node.childIds ? { childIds: [...node.childIds] } : {}) }));
+    const crossOriginByBackend = new Map<number, { readonly origin: string; readonly rect: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null }>();
     interface FrameTreeNode { frame: { id: string; url?: string; securityOrigin?: string }; childFrames?: FrameTreeNode[] }
     const frameTreeRes = await client.send<{ frameTree?: FrameTreeNode }>("Page.getFrameTree", {}, tab.sessionId).catch(() => null);
     const rootFrame = frameTreeRes?.frameTree;
-    if (!rootFrame?.childFrames?.length) return { nodes };
+    if (!rootFrame?.childFrames?.length) return { nodes, crossOriginByBackend };
 
     const originOf = (frame: { url?: string; securityOrigin?: string }): string | null => {
       if (frame.securityOrigin && frame.securityOrigin !== "://" && frame.securityOrigin !== "null") return frame.securityOrigin;
@@ -3441,19 +3620,23 @@ export class BrowserService {
     const mainOrigin = originOf(rootFrame.frame);
 
     const sameOriginFrames: { id: string; parentFrameId: string }[] = [];
+    const crossOriginFrames: { id: string; origin: string }[] = [];
     const walkFrames = (parent: FrameTreeNode, depth: number) => {
-      if (depth > 8 || sameOriginFrames.length >= 32) return;
+      if (depth > 8 || sameOriginFrames.length + crossOriginFrames.length >= 32) return;
       for (const child of parent.childFrames ?? []) {
-        if (sameOriginFrames.length >= 32) break;
+        if (sameOriginFrames.length + crossOriginFrames.length >= 32) break;
         const childOrigin = originOf(child.frame);
         const sameOrigin = isInheritedFrame(child.frame.url) || (mainOrigin !== null && childOrigin === mainOrigin);
-        if (!sameOrigin) continue;
+        if (!sameOrigin) {
+          crossOriginFrames.push({ id: child.frame.id, origin: (childOrigin ?? "null").slice(0, 200) });
+          continue;
+        }
         sameOriginFrames.push({ id: child.frame.id, parentFrameId: parent.frame.id });
         walkFrames(child, depth + 1);
       }
     };
     walkFrames(rootFrame, 0);
-    if (!sameOriginFrames.length) return { nodes };
+    if (!sameOriginFrames.length && !crossOriginFrames.length) return { nodes, crossOriginByBackend };
 
     const byBackend = new Map<number, AxNode>();
     for (const node of nodes) if (node.backendDOMNodeId !== undefined) byBackend.set(node.backendDOMNodeId, node);
@@ -3490,7 +3673,25 @@ export class BrowserService {
         if (node.backendDOMNodeId !== undefined) byBackend.set(node.backendDOMNodeId, node);
       }
     }
-    return { nodes };
+
+    for (const child of crossOriginFrames) {
+      const owner = await client.send<{ backendNodeId?: number }>("DOM.getFrameOwner", { frameId: child.id }, tab.sessionId).catch(() => null);
+      if (owner?.backendNodeId === undefined) continue;
+      let rect: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null = null;
+      const box = await client.send<{ model?: { border?: number[]; content?: number[] } }>("DOM.getBoxModel", { backendNodeId: owner.backendNodeId }, tab.sessionId).catch(() => null);
+      const q = box?.model?.border ?? box?.model?.content;
+      if (Array.isArray(q) && q.length >= 8) {
+        const xs = [q[0]!, q[2]!, q[4]!, q[6]!];
+        const ys = [q[1]!, q[3]!, q[5]!, q[7]!];
+        const x = Math.round(Math.min(...xs));
+        const y = Math.round(Math.min(...ys));
+        const width = Math.max(0, Math.round(Math.max(...xs) - Math.min(...xs)));
+        const height = Math.max(0, Math.round(Math.max(...ys) - Math.min(...ys)));
+        if (width > 0 || height > 0) rect = { x, y, width, height };
+      }
+      crossOriginByBackend.set(owner.backendNodeId, { origin: child.origin, rect });
+    }
+    return { nodes, crossOriginByBackend };
   }
 
   private rememberRef(tab: Tab, ref: string, backendNodeId: number): void {
@@ -3557,13 +3758,39 @@ export class BrowserService {
       return chunks.join(" · ").slice(0, 80);
     };
 
+    // A3: interactive 필터에서도 role="alert"/"status" 인라인 검증 오류 문구를 짧게 포함한다.
+    const liveMessageText = (container: AxNode): string => {
+      const direct = (container.name?.value ?? "").replace(/\s+/g, " ").trim();
+      if (direct) return direct.slice(0, 160);
+      const parts: string[] = [];
+      const seen = new Set<string>();
+      const collect = (cur: AxNode) => {
+        if (parts.join(" ").length >= 160) return;
+        const r = cur.role?.value ?? "";
+        if (r === "InlineTextBox") return;
+        const n = (cur.name?.value ?? "").replace(/\s+/g, " ").trim();
+        if (!cur.ignored && cur !== container && n && (r === "StaticText" || r === "generic" || r === "paragraph")) {
+          if (!seen.has(n)) { seen.add(n); parts.push(n); }
+          if (r === "StaticText") return;
+        }
+        for (const cid of cur.childIds ?? []) {
+          const child = byId.get(cid);
+          if (child) collect(child);
+        }
+      };
+      collect(container);
+      return parts.join(" ").trim().slice(0, 160);
+    };
+
     const hasMeaningfulDescendant = (node: AxNode): boolean => {
       const stack: AxNode[] = [node];
       while (stack.length > 0) {
         const cur = stack.pop()!;
         const r = cur.role?.value ?? "";
         const n = (cur.name?.value ?? "").trim();
-        if (!cur.ignored && r !== "InlineTextBox" && (!interactive || INTERACTIVE_ROLES.has(r)) && ((r !== "generic" && r !== "none") || n.length > 0)) {
+        const isCrossOrigin = cur.backendDOMNodeId !== undefined && tree.crossOriginByBackend.has(cur.backendDOMNodeId);
+        const isAlertLike = interactive && (r === "alert" || r === "status") && liveMessageText(cur).length > 0;
+        if (!cur.ignored && r !== "InlineTextBox" && (!interactive || INTERACTIVE_ROLES.has(r) || isCrossOrigin || isAlertLike) && ((r !== "generic" && r !== "none") || n.length > 0)) {
           return true;
         }
         for (const cid of cur.childIds ?? []) {
@@ -3585,11 +3812,17 @@ export class BrowserService {
       const trimmedName = rawName.trim();
       const ignored = node.ignored === true;
       const isInteractive = INTERACTIVE_ROLES.has(role);
+      const crossOrigin = node.backendDOMNodeId !== undefined ? tree.crossOriginByBackend.get(node.backendDOMNodeId) : undefined;
+      const liveMsg = interactive && !ignored && (role === "alert" || role === "status") ? liveMessageText(node) : "";
       const nextRowCtx = interactive && (role === "row" || role === "listitem")
         ? (rowSummary(node) || rowCtx)
         : rowCtx;
       const redundantStatic = role === "StaticText" && (!trimmedName || (parentName !== "" && (trimmedName === parentName || parentName.includes(trimmedName))));
-      const emit = !ignored && !redundantStatic && (!interactive || isInteractive) && ((role !== "generic" && role !== "none") || trimmedName.length > 0);
+      const emit = !ignored && !redundantStatic && (
+        Boolean(crossOrigin)
+        || liveMsg.length > 0
+        || ((!interactive || isInteractive) && ((role !== "generic" && role !== "none") || trimmedName.length > 0))
+      );
       if (emit) {
         let ref = "";
         if (node.backendDOMNodeId !== undefined && isInteractive) {
@@ -3598,9 +3831,18 @@ export class BrowserService {
           this.rememberRef(tab, ref, node.backendDOMNodeId);
         }
         const value = node.value?.value;
-        const props = (node.properties ?? []).filter((prop) => ["checked", "expanded", "selected", "disabled", "focused", "pressed", "invalid", "required"].includes(prop.name) && prop.value?.value !== false && prop.value?.value !== "false").map((prop) => `${prop.name}=${String(prop.value?.value)}`);
+        const props = (node.properties ?? []).filter((prop) => {
+          if (!["checked", "expanded", "selected", "disabled", "focused", "pressed", "invalid", "required"].includes(prop.name)) return false;
+          // A3: aria-expanded 는 false 상태도 접힘 여부를 알려 주므로 유지한다.
+          if (prop.name === "expanded") return prop.value?.value === true || prop.value?.value === false || prop.value?.value === "true" || prop.value?.value === "false";
+          return prop.value?.value !== false && prop.value?.value !== "false";
+        }).map((prop) => `${prop.name}=${String(prop.value?.value)}`);
         const rowTag = interactive && rowCtx && (!trimmedName || !trimmedName.includes(rowCtx)) ? ` row="${rowCtx.replace(/"/g, '\\"')}"` : "";
-        lines.push(`${"  ".repeat(Math.min(visualDepth, 12))}- ${role}${rawName ? ` "${rawName.slice(0, 200)}"` : ""}${ref ? ` [${ref}]` : ""}${rowTag}${value !== undefined && value !== "" ? ` value="${String(value).slice(0, 120)}"` : ""}${props.length ? ` {${props.join(", ")}}` : ""}`);
+        const crossOriginTag = crossOrigin
+          ? ` [cross-origin origin="${crossOrigin.origin.replace(/"/g, '\\"')}"${crossOrigin.rect ? ` rect=${crossOrigin.rect.x},${crossOrigin.rect.y},${crossOrigin.rect.width}x${crossOrigin.rect.height}` : ""}; use handoff for user input]`
+          : "";
+        const displayName = rawName || liveMsg;
+        lines.push(`${"  ".repeat(Math.min(visualDepth, 12))}- ${role}${displayName ? ` "${displayName.slice(0, 200)}"` : ""}${ref ? ` [${ref}]` : ""}${rowTag}${value !== undefined && value !== "" ? ` value="${String(value).slice(0, 120)}"` : ""}${props.length ? ` {${props.join(", ")}}` : ""}${crossOriginTag}`);
       }
       const nextDepth = ignored ? depth : depth + 1;
       const nextVisualDepth = emit ? visualDepth + 1 : visualDepth;
@@ -3908,7 +4150,7 @@ export class BrowserService {
     const { objectId } = await this.resolveRef(client, tab, ref);
     // 대상을 찾는 사이 사람이 제어를 가져갔으면 값을 바꾸지 않는다 — 포인터·키와 같은 전송 직전의 문이다.
     this.guardInput(op, tab);
-    const result = await client.send<{ result: { value?: { status: string; x?: number; y?: number } } }>("Runtime.callFunctionOn", { objectId, returnByValue: true, arguments: [{ value }], functionDeclaration: `function(v){
+    const result = await client.send<{ result?: { value?: { status: string; invalid?: boolean; x?: number; y?: number } }; exceptionDetails?: { text?: string; exception?: { description?: string } } }>("Runtime.callFunctionOn", { objectId, returnByValue: true, arguments: [{ value }], functionDeclaration: `function(v){
       const el = this; const tag = el.tagName ? el.tagName.toLowerCase() : "";
       const r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
       let pt = {};
@@ -3928,16 +4170,127 @@ export class BrowserService {
       }
       const fire = () => { el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); };
       if (tag === 'select') { const opt = Array.from(el.options).find(o => o.value === String(v) || o.text === String(v)); if (!opt) return { status: 'option not found', ...pt }; el.value = opt.value; fire(); return { status: 'selected ' + opt.text, ...pt }; }
+      if (tag === 'input' && el.type === 'file') { return { status: 'file input cannot be set with form_input; use act(action: "upload")', invalid: true, ...pt }; }
       if (tag === 'input' && (el.type === 'checkbox' || el.type === 'radio')) { const next = typeof v === 'boolean' ? v : String(v) === 'true'; if (el.checked !== next) { el.click(); } return { status: (el.checked ? 'checked' : 'unchecked'), ...pt }; }
       if (tag === 'input' || tag === 'textarea') { const win = (el.ownerDocument && el.ownerDocument.defaultView) || window; const proto = tag === 'input' ? win.HTMLInputElement.prototype : win.HTMLTextAreaElement.prototype; const setter = Object.getOwnPropertyDescriptor(proto, 'value').set; el.focus(); setter.call(el, String(v)); fire(); return { status: 'set', ...pt }; }
       if (el.isContentEditable) { el.focus(); el.textContent = String(v); fire(); return { status: 'set', ...pt }; }
       return { status: 'element is not a form control', ...pt };
     }` }, tab.sessionId);
-    const out = result.result.value;
+    if (result.exceptionDetails) {
+      throw new BrowserPolicyError(
+        "browser_control_invalid",
+        result.exceptionDetails.exception?.description ?? result.exceptionDetails.text ?? "form_input failed on element.",
+        { ref },
+      );
+    }
+    const out = result.result?.value;
+    if (out?.invalid) {
+      throw new BrowserPolicyError("browser_control_invalid", out.status, { ref });
+    }
     if (typeof out?.x === "number" && typeof out?.y === "number") {
       this.notePointer(op, tab, "type", { x: out.x, y: out.y });
     }
     return out?.status ?? "set";
+  }
+
+  /**
+   * F1: Theater·Objective shared/ 허용 루트 안의 정규화(realpath)된 일반 파일만 <input type="file">에 첨부한다.
+   * 심볼릭 링크 탈출·허용 루트 밖 민감 경로·비일반 파일·개수/크기 초과는 fail-closed로 거절한다.
+   */
+  async uploadFiles(
+    objectiveId: string,
+    caller: BrowserCaller,
+    ref: string,
+    files: readonly string[],
+    tabId?: string | null,
+  ): Promise<{ readonly dispatched: true; readonly ref: string; readonly method: "upload"; readonly count: number; readonly files: readonly string[] }> {
+    if (!Array.isArray(files) || files.length === 0 || files.length > UPLOAD_MAX_FILES) {
+      throw new BrowserPolicyError("browser_upload_invalid", `files must contain between 1 and ${UPLOAD_MAX_FILES} file paths.`);
+    }
+    const rawRoots = this.deps.allowedUploadRoots?.(caller) ?? [];
+    const canonicalRoots: string[] = [];
+    for (const root of rawRoots) {
+      if (typeof root !== "string" || !root.trim()) continue;
+      try {
+        const real = await fs.realpath(root);
+        const stat = await fs.stat(real);
+        if (stat.isDirectory() && !canonicalRoots.includes(real)) canonicalRoots.push(real);
+      } catch { /* 없는 루트는 무시한다. */ }
+    }
+    if (canonicalRoots.length === 0) {
+      throw new BrowserPolicyError("browser_upload_path_denied", "No allowed upload directory is available for this caller.");
+    }
+    const isWithinRoot = (root: string, candidate: string): boolean => {
+      const rel = path.relative(root, candidate);
+      return rel !== "" && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+    };
+    const canonicalFiles: string[] = [];
+    let totalBytes = 0;
+    for (const rawFile of files) {
+      if (typeof rawFile !== "string" || !rawFile.trim() || rawFile.includes("\0")) {
+        throw new BrowserPolicyError("browser_upload_invalid", "Each file path must be a valid non-empty path.");
+      }
+      if (!path.isAbsolute(rawFile)) {
+        throw new BrowserPolicyError("browser_upload_path_denied", `Upload path must be an absolute path within an allowed directory: ${rawFile}`);
+      }
+      let realFile: string;
+      let stat: Awaited<ReturnType<typeof fs.stat>>;
+      try {
+        realFile = await fs.realpath(rawFile);
+        stat = await fs.stat(realFile);
+      } catch {
+        throw new BrowserPolicyError("browser_upload_invalid", `Upload file does not exist or cannot be read: ${rawFile}`);
+      }
+      if (!stat.isFile()) {
+        throw new BrowserPolicyError("browser_upload_invalid", `Upload target must be a regular file: ${rawFile}`);
+      }
+      if (!canonicalRoots.some((root) => isWithinRoot(root, realFile))) {
+        throw new BrowserPolicyError("browser_upload_path_denied", `Upload path is outside allowed Theater or Objective shared directories: ${rawFile}`);
+      }
+      if (stat.size > UPLOAD_MAX_FILE_BYTES) {
+        throw new BrowserPolicyError("browser_upload_invalid", `Upload file exceeds the ${UPLOAD_MAX_FILE_BYTES} byte per-file limit: ${path.basename(realFile)}`);
+      }
+      totalBytes += stat.size;
+      if (totalBytes > UPLOAD_MAX_TOTAL_BYTES) {
+        throw new BrowserPolicyError("browser_upload_invalid", `Total upload size exceeds the ${UPLOAD_MAX_TOTAL_BYTES} byte limit.`);
+      }
+      canonicalFiles.push(realFile);
+    }
+
+    const op = this.objectiveRecord(objectiveId);
+    const tab = this.tab(op, tabId);
+    const client = await this.engineClient();
+    const { objectId, backendNodeId } = await this.resolveRef(client, tab, ref);
+    this.guardInput(op, tab);
+    const check = await client.send<{ result?: { value?: { connected: boolean; isFileInput: boolean; multiple: boolean; disabled: boolean } } }>("Runtime.callFunctionOn", {
+      objectId,
+      returnByValue: true,
+      functionDeclaration: `function(){
+        const el = this;
+        if (!el || !el.isConnected) return { connected: false, isFileInput: false, multiple: false, disabled: false };
+        const tag = el.tagName ? el.tagName.toLowerCase() : "";
+        return { connected: true, isFileInput: tag === "input" && el.type === "file", multiple: Boolean(el.multiple), disabled: Boolean(el.disabled) };
+      }`,
+    }, tab.sessionId);
+    const info = check.result?.value;
+    if (!info?.connected) throw new BrowserPolicyError("browser_ref_unknown", `${ref} no longer points at a live element. Call observe, read_page, or find again and use a fresh ref.`, { ref });
+    if (!info.isFileInput) throw new BrowserPolicyError("browser_control_invalid", 'upload requires an <input type="file"> element.', { ref });
+    if (info.disabled) throw new BrowserPolicyError("browser_ref_disabled", `${ref} is disabled.`, { ref });
+    if (canonicalFiles.length > 1 && !info.multiple) {
+      throw new BrowserPolicyError("browser_upload_invalid", "Target <input type=\"file\"> does not allow multiple files.", { ref });
+    }
+    this.guardInput(op, tab);
+    await client.send("DOM.setFileInputFiles", { backendNodeId, files: canonicalFiles }, tab.sessionId);
+    const after = await client.send<{ result?: { value?: { count: number } } }>("Runtime.callFunctionOn", {
+      objectId,
+      returnByValue: true,
+      functionDeclaration: `function(){
+        const count = this.files ? this.files.length : 0;
+        return { count };
+      }`,
+    }, tab.sessionId).catch(() => null);
+    const count = typeof after?.result?.value?.count === "number" ? after.result.value.count : canonicalFiles.length;
+    return { dispatched: true, ref, method: "upload", count, files: canonicalFiles.map((file) => path.basename(file)) };
   }
 
   /**
@@ -3974,7 +4327,7 @@ export class BrowserService {
     return entries.slice(-(options.limit ?? 100));
   }
 
-  networkRequests(objectiveId: string, options: { tabId?: string | null; pattern?: string; resourceType?: string; includeDataUrls?: boolean; limit?: number } = {}): NetworkEntry[] {
+  networkRequests(objectiveId: string, options: { tabId?: string | null; pattern?: string; resourceType?: string; includeDataUrls?: boolean; errorsOnly?: boolean; limit?: number } = {}): NetworkEntry[] {
     const op = this.objectiveRecord(objectiveId);
     const tab = this.tab(op, options.tabId);
     let regex: RegExp | null = null;
@@ -3983,8 +4336,10 @@ export class BrowserService {
       ? new Set(options.resourceType.split(",").map((part) => part.trim().toLowerCase()).filter(Boolean))
       : null;
     const includeDataUrls = options.includeDataUrls === true;
+    const errorsOnly = options.errorsOnly === true;
     const entries = [...tab.network.values()].filter((entry) => {
       if (!includeDataUrls && entry.url.startsWith("data:")) return false;
+      if (errorsOnly && !((entry.status !== null && entry.status >= 400) || entry.failed !== null)) return false;
       if (allowedTypes && allowedTypes.size > 0 && !allowedTypes.has(entry.type.toLowerCase())) return false;
       if (!regex) return true;
       return regex.test(entry.url) || regex.test(entry.method) || regex.test(entry.type) || regex.test(String(entry.status ?? ""));
@@ -4022,14 +4377,25 @@ export class BrowserService {
   private prefetchResponseBody(tab: Tab, requestId: string): void {
     const client = this.client;
     if (!client || tab.networkBodies.has(requestId) || tab.networkBodyPending.has(requestId)) return;
-    const pending = client
-      .send<{ body: string; base64Encoded: boolean }>("Network.getResponseBody", { requestId }, tab.sessionId)
-      .then((result) => {
-        if (!tab.network.has(requestId)) return;
-        this.storeCachedResponseBody(tab, requestId, result.body, result.base64Encoded);
-      })
-      .catch(() => undefined)
-      .finally(() => { tab.networkBodyPending.delete(requestId); });
+    const fetchOnce = async (): Promise<void> => {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        if (!tab.network.has(requestId) || tab.networkBodies.has(requestId)) return;
+        try {
+          const result = await client.send<{ body: string; base64Encoded: boolean }>("Network.getResponseBody", { requestId }, tab.sessionId);
+          if (!tab.network.has(requestId)) return;
+          this.storeCachedResponseBody(tab, requestId, result.body, result.base64Encoded);
+          return;
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          if (attempt === 0 && /No data found for resource|No resource with given identifier/i.test(message)) {
+            await new Promise<void>((resolve) => setTimeout(resolve, 30));
+            continue;
+          }
+          return;
+        }
+      }
+    };
+    const pending = fetchOnce().finally(() => { tab.networkBodyPending.delete(requestId); });
     tab.networkBodyPending.set(requestId, pending);
   }
 
@@ -4038,28 +4404,40 @@ export class BrowserService {
     const tab = this.tab(op, tabId);
     const entry = tab.network.get(requestId);
     if (!entry) throw new BrowserPolicyError("browser_request_unknown", `Request ${requestId} is not in this tab's log.`);
-    const pending = tab.networkBodyPending.get(requestId);
-    if (pending) await pending;
-    const cached = tab.networkBodies.get(requestId);
-    if (cached) return { body: cached.body, base64: cached.base64, truncated: cached.truncated };
     const client = await this.engineClient();
-    try {
-      const result = await client.send<{ body: string; base64Encoded: boolean }>("Network.getResponseBody", { requestId }, tab.sessionId);
-      return this.storeCachedResponseBody(tab, requestId, result.body, result.base64Encoded);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (/No data found for resource|No resource with given identifier/i.test(message)) {
-        const reason = !entry.finished
-          ? "the page has not consumed this response stream yet (e.g. unread fetch() response), so Chromium has not buffered its body"
-          : "Chromium evicted this response body before it was cached";
-        throw new BrowserPolicyError(
-          "browser_response_body_unavailable",
-          `Response body for ${requestId} (${entry.method} ${entry.status ?? "pending"} ${entry.url}) is unavailable because ${reason}.`,
-          { requestId, status: entry.status, finished: entry.finished, size: entry.size },
-        );
+    const retryDelays = [0, 40, 80, 120];
+    let lastUnavailable = false;
+    for (const delay of retryDelays) {
+      if (delay > 0) await new Promise<void>((resolve) => setTimeout(resolve, delay));
+      const pending = tab.networkBodyPending.get(requestId);
+      if (pending) await pending;
+      const cached = tab.networkBodies.get(requestId);
+      if (cached) return { body: cached.body, base64: cached.base64, truncated: cached.truncated };
+      try {
+        const result = await client.send<{ body: string; base64Encoded: boolean }>("Network.getResponseBody", { requestId }, tab.sessionId);
+        return this.storeCachedResponseBody(tab, requestId, result.body, result.base64Encoded);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (/No data found for resource|No resource with given identifier/i.test(message)) {
+          lastUnavailable = true;
+          continue;
+        }
+        throw error;
       }
-      throw error;
     }
+    if (lastUnavailable) {
+      const cached = tab.networkBodies.get(requestId);
+      if (cached) return { body: cached.body, base64: cached.base64, truncated: cached.truncated };
+      const reason = !entry.finished
+        ? "the page has not consumed this response stream yet (e.g. unread fetch() response), so Chromium has not buffered its body"
+        : "Chromium evicted this response body before it was cached";
+      throw new BrowserPolicyError(
+        "browser_response_body_unavailable",
+        `Response body for ${requestId} (${entry.method} ${entry.status ?? "pending"} ${entry.url}) is unavailable because ${reason}.`,
+        { requestId, status: entry.status, finished: entry.finished, size: entry.size },
+      );
+    }
+    throw new BrowserPolicyError("browser_response_body_unavailable", `Response body for ${requestId} is unavailable.`);
   }
 
   /** F1: 액션 실행 직전 스페이스 탭·대상 탭의 콘솔 오류·네트워크 실패 기준선을 찍는다. */
@@ -4097,36 +4475,51 @@ export class BrowserService {
     if (hasPendingActionWork()) {
       const deadline = Date.now() + SIDE_EFFECT_SETTLE_MS;
       while (Date.now() < deadline && !signal?.aborted && hasPendingActionWork()) {
-        await new Promise<void>((resolve) => setTimeout(resolve, 15));
+        await new Promise<void>((resolve) => {
+          const done = () => { clearTimeout(timer); signal?.removeEventListener("abort", done); resolve(); };
+          const timer = setTimeout(done, 15);
+          signal?.addEventListener("abort", done, { once: true });
+          if (signal?.aborted) done();
+        });
       }
     }
     const openedTabIds = this.spaceTabs(op, spaceId).map((t) => t.id).filter((id) => !baseline.tabIds.has(id));
     const failedRequests: BrowserFailedRequestSummary[] = [];
+    const pendingRequests: BrowserPendingRequestSummary[] = [];
+    const formatPath = (rawUrl: string): string => {
+      try {
+        const parsed = new URL(rawUrl);
+        return `${parsed.pathname}${parsed.search ? parsed.search.slice(0, 60) : ""}`.slice(0, 120);
+      } catch {
+        return rawUrl.slice(0, 120);
+      }
+    };
     if (tab) {
       for (const entry of tab.network.values()) {
+        if (!entry.finished && !baseline.existingRequestIds.has(entry.requestId) && (entry.type === "Fetch" || entry.type === "XHR" || entry.type === "Document")) {
+          if (pendingRequests.length < 10) {
+            pendingRequests.push({ method: entry.method, path: formatPath(entry.url), requestId: entry.requestId });
+          }
+        }
         if (baseline.existingFailedIds.has(entry.requestId)) continue;
         const isHttpError = entry.status !== null && entry.status >= 400;
         const isNetFail = entry.failed !== null;
         if (!isHttpError && !isNetFail) continue;
-        let path = entry.url;
-        try {
-          const parsed = new URL(entry.url);
-          path = `${parsed.pathname}${parsed.search ? parsed.search.slice(0, 60) : ""}`;
-        } catch { path = entry.url.slice(0, 120); }
+        if (failedRequests.length >= 10) continue;
         failedRequests.push({
           method: entry.method,
           status: entry.status,
-          path: path.slice(0, 120),
+          path: formatPath(entry.url),
           requestId: entry.requestId,
           ...(entry.failed ? { error: entry.failed.slice(0, 80) } : {}),
         });
-        if (failedRequests.length >= 10) break;
       }
     }
     const consoleErrors = tab ? Math.max(0, tab.consoleErrors - baseline.consoleErrors) : 0;
-    const out: { openedTabIds?: string[]; failedRequests?: BrowserFailedRequestSummary[]; consoleErrors?: number } = {};
+    const out: { openedTabIds?: string[]; failedRequests?: BrowserFailedRequestSummary[]; pendingRequests?: BrowserPendingRequestSummary[]; consoleErrors?: number } = {};
     if (openedTabIds.length > 0) out.openedTabIds = openedTabIds;
     if (failedRequests.length > 0) out.failedRequests = failedRequests;
+    if (pendingRequests.length > 0) out.pendingRequests = pendingRequests;
     if (consoleErrors > 0) out.consoleErrors = consoleErrors;
     return Object.keys(out).length > 0 ? out : undefined;
   }

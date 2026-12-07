@@ -329,6 +329,7 @@ function projectBrowserChrome(raw: DesktopBrowserChrome | null): DesktopBrowserC
               id: tab.dialog.id,
               type: tab.dialog.type,
               message: tab.dialog.message,
+              ...(tab.dialog.defaultPrompt !== undefined ? { defaultPrompt: tab.dialog.defaultPrompt } : {}),
               origin: tab.dialog.origin,
             },
           }

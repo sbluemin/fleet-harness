@@ -229,7 +229,7 @@ export function TabRailFlyout({
               return (
                 <div
                   key={tab.id}
-                  className={`fc-tab${tab.active ? " is-active" : ""}${tab.loading ? " is-loading" : ""}${tab.isAgent ? " is-agent" : ""}${tab.isWorking ? " is-working" : ""}`}
+                  className={`fc-tab${tab.active ? " is-active" : ""}${tab.loading ? " is-loading" : ""}${tab.isAgent ? " is-agent" : ""}${tab.isWorking ? " is-working" : ""}${tab.activeActor ? " has-operator" : ""}`}
                   role="tab"
                   tabIndex={0}
                   data-id={tab.id}

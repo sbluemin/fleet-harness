@@ -322,26 +322,6 @@ export function SpacesPopover({
                                 {disambiguator && <span className="fc-tab-disambiguator">{disambiguator}</span>}
                                 <span className="fc-tile-tab-go" aria-hidden="true">→</span>
                               </button>
-                              {tabOperator?.participantId && !viewLocked && (
-                                <button
-                                  className="fc-tile-tab-stop"
-                                  type="button"
-                                  disabled={disabled || state.busy}
-                                  title={t("spaces.stopOperatorAria", { actor: tabOperator.actor })}
-                                  aria-label={t("spaces.stopOperatorAria", { actor: tabOperator.actor })}
-                                  onClick={(event) => {
-                                    event.stopPropagation();
-                                    void actions.setControl({
-                                      surface: state.surface,
-                                      control: "stop",
-                                      participantId: tabOperator.participantId!,
-                                      spaceId: space.id,
-                                    });
-                                  }}
-                                >
-                                  {t("spaces.stopOperator")}
-                                </button>
-                              )}
                             </div>
                           );
                         })}

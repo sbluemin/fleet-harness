@@ -13,6 +13,8 @@ export interface DesktopResourcePaths {
   readonly screenDistDir: string;
   /** 화면 문서 전용 샌드박스 preload 스크립트(`dist/preload/screen.cjs`). */
   readonly screenPreloadPath: string;
+  /** 브라우저 탭 `window.prompt()` 연결용 최소 샌드박스 preload(`dist/preload/browser-prompt.cjs`). */
+  readonly browserPromptPreloadPath: string;
 }
 
 const sourceDir = path.dirname(fileURLToPath(import.meta.url));
@@ -31,6 +33,7 @@ export function resolveDesktopResourcePaths(isPackaged: boolean, resourcesPath?:
     entryPagePath: path.join(sourceDir, "assets", "entry", "index.html"),
     screenDistDir: path.join(sourceDir, "screen"),
     screenPreloadPath: path.join(sourceDir, "preload", "screen.cjs"),
+    browserPromptPreloadPath: path.join(sourceDir, "preload", "browser-prompt.cjs"),
   };
 }
 

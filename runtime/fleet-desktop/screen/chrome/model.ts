@@ -216,6 +216,10 @@ export interface AddressBarOverflowLayout {
   readonly collapseReload: boolean;
   /** V1: True when the inline background-action chip compresses to a minimal `• →` pill to protect URL host width. */
   readonly compactBgChip: boolean;
+  /** V1: True when extreme narrow width with a competing viewport chip collapses the secondary background-action chip. */
+  readonly collapseBgChip: boolean;
+  /** V1: True when the inline viewport chip compresses to `WxH ×` to protect URL host width in narrow panes. */
+  readonly compactViewportChip: boolean;
   /** True when at least one toolbar control is collapsed into `⋮`. */
   readonly hasCollapsed: boolean;
 }
@@ -240,10 +244,21 @@ export interface AddressBarOverflowInput {
   readonly extraChipPx?: number;
   /** V1: True when a background-tab action chip is shown alongside the URL field. */
   readonly hasBgChip?: boolean;
+  /** V1: True when an agent-set viewport chip is shown alongside the URL field. */
+  readonly hasViewportChip?: boolean;
 }
 
 const BG_CHIP_FULL_PX = 148;
 const BG_CHIP_COMPACT_PX = 44;
+const VIEWPORT_CHIP_FULL_PX = 168;
+const VIEWPORT_CHIP_COMPACT_PX = 78;
+
+/** V1: Auto-collapse a pinned vertical tab rail below this pane width so handoff cards never clip. */
+export const RAIL_AUTO_COLLAPSE_WIDTH_PX = 460;
+
+export function shouldAutoCollapseRail(stripWidthPx: number | null, horizontal: boolean): boolean {
+  return !horizontal && stripWidthPx !== null && Number.isFinite(stripWidthPx) && stripWidthPx > 0 && stripWidthPx < RAIL_AUTO_COLLAPSE_WIDTH_PX;
+}
 
 const DEFAULT_OVERFLOW_LAYOUT: AddressBarOverflowLayout = {
   availablePx: Number.POSITIVE_INFINITY,
@@ -253,6 +268,8 @@ const DEFAULT_OVERFLOW_LAYOUT: AddressBarOverflowLayout = {
   collapseBackForward: false,
   collapseReload: false,
   compactBgChip: false,
+  collapseBgChip: false,
+  compactViewportChip: false,
   hasCollapsed: false,
 };
 
@@ -303,26 +320,6 @@ export function deriveAddressBarOverflowLayout(input: AddressBarOverflowInput): 
     showViewMark: input.showViewMark,
   });
 
-  // V1: Compress background-action chip to `• →` whenever the full chip would force toolbar
-  // collapse or crowd out the URL host in narrow docked panes (e.g. 960x720).
-  const baseAvailablePx = Math.max(0, input.stripWidthPx - leading - trailing - extraChip);
-  const compactBgChip = Boolean(input.hasBgChip) && baseAvailablePx - BG_CHIP_FULL_PX < normalNeeded;
-  const bgChipPx = input.hasBgChip ? (compactBgChip ? BG_CHIP_COMPACT_PX : BG_CHIP_FULL_PX) : 0;
-  const availablePx = Math.max(0, baseAvailablePx - bgChipPx);
-
-  if (availablePx >= normalNeeded) {
-    return {
-      availablePx,
-      density: "normal",
-      collapseDetach: false,
-      collapseSpaces: false,
-      collapseBackForward: false,
-      collapseReload: false,
-      compactBgChip,
-      hasCollapsed: false,
-    };
-  }
-
   // Compact density (28px buttons, 2px gap, 12px horizontal padding, 96px min URL)
   const compactAllNeeded = requiredStripMainWidth({
     iconPx: 28,
@@ -333,18 +330,6 @@ export function deriveAddressBarOverflowLayout(input: AddressBarOverflowInput): 
     buttonCount: allButtons,
     showViewMark: input.showViewMark,
   });
-  if (availablePx >= compactAllNeeded) {
-    return {
-      availablePx,
-      density: "compact",
-      collapseDetach: false,
-      collapseSpaces: false,
-      collapseBackForward: false,
-      collapseReload: false,
-      compactBgChip,
-      hasCollapsed: false,
-    };
-  }
 
   // Tier 1: collapse detach/reattach into `⋮`
   const compactNoDetachNeeded = requiredStripMainWidth({
@@ -356,6 +341,52 @@ export function deriveAddressBarOverflowLayout(input: AddressBarOverflowInput): 
     buttonCount: allButtons - 1,
     showViewMark: input.showViewMark,
   });
+
+  // V1: Compress background-action chip to `• →` and viewport chip to `WxH ×` whenever the full
+  // chips would force Tier 2+ collapse or crowd out the URL host in narrow docked panes (960x720).
+  const rawMainPx = Math.max(0, input.stripWidthPx - leading - trailing - extraChip);
+  const compactViewportChip = Boolean(input.hasViewportChip)
+    && rawMainPx - VIEWPORT_CHIP_FULL_PX - (input.hasBgChip ? BG_CHIP_COMPACT_PX : 0) < compactNoDetachNeeded;
+  const viewportChipPx = input.hasViewportChip
+    ? (compactViewportChip ? VIEWPORT_CHIP_COMPACT_PX : VIEWPORT_CHIP_FULL_PX)
+    : 0;
+  const baseAvailablePx = Math.max(0, rawMainPx - viewportChipPx);
+  const collapseBgChip = Boolean(input.hasBgChip && input.hasViewportChip)
+    && baseAvailablePx - BG_CHIP_COMPACT_PX < ADDRESS_BAR_MIN_USABLE_WIDTH_PX;
+  const compactBgChip = Boolean(input.hasBgChip) && !collapseBgChip && baseAvailablePx - BG_CHIP_FULL_PX < normalNeeded;
+  const bgChipPx = input.hasBgChip && !collapseBgChip ? (compactBgChip ? BG_CHIP_COMPACT_PX : BG_CHIP_FULL_PX) : 0;
+  const availablePx = Math.max(0, baseAvailablePx - bgChipPx);
+
+  if (availablePx >= normalNeeded) {
+    return {
+      availablePx,
+      density: "normal",
+      collapseDetach: false,
+      collapseSpaces: false,
+      collapseBackForward: false,
+      collapseReload: false,
+      compactBgChip,
+      collapseBgChip,
+      compactViewportChip,
+      hasCollapsed: false,
+    };
+  }
+
+  if (availablePx >= compactAllNeeded) {
+    return {
+      availablePx,
+      density: "compact",
+      collapseDetach: false,
+      collapseSpaces: false,
+      collapseBackForward: false,
+      collapseReload: false,
+      compactBgChip,
+      collapseBgChip,
+      compactViewportChip,
+      hasCollapsed: false,
+    };
+  }
+
   if (availablePx >= compactNoDetachNeeded) {
     return {
       availablePx,
@@ -365,6 +396,8 @@ export function deriveAddressBarOverflowLayout(input: AddressBarOverflowInput): 
       collapseBackForward: false,
       collapseReload: false,
       compactBgChip,
+      collapseBgChip,
+      compactViewportChip,
       hasCollapsed: true,
     };
   }
@@ -390,6 +423,8 @@ export function deriveAddressBarOverflowLayout(input: AddressBarOverflowInput): 
       collapseBackForward: false,
       collapseReload: false,
       compactBgChip,
+      collapseBgChip,
+      compactViewportChip,
       hasCollapsed: true,
     };
   }
@@ -414,6 +449,8 @@ export function deriveAddressBarOverflowLayout(input: AddressBarOverflowInput): 
         collapseBackForward: true,
         collapseReload: false,
         compactBgChip,
+        collapseBgChip,
+        compactViewportChip,
         hasCollapsed: true,
       };
     }
@@ -429,6 +466,8 @@ export function deriveAddressBarOverflowLayout(input: AddressBarOverflowInput): 
     collapseBackForward: input.showNav,
     collapseReload: input.showNav,
     compactBgChip,
+    collapseBgChip,
+    compactViewportChip,
     hasCollapsed: true,
   };
 }
@@ -556,6 +595,7 @@ export function deriveTabStripModel(
   state: ChromeSnapshot,
   t: ChromeTranslator,
   registry: StableTabNumberRegistry = defaultTabNumberRegistry,
+  autoCollapsed = false,
 ): TabStripModel {
   const chrome = state.chrome;
   const horizontal = state.orientation === "horizontal";
@@ -613,7 +653,7 @@ export function deriveTabStripModel(
 
   return {
     horizontal,
-    pinned: state.pinned && !horizontal,
+    pinned: state.pinned && !horizontal && !autoCollapsed,
     leadingPx: horizontal ? state.leading : 0,
     trailingPx: horizontal ? state.trailing : 0,
     viewLocked,
@@ -635,16 +675,20 @@ export interface CrossSpaceHandoffModel {
   readonly reason: string | null;
   readonly expiresAt: number | null;
   readonly targetTabId: string | null;
+  /** C2: Total number of other spaces currently waiting for user action (`control === "user"`). */
+  readonly pendingCount: number;
 }
 
 /**
- * C1: Finds the most urgent cross-space user handoff (`control === "user"` in a space other
+ * C1/C2: Finds the most urgent cross-space user handoff (`control === "user"` in a space other
  * than `state.spaceId`) so the browser chrome can display a 1-line jump banner right below
- * the address bar in both docked and detached windows.
+ * the address bar in both docked and detached windows. Unexpired handoffs sort before expired
+ * ones, and `pendingCount` preserves the total number of waiting spaces.
  */
 export function deriveCrossSpaceHandoff(
   state: Pick<ChromeSnapshot, "chrome" | "spaceId">,
   t: ChromeTranslator,
+  now = Date.now(),
 ): CrossSpaceHandoffModel | null {
   const chrome = state.chrome;
   if (!chrome) return null;
@@ -654,6 +698,9 @@ export function deriveCrossSpaceHandoff(
   candidates.sort((a, b) => {
     const aExp = a.attention?.expiresAt ?? Number.POSITIVE_INFINITY;
     const bExp = b.attention?.expiresAt ?? Number.POSITIVE_INFINITY;
+    const aExpired = aExp <= now;
+    const bExpired = bExp <= now;
+    if (aExpired !== bExpired) return aExpired ? 1 : -1;
     return aExp - bExp;
   });
 
@@ -670,6 +717,7 @@ export function deriveCrossSpaceHandoff(
     reason: target.attention?.reason?.trim() || null,
     expiresAt: target.attention?.expiresAt ?? null,
     targetTabId,
+    pendingCount: candidates.length,
   };
 }
 
@@ -838,12 +886,14 @@ export interface EmulatedFrameInPage {
   readonly offsetY: number;
   readonly width: number;
   readonly height: number;
+  /** V1: Proportional fit scale (`0.25..1`) applied when an emulated viewport exceeds the pane size. */
+  readonly scale: number;
   readonly emulated: boolean;
 }
 
 /**
  * V1/Defect #2: Computes the centered emulated viewport frame inside `pageRect` (in Chrome CSS px),
- * matching `computeEmulatedViewportRect` in `browser-views.ts` divided by `zoom`.
+ * matching `computeEmulatedViewportFit` in `browser-views.ts` divided by `zoom`.
  */
 export function computeEmulatedFrameInPage(
   pageWidth: number,
@@ -855,13 +905,16 @@ export function computeEmulatedFrameInPage(
   const safeH = Math.max(0, pageHeight);
   const z = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
   if (!viewport || viewport.preset === "responsive" || viewport.width <= 0 || viewport.height <= 0 || safeW <= 0 || safeH <= 0) {
-    return { offsetX: 0, offsetY: 0, width: safeW, height: safeH, emulated: false };
+    return { offsetX: 0, offsetY: 0, width: safeW, height: safeH, scale: 1, emulated: false };
   }
-  const width = Math.min(safeW, Math.max(1, viewport.width / z));
-  const height = Math.min(safeH, Math.max(1, viewport.height / z));
+  const targetW = Math.max(1, viewport.width / z);
+  const targetH = Math.max(1, viewport.height / z);
+  const scale = Math.max(0.25, Math.min(1, safeW / targetW, safeH / targetH));
+  const width = Math.min(safeW, Math.max(1, Math.round(targetW * scale)));
+  const height = Math.min(safeH, Math.max(1, Math.round(targetH * scale)));
   const offsetX = Math.max(0, Math.floor((safeW - width) / 2));
   const offsetY = Math.max(0, Math.floor((safeH - height) / 2));
-  return { offsetX, offsetY, width, height, emulated: true };
+  return { offsetX, offsetY, width, height, scale, emulated: true };
 }
 
 /**

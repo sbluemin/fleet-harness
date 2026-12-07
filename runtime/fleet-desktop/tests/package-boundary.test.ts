@@ -86,7 +86,7 @@ describe("desktop package boundary", () => {
       expect(content, `preload/${rel}`).not.toMatch(NODE_BUILTIN_IMPORT);
       expect(content, `preload/${rel}`).not.toMatch(/from\s+["'](?:react|react-dom|vite)["']/u);
       expect(content, `preload/${rel}`).not.toMatch(/\b(?:ipcMain|createServer)\b/u);
-      if (rel !== "screen.ts") {
+      if (rel !== "screen.ts" && rel !== "browser-prompt.ts") {
         expect(content, `preload/${rel}`).not.toMatch(/from\s+["']electron["']/u);
       }
     }

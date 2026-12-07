@@ -110,6 +110,20 @@ export function formatBrowserPreviewAction(
   }
 }
 
+function formatCountdown(seconds: number): string {
+  const clamped = Math.max(0, Math.floor(seconds));
+  const mins = Math.floor(clamped / 60);
+  const secs = clamped % 60;
+  return `${mins}:${secs < 10 ? "0" : ""}${secs}`;
+}
+
+function dismissOpenHeaderPopovers(anchor: Element | null): void {
+  if (typeof document === "undefined") return;
+  const target = anchor ?? document.body;
+  if (!target) return;
+  target.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }));
+}
+
 function formatDisplayUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();
   if (!trimmed) return "";
@@ -248,6 +262,19 @@ function BrowserTabPreviewItem({
   const preferredSize = useRef<CardDimensions | null>(null);
   const [dragging, setDragging] = useState(false);
   const [maximized, setMaximized] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const handoffExpiresAt = preview.action === "handoff" && typeof preview.handoffExpiresAt === "number" && Number.isFinite(preview.handoffExpiresAt)
+    ? preview.handoffExpiresAt
+    : null;
+
+  useEffect(() => {
+    if (handoffExpiresAt === null) return undefined;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [handoffExpiresAt]);
   const drag = useRef<{
     readonly id: number;
     readonly x: number;
@@ -486,6 +513,19 @@ function BrowserTabPreviewItem({
   const titleText = preview.title.trim() || displayUrl || t("terminal.browser.preview.untitled");
   const actionText = formatBrowserPreviewAction(preview.action, t);
   const isHandoff = preview.action === "handoff";
+  const handoffRemainingSec = handoffExpiresAt !== null ? Math.max(0, Math.ceil((handoffExpiresAt - nowMs) / 1000)) : null;
+  const handoffExpired = isHandoff && handoffRemainingSec !== null && handoffRemainingSec <= 0;
+  const handoffReason = isHandoff && typeof preview.handoffReason === "string" && preview.handoffReason.trim().length > 0
+    ? preview.handoffReason.trim()
+    : null;
+  const statusLabel = isHandoff
+    ? handoffExpired
+      ? `${actionText} · ${t("terminal.browser.handoff.expired")}`
+      : handoffRemainingSec !== null
+        ? `${actionText} · ${formatCountdown(handoffRemainingSec)}`
+        : actionText
+    : actionText;
+  const statusTooltip = isHandoff && handoffReason ? `${statusLabel} — ${handoffReason}` : statusLabel;
 
   return (
     <aside
@@ -617,7 +657,9 @@ function BrowserTabPreviewItem({
               aria-pressed={maximized}
               onClick={(event) => {
                 event.stopPropagation();
-                setMaximized((value) => !value);
+                const next = !maximized;
+                if (next) dismissOpenHeaderPopovers(cardRef.current);
+                setMaximized(next);
               }}
             >
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
@@ -659,17 +701,37 @@ function BrowserTabPreviewItem({
           </span>
         )}
 
-        <span
-          className={`browser-tab-preview-status${isHandoff ? " is-handoff" : ""}`}
-          title={actionText}
-        >
-          <span className="browser-tab-preview-status-spark" aria-hidden="true">
-            <svg viewBox="0 0 16 16" fill="currentColor">
-              <path d="M8 1.5c.45 3.1 1.4 4.05 4.5 4.5-3.1.45-4.05 1.4-4.5 4.5-.45-3.1-1.4-4.05-4.5-4.5 3.1-.45 4.05-1.4 4.5-4.5Z" />
-            </svg>
+        {isHandoff ? (
+          <button
+            type="button"
+            className={`browser-tab-preview-status is-handoff${handoffExpired ? " is-expired" : ""}`}
+            title={statusTooltip}
+            aria-label={t("terminal.browser.preview.openInBrowser", { actor: actorLabel, title: titleText })}
+            onClick={(event) => {
+              event.stopPropagation();
+              void openBrowserTab(preview.spaceId, preview.tabId);
+            }}
+          >
+            <span className="browser-tab-preview-status-spark" aria-hidden="true">
+              <svg viewBox="0 0 16 16" fill="currentColor">
+                <path d="M8 1.5c.45 3.1 1.4 4.05 4.5 4.5-3.1.45-4.05 1.4-4.5 4.5-.45-3.1-1.4-4.05-4.5-4.5 3.1-.45 4.05-1.4 4.5-4.5Z" />
+              </svg>
+            </span>
+            <span className="browser-tab-preview-action">{statusLabel}</span>
+          </button>
+        ) : (
+          <span
+            className="browser-tab-preview-status"
+            title={statusTooltip}
+          >
+            <span className="browser-tab-preview-status-spark" aria-hidden="true">
+              <svg viewBox="0 0 16 16" fill="currentColor">
+                <path d="M8 1.5c.45 3.1 1.4 4.05 4.5 4.5-3.1.45-4.05 1.4-4.5 4.5-.45-3.1-1.4-4.05-4.5-4.5 3.1-.45 4.05-1.4 4.5-4.5Z" />
+              </svg>
+            </span>
+            <span className="browser-tab-preview-action">{statusLabel}</span>
           </span>
-          <span className="browser-tab-preview-action">{actionText}</span>
-        </span>
+        )}
       </div>
 
       {!maximized ? (

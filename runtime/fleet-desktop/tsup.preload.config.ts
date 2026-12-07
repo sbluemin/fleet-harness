@@ -9,7 +9,7 @@ import { defineConfig } from "tsup";
 export default defineConfig({
   clean: false,
   dts: false,
-  entry: { screen: "preload/screen.ts" },
+  entry: { screen: "preload/screen.ts", "browser-prompt": "preload/browser-prompt.ts" },
   external: ["electron"],
   format: ["cjs"],
   outDir: "dist/preload",

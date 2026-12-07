@@ -51,7 +51,8 @@
 .browser-tab-preview-card.is-maximized {
   cursor: default;
   border-radius: 0;
-  z-index: 7;
+  /* .objectives-menu(60) 위에 두고 단축키 스크림(80)·전면 모달(--z-overlay: 100) 아래를 유지한다. */
+  z-index: 65;
 }
 
 /* Windows titleBarOverlay 우상단 창 제어(─ □ ×)가 최대화 카드의 ↗·⤢ 버튼을 가리지 않도록 안전 여백을 확보한다. */
@@ -260,6 +261,38 @@
     0 0 12px color-mix(in oklch, var(--warn) 44%, transparent),
     inset 0 1px 0 rgb(255 255 255 / 20%);
   color: var(--agent-control-badge-ink);
+  font-family: var(--font-ui);
+  pointer-events: auto;
+  cursor: pointer;
+  transition: box-shadow var(--duration-fast), filter var(--duration-fast);
+}
+
+.browser-tab-preview-status.is-handoff:hover {
+  filter: brightness(1.08);
+}
+
+.browser-tab-preview-status.is-handoff:focus-visible {
+  box-shadow: var(--focus-face), 0 4px 14px rgb(0 0 0 / 46%);
+}
+
+.browser-tab-preview-status.is-handoff.is-expired {
+  border-color: color-mix(in oklch, var(--coral) 68%, var(--agent-control-badge-ink) 32%);
+  background: linear-gradient(
+    135deg,
+    color-mix(in oklch, var(--coral) 28%, rgb(0 0 0 / 88%)) 0%,
+    color-mix(in oklch, var(--coral) 14%, rgb(0 0 0 / 86%)) 100%
+  );
+  box-shadow:
+    0 4px 14px rgb(0 0 0 / 46%),
+    0 0 10px color-mix(in oklch, var(--coral) 40%, transparent),
+    inset 0 1px 0 rgb(255 255 255 / 16%);
+  animation: none;
+}
+
+.browser-tab-preview-status.is-handoff.is-expired .browser-tab-preview-status-spark {
+  color: color-mix(in oklch, var(--coral) 70%, var(--agent-control-badge-ink) 30%);
+  filter: drop-shadow(0 0 4px color-mix(in oklch, var(--coral) 72%, transparent));
+  animation: none;
 }
 
 .browser-tab-preview-status-spark {

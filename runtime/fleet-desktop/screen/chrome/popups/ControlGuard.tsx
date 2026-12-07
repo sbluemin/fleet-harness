@@ -252,12 +252,6 @@ export function ControlGuard({
   // Defect #2 fix: `control.ts` already divides pointer x/y by `state.zoom`.
   // Do NOT divide by zoom a second time here.
   const zoom = state.zoom > 0 && Number.isFinite(state.zoom) ? state.zoom : 1;
-  const cursorX = pointer ? pointer.x : null;
-  const cursorY = pointer ? pointer.y : null;
-  const cursorActor = pointer
-    ? pointer.actor || (space?.kind === "commodore" ? displaySpaceName : t("control.cursor.agent"))
-    : "";
-
   const hasRect = pageRect !== null && pageRect.width > 0 && pageRect.height > 0;
   const roomPx = Math.max(120, (hasRect ? pageRect.width : 560) - 16);
   const effectiveViewport = activeTab?.viewport ?? state.chrome?.viewport ?? null;
@@ -267,6 +261,12 @@ export function ControlGuard({
     effectiveViewport,
     zoom,
   );
+
+  const cursorX = pointer ? pointer.x * emulatedFrame.scale : null;
+  const cursorY = pointer ? pointer.y * emulatedFrame.scale : null;
+  const cursorActor = pointer
+    ? pointer.actor || (space?.kind === "commodore" ? displaySpaceName : t("control.cursor.agent"))
+    : "";
 
   const guardStyle: CSSProperties = {
     position: "fixed",

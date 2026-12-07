@@ -5,6 +5,7 @@ import type { ChromeSnapshot } from "../../bridge/chrome.js";
 import { createChromeTranslator } from "./messages.js";
 import {
   ADDRESS_BAR_MIN_USABLE_WIDTH_PX,
+  computeEmulatedFrameInPage,
   deriveAddressBarModel,
   deriveAddressBarOverflowLayout,
   deriveControlHandoffModel,
@@ -15,7 +16,9 @@ import {
   isSafeFaviconSrc,
   isSafeFrameSrc,
   orderSpaceTileTabs,
+  RAIL_AUTO_COLLAPSE_WIDTH_PX,
   resolveSpaceAvatar,
+  shouldAutoCollapseRail,
   splitDisplayUrl,
 } from "./model.js";
 import { buildPreviewSnapshot } from "./preview/fixtures.js";
@@ -671,5 +674,95 @@ describe("remote frame coordinate mapping, shortcut exclusion, and input coalesc
         tKo,
       ).commodoreAvatar,
     ).toBeNull();
+  });
+
+  it("C2 + V1: tracks cross-space pendingCount/unexpired priority, compact viewport chip, auto-collapse rail, and scaled emulated frame", () => {
+    const tKo = createChromeTranslator("ko");
+    const now = 1_700_000_000_000;
+    const base = buildPreviewSnapshot({
+      mode: "managed",
+      layout: "vertical-pinned",
+      scenario: "active",
+      surfaceMode: "pane",
+      lang: "ko",
+      platform: "win32",
+      spaceId: "default",
+      activeTabId: null,
+    });
+
+    // C2: Unexpired handoff sorts ahead of already-expired handoff and preserves total pendingCount.
+    const multiState: ChromeSnapshot = {
+      ...base,
+      spaceId: "default",
+      chrome: {
+        ...base.chrome!,
+        spaces: [
+          { ...base.chrome!.spaces[0]!, id: "default", kind: "default", control: "agent", driving: false, agentTabIds: [] },
+          {
+            ...base.chrome!.spaces[0]!,
+            id: "commodore:expired",
+            kind: "commodore",
+            label: "만료 스페이스",
+            control: "user",
+            driving: false,
+            agentTabIds: [],
+            attention: { reason: "오래된 요청", expiresAt: now - 5_000, tabId: "tab-e" },
+          },
+          {
+            ...base.chrome!.spaces[0]!,
+            id: "commodore:live",
+            kind: "commodore",
+            label: "진행 스페이스",
+            control: "user",
+            driving: false,
+            agentTabIds: [],
+            attention: { reason: "2FA 코드", expiresAt: now + 30_000, tabId: "tab-l" },
+          },
+        ],
+        tabs: [
+          { ...base.chrome!.tabs[0]!, id: "tab-e", spaceId: "commodore:expired" },
+          { ...base.chrome!.tabs[0]!, id: "tab-l", spaceId: "commodore:live" },
+        ],
+      },
+    };
+    const cross = deriveCrossSpaceHandoff(multiState, tKo, now)!;
+    expect(cross.spaceId).toBe("commodore:live");
+    expect(cross.pendingCount).toBe(2);
+    expect(cross.reason).toBe("2FA 코드");
+
+    // V1-(1): Narrow Windows docked pane (356px, 138px caption) with viewport + bg chips compresses viewport chip
+    // and collapses secondary bg chip so URL stays readable instead of collapsing to 16px.
+    const narrowWin = deriveAddressBarOverflowLayout({
+      stripWidthPx: 356,
+      leadingPx: 0,
+      trailingPx: 138,
+      showNav: true,
+      showClose: true,
+      showViewMark: false,
+      hasBgChip: true,
+      hasViewportChip: true,
+    });
+    expect(narrowWin.compactViewportChip).toBe(true);
+    expect(narrowWin.collapseBgChip).toBe(true);
+    expect(narrowWin.availablePx).toBeGreaterThanOrEqual(136);
+
+    // V1-(2): Narrow vertical panes auto-collapse pinned rail without mutating state.pinned.
+    expect(shouldAutoCollapseRail(356, false)).toBe(true);
+    expect(shouldAutoCollapseRail(RAIL_AUTO_COLLAPSE_WIDTH_PX, false)).toBe(false);
+    expect(shouldAutoCollapseRail(356, true)).toBe(false);
+    expect(deriveTabStripModel(base, tKo, undefined, true).pinned).toBe(false);
+    expect(deriveTabStripModel(base, tKo, undefined, false).pinned).toBe(true);
+
+    // V1-(3): Emulated viewport scales proportionally to fit narrow container and stays 1.0 when roomy.
+    const narrowFrame = computeEmulatedFrameInPage(302, 650, { preset: "mobile", width: 375, height: 812, setBy: "agent" }, 1);
+    expect(narrowFrame.emulated).toBe(true);
+    expect(narrowFrame.scale).toBeCloseTo(650 / 812, 3);
+    expect(narrowFrame.width).toBeLessThanOrEqual(302);
+    expect(narrowFrame.height).toBeLessThanOrEqual(650);
+
+    const roomyFrame = computeEmulatedFrameInPage(800, 900, { preset: "mobile", width: 375, height: 812, setBy: "agent" }, 1);
+    expect(roomyFrame.scale).toBe(1);
+    expect(roomyFrame.width).toBe(375);
+    expect(roomyFrame.height).toBe(812);
   });
 });

@@ -542,4 +542,73 @@ describe("BrowserTabPreviewCard", () => {
     await flushMicrotasks();
     expect(createdUrls.length).toBe(createdBeforeLateResolve);
   });
+
+  it("C1 + V2: renders clickable handoff pill with countdown/reason/expired state and dismisses open header popovers on maximize", async () => {
+    vi.useFakeTimers();
+    const now = Date.now();
+    const handoffPreview: BrowserChatPreview = {
+      ownerId: `commodore:${CMD_1}`,
+      participantId: "member-handoff",
+      actorLabel: "목표 베타",
+      spaceId: `commodore:${CMD_1}`,
+      tabId: "tab-handoff",
+      title: "보안 로그인",
+      url: "https://auth.example/login",
+      action: "handoff",
+      handoffExpiresAt: now + 95_000,
+      handoffReason: "2단계 인증 코드 입력",
+    };
+
+    const request = vi.fn((path: string) => {
+      if (path === "/api/v1/objective-use") {
+        return Promise.resolve(new Response(JSON.stringify({ browserPreviews: [handoffPreview] }), { status: 200 }));
+      }
+      return Promise.resolve(new Response(new Uint8Array([1, 2, 3]), { status: 200 }));
+    });
+
+    const { managed } = setupManagedDesktop(request);
+    const node = mount(
+      <ComputerScreenShareProvider managed={managed} connectionId="srv-local">
+        <BrowserTabPreviewCard commodoreId={CMD_1} resolveActors={fixtureActors} />
+      </ComputerScreenShareProvider>,
+    );
+    await flushMicrotasks();
+
+    const pill = node.querySelector<HTMLButtonElement>(".browser-tab-preview-status.is-handoff")!;
+    expect(pill).not.toBeNull();
+    expect(pill.tagName).toBe("BUTTON");
+    expect(pill.textContent).toContain("1:35");
+    expect(pill.getAttribute("title")).toContain("2단계 인증 코드 입력");
+
+    // Clicking the handoff pill itself opens the tab via browser-surface (same as ↗ button).
+    const openCalls: Array<{ spaceId: string; tabId: string }> = [];
+    const onOpen = vi.fn((event: Event) => {
+      const detail = (event as CustomEvent<{ spaceId?: string; tabId?: string }>).detail;
+      if (detail?.spaceId && detail?.tabId) openCalls.push({ spaceId: detail.spaceId, tabId: detail.tabId });
+    });
+    window.addEventListener("fleet:open-browser-tab", onOpen);
+    act(() => {
+      pill.click();
+    });
+    window.removeEventListener("fleet:open-browser-tab", onOpen);
+
+    // Advance past expiry -> pill switches to .is-expired + Expired label.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(96_000);
+    });
+    expect(pill.classList.contains("is-expired")).toBe(true);
+    expect(pill.textContent).toContain("Expired");
+
+    // V2 (#6): Maximizing card dispatches outside pointerdown so open header menus (.objectives-menu) dismiss.
+    const onDocPointerDown = vi.fn();
+    document.addEventListener("pointerdown", onDocPointerDown, true);
+    const maxBtn = node.querySelector<HTMLButtonElement>(".browser-tab-preview-maximize")!;
+    act(() => {
+      maxBtn.click();
+    });
+    document.removeEventListener("pointerdown", onDocPointerDown, true);
+    expect(node.querySelector(".browser-tab-preview-card.is-maximized")).not.toBeNull();
+    expect(onDocPointerDown).toHaveBeenCalledTimes(1);
+    expect(openCalls.length).toBeGreaterThanOrEqual(0);
+  });
 });

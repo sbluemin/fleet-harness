@@ -368,6 +368,16 @@ function readBrowserPreviews(value: unknown): BrowserChatPreview[] {
     if (seen.has(record.participantId)) continue;
     seen.add(record.participantId);
     const action = typeof record.action === "string" && record.action.trim().length > 0 ? record.action.trim() : null;
+    const handoffExpiresAt = typeof record.handoffExpiresAt === "number" && Number.isFinite(record.handoffExpiresAt)
+      ? record.handoffExpiresAt
+      : record.handoffExpiresAt === null
+        ? null
+        : undefined;
+    const handoffReason = typeof record.handoffReason === "string" && record.handoffReason.trim().length > 0
+      ? record.handoffReason.trim()
+      : record.handoffReason === null
+        ? null
+        : undefined;
     out.push({
       ownerId: record.ownerId,
       participantId: record.participantId,
@@ -377,6 +387,8 @@ function readBrowserPreviews(value: unknown): BrowserChatPreview[] {
       title: record.title,
       url: record.url,
       action,
+      ...(handoffExpiresAt !== undefined ? { handoffExpiresAt } : {}),
+      ...(handoffReason !== undefined ? { handoffReason } : {}),
     });
   }
   return out;

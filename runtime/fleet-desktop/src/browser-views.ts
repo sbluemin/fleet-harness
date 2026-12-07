@@ -305,6 +305,33 @@ export interface DesktopBrowserViews {
   /** C3: 에이전트 제어 중 가드 위에서 발생한 마우스 휠·트랙패드 스크롤을 표시 중인 페이지 뷰로 전달한다. */
 }
 
+export interface EmulatedViewportFit {
+  readonly rect: Rectangle;
+  /** V1: Proportional fit scale (`0.25..1`) applied via `setZoomFactor` when the emulated viewport exceeds the container. */
+  readonly scale: number;
+  readonly emulated: boolean;
+}
+
+/**
+ * V1/고칠 것 2·4: 모바일·태블릿 등 고정 뷰포트 에뮬레이션 시 네이티브 페이지 뷰의 중앙 배치 rect 와 비례 축소 배율을 계산한다.
+ * 컨테이너 폭·높이가 에뮬레이션 뷰포트보다 작으면 비례 축소(`0.25..1`)해 우측·하단 잘림을 방지한다.
+ * 반응형(`responsive`)이거나 유효 크기가 없으면 컨테이너 rect 그대로와 `scale: 1` 을 반환한다.
+ */
+export function computeEmulatedViewportFit(
+  container: Rectangle,
+  viewport: { readonly preset: string; readonly width: number; readonly height: number } | null | undefined,
+): EmulatedViewportFit {
+  if (!viewport || viewport.preset === "responsive" || viewport.width <= 0 || viewport.height <= 0 || container.width <= 0 || container.height <= 0) {
+    return { rect: container, scale: 1, emulated: false };
+  }
+  const scale = Math.max(0.25, Math.min(1, container.width / viewport.width, container.height / viewport.height));
+  const width = Math.min(container.width, Math.max(1, Math.round(viewport.width * scale)));
+  const height = Math.min(container.height, Math.max(1, Math.round(viewport.height * scale)));
+  const x = container.x + Math.max(0, Math.floor((container.width - width) / 2));
+  const y = container.y + Math.max(0, Math.floor((container.height - height) / 2));
+  return { rect: { x, y, width, height }, scale, emulated: true };
+}
+
 /**
  * V1/고칠 것 2: 모바일·태블릿 등 고정 뷰포트 에뮬레이션 시 네이티브 페이지 뷰를 페이지 영역 중앙에 배치한다.
  * 반응형(`responsive`)이거나 유효 크기가 없으면 컨테이너 rect 그대로를 반환한다.
@@ -313,14 +340,7 @@ export function computeEmulatedViewportRect(
   container: Rectangle,
   viewport: { readonly preset: string; readonly width: number; readonly height: number } | null | undefined,
 ): Rectangle {
-  if (!viewport || viewport.preset === "responsive" || viewport.width <= 0 || viewport.height <= 0) {
-    return container;
-  }
-  const width = Math.min(container.width, Math.max(1, Math.round(viewport.width)));
-  const height = Math.min(container.height, Math.max(1, Math.round(viewport.height)));
-  const x = container.x + Math.max(0, Math.floor((container.width - width) / 2));
-  const y = container.y + Math.max(0, Math.floor((container.height - height) / 2));
-  return { x, y, width, height };
+  return computeEmulatedViewportFit(container, viewport).rect;
 }
 
 /**
@@ -350,11 +370,11 @@ export function pageOpenUrlAllowed(url: string, openerUrl: string): boolean {
 }
 
 /**
- * 페이지의 alert·confirm 을 OS 메시지 상자 대신 브라우저 안에서 답하게 한다. Electron 의 기본 처리는 WebContents 마다 붙는
- * 비공개 `-run-dialog` 리스너가 `dialog.showMessageBox` 로 앱 밖 창을 띄우는 것이고(v43.1.0 `lib/browser/api/web-contents.ts`),
+ * 페이지의 alert·confirm·prompt 를 OS 메시지 상자 대신 브라우저 안에서 답하게 한다. Electron 의 기본 처리는 WebContents 마다 붙는
+ * 비공개 `-run-dialog` 리스너가 `dialog.showMessageBox` 로 앱 밖 창을 띄우거나 prompt 를 즉시 거절하는 것이고(v43.1.0 `lib/browser/api/web-contents.ts`),
  * CDP 로 답해도 그 창은 남는다. 리스너를 바꿔 창을 띄우지 않고 콜백만 쥔다 — 대화상자는 `Page.javascriptDialogOpening` 으로
- * Console 에 올라가고, 사람(크롬 표시줄)과 에이전트(`computer`)가 `Page.handleJavaScriptDialog` 로 답한다. prompt 는 기본과
- * 같이 거절한다. 문서를 떠나는 항해가 시작되면 크롬처럼 취소로 닫는다 — 대화상자에 막힌 렌더러는 항해를 끝내지 못하고, 그때는
+ * Console 에 올라가고, 사람(크롬 표시줄)과 에이전트(`computer`)가 `Page.handleJavaScriptDialog`(prompt 텍스트 포함)로 답한다.
+ * 문서를 떠나는 항해가 시작되면 크롬처럼 취소로 닫는다 — 대화상자에 막힌 렌더러는 항해를 끝내지 못하고, 그때는
  * CDP 로도 답할 수 없다. 비공개 이벤트이므로 Electron 을 올릴 때 다시 확인한다.
  */
 function holdPageDialogs(contents: WebContents): (accept: boolean | null) => void {
@@ -368,12 +388,31 @@ function holdPageDialogs(contents: WebContents): (accept: boolean | null) => voi
     if (answer && accept !== null) { try { answer(accept, ""); } catch { /* 이미 닫힌 페이지 */ } }
   };
   emitter.removeAllListeners("-run-dialog");
-  emitter.on("-run-dialog", (info: { dialogType?: string }, callback: Answer) => {
-    if (info.dialogType === "prompt") { callback(false, ""); return; }
+  emitter.on("-run-dialog", (_info: { dialogType?: string }, callback: Answer) => {
     held = callback;
   });
   contents.on("did-start-navigation", (details) => { if (details.isMainFrame && !details.isSameDocument) release(false); });
   return release;
+}
+
+const BROWSER_PROMPT_IPC_CHANNEL = "fleet-browser:prompt";
+const BROWSER_PROMPT_TEXT_MAX = 2_000;
+const BROWSER_PROMPT_INSTALL_SCRIPT = `(() => {
+  const bridge = window.__fleetPromptBridge;
+  if (typeof bridge !== "function") return;
+  try { delete window.__fleetPromptBridge; } catch {}
+  Object.defineProperty(window, "prompt", {
+    value: function prompt(message = "", defaultValue = "") {
+      return bridge(message, defaultValue);
+    },
+    writable: true,
+    configurable: true,
+    enumerable: true,
+  });
+})();`;
+
+interface HeldPromptDialog {
+  readonly reply: (accept: boolean, promptText: string) => void;
 }
 
 interface LiveView {
@@ -383,6 +422,7 @@ interface LiveView {
   attached: boolean;
   parent: PageHost | null;
   lastScale: number | null;
+  heldPrompt: HeldPromptDialog | null;
   /** 마지막 표시 크기 — 주차 중 창에 맞춘 일시적인 축소로 덮어쓰지 않는다. */
   parkViewport: ParkViewport;
   lastBounds: { x: number; y: number; width: number; height: number } | null;
@@ -831,9 +871,10 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     const contentBounds = host.contentBounds();
     // 띄우지 않은 뷰도 표면의 페이지 자리 크기로 parking 한다 — 한 브라우저의 뷰 자리는 하나다.
     if (pageSize) entry.parkViewport = { width: target!.page.width, height: target!.page.height };
-    const nextBounds = presented
-      ? computeEmulatedViewportRect(target!.page, emulatedViewportFor(entry.spec.id))
-      : parkedNativeBounds(entry.parkViewport, contentBounds);
+    const fit = presented
+      ? computeEmulatedViewportFit(target!.page, emulatedViewportFor(entry.spec.id))
+      : { rect: parkedNativeBounds(entry.parkViewport, contentBounds), scale: 1, emulated: false };
+    const nextBounds = fit.rect;
     const reportedTarget = presented ? target!.page : nextBounds;
     const boundsChanged = entry.lastBounds === null
       || entry.lastBounds.x !== nextBounds.x
@@ -924,7 +965,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     const known = target && target.page.width > 0 && target.page.height > 0 ? target.page : deps.surface.lastPage();
     const parkViewport = known ? { width: known.width, height: known.height } : defaultParkViewport(contentBounds);
     const contents = view.webContents;
-    const entry: LiveView = { view, spec, session: contents?.session, attached: false, parent: shell, lastScale: null, parkViewport, lastBounds: null, lastReportedSize: null, agentKeys: [] };
+    const entry: LiveView = { view, spec, session: contents?.session, attached: false, parent: shell, lastScale: null, heldPrompt: null, parkViewport, lastBounds: null, lastReportedSize: null, agentKeys: [] };
     live.set(spec.id, entry);
     markSession(contents.session);
     // 비밀번호 격리 월드 — 페이지 JS 와 같은 DOM 을 보되 실행·리스너는 분리된다.
@@ -1005,10 +1046,57 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     });
     // 대화상자에 답할 줄 아는 콘솔일 때만 OS 상자를 거둔다 — 옛 콘솔에서는 기본 동작이 유일한 답할 길이다.
     const releaseDialog = spec.pageDialogs === true ? holdPageDialogs(contents) : () => undefined;
-    contents.on("render-process-gone", () => drop(spec.id, true));
-    contents.on("destroyed", () => drop(spec.id, true));
+    const releaseHeldPrompt = (accept: boolean, promptText = "", emitClosed = true): void => {
+      const current = entry.heldPrompt;
+      if (!current) return;
+      entry.heldPrompt = null;
+      current.reply(accept, promptText);
+      if (emitClosed && entry.attached) {
+        push({ events: [{ viewId: spec.id, method: "Page.javascriptDialogClosed", params: { result: accept, userInput: accept ? promptText : "" } }] });
+      }
+    };
+    const ipc = (contents as unknown as { ipc?: { on?: (channel: string, listener: (event: { returnValue?: unknown; senderFrame?: { url?: string } }, payload?: unknown) => void) => void } }).ipc;
+    if (spec.pageDialogs === true && typeof ipc?.on === "function") {
+      ipc.on(BROWSER_PROMPT_IPC_CHANNEL, (event, payload) => {
+        if (!entry.attached || entry.heldPrompt !== null) {
+          event.returnValue = null;
+          return;
+        }
+        const record = payload && typeof payload === "object" ? payload as Record<string, unknown> : {};
+        const clamp = (raw: unknown): string => {
+          const text = typeof raw === "string" ? raw : "";
+          return text.length > BROWSER_PROMPT_TEXT_MAX ? text.slice(0, BROWSER_PROMPT_TEXT_MAX) : text;
+        };
+        const message = clamp(record.message);
+        const defaultPrompt = clamp(record.defaultPrompt);
+        let frameUrl = "";
+        try { frameUrl = event.senderFrame?.url || contents.getURL() || ""; } catch { frameUrl = ""; }
+        let settled = false;
+        entry.heldPrompt = {
+          reply: (accept, promptText) => {
+            if (settled) return;
+            settled = true;
+            try { event.returnValue = accept ? promptText : null; } catch { /* view gone */ }
+          },
+        };
+        if (contents.isFocused()) deps.surface.focusPageDialog?.();
+        push({
+          events: [{
+            viewId: spec.id,
+            method: "Page.javascriptDialogOpening",
+            params: { type: "prompt", message, defaultPrompt, url: frameUrl, hasBrowserHandler: true },
+          }],
+        });
+      });
+      contents.on("did-start-navigation", (details) => { if (details.isMainFrame && !details.isSameDocument) releaseHeldPrompt(false); });
+    }
+    contents.on("render-process-gone", () => { releaseHeldPrompt(false, "", false); drop(spec.id, true); });
+    contents.on("destroyed", () => { releaseHeldPrompt(false, "", false); drop(spec.id, true); });
     try {
       contents.debugger.attach("1.3");
+      if (spec.pageDialogs === true && typeof contents.debugger.sendCommand === "function") {
+        void contents.debugger.sendCommand("Page.addScriptToEvaluateOnNewDocument", { source: BROWSER_PROMPT_INSTALL_SCRIPT }).catch(() => undefined);
+      }
       contents.debugger.on("message", (_event, method, params, sessionId) => {
         // 하위 타깃(iframe·워커)의 세션 이벤트는 콘솔이 다루지 않는다 — 페이지 세션의 것만 올린다.
         if (sessionId) return;
@@ -1022,7 +1110,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
         push({ events: [{ viewId: spec.id, method, params: (params ?? {}) as Record<string, unknown> }] });
       });
       // 디버거가 떨어지면 대화상자에 답할 길이 없다 — 취소로 풀어 렌더러가 멈춘 채 남지 않게 한다.
-      contents.debugger.on("detach", (_event, reason) => { log(`browser view debugger detached: ${reason}`); releaseDialog(false); drop(spec.id, true); });
+      contents.debugger.on("detach", (_event, reason) => { log(`browser view debugger detached: ${reason}`); releaseDialog(false); releaseHeldPrompt(false, "", false); drop(spec.id, true); });
       entry.attached = true;
       push({ attached: [spec.id] });
       reportSize(spec.id, initialBounds);
@@ -1101,6 +1189,11 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     const entrySession = entry.session;
     // 뷰가 사라지면 JPEG 폴백 스크린캐스트 상태도 함께 걷는다 — 디버거는 이어서 떨어지므로 중지 명령은 보내지 않는다.
     stopStreamJpegFallback(id, { notify: false });
+    if (entry.heldPrompt) {
+      const held = entry.heldPrompt;
+      entry.heldPrompt = null;
+      held.reply(false, "");
+    }
     live.delete(id);
     stopWatch(id);
     deps.onViewClosed?.(id);
@@ -1185,6 +1278,18 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     }
     const entry = live.get(command.viewId);
     if (!entry || !entry.attached) { push({ results: [{ id: command.id, error: "desktop_view_missing" }] }); return; }
+    if (command.method === "Page.handleJavaScriptDialog" && entry.heldPrompt) {
+      const held = entry.heldPrompt;
+      entry.heldPrompt = null;
+      const accept = command.params.accept === true;
+      const promptText = typeof command.params.promptText === "string" ? command.params.promptText : "";
+      held.reply(accept, promptText);
+      push({
+        events: [{ viewId: entry.spec.id, method: "Page.javascriptDialogClosed", params: { result: accept, userInput: accept ? promptText : "" } }],
+        results: [{ id: command.id, result: {} }],
+      });
+      return;
+    }
     const capture = command.method === "Page.captureScreenshot" && deps.composeCapture ? viewportCapture(command.params) : null;
     if (capture && deps.composeCapture) { enqueueCapture(command.id, entry, capture, deps.composeCapture); return; }
     // 걸려 있는 사이 수명이 바뀌면(뷰가 닫혀 거부되는 것 포함) 이 답은 옛 프로세스의 것이다 — 명령 id 는 새 프로세스에서

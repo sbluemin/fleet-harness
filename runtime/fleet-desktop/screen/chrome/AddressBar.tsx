@@ -484,7 +484,7 @@ export function AddressBar({
           </div>
         </form>
 
-        {model.bgActiveAction && (
+        {model.bgActiveAction && !effectiveOverflow.collapseBgChip && (
           <button
             className={`fc-bg-action-chip${effectiveOverflow.compactBgChip ? " is-compact" : ""}`}
             type="button"
@@ -506,27 +506,31 @@ export function AddressBar({
 
         {model.agentViewport && (
           <span
-            className="fc-viewport-chip"
+            className={`fc-viewport-chip${effectiveOverflow.compactViewportChip ? " is-compact" : ""}`}
             title={t("viewport.setByAgent", {
               width: String(model.agentViewport.width),
               height: String(model.agentViewport.height),
             })}
           >
             <span className="fc-viewport-chip-text">
-              {t("viewport.setByAgent", {
-                width: String(model.agentViewport.width),
-                height: String(model.agentViewport.height),
-              })}
+              {effectiveOverflow.compactViewportChip
+                ? `${model.agentViewport.width}×${model.agentViewport.height}`
+                : t("viewport.setByAgent", {
+                    width: String(model.agentViewport.width),
+                    height: String(model.agentViewport.height),
+                  })}
             </span>
             <button
               className="fc-viewport-reset"
               type="button"
               disabled={model.viewLocked || state.busy}
+              aria-label={t("viewport.reset")}
+              title={t("viewport.reset")}
               onClick={() => {
                 void actions.setViewport({ surface: state.surface, preset: "responsive" });
               }}
             >
-              {t("viewport.reset")}
+              {effectiveOverflow.compactViewportChip ? "×" : t("viewport.reset")}
             </button>
           </span>
         )}

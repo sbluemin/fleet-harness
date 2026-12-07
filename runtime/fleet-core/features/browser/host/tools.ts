@@ -92,7 +92,7 @@ function summarizeActionLabel(tool: string, args: Record<string, any>): string {
     }
     case "computer": return `${String(args.action ?? "computer")}${args.ref ? ` ${String(args.ref)}` : ""}`;
     case "form_input": return `form_input ${String(args.ref ?? "")}`;
-    case "wait_for": return args.condition?.url || args.condition?.url_prefix || args.condition?.url_contains ? `wait_for url` : `wait_for ${String(args.condition?.state ?? (args.condition?.text !== undefined || args.condition?.text_contains !== undefined ? "text" : "condition"))}`;
+    case "wait_for": return args.condition?.network_url_contains ? "wait_for network" : args.condition?.network_idle_ms !== undefined ? "wait_for network_idle" : args.condition?.url || args.condition?.url_prefix || args.condition?.url_contains ? "wait_for url" : `wait_for ${String(args.condition?.state ?? (args.condition?.text !== undefined || args.condition?.text_contains !== undefined ? "text" : "condition"))}`;
     case "observe": return args.target ? "observe element" : "observe page";
     case "read_page": return "read_page";
     case "find": return `find "${String(args.query ?? "").slice(0, 32)}"`;
@@ -114,7 +114,13 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
       if (!objectiveId) return text({ error: "browser_caller_unresolved" }, true);
       const caller = callerOf(context, objectiveId);
       let target: string | null = null;
-      const dialogOpen = (dialog: BrowserPageDialog, dispatched: boolean): ToolResult => text({ error: "browser_dialog_open", message: service.pageDialogNotice(objectiveId, caller.spaceId, target, dialog, dispatched), dialog_id: dialog.id }, true);
+      const dialogOpen = (dialog: BrowserPageDialog, dispatched: boolean): ToolResult => text({
+        error: "browser_dialog_open",
+        message: service.pageDialogNotice(objectiveId, caller.spaceId, target, dialog, dispatched),
+        dialog_id: dialog.id,
+        dialog_type: dialog.type,
+        ...(dialog.defaultPrompt !== undefined ? { default_prompt: dialog.defaultPrompt } : {}),
+      }, true);
       try {
         return await service.agentCall(objectiveId, context.signal, async (signal) => {
           const input = { ...(args ?? {}) } as Record<string, any>;
@@ -209,6 +215,17 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     additionalProperties: false,
   };
   const conditionSchema = { type: "object", properties: { target: targetSchema, state: { type: "string", enum: ["visible", "hidden", "enabled", "disabled", "checked", "unchecked"] }, attribute: { type: "string" }, equals: { type: "string" }, value: { type: "string" }, text: { type: "string", description: "Exact trimmed text content match on target." }, text_contains: { type: "string", description: "Substring match on target text content." }, url: { type: "string", description: "Exact URL match." }, url_prefix: { type: "string", description: "URL prefix match (startsWith)." }, url_contains: { type: "string", description: "URL substring match (includes)." } }, additionalProperties: false };
+  const waitConditionSchema = {
+    type: "object",
+    properties: {
+      ...conditionSchema.properties,
+      network_url_contains: { type: "string", description: "Match finished request URL substring." },
+      status_min: { type: "integer", minimum: 100, maximum: 599, description: "Min HTTP status for network_url_contains." },
+      status_max: { type: "integer", minimum: 100, maximum: 599, description: "Max HTTP status for network_url_contains." },
+      network_idle_ms: { type: "integer", minimum: 0, maximum: 10000, description: "Wait until no in-flight requests for this many ms." },
+    },
+    additionalProperties: false,
+  };
   const observation = async (mode: string | undefined, objectiveId: string, tabId: string | null | undefined, signal: AbortSignal, caller?: Caller, options?: { within?: BrowserTarget; maxChars?: number }): Promise<BrowserContent[]> => {
     if (!mode || mode === "none") return [];
     // 입력 이후 관측 실패는 입력 실패가 아니다. 재전송을 유도하지 않는다.
@@ -223,8 +240,8 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     if (args.target) { const ref = await service.targetRef(objectiveId, args.target as BrowserTarget, args.tabId); return text({ ref, ...await service.elementState(objectiveId, ref, args.attributes ?? [], args.tabId) }); }
     return text(await service.readPage(objectiveId, { tabId: args.tabId, within: args.within, filter: args.filter ?? "interactive", maxDepth: args.max_depth, maxChars: args.max_chars }));
   });
-  const waitFor = spec("wait_for", "Wait for a declared URL or element condition without sending input. URL supports exact url, url_prefix, or url_contains. Element supports visible/hidden/enabled/disabled/checked/unchecked, attribute equals, value, text, or text_contains. Timeouts return matched=false unless require_match=true (which returns browser_condition_unmet and stops a browser_batch). Does not retry a prior action. Prefer this to sleeps.", {
-    type: "object", properties: { condition: conditionSchema, timeout_ms: { type: "integer", minimum: 0, maximum: 30000 }, require_match: { type: "boolean", description: "When true, return an error (browser_condition_unmet) on timeout so browser_batch stops before subsequent steps. Default false." }, tabId: TAB_ID }, required: ["condition"], additionalProperties: false,
+  const waitFor = spec("wait_for", "Wait for a URL, element, or network condition without sending input. Supports url/url_prefix/url_contains, element state/attribute/value/text/text_contains, network_url_contains (+ status_min/status_max), and network_idle_ms. Timeouts return matched=false unless require_match=true. Prefer this to sleeps.", {
+    type: "object", properties: { condition: waitConditionSchema, timeout_ms: { type: "integer", minimum: 0, maximum: 30000 }, require_match: { type: "boolean", description: "When true, return an error (browser_condition_unmet) on timeout so browser_batch stops before subsequent steps. Default false." }, tabId: TAB_ID }, required: ["condition"], additionalProperties: false,
   }, "read", async (args, objectiveId, signal) => {
     const result = await waitForBrowser(service, objectiveId, args.condition as BrowserCondition, args.tabId, signal, args.timeout_ms);
     if (args.require_match === true && !result.matched) {
@@ -232,11 +249,19 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     }
     return text(result);
   });
-  const act = spec("act", "Act on a unique element: click, fill, select, check, uncheck. Use ref from observe/read_page or role/name/selector with optional within. No automatic screenshot. An optional expect checks a postcondition without retrying input; observed success is separate from input dispatch. Optional observe returns snapshot (optionally scoped with observe_within/observe_max_chars) or screenshot after input. Never automatically repeat an action after a postcondition timeout.", {
-    type: "object", properties: { action: { type: "string", enum: ["click", "fill", "select", "check", "uncheck"] }, target: targetSchema, value: { type: "string", description: 'Value for fill or select (or "true"/"false" for check/uncheck; booleans and numbers are also accepted).' }, expect: conditionSchema, timeout_ms: { type: "integer", minimum: 0, maximum: 30000 }, observe: { type: "string", enum: ["none", "snapshot", "screenshot"] }, observe_within: scopeSchema, observe_max_chars: { type: "integer", minimum: 200, maximum: 50000, description: "Max chars for post-action snapshot (default 6000)." }, tabId: TAB_ID }, required: ["action", "target"], additionalProperties: false,
+  const act = spec("act", "Act on a unique element: click, fill, select, check, uncheck, hover, press, upload. Use ref or role/name/selector with optional within. fill accepts optional submit_key (e.g. Enter); upload takes files within allowed roots. Optional expect/observe check state after input without retrying.", {
+    type: "object", properties: { action: { type: "string", enum: ["click", "fill", "select", "check", "uncheck", "hover", "press", "upload"] }, target: targetSchema, value: { type: "string", description: 'Value for fill, select, or press key (booleans/numbers accepted for fill/check).' }, submit_key: { type: "string", description: 'Optional key to press after fill (e.g. "Enter").' }, files: { type: "array", minItems: 1, maxItems: 10, items: { type: "string" }, description: "Local file paths for upload (within allowed Theater/Objective shared roots)." }, expect: conditionSchema, timeout_ms: { type: "integer", minimum: 0, maximum: 30000 }, observe: { type: "string", enum: ["none", "snapshot", "screenshot"] }, observe_within: scopeSchema, observe_max_chars: { type: "integer", minimum: 200, maximum: 50000, description: "Max chars for post-action snapshot (default 6000)." }, tabId: TAB_ID }, required: ["action", "target"], additionalProperties: false,
   }, "write", async (args, objectiveId, signal, caller) => {
     const baseline = service.captureSideEffectBaseline?.(objectiveId, caller.spaceId, args.tabId ?? null);
-    const dispatch = await actOnBrowser(service, objectiveId, { action: args.action, target: args.target, value: args.value, tabId: args.tabId }, signal);
+    const dispatch = await actOnBrowser(service, objectiveId, {
+      action: args.action,
+      target: args.target,
+      value: args.value,
+      submitKey: typeof args.submit_key === "string" ? args.submit_key : undefined,
+      files: Array.isArray(args.files) ? args.files.map(String) : undefined,
+      caller,
+      tabId: args.tabId,
+    }, signal);
     let verification: unknown = { requested: false };
     if (args.expect) {
       try { verification = await waitForBrowser(service, objectiveId, args.expect, args.tabId, signal, args.timeout_ms); }
@@ -268,10 +293,11 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
       text: { type: "string", description: "Text for type, or the key chord for key." },
       scroll_direction: { type: "string", enum: ["up", "down", "left", "right"] },
       scroll_amount: { type: "number", description: "Wheel notches (default 3)." },
-      ref: { type: "string", description: "Element ref (ref_N) for scroll_to or click actions." },
+      ref: { type: "string", description: "Element ref (ref_N) for scroll_to, hover, or click actions." },
       duration: { type: "number", description: "Seconds for wait (max 10)." },
       region: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4, description: "[x, y, width, height] for zoom." },
       dialog_id: { type: "string", description: "Required for accept_dialog/dismiss_dialog: the open dialog's id from tabs_context or the refusal message." },
+      prompt_text: { type: "string", description: "Optional text to submit on accept_dialog for a prompt dialog." },
       tabId: TAB_ID,
     }, required: ["action"], additionalProperties: false,
   }, (args) => args.action === "screenshot" || args.action === "zoom" || args.action === "wait" ? "read" : "write", async (args, objectiveId, signal, caller) => {
@@ -298,7 +324,20 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
         dispatchSummary = `${args.action}: input dispatched at [${dispatched.x}, ${dispatched.y}]${dispatched.ref ? ` ref=${dispatched.ref}` : ""}${hit}.${dispatched.note ? ` ${dispatched.note}` : ""} This reports pointer dispatch only — confirm with the screenshot or page state; do not assume the control activated.`;
         break;
       }
-      case "hover": { const { x, y } = xy(args.coordinate); await service.mouse(objectiveId, { type: "move", x, y }, tabId); break; }
+      case "hover": {
+        const hasRef = typeof args.ref === "string" && args.ref.length > 0;
+        const hasCoordinate = Array.isArray(args.coordinate);
+        if (hasRef && hasCoordinate) throw new BrowserPolicyError("browser_hover_target_ambiguous", "Pass either ref or coordinate for hover, not both.");
+        if (!hasRef && !hasCoordinate) throw new BrowserPolicyError("browser_hover_target_required", "hover requires ref or coordinate.");
+        if (hasRef) {
+          const hovered = await service.hoverRef(objectiveId, String(args.ref), { signal }, tabId);
+          dispatchSummary = `hover: pointer moved to [${hovered.x}, ${hovered.y}] ref=${hovered.ref}. Confirm with the screenshot or page state; do not assume success.`;
+        } else {
+          const { x, y } = xy(args.coordinate);
+          await service.mouse(objectiveId, { type: "move", x, y }, tabId);
+        }
+        break;
+      }
       case "left_click_drag": { await service.drag(objectiveId, xy(args.start_coordinate), xy(args.coordinate), tabId); break; }
       case "type": { if (typeof args.text !== "string") throw new BrowserPolicyError("browser_text_required", "text is required for type."); await service.typeText(objectiveId, args.text, tabId); break; }
       case "key": { if (typeof args.text !== "string") throw new BrowserPolicyError("browser_text_required", "text (key chord) is required for key."); await service.keyChord(objectiveId, args.text, tabId); break; }
@@ -314,11 +353,14 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
         const accept = args.action === "accept_dialog";
         // 필수로 둔다 — 선택이면 id 없는 답이 늦은 답을 막는 대조를 건너뛴다.
         if (typeof args.dialog_id !== "string" || !args.dialog_id) throw new Error("dialog_id is required for accept_dialog and dismiss_dialog. Read it from tabs_context or the refusal message.");
-        const dialog = await service.answerDialog(objectiveId, accept, args.dialog_id, tabId, "agent");
+        const promptText = accept && typeof args.prompt_text === "string" ? args.prompt_text : undefined;
+        const dialog = await service.answerDialog(objectiveId, accept, args.dialog_id, tabId, "agent", promptText);
         // 페이지가 쓴 글은 결과에 다시 싣지 않는다 — 대화상자는 id 로만 가리킨다.
         dispatchSummary = dialog?.type === "alert"
           ? `${args.action}: closed the page's alert dialog ${JSON.stringify(args.dialog_id)}. Check the page state; do not assume task success.`
-          : `${args.action}: answered the page's confirm dialog ${JSON.stringify(args.dialog_id)} with ${accept ? "OK" : "Cancel"}. Check the page state; do not assume task success.`;
+          : dialog?.type === "prompt"
+            ? `${args.action}: answered the page's prompt dialog ${JSON.stringify(args.dialog_id)} with ${accept ? "OK" : "Cancel"}. Check the page state; do not assume task success.`
+            : `${args.action}: answered the page's confirm dialog ${JSON.stringify(args.dialog_id)} with ${accept ? "OK" : "Cancel"}. Check the page state; do not assume task success.`;
         break;
       }
       case "wait": { const seconds = Math.min(10, Math.max(0, Number(args.duration ?? 1))); await new Promise<void>((resolve) => { const timer = setTimeout(resolve, seconds * 1000); signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true }); }); return text(`Waited for ${seconds} seconds`); }
@@ -354,11 +396,11 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     type: "object", properties: { pattern: { type: "string" }, limit: { type: "number" }, tabId: TAB_ID }, additionalProperties: false,
   }, "read", async (args, objectiveId) => text(service.consoleMessages(objectiveId, { tabId: args.tabId ?? null, pattern: args.pattern, limit: args.limit }).map((entry) => `${new Date(entry.at).toISOString()} [${entry.level}] ${entry.text}${entry.url ? ` (${entry.url}:${entry.line ?? 0})` : ""}`).join("\n") || "(no console messages)"));
 
-  const network = spec("read_network_requests", "List network requests (XHR, fetch, documents, images…) made by the tab since its last navigation, or fetch a specific response body by requestId (truncated to 64 KB). Inline data: URIs are excluded by default. Use pattern (regex) to filter by URL, method, status, or type, or resourceType (e.g. XHR,Fetch,Document).", {
-    type: "object", properties: { pattern: { type: "string" }, resourceType: { type: "string", description: "Filter by resource type (e.g. XHR, Fetch, Document, Script, Stylesheet, Image); comma-separated allowed." }, includeDataUrls: { type: "boolean", description: "Include inline data: URIs (default false)." }, limit: { type: "number" }, requestId: { type: "string" }, tabId: TAB_ID }, additionalProperties: false,
+  const network = spec("read_network_requests", "List network requests made by the tab since last navigation, or fetch a response body by requestId (max 64 KB). Supports pattern (regex), resourceType, errors_only (status >= 400 or failed), and includeDataUrls.", {
+    type: "object", properties: { pattern: { type: "string" }, resourceType: { type: "string", description: "Filter by resource type (e.g. XHR, Fetch, Document); comma-separated allowed." }, errors_only: { type: "boolean", description: "Keep only failed requests or status >= 400." }, includeDataUrls: { type: "boolean", description: "Include inline data: URIs (default false)." }, limit: { type: "number" }, requestId: { type: "string" }, tabId: TAB_ID }, additionalProperties: false,
   }, "read", async (args, objectiveId) => {
     if (typeof args.requestId === "string") return text(await service.responseBody(objectiveId, args.requestId, args.tabId ?? null));
-    return text(service.networkRequests(objectiveId, { tabId: args.tabId ?? null, pattern: args.pattern, resourceType: typeof args.resourceType === "string" ? args.resourceType : undefined, includeDataUrls: args.includeDataUrls === true, limit: args.limit }).map((entry) => `${entry.requestId} ${entry.method} ${entry.status ?? (entry.failed ? "FAILED" : "…")} ${entry.type} ${entry.url}${entry.failed ? ` (${entry.failed})` : ""}${entry.size ? ` ${entry.size}B` : ""}`).join("\n") || "(no requests recorded)");
+    return text(service.networkRequests(objectiveId, { tabId: args.tabId ?? null, pattern: args.pattern, resourceType: typeof args.resourceType === "string" ? args.resourceType : undefined, includeDataUrls: args.includeDataUrls === true, errorsOnly: args.errors_only === true, limit: args.limit }).map((entry) => `${entry.requestId} ${entry.method} ${entry.status ?? (entry.failed ? "FAILED" : "…")} ${entry.type} ${entry.url}${entry.failed ? ` (${entry.failed})` : ""}${entry.size ? ` ${entry.size}B` : ""}`).join("\n") || "(no requests recorded)");
   });
 
   const javascript = spec("javascript_tool", "Execute JavaScript in the page and return the awaited, JSON-serialized result. Its effects live only in this page session and are never written to source files, so it serves inspection and debugging; a UI change is made in source code.", {
