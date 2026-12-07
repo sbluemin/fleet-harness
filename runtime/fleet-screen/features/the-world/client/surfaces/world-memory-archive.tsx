@@ -20,7 +20,11 @@ import type {
 import type { TheWorldClientDeps } from "../deps.js";
 import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
+import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import { WorldIcon } from "./world-icons.js";
+
+/** 대량 기억 목록에서 WebGL2 캔버스 과생성을 막기 위해 상단 카드에만 아바타를 적용한다. */
+const MEMORY_CARD_AVATAR_CAP = 12;
 
 export interface WorldMemoryArchiveContentProps {
   readonly snapshot: WorldSnapshot;
@@ -349,6 +353,43 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
     return map;
   }, [commodores]);
 
+  const actorByCommodoreId = useMemo(() => {
+    const map = new Map<string, WorldSnapshot["actors"][number]>();
+    for (const actor of snapshot.actors) {
+      if (actor.role === "commodore" && actor.commodoreId) {
+        map.set(actor.commodoreId, actor);
+      }
+    }
+    return map;
+  }, [snapshot.actors]);
+
+  const renderCommodoreIdentity = (
+    commodoreId: string,
+    commodoreName: string,
+    commodoreTone: IdentityTone,
+    size: number,
+    allowAvatar = true,
+  ) => {
+    const actor = allowAvatar ? actorByCommodoreId.get(commodoreId) : undefined;
+    if (actor) {
+      return (
+        <MongleAvatar
+          base={actor.baseId}
+          tone={actor.tone}
+          role={actor.role}
+          state={actor.state}
+          activity={actor.activity}
+          size={size}
+          label={commodoreName}
+          hideBadge
+          placement="transcript"
+          decorative
+        />
+      );
+    }
+    return <span className="the-world-tone-dot" data-tone={commodoreTone} />;
+  };
+
   const commodoreIds = useMemo(
     () => commodores.map((c) => c.commodoreId),
     [commodores],
@@ -605,11 +646,13 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
       readonly showCommodoreChip?: boolean;
       readonly showConsolidateAction?: boolean;
       readonly theaterMatched?: boolean;
+      readonly allowAvatar?: boolean;
     },
   ) => {
     const showCommodoreChip = options?.showCommodoreChip ?? true;
     const showConsolidateAction = options?.showConsolidateAction ?? true;
     const theaterMatched = options?.theaterMatched ?? false;
+    const allowAvatar = options?.allowAvatar ?? false;
     const branchLabel = t(BRANCH_LABEL_KEYS[entry.branch]);
     const dateLabel = formatShortDate(entry.updated || entry.created, locale);
     const isStale =
@@ -629,7 +672,7 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
           <div className="the-world-memory-card-meta">
             {showCommodoreChip ? (
               <span className="the-world-memory-commodore-pill" data-tone={commodoreTone}>
-                <span className="the-world-tone-dot" data-tone={commodoreTone} />
+                {renderCommodoreIdentity(commodoreId, commodoreName, commodoreTone, 15, allowAvatar)}
                 <span>{commodoreName}</span>
               </span>
             ) : null}
@@ -925,13 +968,17 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
                 </span>
               </div>
             ) : (
-              filteredItems.map((item) =>
+              filteredItems.map((item, idx) =>
                 renderEntryCard(
                   item.commodoreId,
                   item.commodoreName,
                   item.commodoreTone,
                   item.entry,
-                  { showCommodoreChip: true, showConsolidateAction: true },
+                  {
+                    showCommodoreChip: true,
+                    showConsolidateAction: true,
+                    allowAvatar: idx < MEMORY_CARD_AVATAR_CAP,
+                  },
                 ),
               )
             )}
@@ -1010,7 +1057,7 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
                             })}
                             onClick={() => handleJumpToCompareColumn(owner.commodoreId)}
                           >
-                            <span className="the-world-tone-dot" data-tone={owner.villageTone} />
+                            {renderCommodoreIdentity(owner.commodoreId, owner.commodoreName, owner.villageTone, 15, true)}
                             <span>{owner.commodoreName}</span>
                             <span className="the-world-memory-count-badge">{displayCount}</span>
                           </button>
@@ -1040,7 +1087,7 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
                         >
                         <header className="the-world-memory-compare-col-head">
                           <div className="the-world-memory-compare-owner">
-                            <span className="the-world-tone-dot" data-tone={owner.villageTone} />
+                            {renderCommodoreIdentity(owner.commodoreId, owner.commodoreName, owner.villageTone, 17, true)}
                             <span className="the-world-memory-compare-owner-name">
                               {owner.commodoreName}
                             </span>

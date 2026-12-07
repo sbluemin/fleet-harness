@@ -208,6 +208,7 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
       id: string;
       name: string;
       tone: WorldActorSpec["tone"] | null;
+      actor: WorldActorSpec | null;
       approvals: number;
       asks: number;
       reviews: number;
@@ -216,11 +217,12 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
     const ensure = (id: string, fallbackName: string, fallbackTone: WorldActorSpec["tone"] | null) => {
       const existing = map.get(id);
       if (existing) return existing;
-      const actor = commodoreActorById.get(id);
+      const actor = commodoreActorById.get(id) ?? null;
       const entry = {
         id,
         name: actor?.name || fallbackName || id.slice(0, 8),
         tone: actor?.tone ?? fallbackTone,
+        actor,
         approvals: 0,
         asks: 0,
         reviews: 0,
@@ -721,7 +723,20 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
                                 setUrgentCommodoreId(active ? null : entry.id);
                               }}
                             >
-                              {entry.tone ? (
+                              {entry.actor ? (
+                                <MongleAvatar
+                                  base={entry.actor.baseId}
+                                  tone={entry.actor.tone}
+                                  role={entry.actor.role}
+                                  state={entry.actor.state}
+                                  activity={entry.actor.activity}
+                                  size={15}
+                                  label={entry.name}
+                                  hideBadge
+                                  placement="transcript"
+                                  decorative
+                                />
+                              ) : entry.tone ? (
                                 <span className="the-world-tone-dot" data-tone={entry.tone} aria-hidden="true" />
                               ) : null}
                               <span>{entry.name}</span>

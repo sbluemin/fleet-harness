@@ -633,6 +633,21 @@ export const WorldHud = memo(function WorldHud({
 
   const resolvedZoneLabel = currentZoneLabelProp ?? currentZone?.label ?? plazaLabel;
   const resolvedZoneTone = currentZoneToneProp ?? currentZone?.tone ?? "amber";
+  const resolvedZoneActor = useMemo(() => {
+    if (currentZone?.kind === "village" && currentZone.villageId) {
+      const village = effectiveVillages.find((v) => v.id === currentZone.villageId);
+      if (village) {
+        return actorByCommodoreId.get(village.commodoreId) ?? null;
+      }
+    }
+    if (resolvedZoneLabel !== plazaLabel) {
+      const byLabel = effectiveVillages.find((v) => v.label === resolvedZoneLabel);
+      if (byLabel) {
+        return actorByCommodoreId.get(byLabel.commodoreId) ?? null;
+      }
+    }
+    return null;
+  }, [actorByCommodoreId, currentZone?.kind, currentZone?.villageId, effectiveVillages, plazaLabel, resolvedZoneLabel]);
 
   const theaterAggregation = useMemo(
     () => aggregateWorldTheaters(effectiveVillages),
@@ -1395,7 +1410,24 @@ export const WorldHud = memo(function WorldHud({
               handleToggleFastTravel();
             }}
           >
-            <span className="the-world-tone-dot" data-tone={resolvedZoneTone} />
+            {resolvedZoneActor ? (
+              <span className="the-world-zone-avatar" aria-hidden="true">
+                <MongleAvatar
+                  base={resolvedZoneActor.baseId}
+                  tone={resolvedZoneActor.tone}
+                  role={resolvedZoneActor.role}
+                  state={resolvedZoneActor.state}
+                  activity={resolvedZoneActor.activity}
+                  size={16}
+                  label={resolvedZoneLabel}
+                  hideBadge
+                  placement="transcript"
+                  decorative
+                />
+              </span>
+            ) : (
+              <span className="the-world-tone-dot" data-tone={resolvedZoneTone} />
+            )}
             <span className="the-world-zone-badge-name">{resolvedZoneLabel}</span>
             <kbd className="the-world-keycap">G</kbd>
           </button>
@@ -2949,7 +2981,7 @@ export const WorldHud = memo(function WorldHud({
                     setResetConfirmOpen(true);
                   }}
                 >
-                  <WorldIcon name="warning" size={13} tone="rose" />
+                  <WorldIcon name="warning" size={13} tone="inherit" />
                   <span>{t("theWorld.hud.resetTrigger")}</span>
                 </button>
               )}

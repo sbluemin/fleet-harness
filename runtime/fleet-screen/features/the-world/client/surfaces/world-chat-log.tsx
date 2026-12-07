@@ -687,7 +687,7 @@ const ChatLogLine = memo(function ChatLogLine({
             >
               {ambient && !grouped ? (
                 <span className="the-world-chat-ambient-head">
-                  <span className="the-world-tone-dot" data-tone={entry.actorTone} />
+                  {!actor ? <span className="the-world-tone-dot" data-tone={entry.actorTone} /> : null}
                   <span className="the-world-chat-ambient-name">{displayActorName}</span>
                   {senderContextLabel ? (
                     <span className="the-world-chat-sender-context" title={senderContextLabel}>
@@ -712,7 +712,7 @@ const ChatLogLine = memo(function ChatLogLine({
             >
               {ambient && !grouped ? (
                 <div className="the-world-chat-ambient-head">
-                  <span className="the-world-tone-dot" data-tone={entry.actorTone} />
+                  {!actor ? <span className="the-world-tone-dot" data-tone={entry.actorTone} /> : null}
                   <button
                     type="button"
                     className="the-world-chat-ambient-name"
@@ -1952,11 +1952,6 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
                         size={18}
                         label={actor.name}
                         decorative
-                      />
-                      <span
-                        className={`the-world-chat-mention-status-dot is-${status}`}
-                        title={statusLabel}
-                        aria-hidden="true"
                       />
                       <span className="the-world-chat-mention-name">
                         {actor.name}

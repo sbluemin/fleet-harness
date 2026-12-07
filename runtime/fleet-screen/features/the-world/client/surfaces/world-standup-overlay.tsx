@@ -1,6 +1,7 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { Fragment, memo, useCallback, useEffect, useRef, useState } from "react";
 
+import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import type { WorldQuestApprovalSummary } from "../../shared/world-types.js";
 import type { TheWorldClientDeps } from "../deps.js";
 import { getWorldT } from "../i18n/index.js";
@@ -593,7 +594,22 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
                   className={`the-world-standup-roster-pill${isSelected ? " is-active" : ""}${isCleared ? " is-cleared" : ""}${entry.attentionCount > 0 && !isCleared ? " is-attention" : ""}${hasApproval ? " has-approval" : ""}${isCelebrated ? " is-celebrated" : ""}`}
                   onClick={() => onSelectCommodore(entry.commodoreId)}
                 >
-                  <span className="the-world-tone-dot" data-tone={entry.tone} />
+                  {entry.baseId !== undefined ? (
+                    <MongleAvatar
+                      base={entry.baseId}
+                      tone={entry.tone}
+                      role="commodore"
+                      state={entry.avatarState ?? "idle"}
+                      activity={entry.avatarActivity ?? null}
+                      size={15}
+                      label={entry.name}
+                      hideBadge
+                      placement="transcript"
+                      decorative
+                    />
+                  ) : (
+                    <span className="the-world-tone-dot" data-tone={entry.tone} />
+                  )}
                   <span className="the-world-standup-roster-name">{entry.name}</span>
                   {isCleared ? (
                     <span className="the-world-standup-roster-check" aria-hidden="true">✓</span>
@@ -675,7 +691,21 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
           <div className="the-world-standup-stage-head-bar">
             <div className="the-world-standup-stage-head">
               <div className="the-world-standup-actor-meta">
-                <span className="the-world-tone-dot" data-tone={focused.tone} />
+                {focused.baseId !== undefined ? (
+                  <MongleAvatar
+                    base={focused.baseId}
+                    tone={focused.tone}
+                    role="commodore"
+                    state={focused.avatarState ?? "idle"}
+                    activity={focused.avatarActivity ?? null}
+                    size={18}
+                    label={focused.name}
+                    placement="live"
+                    decorative
+                  />
+                ) : (
+                  <span className="the-world-tone-dot" data-tone={focused.tone} />
+                )}
                 <strong className="the-world-standup-actor-name">{focused.name}</strong>
                 <span
                   className={`the-world-standup-status-pill is-${focused.status}${focusedApprovalOnly ? " is-approval" : ""}${focusedCleared ? " is-cleared" : ""}`}
