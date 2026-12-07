@@ -320,7 +320,10 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
   z-index: 7;
   display: grid;
   gap: 1px;
+  max-width: calc(100 * var(--console-vw) - 110px);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 7px 11px;
   border-radius: 12px 12px 4px 12px;
   background: var(--text-primary);

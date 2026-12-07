@@ -254,6 +254,7 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     }),
     "companion.openAttentionQueue": () => ({ ok: true }),
     "companion.selectDisplay": () => ({ ok: true }),
+    "companion.markTaskforceSeen": () => ({ ok: true }),
   };
 }
 

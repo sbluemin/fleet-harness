@@ -294,8 +294,9 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
       anchor: null,
       openAsk: true,
     });
+    expect(captured.options?.platform).toBe("darwin");
     expect(captured.options?.connectionMetaById).toEqual({
-      home: { kind: "home", label: "macOS local" },
+      home: { kind: "home", label: "This computer" },
       "wsl-ubuntu": { kind: "wsl", label: "Ubuntu" },
     });
 
@@ -383,6 +384,8 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
     ]);
     captured.options?.onOpenAttentionQueue?.();
     expect(fake.openAttentionQueueCalls).toBe(1);
+    captured.options?.onMarkTaskforceSeen?.({ connectionId: "remote-lab", taskforceId: "tf-1", seenSeq: 4 });
+    expect(fake.markTaskforceSeenCalls).toEqual([{ connectionId: "remote-lab", taskforceId: "tf-1", seenSeq: 4 }]);
 
     // Phase 5: openMode === "taskforce" forwards even with commodoreId === null, and locale en->ko re-localizes default home label.
     fake.emitTargetChanged({
@@ -401,24 +404,24 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
     const metaCountBeforeLocale = metaUpdates.length;
     fake.emitLocaleChanged("ko");
     expect(metaUpdates.length).toBe(metaCountBeforeLocale + 1);
-    expect(metaUpdates.at(-1)?.home).toEqual({ kind: "home", label: "macOS 로컬" });
+    expect(metaUpdates.at(-1)?.home).toEqual({ kind: "home", label: "이 컴퓨터" });
 
     handle.setLocale("en");
-    expect(metaUpdates.at(-1)?.home).toEqual({ kind: "home", label: "macOS local" });
+    expect(metaUpdates.at(-1)?.home).toEqual({ kind: "home", label: "This computer" });
 
     handle.unmount();
   });
 
-  it("localizes unknown-platform home label from 'This computer' to '이 컴퓨터' on en->ko switch and allows cold taskforce bootstrap", () => {
+  it("unifies win32 home label to '이 컴퓨터' / 'This computer' and allows cold taskforce bootstrap", () => {
     const root = document.createElement("div");
     const fake = createMemoryCompanionChatBridge({
-      platform: "unknown",
+      platform: "win32",
       locale: "en",
       open: true,
       commodoreId: null,
       openMode: "taskforce",
       homeConnectionId: "home",
-      connections: [{ id: "home", kind: "home", label: "This computer" }],
+      connections: [{ id: "home", kind: "home", label: "Windows native" }],
     });
 
     const captured: {

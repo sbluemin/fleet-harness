@@ -31,6 +31,7 @@ import {
   type CompanionChatTheme,
   type CompanionConnectionKind,
   type CompanionConnectionMeta,
+  type CompanionMarkTaskforceSeenInput,
 } from "@fleet-console/screen/companion-chat";
 import type {
   ConnectionSlot,
@@ -107,6 +108,7 @@ export interface CompanionChatBridgeClient {
     }) => Promise<unknown>;
     readonly cycleAttention?: () => Promise<{ readonly ok: true }>;
     readonly openAttentionQueue?: () => Promise<{ readonly ok: true }>;
+    readonly markTaskforceSeen?: (args: CompanionMarkTaskforceSeenInput) => Promise<{ readonly ok: true }>;
   };
   readonly on: {
     companionChatTargetChanged(listener: (payload: CompanionChatTargetChangedEvent) => void): () => void;
@@ -147,13 +149,9 @@ const DEFAULT_HOME_LABELS = new Set<string>([
   "Windows 자체",
 ]);
 
-function defaultHomeLabel(platform: CompanionChatPlatform, locale: string): string {
+function defaultHomeLabel(_platform: CompanionChatPlatform, locale: string): string {
   const ko = locale.toLowerCase().startsWith("ko");
-  return platform === "win32"
-    ? (ko ? "Windows 자체" : "Windows native")
-    : platform === "darwin"
-      ? (ko ? "macOS 로컬" : "macOS local")
-      : (ko ? "이 컴퓨터" : "This computer");
+  return ko ? "이 컴퓨터" : "This computer";
 }
 
 function sanitizeConnectionLabel(raw: unknown, fallback: string, localizeDefault = false): string {
@@ -322,6 +320,7 @@ export interface MemoryCompanionChatBridge {
     readonly openAsk?: boolean;
     readonly openMode?: CompanionChatOpenMode;
   }>;
+  readonly markTaskforceSeenCalls: ReadonlyArray<CompanionMarkTaskforceSeenInput>;
   emitTargetChanged(payload: CompanionChatTargetChangedEvent): void;
   emitThemeChanged(theme: CompanionChatTheme): void;
   emitLocaleChanged(locale: string): void;
@@ -336,6 +335,7 @@ export function createMemoryCompanionChatBridge(
     readonly includeSelectCommodore?: boolean;
     readonly includeCycleAttention?: boolean;
     readonly includeOpenAttentionQueue?: boolean;
+    readonly includeMarkTaskforceSeen?: boolean;
   } = {},
 ): MemoryCompanionChatBridge {
   const bootstrap: CompanionChatBootstrapData = {
@@ -373,6 +373,7 @@ export function createMemoryCompanionChatBridge(
     readonly openAsk?: boolean;
     readonly openMode?: CompanionChatOpenMode;
   }> = [];
+  const markTaskforceSeenCalls: Array<CompanionMarkTaskforceSeenInput> = [];
   const targetListeners = new Set<(payload: CompanionChatTargetChangedEvent) => void>();
   const themeListeners = new Set<(payload: { readonly theme: CompanionChatTheme }) => void>();
   const localeListeners = new Set<(payload: { readonly locale: string }) => void>();
@@ -433,6 +434,14 @@ export function createMemoryCompanionChatBridge(
           },
         }
       : {}),
+    ...(options.includeMarkTaskforceSeen !== false
+      ? {
+          async markTaskforceSeen(args: CompanionMarkTaskforceSeenInput) {
+            markTaskforceSeenCalls.push(args);
+            return { ok: true };
+          },
+        }
+      : {}),
   };
 
   const bridge: CompanionChatBridgeClient = {
@@ -472,6 +481,7 @@ export function createMemoryCompanionChatBridge(
     openMainWindowCalls,
     openExternalCalls,
     selectCommodoreCalls,
+    markTaskforceSeenCalls,
     emitTargetChanged(payload) {
       for (const listener of [...targetListeners]) listener(payload);
     },
@@ -555,6 +565,10 @@ export function resolveCompanionChatBridge(
     ? (rawCompanion.openAttentionQueue as () => Promise<{ readonly ok: true }>)
     : undefined;
 
+  const markTaskforceSeenFn = typeof rawCompanion.markTaskforceSeen === "function"
+    ? (rawCompanion.markTaskforceSeen as (args: CompanionMarkTaskforceSeenInput) => Promise<{ readonly ok: true }>)
+    : undefined;
+
   const stateChangedFn = typeof rawOn.companionStateChanged === "function"
     ? (rawOn.companionStateChanged as (listener: (payload: CompanionChatStateChangedEvent) => void) => () => void)
     : undefined;
@@ -581,6 +595,7 @@ export function resolveCompanionChatBridge(
       ...(selectCommodoreFn ? { selectCommodore: (args) => selectCommodoreFn(args) } : {}),
       ...(cycleAttentionFn ? { cycleAttention: () => cycleAttentionFn() } : {}),
       ...(openAttentionQueueFn ? { openAttentionQueue: () => openAttentionQueueFn() } : {}),
+      ...(markTaskforceSeenFn ? { markTaskforceSeen: (args) => markTaskforceSeenFn(args) } : {}),
     },
     on: {
       companionChatTargetChanged: subscribeTopic<CompanionChatTargetChangedEvent>("companionChatTargetChanged"),
@@ -1260,10 +1275,24 @@ export function mountDesktopCompanionChat(
       }
     : null;
 
+  const markTaskforceSeen = typeof bridge.companion.markTaskforceSeen === "function"
+    ? (input: CompanionMarkTaskforceSeenInput): void => {
+        const validConnectionId = input.connectionId && slotsHandle.isAllowedConnectionId(input.connectionId)
+          ? input.connectionId
+          : undefined;
+        void bridge.companion.markTaskforceSeen?.({
+          taskforceId: input.taskforceId,
+          ...(validConnectionId !== undefined ? { connectionId: validConnectionId } : {}),
+          ...(typeof input.seenSeq === "number" && Number.isFinite(input.seenSeq) ? { seenSeq: input.seenSeq } : {}),
+        })?.catch(() => undefined);
+      }
+    : null;
+
   const handle = mountFn(rootEl, slotsHandle.slots, {
     initialTarget,
     initialTheme: bootstrap.theme,
     initialLocale: bootstrap.locale,
+    platform: bootstrap.platform,
     connectionMetaById: slotsHandle.getConnectionMetaById(),
     onClose: () => {
       void bridge.companion.closeChat().catch(() => undefined);
@@ -1272,6 +1301,7 @@ export function mountDesktopCompanionChat(
     ...(selectCommodore ? { onSelectCommodore: selectCommodore } : {}),
     ...(cycleAttention ? { onCycleAttention: cycleAttention } : {}),
     ...(openAttentionQueue ? { onOpenAttentionQueue: openAttentionQueue } : {}),
+    ...(markTaskforceSeen ? { onMarkTaskforceSeen: markTaskforceSeen } : {}),
   });
 
   const unsubTarget = bridge.on.companionChatTargetChanged((rawPayload) => {

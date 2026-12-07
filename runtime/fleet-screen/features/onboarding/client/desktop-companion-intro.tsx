@@ -657,9 +657,12 @@ export function DesktopCompanionIntroLink({ onLeave }: FeatureCardLinkProps): Re
   if (!theWorldEnabled && globalSettings.state) {
     const experiments = globalSettings.state.experiments;
     const enableWithTheWorld = (): void => {
-      void setGlobalSettingsField("experiments", { ...experiments, theWorld: true });
-      companion.setEnabled(true);
-      onLeave();
+      void (async () => {
+        const ok = await setGlobalSettingsField("experiments", { ...experiments, theWorld: true });
+        if (!ok) return;
+        companion.setEnabled(true);
+        onLeave();
+      })();
     };
     return (
       <div className="dci-link-actions">

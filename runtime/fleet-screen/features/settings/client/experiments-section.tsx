@@ -270,8 +270,11 @@ function DesktopExperiments({ state, saving }: { readonly state: GlobalSettingsS
           theWorldEnabled={experiments.theWorld}
           saving={saving}
           onEnableWithTheWorld={() => {
-            save({ ...experiments, theWorld: true });
-            companion.setEnabled(true);
+            void (async () => {
+              const ok = await setGlobalSettingsField("experiments", { ...experiments, theWorld: true });
+              if (!ok) return;
+              companion.setEnabled(true);
+            })();
           }}
           onTargetActiveChange={setCompanionTargetActive}
         />

@@ -23,6 +23,8 @@ export {
   type CompanionBehaviorPreferences,
   type CompanionBehaviorPreferencesPatch,
   type CompanionChatOpenMode,
+  type CompanionCommandReactionEvent,
+  type CompanionCommandReactionKind,
   type CompanionConnectionDescriptor,
   type CompanionConnectionKind,
   type CompanionDisplayDescriptor,
@@ -36,6 +38,7 @@ export {
   type CompanionRoamRange,
   type CompanionSavedActorPosition,
   type CompanionSnapEdge,
+  type CompanionTaskforceSeenInput,
   type CompanionWorkArea,
 } from "../shared/companion-types.js";
 

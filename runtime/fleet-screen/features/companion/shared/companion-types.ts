@@ -71,6 +71,7 @@ export interface CompanionBehaviorPreferences {
   readonly hideOnFullScreen: boolean;
   readonly stillOnBattery: boolean;
   readonly taskforceNotifyEnabled: boolean;
+  readonly commandReactionsEnabled: boolean;
 }
 
 export type CompanionBehaviorPreferencesPatch = Partial<CompanionBehaviorPreferences>;
@@ -85,7 +86,22 @@ export const DEFAULT_COMPANION_BEHAVIOR_PREFERENCES: CompanionBehaviorPreference
   hideOnFullScreen: false,
   stillOnBattery: false,
   taskforceNotifyEnabled: false,
+  commandReactionsEnabled: true,
 };
+
+export type CompanionCommandReactionKind = "cheer" | "clap" | "wave";
+
+export interface CompanionCommandReactionEvent {
+  readonly kind: CompanionCommandReactionKind;
+  readonly seq: number;
+  readonly at: number;
+}
+
+export interface CompanionTaskforceSeenInput {
+  readonly connectionId?: string | null | undefined;
+  readonly taskforceId: string;
+  readonly seenSeq?: number | undefined;
+}
 
 export interface CompanionActorSelection {
   readonly commodoreId: string;
@@ -105,6 +121,7 @@ export interface CompanionActorSpec extends WorldCommodoreActorSpec {
   readonly hasObjectiveAttention?: boolean | undefined;
   readonly hasErrorState?: boolean | undefined;
   readonly hasTaskforceUnread?: boolean | undefined;
+  readonly lastCommandReaction?: CompanionCommandReactionEvent | null | undefined;
 }
 
 export type CompanionRenderState =
@@ -201,6 +218,7 @@ export interface CompanionActorPerfEntry {
   readonly hoverFrozen?: boolean | undefined;
   readonly interactingWithActorKey?: string | null | undefined;
   readonly behaviorKind: CompanionBehaviorKind;
+  readonly reactionKind?: CompanionCommandReactionKind | null | undefined;
   readonly actorSizePx: number;
   readonly rigScale: number;
 }
@@ -238,6 +256,8 @@ export interface CompanionRenderPerfStats {
   readonly lastRenderAt: number;
   readonly pairInteractionCount?: number | undefined;
   readonly behaviorPreferences?: CompanionBehaviorPreferences | undefined;
+  readonly batteryStillActive?: boolean | undefined;
+  readonly compileAsyncDone?: boolean | undefined;
   readonly renderer: CompanionRendererInfoSnapshot;
   readonly actors: readonly CompanionActorPerfEntry[];
 }

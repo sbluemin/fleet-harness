@@ -280,7 +280,8 @@ type NonMainActionName =
   | "companion.resetPositions"
   | "companion.setPreferences"
   | "companion.openAttentionQueue"
-  | "companion.selectDisplay";
+  | "companion.selectDisplay"
+  | "companion.markTaskforceSeen";
 type NonMainEventTopic =
   | "companion.displayChanged"
   | "companion.chatTargetChanged"
@@ -292,7 +293,8 @@ type NonMainEventTopic =
   | "companion.summonRequested"
   | "companion.layoutCommand"
   | "companion.preferencesChanged"
-  | "companion.powerPaused";
+  | "companion.powerPaused"
+  | "companion.taskforceSeen";
 
 type MainDomainClientMethods<TCatalog extends BridgeActionCatalog> = {
   readonly [M in keyof TCatalog as TCatalog[M]["name"] extends NonMainActionName ? never : M]:

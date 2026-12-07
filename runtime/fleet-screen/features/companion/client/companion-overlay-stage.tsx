@@ -24,6 +24,7 @@ import {
   type CompanionRenderPerfStats,
   type CompanionRoamRange,
   type CompanionSavedActorPosition,
+  type CompanionTaskforceSeenInput,
   type CompanionWorkArea,
 } from "../shared/companion-types.js";
 import {
@@ -52,8 +53,38 @@ const CONTEXT_MENU_ESTIMATED_WIDTH_PX = 248;
 const CONTEXT_MENU_ESTIMATED_HEIGHT_PX = 248;
 const SUBMENU_ESTIMATED_WIDTH_PX = 248;
 const SUBMENU_ESTIMATED_HEIGHT_PX = 250;
+const SUBMENU_GAP_PX = 4;
+const SUBMENU_HOVER_CLICK_DEBOUNCE_MS = 400;
 const CONTEXT_MENU_EDGE_MARGIN_PX = 10;
 const CONTEXT_MENU_ACTOR_CLEARANCE_PX = 44;
+
+export function computeSubmenuPosition(params: {
+  readonly menuLeft: number;
+  readonly menuTop: number;
+  readonly menuWidth: number;
+  readonly triggerTop: number;
+  readonly submenuWidth: number;
+  readonly submenuHeight: number;
+  readonly stageWidth: number;
+  readonly stageHeight: number;
+}): { readonly leftPx: number; readonly topPx: number } {
+  const margin = CONTEXT_MENU_EDGE_MARGIN_PX;
+  const gap = SUBMENU_GAP_PX;
+  const stageW = Math.max(1, params.stageWidth);
+  const stageH = Math.max(1, params.stageHeight);
+  const subW = Math.max(180, Math.ceil(params.submenuWidth));
+  const subH = Math.max(100, Math.ceil(params.submenuHeight));
+  const rightLeft = params.menuLeft + params.menuWidth + gap;
+  const leftLeft = params.menuLeft - subW - gap;
+  const preferRight = rightLeft + subW + margin <= stageW;
+  const rawLeft = preferRight
+    ? rightLeft
+    : (leftLeft >= margin ? leftLeft : stageW - subW - margin);
+  const clampedLeft = Math.max(margin, Math.min(Math.max(margin, stageW - subW - margin), Math.round(rawLeft)));
+  const rawTop = params.triggerTop - 6;
+  const clampedTop = Math.max(margin, Math.min(Math.max(margin, stageH - subH - margin), Math.round(rawTop)));
+  return { leftPx: clampedLeft, topPx: clampedTop };
+}
 
 export function computeContextMenuPosition(params: {
   readonly actorX: number;
@@ -184,6 +215,7 @@ export interface CompanionOverlayStageProps {
   readonly commodoreGifts?: WorldCommodoreGifts | undefined;
   readonly actorPositions?: Readonly<Record<string, CompanionSavedActorPosition>> | undefined;
   readonly behaviorPreferences?: CompanionBehaviorPreferences | undefined;
+  readonly batteryStillActive?: boolean | undefined;
   readonly callbacks?: CompanionOverlayHostCallbacks | undefined;
   readonly initialRoamDelayMs?: number | undefined;
   readonly roamConfig?: CompanionRoamConfig | undefined;
@@ -207,6 +239,7 @@ export function CompanionOverlayStage({
   commodoreGifts,
   actorPositions,
   behaviorPreferences,
+  batteryStillActive = false,
   callbacks,
   initialRoamDelayMs,
   roamConfig,
@@ -222,6 +255,7 @@ export function CompanionOverlayStage({
   const runtimeRef = useRef<Companion3dRuntimeHandle | null>(null);
   const sourceRef = useRef<CompanionCommodoreSource | null>(null);
   const hoveredBadgeCountRef = useRef(0);
+  const submenuHoverOpenedRef = useRef<{ readonly kind: "motion" | "layout"; readonly at: number } | null>(null);
   const callbacksRef = useRef<CompanionOverlayHostCallbacks | undefined>(callbacks);
   callbacksRef.current = callbacks;
   const onSourceReadyRef = useRef<((source: CompanionCommodoreSource | null) => void) | undefined>(onSourceReady);
@@ -262,6 +296,7 @@ export function CompanionOverlayStage({
     commodoreGifts,
     actorPositions,
     behaviorPreferences: effectivePreferences,
+    batteryStillActive,
     initialRoamDelayMs,
     roamConfig,
   });
@@ -274,9 +309,79 @@ export function CompanionOverlayStage({
   const [submenuPos, setSubmenuPos] = useState<{ readonly leftPx: number; readonly topPx: number } | null>(null);
 
   const closeContextMenu = (): void => {
+    submenuHoverOpenedRef.current = null;
     setOpenSubmenu(null);
     setSubmenuPos(null);
     setContextMenu(null);
+  };
+
+  const resolveStageDimensions = (): { readonly stageW: number; readonly stageH: number } => {
+    const canvasEl = canvasRef.current;
+    const stageW = Math.max(1, canvasEl?.clientWidth || workAreaRef.current.width);
+    const stageH = Math.max(1, canvasEl?.clientHeight || workAreaRef.current.height);
+    return { stageW, stageH };
+  };
+
+  const computeSubmenuPosFor = (
+    menuState: OverlayContextMenuState,
+    kind: "motion" | "layout",
+  ): { readonly leftPx: number; readonly topPx: number } => {
+    const { stageW, stageH } = resolveStageDimensions();
+    const menuEl = menuRef.current;
+    const triggerEl = kind === "motion" ? motionTriggerRef.current : layoutTriggerRef.current;
+    const subEl = submenuRef.current;
+    const menuW = Math.max(120, Math.ceil(menuEl?.offsetWidth || CONTEXT_MENU_ESTIMATED_WIDTH_PX));
+    const triggerTop = triggerEl && menuEl
+      ? menuState.topPx + triggerEl.offsetTop - menuEl.scrollTop
+      : menuState.topPx;
+    const subW = Math.max(180, Math.ceil(subEl?.offsetWidth || SUBMENU_ESTIMATED_WIDTH_PX));
+    const subH = Math.max(100, Math.ceil(subEl?.offsetHeight || SUBMENU_ESTIMATED_HEIGHT_PX));
+    return computeSubmenuPosition({
+      menuLeft: menuState.leftPx,
+      menuTop: menuState.topPx,
+      menuWidth: menuW,
+      triggerTop,
+      submenuWidth: subW,
+      submenuHeight: subH,
+      stageWidth: stageW,
+      stageHeight: stageH,
+    });
+  };
+
+  const openSubmenuFor = (kind: "motion" | "layout"): void => {
+    if (contextMenu !== null) {
+      // 초기 렌더 전에 좌/우 반전 위치를 결정해 우측 가장자리 첫 프레임 튐을 방지한다.
+      setSubmenuPos(computeSubmenuPosFor(contextMenu, kind));
+    }
+    setOpenSubmenu(kind);
+  };
+
+  const handleSubmenuTriggerMouseEnter = (kind: "motion" | "layout"): void => {
+    if (openSubmenu !== kind) {
+      submenuHoverOpenedRef.current = { kind, at: performance.now() };
+      openSubmenuFor(kind);
+    }
+  };
+
+  const handleSubmenuTriggerClick = (kind: "motion" | "layout"): void => {
+    const hoverOpened = submenuHoverOpenedRef.current;
+    if (
+      openSubmenu === kind
+      && hoverOpened !== null
+      && hoverOpened.kind === kind
+      && performance.now() - hoverOpened.at < SUBMENU_HOVER_CLICK_DEBOUNCE_MS
+    ) {
+      // 호버로 열린 직후 같은 트리거 클릭이 즉시 닫지 않도록 고정한다.
+      submenuHoverOpenedRef.current = null;
+      return;
+    }
+    submenuHoverOpenedRef.current = null;
+    if (openSubmenu === kind) {
+      setOpenSubmenu(null);
+      setSubmenuPos(null);
+    } else {
+      openSubmenuFor(kind);
+    }
   };
 
   useEffect(() => {
@@ -294,47 +399,26 @@ export function CompanionOverlayStage({
       setSubmenuPos(null);
       return;
     }
-    const menuEl = menuRef.current;
-    const canvasEl = canvasRef.current;
-    if (!menuEl || !canvasEl) return;
-    const triggerEl = openSubmenu === "motion" ? motionTriggerRef.current : layoutTriggerRef.current;
-    const menuRect = menuEl.getBoundingClientRect();
-    const triggerRect = triggerEl?.getBoundingClientRect();
-    const canvasRect = canvasEl.getBoundingClientRect();
-    const subRect = submenuRef.current?.getBoundingClientRect();
-    const cssW = Math.max(1, canvasRect.width || workAreaRef.current.width);
-    const cssH = Math.max(1, canvasRect.height || workAreaRef.current.height);
-    const subW = Math.max(180, Math.ceil(subRect?.width || SUBMENU_ESTIMATED_WIDTH_PX));
-    const subH = Math.max(100, Math.ceil(subRect?.height || SUBMENU_ESTIMATED_HEIGHT_PX));
-    const margin = CONTEXT_MENU_EDGE_MARGIN_PX;
-    const gap = 4;
-    const rightLeft = menuRect.right + gap;
-    const leftLeft = menuRect.left - subW - gap;
-    const preferRight = rightLeft + subW + margin <= cssW;
-    const rawLeft = preferRight ? rightLeft : (leftLeft >= margin ? leftLeft : cssW - subW - margin);
-    const clampedLeft = Math.max(margin, Math.min(Math.max(margin, cssW - subW - margin), Math.round(rawLeft)));
-    const rawTop = triggerRect ? triggerRect.top - 6 : menuRect.top;
-    const clampedTop = Math.max(margin, Math.min(Math.max(margin, cssH - subH - margin), Math.round(rawTop)));
+    if (!menuRef.current || !canvasRef.current) return;
+    const nextPos = computeSubmenuPosFor(contextMenu, openSubmenu);
     setSubmenuPos((prev) =>
-      prev && Math.abs(prev.leftPx - clampedLeft) < 1 && Math.abs(prev.topPx - clampedTop) < 1
+      prev && Math.abs(prev.leftPx - nextPos.leftPx) < 1 && Math.abs(prev.topPx - nextPos.topPx) < 1
         ? prev
-        : { leftPx: clampedLeft, topPx: clampedTop },
+        : nextPos,
     );
-  }, [contextMenu, openSubmenu, locale, displays?.length, workArea.width, workArea.height]);
+  }, [contextMenu, openSubmenu, locale, displays?.length, batteryStillActive, workArea.width, workArea.height]);
 
-  // P2(고칠 것 7): 고정 추정 높이(152px) 대신 실제 렌더된 메뉴 DOM 크기를 측정해
-  // 뷰포트 클램프 및 액터 본체 비가림 방향(우/좌/상/하)으로 동적 배치한다.
+  // P2(고칠 것 7/8): 단일 스테이지 로컬 좌표계에서 실제 메뉴 DOM 크기를 측정해
+  // CSS scale/줌 환경에서도 뷰포트 클램프 및 액터 본체 비가림 방향(우/좌/상/하)으로 동적 배치한다.
   useLayoutEffect(() => {
     if (contextMenu === null) return;
     const menuEl = menuRef.current;
     const canvasEl = canvasRef.current;
     if (!menuEl || !canvasEl) return;
-    const menuRect = menuEl.getBoundingClientRect();
-    const canvasRect = canvasEl.getBoundingClientRect();
-    const cssW = Math.max(1, canvasRect.width || workAreaRef.current.width);
-    const cssH = Math.max(1, canvasRect.height || workAreaRef.current.height);
-    const menuW = Math.max(120, Math.ceil(menuRect.width || CONTEXT_MENU_ESTIMATED_WIDTH_PX));
-    const menuH = Math.max(80, Math.ceil(menuRect.height || CONTEXT_MENU_ESTIMATED_HEIGHT_PX));
+    const stageW = Math.max(1, canvasEl.clientWidth || workAreaRef.current.width);
+    const stageH = Math.max(1, canvasEl.clientHeight || workAreaRef.current.height);
+    const menuW = Math.max(120, Math.ceil(menuEl.offsetWidth || CONTEXT_MENU_ESTIMATED_WIDTH_PX));
+    const menuH = Math.max(80, Math.ceil(menuEl.offsetHeight || CONTEXT_MENU_ESTIMATED_HEIGHT_PX));
     const nextPos = computeContextMenuPosition({
       actorX: contextMenu.cssActorX,
       actorY: contextMenu.cssActorY,
@@ -342,8 +426,8 @@ export function CompanionOverlayStage({
       clickY: contextMenu.cssClickY,
       menuWidth: menuW,
       menuHeight: menuH,
-      viewportWidth: cssW,
-      viewportHeight: cssH,
+      viewportWidth: stageW,
+      viewportHeight: stageH,
     });
     if (Math.abs(nextPos.leftPx - contextMenu.leftPx) >= 1 || Math.abs(nextPos.topPx - contextMenu.topPx) >= 1) {
       setContextMenu((prev) => (prev ? { ...prev, leftPx: nextPos.leftPx, topPx: nextPos.topPx } : null));
@@ -355,7 +439,7 @@ export function CompanionOverlayStage({
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === "Escape") {
         event.preventDefault();
-        setContextMenu(null);
+        closeContextMenu();
       }
     };
     const onPointerDownOutside = (event: PointerEvent): void => {
@@ -398,6 +482,7 @@ export function CompanionOverlayStage({
       initialRoamDelayMs: initial.initialRoamDelayMs,
       roamConfig: mergedRoamConfig,
       behaviorPreferences: initial.behaviorPreferences,
+      batteryStillActive: initial.batteryStillActive,
       onDragStateChange(dragging) {
         setIsDraggingActor(dragging);
       },
@@ -522,18 +607,20 @@ export function CompanionOverlayStage({
       }
       const picked = runtime.pickActorTargetAt(localX, localY);
       if (!picked) {
-        setContextMenu(null);
+        closeContextMenu();
         return;
       }
       const rect = canvas.getBoundingClientRect();
-      const cssW = Math.max(1, rect.width || workAreaRef.current.width);
-      const cssH = Math.max(1, rect.height || workAreaRef.current.height);
-      const scaleX = workAreaRef.current.width > 0 ? cssW / workAreaRef.current.width : 1;
-      const scaleY = workAreaRef.current.height > 0 ? cssH / workAreaRef.current.height : 1;
-      const cssClickX = event.clientX - rect.left;
-      const cssClickY = event.clientY - rect.top;
-      const cssActorX = picked.hitX * scaleX;
-      const cssActorY = picked.hitY * scaleY;
+      const stageW = Math.max(1, canvas.clientWidth || workAreaRef.current.width);
+      const stageH = Math.max(1, canvas.clientHeight || workAreaRef.current.height);
+      const cssScaleX = rect.width > 0 ? rect.width / stageW : 1;
+      const cssScaleY = rect.height > 0 ? rect.height / stageH : 1;
+      const workToStageX = workAreaRef.current.width > 0 ? stageW / workAreaRef.current.width : 1;
+      const workToStageY = workAreaRef.current.height > 0 ? stageH / workAreaRef.current.height : 1;
+      const cssClickX = (event.clientX - rect.left) / cssScaleX;
+      const cssClickY = (event.clientY - rect.top) / cssScaleY;
+      const cssActorX = picked.hitX * workToStageX;
+      const cssActorY = picked.hitY * workToStageY;
       const initialPos = computeContextMenuPosition({
         actorX: cssActorX,
         actorY: cssActorY,
@@ -541,9 +628,12 @@ export function CompanionOverlayStage({
         clickY: cssClickY,
         menuWidth: CONTEXT_MENU_ESTIMATED_WIDTH_PX,
         menuHeight: CONTEXT_MENU_ESTIMATED_HEIGHT_PX,
-        viewportWidth: cssW,
-        viewportHeight: cssH,
+        viewportWidth: stageW,
+        viewportHeight: stageH,
       });
+      submenuHoverOpenedRef.current = null;
+      setOpenSubmenu(null);
+      setSubmenuPos(null);
       setContextMenu({
         target: picked,
         clientX: localX,
@@ -635,6 +725,10 @@ export function CompanionOverlayStage({
   }, [effectivePreferences]);
 
   useEffect(() => {
+    runtimeRef.current?.setBatteryStillActive(batteryStillActive);
+  }, [batteryStillActive]);
+
+  useEffect(() => {
     if (!visible) {
       hoveredBadgeCountRef.current = 0;
       runtimeRef.current?.setBadgeHovering(false);
@@ -669,7 +763,7 @@ export function CompanionOverlayStage({
   const isKo = resolveCompanionLocale(locale) === "ko";
   const isDarwin = platform === "darwin"
     || (platform === undefined && usesAppleCommandKey());
-  const queueShortcutLabel = isDarwin ? "Alt+⇧+A" : "Alt+Shift+A";
+  const queueShortcutLabel = isDarwin ? "⌥⇧A" : "Alt+Shift+A";
   const selectedActorKey = selectedCommodoreId
     ? buildCompanionActorKey(selectedConnectionId ?? homeConnectionId ?? "", selectedCommodoreId)
     : null;
@@ -967,8 +1061,8 @@ export function CompanionOverlayStage({
               aria-expanded={openSubmenu === "motion"}
               className={`companion-overlay-menu-item${openSubmenu === "motion" ? " is-submenu-open" : ""}`}
               data-companion-menu-submenu-trigger="motion"
-              onMouseEnter={() => setOpenSubmenu("motion")}
-              onClick={() => setOpenSubmenu((prev) => (prev === "motion" ? null : "motion"))}
+              onMouseEnter={() => handleSubmenuTriggerMouseEnter("motion")}
+              onClick={() => handleSubmenuTriggerClick("motion")}
             >
               <span>{t("companion.menu.motionSubmenu")}</span>
               <span className="companion-overlay-menu-chevron" aria-hidden="true">▸</span>
@@ -981,8 +1075,8 @@ export function CompanionOverlayStage({
               aria-expanded={openSubmenu === "layout"}
               className={`companion-overlay-menu-item${openSubmenu === "layout" ? " is-submenu-open" : ""}`}
               data-companion-menu-submenu-trigger="layout"
-              onMouseEnter={() => setOpenSubmenu("layout")}
-              onClick={() => setOpenSubmenu((prev) => (prev === "layout" ? null : "layout"))}
+              onMouseEnter={() => handleSubmenuTriggerMouseEnter("layout")}
+              onClick={() => handleSubmenuTriggerClick("layout")}
             >
               <span>{t("companion.menu.layoutSubmenu")}</span>
               <span className="companion-overlay-menu-chevron" aria-hidden="true">▸</span>
@@ -1018,7 +1112,9 @@ export function CompanionOverlayStage({
               </button>
             )}
           </div>
-          {openSubmenu === "motion" && (
+          {openSubmenu === "motion" && (() => {
+            const pos = submenuPos ?? computeSubmenuPosFor(contextMenu, "motion");
+            return (
             <div
               ref={submenuRef}
               className="companion-overlay-submenu"
@@ -1026,12 +1122,22 @@ export function CompanionOverlayStage({
               aria-label={t("companion.menu.motionSubmenu")}
               data-companion-submenu="motion"
               style={{
-                left: `${submenuPos?.leftPx ?? contextMenu.leftPx + CONTEXT_MENU_ESTIMATED_WIDTH_PX + 4}px`,
-                top: `${submenuPos?.topPx ?? contextMenu.topPx}px`,
+                left: `${pos.leftPx}px`,
+                top: `${pos.topPx}px`,
               }}
             >
               <div className="companion-overlay-menu-group" data-companion-menu-group="motion">
-                <span className="companion-overlay-menu-label">{t("companion.menu.motionSection")}</span>
+                <div className="companion-overlay-menu-label-row">
+                  <span className="companion-overlay-menu-label">{t("companion.menu.motionSection")}</span>
+                  {batteryStillActive && (
+                    <span
+                      className="companion-overlay-menu-hint"
+                      data-companion-battery-hint="true"
+                    >
+                      {t("companion.menu.batterySaverActive")}
+                    </span>
+                  )}
+                </div>
                 <div className="companion-overlay-menu-segmented" role="group" aria-label={t("companion.menu.motionSection")}>
                   {motionOptions.map((opt) => (
                     <button
@@ -1059,6 +1165,19 @@ export function CompanionOverlayStage({
                 <span>{t("companion.menu.interactions")}</span>
                 <span className="companion-overlay-menu-check" aria-hidden="true">
                   {effectivePreferences.interactionsEnabled ? "✓" : ""}
+                </span>
+              </button>
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={effectivePreferences.commandReactionsEnabled}
+                className="companion-overlay-menu-item companion-overlay-menu-toggle"
+                data-companion-menu-action="toggle-command-reactions"
+                onClick={() => applyPreferencesPatch({ commandReactionsEnabled: !effectivePreferences.commandReactionsEnabled })}
+              >
+                <span>{t("companion.menu.commandReactions")}</span>
+                <span className="companion-overlay-menu-check" aria-hidden="true">
+                  {effectivePreferences.commandReactionsEnabled ? "✓" : ""}
                 </span>
               </button>
               <button
@@ -1101,22 +1220,12 @@ export function CompanionOverlayStage({
                   {effectivePreferences.hideOnFullScreen ? "✓" : ""}
                 </span>
               </button>
-              <button
-                type="button"
-                role="menuitemcheckbox"
-                aria-checked={effectivePreferences.taskforceNotifyEnabled}
-                className="companion-overlay-menu-item companion-overlay-menu-toggle"
-                data-companion-menu-action="toggle-taskforce-notify"
-                onClick={() => applyPreferencesPatch({ taskforceNotifyEnabled: !effectivePreferences.taskforceNotifyEnabled })}
-              >
-                <span>{t("companion.menu.taskforceNotify")}</span>
-                <span className="companion-overlay-menu-check" aria-hidden="true">
-                  {effectivePreferences.taskforceNotifyEnabled ? "✓" : ""}
-                </span>
-              </button>
             </div>
-          )}
-          {openSubmenu === "layout" && (
+            );
+          })()}
+          {openSubmenu === "layout" && (() => {
+            const pos = submenuPos ?? computeSubmenuPosFor(contextMenu, "layout");
+            return (
             <div
               ref={submenuRef}
               className="companion-overlay-submenu"
@@ -1124,8 +1233,8 @@ export function CompanionOverlayStage({
               aria-label={t("companion.menu.layoutSubmenu")}
               data-companion-submenu="layout"
               style={{
-                left: `${submenuPos?.leftPx ?? contextMenu.leftPx + CONTEXT_MENU_ESTIMATED_WIDTH_PX + 4}px`,
-                top: `${submenuPos?.topPx ?? contextMenu.topPx}px`,
+                left: `${pos.leftPx}px`,
+                top: `${pos.topPx}px`,
               }}
             >
               <div className="companion-overlay-menu-group" data-companion-menu-group="range">
@@ -1222,6 +1331,19 @@ export function CompanionOverlayStage({
                   {effectivePreferences.remoteIndicatorEnabled ? "✓" : ""}
                 </span>
               </button>
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={effectivePreferences.taskforceNotifyEnabled}
+                className="companion-overlay-menu-item companion-overlay-menu-toggle"
+                data-companion-menu-action="toggle-taskforce-notify"
+                onClick={() => applyPreferencesPatch({ taskforceNotifyEnabled: !effectivePreferences.taskforceNotifyEnabled })}
+              >
+                <span>{t("companion.menu.taskforceNotify")}</span>
+                <span className="companion-overlay-menu-check" aria-hidden="true">
+                  {effectivePreferences.taskforceNotifyEnabled ? "✓" : ""}
+                </span>
+              </button>
               {displays && displays.length > 1 && callbacks?.onSelectDisplay && (
                 <>
                   <div className="companion-overlay-menu-sep" role="separator" />
@@ -1250,7 +1372,8 @@ export function CompanionOverlayStage({
                 </>
               )}
             </div>
-          )}
+            );
+          })()}
         </>
       )}
     </div>
@@ -1272,6 +1395,7 @@ export interface CompanionOverlayMountState {
   readonly commodoreGifts?: WorldCommodoreGifts | undefined;
   readonly actorPositions?: Readonly<Record<string, CompanionSavedActorPosition>> | undefined;
   readonly behaviorPreferences?: CompanionBehaviorPreferences | undefined;
+  readonly batteryStillActive?: boolean | undefined;
 }
 
 export interface CompanionOverlayMountOptions {
@@ -1285,6 +1409,7 @@ export interface CompanionOverlayMountOptions {
 export interface CompanionOverlayMountHandle {
   update(patch: Partial<CompanionOverlayMountState>): void;
   invalidateAppearance(kind: CompanionAppearanceInvalidationKind): void;
+  markTaskforceSeen(input: CompanionTaskforceSeenInput): void;
   syncExternalPointer(pointer: { readonly x: number; readonly y: number } | null): void;
   gatherToEdge(): void;
   resetPositions(): void;
@@ -1302,6 +1427,7 @@ export function mountCompanionOverlay(
   let activeSource: CompanionCommodoreSource | null = null;
   let activeRuntime: Companion3dRuntimeHandle | null = null;
   const pendingInvalidations = new Set<CompanionAppearanceInvalidationKind>();
+  const pendingTaskforceSeen: CompanionTaskforceSeenInput[] = [];
   let pendingExternalPointer: { readonly value: { readonly x: number; readonly y: number } | null } | null = null;
   const root: Root = createRoot(container);
 
@@ -1312,6 +1438,12 @@ export function mountCompanionOverlay(
         source.invalidateAppearance(kind);
       }
       pendingInvalidations.clear();
+    }
+    if (source && pendingTaskforceSeen.length > 0) {
+      for (const seen of pendingTaskforceSeen) {
+        source.markTaskforceSeen(seen);
+      }
+      pendingTaskforceSeen.length = 0;
     }
   };
 
@@ -1344,6 +1476,7 @@ export function mountCompanionOverlay(
         commodoreGifts={state.commodoreGifts}
         actorPositions={state.actorPositions}
         behaviorPreferences={state.behaviorPreferences}
+        batteryStillActive={state.batteryStillActive}
         callbacks={options.callbacks}
         initialRoamDelayMs={options.initialRoamDelayMs}
         roamConfig={options.roamConfig}
@@ -1367,6 +1500,14 @@ export function mountCompanionOverlay(
         activeSource.invalidateAppearance(kind);
       } else {
         pendingInvalidations.add(kind);
+      }
+    },
+    markTaskforceSeen(input) {
+      if (unmounted) return;
+      if (activeSource) {
+        activeSource.markTaskforceSeen(input);
+      } else {
+        pendingTaskforceSeen.push(input);
       }
     },
     syncExternalPointer(pointer) {
@@ -1414,6 +1555,7 @@ export function mountCompanionOverlay(
       activeSource = null;
       activeRuntime = null;
       pendingInvalidations.clear();
+      pendingTaskforceSeen.length = 0;
       pendingExternalPointer = null;
       root.unmount();
     },

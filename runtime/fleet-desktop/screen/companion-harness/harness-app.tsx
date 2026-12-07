@@ -8,6 +8,7 @@ import {
   buildCompanionActorKey,
   DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
   type Companion3dRuntimeHandle,
+  type CompanionCommandReactionKind,
   type CompanionRenderPerfStats,
   type CompanionWorkArea,
 } from "@fleet-console/screen/companion";
@@ -54,6 +55,7 @@ const MONITOR_PRESETS: readonly MonitorPreset[] = [
   { id: "1440x900", label: "1440 × 900 (MacBook)", width: 1440, height: 900 },
   { id: "1920x1080", label: "1920 × 1080 (FHD)", width: 1920, height: 1080 },
   { id: "2560x1440", label: "2560 × 1440 (QHD)", width: 2560, height: 1440 },
+  { id: "3200x900", label: "3200 × 900 (Ultrawide)", width: 3200, height: 900 },
 ];
 
 const SCALE_OPTIONS: readonly number[] = [1, 1.5, 2];
@@ -114,6 +116,7 @@ export function HarnessApp() {
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [locale, setLocale] = useState<"ko" | "en">("ko");
   const [multiConnectionEnabled, setMultiConnectionEnabled] = useState(false);
+  const [batteryStillActive, setBatteryStillActive] = useState(false);
   const [autonomousRoamEnabled, setAutonomousRoamEnabled] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
     try {
@@ -186,8 +189,8 @@ export function HarnessApp() {
     [monitorWidth, monitorHeight, scaleFactor],
   );
 
-  const latestSettingsRef = useRef({ workArea, theme, locale });
-  latestSettingsRef.current = { workArea, theme, locale };
+  const latestSettingsRef = useRef({ workArea, theme, locale, batteryStillActive });
+  latestSettingsRef.current = { workArea, theme, locale, batteryStillActive };
 
   const movingActorId = useMemo(
     () => roster.commodores[1]?.commodoreId ?? roster.commodores[0]?.commodoreId ?? null,
@@ -324,6 +327,9 @@ export function HarnessApp() {
       },
     });
     overlayHandleRef.current = docHandle;
+    if (initial.batteryStillActive) {
+      docHandle.mount.update({ batteryStillActive: true });
+    }
 
     // Real pointer movement cleans up any stale external cursor emitted by prior replay
     // before CompanionOverlayStage's bubble-phase window pointermove handler runs.
@@ -412,6 +418,16 @@ export function HarnessApp() {
   useEffect(() => {
     bridgeRef.current?.emitLocaleChanged(locale);
   }, [locale]);
+
+  useEffect(() => {
+    overlayHandleRef.current?.mount.update({ batteryStillActive });
+  }, [batteryStillActive]);
+
+  const handleTriggerCommandReaction = (kind: CompanionCommandReactionKind): void => {
+    const rt = runtimeRef.current;
+    if (!rt || !targetCommodoreId) return;
+    rt.triggerCommandReaction(targetCommodoreId, kind);
+  };
 
   const handleMonitorPresetChange = (event: ChangeEvent<HTMLSelectElement>): void => {
     const presetId = event.target.value;
@@ -738,6 +754,16 @@ export function HarnessApp() {
                 {perfStats ? `${perfStats.framesRendered} / ${perfStats.rafTicks}` : "-"}
               </span>
             </div>
+            <div className="companion-harness-stat">
+              <span className="companion-harness-stat-label">
+                {isKo ? "compileAsync / 배터리" : "compileAsync / Battery"}
+              </span>
+              <span className="companion-harness-stat-value" data-testid="harness-compile-battery">
+                {perfStats
+                  ? `${String(perfStats.compileAsyncDone === true)} / ${String(perfStats.batteryStillActive === true)}`
+                  : "-"}
+              </span>
+            </div>
           </div>
           <ul className="companion-harness-log" data-testid="harness-selection-log">
             {bridgeSnapshot.selectionRequests.length === 0 ? (
@@ -888,6 +914,44 @@ export function HarnessApp() {
               onClick={() => bridgeRef.current?.emitPowerPaused(!bridgeSnapshot.powerPaused)}
             >
               {isKo ? "잠금·절전 정지 (0Hz)" : "Power Paused (0Hz)"}
+            </button>
+            <button
+              type="button"
+              className="companion-harness-btn"
+              data-testid="harness-battery-still-toggle"
+              data-active={batteryStillActive ? "true" : "false"}
+              onClick={() => setBatteryStillActive((prev) => !prev)}
+            >
+              {isKo ? "배터리 절전 힌트 (P2)" : "Battery Saver Hint (P2)"}
+            </button>
+          </div>
+          <div className="companion-harness-btn-row">
+            <button
+              type="button"
+              className="companion-harness-btn"
+              data-testid="harness-reaction-cheer"
+              disabled={!targetCommodoreId}
+              onClick={() => handleTriggerCommandReaction("cheer")}
+            >
+              {isKo ? "V1 반응: cheer" : "V1 Reaction: cheer"}
+            </button>
+            <button
+              type="button"
+              className="companion-harness-btn"
+              data-testid="harness-reaction-clap"
+              disabled={!targetCommodoreId}
+              onClick={() => handleTriggerCommandReaction("clap")}
+            >
+              {isKo ? "V1 반응: clap" : "V1 Reaction: clap"}
+            </button>
+            <button
+              type="button"
+              className="companion-harness-btn"
+              data-testid="harness-reaction-wave"
+              disabled={!targetCommodoreId}
+              onClick={() => handleTriggerCommandReaction("wave")}
+            >
+              {isKo ? "V1 반응: wave" : "V1 Reaction: wave"}
             </button>
           </div>
           <label className="companion-harness-field">
@@ -1091,9 +1155,11 @@ export function HarnessApp() {
                     data-moving={actor.moving ? "true" : "false"}
                     data-state={actor.state}
                     data-behavior={actor.behaviorKind}
+                    data-reaction={actor.reactionKind ?? ""}
                   >
                     <strong>{actor.name}</strong> ({actor.commodoreId}) ·{" "}
                     {actor.moving ? "moving" : "idle"} · {actor.behaviorKind} · state={actor.state}
+                    {actor.reactionKind ? ` · reaction=${actor.reactionKind}` : ""}
                     {actorGift ? ` · gift=${actorGift}` : ""} · {actor.worldAnim}/{actor.expression} ·
                     hit=({Math.round(actor.hitX)},{Math.round(actor.hitY)})
                   </li>

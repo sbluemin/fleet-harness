@@ -19,6 +19,7 @@ import {
   type CompanionChatTarget,
   type CompanionConnectionDescriptor,
   type CompanionDisplayDescriptor,
+  type CompanionMarkTaskforceSeenInput,
   type CompanionOpenMainWindowInput,
   type CompanionOverlayBootstrapData,
   type CompanionOverlayPointerState,
@@ -64,6 +65,8 @@ const MACOS_OVERLAY_POINTER_IDLE_2_MS = 350;
 const MACOS_OVERLAY_POINTER_IDLE_1_AFTER_MS = 1_500;
 const MACOS_OVERLAY_POINTER_IDLE_2_AFTER_MS = 5_000;
 const SUMMON_FALLBACK_TIMEOUT_MS = 600;
+const FRONTMOST_CAPTURE_GUARD_MS = 250;
+const WINDOWS_FULLSCREEN_POLL_MS = 1_800;
 
 export interface CompanionGlobalShortcutAdapter {
   register(accelerator: string, callback: () => void): boolean;
@@ -163,6 +166,14 @@ export interface CompanionControllerDeps {
   readonly captureFrontmostApp?: () => number | null | Promise<number | null>;
   /** macOS: 채팅 창을 닫은 뒤 기록해 둔 직전 전면 외부 앱으로 OS 포커스를 복원한다. */
   readonly restoreFrontmostApp?: (pid: number) => void;
+  /** macOS: 직전 전면 앱 비동기 조회 최대 대기 시간(ms). 기본 250ms. */
+  readonly frontmostCaptureTimeoutMs?: number;
+  /** Windows: 현재 전면 외부 앱이 전체화면(영상·게임·브라우저 F11·프레젠테이션) 상태인지 조회한다. */
+  readonly detectWindowsFullScreenApp?: () => boolean | Promise<boolean>;
+  /** Windows: 전체화면 감지 백그라운드 헬퍼를 즉시 정리한다. */
+  readonly stopWindowsFullScreenDetector?: () => void;
+  /** Windows 전체화면 감지 폴링 주기(ms). 기본 1800ms. */
+  readonly fullScreenPollIntervalMs?: number;
   /** 콜드 소환(`lastSelectedCommodoreId === null`) 시 오버레이 응답이 늦을 때 사용할 서버 조회 폴백. */
   readonly resolveColdSummonFallback?: () => Promise<{
     readonly commodoreId: string;
@@ -184,6 +195,7 @@ export interface CompanionController {
   getPreferences(): CompanionBehaviorPreferences;
   setPreferences(patch: CompanionBehaviorPreferencesPatch): CompanionStateSnapshot;
   openAttentionQueue(): { readonly ok: true };
+  markTaskforceSeen(input: CompanionMarkTaskforceSeenInput): { readonly ok: true };
   getOverlayBootstrapData(): CompanionOverlayBootstrapData;
   getChatBootstrapData(): CompanionChatBootstrapData;
   setEnabled(enabled: boolean): CompanionStateSnapshot;
@@ -606,8 +618,13 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let overlayLoaded = false;
   let overlayPassthrough = true;
   let overlayVisible = false;
+  let hiddenByFullScreen = false;
+  let fullScreenPollTimer: ReturnType<typeof setTimeout> | null = null;
+  let fullScreenCheckInFlight = false;
+  let fullScreenMonitorGeneration = 0;
   let powerPaused = false;
   let onBattery = false;
+  let batteryStillOverride = false;
   let nativeDialogGuardDepth = 0;
   let overlayPointerTimer: ReturnType<typeof setTimeout> | null = null;
   let lastEmittedPointer: CompanionOverlayPointerState | null = null;
@@ -629,6 +646,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let selectedOpenAsk = false;
   let selectedOpenMode: CompanionChatOpenMode | undefined = undefined;
   let previousFrontAppPid: number | null = null;
+  let chatShowGeneration = 0;
   let pendingSummonOnOverlayLoad = false;
   let summonFallbackTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -642,8 +660,14 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     status: shortcutStatus,
   });
 
+  const isBatteryStillActive = (): boolean =>
+    onBattery
+    && behaviorPreferences.stillOnBattery
+    && !batteryStillOverride
+    && behaviorPreferences.motionMode !== "still";
+
   const effectivePreferences = (): CompanionBehaviorPreferences => {
-    if (onBattery && behaviorPreferences.stillOnBattery && behaviorPreferences.motionMode !== "still") {
+    if (isBatteryStillActive()) {
       return { ...behaviorPreferences, motionMode: "still" };
     }
     return { ...behaviorPreferences };
@@ -671,7 +695,140 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   let lastDisplaysSignature = JSON.stringify(listDisplaysInternal());
 
+  const shouldMonitorWindowsFullScreen = (): boolean =>
+    platform === "win32"
+    && enabled
+    && sessionActive
+    && !snoozed
+    && !powerPaused
+    && !quitting
+    && !disposed
+    && behaviorPreferences.hideOnFullScreen
+    && overlayWindow !== null
+    && !overlayWindow.isDestroyed()
+    && deps.detectWindowsFullScreenApp !== undefined;
+
+  const stopFullScreenMonitor = (restoreIfHidden = false): void => {
+    fullScreenMonitorGeneration += 1;
+    if (fullScreenPollTimer !== null) {
+      clearTimeout(fullScreenPollTimer);
+      fullScreenPollTimer = null;
+    }
+    fullScreenCheckInFlight = false;
+    try {
+      deps.stopWindowsFullScreenDetector?.();
+    } catch {
+      // 무시
+    }
+    if (restoreIfHidden && hiddenByFullScreen) {
+      hiddenByFullScreen = false;
+      if (
+        enabled
+        && sessionActive
+        && !snoozed
+        && !powerPaused
+        && !quitting
+        && !disposed
+        && overlayWindow !== null
+        && !overlayWindow.isDestroyed()
+      ) {
+        applyOverlayPassthrough(true, true);
+        overlayWindow.showInactive();
+        overlayVisible = true;
+        emitStateChanged();
+      }
+    } else if (!restoreIfHidden) {
+      hiddenByFullScreen = false;
+    }
+  };
+
+  const scheduleNextFullScreenPoll = (): void => {
+    if (fullScreenPollTimer !== null) {
+      clearTimeout(fullScreenPollTimer);
+      fullScreenPollTimer = null;
+    }
+    if (!shouldMonitorWindowsFullScreen()) return;
+    const intervalMs = Math.max(200, Math.round(deps.fullScreenPollIntervalMs ?? WINDOWS_FULLSCREEN_POLL_MS));
+    fullScreenPollTimer = setTimeout(() => {
+      fullScreenPollTimer = null;
+      runWindowsFullScreenCheck();
+    }, intervalMs);
+  };
+
+  const runWindowsFullScreenCheck = (): void => {
+    if (!shouldMonitorWindowsFullScreen() || fullScreenCheckInFlight) return;
+    fullScreenCheckInFlight = true;
+    const gen = fullScreenMonitorGeneration;
+    let probeResult: boolean | Promise<boolean>;
+    try {
+      probeResult = deps.detectWindowsFullScreenApp!();
+    } catch {
+      fullScreenCheckInFlight = false;
+      if (gen === fullScreenMonitorGeneration && shouldMonitorWindowsFullScreen()) {
+        scheduleNextFullScreenPoll();
+      }
+      return;
+    }
+    void Promise.resolve(probeResult)
+      .then((isFullScreen) => {
+        if (gen !== fullScreenMonitorGeneration || !shouldMonitorWindowsFullScreen()) return;
+        if (isFullScreen === true && !chatOpen) {
+          if (!hiddenByFullScreen) {
+            hiddenByFullScreen = true;
+            if (overlayWindow && !overlayWindow.isDestroyed()) {
+              try {
+                overlayWindow.setIgnoreMouseEvents(true, { forward: true });
+              } catch {
+                // 무시
+              }
+              try {
+                overlayWindow.hide();
+              } catch {
+                // 무시
+              }
+            }
+            overlayVisible = false;
+            overlayPassthrough = true;
+            clearOverlayHover();
+            emitStateChanged();
+          }
+        } else if (isFullScreen !== true && hiddenByFullScreen) {
+          hiddenByFullScreen = false;
+          if (overlayWindow && !overlayWindow.isDestroyed()) {
+            applyOverlayPassthrough(true, true);
+            overlayWindow.showInactive();
+            overlayVisible = true;
+            emitStateChanged();
+          }
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (gen === fullScreenMonitorGeneration) {
+          fullScreenCheckInFlight = false;
+          if (shouldMonitorWindowsFullScreen()) {
+            scheduleNextFullScreenPoll();
+          }
+        }
+      });
+  };
+
+  const syncWindowsFullScreenMonitor = (): void => {
+    if (platform !== "win32") return;
+    if (!shouldMonitorWindowsFullScreen()) {
+      stopFullScreenMonitor(true);
+      return;
+    }
+    if (!fullScreenCheckInFlight && fullScreenPollTimer === null) {
+      runWindowsFullScreenCheck();
+    }
+  };
+
   const applyWindowFullScreenVisibility = (): void => {
+    if (platform === "win32") {
+      syncWindowsFullScreenMonitor();
+      return;
+    }
     if (platform !== "darwin") return;
     const visibleOnFullScreen = !behaviorPreferences.hideOnFullScreen;
     if (overlayWindow && !overlayWindow.isDestroyed()) {
@@ -699,6 +856,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     selectedConnectionId,
     shortcut: currentShortcutState(),
     preferences: effectivePreferences(),
+    batteryStillActive: isBatteryStillActive(),
   });
 
   const currentChatTarget = (): CompanionChatTarget => ({
@@ -957,6 +1115,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const destroyOverlayWindow = (): void => {
     clearPendingSummon();
     stopOverlayPointerSync();
+    stopFullScreenMonitor(false);
     const target = overlayWindow;
     overlayWindow = null;
     overlayLoaded = false;
@@ -1002,12 +1161,13 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         width: workArea.width,
         height: workArea.height,
       });
-      if (!overlayVisible) {
+      if (!overlayVisible && !hiddenByFullScreen) {
         applyOverlayPassthrough(true, true);
         overlayWindow.showInactive();
         overlayVisible = true;
         startOverlayPointerSync();
       }
+      syncWindowsFullScreenMonitor();
       return;
     }
 
@@ -1059,6 +1219,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (overlayWindow === created) {
         clearPendingSummon();
         stopOverlayPointerSync();
+        stopFullScreenMonitor(false);
         sessionActive = false;
         stopDisplaySubscription();
         closeChatInternal(false);
@@ -1099,6 +1260,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   const closeChatInternal = (emit = true, restoreFocus = true): void => {
+    chatShowGeneration += 1;
     clearPendingSummon();
     const wasOpen = chatOpen || selectedCommodoreId !== null;
     resetChatSelection();
@@ -1136,8 +1298,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
   };
 
-  const ensureAndShowChatWindow = (): void => {
+  const ensureAndShowChatWindow = (waitForFrontmostCapture: Promise<void> | null = null): void => {
     if (!sessionActive || quitting || disposed || !chatOpen || (!selectedCommodoreId && selectedOpenMode !== "queue")) return;
+    chatShowGeneration += 1;
+    const showGen = chatShowGeneration;
     workArea = resolveActiveWorkArea(false);
     const bounds = computeCompanionChatBounds(workArea, selectedAnchor, preferredSize, selectedNearbyAnchors);
 
@@ -1220,11 +1384,30 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     } catch {
       // 무시
     }
-    chatWindow.show();
-    if (platform === "darwin") {
-      deps.activateApp?.();
+    const presentAndFocusChat = (): void => {
+      if (
+        showGen !== chatShowGeneration
+        || !chatOpen
+        || quitting
+        || disposed
+        || !chatWindow
+        || chatWindow.isDestroyed()
+      ) {
+        return;
+      }
+      chatWindow.show();
+      if (platform === "darwin") {
+        deps.activateApp?.();
+      }
+      chatWindow.focus();
+    };
+    if (waitForFrontmostCapture !== null) {
+      void waitForFrontmostCapture.finally(() => {
+        presentAndFocusChat();
+      });
+    } else {
+      presentAndFocusChat();
     }
-    chatWindow.focus();
 
     if (chatLoaded) {
       emitChatTargetChanged();
@@ -1236,7 +1419,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   const teardownWindowsForDisableOrQuit = (emit: boolean): void => {
+    chatShowGeneration += 1;
     clearPendingSummon();
+    stopFullScreenMonitor(false);
     previousFrontAppPid = null;
     snoozed = false;
     stopDisplaySubscription();
@@ -1268,6 +1453,46 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     } catch {
       // 포커스 선캡처 실패는 오버레이 조작을 막지 않는다.
     }
+  };
+
+  // P1: app.focus({ steal: true }) 호출 전에 직전 전면 외부 앱 PID를 확정한다.
+  // 캐시가 신선하거나 이미 호버 중 캡처된 경우 동기(null)로 통과하고, 미스 시에만
+  // 짧은 타임아웃 가드된 조회가 끝난 뒤 채팅창을 활성화한다.
+  const captureFrontmostBeforeActivate = (): Promise<void> | null => {
+    if (platform !== "darwin" || !deps.captureFrontmostApp || previousFrontAppPid !== null) {
+      return null;
+    }
+    try {
+      const result = deps.captureFrontmostApp();
+      if (typeof result === "number") {
+        if (Number.isInteger(result) && result > 0) previousFrontAppPid = result;
+        return null;
+      }
+      if (result && typeof (result as Promise<number | null>).then === "function") {
+        const timeoutMs = Math.max(20, Math.round(deps.frontmostCaptureTimeoutMs ?? FRONTMOST_CAPTURE_GUARD_MS));
+        return new Promise<void>((resolve) => {
+          let settled = false;
+          const done = (): void => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve();
+          };
+          const timer = setTimeout(done, timeoutMs);
+          void (result as Promise<number | null>)
+            .then((pid) => {
+              if (!disposed && !quitting && typeof pid === "number" && Number.isInteger(pid) && pid > 0) {
+                previousFrontAppPid = pid;
+              }
+            })
+            .catch(() => undefined)
+            .finally(done);
+        });
+      }
+    } catch {
+      // 조회 실패는 채팅 열기를 막지 않는다.
+    }
+    return null;
   };
 
   const restoreMainWindowIfHeadlessAfterDisable = (wasSessionActive: boolean): void => {
@@ -1351,7 +1576,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         selectedNearbyAnchors = [];
         selectedDisplayLabel = null;
         selectedOpenAsk = false;
-        ensureAndShowChatWindow();
+        ensureAndShowChatWindow(captureFrontmostBeforeActivate());
       }, SUMMON_FALLBACK_TIMEOUT_MS);
     } else {
       // D3 콜드 소환 폴백: lastSelectedCommodoreId === null일 때도 오버레이 미응답/지연 시
@@ -1380,7 +1605,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
             selectedNearbyAnchors = [];
             selectedDisplayLabel = fallback.displayLabel ?? null;
             selectedOpenAsk = false;
-            ensureAndShowChatWindow();
+            ensureAndShowChatWindow(captureFrontmostBeforeActivate());
           }).catch(() => undefined);
         }
       }, SUMMON_FALLBACK_TIMEOUT_MS);
@@ -1390,9 +1615,17 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   const openAttentionQueueInternal = (): { readonly ok: true } => {
     if (!enabled || quitting || disposed) return { ok: true };
-    if (platform === "darwin" && !chatOpen) {
-      captureFrontmostAppNonBlocking();
+    if (
+      chatOpen
+      && selectedOpenMode === "queue"
+      && chatWindow
+      && !chatWindow.isDestroyed()
+    ) {
+      closeChatInternal(true);
+      return { ok: true };
     }
+    const hadOpenChat = chatOpen && chatWindow !== null && !chatWindow.isDestroyed() && chatWindow.isVisible();
+    const captureWait = !hadOpenChat && platform === "darwin" ? captureFrontmostBeforeActivate() : null;
     if (snoozed) {
       snoozed = false;
     }
@@ -1420,7 +1653,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       selectedConnectionId = lastSelectedConnectionId ?? homeConnectionId;
     }
     clearOverlayHover();
-    ensureAndShowChatWindow();
+    ensureAndShowChatWindow(captureWait);
     return { ok: true };
   };
 
@@ -1492,6 +1725,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     },
 
     setPreferences(patch: CompanionBehaviorPreferencesPatch): CompanionStateSnapshot {
+      const prevEffective = effectivePreferences();
+      const prevBatteryStillActive = isBatteryStillActive();
       const next = normalizeCompanionBehaviorPreferences({ ...behaviorPreferences, ...patch }, behaviorPreferences);
       const changed =
         next.motionMode !== behaviorPreferences.motionMode
@@ -1502,21 +1737,57 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         || next.remoteIndicatorEnabled !== behaviorPreferences.remoteIndicatorEnabled
         || next.hideOnFullScreen !== behaviorPreferences.hideOnFullScreen
         || next.stillOnBattery !== behaviorPreferences.stillOnBattery
-        || next.taskforceNotifyEnabled !== behaviorPreferences.taskforceNotifyEnabled;
-      if (!changed) return currentState();
+        || next.taskforceNotifyEnabled !== behaviorPreferences.taskforceNotifyEnabled
+        || next.commandReactionsEnabled !== behaviorPreferences.commandReactionsEnabled;
+
+      // P2: 배터리 절전 강제 중 사용자가 직접 차분하게/활발하게를 선택하면 일시 예외를 활성화하고,
+      // 가만히를 직접 선택하거나 stillOnBattery 옵션을 변경하면 일시 예외를 해제한다.
+      let nextBatteryStillOverride = batteryStillOverride;
+      if (patch.motionMode === "still" || patch.stillOnBattery !== undefined) {
+        nextBatteryStillOverride = false;
+      } else if ((patch.motionMode === "calm" || patch.motionMode === "lively") && onBattery && next.stillOnBattery) {
+        nextBatteryStillOverride = true;
+      }
+
       const hideOnFullScreenChanged = next.hideOnFullScreen !== behaviorPreferences.hideOnFullScreen;
+      const overrideChanged = nextBatteryStillOverride !== batteryStillOverride;
+      if (!changed && !overrideChanged) return currentState();
+
       behaviorPreferences = next;
-      savePrefs();
+      batteryStillOverride = nextBatteryStillOverride;
+      if (changed) {
+        savePrefs();
+      }
       if (hideOnFullScreenChanged) {
         applyWindowFullScreenVisibility();
       }
-      deps.getBridge()?.emit("companion.preferencesChanged", { preferences: effectivePreferences() });
-      emitStateChanged();
+      const nextEffective = effectivePreferences();
+      const nextBatteryStillActive = isBatteryStillActive();
+      if (
+        changed
+        || prevEffective.motionMode !== nextEffective.motionMode
+        || prevBatteryStillActive !== nextBatteryStillActive
+      ) {
+        deps.getBridge()?.emit("companion.preferencesChanged", {
+          preferences: nextEffective,
+          batteryStillActive: nextBatteryStillActive,
+        });
+        emitStateChanged();
+      }
       return currentState();
     },
 
     openAttentionQueue(): { readonly ok: true } {
       return openAttentionQueueInternal();
+    },
+
+    markTaskforceSeen(input: CompanionMarkTaskforceSeenInput): { readonly ok: true } {
+      deps.getBridge()?.emit("companion.taskforceSeen", {
+        taskforceId: input.taskforceId,
+        ...(input.connectionId !== undefined ? { connectionId: input.connectionId } : {}),
+        ...(input.seenSeq !== undefined ? { seenSeq: input.seenSeq } : {}),
+      });
+      return { ok: true };
     },
 
     getOverlayBootstrapData(): CompanionOverlayBootstrapData {
@@ -1542,6 +1813,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         commodoreGifts: { ...commodoreGifts },
         ...(Object.keys(actorPositions).length > 0 ? { actorPositions: { ...actorPositions } } : {}),
         preferences: effectivePreferences(),
+        batteryStillActive: isBatteryStillActive(),
       };
     },
 
@@ -1622,6 +1894,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (snoozed) {
         closeChatInternal(false, true);
         stopOverlayPointerSync();
+        stopFullScreenMonitor(false);
         if (overlayWindow && !overlayWindow.isDestroyed()) {
           try {
             overlayWindow.setIgnoreMouseEvents(true, { forward: true });
@@ -1768,9 +2041,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       }
       clearPendingSummon();
       const hadOpenChat = chatOpen && chatWindow !== null && !chatWindow.isDestroyed() && chatWindow.isVisible();
-      if (!hadOpenChat && platform === "darwin") {
-        captureFrontmostAppNonBlocking();
-      }
+      const captureWait = !hadOpenChat && platform === "darwin" ? captureFrontmostBeforeActivate() : null;
       // 창 생성/로드 전에 권위 상태를 먼저 갱신해 첫 선택·재선택 부트스트랩 경합을 제거한다.
       chatOpen = true;
       selectedCommodoreId = input.commodoreId;
@@ -1796,7 +2067,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         emitStateChanged();
         return { ok: true };
       }
-      ensureAndShowChatWindow();
+      ensureAndShowChatWindow(captureWait);
       return { ok: true };
     },
 
@@ -1933,8 +2204,15 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       powerPaused = normalized;
       if (powerPaused) {
         stopOverlayPointerSync();
-      } else if (sessionActive && overlayVisible && !snoozed && !quitting && !disposed) {
+        stopFullScreenMonitor(false);
+      } else if (sessionActive && !snoozed && !quitting && !disposed) {
+        if (!overlayVisible && overlayWindow && !overlayWindow.isDestroyed()) {
+          applyOverlayPassthrough(true, true);
+          overlayWindow.showInactive();
+          overlayVisible = true;
+        }
         startOverlayPointerSync();
+        syncWindowsFullScreenMonitor();
       }
       deps.getBridge()?.emit("companion.powerPaused", { paused: powerPaused });
       emitStateChanged();
@@ -1944,10 +2222,21 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       const normalized = nextOnBattery === true;
       if (onBattery === normalized) return;
       const prevEffective = effectivePreferences();
+      const prevBatteryStillActive = isBatteryStillActive();
       onBattery = normalized;
+      if (!onBattery) {
+        batteryStillOverride = false;
+      }
       const nextEffective = effectivePreferences();
-      if (prevEffective.motionMode !== nextEffective.motionMode) {
-        deps.getBridge()?.emit("companion.preferencesChanged", { preferences: nextEffective });
+      const nextBatteryStillActive = isBatteryStillActive();
+      if (
+        prevEffective.motionMode !== nextEffective.motionMode
+        || prevBatteryStillActive !== nextBatteryStillActive
+      ) {
+        deps.getBridge()?.emit("companion.preferencesChanged", {
+          preferences: nextEffective,
+          batteryStillActive: nextBatteryStillActive,
+        });
         emitStateChanged();
       }
     },

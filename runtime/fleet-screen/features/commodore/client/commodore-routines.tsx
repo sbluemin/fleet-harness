@@ -3,7 +3,7 @@ import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-ar
 import { getOwnerDocument, getOwnerWindow, PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { SettingsToggle } from "../../settings/client/preferences-context.js";
 import type { CommodoreRoutine } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import { removeCommodoreRoutine, toggleCommodoreRoutine, useCommodore, useCommodoreOnline } from "./commodore-state.js";
+import { messageCommodore, removeCommodoreRoutine, toggleCommodoreRoutine, useCommodore, useCommodoreOnline } from "./commodore-state.js";
 import { getT } from "./i18n/index.js";
 import { TrashIcon } from "../../workspace/client/sidebar/sidebar-menu-icons.js";
 import "./commodore-routines.css";
@@ -102,6 +102,13 @@ export function CommodoreRoutines({ commodoreId, language, phone = false }: { re
     finally { setBusy(false); }
   };
   const toggle = (routine: CommodoreRoutine, enabled = !routine.enabled) => void act(() => toggleCommodoreRoutine(commodoreId, routine.id, enabled), t(enabled ? "commodore.routines.enabled" : "commodore.routines.paused"));
+  const runNow = (routine: CommodoreRoutine) => {
+    if (!routine.enabled) return;
+    const prompt = language === "ko"
+      ? `루틴 "${routine.name}" 작업을 지금 즉시 실행해 주세요:\n${routine.task}`
+      : `Please run routine "${routine.name}" right now:\n${routine.task}`;
+    void act(async () => { await messageCommodore(commodoreId, prompt); }, t("commodore.routines.ranNow"));
+  };
   const onMenuKey = (event: KeyboardEvent) => {
     const buttons = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
     const doc = getOwnerDocument(menuRef.current);
@@ -156,6 +163,7 @@ export function CommodoreRoutines({ commodoreId, language, phone = false }: { re
               {selected.lastRunAt ? <div className="commodore-routines-menu-meta">{t("commodore.routines.last")} {timeWord(selected.lastRunAt)}</div> : null}
             </div> : null}
             <button type="button" role={phone ? undefined : "menuitem"} disabled={!online || busy} onClick={() => toggle(selected)}><span className="commodore-routines-menu-glyph" aria-hidden="true">{selected.enabled ? <PauseIcon /> : <PlayIcon />}</span><span>{t(selected.enabled ? "commodore.routines.turnOff" : "commodore.routines.turnOn")}</span></button>
+            <button type="button" role={phone ? undefined : "menuitem"} disabled={!online || busy || !selected.enabled} onClick={() => runNow(selected)}><span className="commodore-routines-menu-glyph" aria-hidden="true"><PlayIcon /></span><span>{t("commodore.routines.runNow")}</span></button>
             <div className="commodore-routines-separator" role="separator" />
             <button type="button" role={phone ? undefined : "menuitem"} className={`is-danger${armed ? " is-armed" : ""}`} disabled={!online || busy} onClick={() => {
               if (!armed) { setArmed(true); return; }

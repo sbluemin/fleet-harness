@@ -90,6 +90,7 @@ const COMPANION_OVERLAY_TOPICS: ReadonlyArray<{ readonly topic: string; readonly
   { topic: COMPANION_BRIDGE_EVENTS["companion.layoutCommand"].topic, method: COMPANION_BRIDGE_EVENTS["companion.layoutCommand"].subscribeMethod },
   { topic: COMPANION_BRIDGE_EVENTS["companion.preferencesChanged"].topic, method: COMPANION_BRIDGE_EVENTS["companion.preferencesChanged"].subscribeMethod },
   { topic: COMPANION_BRIDGE_EVENTS["companion.powerPaused"].topic, method: COMPANION_BRIDGE_EVENTS["companion.powerPaused"].subscribeMethod },
+  { topic: COMPANION_BRIDGE_EVENTS["companion.taskforceSeen"].topic, method: COMPANION_BRIDGE_EVENTS["companion.taskforceSeen"].subscribeMethod },
 ];
 
 const COMPANION_CHAT_TOPICS: ReadonlyArray<{ readonly topic: string; readonly method: string }> = [

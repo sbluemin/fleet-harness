@@ -91,6 +91,11 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
     : t("commodore.tasks.routines");
   const routinesBubbleDetail = nextRoutine ?? t("commodore.edge.routinesEmpty");
 
+  const onOpenObjective = scope.kind === "surface" && typeof scope.params.onOpenObjective === "function"
+    ? (scope.params.onOpenObjective as (ownerCommodoreId: string, objectiveId: string) => void)
+    : null;
+  const hideCommandBoard = scope.kind === "surface" && scope.params.hideCommandBoard === true;
+  const alwaysRenderTasksList = scope.kind === "surface" && scope.params.alwaysRenderTasksList === true;
   const extras: ContextRailExtraItem[] = [];
   if (tasks !== null) {
     extras.push({
@@ -106,7 +111,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
       panelFlush: true,
       render: (close) => (
         <div className="commodore-edge-panel commodore-edge-panel--goals workspace-avatar-panel" style={accent ?? undefined}>
-          {hasGoalsOrLoading ? (
+          {hasGoalsOrLoading || alwaysRenderTasksList ? (
             <tasks.List
               commodoreId={commodoreId}
               selectedId={null}
@@ -116,8 +121,12 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
               compactObjective
               onSelect={({ objectiveId, open }) => {
                 close();
-                if (objectiveId !== null) openCommanderConversation(commodoreId, objectiveId);
-                else open?.();
+                if (objectiveId !== null) {
+                  if (onOpenObjective) onOpenObjective(commodoreId, objectiveId);
+                  else openCommanderConversation(commodoreId, objectiveId);
+                } else {
+                  open?.();
+                }
               }}
             />
           ) : (
@@ -125,7 +134,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
           )}
         </div>
       ),
-      panelFooter: commandBoardEnabled ? (close) => (
+      panelFooter: commandBoardEnabled && !hideCommandBoard ? (close) => (
         <button
           type="button"
           className="commodore-edge-board-link"
@@ -202,7 +211,13 @@ const TaskforceContextRail: ContextRailProvider = ({ scope, children }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- revision 이 사령관 상태의 변화를 알린다.
   }, [members, revision, language]);
   if (taskforceId === null || !state) return null;
-  return <>{children(sessions, taskforceRailCards(taskforceId, state.name, language))}</>;
+  const onOpenCommodore = scope.kind === "surface" && typeof scope.params.onOpenCommodore === "function"
+    ? (scope.params.onOpenCommodore as (commodoreId: string) => void)
+    : undefined;
+  const onOpenObjective = scope.kind === "surface" && typeof scope.params.onOpenObjective === "function"
+    ? (scope.params.onOpenObjective as (commodoreId: string, objectiveId: string) => void)
+    : undefined;
+  return <>{children(sessions, taskforceRailCards(taskforceId, state.name, language, { onOpenCommodore, onOpenObjective }))}</>;
 };
 
 let commodoreRevision = 0;
