@@ -1,6 +1,26 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 
-import type { WorldDeliverablePrState, WorldTrophyHallSection } from "../../shared/world-types.js";
+import type {
+  WorldDeliverablePrErrorCode,
+  WorldDeliverablePrItem,
+  WorldTrophyHallSection,
+} from "../../shared/world-types.js";
+
+export type WorldPrDisplayState =
+  | "merged"
+  | "open"
+  | "closed"
+  | "unchecked"
+  | "unavailable"
+  | "error";
+
+export interface WorldPrBreakdownCounts {
+  readonly merged: number;
+  readonly open: number;
+  readonly closed: number;
+  readonly unverified: number;
+  readonly error: number;
+}
 
 type TrophyMessageMap = Readonly<Record<string, string>>;
 
@@ -9,6 +29,9 @@ const KO_MESSAGES = {
   kpiObjectives: "완료 목표",
   kpiPrs: "PR 현황",
   kpiPrBreakdown: "머지 {merged} · 열림 {open}",
+  kpiPrClosedPart: "닫힘 {count}",
+  kpiPrUnverifiedPart: "미확인 {count}",
+  kpiPrErrorPart: "오류 {count}",
   kpiEvidences: "봉인 결과물",
   kpiFollowups: "열린 후속 안건",
   kpiJumpAria: "{label} 섹션 보기",
@@ -20,7 +43,11 @@ const KO_MESSAGES = {
   sectionEvidences: "봉인 결과물",
   sectionFollowups: "열린 후속 안건",
 
-  // Filters
+  // Filters & search
+  searchPlaceholder: "목표 제목·PR 번호·파일명·후속 안건 키워드 검색…",
+  searchAria: "완료 보고 키워드 검색",
+  searchClearAria: "검색어 지우기",
+  searchResultCount: "{count}건",
   filterCommodoreLabel: "사령관",
   filterCommodoreAria: "사령관별 전과 필터",
   filterCommodoreAll: "전체 사령관",
@@ -41,6 +68,7 @@ const KO_MESSAGES = {
   loadingHint: "완료·보관 목표와 전과를 불러오는 중입니다…",
   emptyAll: "아직 전시할 완료 목표나 전과가 없습니다.",
   emptyFiltered: "선택한 사령관·구역 조건에 맞는 전과가 없습니다.",
+  emptySearch: "'{query}' 검색 조건에 맞는 전과가 없습니다.",
   emptyPrs: "표시할 PR이 없습니다.",
   emptyEvidences: "표시할 봉인 결과물이 없습니다.",
   emptyFollowups: "처리 대기 중인 열린 후속 안건이 없습니다.",
@@ -48,7 +76,6 @@ const KO_MESSAGES = {
   // Objective card
   objectiveArchived: "보관됨",
   objectiveDone: "완료",
-  objectiveReview: "검토 대기",
   objectivePrPill: "PR {count}",
   objectiveEvidencePill: "결과물 {count}",
   objectiveFollowupPill: "후속 {count}",
@@ -70,8 +97,18 @@ const KO_MESSAGES = {
   prStateMerged: "머지됨",
   prStateOpen: "열림",
   prStateClosed: "닫힘",
-  prStateUnchecked: "미확인",
-  prStateError: "오류",
+  prStateUnchecked: "미조회",
+  prStateUnavailable: "확인 불가",
+  prStateError: "조회 오류",
+  prReasonGhUnavailable: "gh 미설치",
+  prReasonAuthRequired: "인증 필요",
+  prReasonRateLimited: "요청 제한",
+  prReasonTimeout: "시간 초과",
+  prReasonNetwork: "네트워크 오류",
+  prReasonForbidden: "접근 거부",
+  prReasonNotFound: "찾을 수 없음",
+  prReasonInvalidResponse: "응답 오류",
+  prReasonLookupFailed: "조회 실패",
   prStaleBadge: "갱신 필요",
   prOpenExternal: "PR 열기",
   prOpenExternalAria: "{repo} #{number} PR을 새 탭에서 열기",
@@ -123,6 +160,9 @@ const EN_MESSAGES: Readonly<Record<TrophyMessageKey, string>> = {
   kpiObjectives: "Completed",
   kpiPrs: "Pull Requests",
   kpiPrBreakdown: "{merged} merged · {open} open",
+  kpiPrClosedPart: "{count} closed",
+  kpiPrUnverifiedPart: "{count} unverified",
+  kpiPrErrorPart: "{count} error",
   kpiEvidences: "Sealed Evidences",
   kpiFollowups: "Open Follow-ups",
   kpiJumpAria: "View {label} section",
@@ -134,7 +174,11 @@ const EN_MESSAGES: Readonly<Record<TrophyMessageKey, string>> = {
   sectionEvidences: "Evidences",
   sectionFollowups: "Follow-ups",
 
-  // Filters
+  // Filters & search
+  searchPlaceholder: "Search objective title, PR #, filename, or follow-up…",
+  searchAria: "Search completed deliverables",
+  searchClearAria: "Clear search query",
+  searchResultCount: "{count} matches",
   filterCommodoreLabel: "Commodore",
   filterCommodoreAria: "Filter trophies by commodore",
   filterCommodoreAll: "All Commodores",
@@ -155,6 +199,7 @@ const EN_MESSAGES: Readonly<Record<TrophyMessageKey, string>> = {
   loadingHint: "Loading completed objectives and deliverables…",
   emptyAll: "No completed objectives or deliverables to showcase yet.",
   emptyFiltered: "No deliverables match the selected commodore or theater filter.",
+  emptySearch: "No deliverables match '{query}'.",
   emptyPrs: "No pull requests to display.",
   emptyEvidences: "No sealed evidences to display.",
   emptyFollowups: "No open follow-ups awaiting action.",
@@ -162,7 +207,6 @@ const EN_MESSAGES: Readonly<Record<TrophyMessageKey, string>> = {
   // Objective card
   objectiveArchived: "Archived",
   objectiveDone: "Done",
-  objectiveReview: "Review",
   objectivePrPill: "{count} PR",
   objectiveEvidencePill: "{count} Evidence",
   objectiveFollowupPill: "{count} Follow-up",
@@ -185,7 +229,17 @@ const EN_MESSAGES: Readonly<Record<TrophyMessageKey, string>> = {
   prStateOpen: "Open",
   prStateClosed: "Closed",
   prStateUnchecked: "Unchecked",
-  prStateError: "Error",
+  prStateUnavailable: "Unavailable",
+  prStateError: "Lookup error",
+  prReasonGhUnavailable: "gh unavailable",
+  prReasonAuthRequired: "Auth required",
+  prReasonRateLimited: "Rate limited",
+  prReasonTimeout: "Timed out",
+  prReasonNetwork: "Network error",
+  prReasonForbidden: "Forbidden",
+  prReasonNotFound: "Not found",
+  prReasonInvalidResponse: "Invalid response",
+  prReasonLookupFailed: "Lookup failed",
   prStaleBadge: "Stale",
   prOpenExternal: "Open PR",
   prOpenExternalAria: "Open pull request {repo} #{number} in a new tab",
@@ -248,7 +302,27 @@ export function getTrophyHallT(locale: ConsoleLocale | undefined): TrophyTransla
   };
 }
 
-export function getPrStateLabel(state: WorldDeliverablePrState, t: TrophyTranslate): string {
+const PR_UNAVAILABLE_ERROR_CODES: ReadonlySet<WorldDeliverablePrErrorCode> = new Set([
+  "gh_unavailable",
+  "auth_required",
+  "rate_limited",
+  "timeout",
+  "network",
+]);
+
+export function classifyPrDisplayState(
+  pr: Pick<WorldDeliverablePrItem, "state" | "errorCode">,
+): WorldPrDisplayState {
+  if (pr.state === "merged" || pr.state === "open" || pr.state === "closed" || pr.state === "unchecked") {
+    return pr.state;
+  }
+  if (pr.errorCode && PR_UNAVAILABLE_ERROR_CODES.has(pr.errorCode)) {
+    return "unavailable";
+  }
+  return "error";
+}
+
+export function getPrDisplayStateLabel(state: WorldPrDisplayState, t: TrophyTranslate): string {
   switch (state) {
     case "merged":
       return t("prStateMerged");
@@ -256,11 +330,49 @@ export function getPrStateLabel(state: WorldDeliverablePrState, t: TrophyTransla
       return t("prStateOpen");
     case "closed":
       return t("prStateClosed");
+    case "unavailable":
+      return t("prStateUnavailable");
     case "error":
       return t("prStateError");
     default:
       return t("prStateUnchecked");
   }
+}
+
+export function getPrErrorReasonLabel(
+  errorCode: WorldDeliverablePrErrorCode | null | undefined,
+  t: TrophyTranslate,
+): string | null {
+  switch (errorCode) {
+    case "gh_unavailable":
+      return t("prReasonGhUnavailable");
+    case "auth_required":
+      return t("prReasonAuthRequired");
+    case "rate_limited":
+      return t("prReasonRateLimited");
+    case "timeout":
+      return t("prReasonTimeout");
+    case "network":
+      return t("prReasonNetwork");
+    case "forbidden":
+      return t("prReasonForbidden");
+    case "not_found_or_forbidden":
+      return t("prReasonNotFound");
+    case "invalid_response":
+      return t("prReasonInvalidResponse");
+    case "lookup_failed":
+      return t("prReasonLookupFailed");
+    default:
+      return null;
+  }
+}
+
+export function formatPrBreakdown(counts: WorldPrBreakdownCounts, t: TrophyTranslate): string {
+  const parts: string[] = [t("kpiPrBreakdown", { merged: counts.merged, open: counts.open })];
+  if (counts.closed > 0) parts.push(t("kpiPrClosedPart", { count: counts.closed }));
+  if (counts.unverified > 0) parts.push(t("kpiPrUnverifiedPart", { count: counts.unverified }));
+  if (counts.error > 0) parts.push(t("kpiPrErrorPart", { count: counts.error }));
+  return parts.join(" · ");
 }
 
 export function getSectionLabel(section: WorldTrophyHallSection, t: TrophyTranslate): string {

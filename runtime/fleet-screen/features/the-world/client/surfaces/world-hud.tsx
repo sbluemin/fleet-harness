@@ -45,6 +45,7 @@ import {
   openAdmiralCustomizer,
   openMailbox,
   openQuestBoard,
+  openTrophyHall,
   openWarRoom,
   requestPlayerEmote,
   requestWorldTeleport,
@@ -169,7 +170,7 @@ export interface WorldWarpOptions {
 }
 
 interface PlazaLandmarkSpec {
-  readonly id: "standup" | "mailbox" | "campfire" | "pond" | "fishing" | "roundtable";
+  readonly id: "standup" | "mailbox" | "trophyHall" | "campfire" | "pond" | "fishing" | "roundtable";
   readonly labelKey: TheWorldMessageKey;
   readonly subKey: TheWorldMessageKey;
   readonly icon: WorldIconName;
@@ -208,6 +209,18 @@ const PLAZA_LANDMARKS: readonly PlazaLandmarkSpec[] = [
     lookAtZ: MAILBOX_POS.z,
     interactTarget: "mailbox",
     keywords: "함대 우체통 편지 보고 소식 mailbox mail report",
+  },
+  {
+    id: "trophyHall",
+    labelKey: "theWorld.fastTravel.landmarkTrophyHall",
+    subKey: "theWorld.fastTravel.landmarkTrophyHallSub",
+    icon: "trophy",
+    tone: "amber",
+    warpX: 0,
+    warpZ: -1.5,
+    lookAtX: 0,
+    lookAtZ: 0,
+    keywords: "함대 전과관 전과 완료 보고 PR 결과물 후속 안건 trophy hall deliverables completed archive",
   },
   {
     id: "campfire",
@@ -321,6 +334,9 @@ export interface WorldHudProps {
   readonly onTestLevelUp?: (() => void) | undefined;
   readonly onTestRainbow?: (() => void) | undefined;
   readonly onOpenWarRoom?: (() => void) | undefined;
+  readonly onOpenTrophyHall?: (() => void) | undefined;
+  readonly trophyHallOpen?: boolean | undefined;
+  readonly trophyCompletedCount?: number | undefined;
   readonly onOpenRoutineBoard?: (() => void) | undefined;
   readonly routineBoardOpen?: boolean | undefined;
   readonly onOpenAdmiralCustomizer?: (() => void) | undefined;
@@ -390,6 +406,9 @@ export const WorldHud = memo(function WorldHud({
   onTestLevelUp,
   onTestRainbow,
   onOpenWarRoom,
+  onOpenTrophyHall,
+  trophyHallOpen = false,
+  trophyCompletedCount,
   onOpenRoutineBoard,
   routineBoardOpen = false,
   onOpenAdmiralCustomizer,
@@ -1039,6 +1058,15 @@ export const WorldHud = memo(function WorldHud({
     if (landmark.id === "standup" && onRingParadeBell) {
       playDistrictSelect();
       onRingParadeBell();
+      return;
+    }
+    if (landmark.id === "trophyHall") {
+      if (onOpenTrophyHall) {
+        onOpenTrophyHall();
+      } else {
+        playDistrictSelect();
+        openTrophyHall();
+      }
       return;
     }
     handleWarpDestination(landmark.warpX, landmark.warpZ, t(landmark.labelKey), undefined, {
@@ -2525,13 +2553,36 @@ export const WorldHud = memo(function WorldHud({
                     <span className="the-world-tools-item-label">{t("theWorld.hud.recruitLabel")}</span>
                   </button>
 
+                  <button
+                    type="button"
+                    className={`the-world-tools-item${trophyHallOpen ? " is-active" : ""}`}
+                    data-tools-action="trophy-hall"
+                    aria-label={t("theWorld.hud.trophyHallAria")}
+                    onClick={() => {
+                      if (!trophyHallOpen && !guardDrawerDraftBeforeSwitch()) return;
+                      closeAllPopovers();
+                      if (onOpenTrophyHall) {
+                        onOpenTrophyHall();
+                      } else {
+                        playDistrictSelect();
+                        openTrophyHall();
+                      }
+                    }}
+                  >
+                    <WorldIcon name="trophy" size={14} tone="amber" />
+                    <span className="the-world-tools-item-label">{t("theWorld.hud.trophyHallLabel")}</span>
+                    {(trophyCompletedCount ?? 0) > 0 ? (
+                      <span className="the-world-tools-meta">{trophyCompletedCount}</span>
+                    ) : null}
+                  </button>
+
                   {onOpenRoutineBoard ? (() => {
                     const routines = snapshot.routines ?? [];
                     const routineAttentionCount = routines.filter((r) => r.needsAttention).length;
                     return (
                       <button
                         type="button"
-                        className={`the-world-tools-item is-full-row${routineBoardOpen ? " is-active" : ""}${routineAttentionCount > 0 ? " is-attention" : ""}`}
+                        className={`the-world-tools-item${routineBoardOpen ? " is-active" : ""}${routineAttentionCount > 0 ? " is-attention" : ""}`}
                         data-tools-action="routine-board"
                         aria-label={t("theWorld.hud.routineBoardAria")}
                         onClick={() => {

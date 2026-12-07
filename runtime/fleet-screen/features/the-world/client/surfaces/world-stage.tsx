@@ -908,6 +908,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     });
   }, []);
 
+  const handleOpenTrophyHallFromHud = useCallback(() => {
+    handleOpenTrophyHall(null, null);
+  }, [handleOpenTrophyHall]);
+
   const handleOpenTrophyStatue = useCallback((village?: WorldVillageSpec | null) => {
     const target = village
       ?? (nearTrophyVillageIdRef.current
@@ -5979,6 +5983,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             onTestLevelUp={handleTestLevelUp}
             onTestRainbow={handleTestRainbow}
             onOpenWarRoom={handleOpenWarRoom}
+            onOpenTrophyHall={handleOpenTrophyHallFromHud}
+            trophyHallOpen={store.questBoardOpen && store.questBoardInitialTab === "completed"}
+            trophyCompletedCount={questBoardData.trophyHall?.totalCompletedCount ?? questBoardData.completedMissions.length}
             onOpenRoutineBoard={handleOpenRoutineBoardFromHud}
             routineBoardOpen={routineBoardOpen}
             onOpenGazette={handleOpenGazette}

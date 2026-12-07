@@ -3254,6 +3254,7 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
               title: res.observation.title ?? null,
               note: res.note ?? null,
               state: res.observation.state,
+              errorCode: res.observation.state === "error" ? res.observation.error.code : null,
               stale: res.observation.stale,
               checkedAt: res.observation.checkedAt,
               addedAt: res.createdAt,
@@ -3375,13 +3376,9 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
         rollup.evidenceCount += evidences.length;
         rollup.openFollowupCount += objOpenFollowups.length;
 
-        const hasAnyTrophyItem =
-          Boolean(obj.done)
-          || prs.length > 0
-          || evidences.length > 0
-          || artifacts.length > 0
-          || objOpenFollowups.length > 0;
-        if (hasAnyTrophyItem) {
+        // 완료·보관 목표 목록에는 실제로 완료된 목표만 포함해 함대 일보·우체통 수치와 일치시킨다.
+        // 검토 대기(미완료) 목표의 열린 후속 안건·결과물은 위의 각 섹션 컬렉션에 독립 수집된다.
+        if (Boolean(obj.done)) {
           const progressDone = obj.missions.filter((m) => m.done).length;
           const progressTotal = obj.missions.length;
           const rawRetro = obj.handoff?.retrospective ?? null;

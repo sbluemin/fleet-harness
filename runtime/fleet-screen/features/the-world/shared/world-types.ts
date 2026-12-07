@@ -399,6 +399,17 @@ export type WorldTrophyHallSection = "all" | "prs" | "evidences" | "followups";
 
 export type WorldDeliverablePrState = "unchecked" | "open" | "merged" | "closed" | "error";
 
+export type WorldDeliverablePrErrorCode =
+  | "gh_unavailable"
+  | "auth_required"
+  | "forbidden"
+  | "not_found_or_forbidden"
+  | "rate_limited"
+  | "timeout"
+  | "network"
+  | "invalid_response"
+  | "lookup_failed";
+
 export interface WorldDeliverablePrItem {
   readonly id: string;
   readonly objectiveId: string;
@@ -417,6 +428,7 @@ export interface WorldDeliverablePrItem {
   readonly title: string | null;
   readonly note: string | null;
   readonly state: WorldDeliverablePrState;
+  readonly errorCode?: WorldDeliverablePrErrorCode | null | undefined;
   readonly stale: boolean;
   readonly checkedAt: number | null;
   readonly addedAt: number;

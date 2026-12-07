@@ -71,7 +71,9 @@ export type WorldIconName =
   | "gift"
   | "pin"
   | "expand"
-  | "collapse";
+  | "collapse"
+  | "chevronDown"
+  | "chevronUp";
 
 export type WorldIconTone =
   | "inherit"
@@ -532,6 +534,16 @@ const ICON_PATHS: Record<WorldIconName, () => ReactElement> = {
   collapse: () => (
     <>
       <path d="M7.5 6.5L12 11l4.5-4.5M7.5 13.5L12 18l4.5-4.5" />
+    </>
+  ),
+  chevronDown: () => (
+    <>
+      <path d="M6.5 9.5L12 15l5.5-5.5" />
+    </>
+  ),
+  chevronUp: () => (
+    <>
+      <path d="M6.5 14.5L12 9l5.5 5.5" />
     </>
   ),
 };
