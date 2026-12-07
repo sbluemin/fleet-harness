@@ -375,7 +375,19 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
       rename.begin();
     }
     : undefined;
-  const titleNode = <span className="side-bar-cluster-row-title" onMouseDown={(event) => { if (event.button === 0 && pointerTypeRef.current !== "touch") event.preventDefault(); }} onDoubleClick={renameOnTitleDoubleClick}>{layout.cluster.title}</span>;
+  const titleText = <span className="side-bar-cluster-row-title" onMouseDown={(event) => { if (event.button === 0 && pointerTypeRef.current !== "touch") event.preventDefault(); }} onDoubleClick={renameOnTitleDoubleClick}>{layout.cluster.title}</span>;
+  const titleNode = compact ? (
+    <span className="side-bar-cluster-row-title-slot">
+      <span className="side-bar-cluster-row-title-box">
+        {titleText}
+        {toolUse ? (
+          <span className="side-bar-cluster-row-title-crest" aria-hidden="true">
+            <span>{layout.cluster.title}</span>
+          </span>
+        ) : null}
+      </span>
+    </span>
+  ) : titleText;
   const hasProgressButton = !!popups && !!progress;
   const compactProgress = compact && progress ? (
     hasProgressButton ? (
@@ -525,9 +537,14 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
 
 /** 줄이 대신하는 Objective — 뿌리(지휘관)와 구성원. 자리표시 구성원은 아직 세션이 없다. */
 export function rowUseIds(item: SideBarRowItem): readonly string[] {
-  const { layout, anchor } = item;
-  const ids = [anchor?.objectiveRecord.id, layout.cluster.root, ...layout.cluster.members.filter((member) => !member.pending).map((member) => member.objectiveId)];
-  return ids.filter((id): id is string => typeof id === "string");
+  const { layout, anchor, row } = item;
+  const ids = [
+    anchor?.objectiveRecord.id,
+    layout.cluster.root,
+    ...row.fold,
+    ...layout.cluster.members.filter((member) => !member.pending).map((member) => member.objectiveId),
+  ].filter((id): id is string => typeof id === "string" && id.length > 0);
+  return [...new Set(ids)];
 }
 
 const ROW_TOOL_USE_KEY = { browser: "sidebar.row.use.browser", computer: "sidebar.row.use.computer" } as const;
