@@ -52,7 +52,6 @@ import {
   playMongleChirp,
   playOverviewToggle,
   playPondSplash,
-  playSend,
   playStampUnlock,
   playWarp,
   setBgmEnabled,
@@ -967,7 +966,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         ...(memberGroups.length > 0
           ? {
               memberGroups,
-              memberGroupsLabel: tNow("theWorld.warRoom.targetSharedGroupLabel"),
+              memberGroupsLabel: tNow("theWorld.district.sharedGroupLabel"),
             }
           : {}),
         onCreated: (createdId) => {
@@ -4087,7 +4086,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       ...(memberGroups.length > 0
         ? {
             memberGroups,
-            memberGroupsLabel: tNow("theWorld.warRoom.targetSharedGroupLabel"),
+            memberGroupsLabel: tNow("theWorld.district.sharedGroupLabel"),
           }
         : {}),
       onCreated: (createdId) => {
@@ -4427,52 +4426,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     closeWarRoom();
     handleWarpAndChat(village);
   }, [handleWarpAndChat]);
-
-  const handleBroadcastAll = useCallback(async (message: string, targetCommodoreIds?: readonly string[]) => {
-    const tNow = getWorldT(deps.commodore.language());
-    const trimmed = message.trim();
-    if (!trimmed) return 0;
-    const targetSet = targetCommodoreIds ? new Set(targetCommodoreIds) : null;
-    const commodores = snapshot.actors.filter(
-      (a) => a.role === "commodore" && a.commodoreId && (!targetSet || targetSet.has(a.commodoreId)),
-    );
-    if (commodores.length === 0) return 0;
-    const results = await Promise.allSettled(
-      commodores.map(async (actor) => {
-        const res = await deps.sendMessageToCommodore(actor.commodoreId!, trimmed);
-        return { actor, res };
-      }),
-    );
-    let delivered = 0;
-    let failed = 0;
-    let lastDeliveredName = "";
-    for (const outcome of results) {
-      if (outcome.status === "fulfilled" && outcome.value.res.ok) {
-        delivered += 1;
-        lastDeliveredName = outcome.value.actor.name;
-        pushActorSpeech(
-          outcome.value.actor.id,
-          tNow("theWorld.chat.receivedSpeech", { text: trimmed.slice(0, 22) }),
-        );
-      } else {
-        failed += 1;
-      }
-    }
-    if (delivered > 0 && failed === 0) {
-      playSend();
-      pushToast(
-        delivered === 1 && lastDeliveredName
-          ? tNow("theWorld.warRoom.broadcastSentOneToast", { name: lastDeliveredName })
-          : tNow("theWorld.warRoom.broadcastSentToast", { count: delivered }),
-      );
-    } else if (delivered > 0 && failed > 0) {
-      playSend();
-      pushToast(tNow("theWorld.warRoom.broadcastPartialToast", { sent: delivered, failed }));
-    } else if (failed > 0) {
-      pushToast(tNow("theWorld.warRoom.broadcastFailedToast"));
-    }
-    return delivered;
-  }, [deps, pushToast, snapshot.actors]);
 
   const handleOpenAdmiralCustomizer = useCallback(() => {
     playDistrictSelect();
@@ -6453,7 +6406,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onChatVillage={handleChatVillageFromWarRoom}
               onQuoteToCommodore={handleQuoteToCommodore}
               onConsolidationTriggered={handleMemoryConsolidationTriggered}
-              onBroadcastAll={handleBroadcastAll}
             />
           ) : null}
           {routineBoardOpen ? (

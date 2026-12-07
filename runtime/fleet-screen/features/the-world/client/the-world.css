@@ -7098,36 +7098,6 @@ html[data-window-drag="true"] .the-world-root :is(
   box-shadow: var(--focus-face);
 }
 
-.the-world-wr-rank-console-btn {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 26px;
-  padding: 0 8px;
-  border-radius: var(--radius-xs);
-  border: 1px solid oklch(100% 0 0 / 16%);
-  background: oklch(22% 0.018 258 / 86%);
-  color: oklch(93% 0.008 255);
-  font-family: var(--font-ui);
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-medium);
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft);
-}
-
-.the-world-wr-rank-console-btn:hover {
-  background: color-mix(in oklch, var(--mongle-cerulean) 20%, oklch(22% 0.018 258));
-  border-color: color-mix(in oklch, var(--mongle-cerulean) 58%, transparent);
-  color: oklch(99% 0 0);
-}
-
-.the-world-wr-rank-console-btn:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
-}
-
 .the-world-wr-rank-num {
   min-width: 24px;
   font-family: var(--font-code);
@@ -7163,67 +7133,6 @@ html[data-window-drag="true"] .the-world-root :is(
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.the-world-wr-broadcast-presets {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
-.the-world-wr-broadcast-chip {
-  height: 24px;
-  padding: 0 9px;
-  border-radius: var(--radius-pill);
-  border: 1px solid oklch(100% 0 0 / 14%);
-  background: oklch(18% 0.016 258 / 86%);
-  color: oklch(88% 0.008 255);
-  font-family: var(--font-ui);
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft);
-}
-
-.the-world-wr-broadcast-chip:hover:not(:disabled) {
-  background: color-mix(in oklch, var(--mongle-amber) 18%, oklch(22% 0.018 258));
-  border-color: color-mix(in oklch, var(--mongle-amber) 48%, transparent);
-  color: oklch(99% 0.004 85);
-}
-
-.the-world-wr-broadcast-chip:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
-}
-
-.the-world-wr-broadcast-chip:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.the-world-wr-broadcast {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.the-world-wr-broadcast-input {
-  flex: 1 1 auto;
-  min-width: 0;
-  height: 34px;
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-xs);
-  border: 1px solid oklch(100% 0 0 / 16%);
-  background: oklch(11% 0.012 255 / 88%);
-  color: oklch(97% 0.004 255);
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-}
-
-.the-world-wr-broadcast-input:focus {
-  outline: none;
-  border-color: color-mix(in oklch, var(--mongle-amber) 64%, transparent);
-  box-shadow: var(--focus-face);
 }
 
 /* 우측 플로팅 글래스 제독 몽글이 3D 드레스업 시트 */
@@ -12412,7 +12321,13 @@ html[data-window-drag="true"] .the-world-root :is(
   .the-world-onboarding-hint-close:focus-visible,
   .the-world-district-biome-toggle:focus-visible,
   .the-world-wr-rank-visit:focus-visible,
-  .the-world-wr-rank-console-btn:focus-visible,
+  .the-world-wr-rank-chat-btn:focus-visible,
+  .the-world-wr-view-tab:focus-visible,
+  .the-world-wr-filter-pill:focus-visible,
+  .the-world-wr-sort-link:focus-visible,
+  .the-world-wr-ghost-btn:focus-visible,
+  .the-world-wr-atlas-visit:focus-visible,
+  .the-world-wr-atlas-btn:focus-visible,
   .the-world-chat-collapse-btn:focus-visible,
   .the-world-fish-pond-btn:focus-visible,
   .the-world-fish-release-btn:focus-visible,
@@ -12473,7 +12388,6 @@ html[data-window-drag="true"] .the-world-root :is(
   .the-world-wr-sort-btn:focus-visible,
   .the-world-wr-rally-btn:focus-visible,
   .the-world-wr-rank-row:focus-visible,
-  .the-world-wr-broadcast-input:focus-visible,
   .the-world-admiral-swatch:focus-visible,
   .the-world-admiral-hat-pill:focus-visible {
     outline: 2px solid ButtonText;
@@ -14655,7 +14569,7 @@ html[data-window-drag="true"] .the-world-root :is(
   color: oklch(99% 0.004 85);
 }
 
-/* ── 함대 상황실 선택 지시 타깃 선택 바 & 즐겨찾기 배지 ───────────────────── */
+/* ── 함대 상황실 즐겨찾기 배지 ─────────────────────────────────────────────── */
 
 .the-world-wr-rank-name {
   display: inline-flex;
@@ -14667,84 +14581,6 @@ html[data-window-drag="true"] .the-world-root :is(
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
-}
-
-.the-world-wr-targets {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 5px 7px;
-  padding: 6px 8px;
-  border-radius: var(--radius-md);
-  border: 1px solid oklch(100% 0 0 / 11%);
-  background: oklch(12% 0.016 258 / 70%);
-}
-
-.the-world-wr-target-presets {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 5px;
-  padding-right: 7px;
-  border-right: 1px solid oklch(100% 0 0 / 14%);
-}
-
-.the-world-wr-broadcast-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.the-world-wr-broadcast-chip.is-active {
-  background: color-mix(in oklch, var(--mongle-amber) 22%, oklch(22% 0.02 258));
-  border-color: color-mix(in oklch, var(--mongle-amber) 64%, transparent);
-  color: oklch(99% 0.004 85);
-  font-weight: var(--weight-bold);
-}
-
-.the-world-wr-target-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
-.the-world-wr-target-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 24px;
-  padding: 0 9px;
-  border-radius: var(--radius-pill);
-  border: 1px solid oklch(100% 0 0 / 12%);
-  background: oklch(18% 0.016 258 / 58%);
-  color: oklch(74% 0.01 255);
-  font-family: var(--font-ui);
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft);
-}
-
-.the-world-wr-target-chip:hover:not(:disabled) {
-  border-color: oklch(100% 0 0 / 26%);
-  color: oklch(95% 0.006 85);
-}
-
-.the-world-wr-target-chip.is-selected {
-  background: color-mix(in oklch, var(--mongle-cerulean) 18%, oklch(22% 0.02 258 / 94%));
-  border-color: color-mix(in oklch, var(--mongle-cerulean) 54%, oklch(100% 0 0 / 18%));
-  color: oklch(98% 0.004 85);
-  font-weight: var(--weight-bold);
-}
-
-.the-world-wr-target-chip:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
-}
-
-.the-world-wr-target-chip:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
 }
 
 /* ── 좌상단 진행 중 작전 깃발 HUD 비콘 ────────────────────────────────────── */
@@ -14854,34 +14690,6 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-opflag-hud-btn:hover {
   background: oklch(100% 0 0 / 18%);
   color: oklch(99% 0 0);
-}
-
-.the-world-wr-rank-badges {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.the-world-activity-rank-pill {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 7px;
-  border-radius: var(--radius-pill);
-  border: 1px solid color-mix(in oklch, var(--mongle-amber) 54%, transparent);
-  background: color-mix(in oklch, var(--mongle-amber) 18%, var(--ink-deep));
-  color: var(--text-primary);
-  font-family: var(--font-code);
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-bold);
-  white-space: nowrap;
-}
-
-.the-world-activity-rank-pill[data-level="1"] {
-  border-color: var(--hairline);
-  background: color-mix(in oklch, var(--ink-mid) 86%, transparent);
-  color: var(--text-secondary);
 }
 
 .the-world-gazette-tier-chip.is-territory {
@@ -16092,7 +15900,6 @@ html[data-window-drag="true"] .the-world-root :is(
   .the-world-district-switch-pill,
   .the-world-chat-jump-latest,
   .the-world-chat-reply-btn,
-  .the-world-wr-target-chip,
   .the-world-standup-card,
   .the-world-standup-roster-pill,
   .the-world-standup-progress-fill {
@@ -20080,37 +19887,18 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-hud-ink-strong);
 }
 
-/* 함대 통합 상황실 — 구역별 보기 탭 & 공유 극장 묶음 공지 타겟팅 */
-.the-world-root .the-world-wr-head-left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  min-width: 0;
-}
-
+/* 함대 통합 상황실 — 구역별 아틀라스 기본 구조 */
 .the-world-root .the-world-wr-view-tabs {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 2px;
-  border-radius: 8px;
-  background: oklch(100% 0 0 / 6%);
-  border: 1px solid oklch(100% 0 0 / 12%);
+  gap: 4px;
 }
 
 .the-world-root .the-world-wr-atlas-row {
   display: flex;
   flex-direction: column;
-  border-radius: 10px;
-  background: oklch(100% 0 0 / 4%);
-  border: 1px solid oklch(100% 0 0 / 9%);
-  transition: border-color 140ms ease, background 140ms ease;
-}
-
-.the-world-root .the-world-wr-atlas-row:hover {
-  background: oklch(100% 0 0 / 7%);
-  border-color: oklch(100% 0 0 / 18%);
+  border-radius: var(--radius-md);
+  transition: border-color var(--duration-fast) var(--ease-soft), background var(--duration-fast) var(--ease-soft);
 }
 
 .the-world-root .the-world-wr-atlas-main {
@@ -20118,7 +19906,7 @@ html[data-window-drag="true"] .the-world-root :is(
   align-items: center;
   flex-wrap: wrap;
   gap: 6px 8px;
-  padding: 6px 8px;
+  padding: 8px 10px;
 }
 
 .the-world-root .the-world-wr-atlas-visit {
@@ -20126,8 +19914,8 @@ html[data-window-drag="true"] .the-world-root :is(
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 2px 4px;
+  gap: 9px;
+  padding: 0;
   border: none;
   background: transparent;
   color: inherit;
@@ -20147,7 +19935,7 @@ html[data-window-drag="true"] .the-world-root :is(
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 6px;
 }
 
 .the-world-root .the-world-wr-atlas-actions {
@@ -20155,7 +19943,7 @@ html[data-window-drag="true"] .the-world-root :is(
   align-items: center;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 5px;
+  gap: 4px;
   flex: 0 0 auto;
 }
 
@@ -20164,13 +19952,7 @@ html[data-window-drag="true"] .the-world-root :is(
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 6px 8px;
-  margin-bottom: 6px;
-}
-
-.the-world-root .the-world-wr-commodore-search {
-  flex: 1 1 180px;
-  max-width: 280px;
+  gap: 6px 10px;
 }
 
 .the-world-root .the-world-wr-atlas-btn {
@@ -20179,114 +19961,13 @@ html[data-window-drag="true"] .the-world-root :is(
   gap: 4px;
   height: 24px;
   padding: 0 8px;
-  border-radius: 7px;
-  border: 1px solid oklch(100% 0 0 / 15%);
-  background: oklch(100% 0 0 / 6%);
-  color: oklch(92% 0.01 250);
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background 140ms ease, border-color 140ms ease;
-}
-
-.the-world-root .the-world-wr-atlas-btn:hover {
-  background: oklch(100% 0 0 / 12%);
-  border-color: color-mix(in oklch, var(--mongle-amber) 48%, oklch(100% 0 0 / 22%));
-}
-
-.the-world-root .the-world-wr-atlas-btn.is-active {
-  background: color-mix(in oklch, var(--mongle-amber) 24%, oklch(18% 0.02 255 / 90%));
-  border-color: color-mix(in oklch, var(--mongle-amber) 64%, transparent);
-  color: oklch(98% 0.01 90);
-}
-
-.the-world-root .the-world-war-room .the-world-fast-travel-shared-pill {
-  background: color-mix(in oklch, var(--mongle-cerulean) 24%, oklch(18% 0.02 255 / 88%));
-  border-color: color-mix(in oklch, var(--mongle-cerulean) 48%, oklch(100% 0 0 / 18%));
-  color: oklch(95% 0.01 240);
-}
-
-.the-world-root .the-world-war-room .the-world-fast-travel-solo-pill {
-  background: oklch(100% 0 0 / 8%);
-  border-color: oklch(100% 0 0 / 14%);
-  color: oklch(80% 0.01 250);
-}
-
-.the-world-root .the-world-war-room .the-world-fast-travel-owner-chip {
-  background: oklch(100% 0 0 / 7%);
-  border-color: oklch(100% 0 0 / 14%);
-  color: oklch(92% 0.01 250);
-}
-
-.the-world-root .the-world-war-room .the-world-fast-travel-owner-chip:hover {
-  background: oklch(100% 0 0 / 14%);
-  color: oklch(99% 0.005 250);
-}
-
-.the-world-root .the-world-wr-shared-targets {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 100%;
-  width: 100%;
-  gap: 5px;
-  min-width: 0;
-  max-width: 100%;
-  box-sizing: border-box;
-  overflow: hidden;
-  padding: 6px 8px;
-  border-radius: 9px;
-  background: oklch(100% 0 0 / 4%);
-  border: 1px solid oklch(100% 0 0 / 10%);
-}
-
-.the-world-root .the-world-wr-shared-targets-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-medium);
-  color: oklch(84% 0.014 250);
-}
-
-.the-world-root .the-world-wr-shared-target-chips {
-  display: flex;
-  flex-wrap: nowrap;
-  gap: 5px;
-  min-width: 0;
-  max-width: 100%;
-  overflow-x: auto;
-  padding-bottom: 2px;
-  scrollbar-width: thin;
-}
-
-.the-world-root .the-world-wr-shared-target-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex: 0 0 auto;
-  height: 24px;
-  padding: 0 9px;
   border-radius: var(--radius-pill);
-  border: 1px solid oklch(100% 0 0 / 16%);
-  background: oklch(100% 0 0 / 7%);
-  color: oklch(92% 0.01 250);
+  font-family: var(--font-ui);
   font-size: var(--t-2xs);
   font-weight: var(--weight-medium);
   cursor: pointer;
   white-space: nowrap;
-  transition: background 140ms ease, border-color 140ms ease;
-}
-
-.the-world-root .the-world-wr-shared-target-chip:hover:not(:disabled) {
-  background: oklch(100% 0 0 / 14%);
-  border-color: color-mix(in oklch, var(--mongle-cerulean) 52%, oklch(100% 0 0 / 24%));
-}
-
-.the-world-root .the-world-wr-shared-target-chip.is-active {
-  background: color-mix(in oklch, var(--mongle-amber) 24%, oklch(18% 0.02 255 / 92%));
-  border-color: color-mix(in oklch, var(--mongle-amber) 68%, transparent);
-  color: oklch(98% 0.008 90);
+  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft);
 }
 
 /* 3D 공유 구역 연결선 활성 시 상단 최소 해제 칩 (낮·노을·밤 적응형 글래스) */
@@ -20858,52 +20539,12 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-ink-crimson);
 }
 
-/* (b) 함대 통합 상황실 */
-.the-world-root .the-world-wr-kpi,
-.the-world-root .the-world-wr-rank-row,
-.the-world-root .the-world-wr-sort,
-.the-world-root .the-world-wr-targets {
+/* (b) 함대 통합 상황실 및 우체통 공용 정렬 컨트롤 */
+.the-world-root .the-world-wr-sort {
   background: var(--world-read-card);
   border-color: var(--world-read-border-subtle);
   box-shadow: inset 0 1px 0 var(--world-read-highlight);
   color: var(--world-hud-ink-strong);
-}
-
-.the-world-root .the-world-wr-targets {
-  background: var(--world-read-glass-sub);
-}
-
-.the-world-root .the-world-wr-kpi.is-emphasis {
-  background: color-mix(in oklch, var(--mongle-amber) 14%, var(--world-read-card));
-  border-color: color-mix(in oklch, var(--mongle-amber) 46%, var(--world-read-border));
-}
-
-.the-world-root .the-world-wr-kpi-label,
-.the-world-root .the-world-wr-kpi-sub,
-.the-world-root .the-world-wr-rank-num,
-.the-world-root .the-world-wr-rank-meta {
-  color: var(--world-hud-ink-muted);
-}
-
-.the-world-root .the-world-wr-kpi-val,
-.the-world-root .the-world-wr-rank-name {
-  color: var(--world-hud-ink-strong);
-}
-
-.the-world-root .the-world-wr-rank-num.is-first {
-  color: var(--world-ink-amber);
-}
-
-.the-world-root .the-world-wr-rally-btn {
-  background: color-mix(in oklch, var(--mongle-amber) 18%, var(--world-read-card));
-  border-color: color-mix(in oklch, var(--mongle-amber) 54%, var(--world-read-border));
-  color: var(--world-hud-ink-strong);
-  box-shadow: inset 0 1px 0 var(--world-read-highlight);
-}
-
-.the-world-root .the-world-wr-rally-btn:hover:not(:disabled) {
-  background: color-mix(in oklch, var(--mongle-amber) 26%, var(--world-read-card-hover));
-  border-color: color-mix(in oklch, var(--mongle-amber) 72%, var(--world-read-border));
 }
 
 .the-world-root .the-world-wr-sort-btn {
@@ -20917,73 +20558,6 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root .the-world-wr-sort-btn.is-active {
   background: var(--world-hud-glass-active);
   color: var(--world-hud-ink-strong);
-}
-
-.the-world-root .the-world-wr-rank-row:hover {
-  background: var(--world-read-card-hover);
-  border-color: color-mix(in oklch, var(--rank-tone, var(--mongle-cerulean)) 48%, var(--world-read-border));
-}
-
-.the-world-root .the-world-wr-rank-chat-btn {
-  background: color-mix(in oklch, var(--mongle-amber) 14%, var(--world-read-card));
-  border-color: color-mix(in oklch, var(--mongle-amber) 42%, var(--world-read-border));
-  color: var(--world-hud-ink-strong);
-}
-
-.the-world-root .the-world-wr-rank-chat-btn:hover {
-  background: color-mix(in oklch, var(--mongle-amber) 24%, var(--world-read-card-hover));
-  border-color: color-mix(in oklch, var(--mongle-amber) 64%, var(--world-read-border));
-  color: var(--world-hud-ink-strong);
-}
-
-.the-world-root .the-world-wr-rank-console-btn,
-.the-world-root .the-world-wr-broadcast-chip,
-.the-world-root .the-world-wr-target-chip {
-  background: var(--world-read-card);
-  border-color: var(--world-read-border-subtle);
-  color: var(--world-hud-ink);
-}
-
-.the-world-root .the-world-wr-rank-console-btn:hover,
-.the-world-root .the-world-wr-broadcast-chip:hover:not(:disabled),
-.the-world-root .the-world-wr-target-chip:hover:not(:disabled) {
-  background: var(--world-read-card-hover);
-  border-color: color-mix(in oklch, var(--mongle-amber) 46%, var(--world-read-border));
-  color: var(--world-hud-ink-strong);
-}
-
-.the-world-root .the-world-wr-broadcast-chip.is-active {
-  background: var(--world-hud-glass-active);
-  border-color: color-mix(in oklch, var(--mongle-amber) 58%, var(--world-read-border));
-  color: var(--world-hud-ink-strong);
-}
-
-.the-world-root .the-world-wr-target-chip.is-selected {
-  background: color-mix(in oklch, var(--mongle-cerulean) 16%, var(--world-read-card-hover));
-  border-color: color-mix(in oklch, var(--mongle-cerulean) 52%, var(--world-read-border));
-  color: var(--world-hud-ink-strong);
-}
-
-.the-world-root .the-world-wr-broadcast-input {
-  background: var(--world-read-field);
-  border-color: var(--world-read-border);
-  color: var(--world-hud-ink-strong);
-}
-
-.the-world-root .the-world-wr-broadcast-input::placeholder {
-  color: var(--world-hud-ink-muted);
-}
-
-.the-world-root .the-world-activity-rank-pill {
-  border-color: color-mix(in oklch, var(--mongle-amber) 48%, var(--world-read-border));
-  background: color-mix(in oklch, var(--mongle-amber) 14%, var(--world-read-card));
-  color: var(--world-ink-amber);
-}
-
-.the-world-root .the-world-activity-rank-pill[data-level="1"] {
-  border-color: var(--world-read-border-subtle);
-  background: var(--world-read-chip);
-  color: var(--world-hud-ink);
 }
 
 /* (c) 함대 우체통 */
@@ -21643,93 +21217,7 @@ html[data-window-drag="true"] .the-world-root :is(
   border-bottom-color: var(--world-read-border-subtle);
 }
 
-.the-world-root .the-world-wr-target-presets {
-  border-right-color: var(--world-read-border-subtle);
-}
-
-/* ── 2-12. 최신 feat/the-world(F1 상황실 구역별 보기·묶음 공지·공동 협업 섹션) 적응형 글래스 정합 ── */
-.the-world-root .the-world-wr-view-tabs {
-  background: var(--world-read-glass-sub);
-  border-color: var(--world-read-border-subtle);
-}
-
-.the-world-root .the-world-wr-atlas-row {
-  background: var(--world-read-card);
-  border-color: var(--world-read-border-subtle);
-  box-shadow: inset 0 1px 0 var(--world-read-highlight);
-  color: var(--world-hud-ink-strong);
-}
-
-.the-world-root .the-world-wr-atlas-row:hover {
-  background: var(--world-read-card-hover);
-  border-color: var(--world-read-border);
-}
-
-.the-world-root .the-world-wr-atlas-btn {
-  background: var(--world-read-card);
-  border-color: var(--world-read-border);
-  color: var(--world-hud-ink-strong);
-}
-
-.the-world-root .the-world-wr-atlas-btn:hover {
-  background: var(--world-read-card-hover);
-  border-color: color-mix(in oklch, var(--mongle-amber) 48%, var(--world-read-border));
-  color: var(--world-hud-ink-strong);
-}
-
-.the-world-root .the-world-wr-atlas-btn.is-active {
-  background: var(--world-hud-glass-active);
-  border-color: color-mix(in oklch, var(--mongle-amber) 60%, var(--world-read-border));
-  color: var(--world-hud-ink-strong);
-}
-
-.the-world-root .the-world-war-room .the-world-fast-travel-shared-pill {
-  background: color-mix(in oklch, var(--mongle-cerulean) 16%, var(--world-read-card));
-  border-color: color-mix(in oklch, var(--mongle-cerulean) 44%, var(--world-read-border));
-  color: var(--world-ink-cerulean);
-}
-
-.the-world-root .the-world-war-room .the-world-fast-travel-solo-pill,
-.the-world-root .the-world-war-room .the-world-fast-travel-owner-chip {
-  background: var(--world-read-chip);
-  border-color: var(--world-read-border-subtle);
-  color: var(--world-hud-ink);
-}
-
-.the-world-root .the-world-war-room .the-world-fast-travel-owner-chip:hover {
-  background: var(--world-read-card-hover);
-  border-color: color-mix(in oklch, var(--mongle-cerulean) 44%, var(--world-read-border));
-  color: var(--world-hud-ink-strong);
-}
-
-.the-world-root .the-world-wr-shared-targets {
-  background: var(--world-read-glass-sub);
-  border-color: var(--world-read-border-subtle);
-}
-
-.the-world-root .the-world-wr-shared-targets-label {
-  color: var(--world-hud-ink);
-}
-
-.the-world-root .the-world-wr-shared-target-chip {
-  background: var(--world-read-card);
-  border-color: var(--world-read-border-subtle);
-  color: var(--world-hud-ink-strong);
-}
-
-.the-world-root .the-world-wr-shared-target-chip:hover:not(:disabled) {
-  background: var(--world-read-card-hover);
-  border-color: color-mix(in oklch, var(--mongle-cerulean) 48%, var(--world-read-border));
-  color: var(--world-hud-ink-strong);
-}
-
-.the-world-root .the-world-wr-shared-target-chip.is-active {
-  background: var(--world-hud-glass-active);
-  border-color: color-mix(in oklch, var(--mongle-amber) 60%, var(--world-read-border));
-  color: var(--world-hud-ink-strong);
-}
-
-/* ── 2-13. 낮 HUD 상태칩 대비 보강 및 함대 통합 상황실 1440×900 첫 화면 적합 ── */
+/* ── 2-13. 낮 HUD 상태칩 대비 보강 ── */
 .the-world-root[data-sky-phase="day"] .the-world-hud-top .the-world-bar.is-status-bar {
   background: oklch(99% 0.006 98 / 82%);
   border-color: color-mix(in oklch, var(--mongle-amber) 42%, var(--world-hud-border));
@@ -21750,323 +21238,6 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-root[data-sky-phase="day"] .the-world-hud-top .the-world-bar.is-status-bar .the-world-hud-badge {
   box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--world-hud-attention-ink) 28%, transparent);
-}
-
-.the-world-root .the-world-panel.the-world-war-room {
-  width: min(716px, calc(100 * var(--console-vw) - 32px));
-  max-height: min(868px, calc(100vh - 28px));
-}
-
-.the-world-root .the-world-war-room .the-world-panel-head {
-  padding: 7px var(--space-4);
-}
-
-.the-world-root .the-world-war-room .the-world-panel-tabs {
-  padding: 4px var(--space-4);
-}
-
-.the-world-root .the-world-war-room .the-world-wr-body {
-  padding: 7px var(--space-4) 12px;
-  gap: 6px;
-}
-
-.the-world-root .the-world-war-room .the-world-wr-kpis,
-.the-world-root .the-world-war-room .the-world-wr-rally-btn,
-.the-world-root .the-world-war-room .the-world-wr-broadcast-section {
-  flex: 0 0 auto;
-}
-
-.the-world-root .the-world-war-room .the-world-wr-list-section {
-  flex: 1 1 auto;
-  min-height: 132px;
-  overflow: hidden;
-}
-
-.the-world-root .the-world-war-room .the-world-qb-section {
-  gap: 5px;
-}
-
-.the-world-root .the-world-war-room .the-world-wr-section-head {
-  flex: 0 0 auto;
-  flex-wrap: wrap;
-  gap: 6px 8px;
-}
-
-.the-world-root .the-world-war-room .the-world-wr-atlas-controls {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.the-world-root .the-world-war-room .the-world-wr-atlas-search {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  width: min(210px, 100%);
-  flex: 0 1 210px;
-  min-width: 132px;
-  padding: 0 7px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--world-read-border);
-  background: var(--world-read-card);
-  color: var(--world-hud-ink);
-  transition: border-color var(--duration-fast) var(--ease-soft), background var(--duration-fast) var(--ease-soft);
-}
-
-.the-world-root .the-world-war-room .the-world-wr-atlas-search:focus-within {
-  border-color: color-mix(in oklch, var(--mongle-cerulean) 56%, var(--world-read-border));
-}
-
-.the-world-root .the-world-war-room .the-world-wr-atlas-search-input {
-  flex: 1 1 auto;
-  min-width: 0;
-  border: none;
-  background: transparent;
-  color: var(--world-hud-ink-strong);
-  font-family: var(--font-ui);
-  font-size: var(--t-2xs);
-  outline: none;
-}
-
-.the-world-root .the-world-war-room .the-world-wr-atlas-search-input::placeholder {
-  color: var(--world-hud-ink-muted);
-}
-
-.the-world-root .the-world-war-room .the-world-wr-atlas-search-count {
-  flex: 0 0 auto;
-  font-family: var(--font-code);
-  font-size: var(--t-2xs);
-  color: var(--world-hud-ink-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.the-world-root .the-world-war-room .the-world-wr-atlas-empty {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 92px;
-  padding: var(--space-4);
-  border-radius: var(--radius-md);
-  border: 1px dashed var(--world-read-border-subtle);
-  background: var(--world-read-card);
-  color: var(--world-hud-ink-muted);
-  font-size: var(--t-xs);
-  text-align: center;
-}
-
-.the-world-root .the-world-war-room .the-world-wr-kpi {
-  padding: 5px var(--space-3);
-  gap: 1px;
-}
-
-.the-world-root .the-world-war-room .the-world-wr-rally-btn {
-  height: 30px;
-}
-
-.the-world-root .the-world-war-room .the-world-wr-ranking-wrap {
-  flex: 1 1 auto;
-  min-height: 0;
-}
-
-.the-world-root .the-world-war-room .the-world-wr-ranking {
-  flex: 1 1 auto;
-  min-height: 0;
-  gap: 4px;
-  padding-bottom: 12px;
-  scroll-padding-bottom: 12px;
-  max-height: 308px;
-}
-
-.the-world-root .the-world-war-room .the-world-wr-ranking.is-ranking-mode {
-  max-height: 308px;
-}
-
-.the-world-root .the-world-war-room .the-world-wr-ranking.is-atlas-mode {
-  max-height: 318px;
-}
-
-.the-world-root .the-world-war-room .the-world-wr-rank-row {
-  padding: 2px 6px 2px 4px;
-}
-
-.the-world-root .the-world-war-room .the-world-wr-rank-visit {
-  padding: 2px 6px;
-}
-
-.the-world-root .the-world-war-room .the-world-wr-atlas-main {
-  padding: 4px 8px;
-}
-
-.the-world-root .the-world-war-room .the-world-wr-atlas-visit {
-  padding: 1px 4px;
-}
-
-.the-world-root .the-world-war-room .the-world-wr-atlas-owners {
-  padding: 1px 8px 4px 26px;
-}
-
-.the-world-root .the-world-war-room .the-world-fast-travel-fade {
-  flex: 0 0 auto;
-  margin-top: 6px;
-  height: 26px;
-}
-
-.the-world-root .the-world-war-room .the-world-wr-targets {
-  gap: 4px 6px;
-  padding: 5px 8px;
-}
-
-.the-world-root .the-world-war-room .the-world-wr-shared-targets {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 4px;
-  padding: 5px 8px;
-}
-
-.the-world-root .the-world-war-room .the-world-wr-shared-targets-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-}
-
-.the-world-root .the-world-war-room .the-world-wr-shared-targets-label {
-  flex: 0 0 auto;
-  white-space: nowrap;
-}
-
-.the-world-root .the-world-war-room .the-world-wr-shared-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 16px;
-  padding: 0 5px;
-  border-radius: var(--radius-pill);
-  background: var(--world-read-chip);
-  border: 1px solid var(--world-read-border);
-  font-family: var(--font-code);
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-medium);
-  color: var(--world-hud-ink);
-}
-
-.the-world-root .the-world-war-room .the-world-wr-shared-controls {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.the-world-root .the-world-war-room .the-world-wr-shared-search {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 24px;
-  width: min(196px, 100%);
-  padding: 0 7px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--world-read-border);
-  background: var(--world-read-card);
-  color: var(--world-hud-ink);
-  transition: border-color var(--duration-fast) var(--ease-soft), background var(--duration-fast) var(--ease-soft);
-}
-
-.the-world-root .the-world-war-room .the-world-wr-shared-search:focus-within {
-  border-color: color-mix(in oklch, var(--mongle-cerulean) 56%, var(--world-read-border));
-}
-
-.the-world-root .the-world-war-room .the-world-wr-shared-search-input {
-  flex: 1 1 auto;
-  min-width: 0;
-  border: none;
-  background: transparent;
-  color: var(--world-hud-ink-strong);
-  font-family: var(--font-ui);
-  font-size: var(--t-2xs);
-  outline: none;
-}
-
-.the-world-root .the-world-war-room .the-world-wr-shared-search-input::placeholder {
-  color: var(--world-hud-ink-muted);
-}
-
-.the-world-root .the-world-war-room .the-world-wr-shared-toggle,
-.the-world-root .the-world-war-room .the-world-wr-shared-more-chip {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 22px;
-  padding: 0 8px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--world-read-border);
-  background: var(--world-read-card);
-  color: var(--world-hud-ink);
-  font-family: var(--font-ui);
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-medium);
-  white-space: nowrap;
-  flex-shrink: 0;
-  cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft);
-}
-
-.the-world-root .the-world-war-room .the-world-wr-shared-toggle:hover:not(:disabled),
-.the-world-root .the-world-war-room .the-world-wr-shared-more-chip:hover:not(:disabled) {
-  background: var(--world-read-chip-hover);
-  border-color: color-mix(in oklch, var(--mongle-cerulean) 48%, var(--world-read-border));
-  color: var(--world-hud-ink-strong);
-}
-
-.the-world-root .the-world-war-room .the-world-wr-shared-toggle.is-active {
-  background: color-mix(in oklch, var(--mongle-cerulean) 18%, var(--world-read-card));
-  border-color: color-mix(in oklch, var(--mongle-cerulean) 54%, transparent);
-  color: var(--world-hud-ink-strong);
-}
-
-.the-world-root .the-world-war-room .the-world-wr-shared-target-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  overflow-x: visible;
-  overflow-y: visible;
-  padding-bottom: 0;
-}
-
-.the-world-root .the-world-war-room .the-world-wr-shared-targets.is-expanded .the-world-wr-shared-target-chips {
-  max-height: 112px;
-  overflow-y: auto;
-  padding-right: 2px;
-  scrollbar-width: thin;
-}
-
-.the-world-root .the-world-war-room .the-world-wr-shared-empty {
-  font-size: var(--t-2xs);
-  color: var(--world-hud-ink-muted);
-  padding: 3px 2px;
-}
-
-.the-world-root .the-world-war-room .the-world-wr-shared-target-chip,
-.the-world-root .the-world-war-room .the-world-wr-target-chip,
-.the-world-root .the-world-war-room .the-world-wr-broadcast-chip {
-  height: 22px;
-  padding: 0 8px;
-}
-
-.the-world-root .the-world-war-room .the-world-wr-target-chips {
-  gap: 4px;
-}
-
-.the-world-root .the-world-war-room .the-world-wr-broadcast-input {
-  height: 32px;
 }
 
 /* ── 2-14. [G] 다중 상태 배지 그룹·공유 필터 칩 및 구역 인스펙터 상단 탭 탐색 ── */
@@ -24187,7 +23358,6 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-ink-cerulean, var(--world-hud-ink));
 }
 
-.the-world-root .the-world-wr-sort-btn.is-has-dirty:not(.is-active),
 .the-world-root .the-world-fast-travel-filter-btn.is-dirty.is-has-dirty:not(.is-active) {
   border-color: color-mix(in oklch, var(--mongle-amber) 38%, var(--world-read-border-subtle));
 }
@@ -24380,33 +23550,6 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-ink-crimson);
 }
 
-/* 상황실 사령관별 — 조건부 '승인 대기 (N)' 칩 & 행 강조 */
-.the-world-root .the-world-wr-sort-btn.is-approval.has-approval {
-  color: var(--world-hud-ink-strong);
-  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--danger-fill) 52%, transparent);
-}
-
-.the-world-root .the-world-wr-sort-btn.is-approval.is-active {
-  background: color-mix(in oklch, var(--danger-fill) 22%, var(--world-read-card));
-  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--danger-fill) 78%, transparent);
-  color: var(--world-hud-ink-strong);
-}
-
-.the-world-root[data-sky-phase="day"] .the-world-wr-sort-btn.is-approval.has-approval {
-  color: var(--world-ink-crimson);
-  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--danger-fill) 58%, transparent);
-}
-
-.the-world-root[data-sky-phase="day"] .the-world-wr-sort-btn.is-approval.is-active {
-  background: color-mix(in oklch, var(--danger-fill) 14%, var(--world-read-card));
-  box-shadow: inset 0 0 0 1px var(--danger-fill);
-  color: var(--world-hud-ink-strong);
-}
-
-.the-world-root .the-world-wr-rank-row.is-approval {
-  border-color: color-mix(in oklch, var(--danger-fill) 36%, var(--world-read-border-subtle));
-}
-
 /* 드로어 1/18 점프 피커 — 조건부 '승인 대기 N' 칩 & 행/헤더 상태 필 */
 .the-world-root .the-world-drawer-jump-filter-btn.is-approval.has-approval {
   border-color: color-mix(in oklch, var(--danger-fill) 52%, var(--world-read-border-subtle));
@@ -24482,49 +23625,6 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root .the-world-roundtable-campaign-btn {
   width: 100%;
   justify-content: center;
-}
-
-.the-world-root .the-world-wr-campaign-strip {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
-  border: 1px solid color-mix(in oklch, var(--mongle-indigo) 34%, var(--world-read-border));
-  background: color-mix(in oklch, var(--mongle-indigo) 8%, var(--world-read-chip));
-}
-
-.the-world-root .the-world-wr-campaign-strip-info {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  min-width: 0;
-}
-
-.the-world-root .the-world-wr-campaign-strip-title {
-  font-size: var(--t-sm);
-  font-weight: var(--weight-bold);
-  color: var(--world-hud-ink-strong);
-}
-
-.the-world-root .the-world-wr-campaign-strip-meta {
-  font-size: var(--t-2xs);
-  color: var(--world-hud-ink-muted);
-}
-
-.the-world-root .the-world-wr-campaign-strip-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.the-world-root .the-world-wr-atlas-btn.is-campaign {
-  border-color: color-mix(in oklch, var(--mongle-amber) 42%, var(--world-read-border));
-  background: color-mix(in oklch, var(--mongle-amber) 12%, var(--world-read-chip));
 }
 
 .the-world-root .the-world-campaign-board {
@@ -25949,5 +25049,905 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-root .the-world-fast-travel-popover .the-world-fast-travel-fade:hover {
   background: var(--ft-card-hover-bg);
+  color: var(--world-hud-ink-strong);
+}
+
+/* ============================================================================
+ * 함대 통합 상황실 — 반투명 유리 위계 정돈 (공지 제거 · 중첩 해소 · 3시간대 글래스)
+ * - 불투명 회색 세그먼트 트랙·원형 카운트·좌측 띠·과다 알약 테두리를 배제하고
+ *   낮·노을·밤 글래스 표면 위에 자연스럽게 녹아드는 반투명 유리 레이어만 사용한다.
+ * - 타 표면(일보·우체통·빠른 이동) 차용 클래스에 영향 없도록 .the-world-war-room 하위로 스코프한다.
+ * ============================================================================ */
+
+.the-world-root .the-world-panel.the-world-war-room {
+  --wr-hairline: oklch(100% 0 0 / 8%);
+  --wr-hairline-strong: oklch(100% 0 0 / 16%);
+  --wr-surface-whisper: oklch(100% 0 0 / 3.5%);
+  --wr-surface-hover: oklch(100% 0 0 / 8%);
+  --wr-surface-active: oklch(100% 0 0 / 12%);
+  --wr-field-bg: oklch(100% 0 0 / 5%);
+  --wr-sheen-top: oklch(100% 0 0 / 11%);
+  --wr-tint-base: oklch(100% 0 0 / 5%);
+  --wr-tint-soft: 14%;
+  --wr-tint-active: 22%;
+  --wr-tint-border: 42%;
+  width: min(748px, calc(100 * var(--console-vw) - 32px));
+  max-height: min(824px, calc(100vh - 44px));
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-panel.the-world-war-room {
+  --wr-hairline: oklch(24% 0.014 235 / 9%);
+  --wr-hairline-strong: oklch(24% 0.014 235 / 19%);
+  --wr-surface-whisper: oklch(100% 0 0 / 36%);
+  --wr-surface-hover: oklch(100% 0 0 / 62%);
+  --wr-surface-active: oklch(100% 0 0 / 78%);
+  --wr-field-bg: oklch(100% 0 0 / 50%);
+  --wr-sheen-top: oklch(100% 0 0 / 74%);
+  --wr-tint-base: oklch(100% 0 0 / 52%);
+  --wr-tint-soft: 13%;
+  --wr-tint-active: 20%;
+  --wr-tint-border: 46%;
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-panel.the-world-war-room {
+  --wr-hairline: color-mix(in oklch, var(--mongle-amber) 18%, oklch(100% 0 0 / 10%));
+  --wr-hairline-strong: color-mix(in oklch, var(--mongle-amber) 34%, oklch(100% 0 0 / 18%));
+  --wr-surface-whisper: color-mix(in oklch, var(--mongle-amber) 6%, oklch(100% 0 0 / 4.5%));
+  --wr-surface-hover: color-mix(in oklch, var(--mongle-amber) 11%, oklch(100% 0 0 / 9.5%));
+  --wr-surface-active: color-mix(in oklch, var(--mongle-amber) 16%, oklch(100% 0 0 / 13%));
+  --wr-field-bg: color-mix(in oklch, var(--mongle-amber) 6%, oklch(100% 0 0 / 6%));
+  --wr-sheen-top: oklch(100% 0.012 72 / 15%);
+  --wr-tint-base: color-mix(in oklch, var(--mongle-amber) 6%, oklch(100% 0 0 / 6%));
+  --wr-tint-soft: 16%;
+  --wr-tint-active: 24%;
+  --wr-tint-border: 48%;
+}
+
+/* 헤더 · 상단 탭: 묵직한 회색 원형 카운트 제거, 맑은 유리 탭 */
+.the-world-root .the-world-war-room .the-world-panel-head {
+  padding: 12px var(--space-4) 10px;
+  border-bottom-color: var(--wr-hairline);
+}
+
+.the-world-root .the-world-war-room .the-world-panel-tabs {
+  padding: 6px var(--space-4);
+  gap: 6px;
+  background: transparent;
+  border-bottom: 1px solid var(--wr-hairline);
+}
+
+.the-world-root .the-world-war-room .the-world-panel-tab {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--world-hud-ink-muted);
+  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-root .the-world-war-room .the-world-panel-tab:hover {
+  background: var(--wr-surface-hover);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-war-room .the-world-panel-tab.is-active {
+  background: var(--wr-surface-active);
+  border-color: var(--wr-hairline-strong);
+  box-shadow: inset 0 1px 0 var(--wr-sheen-top);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-war-room .the-world-qb-tab-count {
+  min-width: 0;
+  height: auto;
+  padding: 0 2px;
+  margin-left: 2px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--world-hud-ink-muted);
+  font-family: var(--font-code);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+.the-world-root .the-world-war-room .the-world-qb-tab-count.is-urgent {
+  color: var(--world-ink-amber);
+  font-weight: var(--weight-bold);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-body {
+  padding: 12px var(--space-4) 14px;
+  gap: 10px;
+}
+
+/* 1. 단일 반투명 요약 리본 (4개 개별 카드 박스 대신 미세 세로 구분선 1단) */
+.the-world-root .the-world-war-room .the-world-wr-kpis {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--wr-hairline);
+  background: var(--wr-surface-whisper);
+  box-shadow: inset 0 1px 0 var(--wr-sheen-top);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-kpi {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 13px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-kpi + .the-world-wr-kpi {
+  border-left: 1px solid var(--wr-hairline);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-kpi.is-emphasis {
+  background: transparent;
+  border-color: var(--wr-hairline);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-kpi-label {
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-kpi-val {
+  font-family: var(--font-code);
+  font-size: var(--t-md);
+  font-weight: var(--weight-bold);
+  color: var(--world-hud-ink-strong);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-kpi.is-emphasis .the-world-wr-kpi-val {
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-kpi-sub {
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  color: var(--world-hud-ink-muted);
+  line-height: 1.25;
+}
+
+/* 2. 통합 명령 바 (합동 캠페인 연동 + 전 사령관 긴급 소집 1행 정리) */
+.the-world-root .the-world-war-room .the-world-wr-command-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 2px 2px 10px;
+  border-bottom: 1px solid var(--wr-hairline);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-campaign-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-campaign-strip-info {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-campaign-strip-title {
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-campaign-strip-meta {
+  font-size: var(--t-2xs);
+  color: var(--world-hud-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-campaign-strip-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 27px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--wr-hairline);
+  background: var(--wr-surface-whisper);
+  color: var(--world-hud-ink);
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-ghost-btn:hover {
+  background: var(--wr-surface-hover);
+  border-color: var(--wr-hairline-strong);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-ghost-btn.is-active {
+  background: color-mix(in oklch, var(--mongle-amber) var(--wr-tint-soft), var(--wr-tint-base));
+  border-color: color-mix(in oklch, var(--mongle-amber) var(--wr-tint-border), var(--wr-hairline));
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-ghost-btn.is-accent {
+  background: var(--wr-surface-hover);
+  border-color: var(--wr-hairline-strong);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-ghost-btn.is-accent:hover {
+  background: color-mix(in oklch, var(--mongle-amber) var(--wr-tint-soft), var(--wr-surface-hover));
+  border-color: color-mix(in oklch, var(--mongle-amber) var(--wr-tint-border), var(--wr-hairline-strong));
+}
+
+.the-world-root .the-world-war-room .the-world-wr-ghost-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-rally-btn {
+  margin-left: auto;
+  flex: 0 0 auto;
+  height: 30px;
+  padding: 0 13px;
+  gap: 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in oklch, var(--mongle-amber) var(--wr-tint-border), var(--wr-hairline));
+  background: color-mix(in oklch, var(--mongle-amber) var(--wr-tint-soft), var(--wr-tint-base));
+  color: var(--world-hud-ink-strong);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+  box-shadow: inset 0 1px 0 var(--wr-sheen-top);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-rally-btn:hover:not(:disabled) {
+  background: color-mix(in oklch, var(--mongle-amber) var(--wr-tint-active), var(--wr-surface-hover));
+  border-color: color-mix(in oklch, var(--mongle-amber) 66%, var(--wr-hairline-strong));
+  transform: none;
+}
+
+/* 3. 목록 섹션 & 2단 정돈 툴바 (회색 세그먼트 트랙 없음) */
+.the-world-root .the-world-war-room .the-world-wr-list-section {
+  flex: 1 1 auto;
+  min-height: 200px;
+  overflow: hidden;
+  gap: 8px;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-section-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-view-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 2px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-view-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 2px 3px;
+  border: none;
+  background: transparent;
+  color: var(--world-hud-ink-muted);
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-view-tab:hover {
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-view-tab.is-active {
+  color: var(--world-hud-ink-strong);
+  font-weight: var(--weight-bold);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-view-tab.is-active::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklch, var(--mongle-amber) 76%, var(--world-hud-ink-strong));
+}
+
+.the-world-root .the-world-war-room .the-world-wr-view-tab:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+  border-radius: var(--radius-xs);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-view-count {
+  font-family: var(--font-code);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--world-hud-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-atlas-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 29px;
+  width: min(240px, 100%);
+  flex: 0 1 240px;
+  min-width: 160px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--wr-hairline);
+  background: var(--wr-field-bg);
+  color: var(--world-hud-ink-muted);
+  transition: border-color var(--duration-fast) var(--ease-soft), background var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-atlas-search:focus-within {
+  background: var(--wr-surface-hover);
+  border-color: color-mix(in oklch, var(--mongle-cerulean) 52%, var(--wr-hairline-strong));
+}
+
+.the-world-root .the-world-war-room .the-world-wr-atlas-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--world-hud-ink-strong);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  outline: none;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-atlas-search-input::placeholder {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-atlas-search-count {
+  flex: 0 0 auto;
+  font-family: var(--font-code);
+  font-size: var(--t-2xs);
+  color: var(--world-hud-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-commodore-toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-bottom: 0;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-filter-strip {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 25px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--world-hud-ink-muted);
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-filter-pill:hover {
+  background: var(--wr-surface-hover);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-filter-pill.is-active {
+  background: var(--wr-surface-active);
+  border-color: var(--wr-hairline-strong);
+  box-shadow: inset 0 1px 0 var(--wr-sheen-top);
+  color: var(--world-hud-ink-strong);
+  font-weight: var(--weight-bold);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-filter-pill.is-attention.is-active {
+  background: color-mix(in oklch, var(--mongle-amber) var(--wr-tint-soft), var(--wr-tint-base));
+  border-color: color-mix(in oklch, var(--mongle-amber) var(--wr-tint-border), var(--wr-hairline));
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-filter-pill.is-working.is-active {
+  background: color-mix(in oklch, var(--mongle-teal) var(--wr-tint-soft), var(--wr-tint-base));
+  border-color: color-mix(in oklch, var(--mongle-teal) var(--wr-tint-border), var(--wr-hairline));
+  color: var(--world-ink-teal);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-filter-pill.is-shared.is-active {
+  background: color-mix(in oklch, var(--mongle-cerulean) var(--wr-tint-soft), var(--wr-tint-base));
+  border-color: color-mix(in oklch, var(--mongle-cerulean) var(--wr-tint-border), var(--wr-hairline));
+  color: var(--world-ink-cerulean);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-filter-pill.is-dirty.is-has-dirty:not(.is-active) {
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-filter-pill.is-dirty.is-active {
+  background: color-mix(in oklch, var(--mongle-amber) var(--wr-tint-soft), var(--wr-tint-base));
+  border-color: color-mix(in oklch, var(--mongle-amber) var(--wr-tint-border), var(--wr-hairline));
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-filter-pill.is-approval.has-approval {
+  background: color-mix(in oklch, var(--danger-fill) var(--wr-tint-soft), var(--wr-tint-base));
+  border-color: color-mix(in oklch, var(--danger-fill) var(--wr-tint-border), var(--wr-hairline));
+  color: var(--world-ink-crimson);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-filter-pill.is-approval.is-active {
+  background: color-mix(in oklch, var(--danger-fill) var(--wr-tint-active), var(--wr-tint-base));
+  border-color: color-mix(in oklch, var(--danger-fill) 62%, var(--wr-hairline));
+  color: var(--world-ink-crimson);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-filter-pill:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+/* 정렬 전환: 테두리 박스 없는 간결한 인라인 토글 */
+.the-world-root .the-world-war-room .the-world-wr-sort-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-sort-link {
+  padding: 2px 4px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--world-hud-ink-muted);
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-sort-link:hover {
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-sort-link.is-active {
+  color: var(--world-hud-ink-strong);
+  font-weight: var(--weight-bold);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-sort-link:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-sort-sep {
+  color: var(--world-hud-ink-muted);
+  font-size: var(--t-2xs);
+  opacity: 0.5;
+}
+
+/* 4. 확장된 목록 스크롤 영역 */
+.the-world-root .the-world-war-room .the-world-wr-ranking-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  border-radius: var(--radius-md);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-ranking {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding-bottom: 10px;
+  scroll-padding-bottom: 10px;
+  max-height: min(516px, calc(100vh - 308px));
+}
+
+.the-world-root .the-world-war-room .the-world-wr-ranking.is-ranking-mode {
+  gap: 0;
+  max-height: min(516px, calc(100vh - 308px));
+}
+
+.the-world-root .the-world-war-room .the-world-wr-ranking.is-atlas-mode {
+  gap: 8px;
+  max-height: min(516px, calc(100vh - 308px));
+}
+
+/* 5. 사령관별 행: 겹겹이 박스·좌측 띠 없이 개방형 반투명 리스트 행 */
+.the-world-root .the-world-war-room .the-world-wr-rank-row {
+  position: relative;
+  flex: 0 0 auto;
+  gap: 8px;
+  padding: 5px 8px 5px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  box-shadow: none;
+  color: var(--world-hud-ink-strong);
+  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-rank-row + .the-world-wr-rank-row::before {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 0;
+  height: 1px;
+  background: var(--wr-hairline);
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-rank-row:hover,
+.the-world-root .the-world-war-room .the-world-wr-rank-row:focus-within {
+  background: var(--wr-surface-hover);
+  border-color: var(--wr-hairline);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-rank-row:hover::before,
+.the-world-root .the-world-war-room .the-world-wr-rank-row:hover + .the-world-wr-rank-row::before,
+.the-world-root .the-world-war-room .the-world-wr-rank-row:focus-within::before,
+.the-world-root .the-world-war-room .the-world-wr-rank-row:focus-within + .the-world-wr-rank-row::before {
+  opacity: 0;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-rank-row.is-approval {
+  background: color-mix(in oklch, var(--danger-fill) 8%, transparent);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-rank-row.is-approval:hover {
+  background: color-mix(in oklch, var(--danger-fill) 13%, var(--wr-surface-hover));
+  border-color: color-mix(in oklch, var(--danger-fill) 36%, var(--wr-hairline));
+}
+
+.the-world-root .the-world-war-room .the-world-wr-rank-visit {
+  gap: 10px;
+  padding: 2px 4px;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-rank-num {
+  min-width: 24px;
+  font-family: var(--font-code);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--world-hud-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-rank-num.is-first {
+  color: var(--world-ink-amber);
+  font-weight: var(--weight-bold);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-rank-name {
+  color: var(--world-hud-ink-strong);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-bold);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-rank-meta {
+  color: var(--world-hud-ink-muted);
+  font-size: var(--t-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 활성 상태 표시 (idle 미노출, 불투명 알약 대신 미세 점 + 선명한 색 잉크) */
+.the-world-root .the-world-war-room .the-world-wr-status {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  white-space: nowrap;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-status.is-working {
+  background: color-mix(in oklch, var(--mongle-teal) var(--wr-tint-soft), var(--wr-tint-base));
+  color: var(--world-ink-teal);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-status.is-attention {
+  background: color-mix(in oklch, var(--mongle-amber) var(--wr-tint-soft), var(--wr-tint-base));
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-status.is-approval,
+.the-world-root .the-world-war-room .the-world-wr-status.is-error {
+  background: color-mix(in oklch, var(--danger-fill) var(--wr-tint-soft), var(--wr-tint-base));
+  color: var(--world-ink-crimson);
+}
+
+/* 활약·영토 수치: 이중 테두리 알약 대신 깔끔한 고정폭 타이포 지표 */
+.the-world-root .the-world-war-room .the-world-wr-rank-metrics {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 64px;
+  justify-content: flex-end;
+  font-family: var(--font-code);
+  font-size: var(--t-2xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-metric-activity {
+  color: var(--world-hud-ink);
+  font-weight: var(--weight-bold);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-metric-activity[data-level="4"],
+.the-world-root .the-world-war-room .the-world-wr-metric-activity[data-level="5"] {
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-metric-sep {
+  color: var(--world-hud-ink-muted);
+  opacity: 0.45;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-metric-tier {
+  flex-shrink: 0;
+  font-family: var(--font-code);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  color: var(--world-hud-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 대화 액션: 평소엔 고요한 고스트 유리, 호버 시 은은한 앰버 글래스 */
+.the-world-root .the-world-war-room .the-world-wr-rank-chat-btn {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--world-hud-ink-muted);
+  font-weight: var(--weight-medium);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-rank-row:hover .the-world-wr-rank-chat-btn,
+.the-world-root .the-world-war-room .the-world-wr-rank-row:focus-within .the-world-wr-rank-chat-btn {
+  background: var(--wr-surface-whisper);
+  border-color: var(--wr-hairline);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-rank-chat-btn:hover {
+  background: color-mix(in oklch, var(--mongle-amber) var(--wr-tint-soft), var(--wr-surface-hover));
+  border-color: color-mix(in oklch, var(--mongle-amber) var(--wr-tint-border), var(--wr-hairline-strong));
+  color: var(--world-hud-ink-strong);
+}
+
+/* 6. 구역별 아틀라스 카드: 반투명 유리 단일 카드 (탁한 회색 트레이·좌측 띠 없음) */
+.the-world-root .the-world-war-room .the-world-wr-atlas-row {
+  flex: 0 0 auto;
+  background: var(--wr-surface-whisper);
+  border: 1px solid var(--wr-hairline);
+  box-shadow: inset 0 1px 0 var(--wr-sheen-top);
+  color: var(--world-hud-ink-strong);
+  overflow: hidden;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-atlas-row:hover {
+  background: var(--wr-surface-hover);
+  border-color: var(--wr-hairline-strong);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-atlas-row.is-arc-active {
+  border-color: color-mix(in oklch, var(--mongle-amber) var(--wr-tint-border), var(--wr-hairline-strong));
+}
+
+.the-world-root .the-world-war-room .the-world-wr-atlas-main {
+  padding: 9px 11px 8px;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-atlas-visit:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+  border-radius: var(--radius-xs);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-shared-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklch, var(--mongle-cerulean) var(--wr-tint-soft), var(--wr-tint-base));
+  color: var(--world-ink-cerulean);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-git-pill {
+  border-color: var(--wr-hairline);
+  background: var(--wr-surface-whisper);
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-git-pill.is-dirty {
+  background: color-mix(in oklch, var(--mongle-amber) var(--wr-tint-soft), var(--wr-tint-base));
+  border-color: color-mix(in oklch, var(--mongle-amber) var(--wr-tint-border), var(--wr-hairline));
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-git-pill.is-worktree {
+  background: color-mix(in oklch, var(--mongle-cerulean) var(--wr-tint-soft), var(--wr-tint-base));
+  border-color: color-mix(in oklch, var(--mongle-cerulean) var(--wr-tint-border), var(--wr-hairline));
+  color: var(--world-ink-cerulean);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-atlas-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 6px 11px 7px;
+  border-top: 1px solid var(--wr-hairline);
+  background: transparent;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-atlas-owners {
+  padding: 0;
+  gap: 5px;
+}
+
+.the-world-root .the-world-war-room .the-world-fast-travel-owner-chip {
+  height: 24px;
+  gap: 5px;
+  padding: 0 9px 0 4px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--wr-hairline);
+  background: var(--wr-surface-whisper);
+  color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-war-room .the-world-fast-travel-owner-chip:hover {
+  background: var(--wr-surface-hover);
+  border-color: var(--wr-hairline-strong);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-atlas-btn {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-atlas-btn:hover {
+  background: var(--wr-surface-hover);
+  border-color: var(--wr-hairline);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-atlas-btn.is-active {
+  background: color-mix(in oklch, var(--mongle-amber) var(--wr-tint-soft), var(--wr-tint-base));
+  border-color: color-mix(in oklch, var(--mongle-amber) var(--wr-tint-border), var(--wr-hairline));
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-atlas-btn.is-campaign:hover {
+  background: color-mix(in oklch, var(--mongle-amber) var(--wr-tint-soft), var(--wr-surface-hover));
+  border-color: color-mix(in oklch, var(--mongle-amber) var(--wr-tint-border), var(--wr-hairline));
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-atlas-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-atlas-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 112px;
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--wr-hairline-strong);
+  background: var(--wr-surface-whisper);
+  color: var(--world-hud-ink-muted);
+  font-size: var(--t-xs);
+  text-align: center;
+}
+
+.the-world-root .the-world-war-room .the-world-fast-travel-fade {
+  flex: 0 0 auto;
+  margin-top: 6px;
+  height: 26px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--wr-hairline);
+  background: var(--wr-surface-whisper);
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-war-room .the-world-fast-travel-fade:hover {
+  background: var(--wr-surface-hover);
+  border-color: var(--wr-hairline-strong);
   color: var(--world-hud-ink-strong);
 }

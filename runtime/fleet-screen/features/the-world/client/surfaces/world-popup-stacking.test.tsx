@@ -422,7 +422,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       pressKey(document, "Escape");
       expect(onMailboxClose).toHaveBeenCalledTimes(1);
 
-      // WorldWarRoom: 1st Escape clears focused broadcast draft, 2nd Escape closes modal.
+      // WorldWarRoom: 1st Escape clears focused search query, 2nd Escape closes modal.
       function WarRoomHarness() {
         const [open, setOpen] = useState(true);
         if (!open) return null;
@@ -436,21 +436,22 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
             }}
             onRallyAll={vi.fn()}
             onVisitVillage={vi.fn()}
-            onBroadcastAll={vi.fn(async () => 1)}
           />
         );
       }
 
       act(() => { root!.render(wrap(<WarRoomHarness />)); });
-      const broadcastInput = mountNode!.querySelector<HTMLInputElement>(".the-world-war-room .the-world-wr-broadcast-input")!;
-      expect(broadcastInput).not.toBeNull();
-      setInputValue(broadcastInput, "All hands");
-      act(() => { broadcastInput.focus(); });
-      pressKey(broadcastInput, "Escape");
-      expect(broadcastInput.value).toBe("");
+      const searchInput = mountNode!.querySelector<HTMLInputElement>(
+        '.the-world-war-room [data-testid="world-war-room-commodore-search"]',
+      )!;
+      expect(searchInput).not.toBeNull();
+      setInputValue(searchInput, "Alpha");
+      act(() => { searchInput.focus(); });
+      pressKey(searchInput, "Escape");
+      expect(searchInput.value).toBe("");
       expect(onWarRoomClose).toHaveBeenCalledTimes(0);
 
-      pressKey(broadcastInput, "Escape");
+      pressKey(searchInput, "Escape");
       expect(onWarRoomClose).toHaveBeenCalledTimes(1);
     });
 
@@ -1266,7 +1267,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       expect(mountNode!.querySelector(".the-world-tools-popover")).toBeNull();
       expect(getWorldStoreSnapshot().toolsMenuOpen).toBe(false);
 
-      // 5. WorldWarRoom with focused non-empty broadcast draft closes immediately on dismissAllLayers().
+      // 5. WorldWarRoom with focused non-empty search query closes immediately on dismissAllLayers().
       function WarRoomDismissHarness() {
         const [open, setOpen] = useState(true);
         if (!open) return null;
@@ -1277,13 +1278,14 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
             onClose={() => setOpen(false)}
             onRallyAll={vi.fn()}
             onVisitVillage={vi.fn()}
-            onBroadcastAll={vi.fn(async () => 1)}
           />
         );
       }
       act(() => { root!.render(wrap(<WarRoomDismissHarness />)); });
-      const wrInput = mountNode!.querySelector<HTMLInputElement>(".the-world-war-room .the-world-wr-broadcast-input")!;
-      setInputValue(wrInput, "All hands");
+      const wrInput = mountNode!.querySelector<HTMLInputElement>(
+        '.the-world-war-room [data-testid="world-war-room-commodore-search"]',
+      )!;
+      setInputValue(wrInput, "Alpha");
       act(() => { wrInput.focus(); });
       act(() => { getController()!.dismissAllLayers(); });
       expect(mountNode!.querySelector(".the-world-war-room")).toBeNull();
