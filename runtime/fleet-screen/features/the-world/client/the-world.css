@@ -15226,7 +15226,7 @@ html[data-window-drag="true"] .the-world-root :is(
   bottom: 12px;
   transform: translateX(-50%);
   z-index: 26;
-  width: min(720px, calc(100% - 32px));
+  width: min(760px, calc(100% - 32px));
   max-height: min(460px, 54vh);
   display: flex;
   flex-direction: column;
@@ -15261,7 +15261,8 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-standup-title-group {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px;
   min-width: 0;
 }
 
@@ -18062,6 +18063,12 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-ink-amber);
 }
 
+.the-world-root .the-world-standup-status-pill.is-approval {
+  border-color: color-mix(in oklch, var(--danger-fill) 48%, var(--world-read-border));
+  background: color-mix(in oklch, var(--danger-fill) 15%, var(--world-read-card));
+  color: var(--world-ink-crimson, var(--world-hud-ink-strong));
+}
+
 .the-world-root .the-world-standup-status-pill.is-running,
 .the-world-root .the-world-standup-status-pill.is-working,
 .the-world-root .the-world-standup-status-pill.is-cleared {
@@ -18803,6 +18810,13 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-hud-ink);
 }
 
+.the-world-root .the-world-standup-progress-pill.is-approval {
+  background: color-mix(in oklch, var(--danger-fill) 14%, var(--world-read-chip));
+  border-color: color-mix(in oklch, var(--danger-fill) 48%, var(--world-read-border));
+  color: var(--world-ink-crimson, var(--world-hud-ink-strong));
+  font-weight: var(--weight-bold);
+}
+
 .the-world-root .the-world-standup-progress-pill.is-attention {
   background: color-mix(in oklch, var(--mongle-amber) 16%, var(--world-read-chip));
   border-color: color-mix(in oklch, var(--mongle-amber) 46%, var(--world-read-border));
@@ -18887,9 +18901,18 @@ html[data-window-drag="true"] .the-world-root :is(
   background: color-mix(in oklch, var(--mongle-amber) 28%, var(--world-read-card-hover));
 }
 
+.the-world-root .the-world-standup-roster-pill.has-approval:not(.is-active):not(.is-cleared) {
+  border-color: color-mix(in oklch, var(--danger-fill) 44%, var(--world-read-border));
+}
+
 .the-world-root .the-world-standup-roster-count {
   background: color-mix(in oklch, var(--mongle-amber) 22%, var(--world-read-card));
   color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-standup-roster-pill.has-approval .the-world-standup-roster-count {
+  background: color-mix(in oklch, var(--danger-fill) 18%, var(--world-read-card));
+  color: var(--world-ink-crimson, var(--world-hud-ink-strong));
 }
 
 .the-world-root .the-world-standup-asks-slot {
@@ -18918,6 +18941,20 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-hud-ink-strong);
 }
 
+.the-world-root .the-world-standup-agenda-chip.is-approval {
+  border-color: color-mix(in oklch, var(--danger-fill) 44%, var(--world-read-border));
+  background: color-mix(in oklch, var(--danger-fill) 11%, var(--world-read-card));
+  color: var(--world-ink-crimson, var(--world-hud-ink-strong));
+  font-weight: var(--weight-bold);
+}
+
+.the-world-root .the-world-standup-agenda-chip.is-approval:hover {
+  border-color: color-mix(in oklch, var(--danger-fill) 64%, var(--world-read-border));
+  background: color-mix(in oklch, var(--danger-fill) 18%, var(--world-read-card-hover));
+  color: var(--world-ink-crimson, var(--world-hud-ink-strong));
+}
+
+.the-world-root .the-world-standup-agenda-chip.is-ask.is-below-fold,
 .the-world-root .the-world-standup-agenda-chip.is-review.is-below-fold {
   border-color: color-mix(in oklch, var(--mongle-amber) 54%, var(--world-read-border));
   background: color-mix(in oklch, var(--mongle-amber) 14%, var(--world-read-card));

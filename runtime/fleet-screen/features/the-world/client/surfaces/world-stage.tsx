@@ -206,6 +206,7 @@ import {
 } from "../standup/standup-choreography-hook.js";
 import {
   buildStandupEntries,
+  collectUnassignedStandupApprovals,
   hasStandupAgenda,
   summarizeWorldDecisionCounts,
   type StandupCommodoreEntry,
@@ -2349,6 +2350,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     () => standupEntries.filter(hasStandupAgenda),
     [standupEntries],
   );
+  const unassignedStandupApprovals = useMemo(
+    () => collectUnassignedStandupApprovals(snapshot, questBoardData),
+    [questBoardData, snapshot],
+  );
   const effectiveStandupFilterMode: StandupFilterMode =
     standupFilterMode === "agenda" && standupAgendaEntries.length > 0 ? "agenda" : "all";
   const visibleStandupEntries =
@@ -2399,14 +2404,14 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, []);
 
   const prevStandupOpenRef = useRef(false);
-  const prevStandupAskCountsRef = useRef<Map<string, number>>(new Map());
+  const prevStandupDecisionCountsRef = useRef<Map<string, { readonly asks: number; readonly approvals: number }>>(new Map());
 
   useEffect(() => {
     const wasOpen = prevStandupOpenRef.current;
     prevStandupOpenRef.current = store.standupOpen;
     if (wasOpen && !store.standupOpen) {
       standupHookRef.current?.onSessionEnd();
-      prevStandupAskCountsRef.current.clear();
+      prevStandupDecisionCountsRef.current.clear();
       if (standupCelebrationTimerRef.current !== null) {
         clearTimeout(standupCelebrationTimerRef.current);
         standupCelebrationTimerRef.current = null;
@@ -2440,19 +2445,25 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     };
   }, []);
 
-  // 점호 중 인라인 질문(`renderCommodoreAsks`)을 응답해 열린 질문 수가 감소하면 건별 축하 연출을 자동 발동한다.
+  // 점호 중 인라인 결재(권한 승인) 또는 질문(`renderCommodoreAsks`)을 처리해 미처리 수가 감소하면 건별 축하 연출을 자동 발동한다.
   useEffect(() => {
     if (!store.standupOpen) {
-      prevStandupAskCountsRef.current.clear();
+      prevStandupDecisionCountsRef.current.clear();
       return;
     }
-    const prevCounts = prevStandupAskCountsRef.current;
+    const prevCounts = prevStandupDecisionCountsRef.current;
     const tNow = getWorldT(deps.commodore.language());
     for (const entry of standupEntries) {
       const prev = prevCounts.get(entry.commodoreId);
-      if (prev !== undefined && entry.openAsksCount < prev) {
+      const reduced =
+        prev !== undefined
+        && (entry.openAsksCount < prev.asks || entry.pendingApprovalsCount < prev.approvals);
+      if (reduced) {
         const nextCleared = new Set(standupClearedIdsRef.current);
-        const autoClear = entry.openAsksCount === 0 && entry.reviewObjectives.length === 0;
+        const autoClear =
+          entry.pendingApprovalsCount === 0
+          && entry.openAsksCount === 0
+          && entry.reviewObjectives.length === 0;
         if (autoClear) {
           nextCleared.add(entry.commodoreId);
           setStandupClearedIds(nextCleared);
@@ -2479,7 +2490,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           }
         }
       }
-      prevCounts.set(entry.commodoreId, entry.openAsksCount);
+      prevCounts.set(entry.commodoreId, {
+        asks: entry.openAsksCount,
+        approvals: entry.pendingApprovalsCount,
+      });
     }
   }, [
     deps,
@@ -2505,8 +2519,11 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     setStandupFilterMode(initialMode);
     setStandupClearedIds(emptyCleared);
     setStandupCelebratedId(null);
-    prevStandupAskCountsRef.current = new Map(
-      entries.map((entry) => [entry.commodoreId, entry.openAsksCount]),
+    prevStandupDecisionCountsRef.current = new Map(
+      entries.map((entry) => [
+        entry.commodoreId,
+        { asks: entry.openAsksCount, approvals: entry.pendingApprovalsCount },
+      ]),
     );
     clearPendingDiveArrival();
     closeAllWorldModals();
@@ -6050,7 +6067,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             entries={visibleStandupEntries}
             filterMode={effectiveStandupFilterMode}
             agendaCount={standupAgendaEntries.length}
+            agendaApprovalsCount={decisionSummary.approvalsCount}
             agendaAttentionItemsCount={attentionItemsCount}
+            unassignedApprovals={unassignedStandupApprovals}
             totalCommodoreCount={standupEntries.length}
             focusedCommodoreId={store.standupFocusedCommodoreId}
             clearedIds={standupClearedIds}

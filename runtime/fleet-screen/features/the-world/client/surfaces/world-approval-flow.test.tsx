@@ -6,10 +6,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { PopupLayerProvider } from "@fleet-console/ui/popup-layer";
 import { bindScreenSlotsForTest, bindTestStorage, createFakeScreenSlots } from "../../../../core/client/src/runtime/fake-slots.js";
 import type { TheWorldClientDeps } from "../deps.js";
-import type { WorldActorSpec, WorldApprovalDecision, WorldQuestApprovalSummary, WorldQuestBoardData } from "../../shared/world-types.js";
+import type { WorldActorSpec, WorldApprovalDecision, WorldQuestApprovalSummary, WorldQuestBoardData, WorldSnapshot } from "../../shared/world-types.js";
+import { buildStandupEntries, hasStandupAgenda } from "../standup/standup-status-adapter.js";
 import { WorldApprovalCard } from "./world-approval-card.js";
 import { WorldApprovalDrawer } from "./world-approval-drawer.js";
 import { WorldQuestBoardModal } from "./world-quest-board.js";
+import { WorldStandupOverlay } from "./world-standup-overlay.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -369,6 +371,147 @@ describe("in-world permission approval flow", () => {
       container.querySelector<HTMLButtonElement>('[data-testid="world-quest-approval-allow-appr-tori"]')!.click();
     });
     expect(answerApproval).toHaveBeenCalledWith("appr-tori", "approve");
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("includes approval-only and mixed commodores in morning standup agenda and submits inline approvals", async () => {
+    const { render, mountNode: container } = setupMount();
+    const answerApproval = vi.fn<(id: string, decision: WorldApprovalDecision) => Promise<void>>().mockResolvedValue(undefined);
+    const onClose = vi.fn();
+    const baseDeps = makeDeps(answerApproval);
+    const deps = {
+      ...baseDeps,
+      commodore: {
+        language: () => "ko",
+        read: (commodoreId: string) => ({
+          view: null,
+          asks: commodoreId === "tori"
+            ? [{ id: "ask-1", reason: "검색 범위", questions: [{ text: "검색 범위?" }] }]
+            : [],
+        }),
+      },
+      renderCommodoreAsks: (commodoreId: string) => <div data-testid={`standup-ask-${commodoreId}`}>ask-{commodoreId}</div>,
+      openCreateCommodore: vi.fn(),
+    } as unknown as TheWorldClientDeps;
+
+    const actors: WorldActorSpec[] = [
+      { id: "commodore:tori", commodoreId: "tori", name: "토리", role: "commodore", baseId: 1, shape: "bang", tone: "amber", quaker: null, hat: null, state: "idle", activity: null, subtitle: "", zoneId: "z1", homeX: 0, homeZ: 0, needsAttention: true, summaryLines: [] },
+      { id: "commodore:bori", commodoreId: "bori", name: "보리", role: "commodore", baseId: 2, shape: "bang", tone: "teal", quaker: null, hat: null, state: "idle", activity: null, subtitle: "", zoneId: "z2", homeX: 1, homeZ: 1, needsAttention: false, summaryLines: [] },
+      { id: "commodore:dori", commodoreId: "dori", name: "도리", role: "commodore", baseId: 3, shape: "bang", tone: "indigo", quaker: null, hat: null, state: "idle", activity: null, subtitle: "", zoneId: "z3", homeX: 2, homeZ: 2, needsAttention: false, summaryLines: [] },
+      { id: "commodore:mongi", commodoreId: "mongi", name: "몽이", role: "commodore", baseId: 4, shape: "bang", tone: "cerulean", quaker: null, hat: null, state: "idle", activity: null, subtitle: "", zoneId: "z4", homeX: 3, homeZ: 3, needsAttention: false, summaryLines: [] },
+    ];
+
+    const approvals: WorldQuestApprovalSummary[] = [
+      {
+        id: "appr-tori",
+        type: "commodore.description",
+        createdAt: Date.now() - 3_000,
+        actorId: "commodore:kkoti",
+        commodoreId: "kkoti",
+        proposerId: "tori",
+        proposerName: "토리",
+        targetId: "kkoti",
+        targetName: "꽃이",
+        currentText: "기존 꽃이 설명",
+        proposedText: "새 꽃이 설명",
+      },
+      {
+        id: "appr-dori",
+        type: "commodore.description",
+        createdAt: Date.now() - 2_000,
+        actorId: "commodore:dori-pebble",
+        commodoreId: "dori-pebble",
+        proposerId: "dori",
+        proposerName: "도리",
+        targetId: "dori-pebble",
+        targetName: "돌이",
+        currentText: "기존 돌이 설명",
+        proposedText: "새 돌이 설명",
+      },
+      {
+        id: "appr-bori-cu",
+        type: "computer.use",
+        createdAt: Date.now() - 1_000,
+        expiresAt: Date.now() + 120_000,
+        actorId: "commander:obj-cu",
+        commodoreId: "bori",
+        objectiveId: "obj-cu",
+        subjectName: "화면 확인 점검",
+        tools: ["computer_state"],
+        requestedBy: ["지휘관 보리"],
+      },
+    ];
+
+    const snapshot = { actors, villages: [] } as unknown as WorldSnapshot;
+    const questBoardData: WorldQuestBoardData = {
+      asks: [
+        { id: "ask-1", askId: "ask-1", commodoreId: "tori", commodoreActorId: "commodore:tori", commodoreName: "토리", commodoreTone: "amber", reason: "검색 범위", firstQuestion: "검색 범위?", questionCount: 1, at: Date.now() - 2_000, objectiveId: "obj-1" },
+      ],
+      pendingApprovalsCount: approvals.length,
+      pendingApprovals: approvals,
+      reviewMissions: [],
+      activeMissions: [],
+      completedMissions: [],
+      totalUrgentCount: 4,
+    };
+
+    const entries = buildStandupEntries({ snapshot, deps, questBoardData, locale: "ko" });
+    const agendaEntries = entries.filter(hasStandupAgenda);
+    expect(agendaEntries.map((e) => [e.commodoreId, e.attentionCount, e.pendingApprovalsCount])).toEqual([
+      ["tori", 2, 1],
+      ["dori", 1, 1],
+      ["bori", 1, 1],
+    ]);
+
+    const renderStandup = (focusedCommodoreId: string) => {
+      render(
+        <WorldStandupOverlay
+          open
+          entries={agendaEntries}
+          filterMode="agenda"
+          agendaCount={agendaEntries.length}
+          agendaApprovalsCount={approvals.length}
+          agendaAttentionItemsCount={1}
+          totalCommodoreCount={entries.length}
+          focusedCommodoreId={focusedCommodoreId}
+          clearedIds={new Set()}
+          celebratedCommodoreId={null}
+          deps={deps}
+          locale="ko"
+          onChangeFilter={vi.fn()}
+          onSelectCommodore={vi.fn()}
+          onStepCommodore={vi.fn()}
+          onCheckOffCommodore={vi.fn()}
+          onOpenChat={vi.fn()}
+          onOpenObjective={vi.fn()}
+          onResetCleared={vi.fn()}
+          onClose={onClose}
+        />,
+      );
+    };
+
+    // Approval-only commodore (도리) renders inline diff and submits approve/reject
+    renderStandup("dori");
+    expect(container.querySelector('[data-standup-approval-items="3"]')).not.toBeNull();
+    expect(container.querySelector('[data-standup-commodore="dori"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="world-standup-approval-item-appr-dori"]')?.textContent).toContain("도리 → 돌이");
+    expect(container.querySelector('[data-testid="world-standup-approval-item-appr-dori"]')?.textContent).toContain("새 돌이 설명");
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="world-standup-approval-allow-appr-dori"]')!.click();
+    });
+    expect(answerApproval).toHaveBeenCalledWith("appr-dori", "approve");
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="world-standup-approval-deny-appr-dori"]')!.click();
+    });
+    expect(answerApproval).toHaveBeenCalledWith("appr-dori", "reject");
+
+    // computer.use approval inside standup renders tool summary and submits always/declined
+    renderStandup("bori");
+    expect(container.querySelector('[data-testid="world-standup-approval-item-appr-bori-cu"]')?.textContent).toContain("computer_state");
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="world-standup-approval-allow-appr-bori-cu"]')!.click();
+    });
+    expect(answerApproval).toHaveBeenCalledWith("appr-bori-cu", "always");
     expect(onClose).not.toHaveBeenCalled();
   });
 });

@@ -14,12 +14,60 @@ import {
 } from "../../shared/commodore-status-projection.js";
 import type {
   WorldActorSpec,
+  WorldQuestApprovalSummary,
   WorldQuestBoardData,
   WorldQuestMissionSummary,
   WorldSnapshot,
   WorldVillageSpec,
 } from "../../shared/world-types.js";
 import { getWorldT } from "../i18n/index.js";
+
+/** 권한 승인 요청을 담당 사령관 ID로 귀속시킨다(퀘스트 긴급 처리·전술 지도와 동일 기준). */
+export function resolveApprovalCommodoreId(approval: WorldQuestApprovalSummary): string | null {
+  return approval.proposerId ?? approval.commodoreId ?? approval.targetId ?? null;
+}
+
+function formatStandupApprovalSummary(
+  approval: WorldQuestApprovalSummary,
+  t: ReturnType<typeof getWorldT>,
+): string {
+  if (approval.type === "commodore.description") {
+    if (approval.proposerName && approval.targetName) {
+      return t("theWorld.approval.proposerToTarget", {
+        proposer: approval.proposerName,
+        target: approval.targetName,
+      });
+    }
+    return (
+      approval.targetName
+      ?? approval.proposerName
+      ?? approval.subjectName
+      ?? t("theWorld.approval.typeCommodoreDesc")
+    );
+  }
+  if (approval.type === "computer.use") {
+    return approval.subjectName?.trim() || t("theWorld.approval.typeComputerUse");
+  }
+  return approval.subjectName?.trim() || approval.type || t("theWorld.approval.typeGeneric");
+}
+
+/** 사령관 액터에 귀속되지 않는 기타 권한 승인 대기 항목을 추출한다. */
+export function collectUnassignedStandupApprovals(
+  snapshot: Pick<WorldSnapshot, "actors">,
+  questBoardData: Pick<WorldQuestBoardData, "pendingApprovals">,
+): readonly WorldQuestApprovalSummary[] {
+  if (questBoardData.pendingApprovals.length === 0) return [];
+  const commodoreIds = new Set<string>();
+  for (const actor of snapshot.actors) {
+    if (actor.role === "commodore" && typeof actor.commodoreId === "string" && actor.commodoreId.length > 0) {
+      commodoreIds.add(actor.commodoreId);
+    }
+  }
+  return questBoardData.pendingApprovals.filter((approval) => {
+    const ownerId = resolveApprovalCommodoreId(approval);
+    return !ownerId || !commodoreIds.has(ownerId);
+  });
+}
 
 /**
  * P2-1 광장 아침 점호(Morning Standup) 상태·집계 어댑터.
@@ -77,10 +125,11 @@ export function summarizeWorldDecisionCounts(
   };
 }
 
-/** 질문·목표 검토·오류 등 제독의 확인이 필요한 안건이 있는 사령관인지 판별한다(단순 작업 중 사령관은 제외). */
+/** 승인 대기·질문·목표 검토·오류 등 제독의 확인이 필요한 안건이 있는 사령관인지 판별한다(단순 작업 중 사령관은 제외). */
 export function hasStandupAgenda(entry: StandupCommodoreEntry): boolean {
   return (
-    entry.attentionCount > 0
+    entry.pendingApprovalsCount > 0
+    || entry.attentionCount > 0
     || entry.status === "decision"
     || entry.status === "error"
   );
@@ -117,8 +166,12 @@ export interface StandupCommodoreEntry {
   readonly doneCount: number;
   /** 현재 진행 중 목표 수 */
   readonly inProgressCount: number;
-  /** 확인 필요 건수 (열린 질문 + 검토/사람 턴 대기 목표) */
+  /** 점호 총 안건 수 (권한 승인 대기 + 열린 질문 + 검토/사람 턴 대기 목표) */
   readonly attentionCount: number;
+  /** 이 사령관에게 귀속된 권한 승인 대기 수 */
+  readonly pendingApprovalsCount: number;
+  /** 이 사령관에게 귀속된 권한 승인 대기 목록 */
+  readonly pendingApprovals: readonly WorldQuestApprovalSummary[];
   /** 인라인 응답 가능한 열린 사령관 질문 수 */
   readonly openAsksCount: number;
   /** 검토/확인이 필요한 목표 목록 */
@@ -175,10 +228,22 @@ export function buildStandupEntries(params: {
     (a) => a.role === "commodore" && typeof a.commodoreId === "string" && a.commodoreId.length > 0,
   );
 
-  // 퀘스트 보드의 검토/진행 목표를 사령관별로 색인한다.
+  // 퀘스트 보드의 승인 대기·검토·진행 목표를 사령관별로 색인한다.
+  const approvalsByCommodore = new Map<string, WorldQuestApprovalSummary[]>();
   const reviewObjectivesByCommodore = new Map<string, StandupReviewObjective[]>();
   const activeObjectivesByCommodore = new Map<string, WorldQuestMissionSummary[]>();
   const seenReviewObjKeys = new Set<string>();
+
+  for (const approval of questBoardData.pendingApprovals) {
+    const ownerId = resolveApprovalCommodoreId(approval);
+    if (!ownerId) continue;
+    let approvalList = approvalsByCommodore.get(ownerId);
+    if (!approvalList) {
+      approvalList = [];
+      approvalsByCommodore.set(ownerId, approvalList);
+    }
+    approvalList.push(approval);
+  }
 
   for (const mission of questBoardData.reviewMissions) {
     if (!mission.commodoreId || !mission.objectiveId) continue;
@@ -215,12 +280,14 @@ export function buildStandupEntries(params: {
     const snap = deps.commodore.read(commodoreId);
     const view = snap.view;
     const openAsksCount = snap.asks.length;
+    const pendingApprovals = approvalsByCommodore.get(commodoreId) ?? [];
+    const pendingApprovalsCount = pendingApprovals.length;
     const reviewObjectives = reviewObjectivesByCommodore.get(commodoreId) ?? [];
     const activeObjectives = activeObjectivesByCommodore.get(commodoreId) ?? [];
 
     const doneCount = village?.completedObjectiveCount ?? 0;
     const inProgressCount = village?.activeObjectiveCount ?? activeObjectives.length;
-    const attentionCount = openAsksCount + reviewObjectives.length;
+    const attentionCount = pendingApprovalsCount + openAsksCount + reviewObjectives.length;
 
     const resolved = view?.run
       ? resolveCommodoreStatus({
@@ -237,18 +304,27 @@ export function buildStandupEntries(params: {
       });
 
     const statusInfo = formatStandupStatusPresentation(resolved, locale);
+    const hasApprovalOnly =
+      pendingApprovalsCount > 0 && openAsksCount === 0 && reviewObjectives.length === 0;
+    const statusLabel = hasApprovalOnly
+      ? t("theWorld.standup.statusApprovalPending")
+      : statusInfo.label;
 
     const rawModel = view?.run.session?.model ?? view?.state.model ?? view?.defaults.model ?? null;
     const rawEffort = view?.run.session?.effort ?? view?.state.effort ?? view?.defaults.effort ?? null;
     const formattedModel = formatCommodoreModelLabel(rawModel, rawEffort);
 
+    const firstApproval = pendingApprovals[0];
+    const firstApprovalSummary = firstApproval ? formatStandupApprovalSummary(firstApproval, t).trim() : "";
     const firstAsk = snap.asks[0];
     const firstAskPrompt = (firstAsk?.questions[0]?.text ?? firstAsk?.reason ?? "").trim();
     const firstReviewTitle = reviewObjectives[0]?.title?.trim();
     const firstActiveTitle = activeObjectives[0]?.title?.trim();
 
     let summaryLine: string;
-    if (firstAskPrompt) {
+    if (firstApprovalSummary) {
+      summaryLine = firstApprovalSummary;
+    } else if (firstAskPrompt) {
       summaryLine = firstAskPrompt;
     } else if (firstReviewTitle) {
       summaryLine = firstReviewTitle;
@@ -267,7 +343,7 @@ export function buildStandupEntries(params: {
       name: actor.name,
       tone: actor.tone,
       status: statusInfo.status,
-      statusLabel: statusInfo.label,
+      statusLabel,
       statusTone: statusInfo.tone,
       stepLabel: statusInfo.stepLabel,
       modelDisplayLabel: formattedModel?.displayLabel ?? null,
@@ -275,6 +351,8 @@ export function buildStandupEntries(params: {
       doneCount,
       inProgressCount,
       attentionCount,
+      pendingApprovalsCount,
+      pendingApprovals,
       openAsksCount,
       reviewObjectives,
       summaryLine,
@@ -286,6 +364,9 @@ export function buildStandupEntries(params: {
     const prioDiff = COMMODORE_STATUS_PRIORITY[b.status] - COMMODORE_STATUS_PRIORITY[a.status];
     if (prioDiff !== 0) return prioDiff;
     if (b.attentionCount !== a.attentionCount) return b.attentionCount - a.attentionCount;
+    if (b.pendingApprovalsCount !== a.pendingApprovalsCount) {
+      return b.pendingApprovalsCount - a.pendingApprovalsCount;
+    }
     if (b.inProgressCount !== a.inProgressCount) return b.inProgressCount - a.inProgressCount;
     return a.name.localeCompare(b.name);
   });

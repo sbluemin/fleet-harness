@@ -16,6 +16,7 @@ import type {
 import type { TheWorldClientDeps } from "../deps.js";
 import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
 import { getWorldT } from "../i18n/index.js";
+import { resolveApprovalCommodoreId } from "../standup/standup-status-adapter.js";
 import { exitTheWorld } from "../world-store.js";
 import { useApprovalClock, WorldApprovalItem } from "./world-approval-card.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
@@ -24,10 +25,6 @@ import { WorldTrophyHall } from "./world-trophy-hall.js";
 
 type QuestBoardTab = WorldQuestBoardTab;
 type UrgentFilterType = "all" | "approvals" | "asks" | "reviews";
-
-function resolveApprovalCommodoreId(approval: WorldQuestApprovalSummary): string | null {
-  return approval.proposerId ?? approval.commodoreId ?? approval.targetId ?? null;
-}
 
 function resolveApprovalCommodoreName(
   approval: WorldQuestApprovalSummary,
@@ -108,6 +105,10 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
   const cmdBoardCounts = readCmdCounts();
   const fallbackStandupCount = useMemo(() => {
     const commodoreIds = new Set<string>();
+    for (const approval of data.pendingApprovals) {
+      const ownerId = resolveApprovalCommodoreId(approval);
+      if (ownerId) commodoreIds.add(ownerId);
+    }
     for (const ask of data.asks) {
       if (ask.commodoreId) commodoreIds.add(ask.commodoreId);
     }
@@ -115,7 +116,7 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
       if (mission.commodoreId) commodoreIds.add(mission.commodoreId);
     }
     return commodoreIds.size;
-  }, [data.asks, data.reviewMissions]);
+  }, [data.asks, data.pendingApprovals, data.reviewMissions]);
   const effectiveStandupCount = standupAgendaCount !== undefined
     ? Math.max(0, standupAgendaCount)
     : fallbackStandupCount;
