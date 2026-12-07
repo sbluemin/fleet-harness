@@ -13,14 +13,9 @@ import { composerAttachmentNoticeText, composerT } from "../../composer-primitiv
 import { composerDeckKeyDown } from "../../composer-primitives/deck.js";
 import { useComposerAttachmentInput } from "../../composer-primitives/attachment-input.js";
 
-import { CaptionHistoryFoldGlyph, CaptionReadingWidthGlyph } from "../../../../workspace/client/components/caption-actions.js";
-
 import { ENABLED_MENU_ITEM_SELECTOR } from "../../../../../core/client/src/chrome/components/use-menu-button-keyboard.js";
 import { getT } from "../i18n/index.js";
 import { MobileGlyph, useMobileSurface } from "../mobile-surface.js";
-import type { TerminalMessageKey } from "../i18n/index.js";
-import { CHAT_READING_WIDTHS, nextChatReadingWidth, setChatHistoryAutoFold, setChatReadingWidth, useChatHistoryAutoFold, useChatReadingWidth } from "../chat-preferences.js";
-import type { ChatReadingWidth } from "../chat-preferences.js";
 import type { AgentChatCatalog, AgentChatQueueEntry } from "./chat-events.js";
 import { ChatComposerDeck, renderComposerSpans } from "./composer-deck-view.js";
 import { applyDeckPick, buildDeckSections, flattenDeckRows, readConsoleCommand, readDeckToken, readResolvedTokenRanges } from "./composer-deck.js";
@@ -34,90 +29,6 @@ import { getComposerDraft } from "../../objective-view-state.js";
 import { claimComposerKeyboardFocus } from "./composer-keyboard-focus.js";
 import { drainComposerInbox, subscribeComposerInbox } from "./composer-inbox.js";
 import { OriginMark, originExcerpt } from "./origin-mark.js";
-
-// 폭 글리프의 말풍선과 설정 Select가 같은 이름을 쓴다 — 한 선호의 두 표면이 다른 어휘를 갖지 않게 한다.
-// 구성원 바닥 줄의 폭 글리프가 같은 말을 쓰므로 chat-view와 공유한다.
-export const READING_WIDTH_LABEL_KEY = {
-  reading: "terminal.chat.readingWidth.reading",
-  wide: "terminal.chat.readingWidth.wide",
-  full: "terminal.chat.readingWidth.full",
-} as const satisfies Record<ChatReadingWidth, TerminalMessageKey>;
-
-/* reading-measure ÷ 넓게 measure. chat.css의 프리셋 두 값과 한 벌이고, 프로브 하나
-   (reading-measure)로 두 폭을 모두 얻으려고 둔다 — 프리셋을 바꾸면 이 비율도 함께 바꾼다.
-   ch가 아니라 UI 글자 크기에 자릿수를 곱한 값이라 굵기·서체·테마가 폭을 흔들지 않는다. */
-const WIDE_OVER_READING = 1.4;
-
-/**
- * 이전 대화 자동 접기 글리프 — 대화 머리 pill 과 pill 없는 구성원 바닥 줄이 같은 문을 쓴다.
- * 값은 콘솔 단위 설정이라 누르는 즉시 열린 모든 채팅 패널이 따른다(끄면 펼치고, 켜면 접는다).
- */
-export function HistoryFoldButton({ language, caption = false }: { readonly language: "en" | "ko"; readonly caption?: boolean }) {
-  const t = getT(language);
-  const autoFold = useChatHistoryAutoFold();
-  const label = t(autoFold ? "terminal.chat.historyAutoFoldOn" : "terminal.chat.historyAutoFoldOff");
-  return (
-    <button
-      type="button"
-      className={caption ? "fleet-caption-action" : "agent-chat-composer-fold"}
-      onClick={() => setChatHistoryAutoFold(!autoFold)}
-      aria-pressed={autoFold}
-      aria-label={label}
-      title={label}
-    >
-      <CaptionHistoryFoldGlyph autoFold={autoFold} />
-    </button>
-  );
-}
-
-/**
- * 지금 이 판면에서 **서로 다른 폭으로 그려지는** 프리셋만 추린다.
- *
- * 프리셋은 상한이지 고정폭이 아니라, 판면이 좁으면 reading·넓게·전체가 같은 폭으로 접힌다.
- * 그대로 세 단을 돌리면 눌러도 화면이 그대로인 단계가 생기므로, 접히는 단계는 순환에서 뺀다.
- * 재는 자리는 컴포저의 content box다 — 로그 컬럼과 가용 폭이 같아, 여기서 접히면 두 면이
- * 모두 접힌 것이다.
- *
- * 구성원 바닥 줄(MemberChatFooter)이 같은 순환을 쓰므로 공유한다 — 재는 자리는 그때 바닥 줄의
- * content box가 된다.
- */
-export function useDistinctChatWidths(hostRef: React.RefObject<HTMLDivElement | null>): readonly ChatReadingWidth[] {
-  const [choices, setChoices] = React.useState<readonly ChatReadingWidth[]>(CHAT_READING_WIDTHS);
-  React.useEffect(() => {
-    const host = hostRef.current;
-    if (host === null || typeof ResizeObserver === "undefined") return;
-    // reading-measure를 px로 돌려주는 자. 흐름에서 빠져 있어 컴포저 레이아웃에 영향을 주지 않고,
-    // 타이포그래피 설정이 바뀌면 스스로 폭이 변해 아래 관찰자가 다시 잰다.
-    const probe = document.createElement("span");
-    probe.setAttribute("aria-hidden", "true");
-    probe.style.cssText = "position:absolute;visibility:hidden;height:0;width:var(--agent-chat-reading-measure);pointer-events:none";
-    host.appendChild(probe);
-    const read = () => {
-      const style = window.getComputedStyle(host);
-      // 레이아웃 px로만 잰다. 캔버스는 패널에 scale 변환을 걸어 두므로 getBoundingClientRect는 줌이
-      // 곱해진 값을 돌려주고, clientWidth/offsetWidth는 곱해지지 않은 값을 돌려준다. 둘을 섞으면
-      // 줌이 1이 아닌 순간 프리셋 비교가 통째로 틀어진다 — 컨테이너 질의가 보는 단위도 이쪽이다.
-      const available = host.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-      const reading = probe.offsetWidth;
-      if (!(available > 0) || !(reading > 0)) return;
-      const drawn = [Math.min(reading, available), Math.min(reading * WIDE_OVER_READING, available), available];
-      // 값이 커지는 순서라 바로 뒤 단계와만 비교하면 된다. 같은 폭이 겹치면 **나중 단**을 남긴다:
-      // 넓게가 판면에 잘려 전체와 같아졌다면 사용자가 얻은 것은 「전체」이고, 그 이름으로 저장해야
-      // 패널을 더 넓혔을 때 판면을 계속 채운다(「넓게」로 저장하면 그때 넓게 폭으로 되돌아간다).
-      const next = CHAT_READING_WIDTHS.filter((_, index) => index === CHAT_READING_WIDTHS.length - 1 || Math.round(drawn[index] ?? 0) !== Math.round(drawn[index + 1] ?? 0));
-      setChoices((current) => (current.length === next.length && current.every((value, index) => value === next[index]) ? current : next));
-    };
-    const observer = new ResizeObserver(read);
-    observer.observe(host);
-    observer.observe(probe);
-    read();
-    return () => {
-      observer.disconnect();
-      probe.remove();
-    };
-  }, [hostRef]);
-  return choices;
-}
 
 /**
  * 채팅 패널에 귀속된 축약 컴포저 — execution composer primitives 블록의 두 번째 조립(첫 번째는 새 세션).
@@ -220,14 +131,8 @@ export function AgentChatComposer({
   );
   const cli = useCliStatusProbe(`${cliScopeKey}:${readObjectiveLaunch(context.objectiveRecord).model ?? ""}`, !disabled, cliFailure, readCliStatus);
   const cliBlocked = !disabled && cliGateBlocks(cli.status);
-  /* 채팅 폭 — 대화 컬럼과 입력창이 함께 따르는 하나의 값이고, 이 글리프가 그 유일한 문이다
-     (설정에도 같은 값을 고르는 Select가 선다). 글리프가 현재 값을 그리고, 누르면 다음 단으로
-     간다 — 이 폭에서 같은 폭이 되는 단은 건너뛴다. */
-  const readingWidth = useChatReadingWidth();
   const composerRef = React.useRef<HTMLDivElement | null>(null);
   useConversationDockHeight(composerRef);
-  const widthChoices = useDistinctChatWidths(composerRef);
-  const widthCollapsed = widthChoices.length < 2;
   const inputRef = React.useRef<HTMLTextAreaElement | null>(null);
   const draftState = getComposerDraft(context.objectiveId, activeServer ?? undefined);
   const { text: draft, attachments, attachmentNotice, quotes, sending, sentEpoch, failed } = React.useSyncExternalStore(draftState.subscribe, draftState.read, draftState.read);
@@ -593,40 +498,13 @@ export function AgentChatComposer({
         ) : null
       ) : (
       <>
-      {/* 표시줄 — 상자 밖 한 줄. 좌표(읽기 전용 표식)와 채팅 폭 글리프가 여기 선다; 오류 알림은
+      {/* 표시줄 — 상자 밖 한 줄. 좌표(읽기 전용 표식)와 백그라운드 작업 선반이 선다; 오류 알림은
           좌표 자리를 잠시 빌린다. */}
-      {/* 표시줄은 세 칸이다: 좌표(또는 알림) · 선반 · 폭 글리프. 양 끝은 자기 크기만큼만 쓰고
-          가운데가 남는 폭을 전부 가져간다 — 그래서 선반의 제목은 이 줄에서 가장 먼저 줄어드는
-          글자이고, 좌표와 글리프의 과녁은 폭이 어떻든 움직이지 않는다. */}
       <div className="agent-chat-composer-meta">
         {notice !== null ? (
           <span className="agent-chat-composer-error" role="alert">{notice}</span>
         ) : coordinate}
         {ledgeNode ?? <span className="agent-chat-composer-gap" aria-hidden="true" />}
-        {/* 자동 접기는 머리 pill 이 맡고, 입력창에는 읽기·쓰기 폭만 남긴다. */}
-        <span className="agent-chat-composer-glyphs">
-          {/* 채팅 폭 글리프 — 읽는 폭과 쓰는 폭을 함께 지는 하나의 문이다. 캡션에 있던 같은 순환을
-              이 자리로 내렸다: 폭이 바뀌는 판면 바로 옆이라 결과가 같은 시야에 들어오고, 캡션이
-              물러나는 좁은 패널에서도 남는 쪽이 여기다. 이 폭에서 세 단이 전부 같은 폭이면
-              문을 지우는 대신 물러나 세운다 — 왜 아무 일도 없는지를 말풍선이 말한다. */}
-          <button
-            type="button"
-            className="agent-chat-composer-width"
-            onClick={() => {
-              if (widthCollapsed) return;
-              setChatReadingWidth(nextChatReadingWidth(readingWidth, widthChoices));
-            }}
-            aria-disabled={widthCollapsed || undefined}
-            aria-label={widthCollapsed
-              ? t("terminal.chat.widthSame")
-              : t("terminal.chat.widthCycleAria", { current: t(READING_WIDTH_LABEL_KEY[readingWidth]) })}
-            title={widthCollapsed
-              ? t("terminal.chat.widthSame")
-              : t("terminal.chat.widthCycleAria", { current: t(READING_WIDTH_LABEL_KEY[readingWidth]) })}
-          >
-            <CaptionReadingWidthGlyph preset={readingWidth} />
-          </button>
-        </span>
       </div>
       </>
       )}

@@ -211,7 +211,7 @@ export interface AgentDecisionCardProps {
 /**
  * A participant's ledger — the read-only frame an Objective conversation opens for its commander: a band with the speaker's mark,
  * "<name>'s ledger · read only" and a way back to the conversation, the turn record as the scrolling log with the Objective log's
- * gutters and column (the reading-width preference applies), and the session's read-only model line at the foot. Entries use the
+ * gutters and full-width column, and the session's read-only model line at the foot. Entries use the
  * transcript vocabulary. The plugin decides when the ledger stands in for its conversation.
  */
 export interface AgentLedgerProps {

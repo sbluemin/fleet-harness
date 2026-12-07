@@ -56,11 +56,6 @@ function subscribeGroupConversation(listener: () => void): () => void {
   return () => { disposeClusters(); disposeConsole(); };
 }
 
-export function useHasGroupConversation(objectiveId: string): boolean {
-  const read = () => hasGroupConversation(objectiveId);
-  return useSyncExternalStore(subscribeGroupConversation, read, read);
-}
-
 export type GroupConversationStatus = "group" | "single" | "unknown";
 
 /**

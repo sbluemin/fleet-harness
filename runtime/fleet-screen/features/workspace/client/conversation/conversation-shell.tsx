@@ -51,7 +51,6 @@ import {
   usePendingServerJump,
   type PendingServerJump,
 } from "../../../../core/client/src/runtime/server-navigation.js";
-import { setChatReadingWidthDefault } from "../../../execution/client/agent/chat-preferences.js";
 import { ObjectiveCaptionContributions } from "../objective-contributions.js";
 import { useClusterIndex, useObjectiveClusters } from "../objective-clusters.js";
 import { commanderOwnerOf } from "../commander-tab/commander-rows.js";
@@ -98,8 +97,6 @@ export const CONVERSATION_RESERVED_ARENA_WIDTH = CONVERSATION_MIN_WIDTH;
 /** 셸이 서 있는 동안 오른쪽 패널 앞 묶음(Theater Inbox 탭)을 레일 목록에 싣는다. 그리는 것은 없다. */
 export function ConversationShellHost(): null {
   useEffect(() => mountConversationObjectiveTabsHost(), []);
-  // 이 화면의 채팅은 가운데 칸 폭에 맞춘다(Fit) — 사람이 「채팅 폭」을 직접 골랐으면 그 값이 그대로 선다. 셸이 걷히면 기본 읽기 폭으로 돌아간다.
-  useEffect(() => setChatReadingWidthDefault("full"), []);
   return null;
 }
 
@@ -1508,11 +1505,6 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
     companionPanelIds: CONVERSATION_COMPANION_PANEL_IDS,
     bodyLive: true as const,
   };
-  const viewSwitch = descriptor?.captionViewSwitch === undefined ? null : (
-    <FeatureErrorBoundary fallback={<></>}>
-      <PluginObjectiveRenderer {...captionRender} render={descriptor.captionViewSwitch} />
-    </FeatureErrorBoundary>
-  );
   // 머리 줄 앞쪽(lead)은 플러그인이 넘긴 동작 자리다 — 아직 플릿 브라우저 문을 넘기는 플러그인은 없다(사이드바 버튼이 그 문이다).
   const toolsLead = descriptor?.captionToolsLead === undefined ? null : (
     <FeatureErrorBoundary fallback={<></>}>
@@ -1552,7 +1544,7 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
   return (
     <div className="conversation-column">
       <div className="conversation-pill-row" ref={pillRowRef}>
-        <ConversationPill takeover={pill.takeover} onPress={handlePillPress} label={t("conversation.pill.profileAria", { title: objectiveRecord.title })} controls={viewSwitch}
+        <ConversationPill takeover={pill.takeover} onPress={handlePillPress} label={t("conversation.pill.profileAria", { title: objectiveRecord.title })}
           lead={chipCommodoreId === null ? undefined : <ObjectiveChipCommodore commodoreId={chipCommodoreId} onPress={() => { openCommodoreConversation(chipCommodoreId); }} />}>
             <ObjectiveAvatar objectiveRecord={objectiveRecord} state={objectiveMongleState} size={20} label={objectiveRecord.title} decorative className="conversation-pill-mark" />
             <span className="conversation-pill-title">{objectiveRecord.title}</span>

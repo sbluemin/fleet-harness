@@ -214,7 +214,6 @@ export interface ConsoleSettingsData {
    */
   readonly unifiedSidebar?: UnifiedSidebarLayout;
   readonly browser?: ConsoleBrowserSettings;
-  readonly execution?: Record<string, unknown>;
   /**
    * Agent 실행 옵션. 형태와 정규화는 foundation의 공용 실행 정책이 소유하고, 이 파일은
    * 자리만 제공한다 — 같은 설정 화면이 고르는 값이 두 축으로 갈리지 않도록 여기 함께 산다.
@@ -288,7 +287,6 @@ export function sanitizeConsoleSettingsData(value: unknown): ConsoleSettingsData
   if (value.version !== SETTINGS_VERSION) return emptyConsoleSettingsData();
   const general = readConsoleGeneralSettings(value.general);
   const previous = isRecord(value.plugins) ? value.plugins : {};
-  const execution = sanitizeExecutionSettings(value.execution);
   const quota = isRecord(value.quota) ? value.quota : isRecord(previous.quota) ? previous.quota : undefined;
   const agent = sanitizeAgentOptionsData(value.agent).data;
   const browser = sanitizeConsoleBrowserSettings(value.browser);
@@ -297,7 +295,6 @@ export function sanitizeConsoleSettingsData(value: unknown): ConsoleSettingsData
     version: SETTINGS_VERSION,
     general: general ?? {},
     ...(quota ? { quota } : {}),
-    ...(execution ? { execution } : {}),
     ...(Object.keys(agent).length > 0 ? { agent } : {}),
     ...(browser ? { browser } : {}),
     ...(commodoreOrder.length ? { commodoreOrder } : {}),
@@ -870,33 +867,30 @@ function isSeenFeatureToursInput(value: unknown): value is readonly string[] {
     && value.every((item) => typeof item === "string" && item.length <= 64);
 }
 
-interface ExecutionSettingsRouteDeps {
+interface SettingsDocumentRouteDeps {
   readonly consoleSettingsStore: DurableJsonStore<ConsoleSettingsData>;
   readonly isAuthorized: (req: http.IncomingMessage) => boolean;
   readonly readJsonBody: <T>(req: http.IncomingMessage) => Promise<T | null>;
   readonly writeJson: (res: http.ServerResponse, status: number, body: unknown) => void;
 }
 
-interface ExecutionSettingsRouteContext {
+interface SettingsDocumentRouteContext {
   readonly req: http.IncomingMessage;
   readonly res: http.ServerResponse;
   readonly pathname: string;
 }
 
-const MAX_EXECUTION_SETTINGS_BYTES = 32 * 1024;
+const MAX_SETTINGS_DOCUMENT_BYTES = 32 * 1024;
 
 export const SETTINGS_DOCUMENT_API_CATALOG: readonly ApiCatalogEntry[] = [
-  ...["execution", "quota"].flatMap((name): ApiCatalogEntry[] => [
-    { method: "GET", path: `/api/v1/settings/${name}`, summary: "Read feature settings.", category: "Settings", gate: "loopback", transport: "http" },
-    { method: "PUT", path: `/api/v1/settings/${name}`, summary: "Save feature settings.", category: "Settings", gate: "origin-write", transport: "http" },
-  ]),
+  { method: "GET", path: "/api/v1/settings/quota", summary: "Read feature settings.", category: "Settings", gate: "loopback", transport: "http" },
+  { method: "PUT", path: "/api/v1/settings/quota", summary: "Save feature settings.", category: "Settings", gate: "origin-write", transport: "http" },
 ];
 
-export function createSettingsDocumentRouter(deps: ExecutionSettingsRouteDeps): (context: ExecutionSettingsRouteContext) => Promise<boolean> {
-  return async function handleExecutionSettingsRoute(context: ExecutionSettingsRouteContext): Promise<boolean> {
+export function createSettingsDocumentRouter(deps: SettingsDocumentRouteDeps): (context: SettingsDocumentRouteContext) => Promise<boolean> {
+  return async function handleSettingsDocumentRoute(context: SettingsDocumentRouteContext): Promise<boolean> {
     const { req, res, pathname } = context;
-    const key = pathname === "/api/v1/settings/execution" ? "execution"
-      : pathname === "/api/v1/settings/quota" ? "quota" : null;
+    const key = pathname === "/api/v1/settings/quota" ? "quota" : null;
     if (key === null) return false;
     if (req.method === "GET") {
       const data = deps.consoleSettingsStore.load();
@@ -909,7 +903,7 @@ export function createSettingsDocumentRouter(deps: ExecutionSettingsRouteDeps): 
         deps.writeJson(res, 401, { error: "unauthorized" });
         return true;
       }
-      if (!isExecutionSettingsJsonRequest(req)) {
+      if (!isSettingsDocumentJsonRequest(req)) {
         deps.writeJson(res, 415, { error: "unsupported_media_type" });
         return true;
       }
@@ -918,26 +912,15 @@ export function createSettingsDocumentRouter(deps: ExecutionSettingsRouteDeps): 
         deps.writeJson(res, 400, { error: "invalid_json" });
         return true;
       }
-      if (Buffer.byteLength(JSON.stringify(body), "utf8") > MAX_EXECUTION_SETTINGS_BYTES) {
+      if (Buffer.byteLength(JSON.stringify(body), "utf8") > MAX_SETTINGS_DOCUMENT_BYTES) {
         deps.writeJson(res, 413, { error: "payload_too_large" });
         return true;
       }
-      const updated = deps.consoleSettingsStore.update((current) => {
-        if (key === "execution") {
-          const nextExecution = sanitizeExecutionSettings(body);
-          const { execution: _previous, ...rest } = current;
-          return {
-            ...rest,
-            version: 1,
-            ...(nextExecution ? { execution: nextExecution } : {}),
-          };
-        }
-        return {
-          ...current,
-          version: 1,
-          [key]: body,
-        };
-      });
+      const updated = deps.consoleSettingsStore.update((current) => ({
+        ...current,
+        version: 1,
+        [key]: body,
+      }));
       deps.writeJson(res, 200, { value: updated[key] ?? null });
       return true;
     }
@@ -947,7 +930,7 @@ export function createSettingsDocumentRouter(deps: ExecutionSettingsRouteDeps): 
 }
 
 
-function isExecutionSettingsJsonRequest(req: http.IncomingMessage): boolean {
+function isSettingsDocumentJsonRequest(req: http.IncomingMessage): boolean {
   const contentType = req.headers["content-type"];
   return typeof contentType === "string" && contentType.toLowerCase().split(";")[0]?.trim() === "application/json";
 }
@@ -955,17 +938,4 @@ function isExecutionSettingsJsonRequest(req: http.IncomingMessage): boolean {
 /** Console만 영속 값을 읽는다. Desktop에는 공개 프로토콜의 해석된 스택만 전달한다. */
 export function resolveConsoleFonts(data: ConsoleSettingsData): ConsoleFontSettings {
   return data.general?.fonts ?? migrateFontSettings(data.general?.uiFont);
-}
-
-/** 실행 설정 문서에서 채팅 선호 두 키(`chatReadingWidth`, `chatHistoryAutoFold`)만 보존한다. */
-function sanitizeExecutionSettings(value: unknown): Record<string, unknown> | undefined {
-  if (!isRecord(value)) return undefined;
-  const result: Record<string, unknown> = {};
-  if (value.chatReadingWidth === "reading" || value.chatReadingWidth === "wide" || value.chatReadingWidth === "full") {
-    result.chatReadingWidth = value.chatReadingWidth;
-  }
-  if (typeof value.chatHistoryAutoFold === "boolean") {
-    result.chatHistoryAutoFold = value.chatHistoryAutoFold;
-  }
-  return Object.keys(result).length > 0 ? result : undefined;
 }

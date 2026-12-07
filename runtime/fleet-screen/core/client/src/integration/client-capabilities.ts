@@ -9,7 +9,6 @@ import type { ClientExpandedSurfacesCapability } from "../../../../features/work
 import type { ClientComposerCapability } from "../../../../features/execution/shared/composer-ports.js";
 import type { ClientObjectiveStatusDetailCapability } from "../../../../features/execution/shared/client-contract.js";
 import type { ClientObjectiveRuntimeCapability } from "../../../../features/execution/shared/client-contract.js";
-import type { ClientSettingsCapability } from "../../../../features/settings/shared/client-ports.js";
 import type { ClientPreferencesCapability } from "../../../../features/settings/shared/client-ports.js";
 import type { ClientObjectiveRecordsCapability } from "../../../../features/execution/shared/client-contract.js";
 import type { ClientNotificationsCapability } from "../../../../features/execution/shared/notification-ports.js";
@@ -27,7 +26,6 @@ export interface ConsoleClientCapabilities {
   readonly notifications: ClientNotificationsCapability;
   readonly objectiveRecords: ClientObjectiveRecordsCapability;
   readonly preferences: ClientPreferencesCapability;
-  readonly settings: ClientSettingsCapability;
   readonly runtime: ClientObjectiveRuntimeCapability;
   readonly statusDetail: ClientObjectiveStatusDetailCapability;
   readonly composer: ClientComposerCapability;

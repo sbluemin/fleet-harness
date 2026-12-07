@@ -11,8 +11,6 @@ import { BrowserActivityLines } from "../../../../browser/client/browser-activit
 import { getT } from "../i18n/index.js";
 import { useViewMode } from "../../../../../core/client/src/integration/view-mode-store.js";
 import { MobileGlyph, useMobileSurface } from "../mobile-surface.js";
-import { getChatPrefsSnapshot, useChatHistoryAutoFold, useChatReadingWidth, nextChatReadingWidth, setChatReadingWidth } from "../chat-preferences.js";
-import { CaptionReadingWidthGlyph } from "../../../../workspace/client/components/caption-actions.js";
 import { messageAgentSession, readAgentChatJobDetail, stopAgentChatJob } from "../api.js";
 import { getComposerDraft } from "../../objective-view-state.js";
 import { StreamedMarkdown } from "../streamed-markdown.js";
@@ -54,7 +52,7 @@ import {
 import type { ClientModelsCapability } from "../../../../ai-gateway/shared/model-ports.js";
 import { readAgentChatSessionCoordinates, type AgentChatSessionCoordinates } from "./session-coordinates.js";
 import { CoordinateFace, SessionCoordinateMenu, type CoordinateMenuOpenRequest, type CoordinateMenuStage } from "./coordinate-menu.js";
-import { AgentChatComposer, HistoryFoldButton, READING_WIDTH_LABEL_KEY, useDistinctChatWidths, type AgentChatQueueCancelOutcome } from "./composer.js";
+import { AgentChatComposer, type AgentChatQueueCancelOutcome } from "./composer.js";
 import { CliFailureCard } from "../../../../commodore/client/commodore-cli-status.js";
 import { getT as getCommodoreT } from "../../../../commodore/client/i18n/index.js";
 import { useCommanderLedgerFramed } from "./group/commander-ledger.js";
@@ -117,9 +115,6 @@ export function AgentChatView({
   const shownTurnsRef = React.useRef(state.turns);
   if (!state.snapshotting) shownTurnsRef.current = state.turns;
   const turns = shownTurnsRef.current;
-  // 채팅 폭 선호 — 콘솔 단위 사용자 선호(플러그인 설정 서버 영속)라 모든 채팅 패널이 함께 따른다.
-  // 대화 컬럼과 입력창이 이 값 하나를 함께 따른다.
-  const readingWidth = useChatReadingWidth();
   // 구성원 모드 — 채팅으로 열린 Objectives 구성원(parentObjectiveId)이거나, 그룹 대화의 「구성원」 탭에서 고른 지휘관 원장이다
   // (지휘관 본문이 읽기 전용 틀 안에 서 있는 동안만).
   const isMember = typeof context.objectiveRecord.parentObjectiveId === "string" && context.objectiveRecord.parentObjectiveId.length > 0;
@@ -179,13 +174,12 @@ export function AgentChatView({
   React.useEffect(() => setOpenedToolIds(new Set()), [context.objectiveId]);
   // 로그는 마지막 문답만 보여 준다. 앞선 턴은 상단 밴드 뒤에 접혀 있고, 누르거나 맨 위에서
   // 위로 한 번 더 굴리면 펼쳐진다. 새 턴이 서면(팔로우 중일 때) 다시 접힌다.
-  //
-  // 자동 접기 설정(콘솔 단위)을 끄면 앞선 턴을 처음부터 펼친 채 두고, 새 턴과 패널 재활성에서도
-  // 접지 않는다. 밴드를 손으로 펼치고 접는 것은 이 패널의 지역 상태라 다른 패널에 번지지 않는다.
-  const autoFold = useChatHistoryAutoFold() && !wholeThread;
+  // 모바일 대화(wholeThread)는 스레드 전체를 처음부터 편다. 밴드를 손으로 펼치고 접는 것은
+  // 이 패널의 지역 상태라 다른 패널에 번지지 않는다.
+  const autoFold = !wholeThread;
   const autoFoldRef = React.useRef(autoFold);
   autoFoldRef.current = autoFold;
-  const [historyOpen, setHistoryOpen] = React.useState(() => wholeThread || !getChatPrefsSnapshot().chatHistoryAutoFold);
+  const [historyOpen, setHistoryOpen] = React.useState(() => wholeThread);
   const [openJobId, setOpenJobId] = React.useState<string | null>(null);
   /** 시트가 대화를 얼마나 덮는가. 이 패널이 사는 동안만 기억한다 — 영속 선호가 아니다. */
   const [workTall, setWorkTall] = React.useState(false);
@@ -463,9 +457,7 @@ export function AgentChatView({
     setHistoryOpen(true);
   }, [markHistoryAnchor]);
   useHistoryReveal({ ref: logRef, armed: !historyOpen && state.turns.length > 1, onReveal: revealHistory });
-  // 설정을 바꾸는 순간 열린 모든 패널이 따른다 — 끄면 펼치고, 켜면 접는다. 손으로 펼치는 것과
-  // 같은 앵커(바닥까지의 거리)를 남겨 읽던 자리를 지킨다. 이미 그 상태인 패널은 앵커를 남기지
-  // 않는다 — 남은 앵커가 다음 새 턴의 접힘 경로를 덮지 않게.
+  // 모바일 전체 스레드 전환 시(예: 표면 전환) 역사를 펼친다.
   const appliedAutoFoldRef = React.useRef(autoFold);
   React.useLayoutEffect(() => {
     if (appliedAutoFoldRef.current === autoFold) return;
@@ -737,7 +729,6 @@ export function AgentChatView({
     <section
       ref={panelRef}
       className={`agent-chat${conversationStyle ? " is-conversation" : ""}`}
-      data-reading-width={readingWidth}
       /* CLI 행은 코드 축이다. 터미널을 따로 고른 경우에도 채팅은 코드 축을 유지한다. */
       /* 구성원 모드에서만 초점을 받을 수 있다 — tabIndex=-1이라 패널 안을 누르면 브라우저가
          초점을 준다. Tab 순서에는 들지 않는다. 일반 모드에는 속성을 두지 않는다. */
@@ -1041,9 +1032,8 @@ function MemberChatFooter({
   readonly onStop: () => Promise<boolean>;
 }) {
   const t = getT(language);
-  const footRef = React.useRef<HTMLDivElement | null>(null);
   return (
-    <div className="agent-chat-member-foot" ref={footRef}>
+    <div className="agent-chat-member-foot">
       <div className="agent-chat-composer-meta">
         {coordinate}
         {ledge !== undefined ? ledge(false) : <span className="agent-chat-composer-gap" aria-hidden="true" />}
@@ -1063,48 +1053,9 @@ function MemberChatFooter({
               <span className="agent-chat-composer-stop-mark" aria-hidden="true" />
             </button>
           ) : null}
-          <HistoryFoldButton language={language} />
-          <MemberWidthButton hostRef={footRef} language={language} />
         </span>
       </div>
     </div>
-  );
-}
-
-/**
- * 채팅 폭 글리프 — 컴포저 표시줄의 그것과 같은 순환을 바닥 줄에서 잇는다. 읽는 폭과 쓰는 폭을
- * 함께 지는 하나의 문이라 입력 틀이 없어도 남는다. 같은 폭으로 접힌 단은 건너뛰고, 전부 접히면
- * 물러나 선다(컴포저와 같은 계약).
- */
-export function MemberWidthButton({
-  hostRef,
-  language,
-}: {
-  readonly hostRef: React.RefObject<HTMLDivElement | null>;
-  readonly language: "en" | "ko";
-}) {
-  const t = getT(language);
-  const readingWidth = useChatReadingWidth();
-  const widthChoices = useDistinctChatWidths(hostRef);
-  const widthCollapsed = widthChoices.length < 2;
-  return (
-    <button
-      type="button"
-      className="agent-chat-composer-width"
-      onClick={() => {
-        if (widthCollapsed) return;
-        setChatReadingWidth(nextChatReadingWidth(readingWidth, widthChoices));
-      }}
-      aria-disabled={widthCollapsed || undefined}
-      aria-label={widthCollapsed
-        ? t("terminal.chat.widthSame")
-        : t("terminal.chat.widthCycleAria", { current: t(READING_WIDTH_LABEL_KEY[readingWidth]) })}
-      title={widthCollapsed
-        ? t("terminal.chat.widthSame")
-        : t("terminal.chat.widthCycleAria", { current: t(READING_WIDTH_LABEL_KEY[readingWidth]) })}
-    >
-      <CaptionReadingWidthGlyph preset={readingWidth} />
-    </button>
   );
 }
 

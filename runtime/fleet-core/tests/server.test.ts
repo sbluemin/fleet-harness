@@ -457,8 +457,9 @@ describe("console agent observability", () => {
       expect(fs.existsSync(siblingFile)).toBe(false);
       await expect(createQuotaSettingsStore(consoleDir).read()).resolves.toEqual({ claudeConnected: true });
       const migratedSettings = JSON.parse(fs.readFileSync(path.join(consoleDir, "settings.json"), "utf8"));
-      expect(migratedSettings).toMatchObject({ quota: { toolbarProviders: ["claude"] }, execution: { chatReadingWidth: "wide" } });
+      expect(migratedSettings).toMatchObject({ quota: { toolbarProviders: ["claude"] } });
       expect(migratedSettings).not.toHaveProperty("plugins");
+      expect(migratedSettings).not.toHaveProperty("execution");
       // The retired deputies' settings, stored under either key, are dropped rather than failing the start.
       expect(migratedSettings).not.toHaveProperty("scuttlebutt");
       expect(fs.readFileSync(userSkill, "utf8")).toBe("keep");

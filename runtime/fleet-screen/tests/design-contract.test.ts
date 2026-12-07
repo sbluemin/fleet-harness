@@ -1766,13 +1766,12 @@ describe("Console core design contract", () => {
     expect(chat).toContain(".agent-chat-log.is-shaded { opacity: 0.6; }");
     // 칩 줄의 @container 기준은 여전히 대화 면이고, 패널 루트도 컨테이너로 남는다.
     expect(chatRootBlock).toContain("container-type: inline-size;");
-    // 읽기 폭 프리셋은 measure 변수 하나만 갈아끼운다 — 로그 컬럼·하단 스트립·덱 타일 스트립이
-    // 전부 이 변수를 경유하므로, 세 값(reading/wide/full)이 표면을 한 몸으로 묶는 계약이다.
-    // measure는 ch가 아니라 UI 글자 크기에 자릿수를 곱한 값이라 굵기·서체·테마가 폭을 흔들지 않는다.
-    expect(chatRootBlock).toContain("--agent-chat-reading-measure: calc(var(--font-body-size) * 57);");
-    expect(chatRootBlock).toContain("--agent-chat-measure: var(--agent-chat-reading-measure);");
-    expect(chat).toMatch(/\.agent-chat\[data-reading-width="wide"\] \{\s*--agent-chat-measure: calc\(var\(--agent-chat-reading-measure\) \* 1\.4\);\s*\}/);
-    expect(chat).toMatch(/\.agent-chat\[data-reading-width="full"\] \{\s*--agent-chat-measure: 100%;\s*\}/);
+    // 채팅 컬럼은 전체 폭 고정이다 — 읽기 폭 프리셋과 전환 버튼은 제거됐다.
+    expect(chat).not.toContain("--agent-chat-reading-measure");
+    expect(chat).not.toContain("--agent-chat-measure");
+    expect(chat).not.toContain("data-reading-width");
+    expect(chat).not.toContain(".agent-chat-composer-width");
+    expect(chat).not.toContain(".agent-chat-composer-fold");
     // 쉬는(정착만 남은) 선반은 신호 채널을 쓰지 않는다 — aurora는 "지금 돈다"이고, 정지 도트에는
     // 그 사실이 없다. 중립 도트는 hairline-strong만 쓰고, 쉬는 카운트는 중립 잉크다.
     const stripDotBlock = chat.match(/^\.agent-chat-strip-dot \{[^}]*\}/m)?.[0] ?? "";
@@ -2033,25 +2032,11 @@ describe("Console core design contract", () => {
     // 자리는 그대로 in-flow다 — 컴포저가 떠서 대화의 마지막 줄을 덮으면 안 된다.
     expect(composerBlock).toContain("flex: none;");
     expect(composerBlock).not.toContain("position: absolute");
-    // 쓰는 자리는 읽는 컬럼에 정렬한다 — 상한일 뿐 고정폭이 아니라 좁아지면 따라 줄어든다.
-    // 컴포저 상한은 읽기 폭 변수를 그대로 받는다: 넓게 읽는 사람이 정작 긴 지시를 좁은 창에
-    // 쓰게 되면 여섯 줄이라는 가시 상한이 그만큼 빨리 닫힌다.
+    // 폭은 패널 전체 고정이다 — 컴포저 프레임도 별도 폭 제한이나 두 번째 축을 두지 않는다.
     const composerFrameBlock = chat.match(/^\.agent-chat-composer-frame \{[^}]*\}/m)?.[0] ?? "";
-    expect(composerFrameBlock).toContain("max-width: var(--agent-chat-measure);");
-    expect(composerFrameBlock).toContain("margin-inline: auto;");
-    // 폭은 값 하나다 — 대화와 입력창을 가르는 두 번째 축을 두면 두 상한이 서로를 덮는 순서 싸움이 된다.
+    expect(composerFrameBlock).not.toContain("max-width:");
     expect(chat).not.toContain("--agent-chat-composer-measure");
     expect(chat).not.toContain("data-composer-width");
-    for (const preset of ["wide", "full"]) {
-      const presetBlock = chat.match(new RegExp(`\\.agent-chat\\[data-reading-width="${preset}"\\] \\{[^}]*\\}`))?.[0] ?? "";
-      expect(presetBlock, preset).toContain("--agent-chat-measure:");
-    }
-    // 폭 글리프는 첨부·작업과 같은 또래다 — 같은 상자(30px)와 같은 문법(투명 바탕·tertiary 잉크).
-    // 상자를 못박지 않으면 한 줄에 선 글리프들이 서로 다른 클릭 과녁을 갖는다.
-    const composerWidthBlock = chat.match(/^\.agent-chat-composer-width \{[^}]*\}/m)?.[0] ?? "";
-    for (const decl of ["border: 0;", "background: transparent;", "color: var(--text-tertiary);", "padding: 7px;", "width: 30px;", "height: 30px;"]) {
-      expect(composerWidthBlock, decl).toContain(decl);
-    }
     // 실행 중에는 현재 턴의 중지와 다음 턴의 예약을 분리해 함께 세운다. 중지는 행동이지 오류
     // 상태가 아니므로 중립 잉크를 쓰고, signal token은 빌리지 않는다.
     expect(chat).not.toContain(".agent-chat-stop");

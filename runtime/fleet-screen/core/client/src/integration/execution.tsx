@@ -4,7 +4,6 @@ import type { ClientFeatureDescriptor } from "../../../../features/workspace/sha
 import { agentExecution, browserServices, installAgentExecution } from "../../../../features/execution/client/agent/index.js";
 import { BrowserSessionHost } from "../../../../features/browser/client/browser-session-host.js";
 import { installGlobalLinkRouter } from "../../../../features/browser/client/global-link-router.js";
-import { connectChatSettings } from "../../../../features/execution/client/agent/chat-preferences.js";
 
 /** Console의 필수 기능. 플러그인 로딩이나 install 성공 여부에 종속되지 않는다. */
 export const consoleExecution: ClientFeatureDescriptor = {
@@ -17,7 +16,6 @@ export const consoleExecution: ClientFeatureDescriptor = {
 };
 
 export function installConsoleExecution(ctx: ConsoleClientCapabilities): () => void {
-  connectChatSettings(ctx.settings);
   // 문서 수준 링크 라우터 — Console 수명 동안 한 번 선다.
   installGlobalLinkRouter();
   const disposeAgent = installAgentExecution(ctx);
