@@ -47,17 +47,19 @@ const CHIRP_COOLDOWN_MS = 140;
 const FOOTSTEP_COOLDOWN_MS = 280;
 const BOOST_COOLDOWN_MS = 380;
 
-function initAudioContext(Ctx: typeof AudioContext): void {
-  audioCtx = new Ctx();
-  masterGain = audioCtx.createGain();
+function initAudioContext(Ctx: typeof AudioContext): AudioContext {
+  const ctx = new Ctx();
+  audioCtx = ctx;
+  masterGain = ctx.createGain();
   masterGain.gain.value = MASTER_VOLUME;
-  masterGain.connect(audioCtx.destination);
-  audioCtx.onstatechange = () => {
+  masterGain.connect(ctx.destination);
+  ctx.onstatechange = () => {
     if (!muted && audioCtx && audioCtx.state === "running") {
       if (rainDesired && !rainSource) startRainAmbienceInternal();
       if (bgmDesired && bgmIntervalId === null) startBgmInternal();
     }
   };
+  return ctx;
 }
 
 /**
@@ -83,16 +85,14 @@ function ensureAudioEngine(): { readonly ctx: AudioContext; readonly out: GainNo
   if (!Ctx) return null;
 
   try {
-    if (!audioCtx) {
-      initAudioContext(Ctx);
-    }
-    if (audioCtx.state === "suspended") {
-      void audioCtx.resume().catch(() => {
+    const ctx = audioCtx ?? initAudioContext(Ctx);
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => {
         // 사용자 제스처 이전 자동 재생 차단은 조용히 무시한다.
       });
     }
-    if (audioCtx.state === "closed" || !masterGain) return null;
-    return { ctx: audioCtx, out: masterGain };
+    if (ctx.state === "closed" || !masterGain) return null;
+    return { ctx, out: masterGain };
   } catch {
     return null;
   }
