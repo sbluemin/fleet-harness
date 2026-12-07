@@ -13,10 +13,9 @@ import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar
 import type {
   WorldActorPanelMode,
   WorldActorSpec,
-  WorldDistrictSpec,
   WorldQuestApprovalSummary,
 } from "../../shared/world-types.js";
-import type { TheWorldClientDeps } from "../deps.js";
+import type { TheWorldClientDeps, WorldConversationInitialIntent } from "../deps.js";
 import { playCompanionCall, playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
 import { countPendingApprovalsByCommodore } from "../standup/standup-status-adapter.js";
@@ -36,9 +35,10 @@ import {
   resolveCommodoreStatusFromActor,
   type ResolvedCommodoreStatus,
 } from "../../shared/commodore-status-projection.js";
-import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
+import { WorldIcon } from "./world-icons.js";
 import { blurStrandedHudControl } from "./use-world-shortcuts.js";
 import { useWorldDrawerResize } from "./world-drawer-resize.js";
+import "./world-drawer-console.css";
 
 const STATE_LABEL_KEY: Record<WorldActorSpec["state"], TheWorldMessageKey> = {
   idle: "theWorld.state.idle",
@@ -69,26 +69,6 @@ function formatJumpDistrictSummary(labels: readonly string[] | undefined): strin
   return `${labels[0]} · ${labels[1]} +${labels.length - 2}`;
 }
 
-interface DrawerTabSpec {
-  readonly id: WorldActorPanelMode;
-  readonly icon: WorldIconName;
-  readonly tone: WorldIconTone;
-  readonly labelKey: TheWorldMessageKey;
-}
-
-const COMMODORE_TABS: readonly DrawerTabSpec[] = [
-  { id: "chat", icon: "chat", tone: "amber", labelKey: "theWorld.drawer.tabChat" },
-  { id: "goals", icon: "questMap", tone: "moss", labelKey: "theWorld.drawer.tabGoals" },
-  { id: "info", icon: "inspect", tone: "cerulean", labelKey: "theWorld.drawer.tabProfile" },
-  { id: "settings", icon: "settings", tone: "indigo", labelKey: "theWorld.drawer.tabSettings" },
-];
-
-const OBJECTIVE_ACTOR_TABS: readonly DrawerTabSpec[] = [
-  { id: "chat", icon: "chat", tone: "amber", labelKey: "theWorld.drawer.tabChat" },
-  { id: "goals", icon: "questMap", tone: "moss", labelKey: "theWorld.drawer.tabGoals" },
-  { id: "info", icon: "crew", tone: "cerulean", labelKey: "theWorld.drawer.tabCrew" },
-];
-
 const DRAWER_DRAFT_FIELD_SELECTOR =
   'textarea:not([disabled]):not([readonly]), input:not([disabled]):not([readonly]):not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="file"]):not([type="search"]), [contenteditable="true"], [contenteditable=""]';
 
@@ -105,7 +85,7 @@ function findVisibleDrawerDraftField(drawer: HTMLElement | null): HTMLElement | 
   for (const el of fields) {
     if (el.dataset.worldDraftClean === "true") continue;
     // 사령관 채팅 컴포저 초안은 사령관별 외부 메모리에 유지되므로
-    // 대화 탭에서의 상단 HUD 이동·× 닫기·기억 서고 연속 인용을 막지 않는다.
+    // 상단 HUD 이동·× 닫기·기억 서고 연속 인용을 막지 않는다.
     if (isPersistedCommodoreComposerField(el)) continue;
     if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
       if (el.value.trim().length > 0) return el;
@@ -117,26 +97,13 @@ function findVisibleDrawerDraftField(drawer: HTMLElement | null): HTMLElement | 
   return null;
 }
 
-function focusRevealedDrawerComposer(root: ParentNode | null): void {
-  const revealedDrawer = root?.querySelector<HTMLElement>(".the-world-drawer") ?? null;
-  if (!revealedDrawer) return;
-  const target =
-    findVisibleDrawerDraftField(revealedDrawer)
-    ?? revealedDrawer.querySelector<HTMLElement>(
-      '.objectives-commodore-composer-input, [contenteditable="true"], textarea:not([disabled]):not([readonly])',
-    );
-  target?.focus({ preventScroll: false });
-}
-
 /**
- * 사령관 드로어의 미전송 초안을 보호한다.
+ * 사령관·지휘관 드로어의 미전송 임시 폼 초안을 보호한다.
  *
- * - 현재 탭에 언마운트 시 유실되는 미저장 폼 입력(예: 설정 별칭 수정·설명 편집 등)이 있으면
+ * - 언마운트 시 유실되는 미저장 폼 입력(예: 신경망 설명 편집 등)이 있으면
  *   초점을 옮기고 전환/닫기를 막는다.
- * - 비대화 탭(`설정`·`목표`·`프로필`)에서 대화 탭에 숨은 초안이 남아 있으면
- *   즉시 `대화` 탭으로 전환하고 컴포저에 초점을 맞춰 내용을 확인하게 한다(초안은 유지).
- * - 대화 탭의 사령관 채팅 컴포저 초안은 사령관별 외부 메모리에 보존되므로
- *   상단 HUD(`상황실`·`퀘스트`·`우체통`) 전환·`×` 닫기·`기억 서고` 연속 인용을 차단하지 않는다.
+ * - 사령관 채팅 컴포저 초안은 사령관별 외부 메모리에 보존되므로
+ *   상단 HUD 전환·× 닫기·기억 서고 연속 인용을 차단하지 않는다.
  */
 export function guardDrawerDraft(
   anchor: HTMLElement | null,
@@ -154,16 +121,6 @@ export function guardDrawerDraft(
     return false;
   }
 
-  const hiddenDraftActorId = drawer.dataset.hiddenChatDraft;
-  if (hiddenDraftActorId) {
-    openActorPanel(hiddenDraftActorId, "chat", null);
-    window.requestAnimationFrame(() => {
-      focusRevealedDrawerComposer(root);
-    });
-    onStatusBanner?.(t("theWorld.hud.hiddenDraftSwitchedToast"));
-    return false;
-  }
-
   return true;
 }
 
@@ -173,19 +130,16 @@ export interface WorldPanelModalProps {
   readonly mode: WorldActorPanelMode;
   readonly inspectedObjectiveId: string | null;
   readonly deps: TheWorldClientDeps;
-  readonly districts?: readonly WorldDistrictSpec[] | undefined;
   readonly pendingApprovals?: readonly WorldQuestApprovalSummary[] | undefined;
   readonly onSwitchActor?: ((actor: WorldActorSpec, mode: WorldActorPanelMode) => void) | undefined;
-  readonly onJumpToDistrict?: ((theaterId: string) => void) | undefined;
-  readonly onOpenRoutineBoard?: ((commodoreId: string) => void) | undefined;
   readonly onStatusBanner?: ((msg: string) => void) | undefined;
 }
 
 /**
- * 더 월드 우측 플로팅 글래스 「사령관 작전 수첩」 드로어.
+ * 더 월드 우측 플로팅 글래스 「사령관·지휘관 콘솔」 드로어.
  *
- * 좌측 55%+ 초원 시야를 열어 둔 채 우측 슬라이드 시트로 통합해,
- * 실제 콘솔 채팅(`대화`)과 목표·프로필·설정(또는 구성원) 탭을 한 수첩에서 오간다.
+ * 탭 바 없이 콘솔과 동일한 실제 사령관 대화·신경망·우측 ContextRail 카드와
+ * 지휘관 플로우(`CommanderFlowConversation`)·읽기 전용 원장·우측 카드를 공유한다.
  */
 export const WorldPanelModal = memo(function WorldPanelModal({
   actor,
@@ -193,18 +147,14 @@ export const WorldPanelModal = memo(function WorldPanelModal({
   mode,
   inspectedObjectiveId,
   deps,
-  districts,
   pendingApprovals,
   onSwitchActor,
-  onJumpToDistrict,
-  onOpenRoutineBoard,
   onStatusBanner,
 }: WorldPanelModalProps) {
   const locale = deps.commodore.language();
   const t = getWorldT(locale);
   const store = useWorldStore();
   const isCompanion = store.companionActorIds.includes(actor.id);
-  const [subObjectiveTab, setSubObjectiveTab] = useState<"live" | "goal" | "crew">("live");
   const [jumpPickerOpen, setJumpPickerOpen] = useState(false);
   const [jumpQuery, setJumpQuery] = useState("");
   const [jumpFilter, setJumpFilter] = useState<JumpFilterKind>("all");
@@ -215,10 +165,6 @@ export const WorldPanelModal = memo(function WorldPanelModal({
   const jumpTriggerRef = useRef<HTMLButtonElement | null>(null);
   const nameTriggerRef = useRef<HTMLButtonElement | null>(null);
   const drawerResize = useWorldDrawerResize(drawerRef);
-
-  useEffect(() => {
-    setSubObjectiveTab("live");
-  }, [inspectedObjectiveId]);
 
   const handleCloseDrawer = () => {
     setJumpPickerOpen(false);
@@ -322,9 +268,9 @@ export const WorldPanelModal = memo(function WorldPanelModal({
       return;
     }
     playDistrictHover();
-    if (onSwitchActor) onSwitchActor(target, mode);
-    else openActorPanel(target.id, mode, null);
-  }, [actor.id, mode, onStatusBanner, onSwitchActor, t]);
+    if (onSwitchActor) onSwitchActor(target, "chat");
+    else openActorPanel(target.id, "chat", null);
+  }, [actor.id, onStatusBanner, onSwitchActor, t]);
 
   const handleSelectJumpCommodore = useCallback((target: WorldActorSpec) => {
     switchCommodoreActor(target);
@@ -500,7 +446,6 @@ export const WorldPanelModal = memo(function WorldPanelModal({
   const activeObjectiveId = inspectedObjectiveId
     ?? (!isCommodore ? (actor.rootObjectiveId ?? actor.objectiveId ?? null) : null);
 
-  const isChatMode = mode === "chat" && (!isCommodore || !inspectedObjectiveId);
   const subscribeChatDraft = useCallback(
     (listener: () => void) => (
       isCommodore && actor.commodoreId && deps.subscribeCommodoreChatDraft
@@ -514,7 +459,6 @@ export const WorldPanelModal = memo(function WorldPanelModal({
     [actor.commodoreId, deps, isCommodore],
   );
   const hasSavedChatDraft = useSyncExternalStore(subscribeChatDraft, readChatDraft, readChatDraft);
-  const hasHiddenChatDraft = !isChatMode && hasSavedChatDraft;
   const commodoreStatus = isCommodore ? resolveCommodoreStatusFromActor(actor) : null;
   const activeActorApprovalCount =
     isCommodore && actor.commodoreId
@@ -540,13 +484,22 @@ export const WorldPanelModal = memo(function WorldPanelModal({
       ? formatCommodoreStatusLabel(commodoreStatus, locale)
       : t(STATE_LABEL_KEY[actor.state]);
 
-  const tabs = isCommodore ? COMMODORE_TABS : OBJECTIVE_ACTOR_TABS;
-  const effectiveObjectiveTab: "live" | "goal" | "crew" = mode === "info" ? "crew" : subObjectiveTab;
+  const initialIntent: WorldConversationInitialIntent = isCommodore
+    ? (mode === "goals" ? "goals" : mode === "info" ? "map" : "chat")
+    : (mode === "info" ? "ledger" : "chat");
 
-  const handleOpenObjectiveFromChat = (objectiveId: string) => {
-    setSubObjectiveTab("live");
-    openActorPanel(actor.id, "goals", objectiveId);
-  };
+  const handleOpenObjectiveInDrawer = useCallback((objectiveId: string) => {
+    setInspectedObjectiveId(objectiveId);
+  }, []);
+
+  const handleOpenCommodoreInDrawer = useCallback((commodoreId: string) => {
+    const target = commodoreActors.find((candidate) => candidate.commodoreId === commodoreId);
+    if (target) {
+      switchCommodoreActor(target);
+      return;
+    }
+    openActorPanel(`commodore:${commodoreId}`, "chat", null);
+  }, [commodoreActors, switchCommodoreActor]);
 
   const canOpenInConsole = Boolean(actor.commodoreId && (isCommodore || activeObjectiveId));
   const handleOpenInConsole = () => {
@@ -555,8 +508,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
     if (activeObjectiveId) {
       deps.openObjectiveInConsole(actor.commodoreId, activeObjectiveId);
     } else if (isCommodore) {
-      const consoleTab = mode === "chat" ? "log" : mode;
-      deps.openCommodoreInConsole(actor.commodoreId, { tab: consoleTab });
+      deps.openCommodoreInConsole(actor.commodoreId, { tab: "log" });
     }
     exitTheWorld({ reducedMotion: deps.isReducedMotion() });
   };
@@ -565,10 +517,9 @@ export const WorldPanelModal = memo(function WorldPanelModal({
     <aside
       ref={drawerRef}
       style={drawerResize.drawerStyle}
-      className={`the-world-drawer${isChatMode ? " is-chat-mode" : ""}${drawerResize.hasCustomWidth ? " has-custom-width" : ""}${drawerResize.isResizing ? " is-resizing" : ""}${jumpPickerOpen ? " is-jump-picker-open" : ""}`}
+      className={`the-world-drawer is-chat-mode${drawerResize.hasCustomWidth ? " has-custom-width" : ""}${drawerResize.isResizing ? " is-resizing" : ""}${jumpPickerOpen ? " is-jump-picker-open" : ""}`}
       data-tone={actor.tone}
-      data-hidden-chat-draft={hasHiddenChatDraft ? actor.id : undefined}
-      data-visible-chat-draft={isChatMode && hasSavedChatDraft ? "true" : undefined}
+      data-visible-chat-draft={isCommodore && !inspectedObjectiveId && hasSavedChatDraft ? "true" : undefined}
       role="dialog"
       aria-label={t("theWorld.drawer.aria", { name: actor.name })}
       onPointerDown={(e) => e.stopPropagation()}
@@ -958,102 +909,31 @@ export const WorldPanelModal = memo(function WorldPanelModal({
         </nav>
       ) : null}
 
-      {/* 통합 세그먼트 탭 바 */}
-      <div className="the-world-drawer-tabs" role="tablist" aria-label={t("theWorld.panel.tabsAria")}>
-        {tabs.map((tab) => {
-          const active = isCommodore
-            ? (inspectedObjectiveId ? tab.id === "goals" : mode === tab.id)
-            : mode === tab.id;
-          const showHiddenDraftDot = tab.id === "chat" && hasHiddenChatDraft;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              className={`the-world-drawer-tab${active ? " is-active" : ""}`}
-              data-has-draft={showHiddenDraftDot ? "true" : undefined}
-              title={showHiddenDraftDot ? t("theWorld.drawer.tabChatHasDraft") : undefined}
-              onClick={() => openActorPanel(actor.id, tab.id, isCommodore ? null : activeObjectiveId)}
-            >
-              <WorldIcon name={tab.icon} size={13} tone={active ? "inherit" : tab.tone} />
-              <span>{t(tab.labelKey)}</span>
-              {showHiddenDraftDot ? (
-                <span className="the-world-drawer-tab-draft-dot" aria-hidden="true" />
-              ) : null}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* 사령관 드로어 내 목표 상세 드릴다운 복귀 바 */}
+      {/* 사령관 드로어 내 목표 인월드 드릴다운 복귀 바 */}
       {isCommodore && inspectedObjectiveId ? (
-        <div className="the-world-drawer-subbar">
+        <div className="the-world-drawer-subbar" data-testid="world-drawer-objective-subbar">
           <button
             type="button"
             className="the-world-drawer-back-btn"
+            data-testid="world-drawer-back-to-commodore"
             onClick={() => setInspectedObjectiveId(null)}
           >
             <WorldIcon name="wheelBack" size={12} />
-            <span>{t("theWorld.drawer.backToGoals")}</span>
+            <span>{t("theWorld.drawer.backToCommodore")}</span>
           </button>
         </div>
       ) : null}
 
-      {/* 드로어 본문: 대화 탭은 100% 실제 콘솔 채팅 임베드 */}
-      <div className={`the-world-drawer-body${isChatMode ? " is-chat" : ""}`}>
-        {isChatMode ? (
-          deps.renderActorConversation({
-            actor,
-            onOpenObjective: handleOpenObjectiveFromChat,
-            onClose: handleCloseDrawer,
-          })
-        ) : isCommodore && actor.commodoreId ? (
-          inspectedObjectiveId ? (
-            deps.renderObjectivePanel({
-              commodoreId: actor.commodoreId,
-              objectiveId: inspectedObjectiveId,
-              tab: subObjectiveTab,
-              onSwitchTab: setSubObjectiveTab,
-              onOpenObjective: (nextId) => setInspectedObjectiveId(nextId),
-            })
-          ) : (
-            deps.renderCommodorePanel({
-              commodoreId: actor.commodoreId,
-              tab: mode,
-              ...(commodoreStatus ? { resolvedStatus: commodoreStatus } : {}),
-              onOpenObjective: (objectiveId) => {
-                setSubObjectiveTab("live");
-                setInspectedObjectiveId(objectiveId);
-              },
-              onRequestRoutine: () => openActorPanel(actor.id, "chat", null),
-              ...(onOpenRoutineBoard ? { onOpenRoutineBoard } : {}),
-              ...(onJumpToDistrict ? { onJumpToDistrict } : {}),
-              ...(districts ? { districts } : {}),
-            })
-          )
-        ) : actor.commodoreId && activeObjectiveId ? (
-          deps.renderObjectivePanel({
-            commodoreId: actor.commodoreId,
-            objectiveId: activeObjectiveId,
-            tab: effectiveObjectiveTab,
-            onSwitchTab: (nextTab) => {
-              setSubObjectiveTab(nextTab);
-              openActorPanel(
-                actor.id,
-                nextTab === "crew" ? "info" : "goals",
-                activeObjectiveId,
-              );
-            },
-            onOpenObjective: (nextId) => setInspectedObjectiveId(nextId),
-          })
-        ) : (
-          <div className="the-world-panel-empty">
-            {actor.summaryLines.map((line, i) => (
-              <p key={i}>• {line}</p>
-            ))}
-          </div>
-        )}
+      {/* 드로어 본문: 사령관(대화·신경망·우측 카드) / 지휘관·구성원(플로우·원장·우측 카드) 공용 콘솔 표면 */}
+      <div className="the-world-drawer-body is-chat">
+        {deps.renderActorConversation({
+          actor,
+          inspectedObjectiveId,
+          initialIntent,
+          onOpenObjective: handleOpenObjectiveInDrawer,
+          onOpenCommodore: handleOpenCommodoreInDrawer,
+          onClose: handleCloseDrawer,
+        })}
       </div>
     </aside>
   );

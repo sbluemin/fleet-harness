@@ -185,9 +185,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
         hasCommodoreChatDraft: bridge.hasCommodoreChatDraftInWorld,
         subscribeCommodoreChatDraft: bridge.subscribeCommodoreChatDraftInWorld,
         renderActorConversation: bridge.renderActorConversation,
-        renderCommodorePanel: bridge.renderCommodorePanel,
         renderCommodoreAsks: bridge.renderCommodoreAsks,
-        renderObjectivePanel: bridge.renderObjectivePanel,
       };
     },
   });

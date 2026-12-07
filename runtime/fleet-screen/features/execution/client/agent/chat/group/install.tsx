@@ -263,10 +263,11 @@ function stopOne(speaker: ConversationSpeaker): Promise<void> {
   return speaker.objectiveId ? stopAgentChatTurn(speaker.objectiveId, undefined, getActiveServer()) : Promise.resolve();
 }
 
-function MemberLedger({ root, member, language, children }: {
+export function MemberLedger({ root, member, language, onBack, children }: {
   readonly root: ObjectiveRecord;
   readonly member: ObjectiveRecord;
   readonly language: "en" | "ko";
+  readonly onBack?: () => void;
   readonly children: React.ReactNode;
 }) {
   const snapshot = useLocalizedSnapshot(useGroupTimeline(root.id), language);
@@ -305,7 +306,7 @@ function MemberLedger({ root, member, language, children }: {
     </div>
   ) : null;
   return (
-    <GroupLedgerFrame speaker={speaker} language={language} notice={notice} onBack={() => openLedger(root.id, null)}>
+    <GroupLedgerFrame speaker={speaker} language={language} notice={notice} onBack={onBack ?? (() => openLedger(root.id, null))}>
       {children}
     </GroupLedgerFrame>
   );

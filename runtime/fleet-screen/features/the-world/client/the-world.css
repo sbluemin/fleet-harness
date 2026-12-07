@@ -5068,10 +5068,6 @@ html[data-window-drag="true"] .the-world-root :is(
   box-shadow: 0 4px 14px oklch(5% 0.02 258 / 26%), inset 0 1px 0 oklch(100% 0 0 / 8%);
 }
 
-.the-world-root .the-world-real-chat-host .group-chat-bubble.is-agent.is-capped {
-  --group-chat-bubble-face: oklch(23% 0.022 258 / 96%);
-}
-
 /* 사람(제독) 말풍선: 탁한 보라 대신 따뜻한 별빛 인디고-골드 고대비 말풍선 */
 .the-world-root .the-world-real-chat-host .group-chat-bubble.is-human {
   background: linear-gradient(
@@ -5170,14 +5166,6 @@ html[data-window-drag="true"] .the-world-root :is(
   font-size: var(--t-2xs);
   font-weight: var(--weight-bold);
   line-height: 1.4;
-}
-
-.the-world-real-chat-host .group-chat-notes-list {
-  padding: 8px 11px;
-  border: 1px solid oklch(100% 0 0 / 14%);
-  border-radius: var(--radius-md);
-  background: oklch(20% 0.022 258 / 84%);
-  color: oklch(89% 0.01 255);
 }
 
 .the-world-drawer .markdown-body blockquote,
@@ -15966,38 +15954,6 @@ html[data-window-drag="true"] .the-world-root :is(
   color: color-mix(in oklch, var(--mongle-teal) 84%, oklch(98% 0.005 85));
 }
 
-.the-world-objective-subtabs {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.the-world-objective-subtab {
-  display: inline-flex;
-  align-items: center;
-  height: 24px;
-  padding: 0 10px;
-  border-radius: var(--radius-pill);
-  border: 1px solid oklch(100% 0 0 / 12%);
-  background: oklch(20% 0.018 258 / 72%);
-  color: oklch(80% 0.01 255);
-  font-family: var(--font-ui);
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-}
-
-.the-world-objective-subtab.is-active {
-  border-color: color-mix(in oklch, var(--mongle-cerulean) 54%, transparent);
-  background: color-mix(in oklch, var(--mongle-cerulean) 20%, oklch(20% 0.02 258));
-  color: oklch(98% 0.005 85);
-}
-
-.the-world-objective-subtab:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
-}
-
 .the-world-objective-review-slot {
   display: flex;
   flex-direction: column;
@@ -16821,10 +16777,6 @@ html[data-window-drag="true"] .the-world-root :is(
   border: 1px solid oklch(100% 0 0 / 16%);
   color: oklch(97% 0.006 85);
   box-shadow: 0 4px 14px oklch(5% 0.02 258 / 26%), inset 0 1px 0 oklch(100% 0 0 / 8%);
-}
-
-.the-world-root .the-world-taskforce-host .group-chat-bubble.is-agent.is-capped {
-  --group-chat-bubble-face: oklch(23% 0.022 258 / 96%);
 }
 
 .the-world-root .the-world-taskforce-host .group-chat-bubble.is-human {
@@ -19173,7 +19125,6 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root .the-world-drawer-switch-pill,
 .the-world-root .the-world-roundtable-member-chip,
 .the-world-root .the-world-roundtable-wrapup-btn,
-.the-world-root .the-world-objective-subtab,
 .the-world-root .the-world-objective-review-btn {
   border-color: var(--world-read-border);
   background: var(--world-read-card);
@@ -19184,7 +19135,6 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root .the-world-drawer-switch-pill:hover,
 .the-world-root .the-world-roundtable-member-chip:hover,
 .the-world-root .the-world-roundtable-wrapup-btn:hover,
-.the-world-root .the-world-objective-subtab:hover,
 .the-world-root .the-world-objective-review-btn:hover:not(:disabled) {
   background: var(--world-read-card-hover);
   border-color: color-mix(in oklch, var(--mongle-amber) 50%, var(--world-read-border));
@@ -19196,12 +19146,6 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root .the-world-objective-review-btn.is-primary {
   background: var(--world-hud-glass-active);
   border-color: color-mix(in oklch, var(--mongle-amber) 60%, transparent);
-  color: var(--world-hud-ink-strong);
-}
-
-.the-world-root .the-world-objective-subtab.is-active {
-  background: color-mix(in oklch, var(--mongle-cerulean) 18%, var(--world-read-card));
-  border-color: color-mix(in oklch, var(--mongle-cerulean) 52%, transparent);
   color: var(--world-hud-ink-strong);
 }
 
@@ -19467,10 +19411,6 @@ html[data-window-drag="true"] .the-world-root :is(
   box-shadow: 0 3px 12px oklch(12% 0.020 240 / 10%), inset 0 1px 0 var(--world-read-highlight);
 }
 
-.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-bubble.is-agent.is-capped {
-  --group-chat-bubble-face: var(--world-read-card);
-}
-
 .the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-bubble.is-human {
   background: var(--world-read-bubble-human-bg);
   border-color: var(--world-read-bubble-human-border);
@@ -19490,7 +19430,6 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-card,
-.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-notes-list,
 .the-world-root .the-world-drawer .markdown-body blockquote {
   background: var(--world-read-card);
   border-color: var(--world-read-border-subtle);

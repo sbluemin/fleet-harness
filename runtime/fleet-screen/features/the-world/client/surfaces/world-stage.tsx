@@ -3939,22 +3939,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     () => (store.selectedActorId ? snapshot.actors.find((a) => a.id === store.selectedActorId) ?? null : null),
     [snapshot.actors, store.selectedActorId],
   );
-  const selectedActorDistricts = useMemo<readonly WorldDistrictSpec[] | undefined>(() => {
-    if (!selectedActor || selectedActor.role !== "commodore" || !selectedActor.commodoreId) return undefined;
-    const village = snapshot.villages.find((v) => v.commodoreId === selectedActor.commodoreId);
-    return village?.districts;
-  }, [selectedActor, snapshot.villages]);
-
-  const handleJumpToPanelDistrict = useCallback((theaterId: string) => {
-    for (const village of villagesRef.current) {
-      const match = village.districts.find((d) => d.theaterId === theaterId);
-      if (match) {
-        closeActorInteraction();
-        requestWorldTeleport(match.x, match.z);
-        return;
-      }
-    }
-  }, []);
   const selectedAnchorLabel = store.interactionMode === "radial" && selectedActor
     ? (runtimeRef.current?.getActorScreenAnchor(selectedActor.id) ?? null)
     : null;
@@ -6461,11 +6445,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               mode={panelMode}
               inspectedObjectiveId={store.inspectedObjectiveId}
               deps={deps}
-              districts={selectedActorDistricts}
               pendingApprovals={questBoardData.pendingApprovals}
               onSwitchActor={handleSwitchPanelActor}
-              onJumpToDistrict={handleJumpToPanelDistrict}
-              onOpenRoutineBoard={handleOpenRoutineBoard}
               onStatusBanner={pushToast}
             />
           ) : null}

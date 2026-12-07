@@ -318,8 +318,6 @@ function createStubDeps(): TheWorldClientDeps {
         <input type="text" className="stub-quest-input" aria-label="Quest reply" />
       </div>
     ),
-    renderCommodorePanel: () => <div className="stub-commodore-panel" />,
-    renderObjectivePanel: () => <div className="stub-objective-panel" />,
     sendMessageToCommodore: vi.fn(async () => ({ ok: true })),
     sendMessageToObjective: vi.fn(async () => ({ ok: true })),
     renderChatMarkdown: (entry: WorldChatFeedEntry) => entry.text,
@@ -1312,9 +1310,9 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       expect(document.activeElement).not.toBe(chatComposer);
     });
 
-    it(`handles WorldPanelModal jump picker overlay mutual exclusion, Escape LIFO, status filtering, hidden draft guard, and resolvedStatus forwarding (${mode})`, () => {
+    it(`handles WorldPanelModal tabless console drawer, jump picker mutual exclusion, Escape LIFO, status filtering, and draft guard (${mode})`, () => {
       const { wrap, flushRaf } = setupHost(withProvider);
-      const renderedPanelCalls: Array<{ readonly commodoreId: string; readonly resolvedStatus?: { readonly kind: string } | undefined }> = [];
+      const renderedConvCalls: Array<{ readonly actorId: string; readonly initialIntent?: string | null | undefined; readonly inspectedObjectiveId?: string | null | undefined }> = [];
       let hiddenDraftCommodoreId: string | null = null;
       const draftListeners = new Set<() => void>();
       const baseDeps = createStubDeps();
@@ -1326,21 +1324,23 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
           draftListeners.add(listener);
           return () => { draftListeners.delete(listener); };
         },
-        renderActorConversation: () => (
-          <div className="objectives-commodore-composer">
-            <div
-              className="objectives-commodore-composer-input"
-              contentEditable
-              suppressContentEditableWarning
-            >
-              Quoted draft text
-            </div>
-          </div>
-        ),
-        renderCommodorePanel: (props) => {
-          renderedPanelCalls.push({ commodoreId: props.commodoreId, resolvedStatus: props.resolvedStatus });
+        renderActorConversation: (props) => {
+          renderedConvCalls.push({
+            actorId: props.actor.id,
+            initialIntent: props.initialIntent,
+            inspectedObjectiveId: props.inspectedObjectiveId,
+          });
           return (
-            <div className="stub-commodore-panel" data-status-kind={props.resolvedStatus?.kind ?? "none"}>
+            <div className="stub-console-drawer-body">
+              <div className="objectives-commodore-composer">
+                <div
+                  className="objectives-commodore-composer-input"
+                  contentEditable
+                  suppressContentEditableWarning
+                >
+                  Quoted draft text
+                </div>
+              </div>
               {ephemeralSettingValue ? <input type="text" defaultValue={ephemeralSettingValue} /> : null}
             </div>
           );
@@ -1371,7 +1371,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
                 actor={activeActor}
                 actors={actors}
                 mode={panelMode}
-                inspectedObjectiveId={null}
+                inspectedObjectiveId={store.inspectedObjectiveId}
                 deps={deps}
                 onSwitchActor={(next, nextMode) => {
                   switched.push({ id: next.id, mode: nextMode });
@@ -1386,10 +1386,12 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       act(() => { openActorPanel("commodore:cmd-2", "info", null); });
       act(() => { root!.render(wrap(<JumpPickerHarness />)); });
 
-      // Profile panel receives unified resolvedStatus matching header ("running").
-      expect(renderedPanelCalls[renderedPanelCalls.length - 1]).toEqual({
-        commodoreId: "cmd-2",
-        resolvedStatus: expect.objectContaining({ kind: "running" }),
+      // Tab bar is completely removed; "info" maps to neural-map intent on the unified Console conversation host.
+      expect(mountNode!.querySelectorAll('.the-world-drawer [role="tab"]').length).toBe(0);
+      expect(renderedConvCalls[renderedConvCalls.length - 1]).toEqual({
+        actorId: "commodore:cmd-2",
+        initialIntent: "map",
+        inspectedObjectiveId: null,
       });
 
       // Opening jump picker closes open HUD tools menu (mutual exclusion).
@@ -1442,32 +1444,21 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       expect(mountNode!.querySelector('[data-testid="world-drawer-jump-popover"]')).toBeNull();
       expect(mountNode!.querySelector(".the-world-drawer")).not.toBeNull();
 
-      // Re-open and 1-click jump to cmd-3 while preserving tab mode ("info").
+      // Re-open and 1-click jump to cmd-3 switches in unified "chat" mode.
       act(() => { trigger.click(); });
       flushRaf();
       act(() => {
         mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-jump-item-cmd-3"]')!.click();
       });
-      expect(switched[switched.length - 1]).toEqual({ id: "commodore:cmd-3", mode: "info" });
+      expect(switched[switched.length - 1]).toEqual({ id: "commodore:cmd-3", mode: "chat" });
 
-      // Hidden chat draft on a non-chat tab blocks commodore switch via jump picker and returns to chat tab.
+      // Persisted Commodore chat draft does NOT block commodore switching or drawer close.
       act(() => {
         hiddenDraftCommodoreId = "cmd-3";
         for (const listener of draftListeners) listener();
       });
-      const switchedCountBeforeGuard = switched.length;
-      act(() => {
-        mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-jump-trigger"]')!.click();
-      });
-      flushRaf();
-      act(() => {
-        mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-jump-item-cmd-1"]')!.click();
-      });
-      expect(switched.length).toBe(switchedCountBeforeGuard);
-      expect(getWorldStoreSnapshot().interactionMode).toBe("chat");
-
-      // Once visible on the Chat tab, a persisted Commodore chat draft does NOT permanently block HUD switching or drawer close.
       expect(mountNode!.querySelector<HTMLElement>(".the-world-drawer")?.dataset.visibleChatDraft).toBe("true");
+      const switchedCountBefore = switched.length;
       act(() => {
         mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-jump-trigger"]')!.click();
       });
@@ -1475,14 +1466,14 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       act(() => {
         mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-jump-item-cmd-1"]')!.click();
       });
-      expect(switched.length).toBe(switchedCountBeforeGuard + 1);
+      expect(switched.length).toBe(switchedCountBefore + 1);
       expect(switched[switched.length - 1]).toEqual({ id: "commodore:cmd-1", mode: "chat" });
 
-      // Ephemeral unsaved non-composer field on a non-chat tab still blocks closing.
+      // Ephemeral unsaved non-composer field still blocks closing.
       act(() => {
-        ephemeralSettingValue = "Unsaved alias edit";
+        ephemeralSettingValue = "Unsaved description edit";
         hiddenDraftCommodoreId = null;
-        openActorPanel("commodore:cmd-1", "settings", null);
+        openActorPanel("commodore:cmd-1", "info", null);
       });
       const closeBtn = mountNode!.querySelector<HTMLButtonElement>('.the-world-drawer button[aria-label="Close panel"]')
         ?? mountNode!.querySelector<HTMLButtonElement>(".the-world-drawer .the-world-drawer-controls > .the-world-btn.is-icon-only:last-child");
@@ -1492,7 +1483,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       });
       expect(mountNode!.querySelector(".the-world-drawer")).not.toBeNull();
 
-      // Clearing the ephemeral field and switching back to Chat with a persisted Commodore draft allows closing cleanly.
+      // Clearing the ephemeral field allows closing cleanly even with a persisted Commodore composer draft.
       act(() => {
         ephemeralSettingValue = "";
         hiddenDraftCommodoreId = "cmd-1";

@@ -803,6 +803,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
           selection={surface}
           language={language}
           theme={state.activeTheme}
+          suppressContextRail={worldActive}
           tools={tools}
         />
       ) : subject ? (
@@ -814,6 +815,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
           objectiveRecordKinds={objectiveRecordKinds}
           onClose={onClose}
           browserSurfaceOpen={browserOpen}
+          suppressContextRail={worldActive}
           tools={tools}
         />
       ) : pendingJump !== null ? (
@@ -1301,11 +1303,13 @@ function ConversationProfilePopover({ title, avatar, onRename, subject = "surfac
  * 가운데 칸의 플러그인 대화 — 머리 pill 은 호스트가, 본문은 플러그인이 그린다.
  * 머리 pill 클릭은 아바타·이름 편집이 가능한 표면에서 정체성 프로필 팝오버를 연다.
  */
-function ConversationSurfaceColumn({ descriptor, selection, language, theme, tools }: {
+function ConversationSurfaceColumn({ descriptor, selection, language, theme, suppressContextRail = false, tools }: {
   readonly descriptor: ResolvedConversationSurface;
   readonly selection: ConversationSurfaceSelection;
   readonly language: "en" | "ko";
   readonly theme: ConversationSurfaceContext["theme"];
+  /** 더 월드 등 상위 전면 오버레이가 자체 컨텍스트 레일을 띄우는 동안 배경 레일을 숨긴다. */
+  readonly suppressContextRail?: boolean;
   /** 머리 줄 도구모음. 지구본(lead)을 넘기면 맨 위 줄 오른쪽 끝에 서고, trail 은 칩 옆 묶음의 「⋯」 뒤에 서며, tail 은 알림 종 바로 오른쪽에 선다. */
   readonly tools: (lead?: ReactNode, trail?: ReactNode, tail?: ReactNode) => ReactNode;
 }) {
@@ -1374,7 +1378,7 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, too
           onClose={closeProfile}
         />
       ) : null}
-      <ContextRailHost scope={railScope} slot={railSlot} hidden={hideContextRail}>
+      <ContextRailHost scope={railScope} slot={railSlot} hidden={hideContextRail || suppressContextRail}>
         <div className="conversation-body is-surface">
           <ConversationPillContext.Provider value={pill.port}><FeatureErrorBoundary fallback={null}>{descriptor.render(context)}</FeatureErrorBoundary></ConversationPillContext.Provider>
         </div>
@@ -1383,7 +1387,7 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, too
   );
 }
 
-function ConversationColumn({ state, objectiveRecord, language, objectiveRecordKinds, onClose, browserSurfaceOpen, tools }: {
+function ConversationColumn({ state, objectiveRecord, language, objectiveRecordKinds, onClose, browserSurfaceOpen, suppressContextRail = false, tools }: {
   readonly state: ConsoleState;
   readonly objectiveRecord: ObjectiveRecord;
   readonly language: "en" | "ko";
@@ -1391,6 +1395,8 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
   readonly onClose: (objectiveId: string) => void;
   /** 오른쪽 분할 칸에 브라우저(Fleet·Objective 어느 쪽이든)가 서 있는가 — pill 의 지구본이 켜짐으로 말한다. */
   readonly browserSurfaceOpen: boolean;
+  /** 더 월드 등 상위 전면 오버레이가 자체 컨텍스트 레일을 띄우는 동안 배경 레일을 숨긴다. */
+  readonly suppressContextRail?: boolean;
   /** 머리 줄 도구모음. 지구본(lead)을 넘기면 맨 위 줄 오른쪽 끝에 서고, trail 은 칩 옆 묶음의 「⋯」 뒤에 선다. */
   readonly tools: (lead?: ReactNode, trail?: ReactNode, tail?: ReactNode) => ReactNode;
 }) {
@@ -1583,7 +1589,7 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
         />
       ) : null}
       {/* 구성원은 pill 의 「구성원 n」과 목표 팝업이 말한다. 본문(그룹 대화든 터미널이든) 위에 노드 줄을 따로 세우지 않는다. */}
-      <ContextRailHost scope={railScope} slot={railSlot}>
+      <ContextRailHost scope={railScope} slot={railSlot} hidden={suppressContextRail}>
         <div className="conversation-body" ref={bodyRef} onPointerDownCapture={activate}>
           <ConversationPillContext.Provider value={pill.port}>{custom ?? defaultBody}</ConversationPillContext.Provider>
         </div>

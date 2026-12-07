@@ -5,16 +5,13 @@ import type { CommodoreClientHost } from "../../commodore/shared/contracts/clien
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import type { ObjectiveClusterSource } from "../../objectives/shared/objective-clusters.js";
 import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
-import type { ResolvedCommodoreStatus } from "../shared/commodore-status-projection.js";
 import type {
   WorldActorConversationState,
-  WorldActorPanelMode,
   WorldActorSpec,
   WorldApprovalDecision,
   WorldChatFeedEntry,
   WorldCommandBoardSummary,
   WorldCommodoreMemoryState,
-  WorldDistrictSpec,
   WorldFollowupAdoptResult,
   WorldMemoryConsolidationResult,
   WorldMissionItem,
@@ -31,6 +28,8 @@ import type {
  *
  * 타 피처의 내부 구현 경로를 직접 import하지 않고 공개 계약과 주입 포트만 소비한다.
  */
+export type WorldConversationInitialIntent = "chat" | "goals" | "map" | "ledger" | null;
+
 export interface WorldMessageResult {
   readonly ok: boolean;
   readonly error?: string | undefined;
@@ -198,27 +197,13 @@ export interface TheWorldBridgeDeps {
   readonly subscribeCommodoreChatDraft?: ((commodoreId: string, listener: () => void) => () => void) | undefined;
   readonly renderActorConversation: (props: {
     readonly actor: WorldActorSpec;
+    readonly inspectedObjectiveId?: string | null | undefined;
+    readonly initialIntent?: WorldConversationInitialIntent | undefined;
     readonly onOpenObjective: (objectiveId: string) => void;
+    readonly onOpenCommodore?: ((commodoreId: string) => void) | undefined;
     readonly onClose: () => void;
   }) => ReactNode;
-  readonly renderCommodorePanel: (props: {
-    readonly commodoreId: string;
-    readonly tab: WorldActorPanelMode;
-    readonly resolvedStatus?: ResolvedCommodoreStatus | undefined;
-    readonly onOpenObjective: (objectiveId: string) => void;
-    readonly onRequestRoutine?: (() => void) | undefined;
-    readonly onOpenRoutineBoard?: ((commodoreId: string) => void) | undefined;
-    readonly onJumpToDistrict?: ((theaterId: string) => void) | undefined;
-    readonly districts?: readonly WorldDistrictSpec[] | undefined;
-  }) => ReactNode;
   readonly renderCommodoreAsks: (commodoreId: string) => ReactNode;
-  readonly renderObjectivePanel: (props: {
-    readonly commodoreId: string;
-    readonly objectiveId: string;
-    readonly tab: "live" | "goal" | "crew";
-    readonly onSwitchTab: (tab: "live" | "goal" | "crew") => void;
-    readonly onOpenObjective: (objectiveId: string) => void;
-  }) => ReactNode;
 }
 
 export interface TheWorldBootstrapDeps extends TheWorldCoreDeps {
