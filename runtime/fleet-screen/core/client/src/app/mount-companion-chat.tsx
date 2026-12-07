@@ -126,6 +126,7 @@ import {
   commodoreBoard as objectivesCommodoreBoard,
   installCommodoreHost,
 } from "../../../../features/objectives/client/board-commodore.js";
+import { objectiveConversationActions } from "../../../../features/objectives/client/conversation-actions.js";
 import type { ObjectivesClientDeps } from "../../../../features/objectives/client/deps.js";
 import { resultFileUrl, sharedFileUrl, sharedListUrl } from "../../../../features/objectives/client/file-urls.js";
 import {
@@ -162,6 +163,7 @@ import {
   AgentDecisionCard,
   AgentLedger,
 } from "../../../../features/execution/client/agent/index.js";
+import { stopAgentChatTurn } from "../../../../features/execution/client/agent/api.js";
 import { CommanderFlowConversation } from "../../../../features/execution/client/agent/chat/group/commander-flow.js";
 import { registerObjectiveContextRail } from "../../../../features/execution/client/agent/chat/group/context-rail.js";
 import { GroupComposer } from "../../../../features/execution/client/agent/chat/group/group-composer.js";
@@ -3159,16 +3161,10 @@ function CompanionObjectiveDetail({
       .finally(() => setBusy(false));
   }, [busy, strings.objectivesActionFailed]);
 
-  const groupActions = useMemo(() => ({
-    send: async (_target: unknown, text: string) => {
-      await runCompanionObjectivePost(objectiveId, locale, "/commander/steer", { context: text });
-      return { ok: true as const, targets: [] };
-    },
-    stopAll: async () => {
-      await runCompanionObjectivePost(objectiveId, locale, "/commander/stop", {});
-      return { ok: true as const, targets: [] };
-    },
-  }), [objectiveId, locale]);
+  const groupActions = useMemo(
+    () => (objective ? objectiveConversationActions(objective) : null),
+    [objective],
+  );
 
   if (!objective) {
     return (
@@ -3507,8 +3503,10 @@ function CompanionObjectiveDetail({
                     snapshot={timeline}
                     actions={groupActions}
                     language={locale}
-                    onStopOne={async () => {
-                      await runCompanionObjectivePost(objective.id, locale, "/commander/stop", {});
+                    onStopOne={async (speaker) => {
+                      if (speaker.objectiveId) {
+                        await stopAgentChatTurn(speaker.objectiveId, undefined, store);
+                      }
                     }}
                   />
                 ) : null}

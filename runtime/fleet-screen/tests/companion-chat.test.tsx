@@ -2539,8 +2539,24 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
           return jsonResponse({
             entries: [
               { path: "proposal.md", bytes: 42, modifiedAt: 1_700_000_000_000, kind: "text" },
+              { path: "big-korean.md", bytes: 786_440, modifiedAt: 1_700_000_000_000, kind: "text" },
             ],
             truncated: false,
+          });
+        }
+        if (path.startsWith("/api/v1/objectives/shared/chunk")) {
+          const url = new URL(path, "http://127.0.0.1");
+          const offset = Number(url.searchParams.get("offset") ?? "0");
+          const full = new TextEncoder().encode("prefix-한글 경계 안전");
+          const splitAt = 8; // splits the 3-byte UTF-8 sequence for '한' after its first byte
+          const slice = offset === 0 ? full.slice(0, splitAt) : full.slice(splitAt);
+          return jsonResponse({
+            offset,
+            next: offset === 0 ? splitAt : null,
+            size: full.length,
+            version: "v-utf8-1",
+            type: "text/plain",
+            data: Buffer.from(slice).toString("base64"),
           });
         }
         if (path.startsWith("/api/v1/objectives/shared/file")) {
@@ -2731,7 +2747,7 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     await flushUi(60);
     expect(criterionAddCalls[0]).toMatchObject({ objectiveId: "obj-d2-1", criterion: { text: "Zero regressions" } });
 
-    // Shared folder inline preview via shared SharedFileTextContent (markdown + copy).
+    // Shared folder inline preview via shared SharedFileTextContent (markdown + copy + streaming UTF-8 chunk boundary).
     const sharedFileBtn = root.querySelector<HTMLButtonElement>('[data-companion-shared-file="proposal.md"]');
     expect(sharedFileBtn).not.toBeNull();
     act(() => {
@@ -2740,6 +2756,26 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     await flushUi(80);
     expect(root.querySelector('[data-shared-text-mode="markdown"]')?.textContent).toContain("All tracks ready.");
     expect(root.querySelector('[data-shared-copy-all="true"]')).not.toBeNull();
+    act(() => {
+      root.querySelector<HTMLButtonElement>('[data-companion-shared-back="true"]')?.click();
+    });
+    await flushUi(20);
+
+    const bigKoreanBtn = root.querySelector<HTMLButtonElement>('[data-companion-shared-file="big-korean.md"]');
+    expect(bigKoreanBtn).not.toBeNull();
+    act(() => {
+      bigKoreanBtn?.click();
+    });
+    await flushUi(80);
+    const loadMoreBtn = root.querySelector<HTMLButtonElement>('[data-shared-load-more="true"]');
+    expect(loadMoreBtn).not.toBeNull();
+    act(() => {
+      loadMoreBtn?.click();
+    });
+    await flushUi(80);
+    const chunkedText = root.querySelector('[data-shared-text-mode="markdown"]')?.textContent ?? "";
+    expect(chunkedText).toContain("prefix-한글 경계 안전");
+    expect(chunkedText).not.toContain("\uFFFD");
     act(() => {
       root.querySelector<HTMLButtonElement>('[data-companion-shared-back="true"]')?.click();
     });
