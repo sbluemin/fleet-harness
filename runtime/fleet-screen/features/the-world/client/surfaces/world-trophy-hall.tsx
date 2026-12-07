@@ -1,6 +1,6 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import type {
@@ -57,6 +57,7 @@ interface CommodoreFilterOption {
   readonly id: string;
   readonly name: string;
   readonly actor: WorldActorSpec | null;
+  readonly tone: WorldActorSpec["tone"];
   readonly count: number;
 }
 
@@ -66,7 +67,51 @@ interface TheaterFilterOption {
   readonly count: number;
 }
 
+type ProgressiveBucketKey = "objectives" | "prs" | "evidences" | "artifacts" | "followups";
+
 const ALL_SECTIONS: readonly WorldTrophyHallSection[] = ["all", "prs", "evidences", "followups"];
+
+/** 전체 탭 초기 노출 상한 — 대량 완료 목표(343건+)에서도 첫 오픈 DOM·레이아웃 비용을 일정하게 유지한다. */
+const ALL_SECTION_INITIAL_LIMITS: Readonly<Record<ProgressiveBucketKey, number>> = {
+  objectives: 12,
+  prs: 8,
+  evidences: 8,
+  artifacts: 6,
+  followups: 8,
+};
+const SINGLE_SECTION_INITIAL_LIMIT = 24;
+const ALL_SECTION_PAGE_STEP = 24;
+const SINGLE_SECTION_PAGE_STEP = 30;
+/** 사령관 필터 칩에 정적 3D 아바타를 표시할 최대 사령관 수(초과 시 가벼운 톤 도트로 폴백). */
+const MAX_FILTER_AVATAR_CHIPS = 16;
+
+const SHORT_DATE_FORMATTERS: Partial<Record<"en" | "ko", Intl.DateTimeFormat>> = {};
+
+function getShortDateFormatter(locale: "en" | "ko"): Intl.DateTimeFormat | null {
+  const existing = SHORT_DATE_FORMATTERS[locale];
+  if (existing) return existing;
+  try {
+    const created = new Intl.DateTimeFormat(locale === "en" ? "en-US" : "ko-KR", {
+      month: "short",
+      day: "numeric",
+    });
+    SHORT_DATE_FORMATTERS[locale] = created;
+    return created;
+  } catch {
+    return null;
+  }
+}
+
+function formatShortDate(epochMs: number | null, locale: "en" | "ko"): string {
+  if (epochMs === null || !Number.isFinite(epochMs)) return "";
+  const formatter = getShortDateFormatter(locale);
+  if (!formatter) return "";
+  try {
+    return formatter.format(epochMs);
+  } catch {
+    return "";
+  }
+}
 
 function isSafeExternalUrl(url: string | null | undefined): url is string {
   if (!url) return false;
@@ -78,18 +123,6 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function formatShortDate(epochMs: number | null, locale: string): string {
-  if (epochMs === null || !Number.isFinite(epochMs)) return "";
-  try {
-    return new Intl.DateTimeFormat(locale === "en" ? "en-US" : "ko-KR", {
-      month: "short",
-      day: "numeric",
-    }).format(epochMs);
-  } catch {
-    return "";
-  }
 }
 
 function deriveFileBadge(ev: WorldDeliverableEvidenceItem, t: TrophyTranslate): string {
@@ -110,38 +143,798 @@ function followupKey(fu: Pick<WorldOpenFollowupItem, "objectiveId" | "id">): str
   return `${fu.objectiveId}:${fu.id}`;
 }
 
-function matchesSearchQuery(
-  normalizedQuery: string,
-  fields: readonly (string | number | null | undefined)[],
-): boolean {
-  if (!normalizedQuery) return true;
-  const haystack = fields
-    .filter((value): value is string | number => value !== null && value !== undefined && value !== "")
-    .map((value) => String(value).toLowerCase())
-    .join(" ");
+function buildSearchHaystack(fields: readonly (string | number | null | undefined)[]): string {
+  let out = "";
+  for (let i = 0; i < fields.length; i += 1) {
+    const value = fields[i];
+    if (value === null || value === undefined || value === "") continue;
+    const part = String(value).toLowerCase();
+    if (!part) continue;
+    out = out ? `${out} ${part}` : part;
+  }
+  return out;
+}
+
+function matchesSearchTokens(haystack: string, tokens: readonly string[]): boolean {
+  if (tokens.length === 0) return true;
   if (!haystack) return false;
-  const tokens = normalizedQuery.split(/\s+/).filter(Boolean);
-  return tokens.every((token) => haystack.includes(token));
+  for (let i = 0; i < tokens.length; i += 1) {
+    if (!haystack.includes(tokens[i]!)) return false;
+  }
+  return true;
 }
 
 function objectivePrPillTone(prs: readonly WorldDeliverablePrItem[]): string {
   if (prs.length === 0) return "is-unchecked";
-  const states = prs.map(classifyPrDisplayState);
-  if (states.every((s) => s === "merged")) return "is-merged";
-  if (states.some((s) => s === "open")) return "is-open";
-  if (states.some((s) => s === "error")) return "is-error";
-  if (states.some((s) => s === "unavailable")) return "is-unavailable";
-  if (states.every((s) => s === "closed")) return "is-closed";
+  let allMerged = true;
+  let allClosed = true;
+  let hasOpen = false;
+  let hasError = false;
+  let hasUnavailable = false;
+  for (let i = 0; i < prs.length; i += 1) {
+    const s = classifyPrDisplayState(prs[i]!);
+    if (s !== "merged") allMerged = false;
+    if (s !== "closed") allClosed = false;
+    if (s === "open") hasOpen = true;
+    else if (s === "error") hasError = true;
+    else if (s === "unavailable") hasUnavailable = true;
+  }
+  if (allMerged) return "is-merged";
+  if (hasOpen) return "is-open";
+  if (hasError) return "is-error";
+  if (hasUnavailable) return "is-unavailable";
+  if (allClosed) return "is-closed";
   return "is-unchecked";
 }
+
+function sameCommodoreActors(
+  prev: readonly WorldActorSpec[],
+  next: readonly WorldActorSpec[],
+): boolean {
+  if (prev === next) return true;
+  let pi = 0;
+  let ni = 0;
+  while (true) {
+    while (pi < prev.length && (prev[pi]!.role !== "commodore" || !prev[pi]!.commodoreId)) pi += 1;
+    while (ni < next.length && (next[ni]!.role !== "commodore" || !next[ni]!.commodoreId)) ni += 1;
+    const pa = pi < prev.length ? prev[pi]! : null;
+    const na = ni < next.length ? next[ni]! : null;
+    if (pa === null && na === null) return true;
+    if (pa === null || na === null) return false;
+    if (
+      pa.id !== na.id
+      || pa.commodoreId !== na.commodoreId
+      || pa.name !== na.name
+      || pa.tone !== na.tone
+      || pa.baseId !== na.baseId
+      || pa.state !== na.state
+    ) {
+      return false;
+    }
+    pi += 1;
+    ni += 1;
+  }
+}
+
+/**
+ * 카드 메타 행용 경량 사령관 표식.
+ * 수백 장 카드마다 3D WebGL2 `MongleAvatar` 캔버스를 생성하지 않고 시맨틱 톤 도트로 표시한다.
+ */
+const TrophyCommodoreOwner = memo(function TrophyCommodoreOwner({
+  name,
+  tone,
+}: {
+  readonly name: string;
+  readonly tone: WorldActorSpec["tone"];
+}) {
+  return (
+    <span className="the-world-th-owner">
+      <span className="the-world-tone-dot" data-tone={tone} aria-hidden="true" />
+      <span>{name}</span>
+    </span>
+  );
+});
+
+const TrophyObjectiveCard = memo(function TrophyObjectiveCard({
+  item,
+  village,
+  ownerTone,
+  language,
+  t,
+  retroOpen,
+  onToggleRetro,
+  onWarpToVillage,
+  onVisitCommodore,
+  onOpenDialogue,
+  onInspectObjective,
+  onOpenInConsole,
+  onClose,
+}: {
+  readonly item: WorldTrophyObjectiveItem;
+  readonly village: WorldVillageSpec | null;
+  readonly ownerTone: WorldActorSpec["tone"];
+  readonly language: "en" | "ko";
+  readonly t: TrophyTranslate;
+  readonly retroOpen: boolean;
+  readonly onToggleRetro: (objectiveId: string) => void;
+  readonly onWarpToVillage?: ((village: WorldVillageSpec) => void) | undefined;
+  readonly onVisitCommodore: (actorId: string, objectiveId?: string | null) => void;
+  readonly onOpenDialogue: (actorId: string) => void;
+  readonly onInspectObjective: (commodoreActorId: string, objectiveId: string) => void;
+  readonly onOpenInConsole: (commodoreId: string, objectiveId: string) => void;
+  readonly onClose: () => void;
+}) {
+  const retro = item.retrospective;
+  const retroCount = retro ? retro.wentWell.length + retro.fellShort.length : 0;
+  const dateText = formatShortDate(item.doneAt ?? item.activityAt, language);
+
+  return (
+    <article className="the-world-th-card">
+      <div className="the-world-th-card-top">
+        <div className="the-world-th-card-main">
+          <div className="the-world-th-card-title-row">
+            <span className="the-world-th-card-title">{item.title}</span>
+            {item.archived ? (
+              <span className="the-world-th-badge is-closed">{t("objectiveArchived")}</span>
+            ) : item.done ? (
+              <span className="the-world-th-badge is-positive">{t("objectiveDone")}</span>
+            ) : null}
+          </div>
+          <div className="the-world-th-card-meta">
+            <TrophyCommodoreOwner name={item.commodoreName} tone={ownerTone} />
+            {item.theaterLabel ? (
+              <span className="the-world-th-theater-pill">{item.theaterLabel}</span>
+            ) : null}
+            {dateText ? <span className="the-world-th-meta-sep">{dateText}</span> : null}
+          </div>
+        </div>
+
+        <div className="the-world-th-actions">
+          {village && onWarpToVillage ? (
+            <button
+              type="button"
+              className="the-world-th-btn"
+              aria-label={t("actionWarpVillageAria", { name: item.commodoreName })}
+              onMouseEnter={() => playDistrictHover()}
+              onClick={() => {
+                playDistrictSelect();
+                onClose();
+                onWarpToVillage(village);
+              }}
+            >
+              <WorldIcon name="approach" size={12} tone="cerulean" />
+              <span>{t("actionWarpVillage")}</span>
+            </button>
+          ) : item.commodoreActorId ? (
+            <button
+              type="button"
+              className="the-world-th-btn"
+              aria-label={t("actionWarpVillageAria", { name: item.commodoreName })}
+              onClick={() => onVisitCommodore(item.commodoreActorId!, item.objectiveId)}
+            >
+              <WorldIcon name="approach" size={12} tone="cerulean" />
+              <span>{t("actionWarpVillage")}</span>
+            </button>
+          ) : null}
+          {item.commodoreActorId ? (
+            <button
+              type="button"
+              className="the-world-th-btn"
+              aria-label={t("actionDialogueAria", { name: item.commodoreName })}
+              onClick={() => {
+                playDistrictSelect();
+                onClose();
+                onOpenDialogue(item.commodoreActorId!);
+              }}
+            >
+              <WorldIcon name="chat" size={12} tone="amber" />
+              <span>{t("actionDialogue")}</span>
+            </button>
+          ) : null}
+          {item.commodoreActorId ? (
+            <button
+              type="button"
+              className="the-world-th-btn is-accent"
+              aria-label={t("actionInspectObjectiveAria", { title: item.title })}
+              onClick={() => {
+                playDistrictSelect();
+                onInspectObjective(item.commodoreActorId!, item.objectiveId);
+              }}
+            >
+              <WorldIcon name="inspect" size={12} tone="amber" />
+              <span>{t("actionInspectObjective")}</span>
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="the-world-th-btn is-icon-only"
+            aria-label={t("actionOpenConsoleAria", { title: item.title })}
+            title={t("actionOpenConsoleTitle")}
+            onClick={() => onOpenInConsole(item.commodoreId, item.objectiveId)}
+          >
+            <WorldIcon name="portalExit" size={12} tone="cerulean" />
+          </button>
+        </div>
+      </div>
+
+      {(item.prs.length > 0 || item.evidences.length > 0 || item.openFollowups.length > 0) ? (
+        <div className="the-world-th-pill-row">
+          {item.prs.length > 0 ? (
+            <span className={`the-world-th-badge ${objectivePrPillTone(item.prs)}`}>
+              {t("objectivePrPill", { count: item.prs.length })}
+            </span>
+          ) : null}
+          {item.evidences.length > 0 ? (
+            <span className="the-world-th-badge is-unchecked">
+              {t("objectiveEvidencePill", { count: item.evidences.length })}
+            </span>
+          ) : null}
+          {item.openFollowups.length > 0 ? (
+            <span className="the-world-th-badge is-warn">
+              {t("objectiveFollowupPill", { count: item.openFollowups.length })}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+
+      {retro && retroCount > 0 ? (
+        <div className="the-world-th-retro">
+          <button
+            type="button"
+            className="the-world-th-retro-toggle"
+            aria-expanded={retroOpen}
+            onClick={() => onToggleRetro(item.objectiveId)}
+          >
+            <WorldIcon name={retroOpen ? "chevronUp" : "chevronDown"} size={12} tone="brass" />
+            <span>{t("objectiveRetroToggle", { count: retroCount })}</span>
+          </button>
+          {retroOpen ? (
+            <div className="the-world-th-retro-grid">
+              {retro.wentWell.length > 0 ? (
+                <div className="the-world-th-retro-col">
+                  <span className="the-world-th-retro-heading is-well">{t("objectiveRetroWell")}</span>
+                  <ul className="the-world-th-retro-list">
+                    {retro.wentWell.map((entry, idx) => (
+                      <li key={idx}>
+                        <span>{entry.point}</span>
+                        {entry.because ? (
+                          <span className="the-world-th-retro-detail">
+                            {t("objectiveRetroBecause")}: {entry.because}
+                          </span>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+              {retro.fellShort.length > 0 ? (
+                <div className="the-world-th-retro-col">
+                  <span className="the-world-th-retro-heading is-short">{t("objectiveRetroShort")}</span>
+                  <ul className="the-world-th-retro-list">
+                    {retro.fellShort.map((entry, idx) => (
+                      <li key={idx}>
+                        <span>{entry.point}</span>
+                        {entry.ifOnly ? (
+                          <span className="the-world-th-retro-detail">
+                            {t("objectiveRetroIfOnly")}: {entry.ifOnly}
+                          </span>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </article>
+  );
+});
+
+const TrophyPrCard = memo(function TrophyPrCard({
+  pr,
+  ownerTone,
+  t,
+  onInspectObjective,
+}: {
+  readonly pr: WorldDeliverablePrItem;
+  readonly ownerTone: WorldActorSpec["tone"];
+  readonly t: TrophyTranslate;
+  readonly onInspectObjective: (commodoreActorId: string, objectiveId: string) => void;
+}) {
+  const repoSlug = `${pr.owner}/${pr.repo}`;
+  const displayTitle = pr.title ?? pr.label ?? `${repoSlug} #${pr.number}`;
+  const displayState = classifyPrDisplayState(pr);
+  const reasonLabel = pr.state === "error" ? getPrErrorReasonLabel(pr.errorCode, t) : null;
+
+  return (
+    <article className="the-world-th-card">
+      <div className="the-world-th-card-top">
+        <div className="the-world-th-card-main">
+          <div className="the-world-th-card-title-row">
+            <span
+              className={`the-world-th-badge is-${displayState}`}
+              data-pr-display-state={displayState}
+              title={reasonLabel ?? undefined}
+            >
+              {getPrDisplayStateLabel(displayState, t)}
+            </span>
+            {reasonLabel ? (
+              <span className="the-world-th-pr-reason">{reasonLabel}</span>
+            ) : null}
+            <span className="the-world-th-code">{`${repoSlug} #${pr.number}`}</span>
+            {pr.stale && displayState !== "unchecked" && displayState !== "unavailable" && displayState !== "error" ? (
+              <span className="the-world-th-badge is-warn">{t("prStaleBadge")}</span>
+            ) : null}
+          </div>
+          <div className="the-world-th-card-title">{displayTitle}</div>
+          {pr.note ? <p className="the-world-th-note">{pr.note}</p> : null}
+          <div className="the-world-th-card-meta">
+            <TrophyCommodoreOwner name={pr.commodoreName} tone={ownerTone} />
+            {pr.theaterLabel ? (
+              <span className="the-world-th-theater-pill">{pr.theaterLabel}</span>
+            ) : null}
+            <span className="the-world-th-meta-sep">{pr.objectiveTitle}</span>
+          </div>
+        </div>
+
+        <div className="the-world-th-actions">
+          {isSafeExternalUrl(pr.url) ? (
+            <a
+              className="the-world-th-btn is-accent"
+              href={pr.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={t("prOpenExternalAria", { repo: repoSlug, number: pr.number })}
+            >
+              <WorldIcon name="portalExit" size={12} tone="amber" />
+              <span>{t("prOpenExternal")}</span>
+            </a>
+          ) : null}
+          {pr.commodoreActorId ? (
+            <button
+              type="button"
+              className="the-world-th-btn"
+              aria-label={t("actionInspectObjectiveAria", { title: pr.objectiveTitle })}
+              onClick={() => {
+                playDistrictSelect();
+                onInspectObjective(pr.commodoreActorId!, pr.objectiveId);
+              }}
+            >
+              <WorldIcon name="inspect" size={12} tone="cerulean" />
+              <span>{t("actionInspectObjective")}</span>
+            </button>
+          ) : null}
+        </div>
+      </div>
+    </article>
+  );
+});
+
+const TrophyEvidenceCard = memo(function TrophyEvidenceCard({
+  ev,
+  ownerTone,
+  t,
+  onOpenPreview,
+  onInspectObjective,
+}: {
+  readonly ev: WorldDeliverableEvidenceItem;
+  readonly ownerTone: WorldActorSpec["tone"];
+  readonly t: TrophyTranslate;
+  readonly onOpenPreview: (ev: WorldDeliverableEvidenceItem) => void;
+  readonly onInspectObjective: (commodoreActorId: string, objectiveId: string) => void;
+}) {
+  const badge = deriveFileBadge(ev, t);
+  const displayName = ev.label || ev.name;
+  const sizeText = formatBytes(ev.bytes);
+  const dimText = ev.isImage && ev.width && ev.height ? `${ev.width}×${ev.height}` : null;
+
+  return (
+    <article className="the-world-th-evidence-card">
+      <button
+        type="button"
+        className="the-world-th-evidence-trigger"
+        aria-label={
+          ev.isImage
+            ? t("evidenceOpenImageAria", { name: displayName })
+            : t("evidenceOpenReportAria", { name: displayName })
+        }
+        onClick={() => onOpenPreview(ev)}
+      >
+        {ev.isImage ? (
+          <img
+            className="the-world-th-evidence-thumb"
+            src={ev.mediaUrl}
+            alt={displayName}
+            loading="lazy"
+            decoding="async"
+          />
+        ) : (
+          <div className="the-world-th-evidence-doc">
+            <WorldIcon name="scroll" size={24} tone="cerulean" />
+            <span className="the-world-th-evidence-ext">{badge}</span>
+            <span className="the-world-th-evidence-size">{sizeText}</span>
+          </div>
+        )}
+      </button>
+
+      <div className="the-world-th-evidence-body">
+        <div className="the-world-th-card-title-row">
+          <span className="the-world-th-card-title">{displayName}</span>
+          <span className="the-world-th-badge">{badge}</span>
+        </div>
+        {ev.note ? <p className="the-world-th-note">{ev.note}</p> : null}
+        <div className="the-world-th-card-meta">
+          <TrophyCommodoreOwner name={ev.commodoreName} tone={ownerTone} />
+          {ev.theaterLabel ? (
+            <span className="the-world-th-theater-pill">{ev.theaterLabel}</span>
+          ) : null}
+        </div>
+        <div className="the-world-th-card-meta">
+          <span className="the-world-th-meta-sep">{ev.objectiveTitle}</span>
+          {dimText ? <span className="the-world-th-code">{dimText}</span> : null}
+          {ev.isImage ? <span className="the-world-th-code">{sizeText}</span> : null}
+        </div>
+        <div className="the-world-th-evidence-foot">
+          <button
+            type="button"
+            className="the-world-th-btn is-accent"
+            onClick={() => onOpenPreview(ev)}
+          >
+            <WorldIcon name={ev.isImage ? "camera" : "scroll"} size={12} tone="amber" />
+            <span>{t("evidenceOpenPreview")}</span>
+          </button>
+          {ev.commodoreActorId ? (
+            <button
+              type="button"
+              className="the-world-th-btn"
+              aria-label={t("actionInspectObjectiveAria", { title: ev.objectiveTitle })}
+              onClick={() => {
+                playDistrictSelect();
+                onInspectObjective(ev.commodoreActorId!, ev.objectiveId);
+              }}
+            >
+              <WorldIcon name="inspect" size={12} tone="cerulean" />
+              <span>{t("actionInspectObjective")}</span>
+            </button>
+          ) : null}
+        </div>
+      </div>
+    </article>
+  );
+});
+
+const TrophyArtifactCard = memo(function TrophyArtifactCard({
+  artifact,
+  ownerTone,
+  t,
+}: {
+  readonly artifact: WorldDeliverableArtifactItem;
+  readonly ownerTone: WorldActorSpec["tone"];
+  readonly t: TrophyTranslate;
+}) {
+  const label = artifact.label || artifact.url;
+  return (
+    <article className="the-world-th-card">
+      <div className="the-world-th-card-top">
+        <div className="the-world-th-card-main">
+          <div className="the-world-th-card-title">{label}</div>
+          {artifact.note ? <p className="the-world-th-note">{artifact.note}</p> : null}
+          <div className="the-world-th-card-meta">
+            <TrophyCommodoreOwner name={artifact.commodoreName} tone={ownerTone} />
+            {artifact.theaterLabel ? (
+              <span className="the-world-th-theater-pill">{artifact.theaterLabel}</span>
+            ) : null}
+            <span className="the-world-th-meta-sep">{artifact.objectiveTitle}</span>
+          </div>
+        </div>
+        <div className="the-world-th-actions">
+          {isSafeExternalUrl(artifact.url) ? (
+            <a
+              className="the-world-th-btn is-accent"
+              href={artifact.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={t("artifactOpenExternalAria", { label })}
+            >
+              <WorldIcon name="portalExit" size={12} tone="amber" />
+              <span>{t("artifactOpenExternal")}</span>
+            </a>
+          ) : null}
+        </div>
+      </div>
+    </article>
+  );
+});
+
+const IDLE_FOLLOWUP_STATE: FollowupActionState = { status: "idle" };
+
+const TrophyFollowupCard = memo(function TrophyFollowupCard({
+  fu,
+  ownerTone,
+  t,
+  actionState,
+  isExpanded,
+  canAdoptApi,
+  canDiscardApi,
+  fallbackCreatedObjectiveId,
+  onToggleExpand,
+  onAdopt,
+  onDiscard,
+  onInspectObjective,
+  onOpenInConsole,
+}: {
+  readonly fu: WorldOpenFollowupItem;
+  readonly ownerTone: WorldActorSpec["tone"];
+  readonly t: TrophyTranslate;
+  readonly actionState: FollowupActionState;
+  readonly isExpanded: boolean;
+  readonly canAdoptApi: boolean;
+  readonly canDiscardApi: boolean;
+  readonly fallbackCreatedObjectiveId: string | null;
+  readonly onToggleExpand: (key: string) => void;
+  readonly onAdopt: (fu: WorldOpenFollowupItem) => void;
+  readonly onDiscard: (fu: WorldOpenFollowupItem) => void;
+  readonly onInspectObjective: (commodoreActorId: string, objectiveId: string) => void;
+  readonly onOpenInConsole: (commodoreId: string, objectiveId: string) => void;
+}) {
+  const key = followupKey(fu);
+  const isBusy = actionState.status === "adopting" || actionState.status === "discarding";
+  const hasDetails = Boolean(fu.brief) || fu.evidence.length > 0;
+  const resolvedCreatedId = actionState.createdObjectiveId ?? fallbackCreatedObjectiveId;
+
+  return (
+    <article className="the-world-th-card the-world-th-followup-card">
+      <div className="the-world-th-card-main">
+        <div className="the-world-th-card-title-row">
+          <WorldIcon name="sparkle" size={13} tone="amber" />
+          <span className="the-world-th-card-title">{fu.title}</span>
+        </div>
+        {fu.summary ? <p className="the-world-th-note">{fu.summary}</p> : null}
+        {fu.userImpact ? (
+          <div className="the-world-th-followup-impact">
+            <span className="the-world-th-followup-impact-label">{t("followupImpactLabel")}</span>
+            <span>{fu.userImpact}</span>
+          </div>
+        ) : null}
+        <div className="the-world-th-card-meta">
+          <TrophyCommodoreOwner name={fu.commodoreName} tone={ownerTone} />
+          {fu.theaterLabel ? (
+            <span className="the-world-th-theater-pill">{fu.theaterLabel}</span>
+          ) : null}
+          <span className="the-world-th-meta-sep">{fu.objectiveTitle}</span>
+        </div>
+      </div>
+
+      {hasDetails ? (
+        <div>
+          <button
+            type="button"
+            className="the-world-th-retro-toggle"
+            aria-expanded={isExpanded}
+            onClick={() => onToggleExpand(key)}
+          >
+            <WorldIcon name={isExpanded ? "chevronUp" : "chevronDown"} size={12} tone="brass" />
+            <span>
+              {isExpanded
+                ? t("followupEvidenceHide")
+                : t("followupEvidenceToggle", { count: fu.evidenceCount })}
+            </span>
+          </button>
+          {isExpanded ? (
+            <div className="the-world-th-followup-evidence">
+              {fu.brief ? (
+                <div>
+                  <strong>{t("followupBriefLabel")}:</strong> {fu.brief}
+                </div>
+              ) : null}
+              {fu.evidence.length > 0 ? (
+                <ul className="the-world-th-followup-evidence-list">
+                  {fu.evidence.map((ev, idx) => (
+                    <li key={idx}>
+                      <span className="the-world-th-code">[{ev.kind}]</span>{" "}
+                      {ev.path ? (
+                        <span className="the-world-th-code">
+                          {ev.path}
+                          {ev.line !== null ? `:${ev.line}` : ""}
+                        </span>
+                      ) : null}{" "}
+                      {ev.text ?? ev.note ?? ""}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className="the-world-th-followup-footer">
+        {actionState.status === "adopted" ? (
+          <div
+            className="the-world-th-inline-status is-adopted"
+            data-trophy-adopted-status="true"
+            role="status"
+          >
+            <WorldIcon name="trophy" size={13} tone="moss" />
+            <span>{t("followupAdoptedStatus")}</span>
+            {resolvedCreatedId ? (
+              <button
+                type="button"
+                className="the-world-th-btn is-primary"
+                data-trophy-open-created-btn="true"
+                aria-label={t("followupOpenCreatedAria")}
+                onClick={() => {
+                  playDistrictSelect();
+                  if (fu.commodoreActorId) {
+                    onInspectObjective(fu.commodoreActorId, resolvedCreatedId);
+                  } else {
+                    onOpenInConsole(fu.commodoreId, resolvedCreatedId);
+                  }
+                }}
+              >
+                <WorldIcon name="inspect" size={12} tone="moss" />
+                <span>{t("followupOpenCreatedBtn")}</span>
+              </button>
+            ) : null}
+          </div>
+        ) : actionState.status === "discarded" ? (
+          <div className="the-world-th-inline-status is-discarded" role="status">
+            <span>{t("followupDiscardedStatus")}</span>
+          </div>
+        ) : (
+          <div className="the-world-th-actions">
+            {fu.canAdopt && canAdoptApi ? (
+              <button
+                type="button"
+                className="the-world-th-btn is-primary"
+                data-trophy-adopt-btn="true"
+                aria-busy={actionState.status === "adopting" ? "true" : undefined}
+                aria-label={t("followupAdoptAria", { title: fu.title })}
+                disabled={isBusy}
+                onClick={() => onAdopt(fu)}
+              >
+                <WorldIcon name="sparkle" size={12} tone="moss" />
+                <span>
+                  {actionState.status === "adopting"
+                    ? t("followupAdoptingBtn")
+                    : t("followupAdoptBtn")}
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="the-world-th-btn is-accent"
+                data-trophy-adopt-btn="true"
+                aria-label={t("followupReviewOnBoardAria", { title: fu.title })}
+                onClick={() => {
+                  playDistrictSelect();
+                  if (fu.commodoreActorId) {
+                    onInspectObjective(fu.commodoreActorId, fu.objectiveId);
+                  } else {
+                    onOpenInConsole(fu.commodoreId, fu.objectiveId);
+                  }
+                }}
+              >
+                <WorldIcon name="inspect" size={12} tone="amber" />
+                <span>{t("followupReviewOnBoardBtn")}</span>
+              </button>
+            )}
+
+            {fu.canAdopt && canDiscardApi ? (
+              <button
+                type="button"
+                className="the-world-th-btn"
+                aria-busy={actionState.status === "discarding" ? "true" : undefined}
+                aria-label={t("followupDiscardAria", { title: fu.title })}
+                disabled={isBusy}
+                onClick={() => onDiscard(fu)}
+              >
+                <span>
+                  {actionState.status === "discarding"
+                    ? t("followupDiscardingBtn")
+                    : t("followupDiscardBtn")}
+                </span>
+              </button>
+            ) : null}
+
+            {fu.commodoreActorId ? (
+              <button
+                type="button"
+                className="the-world-th-btn"
+                aria-label={t("actionInspectObjectiveAria", { title: fu.objectiveTitle })}
+                onClick={() => {
+                  playDistrictSelect();
+                  onInspectObjective(fu.commodoreActorId!, fu.objectiveId);
+                }}
+              >
+                <WorldIcon name="inspect" size={12} tone="cerulean" />
+                <span>{t("actionInspectObjective")}</span>
+              </button>
+            ) : null}
+          </div>
+        )}
+
+        {actionState.status === "error" && actionState.error ? (
+          <div className="the-world-th-inline-status is-error" role="alert">
+            <WorldIcon name="warning" size={13} tone="warn" />
+            <span>{t("followupActionFailed", { error: actionState.error })}</span>
+          </div>
+        ) : null}
+      </div>
+    </article>
+  );
+});
+
+const TrophyLoadMoreBar = memo(function TrophyLoadMoreBar({
+  bucket,
+  shown,
+  total,
+  step,
+  sectionLabel,
+  t,
+  onLoadMore,
+  jumpSection,
+  onJumpSection,
+}: {
+  readonly bucket: ProgressiveBucketKey;
+  readonly shown: number;
+  readonly total: number;
+  readonly step: number;
+  readonly sectionLabel: string;
+  readonly t: TrophyTranslate;
+  readonly onLoadMore: (bucket: ProgressiveBucketKey) => void;
+  readonly jumpSection?: Exclude<WorldTrophyHallSection, "all"> | undefined;
+  readonly onJumpSection?: ((sec: Exclude<WorldTrophyHallSection, "all">) => void) | undefined;
+}) {
+  const remaining = total - shown;
+  if (remaining <= 0) return null;
+  const nextCount = Math.min(step, remaining);
+
+  return (
+    <div className="the-world-th-more-bar" data-trophy-load-more={bucket}>
+      <span className="the-world-th-more-count">
+        {t("showingCount", { shown, total })}
+      </span>
+      <div className="the-world-th-more-actions">
+        <button
+          type="button"
+          className="the-world-th-btn"
+          data-trophy-load-more-btn={bucket}
+          aria-label={t("loadMoreAria", { section: sectionLabel, count: nextCount })}
+          onClick={() => {
+            playDistrictSelect();
+            onLoadMore(bucket);
+          }}
+        >
+          <span>{t("loadMoreBtn", { count: nextCount })}</span>
+        </button>
+        {jumpSection && onJumpSection ? (
+          <button
+            type="button"
+            className="the-world-th-btn is-accent"
+            onClick={() => {
+              playDistrictSelect();
+              onJumpSection(jumpSection);
+            }}
+          >
+            <span>{t("viewSectionTabBtn", { section: sectionLabel })}</span>
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+});
 
 /**
  * 「함대 전과·PR & 후속 안건 전시관」 서브컴포넌트 (`React.memo`).
  *
  * `퀘스트 게시판 › 완료 보고` 탭에 마운트되며, 완료·보관 목표의 PR 현황,
  * 봉인 결과물(스크린샷 확대 / 마크다운·리포트 인월드 미리보기), 열린 후속 안건 1클릭 채택을 제공한다.
+ * 대량 완료 목표(343건+)에서도 즉시 열리도록 섹션별 점진 렌더링·사전 색인 검색·경량 카드 표식을 적용한다.
  */
-export const WorldTrophyHall = memo(function WorldTrophyHall({
+function WorldTrophyHallInner({
   data,
   actors,
   villages,
@@ -171,12 +964,17 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
   );
   const [selectedTheaterId, setSelectedTheaterId] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [expandedRetroIds, setExpandedRetroIds] = useState<Readonly<Record<string, boolean>>>({});
   const [expandedFollowupIds, setExpandedFollowupIds] = useState<Readonly<Record<string, boolean>>>({});
   const [followupActions, setFollowupActions] = useState<Readonly<Record<string, FollowupActionState>>>({});
   const [settledFollowups, setSettledFollowups] = useState<readonly WorldOpenFollowupItem[]>([]);
   const [previewItem, setPreviewItem] = useState<WorldDeliverableEvidenceItem | null>(null);
   const [previewPlain, setPreviewPlain] = useState<boolean>(false);
+  const [extraLimitsState, setExtraLimitsState] = useState<{
+    readonly key: string;
+    readonly extra: Readonly<Partial<Record<ProgressiveBucketKey, number>>>;
+  }>({ key: "", extra: {} });
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   // Sync external navigation props (e.g., clicking a village trophy statue or gazette deep link)
@@ -205,6 +1003,26 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
   const closePreview = useCallback(() => {
     setPreviewItem(null);
     setPreviewPlain(false);
+  }, []);
+
+  const handleOpenPreview = useCallback((ev: WorldDeliverableEvidenceItem) => {
+    playDistrictSelect();
+    setPreviewPlain(false);
+    setPreviewItem(ev);
+  }, []);
+
+  const handleToggleRetro = useCallback((objectiveId: string) => {
+    setExpandedRetroIds((prev) => ({
+      ...prev,
+      [objectiveId]: !prev[objectiveId],
+    }));
+  }, []);
+
+  const handleToggleFollowup = useCallback((key: string) => {
+    setExpandedFollowupIds((prev) => ({
+      ...prev,
+      [key]: !prev[key],
+    }));
   }, []);
 
   usePopupDismiss({
@@ -278,147 +1096,187 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
     return map;
   }, [villages]);
 
-  const normalizedSearch = searchQuery.trim().toLowerCase();
+  // 항목별 소문자 검색 문자열을 컬렉션당 1회만 사전 생성해 키 입력당 배열·문자열 재할당을 제거한다.
+  const objectiveHaystacks = useMemo(
+    () =>
+      allObjectives.map((item) =>
+        buildSearchHaystack([
+          item.title,
+          item.commodoreName,
+          item.theaterLabel,
+          ...item.prs.flatMap((pr) => [
+            `${pr.owner}/${pr.repo}`,
+            `#${pr.number}`,
+            `pr #${pr.number}`,
+            pr.number,
+            pr.title,
+            pr.label,
+            pr.note,
+          ]),
+          ...item.evidences.flatMap((ev) => [ev.name, ev.label, ev.note]),
+          ...item.artifacts.flatMap((art) => [art.label, art.note, art.url]),
+          ...item.openFollowups.flatMap((fu) => [fu.title, fu.summary, fu.userImpact, fu.brief]),
+          ...(item.retrospective
+            ? [
+                ...item.retrospective.wentWell.flatMap((e) => [e.point, e.because]),
+                ...item.retrospective.fellShort.flatMap((e) => [e.point, e.ifOnly]),
+              ]
+            : []),
+        ]),
+      ),
+    [allObjectives],
+  );
+
+  const prHaystacks = useMemo(
+    () =>
+      allPrs.map((item) =>
+        buildSearchHaystack([
+          item.owner,
+          item.repo,
+          `${item.owner}/${item.repo}`,
+          `#${item.number}`,
+          `pr #${item.number}`,
+          item.number,
+          item.title,
+          item.label,
+          item.note,
+          item.objectiveTitle,
+          item.commodoreName,
+          item.theaterLabel,
+        ]),
+      ),
+    [allPrs],
+  );
+
+  const evidenceHaystacks = useMemo(
+    () =>
+      allEvidences.map((item) =>
+        buildSearchHaystack([
+          item.name,
+          item.label,
+          item.note,
+          item.mediaType,
+          item.objectiveTitle,
+          item.commodoreName,
+          item.theaterLabel,
+        ]),
+      ),
+    [allEvidences],
+  );
+
+  const artifactHaystacks = useMemo(
+    () =>
+      allArtifacts.map((item) =>
+        buildSearchHaystack([
+          item.label,
+          item.note,
+          item.url,
+          item.objectiveTitle,
+          item.commodoreName,
+          item.theaterLabel,
+        ]),
+      ),
+    [allArtifacts],
+  );
+
+  const followupHaystacks = useMemo(
+    () =>
+      allFollowups.map((item) =>
+        buildSearchHaystack([
+          item.title,
+          item.summary,
+          item.userImpact,
+          item.brief,
+          item.objectiveTitle,
+          item.commodoreName,
+          item.theaterLabel,
+          ...item.evidence.flatMap((ev) => [ev.path, ev.text, ev.note]),
+        ]),
+      ),
+    [allFollowups],
+  );
+
+  const normalizedSearch = deferredSearchQuery.trim().toLowerCase();
+  const searchTokens = useMemo(
+    () => (normalizedSearch.length === 0 ? [] : normalizedSearch.split(/\s+/).filter(Boolean)),
+    [normalizedSearch],
+  );
 
   const searchMatchedObjectives = useMemo(
     () =>
-      normalizedSearch.length === 0
+      searchTokens.length === 0
         ? allObjectives
-        : allObjectives.filter((item) =>
-            matchesSearchQuery(normalizedSearch, [
-              item.title,
-              item.commodoreName,
-              item.theaterLabel,
-              ...item.prs.flatMap((pr) => [
-                `${pr.owner}/${pr.repo}`,
-                `#${pr.number}`,
-                `pr #${pr.number}`,
-                pr.number,
-                pr.title,
-                pr.label,
-                pr.note,
-              ]),
-              ...item.evidences.flatMap((ev) => [ev.name, ev.label, ev.note]),
-              ...item.artifacts.flatMap((art) => [art.label, art.note, art.url]),
-              ...item.openFollowups.flatMap((fu) => [fu.title, fu.summary, fu.userImpact, fu.brief]),
-              ...(item.retrospective
-                ? [
-                  ...item.retrospective.wentWell.flatMap((e) => [e.point, e.because]),
-                  ...item.retrospective.fellShort.flatMap((e) => [e.point, e.ifOnly]),
-                ]
-                : []),
-            ]),
-          ),
-    [allObjectives, normalizedSearch],
+        : allObjectives.filter((_, idx) => matchesSearchTokens(objectiveHaystacks[idx] ?? "", searchTokens)),
+    [allObjectives, objectiveHaystacks, searchTokens],
   );
   const searchMatchedPrs = useMemo(
     () =>
-      normalizedSearch.length === 0
+      searchTokens.length === 0
         ? allPrs
-        : allPrs.filter((item) =>
-            matchesSearchQuery(normalizedSearch, [
-              item.owner,
-              item.repo,
-              `${item.owner}/${item.repo}`,
-              `#${item.number}`,
-              `pr #${item.number}`,
-              item.number,
-              item.title,
-              item.label,
-              item.note,
-              item.objectiveTitle,
-              item.commodoreName,
-              item.theaterLabel,
-            ]),
-          ),
-    [allPrs, normalizedSearch],
+        : allPrs.filter((_, idx) => matchesSearchTokens(prHaystacks[idx] ?? "", searchTokens)),
+    [allPrs, prHaystacks, searchTokens],
   );
   const searchMatchedEvidences = useMemo(
     () =>
-      normalizedSearch.length === 0
+      searchTokens.length === 0
         ? allEvidences
-        : allEvidences.filter((item) =>
-            matchesSearchQuery(normalizedSearch, [
-              item.name,
-              item.label,
-              item.note,
-              item.mediaType,
-              item.objectiveTitle,
-              item.commodoreName,
-              item.theaterLabel,
-            ]),
-          ),
-    [allEvidences, normalizedSearch],
+        : allEvidences.filter((_, idx) => matchesSearchTokens(evidenceHaystacks[idx] ?? "", searchTokens)),
+    [allEvidences, evidenceHaystacks, searchTokens],
   );
   const searchMatchedArtifacts = useMemo(
     () =>
-      normalizedSearch.length === 0
+      searchTokens.length === 0
         ? allArtifacts
-        : allArtifacts.filter((item) =>
-            matchesSearchQuery(normalizedSearch, [
-              item.label,
-              item.note,
-              item.url,
-              item.objectiveTitle,
-              item.commodoreName,
-              item.theaterLabel,
-            ]),
-          ),
-    [allArtifacts, normalizedSearch],
+        : allArtifacts.filter((_, idx) => matchesSearchTokens(artifactHaystacks[idx] ?? "", searchTokens)),
+    [allArtifacts, artifactHaystacks, searchTokens],
   );
   const searchMatchedFollowups = useMemo(
     () =>
-      normalizedSearch.length === 0
+      searchTokens.length === 0
         ? allFollowups
-        : allFollowups.filter((item) =>
-            matchesSearchQuery(normalizedSearch, [
-              item.title,
-              item.summary,
-              item.userImpact,
-              item.brief,
-              item.objectiveTitle,
-              item.commodoreName,
-              item.theaterLabel,
-              ...item.evidence.flatMap((ev) => [ev.path, ev.text, ev.note]),
-            ]),
-          ),
-    [allFollowups, normalizedSearch],
+        : allFollowups.filter((_, idx) => matchesSearchTokens(followupHaystacks[idx] ?? "", searchTokens)),
+    [allFollowups, followupHaystacks, searchTokens],
   );
 
   // Build commodore filter options from search-matched trophy data (full counts when search is empty).
   const commodoreOptions = useMemo<readonly CommodoreFilterOption[]>(() => {
-    const counts = new Map<string, { name: string; count: number }>();
-    const bump = (id: string, name: string) => {
+    const counts = new Map<string, { name: string; tone: WorldActorSpec["tone"]; count: number }>();
+    const bump = (id: string, name: string, tone: WorldActorSpec["tone"]) => {
       if (!id) return;
       const existing = counts.get(id);
       if (existing) {
         existing.count += 1;
       } else {
-        counts.set(id, { name: name || id, count: 1 });
+        counts.set(id, { name: name || id, tone, count: 1 });
       }
     };
-    for (const item of searchMatchedObjectives) bump(item.commodoreId, item.commodoreName);
-    for (const item of searchMatchedPrs) bump(item.commodoreId, item.commodoreName);
-    for (const item of searchMatchedEvidences) bump(item.commodoreId, item.commodoreName);
-    for (const item of searchMatchedArtifacts) bump(item.commodoreId, item.commodoreName);
-    for (const item of searchMatchedFollowups) bump(item.commodoreId, item.commodoreName);
+    for (const item of searchMatchedObjectives) bump(item.commodoreId, item.commodoreName, item.commodoreTone);
+    for (const item of searchMatchedPrs) bump(item.commodoreId, item.commodoreName, item.commodoreTone);
+    for (const item of searchMatchedEvidences) bump(item.commodoreId, item.commodoreName, item.commodoreTone);
+    for (const item of searchMatchedArtifacts) bump(item.commodoreId, item.commodoreName, item.commodoreTone);
+    for (const item of searchMatchedFollowups) bump(item.commodoreId, item.commodoreName, item.commodoreTone);
 
     if (selectedCommodoreId !== "all" && !counts.has(selectedCommodoreId)) {
       const actor = actorByCommodoreId.get(selectedCommodoreId);
       const village = villageByCommodoreId.get(selectedCommodoreId);
       counts.set(selectedCommodoreId, {
         name: actor?.name ?? village?.label ?? selectedCommodoreId,
+        tone: actor?.tone ?? village?.tone ?? "moss",
         count: 0,
       });
     }
 
     return [...counts.entries()]
-      .map(([id, info]) => ({
-        id,
-        name: info.name,
-        actor: actorByCommodoreId.get(id) ?? null,
-        count: info.count,
-      }))
+      .map(([id, info]) => {
+        const actor = actorByCommodoreId.get(id) ?? null;
+        return {
+          id,
+          name: info.name,
+          actor,
+          tone: actor?.tone ?? info.tone,
+          count: info.count,
+        };
+      })
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   }, [
     searchMatchedObjectives,
@@ -481,6 +1339,7 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
     const hasDirectObjectiveMatch = allObjectives.some((item) => objectiveIds.has(item.objectiveId));
     return { objectiveIds, commodoreIds, hasDirectObjectiveMatch };
   }, [activeCampaign, allObjectives]);
+
   const matchesFilters = useCallback(
     (commodoreId: string, theaterId: string, objectiveId?: string) => {
       if (activeCampaignScope) {
@@ -518,6 +1377,31 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
     [searchMatchedFollowups, matchesFilters],
   );
 
+  const displayFollowups = useMemo(() => {
+    if (settledFollowups.length === 0) return filteredFollowups;
+    const openKeys = new Set(filteredFollowups.map(followupKey));
+    const retainedSettled = settledFollowups.filter((fu) => {
+      if (openKeys.has(followupKey(fu))) return false;
+      if (selectedCommodoreId !== "all" && fu.commodoreId !== selectedCommodoreId) return false;
+      if (effectiveTheaterId !== "all" && fu.theaterId !== effectiveTheaterId) return false;
+      if (searchTokens.length > 0) {
+        const hay = buildSearchHaystack([
+          fu.title,
+          fu.summary,
+          fu.userImpact,
+          fu.brief,
+          fu.objectiveTitle,
+          fu.commodoreName,
+          fu.theaterLabel,
+          ...fu.evidence.flatMap((ev) => [ev.path, ev.text, ev.note]),
+        ]);
+        if (!matchesSearchTokens(hay, searchTokens)) return false;
+      }
+      return true;
+    });
+    return retainedSettled.length === 0 ? filteredFollowups : [...retainedSettled, ...filteredFollowups];
+  }, [settledFollowups, filteredFollowups, selectedCommodoreId, effectiveTheaterId, searchTokens]);
+
   const prBreakdown = useMemo<WorldPrBreakdownCounts>(() => {
     let merged = 0;
     let open = 0;
@@ -554,6 +1438,62 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
   const activeCommodoreOption = useMemo(
     () => commodoreOptions.find((opt) => opt.id === selectedCommodoreId) ?? null,
     [commodoreOptions, selectedCommodoreId],
+  );
+
+  // 섹션·필터·검색 조건이 바뀌면 추가 확장량을 즉시 0으로 리셋해 대량 DOM 잔류를 차단한다.
+  const paginationScopeKey = `${section}|${selectedCommodoreId}|${effectiveTheaterId}|${selectedCampaignId ?? ""}|${normalizedSearch}`;
+  const activeExtraLimits = extraLimitsState.key === paginationScopeKey ? extraLimitsState.extra : {};
+  const pageStep = section === "all" ? ALL_SECTION_PAGE_STEP : SINGLE_SECTION_PAGE_STEP;
+
+  const limitFor = (bucket: ProgressiveBucketKey): number => {
+    const base = section === "all" ? ALL_SECTION_INITIAL_LIMITS[bucket] : SINGLE_SECTION_INITIAL_LIMIT;
+    return base + (activeExtraLimits[bucket] ?? 0);
+  };
+
+  const handleLoadMore = useCallback(
+    (bucket: ProgressiveBucketKey) => {
+      setExtraLimitsState((prev) => {
+        const currentExtra = prev.key === paginationScopeKey ? prev.extra : {};
+        return {
+          key: paginationScopeKey,
+          extra: {
+            ...currentExtra,
+            [bucket]: (currentExtra[bucket] ?? 0) + pageStep,
+          },
+        };
+      });
+    },
+    [paginationScopeKey, pageStep],
+  );
+
+  const handleJumpSection = useCallback((sec: Exclude<WorldTrophyHallSection, "all">) => {
+    setSection(sec);
+  }, []);
+
+  const visibleObjectives = useMemo(
+    () => filteredObjectives.slice(0, limitFor("objectives")),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- limitFor uses section and activeExtraLimits.objectives
+    [filteredObjectives, section, activeExtraLimits.objectives],
+  );
+  const visiblePrs = useMemo(
+    () => filteredPrs.slice(0, limitFor("prs")),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- limitFor uses section and activeExtraLimits.prs
+    [filteredPrs, section, activeExtraLimits.prs],
+  );
+  const visibleEvidences = useMemo(
+    () => filteredEvidences.slice(0, limitFor("evidences")),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- limitFor uses section and activeExtraLimits.evidences
+    [filteredEvidences, section, activeExtraLimits.evidences],
+  );
+  const visibleArtifacts = useMemo(
+    () => filteredArtifacts.slice(0, limitFor("artifacts")),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- limitFor uses section and activeExtraLimits.artifacts
+    [filteredArtifacts, section, activeExtraLimits.artifacts],
+  );
+  const visibleFollowups = useMemo(
+    () => displayFollowups.slice(0, limitFor("followups")),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- limitFor uses section and activeExtraLimits.followups
+    [displayFollowups, section, activeExtraLimits.followups],
   );
 
   const handleOpenInConsole = useCallback(
@@ -627,607 +1567,16 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
     [deps, language, t],
   );
 
-  const renderCommodoreOwner = (commodoreId: string, commodoreName: string, tone: WorldActorSpec["tone"]) => {
-    const actor = actorByCommodoreId.get(commodoreId) ?? null;
-    return (
-      <span className="the-world-th-owner">
-        {actor ? (
-          <MongleAvatar
-            base={actor.baseId}
-            tone={actor.tone}
-            role={actor.role}
-            state={actor.state}
-            activity={actor.activity}
-            size={18}
-            label={commodoreName}
-            decorative
-          />
-        ) : (
-          <span className="the-world-tone-dot" data-tone={tone} />
-        )}
-        <span>{commodoreName}</span>
-      </span>
-    );
-  };
-
-  const renderObjectiveCard = (item: WorldTrophyObjectiveItem) => {
-    const village = villageByCommodoreId.get(item.commodoreId) ?? null;
-    const retro = item.retrospective;
-    const retroCount = retro ? retro.wentWell.length + retro.fellShort.length : 0;
-    const retroOpen = Boolean(expandedRetroIds[item.objectiveId]);
-    const dateText = formatShortDate(item.doneAt ?? item.activityAt, language);
-
-    return (
-      <article key={item.objectiveId} className="the-world-th-card">
-        <div className="the-world-th-card-top">
-          <div className="the-world-th-card-main">
-            <div className="the-world-th-card-title-row">
-              <span className="the-world-th-card-title">{item.title}</span>
-              {item.archived ? (
-                <span className="the-world-th-badge is-closed">{t("objectiveArchived")}</span>
-              ) : item.done ? (
-                <span className="the-world-th-badge is-positive">{t("objectiveDone")}</span>
-              ) : null}
-            </div>
-            <div className="the-world-th-card-meta">
-              {renderCommodoreOwner(item.commodoreId, item.commodoreName, item.commodoreTone)}
-              {item.theaterLabel ? (
-                <span className="the-world-th-theater-pill">{item.theaterLabel}</span>
-              ) : null}
-              {dateText ? <span className="the-world-th-meta-sep">{dateText}</span> : null}
-            </div>
-          </div>
-
-          <div className="the-world-th-actions">
-            {village && onWarpToVillage ? (
-              <button
-                type="button"
-                className="the-world-th-btn"
-                aria-label={t("actionWarpVillageAria", { name: item.commodoreName })}
-                onMouseEnter={() => playDistrictHover()}
-                onClick={() => {
-                  playDistrictSelect();
-                  onClose();
-                  onWarpToVillage(village);
-                }}
-              >
-                <WorldIcon name="approach" size={12} tone="cerulean" />
-                <span>{t("actionWarpVillage")}</span>
-              </button>
-            ) : item.commodoreActorId ? (
-              <button
-                type="button"
-                className="the-world-th-btn"
-                aria-label={t("actionWarpVillageAria", { name: item.commodoreName })}
-                onClick={() => onVisitCommodore(item.commodoreActorId!, item.objectiveId)}
-              >
-                <WorldIcon name="approach" size={12} tone="cerulean" />
-                <span>{t("actionWarpVillage")}</span>
-              </button>
-            ) : null}
-            {item.commodoreActorId ? (
-              <button
-                type="button"
-                className="the-world-th-btn"
-                aria-label={t("actionDialogueAria", { name: item.commodoreName })}
-                onClick={() => {
-                  playDistrictSelect();
-                  onClose();
-                  onOpenDialogue(item.commodoreActorId!);
-                }}
-              >
-                <WorldIcon name="chat" size={12} tone="amber" />
-                <span>{t("actionDialogue")}</span>
-              </button>
-            ) : null}
-            {item.commodoreActorId ? (
-              <button
-                type="button"
-                className="the-world-th-btn is-accent"
-                aria-label={t("actionInspectObjectiveAria", { title: item.title })}
-                onClick={() => {
-                  playDistrictSelect();
-                  onInspectObjective(item.commodoreActorId!, item.objectiveId);
-                }}
-              >
-                <WorldIcon name="inspect" size={12} tone="amber" />
-                <span>{t("actionInspectObjective")}</span>
-              </button>
-            ) : null}
-            <button
-              type="button"
-              className="the-world-th-btn is-icon-only"
-              aria-label={t("actionOpenConsoleAria", { title: item.title })}
-              title={t("actionOpenConsoleTitle")}
-              onClick={() => handleOpenInConsole(item.commodoreId, item.objectiveId)}
-            >
-              <WorldIcon name="portalExit" size={12} tone="cerulean" />
-            </button>
-          </div>
-        </div>
-
-        {(item.prs.length > 0 || item.evidences.length > 0 || item.openFollowups.length > 0) ? (
-          <div className="the-world-th-pill-row">
-            {item.prs.length > 0 ? (
-              <span className={`the-world-th-badge ${objectivePrPillTone(item.prs)}`}>
-                {t("objectivePrPill", { count: item.prs.length })}
-              </span>
-            ) : null}
-            {item.evidences.length > 0 ? (
-              <span className="the-world-th-badge is-unchecked">
-                {t("objectiveEvidencePill", { count: item.evidences.length })}
-              </span>
-            ) : null}
-            {item.openFollowups.length > 0 ? (
-              <span className="the-world-th-badge is-warn">
-                {t("objectiveFollowupPill", { count: item.openFollowups.length })}
-              </span>
-            ) : null}
-          </div>
-        ) : null}
-
-        {retro && retroCount > 0 ? (
-          <div className="the-world-th-retro">
-            <button
-              type="button"
-              className="the-world-th-retro-toggle"
-              aria-expanded={retroOpen}
-              onClick={() =>
-                setExpandedRetroIds((prev) => ({
-                  ...prev,
-                  [item.objectiveId]: !prev[item.objectiveId],
-                }))
-              }
-            >
-              <WorldIcon name={retroOpen ? "chevronUp" : "chevronDown"} size={12} tone="brass" />
-              <span>{t("objectiveRetroToggle", { count: retroCount })}</span>
-            </button>
-            {retroOpen ? (
-              <div className="the-world-th-retro-grid">
-                {retro.wentWell.length > 0 ? (
-                  <div className="the-world-th-retro-col">
-                    <span className="the-world-th-retro-heading is-well">{t("objectiveRetroWell")}</span>
-                    <ul className="the-world-th-retro-list">
-                      {retro.wentWell.map((entry, idx) => (
-                        <li key={idx}>
-                          <span>{entry.point}</span>
-                          {entry.because ? (
-                            <span className="the-world-th-retro-detail">
-                              {t("objectiveRetroBecause")}: {entry.because}
-                            </span>
-                          ) : null}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
-                {retro.fellShort.length > 0 ? (
-                  <div className="the-world-th-retro-col">
-                    <span className="the-world-th-retro-heading is-short">{t("objectiveRetroShort")}</span>
-                    <ul className="the-world-th-retro-list">
-                      {retro.fellShort.map((entry, idx) => (
-                        <li key={idx}>
-                          <span>{entry.point}</span>
-                          {entry.ifOnly ? (
-                            <span className="the-world-th-retro-detail">
-                              {t("objectiveRetroIfOnly")}: {entry.ifOnly}
-                            </span>
-                          ) : null}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-      </article>
-    );
-  };
-
-  const renderPrCard = (pr: WorldDeliverablePrItem) => {
-    const repoSlug = `${pr.owner}/${pr.repo}`;
-    const displayTitle = pr.title ?? pr.label ?? `${repoSlug} #${pr.number}`;
-    const displayState = classifyPrDisplayState(pr);
-    const reasonLabel = pr.state === "error" ? getPrErrorReasonLabel(pr.errorCode, t) : null;
-    return (
-      <article key={pr.id} className="the-world-th-card">
-        <div className="the-world-th-card-top">
-          <div className="the-world-th-card-main">
-            <div className="the-world-th-card-title-row">
-              <span
-                className={`the-world-th-badge is-${displayState}`}
-                data-pr-display-state={displayState}
-                title={reasonLabel ?? undefined}
-              >
-                {getPrDisplayStateLabel(displayState, t)}
-              </span>
-              {reasonLabel ? (
-                <span className="the-world-th-pr-reason">{reasonLabel}</span>
-              ) : null}
-              <span className="the-world-th-code">{`${repoSlug} #${pr.number}`}</span>
-              {pr.stale && displayState !== "unchecked" && displayState !== "unavailable" && displayState !== "error" ? (
-                <span className="the-world-th-badge is-warn">{t("prStaleBadge")}</span>
-              ) : null}
-            </div>
-            <div className="the-world-th-card-title">{displayTitle}</div>
-            {pr.note ? <p className="the-world-th-note">{pr.note}</p> : null}
-            <div className="the-world-th-card-meta">
-              {renderCommodoreOwner(pr.commodoreId, pr.commodoreName, pr.commodoreTone)}
-              {pr.theaterLabel ? (
-                <span className="the-world-th-theater-pill">{pr.theaterLabel}</span>
-              ) : null}
-              <span className="the-world-th-meta-sep">{pr.objectiveTitle}</span>
-            </div>
-          </div>
-
-          <div className="the-world-th-actions">
-            {isSafeExternalUrl(pr.url) ? (
-              <a
-                className="the-world-th-btn is-accent"
-                href={pr.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={t("prOpenExternalAria", { repo: repoSlug, number: pr.number })}
-              >
-                <WorldIcon name="portalExit" size={12} tone="amber" />
-                <span>{t("prOpenExternal")}</span>
-              </a>
-            ) : null}
-            {pr.commodoreActorId ? (
-              <button
-                type="button"
-                className="the-world-th-btn"
-                aria-label={t("actionInspectObjectiveAria", { title: pr.objectiveTitle })}
-                onClick={() => {
-                  playDistrictSelect();
-                  onInspectObjective(pr.commodoreActorId!, pr.objectiveId);
-                }}
-              >
-                <WorldIcon name="inspect" size={12} tone="cerulean" />
-                <span>{t("actionInspectObjective")}</span>
-              </button>
-            ) : null}
-          </div>
-        </div>
-      </article>
-    );
-  };
-
-  const renderEvidenceCard = (ev: WorldDeliverableEvidenceItem) => {
-    const badge = deriveFileBadge(ev, t);
-    const displayName = ev.label || ev.name;
-    const sizeText = formatBytes(ev.bytes);
-    const dimText = ev.isImage && ev.width && ev.height ? `${ev.width}×${ev.height}` : null;
-
-    return (
-      <article key={ev.id} className="the-world-th-evidence-card">
-        <button
-          type="button"
-          className="the-world-th-evidence-trigger"
-          aria-label={
-            ev.isImage
-              ? t("evidenceOpenImageAria", { name: displayName })
-              : t("evidenceOpenReportAria", { name: displayName })
-          }
-          onClick={() => {
-            playDistrictSelect();
-            setPreviewPlain(false);
-            setPreviewItem(ev);
-          }}
-        >
-          {ev.isImage ? (
-            <img
-              className="the-world-th-evidence-thumb"
-              src={ev.mediaUrl}
-              alt={displayName}
-              loading="lazy"
-            />
-          ) : (
-            <div className="the-world-th-evidence-doc">
-              <WorldIcon name="scroll" size={24} tone="cerulean" />
-              <span className="the-world-th-evidence-ext">{badge}</span>
-              <span className="the-world-th-evidence-size">{sizeText}</span>
-            </div>
-          )}
-        </button>
-
-        <div className="the-world-th-evidence-body">
-          <div className="the-world-th-card-title-row">
-            <span className="the-world-th-card-title">{displayName}</span>
-            <span className="the-world-th-badge">{badge}</span>
-          </div>
-          {ev.note ? <p className="the-world-th-note">{ev.note}</p> : null}
-          <div className="the-world-th-card-meta">
-            {renderCommodoreOwner(ev.commodoreId, ev.commodoreName, ev.commodoreTone)}
-            {ev.theaterLabel ? (
-              <span className="the-world-th-theater-pill">{ev.theaterLabel}</span>
-            ) : null}
-          </div>
-          <div className="the-world-th-card-meta">
-            <span className="the-world-th-meta-sep">{ev.objectiveTitle}</span>
-            {dimText ? <span className="the-world-th-code">{dimText}</span> : null}
-            {ev.isImage ? <span className="the-world-th-code">{sizeText}</span> : null}
-          </div>
-          <div className="the-world-th-evidence-foot">
-            <button
-              type="button"
-              className="the-world-th-btn is-accent"
-              onClick={() => {
-                playDistrictSelect();
-                setPreviewPlain(false);
-                setPreviewItem(ev);
-              }}
-            >
-              <WorldIcon name={ev.isImage ? "camera" : "scroll"} size={12} tone="amber" />
-              <span>{t("evidenceOpenPreview")}</span>
-            </button>
-            {ev.commodoreActorId ? (
-              <button
-                type="button"
-                className="the-world-th-btn"
-                aria-label={t("actionInspectObjectiveAria", { title: ev.objectiveTitle })}
-                onClick={() => {
-                  playDistrictSelect();
-                  onInspectObjective(ev.commodoreActorId!, ev.objectiveId);
-                }}
-              >
-                <WorldIcon name="inspect" size={12} tone="cerulean" />
-                <span>{t("actionInspectObjective")}</span>
-              </button>
-            ) : null}
-          </div>
-        </div>
-      </article>
-    );
-  };
-
-  const renderArtifactCard = (artifact: WorldDeliverableArtifactItem) => {
-    const label = artifact.label || artifact.url;
-    return (
-      <article key={artifact.id} className="the-world-th-card">
-        <div className="the-world-th-card-top">
-          <div className="the-world-th-card-main">
-            <div className="the-world-th-card-title">{label}</div>
-            {artifact.note ? <p className="the-world-th-note">{artifact.note}</p> : null}
-            <div className="the-world-th-card-meta">
-              {renderCommodoreOwner(artifact.commodoreId, artifact.commodoreName, artifact.commodoreTone)}
-              {artifact.theaterLabel ? (
-                <span className="the-world-th-theater-pill">{artifact.theaterLabel}</span>
-              ) : null}
-              <span className="the-world-th-meta-sep">{artifact.objectiveTitle}</span>
-            </div>
-          </div>
-          <div className="the-world-th-actions">
-            {isSafeExternalUrl(artifact.url) ? (
-              <a
-                className="the-world-th-btn is-accent"
-                href={artifact.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={t("artifactOpenExternalAria", { label })}
-              >
-                <WorldIcon name="portalExit" size={12} tone="amber" />
-                <span>{t("artifactOpenExternal")}</span>
-              </a>
-            ) : null}
-          </div>
-        </div>
-      </article>
-    );
-  };
-
-  const renderFollowupCard = (fu: WorldOpenFollowupItem) => {
-    const key = followupKey(fu);
-    const actionState = followupActions[key] ?? { status: "idle" as const };
-    const isExpanded = Boolean(expandedFollowupIds[key]);
-    const isBusy = actionState.status === "adopting" || actionState.status === "discarding";
-    const hasDetails = Boolean(fu.brief) || fu.evidence.length > 0;
-
-    return (
-      <article key={key} className="the-world-th-card the-world-th-followup-card">
-        <div className="the-world-th-card-main">
-          <div className="the-world-th-card-title-row">
-            <WorldIcon name="sparkle" size={13} tone="amber" />
-            <span className="the-world-th-card-title">{fu.title}</span>
-          </div>
-          {fu.summary ? <p className="the-world-th-note">{fu.summary}</p> : null}
-          {fu.userImpact ? (
-            <div className="the-world-th-followup-impact">
-              <span className="the-world-th-followup-impact-label">{t("followupImpactLabel")}</span>
-              <span>{fu.userImpact}</span>
-            </div>
-          ) : null}
-          <div className="the-world-th-card-meta">
-            {renderCommodoreOwner(fu.commodoreId, fu.commodoreName, fu.commodoreTone)}
-            {fu.theaterLabel ? (
-              <span className="the-world-th-theater-pill">{fu.theaterLabel}</span>
-            ) : null}
-            <span className="the-world-th-meta-sep">{fu.objectiveTitle}</span>
-          </div>
-        </div>
-
-        {hasDetails ? (
-          <div>
-            <button
-              type="button"
-              className="the-world-th-retro-toggle"
-              aria-expanded={isExpanded}
-              onClick={() =>
-                setExpandedFollowupIds((prev) => ({ ...prev, [key]: !prev[key] }))
-              }
-            >
-              <WorldIcon name={isExpanded ? "chevronUp" : "chevronDown"} size={12} tone="brass" />
-              <span>
-                {isExpanded
-                  ? t("followupEvidenceHide")
-                  : t("followupEvidenceToggle", { count: fu.evidenceCount })}
-              </span>
-            </button>
-            {isExpanded ? (
-              <div className="the-world-th-followup-evidence">
-                {fu.brief ? (
-                  <div>
-                    <strong>{t("followupBriefLabel")}:</strong> {fu.brief}
-                  </div>
-                ) : null}
-                {fu.evidence.length > 0 ? (
-                  <ul className="the-world-th-followup-evidence-list">
-                    {fu.evidence.map((ev, idx) => (
-                      <li key={idx}>
-                        <span className="the-world-th-code">[{ev.kind}]</span>{" "}
-                        {ev.path ? (
-                          <span className="the-world-th-code">
-                            {ev.path}
-                            {ev.line !== null ? `:${ev.line}` : ""}
-                          </span>
-                        ) : null}{" "}
-                        {ev.text ?? ev.note ?? ""}
-                      </li>
-                    ))}
-                  </ul>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-
-        <div className="the-world-th-followup-footer">
-          {actionState.status === "adopted" ? (() => {
-            const matchedDormant = !actionState.createdObjectiveId
-              ? (data.dormantMissions ?? []).find(
-                  (m) => m.commodoreId === fu.commodoreId && m.title === fu.title && m.objectiveId,
-                )
-              : undefined;
-            const resolvedCreatedId = actionState.createdObjectiveId ?? matchedDormant?.objectiveId ?? null;
-            return (
-              <div
-                className="the-world-th-inline-status is-adopted"
-                data-trophy-adopted-status="true"
-                role="status"
-              >
-                <WorldIcon name="trophy" size={13} tone="moss" />
-                <span>{t("followupAdoptedStatus")}</span>
-                {resolvedCreatedId ? (
-                  <button
-                    type="button"
-                    className="the-world-th-btn is-primary"
-                    data-trophy-open-created-btn="true"
-                    aria-label={t("followupOpenCreatedAria")}
-                    onClick={() => {
-                      playDistrictSelect();
-                      if (fu.commodoreActorId) {
-                        onInspectObjective(fu.commodoreActorId, resolvedCreatedId);
-                      } else {
-                        handleOpenInConsole(fu.commodoreId, resolvedCreatedId);
-                      }
-                    }}
-                  >
-                    <WorldIcon name="inspect" size={12} tone="moss" />
-                    <span>{t("followupOpenCreatedBtn")}</span>
-                  </button>
-                ) : null}
-              </div>
-            );
-          })() : actionState.status === "discarded" ? (
-            <div className="the-world-th-inline-status is-discarded" role="status">
-              <span>{t("followupDiscardedStatus")}</span>
-            </div>
-          ) : (
-            <div className="the-world-th-actions">
-              {fu.canAdopt && deps.adoptObjectiveFollowup ? (
-                <button
-                  type="button"
-                  className="the-world-th-btn is-primary"
-                  data-trophy-adopt-btn="true"
-                  aria-busy={actionState.status === "adopting" ? "true" : undefined}
-                  aria-label={t("followupAdoptAria", { title: fu.title })}
-                  disabled={isBusy}
-                  onClick={() => {
-                    void handleAdoptFollowup(fu);
-                  }}
-                >
-                  <WorldIcon name="sparkle" size={12} tone="moss" />
-                  <span>
-                    {actionState.status === "adopting"
-                      ? t("followupAdoptingBtn")
-                      : t("followupAdoptBtn")}
-                  </span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="the-world-th-btn is-accent"
-                  data-trophy-adopt-btn="true"
-                  aria-label={t("followupReviewOnBoardAria", { title: fu.title })}
-                  onClick={() => {
-                    playDistrictSelect();
-                    if (fu.commodoreActorId) {
-                      onInspectObjective(fu.commodoreActorId, fu.objectiveId);
-                    } else {
-                      handleOpenInConsole(fu.commodoreId, fu.objectiveId);
-                    }
-                  }}
-                >
-                  <WorldIcon name="inspect" size={12} tone="amber" />
-                  <span>{t("followupReviewOnBoardBtn")}</span>
-                </button>
-              )}
-
-              {fu.canAdopt && deps.discardObjectiveFollowup ? (
-                <button
-                  type="button"
-                  className="the-world-th-btn"
-                  aria-busy={actionState.status === "discarding" ? "true" : undefined}
-                  aria-label={t("followupDiscardAria", { title: fu.title })}
-                  disabled={isBusy}
-                  onClick={() => {
-                    void handleDiscardFollowup(fu);
-                  }}
-                >
-                  <span>
-                    {actionState.status === "discarding"
-                      ? t("followupDiscardingBtn")
-                      : t("followupDiscardBtn")}
-                  </span>
-                </button>
-              ) : null}
-
-              {fu.commodoreActorId ? (
-                <button
-                  type="button"
-                  className="the-world-th-btn"
-                  aria-label={t("actionInspectObjectiveAria", { title: fu.objectiveTitle })}
-                  onClick={() => {
-                    playDistrictSelect();
-                    onInspectObjective(fu.commodoreActorId!, fu.objectiveId);
-                  }}
-                >
-                  <WorldIcon name="inspect" size={12} tone="cerulean" />
-                  <span>{t("actionInspectObjective")}</span>
-                </button>
-              ) : null}
-            </div>
-          )}
-
-          {actionState.status === "error" && actionState.error ? (
-            <div className="the-world-th-inline-status is-error" role="alert">
-              <WorldIcon name="warning" size={13} tone="warn" />
-              <span>{t("followupActionFailed", { error: actionState.error })}</span>
-            </div>
-          ) : null}
-        </div>
-      </article>
-    );
-  };
-
   const sectionCounts: Readonly<Record<WorldTrophyHallSection, number>> = {
     all: filteredObjectives.length + filteredPrs.length + filteredEvidences.length + filteredFollowups.length,
     prs: filteredPrs.length,
     evidences: filteredEvidences.length + filteredArtifacts.length,
     followups: filteredFollowups.length,
   };
+
+  const canAdoptApi = Boolean(deps.adoptObjectiveFollowup);
+  const canDiscardApi = Boolean(deps.discardObjectiveFollowup);
+  const showFilterAvatars = commodoreOptions.length <= MAX_FILTER_AVATAR_CHIPS;
 
   if (!hasAnyUnfilteredContent && !trophyHall?.loading) {
     return (
@@ -1446,18 +1795,21 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
                     setSelectedTheaterId("all");
                   }}
                 >
-                  {opt.actor ? (
+                  {opt.actor && showFilterAvatars ? (
                     <MongleAvatar
                       base={opt.actor.baseId}
                       tone={opt.actor.tone}
                       role={opt.actor.role}
                       state={opt.actor.state}
-                      activity={opt.actor.activity}
+                      activity={null}
                       size={16}
                       label={opt.name}
+                      placement="transcript"
                       decorative
                     />
-                  ) : null}
+                  ) : (
+                    <span className="the-world-tone-dot" data-tone={opt.tone} aria-hidden="true" />
+                  )}
                   <span>{opt.name}</span>
                   <span className="the-world-th-chip-count">{opt.count}</span>
                 </button>
@@ -1558,8 +1910,37 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
             </h3>
           </div>
           <div className="the-world-th-list">
-            {filteredObjectives.map(renderObjectiveCard)}
+            {visibleObjectives.map((item) => {
+              const actor = actorByCommodoreId.get(item.commodoreId);
+              return (
+                <TrophyObjectiveCard
+                  key={item.objectiveId}
+                  item={item}
+                  village={villageByCommodoreId.get(item.commodoreId) ?? null}
+                  ownerTone={actor?.tone ?? item.commodoreTone}
+                  language={language}
+                  t={t}
+                  retroOpen={Boolean(expandedRetroIds[item.objectiveId])}
+                  onToggleRetro={handleToggleRetro}
+                  onWarpToVillage={onWarpToVillage}
+                  onVisitCommodore={onVisitCommodore}
+                  onOpenDialogue={onOpenDialogue}
+                  onInspectObjective={onInspectObjective}
+                  onOpenInConsole={handleOpenInConsole}
+                  onClose={onClose}
+                />
+              );
+            })}
           </div>
+          <TrophyLoadMoreBar
+            bucket="objectives"
+            shown={visibleObjectives.length}
+            total={filteredObjectives.length}
+            step={pageStep}
+            sectionLabel={t("headingObjectives")}
+            t={t}
+            onLoadMore={handleLoadMore}
+          />
         </section>
       ) : null}
 
@@ -1592,7 +1973,33 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
               ) : null}
             </div>
           ) : (
-            <div className="the-world-th-list">{filteredPrs.map(renderPrCard)}</div>
+            <>
+              <div className="the-world-th-list">
+                {visiblePrs.map((pr) => {
+                  const actor = actorByCommodoreId.get(pr.commodoreId);
+                  return (
+                    <TrophyPrCard
+                      key={pr.id}
+                      pr={pr}
+                      ownerTone={actor?.tone ?? pr.commodoreTone}
+                      t={t}
+                      onInspectObjective={onInspectObjective}
+                    />
+                  );
+                })}
+              </div>
+              <TrophyLoadMoreBar
+                bucket="prs"
+                shown={visiblePrs.length}
+                total={filteredPrs.length}
+                step={pageStep}
+                sectionLabel={t("sectionPrs")}
+                t={t}
+                onLoadMore={handleLoadMore}
+                jumpSection={section === "all" ? "prs" : undefined}
+                onJumpSection={section === "all" ? handleJumpSection : undefined}
+              />
+            </>
           )}
         </section>
       ) : null}
@@ -1629,9 +2036,34 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
           ) : (
             <>
               {filteredEvidences.length > 0 ? (
-                <div className="the-world-th-evidence-grid">
-                  {filteredEvidences.map(renderEvidenceCard)}
-                </div>
+                <>
+                  <div className="the-world-th-evidence-grid">
+                    {visibleEvidences.map((ev) => {
+                      const actor = actorByCommodoreId.get(ev.commodoreId);
+                      return (
+                        <TrophyEvidenceCard
+                          key={ev.id}
+                          ev={ev}
+                          ownerTone={actor?.tone ?? ev.commodoreTone}
+                          t={t}
+                          onOpenPreview={handleOpenPreview}
+                          onInspectObjective={onInspectObjective}
+                        />
+                      );
+                    })}
+                  </div>
+                  <TrophyLoadMoreBar
+                    bucket="evidences"
+                    shown={visibleEvidences.length}
+                    total={filteredEvidences.length}
+                    step={pageStep}
+                    sectionLabel={t("sectionEvidences")}
+                    t={t}
+                    onLoadMore={handleLoadMore}
+                    jumpSection={section === "all" ? "evidences" : undefined}
+                    onJumpSection={section === "all" ? handleJumpSection : undefined}
+                  />
+                </>
               ) : null}
               {filteredArtifacts.length > 0 ? (
                 <div className="the-world-th-section">
@@ -1641,8 +2073,27 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
                     <span className="the-world-th-section-count">{filteredArtifacts.length}</span>
                   </h4>
                   <div className="the-world-th-list">
-                    {filteredArtifacts.map(renderArtifactCard)}
+                    {visibleArtifacts.map((artifact) => {
+                      const actor = actorByCommodoreId.get(artifact.commodoreId);
+                      return (
+                        <TrophyArtifactCard
+                          key={artifact.id}
+                          artifact={artifact}
+                          ownerTone={actor?.tone ?? artifact.commodoreTone}
+                          t={t}
+                        />
+                      );
+                    })}
                   </div>
+                  <TrophyLoadMoreBar
+                    bucket="artifacts"
+                    shown={visibleArtifacts.length}
+                    total={filteredArtifacts.length}
+                    step={pageStep}
+                    sectionLabel={t("headingArtifacts")}
+                    t={t}
+                    onLoadMore={handleLoadMore}
+                  />
                 </div>
               ) : null}
             </>
@@ -1651,65 +2102,82 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
       ) : null}
 
       {/* ③ 열린 후속 안건 백로그 */}
-      {(() => {
-        const openKeys = new Set(filteredFollowups.map(followupKey));
-        const retainedSettled = settledFollowups.filter((fu) => {
-          if (openKeys.has(followupKey(fu))) return false;
-          if (selectedCommodoreId !== "all" && fu.commodoreId !== selectedCommodoreId) return false;
-          if (effectiveTheaterId !== "all" && fu.theaterId !== effectiveTheaterId) return false;
-          if (
-            !matchesSearchQuery(normalizedSearch, [
-              fu.title,
-              fu.summary,
-              fu.userImpact,
-              fu.brief,
-              fu.objectiveTitle,
-              fu.commodoreName,
-              fu.theaterLabel,
-              ...fu.evidence.flatMap((ev) => [ev.path, ev.text, ev.note]),
-            ])
-          ) {
-            return false;
-          }
-          return true;
-        });
-        const displayFollowups = [...retainedSettled, ...filteredFollowups];
-        if (section !== "followups" && !(section === "all" && displayFollowups.length > 0)) {
-          return null;
-        }
-        return (
-          <section className="the-world-th-section" data-trophy-section="followups">
-            <div className="the-world-th-section-head">
-              <h3 className="the-world-th-section-title">
-                <WorldIcon name="sparkle" size={13} tone="amber" />
-                <span>{t("headingFollowups")}</span>
-                <span className="the-world-th-section-count">{filteredFollowups.length}</span>
-              </h3>
+      {(section === "followups" || (section === "all" && displayFollowups.length > 0)) ? (
+        <section className="the-world-th-section" data-trophy-section="followups">
+          <div className="the-world-th-section-head">
+            <h3 className="the-world-th-section-title">
+              <WorldIcon name="sparkle" size={13} tone="amber" />
+              <span>{t("headingFollowups")}</span>
+              <span className="the-world-th-section-count">{filteredFollowups.length}</span>
+            </h3>
+          </div>
+          {displayFollowups.length === 0 ? (
+            <div className="the-world-th-empty">
+              <WorldIcon name="sparkle" size={20} tone="amber" />
+              <span>
+                {normalizedSearch.length > 0
+                  ? t("emptySearch", { query: searchQuery.trim() })
+                  : t("emptyFollowups")}
+              </span>
+              {normalizedSearch.length > 0 ? (
+                <button
+                  type="button"
+                  className="the-world-th-btn"
+                  onClick={() => setSearchQuery("")}
+                >
+                  <span>{t("filterResetAll")}</span>
+                </button>
+              ) : null}
             </div>
-            {displayFollowups.length === 0 ? (
-              <div className="the-world-th-empty">
-                <WorldIcon name="sparkle" size={20} tone="amber" />
-                <span>
-                  {normalizedSearch.length > 0
-                    ? t("emptySearch", { query: searchQuery.trim() })
-                    : t("emptyFollowups")}
-                </span>
-                {normalizedSearch.length > 0 ? (
-                  <button
-                    type="button"
-                    className="the-world-th-btn"
-                    onClick={() => setSearchQuery("")}
-                  >
-                    <span>{t("filterResetAll")}</span>
-                  </button>
-                ) : null}
+          ) : (
+            <>
+              <div className="the-world-th-list">
+                {visibleFollowups.map((fu) => {
+                  const key = followupKey(fu);
+                  const actionState = followupActions[key] ?? IDLE_FOLLOWUP_STATE;
+                  const actor = actorByCommodoreId.get(fu.commodoreId);
+                  let fallbackCreatedId: string | null = null;
+                  if (actionState.status === "adopted" && !actionState.createdObjectiveId) {
+                    const matchedDormant = (data.dormantMissions ?? []).find(
+                      (m) => m.commodoreId === fu.commodoreId && m.title === fu.title && m.objectiveId,
+                    );
+                    fallbackCreatedId = matchedDormant?.objectiveId ?? null;
+                  }
+                  return (
+                    <TrophyFollowupCard
+                      key={key}
+                      fu={fu}
+                      ownerTone={actor?.tone ?? fu.commodoreTone}
+                      t={t}
+                      actionState={actionState}
+                      isExpanded={Boolean(expandedFollowupIds[key])}
+                      canAdoptApi={canAdoptApi}
+                      canDiscardApi={canDiscardApi}
+                      fallbackCreatedObjectiveId={fallbackCreatedId}
+                      onToggleExpand={handleToggleFollowup}
+                      onAdopt={handleAdoptFollowup}
+                      onDiscard={handleDiscardFollowup}
+                      onInspectObjective={onInspectObjective}
+                      onOpenInConsole={handleOpenInConsole}
+                    />
+                  );
+                })}
               </div>
-            ) : (
-              <div className="the-world-th-list">{displayFollowups.map(renderFollowupCard)}</div>
-            )}
-          </section>
-        );
-      })()}
+              <TrophyLoadMoreBar
+                bucket="followups"
+                shown={visibleFollowups.length}
+                total={displayFollowups.length}
+                step={pageStep}
+                sectionLabel={t("sectionFollowups")}
+                t={t}
+                onLoadMore={handleLoadMore}
+                jumpSection={section === "all" ? "followups" : undefined}
+                onJumpSection={section === "all" ? handleJumpSection : undefined}
+              />
+            </>
+          )}
+        </section>
+      ) : null}
 
       {/* 인월드 결과물 확대·마크다운 미리보기 모달 */}
       {previewItem ? (
@@ -1825,4 +2293,21 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
       ) : null}
     </div>
   );
-});
+}
+
+export const WorldTrophyHall = memo(WorldTrophyHallInner, (prev, next) => (
+  prev.data.trophyHall === next.data.trophyHall
+  && (prev.data.completedMissions.length > 0) === (next.data.completedMissions.length > 0)
+  && prev.data.dormantMissions === next.data.dormantMissions
+  && prev.villages === next.villages
+  && prev.deps === next.deps
+  && prev.initialCommodoreId === next.initialCommodoreId
+  && prev.initialSection === next.initialSection
+  && prev.initialCampaignId === next.initialCampaignId
+  && prev.onVisitCommodore === next.onVisitCommodore
+  && prev.onOpenDialogue === next.onOpenDialogue
+  && prev.onInspectObjective === next.onInspectObjective
+  && prev.onWarpToVillage === next.onWarpToVillage
+  && prev.onClose === next.onClose
+  && sameCommodoreActors(prev.actors, next.actors)
+));

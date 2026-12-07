@@ -64,6 +64,12 @@ const KO_MESSAGES = {
   headingArtifacts: "외부 아티팩트",
   headingFollowups: "열린 후속 안건 백로그",
 
+  // Progressive pagination
+  showingCount: "{shown} / {total} 표시 중",
+  loadMoreBtn: "+{count}건 더 보기",
+  loadMoreAria: "{section} 항목 {count}건 더 보기",
+  viewSectionTabBtn: "{section} 탭에서 보기",
+
   // Loading & empty states
   loadingHint: "완료·보관 목표와 전과를 불러오는 중입니다…",
   emptyAll: "아직 전시할 완료 목표나 전과가 없습니다.",
@@ -194,6 +200,12 @@ const EN_MESSAGES: Readonly<Record<TrophyMessageKey, string>> = {
   headingEvidences: "Sealed Evidences",
   headingArtifacts: "External Artifacts",
   headingFollowups: "Open Follow-up Backlog",
+
+  // Progressive pagination
+  showingCount: "Showing {shown} of {total}",
+  loadMoreBtn: "Show {count} more",
+  loadMoreAria: "Show {count} more items in {section}",
+  viewSectionTabBtn: "View in {section} tab",
 
   // Loading & empty states
   loadingHint: "Loading completed objectives and deliverables…",
