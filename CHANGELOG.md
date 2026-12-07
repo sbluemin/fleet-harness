@@ -5,6 +5,47 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.333.0] - 2026-12-07
+
+### fleet-console
+
+#### Added
+- Support 1-day, 3-day, and custom (1 to 365 days) archive auto-delete retention periods with live deletion impact previews and immediate-deletion confirmation.
+- Highlight sidebar commander titles with a purple shimmer while a commander or its member uses Fleet Browser or Computer Use.
+- Plan and dispatch multi-commodore joint campaigns and reusable playbooks directly inside The World, with 3D starlight arcs connecting participating villages.
+- Review pending approvals and decide them inline during The World's morning standup, and jump directly to each commodore's memory archive.
+- Keep The World resident in the background when switching to Console surfaces for instant return, with a sidebar Rest World control to unload it on demand.
+
+#### Changed
+- Redesign the Archive settings view with a top auto-delete policy bar, wrapping Commodore filters, cleaner session badges, and a pinned bulk selection bar.
+- Unify The World's commodore and objective drawers with the Console conversation flow, context rail, neural atlas, and member ledger, styled with translucent glass that adapts across day, dusk, and night skies.
+- Refine The World's fast-travel switcher, tactical map district cards, plaza greenery, snow, drifting clouds, and Trophy Hall rendering performance, and show clearer sidebar state glyphs when switching between Console and World.
+- Separated Commodores and commanders with a divider in the `@` mention list and matched commander rows in `@` mentions and `Cmd+K` search to the sidebar's status chip and progress ring format.
+
+#### Fixed
+- Fix floating chat `Escape` dismissal, speech-bubble safe zones, profile popover styling, approval filter syncing, and Trophy Hall filter counts in The World.
+
+#### Removed
+- Remove the Fleet Browser status line from chat timelines while keeping browser handoff cards when your action is needed.
+- Remove the Chat section from Settings along with chat width and auto-fold toggle controls; chat now always uses full panel width and folds earlier turns by default, while keeping the top band to expand or collapse earlier turns manually.
+
+### fleet-desktop
+
+#### Added
+- Play brief, silent Desktop Companion character reactions for command events such as completed or held objectives, with a context menu option to toggle them.
+- Search messages inline with `Cmd/Ctrl+F` in Desktop Companion chat, manage objective titles, archives, hand-offs, criteria notes, and follow-ups, and copy or load large shared files in chunks.
+
+#### Changed
+- Unify Desktop Companion chat with the shared Console conversation layout, right-side context rail, and header profile popover across Commodore, Objective, and Taskforce rooms.
+- Keep roaming Desktop Companion characters spaced without overlap, guide small groups on ultrawide displays toward nearby companions during long idle periods, and precompile shaders asynchronously when the overlay opens.
+- Place Taskforce overlay alerts under the Layout & display submenu and show a clearer battery saver hint while honoring manual motion changes.
+
+#### Fixed
+- Restore focus to the previous foreground app when closing Desktop Companion chat on macOS, and auto-hide the overlay behind fullscreen apps on Windows.
+- Fix Desktop Companion context submenu alignment, hover/click selection, and `Escape` dismissal, eliminate calm roaming frame spikes, refresh chat state after hide-and-show, load Taskforce rooms in the quick switcher, and save The World before enabling Companion in one-click setup.
+- Keep fonts, theme, language, and shortcuts owned by this device when switching to WSL or remote commodores, without asking remote servers for local system fonts.
+- Keep the local workspace and unified sidebar active when a WSL or remote connection stops, fails authentication, or is incompatible, with recovery and status controls inside the conversation stage and sidebar.
+
 ## [1.332.0] - 2026-12-07
 
 ### fleet-console
