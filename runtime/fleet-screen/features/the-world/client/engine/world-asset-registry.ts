@@ -1805,8 +1805,9 @@ export function createWorldAssetRegistry(
     }
 
     // 공간 청크 분할(chunkSize 지정 시): 넓은 176m 맵에서 프러스텀·거리 LOD·그림자 컷을 청크 단위로 적용한다.
+    // 소수 인스턴스(count < 20)는 단일 InstancedMesh로 유지하고, 1~2개짜리 희소 셀은 인접 셀로 병합해 드로우콜 폭발을 방지한다.
     const groups: (readonly InstancedSlotTransform[])[] = [];
-    if (opts.chunkSize && opts.chunkSize > 0 && count > 6) {
+    if (opts.chunkSize && opts.chunkSize > 0 && count >= 20) {
       const invChunk = 1 / opts.chunkSize;
       const cellMap = new Map<string, InstancedSlotTransform[]>();
       for (let i = 0; i < count; i += 1) {
@@ -1819,8 +1820,43 @@ export function createWorldAssetRegistry(
         }
         list.push(tf);
       }
+      const dense: { list: InstancedSlotTransform[]; cx: number; cz: number }[] = [];
+      const sparse: InstancedSlotTransform[] = [];
       for (const list of cellMap.values()) {
-        groups.push(list);
+        if (list.length >= 3) {
+          let sx = 0;
+          let sz = 0;
+          for (let i = 0; i < list.length; i += 1) {
+            sx += list[i]!.x;
+            sz += list[i]!.z;
+          }
+          dense.push({ list, cx: sx / list.length, cz: sz / list.length });
+        } else {
+          for (let i = 0; i < list.length; i += 1) sparse.push(list[i]!);
+        }
+      }
+      if (dense.length === 0) {
+        groups.push(opts.transforms);
+      } else {
+        for (let si = 0; si < sparse.length; si += 1) {
+          const tf = sparse[si]!;
+          let bestIdx = 0;
+          let bestD2 = Number.POSITIVE_INFINITY;
+          for (let di = 0; di < dense.length; di += 1) {
+            const d = dense[di]!;
+            const dx = tf.x - d.cx;
+            const dz = tf.z - d.cz;
+            const d2 = dx * dx + dz * dz;
+            if (d2 < bestD2) {
+              bestD2 = d2;
+              bestIdx = di;
+            }
+          }
+          dense[bestIdx]!.list.push(tf);
+        }
+        for (let di = 0; di < dense.length; di += 1) {
+          groups.push(dense[di]!.list);
+        }
       }
     } else {
       groups.push(opts.transforms);

@@ -134,6 +134,7 @@ import {
   playFishingCast,
   playFishingCatch,
   playFootstep,
+  prewarmWorldAudio,
   playJump,
   playLevelUpFanfare,
   playMeteorDive,
@@ -728,6 +729,10 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   renderer.toneMappingExposure = 0.94;
   renderer.outputColorSpace = SRGBColorSpace;
   renderer.info.autoReset = false;
+  // 프로덕션 번들에서는 Three.js 공식 권장대로 셰이더 컴파일마다 동기 GPU 플러시(getProgramInfoLog)를 유발하는 디버그 검증을 끈다.
+  renderer.debug.checkShaderErrors = Boolean((import.meta as { readonly env?: { readonly DEV?: boolean } }).env?.DEV);
+  // 최초 발걸음 rAF에서 macOS CoreAudio HAL 동기 초기화(~140ms)가 튀지 않도록 웜홀 진입 시 1회 예열한다.
+  prewarmWorldAudio();
 
   // 중첩 런타임(StrictMode·빠른 재진입·재시도)에서 먼저 끝난 런타임이 공용 풀을 해제하지 못하도록 참조를 잡는다.
   acquireSharedMongleRigResources();
@@ -793,6 +798,15 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let bloomPrewarmed = false;
   let loopStarted = false;
   let renderedFrames = 0;
+  let lastRenderNow = -1_000;
+  const lastRenderStats: {
+    calls: number;
+    triangles: number;
+    geometries: number;
+    textures: number;
+    programs: number;
+    bloomEnabled: boolean;
+  } = { calls: 0, triangles: 0, geometries: 0, textures: 0, programs: 0, bloomEnabled: false };
   let occluderRefreshQueued = false;
 
   const scheduleCameraOccluderRefresh = (): void => {
@@ -815,7 +829,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       void renderer.compileAsync(object, camera, scene).catch(() => {});
     }
     renderer.setRenderTarget(prevTarget);
-    scheduleCameraOccluderRefresh();
+    if (meadow.getCameraOccluderObjects().length > 0) {
+      scheduleCameraOccluderRefresh();
+    }
   };
 
   const skyLighting = createSkyAndLighting(scene);
@@ -1138,18 +1154,35 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
 
   let cssWidth = 800;
   let cssHeight = 600;
+  let lastSyncedWidth = 0;
+  let lastSyncedHeight = 0;
+  let lastSyncedDpr = 0;
   const syncSize = () => {
     const parent = config.canvas.parentElement;
     if (!parent) return;
     const rect = parent.getBoundingClientRect();
-    cssWidth = Math.max(320, Math.floor(rect.width));
-    cssHeight = Math.max(240, Math.floor(rect.height));
+    if (lastSyncedWidth > 0 && (rect.width <= 0 || rect.height <= 0)) return;
+    const nextWidth = Math.max(320, Math.floor(rect.width));
+    const nextHeight = Math.max(240, Math.floor(rect.height));
     const maxDpr = currentGraphicsQuality === "high" ? 2.0 : currentGraphicsQuality === "eco" ? 1.0 : 1.5;
     const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+    const dprChanged = dpr !== lastSyncedDpr;
+    const dimsChanged = nextWidth !== lastSyncedWidth || nextHeight !== lastSyncedHeight;
+    if (!dprChanged && !dimsChanged) return;
+    cssWidth = nextWidth;
+    cssHeight = nextHeight;
+    lastSyncedWidth = nextWidth;
+    lastSyncedHeight = nextHeight;
+    lastSyncedDpr = dpr;
     renderer.setPixelRatio(dpr);
     renderer.setSize(cssWidth, cssHeight, false);
     if (bloomPipeline) {
-      bloomPipeline.composer.setSize(cssWidth, cssHeight);
+      if (dprChanged) {
+        bloomPipeline.composer.setPixelRatio(dpr);
+      }
+      if (dimsChanged) {
+        bloomPipeline.composer.setSize(cssWidth, cssHeight);
+      }
       bloomPipeline.bloomPass.resolution.set(
         Math.max(160, Math.floor(cssWidth * 0.5)),
         Math.max(120, Math.floor(cssHeight * 0.5)),
@@ -1157,6 +1190,22 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     }
     camera.aspect = cssWidth / cssHeight;
     camera.updateProjectionMatrix();
+    // renderer.setSize()는 WebGL 드로잉 버퍼를 즉시 투명(배경색 노출)으로 초기화하며
+    // ResizeObserver는 rAF 이후 페인트 직전에 실행되므로, 이미 렌더 중인 장면을 같은 프레임 안에서 즉시 다시 그려 리사이즈 백화를 방지한다.
+    if (
+      renderedFrames > 0
+      && !disposed
+      && !contextLost
+      && !document.hidden
+      && currentLifecycle !== "closed"
+    ) {
+      lastRenderNow = -1_000;
+      if (lastRenderStats.bloomEnabled && bloomPipeline) {
+        bloomPipeline.composer.render();
+      } else {
+        renderer.render(scene, camera);
+      }
+    }
   };
   syncSize();
   const resizeObserver = new ResizeObserver(syncSize);
@@ -1405,14 +1454,6 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
 
   let lastStructSig = "";
   let latestLabelMetas: WorldActorLabelMeta[] = [];
-  const lastRenderStats: {
-    calls: number;
-    triangles: number;
-    geometries: number;
-    textures: number;
-    programs: number;
-    bloomEnabled: boolean;
-  } = { calls: 0, triangles: 0, geometries: 0, textures: 0, programs: 0, bloomEnabled: false };
 
   const getRenderStats = (): WorldRenderStats => ({ ...lastRenderStats });
   const inspectCenterNdc = new Vector2(0, 0);
@@ -1768,7 +1809,6 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let prevPlayerX = playerCtrl.player.x;
   let prevPlayerZ = playerCtrl.player.z;
   let prevNow = performance.now();
-  let lastRenderNow = -1_000;
 
   interface ActorPoseSpring {
     lookYaw: number;
@@ -2459,6 +2499,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       getGroundHeight: meadow.getGroundHeight,
       resolveMovement: meadow.resolveMovement,
       getCameraOccluders: getCameraOccludersFn,
+      queryCameraOccludersInBox: meadow.queryCameraOccludersInBox,
       onDustParticle: director.spawnDust,
       onOverviewAutoExit: config.onOverviewAutoExit,
       onJump: resolvePlayerJump,
@@ -2951,6 +2992,10 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     let activeComposer: EffectComposer | null = null;
     if (useBloom) {
       const pipeline = ensureBloomPipeline();
+      if (!bloomPrewarmed) {
+        bloomPrewarmed = true;
+        void prewarmBloomShaders(pipeline);
+      }
       pipeline.bloomPass.enabled = true;
       // 야간에도 창문·등불·반딧불이·모닥불 코어 등 진정한 발광체만 블룸되도록 임계값 상향 유지
       pipeline.bloomPass.threshold = 1.14 - skyLighting.nightFactor * 0.06;
@@ -2958,6 +3003,10 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       activeComposer = pipeline.composer;
     } else if (bloomPipeline) {
       bloomPipeline.bloomPass.enabled = false;
+    } else if (!bloomPrewarmed && currentGraphicsQuality !== "eco" && skyLighting.nightFactor > 0.01) {
+      // 해질녘 진입 직전에 비동기로 블룸 셰이더를 선컴파일해 첫 블룸 프레임 스톨을 예방한다.
+      bloomPrewarmed = true;
+      void prewarmBloomShaders(ensureBloomPipeline());
     }
 
     camera.updateMatrixWorld();
@@ -4200,8 +4249,10 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     const tasks: Promise<unknown>[] = [
       renderer.compileAsync(scene, camera).catch(() => {}),
     ];
+    // 주간 최초 진입 시에는 직접 렌더(renderTarget=null)만 사용하므로 HalfFloat MSAA 블룸 셰이더 2중 컴파일과
+    // 동기 composer.render() PSO 스톨을 생략하고, 야간·블룸 진입 시 지연 선컴파일한다.
     let warmBloom: BloomComposerPipeline | null = null;
-    if (currentGraphicsQuality !== "eco") {
+    if (currentGraphicsQuality !== "eco" && skyLighting.nightFactor > 0.02) {
       bloomPrewarmed = true;
       warmBloom = ensureBloomPipeline();
       tasks.push(prewarmBloomShaders(warmBloom));
@@ -4214,33 +4265,44 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       prewarmTimeoutId = null;
     }
     let finished = false;
-    const finish = (): void => {
+    let bloomPsoWarmed = false;
+    const warmBloomPso = (): void => {
+      if (bloomPsoWarmed || disposed || contextLost || !warmBloom || currentGraphicsQuality === "eco") return;
+      bloomPsoWarmed = true;
+      // HalfFloat 2x MSAA 렌더타겟과 Metal/ANGLE PSO를 비동기 선컴파일 완료 직후 1회 선구축해
+      // 최초 노을·야간·블룸 전환 시 드라이버 PSO 생성 스톨과 타임아웃 중 미컴파일 셰이더 동기 스톨을 모두 제거한다.
+      try {
+        warmBloom.bloomPass.enabled = true;
+        warmBloom.composer.render();
+        warmBloom.bloomPass.enabled = false;
+      } catch {
+        // 컨텍스트 유실 등 비정상 상태는 일반 렌더 루프로 위임한다.
+      }
+    };
+    const finish = (shadersReady: boolean): void => {
       if (finished) return;
       finished = true;
       if (prewarmTimeoutId !== null) {
         window.clearTimeout(prewarmTimeoutId);
         prewarmTimeoutId = null;
       }
-      if (!disposed && !contextLost && warmBloom && currentGraphicsQuality !== "eco") {
-        // HalfFloat 2x MSAA 렌더타겟과 Metal/ANGLE PSO를 진입 웜홀 연출 중에 1회 선구축해
-        // 최초 노을·야간·블룸 전환 시 발생하는 드라이버 PSO 생성 스톨을 제거한다.
-        try {
-          warmBloom.bloomPass.enabled = true;
-          warmBloom.composer.render();
-          warmBloom.bloomPass.enabled = false;
-        } catch {
-          // 컨텍스트 유실 등 비정상 상태는 일반 렌더 루프로 위임한다.
-        }
+      if (shadersReady) {
+        warmBloomPso();
       }
       startLoop();
     };
-    prewarmTimeoutId = window.setTimeout(finish, 900);
+    prewarmTimeoutId = window.setTimeout(() => finish(false), 900);
     void Promise.all(tasks).finally(() => {
       fxPrewarmGeo.dispose();
       fxPrewarmStdMat.dispose();
       fxPrewarmStdTransMat.dispose();
       fxPrewarmBasicMat.dispose();
-      finish();
+      if (!finished) {
+        finish(true);
+      } else {
+        // 타임아웃으로 루프가 먼저 시작된 경우, 컴파일 완료 후 다음 유휴 틱에 PSO만 1회 선구축한다.
+        window.setTimeout(warmBloomPso, 0);
+      }
     });
   };
 

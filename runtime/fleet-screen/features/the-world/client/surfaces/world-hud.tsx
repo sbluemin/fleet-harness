@@ -2016,22 +2016,7 @@ export const WorldHud = memo(function WorldHud({
                             )}
                             onClick={() => toggleVillageDistricts(village.id)}
                           >
-                            <svg
-                              className="the-world-fast-travel-chevron"
-                              viewBox="0 0 12 12"
-                              width="12"
-                              height="12"
-                              fill="none"
-                              aria-hidden="true"
-                            >
-                              <path
-                                d="M2.75 4.5L6 7.75L9.25 4.5"
-                                stroke="currentColor"
-                                strokeWidth="1.6"
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                              />
-                            </svg>
+                            <span className="the-world-fast-travel-chevron" aria-hidden="true" />
                           </button>
                         ) : null}
                       </div>

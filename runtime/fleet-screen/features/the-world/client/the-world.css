@@ -906,6 +906,14 @@ html[data-window-drag="true"] .the-world-root :is(
   background: var(--mongle-amber);
 }
 
+.the-world-interact-prompt-bob {
+  display: inline-flex;
+  pointer-events: none;
+  contain: layout style;
+  will-change: transform;
+  animation: the-world-prompt-bob 1.6s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+}
+
 .the-world-interact-prompt {
   display: inline-flex;
   align-items: center;
@@ -922,7 +930,6 @@ html[data-window-drag="true"] .the-world-root :is(
   box-shadow: 0 0 14px color-mix(in oklch, var(--mongle-amber) 24%, transparent), var(--shadow-soft);
   pointer-events: auto;
   cursor: pointer;
-  animation: the-world-prompt-bob 1.6s var(--ease-soft) infinite;
 }
 
 .the-world-interact-prompt:focus-visible {
@@ -950,10 +957,10 @@ html[data-window-drag="true"] .the-world-root :is(
 @keyframes the-world-prompt-bob {
   0%,
   100% {
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
   }
   50% {
-    transform: translateY(-3px);
+    transform: translate3d(0, -3px, 0);
   }
 }
 
@@ -11261,6 +11268,7 @@ html[data-window-drag="true"] .the-world-root :is(
   flex-direction: column;
   width: min(378px, calc(100 * var(--console-vw) - 24px));
   max-height: calc(100dvh - 120px);
+  contain: layout style;
 }
 
 .the-world-root.is-chat-active .the-world-fast-travel-popover {
@@ -11347,6 +11355,7 @@ html[data-window-drag="true"] .the-world-root :is(
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  contain: layout style;
   scrollbar-width: thin;
   scrollbar-color: oklch(54% 0.018 258 / 60%) transparent;
 }
@@ -11423,6 +11432,8 @@ html[data-window-drag="true"] .the-world-root :is(
   display: flex;
   flex-direction: column;
   gap: 3px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 44px;
 }
 
 .the-world-fast-travel-row {
@@ -11485,11 +11496,16 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-fast-travel-chevron {
   display: block;
+  width: 6px;
+  height: 6px;
+  border-right: 1.6px solid currentColor;
+  border-bottom: 1.6px solid currentColor;
+  transform: translateY(-1.5px) rotate(45deg);
   transition: transform var(--duration-fast) var(--ease-soft);
 }
 
 .the-world-fast-travel-expand-btn.is-expanded .the-world-fast-travel-chevron {
-  transform: rotate(180deg);
+  transform: translateY(1.5px) rotate(225deg);
 }
 
 .the-world-fast-travel-expand-btn:focus-visible {
@@ -12332,6 +12348,7 @@ html[data-window-drag="true"] .the-world-root :is(
   .the-world-chat-ambient,
   .the-world-chat-ambient-lines,
   .the-world-chat-panel-wrap,
+  .the-world-interact-prompt-bob,
   .the-world-interact-prompt,
   .the-world-urgent-beacon,
   .the-world-overview-banner,

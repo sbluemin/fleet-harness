@@ -291,6 +291,8 @@ export interface CameraOccluder {
   readonly height: number;
   /** 차폐 하단 시작 높이(m, 예: 수목 수관·성문 상인방). 미지정 시 0. */
   readonly minY?: number | undefined;
+  /** 생성 시 1회 선계산된 지면 기준 높이(m). 매 프레임 getGroundHeight 재호출을 생략한다. */
+  readonly baseY?: number | undefined;
   readonly kind?: "gate" | "wall" | "tree" | "building" | "prop" | "foliage" | undefined;
 }
 
@@ -345,6 +347,8 @@ export interface MeadowSceneHandle {
   getSurfaceMaterial(x: number, z: number): MeadowFootstepSurface;
   /** 카메라 스프링-암 가림 방지용 경량 수직 실린더 목록(가로등·나무 수관·건물·성문·담장)을 반환한다. */
   getCameraOccluders(): readonly CameraOccluder[];
+  /** 2D 공간 격자로 XZ AABB와 겹치는 카메라 차폐 실린더만 0-GC로 조회한다. */
+  queryCameraOccludersInBox(minX: number, minZ: number, maxX: number, maxZ: number, out: CameraOccluder[]): number;
   /** `Raycaster` 기반 3인칭 카메라 차폐 회피(`setCameraOccluders`)에 등록할 경량 차폐 오브젝트 목록(0 렌더 비용). */
   getCameraOccluderObjects(): readonly Object3D[];
   /** 시냇가 상시 3D 낚시 포인트 표식 좌표 목록을 반환한다. */
@@ -1532,6 +1536,8 @@ mat3 twNormalMat3(mat3 m) {
   };
   const terrainMesh = new Mesh(terrainGeo, terrainMat);
   terrainMesh.receiveShadow = true;
+  terrainMesh.matrixAutoUpdate = false;
+  terrainMesh.updateMatrix();
   root.add(terrainMesh);
 
   // 2. 시냇물 & 연못 수면 메쉬 (|x| <= 172, S자 곡류 전체 커버 · 픽셀 단위 해석 수변 블렌딩)
@@ -3199,6 +3205,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     chunk.frustumCulled = true;
     chunk.count = 0;
     chunk.visible = false;
+    chunk.matrixAutoUpdate = false;
+    chunk.updateMatrix();
     root.add(chunk);
     grassChunks.push(chunk);
   }
@@ -3326,6 +3334,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     fChunk.frustumCulled = true;
     fChunk.count = 0;
     fChunk.visible = false;
+    fChunk.matrixAutoUpdate = false;
+    fChunk.updateMatrix();
     root.add(fChunk);
     flowerChunks.push(fChunk);
   }
@@ -3352,6 +3362,281 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   const BRIDGE_WEST = BRIDGES[1]!;
   const BRIDGE_EAST_OUTER = BRIDGES[2]!;
   const BRIDGE_WEST_OUTER = BRIDGES[3]!;
+  const BRIDGE_CACHE = BRIDGES.map((spec) => {
+    const maxDeckR = Math.hypot(spec.deckHalfWidth, spec.halfSpan + 0.18);
+    const maxTerraceR = Math.hypot(spec.deckHalfWidth + 3.4, spec.halfSpan + 3.8);
+    return {
+      spec,
+      cosYaw: Math.cos(spec.yaw),
+      sinYaw: Math.sin(spec.yaw),
+      maxDeckR2: maxDeckR * maxDeckR,
+      maxTerraceR2: maxTerraceR * maxTerraceR,
+    };
+  });
+
+  // 0-GC 정적 2D 균일 격자 (콜라이더·도로·제초 구역·카메라 차폐 실린더 O(1) 조회)
+  class SpatialGrid2D {
+    readonly halfExtent: number;
+    readonly cellSize: number;
+    readonly invCellSize: number;
+    readonly dim: number;
+    private readonly heads: Int32Array;
+    private next: Int32Array;
+    private itemIndices: Int32Array;
+    private entryCount = 0;
+    private visitStamp: Uint32Array;
+    private stampSeq = 1;
+
+    constructor(halfExtent: number, cellSize: number, initialCap = 2048) {
+      this.halfExtent = halfExtent;
+      this.cellSize = cellSize;
+      this.invCellSize = 1 / cellSize;
+      this.dim = Math.ceil((halfExtent * 2) / cellSize);
+      this.heads = new Int32Array(this.dim * this.dim);
+      this.heads.fill(-1);
+      this.next = new Int32Array(initialCap);
+      this.itemIndices = new Int32Array(initialCap);
+      this.visitStamp = new Uint32Array(256);
+    }
+
+    clear(itemCapacity: number): void {
+      this.heads.fill(-1);
+      this.entryCount = 0;
+      if (itemCapacity > this.visitStamp.length) {
+        this.visitStamp = new Uint32Array(Math.max(itemCapacity, this.visitStamp.length * 2));
+        this.stampSeq = 1;
+      }
+    }
+
+    private growEntries(): void {
+      const nextCap = Math.max(256, this.next.length * 2);
+      const nextArr = new Int32Array(nextCap);
+      nextArr.set(this.next);
+      this.next = nextArr;
+      const idxArr = new Int32Array(nextCap);
+      idxArr.set(this.itemIndices);
+      this.itemIndices = idxArr;
+    }
+
+    insertAABB(itemIndex: number, minX: number, minZ: number, maxX: number, maxZ: number): void {
+      const h = this.halfExtent;
+      const inv = this.invCellSize;
+      const maxC = this.dim - 1;
+      const cx0 = Math.max(0, Math.min(maxC, Math.floor((minX + h) * inv)));
+      const cx1 = Math.max(0, Math.min(maxC, Math.floor((maxX + h) * inv)));
+      const cz0 = Math.max(0, Math.min(maxC, Math.floor((minZ + h) * inv)));
+      const cz1 = Math.max(0, Math.min(maxC, Math.floor((maxZ + h) * inv)));
+      for (let cz = cz0; cz <= cz1; cz += 1) {
+        const rowOff = cz * this.dim;
+        for (let cx = cx0; cx <= cx1; cx += 1) {
+          if (this.entryCount >= this.next.length) this.growEntries();
+          const cell = rowOff + cx;
+          const e = this.entryCount++;
+          this.itemIndices[e] = itemIndex;
+          this.next[e] = this.heads[cell]!;
+          this.heads[cell] = e;
+        }
+      }
+    }
+
+    queryBox(minX: number, minZ: number, maxX: number, maxZ: number, out: number[]): number {
+      out.length = 0;
+      if (this.entryCount === 0) return 0;
+      const h = this.halfExtent;
+      if (maxX < -h || minX > h || maxZ < -h || minZ > h) return 0;
+      let stamp = this.stampSeq + 1;
+      if (stamp >= 0x7ffffff0) {
+        this.visitStamp.fill(0);
+        stamp = 1;
+      }
+      this.stampSeq = stamp;
+      const inv = this.invCellSize;
+      const maxC = this.dim - 1;
+      const cx0 = Math.max(0, Math.min(maxC, Math.floor((minX + h) * inv)));
+      const cx1 = Math.max(0, Math.min(maxC, Math.floor((maxX + h) * inv)));
+      const cz0 = Math.max(0, Math.min(maxC, Math.floor((minZ + h) * inv)));
+      const cz1 = Math.max(0, Math.min(maxC, Math.floor((maxZ + h) * inv)));
+      const heads = this.heads;
+      const next = this.next;
+      const itemIndices = this.itemIndices;
+      const visitStamp = this.visitStamp;
+      for (let cz = cz0; cz <= cz1; cz += 1) {
+        const rowOff = cz * this.dim;
+        for (let cx = cx0; cx <= cx1; cx += 1) {
+          let e = heads[rowOff + cx]!;
+          while (e !== -1) {
+            const idx = itemIndices[e]!;
+            if (visitStamp[idx] !== stamp) {
+              visitStamp[idx] = stamp;
+              out.push(idx);
+            }
+            e = next[e]!;
+          }
+        }
+      }
+      return out.length;
+    }
+  }
+
+  function freezeStaticObjectTree(obj: Object3D): void {
+    obj.traverse((child) => {
+      child.updateMatrix();
+      child.matrixAutoUpdate = false;
+    });
+    obj.updateMatrixWorld(true);
+  }
+
+  interface TerrainTerraceCache {
+    readonly x: number;
+    readonly z: number;
+    readonly innerR: number;
+    readonly outerR: number;
+    readonly outerR2: number;
+    readonly targetH: number;
+  }
+
+  interface PrecomputedRoadSeg {
+    readonly seg: RoadSegment;
+    readonly vx: number;
+    readonly vz: number;
+    readonly len2: number;
+    readonly invLen: number;
+    readonly perpX: number;
+    readonly perpZ: number;
+    readonly minX: number;
+    readonly maxX: number;
+    readonly minZ: number;
+    readonly maxZ: number;
+    readonly hasCurve: boolean;
+  }
+
+  let terrainZoneCache: TerrainTerraceCache[] = [];
+  let terrainVillageCache: TerrainTerraceCache[] = [];
+  let precomputedRoads: PrecomputedRoadSeg[] = [];
+  const roadGrid = new SpatialGrid2D(186, 16, 2048);
+  const colliderGrid = new SpatialGrid2D(186, 8, 8192);
+  const grassClearGrid = new SpatialGrid2D(186, 8, 4096);
+  const grassBoxGrid = new SpatialGrid2D(186, 8, 2048);
+  const occluderGrid = new SpatialGrid2D(186, 12, 8192);
+  let maxColliderRadius = 1.5;
+  let maxGrassClearRadius = 2.0;
+  const gridQueryScratch: number[] = [];
+  const roadQueryScratch: number[] = [];
+  const occGridQueryScratch: number[] = [];
+  const minRoadDistScratch = { dist: 999, halfWidth: 1.35 };
+
+  function syncTerrainTerraceCaches(
+    zones: readonly WorldZoneSpec[],
+    villages: readonly WorldVillageSpec[],
+  ): void {
+    const nextZones: TerrainTerraceCache[] = [];
+    for (let i = 0; i < zones.length; i += 1) {
+      const zone = zones[i]!;
+      if (zone.kind === "village") continue;
+      const flatR = zone.kind === "plaza" ? 17.0 : 6.4;
+      const outerR = flatR + 5.5;
+      nextZones.push({
+        x: zone.x,
+        z: zone.z,
+        innerR: flatR - 1.2,
+        outerR,
+        outerR2: outerR * outerR,
+        targetH: zone.kind === "plaza" ? 0.36 : zone.kind === "garden" ? 0.58 : 0.44,
+      });
+    }
+    terrainZoneCache = nextZones;
+
+    const nextVillages: TerrainTerraceCache[] = [];
+    for (let i = 0; i < villages.length; i += 1) {
+      const village = villages[i]!;
+      const flatR = village.radius + 0.9;
+      const outerR = flatR + 4.8;
+      nextVillages.push({
+        x: village.x,
+        z: village.z,
+        innerR: flatR - 0.8,
+        outerR,
+        outerR2: outerR * outerR,
+        targetH: 0.44 + Math.min(0.24, village.overallTier * 0.045),
+      });
+    }
+    terrainVillageCache = nextVillages;
+  }
+
+  function rebuildRoadSpatialIndex(): void {
+    const list: PrecomputedRoadSeg[] = new Array(roadSegments.length);
+    roadGrid.clear(roadSegments.length);
+    for (let i = 0; i < roadSegments.length; i += 1) {
+      const seg = roadSegments[i]!;
+      const vx = seg.bx - seg.ax;
+      const vz = seg.bz - seg.az;
+      const len2 = Math.max(0.001, vx * vx + vz * vz);
+      const invLen = 1 / Math.sqrt(len2);
+      const perpX = -vz * invLen;
+      const perpZ = vx * invLen;
+      const maxCurve = Math.abs(seg.curveAmp) + Math.abs(seg.curveAmp2 ?? 0);
+      const pad = seg.width + maxCurve + 4.5;
+      const minX = Math.min(seg.ax, seg.bx) - pad;
+      const maxX = Math.max(seg.ax, seg.bx) + pad;
+      const minZ = Math.min(seg.az, seg.bz) - pad;
+      const maxZ = Math.max(seg.az, seg.bz) + pad;
+      list[i] = {
+        seg,
+        vx,
+        vz,
+        len2,
+        invLen,
+        perpX,
+        perpZ,
+        minX,
+        maxX,
+        minZ,
+        maxZ,
+        hasCurve: maxCurve > 0.001,
+      };
+      roadGrid.insertAABB(i, minX, minZ, maxX, maxZ);
+    }
+    precomputedRoads = list;
+  }
+
+  function rebuildColliderSpatialIndex(): void {
+    colliderGrid.clear(colliders.length);
+    let maxR = 1.5;
+    for (let i = 0; i < colliders.length; i += 1) {
+      const c = colliders[i]!;
+      if (c.r > maxR) maxR = c.r;
+      colliderGrid.insertAABB(i, c.x - c.r, c.z - c.r, c.x + c.r, c.z + c.r);
+    }
+    maxColliderRadius = maxR;
+  }
+
+  function rebuildGrassClearSpatialIndices(): void {
+    grassClearGrid.clear(grassClearZones.length);
+    let maxR = 1.5;
+    for (let i = 0; i < grassClearZones.length; i += 1) {
+      const z = grassClearZones[i]!;
+      if (z.r > maxR) maxR = z.r;
+      grassClearGrid.insertAABB(i, z.x - z.r, z.z - z.r, z.x + z.r, z.z + z.r);
+    }
+    maxGrassClearRadius = maxR;
+
+    grassBoxGrid.clear(grassClearBoxes.length);
+    for (let i = 0; i < grassClearBoxes.length; i += 1) {
+      const b = grassClearBoxes[i]!;
+      const extX = Math.abs(b.cosY) * b.halfW + Math.abs(b.sinY) * b.halfD + 0.35;
+      const extZ = Math.abs(b.sinY) * b.halfW + Math.abs(b.cosY) * b.halfD + 0.35;
+      grassBoxGrid.insertAABB(i, b.cx - extX, b.cz - extZ, b.cx + extX, b.cz + extZ);
+    }
+  }
+
+  function rebuildOccluderSpatialIndex(): void {
+    occluderGrid.clear(cameraOccluders.length);
+    for (let i = 0; i < cameraOccluders.length; i += 1) {
+      const occ = cameraOccluders[i]!;
+      const r = occ.radius + 1.0;
+      occluderGrid.insertAABB(i, occ.x - r, occ.z - r, occ.x + r, occ.z + r);
+    }
+  }
 
   let currentSignature = "";
   let currentZones: readonly WorldZoneSpec[] = [];
@@ -3531,32 +3816,41 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     };
   }
 
-  /** 도로까지 최단 거리 계산 (포장도로 정점 컬러 & 풀잎 제외 마스크용, 0-GC) */
+  /** 도로까지 최단 거리 계산 (포장도로 정점 컬러 & 풀잎 제외 마스크용, 0-GC 공간 격자 조회) */
   function minRoadDistance(x: number, z: number): { dist: number; halfWidth: number } {
-    const plazaCourtDist = Math.hypot(x, z + 1.6);
-    if (plazaCourtDist < 4.6) {
-      return { dist: 0, halfWidth: 4.6 };
+    const pz = z + 1.6;
+    if (x * x + pz * pz < 4.6 * 4.6) {
+      minRoadDistScratch.dist = 0;
+      minRoadDistScratch.halfWidth = 4.6;
+      return minRoadDistScratch;
     }
-    let bestDist = 999;
+    let bestDist2 = 999 * 999;
     let bestW = 1.35;
-    for (const seg of roadSegments) {
-      const vx = seg.bx - seg.ax;
-      const vz = seg.bz - seg.az;
-      const len2 = Math.max(0.001, vx * vx + vz * vz);
-      const t = Math.max(0, Math.min(1, ((x - seg.ax) * vx + (z - seg.az) * vz) / len2));
-      const invLen = 1 / Math.sqrt(len2);
-      const perpX = -vz * invLen;
-      const perpZ = vx * invLen;
-      const curve = evalRoadCurveOffset(seg, t);
-      const px = seg.ax + vx * t + perpX * curve;
-      const pz = seg.az + vz * t + perpZ * curve;
-      const d = Math.hypot(x - px, z - pz);
-      if (d < bestDist) {
-        bestDist = d;
+    const hitCount = roadGrid.queryBox(x, z, x, z, roadQueryScratch);
+    for (let k = 0; k < hitCount; k += 1) {
+      const ps = precomputedRoads[roadQueryScratch[k]!]!;
+      if (x < ps.minX || x > ps.maxX || z < ps.minZ || z > ps.maxZ) continue;
+      const seg = ps.seg;
+      const rawT = ((x - seg.ax) * ps.vx + (z - seg.az) * ps.vz) / ps.len2;
+      const t = rawT < 0 ? 0 : rawT > 1 ? 1 : rawT;
+      let px = seg.ax + ps.vx * t;
+      let pz2 = seg.az + ps.vz * t;
+      if (ps.hasCurve) {
+        const curve = evalRoadCurveOffset(seg, t);
+        px += ps.perpX * curve;
+        pz2 += ps.perpZ * curve;
+      }
+      const dx = x - px;
+      const dz = z - pz2;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < bestDist2) {
+        bestDist2 = d2;
         bestW = seg.width;
       }
     }
-    return { dist: bestDist, halfWidth: bestW };
+    minRoadDistScratch.dist = bestDist2 < 999 * 999 ? Math.sqrt(bestDist2) : 999;
+    minRoadDistScratch.halfWidth = bestW;
+    return minRoadDistScratch;
   }
 
   function toBridgeLocal(bridge: BrookBridgeSpec, x: number, z: number): { localX: number; localZ: number } {
@@ -3582,8 +3876,14 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   const BRIDGE_BANK_Y = 0.44;
 
   function getBridgeDeckHeight(x: number, z: number): number | null {
-    for (const bridge of BRIDGES) {
-      const { localX, localZ } = toBridgeLocal(bridge, x, z);
+    for (let bi = 0; bi < BRIDGE_CACHE.length; bi += 1) {
+      const bc = BRIDGE_CACHE[bi]!;
+      const bridge = bc.spec;
+      const dx = x - bridge.x;
+      const dz = z - bridge.z;
+      if (dx * dx + dz * dz > bc.maxDeckR2) continue;
+      const localX = dx * bc.cosYaw - dz * bc.sinYaw;
+      const localZ = dx * bc.sinYaw + dz * bc.cosYaw;
       if (Math.abs(localX) <= bridge.deckHalfWidth && Math.abs(localZ) <= bridge.halfSpan + 0.18) {
         const u = Math.min(1, Math.abs(localZ) / bridge.halfSpan);
         const arch = Math.cos(u * Math.PI * 0.5);
@@ -3595,17 +3895,18 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
   /** 연속 초원 지형 높이 계산 (마을 테라스 평탄화 + 88m 이후 산맥 상승 + 마른 골짜기 음수 침하 방지) */
   function getTerrainBaseHeight(x: number, z: number): number {
-    const rCenter = Math.hypot(x, z);
+    const rCenter2 = x * x + z * z;
 
     // 기본 초원 높이를 0.56으로 안정화하고 마른 저지대 하한을 0.24m로 클램프 → 오직 시냇물 수로만 0 이하로 파짐
     let h = 0.56
       + Math.sin(x * 0.065) * Math.cos(z * 0.062) * 0.42
       + Math.sin((x + z) * 0.11) * 0.14
       + Math.cos((x - z * 1.2) * 0.045) * 0.22;
-    h = Math.max(0.24, h);
+    if (h < 0.24) h = 0.24;
 
     // 원경 목초지 언덕 & 산맥 실루엣 (r > 176m 부터 부드럽게 솟아오름)
-    if (rCenter > WORLD_PLAY_RADIUS) {
+    if (rCenter2 > WORLD_PLAY_RADIUS * WORLD_PLAY_RADIUS) {
+      const rCenter = Math.sqrt(rCenter2);
       const rimT = smoothstep(WORLD_PLAY_RADIUS, 348, rCenter);
       const ang = Math.atan2(z, x);
       const ridge = 1.0 + 0.46 * Math.sin(ang * 5.0 + 0.7) + 0.26 * Math.cos(ang * 9.0);
@@ -3613,38 +3914,38 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     }
 
     // 광장 · 정원 · 아웃포스트 평탄화 테라스
-    for (const zone of currentZones) {
-      if (zone.kind === "village") continue;
-      const d = Math.hypot(x - zone.x, z - zone.z);
-      const flatR = zone.kind === "plaza" ? 17.0 : 6.4;
-      if (d < flatR + 5.5) {
-        const w = 1 - smoothstep(flatR - 1.2, flatR + 5.5, d);
-        const targetH = zone.kind === "plaza" ? 0.36 : zone.kind === "garden" ? 0.58 : 0.44;
-        h = h * (1 - w) + targetH * w;
+    for (let zi = 0; zi < terrainZoneCache.length; zi += 1) {
+      const zc = terrainZoneCache[zi]!;
+      const dx = x - zc.x;
+      const dz = z - zc.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < zc.outerR2) {
+        const w = 1 - smoothstep(zc.innerR, zc.outerR, Math.sqrt(d2));
+        h = h * (1 - w) + zc.targetH * w;
       }
     }
 
     // 사령관별 마을 평탄화 테라스 (발전도가 높을수록 살짝 돋운 기단 테라스)
-    for (const village of currentVillages) {
-      const d = Math.hypot(x - village.x, z - village.z);
-      const flatR = village.radius + 0.9;
-      if (d < flatR + 4.8) {
-        const w = 1 - smoothstep(flatR - 0.8, flatR + 4.8, d);
-        const targetH = 0.44 + Math.min(0.24, village.overallTier * 0.045);
-        h = h * (1 - w) + targetH * w;
+    for (let vi = 0; vi < terrainVillageCache.length; vi += 1) {
+      const vc = terrainVillageCache[vi]!;
+      const dx = x - vc.x;
+      const dz = z - vc.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < vc.outerR2) {
+        const w = 1 - smoothstep(vc.innerR, vc.outerR, Math.sqrt(d2));
+        h = h * (1 - w) + vc.targetH * w;
       }
     }
 
     // 4개 목교 양안 교대 진입부 완만 평탄화 (양끝이 BRIDGE_BANK_Y=0.44m 지반과 턱·침수 없이 자연 접합)
-    for (let bi = 0; bi < BRIDGES.length; bi += 1) {
-      const br = BRIDGES[bi]!;
+    for (let bi = 0; bi < BRIDGE_CACHE.length; bi += 1) {
+      const bc = BRIDGE_CACHE[bi]!;
+      const br = bc.spec;
       const dxB = x - br.x;
       const dzB = z - br.z;
-      const maxR = br.halfSpan + 4.8;
-      if (dxB * dxB + dzB * dzB > maxR * maxR) continue;
-      const { localX, localZ } = toBridgeLocal(br, x, z);
-      const absX = Math.abs(localX);
-      const absZ = Math.abs(localZ);
+      if (dxB * dxB + dzB * dzB > bc.maxTerraceR2) continue;
+      const absX = Math.abs(dxB * bc.cosYaw - dzB * bc.sinYaw);
+      const absZ = Math.abs(dxB * bc.sinYaw + dzB * bc.cosYaw);
       if (absX < br.deckHalfWidth + 3.4 && absZ < br.halfSpan + 3.8) {
         const wx = 1 - smoothstep(br.deckHalfWidth + 0.6, br.deckHalfWidth + 3.4, absX);
         const wz = 1 - smoothstep(br.halfSpan + 0.8, br.halfSpan + 3.8, absZ);
@@ -4058,6 +4359,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   if (horizonCanopyInst.instanceColor) horizonCanopyInst.instanceColor.needsUpdate = true;
   horizonTrunkInst.computeBoundingSphere();
   horizonCanopyInst.computeBoundingSphere();
+  horizonTrunkInst.matrixAutoUpdate = false;
+  horizonTrunkInst.updateMatrix();
+  horizonCanopyInst.matrixAutoUpdate = false;
+  horizonCanopyInst.updateMatrix();
   root.add(horizonTrunkInst, horizonCanopyInst);
 
   function getGroundHeight(x: number, z: number): number {
@@ -4067,15 +4372,31 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   }
 
   function isWaterBlocked(x: number, z: number): boolean {
+    if (Math.abs(x) >= BROOK_SPAN_HALF_X + 2.5) return false;
+    const bp = brookProfile(x);
+    if (Math.abs(z - bp.centerZ) >= bp.halfWidth * 1.48 + 0.35) return false;
     if (getBridgeDeckHeight(x, z) !== null) return false;
     return getTerrainBaseHeight(x, z) < -0.02;
   }
 
   function isWalkable(x: number, z: number, actorRadius = 0.46): boolean {
-    if (Math.hypot(x, z) > WORLD_PLAY_RADIUS - 0.5) return false;
+    const lim = WORLD_PLAY_RADIUS - 0.5;
+    if (x * x + z * z > lim * lim) return false;
     if (isWaterBlocked(x, z)) return false;
-    for (const col of colliders) {
-      if (Math.hypot(x - col.x, z - col.z) < col.r + actorRadius) return false;
+    const queryPad = actorRadius + maxColliderRadius;
+    const hitCount = colliderGrid.queryBox(
+      x - queryPad,
+      z - queryPad,
+      x + queryPad,
+      z + queryPad,
+      gridQueryScratch,
+    );
+    for (let k = 0; k < hitCount; k += 1) {
+      const col = colliders[gridQueryScratch[k]!]!;
+      const minR = col.r + actorRadius;
+      const dx = x - col.x;
+      const dz = z - col.z;
+      if (dx * dx + dz * dz < minR * minR) return false;
     }
     return true;
   }
@@ -4085,25 +4406,35 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     let rz = nextZ;
 
     // 1. 외곽 목장 경계 (반경 88m 부드러운 원형 클램프)
-    const distFromOrigin = Math.hypot(rx, rz);
-    if (distFromOrigin > WORLD_PLAY_RADIUS) {
-      const s = WORLD_PLAY_RADIUS / distFromOrigin;
+    const distFromOrigin2 = rx * rx + rz * rz;
+    if (distFromOrigin2 > WORLD_PLAY_RADIUS * WORLD_PLAY_RADIUS) {
+      const s = WORLD_PLAY_RADIUS / Math.sqrt(distFromOrigin2);
       rx *= s;
       rz *= s;
     }
 
-    // 2. 건물·나무·우물·모닥불 원형 슬라이딩 충돌 해소 (2패스 반복으로 인접 콜라이더 간 끼임·관통 방지)
+    // 2. 건물·나무·우물·모닥불 원형 슬라이딩 충돌 해소 (2패스 반복으로 인접 콜라이더 간 끼임·관통 방지, 0-GC 공간 격자 조회)
+    const queryPad = actorRadius + maxColliderRadius;
     for (let pass = 0; pass < 2; pass += 1) {
       let pushed = false;
-      for (const col of colliders) {
+      const hitCount = colliderGrid.queryBox(
+        rx - queryPad,
+        rz - queryPad,
+        rx + queryPad,
+        rz + queryPad,
+        gridQueryScratch,
+      );
+      for (let k = 0; k < hitCount; k += 1) {
+        const col = colliders[gridQueryScratch[k]!]!;
         const minR = col.r + actorRadius;
         const dx = rx - col.x;
         const dz = rz - col.z;
-        const d = Math.hypot(dx, dz);
-        if (d < minR) {
-          if (d > 0.0001) {
-            rx = col.x + (dx / d) * minR;
-            rz = col.z + (dz / d) * minR;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < minR * minR) {
+          if (d2 > 0.0001 * 0.0001) {
+            const invD = minR / Math.sqrt(d2);
+            rx = col.x + dx * invD;
+            rz = col.z + dz * invD;
           } else {
             rx = curX;
             rz = curZ;
@@ -4234,8 +4565,15 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   }
 
   function isPointInGrassClearBoxes(x: number, z: number, extraPad = 0): boolean {
-    for (let i = 0; i < grassClearBoxes.length; i += 1) {
-      const box = grassClearBoxes[i]!;
+    const hitCount = grassBoxGrid.queryBox(
+      x - extraPad,
+      z - extraPad,
+      x + extraPad,
+      z + extraPad,
+      gridQueryScratch,
+    );
+    for (let k = 0; k < hitCount; k += 1) {
+      const box = grassClearBoxes[gridQueryScratch[k]!]!;
       const dx = x - box.cx;
       const dz = z - box.cz;
       const localX = dx * box.cosY - dz * box.sinY;
@@ -4260,6 +4598,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       z,
       radius,
       height,
+      baseY: getGroundHeight(x, z),
       ...(minY !== undefined ? { minY } : {}),
       ...(kind !== undefined ? { kind } : {}),
     });
@@ -5600,6 +5939,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const spy = getTerrainBaseHeight(spx, spz);
     pondWaterSurfaceY = spy + 0.155;
     pondWaterMesh.position.set(spx, spy + 0.135, spz);
+    pondWaterMesh.updateMatrix();
+    pondWaterMesh.updateMatrixWorld(true);
     if (assetRegistry.hasCustomModel("starlight-pond-rim")) {
       const pondRimGroup = new Group();
       pondRimGroup.position.set(spx, spy, spz);
@@ -8826,7 +9167,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           dynamicColliders.push(c);
         }
         for (let i = 0; i < entry.occluders.length; i += 1) {
-          cameraOccluders.push(entry.occluders[i]!);
+          const occ = entry.occluders[i]!;
+          cameraOccluders.push(
+            occ.baseY !== undefined ? occ : { ...occ, baseY: getGroundHeight(occ.x, occ.z) },
+          );
         }
         if (entry.occluderProxy) {
           cameraOccluderObjects.push(entry.occluderProxy);
@@ -8846,7 +9190,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         dynamicColliders.push(c);
       }
       for (let i = 0; i < entry.occluders.length; i += 1) {
-        cameraOccluders.push(entry.occluders[i]!);
+        const occ = entry.occluders[i]!;
+        cameraOccluders.push(
+          occ.baseY !== undefined ? occ : { ...occ, baseY: getGroundHeight(occ.x, occ.z) },
+        );
       }
       if (entry.occluderProxy) {
         cameraOccluderObjects.push(entry.occluderProxy);
@@ -8856,6 +9203,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
     }
 
+    rebuildColliderSpatialIndex();
+    rebuildOccluderSpatialIndex();
     navGrid.applyDynamicColliders(dynamicColliders, (x, z) => getBridgeDeckHeight(x, z) !== null);
 
     const tmpInstColor = new Color();
@@ -9321,6 +9670,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     assetRegistry.clearActiveMixers();
     currentZones = zones;
     currentVillages = villages;
+    syncTerrainTerraceCaches(zones, villages);
 
     // 1. 광장 ↔ 사령관 마을 정문 자연 S자 시골 오솔길 + 외곽 순환 산책로(전 목교 연동) 생성
     roadSegments = [];
@@ -9536,6 +9886,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         });
       }
     }
+    rebuildRoadSpatialIndex();
 
     // 2. 지형 정점 높이 & 정점 컬러 페인팅 (지브리 수채화 초원 패치 + 마을 테라스 바닥 승격)
     const posAttr = terrainGeo.attributes["position"] as BufferAttribute;
@@ -9609,8 +9960,12 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       if (!isInBrookChannel(vx, vz, 0.2)) {
         for (let vi = 0; vi < villages.length; vi += 1) {
           const v = villages[vi]!;
+          const dxV = vx - v.x;
+          const dzV = vz - v.z;
+          const maxVR = v.radius + 2.6;
+          if (dxV * dxV + dzV * dzV >= maxVR * maxVR) continue;
           const theme = villageThemes[vi]!;
-          const dv = Math.hypot(vx - v.x, vz - v.z);
+          const dv = Math.sqrt(dxV * dxV + dzV * dzV);
           if (theme === "snow") {
             const outerR = v.radius + 2.6;
             if (dv < outerR) {
@@ -10680,7 +11035,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
     }
 
-    worldEpochGroup.add(bucketBuilder.build("meadow-instanced-world"));
+    const instancedWorldGroup = bucketBuilder.build("meadow-instanced-world");
+    worldEpochGroup.add(instancedWorldGroup);
+    freezeStaticObjectTree(instancedWorldGroup);
 
     // V1: 정제된 원형 3D 화단 배치 컴파일 (베벨 석재 연석·흙 침대·아치형 잎 로제트·5엽 꽃송이, 4~5 draw calls)
     if (flowerbedPlacements.length > 0) {
@@ -10744,12 +11101,14 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       mountBlossomLayer(stdBeds, flowerbedBlossomStdGeo);
       mountBlossomLayer(sakuraBeds, flowerbedBlossomSakuraGeo);
       worldEpochGroup.add(fbGroup);
+      freezeStaticObjectTree(fbGroup);
     }
 
     // 4a. 끊김 없는 연속 곡선 오솔길 리본 메쉬 (가로등·모닥불 앵커 수집 완료 후 정점 온기 베이킹 + 교차로 깊이 선패스)
     const roadRibbonMesh = buildRoadRibbonMesh(roadSegments, villages);
     if (roadRibbonMesh) {
       worldEpochGroup.add(roadRibbonMesh);
+      freezeStaticObjectTree(roadRibbonMesh);
     }
 
     // 시냇물 수면 야간·노을 등불/모닥불 호박빛 반사용 근접 광원 후보 수집 (강변 18m 이내)
@@ -10811,7 +11170,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           : TREE_LOD_SLOTS.has(slot)
             ? "tree"
             : "structure";
-      const chunkSize = lodCategory === "structure" ? 88 : 64;
+      const chunkSize = lodCategory === "structure" ? 128 : lodCategory === "tree" ? 96 : 88;
       assetRegistry.mountInstancedSlot({
         slot,
         container: worldEpochGroup,
@@ -10834,6 +11193,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
             : null;
           for (let mi = 0; mi < meshes.length; mi += 1) {
             const m = meshes[mi]!;
+            m.updateMatrix();
+            m.updateMatrixWorld(true);
+            m.matrixAutoUpdate = false;
             const cx = Number(m.userData["chunkCenterX"] ?? 0);
             const cz = Number(m.userData["chunkCenterZ"] ?? 0);
             const radius = Number(m.userData["chunkRadius"] ?? 32);
@@ -10879,39 +11241,11 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       });
     }
     lastPlacedModelSamples = placedModelSamples;
-    if (cameraOccluders.length > 0) {
-      const quadBuckets: [CameraOccluder[], CameraOccluder[], CameraOccluder[], CameraOccluder[]] = [[], [], [], []];
-      for (let i = 0; i < cameraOccluders.length; i += 1) {
-        const occ = cameraOccluders[i]!;
-        if (occ.kind === "foliage") continue;
-        const qIdx = (occ.x >= 0 ? 1 : 0) + (occ.z >= 0 ? 2 : 0);
-        quadBuckets[qIdx]!.push(occ);
-      }
-      const occDummy = new Object3D();
-      for (let qi = 0; qi < quadBuckets.length; qi += 1) {
-        const list = quadBuckets[qi]!;
-        if (list.length === 0) continue;
-        const proxyInst = new InstancedMesh(districtHitGeo, matInvisibleHit, list.length);
-        proxyInst.name = `camera-occluder-proxy-q${qi}`;
-        proxyInst.userData["kind"] = "camera-occluder";
-        for (let i = 0; i < list.length; i += 1) {
-          const occ = list[i]!;
-          const minY = occ.minY ?? 0;
-          const gy = Math.max(0, getTerrainBaseHeight(occ.x, occ.z));
-          const spanY = Math.max(0.25, occ.height - minY);
-          occDummy.position.set(occ.x, gy + minY, occ.z);
-          occDummy.rotation.set(0, 0, 0);
-          occDummy.scale.set(occ.radius, spanY, occ.radius);
-          occDummy.updateMatrix();
-          proxyInst.setMatrixAt(i, occDummy.matrix);
-        }
-        proxyInst.instanceMatrix.needsUpdate = true;
-        proxyInst.computeBoundingBox();
-        proxyInst.computeBoundingSphere();
-        worldEpochGroup.add(proxyInst);
-        cameraOccluderObjects.push(proxyInst);
-      }
-    }
+    // 정적 실린더 카메라 차폐체는 player-controller가 2D 공간 격자(queryCameraOccludersInBox) +
+    // 4-위스커 해석적 실린더 교차로 직접 검사하므로, 중복 4-사분면 InstancedMesh 삼각형 레이캐스트 프록시를 생략한다.
+    rebuildColliderSpatialIndex();
+    rebuildGrassClearSpatialIndices();
+    rebuildOccluderSpatialIndex();
 
     // 동적 인스턴스 색상 초기화 (깃발 · 크리스탈 등대)
     const tmpInstColor = new Color();
@@ -10963,6 +11297,41 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const tempGrassPosXZ: number[][] = Array.from({ length: GRASS_CHUNK_COUNT }, () => []);
     grassMaskedChunks.clear();
     let gCount = 0;
+    const isInsideAnyVillage = (px: number, pz: number, extraPad: number): boolean => {
+      for (let vi = 0; vi < villages.length; vi += 1) {
+        const v = villages[vi]!;
+        const r = v.radius + extraPad;
+        const dx = px - v.x;
+        const dz = pz - v.z;
+        if (dx * dx + dz * dz < r * r) return true;
+      }
+      return false;
+    };
+    const hitsAnyCollider = (px: number, pz: number, extraPad: number): boolean => {
+      const qPad = extraPad + maxColliderRadius;
+      const n = colliderGrid.queryBox(px - qPad, pz - qPad, px + qPad, pz + qPad, gridQueryScratch);
+      for (let k = 0; k < n; k += 1) {
+        const c = colliders[gridQueryScratch[k]!]!;
+        const r = c.r + extraPad;
+        const dx = px - c.x;
+        const dz = pz - c.z;
+        if (dx * dx + dz * dz < r * r) return true;
+      }
+      return false;
+    };
+    const hitsAnyGrassClearZone = (px: number, pz: number, extraPad: number): boolean => {
+      const qPad = extraPad + maxGrassClearRadius;
+      const n = grassClearGrid.queryBox(px - qPad, pz - qPad, px + qPad, pz + qPad, gridQueryScratch);
+      for (let k = 0; k < n; k += 1) {
+        const z = grassClearZones[gridQueryScratch[k]!]!;
+        const r = z.r + extraPad;
+        const dx = px - z.x;
+        const dz = pz - z.z;
+        if (dx * dx + dz * dz < r * r) return true;
+      }
+      return false;
+    };
+
     const INNER_GRASS_QUOTA = 6000;
     for (let attempt = 0; attempt < MAX_GRASS * 3 && gCount < MAX_GRASS; attempt += 1) {
       const u1 = hash2(attempt * 1.13, 7.31);
@@ -10983,14 +11352,15 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const curInChunk = chunkCounts[cIdx]!;
       if (curInChunk >= MAX_GRASS_PER_CHUNK) continue;
 
+      const gzPlaza = gz + 1.6;
+      if (gx * gx + gzPlaza * gzPlaza < 4.4 * 4.4) continue;
+      if (isInsideAnyVillage(gx, gz, 0.90)) continue;
       const gy = getTerrainBaseHeight(gx, gz);
       if (gy < 0.14) continue;
-      if (Math.hypot(gx, gz + 1.6) < 4.4) continue;
       const rd = minRoadDistance(gx, gz);
       if (rd.dist < rd.halfWidth + 0.45) continue;
-      if (villages.some((v) => Math.hypot(gx - v.x, gz - v.z) < v.radius + 0.90)) continue;
-      if (colliders.some((c) => Math.hypot(gx - c.x, gz - c.z) < c.r + 0.34)) continue;
-      if (grassClearZones.some((z) => Math.hypot(gx - z.x, gz - z.z) < z.r + 0.14)) continue;
+      if (hitsAnyCollider(gx, gz, 0.34)) continue;
+      if (hitsAnyGrassClearZone(gx, gz, 0.14)) continue;
       if (isPointInGrassClearBoxes(gx, gz, 0.14)) continue;
 
       dummy.position.set(gx, gy - 0.02, gz);
@@ -11067,14 +11437,15 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         const rad = glade.minR + hash2(glade.z + k * 1.7, glade.x) * glade.spread;
         const fx = glade.x + Math.cos(ang) * rad;
         const fz = glade.z + Math.sin(ang) * rad;
+        const fzPlaza = fz + 1.6;
+        if (fx * fx + fzPlaza * fzPlaza < 4.4 * 4.4) continue;
+        if (isInsideAnyVillage(fx, fz, 0.95)) continue;
         const fy = getTerrainBaseHeight(fx, fz);
         if (fy < 0.18 || isInBrookChannel(fx, fz, 0.8)) continue;
-        if (Math.hypot(fx, fz + 1.6) < 4.4) continue;
         const rd = minRoadDistance(fx, fz);
         if (rd.dist < rd.halfWidth + 0.58) continue;
-        if (villages.some((v) => Math.hypot(fx - v.x, fz - v.z) < v.radius + 0.95)) continue;
-        if (colliders.some((c) => Math.hypot(fx - c.x, fz - c.z) < c.r + 0.36)) continue;
-        if (grassClearZones.some((z) => Math.hypot(fx - z.x, fz - z.z) < z.r + 0.18)) continue;
+        if (hitsAnyCollider(fx, fz, 0.36)) continue;
+        if (hitsAnyGrassClearZone(fx, fz, 0.18)) continue;
         if (isPointInGrassClearBoxes(fx, fz, 0.18)) continue;
         placeFlower(fx, fz, fy, 0.88 + hash2(fz, fx) * 0.62, flowerPalette[(gi * 3 + k) % flowerPalette.length]!);
       }
@@ -11090,14 +11461,15 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const ang = u2 * Math.PI * 2;
       const fx = Math.cos(ang) * rad;
       const fz = Math.sin(ang) * rad;
+      const fzPlaza = fz + 1.6;
+      if (fx * fx + fzPlaza * fzPlaza < 4.4 * 4.4) continue;
+      if (isInsideAnyVillage(fx, fz, 0.95)) continue;
       const fy = getTerrainBaseHeight(fx, fz);
       if (fy < 0.18) continue;
-      if (Math.hypot(fx, fz + 1.6) < 4.4) continue;
       const rd = minRoadDistance(fx, fz);
       if (rd.dist < rd.halfWidth + 0.58) continue;
-      if (villages.some((v) => Math.hypot(fx - v.x, fz - v.z) < v.radius + 0.95)) continue;
-      if (colliders.some((c) => Math.hypot(fx - c.x, fz - c.z) < c.r + 0.38)) continue;
-      if (grassClearZones.some((z) => Math.hypot(fx - z.x, fz - z.z) < z.r + 0.20)) continue;
+      if (hitsAnyCollider(fx, fz, 0.38)) continue;
+      if (hitsAnyGrassClearZone(fx, fz, 0.20)) continue;
       if (isPointInGrassClearBoxes(fx, fz, 0.20)) continue;
       placeFlower(fx, fz, fy, 0.78 + hash2(fz, fx) * 0.62, flowerPalette[attempt % flowerPalette.length]!);
     }
@@ -11119,6 +11491,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       if (fChunk.instanceColor) fChunk.instanceColor.needsUpdate = true;
       if (cnt > 0) fChunk.computeBoundingSphere();
     }
+    freezeStaticObjectTree(districtHitGroup);
     staticColliders = [...colliders];
     staticCameraOccluders = [...cameraOccluders];
     staticCameraOccluderObjects = [...cameraOccluderObjects];
@@ -11452,6 +11825,17 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   let currentGraphicsQuality: WorldGraphicsQuality = "auto";
   const navGrid = createWorldNavGrid();
 
+  root.matrixAutoUpdate = false;
+  root.updateMatrix();
+  dynamicWorldGroup.matrixAutoUpdate = false;
+  dynamicWorldGroup.updateMatrix();
+  brookMesh.matrixAutoUpdate = false;
+  brookMesh.updateMatrix();
+  brookMesh.updateMatrixWorld(true);
+  // rebuildWorld()가 평탄화된 광장 높이로 position을 갱신할 때 updateMatrix()/updateMatrixWorld(true)를 함께 호출한다.
+  pondWaterMesh.matrixAutoUpdate = false;
+  pondWaterMesh.updateMatrix();
+  pondWaterMesh.updateMatrixWorld(true);
   scene.add(root);
 
   let lastLodCamX = Number.NaN;
@@ -11468,8 +11852,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     if (
       Number.isFinite(lastLodCamX)
       && isFlying === lastLodFlying
-      && movedSq < 2.25
-      && lodFrameTick % 4 !== 0
+      && (movedSq < 0.04 || (movedSq < 2.25 && lodFrameTick % 4 !== 0))
     ) {
       return;
     }
@@ -11610,6 +11993,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
       currentZones = zones;
       currentVillages = villages;
+      syncTerrainTerraceCaches(zones, villages);
       const outpostsChanged = syncOutposts(outpostZones, villages, staticRebuilt);
       const trophiesChanged = syncVillageTrophies(villages, staticRebuilt);
       if (staticRebuilt || outpostsChanged || trophiesChanged) {
@@ -11749,6 +12133,14 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     },
     getCameraOccluders() {
       return cameraOccluders;
+    },
+    queryCameraOccludersInBox(minX, minZ, maxX, maxZ, out) {
+      out.length = 0;
+      const n = occluderGrid.queryBox(minX, minZ, maxX, maxZ, occGridQueryScratch);
+      for (let k = 0; k < n; k += 1) {
+        out.push(cameraOccluders[occGridQueryScratch[k]!]!);
+      }
+      return out.length;
     },
     getLiveWorkshopEmitters() {
       return liveWorkshopEmitters;
