@@ -248,23 +248,10 @@
 .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective {
   --compact-title-dim: color-mix(in oklab, var(--text-secondary) 55%, var(--text-tertiary));
   --compact-title-vivid: var(--text-primary);
-  --compact-status-ink: color-mix(in oklab, var(--text-secondary) 75%, var(--text-primary));
   grid-template-columns: 30px minmax(0, 1fr) auto;
   min-height: 40px;
   padding: 6px 10px 6px 8px;
   transition: background var(--duration-slow) var(--ease-soft), border-color var(--duration-slow) var(--ease-soft);
-}
-.side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective:is([data-compact-tone="running"], [data-compact-tone="awaiting"]) {
-  --compact-status-ink: var(--aurora-ink);
-}
-.side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective[data-compact-tone="stalled"] {
-  --compact-status-ink: var(--warn-ink);
-}
-.side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective[data-compact-tone="review"] {
-  --compact-status-ink: var(--apex-ink);
-}
-.side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective:is([data-compact-tone="done"], [data-compact-tone="unseen"]) {
-  --compact-status-ink: var(--positive-ink);
 }
 .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective.side-bar-cluster-row--active:hover {
   background: var(--wash-selected);
@@ -275,20 +262,6 @@
 }
 .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective .side-bar-cluster-row-head {
   align-items: center;
-}
-.side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective .side-bar-cluster-row-status-chip {
-  --palette-section-ink: var(--compact-status-ink);
-  --palette-section-face: var(--compact-status-ink);
-  box-sizing: border-box;
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  min-width: calc(2em + 14px);
-  max-width: none;
-}
-.side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective .side-bar-cluster-row-status-chip:lang(en) {
-  min-width: calc(3.8em + 14px);
 }
 .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective .side-bar-cluster-row-aside {
   grid-row: 1;
@@ -308,12 +281,6 @@
   gap: 5px;
   margin: 0 -4px 0 0;
   padding: 3px 4px;
-}
-.side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective .side-bar-cluster-row-progress-static {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 5px;
 }
 .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective .side-bar-cluster-row-fraction {
   color: color-mix(in oklch, var(--text-secondary) 55%, var(--text-tertiary));
@@ -356,34 +323,6 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .side-bar-commander-list .side-bar-cluster-row--compact-objective .commander-row-glyphs { transition: none; }
-}
-.side-bar-cluster-row-ring {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  width: 16px;
-  height: 16px;
-}
-.side-bar-cluster-row-ring-svg {
-  display: block;
-  width: 16px;
-  height: 16px;
-  overflow: visible;
-  transform: rotate(-90deg);
-}
-.side-bar-cluster-row-ring-track {
-  fill: none;
-  stroke: color-mix(in oklch, var(--text-primary) 16%, transparent);
-  transition: stroke var(--duration-slow) var(--ease-soft);
-}
-.side-bar-cluster-row-ring-arc {
-  fill: none;
-  stroke: color-mix(in oklch, var(--text-secondary) 65%, var(--text-tertiary));
-  stroke-linecap: round;
-  transition: stroke var(--duration-slow) var(--ease-soft), stroke-dashoffset var(--duration-slow) var(--ease-spring);
-}
-.side-bar-cluster-row-ring.is-complete .side-bar-cluster-row-ring-arc {
-  stroke: color-mix(in oklch, var(--positive-ink) 64%, var(--text-tertiary));
 }
 
 .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective:is(:hover, :has(:focus-visible)) {
@@ -429,17 +368,5 @@
   .side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation :is(.side-bar-cluster-row-glyph, .side-bar-cluster-row-gauge),
   .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective .side-bar-cluster-row-glyph {
     opacity: 1;
-  }
-  .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective .side-bar-cluster-row-status-chip {
-    border: 1px solid CanvasText;
-  }
-  .side-bar-cluster-row-ring-track {
-    stroke: GrayText;
-  }
-  .side-bar-cluster-row-ring-arc {
-    stroke: CanvasText;
-  }
-  .side-bar-cluster-row-ring.is-complete .side-bar-cluster-row-ring-arc {
-    stroke: Highlight;
   }
 }

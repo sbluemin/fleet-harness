@@ -257,12 +257,16 @@ export interface ComposerMentionRowProps {
   readonly kind?: ReactNode;
   /** 말줄임된 행의 전문 — 이름이 문자열이면 그 이름이 기본이다. */
   readonly title?: string;
+  /** 표면 전용 클래스(예: 사령관/지휘관 행 구분). */
+  readonly className?: string;
+  /** 보조기기용 행 이름 — 시각적 종류 열을 생략한 표면에서 역할·상태를 보존한다. */
+  readonly ariaLabel?: string;
   readonly onPick: () => void;
   readonly onHover?: () => void;
 }
 
 /** 멘션 행 — `ComposerDeckRow` 에 멘션 문법을 입힌 한 줄. */
-export function ComposerMentionRow({ id, active, disabled = false, lead, name, aux, kind, title, onPick, onHover }: ComposerMentionRowProps) {
+export function ComposerMentionRow({ id, active, disabled = false, lead, name, aux, kind, title, className, ariaLabel, onPick, onHover }: ComposerMentionRowProps) {
   return (
     <ComposerDeckRow
       id={id}
@@ -273,7 +277,8 @@ export function ComposerMentionRow({ id, active, disabled = false, lead, name, a
       value={aux ?? null}
       meta={kind ?? null}
       title={title ?? (typeof name === "string" ? name : undefined)}
-      className={MENTION_ROW_CLASS}
+      aria-label={ariaLabel}
+      className={className ? `${MENTION_ROW_CLASS} ${className}` : MENTION_ROW_CLASS}
       onPick={onPick}
       onHover={onHover}
     />

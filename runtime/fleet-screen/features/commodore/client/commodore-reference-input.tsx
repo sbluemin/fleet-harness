@@ -5,10 +5,16 @@ import { createPortal } from "react-dom";
 import type { AgentChatReferenceHost } from "../../execution/shared/chat-renderer.js";
 import { ComposerDeck, ComposerDeckEmpty, ComposerDeckGroup, ComposerMentionRow, composerDeckActiveIndex, composerDeckKeyDown } from "../../execution/client/composer-primitives/deck.js";
 import { MENTION_CHIP_CLASS, MENTION_CHIP_MARK_CLASS, MENTION_CHIP_REMOVE_CLASS, mentionChipElement, mentionChipHtml, type MentionChipMarkup } from "../../execution/client/composer-primitives/mention-chip.js";
+import { resolveObjectiveActivity, resolveObjectiveMarkVisual } from "../../execution/client/objective-activity.js";
+import { getIdleArrivalIds, subscribeIdleArrival } from "../../execution/client/objective-marks.js";
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { Translate } from "@fleet-console/i18n";
 
+import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
+import { useT as useCoreT } from "../../../core/client/src/i18n/index.js";
 import type { CommodoreBoardObjective as Objective } from "../../objectives/shared/commodore-board-client.js";
+import { useClusterIndex } from "../../workspace/client/objective-clusters.js";
+import { ClusterRowProgressRing, COMPACT_STATUS_CHIP_KEY, CompactObjectiveStatusChip, compactObjectiveTone } from "../../workspace/client/sidebar/side-bar-cluster-row.js";
 import type { CommodoreObjectiveIndex } from "./commodore-chat.js";
 import type { CommodoreMessageKey } from "./i18n/index.js";
 import { goToObjective } from "./board.js";
@@ -268,8 +274,10 @@ function tokenBesideCaret(root: HTMLElement, forward: boolean): HTMLElement | nu
 type RowStatus = "running" | "review" | "pending" | "missionsDone" | "done" | "commodore";
 interface Candidate {
   readonly objective: CommodoreReference;
+  readonly boardObjective?: Objective;
   readonly missions?: Objective["missions"];
   readonly description?: string;
+  readonly commodoreRunning?: boolean;
   readonly status: RowStatus;
 }
 
@@ -302,7 +310,7 @@ function groupOf(status: RowStatus): CandidateGroup {
 function candidatesOf(objectives: readonly Objective[], query: string): readonly Candidate[] {
   const needle = query.trim().toLowerCase();
   const matched = objectives.filter((objective) => !objective.removed && (!needle || objective.title.toLowerCase().includes(needle) || objective.id.toLowerCase().startsWith(needle)));
-  const rows = matched.map((objective) => ({ objective, missions: objective.missions, status: rowStatus(objective) }));
+  const rows = matched.map((objective) => ({ objective, boardObjective: objective, missions: objective.missions, status: rowStatus(objective) }));
   return GROUP_ORDER.flatMap((group) => rows.filter((row) => groupOf(row.status) === group)).slice(0, MAX_ROWS);
 }
 
@@ -342,6 +350,28 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
 
   // 목표 후보는 같은 보드의 목표다 — 보관함(`/finished`)은 '@'에 서지 않는다. 받을 준비된 다른 사령관을 그 위에 둔다.
   const { objectives } = useObjectiveTheater(theaterId);
+  const coreT = useCoreT();
+  const consoleState = useConsoleState();
+  const clusterIndex = useClusterIndex();
+  const idleArrivalIds = useSyncExternalStore(subscribeIdleArrival, getIdleArrivalIds, getIdleArrivalIds);
+  const objectiveRecordById = useMemo(
+    () => new Map(consoleState.objectiveRecords.map((record) => [record.id, record] as const)),
+    [consoleState.objectiveRecords],
+  );
+  // 시작 전·완료 목표는 세션(root/fold)이 없어 rowOf에 들지 않을 수 있으므로 avatarObjectiveId·cluster.id까지 함께 색인한다.
+  const clusterRowById = useMemo(() => {
+    const map = new Map<string, NonNullable<(typeof clusterIndex.rows)[number]["cluster"]["row"]>>();
+    for (const [id, layout] of clusterIndex.rowOf) {
+      if (layout.cluster.row) map.set(id, layout.cluster.row);
+    }
+    for (const layout of clusterIndex.rows) {
+      const row = layout.cluster.row;
+      if (!row) continue;
+      if (layout.cluster.avatarObjectiveId && !map.has(layout.cluster.avatarObjectiveId)) map.set(layout.cluster.avatarObjectiveId, row);
+      if (!map.has(layout.cluster.id)) map.set(layout.cluster.id, row);
+    }
+    return map;
+  }, [clusterIndex]);
   // 보관된 완료 목표는 후보가 아니라 얼굴의 원천이다 — 기록·초안 토큰의 아바타(`ReferenceMark`)가 그 목표를 찾는다. 목록을 열 때마다
   // 다시 읽어 방금 보관된 목표의 토큰 얼굴도 서게 한다(같은 Theater 를 읽는 중이면 겹쳐 보내지 않는다).
   useEffect(() => { if (list.open) loadFinishedObjectives(theaterId); }, [list.open, theaterId]);
@@ -354,7 +384,7 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
       const title = commodoreSectionLabel(row, t("commodore.name"));
       const description = row.theaters.map((theater) => theater.label).join(" · ");
       if (query && !`${title} ${description} ${row.commodoreId}`.toLowerCase().includes(query)) return [];
-      return [{ objective: { kind: "commodore", id: row.commodoreId, title }, description, status: "commodore" }];
+      return [{ objective: { kind: "commodore", id: row.commodoreId, title }, description, commodoreRunning: row.run.phase === "turn", status: "commodore" }];
     });
     if (allowed) return peers.slice(0, MAX_ROWS);
     return [...peers, ...candidatesOf(objectives, list.query)].slice(0, MAX_ROWS);
@@ -677,51 +707,110 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
         onBlur={() => { setList(CLOSED); latest.current.onBlur?.(); }}
       />
       {slots.map((slot, at) => createPortal(<ReferenceMark theaterId={theaterId} objectiveId={slot.id} size={16} />, slot.node, `${slot.id}:${at}`))}
-      {list.open ? (
-        <ComposerDeck id={listId} label={t("commodore.reference.list")} listbox={candidates.length > 0} contentKey={`${list.query}:${candidates.length}:${full}`} className={`objectives-commodore-ref-list${phone ? " is-phone" : ""}`}>
-          {full ? <p className="objectives-commodore-ref-note" role="status">{t("commodore.reference.limit", { count: MAX_COMMODORE_REFERENCES })}</p> : null}
-          {GROUP_ORDER.map((group) => {
-            const rows = candidates.flatMap((candidate, at) => (groupOf(candidate.status) === group ? [{ candidate, at }] : []));
-            if (!rows.length) return null;
-            return (
-              <ComposerDeckGroup key={group} label={t(GROUP_LABEL[group])}>
-                {rows.map(({ candidate, at }) => {
+      {list.open ? (() => {
+        const commodoreRows = candidates.flatMap((candidate, at) => (candidate.status === "commodore" ? [{ candidate, at }] : []));
+        const objectiveGroups = (["active", "pending", "done"] as const).flatMap((group) => {
+          const rows = candidates.flatMap((candidate, at) => (groupOf(candidate.status) === group ? [{ candidate, at }] : []));
+          return rows.length ? [{ group, rows }] : [];
+        });
+        const avatarSize = phone ? 24 : 22;
+        return (
+          <ComposerDeck id={listId} label={t("commodore.reference.list")} listbox={candidates.length > 0} contentKey={`${list.query}:${candidates.length}:${full}`} className={`objectives-commodore-ref-list${phone ? " is-phone" : ""}`}>
+            {full ? <p className="objectives-commodore-ref-note" role="status">{t("commodore.reference.limit", { count: MAX_COMMODORE_REFERENCES })}</p> : null}
+            {commodoreRows.length > 0 ? (
+              <ComposerDeckGroup key="commodore" label={t(GROUP_LABEL.commodore)}>
+                {commodoreRows.map(({ candidate, at }) => {
                   const { objective } = candidate;
                   const isTaken = taken.has(referenceKey(objective));
-                  const missions = candidate.missions?.length ?? 0;
-                  const doneMissions = candidate.missions?.filter((mission) => mission.done).length ?? 0;
-                  // 임무 없는 시작 전 행은 보조가 없다 — aux 를 비워야 이름이 보조 칸까지 쓴다(commodore.css).
-                  const bare = !isTaken && candidate.status !== "commodore" && group === "pending" && !missions;
                   return (
                     <ComposerMentionRow
                       key={objective.id}
                       id={`${listId}-${objective.id}`}
                       active={at === index}
                       disabled={isTaken || full}
-                      lead={<ReferenceMark theaterId={theaterId} objectiveId={referenceKey(objective)} size={phone ? 24 : 20} />}
-                      name={objective.title}
+                      className="objectives-commodore-ref-row-commodore"
+                      lead={<CommodoreAvatar commodoreId={objective.id} state={candidate.commodoreRunning ? "running" : "idle"} size={avatarSize} label="" decorative />}
+                      name={<span className="objectives-commodore-ref-commodore-name">{objective.title}</span>}
                       title={objective.title}
-                      // 시작 전 묶음의 행은 머리가 이미 「시작 전」이라 그 낱말을 다시 적지 않고 임무 수만 둔다.
-                      aux={bare ? null : (
-                        <span className="objectives-commodore-ref-sub">
-                          {isTaken ? <span><MenuCheckGlyph /> {t("commodore.reference.taken")}</span> : <>
-                            {candidate.status === "commodore" ? <span>{candidate.description}</span> : group === "pending" ? null : <span className={candidate.status === "review" ? "is-review" : undefined}>{t(`commodore.reference.status.${candidate.status}`)}</span>}
-                            {missions ? <span>{t("commodore.reference.missions", { done: doneMissions, total: missions })}</span> : null}
-                          </>}
-                        </span>
-                      )}
-                      kind={candidate.status === "commodore" ? t("commodore.name") : t("commodore.reference.kindObjective")}
+                      ariaLabel={[objective.title, t("commodore.name"), candidate.description ?? "", isTaken ? t("commodore.reference.taken") : ""].filter(Boolean).join(", ")}
+                      kind={isTaken ? (
+                        <span className="objectives-commodore-ref-taken"><MenuCheckGlyph /> {t("commodore.reference.taken")}</span>
+                      ) : candidate.description ? (
+                        <span className="objectives-commodore-ref-theaters">{candidate.description}</span>
+                      ) : null}
                       onPick={() => choose(candidate)}
                       onHover={() => setList((current) => (current.index === at ? current : { ...current, index: at }))}
                     />
                   );
                 })}
               </ComposerDeckGroup>
-            );
-          })}
-          {candidates.length === 0 ? <ComposerDeckEmpty>{list.query ? t("commodore.reference.empty", { query: list.query }) : t("commodore.reference.none")}</ComposerDeckEmpty> : null}
-        </ComposerDeck>
-      ) : null}
+            ) : null}
+            {commodoreRows.length > 0 && objectiveGroups.length > 0 ? (
+              <div className="objectives-commodore-ref-divider" role="separator" aria-hidden="true" />
+            ) : null}
+            {objectiveGroups.map(({ group, rows }) => (
+              <ComposerDeckGroup key={group} label={t(GROUP_LABEL[group])}>
+                {rows.map(({ candidate, at }) => {
+                  const { objective, boardObjective } = candidate;
+                  const isTaken = taken.has(referenceKey(objective));
+                  const missions = candidate.missions?.length ?? 0;
+                  const doneMissions = candidate.missions?.filter((mission) => mission.done).length ?? 0;
+                  const clusterRow = clusterRowById.get(objective.id);
+                  const record = objectiveRecordById.get(objective.id);
+                  const mark = record
+                    ? resolveObjectiveMarkVisual({
+                      activity: resolveObjectiveActivity(record, consoleState.objectiveRecordRuntime),
+                      objectiveId: record.id,
+                      idleArrivalIds,
+                    })
+                    : undefined;
+                  // waiting 은 사령관 대기(isCommodoreWaiting)라 사람 차례(awaiting)로 쓰지 않는다 — 사람 차례는 inboxHolds/personTurnAt 이다.
+                  const fallbackState = boardObjective?.done ? "done"
+                    : boardObjective?.awaitingReview ? "review"
+                    : boardObjective?.running ? "running"
+                    : boardObjective && !boardObjective.commenced ? "fresh"
+                    : "idle";
+                  const rowState = clusterRow?.glyph ?? mark ?? fallbackState;
+                  const toneSource = clusterRow ?? (boardObjective && boardObjective.inboxHolds.length > 0 ? { personTurnAt: boardObjective.inboxHolds[0]!.at } : undefined);
+                  const tone = compactObjectiveTone(toneSource, rowState);
+                  const chipLabel = coreT(COMPACT_STATUS_CHIP_KEY[tone]);
+                  const progress = clusterRow?.progress && clusterRow.progress.total > 0
+                    ? clusterRow.progress
+                    : missions > 0 ? { done: doneMissions, total: missions } : null;
+                  return (
+                    <ComposerMentionRow
+                      key={objective.id}
+                      id={`${listId}-${objective.id}`}
+                      active={at === index}
+                      disabled={isTaken || full}
+                      className="objectives-commodore-ref-row-objective"
+                      lead={<ReferenceMark theaterId={theaterId} objectiveId={referenceKey(objective)} size={avatarSize} />}
+                      name={(
+                        <span className="objectives-commodore-ref-objective-head">
+                          <CompactObjectiveStatusChip tone={tone} label={chipLabel} />
+                          <span className="objectives-commodore-ref-objective-title">{objective.title}</span>
+                        </span>
+                      )}
+                      title={objective.title}
+                      ariaLabel={[objective.title, t("commodore.reference.kindObjective"), chipLabel, progress ? `${progress.done}/${progress.total}` : "", isTaken ? t("commodore.reference.taken") : ""].filter(Boolean).join(", ")}
+                      kind={isTaken ? (
+                        <span className="objectives-commodore-ref-taken"><MenuCheckGlyph /> {t("commodore.reference.taken")}</span>
+                      ) : progress ? (
+                        <span className="side-bar-cluster-row-progress-static objectives-commodore-ref-progress" aria-hidden="true">
+                          <ClusterRowProgressRing progress={progress} />
+                        </span>
+                      ) : null}
+                      onPick={() => choose(candidate)}
+                      onHover={() => setList((current) => (current.index === at ? current : { ...current, index: at }))}
+                    />
+                  );
+                })}
+              </ComposerDeckGroup>
+            ))}
+            {candidates.length === 0 ? <ComposerDeckEmpty>{list.query ? t("commodore.reference.empty", { query: list.query }) : t("commodore.reference.none")}</ComposerDeckEmpty> : null}
+          </ComposerDeck>
+        );
+      })() : null}
     </>
   );
 });
