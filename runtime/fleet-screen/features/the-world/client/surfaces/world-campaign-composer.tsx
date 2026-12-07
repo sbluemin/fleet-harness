@@ -1,6 +1,8 @@
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
+import type { SelectOption } from "@fleet-console/ui/react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { Select } from "../../../settings/client/mobile-host.js";
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import type {
   WorldActorSpec,
@@ -88,6 +90,30 @@ export const WorldCampaignComposerModal = memo(function WorldCampaignComposerMod
     }
     return map;
   }, [villages]);
+
+  const commodoreOptions = useMemo<readonly SelectOption[]>(
+    () => commodoreActors.map((a) => ({ value: a.commodoreId, label: a.name })),
+    [commodoreActors],
+  );
+
+  const theaterOptionsByCommodoreId = useMemo(() => {
+    const map = new Map<string, readonly SelectOption[]>();
+    for (const [commodoreId, list] of theatersByCommodoreId.entries()) {
+      map.set(
+        commodoreId,
+        list.map((th) => ({ value: th.theaterId, label: th.label })),
+      );
+    }
+    return map;
+  }, [theatersByCommodoreId]);
+
+  const stageOptions = useMemo<readonly SelectOption[]>(
+    () => [1, 2, 3, 4, 5].map((stageNum) => ({
+      value: String(stageNum),
+      label: t("theWorld.campaign.stageLabel", { stage: stageNum }),
+    })),
+    [t],
+  );
 
   const defaultTheaterFor = useCallback(
     (commodoreId: string, preferredTheaterId?: string): { readonly theaterId: string; readonly label: string } => {
@@ -251,7 +277,7 @@ export const WorldCampaignComposerModal = memo(function WorldCampaignComposerMod
         if (
           target
           && panelRef.current?.contains(target)
-          && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT")
+          && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")
         ) {
           target.blur();
           return;
@@ -697,7 +723,7 @@ export const WorldCampaignComposerModal = memo(function WorldCampaignComposerMod
               <div className="the-world-campaign-slot-list">
                 {rows.map((row, idx) => {
                   const actor = actorByCommodoreId.get(row.commodoreId);
-                  const theaters = theatersByCommodoreId.get(row.commodoreId) ?? [];
+                  const theaterOptions = theaterOptionsByCommodoreId.get(row.commodoreId) ?? [];
                   return (
                     <div
                       key={row.key}
@@ -718,45 +744,36 @@ export const WorldCampaignComposerModal = memo(function WorldCampaignComposerMod
                               decorative
                             />
                           ) : null}
-                          <select
-                            className="the-world-campaign-select"
-                            aria-label={t("theWorld.campaign.colCommodore")}
+                          <Select
+                            className="the-world-campaign-select is-commodore"
+                            popupClassName="the-world-campaign-select-popup"
+                            label={t("theWorld.campaign.colCommodore")}
                             value={row.commodoreId}
-                            onChange={(e) => updateRow(row.key, { commodoreId: e.target.value })}
-                          >
-                            {commodoreActors.map((a) => (
-                              <option key={a.commodoreId} value={a.commodoreId}>
-                                {a.name}
-                              </option>
-                            ))}
-                          </select>
+                            options={commodoreOptions}
+                            disabled={busy || commodoreOptions.length === 0}
+                            onChange={(next) => updateRow(row.key, { commodoreId: next })}
+                          />
 
-                          <select
-                            className="the-world-campaign-select"
-                            aria-label={t("theWorld.campaign.colTheater")}
+                          <Select
+                            className="the-world-campaign-select is-theater"
+                            popupClassName="the-world-campaign-select-popup"
+                            label={t("theWorld.campaign.colTheater")}
                             value={row.theaterId}
-                            onChange={(e) => updateRow(row.key, { theaterId: e.target.value })}
-                          >
-                            {theaters.map((th) => (
-                              <option key={th.theaterId} value={th.theaterId}>
-                                {th.label}
-                              </option>
-                            ))}
-                          </select>
+                            options={theaterOptions}
+                            disabled={busy || theaterOptions.length === 0}
+                            onChange={(next) => updateRow(row.key, { theaterId: next })}
+                          />
 
                           {executionMode === "sequential" ? (
-                            <select
+                            <Select
                               className="the-world-campaign-select is-stage"
-                              aria-label={t("theWorld.campaign.colStage")}
-                              value={row.stage}
-                              onChange={(e) => updateRow(row.key, { stage: Number(e.target.value) })}
-                            >
-                              {[1, 2, 3, 4, 5].map((stageNum) => (
-                                <option key={stageNum} value={stageNum}>
-                                  {t("theWorld.campaign.stageLabel", { stage: stageNum })}
-                                </option>
-                              ))}
-                            </select>
+                              popupClassName="the-world-campaign-select-popup"
+                              label={t("theWorld.campaign.colStage")}
+                              value={String(row.stage)}
+                              options={stageOptions}
+                              disabled={busy}
+                              onChange={(next) => updateRow(row.key, { stage: Number(next) })}
+                            />
                           ) : null}
                         </div>
 

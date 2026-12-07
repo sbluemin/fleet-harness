@@ -24492,8 +24492,8 @@ html[data-window-drag="true"] .the-world-root :is(
   gap: 8px;
   padding: 10px 12px;
   border-radius: var(--radius-md);
-  border: 1px solid color-mix(in oklch, var(--mongle-indigo, #818cf8) 34%, var(--world-read-border));
-  background: color-mix(in oklch, var(--mongle-indigo, #818cf8) 8%, var(--world-read-chip));
+  border: 1px solid color-mix(in oklch, var(--mongle-indigo) 34%, var(--world-read-border));
+  background: color-mix(in oklch, var(--mongle-indigo) 8%, var(--world-read-chip));
 }
 
 .the-world-root .the-world-wr-campaign-strip-info {
@@ -24506,7 +24506,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-root .the-world-wr-campaign-strip-title {
   font-size: var(--t-sm);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-bold);
   color: var(--world-hud-ink-strong);
 }
 
@@ -24534,8 +24534,8 @@ html[data-window-drag="true"] .the-world-root :is(
   margin-bottom: 14px;
   padding: 12px;
   border-radius: var(--radius-md);
-  border: 1px solid color-mix(in oklch, var(--mongle-indigo, #818cf8) 32%, var(--world-read-border));
-  background: color-mix(in oklch, var(--mongle-indigo, #818cf8) 6%, var(--world-read-chip));
+  border: 1px solid color-mix(in oklch, var(--mongle-indigo) 32%, var(--world-read-border));
+  background: color-mix(in oklch, var(--mongle-indigo) 6%, var(--world-read-chip));
 }
 
 .the-world-root .the-world-campaign-board-head {
@@ -24555,7 +24555,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-root .the-world-campaign-empty {
   padding: 12px 14px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   border: 1px dashed var(--world-read-border);
   font-size: var(--t-xs);
   color: var(--world-hud-ink-muted);
@@ -24613,7 +24613,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-root .the-world-campaign-card-title {
   font-size: var(--t-sm);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-bold);
   color: var(--world-hud-ink-strong);
 }
 
@@ -24624,7 +24624,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-root .the-world-campaign-pct {
   font-size: var(--t-sm);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-bold);
   color: var(--world-hud-ink-strong);
   font-variant-numeric: tabular-nums;
 }
@@ -24668,8 +24668,8 @@ html[data-window-drag="true"] .the-world-root :is(
   border-radius: var(--radius-pill);
   background: linear-gradient(
     90deg,
-    color-mix(in oklch, var(--mongle-cerulean) 80%, #dbeafe),
-    color-mix(in oklch, var(--mongle-amber) 70%, #fef08a)
+    var(--mongle-cerulean),
+    var(--mongle-amber)
   );
   transition: width 220ms ease;
 }
@@ -24679,7 +24679,7 @@ html[data-window-drag="true"] .the-world-root :is(
   align-items: center;
   gap: 6px;
   padding: 6px 9px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   border: 1px solid color-mix(in oklch, var(--mongle-cerulean) 36%, var(--world-read-border));
   background: color-mix(in oklch, var(--mongle-cerulean) 10%, var(--world-read-chip));
   font-size: var(--t-2xs);
@@ -24699,7 +24699,7 @@ html[data-window-drag="true"] .the-world-root :is(
   flex-wrap: wrap;
   gap: 8px;
   padding: 6px 8px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   border: 1px solid color-mix(in oklch, var(--world-read-border) 70%, transparent);
   background: color-mix(in oklch, var(--world-read-chip) 65%, transparent);
 }
@@ -24719,7 +24719,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-root .the-world-campaign-slot-name {
   font-size: var(--t-xs);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
   color: var(--world-hud-ink-strong);
 }
 
@@ -24747,7 +24747,7 @@ html[data-window-drag="true"] .the-world-root :is(
   background: color-mix(in oklch, var(--mongle-amber) 24%, transparent);
   border: 1px solid color-mix(in oklch, var(--mongle-amber) 58%, var(--world-read-border));
   font-size: var(--t-2xs);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-bold);
   color: var(--world-hud-ink-strong);
 }
 
@@ -24779,7 +24779,7 @@ html[data-window-drag="true"] .the-world-root :is(
   gap: 6px;
   margin: 0;
   font-size: var(--t-xs);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
   color: var(--world-hud-ink-strong);
 }
 
@@ -24796,7 +24796,7 @@ html[data-window-drag="true"] .the-world-root :is(
   flex-wrap: wrap;
   gap: 8px;
   padding: 7px 10px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   border: 1px solid var(--world-read-border);
   background: color-mix(in oklch, var(--world-read-chip) 70%, transparent);
 }
@@ -24833,7 +24833,7 @@ html[data-window-drag="true"] .the-world-root :is(
   flex-wrap: wrap;
   gap: 8px;
   padding: 8px 10px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   border: 1px solid var(--world-read-border);
   background: var(--world-read-chip);
 }
@@ -24843,7 +24843,7 @@ html[data-window-drag="true"] .the-world-root :is(
   align-items: center;
   gap: 5px;
   font-size: var(--t-xs);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
   color: var(--world-hud-ink-strong);
 }
 
@@ -24872,21 +24872,83 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-root .the-world-campaign-label {
   font-size: var(--t-2xs);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
   color: var(--world-hud-ink-muted);
 }
 
 .the-world-root .the-world-campaign-input,
-.the-world-root .the-world-campaign-textarea,
-.the-world-root .the-world-campaign-select {
+.the-world-root .the-world-campaign-textarea {
   padding: 6px 9px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   border: 1px solid var(--world-read-border);
   background: color-mix(in oklch, var(--world-read-chip) 84%, transparent);
   color: var(--world-hud-ink-strong);
   font-family: inherit;
   font-size: var(--t-xs);
   min-width: 0;
+}
+
+.the-world-root .the-world-campaign-select {
+  min-width: 112px;
+  max-width: 220px;
+}
+
+.the-world-root .the-world-campaign-select.is-commodore {
+  min-width: 112px;
+  max-width: 180px;
+}
+
+.the-world-root .the-world-campaign-select.is-theater {
+  min-width: 168px;
+  max-width: 240px;
+}
+
+.the-world-root .the-world-campaign-select.is-stage {
+  min-width: 88px;
+  max-width: 128px;
+}
+
+.the-world-root .the-world-campaign-select .fc-select__trigger {
+  min-height: 30px;
+  padding: 5px 9px;
+  gap: 6px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--world-read-border);
+  background: var(--world-read-field);
+  color: var(--world-hud-ink-strong);
+  font-family: inherit;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  line-height: 1.2;
+  box-shadow: inset 0 1px 0 var(--world-read-highlight);
+}
+
+.the-world-root .the-world-campaign-select .fc-select__value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.the-world-root .the-world-campaign-select .fc-select__caret {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-campaign-select .fc-select__trigger:hover:not(:disabled):not([aria-expanded="true"]) {
+  border-color: var(--control-hover-rim);
+  background: var(--world-read-card-hover);
+}
+
+.the-world-root .the-world-campaign-select .fc-select__trigger[aria-expanded="true"] {
+  border-color: var(--control-open-rim);
+  background: color-mix(in oklch, var(--mongle-amber) 14%, var(--world-read-field));
+}
+
+:root[data-the-world-open="true"] .fc-select__popup.the-world-campaign-select-popup {
+  z-index: var(--z-overlay);
+  backdrop-filter: blur(20px) saturate(140%);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  max-width: min(320px, calc(100vw - 16px));
 }
 
 .the-world-root .the-world-campaign-mode-toggle {
@@ -24914,7 +24976,7 @@ html[data-window-drag="true"] .the-world-root :is(
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
   gap: 6px;
   padding: 8px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   border: 1px solid color-mix(in oklch, var(--mongle-amber) 40%, var(--world-read-border));
   background: color-mix(in oklch, var(--mongle-amber) 8%, var(--world-read-chip));
 }
@@ -24934,7 +24996,7 @@ html[data-window-drag="true"] .the-world-root :is(
   flex-direction: column;
   gap: 6px;
   padding: 9px 10px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   border: 1px solid var(--world-read-border);
   background: color-mix(in oklch, var(--world-read-chip) 70%, transparent);
 }
@@ -24965,7 +25027,7 @@ html[data-window-drag="true"] .the-world-root :is(
   align-items: flex-start;
   gap: 8px;
   padding: 10px 12px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   border: 1px solid color-mix(in oklch, var(--mongle-amber) 54%, var(--world-read-border));
   background: color-mix(in oklch, var(--mongle-amber) 12%, var(--world-read-chip));
   font-size: var(--t-xs);
@@ -24981,7 +25043,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-root .the-world-campaign-review-table-wrap {
   overflow-x: auto;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   border: 1px solid var(--world-read-border);
 }
 
@@ -25002,7 +25064,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-root .the-world-campaign-review-table th {
   font-size: var(--t-2xs);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
   color: var(--world-hud-ink-muted);
   background: color-mix(in oklch, var(--world-read-chip) 82%, transparent);
 }
@@ -25030,7 +25092,7 @@ html[data-window-drag="true"] .the-world-root :is(
   align-items: flex-start;
   gap: 8px;
   padding: 9px 11px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   border: 1px solid color-mix(in oklch, var(--mongle-cerulean) 38%, var(--world-read-border));
   background: color-mix(in oklch, var(--mongle-cerulean) 8%, var(--world-read-chip));
   font-size: var(--t-xs);
@@ -25040,7 +25102,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-root .the-world-campaign-inline-msg {
   padding: 7px 10px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   font-size: var(--t-xs);
   color: var(--world-hud-ink-strong);
 }
@@ -25051,8 +25113,8 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-root .the-world-campaign-inline-msg.is-error {
-  border: 1px solid color-mix(in oklch, var(--mongle-rose, #f87171) 52%, var(--world-read-border));
-  background: color-mix(in oklch, var(--mongle-rose, #f87171) 12%, var(--world-read-chip));
+  border: 1px solid color-mix(in oklch, var(--mongle-rose) 52%, var(--world-read-border));
+  background: color-mix(in oklch, var(--mongle-rose) 12%, var(--world-read-chip));
 }
 
 .the-world-root .the-world-campaign-composer-foot {
@@ -25074,8 +25136,8 @@ html[data-window-drag="true"] .the-world-root :is(
   padding: 10px 12px;
   margin-bottom: 10px;
   border-radius: var(--radius-md);
-  border: 1px solid color-mix(in oklch, var(--mongle-indigo, #818cf8) 42%, var(--world-read-border));
-  background: color-mix(in oklch, var(--mongle-indigo, #818cf8) 10%, var(--world-read-chip));
+  border: 1px solid color-mix(in oklch, var(--mongle-indigo) 42%, var(--world-read-border));
+  background: color-mix(in oklch, var(--mongle-indigo) 10%, var(--world-read-chip));
 }
 
 .the-world-root .the-world-th-campaign-banner-head {
