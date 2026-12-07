@@ -193,7 +193,6 @@ export const storedDecisionFieldsSchema = z.object({
     answer: storedDecisionAnswer.omit({ questionId: true }) }).strict()).optional(),
 });
 
-const storedCommodoreActor = z.object({ kind: z.literal("commodore"), commodoreId: ids, why: z.string().max(MAX_COMMODORE_WHY).optional() }).strict();
 /** 저장된 자문 — 필드가 없으면 빈 기록이다. 모양이 어긋나면 다른 손상과 같이 파일을 비켜 둔다. */
 export const storedConsultationsSchema = z.array(z.object({
   id: ids,
@@ -202,8 +201,8 @@ export const storedConsultationsSchema = z.array(z.object({
   by: z.literal("commander"),
   missionId: ids.optional(),
   reply: z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("advice"), text: z.string().min(1).max(MAX_CONSULTATION_TEXT), at: z.number(), by: storedCommodoreActor }).strict(),
-    z.object({ kind: z.literal("no-additional-advice"), at: z.number(), by: storedCommodoreActor }).strict(),
+    z.object({ kind: z.literal("advice"), text: z.string().min(1).max(MAX_CONSULTATION_TEXT), at: z.number(), by: objectiveReviewerSchema }).strict(),
+    z.object({ kind: z.literal("no-additional-advice"), at: z.number(), by: objectiveReviewerSchema }).strict(),
   ]).optional(),
   delivery: z.object({ state: z.enum(["pending", "sending", "submitted", "uncertain"]), at: z.number().optional() }).strict().optional(),
 }).strict());

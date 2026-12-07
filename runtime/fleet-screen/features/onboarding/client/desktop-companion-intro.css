@@ -360,6 +360,30 @@
   line-height: 1.4;
 }
 
+.dci-link-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.dci-oneclick-btn {
+  padding: 6px 12px;
+  border: 1px solid color-mix(in oklch, var(--aurora) 55%, transparent);
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklch, var(--aurora) 14%, transparent);
+  color: var(--aurora);
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-semibold);
+  line-height: 1.25;
+  cursor: pointer;
+}
+
+.dci-oneclick-btn:hover {
+  background: color-mix(in oklch, var(--aurora) 22%, transparent);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .dci-actor,
   .dci-actor.is-greeting,

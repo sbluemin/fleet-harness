@@ -35,8 +35,10 @@ import { installApplicationMenu } from "../src/menu.js";
 import {
   createOwnScreenController,
   readHomeCommodoreGiftsFromStorage,
+  toCompanionConnections,
   type OwnScreenChromePorts,
 } from "../src/own-screen-controller.js";
+import { createManagedLifecycleBridge, type ManagedWslTargetSnapshot } from "../src/managed-lifecycle-bridge.js";
 import { createDeviceStorage, type DeviceStorageFileSystem } from "../src/device-storage.js";
 import {
   createScreenBridge,
@@ -51,6 +53,7 @@ import { createConsoleRelaunchController } from "../src/update-controller.js";
 import { createDesktopLifecycle } from "../src/app-lifecycle.js";
 import { applyOwnScreenWindowPolicy, createSecureCompanionChatWindow, resolveCompanionChatBackgroundColor } from "../src/window-policy.js";
 import { createDesktopState } from "../src/desktop-state.js";
+import { createConnectionRegistry } from "../src/connection-registry.js";
 import { configureTray } from "../src/tray.js";
 import type { WebContents } from "electron";
 
@@ -82,6 +85,7 @@ function createFakeWebContents(
       return destroyed ? null : mainFrame;
     },
     isDestroyed: () => destroyed,
+    setBackgroundThrottling: vi.fn(),
     on(event: string, listener: (...args: unknown[]) => void) {
       let bucket = listeners.get(event);
       if (!bucket) {
@@ -931,6 +935,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "resetPositions",
       "saveActorPosition",
       "selectCommodore",
+      "selectDisplay",
       "setPointerPassthrough",
       "setPreferences",
       "setSnoozed",
@@ -945,6 +950,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "companionLayoutCommand",
       "companionLocaleChanged",
       "companionPointerChanged",
+      "companionPowerPaused",
       "companionPreferencesChanged",
       "companionStateChanged",
       "companionSummonRequested",
@@ -1722,6 +1728,9 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
         cursorYieldEnabled: true,
         bottomSafeMarginEnabled: true,
         remoteIndicatorEnabled: false,
+        hideOnFullScreen: false,
+        stillOnBattery: false,
+        taskforceNotifyEnabled: false,
       });
       expect(saved.preferences).toEqual(prefSnap.preferences);
       expect(emitted.some((e) => e.topic === "companion.preferencesChanged")).toBe(true);
@@ -1800,5 +1809,309 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("supports phase 5 cold queue entry, power/battery/fullscreen controls, native dialog focus guard, pinned preservation, display lists, and locale home label sync", async () => {
+    vi.useFakeTimers();
+    try {
+      const display1: CompanionWorkArea = { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 2 };
+      const display2: CompanionWorkArea = { x: 1440, y: 0, width: 1920, height: 1080, scaleFactor: 1 };
+      let cursorReads = 0;
+      const emitted: Array<{ topic: string; payload: unknown }> = [];
+      const fakeBridge = {
+        attach: vi.fn(() => () => undefined),
+        emit: vi.fn((topic: string, payload: unknown) => { emitted.push({ topic, payload }); }),
+        emitTopic: vi.fn(),
+        dispose: vi.fn(),
+      } as unknown as ScreenBridge;
+      const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
+      const chats: ReturnType<typeof createFakeChatWindow>[] = [];
+      let saved: CompanionPrefs = { enabled: true };
+      const controller = createCompanionController({
+        platform: "darwin",
+        store: { load: () => saved, save: (next) => { saved = next; } },
+        initialLocale: "ko",
+        initialTheme: "dark",
+        initialHomeConnectionId: "home",
+        displays: {
+          getPrimaryWorkArea: () => display1,
+          getAllDisplays: () => [
+            { id: 1, label: "Built-in", primary: true, workArea: display1 },
+            { id: 2, label: "Studio", primary: false, workArea: display2 },
+          ],
+          getCursorScreenPoint: () => {
+            cursorReads += 1;
+            return { x: 200, y: 300 };
+          },
+          subscribe: () => () => undefined,
+        },
+        createOverlayWindow: (wa) => {
+          const fake = createFakeOverlayWindow(wa);
+          overlays.push(fake);
+          return fake.win;
+        },
+        createChatWindow: (bounds) => {
+          const fake = createFakeChatWindow(bounds);
+          chats.push(fake);
+          return fake.win;
+        },
+        hideMainWindow: vi.fn(),
+        showMainWindow: vi.fn(),
+        getBridge: () => fakeBridge,
+      });
+
+      // D1: cold openAttentionQueue works with selectedCommodoreId === null.
+      controller.openAttentionQueue();
+      expect(chats.length).toBe(1);
+      expect(chats[0]!.win.isVisible()).toBe(true);
+      expect(controller.getState().chatOpen).toBe(true);
+      expect(controller.getState().selectedCommodoreId).toBeNull();
+      expect(controller.getChatBootstrapData().openMode).toBe("queue");
+      expect(emitted.some((e) => e.topic === "companion.chatTargetChanged" && (e.payload as { openMode?: string }).openMode === "queue")).toBe(true);
+
+      // P1: setBackgroundThrottling symmetric restore on close/reopen.
+      controller.closeChat();
+      expect(chats[0]!.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(true);
+      controller.openAttentionQueue();
+      expect(chats[0]!.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
+
+      // P1: hideOnFullScreen dynamically updates setVisibleOnAllWorkspaces on open windows.
+      controller.setPreferences({ hideOnFullScreen: true });
+      expect(overlays[0]!.workspacesCalls.at(-1)?.options).toEqual({
+        visibleOnFullScreen: false,
+        skipTransformProcessType: true,
+      });
+      expect(chats[0]!.win.setVisibleOnAllWorkspaces).toHaveBeenLastCalledWith(true, { visibleOnFullScreen: false });
+
+      // P1: setPowerPaused stops macOS pointer polling & emits companion.powerPaused; resume restarts polling.
+      overlays[0]!.webContents.emit("did-finish-load");
+      const readsBeforePause = cursorReads;
+      controller.setPowerPaused(true);
+      expect(controller.getState().paused).toBe(true);
+      expect(controller.getOverlayBootstrapData().paused).toBe(true);
+      expect(emitted.some((e) => e.topic === "companion.powerPaused" && (e.payload as { paused: boolean }).paused === true)).toBe(true);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(cursorReads).toBe(readsBeforePause);
+      controller.setPowerPaused(false);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(cursorReads).toBeGreaterThan(readsBeforePause);
+
+      // P1: stillOnBattery switches effective motionMode to "still" on battery and restores on AC without corrupting saved prefs.
+      controller.setPreferences({ motionMode: "lively", stillOnBattery: true });
+      expect(saved.preferences?.motionMode).toBe("lively");
+      controller.setOnBattery(true);
+      expect(controller.getPreferences().motionMode).toBe("still");
+      expect(controller.getOverlayBootstrapData().preferences?.motionMode).toBe("still");
+      expect(saved.preferences?.motionMode).toBe("lively");
+      controller.setOnBattery(false);
+      expect(controller.getPreferences().motionMode).toBe("lively");
+
+      // P1/P2: displays list is included in state, bootstrap, and displayChanged.
+      expect(controller.getState().displays).toHaveLength(2);
+      expect(controller.getOverlayBootstrapData().displays).toHaveLength(2);
+      controller.selectDisplay(2);
+      expect(
+        emitted.some(
+          (e) =>
+            e.topic === "companion.displayChanged"
+            && Array.isArray((e.payload as { displays?: unknown[] }).displays)
+            && (e.payload as { displays?: Array<{ id: number; active: boolean }> }).displays?.some((d) => d.id === 2 && d.active),
+        ),
+      ).toBe(true);
+
+      // P2: withNativeDialogFocusGuard lowers alwaysOnTop during OS dialog and restores afterwards.
+      const setAlwaysOnTopSpy = chats[0]!.win.setAlwaysOnTop as ReturnType<typeof vi.fn>;
+      setAlwaysOnTopSpy.mockClear();
+      await controller.withNativeDialogFocusGuard(async () => {
+        expect(setAlwaysOnTopSpy).toHaveBeenCalledWith(false);
+      });
+      expect(setAlwaysOnTopSpy).toHaveBeenLastCalledWith(true, "floating");
+
+      // P3: saveActorPosition preserves existing pinned: true when omitted, and updates on explicit boolean.
+      controller.saveActorPosition({ commodoreId: "comm-1", xRatio: 0.2, yRatio: 0.3, snappedEdge: null, pinned: true });
+      controller.saveActorPosition({ commodoreId: "comm-1", xRatio: 0.5, yRatio: 0.6, snappedEdge: null });
+      expect(saved.actorPositions?.["comm-1"]?.pinned).toBe(true);
+      controller.saveActorPosition({ commodoreId: "comm-1", xRatio: 0.5, yRatio: 0.6, snappedEdge: null, pinned: false });
+      expect(saved.actorPositions?.["comm-1"]?.pinned).toBe(false);
+
+      // P2: connection-registry home label updates on en -> ko -> en locale switch without touching custom labels.
+      const registry = createConnectionRegistry({ initialLocale: "en" });
+      registry.registerHome({ origin: "http://127.0.0.1:4100" });
+      expect(registry.get("home")?.label).toBe("This computer");
+      registry.setLocale("ko");
+      expect(registry.get("home")?.label).toBe("이 컴퓨터");
+      registry.setLocale("en");
+      expect(registry.get("home")?.label).toBe("This computer");
+
+      // P1: tray/app menu exposes the 3 new preference checkboxes in Korean and English.
+      const koTrayTemplates: unknown[] = [];
+      configureTray(
+        { setContextMenu: vi.fn() } as never,
+        { buildFromTemplate: vi.fn((tpl: unknown) => { koTrayTemplates.push(tpl); return {}; }) } as never,
+        {
+          show: vi.fn(),
+          quit: vi.fn(),
+          diagnostics: vi.fn(),
+          zoomIn: vi.fn(),
+          zoomOut: vi.fn(),
+          actualSize: vi.fn(),
+          reloadConsole: vi.fn(),
+          consoleReady: () => true,
+          getLocale: () => "ko",
+          updates: { enabled: () => false, stage: () => "idle", version: () => null, check: vi.fn(), download: vi.fn(), restart: vi.fn() },
+          companion: {
+            isEnabled: () => true,
+            isOverlayVisible: () => true,
+            toggleEnabled: vi.fn(),
+            toggleSession: vi.fn(),
+            getPreferences: () => controller.getPreferences(),
+            setPreferences: vi.fn(),
+          },
+        },
+      );
+      const trayLabels = (koTrayTemplates[0] as Array<{ label?: string }>).map((item) => item.label).filter(Boolean);
+      expect(trayLabels).toContain("전체화면 앱 위에서 자동 숨기기");
+      expect(trayLabels).toContain("배터리 사용 시 가만히 전환");
+      expect(trayLabels).toContain("단체방 오버레이 알림");
+
+      controller.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("syncs managed WSL connections into companion state across stopped -> running -> stopped transitions", async () => {
+    const registry = createConnectionRegistry({ initialLocale: "ko" });
+    registry.registerHome({ origin: "http://127.0.0.1:4100" });
+    const remoteEntry = registry.upsertRemote({
+      origin: "https://remote.example:4443",
+      hostname: "remote.example",
+      port: 4443,
+      label: "Mac Mini",
+      fingerprint: "A".repeat(64),
+      approved: true,
+    }).connection;
+
+    // Real WslConsoleManager.list() exposes bare UUID WslConsoleRecord.id (no "wsl:" prefix).
+    const wslRecordId = "39556e8e-26a6-4aaf-8971-544b9a345e36";
+    let wslViews: ManagedWslTargetSnapshot[] = [
+      {
+        key: wslRecordId,
+        label: "Ubuntu-26.04",
+        origin: null,
+        state: { management: "this-desktop", lifecycle: "stopped", identityProven: false },
+      },
+    ];
+
+    const emitted: Array<{ topic: string; payload: unknown }> = [];
+    const fakeBridge = {
+      attach: vi.fn(() => () => undefined),
+      emit: vi.fn((topic: string, payload: unknown) => { emitted.push({ topic, payload }); }),
+      emitTopic: vi.fn(),
+      dispose: vi.fn(),
+    } as unknown as ScreenBridge;
+
+    let controllerRef: ReturnType<typeof createCompanionController> | null = null;
+    const managedLifecycle = createManagedLifecycleBridge({
+      registry,
+      managedWsl: {
+        list: async () => wslViews,
+        run: async () => null,
+        distros: async () => [],
+        inspect: async () => { throw new Error("wsl_unavailable"); },
+        add: () => { throw new Error("wsl_unavailable"); },
+        takeOver: async () => { throw new Error("wsl_unavailable"); },
+        update: async () => { throw new Error("wsl_unavailable"); },
+        remove: async () => false,
+      },
+      emitWake: () => undefined,
+      emitManagedTargetsChanged: () => {
+        controllerRef?.setConnections(toCompanionConnections(registry, managedLifecycle.cachedDetails));
+      },
+      emitManagedDetailsChanged: () => {
+        controllerRef?.setConnections(toCompanionConnections(registry, managedLifecycle.cachedDetails));
+      },
+    });
+
+    const controller = createCompanionController({
+      platform: "win32",
+      store: { load: () => ({ enabled: true }), save: () => undefined },
+      initialLocale: "ko",
+      initialTheme: "dark",
+      initialHomeConnectionId: "home",
+      initialConnections: toCompanionConnections(registry, managedLifecycle.cachedDetails),
+      displays: { getPrimaryWorkArea: () => ({ x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 }), subscribe: () => () => undefined },
+      createOverlayWindow: (wa) => createFakeOverlayWindow(wa).win,
+      createChatWindow: (bounds) => createFakeChatWindow(bounds).win,
+      hideMainWindow: vi.fn(),
+      showMainWindow: vi.fn(),
+      getBridge: () => fakeBridge,
+    });
+    controllerRef = controller;
+
+    const observedDuringRegistrySubscribe: Array<string | null | undefined> = [];
+    const unsub = registry.subscribe(() => {
+      const wslEntry = registry.findByManagedKey(wslRecordId);
+      if (wslEntry) {
+        observedDuringRegistrySubscribe.push(managedLifecycle.cachedDetails(wslEntry.id)?.lifecycle);
+      }
+      controller.setConnections(toCompanionConnections(registry, managedLifecycle.cachedDetails));
+    });
+
+    // 1. Initial stopped WSL target is registered in registry but excluded from companion connections.
+    await managedLifecycle.syncManagedWsl();
+    const wslId = registry.findByManagedKey(wslRecordId)?.id;
+    expect(wslId).toBe(`wsl-${wslRecordId}`);
+    expect(controller.getState().connections).toEqual([
+      { id: "home", kind: "home", label: "이 컴퓨터" },
+      { id: remoteEntry.id, kind: "remote", label: "Mac Mini" },
+    ]);
+
+    // 2. stopped -> running transition: bare-UUID managedKey classifies as kind "wsl" (with and without cachedDetails).
+    wslViews = [
+      {
+        key: wslRecordId,
+        label: "Ubuntu-26.04",
+        origin: "http://127.0.0.1:4299",
+        state: { management: "this-desktop", lifecycle: "running", identityProven: true },
+      },
+    ];
+    observedDuringRegistrySubscribe.length = 0;
+    await managedLifecycle.syncManagedWsl();
+    expect(observedDuringRegistrySubscribe.every((lc) => lc !== "stopped")).toBe(true);
+    expect(controller.getState().connections).toEqual([
+      { id: "home", kind: "home", label: "이 컴퓨터" },
+      { id: remoteEntry.id, kind: "remote", label: "Mac Mini" },
+      { id: wslId!, kind: "wsl", label: "Ubuntu-26.04" },
+    ]);
+    expect(controller.getOverlayBootstrapData().connections).toEqual([
+      { id: "home", kind: "home", label: "이 컴퓨터" },
+      { id: remoteEntry.id, kind: "remote", label: "Mac Mini" },
+      { id: wslId!, kind: "wsl", label: "Ubuntu-26.04" },
+    ]);
+    expect(toCompanionConnections(registry)).toEqual([
+      { id: "home", kind: "home", label: "이 컴퓨터" },
+      { id: remoteEntry.id, kind: "remote", label: "Mac Mini" },
+      { id: wslId!, kind: "wsl", label: "Ubuntu-26.04" },
+    ]);
+
+    // 3. running -> stopped transition: WSL connection is removed from companion connections.
+    wslViews = [
+      {
+        key: wslRecordId,
+        label: "Ubuntu-26.04",
+        origin: null,
+        state: { management: "this-desktop", lifecycle: "stopped", identityProven: false },
+      },
+    ];
+    await managedLifecycle.syncManagedWsl();
+    expect(controller.getState().connections).toEqual([
+      { id: "home", kind: "home", label: "이 컴퓨터" },
+      { id: remoteEntry.id, kind: "remote", label: "Mac Mini" },
+    ]);
+
+    unsub();
+    managedLifecycle.dispose();
+    controller.dispose();
   });
 });

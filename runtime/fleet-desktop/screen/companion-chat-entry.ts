@@ -138,19 +138,30 @@ const COMMODORE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9
 const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/gu;
 const MAX_CONNECTION_LABEL_LEN = 120;
 
+const DEFAULT_HOME_LABELS = new Set<string>([
+  "This computer",
+  "이 컴퓨터",
+  "macOS local",
+  "macOS 로컬",
+  "Windows native",
+  "Windows 자체",
+]);
+
 function defaultHomeLabel(platform: CompanionChatPlatform, locale: string): string {
   const ko = locale.toLowerCase().startsWith("ko");
   return platform === "win32"
     ? (ko ? "Windows 자체" : "Windows native")
     : platform === "darwin"
       ? (ko ? "macOS 로컬" : "macOS local")
-      : "This computer";
+      : (ko ? "이 컴퓨터" : "This computer");
 }
 
-function sanitizeConnectionLabel(raw: unknown, fallback: string): string {
+function sanitizeConnectionLabel(raw: unknown, fallback: string, localizeDefault = false): string {
   if (typeof raw !== "string") return fallback;
   const cleaned = raw.replace(CONTROL_CHARS_RE, "").trim().slice(0, MAX_CONNECTION_LABEL_LEN);
-  return cleaned.length > 0 ? cleaned : fallback;
+  if (cleaned.length === 0) return fallback;
+  if (localizeDefault && DEFAULT_HOME_LABELS.has(cleaned)) return fallback;
+  return cleaned;
 }
 
 function normalizeConnections(
@@ -176,7 +187,7 @@ function normalizeConnections(
       result.push({
         id: rec.id,
         kind,
-        label: sanitizeConnectionLabel(rec.label, fallback),
+        label: sanitizeConnectionLabel(rec.label, fallback, kind === "home"),
       });
     }
   }
@@ -227,7 +238,7 @@ function normalizeAnchor(raw: unknown): CompanionChatAnchor | null {
 }
 
 function normalizeOpenMode(raw: unknown): CompanionChatOpenMode | undefined {
-  return raw === "chat" || raw === "ask" || raw === "approvals" || raw === "objectives" || raw === "queue"
+  return raw === "chat" || raw === "ask" || raw === "approvals" || raw === "objectives" || raw === "queue" || raw === "taskforce"
     ? raw
     : undefined;
 }
@@ -283,7 +294,7 @@ function normalizeTargetPayload(raw: unknown): CompanionChatTargetChangedEvent {
     : null;
   const openMode = normalizeOpenMode(rec.openMode);
   return {
-    open: rec.open === true && (commodoreId !== null || openMode === "queue"),
+    open: rec.open === true && (commodoreId !== null || openMode === "queue" || openMode === "taskforce"),
     commodoreId,
     connectionId,
     anchor: normalizeAnchor(rec.anchor),
@@ -996,6 +1007,7 @@ export interface CompanionChatSlotsHandle {
     rawConnections: readonly CompanionConnectionDescriptor[] | undefined,
     homeConnectionId: string | null,
   ): Readonly<Record<string, CompanionConnectionMeta>>;
+  setLocale(nextLocale: string): Readonly<Record<string, CompanionConnectionMeta>>;
   isAllowedConnectionId(connectionId: string | null | undefined): boolean;
   getConnectionMetaById(): Readonly<Record<string, CompanionConnectionMeta>>;
   dispose(): void;
@@ -1014,6 +1026,9 @@ export function createCompanionChatSlots(
   >();
   const state: { homeConnection: ServerConnection | null } = { homeConnection: null };
   let currentMetaById: Record<string, CompanionConnectionMeta> = {};
+  let currentLocale = bootstrap.locale;
+  let lastRawConnections: readonly CompanionConnectionDescriptor[] | undefined = bootstrap.connections;
+  let lastHomeConnectionId: string | null = bootstrap.homeConnectionId;
   const all = createSlotValue<readonly ServerConnection[]>([]);
 
   const applyDescriptors = (
@@ -1117,13 +1132,25 @@ export function createCompanionChatSlots(
   return {
     slots,
     syncConnections(rawConnections, homeConnectionId) {
+      lastRawConnections = rawConnections;
+      lastHomeConnectionId = homeConnectionId;
       const normalized = normalizeConnections(
         rawConnections,
         homeConnectionId,
         bootstrap.platform,
-        bootstrap.locale,
+        currentLocale,
       );
       return applyDescriptors(normalized, homeConnectionId);
+    },
+    setLocale(nextLocale) {
+      currentLocale = nextLocale;
+      const normalized = normalizeConnections(
+        lastRawConnections,
+        lastHomeConnectionId,
+        bootstrap.platform,
+        currentLocale,
+      );
+      return applyDescriptors(normalized, lastHomeConnectionId);
     },
     isAllowedConnectionId(connectionId) {
       return typeof connectionId === "string" && isValidConnectionId(connectionId) && handlesById.has(connectionId);
@@ -1187,7 +1214,7 @@ export function mountDesktopCompanionChat(
 
   const initialOpenMode = normalizeOpenMode(bootstrap.openMode);
   const initialTarget: CompanionChatTarget = {
-    open: bootstrap.open && (initialCommodoreId !== null || initialOpenMode === "queue"),
+    open: bootstrap.open && (initialCommodoreId !== null || initialOpenMode === "queue" || initialOpenMode === "taskforce"),
     commodoreId: initialCommodoreId,
     ...(initialConnectionId !== null ? { connectionId: initialConnectionId } : {}),
     displayLabel: bootstrap.displayLabel,
@@ -1284,6 +1311,8 @@ export function mountDesktopCompanionChat(
 
   const unsubLocale = bridge.on.companionLocaleChanged((payload) => {
     if (payload && typeof payload.locale === "string" && payload.locale.trim().length > 0) {
+      const nextMeta = slotsHandle.setLocale(payload.locale);
+      handle.setConnectionMeta?.(nextMeta);
       handle.setLocale(payload.locale);
     }
   });
@@ -1301,6 +1330,8 @@ export function mountDesktopCompanionChat(
     },
     setLocale(locale) {
       if (unmounted) return;
+      const nextMeta = slotsHandle.setLocale(locale);
+      handle.setConnectionMeta?.(nextMeta);
       handle.setLocale(locale);
     },
     setConnectionMeta(meta) {

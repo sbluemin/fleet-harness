@@ -5,6 +5,7 @@ import {
   type WorldAdmiralHat,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import {
+  buildCompanionActorKey,
   DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
   type Companion3dRuntimeHandle,
   type CompanionRenderPerfStats,
@@ -138,6 +139,8 @@ export function HarnessApp() {
     commodoreGifts: {},
     actorPositions: {},
     preferences: { ...DEFAULT_COMPANION_BEHAVIOR_PREFERENCES },
+    displays: [],
+    powerPaused: false,
     attentionQueueOpenCount: 0,
   });
   const [perfStats, setPerfStats] = useState<CompanionRenderPerfStats | null>(null);
@@ -441,9 +444,12 @@ export function HarnessApp() {
   const setTargetGift = (value: string): void => {
     const bridge = bridgeRef.current;
     if (!bridge || !targetCommodoreId || (value !== "" && !isWorldAdmiralHat(value))) return;
+    const homeConnId = bridge.bridge.bootstrap.homeConnectionId ?? "companion-harness-local";
+    const giftKey = buildCompanionActorKey(homeConnId, targetCommodoreId);
     const next = { ...bridge.getSnapshot().commodoreGifts };
-    if (value === "") delete next[targetCommodoreId];
-    else next[targetCommodoreId] = value;
+    delete next[targetCommodoreId];
+    if (value === "") delete next[giftKey];
+    else next[giftKey] = value;
     bridge.emitCommodoreGiftsChanged(next);
   };
 
@@ -548,8 +554,10 @@ export function HarnessApp() {
       : "idle";
 
   const activeTargetState: HarnessCommodoreStateKind = injectedStates[targetCommodoreId] ?? "idle";
+  const activeHomeConnId = bridgeRef.current?.bridge.bootstrap.homeConnectionId ?? "companion-harness-local";
   const activeTargetGift: WorldAdmiralHat | undefined = targetCommodoreId
-    ? bridgeSnapshot.commodoreGifts[targetCommodoreId]
+    ? (bridgeSnapshot.commodoreGifts[buildCompanionActorKey(activeHomeConnId, targetCommodoreId)]
+      ?? bridgeSnapshot.commodoreGifts[targetCommodoreId])
     : undefined;
 
   return (
@@ -595,6 +603,7 @@ export function HarnessApp() {
               <div
                 className="companion-harness-chat-anchor"
                 data-testid="harness-chat-anchor"
+                data-anchor-placement={bridgeSnapshot.chatAnchor.y > workArea.height - 76 ? "side" : "below"}
                 style={{ left: bridgeSnapshot.chatAnchor.x, top: bridgeSnapshot.chatAnchor.y }}
               >
                 {bridgeSnapshot.chatAnchor.displayLabel} ({bridgeSnapshot.chatAnchor.commodoreId}) @{" "}
@@ -779,7 +788,16 @@ export function HarnessApp() {
               data-active={activeTargetState === "working" ? "true" : "false"}
               onClick={() => handleInjectState("working")}
             >
-              {isKo ? "작업 중" : "Working"}
+              {isKo ? "작업 중 (리듬)" : "Working (rhythm)"}
+            </button>
+            <button
+              type="button"
+              className="companion-harness-btn"
+              data-testid="harness-state-working-edit"
+              data-active={activeTargetState === "working-edit" ? "true" : "false"}
+              onClick={() => handleInjectState("working-edit")}
+            >
+              {isKo ? "작업 중 (edit)" : "Working (edit)"}
             </button>
             <button
               type="button"
@@ -861,6 +879,15 @@ export function HarnessApp() {
               onClick={() => setAutonomousRoamEnabled((prev) => !prev)}
             >
               {isKo ? "자율 산책·교류 (H1)" : "Autonomous Stroll (H1)"}
+            </button>
+            <button
+              type="button"
+              className="companion-harness-btn"
+              data-testid="harness-power-paused-toggle"
+              data-active={bridgeSnapshot.powerPaused ? "true" : "false"}
+              onClick={() => bridgeRef.current?.emitPowerPaused(!bridgeSnapshot.powerPaused)}
+            >
+              {isKo ? "잠금·절전 정지 (0Hz)" : "Power Paused (0Hz)"}
             </button>
           </div>
           <label className="companion-harness-field">

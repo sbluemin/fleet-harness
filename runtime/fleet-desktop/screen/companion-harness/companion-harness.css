@@ -178,7 +178,7 @@ body,
 
 .companion-harness-chat-anchor {
   position: absolute;
-  transform: translate(-50%, calc(-100% - 14px));
+  transform: translate(-50%, 34px);
   pointer-events: none;
   z-index: 4;
   padding: 4px 8px;
@@ -189,6 +189,10 @@ body,
   font-size: 11px;
   white-space: nowrap;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+}
+
+.companion-harness-chat-anchor[data-anchor-placement="side"] {
+  transform: translate(34px, -50%);
 }
 
 .companion-harness-panel {

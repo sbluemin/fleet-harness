@@ -127,6 +127,10 @@ interface InternalActorState {
   interactCooldownSec: number;
   interactMode: "talk" | "wave" | "clap" | "cheer";
   cursorYieldCooldownSec: number;
+  stallTimerSec: number;
+  stallRefX: number;
+  stallRefY: number;
+  avoidSide: 1 | -1;
   workPoseCycleIndex: number;
   workRhythmTimerSec: number;
   workRhythmCooldownSec: number;
@@ -169,11 +173,14 @@ const CURSOR_YIELD_RING_EXTRA_PX = 46;
 const CURSOR_YIELD_SPEED_THRESHOLD_PX_PER_SEC = 220;
 const CURSOR_YIELD_SPEED_PX_PER_SEC = 112;
 const CURSOR_YIELD_COOLDOWN_SEC = 3.5;
-const WORK_RHYTHM_MIN_SEC = 2.4;
-const WORK_RHYTHM_MAX_SEC = 3.4;
-const WORK_RHYTHM_COOLDOWN_MIN_SEC = 3.2;
-const WORK_RHYTHM_COOLDOWN_MAX_SEC = 5.4;
+const WORK_RHYTHM_MIN_SEC = 2.6;
+const WORK_RHYTHM_MAX_SEC = 3.8;
+const WORK_RHYTHM_COOLDOWN_MIN_SEC = 3.4;
+const WORK_RHYTHM_COOLDOWN_MAX_SEC = 7.2;
 const WORK_POSE_CYCLE = ["think", "read", "edit"] as const;
+const WALK_STALL_THRESHOLD_SEC = 2.2;
+const WALK_STALL_MIN_PROGRESS_PX = 12;
+const WIDE_SCREEN_INTERACT_MIN_SPAN_PX = 1400;
 const DEFAULT_SETTLE_DURATION_SEC = 0.36;
 const LOOK_AROUND_DURATION_SEC = 1.65;
 const DRAG_CARRY_LIFT_Y = 0.18;
@@ -792,8 +799,60 @@ export function createCompanionRoamSimulation(
     let bestScore = Number.NEGATIVE_INFINITY;
 
     const largeRoster = actors.size > LARGE_ROSTER_THRESHOLD;
-    const useEdgeBand = behaviorPreferences.roamRange === "edge-band" || largeRoster;
+    // P3: 자동 기본값은 edge-band이지만, 사용자가 명시적으로 free를 고르면 7명 이상에서도 자유 배회를 존중한다.
+    const useEdgeBand = behaviorPreferences.roamRange === "edge-band";
     const attempts = useEdgeBand ? 24 : 16;
+
+    // V1: 광폭 화면 소인원(<=6명)에서는 상호작용이 켜져 있을 때 자연스럽게 이웃 대면 반경 외곽으로
+    // 경유지를 유도해 억지 집결 없이도 교류가 일어나도록 한다.
+    if (
+      !largeRoster
+      && actors.size >= 2
+      && behaviorPreferences.interactionsEnabled
+      && spanX >= WIDE_SCREEN_INTERACT_MIN_SPAN_PX
+      && actor.interactCooldownSec <= 0
+      && !actor.pinned
+      && rand() < 0.5
+    ) {
+      const neighbors: InternalActorState[] = [];
+      for (const other of actors.values()) {
+        if (other.actorKey === actor.actorKey) continue;
+        if (
+          other.dragging
+          || other.actorKey === selectedActorKey
+          || other.actorKey === hoveredActorKey
+          || other.spec.needsAttention
+          || isActorWorkingSpec(other.spec)
+          || other.interactCooldownSec > 0
+        ) {
+          continue;
+        }
+        const dNeighbor = Math.hypot(other.x - actor.x, other.y - actor.y);
+        if (dNeighbor > PAIR_INTERACT_MAX_DIST_PX * 1.15) {
+          neighbors.push(other);
+        }
+      }
+      if (neighbors.length > 0) {
+        const partner = neighbors[Math.floor(rand() * neighbors.length) % neighbors.length]!;
+        const minRing = Math.max(PAIR_INTERACT_MIN_DIST_PX + 14, bounds.actorSizePx * 1.35);
+        const maxRing = Math.max(minRing + 16, PAIR_INTERACT_MAX_DIST_PX - 12);
+        const angle = Math.atan2(actor.y - partner.y, actor.x - partner.x) + (rand() - 0.5) * 0.9;
+        const radius = minRing + rand() * (maxRing - minRing);
+        const tx = clamp(partner.x + Math.cos(angle) * radius, bounds.minX, bounds.maxX);
+        const ty = clamp(partner.y + Math.sin(angle) * radius, bounds.minY, bounds.maxY);
+        let clear = true;
+        for (let i = 0; i < plannedTargets.length; i += 1) {
+          const pt = plannedTargets[i]!;
+          if (Math.hypot(tx - pt.x, ty - pt.y) < bounds.actorSizePx * 1.2) {
+            clear = false;
+            break;
+          }
+        }
+        if (clear && Math.hypot(tx - actor.x, ty - actor.y) >= minDistFromSelf * 0.5) {
+          return { x: tx, y: ty };
+        }
+      }
+    }
 
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       let rx: number;
@@ -1124,6 +1183,9 @@ export function createCompanionRoamSimulation(
     actor.cursorYieldActive = Boolean(options.cursorYield);
     actor.hoverFrozen = false;
     actor.hoverResumeTimerSec = 0;
+    actor.stallTimerSec = 0;
+    actor.stallRefX = actor.x;
+    actor.stallRefY = actor.y;
     actor.currentWalkSpeed = options.speedOverride ?? sampleWalkSpeedPxPerSec();
     actor.lookAroundTimer = 0;
     actor.lookAroundDuration = 0;
@@ -1140,7 +1202,14 @@ export function createCompanionRoamSimulation(
   };
 
   const startActorWorkRhythm = (actor: InternalActorState): boolean => {
-    if (actor.dragging || actor.moving || !isActorWorkingSpec(actor.spec)) return false;
+    if (
+      behaviorPreferences.motionMode === "still"
+      || actor.dragging
+      || actor.moving
+      || !isActorWorkingSpec(actor.spec)
+    ) {
+      return false;
+    }
     actor.workPoseCycleIndex = (actor.workPoseCycleIndex + 1) % WORK_POSE_CYCLE.length;
     actor.workRhythmTimerSec = WORK_RHYTHM_MIN_SEC + rand() * (WORK_RHYTHM_MAX_SEC - WORK_RHYTHM_MIN_SEC);
     actor.workRhythmCooldownSec = WORK_RHYTHM_COOLDOWN_MIN_SEC + rand() * (WORK_RHYTHM_COOLDOWN_MAX_SEC - WORK_RHYTHM_COOLDOWN_MIN_SEC);
@@ -1178,7 +1247,8 @@ export function createCompanionRoamSimulation(
         if (!a.moving && !b.moving) continue;
 
         const dist = Math.hypot(b.x - a.x, b.y - a.y);
-        if (dist < PAIR_INTERACT_MIN_DIST_PX || dist > PAIR_INTERACT_MAX_DIST_PX) continue;
+        const minInteractDist = Math.max(PAIR_INTERACT_MIN_DIST_PX, bounds.actorSizePx * 1.15);
+        if (dist < minInteractDist || dist > PAIR_INTERACT_MAX_DIST_PX) continue;
 
         // 커서가 두 사령관 근처에 있으면 교류를 생략해 클릭/작업을 방해하지 않는다.
         if (trackedPointer !== null) {
@@ -1625,6 +1695,10 @@ export function createCompanionRoamSimulation(
             interactCooldownSec: 0,
             interactMode: "talk",
             cursorYieldCooldownSec: 0,
+            stallTimerSec: 0,
+            stallRefX: spawn.x,
+            stallRefY: spawn.y,
+            avoidSide: (hashSeed(`${actorKey}:side`) % 2 === 0 ? 1 : -1),
             workPoseCycleIndex: hashSeed(`${actorKey}:work`) % WORK_POSE_CYCLE.length,
             workRhythmTimerSec: 0,
             workRhythmCooldownSec: WORK_RHYTHM_COOLDOWN_MIN_SEC + ((hashSeed(`${actorKey}:wc`) % 100) / 100) * (WORK_RHYTHM_COOLDOWN_MAX_SEC - WORK_RHYTHM_COOLDOWN_MIN_SEC),
@@ -1667,6 +1741,7 @@ export function createCompanionRoamSimulation(
             || (prev.approvalCount ?? 0) !== (spec.approvalCount ?? 0)
             || (prev.hasObjectiveAttention === true) !== (spec.hasObjectiveAttention === true)
             || (prev.hasErrorState === true) !== (spec.hasErrorState === true)
+            || (prev.hasTaskforceUnread === true) !== (spec.hasTaskforceUnread === true)
             || prev.needsAttention !== spec.needsAttention
             || prev.connectionId !== spec.connectionId
             || prev.connectionKind !== spec.connectionKind
@@ -1833,6 +1908,9 @@ export function createCompanionRoamSimulation(
         cursorYieldEnabled: Boolean(prefs.cursorYieldEnabled),
         bottomSafeMarginEnabled: Boolean(prefs.bottomSafeMarginEnabled),
         remoteIndicatorEnabled: Boolean(prefs.remoteIndicatorEnabled),
+        hideOnFullScreen: Boolean(prefs.hideOnFullScreen),
+        stillOnBattery: Boolean(prefs.stillOnBattery),
+        taskforceNotifyEnabled: Boolean(prefs.taskforceNotifyEnabled),
       };
       if (
         behaviorPreferences.motionMode === next.motionMode
@@ -1841,6 +1919,9 @@ export function createCompanionRoamSimulation(
         && behaviorPreferences.cursorYieldEnabled === next.cursorYieldEnabled
         && behaviorPreferences.bottomSafeMarginEnabled === next.bottomSafeMarginEnabled
         && behaviorPreferences.remoteIndicatorEnabled === next.remoteIndicatorEnabled
+        && behaviorPreferences.hideOnFullScreen === next.hideOnFullScreen
+        && behaviorPreferences.stillOnBattery === next.stillOnBattery
+        && behaviorPreferences.taskforceNotifyEnabled === next.taskforceNotifyEnabled
       ) {
         return false;
       }
@@ -2356,7 +2437,8 @@ export function createCompanionRoamSimulation(
           tx = bounds.minX;
           ty = clamp(bounds.minY + (0.12 + frac * 0.72) * spanY, bounds.minY, bounds.maxY);
         }
-        actor.snappedEdge = edge;
+        // P3: 가장자리로 모으기는 영구 1D snappedEdge 고착을 남기지 않고 도착 후 2D 산책으로 자연 복귀한다.
+        actor.snappedEdge = null;
         actor.stepAsideSkips = 2;
         if (startActorMove(actor, { x: tx, y: ty }, { snapGlide: true })) {
           changed = true;
@@ -2501,7 +2583,7 @@ export function createCompanionRoamSimulation(
         if (actor.cursorYieldCooldownSec > 0) {
           actor.cursorYieldCooldownSec = Math.max(0, actor.cursorYieldCooldownSec - dt);
         }
-        if (actor.workRhythmCooldownSec > 0) {
+        if (actor.workRhythmTimerSec <= 0 && actor.workRhythmCooldownSec > 0) {
           actor.workRhythmCooldownSec = Math.max(0, actor.workRhythmCooldownSec - dt);
         }
 
@@ -2540,8 +2622,9 @@ export function createCompanionRoamSimulation(
         }
 
         if (actor.workRhythmTimerSec > 0) {
-          if (!isActorWorkingSpec(actor.spec) || actor.moving) {
+          if (!isActorWorkingSpec(actor.spec) || actor.moving || behaviorPreferences.motionMode === "still") {
             actor.workRhythmTimerSec = 0;
+            actor.targetYaw = 0;
           } else {
             actor.workRhythmTimerSec = Math.max(0, actor.workRhythmTimerSec - dt);
             actor.yaw = stepAngle(actor.yaw, actor.targetYaw, dt * 2.2);
@@ -2550,6 +2633,17 @@ export function createCompanionRoamSimulation(
             }
           }
           actorChanged = true;
+        } else if (
+          behaviorPreferences.motionMode !== "still"
+          && !actor.moving
+          && !actor.spec.needsAttention
+          && isActorWorkingSpec(actor.spec)
+          && actor.workRhythmCooldownSec <= 0
+        ) {
+          // V2 안 A: calm-motion 산책 중에도 running 액터가 6~11초 호흡으로 저부하 포즈 리듬을 순환한다.
+          if (startActorWorkRhythm(actor)) {
+            actorChanged = true;
+          }
         }
 
         if (actor.moving) {
@@ -2593,8 +2687,49 @@ export function createCompanionRoamSimulation(
               ? baseSpeed * (0.38 + 0.62 * (dist / 44))
               : baseSpeed;
             const stepDist = Math.min(dist, easeSpeed * dt);
-            const vx = (dx / dist) * stepDist;
-            const vy = (dy / dist) * stepDist;
+            let dirX = dx / dist;
+            let dirY = dy / dist;
+
+            // V1: 산책 중 전방 장애물(타 사령관)을 만나면 측면(접선) 회피 벡터를 가산해 정면 교착·겹침을 방지한다.
+            if (!actor.snapGliding && !actor.stepAsideActive) {
+              const avoidRadius = Math.max(bounds.actorSizePx * 1.48, bounds.hitRadiusPx * 2.25);
+              let steerX = 0;
+              let steerY = 0;
+              for (let j = 0; j < list.length; j += 1) {
+                const other = list[j]!;
+                if (other.actorKey === actor.actorKey) continue;
+                const ox = actor.x - other.x;
+                const oy = actor.y - other.y;
+                const odist = Math.hypot(ox, oy);
+                if (odist <= 0.01 || odist >= avoidRadius) continue;
+                const nx = ox / odist;
+                const ny = oy / odist;
+                const approaching = -(dirX * nx + dirY * ny);
+                const proximity = (avoidRadius - odist) / avoidRadius;
+                if (approaching > -0.15) {
+                  // 목표 방향과 정렬되는 접선 쪽을 우선 선택하되, 정면 충돌이면 actor.avoidSide로 우회한다.
+                  const tx1 = -ny;
+                  const ty1 = nx;
+                  const dot1 = tx1 * dirX + ty1 * dirY;
+                  const side = Math.abs(dot1) > 0.12 ? (dot1 >= 0 ? 1 : -1) : actor.avoidSide;
+                  const weight = proximity * (1.2 + Math.max(0, approaching));
+                  steerX += tx1 * side * weight * 1.35 + nx * proximity * 0.9;
+                  steerY += ty1 * side * weight * 1.35 + ny * proximity * 0.9;
+                }
+              }
+              if (steerX !== 0 || steerY !== 0) {
+                const combinedX = dirX + steerX;
+                const combinedY = dirY + steerY;
+                const len = Math.hypot(combinedX, combinedY);
+                if (len > 0.01) {
+                  dirX = combinedX / len;
+                  dirY = combinedY / len;
+                }
+              }
+            }
+
+            const vx = dirX * stepDist;
+            const vy = dirY * stepDist;
             actor.x = clamp(actor.x + vx, bounds.minX, bounds.maxX);
             actor.y = clamp(actor.y + vy, bounds.minY, bounds.maxY);
             const rawSpeed = (stepDist / Math.max(dt, 0.001)) / 36;
@@ -2602,7 +2737,6 @@ export function createCompanionRoamSimulation(
               ? Math.max(WORLD_ACTOR_SPRINT_SPEED + 0.65, rawSpeed)
               : Math.min(WORLD_ACTOR_SPRINT_SPEED - 0.5, rawSpeed);
             // 수평 이동 방향에 따라 자연스럽게 고개를 돌린다(정면 기준 ±52° 범위 유지해 얼굴 표정이 늘 잘 보임)
-            const dirX = dx / dist;
             actor.targetYaw = clamp(dirX * 0.92, -0.95, 0.95);
             actor.yaw = stepAngle(actor.yaw, actor.targetYaw, dt * (actor.sprinting ? 9.0 : 5.5));
             updateHitBox(actor);
@@ -2729,9 +2863,10 @@ export function createCompanionRoamSimulation(
         anyChanged = true;
       }
 
-      // 4. 이동 중인 사령관끼리 겹치지 않도록 소프트 분리(스냅 글라이드·드래그 제외)
-      const minSep = Math.max(bounds.actorSizePx * 1.15, bounds.hitRadiusPx * 1.9);
-      const pushStrength = list.length > LARGE_ROSTER_THRESHOLD ? 72 : 48;
+      // 4. 이동 중인 사령관끼리 겹치지 않도록 소프트 분리 + 경질 비겹침 보정 + 교착 감지 경유지 재선정
+      const minSep = Math.max(bounds.actorSizePx * 1.18, bounds.hitRadiusPx * 1.95);
+      const hardMinDist = Math.max(bounds.actorSizePx * 1.04, bounds.hitRadiusPx * 1.72);
+      const pushStrength = list.length > LARGE_ROSTER_THRESHOLD ? 92 : 64;
       for (let i = 0; i < list.length; i += 1) {
         const a = list[i]!;
         if (!a.moving || a.snapGliding || a.dragging) continue;
@@ -2741,15 +2876,53 @@ export function createCompanionRoamSimulation(
           const dx = a.x - b.x;
           const dy = a.y - b.y;
           const dist = Math.hypot(dx, dy);
-          if (dist > 0.01 && dist < minSep) {
-            const push = ((minSep - dist) / minSep) * pushStrength * dt;
-            a.x = clamp(a.x + (dx / dist) * push, bounds.minX, bounds.maxX);
-            a.y = clamp(a.y + (dy / dist) * push, bounds.minY, bounds.maxY);
+          if (dist < minSep) {
+            const nx = dist > 0.01 ? dx / dist : a.avoidSide;
+            const ny = dist > 0.01 ? dy / dist : 0;
+            const softPush = ((minSep - dist) / minSep) * pushStrength * dt;
+            const hardPush = dist < hardMinDist ? (hardMinDist - dist) * 0.85 : 0;
+            const totalPush = Math.max(softPush, hardPush);
+            a.x = clamp(a.x + nx * totalPush, bounds.minX, bounds.maxX);
+            a.y = clamp(a.y + ny * totalPush, bounds.minY, bounds.maxY);
             if (a.snappedEdge !== null && !a.stepAsideActive && !a.cursorYieldActive) {
               applySnappedEdgeCoordinate(a);
             }
             updateHitBox(a);
             anyChanged = true;
+          }
+        }
+
+        // 교착 감지: 일반 산책 중 일정 시간 진전이 없으면 우회 방향을 반전하고 경유지를 재선정한다.
+        if (!a.stepAsideActive && !a.cursorYieldActive) {
+          if (Math.hypot(a.x - a.stallRefX, a.y - a.stallRefY) >= WALK_STALL_MIN_PROGRESS_PX) {
+            a.stallRefX = a.x;
+            a.stallRefY = a.y;
+            a.stallTimerSec = 0;
+          } else {
+            a.stallTimerSec += dt;
+            if (a.stallTimerSec >= WALK_STALL_THRESHOLD_SEC) {
+              a.avoidSide = a.avoidSide === 1 ? -1 : 1;
+              a.stallTimerSec = 0;
+              a.stallRefX = a.x;
+              a.stallRefY = a.y;
+              const planned = collectPlannedTargets(a.actorKey);
+              const nextTarget = pickRoamWaypoint(a, planned);
+              if (Math.hypot(nextTarget.x - a.x, nextTarget.y - a.y) > ARRIVAL_EPSILON_PX * 2) {
+                a.targetX = nextTarget.x;
+                a.targetY = nextTarget.y;
+              } else {
+                a.moving = false;
+                a.moveSpeed = 0;
+                a.targetX = a.x;
+                a.targetY = a.y;
+                a.targetYaw = 0;
+                a.settleTimer = settleDur;
+                a.restTimerSec = sampleRestDelayMs() / 1000;
+                syncLift(a);
+                syncPresentation(a);
+              }
+              anyChanged = true;
+            }
           }
         }
       }
@@ -2780,6 +2953,14 @@ export function createCompanionRoamSimulation(
         if (actor.interactingWithActorKey !== null && actor.interactTimerSec > 0) return true;
         if (actor.workRhythmTimerSec > 0) return true;
         if (actor.hoverResumeTimerSec > 0) return true;
+        if (actor.settleTimer > 0) return true;
+        if (
+          !actor.moving
+          && actor.lookAroundTimer <= 0
+          && Math.abs(normalizeAngle(actor.targetYaw - actor.yaw)) > YAW_EPSILON_RAD
+        ) {
+          return true;
+        }
       }
       return false;
     },
@@ -2790,16 +2971,6 @@ export function createCompanionRoamSimulation(
         if (isActorHighRateMoving(actor)) return true;
         if (actor.hopBoost > 0 && actor.interactingWithActorKey === null) return true;
         if (actor.reactionTimers.surprisedTimer > 0) return true;
-        if (actor.settleTimer > 0) return true;
-        if (
-          !isActorCalmMoving(actor)
-          && actor.lookAroundTimer <= 0
-          && actor.interactingWithActorKey === null
-          && actor.workRhythmTimerSec <= 0
-          && Math.abs(normalizeAngle(actor.targetYaw - actor.yaw)) > YAW_EPSILON_RAD
-        ) {
-          return true;
-        }
         if (
           actor.interactingWithActorKey === null
           && actor.reactionTimers.emoteTimer > 0

@@ -949,6 +949,7 @@ async function boot(): Promise<void> {
       knownHostsPath: ownScreenKnownHostsPath,
       cookieCipher: createSafeStorageCookieCipher(safeStorage),
       pins: remotePins,
+      initialLocale: desktopState.locale.load() ?? entryLanguage,
       log: (message) => logger.info(message),
     });
     // 옛 셸이 session.defaultSession에 남긴 원격 페어링 쿠키를 한 번만 새 연결 쿠키 저장소로 넘긴다(옛 저장소는 읽기만).
@@ -1080,9 +1081,14 @@ async function boot(): Promise<void> {
           cancelId: 0,
         };
       const parent = window && !window.isDestroyed() ? window.base : null;
-      const answer = parent
-        ? await withOwnModal(parent, () => dialog.showMessageBox(parent, options))
-        : await dialog.showMessageBox(options);
+      const showApprovalDialog = () => (
+        parent
+          ? withOwnModal(parent, () => dialog.showMessageBox(parent, options))
+          : dialog.showMessageBox(options)
+      );
+      const answer = companionControllerRef
+        ? await companionControllerRef.withNativeDialogFocusGuard(showApprovalDialog)
+        : await showApprovalDialog();
       return answer.response === 1;
     };
     const ownScreenJoinExecutor = createConnectionJoinExecutor({
@@ -1147,12 +1153,23 @@ async function boot(): Promise<void> {
       powerMonitor,
       emitWake: (event) => {
         screenBridge?.emit("connections.wake", event);
+        if (event.reason === "online") {
+          companionControllerRef?.setConnections(
+            toCompanionConnections(ownScreenRegistry, ownScreenManagedLifecycle.cachedDetails),
+          );
+        }
       },
       emitManagedTargetsChanged: (targets) => {
         screenBridge?.emit("shell.managedTargetsChanged", { targets });
+        companionControllerRef?.setConnections(
+          toCompanionConnections(ownScreenRegistry, ownScreenManagedLifecycle.cachedDetails),
+        );
       },
       emitManagedDetailsChanged: (event) => {
         screenBridge?.emit("shell.managedDetailsChanged", event);
+        companionControllerRef?.setConnections(
+          toCompanionConnections(ownScreenRegistry, ownScreenManagedLifecycle.cachedDetails),
+        );
       },
       requestPermission: (kind) => {
         if (process.platform !== "darwin") return false;
@@ -1845,6 +1862,31 @@ async function boot(): Promise<void> {
       log: (message) => logger.info(message),
     });
     companionControllerRef = companionController;
+    const handleCompanionPowerPause = (): void => {
+      companionController.setPowerPaused(true);
+    };
+    const handleCompanionPowerResume = (): void => {
+      companionController.setPowerPaused(false);
+    };
+    const handleCompanionOnBattery = (): void => {
+      companionController.setOnBattery(true);
+    };
+    const handleCompanionOnAc = (): void => {
+      companionController.setOnBattery(false);
+    };
+    powerMonitor.on("lock-screen", handleCompanionPowerPause);
+    powerMonitor.on("unlock-screen", handleCompanionPowerResume);
+    powerMonitor.on("suspend", handleCompanionPowerPause);
+    powerMonitor.on("resume", handleCompanionPowerResume);
+    powerMonitor.on("on-battery", handleCompanionOnBattery);
+    powerMonitor.on("on-ac", handleCompanionOnAc);
+    try {
+      if (typeof powerMonitor.isOnBatteryPower === "function") {
+        companionController.setOnBattery(powerMonitor.isOnBatteryPower());
+      }
+    } catch {
+      // 초기 배터리 전원 조회 실패는 무시한다.
+    }
     const ownScreenController = createOwnScreenController({
       platform: process.platform,
       appVersion: app.getVersion(),
@@ -1876,7 +1918,8 @@ async function boot(): Promise<void> {
         chromeBand = nextBand;
         refreshNativeChrome();
       },
-      onLocaleChanged: () => {
+      onLocaleChanged: (nextLocale) => {
+        ownScreenRegistry.setLocale(nextLocale);
         ownScreenChrome?.notifyLocaleChanged();
         refreshNativeUpdateActions?.();
       },
@@ -1991,6 +2034,12 @@ async function boot(): Promise<void> {
       ownScreenChrome = null;
       ownScreenDetachedShells.clear();
       ownScreenPageSlots.dispose();
+      powerMonitor.removeListener("lock-screen", handleCompanionPowerPause);
+      powerMonitor.removeListener("unlock-screen", handleCompanionPowerResume);
+      powerMonitor.removeListener("suspend", handleCompanionPowerPause);
+      powerMonitor.removeListener("resume", handleCompanionPowerResume);
+      powerMonitor.removeListener("on-battery", handleCompanionOnBattery);
+      powerMonitor.removeListener("on-ac", handleCompanionOnAc);
       companionController.dispose();
       if (companionControllerRef === companionController) companionControllerRef = null;
       // 창이 아직 열려 있는 종료 준비(farewell) 구간에는 IPC 처리기를 선해제하지 않고 호출만 정지시켜
@@ -2454,6 +2503,9 @@ async function boot(): Promise<void> {
           cursorYieldEnabled: false,
           bottomSafeMarginEnabled: false,
           remoteIndicatorEnabled: true,
+          hideOnFullScreen: false,
+          stillOnBattery: false,
+          taskforceNotifyEnabled: false,
         },
       setPreferences: (patch: Parameters<CompanionController["setPreferences"]>[0]) => {
         companionControllerRef?.setPreferences(patch);

@@ -569,8 +569,8 @@ export interface ObjectiveConsultation {
   readonly delivery?: ConsultationDeliveryState;
 }
 export type StoredConsultationReply =
-  | { readonly kind: "advice"; readonly text: string; readonly at: number; readonly by: Extract<ObjectiveActor, { kind: "commodore" }> }
-  | { readonly kind: "no-additional-advice"; readonly at: number; readonly by: Extract<ObjectiveActor, { kind: "commodore" }> };
+  | { readonly kind: "advice"; readonly text: string; readonly at: number; readonly by: ObjectiveReviewer }
+  | { readonly kind: "no-additional-advice"; readonly at: number; readonly by: ObjectiveReviewer };
 
 /** 지휘관에게 보내는 중인 답 — 전달이 끝나야 결정이 된다. 기동이 끊겨 남으면 전달 결과를 모르는 상태다. `declined` 는 「결정 안 함」 닫기다. */
 export interface DecisionDelivery {

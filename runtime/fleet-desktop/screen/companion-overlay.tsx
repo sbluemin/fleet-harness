@@ -18,6 +18,7 @@ import {
   type CompanionBehaviorPreferencesPatch,
   type CompanionChatOpenMode,
   type CompanionConnectionDescriptor,
+  type CompanionDisplayDescriptor,
   type CompanionHostTransport,
   type CompanionOverlayMountHandle,
   type CompanionRoamConfig,
@@ -34,9 +35,11 @@ export interface CompanionOverlayBootstrapData {
   readonly theme: "dark" | "light";
   readonly enabled: boolean;
   readonly snoozed?: boolean | undefined;
+  readonly paused?: boolean | undefined;
   readonly mainWindowVisible: boolean;
   readonly homeConnectionId: string | null;
   readonly connections?: readonly CompanionConnectionDescriptor[] | undefined;
+  readonly displays?: readonly CompanionDisplayDescriptor[] | undefined;
   readonly workArea: CompanionWorkArea;
   readonly chatOpen: boolean;
   readonly selectedCommodoreId: string | null;
@@ -50,10 +53,12 @@ export interface CompanionOverlayBootstrapData {
 export interface CompanionStateChangedPayload {
   readonly enabled: boolean;
   readonly snoozed?: boolean | undefined;
+  readonly paused?: boolean | undefined;
   readonly overlayVisible: boolean;
   readonly mainWindowVisible: boolean;
   readonly homeConnectionId: string | null;
   readonly connections?: readonly CompanionConnectionDescriptor[] | undefined;
+  readonly displays?: readonly CompanionDisplayDescriptor[] | undefined;
   readonly chatOpen: boolean;
   readonly selectedCommodoreId: string | null;
   readonly selectedConnectionId?: string | null | undefined;
@@ -62,6 +67,7 @@ export interface CompanionStateChangedPayload {
 
 export interface CompanionDisplayChangedPayload {
   readonly workArea: CompanionWorkArea;
+  readonly displays?: readonly CompanionDisplayDescriptor[] | undefined;
 }
 
 export interface CompanionChatTargetChangedPayload {
@@ -108,6 +114,7 @@ export interface CompanionOverlayBridgeApi {
     readonly resetPositions?: ((args?: Record<string, never>) => Promise<unknown>) | undefined;
     readonly setPreferences?: ((args: CompanionBehaviorPreferencesPatch) => Promise<unknown>) | undefined;
     readonly openAttentionQueue?: ((args?: Record<string, never>) => Promise<unknown>) | undefined;
+    readonly selectDisplay?: ((args: { readonly displayId: number }) => Promise<unknown>) | undefined;
   };
   readonly on: {
     readonly companionStateChanged?: ((listener: (payload: CompanionStateChangedPayload) => void) => () => void) | undefined;
@@ -121,6 +128,7 @@ export interface CompanionOverlayBridgeApi {
     readonly companionSummonRequested?: ((listener: (payload: CompanionSummonRequestedPayload) => void) => () => void) | undefined;
     readonly companionLayoutCommand?: ((listener: (payload: CompanionLayoutCommandPayload) => void) => () => void) | undefined;
     readonly companionPreferencesChanged?: ((listener: (payload: { readonly preferences: CompanionBehaviorPreferences }) => void) => () => void) | undefined;
+    readonly companionPowerPaused?: ((listener: (payload: { readonly paused: boolean }) => void) => () => void) | undefined;
   };
 }
 
@@ -320,8 +328,11 @@ export function mountCompanionOverlayDocument(
     {
       homeConnectionId: bootstrap.homeConnectionId,
       connections: bootstrap.connections,
+      displays: bootstrap.displays,
+      platform: bootstrap.platform,
       workArea: normalizeWorkArea(bootstrap.workArea),
       visible: initialVisible,
+      paused: bootstrap.paused === true,
       theme: initialTheme,
       locale: initialLocale,
       selectedCommodoreId: initialSelectedId,
@@ -390,6 +401,13 @@ export function mountCompanionOverlayDocument(
               },
             }
           : {}),
+        ...(typeof bridge.companion.selectDisplay === "function"
+          ? {
+              onSelectDisplay(displayId) {
+                void bridge.companion.selectDisplay?.({ displayId }).catch(() => {});
+              },
+            }
+          : {}),
       },
     },
   );
@@ -401,8 +419,10 @@ export function mountCompanionOverlayDocument(
       bridge.on.companionStateChanged((payload) => {
         mount.update({
           visible: payload.enabled && payload.overlayVisible && payload.snoozed !== true,
+          ...(typeof payload.paused === "boolean" ? { paused: payload.paused } : {}),
           homeConnectionId: payload.homeConnectionId,
           ...(payload.connections !== undefined ? { connections: payload.connections } : {}),
+          ...(payload.displays !== undefined ? { displays: payload.displays } : {}),
           selectedCommodoreId: payload.chatOpen ? payload.selectedCommodoreId : null,
           selectedConnectionId: payload.chatOpen ? (payload.selectedConnectionId ?? payload.homeConnectionId) : null,
           ...(payload.preferences !== undefined ? { behaviorPreferences: payload.preferences } : {}),
@@ -416,7 +436,17 @@ export function mountCompanionOverlayDocument(
       bridge.on.companionDisplayChanged((payload) => {
         mount.update({
           workArea: normalizeWorkArea(payload.workArea),
+          ...(payload.displays !== undefined ? { displays: payload.displays } : {}),
         });
+      }),
+    );
+  }
+
+  if (typeof bridge.on.companionPowerPaused === "function") {
+    cleanups.push(
+      bridge.on.companionPowerPaused((payload) => {
+        if (!isRecord(payload) || typeof payload.paused !== "boolean") return;
+        mount.update({ paused: payload.paused });
       }),
     );
   }

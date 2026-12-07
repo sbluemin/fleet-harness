@@ -203,7 +203,12 @@ function advanceUntilRest(
   onFrame?: () => void,
 ): void {
   for (let i = 0; i < 160; i += 1) {
-    expect(clock.flushRaf(50)).toBe(1);
+    if (clock.pendingRafCount() === 0 && runtime.getPerfStats().renderState === "calm-motion") {
+      clock.advanceTimers(COMPANION_CALM_FRAME_INTERVAL_MS);
+      expect(clock.flushRaf(0)).toBe(1);
+    } else {
+      expect(clock.flushRaf(50)).toBe(1);
+    }
     onFrame?.();
     if (runtime.getPerfStats().renderState === "idle-animating") return;
   }
@@ -2192,10 +2197,10 @@ describe("desktop companion 3D actors", () => {
     expect(expandedPoses.some((p) => p.x > 1100)).toBe(true);
     expect(expandedPoses.some((p) => p.y > 700)).toBe(true);
 
-    // F1: gatherToEdge snaps all actors to edges, resetPositions clears snappedEdge and distributes without overlap.
+    // P3: gatherToEdge moves actors toward the outer edges without locking snappedEdge permanently to 1D rails.
     expect(sim.gatherToEdge()).toBe(true);
-    for (let i = 0; i < 60; i += 1) sim.step(0.05);
-    expect(sim.getActorPoses().every((p) => p.snappedEdge !== null)).toBe(true);
+    for (let i = 0; i < 120; i += 1) sim.step(0.05);
+    expect(sim.getActorPoses().every((p) => p.snappedEdge === null)).toBe(true);
 
     expect(sim.resetPositions()).toBe(true);
     expect(sim.getActorPoses().every((p) => p.snappedEdge === null)).toBe(true);
@@ -2326,7 +2331,8 @@ describe("desktop companion 3D actors", () => {
     expect(calmStart.renderState).toBe("calm-motion");
     expect(calmStart.targetFps).toBe(COMPANION_CALM_TARGET_FPS);
     expect(calmStart.idleThrottled).toBe(false);
-    expect(calmStart.effectiveDpr).toBe(2);
+    // P1: Retina calm-motion caps DPR at 1.25x to save GPU fillrate while high-rate hover/drag keeps 2x.
+    expect(calmStart.effectiveDpr).toBe(1.25);
     expect(clock.pendingRafCount()).toBe(0);
 
     for (let i = 0; i < 6; i += 1) {
@@ -2480,6 +2486,123 @@ describe("desktop companion 3D actors", () => {
     expect(runtime.getPerfStats().pointerPassthrough).toBe(false);
     runtime.setBadgeHovering(false);
     expect(runtime.getPerfStats().pointerPassthrough).toBe(true);
+
+    runtime.dispose();
+  });
+
+  it("enforces phase-5 contracts: 18-actor roam separation & free roam, calm work rhythm, non-hover remote indicator, pinned drag persistence, and pause/SSE (V1, V2, P1, P3, D1, F1)", () => {
+    // 1. V1 + P3: 18-actor roam with explicit roamRange="free" keeps 0 overlap and respects free-roam waypoints.
+    let seed = 42;
+    const rng = (): number => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+    const sim18 = createCompanionRoamSimulation(
+      { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 },
+      {
+        behaviorPreferences: {
+          motionMode: "calm",
+          roamRange: "free",
+          interactionsEnabled: true,
+          cursorYieldEnabled: false,
+          bottomSafeMarginEnabled: false,
+          remoteIndicatorEnabled: true,
+          hideOnFullScreen: false,
+          stillOnBattery: false,
+          taskforceNotifyEnabled: false,
+        },
+        random: rng,
+      },
+    );
+    const specs18 = Array.from({ length: 18 }, (_, i) =>
+      makeActorSpec({
+        commodoreId: `cmd-${i}`,
+        name: `사령관 ${i}`,
+        state: i === 0 ? "running" : "idle",
+        activity: null,
+        workStep: null,
+      }),
+    );
+    sim18.syncActors(specs18);
+    const actorSizePx = sim18.getSafeBounds().actorSizePx;
+    let sawWorkRhythmInCalm = false;
+    let sawInteriorFreeTarget = false;
+    for (let step = 0; step < 300; step += 1) {
+      sim18.step(0.05);
+      const poses = sim18.getActorPoses();
+      // V2 안 A: calm 산책 중에도 running 액터가 work-think/read/edit 포즈 리듬을 순환한다.
+      if (["work-think", "work-read", "work-edit"].includes(poses[0]!.worldAnim)) {
+        sawWorkRhythmInCalm = true;
+      }
+      for (let i = 0; i < poses.length; i += 1) {
+        const a = poses[i]!;
+        if (a.moving && a.targetX > 300 && a.targetX < 1140 && a.targetY > 200 && a.targetY < 620) {
+          sawInteriorFreeTarget = true;
+        }
+        for (let j = i + 1; j < poses.length; j += 1) {
+          const b = poses[j]!;
+          expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(actorSizePx - 0.5);
+        }
+      }
+    }
+    expect(sawWorkRhythmInCalm).toBe(true);
+    expect(sawInteriorFreeTarget).toBe(true);
+
+    // 2. V1 + P1 + P3: non-hover remote indicator, pinned preserved across drag, and setPaused(true) stops 0Hz.
+    const clock = createFakeClock();
+    const { adapter } = createMockRendererAdapter();
+    const observedMarkers: Array<readonly CompanionOverlayMarker[]> = [];
+    const savedChanges: CompanionActorPositionChange[] = [];
+    const runtime = createCompanion3dRuntime({
+      canvas: makeFakeCanvas(),
+      workArea: { x: 0, y: 0, width: 1280, height: 720, scaleFactor: 2 },
+      visible: true,
+      initialRoamDelayMs: 60_000,
+      roamConfig: { restMinMs: 60_000, restMaxMs: 60_000 },
+      createRendererAdapter: () => adapter,
+      requestAnimationFrameImpl: clock.requestAnimationFrameImpl,
+      cancelAnimationFrameImpl: clock.cancelAnimationFrameImpl,
+      setTimeoutImpl: clock.setTimeoutImpl,
+      clearTimeoutImpl: clock.clearTimeoutImpl,
+      nowImpl: clock.nowImpl,
+      exposeWindowPerf: false,
+      onOverlayMarkersChange: (m) => observedMarkers.push(m),
+      callbacks: {
+        onActorPositionChange: (c) => savedChanges.push(c),
+      },
+    });
+    runtime.syncActors([
+      makeActorSpec({
+        commodoreId: "remote-1",
+        connectionId: "conn-remote",
+        connectionKind: "remote",
+        connectionLabel: "Prod",
+        name: "원격",
+      }),
+    ]);
+    clock.flushRaf(16);
+    expect(observedMarkers.at(-1)?.some((m) => m.commodoreId === "remote-1" && m.connectionKind === "remote")).toBe(true);
+
+    // Toggling remoteIndicatorEnabled off immediately clears the idle remote marker.
+    runtime.setBehaviorPreferences({
+      ...runtime.getPerfStats().behaviorPreferences!,
+      remoteIndicatorEnabled: false,
+    });
+    expect(observedMarkers.at(-1)?.length ?? 0).toBe(0);
+
+    // P3: pinned actor dragged retains pinned: true in onActorPositionChange.
+    const actor = runtime.getPerfStats().actors[0]!;
+    expect(runtime.setActorPinned(actor.actorKey!, true)).toBe(true);
+    runtime.handlePointerDown(actor.hitX, actor.hitY, 1);
+    runtime.handlePointerMove(actor.hitX + 40, actor.hitY - 20, 1);
+    runtime.handlePointerUp(actor.hitX + 40, actor.hitY - 20, 1);
+    expect(savedChanges.at(-1)?.pinned).toBe(true);
+
+    // P1: setPaused(true) stops rAF/timers at 0Hz.
+    runtime.setPaused(true);
+    expect(runtime.getPerfStats().renderState).toBe("hidden-stopped");
+    expect(runtime.getPerfStats().targetFps).toBe(0);
+    expect(clock.pendingRafCount()).toBe(0);
 
     runtime.dispose();
   });

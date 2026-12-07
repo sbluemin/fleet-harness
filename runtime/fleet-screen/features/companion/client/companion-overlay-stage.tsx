@@ -16,6 +16,7 @@ import {
   type CompanionBehaviorPreferencesPatch,
   type CompanionChatOpenMode,
   type CompanionConnectionDescriptor,
+  type CompanionDisplayDescriptor,
   type CompanionHostTransport,
   type CompanionMotionMode,
   type CompanionOverlayHostCallbacks,
@@ -47,7 +48,9 @@ const OVERLAY_MARKER_BELOW_ACTOR_OFFSET_PX = 48;
 const OVERLAY_MARKER_ABOVE_MIN_TOP_PX = 26;
 const OVERLAY_MARKER_BELOW_BOTTOM_RESERVE_PX = 28;
 const CONTEXT_MENU_ESTIMATED_WIDTH_PX = 248;
-const CONTEXT_MENU_ESTIMATED_HEIGHT_PX = 360;
+const CONTEXT_MENU_ESTIMATED_HEIGHT_PX = 248;
+const SUBMENU_ESTIMATED_WIDTH_PX = 248;
+const SUBMENU_ESTIMATED_HEIGHT_PX = 250;
 const CONTEXT_MENU_EDGE_MARGIN_PX = 10;
 const CONTEXT_MENU_ACTOR_CLEARANCE_PX = 44;
 
@@ -167,9 +170,12 @@ interface OverlayContextMenuState {
 export interface CompanionOverlayStageProps {
   readonly homeConnectionId: string | null;
   readonly connections?: readonly CompanionConnectionDescriptor[] | undefined;
+  readonly displays?: readonly CompanionDisplayDescriptor[] | undefined;
+  readonly platform?: "darwin" | "win32" | "unknown" | undefined;
   readonly transport: CompanionHostTransport;
   readonly workArea: CompanionWorkArea;
   readonly visible: boolean;
+  readonly paused?: boolean | undefined;
   readonly theme: "dark" | "light";
   readonly locale: string;
   readonly selectedCommodoreId: string | null;
@@ -187,9 +193,12 @@ export interface CompanionOverlayStageProps {
 export function CompanionOverlayStage({
   homeConnectionId,
   connections,
+  displays,
+  platform,
   transport,
   workArea,
   visible,
+  paused = false,
   theme,
   locale,
   selectedCommodoreId,
@@ -206,6 +215,9 @@ export function CompanionOverlayStage({
   const t = getCompanionT(locale);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const submenuRef = useRef<HTMLDivElement | null>(null);
+  const motionTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const layoutTriggerRef = useRef<HTMLButtonElement | null>(null);
   const runtimeRef = useRef<Companion3dRuntimeHandle | null>(null);
   const sourceRef = useRef<CompanionCommodoreSource | null>(null);
   const hoveredBadgeCountRef = useRef(0);
@@ -241,6 +253,7 @@ export function CompanionOverlayStage({
     transport,
     workArea,
     visible,
+    paused,
     theme,
     locale,
     selectedCommodoreId,
@@ -256,8 +269,12 @@ export function CompanionOverlayStage({
   const [isDraggingActor, setIsDraggingActor] = useState(false);
   const [overlayMarkers, setOverlayMarkers] = useState<readonly CompanionOverlayMarker[]>([]);
   const [contextMenu, setContextMenu] = useState<OverlayContextMenuState | null>(null);
+  const [openSubmenu, setOpenSubmenu] = useState<"motion" | "layout" | null>(null);
+  const [submenuPos, setSubmenuPos] = useState<{ readonly leftPx: number; readonly topPx: number } | null>(null);
 
   const closeContextMenu = (): void => {
+    setOpenSubmenu(null);
+    setSubmenuPos(null);
     setContextMenu(null);
   };
 
@@ -267,9 +284,42 @@ export function CompanionOverlayStage({
 
   useEffect(() => {
     if (!visible && contextMenu !== null) {
-      setContextMenu(null);
+      closeContextMenu();
     }
   }, [visible, contextMenu]);
+
+  useLayoutEffect(() => {
+    if (contextMenu === null || openSubmenu === null) {
+      setSubmenuPos(null);
+      return;
+    }
+    const menuEl = menuRef.current;
+    const canvasEl = canvasRef.current;
+    if (!menuEl || !canvasEl) return;
+    const triggerEl = openSubmenu === "motion" ? motionTriggerRef.current : layoutTriggerRef.current;
+    const menuRect = menuEl.getBoundingClientRect();
+    const triggerRect = triggerEl?.getBoundingClientRect();
+    const canvasRect = canvasEl.getBoundingClientRect();
+    const subRect = submenuRef.current?.getBoundingClientRect();
+    const cssW = Math.max(1, canvasRect.width || workAreaRef.current.width);
+    const cssH = Math.max(1, canvasRect.height || workAreaRef.current.height);
+    const subW = Math.max(180, Math.ceil(subRect?.width || SUBMENU_ESTIMATED_WIDTH_PX));
+    const subH = Math.max(100, Math.ceil(subRect?.height || SUBMENU_ESTIMATED_HEIGHT_PX));
+    const margin = CONTEXT_MENU_EDGE_MARGIN_PX;
+    const gap = 4;
+    const rightLeft = menuRect.right + gap;
+    const leftLeft = menuRect.left - subW - gap;
+    const preferRight = rightLeft + subW + margin <= cssW;
+    const rawLeft = preferRight ? rightLeft : (leftLeft >= margin ? leftLeft : cssW - subW - margin);
+    const clampedLeft = Math.max(margin, Math.min(Math.max(margin, cssW - subW - margin), Math.round(rawLeft)));
+    const rawTop = triggerRect ? triggerRect.top - 6 : menuRect.top;
+    const clampedTop = Math.max(margin, Math.min(Math.max(margin, cssH - subH - margin), Math.round(rawTop)));
+    setSubmenuPos((prev) =>
+      prev && Math.abs(prev.leftPx - clampedLeft) < 1 && Math.abs(prev.topPx - clampedTop) < 1
+        ? prev
+        : { leftPx: clampedLeft, topPx: clampedTop },
+    );
+  }, [contextMenu, openSubmenu, locale, displays?.length, workArea.width, workArea.height]);
 
   // P2(고칠 것 7): 고정 추정 높이(152px) 대신 실제 렌더된 메뉴 DOM 크기를 측정해
   // 뷰포트 클램프 및 액터 본체 비가림 방향(우/좌/상/하)으로 동적 배치한다.
@@ -308,13 +358,14 @@ export function CompanionOverlayStage({
       }
     };
     const onPointerDownOutside = (event: PointerEvent): void => {
-      if (menuRef.current && event.target instanceof Node && menuRef.current.contains(event.target)) {
-        return;
+      if (event.target instanceof Node) {
+        if (menuRef.current?.contains(event.target)) return;
+        if (submenuRef.current?.contains(event.target)) return;
       }
-      setContextMenu(null);
+      closeContextMenu();
     };
     const onWindowBlurClose = (): void => {
-      setContextMenu(null);
+      closeContextMenu();
     };
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("pointerdown", onPointerDownOutside, { capture: true });
@@ -341,6 +392,7 @@ export function CompanionOverlayStage({
       workArea: initial.workArea,
       theme: initial.theme,
       visible: initial.visible,
+      paused: initial.paused,
       fuzz: DEFAULT_AVATAR_FUZZ,
       initialRoamDelayMs: initial.initialRoamDelayMs,
       roamConfig: mergedRoamConfig,
@@ -560,6 +612,10 @@ export function CompanionOverlayStage({
   }, [visible]);
 
   useEffect(() => {
+    runtimeRef.current?.setPaused(paused);
+  }, [paused]);
+
+  useEffect(() => {
     runtimeRef.current?.setSelectedCommodore(selectedCommodoreId, selectedConnectionId);
   }, [selectedCommodoreId, selectedConnectionId]);
 
@@ -610,6 +666,9 @@ export function CompanionOverlayStage({
   };
 
   const isKo = resolveCompanionLocale(locale) === "ko";
+  const isDarwin = platform === "darwin"
+    || (platform === undefined && typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent));
+  const queueShortcutLabel = isDarwin ? "Alt+⇧+A" : "Alt+Shift+A";
   const selectedActorKey = selectedCommodoreId
     ? buildCompanionActorKey(selectedConnectionId ?? homeConnectionId ?? "", selectedCommodoreId)
     : null;
@@ -676,6 +735,10 @@ export function CompanionOverlayStage({
               isRemoteConnection
               && !showNametag
               && effectivePreferences.remoteIndicatorEnabled;
+            // F1: 단체방 오버레이 알림은 기본 무소음이며 taskforceNotifyEnabled가 켜졌을 때만 미세 호흡 배지로 노출.
+            const showTaskforceBadge =
+              effectivePreferences.taskforceNotifyEnabled
+              && marker.hasTaskforceUnread === true;
 
             const askAriaLabel = isKo
               ? `${marker.name}: 질문 답변 열기`
@@ -689,6 +752,9 @@ export function CompanionOverlayStage({
             const errorAriaLabel = isKo
               ? `${marker.name}: 오류 원인·재시도 열기`
               : `${marker.name}: Open error details and retry`;
+            const taskforceAriaLabel = isKo
+              ? `${marker.name}: 단체방 열기`
+              : `${marker.name}: Open taskforce`;
 
             return (
               <div
@@ -714,7 +780,7 @@ export function CompanionOverlayStage({
                     )}
                   </span>
                 )}
-                {(hasAsk || hasToolApproval || hasObjective || hasErrorState || showRemoteIndicator) && (
+                {(hasAsk || hasToolApproval || hasObjective || hasErrorState || showRemoteIndicator || showTaskforceBadge) && (
                   <span className="companion-overlay-badge-row">
                     {showRemoteIndicator && (
                       <span
@@ -725,6 +791,24 @@ export function CompanionOverlayStage({
                       >
                         {marker.connectionKind === "wsl" ? "W" : "R"}
                       </span>
+                    )}
+                    {showTaskforceBadge && (
+                      <button
+                        type="button"
+                        className="companion-overlay-taskforce-badge companion-overlay-badge-btn"
+                        data-companion-taskforce-badge={marker.commodoreId}
+                        data-companion-badge-button="taskforce"
+                        aria-label={taskforceAriaLabel}
+                        title={taskforceAriaLabel}
+                        onPointerEnter={handleBadgePointerEnter}
+                        onPointerLeave={handleBadgePointerLeave}
+                        onPointerDown={(event) => {
+                          if (event.button === 0) event.stopPropagation();
+                        }}
+                        onClick={(event) => handleBadgeClick(event, markerKey, "taskforce")}
+                      >
+                        •
+                      </button>
                     )}
                     {hasAsk && (
                       <button
@@ -831,213 +915,342 @@ export function CompanionOverlayStage({
         </div>
       )}
       {visible && contextMenu !== null && (
-        <div
-          ref={menuRef}
-          className="companion-overlay-context-menu"
-          role="menu"
-          aria-label={t("companion.menu.aria")}
-          data-companion-context-menu={contextMenu.target.commodoreId}
-          style={{ left: `${contextMenu.leftPx}px`, top: `${contextMenu.topPx}px` }}
-        >
-          <div className="companion-overlay-menu-header">
-            <span className="companion-overlay-menu-actor-name">{contextMenu.target.name}</span>
-          </div>
-          <button
-            type="button"
-            role="menuitem"
-            className="companion-overlay-menu-item"
-            data-companion-menu-action="open-chat"
-            onClick={() => {
-              const targetKey = contextMenu.target.actorKey;
-              closeContextMenu();
-              runtimeRef.current?.selectActorByKey(targetKey, "chat");
-            }}
+        <>
+          <div
+            ref={menuRef}
+            className="companion-overlay-context-menu"
+            role="menu"
+            aria-label={t("companion.menu.aria")}
+            data-companion-context-menu={contextMenu.target.commodoreId}
+            style={{ left: `${contextMenu.leftPx}px`, top: `${contextMenu.topPx}px` }}
           >
-            {t("companion.menu.openChat")}
-          </button>
-          {callbacks?.onOpenAttentionQueue && (
+            <div className="companion-overlay-menu-header">
+              <span className="companion-overlay-menu-actor-name">{contextMenu.target.name}</span>
+            </div>
             <button
               type="button"
               role="menuitem"
               className="companion-overlay-menu-item"
-              data-companion-menu-action="open-attention-queue"
+              data-companion-menu-action="open-chat"
+              onMouseEnter={() => setOpenSubmenu(null)}
               onClick={() => {
+                const targetKey = contextMenu.target.actorKey;
                 closeContextMenu();
-                callbacks.onOpenAttentionQueue?.();
+                runtimeRef.current?.selectActorByKey(targetKey, "chat");
               }}
             >
-              <span>{t("companion.menu.openAttentionQueue")}</span>
-              <span className="companion-overlay-menu-kbd">Alt+⇧+A</span>
+              {t("companion.menu.openChat")}
             </button>
-          )}
-          <div className="companion-overlay-menu-sep" role="separator" />
-          <div className="companion-overlay-menu-group" data-companion-menu-group="motion">
-            <span className="companion-overlay-menu-label">{t("companion.menu.motionSection")}</span>
-            <div className="companion-overlay-menu-segmented" role="group" aria-label={t("companion.menu.motionSection")}>
-              {motionOptions.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={effectivePreferences.motionMode === opt.value}
-                  className={`companion-overlay-menu-seg${effectivePreferences.motionMode === opt.value ? " is-active" : ""}`}
-                  data-companion-menu-motion={opt.value}
-                  onClick={() => applyPreferencesPatch({ motionMode: opt.value })}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="companion-overlay-menu-group" data-companion-menu-group="range">
-            <span className="companion-overlay-menu-label">{t("companion.menu.rangeSection")}</span>
-            <div className="companion-overlay-menu-segmented" role="group" aria-label={t("companion.menu.rangeSection")}>
-              {rangeOptions.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={effectivePreferences.roamRange === opt.value}
-                  className={`companion-overlay-menu-seg${effectivePreferences.roamRange === opt.value ? " is-active" : ""}`}
-                  data-companion-menu-range={opt.value}
-                  onClick={() => applyPreferencesPatch({ roamRange: opt.value })}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-          <button
-            type="button"
-            role="menuitemcheckbox"
-            aria-checked={effectivePreferences.interactionsEnabled}
-            className="companion-overlay-menu-item companion-overlay-menu-toggle"
-            data-companion-menu-action="toggle-interactions"
-            onClick={() => applyPreferencesPatch({ interactionsEnabled: !effectivePreferences.interactionsEnabled })}
-          >
-            <span>{t("companion.menu.interactions")}</span>
-            <span className="companion-overlay-menu-check" aria-hidden="true">
-              {effectivePreferences.interactionsEnabled ? "✓" : ""}
-            </span>
-          </button>
-          <button
-            type="button"
-            role="menuitemcheckbox"
-            aria-checked={effectivePreferences.cursorYieldEnabled}
-            className="companion-overlay-menu-item companion-overlay-menu-toggle"
-            data-companion-menu-action="toggle-cursor-yield"
-            onClick={() => applyPreferencesPatch({ cursorYieldEnabled: !effectivePreferences.cursorYieldEnabled })}
-          >
-            <span>{t("companion.menu.cursorYield")}</span>
-            <span className="companion-overlay-menu-check" aria-hidden="true">
-              {effectivePreferences.cursorYieldEnabled ? "✓" : ""}
-            </span>
-          </button>
-          <button
-            type="button"
-            role="menuitemcheckbox"
-            aria-checked={effectivePreferences.bottomSafeMarginEnabled}
-            className="companion-overlay-menu-item companion-overlay-menu-toggle"
-            data-companion-menu-action="toggle-bottom-safe-margin"
-            onClick={() => applyPreferencesPatch({ bottomSafeMarginEnabled: !effectivePreferences.bottomSafeMarginEnabled })}
-          >
-            <span>{t("companion.menu.bottomSafeMargin")}</span>
-            <span className="companion-overlay-menu-check" aria-hidden="true">
-              {effectivePreferences.bottomSafeMarginEnabled ? "✓" : ""}
-            </span>
-          </button>
-          <button
-            type="button"
-            role="menuitemcheckbox"
-            aria-checked={effectivePreferences.remoteIndicatorEnabled}
-            className="companion-overlay-menu-item companion-overlay-menu-toggle"
-            data-companion-menu-action="toggle-remote-indicator"
-            onClick={() => applyPreferencesPatch({ remoteIndicatorEnabled: !effectivePreferences.remoteIndicatorEnabled })}
-          >
-            <span>{t("companion.menu.remoteIndicator")}</span>
-            <span className="companion-overlay-menu-check" aria-hidden="true">
-              {effectivePreferences.remoteIndicatorEnabled ? "✓" : ""}
-            </span>
-          </button>
-          <div className="companion-overlay-menu-sep" role="separator" />
-          <button
-            type="button"
-            role="menuitemcheckbox"
-            aria-checked={isTargetActorPinned}
-            className="companion-overlay-menu-item companion-overlay-menu-toggle"
-            data-companion-menu-action="pin-actor"
-            onClick={() => {
-              const targetKey = contextMenu.target.actorKey;
-              closeContextMenu();
-              runtimeRef.current?.setActorPinned(targetKey, !isTargetActorPinned);
-            }}
-          >
-            <span>{t("companion.menu.pinActor")}</span>
-            <span className="companion-overlay-menu-check" aria-hidden="true">
-              {isTargetActorPinned ? "✓" : ""}
-            </span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="companion-overlay-menu-item"
-            data-companion-menu-action="step-aside"
-            onClick={() => {
-              const { target, clientX, clientY } = contextMenu;
-              closeContextMenu();
-              runtimeRef.current?.stepAsideActor(target.commodoreId, clientX, clientY, target.connectionId);
-            }}
-          >
-            {t("companion.menu.stepAside")}
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="companion-overlay-menu-item"
-            data-companion-menu-action="gather-to-edge"
-            onClick={() => {
-              closeContextMenu();
-              // P2(고칠 것 7): 호스트 IPC 콜백이 연결된 경우 layoutCommand 1회로 단일 실행한다(이중 실행 제거).
-              if (callbacks?.onGatherToEdge) {
-                callbacks.onGatherToEdge();
-              } else {
-                runtimeRef.current?.gatherToEdge();
-              }
-            }}
-          >
-            {t("companion.menu.gatherToEdge")}
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="companion-overlay-menu-item"
-            data-companion-menu-action="reset-positions"
-            onClick={() => {
-              closeContextMenu();
-              if (callbacks?.onResetPositions) {
-                callbacks.onResetPositions();
-              } else {
-                runtimeRef.current?.resetPositions();
-              }
-            }}
-          >
-            {t("companion.menu.resetPositions")}
-          </button>
-          {callbacks?.onSnooze && (
+            {callbacks?.onOpenAttentionQueue && (
+              <button
+                type="button"
+                role="menuitem"
+                className="companion-overlay-menu-item"
+                data-companion-menu-action="open-attention-queue"
+                onMouseEnter={() => setOpenSubmenu(null)}
+                onClick={() => {
+                  closeContextMenu();
+                  callbacks.onOpenAttentionQueue?.();
+                }}
+              >
+                <span>{t("companion.menu.openAttentionQueue")}</span>
+                <span className="companion-overlay-menu-kbd">{queueShortcutLabel}</span>
+              </button>
+            )}
+            <div className="companion-overlay-menu-sep" role="separator" />
+            <button
+              ref={motionTriggerRef}
+              type="button"
+              role="menuitem"
+              aria-haspopup="menu"
+              aria-expanded={openSubmenu === "motion"}
+              className={`companion-overlay-menu-item${openSubmenu === "motion" ? " is-submenu-open" : ""}`}
+              data-companion-menu-submenu-trigger="motion"
+              onMouseEnter={() => setOpenSubmenu("motion")}
+              onClick={() => setOpenSubmenu((prev) => (prev === "motion" ? null : "motion"))}
+            >
+              <span>{t("companion.menu.motionSubmenu")}</span>
+              <span className="companion-overlay-menu-chevron" aria-hidden="true">▸</span>
+            </button>
+            <button
+              ref={layoutTriggerRef}
+              type="button"
+              role="menuitem"
+              aria-haspopup="menu"
+              aria-expanded={openSubmenu === "layout"}
+              className={`companion-overlay-menu-item${openSubmenu === "layout" ? " is-submenu-open" : ""}`}
+              data-companion-menu-submenu-trigger="layout"
+              onMouseEnter={() => setOpenSubmenu("layout")}
+              onClick={() => setOpenSubmenu((prev) => (prev === "layout" ? null : "layout"))}
+            >
+              <span>{t("companion.menu.layoutSubmenu")}</span>
+              <span className="companion-overlay-menu-chevron" aria-hidden="true">▸</span>
+            </button>
+            <div className="companion-overlay-menu-sep" role="separator" />
             <button
               type="button"
               role="menuitem"
               className="companion-overlay-menu-item"
-              data-companion-menu-action="snooze"
+              data-companion-menu-action="step-aside"
+              onMouseEnter={() => setOpenSubmenu(null)}
               onClick={() => {
+                const { target, clientX, clientY } = contextMenu;
                 closeContextMenu();
-                callbacks.onSnooze?.();
+                runtimeRef.current?.stepAsideActor(target.commodoreId, clientX, clientY, target.connectionId);
               }}
             >
-              {t("companion.menu.snooze")}
+              {t("companion.menu.stepAside")}
             </button>
+            {callbacks?.onSnooze && (
+              <button
+                type="button"
+                role="menuitem"
+                className="companion-overlay-menu-item"
+                data-companion-menu-action="snooze"
+                onMouseEnter={() => setOpenSubmenu(null)}
+                onClick={() => {
+                  closeContextMenu();
+                  callbacks.onSnooze?.();
+                }}
+              >
+                {t("companion.menu.snooze")}
+              </button>
+            )}
+          </div>
+          {openSubmenu === "motion" && (
+            <div
+              ref={submenuRef}
+              className="companion-overlay-submenu"
+              role="menu"
+              aria-label={t("companion.menu.motionSubmenu")}
+              data-companion-submenu="motion"
+              style={{
+                left: `${submenuPos?.leftPx ?? contextMenu.leftPx + CONTEXT_MENU_ESTIMATED_WIDTH_PX + 4}px`,
+                top: `${submenuPos?.topPx ?? contextMenu.topPx}px`,
+              }}
+            >
+              <div className="companion-overlay-menu-group" data-companion-menu-group="motion">
+                <span className="companion-overlay-menu-label">{t("companion.menu.motionSection")}</span>
+                <div className="companion-overlay-menu-segmented" role="group" aria-label={t("companion.menu.motionSection")}>
+                  {motionOptions.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={effectivePreferences.motionMode === opt.value}
+                      className={`companion-overlay-menu-seg${effectivePreferences.motionMode === opt.value ? " is-active" : ""}`}
+                      data-companion-menu-motion={opt.value}
+                      onClick={() => applyPreferencesPatch({ motionMode: opt.value })}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={effectivePreferences.interactionsEnabled}
+                className="companion-overlay-menu-item companion-overlay-menu-toggle"
+                data-companion-menu-action="toggle-interactions"
+                onClick={() => applyPreferencesPatch({ interactionsEnabled: !effectivePreferences.interactionsEnabled })}
+              >
+                <span>{t("companion.menu.interactions")}</span>
+                <span className="companion-overlay-menu-check" aria-hidden="true">
+                  {effectivePreferences.interactionsEnabled ? "✓" : ""}
+                </span>
+              </button>
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={effectivePreferences.cursorYieldEnabled}
+                className="companion-overlay-menu-item companion-overlay-menu-toggle"
+                data-companion-menu-action="toggle-cursor-yield"
+                onClick={() => applyPreferencesPatch({ cursorYieldEnabled: !effectivePreferences.cursorYieldEnabled })}
+              >
+                <span>{t("companion.menu.cursorYield")}</span>
+                <span className="companion-overlay-menu-check" aria-hidden="true">
+                  {effectivePreferences.cursorYieldEnabled ? "✓" : ""}
+                </span>
+              </button>
+              <div className="companion-overlay-menu-sep" role="separator" />
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={effectivePreferences.stillOnBattery}
+                className="companion-overlay-menu-item companion-overlay-menu-toggle"
+                data-companion-menu-action="toggle-still-on-battery"
+                onClick={() => applyPreferencesPatch({ stillOnBattery: !effectivePreferences.stillOnBattery })}
+              >
+                <span>{t("companion.menu.stillOnBattery")}</span>
+                <span className="companion-overlay-menu-check" aria-hidden="true">
+                  {effectivePreferences.stillOnBattery ? "✓" : ""}
+                </span>
+              </button>
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={effectivePreferences.hideOnFullScreen}
+                className="companion-overlay-menu-item companion-overlay-menu-toggle"
+                data-companion-menu-action="toggle-hide-on-fullscreen"
+                onClick={() => applyPreferencesPatch({ hideOnFullScreen: !effectivePreferences.hideOnFullScreen })}
+              >
+                <span>{t("companion.menu.hideOnFullScreen")}</span>
+                <span className="companion-overlay-menu-check" aria-hidden="true">
+                  {effectivePreferences.hideOnFullScreen ? "✓" : ""}
+                </span>
+              </button>
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={effectivePreferences.taskforceNotifyEnabled}
+                className="companion-overlay-menu-item companion-overlay-menu-toggle"
+                data-companion-menu-action="toggle-taskforce-notify"
+                onClick={() => applyPreferencesPatch({ taskforceNotifyEnabled: !effectivePreferences.taskforceNotifyEnabled })}
+              >
+                <span>{t("companion.menu.taskforceNotify")}</span>
+                <span className="companion-overlay-menu-check" aria-hidden="true">
+                  {effectivePreferences.taskforceNotifyEnabled ? "✓" : ""}
+                </span>
+              </button>
+            </div>
           )}
-        </div>
+          {openSubmenu === "layout" && (
+            <div
+              ref={submenuRef}
+              className="companion-overlay-submenu"
+              role="menu"
+              aria-label={t("companion.menu.layoutSubmenu")}
+              data-companion-submenu="layout"
+              style={{
+                left: `${submenuPos?.leftPx ?? contextMenu.leftPx + CONTEXT_MENU_ESTIMATED_WIDTH_PX + 4}px`,
+                top: `${submenuPos?.topPx ?? contextMenu.topPx}px`,
+              }}
+            >
+              <div className="companion-overlay-menu-group" data-companion-menu-group="range">
+                <span className="companion-overlay-menu-label">{t("companion.menu.rangeSection")}</span>
+                <div className="companion-overlay-menu-segmented" role="group" aria-label={t("companion.menu.rangeSection")}>
+                  {rangeOptions.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={effectivePreferences.roamRange === opt.value}
+                      className={`companion-overlay-menu-seg${effectivePreferences.roamRange === opt.value ? " is-active" : ""}`}
+                      data-companion-menu-range={opt.value}
+                      onClick={() => applyPreferencesPatch({ roamRange: opt.value })}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={isTargetActorPinned}
+                className="companion-overlay-menu-item companion-overlay-menu-toggle"
+                data-companion-menu-action="pin-actor"
+                onClick={() => {
+                  const targetKey = contextMenu.target.actorKey;
+                  closeContextMenu();
+                  runtimeRef.current?.setActorPinned(targetKey, !isTargetActorPinned);
+                }}
+              >
+                <span>{t("companion.menu.pinActor")}</span>
+                <span className="companion-overlay-menu-check" aria-hidden="true">
+                  {isTargetActorPinned ? "✓" : ""}
+                </span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="companion-overlay-menu-item"
+                data-companion-menu-action="gather-to-edge"
+                onClick={() => {
+                  closeContextMenu();
+                  if (callbacks?.onGatherToEdge) {
+                    callbacks.onGatherToEdge();
+                  } else {
+                    runtimeRef.current?.gatherToEdge();
+                  }
+                }}
+              >
+                {t("companion.menu.gatherToEdge")}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="companion-overlay-menu-item"
+                data-companion-menu-action="reset-positions"
+                onClick={() => {
+                  closeContextMenu();
+                  if (callbacks?.onResetPositions) {
+                    callbacks.onResetPositions();
+                  } else {
+                    runtimeRef.current?.resetPositions();
+                  }
+                }}
+              >
+                {t("companion.menu.resetPositions")}
+              </button>
+              <div className="companion-overlay-menu-sep" role="separator" />
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={effectivePreferences.bottomSafeMarginEnabled}
+                className="companion-overlay-menu-item companion-overlay-menu-toggle"
+                data-companion-menu-action="toggle-bottom-safe-margin"
+                onClick={() => applyPreferencesPatch({ bottomSafeMarginEnabled: !effectivePreferences.bottomSafeMarginEnabled })}
+              >
+                <span>{t("companion.menu.bottomSafeMargin")}</span>
+                <span className="companion-overlay-menu-check" aria-hidden="true">
+                  {effectivePreferences.bottomSafeMarginEnabled ? "✓" : ""}
+                </span>
+              </button>
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={effectivePreferences.remoteIndicatorEnabled}
+                className="companion-overlay-menu-item companion-overlay-menu-toggle"
+                data-companion-menu-action="toggle-remote-indicator"
+                onClick={() => applyPreferencesPatch({ remoteIndicatorEnabled: !effectivePreferences.remoteIndicatorEnabled })}
+              >
+                <span>{t("companion.menu.remoteIndicator")}</span>
+                <span className="companion-overlay-menu-check" aria-hidden="true">
+                  {effectivePreferences.remoteIndicatorEnabled ? "✓" : ""}
+                </span>
+              </button>
+              {displays && displays.length > 1 && callbacks?.onSelectDisplay && (
+                <>
+                  <div className="companion-overlay-menu-sep" role="separator" />
+                  <div className="companion-overlay-menu-group" data-companion-menu-group="displays">
+                    <span className="companion-overlay-menu-label">{t("companion.menu.displaySection")}</span>
+                  </div>
+                  {displays.map((display) => (
+                    <button
+                      key={display.id}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={display.active}
+                      className="companion-overlay-menu-item companion-overlay-menu-toggle"
+                      data-companion-menu-display={display.id}
+                      onClick={() => {
+                        closeContextMenu();
+                        callbacks.onSelectDisplay?.(display.id);
+                      }}
+                    >
+                      <span className="companion-overlay-menu-display-label">{display.label}</span>
+                      <span className="companion-overlay-menu-check" aria-hidden="true">
+                        {display.active ? "✓" : ""}
+                      </span>
+                    </button>
+                  ))}
+                </>
+              )}
+            </div>
+          )}
+        </>
       )}
     </div>
   );
@@ -1046,8 +1259,11 @@ export function CompanionOverlayStage({
 export interface CompanionOverlayMountState {
   readonly homeConnectionId: string | null;
   readonly connections?: readonly CompanionConnectionDescriptor[] | undefined;
+  readonly displays?: readonly CompanionDisplayDescriptor[] | undefined;
+  readonly platform?: "darwin" | "win32" | "unknown" | undefined;
   readonly workArea: CompanionWorkArea;
   readonly visible: boolean;
+  readonly paused?: boolean | undefined;
   readonly theme: "dark" | "light";
   readonly locale: string;
   readonly selectedCommodoreId: string | null;
@@ -1114,9 +1330,12 @@ export function mountCompanionOverlay(
       <CompanionOverlayStage
         homeConnectionId={state.homeConnectionId}
         connections={state.connections}
+        displays={state.displays}
+        platform={state.platform}
         transport={options.transport}
         workArea={state.workArea}
         visible={state.visible}
+        paused={state.paused}
         theme={state.theme}
         locale={state.locale}
         selectedCommodoreId={state.selectedCommodoreId}

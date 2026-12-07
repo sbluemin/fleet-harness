@@ -86,8 +86,10 @@ export const COMPANION_ACTIVE_TARGET_FPS = 60;
 export const COMPANION_ACTIVE_FRAME_INTERVAL_MS = 1000 / COMPANION_ACTIVE_TARGET_FPS;
 const ACTIVE_FRAME_GATE_TOLERANCE_MS = 1.0;
 const IDLE_FRAME_GATE_TOLERANCE_MS = 2.0;
-const THROTTLED_WAKE_MIN_RATIO = 0.62;
+const THROTTLED_WAKE_MIN_RATIO = 0.50;
 const THROTTLED_WAKE_ADVANCE_RATIO = 0.68;
+const CALM_UNTHROTTLED_GATE_RATIO = 0.72;
+const CALM_MAX_DPR = 1.25;
 const IDLE_DPR_DOWNSCALE_DELAY_MS = 1_500;
 const MAX_NEARBY_ANCHORS = 32;
 
@@ -651,6 +653,7 @@ export function createCompanion3dRuntime(
       return;
     }
     const poses = simulation.getActorPoses();
+    const prefs = simulation.getBehaviorPreferences();
     const width = Math.max(1, simulation.workArea.width);
     const height = Math.max(1, simulation.workArea.height);
     const markers: CompanionOverlayMarker[] = [];
@@ -667,6 +670,10 @@ export function createCompanion3dRuntime(
       const hasSecondaryAttention = hasObjectiveAttention || approvalCount > 0;
       const needsAttention = pose.spec.needsAttention || askCount > 0 || hasSecondaryAttention;
       const hasErrorState = pose.spec.hasErrorState === true || pose.spec.state === "error";
+      const hasTaskforceUnread = pose.spec.hasTaskforceUnread === true;
+      const showRemoteIndicator = prefs.remoteIndicatorEnabled
+        && Boolean(pose.spec.connectionKind && pose.spec.connectionKind !== "home");
+      const showTaskforceIndicator = prefs.taskforceNotifyEnabled && hasTaskforceUnread;
       const hasHat = pose.spec.hat !== null && pose.spec.hat !== "none";
       const attentionKind: CompanionAttentionKind | null = !needsAttention
         ? null
@@ -675,7 +682,16 @@ export function createCompanion3dRuntime(
           : askCount > 0
             ? "ask"
             : "objective";
-      if (!needsAttention && !hasErrorState && !isHovered && !isSelected) continue;
+      if (
+        !needsAttention
+        && !hasErrorState
+        && !isHovered
+        && !isSelected
+        && !showRemoteIndicator
+        && !showTaskforceIndicator
+      ) {
+        continue;
+      }
       const proj = resolveProjectedHit(pose);
       const rawTopY = proj.topY ?? (proj.hitY - proj.hitRadius * 0.85);
       const qx = Math.round(Math.max(0, Math.min(width, proj.hitX)) * 2) / 2;
@@ -696,13 +712,14 @@ export function createCompanion3dRuntime(
         approvalCount,
         hasObjectiveAttention,
         hasErrorState,
+        hasTaskforceUnread,
         hasHat,
         attentionKind,
         isHovered,
         isSelected,
         hoverFrozen,
       });
-      key += `${pose.actorKey}:${pose.spec.name}:${qx}:${qy}:${attentionKind ?? "none"}:${askCount}:${approvalCount}:${hasErrorState ? 1 : 0}:${hasHat ? 1 : 0}:${isHovered ? 1 : 0}:${isSelected ? 1 : 0}:${hoverFrozen ? 1 : 0}|`;
+      key += `${pose.actorKey}:${pose.spec.name}:${qx}:${qy}:${attentionKind ?? "none"}:${askCount}:${approvalCount}:${hasErrorState ? 1 : 0}:${hasTaskforceUnread ? 1 : 0}:${showRemoteIndicator ? 1 : 0}:${showTaskforceIndicator ? 1 : 0}:${hasHat ? 1 : 0}:${isHovered ? 1 : 0}:${isSelected ? 1 : 0}:${hoverFrozen ? 1 : 0}|`;
     }
     if (key !== lastEmittedMarkersKey) {
       lastEmittedMarkersKey = key;
@@ -967,7 +984,7 @@ export function createCompanion3dRuntime(
       const sinceLastRenderMs = fromThrottledTimer ? Math.max(sinceFrameMs, sinceWallMs) : sinceFrameMs;
       const minGateMs = fromThrottledTimer
         ? COMPANION_CALM_FRAME_INTERVAL_MS * THROTTLED_WAKE_MIN_RATIO
-        : COMPANION_CALM_FRAME_INTERVAL_MS - IDLE_FRAME_GATE_TOLERANCE_MS;
+        : COMPANION_CALM_FRAME_INTERVAL_MS * CALM_UNTHROTTLED_GATE_RATIO;
       if (sinceLastRenderMs >= 0 && sinceLastRenderMs < minGateMs) {
         idleThrottled = false;
         idleSinceMs = 0;
@@ -991,15 +1008,26 @@ export function createCompanion3dRuntime(
       }
     }
 
-    // P1: Retina 고해상도 지속 유휴 시 DPR을 1x로 낮춰 GPU 픽셀 필레이트를 75% 절감하고,
-    // 활성·저속 생동감·호버·드래그 복귀 시 즉시 원래 고선명 DPR로 복원한다.
-    if (!idleNow) {
+    // P1: Retina 고해상도 DPR 절전 정책:
+    // - 호버/드래그/활성 반응(isHighRateDprTier): 원래 고선명 baseDpr 유지
+    // - 저속 산책·교류·작업 포즈(hasCalmMotion): Retina(>=2x)에서 1.25x 상한으로 GPU 필레이트 절감
+    // - 순수 유휴(idleNow): 1.5초 후 1x로 다운스케일
+    if (highRateNow) {
+      nextWakeDeadlineMs = 0;
+      lastWakeIntervalMs = 0;
+    }
+    const isHighRateDprTier =
+      simulation.hasHighRateMotion()
+      || activeGesture !== null
+      || interactionLocked
+      || simulation.getHoveredActorKey() !== null
+      || lastHasActiveTransition;
+    if (isHighRateDprTier) {
       idleSinceMs = 0;
-      if (highRateNow) {
-        nextWakeDeadlineMs = 0;
-        lastWakeIntervalMs = 0;
-      }
       applyEffectiveDpr(baseDpr);
+    } else if (simulation.hasCalmMotion()) {
+      idleSinceMs = 0;
+      applyEffectiveDpr(baseDpr >= 2 ? Math.min(baseDpr, CALM_MAX_DPR) : baseDpr);
     } else if (baseDpr > 1 && idleSinceMs > 0 && sampleMs - idleSinceMs >= IDLE_DPR_DOWNSCALE_DELAY_MS) {
       applyEffectiveDpr(1);
     }
@@ -1125,6 +1153,28 @@ export function createCompanion3dRuntime(
     syncVisibilityState();
   };
 
+  let canvasResizeObserver: ResizeObserver | null = null;
+  if (typeof ResizeObserver !== "undefined" && typeof Element !== "undefined" && options.canvas instanceof Element) {
+    canvasResizeObserver = new ResizeObserver((entries) => {
+      if (disposed) return;
+      const entry = entries[entries.length - 1];
+      if (!entry) return;
+      const nextWidth = Math.round(entry.contentRect.width);
+      const nextHeight = Math.round(entry.contentRect.height);
+      if (nextWidth <= 0 || nextHeight <= 0) return;
+      if (nextWidth === simulation.workArea.width && nextHeight === simulation.workArea.height) return;
+      simulation.setWorkArea({
+        ...simulation.workArea,
+        width: nextWidth,
+        height: nextHeight,
+      });
+      rendererAdapter.resize(simulation.workArea.width, simulation.workArea.height, appliedDpr);
+      dirty = true;
+      ensureFrameScheduled();
+    });
+    canvasResizeObserver.observe(options.canvas);
+  }
+
   if (typeof document !== "undefined") {
     document.addEventListener("visibilitychange", onVisibilityChange);
   }
@@ -1160,6 +1210,7 @@ export function createCompanion3dRuntime(
         approvalCount: pose.spec.approvalCount ?? 0,
         hasObjectiveAttention: pose.spec.hasObjectiveAttention === true,
         hasErrorState: pose.spec.hasErrorState === true || pose.spec.state === "error",
+        hasTaskforceUnread: pose.spec.hasTaskforceUnread === true,
         hat: pose.spec.hat,
         dragging: pose.dragging,
         snappedEdge: pose.snappedEdge,
@@ -1419,6 +1470,7 @@ export function createCompanion3dRuntime(
             xRatio: dragResult.xRatio,
             yRatio: dragResult.yRatio,
             snappedEdge: dragResult.snappedEdge,
+            ...(dragResult.pinned ? { pinned: true } : {}),
           });
         }
         dirty = true;
@@ -1616,6 +1668,7 @@ export function createCompanion3dRuntime(
       if (disposed) return;
       if (!simulation.setBehaviorPreferences(prefs)) return;
       clearRoamTimer();
+      emitOverlayMarkers();
       dirty = true;
       ensureFrameScheduled();
     },
@@ -1697,6 +1750,10 @@ export function createCompanion3dRuntime(
       idleThrottled = false;
       setPassthrough(true);
       emitOverlayMarkers(true);
+      if (canvasResizeObserver !== null) {
+        canvasResizeObserver.disconnect();
+        canvasResizeObserver = null;
+      }
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", onVisibilityChange);
       }

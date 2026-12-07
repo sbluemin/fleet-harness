@@ -25,6 +25,7 @@ export {
   type CompanionChatOpenMode,
   type CompanionConnectionDescriptor,
   type CompanionConnectionKind,
+  type CompanionDisplayDescriptor,
   type CompanionHostTransport,
   type CompanionMotionMode,
   type CompanionOverlayHostCallbacks,
@@ -71,6 +72,8 @@ export {
 export {
   COMPANION_ACTIVE_FRAME_INTERVAL_MS,
   COMPANION_ACTIVE_TARGET_FPS,
+  COMPANION_CALM_FRAME_INTERVAL_MS,
+  COMPANION_CALM_TARGET_FPS,
   COMPANION_DRAG_THRESHOLD_PX,
   COMPANION_IDLE_FRAME_INTERVAL_MS,
   COMPANION_IDLE_TARGET_FPS,

@@ -60,7 +60,13 @@ export type CompanionMotionMode = "calm" | "lively" | "still";
 
 export type CompanionRoamRange = "edge-band" | "free" | "pinned";
 
-export type CompanionChatOpenMode = "chat" | "ask" | "approvals" | "objectives" | "queue";
+export type CompanionChatOpenMode = "chat" | "ask" | "approvals" | "objectives" | "queue" | "taskforce";
+
+export interface CompanionDisplayDescriptor {
+  readonly id: number;
+  readonly label: string;
+  readonly active: boolean;
+}
 
 export interface CompanionBehaviorPreferences {
   readonly motionMode: CompanionMotionMode;
@@ -69,6 +75,9 @@ export interface CompanionBehaviorPreferences {
   readonly cursorYieldEnabled: boolean;
   readonly bottomSafeMarginEnabled: boolean;
   readonly remoteIndicatorEnabled: boolean;
+  readonly hideOnFullScreen: boolean;
+  readonly stillOnBattery: boolean;
+  readonly taskforceNotifyEnabled: boolean;
 }
 
 export type CompanionBehaviorPreferencesPatch = Partial<CompanionBehaviorPreferences>;
@@ -80,6 +89,9 @@ export const DEFAULT_COMPANION_BEHAVIOR_PREFERENCES: CompanionBehaviorPreference
   cursorYieldEnabled: false,
   bottomSafeMarginEnabled: false,
   remoteIndicatorEnabled: true,
+  hideOnFullScreen: false,
+  stillOnBattery: false,
+  taskforceNotifyEnabled: false,
 };
 
 /** 작업 영역 대비 정규화(0..1)된 사령관 드래그/스냅 위치 영속 레코드. */
@@ -135,9 +147,11 @@ export interface CompanionStateSnapshot {
   readonly enabled: boolean;
   readonly overlayVisible: boolean;
   readonly snoozed?: boolean;
+  readonly paused?: boolean;
   readonly mainWindowVisible: boolean;
   readonly homeConnectionId: string | null;
   readonly connections?: readonly CompanionConnectionDescriptor[];
+  readonly displays?: readonly CompanionDisplayDescriptor[];
   readonly chatOpen: boolean;
   readonly selectedCommodoreId: string | null;
   readonly selectedConnectionId?: string | null;
@@ -183,9 +197,11 @@ export interface CompanionOverlayBootstrapData {
   readonly enabled: boolean;
   readonly overlayVisible: boolean;
   readonly snoozed?: boolean;
+  readonly paused?: boolean;
   readonly mainWindowVisible: boolean;
   readonly homeConnectionId: string | null;
   readonly connections?: readonly CompanionConnectionDescriptor[];
+  readonly displays?: readonly CompanionDisplayDescriptor[];
   readonly workArea: CompanionWorkArea;
   readonly chatOpen: boolean;
   readonly selectedCommodoreId: string | null;
@@ -419,7 +435,12 @@ export function isValidCompanionRoamRange(value: unknown): value is CompanionRoa
 }
 
 export function isValidCompanionChatOpenMode(value: unknown): value is CompanionChatOpenMode {
-  return value === "chat" || value === "ask" || value === "approvals" || value === "objectives" || value === "queue";
+  return value === "chat"
+    || value === "ask"
+    || value === "approvals"
+    || value === "objectives"
+    || value === "queue"
+    || value === "taskforce";
 }
 
 export function normalizeCompanionBehaviorPreferences(
@@ -434,13 +455,16 @@ export function normalizeCompanionBehaviorPreferences(
     cursorYieldEnabled: typeof raw.cursorYieldEnabled === "boolean" ? raw.cursorYieldEnabled : fallback.cursorYieldEnabled,
     bottomSafeMarginEnabled: typeof raw.bottomSafeMarginEnabled === "boolean" ? raw.bottomSafeMarginEnabled : fallback.bottomSafeMarginEnabled,
     remoteIndicatorEnabled: typeof raw.remoteIndicatorEnabled === "boolean" ? raw.remoteIndicatorEnabled : fallback.remoteIndicatorEnabled,
+    hideOnFullScreen: typeof raw.hideOnFullScreen === "boolean" ? raw.hideOnFullScreen : fallback.hideOnFullScreen,
+    stillOnBattery: typeof raw.stillOnBattery === "boolean" ? raw.stillOnBattery : fallback.stillOnBattery,
+    taskforceNotifyEnabled: typeof raw.taskforceNotifyEnabled === "boolean" ? raw.taskforceNotifyEnabled : fallback.taskforceNotifyEnabled,
   };
 }
 
 function validateSetPreferencesArgs(raw: unknown): CompanionBehaviorPreferencesPatch | null {
   if (!isPlainRecord(raw)) return null;
   const keys = Object.keys(raw);
-  if (keys.length === 0 || keys.length > 6) return null;
+  if (keys.length === 0 || keys.length > 9) return null;
   const patch: {
     motionMode?: CompanionMotionMode;
     roamRange?: CompanionRoamRange;
@@ -448,6 +472,9 @@ function validateSetPreferencesArgs(raw: unknown): CompanionBehaviorPreferencesP
     cursorYieldEnabled?: boolean;
     bottomSafeMarginEnabled?: boolean;
     remoteIndicatorEnabled?: boolean;
+    hideOnFullScreen?: boolean;
+    stillOnBattery?: boolean;
+    taskforceNotifyEnabled?: boolean;
   } = {};
   for (const key of keys) {
     if (key === "motionMode") {
@@ -468,11 +495,28 @@ function validateSetPreferencesArgs(raw: unknown): CompanionBehaviorPreferencesP
     } else if (key === "remoteIndicatorEnabled") {
       if (typeof raw.remoteIndicatorEnabled !== "boolean") return null;
       patch.remoteIndicatorEnabled = raw.remoteIndicatorEnabled;
+    } else if (key === "hideOnFullScreen") {
+      if (typeof raw.hideOnFullScreen !== "boolean") return null;
+      patch.hideOnFullScreen = raw.hideOnFullScreen;
+    } else if (key === "stillOnBattery") {
+      if (typeof raw.stillOnBattery !== "boolean") return null;
+      patch.stillOnBattery = raw.stillOnBattery;
+    } else if (key === "taskforceNotifyEnabled") {
+      if (typeof raw.taskforceNotifyEnabled !== "boolean") return null;
+      patch.taskforceNotifyEnabled = raw.taskforceNotifyEnabled;
     } else {
       return null;
     }
   }
   return patch;
+}
+
+function validateSelectDisplayArgs(raw: unknown): { readonly displayId: number } | null {
+  if (!isPlainRecord(raw)) return null;
+  const keys = Object.keys(raw);
+  if (keys.length !== 1 || keys[0] !== "displayId") return null;
+  if (typeof raw.displayId !== "number" || !Number.isSafeInteger(raw.displayId)) return null;
+  return { displayId: raw.displayId };
 }
 
 function validateSaveActorPositionArgs(raw: unknown): CompanionSaveActorPositionInput | null {
@@ -727,6 +771,17 @@ export const COMPANION_BRIDGE_ACTIONS = {
     allowedRoles: ["companion-overlay", "companion-chat"],
     validate: validateEmptyObject,
   }),
+  selectDisplay: defineCompanionAction<
+    "companion.selectDisplay",
+    { readonly displayId: number },
+    { readonly ok: true }
+  >({
+    name: "companion.selectDisplay",
+    budget: { capacity: 10, refillPerSecond: 2 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-overlay"],
+    validate: validateSelectDisplayArgs,
+  }),
 } as const;
 
 export const COMPANION_BRIDGE_EVENTS = {
@@ -742,7 +797,7 @@ export const COMPANION_BRIDGE_EVENTS = {
   } as BridgeEventSpec<
     "companion.displayChanged",
     "companionDisplayChanged",
-    { readonly workArea: CompanionWorkArea }
+    { readonly workArea: CompanionWorkArea; readonly displays?: readonly CompanionDisplayDescriptor[] }
   >,
   "companion.chatTargetChanged": {
     topic: "companion.chatTargetChanged",
@@ -828,6 +883,15 @@ export const COMPANION_BRIDGE_EVENTS = {
     "companionPreferencesChanged",
     { readonly preferences: CompanionBehaviorPreferences }
   >,
+  "companion.powerPaused": {
+    topic: "companion.powerPaused",
+    subscribeMethod: "companionPowerPaused",
+    audience: ["companion-overlay"],
+  } as BridgeEventSpec<
+    "companion.powerPaused",
+    "companionPowerPaused",
+    { readonly paused: boolean }
+  >,
 } as const;
 
 /** 오버레이 문서(`companion-overlay.html`)의 `window.fleetDesktop` 축소 표면. */
@@ -846,10 +910,11 @@ export interface CompanionOverlayPreloadApi {
     resetPositions(): Promise<{ readonly ok: true }>;
     setPreferences(args: CompanionBehaviorPreferencesPatch): Promise<CompanionStateSnapshot>;
     openAttentionQueue(): Promise<{ readonly ok: true }>;
+    selectDisplay(args: { readonly displayId: number }): Promise<{ readonly ok: true }>;
   };
   readonly on: {
     companionStateChanged(listener: (payload: CompanionStateSnapshot) => void): () => void;
-    companionDisplayChanged(listener: (payload: { readonly workArea: CompanionWorkArea }) => void): () => void;
+    companionDisplayChanged(listener: (payload: { readonly workArea: CompanionWorkArea; readonly displays?: readonly CompanionDisplayDescriptor[] }) => void): () => void;
     companionChatTargetChanged(listener: (payload: CompanionChatTarget) => void): () => void;
     companionThemeChanged(listener: (payload: { readonly theme: "dark" | "light" }) => void): () => void;
     companionLocaleChanged(listener: (payload: { readonly locale: string }) => void): () => void;
@@ -865,6 +930,7 @@ export interface CompanionOverlayPreloadApi {
     }) => void): () => void;
     companionLayoutCommand(listener: (payload: { readonly command: CompanionLayoutCommand }) => void): () => void;
     companionPreferencesChanged(listener: (payload: { readonly preferences: CompanionBehaviorPreferences }) => void): () => void;
+    companionPowerPaused(listener: (payload: { readonly paused: boolean }) => void): () => void;
   };
 }
 
