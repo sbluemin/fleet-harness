@@ -5,6 +5,44 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.332.0] - 2026-12-07
+
+### fleet-console
+
+#### Added
+- Fleet Browser agents can now upload files from the active Theater and Objective shared folders, hover elements by reference, submit filled inputs in one step, wait on network requests or network idle, filter network logs to errors only, and answer page prompt dialogs.
+- Live Fleet Browser preview cards in Commodore chat now display handoff countdowns, expiration status, and reasons, with a direct button on the status badge to open the waiting tab.
+- Filter villages with pending approvals directly from The World's tactical map, and search shared districts with live match counts.
+- Open the Fleet Trophy Hall directly from the HUD or quick-travel picker, search completed objectives, pull requests, sealed evidence, and follow-ups by keyword, and see clearer pull request status breakdowns and reasons.
+
+#### Changed
+- Prioritize recent and attention-needed targets in The World's `@mention` picker with `Tab` scope cycling, and refine village flowerbeds, winter tree canopy snow, brass plaque trophy monuments with warm night uplighting, and clearer sightlines around appearance and monument areas.
+- Speed up entering, navigating, and resizing The World by reducing initial scene rebuilds, idle overhead, and frame-to-frame occlusion work.
+
+#### Fixed
+- Agent pointer clicks now align accurately when Fleet Browser scales down an emulated viewport to fit a narrow pane, and maximizing a live browser preview card dismisses open header popovers.
+- Fix cold-entry spawn camera framing, WebGL blank flashes during window resize, Gazette and War Room bottom spacing, and Trophy Hall count and icon mismatches in The World.
+- Prevent gradual memory and CPU buildup during long Console sessions across The World, Neural Map, Objectives, and deleted Commodore or Taskforce drafts.
+
+### fleet-desktop
+
+#### Added
+- Page prompt dialogs in Fleet Browser now appear inside the browser chrome with a text field, and the cross-space handoff banner shows the handoff reason, expiration status, and a count badge to inspect all waiting spaces.
+- Follow and message Taskforce group rooms directly from Desktop Companion chat and its quick switcher, with live updates and optional overlay indicators.
+- Switch a commodore's model and reasoning effort or inspect, toggle, and run routines right from Desktop Companion chat.
+- Request plans, review or edit briefs and success criteria, and preview shared Markdown files inline inside the Desktop Companion objective drawer.
+- Automatically pause Desktop Companion animation while locked or asleep, hide the overlay over fullscreen apps, switch to calm mode on battery power, and enable Desktop Companion together with The World in one click.
+
+#### Changed
+- Narrow docked browser panes automatically collapse a pinned vertical tab rail without changing your saved preference, keep the address bar usable alongside viewport chips, and scale oversized emulated viewports proportionally with the agent cursor aligned.
+- Open the Desktop Companion Attention Queue immediately on first launch with errored commodores, held objectives, and server labels grouped together, and triage items faster using keyboard shortcuts.
+- Organize the Desktop Companion context menu into movement and display submenus with direct multi-monitor switching, while keeping roaming characters from overlapping and preserving their working poses and remote or WSL badges.
+
+#### Fixed
+- Show managed WSL consoles in Desktop Companion automatically when they start without restarting Fleet Desktop, and label their characters and attention items consistently as WSL.
+- Persist consultation replies sent from the objective drawer, deduplicate error banners, relax dialog always-on-top locking on Windows, and preserve pinned placement and smooth animation across resizes and calm mode.
+- Release background stream listeners, browser tab sessions, and detached browser window permissions cleanly when closing tabs, windows, or remote previews.
+
 ## [1.331.0] - 2026-12-06
 
 ### fleet-console
