@@ -214,7 +214,6 @@
   font-weight: var(--weight-bold);
   line-height: 1;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.42);
-  animation: companion-taskforce-breathe 2.6s ease-in-out infinite;
 }
 
 .companion-overlay-stage[data-companion-theme="light"] .companion-overlay-taskforce-badge {
@@ -222,17 +221,6 @@
   background: var(--aurora-deep);
   color: #ffffff;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
-}
-
-@keyframes companion-taskforce-breathe {
-  0%, 100% {
-    opacity: 0.78;
-    transform: scale(0.96);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.06);
-  }
 }
 
 .companion-overlay-error-badge {
@@ -423,6 +411,13 @@
   padding: 4px 6px 5px;
 }
 
+.companion-overlay-menu-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
 .companion-overlay-menu-label {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-size: var(--t-2xs);
@@ -430,8 +425,20 @@
   color: rgba(244, 244, 246, 0.64);
 }
 
+.companion-overlay-menu-hint {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  color: var(--warn);
+  white-space: nowrap;
+}
+
 .companion-overlay-stage[data-companion-theme="light"] .companion-overlay-menu-label {
   color: rgba(24, 24, 27, 0.6);
+}
+
+.companion-overlay-stage[data-companion-theme="light"] .companion-overlay-menu-hint {
+  color: var(--warn-ink);
 }
 
 .companion-overlay-menu-segmented {
@@ -575,4 +582,17 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .companion-overlay-taskforce-badge,
+  .companion-overlay-badge-btn,
+  .companion-overlay-marker {
+    animation: none;
+    transition: none;
+  }
+
+  .companion-overlay-badge-btn:hover {
+    transform: none;
+  }
 }

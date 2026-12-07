@@ -261,6 +261,7 @@ export type OwnScreenCompanionPort = Pick<
   | "resetPositions"
   | "setPreferences"
   | "openAttentionQueue"
+  | "markTaskforceSeen"
   | "selectDisplay"
   | "setPointerPassthrough"
   | "selectCommodore"
@@ -891,6 +892,11 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
 
     "companion.selectDisplay": ({ displayId }) => {
       if (deps.companion) return deps.companion.selectDisplay(displayId);
+      return { ok: true as const };
+    },
+
+    "companion.markTaskforceSeen": (input) => {
+      if (deps.companion) return deps.companion.markTaskforceSeen(input);
       return { ok: true as const };
     },
 

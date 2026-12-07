@@ -39,6 +39,7 @@ import {
   type CompanionAttentionKind,
   type CompanionBehaviorPreferences,
   type CompanionChatOpenMode,
+  type CompanionCommandReactionKind,
   type CompanionOverlayHostCallbacks,
   type CompanionOverlayMarker,
   type CompanionRendererInfoSnapshot,
@@ -80,7 +81,7 @@ const MAX_ACTOR_SCALE = 0.88 / COMPANION_SIZE_DIVISOR;
 export const COMPANION_DRAG_THRESHOLD_PX = 6;
 export const COMPANION_IDLE_TARGET_FPS = 12;
 export const COMPANION_IDLE_FRAME_INTERVAL_MS = Math.round(1000 / COMPANION_IDLE_TARGET_FPS);
-export const COMPANION_CALM_TARGET_FPS = 24;
+export const COMPANION_CALM_TARGET_FPS = 20;
 export const COMPANION_CALM_FRAME_INTERVAL_MS = Math.round(1000 / COMPANION_CALM_TARGET_FPS);
 export const COMPANION_ACTIVE_TARGET_FPS = 60;
 export const COMPANION_ACTIVE_FRAME_INTERVAL_MS = 1000 / COMPANION_ACTIVE_TARGET_FPS;
@@ -114,6 +115,11 @@ export interface CompanionActorProjection {
 
 export interface CompanionSceneRendererAdapter {
   resize(width: number, height: number, dpr: number): void;
+  prewarmAsync?(
+    poses: readonly CompanionActorPoseState[],
+    width: number,
+    height: number,
+  ): Promise<boolean>;
   render(
     poses: readonly CompanionActorPoseState[],
     context: {
@@ -141,6 +147,7 @@ export interface Companion3dRuntimeOptions {
   readonly initialRoamDelayMs?: number | undefined;
   readonly roamConfig?: CompanionRoamConfig | undefined;
   readonly behaviorPreferences?: CompanionBehaviorPreferences | undefined;
+  readonly batteryStillActive?: boolean | undefined;
   readonly callbacks?: CompanionOverlayHostCallbacks | undefined;
   readonly onDragStateChange?: ((dragging: boolean) => void) | undefined;
   readonly onOverlayMarkersChange?: ((markers: readonly CompanionOverlayMarker[]) => void) | undefined;
@@ -174,7 +181,13 @@ export interface Companion3dRuntimeHandle {
   setPaused(paused: boolean): void;
   setInteractionLocked(locked: boolean): void;
   setBehaviorPreferences(prefs: CompanionBehaviorPreferences): void;
+  setBatteryStillActive(active: boolean): void;
   setBadgeHovering(hovering: boolean): void;
+  triggerCommandReaction(
+    commodoreId: string,
+    kind: CompanionCommandReactionKind,
+    connectionId?: string | null,
+  ): boolean;
   selectActorByKey(actorKey: string, openMode?: CompanionChatOpenMode): CompanionActorSelection | null;
   setActorPinned(actorKey: string, pinned: boolean): boolean;
   setSelectedCommodore(commodoreId: string | null, connectionId?: string | null): void;
@@ -292,6 +305,49 @@ function createThreeCompanionRendererAdapter(
 
   let viewportW = Math.max(120, Math.round(initialArea.width));
   let viewportH = Math.max(120, Math.round(initialArea.height));
+  let adapterDisposed = false;
+  let compileAsyncStarted = false;
+  let compileAsyncDone = false;
+
+  const syncRigs = (poses: readonly CompanionActorPoseState[], actorScale: number): void => {
+    const activeIds = new Set<string>();
+
+    for (let i = 0; i < poses.length; i += 1) {
+      const pose = poses[i]!;
+      const id = pose.actorKey;
+      activeIds.add(id);
+      const sig = buildRigSignature(pose.spec, actorScale);
+      const existing = rigs.get(id);
+      if (!existing || existing.signature !== sig) {
+        if (existing) {
+          scene.remove(existing.rig.group);
+          existing.rig.dispose();
+        }
+        const rig = createMongleActorRig({
+          baseId: pose.spec.baseId,
+          shape: pose.spec.shape,
+          tone: pose.spec.tone,
+          quaker: pose.spec.quaker,
+          role: pose.spec.role,
+          scale: actorScale,
+        });
+        rig.setHat(pose.spec.hat);
+        scene.add(rig.group);
+        rigs.set(id, { signature: sig, rig, hat: pose.spec.hat });
+      } else if (existing.hat !== pose.spec.hat) {
+        existing.rig.setHat(pose.spec.hat);
+        existing.hat = pose.spec.hat;
+      }
+    }
+
+    for (const [id, entry] of [...rigs.entries()]) {
+      if (!activeIds.has(id)) {
+        scene.remove(entry.rig.group);
+        entry.rig.dispose();
+        rigs.delete(id);
+      }
+    }
+  };
 
   const applySize = (width: number, height: number, dpr: number): void => {
     viewportW = Math.max(120, Math.round(width));
@@ -330,6 +386,50 @@ function createThreeCompanionRendererAdapter(
       applySize(width, height, dpr);
     },
 
+    prewarmAsync(poses, width, height) {
+      if (adapterDisposed) return Promise.resolve(false);
+      if (compileAsyncStarted) return Promise.resolve(compileAsyncDone);
+      compileAsyncStarted = true;
+      const safeW = Math.max(120, Math.round(width));
+      const safeH = Math.max(120, Math.round(height));
+      if (safeW !== viewportW || safeH !== viewportH) {
+        applySize(safeW, safeH, renderer.getPixelRatio());
+      }
+      if (poses.length > 0) {
+        syncRigs(poses, resolveCompanionActorScale(safeW, safeH));
+      }
+      camera.updateMatrixWorld();
+      const compileFn = (renderer as { compileAsync?: (s: Scene, c: PerspectiveCamera) => Promise<unknown> }).compileAsync;
+      if (typeof compileFn !== "function") {
+        compileAsyncDone = true;
+        return Promise.resolve(true);
+      }
+      const prevTarget = renderer.getRenderTarget();
+      renderer.setRenderTarget(null);
+      let task: Promise<unknown>;
+      try {
+        task = Promise.resolve(compileFn.call(renderer, scene, camera));
+      } catch {
+        renderer.setRenderTarget(prevTarget);
+        compileAsyncDone = true;
+        return Promise.resolve(false);
+      }
+      renderer.setRenderTarget(prevTarget);
+      return task
+        .then(() => {
+          if (!adapterDisposed) {
+            compileAsyncDone = true;
+          }
+          return !adapterDisposed;
+        })
+        .catch(() => {
+          if (!adapterDisposed) {
+            compileAsyncDone = true;
+          }
+          return false;
+        });
+    },
+
     render(poses, context) {
       const width = Math.max(120, Math.round(context.width));
       const height = Math.max(120, Math.round(context.height));
@@ -338,43 +438,7 @@ function createThreeCompanionRendererAdapter(
       }
 
       const actorScale = resolveCompanionActorScale(width, height);
-      const activeIds = new Set<string>();
-
-      for (let i = 0; i < poses.length; i += 1) {
-        const pose = poses[i]!;
-        const id = pose.actorKey;
-        activeIds.add(id);
-        const sig = buildRigSignature(pose.spec, actorScale);
-        const existing = rigs.get(id);
-        if (!existing || existing.signature !== sig) {
-          if (existing) {
-            scene.remove(existing.rig.group);
-            existing.rig.dispose();
-          }
-          const rig = createMongleActorRig({
-            baseId: pose.spec.baseId,
-            shape: pose.spec.shape,
-            tone: pose.spec.tone,
-            quaker: pose.spec.quaker,
-            role: pose.spec.role,
-            scale: actorScale,
-          });
-          rig.setHat(pose.spec.hat);
-          scene.add(rig.group);
-          rigs.set(id, { signature: sig, rig, hat: pose.spec.hat });
-        } else if (existing.hat !== pose.spec.hat) {
-          existing.rig.setHat(pose.spec.hat);
-          existing.hat = pose.spec.hat;
-        }
-      }
-
-      for (const [id, entry] of [...rigs.entries()]) {
-        if (!activeIds.has(id)) {
-          scene.remove(entry.rig.group);
-          entry.rig.dispose();
-          rigs.delete(id);
-        }
-      }
+      syncRigs(poses, actorScale);
 
       camera.updateMatrixWorld();
       viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
@@ -490,6 +554,7 @@ function createThreeCompanionRendererAdapter(
     },
 
     dispose() {
+      adapterDisposed = true;
       for (const entry of rigs.values()) {
         scene.remove(entry.rig.group);
         entry.rig.dispose();
@@ -542,6 +607,10 @@ export function createCompanion3dRuntime(
   let contextLost = false;
   let disposed = false;
   let fuzz = sanitizeAvatarFuzz(options.fuzz) ?? DEFAULT_AVATAR_FUZZ;
+  let batteryStillActive = options.batteryStillActive === true;
+  let compileAsyncStarted = false;
+  let compileAsyncDone = false;
+  let compilePrewarmTimer: ReturnType<typeof setTimeout> | null = null;
 
   let rafId = 0;
   let idleWakeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -602,6 +671,46 @@ export function createCompanion3dRuntime(
       cancelTimer(roamTimer);
       roamTimer = null;
     }
+  };
+
+  const clearCompilePrewarmTimer = (): void => {
+    if (compilePrewarmTimer !== null) {
+      cancelTimer(compilePrewarmTimer);
+      compilePrewarmTimer = null;
+    }
+  };
+
+  const triggerCompileAsyncPrewarm = (): void => {
+    if (compileAsyncStarted || disposed || contextLost) return;
+    if (typeof rendererAdapter.prewarmAsync !== "function") return;
+    const poses = simulation.getActorPoses();
+    if (poses.length === 0) return;
+    compileAsyncStarted = true;
+    clearCompilePrewarmTimer();
+    let settled = false;
+    const finishPrewarm = (done: boolean): void => {
+      if (settled) return;
+      settled = true;
+      clearCompilePrewarmTimer();
+      if (disposed || contextLost) return;
+      if (done) {
+        compileAsyncDone = true;
+      }
+      dirty = true;
+      ensureFrameScheduled();
+    };
+    compilePrewarmTimer = scheduleTimer(() => finishPrewarm(false), 900);
+    void rendererAdapter
+      .prewarmAsync(poses, simulation.workArea.width, simulation.workArea.height)
+      .then(() => {
+        if (!disposed && !contextLost) {
+          compileAsyncDone = true;
+        }
+        finishPrewarm(true);
+      })
+      .catch(() => {
+        finishPrewarm(false);
+      });
   };
 
   const stopRaf = (): void => {
@@ -845,13 +954,15 @@ export function createCompanion3dRuntime(
     emitOverlayMarkers();
   };
 
-  const needsHighRateRender = (): boolean =>
-    dirty
-    || simulation.hasHighRateMotion()
+  const hasActiveHighRateReason = (): boolean =>
+    simulation.hasHighRateMotion()
     || activeGesture !== null
     || interactionLocked
     || simulation.getHoveredActorKey() !== null
     || lastHasActiveTransition;
+
+  const needsHighRateRender = (): boolean =>
+    dirty || hasActiveHighRateReason();
 
   const canThrottleIdle = (): boolean =>
     !needsHighRateRender() && !simulation.hasCalmMotion();
@@ -888,21 +999,29 @@ export function createCompanion3dRuntime(
     const wallNowMs = now();
     const currentMs = Number.isFinite(wallNowMs) ? Math.max(frameOriginMs, wallNowMs) : frameOriginMs;
     // P1: Chromium의 rAF BeginMainFrame 타임스탬프가 performance.now()보다 최대 1 vsync(~16.7ms) 뒤처질 수 있다.
-    // deadline을 wall-clock(currentMs) 기준으로 전진시키고 렌더 직후 최소 간격 하한을 보장해야
-    // delayMs=1ms 이중 각성 진동 없이 12Hz·24Hz 모두 early_raf_wake_delta=0을 유지한다.
+    // deadline을 wall-clock(currentMs) 기준으로 전진시키고, afterRender=false 재스케줄 시에도
+    // lastRenderAt + intervalMs 기준으로 데드라인을 전진시켜 12Hz·20Hz 모두 early_raf=0을 유지한다.
+    const renderBaseMs = lastRenderAt > 0
+      ? Math.max(lastRenderAt, lastRenderWallAt)
+      : currentMs;
     const minAdvanceTarget = afterRender
       ? currentMs + Math.max(
         intervalMs * THROTTLED_WAKE_ADVANCE_RATIO,
         intervalMs * THROTTLED_WAKE_MIN_RATIO + IDLE_FRAME_GATE_TOLERANCE_MS,
       )
-      : currentMs + IDLE_FRAME_GATE_TOLERANCE_MS;
+      : Math.max(
+        renderBaseMs + intervalMs,
+        currentMs + IDLE_FRAME_GATE_TOLERANCE_MS,
+      );
     if (
       nextWakeDeadlineMs <= 0
       || lastWakeIntervalMs !== intervalMs
       || currentMs - nextWakeDeadlineMs > intervalMs * 2
       || nextWakeDeadlineMs - currentMs > intervalMs * 1.5
     ) {
-      nextWakeDeadlineMs = currentMs + intervalMs;
+      nextWakeDeadlineMs = afterRender ? currentMs + intervalMs : minAdvanceTarget;
+    } else if (!afterRender && nextWakeDeadlineMs < minAdvanceTarget) {
+      nextWakeDeadlineMs = minAdvanceTarget;
     } else {
       while (nextWakeDeadlineMs < minAdvanceTarget) {
         nextWakeDeadlineMs += intervalMs;
@@ -957,8 +1076,9 @@ export function createCompanion3dRuntime(
       return;
     }
 
-    // 3단 렌더 티어 게이트: 순수 유휴(12Hz) / 저속 산책·교류·작업 포즈(24Hz) / 활성 반응(60Hz 상한).
-    const highRateNow = needsHighRateRender();
+    // 3단 렌더 티어 게이트: 순수 유휴(12Hz) / 저속 산책·교류·작업 포즈·지휘 리액션(20Hz) / 활성 반응(60Hz 상한).
+    const activeHighRateNow = hasActiveHighRateReason();
+    const highRateNow = dirty || activeHighRateNow;
     const calmNow = !highRateNow && simulation.hasCalmMotion();
     const idleNow = !highRateNow && !calmNow;
 
@@ -996,7 +1116,8 @@ export function createCompanion3dRuntime(
     }
 
     // 120~158Hz 고주사율 모니터에서도 활성 렌더가 60fps를 초과하지 않도록 상한 게이트를 둔다.
-    if (highRateNow && framesRendered > 0 && lastRenderAt > 0) {
+    // dirty 단독 갱신(모드 전환·스펙 동기화)은 60fps 승격 없이 즉시 1프레임만 그리고 해당 티어로 복귀한다.
+    if (activeHighRateNow && framesRendered > 0 && lastRenderAt > 0) {
       const sinceLastRenderMs = sampleMs - lastRenderAt;
       if (sinceLastRenderMs >= 0 && sinceLastRenderMs < COMPANION_ACTIVE_FRAME_INTERVAL_MS - ACTIVE_FRAME_GATE_TOLERANCE_MS) {
         idleThrottled = false;
@@ -1012,7 +1133,7 @@ export function createCompanion3dRuntime(
     // - 호버/드래그/활성 반응(isHighRateDprTier): 원래 고선명 baseDpr 유지
     // - 저속 산책·교류·작업 포즈(hasCalmMotion): Retina(>=2x)에서 1.25x 상한으로 GPU 필레이트 절감
     // - 순수 유휴(idleNow): 1.5초 후 1x로 다운스케일
-    if (highRateNow) {
+    if (activeHighRateNow) {
       nextWakeDeadlineMs = 0;
       lastWakeIntervalMs = 0;
     }
@@ -1133,6 +1254,9 @@ export function createCompanion3dRuntime(
       emitOverlayMarkers(true);
       return;
     }
+    if (!compileAsyncStarted && simulation.getActorCount() > 0) {
+      triggerCompileAsyncPrewarm();
+    }
     dirty = true;
     ensureFrameScheduled();
   };
@@ -1173,6 +1297,23 @@ export function createCompanion3dRuntime(
       ensureFrameScheduled();
     });
     canvasResizeObserver.observe(options.canvas);
+  }
+
+  let reducedMotionQuery: MediaQueryList | null = null;
+  const onReducedMotionChange = (event: MediaQueryListEvent): void => {
+    if (disposed) return;
+    simulation.setReducedMotion(event.matches);
+  };
+  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+    try {
+      reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+      simulation.setReducedMotion(reducedMotionQuery.matches);
+      if (typeof reducedMotionQuery.addEventListener === "function") {
+        reducedMotionQuery.addEventListener("change", onReducedMotionChange);
+      }
+    } catch {
+      reducedMotionQuery = null;
+    }
   }
 
   if (typeof document !== "undefined") {
@@ -1218,6 +1359,7 @@ export function createCompanion3dRuntime(
         hoverFrozen: meta.hoverFrozen,
         interactingWithActorKey: meta.interactingWithActorKey,
         behaviorKind: pose.behaviorKind,
+        reactionKind: meta.reactionKind,
         actorSizePx: safeBounds.actorSizePx,
         rigScale,
       };
@@ -1257,6 +1399,8 @@ export function createCompanion3dRuntime(
       lastRenderAt,
       pairInteractionCount: simulation.getPairInteractionCount(),
       behaviorPreferences: simulation.getBehaviorPreferences(),
+      batteryStillActive,
+      compileAsyncDone,
       renderer: { ...lastRendererInfo },
       actors,
     };
@@ -1283,6 +1427,8 @@ export function createCompanion3dRuntime(
         hasStartedFirstRoam = false;
         clearRoamTimer();
         setPassthrough(true);
+      } else if (!compileAsyncStarted && isEffectivelyVisible()) {
+        triggerCompileAsyncPrewarm();
       }
       dirty = true;
       ensureFrameScheduled();
@@ -1673,6 +1819,21 @@ export function createCompanion3dRuntime(
       ensureFrameScheduled();
     },
 
+    setBatteryStillActive(active: boolean) {
+      if (disposed) return;
+      batteryStillActive = Boolean(active);
+    },
+
+    triggerCommandReaction(commodoreId, kind, connectionId) {
+      if (disposed || !isEffectivelyVisible()) return false;
+      const started = simulation.triggerCommandReaction(commodoreId, kind, connectionId);
+      if (started) {
+        dirty = true;
+        ensureFrameScheduled();
+      }
+      return started;
+    },
+
     setBadgeHovering(hovering: boolean) {
       if (disposed || badgeHovering === hovering) return;
       badgeHovering = hovering;
@@ -1747,9 +1908,14 @@ export function createCompanion3dRuntime(
       activeGesture = null;
       stopRaf();
       clearRoamTimer();
+      clearCompilePrewarmTimer();
       idleThrottled = false;
       setPassthrough(true);
       emitOverlayMarkers(true);
+      if (reducedMotionQuery !== null && typeof reducedMotionQuery.removeEventListener === "function") {
+        reducedMotionQuery.removeEventListener("change", onReducedMotionChange);
+        reducedMotionQuery = null;
+      }
       if (canvasResizeObserver !== null) {
         canvasResizeObserver.disconnect();
         canvasResizeObserver = null;

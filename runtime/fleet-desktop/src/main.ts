@@ -51,6 +51,7 @@ import { resolveRuntimePaths } from "./runtime/runtime-paths.js";
 import { HOME_CONNECTION_KEY, SidecarSupervisor, type SidecarRuntime } from "./sidecar-supervisor.js";
 import { createManagedConnections, type ManagedLookupEntry, type ManagedLookupResult } from "./managed-connections.js";
 import { configureTray, createDesktopTray, shouldConfigureTray } from "./tray.js";
+import { createWindowsFullScreenDetector } from "./windows-fullscreen.js";
 import { createConsoleRelaunchController, createDisabledNativeUpdateActions, createNoopConsoleRelaunchController, type NativeUpdateActions } from "./update-controller.js";
 import { createShellUpdater, type ShellUpdater } from "./shell-update.js";
 import { createTitleBarOverlayRefresher, type TitleBarOverlayRefresher, type DesktopTitleBarOverlay } from "./title-bar-overlay-refresh.js";
@@ -1641,12 +1642,18 @@ async function boot(): Promise<void> {
       readonly commodoreId?: string;
       readonly objectiveId?: string;
     } | null = null;
-    // P1(고칠 것 6): 호버 진입 시 메인 스레드를 멈추던 동기 execFileSync("lsappinfo") 2회를
-    // 비동기 execFile + 짧은 캐시(1.5s) + 인플라이트 중복 방지로 전환한다.
+    // P1: 호버 진입 시 메인 스레드를 멈추지 않으면서 클릭 시 app.focus({ steal: true }) 전에
+    // 직전 전면 외부 앱 PID·번들 정보를 확정한다. 캐시가 신선하면 동기 반환하고,
+    // 만료/미스 시에만 짧은 타임아웃 가드된 비동기 조회를 완료한다.
     let cachedDarwinFrontmostPid: number | null = null;
     let cachedDarwinFrontmostAtMs = 0;
     let darwinFrontmostInFlight: Promise<number | null> | null = null;
-    const DARWIN_FRONTMOST_CACHE_TTL_MS = 1_500;
+    const darwinAppMetaByPid = new Map<number, { readonly bundlePath?: string; readonly bundleId?: string }>();
+    const DARWIN_FRONTMOST_CACHE_TTL_MS = 10_000;
+    const DARWIN_IGNORED_FRONTMOST_BUNDLES = new Set<string>([
+      "com.apple.loginwindow",
+      "com.apple.SecurityAgent",
+    ]);
     const execFileTextAsync = (file: string, args: readonly string[], timeoutMs: number): Promise<string | null> =>
       new Promise((resolve) => {
         execFile(
@@ -1662,24 +1669,43 @@ async function boot(): Promise<void> {
           },
         );
       });
-    const captureDarwinFrontmostAppPid = (): Promise<number | null> => {
-      if (process.platform !== "darwin") return Promise.resolve(null);
+    const captureDarwinFrontmostAppPid = (): number | null | Promise<number | null> => {
+      if (process.platform !== "darwin") return null;
       const nowMs = Date.now();
       if (cachedDarwinFrontmostPid !== null && nowMs - cachedDarwinFrontmostAtMs < DARWIN_FRONTMOST_CACHE_TTL_MS) {
-        return Promise.resolve(cachedDarwinFrontmostPid);
+        return cachedDarwinFrontmostPid;
       }
       if (darwinFrontmostInFlight) return darwinFrontmostInFlight;
       darwinFrontmostInFlight = (async (): Promise<number | null> => {
         try {
-          const asnRaw = await execFileTextAsync("lsappinfo", ["front"], 250);
+          const asnRaw = await execFileTextAsync("lsappinfo", ["front"], 200);
           const asn = asnRaw?.trim() ?? "";
           if (!asn) return null;
-          const info = await execFileTextAsync("lsappinfo", ["info", "-only", "pid", "-app", asn], 250);
+          const info = await execFileTextAsync(
+            "lsappinfo",
+            ["info", "-only", "pid", "-only", "bundleID", "-only", "bundlepath", "-app", asn],
+            200,
+          );
           if (!info) return null;
           const match = /\bpid\s*=\s*(\d+)/u.exec(info);
           if (!match) return null;
           const pid = Number(match[1]);
           if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return null;
+          const bundleIdMatch = /bundleID\s*=\s*"([^"]+)"/u.exec(info);
+          const bundleId = bundleIdMatch?.[1]?.trim();
+          if (bundleId && DARWIN_IGNORED_FRONTMOST_BUNDLES.has(bundleId)) return null;
+          const bundlePathMatch = /bundle path\s*=\s*"([^"]+)"/u.exec(info);
+          const bundlePath = bundlePathMatch?.[1]?.trim();
+          if (bundleId || bundlePath) {
+            if (darwinAppMetaByPid.size >= 16) {
+              const oldest = darwinAppMetaByPid.keys().next().value;
+              if (oldest !== undefined) darwinAppMetaByPid.delete(oldest);
+            }
+            darwinAppMetaByPid.set(pid, {
+              ...(bundlePath ? { bundlePath } : {}),
+              ...(bundleId ? { bundleId } : {}),
+            });
+          }
           cachedDarwinFrontmostPid = pid;
           cachedDarwinFrontmostAtMs = Date.now();
           return pid;
@@ -1691,24 +1717,61 @@ async function boot(): Promise<void> {
       })();
       return darwinFrontmostInFlight;
     };
+    const isProcessAlive = (pid: number): boolean => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch (error) {
+        return (error as NodeJS.ErrnoException | null)?.code === "EPERM";
+      }
+    };
     const restoreDarwinFrontmostAppPid = (pid: number): void => {
       if (process.platform !== "darwin" || !Number.isInteger(pid) || pid <= 0 || pid === process.pid) return;
+      cachedDarwinFrontmostPid = null;
+      cachedDarwinFrontmostAtMs = 0;
+      const cachedMeta = darwinAppMetaByPid.get(pid);
       const script = [
         "function run(argv) {",
         '  ObjC.import("AppKit");',
         "  const targetPid = Number(argv[0]);",
-        "  if (!Number.isInteger(targetPid) || targetPid <= 0) return;",
-        "  const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(targetPid);",
-        "  if (app && !app.isNil()) app.activateWithOptions(2);",
+        '  if (!Number.isInteger(targetPid) || targetPid <= 0) return "gone";',
+        "  const target = $.NSRunningApplication.runningApplicationWithProcessIdentifier(targetPid);",
+        '  if (!target || target.isNil() || target.terminated) return "gone";',
+        "  target.activateWithOptions(2);",
+        "  $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.035));",
+        '  if (target.active) return "activated";',
+        "  const url = target.bundleURL;",
+        '  if (url && !url.isNil()) return "bundle:" + ObjC.unwrap(url.path);',
+        '  return "fallback";',
         "}",
       ].join("\n");
       execFile(
         "osascript",
         ["-l", "JavaScript", "-e", script, "--", String(pid)],
-        { timeout: 1_500, windowsHide: true },
-        () => undefined,
+        { encoding: "utf8", timeout: 1_500, windowsHide: true },
+        (_err, stdout) => {
+          const out = typeof stdout === "string" ? stdout.trim() : "";
+          if (out === "activated" || out === "gone") return;
+          // macOS 14+/27 협력 활성화 정책으로 백그라운드 osascript의 activateWithOptions(2)가 무시될 때
+          // 프로세스가 살아 있는 경우에 한해 LaunchServices(`/usr/bin/open`) 경로로 포커스를 복원한다.
+          // app.hide()를 쓰지 않으므로 투명 오버레이 패널 창은 숨겨지지 않는다.
+          if (!isProcessAlive(pid)) return;
+          const jxaBundlePath = out.startsWith("bundle:") ? out.slice("bundle:".length).trim() : "";
+          const bundlePath = jxaBundlePath || cachedMeta?.bundlePath || "";
+          if (bundlePath) {
+            execFile("/usr/bin/open", [bundlePath], { timeout: 1_500, windowsHide: true }, () => undefined);
+            return;
+          }
+          if (cachedMeta?.bundleId) {
+            execFile("/usr/bin/open", ["-b", cachedMeta.bundleId], { timeout: 1_500, windowsHide: true }, () => undefined);
+          }
+        },
       );
     };
+    const windowsFullScreenDetector = createWindowsFullScreenDetector({
+      platform: process.platform,
+      selfPid: process.pid,
+    });
     const resolveColdSummonFallback = async (): Promise<{
       readonly commodoreId: string;
       readonly connectionId?: string;
@@ -1807,6 +1870,8 @@ async function boot(): Promise<void> {
       },
       captureFrontmostApp: captureDarwinFrontmostAppPid,
       restoreFrontmostApp: restoreDarwinFrontmostAppPid,
+      detectWindowsFullScreenApp: () => windowsFullScreenDetector.check(),
+      stopWindowsFullScreenDetector: () => windowsFullScreenDetector.stop(),
       resolveColdSummonFallback,
       globalShortcut: {
         register: (accelerator, callback) => globalShortcut.register(accelerator, callback),
@@ -2507,6 +2572,7 @@ async function boot(): Promise<void> {
           hideOnFullScreen: false,
           stillOnBattery: false,
           taskforceNotifyEnabled: false,
+          commandReactionsEnabled: true,
         },
       setPreferences: (patch: Parameters<CompanionController["setPreferences"]>[0]) => {
         companionControllerRef?.setPreferences(patch);

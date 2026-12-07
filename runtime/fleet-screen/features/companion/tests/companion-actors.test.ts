@@ -95,6 +95,7 @@ import {
   COMPANION_CALM_FRAME_INTERVAL_MS,
   COMPANION_CALM_TARGET_FPS,
 } from "../client/companion-3d-runtime.js";
+import { computeSubmenuPosition } from "../client/companion-overlay-stage.js";
 
 function makeActorSpec(overrides: Partial<CompanionActorSpec> = {}): CompanionActorSpec {
   const commodoreId = overrides.commodoreId ?? "cmd-alpha";
@@ -119,6 +120,7 @@ function makeActorSpec(overrides: Partial<CompanionActorSpec> = {}): CompanionAc
     ...(overrides.hasErrorState !== undefined ? { hasErrorState: overrides.hasErrorState } : {}),
     ...(overrides.connectionKind !== undefined ? { connectionKind: overrides.connectionKind } : {}),
     ...(overrides.connectionLabel !== undefined ? { connectionLabel: overrides.connectionLabel } : {}),
+    ...(overrides.lastCommandReaction !== undefined ? { lastCommandReaction: overrides.lastCommandReaction } : {}),
   };
 }
 
@@ -2275,7 +2277,7 @@ describe("desktop companion 3D actors", () => {
     runtime.dispose();
   });
 
-  it("re-arms idle DPR downscale after dynamic setWorkArea, keeps early_raf_wake_delta at 0, and runs 24Hz calm-motion (P1, V2)", () => {
+  it("re-arms idle DPR downscale after dynamic setWorkArea, keeps early_raf_wake_delta at 0, and runs 20Hz calm-motion (P1, V2)", () => {
     const clock = createFakeClock();
     const { adapter } = createMockRendererAdapter();
 
@@ -2510,6 +2512,7 @@ describe("desktop companion 3D actors", () => {
           hideOnFullScreen: false,
           stillOnBattery: false,
           taskforceNotifyEnabled: false,
+          commandReactionsEnabled: true,
         },
         random: rng,
       },
@@ -2541,7 +2544,7 @@ describe("desktop companion 3D actors", () => {
         }
         for (let j = i + 1; j < poses.length; j += 1) {
           const b = poses[j]!;
-          expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(actorSizePx - 0.5);
+          expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(actorSizePx);
         }
       }
     }
@@ -2605,5 +2608,151 @@ describe("desktop companion 3D actors", () => {
     expect(clock.pendingRafCount()).toBe(0);
 
     runtime.dispose();
+  });
+
+  it("enforces Phase 6 contracts: 20Hz calm pacing, submenu local flip, V1 silent command reactions, V2 ultrawide rendezvous & compileAsync (P1, P2, P3, V1, V2)", async () => {
+    // 1. P1: 20Hz (50ms) calm tier alignment
+    expect(COMPANION_CALM_TARGET_FPS).toBe(20);
+    expect(COMPANION_CALM_FRAME_INTERVAL_MS).toBe(50);
+
+    // 2. P2: Submenu single stage-local coordinate flip (no main menu overlap on left or right edge)
+    const rightSideSub = computeSubmenuPosition({
+      menuLeft: 120,
+      menuTop: 100,
+      menuWidth: 244,
+      triggerTop: 180,
+      submenuWidth: 248,
+      submenuHeight: 250,
+      stageWidth: 1440,
+      stageHeight: 900,
+    });
+    expect(rightSideSub.leftPx).toBe(120 + 244 + 4);
+
+    const flippedLeftSub = computeSubmenuPosition({
+      menuLeft: 1180,
+      menuTop: 100,
+      menuWidth: 244,
+      triggerTop: 180,
+      submenuWidth: 248,
+      submenuHeight: 250,
+      stageWidth: 1440,
+      stageHeight: 900,
+    });
+    expect(flippedLeftSub.leftPx).toBe(1180 - 248 - 4);
+    expect(flippedLeftSub.leftPx + 248).toBeLessThanOrEqual(1180);
+
+    // 3. V1 + V2 compileAsync + P2 batteryStillActive on runtime perf stats
+    const clock = createFakeClock();
+    const { adapter } = createMockRendererAdapter();
+    let resolvePrewarm!: (ok: boolean) => void;
+    const adapterWithPrewarm: CompanionSceneRendererAdapter = {
+      ...adapter,
+      prewarmAsync: () => new Promise<boolean>((resolve) => { resolvePrewarm = resolve; }),
+    };
+
+    const runtime = createCompanion3dRuntime({
+      canvas: makeFakeCanvas(),
+      workArea: { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 },
+      visible: true,
+      batteryStillActive: true,
+      initialRoamDelayMs: 60_000,
+      roamConfig: { restMinMs: 60_000, restMaxMs: 60_000, reducedMotion: false },
+      createRendererAdapter: () => adapterWithPrewarm,
+      requestAnimationFrameImpl: clock.requestAnimationFrameImpl,
+      cancelAnimationFrameImpl: clock.cancelAnimationFrameImpl,
+      setTimeoutImpl: clock.setTimeoutImpl,
+      clearTimeoutImpl: clock.clearTimeoutImpl,
+      nowImpl: clock.nowImpl,
+      exposeWindowPerf: false,
+    });
+
+    const baseSpec = makeActorSpec({ commodoreId: "cmd-v1", name: "유리" });
+    runtime.syncActors([baseSpec]);
+    clock.flushRaf(16);
+    expect(runtime.getPerfStats().batteryStillActive).toBe(true);
+    expect(runtime.getPerfStats().compileAsyncDone).toBe(false);
+
+    resolvePrewarm(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(runtime.getPerfStats().compileAsyncDone).toBe(true);
+
+    // V1: lastCommandReaction plays 1-shot cheer (1.6s) in 20Hz calm-motion (no 60fps spike)
+    runtime.syncActors([
+      {
+        ...baseSpec,
+        lastCommandReaction: { kind: "cheer", seq: 1, at: Date.now() },
+      },
+    ]);
+    clock.flushRaf(16);
+    const reactionStats = runtime.getPerfStats();
+    expect(reactionStats.renderState).toBe("calm-motion");
+    expect(reactionStats.targetFps).toBe(COMPANION_CALM_TARGET_FPS);
+    expect(reactionStats.actors[0]?.reactionKind).toBe("cheer");
+
+    // Advances past 1.6s cheer duration and clears reactionKind
+    for (let i = 0; i < 36; i += 1) {
+      clock.advanceTimers(COMPANION_CALM_FRAME_INTERVAL_MS);
+      clock.flushRaf(0);
+    }
+    expect(runtime.getPerfStats().actors[0]?.reactionKind).toBeNull();
+
+    // Disabled when commandReactionsEnabled === false
+    runtime.setBehaviorPreferences({
+      ...runtime.getPerfStats().behaviorPreferences!,
+      commandReactionsEnabled: false,
+    });
+    runtime.syncActors([
+      {
+        ...baseSpec,
+        lastCommandReaction: { kind: "clap", seq: 2, at: Date.now() },
+      },
+    ]);
+    clock.flushRaf(16);
+    expect(runtime.getPerfStats().actors[0]?.reactionKind).toBeNull();
+
+    // Disabled when motionMode === "still"
+    runtime.setBehaviorPreferences({
+      ...runtime.getPerfStats().behaviorPreferences!,
+      commandReactionsEnabled: true,
+      motionMode: "still",
+    });
+    runtime.syncActors([
+      {
+        ...baseSpec,
+        lastCommandReaction: { kind: "wave", seq: 3, at: Date.now() },
+      },
+    ]);
+    clock.flushRaf(16);
+    expect(runtime.getPerfStats().actors[0]?.reactionKind).toBeNull();
+    runtime.dispose();
+
+    // 4. V2: Ultrawide (>=2400px) 2~5 actor rendezvous bias after >=20s without pair interaction
+    let seed = 77;
+    const rng = (): number => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+    const wideSim = createCompanionRoamSimulation(
+      { x: 0, y: 0, width: 3200, height: 900, scaleFactor: 1 },
+      {
+        behaviorPreferences: {
+          ...DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
+          motionMode: "calm",
+          roamRange: "edge-band",
+          interactionsEnabled: true,
+        },
+        random: rng,
+      },
+    );
+    wideSim.syncActors([
+      makeActorSpec({ commodoreId: "w1", name: "하나" }),
+      makeActorSpec({ commodoreId: "w2", name: "둘" }),
+      makeActorSpec({ commodoreId: "w3", name: "셋" }),
+    ]);
+    for (let step = 0; step < 1200; step += 1) {
+      wideSim.step(0.05); // 60s simulated calm stroll on 3200x900 (20s idle threshold + gentle outer-edge rendezvous)
+    }
+    expect(wideSim.getPairInteractionCount()).toBeGreaterThanOrEqual(1);
   });
 });

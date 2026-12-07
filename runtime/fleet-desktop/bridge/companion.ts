@@ -78,6 +78,7 @@ export interface CompanionBehaviorPreferences {
   readonly hideOnFullScreen: boolean;
   readonly stillOnBattery: boolean;
   readonly taskforceNotifyEnabled: boolean;
+  readonly commandReactionsEnabled: boolean;
 }
 
 export type CompanionBehaviorPreferencesPatch = Partial<CompanionBehaviorPreferences>;
@@ -92,7 +93,14 @@ export const DEFAULT_COMPANION_BEHAVIOR_PREFERENCES: CompanionBehaviorPreference
   hideOnFullScreen: false,
   stillOnBattery: false,
   taskforceNotifyEnabled: false,
+  commandReactionsEnabled: true,
 };
+
+export interface CompanionMarkTaskforceSeenInput {
+  readonly connectionId?: string;
+  readonly taskforceId: string;
+  readonly seenSeq?: number;
+}
 
 /** 작업 영역 대비 정규화(0..1)된 사령관 드래그/스냅 위치 영속 레코드. */
 export interface CompanionSavedActorPosition {
@@ -157,6 +165,7 @@ export interface CompanionStateSnapshot {
   readonly selectedConnectionId?: string | null;
   readonly shortcut?: CompanionShortcutState;
   readonly preferences?: CompanionBehaviorPreferences;
+  readonly batteryStillActive?: boolean;
 }
 
 export interface CompanionChatTarget {
@@ -212,6 +221,8 @@ export interface CompanionOverlayBootstrapData {
   readonly actorPositions?: Readonly<Record<string, CompanionSavedActorPosition>>;
   /** 우클릭/트레이 활동성·이동 범위·상호작용·비켜주기 영속 선호. */
   readonly preferences?: CompanionBehaviorPreferences;
+  /** 배터리 절전(`stillOnBattery`)으로 현재 가만히 모드가 강제 중인지 여부. */
+  readonly batteryStillActive?: boolean;
 }
 
 /** 별도 컴패니언 대화 창 문서(`fleet-desktop://app/companion-chat.html`) 전용 최소 부트스트랩. */
@@ -458,13 +469,14 @@ export function normalizeCompanionBehaviorPreferences(
     hideOnFullScreen: typeof raw.hideOnFullScreen === "boolean" ? raw.hideOnFullScreen : fallback.hideOnFullScreen,
     stillOnBattery: typeof raw.stillOnBattery === "boolean" ? raw.stillOnBattery : fallback.stillOnBattery,
     taskforceNotifyEnabled: typeof raw.taskforceNotifyEnabled === "boolean" ? raw.taskforceNotifyEnabled : fallback.taskforceNotifyEnabled,
+    commandReactionsEnabled: typeof raw.commandReactionsEnabled === "boolean" ? raw.commandReactionsEnabled : fallback.commandReactionsEnabled,
   };
 }
 
 function validateSetPreferencesArgs(raw: unknown): CompanionBehaviorPreferencesPatch | null {
   if (!isPlainRecord(raw)) return null;
   const keys = Object.keys(raw);
-  if (keys.length === 0 || keys.length > 9) return null;
+  if (keys.length === 0 || keys.length > 10) return null;
   const patch: {
     motionMode?: CompanionMotionMode;
     roamRange?: CompanionRoamRange;
@@ -475,6 +487,7 @@ function validateSetPreferencesArgs(raw: unknown): CompanionBehaviorPreferencesP
     hideOnFullScreen?: boolean;
     stillOnBattery?: boolean;
     taskforceNotifyEnabled?: boolean;
+    commandReactionsEnabled?: boolean;
   } = {};
   for (const key of keys) {
     if (key === "motionMode") {
@@ -504,11 +517,42 @@ function validateSetPreferencesArgs(raw: unknown): CompanionBehaviorPreferencesP
     } else if (key === "taskforceNotifyEnabled") {
       if (typeof raw.taskforceNotifyEnabled !== "boolean") return null;
       patch.taskforceNotifyEnabled = raw.taskforceNotifyEnabled;
+    } else if (key === "commandReactionsEnabled") {
+      if (typeof raw.commandReactionsEnabled !== "boolean") return null;
+      patch.commandReactionsEnabled = raw.commandReactionsEnabled;
     } else {
       return null;
     }
   }
   return patch;
+}
+
+function validateMarkTaskforceSeenArgs(raw: unknown): CompanionMarkTaskforceSeenInput | null {
+  if (!isPlainRecord(raw)) return null;
+  const keys = Object.keys(raw);
+  if (keys.length === 0 || keys.length > 3) return null;
+  if (!isValidCompanionObjectiveId(raw.taskforceId)) return null;
+  let connectionId: string | undefined;
+  let seenSeq: number | undefined;
+  for (const key of keys) {
+    if (key === "taskforceId") continue;
+    if (key === "connectionId") {
+      if (raw.connectionId === undefined) continue;
+      if (!isValidConnectionId(raw.connectionId)) return null;
+      connectionId = raw.connectionId;
+    } else if (key === "seenSeq") {
+      if (raw.seenSeq === undefined) continue;
+      if (typeof raw.seenSeq !== "number" || !Number.isSafeInteger(raw.seenSeq) || raw.seenSeq < 0) return null;
+      seenSeq = raw.seenSeq;
+    } else {
+      return null;
+    }
+  }
+  return {
+    taskforceId: raw.taskforceId,
+    ...(connectionId !== undefined ? { connectionId } : {}),
+    ...(seenSeq !== undefined ? { seenSeq } : {}),
+  };
 }
 
 function validateSelectDisplayArgs(raw: unknown): { readonly displayId: number } | null {
@@ -782,6 +826,17 @@ export const COMPANION_BRIDGE_ACTIONS = {
     allowedRoles: ["companion-overlay"],
     validate: validateSelectDisplayArgs,
   }),
+  markTaskforceSeen: defineCompanionAction<
+    "companion.markTaskforceSeen",
+    CompanionMarkTaskforceSeenInput,
+    { readonly ok: true }
+  >({
+    name: "companion.markTaskforceSeen",
+    budget: { capacity: 30, refillPerSecond: 10 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-chat"],
+    validate: validateMarkTaskforceSeenArgs,
+  }),
 } as const;
 
 export const COMPANION_BRIDGE_EVENTS = {
@@ -881,7 +936,7 @@ export const COMPANION_BRIDGE_EVENTS = {
   } as BridgeEventSpec<
     "companion.preferencesChanged",
     "companionPreferencesChanged",
-    { readonly preferences: CompanionBehaviorPreferences }
+    { readonly preferences: CompanionBehaviorPreferences; readonly batteryStillActive?: boolean }
   >,
   "companion.powerPaused": {
     topic: "companion.powerPaused",
@@ -891,6 +946,15 @@ export const COMPANION_BRIDGE_EVENTS = {
     "companion.powerPaused",
     "companionPowerPaused",
     { readonly paused: boolean }
+  >,
+  "companion.taskforceSeen": {
+    topic: "companion.taskforceSeen",
+    subscribeMethod: "companionTaskforceSeen",
+    audience: ["companion-overlay"],
+  } as BridgeEventSpec<
+    "companion.taskforceSeen",
+    "companionTaskforceSeen",
+    CompanionMarkTaskforceSeenInput
   >,
 } as const;
 
@@ -929,8 +993,9 @@ export interface CompanionOverlayPreloadApi {
       readonly excludeConnectionId?: string | null;
     }) => void): () => void;
     companionLayoutCommand(listener: (payload: { readonly command: CompanionLayoutCommand }) => void): () => void;
-    companionPreferencesChanged(listener: (payload: { readonly preferences: CompanionBehaviorPreferences }) => void): () => void;
+    companionPreferencesChanged(listener: (payload: { readonly preferences: CompanionBehaviorPreferences; readonly batteryStillActive?: boolean }) => void): () => void;
     companionPowerPaused(listener: (payload: { readonly paused: boolean }) => void): () => void;
+    companionTaskforceSeen(listener: (payload: CompanionMarkTaskforceSeenInput) => void): () => void;
   };
 }
 
@@ -945,6 +1010,7 @@ export interface CompanionChatPreloadApi {
     openExternal(args: { readonly url: string }): Promise<BridgeOpenExternalResult>;
     cycleAttention(): Promise<{ readonly ok: true }>;
     openAttentionQueue(): Promise<{ readonly ok: true }>;
+    markTaskforceSeen(args: CompanionMarkTaskforceSeenInput): Promise<{ readonly ok: true }>;
   };
   readonly on: {
     companionStateChanged(listener: (payload: CompanionStateSnapshot) => void): () => void;

@@ -15,9 +15,10 @@ import { bindConsoleAreaElement, bindConsoleAreaPopupRoot } from "@fleet-console
 import { setPopupLayerFallbackWarning } from "@fleet-console/ui/popup-layer";
 import { MODEL_ROSTER_CHANGED_CHANNEL, type ModelRosterTarget } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
+import type { MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import type { CommodoreAsk, CommodoreStateView } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
-import type { SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
+import type { SharedFolderEntry, SharedFolderList } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 import {
   missionReady,
   missionTitle,
@@ -48,9 +49,28 @@ import "./companion-chat.css";
 import type { DeviceStorage, ScreenHandle, ScreenSlots, ServerEventStream } from "../../../../slots/index.js";
 import { installCommodoreBoard, subscribeObjective } from "../../../../features/commodore/client/board.js";
 import { CommodoreAvatar } from "../../../../features/commodore/client/commodore-avatar.js";
-import { errorWord } from "../../../../features/commodore/client/commodore-chat.js";
+import { actionFailureWord, errorWord } from "../../../../features/commodore/client/commodore-chat.js";
 import { CommodoreChatPane } from "../../../../features/commodore/client/commodore-chat-pane.js";
 import { focusCommodoreComposer } from "../../../../features/commodore/client/commodore-composer-bridge.js";
+import { CommodoreComposerSettings } from "../../../../features/commodore/client/commodore-composer-settings.js";
+import { registerCommodoreContextRail } from "../../../../features/commodore/client/commodore-context-rail.js";
+import {
+  COMMODORE_SURFACE_ID,
+  CommodoreProfileFooter,
+} from "../../../../features/commodore/client/commodore-conversation.js";
+import {
+  CommodoreClearButton,
+  CommodoreDescription,
+  fillCommodoreComposerDraft,
+} from "../../../../features/commodore/client/commodore-inbox-section.js";
+import {
+  requestCommodoreMapEdit,
+  setCommodoreMapMode,
+  useCommodoreMapEditRequest,
+  useCommodoreMapMode,
+} from "../../../../features/commodore/client/commodore-map/map-mode.js";
+import { formatMemoryReviewDraft, mapPanelFacts } from "../../../../features/commodore/client/commodore-map/map-panel.js";
+import { CommodoreMapScreen } from "../../../../features/commodore/client/commodore-map/map-view.js";
 import {
   installCommodoreList,
   readCommodoreList,
@@ -75,6 +95,7 @@ import {
   noteCommodoreLanguage,
   openAsks,
   readCommodore,
+  renameCommodore,
   retryCommodore,
   retryCommodoreNewSession,
   skipCommodoreFailed,
@@ -83,16 +104,19 @@ import {
   transcriptNeeded,
   useCommodore,
 } from "../../../../features/commodore/client/commodore-state.js";
-import { installTaskforces, useTaskforces } from "../../../../features/commodore/client/taskforce/state.js";
 import {
-  CompanionBriefCriteriaEditor,
-  CompanionModelEffortPicker,
-  CompanionRoutinesPopover,
-  CompanionSharedFilesSection,
-  CompanionSharedFileViewer,
-  CompanionTaskforceDrawer,
-} from "./companion-chat-panels.js";
-import type { CommodoreClientDeps } from "../../../../features/commodore/client/deps.js";
+  installTaskforces,
+  loadTaskforce,
+  refreshTaskforces,
+  useTaskforce,
+  useTaskforces,
+} from "../../../../features/commodore/client/taskforce/state.js";
+import {
+  TASKFORCE_SURFACE_ID,
+  TaskforceBody,
+  TaskforceCreateDialog,
+} from "../../../../features/commodore/client/taskforce/taskforce.js";
+import type { CommodoreClientDeps, CommodoreTasksListProps } from "../../../../features/commodore/client/deps.js";
 import { getT as getCommodoreT } from "../../../../features/commodore/client/i18n/index.js";
 import { useCommodoreOpenUIPort } from "../../../../features/commodore/client/openui-ports.js";
 import { fetchCommodores } from "../../../../features/commodore/client/theaters-api.js";
@@ -103,7 +127,7 @@ import {
   installCommodoreHost,
 } from "../../../../features/objectives/client/board-commodore.js";
 import type { ObjectivesClientDeps } from "../../../../features/objectives/client/deps.js";
-import { resultFileUrl } from "../../../../features/objectives/client/file-urls.js";
+import { resultFileUrl, sharedFileUrl, sharedListUrl } from "../../../../features/objectives/client/file-urls.js";
 import {
   isFollowupSelectable,
   newBatchId,
@@ -125,7 +149,7 @@ import {
   subscribeObjectiveOrFinished,
   useObjectiveBoard,
 } from "../../../../features/objectives/client/objectives-state.js";
-import { bytesLabel, EvidenceTextContent } from "../../../../features/objectives/client/result-content.js";
+import { bytesLabel, EvidenceTextContent, SharedFileTextContent } from "../../../../features/objectives/client/result-content.js";
 import { Retrospective } from "../../../../features/objectives/client/retrospective.js";
 import type { CommodoreBoardClient } from "../../../../features/objectives/shared/commodore-board-client.js";
 import {
@@ -138,14 +162,22 @@ import {
   AgentDecisionCard,
   AgentLedger,
 } from "../../../../features/execution/client/agent/index.js";
+import { CommanderFlowConversation } from "../../../../features/execution/client/agent/chat/group/commander-flow.js";
+import { registerObjectiveContextRail } from "../../../../features/execution/client/agent/chat/group/context-rail.js";
+import { GroupComposer } from "../../../../features/execution/client/agent/chat/group/group-composer.js";
+import { GroupLedgerFrame } from "../../../../features/execution/client/agent/chat/group/group-conversation.js";
+import { demandGroupTimeline, useGroupTimeline } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
 import { OpenUIHttpsContext } from "../../../../features/execution/client/agent/openui-boundary.js";
 import { answerApproval, type ApprovalItem } from "../../../../features/execution/client/approval/store.js";
+import { ContextRailHost } from "../../../../features/workspace/client/conversation/context-rail/rail.js";
+import { setContextFlyout } from "../../../../features/workspace/client/conversation/context-rail/store.js";
 import {
   closeConversationSurface,
   getConversationSurface,
   openConversationSurface,
   subscribeConversationSurface,
 } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
+import { setDeviceLocale, useConsoleLocale } from "../i18n/index.js";
 import { bindConsoleRouteBase } from "../integration/console-location.js";
 import { createClientCapabilities } from "../integration/http-capabilities.js";
 import { ScreenPopupLayerProvider } from "../integration/screen-popup-layer.js";
@@ -160,8 +192,15 @@ import { createServerStoreRegistry, type ServerStore } from "../runtime/server-s
 
 export type CompanionChatTheme = "dark" | "light";
 export type CompanionChatLocale = "en" | "ko";
+export type CompanionChatPlatform = "darwin" | "win32" | "unknown";
 export type CompanionConnectionKind = "home" | "remote" | "wsl";
 export type CompanionChatOpenMode = "chat" | "ask" | "approvals" | "objectives" | "queue" | "taskforce";
+
+export interface CompanionMarkTaskforceSeenInput {
+  readonly connectionId?: string | null;
+  readonly taskforceId: string;
+  readonly seenSeq?: number;
+}
 
 export interface CompanionConnectionMeta {
   readonly kind: CompanionConnectionKind;
@@ -189,12 +228,14 @@ export interface CompanionChatOptions {
   readonly initialTarget: CompanionChatTarget;
   readonly initialTheme?: CompanionChatTheme;
   readonly initialLocale?: string;
+  readonly platform?: CompanionChatPlatform;
   readonly connectionMetaById?: Readonly<Record<string, CompanionConnectionMeta>>;
   readonly onClose: () => void;
   readonly onOpenMainWindow?: ((commodoreId: string | null, objectiveId?: string | null, connectionId?: string | null) => void) | null;
   readonly onSelectCommodore?: ((commodoreId: string, displayLabel: string | null, connectionId?: string | null) => void) | null;
   readonly onCycleAttention?: (() => void) | null;
   readonly onOpenAttentionQueue?: (() => void) | null;
+  readonly onMarkTaskforceSeen?: ((input: CompanionMarkTaskforceSeenInput) => void) | null;
 }
 
 export interface CompanionChatHandle extends ScreenHandle {
@@ -1067,7 +1108,25 @@ function parseExternalHttpUrl(rawHref: string | null | undefined): string | null
   }
 }
 
-function companionStrings(locale: CompanionChatLocale) {
+function formatShortcuts(platform: CompanionChatPlatform = "unknown") {
+  if (platform === "darwin") {
+    return {
+      queue: "⌥⇧A",
+      submit: "⌘+Enter",
+      search: "⌘F",
+      jump: "⌘K",
+    } as const;
+  }
+  return {
+    queue: "Alt+Shift+A",
+    submit: "Ctrl+Enter",
+    search: "Ctrl+F",
+    jump: "Ctrl+K",
+  } as const;
+}
+
+function companionStrings(locale: CompanionChatLocale, platform: CompanionChatPlatform = "unknown") {
+  const keys = formatShortcuts(platform);
   if (locale === "ko") {
     return {
       closeLabel: "대화 닫기",
@@ -1075,15 +1134,25 @@ function companionStrings(locale: CompanionChatLocale) {
       objectivesLabel: "목표",
       objectivesDrawerLabel: "목표 현황",
       objectivesBackLabel: "목록",
+      objectivesBackToChatLabel: "사령관 대화로",
       objectivesCloseLabel: "목표 닫기",
       objectivesEmpty: "진행 중인 목표가 아직 없어요.",
       objectivesLoading: "목표를 불러오는 중…",
       objectivesNotFound: "목표를 찾을 수 없어요.",
       objectivesOpenInConsole: "콘솔에서 열기",
       objectivesCompletedHeading: "완료됨",
+      objectivesShowMoreDone: (n: number) => `완료된 목표 ${n}건 더 보기`,
+      objectivesSearchPlaceholder: "목표 검색…",
+      objectivesSearchEmpty: "일치하는 목표가 없어요.",
+      objectivesRenameTitle: "제목 수정",
+      objectivesRenameSave: "저장",
+      objectivesArchiveAction: "보관",
+      objectivesHandOffAction: "검토로 넘기기",
       objectivesMissionsHeading: "임무",
       objectivesCriteriaHeading: "달성 기준",
       objectivesProposalsHeading: "기준 제안",
+      objectivesProposalNotePlaceholder: "제안 메모 추가…",
+      objectivesProposalNoteSave: "메모 저장",
       objectivesReviewHeading: "검토 대기",
       objectivesResultsHeading: "결과 · PR",
       objectivesApprove: "승인",
@@ -1103,9 +1172,30 @@ function companionStrings(locale: CompanionChatLocale) {
       objectivesCancel: "취소",
       objectivesFollowupsHeading: "후속 후보",
       objectivesFollowupsSelected: (count: number) => `${count}건 선택됨 (완료 시 생성)`,
+      objectivesFollowupAdopt: "채택",
+      objectivesFollowupDiscard: "기각",
       objectivesRetroHeading: "회고",
       objectivesEvidenceBack: "목표로",
       objectivesEvidenceLabel: "증거",
+      briefSectionTitle: "브리프 · 기준",
+      briefNoteLabel: "목표 브리프",
+      briefNotePlaceholder: "목표 배경과 요구사항을 입력하세요…",
+      briefSave: "브리프 저장",
+      criteriaAddPlaceholder: "새 달성 기준 추가…",
+      criteriaAddBtn: "추가",
+      criteriaEditBtn: "수정",
+      criteriaSaveBtn: "저장",
+      criteriaCancelBtn: "취소",
+      criteriaRemoveBtn: "삭제",
+      sharedSectionTitle: "공유 문서",
+      sharedEmpty: "공유 문서가 아직 없어요.",
+      sharedLoading: "문서를 불러오는 중…",
+      sharedLoadError: "문서를 불러오지 못했어요.",
+      sharedBackToGoal: "목표로",
+      sharedBinaryNotice: "텍스트 또는 이미지 파일만 미리볼 수 있어요.",
+      sharedCopyAll: "복사",
+      sharedCopied: "복사됨",
+      sharedLoadMore: "이어 읽기",
       approvalsHeading: (count: number) => `승인 대기 ${count}건`,
       approvalsApprove: "승인",
       approvalsReject: "거절",
@@ -1154,15 +1244,36 @@ function companionStrings(locale: CompanionChatLocale) {
       errorRetryNewSessionAction: "새 세션으로 다시 시도",
       errorSkipFailedAction: "실패한 메시지 건너뛰기",
       commodoreStopAction: "중단",
-      switcherSearchPlaceholder: "사령관, 단체방 또는 서버 검색…",
-      switcherSearchEmpty: "일치하는 사령관이 없어요.",
+      switcherSearchPlaceholder: `사령관, 단체방 또는 서버 검색 (${keys.jump})…`,
+      switcherSearchEmpty: "일치하는 항목이 없어요.",
       switcherTaskforcesHeading: "단체방",
+      switcherFilterAll: "전체",
+      switcherFilterApprovals: (n: number) => `승인 대기 ${n}`,
+      switcherFilterAttention: "확인 필요",
+      switcherFilterWorking: "작업 중",
+      switcherPrevLabel: "이전 사령관",
+      switcherNextLabel: "다음 사령관",
+      profileButtonLabel: "사령관 프로필 및 관리",
+      profileAliasLabel: "별칭",
+      profileAliasSave: "이름 저장",
+      searchPlaceholder: `대화 검색 (${keys.search})…`,
+      searchPrevLabel: "이전 결과",
+      searchNextLabel: "다음 결과",
+      searchCloseLabel: "검색 닫기",
+      searchNoMatches: "0/0",
       taskforceLabel: "단체방",
+      taskforceNewLabel: "+ 새 단체방",
+      taskforceCloseLabel: "단체방 닫기",
+      taskforceBackLabel: "목록",
+      taskforceEmpty: "참여 중인 단체방이 없어요.",
+      taskforceMembersCount: (n: number) => `${n}명`,
+      taskforceSpeaking: "발언 중…",
       switcherBadgeAsk: (n: number) => `? ${n}`,
       switcherBadgeObjective: (n: number) => `! ${n}`,
       switcherBadgeApproval: (n: number) => `승인 ${n}`,
       switcherBadgeError: "×",
       queueLabel: "결재함",
+      queueShortcutHint: keys.queue,
       queueDrawerHeading: "통합 결재함",
       queueCloseLabel: "결재함 닫기",
       queuePrevLabel: "이전",
@@ -1175,7 +1286,7 @@ function companionStrings(locale: CompanionChatLocale) {
       queueKindHold: (target: PersonHoldTarget) => (
         target === "criteria" ? "기준 보류" : target === "review" ? "검토 보류" : "후속 보류"
       ),
-      queueKeyHint: "J/K 이동 · 1~9 선택 · ⌘/Ctrl+Enter 전송",
+      queueKeyHint: `J/K 이동 · 1~9 선택 · ${keys.submit} 전송`,
       queueOpenCommodore: "사령관 채팅",
       queueOpenObjective: "목표 열기",
       queueAnswerSubmit: "답변 전송",
@@ -1206,15 +1317,25 @@ function companionStrings(locale: CompanionChatLocale) {
     objectivesLabel: "Goals",
     objectivesDrawerLabel: "Objectives",
     objectivesBackLabel: "List",
+    objectivesBackToChatLabel: "Back to chat",
     objectivesCloseLabel: "Close goals",
     objectivesEmpty: "No objectives yet.",
     objectivesLoading: "Loading objective…",
     objectivesNotFound: "Objective not found.",
     objectivesOpenInConsole: "Open in Console",
     objectivesCompletedHeading: "Completed",
+    objectivesShowMoreDone: (n: number) => `Show ${n} more completed`,
+    objectivesSearchPlaceholder: "Search objectives…",
+    objectivesSearchEmpty: "No matching objectives.",
+    objectivesRenameTitle: "Rename title",
+    objectivesRenameSave: "Save",
+    objectivesArchiveAction: "Archive",
+    objectivesHandOffAction: "Hand off",
     objectivesMissionsHeading: "Missions",
     objectivesCriteriaHeading: "Criteria",
     objectivesProposalsHeading: "Criteria proposals",
+    objectivesProposalNotePlaceholder: "Add proposal note…",
+    objectivesProposalNoteSave: "Save note",
     objectivesReviewHeading: "Ready for review",
     objectivesResultsHeading: "Results & PRs",
     objectivesApprove: "Approve",
@@ -1234,9 +1355,30 @@ function companionStrings(locale: CompanionChatLocale) {
     objectivesCancel: "Cancel",
     objectivesFollowupsHeading: "Follow-up candidates",
     objectivesFollowupsSelected: (count: number) => `${count} selected (created on complete)`,
+    objectivesFollowupAdopt: "Adopt",
+    objectivesFollowupDiscard: "Discard",
     objectivesRetroHeading: "Retrospective",
     objectivesEvidenceBack: "Back to goal",
     objectivesEvidenceLabel: "Evidence",
+    briefSectionTitle: "Brief & criteria",
+    briefNoteLabel: "Goal brief",
+    briefNotePlaceholder: "Describe goal context and requirements…",
+    briefSave: "Save brief",
+    criteriaAddPlaceholder: "Add a success criterion…",
+    criteriaAddBtn: "Add",
+    criteriaEditBtn: "Edit",
+    criteriaSaveBtn: "Save",
+    criteriaCancelBtn: "Cancel",
+    criteriaRemoveBtn: "Remove",
+    sharedSectionTitle: "Shared files",
+    sharedEmpty: "No shared files yet.",
+    sharedLoading: "Loading file…",
+    sharedLoadError: "Could not load shared file.",
+    sharedBackToGoal: "Back to goal",
+    sharedBinaryNotice: "Only text or image files can be previewed inline.",
+    sharedCopyAll: "Copy",
+    sharedCopied: "Copied",
+    sharedLoadMore: "Load more",
     approvalsHeading: (count: number) => `${count} pending approval${count === 1 ? "" : "s"}`,
     approvalsApprove: "Approve",
     approvalsReject: "Reject",
@@ -1285,15 +1427,36 @@ function companionStrings(locale: CompanionChatLocale) {
     errorRetryNewSessionAction: "Retry new session",
     errorSkipFailedAction: "Skip failed message",
     commodoreStopAction: "Stop",
-    switcherSearchPlaceholder: "Filter by Commodore, room, or server…",
-    switcherSearchEmpty: "No matching Commodores.",
+    switcherSearchPlaceholder: `Filter by Commodore, room, or server (${keys.jump})…`,
+    switcherSearchEmpty: "No matching items.",
     switcherTaskforcesHeading: "Taskforces",
+    switcherFilterAll: "All",
+    switcherFilterApprovals: (n: number) => `Approvals ${n}`,
+    switcherFilterAttention: "Needs input",
+    switcherFilterWorking: "Working",
+    switcherPrevLabel: "Previous Commodore",
+    switcherNextLabel: "Next Commodore",
+    profileButtonLabel: "Commodore profile & actions",
+    profileAliasLabel: "Alias",
+    profileAliasSave: "Save name",
+    searchPlaceholder: `Search conversation (${keys.search})…`,
+    searchPrevLabel: "Previous match",
+    searchNextLabel: "Next match",
+    searchCloseLabel: "Close search",
+    searchNoMatches: "0/0",
     taskforceLabel: "Rooms",
+    taskforceNewLabel: "+ New room",
+    taskforceCloseLabel: "Close rooms",
+    taskforceBackLabel: "List",
+    taskforceEmpty: "No taskforce rooms yet.",
+    taskforceMembersCount: (n: number) => `${n} members`,
+    taskforceSpeaking: "Speaking…",
     switcherBadgeAsk: (n: number) => `? ${n}`,
     switcherBadgeObjective: (n: number) => `! ${n}`,
     switcherBadgeApproval: (n: number) => `Apr ${n}`,
     switcherBadgeError: "×",
     queueLabel: "Queue",
+    queueShortcutHint: keys.queue,
     queueDrawerHeading: "Attention Queue",
     queueCloseLabel: "Close queue",
     queuePrevLabel: "Prev",
@@ -1306,7 +1469,7 @@ function companionStrings(locale: CompanionChatLocale) {
     queueKindHold: (target: PersonHoldTarget) => (
       target === "criteria" ? "Criteria hold" : target === "review" ? "Review hold" : "Follow-up hold"
     ),
-    queueKeyHint: "J/K nav · 1-9 pick · Cmd/Ctrl+Enter submit",
+    queueKeyHint: `J/K nav · 1-9 pick · ${keys.submit} submit`,
     queueOpenCommodore: "Open chat",
     queueOpenObjective: "Open goal",
     queueAnswerSubmit: "Send answer",
@@ -1553,6 +1716,281 @@ function buildSwitcherItems(
   return [...attention, ...normal];
 }
 
+type SwitcherFilterMode = "all" | "approvals" | "attention" | "working";
+
+function CompanionProfilePopover({
+  commodoreId,
+  title,
+  view,
+  locale,
+  open,
+  onClose,
+}: {
+  readonly commodoreId: string;
+  readonly title: string;
+  readonly view: CommodoreStateView | null;
+  readonly locale: CompanionChatLocale;
+  readonly open: boolean;
+  readonly onClose: () => void;
+}) {
+  const t = getCommodoreT(locale);
+  const strings = companionStrings(locale);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const [aliasDraft, setAliasDraft] = useState(title);
+  const [savingAlias, setSavingAlias] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+
+  useEffect(() => {
+    setAliasDraft(view?.state.alias?.trim() || title);
+    setFailure(null);
+  }, [commodoreId, view?.state.alias, title, open]);
+
+  useEffect(() => {
+    if (!open || typeof document === "undefined" || typeof window === "undefined") return undefined;
+    const onPointerDown = (event: PointerEvent): void => {
+      const target = event.target;
+      if (target instanceof Node && popoverRef.current?.contains(target)) return;
+      if (target instanceof Element && target.closest("[data-companion-profile-trigger]")) return;
+      onClose();
+    };
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  return (
+    <div
+      ref={popoverRef}
+      className="companion-profile-popover"
+      role="dialog"
+      aria-label={strings.profileButtonLabel}
+      data-companion-profile-popover="true"
+      data-modal-open="true"
+    >
+      <form
+        className="companion-profile-alias-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const trimmed = aliasDraft.trim();
+          if (!trimmed || savingAlias) return;
+          setSavingAlias(true);
+          setFailure(null);
+          void renameCommodore(commodoreId, trimmed)
+            .catch((err) => setFailure(actionFailureWord(t, err)))
+            .finally(() => setSavingAlias(false));
+        }}
+      >
+        <input
+          type="text"
+          className="companion-inline-input"
+          data-companion-profile-alias-input="true"
+          aria-label={strings.profileAliasLabel}
+          value={aliasDraft}
+          disabled={savingAlias}
+          onChange={(event) => setAliasDraft(event.target.value)}
+        />
+        <button
+          type="submit"
+          className="companion-objective-btn is-primary"
+          data-companion-profile-alias-save="true"
+          disabled={savingAlias || !aliasDraft.trim() || aliasDraft.trim() === (view?.state.alias?.trim() || title)}
+        >
+          {strings.profileAliasSave}
+        </button>
+      </form>
+      {failure ? <p className="companion-objective-error" role="alert">{failure}</p> : null}
+      {view ? (
+        <div className="companion-profile-desc-wrap">
+          <CommodoreDescription
+            key={commodoreId}
+            t={t}
+            commodoreId={commodoreId}
+            description={view.state.description}
+            onFail={(err) => setFailure(actionFailureWord(t, err))}
+            onClear={() => setFailure(null)}
+          />
+        </div>
+      ) : null}
+      <CommodoreProfileFooter commodoreId={commodoreId} language={locale} onClose={onClose} />
+      <div className="companion-profile-clear-row">
+        <CommodoreClearButton
+          t={t}
+          theaterId={commodoreId}
+          variant="caption"
+          onFail={(err) => setFailure(actionFailureWord(t, err))}
+          onClear={() => setFailure(null)}
+        />
+      </div>
+    </div>
+  );
+}
+
+function CompanionInlineSearchBar({
+  open,
+  locale,
+  platform,
+  scopeRef,
+  onClose,
+}: {
+  readonly open: boolean;
+  readonly locale: CompanionChatLocale;
+  readonly platform: CompanionChatPlatform;
+  readonly scopeRef: { readonly current: HTMLElement | null };
+  readonly onClose: () => void;
+}) {
+  const strings = companionStrings(locale, platform);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [query, setQuery] = useState("");
+  const [matchCount, setMatchCount] = useState(0);
+  const [currentIdx, setCurrentIdx] = useState(0);
+  const matchesRef = useRef<HTMLElement[]>([]);
+
+  const clearHighlights = useCallback(() => {
+    for (const el of matchesRef.current) {
+      el.removeAttribute("data-companion-search-hit");
+    }
+    matchesRef.current = [];
+  }, []);
+
+  const applySearch = useCallback((raw: string, nextIndex = 0) => {
+    clearHighlights();
+    const q = raw.trim().toLowerCase();
+    const root = scopeRef.current;
+    if (!q || !root) {
+      setMatchCount(0);
+      setCurrentIdx(0);
+      return;
+    }
+    const candidates = root.querySelectorAll<HTMLElement>(
+      '[role="log"] [data-entry-id], [role="log"] .group-msg, [role="log"] .group-note, [role="log"] article',
+    );
+    const hits: HTMLElement[] = [];
+    for (const el of candidates) {
+      if (el.textContent?.toLowerCase().includes(q)) {
+        hits.push(el);
+      }
+    }
+    matchesRef.current = hits;
+    setMatchCount(hits.length);
+    if (hits.length === 0) {
+      setCurrentIdx(0);
+      return;
+    }
+    const clamped = ((nextIndex % hits.length) + hits.length) % hits.length;
+    setCurrentIdx(clamped);
+    for (let i = 0; i < hits.length; i += 1) {
+      hits[i]!.setAttribute("data-companion-search-hit", i === clamped ? "current" : "match");
+    }
+    if (typeof hits[clamped]?.scrollIntoView === "function") {
+      hits[clamped]!.scrollIntoView({ block: "nearest" });
+    }
+  }, [clearHighlights, scopeRef]);
+
+  useEffect(() => {
+    if (!open) {
+      clearHighlights();
+      setQuery("");
+      setMatchCount(0);
+      setCurrentIdx(0);
+      return;
+    }
+    inputRef.current?.focus({ preventScroll: true });
+    inputRef.current?.select();
+  }, [open, clearHighlights]);
+
+  useEffect(() => () => clearHighlights(), [clearHighlights]);
+
+  const jump = useCallback((delta: number) => {
+    if (matchesRef.current.length === 0) return;
+    applySearch(query, currentIdx + delta);
+  }, [applySearch, query, currentIdx]);
+
+  if (!open) return null;
+
+  return (
+    <div
+      className="companion-search-bar"
+      role="search"
+      data-companion-search-bar="true"
+      data-modal-open="true"
+    >
+      <input
+        ref={inputRef}
+        type="search"
+        className="companion-search-input"
+        data-companion-search-input="true"
+        value={query}
+        placeholder={strings.searchPlaceholder}
+        aria-label={strings.searchPlaceholder}
+        onChange={(event) => {
+          const next = event.target.value;
+          setQuery(next);
+          applySearch(next, 0);
+        }}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+          if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            onClose();
+            return;
+          }
+          if (event.key === "Enter") {
+            event.preventDefault();
+            event.stopPropagation();
+            jump(event.shiftKey ? -1 : 1);
+          }
+        }}
+      />
+      <span className="companion-search-count" data-companion-search-count="true">
+        {matchCount > 0 ? `${currentIdx + 1}/${matchCount}` : strings.searchNoMatches}
+      </span>
+      <button
+        type="button"
+        className="companion-search-btn"
+        data-companion-search-prev="true"
+        aria-label={strings.searchPrevLabel}
+        disabled={matchCount === 0}
+        onClick={() => jump(-1)}
+      >
+        ↑
+      </button>
+      <button
+        type="button"
+        className="companion-search-btn"
+        data-companion-search-next="true"
+        aria-label={strings.searchNextLabel}
+        disabled={matchCount === 0}
+        onClick={() => jump(1)}
+      >
+        ↓
+      </button>
+      <button
+        type="button"
+        className="companion-search-btn"
+        data-companion-search-close="true"
+        aria-label={strings.searchCloseLabel}
+        onClick={onClose}
+      >
+        ×
+      </button>
+    </div>
+  );
+}
+
 function CompanionCommodoreSwitcher({
   connectionId,
   connectionMeta,
@@ -1561,10 +1999,12 @@ function CompanionCommodoreSwitcher({
   rosterStore,
   commodoreId,
   title,
+  view,
   mongleState,
   statusText,
   statusTone,
   locale,
+  platform,
   chatOpen,
   onSelectCommodore,
   onSelectTaskforce,
@@ -1576,10 +2016,12 @@ function CompanionCommodoreSwitcher({
   readonly rosterStore: CompanionMultiServerRosterStore;
   readonly commodoreId: string;
   readonly title: string;
+  readonly view: CommodoreStateView | null;
   readonly mongleState: ReturnType<typeof resolveCommodoreStatus>["mongleState"];
   readonly statusText: string;
   readonly statusTone: "idle" | "live" | "warn" | "error";
   readonly locale: CompanionChatLocale;
+  readonly platform: CompanionChatPlatform;
   readonly chatOpen: boolean;
   readonly onSelectCommodore: (commodoreId: string, displayLabel: string | null, connectionId: string) => void;
   readonly onSelectTaskforce: (taskforceId: string) => void;
@@ -1587,9 +2029,11 @@ function CompanionCommodoreSwitcher({
   const runtime = useScreenRuntime();
   useSwitcherRosterRevision(approvalStore, rosterStore);
   const taskforces = useTaskforces();
-  const strings = companionStrings(locale);
+  const strings = companionStrings(locale, platform);
   const [open, setOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [filterMode, setFilterMode] = useState<SwitcherFilterMode>("all");
   const [highlightedIndex, setHighlightedIndex] = useState(0);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -1599,25 +2043,39 @@ function CompanionCommodoreSwitcher({
   const servers = runtime.servers.all.get();
   const activeServerId = runtime.serverAccess?.active()?.id ?? runtime.servers.activeId.get();
   const items = buildSwitcherItems(servers, activeServerId, connectionMetaById, approvalStore, rosterStore, locale);
+  const totalApprovalCount = useMemo(
+    () => items.reduce((sum, item) => sum + item.approvalCount, 0),
+    [items],
+  );
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const filteredItems = useMemo(() => {
-    if (!normalizedQuery) return items;
-    return items.filter(
-      (item) =>
+    return items.filter((item) => {
+      if (filterMode === "approvals" && item.approvalCount <= 0) return false;
+      if (filterMode === "attention" && !item.needsAttention) return false;
+      if (filterMode === "working" && item.statusTone !== "live") return false;
+      if (!normalizedQuery) return true;
+      return (
         item.label.toLowerCase().includes(normalizedQuery)
-        || item.connectionLabel.toLowerCase().includes(normalizedQuery),
-    );
-  }, [items, normalizedQuery]);
+        || item.connectionLabel.toLowerCase().includes(normalizedQuery)
+      );
+    });
+  }, [items, filterMode, normalizedQuery]);
   const filteredTaskforces = useMemo(() => {
-    if (!normalizedQuery) return taskforces;
-    return taskforces.filter(
-      (tf) =>
+    if (filterMode === "approvals") return [];
+    return taskforces.filter((tf) => {
+      if (filterMode === "working" && tf.judging.length === 0) return false;
+      if (filterMode === "attention" && tf.judging.length === 0) return false;
+      if (!normalizedQuery) return true;
+      return (
         tf.name.toLowerCase().includes(normalizedQuery)
-        || tf.topic.toLowerCase().includes(normalizedQuery),
-    );
-  }, [taskforces, normalizedQuery]);
+        || tf.topic.toLowerCase().includes(normalizedQuery)
+      );
+    });
+  }, [taskforces, filterMode, normalizedQuery]);
+  const totalSelectableCount = filteredItems.length + filteredTaskforces.length;
   const canSwitch = items.length > 1 || taskforces.length > 0;
   const currentKey = `${connectionId}::${commodoreId}`;
+  const currentPosition = items.findIndex((item) => item.key === currentKey);
   const otherAttentionCount = items.filter(
     (item) => item.key !== currentKey && item.needsAttention,
   ).length;
@@ -1625,15 +2083,32 @@ function CompanionCommodoreSwitcher({
 
   useEffect(() => {
     setOpen(false);
+    setProfileOpen(false);
     setSearchQuery("");
+    setFilterMode("all");
   }, [commodoreId, connectionId]);
 
+  const stepCommodore = useCallback((delta: number) => {
+    if (items.length <= 1) return;
+    const base = currentPosition >= 0 ? currentPosition : 0;
+    const next = items[(base + delta + items.length) % items.length];
+    if (next && next.key !== currentKey) {
+      onSelectCommodore(next.commodoreId, next.label, next.connectionId);
+    }
+  }, [items, currentPosition, currentKey, onSelectCommodore]);
+
   const openMenu = useCallback(() => {
+    setProfileOpen(false);
     setSearchQuery("");
+    setFilterMode("all");
     const currentIdx = items.findIndex((item) => item.key === currentKey);
     setHighlightedIndex(currentIdx >= 0 ? currentIdx : 0);
+    const activeSrv = runtime.serverAccess?.active();
+    if (activeSrv) {
+      void refreshTaskforces(activeSrv).catch(() => undefined);
+    }
     setOpen(true);
-  }, [items, currentKey]);
+  }, [items, currentKey, runtime]);
 
   useEffect(() => {
     if (!chatOpen || !canSwitch || typeof window === "undefined") return undefined;
@@ -1648,24 +2123,30 @@ function CompanionCommodoreSwitcher({
             triggerRef.current?.focus();
             return false;
           }
+          setProfileOpen(false);
           setSearchQuery("");
+          setFilterMode("all");
           const idx = items.findIndex((item) => item.key === currentKey);
           setHighlightedIndex(idx >= 0 ? idx : 0);
+          const activeSrv = runtime.serverAccess?.active();
+          if (activeSrv) {
+            void refreshTaskforces(activeSrv).catch(() => undefined);
+          }
           return true;
         });
       }
     };
     window.addEventListener("keydown", onShortcut, true);
     return () => window.removeEventListener("keydown", onShortcut, true);
-  }, [chatOpen, canSwitch, items, currentKey]);
+  }, [chatOpen, canSwitch, items, currentKey, runtime]);
 
   useEffect(() => {
     if (!open) return;
     setHighlightedIndex((prev) => {
-      if (filteredItems.length === 0) return 0;
-      return Math.max(0, Math.min(prev, filteredItems.length - 1));
+      if (totalSelectableCount === 0) return 0;
+      return Math.max(0, Math.min(prev, totalSelectableCount - 1));
     });
-  }, [open, filteredItems.length]);
+  }, [open, totalSelectableCount]);
 
   useEffect(() => {
     if (!open) return;
@@ -1691,17 +2172,17 @@ function CompanionCommodoreSwitcher({
         triggerRef.current?.focus();
         return;
       }
-      if (filteredItems.length === 0) return;
+      if (totalSelectableCount === 0) return;
       if (event.key === "ArrowDown") {
         event.preventDefault();
         event.stopPropagation();
-        setHighlightedIndex((prev) => (prev + 1) % filteredItems.length);
+        setHighlightedIndex((prev) => (prev + 1) % totalSelectableCount);
         return;
       }
       if (event.key === "ArrowUp") {
         event.preventDefault();
         event.stopPropagation();
-        setHighlightedIndex((prev) => (prev - 1 + filteredItems.length) % filteredItems.length);
+        setHighlightedIndex((prev) => (prev - 1 + totalSelectableCount) % totalSelectableCount);
         return;
       }
       if (event.key === "Home" && document.activeElement !== searchInputRef.current) {
@@ -1713,17 +2194,25 @@ function CompanionCommodoreSwitcher({
       if (event.key === "End" && document.activeElement !== searchInputRef.current) {
         event.preventDefault();
         event.stopPropagation();
-        setHighlightedIndex(filteredItems.length - 1);
+        setHighlightedIndex(totalSelectableCount - 1);
         return;
       }
       if (event.key === "Enter") {
         event.preventDefault();
         event.stopPropagation();
-        const chosen = filteredItems[highlightedIndex] ?? filteredItems[0];
         setOpen(false);
         setSearchQuery("");
-        if (chosen && chosen.key !== currentKey) {
-          onSelectCommodore(chosen.commodoreId, chosen.label, chosen.connectionId);
+        if (highlightedIndex < filteredItems.length) {
+          const chosen = filteredItems[highlightedIndex] ?? filteredItems[0];
+          if (chosen && chosen.key !== currentKey) {
+            onSelectCommodore(chosen.commodoreId, chosen.label, chosen.connectionId);
+          }
+        } else {
+          const tfIdx = highlightedIndex - filteredItems.length;
+          const chosenTf = filteredTaskforces[tfIdx] ?? filteredTaskforces[0];
+          if (chosenTf) {
+            onSelectTaskforce(chosenTf.id);
+          }
         }
       }
     };
@@ -1733,50 +2222,23 @@ function CompanionCommodoreSwitcher({
       document.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [open, filteredItems, highlightedIndex, currentKey, onSelectCommodore]);
-
-  if (!canSwitch) {
-    return (
-      <div className="companion-chat-identity">
-        <CommodoreAvatar
-          commodoreId={commodoreId}
-          state={mongleState}
-          size={24}
-          label={title}
-          decorative
-          figure
-        />
-        <div className="companion-chat-titles">
-          <div className="companion-chat-name-row">
-            <h1 className="companion-chat-name" data-companion-chat-title="" title={title}>{title}</h1>
-            {headerBadge ? (
-              <span
-                className="companion-chat-server-badge"
-                data-companion-server-badge="header"
-                data-connection-kind={connectionMeta.kind}
-                title={headerBadge}
-              >
-                {headerBadge}
-              </span>
-            ) : null}
-          </div>
-          <p className="companion-chat-status" data-tone={statusTone}>{statusText}</p>
-        </div>
-      </div>
-    );
-  }
+  }, [open, filteredItems, filteredTaskforces, totalSelectableCount, highlightedIndex, currentKey, onSelectCommodore, onSelectTaskforce]);
 
   return (
     <div ref={rootRef} className="companion-chat-identity companion-chat-switcher">
       <button
-        ref={triggerRef}
         type="button"
-        className="companion-chat-switcher-trigger"
-        data-companion-switcher-trigger="true"
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-label={strings.switchCommodoreLabel}
-        onClick={() => (open ? setOpen(false) : openMenu())}
+        className={`companion-profile-avatar-btn${profileOpen ? " is-active" : ""}`}
+        data-companion-profile-trigger="true"
+        aria-haspopup="dialog"
+        aria-expanded={profileOpen}
+        aria-label={strings.profileButtonLabel}
+        title={strings.profileButtonLabel}
+        onClick={() => {
+          setOpen(false);
+          setContextFlyout(null);
+          setProfileOpen((prev) => !prev);
+        }}
       >
         <CommodoreAvatar
           commodoreId={commodoreId}
@@ -1786,6 +2248,60 @@ function CompanionCommodoreSwitcher({
           decorative
           figure
         />
+      </button>
+      {canSwitch ? (
+        <button
+          ref={triggerRef}
+          type="button"
+          className="companion-chat-switcher-trigger"
+          data-companion-switcher-trigger="true"
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          aria-label={strings.switchCommodoreLabel}
+          onClick={() => (open ? setOpen(false) : openMenu())}
+        >
+          <div className="companion-chat-titles">
+            <div className="companion-chat-name-row">
+              <h1 className="companion-chat-name" data-companion-chat-title="" title={title}>{title}</h1>
+              {headerBadge ? (
+                <span
+                  className="companion-chat-server-badge"
+                  data-companion-server-badge="header"
+                  data-connection-kind={connectionMeta.kind}
+                  title={headerBadge}
+                >
+                  {headerBadge}
+                </span>
+              ) : null}
+              <svg
+                className="companion-chat-switcher-caret"
+                width="14"
+                height="14"
+                viewBox="0 0 16 16"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path
+                  d="M4.25 6.25L8 10L11.75 6.25"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              {otherAttentionCount > 0 ? (
+                <span
+                  className="companion-chat-attention-dot"
+                  data-companion-switcher-attention="true"
+                  aria-label={strings.otherAttentionLabel(otherAttentionCount)}
+                  title={strings.otherAttentionLabel(otherAttentionCount)}
+                />
+              ) : null}
+            </div>
+            <p className="companion-chat-status" data-tone={statusTone}>{statusText}</p>
+          </div>
+        </button>
+      ) : (
         <div className="companion-chat-titles">
           <div className="companion-chat-name-row">
             <h1 className="companion-chat-name" data-companion-chat-title="" title={title}>{title}</h1>
@@ -1799,40 +2315,50 @@ function CompanionCommodoreSwitcher({
                 {headerBadge}
               </span>
             ) : null}
-            <svg
-              className="companion-chat-switcher-caret"
-              width="14"
-              height="14"
-              viewBox="0 0 16 16"
-              fill="none"
-              aria-hidden="true"
-            >
-              <path
-                d="M4.25 6.25L8 10L11.75 6.25"
-                stroke="currentColor"
-                strokeWidth="1.75"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-            {otherAttentionCount > 0 ? (
-              <span
-                className="companion-chat-attention-dot"
-                data-companion-switcher-attention="true"
-                aria-label={strings.otherAttentionLabel(otherAttentionCount)}
-                title={strings.otherAttentionLabel(otherAttentionCount)}
-              />
-            ) : null}
           </div>
           <p className="companion-chat-status" data-tone={statusTone}>{statusText}</p>
         </div>
-      </button>
+      )}
+      {items.length > 1 ? (
+        <div className="companion-switcher-step-strip" data-companion-switcher-strip="true">
+          <button
+            type="button"
+            className="companion-switcher-step-btn"
+            data-companion-switcher-prev="true"
+            aria-label={strings.switcherPrevLabel}
+            onClick={() => stepCommodore(-1)}
+          >
+            ‹
+          </button>
+          <span className="companion-switcher-step-pos" data-companion-switcher-pos="true">
+            {currentPosition >= 0 ? currentPosition + 1 : 1}/{items.length}
+          </span>
+          <button
+            type="button"
+            className="companion-switcher-step-btn"
+            data-companion-switcher-next="true"
+            aria-label={strings.switcherNextLabel}
+            onClick={() => stepCommodore(1)}
+          >
+            ›
+          </button>
+        </div>
+      ) : null}
+      <CompanionProfilePopover
+        commodoreId={commodoreId}
+        title={title}
+        view={view}
+        locale={locale}
+        open={profileOpen}
+        onClose={() => setProfileOpen(false)}
+      />
       {open ? (
         <div
           className="companion-chat-switcher-menu"
           role="listbox"
           aria-label={strings.switchCommodoreLabel}
           data-companion-switcher-menu="true"
+          data-modal-open="true"
         >
           <div className="companion-chat-switcher-search-wrap">
             <input
@@ -1848,6 +2374,46 @@ function CompanionCommodoreSwitcher({
                 setHighlightedIndex(0);
               }}
             />
+            <div className="companion-switcher-filters" role="group" data-companion-switcher-filters="true">
+              <button
+                type="button"
+                className={`companion-switcher-filter-chip${filterMode === "all" ? " is-active" : ""}`}
+                data-companion-switcher-filter="all"
+                aria-pressed={filterMode === "all"}
+                onClick={() => { setFilterMode("all"); setHighlightedIndex(0); }}
+              >
+                {strings.switcherFilterAll}
+              </button>
+              {totalApprovalCount > 0 ? (
+                <button
+                  type="button"
+                  className={`companion-switcher-filter-chip${filterMode === "approvals" ? " is-active" : ""}`}
+                  data-companion-switcher-filter="approvals"
+                  aria-pressed={filterMode === "approvals"}
+                  onClick={() => { setFilterMode("approvals"); setHighlightedIndex(0); }}
+                >
+                  {strings.switcherFilterApprovals(totalApprovalCount)}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className={`companion-switcher-filter-chip${filterMode === "attention" ? " is-active" : ""}`}
+                data-companion-switcher-filter="attention"
+                aria-pressed={filterMode === "attention"}
+                onClick={() => { setFilterMode("attention"); setHighlightedIndex(0); }}
+              >
+                {strings.switcherFilterAttention}
+              </button>
+              <button
+                type="button"
+                className={`companion-switcher-filter-chip${filterMode === "working" ? " is-active" : ""}`}
+                data-companion-switcher-filter="working"
+                aria-pressed={filterMode === "working"}
+                onClick={() => { setFilterMode("working"); setHighlightedIndex(0); }}
+              >
+                {strings.switcherFilterWorking}
+              </button>
+            </div>
           </div>
           <div className="companion-chat-switcher-list">
             {filteredItems.length === 0 && filteredTaskforces.length === 0 ? (
@@ -1953,39 +2519,44 @@ function CompanionCommodoreSwitcher({
             {filteredTaskforces.length > 0 ? (
               <div className="companion-switcher-taskforce-section" data-companion-switcher-taskforces="true">
                 <p className="companion-switcher-section-label">{strings.switcherTaskforcesHeading}</p>
-                {filteredTaskforces.map((tf) => (
-                  <button
-                    key={tf.id}
-                    type="button"
-                    role="option"
-                    aria-selected={false}
-                    className="companion-chat-switcher-item"
-                    data-companion-switcher-taskforce={tf.id}
-                    onClick={() => {
-                      setOpen(false);
-                      setSearchQuery("");
-                      onSelectTaskforce(tf.id);
-                    }}
-                  >
-                    <span className="companion-chat-switcher-item-text">
-                      <span className="companion-chat-switcher-item-name-row">
-                        <span className="companion-chat-switcher-item-name" title={tf.name}>{tf.name}</span>
+                {filteredTaskforces.map((tf, tfIdx) => {
+                  const combinedIdx = filteredItems.length + tfIdx;
+                  const isHighlighted = combinedIdx === highlightedIndex;
+                  return (
+                    <button
+                      key={tf.id}
+                      type="button"
+                      role="option"
+                      aria-selected={false}
+                      className={`companion-chat-switcher-item${isHighlighted ? " is-highlighted" : ""}`}
+                      data-companion-switcher-taskforce={tf.id}
+                      onMouseEnter={() => setHighlightedIndex(combinedIdx)}
+                      onClick={() => {
+                        setOpen(false);
+                        setSearchQuery("");
+                        onSelectTaskforce(tf.id);
+                      }}
+                    >
+                      <span className="companion-chat-switcher-item-text">
+                        <span className="companion-chat-switcher-item-name-row">
+                          <span className="companion-chat-switcher-item-name" title={tf.name}>{tf.name}</span>
+                        </span>
+                        {tf.preview?.text || tf.topic ? (
+                          <span className="companion-chat-switcher-item-status">
+                            {tf.preview?.text || tf.topic}
+                          </span>
+                        ) : null}
                       </span>
-                      {tf.preview?.text || tf.topic ? (
-                        <span className="companion-chat-switcher-item-status">
-                          {tf.preview?.text || tf.topic}
-                        </span>
-                      ) : null}
-                    </span>
-                    <span className="companion-chat-switcher-badges">
-                      {tf.judging.length > 0 ? (
-                        <span className="companion-chat-switcher-badge" data-tone="live">
-                          ●
-                        </span>
-                      ) : null}
-                    </span>
-                  </button>
-                ))}
+                      <span className="companion-chat-switcher-badges">
+                        {tf.judging.length > 0 ? (
+                          <span className="companion-chat-switcher-badge" data-tone="live">
+                            ●
+                          </span>
+                        ) : null}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             ) : null}
           </div>
@@ -2225,6 +2796,282 @@ function evidenceTag(result: EvidenceObjectiveResult): string {
   return ext || "TXT";
 }
 
+function CompanionBriefCriteriaSection({
+  objective,
+  locale,
+  busy,
+  onPost,
+}: {
+  readonly objective: Objective;
+  readonly locale: CompanionChatLocale;
+  readonly busy: boolean;
+  readonly onPost: (path: string, body: Readonly<Record<string, unknown>>) => Promise<void>;
+}) {
+  const strings = companionStrings(locale);
+  const serverNote = objective.note ?? "";
+  const [briefDraft, setBriefDraft] = useState(serverNote);
+  const [briefDirty, setBriefDirty] = useState(false);
+  const syncedObjectiveIdRef = useRef(objective.id);
+  const [newCriterion, setNewCriterion] = useState("");
+  const [editingCriterionId, setEditingCriterionId] = useState<string | null>(null);
+  const [editingCriterionText, setEditingCriterionText] = useState("");
+
+  useEffect(() => {
+    if (syncedObjectiveIdRef.current !== objective.id) {
+      syncedObjectiveIdRef.current = objective.id;
+      setBriefDraft(serverNote);
+      setBriefDirty(false);
+      setNewCriterion("");
+      setEditingCriterionId(null);
+      setEditingCriterionText("");
+      return;
+    }
+    if (!briefDirty) {
+      setBriefDraft(serverNote);
+    }
+  }, [objective.id, serverNote, briefDirty]);
+
+  const criteria = Array.isArray(objective.criteria) ? objective.criteria : [];
+  const trimmedBrief = briefDraft.trim();
+  const serverTrimmed = serverNote.trim();
+  const canSaveBrief = !busy && trimmedBrief !== serverTrimmed;
+
+  return (
+    <section className="companion-objective-section" data-companion-brief-criteria="true">
+      <h3 className="companion-objective-section-title">{strings.briefSectionTitle}</h3>
+      <form
+        className="companion-brief-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!canSaveBrief) return;
+          void onPost("/objective/patch", { patch: { note: briefDraft } })
+            .then(() => setBriefDirty(false))
+            .catch(() => undefined);
+        }}
+      >
+        <textarea
+          className="companion-objective-extend-input"
+          data-companion-brief-input="true"
+          aria-label={strings.briefNoteLabel}
+          rows={3}
+          value={briefDraft}
+          placeholder={strings.briefNotePlaceholder}
+          disabled={busy}
+          onChange={(event) => {
+            setBriefDraft(event.target.value);
+            setBriefDirty(event.target.value !== serverNote);
+          }}
+        />
+        <div className="companion-objective-btn-row">
+          <button
+            type="submit"
+            className="companion-objective-btn is-primary"
+            data-companion-brief-save="true"
+            disabled={!canSaveBrief}
+          >
+            {strings.briefSave}
+          </button>
+        </div>
+      </form>
+
+      <div className="companion-criteria-editor" data-companion-criteria-editor="true">
+        {criteria.length > 0 ? (
+          <ul className="companion-objective-list">
+            {criteria.map((criterion) => {
+              const isEditing = editingCriterionId === criterion.id;
+              return (
+                <li
+                  key={criterion.id}
+                  className={`companion-criteria-edit-row${criterion.met ? " is-done" : ""}`}
+                  data-companion-criterion-item={criterion.id}
+                >
+                  {isEditing ? (
+                    <form
+                      className="companion-inline-form"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        const trimmed = editingCriterionText.trim();
+                        if (!trimmed || busy) return;
+                        void onPost("/criterion/patch", { criterionId: criterion.id, patch: { text: trimmed } })
+                          .then(() => {
+                            setEditingCriterionId(null);
+                            setEditingCriterionText("");
+                          })
+                          .catch(() => undefined);
+                      }}
+                    >
+                      <input
+                        type="text"
+                        className="companion-inline-input"
+                        data-companion-criterion-edit-input={criterion.id}
+                        value={editingCriterionText}
+                        disabled={busy}
+                        onChange={(event) => setEditingCriterionText(event.target.value)}
+                      />
+                      <button
+                        type="submit"
+                        className="companion-objective-btn is-primary"
+                        data-companion-criterion-edit-save={criterion.id}
+                        disabled={busy || editingCriterionText.trim().length === 0}
+                      >
+                        {strings.criteriaSaveBtn}
+                      </button>
+                      <button
+                        type="button"
+                        className="companion-objective-btn"
+                        disabled={busy}
+                        onClick={() => {
+                          setEditingCriterionId(null);
+                          setEditingCriterionText("");
+                        }}
+                      >
+                        {strings.criteriaCancelBtn}
+                      </button>
+                    </form>
+                  ) : (
+                    <>
+                      <span className="companion-objective-check-mark" aria-hidden="true">
+                        {criterion.met ? "✓" : "○"}
+                      </span>
+                      <span className="companion-objective-check-text">{criterion.text}</span>
+                      <button
+                        type="button"
+                        className="companion-objective-btn"
+                        data-companion-criterion-edit={criterion.id}
+                        disabled={busy}
+                        onClick={() => {
+                          setEditingCriterionId(criterion.id);
+                          setEditingCriterionText(criterion.text);
+                        }}
+                      >
+                        {strings.criteriaEditBtn}
+                      </button>
+                      <button
+                        type="button"
+                        className="companion-objective-btn"
+                        data-companion-criterion-remove={criterion.id}
+                        disabled={busy}
+                        onClick={() => {
+                          void onPost("/criterion/remove", { criterionId: criterion.id }).catch(() => undefined);
+                        }}
+                      >
+                        {strings.criteriaRemoveBtn}
+                      </button>
+                    </>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
+
+        <form
+          className="companion-inline-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const trimmed = newCriterion.trim();
+            if (!trimmed || busy) return;
+            void onPost("/criterion/add", { criterion: { text: trimmed } })
+              .then(() => setNewCriterion(""))
+              .catch(() => undefined);
+          }}
+        >
+          <input
+            type="text"
+            className="companion-inline-input"
+            data-companion-criterion-add-input="true"
+            value={newCriterion}
+            placeholder={strings.criteriaAddPlaceholder}
+            disabled={busy}
+            onChange={(event) => setNewCriterion(event.target.value)}
+          />
+          <button
+            type="submit"
+            className="companion-objective-btn is-primary"
+            data-companion-criterion-add-submit="true"
+            disabled={busy || newCriterion.trim().length === 0}
+          >
+            {strings.criteriaAddBtn}
+          </button>
+        </form>
+      </div>
+    </section>
+  );
+}
+
+function CompanionSharedFilesListSection({
+  store,
+  objectiveId,
+  refreshKey,
+  locale,
+  onOpenFile,
+}: {
+  readonly store: ServerStore;
+  readonly objectiveId: string;
+  readonly refreshKey: number;
+  readonly locale: CompanionChatLocale;
+  readonly onOpenFile: (entry: SharedFolderEntry) => void;
+}) {
+  const strings = companionStrings(locale);
+  const [entries, setEntries] = useState<readonly SharedFolderEntry[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setError(null);
+    void store
+      .request(sharedListUrl(objectiveId), { method: "GET", signal: controller.signal })
+      .then(async (response) => {
+        if (controller.signal.aborted) return;
+        if (!response.ok) {
+          setEntries([]);
+          return;
+        }
+        const payload = (await response.json()) as Partial<SharedFolderList> | null;
+        if (controller.signal.aborted) return;
+        setEntries(Array.isArray(payload?.entries) ? payload.entries : []);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setError(strings.sharedLoadError);
+          setEntries([]);
+        }
+      });
+    return () => controller.abort();
+  }, [store, objectiveId, refreshKey, strings.sharedLoadError]);
+
+  return (
+    <section className="companion-objective-section" data-companion-shared-files="true">
+      <h3 className="companion-objective-section-title">
+        {strings.sharedSectionTitle}
+        {entries && entries.length > 0 ? ` (${entries.length})` : ""}
+      </h3>
+      {error ? <p className="companion-objective-error" role="alert">{error}</p> : null}
+      {entries === null ? (
+        <p className="companion-objective-note">{strings.sharedLoading}</p>
+      ) : entries.length === 0 ? (
+        <p className="companion-objective-note">{strings.sharedEmpty}</p>
+      ) : (
+        <div className="companion-objective-results">
+          {entries.map((entry) => (
+            <button
+              key={entry.path}
+              type="button"
+              className="companion-objective-result-link"
+              data-companion-shared-file={entry.path}
+              onClick={() => onOpenFile(entry)}
+            >
+              <span className="companion-objective-result-tag">{entry.kind.toUpperCase()}</span>
+              <span className="companion-objective-result-label">{entry.path}</span>
+              <span className="companion-objective-result-note">{bytesLabel(entry.bytes)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function CompanionObjectiveDetail({
   store,
   commodoreId,
@@ -2248,15 +3095,20 @@ function CompanionObjectiveDetail({
   const objectivesT = getObjectivesT(locale);
   const readObj = useCallback(() => findAnyObjective(objectiveId), [objectiveId]);
   const objective = useSyncExternalStore(subscribeObjectiveOrFinished, readObj, readObj);
+  const timeline = useGroupTimeline(objectiveId);
   const [loading, setLoading] = useState(objective === null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [viewingEvidenceId, setViewingEvidenceId] = useState<string | null>(null);
   const [viewingSharedEntry, setViewingSharedEntry] = useState<SharedFolderEntry | null>(null);
+  const [ledgerObjectiveId, setLedgerObjectiveId] = useState<string | null>(null);
   const [planFormOpen, setPlanFormOpen] = useState(false);
   const [planContext, setPlanContext] = useState("");
   const [extendOpen, setExtendOpen] = useState(false);
   const [extendText, setExtendText] = useState("");
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState("");
+  const [proposalNotes, setProposalNotes] = useState<Readonly<Record<string, string>>>({});
   const [selectedFollowups, setSelectedFollowups] = useState<ReadonlySet<string>>(() => new Set());
   const [expandedMissions, setExpandedMissions] = useState<ReadonlySet<string>>(() => new Set());
   const [steerText, setSteerText] = useState("");
@@ -2264,13 +3116,21 @@ function CompanionObjectiveDetail({
   const [repliedConsults, setRepliedConsults] = useState<ReadonlySet<string>>(() => new Set());
 
   useEffect(() => {
+    demandGroupTimeline(objectiveId);
+  }, [objectiveId]);
+
+  useEffect(() => {
     setError(null);
     setViewingEvidenceId(null);
     setViewingSharedEntry(null);
+    setLedgerObjectiveId(null);
     setPlanFormOpen(false);
     setPlanContext("");
     setExtendOpen(false);
     setExtendText("");
+    setEditingTitle(false);
+    setTitleDraft("");
+    setProposalNotes({});
     setSelectedFollowups(new Set());
     setExpandedMissions(new Set());
     setSteerText("");
@@ -2298,6 +3158,17 @@ function CompanionObjectiveDetail({
       .catch(() => setError(strings.objectivesActionFailed))
       .finally(() => setBusy(false));
   }, [busy, strings.objectivesActionFailed]);
+
+  const groupActions = useMemo(() => ({
+    send: async (_target: unknown, text: string) => {
+      await runCompanionObjectivePost(objectiveId, locale, "/commander/steer", { context: text });
+      return { ok: true as const, targets: [] };
+    },
+    stopAll: async () => {
+      await runCompanionObjectivePost(objectiveId, locale, "/commander/stop", {});
+      return { ok: true as const, targets: [] };
+    },
+  }), [objectiveId, locale]);
 
   if (!objective) {
     return (
@@ -2338,24 +3209,68 @@ function CompanionObjectiveDetail({
   const canRequestPlan = !objective.done && !objective.awaitingReview && !objective.commenced;
   const canControlActive = !objective.done && !objective.awaitingReview && (objective.commenced || objective.commander?.started);
   const canStopActive = canControlActive && objective.stoppedAt === null;
+  const canDirectHandOff = !objective.done && !objective.awaitingReview && Boolean(objective.commenced || objective.commander?.started);
   const unansweredConsults = (objective.consultations ?? []).filter((c) => c && !c.reply && !repliedConsults.has(c.id));
   const canExtend = Boolean(objective.awaitingReview || objective.done);
   const retroHandoff = objective.handoff ?? null;
+  const sharedRefreshKey = (objective.boardUpdatedAt ?? 0) + results.length;
 
   const viewingEvidence = viewingEvidenceId
     ? results.find((entry): entry is EvidenceObjectiveResult => entry.kind === "evidence" && entry.id === viewingEvidenceId) ?? null
     : null;
 
   if (viewingSharedEntry) {
+    const fileUrl = sharedFileUrl(objective.id, viewingSharedEntry.path);
     return (
-      <CompanionSharedFileViewer
-        store={store}
-        objectiveId={objective.id}
-        entry={viewingSharedEntry}
-        locale={locale}
-        onBack={() => setViewingSharedEntry(null)}
-        onClose={onClose}
-      />
+      <div className="companion-objective-drawer-body" data-companion-shared-viewer={viewingSharedEntry.path}>
+        <div className="companion-objective-subhead">
+          <button
+            type="button"
+            className="companion-objective-nav-btn"
+            data-companion-shared-back="true"
+            onClick={() => setViewingSharedEntry(null)}
+          >
+            ← {strings.sharedBackToGoal}
+          </button>
+          <button
+            type="button"
+            className="companion-chat-head-btn is-close"
+            aria-label={strings.objectivesCloseLabel}
+            title={strings.objectivesCloseLabel}
+            onClick={onClose}
+          >
+            ×
+          </button>
+        </div>
+        <div className="companion-objective-detail-scroll">
+          <div className="companion-objective-detail-head">
+            <h2 className="companion-objective-detail-title">{viewingSharedEntry.path}</h2>
+            <span className="companion-objective-badge">{bytesLabel(viewingSharedEntry.bytes)}</span>
+          </div>
+          <div className="companion-evidence-body">
+            {viewingSharedEntry.kind === "image" ? (
+              <img
+                className="companion-evidence-image"
+                src={store.mediaUrl(fileUrl)}
+                alt={viewingSharedEntry.path}
+                draggable={false}
+              />
+            ) : viewingSharedEntry.kind === "text" ? (
+              <SharedFileTextContent
+                key={`${objective.id}:${viewingSharedEntry.path}:${viewingSharedEntry.modifiedAt}`}
+                t={objectivesT}
+                objectiveId={objective.id}
+                entry={viewingSharedEntry}
+                copyLabel={strings.sharedCopyAll}
+                copiedLabel={strings.sharedCopied}
+                loadMoreLabel={strings.sharedLoadMore}
+              />
+            ) : (
+              <p className="companion-objective-note">{strings.sharedBinaryNotice}</p>
+            )}
+          </div>
+        </div>
+      </div>
     );
   }
 
@@ -2419,20 +3334,76 @@ function CompanionObjectiveDetail({
     );
   }
 
+  if (ledgerObjectiveId) {
+    const participant = timeline.participants.find((p) => p.speaker.objectiveId === ledgerObjectiveId)?.speaker ?? {
+      kind: "commander" as const,
+      objectiveId: ledgerObjectiveId,
+      name: objective.title,
+    };
+    const ledgerEntries = timeline.entries.flatMap((entry) => {
+      if (entry.kind !== "message" || entry.speaker.objectiveId !== ledgerObjectiveId) return [];
+      const ev = entry.speaker.kind === "human"
+        ? ({ kind: "dispatch" as const, text: entry.text })
+        : ({ kind: "text" as const, text: entry.text });
+      return [{ event: ev, ...(entry.at != null ? { at: entry.at } : {}) }];
+    });
+    return (
+      <div className="companion-objective-drawer-body" data-companion-objective-ledger={ledgerObjectiveId}>
+        <ContextRailHost scope={{ kind: "objective", objectiveId: objective.id, bodyObjectiveId: ledgerObjectiveId }} slot={null}>
+          <GroupLedgerFrame
+            speaker={participant}
+            language={locale}
+            onBack={() => setLedgerObjectiveId(null)}
+          >
+            <AgentChatTranscript
+              entries={ledgerEntries}
+              language={locale}
+            />
+          </GroupLedgerFrame>
+        </ContextRailHost>
+      </div>
+    );
+  }
+
   const chosenFollowups = openFollowupCandidates.filter((candidate) => selectedFollowups.has(candidate.id));
+  const hasLiveFlow = timeline.entries.length > 0;
 
   return (
     <div className="companion-objective-drawer-body" data-companion-objective-detail={objective.id}>
       <div className="companion-objective-subhead">
-        <button
-          type="button"
-          className="companion-objective-nav-btn"
-          data-companion-objective-back="true"
-          onClick={onBack}
-        >
-          ← {strings.objectivesBackLabel}
-        </button>
         <div className="companion-objective-subhead-actions">
+          <button
+            type="button"
+            className="companion-objective-nav-btn"
+            data-companion-objective-return-chat="true"
+            onClick={onClose}
+          >
+            ← {strings.objectivesBackToChatLabel}
+          </button>
+          <button
+            type="button"
+            className="companion-objective-nav-btn"
+            data-companion-objective-back="true"
+            onClick={onBack}
+          >
+            {strings.objectivesBackLabel}
+          </button>
+        </div>
+        <div className="companion-objective-subhead-actions">
+          {!objective.archived ? (
+            <button
+              type="button"
+              className="companion-objective-nav-btn"
+              data-companion-objective-archive="true"
+              disabled={busy}
+              onClick={() => guarded(async () => {
+                await runCompanionObjectivePost(objective.id, locale, "/objective/archive", { restorable: true });
+                onBack();
+              })}
+            >
+              {strings.objectivesArchiveAction}
+            </button>
+          ) : null}
           {onOpenMainWindow ? (
             <button
               type="button"
@@ -2455,90 +3426,200 @@ function CompanionObjectiveDetail({
         </div>
       </div>
 
-      <div className="companion-objective-detail-scroll">
-        <div className="companion-objective-detail-head">
-          <h2 className="companion-objective-detail-title">{objective.title}</h2>
-          <span className="companion-objective-badge" data-tone={badge.tone}>{badge.label}</span>
-        </div>
-
-        {error ? (
-          <p className="companion-objective-error" role="alert">{error}</p>
-        ) : null}
-
-        {proposals.length > 0 ? (
-          <section className="companion-objective-section" data-companion-objective-proposals="true">
-            <div className="companion-objective-section-head">
-              <h3 className="companion-objective-section-title">{strings.objectivesProposalsHeading}</h3>
-              {proposals.length > 1 ? (
-                <button
-                  type="button"
-                  className="companion-objective-btn is-primary"
-                  data-companion-proposal-approve-all="true"
+      <ContextRailHost scope={{ kind: "objective", objectiveId: objective.id, bodyObjectiveId: objective.id }} slot={null}>
+        <div className="companion-objective-detail-scroll">
+          <div className="companion-objective-detail-head">
+            {editingTitle ? (
+              <form
+                className="companion-inline-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const trimmed = titleDraft.trim();
+                  if (!trimmed || busy) return;
+                  guarded(async () => {
+                    await runCompanionObjectivePost(objective.id, locale, "/objective/patch", {
+                      patch: { title: trimmed },
+                    });
+                    setEditingTitle(false);
+                  });
+                }}
+              >
+                <input
+                  type="text"
+                  className="companion-inline-input"
+                  data-companion-objective-title-input="true"
+                  value={titleDraft}
                   disabled={busy}
-                  onClick={() => guarded(() => runCompanionObjectivePost(objective.id, locale, "/criterion/approve-all", {}))}
+                  onChange={(event) => setTitleDraft(event.target.value)}
+                />
+                <button
+                  type="submit"
+                  className="companion-objective-btn is-primary"
+                  data-companion-objective-title-save="true"
+                  disabled={busy || titleDraft.trim().length === 0}
                 >
-                  {strings.objectivesApproveAll}
+                  {strings.objectivesRenameSave}
                 </button>
-              ) : null}
-            </div>
-            <div className="companion-objective-proposals">
-              {proposals.map((proposal) => {
-                const target = proposal.target
-                  ? criteria.find((criterion) => criterion.id === proposal.target) ?? null
-                  : null;
-                const displayText = proposal.kind === "retire" || proposal.kind === "recheck"
-                  ? (target?.text ?? proposal.text ?? "")
-                  : (proposal.text ?? target?.text ?? "");
-                return (
-                  <div key={proposal.id} className="companion-objective-proposal-card" data-proposal-id={proposal.id}>
-                    <div className="companion-objective-proposal-meta">
-                      <span className="companion-objective-proposal-kind">{strings.objectivesProposalKind(proposal.kind)}</span>
-                    </div>
-                    {proposal.kind === "revise" && target ? (
-                      <p className="companion-objective-proposal-del"><del>{target.text}</del></p>
-                    ) : null}
-                    <p className="companion-objective-proposal-text">{displayText}</p>
-                    {proposal.reason ? (
-                      <p className="companion-objective-proposal-reason">{proposal.reason}</p>
-                    ) : null}
-                    <div className="companion-objective-btn-row">
-                      <button
-                        type="button"
-                        className="companion-objective-btn is-primary"
-                        data-companion-proposal-approve={proposal.id}
-                        disabled={busy}
-                        onClick={() => guarded(() => runCompanionObjectivePost(objective.id, locale, "/criterion/approve", { proposalId: proposal.id }))}
-                      >
-                        {strings.objectivesApprove}
-                      </button>
-                      <button
-                        type="button"
-                        className="companion-objective-btn"
-                        data-companion-proposal-reject={proposal.id}
-                        disabled={busy}
-                        onClick={() => guarded(() => runCompanionObjectivePost(objective.id, locale, "/criterion/reject", { proposalId: proposal.id }))}
-                      >
-                        {strings.objectivesReject}
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-            {hasCriteriaHold ? (
-              <div className="companion-objective-btn-row">
                 <button
                   type="button"
                   className="companion-objective-btn"
                   disabled={busy}
-                  onClick={() => guarded(() => returnPersonHold(objective.id, "criteria"))}
+                  onClick={() => setEditingTitle(false)}
                 >
-                  {strings.objectivesGiveBack}
+                  {strings.objectivesCancel}
                 </button>
+              </form>
+            ) : (
+              <>
+                <h2 className="companion-objective-detail-title">{objective.title}</h2>
+                <button
+                  type="button"
+                  className="companion-objective-nav-btn"
+                  data-companion-objective-rename="true"
+                  disabled={busy}
+                  onClick={() => {
+                    setTitleDraft(objective.title);
+                    setEditingTitle(true);
+                  }}
+                >
+                  {strings.objectivesRenameTitle}
+                </button>
+                <span className="companion-objective-badge" data-tone={badge.tone}>{badge.label}</span>
+              </>
+            )}
+          </div>
+
+          {error ? (
+            <p className="companion-objective-error" role="alert">{error}</p>
+          ) : null}
+
+          {hasLiveFlow ? (
+            <section className="companion-objective-section companion-objective-flow-section" data-companion-objective-flow="true">
+              <CommanderFlowConversation
+                snapshot={timeline}
+                language={locale}
+                variant="thread"
+                awaitingCheckpoint={Boolean(objective.awaitingReview || objective.awaitingHandoff)}
+                onOpenLedger={(targetId) => setLedgerObjectiveId(targetId)}
+                composer={canControlActive ? (
+                  <GroupComposer
+                    rootObjectiveId={objective.id}
+                    snapshot={timeline}
+                    actions={groupActions}
+                    language={locale}
+                    onStopOne={async () => {
+                      await runCompanionObjectivePost(objective.id, locale, "/commander/stop", {});
+                    }}
+                  />
+                ) : null}
+              />
+            </section>
+          ) : null}
+
+          {proposals.length > 0 ? (
+            <section className="companion-objective-section" data-companion-objective-proposals="true">
+              <div className="companion-objective-section-head">
+                <h3 className="companion-objective-section-title">{strings.objectivesProposalsHeading}</h3>
+                {proposals.length > 1 ? (
+                  <button
+                    type="button"
+                    className="companion-objective-btn is-primary"
+                    data-companion-proposal-approve-all="true"
+                    disabled={busy}
+                    onClick={() => guarded(() => runCompanionObjectivePost(objective.id, locale, "/criterion/approve-all", {}))}
+                  >
+                    {strings.objectivesApproveAll}
+                  </button>
+                ) : null}
               </div>
-            ) : null}
-          </section>
-        ) : null}
+              <div className="companion-objective-proposals">
+                {proposals.map((proposal) => {
+                  const target = proposal.target
+                    ? criteria.find((criterion) => criterion.id === proposal.target) ?? null
+                    : null;
+                  const displayText = proposal.kind === "retire" || proposal.kind === "recheck"
+                    ? (target?.text ?? proposal.text ?? "")
+                    : (proposal.text ?? target?.text ?? "");
+                  const noteDraft = proposalNotes[proposal.id] ?? proposal.annotation ?? "";
+                  return (
+                    <div key={proposal.id} className="companion-objective-proposal-card" data-proposal-id={proposal.id}>
+                      <div className="companion-objective-proposal-meta">
+                        <span className="companion-objective-proposal-kind">{strings.objectivesProposalKind(proposal.kind)}</span>
+                      </div>
+                      {proposal.kind === "revise" && target ? (
+                        <p className="companion-objective-proposal-del"><del>{target.text}</del></p>
+                      ) : null}
+                      <p className="companion-objective-proposal-text">{displayText}</p>
+                      {proposal.reason ? (
+                        <p className="companion-objective-proposal-reason">{proposal.reason}</p>
+                      ) : null}
+                      <form
+                        className="companion-inline-form"
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          if (busy || noteDraft === (proposal.annotation ?? "")) return;
+                          guarded(() => runCompanionObjectivePost(objective.id, locale, "/criterion/annotate", {
+                            proposalId: proposal.id,
+                            annotation: noteDraft,
+                          }));
+                        }}
+                      >
+                        <input
+                          type="text"
+                          className="companion-inline-input"
+                          data-companion-proposal-annotate={proposal.id}
+                          value={noteDraft}
+                          placeholder={strings.objectivesProposalNotePlaceholder}
+                          disabled={busy}
+                          onChange={(event) => setProposalNotes((prev) => ({ ...prev, [proposal.id]: event.target.value }))}
+                        />
+                        <button
+                          type="submit"
+                          className="companion-objective-btn"
+                          data-companion-proposal-annotate-save={proposal.id}
+                          disabled={busy || noteDraft === (proposal.annotation ?? "")}
+                        >
+                          {strings.objectivesProposalNoteSave}
+                        </button>
+                      </form>
+                      <div className="companion-objective-btn-row">
+                        <button
+                          type="button"
+                          className="companion-objective-btn is-primary"
+                          data-companion-proposal-approve={proposal.id}
+                          disabled={busy}
+                          onClick={() => guarded(() => runCompanionObjectivePost(objective.id, locale, "/criterion/approve", { proposalId: proposal.id }))}
+                        >
+                          {strings.objectivesApprove}
+                        </button>
+                        <button
+                          type="button"
+                          className="companion-objective-btn"
+                          data-companion-proposal-reject={proposal.id}
+                          disabled={busy}
+                          onClick={() => guarded(() => runCompanionObjectivePost(objective.id, locale, "/criterion/reject", { proposalId: proposal.id }))}
+                        >
+                          {strings.objectivesReject}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              {hasCriteriaHold ? (
+                <div className="companion-objective-btn-row">
+                  <button
+                    type="button"
+                    className="companion-objective-btn"
+                    disabled={busy}
+                    onClick={() => guarded(() => returnPersonHold(objective.id, "criteria"))}
+                  >
+                    {strings.objectivesGiveBack}
+                  </button>
+                </div>
+              ) : null}
+            </section>
+          ) : null}
 
         {canCommence || canRequestPlan ? (
           <section className="companion-objective-section" data-companion-objective-commence="true">
@@ -2613,17 +3694,30 @@ function CompanionObjectiveDetail({
           <section className="companion-objective-section" data-companion-objective-controls="true">
             <div className="companion-objective-section-head">
               <h3 className="companion-objective-section-title">{strings.objectivesControlsHeading}</h3>
-              {canStopActive ? (
-                <button
-                  type="button"
-                  className="companion-objective-btn is-danger"
-                  data-companion-objective-stop="true"
-                  disabled={busy}
-                  onClick={() => guarded(() => runCompanionObjectivePost(objective.id, locale, "/commander/stop", {}))}
-                >
-                  {strings.objectivesStopAction}
-                </button>
-              ) : null}
+              <div className="companion-objective-btn-row">
+                {canDirectHandOff ? (
+                  <button
+                    type="button"
+                    className="companion-objective-btn"
+                    data-companion-objective-handoff="true"
+                    disabled={busy}
+                    onClick={() => guarded(() => runCompanionObjectivePost(objective.id, locale, "/objective/hand-off", {}))}
+                  >
+                    {strings.objectivesHandOffAction}
+                  </button>
+                ) : null}
+                {canStopActive ? (
+                  <button
+                    type="button"
+                    className="companion-objective-btn is-danger"
+                    data-companion-objective-stop="true"
+                    disabled={busy}
+                    onClick={() => guarded(() => runCompanionObjectivePost(objective.id, locale, "/commander/stop", {}))}
+                  >
+                    {strings.objectivesStopAction}
+                  </button>
+                ) : null}
+              </div>
             </div>
             <form
               className="companion-inline-form"
@@ -2864,6 +3958,39 @@ function CompanionObjectiveDetail({
                         </span>
                       ) : null}
                     </span>
+                    <span className="companion-objective-followup-actions">
+                      <button
+                        type="button"
+                        className="companion-objective-btn is-primary"
+                        data-companion-followup-adopt={candidate.id}
+                        disabled={busy}
+                        onClick={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          guarded(() => runCompanionObjectivePost(objective.id, locale, "/followup/adopt", {
+                            batchId: newBatchId(),
+                            followups: [{ id: candidate.id, rev: candidate.rev }],
+                          }));
+                        }}
+                      >
+                        {strings.objectivesFollowupAdopt}
+                      </button>
+                      <button
+                        type="button"
+                        className="companion-objective-btn"
+                        data-companion-followup-discard={candidate.id}
+                        disabled={busy}
+                        onClick={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          guarded(() => runCompanionObjectivePost(objective.id, locale, "/followup/discard", {
+                            candidateId: candidate.id,
+                          }));
+                        }}
+                      >
+                        {strings.objectivesFollowupDiscard}
+                      </button>
+                    </span>
                   </label>
                 );
               })}
@@ -3029,7 +4156,7 @@ function CompanionObjectiveDetail({
           </section>
         ) : null}
 
-        <CompanionBriefCriteriaEditor
+        <CompanionBriefCriteriaSection
           objective={objective}
           locale={locale}
           busy={busy}
@@ -3051,53 +4178,35 @@ function CompanionObjectiveDetail({
             })}
         />
 
-        <CompanionSharedFilesSection
+        <CompanionSharedFilesListSection
           store={store}
           objectiveId={objective.id}
+          refreshKey={sharedRefreshKey}
           locale={locale}
           onOpenFile={(entry) => setViewingSharedEntry(entry)}
         />
-
-        {criteria.length > 0 ? (
-          <section className="companion-objective-section" data-companion-objective-criteria="true">
-            <h3 className="companion-objective-section-title">
-              {strings.objectivesCriteriaHeading} ({criteria.filter((c) => Boolean(c.met)).length}/{criteria.length})
-            </h3>
-            <ul className="companion-objective-list">
-              {criteria.map((criterion) => (
-                <li key={criterion.id} className={`companion-objective-check-row${criterion.met ? " is-done" : ""}`}>
-                  <span className="companion-objective-check-mark" aria-hidden="true">
-                    {criterion.met ? "✓" : "○"}
-                  </span>
-                  <span className="companion-objective-check-text">{criterion.text}</span>
-                </li>
-              ))}
-            </ul>
-          </section>
-        ) : null}
       </div>
+      </ContextRailHost>
     </div>
   );
 }
 
-function CompanionObjectiveDrawer({
+function CompanionObjectivesListBody({
   store,
   commodoreId,
-  selectedObjectiveId,
   locale,
-  openExternal,
+  showNewHeader = false,
+  newOpenExternal,
+  onNewOpenChange,
   onSelectObjective,
-  onClose,
-  onOpenMainWindow,
 }: {
   readonly store: ServerStore;
   readonly commodoreId: string;
-  readonly selectedObjectiveId: string | null;
   readonly locale: CompanionChatLocale;
-  readonly openExternal: (url: string) => void;
-  readonly onSelectObjective: (objectiveId: string | null) => void;
-  readonly onClose: () => void;
-  readonly onOpenMainWindow?: ((commodoreId: string | null, objectiveId?: string | null, connectionId?: string | null) => void) | null;
+  readonly showNewHeader?: boolean;
+  readonly newOpenExternal?: boolean;
+  readonly onNewOpenChange?: (open: boolean) => void;
+  readonly onSelectObjective: (objectiveId: string) => void;
 }) {
   const strings = companionStrings(locale);
   const board = useObjectiveBoard(commodoreId);
@@ -3106,12 +4215,25 @@ function CompanionObjectiveDrawer({
     return list.length > 0 ? list : EMPTY_OBJECTIVES;
   }, [commodoreId]);
   const finished = useSyncExternalStore(subscribeObjectiveOrFinished, readFinished, readFinished);
-  const [newOpen, setNewOpen] = useState(false);
+  const [localNewOpen, setLocalNewOpen] = useState(false);
+  const newOpen = newOpenExternal !== undefined ? newOpenExternal : localNewOpen;
+  const setNewOpen = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
+    const resolved = typeof next === "function" ? next(newOpen) : next;
+    if (onNewOpenChange) onNewOpenChange(resolved);
+    else setLocalNewOpen(resolved);
+  }, [newOpen, onNewOpenChange]);
   const [newTitle, setNewTitle] = useState("");
   const [newBrief, setNewBrief] = useState("");
   const [newTheaterId, setNewTheaterId] = useState<string>("");
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [showAllDone, setShowAllDone] = useState(false);
+
+  useEffect(() => {
+    setSearchQuery("");
+    setShowAllDone(false);
+  }, [commodoreId]);
 
   const availableTheaters = useMemo(() => {
     const owner = readCommodoreList(store).find((row) => row.commodoreId === commodoreId);
@@ -3171,8 +4293,9 @@ function CompanionObjectiveDrawer({
     } finally {
       setCreating(false);
     }
-  }, [newTitle, newBrief, newTheaterId, availableTheaters, creating, store, commodoreId, locale, onSelectObjective, strings.objectivesActionFailed]);
+  }, [newTitle, newBrief, newTheaterId, availableTheaters, creating, store, commodoreId, locale, onSelectObjective, setNewOpen, strings.objectivesActionFailed]);
 
+  const normalizedSearch = searchQuery.trim().toLowerCase();
   const sortedObjectives = useMemo(() => {
     const seen = new Set<string>();
     const active: Objective[] = [];
@@ -3180,6 +4303,10 @@ function CompanionObjectiveDrawer({
     for (const obj of [...board.objectives, ...finished]) {
       if (!obj || obj.removed || obj.archived || seen.has(obj.id)) continue;
       seen.add(obj.id);
+      if (normalizedSearch) {
+        const hay = `${obj.title} ${obj.note ?? ""}`.toLowerCase();
+        if (!hay.includes(normalizedSearch)) continue;
+      }
       if (obj.done) done.push(obj);
       else active.push(obj);
     }
@@ -3189,8 +4316,237 @@ function CompanionObjectiveDrawer({
       return pa - pb || (b.boardUpdatedAt ?? b.createdAt) - (a.boardUpdatedAt ?? a.createdAt);
     });
     done.sort((a, b) => (b.done?.at ?? b.createdAt) - (a.done?.at ?? a.createdAt));
-    return { active, done: done.slice(0, 5) };
-  }, [board.objectives, finished, strings]);
+    return { active, done };
+  }, [board.objectives, finished, normalizedSearch, strings]);
+  const visibleDone = showAllDone || normalizedSearch.length > 0 ? sortedObjectives.done : sortedObjectives.done.slice(0, 5);
+  const hiddenDoneCount = Math.max(0, sortedObjectives.done.length - visibleDone.length);
+
+  return (
+    <div className={showNewHeader ? "companion-rail-goals-list" : "companion-objective-detail-scroll"}>
+      <div className="companion-objective-search-wrap companion-rail-goals-toolbar">
+        <input
+          type="search"
+          className="companion-inline-input"
+          data-companion-objective-search="true"
+          value={searchQuery}
+          placeholder={strings.objectivesSearchPlaceholder}
+          aria-label={strings.objectivesSearchPlaceholder}
+          onChange={(event) => setSearchQuery(event.target.value)}
+        />
+        {showNewHeader ? (
+          <button
+            type="button"
+            className="companion-objective-nav-btn"
+            data-companion-objective-new-toggle="true"
+            aria-expanded={newOpen}
+            onClick={() => {
+              setCreateError(null);
+              setNewOpen((prev) => !prev);
+            }}
+          >
+            {strings.objectivesNewAction}
+          </button>
+        ) : null}
+      </div>
+      {newOpen ? (
+        <form
+          className="companion-objective-new-form"
+          data-companion-objective-new-form="true"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void handleCreateObjective();
+          }}
+        >
+          <h3 className="companion-objective-section-title">{strings.objectivesNewHeading}</h3>
+          {createError ? <p className="companion-objective-error" role="alert">{createError}</p> : null}
+          {availableTheaters.length === 0 ? (
+            <p className="companion-objective-note">{strings.objectivesNewNoTheater}</p>
+          ) : (
+            <>
+              {availableTheaters.length > 1 ? (
+                <div
+                  className="companion-objective-btn-row"
+                  role="radiogroup"
+                  aria-label={strings.objectivesNewTheaterLabel}
+                  data-companion-objective-new-theaters="true"
+                >
+                  {availableTheaters.map((th) => {
+                    const selected = th.theaterId === newTheaterId;
+                    return (
+                      <button
+                        key={th.theaterId}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        className={`companion-objective-btn${selected ? " is-primary" : ""}`}
+                        data-companion-objective-new-theater={th.theaterId}
+                        disabled={creating}
+                        onClick={() => setNewTheaterId(th.theaterId)}
+                      >
+                        {th.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="companion-objective-note">
+                  {strings.objectivesNewTheaterLabel}: {availableTheaters[0]!.label}
+                </p>
+              )}
+              <input
+                type="text"
+                className="companion-inline-input"
+                data-companion-objective-new-title="true"
+                value={newTitle}
+                placeholder={strings.objectivesNewTitlePlaceholder}
+                disabled={creating}
+                onChange={(event) => setNewTitle(event.target.value)}
+              />
+              <input
+                type="text"
+                className="companion-inline-input"
+                data-companion-objective-new-brief="true"
+                value={newBrief}
+                placeholder={strings.objectivesNewBriefPlaceholder}
+                disabled={creating}
+                onChange={(event) => setNewBrief(event.target.value)}
+              />
+              <div className="companion-objective-btn-row">
+                <button
+                  type="submit"
+                  className="companion-objective-btn is-primary"
+                  data-companion-objective-new-submit="true"
+                  disabled={creating || newTitle.trim().length === 0}
+                >
+                  {strings.objectivesNewSubmit}
+                </button>
+                <button
+                  type="button"
+                  className="companion-objective-btn"
+                  disabled={creating}
+                  onClick={() => setNewOpen(false)}
+                >
+                  {strings.objectivesCancel}
+                </button>
+              </div>
+            </>
+          )}
+        </form>
+      ) : null}
+      {sortedObjectives.active.length === 0 && sortedObjectives.done.length === 0 ? (
+        <p className="companion-objective-empty">
+          {normalizedSearch ? strings.objectivesSearchEmpty : strings.objectivesEmpty}
+        </p>
+      ) : (
+        <>
+          {sortedObjectives.active.length > 0 ? (
+            <div className="companion-objective-items">
+              {sortedObjectives.active.map((obj) => {
+                const badge = objectiveBadgeMeta(obj, strings);
+                const missions = Array.isArray(obj.missions) ? obj.missions : [];
+                const missionsDone = missions.filter((m) => m.done).length;
+                const criteria = Array.isArray(obj.criteria) ? obj.criteria : [];
+                const criteriaMet = criteria.filter((c) => Boolean(c.met)).length;
+                const resultsCount = Array.isArray(obj.results) ? obj.results.length : 0;
+                const parts: string[] = [];
+                if (missions.length > 0) parts.push(strings.objectivesMissionSummary(missionsDone, missions.length));
+                if (criteria.length > 0) parts.push(strings.objectivesCriteriaSummary(criteriaMet, criteria.length));
+                if (resultsCount > 0) parts.push(strings.objectivesResultSummary(resultsCount));
+                return (
+                  <button
+                    key={obj.id}
+                    type="button"
+                    className="companion-objective-item"
+                    data-companion-objective-item={obj.id}
+                    onClick={() => onSelectObjective(obj.id)}
+                  >
+                    <div className="companion-objective-item-top">
+                      <span className="companion-objective-item-title">{obj.title}</span>
+                      <span className="companion-objective-badge" data-tone={badge.tone}>{badge.label}</span>
+                    </div>
+                    {parts.length > 0 ? (
+                      <span className="companion-objective-item-meta">{parts.join(" · ")}</span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+          {visibleDone.length > 0 ? (
+            <div className="companion-objective-done-group">
+              <p className="companion-objective-group-label">{strings.objectivesCompletedHeading}</p>
+              <div className="companion-objective-items">
+                {visibleDone.map((obj) => (
+                  <button
+                    key={obj.id}
+                    type="button"
+                    className="companion-objective-item is-done"
+                    data-companion-objective-item={obj.id}
+                    onClick={() => onSelectObjective(obj.id)}
+                  >
+                    <div className="companion-objective-item-top">
+                      <span className="companion-objective-item-title">{obj.title}</span>
+                      <span className="companion-objective-badge" data-tone="good">{strings.objectivesStatusDone}</span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+              {hiddenDoneCount > 0 ? (
+                <button
+                  type="button"
+                  className="companion-objective-btn companion-objective-show-more"
+                  data-companion-objective-show-more="true"
+                  onClick={() => setShowAllDone(true)}
+                >
+                  {strings.objectivesShowMoreDone(hiddenDoneCount)}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
+}
+
+function CompanionContextRailGoalsList({ commodoreId, onSelect }: CommodoreTasksListProps) {
+  const activeServer = useActiveServerStore();
+  const locale: CompanionChatLocale = useConsoleLocale() === "ko" ? "ko" : "en";
+  if (!activeServer) return null;
+  return (
+    <CompanionObjectivesListBody
+      store={activeServer}
+      commodoreId={commodoreId}
+      locale={locale}
+      showNewHeader
+      onSelectObjective={(objectiveId) => {
+        onSelect?.({ objectiveId, open: undefined, hasRecord: true });
+      }}
+    />
+  );
+}
+
+function CompanionObjectiveDrawer({
+  store,
+  commodoreId,
+  selectedObjectiveId,
+  locale,
+  openExternal,
+  onSelectObjective,
+  onClose,
+  onOpenMainWindow,
+}: {
+  readonly store: ServerStore;
+  readonly commodoreId: string;
+  readonly selectedObjectiveId: string | null;
+  readonly locale: CompanionChatLocale;
+  readonly openExternal: (url: string) => void;
+  readonly onSelectObjective: (objectiveId: string | null) => void;
+  readonly onClose: () => void;
+  readonly onOpenMainWindow?: ((commodoreId: string | null, objectiveId?: string | null, connectionId?: string | null) => void) | null;
+}) {
+  const strings = companionStrings(locale);
+  const [newOpen, setNewOpen] = useState(false);
 
   return (
     <aside
@@ -3220,10 +4576,7 @@ function CompanionObjectiveDrawer({
                 className="companion-objective-nav-btn"
                 data-companion-objective-new-toggle="true"
                 aria-expanded={newOpen}
-                onClick={() => {
-                  setCreateError(null);
-                  setNewOpen((prev) => !prev);
-                }}
+                onClick={() => setNewOpen((prev) => !prev)}
               >
                 {strings.objectivesNewAction}
               </button>
@@ -3238,153 +4591,14 @@ function CompanionObjectiveDrawer({
               </button>
             </div>
           </div>
-          <div className="companion-objective-detail-scroll">
-            {newOpen ? (
-              <form
-                className="companion-objective-new-form"
-                data-companion-objective-new-form="true"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void handleCreateObjective();
-                }}
-              >
-                <h3 className="companion-objective-section-title">{strings.objectivesNewHeading}</h3>
-                {createError ? <p className="companion-objective-error" role="alert">{createError}</p> : null}
-                {availableTheaters.length === 0 ? (
-                  <p className="companion-objective-note">{strings.objectivesNewNoTheater}</p>
-                ) : (
-                  <>
-                    {availableTheaters.length > 1 ? (
-                      <div
-                        className="companion-objective-btn-row"
-                        role="radiogroup"
-                        aria-label={strings.objectivesNewTheaterLabel}
-                        data-companion-objective-new-theaters="true"
-                      >
-                        {availableTheaters.map((th) => {
-                          const selected = th.theaterId === newTheaterId;
-                          return (
-                            <button
-                              key={th.theaterId}
-                              type="button"
-                              role="radio"
-                              aria-checked={selected}
-                              className={`companion-objective-btn${selected ? " is-primary" : ""}`}
-                              data-companion-objective-new-theater={th.theaterId}
-                              disabled={creating}
-                              onClick={() => setNewTheaterId(th.theaterId)}
-                            >
-                              {th.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <p className="companion-objective-note">
-                        {strings.objectivesNewTheaterLabel}: {availableTheaters[0]!.label}
-                      </p>
-                    )}
-                    <input
-                      type="text"
-                      className="companion-inline-input"
-                      data-companion-objective-new-title="true"
-                      value={newTitle}
-                      placeholder={strings.objectivesNewTitlePlaceholder}
-                      disabled={creating}
-                      onChange={(event) => setNewTitle(event.target.value)}
-                    />
-                    <input
-                      type="text"
-                      className="companion-inline-input"
-                      data-companion-objective-new-brief="true"
-                      value={newBrief}
-                      placeholder={strings.objectivesNewBriefPlaceholder}
-                      disabled={creating}
-                      onChange={(event) => setNewBrief(event.target.value)}
-                    />
-                    <div className="companion-objective-btn-row">
-                      <button
-                        type="submit"
-                        className="companion-objective-btn is-primary"
-                        data-companion-objective-new-submit="true"
-                        disabled={creating || newTitle.trim().length === 0}
-                      >
-                        {strings.objectivesNewSubmit}
-                      </button>
-                      <button
-                        type="button"
-                        className="companion-objective-btn"
-                        disabled={creating}
-                        onClick={() => setNewOpen(false)}
-                      >
-                        {strings.objectivesCancel}
-                      </button>
-                    </div>
-                  </>
-                )}
-              </form>
-            ) : null}
-            {sortedObjectives.active.length === 0 && sortedObjectives.done.length === 0 ? (
-              <p className="companion-objective-empty">{strings.objectivesEmpty}</p>
-            ) : (
-              <>
-                {sortedObjectives.active.length > 0 ? (
-                  <div className="companion-objective-items">
-                    {sortedObjectives.active.map((obj) => {
-                      const badge = objectiveBadgeMeta(obj, strings);
-                      const missions = Array.isArray(obj.missions) ? obj.missions : [];
-                      const missionsDone = missions.filter((m) => m.done).length;
-                      const criteria = Array.isArray(obj.criteria) ? obj.criteria : [];
-                      const criteriaMet = criteria.filter((c) => Boolean(c.met)).length;
-                      const resultsCount = Array.isArray(obj.results) ? obj.results.length : 0;
-                      const parts: string[] = [];
-                      if (missions.length > 0) parts.push(strings.objectivesMissionSummary(missionsDone, missions.length));
-                      if (criteria.length > 0) parts.push(strings.objectivesCriteriaSummary(criteriaMet, criteria.length));
-                      if (resultsCount > 0) parts.push(strings.objectivesResultSummary(resultsCount));
-                      return (
-                        <button
-                          key={obj.id}
-                          type="button"
-                          className="companion-objective-item"
-                          data-companion-objective-item={obj.id}
-                          onClick={() => onSelectObjective(obj.id)}
-                        >
-                          <div className="companion-objective-item-top">
-                            <span className="companion-objective-item-title">{obj.title}</span>
-                            <span className="companion-objective-badge" data-tone={badge.tone}>{badge.label}</span>
-                          </div>
-                          {parts.length > 0 ? (
-                            <span className="companion-objective-item-meta">{parts.join(" · ")}</span>
-                          ) : null}
-                        </button>
-                      );
-                    })}
-                  </div>
-                ) : null}
-                {sortedObjectives.done.length > 0 ? (
-                  <div className="companion-objective-done-group">
-                    <p className="companion-objective-group-label">{strings.objectivesCompletedHeading}</p>
-                    <div className="companion-objective-items">
-                      {sortedObjectives.done.map((obj) => (
-                        <button
-                          key={obj.id}
-                          type="button"
-                          className="companion-objective-item is-done"
-                          data-companion-objective-item={obj.id}
-                          onClick={() => onSelectObjective(obj.id)}
-                        >
-                          <div className="companion-objective-item-top">
-                            <span className="companion-objective-item-title">{obj.title}</span>
-                            <span className="companion-objective-badge" data-tone="good">{strings.objectivesStatusDone}</span>
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
-              </>
-            )}
-          </div>
+          <CompanionObjectivesListBody
+            store={store}
+            commodoreId={commodoreId}
+            locale={locale}
+            newOpenExternal={newOpen}
+            onNewOpenChange={setNewOpen}
+            onSelectObjective={(objectiveId) => onSelectObjective(objectiveId)}
+          />
         </div>
       )}
     </aside>
@@ -3624,6 +4838,7 @@ function CompanionAttentionQueue({
   approvalStore,
   rosterStore,
   locale,
+  platform,
   onClose,
   onSelectCommodore,
   onOpenObjective,
@@ -3632,13 +4847,14 @@ function CompanionAttentionQueue({
   readonly approvalStore: CompanionApprovalStore;
   readonly rosterStore: CompanionMultiServerRosterStore;
   readonly locale: CompanionChatLocale;
+  readonly platform: CompanionChatPlatform;
   readonly onClose: () => void;
   readonly onSelectCommodore: (commodoreId: string, displayLabel: string | null, connectionId: string) => void;
   readonly onOpenObjective: (commodoreId: string, objectiveId: string, connectionId: string) => void;
 }) {
   const runtime = useScreenRuntime();
   useSwitcherRosterRevision(approvalStore, rosterStore);
-  const strings = companionStrings(locale);
+  const strings = companionStrings(locale, platform);
   const commodoreT = getCommodoreT(locale);
   const servers = runtime.servers.all.get();
   const activeServerId = runtime.serverAccess?.active()?.id ?? runtime.servers.activeId.get();
@@ -4431,6 +5647,207 @@ function CompanionAttentionQueue({
   );
 }
 
+function CompanionTaskforceSurface({
+  activeServer,
+  selectedTaskforceId,
+  seenSeqByKey,
+  locale,
+  platform,
+  searchOpen,
+  onCloseSearch,
+  onSelectTaskforce,
+  onMarkSeen,
+  onOpenCommodore,
+  onOpenObjective,
+  onClose,
+}: {
+  readonly activeServer: ServerStore | null;
+  readonly selectedTaskforceId: string | null;
+  readonly seenSeqByKey: Readonly<Record<string, number>>;
+  readonly locale: CompanionChatLocale;
+  readonly platform: CompanionChatPlatform;
+  readonly searchOpen: boolean;
+  readonly onCloseSearch: () => void;
+  readonly onSelectTaskforce: (taskforceId: string | null) => void;
+  readonly onMarkSeen: (connectionId: string | null, taskforceId: string, seq: number) => void;
+  readonly onOpenCommodore: (commodoreId: string) => void;
+  readonly onOpenObjective: (commodoreId: string, objectiveId: string) => void;
+  readonly onClose: () => void;
+}) {
+  const strings = companionStrings(locale, platform);
+  const taskforces = useTaskforces();
+  const thread = useTaskforce(selectedTaskforceId ?? "");
+  const [createOpen, setCreateOpen] = useState(false);
+  const surfaceRef = useRef<HTMLElement | null>(null);
+  const connId = activeServer?.id ?? null;
+
+  useEffect(() => {
+    void refreshTaskforces(activeServer).catch(() => undefined);
+  }, [activeServer]);
+
+  useEffect(() => {
+    if (!selectedTaskforceId) return;
+    void loadTaskforce(selectedTaskforceId, false, activeServer).catch(() => undefined);
+  }, [selectedTaskforceId, activeServer]);
+
+  const activeSummary = selectedTaskforceId
+    ? taskforces.find((row) => row.id === selectedTaskforceId) ?? null
+    : null;
+  const maxSeq = useMemo(() => {
+    let best = activeSummary?.lastSeq ?? 0;
+    for (const entry of thread.entries) {
+      if (entry.seq > best) best = entry.seq;
+    }
+    return best;
+  }, [activeSummary?.lastSeq, thread.entries]);
+
+  useEffect(() => {
+    if (!selectedTaskforceId) return;
+    onMarkSeen(connId, selectedTaskforceId, maxSeq);
+  }, [connId, selectedTaskforceId, maxSeq, onMarkSeen]);
+
+  const railScope = useMemo(
+    () => selectedTaskforceId ? ({
+      kind: "surface" as const,
+      surfaceId: TASKFORCE_SURFACE_ID,
+      params: {
+        taskforceId: selectedTaskforceId,
+        onOpenCommodore: (cid: string) => {
+          onClose();
+          onOpenCommodore(cid);
+        },
+        onOpenObjective: (ownerCid: string, objId: string) => {
+          onClose();
+          onOpenObjective(ownerCid, objId);
+        },
+      },
+    }) : null,
+    [selectedTaskforceId, onClose, onOpenCommodore, onOpenObjective],
+  );
+
+  return (
+    <aside
+      ref={surfaceRef}
+      id="companion-taskforce-drawer"
+      className="companion-taskforce-drawer"
+      aria-label={strings.taskforceLabel}
+      data-companion-taskforce-drawer="true"
+    >
+      <div className="companion-objective-subhead">
+        {selectedTaskforceId ? (
+          <button
+            type="button"
+            className="companion-objective-nav-btn"
+            data-companion-taskforce-back="true"
+            onClick={() => onSelectTaskforce(null)}
+          >
+            ← {strings.taskforceBackLabel}
+          </button>
+        ) : (
+          <h2 className="companion-objective-drawer-heading">{strings.taskforceLabel}</h2>
+        )}
+        {selectedTaskforceId ? (
+          <span className="companion-taskforce-room-title">
+            {thread.state?.name ?? activeSummary?.name ?? selectedTaskforceId}
+          </span>
+        ) : null}
+        <div className="companion-objective-subhead-actions">
+          <button
+            type="button"
+            className="companion-objective-nav-btn"
+            data-companion-taskforce-new="true"
+            onClick={() => setCreateOpen(true)}
+          >
+            {strings.taskforceNewLabel}
+          </button>
+          <button
+            type="button"
+            className="companion-chat-head-btn is-close"
+            data-companion-taskforce-close="true"
+            aria-label={strings.taskforceCloseLabel}
+            title={strings.taskforceCloseLabel}
+            onClick={onClose}
+          >
+            ×
+          </button>
+        </div>
+      </div>
+
+      {selectedTaskforceId && railScope ? (
+        <div className="companion-taskforce-thread-wrap" data-companion-taskforce-thread={selectedTaskforceId}>
+          <CompanionInlineSearchBar
+            open={searchOpen}
+            locale={locale}
+            platform={platform}
+            scopeRef={surfaceRef}
+            onClose={onCloseSearch}
+          />
+          <ContextRailHost scope={railScope} slot={null}>
+            <div className="conversation-body is-surface companion-taskforce-shared-body">
+              <TaskforceBody
+                key={selectedTaskforceId}
+                id={selectedTaskforceId}
+                language={locale}
+                onOpenObjective={(ownerCid, objId) => {
+                  onClose();
+                  onOpenObjective(ownerCid, objId);
+                }}
+              />
+            </div>
+          </ContextRailHost>
+        </div>
+      ) : (
+        <div className="companion-objective-detail-scroll">
+          {taskforces.length === 0 ? (
+            <p className="companion-objective-empty">{strings.taskforceEmpty}</p>
+          ) : (
+            <div className="companion-objective-items" data-companion-taskforce-list="true">
+              {taskforces.map((tf) => {
+                const scopedKey = `${connId ?? ""}::${tf.id}`;
+                const seenSeq = seenSeqByKey[scopedKey] ?? 0;
+                const hasUnread = tf.lastSeq > seenSeq;
+                const isJudging = tf.judging.length > 0;
+                return (
+                  <button
+                    key={tf.id}
+                    type="button"
+                    className={`companion-objective-item${hasUnread ? " is-unread" : ""}`}
+                    data-companion-taskforce-item={tf.id}
+                    data-unread={hasUnread ? "true" : "false"}
+                    onClick={() => onSelectTaskforce(tf.id)}
+                  >
+                    <div className="companion-objective-item-top">
+                      <span className="companion-objective-item-title">{tf.name}</span>
+                      <span className="companion-objective-badge" data-tone={isJudging ? "live" : hasUnread ? "warn" : "idle"}>
+                        {isJudging ? strings.taskforceSpeaking : strings.taskforceMembersCount(tf.members.length)}
+                      </span>
+                    </div>
+                    {tf.preview?.text || tf.topic ? (
+                      <span className="companion-objective-item-meta">
+                        {tf.preview?.text || tf.topic}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {createOpen ? (
+        <TaskforceCreateDialog
+          onCreated={(createdId) => {
+            setCreateOpen(false);
+            onSelectTaskforce(createdId);
+          }}
+          onClose={() => setCreateOpen(false)}
+        />
+      ) : null}
+    </aside>
+  );
+}
+
 function CompanionCommodoreConversation({
   store,
   connectionMetaById,
@@ -4443,6 +5860,9 @@ function CompanionCommodoreConversation({
   chatOpen,
   selectionNonce,
   locale,
+  platform,
+  searchOpen,
+  onCloseSearch,
   connection,
   serverStatus,
   objectiveDrawerOpen,
@@ -4452,7 +5872,6 @@ function CompanionCommodoreConversation({
   hasTaskforceActivity,
   containerRef,
   openExternal,
-  onToggleObjectiveDrawer,
   onToggleAttentionQueue,
   onToggleTaskforceDrawer,
   onSelectTaskforce,
@@ -4473,6 +5892,9 @@ function CompanionCommodoreConversation({
   readonly chatOpen: boolean;
   readonly selectionNonce: number;
   readonly locale: CompanionChatLocale;
+  readonly platform: CompanionChatPlatform;
+  readonly searchOpen: boolean;
+  readonly onCloseSearch: () => void;
   readonly connection: "connecting" | "live" | "offline";
   readonly serverStatus: string;
   readonly objectiveDrawerOpen: boolean;
@@ -4482,7 +5904,6 @@ function CompanionCommodoreConversation({
   readonly hasTaskforceActivity: boolean;
   readonly containerRef: { readonly current: HTMLElement | null };
   readonly openExternal: (url: string) => void;
-  readonly onToggleObjectiveDrawer: () => void;
   readonly onToggleAttentionQueue: () => void;
   readonly onToggleTaskforceDrawer: () => void;
   readonly onSelectTaskforce: (taskforceId: string) => void;
@@ -4495,7 +5916,7 @@ function CompanionCommodoreConversation({
   const runtime = useScreenRuntime();
   useSwitcherRosterRevision(approvalStore, rosterStore);
   const t = getCommodoreT(locale);
-  const strings = companionStrings(locale);
+  const strings = companionStrings(locale, platform);
   const { view } = useCommodore(commodoreId);
   const objectiveBoard = useObjectiveBoard(commodoreId);
   const hasView = view !== null;
@@ -4507,6 +5928,11 @@ function CompanionCommodoreConversation({
   const connectionMeta = resolveConnectionMeta(store, connectionMetaById);
   const consumedOpenAskNonceRef = useRef(-1);
   const [commodoreActionBusy, setCommodoreActionBusy] = useState(false);
+  const [composerSettingsOpen, setComposerSettingsOpen] = useState(false);
+  const [composerFailure, setComposerFailure] = useState<string | null>(null);
+  const mapMode = useCommodoreMapMode(commodoreId);
+  const editRequest = useCommodoreMapEditRequest(commodoreId);
+  const [mapFailure, setMapFailure] = useState<string | null>(null);
   const activeServerId = runtime.serverAccess?.active()?.id ?? runtime.servers.activeId.get();
   const queueTotalCount = buildAttentionQueueItems(
     runtime.servers.all.get(),
@@ -4517,6 +5943,13 @@ function CompanionCommodoreConversation({
   ).length;
   const approvalsFocusNonce = openMode === "approvals" ? selectionNonce : 0;
 
+  useEffect(() => {
+    setComposerSettingsOpen(false);
+    setComposerFailure(null);
+    setMapFailure(null);
+    setCommodoreMapMode(commodoreId, "chat");
+  }, [commodoreId]);
+
   const handleOpenUICommodore = useCallback((targetCommodoreId: string) => {
     const listed = readCommodoreList(store).find((row) => row.commodoreId === targetCommodoreId);
     const label = listed?.alias?.trim() || listed?.label?.trim() || null;
@@ -4526,6 +5959,67 @@ function CompanionCommodoreConversation({
     onSelectObjective(objectiveId);
   }, [onSelectObjective]);
   const openUIOpen = useCommodoreOpenUIPort(commodoreId, handleOpenUIObjective, handleOpenUICommodore);
+  const openBoardAction = useMemo(() => ({
+    label: t("commodore.trail.open"),
+    open: (entry: { readonly objectiveId: string }) => {
+      if (entry.objectiveId && !entry.objectiveId.startsWith("commodore:")) {
+        onSelectObjective(entry.objectiveId);
+      }
+    },
+  }), [t, onSelectObjective]);
+
+  const failComposer = useCallback((err: unknown) => setComposerFailure(actionFailureWord(t, err)), [t]);
+  const clearComposerFailure = useCallback(() => setComposerFailure(null), []);
+  const failMap = useCallback((err: unknown) => setMapFailure(actionFailureWord(t, err)), [t]);
+  const clearMapFailure = useCallback(() => setMapFailure(null), []);
+  const requestMapReview = useCallback((entry: MemoryEntry) => {
+    fillCommodoreComposerDraft(commodoreId, formatMemoryReviewDraft(t, entry), { preserveExisting: true });
+    setCommodoreMapMode(commodoreId, "chat");
+  }, [commodoreId, t]);
+
+  const railScope = useMemo(
+    () => ({
+      kind: "surface" as const,
+      surfaceId: COMMODORE_SURFACE_ID,
+      params: {
+        commodoreId,
+        readOnly: false,
+        hideCommandBoard: true,
+        alwaysRenderTasksList: true,
+        onOpenObjective: (_ownerCid: string, objId: string) => onSelectObjective(objId),
+      },
+    }),
+    [commodoreId, onSelectObjective],
+  );
+
+  const mapScreen = mapMode === "map" && view ? (
+    <CommodoreMapScreen
+      t={t}
+      commodoreId={commodoreId}
+      state={view.state}
+      facts={mapPanelFacts(view.run, view.defaults.model)}
+      floatingPanel
+      onQuickEdit={(target) => { clearMapFailure(); requestCommodoreMapEdit(commodoreId, target); }}
+      onPanelClear={clearMapFailure}
+      editors={() => ({
+        description: (
+          <CommodoreDescription
+            key={commodoreId}
+            t={t}
+            commodoreId={commodoreId}
+            description={view.state.description}
+            {...(editRequest?.target === "desc" ? { autoEditKey: editRequest.nonce } : {})}
+            onFail={failMap}
+            onClear={clearMapFailure}
+          />
+        ),
+      })}
+      failureLine={mapFailure ? <p className="objectives-commodore-failure" role="alert">{mapFailure}</p> : null}
+      onRequestReview={requestMapReview}
+      onOpenObjective={(objId) => onSelectObjective(objId)}
+      onExit={() => setCommodoreMapMode(commodoreId, "chat")}
+    />
+  ) : null;
 
   useEffect(() => {
     if (serverStatus !== "open" && serverStatus !== "reconnecting") return;
@@ -4616,15 +6110,26 @@ function CompanionCommodoreConversation({
       language={locale}
       displayLabel={displayLabel}
       autoLoad={false}
+      openBoardAction={openBoardAction}
       openUIOpen={openUIOpen}
       Conversation={AgentConversation}
       Ledger={AgentLedger}
+      failure={composerFailure}
+      onFailureChange={setComposerFailure}
+      alternateBody={mapScreen}
+      dataSettingsOpen={composerSettingsOpen}
+      composerTopEntries
       composerTopEnd={
-        <CompanionModelEffortPicker
-          commodoreId={commodoreId}
-          view={view}
-          locale={locale}
-        />
+        view ? (
+          <CommodoreComposerSettings
+            t={t}
+            commodoreId={commodoreId}
+            view={view}
+            onFail={failComposer}
+            onClear={clearComposerFailure}
+            onOpenChange={setComposerSettingsOpen}
+          />
+        ) : null
       }
       renderFrame={(conversationNode, paneState) => {
         const run = paneState.view?.run;
@@ -4637,9 +6142,6 @@ function CompanionCommodoreConversation({
           hasObjectiveAttention: objectiveSignal.hasObjectiveAttention,
           objectiveWorkStep: objectiveSignal.objectiveWorkStep,
         });
-        const openObjectiveCount = objectiveBoard.objectives.filter(
-          (obj) => !obj.removed && !obj.archived && !obj.done,
-        ).length;
 
         let statusText: string = formatCommodoreStatusLabel(resolvedStatus, locale);
         let statusTone: "idle" | "live" | "warn" | "error" = "idle";
@@ -4668,10 +6170,12 @@ function CompanionCommodoreConversation({
                 rosterStore={rosterStore}
                 commodoreId={commodoreId}
                 title={paneState.title}
+                view={paneState.view}
                 mongleState={resolvedStatus.mongleState}
                 statusText={statusText}
                 statusTone={statusTone}
                 locale={locale}
+                platform={platform}
                 chatOpen={chatOpen}
                 onSelectCommodore={onSelectCommodore}
                 onSelectTaskforce={onSelectTaskforce}
@@ -4680,8 +6184,10 @@ function CompanionCommodoreConversation({
                 {run?.phase === "turn" ? (
                   <button
                     type="button"
-                    className="companion-chat-head-btn companion-chat-stop-btn"
+                    className="companion-chat-head-btn is-icon companion-chat-stop-btn"
                     data-companion-commodore-stop="true"
+                    aria-label={strings.commodoreStopAction}
+                    title={strings.commodoreStopAction}
                     disabled={commodoreActionBusy}
                     onClick={() => {
                       if (commodoreActionBusy) return;
@@ -4691,53 +6197,46 @@ function CompanionCommodoreConversation({
                         .finally(() => setCommodoreActionBusy(false));
                     }}
                   >
-                    {strings.commodoreStopAction}
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                      <rect x="3.5" y="3.5" width="9" height="9" rx="1.5" />
+                    </svg>
                   </button>
                 ) : null}
-                <CompanionRoutinesPopover
-                  commodoreId={commodoreId}
-                  view={paneState.view}
-                  locale={locale}
-                />
                 <button
                   type="button"
-                  className={`companion-chat-head-btn companion-chat-queue-btn${attentionQueueOpen ? " is-active" : ""}${queueTotalCount > 0 ? " has-items" : ""}`}
+                  className={`companion-chat-head-btn is-icon companion-chat-queue-btn${attentionQueueOpen ? " is-active" : ""}${queueTotalCount > 0 ? " has-items" : ""}`}
                   data-companion-queue-toggle="true"
                   data-queue-count={String(queueTotalCount)}
                   aria-expanded={attentionQueueOpen}
                   aria-controls="companion-attention-queue"
+                  aria-label={`${strings.queueLabel} (${strings.queueShortcutHint})`}
+                  title={`${strings.queueLabel} (${strings.queueShortcutHint})`}
                   onClick={onToggleAttentionQueue}
                 >
-                  <span>{strings.queueLabel}</span>
+                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M2.5 9.5h3l1.2 1.8h2.6l1.2-1.8h3" />
+                    <path d="M3.3 4.2 2.5 9.5v2.8a1.2 1.2 0 0 0 1.2 1.2h8.6a1.2 1.2 0 0 0 1.2-1.2V9.5l-.8-5.3a1.2 1.2 0 0 0-1.2-1H4.5a1.2 1.2 0 0 0-1.2 1Z" />
+                  </svg>
                   {queueTotalCount > 0 ? (
                     <span className="companion-chat-head-count">{queueTotalCount}</span>
                   ) : null}
                 </button>
                 <button
                   type="button"
-                  className={`companion-chat-head-btn companion-chat-objectives-btn${objectiveDrawerOpen ? " is-active" : ""}`}
-                  data-companion-objectives-toggle="true"
-                  aria-expanded={objectiveDrawerOpen}
-                  aria-controls="companion-objective-drawer"
-                  onClick={onToggleObjectiveDrawer}
-                >
-                  <span>{strings.objectivesLabel}</span>
-                  {openObjectiveCount > 0 ? (
-                    <span className="companion-chat-head-count">{openObjectiveCount}</span>
-                  ) : null}
-                  {objectiveSignal.hasObjectiveAttention ? (
-                    <span className="companion-chat-attention-dot" aria-hidden="true" />
-                  ) : null}
-                </button>
-                <button
-                  type="button"
-                  className={`companion-chat-head-btn companion-chat-taskforce-btn${taskforceDrawerOpen ? " is-active" : ""}`}
+                  className={`companion-chat-head-btn is-icon companion-chat-taskforce-btn${taskforceDrawerOpen ? " is-active" : ""}`}
                   data-companion-taskforce-toggle="true"
                   aria-expanded={taskforceDrawerOpen}
                   aria-controls="companion-taskforce-drawer"
+                  aria-label={strings.taskforceLabel}
+                  title={strings.taskforceLabel}
                   onClick={onToggleTaskforceDrawer}
                 >
-                  <span>{strings.taskforceLabel}</span>
+                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <circle cx="6.2" cy="5.5" r="2.2" />
+                    <path d="M2.2 12.8c.4-2.3 1.9-3.5 4-3.5s3.6 1.2 4 3.5" />
+                    <path d="M10.5 4.2a1.9 1.9 0 0 1 0 3.6" />
+                    <path d="M11.8 9.6c1.2.4 1.9 1.3 2.1 2.7" />
+                  </svg>
                   {hasTaskforceActivity ? (
                     <span className="companion-chat-attention-dot" aria-hidden="true" />
                   ) : null}
@@ -4745,11 +6244,17 @@ function CompanionCommodoreConversation({
                 {onOpenMainWindow ? (
                   <button
                     type="button"
-                    className="companion-chat-head-btn"
+                    className="companion-chat-head-btn is-icon"
                     data-companion-chat-open-main="true"
+                    aria-label={strings.openConsoleLabel}
+                    title={strings.openConsoleLabel}
                     onClick={() => onOpenMainWindow(commodoreId, selectedObjectiveId, store.id)}
                   >
-                    {strings.openConsoleLabel}
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M6.5 3.5H3.8a1.3 1.3 0 0 0-1.3 1.3v7.4a1.3 1.3 0 0 0 1.3 1.3h7.4a1.3 1.3 0 0 0 1.3-1.3V9.5" />
+                      <path d="M9.5 2.5h4v4" />
+                      <path d="M7.5 8.5 13.5 2.5" />
+                    </svg>
                   </button>
                 ) : null}
                 <button
@@ -4765,6 +6270,13 @@ function CompanionCommodoreConversation({
               </div>
             </header>
             <div className="companion-chat-body">
+              <CompanionInlineSearchBar
+                open={searchOpen && !objectiveDrawerOpen && !taskforceDrawerOpen && !attentionQueueOpen}
+                locale={locale}
+                platform={platform}
+                scopeRef={containerRef}
+                onClose={onCloseSearch}
+              />
               <CompanionApprovalHost
                 store={store}
                 commodoreId={commodoreId}
@@ -4773,7 +6285,11 @@ function CompanionCommodoreConversation({
                 locale={locale}
                 focusNonce={approvalsFocusNonce}
               />
-              {conversationNode}
+              <ContextRailHost scope={railScope} slot={null} hidden={mapMode === "map"}>
+                <div className="conversation-body is-surface companion-commodore-shared-body">
+                  {conversationNode}
+                </div>
+              </ContextRailHost>
               {objectiveDrawerOpen ? (
                 <CompanionObjectiveDrawer
                   store={store}
@@ -4799,34 +6315,41 @@ function CompanionChatApp({
   sseHub,
   approvalStore,
   rosterStore,
+  platform,
   openExternal,
   onClose,
   onOpenMainWindow,
   onSelectCommodore,
   onCycleAttention,
   onOpenAttentionQueue,
+  onMarkTaskforceSeen,
 }: {
   readonly uiStore: CompanionUiStore;
   readonly sseHub: CompanionSseHub;
   readonly approvalStore: CompanionApprovalStore;
   readonly rosterStore: CompanionMultiServerRosterStore;
+  readonly platform: CompanionChatPlatform;
   readonly openExternal: (url: string) => void;
   readonly onClose: () => void;
   readonly onOpenMainWindow?: ((commodoreId: string | null, objectiveId?: string | null, connectionId?: string | null) => void) | null;
   readonly onSelectCommodore: (commodoreId: string, displayLabel: string | null, connectionId?: string | null) => void;
   readonly onCycleAttention?: (() => void) | null;
   readonly onOpenAttentionQueue?: (() => void) | null;
+  readonly onMarkTaskforceSeen?: ((input: CompanionMarkTaskforceSeenInput) => void) | null;
 }) {
   const ui = useSyncExternalStore(uiStore.subscribe, uiStore.get, uiStore.get);
+  const consoleLocale = useConsoleLocale();
+  const effectiveLocale: CompanionChatLocale = consoleLocale === "ko" ? "ko" : ui.locale;
   const runtime = useScreenRuntime();
   const activeServer = useActiveServerStore();
   const taskforces = useTaskforces();
   const [seenTaskforceSeq, setSeenTaskforceSeq] = useState<Readonly<Record<string, number>>>({});
+  const [searchOpen, setSearchOpen] = useState(false);
   const shellRef = useRef<HTMLDivElement | null>(null);
   const popupRootRef = useRef<HTMLDivElement | null>(null);
   const consoleAreaReleaseRef = useRef<(() => void) | null>(null);
   const popupRootReleaseRef = useRef<(() => void) | null>(null);
-  const strings = companionStrings(ui.locale);
+  const strings = companionStrings(effectiveLocale, platform);
 
   const bindShellRef = useCallback((node: HTMLDivElement | null) => {
     shellRef.current = node;
@@ -4851,8 +6374,11 @@ function CompanionChatApp({
     sseHub.connect(activeServer);
     if (activeServer) {
       approvalStore.fetchFor(activeServer);
+      if (ui.open) {
+        void refreshTaskforces(activeServer).catch(() => undefined);
+      }
     }
-  }, [activeServer, sseHub, approvalStore]);
+  }, [activeServer, sseHub, approvalStore, ui.open]);
 
   // Apply theme & locale synchronously before paint so light/dark switches never flash.
   useLayoutEffect(() => {
@@ -4907,8 +6433,20 @@ function CompanionChatApp({
         onCycleAttention?.();
         return;
       }
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "f") {
+        event.preventDefault();
+        event.stopPropagation();
+        setSearchOpen(true);
+        return;
+      }
       if (event.key !== "Escape") return;
       if (hasOpenPopupInside(popupRootRef.current)) return;
+      if (shellRef.current?.querySelector('[data-modal-open="true"]')) return;
+      if (searchOpen) {
+        event.preventDefault();
+        setSearchOpen(false);
+        return;
+      }
       event.preventDefault();
       if (uiStore.get().attentionQueueOpen) {
         if (uiStore.get().commodoreId === null) handleClose();
@@ -4928,7 +6466,7 @@ function CompanionChatApp({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [ui.open, uiStore, activeServer, runtime.servers.all, approvalStore, rosterStore, onSelectCommodore, onCycleAttention, onOpenAttentionQueue, handleClose]);
+  }, [ui.open, uiStore, activeServer, runtime.servers.all, approvalStore, rosterStore, onSelectCommodore, onCycleAttention, onOpenAttentionQueue, handleClose, searchOpen]);
 
   const handleShellClick = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
     if (event.defaultPrevented) return;
@@ -4955,10 +6493,6 @@ function CompanionChatApp({
     openExternal(externalUrl);
     return true;
   }, [openExternal]);
-
-  const handleToggleObjectiveDrawer = useCallback(() => {
-    uiStore.toggleObjectiveDrawer();
-  }, [uiStore]);
 
   const handleToggleAttentionQueue = useCallback(() => {
     uiStore.toggleAttentionQueue();
@@ -4988,16 +6522,22 @@ function CompanionChatApp({
     uiStore.openTaskforceDrawer(taskforceId);
   }, [uiStore]);
 
-  const handleMarkTaskforceSeen = useCallback((taskforceId: string, seq: number) => {
+  const handleMarkTaskforceSeen = useCallback((connectionId: string | null, taskforceId: string, seq: number) => {
+    const scopedKey = `${connectionId ?? ""}::${taskforceId}`;
     setSeenTaskforceSeq((prev) => {
-      if ((prev[taskforceId] ?? 0) >= seq) return prev;
-      return { ...prev, [taskforceId]: seq };
+      if ((prev[scopedKey] ?? 0) >= seq) return prev;
+      return { ...prev, [scopedKey]: seq };
     });
-  }, []);
+    onMarkTaskforceSeen?.({ connectionId, taskforceId, seenSeq: seq });
+  }, [onMarkTaskforceSeen]);
 
+  const activeConnId = activeServer?.id ?? ui.connectionId ?? "";
   const hasTaskforceActivity = useMemo(
-    () => taskforces.some((tf) => tf.judging.length > 0 || (seenTaskforceSeq[tf.id] !== undefined && tf.lastSeq > seenTaskforceSeq[tf.id]!)),
-    [taskforces, seenTaskforceSeq],
+    () => taskforces.some((tf) => {
+      const scopedKey = `${activeConnId}::${tf.id}`;
+      return tf.judging.length > 0 || tf.lastSeq > (seenTaskforceSeq[scopedKey] ?? 0);
+    }),
+    [taskforces, seenTaskforceSeq, activeConnId],
   );
 
   const handleOpenObjectiveFromQueue = useCallback((targetCommodoreId: string, objectiveId: string, connectionId: string) => {
@@ -5037,9 +6577,11 @@ function CompanionChatApp({
               approvalStore={approvalStore}
               rosterStore={rosterStore}
               ui={ui}
+              platform={platform}
+              searchOpen={searchOpen}
+              onCloseSearch={() => setSearchOpen(false)}
               containerRef={shellRef}
               openExternal={openExternal}
-              onToggleObjectiveDrawer={handleToggleObjectiveDrawer}
               onToggleAttentionQueue={handleToggleAttentionQueue}
               onToggleTaskforceDrawer={handleToggleTaskforceDrawer}
               onSelectTaskforce={handleSelectTaskforce}
@@ -5091,20 +6633,26 @@ function CompanionChatApp({
               connectionMetaById={ui.connectionMetaById}
               approvalStore={approvalStore}
               rosterStore={rosterStore}
-              locale={ui.locale}
+              locale={effectiveLocale}
+              platform={platform}
               onClose={handleCloseAttentionQueue}
               onSelectCommodore={(cid, label, connId) => onSelectCommodore(cid, label, connId)}
               onOpenObjective={handleOpenObjectiveFromQueue}
             />
           ) : null}
           {ui.open && ui.taskforceDrawerOpen ? (
-            <CompanionTaskforceDrawer
+            <CompanionTaskforceSurface
               activeServer={activeServer}
               selectedTaskforceId={ui.selectedTaskforceId}
-              seenSeqById={seenTaskforceSeq}
-              locale={ui.locale}
+              seenSeqByKey={seenTaskforceSeq}
+              locale={effectiveLocale}
+              platform={platform}
+              searchOpen={searchOpen}
+              onCloseSearch={() => setSearchOpen(false)}
               onSelectTaskforce={handleSelectTaskforce}
               onMarkSeen={handleMarkTaskforceSeen}
+              onOpenCommodore={(cid) => onSelectCommodore(cid, null, activeServer?.id ?? ui.connectionId)}
+              onOpenObjective={(ownerCid, objId) => handleOpenObjectiveFromQueue(ownerCid, objId, activeServer?.id ?? ui.connectionId ?? "")}
               onClose={handleCloseTaskforceDrawer}
             />
           ) : null}
@@ -5120,9 +6668,11 @@ function CompanionServerBody({
   approvalStore,
   rosterStore,
   ui,
+  platform,
+  searchOpen,
+  onCloseSearch,
   containerRef,
   openExternal,
-  onToggleObjectiveDrawer,
   onToggleAttentionQueue,
   onToggleTaskforceDrawer,
   onSelectTaskforce,
@@ -5137,9 +6687,11 @@ function CompanionServerBody({
   readonly approvalStore: CompanionApprovalStore;
   readonly rosterStore: CompanionMultiServerRosterStore;
   readonly ui: CompanionUiSnapshot;
+  readonly platform: CompanionChatPlatform;
+  readonly searchOpen: boolean;
+  readonly onCloseSearch: () => void;
   readonly containerRef: { readonly current: HTMLElement | null };
   readonly openExternal: (url: string) => void;
-  readonly onToggleObjectiveDrawer: () => void;
   readonly onToggleAttentionQueue: () => void;
   readonly onToggleTaskforceDrawer: () => void;
   readonly onSelectTaskforce: (taskforceId: string) => void;
@@ -5278,6 +6830,9 @@ function CompanionServerBody({
       chatOpen={ui.open}
       selectionNonce={ui.selectionNonce}
       locale={ui.locale}
+      platform={platform}
+      searchOpen={searchOpen}
+      onCloseSearch={onCloseSearch}
       connection={ui.connection}
       serverStatus={status}
       objectiveDrawerOpen={ui.objectiveDrawerOpen}
@@ -5287,7 +6842,6 @@ function CompanionServerBody({
       hasTaskforceActivity={hasTaskforceActivity}
       containerRef={containerRef}
       openExternal={openExternal}
-      onToggleObjectiveDrawer={onToggleObjectiveDrawer}
       onToggleAttentionQueue={onToggleAttentionQueue}
       onToggleTaskforceDrawer={onToggleTaskforceDrawer}
       onSelectTaskforce={onSelectTaskforce}
@@ -5560,6 +7114,7 @@ export function mountCompanionChat(
   );
 
   // Apply initial theme and language synchronously before first paint.
+  setDeviceLocale(initialLocale, storage);
   applyCompanionChatTheme(initialTheme, initialLocale);
 
   const baseCaps = createClientCapabilities(() => undefined, activeServerController);
@@ -5620,6 +7175,7 @@ export function mountCompanionChat(
     },
     objectiveRecords: baseCaps.objectiveRecords,
     navigate: baseCaps.navigate,
+    tasksList: { List: CompanionContextRailGoalsList },
   };
 
   const handleSelectCommodore = (
@@ -5738,6 +7294,8 @@ export function mountCompanionChat(
   cleanups.push(installCommodoreHost(commodoreHost));
   cleanups.push(installObjectiveState(objectivesDeps, commodoreHost));
   cleanups.push(installCommodoreBoard(companionBoard));
+  cleanups.push(registerCommodoreContextRail());
+  cleanups.push(registerObjectiveContextRail());
 
   syncWatchedServers();
 
@@ -5759,12 +7317,14 @@ export function mountCompanionChat(
             sseHub={sseHub}
             approvalStore={approvalStore}
             rosterStore={rosterStore}
+            platform={options.platform ?? "unknown"}
             openExternal={(url) => slots.shell.openExternal(url)}
             onClose={options.onClose}
             onOpenMainWindow={options.onOpenMainWindow ?? null}
             onSelectCommodore={handleSelectCommodore}
             onCycleAttention={options.onCycleAttention ?? null}
             onOpenAttentionQueue={options.onOpenAttentionQueue ?? null}
+            onMarkTaskforceSeen={options.onMarkTaskforceSeen ?? null}
           />
         </ScreenPopupLayerProvider>
       </ScreenRuntimeProvider>
@@ -5786,7 +7346,9 @@ export function mountCompanionChat(
     },
     setLocale(locale: string): void {
       if (unmounted) return;
-      uiStore.setLocale(locale);
+      const normalized = normalizeLocale(locale);
+      setDeviceLocale(normalized, storage);
+      uiStore.setLocale(normalized);
     },
     setConnectionMeta(meta: Readonly<Record<string, CompanionConnectionMeta>>): void {
       if (unmounted) return;

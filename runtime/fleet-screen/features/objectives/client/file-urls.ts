@@ -15,3 +15,6 @@ export const sharedFileUrl = (objectiveId: string, path: string, download = fals
   `/api/v1/objectives/shared/file?objectiveId=${encodeURIComponent(objectiveId)}&path=${encodeURIComponent(path)}${download ? "&download=1" : ""}`;
 
 export const sharedListUrl = (objectiveId: string) => `/api/v1/objectives/shared/list?objectiveId=${encodeURIComponent(objectiveId)}`;
+
+export const sharedChunkUrl = (objectiveId: string, path: string, offset = 0, version?: string | null) =>
+  `/api/v1/objectives/shared/chunk?objectiveId=${encodeURIComponent(objectiveId)}&path=${encodeURIComponent(path)}&offset=${encodeURIComponent(String(offset))}${version ? `&version=${encodeURIComponent(version)}` : ""}`;

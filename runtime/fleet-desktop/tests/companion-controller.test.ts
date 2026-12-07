@@ -954,6 +954,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "companionPreferencesChanged",
       "companionStateChanged",
       "companionSummonRequested",
+      "companionTaskforceSeen",
       "companionThemeChanged",
     ]);
 
@@ -963,6 +964,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "closeChat",
       "cycleAttention",
       "getState",
+      "markTaskforceSeen",
       "openAttentionQueue",
       "openExternal",
       "openMainWindow",
@@ -1731,6 +1733,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
         hideOnFullScreen: false,
         stillOnBattery: false,
         taskforceNotifyEnabled: false,
+        commandReactionsEnabled: true,
       });
       expect(saved.preferences).toEqual(prefSnap.preferences);
       expect(emitted.some((e) => e.topic === "companion.preferencesChanged")).toBe(true);
@@ -2113,5 +2116,130 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     unsub();
     managedLifecycle.dispose();
     controller.dispose();
+  });
+
+  it("Phase 6 P1/P2/D1/D2/V1: captures macOS frontmost PID before activateApp, monitors Win11 full-screen hide/restore, handles batteryStillActive override, toggles Alt+Shift+A queue, and relays taskforceSeen", async () => {
+    // 1. P1: macOS async captureFrontmostApp completes before activateApp and restores on closeChat
+    const order: string[] = [];
+    let resolveCapture: ((pid: number | null) => void) | null = null;
+    const restoredPids: number[] = [];
+    const emitted: Array<{ topic: string; payload: unknown }> = [];
+    const fakeBridge = {
+      attach: vi.fn(() => () => undefined),
+      emit: vi.fn((topic: string, payload: unknown) => {
+        emitted.push({ topic, payload });
+      }),
+    } as unknown as ScreenBridge;
+
+    let savedPrefs: CompanionPrefs = { enabled: true };
+    const store: CompanionStateStore = {
+      load: () => savedPrefs,
+      save: (next) => { savedPrefs = next; },
+    };
+
+    const macController = createCompanionController({
+      platform: "darwin",
+      store,
+      initialLocale: "ko",
+      initialTheme: "dark",
+      initialHomeConnectionId: "home",
+      displays: { getPrimaryWorkArea: () => ({ x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 }), subscribe: () => () => undefined },
+      createOverlayWindow: (wa) => createFakeOverlayWindow(wa).win,
+      createChatWindow: (bounds) => createFakeChatWindow(bounds).win,
+      hideMainWindow: vi.fn(),
+      showMainWindow: vi.fn(),
+      activateApp: () => { order.push("activateApp"); },
+      captureFrontmostApp: () => new Promise<number | null>((resolve) => {
+        order.push("captureStart");
+        resolveCapture = resolve;
+      }),
+      restoreFrontmostApp: (pid) => { restoredPids.push(pid); },
+      frontmostCaptureTimeoutMs: 200,
+      getBridge: () => fakeBridge,
+    });
+
+    macController.enter();
+    macController.selectCommodore({
+      commodoreId: "11111111-1111-4111-8111-111111111111",
+      anchor: { x: 200, y: 200 },
+    });
+    expect(order).toEqual(["captureStart"]);
+    resolveCapture!(4242);
+    await new Promise((r) => setTimeout(r, 15));
+    expect(order).toEqual(["captureStart", "activateApp"]);
+
+    macController.closeChat();
+    expect(restoredPids).toEqual([4242]);
+
+    // 2. D1: Alt+Shift+A toggles attention queue closed when already open in queue mode
+    macController.openAttentionQueue();
+    resolveCapture!(4242);
+    await new Promise((r) => setTimeout(r, 15));
+    expect(macController.getState().chatOpen).toBe(true);
+    expect(macController.getChatBootstrapData().openMode).toBe("queue");
+    macController.openAttentionQueue();
+    expect(macController.getState().chatOpen).toBe(false);
+
+    // 3. P2: batteryStillActive forced state + direct calm/lively click override + AC reset
+    macController.setPreferences({ motionMode: "calm", stillOnBattery: true, commandReactionsEnabled: false });
+    expect(savedPrefs.preferences?.commandReactionsEnabled).toBe(false);
+    macController.setOnBattery(true);
+    expect(macController.getState().batteryStillActive).toBe(true);
+    expect(macController.getOverlayBootstrapData().batteryStillActive).toBe(true);
+    expect(macController.getPreferences().motionMode).toBe("still");
+
+    // Clicking "calm" directly while forced still overrides batteryStillActive even though stored motionMode was already "calm"
+    macController.setPreferences({ motionMode: "calm" });
+    expect(macController.getState().batteryStillActive).toBe(false);
+    expect(macController.getPreferences().motionMode).toBe("calm");
+
+    // Returning to AC and back to battery re-enables batteryStillActive
+    macController.setOnBattery(false);
+    macController.setOnBattery(true);
+    expect(macController.getState().batteryStillActive).toBe(true);
+    expect(macController.getPreferences().motionMode).toBe("still");
+
+    // 4. D2: markTaskforceSeen relays companion.taskforceSeen event
+    macController.markTaskforceSeen({ connectionId: "home", taskforceId: "tf-9", seenSeq: 7 });
+    expect(emitted.some((e) => e.topic === "companion.taskforceSeen" && (e.payload as { taskforceId?: string }).taskforceId === "tf-9")).toBe(true);
+    macController.dispose();
+
+    // 5. P2: Win11 hideOnFullScreen polls, hides on full-screen, restores on exit, and stops detector on disable/dispose
+    let winFullScreen = true;
+    const stopDetector = vi.fn();
+    let winPrefs: CompanionPrefs = { enabled: true };
+    const winStore: CompanionStateStore = {
+      load: () => winPrefs,
+      save: (next) => { winPrefs = next; },
+    };
+    const winController = createCompanionController({
+      platform: "win32",
+      store: winStore,
+      initialLocale: "ko",
+      initialTheme: "dark",
+      initialHomeConnectionId: "home",
+      displays: { getPrimaryWorkArea: () => ({ x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 }), subscribe: () => () => undefined },
+      createOverlayWindow: (wa) => createFakeOverlayWindow(wa).win,
+      createChatWindow: (bounds) => createFakeChatWindow(bounds).win,
+      hideMainWindow: vi.fn(),
+      showMainWindow: vi.fn(),
+      detectWindowsFullScreenApp: async () => winFullScreen,
+      stopWindowsFullScreenDetector: stopDetector,
+      fullScreenPollIntervalMs: 200,
+      getBridge: () => fakeBridge,
+    });
+    winController.enter();
+    expect(winController.getState().overlayVisible).toBe(true);
+    winController.setPreferences({ hideOnFullScreen: true });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(winController.getState().overlayVisible).toBe(false);
+
+    winFullScreen = false;
+    await new Promise((r) => setTimeout(r, 240));
+    expect(winController.getState().overlayVisible).toBe(true);
+
+    winController.setPreferences({ hideOnFullScreen: false });
+    expect(stopDetector).toHaveBeenCalled();
+    winController.dispose();
   });
 });

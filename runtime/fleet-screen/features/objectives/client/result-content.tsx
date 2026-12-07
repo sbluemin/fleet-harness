@@ -4,11 +4,12 @@ import { installDiagramHydrator, releaseDiagramHydrator } from "@fleet-console/m
 import "@fleet-console/markdown/styles.css";
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import type { ObjectiveResult, PrObservation } from "@fleet-console/protocol/features/objectives/shared/types";
-import type { SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
+import type { SharedFileChunk, SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { isConnectionSwitchedError, isNoActiveConnectionError } from "../../../core/client/src/runtime/server-store.js";
 import type { ObjectiveMessageKey } from "./i18n/index.js";
+import { sharedChunkUrl, sharedFileUrl } from "./file-urls.js";
 import { LinkText } from "./link-text.js";
 
 type T = Translate<ObjectiveMessageKey>;
@@ -281,6 +282,241 @@ export function EvidenceTextContent({ t, src, name, plain = false }: { readonly 
     : "error" in loaded ? <div className="objectives-result-textstate is-error" role="alert">{t("objectives.results.loadFailed", { code: loaded.error })}</div>
     : mode === "plain" ? <div className="markdown-body objectives-result-markdown" tabIndex={0}><pre className="objectives-result-plain"><code>{loaded.text}</code></pre></div>
     : <div ref={bodyRef} className="markdown-body objectives-result-markdown" tabIndex={0} onClick={onCopy} dangerouslySetInnerHTML={markup} />;
+}
+
+const SHARED_CHUNK_THRESHOLD_BYTES = 768 * 1024;
+
+function decodeBase64Utf8(base64: string): string {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+}
+
+/**
+ * 공유 폴더(`shared/`) 텍스트·마크다운 파일 뷰어 — 기존 마크다운 렌더러(`renderMarkdown` + 무력화 + 다이어그램)와
+ * 원클릭 전체 복사, 대용량 파일의 `shared/chunk` 이어 읽기를 공용으로 제공한다.
+ */
+export function SharedFileTextContent({
+  t,
+  objectiveId,
+  entry,
+  plain = false,
+  copyLabel,
+  copiedLabel,
+  loadMoreLabel,
+}: {
+  readonly t: T;
+  readonly objectiveId: string;
+  readonly entry: SharedFolderEntry;
+  readonly plain?: boolean;
+  readonly copyLabel?: string;
+  readonly copiedLabel?: string;
+  readonly loadMoreLabel?: string;
+}) {
+  const activeServer = useOptionalActiveServerStore();
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const [text, setText] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [nextOffset, setNextOffset] = useState<number | null>(null);
+  const [version, setVersion] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const name = entry.path.split("/").at(-1) ?? entry.path;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const originStore = activeServer ?? getActiveServer();
+    setText(null);
+    setError(null);
+    setNextOffset(null);
+    setVersion(null);
+    setLoadingMore(false);
+    setCopied(false);
+
+    const loadInitial = async (): Promise<void> => {
+      try {
+        if (entry.bytes > SHARED_CHUNK_THRESHOLD_BYTES) {
+          const response = await requestServer(
+            sharedChunkUrl(objectiveId, entry.path, 0),
+            { signal: controller.signal },
+            originStore,
+          );
+          if (controller.signal.aborted || originStore !== getActiveServer()) return;
+          if (!response.ok) {
+            const code = ((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? `http_${response.status}`;
+            setError(code);
+            return;
+          }
+          const chunk = (await response.json()) as SharedFileChunk;
+          if (controller.signal.aborted || originStore !== getActiveServer()) return;
+          setText(decodeBase64Utf8(chunk.data));
+          setNextOffset(chunk.next);
+          setVersion(chunk.version);
+          return;
+        }
+        const response = await requestServer(
+          sharedFileUrl(objectiveId, entry.path),
+          { signal: controller.signal },
+          originStore,
+        );
+        if (controller.signal.aborted || originStore !== getActiveServer()) return;
+        if (response.status === 413) {
+          const chunkResp = await requestServer(
+            sharedChunkUrl(objectiveId, entry.path, 0),
+            { signal: controller.signal },
+            originStore,
+          );
+          if (controller.signal.aborted || originStore !== getActiveServer()) return;
+          if (!chunkResp.ok) {
+            setError(`http_${chunkResp.status}`);
+            return;
+          }
+          const chunk = (await chunkResp.json()) as SharedFileChunk;
+          setText(decodeBase64Utf8(chunk.data));
+          setNextOffset(chunk.next);
+          setVersion(chunk.version);
+          return;
+        }
+        if (!response.ok) {
+          const code = ((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? `http_${response.status}`;
+          setError(code);
+          return;
+        }
+        const body = await response.text();
+        if (controller.signal.aborted || originStore !== getActiveServer()) return;
+        setText(body);
+      } catch (err: unknown) {
+        if (!controller.signal.aborted && originStore === getActiveServer() && !isConnectionSwitchedError(err) && !isNoActiveConnectionError(err)) {
+          setError("network");
+        }
+      }
+    };
+    void loadInitial();
+    return () => controller.abort();
+  }, [objectiveId, entry.path, entry.bytes, entry.modifiedAt, activeServer]);
+
+  const handleLoadMore = useCallback(() => {
+    if (loadingMore || nextOffset === null) return;
+    const originStore = activeServer ?? getActiveServer();
+    setLoadingMore(true);
+    void requestServer(sharedChunkUrl(objectiveId, entry.path, nextOffset, version), undefined, originStore)
+      .then(async (response) => {
+        if (originStore !== getActiveServer()) return;
+        if (!response.ok) {
+          const code = ((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? `http_${response.status}`;
+          setError(code);
+          return;
+        }
+        const chunk = (await response.json()) as SharedFileChunk;
+        if (originStore !== getActiveServer()) return;
+        setText((prev) => `${prev ?? ""}${decodeBase64Utf8(chunk.data)}`);
+        setNextOffset(chunk.next);
+        setVersion(chunk.version);
+      })
+      .catch(() => setError("network"))
+      .finally(() => setLoadingMore(false));
+  }, [loadingMore, nextOffset, activeServer, objectiveId, entry.path, version]);
+
+  const mode = plain ? "plain" : textMode(name);
+  const html = useMemo(() => {
+    if (text === null || mode === "plain") return "";
+    const rendered = renderMarkdown(mode === "json" ? fencedJson(text) : text, {
+      copyLabel: t("objectives.results.copy"),
+      copyAriaLabel: (language) => t("objectives.results.copyCode", { language }),
+    }).html;
+    const doc = new DOMParser().parseFromString(rendered, "text/html");
+    neutralizeUntrustedDom(doc.body);
+    return doc.body.innerHTML;
+  }, [text, mode, t]);
+  const markup = useMemo(() => ({ __html: html }), [html]);
+
+  useEffect(() => {
+    const root = bodyRef.current;
+    if (!root || !html) return;
+    neutralizeUntrustedDom(root);
+    const observer = new MutationObserver(() => neutralizeUntrustedDom(root));
+    observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["href", "src", "srcset"] });
+    installDiagramHydrator(root, {
+      renderFailed: (message) => t("objectives.results.diagram.failed", { message }),
+      openExpandedAria: t("objectives.results.diagram.open"),
+      lightboxTitle: t("objectives.results.diagram.title"),
+      close: t("objectives.detail.close"),
+      closeExpandedAria: t("objectives.results.diagram.close"),
+      zoomControlsAria: t("objectives.results.diagram.zoomControls"),
+      zoomOutAria: t("objectives.results.diagram.zoomOut"),
+      zoomInAria: t("objectives.results.diagram.zoomIn"),
+      fit: t("objectives.results.diagram.fit"),
+      fitAria: t("objectives.results.diagram.fitAria"),
+      reset: t("objectives.results.diagram.reset"),
+      resetAria: t("objectives.results.diagram.resetAria"),
+    });
+    return () => {
+      observer.disconnect();
+      releaseDiagramHydrator(root);
+    };
+  }, [html, t]);
+
+  const onCopyCode = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
+    const button = (event.target as HTMLElement).closest<HTMLElement>('[data-action="copy-code"]');
+    const code = button?.closest("pre")?.getAttribute("data-code");
+    if (!button || !code) return;
+    void navigator.clipboard?.writeText(code).then(() => {
+      const original = button.textContent;
+      button.textContent = t("objectives.results.copied");
+      window.setTimeout(() => { button.textContent = original; }, 1200);
+    }, () => undefined);
+  }, [t]);
+
+  const onCopyAll = useCallback(() => {
+    if (text === null) return;
+    void navigator.clipboard?.writeText(text).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1200);
+    }, () => undefined);
+  }, [text]);
+
+  if (text === null && error === null) {
+    return <div className="objectives-result-textstate" role="status">{t("objectives.results.loading")}</div>;
+  }
+  if (error !== null && text === null) {
+    return <div className="objectives-result-textstate is-error" role="alert">{t("objectives.results.loadFailed", { code: error })}</div>;
+  }
+  return (
+    <div className="objectives-shared-text-viewer" data-shared-text-mode={mode}>
+      <div className="objectives-shared-text-toolbar">
+        <button
+          type="button"
+          className="objectives-btn"
+          data-shared-copy-all="true"
+          onClick={onCopyAll}
+        >
+          {copied ? (copiedLabel ?? t("objectives.results.copied")) : (copyLabel ?? t("objectives.results.copy"))}
+        </button>
+        {nextOffset !== null ? (
+          <button
+            type="button"
+            className="objectives-btn"
+            data-shared-load-more="true"
+            disabled={loadingMore}
+            onClick={handleLoadMore}
+          >
+            {loadMoreLabel ?? (loadingMore ? t("objectives.results.loading") : "Load more")}
+          </button>
+        ) : null}
+      </div>
+      {error ? <div className="objectives-result-textstate is-error" role="alert">{t("objectives.results.loadFailed", { code: error })}</div> : null}
+      {mode === "plain" ? (
+        <div className="markdown-body objectives-result-markdown" tabIndex={0}>
+          <pre className="objectives-result-plain"><code>{text}</code></pre>
+        </div>
+      ) : (
+        <div ref={bodyRef} className="markdown-body objectives-result-markdown" tabIndex={0} onClick={onCopyCode} dangerouslySetInnerHTML={markup} />
+      )}
+    </div>
+  );
 }
 
 const PrGlyph = () => <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="4.5" cy="3.8" r="1.6" /><circle cx="4.5" cy="12.2" r="1.6" /><circle cx="11.5" cy="12.2" r="1.6" /><path d="M4.5 5.4v5.2M11.5 10.6V6.5a2 2 0 0 0-2-2H7.5M9 3l-1.5 1.5L9 6" /></svg>;

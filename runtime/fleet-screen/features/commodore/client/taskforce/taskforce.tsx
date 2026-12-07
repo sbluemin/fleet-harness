@@ -34,6 +34,7 @@ import { getMobileDestination, setMobileDestination, useMobileDestination } from
 import { MobileSheet } from "../../../../core/client/src/chrome/mobile/mobile-sheet.js";
 import { pushBackLayer } from "../../../../core/client/src/chrome/mobile/mobile-back.js";
 import { pushOverlayHistory, releaseOverlayHistory } from "../../../../core/client/src/chrome/mobile/mobile-overlay-history.js";
+import { getConsoleRouteBase } from "../../../../core/client/src/integration/console-location.js";
 import { useViewMode } from "../../../../core/client/src/integration/view-mode-store.js";
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
 import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
@@ -483,6 +484,7 @@ export function TaskforceBody({ id, language, onOpenObjective }: TaskforceBodyPr
   const snapshot = useTaskforce(id); const { state, entries, judging } = snapshot;
   const commodores = useCommodoreList();
   const book = useAvatarBook();
+  const activeServer = useOptionalActiveServerStore();
   const [failure, setFailure] = useState(false); const [busy, setBusy] = useState(false); const [older, setOlder] = useState(false);
   useEffect(() => { void loadTaskforce(id); }, [id]);
   const bySeq = useMemo(() => new Map(entries.map((entry) => [entry.seq, entry])), [entries]);
@@ -508,14 +510,18 @@ export function TaskforceBody({ id, language, onOpenObjective }: TaskforceBodyPr
     }
     return [{ kind: "message", id: String(entry.seq), at: entry.at, objectiveId: id, speaker: entry.speaker.kind === "person" ? { kind: "human", name: "" } : speaker(entry.speaker.commodoreId), text: entry.text || (entry.actions?.length ? " " : ""), streaming: false,
       ...(entry.images?.length ? {
-        attachments: entry.images.map((image) => ({
-          preview: {
-            id: image.id,
-            url: `/api/v1/${TASKFORCE_ROUTE_NAMES.image}?${new URLSearchParams({ taskforceId: id, seq: String(entry.seq), imageId: image.id })}`,
-          },
-        })),
+        attachments: entry.images.map((image) => {
+          const imagePath = `/api/v1/${TASKFORCE_ROUTE_NAMES.image}?${new URLSearchParams({ taskforceId: id, seq: String(entry.seq), imageId: image.id })}`;
+          const resolvedUrl = (activeServer ?? getActiveServer())?.mediaUrl(imagePath) ?? `${getConsoleRouteBase()}${imagePath}`;
+          return {
+            preview: {
+              id: image.id,
+              url: resolvedUrl,
+            },
+          };
+        }),
       } : {}) }];
-  }), [entries, id, language, book, commodores, bySeq, actionTarget]);
+  }), [entries, id, language, book, commodores, bySeq, actionTarget, activeServer]);
   const participants: readonly ConversationParticipant[] = [...new Set([...(state?.members ?? []), ...entries.flatMap((entry) => entry.speaker.kind === "commodore" ? [entry.speaker.commodoreId] : [])])].map((id) => ({ speaker: speaker(id), activity: judging.includes(id) ? "running" : "idle" }));
   const run = async (route: "continue") => { if (busy) return; setBusy(true); setFailure(false); try { await mutateTaskforce(route, { taskforceId: id }); } catch { setFailure(true); } finally { setBusy(false); } };
   const Conversation = commodoreConversationRenderer();
@@ -531,7 +537,6 @@ export function TaskforceBody({ id, language, onOpenObjective }: TaskforceBodyPr
     return { ...(entry.speaker.kind === "person" && entry.mentions.length ? { body: <MentionText entry={entry} language={language} speaker={speaker} /> } : {}), ...(footer ? { footer } : {}) };
   };
   const cards = <>{state && state.chain.paused ? <div className="taskforce-paused"><span aria-hidden="true">Ⅱ</span><div><strong>{t("taskforce.paused", { n: state.chain.count })}</strong><small>{t("taskforce.pausedHint")}</small></div><span><button type="button" className="fc-btn fc-btn--primary" disabled={busy} onClick={() => void run("continue")}>{t("taskforce.continue")}</button></span></div> : null}</>;
-  const activeServer = useOptionalActiveServerStore();
   // 판단 중 표시는 사령관 1:1 채팅과 같은 자리·형태(대화 독의 working 줄)로 낸다. 별도 cards 줄을 세우지 않는다.
   const working = useMemo(() => judging.map((member) => speaker(member)), [judging, book, language, state?.members]);
   const port = useMemo(() => taskforceAttachmentPort(id, activeServer), [id, activeServer]);
@@ -612,15 +617,25 @@ const TASKFORCE_CARDS = [
 ] as const;
 type TaskforceCard = typeof TASKFORCE_CARDS[number]["key"];
 
-export function taskforceRailCards(id: string, name: string, language: "ko" | "en"): ContextRailExtraItem[] {
+export function taskforceRailCards(
+  id: string,
+  name: string,
+  language: "ko" | "en",
+  callbacks?: {
+    readonly onOpenCommodore?: ((commodoreId: string) => void) | undefined;
+    readonly onOpenObjective?: ((commodoreId: string, objectiveId: string) => void) | undefined;
+  },
+): ContextRailExtraItem[] {
   const t = taskforceT(language);
+  const openCommodore = callbacks?.onOpenCommodore ?? openCommodoreConversation;
+  const openObjective = callbacks?.onOpenObjective ?? openReferencedObjective;
   return TASKFORCE_CARDS.map(({ key, label, icon }) => ({
     id: `taskforce:${id}:${key}`, label: t(label), icon, value: t(label),
     bubbleTitle: t(label), panelTitle: t(label), panelSubtitle: name,
     separateFromSessions: key === "settings",
     render: (close) => <TaskforceDetails key={`${id}:${key}`} id={id} tab={key} language={language}
-      onOpenCommodore={(member) => { close(); openCommodoreConversation(member); }}
-      onOpenObjective={(owner, objective) => { close(); openReferencedObjective(owner, objective); }} />,
+      onOpenCommodore={(member) => { close(); openCommodore(member); }}
+      onOpenObjective={(owner, objective) => { close(); openObjective(owner, objective); }} />,
   }));
 }
 

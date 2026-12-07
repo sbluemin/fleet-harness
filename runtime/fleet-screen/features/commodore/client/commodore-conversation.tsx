@@ -559,7 +559,7 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
 }
 
 /** 머리 pill 안의 기록 비우기 — 사령관 원장은 구성원 턴 접기 없이 서며, 실패는 가운데 본문의 실패 줄이 말한다. */
-function CommodoreConversationActions({ commodoreId, language }: { readonly commodoreId: string; readonly language: "en" | "ko" }) {
+export function CommodoreConversationActions({ commodoreId, language }: { readonly commodoreId: string; readonly language: "en" | "ko" }) {
   const t = getT(language);
   return (
     <CommodoreClearButton
@@ -574,7 +574,7 @@ function CommodoreConversationActions({ commodoreId, language }: { readonly comm
 
 /* ── 상단 pill 프로필 팝오버 하단 — 설명 미리보기와 신경망 바로가기 ─────── */
 
-function CommodoreProfileFooter({ commodoreId, language, onClose }: { readonly commodoreId: string; readonly language: "en" | "ko"; readonly onClose: () => void }) {
+export function CommodoreProfileFooter({ commodoreId, language, onClose }: { readonly commodoreId: string; readonly language: "en" | "ko"; readonly onClose: () => void }) {
   const t = getT(language);
   const { view } = useCommodore(commodoreId);
   const memory = useCommodoreMemory(commodoreId);

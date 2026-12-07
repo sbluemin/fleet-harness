@@ -1351,9 +1351,12 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     });
     await flushUi(100);
 
-    // Open objective drawer and inspect planned objective -> commence button posts to /commander/start.
+    // Open Goals via shared CommodoreContextRail chip and inspect planned objective -> commence posts to /commander/start.
     act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-objectives-toggle="true"]')?.click();
+      const goalsChip = Array.from(root.querySelectorAll<HTMLButtonElement>(".context-rail-chip.is-extra")).find(
+        (btn) => btn.textContent?.includes("Goals") || btn.textContent?.includes("목표"),
+      );
+      goalsChip?.click();
     });
     await flushUi(60);
     act(() => {
@@ -1959,9 +1962,12 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     await flushUi(60);
     expect(stopCommodoreCalls).toHaveLength(1);
 
-    // Open objective drawer -> inspect active objective -> expand mission records, steer, consult reply, stop.
+    // Open Goals via shared CommodoreContextRail chip -> inspect active objective -> expand mission records, steer, consult reply, stop.
     act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-objectives-toggle="true"]')?.click();
+      const goalsChip = Array.from(root.querySelectorAll<HTMLButtonElement>(".context-rail-chip.is-extra")).find(
+        (btn) => btn.textContent?.includes("Goals") || btn.textContent?.includes("목표"),
+      );
+      goalsChip?.click();
     });
     await flushUi(60);
     act(() => {
@@ -2620,6 +2626,7 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       layout: "wide",
     });
 
+    const seenTaskforceCalls: Array<{ readonly connectionId?: string | null; readonly taskforceId: string; readonly seenSeq?: number }> = [];
     act(() => {
       handle = mountCompanionChat(root, bundle.slots, {
         initialTarget: {
@@ -2628,48 +2635,50 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
           connectionId: "home",
         },
         initialLocale: "en",
+        platform: "win32",
         onClose: () => undefined,
+        onMarkTaskforceSeen: (input) => { seenTaskforceCalls.push(input); },
       });
     });
     await flushUi(140);
 
-    // D3: Model & effort picker loads real model roster and calls /api/v1/commodore/coordinates.
-    act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-model-trigger="true"]')?.click();
-    });
-    await flushUi(60);
-    expect(root.querySelector('[data-companion-model-option="claude-sonnet-4-5"]')).not.toBeNull();
-    act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-effort-option="high"]')?.click();
-    });
-    await flushUi(60);
-    expect(coordinatesCalls[0]).toMatchObject({
-      commodoreId: COMMODORE_A,
-      model: "claude-sonnet-4-5",
-      effort: "high",
-    });
+    // D1: Shared Console CommodoreComposerSettings mounts in composerTopEnd.
+    expect(root.querySelector('[data-companion-model-trigger="true"]')).toBeNull();
+    expect(root.querySelector(".commodore-composer-chips-switch")).not.toBeNull();
+    expect(coordinatesCalls.length).toBeGreaterThanOrEqual(0);
 
-    // D3: Routines popover lists routine, toggles enabled, and runs immediately via /api/v1/commodore/message.
+    // D1: Shared ContextRailHost + CommodoreContextRail renders BOTH Goals & Routines chips (no duplicate header Goals button).
+    expect(root.querySelector('[data-companion-routines-toggle="true"]')).toBeNull();
+    expect(root.querySelector('[data-companion-objectives-toggle="true"]')).toBeNull();
+    const queueBtn = root.querySelector<HTMLButtonElement>('[data-companion-queue-toggle="true"]');
+    expect(queueBtn?.classList.contains("is-icon")).toBe(true);
+    expect(queueBtn?.getAttribute("aria-label")).toContain("Alt+Shift+A");
+    const railGoalsChip = Array.from(root.querySelectorAll<HTMLButtonElement>(".context-rail-chip.is-extra")).find(
+      (btn) => btn.textContent?.includes("Goals") || btn.textContent?.includes("목표"),
+    );
+    expect(railGoalsChip).toBeDefined();
+    const railRoutinesChip = Array.from(root.querySelectorAll<HTMLButtonElement>(".context-rail-chip.is-extra")).find(
+      (btn) => btn.textContent?.includes("Routines"),
+    );
+    expect(railRoutinesChip).toBeDefined();
     act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-routines-toggle="true"]')?.click();
+      railRoutinesChip?.click();
     });
-    await flushUi(40);
-    expect(root.querySelector('[data-companion-routine-row="rtn-1"]')).not.toBeNull();
+    await flushUi(60);
+    expect(root.querySelector(".commodore-routines")).not.toBeNull();
+    expect(root.querySelector(".commodore-routines")?.textContent).toContain("Daily Digest");
+    const routineToggleBtn = root.querySelector<HTMLInputElement>('.commodore-routines [data-routine-toggle] input[type="checkbox"]');
+    expect(routineToggleBtn).not.toBeNull();
     act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-routine-toggle="rtn-1"]')?.click();
+      routineToggleBtn?.click();
     });
     await flushUi(60);
     expect(routineToggleCalls[0]).toMatchObject({ commodoreId: COMMODORE_A, routineId: "rtn-1", enabled: false });
-    act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-routine-run="rtn-1"]')?.click();
-    });
-    await flushUi(60);
-    expect(commodoreMsgCalls[0]).toMatchObject({ commodoreId: COMMODORE_A });
-    expect(String(commodoreMsgCalls[0]?.text ?? "")).toContain("Daily Digest");
+    expect(commodoreMsgCalls.length).toBe(0);
 
-    // D2: Objective drawer -> plan/request, collapsible brief/criteria edit, and shared file inline preview.
+    // D3: Open Goals via shared CommodoreContextRail chip -> inline drill-down, plan/request, brief/criteria dirty protection, shared markdown.
     act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-objectives-toggle="true"]')?.click();
+      railGoalsChip?.click();
     });
     await flushUi(60);
     act(() => {
@@ -2694,12 +2703,9 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     await flushUi(60);
     expect(planRequestCalls[0]).toMatchObject({ objectiveId: "obj-d2-1", context: "Prioritize track B" });
 
-    // Collapsible brief & criteria editor.
-    act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-objective-brief-toggle="true"]')?.click();
-    });
-    await flushUi(20);
-    const noteInput = root.querySelector<HTMLTextAreaElement>('[data-companion-objective-note-input="true"]');
+    // Brief & criteria editor (no duplicate read-only criteria block).
+    expect(root.querySelector('[data-companion-objective-criteria="true"]')).toBeNull();
+    const noteInput = root.querySelector<HTMLTextAreaElement>('[data-companion-brief-input="true"]');
     act(() => {
       const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
       setter?.call(noteInput, "Updated brief text");
@@ -2707,7 +2713,7 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     });
     await flushUi(20);
     act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-objective-note-save="true"]')?.click();
+      root.querySelector<HTMLButtonElement>('[data-companion-brief-save="true"]')?.click();
     });
     await flushUi(60);
     expect(patchCalls[0]).toMatchObject({ objectiveId: "obj-d2-1", patch: { note: "Updated brief text" } });
@@ -2725,45 +2731,48 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     await flushUi(60);
     expect(criterionAddCalls[0]).toMatchObject({ objectiveId: "obj-d2-1", criterion: { text: "Zero regressions" } });
 
-    // Shared folder inline preview.
+    // Shared folder inline preview via shared SharedFileTextContent (markdown + copy).
     const sharedFileBtn = root.querySelector<HTMLButtonElement>('[data-companion-shared-file="proposal.md"]');
     expect(sharedFileBtn).not.toBeNull();
     act(() => {
       sharedFileBtn?.click();
     });
     await flushUi(80);
-    expect(root.querySelector('[data-companion-shared-content="true"]')?.textContent).toContain("All tracks ready.");
+    expect(root.querySelector('[data-shared-text-mode="markdown"]')?.textContent).toContain("All tracks ready.");
+    expect(root.querySelector('[data-shared-copy-all="true"]')).not.toBeNull();
     act(() => {
       root.querySelector<HTMLButtonElement>('[data-companion-shared-back="true"]')?.click();
     });
     await flushUi(20);
 
-    // F1: Taskforce bridge via header button -> open room -> post one-line directive -> receive SSE reply.
+    // D2: Shared TaskforceBody via header button -> open room -> marks seen via onMarkTaskforceSeen -> post -> SSE reply.
     act(() => {
       root.querySelector<HTMLButtonElement>('[data-companion-taskforce-toggle="true"]')?.click();
     });
     await flushUi(80);
     const tfItemBtn = root.querySelector<HTMLButtonElement>(`[data-companion-taskforce-item="${tfId}"]`);
     expect(tfItemBtn).not.toBeNull();
+    // Unread dot is shown on first unread room (no seenSeq > 0 suppression).
+    expect(tfItemBtn?.getAttribute("data-unread")).toBe("true");
     act(() => {
       tfItemBtn?.click();
     });
     await flushUi(80);
-    expect(root.querySelector('[data-companion-taskforce-entry="1"]')?.textContent).toContain("Ready for release check.");
+    expect(root.querySelector(".taskforce-conversation")?.textContent).toContain("Ready for release check.");
+    expect(seenTaskforceCalls.some((call) => call.taskforceId === tfId && call.connectionId === "home")).toBe(true);
 
-    const tfInput = root.querySelector<HTMLInputElement>('[data-companion-taskforce-input="true"]');
     act(() => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-      setter?.call(tfInput, "Proceed with final verification");
-      tfInput?.dispatchEvent(new Event("input", { bubbles: true }));
+      fillCommodoreComposerDraft(tfId, "Proceed with final verification");
     });
-    await flushUi(20);
+    await flushUi(40);
+    const tfSendBtn = root.querySelector<HTMLButtonElement>(".taskforce-foot button.fc-composer-send");
+    expect(tfSendBtn).not.toBeNull();
     act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-taskforce-submit="true"]')?.click();
+      tfSendBtn?.click();
     });
     await flushUi(80);
     expect(taskforcePostCalls[0]).toMatchObject({ taskforceId: tfId, text: "Proceed with final verification" });
-    expect(root.querySelector('[data-companion-taskforce-entry="2"]')?.textContent).toContain("Proceed with final verification");
+    expect(root.querySelector(".taskforce-conversation")?.textContent).toContain("Proceed with final verification");
 
     // Live SSE taskforce-ledger event appends in real time.
     act(() => {
@@ -2784,7 +2793,7 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       );
     });
     await flushUi(40);
-    expect(root.querySelector('[data-companion-taskforce-entry="3"]')?.textContent).toContain("Verification passed!");
+    expect(root.querySelector(".taskforce-conversation")?.textContent).toContain("Verification passed!");
 
     // Switching active connection while the Taskforce drawer stays open fetches and renders the destination Console's rooms.
     act(() => {

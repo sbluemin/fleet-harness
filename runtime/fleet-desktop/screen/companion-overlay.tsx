@@ -23,6 +23,7 @@ import {
   type CompanionOverlayMountHandle,
   type CompanionRoamConfig,
   type CompanionSavedActorPosition,
+  type CompanionTaskforceSeenInput,
   type CompanionWorkArea,
 } from "@fleet-console/screen/companion";
 
@@ -48,6 +49,7 @@ export interface CompanionOverlayBootstrapData {
   readonly commodoreGifts?: WorldCommodoreGifts | undefined;
   readonly actorPositions?: Readonly<Record<string, CompanionSavedActorPosition>> | undefined;
   readonly preferences?: CompanionBehaviorPreferences | undefined;
+  readonly batteryStillActive?: boolean | undefined;
 }
 
 export interface CompanionStateChangedPayload {
@@ -63,6 +65,7 @@ export interface CompanionStateChangedPayload {
   readonly selectedCommodoreId: string | null;
   readonly selectedConnectionId?: string | null | undefined;
   readonly preferences?: CompanionBehaviorPreferences | undefined;
+  readonly batteryStillActive?: boolean | undefined;
 }
 
 export interface CompanionDisplayChangedPayload {
@@ -127,8 +130,9 @@ export interface CompanionOverlayBridgeApi {
     readonly companionPointerChanged?: ((listener: (payload: CompanionPointerChangedPayload) => void) => () => void) | undefined;
     readonly companionSummonRequested?: ((listener: (payload: CompanionSummonRequestedPayload) => void) => () => void) | undefined;
     readonly companionLayoutCommand?: ((listener: (payload: CompanionLayoutCommandPayload) => void) => () => void) | undefined;
-    readonly companionPreferencesChanged?: ((listener: (payload: { readonly preferences: CompanionBehaviorPreferences }) => void) => () => void) | undefined;
+    readonly companionPreferencesChanged?: ((listener: (payload: { readonly preferences: CompanionBehaviorPreferences; readonly batteryStillActive?: boolean }) => void) => () => void) | undefined;
     readonly companionPowerPaused?: ((listener: (payload: { readonly paused: boolean }) => void) => () => void) | undefined;
+    readonly companionTaskforceSeen?: ((listener: (payload: CompanionTaskforceSeenInput) => void) => () => void) | undefined;
   };
 }
 
@@ -340,6 +344,7 @@ export function mountCompanionOverlayDocument(
       commodoreGifts: initialCommodoreGifts,
       actorPositions: bootstrap.actorPositions,
       behaviorPreferences: bootstrap.preferences ?? DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
+      batteryStillActive: bootstrap.batteryStillActive === true,
     },
     {
       transport,
@@ -426,6 +431,7 @@ export function mountCompanionOverlayDocument(
           selectedCommodoreId: payload.chatOpen ? payload.selectedCommodoreId : null,
           selectedConnectionId: payload.chatOpen ? (payload.selectedConnectionId ?? payload.homeConnectionId) : null,
           ...(payload.preferences !== undefined ? { behaviorPreferences: payload.preferences } : {}),
+          ...(typeof payload.batteryStillActive === "boolean" ? { batteryStillActive: payload.batteryStillActive } : {}),
         });
       }),
     );
@@ -559,6 +565,22 @@ export function mountCompanionOverlayDocument(
         if (!isRecord(payload) || !isRecord(payload.preferences)) return;
         mount.update({
           behaviorPreferences: payload.preferences as unknown as CompanionBehaviorPreferences,
+          ...(typeof payload.batteryStillActive === "boolean" ? { batteryStillActive: payload.batteryStillActive } : {}),
+        });
+      }),
+    );
+  }
+
+  if (typeof bridge.on.companionTaskforceSeen === "function") {
+    cleanups.push(
+      bridge.on.companionTaskforceSeen((payload) => {
+        if (!isRecord(payload) || typeof payload.taskforceId !== "string" || payload.taskforceId.trim().length === 0) {
+          return;
+        }
+        mount.markTaskforceSeen({
+          taskforceId: payload.taskforceId,
+          ...(typeof payload.connectionId === "string" ? { connectionId: payload.connectionId } : {}),
+          ...(typeof payload.seenSeq === "number" && Number.isFinite(payload.seenSeq) ? { seenSeq: payload.seenSeq } : {}),
         });
       }),
     );

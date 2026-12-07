@@ -66,6 +66,7 @@ export interface NativeMenuLabels {
   readonly companionHideOnFullScreen: string;
   readonly companionStillOnBattery: string;
   readonly companionTaskforceNotify: string;
+  readonly companionCommandReactions: string;
   readonly companionDisplay: string;
   readonly diagnostics: string;
   readonly quit: string;
@@ -122,6 +123,7 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
       companionHideOnFullScreen: "전체화면 앱 위에서 자동 숨기기",
       companionStillOnBattery: "배터리 사용 시 가만히 전환",
       companionTaskforceNotify: "단체방 오버레이 알림",
+      companionCommandReactions: "지휘 이벤트 반응",
       companionDisplay: "컴패니언 디스플레이",
       diagnostics: "진단 로그",
       quit: "종료",
@@ -172,6 +174,7 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
     companionHideOnFullScreen: "Auto-Hide Over Full-Screen Apps",
     companionStillOnBattery: "Switch to Still on Battery",
     companionTaskforceNotify: "Taskforce Overlay Notifications",
+    companionCommandReactions: "Command Event Reactions",
     companionDisplay: "Companion Display",
     diagnostics: "Diagnostics",
     quit: "Quit",
@@ -343,6 +346,12 @@ export function buildCompanionMenuItems(
         type: "checkbox",
         checked: prefs.taskforceNotifyEnabled,
         click: () => companion.setPreferences?.({ taskforceNotifyEnabled: !prefs.taskforceNotifyEnabled }),
+      });
+      items.push({
+        label: labels.companionCommandReactions,
+        type: "checkbox",
+        checked: prefs.commandReactionsEnabled,
+        click: () => companion.setPreferences?.({ commandReactionsEnabled: !prefs.commandReactionsEnabled }),
       });
     }
     const displays = companion.listDisplays?.() ?? [];
