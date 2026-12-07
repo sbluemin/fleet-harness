@@ -37,6 +37,7 @@ import {
   type CompanionCommodoreSource,
 } from "./companion-commodore-source.js";
 import { getCompanionT, resolveCompanionLocale } from "./i18n.js";
+import { usesAppleCommandKey } from "../../../core/client/src/runtime/keyboard-convention.js";
 
 const OVERLAY_MARKER_EDGE_MARGIN_PX = 8;
 const OVERLAY_MARKER_EDGE_ALIGN_ZONE_PX = 76;
@@ -667,7 +668,7 @@ export function CompanionOverlayStage({
 
   const isKo = resolveCompanionLocale(locale) === "ko";
   const isDarwin = platform === "darwin"
-    || (platform === undefined && typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent));
+    || (platform === undefined && usesAppleCommandKey());
   const queueShortcutLabel = isDarwin ? "Alt+⇧+A" : "Alt+Shift+A";
   const selectedActorKey = selectedCommodoreId
     ? buildCompanionActorKey(selectedConnectionId ?? homeConnectionId ?? "", selectedCommodoreId)

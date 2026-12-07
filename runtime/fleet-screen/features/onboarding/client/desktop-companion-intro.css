@@ -375,7 +375,7 @@
   color: var(--aurora);
   font-family: var(--font-ui);
   font-size: var(--t-sm);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
   line-height: 1.25;
   cursor: pointer;
 }

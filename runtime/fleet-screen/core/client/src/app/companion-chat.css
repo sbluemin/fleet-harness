@@ -1463,7 +1463,7 @@
 }
 
 .companion-queue-mini-source {
-  font-size: 11px;
+  font-size: var(--t-xs);
   color: var(--text-tertiary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1476,7 +1476,7 @@
 
 .companion-queue-key-hint {
   margin: var(--space-1) 0 0;
-  font-size: 11px;
+  font-size: var(--t-xs);
   color: var(--text-tertiary);
   text-align: center;
 }
@@ -1542,7 +1542,7 @@
 
 .companion-shared-preview-text {
   margin: 0;
-  font-family: var(--font-mono);
+  font-family: var(--font-code);
   font-size: var(--t-xs);
   line-height: 1.45;
   white-space: pre-wrap;
@@ -1568,7 +1568,7 @@
   background: var(--surface-panel);
   color: var(--text-secondary);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--t-xs);
   cursor: pointer;
   transition: background var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft);
 }
@@ -1584,7 +1584,7 @@
   border-radius: var(--radius-pill);
   background: var(--wash-selected);
   color: var(--text-primary);
-  font-size: 10px;
+  font-size: var(--t-2xs);
 }
 
 .companion-model-popover {
@@ -1651,7 +1651,7 @@
 }
 
 .companion-model-option-meta {
-  font-size: 10px;
+  font-size: var(--t-2xs);
   color: var(--text-tertiary);
 }
 
@@ -1677,7 +1677,7 @@
   background: var(--canvas-abyss);
   color: var(--text-secondary);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--t-xs);
   cursor: pointer;
 }
 
@@ -1750,7 +1750,7 @@
 }
 
 .companion-routine-meta {
-  font-size: 11px;
+  font-size: var(--t-xs);
   color: var(--text-tertiary);
 }
 
@@ -1770,7 +1770,7 @@
   background: var(--surface-panel);
   color: var(--text-tertiary);
   font: inherit;
-  font-size: 10px;
+  font-size: var(--t-2xs);
   font-weight: var(--weight-medium);
   cursor: pointer;
 }
@@ -1790,7 +1790,7 @@
 .companion-switcher-section-label {
   margin: 0 0 4px;
   padding: 0 8px;
-  font-size: 11px;
+  font-size: var(--t-xs);
   font-weight: var(--weight-medium);
   color: var(--text-tertiary);
 }
@@ -1894,7 +1894,7 @@
 }
 
 .companion-taskforce-msg-speaker {
-  font-size: 11px;
+  font-size: var(--t-xs);
   font-weight: var(--weight-medium);
   color: var(--text-primary);
 }
@@ -1911,7 +1911,7 @@
 .companion-taskforce-judging {
   flex: none;
   padding: 4px var(--space-3);
-  font-size: 11px;
+  font-size: var(--t-xs);
   color: var(--text-secondary);
   border-top: 1px solid var(--surface-rim);
 }
