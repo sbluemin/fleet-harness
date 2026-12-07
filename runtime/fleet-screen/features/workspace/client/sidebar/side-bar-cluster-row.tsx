@@ -199,21 +199,24 @@ interface SideBarClusterRowProps {
   readonly compactObjective?: boolean;
 }
 
-type CompactObjectiveTone = "done" | "review" | "stalled" | "awaiting" | "running" | "unseen" | "idle";
+export type CompactObjectiveTone = "done" | "review" | "stalled" | "awaiting" | "running" | "unseen" | "idle";
 
 /** 컴팩트 목표 행 상태 칩의 시그니처 상태 톤 — 완료·검토·정체·사람 차례·활동·새 답·대기 순으로 정한다. */
-function compactObjectiveTone(row: ObjectiveClusterRow, state: ObjectiveClusterRowGlyph | ObjectiveMarkVisual): CompactObjectiveTone {
+export function compactObjectiveTone(
+  row: Pick<ObjectiveClusterRow, "notes" | "personTurnAt"> | null | undefined,
+  state: ObjectiveClusterRowGlyph | ObjectiveMarkVisual,
+): CompactObjectiveTone {
   if (state === "done") return "done";
   if (state === "review") return "review";
-  if (row.notes?.some((note) => note.kind === "stalled")) return "stalled";
-  if (row.personTurnAt !== undefined) return "awaiting";
+  if (row?.notes?.some((note) => note.kind === "stalled")) return "stalled";
+  if (row?.personTurnAt !== undefined) return "awaiting";
   if (state === "running") return "running";
   if (state === "awaiting") return "awaiting";
   if (state === "unseen") return "unseen";
   return "idle";
 }
 
-const COMPACT_STATUS_CHIP_KEY = {
+export const COMPACT_STATUS_CHIP_KEY = {
   done: "commanderTab.chip.done",
   review: "commanderTab.chip.review",
   stalled: "commanderTab.chip.stalled",
@@ -222,6 +225,24 @@ const COMPACT_STATUS_CHIP_KEY = {
   unseen: "commanderTab.chip.idle",
   idle: "commanderTab.chip.idle",
 } as const satisfies Record<CompactObjectiveTone, string>;
+
+/** 좌측 사이드바·'@' 멘션·CMD+K가 공유하는 지휘관 상태 칩. */
+export function CompactObjectiveStatusChip({ tone, label, title }: {
+  readonly tone: CompactObjectiveTone;
+  readonly label: string;
+  readonly title?: string;
+}) {
+  return (
+    <span
+      className="objective-search-section-tag side-bar-cluster-row-status-chip"
+      data-compact-tone={tone}
+      title={title}
+      aria-hidden="true"
+    >
+      {label}
+    </span>
+  );
+}
 
 export interface RowPopups {
   /** 아바타 단추를 누르면 목표 팝업이 열린다 — 행 본문 선택(지휘관 대화)과 다르다. */
@@ -427,13 +448,11 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
   );
   const renameLimitReached = rename.renaming && rename.draftTitle.length >= MAX_TITLE;
   const compactStatusChip = compactTone ? (
-    <span
-      className="objective-search-section-tag side-bar-cluster-row-status-chip"
+    <CompactObjectiveStatusChip
+      tone={compactTone}
+      label={t(COMPACT_STATUS_CHIP_KEY[compactTone])}
       title={compactTone === "unseen" ? conversationLine : undefined}
-      aria-hidden="true"
-    >
-      {t(COMPACT_STATUS_CHIP_KEY[compactTone])}
-    </span>
+    />
   ) : null;
   const mainContent = <>
     <span className="side-bar-cluster-row-head">
@@ -631,7 +650,7 @@ const COMPACT_RING_RADIUS = 7.5;
 const COMPACT_RING_CIRCUMFERENCE = 2 * Math.PI * COMPACT_RING_RADIUS;
 
 /** 컴팩트 목표 행의 우측 완료/전체 분수와 원형 진행 링 — 분수를 링 왼쪽에 두어 자릿수가 달라도 링 열을 맞춘다. */
-function ClusterRowProgressRing({ progress }: { readonly progress: ObjectiveClusterRow["progress"] | null }) {
+export function ClusterRowProgressRing({ progress }: { readonly progress: ObjectiveClusterRow["progress"] | null }) {
   if (!progress || progress.total <= 0) return null;
   const ratio = Math.max(0, Math.min(1, progress.done / progress.total));
   const complete = progress.done >= progress.total;
