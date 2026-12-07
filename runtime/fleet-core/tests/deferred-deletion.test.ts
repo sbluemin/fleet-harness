@@ -427,7 +427,7 @@ describe("Objective archive persistence and deletion", () => {
       await h.archive.sweepRetention();
       expect(h.archive.listArchived().entries.map((entry) => entry.objectiveRecord.id).sort()).toEqual(["future", "held", "old", "reborn", "young"]);
 
-      h.retention.days = 30;
+      h.retention.days = 1;
       await h.archive.sweepRetention();
       expect(h.archive.describe("old")).toBeNull();
       expect(h.archive.describe("11111111-1111-4111-8111-111111111111")).toBeNull();
@@ -437,16 +437,22 @@ describe("Objective archive persistence and deletion", () => {
       await h.archive.undoPurge(pending.purgeId);
       expect(h.archive.describe("held")?.location).toBe("archived");
 
-      h.retention.days = null;
-      h.clock.value += 90 * day;
+      // 허용 밖(0·366)은 꺼짐으로 취급해 지우지 않는다.
+      h.retention.days = 0;
+      h.clock.value += 14 * day;
       await h.archive.sweepRetention();
       expect(h.archive.describe("young")?.location).toBe("archived");
+      h.retention.days = 366;
+      await h.archive.sweepRetention();
+      expect(h.archive.describe("young")?.location).toBe("archived");
+
+      h.retention.days = null;
       const before = h.scheduled.length;
       await h.archive.startRetention();
       expect(h.archive.describe("young")?.location).toBe("archived");
       const armed = h.scheduled.slice(before).find((item) => item.delay === 60_000);
       expect(armed?.delay).toBe(60_000);
-      h.retention.days = 30;
+      h.retention.days = 14;
       armed?.run();
       await h.archive.sweepRetention();
       expect(h.archive.describe("young")).toBeNull();
@@ -539,7 +545,7 @@ function createArchiveHarness(directory: string, crossOwner = false) {
   const events: ArchiveLifecycleEvent[] = [];
   const purged: string[] = [];
   const stopped: string[] = [];
-  const retention = { days: null as null | 7 | 30 | 90 };
+  const retention = { days: null as number | null };
   const scheduled: Array<{ delay: number; run: () => void; handle: ReturnType<typeof setTimeout> }> = [];
   const cleared = new Set<unknown>();
   const stopGate: { current: Promise<void> | null } = { current: null };
