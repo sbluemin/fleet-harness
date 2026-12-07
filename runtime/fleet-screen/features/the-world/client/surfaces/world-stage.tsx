@@ -6124,6 +6124,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             mode={store.minimapMode}
             villages={snapshot.villages}
             actors={snapshot.actors}
+            pendingApprovals={questBoardData.pendingApprovals}
             taskforces={taskforces}
             pinnedDestinations={store.pinnedDestinations}
             operationFlag={store.operationFlag}

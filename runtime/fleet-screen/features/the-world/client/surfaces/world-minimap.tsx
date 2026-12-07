@@ -1,4 +1,5 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { forwardRef, memo, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
@@ -7,6 +8,7 @@ import {
   WORLD_ROUNDTABLE_POS,
   type WorldActorSpec,
   type WorldDevelopmentTier,
+  type WorldQuestApprovalSummary,
   type WorldTaskforceSummary,
   type WorldVillageSpec,
 } from "../../shared/world-types.js";
@@ -41,12 +43,20 @@ const MAX_WORLD_RADIUS_EXPANDED = 196;
 /** `world-projection.ts`의 1링(≈56m)·2링(≈94m)·3링(≈120m) 마을 링 가이드 기준 반경(m). */
 const VILLAGE_RING_GUIDES_M = [56, 94, 120] as const;
 
-type TacticalStatusFilter = "all" | "attention" | "working";
+type TacticalStatusFilter = "all" | "approval" | "attention" | "working";
+
+/** 승인 대기 시맨틱 배지·범례 공용 방패 실루엣 경로 (확인 필요 원형 `!` 배지와 형태·토큰 모두 분리). */
+const APPROVAL_SHIELD_PATH = "M0 -6.4 L5.5 -3.7 L5.0 1.8 C4.5 4.4 2.3 5.9 0 6.8 C-2.3 5.9 -4.5 4.4 -5.0 1.8 L-5.5 -3.7 Z";
+
+function resolveApprovalCommodoreId(approval: WorldQuestApprovalSummary): string | null {
+  return approval.proposerId ?? approval.commodoreId ?? approval.targetId ?? null;
+}
 
 interface SharedTheaterOption {
   readonly theaterId: string;
   readonly label: string;
   readonly villageIds: readonly string[];
+  readonly villageNames: readonly string[];
 }
 
 interface MapMetrics {
@@ -219,6 +229,7 @@ export interface WorldMinimapProps {
   readonly mode: WorldMinimapMode;
   readonly villages: readonly WorldVillageSpec[];
   readonly actors?: readonly WorldActorSpec[] | undefined;
+  readonly pendingApprovals?: readonly WorldQuestApprovalSummary[] | undefined;
   readonly taskforces: readonly WorldTaskforceSummary[];
   readonly pinnedDestinations?: readonly string[] | undefined;
   readonly operationFlag?: WorldOperationFlag | null | undefined;
@@ -237,6 +248,7 @@ export const WorldMinimap = memo(
       mode,
       villages,
       actors,
+      pendingApprovals = [],
       taskforces,
       pinnedDestinations = [],
       operationFlag = null,
@@ -282,6 +294,7 @@ export const WorldMinimap = memo(
     const [selectedSharedTheaterId, setSelectedSharedTheaterId] = useState<string | null>(null);
     const [sharedPickerOpen, setSharedPickerOpen] = useState(false);
     const [sharedQuery, setSharedQuery] = useState("");
+    const [sharedActiveIndex, setSharedActiveIndex] = useState(0);
     const [hoveredVillageId, setHoveredVillageId] = useState<string | null>(null);
     const [hoveredPin, setHoveredPin] = useState<{
       readonly label: string;
@@ -289,11 +302,44 @@ export const WorldMinimap = memo(
       readonly tone: IdentityTone;
     } | null>(null);
 
+    const sharedPickerWrapRef = useRef<HTMLDivElement | null>(null);
+    const sharedPickerPopoverRef = useRef<HTMLDivElement | null>(null);
+    const sharedTriggerRef = useRef<HTMLButtonElement | null>(null);
+    const sharedSearchInputRef = useRef<HTMLInputElement | null>(null);
+
     useEffect(() => {
       if (!expanded) {
         setSharedPickerOpen(false);
+        setSharedQuery("");
       }
     }, [expanded]);
+
+    useEffect(() => {
+      if (!sharedPickerOpen) return;
+      const frame = requestAnimationFrame(() => {
+        sharedSearchInputRef.current?.focus();
+      });
+      return () => cancelAnimationFrame(frame);
+    }, [sharedPickerOpen]);
+
+    usePopupDismiss({
+      open: expanded && sharedPickerOpen,
+      surfaceRef: sharedPickerPopoverRef,
+      anchorRefs: [sharedPickerWrapRef],
+      outsidePolicy: "topmost",
+      onDismiss: (reason) => {
+        if (reason === "escape" && sharedQuery.trim().length > 0) {
+          setSharedQuery("");
+          sharedSearchInputRef.current?.focus();
+          return;
+        }
+        setSharedPickerOpen(false);
+        setSharedQuery("");
+        if (reason === "escape") {
+          sharedTriggerRef.current?.focus();
+        }
+      },
+    });
 
     const applyPlayerMarker = (x: number, z: number, yaw: number, force = false) => {
       const g = playerMarkerRef.current;
@@ -402,9 +448,21 @@ export const WorldMinimap = memo(
       return map;
     }, [actors]);
 
+    const pendingApprovalCountByCommodoreId = useMemo(() => {
+      const counts = new Map<string, number>();
+      for (const approval of pendingApprovals) {
+        const cid = resolveApprovalCommodoreId(approval);
+        if (!cid) continue;
+        counts.set(cid, (counts.get(cid) ?? 0) + 1);
+      }
+      return counts;
+    }, [pendingApprovals]);
+
     const mappedVillages = useMemo(() => {
       return villages.map((v) => {
         const pt = projectToMap(v.x, v.z, metrics);
+        const pendingApprovalCount = pendingApprovalCountByCommodoreId.get(v.commodoreId) ?? 0;
+        const hasPendingApproval = pendingApprovalCount > 0;
         const isAttention = v.needsAttention || v.openAsksCount > 0;
         const isWorking = isCommodoreActivelyWorking({
           actor: actorByCommodoreId.get(v.commodoreId),
@@ -417,13 +475,15 @@ export const WorldMinimap = memo(
           village: v,
           mx: pt.mx,
           my: pt.my,
+          pendingApprovalCount,
+          hasPendingApproval,
           isAttention,
           isWorking,
           isPinned,
           dotR,
         };
       });
-    }, [villages, actorByCommodoreId, metrics, pinnedCommodoreIds, expanded]);
+    }, [villages, pendingApprovalCountByCommodoreId, actorByCommodoreId, metrics, pinnedCommodoreIds, expanded]);
 
     const {
       sharedLinks,
@@ -459,9 +519,12 @@ export const WorldMinimap = memo(
         if (bucket.villageIndices.length < 2) continue;
         sharedCount += 1;
         const villageIds: string[] = [];
+        const villageNames: string[] = [];
         for (let i = 0; i < bucket.villageIndices.length; i += 1) {
-          const vId = mappedVillages[bucket.villageIndices[i]!]!.village.id;
+          const mv = mappedVillages[bucket.villageIndices[i]!]!.village;
+          const vId = mv.id;
           villageIds.push(vId);
+          villageNames.push(mv.label);
           let set = sharedNamesByVillage.get(vId);
           if (!set) {
             set = new Set();
@@ -473,6 +536,7 @@ export const WorldMinimap = memo(
           theaterId,
           label: bucket.label,
           villageIds,
+          villageNames,
         });
         for (let i = 0; i < bucket.villageIndices.length; i += 1) {
           for (let j = i + 1; j < bucket.villageIndices.length; j += 1) {
@@ -544,15 +608,18 @@ export const WorldMinimap = memo(
       [selectedSharedTheater],
     );
 
-    const { attentionCount, workingCount, matchedVillageIds } = useMemo(() => {
+    const { approvalCount, attentionCount, workingCount, matchedVillageIds } = useMemo(() => {
+      let appr = 0;
       let attn = 0;
       let work = 0;
       const matched = new Set<string>();
       for (const m of mappedVillages) {
+        if (m.hasPendingApproval) appr += 1;
         if (m.isAttention) attn += 1;
         if (m.isWorking) work += 1;
         const matchesStatus =
           statusFilter === "all"
+          || (statusFilter === "approval" && m.hasPendingApproval)
           || (statusFilter === "attention" && m.isAttention)
           || (statusFilter === "working" && m.isWorking);
         const matchesShared =
@@ -561,7 +628,7 @@ export const WorldMinimap = memo(
           matched.add(m.village.id);
         }
       }
-      return { attentionCount: attn, workingCount: work, matchedVillageIds: matched };
+      return { approvalCount: appr, attentionCount: attn, workingCount: work, matchedVillageIds: matched };
     }, [mappedVillages, statusFilter, selectedSharedTheater, selectedSharedVillageIds]);
 
     const hasActiveFilter = expanded && (statusFilter !== "all" || selectedSharedTheater !== null);
@@ -569,8 +636,30 @@ export const WorldMinimap = memo(
     const filteredSharedTheaterOptions = useMemo(() => {
       const q = sharedQuery.trim().toLowerCase();
       if (!q) return sharedTheaterOptions;
-      return sharedTheaterOptions.filter((opt) => opt.label.toLowerCase().includes(q));
+      return sharedTheaterOptions.filter(
+        (opt) =>
+          opt.label.toLowerCase().includes(q)
+          || opt.villageNames.some((name) => name.toLowerCase().includes(q)),
+      );
     }, [sharedQuery, sharedTheaterOptions]);
+
+    useEffect(() => {
+      if (filteredSharedTheaterOptions.length === 0) {
+        setSharedActiveIndex(0);
+      } else {
+        setSharedActiveIndex((prev) => Math.min(prev, filteredSharedTheaterOptions.length - 1));
+      }
+    }, [filteredSharedTheaterOptions.length]);
+
+    const selectSharedTheaterOption = (opt: SharedTheaterOption) => {
+      const isSelected = selectedSharedTheater?.theaterId === opt.theaterId;
+      setSelectedSharedTheaterId(isSelected ? null : opt.theaterId);
+      if (!isSelected && !showSharedLinks) {
+        setShowSharedLinks(true);
+      }
+      setSharedQuery("");
+      setSharedPickerOpen(false);
+    };
 
     const expandedLabels = useMemo(() => {
       if (!expanded) return new Map<string, ExpandedLabelPlacement>();
@@ -581,7 +670,7 @@ export const WorldMinimap = memo(
           mx: m.mx,
           my: m.my,
           dotR: m.dotR,
-          hasAttention: m.isAttention,
+          hasAttention: m.isAttention || m.hasPendingApproval,
         })),
         metrics.svgSize,
       );
@@ -816,12 +905,15 @@ export const WorldMinimap = memo(
             <circle r={expanded ? 4.6 : 3.2} className="the-world-minimap-roundtable-dot" />
           </g>
 
-          {/* 사령관 마을 노드 (티어별 크기 · 고대비 테두리 · 즐겨찾기 링 · 활성/확인 필요 펄스) */}
-          {mappedVillages.map(({ village: v, mx, my, isAttention, isWorking, isPinned, dotR }) => {
+          {/* 사령관 마을 노드 (티어별 크기 · 고대비 테두리 · 즐겨찾기 링 · 승인 대기/확인 필요/작업 중 표식) */}
+          {mappedVillages.map(({ village: v, mx, my, pendingApprovalCount, hasPendingApproval, isAttention, isWorking, isPinned, dotR }) => {
             const subParts = [t("theWorld.tier.badge", { tier: v.overallTier })];
+            if (hasPendingApproval) {
+              subParts.push(t("theWorld.minimap.approvalSub", { count: pendingApprovalCount }));
+            }
             if (isAttention) {
               subParts.push(t("theWorld.fastTravel.statusAttention"));
-            } else if (v.activeObjectiveCount > 0) {
+            } else if (!hasPendingApproval && v.activeObjectiveCount > 0) {
               subParts.push(t("theWorld.minimap.activeGoalsSub", { count: v.activeObjectiveCount }));
             }
             const sharedList = sharedTheaterNamesByVillageId.get(v.id);
@@ -839,18 +931,26 @@ export const WorldMinimap = memo(
             const isMatched = !hasActiveFilter || matchedVillageIds.has(v.id);
             const isFilteredOut = hasActiveFilter && !isMatched;
             const isSelectedMatch = hasActiveFilter && isMatched;
+            const villageAria = hasPendingApproval
+              ? t("theWorld.minimap.villageApprovalAria", {
+                  name: v.label,
+                  tier: v.overallTier,
+                  count: pendingApprovalCount,
+                })
+              : t("theWorld.minimap.villageAria", { name: v.label, tier: v.overallTier });
 
             return (
               <g
                 key={v.id}
-                className={`the-world-minimap-village${isAttention ? " is-attention" : isWorking ? " is-working" : ""}${isPinned ? " is-pinned" : ""}${v.overallTier >= 5 ? " is-tier5" : ""}${isHovered ? " is-hovered" : ""}${isFilteredOut ? " is-filtered-out" : ""}${isSelectedMatch ? " is-selected-match" : ""}`}
+                className={`the-world-minimap-village${hasPendingApproval ? " is-approval" : ""}${isAttention ? " is-attention" : ""}${!hasPendingApproval && !isAttention && isWorking ? " is-working" : ""}${isPinned ? " is-pinned" : ""}${v.overallTier >= 5 ? " is-tier5" : ""}${isHovered ? " is-hovered" : ""}${isFilteredOut ? " is-filtered-out" : ""}${isSelectedMatch ? " is-selected-match" : ""}`}
                 data-tone={v.tone}
                 data-tier={v.overallTier}
                 data-village-id={v.id}
+                data-pending-approval={hasPendingApproval ? String(pendingApprovalCount) : undefined}
                 data-filtered-out={isFilteredOut ? "true" : undefined}
                 role="button"
                 tabIndex={0}
-                aria-label={t("theWorld.minimap.villageAria", { name: v.label, tier: v.overallTier })}
+                aria-label={villageAria}
                 transform={`translate(${mx.toFixed(1)},${my.toFixed(1)})`}
                 onMouseEnter={() => {
                   setHoveredVillageId(v.id);
@@ -885,7 +985,7 @@ export const WorldMinimap = memo(
                   }
                   className="the-world-minimap-hit"
                 />
-                {isAttention || isWorking ? (
+                {hasPendingApproval || isAttention || isWorking ? (
                   <circle r={dotR + (expanded ? 4.8 : 3.0)} className="the-world-minimap-pulse" />
                 ) : null}
                 {v.overallTier >= 5 ? (
@@ -895,10 +995,21 @@ export const WorldMinimap = memo(
                   <circle r={dotR + (expanded ? 3.5 : 2.2)} className="the-world-minimap-pin-ring" />
                 ) : null}
                 <circle r={dotR} className="the-world-minimap-village-dot" />
+                {expanded && hasPendingApproval ? (
+                  <g
+                    className="the-world-minimap-approval-badge"
+                    data-approval-count={pendingApprovalCount}
+                    transform={`translate(${(dotR + 3.4).toFixed(1)},${(-dotR - 2.6).toFixed(1)})`}
+                    pointerEvents="none"
+                  >
+                    <path d={APPROVAL_SHIELD_PATH} className="the-world-minimap-approval-bg" />
+                    <text y={2.8} textAnchor="middle" className="the-world-minimap-approval-mark">!</text>
+                  </g>
+                ) : null}
                 {expanded && isAttention ? (
                   <g
                     className="the-world-minimap-attn-badge"
-                    transform={`translate(${(dotR + 3.2).toFixed(1)},${(-dotR - 2.6).toFixed(1)})`}
+                    transform={`translate(${(hasPendingApproval ? -dotR - 3.4 : dotR + 3.2).toFixed(1)},${(-dotR - 2.6).toFixed(1)})`}
                     pointerEvents="none"
                   >
                     <circle r={5.6} className="the-world-minimap-attn-bg" />
@@ -912,7 +1023,7 @@ export const WorldMinimap = memo(
           {/* 확장 전술 지도: 비겹침 마을 이름표 레이어 */}
           {expanded ? (
             <g className="the-world-minimap-labels" pointerEvents="none">
-              {mappedVillages.map(({ village: v, isAttention }) => {
+              {mappedVillages.map(({ village: v, hasPendingApproval, isAttention }) => {
                 const pos = expandedLabels.get(v.id);
                 if (!pos) return null;
                 const isHovered = hoveredVillageId === v.id;
@@ -921,7 +1032,7 @@ export const WorldMinimap = memo(
                 return (
                   <g
                     key={`lbl-${v.id}`}
-                    className={`the-world-minimap-node-label${isAttention ? " is-attention" : ""}${isHovered ? " is-hovered" : ""}${isFilteredOut ? " is-filtered-out" : ""}${isSelectedMatch ? " is-selected-match" : ""}`}
+                    className={`the-world-minimap-node-label${hasPendingApproval ? " is-approval" : ""}${isAttention ? " is-attention" : ""}${isHovered ? " is-hovered" : ""}${isFilteredOut ? " is-filtered-out" : ""}${isSelectedMatch ? " is-selected-match" : ""}`}
                     transform={`translate(${pos.lx.toFixed(1)},${pos.ly.toFixed(1)})`}
                   >
                     <rect
@@ -1071,20 +1182,25 @@ export const WorldMinimap = memo(
               {(
                 [
                   { id: "all", label: t("theWorld.minimap.filterAll"), count: mappedVillages.length },
+                  { id: "approval", label: t("theWorld.minimap.filterApproval"), count: approvalCount },
                   { id: "attention", label: t("theWorld.minimap.filterAttention"), count: attentionCount },
                   { id: "working", label: t("theWorld.minimap.filterWorking"), count: workingCount },
                 ] as const
               ).map((item) => {
                 const active = statusFilter === item.id;
+                const isApprovalBtn = item.id === "approval";
                 return (
                   <button
                     key={item.id}
                     type="button"
-                    className={`the-world-minimap-filter-btn${active ? " is-active" : ""}${item.id === "attention" && item.count > 0 ? " has-attention" : ""}`}
+                    className={`the-world-minimap-filter-btn${active ? " is-active" : ""}${isApprovalBtn ? " is-approval" : ""}${isApprovalBtn && item.count > 0 ? " has-approval" : ""}${item.id === "attention" && item.count > 0 ? " has-attention" : ""}`}
                     aria-pressed={active}
                     data-filter-id={item.id}
                     onClick={() => setStatusFilter(item.id)}
                   >
+                    {isApprovalBtn && item.count > 0 ? (
+                      <span className="the-world-minimap-filter-approval-dot" aria-hidden="true" />
+                    ) : null}
                     <span>{item.label}</span>
                     <span className="the-world-minimap-filter-count">{item.count}</span>
                   </button>
@@ -1093,14 +1209,25 @@ export const WorldMinimap = memo(
             </div>
 
             {sharedTheaterOptions.length > 0 ? (
-              <div className="the-world-minimap-shared-picker-wrap">
+              <div className="the-world-minimap-shared-picker-wrap" ref={sharedPickerWrapRef}>
                 <button
+                  ref={sharedTriggerRef}
                   type="button"
                   className={`the-world-minimap-shared-trigger${selectedSharedTheater ? " is-selected" : ""}${sharedPickerOpen ? " is-open" : ""}`}
                   aria-expanded={sharedPickerOpen}
                   aria-haspopup="listbox"
                   data-testid="tactical-shared-picker-trigger"
-                  onClick={() => setSharedPickerOpen((prev) => !prev)}
+                  onClick={() => {
+                    setSharedPickerOpen((prev) => {
+                      const next = !prev;
+                      if (!next) {
+                        setSharedQuery("");
+                      } else {
+                        setSharedActiveIndex(0);
+                      }
+                      return next;
+                    });
+                  }}
                 >
                   <span className="the-world-minimap-shared-trigger-label">
                     {selectedSharedTheater ? selectedSharedTheater.label : t("theWorld.minimap.sharedPickerLabel")}
@@ -1118,6 +1245,7 @@ export const WorldMinimap = memo(
                     data-testid="tactical-shared-picker-clear"
                     onClick={() => {
                       setSelectedSharedTheaterId(null);
+                      setSharedQuery("");
                       setSharedPickerOpen(false);
                     }}
                   >
@@ -1127,30 +1255,77 @@ export const WorldMinimap = memo(
 
                 {sharedPickerOpen ? (
                   <div
+                    ref={sharedPickerPopoverRef}
                     className="the-world-minimap-shared-popover"
-                    role="listbox"
-                    aria-label={t("theWorld.minimap.sharedPickerLabel")}
                     data-testid="tactical-shared-picker-popover"
-                    onKeyDown={(e) => {
-                      if (e.key === "Escape") {
-                        e.stopPropagation();
-                        setSharedPickerOpen(false);
-                      }
-                    }}
                   >
-                    {sharedTheaterOptions.length > 6 ? (
-                      <div className="the-world-minimap-shared-search-wrap">
+                    <div className="the-world-minimap-shared-search-wrap">
+                      <div className="the-world-minimap-shared-search-box">
                         <input
+                          ref={sharedSearchInputRef}
                           type="search"
                           className="the-world-minimap-shared-search"
+                          data-testid="tactical-shared-picker-search"
                           value={sharedQuery}
-                          onChange={(e) => setSharedQuery(e.target.value)}
+                          onChange={(e) => {
+                            setSharedQuery(e.target.value);
+                            setSharedActiveIndex(0);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.nativeEvent.isComposing) return;
+                            if (e.key === "ArrowDown") {
+                              e.preventDefault();
+                              if (filteredSharedTheaterOptions.length > 0) {
+                                setSharedActiveIndex((prev) => (prev + 1) % filteredSharedTheaterOptions.length);
+                              }
+                            } else if (e.key === "ArrowUp") {
+                              e.preventDefault();
+                              if (filteredSharedTheaterOptions.length > 0) {
+                                setSharedActiveIndex(
+                                  (prev) => (prev - 1 + filteredSharedTheaterOptions.length) % filteredSharedTheaterOptions.length,
+                                );
+                              }
+                            } else if (e.key === "Enter" && filteredSharedTheaterOptions.length > 0) {
+                              e.preventDefault();
+                              const target = filteredSharedTheaterOptions[
+                                Math.min(sharedActiveIndex, filteredSharedTheaterOptions.length - 1)
+                              ];
+                              if (target) {
+                                selectSharedTheaterOption(target);
+                              }
+                            }
+                          }}
                           placeholder={t("theWorld.minimap.sharedPickerSearch")}
                           aria-label={t("theWorld.minimap.sharedPickerSearch")}
                         />
+                        {sharedQuery.length > 0 ? (
+                          <button
+                            type="button"
+                            className="the-world-minimap-shared-search-clear"
+                            data-testid="tactical-shared-picker-search-clear"
+                            aria-label={t("theWorld.minimap.sharedPickerSearchClearAria")}
+                            onClick={() => {
+                              setSharedQuery("");
+                              setSharedActiveIndex(0);
+                              sharedSearchInputRef.current?.focus();
+                            }}
+                          >
+                            <WorldIcon name="close" size={9} />
+                          </button>
+                        ) : null}
+                        <span className="the-world-minimap-shared-search-count" data-testid="tactical-shared-picker-count">
+                          {t("theWorld.minimap.sharedPickerSearchCount", {
+                            matched: filteredSharedTheaterOptions.length,
+                            total: sharedTheaterOptions.length,
+                          })}
+                        </span>
                       </div>
-                    ) : null}
-                    <div className="the-world-minimap-shared-list">
+                    </div>
+                    <div
+                      className="the-world-minimap-shared-list"
+                      role="listbox"
+                      aria-label={t("theWorld.minimap.sharedPickerLabel")}
+                    >
                       {selectedSharedTheater ? (
                         <button
                           type="button"
@@ -1171,24 +1346,20 @@ export const WorldMinimap = memo(
                           {t("theWorld.minimap.sharedPickerEmpty")}
                         </div>
                       ) : (
-                        filteredSharedTheaterOptions.map((opt) => {
+                        filteredSharedTheaterOptions.map((opt, idx) => {
                           const isSelected = selectedSharedTheater?.theaterId === opt.theaterId;
+                          const isKeyHighlighted = sharedQuery.trim().length > 0 && idx === sharedActiveIndex;
                           return (
                             <button
                               key={opt.theaterId}
                               type="button"
                               role="option"
                               aria-selected={isSelected}
-                              className={`the-world-minimap-shared-option${isSelected ? " is-selected" : ""}`}
+                              className={`the-world-minimap-shared-option${isSelected ? " is-selected" : ""}${isKeyHighlighted ? " is-highlighted" : ""}`}
                               data-theater-id={opt.theaterId}
-                              onClick={() => {
-                                setSelectedSharedTheaterId(isSelected ? null : opt.theaterId);
-                                if (!isSelected && !showSharedLinks) {
-                                  setShowSharedLinks(true);
-                                }
-                                setSharedQuery("");
-                                setSharedPickerOpen(false);
-                              }}
+                              title={`${opt.label} (${opt.villageNames.join(", ")})`}
+                              onMouseEnter={() => setSharedActiveIndex(idx)}
+                              onClick={() => selectSharedTheaterOption(opt)}
                             >
                               <span className="the-world-minimap-shared-option-name">{opt.label}</span>
                               <span className="the-world-minimap-shared-option-count">
@@ -1222,6 +1393,15 @@ export const WorldMinimap = memo(
             <span className="the-world-minimap-legend-item">
               <span className="the-world-minimap-legend-swatch is-roundtable" aria-hidden="true" />
               <span>{t("theWorld.minimap.legendRoundtable")}</span>
+            </span>
+            <span className="the-world-minimap-legend-item" data-legend-id="approval">
+              <span className="the-world-minimap-legend-swatch is-approval" aria-hidden="true">
+                <svg viewBox="-7 -7.5 14 15" width="12" height="13" aria-hidden="true">
+                  <path d={APPROVAL_SHIELD_PATH} className="the-world-minimap-approval-bg" />
+                  <text y={2.8} textAnchor="middle" className="the-world-minimap-approval-mark">!</text>
+                </svg>
+              </span>
+              <span>{t("theWorld.minimap.legendApproval")}</span>
             </span>
             <span className="the-world-minimap-legend-item">
               <span className="the-world-minimap-legend-swatch is-attention" aria-hidden="true">!</span>
