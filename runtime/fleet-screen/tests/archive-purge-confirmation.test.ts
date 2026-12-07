@@ -177,4 +177,32 @@ describe("archive destructive action safeguards", () => {
     await act(async () => { applyBtn().click(); });
     expect(mocks.saveSetting).toHaveBeenCalledExactlyOnceWith("archiveRetentionDays", 14);
   });
+
+  it("blocks enabling or changing retention while archive snapshot is unloaded, but still allows turning it off", async () => {
+    mocks.saveSetting.mockReset().mockResolvedValue(true);
+    hydrateGlobalSettings({ archiveRetentionDays: 30 } as never);
+    const container = document.createElement("div"); document.body.append(container);
+    const root = createRoot(container);
+    cleanup = () => { act(() => root.unmount()); container.remove(); };
+    await act(async () => {
+      root.render(createElement(ArchiveRetention, {
+        open: true,
+        onOpenChange: vi.fn(),
+        archivedAts: [],
+        archiveLoaded: false,
+      }));
+    });
+    const chips = [...container.querySelectorAll<HTMLButtonElement>(".archive-retention-chip")];
+    const applyBtn = () => container.querySelector<HTMLButtonElement>(".archive-retention-apply")!;
+    // Shortening to 1 day is blocked when archive snapshot has not loaded.
+    await act(async () => { chips[1]!.click(); });
+    expect(applyBtn().getAttribute("aria-disabled")).toBe("true");
+    await act(async () => { applyBtn().click(); });
+    expect(mocks.saveSetting).not.toHaveBeenCalled();
+    // Turning auto-delete off remains allowed.
+    await act(async () => { chips[0]!.click(); });
+    expect(applyBtn().getAttribute("aria-disabled")).toBeNull();
+    await act(async () => { applyBtn().click(); });
+    expect(mocks.saveSetting).toHaveBeenCalledExactlyOnceWith("archiveRetentionDays", null);
+  });
 });

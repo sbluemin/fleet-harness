@@ -66,11 +66,13 @@ function expiryBadgeOf(archivedAt: number, now: number, days: ArchiveRetentionDa
  * 서버 응답을 받은 뒤에만 바뀐 것으로 말한다 — 스토어는 저장 중 값을 낙관적으로 얹으므로 저장 중에는 값 대신
  * 「저장 중」을 보인다. 실제 삭제는 서버의 주기 확인이 맡고, 여기서는 아무것도 지우지 않는다.
  */
-export function ArchiveRetention({ open, onOpenChange, archivedAts, onPreviewDaysChange, children }: {
+export function ArchiveRetention({ open, onOpenChange, archivedAts, archiveLoaded = true, onPreviewDaysChange, children }: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   /** 자동 정리 대상(모든 사령관의 보관 루트 중 삭제 보류가 아닌 것)의 보관 시각. */
   readonly archivedAts: readonly number[];
+  /** 보관 목록 스냅숏이 실제로 로드됐는지. 미로드·실패 상태에서는 즉시 삭제 영향을 계산할 수 없으므로 켜기·기간 변경을 막는다. */
+  readonly archiveLoaded?: boolean;
   /** 드로어가 열려 유효한 초안을 고르는 동안 목록 하이라이트에 반영할 미리보기 일수. */
   readonly onPreviewDaysChange?: (days: ArchiveRetentionDays | undefined) => void;
   readonly children?: ReactNode;
@@ -129,12 +131,13 @@ export function ArchiveRetention({ open, onOpenChange, archivedAts, onPreviewDay
   // 불확실하면 같은 값(특히 꺼짐)도 다시 명시적으로 적용할 수 있어야 한다.
   const unchanged = parsed.valid && !uncertain && draftDays === saved;
   const now = Date.now();
-  const expired = parsed.valid && draftDays !== null
+  const expired = archiveLoaded && parsed.valid && draftDays !== null
     ? archivedAts.filter((at) => Number.isFinite(at) && at <= now && now - at >= draftDays * RETENTION_DAY_MS).length
     : 0;
   const unavailable = settings.state === null;
-  const needsConfirm = parsed.valid && draftDays !== null && !unchanged && expired > 0;
-  const applyBlocked = saving || unavailable || !parsed.valid || unchanged || (needsConfirm && !confirmImmediate);
+  const impactUnknown = !archiveLoaded && parsed.valid && draftDays !== null;
+  const needsConfirm = archiveLoaded && parsed.valid && draftDays !== null && !unchanged && expired > 0;
+  const applyBlocked = saving || unavailable || !parsed.valid || unchanged || impactUnknown || (needsConfirm && !confirmImmediate);
 
   const selectMode = (next: RetentionMode) => {
     setMode(next);
@@ -256,6 +259,10 @@ export function ArchiveRetention({ open, onOpenChange, archivedAts, onPreviewDay
       ) : draftDays === null ? (
         <div className="archive-retention-impact is-safe">
           <span>{t("archive.retention.impactOff")}</span>
+        </div>
+      ) : impactUnknown ? (
+        <div className="archive-retention-impact is-warn" role="status">
+          <span>{t("archive.retention.impactUnknown")}</span>
         </div>
       ) : expired > 0 ? (
         <div className="archive-retention-impact is-danger" role="status">
@@ -594,6 +601,7 @@ export function ArchiveContent({ deps }: { readonly deps: ArchiveContentDeps }) 
         open={retentionOpen}
         onOpenChange={setRetentionOpen}
         archivedAts={retentionTargets}
+        archiveLoaded={archive.snapshot !== null}
         onPreviewDaysChange={setPreviewRetentionDays}
       >
         <span className="archive-sheet-count">{countDisplay}</span>
