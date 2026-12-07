@@ -1228,7 +1228,6 @@ function WorldObjectiveLedgerBody({
     notifications: capabilities.notifications,
     objectiveRecords: capabilities.objectiveRecords,
     preferences: capabilities.preferences,
-    settings: capabilities.settings,
     runtime: capabilities.runtime,
     runtimeState,
     bodyLive: true,
