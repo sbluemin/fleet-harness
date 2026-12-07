@@ -88,6 +88,7 @@ import {
   WORLD_AMBIANCE_PRESETS,
   type WorldAmbiancePreset,
 } from "../world-ambiance-presets.js";
+import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
 import { guardDrawerDraft } from "./world-panel-modal.js";
 import type { WorldLandmarkInteractTarget } from "./use-world-shortcuts.js";
@@ -575,6 +576,36 @@ export const WorldHud = memo(function WorldHud({
     }
     return map;
   }, [snapshot.actors]);
+  const renderCommodoreAvatar = (
+    commodoreId: string,
+    fallbackLabel: string,
+    fallbackTone: IdentityTone,
+    size: number,
+    options?: {
+      readonly hideBadge?: boolean;
+      readonly fallbackState?: "idle" | "running" | "error";
+    },
+  ) => {
+    const resolvedActor = actorByCommodoreId.get(commodoreId);
+    return (
+      <span
+        className={`the-world-fast-travel-avatar${size <= 18 ? " is-chip" : ""}`}
+        aria-hidden="true"
+      >
+        <MongleAvatar
+          base={resolvedActor?.baseId ?? 1}
+          tone={resolvedActor?.tone ?? fallbackTone}
+          role={resolvedActor?.role ?? "commodore"}
+          state={resolvedActor?.state ?? options?.fallbackState ?? "idle"}
+          activity={resolvedActor?.activity ?? null}
+          size={size}
+          label={resolvedActor?.name ?? fallbackLabel}
+          hideBadge={options?.hideBadge ?? false}
+          decorative
+        />
+      </span>
+    );
+  };
   const villageByCommodoreId = useMemo(() => {
     const map = new Map<string, WorldVillageSpec>();
     for (const village of effectiveVillages) {
@@ -1722,140 +1753,141 @@ export const WorldHud = memo(function WorldHud({
                       const aIdx = fastTravelIndexByKey.get(`atlas:${entry.theaterId}`);
                       const aSelected = aIdx !== undefined && fastTravelActiveIdx === aIdx;
                       const arcActive = store.sharedTheaterArcId === entry.theaterId;
-                      const ownerNames = entry.owners.map((o) => o.commodoreName).join(" · ");
                       const goalCount = entry.linkedObjectives.length;
-                      const summaryText = entry.isShared
-                        ? (goalCount > 0
-                            ? t("theWorld.fastTravel.districtAtlasGoalsOnly", { goals: goalCount })
-                            : null)
-                        : (goalCount > 0
-                            ? t("theWorld.fastTravel.districtAtlasSummary", {
-                                owners: ownerNames,
-                                goals: goalCount,
-                              })
-                            : t("theWorld.fastTravel.districtAtlasSummaryNoGoals", {
-                                owners: ownerNames,
-                              }));
+                      const goalSummaryText = goalCount > 0
+                        ? t("theWorld.fastTravel.districtAtlasGoalsOnly", { goals: goalCount })
+                        : null;
                       const gitPulse = entry.git?.state === "git" ? entry.git : null;
                       const gitBranchDisplay = gitPulse
                         ? (gitPulse.detached
                           ? (gitPulse.branch ? `HEAD · ${gitPulse.branch}` : "HEAD")
                           : (gitPulse.branch ?? "HEAD"))
                         : null;
+                      const hasMetaRow = Boolean(
+                        (gitPulse && gitBranchDisplay)
+                        || goalSummaryText
+                        || entry.needsAttention
+                        || entry.activeWorkStep,
+                      );
                       return (
                         <div
                           key={entry.theaterId}
-                          className="the-world-fast-travel-group the-world-fast-travel-atlas-group"
+                          className={`the-world-fast-travel-group the-world-fast-travel-atlas-card${aSelected ? " is-kbd-active" : ""}${entry.isShared ? " is-shared" : " is-solo"}${arcActive ? " is-arc-active" : ""}`}
                           data-atlas-theater-id={entry.theaterId}
                           data-atlas-theater-dirty={gitPulse ? gitPulse.dirtyCount : undefined}
+                          data-ft-idx={aIdx}
+                          onMouseEnter={() => {
+                            if (aIdx !== undefined) setFastTravelActiveIdx(aIdx);
+                          }}
                         >
-                          <div className="the-world-fast-travel-row">
+                          <div className="the-world-fast-travel-atlas-head">
                             <button
                               type="button"
                               role="menuitem"
-                              data-ft-idx={aIdx}
-                              className={`the-world-fast-travel-item${aSelected ? " is-kbd-active" : ""}`}
-                              onMouseEnter={() => {
-                                if (aIdx !== undefined) setFastTravelActiveIdx(aIdx);
-                              }}
+                              className={`the-world-fast-travel-item the-world-fast-travel-atlas-item${aSelected ? " is-kbd-active" : ""}`}
                               onClick={() => handleWarpDistrict(primary.district, primary.village)}
                             >
-                              <span className="the-world-tone-dot" data-tone={entry.tone} />
-                              <span className="the-world-fast-travel-main">
-                                <span className="the-world-fast-travel-name">
-                                  <span>{entry.label}</span>
-                                  {entry.isShared ? (
-                                    <span className="the-world-fast-travel-shared-pill">
-                                      {t("theWorld.fastTravel.sharedBadge", { count: entry.owners.length })}
-                                    </span>
-                                  ) : (
-                                    <span className="the-world-fast-travel-solo-pill">
-                                      {t("theWorld.fastTravel.soloBadge")}
-                                    </span>
-                                  )}
-                                </span>
-                                {gitPulse && gitBranchDisplay ? (
-                                  <span className="the-world-fast-travel-git-badges" data-ft-git-pulse="git">
-                                    <span
-                                      className={`the-world-wr-git-pill is-branch${gitPulse.detached ? " is-detached" : ""}`}
-                                      title={gitBranchDisplay}
-                                    >
-                                      {gitBranchDisplay}
-                                    </span>
-                                    {gitPulse.dirtyCount > 0 ? (
-                                      <span
-                                        className="the-world-wr-git-pill is-dirty"
-                                        data-ft-git-dirty={gitPulse.dirtyCount}
-                                      >
-                                        {t("theWorld.warRoom.districtAtlasDirtyBadge", { count: gitPulse.dirtyCount })}
-                                      </span>
-                                    ) : null}
-                                    {gitPulse.worktreeCount > 0 ? (
-                                      <span
-                                        className="the-world-wr-git-pill is-worktree"
-                                        data-ft-git-worktrees={gitPulse.worktreeCount}
-                                      >
-                                        {t("theWorld.warRoom.districtAtlasWorktreeBadge", { count: gitPulse.worktreeCount })}
-                                      </span>
-                                    ) : null}
+                              <span className="the-world-fast-travel-atlas-title-row">
+                                <span className="the-world-tone-dot" data-tone={entry.tone} />
+                                <span className="the-world-fast-travel-name">{entry.label}</span>
+                                {entry.isShared ? (
+                                  <span className="the-world-fast-travel-shared-pill">
+                                    {t("theWorld.fastTravel.sharedBadge", { count: entry.owners.length })}
                                   </span>
-                                ) : null}
-                                {summaryText ? (
-                                  <span className="the-world-fast-travel-sub">{summaryText}</span>
-                                ) : null}
+                                ) : (
+                                  <span className="the-world-fast-travel-solo-pill">
+                                    {t("theWorld.fastTravel.soloBadge")}
+                                  </span>
+                                )}
                               </span>
-                              {entry.needsAttention || entry.activeWorkStep ? (
-                                <span className="the-world-fast-travel-status-group">
-                                  {entry.needsAttention ? (
-                                    <span className="the-world-fast-travel-status is-attention">
-                                      {t("theWorld.fastTravel.statusAttention")}
+                              {hasMetaRow ? (
+                                <span className="the-world-fast-travel-atlas-meta">
+                                  {gitPulse && gitBranchDisplay ? (
+                                    <span className="the-world-fast-travel-git-badges" data-ft-git-pulse="git">
+                                      <span
+                                        className={`the-world-wr-git-pill is-branch${gitPulse.detached ? " is-detached" : ""}`}
+                                        title={gitBranchDisplay}
+                                      >
+                                        {gitBranchDisplay}
+                                      </span>
+                                      {gitPulse.dirtyCount > 0 ? (
+                                        <span
+                                          className="the-world-wr-git-pill is-dirty"
+                                          data-ft-git-dirty={gitPulse.dirtyCount}
+                                        >
+                                          {t("theWorld.warRoom.districtAtlasDirtyBadge", { count: gitPulse.dirtyCount })}
+                                        </span>
+                                      ) : null}
+                                      {gitPulse.worktreeCount > 0 ? (
+                                        <span
+                                          className="the-world-wr-git-pill is-worktree"
+                                          data-ft-git-worktrees={gitPulse.worktreeCount}
+                                        >
+                                          {t("theWorld.warRoom.districtAtlasWorktreeBadge", { count: gitPulse.worktreeCount })}
+                                        </span>
+                                      ) : null}
                                     </span>
                                   ) : null}
-                                  {entry.activeWorkStep ? (
-                                    <span className="the-world-fast-travel-status is-working">
-                                      {t("theWorld.fastTravel.statusWorking")}
+                                  {goalSummaryText ? (
+                                    <span className="the-world-fast-travel-atlas-goals">{goalSummaryText}</span>
+                                  ) : null}
+                                  {entry.needsAttention || entry.activeWorkStep ? (
+                                    <span className="the-world-fast-travel-status-group">
+                                      {entry.needsAttention ? (
+                                        <span className="the-world-fast-travel-status is-attention">
+                                          {t("theWorld.fastTravel.statusAttention")}
+                                        </span>
+                                      ) : null}
+                                      {entry.activeWorkStep ? (
+                                        <span className="the-world-fast-travel-status is-working">
+                                          {t("theWorld.fastTravel.statusWorking")}
+                                        </span>
+                                      ) : null}
                                     </span>
                                   ) : null}
                                 </span>
                               ) : null}
-                              <span className="the-world-fast-travel-badge">T{entry.tier}</span>
                             </button>
-                            {entry.isShared ? (
-                              <button
-                                type="button"
-                                className={`the-world-fast-travel-arc-btn${arcActive ? " is-active" : ""}`}
-                                aria-pressed={arcActive}
-                                aria-label={t("theWorld.district.sharedArcToggleAria", { name: entry.label })}
-                                title={t(arcActive ? "theWorld.district.sharedArcToggleOff" : "theWorld.district.sharedArcToggleOn")}
-                                onClick={() => {
-                                  playDistrictSelect();
-                                  toggleSharedTheaterArcId(entry.theaterId);
-                                }}
-                              >
-                                <WorldIcon name="sparkle" size={12} tone={arcActive ? "amber" : "cerulean"} />
-                              </button>
-                            ) : null}
-                          </div>
-                          {entry.isShared ? (
-                            <div className="the-world-fast-travel-atlas-owners">
-                              {entry.owners.map((owner) => (
+                            <div className="the-world-fast-travel-atlas-head-end">
+                              <span className="the-world-fast-travel-badge">T{entry.tier}</span>
+                              {entry.isShared ? (
                                 <button
-                                  key={owner.commodoreId}
                                   type="button"
-                                  className="the-world-fast-travel-owner-chip"
-                                  data-tone={owner.villageTone}
-                                  aria-label={t("theWorld.fastTravel.districtAtlasVisitOwnerAria", {
-                                    commodore: owner.commodoreName,
-                                    district: entry.label,
-                                  })}
-                                  onClick={() => handleWarpDistrict(owner.district, owner.village)}
+                                  className={`the-world-fast-travel-arc-btn${arcActive ? " is-active" : ""}`}
+                                  aria-pressed={arcActive}
+                                  aria-label={t("theWorld.district.sharedArcToggleAria", { name: entry.label })}
+                                  title={t(arcActive ? "theWorld.district.sharedArcToggleOff" : "theWorld.district.sharedArcToggleOn")}
+                                  onClick={() => {
+                                    playDistrictSelect();
+                                    toggleSharedTheaterArcId(entry.theaterId);
+                                  }}
                                 >
-                                  <span className="the-world-tone-dot" data-tone={owner.villageTone} />
-                                  <span>{owner.commodoreName}</span>
+                                  <WorldIcon name="sparkle" size={12} tone={arcActive ? "amber" : "cerulean"} />
                                 </button>
-                              ))}
+                              ) : null}
                             </div>
-                          ) : null}
+                          </div>
+                          <div className="the-world-fast-travel-atlas-owners">
+                            {entry.owners.map((owner) => (
+                              <button
+                                key={owner.commodoreId}
+                                type="button"
+                                className="the-world-fast-travel-owner-chip"
+                                data-tone={owner.villageTone}
+                                data-commodore-id={owner.commodoreId}
+                                aria-label={t("theWorld.fastTravel.districtAtlasVisitOwnerAria", {
+                                  commodore: owner.commodoreName,
+                                  district: entry.label,
+                                })}
+                                onClick={() => handleWarpDistrict(owner.district, owner.village)}
+                              >
+                                {renderCommodoreAvatar(owner.commodoreId, owner.commodoreName, owner.villageTone, 18, {
+                                  hideBadge: true,
+                                })}
+                                <span>{owner.commodoreName}</span>
+                              </button>
+                            ))}
+                          </div>
                         </div>
                       );
                     })}
@@ -2026,23 +2058,35 @@ export const WorldHud = memo(function WorldHud({
                           count: village.districts.length,
                         });
                   return (
-                    <div key={village.id} className="the-world-fast-travel-group">
-                      <div className="the-world-fast-travel-row">
+                    <div
+                      key={village.id}
+                      className={`the-world-fast-travel-group the-world-fast-travel-card${vSelected ? " is-kbd-active" : ""}${isVillagePinned ? " is-pinned" : ""}${hasPendingApproval ? " is-approval" : ""}${isExpanded && matchedDistricts.length > 0 ? " is-expanded" : ""}`}
+                    >
+                      <div
+                        className={`the-world-fast-travel-row${vSelected ? " is-kbd-active" : ""}`}
+                        data-ft-idx={vIdx}
+                        onMouseEnter={() => {
+                          if (vIdx !== undefined) setFastTravelActiveIdx(vIdx);
+                        }}
+                      >
                         <button
                           type="button"
                           role="menuitem"
-                          data-ft-idx={vIdx}
                           data-commodore-id={village.commodoreId}
                           data-pending-approval={hasPendingApproval ? String(pendingApprovalCount) : undefined}
                           className={`the-world-fast-travel-item${vSelected ? " is-kbd-active" : ""}${isVillagePinned ? " is-pinned" : ""}${hasPendingApproval ? " is-approval" : ""}`}
-                          onMouseEnter={() => {
-                            if (vIdx !== undefined) setFastTravelActiveIdx(vIdx);
-                          }}
                           onClick={() => handleWarpDestination(warpX, warpZ, village.label)}
                         >
-                          <span className="the-world-tone-dot" data-tone={village.tone} />
+                          {renderCommodoreAvatar(village.commodoreId, village.label, village.tone, 24, {
+                            fallbackState: statusKind === "working" ? "running" : statusKind === "error" ? "error" : "idle",
+                          })}
                           <span className="the-world-fast-travel-main">
-                            <span className="the-world-fast-travel-name">{village.label}</span>
+                            <span className="the-world-fast-travel-name-line">
+                              <span className="the-world-fast-travel-name">{village.label}</span>
+                              <span className="the-world-fast-travel-badge">
+                                {t("theWorld.tier.badge", { tier: village.overallTier })}
+                              </span>
+                            </span>
                             {showInlineDistrictMatch ? (
                               <span className="the-world-fast-travel-match-badges" data-ft-district-match="true">
                                 {inlinePreviewDistricts.map((d) => (
@@ -2069,51 +2113,50 @@ export const WorldHud = memo(function WorldHud({
                             ) : null}
                             <span>{statusLabel}</span>
                           </span>
-                          <span className="the-world-fast-travel-badge">
-                            {t("theWorld.tier.badge", { tier: village.overallTier })}
-                          </span>
                         </button>
-                        <button
-                          type="button"
-                          className={`the-world-fast-travel-pin-btn${isVillagePinned ? " is-pinned" : ""}`}
-                          aria-label={t(
-                            isVillagePinned ? "theWorld.fastTravel.unpinAria" : "theWorld.fastTravel.pinAria",
-                            { name: village.label },
-                          )}
-                          aria-pressed={isVillagePinned}
-                          title={t(
-                            isVillagePinned ? "theWorld.fastTravel.unpinAria" : "theWorld.fastTravel.pinAria",
-                            { name: village.label },
-                          )}
-                          onClick={() => handleTogglePin(vPinKey, village.label)}
-                        >
-                          <WorldIcon name="pin" size={12} tone={isVillagePinned ? "amber" : "inherit"} />
-                        </button>
-                        <button
-                          type="button"
-                          className="the-world-fast-travel-chat-btn"
-                          aria-label={t("theWorld.fastTravel.warpChatAria", { name: village.label })}
-                          title={t("theWorld.fastTravel.warpChatTitle")}
-                          onClick={() => handleWarpAndChat(village)}
-                        >
-                          <WorldIcon name="chat" size={12} tone="amber" />
-                        </button>
-                        {village.districts.length > 0 && normalizedQuery.length === 0 ? (
+                        <div className="the-world-fast-travel-row-actions">
                           <button
                             type="button"
-                            className={`the-world-fast-travel-expand-btn${isExpanded ? " is-expanded" : ""}`}
-                            aria-expanded={isExpanded}
+                            className={`the-world-fast-travel-pin-btn${isVillagePinned ? " is-pinned" : ""}`}
                             aria-label={t(
-                              isExpanded
-                                ? "theWorld.fastTravel.collapseDistrictsAria"
-                                : "theWorld.fastTravel.expandDistrictsAria",
+                              isVillagePinned ? "theWorld.fastTravel.unpinAria" : "theWorld.fastTravel.pinAria",
                               { name: village.label },
                             )}
-                            onClick={() => toggleVillageDistricts(village.id)}
+                            aria-pressed={isVillagePinned}
+                            title={t(
+                              isVillagePinned ? "theWorld.fastTravel.unpinAria" : "theWorld.fastTravel.pinAria",
+                              { name: village.label },
+                            )}
+                            onClick={() => handleTogglePin(vPinKey, village.label)}
                           >
-                            <span className="the-world-fast-travel-chevron" aria-hidden="true" />
+                            <WorldIcon name="pin" size={12} tone={isVillagePinned ? "amber" : "inherit"} />
                           </button>
-                        ) : null}
+                          <button
+                            type="button"
+                            className="the-world-fast-travel-chat-btn"
+                            aria-label={t("theWorld.fastTravel.warpChatAria", { name: village.label })}
+                            title={t("theWorld.fastTravel.warpChatTitle")}
+                            onClick={() => handleWarpAndChat(village)}
+                          >
+                            <WorldIcon name="chat" size={12} tone="inherit" />
+                          </button>
+                          {village.districts.length > 0 && normalizedQuery.length === 0 ? (
+                            <button
+                              type="button"
+                              className={`the-world-fast-travel-expand-btn${isExpanded ? " is-expanded" : ""}`}
+                              aria-expanded={isExpanded}
+                              aria-label={t(
+                                isExpanded
+                                  ? "theWorld.fastTravel.collapseDistrictsAria"
+                                  : "theWorld.fastTravel.expandDistrictsAria",
+                                { name: village.label },
+                              )}
+                              onClick={() => toggleVillageDistricts(village.id)}
+                            >
+                              <span className="the-world-fast-travel-chevron" aria-hidden="true" />
+                            </button>
+                          ) : null}
+                        </div>
                       </div>
 
                       {isExpanded && matchedDistricts.length > 0 ? (
@@ -2124,15 +2167,18 @@ export const WorldHud = memo(function WorldHud({
                             const dPinKey = pinnedDistrictKey(district);
                             const isDistrictPinned = pinnedSet.has(dPinKey);
                             return (
-                              <div key={district.id} className="the-world-fast-travel-district-row">
+                              <div
+                                key={district.id}
+                                className={`the-world-fast-travel-district-row${dSelected ? " is-kbd-active" : ""}${isDistrictPinned ? " is-pinned" : ""}`}
+                                data-ft-idx={dIdx}
+                                onMouseEnter={() => {
+                                  if (dIdx !== undefined) setFastTravelActiveIdx(dIdx);
+                                }}
+                              >
                                 <button
                                   type="button"
                                   role="menuitem"
-                                  data-ft-idx={dIdx}
                                   className={`the-world-fast-travel-district-item${dSelected ? " is-kbd-active" : ""}${isDistrictPinned ? " is-pinned" : ""}`}
-                                  onMouseEnter={() => {
-                                    if (dIdx !== undefined) setFastTravelActiveIdx(dIdx);
-                                  }}
                                   onClick={() => handleWarpDistrict(district, village)}
                                 >
                                   <span className="the-world-tone-dot" data-tone={district.tone} />
@@ -2153,31 +2199,33 @@ export const WorldHud = memo(function WorldHud({
                                   ) : null}
                                   <span className="the-world-fast-travel-badge">T{district.tier}</span>
                                 </button>
-                                <button
-                                  type="button"
-                                  className={`the-world-fast-travel-pin-btn is-district${isDistrictPinned ? " is-pinned" : ""}`}
-                                  aria-label={t(
-                                    isDistrictPinned ? "theWorld.fastTravel.unpinAria" : "theWorld.fastTravel.pinAria",
-                                    { name: district.label },
-                                  )}
-                                  aria-pressed={isDistrictPinned}
-                                  title={t(
-                                    isDistrictPinned ? "theWorld.fastTravel.unpinAria" : "theWorld.fastTravel.pinAria",
-                                    { name: district.label },
-                                  )}
-                                  onClick={() => handleTogglePin(dPinKey, `${village.label} · ${district.label}`)}
-                                >
-                                  <WorldIcon name="pin" size={11} tone={isDistrictPinned ? "amber" : "inherit"} />
-                                </button>
-                                <button
-                                  type="button"
-                                  className="the-world-fast-travel-chat-btn is-district"
-                                  aria-label={t("theWorld.fastTravel.warpDistrictChatAria", { name: district.label })}
-                                  title={t("theWorld.fastTravel.warpChatTitle")}
-                                  onClick={() => handleWarpAndChat(village, district)}
-                                >
-                                  <WorldIcon name="chat" size={11} tone="amber" />
-                                </button>
+                                <div className="the-world-fast-travel-row-actions is-district">
+                                  <button
+                                    type="button"
+                                    className={`the-world-fast-travel-pin-btn is-district${isDistrictPinned ? " is-pinned" : ""}`}
+                                    aria-label={t(
+                                      isDistrictPinned ? "theWorld.fastTravel.unpinAria" : "theWorld.fastTravel.pinAria",
+                                      { name: district.label },
+                                    )}
+                                    aria-pressed={isDistrictPinned}
+                                    title={t(
+                                      isDistrictPinned ? "theWorld.fastTravel.unpinAria" : "theWorld.fastTravel.pinAria",
+                                      { name: district.label },
+                                    )}
+                                    onClick={() => handleTogglePin(dPinKey, `${village.label} · ${district.label}`)}
+                                  >
+                                    <WorldIcon name="pin" size={11} tone={isDistrictPinned ? "amber" : "inherit"} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="the-world-fast-travel-chat-btn is-district"
+                                    aria-label={t("theWorld.fastTravel.warpDistrictChatAria", { name: district.label })}
+                                    title={t("theWorld.fastTravel.warpChatTitle")}
+                                    onClick={() => handleWarpAndChat(village, district)}
+                                  >
+                                    <WorldIcon name="chat" size={11} tone="inherit" />
+                                  </button>
+                                </div>
                               </div>
                             );
                           })}
