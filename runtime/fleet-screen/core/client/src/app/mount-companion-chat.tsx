@@ -3484,8 +3484,17 @@ function buildAttentionQueueItems(
       const label = labelByCommodore.get(row.commodoreId) ?? row.commodoreId;
       const run = snapshot.view?.run ?? row.run;
       if (run?.phase === "error" || run?.phase === "retrying") {
+        const failedMsg = snapshot.view?.run?.failedMessage ?? run.failedMessage;
+        const errorSig = [
+          run.phase,
+          run.reason ?? "",
+          run.nextWakeAt ?? "",
+          failedMsg ? `${failedMsg.seq}:${failedMsg.code}` : "",
+          run.totals?.session ?? "",
+          run.totals?.actions ?? "",
+        ].join("|");
         entries.push({
-          key: `error::${store.id}::${row.commodoreId}`,
+          key: `error::${store.id}::${row.commodoreId}::${errorSig}`,
           kind: "error",
           store,
           connectionMeta: meta,
@@ -3493,7 +3502,7 @@ function buildAttentionQueueItems(
           commodoreLabel: label,
           reason: run.reason ?? null,
           isRetrying: run.phase === "retrying",
-          hasFailedMessage: Boolean(snapshot.view?.run?.failedMessage),
+          hasFailedMessage: Boolean(failedMsg),
         });
       }
 
@@ -3656,6 +3665,20 @@ function CompanionAttentionQueue({
   }, [visibleEntries, selectedKey]);
 
   const current = currentIndex >= 0 ? visibleEntries[currentIndex]! : null;
+
+  useEffect(() => {
+    setResolvedKeys((prev) => {
+      if (prev.size === 0) return prev;
+      const present = new Set(entries.map((entry) => entry.key));
+      let changed = false;
+      const next = new Set<string>();
+      for (const key of prev) {
+        if (present.has(key)) next.add(key);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [entries]);
 
   useEffect(() => {
     setError(null);
@@ -5076,6 +5099,7 @@ function CompanionChatApp({
           ) : null}
           {ui.open && ui.taskforceDrawerOpen ? (
             <CompanionTaskforceDrawer
+              activeServer={activeServer}
               selectedTaskforceId={ui.selectedTaskforceId}
               seenSeqById={seenTaskforceSeq}
               locale={ui.locale}

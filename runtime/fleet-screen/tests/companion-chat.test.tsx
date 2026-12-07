@@ -2111,6 +2111,18 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       settled: false,
     };
 
+    let currentRun: {
+      phase: "error" | "turn";
+      reason?: string;
+      failedMessage?: { seq: number; code: string };
+      totals: { session: number; costUsd: number; actions: number };
+    } = {
+      phase: "error",
+      reason: "turn_failed",
+      failedMessage: { seq: 1, code: "stuck" },
+      totals: { session: 1, costUsd: 0, actions: 0 },
+    };
+
     const conn = createFakeServerConnection({
       id: "home",
       kind: "home",
@@ -2128,7 +2140,7 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
                 alias: "Bori",
                 label: "Bori",
                 theaters: [{ theaterId: THEATER_A, label: "Fleet", status: "available" }],
-                run: { phase: "error", reason: "turn_failed" },
+                run: currentRun,
               },
             ],
           });
@@ -2141,12 +2153,7 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
               asks: [askItem],
               routines: [],
             },
-            run: {
-              phase: "error",
-              reason: "turn_failed",
-              failedMessage: { text: "stuck", at: 1 },
-              totals: { session: 1, costUsd: 0, actions: 0 },
-            },
+            run: currentRun,
           });
         }
         if (path === "/api/v1/commodore/transcript") return jsonResponse({ entries: [], hasMore: false, clearedThrough: 0 });
@@ -2299,6 +2306,43 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     await flushUi(80);
     expect(holdReturnCalls[0]).toMatchObject({ objectiveId: "obj-multi-1", target: "review" });
     expect(approveProposalsCalls).toHaveLength(0);
+
+    // Subsequent failure after retry must re-enter the still-open Attention Queue.
+    expect(root.querySelector('[data-companion-queue-item^="error::"]')).toBeNull();
+    currentRun = { phase: "turn", totals: { session: 1, costUsd: 0, actions: 1 } };
+    act(() => {
+      conn.emitEvent(
+        "/api/v1/objectives/events",
+        "commodore",
+        JSON.stringify({
+          op: "run",
+          commodoreId: COMMODORE_A,
+          theaterIds: [THEATER_A],
+          run: currentRun,
+        }),
+      );
+    });
+    await flushUi(80);
+    currentRun = {
+      phase: "error",
+      reason: "turn_failed",
+      failedMessage: { seq: 1, code: "stuck" },
+      totals: { session: 1, costUsd: 0, actions: 1 },
+    };
+    act(() => {
+      conn.emitEvent(
+        "/api/v1/objectives/events",
+        "commodore",
+        JSON.stringify({
+          op: "run",
+          commodoreId: COMMODORE_A,
+          theaterIds: [THEATER_A],
+          run: currentRun,
+        }),
+      );
+    });
+    await flushUi(80);
+    expect(root.querySelector('[data-companion-queue-item^="error::"]')).not.toBeNull();
   });
 
   it("supports Phase 5 D2 (plan/request, brief/criteria edit, shared files), D3 (model/effort + routines), and F1 (taskforce bridge)", async () => {
@@ -2530,8 +2574,47 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       },
     });
 
+    const remoteTfId = "tf-remote-1";
+    const remoteConn = createFakeServerConnection({
+      id: "remote-1",
+      kind: "remote",
+      label: "Lab Box",
+      status: "open",
+      access: "full",
+      onRequest: async (path) => {
+        if (path === "/api/v1/approvals") return jsonResponse({ items: [] });
+        if (path === "/api/v1/commodore/list") {
+          return jsonResponse({
+            commodores: [{ commodoreId: COMMODORE_B, alias: "Cloud", label: "Cloud", theaters: [] }],
+          });
+        }
+        if (path === "/api/v1/commodore/state") {
+          return jsonResponse(makeCommodoreView(COMMODORE_B, "Cloud", THEATER_A));
+        }
+        if (path === "/api/v1/commodore/transcript") return jsonResponse({ entries: [], hasMore: false, clearedThrough: 0 });
+        if (path === "/api/v1/commodore/cli-status") return jsonResponse({ status: "ready" });
+        if (path.startsWith("/api/v1/objectives/state")) return jsonResponse({ objectives: [], launch: { available: true } });
+        if (path === "/api/v1/taskforce/list") {
+          return jsonResponse({
+            taskforces: [
+              {
+                id: remoteTfId,
+                name: "Remote Ops Room",
+                topic: "Remote coordination",
+                members: [COMMODORE_B],
+                createdAt: 1_700_000_010_000,
+                lastSeq: 1,
+                judging: [],
+              },
+            ],
+          });
+        }
+        return jsonResponse({ ok: true });
+      },
+    });
+
     const bundle = createFakeScreenSlots({
-      connections: [conn],
+      connections: [conn, remoteConn],
       home: conn,
       preferred: "home",
       layout: "wide",
@@ -2702,6 +2785,18 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     });
     await flushUi(40);
     expect(root.querySelector('[data-companion-taskforce-entry="3"]')?.textContent).toContain("Verification passed!");
+
+    // Switching active connection while the Taskforce drawer stays open fetches and renders the destination Console's rooms.
+    act(() => {
+      handle?.setTarget({
+        open: true,
+        commodoreId: COMMODORE_B,
+        connectionId: "remote-1",
+        openMode: "taskforce",
+      });
+    });
+    await flushUi(100);
+    expect(root.querySelector(`[data-companion-taskforce-item="${remoteTfId}"]`)?.textContent).toContain("Remote Ops Room");
   });
 
   it("deriveObjectiveSignal projects commenced objectives (even when commander.started is false) as active and non-hold criteriaProposals as attention", () => {

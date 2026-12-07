@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { TaskforceLedgerEntry, TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import type { CommodoreRoutine, CommodoreStateView } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { SharedFolderEntry, SharedFolderList } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
@@ -918,6 +918,7 @@ function speakerLabel(
  * one-line directive poster (`taskforce/post`), and live SSE updates.
  */
 export function CompanionTaskforceDrawer({
+  activeServer,
   selectedTaskforceId,
   seenSeqById,
   locale,
@@ -925,6 +926,7 @@ export function CompanionTaskforceDrawer({
   onMarkSeen,
   onClose,
 }: {
+  readonly activeServer?: ServerStore | null;
   readonly selectedTaskforceId: string | null;
   readonly seenSeqById: Readonly<Record<string, number>>;
   readonly locale: PanelLocale;
@@ -934,10 +936,20 @@ export function CompanionTaskforceDrawer({
 }) {
   const strings = panelStrings(locale);
   const taskforces = useTaskforces();
+  const activeServerId = activeServer?.id ?? null;
+  const activeServerStatus = useSyncExternalStore(
+    useCallback(
+      (listener) => (activeServer ? activeServer.subscribeStatus(listener) : () => undefined),
+      [activeServer],
+    ),
+    () => activeServer?.connection.status.get() ?? null,
+    () => null,
+  );
 
   useEffect(() => {
-    void refreshTaskforces().catch(() => undefined);
-  }, []);
+    if (activeServer && activeServerStatus !== "open") return;
+    void refreshTaskforces(activeServer ?? undefined).catch(() => undefined);
+  }, [activeServer, activeServerStatus]);
 
   const commodoreLabels = useMemo(() => {
     const map = new Map<string, string>();
@@ -945,7 +957,7 @@ export function CompanionTaskforceDrawer({
       map.set(row.commodoreId, row.alias?.trim() || row.label?.trim() || row.commodoreId);
     }
     return map;
-  }, [taskforces]);
+  }, [taskforces, activeServerId]);
 
   if (selectedTaskforceId) {
     return (
