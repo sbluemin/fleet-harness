@@ -659,6 +659,464 @@ export function buildSmoothWildflowerClusterGeometry(): BufferGeometry {
 }
 
 /**
+ * 완만하게 휘어진 회화풍 고사리 잎사귀(3열 4단 + 끝단 뾰족 마감 = 18 tris).
+ * 잎맥 중앙을 살짝 오목하게 굽히고 법선을 부드럽게 상향 보정해 flat-shaded 삼각 조각 느낌을 없앤다.
+ */
+function appendPainterlyFernFrond(
+  target: MeshBuilderData,
+  opts: {
+    readonly ox: number;
+    readonly oy: number;
+    readonly oz: number;
+    readonly yaw: number;
+    readonly length: number;
+    readonly width: number;
+    readonly archHeight: number;
+    readonly droop: number;
+    readonly curlZ: number;
+    readonly baseHex: number;
+    readonly midHex: number;
+    readonly tipHex: number;
+    readonly swayTip: number;
+  },
+): void {
+  const segs = 4;
+  const cosY = Math.cos(opts.yaw);
+  const sinY = Math.sin(opts.yaw);
+  const perpX = -sinY;
+  const perpZ = cosY;
+
+  TMP_COL_A.setHex(opts.baseHex);
+  TMP_COL_B.setHex(opts.midHex);
+  TMP_COL_C.setHex(opts.tipHex);
+
+  const rowStarts: number[] = [];
+  for (let s = 0; s < segs; s += 1) {
+    const t = s / segs;
+    const along = t * opts.length;
+    // 부드러운 포물선 아치 + 끝단 완만한 처짐 + 미세한 횡방향 휘어짐
+    const h = Math.sin(t * Math.PI * 0.72) * opts.archHeight - t * t * opts.droop;
+    const sideBend = t * t * opts.curlZ;
+    // 고사리 잎 특유의 가느다란 피침형 폭 분포(밑동 좁고 35% 지점에서 완만히 넓어졌다 끝단으로 가늘게 수렴)
+    const env = t < 0.34
+      ? 0.34 + (t / 0.34) * 0.66
+      : Math.max(0.18, Math.pow(1.0 - (t - 0.34) / 0.66, 0.85));
+    const halfW = opts.width * 0.5 * env;
+    const cupLift = halfW * 0.24;
+
+    const cx = opts.ox + cosY * along + perpX * sideBend;
+    const cy = Math.max(0.015, opts.oy + h);
+    const cz = opts.oz + sinY * along + perpZ * sideBend;
+
+    if (t < 0.55) {
+      TMP_COL_MIX.copy(TMP_COL_A).lerp(TMP_COL_B, t / 0.55);
+    } else {
+      TMP_COL_MIX.copy(TMP_COL_B).lerp(TMP_COL_C, (t - 0.55) / 0.45);
+    }
+    const sway = 0.08 + smoothstep(0.05, 1.0, t) * (opts.swayTip - 0.08);
+
+    const nOutX = cosY * (0.22 * t);
+    const nOutZ = sinY * (0.22 * t);
+    const nLeft = new Vector3(nOutX - perpX * 0.28, 0.92, nOutZ - perpZ * 0.28).normalize();
+    const nMid = new Vector3(nOutX, 0.98, nOutZ).normalize();
+    const nRight = new Vector3(nOutX + perpX * 0.28, 0.92, nOutZ + perpZ * 0.28).normalize();
+
+    const rowIdx = target.positions.length / 3;
+    rowStarts.push(rowIdx);
+
+    // 좌측 가장자리
+    target.positions.push(cx - perpX * halfW, cy + cupLift, cz - perpZ * halfW);
+    target.normals.push(nLeft.x, nLeft.y, nLeft.z);
+    target.colors.push(TMP_COL_MIX.r, TMP_COL_MIX.g, TMP_COL_MIX.b);
+    target.sways.push(sway);
+
+    // 중앙 잎맥 (약간 깊고 은은한 명암)
+    target.positions.push(cx, cy, cz);
+    target.normals.push(nMid.x, nMid.y, nMid.z);
+    target.colors.push(TMP_COL_MIX.r * 0.93, TMP_COL_MIX.g * 0.95, TMP_COL_MIX.b * 0.93);
+    target.sways.push(sway);
+
+    // 우측 가장자리
+    target.positions.push(cx + perpX * halfW, cy + cupLift, cz + perpZ * halfW);
+    target.normals.push(nRight.x, nRight.y, nRight.z);
+    target.colors.push(TMP_COL_MIX.r, TMP_COL_MIX.g, TMP_COL_MIX.b);
+    target.sways.push(sway);
+  }
+
+  // 끝단 뾰족한 단일 정점 (s = segs, t = 1)
+  const tipH = Math.sin(Math.PI * 0.72) * opts.archHeight - opts.droop;
+  const tipX = opts.ox + cosY * opts.length + perpX * opts.curlZ;
+  const tipY = Math.max(0.015, opts.oy + tipH);
+  const tipZ = opts.oz + sinY * opts.length + perpZ * opts.curlZ;
+  const nTip = new Vector3(cosY * 0.30, 0.92, sinY * 0.30).normalize();
+  const tipIdx = target.positions.length / 3;
+  target.positions.push(tipX, tipY, tipZ);
+  target.normals.push(nTip.x, nTip.y, nTip.z);
+  target.colors.push(TMP_COL_C.r, TMP_COL_C.g, TMP_COL_C.b);
+  target.sways.push(opts.swayTip);
+
+  for (let s = 0; s < segs - 1; s += 1) {
+    const r0 = rowStarts[s]!;
+    const r1 = rowStarts[s + 1]!;
+    target.indices.push(
+      r0, r1, r0 + 1,
+      r0 + 1, r1, r1 + 1,
+      r0 + 1, r1 + 1, r0 + 2,
+      r0 + 2, r1 + 1, r1 + 2,
+    );
+  }
+  const lastRow = rowStarts[segs - 1]!;
+  target.indices.push(
+    lastRow, tipIdx, lastRow + 1,
+    lastRow + 1, tipIdx, lastRow + 2,
+  );
+}
+
+/**
+ * V1 — 회화풍 곡선 고사리 군락 (`fern-cluster.glb` 대체 지오메트리).
+ *
+ * 원본 바운딩(`x ∈ [-0.67, 0.67]`, `y ∈ [0, 0.72]`, `z ∈ [-0.60, 0.60]`) 안에서
+ * 두꺼운 평면 삼각 조각을 부드러운 중앙 이끼 뭉치 + 3단 로제트 18잎 곡면 다발로 교체한다.
+ * 삼각형 수: 32(기저 뭉치) + 18×14(잎 252) = 284 tris (원본 290 tris 이하, +0 draw call).
+ */
+export function buildSmoothFernClusterGeometry(): BufferGeometry {
+  const data = createMeshBuilderData();
+
+  // 중앙 저높이 이끼·뿌리 뭉치 (지면 밀착, 4×4 = 32 tris)
+  const baseStart = data.positions.length / 3;
+  appendOrganicBoulderBlob(data, {
+    cx: 0.0,
+    cy: 0.045,
+    cz: 0.0,
+    rx: 0.145,
+    ry: 0.085,
+    rz: 0.135,
+    widthSegs: 6,
+    heightSegs: 3,
+    seed: 2.3,
+    flattenBottom: 0.65,
+    baseHex: 0x264427,
+    midHex: 0x375d34,
+    topHex: 0x4b7440,
+  });
+  // 중앙 뿌리 뭉치도 식물 셰이더 분기(winter sage + frost)로 부드럽게 연결되도록 약한 aSway 부여
+  for (let i = baseStart; i < data.sways.length; i += 1) {
+    data.sways[i] = 0.20;
+  }
+
+  // 1단: 외곽으로 길고 우아하게 늘어지는 7장의 고사리 잎
+  for (let i = 0; i < 7; i += 1) {
+    const yaw = (i / 7) * Math.PI * 2 + 0.18 + ((i % 2) - 0.5) * 0.12;
+    const rad = 0.04 + (i % 3) * 0.018;
+    appendPainterlyFernFrond(data, {
+      ox: Math.cos(yaw) * rad,
+      oy: 0.04,
+      oz: Math.sin(yaw) * rad,
+      yaw,
+      length: 0.50 + (i % 3) * 0.055,
+      width: 0.115 + (i % 2) * 0.018,
+      archHeight: 0.29 + (i % 3) * 0.04,
+      droop: 0.13 + (i % 2) * 0.03,
+      curlZ: ((i % 2) === 0 ? 1 : -1) * 0.045,
+      baseHex: 0x2b5530,
+      midHex: 0x467b41,
+      tipHex: 0x6ea25a,
+      swayTip: 0.84,
+    });
+  }
+
+  // 2단: 중간 높이로 풍성하게 아치를 그리는 6장의 고사리 잎
+  for (let i = 0; i < 6; i += 1) {
+    const yaw = (i / 6) * Math.PI * 2 + 0.54 + ((i % 2) - 0.5) * 0.10;
+    const rad = 0.025 + (i % 2) * 0.015;
+    appendPainterlyFernFrond(data, {
+      ox: Math.cos(yaw) * rad,
+      oy: 0.055,
+      oz: Math.sin(yaw) * rad,
+      yaw,
+      length: 0.42 + (i % 3) * 0.04,
+      width: 0.102 + (i % 2) * 0.014,
+      archHeight: 0.44 + (i % 2) * 0.05,
+      droop: 0.10 + (i % 3) * 0.02,
+      curlZ: ((i % 2) === 0 ? -1 : 1) * 0.038,
+      baseHex: 0x336236,
+      midHex: 0x528b49,
+      tipHex: 0x7cb063,
+      swayTip: 0.92,
+    });
+  }
+
+  // 3단: 안쪽에서 산뜻하게 솟아오르는 5장의 어린 새순 잎
+  for (let i = 0; i < 5; i += 1) {
+    const yaw = (i / 5) * Math.PI * 2 + 0.92;
+    const rad = 0.015;
+    appendPainterlyFernFrond(data, {
+      ox: Math.cos(yaw) * rad,
+      oy: 0.07,
+      oz: Math.sin(yaw) * rad,
+      yaw,
+      length: 0.27 + (i % 3) * 0.035,
+      width: 0.078 + (i % 2) * 0.010,
+      archHeight: 0.52 + (i % 3) * 0.05,
+      droop: 0.045,
+      curlZ: ((i % 2) === 0 ? 1 : -1) * 0.025,
+      baseHex: 0x3b6d3b,
+      midHex: 0x609852,
+      tipHex: 0x89ba6d,
+      swayTip: 1.0,
+    });
+  }
+
+  return finalizeOrganicGeometry(data);
+}
+
+/**
+ * 수변 갈대 잎 리본(4단 가느다란 곡선 + 뾰족한 끝 = 7 tris)을 빌더에 추가한다.
+ */
+function appendCurvedReedBlade(
+  target: MeshBuilderData,
+  opts: {
+    readonly bx: number;
+    readonly bz: number;
+    readonly yaw: number;
+    readonly height: number;
+    readonly leanDist: number;
+    readonly width: number;
+    readonly baseHex: number;
+    readonly tipHex: number;
+    readonly swayTip: number;
+  },
+): void {
+  const segs = 4;
+  const cosY = Math.cos(opts.yaw);
+  const sinY = Math.sin(opts.yaw);
+  const perpX = -sinY;
+  const perpZ = cosY;
+
+  TMP_COL_A.setHex(opts.baseHex);
+  TMP_COL_B.setHex(opts.tipHex);
+
+  const rowStarts: number[] = [];
+  for (let s = 0; s < segs; s += 1) {
+    const t = s / segs;
+    const bend = Math.pow(t, 1.75) * opts.leanDist;
+    const cx = opts.bx + cosY * bend;
+    const cy = Math.sin(t * Math.PI * 0.54) * opts.height;
+    const cz = opts.bz + sinY * bend;
+    const halfW = opts.width * 0.5 * (1.0 - t * 0.68);
+    const sway = 0.08 + smoothstep(0.05, 1.0, t) * (opts.swayTip - 0.08);
+
+    TMP_COL_MIX.copy(TMP_COL_A).lerp(TMP_COL_B, t);
+    const nL = new Vector3(cosY * 0.25 - perpX * 0.35, 0.86, sinY * 0.25 - perpZ * 0.35).normalize();
+    const nR = new Vector3(cosY * 0.25 + perpX * 0.35, 0.86, sinY * 0.25 + perpZ * 0.35).normalize();
+
+    const rowIdx = target.positions.length / 3;
+    rowStarts.push(rowIdx);
+
+    target.positions.push(cx - perpX * halfW, cy, cz - perpZ * halfW);
+    target.normals.push(nL.x, nL.y, nL.z);
+    target.colors.push(TMP_COL_MIX.r, TMP_COL_MIX.g, TMP_COL_MIX.b);
+    target.sways.push(sway);
+
+    target.positions.push(cx + perpX * halfW, cy, cz + perpZ * halfW);
+    target.normals.push(nR.x, nR.y, nR.z);
+    target.colors.push(TMP_COL_MIX.r, TMP_COL_MIX.g, TMP_COL_MIX.b);
+    target.sways.push(sway);
+  }
+
+  // 끝단 가느다란 포인트 (약간 아래로 부드럽게 고개 숙임)
+  const tipX = opts.bx + cosY * (opts.leanDist * 1.18);
+  const tipY = Math.max(0.12, opts.height * 0.94);
+  const tipZ = opts.bz + sinY * (opts.leanDist * 1.18);
+  const nTip = new Vector3(cosY * 0.32, 0.88, sinY * 0.32).normalize();
+  const tipIdx = target.positions.length / 3;
+  target.positions.push(tipX, tipY, tipZ);
+  target.normals.push(nTip.x, nTip.y, nTip.z);
+  target.colors.push(TMP_COL_B.r, TMP_COL_B.g, TMP_COL_B.b);
+  target.sways.push(opts.swayTip);
+
+  for (let s = 0; s < segs - 1; s += 1) {
+    const r0 = rowStarts[s]!;
+    const r1 = rowStarts[s + 1]!;
+    target.indices.push(r0, r1, r0 + 1, r0 + 1, r1, r1 + 1);
+  }
+  const lastRow = rowStarts[segs - 1]!;
+  target.indices.push(lastRow, tipIdx, lastRow + 1);
+}
+
+/**
+ * 부드러운 둥근 부들 이삭(6각 캡슐 = 36 tris) + 상단 가는 침 끝을 줄기 끝단에 추가한다.
+ */
+function appendCattailSpike(
+  target: MeshBuilderData,
+  opts: {
+    readonly cx: number;
+    readonly cy: number;
+    readonly cz: number;
+    readonly tiltX: number;
+    readonly tiltZ: number;
+    readonly radius: number;
+    readonly length: number;
+    readonly baseHex: number;
+    readonly topHex: number;
+    readonly sway: number;
+  },
+): void {
+  const up = new Vector3(opts.tiltX, 1.0, opts.tiltZ).normalize();
+  const ref = Math.abs(up.x) < 0.9 ? new Vector3(1, 0, 0) : new Vector3(0, 0, 1);
+  const right = new Vector3().crossVectors(up, ref).normalize();
+  const fwd = new Vector3().crossVectors(right, up).normalize();
+
+  const toPos = (lx: number, ly: number, lz: number): Vector3 =>
+    new Vector3(
+      opts.cx + right.x * lx + up.x * ly + fwd.x * lz,
+      opts.cy + right.y * lx + up.y * ly + fwd.y * lz,
+      opts.cz + right.z * lx + up.z * ly + fwd.z * lz,
+    );
+  const toNorm = (nx: number, ny: number, nz: number): Vector3 =>
+    new Vector3(
+      right.x * nx + up.x * ny + fwd.x * nz,
+      right.y * nx + up.y * ny + fwd.y * nz,
+      right.z * nx + up.z * ny + fwd.z * nz,
+    ).normalize();
+
+  TMP_COL_A.setHex(opts.baseHex);
+  TMP_COL_B.setHex(opts.topHex);
+
+  const sides = 6;
+  const rings: readonly { readonly yFrac: number; readonly rFrac: number; readonly ny: number; readonly colT: number }[] = [
+    { yFrac: -0.50, rFrac: 0.35, ny: -0.65, colT: 0.0 },
+    { yFrac: -0.32, rFrac: 0.94, ny: -0.15, colT: 0.25 },
+    { yFrac: 0.22, rFrac: 1.00, ny: 0.15, colT: 0.65 },
+    { yFrac: 0.48, rFrac: 0.42, ny: 0.72, colT: 1.0 },
+  ];
+
+  const ringStarts: number[] = [];
+  for (let ri = 0; ri < rings.length; ri += 1) {
+    const ring = rings[ri]!;
+    const ly = ring.yFrac * opts.length;
+    const rad = ring.rFrac * opts.radius;
+    TMP_COL_MIX.copy(TMP_COL_A).lerp(TMP_COL_B, ring.colT);
+    const start = target.positions.length / 3;
+    ringStarts.push(start);
+    for (let k = 0; k < sides; k += 1) {
+      const a = (k / sides) * Math.PI * 2;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const p = toPos(ca * rad, ly, sa * rad);
+      const n = toNorm(ca * 0.85, ring.ny + 0.25, sa * 0.85);
+      target.positions.push(p.x, p.y, p.z);
+      target.normals.push(n.x, n.y, n.z);
+      target.colors.push(TMP_COL_MIX.r, TMP_COL_MIX.g, TMP_COL_MIX.b);
+      target.sways.push(opts.sway);
+    }
+  }
+
+  for (let ri = 0; ri < rings.length - 1; ri += 1) {
+    const r0 = ringStarts[ri]!;
+    const r1 = ringStarts[ri + 1]!;
+    for (let k = 0; k < sides; k += 1) {
+      const kn = (k + 1) % sides;
+      target.indices.push(r0 + k, r1 + k, r0 + kn, r0 + kn, r1 + k, r1 + kn);
+    }
+  }
+
+  // 상단 둥근 마감 캡 + 아주 가는 뾰족 침
+  const topCapIdx = target.positions.length / 3;
+  const topP = toPos(0, opts.length * 0.62, 0);
+  const topN = toNorm(0, 1, 0);
+  target.positions.push(topP.x, topP.y, topP.z);
+  target.normals.push(topN.x, topN.y, topN.z);
+  target.colors.push(TMP_COL_B.r, TMP_COL_B.g, TMP_COL_B.b);
+  target.sways.push(opts.sway);
+  const topRing = ringStarts[rings.length - 1]!;
+  for (let k = 0; k < sides; k += 1) {
+    const kn = (k + 1) % sides;
+    target.indices.push(topRing + k, topCapIdx, topRing + kn);
+  }
+}
+
+/**
+ * V1 — 회화풍 곡선 수변 갈대·부들 다발 (`reeds.glb` 대체 지오메트리).
+ *
+ * 원본 바운딩(`x ∈ [-0.39, 0.39]`, `y ∈ [0, 1.12]`, `z ∈ [-0.36, 0.36]`) 안에서
+ * 각진 갈대 조각을 16장의 가느다란 곡선 갈대 잎 + 5개의 완만히 휘어진 부들 줄기·이삭 단일 메시로 교체한다.
+ * 삼각형 수: 16×7(잎 112) + 5×18(줄기 90) + 5×42(이삭 210) = 412 tris (원본 3서브메시 → 1서브메시 통합, 드로우콜 절감).
+ */
+export function buildSmoothReedsGeometry(): BufferGeometry {
+  const data = createMeshBuilderData();
+
+  // 16장의 가느다란 곡선 수변 갈대 잎 (사방으로 우아하게 휘어지는 잎 다발)
+  for (let i = 0; i < 16; i += 1) {
+    const yaw = (i / 16) * Math.PI * 2 + (i % 3) * 0.14;
+    const ring = i < 9 ? 0.12 + (i % 3) * 0.045 : 0.04 + (i % 2) * 0.035;
+    const isOuter = i < 9;
+    appendCurvedReedBlade(data, {
+      bx: Math.cos(yaw) * ring,
+      bz: Math.sin(yaw) * ring,
+      yaw,
+      height: isOuter ? 0.46 + (i % 4) * 0.085 : 0.66 + (i % 3) * 0.095,
+      leanDist: isOuter ? 0.18 + (i % 3) * 0.05 : 0.11 + (i % 2) * 0.04,
+      width: isOuter ? 0.046 : 0.038,
+      baseHex: i % 2 === 0 ? 0x2b5634 : 0x32603a,
+      tipHex: i % 2 === 0 ? 0x679853 : 0x77a75e,
+      swayTip: isOuter ? 0.86 : 0.96,
+    });
+  }
+
+  // 5개의 부드럽게 휘어진 부들 줄기 + 벨벳 브라운 이삭
+  const stalkSpecs: readonly {
+    readonly bx: number;
+    readonly bz: number;
+    readonly height: number;
+    readonly leanAngle: number;
+    readonly leanDist: number;
+    readonly spikeLen: number;
+    readonly spikeRad: number;
+  }[] = [
+    { bx: 0.02, bz: 0.01, height: 0.98, leanAngle: 0.55, leanDist: 0.09, spikeLen: 0.21, spikeRad: 0.032 },
+    { bx: -0.09, bz: 0.06, height: 0.88, leanAngle: 2.35, leanDist: 0.12, spikeLen: 0.19, spikeRad: 0.030 },
+    { bx: 0.10, bz: -0.07, height: 0.84, leanAngle: -0.82, leanDist: 0.11, spikeLen: 0.18, spikeRad: 0.029 },
+    { bx: -0.05, bz: -0.10, height: 0.78, leanAngle: -2.05, leanDist: 0.13, spikeLen: 0.17, spikeRad: 0.028 },
+    { bx: 0.08, bz: 0.09, height: 0.72, leanAngle: 1.25, leanDist: 0.12, spikeLen: 0.16, spikeRad: 0.027 },
+  ];
+
+  for (let i = 0; i < stalkSpecs.length; i += 1) {
+    const sp = stalkSpecs[i]!;
+    const stalkStart = data.sways.length;
+    const tip = appendCurvedFlowerStem(data, {
+      bx: sp.bx,
+      bz: sp.bz,
+      height: sp.height,
+      leanAngle: sp.leanAngle,
+      leanDist: sp.leanDist,
+      radiusBase: 0.014,
+      radiusTop: 0.009,
+      baseHex: 0x355c39,
+      topHex: 0x5c844a,
+    });
+    // 뿌리 쪽도 식물 셰이더 분기로 부드럽게 이어지도록 최소 sway 하한 적용
+    for (let si = stalkStart; si < data.sways.length; si += 1) {
+      data.sways[si] = Math.max(0.16, data.sways[si]!);
+    }
+    appendCattailSpike(data, {
+      cx: tip.tipX,
+      cy: tip.tipY - sp.spikeLen * 0.22,
+      cz: tip.tipZ,
+      tiltX: tip.tiltX,
+      tiltZ: tip.tiltZ,
+      radius: sp.spikeRad,
+      length: sp.spikeLen,
+      baseHex: 0x4b301f,
+      topHex: 0x6f4b32,
+      sway: 0.96,
+    });
+  }
+
+  return finalizeOrganicGeometry(data);
+}
+
+/**
  * V-추가1 — 마을 깃발용 경량 분할 천 메시 (`bannerInstGeo` 대체).
  *
  * 깃대(`x = 0`)에서 꼬리(`x = 1`)까지 8×3 분할(48 tris, 예산 ≤ 72 tris).

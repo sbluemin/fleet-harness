@@ -1344,7 +1344,43 @@ mat3 twNormalMat3(mat3 m) {
   const matInvisibleHit = ownMat(new MeshBasicMaterial({ visible: false }));
 
   // 공용 표지판/배너 쿼드 · 구역 레이캐스트 히트 프록시 실린더 지오메트리 (dispose 시 일괄 해제)
+  // 양면 정방향 현판/배너 지오메트리는 앞면(z=0, +Z 법선)과 뒷면(z=-depthOffset, -Z 법선, X 반전 정방향 UV)을
+  // 단일 메시로 결합해 드로우콜 증가 없이 성문 앞·뒤 어느 방향에서도 글자 좌우 반전을 원천 차단한다.
+  function createBackToBackPlaqueGeometry(depthOffset: number): BufferGeometry {
+    const geo = new BufferGeometry();
+    const positions = new Float32Array([
+      // 앞면 (+Z 법선, 정방향 좌→우 UV)
+      -0.5, -0.5, 0,
+       0.5, -0.5, 0,
+       0.5,  0.5, 0,
+      -0.5,  0.5, 0,
+      // 뒷면 (-Z 법선, -Z 시야 기준 좌(+0.5)→우(-0.5) 정방향 UV)
+       0.5, -0.5, -depthOffset,
+      -0.5, -0.5, -depthOffset,
+      -0.5,  0.5, -depthOffset,
+       0.5,  0.5, -depthOffset,
+    ]);
+    const normals = new Float32Array([
+      0, 0,  1, 0, 0,  1, 0, 0,  1, 0, 0,  1,
+      0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1,
+    ]);
+    const uvs = new Float32Array([
+      0, 0, 1, 0, 1, 1, 0, 1,
+      0, 0, 1, 0, 1, 1, 0, 1,
+    ]);
+    geo.setAttribute("position", new BufferAttribute(positions, 3));
+    geo.setAttribute("normal", new BufferAttribute(normals, 3));
+    geo.setAttribute("uv", new BufferAttribute(uvs, 2));
+    geo.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
+    geo.computeBoundingBox();
+    geo.computeBoundingSphere();
+    return markSharedGeometry(geo);
+  }
   const signPlaqueGeo = markSharedGeometry(new PlaneGeometry(1, 1));
+  const stoneGatePlaqueGeo = createBackToBackPlaqueGeometry(0.80);
+  const woodGatePlaqueGeo = createBackToBackPlaqueGeometry(0.119);
+  const fallbackStoneGatePlaqueGeo = createBackToBackPlaqueGeometry(0.42);
+  const woodGateBannerGeo = createBackToBackPlaqueGeometry(0.102);
   const districtHitGeo = markSharedGeometry(new CylinderGeometry(1, 1, 1, 10));
   districtHitGeo.translate(0, 0.5, 0);
   const dynamicSignTextures: CanvasTexture[] = [];
@@ -4635,8 +4671,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     height: number,
     rotY: number,
     rotX = 0,
+    geo: BufferGeometry = signPlaqueGeo,
   ): Mesh {
-    const m = new Mesh(signPlaqueGeo, mat);
+    const m = new Mesh(geo, mat);
     m.position.set(x, y, z);
     m.rotation.set(rotX, rotY, 0, "YXZ");
     m.scale.set(width, height, 1);
@@ -7634,21 +7671,32 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
     }
 
-    // 성문 중앙 현판 & 좌/우 문장 배너 캔버스 텍스처 부착 (빈 판자/단색 천 제거, path/cwd 절대 미포함)
+    // 성문 중앙 현판 & 좌/우 문장 배너 캔버스 텍스처 부착 (단면 컬링 + 양면 정방향 부착으로 뒷면 미러링 차단, path/cwd 절대 미포함)
     if (gpy >= 0.05) {
       const gatePlaqueMat = createOwnedSignMaterial(
         createGatePlaqueTexture(v.label, toneHex, v.overallTier),
-        true,
+        false,
       );
       const gateBannerMat = createOwnedSignMaterial(
         createGateBannerTexture(v.label, toneHex, theme, v.emblem ?? "star"),
-        true,
+        false,
       );
 
       if (hasCustomGate && isStoneWall) {
-        // village-gate-stone.glb 상인방 정면(z=+0.27) + 좌우 기둥 배너(x=±2.22, y=1.82)
+        // village-gate-stone.glb 상인방 정면(z=+0.27) & 뒷면(z=-0.53) 정방향 양면 현판 + 좌우 기둥 배너(x=±2.22, y=1.82)
         const plaquePos = toGateWorld(gx, gpy, gz, 0, 2.74, 0.27);
-        mountTexturedPlaque(parent, gatePlaqueMat, plaquePos.x, plaquePos.y, plaquePos.z, 1.38, 0.42, gateFaceYaw);
+        mountTexturedPlaque(
+          parent,
+          gatePlaqueMat,
+          plaquePos.x,
+          plaquePos.y,
+          plaquePos.z,
+          1.38,
+          0.42,
+          gateFaceYaw,
+          0,
+          stoneGatePlaqueGeo,
+        );
         for (const side of [-1, 1]) {
           const bFront = toGateWorld(gx, gpy, gz, side * 2.22, 1.82, 0.005);
           mountTexturedPlaque(parent, gateBannerMat, bFront.x, bFront.y, bFront.z, 0.38, 1.18, gateFaceYaw);
@@ -7656,16 +7704,49 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           mountTexturedPlaque(parent, gateBannerMat, bBack.x, bBack.y, bBack.z, 0.38, 1.18, gateFaceYaw + Math.PI);
         }
       } else if (hasCustomGate && !isStoneWall) {
-        // village-gate-wood.glb CenterPlaque 정면(z=+0.205, y=2.52) + 좌우 목재 문주 배너(x=±1.70, y=1.75)
+        // village-gate-wood.glb CenterPlaque 정면(z=+0.205) & 뒷면(z=+0.086) 정방향 양면 현판 + 좌우 목재 문주 양면 배너
         const plaquePos = toGateWorld(gx, gpy, gz, 0, 2.52, 0.205);
-        mountTexturedPlaque(parent, gatePlaqueMat, plaquePos.x, plaquePos.y, plaquePos.z, 0.72, 0.28, gateFaceYaw);
+        mountTexturedPlaque(
+          parent,
+          gatePlaqueMat,
+          plaquePos.x,
+          plaquePos.y,
+          plaquePos.z,
+          0.72,
+          0.28,
+          gateFaceYaw,
+          0,
+          woodGatePlaqueGeo,
+        );
         for (const side of [-1, 1]) {
           const bFront = toGateWorld(gx, gpy, gz, side * 1.70, 1.75, 0.11);
-          mountTexturedPlaque(parent, gateBannerMat, bFront.x, bFront.y, bFront.z, 0.28, 0.84, gateFaceYaw);
+          mountTexturedPlaque(
+            parent,
+            gateBannerMat,
+            bFront.x,
+            bFront.y,
+            bFront.z,
+            0.28,
+            0.84,
+            gateFaceYaw,
+            0,
+            woodGateBannerGeo,
+          );
         }
       } else if (isStoneWall) {
         const plaquePos = toGateWorld(gx, gpy, gz, 0, 2.26, 0.21);
-        mountTexturedPlaque(parent, gatePlaqueMat, plaquePos.x, plaquePos.y, plaquePos.z, 1.32, 0.38, gateFaceYaw);
+        mountTexturedPlaque(
+          parent,
+          gatePlaqueMat,
+          plaquePos.x,
+          plaquePos.y,
+          plaquePos.z,
+          1.32,
+          0.38,
+          gateFaceYaw,
+          0,
+          fallbackStoneGatePlaqueGeo,
+        );
       }
     }
 
@@ -13305,6 +13386,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       upgradeRingGeo.dispose();
       upgradeRingMat.dispose();
       signPlaqueGeo.dispose();
+      stoneGatePlaqueGeo.dispose();
+      woodGatePlaqueGeo.dispose();
+      fallbackStoneGatePlaqueGeo.dispose();
+      woodGateBannerGeo.dispose();
       districtHitGeo.dispose();
       hoverAuraGeo.dispose();
       highlightGeo.dispose();
