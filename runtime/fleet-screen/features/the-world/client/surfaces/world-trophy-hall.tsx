@@ -263,7 +263,114 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
     return map;
   }, [villages]);
 
-  // Build commodore filter options from all trophy data (+ active initialCommodoreId if present).
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+
+  const searchMatchedObjectives = useMemo(
+    () =>
+      normalizedSearch.length === 0
+        ? allObjectives
+        : allObjectives.filter((item) =>
+            matchesSearchQuery(normalizedSearch, [
+              item.title,
+              item.commodoreName,
+              item.theaterLabel,
+              ...item.prs.flatMap((pr) => [
+                `${pr.owner}/${pr.repo}`,
+                `#${pr.number}`,
+                `pr #${pr.number}`,
+                pr.number,
+                pr.title,
+                pr.label,
+                pr.note,
+              ]),
+              ...item.evidences.flatMap((ev) => [ev.name, ev.label, ev.note]),
+              ...item.artifacts.flatMap((art) => [art.label, art.note, art.url]),
+              ...item.openFollowups.flatMap((fu) => [fu.title, fu.summary, fu.userImpact, fu.brief]),
+              ...(item.retrospective
+                ? [
+                  ...item.retrospective.wentWell.flatMap((e) => [e.point, e.because]),
+                  ...item.retrospective.fellShort.flatMap((e) => [e.point, e.ifOnly]),
+                ]
+                : []),
+            ]),
+          ),
+    [allObjectives, normalizedSearch],
+  );
+  const searchMatchedPrs = useMemo(
+    () =>
+      normalizedSearch.length === 0
+        ? allPrs
+        : allPrs.filter((item) =>
+            matchesSearchQuery(normalizedSearch, [
+              item.owner,
+              item.repo,
+              `${item.owner}/${item.repo}`,
+              `#${item.number}`,
+              `pr #${item.number}`,
+              item.number,
+              item.title,
+              item.label,
+              item.note,
+              item.objectiveTitle,
+              item.commodoreName,
+              item.theaterLabel,
+            ]),
+          ),
+    [allPrs, normalizedSearch],
+  );
+  const searchMatchedEvidences = useMemo(
+    () =>
+      normalizedSearch.length === 0
+        ? allEvidences
+        : allEvidences.filter((item) =>
+            matchesSearchQuery(normalizedSearch, [
+              item.name,
+              item.label,
+              item.note,
+              item.mediaType,
+              item.objectiveTitle,
+              item.commodoreName,
+              item.theaterLabel,
+            ]),
+          ),
+    [allEvidences, normalizedSearch],
+  );
+  const searchMatchedArtifacts = useMemo(
+    () =>
+      normalizedSearch.length === 0
+        ? allArtifacts
+        : allArtifacts.filter((item) =>
+            matchesSearchQuery(normalizedSearch, [
+              item.label,
+              item.note,
+              item.url,
+              item.objectiveTitle,
+              item.commodoreName,
+              item.theaterLabel,
+            ]),
+          ),
+    [allArtifacts, normalizedSearch],
+  );
+  const searchMatchedFollowups = useMemo(
+    () =>
+      normalizedSearch.length === 0
+        ? allFollowups
+        : allFollowups.filter((item) =>
+            matchesSearchQuery(normalizedSearch, [
+              item.title,
+              item.summary,
+              item.userImpact,
+              item.brief,
+              item.objectiveTitle,
+              item.commodoreName,
+              item.theaterLabel,
+              ...item.evidence.flatMap((ev) => [ev.path, ev.text, ev.note]),
+            ]),
+          ),
+    [allFollowups, normalizedSearch],
+  );
+
+  // Build commodore filter options from search-matched trophy data (full counts when search is empty).
   const commodoreOptions = useMemo<readonly CommodoreFilterOption[]>(() => {
     const counts = new Map<string, { name: string; count: number }>();
     const bump = (id: string, name: string) => {
@@ -275,11 +382,11 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
         counts.set(id, { name: name || id, count: 1 });
       }
     };
-    for (const item of allObjectives) bump(item.commodoreId, item.commodoreName);
-    for (const item of allPrs) bump(item.commodoreId, item.commodoreName);
-    for (const item of allEvidences) bump(item.commodoreId, item.commodoreName);
-    for (const item of allArtifacts) bump(item.commodoreId, item.commodoreName);
-    for (const item of allFollowups) bump(item.commodoreId, item.commodoreName);
+    for (const item of searchMatchedObjectives) bump(item.commodoreId, item.commodoreName);
+    for (const item of searchMatchedPrs) bump(item.commodoreId, item.commodoreName);
+    for (const item of searchMatchedEvidences) bump(item.commodoreId, item.commodoreName);
+    for (const item of searchMatchedArtifacts) bump(item.commodoreId, item.commodoreName);
+    for (const item of searchMatchedFollowups) bump(item.commodoreId, item.commodoreName);
 
     if (selectedCommodoreId !== "all" && !counts.has(selectedCommodoreId)) {
       const actor = actorByCommodoreId.get(selectedCommodoreId);
@@ -299,17 +406,17 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
       }))
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   }, [
-    allObjectives,
-    allPrs,
-    allEvidences,
-    allArtifacts,
-    allFollowups,
+    searchMatchedObjectives,
+    searchMatchedPrs,
+    searchMatchedEvidences,
+    searchMatchedArtifacts,
+    searchMatchedFollowups,
     selectedCommodoreId,
     actorByCommodoreId,
     villageByCommodoreId,
   ]);
 
-  // Build theater filter options (scoped to selected commodore when active; never uses raw filesystem paths).
+  // Build theater filter options from search-matched data (scoped to selected commodore when active; never uses raw filesystem paths).
   const theaterOptions = useMemo<readonly TheaterFilterOption[]>(() => {
     const counts = new Map<string, { label: string; count: number }>();
     const bump = (commodoreId: string, theaterId: string, theaterLabel: string) => {
@@ -322,23 +429,28 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
         counts.set(theaterId, { label: theaterLabel, count: 1 });
       }
     };
-    for (const item of allObjectives) bump(item.commodoreId, item.theaterId, item.theaterLabel);
-    for (const item of allPrs) bump(item.commodoreId, item.theaterId, item.theaterLabel);
-    for (const item of allEvidences) bump(item.commodoreId, item.theaterId, item.theaterLabel);
-    for (const item of allArtifacts) bump(item.commodoreId, item.theaterId, item.theaterLabel);
-    for (const item of allFollowups) bump(item.commodoreId, item.theaterId, item.theaterLabel);
+    for (const item of searchMatchedObjectives) bump(item.commodoreId, item.theaterId, item.theaterLabel);
+    for (const item of searchMatchedPrs) bump(item.commodoreId, item.theaterId, item.theaterLabel);
+    for (const item of searchMatchedEvidences) bump(item.commodoreId, item.theaterId, item.theaterLabel);
+    for (const item of searchMatchedArtifacts) bump(item.commodoreId, item.theaterId, item.theaterLabel);
+    for (const item of searchMatchedFollowups) bump(item.commodoreId, item.theaterId, item.theaterLabel);
 
     return [...counts.entries()]
       .map(([id, info]) => ({ id, label: info.label, count: info.count }))
       .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
-  }, [allObjectives, allPrs, allEvidences, allArtifacts, allFollowups, selectedCommodoreId]);
+  }, [
+    searchMatchedObjectives,
+    searchMatchedPrs,
+    searchMatchedEvidences,
+    searchMatchedArtifacts,
+    searchMatchedFollowups,
+    selectedCommodoreId,
+  ]);
 
   const effectiveTheaterId = useMemo(() => {
     if (selectedTheaterId === "all") return "all";
     return theaterOptions.some((opt) => opt.id === selectedTheaterId) ? selectedTheaterId : "all";
   }, [selectedTheaterId, theaterOptions]);
-
-  const normalizedSearch = searchQuery.trim().toLowerCase();
 
   const matchesFilters = useCallback(
     (commodoreId: string, theaterId: string) => {
@@ -350,108 +462,24 @@ export const WorldTrophyHall = memo(function WorldTrophyHall({
   );
 
   const filteredObjectives = useMemo(
-    () =>
-      allObjectives.filter(
-        (item) =>
-          matchesFilters(item.commodoreId, item.theaterId)
-          && matchesSearchQuery(normalizedSearch, [
-            item.title,
-            item.commodoreName,
-            item.theaterLabel,
-            ...item.prs.flatMap((pr) => [
-              `${pr.owner}/${pr.repo}`,
-              `#${pr.number}`,
-              `pr #${pr.number}`,
-              pr.number,
-              pr.title,
-              pr.label,
-              pr.note,
-            ]),
-            ...item.evidences.flatMap((ev) => [ev.name, ev.label, ev.note]),
-            ...item.artifacts.flatMap((art) => [art.label, art.note, art.url]),
-            ...item.openFollowups.flatMap((fu) => [fu.title, fu.summary, fu.userImpact, fu.brief]),
-            ...(item.retrospective
-              ? [
-                ...item.retrospective.wentWell.flatMap((e) => [e.point, e.because]),
-                ...item.retrospective.fellShort.flatMap((e) => [e.point, e.ifOnly]),
-              ]
-              : []),
-          ]),
-      ),
-    [allObjectives, matchesFilters, normalizedSearch],
+    () => searchMatchedObjectives.filter((item) => matchesFilters(item.commodoreId, item.theaterId)),
+    [searchMatchedObjectives, matchesFilters],
   );
   const filteredPrs = useMemo(
-    () =>
-      allPrs.filter(
-        (item) =>
-          matchesFilters(item.commodoreId, item.theaterId)
-          && matchesSearchQuery(normalizedSearch, [
-            item.owner,
-            item.repo,
-            `${item.owner}/${item.repo}`,
-            `#${item.number}`,
-            `pr #${item.number}`,
-            item.number,
-            item.title,
-            item.label,
-            item.note,
-            item.objectiveTitle,
-            item.commodoreName,
-            item.theaterLabel,
-          ]),
-      ),
-    [allPrs, matchesFilters, normalizedSearch],
+    () => searchMatchedPrs.filter((item) => matchesFilters(item.commodoreId, item.theaterId)),
+    [searchMatchedPrs, matchesFilters],
   );
   const filteredEvidences = useMemo(
-    () =>
-      allEvidences.filter(
-        (item) =>
-          matchesFilters(item.commodoreId, item.theaterId)
-          && matchesSearchQuery(normalizedSearch, [
-            item.name,
-            item.label,
-            item.note,
-            item.mediaType,
-            item.objectiveTitle,
-            item.commodoreName,
-            item.theaterLabel,
-          ]),
-      ),
-    [allEvidences, matchesFilters, normalizedSearch],
+    () => searchMatchedEvidences.filter((item) => matchesFilters(item.commodoreId, item.theaterId)),
+    [searchMatchedEvidences, matchesFilters],
   );
   const filteredArtifacts = useMemo(
-    () =>
-      allArtifacts.filter(
-        (item) =>
-          matchesFilters(item.commodoreId, item.theaterId)
-          && matchesSearchQuery(normalizedSearch, [
-            item.label,
-            item.note,
-            item.url,
-            item.objectiveTitle,
-            item.commodoreName,
-            item.theaterLabel,
-          ]),
-      ),
-    [allArtifacts, matchesFilters, normalizedSearch],
+    () => searchMatchedArtifacts.filter((item) => matchesFilters(item.commodoreId, item.theaterId)),
+    [searchMatchedArtifacts, matchesFilters],
   );
   const filteredFollowups = useMemo(
-    () =>
-      allFollowups.filter(
-        (item) =>
-          matchesFilters(item.commodoreId, item.theaterId)
-          && matchesSearchQuery(normalizedSearch, [
-            item.title,
-            item.summary,
-            item.userImpact,
-            item.brief,
-            item.objectiveTitle,
-            item.commodoreName,
-            item.theaterLabel,
-            ...item.evidence.flatMap((ev) => [ev.path, ev.text, ev.note]),
-          ]),
-      ),
-    [allFollowups, matchesFilters, normalizedSearch],
+    () => searchMatchedFollowups.filter((item) => matchesFilters(item.commodoreId, item.theaterId)),
+    [searchMatchedFollowups, matchesFilters],
   );
 
   const prBreakdown = useMemo<WorldPrBreakdownCounts>(() => {

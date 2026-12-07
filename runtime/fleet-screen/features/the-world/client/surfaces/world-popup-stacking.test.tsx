@@ -662,6 +662,26 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       pointerDown(mountNode!.querySelector(".open-ext")!);
       expect(mountNode!.querySelector(".the-world-chat-settings")).toBeNull();
 
+      // Stepped Escape on floating chat: external modal topmost closes first, then @mention popover, then chat panel itself.
+      setInputValue(composerInput, "@");
+      act(() => { composerInput.focus(); });
+      expect(mountNode!.querySelector(".the-world-chat-mention-popover")).not.toBeNull();
+      act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-ext")!.click(); });
+      expect(document.querySelector(".external-modal-dialog")).not.toBeNull();
+      pressKey(document, "Escape");
+      expect(document.querySelector(".external-modal-dialog")).toBeNull();
+      expect(mountNode!.querySelector(".the-world-chat-mention-popover")).not.toBeNull();
+      expect(getWorldStoreSnapshot().chatActive).toBe(true);
+
+      pressKey(composerInput, "Escape");
+      expect(mountNode!.querySelector(".the-world-chat-mention-popover")).toBeNull();
+      expect(getWorldStoreSnapshot().chatActive).toBe(true);
+
+      act(() => { composerInput.blur(); });
+      pressKey(document, "Escape");
+      expect(getWorldStoreSnapshot().chatActive).toBe(false);
+      expect(mountNode!.querySelector(".the-world-chat-shell.is-active")).toBeNull();
+
       // 2. WorldEmoteWheel + useWorldShortcuts yield when external blocking modal is open.
       function WheelAndShortcutHarness() {
         const rootRef = useRef<HTMLDivElement | null>(null);

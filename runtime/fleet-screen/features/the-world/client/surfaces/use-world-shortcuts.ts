@@ -216,6 +216,8 @@ const EXTERNAL_CONSOLE_SURFACE_SELECTOR = [
   ".objectives-zoom-backdrop:not([hidden])",
   ".theater-menu:not([hidden])",
   ".group-context-menu-overlay:not([hidden])",
+  ".conversation-profile-popover:not([hidden])",
+  ".avatar-editor-popover:not([hidden])",
 ].join(", ");
 
 function hasExternalConsoleSurface(rootEl: HTMLElement | null, popupDoc: Document | null): boolean {

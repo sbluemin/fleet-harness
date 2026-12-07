@@ -281,7 +281,9 @@ html[data-window-drag="true"] .the-world-root :is(
   .theater-menu,
   .group-context-menu-overlay,
   .toolbar-tip,
-  .keyboard-shortcuts-scrim
+  .keyboard-shortcuts-scrim,
+  .conversation-profile-popover,
+  .avatar-editor-popover
 ) {
   color-scheme: dark;
   --ink-abyss: oklch(14% 0.016 258);
@@ -305,6 +307,7 @@ html[data-window-drag="true"] .the-world-root :is(
   --brass-quiet: oklch(72% 0.012 255);
   --brass-quiet-ink: oklch(78% 0.012 255);
   --canvas-abyss: oklch(15% 0.02 258);
+  --conversation-surface: oklch(17% 0.022 258);
   --surface-panel: oklch(19% 0.022 258 / 96%);
   --surface-panel-raised: oklch(23% 0.022 258 / 96%);
   --surface-glass: oklch(20% 0.022 258 / 92%);
@@ -385,9 +388,20 @@ html[data-window-drag="true"] .the-world-root :is(
   .objectives-cal,
   .theater-menu,
   .keyboard-shortcuts-scrim,
-  .settings-modal-scrim
+  .settings-modal-scrim,
+  .conversation-profile-popover,
+  .avatar-editor-popover
 ) {
   z-index: calc(var(--z-overlay) - 1);
+}
+
+:root[data-the-world-open="true"] :is(
+  .conversation-profile-popover,
+  .avatar-editor-popover
+) {
+  --popover-face: oklch(17% 0.024 258 / 90%);
+  backdrop-filter: blur(20px) saturate(140%);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
 }
 
 .the-world-bar .approval-entry {
@@ -17330,7 +17344,9 @@ html[data-window-drag="true"] .the-world-root :is(
   .theater-menu,
   .group-context-menu-overlay,
   .toolbar-tip,
-  .keyboard-shortcuts-scrim
+  .keyboard-shortcuts-scrim,
+  .conversation-profile-popover,
+  .avatar-editor-popover
 ) {
   color-scheme: light;
   --ink-abyss: oklch(96% 0.008 98);
@@ -17351,11 +17367,15 @@ html[data-window-drag="true"] .the-world-root :is(
   --brass-ink: oklch(22% 0.024 252);
   --brass-quiet-ink: oklch(40% 0.018 252);
   --canvas-abyss: oklch(96% 0.008 98);
+  --conversation-surface: oklch(98.5% 0.007 98);
   --surface-panel: oklch(98.5% 0.007 98 / 94%);
   --surface-panel-raised: oklch(99.4% 0.004 98 / 96%);
   --surface-glass: oklch(98% 0.008 98 / 92%);
   --popover-face: oklch(98.5% 0.007 98 / 96%);
   --popover-rim: oklch(32% 0.022 145 / 18%);
+  --popover-ring: inset 0 0 0 0.5px oklch(32% 0.022 145 / 18%);
+  --popover-shadow: 0 14px 36px -8px oklch(24% 0.024 220 / 18%);
+  --popover-surface-shadow: inset 0 0 0 0.5px oklch(32% 0.022 145 / 20%), inset 0 1px 0 oklch(100% 0 0 / 82%), 0 14px 36px -8px oklch(24% 0.024 220 / 20%);
   --popover-divider: oklch(32% 0.022 145 / 14%);
   --popover-icon-ink: oklch(34% 0.020 252);
   --dialog-face: oklch(98.5% 0.007 98 / 96%);
@@ -17369,7 +17389,18 @@ html[data-window-drag="true"] .the-world-root :is(
   --control-field: oklch(99.6% 0.003 98 / 92%);
   --control-wash: oklch(26% 0.020 252 / 9%);
   --control-wash-hover: oklch(26% 0.020 252 / 15%);
+  --focus-wash: oklch(26% 0.020 252 / 11%);
+  --focus-face: inset 0 0 0 100vmax oklch(26% 0.020 252 / 11%);
+  --field-focus-edge: 0 0 0 1px oklch(32% 0.022 145 / 30%);
   --wash-hover: oklch(26% 0.020 252 / 8%);
+  --wash-selected: color-mix(in oklch, var(--mongle-amber) 16%, oklch(99% 0.005 98 / 90%));
+}
+
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] :is(
+  .conversation-profile-popover,
+  .avatar-editor-popover
+) {
+  --popover-face: oklch(98.5% 0.008 98 / 92%);
 }
 
 :root[data-the-world-open="true"][data-the-world-sky-phase="sunset"] :is(
@@ -17384,14 +17415,34 @@ html[data-window-drag="true"] .the-world-root :is(
   .objectives-graph-popup,
   .theater-menu,
   .group-context-menu-overlay,
-  .toolbar-tip
+  .toolbar-tip,
+  .conversation-profile-popover,
+  .avatar-editor-popover
 ) {
+  color-scheme: dark;
+  --text-primary: oklch(96% 0.014 74);
+  --text-secondary: oklch(84% 0.018 68);
+  --text-tertiary: oklch(76% 0.018 64);
+  --conversation-surface: oklch(21% 0.024 32);
   --surface-panel: color-mix(in oklch, var(--mongle-amber) 11%, oklch(21% 0.024 32 / 94%));
   --surface-panel-raised: color-mix(in oklch, var(--mongle-amber) 14%, oklch(25% 0.024 34 / 95%));
   --popover-face: color-mix(in oklch, var(--mongle-amber) 11%, oklch(21% 0.024 32 / 95%));
   --popover-rim: color-mix(in oklch, var(--mongle-amber) 24%, oklch(88% 0.024 62 / 24%));
+  --popover-ring: inset 0 0 0 0.5px color-mix(in oklch, var(--mongle-amber) 24%, oklch(88% 0.024 62 / 24%));
+  --popover-shadow: 0 16px 38px -10px oklch(12% 0.024 25 / 54%);
+  --popover-surface-shadow: inset 0 0 0 0.5px color-mix(in oklch, var(--mongle-amber) 24%, oklch(88% 0.024 62 / 24%)), inset 0 1px 0 color-mix(in oklch, var(--mongle-amber) 18%, oklch(95% 0.022 68 / 22%)), 0 16px 38px -10px oklch(12% 0.024 25 / 54%);
+  --popover-divider: color-mix(in oklch, var(--mongle-amber) 16%, oklch(88% 0.024 62 / 16%));
   --surface-rim: color-mix(in oklch, var(--mongle-amber) 22%, oklch(88% 0.024 62 / 20%));
   --hairline: color-mix(in oklch, var(--mongle-amber) 16%, oklch(88% 0.024 62 / 16%));
+  --wash-hover: oklch(100% 0.018 70 / 10%);
+  --focus-face: inset 0 0 0 100vmax oklch(100% 0.018 70 / 12%);
+}
+
+:root[data-the-world-open="true"][data-the-world-sky-phase="sunset"] :is(
+  .conversation-profile-popover,
+  .avatar-editor-popover
+) {
+  --popover-face: color-mix(in oklch, var(--mongle-amber) 12%, oklch(21% 0.024 32 / 90%));
 }
 
 /* 공용 크레스트 · 키캡 · 보조 버튼 */
