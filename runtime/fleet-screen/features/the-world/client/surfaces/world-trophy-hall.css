@@ -14,12 +14,16 @@
   --th-card: var(--world-read-card, var(--surface-panel-raised));
   --th-card-hover: var(--world-read-card-hover, var(--control-rest-hover));
   --th-field: var(--world-read-field, var(--control-field));
-  --th-chip: var(--world-read-chip, var(--control-rest));
-  --th-chip-hover: var(--world-read-chip-hover, var(--control-rest-hover));
+  --th-chip: var(--world-glass-chip, var(--world-read-chip, var(--control-rest)));
+  --th-chip-hover: var(--world-glass-chip-hover, var(--world-read-chip-hover, var(--control-rest-hover)));
+  --th-chip-shadow: var(--world-glass-chip-shadow, none);
+  --th-pill-meta: var(--world-glass-pill-meta, var(--world-read-chip, var(--control-rest)));
+  --th-pill-meta-border: var(--world-glass-pill-meta-border, var(--world-read-border-subtle, var(--hairline)));
   --th-border: var(--world-read-border, var(--hairline-strong));
   --th-border-subtle: var(--world-read-border-subtle, var(--hairline));
   --th-shadow: var(--world-read-shadow, var(--dialog-surface-shadow));
-  --th-active: var(--world-hud-glass-active, var(--wash-selected));
+  --th-active: var(--world-glass-chip-active-bg, var(--world-hud-glass-active, var(--wash-selected)));
+  --th-active-border: var(--world-glass-chip-active-border, color-mix(in oklch, var(--mongle-amber) 48%, var(--th-border)));
   --th-ink-strong: var(--world-hud-ink-strong, var(--text-primary));
   --th-ink: var(--world-hud-ink, var(--text-secondary));
   --th-ink-muted: var(--world-hud-ink-muted, var(--text-tertiary));
@@ -65,7 +69,8 @@
 
 .the-world-th-kpi-card.is-active {
   background: var(--th-active);
-  border-color: color-mix(in oklch, var(--brass) 48%, var(--th-border));
+  border-color: var(--th-active-border);
+  box-shadow: var(--th-chip-shadow);
 }
 
 .the-world-th-kpi-head {
@@ -155,7 +160,8 @@
   flex-shrink: 0;
   padding: 0 6px;
   border-radius: var(--radius-pill);
-  background: var(--th-chip);
+  border: 1px solid var(--th-pill-meta-border);
+  background: var(--th-pill-meta);
   font-family: var(--font-code);
   font-size: var(--t-2xs);
   color: var(--th-ink);
@@ -195,7 +201,8 @@
   padding: 5px 10px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--th-border-subtle);
-  background: var(--th-card);
+  background: var(--th-chip);
+  box-shadow: var(--th-chip-shadow);
   color: var(--th-ink);
   font-family: var(--font-ui);
   font-size: var(--t-xs);
@@ -205,14 +212,15 @@
 }
 
 .the-world-th-section-chip:hover {
-  background: var(--th-card-hover);
+  background: var(--th-chip-hover);
   border-color: var(--th-border);
   color: var(--th-ink-strong);
 }
 
 .the-world-th-section-chip.is-active {
   background: var(--th-active);
-  border-color: color-mix(in oklch, var(--brass) 52%, var(--th-border));
+  border-color: var(--th-active-border);
+  box-shadow: var(--th-chip-shadow);
   color: var(--th-ink-strong);
   font-weight: var(--weight-bold);
 }
@@ -220,16 +228,16 @@
 .the-world-th-chip-count {
   padding: 0 6px;
   border-radius: var(--radius-pill);
-  background: var(--th-chip);
+  background: color-mix(in oklch, var(--th-pill-meta) 64%, transparent);
   font-family: var(--font-code);
   font-size: var(--t-2xs);
-  color: var(--th-ink);
+  color: var(--th-ink-muted);
   line-height: 1.5;
 }
 
 .the-world-th-section-chip.is-active .the-world-th-chip-count {
-  background: color-mix(in oklch, var(--brass) 22%, var(--th-chip));
-  color: var(--th-ink-strong);
+  background: color-mix(in oklch, var(--mongle-amber) 18%, transparent);
+  color: var(--world-ink-amber, var(--th-ink-strong));
 }
 
 .the-world-th-filter-row {
@@ -254,7 +262,8 @@
   padding: 3px 9px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--th-border-subtle);
-  background: var(--th-card);
+  background: var(--th-chip);
+  box-shadow: var(--th-chip-shadow);
   color: var(--th-ink);
   font-family: var(--font-ui);
   font-size: var(--t-xs);
@@ -264,14 +273,15 @@
 }
 
 .the-world-th-filter-chip:hover {
-  background: var(--th-card-hover);
+  background: var(--th-chip-hover);
   border-color: var(--th-border);
   color: var(--th-ink-strong);
 }
 
 .the-world-th-filter-chip.is-active {
-  background: color-mix(in oklch, var(--brass) 16%, var(--th-card));
-  border-color: color-mix(in oklch, var(--brass) 48%, var(--th-border));
+  background: var(--th-active);
+  border-color: var(--th-active-border);
+  box-shadow: var(--th-chip-shadow);
   color: var(--th-ink-strong);
   font-weight: var(--weight-bold);
 }
@@ -353,7 +363,8 @@
 .the-world-th-section-count {
   padding: 0 6px;
   border-radius: var(--radius-pill);
-  background: var(--th-chip);
+  border: 1px solid var(--th-pill-meta-border);
+  background: var(--th-pill-meta);
   font-family: var(--font-code);
   font-size: var(--t-2xs);
   color: var(--th-ink);
@@ -435,8 +446,8 @@
   align-items: center;
   padding: 1px 7px;
   border-radius: var(--radius-pill);
-  border: 1px solid var(--th-border-subtle);
-  background: var(--th-chip);
+  border: 1px solid var(--th-pill-meta-border);
+  background: var(--th-pill-meta);
   font-size: var(--t-2xs);
   color: var(--th-ink);
 }
@@ -456,8 +467,9 @@
   gap: 5px;
   padding: 4px 9px;
   border-radius: var(--radius-xs);
-  border: 1px solid var(--th-border);
+  border: 1px solid var(--th-border-subtle);
   background: var(--th-chip);
+  box-shadow: var(--th-chip-shadow);
   color: var(--th-ink-strong);
   font-family: var(--font-ui);
   font-size: var(--t-xs);
@@ -479,24 +491,28 @@
 }
 
 .the-world-th-btn.is-primary {
-  background: color-mix(in oklch, var(--brass) 16%, var(--th-card));
-  border-color: color-mix(in oklch, var(--brass) 48%, var(--th-border));
+  background: var(--th-active);
+  border-color: var(--th-active-border);
+  box-shadow: var(--th-chip-shadow);
   color: var(--th-ink-strong);
   font-weight: var(--weight-bold);
 }
 
 .the-world-th-btn.is-primary:hover:not(:disabled) {
-  background: color-mix(in oklch, var(--brass) 24%, var(--th-card-hover));
+  background: color-mix(in oklch, var(--mongle-amber) 22%, var(--th-card-hover));
+  border-color: color-mix(in oklch, var(--mongle-amber) 60%, var(--th-border));
 }
 
 .the-world-th-btn.is-accent {
-  background: color-mix(in oklch, var(--brass) 12%, var(--th-card));
-  border-color: color-mix(in oklch, var(--brass) 40%, var(--th-border));
+  background: color-mix(in oklch, var(--mongle-amber) 12%, var(--th-card));
+  border-color: color-mix(in oklch, var(--mongle-amber) 42%, var(--th-border));
+  box-shadow: var(--th-chip-shadow);
   color: var(--th-ink-strong);
 }
 
 .the-world-th-btn.is-accent:hover:not(:disabled) {
-  background: color-mix(in oklch, var(--brass) 20%, var(--th-card-hover));
+  background: color-mix(in oklch, var(--mongle-amber) 20%, var(--th-card-hover));
+  border-color: color-mix(in oklch, var(--mongle-amber) 56%, var(--th-border));
 }
 
 .the-world-th-btn.is-icon-only {
@@ -511,8 +527,8 @@
   gap: 4px;
   padding: 1px 7px;
   border-radius: var(--radius-pill);
-  border: 1px solid var(--th-border-subtle);
-  background: var(--th-chip);
+  border: 1px solid var(--th-pill-meta-border);
+  background: var(--th-pill-meta);
   font-size: var(--t-2xs);
   font-weight: var(--weight-bold);
   line-height: 1.4;

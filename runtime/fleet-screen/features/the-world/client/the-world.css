@@ -889,6 +889,21 @@ html[data-window-drag="true"] .the-world-root :is(
   border-bottom-color: oklch(84% 0.026 245 / 22%);
 }
 
+.the-world-root[data-sky-phase="sunset"] .the-world-speech {
+  background: color-mix(in oklch, var(--mongle-amber) 12%, oklch(21% 0.024 32 / 90%));
+  border-color: var(--world-read-border);
+  color: oklch(96% 0.012 76);
+  box-shadow:
+    0 6px 20px oklch(12% 0.024 25 / 40%),
+    inset 0 1px 0 var(--world-read-highlight);
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-speech::after {
+  background: color-mix(in oklch, var(--mongle-amber) 12%, oklch(21% 0.024 32 / 90%));
+  border-right-color: var(--world-read-border);
+  border-bottom-color: var(--world-read-border);
+}
+
 .the-world-speech > svg {
   margin-top: 1px;
   flex-shrink: 0;
@@ -1382,7 +1397,7 @@ html[data-window-drag="true"] .the-world-root :is(
   align-items: center;
   justify-content: space-between;
   padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid oklch(100% 0 0 / 10%);
+  border-bottom: 1px solid var(--world-read-divider);
 }
 
 .the-world-debug-title {
@@ -1995,7 +2010,7 @@ html[data-window-drag="true"] .the-world-root :is(
   max-height: min(320px, 42vh);
   overflow-y: auto;
   padding: var(--space-2) var(--space-4) var(--space-3);
-  border-top: 1px solid color-mix(in oklch, var(--mongle-amber) 24%, oklch(100% 0 0 / 10%));
+  border-top: 1px solid color-mix(in oklch, var(--mongle-amber) 24%, var(--world-read-divider));
   background: oklch(11% 0.014 255 / 66%);
 }
 
@@ -2703,7 +2718,7 @@ html[data-window-drag="true"] .the-world-root :is(
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-2) 0;
-  border-right: 1px solid oklch(100% 0 0 / 10%);
+  border-right: 1px solid var(--world-read-divider);
 }
 
 .the-world-chat-rail-btn {
@@ -3140,7 +3155,7 @@ html[data-window-drag="true"] .the-world-root :is(
   .the-world-chat-md.markdown-body hr {
     margin: 0.55em 0;
     border: 0;
-    border-top: 1px solid oklch(100% 0 0 / 16%);
+    border-top: 1px solid var(--world-read-divider);
   }
 
   .the-world-chat-md.markdown-body code:not(pre code) {
@@ -3166,7 +3181,7 @@ html[data-window-drag="true"] .the-world-root :is(
   .the-world-chat-md.markdown-body pre .code-block-toolbar {
     padding: 4px 8px;
     background: oklch(15% 0.018 258 / 88%);
-    border-bottom: 1px solid oklch(100% 0 0 / 10%);
+    border-bottom: 1px solid var(--world-read-divider);
     font-size: var(--t-2xs);
   }
 
@@ -3367,7 +3382,7 @@ html[data-window-drag="true"] .the-world-root :is(
   align-items: center;
   gap: 4px;
   padding: 5px 6px 4px;
-  border-bottom: 1px solid oklch(100% 0 0 / 10%);
+  border-bottom: 1px solid var(--world-read-divider);
   flex-shrink: 0;
 }
 
@@ -3663,7 +3678,7 @@ html[data-window-drag="true"] .the-world-root :is(
   align-items: center;
   gap: 5px;
   padding: 5px var(--space-3) 6px;
-  border-top: 1px solid oklch(100% 0 0 / 10%);
+  border-top: 1px solid var(--world-read-divider);
 }
 
 .the-world-chat-at-btn {
@@ -3920,7 +3935,7 @@ html[data-window-drag="true"] .the-world-root :is(
   align-items: center;
   justify-content: space-between;
   padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid oklch(100% 0 0 / 10%);
+  border-bottom: 1px solid var(--world-read-divider);
 }
 
 .the-world-chat-settings-title {
@@ -3971,7 +3986,7 @@ html[data-window-drag="true"] .the-world-root :is(
   justify-content: space-between;
   gap: var(--space-2);
   padding: var(--space-1) var(--space-3) var(--space-2);
-  border-bottom: 1px solid oklch(100% 0 0 / 8%);
+  border-bottom: 1px solid var(--world-read-divider);
 }
 
 .the-world-chat-settings-label {
@@ -4087,17 +4102,17 @@ html[data-window-drag="true"] .the-world-root :is(
   box-shadow: var(--focus-face);
 }
 
-.the-world-chat-check.is-tone-plain .the-world-chat-check-label { color: oklch(96% 0.005 255); }
-.the-world-chat-check.is-tone-teal .the-world-chat-check-label { color: var(--mongle-teal); }
-.the-world-chat-check.is-tone-cerulean .the-world-chat-check-label { color: var(--mongle-cerulean); }
-.the-world-chat-check.is-tone-plum .the-world-chat-check-label { color: var(--mongle-plum); }
-.the-world-chat-check.is-tone-amber .the-world-chat-check-label { color: var(--mongle-amber); }
-.the-world-chat-check.is-tone-moss .the-world-chat-check-label { color: var(--mongle-moss); }
-.the-world-chat-check.is-tone-warn .the-world-chat-check-label { color: var(--warn); }
+.the-world-chat-check.is-tone-plain .the-world-chat-check-label { color: var(--world-hud-ink-strong); }
+.the-world-chat-check.is-tone-teal .the-world-chat-check-label { color: var(--world-ink-teal); }
+.the-world-chat-check.is-tone-cerulean .the-world-chat-check-label { color: var(--world-ink-cerulean); }
+.the-world-chat-check.is-tone-plum .the-world-chat-check-label { color: var(--world-ink-plum); }
+.the-world-chat-check.is-tone-amber .the-world-chat-check-label { color: var(--world-ink-amber); }
+.the-world-chat-check.is-tone-moss .the-world-chat-check-label { color: var(--world-ink-moss); }
+.the-world-chat-check.is-tone-warn .the-world-chat-check-label { color: var(--world-ink-crimson); }
 
 .the-world-chat-settings-divider {
   height: 1px;
-  background: oklch(100% 0 0 / 10%);
+  background: var(--world-read-divider);
 }
 
 .the-world-chat-display-row {
@@ -4161,7 +4176,7 @@ html[data-window-drag="true"] .the-world-root :is(
   justify-content: space-between;
   gap: var(--space-2);
   padding: 10px var(--space-4);
-  border-bottom: 1px solid oklch(100% 0 0 / 14%);
+  border-bottom: 1px solid var(--world-read-divider);
   flex-shrink: 0;
 }
 
@@ -4171,7 +4186,7 @@ html[data-window-drag="true"] .the-world-root :is(
   align-items: center;
   gap: var(--space-1);
   padding: 6px var(--space-4);
-  border-bottom: 1px solid oklch(100% 0 0 / 14%);
+  border-bottom: 1px solid var(--world-read-divider);
   background: oklch(13% 0.02 258 / 64%);
   flex-shrink: 0;
 }
@@ -4465,7 +4480,7 @@ html[data-window-drag="true"] .the-world-root :is(
   justify-content: space-between;
   gap: var(--space-2);
   padding: 10px var(--space-3);
-  border-bottom: 1px solid oklch(100% 0 0 / 14%);
+  border-bottom: 1px solid var(--world-read-divider);
   flex-shrink: 0;
 }
 
@@ -4605,7 +4620,7 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-drawer-switch-btn + .the-world-drawer-switch-btn,
 .the-world-drawer-switch-btn + .the-world-drawer-jump-count-btn,
 .the-world-drawer-jump-count-btn + .the-world-drawer-switch-btn {
-  border-left: 1px solid var(--world-read-border-subtle, oklch(100% 0 0 / 12%));
+  border-left: 1px solid var(--world-read-divider);
 }
 
 .the-world-drawer-jump-count-btn {
@@ -4914,7 +4929,7 @@ html[data-window-drag="true"] .the-world-root :is(
   grid-auto-columns: 1fr;
   gap: 4px;
   padding: 6px var(--space-3);
-  border-bottom: 1px solid oklch(100% 0 0 / 14%);
+  border-bottom: 1px solid var(--world-read-divider);
   background: oklch(13% 0.02 258 / 64%);
   flex-shrink: 0;
 }
@@ -4969,7 +4984,7 @@ html[data-window-drag="true"] .the-world-root :is(
   display: flex;
   align-items: center;
   padding: 6px var(--space-3);
-  border-bottom: 1px solid oklch(100% 0 0 / 12%);
+  border-bottom: 1px solid var(--world-read-divider);
   background: oklch(14% 0.02 258 / 66%);
   flex-shrink: 0;
 }
@@ -5757,7 +5772,7 @@ html[data-window-drag="true"] .the-world-root :is(
   justify-content: space-between;
   gap: var(--space-2);
   padding: 10px var(--space-3) 8px;
-  border-bottom: 1px solid oklch(100% 0 0 / 10%);
+  border-bottom: 1px solid var(--world-read-divider);
   flex-shrink: 0;
 }
 
@@ -6185,7 +6200,7 @@ html[data-window-drag="true"] .the-world-root :is(
   grid-template-columns: 1fr;
   gap: 6px;
   padding: var(--space-2) var(--space-3) 10px;
-  border-top: 1px solid oklch(100% 0 0 / 10%);
+  border-top: 1px solid var(--world-read-divider);
   flex-shrink: 0;
 }
 
@@ -6473,7 +6488,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-qb-ask-inline {
   padding-top: var(--space-1);
-  border-top: 1px solid oklch(100% 0 0 / 14%);
+  border-top: 1px solid var(--world-read-divider);
 }
 
 .the-world-qb-card {
@@ -6687,7 +6702,7 @@ html[data-window-drag="true"] .the-world-root :is(
   align-items: center;
   gap: 6px;
   padding: 7px 10px;
-  border-bottom: 1px solid oklch(100% 0 0 / 10%);
+  border-bottom: 1px solid var(--world-read-divider);
   background: oklch(10% 0.012 255 / 60%);
 }
 
@@ -7525,7 +7540,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-guide-search-row {
   padding: 8px 16px 6px;
-  border-bottom: 1px solid oklch(100% 0 0 / 8%);
+  border-bottom: 1px solid var(--world-read-divider);
   flex-shrink: 0;
 }
 
@@ -7721,7 +7736,7 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-bgm-hint {
   font-family: var(--font-ui);
   font-size: var(--t-2xs);
-  color: oklch(76% 0.01 255);
+  color: var(--world-hud-ink-muted);
   line-height: 1.35;
 }
 
@@ -7910,7 +7925,7 @@ html[data-window-drag="true"] .the-world-root :is(
   justify-content: space-between;
   gap: 8px;
   padding: 4px 8px 6px;
-  border-bottom: 1px solid oklch(100% 0 0 / 10%);
+  border-bottom: 1px solid var(--world-read-divider);
   margin-bottom: 4px;
 }
 
@@ -8980,7 +8995,7 @@ html[data-window-drag="true"] .the-world-root :is(
   justify-content: space-between;
   gap: 8px;
   padding: 10px 12px;
-  border-bottom: 1px solid oklch(100% 0 0 / 14%);
+  border-bottom: 1px solid var(--world-read-divider);
   flex-shrink: 0;
 }
 
@@ -9286,7 +9301,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-sky-hover-hint {
   padding-top: 6px;
-  border-top: 1px solid oklch(100% 0 0 / 12%);
+  border-top: 1px solid var(--world-read-divider);
   font-size: var(--t-2xs);
   color: oklch(82% 0.012 255);
 }
@@ -9320,7 +9335,7 @@ html[data-window-drag="true"] .the-world-root :is(
   justify-content: space-between;
   gap: 8px;
   padding-bottom: 8px;
-  border-bottom: 1px solid oklch(100% 0 0 / 14%);
+  border-bottom: 1px solid var(--world-read-divider);
 }
 
 .the-world-sky-cmd-identity {
@@ -10313,7 +10328,7 @@ html[data-window-drag="true"] .the-world-root :is(
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
   padding: 8px var(--space-4);
-  border-bottom: 1px solid oklch(100% 0 0 / 14%);
+  border-bottom: 1px solid var(--world-read-divider);
   background: oklch(13% 0.02 258 / 64%);
   flex-shrink: 0;
 }
@@ -10485,7 +10500,7 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-fish-card.is-locked .the-world-fish-card-title {
-  color: oklch(82% 0.012 255);
+  color: var(--world-hud-ink-muted);
 }
 
 .the-world-fish-card-desc {
@@ -10493,7 +10508,7 @@ html[data-window-drag="true"] .the-world-root :is(
   font-family: var(--font-ui);
   font-size: var(--t-2xs);
   line-height: 1.45;
-  color: oklch(83% 0.012 255);
+  color: var(--world-hud-ink);
   word-break: keep-all;
 }
 
@@ -10642,7 +10657,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-tools-group + .the-world-tools-group {
   padding-top: 8px;
-  border-top: 1px solid oklch(100% 0 0 / 8%);
+  border-top: 1px solid var(--world-read-divider);
 }
 
 .the-world-tools-group-title {
@@ -11344,7 +11359,7 @@ html[data-window-drag="true"] .the-world-root :is(
   align-items: center;
   justify-content: center;
   border: 0;
-  border-top: 1px solid oklch(100% 0 0 / 10%);
+  border-top: 1px solid var(--world-read-divider);
   background: oklch(14% 0.02 258 / 92%);
   color: oklch(86% 0.012 85);
   font-family: var(--font-ui);
@@ -11657,7 +11672,7 @@ html[data-window-drag="true"] .the-world-root :is(
   gap: 8px;
   flex-wrap: wrap;
   padding: 6px 10px 7px;
-  border-top: 1px solid oklch(100% 0 0 / 10%);
+  border-top: 1px solid var(--world-read-divider);
   background: oklch(13% 0.018 258 / 72%);
   font-family: var(--font-ui);
   font-size: var(--t-2xs);
@@ -11755,7 +11770,7 @@ html[data-window-drag="true"] .the-world-root :is(
 /* 도구 팝오버 하단 2단계 초기화 안전 구역 */
 .the-world-tools-footer {
   padding: 8px 10px 10px;
-  border-top: 1px solid oklch(100% 0 0 / 10%);
+  border-top: 1px solid var(--world-read-divider);
 }
 
 .the-world-tools-reset-trigger {
@@ -12006,7 +12021,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-district-biome-collapsible {
   padding-top: 6px;
-  border-top: 1px solid oklch(100% 0 0 / 10%);
+  border-top: 1px solid var(--world-read-divider);
 }
 
 .the-world-district-biome-toggle {
@@ -12422,7 +12437,7 @@ html[data-window-drag="true"] .the-world-root :is(
   gap: 6px;
   margin-top: 8px;
   padding-top: 8px;
-  border-top: 1px solid oklch(100% 0 0 / 10%);
+  border-top: 1px solid var(--world-read-divider);
 }
 
 /* ── 동화풍 원형 플릿 레이더 미니맵 (우하단 0Hz Direct-DOM) ── */
@@ -12875,7 +12890,7 @@ html[data-window-drag="true"] .the-world-root :is(
   justify-content: space-between;
   gap: var(--space-2);
   padding: 10px 12px 8px;
-  border-bottom: 1px solid oklch(100% 0 0 / 10%);
+  border-bottom: 1px solid var(--world-read-divider);
 }
 
 .the-world-minimap-tactical-title-wrap {
@@ -12955,7 +12970,7 @@ html[data-window-drag="true"] .the-world-root :is(
   justify-content: space-between;
   gap: 5px 6px;
   padding: 6px 10px;
-  border-bottom: 1px solid oklch(100% 0 0 / 8%);
+  border-bottom: 1px solid var(--world-read-divider);
 }
 
 .the-world-minimap-filter-group {
@@ -13118,7 +13133,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-minimap-shared-search-wrap {
   padding: 6px 8px;
-  border-bottom: 1px solid oklch(100% 0 0 / 10%);
+  border-bottom: 1px solid var(--world-read-divider);
 }
 
 .the-world-minimap-shared-search-box {
@@ -13223,7 +13238,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-minimap-shared-option.is-reset {
   color: oklch(78% 0.01 250);
-  border-bottom: 1px solid oklch(100% 0 0 / 8%);
+  border-bottom: 1px solid var(--world-read-divider);
   border-radius: var(--radius-md);
   margin-bottom: 2px;
 }
@@ -13271,7 +13286,7 @@ html[data-window-drag="true"] .the-world-root :is(
   flex-wrap: wrap;
   gap: 8px 10px;
   padding: 4px 12px 5px;
-  border-top: 1px solid oklch(100% 0 0 / 8%);
+  border-top: 1px solid var(--world-read-divider);
   font-family: var(--font-ui);
   font-size: var(--t-2xs);
   color: oklch(78% 0.01 250);
@@ -13347,7 +13362,7 @@ html[data-window-drag="true"] .the-world-root :is(
   gap: 6px;
   min-height: 30px;
   padding: 6px 12px 8px;
-  border-top: 1px solid oklch(100% 0 0 / 10%);
+  border-top: 1px solid var(--world-read-divider);
   font-family: var(--font-ui);
   font-size: var(--t-2xs);
   color: oklch(84% 0.01 250);
@@ -13412,7 +13427,7 @@ html[data-window-drag="true"] .the-world-root :is(
   gap: 10px;
   flex-wrap: wrap;
   padding: 8px var(--space-3);
-  border-bottom: 1px solid oklch(100% 0 0 / 9%);
+  border-bottom: 1px solid var(--world-read-divider);
   background: oklch(17% 0.02 252 / 64%);
 }
 
@@ -14138,7 +14153,7 @@ html[data-window-drag="true"] .the-world-root :is(
   align-items: center;
   gap: 5px;
   padding: 6px 22px 6px var(--space-3);
-  border-bottom: 1px solid oklch(100% 0 0 / 12%);
+  border-bottom: 1px solid var(--world-read-divider);
   background: oklch(13% 0.02 258 / 74%);
   overflow-x: auto;
   scrollbar-width: none;
@@ -14293,7 +14308,7 @@ html[data-window-drag="true"] .the-world-root :is(
   align-items: center;
   gap: 5px;
   padding: 6px 28px 6px var(--space-3);
-  border-bottom: 1px solid oklch(100% 0 0 / 10%);
+  border-bottom: 1px solid var(--world-read-divider);
   background: oklch(11% 0.016 258 / 68%);
   overflow-x: auto;
   scrollbar-width: none;
@@ -14369,7 +14384,7 @@ html[data-window-drag="true"] .the-world-root :is(
   justify-content: space-between;
   gap: var(--space-2);
   padding: 8px 16px;
-  border-bottom: 1px solid oklch(100% 0 0 / 10%);
+  border-bottom: 1px solid var(--world-read-divider);
   background: oklch(13% 0.018 258 / 70%);
   flex-shrink: 0;
 }
@@ -15247,7 +15262,7 @@ html[data-window-drag="true"] .the-world-root :is(
   align-items: center;
   gap: 4px;
   padding: 5px 8px;
-  border-bottom: 1px solid oklch(100% 0 0 / 10%);
+  border-bottom: 1px solid var(--world-read-divider);
   background: oklch(13% 0.02 258 / 65%);
   flex-shrink: 0;
 }
@@ -15389,7 +15404,7 @@ html[data-window-drag="true"] .the-world-root :is(
   gap: 5px;
   padding: 8px 12px 6px;
   flex-shrink: 0;
-  border-bottom: 1px solid oklch(100% 0 0 / 8%);
+  border-bottom: 1px solid var(--world-read-divider);
 }
 
 .the-world-standup-agenda-bar {
@@ -15627,7 +15642,7 @@ html[data-window-drag="true"] .the-world-root :is(
   justify-content: space-between;
   gap: 10px;
   padding: 6px 12px 8px;
-  border-top: 1px solid oklch(100% 0 0 / 10%);
+  border-top: 1px solid var(--world-read-divider);
   background: oklch(14% 0.02 258 / 72%);
   flex-shrink: 0;
 }
@@ -15942,8 +15957,8 @@ html[data-window-drag="true"] .the-world-root :is(
   --world-hud-attention-ink: var(--mongle-amber);
   --world-hud-working-ink: color-mix(in oklch, var(--mongle-teal) 76%, oklch(96% 0.005 255));
   --world-hud-sep: oklch(90% 0.02 250 / 15%);
-  --world-hud-keycap-bg: oklch(100% 0 0 / 10%);
-  --world-hud-keycap-border: oklch(90% 0.02 250 / 22%);
+  --world-hud-keycap-bg: var(--world-glass-keycap);
+  --world-hud-keycap-border: var(--world-glass-keycap-border);
   --world-hud-shadow: 0 6px 24px oklch(6% 0.02 260 / 28%), 0 1px 2px oklch(6% 0.02 260 / 16%);
   --world-hud-recessed-bg: oklch(14% 0.02 258 / 38%);
   --world-hud-recessed-border: oklch(84% 0.026 248 / 13%);
@@ -15963,8 +15978,8 @@ html[data-window-drag="true"] .the-world-root :is(
   --world-hud-attention-ink: color-mix(in oklch, var(--mongle-amber) 32%, oklch(14% 0.024 55));
   --world-hud-working-ink: color-mix(in oklch, var(--mongle-teal) 34%, oklch(14% 0.024 190));
   --world-hud-sep: oklch(28% 0.02 252 / 14%);
-  --world-hud-keycap-bg: oklch(26% 0.02 252 / 8%);
-  --world-hud-keycap-border: oklch(26% 0.02 252 / 16%);
+  --world-hud-keycap-bg: var(--world-glass-keycap);
+  --world-hud-keycap-border: var(--world-glass-keycap-border);
   --world-hud-shadow: 0 4px 18px oklch(24% 0.024 220 / 11%), 0 1px 2px oklch(20% 0.02 220 / 6%);
   --world-hud-recessed-bg: oklch(98.5% 0.008 98 / 48%);
   --world-hud-recessed-border: oklch(34% 0.024 145 / 12%);
@@ -15982,10 +15997,10 @@ html[data-window-drag="true"] .the-world-root :is(
   --world-hud-ink-muted: oklch(82% 0.02 68);
   --world-hud-ink-strong: oklch(99% 0.008 80);
   --world-hud-attention-ink: color-mix(in oklch, var(--mongle-amber) 82%, oklch(96% 0.01 78));
-  --world-hud-working-ink: color-mix(in oklch, var(--mongle-teal) 78%, oklch(96% 0.01 182));
+  --world-hud-working-ink: var(--world-ink-teal);
   --world-hud-sep: color-mix(in oklch, var(--mongle-amber) 16%, oklch(92% 0.022 68 / 16%));
-  --world-hud-keycap-bg: oklch(100% 0.02 70 / 12%);
-  --world-hud-keycap-border: color-mix(in oklch, var(--mongle-amber) 16%, oklch(95% 0.022 68 / 22%));
+  --world-hud-keycap-bg: var(--world-glass-keycap);
+  --world-hud-keycap-border: var(--world-glass-keycap-border);
   --world-hud-shadow: 0 6px 22px oklch(14% 0.024 25 / 26%), 0 1px 2px oklch(14% 0.024 25 / 14%);
   --world-hud-recessed-bg: color-mix(in oklch, var(--mongle-amber) 8%, oklch(22% 0.024 32 / 40%));
   --world-hud-recessed-border: color-mix(in oklch, var(--mongle-amber) 20%, oklch(88% 0.024 62 / 15%));
@@ -16005,8 +16020,8 @@ html[data-window-drag="true"] .the-world-root :is(
   --world-hud-attention-ink: var(--mongle-amber);
   --world-hud-working-ink: color-mix(in oklch, var(--mongle-teal) 76%, oklch(96% 0.005 255));
   --world-hud-sep: oklch(90% 0.02 250 / 14%);
-  --world-hud-keycap-bg: oklch(100% 0 0 / 10%);
-  --world-hud-keycap-border: oklch(90% 0.02 250 / 20%);
+  --world-hud-keycap-bg: var(--world-glass-keycap);
+  --world-hud-keycap-border: var(--world-glass-keycap-border);
   --world-hud-shadow: 0 6px 24px oklch(6% 0.02 260 / 32%), 0 1px 2px oklch(6% 0.02 260 / 18%);
   --world-hud-recessed-bg: oklch(14% 0.02 258 / 38%);
   --world-hud-recessed-border: oklch(84% 0.026 245 / 12%);
@@ -16140,9 +16155,10 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-hud-top .the-world-keycap,
 .the-world-zone-badge .the-world-keycap,
 .the-world-quick-bar .the-world-keycap {
-  background: var(--world-hud-keycap-bg);
-  border-color: var(--world-hud-keycap-border);
-  color: var(--world-hud-ink-muted);
+  background: var(--world-glass-keycap);
+  border-color: var(--world-glass-keycap-border);
+  box-shadow: var(--world-glass-keycap-shadow);
+  color: var(--world-hud-ink);
 }
 
 .the-world-hud-badge {
@@ -16213,9 +16229,10 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-chat-shell:not(.is-active) .the-world-chat-ambient-trigger .the-world-keycap {
-  background: var(--world-hud-keycap-bg);
-  border-color: var(--world-hud-keycap-border);
-  color: var(--world-hud-ink-muted);
+  background: var(--world-glass-keycap);
+  border-color: var(--world-glass-keycap-border);
+  box-shadow: var(--world-glass-keycap-shadow);
+  color: var(--world-hud-ink);
 }
 
 /* 몰입형 활동 하단 배너(비행·불멍·낚시·관전) 글래스 톤 통일 */
@@ -16238,9 +16255,10 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-overview-banner .the-world-keycap,
 .the-world-campfire-banner .the-world-keycap,
 .the-world-cinema-pill .the-world-keycap {
-  background: var(--world-hud-keycap-bg);
-  border-color: var(--world-hud-keycap-border);
-  color: var(--world-hud-ink-muted);
+  background: var(--world-glass-keycap);
+  border-color: var(--world-glass-keycap-border);
+  box-shadow: var(--world-glass-keycap-shadow);
+  color: var(--world-hud-ink);
 }
 
 .the-world-root[data-sky-phase="day"] .the-world-cinema-badge,
@@ -16316,7 +16334,7 @@ html[data-window-drag="true"] .the-world-root :is(
   flex-direction: column;
   gap: 4px;
   padding: 4px 2px 6px;
-  border-bottom: 1px solid oklch(100% 0 0 / 8%);
+  border-bottom: 1px solid var(--world-read-divider);
   margin-bottom: 2px;
 }
 
@@ -16465,7 +16483,7 @@ html[data-window-drag="true"] .the-world-root :is(
   align-items: center;
   gap: 5px;
   padding: 6px 22px 6px var(--space-3);
-  border-bottom: 1px solid oklch(100% 0 0 / 12%);
+  border-bottom: 1px solid var(--world-read-divider);
   background: oklch(13% 0.02 258 / 74%);
   overflow-x: auto;
   scrollbar-width: none;
@@ -16780,8 +16798,21 @@ html[data-window-drag="true"] .the-world-root :is(
   --world-read-card: oklch(20% 0.022 258 / 68%);
   --world-read-card-hover: oklch(26% 0.024 258 / 82%);
   --world-read-field: oklch(11% 0.018 258 / 68%);
-  --world-read-chip: oklch(100% 0 0 / 9%);
-  --world-read-chip-hover: oklch(100% 0 0 / 16%);
+  --world-glass-well: oklch(11% 0.020 258 / 48%);
+  --world-glass-well-shadow: inset 0 1px 2px oklch(4% 0.018 260 / 32%);
+  --world-glass-chip: oklch(98% 0.012 248 / 7%);
+  --world-glass-chip-hover: oklch(98% 0.012 248 / 13%);
+  --world-glass-chip-shadow: inset 0 1px 0 oklch(96% 0.016 248 / 12%);
+  --world-glass-chip-active-bg: color-mix(in oklch, var(--mongle-amber) 18%, oklch(23% 0.024 258 / 84%));
+  --world-glass-chip-active-border: color-mix(in oklch, var(--mongle-amber) 52%, oklch(86% 0.022 248 / 22%));
+  --world-glass-pill-meta: oklch(96% 0.014 248 / 9%);
+  --world-glass-pill-meta-border: oklch(88% 0.018 248 / 14%);
+  --world-glass-keycap: linear-gradient(180deg, oklch(26% 0.024 256 / 76%), oklch(18% 0.022 258 / 80%));
+  --world-glass-keycap-border: oklch(88% 0.022 248 / 22%);
+  --world-glass-keycap-shadow: 0 1px 0 oklch(4% 0.020 260 / 34%), inset 0 1px 0 oklch(96% 0.016 248 / 16%);
+  --world-read-divider: oklch(88% 0.020 248 / 12%);
+  --world-read-chip: var(--world-glass-chip);
+  --world-read-chip-hover: var(--world-glass-chip-hover);
   --world-read-border: oklch(84% 0.026 245 / 20%);
   --world-read-border-subtle: oklch(84% 0.026 245 / 12%);
   --world-read-highlight: oklch(92% 0.025 240 / 15%);
@@ -16832,13 +16863,26 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root[data-sky-phase="day"] {
   color-scheme: light;
   --world-read-glass: oklch(97.8% 0.008 98 / 86%);
-  --world-read-glass-strong: oklch(98.4% 0.007 98 / 92%);
-  --world-read-glass-sub: oklch(95.2% 0.010 98 / 64%);
+  --world-read-glass-strong: oklch(98.6% 0.006 96 / 94%);
+  --world-read-glass-sub: oklch(95.8% 0.010 94 / 66%);
   --world-read-card: oklch(99.2% 0.005 98 / 76%);
   --world-read-card-hover: oklch(100% 0.003 98 / 92%);
-  --world-read-field: oklch(99.6% 0.004 98 / 86%);
-  --world-read-chip: oklch(26% 0.020 252 / 7%);
-  --world-read-chip-hover: oklch(26% 0.020 252 / 14%);
+  --world-read-field: oklch(99.6% 0.004 98 / 88%);
+  --world-glass-well: oklch(94.5% 0.011 92 / 58%);
+  --world-glass-well-shadow: inset 0 1px 2px oklch(42% 0.020 82 / 8%);
+  --world-glass-chip: oklch(99.6% 0.004 94 / 74%);
+  --world-glass-chip-hover: oklch(100% 0.003 94 / 94%);
+  --world-glass-chip-shadow: inset 0 1px 0 oklch(100% 0 0 / 88%);
+  --world-glass-chip-active-bg: color-mix(in oklch, var(--mongle-amber) 14%, oklch(99.8% 0.004 94 / 92%));
+  --world-glass-chip-active-border: color-mix(in oklch, var(--mongle-amber) 48%, oklch(74% 0.022 86 / 38%));
+  --world-glass-pill-meta: oklch(95.5% 0.010 92 / 78%);
+  --world-glass-pill-meta-border: oklch(52% 0.018 86 / 14%);
+  --world-glass-keycap: linear-gradient(180deg, oklch(100% 0.003 94 / 92%), oklch(96.8% 0.008 92 / 84%));
+  --world-glass-keycap-border: oklch(56% 0.018 86 / 20%);
+  --world-glass-keycap-shadow: 0 1px 0 oklch(42% 0.018 86 / 14%), inset 0 1px 0 oklch(100% 0 0 / 95%);
+  --world-read-divider: oklch(42% 0.018 88 / 12%);
+  --world-read-chip: var(--world-glass-chip);
+  --world-read-chip-hover: var(--world-glass-chip-hover);
   --world-read-border: oklch(32% 0.022 145 / 17%);
   --world-read-border-subtle: oklch(32% 0.022 145 / 11%);
   --world-read-highlight: oklch(100% 0 0 / 82%);
@@ -16868,14 +16912,14 @@ html[data-window-drag="true"] .the-world-root :is(
   --world-read-bubble-ask-hover: color-mix(in oklch, var(--mongle-amber) 22%, oklch(99.5% 0.005 96 / 95%));
   --world-read-bubble-ask-border: color-mix(in oklch, var(--mongle-amber) 56%, oklch(32% 0.022 145 / 18%));
   --world-read-text-shadow: none;
-  --world-ink-amber: color-mix(in oklch, var(--mongle-amber) 54%, oklch(16% 0.022 58));
-  --world-ink-teal: color-mix(in oklch, var(--mongle-teal) 54%, oklch(16% 0.022 182));
-  --world-ink-cerulean: color-mix(in oklch, var(--mongle-cerulean) 56%, oklch(16% 0.022 242));
-  --world-ink-indigo: color-mix(in oklch, var(--mongle-indigo) 56%, oklch(16% 0.022 264));
-  --world-ink-crimson: color-mix(in oklch, var(--mongle-crimson) 60%, oklch(16% 0.022 24));
-  --world-ink-moss: color-mix(in oklch, var(--mongle-moss) 54%, oklch(16% 0.022 142));
-  --world-ink-plum: color-mix(in oklch, var(--mongle-plum) 56%, oklch(16% 0.022 305));
-  --world-ink-rose: color-mix(in oklch, var(--mongle-rose) 58%, oklch(16% 0.022 10));
+  --world-ink-amber: color-mix(in oklch, var(--mongle-amber) 44%, oklch(15% 0.022 58));
+  --world-ink-teal: color-mix(in oklch, var(--mongle-teal) 44%, oklch(15% 0.022 182));
+  --world-ink-cerulean: color-mix(in oklch, var(--mongle-cerulean) 46%, oklch(15% 0.022 242));
+  --world-ink-indigo: color-mix(in oklch, var(--mongle-indigo) 46%, oklch(15% 0.022 264));
+  --world-ink-crimson: color-mix(in oklch, var(--mongle-crimson) 48%, oklch(15% 0.022 24));
+  --world-ink-moss: color-mix(in oklch, var(--mongle-moss) 44%, oklch(15% 0.022 142));
+  --world-ink-plum: color-mix(in oklch, var(--mongle-plum) 46%, oklch(15% 0.022 305));
+  --world-ink-rose: color-mix(in oklch, var(--mongle-rose) 48%, oklch(15% 0.022 10));
   --world-minimap-bg: radial-gradient(circle at 50% 42%, oklch(98.2% 0.012 130 / 72%), oklch(95.8% 0.010 106 / 78%));
   --world-minimap-ring: oklch(34% 0.022 145 / 16%);
   --world-minimap-tick: oklch(32% 0.020 252 / 34%);
@@ -16907,6 +16951,8 @@ html[data-window-drag="true"] .the-world-root :is(
   --canvas-abyss: oklch(96% 0.008 98);
   --surface-panel: oklch(98.5% 0.006 98 / 82%);
   --surface-panel-raised: oklch(99.4% 0.004 98 / 92%);
+  --surface-pillar: oklch(96.5% 0.009 94 / 86%);
+  --surface-sunken: oklch(94.8% 0.010 92 / 78%);
   --surface-capsule: oklch(99.4% 0.004 98 / 88%);
   --surface-capsule-rim: oklch(32% 0.022 145 / 18%);
   --surface-round-control: oklch(99% 0.005 98 / 86%);
@@ -16929,8 +16975,8 @@ html[data-window-drag="true"] .the-world-root :is(
   --surface-rim-strong: oklch(32% 0.022 145 / 26%);
   --hairline: oklch(32% 0.022 145 / 14%);
   --hairline-strong: oklch(32% 0.022 145 / 24%);
-  --control-wash: oklch(26% 0.020 252 / 9%);
-  --control-wash-hover: oklch(26% 0.020 252 / 15%);
+  --control-wash: oklch(94.5% 0.011 92 / 72%);
+  --control-wash-hover: oklch(92.6% 0.013 90 / 82%);
   --control-rest: oklch(99% 0.005 98 / 80%);
   --control-rest-hover: oklch(100% 0.003 98 / 94%);
   --control-field: oklch(99.6% 0.003 98 / 88%);
@@ -16985,8 +17031,21 @@ html[data-window-drag="true"] .the-world-root :is(
   --world-read-card: color-mix(in oklch, var(--mongle-amber) 10%, oklch(27% 0.024 34 / 66%));
   --world-read-card-hover: color-mix(in oklch, var(--mongle-amber) 15%, oklch(32% 0.026 36 / 78%));
   --world-read-field: color-mix(in oklch, var(--mongle-amber) 8%, oklch(18% 0.022 32 / 74%));
-  --world-read-chip: oklch(100% 0.018 70 / 10%);
-  --world-read-chip-hover: oklch(100% 0.018 70 / 18%);
+  --world-glass-well: color-mix(in oklch, var(--mongle-amber) 7%, oklch(16% 0.022 32 / 46%));
+  --world-glass-well-shadow: inset 0 1px 2px oklch(10% 0.022 26 / 28%);
+  --world-glass-chip: oklch(98% 0.022 68 / 8%);
+  --world-glass-chip-hover: oklch(98% 0.022 68 / 15%);
+  --world-glass-chip-shadow: inset 0 1px 0 oklch(98% 0.024 72 / 14%);
+  --world-glass-chip-active-bg: color-mix(in oklch, var(--mongle-amber) 22%, oklch(28% 0.026 36 / 82%));
+  --world-glass-chip-active-border: color-mix(in oklch, var(--mongle-amber) 56%, oklch(92% 0.024 68 / 24%));
+  --world-glass-pill-meta: oklch(98% 0.022 68 / 10%);
+  --world-glass-pill-meta-border: oklch(92% 0.024 66 / 14%);
+  --world-glass-keycap: linear-gradient(180deg, oklch(36% 0.028 40 / 74%), oklch(26% 0.024 34 / 78%));
+  --world-glass-keycap-border: oklch(92% 0.026 68 / 24%);
+  --world-glass-keycap-shadow: 0 1px 0 oklch(10% 0.022 26 / 34%), inset 0 1px 0 oklch(98% 0.024 72 / 18%);
+  --world-read-divider: color-mix(in oklch, var(--mongle-amber) 18%, oklch(92% 0.024 68 / 14%));
+  --world-read-chip: var(--world-glass-chip);
+  --world-read-chip-hover: var(--world-glass-chip-hover);
   --world-read-border: color-mix(in oklch, var(--mongle-amber) 24%, oklch(88% 0.024 62 / 24%));
   --world-read-border-subtle: color-mix(in oklch, var(--mongle-amber) 16%, oklch(88% 0.024 62 / 14%));
   --world-read-highlight: color-mix(in oklch, var(--mongle-amber) 18%, oklch(95% 0.022 68 / 22%));
@@ -17015,6 +17074,22 @@ html[data-window-drag="true"] .the-world-root :is(
   --world-read-bubble-ask-bg: color-mix(in oklch, var(--mongle-amber) 22%, oklch(23% 0.024 32 / 84%));
   --world-read-bubble-ask-hover: color-mix(in oklch, var(--mongle-amber) 30%, oklch(27% 0.024 34 / 90%));
   --world-read-bubble-ask-border: color-mix(in oklch, var(--mongle-amber) 62%, transparent);
+  /* 노을 전용 황혼 조율 잉크 8종: 쿨톤 계열을 살구·피치 아이보리와 혼색해 호박 글래스와 색온도 통일 */
+  --world-ink-amber: color-mix(in oklch, var(--mongle-amber) 82%, oklch(96% 0.020 76));
+  --world-ink-teal: color-mix(in oklch, var(--mongle-teal) 76%, oklch(92% 0.026 72));
+  --world-ink-cerulean: color-mix(in oklch, var(--mongle-cerulean) 76%, oklch(92% 0.026 72));
+  --world-ink-indigo: color-mix(in oklch, var(--mongle-indigo) 78%, oklch(92% 0.026 72));
+  --world-ink-crimson: color-mix(in oklch, var(--mongle-crimson) 82%, oklch(95% 0.020 52));
+  --world-ink-moss: color-mix(in oklch, var(--mongle-moss) 78%, oklch(92% 0.026 76));
+  --world-ink-plum: color-mix(in oklch, var(--mongle-plum) 80%, oklch(93% 0.024 64));
+  --world-ink-rose: color-mix(in oklch, var(--mongle-rose) 82%, oklch(95% 0.020 56));
+  --aurora-ink: var(--world-ink-teal);
+  --warn-ink: var(--world-ink-amber);
+  --coral-ink: var(--world-ink-crimson);
+  --positive-ink: var(--world-ink-moss);
+  --apex-ink: var(--world-ink-plum);
+  --crest-ink: var(--world-ink-amber);
+  --role-commodore-ink: var(--world-ink-amber);
   --world-minimap-bg: radial-gradient(
     circle at 50% 42%,
     color-mix(in oklch, var(--mongle-amber) 14%, oklch(27% 0.024 36 / 62%)),
@@ -17031,6 +17106,8 @@ html[data-window-drag="true"] .the-world-root :is(
   --text-tertiary: oklch(76% 0.018 64);
   --surface-panel: color-mix(in oklch, var(--mongle-amber) 10%, oklch(23% 0.024 32 / 82%));
   --surface-panel-raised: color-mix(in oklch, var(--mongle-amber) 12%, oklch(27% 0.024 34 / 86%));
+  --surface-pillar: color-mix(in oklch, var(--mongle-amber) 9%, oklch(20% 0.024 32 / 84%));
+  --surface-sunken: color-mix(in oklch, var(--mongle-amber) 7%, oklch(16% 0.022 30 / 82%));
   --surface-capsule: color-mix(in oklch, var(--mongle-amber) 10%, oklch(22% 0.024 32 / 86%));
   --surface-glass: color-mix(in oklch, var(--mongle-amber) 11%, oklch(22% 0.024 32 / 80%));
   --surface-glass-strong: color-mix(in oklch, var(--mongle-amber) 12%, oklch(21% 0.024 32 / 88%));
@@ -17074,6 +17151,8 @@ html[data-window-drag="true"] .the-world-root :is(
   color-scheme: dark;
   --surface-panel: oklch(18% 0.022 258 / 76%);
   --surface-panel-raised: oklch(22% 0.022 258 / 80%);
+  --surface-pillar: oklch(15% 0.022 258 / 80%);
+  --surface-sunken: oklch(12% 0.020 258 / 82%);
   --surface-capsule: oklch(18% 0.022 258 / 82%);
   --surface-glass: oklch(15% 0.022 258 / 76%);
   --surface-glass-strong: oklch(14% 0.022 258 / 84%);
@@ -17140,72 +17219,137 @@ html[data-window-drag="true"] .the-world-root :is(
   --conversation-surface: oklch(98.5% 0.007 98);
   --surface-panel: oklch(98.5% 0.007 98 / 94%);
   --surface-panel-raised: oklch(99.4% 0.004 98 / 96%);
+  --surface-pillar: oklch(95.6% 0.010 92 / 88%);
+  --surface-sunken: oklch(94.4% 0.011 92 / 80%);
   --surface-glass: oklch(98% 0.008 98 / 92%);
+  --surface-glass-strong: oklch(98.6% 0.006 96 / 96%);
   --popover-face: oklch(98.5% 0.007 98 / 96%);
   --popover-rim: oklch(32% 0.022 145 / 18%);
   --popover-ring: inset 0 0 0 0.5px oklch(32% 0.022 145 / 18%);
   --popover-shadow: 0 14px 36px -8px oklch(24% 0.024 220 / 18%);
   --popover-surface-shadow: inset 0 0 0 0.5px oklch(32% 0.022 145 / 20%), inset 0 1px 0 oklch(100% 0 0 / 82%), 0 14px 36px -8px oklch(24% 0.024 220 / 20%);
-  --popover-divider: oklch(32% 0.022 145 / 14%);
+  --popover-divider: oklch(42% 0.018 88 / 14%);
   --popover-icon-ink: oklch(34% 0.020 252);
   --dialog-face: oklch(98.5% 0.007 98 / 96%);
-  --dialog-cancel-face: oklch(94% 0.008 98);
-  --surface-rim: oklch(32% 0.022 145 / 16%);
-  --surface-rim-strong: oklch(32% 0.022 145 / 26%);
-  --hairline: oklch(32% 0.022 145 / 14%);
-  --hairline-strong: oklch(32% 0.022 145 / 24%);
-  --control-rest: oklch(99% 0.005 98 / 86%);
-  --control-rest-hover: oklch(100% 0.003 98 / 96%);
-  --control-field: oklch(99.6% 0.003 98 / 92%);
-  --control-wash: oklch(26% 0.020 252 / 9%);
-  --control-wash-hover: oklch(26% 0.020 252 / 15%);
-  --focus-wash: oklch(26% 0.020 252 / 11%);
-  --focus-face: inset 0 0 0 100vmax oklch(26% 0.020 252 / 11%);
-  --field-focus-edge: 0 0 0 1px oklch(32% 0.022 145 / 30%);
-  --wash-hover: oklch(26% 0.020 252 / 8%);
-  --wash-selected: color-mix(in oklch, var(--mongle-amber) 16%, oklch(99% 0.005 98 / 90%));
+  --dialog-scrim: oklch(24% 0.020 220 / 26%);
+  --dialog-cancel-face: oklch(94.5% 0.010 92);
+  --dialog-shadow: 0 22px 54px -12px oklch(22% 0.024 220 / 22%), 0 6px 18px -6px oklch(22% 0.020 220 / 12%);
+  --dialog-surface-shadow: inset 0 1px 0 oklch(100% 0 0 / 84%), var(--dialog-shadow);
+  --surface-rim: oklch(42% 0.018 88 / 16%);
+  --surface-rim-strong: oklch(42% 0.018 88 / 26%);
+  --surface-rule-soft: oklch(42% 0.018 88 / 12%);
+  --hairline: oklch(42% 0.018 88 / 14%);
+  --hairline-strong: oklch(42% 0.018 88 / 24%);
+  --control-rest: oklch(99.2% 0.005 94 / 88%);
+  --control-rest-hover: oklch(100% 0.003 94 / 96%);
+  --control-field: oklch(99.6% 0.003 96 / 92%);
+  --control-wash: oklch(94.5% 0.011 92 / 72%);
+  --control-wash-hover: oklch(92.4% 0.013 90 / 84%);
+  --control-hover-fill: oklch(92.4% 0.013 90 / 56%);
+  --control-hover-rim: oklch(48% 0.018 86 / 28%);
+  --control-open-rim: oklch(48% 0.018 86 / 36%);
+  --focus-wash: oklch(92.4% 0.013 90 / 62%);
+  --focus-face: inset 0 0 0 100vmax oklch(92.4% 0.013 90 / 52%);
+  --field-focus-edge: 0 0 0 1px oklch(48% 0.018 86 / 32%);
+  --wash-hover: oklch(93.2% 0.012 92 / 64%);
+  --wash-selected: color-mix(in oklch, var(--mongle-amber) 16%, oklch(99.4% 0.004 94 / 92%));
 }
 
 :root[data-the-world-open="true"][data-the-world-sky-phase="day"] :is(
   .conversation-profile-popover,
   .avatar-editor-popover
 ) {
-  --popover-face: oklch(98.5% 0.008 98 / 92%);
+  --popover-face: oklch(98.5% 0.008 98 / 94%);
 }
 
 :root[data-the-world-open="true"][data-the-world-sky-phase="sunset"] :is(
+  .approval-surface,
+  .approval-toasts,
+  .commodore-create-scrim,
+  .commodore-create-machine-popup,
+  .commodore-delete-scrim,
+  .commodore-palette-scrim,
   .commodore-settings-popover,
   .commodore-routines-menu-host,
+  .commodore-routines-scrim,
   .fc-coord-menu,
   .fc-coord-submenu,
   .fc-model-picker__popup,
   .fc-select__popup,
+  .fc-confirm-scrim,
+  .quota-popover,
+  .quota-signin-scrim,
   .agent-chat-coord-pop,
+  .directory-browser-overlay,
+  .objectives-zoom-backdrop,
   .objectives-cal,
   .objectives-graph-popup,
   .theater-menu,
   .group-context-menu-overlay,
   .toolbar-tip,
+  .keyboard-shortcuts-scrim,
   .conversation-profile-popover,
   .avatar-editor-popover
 ) {
   color-scheme: dark;
+  --ink-abyss: oklch(16% 0.022 30);
+  --ink-deep: oklch(20% 0.024 32);
+  --ink-mid: oklch(26% 0.024 34);
+  --ink-veil: oklch(32% 0.024 36);
+  --ink-rim: oklch(44% 0.022 44);
+  --ink-fog: oklch(72% 0.018 64);
+  --ink-muted: oklch(78% 0.018 66);
+  --ink-spectral: oklch(88% 0.016 70);
+  --ink-pearl: oklch(98% 0.010 78);
   --text-primary: oklch(96% 0.014 74);
   --text-secondary: oklch(84% 0.018 68);
   --text-tertiary: oklch(76% 0.018 64);
+  --text-on-brass: oklch(18% 0.024 32);
+  --brass: oklch(95% 0.016 76);
+  --brass-bright: oklch(99% 0.010 80);
+  --brass-ink: oklch(95% 0.016 76);
+  --brass-quiet-ink: oklch(80% 0.018 66);
+  --canvas-abyss: oklch(18% 0.024 32);
   --conversation-surface: oklch(21% 0.024 32);
   --surface-panel: color-mix(in oklch, var(--mongle-amber) 11%, oklch(21% 0.024 32 / 94%));
   --surface-panel-raised: color-mix(in oklch, var(--mongle-amber) 14%, oklch(25% 0.024 34 / 95%));
+  --surface-pillar: color-mix(in oklch, var(--mongle-amber) 9%, oklch(19% 0.024 32 / 86%));
+  --surface-sunken: color-mix(in oklch, var(--mongle-amber) 7%, oklch(16% 0.022 30 / 82%));
+  --surface-glass: color-mix(in oklch, var(--mongle-amber) 11%, oklch(22% 0.024 32 / 88%));
+  --surface-glass-strong: color-mix(in oklch, var(--mongle-amber) 12%, oklch(21% 0.024 32 / 94%));
   --popover-face: color-mix(in oklch, var(--mongle-amber) 11%, oklch(21% 0.024 32 / 95%));
   --popover-rim: color-mix(in oklch, var(--mongle-amber) 24%, oklch(88% 0.024 62 / 24%));
   --popover-ring: inset 0 0 0 0.5px color-mix(in oklch, var(--mongle-amber) 24%, oklch(88% 0.024 62 / 24%));
   --popover-shadow: 0 16px 38px -10px oklch(12% 0.024 25 / 54%);
   --popover-surface-shadow: inset 0 0 0 0.5px color-mix(in oklch, var(--mongle-amber) 24%, oklch(88% 0.024 62 / 24%)), inset 0 1px 0 color-mix(in oklch, var(--mongle-amber) 18%, oklch(95% 0.022 68 / 22%)), 0 16px 38px -10px oklch(12% 0.024 25 / 54%);
-  --popover-divider: color-mix(in oklch, var(--mongle-amber) 16%, oklch(88% 0.024 62 / 16%));
+  --popover-divider: color-mix(in oklch, var(--mongle-amber) 18%, oklch(92% 0.024 68 / 15%));
+  --popover-icon-ink: oklch(86% 0.018 70);
+  --dialog-face: color-mix(in oklch, var(--mongle-amber) 11%, oklch(21% 0.024 32 / 95%));
+  --dialog-scrim: oklch(10% 0.022 26 / 54%);
+  --dialog-cancel-face: color-mix(in oklch, var(--mongle-amber) 10%, oklch(27% 0.024 34));
+  --dialog-shadow: 0 26px 60px -12px oklch(10% 0.022 25 / 60%), 0 8px 22px -6px oklch(10% 0.020 25 / 42%);
+  --dialog-surface-shadow: inset 0 0 0 0.5px color-mix(in oklch, var(--mongle-amber) 24%, oklch(88% 0.024 62 / 24%)), var(--dialog-shadow);
   --surface-rim: color-mix(in oklch, var(--mongle-amber) 22%, oklch(88% 0.024 62 / 20%));
+  --surface-rim-strong: color-mix(in oklch, var(--mongle-amber) 28%, oklch(88% 0.024 62 / 28%));
+  --surface-rule-soft: color-mix(in oklch, var(--mongle-amber) 16%, oklch(92% 0.024 68 / 14%));
   --hairline: color-mix(in oklch, var(--mongle-amber) 16%, oklch(88% 0.024 62 / 16%));
-  --wash-hover: oklch(100% 0.018 70 / 10%);
-  --focus-face: inset 0 0 0 100vmax oklch(100% 0.018 70 / 12%);
+  --hairline-strong: color-mix(in oklch, var(--mongle-amber) 24%, oklch(88% 0.024 62 / 24%));
+  --control-rest: color-mix(in oklch, var(--mongle-amber) 10%, oklch(26% 0.024 34 / 78%));
+  --control-rest-hover: color-mix(in oklch, var(--mongle-amber) 16%, oklch(32% 0.026 36 / 88%));
+  --control-field: color-mix(in oklch, var(--mongle-amber) 8%, oklch(18% 0.022 32 / 84%));
+  --control-wash: color-mix(in oklch, var(--mongle-amber) 9%, oklch(17% 0.022 31 / 62%));
+  --control-wash-hover: color-mix(in oklch, var(--mongle-amber) 16%, oklch(26% 0.024 34 / 78%));
+  --control-hover-fill: oklch(98% 0.022 68 / 10%);
+  --control-hover-rim: color-mix(in oklch, var(--mongle-amber) 34%, oklch(92% 0.024 68 / 26%));
+  --control-open-rim: color-mix(in oklch, var(--mongle-amber) 48%, oklch(92% 0.024 68 / 32%));
+  --wash-hover: oklch(98% 0.022 68 / 10%);
+  --wash-selected: color-mix(in oklch, var(--mongle-amber) 22%, oklch(28% 0.026 36 / 84%));
+  --focus-wash: oklch(98% 0.022 68 / 12%);
+  --focus-face: inset 0 0 0 100vmax oklch(98% 0.022 68 / 12%);
+  --field-focus-edge: 0 0 0 1px color-mix(in oklch, var(--mongle-amber) 44%, oklch(92% 0.024 68 / 28%));
+  --commodore-settings-line: color-mix(in oklch, var(--mongle-amber) 18%, oklch(92% 0.024 68 / 15%));
+  --scrollbar-thumb: oklch(84% 0.020 68 / 28%);
+  --scrollbar-thumb-hover: oklch(90% 0.022 72 / 44%);
 }
 
 :root[data-the-world-open="true"][data-the-world-sky-phase="sunset"] :is(
@@ -17229,9 +17373,10 @@ html[data-window-drag="true"] .the-world-root :is(
   .the-world-drawer,
   .the-world-onboarding-hint
 ) .the-world-keycap {
-  background: var(--world-hud-keycap-bg);
-  border-color: var(--world-hud-keycap-border);
-  color: var(--world-hud-ink-muted);
+  background: var(--world-glass-keycap);
+  border-color: var(--world-glass-keycap-border);
+  box-shadow: var(--world-glass-keycap-shadow);
+  color: var(--world-hud-ink);
 }
 
 .the-world-root :is(
@@ -18259,8 +18404,12 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-hud-ink-strong);
 }
 
+.the-world-root[data-sky-phase="day"] .the-world-chat-settings {
+  background: oklch(98.8% 0.006 96 / 96%);
+}
+
 .the-world-root .the-world-chat-mention-scope-bar {
-  border-bottom-color: var(--world-read-border-subtle);
+  border-bottom-color: var(--world-read-divider);
 }
 
 .the-world-root .the-world-chat-mention-scope-btn {
@@ -18283,8 +18432,9 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-root .the-world-chat-mention-scope-hint .the-world-keycap {
-  background: var(--world-hud-keycap-bg);
-  border-color: var(--world-hud-keycap-border);
+  background: var(--world-glass-keycap);
+  border-color: var(--world-glass-keycap-border);
+  box-shadow: var(--world-glass-keycap-shadow);
   color: var(--world-hud-ink);
 }
 
@@ -18341,7 +18491,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-root .the-world-chat-mention-divider,
 .the-world-root .the-world-chat-settings-divider {
-  background: var(--world-read-border-subtle);
+  background: var(--world-read-divider);
 }
 
 .the-world-root .the-world-chat-mention-context,
@@ -18373,7 +18523,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-root .the-world-chat-settings-head,
 .the-world-root .the-world-chat-settings-tabrow {
-  border-bottom-color: var(--world-read-border-subtle);
+  border-bottom-color: var(--world-read-divider);
 }
 
 .the-world-root .the-world-chat-settings-kicker {
@@ -18404,16 +18554,34 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-hud-ink-strong);
 }
 
+.the-world-root .the-world-chat-check.is-tone-teal .the-world-chat-check-label { color: var(--world-ink-teal); }
+.the-world-root .the-world-chat-check.is-tone-cerulean .the-world-chat-check-label { color: var(--world-ink-cerulean); }
+.the-world-root .the-world-chat-check.is-tone-plum .the-world-chat-check-label { color: var(--world-ink-plum); }
+.the-world-root .the-world-chat-check.is-tone-amber .the-world-chat-check-label { color: var(--world-ink-amber); }
+.the-world-root .the-world-chat-check.is-tone-moss .the-world-chat-check-label { color: var(--world-ink-moss); }
+.the-world-root .the-world-chat-check.is-tone-warn .the-world-chat-check-label { color: var(--world-ink-crimson); }
+
 .the-world-root .the-world-chat-check.is-group {
   color: var(--world-hud-ink-muted);
 }
 
 .the-world-root .the-world-chat-check-box {
-  border-color: var(--world-read-border);
+  border: 1.5px solid oklch(86% 0.020 248 / 40%);
+  background: oklch(24% 0.022 258 / 76%);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-chat-check-box {
+  border-color: oklch(46% 0.018 88 / 38%);
   background: var(--world-read-field);
 }
 
+.the-world-root[data-sky-phase="sunset"] .the-world-chat-check-box {
+  border-color: oklch(92% 0.024 68 / 40%);
+  background: color-mix(in oklch, var(--mongle-amber) 10%, oklch(26% 0.024 34 / 76%));
+}
+
 .the-world-root .the-world-chat-check input:checked + .the-world-chat-check-box {
+  border-color: color-mix(in oklch, var(--mongle-cerulean) 66%, var(--world-read-border));
   background: color-mix(in oklch, var(--mongle-cerulean) 24%, var(--world-read-card));
 }
 
@@ -18432,7 +18600,7 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-root .the-world-debug-head {
-  border-bottom-color: var(--world-read-border-subtle);
+  border-bottom-color: var(--world-read-divider);
 }
 
 .the-world-root .the-world-debug-title {
@@ -18451,11 +18619,11 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root .the-world-tools-group + .the-world-tools-group,
 .the-world-root .the-world-tools-footer,
 .the-world-root .the-world-fast-travel-footer {
-  border-top-color: var(--world-read-border-subtle);
+  border-top-color: var(--world-read-divider);
 }
 
 .the-world-root .the-world-fast-travel-landmarks {
-  border-bottom-color: var(--world-read-border-subtle);
+  border-bottom-color: var(--world-read-divider);
 }
 
 .the-world-root .the-world-debug-pill,
@@ -19555,8 +19723,9 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-root .the-world-interact-prompt .the-world-keycap {
-  background: var(--world-hud-keycap-bg);
-  border-color: color-mix(in oklch, var(--mongle-amber) 52%, var(--world-hud-keycap-border));
+  background: var(--world-glass-keycap);
+  border-color: color-mix(in oklch, var(--mongle-amber) 52%, var(--world-glass-keycap-border));
+  box-shadow: var(--world-glass-keycap-shadow);
   color: var(--world-ink-amber);
 }
 
@@ -20392,8 +20561,9 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-root .the-world-panel .the-world-keycap {
-  background: var(--world-hud-keycap-bg);
-  border-color: var(--world-hud-keycap-border);
+  background: var(--world-glass-keycap);
+  border-color: var(--world-glass-keycap-border);
+  box-shadow: var(--world-glass-keycap-shadow);
   color: var(--world-hud-ink);
 }
 
@@ -20482,9 +20652,27 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root .the-world-qb-tab-count,
 .the-world-root .the-world-qb-section-count,
 .the-world-root .the-world-qb-progress-pill {
-  background: var(--world-read-chip);
-  border-color: var(--world-read-border-subtle);
+  background: var(--world-glass-pill-meta);
+  border-color: var(--world-glass-pill-meta-border);
   color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-panel-tab .the-world-qb-tab-count {
+  background: color-mix(in oklch, var(--world-glass-pill-meta) 72%, transparent);
+  border-color: transparent;
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-panel-tab.is-active .the-world-qb-tab-count {
+  background: color-mix(in oklch, var(--mongle-amber) 18%, transparent);
+  border-color: color-mix(in oklch, var(--mongle-amber) 34%, transparent);
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-qb-tab-count.is-urgent {
+  background: color-mix(in oklch, var(--mongle-amber) 18%, var(--world-read-card));
+  border-color: color-mix(in oklch, var(--mongle-amber) 44%, var(--world-read-border-subtle));
+  color: var(--world-ink-amber);
 }
 
 .the-world-root .the-world-qb-section-title,
@@ -20804,16 +20992,17 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-root .the-world-guide-kbd {
-  background: var(--world-hud-keycap-bg);
-  border-color: var(--world-hud-keycap-border);
-  box-shadow: none;
+  background: var(--world-glass-keycap);
+  border-color: var(--world-glass-keycap-border);
+  box-shadow: var(--world-glass-keycap-shadow);
   color: var(--world-hud-ink-strong);
 }
 
 .the-world-root .the-world-guide-menu-tag {
-  background: color-mix(in oklch, var(--mongle-cerulean) 15%, var(--world-read-card));
-  border-color: color-mix(in oklch, var(--mongle-cerulean) 42%, var(--world-read-border));
-  color: var(--world-ink-cerulean);
+  background: color-mix(in oklch, var(--mongle-teal) 14%, var(--world-read-card));
+  border-color: color-mix(in oklch, var(--mongle-teal) 46%, var(--world-read-border));
+  color: var(--world-ink-teal);
+  font-weight: var(--weight-bold);
 }
 
 /* (f) 항해 수첩 (스탬프북) */
@@ -21205,8 +21394,24 @@ html[data-window-drag="true"] .the-world-root :is(
   border-color: color-mix(in oklch, var(--mongle-amber) 48%, transparent);
 }
 
+.the-world-root .the-world-fish-rarity.is-common {
+  color: var(--world-ink-cerulean);
+}
+
+.the-world-root .the-world-fish-rarity.is-rare {
+  color: var(--world-ink-teal);
+}
+
 .the-world-root .the-world-fish-card-title {
   color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-fish-card.is-locked .the-world-fish-card-title {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-fish-card-desc {
+  color: var(--world-hud-ink);
 }
 
 .the-world-root .the-world-theme-preset-btn:hover:not(:disabled),
@@ -21230,11 +21435,11 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root .the-world-qb-ask-inline,
 .the-world-root .the-world-district-biome-collapsible,
 .the-world-root .the-world-village-custom-group {
-  border-top-color: var(--world-read-border-subtle);
+  border-top-color: var(--world-read-divider);
 }
 
 .the-world-root .the-world-guide-search-row {
-  border-bottom-color: var(--world-read-border-subtle);
+  border-bottom-color: var(--world-read-divider);
 }
 
 /* ── 2-13. 낮 HUD 상태칩 대비 보강 ── */
@@ -22480,7 +22685,8 @@ html[data-window-drag="true"] .the-world-root :is(
   padding: 2px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--world-read-border-subtle);
-  background: var(--world-read-chip);
+  background: var(--world-glass-well);
+  box-shadow: var(--world-glass-well-shadow);
 }
 
 .the-world-root .the-world-memory-mode-btn {
@@ -23654,8 +23860,9 @@ html[data-window-drag="true"] .the-world-root :is(
   margin-bottom: 14px;
   padding: 12px;
   border-radius: var(--radius-md);
-  border: 1px solid color-mix(in oklch, var(--mongle-indigo) 32%, var(--world-read-border));
-  background: color-mix(in oklch, var(--mongle-indigo) 6%, var(--world-read-chip));
+  border: 1px solid color-mix(in oklch, var(--mongle-indigo) 26%, var(--world-read-border-subtle));
+  background: color-mix(in oklch, var(--mongle-indigo) 4%, var(--world-read-glass-sub));
+  box-shadow: inset 0 1px 0 var(--world-read-highlight);
 }
 
 .the-world-root .the-world-campaign-board-head {
@@ -23698,8 +23905,9 @@ html[data-window-drag="true"] .the-world-root :is(
   gap: 8px;
   padding: 11px 12px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--world-read-border);
-  background: color-mix(in oklch, var(--world-read-surface, var(--world-read-chip)) 88%, transparent);
+  border: 1px solid var(--world-read-border-subtle);
+  background: var(--world-read-card);
+  box-shadow: inset 0 1px 0 var(--world-read-highlight);
 }
 
 .the-world-root .the-world-campaign-card.has-bottleneck {
@@ -23754,8 +23962,8 @@ html[data-window-drag="true"] .the-world-root :is(
   align-items: center;
   padding: 1px 7px;
   border-radius: var(--radius-pill);
-  border: 1px solid var(--world-read-border);
-  background: var(--world-read-chip);
+  border: 1px solid var(--world-glass-pill-meta-border);
+  background: var(--world-glass-pill-meta);
   font-size: var(--t-2xs);
   color: var(--world-hud-ink-muted);
   white-space: nowrap;
@@ -23801,7 +24009,7 @@ html[data-window-drag="true"] .the-world-root :is(
   padding: 6px 9px;
   border-radius: var(--radius-xs);
   border: 1px solid color-mix(in oklch, var(--mongle-cerulean) 36%, var(--world-read-border));
-  background: color-mix(in oklch, var(--mongle-cerulean) 10%, var(--world-read-chip));
+  background: color-mix(in oklch, var(--mongle-cerulean) 10%, var(--world-read-card));
   font-size: var(--t-2xs);
   color: var(--world-hud-ink-strong);
 }
@@ -23820,13 +24028,14 @@ html[data-window-drag="true"] .the-world-root :is(
   gap: 8px;
   padding: 6px 8px;
   border-radius: var(--radius-xs);
-  border: 1px solid color-mix(in oklch, var(--world-read-border) 70%, transparent);
-  background: color-mix(in oklch, var(--world-read-chip) 65%, transparent);
+  border: 1px solid var(--world-read-border-subtle);
+  background: color-mix(in oklch, var(--world-read-card) 64%, transparent);
+  box-shadow: inset 0 1px 0 var(--world-read-highlight);
 }
 
 .the-world-root .the-world-campaign-slot-item.is-bottleneck {
   border-color: color-mix(in oklch, var(--mongle-amber) 56%, var(--world-read-border));
-  background: color-mix(in oklch, var(--mongle-amber) 10%, var(--world-read-chip));
+  background: color-mix(in oklch, var(--mongle-amber) 12%, var(--world-read-card));
 }
 
 .the-world-root .the-world-campaign-slot-info {
@@ -23917,8 +24126,9 @@ html[data-window-drag="true"] .the-world-root :is(
   gap: 8px;
   padding: 7px 10px;
   border-radius: var(--radius-xs);
-  border: 1px solid var(--world-read-border);
-  background: color-mix(in oklch, var(--world-read-chip) 70%, transparent);
+  border: 1px solid var(--world-read-border-subtle);
+  background: var(--world-read-card);
+  box-shadow: inset 0 1px 0 var(--world-read-highlight);
 }
 
 .the-world-root .the-world-campaign-mini-info {
@@ -23954,8 +24164,9 @@ html[data-window-drag="true"] .the-world-root :is(
   gap: 8px;
   padding: 8px 10px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--world-read-border);
-  background: var(--world-read-chip);
+  border: 1px solid var(--world-read-border-subtle);
+  background: var(--world-glass-well);
+  box-shadow: var(--world-glass-well-shadow);
 }
 
 .the-world-root .the-world-campaign-pb-strip-label {
@@ -24001,11 +24212,20 @@ html[data-window-drag="true"] .the-world-root :is(
   padding: 6px 9px;
   border-radius: var(--radius-xs);
   border: 1px solid var(--world-read-border);
-  background: color-mix(in oklch, var(--world-read-chip) 84%, transparent);
+  background: var(--world-read-field);
+  box-shadow: inset 0 1px 0 var(--world-read-highlight);
   color: var(--world-hud-ink-strong);
   font-family: inherit;
   font-size: var(--t-xs);
   min-width: 0;
+  transition: border-color var(--duration-fast) var(--ease-soft), box-shadow var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-root .the-world-campaign-input:focus-visible,
+.the-world-root .the-world-campaign-textarea:focus-visible {
+  outline: none;
+  border-color: var(--control-open-rim);
+  box-shadow: var(--field-focus-edge);
 }
 
 .the-world-root .the-world-campaign-select {
@@ -24098,7 +24318,7 @@ html[data-window-drag="true"] .the-world-root :is(
   padding: 8px;
   border-radius: var(--radius-md);
   border: 1px solid color-mix(in oklch, var(--mongle-amber) 40%, var(--world-read-border));
-  background: color-mix(in oklch, var(--mongle-amber) 8%, var(--world-read-chip));
+  background: color-mix(in oklch, var(--mongle-amber) 10%, var(--world-read-card));
 }
 
 .the-world-root .the-world-campaign-pb-save-box.is-inline {
@@ -24117,8 +24337,9 @@ html[data-window-drag="true"] .the-world-root :is(
   gap: 6px;
   padding: 9px 10px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--world-read-border);
-  background: color-mix(in oklch, var(--world-read-chip) 70%, transparent);
+  border: 1px solid var(--world-read-border-subtle);
+  background: var(--world-read-card);
+  box-shadow: inset 0 1px 0 var(--world-read-highlight);
 }
 
 .the-world-root .the-world-campaign-slot-top {
@@ -24148,11 +24369,16 @@ html[data-window-drag="true"] .the-world-root :is(
   gap: 8px;
   padding: 10px 12px;
   border-radius: var(--radius-md);
-  border: 1px solid color-mix(in oklch, var(--mongle-amber) 54%, var(--world-read-border));
-  background: color-mix(in oklch, var(--mongle-amber) 12%, var(--world-read-chip));
+  border: 1px solid color-mix(in oklch, var(--mongle-amber) 50%, var(--world-read-border));
+  background: color-mix(in oklch, var(--mongle-amber) 13%, var(--world-read-card));
+  box-shadow: inset 0 1px 0 var(--world-read-highlight);
   font-size: var(--t-xs);
   line-height: 1.45;
   color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-campaign-safety-callout .the-world-icon {
+  color: var(--world-ink-amber);
 }
 
 .the-world-root .the-world-campaign-confirm-stage {
@@ -24164,7 +24390,8 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root .the-world-campaign-review-table-wrap {
   overflow-x: auto;
   border-radius: var(--radius-md);
-  border: 1px solid var(--world-read-border);
+  border: 1px solid var(--world-read-border-subtle);
+  background: var(--world-read-card);
 }
 
 .the-world-root .the-world-campaign-review-table {
@@ -24178,7 +24405,7 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root .the-world-campaign-review-table td {
   padding: 8px 10px;
   text-align: left;
-  border-bottom: 1px solid color-mix(in oklch, var(--world-read-border) 65%, transparent);
+  border-bottom: 1px solid var(--world-read-divider);
   vertical-align: top;
 }
 
@@ -24186,7 +24413,7 @@ html[data-window-drag="true"] .the-world-root :is(
   font-size: var(--t-2xs);
   font-weight: var(--weight-medium);
   color: var(--world-hud-ink-muted);
-  background: color-mix(in oklch, var(--world-read-chip) 82%, transparent);
+  background: var(--world-glass-well);
 }
 
 .the-world-root .the-world-campaign-review-table th:last-child,
@@ -24213,11 +24440,18 @@ html[data-window-drag="true"] .the-world-root :is(
   gap: 8px;
   padding: 9px 11px;
   border-radius: var(--radius-md);
-  border: 1px solid color-mix(in oklch, var(--mongle-cerulean) 38%, var(--world-read-border));
-  background: color-mix(in oklch, var(--mongle-cerulean) 8%, var(--world-read-chip));
+  border: 1px solid var(--world-read-border);
+  background: var(--world-read-card);
+  box-shadow: inset 0 1px 0 var(--world-read-highlight);
   font-size: var(--t-xs);
   color: var(--world-hud-ink-strong);
   cursor: pointer;
+  transition: border-color var(--duration-fast) var(--ease-soft), background var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-root .the-world-campaign-confirm-check:has(input:checked) {
+  border-color: color-mix(in oklch, var(--mongle-amber) 52%, var(--world-read-border));
+  background: color-mix(in oklch, var(--mongle-amber) 11%, var(--world-read-card));
 }
 
 .the-world-root .the-world-campaign-inline-msg {
@@ -24229,12 +24463,12 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-root .the-world-campaign-inline-msg.is-ok {
   border: 1px solid color-mix(in oklch, var(--mongle-moss) 48%, var(--world-read-border));
-  background: color-mix(in oklch, var(--mongle-moss) 12%, var(--world-read-chip));
+  background: color-mix(in oklch, var(--mongle-moss) 12%, var(--world-read-card));
 }
 
 .the-world-root .the-world-campaign-inline-msg.is-error {
   border: 1px solid color-mix(in oklch, var(--mongle-rose) 52%, var(--world-read-border));
-  background: color-mix(in oklch, var(--mongle-rose) 12%, var(--world-read-chip));
+  background: color-mix(in oklch, var(--mongle-rose) 12%, var(--world-read-card));
 }
 
 .the-world-root .the-world-campaign-composer-foot {
@@ -24243,7 +24477,7 @@ html[data-window-drag="true"] .the-world-root :is(
   justify-content: flex-end;
   gap: 8px;
   padding: 10px 16px 14px;
-  border-top: 1px solid var(--world-read-border);
+  border-top: 1px solid var(--world-read-divider);
   flex-shrink: 0;
 }
 
@@ -24256,8 +24490,9 @@ html[data-window-drag="true"] .the-world-root :is(
   padding: 10px 12px;
   margin-bottom: 10px;
   border-radius: var(--radius-md);
-  border: 1px solid color-mix(in oklch, var(--mongle-indigo) 42%, var(--world-read-border));
-  background: color-mix(in oklch, var(--mongle-indigo) 10%, var(--world-read-chip));
+  border: 1px solid color-mix(in oklch, var(--mongle-indigo) 38%, var(--world-read-border-subtle));
+  background: color-mix(in oklch, var(--mongle-indigo) 8%, var(--world-read-card));
+  box-shadow: inset 0 1px 0 var(--world-read-highlight);
 }
 
 .the-world-root .the-world-th-campaign-banner-head {
@@ -24289,8 +24524,8 @@ html[data-window-drag="true"] .the-world-root :is(
   gap: 4px;
   padding: 2px 8px;
   border-radius: var(--radius-pill);
-  border: 1px solid var(--world-read-border);
-  background: var(--world-read-chip);
+  border: 1px solid var(--world-glass-pill-meta-border);
+  background: var(--world-glass-pill-meta);
   font-size: var(--t-2xs);
   color: var(--world-hud-ink-strong);
 }
@@ -24303,7 +24538,7 @@ html[data-window-drag="true"] .the-world-root :is(
  * ============================================================================ */
 
 .the-world-root .the-world-fast-travel-popover {
-  --ft-well-bg: oklch(10% 0.018 258 / 52%);
+  --ft-well-bg: var(--world-glass-well);
   --ft-well-border: var(--world-read-border-subtle);
   --ft-field-bg: oklch(10% 0.018 258 / 60%);
   --ft-card-bg: oklch(18% 0.020 258 / 62%);
@@ -24311,52 +24546,52 @@ html[data-window-drag="true"] .the-world-root :is(
   --ft-card-active-bg: color-mix(in oklch, var(--mongle-amber) 14%, oklch(22% 0.022 258 / 86%));
   --ft-card-active-border: color-mix(in oklch, var(--mongle-amber) 54%, var(--world-read-border));
   --ft-card-active-ring: 0 0 0 1px color-mix(in oklch, var(--mongle-amber) 22%, transparent);
-  --ft-chip-bg: oklch(100% 0 0 / 8%);
-  --ft-chip-hover-bg: oklch(100% 0 0 / 15%);
+  --ft-chip-bg: var(--world-glass-chip);
+  --ft-chip-hover-bg: var(--world-glass-chip-hover);
   --ft-chip-border: var(--world-read-border-subtle);
   --ft-chip-hover-border: var(--world-read-border);
-  --ft-badge-bg: oklch(100% 0 0 / 7%);
-  --ft-badge-border: var(--world-read-border-subtle);
+  --ft-badge-bg: var(--world-glass-pill-meta);
+  --ft-badge-border: var(--world-glass-pill-meta-border);
   --ft-seg-active-bg: oklch(27% 0.022 258 / 88%);
   --ft-seg-active-border: oklch(88% 0.020 248 / 22%);
-  --ft-seg-active-shadow: 0 1px 3px oklch(4% 0.020 260 / 32%);
+  --ft-seg-active-shadow: 0 1px 3px oklch(4% 0.020 260 / 32%), inset 0 1px 0 oklch(96% 0.016 248 / 14%);
   --ft-tint-base: oklch(18% 0.020 258 / 78%);
   --ft-tint-soft: 16%;
   --ft-tint-active: 22%;
   --ft-tint-border-soft: 38%;
   --ft-tint-border-active: 58%;
-  --ft-action-hover-bg: oklch(100% 0 0 / 12%);
+  --ft-action-hover-bg: var(--world-glass-chip-hover);
   width: min(412px, calc(100 * var(--console-vw) - 24px));
 }
 
 .the-world-root[data-sky-phase="day"] .the-world-fast-travel-popover {
-  --ft-well-bg: oklch(28% 0.016 252 / 5.5%);
-  --ft-well-border: oklch(30% 0.018 220 / 13%);
-  --ft-field-bg: oklch(99.6% 0.004 98 / 88%);
-  --ft-card-bg: oklch(99.4% 0.004 98 / 74%);
-  --ft-card-hover-bg: oklch(100% 0.003 98 / 92%);
-  --ft-card-active-bg: color-mix(in oklch, var(--mongle-amber) 11%, oklch(100% 0.004 98 / 92%));
-  --ft-card-active-border: color-mix(in oklch, var(--mongle-amber) 52%, oklch(30% 0.018 220 / 18%));
+  --ft-well-bg: var(--world-glass-well);
+  --ft-well-border: oklch(52% 0.018 86 / 14%);
+  --ft-field-bg: oklch(99.6% 0.004 96 / 88%);
+  --ft-card-bg: oklch(99.4% 0.004 96 / 76%);
+  --ft-card-hover-bg: oklch(100% 0.003 96 / 94%);
+  --ft-card-active-bg: color-mix(in oklch, var(--mongle-amber) 12%, oklch(100% 0.004 96 / 92%));
+  --ft-card-active-border: color-mix(in oklch, var(--mongle-amber) 50%, oklch(52% 0.018 86 / 20%));
   --ft-card-active-ring: 0 0 0 1px color-mix(in oklch, var(--mongle-amber) 20%, transparent);
-  --ft-chip-bg: oklch(99.2% 0.004 98 / 68%);
-  --ft-chip-hover-bg: oklch(100% 0.003 98 / 94%);
-  --ft-chip-border: oklch(30% 0.018 220 / 14%);
-  --ft-chip-hover-border: oklch(30% 0.018 220 / 24%);
-  --ft-badge-bg: oklch(28% 0.016 252 / 6.5%);
-  --ft-badge-border: oklch(30% 0.018 220 / 11%);
-  --ft-seg-active-bg: oklch(100% 0.003 98 / 94%);
-  --ft-seg-active-border: oklch(30% 0.018 220 / 16%);
-  --ft-seg-active-shadow: 0 1px 3px oklch(24% 0.018 220 / 12%);
-  --ft-tint-base: oklch(99.4% 0.004 98 / 84%);
+  --ft-chip-bg: var(--world-glass-chip);
+  --ft-chip-hover-bg: var(--world-glass-chip-hover);
+  --ft-chip-border: oklch(52% 0.018 86 / 15%);
+  --ft-chip-hover-border: oklch(48% 0.018 86 / 24%);
+  --ft-badge-bg: var(--world-glass-pill-meta);
+  --ft-badge-border: var(--world-glass-pill-meta-border);
+  --ft-seg-active-bg: oklch(100% 0.003 96 / 96%);
+  --ft-seg-active-border: oklch(52% 0.018 86 / 16%);
+  --ft-seg-active-shadow: 0 1px 4px oklch(38% 0.018 84 / 12%), inset 0 1px 0 oklch(100% 0 0 / 92%);
+  --ft-tint-base: oklch(99.4% 0.004 96 / 86%);
   --ft-tint-soft: 12%;
-  --ft-tint-active: 17%;
+  --ft-tint-active: 16%;
   --ft-tint-border-soft: 36%;
-  --ft-tint-border-active: 56%;
-  --ft-action-hover-bg: oklch(28% 0.016 252 / 9%);
+  --ft-tint-border-active: 54%;
+  --ft-action-hover-bg: oklch(94.8% 0.010 92 / 72%);
 }
 
 .the-world-root[data-sky-phase="sunset"] .the-world-fast-travel-popover {
-  --ft-well-bg: color-mix(in oklch, var(--mongle-amber) 6%, oklch(15% 0.020 32 / 54%));
+  --ft-well-bg: var(--world-glass-well);
   --ft-well-border: var(--world-read-border-subtle);
   --ft-field-bg: color-mix(in oklch, var(--mongle-amber) 7%, oklch(16% 0.020 32 / 64%));
   --ft-card-bg: color-mix(in oklch, var(--mongle-amber) 9%, oklch(25% 0.022 34 / 64%));
@@ -24364,21 +24599,21 @@ html[data-window-drag="true"] .the-world-root :is(
   --ft-card-active-bg: color-mix(in oklch, var(--mongle-amber) 20%, oklch(28% 0.024 34 / 86%));
   --ft-card-active-border: color-mix(in oklch, var(--mongle-amber) 58%, var(--world-read-border));
   --ft-card-active-ring: 0 0 0 1px color-mix(in oklch, var(--mongle-amber) 26%, transparent);
-  --ft-chip-bg: oklch(100% 0.016 70 / 9%);
-  --ft-chip-hover-bg: oklch(100% 0.018 70 / 16%);
+  --ft-chip-bg: var(--world-glass-chip);
+  --ft-chip-hover-bg: var(--world-glass-chip-hover);
   --ft-chip-border: var(--world-read-border-subtle);
   --ft-chip-hover-border: var(--world-read-border);
-  --ft-badge-bg: oklch(100% 0.016 70 / 8%);
-  --ft-badge-border: var(--world-read-border-subtle);
+  --ft-badge-bg: var(--world-glass-pill-meta);
+  --ft-badge-border: var(--world-glass-pill-meta-border);
   --ft-seg-active-bg: color-mix(in oklch, var(--mongle-amber) 18%, oklch(31% 0.024 36 / 88%));
   --ft-seg-active-border: color-mix(in oklch, var(--mongle-amber) 36%, var(--world-read-border));
-  --ft-seg-active-shadow: 0 1px 3px oklch(12% 0.022 25 / 32%);
+  --ft-seg-active-shadow: 0 1px 3px oklch(12% 0.022 25 / 32%), inset 0 1px 0 oklch(98% 0.024 72 / 14%);
   --ft-tint-base: color-mix(in oklch, var(--mongle-amber) 8%, oklch(24% 0.022 32 / 80%));
   --ft-tint-soft: 18%;
   --ft-tint-active: 24%;
   --ft-tint-border-soft: 40%;
   --ft-tint-border-active: 60%;
-  --ft-action-hover-bg: oklch(100% 0.018 70 / 13%);
+  --ft-action-hover-bg: var(--world-glass-chip-hover);
 }
 
 /* 검색창 · 뷰 탭 · 필터 칩: 동일한 10px 수평 정렬 및 단일 유리 팔레트 */
@@ -24413,6 +24648,7 @@ html[data-window-drag="true"] .the-world-root :is(
   border-radius: var(--radius-md);
   background: var(--ft-well-bg);
   border: 1px solid var(--ft-well-border);
+  box-shadow: var(--world-glass-well-shadow);
 }
 
 .the-world-root .the-world-fast-travel-popover .the-world-fast-travel-view-tab {
@@ -24442,13 +24678,14 @@ html[data-window-drag="true"] .the-world-root :is(
   height: 16px;
   line-height: 16px;
   border-radius: var(--radius-pill);
-  background: var(--ft-badge-bg);
+  background: color-mix(in oklch, var(--ft-badge-bg) 68%, transparent);
   color: var(--world-hud-ink-muted);
   font-variant-numeric: tabular-nums;
 }
 
 .the-world-root .the-world-fast-travel-popover .the-world-fast-travel-view-tab.is-active .the-world-fast-travel-filter-count {
-  color: var(--world-hud-ink-strong);
+  background: color-mix(in oklch, var(--mongle-amber) 14%, transparent);
+  color: var(--world-ink-amber);
 }
 
 .the-world-root .the-world-fast-travel-popover .the-world-fast-travel-filters {
@@ -24462,6 +24699,7 @@ html[data-window-drag="true"] .the-world-root :is(
   border-radius: var(--radius-pill);
   border: 1px solid var(--ft-chip-border);
   background: var(--ft-chip-bg);
+  box-shadow: var(--world-glass-chip-shadow);
   color: var(--world-hud-ink);
   font-size: var(--t-2xs);
   font-weight: var(--weight-medium);
@@ -24474,8 +24712,9 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-root .the-world-fast-travel-popover .the-world-fast-travel-filter-btn.is-active {
-  background: color-mix(in oklch, var(--mongle-amber) var(--ft-tint-active), var(--ft-tint-base));
-  border-color: color-mix(in oklch, var(--mongle-amber) var(--ft-tint-border-active), var(--ft-chip-border));
+  background: var(--world-glass-chip-active-bg);
+  border-color: var(--world-glass-chip-active-border);
+  box-shadow: var(--world-glass-chip-shadow);
   color: var(--world-hud-ink-strong);
   font-weight: var(--weight-bold);
 }
@@ -24959,7 +25198,8 @@ html[data-window-drag="true"] .the-world-root :is(
   border-radius: var(--radius-pill);
   border: 1px solid var(--ft-badge-border);
   background: var(--ft-badge-bg);
-  color: var(--world-hud-ink-muted);
+  box-shadow: inset 0 1px 0 var(--world-read-highlight);
+  color: var(--world-hud-ink);
   font-variant-numeric: tabular-nums;
 }
 
@@ -25063,8 +25303,15 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root .the-world-fast-travel-popover .the-world-fast-travel-fade,
 .the-world-root .the-world-fast-travel-popover .the-world-fast-travel-footer {
   background: var(--world-read-glass-sub);
-  border-top-color: var(--world-read-border-subtle);
+  border-top-color: var(--world-read-divider);
   color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-fast-travel-popover .the-world-fast-travel-footer .the-world-keycap {
+  background: var(--world-glass-keycap);
+  border-color: var(--world-glass-keycap-border);
+  box-shadow: var(--world-glass-keycap-shadow);
+  color: var(--world-hud-ink);
 }
 
 .the-world-root .the-world-fast-travel-popover .the-world-fast-travel-fade:hover {

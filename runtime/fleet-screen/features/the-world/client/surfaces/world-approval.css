@@ -678,7 +678,8 @@
   padding: 9px 11px;
   border-radius: var(--radius-md);
   border: 1px solid var(--world-read-border-subtle, var(--world-hud-border, var(--surface-rim)));
-  background: var(--world-read-glass-sub, var(--world-read-card, var(--surface-glass)));
+  background: var(--world-glass-well, var(--world-read-glass-sub, var(--surface-glass)));
+  box-shadow: var(--world-glass-well-shadow, none);
 }
 
 .the-world-qb-filter-row {
@@ -713,7 +714,8 @@
   padding: 3px 9px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--world-read-border-subtle, var(--world-hud-border, var(--surface-rim)));
-  background: var(--world-read-chip, var(--surface-glass));
+  background: var(--world-glass-chip, var(--world-read-chip, var(--surface-glass)));
+  box-shadow: var(--world-glass-chip-shadow, none);
   color: var(--world-hud-ink, var(--text-primary));
   font-size: var(--t-xs);
   font-weight: var(--weight-medium);
@@ -724,7 +726,7 @@
 }
 
 .the-world-qb-filter-chip:hover {
-  background: var(--world-read-chip-hover, var(--world-hud-glass-hover, var(--surface-glass)));
+  background: var(--world-glass-chip-hover, var(--world-read-chip-hover, var(--surface-glass)));
   border-color: var(--world-read-border, var(--world-hud-border, var(--surface-rim)));
   color: var(--world-hud-ink-strong, var(--text-primary));
 }
@@ -736,8 +738,9 @@
 }
 
 .the-world-qb-filter-chip.is-active {
-  border-color: color-mix(in oklch, var(--world-ink-amber, var(--mongle-amber)) 62%, var(--world-read-border, var(--surface-rim)));
-  background: color-mix(in oklch, var(--world-ink-amber, var(--mongle-amber)) 16%, var(--world-read-card, var(--surface-glass)));
+  border-color: var(--world-glass-chip-active-border, color-mix(in oklch, var(--mongle-amber) 48%, var(--world-read-border, var(--surface-rim))));
+  background: var(--world-glass-chip-active-bg, color-mix(in oklch, var(--mongle-amber) 14%, var(--world-read-card, var(--surface-glass))));
+  box-shadow: var(--world-glass-chip-shadow, none);
   color: var(--world-hud-ink-strong, var(--text-primary));
   font-weight: var(--weight-bold);
 }
@@ -754,8 +757,8 @@
   height: 17px;
   padding: 0 5px;
   border-radius: var(--radius-pill);
-  background: var(--world-read-chip, var(--surface-glass));
-  color: var(--world-hud-ink, var(--text-primary));
+  background: color-mix(in oklch, var(--world-glass-pill-meta, var(--surface-glass)) 62%, transparent);
+  color: var(--world-hud-ink-muted, var(--text-secondary));
   font-family: var(--font-code);
   font-size: var(--t-2xs);
   font-weight: var(--weight-bold);
@@ -763,8 +766,8 @@
 }
 
 .the-world-qb-filter-chip.is-active .the-world-qb-filter-count {
-  background: color-mix(in oklch, var(--world-ink-amber, var(--mongle-amber)) 24%, var(--world-read-card, transparent));
-  color: var(--world-hud-ink-strong, var(--text-primary));
+  background: color-mix(in oklch, var(--mongle-amber) 16%, transparent);
+  color: var(--world-ink-amber, var(--world-hud-ink-strong, var(--text-primary)));
 }
 
 .the-world-qb-approval-item,
