@@ -5,6 +5,23 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.334.0] - 2026-12-08
+
+### fleet-console
+
+#### Changed
+- Accent objective orchestration, commander flow, and mission dock graph outlines, lines, progress indicators, and mission numbers with the owning avatar's color while keeping waiting, warning, and error signals intact.
+- Balance warm night lantern pools around plaza landmarks and outer villages, improve daytime snow contrast on joint campaign arcs, softly fade close-up firefly and burst particles near the camera, and dim crowded non-focused nametags in The World.
+
+#### Fixed
+- Strip internal markup tags from character speech bubbles, connect the drawer approval badge, and fix joint campaign composition, approval matching, glass UI, tactical map, and quest board issues in The World.
+
+### fleet-desktop
+
+#### Fixed
+- Show live Fleet Browser screen share previews for managed WSL consoles as soon as Fleet Desktop connects to them.
+- Keep the Fleet Browser tab strip and address bar visible after attaching a browser screenshot to chat.
+
 ## [1.333.0] - 2026-12-07
 
 ### fleet-console
