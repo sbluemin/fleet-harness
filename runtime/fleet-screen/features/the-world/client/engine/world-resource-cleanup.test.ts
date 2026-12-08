@@ -149,9 +149,13 @@ describe("the-world engine resource cleanup", () => {
     expect(newCanvases.every((c) => c.width === 0 && c.height === 0)).toBe(true);
   });
 
-  it("W3: avoids BGM polling interval while AudioContext is suspended and re-suspends racing resume while suspended", async () => {
+  it("W3: preserves canary BGM unlock timing, clears 650ms interval on unload, and blocks racing resume while suspended", async () => {
     vi.resetModules();
-    const setIntervalSpy = vi.fn(() => 42);
+    let nextTimerId = 41;
+    const setIntervalSpy = vi.fn(() => {
+      nextTimerId += 1;
+      return nextTimerId;
+    });
     const clearIntervalSpy = vi.fn();
     let createdCtx: {
       state: AudioContextState;
@@ -246,24 +250,37 @@ describe("the-world engine resource cleanup", () => {
     audio.setWorldAudioSuspended(false);
     audio.setBgmEnabled(true);
 
-    // autoplay 차단(suspended) 상태에서는 650ms 폴링 인터벌을 시작하지 않는다.
+    // canary 동작 유지: suspended 상태에서도 기존 650ms BGM 인터벌 위상/타이밍 유지
     expect(createdCtx).not.toBeNull();
-    expect(setIntervalSpy).not.toHaveBeenCalled();
+    expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+    const intervalHandle = setIntervalSpy.mock.results[0]?.value;
 
-    // 사용자 제스처로 AudioContext가 running이 되면 onstatechange에서 BGM 인터벌이 1회 시작된다.
+    // 사용자 제스처로 running이 되어도 인터벌이 중복 생성되지 않는다.
     createdCtx!.state = "running";
     createdCtx!.onstatechange?.();
     expect(setIntervalSpy).toHaveBeenCalledTimes(1);
 
-    // suspended 전환 시 인터벌 해제 + suspend 호출, 이후 지연된 resume이 running으로 튀어도 즉시 재일시정지한다.
+    // 완전 언로드/일시정지(setWorldAudioSuspended(true)) 시 stopBgmInternal로 650ms 인터벌이 확실히 해제되고,
+    // AudioContext suspend + 지연된 racing resume이 running으로 튀어도 즉시 재일시정지하며 인터벌을 재시작하지 않는다.
     audio.setWorldAudioSuspended(true);
     expect(clearIntervalSpy).toHaveBeenCalledTimes(1);
+    expect(clearIntervalSpy).toHaveBeenCalledWith(intervalHandle);
     expect(createdCtx!.suspend).toHaveBeenCalledTimes(1);
 
     createdCtx!.state = "running";
     createdCtx!.onstatechange?.();
     expect(createdCtx!.suspend).toHaveBeenCalledTimes(2);
     expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+
+    // suspended 상태(autoplay 차단 중)에서 바로 언로드되어도 650ms 인터벌이 남지 않는다.
+    audio.setWorldAudioSuspended(false);
+    createdCtx!.state = "suspended";
+    expect(setIntervalSpy).toHaveBeenCalledTimes(2);
+    const secondHandle = setIntervalSpy.mock.results[1]?.value;
+    audio.setWorldAudioSuspended(true);
+    expect(clearIntervalSpy).toHaveBeenCalledTimes(2);
+    expect(clearIntervalSpy).toHaveBeenLastCalledWith(secondHandle);
+    expect(createdCtx!.suspend).toHaveBeenCalledTimes(3);
 
     audio.setBgmEnabled(false);
     audio.setWorldAudioSuspended(false);

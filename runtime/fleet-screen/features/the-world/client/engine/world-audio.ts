@@ -1167,8 +1167,7 @@ function startBgmInternal(): void {
   bindAudioVisibilityOnce();
   // AudioContext 활성화 시도 (사용자 클릭 직후 resume)
   const eng = ensureAudioEngine();
-  // suspended 상태에서는 오디오 시계가 흐르지 않으므로 650ms 폴링 인터벌을 세우지 않고 onstatechange 복귀를 기다린다.
-  if (!eng || eng.ctx.state !== "running") return;
+  if (!eng) return;
   if (bgmIntervalId !== null) return;
   scheduleBgmStep();
   bgmIntervalId = window.setInterval(scheduleBgmStep, 650);
