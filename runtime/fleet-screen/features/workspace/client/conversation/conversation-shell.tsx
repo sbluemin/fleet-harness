@@ -810,12 +810,9 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
   );
 }
 
-/** 더 월드 진입 시 좌측 글래스 사이드바가 창 가장자리에서 떠 있는 여백(px) — conversation.css `left: 12px`와 일치 */
-const WORLD_FLOATING_SIDEBAR_MARGIN_PX = 12;
-
 /**
- * 더 월드 3D 초원 호스트 — 좌측 사이드바 아래까지 전체 폭으로 깔리고, 사이드바는 그 위에 플로팅 리퀴드 글래스 오버레이로 뜬다.
- * 좌측 HUD·모달·우측 드로어 가시 폭 기준 인셋은 기존 사이드바 폭 상태(`insets.left`)와 플로팅 여백을 합쳐 `--world-sidebar-inset`으로 공유한다.
+ * 더 월드 3D 초원 호스트 — 좌측 사이드바 아래까지 전체 폭으로 깔리고, 사이드바는 그 위에 왼쪽 끝에 붙은 리퀴드 글래스 오버레이로 선다.
+ * 좌측 HUD·모달·우측 드로어 가시 폭 기준 인셋은 기존 사이드바 폭 상태(`insets.left`)를 `--world-sidebar-inset`으로 공유한다.
  */
 export function ConversationWorldLayer({ insets }: { readonly insets: ArenaInsets }) {
   const { theWorld } = useFeatureRegistry();
@@ -828,7 +825,7 @@ export function ConversationWorldLayer({ insets }: { readonly insets: ArenaInset
     && isNonHomeScopedRecoveryMode(slots, activeServer, false)
     && isServerConnectionStoppedForStage(activeServerStatus, activeServerBoot, server.lifecycle);
   if (stageConnectionStopped) return null;
-  const worldSidebarInset = insets.left > 0 ? insets.left + WORLD_FLOATING_SIDEBAR_MARGIN_PX : 0;
+  const worldSidebarInset = insets.left > 0 ? insets.left : 0;
   return (
     <div
       className="the-world-stage-host"

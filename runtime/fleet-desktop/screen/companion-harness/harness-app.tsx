@@ -144,7 +144,6 @@ export function HarnessApp() {
     preferences: { ...DEFAULT_COMPANION_BEHAVIOR_PREFERENCES },
     displays: [],
     powerPaused: false,
-    attentionQueueOpenCount: 0,
   });
   const [perfStats, setPerfStats] = useState<CompanionRenderPerfStats | null>(null);
   const [replayArmed, setReplayArmed] = useState(false);

@@ -27,7 +27,6 @@ import {
   type ObjectiveCriterionProposal,
   type ObjectiveMission,
   type ObjectiveResult,
-  type PersonHoldTarget,
 } from "@fleet-console/protocol/features/objectives/shared/types";
 import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
 import {
@@ -88,7 +87,6 @@ import {
   subscribeModelRoster,
 } from "../../../../features/ai-gateway/client/model-roster-store.js";
 import {
-  answerCommodoreAsk,
   commodoreBoardOf,
   commodoreRevision,
   installCommodoreState,
@@ -98,26 +96,10 @@ import {
   openAsks,
   readCommodore,
   renameCommodore,
-  retryCommodore,
-  retryCommodoreNewSession,
-  skipCommodoreFailed,
-  stopCommodore,
   subscribeCommodore,
   transcriptNeeded,
   useCommodore,
 } from "../../../../features/commodore/client/commodore-state.js";
-import {
-  installTaskforces,
-  loadTaskforce,
-  refreshTaskforces,
-  useTaskforce,
-  useTaskforces,
-} from "../../../../features/commodore/client/taskforce/state.js";
-import {
-  TASKFORCE_SURFACE_ID,
-  TaskforceBody,
-  TaskforceCreateDialog,
-} from "../../../../features/commodore/client/taskforce/taskforce.js";
 import type { CommodoreClientDeps, CommodoreTasksListProps } from "../../../../features/commodore/client/deps.js";
 import { getT as getCommodoreT } from "../../../../features/commodore/client/i18n/index.js";
 import { useCommodoreOpenUIPort } from "../../../../features/commodore/client/openui-ports.js";
@@ -233,13 +215,7 @@ export type CompanionChatTheme = "dark" | "light";
 export type CompanionChatLocale = "en" | "ko";
 export type CompanionChatPlatform = "darwin" | "win32" | "unknown";
 export type CompanionConnectionKind = "home" | "remote" | "wsl";
-export type CompanionChatOpenMode = "chat" | "ask" | "approvals" | "objectives" | "queue" | "taskforce";
-
-export interface CompanionMarkTaskforceSeenInput {
-  readonly connectionId?: string | null;
-  readonly taskforceId: string;
-  readonly seenSeq?: number;
-}
+export type CompanionChatOpenMode = "chat" | "ask" | "approvals" | "objectives";
 
 export interface CompanionConnectionMeta {
   readonly kind: CompanionConnectionKind;
@@ -273,9 +249,6 @@ export interface CompanionChatOptions {
   readonly onOpenMainWindow?: ((commodoreId: string | null, objectiveId?: string | null, connectionId?: string | null, screen?: DesktopCompanionMainWindowScreen) => void) | null;
   readonly onSelectCommodore?: ((commodoreId: string, displayLabel: string | null, connectionId?: string | null) => void) | null;
   readonly onCycleAttention?: (() => void) | null;
-  readonly onOpenAttentionQueue?: (() => void) | null;
-  readonly onMarkTaskforceSeen?: ((input: CompanionMarkTaskforceSeenInput) => void) | null;
-  readonly initialSeenTaskforceSeq?: Readonly<Record<string, number>>;
 }
 
 export interface CompanionChatHandle extends ScreenHandle {
@@ -298,9 +271,6 @@ interface CompanionUiSnapshot {
   readonly connection: "connecting" | "live" | "offline";
   readonly objectiveDrawerOpen: boolean;
   readonly selectedObjectiveId: string | null;
-  readonly attentionQueueOpen: boolean;
-  readonly taskforceDrawerOpen: boolean;
-  readonly selectedTaskforceId: string | null;
   readonly connectionMetaById: Readonly<Record<string, CompanionConnectionMeta>>;
 }
 
@@ -315,12 +285,6 @@ interface CompanionUiStore {
   openObjectiveDrawer(objectiveId?: string | null): void;
   closeObjectiveDrawer(): void;
   toggleObjectiveDrawer(): void;
-  openAttentionQueue(): void;
-  closeAttentionQueue(): void;
-  toggleAttentionQueue(): void;
-  openTaskforceDrawer(taskforceId?: string | null): void;
-  closeTaskforceDrawer(): void;
-  toggleTaskforceDrawer(): void;
 }
 
 const COMMODORE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
@@ -348,14 +312,10 @@ function normalizeDisplayLabel(raw: string | null | undefined): string | null {
 }
 
 function normalizeOpenMode(raw: CompanionChatOpenMode | undefined, openAsk: boolean | undefined): CompanionChatOpenMode {
-  if (raw === "chat" || raw === "ask" || raw === "approvals" || raw === "objectives" || raw === "queue" || raw === "taskforce") {
+  if (raw === "chat" || raw === "ask" || raw === "approvals" || raw === "objectives") {
     return raw;
   }
   return openAsk === true ? "ask" : "chat";
-}
-
-function isColdStandaloneMode(mode: CompanionChatOpenMode): boolean {
-  return mode === "queue" || mode === "taskforce";
 }
 
 function createCompanionUiStore(initial: {
@@ -367,7 +327,7 @@ function createCompanionUiStore(initial: {
   const initialId = normalizeCommodoreId(initial.target.commodoreId);
   const initialConnId = normalizeConnectionId(initial.target.connectionId);
   const initialMode = normalizeOpenMode(initial.target.openMode, initial.target.openAsk);
-  const initialOpen = initial.target.open && (initialId !== null || isColdStandaloneMode(initialMode));
+  const initialOpen = initial.target.open && initialId !== null;
   let snapshot: CompanionUiSnapshot = {
     open: initialOpen,
     commodoreId: initialId,
@@ -381,9 +341,6 @@ function createCompanionUiStore(initial: {
     connection: "connecting",
     objectiveDrawerOpen: initialOpen && initialMode === "objectives",
     selectedObjectiveId: null,
-    attentionQueueOpen: initialOpen && initialMode === "queue",
-    taskforceDrawerOpen: initialOpen && initialMode === "taskforce",
-    selectedTaskforceId: null,
     connectionMetaById: initial.connectionMetaById ?? {},
   };
   const listeners = new Set<() => void>();
@@ -399,45 +356,26 @@ function createCompanionUiStore(initial: {
     },
     setTarget(next) {
       const nextMode = normalizeOpenMode(next.openMode, next.openAsk);
-      const rawNextId = normalizeCommodoreId(next.commodoreId);
-      const nextId = rawNextId ?? (next.open && isColdStandaloneMode(nextMode) ? snapshot.commodoreId : null);
-      const nextOpen = next.open && (nextId !== null || isColdStandaloneMode(nextMode));
+      const nextId = normalizeCommodoreId(next.commodoreId);
+      const nextOpen = next.open && nextId !== null;
       const nextConnId = next.connectionId !== undefined
         ? normalizeConnectionId(next.connectionId)
         : (nextOpen ? snapshot.connectionId : null);
-      const nextLabel = normalizeDisplayLabel(next.displayLabel) ?? (nextOpen && isColdStandaloneMode(nextMode) && rawNextId === null ? snapshot.displayLabel : null);
+      const nextLabel = normalizeDisplayLabel(next.displayLabel);
       const nextOpenAsk = nextOpen && (nextMode === "ask" || next.openAsk === true);
       const nextNonce = nextOpen ? snapshot.selectionNonce + 1 : snapshot.selectionNonce;
       const commodoreChanged = snapshot.commodoreId !== nextId || snapshot.connectionId !== nextConnId || !nextOpen;
       let nextDrawerOpen = commodoreChanged ? false : snapshot.objectiveDrawerOpen;
       let nextSelectedObjectiveId = commodoreChanged ? null : snapshot.selectedObjectiveId;
-      let nextQueueOpen = commodoreChanged ? false : snapshot.attentionQueueOpen;
-      let nextTaskforceOpen = commodoreChanged ? false : snapshot.taskforceDrawerOpen;
-      let nextSelectedTaskforceId = commodoreChanged ? null : snapshot.selectedTaskforceId;
       if (nextOpen) {
         if (nextMode === "objectives") {
           nextDrawerOpen = true;
-          nextQueueOpen = false;
-          nextTaskforceOpen = false;
-        } else if (nextMode === "queue") {
-          nextQueueOpen = true;
-          nextDrawerOpen = false;
-          nextTaskforceOpen = false;
-        } else if (nextMode === "taskforce") {
-          nextTaskforceOpen = true;
-          nextDrawerOpen = false;
-          nextQueueOpen = false;
         } else if (nextMode === "ask" || nextMode === "approvals") {
           nextDrawerOpen = false;
-          nextQueueOpen = false;
-          nextTaskforceOpen = false;
         }
       } else {
         nextDrawerOpen = false;
         nextSelectedObjectiveId = null;
-        nextQueueOpen = false;
-        nextTaskforceOpen = false;
-        nextSelectedTaskforceId = null;
       }
       if (
         snapshot.open === nextOpen
@@ -449,9 +387,6 @@ function createCompanionUiStore(initial: {
         && snapshot.selectionNonce === nextNonce
         && snapshot.objectiveDrawerOpen === nextDrawerOpen
         && snapshot.selectedObjectiveId === nextSelectedObjectiveId
-        && snapshot.attentionQueueOpen === nextQueueOpen
-        && snapshot.taskforceDrawerOpen === nextTaskforceOpen
-        && snapshot.selectedTaskforceId === nextSelectedTaskforceId
       ) {
         return;
       }
@@ -466,9 +401,6 @@ function createCompanionUiStore(initial: {
         selectionNonce: nextNonce,
         objectiveDrawerOpen: nextDrawerOpen,
         selectedObjectiveId: nextSelectedObjectiveId,
-        attentionQueueOpen: nextQueueOpen,
-        taskforceDrawerOpen: nextTaskforceOpen,
-        selectedTaskforceId: nextSelectedTaskforceId,
       };
       emit();
     },
@@ -494,12 +426,10 @@ function createCompanionUiStore(initial: {
     },
     openObjectiveDrawer(objectiveId) {
       const normalized = typeof objectiveId === "string" && objectiveId.trim().length > 0 ? objectiveId.trim() : null;
-      if (snapshot.objectiveDrawerOpen && !snapshot.attentionQueueOpen && !snapshot.taskforceDrawerOpen && snapshot.selectedObjectiveId === normalized) return;
+      if (snapshot.objectiveDrawerOpen && snapshot.selectedObjectiveId === normalized) return;
       snapshot = {
         ...snapshot,
         objectiveDrawerOpen: true,
-        attentionQueueOpen: false,
-        taskforceDrawerOpen: false,
         selectedObjectiveId: normalized,
       };
       emit();
@@ -524,80 +454,6 @@ function createCompanionUiStore(initial: {
         snapshot = {
           ...snapshot,
           objectiveDrawerOpen: true,
-          attentionQueueOpen: false,
-          taskforceDrawerOpen: false,
-        };
-      }
-      emit();
-    },
-    openAttentionQueue() {
-      if (snapshot.attentionQueueOpen && !snapshot.objectiveDrawerOpen && !snapshot.taskforceDrawerOpen) return;
-      snapshot = {
-        ...snapshot,
-        attentionQueueOpen: true,
-        objectiveDrawerOpen: false,
-        taskforceDrawerOpen: false,
-      };
-      emit();
-    },
-    closeAttentionQueue() {
-      if (!snapshot.attentionQueueOpen) return;
-      snapshot = {
-        ...snapshot,
-        attentionQueueOpen: false,
-      };
-      emit();
-    },
-    toggleAttentionQueue() {
-      if (snapshot.attentionQueueOpen) {
-        snapshot = {
-          ...snapshot,
-          attentionQueueOpen: false,
-        };
-      } else {
-        snapshot = {
-          ...snapshot,
-          attentionQueueOpen: true,
-          objectiveDrawerOpen: false,
-          taskforceDrawerOpen: false,
-        };
-      }
-      emit();
-    },
-    openTaskforceDrawer(taskforceId) {
-      const normalized = typeof taskforceId === "string" && taskforceId.trim().length > 0 ? taskforceId.trim() : null;
-      if (snapshot.taskforceDrawerOpen && !snapshot.objectiveDrawerOpen && !snapshot.attentionQueueOpen && snapshot.selectedTaskforceId === normalized) return;
-      snapshot = {
-        ...snapshot,
-        taskforceDrawerOpen: true,
-        objectiveDrawerOpen: false,
-        attentionQueueOpen: false,
-        selectedTaskforceId: normalized,
-      };
-      emit();
-    },
-    closeTaskforceDrawer() {
-      if (!snapshot.taskforceDrawerOpen && snapshot.selectedTaskforceId === null) return;
-      snapshot = {
-        ...snapshot,
-        taskforceDrawerOpen: false,
-        selectedTaskforceId: null,
-      };
-      emit();
-    },
-    toggleTaskforceDrawer() {
-      if (snapshot.taskforceDrawerOpen) {
-        snapshot = {
-          ...snapshot,
-          taskforceDrawerOpen: false,
-          selectedTaskforceId: null,
-        };
-      } else {
-        snapshot = {
-          ...snapshot,
-          taskforceDrawerOpen: true,
-          objectiveDrawerOpen: false,
-          attentionQueueOpen: false,
         };
       }
       emit();
@@ -719,8 +575,6 @@ interface CompanionMultiServerRosterStore {
   fetchObjectivesFor(store: ServerStore | null, commodoreId: string): void;
   applyCommodoreEvent(store: ServerStore, payload: unknown): void;
   applyObjectiveEvent(store: ServerStore, payload: unknown): void;
-  removeAskLocally(connectionId: string, commodoreId: string, askId: string): void;
-  applyObjectiveLocally(connectionId: string, objective: Objective): void;
   clearServer(connectionId: string): void;
   dispose(): void;
 }
@@ -891,23 +745,6 @@ function createCompanionMultiServerRosterStore(): CompanionMultiServerRosterStor
         applyObjectiveLocally(store.id, obj as Objective);
       }
     },
-    removeAskLocally(connectionId, commodoreId, askId) {
-      const key = keyOf(connectionId, commodoreId);
-      const view = viewsByKey.get(key);
-      if (!view?.state.asks) return;
-      const nextAsks = view.state.asks.map((ask) =>
-        ask.id === askId
-          ? { ...ask, settled: { at: Date.now(), by: "human" as const, outcome: "answered" as const } }
-          : ask,
-      );
-      viewsByKey.set(key, {
-        ...view,
-        state: { ...view.state, asks: nextAsks },
-        asks: { ...view.asks, open: nextAsks.filter((a) => !a.settled).length },
-      });
-      emit();
-    },
-    applyObjectiveLocally,
     clearServer(connectionId) {
       byServer.delete(connectionId);
       generations.delete(connectionId);
@@ -1151,15 +988,11 @@ function parseExternalHttpUrl(rawHref: string | null | undefined): string | null
 function formatShortcuts(platform: CompanionChatPlatform = "unknown") {
   if (platform === "darwin") {
     return {
-      queue: "⌥⇧A",
-      submit: "⌘+Enter",
       search: "⌘F",
       jump: "⌘K",
     } as const;
   }
   return {
-    queue: "Alt+Shift+A",
-    submit: "Ctrl+Enter",
     search: "Ctrl+F",
     jump: "Ctrl+K",
   } as const;
@@ -1245,7 +1078,6 @@ function companionStrings(locale: CompanionChatLocale, platform: CompanionChatPl
       approvalsHeading: (count: number) => `승인 대기 ${count}건`,
       approvalsExpand: "펼치기",
       approvalsCollapse: "접기",
-      approvalsOpenQueue: "결재함",
       approvalsApprove: "승인",
       approvalsReject: "거절",
       approvalsComputerUse: "컴퓨터 사용 승인",
@@ -1288,15 +1120,9 @@ function companionStrings(locale: CompanionChatLocale, platform: CompanionChatPl
       objectivesNewSubmit: "생성 및 열기",
       objectivesNewNoTheater: "연결된 전구(Theater)가 없어요.",
       errorBannerTitle: "사령관 응답 오류",
-      errorBannerRetrying: "응답 재시도 중",
-      errorRetryAction: "지금 다시 시도",
-      errorRetryNewSessionAction: "새 세션으로 다시 시도",
-      errorSkipFailedAction: "실패한 메시지 건너뛰기",
-      commodoreStopAction: "중단",
-      switcherSearchPlaceholder: `사령관, 목표, 단체방 또는 서버 검색 (${keys.jump})…`,
+      switcherSearchPlaceholder: `사령관, 목표 또는 서버 검색 (${keys.jump})…`,
       switcherSearchEmpty: "일치하는 항목이 없어요.",
       switcherObjectivesHeading: "목표",
-      switcherTaskforcesHeading: "단체방",
       switcherFilterAll: "전체",
       switcherFilterApprovals: (n: number) => `승인 대기 ${n}`,
       switcherFilterAttention: "확인 필요",
@@ -1311,40 +1137,13 @@ function companionStrings(locale: CompanionChatLocale, platform: CompanionChatPl
       searchNextLabel: "다음 결과",
       searchCloseLabel: "검색 닫기",
       searchNoMatches: "0/0",
-      taskforceLabel: "단체방",
-      taskforceNewLabel: "+ 새 단체방",
-      taskforceCloseLabel: "단체방 닫기",
-      taskforceBackLabel: "목록",
-      taskforceEmpty: "참여 중인 단체방이 없어요.",
-      taskforceMembersCount: (n: number) => `${n}명`,
-      taskforceSpeaking: "발언 중…",
       switcherBadgeAsk: (n: number) => `? ${n}`,
+      switcherBadgeAskTitle: "질문 ?",
       switcherBadgeObjective: (n: number) => `! ${n}`,
+      switcherBadgeObjectiveTitle: "목표 검토",
       switcherBadgeApproval: (n: number) => `승인 ${n}`,
+      switcherBadgeApprovalTitle: "도구 승인",
       switcherBadgeError: "×",
-      queueLabel: "결재함",
-      queueShortcutHint: keys.queue,
-      queueDrawerHeading: "통합 결재함",
-      queueCloseLabel: "결재함 닫기",
-      queuePrevLabel: "이전",
-      queueNextLabel: "다음",
-      queueKindApproval: "도구 승인",
-      queueKindAsk: "질문 ?",
-      queueKindObjective: "목표 검토",
-      queueKindConsult: "목표 상담",
-      queueKindError: "오류 ×",
-      queueKindHold: (target: PersonHoldTarget) => (
-        target === "criteria" ? "기준 보류" : target === "review" ? "검토 보류" : "후속 보류"
-      ),
-      queueKeyHint: `J/K 이동 · 1~9 선택 · ${keys.submit} 전송`,
-      queueOpenCommodore: "사령관 채팅",
-      queueOpenObjective: "목표 열기",
-      queueAnswerSubmit: "답변 전송",
-      queueAnswerPlaceholder: "직접 입력…",
-      queueHandOff: "검토로 넘기기",
-      queueDoneTitle: "모든 결재 항목을 처리했어요",
-      queueDoneBody: "홈·Remote·WSL 서버에 남은 미결 질문·승인·목표 검토가 없습니다.",
-      queueBackToChat: "채팅으로 돌아가기",
       switchCommodoreLabel: "사령관 전환",
       otherAttentionLabel: (count: number) => `확인 대기 사령관 ${count}명`,
       waitingTitle: "사령관을 선택하세요",
@@ -1438,7 +1237,6 @@ function companionStrings(locale: CompanionChatLocale, platform: CompanionChatPl
     approvalsHeading: (count: number) => `${count} pending approval${count === 1 ? "" : "s"}`,
     approvalsExpand: "Expand",
     approvalsCollapse: "Collapse",
-    approvalsOpenQueue: "Queue",
     approvalsApprove: "Approve",
     approvalsReject: "Reject",
     approvalsComputerUse: "Computer use approval",
@@ -1481,15 +1279,9 @@ function companionStrings(locale: CompanionChatLocale, platform: CompanionChatPl
     objectivesNewSubmit: "Create & open",
     objectivesNewNoTheater: "No available Theater for this Commodore.",
     errorBannerTitle: "Commodore error",
-    errorBannerRetrying: "Retrying turn",
-    errorRetryAction: "Retry now",
-    errorRetryNewSessionAction: "Retry new session",
-    errorSkipFailedAction: "Skip failed message",
-    commodoreStopAction: "Stop",
-    switcherSearchPlaceholder: `Filter by Commodore, goal, room, or server (${keys.jump})…`,
+    switcherSearchPlaceholder: `Filter by Commodore, goal, or server (${keys.jump})…`,
     switcherSearchEmpty: "No matching items.",
     switcherObjectivesHeading: "Objectives",
-    switcherTaskforcesHeading: "Taskforces",
     switcherFilterAll: "All",
     switcherFilterApprovals: (n: number) => `Approvals ${n}`,
     switcherFilterAttention: "Needs input",
@@ -1504,40 +1296,13 @@ function companionStrings(locale: CompanionChatLocale, platform: CompanionChatPl
     searchNextLabel: "Next match",
     searchCloseLabel: "Close search",
     searchNoMatches: "0/0",
-    taskforceLabel: "Rooms",
-    taskforceNewLabel: "+ New room",
-    taskforceCloseLabel: "Close rooms",
-    taskforceBackLabel: "List",
-    taskforceEmpty: "No taskforce rooms yet.",
-    taskforceMembersCount: (n: number) => `${n} members`,
-    taskforceSpeaking: "Speaking…",
     switcherBadgeAsk: (n: number) => `? ${n}`,
+    switcherBadgeAskTitle: "Question ?",
     switcherBadgeObjective: (n: number) => `! ${n}`,
+    switcherBadgeObjectiveTitle: "Goal review",
     switcherBadgeApproval: (n: number) => `Apr ${n}`,
+    switcherBadgeApprovalTitle: "Approval",
     switcherBadgeError: "×",
-    queueLabel: "Queue",
-    queueShortcutHint: keys.queue,
-    queueDrawerHeading: "Attention Queue",
-    queueCloseLabel: "Close queue",
-    queuePrevLabel: "Prev",
-    queueNextLabel: "Next",
-    queueKindApproval: "Approval",
-    queueKindAsk: "Question ?",
-    queueKindObjective: "Goal review",
-    queueKindConsult: "Consultation",
-    queueKindError: "Error ×",
-    queueKindHold: (target: PersonHoldTarget) => (
-      target === "criteria" ? "Criteria hold" : target === "review" ? "Review hold" : "Follow-up hold"
-    ),
-    queueKeyHint: `J/K nav · 1-9 pick · ${keys.submit} submit`,
-    queueOpenCommodore: "Open chat",
-    queueOpenObjective: "Open goal",
-    queueAnswerSubmit: "Send answer",
-    queueAnswerPlaceholder: "Write an answer…",
-    queueHandOff: "Hand off",
-    queueDoneTitle: "All caught up",
-    queueDoneBody: "No pending questions, approvals, or goal reviews across Home, Remote, or WSL servers.",
-    queueBackToChat: "Back to chat",
     switchCommodoreLabel: "Switch Commodore",
     otherAttentionLabel: (count: number) => `${count} other Commodore${count === 1 ? "" : "s"} needing attention`,
     waitingTitle: "Select a Commodore",
@@ -2145,7 +1910,6 @@ function CompanionCommodoreSwitcher({
   chatOpen,
   onSelectCommodore,
   onOpenObjective,
-  onSelectTaskforce,
 }: {
   readonly connectionId: string;
   readonly connectionMeta: CompanionConnectionMeta;
@@ -2163,11 +1927,9 @@ function CompanionCommodoreSwitcher({
   readonly chatOpen: boolean;
   readonly onSelectCommodore: (commodoreId: string, displayLabel: string | null, connectionId: string) => void;
   readonly onOpenObjective: (commodoreId: string, objectiveId: string, connectionId: string) => void;
-  readonly onSelectTaskforce: (taskforceId: string) => void;
 }) {
   const runtime = useScreenRuntime();
   useSwitcherRosterRevision(approvalStore, rosterStore);
-  const taskforces = useTaskforces();
   const t = useT();
   const strings = companionStrings(locale, platform);
   const [open, setOpen] = useState(false);
@@ -2214,20 +1976,8 @@ function CompanionCommodoreSwitcher({
       );
     });
   }, [objectives, filterMode, normalizedQuery]);
-  const filteredTaskforces = useMemo(() => {
-    if (filterMode === "approvals") return [];
-    return taskforces.filter((tf) => {
-      if (filterMode === "working" && tf.judging.length === 0) return false;
-      if (filterMode === "attention" && tf.judging.length === 0) return false;
-      if (!normalizedQuery) return true;
-      return (
-        tf.name.toLowerCase().includes(normalizedQuery)
-        || tf.topic.toLowerCase().includes(normalizedQuery)
-      );
-    });
-  }, [taskforces, filterMode, normalizedQuery]);
-  const totalSelectableCount = filteredItems.length + filteredObjectives.length + filteredTaskforces.length;
-  const canSwitch = items.length > 1 || objectives.length > 0 || taskforces.length > 0;
+  const totalSelectableCount = filteredItems.length + filteredObjectives.length;
+  const canSwitch = items.length > 1 || objectives.length > 0;
   const currentKey = `${connectionId}::${commodoreId}`;
   const currentPosition = items.findIndex((item) => item.key === currentKey);
   const otherAttentionCount = items.filter(
@@ -2257,12 +2007,8 @@ function CompanionCommodoreSwitcher({
     setFilterMode("all");
     const currentIdx = items.findIndex((item) => item.key === currentKey);
     setHighlightedIndex(currentIdx >= 0 ? currentIdx : 0);
-    const activeSrv = runtime.serverAccess?.active();
-    if (activeSrv) {
-      void refreshTaskforces(activeSrv).catch(() => undefined);
-    }
     setOpen(true);
-  }, [items, currentKey, runtime]);
+  }, [items, currentKey]);
 
   useEffect(() => {
     if (!chatOpen || !canSwitch || typeof window === "undefined") return undefined;
@@ -2282,17 +2028,13 @@ function CompanionCommodoreSwitcher({
           setFilterMode("all");
           const idx = items.findIndex((item) => item.key === currentKey);
           setHighlightedIndex(idx >= 0 ? idx : 0);
-          const activeSrv = runtime.serverAccess?.active();
-          if (activeSrv) {
-            void refreshTaskforces(activeSrv).catch(() => undefined);
-          }
           return true;
         });
       }
     };
     window.addEventListener("keydown", onShortcut, true);
     return () => window.removeEventListener("keydown", onShortcut, true);
-  }, [chatOpen, canSwitch, items, currentKey, runtime]);
+  }, [chatOpen, canSwitch, items, currentKey]);
 
   useEffect(() => {
     if (!chatOpen) {
@@ -2369,17 +2111,11 @@ function CompanionCommodoreSwitcher({
           if (chosen && chosen.key !== currentKey) {
             onSelectCommodore(chosen.commodoreId, chosen.label, chosen.connectionId);
           }
-        } else if (highlightedIndex < filteredItems.length + filteredObjectives.length) {
+        } else {
           const objIdx = highlightedIndex - filteredItems.length;
           const chosenObj = filteredObjectives[objIdx] ?? filteredObjectives[0];
           if (chosenObj) {
             onOpenObjective(chosenObj.commodoreId, chosenObj.objective.id, chosenObj.connectionId);
-          }
-        } else {
-          const tfIdx = highlightedIndex - filteredItems.length - filteredObjectives.length;
-          const chosenTf = filteredTaskforces[tfIdx] ?? filteredTaskforces[0];
-          if (chosenTf) {
-            onSelectTaskforce(chosenTf.id);
           }
         }
       }
@@ -2390,7 +2126,7 @@ function CompanionCommodoreSwitcher({
       document.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [open, filteredItems, filteredObjectives, filteredTaskforces, totalSelectableCount, highlightedIndex, currentKey, onSelectCommodore, onOpenObjective, onSelectTaskforce]);
+  }, [open, filteredItems, filteredObjectives, totalSelectableCount, highlightedIndex, currentKey, onSelectCommodore, onOpenObjective]);
 
   return (
     <div ref={rootRef} className="companion-chat-identity companion-chat-switcher">
@@ -2584,7 +2320,7 @@ function CompanionCommodoreSwitcher({
             </div>
           </div>
           <div className="companion-chat-switcher-list">
-            {filteredItems.length === 0 && filteredObjectives.length === 0 && filteredTaskforces.length === 0 ? (
+            {filteredItems.length === 0 && filteredObjectives.length === 0 ? (
               <p className="companion-chat-switcher-empty">{strings.switcherSearchEmpty}</p>
             ) : filteredItems.map((item, idx) => {
               const isCurrent = item.key === currentKey;
@@ -2645,7 +2381,7 @@ function CompanionCommodoreSwitcher({
                         className="companion-chat-switcher-badge"
                         data-tone="warn"
                         data-badge-kind="ask"
-                        title={strings.queueKindAsk}
+                        title={strings.switcherBadgeAskTitle}
                       >
                         {strings.switcherBadgeAsk(item.askCount)}
                       </span>
@@ -2655,7 +2391,7 @@ function CompanionCommodoreSwitcher({
                         className="companion-chat-switcher-badge"
                         data-tone="warn"
                         data-badge-kind="approval"
-                        title={strings.queueKindApproval}
+                        title={strings.switcherBadgeApprovalTitle}
                       >
                         {strings.switcherBadgeApproval(item.approvalCount)}
                       </span>
@@ -2665,7 +2401,7 @@ function CompanionCommodoreSwitcher({
                         className="companion-chat-switcher-badge"
                         data-tone="warn"
                         data-badge-kind="objective"
-                        title={strings.queueKindObjective}
+                        title={strings.switcherBadgeObjectiveTitle}
                       >
                         {strings.switcherBadgeObjective(item.objectiveAttentionCount)}
                       </span>
@@ -2741,49 +2477,6 @@ function CompanionCommodoreSwitcher({
                 })}
               </div>
             ) : null}
-            {filteredTaskforces.length > 0 ? (
-              <div className="companion-switcher-taskforce-section" data-companion-switcher-taskforces="true">
-                <p className="companion-switcher-section-label">{strings.switcherTaskforcesHeading}</p>
-                {filteredTaskforces.map((tf, tfIdx) => {
-                  const combinedIdx = filteredItems.length + filteredObjectives.length + tfIdx;
-                  const isHighlighted = combinedIdx === highlightedIndex;
-                  return (
-                    <button
-                      key={tf.id}
-                      type="button"
-                      role="option"
-                      aria-selected={false}
-                      className={`companion-chat-switcher-item${isHighlighted ? " is-highlighted" : ""}`}
-                      data-companion-switcher-taskforce={tf.id}
-                      onMouseEnter={() => setHighlightedIndex(combinedIdx)}
-                      onClick={() => {
-                        setOpen(false);
-                        setSearchQuery("");
-                        onSelectTaskforce(tf.id);
-                      }}
-                    >
-                      <span className="companion-chat-switcher-item-text">
-                        <span className="companion-chat-switcher-item-name-row">
-                          <span className="companion-chat-switcher-item-name" title={tf.name}>{tf.name}</span>
-                        </span>
-                        {tf.preview?.text || tf.topic ? (
-                          <span className="companion-chat-switcher-item-status">
-                            {tf.preview?.text || tf.topic}
-                          </span>
-                        ) : null}
-                      </span>
-                      <span className="companion-chat-switcher-badges">
-                        {tf.judging.length > 0 ? (
-                          <span className="companion-chat-switcher-badge" data-tone="live">
-                            ●
-                          </span>
-                        ) : null}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : null}
           </div>
         </div>
       ) : null}
@@ -2829,7 +2522,6 @@ function CompanionApprovalHost({
   approvalStore,
   locale,
   focusNonce,
-  onOpenQueue,
 }: {
   readonly store: ServerStore;
   readonly commodoreId: string;
@@ -2837,7 +2529,6 @@ function CompanionApprovalHost({
   readonly approvalStore: CompanionApprovalStore;
   readonly locale: CompanionChatLocale;
   readonly focusNonce?: number;
-  readonly onOpenQueue?: () => void;
 }) {
   const strings = companionStrings(locale);
   useSyncExternalStore(approvalStore.subscribe, approvalStore.revision, approvalStore.revision);
@@ -2933,16 +2624,6 @@ function CompanionApprovalHost({
                 >
                   {isCollapsed ? strings.approvalsExpand : strings.approvalsCollapse}
                 </button>
-                {onOpenQueue ? (
-                  <button
-                    type="button"
-                    className="companion-objective-btn"
-                    data-companion-approval-open-queue="true"
-                    onClick={onOpenQueue}
-                  >
-                    {strings.approvalsOpenQueue}
-                  </button>
-                ) : null}
               </div>
             ) : null}
           </div>
@@ -5294,1257 +4975,6 @@ function CompanionObjectiveDrawer({
   );
 }
 
-type AttentionQueueEntry =
-  | {
-      readonly key: string;
-      readonly kind: "approval";
-      readonly store: ServerStore;
-      readonly connectionMeta: CompanionConnectionMeta;
-      readonly commodoreId: string | null;
-      readonly commodoreLabel: string | null;
-      readonly item: ApprovalItem;
-    }
-  | {
-      readonly key: string;
-      readonly kind: "ask";
-      readonly store: ServerStore;
-      readonly connectionMeta: CompanionConnectionMeta;
-      readonly commodoreId: string;
-      readonly commodoreLabel: string;
-      readonly ask: CommodoreAsk;
-    }
-  | {
-      readonly key: string;
-      readonly kind: "error";
-      readonly store: ServerStore;
-      readonly connectionMeta: CompanionConnectionMeta;
-      readonly commodoreId: string;
-      readonly commodoreLabel: string;
-      readonly reason: string | null;
-      readonly isRetrying: boolean;
-      readonly hasFailedMessage: boolean;
-    }
-  | {
-      readonly key: string;
-      readonly kind: "objective";
-      readonly store: ServerStore;
-      readonly connectionMeta: CompanionConnectionMeta;
-      readonly commodoreId: string;
-      readonly commodoreLabel: string;
-      readonly objective: Objective;
-      readonly subKind: "proposals" | "review" | "handoff" | "consult" | "personHold";
-      readonly consultId?: string;
-      readonly holdTarget?: PersonHoldTarget;
-      readonly holdReason?: string;
-    };
-
-function buildAttentionQueueItems(
-  servers: readonly ServerStore[],
-  activeServerId: string | null,
-  connectionMetaById: Readonly<Record<string, CompanionConnectionMeta>>,
-  approvalStore: CompanionApprovalStore,
-  rosterStore: CompanionMultiServerRosterStore,
-): readonly AttentionQueueEntry[] {
-  const entries: AttentionQueueEntry[] = [];
-  for (const store of servers) {
-    const isActiveServer = activeServerId !== null && store.id === activeServerId;
-    const meta = resolveConnectionMeta(store, connectionMetaById);
-    const list = readServerCommodoreList(store, isActiveServer, rosterStore);
-    const labelByCommodore = new Map<string, string>();
-    const objectiveIdsByCommodore = new Map<string, Set<string>>();
-    const snapshotsByCommodore = new Map<string, ReturnType<typeof readServerCommodoreSnapshot>>();
-
-    for (const row of list) {
-      const snapshot = readServerCommodoreSnapshot(store, row.commodoreId, isActiveServer, rosterStore);
-      snapshotsByCommodore.set(row.commodoreId, snapshot);
-      const label = snapshot.view?.state.alias?.trim() || row.alias?.trim() || row.label?.trim() || row.commodoreId;
-      labelByCommodore.set(row.commodoreId, label);
-      objectiveIdsByCommodore.set(row.commodoreId, new Set(snapshot.objectives.map((o) => o.id)));
-    }
-
-    const approvals = approvalStore.itemsFor(store.id);
-    for (const item of approvals) {
-      let matchedCommodoreId: string | null = null;
-      for (const [cid, objIds] of objectiveIdsByCommodore.entries()) {
-        if (itemMatchesCommodore(item, cid, objIds)) {
-          matchedCommodoreId = cid;
-          break;
-        }
-      }
-      entries.push({
-        key: `approval::${store.id}::${item.id}`,
-        kind: "approval",
-        store,
-        connectionMeta: meta,
-        commodoreId: matchedCommodoreId,
-        commodoreLabel: matchedCommodoreId ? (labelByCommodore.get(matchedCommodoreId) ?? matchedCommodoreId) : null,
-        item,
-      });
-    }
-
-    for (const row of list) {
-      const snapshot = snapshotsByCommodore.get(row.commodoreId)!;
-      const label = labelByCommodore.get(row.commodoreId) ?? row.commodoreId;
-      const run = snapshot.view?.run ?? row.run;
-      if (run?.phase === "error" || run?.phase === "retrying") {
-        const failedMsg = snapshot.view?.run?.failedMessage ?? run.failedMessage;
-        const errorSig = [
-          run.phase,
-          run.reason ?? "",
-          run.nextWakeAt ?? "",
-          failedMsg ? `${failedMsg.seq}:${failedMsg.code}` : "",
-          run.totals?.session ?? "",
-          run.totals?.actions ?? "",
-        ].join("|");
-        entries.push({
-          key: `error::${store.id}::${row.commodoreId}::${errorSig}`,
-          kind: "error",
-          store,
-          connectionMeta: meta,
-          commodoreId: row.commodoreId,
-          commodoreLabel: label,
-          reason: run.reason ?? null,
-          isRetrying: run.phase === "retrying",
-          hasFailedMessage: Boolean(failedMsg),
-        });
-      }
-
-      for (const ask of snapshot.asks) {
-        if (!ask || ask.settled) continue;
-        entries.push({
-          key: `ask::${store.id}::${row.commodoreId}::${ask.id}`,
-          kind: "ask",
-          store,
-          connectionMeta: meta,
-          commodoreId: row.commodoreId,
-          commodoreLabel: label,
-          ask,
-        });
-      }
-
-      for (const obj of snapshot.objectives) {
-        if (!obj || obj.removed || obj.archived || obj.done) continue;
-        const proposals = Array.isArray(obj.criteriaProposals) ? obj.criteriaProposals : [];
-        const consults = (obj.consultations ?? []).filter((c) => c && !c.reply);
-        // D1: Queue each attention kind independently (no if/else if dropping subsequent items).
-        if (proposals.length > 0) {
-          entries.push({
-            key: `obj::${store.id}::${obj.id}::proposals`,
-            kind: "objective",
-            store,
-            connectionMeta: meta,
-            commodoreId: row.commodoreId,
-            commodoreLabel: label,
-            objective: obj,
-            subKind: "proposals",
-          });
-        }
-        if (obj.awaitingReview) {
-          entries.push({
-            key: `obj::${store.id}::${obj.id}::review`,
-            kind: "objective",
-            store,
-            connectionMeta: meta,
-            commodoreId: row.commodoreId,
-            commodoreLabel: label,
-            objective: obj,
-            subKind: "review",
-          });
-        }
-        if (obj.awaitingHandoff) {
-          entries.push({
-            key: `obj::${store.id}::${obj.id}::handoff`,
-            kind: "objective",
-            store,
-            connectionMeta: meta,
-            commodoreId: row.commodoreId,
-            commodoreLabel: label,
-            objective: obj,
-            subKind: "handoff",
-          });
-        }
-        for (const consult of consults) {
-          entries.push({
-            key: `obj::${store.id}::${obj.id}::consult::${consult.id}`,
-            kind: "objective",
-            store,
-            connectionMeta: meta,
-            commodoreId: row.commodoreId,
-            commodoreLabel: label,
-            objective: obj,
-            subKind: "consult",
-            consultId: consult.id,
-          });
-        }
-        for (const holdTarget of PERSON_HOLD_TARGETS) {
-          const hold = livePersonHold(obj, holdTarget);
-          if (!hold) continue;
-          entries.push({
-            key: `obj::${store.id}::${obj.id}::hold::${holdTarget}`,
-            kind: "objective",
-            store,
-            connectionMeta: meta,
-            commodoreId: row.commodoreId,
-            commodoreLabel: label,
-            objective: obj,
-            subKind: "personHold",
-            holdTarget,
-            holdReason: hold.reason,
-          });
-        }
-      }
-    }
-  }
-  return entries;
-}
-
-function isEditableElement(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  const tag = target.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
-}
-
-async function postServerJson<T>(
-  store: ServerStore,
-  path: string,
-  body: Record<string, unknown>,
-): Promise<T> {
-  const response = await store.request(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const payload = (await response.json().catch(() => null)) as (T & { error?: string }) | null;
-  if (!response.ok) {
-    throw new Error(payload?.error ?? `http_${response.status}`);
-  }
-  return payload as T;
-}
-
-function CompanionAttentionQueue({
-  connectionMetaById,
-  approvalStore,
-  rosterStore,
-  locale,
-  platform,
-  onClose,
-  onSelectCommodore,
-  onOpenObjective,
-}: {
-  readonly connectionMetaById: Readonly<Record<string, CompanionConnectionMeta>>;
-  readonly approvalStore: CompanionApprovalStore;
-  readonly rosterStore: CompanionMultiServerRosterStore;
-  readonly locale: CompanionChatLocale;
-  readonly platform: CompanionChatPlatform;
-  readonly onClose: () => void;
-  readonly onSelectCommodore: (commodoreId: string, displayLabel: string | null, connectionId: string) => void;
-  readonly onOpenObjective: (commodoreId: string, objectiveId: string, connectionId: string) => void;
-}) {
-  const runtime = useScreenRuntime();
-  useSwitcherRosterRevision(approvalStore, rosterStore);
-  const strings = companionStrings(locale, platform);
-  const commodoreT = getCommodoreT(locale);
-  const servers = runtime.servers.all.get();
-  const activeServerId = runtime.serverAccess?.active()?.id ?? runtime.servers.activeId.get();
-  const entries = buildAttentionQueueItems(servers, activeServerId, connectionMetaById, approvalStore, rosterStore);
-
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const [resolvedKeys, setResolvedKeys] = useState<ReadonlySet<string>>(() => new Set());
-  const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [askSelections, setAskSelections] = useState<Readonly<Record<string, readonly string[]>>>({});
-  const [askTexts, setAskTexts] = useState<Readonly<Record<string, string>>>({});
-  const [consultText, setConsultText] = useState("");
-
-  const visibleEntries = useMemo(
-    () => entries.filter((entry) => !resolvedKeys.has(entry.key)),
-    [entries, resolvedKeys],
-  );
-
-  const currentIndex = useMemo(() => {
-    if (visibleEntries.length === 0) return -1;
-    if (!selectedKey) return 0;
-    const found = visibleEntries.findIndex((entry) => entry.key === selectedKey);
-    return found >= 0 ? found : 0;
-  }, [visibleEntries, selectedKey]);
-
-  const current = currentIndex >= 0 ? visibleEntries[currentIndex]! : null;
-
-  useEffect(() => {
-    setResolvedKeys((prev) => {
-      if (prev.size === 0) return prev;
-      const present = new Set(entries.map((entry) => entry.key));
-      let changed = false;
-      const next = new Set<string>();
-      for (const key of prev) {
-        if (present.has(key)) next.add(key);
-        else changed = true;
-      }
-      return changed ? next : prev;
-    });
-  }, [entries]);
-
-  useEffect(() => {
-    setError(null);
-    setAskSelections({});
-    setAskTexts({});
-    setConsultText("");
-  }, [current?.key]);
-
-  const advanceAfterResolve = useCallback((resolvedEntryKey: string) => {
-    const idx = visibleEntries.findIndex((e) => e.key === resolvedEntryKey);
-    const remaining = visibleEntries.filter((e) => e.key !== resolvedEntryKey);
-    const nextEntry = remaining.length > 0 ? remaining[Math.min(Math.max(0, idx), remaining.length - 1)]! : null;
-    setResolvedKeys((prev) => new Set([...prev, resolvedEntryKey]));
-    setSelectedKey(nextEntry?.key ?? null);
-    if (remaining.length === 0) {
-      onClose();
-    }
-  }, [visibleEntries, onClose]);
-
-  const runAction = useCallback((entryKey: string, work: () => Promise<void>) => {
-    if (busyKey !== null) return;
-    setBusyKey(entryKey);
-    setError(null);
-    void work()
-      .then(() => {
-        advanceAfterResolve(entryKey);
-      })
-      .catch(() => {
-        setError(strings.objectivesActionFailed);
-      })
-      .finally(() => {
-        setBusyKey(null);
-      });
-  }, [busyKey, advanceAfterResolve, strings.objectivesActionFailed]);
-
-  const applyServerObjective = useCallback(
-    (store: ServerStore, obj: Objective | undefined) => {
-      if (!obj) return;
-      if (store.id === runtime.serverAccess?.active()?.id) {
-        applyObjectiveResponse(obj);
-      } else {
-        rosterStore.applyObjectiveLocally(store.id, obj);
-      }
-    },
-    [runtime.serverAccess, rosterStore],
-  );
-
-  const runCommodoreRecovery = useCallback(
-    (
-      entry: Extract<AttentionQueueEntry, { kind: "error" }>,
-      action: "retry" | "retry-new-session" | "skip-failed",
-    ) => {
-      runAction(entry.key, async () => {
-        const isActive = entry.store.id === runtime.serverAccess?.active()?.id;
-        if (isActive) {
-          if (action === "retry") await retryCommodore(entry.commodoreId);
-          else if (action === "retry-new-session") await retryCommodoreNewSession(entry.commodoreId);
-          else await skipCommodoreFailed(entry.commodoreId);
-        } else {
-          await postServerJson(entry.store, `/api/v1/commodore/${action}`, {
-            commodoreId: entry.commodoreId,
-            language: locale,
-          });
-          rosterStore.fetchFor(entry.store);
-        }
-      });
-    },
-    [locale, rosterStore, runAction, runtime.serverAccess],
-  );
-
-  const submitCurrentAction = useCallback(() => {
-    if (!current || busyKey !== null) return;
-    if (current.kind === "approval") {
-      runAction(current.key, async () => {
-        await answerApproval(current.item.id, "approve", current.store);
-        approvalStore.removeItem(current.store.id, current.item.id);
-        approvalStore.fetchFor(current.store);
-      });
-      return;
-    }
-    if (current.kind === "error") {
-      runCommodoreRecovery(current, "retry");
-      return;
-    }
-    if (current.kind === "ask") {
-      const canSubmit = current.ask.questions.length > 0
-        && current.ask.questions.every(
-          (q) => (askSelections[q.id]?.length ?? 0) > 0 || (askTexts[q.id] ?? "").trim().length > 0,
-        );
-      if (!canSubmit) return;
-      runAction(current.key, async () => {
-        const answers = current.ask.questions.map((q) => ({
-          questionId: q.id,
-          selectedOptionIds: askSelections[q.id] ?? [],
-          text: (askTexts[q.id] ?? "").trim(),
-        }));
-        if (current.store.id === runtime.serverAccess?.active()?.id) {
-          await answerCommodoreAsk(current.commodoreId, current.ask.id, answers);
-        } else {
-          await postServerJson(current.store, "/api/v1/commodore/ask/answer", {
-            commodoreId: current.commodoreId,
-            askId: current.ask.id,
-            answers,
-            language: locale,
-          });
-          rosterStore.removeAskLocally(current.store.id, current.commodoreId, current.ask.id);
-        }
-      });
-      return;
-    }
-    if (current.kind === "objective") {
-      const obj = current.objective;
-      if (current.subKind === "proposals") {
-        runAction(current.key, async () => {
-          const res = await postServerJson<{ objective?: Objective }>(
-            current.store,
-            "/api/v1/objectives/criterion/approve-all",
-            { objectiveId: obj.id, language: locale },
-          );
-          applyServerObjective(current.store, res?.objective);
-        });
-      } else if (current.subKind === "review") {
-        runAction(current.key, async () => {
-          const res = await postServerJson<{ objective?: Objective }>(
-            current.store,
-            "/api/v1/objectives/objective/complete",
-            { objectiveId: obj.id, language: locale },
-          );
-          applyServerObjective(current.store, res?.objective);
-        });
-      } else if (current.subKind === "handoff") {
-        runAction(current.key, async () => {
-          const res = await postServerJson<{ objective?: Objective }>(
-            current.store,
-            "/api/v1/objectives/objective/hand-off",
-            { objectiveId: obj.id, language: locale },
-          );
-          applyServerObjective(current.store, res?.objective);
-        });
-      } else if (current.subKind === "consult") {
-        const consult = (obj.consultations ?? []).find((c) => c && !c.reply && (!current.consultId || c.id === current.consultId)) ?? null;
-        const trimmed = consultText.trim();
-        if (!consult || !trimmed) return;
-        runAction(current.key, async () => {
-          const res = await postServerJson<{ objective?: Objective; consultId?: string }>(
-            current.store,
-            "/api/v1/objectives/consult/answer",
-            { objectiveId: obj.id, consultId: consult.id, answer: trimmed, language: locale },
-          );
-          applyServerObjective(current.store, res?.objective);
-        });
-      } else if (current.subKind === "personHold" && current.holdTarget) {
-        const holdTarget = current.holdTarget;
-        runAction(current.key, async () => {
-          const res = await postServerJson<{ objective?: Objective }>(
-            current.store,
-            "/api/v1/objectives/objective/person-hold/return",
-            { objectiveId: obj.id, target: holdTarget, language: locale },
-          );
-          applyServerObjective(current.store, res?.objective);
-        });
-      }
-    }
-  }, [
-    applyServerObjective,
-    approvalStore,
-    askSelections,
-    askTexts,
-    busyKey,
-    consultText,
-    current,
-    locale,
-    rosterStore,
-    runAction,
-    runCommodoreRecovery,
-    runtime.serverAccess,
-  ]);
-
-  // D1: Keyboard batch handling — J/K navigation, 1-9 option pick, Cmd/Ctrl+Enter submit.
-  useEffect(() => {
-    if (typeof window === "undefined" || visibleEntries.length === 0) return undefined;
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key === "Enter") {
-        event.preventDefault();
-        event.stopPropagation();
-        submitCurrentAction();
-        return;
-      }
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (isEditableElement(event.target)) return;
-      const lower = event.key.toLowerCase();
-      if (lower === "j") {
-        if (visibleEntries.length <= 1) return;
-        event.preventDefault();
-        const nextIdx = (currentIndex + 1) % visibleEntries.length;
-        setSelectedKey(visibleEntries[nextIdx]!.key);
-        return;
-      }
-      if (lower === "k") {
-        if (visibleEntries.length <= 1) return;
-        event.preventDefault();
-        const prevIdx = (currentIndex - 1 + visibleEntries.length) % visibleEntries.length;
-        setSelectedKey(visibleEntries[prevIdx]!.key);
-        return;
-      }
-      if (/^[1-9]$/u.test(event.key) && current?.kind === "ask") {
-        const optionIdx = Number(event.key) - 1;
-        const targetQuestion = current.ask.questions.find(
-          (q) => q.options.length > optionIdx && (askSelections[q.id]?.length ?? 0) === 0,
-        ) ?? current.ask.questions.find((q) => q.options.length > optionIdx);
-        if (!targetQuestion) return;
-        const opt = targetQuestion.options[optionIdx];
-        if (!opt) return;
-        event.preventDefault();
-        setAskSelections((prev) => {
-          const cur = prev[targetQuestion.id] ?? [];
-          const next = targetQuestion.multiSelect
-            ? (cur.includes(opt.id) ? cur.filter((id) => id !== opt.id) : [...cur, opt.id])
-            : [opt.id];
-          return { ...prev, [targetQuestion.id]: next };
-        });
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [askSelections, current, currentIndex, submitCurrentAction, visibleEntries]);
-
-  const badgeFor = (entry: AttentionQueueEntry): string => {
-    if (entry.kind === "approval") return strings.queueKindApproval;
-    if (entry.kind === "ask") return strings.queueKindAsk;
-    if (entry.kind === "error") return strings.queueKindError;
-    if (entry.subKind === "consult") return strings.queueKindConsult;
-    if (entry.subKind === "personHold" && entry.holdTarget) return strings.queueKindHold(entry.holdTarget);
-    return strings.queueKindObjective;
-  };
-
-  const summaryTitleFor = (entry: AttentionQueueEntry): string => {
-    if (entry.kind === "approval") return approvalSummaryText(entry.item, strings).title;
-    if (entry.kind === "ask") return entry.ask.questions[0]?.text ?? strings.queueKindAsk;
-    if (entry.kind === "error") return entry.reason ? errorWord(commodoreT, entry.reason) : strings.errorBannerTitle;
-    return entry.objective.title;
-  };
-
-  const sourceLabelFor = (entry: AttentionQueueEntry): string => {
-    const parts: string[] = [];
-    if (entry.commodoreLabel) parts.push(entry.commodoreLabel);
-    const serverLabel = entry.connectionMeta.label.trim();
-    if (serverLabel) parts.push(serverLabel);
-    return parts.join(" · ");
-  };
-
-  return (
-    <aside
-      id="companion-attention-queue"
-      className="companion-queue-drawer"
-      aria-label={strings.queueDrawerHeading}
-      data-companion-attention-queue="true"
-      data-pending-count={String(visibleEntries.length)}
-    >
-      <div className="companion-objective-subhead">
-        <h2 className="companion-objective-drawer-heading">
-          {strings.queueDrawerHeading} ({visibleEntries.length})
-        </h2>
-        <button
-          type="button"
-          className="companion-chat-head-btn is-close"
-          data-companion-queue-close="true"
-          aria-label={strings.queueCloseLabel}
-          title={strings.queueCloseLabel}
-          onClick={onClose}
-        >
-          ×
-        </button>
-      </div>
-
-      {visibleEntries.length === 0 || !current ? (
-        <div className="companion-queue-done" data-companion-queue-empty="true">
-          <p className="companion-chat-empty-title">{strings.queueDoneTitle}</p>
-          <p className="companion-chat-empty-body">{strings.queueDoneBody}</p>
-          <button
-            type="button"
-            className="companion-chat-action-btn"
-            onClick={onClose}
-          >
-            {strings.queueBackToChat}
-          </button>
-        </div>
-      ) : (
-        <>
-          <div className="companion-queue-nav">
-            <span data-companion-queue-progress="true">
-              {currentIndex + 1} / {visibleEntries.length}
-            </span>
-            <div className="companion-objective-btn-row">
-              <button
-                type="button"
-                className="companion-objective-btn"
-                disabled={visibleEntries.length <= 1}
-                onClick={() => {
-                  const prevIdx = (currentIndex - 1 + visibleEntries.length) % visibleEntries.length;
-                  setSelectedKey(visibleEntries[prevIdx]!.key);
-                }}
-              >
-                {strings.queuePrevLabel}
-              </button>
-              <button
-                type="button"
-                className="companion-objective-btn"
-                disabled={visibleEntries.length <= 1}
-                onClick={() => {
-                  const nextIdx = (currentIndex + 1) % visibleEntries.length;
-                  setSelectedKey(visibleEntries[nextIdx]!.key);
-                }}
-              >
-                {strings.queueNextLabel}
-              </button>
-            </div>
-          </div>
-
-          <div className="companion-objective-detail-scroll">
-            {error ? <p className="companion-objective-error" role="alert">{error}</p> : null}
-
-            <article
-              className="companion-queue-card"
-              data-companion-queue-current={current.key}
-              data-queue-kind={current.kind}
-            >
-              <div className="companion-queue-card-meta">
-                <span className="companion-queue-kind-pill">{badgeFor(current)}</span>
-                {current.commodoreLabel ? (
-                  <span className="companion-objective-badge">{current.commodoreLabel}</span>
-                ) : null}
-                {formatConnectionBadge(current.connectionMeta, strings) ? (
-                  <span
-                    className="companion-chat-server-badge"
-                    data-connection-kind={current.connectionMeta.kind}
-                    title={current.connectionMeta.label}
-                  >
-                    {formatConnectionBadge(current.connectionMeta, strings)}
-                  </span>
-                ) : null}
-              </div>
-
-              {current.kind === "approval" ? (() => {
-                const summary = approvalSummaryText(current.item, strings);
-                const isBusy = busyKey === current.key;
-                return (
-                  <>
-                    <strong className="companion-approval-card-title">{summary.title}</strong>
-                    {summary.detail ? <p className="companion-approval-card-detail">{summary.detail}</p> : null}
-                    <div className="companion-objective-btn-row">
-                      <button
-                        type="button"
-                        className="companion-objective-btn is-primary"
-                        data-companion-queue-approve="true"
-                        disabled={isBusy}
-                        onClick={() => runAction(current.key, async () => {
-                          await answerApproval(current.item.id, "approve", current.store);
-                          approvalStore.removeItem(current.store.id, current.item.id);
-                          approvalStore.fetchFor(current.store);
-                        })}
-                      >
-                        {strings.approvalsApprove}
-                      </button>
-                      <button
-                        type="button"
-                        className="companion-objective-btn"
-                        data-companion-queue-reject="true"
-                        disabled={isBusy}
-                        onClick={() => runAction(current.key, async () => {
-                          await answerApproval(current.item.id, "reject", current.store);
-                          approvalStore.removeItem(current.store.id, current.item.id);
-                          approvalStore.fetchFor(current.store);
-                        })}
-                      >
-                        {strings.approvalsReject}
-                      </button>
-                      {current.commodoreId ? (
-                        <button
-                          type="button"
-                          className="companion-objective-btn"
-                          onClick={() => {
-                            onClose();
-                            onSelectCommodore(current.commodoreId!, current.commodoreLabel, current.store.id);
-                          }}
-                        >
-                          {strings.queueOpenCommodore}
-                        </button>
-                      ) : null}
-                    </div>
-                  </>
-                );
-              })() : null}
-
-              {current.kind === "ask" ? (() => {
-                const isBusy = busyKey === current.key;
-                const canSubmit = current.ask.questions.length > 0
-                  && current.ask.questions.every(
-                    (q) => (askSelections[q.id]?.length ?? 0) > 0 || (askTexts[q.id] ?? "").trim().length > 0,
-                  );
-                return (
-                  <form
-                    className="companion-queue-options"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      if (!canSubmit || isBusy) return;
-                      runAction(current.key, async () => {
-                        const answers = current.ask.questions.map((q) => ({
-                          questionId: q.id,
-                          selectedOptionIds: askSelections[q.id] ?? [],
-                          text: (askTexts[q.id] ?? "").trim(),
-                        }));
-                        if (current.store.id === runtime.serverAccess?.active()?.id) {
-                          await answerCommodoreAsk(current.commodoreId, current.ask.id, answers);
-                        } else {
-                          await postServerJson(current.store, "/api/v1/commodore/ask/answer", {
-                            commodoreId: current.commodoreId,
-                            askId: current.ask.id,
-                            answers,
-                            language: locale,
-                          });
-                          rosterStore.removeAskLocally(current.store.id, current.commodoreId, current.ask.id);
-                        }
-                      });
-                    }}
-                  >
-                    {current.ask.questions.map((question) => {
-                      const picked = askSelections[question.id] ?? [];
-                      return (
-                        <div key={question.id} className="companion-queue-options">
-                          <strong className="companion-approval-card-title">{question.text}</strong>
-                          {question.options.length > 0 ? (
-                            <div className="companion-queue-options">
-                              {question.options.map((opt) => {
-                                const isSelected = picked.includes(opt.id);
-                                return (
-                                  <button
-                                    key={opt.id}
-                                    type="button"
-                                    className={`companion-queue-option${isSelected ? " is-selected" : ""}`}
-                                    data-companion-queue-option={opt.id}
-                                    disabled={isBusy}
-                                    onClick={() => {
-                                      setAskSelections((prev) => {
-                                        const cur = prev[question.id] ?? [];
-                                        const next = question.multiSelect
-                                          ? (cur.includes(opt.id) ? cur.filter((id) => id !== opt.id) : [...cur, opt.id])
-                                          : [opt.id];
-                                        return { ...prev, [question.id]: next };
-                                      });
-                                    }}
-                                  >
-                                    <span>{opt.label}</span>
-                                    {opt.description ? (
-                                      <span className="companion-objective-followup-sub">{opt.description}</span>
-                                    ) : null}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          ) : null}
-                          <input
-                            type="text"
-                            className="companion-inline-input"
-                            data-companion-queue-ask-input="true"
-                            data-companion-queue-ask-question={question.id}
-                            aria-label={question.text}
-                            value={askTexts[question.id] ?? ""}
-                            placeholder={strings.queueAnswerPlaceholder}
-                            disabled={isBusy}
-                            onChange={(event) => {
-                              const nextValue = event.target.value;
-                              setAskTexts((prev) => ({ ...prev, [question.id]: nextValue }));
-                            }}
-                          />
-                        </div>
-                      );
-                    })}
-                    <div className="companion-objective-btn-row">
-                      <button
-                        type="submit"
-                        className="companion-objective-btn is-primary"
-                        data-companion-queue-ask-submit="true"
-                        disabled={isBusy || !canSubmit}
-                      >
-                        {strings.queueAnswerSubmit}
-                      </button>
-                      <button
-                        type="button"
-                        className="companion-objective-btn"
-                        onClick={() => {
-                          onClose();
-                          onSelectCommodore(current.commodoreId, current.commodoreLabel, current.store.id);
-                        }}
-                      >
-                        {strings.queueOpenCommodore}
-                      </button>
-                    </div>
-                  </form>
-                );
-              })() : null}
-
-              {current.kind === "error" ? (() => {
-                const isBusy = busyKey === current.key;
-                return (
-                  <>
-                    <strong className="companion-approval-card-title">
-                      {current.isRetrying ? strings.errorBannerRetrying : strings.errorBannerTitle}
-                    </strong>
-                    <p className="companion-approval-card-detail">
-                      {current.reason ? errorWord(commodoreT, current.reason) : strings.errorBannerTitle}
-                    </p>
-                    <div className="companion-objective-btn-row">
-                      <button
-                        type="button"
-                        className="companion-objective-btn is-primary"
-                        data-companion-queue-error-retry="true"
-                        disabled={isBusy}
-                        onClick={() => runCommodoreRecovery(current, "retry")}
-                      >
-                        {strings.errorRetryAction}
-                      </button>
-                      <button
-                        type="button"
-                        className="companion-objective-btn"
-                        data-companion-queue-error-new-session="true"
-                        disabled={isBusy}
-                        onClick={() => runCommodoreRecovery(current, "retry-new-session")}
-                      >
-                        {strings.errorRetryNewSessionAction}
-                      </button>
-                      {current.hasFailedMessage ? (
-                        <button
-                          type="button"
-                          className="companion-objective-btn"
-                          data-companion-queue-error-skip="true"
-                          disabled={isBusy}
-                          onClick={() => runCommodoreRecovery(current, "skip-failed")}
-                        >
-                          {strings.errorSkipFailedAction}
-                        </button>
-                      ) : null}
-                      <button
-                        type="button"
-                        className="companion-objective-btn"
-                        onClick={() => {
-                          onClose();
-                          onSelectCommodore(current.commodoreId, current.commodoreLabel, current.store.id);
-                        }}
-                      >
-                        {strings.queueOpenCommodore}
-                      </button>
-                    </div>
-                  </>
-                );
-              })() : null}
-
-              {current.kind === "objective" ? (() => {
-                const isBusy = busyKey === current.key;
-                const obj = current.objective;
-                const consult = (obj.consultations ?? []).find(
-                  (c) => c && !c.reply && (!current.consultId || c.id === current.consultId),
-                ) ?? null;
-                return (
-                  <>
-                    <strong className="companion-approval-card-title">{obj.title}</strong>
-                    {current.subKind === "proposals" ? (
-                      <p className="companion-approval-card-detail">
-                        {strings.objectivesStatusCriteria(obj.criteriaProposals.length)}
-                      </p>
-                    ) : null}
-                    {current.subKind === "personHold" && current.holdReason ? (
-                      <p className="companion-approval-card-detail">{current.holdReason}</p>
-                    ) : null}
-                    {current.subKind === "consult" && consult ? (
-                      <>
-                        <p className="companion-approval-card-detail">{consult.question}</p>
-                        <form
-                          className="companion-inline-form"
-                          onSubmit={(event) => {
-                            event.preventDefault();
-                            const trimmed = consultText.trim();
-                            if (!trimmed || isBusy) return;
-                            runAction(current.key, async () => {
-                              const res = await postServerJson<{ objective?: Objective; consultId?: string }>(
-                                current.store,
-                                "/api/v1/objectives/consult/answer",
-                                { objectiveId: obj.id, consultId: consult.id, answer: trimmed, language: locale },
-                              );
-                              applyServerObjective(current.store, res?.objective);
-                            });
-                          }}
-                        >
-                          <input
-                            type="text"
-                            className="companion-inline-input"
-                            data-companion-queue-consult-input="true"
-                            value={consultText}
-                            placeholder={strings.objectivesConsultPlaceholder}
-                            disabled={isBusy}
-                            onChange={(event) => setConsultText(event.target.value)}
-                          />
-                          <button
-                            type="submit"
-                            className="companion-objective-btn is-primary"
-                            data-companion-queue-consult-submit="true"
-                            disabled={isBusy || consultText.trim().length === 0}
-                          >
-                            {strings.objectivesConsultSubmit}
-                          </button>
-                        </form>
-                      </>
-                    ) : null}
-                    <div className="companion-objective-btn-row">
-                      {current.subKind === "proposals" ? (
-                        <button
-                          type="button"
-                          className="companion-objective-btn is-primary"
-                          data-companion-queue-approve-proposals="true"
-                          disabled={isBusy}
-                          onClick={() => runAction(current.key, async () => {
-                            const res = await postServerJson<{ objective?: Objective }>(
-                              current.store,
-                              "/api/v1/objectives/criterion/approve-all",
-                              { objectiveId: obj.id, language: locale },
-                            );
-                            if (res?.objective) {
-                              if (current.store.id === runtime.serverAccess?.active()?.id) {
-                                applyObjectiveResponse(res.objective);
-                              } else {
-                                rosterStore.applyObjectiveLocally(current.store.id, res.objective);
-                              }
-                            }
-                          })}
-                        >
-                          {strings.objectivesApproveAll}
-                        </button>
-                      ) : null}
-                      {current.subKind === "review" ? (
-                        <button
-                          type="button"
-                          className="companion-objective-btn is-primary"
-                          data-companion-queue-complete="true"
-                          disabled={isBusy}
-                          onClick={() => runAction(current.key, async () => {
-                            const res = await postServerJson<{ objective?: Objective }>(
-                              current.store,
-                              "/api/v1/objectives/objective/complete",
-                              { objectiveId: obj.id, language: locale },
-                            );
-                            if (res?.objective) {
-                              if (current.store.id === runtime.serverAccess?.active()?.id) {
-                                applyObjectiveResponse(res.objective);
-                              } else {
-                                rosterStore.applyObjectiveLocally(current.store.id, res.objective);
-                              }
-                            }
-                          })}
-                        >
-                          {strings.objectivesComplete}
-                        </button>
-                      ) : null}
-                      {current.subKind === "handoff" ? (
-                        <button
-                          type="button"
-                          className="companion-objective-btn is-primary"
-                          data-companion-queue-handoff="true"
-                          disabled={isBusy}
-                          onClick={() => runAction(current.key, async () => {
-                            const res = await postServerJson<{ objective?: Objective }>(
-                              current.store,
-                              "/api/v1/objectives/objective/hand-off",
-                              { objectiveId: obj.id, language: locale },
-                            );
-                            applyServerObjective(current.store, res?.objective);
-                          })}
-                        >
-                          {strings.queueHandOff}
-                        </button>
-                      ) : null}
-                      {current.subKind === "personHold" && current.holdTarget ? (
-                        <button
-                          type="button"
-                          className="companion-objective-btn is-primary"
-                          data-companion-queue-hold-return={current.holdTarget}
-                          disabled={isBusy}
-                          onClick={() => {
-                            const target = current.holdTarget!;
-                            runAction(current.key, async () => {
-                              const res = await postServerJson<{ objective?: Objective }>(
-                                current.store,
-                                "/api/v1/objectives/objective/person-hold/return",
-                                { objectiveId: obj.id, target, language: locale },
-                              );
-                              applyServerObjective(current.store, res?.objective);
-                            });
-                          }}
-                        >
-                          {strings.objectivesGiveBack}
-                        </button>
-                      ) : null}
-                      <button
-                        type="button"
-                        className="companion-objective-btn"
-                        data-companion-queue-open-objective="true"
-                        onClick={() => onOpenObjective(current.commodoreId, obj.id, current.store.id)}
-                      >
-                        {strings.queueOpenObjective}
-                      </button>
-                    </div>
-                  </>
-                );
-              })() : null}
-            </article>
-
-            {visibleEntries.length > 1 ? (
-              <div className="companion-queue-list-mini" data-companion-queue-list="true">
-                {visibleEntries.map((entry) => {
-                  const isCurrent = entry.key === current.key;
-                  const sourceLabel = sourceLabelFor(entry);
-                  return (
-                    <button
-                      key={entry.key}
-                      type="button"
-                      className={`companion-queue-mini-item${isCurrent ? " is-current" : ""}`}
-                      data-companion-queue-item={entry.key}
-                      onClick={() => setSelectedKey(entry.key)}
-                    >
-                      <span className="companion-queue-mini-copy">
-                        <span className="companion-objective-item-title">{summaryTitleFor(entry)}</span>
-                        {sourceLabel ? (
-                          <span className="companion-queue-mini-source" data-companion-queue-source="true">
-                            {sourceLabel}
-                          </span>
-                        ) : null}
-                      </span>
-                      <span className="companion-queue-kind-pill" data-tone={entry.kind === "error" ? "error" : undefined}>
-                        {badgeFor(entry)}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : null}
-            <p className="companion-queue-key-hint" data-companion-queue-key-hint="true">
-              {strings.queueKeyHint}
-            </p>
-          </div>
-        </>
-      )}
-    </aside>
-  );
-}
-
-function CompanionTaskforceSurface({
-  activeServer,
-  selectedTaskforceId,
-  seenSeqByKey,
-  locale,
-  platform,
-  searchOpen,
-  onCloseSearch,
-  onSelectTaskforce,
-  onMarkSeen,
-  onOpenCommodore,
-  onOpenObjective,
-  onClose,
-}: {
-  readonly activeServer: ServerStore | null;
-  readonly selectedTaskforceId: string | null;
-  readonly seenSeqByKey: Readonly<Record<string, number>>;
-  readonly locale: CompanionChatLocale;
-  readonly platform: CompanionChatPlatform;
-  readonly searchOpen: boolean;
-  readonly onCloseSearch: () => void;
-  readonly onSelectTaskforce: (taskforceId: string | null) => void;
-  readonly onMarkSeen: (connectionId: string | null, taskforceId: string, seq: number) => void;
-  readonly onOpenCommodore: (commodoreId: string) => void;
-  readonly onOpenObjective: (commodoreId: string, objectiveId: string) => void;
-  readonly onClose: () => void;
-}) {
-  const strings = companionStrings(locale, platform);
-  const taskforces = useTaskforces();
-  const thread = useTaskforce(selectedTaskforceId ?? "");
-  const [createOpen, setCreateOpen] = useState(false);
-  const [dockHostEl, setDockHostEl] = useState<HTMLDivElement | null>(null);
-  const surfaceRef = useRef<HTMLElement | null>(null);
-  const connId = activeServer?.id ?? null;
-
-  useEffect(() => {
-    void refreshTaskforces(activeServer).catch(() => undefined);
-  }, [activeServer]);
-
-  useEffect(() => {
-    if (!selectedTaskforceId) return;
-    void loadTaskforce(selectedTaskforceId, false, activeServer).catch(() => undefined);
-  }, [selectedTaskforceId, activeServer]);
-
-  const activeSummary = selectedTaskforceId
-    ? taskforces.find((row) => row.id === selectedTaskforceId) ?? null
-    : null;
-  const maxSeq = useMemo(() => {
-    let best = activeSummary?.lastSeq ?? 0;
-    for (const entry of thread.entries) {
-      if (entry.seq > best) best = entry.seq;
-    }
-    return best;
-  }, [activeSummary?.lastSeq, thread.entries]);
-
-  useEffect(() => {
-    if (!selectedTaskforceId) return;
-    onMarkSeen(connId, selectedTaskforceId, maxSeq);
-  }, [connId, selectedTaskforceId, maxSeq, onMarkSeen]);
-
-  const railScope = useMemo(
-    () => selectedTaskforceId ? ({
-      kind: "surface" as const,
-      surfaceId: TASKFORCE_SURFACE_ID,
-      params: {
-        taskforceId: selectedTaskforceId,
-        onOpenCommodore: (cid: string) => {
-          onClose();
-          onOpenCommodore(cid);
-        },
-        onOpenObjective: (ownerCid: string, objId: string) => {
-          onClose();
-          onOpenObjective(ownerCid, objId);
-        },
-      },
-    }) : null,
-    [selectedTaskforceId, onClose, onOpenCommodore, onOpenObjective],
-  );
-
-  return (
-    <aside
-      ref={surfaceRef}
-      id="companion-taskforce-drawer"
-      className="companion-taskforce-drawer"
-      aria-label={strings.taskforceLabel}
-      data-companion-taskforce-drawer="true"
-    >
-      <div className="companion-objective-subhead">
-        {selectedTaskforceId ? (
-          <button
-            type="button"
-            className="companion-objective-nav-btn"
-            data-companion-taskforce-back="true"
-            onClick={() => onSelectTaskforce(null)}
-          >
-            ← {strings.taskforceBackLabel}
-          </button>
-        ) : (
-          <h2 className="companion-objective-drawer-heading">{strings.taskforceLabel}</h2>
-        )}
-        {selectedTaskforceId ? (
-          <span className="companion-taskforce-room-title">
-            {thread.state?.name ?? activeSummary?.name ?? selectedTaskforceId}
-          </span>
-        ) : null}
-        <div className="companion-objective-subhead-actions">
-          <button
-            type="button"
-            className="companion-objective-nav-btn"
-            data-companion-taskforce-new="true"
-            onClick={() => setCreateOpen(true)}
-          >
-            {strings.taskforceNewLabel}
-          </button>
-          <button
-            type="button"
-            className="companion-chat-head-btn is-close"
-            data-companion-taskforce-close="true"
-            aria-label={strings.taskforceCloseLabel}
-            title={strings.taskforceCloseLabel}
-            onClick={onClose}
-          >
-            ×
-          </button>
-        </div>
-      </div>
-
-      {selectedTaskforceId && railScope ? (
-        <div className="companion-taskforce-thread-wrap" data-companion-taskforce-thread={selectedTaskforceId}>
-          <CompanionInlineSearchBar
-            open={searchOpen}
-            locale={locale}
-            platform={platform}
-            scopeRef={surfaceRef}
-            onClose={onCloseSearch}
-          />
-          <div ref={setDockHostEl} className="companion-conversation-dock-host">
-            <ConversationDockHost.Provider value={dockHostEl}>
-              <ContextRailHost scope={railScope} slot={null}>
-                <div className="conversation-body is-surface companion-taskforce-shared-body">
-                  <TaskforceBody
-                    key={selectedTaskforceId}
-                    id={selectedTaskforceId}
-                    language={locale}
-                    onOpenObjective={(ownerCid, objId) => {
-                      onClose();
-                      onOpenObjective(ownerCid, objId);
-                    }}
-                  />
-                </div>
-              </ContextRailHost>
-            </ConversationDockHost.Provider>
-          </div>
-        </div>
-      ) : (
-        <div className="companion-objective-detail-scroll">
-          {taskforces.length === 0 ? (
-            <p className="companion-objective-empty">{strings.taskforceEmpty}</p>
-          ) : (
-            <div className="companion-objective-items" data-companion-taskforce-list="true">
-              {taskforces.map((tf) => {
-                const scopedKey = `${connId ?? ""}::${tf.id}`;
-                const seenSeq = seenSeqByKey[scopedKey] ?? 0;
-                const hasUnread = tf.lastSeq > seenSeq;
-                const isJudging = tf.judging.length > 0;
-                return (
-                  <button
-                    key={tf.id}
-                    type="button"
-                    className={`companion-objective-item${hasUnread ? " is-unread" : ""}`}
-                    data-companion-taskforce-item={tf.id}
-                    data-unread={hasUnread ? "true" : "false"}
-                    onClick={() => onSelectTaskforce(tf.id)}
-                  >
-                    <div className="companion-objective-item-top">
-                      <span className="companion-objective-item-title">{tf.name}</span>
-                      <span className="companion-objective-badge" data-tone={isJudging ? "live" : hasUnread ? "warn" : "idle"}>
-                        {isJudging ? strings.taskforceSpeaking : strings.taskforceMembersCount(tf.members.length)}
-                      </span>
-                    </div>
-                    {tf.preview?.text || tf.topic ? (
-                      <span className="companion-objective-item-meta">
-                        {tf.preview?.text || tf.topic}
-                      </span>
-                    ) : null}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
-
-      {createOpen ? (
-        <TaskforceCreateDialog
-          onCreated={(createdId) => {
-            setCreateOpen(false);
-            onSelectTaskforce(createdId);
-          }}
-          onClose={() => setCreateOpen(false)}
-        />
-      ) : null}
-    </aside>
-  );
-}
-
 function CompanionCommodoreConversation({
   store,
   connectionMetaById,
@@ -6564,14 +4994,8 @@ function CompanionCommodoreConversation({
   serverStatus,
   objectiveDrawerOpen,
   selectedObjectiveId,
-  attentionQueueOpen,
-  taskforceDrawerOpen,
-  hasTaskforceActivity,
   containerRef,
   openExternal,
-  onToggleAttentionQueue,
-  onToggleTaskforceDrawer,
-  onSelectTaskforce,
   onSelectObjective,
   onOpenObjective,
   onCloseObjectiveDrawer,
@@ -6597,14 +5021,8 @@ function CompanionCommodoreConversation({
   readonly serverStatus: string;
   readonly objectiveDrawerOpen: boolean;
   readonly selectedObjectiveId: string | null;
-  readonly attentionQueueOpen: boolean;
-  readonly taskforceDrawerOpen: boolean;
-  readonly hasTaskforceActivity: boolean;
   readonly containerRef: { readonly current: HTMLElement | null };
   readonly openExternal: (url: string) => void;
-  readonly onToggleAttentionQueue: () => void;
-  readonly onToggleTaskforceDrawer: () => void;
-  readonly onSelectTaskforce: (taskforceId: string) => void;
   readonly onSelectObjective: (objectiveId: string | null) => void;
   readonly onOpenObjective: (commodoreId: string, objectiveId: string, connectionId: string) => void;
   readonly onCloseObjectiveDrawer: () => void;
@@ -6612,7 +5030,6 @@ function CompanionCommodoreConversation({
   readonly onOpenMainWindow?: ((commodoreId: string | null, objectiveId?: string | null, connectionId?: string | null, screen?: DesktopCompanionMainWindowScreen) => void) | null;
   readonly onSelectCommodore: (commodoreId: string, displayLabel: string | null, connectionId: string) => void;
 }) {
-  const runtime = useScreenRuntime();
   useSwitcherRosterRevision(approvalStore, rosterStore);
   const t = getCommodoreT(locale);
   const strings = companionStrings(locale, platform);
@@ -6636,20 +5053,11 @@ function CompanionCommodoreConversation({
     return () => window.removeEventListener(OPEN_MODELS_PAGE_EVENT, onOpenModels);
   }, [onOpenMainWindow, store.id]);
   const consumedOpenAskNonceRef = useRef(-1);
-  const [commodoreActionBusy, setCommodoreActionBusy] = useState(false);
   const [composerFailure, setComposerFailure] = useState<string | null>(null);
   const [dockHostEl, setDockHostEl] = useState<HTMLDivElement | null>(null);
   const mapMode = useCommodoreMapMode(commodoreId);
   const editRequest = useCommodoreMapEditRequest(commodoreId);
   const [mapFailure, setMapFailure] = useState<string | null>(null);
-  const activeServerId = runtime.serverAccess?.active()?.id ?? runtime.servers.activeId.get();
-  const queueTotalCount = buildAttentionQueueItems(
-    runtime.servers.all.get(),
-    activeServerId,
-    connectionMetaById,
-    approvalStore,
-    rosterStore,
-  ).length;
   const approvalsFocusNonce = openMode === "approvals" ? selectionNonce : 0;
 
   useEffect(() => {
@@ -6874,69 +5282,8 @@ function CompanionCommodoreConversation({
                 chatOpen={chatOpen}
                 onSelectCommodore={onSelectCommodore}
                 onOpenObjective={onOpenObjective}
-                onSelectTaskforce={onSelectTaskforce}
               />
               <div className="companion-chat-actions">
-                {run?.phase === "turn" ? (
-                  <button
-                    type="button"
-                    className="companion-chat-head-btn is-icon companion-chat-stop-btn"
-                    data-companion-commodore-stop="true"
-                    aria-label={strings.commodoreStopAction}
-                    title={strings.commodoreStopAction}
-                    disabled={commodoreActionBusy}
-                    onClick={() => {
-                      if (commodoreActionBusy) return;
-                      setCommodoreActionBusy(true);
-                      void stopCommodore(commodoreId)
-                        .catch(() => undefined)
-                        .finally(() => setCommodoreActionBusy(false));
-                    }}
-                  >
-                    <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                      <rect x="3.5" y="3.5" width="9" height="9" rx="1.5" />
-                    </svg>
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  className={`companion-chat-head-btn is-icon companion-chat-queue-btn${attentionQueueOpen ? " is-active" : ""}${queueTotalCount > 0 ? " has-items" : ""}`}
-                  data-companion-queue-toggle="true"
-                  data-queue-count={String(queueTotalCount)}
-                  aria-expanded={attentionQueueOpen}
-                  aria-controls="companion-attention-queue"
-                  aria-label={`${strings.queueLabel} (${strings.queueShortcutHint})`}
-                  title={`${strings.queueLabel} (${strings.queueShortcutHint})`}
-                  onClick={onToggleAttentionQueue}
-                >
-                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="M2.5 9.5h3l1.2 1.8h2.6l1.2-1.8h3" />
-                    <path d="M3.3 4.2 2.5 9.5v2.8a1.2 1.2 0 0 0 1.2 1.2h8.6a1.2 1.2 0 0 0 1.2-1.2V9.5l-.8-5.3a1.2 1.2 0 0 0-1.2-1H4.5a1.2 1.2 0 0 0-1.2 1Z" />
-                  </svg>
-                  {queueTotalCount > 0 ? (
-                    <span className="companion-chat-head-count">{queueTotalCount}</span>
-                  ) : null}
-                </button>
-                <button
-                  type="button"
-                  className={`companion-chat-head-btn is-icon companion-chat-taskforce-btn${taskforceDrawerOpen ? " is-active" : ""}`}
-                  data-companion-taskforce-toggle="true"
-                  aria-expanded={taskforceDrawerOpen}
-                  aria-controls="companion-taskforce-drawer"
-                  aria-label={strings.taskforceLabel}
-                  title={strings.taskforceLabel}
-                  onClick={onToggleTaskforceDrawer}
-                >
-                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <circle cx="6.2" cy="5.5" r="2.2" />
-                    <path d="M2.2 12.8c.4-2.3 1.9-3.5 4-3.5s3.6 1.2 4 3.5" />
-                    <path d="M10.5 4.2a1.9 1.9 0 0 1 0 3.6" />
-                    <path d="M11.8 9.6c1.2.4 1.9 1.3 2.1 2.7" />
-                  </svg>
-                  {hasTaskforceActivity ? (
-                    <span className="companion-chat-attention-dot" aria-hidden="true" />
-                  ) : null}
-                </button>
                 {onOpenMainWindow ? (
                   <button
                     type="button"
@@ -6967,7 +5314,7 @@ function CompanionCommodoreConversation({
             </header>
             <div className="companion-chat-body">
               <CompanionInlineSearchBar
-                open={searchOpen && !objectiveDrawerOpen && !taskforceDrawerOpen && !attentionQueueOpen}
+                open={searchOpen && !objectiveDrawerOpen}
                 locale={locale}
                 platform={platform}
                 scopeRef={containerRef}
@@ -6980,7 +5327,6 @@ function CompanionCommodoreConversation({
                 approvalStore={approvalStore}
                 locale={locale}
                 focusNonce={approvalsFocusNonce}
-                onOpenQueue={onToggleAttentionQueue}
               />
               <div ref={setDockHostEl} className="companion-conversation-dock-host">
                 <ConversationDockHost.Provider value={dockHostEl}>
@@ -6998,7 +5344,7 @@ function CompanionCommodoreConversation({
                   selectedObjectiveId={selectedObjectiveId}
                   locale={locale}
                   platform={platform}
-                  searchOpen={searchOpen && !attentionQueueOpen && !taskforceDrawerOpen}
+                  searchOpen={searchOpen}
                   onCloseSearch={onCloseSearch}
                   openExternal={openExternal}
                   onSelectObjective={onSelectObjective}
@@ -7025,9 +5371,6 @@ function CompanionChatApp({
   onOpenMainWindow,
   onSelectCommodore,
   onCycleAttention,
-  onOpenAttentionQueue,
-  onMarkTaskforceSeen,
-  initialSeenTaskforceSeq,
 }: {
   readonly uiStore: CompanionUiStore;
   readonly sseHub: CompanionSseHub;
@@ -7039,19 +5382,12 @@ function CompanionChatApp({
   readonly onOpenMainWindow?: ((commodoreId: string | null, objectiveId?: string | null, connectionId?: string | null, screen?: DesktopCompanionMainWindowScreen) => void) | null;
   readonly onSelectCommodore: (commodoreId: string, displayLabel: string | null, connectionId?: string | null) => void;
   readonly onCycleAttention?: (() => void) | null;
-  readonly onOpenAttentionQueue?: (() => void) | null;
-  readonly onMarkTaskforceSeen?: ((input: CompanionMarkTaskforceSeenInput) => void) | null;
-  readonly initialSeenTaskforceSeq?: Readonly<Record<string, number>>;
 }) {
   const ui = useSyncExternalStore(uiStore.subscribe, uiStore.get, uiStore.get);
   const consoleLocale = useConsoleLocale();
   const effectiveLocale: CompanionChatLocale = consoleLocale === "ko" ? "ko" : ui.locale;
   const runtime = useScreenRuntime();
   const activeServer = useActiveServerStore();
-  const taskforces = useTaskforces();
-  const [seenTaskforceSeq, setSeenTaskforceSeq] = useState<Readonly<Record<string, number>>>(() => ({
-    ...(initialSeenTaskforceSeq ?? {}),
-  }));
   const [searchOpen, setSearchOpen] = useState(false);
   const shellRef = useRef<HTMLDivElement | null>(null);
   const popupRootRef = useRef<HTMLDivElement | null>(null);
@@ -7082,7 +5418,6 @@ function CompanionChatApp({
     sseHub.connect(activeServer);
     if (activeServer && ui.open) {
       approvalStore.fetchFor(activeServer);
-      void refreshTaskforces(activeServer).catch(() => undefined);
     }
   }, [activeServer, sseHub, approvalStore, ui.open]);
 
@@ -7095,11 +5430,11 @@ function CompanionChatApp({
     if (!ui.open) {
       setSearchOpen(false);
     }
-    if (!ui.open || (ui.commodoreId === null && !ui.attentionQueueOpen && !ui.taskforceDrawerOpen)) {
+    if (!ui.open || ui.commodoreId === null) {
       closeConversationSurface();
       blurFocusedElement(shellRef.current);
     }
-  }, [ui.open, ui.commodoreId, ui.attentionQueueOpen, ui.taskforceDrawerOpen]);
+  }, [ui.open, ui.commodoreId]);
 
   const handleClose = useCallback(() => {
     blurFocusedElement(shellRef.current);
@@ -7108,22 +5443,12 @@ function CompanionChatApp({
 
   useEffect(() => {
     setSearchOpen(false);
-  }, [ui.open, ui.commodoreId, ui.attentionQueueOpen, ui.taskforceDrawerOpen, ui.selectedTaskforceId, ui.objectiveDrawerOpen, ui.selectedObjectiveId]);
+  }, [ui.open, ui.commodoreId, ui.objectiveDrawerOpen, ui.selectedObjectiveId]);
 
   useEffect(() => {
     if (!ui.open || typeof window === "undefined") return undefined;
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-      if (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && (event.code === "KeyA" || event.key.toLowerCase() === "a")) {
-        event.preventDefault();
-        event.stopPropagation();
-        const wasOpen = uiStore.get().attentionQueueOpen;
-        uiStore.toggleAttentionQueue();
-        if (!wasOpen) {
-          onOpenAttentionQueue?.();
-        }
-        return;
-      }
       if (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && (event.code === "KeyN" || event.key.toLowerCase() === "n")) {
         event.preventDefault();
         event.stopPropagation();
@@ -7150,12 +5475,9 @@ function CompanionChatApp({
         event.preventDefault();
         event.stopPropagation();
         const snap = uiStore.get();
-        const canSearch = !snap.attentionQueueOpen
-          && (
-            (!snap.objectiveDrawerOpen && !snap.taskforceDrawerOpen && snap.commodoreId !== null)
-            || (snap.objectiveDrawerOpen && snap.selectedObjectiveId !== null)
-            || (snap.taskforceDrawerOpen && snap.selectedTaskforceId !== null)
-          );
+        const canSearch =
+          (!snap.objectiveDrawerOpen && snap.commodoreId !== null)
+          || (snap.objectiveDrawerOpen && snap.selectedObjectiveId !== null);
         if (canSearch) {
           setSearchOpen(true);
         }
@@ -7170,16 +5492,6 @@ function CompanionChatApp({
         return;
       }
       event.preventDefault();
-      if (uiStore.get().attentionQueueOpen) {
-        if (uiStore.get().commodoreId === null) handleClose();
-        else uiStore.closeAttentionQueue();
-        return;
-      }
-      if (uiStore.get().taskforceDrawerOpen) {
-        if (uiStore.get().commodoreId === null) handleClose();
-        else uiStore.closeTaskforceDrawer();
-        return;
-      }
       if (uiStore.get().objectiveDrawerOpen) {
         uiStore.closeObjectiveDrawer();
         return;
@@ -7188,7 +5500,7 @@ function CompanionChatApp({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [ui.open, uiStore, activeServer, runtime.servers.all, approvalStore, rosterStore, onSelectCommodore, onCycleAttention, onOpenAttentionQueue, handleClose, searchOpen]);
+  }, [ui.open, uiStore, activeServer, runtime.servers.all, approvalStore, rosterStore, onSelectCommodore, onCycleAttention, handleClose, searchOpen]);
 
   const handleShellClick = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
     if (event.defaultPrevented) return;
@@ -7216,53 +5528,7 @@ function CompanionChatApp({
     return true;
   }, [openExternal]);
 
-  const handleToggleAttentionQueue = useCallback(() => {
-    uiStore.toggleAttentionQueue();
-  }, [uiStore]);
-
-  const handleCloseAttentionQueue = useCallback(() => {
-    if (uiStore.get().commodoreId === null) {
-      handleClose();
-      return;
-    }
-    uiStore.closeAttentionQueue();
-  }, [uiStore, handleClose]);
-
-  const handleToggleTaskforceDrawer = useCallback(() => {
-    uiStore.toggleTaskforceDrawer();
-  }, [uiStore]);
-
-  const handleCloseTaskforceDrawer = useCallback(() => {
-    if (uiStore.get().commodoreId === null) {
-      handleClose();
-      return;
-    }
-    uiStore.closeTaskforceDrawer();
-  }, [uiStore, handleClose]);
-
-  const handleSelectTaskforce = useCallback((taskforceId: string | null) => {
-    uiStore.openTaskforceDrawer(taskforceId);
-  }, [uiStore]);
-
-  const handleMarkTaskforceSeen = useCallback((connectionId: string | null, taskforceId: string, seq: number) => {
-    const scopedKey = `${connectionId ?? ""}::${taskforceId}`;
-    setSeenTaskforceSeq((prev) => {
-      if ((prev[scopedKey] ?? 0) >= seq) return prev;
-      return { ...prev, [scopedKey]: seq };
-    });
-    onMarkTaskforceSeen?.({ connectionId, taskforceId, seenSeq: seq });
-  }, [onMarkTaskforceSeen]);
-
-  const activeConnId = activeServer?.id ?? ui.connectionId ?? "";
-  const hasTaskforceActivity = useMemo(
-    () => taskforces.some((tf) => {
-      const scopedKey = `${activeConnId}::${tf.id}`;
-      return tf.judging.length > 0 || tf.lastSeq > (seenTaskforceSeq[scopedKey] ?? 0);
-    }),
-    [taskforces, seenTaskforceSeq, activeConnId],
-  );
-
-  const handleOpenObjectiveFromQueue = useCallback((targetCommodoreId: string, objectiveId: string, connectionId: string) => {
+  const handleOpenObjectiveFromSwitcher = useCallback((targetCommodoreId: string, objectiveId: string, connectionId: string) => {
     const snap = uiStore.get();
     if (snap.commodoreId !== targetCommodoreId || (activeServer?.id ?? snap.connectionId) !== connectionId) {
       onSelectCommodore(targetCommodoreId, null, connectionId);
@@ -7305,12 +5571,8 @@ function CompanionChatApp({
               onCloseSearch={() => setSearchOpen(false)}
               containerRef={shellRef}
               openExternal={openExternal}
-              onToggleAttentionQueue={handleToggleAttentionQueue}
-              onToggleTaskforceDrawer={handleToggleTaskforceDrawer}
-              onSelectTaskforce={handleSelectTaskforce}
-              hasTaskforceActivity={hasTaskforceActivity}
               onSelectObjective={handleSelectObjective}
-              onOpenObjective={handleOpenObjectiveFromQueue}
+              onOpenObjective={handleOpenObjectiveFromSwitcher}
               onCloseObjectiveDrawer={handleCloseObjectiveDrawer}
               onClose={handleClose}
               onOpenMainWindow={onOpenMainWindow}
@@ -7352,34 +5614,6 @@ function CompanionChatApp({
           </section>
         </>
       )}
-          {ui.open && ui.attentionQueueOpen ? (
-            <CompanionAttentionQueue
-              connectionMetaById={ui.connectionMetaById}
-              approvalStore={approvalStore}
-              rosterStore={rosterStore}
-              locale={effectiveLocale}
-              platform={platform}
-              onClose={handleCloseAttentionQueue}
-              onSelectCommodore={(cid, label, connId) => onSelectCommodore(cid, label, connId)}
-              onOpenObjective={handleOpenObjectiveFromQueue}
-            />
-          ) : null}
-          {ui.open && ui.taskforceDrawerOpen ? (
-            <CompanionTaskforceSurface
-              activeServer={activeServer}
-              selectedTaskforceId={ui.selectedTaskforceId}
-              seenSeqByKey={seenTaskforceSeq}
-              locale={effectiveLocale}
-              platform={platform}
-              searchOpen={searchOpen}
-              onCloseSearch={() => setSearchOpen(false)}
-              onSelectTaskforce={handleSelectTaskforce}
-              onMarkSeen={handleMarkTaskforceSeen}
-              onOpenCommodore={(cid) => onSelectCommodore(cid, null, activeServer?.id ?? ui.connectionId)}
-              onOpenObjective={(ownerCid, objId) => handleOpenObjectiveFromQueue(ownerCid, objId, activeServer?.id ?? ui.connectionId ?? "")}
-              onClose={handleCloseTaskforceDrawer}
-            />
-          ) : null}
           <QuotaSignInHost />
         <div className="console-area-popup-root" ref={bindPopupRootRef} />
       </div>
@@ -7399,10 +5633,6 @@ function CompanionServerBody({
   onCloseSearch,
   containerRef,
   openExternal,
-  onToggleAttentionQueue,
-  onToggleTaskforceDrawer,
-  onSelectTaskforce,
-  hasTaskforceActivity,
   onSelectObjective,
   onOpenObjective,
   onCloseObjectiveDrawer,
@@ -7420,10 +5650,6 @@ function CompanionServerBody({
   readonly onCloseSearch: () => void;
   readonly containerRef: { readonly current: HTMLElement | null };
   readonly openExternal: (url: string) => void;
-  readonly onToggleAttentionQueue: () => void;
-  readonly onToggleTaskforceDrawer: () => void;
-  readonly onSelectTaskforce: (taskforceId: string) => void;
-  readonly hasTaskforceActivity: boolean;
   readonly onSelectObjective: (objectiveId: string | null) => void;
   readonly onOpenObjective: (commodoreId: string, objectiveId: string, connectionId: string) => void;
   readonly onCloseObjectiveDrawer: () => void;
@@ -7580,14 +5806,8 @@ function CompanionServerBody({
       serverStatus={status}
       objectiveDrawerOpen={ui.objectiveDrawerOpen}
       selectedObjectiveId={ui.selectedObjectiveId}
-      attentionQueueOpen={ui.attentionQueueOpen}
-      taskforceDrawerOpen={ui.taskforceDrawerOpen}
-      hasTaskforceActivity={hasTaskforceActivity}
       containerRef={containerRef}
       openExternal={openExternal}
-      onToggleAttentionQueue={onToggleAttentionQueue}
-      onToggleTaskforceDrawer={onToggleTaskforceDrawer}
-      onSelectTaskforce={onSelectTaskforce}
       onSelectObjective={onSelectObjective}
       onOpenObjective={onOpenObjective}
       onCloseObjectiveDrawer={onCloseObjectiveDrawer}
@@ -8072,7 +6292,6 @@ export function mountCompanionChat(
   cleanups.push(installCommodoreList(consoleEvents));
   cleanups.push(installCommodoreState(commodoreDeps));
   cleanups.push(connectCommodoreConversation(commodoreDeps.conversation));
-  cleanups.push(installTaskforces(commodoreDeps));
   cleanups.push(installCommodoreHost(commodoreHost));
   cleanups.push(installObjectiveState(objectivesDeps, commodoreHost));
   cleanups.push(installCommodoreBoard(companionBoard));
@@ -8117,9 +6336,6 @@ export function mountCompanionChat(
               onOpenMainWindow={options.onOpenMainWindow ?? null}
               onSelectCommodore={handleSelectCommodore}
               onCycleAttention={options.onCycleAttention ?? null}
-              onOpenAttentionQueue={options.onOpenAttentionQueue ?? null}
-              onMarkTaskforceSeen={options.onMarkTaskforceSeen ?? null}
-              {...(options.initialSeenTaskforceSeq ? { initialSeenTaskforceSeq: options.initialSeenTaskforceSeq } : {})}
             />
           </ScreenPopupLayerProvider>
         </GroupClusterProvider>

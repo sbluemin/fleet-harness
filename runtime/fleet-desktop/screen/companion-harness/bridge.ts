@@ -54,7 +54,6 @@ export interface HarnessBridgeSnapshot {
   readonly preferences: CompanionBehaviorPreferences;
   readonly displays: readonly CompanionDisplayDescriptor[];
   readonly powerPaused: boolean;
-  readonly attentionQueueOpenCount: number;
 }
 
 export interface HarnessBridgeOptions {
@@ -134,7 +133,6 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
   let displays: readonly CompanionDisplayDescriptor[] = options.displays ?? DEFAULT_HARNESS_DISPLAYS;
   let currentWorkArea: CompanionWorkArea = { ...options.workArea };
   let powerPaused = false;
-  let attentionQueueOpenCount = 0;
 
   const getSnapshot = (): HarnessBridgeSnapshot => ({
     selectionRequests: [...selectionRequests],
@@ -150,7 +148,6 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
     preferences,
     displays,
     powerPaused,
-    attentionQueueOpenCount,
   });
 
   const notifySnapshot = (): void => {
@@ -272,11 +269,6 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
         notifySnapshot();
         return { ok: true, preferences };
       },
-      async openAttentionQueue() {
-        attentionQueueOpenCount += 1;
-        notifySnapshot();
-        return { ok: true };
-      },
       async selectDisplay(args) {
         if (!displays.some((d) => d.id === args.displayId)) return { ok: true };
         displays = displays.map((d) => ({ ...d, active: d.id === args.displayId }));
@@ -365,7 +357,6 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
       preferences = { ...DEFAULT_COMPANION_BEHAVIOR_PREFERENCES };
       displays = options.displays ?? DEFAULT_HARNESS_DISPLAYS;
       powerPaused = false;
-      attentionQueueOpenCount = 0;
       commodoreGiftsChanged.emit({ commodoreGifts: {} });
       preferencesChanged.emit({ preferences });
       powerPausedTopic.emit({ paused: false });

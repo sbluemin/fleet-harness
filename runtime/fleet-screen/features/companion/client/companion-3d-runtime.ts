@@ -779,10 +779,8 @@ export function createCompanion3dRuntime(
       const hasSecondaryAttention = hasObjectiveAttention || approvalCount > 0;
       const needsAttention = pose.spec.needsAttention || askCount > 0 || hasSecondaryAttention;
       const hasErrorState = pose.spec.hasErrorState === true || pose.spec.state === "error";
-      const hasTaskforceUnread = pose.spec.hasTaskforceUnread === true;
       const showRemoteIndicator = prefs.remoteIndicatorEnabled
         && Boolean(pose.spec.connectionKind && pose.spec.connectionKind !== "home");
-      const showTaskforceIndicator = prefs.taskforceNotifyEnabled && hasTaskforceUnread;
       const hasHat = pose.spec.hat !== null && pose.spec.hat !== "none";
       const attentionKind: CompanionAttentionKind | null = !needsAttention
         ? null
@@ -797,7 +795,6 @@ export function createCompanion3dRuntime(
         && !isHovered
         && !isSelected
         && !showRemoteIndicator
-        && !showTaskforceIndicator
       ) {
         continue;
       }
@@ -821,14 +818,13 @@ export function createCompanion3dRuntime(
         approvalCount,
         hasObjectiveAttention,
         hasErrorState,
-        hasTaskforceUnread,
         hasHat,
         attentionKind,
         isHovered,
         isSelected,
         hoverFrozen,
       });
-      key += `${pose.actorKey}:${pose.spec.name}:${qx}:${qy}:${attentionKind ?? "none"}:${askCount}:${approvalCount}:${hasErrorState ? 1 : 0}:${hasTaskforceUnread ? 1 : 0}:${showRemoteIndicator ? 1 : 0}:${showTaskforceIndicator ? 1 : 0}:${hasHat ? 1 : 0}:${isHovered ? 1 : 0}:${isSelected ? 1 : 0}:${hoverFrozen ? 1 : 0}|`;
+      key += `${pose.actorKey}:${pose.spec.name}:${qx}:${qy}:${attentionKind ?? "none"}:${askCount}:${approvalCount}:${hasErrorState ? 1 : 0}:${showRemoteIndicator ? 1 : 0}:${hasHat ? 1 : 0}:${isHovered ? 1 : 0}:${isSelected ? 1 : 0}:${hoverFrozen ? 1 : 0}|`;
     }
     if (key !== lastEmittedMarkersKey) {
       lastEmittedMarkersKey = key;
@@ -1351,7 +1347,6 @@ export function createCompanion3dRuntime(
         approvalCount: pose.spec.approvalCount ?? 0,
         hasObjectiveAttention: pose.spec.hasObjectiveAttention === true,
         hasErrorState: pose.spec.hasErrorState === true || pose.spec.state === "error",
-        hasTaskforceUnread: pose.spec.hasTaskforceUnread === true,
         hat: pose.spec.hat,
         dragging: pose.dragging,
         snappedEdge: pose.snappedEdge,

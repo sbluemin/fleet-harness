@@ -222,7 +222,6 @@ html[data-window-drag="true"] .the-world-root :is(
   [role="separator"],
   [role="switch"],
   [tabindex],
-  .the-world-zone-badge,
   .the-world-hud-cluster,
   .the-world-bar,
   .the-world-toast,
@@ -255,7 +254,7 @@ html[data-window-drag="true"] .the-world-root :is(
   -webkit-app-region: no-drag;
 }
 
-/* 더 월드가 열린 동안 body 포털 및 형제 콘솔 모달·팝오버에 다크 별빛 유리 토큰을 일관 적용한다(라이트 테마 흰색 플래시 방지). */
+/* 더 월드가 열린 동안 body 포털 및 형제 콘솔 모달·팝오버에 밤 별빛 리퀴드 글래스 토큰을 일관 적용한다(라이트 테마 흰색 플래시 방지). */
 :root[data-the-world-open="true"] :is(
   .approval-surface,
   .approval-toasts,
@@ -271,7 +270,10 @@ html[data-window-drag="true"] .the-world-root :is(
   .fc-select__popup,
   .fc-confirm-scrim,
   .quota-popover,
+  .quota-hover-card,
   .quota-signin-scrim,
+  .objective-search-overlay,
+  .settings-modal-scrim,
   .agent-chat-coord-pop,
   .directory-browser-overlay,
   .objectives-zoom-backdrop,
@@ -290,13 +292,13 @@ html[data-window-drag="true"] .the-world-root :is(
   --ink-mid: oklch(24% 0.02 258);
   --ink-veil: oklch(30% 0.02 258);
   --ink-rim: oklch(40% 0.018 258);
-  --ink-fog: oklch(64% 0.012 255);
-  --ink-muted: oklch(72% 0.012 255);
-  --ink-spectral: oklch(82% 0.012 255);
+  --ink-fog: oklch(68% 0.014 252);
+  --ink-muted: oklch(76% 0.014 252);
+  --ink-spectral: oklch(86% 0.012 252);
   --ink-pearl: oklch(97% 0.006 85);
   --text-primary: oklch(97% 0.006 85);
   --text-secondary: oklch(88% 0.012 255);
-  --text-tertiary: oklch(80% 0.012 255);
+  --text-tertiary: oklch(79% 0.014 252);
   --text-on-brass: oklch(14% 0.016 258);
   --brass: oklch(97% 0.006 85);
   --brass-bright: oklch(99% 0.004 85);
@@ -307,65 +309,66 @@ html[data-window-drag="true"] .the-world-root :is(
   --brass-quiet-ink: oklch(78% 0.012 255);
   --canvas-abyss: oklch(15% 0.02 258);
   --conversation-surface: oklch(17% 0.022 258);
-  --surface-panel: oklch(19% 0.022 258 / 96%);
-  --surface-panel-raised: oklch(23% 0.022 258 / 96%);
-  --surface-glass: oklch(20% 0.022 258 / 92%);
-  --surface-glass-strong: oklch(18% 0.022 258 / 96%);
-  --surface-rim: oklch(100% 0 0 / 16%);
-  --surface-rim-strong: oklch(100% 0 0 / 26%);
-  --surface-rule-soft: oklch(100% 0 0 / 12%);
-  --popover-face: oklch(17% 0.022 258 / 98%);
-  --popover-rim: oklch(100% 0 0 / 18%);
-  --popover-ring: inset 0 0 0 0.5px oklch(100% 0 0 / 18%);
-  --popover-shadow: 0 18px 42px -10px oklch(0% 0 0 / 58%);
-  --popover-surface-shadow: inset 0 0 0 0.5px oklch(100% 0 0 / 18%), 0 18px 42px -10px oklch(0% 0 0 / 58%);
-  --popover-divider: oklch(100% 0 0 / 14%);
-  --popover-icon-ink: oklch(84% 0.012 255);
-  --dialog-face: oklch(17% 0.022 258 / 98%);
-  --dialog-scrim: oklch(6% 0.012 258 / 56%);
-  --dialog-cancel-face: oklch(26% 0.018 258);
-  --dialog-shadow: 0 28px 64px -12px oklch(0% 0 0 / 64%), 0 10px 24px -6px oklch(0% 0 0 / 44%);
-  --dialog-surface-shadow: inset 0 0 0 0.5px oklch(100% 0 0 / 18%), var(--dialog-shadow);
-  --hairline: oklch(100% 0 0 / 15%);
-  --hairline-strong: oklch(100% 0 0 / 26%);
-  --control-rest: oklch(24% 0.022 258 / 90%);
-  --control-rest-hover: oklch(30% 0.024 258 / 96%);
-  --control-field: oklch(14% 0.018 258 / 96%);
-  --control-wash: oklch(25% 0.022 258 / 86%);
-  --control-wash-hover: oklch(31% 0.024 258 / 94%);
-  --control-hover-fill: oklch(100% 0 0 / 10%);
-  --control-hover-rim: oklch(100% 0 0 / 28%);
-  --control-open-rim: oklch(100% 0 0 / 34%);
+  --surface-panel: oklch(19% 0.022 258 / 50%);
+  --surface-panel-raised: oklch(23% 0.022 258 / 60%);
+  --surface-glass: oklch(16% 0.024 258 / 54%);
+  --surface-glass-strong: oklch(15% 0.024 258 / 60%);
+  --surface-rim: oklch(94% 0.016 248 / 20%);
+  --surface-rim-strong: oklch(94% 0.018 248 / 30%);
+  --surface-rule-soft: oklch(94% 0.016 248 / 14%);
+  --popover-face: oklch(15% 0.024 258 / 54%);
+  --popover-rim: oklch(92% 0.020 248 / 26%);
+  --popover-ring: inset 0 0 0 0.5px oklch(92% 0.020 248 / 26%);
+  --popover-shadow: 0 18px 44px -10px oklch(0% 0 0 / 50%);
+  --popover-surface-shadow: inset 0 0 0 0.5px oklch(92% 0.020 248 / 26%), inset 0 1px 0 oklch(98% 0.014 246 / 20%), 0 18px 44px -10px oklch(0% 0 0 / 50%);
+  --popover-divider: oklch(92% 0.018 248 / 16%);
+  --popover-icon-ink: oklch(86% 0.012 252);
+  --dialog-face: oklch(15% 0.024 258 / 64%);
+  --dialog-scrim: oklch(6% 0.014 258 / 44%);
+  --dialog-cancel-face: oklch(26% 0.018 258 / 82%);
+  --dialog-shadow: 0 28px 64px -12px oklch(0% 0 0 / 60%), 0 10px 24px -6px oklch(0% 0 0 / 40%);
+  --dialog-surface-shadow: inset 0 0 0 0.5px oklch(92% 0.020 248 / 22%), inset 0 1px 0 oklch(98% 0.014 246 / 16%), var(--dialog-shadow);
+  --hairline: oklch(92% 0.018 248 / 16%);
+  --hairline-strong: oklch(92% 0.020 248 / 28%);
+  --control-rest: oklch(98% 0.012 248 / 10%);
+  --control-rest-hover: oklch(98% 0.012 248 / 18%);
+  --control-field: oklch(12% 0.020 258 / 56%);
+  --control-wash: oklch(98% 0.012 248 / 11%);
+  --control-wash-hover: oklch(98% 0.012 248 / 19%);
+  --control-hover-fill: oklch(100% 0 0 / 11%);
+  --control-hover-rim: oklch(96% 0.016 248 / 28%);
+  --control-open-rim: oklch(96% 0.016 248 / 36%);
   --control-tint-fill: color-mix(in oklch, var(--mongle-amber) 14%, transparent);
   --control-tint-ink: oklch(97% 0.006 85);
-  --wash-hover: oklch(100% 0 0 / 10%);
-  --wash-selected: color-mix(in oklch, var(--mongle-amber) 14%, oklch(100% 0 0 / 7%));
-  --focus-wash: oklch(100% 0 0 / 12%);
-  --focus-face: inset 0 0 0 100vmax oklch(100% 0 0 / 12%);
-  --field-focus-edge: 0 0 0 1px oklch(100% 0 0 / 28%);
-  --quiet-switch-track: oklch(28% 0.02 258 / 90%);
-  --quiet-switch-rim: oklch(100% 0 0 / 24%);
+  --wash-hover: oklch(98% 0.012 248 / 11%);
+  --wash-selected: oklch(96% 0.016 248 / 12%);
+  --focus-wash: oklch(98% 0.012 248 / 14%);
+  --focus-face: inset 0 0 0 100vmax oklch(98% 0.012 248 / 14%);
+  --field-focus-edge: 0 0 0 1px oklch(96% 0.016 248 / 30%);
+  --quiet-switch-track: oklch(28% 0.02 258 / 86%);
+  --quiet-switch-rim: oklch(96% 0.016 248 / 24%);
   --quiet-switch-knob: oklch(97% 0.006 85);
-  --scrollbar-thumb: oklch(72% 0.012 255 / 32%);
-  --scrollbar-thumb-hover: oklch(82% 0.012 255 / 50%);
+  --scrollbar-thumb: oklch(86% 0.014 248 / 30%);
+  --scrollbar-thumb-hover: oklch(92% 0.014 248 / 48%);
   --provider-claude: var(--mongle-amber);
-  --provider-codex: oklch(82% 0.02 248);
+  --provider-codex: oklch(86% 0.02 248);
   --provider-xai: var(--mongle-cerulean);
   --provider-opencode: var(--mongle-moss);
   --provider-gemini: var(--mongle-indigo);
-  --provider-anthropic: var(--mongle-plum);
+  --provider-antigravity: var(--mongle-plum);
+  --provider-anthropic: var(--mongle-rose);
   --aurora: var(--mongle-teal);
   --aurora-ink: var(--mongle-teal);
-  --aurora-glow: color-mix(in oklch, var(--mongle-teal) 14%, transparent);
+  --aurora-glow: color-mix(in oklch, var(--mongle-teal) 16%, transparent);
   --warn: var(--mongle-amber);
   --warn-ink: var(--mongle-amber);
-  --warn-glow: color-mix(in oklch, var(--mongle-amber) 14%, transparent);
+  --warn-glow: color-mix(in oklch, var(--mongle-amber) 16%, transparent);
   --coral: var(--mongle-crimson);
   --coral-ink: var(--mongle-crimson);
-  --coral-glow: color-mix(in oklch, var(--mongle-crimson) 14%, transparent);
+  --coral-glow: color-mix(in oklch, var(--mongle-crimson) 16%, transparent);
   --positive: var(--mongle-moss);
   --positive-ink: var(--mongle-moss);
-  --positive-glow: color-mix(in oklch, var(--mongle-moss) 14%, transparent);
+  --positive-glow: color-mix(in oklch, var(--mongle-moss) 16%, transparent);
   --apex: var(--mongle-plum);
   --apex-ink: var(--mongle-plum);
   --crest: var(--mongle-amber);
@@ -373,8 +376,8 @@ html[data-window-drag="true"] .the-world-root :is(
   --gauge-face: var(--text-primary);
   --gauge-fill: var(--brass);
   --gauge-rim: var(--hairline);
-  --gauge-fill-neutral: color-mix(in oklch, var(--ink-pearl) 22%, var(--ink-mid));
-  --gauge-fill-warn: color-mix(in oklab, var(--warn) 44%, var(--ink-mid));
+  --gauge-fill-neutral: color-mix(in oklch, var(--ink-pearl) 24%, var(--ink-mid));
+  --gauge-fill-warn: color-mix(in oklab, var(--warn) 48%, var(--ink-mid));
 }
 
 /* 기본 z-index가 3D 캔버스(z 96)보다 낮은 전역 콘솔 모달·팝오버를 99(--z-overlay - 1)로 끌어올려 가려짐을 막는다. */
@@ -383,6 +386,7 @@ html[data-window-drag="true"] .the-world-root :is(
   .approval-toasts,
   .commodore-create-scrim,
   .commodore-delete-scrim,
+  .objective-search-overlay,
   .objectives-zoom-backdrop,
   .objectives-cal,
   .theater-menu,
@@ -394,13 +398,43 @@ html[data-window-drag="true"] .the-world-root :is(
   z-index: calc(var(--z-overlay) - 1);
 }
 
+/* 더 월드 문맥에서 열리는 콘솔 팝오버·메뉴·모달 표면을 단일 경로로 반투명 리퀴드 글래스화한다. */
 :root[data-the-world-open="true"] :is(
+  .approval-surface,
+  .quota-popover,
+  .quota-hover-card,
+  .objective-search-card,
+  .theater-menu,
+  .commodore-create-dialog,
+  .commodore-create-machine-popup,
+  .commodore-palette,
+  .settings-modal,
+  .keyboard-shortcuts-dialog,
+  .toolbar-tip,
+  .objectives-cal,
+  .objectives-graph-popup,
   .conversation-profile-popover,
   .avatar-editor-popover
 ) {
-  --popover-face: oklch(17% 0.024 258 / 90%);
-  backdrop-filter: blur(20px) saturate(140%);
-  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(165%);
+  -webkit-backdrop-filter: blur(14px) saturate(165%);
+}
+
+/* 반투명 글래스 팝오버에서 회전 마름모 꼬리의 안쪽 절반을 잘라 이중 합성 이음선을 없앤다. */
+:root[data-the-world-open="true"] .approval-surface.is-anchored.is-side .approval-nib {
+  clip-path: polygon(0 0, 100% 100%, 0 100%);
+  backdrop-filter: blur(14px) saturate(165%);
+  -webkit-backdrop-filter: blur(14px) saturate(165%);
+}
+
+:root[data-the-world-open="true"] .quota-hover-card .quota-hover-card__arrow {
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+  backdrop-filter: blur(14px) saturate(165%);
+  -webkit-backdrop-filter: blur(14px) saturate(165%);
+}
+
+:root[data-the-world-open="true"] .quota-hover-card[data-placement="below"] .quota-hover-card__arrow {
+  clip-path: polygon(0 0, 100% 0, 0 100%);
 }
 
 /* 드로어 모델·좌표 선택 포털은 뒤 대화 글씨가 비치지 않도록 불투명 표면 사용 (밤) */
@@ -11913,38 +11947,7 @@ html[data-window-drag="true"] .the-world-root :is(
   color: oklch(95% 0.01 85);
 }
 
-/* ── Round 1 커머셜 UX: 좌상단 현재 구역 배지 · 최초 진입 온보딩 힌트 · 접이식 바이옴 · 선물 포커스 ── */
-
-.the-world-zone-badge {
-  position: absolute;
-  top: var(--space-3);
-  left: calc(var(--world-sidebar-inset, 0px) + var(--space-3));
-  z-index: 9;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 36px;
-  max-width: min(260px, calc(100cqi - var(--world-sidebar-inset, 0px) - 24px));
-  padding: 0 11px;
-  border-radius: var(--radius-md);
-  border: 1px solid oklch(100% 0 0 / 16%);
-  background: oklch(13% 0.016 255 / 86%);
-  backdrop-filter: blur(22px) saturate(165%);
-  box-shadow: var(--shadow-soft), inset 0 1px 0 oklch(100% 0 0 / 10%);
-  color: oklch(96% 0.006 255);
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-bold);
-  cursor: default;
-  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft);
-}
-
-.the-world-zone-badge-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+/* ── Round 1 커머셜 UX: 최초 진입 온보딩 힌트 · 접이식 바이옴 · 선물 포커스 ── */
 
 .the-world-help-btn {
   padding: 0 8px;
@@ -11953,7 +11956,7 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-onboarding-hint {
   position: absolute;
   left: calc(var(--world-sidebar-inset, 0px) + var(--space-3));
-  top: calc(var(--space-3) + 44px);
+  top: var(--space-3);
   z-index: 6;
   display: inline-flex;
   align-items: center;
@@ -12053,10 +12056,8 @@ html[data-window-drag="true"] .the-world-root :is(
   box-shadow: 0 0 0 1px color-mix(in oklch, var(--mongle-amber) 36%, transparent);
 }
 
-.the-world-root.is-photo-mode .the-world-zone-badge,
 .the-world-root.is-photo-mode .the-world-onboarding-hint,
 .the-world-root.is-photo-mode .the-world-pond-card,
-.the-world-root.is-cinema-mode .the-world-zone-badge,
 .the-world-root.is-cinema-mode .the-world-onboarding-hint,
 .the-world-root.is-cinema-mode .the-world-pond-card {
   opacity: 0;
@@ -12334,7 +12335,6 @@ html[data-window-drag="true"] .the-world-root :is(
   .the-world-fast-travel-chat-btn:focus-visible,
   .the-world-fast-travel-expand-btn:focus-visible,
   .the-world-fast-travel-district-item:focus-visible,
-  .the-world-zone-badge:focus-visible,
   .the-world-onboarding-hint-close:focus-visible,
   .the-world-district-biome-toggle:focus-visible,
   .the-world-wr-rank-visit:focus-visible,
@@ -16009,51 +16009,12 @@ html[data-window-drag="true"] .the-world-root :is(
   --world-hud-recessed-opacity: 0.94;
 }
 
-/* 좌상단 현재 체류 구역 표시 앵커 — 사이드바 폭(--world-sidebar-inset)만큼 오른쪽에 정렬 */
-.the-world-zone-anchor {
-  position: absolute;
-  top: var(--space-3);
-  left: calc(var(--world-sidebar-inset, 0px) + var(--space-3));
-  z-index: 9;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-2);
-  pointer-events: none;
-}
-
-.the-world-root.is-photo-mode .the-world-zone-anchor,
-.the-world-root.is-cinema-mode .the-world-zone-anchor {
-  opacity: 0;
-  pointer-events: none;
-}
-
-.the-world-root.is-modal-open .the-world-hud-top,
-.the-world-root.is-modal-open .the-world-zone-anchor {
+.the-world-root.is-modal-open .the-world-hud-top {
   opacity: 0.52;
   pointer-events: none;
 }
 
-.the-world-root.is-modal-open .the-world-hud-top *,
-.the-world-root.is-modal-open .the-world-zone-anchor * {
-  pointer-events: none;
-}
-
-.the-world-zone-anchor .the-world-zone-badge {
-  position: relative;
-  top: auto;
-  left: auto;
-  z-index: auto;
-  height: 34px;
-  padding: 0 12px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--world-hud-border);
-  background: var(--world-hud-glass);
-  backdrop-filter: blur(16px) saturate(180%);
-  -webkit-backdrop-filter: blur(16px) saturate(180%);
-  box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
-  color: var(--world-hud-ink-strong);
-  font-weight: var(--weight-bold);
+.the-world-root.is-modal-open .the-world-hud-top * {
   pointer-events: none;
 }
 
@@ -16128,7 +16089,6 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-hud-top .the-world-keycap,
-.the-world-zone-badge .the-world-keycap,
 .the-world-quick-bar .the-world-keycap {
   background: var(--world-glass-keycap);
   border-color: var(--world-glass-keycap-border);
@@ -17155,7 +17115,7 @@ html[data-window-drag="true"] .the-world-root :is(
   --control-field: oklch(14% 0.020 258 / 76%);
 }
 
-/* 포털 팝오버·메뉴도 현재 더 월드 시간대(낮/노을)를 따라가도록 동기화 */
+/* 포털 팝오버·메뉴도 현재 더 월드 시간대(낮/노을) 리퀴드 글래스를 따라가도록 동기화 */
 :root[data-the-world-open="true"][data-the-world-sky-phase="day"] :is(
   .approval-surface,
   .approval-toasts,
@@ -17171,7 +17131,10 @@ html[data-window-drag="true"] .the-world-root :is(
   .fc-select__popup,
   .fc-confirm-scrim,
   .quota-popover,
+  .quota-hover-card,
   .quota-signin-scrim,
+  .objective-search-overlay,
+  .settings-modal-scrim,
   .agent-chat-coord-pop,
   .directory-browser-overlay,
   .objectives-zoom-backdrop,
@@ -17187,66 +17150,89 @@ html[data-window-drag="true"] .the-world-root :is(
   color-scheme: light;
   --ink-abyss: oklch(96% 0.008 98);
   --ink-deep: oklch(97.5% 0.007 98);
-  --ink-mid: oklch(94% 0.010 98);
-  --ink-veil: oklch(90% 0.012 98);
-  --ink-rim: oklch(32% 0.020 252 / 22%);
-  --ink-fog: oklch(44% 0.016 252);
-  --ink-muted: oklch(38% 0.018 252);
-  --ink-spectral: oklch(26% 0.022 252);
-  --ink-pearl: oklch(15% 0.024 252);
-  --text-primary: oklch(18% 0.024 252);
-  --text-secondary: oklch(34% 0.020 252);
-  --text-tertiary: oklch(46% 0.016 252);
+  --ink-mid: oklch(92% 0.010 98);
+  --ink-veil: oklch(88% 0.012 98);
+  --ink-rim: oklch(32% 0.020 252 / 24%);
+  --ink-fog: oklch(40% 0.018 252);
+  --ink-muted: oklch(34% 0.018 252);
+  --ink-spectral: oklch(24% 0.022 252);
+  --ink-pearl: oklch(14% 0.024 252);
+  --text-primary: oklch(16% 0.024 252);
+  --text-secondary: oklch(32% 0.020 252);
+  --text-tertiary: oklch(44% 0.018 252);
   --text-on-brass: oklch(99% 0.004 98);
-  --brass: oklch(24% 0.022 252);
-  --brass-bright: oklch(15% 0.024 252);
-  --brass-ink: oklch(22% 0.024 252);
-  --brass-quiet-ink: oklch(40% 0.018 252);
+  --brass: oklch(22% 0.022 252);
+  --brass-bright: oklch(14% 0.024 252);
+  --brass-ink: oklch(20% 0.024 252);
+  --brass-quiet-ink: oklch(38% 0.018 252);
   --canvas-abyss: oklch(96% 0.008 98);
   --conversation-surface: oklch(98.5% 0.007 98);
-  --surface-panel: oklch(98.5% 0.007 98 / 94%);
-  --surface-panel-raised: oklch(99.4% 0.004 98 / 96%);
-  --surface-pillar: oklch(95.6% 0.010 92 / 88%);
-  --surface-sunken: oklch(94.4% 0.011 92 / 80%);
-  --surface-glass: oklch(98% 0.008 98 / 92%);
-  --surface-glass-strong: oklch(98.6% 0.006 96 / 96%);
-  --popover-face: oklch(98.5% 0.007 98 / 96%);
-  --popover-rim: oklch(32% 0.022 145 / 18%);
-  --popover-ring: inset 0 0 0 0.5px oklch(32% 0.022 145 / 18%);
+  --surface-panel: oklch(98.8% 0.006 96 / 58%);
+  --surface-panel-raised: oklch(99.5% 0.004 96 / 72%);
+  --surface-pillar: oklch(95.6% 0.010 92 / 64%);
+  --surface-sunken: oklch(94.4% 0.011 92 / 58%);
+  --surface-glass: oklch(98.6% 0.006 96 / 66%);
+  --surface-glass-strong: oklch(99% 0.005 96 / 74%);
+  --popover-face: oklch(98.8% 0.006 96 / 68%);
+  --popover-rim: oklch(32% 0.022 145 / 22%);
+  --popover-ring: inset 0 0 0 0.5px oklch(32% 0.022 145 / 22%);
   --popover-shadow: 0 14px 36px -8px oklch(24% 0.024 220 / 18%);
-  --popover-surface-shadow: inset 0 0 0 0.5px oklch(32% 0.022 145 / 20%), inset 0 1px 0 oklch(100% 0 0 / 82%), 0 14px 36px -8px oklch(24% 0.024 220 / 20%);
-  --popover-divider: oklch(42% 0.018 88 / 14%);
-  --popover-icon-ink: oklch(34% 0.020 252);
-  --dialog-face: oklch(98.5% 0.007 98 / 96%);
-  --dialog-scrim: oklch(24% 0.020 220 / 26%);
-  --dialog-cancel-face: oklch(94.5% 0.010 92);
+  --popover-surface-shadow: inset 0 0 0 0.5px oklch(32% 0.022 145 / 22%), inset 0 1px 0 oklch(100% 0 0 / 88%), 0 14px 36px -8px oklch(24% 0.024 220 / 20%);
+  --popover-divider: oklch(34% 0.018 252 / 14%);
+  --popover-icon-ink: oklch(30% 0.020 252);
+  --dialog-face: oklch(99% 0.005 96 / 76%);
+  --dialog-scrim: oklch(24% 0.020 220 / 24%);
+  --dialog-cancel-face: oklch(94.5% 0.010 92 / 84%);
   --dialog-shadow: 0 22px 54px -12px oklch(22% 0.024 220 / 22%), 0 6px 18px -6px oklch(22% 0.020 220 / 12%);
-  --dialog-surface-shadow: inset 0 1px 0 oklch(100% 0 0 / 84%), var(--dialog-shadow);
-  --surface-rim: oklch(42% 0.018 88 / 16%);
-  --surface-rim-strong: oklch(42% 0.018 88 / 26%);
-  --surface-rule-soft: oklch(42% 0.018 88 / 12%);
-  --hairline: oklch(42% 0.018 88 / 14%);
-  --hairline-strong: oklch(42% 0.018 88 / 24%);
-  --control-rest: oklch(99.2% 0.005 94 / 88%);
-  --control-rest-hover: oklch(100% 0.003 94 / 96%);
-  --control-field: oklch(99.6% 0.003 96 / 92%);
-  --control-wash: oklch(94.5% 0.011 92 / 72%);
-  --control-wash-hover: oklch(92.4% 0.013 90 / 84%);
-  --control-hover-fill: oklch(92.4% 0.013 90 / 56%);
-  --control-hover-rim: oklch(48% 0.018 86 / 28%);
-  --control-open-rim: oklch(48% 0.018 86 / 36%);
-  --focus-wash: oklch(92.4% 0.013 90 / 62%);
-  --focus-face: inset 0 0 0 100vmax oklch(92.4% 0.013 90 / 52%);
-  --field-focus-edge: 0 0 0 1px oklch(48% 0.018 86 / 32%);
-  --wash-hover: oklch(93.2% 0.012 92 / 64%);
-  --wash-selected: color-mix(in oklch, var(--mongle-amber) 16%, oklch(99.4% 0.004 94 / 92%));
-}
-
-:root[data-the-world-open="true"][data-the-world-sky-phase="day"] :is(
-  .conversation-profile-popover,
-  .avatar-editor-popover
-) {
-  --popover-face: oklch(98.5% 0.008 98 / 94%);
+  --dialog-surface-shadow: inset 0 0 0 0.5px oklch(32% 0.022 145 / 20%), inset 0 1px 0 oklch(100% 0 0 / 88%), var(--dialog-shadow);
+  --surface-rim: oklch(34% 0.018 252 / 16%);
+  --surface-rim-strong: oklch(34% 0.018 252 / 26%);
+  --surface-rule-soft: oklch(34% 0.018 252 / 12%);
+  --hairline: oklch(34% 0.018 252 / 15%);
+  --hairline-strong: oklch(34% 0.018 252 / 26%);
+  --control-rest: oklch(100% 0 0 / 56%);
+  --control-rest-hover: oklch(100% 0 0 / 80%);
+  --control-field: oklch(100% 0 0 / 68%);
+  --control-wash: oklch(32% 0.020 252 / 8%);
+  --control-wash-hover: oklch(32% 0.020 252 / 14%);
+  --control-hover-fill: oklch(32% 0.020 252 / 8%);
+  --control-hover-rim: oklch(34% 0.020 252 / 26%);
+  --control-open-rim: oklch(34% 0.020 252 / 36%);
+  --focus-wash: oklch(32% 0.020 252 / 10%);
+  --focus-face: inset 0 0 0 100vmax oklch(32% 0.020 252 / 10%);
+  --field-focus-edge: 0 0 0 1px oklch(34% 0.020 252 / 30%);
+  --wash-hover: oklch(32% 0.020 252 / 8%);
+  --wash-selected: color-mix(in oklch, var(--mongle-amber) 14%, oklch(100% 0 0 / 34%));
+  --scrollbar-thumb: oklch(28% 0.022 252 / 24%);
+  --scrollbar-thumb-hover: oklch(24% 0.024 252 / 42%);
+  --provider-claude: color-mix(in oklch, var(--mongle-amber) 56%, oklch(20% 0.026 58));
+  --provider-codex: oklch(26% 0.022 252);
+  --provider-xai: color-mix(in oklch, var(--mongle-cerulean) 56%, oklch(20% 0.026 240));
+  --provider-opencode: color-mix(in oklch, var(--mongle-moss) 54%, oklch(20% 0.024 146));
+  --provider-gemini: color-mix(in oklch, var(--mongle-indigo) 58%, oklch(20% 0.026 266));
+  --provider-antigravity: color-mix(in oklch, var(--mongle-plum) 58%, oklch(20% 0.026 306));
+  --provider-anthropic: color-mix(in oklch, var(--mongle-crimson) 56%, oklch(20% 0.026 24));
+  --aurora: color-mix(in oklch, var(--mongle-teal) 56%, oklch(22% 0.024 186));
+  --aurora-ink: color-mix(in oklch, var(--mongle-teal) 50%, oklch(18% 0.024 186));
+  --aurora-glow: color-mix(in oklch, var(--aurora) 14%, transparent);
+  --warn: color-mix(in oklch, var(--mongle-amber) 60%, oklch(26% 0.028 60));
+  --warn-ink: color-mix(in oklch, var(--mongle-amber) 50%, oklch(20% 0.026 58));
+  --warn-glow: color-mix(in oklch, var(--warn) 14%, transparent);
+  --coral: color-mix(in oklch, var(--mongle-crimson) 58%, oklch(22% 0.026 24));
+  --coral-ink: color-mix(in oklch, var(--mongle-crimson) 52%, oklch(18% 0.026 24));
+  --coral-glow: color-mix(in oklch, var(--coral) 14%, transparent);
+  --positive: color-mix(in oklch, var(--mongle-moss) 56%, oklch(22% 0.024 146));
+  --positive-ink: color-mix(in oklch, var(--mongle-moss) 50%, oklch(18% 0.024 146));
+  --positive-glow: color-mix(in oklch, var(--positive) 14%, transparent);
+  --apex: color-mix(in oklch, var(--mongle-plum) 58%, oklch(22% 0.024 306));
+  --apex-ink: color-mix(in oklch, var(--mongle-plum) 52%, oklch(18% 0.024 306));
+  --crest: var(--warn);
+  --crest-ink: var(--warn-ink);
+  --gauge-face: var(--text-primary);
+  --gauge-fill: var(--brass);
+  --gauge-rim: var(--hairline);
+  --gauge-fill-neutral: color-mix(in oklch, var(--ink-pearl) 26%, var(--ink-mid));
+  --gauge-fill-warn: color-mix(in oklab, var(--warn) 54%, var(--ink-mid));
 }
 
 /* 드로어 모델·좌표 선택 포털은 뒤 대화 글씨가 비치지 않도록 불투명 표면 사용 (낮) */
@@ -17274,7 +17260,10 @@ html[data-window-drag="true"] .the-world-root :is(
   .fc-select__popup,
   .fc-confirm-scrim,
   .quota-popover,
+  .quota-hover-card,
   .quota-signin-scrim,
+  .objective-search-overlay,
+  .settings-modal-scrim,
   .agent-chat-coord-pop,
   .directory-browser-overlay,
   .objectives-zoom-backdrop,
@@ -17293,66 +17282,87 @@ html[data-window-drag="true"] .the-world-root :is(
   --ink-mid: oklch(26% 0.024 34);
   --ink-veil: oklch(32% 0.024 36);
   --ink-rim: oklch(44% 0.022 44);
-  --ink-fog: oklch(72% 0.018 64);
-  --ink-muted: oklch(78% 0.018 66);
-  --ink-spectral: oklch(88% 0.016 70);
+  --ink-fog: oklch(74% 0.018 66);
+  --ink-muted: oklch(80% 0.018 68);
+  --ink-spectral: oklch(90% 0.016 72);
   --ink-pearl: oklch(98% 0.010 78);
-  --text-primary: oklch(96% 0.014 74);
-  --text-secondary: oklch(84% 0.018 68);
-  --text-tertiary: oklch(76% 0.018 64);
+  --text-primary: oklch(97% 0.012 76);
+  --text-secondary: oklch(87% 0.016 70);
+  --text-tertiary: oklch(78% 0.018 66);
   --text-on-brass: oklch(18% 0.024 32);
-  --brass: oklch(95% 0.016 76);
+  --brass: oklch(96% 0.014 78);
   --brass-bright: oklch(99% 0.010 80);
-  --brass-ink: oklch(95% 0.016 76);
-  --brass-quiet-ink: oklch(80% 0.018 66);
+  --brass-ink: oklch(96% 0.014 78);
+  --brass-quiet-ink: oklch(82% 0.018 68);
   --canvas-abyss: oklch(18% 0.024 32);
   --conversation-surface: oklch(21% 0.024 32);
-  --surface-panel: color-mix(in oklch, var(--mongle-amber) 11%, oklch(21% 0.024 32 / 94%));
-  --surface-panel-raised: color-mix(in oklch, var(--mongle-amber) 14%, oklch(25% 0.024 34 / 95%));
-  --surface-pillar: color-mix(in oklch, var(--mongle-amber) 9%, oklch(19% 0.024 32 / 86%));
-  --surface-sunken: color-mix(in oklch, var(--mongle-amber) 7%, oklch(16% 0.022 30 / 82%));
-  --surface-glass: color-mix(in oklch, var(--mongle-amber) 11%, oklch(22% 0.024 32 / 88%));
-  --surface-glass-strong: color-mix(in oklch, var(--mongle-amber) 12%, oklch(21% 0.024 32 / 94%));
-  --popover-face: color-mix(in oklch, var(--mongle-amber) 11%, oklch(21% 0.024 32 / 95%));
-  --popover-rim: color-mix(in oklch, var(--mongle-amber) 24%, oklch(88% 0.024 62 / 24%));
-  --popover-ring: inset 0 0 0 0.5px color-mix(in oklch, var(--mongle-amber) 24%, oklch(88% 0.024 62 / 24%));
-  --popover-shadow: 0 16px 38px -10px oklch(12% 0.024 25 / 54%);
-  --popover-surface-shadow: inset 0 0 0 0.5px color-mix(in oklch, var(--mongle-amber) 24%, oklch(88% 0.024 62 / 24%)), inset 0 1px 0 color-mix(in oklch, var(--mongle-amber) 18%, oklch(95% 0.022 68 / 22%)), 0 16px 38px -10px oklch(12% 0.024 25 / 54%);
-  --popover-divider: color-mix(in oklch, var(--mongle-amber) 18%, oklch(92% 0.024 68 / 15%));
-  --popover-icon-ink: oklch(86% 0.018 70);
-  --dialog-face: color-mix(in oklch, var(--mongle-amber) 11%, oklch(21% 0.024 32 / 95%));
-  --dialog-scrim: oklch(10% 0.022 26 / 54%);
-  --dialog-cancel-face: color-mix(in oklch, var(--mongle-amber) 10%, oklch(27% 0.024 34));
-  --dialog-shadow: 0 26px 60px -12px oklch(10% 0.022 25 / 60%), 0 8px 22px -6px oklch(10% 0.020 25 / 42%);
-  --dialog-surface-shadow: inset 0 0 0 0.5px color-mix(in oklch, var(--mongle-amber) 24%, oklch(88% 0.024 62 / 24%)), var(--dialog-shadow);
-  --surface-rim: color-mix(in oklch, var(--mongle-amber) 22%, oklch(88% 0.024 62 / 20%));
-  --surface-rim-strong: color-mix(in oklch, var(--mongle-amber) 28%, oklch(88% 0.024 62 / 28%));
+  --surface-panel: oklch(22% 0.026 36 / 48%);
+  --surface-panel-raised: oklch(26% 0.026 38 / 58%);
+  --surface-pillar: oklch(20% 0.026 34 / 56%);
+  --surface-sunken: oklch(17% 0.024 32 / 54%);
+  --surface-glass: oklch(20% 0.026 36 / 54%);
+  --surface-glass-strong: oklch(19% 0.026 35 / 60%);
+  --popover-face: oklch(20% 0.026 36 / 54%);
+  --popover-rim: oklch(95% 0.026 72 / 26%);
+  --popover-ring: inset 0 0 0 0.5px oklch(95% 0.026 72 / 26%);
+  --popover-shadow: 0 16px 38px -10px oklch(12% 0.024 25 / 44%);
+  --popover-surface-shadow: inset 0 0 0 0.5px oklch(95% 0.026 72 / 26%), inset 0 1px 0 oklch(99% 0.022 76 / 22%), 0 16px 38px -10px oklch(12% 0.024 25 / 44%);
+  --popover-divider: oklch(94% 0.024 70 / 17%);
+  --popover-icon-ink: oklch(88% 0.018 70);
+  --dialog-face: oklch(19% 0.026 35 / 64%);
+  --dialog-scrim: oklch(10% 0.022 26 / 44%);
+  --dialog-cancel-face: color-mix(in oklch, var(--mongle-amber) 10%, oklch(27% 0.024 34 / 82%));
+  --dialog-shadow: 0 26px 60px -12px oklch(10% 0.022 25 / 56%), 0 8px 22px -6px oklch(10% 0.020 25 / 38%);
+  --dialog-surface-shadow: inset 0 0 0 0.5px color-mix(in oklch, var(--mongle-amber) 24%, oklch(90% 0.024 64 / 24%)), inset 0 1px 0 color-mix(in oklch, var(--mongle-amber) 18%, oklch(96% 0.022 70 / 20%)), var(--dialog-shadow);
+  --surface-rim: color-mix(in oklch, var(--mongle-amber) 22%, oklch(90% 0.024 64 / 20%));
+  --surface-rim-strong: color-mix(in oklch, var(--mongle-amber) 28%, oklch(90% 0.024 64 / 28%));
   --surface-rule-soft: color-mix(in oklch, var(--mongle-amber) 16%, oklch(92% 0.024 68 / 14%));
-  --hairline: color-mix(in oklch, var(--mongle-amber) 16%, oklch(88% 0.024 62 / 16%));
-  --hairline-strong: color-mix(in oklch, var(--mongle-amber) 24%, oklch(88% 0.024 62 / 24%));
-  --control-rest: color-mix(in oklch, var(--mongle-amber) 10%, oklch(26% 0.024 34 / 78%));
-  --control-rest-hover: color-mix(in oklch, var(--mongle-amber) 16%, oklch(32% 0.026 36 / 88%));
-  --control-field: color-mix(in oklch, var(--mongle-amber) 8%, oklch(18% 0.022 32 / 84%));
-  --control-wash: color-mix(in oklch, var(--mongle-amber) 9%, oklch(17% 0.022 31 / 62%));
-  --control-wash-hover: color-mix(in oklch, var(--mongle-amber) 16%, oklch(26% 0.024 34 / 78%));
-  --control-hover-fill: oklch(98% 0.022 68 / 10%);
+  --hairline: color-mix(in oklch, var(--mongle-amber) 16%, oklch(90% 0.024 64 / 17%));
+  --hairline-strong: color-mix(in oklch, var(--mongle-amber) 24%, oklch(90% 0.024 64 / 28%));
+  --control-rest: oklch(98% 0.022 72 / 11%);
+  --control-rest-hover: oklch(98% 0.022 72 / 19%);
+  --control-field: oklch(16% 0.024 32 / 56%);
+  --control-wash: oklch(98% 0.022 72 / 11%);
+  --control-wash-hover: oklch(98% 0.022 72 / 19%);
+  --control-hover-fill: oklch(98% 0.022 68 / 11%);
   --control-hover-rim: color-mix(in oklch, var(--mongle-amber) 34%, oklch(92% 0.024 68 / 26%));
   --control-open-rim: color-mix(in oklch, var(--mongle-amber) 48%, oklch(92% 0.024 68 / 32%));
-  --wash-hover: oklch(98% 0.022 68 / 10%);
-  --wash-selected: color-mix(in oklch, var(--mongle-amber) 22%, oklch(28% 0.026 36 / 84%));
-  --focus-wash: oklch(98% 0.022 68 / 12%);
-  --focus-face: inset 0 0 0 100vmax oklch(98% 0.022 68 / 12%);
+  --wash-hover: oklch(98% 0.022 68 / 11%);
+  --wash-selected: color-mix(in oklch, var(--mongle-amber) 16%, oklch(98% 0.022 72 / 9%));
+  --focus-wash: oklch(98% 0.022 68 / 13%);
+  --focus-face: inset 0 0 0 100vmax oklch(98% 0.022 68 / 13%);
   --field-focus-edge: 0 0 0 1px color-mix(in oklch, var(--mongle-amber) 44%, oklch(92% 0.024 68 / 28%));
   --commodore-settings-line: color-mix(in oklch, var(--mongle-amber) 18%, oklch(92% 0.024 68 / 15%));
-  --scrollbar-thumb: oklch(84% 0.020 68 / 28%);
-  --scrollbar-thumb-hover: oklch(90% 0.022 72 / 44%);
-}
-
-:root[data-the-world-open="true"][data-the-world-sky-phase="sunset"] :is(
-  .conversation-profile-popover,
-  .avatar-editor-popover
-) {
-  --popover-face: color-mix(in oklch, var(--mongle-amber) 12%, oklch(21% 0.024 32 / 90%));
+  --scrollbar-thumb: oklch(86% 0.020 68 / 30%);
+  --scrollbar-thumb-hover: oklch(92% 0.022 72 / 46%);
+  --provider-claude: color-mix(in oklch, var(--mongle-amber) 80%, oklch(98% 0.014 80));
+  --provider-codex: oklch(90% 0.018 74);
+  --provider-xai: color-mix(in oklch, var(--mongle-cerulean) 74%, oklch(96% 0.016 78));
+  --provider-opencode: color-mix(in oklch, var(--mongle-moss) 74%, oklch(96% 0.016 78));
+  --provider-gemini: color-mix(in oklch, var(--mongle-indigo) 74%, oklch(96% 0.016 78));
+  --provider-antigravity: color-mix(in oklch, var(--mongle-plum) 74%, oklch(96% 0.016 76));
+  --provider-anthropic: color-mix(in oklch, var(--mongle-rose) 76%, oklch(96% 0.016 74));
+  --aurora: color-mix(in oklch, var(--mongle-teal) 72%, oklch(97% 0.016 78));
+  --aurora-ink: var(--aurora);
+  --aurora-glow: color-mix(in oklch, var(--aurora) 16%, transparent);
+  --warn: color-mix(in oklch, var(--mongle-amber) 78%, oklch(98% 0.014 80));
+  --warn-ink: var(--warn);
+  --warn-glow: color-mix(in oklch, var(--warn) 16%, transparent);
+  --coral: color-mix(in oklch, var(--mongle-crimson) 76%, oklch(97% 0.016 56));
+  --coral-ink: var(--coral);
+  --coral-glow: color-mix(in oklch, var(--coral) 16%, transparent);
+  --positive: color-mix(in oklch, var(--mongle-moss) 72%, oklch(97% 0.016 78));
+  --positive-ink: var(--positive);
+  --positive-glow: color-mix(in oklch, var(--positive) 16%, transparent);
+  --apex: color-mix(in oklch, var(--mongle-plum) 72%, oklch(97% 0.016 74));
+  --apex-ink: var(--apex);
+  --crest: var(--warn);
+  --crest-ink: var(--warn);
+  --gauge-face: var(--text-primary);
+  --gauge-fill: var(--brass);
+  --gauge-rim: var(--hairline);
+  --gauge-fill-neutral: color-mix(in oklch, var(--ink-pearl) 24%, var(--ink-mid));
+  --gauge-fill-warn: color-mix(in oklab, var(--warn) 48%, var(--ink-mid));
 }
 
 /* 드로어 모델·좌표 선택 포털은 뒤 대화 글씨가 비치지 않도록 불투명 표면 사용 (노을) */
@@ -25976,7 +25986,6 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 /* V4: 사령관 <MongleAvatar> 14~18px 인라인 정렬 */
-.the-world-zone-avatar,
 .the-world-gazette-avatar {
   display: inline-flex;
   align-items: center;

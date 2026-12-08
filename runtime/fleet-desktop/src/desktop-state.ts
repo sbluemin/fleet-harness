@@ -6,7 +6,6 @@ import {
   isValidCompanionActorPositionKey,
   isValidCompanionShortcutAccelerator,
   isValidCompanionSnapEdge,
-  isValidCompanionTaskforceSeenKey,
   normalizeCompanionBehaviorPreferences,
   type CompanionBehaviorPreferences,
   type CompanionSavedActorPosition,
@@ -81,7 +80,6 @@ export interface CompanionPrefs {
   readonly chatSize?: { readonly width: number; readonly height: number };
   readonly displayId?: number;
   readonly actorPositions?: Readonly<Record<string, CompanionSavedActorPosition>>;
-  readonly seenTaskforceSeq?: Readonly<Record<string, number>>;
   readonly shortcut?: CompanionShortcutPrefs;
   readonly preferences?: CompanionBehaviorPreferences;
   readonly enabled: boolean;
@@ -183,22 +181,6 @@ export function createDesktopState(statePath: string, fileSystem: DesktopStateFi
 }
 
 const MAX_SAVED_COMPANION_ACTOR_POSITIONS = 64;
-const MAX_SAVED_COMPANION_TASKFORCE_SEEN = 256;
-
-function parseCompanionSeenTaskforceSeq(value: unknown): Readonly<Record<string, number>> | undefined {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
-  const out: Record<string, number> = {};
-  let count = 0;
-  for (const [key, rawSeq] of Object.entries(value as Record<string, unknown>)) {
-    if (count >= MAX_SAVED_COMPANION_TASKFORCE_SEEN) break;
-    if (!isValidCompanionTaskforceSeenKey(key) || !isFiniteNumber(rawSeq)) continue;
-    const seq = Math.floor(rawSeq);
-    if (seq <= 0) continue;
-    out[key] = seq;
-    count += 1;
-  }
-  return count > 0 ? out : undefined;
-}
 
 function parseCompanionActorPositions(value: unknown): Readonly<Record<string, CompanionSavedActorPosition>> | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
@@ -236,7 +218,6 @@ function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
   }
   const displayId = isFiniteNumber(record.displayId) ? Math.trunc(record.displayId) : undefined;
   const actorPositions = parseCompanionActorPositions(record.actorPositions);
-  const seenTaskforceSeq = parseCompanionSeenTaskforceSeq(record.seenTaskforceSeq);
   let shortcut: CompanionShortcutPrefs | undefined;
   const rawShortcut = record.shortcut;
   if (typeof rawShortcut === "object" && rawShortcut !== null && !Array.isArray(rawShortcut)) {
@@ -253,7 +234,6 @@ function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
     ...(chatSize ? { chatSize } : {}),
     ...(displayId !== undefined ? { displayId } : {}),
     ...(actorPositions ? { actorPositions } : {}),
-    ...(seenTaskforceSeq ? { seenTaskforceSeq } : {}),
     ...(shortcut ? { shortcut } : {}),
     ...(preferences ? { preferences } : {}),
   };

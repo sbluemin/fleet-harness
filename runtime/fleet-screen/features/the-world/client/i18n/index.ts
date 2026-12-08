@@ -730,7 +730,6 @@ export const theWorldEn = {
   "theWorld.pond.close": "Leave (E / Esc)",
   // Round 1 Commercial UX Polish
   "theWorld.hud.draftProtectedToast": "Send or clear your draft message before switching views",
-  "theWorld.hud.zoneAria": "Current location: {zone}",
   "theWorld.hud.zoneMeadow": "Starlight Meadow",
   "theWorld.hud.toolsLabel": "Tools",
   "theWorld.hud.toolsAria": "Open fleet tools menu",
@@ -2307,7 +2306,6 @@ export const theWorldKo: Record<keyof typeof theWorldEn, string> = {
   "theWorld.pond.close": "나가기 (E / Esc)",
   // Round 1 커머셜 UX 폴리싱
   "theWorld.hud.draftProtectedToast": "작성 중인 메시지를 먼저 전송하거나 비워주세요",
-  "theWorld.hud.zoneAria": "현재 위치: {zone}",
   "theWorld.hud.zoneMeadow": "별빛 초원",
   "theWorld.hud.toolsLabel": "도구",
   "theWorld.hud.toolsAria": "함대 도구 메뉴 열기",

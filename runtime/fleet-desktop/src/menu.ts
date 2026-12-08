@@ -1,9 +1,8 @@
 import type { Menu, MenuItemConstructorOptions } from "electron";
 
-import {
-  DEFAULT_COMPANION_QUEUE_SHORTCUT_ACCELERATOR,
-  type CompanionBehaviorPreferences,
-  type CompanionBehaviorPreferencesPatch,
+import type {
+  CompanionBehaviorPreferences,
+  CompanionBehaviorPreferencesPatch,
 } from "../bridge/companion.js";
 import type { NativeUpdateActions } from "./update-controller.js";
 
@@ -17,7 +16,6 @@ export interface NativeCompanionMenuActions {
   readonly gatherToEdge?: () => void;
   readonly resetPositions?: () => void;
   readonly summonChat?: () => void;
-  readonly openAttentionQueue?: () => void;
   readonly getPreferences?: () => CompanionBehaviorPreferences;
   readonly setPreferences?: (patch: CompanionBehaviorPreferencesPatch) => void;
   readonly getShortcutAccelerator?: () => string | null;
@@ -50,7 +48,6 @@ export interface NativeMenuLabels {
   readonly gatherCompanionToEdge: string;
   readonly resetCompanionPositions: string;
   readonly summonCompanionChat: string;
-  readonly openAttentionQueue: string;
   readonly companionMotion: string;
   readonly companionMotionCalm: string;
   readonly companionMotionLively: string;
@@ -65,7 +62,6 @@ export interface NativeMenuLabels {
   readonly companionRemoteIndicator: string;
   readonly companionHideOnFullScreen: string;
   readonly companionStillOnBattery: string;
-  readonly companionTaskforceNotify: string;
   readonly companionCommandReactions: string;
   readonly companionDisplay: string;
   readonly diagnostics: string;
@@ -107,7 +103,6 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
       gatherCompanionToEdge: "가장자리로 모으기",
       resetCompanionPositions: "배치 초기화",
       summonCompanionChat: "확인 대기 사령관 채팅 열기/닫기",
-      openAttentionQueue: "통합 결재함 열기",
       companionMotion: "움직임",
       companionMotionCalm: "차분하게",
       companionMotionLively: "활발하게",
@@ -122,7 +117,6 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
       companionRemoteIndicator: "원격 서버 미세 표식",
       companionHideOnFullScreen: "전체화면 앱 위에서 자동 숨기기",
       companionStillOnBattery: "배터리 사용 시 가만히 전환",
-      companionTaskforceNotify: "단체방 오버레이 알림",
       companionCommandReactions: "지휘 이벤트 반응",
       companionDisplay: "컴패니언 디스플레이",
       diagnostics: "진단 로그",
@@ -158,7 +152,6 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
     gatherCompanionToEdge: "Gather to Edge",
     resetCompanionPositions: "Reset Positions",
     summonCompanionChat: "Toggle Attention Commodore Chat",
-    openAttentionQueue: "Open Attention Queue",
     companionMotion: "Motion",
     companionMotionCalm: "Calm",
     companionMotionLively: "Lively",
@@ -173,7 +166,6 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
     companionRemoteIndicator: "Remote Server Indicator",
     companionHideOnFullScreen: "Auto-Hide Over Full-Screen Apps",
     companionStillOnBattery: "Switch to Still on Battery",
-    companionTaskforceNotify: "Taskforce Overlay Notifications",
     companionCommandReactions: "Command Event Reactions",
     companionDisplay: "Companion Display",
     diagnostics: "Diagnostics",
@@ -248,13 +240,6 @@ export function buildCompanionMenuItems(
         label: labels.summonCompanionChat,
         ...(accelerator ? { accelerator } : {}),
         click: companion.summonChat,
-      });
-    }
-    if (companion.openAttentionQueue) {
-      items.push({
-        label: labels.openAttentionQueue,
-        accelerator: DEFAULT_COMPANION_QUEUE_SHORTCUT_ACCELERATOR,
-        click: companion.openAttentionQueue,
       });
     }
     if (companion.getPreferences && companion.setPreferences) {
@@ -340,12 +325,6 @@ export function buildCompanionMenuItems(
         type: "checkbox",
         checked: prefs.stillOnBattery,
         click: () => companion.setPreferences?.({ stillOnBattery: !prefs.stillOnBattery }),
-      });
-      items.push({
-        label: labels.companionTaskforceNotify,
-        type: "checkbox",
-        checked: prefs.taskforceNotifyEnabled,
-        click: () => companion.setPreferences?.({ taskforceNotifyEnabled: !prefs.taskforceNotifyEnabled }),
       });
       items.push({
         label: labels.companionCommandReactions,

@@ -210,6 +210,7 @@
 .quota-provider,
 .quota-connect-card {
   position: relative;
+  isolation: isolate;
   padding: 14px 0;
 }
 
@@ -218,6 +219,7 @@
   content: "";
   position: absolute;
   inset: 2px -8px;
+  z-index: -1;
   border-radius: var(--radius-xs);
   background: var(--wash-selected);
   opacity: 0;

@@ -670,7 +670,6 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.preferencesChanged",
       "companion.stateChanged",
       "companion.summonRequested",
-      "companion.taskforceSeen",
       "companion.themeChanged",
       "connections.changed",
       "connections.externalAdd",
@@ -732,8 +731,6 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.enter",
       "companion.gatherToEdge",
       "companion.getState",
-      "companion.markTaskforceSeen",
-      "companion.openAttentionQueue",
       "companion.openExternal",
       "companion.openMainWindow",
       "companion.resetPositions",
@@ -1483,22 +1480,6 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       { motionMode: "calm", roamRange: "edge-band", interactionsEnabled: true },
     );
     documentBoundSamples.push({ label: "action:companion.setPreferences", value: setPrefsResult });
-    exercisedActions.add("companion.openAttentionQueue");
-    const openQueueResult = await ipc.invokeCall(
-      companionOverlayDoc.contents,
-      companionOverlayDoc.mainFrame,
-      "companion.openAttentionQueue",
-      {},
-    );
-    documentBoundSamples.push({ label: "action:companion.openAttentionQueue", value: openQueueResult });
-    exercisedActions.add("companion.markTaskforceSeen");
-    const markTaskforceSeenResult = await ipc.invokeCall(
-      companionChatDoc.contents,
-      companionChatDoc.mainFrame,
-      "companion.markTaskforceSeen",
-      { connectionId: "home", taskforceId: "tf-1", seenSeq: 1 },
-    );
-    documentBoundSamples.push({ label: "action:companion.markTaskforceSeen", value: markTaskforceSeenResult });
     exercisedActions.add("companion.selectDisplay");
     const selectDisplayResult = await ipc.invokeCall(
       companionOverlayDoc.contents,
@@ -1565,14 +1546,8 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
         remoteIndicatorEnabled: true,
         hideOnFullScreen: false,
         stillOnBattery: false,
-        taskforceNotifyEnabled: false,
         commandReactionsEnabled: true,
       },
-    });
-    bridge.emit("companion.taskforceSeen", {
-      connectionId: "home",
-      taskforceId: "tf-1",
-      seenSeq: 1,
     });
     bridge.emit("companion.powerPaused", { paused: false });
     bridge.emit("companion.summonRequested", { lastCommodoreId: "f2878677-5f2f-4c08-859f-06731367fe32" });

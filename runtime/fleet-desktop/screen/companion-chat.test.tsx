@@ -355,7 +355,7 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
     ]);
     expect(fake.cycleAttentionCalls).toBe(1);
 
-    // Phase 4: openMode ("objectives", "approvals", "queue" even without commodoreId) and openAttentionQueue forward cleanly.
+    // Phase 4: openMode ("objectives", "approvals") forwards cleanly.
     fake.emitTargetChanged({
       open: true,
       commodoreId: COMMODORE_B,
@@ -363,45 +363,13 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
       displayLabel: "Lab Beta",
       openMode: "objectives",
     });
-    fake.emitTargetChanged({
-      open: true,
-      commodoreId: null,
-      openMode: "queue",
-    });
-    expect(targetUpdates.slice(-2)).toEqual([
-      {
-        open: true,
-        commodoreId: COMMODORE_B,
-        connectionId: "remote-lab",
-        displayLabel: "Lab Beta",
-        anchor: null,
-        openMode: "objectives",
-      },
-      {
-        open: true,
-        commodoreId: null,
-        displayLabel: null,
-        anchor: null,
-        openMode: "queue",
-      },
-    ]);
-    captured.options?.onOpenAttentionQueue?.();
-    expect(fake.openAttentionQueueCalls).toBe(1);
-    captured.options?.onMarkTaskforceSeen?.({ connectionId: "remote-lab", taskforceId: "tf-1", seenSeq: 4 });
-    expect(fake.markTaskforceSeenCalls).toEqual([{ connectionId: "remote-lab", taskforceId: "tf-1", seenSeq: 4 }]);
-
-    // Phase 5: openMode === "taskforce" forwards even with commodoreId === null, and locale en->ko re-localizes default home label.
-    fake.emitTargetChanged({
-      open: true,
-      commodoreId: null,
-      openMode: "taskforce",
-    });
     expect(targetUpdates.at(-1)).toEqual({
       open: true,
-      commodoreId: null,
-      displayLabel: null,
+      commodoreId: COMMODORE_B,
+      connectionId: "remote-lab",
+      displayLabel: "Lab Beta",
       anchor: null,
-      openMode: "taskforce",
+      openMode: "objectives",
     });
 
     const metaCountBeforeLocale = metaUpdates.length;
@@ -415,14 +383,14 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
     handle.unmount();
   });
 
-  it("unifies win32 home label to '이 컴퓨터' / 'This computer' and allows cold taskforce bootstrap", () => {
+  it("unifies win32 home label to '이 컴퓨터' / 'This computer'", () => {
     const root = document.createElement("div");
     const fake = createMemoryCompanionChatBridge({
       platform: "win32",
       locale: "en",
       open: true,
-      commodoreId: null,
-      openMode: "taskforce",
+      commodoreId: COMMODORE_A,
+      openMode: "objectives",
       homeConnectionId: "home",
       connections: [{ id: "home", kind: "home", label: "Windows native" }],
     });
@@ -451,7 +419,7 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
     });
 
     expect(captured.options?.initialTarget.open).toBe(true);
-    expect(captured.options?.initialTarget.openMode).toBe("taskforce");
+    expect(captured.options?.initialTarget.openMode).toBe("objectives");
     expect(captured.options?.connectionMetaById?.home).toEqual({ kind: "home", label: "This computer" });
 
     fake.emitLocaleChanged("ko");
