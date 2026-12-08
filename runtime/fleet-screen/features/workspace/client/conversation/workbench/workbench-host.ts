@@ -19,6 +19,7 @@ import {
   flushWorkbenchSaves,
   focusWorkbenchTile,
   getWorkbenchKey,
+  getWorkbenchParkedPanes,
   getWorkbenchSurfaceSnapshot,
   isWorkbenchEntryShown,
   isWorkbenchSurfaceShown,
@@ -29,6 +30,7 @@ import {
   replaceWorkbenchTileParams,
   revealWorkbenchConversation,
   setWorkbenchConversation,
+  setWorkbenchParkedPanes,
   setWorkbenchToolEntries,
   subscribeWorkbench,
   toggleWorkbenchEntry,
@@ -65,20 +67,13 @@ const TOOL_HOST: RailToolHost = {
   isOpen: isWorkbenchEntryShown,
 };
 
-/**
- * 사령관마다 열어 둔 페인 인스턴스 — 같은 사령관의 목표·구성원 화면은 같은 키를 쓴다.
- * 키를 떠날 때 보이던 페인을 적어 두고 돌아올 때 다시 세운다. 떠나는 칸의 정리(레일 표면의 departing sweep)가 끝난 뒤에 세운다.
- * 화면 수명 동안만 기억한다.
- */
-const panesByConversation = new Map<string, readonly { readonly paneId: string; readonly params: Readonly<Record<string, string>> }[]>();
-
 export function useConversationWorkbenchHost(conversationKey: string | null, toolEntryIds: readonly string[]): void {
   // 대화가 바뀌면 그 대화의 배치가 선다 — 칠하기 전에 바꿔 앞 대화의 칸이 한 프레임도 남지 않게 한다.
   useLayoutEffect(() => {
     const leaving = getWorkbenchKey();
     if (leaving !== (conversationKey ?? "console")) {
       const visible = getPaneStoreSnapshot().rail.filter((pane) => pane.visible);
-      panesByConversation.set(leaving, visible.map((pane) => ({ paneId: pane.paneId, params: pane.params })));
+      setWorkbenchParkedPanes(leaving, visible.map((pane) => ({ paneId: pane.paneId, params: pane.params })));
       // 떠나는 대화의 칸은 주차한다 — keepAlive 문서처럼 칸이 사라져도 남는 페인이 도착하는 대화에 그대로 뜨지 않게. 닫힘 통보는 보내지
       // 않는다(플러그인이 그 대화의 문서를 잊으면 돌아왔을 때 되살릴 수 없다). 도착하는 대화에는 아래에서 그 대화의 세트만 다시 세운다.
       for (const pane of visible) closePane(pane.paneId, { keepAlive: true });
@@ -86,7 +81,7 @@ export function useConversationWorkbenchHost(conversationKey: string | null, too
     setWorkbenchConversation(conversationKey);
   }, [conversationKey]);
   useEffect(() => {
-    const saved = panesByConversation.get(conversationKey ?? "console");
+    const saved = getWorkbenchParkedPanes(conversationKey ?? "console");
     for (const pane of saved ?? []) openPane({ paneId: pane.paneId, params: pane.params, focus: false });
   }, [conversationKey]);
 
