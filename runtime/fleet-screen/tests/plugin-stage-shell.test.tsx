@@ -344,14 +344,17 @@ describe("plugin stage shell integration", () => {
     act(() => {
       setContextRailEnabled(false, store);
     });
-    expect(mountNode!.querySelector(".context-rail-overlay")).toBeNull();
+    // Collapsed: the session chips go away; only the Fleet Browser chip stays at the bottom of the rail.
+    expect(mountNode!.querySelector(".context-rail-chip:not(.is-extra)")).toBeNull();
+    expect(mountNode!.querySelector(".context-rail-chip.is-browser")).not.toBeNull();
 
     act(() => { navBtn.click(); });
     expect(mountNode!.querySelector('[data-testid="plugins-stage-body"]')).not.toBeNull();
 
     act(() => { openConversationSurface(SURFACE_WITH_RAIL_ID, {}, store); });
     expect(getContextRailState(store).enabled).toBe(false);
-    expect(mountNode!.querySelector(".context-rail-overlay")).toBeNull();
+    expect(mountNode!.querySelector(".context-rail-chip:not(.is-extra)")).toBeNull();
+    expect(mountNode!.querySelector(".context-rail-chip.is-browser")).not.toBeNull();
 
     // 3) Re-open ContextRail on conversation, enter Plugins, then leave to a non-sidebar body (Command Board & Plain Surface) -> does NOT appear.
     act(() => {

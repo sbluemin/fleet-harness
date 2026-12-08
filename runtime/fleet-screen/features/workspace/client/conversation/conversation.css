@@ -727,31 +727,6 @@ html[data-window-drag="true"] .conversation-profile-popover {
 
 .conversation-round svg { width: 15px; height: 15px; }
 
-/* 왼쪽 사이드바의 플릿 브라우저 문 — 찾기 왼쪽에 늘 같은 자리로 선다. 열림은 brass(위치 채널), 에이전트가 쓰는
-   동안은 aurora 점(상태 채널)이 말한다 — 두 채널을 한 색으로 합치지 않는다. */
-.conversation-side-browser { position: relative; }
-.conversation-side-browser.is-open {
-  border-color: color-mix(in oklch, var(--brass) 55%, var(--surface-rim-strong));
-  color: var(--text-primary);
-}
-.conversation-side-browser.is-driving { color: var(--text-secondary); }
-.conversation-side-browser-live {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--aurora);
-  box-shadow: 0 0 0 2px var(--surface-glass), 0 0 6px var(--aurora);
-}
-/* 좁은 열(72px)에서는 이 버튼 하나만 남는다 — 아바타 열의 가운데에 서서 위아래 줄과 섞이지 않는다. */
-.conversation-side-actions.is-compact {
-  align-items: center;
-  justify-content: center;
-  margin-left: 0;
-}
-
 .conversation-round:hover,
 .conversation-round:focus-visible {
   border-color: color-mix(in oklch, var(--brass) 45%, var(--surface-rim-strong));
@@ -1712,11 +1687,6 @@ html[data-window-drag="true"] .conversation-profile-popover {
 }
 .console-shell.is-objective-records-view .objective-records-side-bar.is-compact .side-bar-top-strip .side-bar-top-strip-spacer {
   display: none;
-}
-.console-shell.is-objective-records-view .objective-records-side-bar.is-compact .conversation-side-actions {
-  flex-direction: column;
-  margin: 0;
-  gap: var(--space-1);
 }
 .console-shell.is-objective-records-view .objective-records-side-bar-chips {
   isolation: isolate;
