@@ -673,7 +673,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     ]);
 
     act(() => { activeHandle = mountScreen(root, bundle.slots); });
-    const failureBar = () => root.querySelector<HTMLElement>(".conversation-dock-failure-bar");
+    const failureBar = () => root.querySelector<HTMLElement>(".sidebar-roster-failure-bar");
     const failedNote = () => root.querySelector<HTMLElement>('[data-testid="side-bar-list-failed"]');
     const starter = () => root.querySelector('[data-testid="side-bar-starter"]');
     // In flight: the list has not answered, so neither the starter nor the failure surfaces show.
@@ -682,16 +682,27 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(starter()).toBeNull();
     await flushUi(600);
 
-    // Failed: a machine bar stands right above the bottom selector (outside the list) and the list offers a retry instead of the starter.
+    // Failed: a one-line machine bar closes the fixed entry rows (right under Plugins, outside the list) and the list offers a retry instead of the starter.
+    // The bottom app-menu card is gone: the emblem left of search in the top row owns the app menu.
     expect(failureBar()).not.toBeNull();
-    expect(failureBar()!.closest(".conversation-dock-failure")!.nextElementSibling?.classList.contains("conversation-dock-host")).toBe(true);
-    expect(root.querySelector(".objective-records-side-bar-chips .conversation-dock-failure-bar")).toBeNull();
+    const failureLine = failureBar()!.closest(".sidebar-roster-failure")!;
+    expect(failureLine.parentElement?.classList.contains("side-bar-nav-wrap")).toBe(true);
+    expect(failureLine.parentElement?.lastElementChild).toBe(failureLine);
+    expect(root.querySelector(".objective-records-side-bar-chips .sidebar-roster-failure-bar")).toBeNull();
+    expect(root.querySelector(".conversation-dock")).toBeNull();
+    expect(root.querySelector(".models-nav-count")).toBeNull();
+    const emblem = root.querySelector<HTMLButtonElement>(".side-bar-top-strip button.sidebar-emblem");
+    const topActions = emblem!.closest(".conversation-side-actions")!;
+    expect(topActions.firstElementChild?.contains(emblem)).toBe(true);
+    expect(topActions.querySelector(":scope > button")?.getAttribute("aria-label")).toBe("Search");
+    expect(emblem?.getAttribute("aria-label")).not.toMatch(/This computer|This device/);
     expect(failedNote()).not.toBeNull();
     expect(starter()).toBeNull();
     // Home has no management entry, even when its roster fails.
     expect(failureBar()!.matches("button, [role=button], [tabindex], [aria-haspopup]")).toBe(false);
     expect(failureBar()!.textContent).not.toMatch(/manage/i);
-    expect(failureBar()!.querySelector(".conversation-dock-failure-next")).toBeNull();
+    expect(failureBar()!.querySelector(".sidebar-roster-failure-next")).toBeNull();
+    expect(failureBar()!.textContent).not.toContain("This computer");
     act(() => { failureBar()!.click(); });
     await flushUi(100);
     expect(bundle.managed!.openDetailsCalls).toEqual([]);
@@ -786,10 +797,15 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(root.querySelector("[data-active-server-id]")?.getAttribute("data-active-server-id")).toBe(WSL_CONNECTION_ID);
     wslListStatus = 503;
     await act(async () => { await refreshCommodoreList(); });
-    const wslBar = root.querySelector<HTMLButtonElement>('button.conversation-dock-failure-bar[data-console-kind="wsl"]');
+    const wslBar = root.querySelector<HTMLButtonElement>('button.sidebar-roster-failure-bar[data-console-kind="wsl"]');
     expect(wslBar?.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(wslBar?.textContent).toContain("Ubuntu");
     act(() => { wslBar!.click(); });
     expect(cardBundle.managed!.openDetailsCalls).toEqual([WSL_CONNECTION_ID, WSL_CONNECTION_ID]);
+    // Away from home, the machine name shows only in the emblem menu's first line, above Help and Settings.
+    const wslMenu = openConsoleMenu(root);
+    expect(wslMenu.children).toHaveLength(3);
+    expect(wslMenu.firstElementChild?.textContent).toContain("Ubuntu");
   });
 
   it("keeps 1-server Desktop unified while leaving Browser and Mobile (home:null regardless of layout) unchanged", async () => {

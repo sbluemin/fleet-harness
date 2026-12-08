@@ -3,10 +3,10 @@ import type { ScreenTestMount } from "../core/client/src/app/mount-screen.js";
 
 /** Open the sidebar app menu (Archive · Help · Settings) the way a person does. */
 export function openConsoleMenu(root: HTMLElement): HTMLElement {
-  const trigger = root.querySelector<HTMLButtonElement>('.conversation-dock button[aria-haspopup="menu"]');
+  const trigger = root.querySelector<HTMLButtonElement>('button.sidebar-emblem[aria-haspopup="menu"]');
   if (!trigger) throw new Error("Sidebar app menu is missing");
   if (trigger.getAttribute("aria-expanded") !== "true") act(() => trigger.click());
-  const menu = root.querySelector<HTMLElement>('.conversation-dock [role="menu"]');
+  const menu = root.querySelector<HTMLElement>('#sidebar-emblem-menu[role="menu"]');
   if (!menu) throw new Error("Sidebar app menu did not open");
   return menu;
 }

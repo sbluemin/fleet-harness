@@ -165,7 +165,7 @@ Away is whether this window is standing on a remote Console rather than home (it
 
 On `/objectives`, while the connection is live:
 
-| Where | `.conversation-dock-status` |
+| Where | `.sidebar-emblem-status` |
 |---|---|
 | Home, no guest holding control | absent |
 | Away, this browser on the remote listener | present, `data-connection="live"` |
@@ -195,7 +195,7 @@ agent-browser --session <id> open "<listener origin>/console/objectives"
 ```js
 ({
   origin: location.origin,
-  dot: document.querySelector(".conversation-dock-status")?.getAttribute("data-connection") ?? null,
+  dot: document.querySelector(".sidebar-emblem-status")?.getAttribute("data-connection") ?? null,
 })
 ```
 
@@ -216,8 +216,8 @@ Desktop owns home; do not `serve` its slot. Start a separate remote-role Console
 - **Bundled-screen shell (default):** Do not load the remote origin in the window. Add the issued `fleet://` link through Desktop's own-screen add path (`connections.add` / `AddServerForm` / OS `fleet://` protocol) — main verifies the live TLS certificate fingerprint over a plain socket first and opens the native confirmation dialog with **0 HTTP/SSE/WS requests sent before approval**. After confirming the dialog, main posts `POST /api/v1/join`, persists the connection and encrypted relay cookies in main (`desktop-connections.json` / `desktop-relay-cookies.json`, mode `0600`), and exposes only an opaque `connectionId` to the screen. Wait until the sidebar renders `[data-server-section]` for both home and the remote server with `.side-console-head[data-status="open"]` (label in `.side-console-name b`), then switch via a remote Commodore row (`[data-roster-commodore]` / `.side-bar-theater-activate` when a roster is loaded), Settings → Remote Access **Open** (`.remote-host-open`), or `.screen-status-switch-btn` on a stopped server screen — the sidebar app menu holds only Help and Settings — and verify:
   - `location.origin === "fleet-desktop://app"` throughout with **0 document reloads** (`performance.timeOrigin` and a planted `window` marker stay intact, `Page.frameNavigated` and `Target.targetCreated` stay 0).
   - `document.cookie === ""` and zero server origin, port, fingerprint, pair token, or cookie secrets appear in `window.fleetDesktop.bootstrap` or DOM.
-  - `.conversation-dock-status` carries `data-connection="live"` when the remote server section is active and is absent when returning to home.
-- **Legacy Desktop `0.49.x`:** [Register](#register-the-link-on-a-second-owned-console) the link against the running Desktop home's loopback origin, reload the home renderer, and switch via the remote's Commodore row or **Switch to this console / 이 콘솔로 전환** button (never raw `location` navigation). Verify `location.origin` matches the remote `https://<LAN>:<remotePort>`, `GET /api/v1/desktop/shell` returns `homeOrigin` equal to the home loopback origin, and `.conversation-dock-status` is `data-connection="live"` until returning to home.
+  - `.sidebar-emblem-status` carries `data-connection="live"` when the remote server section is active and is absent when returning to home.
+- **Legacy Desktop `0.49.x`:** [Register](#register-the-link-on-a-second-owned-console) the link against the running Desktop home's loopback origin, reload the home renderer, and switch via the remote's Commodore row or **Switch to this console / 이 콘솔로 전환** button (never raw `location` navigation). Verify `location.origin` matches the remote `https://<LAN>:<remotePort>`, `GET /api/v1/desktop/shell` returns `homeOrigin` equal to the home loopback origin, and `.sidebar-emblem-status` is `data-connection="live"` until returning to home.
 
 Stop Desktop with [its owned stop helper](desktop/setup.md#stopping-the-owned-desktop), never the Console CLI. Stop the remote-role `serve` through `isolated-env.mjs` with its own original `--run-dir`; delete its link file with the owned run directory. Leave every other process and directory untouched.
 

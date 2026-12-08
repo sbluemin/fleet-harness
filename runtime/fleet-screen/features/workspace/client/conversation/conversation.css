@@ -101,19 +101,6 @@
   display: none;
 }
 
-/* compact의 채우기 항목은 아바타 위에 남고, 옛 내용 폭 기여는 창을 넓히면 돌아온다. */
-.console-body.is-conversation .objective-records-side-bar.is-compact .conversation-dock > :not(.conversation-dock-host, .sidebar-footer-entries.has-fill) {
-  display: none;
-}
-.console-body.is-conversation .objective-records-side-bar.is-compact .sidebar-footer-entries.has-fill > .sidebar-footer-entries { display: none; }
-.console-body.is-conversation .objective-records-side-bar.is-compact .sidebar-footer-entries.has-fill { flex: none; }
-.console-body.is-conversation .objective-records-side-bar.is-compact .conversation-dock {
-  flex-direction: column-reverse;
-  justify-content: center;
-  gap: 16px;
-  padding-inline: 0;
-}
-
 .console-body.is-conversation .objective-records-side-bar.is-compact {
   --compact-layout-zoom: 1;
 }
@@ -2140,30 +2127,13 @@ html[data-viewport-resizing="true"] :is(.conversation-band, .conversation-nav-ba
   background: none;
 }
 
-.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .conversation-dock {
-  background: transparent;
-  border-top-color: var(--world-sidebar-glass-rim);
-}
-
-.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .conversation-dock-icon {
-  background: var(--world-sidebar-chip-bg);
-  border-color: var(--world-sidebar-chip-border);
-  box-shadow: inset 0 1px 0 var(--world-sidebar-glass-highlight);
-}
-
-.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .conversation-dock-avatar:hover .conversation-dock-icon,
-.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .conversation-dock-avatar[aria-expanded="true"] .conversation-dock-icon {
-  background: var(--control-wash-hover);
-}
-
 .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] :is(
   .side-bar-theater-name,
   .side-bar-theater-sub,
   .side-bar-cluster-row-title,
   .side-bar-cluster-row-fraction,
   .side-bar-command-board-label,
-  .conversation-dock-name,
-  .conversation-dock-sub
+  .sidebar-roster-failure-text
 ) {
   text-shadow: var(--world-sidebar-text-shadow);
 }

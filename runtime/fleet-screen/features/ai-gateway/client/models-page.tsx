@@ -59,7 +59,7 @@ function usePoolCount(): number | null {
 
 /* ── 사이드바 진입 ─────────────────────────────────────────────────────── */
 
-/** 사이드바 「플러그인」 바로 위의 「모델」 진입. 같은 문법(글리프·이름·호버 때 드러나는 수, 접힌 사이드바의 툴팁)이다. */
+/** 사이드바 「플러그인」 바로 위의 「모델」 진입. 같은 문법(글리프·이름, 접힌 사이드바의 툴팁)이되 오른쪽 개수는 두지 않는다. */
 export function ModelsSidebarEntry() {
   const t = getModelsT(useConsoleLocale());
   const count = usePoolCount() ?? 0;
@@ -83,7 +83,6 @@ export function ModelsSidebarEntry() {
     >
       <ModelsGlyph className="models-nav-glyph" />
       <span className="models-nav-label">{t("models.title")}</span>
-      <span className="models-nav-count" aria-hidden="true">{count}</span>
     </button>
     <PopupPortal open={Boolean(tip)} mode="passive">
       {tip ? <span className="models-nav-tip" role="tooltip" style={{ left: tip.right + 10, top: tip.top + tip.height / 2 }}>{label}</span> : null}

@@ -26,7 +26,7 @@ import { ComposerAttachmentViewer } from "../features/execution/client/composer-
 import { GroupComposer } from "../features/execution/client/agent/chat/group/group-composer.js";
 import { GraphPopup } from "../features/objectives/client/graph-popup.js";
 import { openResultWindow, resetResultWindow, ResultWindowHost } from "../features/objectives/client/result-window.js";
-import { ConversationSideBarBottom } from "../features/workspace/client/conversation/conversation-dock.js";
+import { SidebarEmblemMenu } from "../features/workspace/client/conversation/conversation-dock.js";
 import type { GroupTimelineSnapshot } from "../features/execution/shared/conversation/types.js";
 
 vi.mock("../features/workspace/client/command-board/command-board-data.js", async (importOriginal) => {
@@ -496,7 +496,7 @@ describe("feature-a usePopupDismiss layer registration (LIFO Escape + dismissAll
     expect(host.mountNode.querySelector(".group-composer-pop.is-stop")).toBeNull();
   });
 
-  it("ConversationSideBarBottom dock menu obeys LIFO Escape with stacked modal and closes on dismissAllLayers", () => {
+  it("SidebarEmblemMenu menu obeys LIFO Escape with stacked modal and closes on dismissAllLayers", () => {
     const host = setupHost();
 
     let setModalOpenRef: ((open: boolean) => void) | null = null;
@@ -505,20 +505,20 @@ describe("feature-a usePopupDismiss layer registration (LIFO Escape + dismissAll
       setModalOpenRef = setModalOpen;
       return (
         <>
-          <ConversationSideBarBottom connection="live" />
+          <SidebarEmblemMenu />
           <ExternalModal open={modalOpen} onClose={() => setModalOpen(false)} />
         </>
       );
     }
 
     host.render(<DockHarness />);
-    const avatarBtn = host.mountNode.querySelector<HTMLButtonElement>(".conversation-dock-avatar")!;
+    const avatarBtn = host.mountNode.querySelector<HTMLButtonElement>(".sidebar-emblem")!;
     act(() => { avatarBtn.click(); });
-    expect(host.mountNode.querySelector('#conversation-host-menu[role="menu"]')).not.toBeNull();
+    expect(host.mountNode.querySelector('#sidebar-emblem-menu[role="menu"]')).not.toBeNull();
 
     // 1) Single Escape closes dock menu & restores focus
     pressEscape();
-    expect(host.mountNode.querySelector('#conversation-host-menu[role="menu"]')).toBeNull();
+    expect(host.mountNode.querySelector('#sidebar-emblem-menu[role="menu"]')).toBeNull();
     expect(document.activeElement).toBe(avatarBtn);
 
     // 2) Stacked modal over dock menu: 1st Escape closes modal only, 2nd closes dock menu
@@ -527,15 +527,15 @@ describe("feature-a usePopupDismiss layer registration (LIFO Escape + dismissAll
     expect(host.popupHost.querySelector("[data-test-ext-modal]")).not.toBeNull();
     pressEscape();
     expect(host.popupHost.querySelector("[data-test-ext-modal]")).toBeNull();
-    expect(host.mountNode.querySelector('#conversation-host-menu[role="menu"]')).not.toBeNull();
+    expect(host.mountNode.querySelector('#sidebar-emblem-menu[role="menu"]')).not.toBeNull();
     pressEscape();
-    expect(host.mountNode.querySelector('#conversation-host-menu[role="menu"]')).toBeNull();
+    expect(host.mountNode.querySelector('#sidebar-emblem-menu[role="menu"]')).toBeNull();
 
     // 3) dismissAllLayers closes dock menu
     act(() => { avatarBtn.click(); });
-    expect(host.mountNode.querySelector('#conversation-host-menu[role="menu"]')).not.toBeNull();
+    expect(host.mountNode.querySelector('#sidebar-emblem-menu[role="menu"]')).not.toBeNull();
     act(() => { host.getController().dismissAllLayers(); });
-    expect(host.mountNode.querySelector('#conversation-host-menu[role="menu"]')).toBeNull();
+    expect(host.mountNode.querySelector('#sidebar-emblem-menu[role="menu"]')).toBeNull();
   });
 
   it("CommandBoardStage and MobileCommandBoard register card inspector and popovers for LIFO Escape and dismissAllLayers", () => {

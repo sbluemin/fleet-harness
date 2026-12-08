@@ -49,7 +49,7 @@ interface SamplePopupSpec {
 const SAMPLE_SCREEN_POPUPS: readonly SamplePopupSpec[] = [
   {
     id: "popup-01-conversation-dock",
-    title: "앱 메뉴 (#conversation-host-menu)",
+    title: "앱 메뉴 (#sidebar-emblem-menu)",
     subtitle: "Console 상단에서 열려 브라우저 칸 경계(880px) 위로 겹침",
     isModal: false,
     rect: { left: 740, top: 56, width: 248 },

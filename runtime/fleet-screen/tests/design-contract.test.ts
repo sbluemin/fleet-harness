@@ -1380,7 +1380,7 @@ describe("Console core design contract", () => {
       [source("styles/components.css"), ".command-band-system-menu"],
       [source("styles/components.css"), ".fc-composer-menu"],
       [source("styles/components.css"), ".fc-coord-menu"],
-      [source("../../../features/workspace/client/conversation/conversation-dock.css"), ".conversation-dock-menu"],
+      [source("../../../features/workspace/client/conversation/conversation-dock.css"), ".sidebar-emblem-menu"],
     ];
     for (const [css, selector] of surfaces) {
       const block = rule(css, selector);

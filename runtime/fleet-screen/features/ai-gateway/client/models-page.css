@@ -7,12 +7,8 @@
 .models-nav:is(.is-active, [aria-current="page"]) { background: var(--surface-row-selected); color: var(--text-primary); font-weight: var(--weight-bold); }
 .models-nav:focus-visible { box-shadow: var(--focus-face); }
 .models-nav-glyph { flex: none; width: 15px; height: 15px; }
-.models-nav-count { opacity: 0; margin-left: auto; padding: 0 5px; border-radius: var(--radius-pill); color: var(--text-tertiary); font-size: var(--t-2xs); line-height: 16px; font-variant-numeric: tabular-nums; transition: opacity var(--duration-fast) var(--ease-spring), color var(--duration-fast) var(--ease-soft); }
-.models-nav:is(:hover, :focus-visible, .is-active, [aria-current="page"]) .models-nav-count { opacity: 1; color: var(--text-secondary); }
-@media (hover: none) { .models-nav-count { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .models-nav-count { transition: none; } }
 .side-bar-nav-wrap.is-compact .models-nav { width: 36px; height: 34px; padding: 0; justify-content: center; }
-.side-bar-nav-wrap.is-compact .models-nav-label, .side-bar-nav-wrap.is-compact .models-nav-count { display: none; }
+.side-bar-nav-wrap.is-compact .models-nav-label { display: none; }
 .models-nav-tip { position: fixed; z-index: calc(var(--z-overlay) + 6); max-width: min(260px, calc(100 * var(--console-vw) - 24px)); padding: 8px 10px; border-radius: 8px; background: var(--surface-capsule); color: var(--text-secondary); box-shadow: var(--popover-surface-shadow); font-size: calc(var(--t-xs) * 1.04545); line-height: 1.45; white-space: nowrap; transform: translateY(-50%); pointer-events: none; }
 
 /* ── 스테이지 셸 — 플러그인 스테이지와 같은 바탕·여백 ── */

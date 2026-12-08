@@ -1249,7 +1249,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
         activeHandle = mountScreenForTest(root, bundle.slots);
         await Promise.resolve();
       });
-      const createMenuBtn = root.querySelector<HTMLButtonElement>('.conversation-side-actions [aria-haspopup="menu"]');
+      const createMenuBtn = root.querySelector<HTMLButtonElement>('.conversation-side-actions [data-create-menu="sidebar"]');
       expect(createMenuBtn).not.toBeNull();
       act(() => { createMenuBtn!.click(); });
       await act(async () => { await Promise.resolve(); });
