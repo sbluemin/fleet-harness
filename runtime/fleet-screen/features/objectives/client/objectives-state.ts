@@ -1118,7 +1118,7 @@ export function forgetObjectiveOwner(commodoreId: string, targetStore?: ServerSt
     bucket.describing.delete(id);
     bucket.unknownToServer.delete(id);
     bucket.described.delete(id);
-    forgetObjectiveFollowups(id, store);
+    forgetObjectiveFollowups(id, targetStore);
     rememberObjectiveLocation(bucket, id, "deleted");
   }
   bucket.removedOwnerObjectiveIds.set(commodoreId, ids);

@@ -610,7 +610,7 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
     const queue = [s1.sock, s2.sock, s3.sock];
     const conn = createFakeServerConnection({
       id: "srv-evict",
-      onSocket: () => ({ socket: queue.shift()!, grant: {} }),
+      onSocket: () => ({ socket: queue.shift()! as never, grant: {} }),
     });
     const storage = createScreenStorage({ backend: createFakeDeviceStorage() });
     const store = createServerStore({ connection: conn, screenStorage: storage });

@@ -2855,8 +2855,8 @@ describe("desktop companion 3D actors", () => {
     });
     let currentCommodores: ConsoleCommodoreSummary[] = [makeRow("cmd-a"), makeRow("cmd-b")];
 
-    const transport: CompanionHttpTransport = {
-      async request(_connId, contractPath) {
+    const transport: CompanionHostTransport = {
+      async request(_connId: string, contractPath: string) {
         if (contractPath === COMMODORE_ROUTES.list) {
           return new Response(JSON.stringify({ commodores: currentCommodores, order: currentCommodores.map((c) => c.commodoreId) }), {
             status: 200,

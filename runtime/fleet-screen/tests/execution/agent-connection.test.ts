@@ -292,8 +292,8 @@ describe("startAgentConnection stream lifecycle", () => {
         commodoreId: "cmd-1",
         theaterId: "th-1",
         title: "Root 1",
-        ts: 1,
-        sessions: [{ id: "child-1", type: "agent", ts: 1 }],
+        ts: { createdAt: 1, updatedAt: 1 },
+        sessions: [{ id: "child-1", type: "agent", ts: { createdAt: 1, updatedAt: 1 } }],
       },
       {
         id: "root-2",
@@ -301,7 +301,7 @@ describe("startAgentConnection stream lifecycle", () => {
         commodoreId: "cmd-2",
         theaterId: "th-2",
         title: "Root 2",
-        ts: 2,
+        ts: { createdAt: 2, updatedAt: 2 },
       },
       {
         id: "root-3",
@@ -309,7 +309,7 @@ describe("startAgentConnection stream lifecycle", () => {
         commodoreId: "cmd-3",
         theaterId: "th-3",
         title: "Root 3",
-        ts: 3,
+        ts: { createdAt: 3, updatedAt: 3 },
       },
     ]);
     setObjectiveRuntime("root-1", { lifecycle: "live", activity: "running" });
@@ -338,11 +338,11 @@ describe("startAgentConnection stream lifecycle", () => {
     expect(getConsoleState().objectiveRecordRuntime["root-3"]).toBeUndefined();
 
     // 4. hydrateSessions prunes stale turnState keys and clearSessionActivity clears lastActivityBucket.
-    applySessionUpdate({ sessionId: "stale-sess", cwdLabel: "x", status: "live", turnState: "running", createdAt: 1 }, store);
+    applySessionUpdate({ sessionId: "stale-sess", cwdLabel: "x", status: "live", turnState: "running", createdAt: 1, resumeAvailable: false }, store);
     expect(getAgentState(store).turnState["stale-sess"]).toBe("running");
-    hydrateSessions([{ sessionId: "live-sess", cwdLabel: "y", status: "live", turnState: "idle", createdAt: 2 }], store);
+    hydrateSessions([{ sessionId: "live-sess", cwdLabel: "y", status: "live", turnState: "ended", createdAt: 2, resumeAvailable: false }], store);
     expect(getAgentState(store).turnState["stale-sess"]).toBeUndefined();
-    expect(getAgentState(store).turnState["live-sess"]).toBe("idle");
+    expect(getAgentState(store).turnState["live-sess"]).toBe("ended");
 
     const { runtime } = createRuntimeSpy();
     const notifications = { emit: vi.fn(), dismiss: vi.fn() };

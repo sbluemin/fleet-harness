@@ -1092,21 +1092,23 @@ describe("Desktop ConnectionTransport + real createConnection + ConnectionSlot i
     const closedSocketIds: string[] = [];
     let resolveOpen!: (res: { ok: true; socketId: string; grant: Record<string, string> }) => void;
 
-    const trackedBridge: DesktopBridgeClient = {
+    const origOnMsg = fake.bridge.on.socketMessage;
+    const origOnClose = fake.bridge.on.socketClosed;
+    const trackedBridge = {
       ...fake.bridge,
       connections: {
         ...fake.bridge.connections,
-        socketOpen: () => new Promise((resolve) => { resolveOpen = resolve; }),
-        socketClose: async (input) => {
+        socketOpen: () => new Promise<{ readonly ok: true; readonly socketId: string; readonly grant: Readonly<Record<string, string>> }>((resolve) => { resolveOpen = resolve; }),
+        socketClose: async (input: { readonly socketId: string }) => {
           closedSocketIds.push(input.socketId);
           return { ok: true as const };
         },
       },
       on: {
         ...fake.bridge.on,
-        socketMessage(cb) {
+        socketMessage(cb: Parameters<typeof origOnMsg>[0]) {
           activeMsgListeners += 1;
-          const unsub = fake.bridge.on.socketMessage(cb);
+          const unsub = origOnMsg(cb);
           let removed = false;
           return () => {
             if (removed) return;
@@ -1115,9 +1117,9 @@ describe("Desktop ConnectionTransport + real createConnection + ConnectionSlot i
             unsub();
           };
         },
-        socketClosed(cb) {
+        socketClosed(cb: Parameters<typeof origOnClose>[0]) {
           activeCloseListeners += 1;
-          const unsub = fake.bridge.on.socketClosed(cb);
+          const unsub = origOnClose(cb);
           let removed = false;
           return () => {
             if (removed) return;

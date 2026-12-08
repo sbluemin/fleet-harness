@@ -1341,11 +1341,11 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
   it("clears per-objective followups state on forgetObjectiveFollowups without affecting other objectives", () => {
     const store = createMockServer("srv-m9");
     unbindServer = bindActiveServerForTest(store);
-    toggleFollowupSelection("obj-gone", "cand-1", 1, store);
+    toggleFollowupSelection("obj-gone", "cand-1", true, 1, store);
     setFollowupOpen("obj-gone", true, store);
     requestFollowupFocus("obj-gone", store);
 
-    toggleFollowupSelection("obj-keep", "cand-2", 2, store);
+    toggleFollowupSelection("obj-keep", "cand-2", true, 2, store);
     setFollowupOpen("obj-keep", true, store);
 
     forgetObjectiveFollowups("obj-gone", store);
@@ -1363,11 +1363,11 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     unbindServer = bindActiveServerForTest(store);
     markIdleArrival("obj-dead", store);
     setObjectiveStatusDetail("obj-dead", "Running...", store);
-    recordObjectiveActivityTransition("obj-dead", "working", 1000, store);
+    recordObjectiveActivityTransition("obj-dead", "running", 1000, store);
 
     markIdleArrival("obj-live", store);
     setObjectiveStatusDetail("obj-live", "Still working", store);
-    recordObjectiveActivityTransition("obj-live", "working", 2000, store);
+    recordObjectiveActivityTransition("obj-live", "running", 2000, store);
 
     pruneObjectiveMarks(new Set(["obj-live"]), store);
     expect(getIdleArrivalIds(store).has("obj-dead")).toBe(false);

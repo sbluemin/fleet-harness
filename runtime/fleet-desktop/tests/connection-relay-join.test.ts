@@ -1360,9 +1360,9 @@ describe("HTTP/SSE relay security, direct TLS pinning, spoofing strip, streaming
 
     const response = await executePinnedHttpRequest({
       origin: srv.origin,
-      fingerprint: null,
+      expectedFingerprint: null,
       method: "GET",
-      pathWithQuery: "/api/v1/ping",
+      pathWithSearch: "/api/v1/ping",
       headers: {},
       body: null,
       signal: controller.signal,
