@@ -824,7 +824,10 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
 
     // Visit B while browser is idle: initial GET .../global/state completes and button is not driving.
     expect(serverB.requests).toContain("/api/v1/browser/objectives/global/state");
-    const browserBtnBefore = root.querySelector<HTMLButtonElement>(".conversation-side-browser");
+    // The browser chip stands at the bottom of the chat's right rail, so open a Commodore chat first.
+    act(() => { expect(openCommodoreConversation(BETA_COMMODORE_1_ID)).toBe(true); });
+    await flushUi(400);
+    const browserBtnBefore = root.querySelector<HTMLButtonElement>(".context-rail-chip.is-browser");
     expect(browserBtnBefore).not.toBeNull();
     expect(browserBtnBefore!.classList.contains("is-driving")).toBe(false);
 
@@ -832,12 +835,14 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
     await selectServer("srv-a");
     serverB.state.browserState = { driving: true, tabs: [{ id: "tab-1" }, { id: "tab-2" }] };
 
-    // Switch back to B: SideBarBrowserButton MUST reflect B's fresh driving state.
+    // Switch back to B: the rail browser chip MUST reflect B's fresh driving state.
     await selectServer("srv-b");
-    const browserBtnAfter = root.querySelector<HTMLButtonElement>(".conversation-side-browser");
+    act(() => { openCommodoreConversation(BETA_COMMODORE_1_ID); });
+    await flushUi(400);
+    const browserBtnAfter = root.querySelector<HTMLButtonElement>(".context-rail-chip.is-browser");
     expect(browserBtnAfter).not.toBeNull();
     expect(browserBtnAfter!.classList.contains("is-driving")).toBe(true);
-    expect(browserBtnAfter!.querySelector(".conversation-side-browser-live")).not.toBeNull();
+    expect(browserBtnAfter!.querySelector(".context-rail-browser-live")).not.toBeNull();
   });
 
   it("taskforce/state switch freshness (wide): shows taskforce created and ledger updated on inactive server B", async () => {

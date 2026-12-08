@@ -37,12 +37,8 @@ import { AvatarEditor, KeyedAvatar, ObjectiveAvatar, objectiveRecordAvatarRole, 
 import { useAvatarAccent } from "../avatar-accent.js";
 import { pluginRuntimeState } from "../../../execution/client/objective-activity.js";
 import { BROWSER_COMPANION_ID } from "../../../execution/client/agent/browser-companion.js";
-import { useBrowserEngine } from "../../../browser/client/browser-engine.js";
-import { openBrowserPane, closeBrowserSurface, toggleBrowserPane, useBrowserDriving, useBrowserSurface } from "../../../browser/client/browser-surface.js";
-import { toggleBrowserViewerShell, useBrowserViewerShell } from "../../../browser/client/browser-viewer-shell.js";
+import { openBrowserPane, closeBrowserSurface, useBrowserSurface } from "../../../browser/client/browser-surface.js";
 import { publishBrowserPluginAttach } from "../../../browser/client/browser-engine.js";
-import { getT as getBrowserT } from "../../../browser/client/i18n.js";
-import { CaptionBrowserUseGlyph } from "../components/caption-actions.js";
 import { useDesktopTransparentTitleBarOverlay } from "../../../../core/client/src/integration/desktop-shell.js";
 import {
   isNonHomeScopedRecoveryMode,
@@ -127,12 +123,10 @@ export function ConversationSideBarActions() {
   const compact = useSideBarState().compact;
   const slots = useOptionalScreenSlots();
   const canAddServer = slots?.connections.manage !== null && slots !== null;
-  // 좁은 열은 아바타 열만 남기되, 플릿 브라우저 버튼 하나는 유지한다 — 여는 문이 화면이 붐빌 때 사라지면
-  // 그 가치(늘 같은 자리)가 가장 필요한 순간에 없어진다. 찾기(⌘K)와 만들기는 팔레트·단축키로 닿는다.
-  if (compact) return <span className="conversation-side-actions is-compact"><SideBarBrowserButton /></span>;
+  // 좁은 열은 아바타 열만 남긴다. 찾기(⌘K)와 만들기는 팔레트·단축키로 닿고, 플릿 브라우저는 대화 우측 레일 맨 아래 칩이 연다.
+  if (compact) return null;
   return (
     <span className="conversation-side-actions">
-      <SideBarBrowserButton />
       <button type="button" className="conversation-round" onClick={toggleObjectiveSearch} aria-label={t("conversation.side.search")} title={t("conversation.side.search")}>
         <SearchGlyph />
       </button>
@@ -143,46 +137,6 @@ export function ConversationSideBarActions() {
         </button>
       ) : undefined}><PlusGlyph /></TaskforceCreateMenu>
     </span>
-  );
-}
-
-/**
- * 왼쪽 사이드바의 플릿 브라우저 문 — 찾기(⌘K) 바로 왼쪽에 서고, 좁은 열(72px)에서는 이 버튼 하나만 남는다.
- * 누르면 칸을 여닫는다(독립 창이면 앞으로 부른다). 웹·보기 전용·셸 없음에서는 지구본과 같은 판정으로 닫힌 채
- * 까닭을 말한다. 에이전트가 브라우저를 쓰는 동안에는 aurora 점이 상태를 말한다(누름 여부와 다른 채널).
- */
-function SideBarBrowserButton() {
-  const t = getBrowserT(useConsoleLocale());
-  const engine = useBrowserEngine();
-  const surface = useBrowserSurface();
-  const driving = useBrowserDriving();
-  // 원격 조작 Desktop 도 네이티브 칸이 아니라 이 창의 셸을 연다.
-  const hasPageSlot = (useOptionalScreenSlots()?.pages ?? null) !== null;
-  const viewer = engine?.surfaceMode === "viewer" || (engine === null && !hasPageSlot);
-  const streamedShell = viewer || engine?.surfaceMode === "remote";
-  const viewerShell = useBrowserViewerShell();
-  const engineMissing = !streamedShell && engine !== null && !engine.available;
-  const remoteOffline = engine?.surfaceMode === "remote" && !engine.available;
-  const detached = surface?.mode === "window";
-  const base = viewer || remoteOffline
-    ? t(!viewerShell ? "terminal.browser.desktopOnly" : engine?.executionHost.status === "unmanaged" ? "terminal.browser.unmanaged" : engine?.executionHost.status === "manager_disconnected" ? "terminal.browser.managerDisconnected" : "terminal.browser.viewerOpen")
-    : engineMissing
-    ? t(hasPageSlot ? "terminal.browser.desktopMissing" : "terminal.browser.desktopOnly")
-    : t(detached ? "terminal.browser.focus" : driving ? "terminal.browser.agentUsing" : surface !== null ? "terminal.browser.exit" : "terminal.browser.open");
-  const disabled = engineMissing || (streamedShell && !viewerShell);
-  return (
-    <button
-      type="button"
-      className={`conversation-round conversation-side-browser${surface !== null ? " is-open" : ""}${driving ? " is-driving" : ""}`}
-      aria-label={base}
-      title={base}
-      aria-pressed={streamedShell ? false : surface !== null}
-      disabled={disabled}
-      onClick={() => { if (streamedShell) toggleBrowserViewerShell(); else toggleBrowserPane(); }}
-    >
-      <CaptionBrowserUseGlyph />
-      {driving ? <span className="conversation-side-browser-live" aria-hidden="true" /> : null}
-    </button>
   );
 }
 

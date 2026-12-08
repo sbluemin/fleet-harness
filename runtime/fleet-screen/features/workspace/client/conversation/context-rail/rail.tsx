@@ -6,6 +6,7 @@ import { useT } from "../../../../../core/client/src/i18n/index.js";
 import { ChevronGlyph } from "../../../../../foundation/ui/react.js";
 import type { ContextRailExtraItem, ContextRailMeasure, ContextRailRow, ContextRailScope, ContextRailSession } from "../../../shared/context-rail.js";
 import { useContextRailProviders } from "./registry.js";
+import { BrowserRailChip, useBrowserRailChip } from "./browser-chip.js";
 import {
   CONTEXT_RAIL_EXTRA_PREFIX, contextRailExtraFlyoutId, setContextFlyout, setContextRailEnabled, toggleContextCard, toggleContextDetail, useContextRailState,
   type ContextRailState,
@@ -15,6 +16,8 @@ import "./context-rail.css";
 export type Translate = ReturnType<typeof useT>;
 
 const EMPTY_EXTRAS: readonly ContextRailExtraItem[] = [];
+/** 레일 맨 아래 플릿 브라우저 칩의 말풍선·위치 좌표. 세션 id·보조 칩 키와 겹치지 않는다. */
+const BROWSER_CHIP_KEY = "context-rail:browser";
 const CHILD_MENU_SELECTOR = ".commodore-routines-menu, .commodore-routines-scrim, .objectives-menu, .avatar-editor-popover";
 // 열린 선택 목록(`.fc-select__popup`)은 body 포털이라 카드 밖 누름으로 보이지만, 그 누름·Esc는 목록이 먼저 받는다.
 const NESTED_OVERLAY_SELECTOR = `${CHILD_MENU_SELECTOR}, [role='menu'], [role='dialog'], [data-popup-mode='modal'], .fc-select__popup[data-open='true']`;
@@ -73,13 +76,16 @@ function ContextRail({ sessions, extras, pinned, control, slot, hidden }: {
   const [bubbleId, setBubbleId] = React.useState<string | null>(null);
   const broughtIntoView = React.useRef<string | null>(null);
   const showSessions = (pinned || state.enabled) && ordered.length > 0;
-  const showOverlay = !hidden && (showSessions || extras.length > 0);
+  // 플릿 브라우저 칩은 레일이 설 때 늘 맨 아래에 선다 — 컨텍스트 칩을 꺼도 브라우저 입구는 남는다.
+  const browser = useBrowserRailChip();
+  const showOverlay = !hidden;
   const openSession = showSessions ? ordered.find((session) => session.id === state.flyout) ?? null : null;
   const openExtra = extras.find((item) => contextRailExtraFlyoutId(item.id) === state.flyout) ?? null;
   const bubbleSession = showSessions ? ordered.find((session) => session.id === bubbleId && session.id !== state.flyout) ?? null : null;
   const bubbleExtra = extras.find((item) => contextRailExtraFlyoutId(item.id) === bubbleId && contextRailExtraFlyoutId(item.id) !== state.flyout) ?? null;
   // 마우스가 칩 위에 있으면 그 칩이 이긴다. 포커스는 키보드(:focus-visible)일 때만 말풍선을 연다.
   const syncBubble = () => setBubbleId(overId.current ?? focusId.current);
+  const bubbleBrowser = bubbleId === BROWSER_CHIP_KEY;
 
   // `/context` 또는 보조 칩 열기 요청이 해당 플라이아웃을 띄운다.
   const handled = React.useRef(state.reveal?.nonce ?? 0);
@@ -242,6 +248,21 @@ function ContextRail({ sessions, extras, pinned, control, slot, hidden }: {
             {control != null ? <div className="context-rail-chip-slot">{control}</div> : null}
             {showSessions && leadExtras.length === 0 && trailExtras[0]?.separateFromSessions ? <hr className="context-rail-divider" /> : null}
             {trailExtras.map(renderExtra)}
+            {showSessions || extras.length > 0 || control != null ? <hr className="context-rail-divider is-browser" /> : null}
+            <div
+              className="context-rail-chip-slot"
+              ref={(node) => {
+                if (node) chipRefs.current.set(BROWSER_CHIP_KEY, node);
+                else chipRefs.current.delete(BROWSER_CHIP_KEY);
+              }}
+            >
+              <BrowserRailChip
+                model={browser}
+                onPress={() => setContextFlyout(null)}
+                onHover={(hover) => { overId.current = hover ? BROWSER_CHIP_KEY : overId.current === BROWSER_CHIP_KEY ? null : overId.current; syncBubble(); }}
+                onFocusChange={(focused) => { focusId.current = focused ? BROWSER_CHIP_KEY : focusId.current === BROWSER_CHIP_KEY ? null : focusId.current; syncBubble(); }}
+              />
+            </div>
           </div>
           {bubbleSession ? (
             <div className="context-rail-bubble" style={{ top: bubbleTop }} aria-hidden="true">
@@ -249,6 +270,11 @@ function ContextRail({ sessions, extras, pinned, control, slot, hidden }: {
               {bubbleSession.measure
                 ? <span className="context-rail-bubble-usage">{`${summaryOf(bubbleSession.measure)} · ${percentOf(bubbleSession.measure)}%`}</span>
                 : <span className="context-rail-bubble-plain">{t("conversation.rail.unmeasuredShort")}</span>}
+            </div>
+          ) : bubbleBrowser ? (
+            <div className="context-rail-bubble" style={{ top: bubbleTop }} aria-hidden="true">
+              <strong>{browser.title}</strong>
+              <span className="context-rail-bubble-plain">{browser.detail}</span>
             </div>
           ) : bubbleExtra ? (
             <div className="context-rail-bubble" style={{ top: bubbleTop }} aria-hidden="true">
