@@ -2369,11 +2369,13 @@ html[data-window-drag="true"] .the-world-root :is(
   overflow: visible;
   pointer-events: none;
   opacity: 1;
+  visibility: visible;
   transform: translateY(0);
   transition:
     opacity var(--duration-base) var(--ease-soft),
     max-height var(--duration-base) var(--ease-soft),
-    transform var(--duration-base) var(--ease-soft);
+    transform var(--duration-base) var(--ease-soft),
+    visibility 0s linear 0s;
 }
 
 .the-world-chat-ambient-lines.is-faded,
@@ -2382,7 +2384,13 @@ html[data-window-drag="true"] .the-world-root :is(
   padding: 0;
   overflow: hidden;
   opacity: 0;
+  visibility: hidden;
   transform: translateY(8px);
+  transition:
+    opacity var(--duration-base) var(--ease-soft),
+    max-height var(--duration-base) var(--ease-soft),
+    transform var(--duration-base) var(--ease-soft),
+    visibility 0s linear var(--duration-base);
 }
 
 .the-world-chat-ambient-lines .the-world-chat-row,
@@ -12277,7 +12285,10 @@ html[data-window-drag="true"] .the-world-root :is(
   .the-world-chat-shell,
   .the-world-chat-ambient,
   .the-world-chat-ambient-lines,
+  .the-world-chat-ambient-lines .the-world-chat-bubble,
+  .the-world-chat-ambient-trigger,
   .the-world-chat-panel-wrap,
+  .the-world-chat,
   .the-world-interact-prompt-bob,
   .the-world-interact-prompt,
   .the-world-urgent-beacon,
@@ -18221,6 +18232,33 @@ html[data-window-drag="true"] .the-world-root :is(
   backdrop-filter: blur(22px) saturate(145%);
   -webkit-backdrop-filter: blur(22px) saturate(145%);
   box-shadow: var(--world-read-shadow), inset 0 1px 0 var(--world-read-highlight);
+}
+
+/* 완전히 숨겨진 채팅 패널·페이드된 앰비언트 말풍선은 닫힘 트랜지션 완료 뒤에만 backdrop-filter 합성을 해제한다. */
+.the-world-root .the-world-chat-shell:is(:not(.is-active), .is-hidden) .the-world-chat {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.the-world-root .the-world-chat-shell:is(:not(.is-active), .is-hidden) .the-world-chat:not(.is-resizing) {
+  transition:
+    height var(--duration-base) var(--ease-spring),
+    background var(--duration-fast) var(--ease-soft),
+    backdrop-filter 0s linear var(--duration-base),
+    -webkit-backdrop-filter 0s linear var(--duration-base);
+}
+
+.the-world-root .the-world-chat-shell:is(.is-active, .is-hidden) .the-world-chat-ambient :is(
+  .the-world-chat-bubble,
+  .the-world-chat-ambient-trigger,
+  .the-world-chat-collapse-btn
+),
+.the-world-root :is(.the-world-chat-ambient-lines, .the-world-chat-feed).is-faded .the-world-chat-bubble {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition:
+    backdrop-filter 0s linear var(--duration-base),
+    -webkit-backdrop-filter 0s linear var(--duration-base);
 }
 
 .the-world-root .the-world-chat-rail {
