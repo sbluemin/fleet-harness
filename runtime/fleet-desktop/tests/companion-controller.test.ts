@@ -930,7 +930,6 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "cycleAttention",
       "gatherToEdge",
       "getState",
-      "openAttentionQueue",
       "openMainWindow",
       "resetPositions",
       "saveActorPosition",
@@ -954,7 +953,6 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "companionPreferencesChanged",
       "companionStateChanged",
       "companionSummonRequested",
-      "companionTaskforceSeen",
       "companionThemeChanged",
     ]);
 
@@ -964,8 +962,6 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "closeChat",
       "cycleAttention",
       "getState",
-      "markTaskforceSeen",
-      "openAttentionQueue",
       "openExternal",
       "openMainWindow",
       "selectCommodore",
@@ -1719,7 +1715,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       controller.cycleAttention();
       expect(emitted.some((e) => e.topic === "companion.summonRequested" && (e.payload as { cycle?: boolean }).cycle === true)).toBe(true);
 
-      // Phase 4: setPreferences persists & emits preferencesChanged; openAttentionQueue sets openMode="queue".
+      // Phase 4: setPreferences persists & emits preferencesChanged.
       const prefSnap = controller.setPreferences({
         motionMode: "lively",
         roamRange: "free",
@@ -1737,16 +1733,10 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
         remoteIndicatorEnabled: false,
         hideOnFullScreen: false,
         stillOnBattery: false,
-        taskforceNotifyEnabled: false,
         commandReactionsEnabled: true,
       });
       expect(saved.preferences).toEqual(prefSnap.preferences);
       expect(emitted.some((e) => e.topic === "companion.preferencesChanged")).toBe(true);
-
-      controller.openAttentionQueue();
-      expect(controller.getChatBootstrapData().openMode).toBe("queue");
-      expect(controller.getState().chatOpen).toBe(true);
-      controller.closeChat();
 
       // Phase 4 P1(fix 6): async captureFrontmostApp records external PID without blocking and restores on closeChat.
       controller.setPointerPassthrough(true);
@@ -1769,7 +1759,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       controller.setEnabled(false);
       expect(showMain).toHaveBeenCalledTimes(1);
 
-      // Phase 4 P3(fix 8): macOS Korean menu uses localized Edit & Quit labels (no English Edit/Quit mix) and exposes preferences/queue.
+      // Phase 4 P3(fix 8): macOS Korean menu uses localized Edit & Quit labels (no English Edit/Quit mix) and exposes preferences.
       const macTemplates: unknown[] = [];
       const FakeMenu = {
         buildFromTemplate: vi.fn((template: unknown) => {
@@ -1796,7 +1786,6 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
             isOverlayVisible: () => true,
             toggleEnabled: vi.fn(),
             toggleSession: vi.fn(),
-            openAttentionQueue: vi.fn(),
             getPreferences: () => prefSnap.preferences!,
             setPreferences: vi.fn(),
             getLocale: () => "ko",
@@ -1809,7 +1798,6 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       expect(topMenus.some((m) => m.role === "editMenu")).toBe(false);
       const appSub = topMenus[0]?.submenu ?? [];
       expect(appSub.some((item) => item.label === "Fleet Console 종료")).toBe(true);
-      expect(appSub.some((item) => item.label === "통합 결재함 열기")).toBe(true);
       expect(appSub.some((item) => item.label === "움직임")).toBe(true);
       expect(appSub.some((item) => item.label === "이동 범위")).toBe(true);
 
@@ -1819,7 +1807,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     }
   });
 
-  it("supports phase 5 cold queue entry, power/battery/fullscreen controls, native dialog focus guard, pinned preservation, display lists, and locale home label sync", async () => {
+  it("supports phase 5 power/battery/fullscreen controls, native dialog focus guard, pinned preservation, display lists, and locale home label sync", async () => {
     vi.useFakeTimers();
     try {
       const display1: CompanionWorkArea = { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 2 };
@@ -1868,19 +1856,24 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
         getBridge: () => fakeBridge,
       });
 
-      // D1: cold openAttentionQueue works with selectedCommodoreId === null.
-      controller.openAttentionQueue();
+      controller.enter();
+      controller.selectCommodore({
+        commodoreId: "11111111-1111-4111-8111-111111111111",
+        anchor: { x: 200, y: 200 },
+        openMode: "objectives",
+      });
       expect(chats.length).toBe(1);
       expect(chats[0]!.win.isVisible()).toBe(true);
       expect(controller.getState().chatOpen).toBe(true);
-      expect(controller.getState().selectedCommodoreId).toBeNull();
-      expect(controller.getChatBootstrapData().openMode).toBe("queue");
-      expect(emitted.some((e) => e.topic === "companion.chatTargetChanged" && (e.payload as { openMode?: string }).openMode === "queue")).toBe(true);
+      expect(controller.getChatBootstrapData().openMode).toBe("objectives");
 
       // P1: setBackgroundThrottling symmetric restore on close/reopen.
       controller.closeChat();
       expect(chats[0]!.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(true);
-      controller.openAttentionQueue();
+      controller.selectCommodore({
+        commodoreId: "11111111-1111-4111-8111-111111111111",
+        anchor: { x: 200, y: 200 },
+      });
       expect(chats[0]!.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
 
       // P1: hideOnFullScreen dynamically updates setVisibleOnAllWorkspaces on open windows.
@@ -1980,7 +1973,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       const trayLabels = (koTrayTemplates[0] as Array<{ label?: string }>).map((item) => item.label).filter(Boolean);
       expect(trayLabels).toContain("전체화면 앱 위에서 자동 숨기기");
       expect(trayLabels).toContain("배터리 사용 시 가만히 전환");
-      expect(trayLabels).toContain("단체방 오버레이 알림");
+      expect(trayLabels).not.toContain("단체방 오버레이 알림");
 
       controller.dispose();
     } finally {
@@ -2123,7 +2116,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     controller.dispose();
   });
 
-  it("Phase 6 P1/P2/D1/D2/V1: captures macOS frontmost PID before activateApp, monitors Win11 full-screen hide/restore, handles batteryStillActive override, toggles Alt+Shift+A queue, and relays taskforceSeen", async () => {
+  it("Phase 6 P1/P2/D1/D2/V1: captures macOS frontmost PID before activateApp, monitors Win11 full-screen hide/restore, and handles batteryStillActive override", async () => {
     // 1. P1: macOS async captureFrontmostApp completes before activateApp and restores on closeChat
     const order: string[] = [];
     let resolveCapture: ((pid: number | null) => void) | null = null;
@@ -2176,16 +2169,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     macController.closeChat();
     expect(restoredPids).toEqual([4242]);
 
-    // 2. D1: Alt+Shift+A toggles attention queue closed when already open in queue mode
-    macController.openAttentionQueue();
-    resolveCapture!(4242);
-    await new Promise((r) => setTimeout(r, 15));
-    expect(macController.getState().chatOpen).toBe(true);
-    expect(macController.getChatBootstrapData().openMode).toBe("queue");
-    macController.openAttentionQueue();
-    expect(macController.getState().chatOpen).toBe(false);
-
-    // 3. P2: batteryStillActive forced state + direct calm/lively click override + AC reset
+    // 2. P2: batteryStillActive forced state + direct calm/lively click override + AC reset
     macController.setPreferences({ motionMode: "calm", stillOnBattery: true, commandReactionsEnabled: false });
     expect(savedPrefs.preferences?.commandReactionsEnabled).toBe(false);
     macController.setOnBattery(true);
@@ -2203,36 +2187,9 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     macController.setOnBattery(true);
     expect(macController.getState().batteryStillActive).toBe(true);
     expect(macController.getPreferences().motionMode).toBe("still");
-
-    // 4. D2/P3: markTaskforceSeen relays companion.taskforceSeen event AND persists seenTaskforceSeq across restarts
-    macController.markTaskforceSeen({ connectionId: "home", taskforceId: "tf-9", seenSeq: 7 });
-    expect(emitted.some((e) => e.topic === "companion.taskforceSeen" && (e.payload as { taskforceId?: string }).taskforceId === "tf-9")).toBe(true);
-    expect(macController.getOverlayBootstrapData().seenTaskforceSeq).toEqual({ "home::tf-9": 7 });
-    expect(macController.getChatBootstrapData().seenTaskforceSeq).toEqual({ "home::tf-9": 7 });
-    expect(savedPrefs.seenTaskforceSeq).toEqual({ "home::tf-9": 7 });
-    // Monotonicity: a lower seq must not overwrite the persisted seq.
-    macController.markTaskforceSeen({ connectionId: "home", taskforceId: "tf-9", seenSeq: 3 });
-    expect(savedPrefs.seenTaskforceSeq).toEqual({ "home::tf-9": 7 });
     macController.dispose();
 
-    const restartedController = createCompanionController({
-      platform: "darwin",
-      store,
-      initialLocale: "ko",
-      initialTheme: "dark",
-      initialHomeConnectionId: "home",
-      displays: { getPrimaryWorkArea: () => ({ x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 }), subscribe: () => () => undefined },
-      createOverlayWindow: (wa) => createFakeOverlayWindow(wa).win,
-      createChatWindow: (bounds) => createFakeChatWindow(bounds).win,
-      hideMainWindow: vi.fn(),
-      showMainWindow: vi.fn(),
-      getBridge: () => fakeBridge,
-    });
-    expect(restartedController.getOverlayBootstrapData().seenTaskforceSeq).toEqual({ "home::tf-9": 7 });
-    expect(restartedController.getChatBootstrapData().seenTaskforceSeq).toEqual({ "home::tf-9": 7 });
-    restartedController.dispose();
-
-    // 5. P2: Win11 hideOnFullScreen polls, hides on full-screen, restores on exit, and stops detector on disable/dispose
+    // 3. P2: Win11 hideOnFullScreen polls, hides on full-screen, restores on exit, and stops detector on disable/dispose
     let winFullScreen = true;
     const stopDetector = vi.fn();
     let winPrefs: CompanionPrefs = { enabled: true };

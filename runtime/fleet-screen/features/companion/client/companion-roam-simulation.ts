@@ -1905,7 +1905,6 @@ export function createCompanionRoamSimulation(
             || (prev.approvalCount ?? 0) !== (spec.approvalCount ?? 0)
             || (prev.hasObjectiveAttention === true) !== (spec.hasObjectiveAttention === true)
             || (prev.hasErrorState === true) !== (spec.hasErrorState === true)
-            || (prev.hasTaskforceUnread === true) !== (spec.hasTaskforceUnread === true)
             || prev.needsAttention !== spec.needsAttention
             || prev.connectionId !== spec.connectionId
             || prev.connectionKind !== spec.connectionKind
@@ -2096,7 +2095,6 @@ export function createCompanionRoamSimulation(
         remoteIndicatorEnabled: Boolean(prefs.remoteIndicatorEnabled),
         hideOnFullScreen: Boolean(prefs.hideOnFullScreen),
         stillOnBattery: Boolean(prefs.stillOnBattery),
-        taskforceNotifyEnabled: Boolean(prefs.taskforceNotifyEnabled),
         commandReactionsEnabled: prefs.commandReactionsEnabled !== false,
       };
       if (
@@ -2108,7 +2106,6 @@ export function createCompanionRoamSimulation(
         && behaviorPreferences.remoteIndicatorEnabled === next.remoteIndicatorEnabled
         && behaviorPreferences.hideOnFullScreen === next.hideOnFullScreen
         && behaviorPreferences.stillOnBattery === next.stillOnBattery
-        && behaviorPreferences.taskforceNotifyEnabled === next.taskforceNotifyEnabled
         && behaviorPreferences.commandReactionsEnabled === next.commandReactionsEnabled
       ) {
         return false;

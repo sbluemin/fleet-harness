@@ -31,7 +31,6 @@ import {
   type CompanionChatTheme,
   type CompanionConnectionKind,
   type CompanionConnectionMeta,
-  type CompanionMarkTaskforceSeenInput,
 } from "@fleet-console/screen/companion-chat";
 import type {
   ConnectionSlot,
@@ -73,7 +72,6 @@ export interface CompanionChatBootstrapData {
   readonly displayLabel: string | null;
   readonly openAsk?: boolean;
   readonly openMode?: CompanionChatOpenMode;
-  readonly seenTaskforceSeq?: Readonly<Record<string, number>>;
 }
 
 export interface CompanionChatTargetChangedEvent {
@@ -111,8 +109,6 @@ export interface CompanionChatBridgeClient {
       readonly openMode?: CompanionChatOpenMode;
     }) => Promise<unknown>;
     readonly cycleAttention?: () => Promise<{ readonly ok: true }>;
-    readonly openAttentionQueue?: () => Promise<{ readonly ok: true }>;
-    readonly markTaskforceSeen?: (args: CompanionMarkTaskforceSeenInput) => Promise<{ readonly ok: true }>;
   };
   readonly on: {
     companionChatTargetChanged(listener: (payload: CompanionChatTargetChangedEvent) => void): () => void;
@@ -240,7 +236,7 @@ function normalizeAnchor(raw: unknown): CompanionChatAnchor | null {
 }
 
 function normalizeOpenMode(raw: unknown): CompanionChatOpenMode | undefined {
-  return raw === "chat" || raw === "ask" || raw === "approvals" || raw === "objectives" || raw === "queue" || raw === "taskforce"
+  return raw === "chat" || raw === "ask" || raw === "approvals" || raw === "objectives"
     ? raw
     : undefined;
 }
@@ -296,7 +292,7 @@ function normalizeTargetPayload(raw: unknown): CompanionChatTargetChangedEvent {
     : null;
   const openMode = normalizeOpenMode(rec.openMode);
   return {
-    open: rec.open === true && (commodoreId !== null || openMode === "queue" || openMode === "taskforce"),
+    open: rec.open === true && commodoreId !== null,
     commodoreId,
     connectionId,
     anchor: normalizeAnchor(rec.anchor),
@@ -310,7 +306,6 @@ export interface MemoryCompanionChatBridge {
   readonly bridge: CompanionChatBridgeClient;
   readonly closeCalls: number;
   readonly cycleAttentionCalls: number;
-  readonly openAttentionQueueCalls: number;
   readonly openMainWindowCalls: ReadonlyArray<{
     readonly connectionId?: string | null;
     readonly commodoreId?: string | null;
@@ -326,7 +321,6 @@ export interface MemoryCompanionChatBridge {
     readonly openAsk?: boolean;
     readonly openMode?: CompanionChatOpenMode;
   }>;
-  readonly markTaskforceSeenCalls: ReadonlyArray<CompanionMarkTaskforceSeenInput>;
   emitTargetChanged(payload: CompanionChatTargetChangedEvent): void;
   emitThemeChanged(theme: CompanionChatTheme): void;
   emitLocaleChanged(locale: string): void;
@@ -340,8 +334,6 @@ export function createMemoryCompanionChatBridge(
     readonly includeOpenExternal?: boolean;
     readonly includeSelectCommodore?: boolean;
     readonly includeCycleAttention?: boolean;
-    readonly includeOpenAttentionQueue?: boolean;
-    readonly includeMarkTaskforceSeen?: boolean;
   } = {},
 ): MemoryCompanionChatBridge {
   const bootstrap: CompanionChatBootstrapData = {
@@ -365,7 +357,6 @@ export function createMemoryCompanionChatBridge(
 
   let closeCalls = 0;
   let cycleAttentionCalls = 0;
-  let openAttentionQueueCalls = 0;
   const openMainWindowCalls: Array<{
     readonly connectionId?: string | null;
     readonly commodoreId?: string | null;
@@ -379,7 +370,6 @@ export function createMemoryCompanionChatBridge(
     readonly openAsk?: boolean;
     readonly openMode?: CompanionChatOpenMode;
   }> = [];
-  const markTaskforceSeenCalls: Array<CompanionMarkTaskforceSeenInput> = [];
   const targetListeners = new Set<(payload: CompanionChatTargetChangedEvent) => void>();
   const themeListeners = new Set<(payload: { readonly theme: CompanionChatTheme }) => void>();
   const localeListeners = new Set<(payload: { readonly locale: string }) => void>();
@@ -434,22 +424,6 @@ export function createMemoryCompanionChatBridge(
           },
         }
       : {}),
-    ...(options.includeOpenAttentionQueue !== false
-      ? {
-          async openAttentionQueue() {
-            openAttentionQueueCalls += 1;
-            return { ok: true };
-          },
-        }
-      : {}),
-    ...(options.includeMarkTaskforceSeen !== false
-      ? {
-          async markTaskforceSeen(args: CompanionMarkTaskforceSeenInput) {
-            markTaskforceSeenCalls.push(args);
-            return { ok: true };
-          },
-        }
-      : {}),
   };
 
   const bridge: CompanionChatBridgeClient = {
@@ -483,13 +457,9 @@ export function createMemoryCompanionChatBridge(
     get cycleAttentionCalls() {
       return cycleAttentionCalls;
     },
-    get openAttentionQueueCalls() {
-      return openAttentionQueueCalls;
-    },
     openMainWindowCalls,
     openExternalCalls,
     selectCommodoreCalls,
-    markTaskforceSeenCalls,
     emitTargetChanged(payload) {
       for (const listener of [...targetListeners]) listener(payload);
     },
@@ -571,14 +541,6 @@ export function resolveCompanionChatBridge(
     ? (rawCompanion.cycleAttention as () => Promise<{ readonly ok: true }>)
     : undefined;
 
-  const openAttentionQueueFn = typeof rawCompanion.openAttentionQueue === "function"
-    ? (rawCompanion.openAttentionQueue as () => Promise<{ readonly ok: true }>)
-    : undefined;
-
-  const markTaskforceSeenFn = typeof rawCompanion.markTaskforceSeen === "function"
-    ? (rawCompanion.markTaskforceSeen as (args: CompanionMarkTaskforceSeenInput) => Promise<{ readonly ok: true }>)
-    : undefined;
-
   const stateChangedFn = typeof rawOn.companionStateChanged === "function"
     ? (rawOn.companionStateChanged as (listener: (payload: CompanionChatStateChangedEvent) => void) => () => void)
     : undefined;
@@ -604,8 +566,6 @@ export function resolveCompanionChatBridge(
       ...(openExternalFn ? { openExternal: (args) => openExternalFn(args) } : {}),
       ...(selectCommodoreFn ? { selectCommodore: (args) => selectCommodoreFn(args) } : {}),
       ...(cycleAttentionFn ? { cycleAttention: () => cycleAttentionFn() } : {}),
-      ...(openAttentionQueueFn ? { openAttentionQueue: () => openAttentionQueueFn() } : {}),
-      ...(markTaskforceSeenFn ? { markTaskforceSeen: (args) => markTaskforceSeenFn(args) } : {}),
     },
     on: {
       companionChatTargetChanged: subscribeTopic<CompanionChatTargetChangedEvent>("companionChatTargetChanged"),
@@ -1239,7 +1199,7 @@ export function mountDesktopCompanionChat(
 
   const initialOpenMode = normalizeOpenMode(bootstrap.openMode);
   const initialTarget: CompanionChatTarget = {
-    open: bootstrap.open && (initialCommodoreId !== null || initialOpenMode === "queue" || initialOpenMode === "taskforce"),
+    open: bootstrap.open && initialCommodoreId !== null,
     commodoreId: initialCommodoreId,
     ...(initialConnectionId !== null ? { connectionId: initialConnectionId } : {}),
     displayLabel: bootstrap.displayLabel,
@@ -1283,25 +1243,6 @@ export function mountDesktopCompanionChat(
       }
     : null;
 
-  const openAttentionQueue = typeof bridge.companion.openAttentionQueue === "function"
-    ? (): void => {
-        void bridge.companion.openAttentionQueue?.().catch(() => undefined);
-      }
-    : null;
-
-  const markTaskforceSeen = typeof bridge.companion.markTaskforceSeen === "function"
-    ? (input: CompanionMarkTaskforceSeenInput): void => {
-        const validConnectionId = input.connectionId && slotsHandle.isAllowedConnectionId(input.connectionId)
-          ? input.connectionId
-          : undefined;
-        void bridge.companion.markTaskforceSeen?.({
-          taskforceId: input.taskforceId,
-          ...(validConnectionId !== undefined ? { connectionId: validConnectionId } : {}),
-          ...(typeof input.seenSeq === "number" && Number.isFinite(input.seenSeq) ? { seenSeq: input.seenSeq } : {}),
-        })?.catch(() => undefined);
-      }
-    : null;
-
   const handle = mountFn(rootEl, slotsHandle.slots, {
     initialTarget,
     initialTheme: bootstrap.theme,
@@ -1314,9 +1255,6 @@ export function mountDesktopCompanionChat(
     ...(openMainWindow ? { onOpenMainWindow: openMainWindow } : {}),
     ...(selectCommodore ? { onSelectCommodore: selectCommodore } : {}),
     ...(cycleAttention ? { onCycleAttention: cycleAttention } : {}),
-    ...(openAttentionQueue ? { onOpenAttentionQueue: openAttentionQueue } : {}),
-    ...(markTaskforceSeen ? { onMarkTaskforceSeen: markTaskforceSeen } : {}),
-    ...(bootstrap.seenTaskforceSeq ? { initialSeenTaskforceSeq: bootstrap.seenTaskforceSeq } : {}),
   });
 
   const unsubTarget = bridge.on.companionChatTargetChanged((rawPayload) => {

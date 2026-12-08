@@ -517,12 +517,6 @@
   color: var(--text-primary);
 }
 
-.companion-chat-head-count {
-  font-size: var(--t-xs);
-  line-height: 1;
-  color: var(--text-tertiary);
-}
-
 .companion-objective-drawer {
   position: absolute;
   inset: 0;
@@ -1191,23 +1185,6 @@
 }
 
 /* D1 / D3: mission status, expandable records, inline steer/consult/new-goal, and error banner */
-.companion-chat-queue-btn {
-  gap: 5px;
-}
-
-.companion-chat-queue-btn.is-active {
-  background: var(--wash-selected);
-  color: var(--text-primary);
-}
-
-.companion-chat-queue-btn.has-items {
-  color: var(--warn);
-}
-
-.companion-chat-stop-btn {
-  color: var(--coral);
-}
-
 .companion-error-banner {
   flex: none;
   display: flex;
@@ -1359,139 +1336,6 @@
   border-color: color-mix(in srgb, var(--coral) 40%, var(--surface-rim));
 }
 
-/* F1: Unified Desktop Attention Queue */
-.companion-queue-drawer {
-  position: absolute;
-  inset: 0;
-  z-index: 30;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  background: var(--canvas-abyss);
-  border-top: 1px solid var(--surface-rim);
-}
-
-.companion-queue-nav {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-3);
-  border-bottom: 1px solid var(--surface-rim);
-  font-size: var(--t-xs);
-  color: var(--text-secondary);
-}
-
-.companion-queue-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-3);
-  border: 1px solid var(--surface-rim);
-  border-radius: var(--radius-md);
-  background: var(--surface-panel);
-}
-
-.companion-queue-card-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1);
-}
-
-.companion-queue-kind-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 7px;
-  border-radius: var(--radius-pill);
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-medium);
-  background: color-mix(in srgb, var(--warn) 16%, var(--surface-panel));
-  color: var(--warn);
-}
-
-.companion-queue-options {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.companion-queue-option {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  width: 100%;
-  padding: 6px var(--space-2);
-  border: 1px solid var(--surface-rim);
-  border-radius: var(--radius-xs);
-  background: var(--canvas-abyss);
-  color: var(--text-primary);
-  font: inherit;
-  font-size: var(--t-xs);
-  text-align: left;
-  cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-soft);
-}
-
-.companion-queue-option:hover {
-  background: var(--wash-hover);
-}
-
-.companion-queue-option.is-selected {
-  background: var(--wash-selected);
-  border-color: color-mix(in srgb, var(--warn) 45%, var(--surface-rim));
-}
-
-.companion-queue-option:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
-}
-
-.companion-queue-done {
-  flex: 1 1 auto;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  padding: var(--space-6);
-  text-align: center;
-}
-
-.companion-queue-list-mini {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.companion-queue-mini-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  width: 100%;
-  padding: 6px var(--space-2);
-  border: 1px solid var(--surface-rim);
-  border-radius: var(--radius-xs);
-  background: var(--surface-panel);
-  color: var(--text-primary);
-  font: inherit;
-  font-size: var(--t-xs);
-  text-align: left;
-  cursor: pointer;
-}
-
-.companion-queue-mini-item.is-current {
-  background: var(--wash-selected);
-}
-
-.companion-queue-mini-item:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
-}
-
 @media (forced-colors: active) {
   .companion-chat-head-btn:focus-visible,
   .companion-chat-action-btn:focus-visible,
@@ -1501,9 +1345,7 @@
   .companion-objective-item:focus-visible,
   .companion-objective-btn:focus-visible,
   .companion-objective-result-link:focus-visible,
-  .companion-mission-toggle:focus-visible,
-  .companion-queue-option:focus-visible,
-  .companion-queue-mini-item:focus-visible {
+  .companion-mission-toggle:focus-visible {
     outline: 2px solid CanvasText;
     outline-offset: 2px;
   }
@@ -1518,40 +1360,12 @@
   .companion-objective-item,
   .companion-objective-btn,
   .companion-objective-result-link,
-  .companion-mission-toggle,
-  .companion-queue-option {
+  .companion-mission-toggle {
     transition: none;
   }
 }
 
-/* Phase 5: D1 queue metadata/hints, D2 brief/criteria/shared, D3 model/routines, F1 taskforce */
-.companion-queue-mini-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-
-.companion-queue-mini-source {
-  font-size: var(--t-xs);
-  color: var(--text-tertiary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.companion-queue-kind-pill[data-tone="error"] {
-  color: var(--coral);
-}
-
-.companion-queue-key-hint {
-  margin: var(--space-1) 0 0;
-  font-size: var(--t-xs);
-  color: var(--text-tertiary);
-  text-align: center;
-}
-
+/* Phase 5: D2 brief/criteria/shared, D3 model/routines */
 .companion-plan-form {
   margin-top: var(--space-2);
 }
@@ -1611,8 +1425,7 @@
   color: var(--text-primary);
 }
 
-/* F1: taskforce drawer & switcher section */
-.companion-switcher-taskforce-section,
+/* Switcher objectives section */
 .companion-switcher-objectives-section {
   margin-top: 6px;
   padding-top: 6px;
@@ -1650,15 +1463,6 @@
   display: inline-flex;
   align-items: center;
   margin-left: auto;
-}
-
-.companion-taskforce-drawer {
-  position: absolute;
-  inset: 0;
-  z-index: 30;
-  display: flex;
-  flex-direction: column;
-  background: var(--canvas-abyss);
 }
 
 /* Phase 6 unified Console shared surface + 460px width refinements */
@@ -1888,32 +1692,12 @@
   border-radius: var(--radius-xs);
 }
 
-.companion-commodore-shared-body,
-.companion-taskforce-shared-body {
+.companion-commodore-shared-body {
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
-}
-
-.companion-taskforce-thread-wrap {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 0;
-}
-
-.companion-taskforce-room-title {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  color: var(--text-primary);
 }
 
 .companion-objective-search-wrap {
