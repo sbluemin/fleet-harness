@@ -2843,11 +2843,28 @@ describe("desktop companion 3D actors", () => {
     expect(movedActors.size).toBeGreaterThanOrEqual(16);
   });
 
-  it("P3: rehydrates hidden taskforce unread badges on setVisible(true) and preserves persisted seenTaskforceSeq across reloads", async () => {
+  it("P3: rehydrates hidden taskforce unread badges on setVisible(true), preserves persisted seenTaskforceSeq across reloads, and keeps newer SSE unread over stale list snapshots", async () => {
     let tfLastSeq = 2;
     let tfPreviewSpeaker: { readonly kind: string; readonly commodoreId?: string } = { kind: "commodore", commodoreId: "cmd-a" };
+    const sseState: {
+      controller: ReadableStreamDefaultController<Uint8Array> | null;
+      releaseTaskforceList: (() => void) | null;
+    } = { controller: null, releaseTaskforceList: null };
+    let deferTaskforceList = false;
+    const encoder = new TextEncoder();
     const transport: CompanionHostTransport = {
       async request(_connId, path) {
+        if (path === "/api/v1/objectives/events") {
+          const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+              sseState.controller = controller;
+            },
+            cancel() {
+              sseState.controller = null;
+            },
+          });
+          return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+        }
         if (path === "/api/v1/commodore/list") {
           return new Response(JSON.stringify({
             commodores: [
@@ -2873,14 +2890,21 @@ describe("desktop companion 3D actors", () => {
           }), { status: 200, headers: { "Content-Type": "application/json" } });
         }
         if (path === "/api/v1/taskforce/list") {
+          const snapshotSeq = tfLastSeq;
+          const snapshotSpeaker = tfPreviewSpeaker;
+          if (deferTaskforceList) {
+            await new Promise<void>((resolve) => {
+              sseState.releaseTaskforceList = resolve;
+            });
+          }
           return new Response(JSON.stringify({
             taskforces: [
               {
                 id: "tf-1",
                 name: "Ops Room",
                 members: ["cmd-a", "cmd-b"],
-                lastSeq: tfLastSeq,
-                preview: { seq: tfLastSeq, at: Date.now(), text: "update", speaker: tfPreviewSpeaker },
+                lastSeq: snapshotSeq,
+                preview: { seq: snapshotSeq, at: Date.now(), text: "update", speaker: snapshotSpeaker },
               },
             ],
           }), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -2916,6 +2940,25 @@ describe("desktop companion 3D actors", () => {
     source.setVisible(true);
     await new Promise((r) => setTimeout(r, 30));
     expect(source.getActors().every((a) => a.hasTaskforceUnread !== true)).toBe(true);
+
+    // 4. An older taskforce-list snapshot (seq 5 person) resolving after a newer SSE commodore event (seq 6) must not wipe unread.
+    tfLastSeq = 5;
+    tfPreviewSpeaker = { kind: "person" };
+    deferTaskforceList = true;
+    const refreshPromise = source.refreshNow();
+    await new Promise((r) => setTimeout(r, 20));
+    sseState.controller?.enqueue(encoder.encode(
+      `event: taskforce:ledger\ndata: ${JSON.stringify({
+        taskforceId: "tf-1",
+        entry: { seq: 6, speaker: { kind: "commodore", commodoreId: "cmd-a" } },
+      })}\n\n`,
+    ));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(source.getActors().filter((a) => a.hasTaskforceUnread === true).map((a) => a.commodoreId).sort()).toEqual(["cmd-a", "cmd-b"]);
+    deferTaskforceList = false;
+    sseState.releaseTaskforceList?.();
+    await refreshPromise;
+    expect(source.getActors().filter((a) => a.hasTaskforceUnread === true).map((a) => a.commodoreId).sort()).toEqual(["cmd-a", "cmd-b"]);
 
     source.dispose();
   });

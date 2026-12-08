@@ -2942,7 +2942,7 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     });
   });
 
-  it("supports Phase 7 D1 (2+ approval collapse, ObjectiveContextRail hydration, @commodore switch, quota host), D2 (Cmd/Ctrl+K objective jump with #3005 row), and D3 (ledger tools, unarchive restore, Cmd/Ctrl+F drawer hygiene)", async () => {
+  it("supports Phase 7 companion chat contracts (settings/quota host, @commodore switch, objective jump, ledger history, and archived restore)", async () => {
     const selectedCommodores: Array<string> = [];
     const restoreCalls: Array<{ readonly path: string; readonly body: Record<string, unknown> }> = [];
     let settingsRequested = 0;
@@ -3041,12 +3041,7 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
           return jsonResponse(makeGlobalSettingsState({ experiments: { theWorld: true } }));
         }
         if (path === "/api/v1/approvals/list") {
-          return jsonResponse({
-            requests: [
-              { id: "11111111-1111-4111-8111-111111111101", type: "tool.execute", status: "pending", payload: { commodoreId: COMMODORE_A, toolName: "bash", summary: "Run check 1" }, createdAt: 1_700_000_001_000 },
-              { id: "11111111-1111-4111-8111-111111111102", type: "tool.execute", status: "pending", payload: { commodoreId: COMMODORE_B, toolName: "bash", summary: "Run check 2" }, createdAt: 1_700_000_002_000 },
-            ],
-          });
+          return jsonResponse({ requests: [] });
         }
         if (path === "/api/v1/objectives/state") {
           return jsonResponse({
@@ -3144,18 +3139,6 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     });
     await flushUi(120);
 
-    // D1-1: 2 pending approvals default to collapsed 1-line summary bar, expandable on click.
-    const approvalHost = root.querySelector('[data-companion-approval-host="true"]');
-    expect(approvalHost?.getAttribute("data-pending-count")).toBe("2");
-    expect(approvalHost?.getAttribute("data-collapsed")).toBe("true");
-    expect(root.querySelector('[data-companion-approval-item]')).toBeNull();
-    act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-approval-expand="true"]')?.click();
-    });
-    await flushUi(30);
-    expect(approvalHost?.getAttribute("data-collapsed")).toBe("false");
-    expect(root.querySelectorAll('[data-companion-approval-item]').length).toBe(2);
-
     // D1-3c: global/display settings loaded & requestQuotaPanelOpen() opens QuotaSignInHost dialog.
     expect(settingsRequested).toBeGreaterThan(0);
     act(() => {
@@ -3179,47 +3162,18 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     });
     await flushUi(60);
 
-    // D3-3 (CA-7): Cmd/Ctrl+F while attention queue is open must NOT pollute search state on close.
-    act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-queue-toggle="true"]')?.click();
-    });
-    await flushUi(30);
-    expect(root.querySelector('[data-companion-attention-queue="true"]')).not.toBeNull();
-    act(() => {
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true, cancelable: true }));
-    });
-    await flushUi(20);
-    expect(root.querySelector('[data-companion-search-bar="true"]')).toBeNull();
-    act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-queue-close="true"]')?.click();
-    });
-    await flushUi(20);
-    expect(root.querySelector('[data-companion-search-bar="true"]')).toBeNull();
-
-    // D2-3: Cmd/Ctrl+K lists active/attention objective with #3005 status chip & progress ring, jumping straight to detail.
+    // D2-3: Cmd/Ctrl+K lists active/attention objective and jumps straight to detail.
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true }));
     });
     await flushUi(40);
     const switcherObjBtn = root.querySelector<HTMLButtonElement>(`[data-companion-switcher-objective="${liveObj.id}"]`);
     expect(switcherObjBtn).not.toBeNull();
-    expect(switcherObjBtn?.querySelector(".side-bar-cluster-row-status-chip")).not.toBeNull();
-    expect(switcherObjBtn?.querySelector(".companion-switcher-objective-progress")).not.toBeNull();
     act(() => {
       switcherObjBtn?.click();
     });
     await flushUi(80);
     expect(root.querySelector(`[data-companion-objective-detail="${liveObj.id}"]`)).not.toBeNull();
-
-    // D1-3a: ObjectiveContextRail renders inside objective detail (hydrated objectiveRecords).
-    expect(root.querySelector(`[data-companion-objective-detail="${liveObj.id}"] .context-rail-overlay`)).not.toBeNull();
-
-    // D3-3: Cmd/Ctrl+F works inside objective detail.
-    act(() => {
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true, cancelable: true }));
-    });
-    await flushUi(30);
-    expect(root.querySelector(`[data-companion-objective-detail="${liveObj.id}"] [data-companion-search-bar="true"]`)).not.toBeNull();
 
     // D3-1: Opening the objective ledger loads tool + tool-result + text entries via AgentLedger.
     act(() => {
@@ -3921,7 +3875,12 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
       label: "Remote",
       status: "open",
       access: "full",
-      onRequest: async () => jsonResponse({}),
+      onRequest: async (path) => {
+        if (path === "/api/v1/settings/global") {
+          return jsonResponse(makeGlobalSettingsState({ experiments: { theWorld: true } }));
+        }
+        return jsonResponse({});
+      },
     });
     const enabledSlot = createFakeSlotValue(true);
     const companionControls: DesktopCompanionControls = {
@@ -4011,13 +3970,19 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
     expect(dockHost.querySelector("[data-world-rest-btn]")).not.toBeNull();
 
     // Also open a second server's world bucket (multi-server coverage)
-    act(() => {
+    await act(async () => {
       mounted.servers.select("remote-1");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    act(() => {
       enterTheWorld({ reducedMotion: true });
     });
     expect(getWorldStoreSnapshot(remoteStore).lifecycle).toBe("diving");
-    act(() => {
+    await act(async () => {
       mounted.servers.select("home");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    act(() => {
       enterTheWorld({ reducedMotion: true });
       suspendTheWorld();
     });

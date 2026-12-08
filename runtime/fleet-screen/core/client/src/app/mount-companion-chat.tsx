@@ -3448,12 +3448,15 @@ function CompanionObjectiveLedger({
   const [dockHostEl, setDockHostEl] = useState<HTMLDivElement | null>(null);
   const [historyEntries, setHistoryEntries] = useState<readonly AgentChatTranscriptEntry[]>([]);
   const [liveEntries, setLiveEntries] = useState<readonly AgentChatTranscriptEntry[]>([]);
+  const [sessionCleared, setSessionCleared] = useState(false);
   const [coordinates, setCoordinates] = useState<AgentChatCoordinatePair | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
+    let historyInvalidated = false;
     setHistoryEntries([]);
     setLiveEntries([]);
+    setSessionCleared(false);
     setCoordinates(null);
 
     void store
@@ -3462,9 +3465,9 @@ function CompanionObjectiveLedger({
         signal: controller.signal,
       })
       .then(async (response) => {
-        if (controller.signal.aborted || !response.ok) return;
+        if (controller.signal.aborted || historyInvalidated || !response.ok) return;
         const payload = (await response.json().catch(() => null)) as { readonly entries?: unknown } | null;
-        if (controller.signal.aborted || !Array.isArray(payload?.entries)) return;
+        if (controller.signal.aborted || historyInvalidated || !Array.isArray(payload?.entries)) return;
         const parsed: AgentChatTranscriptEntry[] = [];
         let lastCoord: AgentChatCoordinatePair | null = null;
         for (const raw of payload.entries) {
@@ -3476,6 +3479,7 @@ function CompanionObjectiveLedger({
           const mapped = journalEventToTranscriptEntry(row);
           if (mapped) parsed.push(mapped);
         }
+        if (controller.signal.aborted || historyInvalidated) return;
         setHistoryEntries(parsed);
         if (lastCoord) setCoordinates((prev) => prev ?? lastCoord);
       })
@@ -3493,7 +3497,12 @@ function CompanionObjectiveLedger({
         const row = readChatJournalEvent(raw);
         if (!row) return;
         if (row.event.kind === "cleared") {
+          historyInvalidated = true;
+          controller.abort();
+          setHistoryEntries([]);
           setLiveEntries([]);
+          setCoordinates(null);
+          setSessionCleared(true);
           return;
         }
         if (row.event.kind === "coordinates") {
@@ -3502,6 +3511,7 @@ function CompanionObjectiveLedger({
         }
         const mapped = journalEventToTranscriptEntry(row);
         if (mapped) {
+          setSessionCleared(false);
           setLiveEntries((prev) => [...prev, mapped]);
         }
       },
@@ -3548,9 +3558,11 @@ function CompanionObjectiveLedger({
 
   const entries = liveEntries.length > 0
     ? liveEntries
-    : historyEntries.length > 0
-      ? historyEntries
-      : fallbackEntries;
+    : sessionCleared
+      ? []
+      : historyEntries.length > 0
+        ? historyEntries
+        : fallbackEntries;
 
   const participant = timeline.participants.find((p) => p.speaker.objectiveId === ledgerObjectiveId)?.speaker ?? {
     kind: (ledgerObjectiveId === objective.id ? "commander" : "member") as "commander" | "member",
