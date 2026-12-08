@@ -253,6 +253,15 @@ export function SideBarRosterFailureBar() {
   const shellManaged = useOptionalScreenSlots()?.shell.managed ?? null;
   const [machineCard, setMachineCard] = useState<{ id: string; anchor: DOMRect; opener: HTMLButtonElement } | null>(null);
 
+  // 목록이 다시 읽혀 바가 사라지면 그 바에서 연 카드도 함께 닫는다 — 다음 실패 때 옛 닻으로 다시 뜨지 않게 한다.
+  useEffect(() => {
+    if (!failed) setMachineCard(null);
+  }, [failed]);
+  // 활성 콘솔이 바뀌면(사령관 심리스 클릭 등) 이 바에서 연 카드도 닫는다.
+  useEffect(() => {
+    setMachineCard(null);
+  }, [active.id]);
+
   if (!failed || !active.store) return null;
   const store = active.store;
 

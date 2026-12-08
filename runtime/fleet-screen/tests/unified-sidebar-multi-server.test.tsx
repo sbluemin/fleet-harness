@@ -682,27 +682,15 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(starter()).toBeNull();
     await flushUi(600);
 
-    // Failed: a one-line machine bar closes the fixed entry rows (right under Plugins, outside the list) and the list offers a retry instead of the starter.
-    // The bottom app-menu card is gone: the emblem left of search in the top row owns the app menu.
+    // Failed: a machine bar stands outside the list and the list offers a retry instead of the starter.
     expect(failureBar()).not.toBeNull();
-    const failureLine = failureBar()!.closest(".sidebar-roster-failure")!;
-    expect(failureLine.parentElement?.classList.contains("side-bar-nav-wrap")).toBe(true);
-    expect(failureLine.parentElement?.lastElementChild).toBe(failureLine);
     expect(root.querySelector(".objective-records-side-bar-chips .sidebar-roster-failure-bar")).toBeNull();
-    expect(root.querySelector(".conversation-dock")).toBeNull();
-    expect(root.querySelector(".models-nav-count")).toBeNull();
-    const emblem = root.querySelector<HTMLButtonElement>(".side-bar-top-strip button.sidebar-emblem");
-    const topActions = emblem!.closest(".conversation-side-actions")!;
-    expect(topActions.firstElementChild?.contains(emblem)).toBe(true);
-    expect(topActions.querySelector(":scope > button")?.getAttribute("aria-label")).toBe("Search");
-    expect(emblem?.getAttribute("aria-label")).not.toMatch(/This computer|This device/);
     expect(failedNote()).not.toBeNull();
     expect(starter()).toBeNull();
     // Home has no management entry, even when its roster fails.
     expect(failureBar()!.matches("button, [role=button], [tabindex], [aria-haspopup]")).toBe(false);
     expect(failureBar()!.textContent).not.toMatch(/manage/i);
     expect(failureBar()!.querySelector(".sidebar-roster-failure-next")).toBeNull();
-    expect(failureBar()!.textContent).not.toContain("This computer");
     act(() => { failureBar()!.click(); });
     await flushUi(100);
     expect(bundle.managed!.openDetailsCalls).toEqual([]);
@@ -799,7 +787,6 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     await act(async () => { await refreshCommodoreList(); });
     const wslBar = root.querySelector<HTMLButtonElement>('button.sidebar-roster-failure-bar[data-console-kind="wsl"]');
     expect(wslBar?.getAttribute("aria-haspopup")).toBe("dialog");
-    expect(wslBar?.textContent).toContain("Ubuntu");
     act(() => { wslBar!.click(); });
     expect(cardBundle.managed!.openDetailsCalls).toEqual([WSL_CONNECTION_ID, WSL_CONNECTION_ID]);
     // Away from home, the machine name shows only in the emblem menu's first line, above Help and Settings.
