@@ -512,6 +512,7 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
       openUIOpen={openUIOpen}
       inlineWorking={!readOnly}
       composerTopEntries={!readOnly}
+      composerSettings={!readOnly}
       ledgerOpen={ledgerOpen}
       onLedgerOpenChange={setLedgerOpen}
       failure={failure}

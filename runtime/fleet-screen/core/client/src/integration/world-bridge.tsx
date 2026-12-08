@@ -1153,6 +1153,7 @@ function WorldCommodoreConversationHost({
                 openUIOpen={openUIOpen}
                 inlineWorking
                 composerTopEntries
+                composerSettings
                 ledgerOpen={ledgerOpen}
                 onLedgerOpenChange={setLedgerOpen}
                 failure={failure}

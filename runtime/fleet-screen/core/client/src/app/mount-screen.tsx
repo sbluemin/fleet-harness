@@ -871,7 +871,7 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMo
       if (targetConnectionId && serverRegistry.activeId.get() !== targetConnectionId) {
         serverRegistry.select(targetConnectionId);
       }
-      // 컴패니언 「설정」 카드의 「모델에서 담기」 — 컴패니언 창에는 모델 페이지가 없어 메인 창이 그 서버의 모델 페이지를 연다.
+      // 컴패니언 지휘관 모델 칩의 「라우팅 풀 열기」 — 컴패니언 창에는 모델 페이지가 없어 메인 창이 그 서버의 모델 페이지를 연다.
       if (screen?.surface === "models") {
         openModelsPage(screen.section);
         return;

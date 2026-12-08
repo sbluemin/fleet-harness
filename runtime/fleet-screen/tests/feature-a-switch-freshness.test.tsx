@@ -804,7 +804,8 @@ describe("feature-a switch freshness across inactive server mutations", () => {
 
   it("switch freshness — ai-gateway:model-roster reloads latest roster for a non-unmounting consumer across switch", async () => {
     // Same commodoreId + objectiveId on both servers; prime Beta once so both servers are hydrated and
-    // GroupComposer / LaunchControl (useModelRoster("launch")) stays mounted without unmounting on A <-> B.
+    // the objective view stays mounted without unmounting on A <-> B. A picker that read the "launch" roster before the
+    // switch keeps that demand across it, so the switch back must hand it the roster changed while A was inactive.
     const { serverA, shell } = await mountTwoServers(
       {
         commodoreId: ALPHA_COMMODORE_ID,
@@ -827,9 +828,11 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     selectConsole(activeHandle, { label: "Alpha Server" });
     await flushUi(500);
 
+    await act(async () => { await loadModelRoster("launch"); });
+    expect(readModelRoster("launch")?.[0]?.rows[0]?.label).toBe("Alpha Model v1");
     const composerBefore = root.querySelector(".group-composer");
     expect(composerBefore).not.toBeNull();
-    // On A with both servers hydrated, switching A -> B keeps GroupComposer & LaunchControl mounted
+    // On A with both servers hydrated, switching A -> B keeps GroupComposer mounted
     selectConsole(activeHandle, { label: "Beta Server" });
     await flushUi(500);
     expect(root.querySelector(".console-shell")).toBe(shell);
@@ -841,7 +844,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
       serverA.connection.openStreams.get("/api/v1/objectives/events")?.emit(MODEL_ROSTER_CHANGED_CHANNEL, "{}");
     });
 
-    // Switch B -> A while LaunchControl remains mounted without remounting
+    // Switch B -> A while the objective view remains mounted without remounting
     selectConsole(activeHandle, { label: "Alpha Server" });
     await flushUi(500);
     expect(root.querySelector(".console-shell")).toBe(shell);
