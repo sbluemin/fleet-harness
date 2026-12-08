@@ -12,8 +12,9 @@ import { deliverConsoleStop, readConsoleLockFile } from "@fleet-console/lifecycl
 import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR, API_CONTRACT_PATH } from "@fleet-console/protocol/api/contract";
 import { CONSOLE_STOP_REQUEST_REVISION } from "@fleet-console/protocol/lifecycle";
 import type { ConsoleLockPayload } from "../core/host/transport/console-contract-types.js";
-import { DESKTOP_THEME_EVENTS_PATH, DESKTOP_THEME_OVERLAY_PATH, DESKTOP_THEME_PATH, TRANSPARENT_TITLE_BAR_OVERLAY_COLOR } from "../core/host/shell/desktop-contract.js";
-import { DESKTOP_RESOURCE_ROOT_MARKER, DESKTOP_WINDOW_COMMAND_PATH, formatDesktopResourceRootMarker } from "@fleet-console/protocol/desktop";
+import { DESKTOP_SHELL_PATH, DESKTOP_THEME_EVENTS_PATH, DESKTOP_THEME_OVERLAY_PATH, DESKTOP_THEME_PATH, TRANSPARENT_TITLE_BAR_OVERLAY_COLOR } from "../core/host/shell/desktop-contract.js";
+import { DESKTOP_DEVELOPMENT_ENV, DESKTOP_OWNER_ID_ENV, DESKTOP_OWNER_KIND_ENV, DESKTOP_PROTOCOL_VERSION, DESKTOP_PROTOCOL_VERSION_ENV, DESKTOP_RESOURCE_ROOT_ENV } from "../core/host/shell/desktop-protocol.js";
+import { DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_RESOURCE_ROOT_MARKER, DESKTOP_WINDOW_COMMAND_PATH, formatDesktopResourceRootMarker } from "@fleet-console/protocol/desktop";
 import { deriveObjectiveLabel } from "../features/execution/host/agent/auto-name.js";
 import { createConsoleObservabilityStore } from "../features/execution/host/agent/observability-store.js";
 import { retireConsoleData } from "../core/host/bootstrap/retired-data.js";
@@ -237,6 +238,149 @@ describe("console agent observability", () => {
     // Objective 브라우저는 Desktop 앱의 것이다 — 창을 든 Desktop 이 붙어 있지 않으면 열리지 않고, 그 까닭을 말한다.
     const status = await fetch(new URL("api/v1/browser", fixture.endpoint));
     expect(await status.json()).toMatchObject({ available: false, reason: "desktop_required", executionHost: { managed: false, connected: false, status: "unmanaged", hostLabel: null, platform: null, accessPath: null }, surfaceMode: "viewer" });
+  });
+
+  it("rebroadcasts native browserPreviews to open Desktop SSE streams when a WSL-identified managed Console receives PUT /api/v1/desktop/shell", async () => {
+    const ownerId = "desktop-wsl-owner-1";
+    vi.stubEnv(DESKTOP_DEVELOPMENT_ENV, "1");
+    vi.stubEnv(DESKTOP_PROTOCOL_VERSION_ENV, String(DESKTOP_PROTOCOL_VERSION));
+    vi.stubEnv(DESKTOP_OWNER_KIND_ENV, "desktop");
+    vi.stubEnv(DESKTOP_OWNER_ID_ENV, ownerId);
+    vi.stubEnv(DESKTOP_RESOURCE_ROOT_ENV, CONSOLE_PACKAGE_ROOT);
+
+    const desktopBrowserAbort = new AbortController();
+    const objectiveSseAbort = new AbortController();
+    try {
+      const fixture = await startFixture({ release: { channel: "local", version: "test", packageRoot: CONSOLE_PACKAGE_ROOT } });
+      const origin = fixture.endpoint.slice(0, -1);
+      const managerHeaders = {
+        Authorization: `Bearer ${fixture.lock.token}`,
+        [DESKTOP_BROWSER_OWNER_HEADER]: ownerId,
+      };
+      const desktopRendererHeaders = {
+        "User-Agent": "FleetDesktop Electron/35.0.0",
+        "Sec-Fetch-Site": "same-origin",
+      };
+
+      // 1. 관리 Windows Desktop 브라우저 호스트가 accessPath="wsl" 로 연결된다.
+      const hostEventsRes = await fetch(`${origin}${DESKTOP_BROWSER_EVENTS_PATH}`, {
+        headers: { ...managerHeaders, Accept: "text/event-stream" },
+        signal: desktopBrowserAbort.signal,
+      });
+      expect(hostEventsRes.status).toBe(200);
+      const hostReader = hostEventsRes.body!.getReader();
+      expect((await hostReader.read()).done).toBe(false);
+
+      const helloRes = await fetch(`${origin}${DESKTOP_BROWSER_RELAY_PATH}`, {
+        method: "POST",
+        headers: { ...managerHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          hello: {
+            product: "Chrome/134.0.0.0",
+            userAgent: "Mozilla/5.0",
+            hostLabel: "win11-host",
+            platform: "win32",
+            accessPath: "wsl",
+          },
+        }),
+      });
+      expect(helloRes.status).toBe(204);
+
+      // 2. PUT /api/v1/desktop/shell 도착 전에는 WSL 관리 콘솔도 surfaceMode="viewer" 이고 browserPreviews 가 빠진다.
+      const beforeBrowser = await (await fetch(`${origin}/api/v1/browser`, { headers: desktopRendererHeaders })).json();
+      expect(beforeBrowser).toMatchObject({
+        available: true,
+        executionHost: { managed: true, connected: true, status: "connected", hostLabel: "win11-host", platform: "win32", accessPath: "wsl" },
+        surfaceMode: "viewer",
+      });
+      const beforeUse = await (await fetch(`${origin}/api/v1/objective-use`, { headers: desktopRendererHeaders })).json() as Record<string, unknown>;
+      expect("browserPreviews" in beforeUse).toBe(false);
+
+      // 3. Desktop 렌더러가 먼저 SSE(/api/v1/objectives/events)를 연다.
+      const sseRes = await fetch(`${origin}/api/v1/objectives/events`, {
+        headers: { ...desktopRendererHeaders, Accept: "text/event-stream" },
+        signal: objectiveSseAbort.signal,
+      });
+      expect(sseRes.status).toBe(200);
+      const sseReader = sseRes.body!.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      const received: Array<{ readonly event: string; readonly data: Record<string, unknown> }> = [];
+      const pump = (async () => {
+        try {
+          for (;;) {
+            const chunk = await sseReader.read();
+            if (chunk.done) break;
+            buffer += decoder.decode(chunk.value, { stream: true });
+            let boundary = buffer.indexOf("\n\n");
+            while (boundary !== -1) {
+              const block = buffer.slice(0, boundary);
+              buffer = buffer.slice(boundary + 2);
+              let eventName = "";
+              const dataLines: string[] = [];
+              for (const line of block.split("\n")) {
+                if (line.startsWith("event:")) eventName = line.slice(6).trim();
+                else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+              }
+              if (eventName && dataLines.length > 0) {
+                try {
+                  received.push({ event: eventName, data: JSON.parse(dataLines.join("\n")) as Record<string, unknown> });
+                } catch { /* ignore non-json frames */ }
+              }
+              boundary = buffer.indexOf("\n\n");
+            }
+          }
+        } catch { /* aborted on cleanup */ }
+      })();
+
+      await vi.waitFor(() => {
+        expect(received.some((frame) => frame.event === "objective-use:state" && !("browserPreviews" in frame.data))).toBe(true);
+        expect(received.some((frame) => frame.event === "browser:availability" && frame.data.surfaceMode === "viewer")).toBe(true);
+      }, { timeout: 2_000 });
+      const framesBeforePublish = received.length;
+
+      // 4. 메인 관리 호출이 PUT /api/v1/desktop/shell 로 셸 증명을 게시하면 이미 열린 SSE 에 즉시 재방송되어야 한다.
+      const publishRes = await fetch(`${origin}${DESKTOP_SHELL_PATH}`, {
+        method: "PUT",
+        headers: {
+          ...managerHeaders,
+          "Content-Type": "application/json",
+          Origin: origin,
+        },
+        body: JSON.stringify({ homeOrigin: "http://127.0.0.1:45100" }),
+      });
+      expect(publishRes.status).toBe(204);
+
+      await vi.waitFor(() => {
+        const afterFrames = received.slice(framesBeforePublish);
+        expect(afterFrames.some((frame) => (
+          frame.event === "browser:availability"
+          && frame.data.surfaceMode === "native"
+          && (frame.data.executionHost as Record<string, unknown> | undefined)?.accessPath === "wsl"
+        ))).toBe(true);
+        expect(afterFrames.some((frame) => (
+          frame.event === "objective-use:state"
+          && Array.isArray(frame.data.browserPreviews)
+        ))).toBe(true);
+      }, { timeout: 2_000 });
+
+      const afterBrowser = await (await fetch(`${origin}/api/v1/browser`, { headers: desktopRendererHeaders })).json();
+      expect(afterBrowser).toMatchObject({
+        available: true,
+        executionHost: { managed: true, connected: true, status: "connected", hostLabel: "win11-host", platform: "win32", accessPath: "wsl" },
+        surfaceMode: "native",
+      });
+      const afterUse = await (await fetch(`${origin}/api/v1/objective-use`, { headers: desktopRendererHeaders })).json() as Record<string, unknown>;
+      expect(Array.isArray(afterUse.browserPreviews)).toBe(true);
+
+      desktopBrowserAbort.abort();
+      objectiveSseAbort.abort();
+      await Promise.allSettled([hostReader.cancel(), sseReader.cancel(), pump]);
+    } finally {
+      desktopBrowserAbort.abort();
+      objectiveSseAbort.abort();
+      vi.unstubAllEnvs();
+    }
   });
 
   it("commences an owned-directory objective and retains its Commander and member in records without a registered Theater", async () => {

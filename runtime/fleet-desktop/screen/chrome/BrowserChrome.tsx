@@ -75,6 +75,20 @@ interface LocalToastState {
   readonly text: string;
 }
 
+function sameChromeInfoNotice(
+  a: ChromeInfoNotice | null,
+  b: ChromeInfoNotice | null,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.text !== b.text) return false;
+  const actA = a.action;
+  const actB = b.action;
+  if (actA === actB) return true;
+  if (!actA || !actB) return false;
+  return actA.label === actB.label && actA.defaultProfile === actB.defaultProfile;
+}
+
 export interface BrowserChromeProps {
   readonly state: ChromeSnapshot;
   readonly actions: ChromeBridgeClient;
@@ -507,7 +521,11 @@ function BrowserChromeInner({
   const activePasswordSave = localPasswordPrompt ?? remotePasswordSave;
 
   const effectiveNotice = state.notice ?? (localToast?.kind === "error" ? localToast.text : null);
-  const effectiveInfo = state.info ?? (localToast?.kind === "info" ? { text: localToast.text } : null);
+  const localToastInfo = useMemo<ChromeInfoNotice | null>(
+    () => (localToast?.kind === "info" ? { text: localToast.text } : null),
+    [localToast],
+  );
+  const effectiveInfo = state.info ?? localToastInfo;
 
   // In view-pool mode, transition `rail` and `toast` synchronously into `.is-closing` without
   // unmounting for an intermediate render, keeping their slot views expanded until `transitionend`.
@@ -535,7 +553,7 @@ function BrowserChromeInner({
     : null;
   if (
     currentToastPayload?.noticeText !== lastVisibleToast?.noticeText
-    || currentToastPayload?.info !== lastVisibleToast?.info
+    || !sameChromeInfoNotice(currentToastPayload?.info ?? null, lastVisibleToast?.info ?? null)
   ) {
     if (currentToastPayload !== null) {
       setLastVisibleToast(currentToastPayload);

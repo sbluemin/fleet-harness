@@ -34,7 +34,7 @@ import { checkHomeConsoleContract, readHomeRunningVersion, recoverIncompatibleHo
 import { createQuitFarewell, farewellSnapshot } from "./quit-farewell.js";
 import { applyDesktopDockIcon, applyDesktopIdentity } from "./identity.js";
 import { createLaunchController, type RuntimeEntryState } from "./launch-controller.js";
-import { isWslConnectionKey, WslConsoleManager } from "./wsl-console-manager.js";
+import { isWslConnectionKey, wslConnectionKey, WslConsoleManager } from "./wsl-console-manager.js";
 import { createWslHost } from "./wsl-host.js";
 import { findAccessLinkArgument, FLEET_PROTOCOL, isFleetProtocolLink, isRemoteConsoleOrigin } from "./console-links.js";
 import { releaseFetchBody } from "./remote-access.js";
@@ -768,6 +768,7 @@ async function boot(): Promise<void> {
     }
   };
   let ownScreenHomeObserveHook: ((home: { readonly origin: string; readonly token: string } | null) => Promise<void>) | null = null;
+  let ownScreenWslObserveHook: ((connections: readonly ManagedBrowserConnection[], keepKeys: ReadonlySet<string>) => Promise<void>) | null = null;
   let ownScreenStreamPublisher: RemoteStreamPublisher | null = null;
   /** 증명된 홈·WSL 콘솔에만 엔진을 맞춘다. 원격 origin 에는 연결도 자격도 없다. */
   const syncManagedBrowsers = async (shownOrigin: string | null): Promise<void> => {
@@ -775,7 +776,10 @@ async function boot(): Promise<void> {
     const open = (): boolean => generation === appliedManagedSyncGeneration && window !== null && !window.isDestroyed();
     const homeLookup = await lookupManaged((key) => key === HOME_CONNECTION_KEY, () => supervisor.managedBrowserLookup());
     const results = [homeLookup];
-    if (wslConsoles) results.push(await lookupManaged(isWslConnectionKey, () => wslConsoles.managedBrowserLookup()));
+    const wslLookup = wslConsoles
+      ? await lookupManaged(isWslConnectionKey, () => wslConsoles.managedBrowserLookup())
+      : null;
+    if (wslLookup) results.push(wslLookup);
     if (generation < appliedManagedSyncGeneration) return;
     appliedManagedSyncGeneration = generation;
     const { connections: next, kept } = managedConnections.settle(results);
@@ -787,6 +791,17 @@ async function boot(): Promise<void> {
       } else if (homeLookup.entries.length === 0) {
         await ownScreenHomeObserveHook(null);
       }
+    }
+    if (ownScreenWslObserveHook && wslLookup && wslLookup.entries !== "failed") {
+      const provenWsl = wslLookup.entries
+        .filter((entry): entry is Extract<ManagedLookupEntry, { readonly kind: "proven" }> => entry.kind === "proven")
+        .map((entry) => entry.connection);
+      const unverifiedWslKeys = new Set(
+        wslLookup.entries
+          .filter((entry): entry is Extract<ManagedLookupEntry, { readonly kind: "unverified" }> => entry.kind === "unverified")
+          .map((entry) => entry.key),
+      );
+      await ownScreenWslObserveHook(provenWsl, unverifiedWslKeys);
     }
     computerUseHost?.sync(next);
     if (!open()) return;
@@ -817,14 +832,20 @@ async function boot(): Promise<void> {
     },
   });
   /**
-   * 집 Console이 기동·채택될 때 관리 셸 증명(`homeOrigin`, 버전, 기능 목록)을 게시한다.
+   * 집·관리 WSL Console이 기동·채택될 때 관리 셸 증명(`homeOrigin`, 버전, 기능 목록)을 게시한다.
    */
-  const publishShellHome = async (origin: string): Promise<"accepted" | "unauthorized" | "rejected" | "failed"> => {
+  const publishShellHome = async (
+    origin: string,
+    provenConnection?: ManagedBrowserConnection | null,
+  ): Promise<"accepted" | "unauthorized" | "rejected" | "failed"> => {
     const home = localConsoleOrigin;
     if (!home) return "rejected";
     try {
       // 이 origin 이 증명된 매니지드 콘솔일 때만 락 토큰을 싣는다. 원격·비관리에는 자격을 보내지 않는다.
-      const headers = shellPublishHeaders(origin, await managedConnectionFor(origin));
+      const managed = provenConnection && provenConnection.origin === origin && !isRemoteConsoleOrigin(origin)
+        ? provenConnection
+        : await managedConnectionFor(origin);
+      const headers = shellPublishHeaders(origin, managed);
       const put = (body: Record<string, unknown>) => consoleFetch(`${origin}${DESKTOP_SHELL_PATH}`, {
         method: "PUT",
         headers,
@@ -978,6 +999,14 @@ async function boot(): Promise<void> {
           ownScreenHomeRepublisher?.onHomeRelayDisconnected(event.origin);
         } else {
           void ownScreenHomeRepublisher?.onHomeEventStreamOpened(event.origin);
+        }
+      },
+      onManagedRelayEvent: (event) => {
+        const key = wslConnectionKey(event.managedKey);
+        if (event.kind === "disconnected") {
+          ownScreenHomeRepublisher?.onManagedWslRelayDisconnected(key, event.origin);
+        } else {
+          void ownScreenHomeRepublisher?.onManagedWslEventStreamOpened(key, event.origin);
         }
       },
       onHomeCompanionAppearanceInvalidated: (kind) => {
@@ -1191,9 +1220,11 @@ async function boot(): Promise<void> {
     ownScreenHomeDetailsHook = () => { void ownScreenManagedLifecycle.refreshHomeDetails(); };
     void ownScreenManagedLifecycle.syncManagedWsl();
     ownScreenHomeRepublisher = createHomeShellRepublisher({
-      publishShellHome: async (origin) => {
-        const managedBefore = await managedConnectionFor(origin);
-        const outcome = await publishShellHome(origin);
+      publishShellHome: async (origin, provenConnection) => {
+        const managedBefore = provenConnection && provenConnection.origin === origin && !isRemoteConsoleOrigin(origin)
+          ? provenConnection
+          : await managedConnectionFor(origin);
+        const outcome = await publishShellHome(origin, managedBefore);
         return { outcome, token: managedBefore?.token ?? null };
       },
       onHomeInstanceChanged: async ({ origin, originChanged }) => {
@@ -1207,10 +1238,11 @@ async function boot(): Promise<void> {
           logger.error(`own-screen supervised console updates follow failed: ${describeError(error)}`);
         });
       },
-      reconcileManagedHome: () => syncManagedBrowsers(localConsoleOrigin),
+      reconcileManagedHome: () => syncManagedBrowsers(currentShownConsoleOrigin()),
       log: (message) => logger.info(message),
     });
     ownScreenHomeObserveHook = (home) => ownScreenHomeRepublisher!.observeManagedHome(home);
+    ownScreenWslObserveHook = (connections, keepKeys) => ownScreenHomeRepublisher!.observeManagedWsl(connections, { keepKeys });
     const ownScreenDisplayScale = (base: BaseWindow): number => {
       try {
         return screen.getDisplayMatching(base.getBounds()).scaleFactor;
@@ -2061,6 +2093,7 @@ async function boot(): Promise<void> {
       ownScreenSocketRelay.dispose();
       ownScreenRelay.dispose();
       ownScreenHomeObserveHook = null;
+      ownScreenWslObserveHook = null;
       ownScreenHomeRepublisher.dispose();
       ownScreenRemoteShellPublisher.dispose();
       unsubOwnScreenRegistry();

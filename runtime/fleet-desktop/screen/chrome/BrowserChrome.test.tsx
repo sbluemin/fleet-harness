@@ -826,4 +826,64 @@ describe("Fleet Browser React chrome (mountBrowserChrome)", () => {
     expect(opTab.classList.contains("has-operator")).toBe(true);
     expect(opTab.querySelector(".fc-tab-operator-name")?.textContent).toBe("목표 알파");
   });
+
+  it("keeps tab strip and address bar mounted when screenshot attachment delivers a local info toast", async () => {
+    vi.useFakeTimers();
+    const initial = buildPreviewSnapshot({
+      mode: "managed",
+      layout: "horizontal",
+      scenario: "active",
+      surfaceMode: "pane",
+      lang: "ko",
+      platform: "win32",
+      spaceId: "default",
+      activeTabId: "tab-1",
+    });
+    const snapshot: ChromeSnapshot = { ...initial, captureAvailable: true };
+    const h = mountHarness(snapshot);
+    (h.actions.captureScreenshot as ReturnType<typeof vi.fn>).mockResolvedValue({
+      data: "iVBORw0KGgo=",
+      mime: "image/png",
+      width: 500,
+      height: 400,
+    });
+    (h.actions.deliverAttachment as ReturnType<typeof vi.fn>).mockResolvedValue({ delivered: true });
+
+    // Open More menu and trigger screenshot attachment.
+    act(() => {
+      h.host.querySelector<HTMLButtonElement>(".fc-more-button")!.click();
+    });
+    const menuItems = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
+    const attachScreenshotBtn = menuItems.find((btn) => btn.textContent?.includes("스크린샷 첨부"));
+    expect(attachScreenshotBtn).toBeDefined();
+
+    await act(async () => {
+      attachScreenshotBtn!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Chrome must stay mounted (no React #301 infinite render crash) while the local info toast is visible
+    // and after it auto-dismisses.
+    expect(h.host.querySelector(".fc-chrome")).not.toBeNull();
+    expect(h.host.querySelector('[role="tablist"]')).not.toBeNull();
+    expect(h.host.querySelector(".fc-strip")).not.toBeNull();
+    expect(document.querySelector(".fc-toast")).not.toBeNull();
+
+    // A fresh snapshot with structurally identical info notice must not re-trigger an infinite loop either.
+    h.updateSnapshot({ ...snapshot, info: { text: "스크린샷을 이 Session의 입력창에 붙여넣었어요" } });
+    h.updateSnapshot({ ...snapshot, info: { text: "스크린샷을 이 Session의 입력창에 붙여넣었어요" } });
+    expect(h.host.querySelector(".fc-strip")).not.toBeNull();
+
+    // Clear info and expire local toast timer -> chrome remains intact.
+    h.updateSnapshot({ ...snapshot, info: null });
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(h.host.querySelector(".fc-chrome")).not.toBeNull();
+    expect(h.host.querySelector('[role="tablist"]')).not.toBeNull();
+    expect(h.host.querySelector(".fc-strip")).not.toBeNull();
+    expect(document.querySelector(".fc-toast")).toBeNull();
+  });
 });
