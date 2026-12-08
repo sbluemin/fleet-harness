@@ -20,6 +20,11 @@ Derive the target worktree, action sequence, expected result, runtime (`browser`
 
 ## Select the execution route
 
+Before allocating launches, decide whether a presentation change also affects how a user interacts with the displayed surface (for example, when a directly interactive view becomes a mirror). Plan display and interaction as separate claims:
+
+- **Display:** Name what should be visible in the affected scene and what evidence will establish it. For Desktop, use the [evidence order](references/desktop.md#evidence-order).
+- **Interaction (only if the user input path is affected):** On a task-owned test surface, plan how to obtain control through the normal user path, which meaningful click or input to send through that same surface, and what observable change at the target will prove it responded. Use [Pointer target preflight](references/verification.md#pointer-target-preflight) for clicks and [Desktop preflight and ownership](references/desktop/setup.md#preflight-and-ownership) where applicable. A capture or matching hashes alone, or direct input through a different route, does not prove this interaction. If approval or the intended input path is unavailable, leave only the interaction claim unverified; judge the display claim on its own evidence.
+
 Read references only when starting the corresponding activity.
 
 | Situation | Read and use |
