@@ -299,18 +299,32 @@ describe("the-world engine resource cleanup", () => {
     aura.dispose();
   });
 
-  it("W5: bounds localSpeeches in world-store and clears them on unload and cold re-entry", async () => {
+  it("W5: prunes localSpeeches by active actors without an arbitrary 64 cap and preserves them across suspend", async () => {
     const store = await import("../world-store.js");
     store.unloadTheWorld();
     store.enterTheWorld({ reducedMotion: true });
     for (let i = 0; i < 80; i += 1) {
       store.pushActorSpeech(`actor-${i}`, `msg-${i}`);
     }
-    const keysAfterPush = Object.keys(store.getWorldStoreSnapshot().localSpeeches);
-    expect(keysAfterPush.length).toBeLessThanOrEqual(64);
+    // 64개 초과 액터가 모두 살아 있으면 임의 절삭 없이 전부 유지
+    expect(Object.keys(store.getWorldStoreSnapshot().localSpeeches)).toHaveLength(80);
+    expect(store.getWorldStoreSnapshot().localSpeeches["actor-0"]?.text).toBe("msg-0");
     expect(store.getWorldStoreSnapshot().localSpeeches["actor-79"]?.text).toBe("msg-79");
-    expect(store.getWorldStoreSnapshot().localSpeeches["actor-0"]).toBeUndefined();
 
+    // 현재 존재하는 액터 집합에 없는 키만 정리
+    const activeActors = Array.from({ length: 70 }, (_, idx) => ({ id: `actor-${idx + 10}` }));
+    store.pruneLocalSpeeches(activeActors);
+    expect(Object.keys(store.getWorldStoreSnapshot().localSpeeches)).toHaveLength(70);
+    expect(store.getWorldStoreSnapshot().localSpeeches["actor-9"]).toBeUndefined();
+    expect(store.getWorldStoreSnapshot().localSpeeches["actor-10"]?.text).toBe("msg-10");
+
+    // 절전(suspended) 및 빠른 재진입 시 말풍선 상태 유지
+    store.suspendTheWorld();
+    expect(Object.keys(store.getWorldStoreSnapshot().localSpeeches)).toHaveLength(70);
+    store.enterTheWorld({ reducedMotion: true });
+    expect(Object.keys(store.getWorldStoreSnapshot().localSpeeches)).toHaveLength(70);
+
+    // 완전 언로드(closed) 시 비움
     store.unloadTheWorld();
     expect(Object.keys(store.getWorldStoreSnapshot().localSpeeches)).toHaveLength(0);
   });

@@ -46,6 +46,7 @@ import type { TheWorldClientDeps } from "./deps.js";
 import { BROOK_SPAN_HALF_X, brookProfile, distanceToBrookEdge } from "./engine/brook-geometry.js";
 import { getWorldT } from "./i18n/index.js";
 import {
+  pruneLocalSpeeches,
   useCommodoreGifts,
   useDistrictStyles,
   useVillageBiomes,
@@ -1346,5 +1347,9 @@ export function useWorldSnapshot(deps: TheWorldClientDeps, active = true): World
     [active, deps, book, villageBiomes, villageLandmarks, villageEmblems, districtStyles, commodoreGifts, coarseCommodoreKey, sessionStepsKey, trophyRollupsKey, commodores, clusters, records, theaterMetrics],
   );
   lastSnapshotRef.current = nextSnapshot;
+  useEffect(() => {
+    if (!active) return;
+    pruneLocalSpeeches(nextSnapshot.actors);
+  }, [active, nextSnapshot.actors]);
   return nextSnapshot;
 }
