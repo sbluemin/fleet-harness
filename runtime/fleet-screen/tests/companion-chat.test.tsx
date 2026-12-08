@@ -38,6 +38,7 @@ import {
 import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
 import { bindActiveServerForTest } from "../core/client/src/runtime/server-bucket.js";
 import { createServerStore } from "../core/client/src/runtime/server-store.js";
+import { registerConnectionSwitchReset } from "../core/client/src/runtime/store-classification.js";
 import { fillCommodoreComposerDraft } from "../features/commodore/client/commodore-inbox-section.js";
 import { deriveObjectiveSignal } from "../features/companion/client/companion-commodore-source.js";
 import { ExperimentsSection } from "../features/settings/client/experiments-section.js";
@@ -3582,5 +3583,59 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
       EventTarget.prototype.addEventListener = origAdd;
       EventTarget.prototype.removeEventListener = origRemove;
     }
+  });
+
+  it("resets unmigrated (다) stores on Companion Chat server switch and clears removed servers", async () => {
+    const resetCalls: number[] = [];
+    const unregisterReset = registerConnectionSwitchReset("test:m7-companion-switch", () => {
+      resetCalls.push(Date.now());
+    });
+    cleanups.push(unregisterReset);
+
+    const homeFixture = createCompanionFixture();
+    const remoteConn = createFakeServerConnection({
+      id: "rem-m7",
+      kind: "remote",
+      status: "open",
+      onRequest: () => new Response(JSON.stringify({ entries: [], hasMore: false, commodores: [], requests: [], objectives: [], objectiveRecords: [] }), { status: 200 }),
+    });
+    const bundle = createFakeScreenSlots({
+      connections: [homeFixture.connection, remoteConn],
+      home: homeFixture.connection,
+      preferred: "home",
+      layout: "wide",
+      withStorage: true,
+    });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    cleanups.push(() => host.remove());
+
+    let chatHandle: CompanionChatHandle | null = null;
+    act(() => {
+      chatHandle = mountCompanionChat(host, bundle.slots, {
+        initialTarget: { open: true, commodoreId: COMMODORE_A, connectionId: "home", displayLabel: "Alpha" },
+        initialTheme: "dark",
+        initialLocale: "ko",
+        platform: "darwin",
+        onClose: () => undefined,
+      });
+    });
+    cleanups.push(() => { act(() => { chatHandle?.unmount(); }); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 40)); });
+    const beforeSwitch = resetCalls.length;
+
+    await act(async () => {
+      chatHandle?.setTarget({ open: true, commodoreId: COMMODORE_A, connectionId: "rem-m7", displayLabel: "Remote" });
+      await new Promise((r) => setTimeout(r, 40));
+    });
+    expect(resetCalls.length).toBeGreaterThan(beforeSwitch);
+
+    // Removing the remote server triggers fallback back to home and resets unmigrated stores again.
+    const beforeForget = resetCalls.length;
+    await act(async () => {
+      bundle.connections.all.set([homeFixture.connection]);
+      await new Promise((r) => setTimeout(r, 40));
+    });
+    expect(resetCalls.length).toBeGreaterThan(beforeForget);
   });
 });

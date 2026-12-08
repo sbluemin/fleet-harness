@@ -56,10 +56,17 @@ export const commodoreEntry: RailEntryDescriptor = {
 
 export function createCommodoreClient(board: CommodoreBoardClient | null) {
   const snapshots = new Map<string, { readonly serverId: string | null; readonly revision: number; readonly value: CommodoreClientSnapshot }>();
+  let lastSnapshotServerId: string | null = null;
+  let lastSnapshotRevision = -1;
   const host: CommodoreClientHost = {
     read(commodoreId) {
       const serverId = getActiveServer()?.id ?? null;
       const revision = commodoreRevision();
+      if (serverId !== lastSnapshotServerId || revision !== lastSnapshotRevision) {
+        snapshots.clear();
+        lastSnapshotServerId = serverId;
+        lastSnapshotRevision = revision;
+      }
       const hit = snapshots.get(commodoreId); if (hit?.revision === revision && hit.serverId === serverId) return hit.value;
       const value = { commodoreId: readCommodore(commodoreId).view?.commodoreId ?? commodoreId, ...commodoreBoardOf(commodoreId), view: readCommodore(commodoreId).view, asks: openAsks(commodoreId) };
       snapshots.set(commodoreId, { serverId, revision, value }); return value;
