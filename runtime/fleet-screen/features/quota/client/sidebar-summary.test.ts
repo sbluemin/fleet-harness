@@ -29,7 +29,7 @@ describe("sidebar quota summary", () => {
   afterEach(() => { vi.useRealTimers(); document.body.replaceChildren(); });
 
   it("registers in the sidebar footer, not above the chat composer", () => {
-    expect(quotaClient.composerTopEntries ?? []).toEqual([]);
+    expect("composerTopEntries" in quotaClient).toBe(false);
     expect(quotaClient.sidebarFooterEntries?.map((entry) => entry.id)).toEqual(["summary"]);
   });
 
