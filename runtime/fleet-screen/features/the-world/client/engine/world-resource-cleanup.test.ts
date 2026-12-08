@@ -133,4 +133,124 @@ describe("the-world engine resource cleanup", () => {
     aura.dispose();
     expect(newCanvases.every((c) => c.width === 0 && c.height === 0)).toBe(true);
   });
+
+  it("W3: avoids BGM polling interval while AudioContext is suspended and re-suspends racing resume while suspended", async () => {
+    vi.resetModules();
+    const setIntervalSpy = vi.fn(() => 42);
+    const clearIntervalSpy = vi.fn();
+    let createdCtx: {
+      state: AudioContextState;
+      currentTime: number;
+      sampleRate: number;
+      destination: object;
+      onstatechange: (() => void) | null;
+      resume: ReturnType<typeof vi.fn>;
+      suspend: ReturnType<typeof vi.fn>;
+      createGain: () => { gain: { value: number; setValueAtTime: () => void; linearRampToValueAtTime: () => void; exponentialRampToValueAtTime: () => void; setTargetAtTime: () => void; cancelScheduledValues: () => void }; connect: () => void; disconnect: () => void };
+      createOscillator: () => { type: string; frequency: { setValueAtTime: () => void; exponentialRampToValueAtTime: () => void }; connect: () => void; disconnect: () => void; start: () => void; stop: () => void; onended: (() => void) | null };
+      createBiquadFilter: () => { type: string; frequency: { setValueAtTime: () => void; value: number }; Q: { value: number }; connect: () => void; disconnect: () => void };
+      createBuffer: () => { getChannelData: () => Float32Array };
+      createBufferSource: () => { buffer: unknown; loop: boolean; connect: () => void; disconnect: () => void; start: () => void; stop: () => void; onended: (() => void) | null };
+    } | null = null;
+
+    class FakeAudioContext {
+      state: AudioContextState = "suspended";
+      currentTime = 0;
+      sampleRate = 48000;
+      destination = {};
+      onstatechange: (() => void) | null = null;
+      resume = vi.fn(async () => {});
+      suspend = vi.fn(async () => {
+        this.state = "suspended";
+      });
+      constructor() {
+        createdCtx = this;
+      }
+      createGain() {
+        return {
+          gain: {
+            value: 0,
+            setValueAtTime: () => {},
+            linearRampToValueAtTime: () => {},
+            exponentialRampToValueAtTime: () => {},
+            setTargetAtTime: () => {},
+            cancelScheduledValues: () => {},
+          },
+          connect: () => {},
+          disconnect: () => {},
+        };
+      }
+      createOscillator() {
+        return {
+          type: "sine",
+          frequency: { setValueAtTime: () => {}, exponentialRampToValueAtTime: () => {} },
+          connect: () => {},
+          disconnect: () => {},
+          start: () => {},
+          stop: () => {},
+          onended: null,
+        };
+      }
+      createBiquadFilter() {
+        return {
+          type: "lowpass",
+          frequency: { setValueAtTime: () => {}, value: 0 },
+          Q: { value: 1 },
+          connect: () => {},
+          disconnect: () => {},
+        };
+      }
+      createBuffer() {
+        return { getChannelData: () => new Float32Array(128) };
+      }
+      createBufferSource() {
+        return {
+          buffer: null,
+          loop: false,
+          connect: () => {},
+          disconnect: () => {},
+          start: () => {},
+          stop: () => {},
+          onended: null,
+        };
+      }
+    }
+
+    vi.stubGlobal("document", {
+      hidden: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    });
+    vi.stubGlobal("window", {
+      AudioContext: FakeAudioContext,
+      setInterval: setIntervalSpy,
+      clearInterval: clearIntervalSpy,
+    });
+
+    const audio = await import("./world-audio.js");
+    audio.setWorldAudioSuspended(false);
+    audio.setBgmEnabled(true);
+
+    // autoplay 차단(suspended) 상태에서는 650ms 폴링 인터벌을 시작하지 않는다.
+    expect(createdCtx).not.toBeNull();
+    expect(setIntervalSpy).not.toHaveBeenCalled();
+
+    // 사용자 제스처로 AudioContext가 running이 되면 onstatechange에서 BGM 인터벌이 1회 시작된다.
+    createdCtx!.state = "running";
+    createdCtx!.onstatechange?.();
+    expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+
+    // suspended 전환 시 인터벌 해제 + suspend 호출, 이후 지연된 resume이 running으로 튀어도 즉시 재일시정지한다.
+    audio.setWorldAudioSuspended(true);
+    expect(clearIntervalSpy).toHaveBeenCalledTimes(1);
+    expect(createdCtx!.suspend).toHaveBeenCalledTimes(1);
+
+    createdCtx!.state = "running";
+    createdCtx!.onstatechange?.();
+    expect(createdCtx!.suspend).toHaveBeenCalledTimes(2);
+    expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+
+    audio.setBgmEnabled(false);
+    audio.setWorldAudioSuspended(false);
+  });
 });

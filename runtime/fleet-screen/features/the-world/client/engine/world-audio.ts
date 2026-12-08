@@ -55,6 +55,14 @@ function initAudioContext(Ctx: typeof AudioContext): AudioContext {
   masterGain.gain.value = MASTER_VOLUME;
   masterGain.connect(ctx.destination);
   ctx.onstatechange = () => {
+    if (audioSuspended) {
+      if (audioCtx && audioCtx.state === "running") {
+        void audioCtx.suspend().catch(() => {
+          // 일시정지 실패는 무해하므로 무시한다.
+        });
+      }
+      return;
+    }
     if (!muted && audioCtx && audioCtx.state === "running") {
       if (rainDesired && !rainSource) startRainAmbienceInternal();
       if (bgmDesired && bgmIntervalId === null) startBgmInternal();
@@ -154,7 +162,7 @@ export function setWorldAudioSuspended(nextSuspended: boolean): void {
     stopRainAmbienceInternal();
     stopBgmInternal();
     stopSpatialAmbienceInternal();
-    if (audioCtx && audioCtx.state === "running") {
+    if (audioCtx && audioCtx.state !== "closed") {
       void audioCtx.suspend().catch(() => {
         // 일시정지 실패는 무해하므로 무시한다.
       });
@@ -1159,7 +1167,8 @@ function startBgmInternal(): void {
   bindAudioVisibilityOnce();
   // AudioContext 활성화 시도 (사용자 클릭 직후 resume)
   const eng = ensureAudioEngine();
-  if (!eng) return;
+  // suspended 상태에서는 오디오 시계가 흐르지 않으므로 650ms 폴링 인터벌을 세우지 않고 onstatechange 복귀를 기다린다.
+  if (!eng || eng.ctx.state !== "running") return;
   if (bgmIntervalId !== null) return;
   scheduleBgmStep();
   bgmIntervalId = window.setInterval(scheduleBgmStep, 650);

@@ -154,6 +154,7 @@ import {
   playStarTakeoffCharge,
   setBgmEnabled,
   setRainAmbience,
+  setWorldAudioSuspended,
   updateBgmEnvironment,
   updateSpatialAmbience,
   type WorldFootstepSurface,
@@ -5800,6 +5801,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       // 닫힘 시 캔버스가 아직 붙어 있는 경로가 있으면 다음 런타임이 재사용하거나 GC 수거 시 컨텍스트가 풀린다.
       const releaseContextIfDetached = () => {
         if (!config.canvas.isConnected) {
+          setWorldAudioSuspended(true);
           renderer.forceContextLoss();
           config.canvas.width = 0;
           config.canvas.height = 0;
