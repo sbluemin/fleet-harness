@@ -41,6 +41,13 @@
 }
 
 .dispatch-flow {
+  /* 사령관 1:1 오케스트레이션 아바타 강조 채널 — 다크는 선명한 몸색, 라이트는 흰 바탕 대비를 지키는 글자 잉크를 쓴다.
+     대기(--aurora)·오류(--coral)·경고(--warn) 신호와 상태 글자는 바꾸지 않는다. */
+  --flow-accent: var(--conversation-accent-body, var(--aurora));
+  --flow-accent-ink: var(--conversation-accent, var(--aurora-ink));
+  --flow-accent-glow: color-mix(in oklab, var(--flow-accent) 26%, transparent);
+  --flow-accent-rim: color-mix(in oklab, var(--flow-accent) 34%, var(--hairline-column));
+  --flow-accent-wire: color-mix(in oklab, var(--flow-accent) 44%, var(--hairline-strong));
   align-self: flex-start;
   width: 100%;
   max-width: min(96%, 680px);
@@ -49,6 +56,14 @@
   gap: var(--space-2);
   container: dispatch-flow / inline-size;
   animation: dispatch-flow-enter var(--duration-fast) var(--ease-glide) both;
+}
+
+:root[data-theme="light"] .dispatch-flow {
+  --flow-accent: var(--conversation-accent, var(--aurora));
+  --flow-accent-ink: var(--conversation-accent, var(--aurora-ink));
+  --flow-accent-glow: color-mix(in oklab, var(--flow-accent) 22%, transparent);
+  --flow-accent-rim: color-mix(in oklab, var(--flow-accent) 38%, var(--hairline-column));
+  --flow-accent-wire: color-mix(in oklab, var(--flow-accent) 52%, var(--hairline-strong));
 }
 
 :root[data-view-mode="mobile"] .dispatch-flow {
@@ -75,7 +90,7 @@
   min-width: 0;
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--flow-accent-rim);
   background: var(--surface-panel);
   color: var(--text-secondary);
   font: inherit;
@@ -96,7 +111,7 @@
 }
 
 .dispatch-flow-ribbon.is-live {
-  border-color: color-mix(in oklab, var(--aurora) 48%, var(--hairline));
+  border-color: color-mix(in oklab, var(--flow-accent) 62%, var(--hairline));
 }
 
 .dispatch-flow-ribbon-chain {
@@ -213,17 +228,17 @@
   gap: var(--space-2);
   padding: var(--space-3);
   border-radius: var(--radius-lg);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--flow-accent-rim);
   background: var(--surface-panel);
   transition: border-color var(--duration-fast) var(--ease-glide);
 }
 
 .dispatch-flow-compact.is-live {
-  border-color: color-mix(in oklab, var(--aurora) 48%, var(--hairline));
+  border-color: color-mix(in oklab, var(--flow-accent) 62%, var(--hairline));
 }
 
 .dispatch-flow-compact.is-done {
-  border-color: color-mix(in oklab, var(--positive) 38%, var(--hairline));
+  border-color: color-mix(in oklab, var(--flow-accent) 44%, var(--hairline));
 }
 
 .dispatch-flow-compact-body {
@@ -241,7 +256,7 @@
   gap: var(--space-3);
   padding: var(--space-3);
   border-radius: var(--radius-lg);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--flow-accent-rim);
   background:
     radial-gradient(circle, color-mix(in oklab, var(--text-tertiary) 14%, transparent) 1px, transparent 1px),
     var(--surface-panel);
@@ -250,7 +265,7 @@
 }
 
 .dispatch-flow-canvas.is-live {
-  border-color: color-mix(in oklab, var(--aurora) 48%, var(--hairline));
+  border-color: color-mix(in oklab, var(--flow-accent) 62%, var(--hairline));
 }
 
 .dispatch-flow-head {
@@ -275,7 +290,8 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--aurora);
+  background: var(--flow-accent);
+  box-shadow: 0 0 0 3px var(--flow-accent-glow);
   flex: none;
   animation: dispatch-flow-dot 1.5s ease-in-out infinite;
 }
@@ -339,14 +355,14 @@
   min-width: 72px;
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
-  border: 1px solid var(--hairline-strong);
+  border: 1px solid color-mix(in oklab, var(--flow-accent) 48%, var(--hairline-strong));
   background: var(--surface-capsule);
   text-align: center;
 }
 
 .dispatch-flow-hub.is-live {
-  border-color: var(--aurora);
-  box-shadow: 0 0 0 3px var(--aurora-glow);
+  border-color: var(--flow-accent);
+  box-shadow: 0 0 0 3px var(--flow-accent-glow);
 }
 
 .dispatch-flow-hub-name {
@@ -371,21 +387,21 @@
 
 .dispatch-flow-wire {
   fill: none;
-  stroke: var(--hairline-strong);
+  stroke: var(--flow-accent-wire);
   stroke-width: 1.5;
   stroke-linecap: round;
 }
 
 .dispatch-flow-wire.is-done {
-  stroke: color-mix(in oklab, var(--positive) 68%, var(--hairline-strong));
+  stroke: color-mix(in oklab, var(--flow-accent) 68%, var(--hairline-strong));
 }
 
 .dispatch-flow-wire.is-active {
-  stroke: color-mix(in oklab, var(--aurora) 62%, var(--hairline-strong));
+  stroke: color-mix(in oklab, var(--flow-accent) 76%, var(--hairline-strong));
 }
 
 .dispatch-flow-wire.is-live {
-  stroke: var(--aurora);
+  stroke: var(--flow-accent);
   stroke-dasharray: 5 4;
   animation: dispatch-flow-wire 1.2s linear infinite;
 }
@@ -400,12 +416,12 @@
 }
 
 .dispatch-flow-wire-dot {
-  fill: var(--hairline-strong);
+  fill: var(--flow-accent-wire);
 }
 
-.dispatch-flow-wire-dot.is-done { fill: var(--positive); }
+.dispatch-flow-wire-dot.is-done,
 .dispatch-flow-wire-dot.is-active,
-.dispatch-flow-wire-dot.is-live { fill: var(--aurora); }
+.dispatch-flow-wire-dot.is-live { fill: var(--flow-accent); }
 .dispatch-flow-wire-dot.is-warn { fill: var(--warn); }
 .dispatch-flow-wire-dot.is-fail { fill: var(--coral); }
 
@@ -422,13 +438,13 @@
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
-  border: 1px solid var(--hairline);
+  border: 1px solid color-mix(in oklab, var(--flow-accent) 28%, var(--hairline));
   background: var(--surface-capsule);
   min-width: 0;
 }
 
 .dispatch-flow-node.is-live {
-  border-color: color-mix(in oklab, var(--aurora) 52%, var(--hairline));
+  border-color: color-mix(in oklab, var(--flow-accent) 60%, var(--hairline));
 }
 
 .dispatch-flow-node-head {

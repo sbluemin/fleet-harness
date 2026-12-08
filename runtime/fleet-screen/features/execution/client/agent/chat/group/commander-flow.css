@@ -3,6 +3,13 @@
    균일한 1px 전체 둘레와 정숙한 면 틴트로만 상태를 구분한다. */
 
 .commander-flow {
+  /* 지휘관 플로우 아바타 강조 채널 — 다크는 선명한 몸색, 라이트는 흰 바탕 대비를 지키는 글자 잉크를 쓴다.
+     대기(--aurora)·오류(--coral)·경고(--warn) 신호와 상태 글자는 바꾸지 않는다. */
+  --flow-accent: var(--conversation-accent-body, var(--positive));
+  --flow-accent-ink: var(--conversation-accent, var(--positive-ink));
+  --flow-accent-glow: color-mix(in oklab, var(--flow-accent) 26%, transparent);
+  --flow-accent-rim: color-mix(in oklab, var(--flow-accent) 34%, var(--hairline-column));
+  --flow-accent-wire: color-mix(in oklab, var(--flow-accent) 44%, var(--hairline-strong));
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -10,6 +17,14 @@
   position: relative;
   container: commander-flow / inline-size;
   --agent-chat-font: var(--font-code);
+}
+
+:root[data-theme="light"] .commander-flow {
+  --flow-accent: var(--conversation-accent, var(--positive));
+  --flow-accent-ink: var(--conversation-accent, var(--positive-ink));
+  --flow-accent-glow: color-mix(in oklab, var(--flow-accent) 22%, transparent);
+  --flow-accent-rim: color-mix(in oklab, var(--flow-accent) 38%, var(--hairline-column));
+  --flow-accent-wire: color-mix(in oklab, var(--flow-accent) 52%, var(--hairline-strong));
 }
 
 /* 데스크톱 지휘관 플로우 — 사령관 채팅(commodore.css)과 동일하게 가운데 칸을 Fit 으로 채우고,
@@ -126,7 +141,7 @@
   width: 2px;
   transform: translateX(-50%);
   border-radius: var(--radius-pill);
-  background: var(--hairline);
+  background: color-mix(in oklab, var(--flow-accent) 22%, var(--hairline));
   pointer-events: none;
   z-index: 0;
 }
@@ -139,8 +154,8 @@
   border-radius: var(--radius-pill);
   background: linear-gradient(
     180deg,
-    color-mix(in oklab, var(--positive) 45%, var(--hairline-strong)) 0%,
-    var(--positive) 100%
+    color-mix(in oklab, var(--flow-accent) 48%, var(--hairline-strong)) 0%,
+    var(--flow-accent) 100%
   );
 }
 
@@ -175,7 +190,7 @@
   width: 100%;
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-lg);
-  border: 1px solid var(--hairline-column);
+  border: 1px solid var(--flow-accent-rim);
   background: var(--surface-panel);
   color: var(--text-primary);
   font: inherit;
@@ -215,7 +230,7 @@
   width: 100%;
   padding: var(--space-2) var(--space-3) var(--space-2) 11px;
   border-radius: var(--radius-lg);
-  border: 1px solid var(--hairline-column);
+  border: 1px solid var(--flow-accent-rim);
   background: var(--surface-panel);
   color: var(--text-primary);
   font: inherit;
@@ -225,7 +240,7 @@
 }
 
 .commander-flow-ribbon:hover {
-  border-color: var(--hairline-strong);
+  border-color: color-mix(in oklab, var(--flow-accent) 54%, var(--hairline-strong));
   background: var(--surface-panel-raised);
 }
 
@@ -238,7 +253,7 @@
   flex: none;
   width: 12px;
   text-align: center;
-  color: var(--positive-ink);
+  color: var(--flow-accent-ink);
   font-size: var(--t-sm);
   line-height: 1;
 }
@@ -303,7 +318,7 @@
   display: flex;
   flex-direction: column;
   border-radius: var(--radius-lg);
-  border: 1px solid var(--hairline-column);
+  border: 1px solid var(--flow-accent-rim);
   /* 진행선이 카드 뒤로 비치지 않도록 --canvas-abyss 와 불투명 합성해 라이트·다크에서 같은 톤을 유지한다. */
   background-color: color-mix(in oklab, var(--surface-panel) 62%, var(--canvas-abyss));
   background-image: radial-gradient(circle, color-mix(in oklab, var(--text-primary) 10%, transparent) 1px, transparent 1px);
@@ -317,7 +332,7 @@
   justify-content: space-between;
   gap: var(--space-3);
   padding: var(--space-2) var(--space-3) var(--space-2) 13px;
-  border-bottom: 1px solid var(--hairline-column);
+  border-bottom: 1px solid var(--flow-accent-rim);
   background: color-mix(in oklab, var(--surface-panel) 84%, var(--canvas-abyss));
 }
 
@@ -334,12 +349,12 @@
   height: 8px;
   border-radius: var(--radius-pill);
   flex: none;
-  background: var(--positive);
+  background: var(--flow-accent);
 }
 
 .commander-flow-status-dot.is-live {
   animation: commander-flow-pulse 1.5s ease-in-out infinite;
-  box-shadow: 0 0 0 3px var(--positive-glow);
+  box-shadow: 0 0 0 3px var(--flow-accent-glow);
 }
 
 .commander-flow-status-dot.is-error {
@@ -376,7 +391,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.commander-flow-head-dur.is-live { color: var(--positive-ink); }
+.commander-flow-head-dur.is-live { color: var(--flow-accent-ink); }
 .commander-flow-head-dur.is-error { color: var(--coral-ink); }
 .commander-flow-head-dur.is-await { color: var(--aurora-ink); }
 
@@ -428,9 +443,9 @@
 
 .commander-flow-wire {
   fill: none;
-  stroke: var(--hairline-strong);
+  stroke: var(--flow-accent-wire);
   stroke-width: 1.5;
-  stroke-opacity: 0.72;
+  stroke-opacity: 0.78;
 }
 
 .commander-flow-wire.is-dim {
@@ -438,14 +453,14 @@
 }
 
 .commander-flow-wire.is-live {
-  stroke: var(--positive);
+  stroke: var(--flow-accent);
   stroke-width: 1.85;
   stroke-opacity: 0.5;
 }
 
 .commander-flow-wire-flow {
   fill: none;
-  stroke: var(--positive);
+  stroke: var(--flow-accent);
   stroke-width: 1.85;
   stroke-dasharray: 5 7;
   animation: commander-flow-wire 1.1s linear infinite;
@@ -476,7 +491,7 @@
   height: 6.4px;
   margin: -3.2px 0 0 -3.2px;
   border-radius: 50%;
-  background: var(--positive);
+  background: var(--flow-accent);
   pointer-events: none;
   forced-color-adjust: none;
 }
@@ -498,7 +513,7 @@
   gap: var(--space-1);
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
-  border: 1px solid var(--hairline);
+  border: 1px solid color-mix(in oklab, var(--flow-accent) 30%, var(--hairline));
   background: var(--surface-panel);
   color: var(--text-primary);
   font-family: var(--font-ui);
@@ -510,7 +525,7 @@
 
 .commander-flow-node:hover {
   transform: translateY(-1px);
-  border-color: var(--hairline-strong);
+  border-color: color-mix(in oklab, var(--flow-accent) 56%, var(--hairline-strong));
   background: var(--surface-panel-raised);
   z-index: 3;
 }
@@ -522,7 +537,7 @@
 }
 
 .commander-flow-node.is-live {
-  border-color: color-mix(in oklab, var(--positive) 56%, var(--hairline));
+  border-color: color-mix(in oklab, var(--flow-accent) 66%, var(--hairline));
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -541,12 +556,12 @@
   }
 
   .commander-flow-node.is-live::before {
-    box-shadow: 0 0 0 1px color-mix(in oklab, var(--positive) 26%, transparent);
+    box-shadow: 0 0 0 1px color-mix(in oklab, var(--flow-accent) 32%, transparent);
     animation-delay: -1.1s;
   }
 
   .commander-flow-node.is-live::after {
-    box-shadow: 0 0 0 3px var(--positive-glow);
+    box-shadow: 0 0 0 3px var(--flow-accent-glow);
   }
 }
 
@@ -601,7 +616,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.commander-flow-node.is-live .commander-flow-node-meta { color: var(--positive-ink); }
+.commander-flow-node.is-live .commander-flow-node-meta { color: var(--flow-accent-ink); }
 .commander-flow-node.is-error .commander-flow-node-meta { color: var(--coral-ink); }
 .commander-flow-node.is-await .commander-flow-node-meta { color: var(--aurora-ink); }
 
@@ -640,7 +655,7 @@
   width: 8px;
   height: 8px;
   border-radius: var(--radius-pill);
-  border: 1.5px solid var(--hairline-strong);
+  border: 1.5px solid var(--flow-accent-wire);
   background: var(--surface-panel);
   transform: translateY(-50%);
   pointer-events: none;
@@ -648,10 +663,13 @@
 
 .commander-flow-port.is-in { left: -4px; }
 .commander-flow-port.is-out { right: -4px; }
-.commander-flow-port.is-live { border-color: var(--positive); background: var(--positive); }
+.commander-flow-port.is-live { border-color: var(--flow-accent); background: var(--flow-accent); }
 .commander-flow-port.is-error { border-color: var(--coral); background: var(--coral); }
 .commander-flow-port.is-await { border-color: var(--aurora); background: var(--aurora); }
-.commander-flow-port.is-done { border-color: var(--text-tertiary); background: var(--text-tertiary); }
+.commander-flow-port.is-done {
+  border-color: color-mix(in oklab, var(--flow-accent) 72%, var(--text-tertiary));
+  background: color-mix(in oklab, var(--flow-accent) 72%, var(--text-tertiary));
+}
 
 /* 와이어 중앙 배지 */
 .commander-flow-wire-badge {
@@ -659,7 +677,7 @@
   transform: translate(-50%, -50%);
   padding: 1px var(--space-2);
   border-radius: var(--radius-pill);
-  border: 1px solid var(--hairline);
+  border: 1px solid color-mix(in oklab, var(--flow-accent) 30%, var(--hairline));
   background: var(--surface-panel);
   color: var(--text-secondary);
   font-family: var(--font-ui);
@@ -671,7 +689,7 @@
 }
 
 .commander-flow-wire-badge:hover {
-  border-color: var(--hairline-strong);
+  border-color: color-mix(in oklab, var(--flow-accent) 56%, var(--hairline-strong));
   color: var(--text-primary);
 }
 
@@ -681,8 +699,8 @@
 }
 
 .commander-flow-wire-badge.is-live {
-  border-color: color-mix(in oklab, var(--positive) 48%, var(--hairline));
-  color: var(--positive-ink);
+  border-color: color-mix(in oklab, var(--flow-accent) 56%, var(--hairline));
+  color: var(--flow-accent-ink);
 }
 
 .commander-flow-wire-badge.is-error {
@@ -878,9 +896,9 @@
   height: 20px;
   padding: 0;
   border-radius: var(--radius-pill);
-  border: 1.5px solid var(--hairline-strong);
+  border: 1.5px solid var(--flow-accent-wire);
   background: var(--canvas-abyss);
-  color: var(--text-tertiary);
+  color: var(--flow-accent-ink);
   font: inherit;
   font-size: var(--t-2xs);
   font-weight: var(--weight-bold);
@@ -913,16 +931,16 @@
 }
 
 .commander-flow-waypoint-dot.is-done {
-  border-color: color-mix(in oklab, var(--positive) 48%, var(--hairline-strong));
-  background: color-mix(in oklab, var(--positive) 12%, var(--canvas-abyss));
-  color: var(--positive-ink);
+  border-color: color-mix(in oklab, var(--flow-accent) 56%, var(--hairline-strong));
+  background: color-mix(in oklab, var(--flow-accent) 14%, var(--canvas-abyss));
+  color: var(--flow-accent-ink);
 }
 
 .commander-flow-waypoint-dot.is-live {
-  border-color: var(--positive);
-  background: color-mix(in oklab, var(--positive) 16%, var(--canvas-abyss));
-  color: var(--positive-ink);
-  box-shadow: 0 0 0 3px var(--positive-glow);
+  border-color: var(--flow-accent);
+  background: color-mix(in oklab, var(--flow-accent) 18%, var(--canvas-abyss));
+  color: var(--flow-accent-ink);
+  box-shadow: 0 0 0 3px var(--flow-accent-glow);
   animation: commander-flow-pulse 1.5s ease-in-out infinite;
 }
 
@@ -1014,7 +1032,7 @@
 }
 
 .commander-flow-stage-kind.is-live {
-  color: var(--positive-ink);
+  color: var(--flow-accent-ink);
 }
 
 .commander-flow-stage-actors {
@@ -1065,7 +1083,7 @@
   margin: 0;
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
-  border: 1px solid var(--hairline-column);
+  border: 1px solid var(--flow-accent-rim);
   background: color-mix(in oklab, var(--surface-panel) 54%, var(--canvas-abyss));
   color: var(--text-primary);
   font-size: var(--t-md);
@@ -1231,13 +1249,20 @@
   width: 7px;
   height: 7px;
   border-radius: var(--radius-pill);
-  border: 1.5px solid var(--hairline-strong);
+  border: 1.5px solid var(--flow-accent-wire);
   background: var(--surface-panel);
   flex: none;
 }
 
-.commander-flow-thread-dot.is-done { background: var(--text-tertiary); border-color: var(--text-tertiary); }
-.commander-flow-thread-dot.is-live { background: var(--positive); border-color: var(--positive); box-shadow: 0 0 0 3px var(--positive-glow); }
+.commander-flow-thread-dot.is-done {
+  background: color-mix(in oklab, var(--flow-accent) 72%, var(--text-tertiary));
+  border-color: color-mix(in oklab, var(--flow-accent) 72%, var(--text-tertiary));
+}
+.commander-flow-thread-dot.is-live {
+  background: var(--flow-accent);
+  border-color: var(--flow-accent);
+  box-shadow: 0 0 0 3px var(--flow-accent-glow);
+}
 .commander-flow-thread-dot.is-error { background: var(--coral); border-color: var(--coral); box-shadow: 0 0 0 3px var(--coral-glow); }
 .commander-flow-thread-dot.is-await { background: var(--aurora); border-color: var(--aurora); box-shadow: 0 0 0 3px var(--aurora-glow); }
 
@@ -1246,7 +1271,7 @@
   flex: 1 1 auto;
   min-height: 16px;
   margin-top: var(--space-1);
-  background: var(--hairline);
+  background: color-mix(in oklab, var(--flow-accent) 30%, var(--hairline));
 }
 
 .commander-flow-thread-body {
