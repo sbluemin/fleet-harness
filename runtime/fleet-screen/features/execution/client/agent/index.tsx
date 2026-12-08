@@ -19,8 +19,8 @@ import "./agent-cli.css";
 import { BROWSER_COMPANION_ID, openBrowserCompanion } from "./browser-companion.js";
 import { useObjectiveLinks } from "./objective-links.js";
 import { MobileSurfaceProvider, mobileObjectiveOf, useMobileSurface } from "./mobile-surface.js";
-import { pushComposerInbox } from "./chat/composer-inbox.js";
-import { OBJECTIVE_REVEAL_EVENT_CHANNEL, getObjectiveReveal, isObjectiveRevealEvent, recordObjectiveReveal, subscribeObjectiveReveals, type ObjectiveReveal } from "./experiments-api.js";
+import { clearComposerInbox, pruneComposerInbox, pushComposerInbox } from "./chat/composer-inbox.js";
+import { OBJECTIVE_REVEAL_EVENT_CHANNEL, clearObjectiveReveal, getObjectiveReveal, isObjectiveRevealEvent, pruneObjectiveReveals, recordObjectiveReveal, subscribeObjectiveReveals, type ObjectiveReveal } from "./experiments-api.js";
 import { getT } from "./i18n/index.js";
 
 
@@ -28,6 +28,8 @@ import { aiGatewaySettingsSection as agentSettingsSection } from "../../../ai-ga
 import { discardLaunchAttachment, messageAgentSession, terminateAgentSession, uploadLaunchAttachment } from "./api.js";
 import { AgentChatView } from "./chat/chat-view.js";
 import { installGroupTimeline, useGroupClusters, useGroupConversationStatus } from "./chat/group-timeline-store.js";
+import { pruneCommanderLedgers, setCommanderLedger } from "./chat/group/commander-ledger.js";
+import { disposeGroupComposerDraft, pruneGroupComposerDrafts } from "./chat/group/group-composer.js";
 import { installGroupConversationSurface, MobileGroupConversation } from "./chat/group/index.js";
 import { startAgentConnection } from "./connection.js";
 import { removeSession, useAgentState } from "./store.js";
@@ -73,6 +75,10 @@ export const agentExecution: ClientFeatureDescriptor = {
       await terminateAgentSession(objectiveId, undefined, originatingStore);
     } finally {
       disposeObjectiveViewState(objectiveId, originatingStore);
+      disposeGroupComposerDraft(objectiveId, originatingStore);
+      clearComposerInbox(objectiveId, originatingStore);
+      setCommanderLedger(objectiveId, false, originatingStore);
+      clearObjectiveReveal(objectiveId);
       removeSession(objectiveId, originatingStore);
     }
   },
@@ -139,7 +145,12 @@ let installedModels: ClientModelsCapability | undefined;
 export function installAgentExecution(ctx: ExecutionClientDeps): () => void {
   installedNotifications = ctx.notifications;
   installedModels = ctx.models;
-  const disposeViewState = installObjectiveViewState(ctx.consoleState);
+  const disposeViewState = installObjectiveViewState(ctx.consoleState, (liveIds, activeStore) => {
+    pruneGroupComposerDrafts(liveIds, activeStore);
+    pruneComposerInbox(liveIds, activeStore);
+    pruneCommanderLedgers(liveIds, activeStore);
+    pruneObjectiveReveals(liveIds);
+  });
   const disposeGroupTimeline = installGroupTimeline(ctx);
   const disposeGroupConversation = installGroupConversationSurface();
   // `objective:reveal` — 에이전트가 "여기를 봐 달라"고 한 Objective 을 앞에 세우고 사유를 캡션 말풍선에 남긴다.
@@ -162,6 +173,10 @@ export function installAgentExecution(ctx: ExecutionClientDeps): () => void {
     if (!Array.isArray(ids)) return;
     for (const id of ids) if (typeof id === "string") {
       disposeObjectiveViewState(id);
+      disposeGroupComposerDraft(id);
+      clearComposerInbox(id);
+      setCommanderLedger(id, false);
+      clearObjectiveReveal(id);
       removeSession(id);
     }
   });

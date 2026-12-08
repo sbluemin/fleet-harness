@@ -64,6 +64,18 @@ export function drainComposerInbox(objectiveId: string, targetStore?: ServerStor
   return queue;
 }
 
+export function clearComposerInbox(objectiveId: string, targetStore?: ServerStore | null): void {
+  const bucket = getBucket(targetStore);
+  bucket.pending.delete(objectiveId);
+}
+
+export function pruneComposerInbox(liveObjectiveIds: ReadonlySet<string>, targetStore?: ServerStore | null): void {
+  const bucket = getBucket(targetStore);
+  for (const id of [...bucket.pending.keys()]) {
+    if (!liveObjectiveIds.has(id)) bucket.pending.delete(id);
+  }
+}
+
 export function subscribeComposerInbox(objectiveId: string, listener: () => void, targetStore?: ServerStore | null): () => void {
   const bucket = getBucket(targetStore);
   const set = bucket.listeners.get(objectiveId) ?? new Set<() => void>();

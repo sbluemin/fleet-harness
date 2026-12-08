@@ -146,7 +146,10 @@ export function disposeObjectiveViewState(objectiveId: string, targetStore?: Ser
   bucket.drafts.delete(objectiveId);
 }
 
-export function installObjectiveViewState(consoleState: ClientConsoleStateCapability): () => void {
+export function installObjectiveViewState(
+  consoleState: ClientConsoleStateCapability,
+  onLiveIds?: (liveIds: ReadonlySet<string>, activeStore: ServerStore | null) => void,
+): () => void {
   const prune = () => {
     const { server: activeStore, bucket } = objectiveViewStateBucket.resolve();
     const ids = new Set(consoleState.getObjectiveRecords({ nested: true }).map((objectiveRecord) => objectiveRecord.id));
@@ -156,6 +159,7 @@ export function installObjectiveViewState(consoleState: ClientConsoleStateCapabi
     for (const id of [...bucket.drafts.keys()]) {
       if (!ids.has(id)) disposeObjectiveViewState(id, activeStore);
     }
+    onLiveIds?.(ids, activeStore);
   };
   const unsubscribe = consoleState.subscribe(prune);
   prune();

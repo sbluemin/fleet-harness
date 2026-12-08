@@ -34,15 +34,15 @@ import {
 
 // A-owned stores — importing registers every remaining (다) switch reset handler.
 import { loadModelRoster, readModelRoster } from "../features/ai-gateway/client/model-roster-store.js";
-import { drainComposerInbox, pushComposerInbox } from "../features/execution/client/agent/chat/composer-inbox.js";
+import { clearComposerInbox, drainComposerInbox, pruneComposerInbox, pushComposerInbox } from "../features/execution/client/agent/chat/composer-inbox.js";
 import { demandGroupTimeline, installGroupTimeline, resetGroupTimelineStore, useGroupTimeline } from "../features/execution/client/agent/chat/group-timeline-store.js";
-import { frameCommanderLedger, isCommanderLedgerChosen, setCommanderLedger } from "../features/execution/client/agent/chat/group/commander-ledger.js";
-import { fillGroupComposerDraft, getGroupComposerDraft, readGroupComposerDraftText } from "../features/execution/client/agent/chat/group/group-composer.js";
+import { frameCommanderLedger, isCommanderLedgerChosen, pruneCommanderLedgers, setCommanderLedger } from "../features/execution/client/agent/chat/group/commander-ledger.js";
+import { disposeGroupComposerDraft, fillGroupComposerDraft, getGroupComposerDraft, pruneGroupComposerDrafts, readGroupComposerDraftText } from "../features/execution/client/agent/chat/group/group-composer.js";
 import { agentExecution } from "../features/execution/client/agent/index.js";
 import { useAttachmentUpload } from "../features/objectives/client/attachments.js";
 import { GroupConversation, type ConversationLogSnapshot } from "../features/execution/client/agent/chat/group/group-conversation.js";
 import { ConversationCommodoreContext } from "../features/execution/client/agent/chat/group/speaker-mark.js";
-import { getObjectiveReveal, recordObjectiveReveal } from "../features/execution/client/agent/experiments-api.js";
+import { clearObjectiveReveal, getObjectiveReveal, pruneObjectiveReveals, recordObjectiveReveal } from "../features/execution/client/agent/experiments-api.js";
 import { getAgentState, getSessionStep, hydrateSessions, selectSession } from "../features/execution/client/agent/store.js";
 import { approvalItems, approvalOpen, installApprovals, openApprovalList } from "../features/execution/client/approval/store.js";
 import {
@@ -1251,6 +1251,60 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
       container.remove();
       registry.disposeAll();
       layout.dispose();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("prunes group composer drafts (revoking blob URLs), composer inbox files, commander ledgers, and reveals when objectives are closed or disappear", async () => {
+    const revokedUrls: string[] = [];
+    let urlSeq = 0;
+    vi.stubGlobal("URL", {
+      createObjectURL: () => `blob:m3-${++urlSeq}`,
+      revokeObjectURL: (url: string) => { revokedUrls.push(url); },
+    });
+    const store = createMockServer(
+      "srv-m3",
+      () => new Response(JSON.stringify({ id: "att-m3" }), { status: 200 }),
+    );
+    unbindServer = bindActiveServerForTest(store);
+    try {
+      fillGroupComposerDraft("obj-dead", "unsent group text", store);
+      fillGroupComposerDraft("obj-live", "keep me", store);
+      const deadDraft = getGroupComposerDraft("obj-dead", store);
+      deadDraft.attachments.add([new File(["img"], "dead.png", { type: "image/png" })]);
+      await Promise.resolve();
+
+      pushComposerInbox("obj-dead", { files: [new File(["img2"], "inbox.png", { type: "image/png" })] }, store);
+      pushComposerInbox("obj-live", { files: [new File(["img3"], "live.png", { type: "image/png" })] }, store);
+
+      setCommanderLedger("obj-dead", true, store);
+      setCommanderLedger("obj-live", true, store);
+      recordObjectiveReveal({ objectiveId: "obj-dead", reason: "done", at: 1 });
+      recordObjectiveReveal({ objectiveId: "obj-live", reason: "active", at: 2 });
+
+      const live = new Set(["obj-live"]);
+      pruneGroupComposerDrafts(live, store);
+      pruneComposerInbox(live, store);
+      pruneCommanderLedgers(live, store);
+      pruneObjectiveReveals(live);
+
+      expect(readGroupComposerDraftText("obj-dead", store)).toBe("");
+      expect(readGroupComposerDraftText("obj-live", store)).toBe("keep me");
+      expect(revokedUrls).toContain("blob:m3-1");
+      expect(drainComposerInbox("obj-dead", store)).toEqual([]);
+      expect(drainComposerInbox("obj-live", store)).toHaveLength(1);
+      expect(isCommanderLedgerChosen("obj-dead", store)).toBe(false);
+      expect(isCommanderLedgerChosen("obj-live", store)).toBe(true);
+      expect(getObjectiveReveal("obj-dead")).toBeNull();
+      expect(getObjectiveReveal("obj-live")).toMatchObject({ objectiveId: "obj-live" });
+
+      // Explicit per-objective cleanup helpers also clear live entries.
+      disposeGroupComposerDraft("obj-live", store);
+      clearComposerInbox("obj-live", store);
+      clearObjectiveReveal("obj-live");
+      expect(readGroupComposerDraftText("obj-live", store)).toBe("");
+      expect(getObjectiveReveal("obj-live")).toBeNull();
+    } finally {
       vi.unstubAllGlobals();
     }
   });

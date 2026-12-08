@@ -30,6 +30,24 @@ export function recordObjectiveReveal(event: ObjectiveReveal): void {
   for (const listener of revealListeners) listener();
 }
 
+export function clearObjectiveReveal(objectiveId: string): void {
+  if (!reveals.delete(objectiveId)) return;
+  for (const listener of revealListeners) listener();
+}
+
+export function pruneObjectiveReveals(liveObjectiveIds: ReadonlySet<string>): void {
+  let changed = false;
+  for (const id of [...reveals.keys()]) {
+    if (!liveObjectiveIds.has(id)) {
+      reveals.delete(id);
+      changed = true;
+    }
+  }
+  if (changed) {
+    for (const listener of revealListeners) listener();
+  }
+}
+
 export function getObjectiveReveal(objectiveId: string): ObjectiveReveal | null {
   return reveals.get(objectiveId) ?? null;
 }
