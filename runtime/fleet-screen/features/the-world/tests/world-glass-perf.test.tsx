@@ -59,6 +59,7 @@ function makeChatFeed(count: number): readonly WorldChatFeedEntry[] {
   return Array.from({ length: count }, (_, idx) => ({
     id: `msg-${idx}`,
     at: 1_700_000_000_000 + idx * 1000,
+    channel: "chat",
     kind: "speech",
     actorId: SAMPLE_ACTOR.id,
     actorName: SAMPLE_ACTOR.name,
@@ -198,7 +199,7 @@ describe("World Glass & Surface performance contracts", () => {
         overlayRoot.render(
           <WorldLabelsOverlay
             lifecycle={lifecycle}
-            cameraMode="third"
+            cameraMode="follow"
             interactionMode="closed"
             anyModalOpen={false}
             photoMode={false}
@@ -281,7 +282,7 @@ describe("World Glass & Surface performance contracts", () => {
         <WorldLabelsOverlay
           ref={overlayRef}
           lifecycle="open"
-          cameraMode="third"
+          cameraMode="follow"
           interactionMode="closed"
           anyModalOpen={false}
           photoMode={false}
@@ -346,7 +347,7 @@ describe("World Glass & Surface performance contracts", () => {
       guildHall: hiddenPoint,
       roundtable: hiddenPoint,
       campfireBench: hiddenPoint,
-      ringGuide: { visible: false, xPx: 0, yPx: 0, angleRad: 0, distM: 0, deltaY: 0 },
+      ringGuide: { visible: false, xPx: 0, yPx: 0, xPct: 0, yPct: 0, angleRad: 0, distM: 0, deltaY: 0 },
     };
 
     act(() => { overlayRef.current?.applyFramePositions(baseFrame); });
