@@ -151,31 +151,84 @@ function estimateExpandedLabelWidth(label: string, hasAttention: boolean): numbe
   return Math.max(40, Math.min(116, Math.ceil(glyphWidth) + pad));
 }
 
+function resolveRingLabelRadius(ringR: number): number {
+  return Math.max(20, ringR - 13);
+}
+
+function pointToSegmentDistance(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq <= 1e-6) return Math.hypot(px - ax, py - ay);
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
 function resolveClearRingLabelAngle(
-  nodes: readonly { readonly mx: number; readonly my: number }[],
+  nodes: readonly {
+    readonly mx: number;
+    readonly my: number;
+    readonly dotR: number;
+    readonly hasPendingApproval: boolean;
+    readonly isAttention: boolean;
+  }[],
+  ringGuides: readonly { readonly index: number; readonly r: number }[],
+  brookPoints: readonly { readonly mx: number; readonly my: number }[],
   center: number,
 ): number {
-  const candidates = [
-    -Math.PI * 0.75, // 서북(-135°)
-    Math.PI * 0.75,  // 서남(+135°)
-    -Math.PI * 0.25, // 동북(-45°)
-    Math.PI * 0.25,  // 동남(+45°)
-    -Math.PI * 0.62,
-    Math.PI * 0.62,
-  ];
-  if (nodes.length === 0) return candidates[0]!;
-  let bestAngle = candidates[0]!;
-  let bestMinDist = -1;
-  for (const angle of candidates) {
-    let minAngDiff = Math.PI;
-    for (const node of nodes) {
-      const na = Math.atan2(node.my - center, node.mx - center);
-      let diff = Math.abs(na - angle);
-      if (diff > Math.PI) diff = Math.PI * 2 - diff;
-      if (diff < minAngDiff) minAngDiff = diff;
+  const labeledRings = ringGuides.filter((ring) => ring.index >= 1);
+  if (nodes.length === 0 || labeledRings.length === 0) return -Math.PI * 0.75;
+
+  const steps = 36;
+  let bestAngle = -Math.PI * 0.75;
+  let bestScore = -Infinity;
+
+  for (let s = 0; s < steps; s += 1) {
+    const angle = -Math.PI + (s * Math.PI * 2) / steps;
+    // 북쪽 나침반 표식('N') 및 4방위 눈금(0°·±90°·±180°)과 겹치지 않도록 제외한다.
+    let northDiff = Math.abs(angle - (-Math.PI * 0.5));
+    if (northDiff > Math.PI) northDiff = Math.PI * 2 - northDiff;
+    if (northDiff < 0.36) continue;
+    const cardinalMod = Math.abs(((angle % (Math.PI * 0.5)) + Math.PI * 0.5) % (Math.PI * 0.5));
+    if (Math.min(cardinalMod, Math.PI * 0.5 - cardinalMod) < 0.16) continue;
+
+    const cosA = Math.cos(angle);
+    const sinA = Math.sin(angle);
+    let minClearance = Infinity;
+    let ring1Clearance = Infinity;
+
+    for (const ring of labeledRings) {
+      const labelR = resolveRingLabelRadius(ring.r);
+      const tx = center + labelR * cosA;
+      const ty = center + labelR * sinA;
+      for (const node of nodes) {
+        const hasBadge = node.hasPendingApproval || node.isAttention;
+        const pad = node.dotR + (hasBadge ? 22 : 16);
+        const dist = Math.hypot(tx - node.mx, ty - node.my) - pad;
+        if (dist < minClearance) minClearance = dist;
+        if (ring.index === 1 && dist < ring1Clearance) ring1Clearance = dist;
+      }
+      // 시냇물 곡선 위에 링 라벨이 얹히지 않도록 하천 선분까지 거리를 함께 반영한다.
+      for (let b = 1; b < brookPoints.length; b += 1) {
+        const p0 = brookPoints[b - 1]!;
+        const p1 = brookPoints[b]!;
+        const dist = pointToSegmentDistance(tx, ty, p0.mx, p0.my, p1.mx, p1.my) - 16;
+        if (dist < minClearance) minClearance = dist;
+        if (ring.index === 1 && dist < ring1Clearance) ring1Clearance = dist;
+      }
     }
-    if (minAngDiff > bestMinDist) {
-      bestMinDist = minAngDiff;
+
+    // 내곽 1링은 둘레가 가장 좁아 끼임이 쉽게 생기므로 1링 여유를 보조 가중치로 반영한다.
+    const score = minClearance + Math.min(ring1Clearance, 40) * 0.35;
+    if (score > bestScore) {
+      bestScore = score;
       bestAngle = angle;
     }
   }
@@ -210,8 +263,9 @@ function computeExpandedLabelPlacements(
     const ux = vx / radial;
     const uy = vy / radial;
     const placeAbove = uy < -0.22 || n.my > svgSize - 42;
+    const aboveGap = n.hasAttention ? 14 : 5;
     const lyInit = placeAbove
-      ? n.my - n.dotR - labelHeight * 0.5 - 5
+      ? n.my - n.dotR - labelHeight * 0.5 - aboveGap
       : n.my + n.dotR + labelHeight * 0.5 + 5;
     const lxInit = n.mx + ux * Math.min(18, width * 0.22);
     const lx = Math.max(width * 0.5 + marginX, Math.min(svgSize - width * 0.5 - marginX, lxInit));
@@ -233,8 +287,8 @@ function computeExpandedLabelPlacements(
     item.ly = Math.max(item.height * 0.5 + marginY, Math.min(svgSize - item.height * 0.5 - marginY, item.ly));
   };
 
-  // 18~36+ 마을 확장 전술 지도에서 이름표·노드·링 표식 간 겹침을 0으로 수렴시키는 2D 분리 솔버
-  const passes = dense ? 48 : 36;
+  // 18~36+ 마을 확장 전술 지도에서 이름표·노드·'!' 배지·링 표식 간 겹침을 0으로 수렴시키는 2D 분리 솔버
+  const passes = dense ? 56 : 44;
   for (let pass = 0; pass < passes; pass += 1) {
     let moved = false;
 
@@ -300,8 +354,8 @@ function computeExpandedLabelPlacements(
       }
       for (let f = 0; f < fixedObstacles.length; f += 1) {
         const obs = fixedObstacles[f]!;
-        const minDx = a.width * 0.5 + obs.halfW + 3;
-        const minDy = a.height * 0.5 + obs.halfH + 3;
+        const minDx = a.width * 0.5 + obs.halfW + 4.5;
+        const minDy = a.height * 0.5 + obs.halfH + 4.5;
         const dx = a.lx - obs.cx;
         const dy = a.ly - obs.cy;
         const overlapX = minDx - Math.abs(dx);
@@ -517,22 +571,25 @@ export const WorldMinimap = memo(
       return rings;
     }, [expanded, metrics]);
 
-    const brookPathD = useMemo(() => {
-      const pts: string[] = [];
+    const brookPoints = useMemo(() => {
+      const pts: { readonly mx: number; readonly my: number }[] = [];
       const span = Math.min(BROOK_SPAN_HALF_X - 4, Math.floor(metrics.worldRadius * 0.92));
       const step = Math.max(6, Math.round(span / 16));
       for (let x = -span; x <= span; x += step) {
         const bp = brookProfile(x);
-        const { mx, my } = projectToMap(x, bp.centerZ, metrics);
-        pts.push(`${pts.length === 0 ? "M" : "L"}${mx.toFixed(1)} ${my.toFixed(1)}`);
+        pts.push(projectToMap(x, bp.centerZ, metrics));
       }
       if (span % step !== 0) {
         const bp = brookProfile(span);
-        const { mx, my } = projectToMap(span, bp.centerZ, metrics);
-        pts.push(`L${mx.toFixed(1)} ${my.toFixed(1)}`);
+        pts.push(projectToMap(span, bp.centerZ, metrics));
       }
-      return pts.join(" ");
+      return pts;
     }, [metrics]);
+
+    const brookPathD = useMemo(
+      () => brookPoints.map((pt, idx) => `${idx === 0 ? "M" : "L"}${pt.mx.toFixed(1)} ${pt.my.toFixed(1)}`).join(" "),
+      [brookPoints],
+    );
 
     const plazaPt = useMemo(() => projectToMap(0, -1.5, metrics), [metrics]);
     const roundtablePt = useMemo(
@@ -776,8 +833,8 @@ export const WorldMinimap = memo(
     };
 
     const ringLabelAngle = useMemo(
-      () => (expanded ? resolveClearRingLabelAngle(mappedVillages, metrics.center) : -Math.PI * 0.75),
-      [expanded, mappedVillages, metrics.center],
+      () => (expanded ? resolveClearRingLabelAngle(mappedVillages, ringGuides, brookPoints, metrics.center) : -Math.PI * 0.75),
+      [brookPoints, expanded, mappedVillages, metrics.center, ringGuides],
     );
 
     const ringLabelCoords = useMemo(() => {
@@ -786,16 +843,37 @@ export const WorldMinimap = memo(
       return ringGuides
         .filter((ring) => ring.index >= 1)
         .map((ring) => {
-          const x = metrics.center + (ring.r + 6) * cosA;
-          const y = metrics.center + (ring.r + 6) * sinA;
+          const labelR = resolveRingLabelRadius(ring.r);
+          const x = metrics.center + labelR * cosA;
+          const y = metrics.center + labelR * sinA;
           return { index: ring.index, x, y };
         });
     }, [metrics.center, ringGuides, ringLabelAngle]);
 
     const expandedLabels = useMemo(() => {
       if (!expanded) return new Map<string, ExpandedLabelPlacement>();
+      const badgeObstacles: LabelObstacleBox[] = [];
+      for (const m of mappedVillages) {
+        if (m.hasPendingApproval) {
+          badgeObstacles.push({
+            cx: m.mx + m.dotR + 3.4,
+            cy: m.my - m.dotR - 2.6,
+            halfW: 6.4,
+            halfH: 7.4,
+          });
+        }
+        if (m.isAttention) {
+          badgeObstacles.push({
+            cx: m.mx + (m.hasPendingApproval ? -m.dotR - 3.4 : m.dotR + 3.2),
+            cy: m.my - m.dotR - 2.6,
+            halfW: 6.4,
+            halfH: 6.8,
+          });
+        }
+      }
       const obstacles: LabelObstacleBox[] = [
-        ...ringLabelCoords.map((tag) => ({ cx: tag.x, cy: tag.y - 2, halfW: 15, halfH: 7 })),
+        ...ringLabelCoords.map((tag) => ({ cx: tag.x, cy: tag.y, halfW: 17, halfH: 9 })),
+        ...badgeObstacles,
         { cx: plazaPt.mx, cy: plazaPt.my, halfW: 10, halfH: 10 },
         { cx: roundtablePt.mx, cy: roundtablePt.my, halfW: 9, halfH: 9 },
       ];

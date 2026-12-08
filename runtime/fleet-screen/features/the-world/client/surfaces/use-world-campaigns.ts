@@ -83,11 +83,8 @@ function approvalMatchesSlot(
   approval: WorldQuestApprovalSummary,
   slot: WorldCampaignSlot,
 ): boolean {
-  if (slot.objectiveId && approval.objectiveId) {
-    return approval.objectiveId === slot.objectiveId;
-  }
-  const approvalCommodoreId = approval.proposerId ?? approval.commodoreId ?? approval.targetId ?? null;
-  return Boolean(approvalCommodoreId && approvalCommodoreId === slot.commodoreId);
+  if (!slot.objectiveId) return false;
+  return Boolean(approval.objectiveId && approval.objectiveId === slot.objectiveId);
 }
 
 export function computeCampaignProgress(

@@ -89,6 +89,7 @@ import {
   openActorPanel,
   openActorRadialMenu,
   openAdmiralCustomizer,
+  openCampaignBoard,
   openCampaignComposer,
   openDistrictContextMenu,
   openGazette,
@@ -940,6 +941,16 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     playDistrictSelect();
     setWarRoomInitialTab("memory");
     openWarRoom();
+  }, []);
+
+  const handleOpenCampaignBoardFromHud = useCallback(() => {
+    setPondViewOpen(false);
+    setControlsGuideOpen(false);
+    setApprovalDrawerOpen(false);
+    setRoutineBoardOpen(false);
+    setRoutineBoardCommodoreId(null);
+    playDistrictSelect();
+    openCampaignBoard();
   }, []);
 
   const handleOpenTrophyStatue = useCallback((village?: WorldVillageSpec | null) => {
@@ -4060,14 +4071,29 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
   const worldCampaignState = useWorldCampaigns(deps, isForeground);
 
+  const campaignTotalCount = useMemo(
+    () => worldCampaignState.campaigns.filter((c) => c.status !== "archived").length,
+    [worldCampaignState.campaigns],
+  );
+
   const campaignBottleneckCommodoreIds = useMemo(() => {
+    const activeSlotObjectiveMap = new Map<string, string>();
+    for (const campaign of worldCampaignState.campaigns) {
+      if (campaign.status !== "active") continue;
+      for (const slot of campaign.slots) {
+        if (slot.objectiveId) {
+          activeSlotObjectiveMap.set(slot.objectiveId, slot.commodoreId);
+        }
+      }
+    }
     const ids = new Set<string>();
     for (const approval of questBoardData.pendingApprovals) {
-      const cid = approval.proposerId ?? approval.commodoreId ?? approval.targetId;
+      if (!approval.objectiveId) continue;
+      const cid = activeSlotObjectiveMap.get(approval.objectiveId);
       if (cid) ids.add(cid);
     }
     return ids;
-  }, [questBoardData.pendingApprovals]);
+  }, [worldCampaignState.campaigns, questBoardData.pendingApprovals]);
 
   const campaignArcLayout = useMemo(
     () =>
@@ -4147,12 +4173,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, []);
 
   const handleOpenCampaignBoardFromWarRoom = useCallback(() => {
-    openQuestBoard({ tab: "active" });
+    openQuestBoard({ tab: "campaigns" });
   }, []);
 
   const handleCampaignDispatched = useCallback(() => {
     closeCampaignComposer();
-    openQuestBoard({ tab: "active" });
+    openQuestBoard({ tab: "campaigns" });
   }, []);
 
   const handleBundleDistrictCampaign = useCallback((sharedTheater: WorldUniqueTheaterEntry) => {
@@ -6179,6 +6205,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             onOpenMemoryArchive={handleOpenMemoryArchiveFromHud}
             memoryArchiveOpen={store.warRoomOpen && warRoomInitialTab === "memory"}
             memoryTotalCount={memoryTotalCount}
+            onOpenCampaignBoard={handleOpenCampaignBoardFromHud}
+            campaignBoardOpen={store.questBoardOpen && store.questBoardInitialTab === "campaigns"}
+            campaignTotalCount={campaignTotalCount}
             onOpenGazette={handleOpenGazette}
             onOpenMailbox={handleOpenMailbox}
             onRingParadeBell={handleRingParadeBell}
@@ -6393,6 +6422,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               initialCommodoreId={store.questBoardInitialCommodoreId}
               initialSection={store.questBoardInitialSection}
               initialCampaignId={store.questBoardInitialCampaignId}
+              campaignCount={campaignTotalCount}
               starlightArcsEnabled={store.campaignStarlightArcsEnabled}
               onToggleStarlightArcs={handleToggleCampaignStarlightArcs}
               onOpenCampaignComposer={handleOpenCampaignComposer}
@@ -6595,6 +6625,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               inspectedObjectiveId={store.inspectedObjectiveId}
               deps={deps}
               pendingApprovals={questBoardData.pendingApprovals}
+              onOpenAllApprovals={handleOpenApprovalDrawer}
               onSwitchActor={handleSwitchPanelActor}
               onStatusBanner={pushToast}
             />

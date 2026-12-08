@@ -395,7 +395,7 @@ export interface WorldQuestApprovalSummary {
   readonly replaced?: boolean | undefined;
 }
 
-export type WorldQuestBoardTab = "urgent" | "active" | "completed" | "routines";
+export type WorldQuestBoardTab = "urgent" | "active" | "campaigns" | "completed" | "routines";
 
 export type WorldTrophyHallSection = "all" | "prs" | "evidences" | "followups";
 

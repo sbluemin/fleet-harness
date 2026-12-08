@@ -87,6 +87,12 @@ const VILLAGE_GROUND_FADE_START_M = 20;
 const VILLAGE_GROUND_HIDE_DISTANCE_M = 28;
 const ACTOR_GROUND_FADE_START_M = 20;
 const ACTOR_GROUND_HIDE_DISTANCE_M = 26;
+const ACTOR_CROWD_RADIUS_M = 14;
+const ACTOR_CROWD_MIN_ACTORS = 3;
+const ACTOR_CROWD_DIST_START_M = 2.6;
+const ACTOR_CROWD_DIST_SPAN_M = 10.4;
+const ACTOR_SOLO_DIST_FADE_START_M = 8;
+const ACTOR_SOLO_DIST_FADE_SPAN_M = 12;
 const ACTOR_FLIGHT_FADE_START_M = 10;
 const ACTOR_FLIGHT_HIDE_DISTANCE_M = 14;
 const ACTOR_FLIGHT_CAM_FADE_START_M = 16;
@@ -219,6 +225,8 @@ interface DeclutterSlot {
   opacity: number;
   scale: number;
   speechOffsetY: number;
+  zIndex: number;
+  focusTier: "none" | "focus" | "dim";
 }
 
 function clearUnusedDeclutterSlots(pool: DeclutterSlot[], fromIndex: number): void {
@@ -242,6 +250,15 @@ const SPEECH_BADGES: Readonly<Record<string, { readonly icon: WorldIconName; rea
   greet: { icon: "greet", tone: "rose" },
   cheer: { icon: "cheer", tone: "amber" },
   highfive: { icon: "highfive", tone: "rose" },
+  // 현장 활동 말풍선(choreography-director.ts resolveFieldActivityCallout) 8종 매핑
+  think: { icon: "sparkle", tone: "cerulean" },
+  read: { icon: "inspect", tone: "cerulean" },
+  edit: { icon: "tool", tone: "teal" },
+  run: { icon: "fire", tone: "amber" },
+  review: { icon: "scroll", tone: "amber" },
+  fetch: { icon: "compass", tone: "cerulean" },
+  delegate: { icon: "rally", tone: "amber" },
+  work: { icon: "sparkle", tone: "teal" },
 };
 
 const LIVE_STEP_STYLE: Readonly<Record<string, { readonly icon: WorldIconName; readonly tone: WorldIconTone }>> = {
@@ -296,10 +313,14 @@ function parseSpeech(raw: string): {
   readonly badge: { readonly icon: WorldIconName; readonly tone: WorldIconTone } | null;
   readonly text: string;
 } {
-  const match = /^\[([a-z]+)\]\s*(.*)$/i.exec(raw);
+  const trimmed = raw.trimStart();
+  const match = /^\[([a-z][a-z0-9_-]+)\]\s*(.*)$/i.exec(trimmed);
   if (match) {
     const badge = SPEECH_BADGES[match[1]!.toLowerCase()] ?? null;
-    if (badge) return { badge, text: match[2]! };
+    const body = match[2]!.trimStart();
+    if (badge) return { badge, text: body };
+    // 미등록 내부 활동 [tag] 접두어는 원문 그대로 노출하지 않고 본문만 안전하게 표시한다.
+    if (body.length > 0) return { badge: null, text: body };
   }
   return { badge: null, text: raw };
 }
@@ -313,6 +334,8 @@ interface AppliedAnchorState {
   opacity: number;
   scale: number;
   speechOffsetY: number;
+  zIndex: number;
+  focusTier: "none" | "focus" | "dim";
 }
 
 export type WorldActiveInteractTarget =
@@ -709,6 +732,13 @@ export const WorldLabelsOverlay = memo(
     const speechActorIdsRef = useRef<Set<string>>(new Set());
     const longSpeechActorIdsRef = useRef<Set<string>>(new Set());
     const actorRoleMapRef = useRef<Map<string, WorldActorLabelMeta["role"]>>(new Map());
+    const hoveredActorIdRef = useRef<string | null>(null);
+    const interactFocusAllowedRef = useRef(true);
+    interactFocusAllowedRef.current =
+      !suppressInteractPrompts
+      && (activeInteractTarget === undefined || activeInteractTarget === "actor")
+      && interactionMode === "closed"
+      && !cinemaMode;
     const cinemaModeRef = useRef(cinemaMode);
     cinemaModeRef.current = cinemaMode;
 
@@ -928,6 +958,8 @@ export const WorldLabelsOverlay = memo(
       scale = 1,
       speechOffsetY = 0,
       hideSpeech = false,
+      zIndex = 0,
+      focusTier: "none" | "focus" | "dim" = "none",
     ) => {
       if (!el) return;
       const cache = appliedPosCacheRef.current;
@@ -944,6 +976,8 @@ export const WorldLabelsOverlay = memo(
             opacity: 1,
             scale: 1,
             speechOffsetY: 0,
+            zIndex: 0,
+            focusTier: "none",
           });
         } else if (prev.visible) {
           el.style.visibility = "hidden";
@@ -962,6 +996,8 @@ export const WorldLabelsOverlay = memo(
           opacity: 1,
           scale: 1,
           speechOffsetY: 0,
+          zIndex: 0,
+          focusTier: "none",
         };
         cache.set(key, prev);
       }
@@ -991,6 +1027,11 @@ export const WorldLabelsOverlay = memo(
         prev.opacity = opacity;
       }
 
+      if (prev.zIndex !== zIndex) {
+        el.style.zIndex = zIndex > 0 ? String(zIndex) : "";
+        prev.zIndex = zIndex;
+      }
+
       if (prev.speechOffsetY !== speechOffsetY) {
         const speechEl = el.querySelector<HTMLElement>(".the-world-speech");
         if (speechEl) {
@@ -1007,6 +1048,12 @@ export const WorldLabelsOverlay = memo(
       if (prev.hideSpeech !== hideSpeech || el.classList.contains("is-speech-hidden") !== hideSpeech) {
         el.classList.toggle("is-speech-hidden", hideSpeech);
         prev.hideSpeech = hideSpeech;
+      }
+
+      if (prev.focusTier !== focusTier) {
+        el.classList.toggle("is-focus-target", focusTier === "focus");
+        el.classList.toggle("is-crowded-dim", focusTier === "dim");
+        prev.focusTier = focusTier;
       }
     }, []);
 
@@ -1061,6 +1108,8 @@ export const WorldLabelsOverlay = memo(
           bodyY = y,
           headY = y,
           feetY = y,
+          zIndex = 0,
+          focusTier: "none" | "focus" | "dim" = "none",
         ) => {
           let slot = pool[slotCount];
           if (!slot) {
@@ -1088,6 +1137,8 @@ export const WorldLabelsOverlay = memo(
               opacity,
               scale,
               speechOffsetY,
+              zIndex,
+              focusTier,
             };
             pool[slotCount] = slot;
           } else {
@@ -1114,6 +1165,8 @@ export const WorldLabelsOverlay = memo(
             slot.opacity = opacity;
             slot.scale = scale;
             slot.speechOffsetY = speechOffsetY;
+            slot.zIndex = zIndex;
+            slot.focusTier = focusTier;
           }
           slotCount += 1;
         };
@@ -1134,6 +1187,30 @@ export const WorldLabelsOverlay = memo(
           readonly feetY: number;
         }> = [];
         const seenActorIds = new Set<string>();
+        const hoveredActorId = hoveredActorIdRef.current;
+        const interactFocusAllowed = interactFocusAllowedRef.current;
+        let crowdedVisibleActors = 0;
+        let framePrimaryNearId: string | null = null;
+        let bestFrameNearDist = Number.POSITIVE_INFINITY;
+        if (!isFlying && !isStandup) {
+          for (let i = 0; i < positions.actorCount; i += 1) {
+            const p = positions.actors[i]!;
+            if (!p.visible || !actorMap.has(p.actorId)) continue;
+            const dPlayer = p.playerDist ?? p.distance;
+            if (dPlayer <= ACTOR_CROWD_RADIUS_M) {
+              crowdedVisibleActors += 1;
+            }
+            if (interactFocusAllowed && nearBadgeActors.has(p.actorId) && p.distance < bestFrameNearDist) {
+              bestFrameNearDist = p.distance;
+              framePrimaryNearId = p.actorId;
+            }
+          }
+        }
+        const isPlazaCrowded = crowdedVisibleActors >= ACTOR_CROWD_MIN_ACTORS;
+        const hasFocusTarget =
+          selectedActors.size > 0
+          || hoveredActorId !== null
+          || framePrimaryNearId !== null;
         for (let i = 0; i < positions.actorCount; i += 1) {
           const p = positions.actors[i]!;
           seenActorIds.add(p.actorId);
@@ -1253,8 +1330,65 @@ export const WorldLabelsOverlay = memo(
           }
           const role = actorRoleMapRef.current.get(p.actorId);
           const isSelected = selectedActors.has(p.actorId);
-          // 우선순위: 선택(-1) > 상호작용/주의(0) > 말풍선·활성 작업 티커(1) > 사령관 네임태그(2) > 지휘관·구성원 네임태그(3) > 마을 표지·랜드마크(4..5)
-          const prio = isSelected
+          const isHovered = hoveredActorId === p.actorId;
+          const isPrimaryNear = p.actorId === framePrimaryNearId;
+          const isFocused = isSelected || isHovered || isPrimaryNear;
+          const hasNearBadge = nearBadgeActors.has(p.actorId);
+          const hasAttentionBadge = attentionBadgeActors.has(p.actorId);
+          let actorFocusTier: "none" | "focus" | "dim" = "none";
+          let actorZIndex = Math.max(4, 22 - Math.min(18, Math.round(p.distance)));
+
+          // V3: 광장 밀집·상호작용 초점 시 비초점 후경 네임태그를 은은하게 디밍하고 z-우선순위를 정리한다.
+          if (!isFlying) {
+            if (isFocused) {
+              actorOpacity = 1;
+              actorScale = 1;
+              actorFocusTier = "focus";
+              actorZIndex = isSelected || isHovered ? 52 : 46;
+            } else if (isPlazaCrowded || hasFocusTarget) {
+              const distT = Math.max(
+                0,
+                Math.min(1, (actorPlayerDist - ACTOR_CROWD_DIST_START_M) / ACTOR_CROWD_DIST_SPAN_M),
+              );
+              const keepReadableFloor = actorPlayerDist <= ACTOR_GROUND_FADE_START_M;
+              if (activeSpeech || hasTicker) {
+                const targetOpacity = 0.90 - distT * 0.08;
+                actorOpacity = keepReadableFloor
+                  ? Math.max(0.80, Math.min(actorOpacity, targetOpacity))
+                  : Math.min(actorOpacity, targetOpacity);
+                actorScale = Math.min(actorScale, 0.98 - distT * 0.03);
+                actorZIndex = 34 - Math.min(10, Math.round(p.distance * 0.5));
+              } else if (hasAttentionBadge) {
+                const targetOpacity = 0.86 - distT * 0.10;
+                actorOpacity = keepReadableFloor
+                  ? Math.max(0.76, Math.min(actorOpacity, targetOpacity))
+                  : Math.min(actorOpacity, targetOpacity);
+                actorScale = Math.min(actorScale, 0.97 - distT * 0.03);
+                actorFocusTier = "dim";
+                actorZIndex = 28 - Math.min(10, Math.round(p.distance * 0.5));
+              } else {
+                const targetOpacity = 0.80 - distT * 0.10;
+                actorOpacity = keepReadableFloor
+                  ? Math.max(0.70, Math.min(actorOpacity, targetOpacity))
+                  : Math.min(actorOpacity, targetOpacity);
+                actorScale = Math.min(actorScale, 0.97 - distT * 0.04);
+                actorFocusTier = "dim";
+              }
+            } else if (!activeSpeech && !hasTicker && !hasAttentionBadge && actorPlayerDist > ACTOR_SOLO_DIST_FADE_START_M) {
+              const soloDistT = Math.max(
+                0,
+                Math.min(1, (actorPlayerDist - ACTOR_SOLO_DIST_FADE_START_M) / ACTOR_SOLO_DIST_FADE_SPAN_M),
+              );
+              const targetOpacity = Math.max(0.74, 1 - soloDistT * 0.22);
+              actorOpacity = actorPlayerDist <= ACTOR_GROUND_FADE_START_M
+                ? Math.max(0.74, Math.min(actorOpacity, targetOpacity))
+                : Math.min(actorOpacity, targetOpacity);
+              if (actorPlayerDist > 12) actorFocusTier = "dim";
+            }
+          }
+
+          // 우선순위: 선택·호버·주 상호작용(-1) > 근접·주의(0) > 말풍선·활성 작업 티커(1) > 사령관 네임태그(2) > 지휘관·구성원 네임태그(3) > 마을 표지·랜드마크(4..5)
+          const prio = isFocused
             ? -1
             : isPriority
               ? 0
@@ -1263,8 +1397,6 @@ export const WorldLabelsOverlay = memo(
                 : role === "commodore"
                   ? 2
                   : 3;
-          const hasNearBadge = nearBadgeActors.has(p.actorId);
-          const hasAttentionBadge = attentionBadgeActors.has(p.actorId);
           const isLongSpeech = activeSpeech && longSpeechActors.has(p.actorId);
           const speechLiftPx = activeSpeech ? Math.abs(p.speechOffsetY ?? 0) : 0;
           const compactBoxWidth = hasTicker
@@ -1299,6 +1431,11 @@ export const WorldLabelsOverlay = memo(
             activeSpeech,
             compactBoxWidth,
             compactBoxHeight,
+            p.y,
+            p.y,
+            p.y,
+            actorZIndex,
+            actorFocusTier,
           );
         }
         // 프레임 투영 목록에서 제외된 DOM 앵커는 이전 좌표에 잔류하지 않도록 즉시 숨김 처리
@@ -2162,6 +2299,8 @@ export const WorldLabelsOverlay = memo(
             slot.scale,
             slot.speechOffsetY,
             slot.hideSpeech,
+            slot.zIndex,
+            slot.focusTier,
           );
         }
         clearUnusedDeclutterSlots(pool, slotCount);
@@ -2589,6 +2728,14 @@ export const WorldLabelsOverlay = memo(
                   className="the-world-urgent-beacon"
                   aria-label={t("theWorld.urgent.beaconAria", { name: lbl.name })}
                   onClick={() => (onOpenUrgentActor ?? onInteractActor)(lbl.actorId)}
+                  onPointerEnter={() => {
+                    hoveredActorIdRef.current = lbl.actorId;
+                    onHoverActor?.(lbl.actorId);
+                  }}
+                  onPointerLeave={() => {
+                    if (hoveredActorIdRef.current === lbl.actorId) hoveredActorIdRef.current = null;
+                    onHoverActor?.(null);
+                  }}
                 >
                   <span aria-hidden="true">{lbl.role === "commodore" ? "?" : "!"}</span>
                 </button>
@@ -2600,6 +2747,14 @@ export const WorldLabelsOverlay = memo(
                     className="the-world-interact-prompt"
                     aria-label={t("theWorld.labels.interactShortcutAria", { name: lbl.name })}
                     onClick={() => onInteractActor(lbl.actorId)}
+                    onPointerEnter={() => {
+                      hoveredActorIdRef.current = lbl.actorId;
+                      onHoverActor?.(lbl.actorId);
+                    }}
+                    onPointerLeave={() => {
+                      if (hoveredActorIdRef.current === lbl.actorId) hoveredActorIdRef.current = null;
+                      onHoverActor?.(null);
+                    }}
                   >
                     <span className="the-world-keycap">E</span>
                     <span>{t("theWorld.labels.interact")}</span>
@@ -2611,8 +2766,14 @@ export const WorldLabelsOverlay = memo(
                 className={`the-world-nametag${lbl.isSelected ? " is-selected" : ""}`}
                 aria-label={actorInteractAria}
                 onClick={() => onInteractActor(lbl.actorId)}
-                onPointerEnter={() => onHoverActor?.(lbl.actorId)}
-                onPointerLeave={() => onHoverActor?.(null)}
+                onPointerEnter={() => {
+                  hoveredActorIdRef.current = lbl.actorId;
+                  onHoverActor?.(lbl.actorId);
+                }}
+                onPointerLeave={() => {
+                  if (hoveredActorIdRef.current === lbl.actorId) hoveredActorIdRef.current = null;
+                  onHoverActor?.(null);
+                }}
               >
                 <span className="the-world-tone-dot" data-tone={lbl.tone} />
                 <WorldIcon

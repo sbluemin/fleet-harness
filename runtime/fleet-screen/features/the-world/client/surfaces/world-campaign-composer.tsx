@@ -282,6 +282,13 @@ export const WorldCampaignComposerModal = memo(function WorldCampaignComposerMod
           target.blur();
           return;
         }
+        if (step === "confirm") {
+          if (!busy) {
+            playDistrictHover();
+            setStep("edit");
+          }
+          return;
+        }
       }
       onClose();
     },
@@ -789,33 +796,48 @@ export const WorldCampaignComposerModal = memo(function WorldCampaignComposerMod
                       </div>
 
                       <div className="the-world-campaign-slot-inputs">
-                        <input
-                          type="text"
-                          className="the-world-campaign-input"
-                          placeholder={t("theWorld.campaign.colRole")}
-                          aria-label={t("theWorld.campaign.colRole")}
-                          value={row.role}
-                          maxLength={80}
-                          onChange={(e) => updateRow(row.key, { role: e.target.value })}
-                        />
-                        <input
-                          type="text"
-                          className="the-world-campaign-input"
-                          placeholder={t("theWorld.campaign.colObjectiveTitle")}
-                          aria-label={t("theWorld.campaign.colObjectiveTitle")}
-                          value={row.objectiveTitle}
-                          maxLength={120}
-                          onChange={(e) => updateRow(row.key, { objectiveTitle: e.target.value })}
-                        />
-                        <input
-                          type="text"
-                          className="the-world-campaign-input is-brief"
-                          placeholder={t("theWorld.campaign.colBrief")}
-                          aria-label={t("theWorld.campaign.colBrief")}
-                          value={row.briefSummary}
-                          maxLength={2000}
-                          onChange={(e) => updateRow(row.key, { briefSummary: e.target.value })}
-                        />
+                        <label className="the-world-campaign-slot-field">
+                          <span className="the-world-campaign-slot-field-label">
+                            {t("theWorld.campaign.colRole")}
+                          </span>
+                          <input
+                            type="text"
+                            className="the-world-campaign-input"
+                            placeholder={t("theWorld.campaign.colRole")}
+                            aria-label={t("theWorld.campaign.colRole")}
+                            value={row.role}
+                            maxLength={80}
+                            onChange={(e) => updateRow(row.key, { role: e.target.value })}
+                          />
+                        </label>
+                        <label className="the-world-campaign-slot-field">
+                          <span className="the-world-campaign-slot-field-label">
+                            {t("theWorld.campaign.colObjectiveTitle")}
+                          </span>
+                          <input
+                            type="text"
+                            className="the-world-campaign-input"
+                            placeholder={t("theWorld.campaign.colObjectiveTitle")}
+                            aria-label={t("theWorld.campaign.colObjectiveTitle")}
+                            value={row.objectiveTitle}
+                            maxLength={120}
+                            onChange={(e) => updateRow(row.key, { objectiveTitle: e.target.value })}
+                          />
+                        </label>
+                        <label className="the-world-campaign-slot-field is-brief">
+                          <span className="the-world-campaign-slot-field-label">
+                            {t("theWorld.campaign.colBrief")}
+                          </span>
+                          <input
+                            type="text"
+                            className="the-world-campaign-input is-brief"
+                            placeholder={t("theWorld.campaign.colBrief")}
+                            aria-label={t("theWorld.campaign.colBrief")}
+                            value={row.briefSummary}
+                            maxLength={2000}
+                            onChange={(e) => updateRow(row.key, { briefSummary: e.target.value })}
+                          />
+                        </label>
                       </div>
                     </div>
                   );

@@ -3432,7 +3432,57 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   }
 
   const fireflyGeo = new SphereGeometry(0.065, 5, 4);
-  const fireflyMat = new MeshBasicMaterial({ color: 0xeef97a, transparent: true, opacity: 0 });
+  const fireflyMat = new ShaderMaterial({
+    glslVersion: GLSL3,
+    transparent: true,
+    depthWrite: false,
+    uniforms: {
+      uOpacity: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+out vec3 vNormalView;
+out vec3 vViewDir;
+out float vNearFade;
+
+void main() {
+  #ifdef USE_INSTANCING
+    mat4 mv = modelViewMatrix * instanceMatrix;
+    vec3 centerView = (mv * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+    float camDist = length(centerView);
+    float nearFade = smoothstep(1.4, 3.2, camDist);
+    float nearScale = nearFade * mix(0.58, 1.0, smoothstep(2.2, 5.5, camDist));
+    vec4 mvPos = mv * vec4(position * nearScale, 1.0);
+    vNormalView = normalize(mat3(mv) * normal);
+  #else
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    float camDist = length(mvPos.xyz);
+    float nearFade = smoothstep(1.4, 3.2, camDist);
+    vNormalView = normalize(normalMatrix * normal);
+  #endif
+  vNearFade = nearFade;
+  vViewDir = normalize(-mvPos.xyz);
+  gl_Position = projectionMatrix * mvPos;
+}
+`,
+    fragmentShader: /* glsl */ `
+uniform float uOpacity;
+in vec3 vNormalView;
+in vec3 vViewDir;
+in float vNearFade;
+out vec4 fragColor;
+
+void main() {
+  if (vNearFade <= 0.004 || uOpacity <= 0.004) discard;
+  float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
+  float coreSoft = pow(clamp(ndv, 0.0, 1.0), 0.95);
+  vec3 col = mix(vec3(0.93, 0.98, 0.48), vec3(1.0, 0.99, 0.80), coreSoft * 0.35);
+  float alpha = clamp(uOpacity * vNearFade * (0.28 + coreSoft * 0.72), 0.0, 0.92);
+  if (alpha < 0.006) discard;
+  fragColor = vec4(col, alpha);
+${GLSL3_TONEMAP_AND_COLORSPACE}
+}
+`,
+  });
   const fireflyInstanced = new InstancedMesh(fireflyGeo, fireflyMat, MAX_FIREFLIES);
   fireflyInstanced.instanceMatrix.setUsage(DynamicDrawUsage);
   fireflyInstanced.frustumCulled = false;
@@ -5982,6 +6032,15 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     paradeBellMountGroup.position.set(pbx, pby + 1.90, pbz);
     paradeBellMountGroup.rotation.y = pbYaw;
     addContactShadow(b, pbx, pbz, 0.96, 0.76, pbYaw);
+    // 야간 소집종 하부 걸이 등불의 은은한 호박빛 바닥 라이트 풀 (동적 PointLight 미추가, nightFactor 연동)
+    windowGroundAnchors.push({
+      x: pbx,
+      y: pby,
+      z: pbz + 0.14,
+      yaw: pbYaw,
+      width: 3.55,
+      depth: 3.25,
+    });
     addGrassClearZone(pbx, pbz, 1.32);
     addCameraOccluder(pbx, pbz, 0.68, 2.8);
     colliders.push({ x: pbx, z: pbz, r: 0.68 });
@@ -6140,6 +6199,24 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       colorHex: TONE_CRYSTAL_HEX.cerulean,
     });
     addContactShadow(b, rtx, rtz, 2.42, 2.42);
+    // 야간 원탁 파고라 내부 기단·외곽 설원의 은은한 호박빛 라이트 풀 (동적 PointLight 미추가, nightFactor 연동)
+    // 내부 풀은 상단 석조 기단(y=0.25, 반경 2.04m) 안쪽에, 외곽 풀은 지면(y=0)에 배치해 기단 밖 설원만 부드럽게 물들인다.
+    windowGroundAnchors.push({
+      x: rtx,
+      y: rty + 0.205,
+      z: rtz,
+      yaw: 0.35,
+      width: 3.85,
+      depth: 3.85,
+    });
+    windowGroundAnchors.push({
+      x: rtx,
+      y: rty,
+      z: rtz,
+      yaw: 0.35,
+      width: 7.45,
+      depth: 7.45,
+    });
     addGrassClearZone(rtx, rtz, 2.7);
     addCameraOccluder(rtx, rtz, 2.0, 4.0, 2.4, "building");
     colliders.push({ x: rtx, z: rtz, r: 1.98 });
@@ -7374,11 +7451,11 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
     const padHalf = (d.tier >= 5 ? 2.38 : d.tier >= 4 ? 2.24 : d.tier >= 3 ? 2.08 : 1.92) * fitScale;
     addContactShadow(b, d.x, d.z, d.radius * 0.92, d.radius * 0.92);
-    // Tier 2~5 마을 주택 정면 창빛의 바닥 온기 번짐 (동적 PointLight 추가 없이 nightFactor 연동)
-    if (d.tier >= 2 && d.tier <= 5) {
-      const spillLocalZ = d.tier >= 5 ? 3.15 : d.tier === 4 ? 2.95 : d.tier === 3 ? 2.68 : 2.38;
-      const spillW = (d.tier >= 5 ? 5.15 : d.tier === 4 ? 4.75 : d.tier === 3 ? 4.10 : 3.45) * fitScale;
-      const spillD = (d.tier >= 5 ? 3.45 : d.tier === 4 ? 3.25 : d.tier === 3 ? 2.85 : 2.55) * fitScale;
+    // Tier 1~5 마을 주택·소규모 캠프 정면 창빛·등불의 바닥 온기 번짐 (동적 PointLight 추가 없이 nightFactor 연동)
+    if (d.tier >= 1 && d.tier <= 5) {
+      const spillLocalZ = d.tier >= 5 ? 3.15 : d.tier === 4 ? 2.95 : d.tier === 3 ? 2.68 : d.tier === 2 ? 2.32 : 1.62;
+      const spillW = (d.tier >= 5 ? 5.15 : d.tier === 4 ? 4.75 : d.tier === 3 ? 4.10 : d.tier === 2 ? 3.95 : 3.15) * fitScale;
+      const spillD = (d.tier >= 5 ? 3.45 : d.tier === 4 ? 3.25 : d.tier === 3 ? 2.85 : d.tier === 2 ? 2.95 : 2.55) * fitScale;
       const winSpillPos = toWorld(0, 0, spillLocalZ);
       const winSpillY = Math.max(gy, getTerrainBaseHeight(winSpillPos.x, winSpillPos.z));
       windowGroundAnchors.push({
@@ -7881,6 +7958,20 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         addHangingStreetlamp(b, rightLampX, rightLampZ, gateFaceYaw - Math.PI * 0.22, isAutumnBiome || isSnowTheme);
         colliders.push({ x: rightLampX, z: rightLampZ, r: 0.32 });
       }
+    }
+    // 외곽 2·3링 소규모 마을(Tier 0~2) 정문 아치 하부 은은한 호박빛 라이트 풀 (동적 PointLight 미추가, nightFactor 연동)
+    if (v.overallTier <= 2 && gpy >= 0.05) {
+      const gatePoolX = gx + gateCos * 0.35;
+      const gatePoolZ = gz + gateSin * 0.35;
+      const gatePoolY = Math.max(gpy, getTerrainBaseHeight(gatePoolX, gatePoolZ));
+      windowGroundAnchors.push({
+        x: gatePoolX,
+        y: gatePoolY,
+        z: gatePoolZ,
+        yaw: gateFaceYaw,
+        width: 4.35,
+        depth: 3.45,
+      });
     }
 
     // 3a. 마을 내부 자연 판석·자갈 디딤돌 패스 (석재 미포장 저티어 마을만 유지; 석재 포장 광장 내부 중복 디딤돌 생략)
@@ -13276,7 +13367,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
       // 야간 반딧불이 부유 (카메라 주변 115m 내만 활성 갱신해 176m 전역에서 draw/matrix 비용 절감)
       const ffVisibility = Math.max(0, (nightFactor - 0.22) / 0.78);
-      fireflyMat.opacity = ffVisibility * 0.92;
+      fireflyMat.uniforms["uOpacity"]!.value = ffVisibility * 0.92;
       fireflyInstanced.visible = ffVisibility > 0.02;
       if (fireflyInstanced.visible) {
         animQuat.identity();

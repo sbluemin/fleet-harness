@@ -4,19 +4,21 @@ import {
   CylinderGeometry,
   DynamicDrawUsage,
   Euler,
+  GLSL3,
   Group,
   InstancedMesh,
   Matrix4,
   Mesh,
-  MeshBasicMaterial,
   MeshStandardMaterial,
   Quaternion,
   Scene,
+  ShaderMaterial,
   SphereGeometry,
   Vector3,
 } from "three";
 
 import { PLUSH_VIVID_TONES } from "../../../workspace/shared/mongle-3d-glsl.js";
+import { GLSL3_TONEMAP_AND_COLORSPACE } from "./meadow-shaders.js";
 import {
   WORLD_GUILD_HALL_POS,
   WORLD_NOTICE_BOARD_POS,
@@ -624,7 +626,60 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
   const partGeo = new SphereGeometry(0.11, 8, 6);
   const projMatCache = new Map<number, MeshStandardMaterial>();
 
-  const particleMat = new MeshBasicMaterial({ color: 0xffffff });
+  const particleMat = new ShaderMaterial({
+    glslVersion: GLSL3,
+    transparent: true,
+    depthWrite: false,
+    vertexShader: /* glsl */ `
+out vec3 vNormalView;
+out vec3 vViewDir;
+out vec3 vInstColor;
+out float vNearFade;
+
+void main() {
+  #ifdef USE_INSTANCING
+    mat4 mv = modelViewMatrix * instanceMatrix;
+    vec3 centerView = (mv * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+    float camDist = length(centerView);
+    float nearFade = smoothstep(2.2, 5.2, camDist);
+    float nearScale = nearFade * mix(0.42, 0.78, smoothstep(2.2, 10.0, camDist));
+    vec4 mvPos = mv * vec4(position * nearScale, 1.0);
+    vNormalView = normalize(mat3(mv) * normal);
+  #else
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    float camDist = length(mvPos.xyz);
+    float nearFade = smoothstep(2.2, 5.2, camDist);
+    vNormalView = normalize(normalMatrix * normal);
+  #endif
+  vNearFade = nearFade;
+  #ifdef USE_INSTANCING_COLOR
+    vInstColor = instanceColor;
+  #else
+    vInstColor = vec3(1.0);
+  #endif
+  vViewDir = normalize(-mvPos.xyz);
+  gl_Position = projectionMatrix * mvPos;
+}
+`,
+    fragmentShader: /* glsl */ `
+in vec3 vNormalView;
+in vec3 vViewDir;
+in vec3 vInstColor;
+in float vNearFade;
+out vec4 fragColor;
+
+void main() {
+  if (vNearFade <= 0.004) discard;
+  float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
+  float coreSoft = pow(clamp(ndv, 0.0, 1.0), 1.25);
+  vec3 col = mix(vInstColor * 0.92, min(vInstColor * 1.08 + vec3(0.08), vec3(1.0)), coreSoft * 0.35);
+  float alpha = clamp(vNearFade * (0.20 + coreSoft * 0.80) * 0.82, 0.0, 0.82);
+  if (alpha < 0.006) discard;
+  fragColor = vec4(col, alpha);
+${GLSL3_TONEMAP_AND_COLORSPACE}
+}
+`,
+  });
   const particleInstanced = new InstancedMesh(partGeo, particleMat, MAX_PARTICLES);
   particleInstanced.instanceMatrix.setUsage(DynamicDrawUsage);
   particleInstanced.frustumCulled = false;

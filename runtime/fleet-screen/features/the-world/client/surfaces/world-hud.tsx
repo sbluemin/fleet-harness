@@ -45,6 +45,7 @@ import {
   hasOpenWorldModal,
   openActorPanel,
   openAdmiralCustomizer,
+  openCampaignBoard,
   openMailbox,
   openQuestBoard,
   openTrophyHall,
@@ -174,7 +175,7 @@ export interface WorldWarpOptions {
 }
 
 interface PlazaLandmarkSpec {
-  readonly id: "standup" | "mailbox" | "trophyHall" | "memoryArchive" | "campfire" | "pond" | "fishing" | "roundtable";
+  readonly id: "standup" | "mailbox" | "trophyHall" | "memoryArchive" | "campaigns" | "campfire" | "pond" | "fishing" | "roundtable";
   readonly labelKey: TheWorldMessageKey;
   readonly subKey: TheWorldMessageKey;
   readonly icon: WorldIconName;
@@ -237,6 +238,18 @@ const PLAZA_LANDMARKS: readonly PlazaLandmarkSpec[] = [
     lookAtX: 0,
     lookAtZ: 0,
     keywords: "기억 서고 메모리 지식 교훈 구역 기억 비교 memory archive knowledge lessons recall",
+  },
+  {
+    id: "campaigns",
+    labelKey: "theWorld.fastTravel.landmarkCampaigns",
+    subKey: "theWorld.fastTravel.landmarkCampaignsSub",
+    icon: "crew",
+    tone: "indigo",
+    warpX: 0,
+    warpZ: -1.5,
+    lookAtX: 0,
+    lookAtZ: 0,
+    keywords: "합동 캠페인 초안 플레이북 태스크포스 joint campaign playbook draft",
   },
   {
     id: "campfire",
@@ -359,6 +372,9 @@ export interface WorldHudProps {
   readonly onOpenMemoryArchive?: (() => void) | undefined;
   readonly memoryArchiveOpen?: boolean | undefined;
   readonly memoryTotalCount?: number | undefined;
+  readonly onOpenCampaignBoard?: (() => void) | undefined;
+  readonly campaignBoardOpen?: boolean | undefined;
+  readonly campaignTotalCount?: number | undefined;
   readonly onOpenAdmiralCustomizer?: (() => void) | undefined;
   readonly weatherMode?: WorldWeatherMode | undefined;
   readonly onSelectWeather?: ((mode: WorldWeatherMode) => void) | undefined;
@@ -435,6 +451,9 @@ export const WorldHud = memo(function WorldHud({
   onOpenMemoryArchive,
   memoryArchiveOpen = false,
   memoryTotalCount,
+  onOpenCampaignBoard,
+  campaignBoardOpen = false,
+  campaignTotalCount,
   onOpenAdmiralCustomizer,
   weatherMode: weatherModeProp,
   onSelectWeather,
@@ -1164,6 +1183,15 @@ export const WorldHud = memo(function WorldHud({
       } else {
         playDistrictSelect();
         openWarRoom();
+      }
+      return;
+    }
+    if (landmark.id === "campaigns") {
+      if (onOpenCampaignBoard) {
+        onOpenCampaignBoard();
+      } else {
+        playDistrictSelect();
+        openCampaignBoard();
       }
       return;
     }
@@ -1983,6 +2011,7 @@ export const WorldHud = memo(function WorldHud({
                         const lmSelected = lmIdx !== undefined && fastTravelActiveIdx === lmIdx;
                         const showStandupBadge = landmark.id === "standup" && effectiveStandupBadgeCount > 0;
                         const showMemoryBadge = landmark.id === "memoryArchive" && (memoryTotalCount ?? 0) > 0;
+                        const showCampaignBadge = landmark.id === "campaigns" && (campaignTotalCount ?? 0) > 0;
                         return (
                           <button
                             key={landmark.id}
@@ -2008,6 +2037,13 @@ export const WorldHud = memo(function WorldHud({
                                 data-testid="world-fast-travel-memory-count"
                               >
                                 {memoryTotalCount}
+                              </span>
+                            ) : showCampaignBadge ? (
+                              <span
+                                className="the-world-fast-travel-landmark-count"
+                                data-testid="world-fast-travel-campaign-count"
+                              >
+                                {campaignTotalCount}
                               </span>
                             ) : null}
                           </button>
@@ -2780,6 +2816,29 @@ export const WorldHud = memo(function WorldHud({
                       {(memoryTotalCount ?? 0) > 0 ? (
                         <span className="the-world-tools-meta" data-testid="world-tools-memory-count">
                           {memoryTotalCount}
+                        </span>
+                      ) : null}
+                    </button>
+                  ) : null}
+
+                  {onOpenCampaignBoard ? (
+                    <button
+                      type="button"
+                      className={`the-world-tools-item${campaignBoardOpen ? " is-active" : ""}`}
+                      data-tools-action="campaign-board"
+                      data-testid="world-tools-campaign-board"
+                      aria-label={t("theWorld.hud.campaignBoardAria")}
+                      onClick={() => {
+                        if (!campaignBoardOpen && !guardDrawerDraftBeforeSwitch()) return;
+                        closeAllPopovers();
+                        onOpenCampaignBoard();
+                      }}
+                    >
+                      <WorldIcon name="crew" size={14} tone="indigo" />
+                      <span className="the-world-tools-item-label">{t("theWorld.hud.campaignBoardLabel")}</span>
+                      {(campaignTotalCount ?? 0) > 0 ? (
+                        <span className="the-world-tools-meta" data-testid="world-tools-campaign-count">
+                          {campaignTotalCount}
                         </span>
                       ) : null}
                     </button>

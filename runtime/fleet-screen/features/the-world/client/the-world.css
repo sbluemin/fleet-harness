@@ -404,6 +404,17 @@ html[data-window-drag="true"] .the-world-root :is(
   -webkit-backdrop-filter: blur(20px) saturate(140%);
 }
 
+/* 드로어 모델·좌표 선택 포털은 뒤 대화 글씨가 비치지 않도록 불투명 표면 사용 (밤) */
+:root[data-the-world-open="true"] :is(
+  .commodore-settings-popover,
+  .fc-model-picker__popup,
+  .fc-select__popup,
+  .fc-coord-menu,
+  .fc-coord-submenu
+) {
+  --popover-face: oklch(17% 0.022 258);
+}
+
 .the-world-bar .approval-entry {
   height: 28px;
   min-width: 28px;
@@ -17274,6 +17285,17 @@ html[data-window-drag="true"] .the-world-root :is(
   --popover-face: oklch(98.5% 0.008 98 / 94%);
 }
 
+/* 드로어 모델·좌표 선택 포털은 뒤 대화 글씨가 비치지 않도록 불투명 표면 사용 (낮) */
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] :is(
+  .commodore-settings-popover,
+  .fc-model-picker__popup,
+  .fc-select__popup,
+  .fc-coord-menu,
+  .fc-coord-submenu
+) {
+  --popover-face: oklch(98.8% 0.006 98);
+}
+
 :root[data-the-world-open="true"][data-the-world-sky-phase="sunset"] :is(
   .approval-surface,
   .approval-toasts,
@@ -17369,6 +17391,17 @@ html[data-window-drag="true"] .the-world-root :is(
   .avatar-editor-popover
 ) {
   --popover-face: color-mix(in oklch, var(--mongle-amber) 12%, oklch(21% 0.024 32 / 90%));
+}
+
+/* 드로어 모델·좌표 선택 포털은 뒤 대화 글씨가 비치지 않도록 불투명 표면 사용 (노을) */
+:root[data-the-world-open="true"][data-the-world-sky-phase="sunset"] :is(
+  .commodore-settings-popover,
+  .fc-model-picker__popup,
+  .fc-select__popup,
+  .fc-coord-menu,
+  .fc-coord-submenu
+) {
+  --popover-face: color-mix(in oklch, var(--mongle-amber) 11%, oklch(21% 0.024 32));
 }
 
 /* 공용 크레스트 · 키캡 · 보조 버튼 */
@@ -20580,6 +20613,52 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-hud-ink-strong);
 }
 
+.the-world-root .the-world-panel .the-world-btn.is-active {
+  background: color-mix(in oklch, var(--mongle-amber) 22%, var(--world-hud-glass-active));
+  border-color: color-mix(in oklch, var(--mongle-amber) 64%, var(--world-read-border));
+  color: var(--world-hud-ink-strong);
+  font-weight: var(--weight-bold);
+  box-shadow:
+    inset 0 1px 0 var(--world-read-highlight),
+    0 0 0 1px color-mix(in oklch, var(--mongle-amber) 20%, transparent);
+}
+
+.the-world-root .the-world-panel .the-world-btn.is-active:hover:not(:disabled) {
+  background: color-mix(in oklch, var(--mongle-amber) 26%, var(--world-hud-glass-active));
+  border-color: color-mix(in oklch, var(--mongle-amber) 74%, var(--world-read-border));
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-panel .the-world-btn.is-active {
+  background: color-mix(in oklch, var(--mongle-amber) 28%, var(--world-hud-glass-active));
+  border-color: color-mix(in oklch, var(--mongle-amber) 72%, var(--world-read-border));
+  color: var(--world-hud-attention-ink);
+  box-shadow:
+    inset 0 1px 0 var(--world-read-highlight),
+    0 1px 3px color-mix(in oklch, var(--mongle-amber) 20%, transparent);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-panel .the-world-btn.is-active:hover:not(:disabled) {
+  background: color-mix(in oklch, var(--mongle-amber) 34%, var(--world-hud-glass-active));
+  border-color: color-mix(in oklch, var(--mongle-amber) 82%, var(--world-read-border));
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-panel .the-world-btn.is-active {
+  background: color-mix(in oklch, var(--mongle-amber) 30%, var(--world-hud-glass-active));
+  border-color: color-mix(in oklch, var(--mongle-amber) 72%, var(--world-read-border));
+  color: var(--world-hud-ink-strong);
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklch, var(--mongle-amber) 26%, var(--world-read-highlight)),
+    0 0 0 1px color-mix(in oklch, var(--mongle-amber) 20%, transparent);
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-panel .the-world-btn.is-active:hover:not(:disabled) {
+  background: color-mix(in oklch, var(--mongle-amber) 36%, var(--world-hud-glass-active));
+  border-color: color-mix(in oklch, var(--mongle-amber) 82%, var(--world-read-border));
+  color: var(--world-hud-ink-strong);
+}
+
 .the-world-root .the-world-panel .the-world-btn.is-icon-only {
   background: transparent;
   border-color: transparent;
@@ -21182,6 +21261,21 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-root .the-world-roundtable-preview {
   color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-roundtable-actions .the-world-primary-action {
+  background: color-mix(in oklch, var(--mongle-amber) 22%, var(--world-read-card));
+  border: 1px solid color-mix(in oklch, var(--mongle-amber) 52%, var(--world-read-border));
+  box-shadow: inset 0 1px 0 var(--world-read-highlight);
+  color: var(--world-hud-ink-strong);
+  transition:
+    background var(--duration-fast) var(--ease-soft),
+    border-color var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-root .the-world-roundtable-actions .the-world-primary-action:hover:not(:disabled) {
+  background: color-mix(in oklch, var(--mongle-amber) 32%, var(--world-read-card-hover));
+  border-color: color-mix(in oklch, var(--mongle-amber) 72%, var(--world-read-border));
 }
 
 .the-world-root[data-sky-phase="day"] .the-world-roundtable-actions .the-world-primary-action {
@@ -24220,6 +24314,34 @@ html[data-window-drag="true"] .the-world-root :is(
   gap: 6px;
 }
 
+.the-world-root .the-world-campaign-approval-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in oklch, var(--mongle-amber) 46%, var(--world-read-border));
+  background: color-mix(in oklch, var(--mongle-amber) 14%, var(--world-read-card));
+  font-size: var(--t-2xs);
+  line-height: 1.3;
+  min-width: 0;
+}
+
+.the-world-root .the-world-campaign-approval-kind {
+  font-weight: var(--weight-bold);
+  color: var(--world-ink-amber);
+  white-space: nowrap;
+}
+
+.the-world-root .the-world-campaign-approval-subject {
+  color: var(--world-hud-ink-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 240px;
+}
+
 .the-world-root .the-world-campaign-card-foot {
   padding-top: 6px;
   border-top: 1px solid color-mix(in oklch, var(--world-read-border) 60%, transparent);
@@ -24428,6 +24550,10 @@ html[data-window-drag="true"] .the-world-root :is(
   gap: 6px;
 }
 
+.the-world-root .the-world-campaign-mode-toggle .the-world-btn:not(.is-active) {
+  color: var(--world-hud-ink-muted);
+}
+
 .the-world-root .the-world-campaign-slots-head {
   display: flex;
   align-items: center;
@@ -24491,7 +24617,22 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root .the-world-campaign-slot-inputs {
   display: grid;
   grid-template-columns: minmax(120px, 0.85fr) minmax(160px, 1.1fr) minmax(180px, 1.4fr);
-  gap: 6px;
+  gap: 8px;
+}
+
+.the-world-root .the-world-campaign-slot-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.the-world-root .the-world-campaign-slot-field-label {
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  color: var(--world-hud-ink-muted);
+  padding-left: 1px;
+  line-height: 1.2;
 }
 
 .the-world-root .the-world-campaign-safety-callout {
@@ -26701,4 +26842,47 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root .the-world-gazette-row-sub .the-world-gazette-row-meta {
   min-width: 0;
   flex: 1 1 80px;
+}
+
+/* V3: 광장 밀집 시 3D 캐릭터 네임태그 초점·거리 은은한 디밍 및 z-우선순위 */
+.the-world-root .the-world-actor-anchor {
+  transition: opacity 160ms var(--ease-soft);
+}
+
+.the-world-root .the-world-actor-anchor.is-focus-target .the-world-nametag {
+  border-color: color-mix(in oklch, var(--mongle-amber) 48%, var(--world-hud-border));
+  box-shadow:
+    var(--world-hud-shadow),
+    0 4px 14px -2px oklch(10% 0.018 250 / 28%),
+    inset 0 1px 0 var(--world-hud-border-highlight);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-actor-anchor.is-focus-target .the-world-nametag {
+  background: oklch(99.4% 0.006 94 / 96%);
+  border-color: color-mix(in oklch, var(--mongle-amber) 54%, oklch(32% 0.022 230 / 24%));
+  box-shadow:
+    inset 0 1px 0 oklch(100% 0 0 / 94%),
+    0 5px 16px -2px oklch(20% 0.024 220 / 26%),
+    0 1px 4px oklch(18% 0.020 220 / 18%);
+}
+
+.the-world-root .the-world-actor-anchor.is-crowded-dim .the-world-nametag {
+  box-shadow:
+    0 3px 10px -2px oklch(10% 0.016 250 / 24%),
+    inset 0 1px 0 var(--world-hud-border-highlight);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-actor-anchor.is-crowded-dim .the-world-nametag {
+  background: oklch(99% 0.006 94 / 92%);
+  border-color: oklch(28% 0.022 230 / 24%);
+  box-shadow:
+    inset 0 1px 0 oklch(100% 0 0 / 88%),
+    0 3px 10px -2px oklch(18% 0.022 220 / 20%),
+    0 1px 2px oklch(16% 0.018 220 / 14%);
+}
+
+.the-world-root .the-world-actor-anchor.is-crowded-dim:hover,
+.the-world-root .the-world-actor-anchor.is-crowded-dim:focus-within {
+  opacity: 1 !important;
+  z-index: 60 !important;
 }
