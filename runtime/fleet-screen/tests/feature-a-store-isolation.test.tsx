@@ -58,6 +58,7 @@ import {
   installObjectiveViewState,
 } from "../features/execution/client/objective-view-state.js";
 import {
+  forgetObjectiveFollowups,
   isFollowupOpen,
   readSelection,
   readSelectionRevs,
@@ -1332,5 +1333,25 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     await agentExecution.discardLaunchAttachment!("att-270");
     expect(owned!.has("att-270")).toBe(false);
     expect(owned!.size).toBe(255);
+  });
+
+  it("clears per-objective followups state on forgetObjectiveFollowups without affecting other objectives", () => {
+    const store = createMockServer("srv-m9");
+    unbindServer = bindActiveServerForTest(store);
+    toggleFollowupSelection("obj-gone", "cand-1", 1, store);
+    setFollowupOpen("obj-gone", true, store);
+    requestFollowupFocus("obj-gone", store);
+
+    toggleFollowupSelection("obj-keep", "cand-2", 2, store);
+    setFollowupOpen("obj-keep", true, store);
+
+    forgetObjectiveFollowups("obj-gone", store);
+    expect(readSelection("obj-gone", store).size).toBe(0);
+    expect(readSelectionRevs("obj-gone", store).size).toBe(0);
+    expect(isFollowupOpen("obj-gone", store)).toBe(false);
+    expect(takeFollowupFocus("obj-gone", store)).toBe(false);
+
+    expect(readSelection("obj-keep", store).has("cand-2")).toBe(true);
+    expect(isFollowupOpen("obj-keep", store)).toBe(true);
   });
 });

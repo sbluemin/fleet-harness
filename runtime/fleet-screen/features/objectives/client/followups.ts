@@ -407,6 +407,18 @@ export function takeFollowupFocus(objectiveId: string, targetStore?: ServerStore
   return getBucket(targetStore).focusRequests.delete(objectiveId);
 }
 
+/** 목표가 삭제·보관·영구 삭제될 때 해당 목표의 후속 후보 선택·열림·초점 메모리를 정리한다. */
+export function forgetObjectiveFollowups(objectiveId: string, targetStore?: ServerStore | null): void {
+  const bucket = getBucket(targetStore);
+  const hadSelection = bucket.selections.delete(objectiveId);
+  const hadSnap = bucket.selectionSnapshots.delete(objectiveId);
+  const hadRevSnap = bucket.selectionRevSnapshots.delete(objectiveId);
+  const hadComp = bucket.compOpens.delete(objectiveId);
+  bucket.focusRequests.delete(objectiveId);
+  if (hadSelection || hadSnap || hadRevSnap) notifySelections();
+  if (hadComp) notifyComp();
+}
+
 followupsBucket.subscribeActive(() => {
   notifySelections();
   notifyComp();

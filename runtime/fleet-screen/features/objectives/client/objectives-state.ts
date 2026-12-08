@@ -14,6 +14,7 @@ import {
 
 import { OBJECTIVE_PURGED_EVENT } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import { accessObjective, describeObjective } from "../../execution/client/objective-records.js";
+import { forgetObjectiveFollowups } from "./followups.js";
 import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import type { ConsoleObjectiveSummary, ObjectiveRuntimeHydration } from "../../execution/shared/client-contract.js";
@@ -124,6 +125,21 @@ interface ObjectivesStateBucket {
 const EMPTY: OwnerState = { objectives: [], loaded: false, launchAvailable: false };
 const EMPTY_ID_SET: ReadonlySet<string> = new Set();
 const VIEW_DEFAULT: ObjectiveViewState = {};
+const MAX_OBJECTIVE_LOCATION_CACHE = 1_024;
+
+function rememberObjectiveLocation(
+  bucket: ObjectivesStateBucket,
+  objectiveId: string,
+  location: "active" | "archived" | "deleted",
+): void {
+  bucket.objectiveRecordLocations.delete(objectiveId);
+  bucket.objectiveRecordLocations.set(objectiveId, location);
+  while (bucket.objectiveRecordLocations.size > MAX_OBJECTIVE_LOCATION_CACHE) {
+    const oldest = bucket.objectiveRecordLocations.keys().next().value;
+    if (oldest === undefined) break;
+    bucket.objectiveRecordLocations.delete(oldest);
+  }
+}
 
 function createBucket(): ObjectivesStateBucket {
   return {
@@ -352,13 +368,15 @@ function describeMissingObjectiveRecords(targetStore?: ServerStore | null): void
   const store = resolveStore(targetStore);
   const bucket = getBucket(store);
   const active = new Set(bucket.objectiveRecordsSnapshot.map((objectiveRecord) => objectiveRecord.id));
+  const referenced = referencedObjectiveIds(bucket);
   let changed = false;
-  for (const id of [...bucket.described.keys()]) {
-    if (active.has(id)) { bucket.described.delete(id); changed = true; }
+  for (const [id, entry] of [...bucket.described.entries()]) {
+    const keep = !active.has(id) && (referenced.has(id) || Boolean(entry?.parentObjectiveId && referenced.has(entry.parentObjectiveId)));
+    if (!keep) { bucket.described.delete(id); changed = true; }
   }
   if (changed) { bucket.describedRevision += 1; }
   if (store !== null && isServerBootAuthorized(store) && resolveStore() === store) {
-    for (const id of referencedObjectiveIds(bucket)) {
+    for (const id of referenced) {
       if (active.has(id) || bucket.described.has(id) || bucket.describing.has(id)) continue;
       const capturedGeneration = bucket.generation;
       bucket.describing.add(id);
@@ -592,7 +610,8 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
     invalidateFinishedFor(event.commodoreId, event.objectiveId, event.objective ?? null, activeStore);
     const current = bucket.boards.get(event.commodoreId) ?? EMPTY;
     if (event.op === "remove") {
-      bucket.objectiveRecordLocations.set(event.objectiveId, "deleted");
+      rememberObjectiveLocation(bucket, event.objectiveId, "deleted");
+      forgetObjectiveFollowups(event.objectiveId, activeStore);
       setBoard(event.commodoreId, { objectives: current.objectives.filter((objective) => objective.id !== event.objectiveId) }, activeStore);
       return;
     }
@@ -604,7 +623,8 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
     const objectiveId = (payload as { objectiveId?: unknown } | null)?.objectiveId;
     if (typeof objectiveId !== "string") return;
     const activeStore = resolveStore();
-    getBucket(activeStore).objectiveRecordLocations.set(objectiveId, "archived");
+    rememberObjectiveLocation(getBucket(activeStore), objectiveId, "archived");
+    forgetObjectiveFollowups(objectiveId, activeStore);
     removeObjectiveLocally(objectiveId, activeStore);
   });
   const offRestored = ctx.consoleEvents.subscribe("objective:restored", (payload) => {
@@ -612,7 +632,7 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
     if (typeof objectiveId !== "string") return;
     const activeStore = resolveStore();
     const bucket = getBucket(activeStore);
-    bucket.objectiveRecordLocations.set(objectiveId, "active");
+    rememberObjectiveLocation(bucket, objectiveId, "active");
     bucket.unknownToServer.delete(objectiveId);
     if (!isStoreAllowedToRequest(activeStore)) return;
     const capturedGeneration = bucket.generation;
@@ -631,9 +651,14 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
     const activeStore = resolveStore();
     const bucket = getBucket(activeStore);
     bucket.unknownToServer.delete(objectiveId);
-    bucket.objectiveRecordLocations.set(objectiveId, "deleted");
-    bucket.described.set(objectiveId, null);
-    bucket.describedRevision += 1;
+    rememberObjectiveLocation(bucket, objectiveId, "deleted");
+    forgetObjectiveFollowups(objectiveId, activeStore);
+    if (referencedObjectiveIds(bucket).has(objectiveId)) {
+      bucket.described.set(objectiveId, null);
+      bucket.describedRevision += 1;
+    } else if (bucket.described.delete(objectiveId)) {
+      bucket.describedRevision += 1;
+    }
     removeObjectiveLocally(objectiveId, activeStore);
   });
   /**
@@ -1087,7 +1112,15 @@ export function forgetObjectiveOwner(commodoreId: string, targetStore?: ServerSt
   bucket.boards.delete(commodoreId); bucket.boardsRevision += 1; bucket.inflight.delete(commodoreId); bucket.loadRetries.delete(commodoreId); bucket.refreshAfterReconnect.delete(commodoreId);
   bucket.finishedByOwner.delete(commodoreId); bucket.finishedInflight.delete(commodoreId); bucket.finishedFailed.delete(commodoreId); bucket.finishedDirty.delete(commodoreId); bucket.views.delete(commodoreId);
   for (const [id, row] of bucket.described) if (row?.commodoreId === commodoreId) { bucket.described.delete(id); ids.add(id); }
-  for (const id of ids) { bucket.objectiveRequests.delete(id); bucket.fetching.delete(id); bucket.describing.delete(id); bucket.unknownToServer.delete(id); bucket.objectiveRecordLocations.set(id, "deleted"); }
+  for (const id of ids) {
+    bucket.objectiveRequests.delete(id);
+    bucket.fetching.delete(id);
+    bucket.describing.delete(id);
+    bucket.unknownToServer.delete(id);
+    bucket.described.delete(id);
+    forgetObjectiveFollowups(id, store);
+    rememberObjectiveLocation(bucket, id, "deleted");
+  }
   bucket.removedOwnerObjectiveIds.set(commodoreId, ids);
   bucket.objectiveRecordsSnapshot = bucket.objectiveRecordsSnapshot.filter((row) => row.commodoreId !== commodoreId);
   if (bucket.reveal && ids.has(bucket.reveal.objectiveId)) bucket.reveal = null;

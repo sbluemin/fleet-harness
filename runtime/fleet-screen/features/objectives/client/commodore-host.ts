@@ -11,10 +11,11 @@ const conversationChanged = () => { for (const listener of conversationListeners
 
 export function installCommodoreHost(next: CommodoreClientHost | undefined): () => void {
   host = next;
+  boards.clear();
   const off = next?.subscribe(changed);
   const offConversation = next?.subscribeConversation(conversationChanged);
   changed(); conversationChanged();
-  return () => { off?.(); offConversation?.(); if (host === next) host = undefined; changed(); conversationChanged(); };
+  return () => { off?.(); offConversation?.(); if (host === next) { host = undefined; boards.clear(); } changed(); conversationChanged(); };
 }
 
 export const subscribeCommodore = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
@@ -39,13 +40,26 @@ export const openCommodoreConversation = (commodoreId: string, options?: Paramet
 export const openCommodoreLog = (commodoreId: string) => { host?.open(commodoreId, { tab: "log" }); };
 export const openCommodoreMobile = (tab: "log" | "info" | "settings" | "goals", commodoreId: string | null) => { if (commodoreId) host?.open(commodoreId, { tab, mobile: true }); };
 
+const MAX_BOARD_SNAPSHOT_CACHE = 128;
 const boards = new Map<string, { readonly key: string; readonly value: { readonly active: boolean; readonly stalled: readonly string[] } }>();
 function boardSnapshot(commodoreId: string) {
   const { active, stalled } = commodoreBoardOf(commodoreId);
   const key = `${active}:${stalled.join(",")}`;
   const hit = boards.get(commodoreId);
-  if (hit?.key === key) return hit.value;
-  const value = { active, stalled }; boards.set(commodoreId, { key, value }); return value;
+  if (hit?.key === key) {
+    boards.delete(commodoreId);
+    boards.set(commodoreId, hit);
+    return hit.value;
+  }
+  const value = { active, stalled };
+  boards.delete(commodoreId);
+  boards.set(commodoreId, { key, value });
+  while (boards.size > MAX_BOARD_SNAPSHOT_CACHE) {
+    const oldest = boards.keys().next().value;
+    if (oldest === undefined) break;
+    boards.delete(oldest);
+  }
+  return value;
 }
 
 export function useCommodoreBoard(commodoreId: string) {
