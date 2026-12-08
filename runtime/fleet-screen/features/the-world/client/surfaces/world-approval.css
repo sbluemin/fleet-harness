@@ -802,31 +802,20 @@
   appearance: none;
   font-family: inherit;
   cursor: pointer;
-  transition:
-    background var(--duration-fast) var(--ease-soft),
-    border-color var(--duration-fast) var(--ease-soft),
-    box-shadow var(--duration-fast) var(--ease-soft);
+  transition: box-shadow var(--duration-fast) var(--ease-soft);
 }
 
 .the-world-root .the-world-rpg-status.is-approval.is-actionable:hover {
-  background: color-mix(in oklch, var(--danger-fill) 26%, var(--world-read-card, var(--surface-panel)));
-  border-color: color-mix(in oklch, var(--danger-fill) 72%, var(--world-read-border, var(--surface-rim)));
-}
-
-.the-world-root[data-sky-phase="day"] .the-world-rpg-status.is-approval.is-actionable:hover {
-  background: color-mix(in oklch, var(--danger-fill) 20%, var(--world-read-card, var(--surface-panel)));
-  border-color: color-mix(in oklch, var(--danger-fill) 76%, transparent);
+  box-shadow: inset 0 0 0 100vmax var(--wash-hover);
 }
 
 .the-world-root .the-world-rpg-status.is-approval.is-actionable.is-open {
-  background: color-mix(in oklch, var(--danger-fill) 28%, var(--world-read-card, var(--surface-panel)));
-  border-color: color-mix(in oklch, var(--danger-fill) 78%, var(--world-read-border, var(--surface-rim)));
-  box-shadow: inset 0 1px 0 var(--world-read-highlight, var(--hairline));
+  box-shadow: inset 0 0 0 100vmax var(--focus-wash);
 }
 
 .the-world-root .the-world-rpg-status.is-approval.is-actionable:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in oklch, var(--danger-fill) 48%, transparent);
+  box-shadow: var(--focus-face);
 }
 
 .the-world-root .the-world-rpg-status-caret {
