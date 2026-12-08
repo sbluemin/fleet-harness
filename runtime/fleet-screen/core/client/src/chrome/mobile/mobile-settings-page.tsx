@@ -181,6 +181,10 @@ export function MobileSettingsPage({ embedded = false }: {
     while (ids.length < subDepth) ids.push(pushOverlayHistory(() => { popMobileSubScreen(); }));
     while (ids.length > subDepth) releaseOverlayHistory(ids.pop()!);
   }, [subDepth]);
+  useEffect(() => () => {
+    const ids = subHistoryRef.current;
+    while (ids.length > 0) releaseOverlayHistory(ids.pop()!);
+  }, []);
   useEffect(() => (subDepth > 0 ? pushBackLayer(() => popMobileSubScreen()) : undefined), [subDepth]);
   // 하위 화면은 섹션과 같은 스크롤 칸에 그려진다 — 들어가면 맨 위에서 시작하고, 나오면 들어가기 전 자리로 돌아간다.
   const detailScrollRef = useRef<HTMLDivElement | null>(null);
