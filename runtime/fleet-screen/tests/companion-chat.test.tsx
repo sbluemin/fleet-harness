@@ -2643,6 +2643,7 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     });
 
     const seenTaskforceCalls: Array<{ readonly connectionId?: string | null; readonly taskforceId: string; readonly seenSeq?: number }> = [];
+    const onOpenMainWindow = vi.fn();
     act(() => {
       handle = mountCompanionChat(root, bundle.slots, {
         initialTarget: {
@@ -2653,6 +2654,7 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
         initialLocale: "en",
         platform: "win32",
         onClose: () => undefined,
+        onOpenMainWindow,
         onMarkTaskforceSeen: (input) => { seenTaskforceCalls.push(input); },
       });
     });
@@ -2689,6 +2691,14 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     await flushUi(60);
     expect(coordinatesCalls).toHaveLength(1);
     expect(coordinatesCalls[0]).toMatchObject({ commodoreId: COMMODORE_A, effort: "high" });
+    // The companion has no Models page: 「Add in Models」 asks the main window to open it (pool tab) on this connection.
+    act(() => { settingsCard!.querySelector<HTMLButtonElement>('[data-section="commander"] .commodore-settings-card-head')!.click(); });
+    await flushUi(30);
+    const poolLink = settingsCard!.querySelector<HTMLButtonElement>(".commodore-settings-card-pool-link");
+    expect(poolLink?.textContent).toBe("Add in Models");
+    act(() => { poolLink!.click(); });
+    expect(onOpenMainWindow).toHaveBeenCalledTimes(1);
+    expect(onOpenMainWindow).toHaveBeenCalledWith(null, null, "home", { surface: "models", section: "pool" });
     act(() => { settingsChip?.click(); });
     await flushUi(30);
     expect(root.querySelector(".commodore-settings-card")).toBeNull();

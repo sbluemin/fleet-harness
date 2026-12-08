@@ -14,7 +14,7 @@ import { readConsoleReleaseTagOverride } from "@fleet-console/protocol/release";
 
 import { autoUpdater } from "electron-updater";
 
-import type { BridgeAppUpdateState, BridgeOsPermissionStatus } from "../bridge/index.js";
+import type { BridgeAppUpdateState, BridgeOsPermissionStatus, CompanionFocusTarget } from "../bridge/index.js";
 import { createDesktopLifecycle } from "./app-lifecycle.js";
 import {
   COMPANION_CHAT_MIN_HEIGHT,
@@ -1685,11 +1685,7 @@ async function boot(): Promise<void> {
       ?? (storedThemeHint === "light" || storedThemeHint === "whites" || storedThemeHint === "daywatch" || storedThemeHint === "drydock"
         ? "light"
         : "dark");
-    let pendingCompanionFocusTarget: {
-      readonly connectionId?: string;
-      readonly commodoreId?: string;
-      readonly objectiveId?: string;
-    } | null = null;
+    let pendingCompanionFocusTarget: CompanionFocusTarget | null = null;
     // P1: 호버 진입 시 메인 스레드를 멈추지 않으면서 클릭 시 app.focus({ steal: true }) 전에
     // 직전 전면 외부 앱 PID·번들 정보를 확정한다. 캐시가 신선하면 동기 반환하고,
     // 만료/미스 시에만 짧은 타임아웃 가드된 비동기 조회를 완료한다.
@@ -1951,12 +1947,13 @@ async function boot(): Promise<void> {
           },
         }) as unknown as CompanionChatWindowLike,
       hideMainWindow: () => window?.hide(),
-      showMainWindow: async (commodoreId, objectiveId, connectionId) => {
-        const payload = (connectionId || commodoreId || objectiveId)
+      showMainWindow: async (commodoreId, objectiveId, connectionId, screen) => {
+        const payload: CompanionFocusTarget | null = (connectionId || commodoreId || objectiveId || screen)
           ? {
               ...(connectionId ? { connectionId } : {}),
               ...(commodoreId ? { commodoreId } : {}),
               ...(objectiveId ? { objectiveId } : {}),
+              ...(screen ? { surface: screen.surface, ...(screen.section ? { section: screen.section } : {}) } : {}),
             }
           : null;
         if (payload) {

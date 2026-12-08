@@ -583,6 +583,26 @@ describe("ShellSlot, DeviceStorage, and theme-boot.js", () => {
   });
 });
 
+describe("ShellSlot companion focus", () => {
+  it("forwards a companion's Models-page request to the main screen as a screen target, separate from commodore focus", async () => {
+    const fake = createMemoryDesktopBridge();
+    const { slot, dispose } = createShellSlot(fake.bridge, {});
+    const seen: unknown[][] = [];
+    const off = slot.companion!.onFocusCommodore!((...args) => { seen.push(args); });
+    try {
+      await fake.bridge.companion.openMainWindow({ connectionId: "home", surface: "models", section: "pool" });
+      await fake.bridge.companion.openMainWindow({ commodoreId: "comm-1", objectiveId: "obj-42" });
+      expect(seen).toEqual([
+        [null, null, "home", { surface: "models", section: "pool" }],
+        ["comm-1", "obj-42", null, null],
+      ]);
+    } finally {
+      off();
+      dispose();
+    }
+  });
+});
+
 describe("PopupLayerSlot, PageSlot, FontSlot, and UpdateSlot", () => {
   it("counts hold() and show() independently with idempotent release", () => {
     const fake = createMemoryDesktopBridge();

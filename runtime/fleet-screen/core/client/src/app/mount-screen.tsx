@@ -18,6 +18,7 @@ import {
 } from "../../../../features/settings/client/global-settings-store.js";
 import { closeSettingsModal } from "../../../../features/settings/client/settings-door.js";
 import { installModelRosterSync } from "../../../../features/ai-gateway/client/model-roster-store.js";
+import { openModelsPage } from "../../../../features/ai-gateway/client/models-page-nav.js";
 import { bindGroupClusterSource, GroupClusterProvider } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
 import { closeApprovalList } from "../../../../features/execution/client/approval/store.js";
 import { AddHostDialog } from "../../../../features/remote-access/client/add-host-dialog.js";
@@ -861,10 +862,15 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMo
   installModalOpenMarker();
   cleanups.push(syncTitleBarToDocument(slots.shell.window?.titleBar ?? null));
   if (slots.shell.companion?.onFocusCommodore) {
-    cleanups.push(slots.shell.companion.onFocusCommodore((commodoreId, objectiveId, connectionId) => {
+    cleanups.push(slots.shell.companion.onFocusCommodore((commodoreId, objectiveId, connectionId, screen) => {
       const targetConnectionId = connectionId ?? slots.connections.home?.id ?? null;
       if (targetConnectionId && serverRegistry.activeId.get() !== targetConnectionId) {
         serverRegistry.select(targetConnectionId);
+      }
+      // 컴패니언 「설정」 카드의 「모델에서 담기」 — 컴패니언 창에는 모델 페이지가 없어 메인 창이 그 서버의 모델 페이지를 연다.
+      if (screen?.surface === "models") {
+        openModelsPage(screen.section);
+        return;
       }
       if (objectiveId) {
         syncSelectedObjectiveInConsole(commodoreId, objectiveId);

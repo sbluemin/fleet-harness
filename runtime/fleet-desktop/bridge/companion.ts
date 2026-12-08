@@ -188,10 +188,27 @@ export interface CompanionSelectCommodoreInput {
   readonly openMode?: CompanionChatOpenMode;
 }
 
+/** 메인 창에서 사령관·목표 대신 세울 화면. 지금은 모델 페이지뿐이다(`section`은 그 탭). */
+export type CompanionMainWindowSurface = "models";
+export type CompanionModelsSection = "pool" | "providers";
+
 export interface CompanionOpenMainWindowInput {
   readonly connectionId?: string;
   readonly commodoreId?: string;
   readonly objectiveId?: string;
+  /** 주면 메인 창이 그 화면을 연다 — 컴패니언 「설정」 카드의 「모델에서 담기」가 모델 페이지를 연다. */
+  readonly surface?: CompanionMainWindowSurface;
+  /** `surface`가 있을 때만 받는 그 화면의 탭. */
+  readonly section?: CompanionModelsSection;
+}
+
+/** `companion.focusCommodore` 페이로드 — 메인 창이 열면서 고를 서버·사령관·목표, 또는 세울 화면. */
+export interface CompanionFocusTarget {
+  readonly connectionId?: string;
+  readonly commodoreId?: string;
+  readonly objectiveId?: string;
+  readonly surface?: CompanionMainWindowSurface;
+  readonly section?: CompanionModelsSection;
 }
 
 export type CompanionLayoutCommand = "gather-to-edge" | "reset-positions";
@@ -633,6 +650,8 @@ function validateOpenMainWindowArgs(raw: unknown): CompanionOpenMainWindowInput 
   let connectionId: string | undefined;
   let commodoreId: string | undefined;
   let objectiveId: string | undefined;
+  let surface: CompanionMainWindowSurface | undefined;
+  let section: CompanionModelsSection | undefined;
   for (const key of keys) {
     if (key === "connectionId") {
       if (raw.connectionId === undefined) continue;
@@ -646,14 +665,26 @@ function validateOpenMainWindowArgs(raw: unknown): CompanionOpenMainWindowInput 
       if (raw.objectiveId === undefined) continue;
       if (!isValidCompanionObjectiveId(raw.objectiveId)) return null;
       objectiveId = raw.objectiveId;
+    } else if (key === "surface") {
+      if (raw.surface === undefined) continue;
+      if (raw.surface !== "models") return null;
+      surface = raw.surface;
+    } else if (key === "section") {
+      if (raw.section === undefined) continue;
+      if (raw.section !== "pool" && raw.section !== "providers") return null;
+      section = raw.section;
     } else {
       return null;
     }
   }
+  // 탭은 화면에 딸린 값이다 — 화면 없이 온 탭은 받지 않는다.
+  if (section !== undefined && surface === undefined) return null;
   return {
     ...(connectionId !== undefined ? { connectionId } : {}),
     ...(commodoreId !== undefined ? { commodoreId } : {}),
     ...(objectiveId !== undefined ? { objectiveId } : {}),
+    ...(surface !== undefined ? { surface } : {}),
+    ...(section !== undefined ? { section } : {}),
   };
 }
 
@@ -903,7 +934,7 @@ export const COMPANION_BRIDGE_EVENTS = {
   } as BridgeEventSpec<
     "companion.focusCommodore",
     "companionFocusCommodore",
-    { readonly connectionId?: string; readonly commodoreId?: string; readonly objectiveId?: string }
+    CompanionFocusTarget
   >,
   "companion.summonRequested": {
     topic: "companion.summonRequested",
