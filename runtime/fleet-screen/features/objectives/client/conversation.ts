@@ -1,7 +1,6 @@
 import { createElement, useSyncExternalStore, type ReactNode } from "react";
 import { findAnyObjective, subscribeObjectiveOrFinished } from "./objectives-state.js";
 import { MissionDockGraph } from "./mission-dock-graph.js";
-import { CommodoreGroupComposerSettings } from "../../commodore/client/commodore-conversation.js";
 import { objectiveOpenUIPort } from "./openui-ports.js";
 import type { ConversationMember, ConversationMessageVia, ConversationSpeaker, GroupConversationActions, GroupTimelineEntry, ObjectiveClusterConversation } from "../../execution/shared/conversation/types.js";
 import { MAX_OBJECTIVE_ACTIONS, type Objective, type ObjectiveAction, type ObjectiveActionKind } from "@fleet-console/protocol/features/objectives/shared/types";
@@ -76,11 +75,9 @@ export function objectiveConversation(objective: Objective, toneAt: (index: numb
     const entry = events.find((event) => event.id === entryId && event.kind === "board-action");
     if (entry && entry.at !== null) openRecord(entry.at);
   } : undefined;
-  const renderComposerControls: ObjectiveClusterConversation["renderComposerControls"] = (context) => createElement(CommodoreGroupComposerSettings, { commodoreId: objective.commodoreId, ...context });
   return {
     objectiveId: objective.id, openUIOpen: objectiveOpenUIPort(objective.theaterId, objective), recordedObjective: objective.recorded === true,
     renderMissionGraph: (direction, controls, language) => createElement(ConversationMissionGraph, { objectiveId: objective.id, direction, controls, language }),
-    ...(objective.recorded ? { renderComposerControls } : {}),
     commodoreAlias: alias, holds: [], members, decision: null,
     events, truncated, ...(actions ? { actions } : {}), ...(openBoardAction ? { openBoardAction } : {}),
   };

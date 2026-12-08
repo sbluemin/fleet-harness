@@ -1,13 +1,10 @@
 import * as React from "react";
 
-import { navigateConsoleRoute } from "../../../core/client/src/integration/console-location.js";
-import { getViewModeSnapshot } from "../../../core/client/src/integration/view-mode-store.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { getT, useTerminalLocale } from "../../execution/client/agent/i18n/index.js";
 import { requestQuotaPanelOpen } from "../../quota/client/toolbar-summary.js";
 import { useMobileSettingsHost } from "../../settings/client/mobile-host.js";
 import { SettingsGroup, SettingsSegments } from "../../settings/client/preferences-context.js";
-import { closeSettingsModal } from "../../settings/client/settings-door.js";
 import {
   loadSystemPromptSettings,
   setSystemPromptSettingsField,
@@ -17,7 +14,10 @@ import {
   type XaiEndpointPreference,
 } from "../../settings/client/execution-settings.js";
 import { loadModelAuth, signInModel, signOutModel, useModelAuthStore, type ModelAuthProviderState } from "./model-auth.js";
-import { launchProviderFromModelId, launchProviderGlyph, type LaunchProviderGlyphId } from "./components/launch-provider-glyphs.js";
+import { launchProviderGlyph, type LaunchProviderGlyphId } from "./components/launch-provider-glyphs.js";
+import { getModelsT } from "./i18n.js";
+import { ModelsGlyph } from "./models-glyph.js";
+import { openModelsPage } from "./models-page-nav.js";
 
 const PROVIDER_LABEL = {
   anthropic: "terminal.settings.aiGatewayProviderAnthropic",
@@ -44,9 +44,6 @@ const PROVIDER_TRANSPORT = {
   gemini: "terminal.settings.aiGatewayTransportApiKey",
   antigravity: "terminal.settings.aiGatewayTransportCli",
 } as const;
-
-/** 공급자 표시 순서: Claude가 맨 앞, 나머지 구독·CLI 공급자는 카탈로그 순서. */
-const LAUNCH_ORDER: readonly LaunchProviderGlyphId[] = ["claude", "anthropic", "codex", "xai", "muse-code", "opencode", "gemini", "antigravity"];
 
 /**
  * 공급자 표시 순서: Claude가 맨 앞, 나머지 구독·CLI 공급자는 카탈로그 순서.
@@ -80,31 +77,11 @@ function ProviderMark({ provider }: { readonly provider: LaunchProviderGlyphId }
   );
 }
 
-/** 라우팅 풀에 담긴 모델들의 공급자를 런치 순서대로 중복 없이 뽑는다. */
-function poolProviders(models: readonly { readonly id: string }[] | undefined): LaunchProviderGlyphId[] {
-  if (!models) return [];
-  const seen = new Set<LaunchProviderGlyphId>();
-  for (const entry of models) {
-    const provider = launchProviderFromModelId(entry.id);
-    if (provider) seen.add(provider);
-  }
-  return LAUNCH_ORDER.filter((id) => seen.has(id));
-}
-
-const ROUTING_POOL_OPEN_EVENT = "fleet:open-routing-pool";
-
 /**
- * 설정 표면을 닫고 사령관 대화의 라우팅 풀을 연다. 데스크톱은 모달을 닫으면
- * 그 아래 대화가 드러나고, 모바일은 대화 경로로 돌아간 뒤 풀을 연다.
- * 풀 팝오버 자체는 사령관 대화(임무 3)가 이 이벤트를 받아 연다.
+ * 공급자 로그인·API 키 목록 — 모델 페이지 「공급자 연결」의 본문이다. 로그인(OAuth)은 사용 한도 패널의 로그인 카드가
+ * 맡으므로 「로그인」은 사이드바 바닥 쿼터의 팝오버를 연다(`requestQuotaPanelOpen`). API 키 공급자는 이 줄에서 키를 받는다.
  */
-function openRoutingPoolInChat(): void {
-  closeSettingsModal();
-  window.dispatchEvent(new CustomEvent(ROUTING_POOL_OPEN_EVENT));
-  if (getViewModeSnapshot().effective === "mobile") navigateConsoleRoute("/");
-}
-
-export function AiGatewayCompactCard(): React.ReactElement {
+export function AiGatewayProviderList({ title, note }: { readonly title?: string; readonly note?: string } = {}): React.ReactElement {
   const activeServer = useOptionalActiveServerStore();
   const mobile = useMobileSettingsHost() !== null;
   const t = getT(useTerminalLocale(), mobile);
@@ -119,9 +96,10 @@ export function AiGatewayCompactCard(): React.ReactElement {
     return () => controller.abort();
   }, [activeServer]);
 
+  const heading = title ?? t("terminal.settings.aiGatewayProviders");
   if (!state) {
     return (
-      <SettingsGroup ariaLabel={t("terminal.settings.aiGatewayProviders")}>
+      <SettingsGroup ariaLabel={heading}>
         <p className="global-settings-help">{settings.loading ? t("terminal.settings.loading") : t("terminal.settings.unavailable")}</p>
       </SettingsGroup>
     );
@@ -131,11 +109,11 @@ export function AiGatewayCompactCard(): React.ReactElement {
   // 카탈로그 공급자 중 API 키로 로그인하는 것. 그 공급자 줄이 키 입력을 진다.
   const keyAuthOf = (providerId: string): ModelAuthProviderState | undefined =>
     auth.state?.providers.find((entry) => entry.provider === providerId);
-  const pool = poolProviders(state.aiGateway?.models);
 
   return (
     <div className="ai-gateway-models">
-      <SettingsGroup ariaLabel={t("terminal.settings.aiGatewayProviders")} title={t("terminal.settings.aiGatewayProviders")}>
+      <SettingsGroup ariaLabel={heading} title={heading}>
+        {note ? <p className="global-settings-help ai-gateway-providers-note">{note}</p> : null}
         {settings.error ? <p className="global-settings-error" role="alert">{settings.error}</p> : null}
         {auth.error ? <p className="global-settings-error" role="alert">{auth.error}</p> : null}
         {providers.map((provider) => (
@@ -148,19 +126,29 @@ export function AiGatewayCompactCard(): React.ReactElement {
           />
         ))}
       </SettingsGroup>
-      <SettingsGroup ariaLabel={t("terminal.settings.aiGatewayRoutingPool")}>
-        <div className="ai-gateway-pool-row">
-          <RoutingPoolStack providers={pool} />
-          <div className="ai-gateway-pool-text">
-            <p className="ai-gateway-pool-title">{t("terminal.settings.aiGatewayRoutingPool")}</p>
-            <p className="ai-gateway-pool-help">{t("terminal.settings.aiGatewayRoutingPoolHelp")}</p>
-          </div>
-          <button type="button" className="ai-gateway-add-button" onClick={openRoutingPoolInChat}>
-            {t("terminal.settings.aiGatewayRoutingPoolOpen")}
-          </button>
-        </div>
-      </SettingsGroup>
     </div>
+  );
+}
+
+/**
+ * 설정 › 모델 게이트웨이의 머리 — 공급자 로그인과 라우팅 풀은 사이드바 「모델」로 옮겼다는 안내와 그 페이지로 가는 단추.
+ * 단추는 설정 모달을 닫고 모델 페이지의 「공급자 연결」을 연다(폰은 설정 › 모델).
+ */
+export function AiGatewayCompactCard(): React.ReactElement {
+  const locale = useTerminalLocale();
+  const t = getModelsT(locale);
+  return (
+    <SettingsGroup ariaLabel={t("models.title")}>
+      <div className="ai-gateway-pool-row ai-gateway-moved-row">
+        <span className="ai-gateway-moved-glyph" aria-hidden="true"><ModelsGlyph /></span>
+        <div className="ai-gateway-pool-text">
+          <p className="ai-gateway-pool-title">{t("models.movedNotice")}</p>
+        </div>
+        <button type="button" className="ai-gateway-add-button" onClick={() => openModelsPage("providers")}>
+          {t("models.movedOpen")}
+        </button>
+      </div>
+    </SettingsGroup>
   );
 }
 
@@ -202,28 +190,6 @@ function ProviderLoginRow({ provider, status, keyAuth, busy }: {
         )}
       </span>
     </div>
-  );
-}
-
-function RoutingPoolStack({ providers }: { readonly providers: readonly LaunchProviderGlyphId[] }): React.ReactElement {
-  if (providers.length === 0) {
-    return (
-      <span className="ai-gateway-pool-stack" aria-hidden="true">
-        <span className="ai-gateway-pool-empty">＋</span>
-      </span>
-    );
-  }
-  const shown = providers.length > 3 ? providers.slice(0, 2) : providers;
-  const extra = providers.length - shown.length;
-  return (
-    <span className="ai-gateway-pool-stack" aria-hidden="true">
-      {shown.map((provider) => (
-        <span key={provider} className={`objective-launch-provider-glyph fc-coord-trigger-provider is-${provider}`}>
-          {launchProviderGlyph(provider)}
-        </span>
-      ))}
-      {extra > 0 ? <span className="ai-gateway-pool-more">+{extra}</span> : null}
-    </span>
   );
 }
 

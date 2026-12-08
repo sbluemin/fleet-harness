@@ -1532,6 +1532,11 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(conflictSnap.shortcut?.status).toBe("conflict");
     controller.openMainWindow({ commodoreId: "comm-1", objectiveId: "obj-42" });
     expect(showMain).toHaveBeenCalledWith("comm-1", "obj-42");
+    // 컴패니언 「모델에서 담기」 — 메인 창에 세울 화면(모델 페이지·탭)이 그대로 실린다.
+    controller.openMainWindow({ surface: "models", section: "pool" });
+    expect(showMain).toHaveBeenLastCalledWith(undefined, undefined, undefined, { surface: "models", section: "pool" });
+    controller.openMainWindow({ surface: "models" });
+    expect(showMain).toHaveBeenLastCalledWith(undefined, undefined, undefined, { surface: "models" });
 
     // P3 Korean tray menu labels.
     const koTrayTemplates: unknown[] = [];
@@ -2241,5 +2246,23 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     winController.setPreferences({ hideOnFullScreen: false });
     expect(stopDetector).toHaveBeenCalled();
     winController.dispose();
+  });
+});
+
+describe("companion.openMainWindow argument validation", () => {
+  const validate = COMPANION_BRIDGE_ACTIONS.openMainWindow.validate;
+
+  it("accepts the Models screen with an optional tab alongside the existing focus fields", () => {
+    expect(validate({ connectionId: "home", surface: "models", section: "pool" })).toEqual({ connectionId: "home", surface: "models", section: "pool" });
+    expect(validate({ surface: "models", section: "providers" })).toEqual({ surface: "models", section: "providers" });
+    expect(validate({ surface: "models" })).toEqual({ surface: "models" });
+    expect(validate({ commodoreId: "comm-1", objectiveId: "obj-42" })).toEqual({ commodoreId: "comm-1", objectiveId: "obj-42" });
+  });
+
+  it("rejects unknown screens, unknown tabs, and a tab without a screen", () => {
+    expect(validate({ surface: "settings" })).toBeNull();
+    expect(validate({ surface: "models", section: "billing" })).toBeNull();
+    expect(validate({ surface: 1 })).toBeNull();
+    expect(validate({ section: "pool" })).toBeNull();
   });
 });

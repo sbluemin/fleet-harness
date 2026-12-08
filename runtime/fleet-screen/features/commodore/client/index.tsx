@@ -9,6 +9,7 @@ import type { RailEntryDescriptor } from "../../workspace/shared/rail.js";
 import { commodoreInboxSection } from "./commodore-inbox-section.js";
 import { GlobalPluginsHost, GlobalPluginsEntry, GlobalPluginsStage, installCommodorePluginCatalog } from "./commodore-plugins.js";
 import { installGlobalPlugins } from "./global-plugins.js";
+import { installModels, modelsSettingsSection, modelsSidebarEntry, modelsStageView } from "../../ai-gateway/client/models-feature.js";
 import { COMMODORE_MOBILE_PANE, commodoreDestinationTrailing, MobileCommodore, PennantIcon } from "./commodore-mobile.js";
 import { commodoreTheaterContribution } from "./commodore-header.js";
 import { commodoreMentionTargets, messageCommodoreMention } from "./commodore-mention.js";
@@ -97,7 +98,8 @@ export function createCommodoreClient(board: CommodoreBoardClient | null) {
       const offContextRail = registerCommodoreContextRail();
       const offTaskforces = installTaskforces(ctx);
       const offTaskforceConversation = connectTaskforceConversation(ctx.conversation);
-      return () => { offRemoved(); offContextRail(); offTaskforceConversation(); offTaskforces(); offConversation(); offPluginCatalog(); offGlobalPlugins(); offState(); offList(); offBoard(); snapshots.clear(); };
+      const offModels = installModels();
+      return () => { offModels(); offRemoved(); offContextRail(); offTaskforceConversation(); offTaskforces(); offConversation(); offPluginCatalog(); offGlobalPlugins(); offState(); offList(); offBoard(); snapshots.clear(); };
 
   };
   const plugin: ClientFeatureDescriptor = {
@@ -110,8 +112,10 @@ export function createCommodoreClient(board: CommodoreBoardClient | null) {
     subscribeMentionTargets: subscribeCommodoreMentions,
     messageMentionTarget: messageCommodoreMention,
     theaterInboxSections: [commodoreInboxSection],
-    sidebarTopEntries: [{ id: "global-plugins", placement: "last", render: () => <GlobalPluginsEntry /> }],
-    stageViews: [{ id: "global-plugins", render: () => <GlobalPluginsStage /> }],
+    // 「모델」(모든 사령관 공통 라우팅 풀·공급자 연결)은 「플러그인」 바로 위에 선다 — 같은 placement 안에서는 등록 순서를 따른다.
+    sidebarTopEntries: [modelsSidebarEntry, { id: "global-plugins", placement: "last", render: () => <GlobalPluginsEntry /> }],
+    stageViews: [modelsStageView, { id: "global-plugins", render: () => <GlobalPluginsStage /> }],
+    settingsSections: [modelsSettingsSection],
     persistentComponents: [
       { id: "global-plugins", render: () => <GlobalPluginsHost /> },
       { id: "commodore-language", render: ({ language }) => { if (language) noteCommodoreLanguage(language); return null; } },

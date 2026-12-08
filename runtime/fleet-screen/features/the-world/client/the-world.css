@@ -263,7 +263,6 @@ html[data-window-drag="true"] .the-world-root :is(
   .commodore-create-machine-popup,
   .commodore-delete-scrim,
   .commodore-palette-scrim,
-  .commodore-settings-popover,
   .commodore-routines-menu-host,
   .commodore-routines-scrim,
   .fc-coord-menu,
@@ -406,7 +405,6 @@ html[data-window-drag="true"] .the-world-root :is(
 
 /* 드로어 모델·좌표 선택 포털은 뒤 대화 글씨가 비치지 않도록 불투명 표면 사용 (밤) */
 :root[data-the-world-open="true"] :is(
-  .commodore-settings-popover,
   .fc-model-picker__popup,
   .fc-select__popup,
   .fc-coord-menu,
@@ -17198,7 +17196,6 @@ html[data-window-drag="true"] .the-world-root :is(
   .commodore-create-machine-popup,
   .commodore-delete-scrim,
   .commodore-palette-scrim,
-  .commodore-settings-popover,
   .commodore-routines-menu-host,
   .commodore-routines-scrim,
   .fc-coord-menu,
@@ -17287,7 +17284,6 @@ html[data-window-drag="true"] .the-world-root :is(
 
 /* 드로어 모델·좌표 선택 포털은 뒤 대화 글씨가 비치지 않도록 불투명 표면 사용 (낮) */
 :root[data-the-world-open="true"][data-the-world-sky-phase="day"] :is(
-  .commodore-settings-popover,
   .fc-model-picker__popup,
   .fc-select__popup,
   .fc-coord-menu,
@@ -17303,7 +17299,6 @@ html[data-window-drag="true"] .the-world-root :is(
   .commodore-create-machine-popup,
   .commodore-delete-scrim,
   .commodore-palette-scrim,
-  .commodore-settings-popover,
   .commodore-routines-menu-host,
   .commodore-routines-scrim,
   .fc-coord-menu,
@@ -17395,7 +17390,6 @@ html[data-window-drag="true"] .the-world-root :is(
 
 /* 드로어 모델·좌표 선택 포털은 뒤 대화 글씨가 비치지 않도록 불투명 표면 사용 (노을) */
 :root[data-the-world-open="true"][data-the-world-sky-phase="sunset"] :is(
-  .commodore-settings-popover,
   .fc-model-picker__popup,
   .fc-select__popup,
   .fc-coord-menu,

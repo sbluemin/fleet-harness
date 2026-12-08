@@ -1,8 +1,6 @@
 import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import { useConsoleState } from "../../../../../../core/client/src/hooks/use-store.js";
 import { MenuCheckGlyph } from "@fleet-console/ui/react";
-import { ComposerTrailingControls } from "../composer-top-entries.js";
-import type { ObjectiveClusterConversation } from "../../../../shared/conversation/types.js";
 import type { ConversationSpeaker, GroupBoardAction, GroupBoardActionGlyph, GroupBoardRunResult, GroupConversationActions, GroupMessageTarget, GroupTimelineSnapshot, GroupWriteResult } from "../../../../shared/conversation/types.js";
 import { AttachImageIcon } from "../../../composer-primitives/icons.js";
 import { ComposerAttachmentTray, ComposerMenu, ComposerMenuHeading, ComposerMenuItem, ComposerMenuSeparator, ComposerNotice, ComposerPlusButton, ComposerSendButton } from "../../../composer-primitives/attachment-surface.js";
@@ -70,10 +68,6 @@ export interface GroupComposerProps {
   readonly snapshot: GroupTimelineSnapshot;
   readonly actions: GroupConversationActions | null;
   readonly language: ConsoleLocale | undefined;
-  /** 기록된 목표의 요약 — 제안 칩과 같은 줄의 오른쪽 끝에 선다. */
-  readonly topEntries?: React.ReactNode;
-  /** 데스크톱 입력 캡슐 안 오른쪽에서 소유 기능의 설정을 편집한다. */
-  readonly renderControls?: ObjectiveClusterConversation["renderComposerControls"];
   /** 통합 줄에서만 받는 기존 진행 표시. 쉼이면 내용 없이 같은 요약 줄을 유지한다. */
   readonly workingLine?: React.ReactNode;
   /** 최신 실패가 CLI 원인이면 그 원인 — 새로 바뀔 때 C1 상태 줄을 다시 읽는다. */
@@ -201,7 +195,7 @@ export function readGroupComposerDraftText(rootObjectiveId: string, targetStore?
   return getGroupDraftsBucket(targetStore).drafts.get(rootObjectiveId)?.read().text ?? "";
 }
 
-export function GroupComposer({ rootObjectiveId, snapshot, actions, language, topEntries, renderControls, workingLine, cliFailure = null, onStopOne }: GroupComposerProps) {
+export function GroupComposer({ rootObjectiveId, snapshot, actions, language, workingLine, cliFailure = null, onStopOne }: GroupComposerProps) {
   const activeServer = useOptionalActiveServerStore();
   const phone = useViewMode().effective === "mobile";
   const accent = useAvatarAccent(objectiveRecordAvatarKey(rootObjectiveId));
@@ -654,10 +648,6 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   const chipClass = (action: GroupBoardAction) => `group-composer-action${action.emphasis === "primary" ? " is-primary" : action.emphasis === "review" ? " is-review" : ""}${armed === action.id ? " is-armed" : ""}`;
   const panel = board?.renderPanel ? board.renderPanel({ language: language === "ko" ? "ko" : "en", layout: phone ? "mobile" : "desktop", settle: settlePanel }) : null;
   const more = board ? board.more ?? [] : [];
-  const trailingControls = !phone && renderControls
-    ? renderControls({ language: language ?? "en", onFailure: (message) => setNotice(message ? { tone: "warn", text: message } : null) })
-    : null;
-  const hasTrailing = Boolean(trailingControls);
   const inputEmpty = text.length === 0 && placeholder.length > 0;
 
   return (
@@ -748,7 +738,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
         </ComposerMenu>
       ) : null}
       {panel !== null ? <div className="group-composer-panel">{panel}</div> : null}
-      {suggest || topEntries || workingLine ? (
+      {suggest || workingLine ? (
         <div className={`group-composer-top${workingLine ? " is-unified" : ""}`}>
           {workingLine}
           {suggest ? (
@@ -782,12 +772,11 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
               {showHint ? <span className="group-composer-suggest-hint">{local(board!.hint!)}</span> : null}
             </div>
           ) : null}
-          {topEntries ? <div className="group-composer-top-summary">{topEntries}</div> : null}
         </div>
       ) : null}
       {cli.status ? <CommodoreCliGate t={cliT} status={cli.status} checking={cli.checking} recheck={cli.recheck} subject="commander" /> : null}
       <div
-        className={`fc-composer-capsule group-composer${!actions ? " is-disabled" : ""}${cliBlocked ? " is-cli-blocked" : ""}${attachments.length > 0 ? " has-attachments" : ""}${hasTrailing ? " has-trailing" : ""}${attachmentInput.dragOver ? " is-dragover" : ""}`}
+        className={`fc-composer-capsule group-composer${!actions ? " is-disabled" : ""}${cliBlocked ? " is-cli-blocked" : ""}${attachments.length > 0 ? " has-attachments" : ""}${attachmentInput.dragOver ? " is-dragover" : ""}`}
         onDragOver={attachmentInput.onDragOver}
         onDragLeave={attachmentInput.onDragLeave}
         onDrop={attachmentInput.onDrop}
@@ -847,7 +836,6 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
             }}
           />
         </span>
-        {trailingControls ? <ComposerTrailingControls>{trailingControls}</ComposerTrailingControls> : null}
         {stopMode ? (
           <ComposerSendButton ref={stopBtnRef} className="is-stop" aria-label={t("group.composer.stop")} title={t("group.composer.stop")} aria-haspopup="menu" aria-expanded={stopOpen} onClick={() => setStopOpen((open) => !open)}>
             <span className="group-composer-stop-mark" aria-hidden="true" />

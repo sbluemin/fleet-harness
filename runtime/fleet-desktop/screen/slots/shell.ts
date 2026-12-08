@@ -324,8 +324,8 @@ export function createShellSlot(
       void bridge.companion.summonChat().catch(() => undefined);
     },
     onFocusCommodore(listener) {
-      return bridge.on.companionFocusCommodore(({ commodoreId, objectiveId, connectionId }) => {
-        listener(commodoreId ?? null, objectiveId ?? null, connectionId ?? null);
+      return bridge.on.companionFocusCommodore(({ commodoreId, objectiveId, connectionId, surface, section }) => {
+        listener(commodoreId ?? null, objectiveId ?? null, connectionId ?? null, surface ? { surface, ...(section ? { section } : {}) } : null);
       });
     },
   };

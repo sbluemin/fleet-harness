@@ -3,7 +3,8 @@ import * as React from "react";
 import { SettingsGroup, SettingsHelpTip, SettingsItem, SettingsSegments, SettingsToggle, defineSettingsSection } from "../../settings/client/preferences-context.js";
 import { useMobileSettingsHost } from "../../settings/client/mobile-host.js";
 import { getT, useTerminalLocale } from "../../execution/client/agent/i18n/index.js";
-import { getSystemPromptSettingsStoreState, loadSystemPromptSettings, setSystemPromptSettingsField, subscribe as subscribeSystemPromptSettings, useSystemPromptSettingsStore, type CompactCeiling } from "../../settings/client/execution-settings.js";
+import { getModelsT } from "./i18n.js";
+import { loadSystemPromptSettings, setSystemPromptSettingsField, useSystemPromptSettingsStore, type CompactCeiling } from "../../settings/client/execution-settings.js";
 import { ModelCoordinatePicker, type ModelCoordinatePickerLabels } from "./components/model-coordinate-picker.js";
 import { findRosterRow, rosterRows } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import { useModelRoster } from "./model-roster-store.js";
@@ -30,8 +31,9 @@ export const aiGatewaySettingsSection = defineSettingsSection({
   group: "work",
   keywords: [
     (locale) => [
+      // 공급자 로그인과 라우팅 풀은 모델 페이지로 옮겼다 — 찾아온 사람은 이 섹션 머리의 안내에서 그 페이지로 간다.
       getT(locale)("terminal.settings.aiGatewayProviders"),
-      getT(locale)("terminal.settings.aiGatewayRoutingPool"),
+      getModelsT(locale)("models.title"),
       getT(locale)("terminal.settings.compactTiming"),
       getT(locale)("terminal.settings.aiGatewayDiagnostics"),
       getT(locale)("terminal.settings.aiGatewayWireLog"),
@@ -40,26 +42,11 @@ export const aiGatewaySettingsSection = defineSettingsSection({
     "모델 게이트웨이 게이트웨이 공급자 모델 키 배정 위임 라우팅 풀 서브에이전트 워크플로 진단 와이어 로그 압축",
   ],
   render: () => <AiGatewaySection />,
-  // 폰의 설정 목록 보조 줄 — 풀에 담긴 모델 수를 말한다(데스크톱은 이 필드를 읽지 않는다).
-  mobile: {
-    summary: (locale) => {
-      const state = getSystemPromptSettingsStoreState().state;
-      if (state === null) return null;
-      const count = state.aiGateway?.models?.length ?? 0;
-      return count > 0
-        ? getT(locale)("terminal.settings.mobileGatewayModels", { count })
-        : getT(locale)("terminal.settings.mobileGatewayOff");
-    },
-    subscribe: (listener) => {
-      void loadSystemPromptSettings();
-      return subscribeSystemPromptSettings(listener);
-    },
-  },
 });
 
 function AiGatewaySection() {
   useLoadSystemPromptSettings();
-  // 모바일도 데스크톱과 같은 컴팩트 구성(공급자 로그인 + 라우팅 풀 안내 + 압축 시점 + 진단)을 그린다.
+  // 모바일도 데스크톱과 같은 구성(모델 페이지로 옮긴 안내 + 압축 시점 + 진단)을 그린다. 공급자 로그인·라우팅 풀은 모델 페이지가 맡는다.
   return <><GatewayCompactCard /><AiGatewayCompactTimingCard /><AiGatewayDiagnosticsCard /></>;
 }
 

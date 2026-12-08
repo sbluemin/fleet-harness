@@ -1,0 +1,70 @@
+import { closeMobileSheets } from "../../../core/client/src/chrome/mobile/mobile-store.js";
+import { getViewModeSnapshot } from "../../../core/client/src/integration/view-mode-store.js";
+import { pluginSettingsSectionId } from "../../settings/client/settings-entry.js";
+import { closeSettingsModal, openSettingsSurface } from "../../settings/client/settings-door.js";
+import { openStageView } from "../../workspace/client/conversation/stage-view-store.js";
+
+/** 모델 페이지의 두 구역. */
+export type ModelsPageSection = "pool" | "providers";
+
+/** 데스크톱 대화 스테이지의 모델 화면 id. 사이드바 「모델」 진입과 같은 값이다. */
+export const MODELS_STAGE_ID = "models";
+/** 모델 페이지를 등록한 기능(사령관)의 id와 폰 설정 상세 id. 폰은 설정 › 모델 상세가 모델 화면이다. */
+export const MODELS_PLUGIN_ID = "commodore";
+export const MODELS_SECTION_ID = "models";
+export const MODELS_SETTINGS_SECTION_ID = pluginSettingsSectionId(MODELS_PLUGIN_ID, MODELS_SECTION_ID);
+
+/**
+ * 다른 브랜치·기능이 이 모듈을 가져오지 않고 모델 페이지를 여는 창 이벤트(`detail.section`).
+ * 모델 기능 install이 받아 `openModelsPage`로 넘긴다.
+ */
+export const OPEN_MODELS_PAGE_EVENT = "fleet:open-models-page";
+
+/** 마지막 요청 — 바뀔 때만 새 객체를 만든다(구독 스냅숏은 같은 값이면 같은 참조여야 한다). */
+let snapshot: { readonly section: ModelsPageSection; readonly revision: number } = { section: "pool", revision: 0 };
+const listeners = new Set<() => void>();
+
+/** 마지막으로 요청된 구역 — 페이지가 열려 있으면 그 탭으로 옮긴다. */
+export function getRequestedModelsSection(): { readonly section: ModelsPageSection; readonly revision: number } {
+  return snapshot;
+}
+
+export function subscribeModelsSection(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+function request(section: ModelsPageSection): void {
+  snapshot = { section, revision: snapshot.revision + 1 };
+  for (const listener of listeners) listener();
+}
+
+/**
+ * 모델 페이지를 연다. 데스크톱은 설정 모달이 열려 있으면 닫고 대화 스테이지에 모델 화면을 세우며,
+ * 폰은 떠 있는 시트를 걷고 설정 › 모델 상세로 간다. `section`을 주면 그 탭에서 시작한다.
+ */
+export function openModelsPage(section?: ModelsPageSection): void {
+  request(section ?? "pool");
+  if (getViewModeSnapshot().effective === "mobile") {
+    // 시트(설정 시트·사령관 시트 등) 위에서 불러도 모델 화면이 맨 위에 서도록 떠 있는 시트를 걷고 옮긴다.
+    closeMobileSheets();
+    openSettingsSurface(MODELS_SETTINGS_SECTION_ID);
+    return;
+  }
+  closeSettingsModal();
+  openStageView(MODELS_STAGE_ID);
+}
+
+function isSection(value: unknown): value is ModelsPageSection {
+  return value === "pool" || value === "providers";
+}
+
+/** `fleet:open-models-page` 이벤트를 모델 페이지 열기로 잇는다. 해제 함수를 돌려준다. */
+export function installModelsPageNav(target: Window = window): () => void {
+  const onOpen = (event: Event) => {
+    const detail = (event as CustomEvent<{ readonly section?: unknown } | null | undefined>).detail;
+    openModelsPage(isSection(detail?.section) ? detail.section : undefined);
+  };
+  target.addEventListener(OPEN_MODELS_PAGE_EVENT, onOpen);
+  return () => target.removeEventListener(OPEN_MODELS_PAGE_EVENT, onOpen);
+}

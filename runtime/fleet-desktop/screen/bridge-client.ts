@@ -77,6 +77,7 @@ import {
   type CompanionAnchor,
   type CompanionChatBootstrapData,
   type CompanionChatTarget,
+  type CompanionFocusTarget,
   type CompanionOpenMainWindowInput,
   type CompanionOverlayBootstrapData,
   type CompanionSelectCommodoreInput,
@@ -154,6 +155,7 @@ export {
   type CompanionAnchor,
   type CompanionChatBootstrapData,
   type CompanionChatTarget,
+  type CompanionFocusTarget,
   type CompanionOpenMainWindowInput,
   type CompanionOverlayBootstrapData,
   type CompanionSelectCommodoreInput,
@@ -303,7 +305,7 @@ export interface DesktopBridgeClient {
     chromeSnapshot(listener: (snapshot: ChromeSnapshot) => void): BridgeUnsubscribe;
     updatesStateChanged(listener: (payload: BridgeAppUpdateState) => void): BridgeUnsubscribe;
     companionStateChanged(listener: (payload: CompanionStateSnapshot) => void): BridgeUnsubscribe;
-    companionFocusCommodore(listener: (payload: { readonly connectionId?: string; readonly commodoreId?: string; readonly objectiveId?: string }) => void): BridgeUnsubscribe;
+    companionFocusCommodore(listener: (payload: CompanionFocusTarget) => void): BridgeUnsubscribe;
     streamSenderCommand(listener: (payload: BridgeStreamSenderCommand) => void): BridgeUnsubscribe;
     streamSenderFrame(listener: (payload: BridgeStreamSenderRawFrame) => void): BridgeUnsubscribe;
   };
@@ -1093,7 +1095,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
   const chromeSnapshot = createTopicEmitter<ChromeSnapshot>();
   const updatesStateChanged = createTopicEmitter<BridgeAppUpdateState>();
   const companionStateChanged = createTopicEmitter<CompanionStateSnapshot>();
-  const companionFocusCommodore = createTopicEmitter<{ readonly connectionId?: string; readonly commodoreId?: string; readonly objectiveId?: string }>();
+  const companionFocusCommodore = createTopicEmitter<CompanionFocusTarget>();
   let companionShortcut: CompanionShortcutState = bootstrap.companion.shortcut ?? {
     enabled: true,
     accelerator: DEFAULT_COMPANION_SHORTCUT_ACCELERATOR,
@@ -1766,11 +1768,12 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
           overlayVisible: false, chatOpen: false, selectedCommodoreId: null,
         };
         companionStateChanged.emit(companionState);
-        if (input?.connectionId || input?.commodoreId || input?.objectiveId) {
+        if (input?.connectionId || input?.commodoreId || input?.objectiveId || input?.surface) {
           companionFocusCommodore.emit({
             ...(input.connectionId ? { connectionId: input.connectionId } : {}),
             ...(input.commodoreId ? { commodoreId: input.commodoreId } : {}),
             ...(input.objectiveId ? { objectiveId: input.objectiveId } : {}),
+            ...(input.surface ? { surface: input.surface, ...(input.section ? { section: input.section } : {}) } : {}),
           });
         }
         return { ok: true };

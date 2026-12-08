@@ -13,7 +13,6 @@ import { CommodoreAskCard } from "../../../../features/commodore/client/commodor
 import { actionFailureWord, actionWord, errorWord, failureWord, reasonWord } from "../../../../features/commodore/client/commodore-chat.js";
 import { CommodoreChatPane } from "../../../../features/commodore/client/commodore-chat-pane.js";
 import { CliFailureCard } from "../../../../features/commodore/client/commodore-cli-status.js";
-import { CommodoreComposerSettings } from "../../../../features/commodore/client/commodore-composer-settings.js";
 import {
   CommodoreContextRailNavigationContext,
   type CommodoreContextRailNavigation,
@@ -70,7 +69,7 @@ import {
 import { useCommodoreOpenUIPort } from "../../../../features/commodore/client/openui-ports.js";
 import { BrowserActivityLines } from "../../../../features/browser/client/browser-activity.js";
 import { useAllObjectiveUseRequests, type ObjectiveUseRequest } from "../../../../features/computer-use/client/computer-screen-share.js";
-import { agentObjectiveKind, ComposerTopEntries } from "../../../../features/execution/client/agent/index.js";
+import { agentObjectiveKind } from "../../../../features/execution/client/agent/index.js";
 import { OpenUINavigationContext, OpenUIPluginBoundary } from "../../../../features/execution/client/agent/openui-boundary.js";
 import { StreamedMarkdown } from "../../../../features/execution/client/agent/streamed-markdown.js";
 import { pluginRuntimeState } from "../../../../features/execution/client/objective-activity.js";
@@ -1055,7 +1054,6 @@ function WorldCommodoreConversationHost({
   const ct = getCommodoreT(locale);
   const { view } = useCommodore(commodoreId);
   const [hostEl, setHostEl] = useState<HTMLDivElement | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [ledgerOpen, setLedgerOpen] = useState(false);
   const [mapFailure, setMapFailure] = useState<string | null>(null);
@@ -1066,7 +1064,6 @@ function WorldCommodoreConversationHost({
   useEffect(() => {
     ensureCommodoreTranscript(commodoreId);
     setCommodoreMapMode(commodoreId, initialIntent === "map" ? "map" : "chat");
-    setSettingsOpen(false);
     setFailure(null);
     setMapFailure(null);
     setLedgerOpen(false);
@@ -1112,17 +1109,6 @@ function WorldCommodoreConversationHost({
     },
   }), [onOpenObjective]);
 
-  const topSettings = view ? (
-    <CommodoreComposerSettings
-      t={ct}
-      commodoreId={commodoreId}
-      view={view}
-      onFail={(error) => setFailure(actionFailureWord(ct, error))}
-      onClear={() => setFailure(null)}
-      onOpenChange={setSettingsOpen}
-    />
-  ) : null;
-
   const mapScreen = mapMode === "map" && view ? (
     <CommodoreMapScreen
       t={ct}
@@ -1165,8 +1151,7 @@ function WorldCommodoreConversationHost({
                 onBack={onClose}
                 openBoardAction={openBoardAction}
                 openUIOpen={openUIOpen}
-                composerTopEnd={topSettings}
-                composerTopEntries
+                inlineWorking
                 ledgerOpen={ledgerOpen}
                 onLedgerOpenChange={setLedgerOpen}
                 failure={failure}
@@ -1178,7 +1163,6 @@ function WorldCommodoreConversationHost({
                     <CommodoreBrowserTabPreviews commodoreId={commodoreId} language={locale} />
                   </>
                 ) : null}
-                dataSettingsOpen={settingsOpen}
               />
             </div>
           </ContextRailHost>
@@ -1306,7 +1290,6 @@ function WorldObjectiveConversationHost({
   );
   const actions = conversation?.actions ?? null;
   const renderGraph = conversation?.renderMissionGraph;
-  const recordedObjective = conversation?.recordedObjective === true;
   const commander = useMemo(
     () => snapshot.participants.find((participant) => participant.speaker.kind === "commander")?.speaker ?? null,
     [snapshot.participants],
@@ -1408,8 +1391,6 @@ function WorldObjectiveConversationHost({
       snapshot={snapshot}
       actions={actions}
       language={locale}
-      topEntries={recordedObjective ? <ComposerTopEntries /> : null}
-      renderControls={conversation?.renderComposerControls}
       cliFailure={snapshot.cliFailure ?? null}
       onStopOne={stopObjectiveParticipant}
     />

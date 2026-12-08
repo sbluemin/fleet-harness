@@ -46,18 +46,18 @@ import "../../../../features/commodore/client/commodore.css";
 import "../../../../features/objectives/client/objectives.css";
 import "./companion-chat.css";
 
-import type { DeviceStorage, ScreenHandle, ScreenSlots, ServerEventStream } from "../../../../slots/index.js";
+import type { DesktopCompanionMainWindowScreen, DeviceStorage, ScreenHandle, ScreenSlots, ServerEventStream } from "../../../../slots/index.js";
 import { installCommodoreBoard, subscribeObjective } from "../../../../features/commodore/client/board.js";
 import { CommodoreAvatar } from "../../../../features/commodore/client/commodore-avatar.js";
 import { actionFailureWord, errorWord } from "../../../../features/commodore/client/commodore-chat.js";
 import { CommodoreChatPane } from "../../../../features/commodore/client/commodore-chat-pane.js";
 import { focusCommodoreComposer } from "../../../../features/commodore/client/commodore-composer-bridge.js";
-import { CommodoreComposerSettings } from "../../../../features/commodore/client/commodore-composer-settings.js";
 import { registerCommodoreContextRail } from "../../../../features/commodore/client/commodore-context-rail.js";
 import {
   COMMODORE_SURFACE_ID,
   CommodoreProfileFooter,
 } from "../../../../features/commodore/client/commodore-conversation.js";
+import { OPEN_MODELS_PAGE_EVENT } from "../../../../features/commodore/client/commodore-conversation-nav.js";
 import {
   CommodoreClearButton,
   CommodoreDescription,
@@ -233,7 +233,7 @@ export interface CompanionChatOptions {
   readonly platform?: CompanionChatPlatform;
   readonly connectionMetaById?: Readonly<Record<string, CompanionConnectionMeta>>;
   readonly onClose: () => void;
-  readonly onOpenMainWindow?: ((commodoreId: string | null, objectiveId?: string | null, connectionId?: string | null) => void) | null;
+  readonly onOpenMainWindow?: ((commodoreId: string | null, objectiveId?: string | null, connectionId?: string | null, screen?: DesktopCompanionMainWindowScreen) => void) | null;
   readonly onSelectCommodore?: ((commodoreId: string, displayLabel: string | null, connectionId?: string | null) => void) | null;
   readonly onCycleAttention?: (() => void) | null;
   readonly onOpenAttentionQueue?: (() => void) | null;
@@ -3091,7 +3091,7 @@ function CompanionObjectiveDetail({
   readonly openExternal: (url: string) => void;
   readonly onBack: () => void;
   readonly onClose: () => void;
-  readonly onOpenMainWindow?: ((commodoreId: string | null, objectiveId?: string | null, connectionId?: string | null) => void) | null;
+  readonly onOpenMainWindow?: ((commodoreId: string | null, objectiveId?: string | null, connectionId?: string | null, screen?: DesktopCompanionMainWindowScreen) => void) | null;
 }) {
   const strings = companionStrings(locale);
   const objectivesT = getObjectivesT(locale);
@@ -4541,7 +4541,7 @@ function CompanionObjectiveDrawer({
   readonly openExternal: (url: string) => void;
   readonly onSelectObjective: (objectiveId: string | null) => void;
   readonly onClose: () => void;
-  readonly onOpenMainWindow?: ((commodoreId: string | null, objectiveId?: string | null, connectionId?: string | null) => void) | null;
+  readonly onOpenMainWindow?: ((commodoreId: string | null, objectiveId?: string | null, connectionId?: string | null, screen?: DesktopCompanionMainWindowScreen) => void) | null;
 }) {
   const strings = companionStrings(locale);
   const [newOpen, setNewOpen] = useState(false);
@@ -5908,7 +5908,7 @@ function CompanionCommodoreConversation({
   readonly onSelectObjective: (objectiveId: string | null) => void;
   readonly onCloseObjectiveDrawer: () => void;
   readonly onClose: () => void;
-  readonly onOpenMainWindow?: ((commodoreId: string | null, objectiveId?: string | null, connectionId?: string | null) => void) | null;
+  readonly onOpenMainWindow?: ((commodoreId: string | null, objectiveId?: string | null, connectionId?: string | null, screen?: DesktopCompanionMainWindowScreen) => void) | null;
   readonly onSelectCommodore: (commodoreId: string, displayLabel: string | null, connectionId: string) => void;
 }) {
   const runtime = useScreenRuntime();
@@ -5924,9 +5924,18 @@ function CompanionCommodoreConversation({
     [objectiveBoard.objectives],
   );
   const connectionMeta = resolveConnectionMeta(store, connectionMetaById);
+  // 「설정」 카드의 「모델에서 담기」 — 컴패니언 창에는 모델 페이지가 없으므로 메인 창이 이 서버의 모델 페이지를 연다.
+  useEffect(() => {
+    if (!onOpenMainWindow) return undefined;
+    const onOpenModels = (event: Event) => {
+      const section = (event as CustomEvent<{ readonly section?: unknown } | null>).detail?.section;
+      onOpenMainWindow(null, null, store.id, { surface: "models", ...(section === "pool" || section === "providers" ? { section } : {}) });
+    };
+    window.addEventListener(OPEN_MODELS_PAGE_EVENT, onOpenModels);
+    return () => window.removeEventListener(OPEN_MODELS_PAGE_EVENT, onOpenModels);
+  }, [onOpenMainWindow, store.id]);
   const consumedOpenAskNonceRef = useRef(-1);
   const [commodoreActionBusy, setCommodoreActionBusy] = useState(false);
-  const [composerSettingsOpen, setComposerSettingsOpen] = useState(false);
   const [composerFailure, setComposerFailure] = useState<string | null>(null);
   const mapMode = useCommodoreMapMode(commodoreId);
   const editRequest = useCommodoreMapEditRequest(commodoreId);
@@ -5942,7 +5951,6 @@ function CompanionCommodoreConversation({
   const approvalsFocusNonce = openMode === "approvals" ? selectionNonce : 0;
 
   useEffect(() => {
-    setComposerSettingsOpen(false);
     setComposerFailure(null);
     setMapFailure(null);
     setCommodoreMapMode(commodoreId, "chat");
@@ -5966,8 +5974,6 @@ function CompanionCommodoreConversation({
     },
   }), [t, onSelectObjective]);
 
-  const failComposer = useCallback((err: unknown) => setComposerFailure(actionFailureWord(t, err)), [t]);
-  const clearComposerFailure = useCallback(() => setComposerFailure(null), []);
   const failMap = useCallback((err: unknown) => setMapFailure(actionFailureWord(t, err)), [t]);
   const clearMapFailure = useCallback(() => setMapFailure(null), []);
   const requestMapReview = useCallback((entry: MemoryEntry) => {
@@ -6115,20 +6121,7 @@ function CompanionCommodoreConversation({
       failure={composerFailure}
       onFailureChange={setComposerFailure}
       alternateBody={mapScreen}
-      dataSettingsOpen={composerSettingsOpen}
-      composerTopEntries
-      composerTopEnd={
-        view ? (
-          <CommodoreComposerSettings
-            t={t}
-            commodoreId={commodoreId}
-            view={view}
-            onFail={failComposer}
-            onClear={clearComposerFailure}
-            onOpenChange={setComposerSettingsOpen}
-          />
-        ) : null
-      }
+      inlineWorking
       renderFrame={(conversationNode, paneState) => {
         const run = paneState.view?.run;
         const paneOpenAsksCount = (paneState.view?.state.asks ?? []).filter((ask) => ask && !ask.settled).length;
@@ -6329,7 +6322,7 @@ function CompanionChatApp({
   readonly platform: CompanionChatPlatform;
   readonly openExternal: (url: string) => void;
   readonly onClose: () => void;
-  readonly onOpenMainWindow?: ((commodoreId: string | null, objectiveId?: string | null, connectionId?: string | null) => void) | null;
+  readonly onOpenMainWindow?: ((commodoreId: string | null, objectiveId?: string | null, connectionId?: string | null, screen?: DesktopCompanionMainWindowScreen) => void) | null;
   readonly onSelectCommodore: (commodoreId: string, displayLabel: string | null, connectionId?: string | null) => void;
   readonly onCycleAttention?: (() => void) | null;
   readonly onOpenAttentionQueue?: (() => void) | null;
@@ -6697,7 +6690,7 @@ function CompanionServerBody({
   readonly onSelectObjective: (objectiveId: string | null) => void;
   readonly onCloseObjectiveDrawer: () => void;
   readonly onClose: () => void;
-  readonly onOpenMainWindow?: ((commodoreId: string | null, objectiveId?: string | null, connectionId?: string | null) => void) | null;
+  readonly onOpenMainWindow?: ((commodoreId: string | null, objectiveId?: string | null, connectionId?: string | null, screen?: DesktopCompanionMainWindowScreen) => void) | null;
   readonly onSelectCommodore: (commodoreId: string, displayLabel: string | null, connectionId?: string | null) => void;
 }) {
   const status = useSlotValue(store.connection.status);

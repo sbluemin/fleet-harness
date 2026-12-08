@@ -19,7 +19,9 @@ import {
   type CompanionChatTarget,
   type CompanionConnectionDescriptor,
   type CompanionDisplayDescriptor,
+  type CompanionMainWindowSurface,
   type CompanionMarkTaskforceSeenInput,
+  type CompanionModelsSection,
   type CompanionOpenMainWindowInput,
   type CompanionOverlayBootstrapData,
   type CompanionOverlayPointerState,
@@ -159,7 +161,13 @@ export interface CompanionControllerDeps {
   readonly createOverlayWindow: (workArea: CompanionWorkArea) => CompanionOverlayWindowLike;
   readonly createChatWindow: (bounds: CompanionBounds, theme: "dark" | "light") => CompanionChatWindowLike;
   readonly hideMainWindow: () => void;
-  readonly showMainWindow: (commodoreId?: string, objectiveId?: string, connectionId?: string) => void | Promise<unknown>;
+  /** `screen`을 주면 메인 창이 사령관·목표 대신 그 화면(모델 페이지 등)을 연다. */
+  readonly showMainWindow: (
+    commodoreId?: string,
+    objectiveId?: string,
+    connectionId?: string,
+    screen?: { readonly surface: CompanionMainWindowSurface; readonly section?: CompanionModelsSection },
+  ) => void | Promise<unknown>;
   readonly getMainWindowBounds?: () => CompanionBounds | null;
   readonly activateApp?: () => void;
   /** macOS: 채팅 창을 열기 직전의 전면 외부 앱 PID를 기록한다(`app.hide()` 회귀 없이 포커스 복원). 비동기 반환도 허용한다. */
@@ -2129,7 +2137,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       const passConnectionId =
         targetConnectionId !== null
         && (input?.connectionId !== undefined || (selectedConnectionId !== null && selectedConnectionId !== homeConnectionId));
-      const showCall = passConnectionId
+      const screen = input?.surface !== undefined
+        ? { surface: input.surface, ...(input.section !== undefined ? { section: input.section } : {}) }
+        : undefined;
+      const showCall = screen
+        ? deps.showMainWindow(input?.commodoreId, input?.objectiveId, passConnectionId ? targetConnectionId : undefined, screen)
+        : passConnectionId
         ? deps.showMainWindow(input?.commodoreId, input?.objectiveId, targetConnectionId)
         : input?.objectiveId !== undefined
           ? deps.showMainWindow(input.commodoreId, input.objectiveId)

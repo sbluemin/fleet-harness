@@ -18,11 +18,11 @@ export interface CommandBandEntryDescriptor {
 }
 
 
-/** 사이드바 바닥 아바타 오른쪽의 플러그인 요약. 호스트는 순서와 가용 폭을 소유한다. 본문은 플러그인이 그리며,
- * `data-sidebar-footer-unit` 을 단 요소는 폭이 모자랄 때 호스트가 오른쪽부터 숨긴다(첫 칸은 남는다).
- * null 을 그리면 자리를 차지하지 않는다. */
+/** 사이드바 바닥(앱 메뉴 바로 위)에 떠 있는 플러그인 요약. 호스트는 순서와 가용 폭을 소유하고 항목을 가운데 줄로 세우며,
+ * 사령관 목록은 그 칸 뒤로 흐른다. 칸의 폭은 `side-bar-foot` 컨테이너로 알린다(접힌 사이드바에서는 좁다).
+ * 본문은 플러그인이 그린다. null 을 그리면 자리를 차지하지 않는다. */
 export interface SidebarFooterEntryContext {
-  /** 아바타를 포함한 바닥 줄의 왼쪽 안쪽 끝. 팝업 기하는 이 명시적 닻을 쓰고 버튼 포커스는 플러그인이 소유한다. */
+  /** 떠 있는 바닥 칸 전체(사이드바 폭). 팝업 기하는 이 명시적 닻을 쓰고 버튼 포커스는 플러그인이 소유한다. */
   readonly popoverAnchorRef: RefObject<HTMLElement | null>;
 }
 
@@ -48,22 +48,6 @@ export interface SidebarTopEntryDescriptor {
 export interface StageViewDescriptor {
   readonly id: string;
   readonly render: () => ReactNode;
-}
-
-
-/** 컴포저 부속 항목. 호스트가 명시적으로 켠 대화 표면에만 서며 플러그인끼리 의존하지 않는다. */
-export interface ComposerTopEntryContext {
-  /** 생략하면 데스크톱으로 다룬다. */
-  readonly layout?: "mobile" | "desktop";
-  /** 서는 자리 — `"top"` 은 컴포저 위 한 줄(기본), `"capsule"` 은 입력 캡슐 안 오른쪽이다. */
-  readonly placement?: "top" | "capsule";
-  /** 상세 팝업을 여는 닻 요소. 버튼 포커스는 항목이 소유한다. */
-  readonly popoverAnchorRef: RefObject<HTMLElement | null>;
-}
-
-export interface ComposerTopEntryDescriptor {
-  readonly id: string;
-  readonly render: (context: ComposerTopEntryContext) => ReactNode;
 }
 
 

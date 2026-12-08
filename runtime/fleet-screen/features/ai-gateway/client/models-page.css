@@ -1,0 +1,117 @@
+/* 사이드바 「모델」 진입과 모델 화면(라우팅 풀 · 공급자 연결). 플러그인 진입·스테이지와 같은 문법을 theme.css 토큰으로만 그린다.
+   상태 신호(대기·쉬는 중)만 신호 토큰을 쓰고, 탭·칩·행의 누름·선택은 중립 워시로 말한다. */
+
+/* ── 사이드바 진입 — 「플러그인」 진입(.commodore-plugins-nav)과 같은 치수·상태 ── */
+.models-nav { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text-secondary); font: var(--weight-medium) var(--t-md)/1 var(--font-ui); text-align: left; cursor: pointer; }
+.models-nav:hover { background: var(--wash-hover); color: var(--text-primary); }
+.models-nav:is(.is-active, [aria-current="page"]) { background: var(--surface-row-selected); color: var(--text-primary); font-weight: var(--weight-bold); }
+.models-nav:focus-visible { box-shadow: var(--focus-face); }
+.models-nav-glyph { flex: none; width: 15px; height: 15px; }
+.models-nav-count { opacity: 0; margin-left: auto; padding: 0 5px; border-radius: var(--radius-pill); color: var(--text-tertiary); font-size: var(--t-2xs); line-height: 16px; font-variant-numeric: tabular-nums; transition: opacity var(--duration-fast) var(--ease-spring), color var(--duration-fast) var(--ease-soft); }
+.models-nav:is(:hover, :focus-visible, .is-active, [aria-current="page"]) .models-nav-count { opacity: 1; color: var(--text-secondary); }
+@media (hover: none) { .models-nav-count { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .models-nav-count { transition: none; } }
+.side-bar-nav-wrap.is-compact .models-nav { width: 36px; height: 34px; padding: 0; justify-content: center; }
+.side-bar-nav-wrap.is-compact .models-nav-label, .side-bar-nav-wrap.is-compact .models-nav-count { display: none; }
+.models-nav-tip { position: fixed; z-index: calc(var(--z-overlay) + 6); max-width: min(260px, calc(100 * var(--console-vw) - 24px)); padding: 8px 10px; border-radius: 8px; background: var(--surface-capsule); color: var(--text-secondary); box-shadow: var(--popover-surface-shadow); font-size: calc(var(--t-xs) * 1.04545); line-height: 1.45; white-space: nowrap; transform: translateY(-50%); pointer-events: none; }
+
+/* ── 스테이지 셸 — 플러그인 스테이지와 같은 바탕·여백 ── */
+.models-stage { position: relative; display: flex; flex-direction: column; width: 100%; height: 100%; min-width: 0; min-height: 0; background: var(--canvas-abyss); color: var(--text-primary); font-family: var(--font-ui); overflow: hidden; container-type: inline-size; }
+.models-stage-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: calc(var(--conversation-top-row, 52px) + var(--space-3)) max(var(--space-5), env(safe-area-inset-right)) max(var(--space-10), env(safe-area-inset-bottom)) max(var(--space-5), env(safe-area-inset-left)); }
+.models-stage-inner { width: 100%; max-width: 1040px; margin: 0 auto; display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+.models-stage-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); padding-right: var(--conversation-caption-reserve, 0px); }
+.models-stage-head-main { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
+.models-stage-title { margin: 0; color: var(--text-primary); font-size: var(--t-xl); font-weight: var(--weight-bold); letter-spacing: -0.02em; line-height: 1.25; }
+.models-stage-lede { margin: 0; color: var(--text-secondary); font-size: var(--t-sm); line-height: 1.5; word-break: keep-all; overflow-wrap: break-word; }
+
+/* 탭 — 글자 탭. 고른 탭만 아래 잉크 줄로 말하고, 호버는 워시다. */
+.models-tabs { display: flex; gap: var(--space-1); border-bottom: 1px solid var(--hairline); }
+.models-tab { position: relative; height: 36px; padding: 0 12px; border: 0; border-radius: var(--radius-xs) var(--radius-xs) 0 0; background: transparent; color: var(--text-secondary); font: var(--weight-medium) var(--t-md)/1 var(--font-ui); cursor: pointer; }
+.models-tab:hover { background: var(--wash-hover); color: var(--text-primary); }
+.models-tab[aria-selected="true"] { color: var(--text-primary); font-weight: var(--weight-bold); box-shadow: inset 0 -2px 0 var(--text-primary); }
+.models-tab:focus-visible { box-shadow: var(--focus-face); }
+.models-panel { min-width: 0; }
+
+.models-note { margin: 0; color: var(--text-tertiary); font-size: var(--t-sm); }
+.models-muted { color: var(--text-tertiary); font-size: var(--t-xs); }
+
+/* ── 라우팅 풀 ── */
+.models-pool { position: relative; display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+.models-stats { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-8); margin: 0; }
+.models-stats > div { display: flex; flex-direction: column-reverse; gap: 2px; }
+.models-stats dt { color: var(--text-tertiary); font-size: var(--t-xs); }
+.models-stats dd { margin: 0; color: var(--text-primary); font-size: var(--t-xl); font-weight: var(--weight-bold); font-variant-numeric: tabular-nums; line-height: 1.1; }
+
+.models-grid { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); gap: var(--space-4); align-items: start; }
+@container (max-width: 820px) { .models-grid { grid-template-columns: minmax(0, 1fr); } }
+.models-col { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+
+.models-card { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; padding: var(--space-4); border-radius: var(--radius-lg); background: var(--surface-panel); box-shadow: inset 0 0 0 1px var(--hairline); }
+.models-card-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.models-card-head h2 { margin: 0; color: var(--text-primary); font-size: var(--t-md); font-weight: var(--weight-bold); }
+.models-card-head > span { color: var(--text-tertiary); font-size: var(--t-xs); }
+.models-card-foot { margin: 0; color: var(--text-tertiary); font-size: var(--t-xs); line-height: 1.5; }
+.models-empty { display: flex; flex-direction: column; gap: 4px; padding: var(--space-4) var(--space-3); border-radius: var(--radius-md); background: var(--control-wash); color: var(--text-secondary); font-size: var(--t-sm); }
+.models-empty b { color: var(--text-primary); }
+
+.models-pool-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.models-pool-row { display: flex; flex-direction: column; gap: 6px; padding: 10px 2px; }
+.models-pool-row + .models-pool-row { border-top: 1px solid var(--hairline); }
+.models-pool-main { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.models-pool-name { flex: 1 1 auto; display: flex; align-items: baseline; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.models-pool-name b { color: var(--text-primary); font-size: var(--t-md); font-weight: var(--weight-medium); overflow: hidden; text-overflow: ellipsis; }
+.models-pool-name small { color: var(--text-tertiary); font-size: var(--t-xs); overflow: hidden; text-overflow: ellipsis; }
+.models-pool-rank { flex: none; }
+.models-pool-row:is(.is-wait, .is-rest) .models-pool-name b { color: var(--text-secondary); }
+.models-pool-state { flex: none; display: inline-flex; align-items: center; gap: 5px; color: var(--text-tertiary); font-size: var(--t-xs); }
+.models-pool-efforts { flex: none; display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.models-pool-x { flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--text-tertiary); cursor: pointer; }
+.models-pool-x:hover:not(:disabled) { background: var(--wash-hover); color: var(--text-primary); }
+.models-pool-x:focus-visible { box-shadow: var(--focus-face); }
+.models-pool-x svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.models-pool-sub { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding-left: 26px; }
+.models-pool-substate { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; color: var(--text-tertiary); font-size: var(--t-xs); }
+.models-pool-speed { display: inline-flex; gap: 4px; margin-left: auto; }
+@container (max-width: 560px) {
+  .models-pool-main { flex-wrap: wrap; }
+  .models-pool-efforts { order: 5; width: 100%; justify-content: flex-start; padding-left: 26px; }
+}
+
+.models-intel { padding: var(--space-3); }
+.models-intel .commodore-pool-intel { background: transparent; padding: 0; }
+
+/* ── 모델 담기 ── */
+.models-add .models-find { flex: none; height: 32px; }
+.models-filter { display: flex; flex-wrap: wrap; gap: 6px; }
+.models-filter-chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border: 0; border-radius: var(--radius-pill); background: transparent; box-shadow: inset 0 0 0 1px var(--hairline); color: var(--text-secondary); font: var(--weight-medium) var(--t-xs)/1 var(--font-ui); cursor: pointer; }
+.models-filter-chip:hover { background: var(--wash-hover); color: var(--text-primary); }
+.models-filter-chip[aria-pressed="true"] { background: var(--wash-selected); box-shadow: none; color: var(--text-primary); }
+.models-filter-chip:focus-visible { box-shadow: var(--focus-face); }
+.models-filter-chip .objective-launch-provider-glyph { width: 13px; height: 13px; }
+.models-add-groups { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.models-add-group { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.models-add-group-head { display: flex; align-items: center; gap: 8px; min-height: 26px; padding: 0 2px 0 6px; }
+.models-add-row { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 36px; padding: 0 4px 0 6px; border-radius: var(--radius-md); }
+.models-add-row:hover { background: var(--wash-hover); }
+.models-add-name { flex: 1; min-width: 0; overflow: hidden; color: var(--text-primary); font-size: var(--t-sm); text-overflow: ellipsis; white-space: nowrap; }
+.models-add-name small { margin-left: 6px; color: var(--text-tertiary); font-size: var(--t-xs); }
+.models-add-intel { flex: none; font-size: var(--t-xs); }
+.models-add-group.is-signed-out .models-add-name, .models-add-group.is-signed-out .models-add-intel { color: var(--text-tertiary); }
+.models-add-group-hint { margin-left: auto; color: var(--text-tertiary); font-size: var(--t-xs); }
+.models-add-signin { background: transparent; box-shadow: inset 0 0 0 1px var(--hairline); color: var(--text-secondary); }
+
+.models-help .commodore-pool-view { padding: 0; }
+.models-toast { position: sticky; bottom: var(--space-4); align-self: center; }
+
+/* ── 공급자 연결 ── */
+.ai-gateway-providers-note { margin: 0 0 var(--space-2); }
+
+/* ── 설정 › 모델 게이트웨이의 「옮겼어요」 안내 ── */
+.ai-gateway-moved-glyph { display: grid; place-items: center; width: 28px; height: 28px; flex: none; color: var(--text-secondary); }
+.ai-gateway-moved-glyph svg { width: 18px; height: 18px; }
+
+/* ── 폰 모델 화면(설정 › 모델) ── */
+.models-mobile { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.models-mobile-scope { margin: 0; color: var(--text-tertiary); font-size: var(--t-xs); text-align: center; }
+.models-mobile-bar { display: flex; align-items: flex-end; gap: var(--space-2); }
+.models-mobile-bar .models-tabs { flex: 1; }

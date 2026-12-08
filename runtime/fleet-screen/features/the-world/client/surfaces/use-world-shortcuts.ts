@@ -205,7 +205,6 @@ const EXTERNAL_CONSOLE_SURFACE_SELECTOR = [
   ".fc-model-picker__popup:not([hidden])",
   ".fc-select__popup:not([hidden])",
   ".quota-popover:not([hidden])",
-  ".commodore-settings-popover:not([hidden])",
   ".commodore-routines-menu-host:not([hidden])",
   ".commodore-routines-scrim:not([hidden])",
   ".commodore-create-scrim:not([hidden])",
