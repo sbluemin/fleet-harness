@@ -153,6 +153,12 @@ function createServerAttentionController(store: ServerStore): ServerAttentionCon
       if (op === "state" || op === "run" || op === "removed") {
         scheduleRosterRefresh();
       }
+      if (op === "removed" && typeof payload.commodoreId === "string") {
+        if (controller.unreadKeys.delete(`commodore:${payload.commodoreId}`)) {
+          publish({ unread: controller.unreadKeys.size });
+        }
+        return;
+      }
       if (op === "transcript" && !activeCheck()) {
         const entry = isRecord(payload.entry) ? payload.entry : null;
         if (entry?.from === "commodore" && typeof payload.commodoreId === "string") {
