@@ -52,7 +52,6 @@ import { CommodoreAvatar } from "../../../../features/commodore/client/commodore
 import { actionFailureWord, errorWord } from "../../../../features/commodore/client/commodore-chat.js";
 import { CommodoreChatPane } from "../../../../features/commodore/client/commodore-chat-pane.js";
 import { focusCommodoreComposer } from "../../../../features/commodore/client/commodore-composer-bridge.js";
-import { CommodoreComposerSettings } from "../../../../features/commodore/client/commodore-composer-settings.js";
 import { registerCommodoreContextRail } from "../../../../features/commodore/client/commodore-context-rail.js";
 import {
   COMMODORE_SURFACE_ID,
@@ -5926,7 +5925,6 @@ function CompanionCommodoreConversation({
   const connectionMeta = resolveConnectionMeta(store, connectionMetaById);
   const consumedOpenAskNonceRef = useRef(-1);
   const [commodoreActionBusy, setCommodoreActionBusy] = useState(false);
-  const [composerSettingsOpen, setComposerSettingsOpen] = useState(false);
   const [composerFailure, setComposerFailure] = useState<string | null>(null);
   const mapMode = useCommodoreMapMode(commodoreId);
   const editRequest = useCommodoreMapEditRequest(commodoreId);
@@ -5942,7 +5940,6 @@ function CompanionCommodoreConversation({
   const approvalsFocusNonce = openMode === "approvals" ? selectionNonce : 0;
 
   useEffect(() => {
-    setComposerSettingsOpen(false);
     setComposerFailure(null);
     setMapFailure(null);
     setCommodoreMapMode(commodoreId, "chat");
@@ -5966,8 +5963,6 @@ function CompanionCommodoreConversation({
     },
   }), [t, onSelectObjective]);
 
-  const failComposer = useCallback((err: unknown) => setComposerFailure(actionFailureWord(t, err)), [t]);
-  const clearComposerFailure = useCallback(() => setComposerFailure(null), []);
   const failMap = useCallback((err: unknown) => setMapFailure(actionFailureWord(t, err)), [t]);
   const clearMapFailure = useCallback(() => setMapFailure(null), []);
   const requestMapReview = useCallback((entry: MemoryEntry) => {
@@ -6115,20 +6110,7 @@ function CompanionCommodoreConversation({
       failure={composerFailure}
       onFailureChange={setComposerFailure}
       alternateBody={mapScreen}
-      dataSettingsOpen={composerSettingsOpen}
-      composerTopEntries
-      composerTopEnd={
-        view ? (
-          <CommodoreComposerSettings
-            t={t}
-            commodoreId={commodoreId}
-            view={view}
-            onFail={failComposer}
-            onClear={clearComposerFailure}
-            onOpenChange={setComposerSettingsOpen}
-          />
-        ) : null
-      }
+      inlineWorking
       renderFrame={(conversationNode, paneState) => {
         const run = paneState.view?.run;
         const paneOpenAsksCount = (paneState.view?.state.asks ?? []).filter((ask) => ask && !ask.settled).length;

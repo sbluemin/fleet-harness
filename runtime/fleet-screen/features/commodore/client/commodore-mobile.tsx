@@ -16,12 +16,8 @@ import type { RailEntryDestinationTrailing, RailEntryDestinationTrailingValue } 
 import { useChromeHeightProperty } from "@fleet-console/ui/react";
 import { registerCommodoreDeparture } from "./commodore-delete-events.js";
 import { SettingsCard, SettingsRow } from "../../settings/client/preferences-context.js";
-import { MobileSheet } from "../../../core/client/src/chrome/mobile/mobile-sheet.js";
-import { pushBackLayer } from "../../../core/client/src/chrome/mobile/mobile-back.js";
 import { setMobileDestination, setMobileReturnDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
 import { focusObjective, getState } from "../../../core/client/src/integration/store.js";
-import { pushOverlayHistory, releaseOverlayHistory, runAfterOverlayRelease } from "../../../core/client/src/chrome/mobile/mobile-overlay-history.js";
-import { requestQuotaPanelOpen } from "../../quota/client/toolbar-summary.js";
 
 import type { MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import type { CommodoreLiveEvent, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
@@ -43,11 +39,11 @@ import { useCommodoreObjectiveIndex, useCommodoreReferenceHost } from "./commodo
 import { clockTime, nextRoutineWord, commodoreMongleState, commodoreSummary } from "./commodore-header.js";
 import { useCommodoreList, useMobileCommodoreSelection } from "./commodore-list.js";
 import { useCommodoreSpeakerSection } from "./sidebar-sections.js";
-import { RoutingPoolGlyphStack, RoutingPoolHelpButton, RoutingPoolPanel, useRoutingPoolData } from "./commodore-routing-pool.js";
+import { RoutingPoolGlyphStack, useRoutingPoolData } from "./commodore-routing-pool.js";
+import { requestModelsPage } from "./commodore-conversation-nav.js";
 import { mobileRowNote, roleGuide } from "./commodore-intelligence.js";
 import { CommodoreComposer, CommodoreDescription, CommodoreSessionSettings, fillCommodoreComposerDraft, type CommodorePendingMessage } from "./commodore-inbox-section.js";
 import {
-  commodoreComposerTopEntriesRenderer,
   commodoreConversationRenderer,
   commodoreLanguage,
   commodoreMobileActions,
@@ -507,7 +503,6 @@ function CommodoreMobileChat({ t, language, commodoreId, theaterId, view, cleare
 }) {
   const Conversation = commodoreConversationRenderer();
   const speakerSection = useCommodoreSpeakerSection(commodoreId);
-  const TopEntries = commodoreComposerTopEntriesRenderer();
   const board = useObjectiveTheater(commodoreId);
   const asks = view?.state.asks;
   const [pending, setPending] = useState<CommodorePendingMessage | null>(null);
@@ -556,7 +551,7 @@ function CommodoreMobileChat({ t, language, commodoreId, theaterId, view, cleare
   const decision = useCommodoreDecisionDock({ theaterId: commodoreId, contextTheaterId: theaterId, language, phone: true, onEnded: onFail });
   const composer = (
     <div className="objectives-cm-dock">
-      <CommodoreComposer t={t} theaterId={commodoreId} active={view?.boardReady === true && view.enabled} running={view?.run.phase === "turn"} phone={{ online, failure, onPending: setPending }} topEntries={!Conversation && TopEntries ? <TopEntries /> : null} decisionDock={Conversation ? null : decision} onFail={onFail} onClear={onClear} cliGate cliModel={view?.state.model} cliFailure={commodoreCliFailure(entries)} />
+      <CommodoreComposer t={t} theaterId={commodoreId} active={view?.boardReady === true && view.enabled} running={view?.run.phase === "turn"} phone={{ online, failure, onPending: setPending }} decisionDock={Conversation ? null : decision} onFail={onFail} onClear={onClear} cliGate cliModel={view?.state.model} cliFailure={commodoreCliFailure(entries)} />
     </div>
   );
   return (
@@ -581,7 +576,7 @@ function CommodoreMobileChat({ t, language, commodoreId, theaterId, view, cleare
           cards={<CommodoreCliFailureCard t={t} commodoreId={commodoreId} entries={entries} onFail={onFail} />}
           decision={decision}
           composer={composer}
-          composerTopEntries
+          inlineWorking
           onOpenUISend={sendOpenUI}
           onOpenUIDraft={draftOpenUI}
         />
@@ -611,7 +606,6 @@ function CommodoreMobileLog({ t, language, theaterId, view, entries, live, hasMo
 }) {
   // 데스크톱 시트와 같은 채팅 턴 렌더러 — 오래된 것 위, 새 것 아래(입력창 바로 위가 최신).
   const Transcript = commodoreTranscriptRenderer();
-  const TopEntries = commodoreComposerTopEntriesRenderer();
   const asks = view?.state.asks;
   const index = useCommodoreObjectiveIndex(theaterId);
   const chat = useMemo(() => commodoreChatEntries(t, theaterId, entries, live, asks, index), [t, theaterId, entries, live, asks, index]);
@@ -717,7 +711,7 @@ function CommodoreMobileLog({ t, language, theaterId, view, entries, live, hasMo
       </div>
       {/* 입력 독 — 데스크톱 사령관·지휘관 대화와 같은 캡슐 입력창이다(첨부·「+」 메뉴·안내 줄). 폰에서 달라지는 것만 phone 으로 넘긴다. */}
       <div ref={dockRef} className="objectives-cm-dock">
-        <CommodoreComposer t={t} theaterId={theaterId} active={view?.boardReady === true && view.enabled} running={view?.run.phase === "turn"} phone={{ online, failure, onPending: setPending }} topEntries={TopEntries ? <TopEntries /> : null} decisionDock={decision} onFail={onFail} onClear={onClear} cliGate cliModel={view?.state.model} cliFailure={commodoreCliFailure(entries)} />
+        <CommodoreComposer t={t} theaterId={theaterId} active={view?.boardReady === true && view.enabled} running={view?.run.phase === "turn"} phone={{ online, failure, onPending: setPending }} decisionDock={decision} onFail={onFail} onClear={onClear} cliGate cliModel={view?.state.model} cliFailure={commodoreCliFailure(entries)} />
       </div>
     </div>
   );
@@ -757,26 +751,6 @@ function CommodoreMobileSettings({ t, theaterId, view, online, failure, onFail, 
   const pool = useRoutingPoolData(launchRoster, t);
   const commodoreGuide = roleGuide("overseer", pool.thresholds);
   const commanderGuide = roleGuide("lead", pool.thresholds);
-  const [poolSheetOpen, setPoolSheetOpen] = useState(false);
-  const [poolHelp, setPoolHelp] = useState(false);
-  const poolHistoryRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    if (!poolSheetOpen) {
-      setPoolHelp(false);
-      return;
-    }
-    const id = pushOverlayHistory(() => { poolHistoryRef.current = null; setPoolSheetOpen(false); });
-    poolHistoryRef.current = id;
-    const releaseLayer = pushBackLayer(() => setPoolSheetOpen(false));
-    return () => {
-      releaseLayer();
-      const pending = poolHistoryRef.current;
-      poolHistoryRef.current = null;
-      if (pending !== null) releaseOverlayHistory(pending);
-    };
-  }, [poolSheetOpen]);
-
   const usage = [t("commodore.drawer.session", { n: run.totals.session }), t("commodore.drawer.cost", { cost: run.totals.costUsd.toFixed(2) })].join(" · ");
   const poolCountLabel = pool.entries.length === 0 ? t("commodore.pool.mobileEmpty") : t("commodore.pool.mobileCount", { n: pool.entries.length });
 
@@ -820,7 +794,7 @@ function CommodoreMobileSettings({ t, theaterId, view, online, failure, onFail, 
               className="fc-select__trigger fc-select--mobile objectives-cm-pool-trigger"
               disabled={!online}
               aria-label={pool.chipAria(t)}
-              onClick={() => setPoolSheetOpen(true)}
+              onClick={() => requestModelsPage("pool")}
             >
               <RoutingPoolGlyphStack providers={pool.poolProviders} />
               {pool.poolProviders.length > 0 ? <span className="objectives-cm-pool-sep" aria-hidden="true">·</span> : null}
@@ -836,35 +810,6 @@ function CommodoreMobileSettings({ t, theaterId, view, online, failure, onFail, 
           </SettingsRow>
         </SettingsCard>
       </div>
-      {poolSheetOpen ? (
-        <MobileSheet title={t("commodore.pool.title")} onClose={() => setPoolSheetOpen(false)} focusInputOnTouch={false}>
-          <div className="objectives-cm-pool-sheet-head">
-            <span className="commodore-settings-popover-scope is-global">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5" /><path d="M2.5 8h11M8 2.5c2 2 2 9 0 11M8 2.5c-2 2-2 9 0 11" /></svg>
-              {t("commodore.composerSettings.scopeGlobal")}
-            </span>
-            <RoutingPoolHelpButton
-              pressed={poolHelp}
-              label={t("commodore.pool.helpOpenAria")}
-              title={t("commodore.pool.helpTitle")}
-              onClick={() => setPoolHelp((current) => !current)}
-            />
-          </div>
-          <RoutingPoolPanel
-            t={t}
-            pool={pool}
-            showHelp={poolHelp}
-            onCloseHelp={() => setPoolHelp(false)}
-            onOpenQuota={() => {
-              const id = poolHistoryRef.current;
-              poolHistoryRef.current = null;
-              setPoolSheetOpen(false);
-              runAfterOverlayRelease(id, () => requestQuotaPanelOpen());
-            }}
-            mobile
-          />
-        </MobileSheet>
-      ) : null}
     </div>
   );
 }

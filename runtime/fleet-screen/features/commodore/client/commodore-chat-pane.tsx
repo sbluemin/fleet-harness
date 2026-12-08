@@ -68,8 +68,8 @@ export interface CommodoreChatPaneProps {
   readonly onConsumeReveal?: ((nonce: number) => void) | undefined;
   readonly openBoardAction?: AgentConversationProps["openBoardAction"] | undefined;
   readonly openUIOpen?: AgentConversationProps["openUIOpen"] | undefined;
-  readonly composerTopEnd?: ReactNode | undefined;
-  readonly composerTopEntries?: boolean | undefined;
+  /** 진행 줄을 입력창 위 한 줄로 세운다 — 쓰기 가능한 대화만. */
+  readonly inlineWorking?: boolean | undefined;
   /** 호스트가 직접 주입할 대화·원장 렌더러. 생략 시 `installCommodoreState`가 등록한 렌더러를 쓴다. */
   readonly Conversation?: ReturnType<typeof commodoreConversationRenderer> | undefined;
   readonly Ledger?: ReturnType<typeof commodoreLedgerRenderer> | undefined;
@@ -83,7 +83,6 @@ export interface CommodoreChatPaneProps {
   readonly alternateBody?: ReactNode | undefined;
   /** 대화 본문 아래에 덧붙이는 호스트 전용 부속(메인 창 화면공유·브라우저 미리보기 등). */
   readonly afterLog?: ReactNode | ((state: CommodoreChatPaneState) => ReactNode) | undefined;
-  readonly dataSettingsOpen?: boolean | undefined;
   /** 팝업처럼 같은 사령관 상태(헤더 아바타·진행 상태·결정 유무)를 공유하는 바깥 틀을 감싼다. */
   readonly renderFrame?: ((conversationNode: ReactNode, state: CommodoreChatPaneState) => ReactNode) | undefined;
 }
@@ -104,8 +103,7 @@ export function CommodoreChatPane({
   onConsumeReveal,
   openBoardAction = null,
   openUIOpen,
-  composerTopEnd,
-  composerTopEntries = false,
+  inlineWorking = false,
   Conversation: conversationOverride,
   Ledger: ledgerOverride,
   ledgerOpen: controlledLedgerOpen,
@@ -114,7 +112,6 @@ export function CommodoreChatPane({
   onFailureChange,
   alternateBody = null,
   afterLog = null,
-  dataSettingsOpen = false,
   renderFrame,
 }: CommodoreChatPaneProps) {
   const t = getT(language);
@@ -287,7 +284,7 @@ export function CommodoreChatPane({
   const mongleState = commodoreMongleState(view, board.objectives, decision !== null);
   const composerPlaceholder = [...meta.map((part) => part.text), routine].filter(Boolean).join(" · ");
 
-  const renderComposer = (trailing?: ReactNode) => (
+  const renderComposer = () => (
     <footer ref={dockRef} className="objectives-commodore-foot">
       {activeFailure ? <p className="objectives-commodore-failure" role="alert">{activeFailure}</p> : null}
       {readOnly
@@ -299,7 +296,6 @@ export function CommodoreChatPane({
             active={view?.boardReady === true && view.enabled}
             running={turning}
             {...(composerPlaceholder ? { placeholder: composerPlaceholder } : {})}
-            trailing={trailing}
             onFail={fail}
             onClear={clearFailure}
             cliGate
@@ -322,7 +318,7 @@ export function CommodoreChatPane({
   };
 
   const conversationNode = (
-    <div className="objectives-commodore-conversation" data-map-with-rail={alternateBody && !readOnly ? "" : undefined} data-settings-open={dataSettingsOpen ? "true" : undefined}>
+    <div className="objectives-commodore-conversation" data-map-with-rail={alternateBody && !readOnly ? "" : undefined}>
       {(run?.phase === "retrying" || run?.phase === "error") && commodoreCliCause(run.reason) === null ? (
         <div className="objectives-commodore-retry">
           <span>{run.reason ? errorWord(t, run.reason) : t("commodore.meta.error")}</span>
@@ -405,12 +401,11 @@ export function CommodoreChatPane({
                   openUIOpen={openUIOpen}
                   cards={readOnly ? null : <CommodoreCliFailureCard t={t} commodoreId={commodoreId} entries={entries} onFail={fail} />}
                   decision={dock}
-                  composer={readOnly ? renderComposer(null) : ({ trailing }) => renderComposer(trailing)}
-                  composerTopEnd={composerTopEnd}
-                  composerTopEntries={composerTopEntries}
+                  composer={renderComposer()}
+                  inlineWorking={inlineWorking}
                   {...(readOnly ? {} : { onOpenUISend: sendOpenUI, onOpenUIDraft: draftOpenUI })}
                 />
-              ) : renderComposer(null)}
+              ) : renderComposer()}
             </div>
           )}
           {typeof afterLog === "function" ? afterLog(paneState) : afterLog}

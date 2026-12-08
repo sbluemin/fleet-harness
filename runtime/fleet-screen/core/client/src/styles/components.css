@@ -9370,10 +9370,8 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
 }
 .fc-composer-deck-group { display: contents; }
 
-/* 같은 입력 캡슐 폭의 오른쪽 위 — 비어 있는 기여는 높이를 만들지 않는다. */
+/* 입력 캡슐 바로 위 한 줄(진행 줄) — 캡슐과 같은 좌우 여백을 쓴다. */
 .conversation-composer-top { flex: none; display: flex; justify-content: flex-end; padding: 0 clamp(16px, 4cqi, 48px); }
-.conversation-composer-top-content { display: inline-flex; align-items: center; gap: var(--space-2); }
-.conversation-composer-top-content:empty { display: none; }
 
 /* 묶음 머리 — 공통 팝업의 구역 머리다. 12px 보조색 문장형이고 오른쪽으로 구분선이 이어진다(대문자·자간 없음). */
 .fc-composer-deck-category {

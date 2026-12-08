@@ -27,7 +27,6 @@ import { bindConversationSurfaceLayout, notifyConversationSurfaceActiveServerCha
 import { preloadObjectiveRecordsDesktop } from "../../../../features/workspace/client/objective-records.js";
 import { closeCommanderRowMenu } from "../../../../features/workspace/client/sidebar/commander-row-menu-store.js";
 import { closeTheaterInbox, readTheaterInboxState } from "../../../../features/workspace/client/theater-inbox/store.js";
-import { ComposerTopEntriesProvider } from "../../../../features/execution/client/agent/chat/composer-top-entries.js";
 
 import { notifyExpandedSurfacesActiveServerChanged } from "../chrome/expanded-surface/store.js";
 import { closeMobileChoice } from "../chrome/mobile/mobile-choice-store.js";
@@ -578,11 +577,9 @@ function ActiveServerAppHost({
           </div>
         ) : null}
         <FeatureRegistryProvider value={registry}>
-          <ComposerTopEntriesProvider value={registry.composerTopEntries}>
-            <GroupClusterProvider value={registry.objectiveRecordClusters}>
-              <App managed={slots.shell.managed} connectionId={store.id} stopOverlayOpen={showStopOverlay} />
-            </GroupClusterProvider>
-          </ComposerTopEntriesProvider>
+          <GroupClusterProvider value={registry.objectiveRecordClusters}>
+            <App managed={slots.shell.managed} connectionId={store.id} stopOverlayOpen={showStopOverlay} />
+          </GroupClusterProvider>
         </FeatureRegistryProvider>
       </div>
       {showStopOverlay ? (

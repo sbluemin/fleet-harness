@@ -44,37 +44,48 @@ export function readCommodoreConversationParams(params: Readonly<Record<string, 
 let port: ClientConversationCapability | null = null;
 let inbox: ClientTheaterInboxCapability | null = null;
 
-/* ── 컴포저 설정 열기 요청 — 빈 상태의 「작전 구역 추가」·만들기 창 착지가 팝오버를 연다 ── */
+/* ── 사령관 설정 카드 열기 요청 — 빈 상태의 「작전 구역 추가」·옛 설정 주소가 우측 「설정」 카드의 그 칸을 연다 ── */
 
-export type CommodoreComposerSettingsSection = "commodore" | "commander" | "pool" | "theaters";
+export type CommodoreSettingsSection = "model" | "commander" | "theaters" | "advanced";
 
-export interface CommodoreComposerSettingsRequest {
+/** 우측 카드 스택에서 「설정」 카드의 보조 칩 id — 레일 플라이아웃 열기 요청이 이 id를 쓴다. */
+export const COMMODORE_SETTINGS_EXTRA_ID = "commodore-settings";
+
+/** 모델 페이지 열기 이벤트 — 모델 기능(설치)이 받아 그 칸으로 모델 화면을 연다. 순환 import 없이 두 기능을 잇는다. */
+export const OPEN_MODELS_PAGE_EVENT = "fleet:open-models-page";
+
+export interface CommodoreSettingsRequest {
   readonly commodoreId: string;
-  readonly section: CommodoreComposerSettingsSection;
+  /** 펼칠 칸. 없으면 카드만 연다(네 칸 모두 접힌 요약). */
+  readonly section: CommodoreSettingsSection | null;
   readonly nonce: number;
   readonly at: number;
 }
 
-let pendingSettingsRequest: CommodoreComposerSettingsRequest | null = null;
+let pendingSettingsRequest: CommodoreSettingsRequest | null = null;
 let settingsRequestNonce = 0;
 const settingsRequestListeners = new Set<() => void>();
 
-export const subscribeCommodoreComposerSettingsRequest = (listener: () => void): (() => void) => {
+export const subscribeCommodoreSettingsRequest = (listener: () => void): (() => void) => {
   settingsRequestListeners.add(listener);
   return () => { settingsRequestListeners.delete(listener); };
 };
 
-export const readCommodoreComposerSettingsRequest = (): CommodoreComposerSettingsRequest | null => pendingSettingsRequest;
+export const readCommodoreSettingsRequest = (): CommodoreSettingsRequest | null => pendingSettingsRequest;
 
-/** 이 사령관 대화의 설정 팝오버를 연다. 대화가 아직 서지 않았으면 선 뒤에 연다. */
-export function requestCommodoreComposerSettings(commodoreId: string, section: CommodoreComposerSettingsSection): void {
+function requestCommodoreSettingsSection(commodoreId: string, section: CommodoreSettingsSection | null): void {
   pendingSettingsRequest = { commodoreId, section, nonce: ++settingsRequestNonce, at: Date.now() };
   for (const listener of settingsRequestListeners) listener();
 }
 
-export function consumeCommodoreComposerSettingsRequest(requestNonce: number): void {
+export function consumeCommodoreSettingsRequest(requestNonce: number): void {
   if (pendingSettingsRequest?.nonce !== requestNonce) return;
   pendingSettingsRequest = null;
+}
+
+/** 모델 페이지(라우팅 풀·공급자 연결)를 연다 — 모델 기능이 없는 빌드에서는 아무 일도 없다. */
+export function requestModelsPage(section: "pool" | "providers"): void {
+  window.dispatchEvent(new CustomEvent(OPEN_MODELS_PAGE_EVENT, { detail: { section } }));
 }
 
 /* ── 턴 드러내기 — 가운데 기록과 사령관 패널이 함께 쓴다 ─────────────── */
@@ -185,13 +196,23 @@ export function useCommodoreConversationActive(): boolean {
 }
 
 /**
- * 빈 상태의 「Theater 추가」·만들기 창 착지·옛 설정 주소가 간다 — 사령관 대화를 세우고 그 입력창의 설정 칸을 연다(기본은 작전 구역 칸).
+ * 사령관 대화를 세우고 우측 카드 스택의 「설정」 카드를 연다 — `section`을 주면 그 칸을 펼친다.
  * 대화 배치 밖(모바일 등)에서는 대화가 서지 않아 false를 돌려준다.
  */
-export function openCommodoreTheaterSettings(commodoreId: string, section: CommodoreComposerSettingsSection = "theaters"): boolean {
+export function openCommodoreSettings(commodoreId: string, section?: CommodoreSettingsSection): boolean {
   if (!isCommodoreConversationOpen(commodoreId) && !openCommodoreConversation(commodoreId)) return false;
-  requestCommodoreComposerSettings(commodoreId, section);
+  requestCommodoreSettingsSection(commodoreId, section ?? null);
+  revealContextExtra(COMMODORE_SETTINGS_EXTRA_ID);
   return true;
+}
+
+/**
+ * 빈 상태의 「Theater 추가」·만들기 창 착지·옛 설정 주소가 간다 — 설정 카드의 작전 구역 칸이 기본이다.
+ * 라우팅 풀은 사령관 설정이 아니라 모델 페이지에 있어 그리로 보낸다.
+ */
+export function openCommodoreTheaterSettings(commodoreId: string, section: CommodoreSettingsSection | "pool" = "theaters"): boolean {
+  if (section === "pool") { requestModelsPage("pool"); return true; }
+  return openCommodoreSettings(commodoreId, section);
 }
 
 /** 사령관 자기 Theater 목록의 첫 Theater — 사령관에서 Theater 로 가는 방향만 쓴다. 없으면 undefined. */
