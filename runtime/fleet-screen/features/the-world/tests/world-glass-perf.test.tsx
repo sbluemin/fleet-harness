@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { createRef } from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -12,6 +13,7 @@ import {
   exitTheWorld,
 } from "../client/world-store.js";
 import { WorldChatLog } from "../client/surfaces/world-chat-log.js";
+import { WorldFlightRingGuide } from "../client/surfaces/world-hud.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -133,5 +135,30 @@ describe("World Glass & Surface performance contracts", () => {
     act(() => { vi.advanceTimersByTime(100); });
     expect(host.querySelectorAll(".the-world-chat-entries .the-world-chat-row")).toHaveLength(0);
     expect(host.querySelector<HTMLInputElement>(".the-world-chat-input")!.value).toBe("hold course");
+  });
+
+  it("G2: mounts WorldFlightRingGuide hidden via data-visible='false' instead of inline opacity:0", () => {
+    const { mountNode: host, root: reactRoot } = setupMount();
+    const containerRef = createRef<HTMLDivElement>();
+    const chevronRef = createRef<HTMLSpanElement>();
+    const distRef = createRef<HTMLSpanElement>();
+    const altRef = createRef<HTMLSpanElement>();
+
+    act(() => {
+      reactRoot.render(
+        <WorldFlightRingGuide
+          containerRef={containerRef}
+          chevronRef={chevronRef}
+          distRef={distRef}
+          altRef={altRef}
+          locale="en"
+        />,
+      );
+    });
+
+    const el = host.querySelector<HTMLDivElement>(".the-world-ring-guide-arrow")!;
+    expect(el).not.toBeNull();
+    expect(el.dataset.visible).toBe("false");
+    expect(el.style.opacity).toBe("");
   });
 });
