@@ -4366,13 +4366,12 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     event.preventDefault();
     if (disposed || contextLost) return;
     contextLost = true;
-    loopStarted = false;
+    stopLoop();
     bloomPrewarmed = false;
     if (prewarmTimeoutId !== null) {
       window.clearTimeout(prewarmTimeoutId);
       prewarmTimeoutId = null;
     }
-    cancelAnimationFrame(rafId);
     config.onContextLost?.();
   };
   const onContextRestored = () => {
@@ -4474,6 +4473,15 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         skyLighting.triggerRainbow(10);
       } else if (askCourierAny) {
         playMongleChirp(2);
+      }
+      if (prevVillageDoneCounts.size > snapshot.villages.length) {
+        const validVillageIds = new Set(snapshot.villages.map((v) => v.id));
+        for (const id of [...prevVillageDoneCounts.keys()]) {
+          if (!validVillageIds.has(id)) {
+            prevVillageDoneCounts.delete(id);
+            prevVillageOpenAsks.delete(id);
+          }
+        }
       }
       snapshotPrimed = true;
 
@@ -5736,10 +5744,19 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       }
       actorRigs.clear();
       actorPoseSprings.clear();
+      prevVillageDoneCounts.clear();
+      prevVillageOpenAsks.clear();
+      activeCoFishingIds.clear();
+      currentVillages = [];
+      currentActors = [];
+      latestLabelMetas = [];
+      cachedCinemaStops = [];
+      cachedCinemaStopSummaries = [];
       aoBlobInstanced.dispose();
       aoBlobGeo.dispose();
       aoBlobMat.dispose();
       scene.remove(aoBlobInstanced);
+      farActorProxyInst.dispose();
       farActorProxyGeo.dispose();
       farActorProxyMat.dispose();
       scene.remove(farActorProxyInst);
@@ -5751,6 +5768,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       groundRingGeo.dispose();
       groundRingMat.dispose();
       scene.remove(groundRingMesh);
+      scene.remove(playerRig.group);
       playerRig.dispose();
       fishing.dispose();
       livingWorkflowFx.setLandingPreview(null);
@@ -5763,6 +5781,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       playerCtrl.dispose();
       meadow.dispose();
       skyLighting.dispose();
+      scene.environment = null;
       envRT.dispose();
       pmremGenerator.dispose();
       if (bloomPipeline) {

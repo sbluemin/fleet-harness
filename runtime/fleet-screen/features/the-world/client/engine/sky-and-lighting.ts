@@ -1759,6 +1759,22 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
       rainbowMat.dispose();
       auroraGeo.dispose();
       auroraMat.dispose();
+      dirLight.dispose();
+      hemiLight.dispose();
+      campfireLight.dispose();
+      playerLantern.dispose();
+      for (const pl of lampLights) {
+        pl.dispose();
+      }
+      for (const pl of antennaLights) {
+        pl.dispose();
+      }
+      allLampAnchors = [];
+      lampGroundAnchors = [];
+      campfireGroundAnchors = [];
+      if (scene.fog === fog) {
+        scene.fog = null;
+      }
       scene.remove(group);
     },
   };
