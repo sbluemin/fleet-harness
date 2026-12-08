@@ -661,4 +661,26 @@ describe("Desktop screen remote stream sender (shared WebCodecs encoder & track 
       ),
     ).toHaveLength(1);
   });
+
+  it("evicts lastMetaJsonByConn when computer targets empty without sending duplicate empty syncs (M19)", () => {
+    const fake = createFakeBridge();
+    const sender = createDesktopStreamSender(fake.bridge, {
+      probeCapabilities: async () => ({ codecs: [], jpeg: true }),
+    });
+    cleanups.push(() => sender.dispose());
+
+    // Initial empty sync for an unknown connection is a no-op.
+    sender.port.syncComputerTargets("ephemeral-1", []);
+    expect(fake.synced).toHaveLength(0);
+
+    // Non-empty -> empty sends one non-empty and one empty sync, then further empty syncs are no-ops.
+    const track = createFakeStreamTrack("t1");
+    sender.port.syncComputerTargets("ephemeral-1", [{ targetId: "win-1", stream: track.stream, offscreen: false }]);
+    sender.port.syncComputerTargets("ephemeral-1", []);
+    sender.port.syncComputerTargets("ephemeral-1", []);
+    expect(fake.synced).toEqual([
+      { connectionId: "ephemeral-1", targets: [{ targetId: "win-1", hasTrack: true, offscreen: false }] },
+      { connectionId: "ephemeral-1", targets: [] },
+    ]);
+  });
 });

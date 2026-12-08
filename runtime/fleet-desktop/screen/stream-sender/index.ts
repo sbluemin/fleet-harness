@@ -213,6 +213,12 @@ export function createDesktopStreamSender(
           ...(entry.minimized ? { minimized: true } : {}),
         }))
       : [];
+    if (meta.length === 0) {
+      if (!lastMetaJsonByConn.has(connectionId)) return;
+      lastMetaJsonByConn.delete(connectionId);
+      void bridge.streamSender.syncComputerTargets({ connectionId, targets: meta }).catch(() => undefined);
+      return;
+    }
     const serialized = serializeMeta(meta);
     if (lastMetaJsonByConn.get(connectionId) === serialized) return;
     lastMetaJsonByConn.set(connectionId, serialized);
