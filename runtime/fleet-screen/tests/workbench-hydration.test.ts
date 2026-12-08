@@ -8,7 +8,6 @@ import {
 } from "../core/client/src/runtime/fake-slots.js";
 import { createServerStore } from "../core/client/src/runtime/server-store.js";
 import * as workbench from "../features/workspace/client/conversation/workbench/workbench-store.js";
-import { getContextRailState, revealContextCard, toggleContextCard } from "../features/workspace/client/conversation/context-rail/store.js";
 import { EMPTY_WORKBENCH_LAYOUT, sanitizeWorkbenchLayout, workbenchTiles, type WorkbenchLayout, type WorkbenchWrite } from "@fleet-console/protocol/features/workspace/shared/conversation-workbench";
 
 const key = "session:commodore:commodore:owner";
@@ -166,7 +165,7 @@ it("drops retired entry and surface tiles from saved layouts", () => {
   ]);
 });
 
-it("scopes parked rail panes to ServerStore, evicts forgotten conversations, and caps context-rail card memory", () => {
+it("scopes parked rail panes to ServerStore and evicts forgotten or empty conversations", () => {
   server();
   workbench.setWorkbenchParkedPanes(key, [{ paneId: "pane-a", params: { tab: "1" } }]);
   expect(workbench.getWorkbenchParkedPanes(key)).toEqual([{ paneId: "pane-a", params: { tab: "1" } }]);
@@ -178,16 +177,4 @@ it("scopes parked rail panes to ServerStore, evicts forgotten conversations, and
   expect(workbench.getWorkbenchParkedPanes(key)).toBeUndefined();
   workbench.setWorkbenchParkedPanes(key, [{ paneId: "pane-b", params: {} }]);
   expect(workbench.getWorkbenchParkedPanes(key)).toBeUndefined();
-
-  for (let i = 0; i < 230; i += 1) {
-    toggleContextCard(`focus-${i}`, true);
-    revealContextCard(`other-${i}`);
-  }
-  const rail = getContextRailState();
-  expect(rail.memory.collapsedFocus).toHaveLength(200);
-  expect(rail.memory.collapsedFocus[0]).toBe("focus-30");
-  expect(rail.memory.collapsedFocus[199]).toBe("focus-229");
-  expect(rail.memory.expandedOthers).toHaveLength(200);
-  expect(rail.memory.expandedOthers[0]).toBe("other-30");
-  expect(rail.memory.expandedOthers[199]).toBe("other-229");
 });

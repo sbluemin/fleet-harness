@@ -1863,7 +1863,7 @@ describe("feature-b (다) store multi-server isolation", () => {
     expect(alphaHits).toBe(2);
   });
 
-  it("prunes commodore map-mode on commodore removal and caps removed commodore tombstones", () => {
+  it("prunes commodore map-mode on commodore removal while retaining removal tombstones", () => {
     setCommodoreMapMode("comm-m10", "map");
     setCommodoreMapSelection("comm-m10", "node-1");
     expect(readCommodoreMapMode("comm-m10")).toBe("map");
@@ -1872,11 +1872,6 @@ describe("feature-b (다) store multi-server isolation", () => {
     publishCommodoreLifecycle({ op: "removed", commodoreId: "comm-m10", theaterIds: [] });
     expect(readCommodoreMapMode("comm-m10")).toBe("chat");
     expect(readCommodoreMapSelection("comm-m10")).toBeNull();
-
-    for (let i = 0; i < 530; i += 1) {
-      publishCommodoreLifecycle({ op: "removed", commodoreId: `comm-m10-tomb-${i}`, theaterIds: [] });
-    }
-    expect(wasCommodoreRemoved("comm-m10-tomb-0")).toBe(false);
-    expect(wasCommodoreRemoved("comm-m10-tomb-529")).toBe(true);
+    expect(wasCommodoreRemoved("comm-m10")).toBe(true);
   });
 });

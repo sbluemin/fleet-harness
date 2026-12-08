@@ -105,7 +105,6 @@ export const agentExecution: ClientFeatureDescriptor = {
 
 const launchAttachmentOrigins = new Map<string, ServerStore>();
 const LAUNCH_ATTACHMENT_OWNED_IDS_KEY = "execution:launch-attachment-origins";
-const MAX_LAUNCH_ATTACHMENT_ORIGINS = 256;
 
 function rememberLaunchAttachmentOrigin(id: string, store: ServerStore): void {
   const prevStore = launchAttachmentOrigins.get(id);
@@ -122,23 +121,8 @@ function rememberLaunchAttachmentOrigin(id: string, store: ServerStore): void {
       ids.clear();
     },
   );
-  ownedIds.delete(id);
   ownedIds.add(id);
-  launchAttachmentOrigins.delete(id);
   launchAttachmentOrigins.set(id, store);
-  while (ownedIds.size > MAX_LAUNCH_ATTACHMENT_ORIGINS) {
-    const oldestId = ownedIds.values().next().value;
-    if (oldestId === undefined) break;
-    ownedIds.delete(oldestId);
-    if (launchAttachmentOrigins.get(oldestId) === store) launchAttachmentOrigins.delete(oldestId);
-  }
-  while (launchAttachmentOrigins.size > MAX_LAUNCH_ATTACHMENT_ORIGINS) {
-    const oldest = launchAttachmentOrigins.entries().next().value;
-    if (oldest === undefined) break;
-    const [oldestId, oldestStore] = oldest;
-    launchAttachmentOrigins.delete(oldestId);
-    oldestStore.getRetained<Set<string>>(LAUNCH_ATTACHMENT_OWNED_IDS_KEY)?.delete(oldestId);
-  }
 }
 
 function takeLaunchAttachmentOrigin(id: string): ServerStore | null {

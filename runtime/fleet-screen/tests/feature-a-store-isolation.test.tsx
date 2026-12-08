@@ -1313,7 +1313,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     }
   });
 
-  it("caps launchAttachmentOrigins / ownedIds and removes discarded IDs from ownedIds", async () => {
+  it("removes discarded launch attachment IDs from ownedIds without losing active entries", async () => {
     let seq = 0;
     const store = createMockServer(
       "srv-m4",
@@ -1324,18 +1324,18 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     );
     unbindServer = bindActiveServerForTest(store);
     const file = new File(["x"], "x.png", { type: "image/png" });
-    for (let i = 0; i < 270; i += 1) {
-      await agentExecution.uploadLaunchAttachment!(file);
-    }
+    await agentExecution.uploadLaunchAttachment!(file);
+    await agentExecution.uploadLaunchAttachment!(file);
     const owned = store.getRetained<Set<string>>("execution:launch-attachment-origins");
     expect(owned).toBeDefined();
-    expect(owned!.size).toBe(256);
-    expect(owned!.has("att-1")).toBe(false);
-    expect(owned!.has("att-270")).toBe(true);
+    expect(owned!.size).toBe(2);
+    expect(owned!.has("att-1")).toBe(true);
+    expect(owned!.has("att-2")).toBe(true);
 
-    await agentExecution.discardLaunchAttachment!("att-270");
-    expect(owned!.has("att-270")).toBe(false);
-    expect(owned!.size).toBe(255);
+    await agentExecution.discardLaunchAttachment!("att-2");
+    expect(owned!.has("att-2")).toBe(false);
+    expect(owned!.has("att-1")).toBe(true);
+    expect(owned!.size).toBe(1);
   });
 
   it("clears per-objective followups state on forgetObjectiveFollowups without affecting other objectives", () => {

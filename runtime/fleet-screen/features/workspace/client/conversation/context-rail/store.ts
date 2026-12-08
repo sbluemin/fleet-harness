@@ -155,7 +155,7 @@ export function toggleContextCard(id: string, focus: boolean, targetServer?: Ser
   const { bucket, server } = resolveBucket(targetServer);
   const { memory } = bucket.state;
   const has = (list: readonly string[]) => list.includes(id);
-  const flip = (list: readonly string[]) => has(list) ? list.filter((item) => item !== id) : [...list, id].slice(-200);
+  const flip = (list: readonly string[]) => has(list) ? list.filter((item) => item !== id) : [...list, id];
   const next: RailMemory = focus ? { ...memory, collapsedFocus: flip(memory.collapsedFocus) } : { ...memory, expandedOthers: flip(memory.expandedOthers) };
   remember(server, next);
   publishBucket(bucket, { ...bucket.state, memory: next });
@@ -195,9 +195,7 @@ export function revealContextCard(id: string, targetServer?: ServerStore | null)
   writeEnabled(server, true);
   const memory: RailMemory = {
     collapsedFocus: bucket.state.memory.collapsedFocus.filter((item) => item !== id),
-    expandedOthers: bucket.state.memory.expandedOthers.includes(id)
-      ? bucket.state.memory.expandedOthers
-      : [...bucket.state.memory.expandedOthers, id].slice(-200),
+    expandedOthers: bucket.state.memory.expandedOthers.includes(id) ? bucket.state.memory.expandedOthers : [...bucket.state.memory.expandedOthers, id],
   };
   remember(server, memory);
   publishBucket(bucket, { ...bucket.state, enabled: true, memory, reveal: { id, nonce: (bucket.state.reveal?.nonce ?? 0) + 1 } });

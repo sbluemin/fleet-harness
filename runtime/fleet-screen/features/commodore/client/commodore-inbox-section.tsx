@@ -83,23 +83,19 @@ const COMPACT_BODY_WIDTH = 500;
 
 /* ── Theater Inbox 섹션 ──────────────────────────────────────────────── */
 
-const MAX_SECTION_STATE_CACHE = 64;
-const sectionStates = new Map<string, TheaterInboxSectionState>();
-function cachedSectionState(state: TheaterInboxSectionState): TheaterInboxSectionState {
+const sectionStates = new Map<string, { readonly key: string; readonly state: TheaterInboxSectionState }>();
+function cachedSectionState(slotKey: string, state: TheaterInboxSectionState): TheaterInboxSectionState {
   const key = `${state.availability}|${state.scope}|${state.disabledNote ?? ""}`;
-  const cached = sectionStates.get(key);
-  if (cached) {
-    sectionStates.delete(key);
-    sectionStates.set(key, cached);
-    return cached;
-  }
-  sectionStates.set(key, state);
-  while (sectionStates.size > MAX_SECTION_STATE_CACHE) {
-    const oldest = sectionStates.keys().next().value;
-    if (oldest === undefined) break;
-    sectionStates.delete(oldest);
-  }
+  const hit = sectionStates.get(slotKey);
+  if (hit?.key === key) return hit.state;
+  sectionStates.set(slotKey, { key, state });
   return state;
+}
+function evictSectionStatesFor(theaterId: string): void {
+  const prefix = `${theaterId}|`;
+  for (const slotKey of [...sectionStates.keys()]) {
+    if (slotKey.startsWith(prefix)) sectionStates.delete(slotKey);
+  }
 }
 
 const COMMODORE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -148,12 +144,13 @@ export const commodoreInboxSection: TheaterInboxSectionDescriptor = {
   ],
   read: (theater, language) => {
     const t = getT(language);
+    const slotKey = `${theater.id}|${language}`;
     const experiment = readCommodoreExperiment();
-    if (!experiment.known) return cachedSectionState({ availability: "loading", scope: "" });
-    if (!experiment.enabled) return cachedSectionState({ availability: "disabled", scope: "", disabledNote: t("commodore.inbox.disabled") });
+    if (!experiment.known) return cachedSectionState(slotKey, { availability: "loading", scope: "" });
+    if (!experiment.enabled) return cachedSectionState(slotKey, { availability: "disabled", scope: "", disabledNote: t("commodore.inbox.disabled") });
     const commodoreId = inboxCommodore(theater.id);
-    if (!commodoreId) return cachedSectionState({ availability: "disabled", scope: "", disabledNote: t("commodore.inbox.noCommodore") });
-    return cachedSectionState({ availability: "available", scope: commodoreStatusLine(t, commodoreId) });
+    if (!commodoreId) return cachedSectionState(slotKey, { availability: "disabled", scope: "", disabledNote: t("commodore.inbox.noCommodore") });
+    return cachedSectionState(slotKey, { availability: "available", scope: commodoreStatusLine(t, commodoreId) });
   },
   subscribe: subscribeCommodore,
   render: (context) => <CommodoreInboxSection context={context} />,
@@ -664,6 +661,7 @@ const draftsBuckets = createServerBucket<CommodoreDraftsBucket>({
 
 /** 삭제·정리된 사령관 또는 TF의 입력 초안과 미리보기 blob URL을 즉시 회수한다. */
 export function disposeCommodoreDraft(theaterId: string, server?: ServerStore | null): void {
+  evictSectionStatesFor(theaterId);
   const resolvedServer = server !== undefined ? server : getActiveServer();
   const bucket = draftsBuckets.peek(resolvedServer);
   if (!bucket) return;

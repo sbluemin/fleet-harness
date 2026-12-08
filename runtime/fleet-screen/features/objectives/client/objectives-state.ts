@@ -125,20 +125,13 @@ interface ObjectivesStateBucket {
 const EMPTY: OwnerState = { objectives: [], loaded: false, launchAvailable: false };
 const EMPTY_ID_SET: ReadonlySet<string> = new Set();
 const VIEW_DEFAULT: ObjectiveViewState = {};
-const MAX_OBJECTIVE_LOCATION_CACHE = 1_024;
 
 function rememberObjectiveLocation(
   bucket: ObjectivesStateBucket,
   objectiveId: string,
   location: "active" | "archived" | "deleted",
 ): void {
-  bucket.objectiveRecordLocations.delete(objectiveId);
   bucket.objectiveRecordLocations.set(objectiveId, location);
-  while (bucket.objectiveRecordLocations.size > MAX_OBJECTIVE_LOCATION_CACHE) {
-    const oldest = bucket.objectiveRecordLocations.keys().next().value;
-    if (oldest === undefined) break;
-    bucket.objectiveRecordLocations.delete(oldest);
-  }
 }
 
 function createBucket(): ObjectivesStateBucket {

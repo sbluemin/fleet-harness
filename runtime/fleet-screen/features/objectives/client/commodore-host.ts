@@ -6,7 +6,16 @@ export const commodoreIds = () => host?.ids() ?? [];
 let revision = 0;
 const listeners = new Set<() => void>();
 const conversationListeners = new Set<() => void>();
-const changed = () => { revision += 1; for (const listener of listeners) listener(); };
+const changed = () => {
+  revision += 1;
+  if (boards.size > 0) {
+    const liveIds = new Set(host?.ids() ?? []);
+    for (const id of [...boards.keys()]) {
+      if (!liveIds.has(id)) boards.delete(id);
+    }
+  }
+  for (const listener of listeners) listener();
+};
 const conversationChanged = () => { for (const listener of conversationListeners) listener(); };
 
 export function installCommodoreHost(next: CommodoreClientHost | undefined): () => void {
@@ -40,25 +49,14 @@ export const openCommodoreConversation = (commodoreId: string, options?: Paramet
 export const openCommodoreLog = (commodoreId: string) => { host?.open(commodoreId, { tab: "log" }); };
 export const openCommodoreMobile = (tab: "log" | "info" | "settings" | "goals", commodoreId: string | null) => { if (commodoreId) host?.open(commodoreId, { tab, mobile: true }); };
 
-const MAX_BOARD_SNAPSHOT_CACHE = 128;
 const boards = new Map<string, { readonly key: string; readonly value: { readonly active: boolean; readonly stalled: readonly string[] } }>();
 function boardSnapshot(commodoreId: string) {
   const { active, stalled } = commodoreBoardOf(commodoreId);
   const key = `${active}:${stalled.join(",")}`;
   const hit = boards.get(commodoreId);
-  if (hit?.key === key) {
-    boards.delete(commodoreId);
-    boards.set(commodoreId, hit);
-    return hit.value;
-  }
+  if (hit?.key === key) return hit.value;
   const value = { active, stalled };
-  boards.delete(commodoreId);
   boards.set(commodoreId, { key, value });
-  while (boards.size > MAX_BOARD_SNAPSHOT_CACHE) {
-    const oldest = boards.keys().next().value;
-    if (oldest === undefined) break;
-    boards.delete(oldest);
-  }
   return value;
 }
 
