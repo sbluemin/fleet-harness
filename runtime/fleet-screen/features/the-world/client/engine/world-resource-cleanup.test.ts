@@ -329,7 +329,7 @@ describe("the-world engine resource cleanup", () => {
     expect(Object.keys(store.getWorldStoreSnapshot().localSpeeches)).toHaveLength(0);
   });
 
-  it("W6: avoids per-frame getBoundingClientRect in district focus and caches stationary drawer occlusion raycasts", () => {
+  it("W6: reflects console-area width changes on the same frame in district focus and caches stationary drawer occlusion raycasts", () => {
     vi.stubGlobal("window", {
       innerWidth: 1280,
       innerHeight: 720,
@@ -343,7 +343,7 @@ describe("the-world engine resource cleanup", () => {
       removeEventListener: vi.fn(),
     });
 
-    const getRectSpy = vi.fn(() => ({ left: 0, top: 0, width: 1280, height: 720 }));
+    let areaWidth = 1280;
     const fakeArea = {
       isConnected: true,
       ownerDocument: null,
@@ -352,7 +352,7 @@ describe("the-world engine resource cleanup", () => {
         setProperty: () => {},
         removeProperty: () => "",
       },
-      getBoundingClientRect: getRectSpy,
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: areaWidth, height: 720 }),
     } as unknown as HTMLElement;
     const unbindArea = bindConsoleAreaElement(fakeArea);
 
@@ -361,10 +361,9 @@ describe("the-world engine resource cleanup", () => {
     const getGroundHeight = () => 0;
     const resolveMovement = (_cx: number, _cz: number, nx: number, nz: number) => ({ x: nx, z: nz });
 
-    // 1. 구역 포커스 상태에서 10프레임 연속 update 시 getBoundingClientRect가 추가 호출되지 않는다.
+    // 1. 창 크기 변경 없이 .console-area 폭만 바뀌어도(작업대 분할 등) 같은 프레임에 카메라 프레이밍에 즉시 반영된다.
     ctrl.focusDistrict(10, 10, 4, getGroundHeight);
-    getRectSpy.mockClear();
-    for (let i = 0; i < 10; i += 1) {
+    const runDistrictFrame = () => {
       ctrl.update({
         dt: 0.016,
         lifecycle: "open",
@@ -378,8 +377,14 @@ describe("the-world engine resource cleanup", () => {
         resolveMovement,
         onDustParticle: () => {},
       });
-    }
-    expect(getRectSpy).not.toHaveBeenCalled();
+    };
+    runDistrictFrame();
+    const wideCamX = camera.position.x;
+    const wideCamZ = camera.position.z;
+    // window resize / ResizeObserver 없이 폭만 820(< 900)으로 변경 → 같은 프레임에 즉시 측면 오프셋 제거
+    areaWidth = 820;
+    runDistrictFrame();
+    expect(Math.hypot(camera.position.x - wideCamX, camera.position.z - wideCamZ)).toBeGreaterThan(0.1);
 
     // 2. 드로어 프레이밍 정지 상태에서 메시 차폐 레이캐스트가 안정화 후 0회로 캐시된다.
     ctrl.clearDistrictFocus();

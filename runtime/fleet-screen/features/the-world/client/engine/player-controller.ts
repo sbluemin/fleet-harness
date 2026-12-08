@@ -9,7 +9,7 @@ import {
   type Intersection,
 } from "three";
 
-import { getConsoleAreaWidth, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
+import { getConsoleAreaWidth } from "@fleet-console/ui/console-area";
 
 import {
   WORLD_CAMPFIRE_BENCH_POS,
@@ -673,12 +673,6 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   let lastFocusClearOccVersion = -1;
   let lastFocusClearOccRef: readonly CameraOccluder[] | null = null;
   let lastFocusClearOccLen = -1;
-
-  // 구역 포커스 중 매 프레임 getBoundingClientRect() 강제 레이아웃을 피하기 위해 공유 Console 영역 리사이즈를 구독한다.
-  let cachedConsoleAreaWidth = getConsoleAreaWidth();
-  const unsubConsoleAreaResize = subscribeConsoleAreaResize((rect) => {
-    cachedConsoleAreaWidth = rect.width;
-  });
 
   // update() 호출 중 호이스팅된 차폐 헬퍼들이 공유하는 현재 프레임 입력 참조 (프레임당 0 클로저 할당)
   let curUpdateOpts!: Parameters<PlayerAndCameraController["update"]>[0];
@@ -3834,7 +3828,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       // 고정 미터 오프셋 대신 실제 finalDist·FOV·뷰포트 폭 비례 오프셋을 적용해 근접/와이드 화면에서도 건물 이탈을 방지한다.
       let targetDistrictLateral = 0;
       if (districtFraming && districtFocus) {
-        const viewportW = cachedConsoleAreaWidth || 1280;
+        const viewportW = (typeof window !== "undefined" ? getConsoleAreaWidth() : 1280) || 1280;
         if (viewportW >= 900) {
           const aspect = Math.max(0.75, opts.camera.aspect || 16 / 9);
           const shiftFraction = Math.min(0.20, 184 / viewportW);
@@ -3862,7 +3856,6 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       opts.camera.lookAt(lookX, lookY + skyLookLift, lookZ);
     },
     dispose() {
-      unsubConsoleAreaResize();
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
