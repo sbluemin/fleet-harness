@@ -530,6 +530,68 @@ describe("managed browser auth and on-demand frames", () => {
     expect(created[1]!.bounds.mock.calls.at(-1)?.[0]).toEqual({ x: 899, y: 699, width: 900, height: 700 });
     views.stop();
   });
+
+  it("separates local preview stream watch from remote viewer watch without altering browser view placement", async () => {
+    const ORIGIN = "http://127.0.0.1:4310";
+    let lifetime: DesktopBrowserSnapshot = {
+      generation: 1,
+      epoch: "life",
+      views: [{ ...view("agent-1"), visible: true, agent: true }],
+      commands: [],
+      watchedViewIds: ["agent-1"],
+      remoteWatchedViewIds: [],
+    };
+    const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
+    const fetch = vi.fn(async (input: string | URL | Request): Promise<Response> => {
+      const url = new URL(String(input));
+      if (url.pathname === DESKTOP_BROWSER_RELAY_PATH) {
+        return new Response(null, { status: 204 });
+      }
+      if (url.pathname === DESKTOP_BROWSER_PATH) return Response.json(lifetime);
+      if (url.pathname === DESKTOP_BROWSER_EVENTS_PATH) {
+        const frame = new TextEncoder().encode(`event: ${DESKTOP_BROWSER_EVENT}\ndata: ${JSON.stringify(lifetime)}\n\n`);
+        return new Response(new ReadableStream<Uint8Array>({ start: (controller) => { streams.push(controller); controller.enqueue(frame); } }));
+      }
+      return new Response(null, { status: 404 });
+    });
+    const created: Array<{ bounds: ReturnType<typeof vi.fn>; commands: string[] }> = [];
+    const paneBounds = { x: 20, y: 50, width: 420, height: 300 };
+    const shell = { isDestroyed: () => false, contentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }), park: vi.fn(), present: vi.fn(), remove: vi.fn(), scale: () => 1, reclaimFocus: vi.fn() } satisfies PageHost;
+    const watchEvents: Array<{ id: string; watching: boolean }> = [];
+    const remoteWatchEvents: Array<{ id: string; watching: boolean }> = [];
+    const publish = (next: DesktopBrowserSnapshot): void => {
+      lifetime = next;
+      streams.at(-1)!.enqueue(new TextEncoder().encode(`event: ${DESKTOP_BROWSER_EVENT}\ndata: ${JSON.stringify(lifetime)}\n\n`));
+    };
+    const views = createDesktopBrowserViews({
+      shell: () => shell,
+      consoleContents: () => null,
+      surface: { apply: vi.fn(), target: () => ({ host: shell, page: paneBounds }), lastPage: () => paneBounds, inputLocked: () => false, refresh: vi.fn(), dispose: vi.fn() },
+      createView: (partition) => fakeView(partition, created as never),
+      product: () => "Chrome/150.0",
+      userAgent: () => "Mozilla/5.0 Chrome/150.0",
+      fetch: fetch as typeof globalThis.fetch,
+      onWatch: (id, watching) => watchEvents.push({ id, watching }),
+      onRemoteWatch: (id, watching) => remoteWatchEvents.push({ id, watching }),
+    });
+    try {
+      await views.start(ORIGIN);
+      await vi.waitFor(() => expect(created).toHaveLength(1));
+      // Native pane placement follows pane bounds as usual; local watch streams without remote file-chooser/permission interception
+      expect(created[0]!.bounds.mock.calls.at(-1)?.[0]).toEqual(paneBounds);
+      expect(shell.present).toHaveBeenCalled();
+      expect(watchEvents).toEqual([{ id: "agent-1", watching: true }]);
+      expect(remoteWatchEvents).toEqual([]);
+      expect(created[0]!.commands).not.toContain("Page.setInterceptFileChooserDialog");
+
+      // Adding a real remote viewer enables remoteWatch + file chooser interception
+      publish({ ...lifetime, generation: 2, remoteWatchedViewIds: ["agent-1"] });
+      await vi.waitFor(() => expect(remoteWatchEvents).toEqual([{ id: "agent-1", watching: true }]));
+      expect(created[0]!.commands).toContain("Page.setInterceptFileChooserDialog");
+    } finally {
+      views.stop();
+    }
+  });
 });
 
 describe("http loopback view session guard", () => {

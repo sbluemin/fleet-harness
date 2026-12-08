@@ -122,8 +122,10 @@ export interface DesktopBrowserViewsDeps {
    * 뷰가 생긴 직후. 권한 요청을 탭 id 에 묶는 훅을 main 이 단다. 캡처 경로와 무관하고, 없으면 아무 일도 하지 않는다.
    */
   readonly onView?: (view: WebContentsView, viewId: string) => void;
-  /** 원격 시청(watch) 시작·종료를 main 에 알린다 — 시청 중일 때만 권한 요청을 원격으로 돌린다. */
+  /** 스트림 시청(로컬 채팅 공유 카드·원격 시청 모두 포함) 시작·종료를 main 의 송신기에 알린다. */
   readonly onWatch?: (viewId: string, watching: boolean) => void;
+  /** 원격(비로컬) 시청 시작·종료를 main 에 알린다 — 원격 시청 중일 때만 권한 요청을 원격으로 돌린다. */
+  readonly onRemoteWatch?: (viewId: string, watching: boolean) => void;
   /** 뷰가 닫히거나 떨어졌을 때 통합 송신기에 알린다. */
   readonly onViewClosed?: (viewId: string) => void;
   /** 뷰의 표시 크기·에뮬레이션 상태가 바뀌었을 때 통합 송신기에 알린다. */
@@ -606,16 +608,22 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
   });
 
   const watched = new Set<string>();
+  const remoteWatched = new Set<string>();
   const setFileChooserIntercept = (id: string, enabled: boolean): void => {
     const entry = live.get(id);
     if (!entry || !entry.attached || entry.view.webContents.isDestroyed()) return;
     if (typeof entry.view.webContents.debugger?.sendCommand !== "function") return;
     void entry.view.webContents.debugger.sendCommand("Page.setInterceptFileChooserDialog", { enabled }).catch(() => undefined);
   };
+  const stopRemoteWatch = (id: string): void => {
+    if (!remoteWatched.delete(id)) return;
+    setFileChooserIntercept(id, false);
+    deps.onRemoteWatch?.(id, false);
+  };
   const stopWatch = (id: string): void => {
+    stopRemoteWatch(id);
     if (!watched.delete(id)) return;
     stopStreamJpegFallback(id);
-    setFileChooserIntercept(id, false);
     deps.onWatch?.(id, false);
   };
   /**
@@ -737,13 +745,19 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     };
     flushStreamJpegFallback(id);
   };
-  function reconcileWatched(ids: ReadonlySet<string>): void {
+  function reconcileWatched(ids: ReadonlySet<string>, remoteIds: ReadonlySet<string>): void {
     for (const id of [...watched]) if (!ids.has(id) || !live.has(id)) stopWatch(id);
     for (const id of ids) {
       if (!live.has(id) || watched.has(id)) continue;
       watched.add(id);
-      setFileChooserIntercept(id, true);
       deps.onWatch?.(id, true);
+    }
+    for (const id of [...remoteWatched]) if (!remoteIds.has(id) || !live.has(id)) stopRemoteWatch(id);
+    for (const id of remoteIds) {
+      if (!live.has(id) || remoteWatched.has(id)) continue;
+      remoteWatched.add(id);
+      setFileChooserIntercept(id, true);
+      deps.onRemoteWatch?.(id, true);
     }
   }
 
@@ -1338,7 +1352,11 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       deps.passwords?.setVisible(spec.id, spec.visible, viewIsAgentTab(spec));
     }
     for (const command of snapshot.commands) run(command);
-    reconcileWatched(new Set(snapshot.watchedViewIds ?? []));
+    const watchedIds = new Set(snapshot.watchedViewIds ?? []);
+    const remoteWatchedIds = snapshot.remoteWatchedViewIds !== undefined
+      ? new Set(snapshot.remoteWatchedViewIds)
+      : watchedIds;
+    reconcileWatched(watchedIds, remoteWatchedIds);
   };
 
   const stream: DesktopEventStream = createDesktopEventStream<DesktopBrowserSnapshot>({

@@ -297,14 +297,22 @@ describe("browser chrome bridge handler table & surface authorization", () => {
     });
     const caller: ChromeBridgeCaller = { kind: "screen", windowId: "win-main" };
 
-    // Agent lock blocks navigate and `return`, permits `take` and `stop`.
+    // Agent lock blocks navigate and `return`, permits `newTab`, `take`, and `stop`.
     await bundle.dispatch("chrome.navigate", { surface: ref, url: "https://evil.example" }, caller);
     await bundle.dispatch("chrome.setControl", { surface: ref, control: "return" }, caller);
     expect(fake.consoleCalls).toHaveLength(0);
 
-    await bundle.dispatch("chrome.setControl", { surface: ref, control: "take" }, caller);
+    await bundle.dispatch("chrome.newTab", { surface: ref }, caller);
     expect(fake.consoleCalls).toHaveLength(1);
     expect(fake.consoleCalls[0]).toEqual({
+      path: "/api/v1/browser/objectives/global/tabs",
+      method: "POST",
+      body: { action: "create", spaceId: "default" },
+    });
+
+    await bundle.dispatch("chrome.setControl", { surface: ref, control: "take" }, caller);
+    expect(fake.consoleCalls).toHaveLength(2);
+    expect(fake.consoleCalls[1]).toEqual({
       path: "/api/v1/browser/objectives/global/control",
       method: "POST",
       body: { spaceId: "default", action: "take" },
@@ -314,12 +322,12 @@ describe("browser chrome bridge handler table & surface authorization", () => {
     fake.setControl({ holder: "user", spaceId: "default", reason: "Sign in", pointer: null });
     await bundle.dispatch("chrome.setControl", { surface: ref, control: "return", outcome: "completed" }, caller);
     await bundle.dispatch("chrome.setControl", { surface: ref, control: "return", outcome: "incomplete" }, caller);
-    expect(fake.consoleCalls[1]).toEqual({
+    expect(fake.consoleCalls[2]).toEqual({
       path: "/api/v1/browser/objectives/global/control",
       method: "POST",
       body: { spaceId: "default", action: "return", outcome: "completed" },
     });
-    expect(fake.consoleCalls[2]).toEqual({
+    expect(fake.consoleCalls[3]).toEqual({
       path: "/api/v1/browser/objectives/global/control",
       method: "POST",
       body: { spaceId: "default", action: "return", outcome: "incomplete" },
