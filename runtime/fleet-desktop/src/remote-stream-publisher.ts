@@ -64,6 +64,7 @@ const OFFSCREEN_STILL_MIN_INTERVAL_MS = 250;
 const OFFSCREEN_STILL_IDLE_RETRY_MS = 1_000;
 const DEFAULT_CAPABILITY_PROBE_WAIT_MS = 2_000;
 const DEFAULT_FIRST_USABLE_VIDEO_TIMEOUT_MS = 2_000;
+const INITIAL_BROWSER_FRAME_BOOTSTRAP_MS = 80;
 const DEFAULT_RAW_FRAME_ACK_TIMEOUT_MS = 1_000;
 const RAW_FRAME_PACING_JITTER_TOLERANCE_MS = 4;
 const HARD_MAX_RAW_FRAME_LONG_EDGE = 1920;
@@ -91,6 +92,10 @@ export interface SubscribableWebContents {
   ) => void;
   endFrameSubscription?: () => void;
   invalidate?: () => void;
+  capturePage?: (
+    rect?: Rectangle,
+    opts?: { readonly stayHidden?: boolean; readonly stayAwake?: boolean },
+  ) => Promise<NativeImage | SubscribableNativeImage>;
 }
 
 export interface ResolvedConnectionForPublisher {
@@ -252,6 +257,7 @@ interface BrowserFrameSubscriptionState {
   readonly streamEpoch: number;
   readonly contents: SubscribableWebContents;
   firstVideoTimer: ReturnType<typeof setTimeout> | null;
+  bootstrapTimer: ReturnType<typeof setTimeout> | null;
   pacingTimer: ReturnType<typeof setTimeout> | null;
   sentDecoderConfigForEpoch: boolean;
   sentUsableKeyframeForEpoch: boolean;
@@ -341,6 +347,10 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
     if (sub.firstVideoTimer !== null) {
       cancel(sub.firstVideoTimer);
       sub.firstVideoTimer = null;
+    }
+    if (sub.bootstrapTimer !== null) {
+      cancel(sub.bootstrapTimer);
+      sub.bootstrapTimer = null;
     }
     if (sub.pacingTimer !== null) {
       cancel(sub.pacingTimer);
@@ -604,6 +614,7 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
       streamEpoch,
       contents: wc,
       firstVideoTimer: null,
+      bootstrapTimer: null,
       pacingTimer: null,
       sentDecoderConfigForEpoch: false,
       sentUsableKeyframeForEpoch: false,
@@ -642,6 +653,10 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
         if (!nativeImg || (typeof nativeImg.isEmpty === "function" && nativeImg.isEmpty())) {
           return;
         }
+        if (sub.bootstrapTimer !== null) {
+          cancel(sub.bootstrapTimer);
+          sub.bootstrapTimer = null;
+        }
         // in-flight 1건이 진행 중이면 변환(resize/toBitmap) 없이 최신 1장만 유지한다.
         if (inFlightRawFrame !== null) {
           sub.pendingImage = nativeImg;
@@ -663,6 +678,28 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
         dispatchNativeImage(connSlot, slot, sub, nativeImg, currentInfo);
       });
       wc.invalidate?.();
+      // 주차된 정적 페이지는 invalidate 만으로 첫 컴포지터 프레임이 늦거나 안 올 수 있어 단발 capturePage 로 첫 키프레임을 보장한다.
+      if (typeof wc.capturePage === "function") {
+        sub.bootstrapTimer = schedule(() => {
+          sub.bootstrapTimer = null;
+          if (disposed || slot.browserSub !== sub || sub.nextFrameSeq > 0 || sub.pendingImage !== null) return;
+          if (!isSubscriptionAuthorized(connSlot, slot, sub)) return;
+          void wc.capturePage!({ x: 0, y: 0, width: 0, height: 0 }, { stayHidden: false, stayAwake: true })
+            .then((image) => {
+              if (disposed || slot.browserSub !== sub || sub.nextFrameSeq > 0) return;
+              const currentInfo = isSubscriptionAuthorized(connSlot, slot, sub);
+              if (!currentInfo) return;
+              const nativeImg = image as unknown as SubscribableNativeImage;
+              if (!nativeImg || (typeof nativeImg.isEmpty === "function" && nativeImg.isEmpty())) return;
+              if (inFlightRawFrame !== null) {
+                if (sub.pendingImage === null) sub.pendingImage = nativeImg;
+                return;
+              }
+              dispatchNativeImage(connSlot, slot, sub, nativeImg, currentInfo);
+            })
+            .catch(() => undefined);
+        }, INITIAL_BROWSER_FRAME_BOOTSTRAP_MS);
+      }
       return true;
     } catch {
       stopBrowserFrameSubscription(slot);

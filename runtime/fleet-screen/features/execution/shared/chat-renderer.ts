@@ -171,12 +171,10 @@ export interface AgentConversationProps {
   readonly decision?: { readonly line: ReactNode; readonly card: ReactNode } | null;
   /** Optional domain-owned inline content and footer; omitted parts keep the standard message renderer. */
   readonly messageContent?: (entry: Extract<GroupTimelineEntry, { kind: "message" }>) => { readonly body?: ReactNode; readonly footer?: ReactNode } | undefined;
-  /** Below the working line — the plugin's own composer, a slot renderer receiving trailing entries, or a way back. */
-  readonly composer?: ReactNode | ((slots: { readonly trailing: ReactNode }) => ReactNode);
-  /** Host-surface controls in the composer's trailing slot, or the top bar when the composer supplies no slot (for example Commodore settings chips). */
-  readonly composerTopEnd?: ReactNode;
-  /** Opt this conversation into the host's plugin summaries above the composer. Omitted on read-only records. */
-  readonly composerTopEntries?: boolean;
+  /** Below the working line — the plugin's own composer, or a way back. */
+  readonly composer?: ReactNode;
+  /** Seat the working line as one row directly above the composer. Omitted on read-only records. */
+  readonly inlineWorking?: boolean;
   /** How the person's inline references (a message's `references`) open and look. */
   readonly references?: AgentChatReferenceHost;
   /**
@@ -245,5 +243,4 @@ export interface ClientAgentChatCapability {
   readonly Conversation: ComponentType<AgentConversationProps>;
   readonly DecisionCard: ComponentType<AgentDecisionCardProps>;
   readonly Ledger: ComponentType<AgentLedgerProps>;
-  readonly ComposerTopEntries?: ComponentType;
 }

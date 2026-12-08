@@ -15,18 +15,17 @@ import type { ConversationSurfaceDescriptor } from "../../workspace/shared/conve
 import { actionFailureWord } from "./commodore-chat.js";
 import { CommodoreChatPane } from "./commodore-chat-pane.js";
 import { attachToCommodoreComposer, CommodoreClearButton, CommodoreDescription, fillCommodoreComposerDraft } from "./commodore-inbox-section.js";
-import { CommodoreComposerSettings } from "./commodore-composer-settings.js";
 import { openReferencedObjective, useCommodoreReferenceHost } from "./commodore-reference-input.js";
 import { commodoreMongleState } from "./commodore-header.js";
 import { CommodoreMapScreen } from "./commodore-map/map-view.js";
 import { CommodoreMapToggle } from "./commodore-map/map-toggle.js";
 import { formatMemoryReviewDraft, mapPanelFacts } from "./commodore-map/map-panel.js";
 import { readCommodoreMapMode, requestCommodoreMapEdit, setCommodoreMapMode, setCommodoreMapSelection, subscribeCommodoreMapMode, useCommodoreMapEditRequest, useCommodoreMapMode } from "./commodore-map/map-mode.js";
-import { COMMODORE_INBOX_SECTION_ID, loadCommodore, openCommodoreMobile, readCommodore, subscribeCommodore, useCommodore, useCommodoreMemory } from "./commodore-state.js";
+import { COMMODORE_INBOX_SECTION_ID, openCommodoreMobile, readCommodore, subscribeCommodore, useCommodore, useCommodoreMemory } from "./commodore-state.js";
 import { openCommanderConversation } from "../../workspace/client/commander-tab/commander-navigation.js";
 import { useConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
 import { useTheaterInboxState } from "../../workspace/client/theater-inbox/store.js";
-import { readCommodoreList, setZoneCommodore, useZoneCommodore } from "./commodore-list.js";
+import { setZoneCommodore, useZoneCommodore } from "./commodore-list.js";
 import {
   COMMODORE_SURFACE_ID,
   COMMODORE_UUID,
@@ -82,16 +81,6 @@ export function CommodoreZoneHost(): null {
   const commodoreId = fromSelection ?? (selection === null ? zone ?? fromInbox : fromInbox);
   useEffect(() => {
     if (commodoreId && COMMODORE_UUID.test(commodoreId)) setZoneCommodore(commodoreId);
-  }, [commodoreId]);
-  useEffect(() => {
-    const onOpenPool = () => {
-      const target = (commodoreId && COMMODORE_UUID.test(commodoreId) ? commodoreId : null)
-        ?? readCommodoreList().find((row) => COMMODORE_UUID.test(row.commodoreId))?.commodoreId;
-      if (!target) return;
-      openCommodoreTheaterSettings(target, "pool");
-    };
-    window.addEventListener("fleet:open-routing-pool", onOpenPool);
-    return () => window.removeEventListener("fleet:open-routing-pool", onOpenPool);
   }, [commodoreId]);
   return null;
 }
@@ -442,21 +431,9 @@ export function CommodoreBrowserTabPreviews({
   );
 }
 
-/** 목표의 그룹 대화도 소유 사령관의 설정을 편집한다. 실행 중인 지휘관 세션의 좌표와는 별개다. */
-export function CommodoreGroupComposerSettings({ commodoreId, language, onFailure }: {
-  readonly commodoreId: string;
-  readonly language: "en" | "ko";
-  readonly onFailure: (message: string | null) => void;
-}) {
-  const { view } = useCommodore(commodoreId);
-  const t = getT(language);
-  useEffect(() => { void loadCommodore(commodoreId); }, [commodoreId]);
-  return view ? <CommodoreComposerSettings t={t} commodoreId={commodoreId} view={view} onFail={(error) => onFailure(actionFailureWord(t, error))} onClear={() => onFailure(null)} /> : null;
-}
-
 /**
  * 가운데 칸의 사령관 대화 — 공유 사령관 대화 본문(`CommodoreChatPane`) 위에 메인 창 전용
- * 신경망 지도(`CommodoreMapScreen`), 컴포저 설정(`CommodoreComposerSettings`), 화면공유 미리보기,
+ * 신경망 지도(`CommodoreMapScreen`), 화면공유 미리보기,
  * 보드 행위·OpenUI 탐색 경로를 얹는다.
  */
 function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap, language, onBack }: { readonly commodoreId: string; readonly theaterId: string | null; readonly readOnly: boolean; readonly startMap: { readonly node: string | null } | null; readonly language: "en" | "ko"; readonly onBack: () => void }) {
@@ -464,8 +441,6 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
   const reveal = useCommodoreReveal(commodoreId);
   const failure = useConversationFailure(commodoreId);
   const setFailure = useCallback((next: string | null) => setConversationFailure(commodoreId, next), [commodoreId]);
-  const fail = useCallback((error: unknown) => setFailure(actionFailureWord(t, error)), [setFailure, t]);
-  const clearFailure = useCallback(() => setFailure(null), [setFailure]);
   const ledgerOpen = useCommodoreLedger(commodoreId);
   const setLedgerOpen = useCallback((open: boolean) => setCommodoreLedger(commodoreId, open), [commodoreId]);
 
@@ -491,8 +466,6 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
     },
   }), [t, screenTheaterId, references]);
 
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  useEffect(() => { setSettingsOpen(false); }, [commodoreId]);
   const mapMode = useCommodoreMapMode(commodoreId);
   const editRequest = useCommodoreMapEditRequest(commodoreId);
   const [mapFailure, setMapFailure] = useState<string | null>(null);
@@ -508,9 +481,6 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
   }, [commodoreId]);
 
   const { view } = useCommodore(commodoreId);
-  const topSettings = !readOnly && view ? (
-    <CommodoreComposerSettings t={t} commodoreId={commodoreId} view={view} onFail={fail} onClear={clearFailure} onOpenChange={setSettingsOpen} />
-  ) : null;
   const mapScreen = mapMode === "map" && view ? (
     <CommodoreMapScreen
       t={t}
@@ -540,8 +510,7 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
       onConsumeReveal={consumeCommodoreReveal}
       openBoardAction={openBoardAction}
       openUIOpen={openUIOpen}
-      composerTopEnd={topSettings}
-      composerTopEntries={!readOnly}
+      inlineWorking={!readOnly}
       ledgerOpen={ledgerOpen}
       onLedgerOpenChange={setLedgerOpen}
       failure={failure}
@@ -553,7 +522,6 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
           <CommodoreBrowserTabPreviews commodoreId={commodoreId} language={language} />
         </>
       ) : null}
-      dataSettingsOpen={settingsOpen}
     />
   );
 }

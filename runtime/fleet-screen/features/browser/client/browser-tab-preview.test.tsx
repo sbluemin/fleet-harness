@@ -4,6 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BrowserChatPreview } from "@fleet-console/protocol/features/browser/shared/chat-preview";
+import { decodeRemoteStreamPacket, encodeRemoteStreamPacket } from "@fleet-console/protocol/foundation/remote-stream/wire";
 
 import {
   bindActiveServerForTest,
@@ -63,29 +64,74 @@ let root: Root | null = null;
 let container: HTMLDivElement | null = null;
 const cleanups: Array<() => void> = [];
 let originalIO: typeof globalThis.IntersectionObserver | undefined;
-let originalCreateObjectURL: typeof URL.createObjectURL | undefined;
-let originalRevokeObjectURL: typeof URL.revokeObjectURL | undefined;
-let createdUrls: string[] = [];
-let revokedUrls: string[] = [];
+let originalCreateImageBitmap: typeof globalThis.createImageBitmap | undefined;
+let activeStreamSockets: FakeStreamSocket[] = [];
+
+function createFakeStreamSocket() {
+  const sentControls: Array<Record<string, unknown>> = [];
+  let readyState: 0 | 1 | 2 | 3 = 1;
+  let seq = 0;
+  return {
+    get readyState() { return readyState; },
+    onmessage: null as ((event: { readonly data: string | ArrayBuffer }) => void) | null,
+    onclose: null as ((event: { readonly code: number; readonly reason: string }) => void) | null,
+    onerror: null as (() => void) | null,
+    sentControls,
+    send(data: string | ArrayBufferLike | ArrayBufferView) {
+      if (typeof data === "string") return;
+      const bytes = ArrayBuffer.isView(data)
+        ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+        : new Uint8Array(data);
+      const decoded = decodeRemoteStreamPacket(bytes);
+      if (decoded.ok && decoded.packet.kind === "control") {
+        sentControls.push(decoded.packet.message as unknown as Record<string, unknown>);
+      }
+    },
+    close(code = 1000, reason = "") {
+      if (readyState === 3) return;
+      readyState = 3;
+      this.onclose?.({ code, reason });
+    },
+    pushPacket(packet: Parameters<typeof encodeRemoteStreamPacket>[0]) {
+      const encoded = encodeRemoteStreamPacket(packet);
+      const ab = new ArrayBuffer(encoded.byteLength);
+      new Uint8Array(ab).set(encoded);
+      this.onmessage?.({ data: ab });
+    },
+    pushBrowserFrame(tabId: string, width = 1280, height = 800, epoch = 1) {
+      seq += 1;
+      this.pushPacket({
+        kind: "jpeg",
+        header: {
+          channel: "browser",
+          targetId: tabId,
+          streamEpoch: epoch,
+          seq,
+          capturedAtMs: Date.now(),
+          width,
+          height,
+          cssWidth: width,
+          cssHeight: height,
+        },
+        data: new Uint8Array([0xff, 0xd8, 0xff, seq & 0xff, 0xd9]),
+      });
+    },
+  };
+}
+type FakeStreamSocket = ReturnType<typeof createFakeStreamSocket>;
 
 beforeEach(() => {
   channels.clear();
   FakeIntersectionObserver.instances = [];
-  createdUrls = [];
-  revokedUrls = [];
+  activeStreamSockets = [];
   originalIO = globalThis.IntersectionObserver;
   globalThis.IntersectionObserver = FakeIntersectionObserver as unknown as typeof IntersectionObserver;
-  originalCreateObjectURL = URL.createObjectURL;
-  originalRevokeObjectURL = URL.revokeObjectURL;
-  let nextId = 0;
-  URL.createObjectURL = vi.fn(() => {
-    const url = `blob:preview-${++nextId}`;
-    createdUrls.push(url);
-    return url;
-  });
-  URL.revokeObjectURL = vi.fn((url: string) => {
-    revokedUrls.push(url);
-  });
+  originalCreateImageBitmap = globalThis.createImageBitmap;
+  globalThis.createImageBitmap = vi.fn(async () => ({ width: 1280, height: 800, close: vi.fn() })) as unknown as typeof createImageBitmap;
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => ({
+    drawImage: vi.fn(),
+    clearRect: vi.fn(),
+  }) as unknown as CanvasRenderingContext2D);
 });
 
 afterEach(() => {
@@ -97,8 +143,8 @@ afterEach(() => {
   while (cleanups.length > 0) cleanups.pop()?.();
   resetBrowserSurfaceStateForTests();
   if (originalIO !== undefined) globalThis.IntersectionObserver = originalIO;
-  if (originalCreateObjectURL !== undefined) URL.createObjectURL = originalCreateObjectURL;
-  if (originalRevokeObjectURL !== undefined) URL.revokeObjectURL = originalRevokeObjectURL;
+  if (originalCreateImageBitmap !== undefined) globalThis.createImageBitmap = originalCreateImageBitmap;
+  vi.restoreAllMocks();
 });
 
 function mount(element: React.ReactElement): HTMLDivElement {
@@ -130,7 +176,20 @@ function setupManagedDesktop(
     ...(managed ? { shell: { managed } } : { shell: { managed: null } }),
   });
   cleanups.push(bindScreenSlotsForTest(fake.slots));
-  const connection = createFakeServerConnection({ id: "srv-local", kind: "home", status: "open", onRequest });
+  const connection = createFakeServerConnection({
+    id: "srv-local",
+    kind: "home",
+    status: "open",
+    onRequest,
+    onSocket: (kind) => {
+      if (kind === "remote-stream") {
+        const socket = createFakeStreamSocket();
+        activeStreamSockets.push(socket);
+        return { socket: socket as never, grant: { role: "viewer" } };
+      }
+      throw new Error(`Unexpected socket kind: ${kind}`);
+    },
+  });
   const store = createServerStore({ connection, screenStorage: testStorage.storage });
   cleanups.push(() => store.dispose());
   cleanups.push(bindActiveServerForTest(store));
@@ -235,10 +294,7 @@ describe("BrowserTabPreviewCard", () => {
       }
       if (path.includes("/preview-frame")) {
         framePaths.push(path);
-        return new Response(new Uint8Array([0xff, 0xd8, 0xff]), {
-          status: 200,
-          headers: { "Content-Type": "image/jpeg" },
-        });
+        return new Response(null, { status: 500 });
       }
       if (path === "/api/v1/browser/objectives/global/tabs" && init?.method === "POST") {
         tabSelectBodies.push(JSON.parse(String(init.body)));
@@ -247,7 +303,16 @@ describe("BrowserTabPreviewCard", () => {
       return new Response(null, { status: 404 });
     });
 
-    const countRequests = (tabId: string) => framePaths.filter((path) => path.includes(`tabId=${tabId}`)).length;
+    const subscribedTabs = () => activeStreamSockets.flatMap((sock) =>
+      sock.sentControls
+        .filter((msg) => msg.type === "subscribe" && msg.channel === "browser")
+        .map((msg) => ({ targetId: msg.targetId, quality: msg.quality })),
+    );
+    const unsubscribedTabs = () => activeStreamSockets.flatMap((sock) =>
+      sock.sentControls
+        .filter((msg) => msg.type === "unsubscribe" && msg.channel === "browser")
+        .map((msg) => msg.targetId),
+    );
 
     const resolveActors = vi.fn((previews: readonly BrowserChatPreview[]) => (
       resolveCommodoreBrowserPreviewSpeakers({
@@ -311,24 +376,34 @@ describe("BrowserTabPreviewCard", () => {
       formatBrowserPreviewAction("navigate", getBrowserT("en")),
     );
 
-    // Not visible yet -> zero preview-frame requests
+    // Not visible yet -> zero remote-stream subscriptions and zero legacy /preview-frame polling
     expect(framePaths).toHaveLength(0);
+    expect(activeStreamSockets).toHaveLength(0);
 
-    // Make all 4 cards visible -> 4 requests, all using spaceId (commodore:CMD_1), NOT ownerId
+    // Make all 4 cards visible -> 1 shared remote-stream WS subscribing all 4 tabs at quality="high", zero /preview-frame
     const resolvesBeforeFrames = resolveActors.mock.calls.length;
     act(() => {
       for (const observer of FakeIntersectionObserver.instances) observer.trigger(true);
     });
-    await flushMicrotasks();
+    await flushMicrotasks(12);
 
-    const encodedSpace = encodeURIComponent(`commodore:${CMD_1}`);
-    expect(framePaths).toEqual([
-      `/api/v1/browser/objectives/${encodedSpace}/preview-frame?participantId=${encodeURIComponent(`commodore:${CMD_1}`)}&tabId=tab-self`,
-      `/api/v1/browser/objectives/${encodedSpace}/preview-frame?participantId=obj-alpha&tabId=tab-cmd`,
-      `/api/v1/browser/objectives/${encodedSpace}/preview-frame?participantId=mem-card-1&tabId=tab-mem-1`,
-      `/api/v1/browser/objectives/${encodedSpace}/preview-frame?participantId=mem-card-2&tabId=tab-mem-2`,
+    expect(framePaths).toHaveLength(0);
+    expect(activeStreamSockets).toHaveLength(1);
+    expect(subscribedTabs()).toEqual([
+      { targetId: "tab-self", quality: "high" },
+      { targetId: "tab-cmd", quality: "high" },
+      { targetId: "tab-mem-1", quality: "high" },
+      { targetId: "tab-mem-2", quality: "high" },
     ]);
-    expect(node.querySelectorAll(".browser-tab-preview-img")).toHaveLength(4);
+    expect(node.querySelectorAll("canvas.browser-tab-preview-canvas")).toHaveLength(4);
+    act(() => {
+      activeStreamSockets[0]!.pushBrowserFrame("tab-self");
+      activeStreamSockets[0]!.pushBrowserFrame("tab-cmd");
+      activeStreamSockets[0]!.pushBrowserFrame("tab-mem-1");
+      activeStreamSockets[0]!.pushBrowserFrame("tab-mem-2");
+    });
+    await flushMicrotasks(12);
+    expect(node.querySelectorAll(".browser-tab-preview-placeholder")).toHaveLength(0);
     // Frame updates must not re-run actor resolution
     expect(resolveActors.mock.calls.length).toBe(resolvesBeforeFrames);
 
@@ -395,69 +470,47 @@ describe("BrowserTabPreviewCard", () => {
     expect(mem1Card.classList.contains("is-maximized")).toBe(false);
     expect(mem1Card.querySelector(".browser-tab-preview-resize")).not.toBeNull();
 
-    // Partial docking: dock tab-cmd and advance one poll interval -> 0 new requests for tab-cmd, remaining tabs keep polling
+    // Partial docking: dock tab-cmd -> unsubscribes ONLY tab-cmd; remaining 3 tabs stay subscribed
     const surface = selectSpaceSpy.mock.calls[0]![0];
     act(() => {
       pages!.setPresentation(surface, "attached");
       emitChannel("browser:state", { browserId: "global", activeTabId: "tab-cmd" });
     });
-    await flushMicrotasks();
+    await flushMicrotasks(10);
 
     expect(node.querySelector('[data-browser-preview-tab="tab-cmd"]')).toBeNull();
-    const beforeDockPoll = {
-      self: countRequests("tab-self"),
-      cmd: countRequests("tab-cmd"),
-      mem1: countRequests("tab-mem-1"),
-      mem2: countRequests("tab-mem-2"),
-    };
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(500);
-    });
-    await flushMicrotasks();
+    expect(unsubscribedTabs()).toContain("tab-cmd");
+    expect(unsubscribedTabs()).not.toContain("tab-self");
+    expect(unsubscribedTabs()).not.toContain("tab-mem-1");
+    expect(unsubscribedTabs()).not.toContain("tab-mem-2");
 
-    expect(countRequests("tab-cmd")).toBe(beforeDockPoll.cmd);
-    expect(countRequests("tab-self")).toBeGreaterThan(beforeDockPoll.self);
-    expect(countRequests("tab-mem-1")).toBeGreaterThan(beforeDockPoll.mem1);
-    expect(countRequests("tab-mem-2")).toBeGreaterThan(beforeDockPoll.mem2);
-
-    // Undocking restores tab-cmd card
+    // Undocking restores tab-cmd card and re-subscribes it at high quality
     act(() => {
       pages!.setPresentation(surface, "none");
     });
-    await flushMicrotasks();
+    await flushMicrotasks(10);
     expect(node.querySelector('[data-browser-preview-tab="tab-cmd"]')).not.toBeNull();
     act(() => {
       for (const observer of FakeIntersectionObserver.instances) observer.trigger(true);
     });
-    await flushMicrotasks();
+    await flushMicrotasks(10);
+    expect(subscribedTabs().filter((s) => s.targetId === "tab-cmd")).toHaveLength(2);
 
-    // Terminate ONLY memberTwo -> advance one poll interval -> 0 new requests for tab-mem-2, remaining 3 sessions keep polling
+    // Terminate ONLY memberTwo -> unsubscribes tab-mem-2 while remaining 3 cards keep live stream canvases
     act(() => {
       emitChannel("objective-use:state", {
         browserPreviews: [commodoreSelf, commanderPreview, memberOne, otherCommodore],
       });
     });
-    await flushMicrotasks();
+    await flushMicrotasks(10);
 
     expect(node.querySelector('[data-browser-preview-tab="tab-mem-2"]')).toBeNull();
-    const beforeEndPoll = {
-      self: countRequests("tab-self"),
-      cmd: countRequests("tab-cmd"),
-      mem1: countRequests("tab-mem-1"),
-      mem2: countRequests("tab-mem-2"),
-    };
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(500);
-    });
-    await flushMicrotasks();
-
-    expect(countRequests("tab-mem-2")).toBe(beforeEndPoll.mem2);
-    expect(countRequests("tab-self")).toBeGreaterThan(beforeEndPoll.self);
-    expect(countRequests("tab-cmd")).toBeGreaterThan(beforeEndPoll.cmd);
-    expect(countRequests("tab-mem-1")).toBeGreaterThan(beforeEndPoll.mem1);
+    expect(unsubscribedTabs()).toContain("tab-mem-2");
+    expect(node.querySelectorAll("canvas.browser-tab-preview-canvas")).toHaveLength(3);
+    expect(framePaths).toHaveLength(0);
   });
 
-  it("aborts in-flight requests, discards previous images immediately, and ignores late responses across tab switch and end", async () => {
+  it("unsubscribes old tab immediately, clears previous frame across tab switch, and closes remote-stream socket on end", async () => {
     const tab1: BrowserChatPreview = {
       ownerId: `commodore:${CMD_1}`,
       participantId: `commodore:${CMD_1}`,
@@ -479,15 +532,9 @@ describe("BrowserTabPreviewCard", () => {
       action: "act",
     };
 
-    const pending: Array<{ path: string; signal: AbortSignal | null | undefined; resolve: (res: Response) => void }> = [];
-    const request = vi.fn((path: string, init?: RequestInit) => {
+    const request = vi.fn((path: string) => {
       if (path === "/api/v1/objective-use") {
         return Promise.resolve(new Response(JSON.stringify({ browserPreviews: [tab1] }), { status: 200 }));
-      }
-      if (path.includes("/preview-frame")) {
-        return new Promise<Response>((resolve) => {
-          pending.push({ path, signal: init?.signal, resolve });
-        });
       }
       return Promise.resolve(new Response(null, { status: 404 }));
     });
@@ -498,49 +545,52 @@ describe("BrowserTabPreviewCard", () => {
         <BrowserTabPreviewCard commodoreId={CMD_1} resolveActors={fixtureActors} />
       </ComputerScreenShareProvider>,
     );
-    await flushMicrotasks();
+    await flushMicrotasks(10);
 
     act(() => {
       for (const observer of FakeIntersectionObserver.instances) observer.trigger(true);
     });
-    await flushMicrotasks();
+    await flushMicrotasks(12);
 
-    expect(pending).toHaveLength(1);
-    expect(pending[0]!.path).toContain("tabId=tab-1");
-    pending[0]!.resolve(new Response(new Uint8Array([1, 2, 3]), { status: 200 }));
-    await flushMicrotasks();
-    expect(node.querySelector(".browser-tab-preview-img")?.getAttribute("src")).toBe("blob:preview-1");
+    expect(activeStreamSockets).toHaveLength(1);
+    const sock = activeStreamSockets[0]!;
+    expect(sock.sentControls).toContainEqual(expect.objectContaining({ type: "subscribe", channel: "browser", targetId: "tab-1", quality: "high" }));
+    act(() => {
+      sock.pushBrowserFrame("tab-1", 1280, 800, 1);
+    });
+    await flushMicrotasks(12);
+    expect(node.querySelector(".browser-tab-preview-placeholder")).toBeNull();
+    expect(node.querySelector("canvas.browser-tab-preview-canvas")).not.toBeNull();
 
     // Switch to Tab 2 via SSE while Tab 1 is active
     act(() => {
       emitChannel("objective-use:state", { browserPreviews: [tab2] });
     });
-    await flushMicrotasks();
+    await flushMicrotasks(12);
 
-    // Old image is revoked & never displayed under Tab 2's title
+    // Tab 1 is unsubscribed, waiting placeholder returns until Tab 2 frame arrives, and Tab 2 subscribes at high quality
     expect(node.querySelector(".browser-tab-preview-title")?.textContent).toBe("Second Tab");
-    expect(node.querySelector(".browser-tab-preview-img")).toBeNull();
-    expect(revokedUrls).toContain("blob:preview-1");
+    expect(node.querySelector(".browser-tab-preview-placeholder")).not.toBeNull();
+    expect(sock.sentControls).toContainEqual(expect.objectContaining({ type: "unsubscribe", channel: "browser", targetId: "tab-1" }));
+    const activeSock = activeStreamSockets.at(-1)!;
+    expect(activeSock.sentControls).toContainEqual(expect.objectContaining({ type: "subscribe", channel: "browser", targetId: "tab-2", quality: "high" }));
 
-    // Session key preserved -> Tab 2 starts immediately with a single request (no re-observe needed)
-    expect(pending).toHaveLength(2);
-    expect(pending[1]!.path).toContain("tabId=tab-2");
-    expect(pending[1]!.signal?.aborted).toBe(false);
+    // Late frame for Tab 1 is ignored and never clears Tab 2's waiting state
+    act(() => {
+      activeSock.pushBrowserFrame("tab-1", 1280, 800, 1);
+    });
+    await flushMicrotasks(10);
+    expect(node.querySelector(".browser-tab-preview-placeholder")).not.toBeNull();
 
-    // End preview while Tab 2 fetch is still pending -> aborts immediately & unmounts card
+    // End preview -> unsubscribes Tab 2, closes stream socket, and unmounts card
     act(() => {
       emitChannel("objective-use:state", { browserPreviews: [] });
     });
-    await flushMicrotasks();
+    await flushMicrotasks(12);
 
-    expect(pending[1]!.signal?.aborted).toBe(true);
     expect(node.querySelector(".browser-tab-preview")).toBeNull();
-
-    // Release the stale Tab 2 pending response AFTER end -> must not create a leaked object URL
-    const createdBeforeLateResolve = createdUrls.length;
-    pending[1]!.resolve(new Response(new Uint8Array([4, 5, 6]), { status: 200 }));
-    await flushMicrotasks();
-    expect(createdUrls.length).toBe(createdBeforeLateResolve);
+    expect(activeSock.readyState).toBe(3);
+    expect(request.mock.calls.some(([path]) => path.includes("preview-frame"))).toBe(false);
   });
 
   it("C1 + V2: renders clickable handoff pill with countdown/reason/expired state and dismisses open header popovers on maximize", async () => {
@@ -610,5 +660,136 @@ describe("BrowserTabPreviewCard", () => {
     expect(node.querySelector(".browser-tab-preview-card.is-maximized")).not.toBeNull();
     expect(onDocPointerDown).toHaveBeenCalledTimes(1);
     expect(openCalls.length).toBeGreaterThanOrEqual(0);
+  });
+
+  it("renders independent canvases when two participants share one tab and keeps the surviving card live after either unmounts", async () => {
+    const sharedOne: BrowserChatPreview = {
+      ownerId: "obj-alpha",
+      participantId: "participant-a",
+      actorLabel: "Commander",
+      spaceId: `commodore:${CMD_1}`,
+      tabId: "tab-shared",
+      title: "Shared App",
+      url: "https://fleet.example/shared",
+      action: "observe",
+    };
+    const sharedTwo: BrowserChatPreview = {
+      ownerId: "obj-alpha",
+      participantId: "participant-b",
+      actorLabel: "Member",
+      spaceId: `commodore:${CMD_1}`,
+      tabId: "tab-shared",
+      title: "Shared App",
+      url: "https://fleet.example/shared",
+      action: "act",
+    };
+
+    const drawCounts = new WeakMap<HTMLCanvasElement, number>();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
+      return {
+        drawImage: vi.fn(() => {
+          drawCounts.set(this, (drawCounts.get(this) ?? 0) + 1);
+        }),
+        clearRect: vi.fn(),
+      } as unknown as CanvasRenderingContext2D;
+    });
+
+    const request = vi.fn(async (path: string) => {
+      if (path === "/api/v1/objective-use") {
+        return new Response(JSON.stringify({ browserPreviews: [sharedOne, sharedTwo] }), { status: 200 });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const { managed } = setupManagedDesktop(request);
+    const node = mount(
+      <ComputerScreenShareProvider managed={managed} connectionId="srv-local">
+        <BrowserTabPreviewCard commodoreId={CMD_1} resolveActors={fixtureActors} />
+      </ComputerScreenShareProvider>,
+    );
+    await flushMicrotasks(10);
+
+    act(() => {
+      for (const observer of FakeIntersectionObserver.instances) observer.trigger(true);
+    });
+    await flushMicrotasks(12);
+
+    const canvases = Array.from(node.querySelectorAll<HTMLCanvasElement>("canvas.browser-tab-preview-canvas"));
+    expect(canvases).toHaveLength(2);
+    const [canvasA, canvasB] = canvases as [HTMLCanvasElement, HTMLCanvasElement];
+
+    // Simulate RemoteStreamHub broadcasting a frame to every open viewer socket subscribed to tab-shared.
+    act(() => {
+      for (const sock of activeStreamSockets) {
+        if (sock.readyState === 1) sock.pushBrowserFrame("tab-shared");
+      }
+    });
+    await flushMicrotasks(12);
+
+    expect(drawCounts.get(canvasA) ?? 0).toBeGreaterThan(0);
+    expect(drawCounts.get(canvasB) ?? 0).toBeGreaterThan(0);
+
+    // Unmount participant-b; participant-a must keep receiving and painting new frames on its own canvas.
+    const drawsABeforeUnmount = drawCounts.get(canvasA) ?? 0;
+    act(() => {
+      emitChannel("objective-use:state", { browserPreviews: [sharedOne] });
+    });
+    await flushMicrotasks(12);
+
+    act(() => {
+      for (const sock of activeStreamSockets) {
+        if (sock.readyState === 1) sock.pushBrowserFrame("tab-shared");
+      }
+    });
+    await flushMicrotasks(12);
+
+    expect(node.querySelectorAll("canvas.browser-tab-preview-canvas")).toHaveLength(1);
+    expect(drawCounts.get(canvasA) ?? 0).toBeGreaterThan(drawsABeforeUnmount);
+    expect(node.querySelector(".browser-tab-preview-placeholder")).toBeNull();
+
+    // Re-add participant-b, then unmount participant-a (primary session owner); participant-b must stay live.
+    act(() => {
+      emitChannel("objective-use:state", { browserPreviews: [sharedOne, sharedTwo] });
+    });
+    await flushMicrotasks(10);
+    act(() => {
+      for (const observer of FakeIntersectionObserver.instances) observer.trigger(true);
+    });
+    await flushMicrotasks(12);
+
+    const canvasesRound2 = Array.from(node.querySelectorAll<HTMLCanvasElement>("canvas.browser-tab-preview-canvas"));
+    expect(canvasesRound2).toHaveLength(2);
+    const canvasB2 = canvasesRound2[1]!;
+    act(() => {
+      for (const sock of activeStreamSockets) {
+        if (sock.readyState === 1) sock.pushBrowserFrame("tab-shared");
+      }
+    });
+    await flushMicrotasks(12);
+    const drawsB2BeforeUnmount = drawCounts.get(canvasB2) ?? 0;
+    expect(drawsB2BeforeUnmount).toBeGreaterThan(0);
+
+    act(() => {
+      emitChannel("objective-use:state", { browserPreviews: [sharedTwo] });
+    });
+    await flushMicrotasks(12);
+
+    act(() => {
+      for (const sock of activeStreamSockets) {
+        if (sock.readyState === 1) sock.pushBrowserFrame("tab-shared");
+      }
+    });
+    await flushMicrotasks(12);
+
+    expect(node.querySelectorAll("canvas.browser-tab-preview-canvas")).toHaveLength(1);
+    expect(drawCounts.get(canvasB2) ?? 0).toBeGreaterThan(drawsB2BeforeUnmount);
+    expect(node.querySelector(".browser-tab-preview-placeholder")).toBeNull();
+
+    // End all previews -> every open socket closes cleanly.
+    act(() => {
+      emitChannel("objective-use:state", { browserPreviews: [] });
+    });
+    await flushMicrotasks(12);
+    expect(activeStreamSockets.every((sock) => sock.readyState === 3)).toBe(true);
   });
 });

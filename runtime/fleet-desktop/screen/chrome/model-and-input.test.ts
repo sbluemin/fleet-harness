@@ -98,7 +98,7 @@ describe("chrome pure view-model projections", () => {
     expect(vm.viewPlace).toBe("Managing Desktop");
   });
 
-  it("filters tabs by space, computes cutout pads for horizontal strip, and locks agent-tab close", () => {
+  it("filters tabs by space, keeps new-tab enabled while driving, and locks agent-tab close across tab switches", () => {
     const horizontalDetached = buildPreviewSnapshot({
       mode: "managed",
       layout: "horizontal",
@@ -112,11 +112,44 @@ describe("chrome pure view-model projections", () => {
     const strip = deriveTabStripModel(horizontalDetached, tEn);
     expect(strip.horizontal).toBe(true);
     expect(strip.leadingPx).toBe(76);
-    expect(strip.newTabDisabled).toBe(true);
+    expect(strip.newTabDisabled).toBe(false);
+    expect(strip.newTabLabel).toBe(tEn("newTab"));
     expect(strip.tabs.map((tab) => tab.id)).toEqual(["tab-1", "tab-2", "tab-3"]);
     expect(strip.tabs[0]!.isAgent).toBe(true);
     expect(strip.tabs[0]!.closeLocked).toBe(true);
+    expect(strip.tabs[0]!.closeTitle).toBe(tEn("control.locked"));
     expect(strip.tabs[1]!.closeLocked).toBe(false);
+
+    // Switching to another tab in the same driving space unlocks the new tab while keeping the background agent tab close-locked.
+    const viewingNonAgentTab: ChromeSnapshot = {
+      ...horizontalDetached,
+      chrome: {
+        ...horizontalDetached.chrome!,
+        activeTabId: "tab-2",
+      },
+      control: null,
+    };
+    const switched = deriveTabStripModel(viewingNonAgentTab, tEn);
+    expect(switched.agentLocked).toBe(false);
+    expect(switched.newTabDisabled).toBe(false);
+    expect(switched.tabs[0]!.closeLocked).toBe(true);
+    expect(switched.tabs[0]!.closeTitle).toBe(tEn("control.locked"));
+    expect(switched.tabs[1]!.closeLocked).toBe(false);
+
+    // Once the user takes control of the space, the agent tab close lock clears.
+    const userControlled: ChromeSnapshot = {
+      ...viewingNonAgentTab,
+      chrome: {
+        ...viewingNonAgentTab.chrome!,
+        spaces: viewingNonAgentTab.chrome!.spaces.map((space) =>
+          space.id === "default" ? { ...space, control: "user" } : space,
+        ),
+      },
+      control: { holder: "user", spaceId: "default", reason: null, pointer: null },
+    };
+    const unlocked = deriveTabStripModel(userControlled, tEn);
+    expect(unlocked.tabs[0]!.closeLocked).toBe(false);
+    expect(unlocked.tabs[0]!.closeTitle).toBe(tEn("closeTab"));
   });
 
   it("derives empty, unavailable, and remote waiting/disconnected stage states", () => {

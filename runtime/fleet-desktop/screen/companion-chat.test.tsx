@@ -343,12 +343,15 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
     // Callbacks forward connectionId and cycleAttention to bridge IPC.
     captured.options?.onSelectCommodore?.(COMMODORE_B, "Lab Beta", "remote-lab");
     captured.options?.onOpenMainWindow?.(COMMODORE_B, "obj-1", "remote-lab");
+    // The Settings card's 「Add in Models」 asks the main window for the Models page (pool tab) on that connection.
+    captured.options?.onOpenMainWindow?.(null, null, "remote-lab", { surface: "models", section: "pool" });
     captured.options?.onCycleAttention?.();
     expect(fake.selectCommodoreCalls).toEqual([
       { commodoreId: COMMODORE_B, connectionId: "remote-lab", displayLabel: "Lab Beta" },
     ]);
     expect(fake.openMainWindowCalls).toEqual([
       { connectionId: "remote-lab", commodoreId: COMMODORE_B, objectiveId: "obj-1" },
+      { connectionId: "remote-lab", surface: "models", section: "pool" },
     ]);
     expect(fake.cycleAttentionCalls).toBe(1);
 

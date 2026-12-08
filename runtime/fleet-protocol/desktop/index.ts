@@ -257,8 +257,10 @@ export interface DesktopBrowserSnapshot {
   readonly surface?: DesktopBrowserSurface | null;
   /** 셸이 크롬(주소줄·세로 탭 표시줄·추가 메뉴)에 그릴 브라우저 상태. 표면이 열려 있는 동안 상태가 바뀔 때마다 실린다. */
   readonly chrome?: DesktopBrowserChrome | null;
-  /** 원격·비관리 보기 전용 뷰어가 실제로 열람 중이라 최신 프레임 캡처가 필요한 뷰 id 목록. 비어 있으면 캡처하지 않는다. */
+  /** 원격·비관리 보기 전용 뷰어 또는 로컬 채팅 공유 카드가 열람 중이라 최신 프레임 송출이 필요한 뷰 id 목록. 비어 있으면 송출하지 않는다. */
   readonly watchedViewIds?: readonly string[];
+  /** 원격(비로컬) 뷰어가 열람 중이라 권한·파일 선택기 릴레이가 필요한 뷰 id 목록. 없으면 `watchedViewIds` 와 같게 취급한다. */
+  readonly remoteWatchedViewIds?: readonly string[];
   /**
    * 시청자가 고른 스트리밍 화질 — 시청 프레임 캡처에만 쓰인다. 선택 필드이므로 옛 Console 은 싣지 않고,
    * 옛 셸은 무시해 현행(balanced) 동작으로 남는다.
@@ -363,6 +365,7 @@ export function isDesktopBrowserSnapshot(value: unknown): value is DesktopBrowse
     && (value.surface === undefined || value.surface === null || isDesktopBrowserSurface(value.surface))
     && (value.chrome === undefined || value.chrome === null || isDesktopBrowserChrome(value.chrome))
     && (value.watchedViewIds === undefined || (Array.isArray(value.watchedViewIds) && value.watchedViewIds.length <= 64 && value.watchedViewIds.every(isSafeId)))
+    && (value.remoteWatchedViewIds === undefined || (Array.isArray(value.remoteWatchedViewIds) && value.remoteWatchedViewIds.length <= 64 && value.remoteWatchedViewIds.every(isSafeId)))
     && (value.viewerCapture === undefined || isViewerCaptureQuality(value.viewerCapture))
     && (value.popups === undefined || typeof value.popups === "boolean")
     && (value.tabOpens === undefined || (isRecord(value.tabOpens) && Array.isArray(value.tabOpens.full) && value.tabOpens.full.length <= 256 && value.tabOpens.full.every(isSafeId)));

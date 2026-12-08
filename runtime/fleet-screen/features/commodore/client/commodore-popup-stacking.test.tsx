@@ -619,7 +619,8 @@ function ChildModalPopup({ open, onClose }: { readonly open: boolean; readonly o
 }
 
 describe("Feature B mobile sheets on shared MobileSheet PopupPortal (commodore-mobile & taskforce)", () => {
-  it("mounts CommodoreMobile routing pool sheet in console-area-popup-root with 220ms exit, single-layer mobile back, dismissAllLayers, and child Escape LIFO", async () => {
+  // 라우팅 풀은 모든 사령관 공통이라 폰 사령관 설정에서 고치지 않는다 — 그 행은 시트를 열지 않고 모델 화면 열기를 요청한다.
+  it("routes the CommodoreMobile settings routing-pool row to the Models page instead of opening a sheet", async () => {
     vi.useFakeTimers();
     try {
       const host = setupConsoleAreaHost();
@@ -663,7 +664,6 @@ describe("Feature B mobile sheets on shared MobileSheet PopupPortal (commodore-m
         chat: {
           Conversation: () => <div className="stub-conv" />,
           Transcript: () => null,
-          ComposerTopEntries: () => null,
         },
         consoleEvents: {
           subscribe: () => () => {},
@@ -709,97 +709,25 @@ describe("Feature B mobile sheets on shared MobileSheet PopupPortal (commodore-m
         },
       } as unknown as PaneContext;
 
-      let setChildOpen!: (open: boolean) => void;
-      function Harness() {
-        const [childOpen, _setChildOpen] = useState(false);
-        setChildOpen = _setChildOpen;
-        return (
-          <>
-            <MobileCommodore ctx={paneCtx} />
-            <ChildModalPopup open={childOpen} onClose={() => _setChildOpen(false)} />
-          </>
-        );
-      }
-
       await act(async () => {
-        host.render(<Harness />);
+        host.render(<MobileCommodore ctx={paneCtx} />);
         await loadCommodore("cmd-m1", true);
         await Promise.resolve();
         await Promise.resolve();
       });
 
+      const requests: unknown[] = [];
+      const onOpenModels = (event: Event) => { requests.push((event as CustomEvent).detail); };
+      window.addEventListener("fleet:open-models-page", onOpenModels);
+      cleanups.push(() => window.removeEventListener("fleet:open-models-page", onOpenModels));
+
       const trigger = host.shell.querySelector<HTMLButtonElement>(".objectives-cm-pool-trigger");
       expect(trigger).not.toBeNull();
-
-      // 1. Open -> renders inside console-area-popup-root (NOT inside .console-shell or raw body), marks modal open without holding full-window slot.
       act(() => { trigger!.click(); });
-      const sheet = host.popupRoot.querySelector<HTMLElement>(".mobile-sheet");
-      const scrim = host.popupRoot.querySelector<HTMLElement>(".mobile-sheet-scrim");
-      expect(sheet).not.toBeNull();
-      expect(scrim).not.toBeNull();
-      expect(host.consoleArea.contains(sheet!)).toBe(true);
-      expect(host.popupRoot.querySelector(".objectives-cm-pool-sheet-head")).not.toBeNull();
+      expect(requests).toEqual([{ section: "pool" }]);
+      expect(host.popupRoot.querySelector(".mobile-sheet")).toBeNull();
       expect(host.shell.querySelector(".mobile-sheet")).toBeNull();
-      expect(document.documentElement.hasAttribute("data-modal-open")).toBe(true);
-      expect(host.fake.popups.getHoldCount()).toBe(0);
-
-      // 2. Escape triggers 220ms exit animation (still mounted at 219ms, unmounted at 220ms).
-      pressEscape();
-      expect(host.popupRoot.querySelector(".mobile-sheet.is-leaving")).not.toBeNull();
-      act(() => { vi.advanceTimersByTime(219); });
-      expect(host.popupRoot.querySelector(".mobile-sheet")).not.toBeNull();
-      act(() => { vi.advanceTimersByTime(1); });
-      expect(host.popupRoot.querySelector(".mobile-sheet")).toBeNull();
       expect(document.documentElement.hasAttribute("data-modal-open")).toBe(false);
-      // Flush jsdom's async popstate from releaseOverlayHistory() -> window.history.back().
-      act(() => { vi.advanceTimersByTime(10); });
-
-      // 3. Mobile back (pushBackLayer + overlay-history popstate) closes ONLY the sheet, leaving underlying back layer intact.
-      const underlyingBack = vi.fn();
-      cleanups.push(pushBackLayer(underlyingBack));
-
-      act(() => { trigger!.click(); });
-      expect(host.popupRoot.querySelector(".mobile-sheet")).not.toBeNull();
-      act(() => { expect(closeTopBackLayer()).toBe(true); });
-      expect(host.popupRoot.querySelector(".mobile-sheet")).toBeNull();
-      expect(underlyingBack).not.toHaveBeenCalled();
-      act(() => { vi.advanceTimersByTime(10); });
-
-      act(() => { trigger!.click(); });
-      expect(host.popupRoot.querySelector(".mobile-sheet")).not.toBeNull();
-      expect((window.history.state as { fleetMobileOverlay?: number } | null)?.fleetMobileOverlay).toBeTypeOf("number");
-      act(() => {
-        window.history.replaceState({}, "");
-        window.dispatchEvent(new PopStateEvent("popstate", { state: {} }));
-      });
-      expect(host.popupRoot.querySelector(".mobile-sheet")).toBeNull();
-      expect(underlyingBack).not.toHaveBeenCalled();
-
-      // 4a. dismissAllLayers() (server switch / stop overlay) closes immediately (0ms) and cancels pending 220ms timer.
-      act(() => { trigger!.click(); });
-      pressEscape();
-      expect(host.popupRoot.querySelector(".mobile-sheet.is-leaving")).not.toBeNull();
-      act(() => { host.getController()!.dismissAllLayers(); });
-      expect(host.popupRoot.querySelector(".mobile-sheet")).toBeNull();
-      act(() => { vi.advanceTimersByTime(300); });
-      expect(host.popupRoot.querySelector(".mobile-sheet")).toBeNull();
-
-      // 4b. Stacked child popup above sheet -> 1st Escape closes ONLY child, 2nd Escape starts sheet 220ms exit.
-      act(() => { trigger!.click(); });
-      act(() => { setChildOpen(true); });
-      expect(host.popupRoot.querySelector(".test-sheet-child-popup")).not.toBeNull();
-      expect(host.popupRoot.querySelector(".mobile-sheet")).not.toBeNull();
-
-      pressEscape();
-      expect(host.popupRoot.querySelector(".test-sheet-child-popup")).toBeNull();
-      expect(host.popupRoot.querySelector(".mobile-sheet")).not.toBeNull();
-      expect(host.popupRoot.querySelector(".mobile-sheet.is-leaving")).toBeNull();
-
-      pressEscape();
-      expect(host.popupRoot.querySelector(".mobile-sheet.is-leaving")).not.toBeNull();
-      act(() => { vi.advanceTimersByTime(220); });
-      expect(host.popupRoot.querySelector(".mobile-sheet")).toBeNull();
-      act(() => { vi.advanceTimersByTime(10); });
     } finally {
       vi.useRealTimers();
     }
@@ -872,7 +800,6 @@ describe("Feature B mobile sheets on shared MobileSheet PopupPortal (commodore-m
         chat: {
           Conversation: () => <div className="stub-conv" />,
           Transcript: () => null,
-          ComposerTopEntries: () => null,
         },
         consoleEvents: {
           subscribe: () => () => {},

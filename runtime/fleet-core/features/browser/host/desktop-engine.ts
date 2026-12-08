@@ -68,7 +68,7 @@ export class ViewerFrameTimeoutError extends Error {
 }
 
 interface FrameWaiter { readonly afterSeq: number; readonly resolve: (frame: BrowserViewerFrame) => void; readonly reject: (error: Error) => void; readonly timer: ReturnType<typeof setTimeout> }
-interface WatchTicket { live: boolean }
+interface WatchTicket { live: boolean; readonly remote: boolean }
 
 /** 답이 가리킨 대화상자가 지금 열린 것이 아니거나 이미 답이 가는 중이다 — 다음 대화상자에 잘못 적용하지 않고 아무것도 보내지 않는다. */
 function dialogAnswered(dialogId: string): string {
@@ -95,8 +95,9 @@ export class DesktopEngine implements CdpClient {
   private readonly frameWaiters = new Map<string, Set<FrameWaiter>>();
   private readonly streamListeners = new Map<string, Set<{ readonly onFrame: (frame: BrowserViewerFrame) => void; readonly onClosed?: () => void }>>();
   private readonly watchTickets = new Map<string, Set<WatchTicket>>();
-  private readonly watchLeases = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly watchLeases = new Map<string, { readonly timer: ReturnType<typeof setTimeout>; readonly remote: boolean }>();
   private readonly watched = new Set<string>();
+  private readonly remoteWatched = new Set<string>();
   /** 시청자가 고른 스트리밍 화질 — 시청 프레임 캡처에만 쓰인다(로컬 표시·에이전트 스크린샷과 무관). */
   private viewerCapture: ViewerCaptureQuality = "balanced";
   private surface: BrowserSurfaceState | null = null;
@@ -222,6 +223,7 @@ export class DesktopEngine implements CdpClient {
       surface: this.surface,
       chrome: this.surface ? this.chrome : null,
       watchedViewIds: [...this.watched],
+      remoteWatchedViewIds: [...this.remoteWatched],
       ...(this.watched.size > 0 ? { viewerCapture: this.viewerCapture } : {}),
       // 페이지 팝업을 opener 와 이어진 새 탭으로 받는다 — 이 표시가 없는 옛 Console 에서는 셸이 팝업을 같은 뷰에서 연다.
       popups: true,
@@ -423,14 +425,14 @@ export class DesktopEngine implements CdpClient {
 
   // ---------- 보기 전용 프레임 ----------
 
-  /** 이 뷰를 보는 long-poll 하나. 돌려준 함수는 그 폴링이 끝날 때 한 번 부른다. */
-  acquireWatch(viewId: string, options: { readonly quality?: ViewerCaptureQuality | null } = {}): (lease: boolean) => void {
+  /** 이 뷰를 보는 시청 티켓 하나. 돌려준 함수는 그 시청이 끝날 때 한 번 부른다. */
+  acquireWatch(viewId: string, options: { readonly quality?: ViewerCaptureQuality | null; readonly remote?: boolean } = {}): (lease: boolean) => void {
     const quality = options.quality ?? null;
     if (quality !== null && quality !== this.viewerCapture) {
       this.viewerCapture = quality;
       this.publish();
     }
-    const ticket: WatchTicket = { live: true };
+    const ticket: WatchTicket = { live: true, remote: options.remote !== false };
     let tickets = this.watchTickets.get(viewId);
     if (!tickets) { tickets = new Set(); this.watchTickets.set(viewId, tickets); }
     tickets.add(ticket);
@@ -440,8 +442,11 @@ export class DesktopEngine implements CdpClient {
       if (!ticket.live) return;
       ticket.live = false;
       tickets!.delete(ticket);
-      if ([...tickets!].some((entry) => entry.live)) return;
-      if (lease) this.startLease(viewId);
+      if ([...tickets!].some((entry) => entry.live)) {
+        this.syncWatched(viewId);
+        return;
+      }
+      if (lease) this.startLease(viewId, ticket.remote);
       else this.clearWatch(viewId);
     };
   }
@@ -557,17 +562,22 @@ export class DesktopEngine implements CdpClient {
 
   private syncWatched(viewId: string): void {
     const tickets = this.watchTickets.get(viewId);
-    const active = (tickets?.size ?? 0) > 0 || this.watchLeases.has(viewId);
+    const lease = this.watchLeases.get(viewId);
+    const active = (tickets?.size ?? 0) > 0 || lease !== undefined;
+    const remoteActive = (tickets ? [...tickets].some((entry) => entry.live && entry.remote) : false) || lease?.remote === true;
     const had = this.watched.has(viewId);
+    const hadRemote = this.remoteWatched.has(viewId);
     if (active) this.watched.add(viewId);
     else {
       this.watched.delete(viewId);
       if (!tickets?.size) this.frames.delete(viewId);
     }
-    if (active !== had) this.publish();
+    if (remoteActive) this.remoteWatched.add(viewId);
+    else this.remoteWatched.delete(viewId);
+    if (active !== had || remoteActive !== hadRemote) this.publish();
   }
 
-  private startLease(viewId: string): void {
+  private startLease(viewId: string, remote: boolean): void {
     this.cancelLease(viewId);
     const timer = setTimeout(() => {
       this.watchLeases.delete(viewId);
@@ -576,14 +586,14 @@ export class DesktopEngine implements CdpClient {
         this.syncWatched(viewId);
       }
     }, VIEWER_WATCH_LEASE_MS);
-    this.watchLeases.set(viewId, timer);
+    this.watchLeases.set(viewId, { timer, remote });
     this.syncWatched(viewId);
   }
 
   private cancelLease(viewId: string): void {
-    const timer = this.watchLeases.get(viewId);
-    if (!timer) return;
-    clearTimeout(timer);
+    const lease = this.watchLeases.get(viewId);
+    if (!lease) return;
+    clearTimeout(lease.timer);
     this.watchLeases.delete(viewId);
   }
 

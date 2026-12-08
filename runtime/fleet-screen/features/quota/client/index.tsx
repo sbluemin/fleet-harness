@@ -18,10 +18,10 @@ interface QuotaClientDeps {
 
 export const quotaClient: ClientFeatureDescriptor = {
   id: QUOTA_PLUGIN_ID,
-  // 사령관·목표 그룹 대화의 컴포저 오른쪽 위 요약 — 위로 상세 팝업을 연다.
   // 폰의 「설정 › 사용량」 — 데스크톱에는 서지 않는다(mobile.only).
   settingsSections: [quotaSettingsSection],
-  composerTopEntries: [{ id: "summary", render: (context) => <QuotaToolbarSummary {...context} /> }],
+  // 데스크톱 사이드바 바닥(앱 메뉴 위)에 떠 있는 요약 — 사령관 목록이 그 뒤로 흐르고, 누르면 위로 사용 한도 팝업을 연다.
+  sidebarFooterEntries: [{ id: "summary", render: ({ popoverAnchorRef }) => <QuotaToolbarSummary layout="desktop" placement="sidebar" popoverAnchorRef={popoverAnchorRef} /> }],
   persistentComponents: [{ id: "sign-in", render: () => <QuotaSignInHost /> }],
 
 };

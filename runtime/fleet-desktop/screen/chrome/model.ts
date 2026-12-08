@@ -615,7 +615,8 @@ export function deriveTabStripModel(
     const disambiguator = dupNum !== undefined ? t("tab.disambiguator", { n: String(dupNum) }) : null;
     const isAgent = agentIds.has(tab.id);
     const active = tab.id === chrome?.activeTabId;
-    const closeLocked = viewLocked || (agentLocked && (active || isAgent));
+    const agentCloseLocked = (space?.driving === true && space.control === "agent" && isAgent) || (agentLocked && (active || isAgent));
+    const closeLocked = viewLocked || agentCloseLocked;
     const operatorMatch = space?.activeOperators?.find((op) => op.tabId === tab.id) ?? null;
     const activeParticipantId = tab.activeParticipantId ?? operatorMatch?.participantId ?? null;
     const activeActor =
@@ -647,7 +648,7 @@ export function deriveTabStripModel(
       operatorHueDeg: operatorHue(activeParticipantId ?? activeActor ?? tab.id),
       isWorking,
       closeLocked,
-      closeTitle: closeLocked && agentLocked ? t("control.locked") : t("closeTab"),
+      closeTitle: !viewLocked && agentCloseLocked ? t("control.locked") : t("closeTab"),
     };
   });
 
@@ -662,8 +663,8 @@ export function deriveTabStripModel(
     listLabel: `${name} — ${t("tabs")}`,
     pinLabel: t(state.pinned ? "rail.unpin" : "rail.pin"),
     newTabHidden: viewLocked,
-    newTabDisabled: !chrome?.available || state.busy || agentLocked,
-    newTabLabel: agentLocked ? t("control.locked") : t("newTab"),
+    newTabDisabled: !chrome?.available || state.busy,
+    newTabLabel: t("newTab"),
     tabs,
   };
 }

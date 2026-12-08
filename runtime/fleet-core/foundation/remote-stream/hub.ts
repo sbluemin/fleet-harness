@@ -1075,7 +1075,12 @@ export class RemoteStreamHub {
       ...(slot.negotiatedMode === "jpeg" && slot.fallbackReason ? { fallbackReason: slot.fallbackReason } : {}),
     };
 
-    const signature = JSON.stringify(demand);
+    let remoteViewerCount = 0;
+    for (const sub of slot.viewers.values()) {
+      if (sub.viewer.context.audience === "remote") remoteViewerCount += 1;
+    }
+
+    const signature = `${JSON.stringify(demand)}|r:${remoteViewerCount}`;
     const changed = signature !== slot.lastDemandSignature;
     if (changed || options.forceDemand) {
       slot.lastDemandSignature = signature;
@@ -1087,6 +1092,7 @@ export class RemoteStreamHub {
         try {
           adapter.onTargetDemandChanged(slot.publisherTargetId, {
             viewerCount: demand.viewerCount,
+            remoteViewerCount,
             mode: demand.mode,
             quality: demand.quality,
           });
@@ -1156,6 +1162,7 @@ export class RemoteStreamHub {
       try {
         adapter.onTargetDemandChanged(slot.publisherTargetId, {
           viewerCount: 0,
+          remoteViewerCount: 0,
           mode: "jpeg",
           quality: "balanced",
         });
@@ -1214,6 +1221,7 @@ export class RemoteStreamHub {
       try {
         adapter.onTargetDemandChanged(slot.publisherTargetId, {
           viewerCount: 0,
+          remoteViewerCount: 0,
           mode: "jpeg",
           quality: "balanced",
         });

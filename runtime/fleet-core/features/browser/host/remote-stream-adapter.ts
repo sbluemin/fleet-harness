@@ -28,6 +28,7 @@ interface ActiveViewWatch {
   release: (lease: boolean) => void;
   unsubscribeClose: () => void;
   quality: RemoteStreamQuality;
+  remote: boolean;
 }
 
 /**
@@ -85,9 +86,10 @@ export function createBrowserRemoteStreamAdapter(
         releaseWatch(viewId);
         return;
       }
+      const hasRemote = (demand.remoteViewerCount ?? demand.viewerCount) > 0;
       const existing = watches.get(viewId);
       if (!existing) {
-        const release = desktopEngine.acquireWatch(viewId, { quality: demand.quality });
+        const release = desktopEngine.acquireWatch(viewId, { quality: demand.quality, remote: hasRemote });
         const unsubscribeClose = desktopEngine.subscribeStream(
           viewId,
           () => undefined,
@@ -100,15 +102,16 @@ export function createBrowserRemoteStreamAdapter(
             );
           },
         );
-        watches.set(viewId, { release, unsubscribeClose, quality: demand.quality });
+        watches.set(viewId, { release, unsubscribeClose, quality: demand.quality, remote: hasRemote });
         return;
       }
-      if (existing.quality !== demand.quality) {
-        // Acquire with the new quality before releasing the old ticket so watchedViewIds never flickers.
-        const nextRelease = desktopEngine.acquireWatch(viewId, { quality: demand.quality });
+      if (existing.quality !== demand.quality || existing.remote !== hasRemote) {
+        // Acquire with the new quality/remote flags before releasing the old ticket so watchedViewIds never flickers.
+        const nextRelease = desktopEngine.acquireWatch(viewId, { quality: demand.quality, remote: hasRemote });
         const prevRelease = existing.release;
         existing.release = nextRelease;
         existing.quality = demand.quality;
+        existing.remote = hasRemote;
         try { prevRelease(false); } catch { /* engine already closed */ }
       }
     },

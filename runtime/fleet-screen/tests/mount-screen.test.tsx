@@ -105,7 +105,6 @@ vi.mock("../core/client/src/integration/feature-registry.js", async (importOrigi
     commandBandEntries: [],
     sidebarTopEntries: [],
     sidebarFooterEntries: [],
-    composerTopEntries: [],
     expandedSurfaces: [],
     objectiveRecordCaptionContributions: [],
     theaterContributions: [],
@@ -138,6 +137,8 @@ import {
   isScreenStorageNotBoundError,
 } from "../core/client/src/runtime/screen-runtime.js";
 import { getActiveServer } from "../core/client/src/runtime/server-bucket.js";
+import { __resetStageViewStoreForTests, getActiveStageViewId } from "../features/workspace/client/conversation/stage-view-store.js";
+import { getRequestedModelsSection, MODELS_STAGE_ID } from "../features/ai-gateway/client/models-page-nav.js";
 import { getState, setState } from "../core/client/src/integration/store.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -256,6 +257,32 @@ describe("mountScreen thin vertical slice", () => {
     expect(document.documentElement.dataset.viewMode).toBe("mobile");
 
     unmountActive();
+  });
+
+  it("opens the Models page when Desktop Companion asks the main window for it, and keeps commodore focus requests on conversations", async () => {
+    const bundle = createFakeScreenSlots({ layout: "wide" });
+    let focus: Parameters<NonNullable<NonNullable<typeof bundle.slots.shell.companion>["onFocusCommodore"]>>[0] | null = null;
+    const companion: NonNullable<typeof bundle.slots.shell.companion> = {
+      enabled: { get: () => true, subscribe: () => () => {} },
+      setEnabled: () => {},
+      enter: () => {},
+      onFocusCommodore: (listener) => { focus = listener; return () => { focus = null; }; },
+    };
+    mount({ ...bundle.slots, shell: { ...bundle.slots.shell, companion } });
+    await flushUi();
+    expect(focus).not.toBeNull();
+    expect(getActiveStageViewId()).toBeNull();
+    // A plain commodore focus (no screen) never opens the Models page.
+    act(() => { focus!("0f1d2c3b-4a59-4687-9a1b-2c3d4e5f6a7b", null, null, null); });
+    expect(getActiveStageViewId()).toBeNull();
+
+    const before = getRequestedModelsSection().revision;
+    act(() => { focus!(null, null, null, { surface: "models", section: "providers" }); });
+    expect(getActiveStageViewId()).toBe(MODELS_STAGE_ID);
+    expect(getRequestedModelsSection()).toEqual({ section: "providers", revision: before + 1 });
+
+    unmountActive();
+    __resetStageViewStoreForTests();
   });
 
   it("reads real theme CSS tokens as sRGB hex (#rrggbb/#rrggbbaa) and skips or omits unset tokens", async () => {

@@ -35,6 +35,7 @@ import {
 } from "@fleet-console/screen/companion-chat";
 import type {
   ConnectionSlot,
+  DesktopCompanionMainWindowScreen,
   DeviceStorage,
   FontSlot,
   PopupLayerSlot,
@@ -98,6 +99,8 @@ export interface CompanionChatBridgeClient {
       readonly connectionId?: string | null;
       readonly commodoreId?: string | null;
       readonly objectiveId?: string | null;
+      readonly surface?: "models";
+      readonly section?: "pool" | "providers";
     }) => Promise<{ readonly ok: true }>;
     readonly openExternal?: (args: { readonly url: string }) => Promise<unknown>;
     readonly selectCommodore?: (args: {
@@ -312,6 +315,8 @@ export interface MemoryCompanionChatBridge {
     readonly connectionId?: string | null;
     readonly commodoreId?: string | null;
     readonly objectiveId?: string | null;
+    readonly surface?: "models";
+    readonly section?: "pool" | "providers";
   }>;
   readonly openExternalCalls: ReadonlyArray<{ readonly url: string }>;
   readonly selectCommodoreCalls: ReadonlyArray<{
@@ -391,6 +396,8 @@ export function createMemoryCompanionChatBridge(
             readonly connectionId?: string | null;
             readonly commodoreId?: string | null;
             readonly objectiveId?: string | null;
+            readonly surface?: "models";
+            readonly section?: "pool" | "providers";
           }) {
             openMainWindowCalls.push(args ?? {});
             return { ok: true };
@@ -541,6 +548,8 @@ export function resolveCompanionChatBridge(
         readonly connectionId?: string | null;
         readonly commodoreId?: string | null;
         readonly objectiveId?: string | null;
+        readonly surface?: "models";
+        readonly section?: "pool" | "providers";
       }) => Promise<{ readonly ok: true }>)
     : undefined;
 
@@ -1240,13 +1249,17 @@ export function mountDesktopCompanionChat(
   };
 
   const openMainWindow = typeof bridge.companion.openMainWindow === "function"
-    ? (commodoreId: string | null, objectiveId?: string | null, connectionId?: string | null): void => {
-        const args: { connectionId?: string; commodoreId?: string; objectiveId?: string } = {};
+    ? (commodoreId: string | null, objectiveId?: string | null, connectionId?: string | null, screen?: DesktopCompanionMainWindowScreen): void => {
+        const args: { connectionId?: string; commodoreId?: string; objectiveId?: string; surface?: "models"; section?: "pool" | "providers" } = {};
         if (connectionId && slotsHandle.isAllowedConnectionId(connectionId)) {
           args.connectionId = connectionId;
         }
         if (commodoreId) args.commodoreId = commodoreId;
         if (objectiveId) args.objectiveId = objectiveId;
+        if (screen) {
+          args.surface = screen.surface;
+          if (screen.section) args.section = screen.section;
+        }
         void bridge.companion.openMainWindow?.(args).catch(() => undefined);
       }
     : null;

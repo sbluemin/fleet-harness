@@ -220,22 +220,24 @@ describe("Fleet Browser React chrome (mountBrowserChrome)", () => {
     expect(h.pageAreas.at(-1)).toBeNull();
   });
 
-  it("locks address bar and agent tab close while an agent is in control", () => {
+  it("keeps new-tab usable while an agent drives, and keeps the agent tab close-locked after switching to the new tab", () => {
     const locked = buildPreviewSnapshot({
       mode: "managed",
-      layout: "vertical-pinned",
+      layout: "horizontal",
       scenario: "agent-locked",
       surfaceMode: "pane",
       lang: "en",
-      platform: "darwin",
+      platform: "win32",
       spaceId: "default",
       activeTabId: "tab-1",
     });
     const h = mountHarness(locked);
 
     const input = h.host.querySelector<HTMLInputElement>(".fc-url-input")!;
+    const newTabBtn = h.host.querySelector<HTMLButtonElement>(".fc-row.fc-new")!;
     expect(input.disabled).toBe(true);
-    expect(h.host.querySelector<HTMLButtonElement>(".fc-row.fc-new")!.disabled).toBe(true);
+    expect(newTabBtn.disabled).toBe(false);
+    expect(newTabBtn.title).toBe("New tab");
     expect(h.host.querySelector<HTMLButtonElement>(".fc-tab[data-id='tab-1'] .fc-tab-close")!.disabled).toBe(true);
 
     act(() => {
@@ -244,6 +246,41 @@ describe("Fleet Browser React chrome (mountBrowserChrome)", () => {
       );
     });
     expect(h.calls.some((call) => call.key === "navigate")).toBe(false);
+
+    act(() => {
+      newTabBtn.click();
+    });
+    expect(h.calls.at(-1)).toEqual({ key: "newTab", args: { surface: locked.surface } });
+
+    // After the newly created user tab becomes active, address bar unlocks while the driving agent tab remains close-locked.
+    const afterNewTab: ChromeSnapshot = {
+      ...locked,
+      chrome: {
+        ...locked.chrome!,
+        activeTabId: "tab-new",
+        tabs: [
+          ...locked.chrome!.tabs,
+          {
+            id: "tab-new",
+            spaceId: "default",
+            url: "about:blank",
+            title: "",
+            favicon: null,
+            loading: false,
+            canGoBack: false,
+            canGoForward: false,
+          },
+        ],
+      },
+      control: null,
+    };
+    h.updateSnapshot(afterNewTab);
+
+    expect(h.host.querySelector<HTMLInputElement>(".fc-url-input")!.disabled).toBe(false);
+    const agentTabClose = h.host.querySelector<HTMLButtonElement>(".fc-tab[data-id='tab-1'] .fc-tab-close")!;
+    expect(agentTabClose.disabled).toBe(true);
+    expect(agentTabClose.title).toBe("The agent is driving this tab. Take over to use it yourself.");
+    expect(h.host.querySelector<HTMLButtonElement>(".fc-tab[data-id='tab-new'] .fc-tab-close")!.disabled).toBe(false);
   });
 
   it("renders injected remote frames, forwards mapped input, excludes Console shortcuts, and blocks unsafe URLs", async () => {

@@ -224,6 +224,12 @@ export interface DesktopCompanionShortcutState {
   readonly status: DesktopCompanionShortcutStatus;
 }
 
+/** 컴패니언에서 메인 창을 열 때 사령관·목표 대신 세울 화면 — 지금은 모델 페이지(그 탭)뿐이다. */
+export interface DesktopCompanionMainWindowScreen {
+  readonly surface: "models";
+  readonly section?: "pool" | "providers";
+}
+
 export interface DesktopCompanionControls {
   /** Whether Desktop Companion entry is allowed (enables the hover entry chip on The World row without launching immediately). */
   readonly enabled: SlotValue<boolean>;
@@ -234,8 +240,11 @@ export interface DesktopCompanionControls {
   readonly shortcut?: SlotValue<DesktopCompanionShortcutState> | null;
   setShortcut?(input: { readonly enabled?: boolean; readonly accelerator?: string }): void;
   summonChat?(): void;
-  /** Subscribe to commodore/objective focus requests sent when opening the main window from Desktop Companion. */
-  readonly onFocusCommodore?: ((listener: (commodoreId: string | null, objectiveId?: string | null, connectionId?: string | null) => void) => () => void) | null;
+  /**
+   * Subscribe to commodore/objective focus requests sent when opening the main window from Desktop Companion.
+   * `screen`, when present, asks the main window to open that screen (the Models page) instead of a conversation.
+   */
+  readonly onFocusCommodore?: ((listener: (commodoreId: string | null, objectiveId?: string | null, connectionId?: string | null, screen?: DesktopCompanionMainWindowScreen | null) => void) => () => void) | null;
   /** Subscribe to Desktop Companion entry transitions (window close, global shortcut, tray) so the hidden main window can unload heavy 3D resources. */
   readonly onEnter?: ((listener: () => void) => () => void) | null;
 }
