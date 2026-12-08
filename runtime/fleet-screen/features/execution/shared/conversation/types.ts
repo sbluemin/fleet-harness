@@ -146,8 +146,6 @@ export interface ObjectiveClusterConversation {
   readonly recordedObjective?: boolean;
   /** 목표 기능이 보드에서 읽는 임무 그래프. 대화는 배치와 전환 단추만 맡는다. */
   readonly renderMissionGraph?: (direction: "vertical" | "horizontal", controls: ReactNode, language: "en" | "ko") => ReactNode;
-  /** 소유 기능이 제공하는 입력창 설정. 실행 기능은 설정의 값이나 변경 대상을 해석하지 않는다. */
-  readonly renderComposerControls?: (context: { readonly language: "en" | "ko"; readonly onFailure: (message: string | null) => void }) => ReactNode;
   /**
    * 이 보드를 연 사령관의 별칭 — 그룹 대화가 사령관 발화자의 역할 이름(「Commodore」)을 이 별칭으로 읽는다.
    * 없으면 역할 이름을 화면 언어로 읽는다. 보드를 공급하는 쪽(objectives)이 호스트 창구로 읽어 싣는다.

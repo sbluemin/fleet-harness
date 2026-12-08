@@ -2658,10 +2658,40 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     });
     await flushUi(140);
 
-    // D1: Shared Console CommodoreComposerSettings mounts in composerTopEnd.
+    // D1: Commodore settings live in the shared right card stack, not in the composer — no chips or quota row there.
     expect(root.querySelector('[data-companion-model-trigger="true"]')).toBeNull();
-    expect(root.querySelector(".commodore-composer-chips-switch")).not.toBeNull();
-    expect(coordinatesCalls.length).toBeGreaterThanOrEqual(0);
+    expect(root.querySelector(".commodore-composer-chips-switch")).toBeNull();
+    expect(root.querySelector(".conversation-composer-trailing")).toBeNull();
+    expect(root.querySelector(".conversation-composer-top-content")).toBeNull();
+    // The Settings card sits right under the context card and above the network toggle and goals.
+    const railStack = Array.from(root.querySelectorAll<HTMLElement>(".context-rail-stack > .context-rail-chip-slot"));
+    const slotIndex = (match: (slot: HTMLElement) => boolean) => railStack.findIndex(match);
+    const settingsAt = slotIndex((slot) => slot.querySelector('[data-edge-chip="commodore-settings"]') !== null);
+    const networkAt = slotIndex((slot) => slot.textContent?.includes("Network") === true);
+    const goalsAt = slotIndex((slot) => slot.querySelector('[data-edge-chip="goals"]') !== null);
+    expect(settingsAt).toBe(1);
+    expect(networkAt).toBe(settingsAt + 1);
+    expect(goalsAt).toBeGreaterThan(networkAt);
+    const settingsChip = root.querySelector<HTMLButtonElement>('[data-edge-chip="commodore-settings"]');
+    act(() => { settingsChip?.click(); });
+    await flushUi(60);
+    const settingsCard = root.querySelector<HTMLElement>(".commodore-settings-card");
+    expect(settingsCard).not.toBeNull();
+    expect(Array.from(settingsCard!.querySelectorAll(".commodore-settings-card-label")).map((label) => label.textContent))
+      .toEqual(["Commodore model", "Commander model", "Theaters", "Advanced"]);
+    // Sections start folded to their current values; opening the model section and picking another effort saves the Commodore coordinates.
+    expect(settingsCard!.querySelectorAll(".commodore-settings-card-body")).toHaveLength(0);
+    act(() => { settingsCard!.querySelector<HTMLButtonElement>('[data-section="model"] .commodore-settings-card-head')!.click(); });
+    await flushUi(30);
+    const highEffort = settingsCard!.querySelector<HTMLButtonElement>('[data-section="model"] .commodore-composer-effort [data-effort="high"]');
+    expect(highEffort).not.toBeNull();
+    act(() => { highEffort!.click(); });
+    await flushUi(60);
+    expect(coordinatesCalls).toHaveLength(1);
+    expect(coordinatesCalls[0]).toMatchObject({ commodoreId: COMMODORE_A, effort: "high" });
+    act(() => { settingsChip?.click(); });
+    await flushUi(30);
+    expect(root.querySelector(".commodore-settings-card")).toBeNull();
 
     // D1: Shared ContextRailHost + CommodoreContextRail renders BOTH Goals & Routines chips (no duplicate header Goals button).
     expect(root.querySelector('[data-companion-routines-toggle="true"]')).toBeNull();

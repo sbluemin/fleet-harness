@@ -44,7 +44,10 @@ export interface ClientFeatureDescriptor {
   readonly stageViews?: readonly StageViewDescriptor[];
   /** 사이드바 맨 아래 아바타 옆의 요약 칸. Command Band 와 독립적으로 등록한다. */
   readonly sidebarFooterEntries?: readonly SidebarFooterEntryDescriptor[];
-  /** 사령관·그룹 대화가 명시적으로 여는 컴포저 위쪽 요약 칸. */
+  /**
+   * @deprecated 컴포저 위쪽 요약 칸은 없어졌다 — 호스트는 이 기여를 더 이상 그리지 않는다.
+   * 쿼터 기능이 등록을 거두면(사이드바 자리로 이전) 이 필드도 지운다.
+   */
   readonly composerTopEntries?: readonly ComposerTopEntryDescriptor[];
   /**
    * 캔버스를 덮는 확대 작업면. 슬롯 기하·포커스·주소는 호스트가 소유하고 플러그인은

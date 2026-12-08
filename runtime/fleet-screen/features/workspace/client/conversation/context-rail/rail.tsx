@@ -16,7 +16,8 @@ export type Translate = ReturnType<typeof useT>;
 
 const EMPTY_EXTRAS: readonly ContextRailExtraItem[] = [];
 const CHILD_MENU_SELECTOR = ".commodore-routines-menu, .commodore-routines-scrim, .objectives-menu, .avatar-editor-popover";
-const NESTED_OVERLAY_SELECTOR = `${CHILD_MENU_SELECTOR}, [role='menu'], [role='dialog'], [data-popup-mode='modal']`;
+// 열린 선택 목록(`.fc-select__popup`)은 body 포털이라 카드 밖 누름으로 보이지만, 그 누름·Esc는 목록이 먼저 받는다.
+const NESTED_OVERLAY_SELECTOR = `${CHILD_MENU_SELECTOR}, [role='menu'], [role='dialog'], [data-popup-mode='modal'], .fc-select__popup[data-open='true']`;
 
 /**
  * 대화 칸 본문 위에 컨텍스트 창과 보조 엣지 칩(목표·루틴 등)을 띄운다. 폭으로 단계를 나누지 않는다 — 어느 폭에서나 같은 칩이
@@ -179,6 +180,31 @@ function ContextRail({ sessions, extras, pinned, control, slot, hidden }: {
     </button>
   ) : null;
 
+  // `beforeControl` 칩은 세션 칩 바로 아래(제공자 control 앞)에, 나머지는 control 뒤에 선다.
+  const leadExtras = extras.filter((item) => item.beforeControl === true);
+  const trailExtras = extras.filter((item) => item.beforeControl !== true);
+  const renderExtra = (item: ContextRailExtraItem) => {
+    const key = contextRailExtraFlyoutId(item.id);
+    return (
+      <div
+        key={key}
+        className="context-rail-chip-slot"
+        ref={(node) => {
+          if (node) chipRefs.current.set(key, node);
+          else chipRefs.current.delete(key);
+        }}
+      >
+        <ContextExtraChip
+          item={item}
+          open={state.flyout === key}
+          onToggle={() => setContextFlyout(state.flyout === key ? null : key)}
+          onHover={(hover) => { overId.current = hover ? key : overId.current === key ? null : overId.current; syncBubble(); }}
+          onFocusChange={(focused) => { focusId.current = focused ? key : focusId.current === key ? null : focusId.current; syncBubble(); }}
+        />
+      </div>
+    );
+  };
+
   return (
     <>
       {slot && toggle ? createPortal(toggle, slot) : null}
@@ -211,29 +237,11 @@ function ContextRail({ sessions, extras, pinned, control, slot, hidden }: {
                 />
               </div>
             )) : null}
+            {showSessions && leadExtras[0]?.separateFromSessions ? <hr className="context-rail-divider" /> : null}
+            {leadExtras.map(renderExtra)}
             {control != null ? <div className="context-rail-chip-slot">{control}</div> : null}
-            {showSessions && extras[0]?.separateFromSessions ? <hr className="context-rail-divider" /> : null}
-            {extras.map((item) => {
-              const key = contextRailExtraFlyoutId(item.id);
-              return (
-                <div
-                  key={key}
-                  className="context-rail-chip-slot"
-                  ref={(node) => {
-                    if (node) chipRefs.current.set(key, node);
-                    else chipRefs.current.delete(key);
-                  }}
-                >
-                  <ContextExtraChip
-                    item={item}
-                    open={state.flyout === key}
-                    onToggle={() => setContextFlyout(state.flyout === key ? null : key)}
-                    onHover={(hover) => { overId.current = hover ? key : overId.current === key ? null : overId.current; syncBubble(); }}
-                    onFocusChange={(focused) => { focusId.current = focused ? key : focusId.current === key ? null : focusId.current; syncBubble(); }}
-                  />
-                </div>
-              );
-            })}
+            {showSessions && leadExtras.length === 0 && trailExtras[0]?.separateFromSessions ? <hr className="context-rail-divider" /> : null}
+            {trailExtras.map(renderExtra)}
           </div>
           {bubbleSession ? (
             <div className="context-rail-bubble" style={{ top: bubbleTop }} aria-hidden="true">
@@ -253,7 +261,7 @@ function ContextRail({ sessions, extras, pinned, control, slot, hidden }: {
               <ContextCard session={openSession} open forced state={state} t={t} />
             </div>
           ) : openExtra ? (
-            <div className="context-rail-fly is-panel" style={{ top: flyTop, maxHeight: `calc(100% - ${flyTop}px)` }} data-context-rail-keep>
+            <div className={`context-rail-fly is-panel${openExtra.panelWide ? " is-wide" : ""}`} style={{ top: flyTop, maxHeight: `calc(100% - ${flyTop}px)` }} data-context-rail-keep>
               <section className="context-rail-panel" aria-label={openExtra.panelTitle}>
                 <header className="context-rail-panel-head">
                   <div className="context-rail-panel-title-group">

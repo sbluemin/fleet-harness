@@ -416,6 +416,9 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
   overflow: hidden;
   background: var(--popover-face);
 }
+.context-rail-fly.is-panel.is-wide {
+  width: min(440px, calc(100 * var(--console-vw) - 120px));
+}
 html[data-window-drag="true"] .context-rail-fly {
   -webkit-app-region: no-drag;
 }

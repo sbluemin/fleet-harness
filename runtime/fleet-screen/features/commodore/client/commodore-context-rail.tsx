@@ -15,7 +15,10 @@ import { COMMODORE_SURFACE_ID } from "./commodore-conversation.js";
 import { CommodoreMapToggle } from "./commodore-map/map-toggle.js";
 import { nextRoutineWord } from "./commodore-header.js";
 import { CommodoreRoutines } from "./commodore-routines.js";
-import { commodoreName, commodoreTasksList, loadCommodore, readCommodore, subscribeCommodore, useCommodore, useCommodoreName } from "./commodore-state.js";
+import { COMMODORE_SETTINGS_EXTRA_ID } from "./commodore-conversation-nav.js";
+import { CommodoreSettingsCard, commodoreSettingsSummary } from "./commodore-settings-card.js";
+import { commodoreName, commodoreTasksList, loadCommodore, readCommodore, subscribeCommodore, useCommodore, useCommodoreName, useCommodoreRoster } from "./commodore-state.js";
+import { useCommodoreList } from "./commodore-list.js";
 import { TASKFORCE_SURFACE_ID, taskforceRailCards } from "./taskforce/taskforce.js";
 import { useTaskforce } from "./taskforce/state.js";
 import { getT } from "./i18n/index.js";
@@ -31,6 +34,14 @@ const RoutinesChipGlyph = () => (
   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M13 8a5 5 0 1 1-1.45-3.55" />
     <path d="M13 3.2v2.7h-2.7" />
+  </svg>
+);
+
+const SettingsChipGlyph = () => (
+  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
+    <path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6" />
+    <circle cx="10" cy="4.5" r="1.5" />
+    <circle cx="6" cy="11.5" r="1.5" />
   </svg>
 );
 
@@ -51,7 +62,8 @@ export interface CommodoreContextRailNavigation {
 export const CommodoreContextRailNavigationContext = createContext<CommodoreContextRailNavigation | null>(null);
 
 /**
- * 사령관 대화의 우측 부유 엣지 스택 제공자. 컨텍스트 창 링 칩 아래에 신경망·목표·루틴 미니 칩을 세로로 적층한다.
+ * 사령관 대화의 우측 부유 엣지 스택 제공자. 컨텍스트 창 링 칩 아래에 설정·신경망·목표·루틴 미니 칩을 세로로 적층한다.
+ * 「설정」은 컨텍스트 칩 바로 아래(신경망 위)에 서서 이 사령관의 모델·지휘관 모델·작전 구역·고급 옵션을 바꾼다.
  * 사령관의 75% 요약·이어 가기 같은 내부 정책은 호스트가 그대로 쥐고 있고, 여기는 보이는 방식만 통일한다.
  * 사령관 기록을 읽기 전용으로 보는 목표 화면에서는 그리지 않는다.
  */
@@ -68,6 +80,9 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
   const accent = useAvatarAccent(commodoreId ? commodoreAvatarKey(commodoreId) : null);
   const tasks = commodoreTasksList();
   const commandBoardEnabled = useCommandBoardEnabled();
+  const theaterCount = useCommodoreList().find((row) => row.commodoreId === commodoreId)?.theaters.length ?? 0;
+  const agentRoster = useCommodoreRoster("agent");
+  const launchRoster = useCommodoreRoster("launch");
   // 일반 보드에는 보관되지 않은 목표가 있다. finishedObjectives는 보관함용이다.
   const allGoals = useMemo(() => board.objectives.filter((objective) => objective.removed === null), [board.objectives]);
   if (commodoreId === null) return null;
@@ -106,6 +121,25 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
   const hideCommandBoard = scope.kind === "surface" && scope.params.hideCommandBoard === true;
   const alwaysRenderTasksList = scope.kind === "surface" && scope.params.alwaysRenderTasksList === true;
   const extras: ContextRailExtraItem[] = [];
+  const settingsTitle = t("commodore.settingsCard.title");
+  const settingsSummary = view ? commodoreSettingsSummary(t, view, theaterCount, { agent: agentRoster, launch: launchRoster }) : undefined;
+  extras.push({
+    id: COMMODORE_SETTINGS_EXTRA_ID,
+    label: settingsSummary ? t("commodore.settingsCard.aria", { summary: settingsSummary }) : settingsTitle,
+    icon: <SettingsChipGlyph />,
+    value: settingsTitle,
+    beforeControl: true,
+    bubbleTitle: settingsTitle,
+    ...(settingsSummary ? { bubbleDetail: settingsSummary } : {}),
+    panelTitle: settingsTitle,
+    panelSubtitle: name,
+    panelWide: true,
+    render: () => (
+      <div className="commodore-edge-panel workspace-avatar-panel" style={accent ?? undefined}>
+        {view ? <CommodoreSettingsCard t={t} commodoreId={commodoreId} view={view} /> : <p className="commodore-edge-empty">{t("commodore.board.launch.loading")}</p>}
+      </div>
+    ),
+  });
   if (tasks !== null) {
     extras.push({
       id: "goals",

@@ -75,6 +75,8 @@ export interface ContextRailExtraItem {
   readonly dot?: boolean;
   /** 첫 보조 칩 앞에서 보이는 세션 묶음과 가로선으로 나눈다. */
   readonly separateFromSessions?: boolean;
+  /** 제공자의 `control`(예: 신경망 전환) 앞, 세션 칩 바로 아래에 선다. 기본은 `control` 뒤다. */
+  readonly beforeControl?: boolean;
   /** 호버·키보드 포커스 시 왼쪽에 뜨는 미리보기 말풍선. */
   readonly bubbleTitle: string;
   readonly bubbleDetail?: string;
@@ -87,6 +89,8 @@ export interface ContextRailExtraItem {
   readonly panelFooter?: (close: () => void) => ReactNode;
   /** 단층 목록처럼 본문이 팝오버 패딩(--popover-pad)을 직접 쓸 때 참. */
   readonly panelFlush?: boolean;
+  /** 모델 목록처럼 한 줄에 여러 조작이 서는 본문이면 참 — 플라이아웃을 넓게 연다. */
+  readonly panelWide?: boolean;
   /** 플라이아웃 닫기 핸들을 받아 본문을 그린다. */
   readonly render: (close: () => void) => ReactNode;
 }
