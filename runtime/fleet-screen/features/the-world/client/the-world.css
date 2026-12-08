@@ -2369,13 +2369,11 @@ html[data-window-drag="true"] .the-world-root :is(
   overflow: visible;
   pointer-events: none;
   opacity: 1;
-  visibility: visible;
   transform: translateY(0);
   transition:
     opacity var(--duration-base) var(--ease-soft),
     max-height var(--duration-base) var(--ease-soft),
-    transform var(--duration-base) var(--ease-soft),
-    visibility 0s linear 0s;
+    transform var(--duration-base) var(--ease-soft);
 }
 
 .the-world-chat-ambient-lines.is-faded,
@@ -21379,16 +21377,10 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-hud-ink-strong);
 }
 
-/* 비가시 비행 링 가이드는 페이드아웃이 끝난 뒤에만 합성 레이어·블러를 해제한다. */
+/* 비가시 비행 링 가이드는 페이드아웃이 끝난 뒤에만 합성 레이어·블러를 해제한다.
+ * 가시 상태에서는 visibility·opacity를 명시하지 않아 조상/포토·시네마 모드의 숨김 상속을 보존한다. */
 .the-world-root .the-world-ring-guide-arrow[data-visible="true"] {
-  opacity: 1;
-  visibility: visible;
   will-change: transform, opacity;
-  transition:
-    opacity var(--duration-fast) var(--ease-soft),
-    visibility 0s linear 0s,
-    backdrop-filter 0s linear 0s,
-    -webkit-backdrop-filter 0s linear 0s;
 }
 
 .the-world-root .the-world-ring-guide-arrow:not([data-visible="true"]) {

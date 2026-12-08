@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { createRef } from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -173,6 +175,75 @@ describe("World Glass & Surface performance contracts", () => {
     expect(el).not.toBeNull();
     expect(el.dataset.visible).toBe("false");
     expect(el.style.opacity).toBe("");
+  });
+
+  it("G1/G2: preserves ancestor visibility:hidden inheritance on ambient chat descendants and visible ring guide", () => {
+    const { mountNode: host } = setupMount();
+    const cssText = readFileSync(resolve(__dirname, "../client/the-world.css"), "utf8");
+    const styleEl = document.createElement("style");
+    styleEl.textContent = cssText;
+    document.head.append(styleEl);
+    cleanups.push(() => styleEl.remove());
+
+    // G1: .the-world-chat-ambient-lines and interactive descendants must inherit visibility:hidden from .the-world-chat-shell.is-hidden and .is-active .the-world-chat-ambient.
+    const shell = document.createElement("div");
+    shell.className = "the-world-chat-shell is-ambient is-hidden";
+    const ambient = document.createElement("div");
+    ambient.className = "the-world-chat-ambient";
+    const lines = document.createElement("div");
+    lines.className = "the-world-chat-ambient-lines";
+    const row = document.createElement("div");
+    row.className = "the-world-chat-row";
+    const avatarBtn = document.createElement("button");
+    avatarBtn.className = "the-world-chat-avatar-btn";
+    row.append(avatarBtn);
+    lines.append(row);
+    ambient.append(lines);
+    shell.append(ambient);
+    host.append(shell);
+
+    expect(getComputedStyle(shell).visibility).toBe("hidden");
+    expect(getComputedStyle(lines).visibility).toBe("hidden");
+    expect(getComputedStyle(avatarBtn).visibility).toBe("hidden");
+
+    // When chat panel is active (shell visible, ambient hidden), ambient lines and buttons must still inherit visibility:hidden.
+    shell.className = "the-world-chat-shell is-active";
+    expect(getComputedStyle(ambient).visibility).toBe("hidden");
+    expect(getComputedStyle(lines).visibility).toBe("hidden");
+    expect(getComputedStyle(avatarBtn).visibility).toBe("hidden");
+
+    // When ambient is visible and .is-faded toggles, .is-faded hides lines and removing .is-faded restores visibility immediately.
+    shell.className = "the-world-chat-shell is-ambient";
+    expect(getComputedStyle(lines).visibility).toBe("visible");
+    lines.classList.add("is-faded");
+    expect(getComputedStyle(lines).visibility).toBe("hidden");
+    expect(getComputedStyle(lines).transition).toContain("visibility 0s linear var(--duration-base)");
+    lines.classList.remove("is-faded");
+    expect(getComputedStyle(lines).visibility).toBe("visible");
+    expect(getComputedStyle(lines).transition).not.toContain("visibility");
+
+    // G2: .the-world-ring-guide-arrow[data-visible="true"] must inherit ancestor visibility:hidden and yield to photo/cinema mode hiding.
+    const hiddenWrapper = document.createElement("div");
+    hiddenWrapper.style.visibility = "hidden";
+    const guide = document.createElement("div");
+    guide.className = "the-world-ring-guide-arrow";
+    guide.dataset.visible = "true";
+    hiddenWrapper.append(guide);
+    host.append(hiddenWrapper);
+
+    expect(getComputedStyle(guide).visibility).toBe("hidden");
+
+    hiddenWrapper.style.visibility = "";
+    expect(getComputedStyle(guide).visibility).toBe("visible");
+
+    host.classList.add("is-photo-mode");
+    expect(getComputedStyle(guide).opacity).toBe("0");
+    expect(getComputedStyle(guide).visibility).toBe("hidden");
+
+    host.classList.remove("is-photo-mode");
+    host.classList.add("is-cinema-mode");
+    expect(getComputedStyle(guide).opacity).toBe("0");
+    expect(getComputedStyle(guide).visibility).toBe("hidden");
   });
 
   it("G3: ignores mutations inside hidden chat panel wrap and coalesces ambient chat layout reads via rAF", async () => {
