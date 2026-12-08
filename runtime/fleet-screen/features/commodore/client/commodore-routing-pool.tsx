@@ -30,7 +30,7 @@ import { effortWord, hasAnyScore, qualifying, RankMark, type IntelligenceScores 
 type T = Translate<CommodoreMessageKey>;
 
 const LAUNCH_PROVIDER_ORDER: readonly AiGatewayProviderId[] = ["claude", "anthropic", "codex", "xai", "muse-code", "opencode", "gemini", "antigravity"];
-const BASE_EFFORTS = new Set(["low", "medium"]);
+export const BASE_EFFORTS: ReadonlySet<string> = new Set(["low", "medium"]);
 
 const MODEL_SUBTITLE_KEYS: Readonly<Record<string, CommodoreMessageKey>> = {
   fable: "commodore.pool.sub.fable",
@@ -53,7 +53,7 @@ const MODEL_SUBTITLE_KEYS: Readonly<Record<string, CommodoreMessageKey>> = {
   "muse-spark-1.3-contributor": "commodore.pool.sub.muse-spark-1.3-contributor",
 };
 
-function shortModelSubtitle(modelId: string, t: T, fallback: string | null): string | null {
+export function shortModelSubtitle(modelId: string, t: T, fallback: string | null): string | null {
   const canonical = canonicalModelId(modelId);
   const sep = canonical.indexOf("--");
   const slug = (sep >= 0 ? canonical.slice(sep + 2) : canonical).toLowerCase().replace(/(?:\[1m\]|-1m)$/u, "");
@@ -811,7 +811,7 @@ function PoolDetailBox({ t, view, leadThreshold, saving, onToggleEffort, onToggl
   );
 }
 
-function detailIntelligenceNote(t: T, view: PoolEntryView, leadThreshold: number): string {
+export function detailIntelligenceNote(t: T, view: PoolEntryView, leadThreshold: number): string {
   if (!hasAnyScore(view.scores)) return t("commodore.intel.readNone");
   if (view.lead) {
     return view.lead.effort === "max"
@@ -833,7 +833,7 @@ const spreadAt = (score: number) => ((Math.min(SPREAD_CEIL, Math.max(SPREAD_FLOO
 /**
  * 풀 모델마다 강도별 지능 점수를 한 축에 찍는다(채운 점: 켜 둔 강도, 빈 점: 꺼 둔 강도). 표시 전용이다.
  */
-function PoolIntelligence({ t, entries, leadThreshold, showSpread }: {
+export function PoolIntelligence({ t, entries, leadThreshold, showSpread }: {
   readonly t: T;
   readonly entries: readonly PoolEntryView[];
   readonly leadThreshold: number;
@@ -909,7 +909,7 @@ const SAMPLE_EXPLAINER_ITEMS: readonly SampleExplainerItem[] = [
   { id: "codex--gpt-5.4", provider: "codex", name: "GPT", ladder: ["low", "medium", "high", "xhigh"], statusKind: "rest", headroom: 0 },
 ];
 
-function RoutingPoolExplainer({ t, entries }: {
+export function RoutingPoolExplainer({ t, entries }: {
   readonly t: T;
   readonly entries: readonly PoolEntryView[];
 }) {

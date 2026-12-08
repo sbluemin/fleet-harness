@@ -18,7 +18,6 @@ import { getViewModeSnapshot } from "../../../core/client/src/integration/view-m
 import { openSettingsSurface, closeSettingsModal } from "../../settings/client/settings-door.js";
 import { pluginSettingsSectionId } from "../../settings/client/settings-entry.js";
 import { QUOTA_PLUGIN_ID, QUOTA_USAGE_SECTION_ID } from "./section-id.js";
-import type { ComposerTopEntryContext } from "../../workspace/shared/surface-contracts.js";
 import { useStoreSnapshot } from "@fleet-console/ui/store";
 
 import type { ProviderDto, QuotaSummaryDto, QuotaWindow } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
@@ -46,7 +45,7 @@ import {
 import { getQuotaApi, getQuotaSummarySnapshot, holdQuotaSummary, providerDtoOf, subscribeQuotaApi, subscribeQuotaSummary } from "./summary-store.js";
 import { getQuotaToolbarSetting, subscribeQuotaToolbarSetting } from "./toolbar-setting.js";
 
-/** 컴포저 오른쪽 위의 사용량 요약. 평상시에는 공급자 글리프를 정밀 원형 링으로 감싸 공간을 줄이고,
+/** 사용량 요약 — 데스크톱은 사이드바 바닥(앱 메뉴 위)에 떠 있고, 폰 대화는 입력창 위 알약이다. 평상시에는 공급자 글리프를 정밀 원형 링으로 감싸 공간을 줄이고,
  * 경고·위험 압박에 들어간 공급자만 캡슐 안에 2층 퍼센트를 상시 표출한다. 호버 시 공유 글라이딩 카드로
  * 전 창·리셋·지출을, 클릭 시 전체 사용 한도 팝업을 연다. */
 
@@ -240,8 +239,8 @@ function currentLocale(): ConsoleLocale {
 }
 
 /**
- * 대화 컴포저가 없을 때 설정이 로그인 패널을 대신 연다.
- * 툴바 요약이 있으면 그 요약이 소유한 팝오버를 연다.
+ * 요약이 화면에 없을 때 설정이 로그인 패널을 대신 연다.
+ * 요약이 있으면 그 요약이 소유한 팝오버를 연다.
  */
 export const QUOTA_PANEL_OPEN_EVENT = "fleet:quota-panel-open";
 const QUOTA_TOOLBAR_OPEN_EVENT = "fleet:quota-toolbar-open";
@@ -249,9 +248,9 @@ const QUOTA_TOOLBAR_OPEN_EVENT = "fleet:quota-toolbar-open";
 /**
  * 어떤 화면에서 눌러도 로그인 자리에 닿게 한다.
  *
- * 폰은 설정 › 사용량이 로그인 자리다. 데스크톱은 설정 모달이 컴포저를 덮으므로 모달을 닫고,
- * 대화 위 사용량 요약이 있으면 그 팝오버를 연다. 대화가 없어 요약이 없으면 상주 호스트가
- * 같은 패널을 화면 가운데 연다.
+ * 폰은 설정 › 사용량이 로그인 자리다. 데스크톱은 설정 모달이 사이드바를 덮으므로 모달을 닫고,
+ * 사이드바 바닥의 사용량 요약이 보이면 그 팝오버를 위로 연다. 요약이 없거나 보이지 않으면(사이드바가 없는 화면)
+ * 상주 호스트가 같은 패널을 화면 가운데 연다.
  */
 export function requestQuotaPanelOpen(): void {
   if (getViewModeSnapshot().effective === "mobile") {
@@ -260,8 +259,10 @@ export function requestQuotaPanelOpen(): void {
   }
   closeSettingsModal();
   window.setTimeout(() => {
-    const summary = document.querySelector<HTMLElement>(".quota-toolbar-summary");
-    if (summary) {
+    const visible = (element: HTMLElement | null): element is HTMLElement => element !== null && element.getClientRects().length > 0;
+    const sidebar = document.querySelector<HTMLElement>(".quota-toolbar-summary[data-quota-placement=\"sidebar\"]");
+    const summary = visible(sidebar) ? sidebar : document.querySelector<HTMLElement>(".quota-toolbar-summary");
+    if (visible(summary)) {
       summary.dispatchEvent(new CustomEvent(QUOTA_TOOLBAR_OPEN_EVENT));
       return;
     }
@@ -269,9 +270,22 @@ export function requestQuotaPanelOpen(): void {
   }, 0);
 }
 
-export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top" }: ComposerTopEntryContext) {
+/** 요약이 서는 자리. `top`은 입력창 위 한 줄, `capsule`은 입력 캡슐 안, `sidebar`는 사이드바 바닥(앱 메뉴 위)이다. */
+export type QuotaSummaryPlacement = "top" | "capsule" | "sidebar";
+
+export interface QuotaToolbarSummaryProps {
+  /** 생략하면 데스크톱으로 다룬다. */
+  readonly layout?: "mobile" | "desktop";
+  readonly placement?: QuotaSummaryPlacement;
+  /** 상세 팝업을 여는 닻 요소. 버튼 포커스는 요약이 소유한다. */
+  readonly popoverAnchorRef: RefObject<HTMLElement | null>;
+}
+
+export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top" }: QuotaToolbarSummaryProps) {
   const mobile = layout === "mobile";
   const inCapsule = placement === "capsule";
+  const inSidebar = placement === "sidebar";
+  const placementClass = inCapsule ? " quota-toolbar-summary--capsule" : inSidebar ? " quota-toolbar-summary--sidebar" : "";
   const { toolbarProviders: shown, providerOrder, loaded } = useStoreSnapshot(subscribeQuotaToolbarSetting, getQuotaToolbarSetting);
   const snapshot = useStoreSnapshot(subscribeQuotaSummary, getQuotaSummarySnapshot);
   const [open, setOpen] = useState(false);
@@ -427,7 +441,8 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
         <button
           ref={(node) => { summaryRef.current = node; }}
           type="button"
-          className={`quota-toolbar-summary quota-toolbar-summary--mobile-pill${inCapsule ? " quota-toolbar-summary--capsule" : ""}${mobilePeak ? ` quota-toolbar-summary--${mobilePeak.severity}` : ""}`}
+          data-quota-placement={placement}
+          className={`quota-toolbar-summary quota-toolbar-summary--mobile-pill${placementClass}${mobilePeak ? ` quota-toolbar-summary--${mobilePeak.severity}` : ""}`}
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-controls={open ? popoverId : undefined}
@@ -441,7 +456,8 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
         <button
           ref={(node) => { summaryRef.current = node; }}
           type="button"
-          className={`quota-toolbar-summary quota-toolbar-summary--glyph${inCapsule ? " quota-toolbar-summary--capsule" : ""}`}
+          data-quota-placement={placement}
+          className={`quota-toolbar-summary quota-toolbar-summary--glyph${placementClass}`}
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-controls={open ? popoverId : undefined}
@@ -455,7 +471,8 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
       ) : (
         <div
           ref={(node) => { summaryRef.current = node; }}
-          className={`quota-toolbar-summary${inCapsule ? " quota-toolbar-summary--capsule" : ""}${hoveredId !== null ? " is-hovering" : ""}${open ? " is-open" : ""}`}
+          data-quota-placement={placement}
+          className={`quota-toolbar-summary${placementClass}${hoveredId !== null ? " is-hovering" : ""}${open ? " is-open" : ""}`}
           role="group"
           aria-label={t("quota.toolbar.group")}
           onPointerLeave={() => {
@@ -540,7 +557,8 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
               </button>
             );
           })}
-          {inCapsule ? (
+          {inCapsule || inSidebar ? (
+            // 좁은 자리(캡슐 420px 이하, 접힌 사이드바)에서 링 대신 서는 막대 글리프 — 누르면 전체 사용 한도를 연다.
             <button
               type="button"
               className="quota-toolbar-summary__compact-glyph"
@@ -574,6 +592,7 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
           anchorRef={summaryRef}
           placementAnchorRef={popoverAnchorRef}
           inCapsule={inCapsule}
+          align={inSidebar ? "start" : "end"}
           locale={locale}
           mobile={mobile}
           spotlightProvider={spotlightProvider}
@@ -819,7 +838,7 @@ interface PopoverPlacement {
 }
 
 /**
- * 컴포저 요약 줄(또는 캡슐 안 쿼터 알약)에서 위로 연다. 폭과 높이를 뷰포트 안으로 제한하고,
+ * 요약(사이드바 바닥, 입력창 위 줄 또는 캡슐 안 알약)에서 위로 연다. 폭과 높이를 뷰포트 안으로 제한하고,
  * 높이가 낮으면 팝업 안에서 스크롤한다.
  */
 export function placePopover(
@@ -846,11 +865,13 @@ function measurePopoverAnchor(anchor: HTMLElement, inCapsule: boolean): { readon
  * 자리는 호스트가 준 요약 줄의 화면 좌표로 잡고, 창 크기나 닻 상자가 바뀌면 다시 잡는다.
  * Console 어디든(팝업과 요약 자신은 빼고) 누르면 닫히고, Esc로 닫으면 포커스가 버튼으로 돌아간다.
  */
-function QuotaPopover({ id, anchorRef, placementAnchorRef, inCapsule, locale, mobile, spotlightProvider, onClose }: {
+function QuotaPopover({ id, anchorRef, placementAnchorRef, inCapsule, align, locale, mobile, spotlightProvider, onClose }: {
   readonly id: string;
   readonly anchorRef: RefObject<HTMLElement | null>;
   readonly placementAnchorRef: RefObject<HTMLElement | null>;
   readonly inCapsule: boolean;
+  /** 닻의 어느 끝에 맞출지 — 입력창 요약은 오른쪽 끝, 사이드바 요약은 왼쪽 끝(본문 쪽으로 넓어진다). */
+  readonly align: "start" | "end";
   readonly locale: ConsoleLocale;
   readonly mobile: boolean;
   readonly spotlightProvider: ProviderId | null;
@@ -869,7 +890,7 @@ function QuotaPopover({ id, anchorRef, placementAnchorRef, inCapsule, locale, mo
       bottom: rect.bottom - area.top,
       width: rect.width,
     };
-    const placed = placePopover(localAnchor, { width: area.width, height: area.height }, "end");
+    const placed = placePopover(localAnchor, { width: area.width, height: area.height }, align);
     return {
       key: `${rect.left},${rect.top},${rect.width},${rect.height},${area.left},${area.top},${area.width},${area.height},${origin.x},${origin.y}`,
       placement: { ...placed, left: placed.left + area.left - origin.x },
@@ -903,7 +924,7 @@ function QuotaPopover({ id, anchorRef, placementAnchorRef, inCapsule, locale, mo
     };
     track();
     return () => win.cancelAnimationFrame(frame);
-  }, [anchorRef, placementAnchorRef, inCapsule]);
+  }, [anchorRef, placementAnchorRef, inCapsule, align]);
 
   const placed = placement !== null;
   useEffect(() => {
