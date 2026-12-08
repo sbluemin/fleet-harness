@@ -2140,6 +2140,48 @@ html[data-viewport-resizing="true"] :is(.conversation-band, .conversation-nav-ba
   background: none;
 }
 
+/* 더 월드 글래스 사이드바는 반투명 유리 배경이라 ::after 불투명 페이드 대신 목록 자체를 알파 마스크로 지워
+   하단 모델 줄(.side-bar-float-foot)과 목록 글자가 겹치지 않게 한다. */
+.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .side-bar-wide:has(> .side-bar-float-foot) > .objective-records-side-bar-chips {
+  --world-foot-h: var(--side-bar-float-foot, 0px);
+  --world-foot-fade: min(24px, var(--world-foot-h));
+  padding-bottom: calc(var(--world-foot-h) + var(--world-foot-fade));
+  scroll-padding-bottom: calc(var(--world-foot-h) + var(--space-2, 8px));
+  -webkit-mask-image: linear-gradient(
+    to top,
+    transparent 0,
+    transparent var(--world-foot-h),
+    #000 calc(var(--world-foot-h) + var(--world-foot-fade))
+  );
+  mask-image: linear-gradient(
+    to top,
+    transparent 0,
+    transparent var(--world-foot-h),
+    #000 calc(var(--world-foot-h) + var(--world-foot-fade))
+  );
+}
+
+.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .side-bar-float-foot .quota-toolbar-summary__ring--elevated {
+  background: var(--world-sidebar-chip-bg);
+  box-shadow: inset 0 0 0 1px var(--world-sidebar-chip-border), inset 0 1px 0 var(--world-sidebar-glass-highlight);
+}
+
+.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .side-bar-float-foot .quota-toolbar-summary__ring--elevated:is(.is-hovered, :hover) {
+  background: var(--control-wash-hover);
+}
+
+.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .side-bar-float-foot .quota-toolbar-summary__track {
+  stroke: color-mix(in oklch, var(--text-primary) 20%, transparent);
+}
+
+.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .side-bar-float-foot .quota-toolbar-summary__pill-lines {
+  text-shadow: var(--world-sidebar-text-shadow);
+}
+
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .side-bar-float-foot .quota-toolbar-summary__pill-lines {
+  text-shadow: none;
+}
+
 .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .conversation-dock {
   background: transparent;
   border-top-color: var(--world-sidebar-glass-rim);
