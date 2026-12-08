@@ -126,4 +126,38 @@ describe("composer attachment expiry", () => {
     expect(await editPromise2).toBe("missing");
     expect(revoked).not.toContain("blob:3");
   });
+
+  it("revokes object URLs when in-flight uploads are canceled via discardAll, handoff, replaceFromSlot, or releaseSent and later reject", async () => {
+    const revoked = new Set<string>();
+    let seq = 0;
+    vi.stubGlobal("URL", {
+      createObjectURL: () => `blob:flight-${++seq}`,
+      revokeObjectURL: (url: string) => { revoked.add(url); },
+    });
+    const rejectors: Array<(err: Error) => void> = [];
+    const store = createComposerAttachments({
+      upload: () => new Promise((_resolve, reject) => { rejectors.push(reject); }),
+      discard: async () => {},
+    });
+    const makeImg = (name: string) => new File([new Uint8Array([1, 2])], name, { type: "image/png" });
+
+    store.add([makeImg("a.png")]);
+    store.discardAll();
+
+    store.add([makeImg("b.png")]);
+    expect(store.handoff()).toEqual([]);
+
+    store.add([makeImg("c.png")]);
+    store.replaceFromSlot([]);
+
+    store.add([makeImg("d.png")]);
+    const keyD = store.read().items[0]!.key;
+    store.releaseSent([keyD]);
+
+    for (const reject of rejectors) reject(new Error("upload_aborted"));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(revoked).toEqual(new Set(["blob:flight-1", "blob:flight-2", "blob:flight-3", "blob:flight-4"]));
+  });
 });
