@@ -6,6 +6,7 @@ import {
   DEFAULT_COMPANION_QUEUE_SHORTCUT_ACCELERATOR,
   DEFAULT_COMPANION_SHORTCUT_ACCELERATOR,
   formatCompanionActorPositionKey,
+  formatCompanionTaskforceSeenKey,
   isValidCompanionShortcutAccelerator,
   normalizeCompanionBehaviorPreferences,
   sanitizeCompanionConnectionLabel,
@@ -536,6 +537,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let pinnedDisplayId: number | undefined = prefs.displayId;
   let activeDisplayId: number | undefined = prefs.displayId;
   const actorPositions: Record<string, CompanionSavedActorPosition> = { ...(prefs.actorPositions ?? {}) };
+  const seenTaskforceSeq: Record<string, number> = { ...(prefs.seenTaskforceSeq ?? {}) };
   let shortcutEnabled = prefs.shortcut?.enabled ?? true;
   let shortcutAccelerator =
     prefs.shortcut?.accelerator && isValidCompanionShortcutAccelerator(prefs.shortcut.accelerator)
@@ -550,6 +552,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   );
   const savePrefs = (): void => {
     const hasPositions = Object.keys(actorPositions).length > 0;
+    const hasSeenTaskforceSeq = Object.keys(seenTaskforceSeq).length > 0;
     deps.store.save({
       enabled,
       chatSize: preferredSize,
@@ -557,6 +560,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       preferences: behaviorPreferences,
       ...(pinnedDisplayId !== undefined ? { displayId: pinnedDisplayId } : {}),
       ...(hasPositions ? { actorPositions: { ...actorPositions } } : {}),
+      ...(hasSeenTaskforceSeq ? { seenTaskforceSeq: { ...seenTaskforceSeq } } : {}),
     });
   };
   let locale = deps.initialLocale;
@@ -1790,6 +1794,28 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     },
 
     markTaskforceSeen(input: CompanionMarkTaskforceSeenInput): { readonly ok: true } {
+      const targetConnectionId = resolveAllowedConnectionId(input.connectionId);
+      if (
+        typeof input.taskforceId === "string"
+        && input.taskforceId.trim().length > 0
+        && typeof input.seenSeq === "number"
+        && Number.isFinite(input.seenSeq)
+        && input.seenSeq > 0
+        && (input.connectionId === undefined || targetConnectionId !== null)
+      ) {
+        const key = formatCompanionTaskforceSeenKey(targetConnectionId, input.taskforceId);
+        const nextSeq = Math.floor(input.seenSeq);
+        if (nextSeq > (seenTaskforceSeq[key] ?? 0)) {
+          seenTaskforceSeq[key] = nextSeq;
+          const keys = Object.keys(seenTaskforceSeq);
+          if (keys.length > 256) {
+            for (const staleKey of keys.slice(0, keys.length - 256)) {
+              delete seenTaskforceSeq[staleKey];
+            }
+          }
+          savePrefs();
+        }
+      }
       deps.getBridge()?.emit("companion.taskforceSeen", {
         taskforceId: input.taskforceId,
         ...(input.connectionId !== undefined ? { connectionId: input.connectionId } : {}),
@@ -1822,6 +1848,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         ...(Object.keys(actorPositions).length > 0 ? { actorPositions: { ...actorPositions } } : {}),
         preferences: effectivePreferences(),
         batteryStillActive: isBatteryStillActive(),
+        ...(Object.keys(seenTaskforceSeq).length > 0 ? { seenTaskforceSeq: { ...seenTaskforceSeq } } : {}),
       };
     },
 
@@ -1843,6 +1870,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         displayLabel: selectedDisplayLabel,
         ...(selectedOpenAsk ? { openAsk: true } : {}),
         ...(selectedOpenMode !== undefined ? { openMode: selectedOpenMode } : {}),
+        ...(Object.keys(seenTaskforceSeq).length > 0 ? { seenTaskforceSeq: { ...seenTaskforceSeq } } : {}),
       };
     },
 

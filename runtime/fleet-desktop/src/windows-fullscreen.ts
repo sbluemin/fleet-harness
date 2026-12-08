@@ -12,10 +12,17 @@ export interface CreateWindowsFullScreenDetectorOptions {
   readonly platform?: NodeJS.Platform;
   readonly selfPid?: number;
   readonly timeoutMs?: number;
+  readonly warmupTimeoutMs?: number;
   readonly powershellPath?: string;
+  readonly spawnProcess?: (
+    command: string,
+    args: readonly string[],
+    options: { readonly stdio: ["pipe", "pipe", "ignore"]; readonly windowsHide: true },
+  ) => ProbeChildProcess;
 }
 
 const DEFAULT_CHECK_TIMEOUT_MS = 1_500;
+const DEFAULT_WARMUP_TIMEOUT_MS = 15_000;
 
 /**
  * Windows 11에서 전면 전체화면 앱(영상·게임·브라우저 F11·프레젠테이션)을
@@ -75,7 +82,10 @@ function buildWindowsFullScreenProbeScript(selfPid: number): string {
     "'@",
     "Add-Type -TypeDefinition $code -Language CSharp | Out-Null",
     `while (($line = [Console]::In.ReadLine()) -ne $null) {`,
-    `  if ([FleetFullScreenProbe]::IsOtherAppFullScreen([uint32]${safePid})) { [Console]::Out.WriteLine('1') } else { [Console]::Out.WriteLine('0') }`,
+    "  $reqId = $line.Trim()",
+    "  $flag = '0'",
+    `  if ([FleetFullScreenProbe]::IsOtherAppFullScreen([uint32]${safePid})) { $flag = '1' }`,
+    "  if ($reqId.Length -gt 0) { [Console]::Out.WriteLine($reqId + ':' + $flag) } else { [Console]::Out.WriteLine($flag) }",
     "  [Console]::Out.Flush()",
     "}",
   ].join("\n");
@@ -87,10 +97,15 @@ export function createWindowsFullScreenDetector(
   const platform = options.platform ?? process.platform;
   const selfPid = options.selfPid ?? process.pid;
   const timeoutMs = Math.max(200, Math.round(options.timeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS));
+  const warmupTimeoutMs = Math.max(timeoutMs, Math.round(options.warmupTimeoutMs ?? DEFAULT_WARMUP_TIMEOUT_MS));
   const powershellPath = options.powershellPath ?? "powershell.exe";
+  const spawnProcess = options.spawnProcess;
 
   let child: ProbeChildProcess | null = null;
+  let childWarmedUp = false;
   let stdoutBuffer = "";
+  let nextRequestId = 0;
+  let pendingRequestId: string | null = null;
   let pendingResolve: ((result: boolean) => void) | null = null;
   let pendingTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -99,6 +114,7 @@ export function createWindowsFullScreenDetector(
       clearTimeout(pendingTimer);
       pendingTimer = null;
     }
+    pendingRequestId = null;
     const resolve = pendingResolve;
     pendingResolve = null;
     resolve?.(value);
@@ -107,6 +123,7 @@ export function createWindowsFullScreenDetector(
   const teardownChild = (): void => {
     const target = child;
     child = null;
+    childWarmedUp = false;
     stdoutBuffer = "";
     settlePending(false);
     if (!target) return;
@@ -127,15 +144,20 @@ export function createWindowsFullScreenDetector(
     if (child && !child.killed && child.exitCode === null) return child;
     try {
       const script = buildWindowsFullScreenProbeScript(selfPid);
-      const spawned = spawn(
-        powershellPath,
-        ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script],
-        {
-          stdio: ["pipe", "pipe", "ignore"],
-          windowsHide: true,
-        },
-      );
+      // Use UTF-16LE -EncodedCommand so Win32 CreateProcess / PowerShell -Command never strips quotes or newlines.
+      const encodedScript = Buffer.from(script, "utf16le").toString("base64");
+      const args = ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encodedScript];
+      const spawned = spawnProcess
+        ? spawnProcess(powershellPath, args, {
+            stdio: ["pipe", "pipe", "ignore"],
+            windowsHide: true,
+          })
+        : spawn(powershellPath, args, {
+            stdio: ["pipe", "pipe", "ignore"],
+            windowsHide: true,
+          });
       child = spawned;
+      childWarmedUp = false;
       stdoutBuffer = "";
       spawned.stdout.setEncoding("utf8");
       spawned.stdout.on("data", (chunk: string) => {
@@ -145,8 +167,16 @@ export function createWindowsFullScreenDetector(
         while (newlineIdx !== -1) {
           const line = stdoutBuffer.slice(0, newlineIdx).trim();
           stdoutBuffer = stdoutBuffer.slice(newlineIdx + 1);
-          if (pendingResolve !== null && (line === "0" || line === "1")) {
-            settlePending(line === "1");
+          if (pendingResolve !== null && pendingRequestId !== null) {
+            const sepIdx = line.indexOf(":");
+            if (sepIdx > 0) {
+              const id = line.slice(0, sepIdx);
+              const flag = line.slice(sepIdx + 1);
+              if (id === pendingRequestId && (flag === "0" || flag === "1")) {
+                childWarmedUp = true;
+                settlePending(flag === "1");
+              }
+            }
           }
           newlineIdx = stdoutBuffer.indexOf("\n");
         }
@@ -154,6 +184,7 @@ export function createWindowsFullScreenDetector(
       spawned.once("error", () => {
         if (child === spawned) {
           child = null;
+          childWarmedUp = false;
           stdoutBuffer = "";
           settlePending(false);
         }
@@ -161,6 +192,7 @@ export function createWindowsFullScreenDetector(
       spawned.once("exit", () => {
         if (child === spawned) {
           child = null;
+          childWarmedUp = false;
           stdoutBuffer = "";
           settlePending(false);
         }
@@ -168,6 +200,7 @@ export function createWindowsFullScreenDetector(
       return spawned;
     } catch {
       child = null;
+      childWarmedUp = false;
       return null;
     }
   };
@@ -178,14 +211,18 @@ export function createWindowsFullScreenDetector(
       if (pendingResolve !== null) return Promise.resolve(false);
       const proc = ensureChild();
       if (!proc) return Promise.resolve(false);
+      const requestId = String(++nextRequestId);
+      const effectiveTimeoutMs = childWarmedUp ? timeoutMs : warmupTimeoutMs;
       return new Promise<boolean>((resolve) => {
+        pendingRequestId = requestId;
         pendingResolve = resolve;
         pendingTimer = setTimeout(() => {
           pendingTimer = null;
-          settlePending(false);
-        }, timeoutMs);
+          // 타임아웃된 호스트 프로세스를 즉시 재기동해 지연 응답으로 인한 stdout 1칸 밀림을 원천 차단한다.
+          teardownChild();
+        }, effectiveTimeoutMs);
         try {
-          proc.stdin.write("\n");
+          proc.stdin.write(`${requestId}\n`);
         } catch {
           teardownChild();
         }

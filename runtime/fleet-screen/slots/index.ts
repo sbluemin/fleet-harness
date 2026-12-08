@@ -245,6 +245,8 @@ export interface DesktopCompanionControls {
    * `screen`, when present, asks the main window to open that screen (the Models page) instead of a conversation.
    */
   readonly onFocusCommodore?: ((listener: (commodoreId: string | null, objectiveId?: string | null, connectionId?: string | null, screen?: DesktopCompanionMainWindowScreen | null) => void) => () => void) | null;
+  /** Subscribe to Desktop Companion entry transitions (window close, global shortcut, tray) so the hidden main window can unload heavy 3D resources. */
+  readonly onEnter?: ((listener: () => void) => () => void) | null;
 }
 
 export interface WindowControls {

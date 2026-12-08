@@ -1,6 +1,10 @@
 import type { MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
-import type { ActorPresentation } from "../../the-world/client/engine/actor-presentation-policy.js";
+import type {
+  ActorCommandReactionEvent,
+  ActorCommandReactionKind,
+  ActorPresentation,
+} from "../../the-world/client/engine/actor-presentation-policy.js";
 import type { WorldAnimMode, WorldExpression } from "../../the-world/client/engine/mongle-actor-rig.js";
 import type { WorldAdmiralHat, WorldCommodoreActorSpec } from "../../the-world/shared/world-actor-identity.js";
 
@@ -89,13 +93,9 @@ export const DEFAULT_COMPANION_BEHAVIOR_PREFERENCES: CompanionBehaviorPreference
   commandReactionsEnabled: true,
 };
 
-export type CompanionCommandReactionKind = "cheer" | "clap" | "wave";
+export type CompanionCommandReactionKind = ActorCommandReactionKind;
 
-export interface CompanionCommandReactionEvent {
-  readonly kind: CompanionCommandReactionKind;
-  readonly seq: number;
-  readonly at: number;
-}
+export type CompanionCommandReactionEvent = ActorCommandReactionEvent;
 
 export interface CompanionTaskforceSeenInput {
   readonly connectionId?: string | null | undefined;

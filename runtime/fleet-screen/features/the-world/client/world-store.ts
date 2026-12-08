@@ -1129,7 +1129,7 @@ function clearBucketTransitionTimer(bucket: WorldBucket): void {
 
 function createWorldBucket(server: ServerStore | null): WorldBucket {
   const prefs = ensureDevicePrefsHydrated();
-  return {
+  const bucket: WorldBucket = {
     state: createInitialWorldState(server, prefs),
     transitionTimer: null,
     nonceCounter: 1,
@@ -1137,9 +1137,12 @@ function createWorldBucket(server: ServerStore | null): WorldBucket {
     listeners: new Set(),
     disposed: false,
   };
+  liveWorldBuckets.set(bucket, server);
+  return bucket;
 }
 
 function disposeWorldBucket(bucket: WorldBucket): void {
+  liveWorldBuckets.delete(bucket);
   bucket.disposed = true;
   clearBucketTransitionTimer(bucket);
   bucket.listeners.clear();
@@ -1184,6 +1187,7 @@ function syncDevicePrefsIntoBucket(bucket: WorldBucket): void {
 
 const activeListeners = new Set<() => void>();
 const retainedServerBuckets = new WeakMap<ServerStore, WorldBucket>();
+const liveWorldBuckets = new Map<WorldBucket, ServerStore | null>();
 let unboundBucket: WorldBucket | null = null;
 let lastNotifiedServer: ServerStore | null | undefined = undefined;
 let consoleWatcherInstalled = false;
@@ -1844,67 +1848,80 @@ export function suspendTheWorld(): void {
   emitBucket(bucket, server);
 }
 
+function closeWorldBucketImmediate(bucket: WorldBucket, server: ServerStore | null): void {
+  if (bucket.disposed) return;
+  clearBucketTransitionTimer(bucket);
+  if (bucket.state.lifecycle === "closed") return;
+  bucket.state = {
+    ...bucket.state,
+    ...CLOSED_HUD_POPOVERS,
+    lifecycle: "closed",
+    resumeDive: false,
+    currentZone: null,
+    nearActorId: null,
+    selectedActorId: null,
+    interactionMode: "closed",
+    selectedDistrictId: null,
+    hoveredDistrictId: null,
+    sharedTheaterArcId: null,
+    districtContextMenu: null,
+    companionActorIds: [],
+    emoteWheelOpen: false,
+    skyQuickMenu: null,
+    photoSnapshotPreview: null,
+    pendingChatMention: null,
+    questBoardOpen: false,
+    questBoardInitialTab: null,
+    questBoardInitialCommodoreId: null,
+    questBoardInitialSection: null,
+    questBoardInitialCampaignId: null,
+    campaignComposerOpen: false,
+    campaignComposerSeed: null,
+    campaignComposerDraftId: null,
+    warRoomOpen: false,
+    admiralCustomizerOpen: false,
+    admiralCustomizerTab: "self",
+    admiralCustomizerFocusCommodoreId: null,
+    gazetteOpen: false,
+    stampBookOpen: false,
+    mailboxOpen: false,
+    roundtableOpen: false,
+    ...ROUNDTABLE_MEETING_RESET,
+    ...STANDUP_RESET,
+    focusTimerOpen: false,
+    ...CINEMA_RESET,
+    chatActive: false,
+    photoMode: false,
+    photoFov: DEFAULT_PHOTO_FOV,
+    sittingAtCampfire: false,
+    overviewMode: false,
+    fishingPhase: "idle",
+    lastFishCatch: null,
+  };
+  emitBucket(bucket, server);
+}
+
 /** 명시적 종료(월드 재우기·실험 OFF·컴패니언 진입 등): 3D 씬과 WebGL 리소스를 즉시 완전 언로드한다. */
 export function unloadTheWorld(onUnloaded?: () => void): void {
   exitTheWorld({ immediate: true, ...(onUnloaded ? { onExited: onUnloaded } : {}) });
+}
+
+/**
+ * 데스크톱 컴패니언 진입(메인 창 닫기·Alt+Shift+M·트레이 등) 시 활성·다중 서버 버킷에
+ * 상주(`open`/`suspended` 등) 중인 모든 더 월드 3D 씬을 「월드 재우기」와 동일한 `closed` 경로로 해제한다.
+ */
+export function unloadAllTheWorlds(): void {
+  for (const [bucket, server] of [...liveWorldBuckets.entries()]) {
+    if (bucket.disposed || bucket.state.lifecycle === "closed") continue;
+    closeWorldBucketImmediate(bucket, server);
+  }
 }
 
 export function exitTheWorld(options?: { readonly reducedMotion?: boolean; readonly immediate?: boolean; readonly onExited?: () => void }): void {
   const { bucket, server } = resolveBucket();
   if (bucket.disposed) return;
   if (options?.immediate || bucket.state.lifecycle === "suspended") {
-    clearBucketTransitionTimer(bucket);
-    if (bucket.state.lifecycle === "closed") {
-      options?.onExited?.();
-      return;
-    }
-    bucket.state = {
-      ...bucket.state,
-      ...CLOSED_HUD_POPOVERS,
-      lifecycle: "closed",
-      resumeDive: false,
-      currentZone: null,
-      nearActorId: null,
-      selectedActorId: null,
-      interactionMode: "closed",
-      selectedDistrictId: null,
-      hoveredDistrictId: null,
-      sharedTheaterArcId: null,
-      districtContextMenu: null,
-      companionActorIds: [],
-      emoteWheelOpen: false,
-      skyQuickMenu: null,
-      photoSnapshotPreview: null,
-      pendingChatMention: null,
-      questBoardOpen: false,
-      questBoardInitialTab: null,
-      questBoardInitialCommodoreId: null,
-      questBoardInitialSection: null,
-      questBoardInitialCampaignId: null,
-      campaignComposerOpen: false,
-      campaignComposerSeed: null,
-      campaignComposerDraftId: null,
-      warRoomOpen: false,
-      admiralCustomizerOpen: false,
-      admiralCustomizerTab: "self",
-      admiralCustomizerFocusCommodoreId: null,
-      gazetteOpen: false,
-      stampBookOpen: false,
-      mailboxOpen: false,
-      roundtableOpen: false,
-      ...ROUNDTABLE_MEETING_RESET,
-      ...STANDUP_RESET,
-      focusTimerOpen: false,
-      ...CINEMA_RESET,
-      chatActive: false,
-      photoMode: false,
-      photoFov: DEFAULT_PHOTO_FOV,
-      sittingAtCampfire: false,
-      overviewMode: false,
-      fishingPhase: "idle",
-      lastFishCatch: null,
-    };
-    emitBucket(bucket, server);
+    closeWorldBucketImmediate(bucket, server);
     options?.onExited?.();
     return;
   }

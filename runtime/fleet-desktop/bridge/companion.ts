@@ -240,6 +240,8 @@ export interface CompanionOverlayBootstrapData {
   readonly preferences?: CompanionBehaviorPreferences;
   /** 배터리 절전(`stillOnBattery`)으로 현재 가만히 모드가 강제 중인지 여부. */
   readonly batteryStillActive?: boolean;
+  /** 영속 저장된 단체방별 읽음 시퀀스(`${connectionId}::${taskforceId}` -> seq). */
+  readonly seenTaskforceSeq?: Readonly<Record<string, number>>;
 }
 
 /** 별도 컴패니언 대화 창 문서(`fleet-desktop://app/companion-chat.html`) 전용 최소 부트스트랩. */
@@ -260,6 +262,8 @@ export interface CompanionChatBootstrapData {
   readonly displayLabel: string | null;
   readonly openAsk?: boolean;
   readonly openMode?: CompanionChatOpenMode;
+  /** 영속 저장된 단체방별 읽음 시퀀스(`${connectionId}::${taskforceId}` -> seq). */
+  readonly seenTaskforceSeq?: Readonly<Record<string, number>>;
 }
 
 export const COMPANION_COMMODORE_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/u;
@@ -350,6 +354,24 @@ export function formatCompanionActorPositionKey(
     return commodoreId;
   }
   return `${connectionId}${COMPANION_ACTOR_KEY_SEPARATOR}${commodoreId}`;
+}
+
+export function formatCompanionTaskforceSeenKey(
+  connectionId: string | null | undefined,
+  taskforceId: string,
+): string {
+  const conn = typeof connectionId === "string" ? connectionId.trim() : "";
+  return `${conn}${COMPANION_ACTOR_KEY_SEPARATOR}${taskforceId.trim()}`;
+}
+
+export function isValidCompanionTaskforceSeenKey(value: unknown): value is string {
+  if (typeof value !== "string" || value.length === 0) return false;
+  const sep = value.indexOf(COMPANION_ACTOR_KEY_SEPARATOR);
+  if (sep === -1) return false;
+  const connectionId = value.slice(0, sep);
+  const taskforceId = value.slice(sep + COMPANION_ACTOR_KEY_SEPARATOR.length);
+  if (connectionId.length > 0 && !isValidConnectionId(connectionId)) return false;
+  return isValidCompanionCommodoreId(taskforceId);
 }
 
 export function sanitizeCompanionConnectionLabel(raw: string, fallback: string): string {

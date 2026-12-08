@@ -22,6 +22,51 @@ import type { WorldAnimMode, WorldExpression } from "./mongle-actor-rig.js";
 
 export type ActorEmoteKind = "wave" | "cheer" | "spin" | "sit" | "doze" | "clap" | "twirl";
 export type ActorEmoteTrigger = "greet" | "cheer" | "highfive";
+export type ActorCommandReactionKind = "cheer" | "clap" | "wave";
+
+export interface ActorCommandReactionEvent {
+  readonly kind: ActorCommandReactionKind;
+  readonly seq: number;
+  readonly at: number;
+}
+
+/**
+ * 더 월드와 데스크톱 컴패니언이 공유하는 지휘 이벤트 무음 리액션 지속 시간(초).
+ */
+export const ACTOR_COMMAND_REACTION_DURATION_SEC: Readonly<Record<ActorCommandReactionKind, number>> = {
+  cheer: 1.6,
+  clap: 1.4,
+  wave: 1.2,
+};
+
+const ACTOR_COMMAND_REACTION_WORLD_HOP_BOOST: Readonly<Record<ActorCommandReactionKind, number>> = {
+  cheer: 1.35,
+  clap: 0.72,
+  wave: 0.65,
+};
+
+export interface ActorCommandReactionPolicyInput {
+  readonly kind: ActorCommandReactionKind;
+  /** 지휘 이벤트 리액션 활성화 여부(생략 시 `true`). */
+  readonly enabled?: boolean | undefined;
+  /** 정지 모드(`still`) 여부(생략 시 `false`). */
+  readonly still?: boolean | undefined;
+  /** OS reduced-motion 여부(생략 시 `false`). */
+  readonly reducedMotion?: boolean | undefined;
+  /** 드래그 등 직접 조작 중 여부(생략 시 `false`). */
+  readonly dragging?: boolean | undefined;
+  /** 결정 대기(`needsAttention`) 여부 — 주의 환기가 지휘 이벤트 리액션보다 우선한다. */
+  readonly needsAttention?: boolean | undefined;
+  /** 차분한 20Hz 저부하 리듬 여부(컴패니언 `true`, 더 월드 3D 장면 기본 `false`). */
+  readonly calmRhythm?: boolean | undefined;
+}
+
+export interface ActorCommandReactionPreset {
+  readonly kind: ActorCommandReactionKind;
+  readonly durationSec: number;
+  readonly hopBoost: number;
+  readonly calmTier: boolean;
+}
 
 export interface ActorIdleEmoteSpec {
   readonly kind: ActorEmoteKind;
@@ -252,8 +297,25 @@ export interface ActorEmotePresetSpec {
   readonly hopBoost: number;
 }
 
+export interface ActorStateTransitionOptions {
+  /** 지휘 이벤트 리액션 활성화 여부(생략 시 `true`). `false`이면 완료 축하(`done -> cheer`) 이모트를 억제하고 `pose-refresh`로 내린다. */
+  readonly commandReactionsEnabled?: boolean | undefined;
+  /** 같은 갱신에 명시적 지휘 이벤트 리액션이 동반되었는지 여부. `true`이면 이중 전이 경합을 막기 위해 완료 축하 이모트를 생략한다. */
+  readonly hasCommandReaction?: boolean | undefined;
+  /** 차분한 20Hz 저부하 리듬 여부(생략 시 `false`). `true`이면 완료 축하도 공용 지휘 리액션 프리셋(`hopBoost: 0`)으로 통일한다. */
+  readonly calmRhythm?: boolean | undefined;
+  /** 정지 모드(`still`) 또는 `reducedMotion`으로 이모트를 억제해야 하는지 여부(생략 시 `false`). */
+  readonly suppressEmotes?: boolean | undefined;
+}
+
 export type ActorStateTransitionReaction =
-  | { readonly kind: "emote"; readonly emote: ActorEmoteKind; readonly durationSec: number; readonly hopBoost: number }
+  | {
+    readonly kind: "emote";
+    readonly emote: ActorEmoteKind;
+    readonly durationSec: number;
+    readonly hopBoost: number;
+    readonly calmTier?: boolean | undefined;
+  }
   | { readonly kind: "surprised"; readonly durationSec: number; readonly hopBoost: number }
   | { readonly kind: "pose-refresh"; readonly durationSec: number; readonly hopBoost: 0 };
 
@@ -524,22 +586,76 @@ export function chooseActorAutonomousBeat(
 }
 
 /**
+ * 지휘 이벤트(완료·승인·새 소식 등) 무음 리액션의 지속 시간·점프 강도·억제 규칙을 단일 원천으로 결정한다.
+ *
+ * - `enabled === false`, `still === true`, `reducedMotion === true`, `dragging === true`,
+ *   `needsAttention === true`이면 `null`을 반환해 리액션을 억제한다(주의 환기 우선).
+ * - `calmRhythm === true`(데스크톱 컴패니언)이면 `hopBoost: 0`, `calmTier: true`로 20Hz 침착 리듬을 보장한다.
+ */
+export function resolveActorCommandReactionPreset(
+  input: ActorCommandReactionPolicyInput,
+): ActorCommandReactionPreset | null {
+  if (
+    input.enabled === false
+    || input.still === true
+    || input.reducedMotion === true
+    || input.dragging === true
+    || input.needsAttention === true
+  ) {
+    return null;
+  }
+  const calmTier = input.calmRhythm === true;
+  return {
+    kind: input.kind,
+    durationSec: ACTOR_COMMAND_REACTION_DURATION_SEC[input.kind],
+    hopBoost: calmTier ? 0 : ACTOR_COMMAND_REACTION_WORLD_HOP_BOOST[input.kind],
+    calmTier,
+  };
+}
+
+/**
  * 사령관 상태/활동/주의 전이에 따른 공통 일회성 반응(이모트·깜짝·포즈 갱신).
  *
  * - 유한 시간(`durationSec`)과 유한 `hopBoost`만 반환하며, 만료 후에는 정적 포즈로 안착해
  *   절전 소비자가 rAF 루프를 멈출 수 있다.
+ * - 주의 대기(`needsAttention`) 전환이 완료 축하(`done`)보다 우선한다.
+ * - `options.commandReactionsEnabled === false` 또는 `options.suppressEmotes === true`이면
+ *   완료 축하 이모트를 재생하지 않고 `pose-refresh`로 내려 60fps 점프 우회 재생을 차단한다.
  */
 export function resolveActorStateTransitionReaction(
   prev: ActorWorkContext & { readonly needsAttention?: boolean | undefined },
   next: ActorWorkContext & { readonly needsAttention?: boolean | undefined },
+  options?: ActorStateTransitionOptions,
 ): ActorStateTransitionReaction | null {
   const prevAttention = Boolean(prev.needsAttention);
   const nextAttention = Boolean(next.needsAttention);
-  if (prev.state !== "done" && next.state === "done") {
-    return { kind: "emote", emote: "cheer", durationSec: 1.2, hopBoost: 1.35 };
-  }
   if (!prevAttention && nextAttention) {
     return { kind: "surprised", durationSec: 0.72, hopBoost: 0.92 };
+  }
+  if (prev.state !== "done" && next.state === "done" && !nextAttention) {
+    if (options?.commandReactionsEnabled === false || options?.suppressEmotes === true) {
+      return { kind: "pose-refresh", durationSec: 0.32, hopBoost: 0 };
+    }
+    if (options?.hasCommandReaction === true) {
+      return null;
+    }
+    if (options?.calmRhythm === true) {
+      const preset = resolveActorCommandReactionPreset({
+        kind: "cheer",
+        enabled: true,
+        calmRhythm: true,
+      });
+      if (preset) {
+        return {
+          kind: "emote",
+          emote: preset.kind,
+          durationSec: preset.durationSec,
+          hopBoost: preset.hopBoost,
+          calmTier: true,
+        };
+      }
+    }
+    return { kind: "emote", emote: "cheer", durationSec: 1.2, hopBoost: 1.35 };
   }
   if (
     prev.state !== next.state

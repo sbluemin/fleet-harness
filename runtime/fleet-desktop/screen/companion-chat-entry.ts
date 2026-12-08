@@ -73,6 +73,7 @@ export interface CompanionChatBootstrapData {
   readonly displayLabel: string | null;
   readonly openAsk?: boolean;
   readonly openMode?: CompanionChatOpenMode;
+  readonly seenTaskforceSeq?: Readonly<Record<string, number>>;
 }
 
 export interface CompanionChatTargetChangedEvent {
@@ -1315,6 +1316,7 @@ export function mountDesktopCompanionChat(
     ...(cycleAttention ? { onCycleAttention: cycleAttention } : {}),
     ...(openAttentionQueue ? { onOpenAttentionQueue: openAttentionQueue } : {}),
     ...(markTaskforceSeen ? { onMarkTaskforceSeen: markTaskforceSeen } : {}),
+    ...(bootstrap.seenTaskforceSeq ? { initialSeenTaskforceSeq: bootstrap.seenTaskforceSeq } : {}),
   });
 
   const unsubTarget = bridge.on.companionChatTargetChanged((rawPayload) => {

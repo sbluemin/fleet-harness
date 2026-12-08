@@ -50,6 +50,7 @@ export interface CompanionOverlayBootstrapData {
   readonly actorPositions?: Readonly<Record<string, CompanionSavedActorPosition>> | undefined;
   readonly preferences?: CompanionBehaviorPreferences | undefined;
   readonly batteryStillActive?: boolean | undefined;
+  readonly seenTaskforceSeq?: Readonly<Record<string, number>> | undefined;
 }
 
 export interface CompanionStateChangedPayload {
@@ -345,6 +346,7 @@ export function mountCompanionOverlayDocument(
       actorPositions: bootstrap.actorPositions,
       behaviorPreferences: bootstrap.preferences ?? DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
       batteryStillActive: bootstrap.batteryStillActive === true,
+      ...(bootstrap.seenTaskforceSeq ? { initialSeenTaskforceSeq: bootstrap.seenTaskforceSeq } : {}),
     },
     {
       transport,
