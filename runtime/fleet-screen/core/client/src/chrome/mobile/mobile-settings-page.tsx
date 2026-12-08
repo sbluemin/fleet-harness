@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNod
 
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { MobileGlobalPluginsRow } from "../../../../../features/commodore/client/commodore-plugins.js";
+import { MobileModelsRow } from "../../../../../features/ai-gateway/client/models-page.js";
+import { MODELS_SETTINGS_SECTION_ID } from "../../../../../features/ai-gateway/client/models-page-nav.js";
 import { SettingsRow, SettingsToggle } from "../../../../../features/settings/client/preferences-context.js";
 
 import { useLocation, useNavigate } from "react-router-dom";
@@ -229,6 +231,10 @@ export function MobileSettingsPage({ embedded = false }: {
     );
   }
 
+  // 설정 › 모델(모델 화면)은 위 「모델」 행이 연다 — 묶음 목록에는 다시 세우지 않는다.
+  const listedGroups = groups
+    .map((group) => ({ ...group, rows: group.rows.filter((row) => row.id !== MODELS_SETTINGS_SECTION_ID) }))
+    .filter((group) => group.rows.length > 0);
   const connected = consoleState.connection === "live";
   const consoleName = activeServerLabel?.trim() || appearance.console?.label || (consoleState.consoleName || "Fleet Console");
   // 계약 v0.11: 화면은 주소를 받지 않는다. 런타임이 준 표시 전용 보조 글(`detail`)이 있을 때만 보조 줄을 그린다.
@@ -251,9 +257,9 @@ export function MobileSettingsPage({ embedded = false }: {
             <MobileIcon name="down" size={18} className="mobile-group-row-caret" />
           </button>
           <div className="mobile-settings-group">
-            <div className="mobile-group is-flush"><MobileGlobalPluginsRow /></div>
+            <div className="mobile-group is-flush"><MobileModelsRow /><MobileGlobalPluginsRow /></div>
           </div>
-          {groups.map((group) => (
+          {listedGroups.map((group) => (
             <div className="mobile-settings-group" key={group.key}>
               <div className="mobile-group is-flush">
                 {group.rows.map((row) => <SettingsListRow key={row.id} row={row} locale={locale} onOpen={(id) => open(id)} />)}

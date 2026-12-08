@@ -22,7 +22,7 @@ import { resetRegisteredServerBootHooksForTest } from "../core/client/src/runtim
 import { resetUnmigratedStoresForConnectionSwitch } from "../core/client/src/runtime/store-classification.js";
 import { getModelAuthStoreState } from "../features/ai-gateway/client/model-auth.js";
 import { loadModelRoster, readModelRoster, refreshModelRoster } from "../features/ai-gateway/client/model-roster-store.js";
-import { openAiGatewaySettings } from "../features/ai-gateway/client/roster-fallback.js";
+import { openModelsPage } from "../features/ai-gateway/client/models-page-nav.js";
 import { openCommodoreConversation } from "../features/commodore/client/commodore-conversation.js";
 import { selectMobileCommodore } from "../features/commodore/client/commodore-list.js";
 import { getAgentState } from "../features/execution/client/agent/store.js";
@@ -1720,9 +1720,9 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     expect(root.textContent).toContain("Alpha timeline v2");
   });
 
-  it("switch freshness — ai-gateway:model-auth refreshes provider sign-in state when settings reopened after switch (ratchet)", async () => {
+  it("switch freshness — ai-gateway:model-auth refreshes provider sign-in state when Models › Provider connections reopened after switch (ratchet)", async () => {
     const { serverA, shell } = await mountTwoServers();
-    act(() => { openAiGatewaySettings(); });
+    act(() => { openModelsPage("providers"); });
     await flushUi(400);
     expect(getModelAuthStoreState().state?.providers[0]?.signedIn).toBe(false);
 
@@ -1734,11 +1734,11 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     // Mutate Server A model auth state while inactive
     serverA.state.modelAuthSignedIn = true;
 
-    // Switch B -> A and reopen settings
+    // Switch B -> A and reopen Models › Provider connections
     selectConsole(activeHandle, { label: "Alpha Server" });
     await flushUi(500);
     expect(root.querySelector(".console-shell")).toBe(shell);
-    act(() => { openAiGatewaySettings(); });
+    act(() => { openModelsPage("providers"); });
     await flushUi(400);
 
     expect(getModelAuthStoreState().state?.providers[0]?.signedIn).toBe(true);
