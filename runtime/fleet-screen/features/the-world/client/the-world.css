@@ -26702,3 +26702,46 @@ html[data-window-drag="true"] .the-world-root :is(
   min-width: 0;
   flex: 1 1 80px;
 }
+
+/* V3: 광장 밀집 시 3D 캐릭터 네임태그 초점·거리 은은한 디밍 및 z-우선순위 */
+.the-world-root .the-world-actor-anchor {
+  transition: opacity 160ms var(--ease-soft);
+}
+
+.the-world-root .the-world-actor-anchor.is-focus-target .the-world-nametag {
+  border-color: color-mix(in oklch, var(--mongle-amber) 48%, var(--world-hud-border));
+  box-shadow:
+    var(--world-hud-shadow),
+    0 4px 14px -2px oklch(10% 0.018 250 / 28%),
+    inset 0 1px 0 var(--world-hud-border-highlight);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-actor-anchor.is-focus-target .the-world-nametag {
+  background: oklch(99.4% 0.006 94 / 96%);
+  border-color: color-mix(in oklch, var(--mongle-amber) 54%, oklch(32% 0.022 230 / 24%));
+  box-shadow:
+    inset 0 1px 0 oklch(100% 0 0 / 94%),
+    0 5px 16px -2px oklch(20% 0.024 220 / 26%),
+    0 1px 4px oklch(18% 0.020 220 / 18%);
+}
+
+.the-world-root .the-world-actor-anchor.is-crowded-dim .the-world-nametag {
+  box-shadow:
+    0 3px 10px -2px oklch(10% 0.016 250 / 24%),
+    inset 0 1px 0 var(--world-hud-border-highlight);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-actor-anchor.is-crowded-dim .the-world-nametag {
+  background: oklch(99% 0.006 94 / 92%);
+  border-color: oklch(28% 0.022 230 / 24%);
+  box-shadow:
+    inset 0 1px 0 oklch(100% 0 0 / 88%),
+    0 3px 10px -2px oklch(18% 0.022 220 / 20%),
+    0 1px 2px oklch(16% 0.018 220 / 14%);
+}
+
+.the-world-root .the-world-actor-anchor.is-crowded-dim:hover,
+.the-world-root .the-world-actor-anchor.is-crowded-dim:focus-within {
+  opacity: 1 !important;
+  z-index: 60 !important;
+}
