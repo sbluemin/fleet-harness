@@ -404,6 +404,17 @@ html[data-window-drag="true"] .the-world-root :is(
   -webkit-backdrop-filter: blur(20px) saturate(140%);
 }
 
+/* 드로어 모델·좌표 선택 포털은 뒤 대화 글씨가 비치지 않도록 불투명 표면 사용 (밤) */
+:root[data-the-world-open="true"] :is(
+  .commodore-settings-popover,
+  .fc-model-picker__popup,
+  .fc-select__popup,
+  .fc-coord-menu,
+  .fc-coord-submenu
+) {
+  --popover-face: oklch(17% 0.022 258);
+}
+
 .the-world-bar .approval-entry {
   height: 28px;
   min-width: 28px;
@@ -17274,6 +17285,17 @@ html[data-window-drag="true"] .the-world-root :is(
   --popover-face: oklch(98.5% 0.008 98 / 94%);
 }
 
+/* 드로어 모델·좌표 선택 포털은 뒤 대화 글씨가 비치지 않도록 불투명 표면 사용 (낮) */
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] :is(
+  .commodore-settings-popover,
+  .fc-model-picker__popup,
+  .fc-select__popup,
+  .fc-coord-menu,
+  .fc-coord-submenu
+) {
+  --popover-face: oklch(98.8% 0.006 98);
+}
+
 :root[data-the-world-open="true"][data-the-world-sky-phase="sunset"] :is(
   .approval-surface,
   .approval-toasts,
@@ -17369,6 +17391,17 @@ html[data-window-drag="true"] .the-world-root :is(
   .avatar-editor-popover
 ) {
   --popover-face: color-mix(in oklch, var(--mongle-amber) 12%, oklch(21% 0.024 32 / 90%));
+}
+
+/* 드로어 모델·좌표 선택 포털은 뒤 대화 글씨가 비치지 않도록 불투명 표면 사용 (노을) */
+:root[data-the-world-open="true"][data-the-world-sky-phase="sunset"] :is(
+  .commodore-settings-popover,
+  .fc-model-picker__popup,
+  .fc-select__popup,
+  .fc-coord-menu,
+  .fc-coord-submenu
+) {
+  --popover-face: color-mix(in oklch, var(--mongle-amber) 11%, oklch(21% 0.024 32));
 }
 
 /* 공용 크레스트 · 키캡 · 보조 버튼 */
@@ -21182,6 +21215,21 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-root .the-world-roundtable-preview {
   color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-roundtable-actions .the-world-primary-action {
+  background: color-mix(in oklch, var(--mongle-amber) 22%, var(--world-read-card));
+  border: 1px solid color-mix(in oklch, var(--mongle-amber) 52%, var(--world-read-border));
+  box-shadow: inset 0 1px 0 var(--world-read-highlight);
+  color: var(--world-hud-ink-strong);
+  transition:
+    background var(--duration-fast) var(--ease-soft),
+    border-color var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-root .the-world-roundtable-actions .the-world-primary-action:hover:not(:disabled) {
+  background: color-mix(in oklch, var(--mongle-amber) 32%, var(--world-read-card-hover));
+  border-color: color-mix(in oklch, var(--mongle-amber) 72%, var(--world-read-border));
 }
 
 .the-world-root[data-sky-phase="day"] .the-world-roundtable-actions .the-world-primary-action {

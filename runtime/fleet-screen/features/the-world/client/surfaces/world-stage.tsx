@@ -6595,6 +6595,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               inspectedObjectiveId={store.inspectedObjectiveId}
               deps={deps}
               pendingApprovals={questBoardData.pendingApprovals}
+              onOpenAllApprovals={handleOpenApprovalDrawer}
               onSwitchActor={handleSwitchPanelActor}
               onStatusBanner={pushToast}
             />
