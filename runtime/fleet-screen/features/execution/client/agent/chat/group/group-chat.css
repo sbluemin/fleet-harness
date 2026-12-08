@@ -634,13 +634,8 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
 /* 캡슐 바로 위 한 줄(진행 줄·제안 칩·쿼터 요약). 맨 아래를 따라가는 동안은 제자리에 서고, 따라가기를 풀고 위로 읽는 동안(.group-chat[data-reading],
    대화가 따라가기 판정과 함께 단다)에는 캡슐 뒤로 내려가 비켜난다 — 본문이 캡슐까지 막힘없이 이어진다. 맨 아래로 돌아오면 다시 선다.
    키보드로 그 줄의 단추에 들어오면(:focus-within) 숨은 채 초점을 받지 않게 다시 선다. 데스크톱·폰 배치가 같은 움직임을 쓴다.
-   데스크톱에서 따라가는 중에 줄 뒤를 지나가는 본문(바닥 근처)은 아래에서 위로 옅어지는 바탕이 받쳐 줄 글자가 읽힌다
-   (폰 배치는 독 전체의 페이드와 진행 줄 바탕이 그 몫이다, 아래 「폰 배치」 구역). */
-:root:not([data-view-mode="mobile"]) .group-chat-dock .group-composer-top,
-:root:not([data-view-mode="mobile"]) .group-chat-dock > .conversation-composer-top,
-:root:not([data-view-mode="mobile"]) .group-chat-dock > .group-chat-working {
-  background: linear-gradient(to top, var(--group-chat-dock-face) 55%, color-mix(in oklch, var(--group-chat-dock-face) 0%, transparent));
-}
+   데스크톱의 이 줄에는 바탕을 깔지 않는다 — 일하는 이가 없어도 높이를 지키는 줄이라, 바탕이 있으면 캡슐 위에 빈 어두운 띠로 남는다
+   (콘솔 대화, 더 월드 글래스 드로어 모두). 폰 배치는 독 전체의 페이드와 진행 줄 바탕이 그 몫이다(아래 「폰 배치」 구역). */
 .group-chat-dock .group-composer-top,
 .group-chat-dock > .conversation-composer-top,
 .group-chat-dock > .group-chat-working {
