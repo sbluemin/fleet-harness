@@ -1,6 +1,6 @@
 {
   "name": "@fleet-console/web",
-  "version": "1.334.0",
+  "version": "1.335.0",
   "description": "Fleet Console browser entry and Vite build.",
   "private": true,
   "type": "module",

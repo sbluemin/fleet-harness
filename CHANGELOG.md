@@ -5,6 +5,39 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.335.0] - 2026-12-08
+
+### fleet-console
+
+#### Changed
+- Open the Fleet Browser from a card at the bottom of the chat's right rail instead of the sidebar; the card lights up while the browser is open and says why when it can't open.
+- Play a celebratory cheer reaction in The World when a commodore delivers a completed objective report, using the shared command reaction policy.
+- Add a Models page to the left sidebar for managing the routing pool and provider sign-in, and show quota above the app menu instead of in the chat input.
+- Move Commodore model, commander model, theater, and advanced settings from the chat input chips to a Settings card in the Commodore chat's right rail, the same in Companion and The World.
+- On phones, the chat input no longer shows the quota button, and a Models row on the home list opens the routing pool and provider sign-in.
+- Present the Console sidebar as a floating translucent glass sheet over the full-bleed 3D scene in The World, adapting across day, dusk, and night skies while restoring the docked sidebar on exit.
+
+#### Fixed
+- Keep `Cmd+K` search navigation inside The World when selecting a Commodore or objective while The World is open.
+- Stream live Fleet Browser preview cards in chat clearly without clipping across closed, docked, and detached browser states.
+
+#### Removed
+- Remove the `G` quick-jump popover in The World now that the floating sidebar and `Cmd+K` palette handle navigation directly.
+
+### fleet-desktop
+
+#### Added
+- Show pending consultation badges in Desktop Companion chat and process queued approvals continuously without reopening the dialog.
+- Inspect tool call ledger records and restore archived objectives directly from Desktop Companion chat.
+
+#### Changed
+- Reduce crowding and stalling during autonomous roaming with large Desktop Companion groups while keeping characters spaced without overlap and improving small-group interaction on ultrawide displays.
+
+#### Fixed
+- Prevent routine cards and multi-item approval prompts from overlapping the composer in compact Desktop Companion chat windows, and restore reliable mouse clicks on the header avatar and pager controls.
+- Unload any running The World 3D scene immediately when switching into Desktop Companion on window close, keep sidebar state in sync, eliminate listener leaks when opening and closing chat, detect fullscreen browser windows such as Microsoft Edge on Windows, and preserve Taskforce unread badges while hidden and across restarts.
+- Allow opening a new Fleet Browser tab while an agent is driving another tab.
+
 ## [1.334.0] - 2026-12-08
 
 ### fleet-console
