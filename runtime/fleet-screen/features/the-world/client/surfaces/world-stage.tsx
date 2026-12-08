@@ -4269,6 +4269,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const locale = deps.commodore.language();
   const t = getWorldT(locale);
 
+  const handleWarpToPlaza = useCallback(() => {
+    handleWarpTo(0, -1.5, t("theWorld.projection.plazaLabel"));
+  }, [handleWarpTo, t]);
+
   const contextMenuDistrict = useMemo(
     () => findDistrictInVillages(snapshot.villages, store.districtContextMenu?.districtId ?? null)?.district ?? null,
     [snapshot.villages, store.districtContextMenu],
@@ -6313,7 +6317,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             operationFlag={store.operationFlag}
             locale={locale}
             onChangeMode={setMinimapMode}
-            onWarpToPlaza={() => handleWarpTo(0, -1.5, t("theWorld.projection.plazaLabel"))}
+            onWarpToPlaza={handleWarpToPlaza}
             onWarpToVillage={handleWarpFromGazette}
             onWarpToOperationFlag={handleJumpToOperationFlag}
             onClickRoundtable={handleOpenRoundtable}
