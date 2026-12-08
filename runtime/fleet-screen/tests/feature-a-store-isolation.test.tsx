@@ -46,11 +46,14 @@ import { clearObjectiveReveal, getObjectiveReveal, pruneObjectiveReveals, record
 import { getAgentState, getSessionStep, hydrateSessions, selectSession } from "../features/execution/client/agent/store.js";
 import { approvalItems, approvalOpen, installApprovals, openApprovalList } from "../features/execution/client/approval/store.js";
 import {
+  clearObjectiveMarks,
   getDepartureIds,
   getIdleArrivalIds,
   getObjectiveStatusDetailSnapshot,
   markDeparture,
   markIdleArrival,
+  pruneObjectiveMarks,
+  recordObjectiveActivityTransition,
   setObjectiveStatusDetail,
 } from "../features/execution/client/objective-marks.js";
 import {
@@ -1353,5 +1356,27 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
 
     expect(readSelection("obj-keep", store).has("cand-2")).toBe(true);
     expect(isFollowupOpen("obj-keep", store)).toBe(true);
+  });
+
+  it("prunes and clears objective-marks (idleArrivalIds, details, activities, activityChangedAt) for removed objectives", () => {
+    const store = createMockServer("srv-m13");
+    unbindServer = bindActiveServerForTest(store);
+    markIdleArrival("obj-dead", store);
+    setObjectiveStatusDetail("obj-dead", "Running...", store);
+    recordObjectiveActivityTransition("obj-dead", "working", 1000, store);
+
+    markIdleArrival("obj-live", store);
+    setObjectiveStatusDetail("obj-live", "Still working", store);
+    recordObjectiveActivityTransition("obj-live", "working", 2000, store);
+
+    pruneObjectiveMarks(new Set(["obj-live"]), store);
+    expect(getIdleArrivalIds(store).has("obj-dead")).toBe(false);
+    expect(getObjectiveStatusDetailSnapshot("obj-dead", store)).toEqual({ detail: null, activityChangedAt: null });
+    expect(getIdleArrivalIds(store).has("obj-live")).toBe(true);
+    expect(getObjectiveStatusDetailSnapshot("obj-live", store)).toEqual({ detail: "Still working", activityChangedAt: 2000 });
+
+    clearObjectiveMarks("obj-live", store);
+    expect(getIdleArrivalIds(store).has("obj-live")).toBe(false);
+    expect(getObjectiveStatusDetailSnapshot("obj-live", store)).toEqual({ detail: null, activityChangedAt: null });
   });
 });

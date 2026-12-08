@@ -15,6 +15,7 @@ import { getActiveServer } from "../../../../core/client/src/runtime/server-buck
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { ComputerUseStopButton, useObjectiveComputerOperators, useObjectiveUse } from "../../../computer-use/client/computer-screen-share.js";
 import { disposeObjectiveViewState, installObjectiveViewState } from "../objective-view-state.js";
+import { clearObjectiveMarks, pruneObjectiveMarks } from "../objective-marks.js";
 import "./agent-cli.css";
 import { BROWSER_COMPANION_ID, openBrowserCompanion } from "./browser-companion.js";
 import { useObjectiveLinks } from "./objective-links.js";
@@ -79,6 +80,7 @@ export const agentExecution: ClientFeatureDescriptor = {
       clearComposerInbox(objectiveId, originatingStore);
       setCommanderLedger(objectiveId, false, originatingStore);
       clearObjectiveReveal(objectiveId);
+      clearObjectiveMarks(objectiveId, originatingStore);
       clearSessionActivity(objectiveId, originatingStore);
       removeSession(objectiveId, originatingStore);
     }
@@ -174,6 +176,7 @@ export function installAgentExecution(ctx: ExecutionClientDeps): () => void {
     pruneComposerInbox(liveIds, activeStore);
     pruneCommanderLedgers(liveIds, activeStore);
     pruneObjectiveReveals(liveIds);
+    pruneObjectiveMarks(liveIds, activeStore);
   });
   const disposeGroupTimeline = installGroupTimeline(ctx);
   const disposeGroupConversation = installGroupConversationSurface();
@@ -201,6 +204,7 @@ export function installAgentExecution(ctx: ExecutionClientDeps): () => void {
       clearComposerInbox(id);
       setCommanderLedger(id, false);
       clearObjectiveReveal(id);
+      clearObjectiveMarks(id);
       clearSessionActivity(id);
       removeSession(id);
     }
