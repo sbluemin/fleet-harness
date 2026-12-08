@@ -6728,12 +6728,6 @@ function CompanionCommodoreConversation({
   ) : null;
 
   useEffect(() => {
-    if (!chatOpen) {
-      setComposerSettingsOpen(false);
-    }
-  }, [chatOpen]);
-
-  useEffect(() => {
     if (!chatOpen) return;
     if (serverStatus !== "open" && serverStatus !== "reconnecting") return;
     void loadCommodore(commodoreId, !hasView);
