@@ -233,6 +233,7 @@ export function createDesktopStreamSender(
       ? { cssWidth: command.cssWidth, cssHeight: command.cssHeight }
       : undefined;
 
+    let terminated = false;
     const callbacks = {
       sendPacket: (packet: Uint8Array) => {
         if (disposed || slots.get(command.streamKey)?.encoder.streamEpoch !== command.streamEpoch) return;
@@ -251,6 +252,7 @@ export function createDesktopStreamSender(
         codec: RemoteStreamVideoCodec,
         reason: "encoder-init-failed" | "encoder-error",
       ) => {
+        terminated = true;
         if (slots.get(command.streamKey)?.encoder.streamEpoch === streamEpoch) {
           slots.delete(command.streamKey);
         }
@@ -267,6 +269,7 @@ export function createDesktopStreamSender(
         streamEpoch: number,
         reason: "capture-unavailable" | "offscreen-capture",
       ) => {
+        terminated = true;
         if (slots.get(command.streamKey)?.encoder.streamEpoch === streamEpoch) {
           slots.delete(command.streamKey);
         }
@@ -304,6 +307,7 @@ export function createDesktopStreamSender(
         callbacks,
         options,
       );
+      if (terminated) return;
       slots.set(command.streamKey, {
         streamKey: command.streamKey,
         connectionId: command.connectionId,
@@ -429,6 +433,10 @@ export function createDesktopStreamSender(
       callbacks,
       options,
     );
+    if (terminated) {
+      closeFrameStream();
+      return;
+    }
     slots.set(command.streamKey, {
       streamKey: command.streamKey,
       connectionId: command.connectionId,
