@@ -1193,7 +1193,10 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
       case "error":
         return;
       case "target-demand": {
-        const slot = getOrCreateSlot(connSlot, msg.channel, msg.targetId);
+        const mapKey = targetMapKey(msg.channel, msg.targetId);
+        const existing = connSlot.targets.get(mapKey);
+        if (!existing && msg.viewerCount <= 0) return;
+        const slot = existing ?? getOrCreateSlot(connSlot, msg.channel, msg.targetId);
         // 이전 타깃 종료 후 새 수요가 들어오면 fresh FSM 으로 재개한다.
         if (slot.fsm.status === "ended" && msg.viewerCount > 0) {
           slot.fsm = createRemoteStreamPublisherState(
@@ -1207,6 +1210,15 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
         }
         slot.lastDemand = msg;
         dispatchFsm(connSlot, slot, { type: "demand", message: msg });
+        const targetMissing = slot.channel === "browser"
+          ? !deps.getBrowserView(connSlot.connection.origin, slot.targetId)
+          : !connSlot.computerTargets.has(slot.targetId);
+        if (slot.fsm.status === "ended" || (msg.viewerCount <= 0 && targetMissing)) {
+          stopTargetActivity(connSlot, slot);
+          slot.lastSentJpeg = null;
+          connSlot.targets.delete(mapKey);
+          streamKeyIndex.delete(slot.streamKey);
+        }
         return;
       }
       case "request-keyframe": {

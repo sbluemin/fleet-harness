@@ -1227,4 +1227,85 @@ describe("main-process RemoteStreamPublisher & window-policy guards", () => {
     expect(disposedEarly.openCount).toBe(0);
     expect(disposedEarly.hellos).toHaveLength(0);
   });
+
+  it("does not create ghost slots for zero-viewer demands and evicts ended missing-target slots (M14)", async () => {
+    const sentPackets: RemoteStreamPacket[] = [];
+    let hubOnMessage: ((data: Uint8Array | string) => void) | null = null;
+    let socketOpen = false;
+
+    const publisher = createRemoteStreamPublisher({
+      openPublisherSocket: async ({ onMessage }) => {
+        hubOnMessage = onMessage;
+        socketOpen = true;
+        return {
+          send(data) {
+            if (!socketOpen || typeof data === "string") return false;
+            const decoded = decodeRemoteStreamPacket(data);
+            if (decoded.ok) sentPackets.push(decoded.packet);
+            return true;
+          },
+          close() { socketOpen = false; },
+          isOpen: () => socketOpen,
+        };
+      },
+      resolveConnection: (id) =>
+        id === "home"
+          ? { id: "home", origin: "http://127.0.0.1:41234", requiresJoin: false, approved: true, closed: false }
+          : null,
+      resolveConnectionIdByOrigin: (origin) => (origin === "http://127.0.0.1:41234" ? "home" : null),
+      getConsoleContents: () => null,
+      getBrowserView: () => null,
+      setBrowserJpegFallback: () => {},
+      emitCommand: () => {},
+      emitRawFrame: () => {},
+      userAgent: () => "FleetDesktop/1.0",
+      fetch: (async () => new Response(null, { status: 404 })) as typeof fetch,
+    });
+
+    publisher.reportCapabilities({ codecs: ["h264"], jpeg: true });
+    publisher.syncManagedConnections([makeManagedConn()]);
+    await vi.waitFor(() => expect(hubOnMessage).not.toBeNull());
+    sentPackets.length = 0;
+
+    // 1. viewerCount === 0 for unknown target must NOT create a slot.
+    hubOnMessage!(encodeRemoteStreamPacket({
+      kind: "control",
+      message: {
+        type: "target-demand",
+        channel: "browser",
+        targetId: "ghost-view",
+        viewerCount: 0,
+        mode: "jpeg",
+        quality: "balanced",
+        keyframeRequestSeq: 0,
+      },
+    }));
+    publisher.onBrowserViewClosed("http://127.0.0.1:41234", "ghost-view");
+    expect(sentPackets).toHaveLength(0);
+
+    // 2. viewerCount > 0 for missing browser target emits ended once, then evicts the slot.
+    hubOnMessage!(encodeRemoteStreamPacket({
+      kind: "control",
+      message: {
+        type: "target-demand",
+        channel: "browser",
+        targetId: "missing-view",
+        viewerCount: 1,
+        mode: "jpeg",
+        quality: "balanced",
+        keyframeRequestSeq: 1,
+      },
+    }));
+    const endedAfterDemand = sentPackets.filter(
+      (p) => p.kind === "control" && p.message.type === "stream-state" && p.message.status === "ended",
+    );
+    expect(endedAfterDemand).toHaveLength(1);
+
+    // Subsequent onBrowserViewClosed finds no retained slot and emits no duplicate packet.
+    sentPackets.length = 0;
+    publisher.onBrowserViewClosed("http://127.0.0.1:41234", "missing-view");
+    expect(sentPackets).toHaveLength(0);
+
+    publisher.dispose();
+  });
 });
