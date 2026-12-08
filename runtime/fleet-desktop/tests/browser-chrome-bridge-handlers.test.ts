@@ -1110,4 +1110,74 @@ describe("browser chrome bridge handler table & surface authorization", () => {
       pageSlots.dispose();
     }
   });
+
+  it("aborts in-flight suggest requests on clearSurface/closeConnection and preserves remoteInput ordering (M16)", async () => {
+    const refA = { connectionId: "conn-a", surfaceId: "s1" };
+    const refB = { connectionId: "conn-b", surfaceId: "s1" };
+    const fakeA = createFakeSurface({ ref: refA, kind: "remote-control", windowId: "win-main" });
+    const fakeB = createFakeSurface({ ref: refB, kind: "remote-control", windowId: "win-main" });
+    const signals: AbortSignal[] = [];
+    const inputOrder: number[] = [];
+
+    fakeA.setFetchHandler(async (path, init) => {
+      if (path.endsWith("/history")) {
+        if (init?.signal) signals.push(init.signal);
+        return await new Promise<Response>((resolve) => {
+          init?.signal?.addEventListener("abort", () => resolve(new Response(JSON.stringify({ history: [] }), { status: 200 })), { once: true });
+        });
+      }
+      if (path.endsWith("/input")) {
+        const seq = (init?.body as { seq?: number } | undefined)?.seq ?? 0;
+        if (seq === 1) await new Promise((r) => setTimeout(r, 15));
+        inputOrder.push(seq);
+        return new Response("{}", { status: 200 });
+      }
+      return new Response(JSON.stringify({ enabled: false, prompted: true }), { status: 200 });
+    });
+    fakeB.setFetchHandler(async (path, init) => {
+      if (path.endsWith("/history")) {
+        if (init?.signal) signals.push(init.signal);
+        return await new Promise<Response>((resolve) => {
+          init?.signal?.addEventListener("abort", () => resolve(new Response(JSON.stringify({ history: [] }), { status: 200 })), { once: true });
+        });
+      }
+      return new Response(JSON.stringify({ enabled: false, prompted: true }), { status: 200 });
+    });
+
+    const bundle = createChromeBridgeHandlers({
+      lang: () => "en",
+      resolver: {
+        find: (surface) => (surface.connectionId === "conn-a" ? fakeA.surface : surface.connectionId === "conn-b" ? fakeB.surface : null),
+      },
+      pageEvents: {
+        emitPresentationChanged: () => {},
+        emitHostRequest: () => {},
+        emitAttachment: () => {},
+      },
+    });
+    const caller: ChromeBridgeCaller = { kind: "screen", windowId: "win-main" };
+
+    // clearSurface aborts in-flight suggest for refA
+    const suggestA = bundle.handlers.suggest({ surface: refA, query: "fleet" }, caller);
+    await vi.waitFor(() => expect(signals).toHaveLength(1));
+    expect(signals[0]!.aborted).toBe(false);
+    bundle.clearSurface(refA);
+    expect(signals[0]!.aborted).toBe(true);
+    expect((await suggestA).suggestions).toEqual([]);
+
+    // closeConnection aborts in-flight suggest for conn-b
+    const suggestB = bundle.handlers.suggest({ surface: refB, query: "docs" }, caller);
+    await vi.waitFor(() => expect(signals).toHaveLength(2));
+    bundle.closeConnection("conn-b");
+    expect(signals[1]!.aborted).toBe(true);
+    expect((await suggestB).suggestions).toEqual([]);
+
+    // sendRemoteInput still serializes concurrent batches and drains cleanly
+    await Promise.all([
+      bundle.handlers.sendRemoteInput({ surface: refA, tabId: "tab-1", seq: 1, events: [] }, caller),
+      bundle.handlers.sendRemoteInput({ surface: refA, tabId: "tab-1", seq: 2, events: [] }, caller),
+    ]);
+    expect(inputOrder).toEqual([1, 2]);
+    bundle.dispose();
+  });
 });

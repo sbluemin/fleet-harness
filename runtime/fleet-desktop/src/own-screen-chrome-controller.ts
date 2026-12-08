@@ -1367,6 +1367,7 @@ export function createOwnScreenChromeController(
           syncManagedSurfaceLease(existing);
           publisher.removeSurface(existing.ref);
           if (existing.managedChrome === null && existing.managedSurfaceLeaseId === null) {
+            bundle.clearSurface(existing.ref);
             surfaces.delete(key);
           }
         }
@@ -1479,6 +1480,7 @@ export function createOwnScreenChromeController(
     },
 
     closeConnection(connectionId) {
+      bundle.closeConnection(connectionId);
       for (const [key, entry] of [...surfaces]) {
         if (entry.ref.connectionId !== connectionId) continue;
         deps.hidePasswordRevealForSurface?.(entry.ref);
