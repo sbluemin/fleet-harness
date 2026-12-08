@@ -6,6 +6,7 @@ import {
   hasActiveActorReactionTimers,
   actorLeisurePreset,
   chooseActorAutonomousBeat,
+  resolveActorCommandReactionPreset,
   resolveActorEmotePreset,
   resolveActorPresentation,
   resolveActorStateTransitionReaction,
@@ -126,6 +127,8 @@ interface InternalActorState {
   lookAroundTimer: number;
   lookAroundDuration: number;
   restTimerSec: number;
+  idleSinceLastMoveSec: number;
+  moveCount: number;
   interactingWithActorKey: string | null;
   interactTimerSec: number;
   interactCooldownSec: number;
@@ -192,13 +195,8 @@ const WIDE_SCREEN_INTERACT_MIN_SPAN_PX = 1400;
 const ULTRAWIDE_RENDEZVOUS_MIN_WIDTH_PX = 2400;
 const ULTRAWIDE_RENDEZVOUS_MIN_ACTORS = 2;
 const ULTRAWIDE_RENDEZVOUS_MAX_ACTORS = 5;
-const ULTRAWIDE_RENDEZVOUS_IDLE_SEC = 20;
+const ULTRAWIDE_RENDEZVOUS_IDLE_SEC = 3;
 const STROLL_SEPARATION_EXTRA_PX = 2;
-const COMMAND_REACTION_DURATION_SEC: Readonly<Record<CompanionCommandReactionKind, number>> = {
-  cheer: 1.6,
-  clap: 1.4,
-  wave: 1.2,
-};
 const DEFAULT_SETTLE_DURATION_SEC = 0.36;
 const LOOK_AROUND_DURATION_SEC = 1.65;
 const DRAG_CARRY_LIFT_Y = 0.18;
@@ -825,22 +823,24 @@ export function createCompanionRoamSimulation(
 
     const spanX = Math.max(1, bounds.maxX - bounds.minX);
     const spanY = Math.max(1, bounds.maxY - bounds.minY);
+    const largeRoster = actors.size > LARGE_ROSTER_THRESHOLD;
     const minDistFromSelf = Math.min(Math.hypot(spanX, spanY) * 0.25, Math.max(78, bounds.actorSizePx * 2.0));
     const maxDistFromSelf = options.maxDistanceOverride
-      ?? Math.max(minDistFromSelf + 80, Math.min(420, Math.hypot(spanX, spanY) * 0.52));
+      ?? (largeRoster
+        ? Math.max(minDistFromSelf + 64, Math.min(240, Math.hypot(spanX, spanY) * 0.36))
+        : Math.max(minDistFromSelf + 80, Math.min(420, Math.hypot(spanX, spanY) * 0.52)));
     const minSeparation = getMinActorSeparation();
 
     let bestX = actor.x;
     let bestY = actor.y;
     let bestScore = Number.NEGATIVE_INFINITY;
 
-    const largeRoster = actors.size > LARGE_ROSTER_THRESHOLD;
     // P3: 자동 기본값은 edge-band이지만, 사용자가 명시적으로 free를 고르면 7명 이상에서도 자유 배회를 존중한다.
     const useEdgeBand = behaviorPreferences.roamRange === "edge-band";
     const attempts = useEdgeBand ? 24 : 16;
 
-    // V2: 초광폭(>=2400px) 소인원(2~5명)에서 장시간(>=20s) 교류가 없을 때 이웃 사령관과 같은 외곽 변 방향으로
-    // 완만하게 저속 합류하는 산책 목적지 편향을 적용한다(상호작용 ON && motionMode !== "still"일 때만).
+    // V2: 초광폭(>=2400px) 소인원(2~5명)에서 일정 시간(>=8s) 교류가 없을 때 이웃 사령관의 실제 만남 반경 안쪽을 향해
+    // 저속 이동 속도(18~28px/s) 그대로 완만하게 합류하는 산책 목적지 편향을 적용한다(상호작용 ON && motionMode !== "still"일 때만).
     const ultrawideRendezvousEligible =
       workArea.width >= ULTRAWIDE_RENDEZVOUS_MIN_WIDTH_PX
       && actors.size >= ULTRAWIDE_RENDEZVOUS_MIN_ACTORS
@@ -851,10 +851,10 @@ export function createCompanionRoamSimulation(
       && actor.interactCooldownSec <= 0
       && !actor.pinned;
 
-    // V1/V2: 광폭 화면 소인원(<=6명)에서는 상호작용이 켜져 있을 때 자연스럽게 이웃 대면 반경 외곽으로
+    // V1/V2: 광폭 화면 소인원(<=6명)에서는 상호작용이 켜져 있을 때 자연스럽게 이웃 대면 반경 안쪽으로
     // 경유지를 유도해 억지 집결 없이도 교류가 일어나도록 한다.
     if (
-      (ultrawideRendezvousEligible && rand() < 0.85)
+      (ultrawideRendezvousEligible && rand() < 0.92)
       || (
         !largeRoster
         && actors.size >= 2
@@ -880,42 +880,70 @@ export function createCompanionRoamSimulation(
           continue;
         }
         const dNeighbor = Math.hypot(other.x - actor.x, other.y - actor.y);
-        if (dNeighbor > PAIR_INTERACT_MAX_DIST_PX * 1.15) {
+        if (dNeighbor > PAIR_INTERACT_MAX_DIST_PX * 1.1) {
           neighbors.push(other);
         }
       }
       if (neighbors.length > 0) {
         let partner: InternalActorState;
         if (ultrawideRendezvousEligible) {
-          // 초광폭 합류 시 가장 가까운 유휴 이웃을 우선 선택해 같은 외곽 변을 따라 자연스럽게 가까워진다.
-          neighbors.sort(
-            (lhs, rhs) => Math.hypot(lhs.x - actor.x, lhs.y - actor.y) - Math.hypot(rhs.x - actor.x, rhs.y - actor.y),
-          );
+          // 초광폭 합류 시 이미 나를 향해 접근 중인 이웃(양방향 완만 합류)을 최우선으로,
+          // 그다음 가장 가까운 유휴 이웃을 선택해 저속(18~28px/s)을 유지하면서 만남 반경 도달 시간을 절반으로 줄인다.
+          const isApproachingActor = (candidate: InternalActorState): boolean => {
+            if (!candidate.moving) return false;
+            const curDist = Math.hypot(candidate.x - actor.x, candidate.y - actor.y);
+            const tgtDist = Math.hypot(candidate.targetX - actor.x, candidate.targetY - actor.y);
+            return tgtDist <= Math.max(PAIR_INTERACT_MAX_DIST_PX * 1.35, curDist * 0.45);
+          };
+          neighbors.sort((lhs, rhs) => {
+            const lhsApp = isApproachingActor(lhs) ? 0 : 1;
+            const rhsApp = isApproachingActor(rhs) ? 0 : 1;
+            if (lhsApp !== rhsApp) return lhsApp - rhsApp;
+            return Math.hypot(lhs.x - actor.x, lhs.y - actor.y) - Math.hypot(rhs.x - actor.x, rhs.y - actor.y);
+          });
           partner = neighbors[0]!;
         } else {
           partner = neighbors[Math.floor(rand() * neighbors.length) % neighbors.length]!;
         }
-        const minRing = Math.max(PAIR_INTERACT_MIN_DIST_PX + 14, bounds.actorSizePx * 1.35);
-        const maxRing = Math.max(minRing + 16, PAIR_INTERACT_MAX_DIST_PX - 12);
-        const angle = Math.atan2(actor.y - partner.y, actor.x - partner.x) + (rand() - 0.5) * 0.9;
+        const approachingMe = ultrawideRendezvousEligible
+          && partner.moving
+          && Math.hypot(partner.targetX - actor.x, partner.targetY - actor.y) <= PAIR_INTERACT_MAX_DIST_PX * 1.35;
+        const anchorX = approachingMe ? (actor.x + partner.x) * 0.5 : (partner.moving ? partner.targetX : partner.x);
+        const anchorY = approachingMe ? (actor.y + partner.y) * 0.5 : (partner.moving ? partner.targetY : partner.y);
+        const minInteractDist = Math.max(PAIR_INTERACT_MIN_DIST_PX, bounds.actorSizePx * 1.15);
+        const minRing = Math.max(minInteractDist + 8, bounds.actorSizePx * 1.25 + STROLL_SEPARATION_EXTRA_PX);
+        const maxRing = ultrawideRendezvousEligible
+          ? Math.max(minRing + 6, Math.min(PAIR_INTERACT_MAX_DIST_PX - 24, 92))
+          : Math.max(minRing + 10, PAIR_INTERACT_MAX_DIST_PX - 16);
+        const angleSpread = ultrawideRendezvousEligible ? 0.45 : 0.9;
+        const angle = Math.atan2(actor.y - anchorY, actor.x - anchorX) + (rand() - 0.5) * angleSpread;
         const radius = minRing + rand() * (maxRing - minRing);
-        let tx = clamp(partner.x + Math.cos(angle) * radius, bounds.minX, bounds.maxX);
-        let ty = clamp(partner.y + Math.sin(angle) * radius, bounds.minY, bounds.maxY);
+        let tx = clamp(anchorX + Math.cos(angle) * radius, bounds.minX, bounds.maxX);
+        let ty = clamp(anchorY + Math.sin(angle) * radius, bounds.minY, bounds.maxY);
         if (ultrawideRendezvousEligible && useEdgeBand) {
-          // 이웃이 머무는 외곽 변(하단/좌/우) 띠 안으로 목적지를 정렬하되, 대면 반경 안에 들도록 이웃 축을 유지한다.
-          const partnerRelY = (partner.y - bounds.minY) / spanY;
+          // 이웃이 머무는 외곽 변 띠로 정렬하되, 실제 만남 반경(PAIR_INTERACT_MAX_DIST_PX)을 벗어나지 않을 때만 적용한다.
+          let bandX = tx;
+          let bandY = ty;
+          const partnerRelY = (anchorY - bounds.minY) / spanY;
           if (partnerRelY >= 0.72) {
-            ty = clamp(ty, bounds.minY + 0.78 * spanY, bounds.minY + 0.98 * spanY);
-          } else if (partner.x <= bounds.minX + spanX * 0.2) {
-            tx = clamp(tx, bounds.minX + 0.01 * spanX, bounds.minX + 0.13 * spanX);
-          } else if (partner.x >= bounds.minX + spanX * 0.8) {
-            tx = clamp(tx, bounds.minX + 0.87 * spanX, bounds.minX + 0.99 * spanX);
+            bandY = clamp(ty, bounds.minY + 0.78 * spanY, bounds.minY + 0.98 * spanY);
+          } else if (anchorX <= bounds.minX + spanX * 0.2) {
+            bandX = clamp(tx, bounds.minX + 0.01 * spanX, bounds.minX + 0.13 * spanX);
+          } else if (anchorX >= bounds.minX + spanX * 0.8) {
+            bandX = clamp(tx, bounds.minX + 0.87 * spanX, bounds.minX + 0.99 * spanX);
+          }
+          const bandDistToPartner = Math.hypot(bandX - anchorX, bandY - anchorY);
+          if (bandDistToPartner >= minRing && bandDistToPartner <= PAIR_INTERACT_MAX_DIST_PX - 10) {
+            tx = bandX;
+            ty = bandY;
           }
         }
         let clear = true;
+        const minClearDist = bounds.actorSizePx * 1.2 + STROLL_SEPARATION_EXTRA_PX;
         for (let i = 0; i < plannedTargets.length; i += 1) {
           const pt = plannedTargets[i]!;
-          if (Math.hypot(tx - pt.x, ty - pt.y) < bounds.actorSizePx * 1.2 + STROLL_SEPARATION_EXTRA_PX) {
+          if (Math.hypot(pt.x - anchorX, pt.y - anchorY) <= 1) continue;
+          if (Math.hypot(tx - pt.x, ty - pt.y) < minClearDist) {
             clear = false;
             break;
           }
@@ -1256,6 +1284,10 @@ export function createCompanionRoamSimulation(
     actor.snapGliding = Boolean(options.snapGlide);
     actor.stepAsideActive = Boolean(options.stepAside);
     actor.cursorYieldActive = Boolean(options.cursorYield);
+    actor.idleSinceLastMoveSec = 0;
+    if (!options.snapGlide && !options.stepAside && !options.cursorYield) {
+      actor.moveCount += 1;
+    }
     actor.hoverFrozen = false;
     actor.hoverResumeTimerSec = 0;
     actor.stallTimerSec = 0;
@@ -1437,17 +1469,20 @@ export function createCompanionRoamSimulation(
     actor: InternalActorState,
     kind: CompanionCommandReactionKind,
   ): boolean => {
-    if (
-      !behaviorPreferences.commandReactionsEnabled
-      || behaviorPreferences.motionMode === "still"
-      || reducedMotion
-      || actor.dragging
-      || actor.spec.needsAttention
-    ) {
+    const preset = resolveActorCommandReactionPreset({
+      kind,
+      enabled: behaviorPreferences.commandReactionsEnabled,
+      still: behaviorPreferences.motionMode === "still",
+      reducedMotion,
+      dragging: actor.dragging,
+      needsAttention: actor.spec.needsAttention,
+      calmRhythm: true,
+    });
+    if (!preset) {
       return false;
     }
     endPairInteraction(actor, false);
-    const durationSec = COMMAND_REACTION_DURATION_SEC[kind];
+    const durationSec = preset.durationSec;
     actor.moving = false;
     actor.sprinting = false;
     actor.snapGliding = false;
@@ -1461,13 +1496,13 @@ export function createCompanionRoamSimulation(
     actor.lookAroundDuration = 0;
     actor.workRhythmTimerSec = 0;
     actor.attentionPulseActive = false;
-    actor.commandReactionKind = kind;
+    actor.commandReactionKind = preset.kind;
     actor.commandReactionTimerSec = durationSec;
-    actor.calmEmoteActive = true;
-    actor.lastEmoteKind = kind;
+    actor.calmEmoteActive = preset.calmTier;
+    actor.lastEmoteKind = preset.kind;
     actor.reactionTimers = createActorReactionTimers();
-    actor.hopBoost = 0;
-    triggerActorEmoteTimers(actor.reactionTimers, kind, durationSec);
+    actor.hopBoost = preset.hopBoost;
+    triggerActorEmoteTimers(actor.reactionTimers, preset.kind, durationSec);
     syncLift(actor);
     syncPresentation(actor);
     return true;
@@ -1813,6 +1848,8 @@ export function createCompanionRoamSimulation(
             lookAroundTimer: 0,
             lookAroundDuration: 0,
             restTimerSec: (sampleRestDelayMs() / 1000) * (0.45 + ((hashSeed(`${actorKey}:rest`) % 100) / 100) * 0.7),
+            idleSinceLastMoveSec: 0,
+            moveCount: 0,
             interactingWithActorKey: null,
             interactTimerSec: 0,
             interactCooldownSec: 0,
@@ -1879,7 +1916,12 @@ export function createCompanionRoamSimulation(
             && Number.isFinite(nextReaction.seq)
             && nextReaction.seq > existing.lastCommandReactionSeq;
           if (visualChanged) {
-            const transitionReaction = resolveActorStateTransitionReaction(prev, spec);
+            const transitionReaction = resolveActorStateTransitionReaction(prev, spec, {
+              commandReactionsEnabled: behaviorPreferences.commandReactionsEnabled,
+              hasCommandReaction: hasNewCommandReaction,
+              calmRhythm: true,
+              suppressEmotes: behaviorPreferences.motionMode === "still" || reducedMotion,
+            });
             existing.spec = spec;
 
             // 실제 결정 대기가 발생하면 배회·졸기 대신 즉시 정면으로 주의 환기한다.
@@ -1920,8 +1962,10 @@ export function createCompanionRoamSimulation(
               }
               existing.hopBoost = Math.max(existing.hopBoost, transitionReaction.hopBoost);
               if (transitionReaction.kind === "emote") {
+                existing.calmEmoteActive = transitionReaction.calmTier === true;
                 triggerActorEmoteTimers(existing.reactionTimers, transitionReaction.emote, transitionReaction.durationSec);
               } else if (transitionReaction.kind === "surprised") {
+                existing.calmEmoteActive = false;
                 existing.reactionTimers.surprisedTimer = Math.max(
                   existing.reactionTimers.surprisedTimer,
                   transitionReaction.durationSec,
@@ -2685,6 +2729,8 @@ export function createCompanionRoamSimulation(
         actor.targetYaw = 0;
         actor.settleTimer = settleDur;
         actor.restTimerSec = sampleRestDelayMs() / 1000;
+        actor.idleSinceLastMoveSec = 0;
+        actor.moveCount = 0;
         tempStates.push(actor);
       }
       resolveActorOverlaps(tempStates, new Set());
@@ -3021,6 +3067,7 @@ export function createCompanionRoamSimulation(
           }
         }
         const maxStrollers = maxConcurrentStrollers(eligibleIdleCount);
+        const readyCandidates: InternalActorState[] = [];
         for (let i = 0; i < list.length; i += 1) {
           const a = list[i]!;
           if (
@@ -3041,7 +3088,18 @@ export function createCompanionRoamSimulation(
             continue;
           }
           a.restTimerSec = Math.max(0, a.restTimerSec - dt);
-          if (a.restTimerSec <= 0 && currentStrollers < maxStrollers) {
+          a.idleSinceLastMoveSec += dt;
+          if (a.restTimerSec <= 0) {
+            readyCandidates.push(a);
+          }
+        }
+        if (readyCandidates.length > 0 && currentStrollers < maxStrollers) {
+          // V2: 동시 산책 상한을 지키면서 미이동·장기 대기 사령관에게 우선 가중치를 부여해 18명 전원 고르게 순환한다.
+          readyCandidates.sort(
+            (lhs, rhs) => (lhs.moveCount - rhs.moveCount) || (rhs.idleSinceLastMoveSec - lhs.idleSinceLastMoveSec),
+          );
+          for (let i = 0; i < readyCandidates.length && currentStrollers < maxStrollers; i += 1) {
+            const a = readyCandidates[i]!;
             if (a.stepAsideSkips > 0) {
               a.stepAsideSkips -= 1;
               a.restTimerSec = sampleRestDelayMs() / 1000;

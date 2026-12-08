@@ -2199,10 +2199,33 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(macController.getState().batteryStillActive).toBe(true);
     expect(macController.getPreferences().motionMode).toBe("still");
 
-    // 4. D2: markTaskforceSeen relays companion.taskforceSeen event
+    // 4. D2/P3: markTaskforceSeen relays companion.taskforceSeen event AND persists seenTaskforceSeq across restarts
     macController.markTaskforceSeen({ connectionId: "home", taskforceId: "tf-9", seenSeq: 7 });
     expect(emitted.some((e) => e.topic === "companion.taskforceSeen" && (e.payload as { taskforceId?: string }).taskforceId === "tf-9")).toBe(true);
+    expect(macController.getOverlayBootstrapData().seenTaskforceSeq).toEqual({ "home::tf-9": 7 });
+    expect(macController.getChatBootstrapData().seenTaskforceSeq).toEqual({ "home::tf-9": 7 });
+    expect(savedPrefs.seenTaskforceSeq).toEqual({ "home::tf-9": 7 });
+    // Monotonicity: a lower seq must not overwrite the persisted seq.
+    macController.markTaskforceSeen({ connectionId: "home", taskforceId: "tf-9", seenSeq: 3 });
+    expect(savedPrefs.seenTaskforceSeq).toEqual({ "home::tf-9": 7 });
     macController.dispose();
+
+    const restartedController = createCompanionController({
+      platform: "darwin",
+      store,
+      initialLocale: "ko",
+      initialTheme: "dark",
+      initialHomeConnectionId: "home",
+      displays: { getPrimaryWorkArea: () => ({ x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 }), subscribe: () => () => undefined },
+      createOverlayWindow: (wa) => createFakeOverlayWindow(wa).win,
+      createChatWindow: (bounds) => createFakeChatWindow(bounds).win,
+      hideMainWindow: vi.fn(),
+      showMainWindow: vi.fn(),
+      getBridge: () => fakeBridge,
+    });
+    expect(restartedController.getOverlayBootstrapData().seenTaskforceSeq).toEqual({ "home::tf-9": 7 });
+    expect(restartedController.getChatBootstrapData().seenTaskforceSeq).toEqual({ "home::tf-9": 7 });
+    restartedController.dispose();
 
     // 5. P2: Win11 hideOnFullScreen polls, hides on full-screen, restores on exit, and stops detector on disable/dispose
     let winFullScreen = true;

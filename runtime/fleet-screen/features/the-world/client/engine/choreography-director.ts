@@ -37,6 +37,7 @@ import {
   createActorReactionTimers,
   chooseActorAutonomousBeat,
   isActorWorking,
+  resolveActorCommandReactionPreset,
   resolveActorEmotePreset,
   resolveActorPresentation,
   resolveActorStateTransitionReaction,
@@ -44,6 +45,7 @@ import {
   triggerActorEmoteTimers,
   WORLD_ACTOR_SPRINT_SPEED,
   WORLD_ATTENTION_BECKON_RANGE,
+  type ActorCommandReactionKind,
   type ActorEmoteKind,
   type ActorReactionTimers,
 } from "./actor-presentation-policy.js";
@@ -326,6 +328,12 @@ export interface ChoreographyDirector {
   setNavGrid(grid: WorldNavGrid | null): void;
   applySpeech(actorId: string, text: string): void;
   playEmote(actorId: string, emote: WorldActorEmote, playerPos: Vector3): void;
+  /** 공용 지휘 이벤트 리액션 정책(`resolveActorCommandReactionPreset`)으로 액터의 단발 리액션을 재생한다. */
+  triggerCommandReaction(
+    actorId: string,
+    kind: ActorCommandReactionKind,
+    options?: { readonly enabled?: boolean; readonly calmRhythm?: boolean },
+  ): boolean;
   handleCommand(cmd: WorldChoreographyCommand): boolean;
   spawnBurst(x: number, y: number, z: number, colorHex: number, count?: number): void;
   spawnDust(x: number, y: number, z: number): void;
@@ -2762,6 +2770,22 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         m.speechTimer = 3.8;
         spawnBurst((m.x + playerPos.x) * 0.5, 1.6, (m.z + playerPos.z) * 0.5, 0xe879f9, 22);
       }
+    },
+    triggerCommandReaction(actorId, kind, options) {
+      const m = motions.get(actorId);
+      if (!m) return false;
+      const preset = resolveActorCommandReactionPreset({
+        kind,
+        enabled: options?.enabled,
+        needsAttention: m.spec.needsAttention,
+        calmRhythm: options?.calmRhythm,
+      });
+      if (!preset) return false;
+      triggerActorEmote(actorId, preset.kind, preset.durationSec);
+      if (preset.hopBoost > 0) {
+        m.hopBoost = Math.max(m.hopBoost, preset.hopBoost);
+      }
+      return true;
     },
     spawnBurst,
     spawnDust,

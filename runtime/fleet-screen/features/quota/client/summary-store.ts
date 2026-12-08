@@ -69,7 +69,7 @@ export function providerDtoOf(
   data: QuotaSummaryDto | null | undefined,
   id: ProviderId,
 ): ProviderDto | undefined {
-  const provider = data?.providers[id];
+  const provider = data?.providers?.[id];
   if (id !== "antigravity" || !provider?.windows) return provider;
   const windows = provider.windows.filter((window) => {
     if (window.scope?.startsWith("pool:")) return window.scope !== "pool:claude-and-gpt-models";
@@ -194,6 +194,7 @@ export function subscribeQuotaApi(listener: () => void): () => void {
 
 /** 팝업 패널이 화면에 선 그대로를 싣는다. */
 export function publishQuotaSummary(data: QuotaSummaryDto, checkedAt: number): void {
+  if (!data || typeof data !== "object" || !data.providers || typeof data.providers !== "object") return;
   if (snapshot.data === data && snapshot.checkedAt === checkedAt) return;
   emit({ ...snapshot, data, checkedAt });
 }
@@ -293,6 +294,7 @@ async function readSummary(): Promise<void> {
     const response = await capability.fetch(snapshot.data === null ? "quota/summary?stale=1" : "quota/summary");
     if (!response.ok || capturedGeneration !== switchGeneration || originStore !== getActiveServer()) return;
     const result = await response.json() as SummaryResponse;
+    if (!result || typeof result !== "object" || !result.providers || typeof result.providers !== "object") return;
     // 그사이 패널이 열렸거나 서버가 바뀌었으면 늦게 온 답을 버린다.
     if (panelHolds > 0 || capturedGeneration !== switchGeneration || originStore !== getActiveServer()) return;
     revalidating = result.revalidating === true;

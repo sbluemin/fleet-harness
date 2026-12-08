@@ -2705,11 +2705,50 @@ describe("desktop companion 3D actors", () => {
     runtime.syncActors([
       {
         ...baseSpec,
+        state: "running",
+        activity: "run",
+      },
+    ]);
+    clock.flushRaf(16);
+    // V1: state -> done with commandReactionsEnabled === false must not bypass into 60fps jump or cheer
+    runtime.syncActors([
+      {
+        ...baseSpec,
+        state: "done",
+        activity: null,
         lastCommandReaction: { kind: "clap", seq: 2, at: Date.now() },
       },
     ]);
     clock.flushRaf(16);
     expect(runtime.getPerfStats().actors[0]?.reactionKind).toBeNull();
+    expect(runtime.getPerfStats().targetFps).not.toBe(60);
+    expect(runtime.getPerfStats().actors[0]?.worldAnim).not.toBe("cheer");
+
+    // V1: state -> done with commandReactionsEnabled === true (and simultaneous command reaction) stays 20Hz calm-motion
+    runtime.setBehaviorPreferences({
+      ...runtime.getPerfStats().behaviorPreferences!,
+      commandReactionsEnabled: true,
+    });
+    runtime.syncActors([
+      {
+        ...baseSpec,
+        state: "running",
+        activity: "run",
+      },
+    ]);
+    clock.flushRaf(16);
+    runtime.syncActors([
+      {
+        ...baseSpec,
+        state: "done",
+        activity: null,
+        lastCommandReaction: { kind: "cheer", seq: 3, at: Date.now() },
+      },
+    ]);
+    clock.flushRaf(16);
+    expect(runtime.getPerfStats().renderState).toBe("calm-motion");
+    expect(runtime.getPerfStats().targetFps).toBe(COMPANION_CALM_TARGET_FPS);
+    expect(runtime.getPerfStats().actors[0]?.reactionKind).toBe("cheer");
 
     // Disabled when motionMode === "still"
     runtime.setBehaviorPreferences({
@@ -2720,14 +2759,14 @@ describe("desktop companion 3D actors", () => {
     runtime.syncActors([
       {
         ...baseSpec,
-        lastCommandReaction: { kind: "wave", seq: 3, at: Date.now() },
+        lastCommandReaction: { kind: "wave", seq: 4, at: Date.now() },
       },
     ]);
     clock.flushRaf(16);
     expect(runtime.getPerfStats().actors[0]?.reactionKind).toBeNull();
     runtime.dispose();
 
-    // 4. V2: Ultrawide (>=2400px) 2~5 actor rendezvous bias after >=20s without pair interaction
+    // 4. V2: Ultrawide (3200x900) 4-actor rendezvous reaches actual pair interaction within 43.8s at calm 20Hz speed
     let seed = 77;
     const rng = (): number => {
       seed = (seed * 1664525 + 1013904223) >>> 0;
@@ -2749,10 +2788,135 @@ describe("desktop companion 3D actors", () => {
       makeActorSpec({ commodoreId: "w1", name: "하나" }),
       makeActorSpec({ commodoreId: "w2", name: "둘" }),
       makeActorSpec({ commodoreId: "w3", name: "셋" }),
+      makeActorSpec({ commodoreId: "w4", name: "넷" }),
     ]);
-    for (let step = 0; step < 1200; step += 1) {
-      wideSim.step(0.05); // 60s simulated calm stroll on 3200x900 (20s idle threshold + gentle outer-edge rendezvous)
+    for (let step = 0; step < 876; step += 1) {
+      wideSim.step(0.05); // 43.8s simulated calm stroll on 3200x900
+      expect(wideSim.hasHighRateMotion()).toBe(false);
     }
     expect(wideSim.getPairInteractionCount()).toBeGreaterThanOrEqual(1);
+
+    // 5. V2: 18-actor calm stroll rotates fairly without starving actors, keeping <=3 concurrent strollers, 20Hz pacing, and 0 overlaps (+2px)
+    let seed18 = 12345;
+    const rng18 = (): number => {
+      seed18 = (seed18 * 1664525 + 1013904223) >>> 0;
+      return seed18 / 0x100000000;
+    };
+    const crowdSim = createCompanionRoamSimulation(
+      { x: 0, y: 0, width: 1920, height: 1080, scaleFactor: 1 },
+      {
+        behaviorPreferences: {
+          ...DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
+          motionMode: "calm",
+          roamRange: "edge-band",
+          interactionsEnabled: true,
+        },
+        random: rng18,
+      },
+    );
+    crowdSim.syncActors(
+      Array.from({ length: 18 }, (_, idx) => makeActorSpec({ commodoreId: `c-${idx + 1}`, name: `사령관${idx + 1}` })),
+    );
+    const initialPos = new Map(crowdSim.getActorPoses().map((p) => [p.actorKey, { x: p.x, y: p.y }]));
+    const movedActors = new Set<string>();
+    const minNonOverlapDist = crowdSim.getSafeBounds().actorSizePx + 2;
+    let maxMovingSeen = 0;
+    for (let step = 0; step < 900; step += 1) {
+      crowdSim.step(0.05); // 45s simulated calm stroll
+      expect(crowdSim.hasHighRateMotion()).toBe(false);
+      const poses = crowdSim.getActorPoses();
+      const movingNow = poses.filter((p) => p.moving).length;
+      if (movingNow > maxMovingSeen) maxMovingSeen = movingNow;
+      for (let i = 0; i < poses.length; i += 1) {
+        const a = poses[i]!;
+        const start = initialPos.get(a.actorKey)!;
+        if (Math.hypot(a.x - start.x, a.y - start.y) > 4) {
+          movedActors.add(a.actorKey);
+        }
+        for (let j = i + 1; j < poses.length; j += 1) {
+          const b = poses[j]!;
+          expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(minNonOverlapDist - 0.5);
+        }
+      }
+    }
+    expect(maxMovingSeen).toBeLessThanOrEqual(3);
+    expect(movedActors.size).toBeGreaterThanOrEqual(16);
+  });
+
+  it("P3: rehydrates hidden taskforce unread badges on setVisible(true) and preserves persisted seenTaskforceSeq across reloads", async () => {
+    let tfLastSeq = 2;
+    let tfPreviewSpeaker: { readonly kind: string; readonly commodoreId?: string } = { kind: "commodore", commodoreId: "cmd-a" };
+    const transport: CompanionHostTransport = {
+      async request(_connId, path) {
+        if (path === "/api/v1/commodore/list") {
+          return new Response(JSON.stringify({
+            commodores: [
+              {
+                commodoreId: "cmd-a",
+                label: "Alpha",
+                alias: "Alpha",
+                theaters: [{ theaterId: "t1", label: "T1", status: "available" }],
+                active: true,
+                enabled: true,
+                run: { phase: "idle", totals: EMPTY_RUN_TOTALS },
+              },
+              {
+                commodoreId: "cmd-b",
+                label: "Beta",
+                alias: "Beta",
+                theaters: [{ theaterId: "t2", label: "T2", status: "available" }],
+                active: true,
+                enabled: true,
+                run: { phase: "idle", totals: EMPTY_RUN_TOTALS },
+              },
+            ],
+          }), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+        if (path === "/api/v1/taskforce/list") {
+          return new Response(JSON.stringify({
+            taskforces: [
+              {
+                id: "tf-1",
+                name: "Ops Room",
+                members: ["cmd-a", "cmd-b"],
+                lastSeq: tfLastSeq,
+                preview: { seq: tfLastSeq, at: Date.now(), text: "update", speaker: tfPreviewSpeaker },
+              },
+            ],
+          }), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+        return new Response(JSON.stringify({}), { status: 200, headers: { "Content-Type": "application/json" } });
+      },
+    };
+
+    // 1. Persisted seenTaskforceSeq === lastSeq (2) suppresses false unread on initial load/reload.
+    const source = createCompanionCommodoreSource({
+      homeConnectionId: "home",
+      transport,
+      visible: true,
+      initialSeenTaskforceSeq: { "home::tf-1": 2 },
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(source.getActors().every((a) => a.hasTaskforceUnread !== true)).toBe(true);
+
+    // 2. While hidden, a new commodore message arrives (lastSeq 2 -> 3); setVisible(true) rehydrates unread badges.
+    source.setVisible(false);
+    tfLastSeq = 3;
+    tfPreviewSpeaker = { kind: "commodore", commodoreId: "cmd-a" };
+    source.setVisible(true);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(source.getActors().filter((a) => a.hasTaskforceUnread === true).map((a) => a.commodoreId).sort()).toEqual(["cmd-a", "cmd-b"]);
+
+    // 3. Marking seen clears unread, and a person-authored message while hidden does not re-trigger unread.
+    source.markTaskforceSeen({ connectionId: "home", taskforceId: "tf-1", seenSeq: 3 });
+    expect(source.getActors().every((a) => a.hasTaskforceUnread !== true)).toBe(true);
+    source.setVisible(false);
+    tfLastSeq = 4;
+    tfPreviewSpeaker = { kind: "person" };
+    source.setVisible(true);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(source.getActors().every((a) => a.hasTaskforceUnread !== true)).toBe(true);
+
+    source.dispose();
   });
 });

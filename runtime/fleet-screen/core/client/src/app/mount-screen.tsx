@@ -48,6 +48,7 @@ import { FeatureRegistryProvider, loadFeatureRegistry, type FeatureRegistry } fr
 import { bindMobileAppearanceSlots, installMobileAppearance, useMobileAppearance } from "../integration/mobile-appearance-store.js";
 import { dismissPopupsForStopOverlay, installModalOpenMarker } from "../integration/modal-open-marker.js";
 import { syncSelectedCommodoreInConsole, syncSelectedObjectiveInConsole } from "../integration/world-bridge.js";
+import { unloadAllTheWorlds } from "../../../../features/the-world/client/world-store.js";
 import { ScreenPopupLayerProvider } from "../integration/screen-popup-layer.js";
 import { ensureServerObjectiveArchiveInstalled, notifyObjectiveArchiveActiveServerChanged } from "../integration/objective-archive.js";
 import { cancelPendingSwitchGlobalReconnect, ensureServerSseConnected, notifySseActiveServerChanged } from "../integration/objective-records-sse.js";
@@ -874,6 +875,11 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMo
       } else if (commodoreId) {
         syncSelectedCommodoreInConsole(commodoreId);
       }
+    }));
+  }
+  if (slots.shell.companion?.onEnter) {
+    cleanups.push(slots.shell.companion.onEnter(() => {
+      unloadAllTheWorlds();
     }));
   }
 

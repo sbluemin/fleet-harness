@@ -280,11 +280,18 @@ export function createShellSlot(
     status: bootstrap.companion?.enabled ? "registered" : "disabled",
   };
   const companionShortcut = createSlotValue<DesktopCompanionShortcutState>(defaultShortcut);
+  const companionEnterListeners = new Set<() => void>();
+  let lastCompanionActive = false;
   const unsubCompanionState = bridge.on.companionStateChanged((next) => {
     companionEnabled.set(next.enabled === true);
     if (next.shortcut) {
       companionShortcut.set(next.shortcut);
     }
+    const nextActive = next.enabled === true && (next.overlayVisible === true || (next.mainWindowVisible === false && next.chatOpen === true));
+    if (nextActive && !lastCompanionActive) {
+      for (const listener of [...companionEnterListeners]) listener();
+    }
+    lastCompanionActive = nextActive;
   });
   const companion: DesktopCompanionControls = {
     enabled: companionEnabled,
@@ -328,6 +335,12 @@ export function createShellSlot(
         listener(commodoreId ?? null, objectiveId ?? null, connectionId ?? null);
       });
     },
+    onEnter(listener) {
+      companionEnterListeners.add(listener);
+      return () => {
+        companionEnterListeners.delete(listener);
+      };
+    },
   };
 
   const slot: ShellSlot = {
@@ -367,6 +380,7 @@ export function createShellSlot(
       unsubManagedTargets();
       unsubManagedDetails();
       unsubCompanionState();
+      companionEnterListeners.clear();
     },
   };
 }

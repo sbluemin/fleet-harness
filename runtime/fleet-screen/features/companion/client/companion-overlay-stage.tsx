@@ -216,6 +216,7 @@ export interface CompanionOverlayStageProps {
   readonly actorPositions?: Readonly<Record<string, CompanionSavedActorPosition>> | undefined;
   readonly behaviorPreferences?: CompanionBehaviorPreferences | undefined;
   readonly batteryStillActive?: boolean | undefined;
+  readonly initialSeenTaskforceSeq?: Readonly<Record<string, number>> | undefined;
   readonly callbacks?: CompanionOverlayHostCallbacks | undefined;
   readonly initialRoamDelayMs?: number | undefined;
   readonly roamConfig?: CompanionRoamConfig | undefined;
@@ -240,6 +241,7 @@ export function CompanionOverlayStage({
   actorPositions,
   behaviorPreferences,
   batteryStillActive = false,
+  initialSeenTaskforceSeq,
   callbacks,
   initialRoamDelayMs,
   roamConfig,
@@ -297,6 +299,7 @@ export function CompanionOverlayStage({
     actorPositions,
     behaviorPreferences: effectivePreferences,
     batteryStillActive,
+    initialSeenTaskforceSeq,
     initialRoamDelayMs,
     roamConfig,
   });
@@ -512,6 +515,7 @@ export function CompanionOverlayStage({
       locale: initial.locale,
       visible: initial.visible,
       commodoreGifts: initial.commodoreGifts,
+      initialSeenTaskforceSeq: initial.initialSeenTaskforceSeq,
       onActorsChanged(actors) {
         runtime.syncActors(actors);
       },
@@ -1396,6 +1400,7 @@ export interface CompanionOverlayMountState {
   readonly actorPositions?: Readonly<Record<string, CompanionSavedActorPosition>> | undefined;
   readonly behaviorPreferences?: CompanionBehaviorPreferences | undefined;
   readonly batteryStillActive?: boolean | undefined;
+  readonly initialSeenTaskforceSeq?: Readonly<Record<string, number>> | undefined;
 }
 
 export interface CompanionOverlayMountOptions {
@@ -1477,6 +1482,7 @@ export function mountCompanionOverlay(
         actorPositions={state.actorPositions}
         behaviorPreferences={state.behaviorPreferences}
         batteryStillActive={state.batteryStillActive}
+        initialSeenTaskforceSeq={state.initialSeenTaskforceSeq}
         callbacks={options.callbacks}
         initialRoamDelayMs={options.initialRoamDelayMs}
         roamConfig={options.roamConfig}

@@ -81,6 +81,7 @@ export interface CompanionCommodoreSourceOptions {
   readonly locale?: string | undefined;
   readonly visible?: boolean | undefined;
   readonly commodoreGifts?: WorldCommodoreGifts | undefined;
+  readonly initialSeenTaskforceSeq?: Readonly<Record<string, number>> | undefined;
   readonly setTimeoutImpl?: typeof globalThis.setTimeout | undefined;
   readonly clearTimeoutImpl?: typeof globalThis.clearTimeout | undefined;
   readonly onActorsChanged?: ((actors: readonly CompanionActorSpec[]) => void) | undefined;
@@ -169,7 +170,15 @@ export function deriveObjectiveSignal(objectives: Iterable<Objective>): Companio
     const hasCriteriaProposals = !obj.done
       && Array.isArray(obj.criteriaProposals)
       && obj.criteriaProposals.length > 0;
-    if (hasHold || hasCriteriaProposals || (!obj.done && (obj.awaitingReview || obj.awaitingHandoff))) {
+    const hasUnansweredConsult = !obj.done
+      && Array.isArray(obj.consultations)
+      && obj.consultations.some((c) => Boolean(c) && !c.reply);
+    if (
+      hasHold
+      || hasCriteriaProposals
+      || hasUnansweredConsult
+      || (!obj.done && (obj.awaitingReview || obj.awaitingHandoff))
+    ) {
       hasObjectiveAttention = true;
     }
     const isRunning = !obj.done
@@ -507,6 +516,31 @@ export function createCompanionCommodoreSource(
 
   let avatarFuzz: number = DEFAULT_AVATAR_FUZZ;
   let commodoreGifts: WorldCommodoreGifts = sanitizeWorldCommodoreGifts(options.commodoreGifts);
+  const persistedSeenTaskforceSeq = new Map<string, number>();
+  if (options.initialSeenTaskforceSeq && typeof options.initialSeenTaskforceSeq === "object") {
+    for (const [key, rawSeq] of Object.entries(options.initialSeenTaskforceSeq)) {
+      if (typeof rawSeq === "number" && Number.isFinite(rawSeq) && rawSeq > 0) {
+        persistedSeenTaskforceSeq.set(key, Math.floor(rawSeq));
+      }
+    }
+  }
+  const seedBucketSeenTaskforceSeq = (bucket: ConnectionBucket): void => {
+    const connPrefix = `${bucket.descriptor.id}::`;
+    const allowEmptyPrefix = isHomeBucket(bucket);
+    for (const [key, seq] of persistedSeenTaskforceSeq.entries()) {
+      let tfId: string | null = null;
+      if (key.startsWith(connPrefix)) {
+        tfId = key.slice(connPrefix.length);
+      } else if (allowEmptyPrefix && key.startsWith("::")) {
+        tfId = key.slice(2);
+      }
+      if (!tfId) continue;
+      const prev = bucket.seenTaskforceSeqById.get(tfId) ?? 0;
+      if (seq > prev) {
+        bucket.seenTaskforceSeqById.set(tfId, seq);
+      }
+    }
+  };
   const buckets = new Map<string, ConnectionBucket>();
   let connectionOrder: string[] = [];
   let currentActors: readonly CompanionActorSpec[] = [];
@@ -818,11 +852,13 @@ export function createCompanionCommodoreSource(
       const payload = (await response.json()) as { readonly taskforces?: unknown };
       if (!isBucketActive(bucket, gen)) return;
       const list = Array.isArray(payload?.taskforces) ? payload.taskforces : [];
+      const presentIds = new Set<string>();
       for (const item of list) {
         if (!item || typeof item !== "object") continue;
         const rec = item as Record<string, unknown>;
         const id = typeof rec.id === "string" && rec.id.length > 0 ? rec.id : null;
         if (!id) continue;
+        presentIds.add(id);
         const rawMembers = Array.isArray(rec.members) ? rec.members : [];
         const memberSet = new Set<string>();
         for (const m of rawMembers) {
@@ -834,6 +870,52 @@ export function createCompanionCommodoreSource(
           }
         }
         bucket.taskforceMembersById.set(id, memberSet);
+
+        const rawLastSeq = typeof rec.lastSeq === "number" && Number.isFinite(rec.lastSeq) && rec.lastSeq > 0
+          ? Math.floor(rec.lastSeq)
+          : 0;
+        const seenSeq = bucket.seenTaskforceSeqById.get(id) ?? 0;
+        if (rawLastSeq > seenSeq) {
+          const preview = rec.preview && typeof rec.preview === "object"
+            ? (rec.preview as Record<string, unknown>)
+            : null;
+          const previewSeq = typeof preview?.seq === "number" && Number.isFinite(preview.seq)
+            ? Math.floor(preview.seq)
+            : null;
+          const previewSpeaker = preview?.speaker && typeof preview.speaker === "object"
+            ? (preview.speaker as Record<string, unknown>)
+            : null;
+          const speakerKind = typeof previewSpeaker?.kind === "string" ? previewSpeaker.kind : null;
+          const speakerCommodoreId = typeof previewSpeaker?.commodoreId === "string" && previewSpeaker.commodoreId.length > 0
+            ? previewSpeaker.commodoreId
+            : null;
+          if (speakerKind === "person" && (previewSeq === null || previewSeq >= rawLastSeq)) {
+            bucket.seenTaskforceSeqById.set(id, rawLastSeq);
+            bucket.taskforceUnreadByTaskforceId.delete(id);
+          } else {
+            const unread = bucket.taskforceUnreadByTaskforceId.get(id) ?? new Set<string>();
+            if (speakerKind === "commodore" && speakerCommodoreId) {
+              unread.add(speakerCommodoreId);
+            }
+            for (const memberId of memberSet) {
+              unread.add(memberId);
+            }
+            if (unread.size > 0) {
+              bucket.taskforceUnreadByTaskforceId.set(id, unread);
+            }
+          }
+        } else {
+          bucket.taskforceUnreadByTaskforceId.delete(id);
+        }
+      }
+      for (const existingId of [...bucket.taskforceMembersById.keys()]) {
+        if (!presentIds.has(existingId)) {
+          bucket.taskforceMembersById.delete(existingId);
+          bucket.taskforceUnreadByTaskforceId.delete(existingId);
+        }
+      }
+      if (recomputeTaskforceUnread(bucket) && bucket.commodores.length > 0) {
+        emitActors();
       }
     } catch {
       // 단체방 목록 초기 수화 실패 시 SSE taskforce-state 이벤트로 점진 보강한다.
@@ -1443,6 +1525,7 @@ export function createCompanionCommodoreSource(
         }
       } else {
         const created = createConnectionBucket(desc);
+        seedBucketSeenTaskforceSeq(created);
         buckets.set(desc.id, created);
         added.push(created);
       }

@@ -77,7 +77,11 @@ import {
 } from "../../shared/world-types.js";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { PLUSH_VIVID_TONES } from "../../../workspace/shared/mongle-3d-glsl.js";
-import { applyActorConversingOverride, computeActorLift } from "./actor-presentation-policy.js";
+import {
+  applyActorConversingOverride,
+  computeActorLift,
+  type ActorCommandReactionKind,
+} from "./actor-presentation-policy.js";
 import { brookProfile, distanceToBrookEdge } from "./brook-geometry.js";
 import { createChoreographyDirector } from "./choreography-director.js";
 import { PLAZA_LAYOUT } from "./plaza-layout.js";
@@ -412,6 +416,11 @@ export interface WorldRuntimeHandle {
   spawnCourierBetweenVillages(fromVillage: WorldVillageSpec, toVillage: WorldVillageSpec): void;
   runChoreography(cmd: WorldChoreographyCommand): boolean;
   playEmote(actorId: string, emote: WorldActorEmote): void;
+  triggerCommandReaction(
+    actorId: string,
+    kind: ActorCommandReactionKind,
+    options?: { readonly enabled?: boolean; readonly calmRhythm?: boolean },
+  ): boolean;
   approachActor(actorId: string, options?: { readonly animate?: boolean | undefined }): boolean;
   teleport(x: number, z: number, options?: LandingTargetOptions): boolean;
   teleportToVillage(village: WorldVillageSpec): void;
@@ -4439,6 +4448,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
           // 완료 보고 전령 광선이 마을에서 제독에게 직접 날아와 축포 보고
           director.spawnCourierArc(v.x, v.z, playerCtrl.player.x, playerCtrl.player.z, 0xfbbf24);
           const ownerActorId = `commodore:${v.commodoreId}`;
+          director.triggerCommandReaction(ownerActorId, "cheer");
           director.applySpeech(
             ownerActorId,
             en ? "[quest] Objective delivered to the Admiral!" : "[quest] 제독님! 작전 완료 보고를 전달했어요!",
@@ -5212,6 +5222,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     playEmote(actorId, emote) {
       playerPosVec.set(playerCtrl.player.x, playerCtrl.player.y, playerCtrl.player.z);
       director.playEmote(actorId, emote, playerPosVec);
+    },
+    triggerCommandReaction(actorId, kind, options) {
+      return director.triggerCommandReaction(actorId, kind, options);
     },
     approachActor(actorId, options) {
       const targetMotion = director.motions.get(actorId);

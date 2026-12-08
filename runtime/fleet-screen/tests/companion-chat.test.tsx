@@ -19,6 +19,8 @@ import {
   mountCompanionChat,
   type CompanionChatHandle,
 } from "../core/client/src/app/companion-chat.js";
+import { openCommodoreConversation } from "../features/commodore/client/commodore-conversation.js";
+import { requestQuotaPanelOpen } from "../features/quota/client/toolbar-summary.js";
 import { mountScreenForTest } from "../core/client/src/app/mount-screen.js";
 import { loadFeatureRegistry } from "../core/client/src/integration/feature-registry.js";
 import type { GlobalSettingsState } from "../core/client/src/integration/types.js";
@@ -45,7 +47,7 @@ import {
 } from "../features/settings/client/global-settings-store.js";
 import type { TheWorldCoreDeps } from "../features/the-world/client/deps.js";
 import { PortalDockEntry } from "../features/the-world/client/surfaces/portal-dock-entry.js";
-import { exitTheWorld, getWorldStoreSnapshot, suspendTheWorld, unloadTheWorld } from "../features/the-world/client/world-store.js";
+import { enterTheWorld, exitTheWorld, getWorldStoreSnapshot, suspendTheWorld, unloadAllTheWorlds, unloadTheWorld } from "../features/the-world/client/world-store.js";
 import type { DesktopCompanionControls, ScreenSlots } from "../slots/index.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -1762,7 +1764,8 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
         { questionId: "q-rem-note", selectedOptionIds: [], text: "Ready for canary" },
       ],
     });
-    expect(root.querySelector('[data-companion-queue-empty="true"]')).not.toBeNull();
+    // D2: Resolving the final pending item automatically closes the unified attention queue.
+    expect(root.querySelector('[data-companion-attention-queue="true"]')).toBeNull();
   });
 
   it("supports Phase 4 D1/D3 active objective controls (mission records, steer, stop, consult reply), quick new goal, and error retry / turn stop", async () => {
@@ -1907,6 +1910,9 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
           return jsonResponse({ objective: answeredObj, consultId: String(body.consultId ?? "") });
         }
         if (path === "/api/v1/objectives/records") {
+          if ((init?.method ?? "GET").toUpperCase() === "GET") {
+            return jsonResponse({ objectiveRecords: [] });
+          }
           createdRecords.push(body);
           return jsonResponse({
             objectiveRecord: {
@@ -2908,6 +2914,353 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       hasObjectiveAttention: false,
       objectiveWorkStep: null,
     });
+
+    // D2 (CA-3): Unanswered consult_ask alone triggers attention; answered consultation clears it.
+    expect(deriveObjectiveSignal([{
+      ...base,
+      commenced: false,
+      consultations: [{ id: "c-1", question: "Need decision", at: 1_700_000_010_000, by: "commander" }],
+    }])).toEqual({
+      hasActiveObjective: false,
+      hasObjectiveAttention: true,
+      objectiveWorkStep: null,
+    });
+    expect(deriveObjectiveSignal([{
+      ...base,
+      commenced: false,
+      consultations: [{
+        id: "c-1",
+        question: "Need decision",
+        at: 1_700_000_010_000,
+        by: "commander",
+        reply: { kind: "advice", text: "Proceed", at: 1_700_000_011_000, by: "human" },
+      }],
+    }])).toEqual({
+      hasActiveObjective: false,
+      hasObjectiveAttention: false,
+      objectiveWorkStep: null,
+    });
+  });
+
+  it("supports Phase 7 D1 (2+ approval collapse, ObjectiveContextRail hydration, @commodore switch, quota host), D2 (Cmd/Ctrl+K objective jump with #3005 row), and D3 (ledger tools, unarchive restore, Cmd/Ctrl+F drawer hygiene)", async () => {
+    const selectedCommodores: Array<string> = [];
+    const restoreCalls: Array<{ readonly path: string; readonly body: Record<string, unknown> }> = [];
+    let settingsRequested = 0;
+
+    const liveObj: Objective = {
+      commodoreId: COMMODORE_A,
+      id: "obj-p7-live",
+      theaterId: THEATER_A,
+      title: "Phase 7 Mission Control",
+      createdAt: 1_700_000_000_000,
+      boardUpdatedAt: 1_700_000_020_000,
+      commander: { sessionName: "cmd-p7", started: true },
+      note: "",
+      attachments: [],
+      results: [],
+      planning: false,
+      stoppedAt: null,
+      done: null,
+      awaitingHandoff: false,
+      awaitingReview: false,
+      handoff: null,
+      extensions: [],
+      extensionActive: false,
+      criteria: [{ id: "crit-1", text: "Keep overlap 0", by: { kind: "commodore", commodoreId: COMMODORE_A } }],
+      criteriaOpen: true,
+      dueDate: null,
+      today: false,
+      addedBy: { kind: "commodore", commodoreId: COMMODORE_A },
+      requestSource: { kind: "direct" },
+      criteriaProposals: [],
+      members: [],
+      missions: [
+        {
+          id: "mis-1",
+          title: "Step 1",
+          text: "Do step 1",
+          done: true,
+          prerequisites: [],
+          why: {},
+          member: null,
+          objectiveId: null,
+          sessionName: null,
+          records: [],
+          seen: 0,
+        },
+        {
+          id: "mis-2",
+          title: "Step 2",
+          text: "Do step 2",
+          done: false,
+          prerequisites: [],
+          why: {},
+          member: null,
+          objectiveId: null,
+          sessionName: null,
+          records: [],
+          seen: 0,
+        },
+      ],
+      followups: [],
+      followupBatches: [],
+      followupHistory: null,
+      origin: null,
+      consultations: [{ id: "cons-p7", question: "Approve launch?", at: 1_700_000_015_000, by: "commander" }],
+      decisions: [],
+      personHolds: [],
+      commenced: true,
+      removed: null,
+      merged: [],
+    };
+
+    const conn = createFakeServerConnection({
+      id: "home",
+      kind: "home",
+      label: "Local Console",
+      status: "open",
+      access: "full",
+      onRequest: async (path, init) => {
+        const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+        if (path === "/api/v1/commodore/list") {
+          return jsonResponse({
+            commodores: [
+              { commodoreId: COMMODORE_A, label: "Alpha", alias: "Alpha Commodore", theaters: [{ theaterId: THEATER_A, label: "Alpha Theater", status: "available" }] },
+              { commodoreId: COMMODORE_B, label: "Beta", alias: "Beta Commodore", theaters: [{ theaterId: THEATER_A, label: "Alpha Theater", status: "available" }] },
+            ],
+          });
+        }
+        if (path === "/api/v1/commodore/state") {
+          const cid = String(body.commodoreId ?? COMMODORE_A);
+          return jsonResponse(makeCommodoreView(cid, cid === COMMODORE_B ? "Beta Commodore" : "Alpha Commodore", THEATER_A));
+        }
+        if (path === "/api/v1/commodore/transcript") return jsonResponse({ entries: [], hasMore: false, clearedThrough: 0 });
+        if (path === "/api/v1/commodore/cli-status") return jsonResponse({ status: "ready" });
+        if (path === "/api/v1/settings/global") {
+          settingsRequested += 1;
+          return jsonResponse(makeGlobalSettingsState({ experiments: { theWorld: true } }));
+        }
+        if (path === "/api/v1/approvals/list") {
+          return jsonResponse({
+            requests: [
+              { id: "11111111-1111-4111-8111-111111111101", type: "tool.execute", status: "pending", payload: { commodoreId: COMMODORE_A, toolName: "bash", summary: "Run check 1" }, createdAt: 1_700_000_001_000 },
+              { id: "11111111-1111-4111-8111-111111111102", type: "tool.execute", status: "pending", payload: { commodoreId: COMMODORE_B, toolName: "bash", summary: "Run check 2" }, createdAt: 1_700_000_002_000 },
+            ],
+          });
+        }
+        if (path === "/api/v1/objectives/state") {
+          return jsonResponse({
+            objectives: body.commodoreId === COMMODORE_A ? [liveObj] : [],
+            launch: { available: true },
+          });
+        }
+        if (path === "/api/v1/objectives/finished") return jsonResponse({ objectives: [] });
+        if (path === "/api/v1/objectives/objective/get") return jsonResponse({ objective: liveObj });
+        if (path === "/api/v1/objectives/records") {
+          return jsonResponse({
+            objectiveRecords: [
+              {
+                id: liveObj.id,
+                commodoreId: COMMODORE_A,
+                theaterId: THEATER_A,
+                type: "agent",
+                pluginId: null,
+                title: liveObj.title,
+                ts: { createdAt: 1_700_000_000_000, updatedAt: 1_700_000_020_000 },
+              },
+            ],
+          });
+        }
+        if (path === "/api/v1/objectives/records/archive") {
+          return jsonResponse({
+            revision: 1,
+            total: 1,
+            entries: [
+              {
+                location: "archived",
+                archiveId: "arch-1",
+                archivedAt: 1_700_000_010_000,
+                objectiveRecord: {
+                  id: "obj-archived-1",
+                  commodoreId: COMMODORE_A,
+                  theaterId: THEATER_A,
+                  type: "agent",
+                  pluginId: null,
+                  title: "Archived Old Goal",
+                  ts: { createdAt: 1_700_000_000_000, updatedAt: 1_700_000_010_000 },
+                },
+              },
+            ],
+          });
+        }
+        if (path === "/api/v1/objectives/records/obj-archived-1/access") {
+          restoreCalls.push({ path, body });
+          return jsonResponse({
+            objectiveRecords: [
+              {
+                id: "obj-archived-1",
+                commodoreId: COMMODORE_A,
+                theaterId: THEATER_A,
+                type: "agent",
+                pluginId: null,
+                title: "Archived Old Goal",
+                ts: { createdAt: 1_700_000_000_000, updatedAt: 1_700_000_025_000 },
+              },
+            ],
+          });
+        }
+        if (path === `/api/v1/agent/sessions/${liveObj.id}/chat-history`) {
+          return jsonResponse({
+            entries: [
+              { seq: 1, at: 1_700_000_001_000, event: { kind: "dispatch", text: "Check build" } },
+              { seq: 2, at: 1_700_000_003_000, event: { kind: "tool", id: "t-1", name: "Bash", detail: "pnpm typecheck" } },
+              { seq: 3, at: 1_700_000_005_000, event: { kind: "tool-result", id: "t-1", ok: true, summary: "0 errors" } },
+              { seq: 4, at: 1_700_000_006_000, event: { kind: "text", text: "Build green." } },
+              { seq: 5, at: 1_700_000_007_000, event: { kind: "turn-end", ok: true, durationMs: 6000 } },
+            ],
+          });
+        }
+        if (path.startsWith("/api/v1/quota/summary")) {
+          return jsonResponse({ providers: {} });
+        }
+        return jsonResponse({});
+      },
+    });
+
+    const { slots } = createFakeScreenSlots({
+      connections: [conn],
+      home: conn,
+      preferred: "home",
+      layout: "wide",
+    });
+    act(() => {
+      handle = mountCompanionChat(root, slots, {
+        initialTarget: { open: true, commodoreId: COMMODORE_A, connectionId: "home", displayLabel: "Alpha Commodore" },
+        initialTheme: "dark",
+        initialLocale: "ko",
+        onClose: () => undefined,
+        onSelectCommodore: (cid) => { selectedCommodores.push(cid); },
+      });
+    });
+    await flushUi(120);
+
+    // D1-1: 2 pending approvals default to collapsed 1-line summary bar, expandable on click.
+    const approvalHost = root.querySelector('[data-companion-approval-host="true"]');
+    expect(approvalHost?.getAttribute("data-pending-count")).toBe("2");
+    expect(approvalHost?.getAttribute("data-collapsed")).toBe("true");
+    expect(root.querySelector('[data-companion-approval-item]')).toBeNull();
+    act(() => {
+      root.querySelector<HTMLButtonElement>('[data-companion-approval-expand="true"]')?.click();
+    });
+    await flushUi(30);
+    expect(approvalHost?.getAttribute("data-collapsed")).toBe("false");
+    expect(root.querySelectorAll('[data-companion-approval-item]').length).toBe(2);
+
+    // D1-3c: global/display settings loaded & requestQuotaPanelOpen() opens QuotaSignInHost dialog.
+    expect(settingsRequested).toBeGreaterThan(0);
+    act(() => {
+      requestQuotaPanelOpen();
+    });
+    await flushUi(40);
+    expect(document.querySelector(".quota-signin-dialog")).not.toBeNull();
+    act(() => {
+      document.querySelector<HTMLButtonElement>(".quota-signin-close")?.click();
+    });
+    await flushUi(20);
+
+    // D1-3b: @commodore mention navigation switches target commodore inside companion chat.
+    act(() => {
+      openCommodoreConversation(COMMODORE_B);
+    });
+    await flushUi(40);
+    expect(selectedCommodores).toContain(COMMODORE_B);
+    act(() => {
+      handle?.setTarget({ open: true, commodoreId: COMMODORE_A, connectionId: "home", displayLabel: "Alpha Commodore" });
+    });
+    await flushUi(60);
+
+    // D3-3 (CA-7): Cmd/Ctrl+F while attention queue is open must NOT pollute search state on close.
+    act(() => {
+      root.querySelector<HTMLButtonElement>('[data-companion-queue-toggle="true"]')?.click();
+    });
+    await flushUi(30);
+    expect(root.querySelector('[data-companion-attention-queue="true"]')).not.toBeNull();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    await flushUi(20);
+    expect(root.querySelector('[data-companion-search-bar="true"]')).toBeNull();
+    act(() => {
+      root.querySelector<HTMLButtonElement>('[data-companion-queue-close="true"]')?.click();
+    });
+    await flushUi(20);
+    expect(root.querySelector('[data-companion-search-bar="true"]')).toBeNull();
+
+    // D2-3: Cmd/Ctrl+K lists active/attention objective with #3005 status chip & progress ring, jumping straight to detail.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    await flushUi(40);
+    const switcherObjBtn = root.querySelector<HTMLButtonElement>(`[data-companion-switcher-objective="${liveObj.id}"]`);
+    expect(switcherObjBtn).not.toBeNull();
+    expect(switcherObjBtn?.querySelector(".side-bar-cluster-row-status-chip")).not.toBeNull();
+    expect(switcherObjBtn?.querySelector(".companion-switcher-objective-progress")).not.toBeNull();
+    act(() => {
+      switcherObjBtn?.click();
+    });
+    await flushUi(80);
+    expect(root.querySelector(`[data-companion-objective-detail="${liveObj.id}"]`)).not.toBeNull();
+
+    // D1-3a: ObjectiveContextRail renders inside objective detail (hydrated objectiveRecords).
+    expect(root.querySelector(`[data-companion-objective-detail="${liveObj.id}"] .context-rail-overlay`)).not.toBeNull();
+
+    // D3-3: Cmd/Ctrl+F works inside objective detail.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    await flushUi(30);
+    expect(root.querySelector(`[data-companion-objective-detail="${liveObj.id}"] [data-companion-search-bar="true"]`)).not.toBeNull();
+
+    // D3-1: Opening the objective ledger loads tool + tool-result + text entries via AgentLedger.
+    act(() => {
+      root.querySelector<HTMLButtonElement>(`[data-companion-objective-open-ledger="${liveObj.id}"]`)?.click();
+    });
+    await flushUi(80);
+    const ledgerEl = root.querySelector(`[data-companion-objective-ledger="${liveObj.id}"]`);
+    expect(ledgerEl).not.toBeNull();
+    expect(ledgerEl?.textContent).toContain("Build green.");
+    // Expand folded work tally to confirm tool step & tool result from /chat-history are preserved.
+    const foldBtn = ledgerEl?.querySelector<HTMLButtonElement>("button.agent-chat-tally-toggle, button[aria-expanded]");
+    if (foldBtn) {
+      act(() => {
+        foldBtn.click();
+      });
+      await flushUi(30);
+    }
+    expect(ledgerEl?.textContent).toContain("pnpm typecheck");
+    act(() => {
+      ledgerEl?.querySelector<HTMLButtonElement>("button.group-ledger-back")?.click();
+    });
+    await flushUi(40);
+
+    // D3-2: Back to objective list -> Archived filter shows archived goal and restores via #3007 access API.
+    act(() => {
+      root.querySelector<HTMLButtonElement>('[data-companion-objective-back="true"]')?.click();
+    });
+    await flushUi(40);
+    act(() => {
+      root.querySelector<HTMLButtonElement>('[data-companion-objective-filter="archived"]')?.click();
+    });
+    await flushUi(80);
+    const restoreBtn = root.querySelector<HTMLButtonElement>('[data-companion-objective-restore="obj-archived-1"]');
+    expect(restoreBtn).not.toBeNull();
+    act(() => {
+      restoreBtn?.click();
+    });
+    await flushUi(80);
+    expect(restoreCalls).toHaveLength(1);
+    expect(restoreCalls[0]?.body).toEqual({ intent: "ensure-active" });
+    expect(root.querySelector('[data-companion-archived-item="obj-archived-1"]')).toBeNull();
   });
 });
 
@@ -3526,5 +3879,271 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
     expect(companion.setEnabledSpy).toHaveBeenCalledWith(false);
     expect(companion.enabledSlot.get()).toBe(false);
     expect(companion.isSessionActive()).toBe(false);
+  });
+
+  it("P1: companion entry (window close / shortcut / tray) unloads suspended The World across multi-server buckets via closed path while keeping #3008 in-Console suspend intact", async () => {
+    const origGetAnimations = (document as { getAnimations?: () => Animation[] }).getAnimations;
+    if (typeof origGetAnimations !== "function") {
+      (document as { getAnimations?: () => Animation[] }).getAnimations = () => [];
+      cleanups.push(() => { delete (document as { getAnimations?: () => Animation[] }).getAnimations; });
+    }
+    const origMatchMedia = window.matchMedia;
+    if (typeof origMatchMedia !== "function") {
+      window.matchMedia = ((query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: () => undefined,
+        removeListener: () => undefined,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+        dispatchEvent: () => false,
+      })) as typeof window.matchMedia;
+      cleanups.push(() => { (window as { matchMedia?: typeof window.matchMedia }).matchMedia = origMatchMedia; });
+    }
+    const enterListeners = new Set<() => void>();
+    const homeConn = createFakeServerConnection({
+      id: "home",
+      kind: "home",
+      label: "Local",
+      status: "open",
+      access: "full",
+      onRequest: async (path) => {
+        if (path === "/api/v1/settings/global") {
+          return jsonResponse(makeGlobalSettingsState({ experiments: { theWorld: true } }));
+        }
+        return jsonResponse({});
+      },
+    });
+    const remoteConn = createFakeServerConnection({
+      id: "remote-1",
+      kind: "remote",
+      label: "Remote",
+      status: "open",
+      access: "full",
+      onRequest: async () => jsonResponse({}),
+    });
+    const enabledSlot = createFakeSlotValue(true);
+    const companionControls: DesktopCompanionControls = {
+      enabled: enabledSlot,
+      setEnabled: vi.fn(),
+      enter: vi.fn(),
+      onEnter: (listener) => {
+        enterListeners.add(listener);
+        return () => { enterListeners.delete(listener); };
+      },
+    };
+    const { slots: baseSlots } = createFakeScreenSlots({
+      connections: [homeConn, remoteConn],
+      home: homeConn,
+      preferred: "home",
+      layout: "wide",
+      withStorage: true,
+    });
+    const slots: ScreenSlots = {
+      ...baseSlots,
+      shell: {
+        ...baseSlots.shell,
+        companion: companionControls,
+      },
+    };
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    cleanups.push(() => host.remove());
+
+    let mounted!: ReturnType<typeof mountScreenForTest>;
+    act(() => {
+      mounted = mountScreenForTest(host, slots);
+    });
+    cleanups.push(() => {
+      unloadAllTheWorlds();
+      act(() => { mounted.unmount(); });
+    });
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    // Enter The World and suspend it (in-Console #3008 residency)
+    act(() => {
+      enterTheWorld({ reducedMotion: true });
+      suspendTheWorld();
+    });
+    expect(getWorldStoreSnapshot().lifecycle).toBe("suspended");
+
+    // In-Console screen switch (without companion entry) preserves #3008 suspended residency on active server.
+    const homeStore = mounted.servers.get("home")!;
+    const remoteStore = mounted.servers.get("remote-1")!;
+    expect(getWorldStoreSnapshot(homeStore).lifecycle).toBe("suspended");
+
+    // Render PortalDockEntry and verify suspended state + Rest World button are visible
+    const dockHost = document.createElement("div");
+    document.body.appendChild(dockHost);
+    cleanups.push(() => dockHost.remove());
+    const dockRoot = createRoot(dockHost);
+    cleanups.push(() => act(() => { dockRoot.unmount(); }));
+    const deps: TheWorldCoreDeps = {
+      isEnabled: () => true,
+      subscribeEnabled: () => () => undefined,
+      isMobileLayout: () => false,
+      isReducedMotion: () => true,
+      readCommodores: () => [],
+      subscribeCommodores: () => () => undefined,
+      getActiveObjectiveId: () => null,
+      getViewedCommodoreId: () => null,
+      clusters: { get: () => [], subscribe: () => () => undefined },
+      commodore: {
+        read: () => ({ asks: [] }),
+        subscribe: () => () => undefined,
+        language: () => "ko",
+      },
+      desktopCompanion: {
+        isEnabled: () => true,
+        subscribeEnabled: () => () => undefined,
+        enter: vi.fn(),
+      },
+    } as unknown as TheWorldCoreDeps;
+    act(() => {
+      dockRoot.render(<PortalDockEntry deps={deps} locale="ko" />);
+    });
+    expect(dockHost.querySelector("[data-world-state]")?.getAttribute("data-world-state")).toBe("suspended");
+    expect(dockHost.querySelector("[data-world-rest-btn]")).not.toBeNull();
+
+    // Also open a second server's world bucket (multi-server coverage)
+    act(() => {
+      mounted.servers.select("remote-1");
+      enterTheWorld({ reducedMotion: true });
+    });
+    expect(getWorldStoreSnapshot(remoteStore).lifecycle).toBe("diving");
+    act(() => {
+      mounted.servers.select("home");
+      enterTheWorld({ reducedMotion: true });
+      suspendTheWorld();
+    });
+    expect(getWorldStoreSnapshot(homeStore).lifecycle).toBe("suspended");
+
+    // Trigger Companion entry via onEnter (simulating main window close / Alt+Shift+M / tray)
+    act(() => {
+      for (const listener of enterListeners) listener();
+    });
+
+    // Both server buckets transition to closed, and PortalDockEntry matches Rest World state
+    expect(getWorldStoreSnapshot(homeStore).lifecycle).toBe("closed");
+    expect(getWorldStoreSnapshot(remoteStore).lifecycle).toBe("closed");
+    expect(dockHost.querySelector("[data-world-state]")?.getAttribute("data-world-state")).toBe("closed");
+    expect(dockHost.querySelector("[data-world-rest-btn]")).toBeNull();
+  });
+
+  it("P1 + P3: 8 repeated open/close cycles produce 0 EventTarget listener growth and initialSeenTaskforceSeq persists across reload", async () => {
+    const activeListeners = new Map<string, { target: EventTarget; type: string }>();
+    const origAdd = EventTarget.prototype.addEventListener;
+    const origRemove = EventTarget.prototype.removeEventListener;
+    const listenerIds = new WeakMap<object, number>();
+    const targetIds = new WeakMap<EventTarget, number>();
+    let nextLid = 1;
+    let nextTid = 1;
+    const getLid = (fn: EventListenerOrEventListenerObject | null): number => {
+      if (!fn || (typeof fn !== "object" && typeof fn !== "function")) return 0;
+      let id = listenerIds.get(fn as object);
+      if (!id) { id = nextLid++; listenerIds.set(fn as object, id); }
+      return id;
+    };
+    const getTid = (t: EventTarget): number => {
+      let id = targetIds.get(t);
+      if (!id) { id = nextTid++; targetIds.set(t, id); }
+      return id;
+    };
+    const captureFlag = (opts?: boolean | EventListenerOptions): boolean =>
+      typeof opts === "boolean" ? opts : Boolean(opts?.capture);
+
+    EventTarget.prototype.addEventListener = function (type, listener, options) {
+      if (listener) {
+        activeListeners.set(`${getTid(this)}:${type}:${getLid(listener)}:${captureFlag(options)}`, { target: this, type });
+      }
+      return origAdd.call(this, type, listener, options);
+    };
+    EventTarget.prototype.removeEventListener = function (type, listener, options) {
+      if (listener) {
+        activeListeners.delete(`${getTid(this)}:${type}:${getLid(listener)}:${captureFlag(options)}`);
+      }
+      return origRemove.call(this, type, listener, options);
+    };
+
+    try {
+      const fixture = createCompanionFixture();
+      const origOnRequest = fixture.connection;
+      let tfLastSeq = 3;
+      const conn = createFakeServerConnection({
+        id: "home",
+        kind: "home",
+        label: "Local Console",
+        status: "open",
+        access: "full",
+        onRequest: async (path, init) => {
+          if (path === "/api/v1/taskforce/list") {
+            return jsonResponse({
+              taskforces: [
+                {
+                  id: "tf-1",
+                  name: "Ops",
+                  topic: "T",
+                  members: [COMMODORE_A],
+                  lastSeq: tfLastSeq,
+                  createdAt: 1,
+                  counts: { person: 0, commodore: tfLastSeq },
+                  judging: [],
+                },
+              ],
+            });
+          }
+          return origOnRequest.request(path, init);
+        },
+      });
+      const { slots } = createFakeScreenSlots({
+        connections: [conn],
+        home: conn,
+        preferred: "home",
+        layout: "wide",
+        withStorage: true,
+      });
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      cleanups.push(() => host.remove());
+
+      let chatHandle: CompanionChatHandle | null = null;
+      act(() => {
+        chatHandle = mountCompanionChat(host, slots, {
+          initialTarget: { open: true, commodoreId: COMMODORE_A, connectionId: "home", displayLabel: "Alpha" },
+          initialTheme: "dark",
+          initialLocale: "ko",
+          platform: "darwin",
+          initialSeenTaskforceSeq: { "home::tf-1": 3 },
+          onClose: () => undefined,
+        });
+      });
+      cleanups.push(() => { act(() => { chatHandle?.unmount(); }); });
+      await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+
+      // P3: initialSeenTaskforceSeq === lastSeq (3) keeps taskforce unread dot off across reload.
+      expect(host.querySelector(".companion-chat-taskforce-btn .companion-chat-attention-dot")).toBeNull();
+
+      // P1: 8 open/close cycles must not grow EventTarget listener count.
+      const baselineTotal = activeListeners.size;
+      for (let i = 0; i < 8; i += 1) {
+        await act(async () => {
+          chatHandle?.setTarget({ open: false, commodoreId: null, connectionId: "home", displayLabel: null });
+          await new Promise((r) => setTimeout(r, 15));
+        });
+        await act(async () => {
+          chatHandle?.setTarget({ open: true, commodoreId: COMMODORE_A, connectionId: "home", displayLabel: "Alpha" });
+          await new Promise((r) => setTimeout(r, 15));
+        });
+      }
+      expect(activeListeners.size - baselineTotal).toBe(0);
+    } finally {
+      EventTarget.prototype.addEventListener = origAdd;
+      EventTarget.prototype.removeEventListener = origRemove;
+    }
   });
 });

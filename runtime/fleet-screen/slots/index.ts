@@ -236,6 +236,8 @@ export interface DesktopCompanionControls {
   summonChat?(): void;
   /** Subscribe to commodore/objective focus requests sent when opening the main window from Desktop Companion. */
   readonly onFocusCommodore?: ((listener: (commodoreId: string | null, objectiveId?: string | null, connectionId?: string | null) => void) => () => void) | null;
+  /** Subscribe to Desktop Companion entry transitions (window close, global shortcut, tray) so the hidden main window can unload heavy 3D resources. */
+  readonly onEnter?: ((listener: () => void) => () => void) | null;
 }
 
 export interface WindowControls {
