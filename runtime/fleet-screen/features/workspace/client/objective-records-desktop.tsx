@@ -24,7 +24,7 @@ import { shouldHandleObjectiveRecordsKeyboardShortcut } from "../../../core/clie
 import { isShortcutRecording } from "../../../core/client/src/integration/shortcut-bindings.js";
 import { focusCycleObjectiveIds, nextObjectiveId, objectiveRecordOrderFromNodes, requestObjectiveKeyboardFocus, revealObjectiveStage, setActiveObjective } from "../../../core/client/src/integration/store.js";
 import type { ConsoleState, ObjectiveRecord } from "../../../core/client/src/integration/types.js";
-import { CONVERSATION_RESERVED_ARENA_WIDTH, ConversationRightRail, ConversationPanelHeader, ConversationShellHost, ConversationSideBarActions, ConversationSideBarBottom, ConversationStage } from "./conversation/conversation-shell.js";
+import { CONVERSATION_RESERVED_ARENA_WIDTH, ConversationRightRail, ConversationPanelHeader, ConversationShellHost, ConversationSideBarActions, ConversationSideBarBottom, ConversationStage, ConversationWorldLayer } from "./conversation/conversation-shell.js";
 import { setArenaInsets, type ArenaInsets } from "./conversation/arena-insets.js";
 import { closeCommandBoard } from "./command-board/command-board-store.js";
 import { closeConversationSurface } from "./conversation/conversation-surface-store.js";
@@ -225,6 +225,7 @@ export function ObjectiveRecordsDesktop({
         onClose={onClose}
         toolContext={toolsContext}
       />
+      <ConversationWorldLayer insets={conversationInsets} />
       {toastRegion}
       <ConversationRightRail theaterId={viewedTheaterId} api={STABLE_RAIL_API} header={<ConversationPanelHeader context={toolsContext} />} reservedArenaWidth={CONVERSATION_RESERVED_ARENA_WIDTH} />
       {objectiveRecordMenuLayer}

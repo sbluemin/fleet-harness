@@ -6,7 +6,7 @@ type SideBarFace =
   | { readonly kind: "commodore"; readonly id: string; readonly section: SidebarCommodore }
   | { readonly kind: "taskforce"; readonly id: string; readonly row: TaskforceSummary };
 export { theaterInitials } from "./theater-initials.js";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 import {
@@ -199,6 +199,11 @@ export function ObjectiveRecordsSideBar({
   // 몽글 아바타 처음 배정 — 사이드바 한 곳이 사령관·Objective 이 처음 보일 때 묶음째 뽑아 저장한다.
   useAvatarClaims();
   const registry = useFeatureRegistry();
+  const screenContext = useSyncExternalStore(
+    registry.theWorld.subscribeActive,
+    registry.theWorld.getContext,
+    registry.theWorld.getContext,
+  );
   const activeStageViewId = useActiveStageViewId();
   const stageViewOpen = activeStageViewId !== null && registry.stageViews.some((view) => view.id === activeStageViewId);
   const stageOverlayOpen = commandBoardOpen || stageViewOpen;
@@ -629,6 +634,7 @@ export function ObjectiveRecordsSideBar({
     <aside
       className={`objective-records-side-bar${compact ? " is-compact" : ""}`}
       ref={rootRef}
+      data-screen-context={screenContext}
       data-active-server-id={activeServerStore?.id}
       data-active-server-label={activeServerLabel ?? undefined}
       data-active-server-status={activeServerStatus ?? undefined}

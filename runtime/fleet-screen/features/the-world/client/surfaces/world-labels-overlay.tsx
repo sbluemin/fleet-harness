@@ -521,6 +521,23 @@ export const WorldLabelsOverlay = memo(
     const lastZoneIdRef = useRef<string>("");
 
     const labelsRootRef = useRef<HTMLDivElement | null>(null);
+    const sidebarInsetRef = useRef(0);
+    useEffect(() => {
+      const hostEl = labelsRootRef.current?.closest<HTMLElement>(".the-world-stage-host") ?? null;
+      if (!hostEl) {
+        sidebarInsetRef.current = 0;
+        return;
+      }
+      const syncInset = () => {
+        const parsed = Number.parseFloat(hostEl.style.getPropertyValue("--world-sidebar-inset"));
+        sidebarInsetRef.current = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+      };
+      syncInset();
+      if (typeof MutationObserver === "undefined") return;
+      const observer = new MutationObserver(syncInset);
+      observer.observe(hostEl, { attributes: true, attributeFilter: ["style"] });
+      return () => observer.disconnect();
+    }, []);
     const ambientChatRectRef = useRef<{
       readonly left: number;
       readonly right: number;
@@ -1687,9 +1704,10 @@ export const WorldLabelsOverlay = memo(
             pool[j + 1] = current;
           }
 
+          const topLeftHudRight = sidebarInsetRef.current + TOP_HUD_LEFT_WIDTH_PX;
           const computeStandupHudCeiling = (cx: number, halfW: number): number => {
             const inTopRightHud = cx + halfW > vw - TOP_HUD_RIGHT_WIDTH_PX;
-            const inTopLeftHud = cx - halfW < TOP_HUD_LEFT_WIDTH_PX;
+            const inTopLeftHud = cx - halfW < topLeftHudRight;
             const topLeftHasHint = inTopLeftHud && onboardingHintVisibleRef.current;
             return inTopRightHud
               ? TOP_HUD_CLEARANCE_PX + 6
@@ -1898,8 +1916,9 @@ export const WorldLabelsOverlay = memo(
           pool[j + 1] = current;
         }
 
+        const topLeftHudRight = sidebarInsetRef.current + TOP_HUD_LEFT_WIDTH_PX;
         const resolveHudHardHide = (slotX: number, boxWidth: number): number => {
-          const inTopLeftHud = slotX - boxWidth * 0.5 < TOP_HUD_LEFT_WIDTH_PX;
+          const inTopLeftHud = slotX - boxWidth * 0.5 < topLeftHudRight;
           return inTopLeftHud && onboardingHintVisibleRef.current
             ? ONBOARDING_HINT_HARD_HIDE_PX
             : TOP_HUD_HARD_HIDE_PX;
@@ -2097,7 +2116,7 @@ export const WorldLabelsOverlay = memo(
 
           const boxTop = slot.y - slot.boxHeight;
           const inTopRightHud = slot.x + halfW > vw - TOP_HUD_RIGHT_WIDTH_PX;
-          const inTopLeftHud = slot.x - halfW < TOP_HUD_LEFT_WIDTH_PX;
+          const inTopLeftHud = slot.x - halfW < topLeftHudRight;
           const topLeftHasHint = inTopLeftHud && onboardingHintVisibleRef.current;
           const hudHardHide = resolveHudHardHide(slot.x, slot.boxWidth);
           const hudCeiling = inTopRightHud

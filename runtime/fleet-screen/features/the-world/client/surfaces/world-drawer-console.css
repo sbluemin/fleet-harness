@@ -42,46 +42,46 @@
 }
 
 .the-world-root[data-sky-phase="day"] .the-world-drawer {
-  --wdc-chip: oklch(99.5% 0.005 94 / 76%);
-  --wdc-chip-hover: oklch(100% 0.003 94 / 94%);
-  --wdc-glass-chip: oklch(99.5% 0.005 94 / 76%);
-  --wdc-glass-chip-hover: oklch(100% 0.003 94 / 94%);
-  --wdc-glass-pill: oklch(96.4% 0.009 92 / 80%);
-  --wdc-glass-active-bg: color-mix(in oklch, var(--mongle-amber) 14%, oklch(99.8% 0.004 94 / 94%));
-  --wdc-glass-active-border: color-mix(in oklch, var(--mongle-amber) 52%, oklch(72% 0.022 86 / 40%));
+  --wdc-chip: oklch(100% 0 0 / 50%);
+  --wdc-chip-hover: oklch(100% 0 0 / 74%);
+  --wdc-glass-chip: oklch(100% 0 0 / 50%);
+  --wdc-glass-chip-hover: oklch(100% 0 0 / 74%);
+  --wdc-glass-pill: oklch(100% 0 0 / 52%);
+  --wdc-glass-active-bg: color-mix(in oklch, var(--mongle-amber) 16%, oklch(100% 0 0 / 76%));
+  --wdc-glass-active-border: color-mix(in oklch, var(--mongle-amber) 52%, oklch(100% 0 0 / 54%));
 }
 
 .the-world-root[data-sky-phase="sunset"] .the-world-drawer {
-  --wdc-chip: oklch(98% 0.022 68 / 10%);
-  --wdc-chip-hover: oklch(98% 0.022 68 / 18%);
-  --wdc-glass-chip: oklch(98% 0.022 68 / 10%);
-  --wdc-glass-chip-hover: oklch(98% 0.022 68 / 18%);
-  --wdc-glass-pill: oklch(98% 0.022 68 / 11%);
-  --wdc-glass-active-bg: color-mix(in oklch, var(--mongle-amber) 22%, oklch(28% 0.026 36 / 84%));
-  --wdc-glass-active-border: color-mix(in oklch, var(--mongle-amber) 58%, oklch(92% 0.024 68 / 26%));
+  --wdc-chip: oklch(98% 0.022 68 / 11%);
+  --wdc-chip-hover: oklch(98% 0.022 68 / 20%);
+  --wdc-glass-chip: oklch(98% 0.022 68 / 11%);
+  --wdc-glass-chip-hover: oklch(98% 0.022 68 / 20%);
+  --wdc-glass-pill: oklch(98% 0.022 68 / 13%);
+  --wdc-glass-active-bg: color-mix(in oklch, var(--mongle-amber) 24%, oklch(28% 0.026 36 / 68%));
+  --wdc-glass-active-border: color-mix(in oklch, var(--mongle-amber) 58%, oklch(92% 0.024 68 / 28%));
 }
 
 .the-world-root[data-sky-phase="night"] .the-world-drawer {
-  --wdc-chip: oklch(98% 0.012 248 / 8%);
-  --wdc-chip-hover: oklch(98% 0.012 248 / 15%);
-  --wdc-glass-chip: oklch(98% 0.012 248 / 8%);
-  --wdc-glass-chip-hover: oklch(98% 0.012 248 / 15%);
-  --wdc-glass-pill: oklch(96% 0.014 248 / 10%);
-  --wdc-glass-active-bg: color-mix(in oklch, var(--mongle-amber) 18%, oklch(23% 0.024 258 / 86%));
-  --wdc-glass-active-border: color-mix(in oklch, var(--mongle-amber) 54%, oklch(86% 0.022 248 / 24%));
+  --wdc-chip: oklch(98% 0.012 248 / 10%);
+  --wdc-chip-hover: oklch(98% 0.012 248 / 18%);
+  --wdc-glass-chip: oklch(98% 0.012 248 / 10%);
+  --wdc-glass-chip-hover: oklch(98% 0.012 248 / 18%);
+  --wdc-glass-pill: oklch(96% 0.014 248 / 12%);
+  --wdc-glass-active-bg: color-mix(in oklch, var(--mongle-amber) 20%, oklch(23% 0.024 258 / 68%));
+  --wdc-glass-active-border: color-mix(in oklch, var(--mongle-amber) 54%, oklch(88% 0.022 248 / 26%));
 }
 
 /* ── 1. 드로어 폭·풀하이트 채팅/플로우 호스트·서브바 ──────────────────────── */
 
 .the-world-root .the-world-drawer.is-chat-mode {
-  /* 1440×900 기준 우측 58px 컨텍스트 레일 + 좌향 플라이아웃을 수용하면서 좌측 3D 초원 50%+ 시야 유지 */
-  width: clamp(480px, 46%, 640px);
-  max-width: calc(100% - 24px);
+  /* 사이드바 인셋을 제외한 가시 월드 폭 기준 46%로 유지해 풀블리드 캔버스에서도 이전과 같은 드로어 폭·초원 시야 확보 */
+  width: clamp(480px, calc((100% - var(--world-sidebar-inset, 0px)) * 0.46), 640px);
+  max-width: calc(100% - var(--world-sidebar-inset, 0px) - 24px);
 }
 
 .the-world-root .the-world-drawer.has-custom-width,
 .the-world-root .the-world-drawer.is-chat-mode.has-custom-width {
-  width: min(var(--world-drawer-width, 540px), calc(100% - 24px));
+  width: min(var(--world-drawer-width, 540px), calc(100% - var(--world-sidebar-inset, 0px) - 24px));
 }
 
 /* 사령관 드로어 인월드 목표 드릴다운 복귀 바 */
