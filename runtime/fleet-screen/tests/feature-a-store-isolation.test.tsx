@@ -1308,4 +1308,29 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
       vi.unstubAllGlobals();
     }
   });
+
+  it("caps launchAttachmentOrigins / ownedIds and removes discarded IDs from ownedIds", async () => {
+    let seq = 0;
+    const store = createMockServer(
+      "srv-m4",
+      (path) => {
+        if (path.includes("attachments")) return new Response(JSON.stringify({ id: `att-${++seq}` }), { status: 200 });
+        return new Response(null, { status: 204 });
+      },
+    );
+    unbindServer = bindActiveServerForTest(store);
+    const file = new File(["x"], "x.png", { type: "image/png" });
+    for (let i = 0; i < 270; i += 1) {
+      await agentExecution.uploadLaunchAttachment!(file);
+    }
+    const owned = store.getRetained<Set<string>>("execution:launch-attachment-origins");
+    expect(owned).toBeDefined();
+    expect(owned!.size).toBe(256);
+    expect(owned!.has("att-1")).toBe(false);
+    expect(owned!.has("att-270")).toBe(true);
+
+    await agentExecution.discardLaunchAttachment!("att-270");
+    expect(owned!.has("att-270")).toBe(false);
+    expect(owned!.size).toBe(255);
+  });
 });
