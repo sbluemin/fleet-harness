@@ -322,12 +322,13 @@ describe("mountScreen thin vertical slice", () => {
     });
     unmountActive();
 
-    // 2) wide (desktop) converts oklch() tokens (from theme.css) to #rrggbb / #rrggbbaa
-    docStyle.setProperty("--ink-abyss", "oklch(13% 0.014 245)");
-    docStyle.setProperty("--canvas-abyss", "oklch(11% 0.014 245)");
-    docStyle.setProperty("--surface-panel", "oklch(16.5% 0.016 245)");
+    // 2) wide (desktop) converts oklch() tokens (from theme.css) to #rrggbb / #rrggbbaa,
+    // mapping --canvas-abyss -> background/surfaces.bg and --ink-abyss -> surfaces.bgDeep.
+    docStyle.setProperty("--ink-abyss", "oklch(15% 0 0)");
+    docStyle.setProperty("--canvas-abyss", "oklch(18.2% 0 0)");
+    docStyle.setProperty("--surface-panel", "oklch(21.8% 0 0)");
     docStyle.setProperty("--dialog-scrim", "oklch(6% 0 0 / 26%)");
-    docStyle.setProperty("--text-primary", "oklch(94% 0.008 90)");
+    docStyle.setProperty("--text-primary", "oklch(97% 0 0)");
 
     const wideBundle = createFakeScreenSlots({
       connections: [],
@@ -340,14 +341,17 @@ describe("mountScreen thin vertical slice", () => {
     await flushUi();
 
     const wideAppearance = wideBundle.shell.appearances.at(-1);
-    expect(wideAppearance?.scheme).toBe("dark");
-    expect(wideAppearance?.background).toMatch(/^#[0-9a-f]{6}$/);
-    expect(wideAppearance?.foreground).toMatch(/^#[0-9a-f]{6}$/);
-    expect(wideAppearance?.surfaces?.bg).toBe(wideAppearance?.background);
-    expect(wideAppearance?.surfaces?.bgDeep).toMatch(/^#[0-9a-f]{6}$/);
-    expect(wideAppearance?.surfaces?.surface).toMatch(/^#[0-9a-f]{6}$/);
-    expect(wideAppearance?.surfaces?.scrim).toMatch(/^#[0-9a-f]{8}$/);
-    expect(wideAppearance?.surfaces?.scrim.endsWith("42")).toBe(true);
+    expect(wideAppearance).toEqual({
+      scheme: "dark",
+      background: "#121212",
+      foreground: "#f5f5f5",
+      surfaces: {
+        bg: "#121212",
+        bgDeep: "#0b0b0b",
+        surface: "#1a1a1a",
+        scrim: "#01010142",
+      },
+    });
     unmountActive();
   });
 
