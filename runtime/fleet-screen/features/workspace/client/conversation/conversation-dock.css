@@ -40,15 +40,6 @@
 :root[data-theme="light"] .console-shell.is-objective-records-view .side-bar-top-strip .conversation-round.sidebar-emblem:is(:hover, [aria-expanded="true"]) {
   background: color-mix(in oklch, var(--text-primary) 8%, var(--popover-face));
 }
-/* 더 월드 글래스 사이드바에서는 앰블럼도 검색·+와 같은 유리 칩 바탕·테두리를 쓴다(밤·낮·노을 토큰을 그대로 따른다). */
-:root .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .side-bar-top-strip .conversation-round.sidebar-emblem {
-  border: 1px solid var(--world-sidebar-chip-border);
-  background: var(--surface-round-control);
-  box-shadow: inset 0 1px 0 var(--world-sidebar-glass-highlight);
-}
-:root .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .side-bar-top-strip .conversation-round.sidebar-emblem:is(:hover, [aria-expanded="true"]) {
-  background: color-mix(in oklch, var(--text-primary) 10%, var(--surface-round-control));
-}
 .conversation-round.sidebar-emblem svg.sidebar-emblem-svg {
   width: 18px;
   height: 18px;
