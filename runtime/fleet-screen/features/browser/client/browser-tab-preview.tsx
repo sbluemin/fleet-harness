@@ -122,10 +122,14 @@ function formatDisplayUrl(rawUrl: string): string {
   }
 }
 
+interface BrowserPreviewStreamLease {
+  readonly session: RemoteStreamTargetSession;
+  readonly release: () => void;
+}
+
 interface BrowserPreviewStreamHost {
   readonly serverId: string;
-  readonly acquire: (tabId: string) => RemoteStreamTargetSession;
-  readonly release: (tabId: string) => void;
+  readonly acquire: (tabId: string) => BrowserPreviewStreamLease | null;
 }
 
 type StreamStatusState = {
@@ -327,9 +331,14 @@ function BrowserTabPreviewItem({
       setStreamStatus(EMPTY_STREAM_STATUS);
       return undefined;
     }
-    const session = streamHost.acquire(previewTabId);
-    const initial = session.getSnapshot();
-    setStreamSessionState({ key: frameKey, session });
+    const lease = streamHost.acquire(previewTabId);
+    if (!lease) {
+      setStreamSessionState(null);
+      setStreamStatus(EMPTY_STREAM_STATUS);
+      return undefined;
+    }
+    const initial = lease.session.getSnapshot();
+    setStreamSessionState({ key: frameKey, session: lease.session });
     setStreamStatus({
       key: frameKey,
       hasFrame: initial.hasFrame,
@@ -338,7 +347,7 @@ function BrowserTabPreviewItem({
     return () => {
       setStreamSessionState(null);
       setStreamStatus(EMPTY_STREAM_STATUS);
-      streamHost.release(previewTabId);
+      lease.release();
     };
   }, [visible, streamHost, frameKey, previewTabId]);
 
@@ -768,34 +777,64 @@ export function BrowserTabPreviewCard({
       return undefined;
     }
     const originServer = activeServer;
-    const client = createRemoteStreamClient({
+    const openStreamClient = () => createRemoteStreamClient({
       defaultQuality: "high",
       openSocket: async () => {
         const opened = await originServer.socket("remote-stream", {});
         return opened.socket;
       },
     });
-    const counts = new Map<string, number>();
+    const primaryClient = openStreamClient();
+    const primaryOwners = new Map<string, symbol>();
+    const extraClients = new Set<ReturnType<typeof createRemoteStreamClient>>();
+    let disposed = false;
     const host: BrowserPreviewStreamHost = {
       serverId: originServer.id,
       acquire(tabId) {
-        counts.set(tabId, (counts.get(tabId) ?? 0) + 1);
-        return client.acquireTarget({ channel: "browser", targetId: tabId }, "high");
-      },
-      release(tabId) {
-        const next = (counts.get(tabId) ?? 0) - 1;
-        if (next > 0) {
-          counts.set(tabId, next);
-          return;
+        if (disposed) return null;
+        if (!primaryOwners.has(tabId)) {
+          const owner = Symbol(tabId);
+          primaryOwners.set(tabId, owner);
+          const session = primaryClient.acquireTarget({ channel: "browser", targetId: tabId }, "high");
+          let released = false;
+          return {
+            session,
+            release() {
+              if (released || disposed) return;
+              released = true;
+              if (primaryOwners.get(tabId) === owner) {
+                primaryOwners.delete(tabId);
+                primaryClient.releaseTarget({ channel: "browser", targetId: tabId });
+              }
+            },
+          };
         }
-        counts.delete(tabId);
-        client.releaseTarget({ channel: "browser", targetId: tabId });
+        // RemoteStreamTargetSession binds one canvas at a time; give duplicate cards for the
+        // same tab an isolated client session so each card paints and unmounts independently.
+        const dedicatedClient = openStreamClient();
+        extraClients.add(dedicatedClient);
+        const session = dedicatedClient.acquireTarget({ channel: "browser", targetId: tabId }, "high");
+        let released = false;
+        return {
+          session,
+          release() {
+            if (released || disposed) return;
+            released = true;
+            extraClients.delete(dedicatedClient);
+            dedicatedClient.dispose();
+          },
+        };
       },
     };
     setStreamHost(host);
     return () => {
-      counts.clear();
-      client.dispose();
+      disposed = true;
+      primaryOwners.clear();
+      primaryClient.dispose();
+      for (const dedicatedClient of extraClients) {
+        dedicatedClient.dispose();
+      }
+      extraClients.clear();
       setStreamHost((current) => (current === host ? null : current));
     };
   }, [hasVisiblePreviews, serverCanFetch, activeServer]);

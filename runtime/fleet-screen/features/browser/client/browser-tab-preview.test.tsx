@@ -661,4 +661,135 @@ describe("BrowserTabPreviewCard", () => {
     expect(onDocPointerDown).toHaveBeenCalledTimes(1);
     expect(openCalls.length).toBeGreaterThanOrEqual(0);
   });
+
+  it("renders independent canvases when two participants share one tab and keeps the surviving card live after either unmounts", async () => {
+    const sharedOne: BrowserChatPreview = {
+      ownerId: "obj-alpha",
+      participantId: "participant-a",
+      actorLabel: "Commander",
+      spaceId: `commodore:${CMD_1}`,
+      tabId: "tab-shared",
+      title: "Shared App",
+      url: "https://fleet.example/shared",
+      action: "observe",
+    };
+    const sharedTwo: BrowserChatPreview = {
+      ownerId: "obj-alpha",
+      participantId: "participant-b",
+      actorLabel: "Member",
+      spaceId: `commodore:${CMD_1}`,
+      tabId: "tab-shared",
+      title: "Shared App",
+      url: "https://fleet.example/shared",
+      action: "act",
+    };
+
+    const drawCounts = new WeakMap<HTMLCanvasElement, number>();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
+      return {
+        drawImage: vi.fn(() => {
+          drawCounts.set(this, (drawCounts.get(this) ?? 0) + 1);
+        }),
+        clearRect: vi.fn(),
+      } as unknown as CanvasRenderingContext2D;
+    });
+
+    const request = vi.fn(async (path: string) => {
+      if (path === "/api/v1/objective-use") {
+        return new Response(JSON.stringify({ browserPreviews: [sharedOne, sharedTwo] }), { status: 200 });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const { managed } = setupManagedDesktop(request);
+    const node = mount(
+      <ComputerScreenShareProvider managed={managed} connectionId="srv-local">
+        <BrowserTabPreviewCard commodoreId={CMD_1} resolveActors={fixtureActors} />
+      </ComputerScreenShareProvider>,
+    );
+    await flushMicrotasks(10);
+
+    act(() => {
+      for (const observer of FakeIntersectionObserver.instances) observer.trigger(true);
+    });
+    await flushMicrotasks(12);
+
+    const canvases = Array.from(node.querySelectorAll<HTMLCanvasElement>("canvas.browser-tab-preview-canvas"));
+    expect(canvases).toHaveLength(2);
+    const [canvasA, canvasB] = canvases as [HTMLCanvasElement, HTMLCanvasElement];
+
+    // Simulate RemoteStreamHub broadcasting a frame to every open viewer socket subscribed to tab-shared.
+    act(() => {
+      for (const sock of activeStreamSockets) {
+        if (sock.readyState === 1) sock.pushBrowserFrame("tab-shared");
+      }
+    });
+    await flushMicrotasks(12);
+
+    expect(drawCounts.get(canvasA) ?? 0).toBeGreaterThan(0);
+    expect(drawCounts.get(canvasB) ?? 0).toBeGreaterThan(0);
+
+    // Unmount participant-b; participant-a must keep receiving and painting new frames on its own canvas.
+    const drawsABeforeUnmount = drawCounts.get(canvasA) ?? 0;
+    act(() => {
+      emitChannel("objective-use:state", { browserPreviews: [sharedOne] });
+    });
+    await flushMicrotasks(12);
+
+    act(() => {
+      for (const sock of activeStreamSockets) {
+        if (sock.readyState === 1) sock.pushBrowserFrame("tab-shared");
+      }
+    });
+    await flushMicrotasks(12);
+
+    expect(node.querySelectorAll("canvas.browser-tab-preview-canvas")).toHaveLength(1);
+    expect(drawCounts.get(canvasA) ?? 0).toBeGreaterThan(drawsABeforeUnmount);
+    expect(node.querySelector(".browser-tab-preview-placeholder")).toBeNull();
+
+    // Re-add participant-b, then unmount participant-a (primary session owner); participant-b must stay live.
+    act(() => {
+      emitChannel("objective-use:state", { browserPreviews: [sharedOne, sharedTwo] });
+    });
+    await flushMicrotasks(10);
+    act(() => {
+      for (const observer of FakeIntersectionObserver.instances) observer.trigger(true);
+    });
+    await flushMicrotasks(12);
+
+    const canvasesRound2 = Array.from(node.querySelectorAll<HTMLCanvasElement>("canvas.browser-tab-preview-canvas"));
+    expect(canvasesRound2).toHaveLength(2);
+    const canvasB2 = canvasesRound2[1]!;
+    act(() => {
+      for (const sock of activeStreamSockets) {
+        if (sock.readyState === 1) sock.pushBrowserFrame("tab-shared");
+      }
+    });
+    await flushMicrotasks(12);
+    const drawsB2BeforeUnmount = drawCounts.get(canvasB2) ?? 0;
+    expect(drawsB2BeforeUnmount).toBeGreaterThan(0);
+
+    act(() => {
+      emitChannel("objective-use:state", { browserPreviews: [sharedTwo] });
+    });
+    await flushMicrotasks(12);
+
+    act(() => {
+      for (const sock of activeStreamSockets) {
+        if (sock.readyState === 1) sock.pushBrowserFrame("tab-shared");
+      }
+    });
+    await flushMicrotasks(12);
+
+    expect(node.querySelectorAll("canvas.browser-tab-preview-canvas")).toHaveLength(1);
+    expect(drawCounts.get(canvasB2) ?? 0).toBeGreaterThan(drawsB2BeforeUnmount);
+    expect(node.querySelector(".browser-tab-preview-placeholder")).toBeNull();
+
+    // End all previews -> every open socket closes cleanly.
+    act(() => {
+      emitChannel("objective-use:state", { browserPreviews: [] });
+    });
+    await flushMicrotasks(12);
+    expect(activeStreamSockets.every((sock) => sock.readyState === 3)).toBe(true);
+  });
 });
