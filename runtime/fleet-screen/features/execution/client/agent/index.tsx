@@ -31,7 +31,7 @@ import { installGroupTimeline, useGroupClusters, useGroupConversationStatus } fr
 import { pruneCommanderLedgers, setCommanderLedger } from "./chat/group/commander-ledger.js";
 import { disposeGroupComposerDraft, pruneGroupComposerDrafts } from "./chat/group/group-composer.js";
 import { installGroupConversationSurface, MobileGroupConversation } from "./chat/group/index.js";
-import { startAgentConnection } from "./connection.js";
+import { clearSessionActivity, startAgentConnection } from "./connection.js";
 import { removeSession, useAgentState } from "./store.js";
 
 export const agentObjectiveKind: ObjectiveKindDescriptor = ({
@@ -79,6 +79,7 @@ export const agentExecution: ClientFeatureDescriptor = {
       clearComposerInbox(objectiveId, originatingStore);
       setCommanderLedger(objectiveId, false, originatingStore);
       clearObjectiveReveal(objectiveId);
+      clearSessionActivity(objectiveId, originatingStore);
       removeSession(objectiveId, originatingStore);
     }
   },
@@ -200,6 +201,7 @@ export function installAgentExecution(ctx: ExecutionClientDeps): () => void {
       clearComposerInbox(id);
       setCommanderLedger(id, false);
       clearObjectiveReveal(id);
+      clearSessionActivity(id);
       removeSession(id);
     }
   });
