@@ -145,9 +145,11 @@ export const PLAZA_ZONE_RADIUS = 20.0;
 const VILLAGE_ZONE_MARGIN = 2.6;
 const MAX_DISTRICTS_PER_VILLAGE = 12;
 
+let lastResolvedZoneCache: WorldCurrentZoneInfo | null = null;
+
 /**
  * 플레이어의 월드 좌표 `(playerX, playerZ)`가 속한 현재 체류 구역(사령관 마을 · 중앙 길드 광장 · 별빛 초원)을 판별한다.
- * 프레임 루프에서 호출 가능하도록 배열 할당 없이 선형 탐색만 수행한다.
+ * 프레임 루프에서 호출 가능하도록 구역 정보가 불변이면 직전 불변 객체를 그대로 재사용해 0-GC를 유지한다.
  */
 export function resolvePlayerCurrentZone(
   playerX: number,
@@ -155,6 +157,7 @@ export function resolvePlayerCurrentZone(
   villages: readonly WorldVillageSpec[],
   plazaLabel: string,
   meadowLabel: string,
+  prev?: WorldCurrentZoneInfo | null,
 ): WorldCurrentZoneInfo {
   let matchedVillage: WorldVillageSpec | null = null;
   let bestDistSq = Number.POSITIVE_INFINITY;
@@ -171,33 +174,51 @@ export function resolvePlayerCurrentZone(
     }
   }
 
+  let id: string;
+  let kind: WorldCurrentZoneInfo["kind"];
+  let label: string;
+  let tone: WorldCurrentZoneInfo["tone"];
+  let villageId: string | undefined;
+
   if (matchedVillage) {
-    return {
-      id: matchedVillage.id,
-      kind: "village",
-      label: matchedVillage.label,
-      tone: matchedVillage.tone,
-      villageId: matchedVillage.id,
-    };
+    id = matchedVillage.id;
+    kind = "village";
+    label = matchedVillage.label;
+    tone = matchedVillage.tone;
+    villageId = matchedVillage.id;
+  } else {
+    const pdx = playerX - PLAZA_X;
+    const pdz = playerZ - PLAZA_Z;
+    if (pdx * pdx + pdz * pdz <= PLAZA_ZONE_RADIUS * PLAZA_ZONE_RADIUS) {
+      id = "plaza-main";
+      kind = "plaza";
+      label = plazaLabel;
+      tone = "amber";
+    } else {
+      id = "starlight-meadow";
+      kind = "meadow";
+      label = meadowLabel;
+      tone = "teal";
+    }
   }
 
-  const pdx = playerX - PLAZA_X;
-  const pdz = playerZ - PLAZA_Z;
-  if (pdx * pdx + pdz * pdz <= PLAZA_ZONE_RADIUS * PLAZA_ZONE_RADIUS) {
-    return {
-      id: "plaza-main",
-      kind: "plaza",
-      label: plazaLabel,
-      tone: "amber",
-    };
+  const candidate = prev ?? lastResolvedZoneCache;
+  if (
+    candidate
+    && candidate.id === id
+    && candidate.kind === kind
+    && candidate.label === label
+    && candidate.tone === tone
+    && candidate.villageId === villageId
+  ) {
+    return candidate;
   }
 
-  return {
-    id: "starlight-meadow",
-    kind: "meadow",
-    label: meadowLabel,
-    tone: "teal",
-  };
+  const next: WorldCurrentZoneInfo = villageId !== undefined
+    ? { id, kind, label, tone, villageId }
+    : { id, kind, label, tone };
+  lastResolvedZoneCache = next;
+  return next;
 }
 const MAX_VISIBLE_OUTPOSTS = 8;
 export const MAX_WORLD_PLACE_RADIUS = 164.0;

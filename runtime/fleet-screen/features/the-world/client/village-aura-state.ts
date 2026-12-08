@@ -1,6 +1,5 @@
 import {
   COMMODORE_STATUS_PRIORITY,
-  resolveCommodoreStatusFromActor,
   type CommodoreStatusKind,
 } from "../shared/commodore-status-projection.js";
 import type { WorldActorSpec, WorldVillageSpec } from "../shared/world-types.js";
@@ -152,6 +151,17 @@ function mapCommodoreKindToAuraState(kind: CommodoreStatusKind): VillageAuraWork
   }
 }
 
+function resolveActorStatusKind(actor: WorldActorSpec): CommodoreStatusKind {
+  const askCount = actor.askCount ?? 0;
+  if (actor.needsAttention === true || actor.state === "decision" || askCount > 0) {
+    return "decision";
+  }
+  if (actor.state === "running") return "running";
+  if (actor.state === "awaiting") return "queued";
+  if (actor.state === "error") return "error";
+  return "idle";
+}
+
 /**
  * 마을 스펙과 (선택적) 액터 목록으로부터 Living Village Aura 작업 상태를 판별한다.
  * P0-2 통일 우선순위: 확인 필요(`decision`) > 작업 중/전달 대기(`running`/`queued`) > 오류(`error`) > 대기(`idle`).
@@ -161,50 +171,59 @@ export function resolveVillageAuraState(
   actors?: readonly WorldActorSpec[],
 ): VillageAuraWorkState {
   let highestKind: CommodoreStatusKind = "idle";
-  const promote = (candidate: CommodoreStatusKind): void => {
-    if (COMMODORE_STATUS_PRIORITY[candidate] > COMMODORE_STATUS_PRIORITY[highestKind]) {
-      highestKind = candidate;
-    }
-  };
+  let highestPrio = COMMODORE_STATUS_PRIORITY.idle;
 
   if (actors) {
     for (let i = 0; i < actors.length; i += 1) {
       const a = actors[i]!;
       if (a.commodoreId !== village.commodoreId) continue;
-      promote(resolveCommodoreStatusFromActor(a).kind);
+      const cand = resolveActorStatusKind(a);
+      const prio = COMMODORE_STATUS_PRIORITY[cand];
+      if (prio > highestPrio) {
+        highestPrio = prio;
+        highestKind = cand;
+        if (cand === "decision") return "attention";
+      }
     }
   }
 
   if (village.needsAttention || village.openAsksCount > 0) {
-    promote("decision");
-  } else {
-    for (let i = 0; i < village.districts.length; i += 1) {
-      if (village.districts[i]!.needsAttention) {
-        promote("decision");
-        break;
-      }
+    return "attention";
+  }
+  for (let i = 0; i < village.districts.length; i += 1) {
+    if (village.districts[i]!.needsAttention) {
+      return "attention";
     }
   }
 
-  if (Boolean(village.workStep) || village.activeObjectiveCount > 0) {
-    promote("running");
-  } else {
-    for (let i = 0; i < village.districts.length; i += 1) {
-      if (village.districts[i]!.activeWorkStep) {
-        promote("running");
-        break;
+  if (highestPrio < COMMODORE_STATUS_PRIORITY.running) {
+    let hasRunning = Boolean(village.workStep) || village.activeObjectiveCount > 0;
+    if (!hasRunning) {
+      for (let i = 0; i < village.districts.length; i += 1) {
+        if (village.districts[i]!.activeWorkStep) {
+          hasRunning = true;
+          break;
+        }
       }
+    }
+    if (hasRunning) {
+      highestPrio = COMMODORE_STATUS_PRIORITY.running;
+      highestKind = "running";
     }
   }
 
-  if (village.hasError) {
-    promote("error");
-  } else {
-    for (let i = 0; i < village.districts.length; i += 1) {
-      if (village.districts[i]!.hasError) {
-        promote("error");
-        break;
+  if (highestPrio < COMMODORE_STATUS_PRIORITY.error) {
+    let hasErr = village.hasError;
+    if (!hasErr) {
+      for (let i = 0; i < village.districts.length; i += 1) {
+        if (village.districts[i]!.hasError) {
+          hasErr = true;
+          break;
+        }
       }
+    }
+    if (hasErr) {
+      highestKind = "error";
     }
   }
 

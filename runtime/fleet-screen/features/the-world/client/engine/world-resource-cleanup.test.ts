@@ -18,6 +18,8 @@ import {
   disposeSharedTrophyOrnamentGeometries,
 } from "./trophy-monument-ornament.js";
 import { createVillageAuraController } from "./village-aura-controller.js";
+import { resolveVillageAuraState } from "../village-aura-state.js";
+import { resolvePlayerCurrentZone } from "../world-projection.js";
 import { createWorldNavGrid } from "./world-nav-grid.js";
 
 class FakeCanvas {
@@ -538,5 +540,91 @@ describe("the-world engine resource cleanup", () => {
     expect(isWalkableSpy).not.toHaveBeenCalled();
 
     director.dispose();
+  });
+
+  it("W10: reuses zone/perfStats references, preserves aura state priority, and skips culled district ground queries", () => {
+    stubCanvasDocument();
+    // 1. resolvePlayerCurrentZone 불변 참조 재사용(0-GC)
+    const z1 = resolvePlayerCurrentZone(0, 0, [], "광장", "초원");
+    const z2 = resolvePlayerCurrentZone(0.5, 0.5, [], "광장", "초원");
+    expect(z2).toBe(z1);
+    const z3 = resolvePlayerCurrentZone(80, 80, [], "광장", "초원");
+    expect(z3).not.toBe(z1);
+    expect(z3.kind).toBe("meadow");
+
+    // 2. village-aura-controller: getPerfStats 재사용 + 구역 cap(3) 및 tier=0 지면 쿼리 생략
+    const scene = new Scene();
+    const groundHeightSpy = vi.fn(() => 0.4);
+    const aura = createVillageAuraController(scene, groundHeightSpy);
+    const makeDistrict = (idx: number, tier: 0 | 1 | 2 | 3 | 4 | 5) => ({
+      id: `d-${idx}`,
+      theaterId: `t-${idx}`,
+      label: `District ${idx}`,
+      villageId: "v1",
+      commodoreId: "c1",
+      commodoreName: "Cmd 1",
+      status: "available" as const,
+      tone: "amber" as const,
+      x: 20 + idx * 2,
+      z: 20,
+      radius: 2,
+      rotationY: 0,
+      fileCount: 8,
+      dirCount: 2,
+      totalEntries: 10,
+      truncated: false,
+      metricsLoaded: true,
+      tier,
+      tierCode: "hamlet" as const,
+      progress01: 0.5,
+      remainingToNext: 5,
+      nextTierThreshold: 20,
+      linkedObjectiveIds: [],
+      activeWorkStep: null,
+      needsAttention: false,
+      hasError: false,
+    });
+    const village = {
+      id: "v1",
+      commodoreId: "c1",
+      label: "Village 1",
+      tone: "amber" as const,
+      biome: "meadow" as const,
+      x: 20,
+      z: 20,
+      radius: 8,
+      gateAngle: 0,
+      overallTier: 2 as const,
+      overallTierCode: "hamlet" as const,
+      maxDistrictTier: 2 as const,
+      totalFiles: 40,
+      totalDirs: 10,
+      totalEntries: 50,
+      activeObjectiveCount: 1,
+      completedObjectiveCount: 0,
+      openAsksCount: 0,
+      needsAttention: false,
+      hasError: false,
+      workStep: "edit",
+      routineCount: 0,
+      districts: [
+        makeDistrict(0, 0), // tier 0 -> skip getGroundHeight
+        makeDistrict(1, 2),
+        makeDistrict(2, 2),
+        makeDistrict(3, 2), // index 3 >= maxDistricts(3) -> skip
+        makeDistrict(4, 2), // index 4 >= maxDistricts(3) -> skip
+      ],
+    };
+    expect(resolveVillageAuraState(village, [])).toBe("working");
+
+    aura.update(0.016, 1.0, 0.9, null, [village], []);
+    // 가로등 2개 + tier>=1 구역 2개(d-1, d-2)만 쿼리 = 최대 4회 (d-0, d-3, d-4 생략)
+    expect(groundHeightSpy.mock.calls.length).toBeLessThanOrEqual(4);
+
+    const stats1 = aura.getPerfStats();
+    aura.update(0.016, 1.016, 0.9, null, [village], []);
+    const stats2 = aura.getPerfStats();
+    expect(stats2).toBe(stats1);
+    aura.dispose();
   });
 });
