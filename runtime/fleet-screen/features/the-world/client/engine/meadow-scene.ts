@@ -1391,10 +1391,20 @@ mat3 twNormalMat3(mat3 m) {
   const dynamicSignTextures: CanvasTexture[] = [];
   const dynamicSignMaterials: MeshStandardMaterial[] = [];
 
+  function disposeCanvasTexture(tex: CanvasTexture | null | undefined): void {
+    if (!tex) return;
+    const img = tex.image as unknown;
+    if (typeof HTMLCanvasElement !== "undefined" && img instanceof HTMLCanvasElement) {
+      img.width = 0;
+      img.height = 0;
+    }
+    tex.dispose();
+  }
+
   function disposeDynamicSignResources(): void {
     for (const mat of dynamicSignMaterials) mat.dispose();
     dynamicSignMaterials.length = 0;
-    for (const tex of dynamicSignTextures) tex.dispose();
+    for (const tex of dynamicSignTextures) disposeCanvasTexture(tex);
     dynamicSignTextures.length = 0;
   }
 
@@ -13475,7 +13485,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       flameCoreGeo.dispose();
       flameCoalGeo.dispose();
       flameEmberGeo.dispose();
-      emberGlowTex.dispose();
+      disposeCanvasTexture(emberGlowTex);
       matFlameOuter.dispose();
       matFlameCore.dispose();
       matFlameCoal.dispose();
@@ -13536,7 +13546,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       birdWingGeo.dispose();
       biomeParticleInst.dispose();
       biomeParticleGeo.dispose();
-      biomePetalTex.dispose();
+      disposeCanvasTexture(biomePetalTex);
       horizonTrunkInst.dispose();
       horizonTrunkGeo.dispose();
       horizonCanopyInst.dispose();
@@ -13547,7 +13557,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       pondWaterMat.dispose();
       smokeInstanced.dispose();
       smokeGeo.dispose();
-      smokePuffTex.dispose();
+      disposeCanvasTexture(smokePuffTex);
       upgradeSparkInst.dispose();
       upgradeSparkGeo.dispose();
       upgradeSparkMat.dispose();

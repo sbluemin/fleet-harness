@@ -106,6 +106,17 @@ interface SharedOrnamentGeos {
 }
 
 let sharedGeos: SharedOrnamentGeos | null = null;
+let sharedGeoRefCount = 0;
+
+function disposeCanvasTexture(tex: CanvasTexture | null | undefined): void {
+  if (!tex) return;
+  const img = tex.image as unknown;
+  if (typeof HTMLCanvasElement !== "undefined" && img instanceof HTMLCanvasElement) {
+    img.width = 0;
+    img.height = 0;
+  }
+  tex.dispose();
+}
 
 function createStarReliefGeometry(): BufferGeometry {
   const shape = new Shape();
@@ -198,7 +209,8 @@ function createUplightSkirtGeometry(): BufferGeometry {
   return markSharedGeometry(geo);
 }
 
-function getSharedGeos(): SharedOrnamentGeos {
+function acquireSharedGeos(): SharedOrnamentGeos {
+  sharedGeoRefCount += 1;
   if (sharedGeos) return sharedGeos;
   const groundPool = new PlaneGeometry(2.55, 2.55);
   groundPool.rotateX(-Math.PI * 0.5);
@@ -221,6 +233,37 @@ function getSharedGeos(): SharedOrnamentGeos {
     uplightSkirt: createUplightSkirtGeometry(),
   };
   return sharedGeos;
+}
+
+function disposeSharedGeosPool(): void {
+  if (!sharedGeos) return;
+  sharedGeos.plaquePlate.dispose();
+  sharedGeos.plaqueBezelTop.dispose();
+  sharedGeos.plaqueBezelSide.dispose();
+  sharedGeos.starRelief.dispose();
+  sharedGeos.crestBar.dispose();
+  sharedGeos.crestGem.dispose();
+  sharedGeos.shoulderLeaf.dispose();
+  sharedGeos.baseFillet.dispose();
+  sharedGeos.puckBody.dispose();
+  sharedGeos.puckLens.dispose();
+  sharedGeos.groundPool.dispose();
+  sharedGeos.uplightSkirt.dispose();
+  sharedGeos = null;
+}
+
+function releaseSharedGeos(): void {
+  if (sharedGeoRefCount > 0) {
+    sharedGeoRefCount -= 1;
+  }
+  if (sharedGeoRefCount === 0) {
+    disposeSharedGeosPool();
+  }
+}
+
+export function disposeSharedTrophyOrnamentGeometries(): void {
+  if (sharedGeoRefCount > 0) return;
+  disposeSharedGeosPool();
 }
 
 function drawLaurelLeaf(
@@ -540,7 +583,7 @@ export function createTrophyMonumentOrnament(
   options: TrophyMonumentOrnamentOptions,
 ): TrophyMonumentOrnamentHandle {
   const rank = computeTrophyMonumentRank(options);
-  const geos = getSharedGeos();
+  const geos = acquireSharedGeos();
   const root = new Group();
   root.name = `trophy-monument-ornament:rank-${rank}`;
 
@@ -807,13 +850,14 @@ export function createTrophyMonumentOrnament(
       disposed = true;
       root.removeFromParent();
       for (const tex of ownedTextures) {
-        tex.dispose();
+        disposeCanvasTexture(tex);
       }
       ownedTextures.length = 0;
       for (const mat of ownedMaterials) {
         mat.dispose();
       }
       ownedMaterials.length = 0;
+      releaseSharedGeos();
     },
   };
 }

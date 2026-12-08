@@ -1,7 +1,12 @@
-import { DirectionalLight, PointLight, Scene } from "three";
+import { DirectionalLight, Mesh, PointLight, Scene } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createSkyAndLighting } from "./sky-and-lighting.js";
+import {
+  createTrophyMonumentOrnament,
+  disposeSharedTrophyOrnamentGeometries,
+} from "./trophy-monument-ornament.js";
+import { createVillageAuraController } from "./village-aura-controller.js";
 
 class FakeCanvas {
   width = 0;
@@ -51,6 +56,7 @@ describe("the-world engine resource cleanup", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    disposeSharedTrophyOrnamentGeometries();
   });
 
   it("W1: disposes directional shadow light, point lights, and clears scene.fog on sky-and-lighting dispose", () => {
@@ -80,5 +86,51 @@ describe("the-world engine resource cleanup", () => {
       expect(spy).toHaveBeenCalledTimes(1);
     }
     expect(scene.fog).toBeNull();
+  });
+
+  it("W2: ref-counts shared trophy ornament geometries and zeroes backing canvas dimensions on dispose", () => {
+    const { createdCanvases } = stubCanvasDocument();
+    const ornA = createTrophyMonumentOrnament({
+      completedCount: 6,
+      prCount: 2,
+      evidenceCount: 1,
+      tone: "amber",
+    });
+    const ornB = createTrophyMonumentOrnament({
+      completedCount: 6,
+      prCount: 2,
+      evidenceCount: 1,
+      tone: "amber",
+    });
+
+    const sharedGeos = new Set<{ dispose(): void }>();
+    ornA.root.traverse((obj) => {
+      if (obj instanceof Mesh) sharedGeos.add(obj.geometry);
+    });
+    expect(sharedGeos.size).toBeGreaterThanOrEqual(8);
+    const geoSpies = [...sharedGeos].map((geo) => vi.spyOn(geo, "dispose"));
+
+    // A 종료 시 B가 살아 있으므로 공유 지오메트리는 dispose되지 않는다.
+    ornA.dispose();
+    ornA.dispose();
+    for (const spy of geoSpies) expect(spy).toHaveBeenCalledTimes(0);
+
+    // B 종료 시 마지막 참조가 0이 되며 공유 지오메트리와 캔버스 backing이 모두 정리된다.
+    ornB.dispose();
+    for (const spy of geoSpies) expect(spy).toHaveBeenCalledTimes(1);
+    expect(createdCanvases.length).toBeGreaterThan(0);
+    expect(createdCanvases.every((c) => c.width === 0 && c.height === 0)).toBe(true);
+
+    // sky-and-lighting + village-aura-controller 캔버스 backing도 dispose 시 0으로 해제된다.
+    const startIdx = createdCanvases.length;
+    const scene = new Scene();
+    const sky = createSkyAndLighting(scene);
+    const aura = createVillageAuraController(scene, () => 0);
+    const newCanvases = createdCanvases.slice(startIdx);
+    expect(newCanvases.length).toBe(7);
+    expect(newCanvases.every((c) => c.width > 0 && c.height > 0)).toBe(true);
+    sky.dispose();
+    aura.dispose();
+    expect(newCanvases.every((c) => c.width === 0 && c.height === 0)).toBe(true);
   });
 });

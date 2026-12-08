@@ -556,8 +556,17 @@ export function createVillageAuraController(
       smokeInstanced.dispose();
       smokeGeo.dispose();
       smokeMat.dispose();
-      glowTex?.dispose();
-      smokeTex?.dispose();
+      const releaseCanvasTex = (tex: CanvasTexture | null): void => {
+        if (!tex) return;
+        const img = tex.image as unknown;
+        if (typeof HTMLCanvasElement !== "undefined" && img instanceof HTMLCanvasElement) {
+          img.width = 0;
+          img.height = 0;
+        }
+        tex.dispose();
+      };
+      releaseCanvasTex(glowTex);
+      releaseCanvasTex(smokeTex);
     },
   };
 }
