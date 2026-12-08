@@ -233,8 +233,8 @@ export function createFishingController(scene: Scene): FishingController {
   rodTipJoint.add(new Mesh(rodSeg3Geo, rodSegMat));
 
   const rodTipGeo = new SphereGeometry(0.034, 6, 5);
-  const rodTipMat = new MeshBasicMaterial({ color: 0xfde047 });
-  const rodTipMesh = new Mesh(rodTipGeo, rodTipMat);
+  const yellowAccentMat = new MeshBasicMaterial({ color: 0xfde047 });
+  const rodTipMesh = new Mesh(rodTipGeo, yellowAccentMat);
   rodTipMesh.position.set(0, 0.73, 0);
   rodTipJoint.add(rodTipMesh);
   rodMidJoint.add(rodTipJoint);
@@ -276,8 +276,7 @@ export function createFishingController(scene: Scene): FishingController {
 
   const bobberPinGeo = new CylinderGeometry(0.015, 0.015, 0.24, 5);
   bobberPinGeo.translate(0, 0.17, 0);
-  const bobberPinMat = new MeshBasicMaterial({ color: 0xfde047 });
-  bobberGroup.add(new Mesh(bobberPinGeo, bobberPinMat));
+  bobberGroup.add(new Mesh(bobberPinGeo, yellowAccentMat));
   root.add(bobberGroup);
 
   // 4. 수면 파문 링 3개 (착수 스플래시 & 입질 황금 물보라 확장)
@@ -524,7 +523,7 @@ export function createFishingController(scene: Scene): FishingController {
     const cShaft = new Mesh(miniRodGeo, rodSegMat);
     cShaft.position.y = 0.08;
     cRodGroup.add(cShaft);
-    const cTip = new Mesh(rodTipGeo, rodTipMat);
+    const cTip = new Mesh(rodTipGeo, yellowAccentMat);
     cTip.scale.setScalar(0.75);
     cTip.position.set(0, 1.56, 0);
     cRodGroup.add(cTip);
@@ -541,7 +540,7 @@ export function createFishingController(scene: Scene): FishingController {
     const cBobber = new Group();
     cBobber.add(new Mesh(bobberTopGeo, bobberTopMat));
     cBobber.add(new Mesh(bobberBotGeo, bobberBotMat));
-    cBobber.add(new Mesh(bobberPinGeo, bobberPinMat));
+    cBobber.add(new Mesh(bobberPinGeo, yellowAccentMat));
     cBobber.scale.setScalar(0.78);
     slotGroup.add(cBobber);
 
@@ -1044,7 +1043,7 @@ export function createFishingController(scene: Scene): FishingController {
     rodBandGeo.dispose();
     rodBandMat.dispose();
     rodTipGeo.dispose();
-    rodTipMat.dispose();
+    yellowAccentMat.dispose();
     lineGeo.dispose();
     lineMat.dispose();
     bobberTopGeo.dispose();
@@ -1052,7 +1051,6 @@ export function createFishingController(scene: Scene): FishingController {
     bobberBotGeo.dispose();
     bobberBotMat.dispose();
     bobberPinGeo.dispose();
-    bobberPinMat.dispose();
     rippleGeo.dispose();
     for (const mat of rippleMats) mat.dispose();
     fishBodyGeo.dispose();

@@ -1538,8 +1538,8 @@ export function createLivingWorkflowFx(
   skyRingCoreInst.renderOrder = 10;
   root.add(skyRingCoreInst);
 
-  // 4b. 하늘 순찰 링 안쪽을 공전하는 은은한 별빛 룬 파티클 (링당 4개 × 8기 = 32, 1 Draw Call)
-  const skyRingRuneGeo = new OctahedronGeometry(0.11, 0);
+  // 4b. 하늘 순찰 링 룬 & 작업 공방 불꽃 공용 소형 팔면체 (OctahedronGeometry(0.11, 0) 공유)
+  const smallOctaGeo = new OctahedronGeometry(0.11, 0);
   const skyRingRuneMat = new MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
@@ -1547,7 +1547,7 @@ export function createLivingWorkflowFx(
     blending: NormalBlending,
     depthWrite: false,
   });
-  const skyRingRuneInst = new InstancedMesh(skyRingRuneGeo, skyRingRuneMat, SKY_RING_TOTAL_RUNES);
+  const skyRingRuneInst = new InstancedMesh(smallOctaGeo, skyRingRuneMat, SKY_RING_TOTAL_RUNES);
   skyRingRuneInst.instanceMatrix.setUsage(DynamicDrawUsage);
   skyRingRuneInst.frustumCulled = false;
   skyRingRuneInst.count = SKY_RING_TOTAL_RUNES;
@@ -1895,7 +1895,6 @@ export function createLivingWorkflowFx(
   workHoloRingInst.renderOrder = 8;
   root.add(workHoloRingInst);
 
-  const workSparkGeo = new OctahedronGeometry(0.11, 0);
   const workSparkMat = new MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
@@ -1903,7 +1902,7 @@ export function createLivingWorkflowFx(
     blending: AdditiveBlending,
     depthWrite: false,
   });
-  const workSparkInst = new InstancedMesh(workSparkGeo, workSparkMat, MAX_WORK_SPARKS);
+  const workSparkInst = new InstancedMesh(smallOctaGeo, workSparkMat, MAX_WORK_SPARKS);
   workSparkInst.instanceMatrix.setUsage(DynamicDrawUsage);
   workSparkInst.frustumCulled = false;
   workSparkInst.count = 0;
@@ -1911,16 +1910,16 @@ export function createLivingWorkflowFx(
   workSparkInst.renderOrder = 9;
   root.add(workSparkInst);
 
-  // 8. 목표 완료 지브리풍 3D 불꽃놀이 (최대 3발 동시 풀링: 상승 유성 + 34발 파스텔/황금 꽃불, 0-GC)
+  // 8. 목표 완료 지브리풍 3D 불꽃놀이 (최대 3발 동시 풀링: 상승 유성 + 34발 파스텔/황금 꽃불, 동일 머티리얼 공유)
   const fwRocketGeo = new SphereGeometry(0.20, 8, 6);
-  const fwRocketMat = new MeshBasicMaterial({
+  const fwParticleMat = new MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
     opacity: 0.92,
     blending: AdditiveBlending,
     depthWrite: false,
   });
-  const fwRocketInst = new InstancedMesh(fwRocketGeo, fwRocketMat, MAX_FIREWORKS);
+  const fwRocketInst = new InstancedMesh(fwRocketGeo, fwParticleMat, MAX_FIREWORKS);
   fwRocketInst.instanceMatrix.setUsage(DynamicDrawUsage);
   fwRocketInst.frustumCulled = false;
   fwRocketInst.count = 0;
@@ -1929,14 +1928,7 @@ export function createLivingWorkflowFx(
   root.add(fwRocketInst);
 
   const fwSparkGeo = new OctahedronGeometry(0.16, 0);
-  const fwSparkMat = new MeshBasicMaterial({
-    color: 0xffffff,
-    transparent: true,
-    opacity: 0.92,
-    blending: AdditiveBlending,
-    depthWrite: false,
-  });
-  const fwSparkInst = new InstancedMesh(fwSparkGeo, fwSparkMat, MAX_FW_SPARKS);
+  const fwSparkInst = new InstancedMesh(fwSparkGeo, fwParticleMat, MAX_FW_SPARKS);
   fwSparkInst.instanceMatrix.setUsage(DynamicDrawUsage);
   fwSparkInst.frustumCulled = false;
   fwSparkInst.count = 0;
@@ -2281,12 +2273,116 @@ export function createLivingWorkflowFx(
   }));
   let trailWriteCursor = 0;
 
-  // 워크플로우 변화 감지 캐시 (완료 플래시 & 자동 전령 펄스)
+  // 워크플로우 변화 감지 캐시 (완료 플래시 & 자동 전령 펄스, 스냅샷 불변 시 0-GC 단축)
   const prevActorSig = new Map<string, string>();
   const prevCompletedByVillage = new Map<string, number>();
   const villageFlashTimer = new Map<string, number>();
+  const activeActorIdScratch = new Set<string>();
+  const activeVillageIdScratch = new Set<string>();
+  let lastVillagesRef: readonly WorldVillageSpec[] | null = null;
+  let lastActorsRef: readonly WorldActorSpec[] | null = null;
+  const cachedVillageActorKey: string[] = [];
+  const cachedVillageProgress01: number[] = [];
+  const cachedVillageReviewAlert: boolean[] = [];
+  let cachedSkyRingsVillagesRef: readonly WorldVillageSpec[] | null = null;
   let autoPulseTimer = 1.6;
   let initializedSnapshot = false;
+
+  // 공유/캠페인 아크 정적 베지에 세그먼트 사전 계산 버퍼 (프레임당 1,100+ 베지에/쿼터니언/행렬 재계산 및 중복 업로드 제거)
+  const sharedSegPx = new Float32Array(MAX_SHARED_ARC_INSTANCES);
+  const sharedSegPy = new Float32Array(MAX_SHARED_ARC_INSTANCES);
+  const sharedSegPz = new Float32Array(MAX_SHARED_ARC_INSTANCES);
+  const sharedSegQx = new Float32Array(MAX_SHARED_ARC_INSTANCES);
+  const sharedSegQy = new Float32Array(MAX_SHARED_ARC_INSTANCES);
+  const sharedSegQz = new Float32Array(MAX_SHARED_ARC_INSTANCES);
+  const sharedSegQw = new Float32Array(MAX_SHARED_ARC_INSTANCES);
+  const sharedSegLen = new Float32Array(MAX_SHARED_ARC_INSTANCES);
+  const sharedSegUMid = new Float32Array(MAX_SHARED_ARC_INSTANCES);
+  const sharedSegArcSin = new Float32Array(MAX_SHARED_ARC_INSTANCES);
+  const sharedSegEndFade = new Float32Array(MAX_SHARED_ARC_INSTANCES);
+  const sharedSegArcIdx = new Uint16Array(MAX_SHARED_ARC_INSTANCES);
+  let sharedSegBakedCount = 0;
+  let sharedArcMatricesDirty = true;
+  let lastSharedDayWidthBoost = -1;
+  let lastSharedFadeIn = -1;
+  let lastSharedReducedMotion = false;
+
+  const campSegPx = new Float32Array(MAX_CAMPAIGN_ARC_INSTANCES);
+  const campSegPy = new Float32Array(MAX_CAMPAIGN_ARC_INSTANCES);
+  const campSegPz = new Float32Array(MAX_CAMPAIGN_ARC_INSTANCES);
+  const campSegQx = new Float32Array(MAX_CAMPAIGN_ARC_INSTANCES);
+  const campSegQy = new Float32Array(MAX_CAMPAIGN_ARC_INSTANCES);
+  const campSegQz = new Float32Array(MAX_CAMPAIGN_ARC_INSTANCES);
+  const campSegQw = new Float32Array(MAX_CAMPAIGN_ARC_INSTANCES);
+  const campSegLen = new Float32Array(MAX_CAMPAIGN_ARC_INSTANCES);
+  const campSegUMid = new Float32Array(MAX_CAMPAIGN_ARC_INSTANCES);
+  const campSegArcSin = new Float32Array(MAX_CAMPAIGN_ARC_INSTANCES);
+  const campSegEndFade = new Float32Array(MAX_CAMPAIGN_ARC_INSTANCES);
+  const campSegArcIdx = new Uint16Array(MAX_CAMPAIGN_ARC_INSTANCES);
+  let campSegBakedCount = 0;
+  let campArcMatricesDirty = true;
+  let lastCampWidthFactor = -1;
+  let lastCampFadeIn = -1;
+  let lastCampNightLow = false;
+  let lastCampReducedMotion = false;
+
+  // pushGroundAttentionFx 호이스팅 상태 (프레임당 0 클로저 할당)
+  let attnGroundHaloCount = 0;
+  let attnFireflyCount = 0;
+  let attnElapsed = 0;
+  let attnNightFactor = 0;
+  let attnFlightAltitude = 0;
+  let attnFirefliesPerSpot = FIREFLIES_PER_VILLAGE;
+  let attnHasCamPos = false;
+  let attnCamX = 0;
+  let attnCamZ = 0;
+
+  function pushGroundAttentionFx(ax: number, az: number, phaseSeed: number, scaleMul: number): void {
+    if (attnGroundHaloCount >= MAX_PILLARS) return;
+    if (attnHasCamPos) {
+      const dx = ax - attnCamX;
+      const dz = az - attnCamZ;
+      const maxFxDist = attnFlightAltitude > 5.0 ? 96 : 120;
+      if (dx * dx + dz * dz > maxFxDist * maxFxDist) return;
+    }
+    const gy = getGroundHeight(ax, az);
+    const breath = 1.0 + Math.sin(attnElapsed * 2.1 + phaseSeed) * 0.055;
+    tmpPos.set(ax, gy + 0.08, az);
+    tmpQuat.identity();
+    tmpScale.set(breath * scaleMul, 1.0, breath * scaleMul);
+    tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+    lanternHaloInst.setMatrixAt(attnGroundHaloCount, tmpMat);
+
+    tmpPos.set(ax, gy + 0.05, az);
+    tmpScale.set(breath * scaleMul, 1.0, breath * scaleMul);
+    tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+    lanternMistInst.setMatrixAt(attnGroundHaloCount, tmpMat);
+    attnGroundHaloCount += 1;
+
+    for (let f = 0; f < attnFirefliesPerSpot && attnFireflyCount < MAX_ATTENTION_FIREFLIES; f += 1) {
+      const speed = 0.16 + (f % 3) * 0.042;
+      const life = ((attnElapsed * speed + f / attnFirefliesPerSpot + phaseSeed * 0.19) % 1 + 1) % 1;
+      const ang = phaseSeed * 1.7 + f * 2.39996 + attnElapsed * (0.28 + (f % 2) * 0.12);
+      const radius = (0.58 + (f % 4) * 0.28 + Math.sin(life * Math.PI * 2 + f) * 0.14) * scaleMul;
+      const fx = ax + Math.cos(ang) * radius;
+      const fz = az + Math.sin(ang) * radius;
+      const fy = gy + 0.28 + life * 2.85 + Math.sin(attnElapsed * 1.9 + f * 1.3) * 0.10;
+      const twinkle = 0.70 + 0.30 * Math.sin(attnElapsed * 3.8 + f * 2.1 + phaseSeed);
+      const env = Math.sin(life * Math.PI);
+      const fScale = Math.max(0.008, env * twinkle * (0.78 + attnNightFactor * 0.28));
+
+      tmpPos.set(fx, fy, fz);
+      tmpQuat.identity();
+      tmpScale.setScalar(fScale);
+      tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+      attentionFireflyInst.setMatrixAt(attnFireflyCount, tmpMat);
+
+      tmpColor.setHex(f % 3 === 0 ? 0xf59e0b : f % 3 === 1 ? 0xfbbf24 : 0xfde68a);
+      tmpColor.multiplyScalar(0.86 + attnNightFactor * 0.12);
+      attentionFireflyInst.setColorAt(attnFireflyCount, tmpColor);
+      attnFireflyCount += 1;
+    }
+  }
 
   const tmpMat = new Matrix4();
   const tmpPos = new Vector3();
@@ -2700,6 +2796,10 @@ export function createLivingWorkflowFx(
     }
     const wasEmpty = sharedArcSlotCount === 0;
     sharedArcSlotCount = writeArc;
+    sharedSegBakedCount = 0;
+    sharedArcMatricesDirty = true;
+    lastSharedDayWidthBoost = -1;
+    lastSharedFadeIn = -1;
     if (writeArc === 0) {
       sharedArcFadeAge = 0;
       sharedArcSegInst.count = 0;
@@ -2713,6 +2813,47 @@ export function createLivingWorkflowFx(
     }
     if (wasEmpty) {
       sharedArcFadeAge = 0;
+    }
+    for (let ai = 0; ai < writeArc; ai += 1) {
+      const arc = sharedArcSlots[ai]!;
+      for (let s = 0; s < SHARED_ARC_SEGMENTS && sharedSegBakedCount < MAX_SHARED_ARC_INSTANCES; s += 1) {
+        const u0 = s / SHARED_ARC_SEGMENTS;
+        const u1 = (s + 1) / SHARED_ARC_SEGMENTS;
+        const inv0 = 1 - u0;
+        const inv1 = 1 - u1;
+        tmpPrev.set(
+          inv0 * inv0 * arc.sx + 2 * inv0 * u0 * arc.cx + u0 * u0 * arc.tx,
+          inv0 * inv0 * arc.sy + 2 * inv0 * u0 * arc.cy + u0 * u0 * arc.ty,
+          inv0 * inv0 * arc.sz + 2 * inv0 * u0 * arc.cz + u0 * u0 * arc.tz,
+        );
+        tmpNext.set(
+          inv1 * inv1 * arc.sx + 2 * inv1 * u1 * arc.cx + u1 * u1 * arc.tx,
+          inv1 * inv1 * arc.sy + 2 * inv1 * u1 * arc.cy + u1 * u1 * arc.ty,
+          inv1 * inv1 * arc.sz + 2 * inv1 * u1 * arc.cz + u1 * u1 * arc.tz,
+        );
+        tmpDir.subVectors(tmpNext, tmpPrev);
+        const segLen = tmpDir.length();
+        if (segLen < 1e-4) continue;
+        tmpDir.multiplyScalar(1 / segLen);
+        tmpPos.addVectors(tmpPrev, tmpNext).multiplyScalar(0.5);
+        tmpQuat.setFromUnitVectors(tmpUp, tmpDir);
+        const uMid = (u0 + u1) * 0.5;
+        const arcSin = Math.sin(uMid * Math.PI);
+        const idx = sharedSegBakedCount;
+        sharedSegPx[idx] = tmpPos.x;
+        sharedSegPy[idx] = tmpPos.y;
+        sharedSegPz[idx] = tmpPos.z;
+        sharedSegQx[idx] = tmpQuat.x;
+        sharedSegQy[idx] = tmpQuat.y;
+        sharedSegQz[idx] = tmpQuat.z;
+        sharedSegQw[idx] = tmpQuat.w;
+        sharedSegLen[idx] = segLen;
+        sharedSegUMid[idx] = uMid;
+        sharedSegArcSin[idx] = arcSin;
+        sharedSegEndFade[idx] = Math.pow(Math.max(0, arcSin), 0.78);
+        sharedSegArcIdx[idx] = ai;
+        sharedSegBakedCount += 1;
+      }
     }
 
     let writeNode = 0;
@@ -2762,6 +2903,10 @@ export function createLivingWorkflowFx(
 
     const wasEmpty = campaignArcSlotCount === 0;
     campaignArcSlotCount = writeArc;
+    campSegBakedCount = 0;
+    campArcMatricesDirty = true;
+    lastCampWidthFactor = -1;
+    lastCampFadeIn = -1;
     if (writeArc === 0) {
       campaignArcFadeAge = 0;
       campaignArcSegInst.count = 0;
@@ -2775,6 +2920,47 @@ export function createLivingWorkflowFx(
     }
     if (wasEmpty) {
       campaignArcFadeAge = 0;
+    }
+    for (let ai = 0; ai < writeArc; ai += 1) {
+      const arc = campaignArcSlots[ai]!;
+      for (let s = 0; s < CAMPAIGN_ARC_SEGMENTS && campSegBakedCount < MAX_CAMPAIGN_ARC_INSTANCES; s += 1) {
+        const u0 = s / CAMPAIGN_ARC_SEGMENTS;
+        const u1 = (s + 1) / CAMPAIGN_ARC_SEGMENTS;
+        const inv0 = 1 - u0;
+        const inv1 = 1 - u1;
+        tmpPrev.set(
+          inv0 * inv0 * arc.sx + 2 * inv0 * u0 * arc.cx + u0 * u0 * arc.tx,
+          inv0 * inv0 * arc.sy + 2 * inv0 * u0 * arc.cy + u0 * u0 * arc.ty,
+          inv0 * inv0 * arc.sz + 2 * inv0 * u0 * arc.cz + u0 * u0 * arc.tz,
+        );
+        tmpNext.set(
+          inv1 * inv1 * arc.sx + 2 * inv1 * u1 * arc.cx + u1 * u1 * arc.tx,
+          inv1 * inv1 * arc.sy + 2 * inv1 * u1 * arc.cy + u1 * u1 * arc.ty,
+          inv1 * inv1 * arc.sz + 2 * inv1 * u1 * arc.cz + u1 * u1 * arc.tz,
+        );
+        tmpDir.subVectors(tmpNext, tmpPrev);
+        const segLen = tmpDir.length();
+        if (segLen < 1e-4) continue;
+        tmpDir.multiplyScalar(1 / segLen);
+        tmpPos.addVectors(tmpPrev, tmpNext).multiplyScalar(0.5);
+        tmpQuat.setFromUnitVectors(tmpUp, tmpDir);
+        const uMid = (u0 + u1) * 0.5;
+        const arcSin = Math.sin(uMid * Math.PI);
+        const idx = campSegBakedCount;
+        campSegPx[idx] = tmpPos.x;
+        campSegPy[idx] = tmpPos.y;
+        campSegPz[idx] = tmpPos.z;
+        campSegQx[idx] = tmpQuat.x;
+        campSegQy[idx] = tmpQuat.y;
+        campSegQz[idx] = tmpQuat.z;
+        campSegQw[idx] = tmpQuat.w;
+        campSegLen[idx] = segLen;
+        campSegUMid[idx] = uMid;
+        campSegArcSin[idx] = arcSin;
+        campSegEndFade[idx] = Math.pow(Math.max(0, arcSin), 0.88);
+        campSegArcIdx[idx] = ai;
+        campSegBakedCount += 1;
+      }
     }
 
     let writeNode = 0;
@@ -2909,58 +3095,63 @@ export function createLivingWorkflowFx(
     aerialBeaconMat.uniforms["uAltitudeFade"]!.value = aerialFade;
     archSegMat.uniforms["uNight"]!.value = nightFactor;
 
-    let groundHaloCount = 0;
-    let fireflyCount = 0;
+    attnGroundHaloCount = 0;
+    attnFireflyCount = 0;
+    attnElapsed = elapsed;
+    attnNightFactor = nightFactor;
+    attnFlightAltitude = flightAltitude;
+    attnFirefliesPerSpot = currentGraphicsQuality === "eco" ? 6 : FIREFLIES_PER_VILLAGE;
+    if (context?.cameraPos) {
+      attnHasCamPos = true;
+      attnCamX = context.cameraPos.x;
+      attnCamZ = context.cameraPos.z;
+    } else {
+      attnHasCamPos = false;
+    }
     let aerialCount = 0;
-    const firefliesPerSpot = currentGraphicsQuality === "eco" ? 6 : FIREFLIES_PER_VILLAGE;
     coveredCommodores.clear();
 
-    const pushGroundAttentionFx = (ax: number, az: number, phaseSeed: number, scaleMul: number) => {
-      if (groundHaloCount >= MAX_PILLARS) return;
-      if (context?.cameraPos) {
-        const dx = ax - context.cameraPos.x;
-        const dz = az - context.cameraPos.z;
-        const maxFxDist = flightAltitude > 5.0 ? 96 : 120;
-        if (dx * dx + dz * dz > maxFxDist * maxFxDist) return;
+    const villagesChanged = villages !== lastVillagesRef;
+    const actorsChanged = actors !== lastActorsRef;
+    if (villagesChanged || actorsChanged) {
+      cachedVillageActorKey.length = villages.length;
+      cachedVillageProgress01.length = villages.length;
+      cachedVillageReviewAlert.length = villages.length;
+      for (let vi = 0; vi < villages.length; vi += 1) {
+        const v = villages[vi]!;
+        cachedVillageActorKey[vi] = `commodore:${v.commodoreId}`;
+        const totalObj = v.activeObjectiveCount + v.completedObjectiveCount;
+        let missionDone = 0;
+        let missionTotal = 0;
+        let hasReviewAlert = v.needsAttention || v.openAsksCount > 0;
+        for (let ai = 0; ai < actors.length; ai += 1) {
+          const a = actors[ai]!;
+          if (a.commodoreId !== v.commodoreId) continue;
+          if (!hasReviewAlert && a.needsAttention) hasReviewAlert = true;
+          if (a.missions && a.missions.length > 0) {
+            for (let mi = 0; mi < a.missions.length; mi += 1) {
+              missionTotal += 1;
+              if (a.missions[mi]!.done) missionDone += 1;
+            }
+          }
+        }
+        cachedVillageProgress01[vi] = missionTotal > 0
+          ? missionDone / missionTotal
+          : (totalObj > 0 ? v.completedObjectiveCount / totalObj : 1.0);
+        cachedVillageReviewAlert[vi] = hasReviewAlert;
       }
-      const gy = getGroundHeight(ax, az);
-      const breath = 1.0 + Math.sin(elapsed * 2.1 + phaseSeed) * 0.055;
-      tmpPos.set(ax, gy + 0.08, az);
-      tmpQuat.identity();
-      tmpScale.set(breath * scaleMul, 1.0, breath * scaleMul);
-      tmpMat.compose(tmpPos, tmpQuat, tmpScale);
-      lanternHaloInst.setMatrixAt(groundHaloCount, tmpMat);
-
-      tmpPos.set(ax, gy + 0.05, az);
-      tmpScale.set(breath * scaleMul, 1.0, breath * scaleMul);
-      tmpMat.compose(tmpPos, tmpQuat, tmpScale);
-      lanternMistInst.setMatrixAt(groundHaloCount, tmpMat);
-      groundHaloCount += 1;
-
-      for (let f = 0; f < firefliesPerSpot && fireflyCount < MAX_ATTENTION_FIREFLIES; f += 1) {
-        const speed = 0.16 + (f % 3) * 0.042;
-        const life = ((elapsed * speed + f / firefliesPerSpot + phaseSeed * 0.19) % 1 + 1) % 1;
-        const ang = phaseSeed * 1.7 + f * 2.39996 + elapsed * (0.28 + (f % 2) * 0.12);
-        const radius = (0.58 + (f % 4) * 0.28 + Math.sin(life * Math.PI * 2 + f) * 0.14) * scaleMul;
-        const fx = ax + Math.cos(ang) * radius;
-        const fz = az + Math.sin(ang) * radius;
-        const fy = gy + 0.28 + life * 2.85 + Math.sin(elapsed * 1.9 + f * 1.3) * 0.10;
-        const twinkle = 0.70 + 0.30 * Math.sin(elapsed * 3.8 + f * 2.1 + phaseSeed);
-        const env = Math.sin(life * Math.PI);
-        const fScale = Math.max(0.008, env * twinkle * (0.78 + nightFactor * 0.28));
-
-        tmpPos.set(fx, fy, fz);
-        tmpQuat.identity();
-        tmpScale.setScalar(fScale);
-        tmpMat.compose(tmpPos, tmpQuat, tmpScale);
-        attentionFireflyInst.setMatrixAt(fireflyCount, tmpMat);
-
-        tmpColor.setHex(f % 3 === 0 ? 0xf59e0b : f % 3 === 1 ? 0xfbbf24 : 0xfde68a);
-        tmpColor.multiplyScalar(0.86 + nightFactor * 0.12);
-        attentionFireflyInst.setColorAt(fireflyCount, tmpColor);
-        fireflyCount += 1;
+      if (villagesChanged && prevCompletedByVillage.size > 0) {
+        activeVillageIdScratch.clear();
+        for (let vi = 0; vi < villages.length; vi += 1) {
+          activeVillageIdScratch.add(villages[vi]!.commodoreId);
+        }
+        for (const key of prevCompletedByVillage.keys()) {
+          if (!activeVillageIdScratch.has(key)) prevCompletedByVillage.delete(key);
+        }
       }
-    };
+      lastVillagesRef = villages;
+      lastActorsRef = actors;
+    }
 
     for (let i = 0; i < villages.length; i += 1) {
       const v = villages[i]!;
@@ -2980,7 +3171,7 @@ export function createLivingWorkflowFx(
       }
 
       // 지상 등불 후광·반딧불은 사령관이 마을 영역 안에 있을 때 실시간 위치에 표시하고, 자리를 비운 빈 땅에는 남기지 않음
-      const livePos = getActorPos?.(`commodore:${v.commodoreId}`) ?? null;
+      const livePos = getActorPos?.(cachedVillageActorKey[i]!) ?? null;
       if (livePos) {
         const villagePresenceRadius = v.radius + 0.5;
         const distFromCenter = Math.hypot(livePos.x - v.x, livePos.z - v.z);
@@ -2993,7 +3184,7 @@ export function createLivingWorkflowFx(
     }
 
     // 마을이 아직 없거나 비어 있는 긴급 사령관도 실시간 좌표 기준으로 커버
-    for (let i = 0; i < actors.length && groundHaloCount < MAX_PILLARS; i += 1) {
+    for (let i = 0; i < actors.length && attnGroundHaloCount < MAX_PILLARS; i += 1) {
       const a = actors[i]!;
       if (!a.needsAttention) continue;
       if (a.commodoreId && coveredCommodores.has(a.commodoreId)) continue;
@@ -3003,6 +3194,9 @@ export function createLivingWorkflowFx(
       const az = livePos ? livePos.z : a.homeZ;
       pushGroundAttentionFx(ax, az, i + 7.3, 0.88);
     }
+
+    const groundHaloCount = attnGroundHaloCount;
+    const fireflyCount = attnFireflyCount;
 
     lanternHaloInst.count = groundHaloCount;
     lanternHaloInst.visible = groundHaloCount > 0;
@@ -3026,19 +3220,28 @@ export function createLivingWorkflowFx(
       aerialBeaconInst.instanceMatrix.needsUpdate = true;
     }
 
-    // 2) 실시간 활동 변화 감지 → 자동 별빛 전령 구슬 발사 + 완료 플래시
-    for (let i = 0; i < actors.length; i += 1) {
-      const a = actors[i]!;
-      const sig = `${a.state}:${a.activity ?? ""}:${a.needsAttention ? "1" : "0"}`;
-      const prev = prevActorSig.get(a.id);
-      if (initializedSnapshot && prev !== undefined && prev !== sig && (a.state === "running" || a.needsAttention)) {
-        const peer = findPeerForCourier(a, actors, villages);
-        if (peer) {
-          const hex = a.needsAttention ? 0xfde047 : (a.role === "commodore" ? 0xfbbf24 : 0x38bdf8);
-          spawnCourier({ x: a.homeX, z: a.homeZ }, peer, hex);
+    // 2) 실시간 활동 변화 감지 → 자동 별빛 전령 구슬 발사 + 완료 플래시 (스냅샷 변경 시에만 갱신 및 이탈 액터 정리)
+    if (actorsChanged) {
+      activeActorIdScratch.clear();
+      for (let i = 0; i < actors.length; i += 1) {
+        const a = actors[i]!;
+        activeActorIdScratch.add(a.id);
+        const sig = `${a.state}:${a.activity ?? ""}:${a.needsAttention ? "1" : "0"}`;
+        const prev = prevActorSig.get(a.id);
+        if (initializedSnapshot && prev !== undefined && prev !== sig && (a.state === "running" || a.needsAttention)) {
+          const peer = findPeerForCourier(a, actors, villages);
+          if (peer) {
+            const hex = a.needsAttention ? 0xfde047 : (a.role === "commodore" ? 0xfbbf24 : 0x38bdf8);
+            spawnCourier({ x: a.homeX, z: a.homeZ }, peer, hex);
+          }
+        }
+        prevActorSig.set(a.id, sig);
+      }
+      if (prevActorSig.size > activeActorIdScratch.size) {
+        for (const key of prevActorSig.keys()) {
+          if (!activeActorIdScratch.has(key)) prevActorSig.delete(key);
         }
       }
-      prevActorSig.set(a.id, sig);
     }
 
     // 작업 중인 팀이 살아 움직이도록 주기적 전령 펄스 (0-GC 카운팅 선택)
@@ -3173,20 +3376,7 @@ export function createLivingWorkflowFx(
       const totalObj = v.activeObjectiveCount + v.completedObjectiveCount;
       if (totalObj <= 0 && flash <= 0) continue;
 
-      // 소속 지휘관의 세부 미션 진행률이 있으면 가중 평균, 없으면 완료/전체 비율 사용
-      let missionDone = 0;
-      let missionTotal = 0;
-      for (let ai = 0; ai < actors.length; ai += 1) {
-        const a = actors[ai]!;
-        if (a.commodoreId !== v.commodoreId || !a.missions || a.missions.length === 0) continue;
-        for (let mi = 0; mi < a.missions.length; mi += 1) {
-          missionTotal += 1;
-          if (a.missions[mi]!.done) missionDone += 1;
-        }
-      }
-      const progress01 = missionTotal > 0
-        ? missionDone / missionTotal
-        : (totalObj > 0 ? v.completedObjectiveCount / totalObj : 1.0);
+      const progress01 = cachedVillageProgress01[i] ?? 1.0;
       const flashRatio = flash / 1.5;
 
       const gy = getGroundHeight(v.x, v.z);
@@ -3256,22 +3446,28 @@ export function createLivingWorkflowFx(
       skyRingOuterMat.uniforms["uNight"]!.value = nightFactor;
       skyRingCoreMat.uniforms["uTime"]!.value = elapsed;
       skyRingCoreMat.uniforms["uNight"]!.value = nightFactor;
+      const needRecomputeSkyRingY = villages !== cachedSkyRingsVillagesRef;
+      if (needRecomputeSkyRingY) {
+        cachedSkyRingsVillagesRef = villages;
+      }
       for (let i = 0; i < SKY_RING_COUNT; i += 1) {
         const ring = skyRings[i]!;
-        // 지형 고도 및 인근 마을(T5 성채 지붕 ~6.5m + 링 반경 2.78m) 위로 안전한 통과 고도 유지
-        const baseGy = getGroundHeight(ring.x, ring.z);
-        let minRoofClearY = baseGy + 17.5;
-        for (let vi = 0; vi < villages.length; vi += 1) {
-          const v = villages[vi]!;
-          const clearR = v.radius + 7.0;
-          const dx = ring.x - v.x;
-          const dz = ring.z - v.z;
-          if (dx * dx + dz * dz <= clearR * clearR) {
-            const vClearY = getGroundHeight(v.x, v.z) + 16.5;
-            if (vClearY > minRoofClearY) minRoofClearY = vClearY;
+        if (needRecomputeSkyRingY) {
+          // 지형 고도 및 인근 마을(T5 성채 지붕 ~6.5m + 링 반경 2.78m) 위로 안전한 통과 고도 유지
+          const baseGy = getGroundHeight(ring.x, ring.z);
+          let minRoofClearY = baseGy + 17.5;
+          for (let vi = 0; vi < villages.length; vi += 1) {
+            const v = villages[vi]!;
+            const clearR = v.radius + 7.0;
+            const dx = ring.x - v.x;
+            const dz = ring.z - v.z;
+            if (dx * dx + dz * dz <= clearR * clearR) {
+              const vClearY = getGroundHeight(v.x, v.z) + 16.5;
+              if (vClearY > minRoofClearY) minRoofClearY = vClearY;
+            }
           }
+          ring.y = Math.min(36.0, Math.max(22.0, minRoofClearY + Math.sin(i * 1.35) * 1.6));
         }
-        ring.y = Math.min(36.0, Math.max(22.0, minRoofClearY + Math.sin(i * 1.35) * 1.6));
 
         const bobY = ring.y + Math.sin(elapsed * 1.5 + i * 0.85) * 0.28;
         const flash01 = ring.flashTimer / 0.9;
@@ -3434,56 +3630,55 @@ export function createLivingWorkflowFx(
       const fadeIn = sharedArcFadeAge;
       // 낮(블룸 OFF)에는 굵기를 부드럽게 보정해 하늘 위에서도 또렷이 읽히고, 밤(블룸 ON)에는 가늘고 은은하게 유지
       const dayWidthBoost = 1.0 + (1.0 - nightFactor) * 0.42;
-      let sharedSegCount = 0;
+      const sharedSegCount = sharedSegBakedCount;
+      const needSharedMatrices =
+        sharedArcMatricesDirty
+        || Math.abs(dayWidthBoost - lastSharedDayWidthBoost) > 1e-4
+        || Math.abs(fadeIn - lastSharedFadeIn) > 1e-4;
+      const needSharedColorFade =
+        !reducedMotion || needSharedMatrices || !lastSharedReducedMotion;
+
+      if (needSharedMatrices || needSharedColorFade) {
+        const widthFadeMul = dayWidthBoost * (0.9 + fadeIn * 0.1);
+        tmpColorB.setHex(0xe0f2fe);
+        for (let si = 0; si < sharedSegCount; si += 1) {
+          const ai = sharedSegArcIdx[si]!;
+          if (needSharedMatrices) {
+            const radScale = (0.46 + sharedSegArcSin[si]! * 0.64) * widthFadeMul;
+            tmpPos.set(sharedSegPx[si]!, sharedSegPy[si]!, sharedSegPz[si]!);
+            tmpQuat.set(sharedSegQx[si]!, sharedSegQy[si]!, sharedSegQz[si]!, sharedSegQw[si]!);
+            tmpScale.set(radScale, sharedSegLen[si]! * 1.03, radScale);
+            tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+            sharedArcSegInst.setMatrixAt(si, tmpMat);
+          }
+          if (needSharedColorFade) {
+            const arc = sharedArcSlots[ai]!;
+            const uMid = sharedSegUMid[si]!;
+            const shimmer = reducedMotion
+              ? 0.94
+              : 0.82 + 0.18 * Math.sin(uMid * 9.0 - elapsed * 1.9 + ai * 1.4);
+            tmpColor.setHex(arc.colorHex);
+            const waveTint = reducedMotion
+              ? 0.24
+              : 0.18 + Math.max(0, Math.sin(uMid * 8.0 - elapsed * 1.8 + ai)) * 0.28;
+            tmpColor.lerp(tmpColorB, waveTint);
+            sharedArcSegInst.setColorAt(si, tmpColor);
+            sharedArcFadeArray[si] = sharedSegEndFade[si]! * shimmer * fadeIn;
+          }
+        }
+        if (needSharedMatrices) {
+          sharedArcMatricesDirty = false;
+          lastSharedDayWidthBoost = dayWidthBoost;
+          lastSharedFadeIn = fadeIn;
+        }
+        lastSharedReducedMotion = reducedMotion;
+      }
+
       let sharedPearlCount = 0;
+      tmpQuat.identity();
       for (let ai = 0; ai < sharedArcSlotCount; ai += 1) {
         const arc = sharedArcSlots[ai]!;
-        for (let s = 0; s < SHARED_ARC_SEGMENTS && sharedSegCount < MAX_SHARED_ARC_INSTANCES; s += 1) {
-          const u0 = s / SHARED_ARC_SEGMENTS;
-          const u1 = (s + 1) / SHARED_ARC_SEGMENTS;
-          const inv0 = 1 - u0;
-          const inv1 = 1 - u1;
-          tmpPrev.set(
-            inv0 * inv0 * arc.sx + 2 * inv0 * u0 * arc.cx + u0 * u0 * arc.tx,
-            inv0 * inv0 * arc.sy + 2 * inv0 * u0 * arc.cy + u0 * u0 * arc.ty,
-            inv0 * inv0 * arc.sz + 2 * inv0 * u0 * arc.cz + u0 * u0 * arc.tz,
-          );
-          tmpNext.set(
-            inv1 * inv1 * arc.sx + 2 * inv1 * u1 * arc.cx + u1 * u1 * arc.tx,
-            inv1 * inv1 * arc.sy + 2 * inv1 * u1 * arc.cy + u1 * u1 * arc.ty,
-            inv1 * inv1 * arc.sz + 2 * inv1 * u1 * arc.cz + u1 * u1 * arc.tz,
-          );
-          tmpDir.subVectors(tmpNext, tmpPrev);
-          const segLen = tmpDir.length();
-          if (segLen < 1e-4) continue;
-          tmpDir.multiplyScalar(1 / segLen);
-          tmpPos.addVectors(tmpPrev, tmpNext).multiplyScalar(0.5);
-          tmpQuat.setFromUnitVectors(tmpUp, tmpDir);
-
-          const uMid = (u0 + u1) * 0.5;
-          const arcSin = Math.sin(uMid * Math.PI);
-          const endFade = Math.pow(Math.max(0, arcSin), 0.78);
-          const shimmer = reducedMotion
-            ? 0.94
-            : 0.82 + 0.18 * Math.sin(uMid * 9.0 - elapsed * 1.9 + ai * 1.4);
-          const radScale = (0.46 + arcSin * 0.64) * dayWidthBoost * (0.9 + fadeIn * 0.1);
-          tmpScale.set(radScale, segLen * 1.03, radScale);
-          tmpMat.compose(tmpPos, tmpQuat, tmpScale);
-          sharedArcSegInst.setMatrixAt(sharedSegCount, tmpMat);
-
-          tmpColor.setHex(arc.colorHex);
-          tmpColorB.setHex(0xe0f2fe);
-          const waveTint = reducedMotion
-            ? 0.24
-            : 0.18 + Math.max(0, Math.sin(uMid * 8.0 - elapsed * 1.8 + ai)) * 0.28;
-          tmpColor.lerp(tmpColorB, waveTint);
-          sharedArcSegInst.setColorAt(sharedSegCount, tmpColor);
-          sharedArcFadeArray[sharedSegCount] = endFade * shimmer * fadeIn;
-          sharedSegCount += 1;
-        }
-
         // 곡선을 따라 잔잔히 흐르는 은은한 빛 구슬 (낮·밤 연결 방향성 강조, reducedMotion 시 정지)
-        tmpQuat.identity();
         for (let pi = 0; pi < SHARED_ARC_PEARLS_PER_ARC && sharedPearlCount < MAX_SHARED_ARC_PEARLS; pi += 1) {
           const baseU = (pi + 0.5) / SHARED_ARC_PEARLS_PER_ARC;
           const u = reducedMotion ? baseU : ((baseU + elapsed * 0.11 + ai * 0.23) % 1 + 1) % 1;
@@ -3510,9 +3705,11 @@ export function createLivingWorkflowFx(
       sharedArcSegInst.count = sharedSegCount;
       sharedArcSegInst.visible = sharedSegCount > 0;
       if (sharedSegCount > 0) {
-        sharedArcSegInst.instanceMatrix.needsUpdate = true;
-        if (sharedArcSegInst.instanceColor) sharedArcSegInst.instanceColor.needsUpdate = true;
-        sharedArcFadeAttr.needsUpdate = true;
+        if (needSharedMatrices) sharedArcSegInst.instanceMatrix.needsUpdate = true;
+        if (needSharedColorFade) {
+          if (sharedArcSegInst.instanceColor) sharedArcSegInst.instanceColor.needsUpdate = true;
+          sharedArcFadeAttr.needsUpdate = true;
+        }
       }
 
       sharedArcPearlMat.opacity = (0.84 - nightFactor * 0.08) * fadeIn;
@@ -3566,58 +3763,58 @@ export function createLivingWorkflowFx(
       const fadeIn = campaignArcFadeAge;
       const dayWidthFactor = 1.0 + (1.0 - nightFactor) * 0.18 + snowFactor * (1.0 - nightFactor) * 0.12;
       const pearlsPerArc = currentGraphicsQuality === "eco" ? 1 : CAMPAIGN_ARC_PEARLS_PER_ARC;
-      let campSegCount = 0;
-      let campPearlCount = 0;
+      const campSegCount = campSegBakedCount;
+      const campNightLow = nightFactor < 0.35;
+      const needCampMatrices =
+        campArcMatricesDirty
+        || Math.abs(dayWidthFactor - lastCampWidthFactor) > 1e-4
+        || Math.abs(fadeIn - lastCampFadeIn) > 1e-4;
+      const needCampColorFade =
+        !reducedMotion || needCampMatrices || !lastCampReducedMotion || campNightLow !== lastCampNightLow;
 
+      if (needCampMatrices || needCampColorFade) {
+        const widthFadeMul = dayWidthFactor * (0.9 + fadeIn * 0.1);
+        tmpColorB.setHex(campNightLow ? 0xd97706 : 0xfef3c7);
+        for (let si = 0; si < campSegCount; si += 1) {
+          const ai = campSegArcIdx[si]!;
+          if (needCampMatrices) {
+            const radScale = (0.42 + campSegArcSin[si]! * 0.58) * widthFadeMul;
+            tmpPos.set(campSegPx[si]!, campSegPy[si]!, campSegPz[si]!);
+            tmpQuat.set(campSegQx[si]!, campSegQy[si]!, campSegQz[si]!, campSegQw[si]!);
+            tmpScale.set(radScale, campSegLen[si]! * 1.03, radScale);
+            tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+            campaignArcSegInst.setMatrixAt(si, tmpMat);
+          }
+          if (needCampColorFade) {
+            const arc = campaignArcSlots[ai]!;
+            const seqLift = arc.sequential ? 1.08 : 0.94;
+            const uMid = campSegUMid[si]!;
+            const shimmer = reducedMotion
+              ? 0.90
+              : 0.84 + 0.14 * Math.sin(uMid * 7.0 - elapsed * (arc.sequential ? 1.25 : 0.85) + arc.phaseOffset * 6.28318);
+            tmpColor.setHex(arc.colorHex);
+            const waveTint = reducedMotion
+              ? 0.24
+              : 0.20 + Math.max(0, Math.sin(uMid * 6.0 - elapsed * 0.95 + arc.phaseOffset * 6.28318)) * 0.22;
+            tmpColor.lerp(tmpColorB, waveTint);
+            campaignArcSegInst.setColorAt(si, tmpColor);
+            campaignArcFadeArray[si] = Math.min(1.0, campSegEndFade[si]! * shimmer * fadeIn * seqLift);
+          }
+        }
+        if (needCampMatrices) {
+          campArcMatricesDirty = false;
+          lastCampWidthFactor = dayWidthFactor;
+          lastCampFadeIn = fadeIn;
+        }
+        lastCampNightLow = campNightLow;
+        lastCampReducedMotion = reducedMotion;
+      }
+
+      let campPearlCount = 0;
+      tmpQuat.identity();
       for (let ai = 0; ai < campaignArcSlotCount; ai += 1) {
         const arc = campaignArcSlots[ai]!;
-        const seqLift = arc.sequential ? 1.08 : 0.94;
-        for (let s = 0; s < CAMPAIGN_ARC_SEGMENTS && campSegCount < MAX_CAMPAIGN_ARC_INSTANCES; s += 1) {
-          const u0 = s / CAMPAIGN_ARC_SEGMENTS;
-          const u1 = (s + 1) / CAMPAIGN_ARC_SEGMENTS;
-          const inv0 = 1 - u0;
-          const inv1 = 1 - u1;
-          tmpPrev.set(
-            inv0 * inv0 * arc.sx + 2 * inv0 * u0 * arc.cx + u0 * u0 * arc.tx,
-            inv0 * inv0 * arc.sy + 2 * inv0 * u0 * arc.cy + u0 * u0 * arc.ty,
-            inv0 * inv0 * arc.sz + 2 * inv0 * u0 * arc.cz + u0 * u0 * arc.tz,
-          );
-          tmpNext.set(
-            inv1 * inv1 * arc.sx + 2 * inv1 * u1 * arc.cx + u1 * u1 * arc.tx,
-            inv1 * inv1 * arc.sy + 2 * inv1 * u1 * arc.cy + u1 * u1 * arc.ty,
-            inv1 * inv1 * arc.sz + 2 * inv1 * u1 * arc.cz + u1 * u1 * arc.tz,
-          );
-          tmpDir.subVectors(tmpNext, tmpPrev);
-          const segLen = tmpDir.length();
-          if (segLen < 1e-4) continue;
-          tmpDir.multiplyScalar(1 / segLen);
-          tmpPos.addVectors(tmpPrev, tmpNext).multiplyScalar(0.5);
-          tmpQuat.setFromUnitVectors(tmpUp, tmpDir);
-
-          const uMid = (u0 + u1) * 0.5;
-          const arcSin = Math.sin(uMid * Math.PI);
-          const endFade = Math.pow(Math.max(0, arcSin), 0.88);
-          const shimmer = reducedMotion
-            ? 0.90
-            : 0.84 + 0.14 * Math.sin(uMid * 7.0 - elapsed * (arc.sequential ? 1.25 : 0.85) + arc.phaseOffset * 6.28318);
-          const radScale = (0.42 + arcSin * 0.58) * dayWidthFactor * (0.9 + fadeIn * 0.1);
-          tmpScale.set(radScale, segLen * 1.03, radScale);
-          tmpMat.compose(tmpPos, tmpQuat, tmpScale);
-          campaignArcSegInst.setMatrixAt(campSegCount, tmpMat);
-
-          tmpColor.setHex(arc.colorHex);
-          tmpColorB.setHex(nightFactor < 0.35 ? 0xd97706 : 0xfef3c7);
-          const waveTint = reducedMotion
-            ? 0.24
-            : 0.20 + Math.max(0, Math.sin(uMid * 6.0 - elapsed * 0.95 + arc.phaseOffset * 6.28318)) * 0.22;
-          tmpColor.lerp(tmpColorB, waveTint);
-          campaignArcSegInst.setColorAt(campSegCount, tmpColor);
-          campaignArcFadeArray[campSegCount] = Math.min(1.0, endFade * shimmer * fadeIn * seqLift);
-          campSegCount += 1;
-        }
-
         // 호선 위를 아주 느리고 우아하게 흐르는 작은 별가루(stardust pearl)
-        tmpQuat.identity();
         const driftSpeed = arc.sequential ? 0.056 : 0.042;
         for (let pi = 0; pi < pearlsPerArc && campPearlCount < MAX_CAMPAIGN_ARC_PEARLS; pi += 1) {
           const baseU = (pi + 0.5) / pearlsPerArc;
@@ -3635,7 +3832,7 @@ export function createLivingWorkflowFx(
           tmpScale.setScalar(pearlScale);
           tmpMat.compose(tmpPos, tmpQuat, tmpScale);
           campaignArcPearlInst.setMatrixAt(campPearlCount, tmpMat);
-          if (nightFactor < 0.35) {
+          if (campNightLow) {
             tmpColor.setHex(0xb45309).lerp(tmpColorB.setHex(arc.colorHex), 0.38);
           } else {
             tmpColor.setHex(pi % 2 === 0 ? 0xf3e8c8 : 0xdbeafe);
@@ -3650,9 +3847,11 @@ export function createLivingWorkflowFx(
       campaignArcSegInst.count = campSegCount;
       campaignArcSegInst.visible = campSegCount > 0;
       if (campSegCount > 0) {
-        campaignArcSegInst.instanceMatrix.needsUpdate = true;
-        if (campaignArcSegInst.instanceColor) campaignArcSegInst.instanceColor.needsUpdate = true;
-        campaignArcFadeAttr.needsUpdate = true;
+        if (needCampMatrices) campaignArcSegInst.instanceMatrix.needsUpdate = true;
+        if (needCampColorFade) {
+          if (campaignArcSegInst.instanceColor) campaignArcSegInst.instanceColor.needsUpdate = true;
+          campaignArcFadeAttr.needsUpdate = true;
+        }
       }
 
       campaignArcPearlMat.opacity = (0.68 - nightFactor * 0.02) * fadeIn;
@@ -3718,17 +3917,7 @@ export function createLivingWorkflowFx(
     let mailboxCount = 0;
     for (let i = 0; i < villages.length && mailboxCount < MAX_MAILBOX_CRESTS; i += 1) {
       const v = villages[i]!;
-      let hasReviewAlert = v.needsAttention || v.openAsksCount > 0;
-      if (!hasReviewAlert) {
-        for (let ai = 0; ai < actors.length; ai += 1) {
-          const a = actors[ai]!;
-          if (a.commodoreId === v.commodoreId && a.needsAttention) {
-            hasReviewAlert = true;
-            break;
-          }
-        }
-      }
-      if (!hasReviewAlert) continue;
+      if (!cachedVillageReviewAlert[i]) continue;
 
       const gateCos = Math.cos(v.gateAngle);
       const gateSin = Math.sin(v.gateAngle);
@@ -4298,6 +4487,14 @@ export function createLivingWorkflowFx(
     prevCompletedByVillage.clear();
     villageFlashTimer.clear();
     coveredCommodores.clear();
+    activeActorIdScratch.clear();
+    activeVillageIdScratch.clear();
+    lastVillagesRef = null;
+    lastActorsRef = null;
+    cachedSkyRingsVillagesRef = null;
+    cachedVillageActorKey.length = 0;
+    cachedVillageProgress01.length = 0;
+    cachedVillageReviewAlert.length = 0;
     lanternHaloInst.dispose();
     lanternMistInst.dispose();
     attentionFireflyInst.dispose();
@@ -4348,7 +4545,7 @@ export function createLivingWorkflowFx(
     skyRingOuterMat.dispose();
     skyRingCoreGeo.dispose();
     skyRingCoreMat.dispose();
-    skyRingRuneGeo.dispose();
+    smallOctaGeo.dispose();
     skyRingRuneMat.dispose();
     archSegGeo.dispose();
     archSegMat.dispose();
@@ -4373,12 +4570,10 @@ export function createLivingWorkflowFx(
     mailboxHaloMat.dispose();
     workHoloRingGeo.dispose();
     workHoloRingMat.dispose();
-    workSparkGeo.dispose();
     workSparkMat.dispose();
     fwRocketGeo.dispose();
-    fwRocketMat.dispose();
     fwSparkGeo.dispose();
-    fwSparkMat.dispose();
+    fwParticleMat.dispose();
     opPoleGeo.dispose();
     opPoleMat.dispose();
     opFinialGeo.dispose();

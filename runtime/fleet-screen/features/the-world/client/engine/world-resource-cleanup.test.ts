@@ -9,6 +9,7 @@ import {
 } from "./actor-presentation-policy.js";
 import { brookProfile, brookProfileInto } from "./brook-geometry.js";
 import { createChoreographyDirector } from "./choreography-director.js";
+import { createFishingController } from "./fishing-controller.js";
 import { createProceduralLanternArch } from "./lantern-arch-prop.js";
 import { createLivingWorkflowFx } from "./living-workflow-fx.js";
 import { createPlayerAndCameraController } from "./player-controller.js";
@@ -626,5 +627,108 @@ describe("the-world engine resource cleanup", () => {
     const stats2 = aura.getPerfStats();
     expect(stats2).toBe(stats1);
     aura.dispose();
+  });
+
+  it("W11: living-workflow-fx caches sky-ring heights and static arc matrices, and shares duplicate FX/fishing resources", () => {
+    const scene = new Scene();
+    const groundHeightSpy = vi.fn(() => 0.5);
+    const fx = createLivingWorkflowFx(scene, groundHeightSpy);
+
+    const instanced: InstancedMesh[] = [];
+    scene.traverse((obj) => {
+      if (obj instanceof InstancedMesh) instanced.push(obj);
+    });
+
+    // 공유 smallOctaGeo(skyRingRuneInst + workSparkInst) 및 fwParticleMat(fwRocketInst + fwSparkInst) 확인
+    const geoCounts = new Map<unknown, number>();
+    const matCounts = new Map<unknown, number>();
+    for (const mesh of instanced) {
+      geoCounts.set(mesh.geometry, (geoCounts.get(mesh.geometry) ?? 0) + 1);
+      matCounts.set(mesh.material, (matCounts.get(mesh.material) ?? 0) + 1);
+    }
+    expect(Array.from(geoCounts.values()).some((c) => c >= 2)).toBe(true);
+    expect(Array.from(matCounts.values()).some((c) => c >= 2)).toBe(true);
+
+    // 1. skyRings 고도 캐시: 동일 villages 참조에서는 첫 프레임 이후 getGroundHeight 재호출 없음
+    const villages = [
+      {
+        id: "v1",
+        commodoreId: "c1",
+        label: "Village 1",
+        tone: "amber" as const,
+        biome: "meadow" as const,
+        x: 22,
+        z: 18,
+        radius: 8,
+        gateAngle: 0,
+        overallTier: 2 as const,
+        overallTierCode: "hamlet" as const,
+        maxDistrictTier: 2 as const,
+        totalFiles: 10,
+        totalDirs: 2,
+        totalEntries: 12,
+        activeObjectiveCount: 0,
+        completedObjectiveCount: 0,
+        openAsksCount: 0,
+        needsAttention: false,
+        hasError: false,
+        workStep: null,
+        routineCount: 0,
+        districts: [],
+      },
+    ];
+    fx.setSkyRingsVisible(true);
+    fx.update(0.016, 1.0, villages, []);
+    const callsAfterFirst = groundHeightSpy.mock.calls.length;
+    expect(callsAfterFirst).toBeGreaterThan(0);
+
+    fx.update(0.016, 1.016, villages, []);
+    expect(groundHeightSpy.mock.calls.length).toBe(callsAfterFirst);
+
+    // 새 villages 배열 전달 시 재계산
+    fx.update(0.016, 1.032, [...villages], []);
+    expect(groundHeightSpy.mock.calls.length).toBeGreaterThan(callsAfterFirst);
+    fx.setSkyRingsVisible(false);
+
+    // 2. 공유/캠페인 아크 정적 베지에 세그먼트 행렬 dirty-gating:
+    //    fade-in 완료 후 nightFactor/snowFactor가 같으면 instanceMatrix.version이 증가하지 않음
+    fx.setSharedTheaterArcs([{ fromX: -12, fromZ: -8, toX: 14, toZ: 10, colorHex: 0x60a5fa }]);
+    fx.setCampaignStarlightArcs([{ fromX: -10, fromZ: 12, toX: 16, toZ: -12, colorHex: 0xdbeafe }]);
+    fx.update(0.016, 2.0, villages, [], { nightFactor: 0.2, snowFactor: 0, flightAltitude: 0, reducedMotion: true });
+    const activeArcMeshes = instanced.filter((m) => Boolean(m.geometry.getAttribute("aSegFade")) && m.visible && m.count > 0);
+    expect(activeArcMeshes.length).toBe(2);
+    const [sharedArcMesh, campArcMesh] = activeArcMeshes;
+    const sharedVer1 = sharedArcMesh!.instanceMatrix.version;
+    const campVer1 = campArcMesh!.instanceMatrix.version;
+
+    // 다음 프레임(동일 nightFactor/snowFactor): 행렬 재업로드 없음
+    fx.update(0.016, 2.016, villages, [], { nightFactor: 0.2, snowFactor: 0, flightAltitude: 0, reducedMotion: true });
+    expect(sharedArcMesh!.instanceMatrix.version).toBe(sharedVer1);
+    expect(campArcMesh!.instanceMatrix.version).toBe(campVer1);
+
+    // nightFactor 변경 시 폭 보정에 따라 행렬 재업로드
+    fx.update(0.016, 2.032, villages, [], { nightFactor: 0.8, snowFactor: 0, flightAltitude: 0, reducedMotion: true });
+    expect(sharedArcMesh!.instanceMatrix.version).toBeGreaterThan(sharedVer1);
+    expect(campArcMesh!.instanceMatrix.version).toBeGreaterThan(campVer1);
+
+    fx.dispose();
+
+    // 3. fishing-controller: 낚싯대 끝고리 + 찌 핀이 단일 yellowAccentMat 공유 및 1회 dispose
+    const fishScene = new Scene();
+    const fishing = createFishingController(fishScene);
+    const yellowMats = new Set<MeshBasicMaterial>();
+    let yellowMeshCount = 0;
+    fishScene.traverse((obj) => {
+      if (obj instanceof Mesh && obj.material instanceof MeshBasicMaterial && obj.material.color.getHex() === 0xfde047) {
+        yellowMats.add(obj.material);
+        yellowMeshCount += 1;
+      }
+    });
+    expect(yellowMeshCount).toBe(8);
+    expect(yellowMats.size).toBe(1);
+    const [sharedYellowMat] = Array.from(yellowMats);
+    const yellowDisposeSpy = vi.spyOn(sharedYellowMat!, "dispose");
+    fishing.dispose();
+    expect(yellowDisposeSpy).toHaveBeenCalledTimes(1);
   });
 });
