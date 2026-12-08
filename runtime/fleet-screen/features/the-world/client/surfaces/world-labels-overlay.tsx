@@ -842,7 +842,7 @@ export const WorldLabelsOverlay = memo(
         cb = (el: HTMLDivElement | null) => {
           if (el) {
             if (actorAnchorRefs.current.get(actorId) !== el) {
-              el.style.visibility = "hidden";
+              el.style.display = "none";
               actorAnchorRefs.current.set(actorId, el);
               appliedPosCacheRef.current.delete(`actor:${actorId}`);
             }
@@ -863,7 +863,7 @@ export const WorldLabelsOverlay = memo(
         cb = (el: HTMLDivElement | null) => {
           if (el) {
             if (villageAnchorRefs.current.get(villageId) !== el) {
-              el.style.visibility = "hidden";
+              el.style.display = "none";
               villageAnchorRefs.current.set(villageId, el);
               appliedPosCacheRef.current.delete(`village:${villageId}`);
             }
@@ -881,7 +881,7 @@ export const WorldLabelsOverlay = memo(
     const setPlayerAnchorRef = useCallback((el: HTMLDivElement | null) => {
       if (el) {
         if (playerAnchorRef.current !== el) {
-          el.style.visibility = "hidden";
+          el.style.display = "none";
           playerAnchorRef.current = el;
           appliedPosCacheRef.current.delete("player");
         }
@@ -894,7 +894,7 @@ export const WorldLabelsOverlay = memo(
     const setDistrictTooltipRef = useCallback((el: HTMLDivElement | null) => {
       if (el) {
         if (districtTooltipRef.current !== el) {
-          el.style.visibility = "hidden";
+          el.style.display = "none";
           districtTooltipRef.current = el;
           appliedPosCacheRef.current.delete("district-tooltip");
         }
@@ -907,7 +907,7 @@ export const WorldLabelsOverlay = memo(
     const setTrophyPlaqueRef = useCallback((el: HTMLDivElement | null) => {
       if (el) {
         if (trophyPlaqueRef.current !== el) {
-          el.style.visibility = "hidden";
+          el.style.display = "none";
           trophyPlaqueRef.current = el;
           appliedPosCacheRef.current.delete("trophy-plaque");
         }
@@ -920,7 +920,7 @@ export const WorldLabelsOverlay = memo(
     const setNoticeBoardAnchorRef = useCallback((el: HTMLDivElement | null) => {
       if (el) {
         if (noticeBoardAnchorRef.current !== el) {
-          el.style.visibility = "hidden";
+          el.style.display = "none";
           noticeBoardAnchorRef.current = el;
           appliedPosCacheRef.current.delete("notice-board");
         }
@@ -933,7 +933,7 @@ export const WorldLabelsOverlay = memo(
     const setGuildHallAnchorRef = useCallback((el: HTMLDivElement | null) => {
       if (el) {
         if (guildHallAnchorRef.current !== el) {
-          el.style.visibility = "hidden";
+          el.style.display = "none";
           guildHallAnchorRef.current = el;
           appliedPosCacheRef.current.delete("guild-hall");
         }
@@ -946,7 +946,7 @@ export const WorldLabelsOverlay = memo(
     const setRoundtableAnchorRef = useCallback((el: HTMLDivElement | null) => {
       if (el) {
         if (roundtableAnchorRef.current !== el) {
-          el.style.visibility = "hidden";
+          el.style.display = "none";
           roundtableAnchorRef.current = el;
           appliedPosCacheRef.current.delete("roundtable");
         }
@@ -959,7 +959,7 @@ export const WorldLabelsOverlay = memo(
     const setCampfireBenchAnchorRef = useCallback((el: HTMLDivElement | null) => {
       if (el) {
         if (campfireBenchAnchorRef.current !== el) {
-          el.style.visibility = "hidden";
+          el.style.display = "none";
           campfireBenchAnchorRef.current = el;
           appliedPosCacheRef.current.delete("campfire-bench");
         }
@@ -988,7 +988,7 @@ export const WorldLabelsOverlay = memo(
       let prev = cache.get(key);
       if (!visible || opacity <= 0.03) {
         if (!prev) {
-          el.style.visibility = "hidden";
+          el.style.display = "none";
           cache.set(key, {
             x: Number.NaN,
             y: Number.NaN,
@@ -1002,7 +1002,7 @@ export const WorldLabelsOverlay = memo(
             focusTier: "none",
           });
         } else if (prev.visible) {
-          el.style.visibility = "hidden";
+          el.style.display = "none";
           prev.visible = false;
         }
         return;
@@ -1025,7 +1025,7 @@ export const WorldLabelsOverlay = memo(
       }
 
       if (!prev.visible) {
-        el.style.visibility = "visible";
+        el.style.display = "";
         prev.visible = true;
       }
 

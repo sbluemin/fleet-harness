@@ -14,7 +14,8 @@ import {
 } from "../client/world-store.js";
 import { WorldChatLog } from "../client/surfaces/world-chat-log.js";
 import { WorldFlightRingGuide } from "../client/surfaces/world-hud.js";
-import { WorldLabelsOverlay } from "../client/surfaces/world-labels-overlay.js";
+import { WorldLabelsOverlay, type WorldLabelsOverlayHandle } from "../client/surfaces/world-labels-overlay.js";
+import type { WorldActorLabelMeta, WorldFrameOverlayPositions } from "../client/engine/world-runtime.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -257,5 +258,106 @@ describe("World Glass & Surface performance contracts", () => {
     expect(rafCallbacks).toHaveLength(0);
     expect(rectSpy).toHaveBeenCalledTimes(0);
     void reactRoot;
+  });
+
+  it("G5: hides off-screen label anchors with display:none and restores display when visible", () => {
+    const { mountNode: host, root: reactRoot } = setupMount();
+    const overlayRef = createRef<WorldLabelsOverlayHandle>();
+    const meta: WorldActorLabelMeta = {
+      actorId: SAMPLE_ACTOR.id,
+      name: SAMPLE_ACTOR.name,
+      role: "commodore",
+      tone: "amber",
+      quaker: null,
+      speech: "",
+      state: "running",
+      isNearPlayer: false,
+      isSelected: false,
+      needsAttention: false,
+    };
+
+    act(() => {
+      reactRoot.render(
+        <WorldLabelsOverlay
+          ref={overlayRef}
+          lifecycle="open"
+          cameraMode="third"
+          interactionMode="closed"
+          anyModalOpen={false}
+          photoMode={false}
+          cinemaMode={false}
+          sittingAtCampfire={false}
+          playerLabelRevealed={false}
+          villages={[]}
+          labelMetas={[meta]}
+          hoveredDistrict={null}
+          selectedDistrictId={null}
+          dragTargetVillageId={null}
+          totalUrgentCount={0}
+          locale="en"
+          onOpenAdmiralCustomizer={vi.fn()}
+          onVillageSignPointerDown={vi.fn()}
+          onVillageSignClick={vi.fn()}
+          onOpenWarRoom={vi.fn()}
+          onSitAtCampfire={vi.fn()}
+          onOpenQuestBoard={vi.fn()}
+          onInteractActor={vi.fn()}
+        />,
+      );
+    });
+
+    const anchor = Array.from(host.querySelectorAll<HTMLDivElement>(".the-world-actor-anchor")).find(
+      (el) => el.textContent?.includes(SAMPLE_ACTOR.name),
+    )!;
+    expect(anchor).not.toBeUndefined();
+    // Newly mounted anchor starts hidden via display:none so off-screen labels hold no compositor layers.
+    expect(anchor.style.display).toBe("none");
+
+    const hiddenPoint = { x: 0, y: 0, visible: false };
+    const baseFrame: WorldFrameOverlayPositions = {
+      actors: [
+        {
+          actorId: SAMPLE_ACTOR.id,
+          x: 640,
+          y: 400,
+          hitX: 640,
+          hitY: 400,
+          hitRadius: 24,
+          distance: 5,
+          playerDist: 5,
+          visible: true,
+          isDistant: false,
+          opacity: 1,
+          scale: 1,
+        },
+      ],
+      actorCount: 1,
+      player: hiddenPoint,
+      playerWorldX: 0,
+      playerWorldZ: 0,
+      playerYaw: 0,
+      nearActorDist: 5,
+      brookEdgeDist: 50,
+      villages: [],
+      villageCount: 0,
+      hoveredDistrict: hiddenPoint,
+      hoveredTrophyStatue: hiddenPoint,
+      noticeBoard: hiddenPoint,
+      guildHall: hiddenPoint,
+      roundtable: hiddenPoint,
+      campfireBench: hiddenPoint,
+      ringGuide: { visible: false, xPx: 0, yPx: 0, angleRad: 0, distM: 0, deltaY: 0 },
+    };
+
+    act(() => { overlayRef.current?.applyFramePositions(baseFrame); });
+    expect(anchor.style.display).toBe("");
+
+    act(() => {
+      overlayRef.current?.applyFramePositions({
+        ...baseFrame,
+        actors: [{ ...baseFrame.actors[0]!, visible: false }],
+      });
+    });
+    expect(anchor.style.display).toBe("none");
   });
 });
