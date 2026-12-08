@@ -2841,4 +2841,101 @@ describe("desktop companion 3D actors", () => {
     expect(maxMovingSeen).toBeLessThanOrEqual(3);
     expect(movedActors.size).toBeGreaterThanOrEqual(16);
   });
+
+  it("prunes lastCommandReactionByCommodoreId on SSE remove and list refresh (M12)", async () => {
+    const encoder = new TextEncoder();
+    let pushSse: ((chunk: string) => void) | null = null;
+    const makeRow = (commodoreId: string): ConsoleCommodoreSummary => ({
+      commodoreId,
+      alias: commodoreId,
+      label: commodoreId,
+      theaters: [],
+      active: true,
+      run: { phase: "idle", totals: EMPTY_RUN_TOTALS },
+    });
+    let currentCommodores: ConsoleCommodoreSummary[] = [makeRow("cmd-a"), makeRow("cmd-b")];
+
+    const transport: CompanionHttpTransport = {
+      async request(_connId, contractPath) {
+        if (contractPath === COMMODORE_ROUTES.list) {
+          return new Response(JSON.stringify({ commodores: currentCommodores, order: currentCommodores.map((c) => c.commodoreId) }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (contractPath === AVATARS_API_PATH) {
+          return new Response(JSON.stringify({ avatars: {} }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (contractPath === `/api/v1/${APPROVAL_LIST_ROUTE}`) {
+          return new Response(JSON.stringify({ requests: [] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (contractPath === "/api/v1/commodore/state") {
+          return new Response(JSON.stringify({ asks: { open: 0 }, state: { alias: "", description: { text: "", rev: 0, updatedAt: 0 }, asks: [] } }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (contractPath === "/api/v1/objectives/state") {
+          return new Response(JSON.stringify({ objectives: [] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (contractPath === "/api/v1/objectives/events") {
+          const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+              pushSse = (chunk: string) => controller.enqueue(encoder.encode(chunk));
+            },
+          });
+          return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+        }
+        return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+      },
+    };
+
+    const source = createCompanionCommodoreSource({
+      homeConnectionId: "home-1",
+      connections: [{ id: "home-1", kind: "home", label: "Home" }],
+      transport,
+      locale: "ko",
+    });
+
+    await vi.waitFor(() => {
+      expect(source.getActors()).toHaveLength(2);
+      expect(pushSse).not.toBeNull();
+    });
+
+    // Trigger wave command reactions on both commodores.
+    pushSse!(`event: ${COMMODORE_CHANNEL}\ndata: ${JSON.stringify({ op: "run", commodoreId: "cmd-a", run: { phase: "turn", totals: EMPTY_RUN_TOTALS } })}\n\n`);
+    pushSse!(`event: ${COMMODORE_CHANNEL}\ndata: ${JSON.stringify({ op: "run", commodoreId: "cmd-b", run: { phase: "turn", totals: EMPTY_RUN_TOTALS } })}\n\n`);
+    await vi.waitFor(() => {
+      expect(source.getActors().find((a) => a.commodoreId === "cmd-a")?.lastCommandReaction?.kind).toBe("wave");
+      expect(source.getActors().find((a) => a.commodoreId === "cmd-b")?.lastCommandReaction?.kind).toBe("wave");
+    });
+
+    // Remove cmd-a via SSE removed event, and drop cmd-b via list refresh without SSE remove.
+    currentCommodores = [];
+    pushSse!(`event: ${COMMODORE_CHANNEL}\ndata: ${JSON.stringify({ op: "removed", commodoreId: "cmd-a", theaterIds: [] })}\n\n`);
+    await vi.waitFor(() => expect(source.getActors()).toHaveLength(1));
+    source.refreshNow();
+    await vi.waitFor(() => expect(source.getActors()).toHaveLength(0));
+
+    // Reintroduce both IDs — evicted reactions must not resurface.
+    currentCommodores = [makeRow("cmd-a"), makeRow("cmd-b")];
+    source.refreshNow();
+    await vi.waitFor(() => {
+      const actors = source.getActors();
+      expect(actors).toHaveLength(2);
+      expect(actors.find((a) => a.commodoreId === "cmd-a")?.lastCommandReaction).toBeUndefined();
+      expect(actors.find((a) => a.commodoreId === "cmd-b")?.lastCommandReaction).toBeUndefined();
+    });
+
+    source.dispose();
+  });
 });

@@ -826,21 +826,19 @@ export function createCompanionCommodoreSource(
           const rawList = Array.isArray(payload?.commodores) ? payload.commodores : [];
           bucket.commodores = rawList.filter(isCommodoreSummaryLike);
           const validIds = new Set(bucket.commodores.map((row) => row.commodoreId));
-          for (const key of [...bucket.openAsksByCommodoreId.keys()]) {
-            if (!validIds.has(key)) {
-              bucket.openAsksByCommodoreId.delete(key);
-              bucket.asksSseVersionByCommodoreId.delete(key);
-              bucket.asksHydratedIds.delete(key);
+          const pruneByValidIds = (collection: { keys(): IterableIterator<string>; delete(key: string): boolean }) => {
+            for (const key of [...collection.keys()]) {
+              if (!validIds.has(key)) collection.delete(key);
             }
-          }
-          for (const key of [...bucket.objectivesByCommodoreId.keys()]) {
-            if (!validIds.has(key)) {
-              bucket.objectivesByCommodoreId.delete(key);
-              bucket.objectiveSignalsByCommodoreId.delete(key);
-              bucket.objectiveSseUpdatesByCommodoreId.delete(key);
-              bucket.objectivesHydratedIds.delete(key);
-            }
-          }
+          };
+          pruneByValidIds(bucket.openAsksByCommodoreId);
+          pruneByValidIds(bucket.asksSseVersionByCommodoreId);
+          pruneByValidIds(bucket.asksHydratedIds);
+          pruneByValidIds(bucket.objectivesByCommodoreId);
+          pruneByValidIds(bucket.objectiveSignalsByCommodoreId);
+          pruneByValidIds(bucket.objectiveSseUpdatesByCommodoreId);
+          pruneByValidIds(bucket.objectivesHydratedIds);
+          pruneByValidIds(bucket.lastCommandReactionByCommodoreId);
           recomputeApprovalCounts(bucket);
           emitActors();
           await Promise.all([
@@ -883,6 +881,7 @@ export function createCompanionCommodoreSource(
       bucket.objectiveSignalsByCommodoreId.delete(ev.commodoreId);
       bucket.objectiveSseUpdatesByCommodoreId.delete(ev.commodoreId);
       bucket.objectivesHydratedIds.delete(ev.commodoreId);
+      bucket.lastCommandReactionByCommodoreId.delete(ev.commodoreId);
       recomputeApprovalCounts(bucket);
       if (bucket.commodores.length !== prevLen) emitActors();
       return;
