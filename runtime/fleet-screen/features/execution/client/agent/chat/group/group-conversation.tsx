@@ -10,6 +10,7 @@ import { commodoreAvatarKey, objectiveRecordAvatarKey, type MongleActivity } fro
 import { getT as getCoreT } from "../../../../../../core/client/src/i18n/index.js";
 import { useOptionalActiveServerStore } from "../../../../../../core/client/src/runtime/screen-context.js";
 import { captureElementScrollSnapshot, getServerScrollMemory, restoreElementScrollSnapshot, type ScrollSnapshot } from "../../../../../../core/client/src/runtime/scroll-memory.js";
+import { ComposerTopEntries } from "../composer-top-entries.js";
 import type { ServerStore } from "../../../../../../core/client/src/runtime/server-store.js";
 import { conversationActivityPhrase, useObjectiveMongleActivities } from "../../../avatar-activity.js";
 
@@ -101,6 +102,8 @@ export interface GroupConversationProps {
   readonly composer?: React.ReactNode;
   /** 쓰기 가능한 사령관·그룹 대화에서만 진행 줄을 입력창 위 한 줄로 세운다. */
   readonly inlineWorking?: boolean;
+  /** 진행 줄과 같은 줄 오른쪽 끝에 호스트 요약(쿼터 링)을 세운다 — 쓰기 가능한 데스크톱 사령관 대화만 켠다. */
+  readonly composerTopEntries?: boolean;
   /** 기록된 목표는 같은 진행 노드를 입력창의 제안·요약 줄 안에 세운다. 주지 않으면 기존 독 흐름이다. */
   readonly renderComposerWithWorking?: (working: React.ReactNode) => React.ReactNode;
   /** 사령관 행위 줄의 링크 낱말 — 주지 않으면 「사령관 기록에서 보기」. */
@@ -157,7 +160,7 @@ const END_PIN_GRACE_MS = 600;
 const DEFER_LAYOUT_MIN_ITEMS = 100;
 const EAGER_TAIL_ITEMS = 8;
 
-export function GroupConversation({ snapshot, language, accessibleNames, onOpenLedger, onOpenCommodoreRecord, cards, composer, inlineWorking: inlineWorkingRow = false, renderComposerWithWorking, boardActionLabel, empty, older, reveal, fold = false, overlay, decision = null, computerActor = null, commodoreActivity = null, onOpenUISend, onOpenUIDraft, speakerMarks, boardActionFlow = false }: GroupConversationProps) {
+export function GroupConversation({ snapshot, language, accessibleNames, onOpenLedger, onOpenCommodoreRecord, cards, composer, inlineWorking: inlineWorkingRow = false, composerTopEntries = false, renderComposerWithWorking, boardActionLabel, empty, older, reveal, fold = false, overlay, decision = null, computerActor = null, commodoreActivity = null, onOpenUISend, onOpenUIDraft, speakerMarks, boardActionFlow = false }: GroupConversationProps) {
   const t = getGroupT(language);
   const { onClick: onCodeCopyClick, announcement: codeCopyAnnouncement } = useCodeBlockCopy(getT(language));
   const relay = useRelayConversation();
@@ -1357,7 +1360,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
         {decision?.card}
         {decision?.line}
         {renderComposerWithWorking ? renderComposerWithWorking(workingLine) : <>
-          {decision ? null : inlineWorking ? <div className="conversation-composer-top is-unified">{workingLine}</div> : workingLine}
+          {decision ? null : inlineWorking ? <ComposerTopEntries leading={workingLine} omitEntries={!composerTopEntries} /> : workingLine}
           {/* 플러그인이 준 입력 자리(입력창 또는 단추 하나)는 상자 없는 슬롯에 담는다 — 독 빈 자리의 포인터 통과 규칙이 그 루트를 가리지 않게(group-chat.css). */}
           {renderedComposer ? <div className="group-chat-dock-composer" {...(accessibleNames?.composer ? { role: "group", "aria-label": accessibleNames.composer } : {})}>{renderedComposer}</div> : null}
         </>}

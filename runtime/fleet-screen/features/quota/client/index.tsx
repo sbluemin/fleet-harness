@@ -20,8 +20,8 @@ export const quotaClient: ClientFeatureDescriptor = {
   id: QUOTA_PLUGIN_ID,
   // 폰의 「설정 › 사용량」 — 데스크톱에는 서지 않는다(mobile.only).
   settingsSections: [quotaSettingsSection],
-  // 데스크톱 사이드바 바닥(앱 메뉴 위)에 떠 있는 요약 — 사령관 목록이 그 뒤로 흐르고, 누르면 위로 사용 한도 팝업을 연다.
-  sidebarFooterEntries: [{ id: "summary", render: ({ popoverAnchorRef }) => <QuotaToolbarSummary layout="desktop" placement="sidebar" popoverAnchorRef={popoverAnchorRef} /> }],
+  // 사령관·지휘관(목표) 대화의 입력창 위 한 줄 오른쪽 끝 요약(링) — 위로 사용 한도 팝업을 연다. 사이드바에는 서지 않는다.
+  composerTopEntries: [{ id: "summary", render: (context) => <QuotaToolbarSummary {...context} /> }],
   persistentComponents: [{ id: "sign-in", render: () => <QuotaSignInHost /> }],
 
 };

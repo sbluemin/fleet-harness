@@ -79,7 +79,7 @@ function ProviderMark({ provider }: { readonly provider: LaunchProviderGlyphId }
 
 /**
  * 공급자 로그인·API 키 목록 — 모델 페이지 「공급자 연결」의 본문이다. 로그인(OAuth)은 사용 한도 패널의 로그인 카드가
- * 맡으므로 「로그인」은 사이드바 바닥 쿼터의 팝오버를 연다(`requestQuotaPanelOpen`). API 키 공급자는 이 줄에서 키를 받는다.
+ * 맡으므로 「로그인」은 사용 한도 패널을 연다(`requestQuotaPanelOpen` — 대화 입력창 위 쿼터가 보이면 그 팝오버, 없으면 가운데 패널). API 키 공급자는 이 줄에서 키를 받는다.
  */
 export function AiGatewayProviderList({ title, note }: { readonly title?: string; readonly note?: string } = {}): React.ReactElement {
   const activeServer = useOptionalActiveServerStore();
