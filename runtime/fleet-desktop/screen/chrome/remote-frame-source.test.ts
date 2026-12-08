@@ -281,4 +281,78 @@ describe("createAppSchemeRemoteFrameSource (D1 FRS1 renderer consumer)", () => {
     unsub();
     source.dispose();
   });
+
+  it("cancels an idle reader immediately on dispose and removes pause abort listeners after retry timers fire", async () => {
+    const cancelSpy = vi.fn();
+    let fetchCalls = 0;
+    const openRemoteFrames = vi.fn(async () => {
+      fetchCalls += 1;
+      if (fetchCalls <= 3) throw new Error("transient_open_failure");
+      return {
+        ticket: "ticket-cancel-abcdef0123456789",
+        expiresInMs: 5_000,
+      };
+    });
+
+    const addSpy = vi.spyOn(AbortSignal.prototype, "addEventListener");
+    const removeSpy = vi.spyOn(AbortSignal.prototype, "removeEventListener");
+    let streamOpened = false;
+    const fakeFetch: typeof globalThis.fetch = vi.fn(async () => {
+      streamOpened = true;
+      const body = new ReadableStream<Uint8Array>({
+        cancel() {
+          cancelSpy();
+        },
+      });
+      return new Response(body, {
+        status: 200,
+        headers: {
+          "Content-Type": CHROME_REMOTE_STREAM_CONTENT_TYPE,
+          [CHROME_REMOTE_FRAME_TAB_HEADER]: "tab-1",
+        },
+      });
+    });
+
+    const scheduled: Array<() => void> = [];
+    const source = createAppSchemeRemoteFrameSource({
+      surface: { connectionId: "remote-1", surfaceId: "viewer-1" },
+      openRemoteFrames,
+      fetch: fakeFetch,
+      capabilities: { codecs: [], jpeg: true },
+      setTimeout: (fn) => {
+        scheduled.push(fn);
+        return scheduled.length as unknown as ReturnType<typeof setTimeout>;
+      },
+      clearTimeout: () => undefined,
+    });
+    const unsub = source.subscribe(() => undefined);
+
+    try {
+      source.setActiveTab("tab-1");
+      // Step through 3 consecutive retry pauses; each completed timer must detach its abort listener.
+      for (let i = 1; i <= 3; i += 1) {
+        await vi.waitFor(() => expect(scheduled.length).toBe(i));
+        scheduled[i - 1]!();
+      }
+      await vi.waitFor(() => expect(streamOpened).toBe(true));
+
+      const pauseRemoves = removeSpy.mock.calls.filter(([type]) => type === "abort").length;
+      expect(pauseRemoves).toBeGreaterThanOrEqual(3);
+
+      // While idle awaiting reader.read(), dispose() must cancel the underlying ReadableStream immediately.
+      source.dispose();
+      await vi.waitFor(() => expect(cancelSpy).toHaveBeenCalledTimes(1));
+
+      await vi.waitFor(() => {
+        const totalAdds = addSpy.mock.calls.filter(([type]) => type === "abort").length;
+        const totalRemoves = removeSpy.mock.calls.filter(([type]) => type === "abort").length;
+        expect(totalRemoves).toBeGreaterThanOrEqual(totalAdds);
+      });
+    } finally {
+      unsub();
+      source.dispose();
+      addSpy.mockRestore();
+      removeSpy.mockRestore();
+    }
+  });
 });
