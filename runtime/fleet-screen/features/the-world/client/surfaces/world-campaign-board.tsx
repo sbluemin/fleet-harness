@@ -3,9 +3,11 @@ import { memo, useCallback, useMemo, useState } from "react";
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import type {
   WorldActorSpec,
+  WorldApprovalDecision,
   WorldCampaign,
   WorldCampaignDraftSeed,
   WorldCampaignPlaybook,
+  WorldQuestApprovalSummary,
   WorldQuestBoardData,
 } from "../../shared/world-types.js";
 import type { TheWorldClientDeps } from "../deps.js";
@@ -27,6 +29,47 @@ export interface WorldCampaignBoardProps {
   readonly onVisitCommodore: (actorId: string, objectiveId?: string | null) => void;
   readonly onInspectObjective: (commodoreActorId: string, objectiveId: string) => void;
   readonly onOpenTrophyRecap: (campaignId: string) => void;
+  readonly onOpenApprovals?: (() => void) | undefined;
+}
+
+function summarizeSlotApproval(
+  approval: WorldQuestApprovalSummary,
+  t: ReturnType<typeof getWorldT>,
+): {
+  readonly kindLabel: string;
+  readonly subjectLabel: string | null;
+  readonly allowDecision: WorldApprovalDecision;
+  readonly denyDecision: WorldApprovalDecision;
+} {
+  const isComputerUse = approval.type === "computer.use";
+  const isCommodoreDesc = approval.type === "commodore.description";
+  const kindLabel = isComputerUse
+    ? t("theWorld.approval.typeComputerUse")
+    : isCommodoreDesc
+      ? t("theWorld.approval.typeCommodoreDesc")
+      : approval.type || t("theWorld.approval.typeGeneric");
+
+  const baseSubject = isCommodoreDesc
+    ? (approval.proposerName && approval.targetName
+        ? t("theWorld.approval.proposerToTarget", {
+            proposer: approval.proposerName,
+            target: approval.targetName,
+          })
+        : approval.targetName ?? approval.proposerName ?? approval.subjectName ?? null)
+    : (approval.subjectName ?? null);
+
+  const tools = approval.tools?.filter((tool) => tool.trim().length > 0) ?? [];
+  const toolsSummary = isComputerUse && tools.length > 0
+    ? t("theWorld.campaign.bottleneckToolsCount", { count: tools.length })
+    : null;
+  const subjectParts = [baseSubject, toolsSummary].filter((part): part is string => Boolean(part));
+
+  return {
+    kindLabel,
+    subjectLabel: subjectParts.length > 0 ? subjectParts.join(" · ") : null,
+    allowDecision: isComputerUse ? "always" : "approve",
+    denyDecision: isComputerUse ? "declined" : "reject",
+  };
 }
 
 export const WorldCampaignBoard = memo(function WorldCampaignBoard({
@@ -39,6 +82,7 @@ export const WorldCampaignBoard = memo(function WorldCampaignBoard({
   onVisitCommodore,
   onInspectObjective,
   onOpenTrophyRecap,
+  onOpenApprovals,
 }: WorldCampaignBoardProps) {
   const language = deps.commodore.language() === "en" ? "en" : "ko";
   const t = getWorldT(language);
@@ -68,7 +112,7 @@ export const WorldCampaignBoard = memo(function WorldCampaignBoard({
   );
 
   const handleAnswerBottleneckApproval = useCallback(
-    async (approvalId: string, decision: "approve" | "reject") => {
+    async (approvalId: string, decision: WorldApprovalDecision) => {
       if (!deps.answerApproval) return;
       playDistrictSelect();
       setBusyId(approvalId);
@@ -333,28 +377,63 @@ export const WorldCampaignBoard = memo(function WorldCampaignBoard({
                         </div>
 
                         <div className="the-world-campaign-slot-actions">
-                          {pendingApproval && deps.answerApproval ? (
-                            <>
-                              <button
-                                type="button"
-                                className="the-world-btn is-attention"
-                                data-testid={`world-campaign-approve-${pendingApproval.id}`}
-                                disabled={busyId === pendingApproval.id}
-                                onClick={() => void handleAnswerBottleneckApproval(pendingApproval.id, "approve")}
-                              >
-                                <span>{t("theWorld.campaign.bottleneckApprove")}</span>
-                              </button>
-                              <button
-                                type="button"
-                                className="the-world-btn"
-                                data-testid={`world-campaign-deny-${pendingApproval.id}`}
-                                disabled={busyId === pendingApproval.id}
-                                onClick={() => void handleAnswerBottleneckApproval(pendingApproval.id, "reject")}
-                              >
-                                <span>{t("theWorld.campaign.bottleneckDeny")}</span>
-                              </button>
-                            </>
-                          ) : null}
+                          {pendingApproval ? (() => {
+                            const approvalMeta = summarizeSlotApproval(pendingApproval, t);
+                            return (
+                              <>
+                                <div
+                                  className="the-world-campaign-approval-strip"
+                                  data-testid={`world-campaign-approval-summary-${pendingApproval.id}`}
+                                >
+                                  <span className="the-world-campaign-approval-kind">{approvalMeta.kindLabel}</span>
+                                  {approvalMeta.subjectLabel ? (
+                                    <span
+                                      className="the-world-campaign-approval-subject"
+                                      title={approvalMeta.subjectLabel}
+                                    >
+                                      {approvalMeta.subjectLabel}
+                                    </span>
+                                  ) : null}
+                                </div>
+                                {onOpenApprovals ? (
+                                  <button
+                                    type="button"
+                                    className="the-world-btn"
+                                    data-testid={`world-campaign-approval-inspect-${pendingApproval.id}`}
+                                    onClick={() => {
+                                      playDistrictSelect();
+                                      onOpenApprovals();
+                                    }}
+                                  >
+                                    <WorldIcon name="inspect" size={11} tone="amber" />
+                                    <span>{t("theWorld.campaign.bottleneckInspect")}</span>
+                                  </button>
+                                ) : null}
+                                {deps.answerApproval ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      className="the-world-btn is-attention"
+                                      data-testid={`world-campaign-approve-${pendingApproval.id}`}
+                                      disabled={busyId === pendingApproval.id}
+                                      onClick={() => void handleAnswerBottleneckApproval(pendingApproval.id, approvalMeta.allowDecision)}
+                                    >
+                                      <span>{t("theWorld.campaign.bottleneckApprove")}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="the-world-btn"
+                                      data-testid={`world-campaign-deny-${pendingApproval.id}`}
+                                      disabled={busyId === pendingApproval.id}
+                                      onClick={() => void handleAnswerBottleneckApproval(pendingApproval.id, approvalMeta.denyDecision)}
+                                    >
+                                      <span>{t("theWorld.campaign.bottleneckDeny")}</span>
+                                    </button>
+                                  </>
+                                ) : null}
+                              </>
+                            );
+                          })() : null}
                           {actor ? (
                             <button
                               type="button"

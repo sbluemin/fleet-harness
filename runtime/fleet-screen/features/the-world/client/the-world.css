@@ -20613,6 +20613,52 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-hud-ink-strong);
 }
 
+.the-world-root .the-world-panel .the-world-btn.is-active {
+  background: color-mix(in oklch, var(--mongle-amber) 22%, var(--world-hud-glass-active));
+  border-color: color-mix(in oklch, var(--mongle-amber) 64%, var(--world-read-border));
+  color: var(--world-hud-ink-strong);
+  font-weight: var(--weight-bold);
+  box-shadow:
+    inset 0 1px 0 var(--world-read-highlight),
+    0 0 0 1px color-mix(in oklch, var(--mongle-amber) 20%, transparent);
+}
+
+.the-world-root .the-world-panel .the-world-btn.is-active:hover:not(:disabled) {
+  background: color-mix(in oklch, var(--mongle-amber) 26%, var(--world-hud-glass-active));
+  border-color: color-mix(in oklch, var(--mongle-amber) 74%, var(--world-read-border));
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-panel .the-world-btn.is-active {
+  background: color-mix(in oklch, var(--mongle-amber) 28%, var(--world-hud-glass-active));
+  border-color: color-mix(in oklch, var(--mongle-amber) 72%, var(--world-read-border));
+  color: var(--world-hud-attention-ink);
+  box-shadow:
+    inset 0 1px 0 var(--world-read-highlight),
+    0 1px 3px color-mix(in oklch, var(--mongle-amber) 20%, transparent);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-panel .the-world-btn.is-active:hover:not(:disabled) {
+  background: color-mix(in oklch, var(--mongle-amber) 34%, var(--world-hud-glass-active));
+  border-color: color-mix(in oklch, var(--mongle-amber) 82%, var(--world-read-border));
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-panel .the-world-btn.is-active {
+  background: color-mix(in oklch, var(--mongle-amber) 30%, var(--world-hud-glass-active));
+  border-color: color-mix(in oklch, var(--mongle-amber) 72%, var(--world-read-border));
+  color: var(--world-hud-ink-strong);
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklch, var(--mongle-amber) 26%, var(--world-read-highlight)),
+    0 0 0 1px color-mix(in oklch, var(--mongle-amber) 20%, transparent);
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-panel .the-world-btn.is-active:hover:not(:disabled) {
+  background: color-mix(in oklch, var(--mongle-amber) 36%, var(--world-hud-glass-active));
+  border-color: color-mix(in oklch, var(--mongle-amber) 82%, var(--world-read-border));
+  color: var(--world-hud-ink-strong);
+}
+
 .the-world-root .the-world-panel .the-world-btn.is-icon-only {
   background: transparent;
   border-color: transparent;
@@ -24268,6 +24314,34 @@ html[data-window-drag="true"] .the-world-root :is(
   gap: 6px;
 }
 
+.the-world-root .the-world-campaign-approval-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in oklch, var(--mongle-amber) 46%, var(--world-read-border));
+  background: color-mix(in oklch, var(--mongle-amber) 14%, var(--world-read-card));
+  font-size: var(--t-2xs);
+  line-height: 1.3;
+  min-width: 0;
+}
+
+.the-world-root .the-world-campaign-approval-kind {
+  font-weight: var(--weight-bold);
+  color: var(--world-ink-amber);
+  white-space: nowrap;
+}
+
+.the-world-root .the-world-campaign-approval-subject {
+  color: var(--world-hud-ink-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 240px;
+}
+
 .the-world-root .the-world-campaign-card-foot {
   padding-top: 6px;
   border-top: 1px solid color-mix(in oklch, var(--world-read-border) 60%, transparent);
@@ -24476,6 +24550,10 @@ html[data-window-drag="true"] .the-world-root :is(
   gap: 6px;
 }
 
+.the-world-root .the-world-campaign-mode-toggle .the-world-btn:not(.is-active) {
+  color: var(--world-hud-ink-muted);
+}
+
 .the-world-root .the-world-campaign-slots-head {
   display: flex;
   align-items: center;
@@ -24539,7 +24617,22 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root .the-world-campaign-slot-inputs {
   display: grid;
   grid-template-columns: minmax(120px, 0.85fr) minmax(160px, 1.1fr) minmax(180px, 1.4fr);
-  gap: 6px;
+  gap: 8px;
+}
+
+.the-world-root .the-world-campaign-slot-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.the-world-root .the-world-campaign-slot-field-label {
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  color: var(--world-hud-ink-muted);
+  padding-left: 1px;
+  line-height: 1.2;
 }
 
 .the-world-root .the-world-campaign-safety-callout {

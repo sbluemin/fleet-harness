@@ -2939,6 +2939,10 @@ export function openTrophyHall(options?: {
   });
 }
 
+export function openCampaignBoard(): void {
+  openQuestBoard({ tab: "campaigns" });
+}
+
 export function closeQuestBoard(): void {
   if (!storeRef.state.questBoardOpen) return;
   storeRef.state = {

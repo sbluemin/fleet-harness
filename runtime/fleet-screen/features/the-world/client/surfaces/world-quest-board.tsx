@@ -60,6 +60,7 @@ export interface WorldQuestBoardModalProps {
   readonly initialCommodoreId?: string | null | undefined;
   readonly initialSection?: WorldTrophyHallSection | null | undefined;
   readonly initialCampaignId?: string | null | undefined;
+  readonly campaignCount?: number | undefined;
   readonly starlightArcsEnabled?: boolean | undefined;
   readonly onToggleStarlightArcs?: (() => void) | undefined;
   readonly onOpenCampaignComposer?: ((options?: {
@@ -109,6 +110,7 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
   initialCommodoreId,
   initialSection,
   initialCampaignId,
+  campaignCount = 0,
   starlightArcsEnabled = true,
   onToggleStarlightArcs,
   onOpenCampaignComposer,
@@ -366,6 +368,17 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
       tone: "cerulean",
       count: totalOpenOpsCount,
     },
+    ...(onOpenCampaignComposer && onToggleStarlightArcs
+      ? [
+          {
+            id: "campaigns" as const,
+            label: t("theWorld.questBoard.tabCampaigns"),
+            icon: "crew" as const,
+            tone: "indigo" as const,
+            count: campaignCount,
+          },
+        ]
+      : []),
     {
       id: "completed",
       label: t("theWorld.questBoard.tabCompleted"),
@@ -514,7 +527,7 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
               <button
                 type="button"
                 className="the-world-btn is-attention"
-                aria-label={t("theWorld.hud.attentionBadgeAria", { count: effectiveStandupCount })}
+                aria-label={t("theWorld.questBoard.openStandupAria", { count: effectiveStandupCount })}
                 onMouseEnter={() => playDistrictHover()}
                 onClick={() => {
                   playDistrictSelect();
@@ -897,24 +910,31 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
                 )}
               </>
             )
+          ) : tab === "campaigns" && onOpenCampaignComposer && onToggleStarlightArcs ? (
+            <WorldCampaignBoard
+              questData={data}
+              actors={actors}
+              deps={deps}
+              starlightArcsEnabled={starlightArcsEnabled}
+              onToggleStarlightArcs={onToggleStarlightArcs}
+              onOpenComposer={onOpenCampaignComposer}
+              onVisitCommodore={onVisitCommodore}
+              onInspectObjective={onInspectObjective}
+              onOpenApprovals={
+                onOpenApprovals
+                  ? () => {
+                      onClose();
+                      onOpenApprovals();
+                    }
+                  : undefined
+              }
+              onOpenTrophyRecap={(campaignId) => {
+                setActiveTrophyCampaignId(campaignId);
+                setTab("completed");
+              }}
+            />
           ) : tab === "active" ? (
             <>
-              {onOpenCampaignComposer && onToggleStarlightArcs ? (
-                <WorldCampaignBoard
-                  questData={data}
-                  actors={actors}
-                  deps={deps}
-                  starlightArcsEnabled={starlightArcsEnabled}
-                  onToggleStarlightArcs={onToggleStarlightArcs}
-                  onOpenComposer={onOpenCampaignComposer}
-                  onVisitCommodore={onVisitCommodore}
-                  onInspectObjective={onInspectObjective}
-                  onOpenTrophyRecap={(campaignId) => {
-                    setActiveTrophyCampaignId(campaignId);
-                    setTab("completed");
-                  }}
-                />
-              ) : null}
               {totalOpenOpsCount === 0 ? (
                 <div className="the-world-qb-empty">
                   <WorldIcon name="questMap" size={24} tone="cerulean" />
