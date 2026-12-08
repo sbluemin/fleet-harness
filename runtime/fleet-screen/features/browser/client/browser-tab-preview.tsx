@@ -3,8 +3,13 @@ import type { BrowserChatPreview } from "@fleet-console/protocol/features/browse
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { useOptionalActiveServerStore, useOptionalScreenSlots, useOptionalSlotValue } from "../../../core/client/src/runtime/screen-context.js";
-import { getActiveServer, requestServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
-import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { getActiveServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import {
+  createRemoteStreamClient,
+  RemoteStreamCanvas,
+  type RemoteStreamTargetSession,
+  type RemoteStreamTargetSnapshot,
+} from "../../../foundation/remote-stream/index.js";
 import {
   useCommodoreBrowserPreviews,
   useCommodoreComputerShareActive,
@@ -14,12 +19,6 @@ import { useBrowserEngine } from "./browser-engine.js";
 import { openBrowserTab, useDockedBrowserTabId } from "./browser-surface.js";
 import { getT as getBrowserT } from "./i18n.js";
 import "./browser-tab-preview.css";
-
-const NORMAL_POLL_INTERVAL_MS = 450;
-const ERROR_BACKOFF_INITIAL_MS = 1500;
-const ERROR_BACKOFF_STEP_MS = 500;
-const ERROR_BACKOFF_MAX_MS = 3000;
-const REQUEST_TIMEOUT_MS = 5000;
 
 const CARD_DEFAULT_WIDTH = 264;
 const CARD_DEFAULT_STAGE_RATIO = 16 / 10;
@@ -39,21 +38,6 @@ function subscribeActiveServerChanges(listener: () => void): () => void {
   return subscribeActiveServer(() => {
     listener();
   }, { immediate: false });
-}
-
-function waitAbortable(ms: number, signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return Promise.resolve();
-  return new Promise<void>((resolve) => {
-    const onAbort = () => {
-      clearTimeout(timer);
-      resolve();
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
 }
 
 function chromeTopInset(element: Element): number {
@@ -138,9 +122,18 @@ function formatDisplayUrl(rawUrl: string): string {
   }
 }
 
-type FrameStatus = "waiting" | "ready" | "error";
-type FrameState = { readonly key: string | null; readonly url: string | null; readonly status: FrameStatus };
-const WAITING_FRAME: FrameState = { key: null, url: null, status: "waiting" };
+interface BrowserPreviewStreamHost {
+  readonly serverId: string;
+  readonly acquire: (tabId: string) => RemoteStreamTargetSession;
+  readonly release: (tabId: string) => void;
+}
+
+type StreamStatusState = {
+  readonly key: string;
+  readonly hasFrame: boolean;
+  readonly error: boolean;
+};
+const EMPTY_STREAM_STATUS: StreamStatusState = { key: "", hasFrame: false, error: false };
 
 type CardDimensions = { readonly width: number; readonly height: number };
 type ParentLayoutMetrics = {
@@ -223,8 +216,7 @@ interface BrowserTabPreviewItemProps {
   readonly preview: BrowserChatPreview;
   readonly actorLabel: string;
   readonly actorChip: ReactNode;
-  readonly activeServer: ServerStore | null;
-  readonly serverCanFetch: boolean;
+  readonly streamHost: BrowserPreviewStreamHost | null;
   readonly index: number;
   readonly total: number;
   readonly offsetX: number;
@@ -238,8 +230,7 @@ function BrowserTabPreviewItem({
   preview,
   actorLabel,
   actorChip,
-  activeServer,
-  serverCanFetch,
+  streamHost,
   index,
   total,
   offsetX,
@@ -251,7 +242,11 @@ function BrowserTabPreviewItem({
   const cardRef = useRef<HTMLElement | null>(null);
   const headRef = useRef<HTMLDivElement | null>(null);
   const [visible, setVisible] = useState(false);
-  const [frame, setFrame] = useState<FrameState>(WAITING_FRAME);
+  const [streamSessionState, setStreamSessionState] = useState<{
+    readonly key: string;
+    readonly session: RemoteStreamTargetSession;
+  } | null>(null);
+  const [streamStatus, setStreamStatus] = useState<StreamStatusState>(EMPTY_STREAM_STATUS);
   const [frameRatioState, setFrameRatioState] = useState<{ readonly key: string; readonly ratio: number } | null>(null);
   const [position, setPosition] = useState<{ readonly x: number; readonly y: number } | null>(null);
   const positionRef = useRef(position);
@@ -292,7 +287,7 @@ function BrowserTabPreviewItem({
   const previewOwnerId = preview.ownerId;
   const previewTabId = preview.tabId;
   const previewParticipantId = preview.participantId;
-  const frameKey = `${activeServer?.id ?? ""}\0${previewSpaceId}\0${previewOwnerId}\0${previewParticipantId}\0${previewTabId}`;
+  const frameKey = `${streamHost?.serverId ?? ""}\0${previewSpaceId}\0${previewOwnerId}\0${previewParticipantId}\0${previewTabId}`;
   const frameRatio = frameRatioState && frameRatioState.key === frameKey ? frameRatioState.ratio : null;
 
   useEffect(() => {
@@ -327,91 +322,48 @@ function BrowserTabPreviewItem({
   }, []);
 
   useEffect(() => {
-    if (!serverCanFetch || !visible) {
-      setFrame(WAITING_FRAME);
+    if (!visible || !streamHost) {
+      setStreamSessionState(null);
+      setStreamStatus(EMPTY_STREAM_STATUS);
       return undefined;
     }
-    const originServer = activeServer;
-    const controller = new AbortController();
-    let currentUrl: string | null = null;
-    const revokeCurrent = () => {
-      if (currentUrl !== null) {
-        URL.revokeObjectURL(currentUrl);
-        currentUrl = null;
-      }
-    };
-    setFrame({ key: frameKey, url: null, status: "waiting" });
-
-    const run = async (signal: AbortSignal) => {
-      let errorBackoffMs = ERROR_BACKOFF_INITIAL_MS;
-      const path = `/api/v1/browser/objectives/${encodeURIComponent(previewSpaceId)}/preview-frame`
-        + `?participantId=${encodeURIComponent(previewParticipantId)}`
-        + `&tabId=${encodeURIComponent(previewTabId)}`;
-      while (!signal.aborted) {
-        const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]);
-        let response: Response;
-        try {
-          response = await requestServer(path, { cache: "no-store", signal: requestSignal }, originServer);
-        } catch {
-          if (signal.aborted) return;
-          setFrame((previous) => ({ key: frameKey, url: previous.key === frameKey ? previous.url : null, status: "error" }));
-          await waitAbortable(errorBackoffMs, signal);
-          errorBackoffMs = Math.min(ERROR_BACKOFF_MAX_MS, errorBackoffMs + ERROR_BACKOFF_STEP_MS);
-          continue;
-        }
-        if (signal.aborted) return;
-
-        if (response.status === 200) {
-          let blob: Blob;
-          try {
-            blob = await response.blob();
-          } catch {
-            if (signal.aborted) return;
-            setFrame((previous) => ({ key: frameKey, url: previous.key === frameKey ? previous.url : null, status: "error" }));
-            await waitAbortable(errorBackoffMs, signal);
-            errorBackoffMs = Math.min(ERROR_BACKOFF_MAX_MS, errorBackoffMs + ERROR_BACKOFF_STEP_MS);
-            continue;
-          }
-          if (signal.aborted) return;
-          if (blob.size > 0) {
-            revokeCurrent();
-            currentUrl = URL.createObjectURL(blob);
-            errorBackoffMs = ERROR_BACKOFF_INITIAL_MS;
-            setFrame({ key: frameKey, url: currentUrl, status: "ready" });
-          }
-          await waitAbortable(NORMAL_POLL_INTERVAL_MS, signal);
-          continue;
-        }
-
-        if (response.status === 204) {
-          errorBackoffMs = ERROR_BACKOFF_INITIAL_MS;
-          await waitAbortable(NORMAL_POLL_INTERVAL_MS, signal);
-          continue;
-        }
-
-        if (response.status === 404) {
-          // 대상 탭·세션 종료 — 기존 이미지를 즉시 폐기하고 폴링을 멈춘다.
-          revokeCurrent();
-          setFrame({ key: frameKey, url: null, status: "waiting" });
-          return;
-        }
-
-        // 401/403/409 등은 낡은 이미지를 즉시 가리고 느린 간격으로 재시도한다.
-        const clearOnError = response.status === 401 || response.status === 403 || response.status === 409;
-        if (clearOnError) revokeCurrent();
-        setFrame((previous) => ({ key: frameKey, url: clearOnError ? null : (previous.key === frameKey ? previous.url : null), status: "error" }));
-        await waitAbortable(errorBackoffMs, signal);
-        errorBackoffMs = Math.min(ERROR_BACKOFF_MAX_MS, errorBackoffMs + ERROR_BACKOFF_STEP_MS);
-      }
-    };
-
-    void run(controller.signal);
+    const session = streamHost.acquire(previewTabId);
+    const initial = session.getSnapshot();
+    setStreamSessionState({ key: frameKey, session });
+    setStreamStatus({
+      key: frameKey,
+      hasFrame: initial.hasFrame,
+      error: initial.phase === "ended" && initial.endReason === "unauthorized",
+    });
     return () => {
-      controller.abort();
-      revokeCurrent();
-      setFrame(WAITING_FRAME);
+      setStreamSessionState(null);
+      setStreamStatus(EMPTY_STREAM_STATUS);
+      streamHost.release(previewTabId);
     };
-  }, [serverCanFetch, visible, activeServer, frameKey, previewSpaceId, previewParticipantId, previewTabId]);
+  }, [visible, streamHost, frameKey, previewTabId]);
+
+  const handleStreamSnapshot = useCallback((snapshot: RemoteStreamTargetSnapshot) => {
+    const nextHasFrame = snapshot.hasFrame;
+    const nextError = !nextHasFrame && snapshot.phase === "ended" && snapshot.endReason === "unauthorized";
+    setStreamStatus((previous) => (
+      previous.key === frameKey && previous.hasFrame === nextHasFrame && previous.error === nextError
+        ? previous
+        : { key: frameKey, hasFrame: nextHasFrame, error: nextError }
+    ));
+    const last = snapshot.lastFrame;
+    if (last) {
+      const w = last.cssWidth && last.cssWidth > 0 ? last.cssWidth : last.width;
+      const h = last.cssHeight && last.cssHeight > 0 ? last.cssHeight : last.height;
+      if (w > 0 && h > 0) {
+        const nextRatio = clamp(w / h, MIN_FRAME_RATIO, MAX_FRAME_RATIO);
+        setFrameRatioState((previous) => (
+          previous && previous.key === frameKey && Math.abs(previous.ratio - nextRatio) < 0.01
+            ? previous
+            : { key: frameKey, ratio: nextRatio }
+        ));
+      }
+    }
+  }, [frameKey]);
 
   useEffect(() => {
     const element = cardRef.current;
@@ -507,8 +459,9 @@ function BrowserTabPreviewItem({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [maximized]);
 
-  // 대상·탭·서버가 바뀐 첫 렌더에서도 이전 이미지가 새 제목 아래 잠시 비치지 않게 키를 맞춘다.
-  const activeFrame = frame.key === frameKey ? frame : WAITING_FRAME;
+  // 대상·탭·서버가 바뀐 첫 렌더에서도 이전 화면이 새 제목 아래 잠시 비치지 않게 키를 맞춘다.
+  const activeSession = streamSessionState && streamSessionState.key === frameKey ? streamSessionState.session : null;
+  const activeStatus = streamStatus.key === frameKey ? streamStatus : EMPTY_STREAM_STATUS;
   const displayUrl = formatDisplayUrl(preview.url);
   const titleText = preview.title.trim() || displayUrl || t("terminal.browser.preview.untitled");
   const actionText = formatBrowserPreviewAction(preview.action, t);
@@ -677,29 +630,18 @@ function BrowserTabPreviewItem({
       </div>
 
       <div className="browser-tab-preview-stage">
-        {activeFrame.url !== null ? (
-          <img
-            className="browser-tab-preview-img"
-            src={activeFrame.url}
-            alt=""
-            draggable={false}
-            onLoad={(event) => {
-              const image = event.currentTarget;
-              if (image.naturalWidth > 0 && image.naturalHeight > 0) {
-                const nextRatio = clamp(image.naturalWidth / image.naturalHeight, MIN_FRAME_RATIO, MAX_FRAME_RATIO);
-                setFrameRatioState((previous) => (
-                  previous && previous.key === frameKey && Math.abs(previous.ratio - nextRatio) < 0.01
-                    ? previous
-                    : { key: frameKey, ratio: nextRatio }
-                ));
-              }
-            }}
+        {activeSession !== null ? (
+          <RemoteStreamCanvas
+            className={activeStatus.hasFrame ? "browser-tab-preview-canvas" : "browser-tab-preview-canvas is-empty"}
+            session={activeSession}
+            onSnapshot={handleStreamSnapshot}
           />
-        ) : (
-          <span className={`browser-tab-preview-placeholder${activeFrame.status === "error" ? " is-error" : ""}`} role="status">
-            {t(activeFrame.status === "error" ? "terminal.browser.preview.error" : "terminal.browser.preview.waiting")}
+        ) : null}
+        {!activeStatus.hasFrame ? (
+          <span className={`browser-tab-preview-placeholder${activeStatus.error ? " is-error" : ""}`} role="status">
+            {t(activeStatus.error ? "terminal.browser.preview.error" : "terminal.browser.preview.waiting")}
           </span>
-        )}
+        ) : null}
 
         {isHandoff ? (
           <button
@@ -783,8 +725,9 @@ function BrowserTabPreviewItem({
  * - 도킹 칸이 실제로 표시 중인 `tabId` 카드만 제외하고, 나머지 활성 카드는 유지한다.
  * - 각 카드는 컴퓨터 사용 화면공유 카드 규격과 동일하게 포인터 드래그 위치 이동·우하단 리사이즈(포인터+키보드)·최대화(`⤢`)를 지원하고,
  *   우상단 `↗` 버튼으로 해당 조작자의 `spaceId`·`tabId` 를 플릿 브라우저 칸에 연다.
- * - 각 카드가 실제로 보이는 동안에만 `spaceId` 기준 `preview-frame` 을 순차 1회씩(정상 약 2fps) 요청하고,
- *   숨김·도킹·탭 전환·종료·unmount·서버 전환 시 즉시 요청을 취소하고 기존 이미지를 폐기한다.
+ * - 각 카드가 실제로 보이는 동안에만 공용 원격 스트림(`RemoteStreamCanvas`, quality `"high"`)으로 라이브 화면을 받아
+ *   컴퓨터 유스 공유화면과 동일하게 변질 없이 비율을 유지해 표시하고,
+ *   숨김·도킹·탭 전환·종료·unmount·서버 전환 시 즉시 구독을 해제하고 화면을 비운다.
  */
 export function BrowserTabPreviewCard({
   commodoreId,
@@ -816,6 +759,46 @@ export function BrowserTabPreviewCard({
   const activeServer = contextServer ?? fallbackServer;
   const activeServerStatus = useOptionalSlotValue(activeServer?.connection.status ?? null, null);
   const serverCanFetch = activeServer === null || activeServerStatus === "open" || activeServerStatus === "reconnecting";
+
+  const [streamHost, setStreamHost] = useState<BrowserPreviewStreamHost | null>(null);
+  const hasVisiblePreviews = enabled && visiblePreviews.length > 0;
+  useEffect(() => {
+    if (!hasVisiblePreviews || !serverCanFetch || !activeServer) {
+      setStreamHost(null);
+      return undefined;
+    }
+    const originServer = activeServer;
+    const client = createRemoteStreamClient({
+      defaultQuality: "high",
+      openSocket: async () => {
+        const opened = await originServer.socket("remote-stream", {});
+        return opened.socket;
+      },
+    });
+    const counts = new Map<string, number>();
+    const host: BrowserPreviewStreamHost = {
+      serverId: originServer.id,
+      acquire(tabId) {
+        counts.set(tabId, (counts.get(tabId) ?? 0) + 1);
+        return client.acquireTarget({ channel: "browser", targetId: tabId }, "high");
+      },
+      release(tabId) {
+        const next = (counts.get(tabId) ?? 0) - 1;
+        if (next > 0) {
+          counts.set(tabId, next);
+          return;
+        }
+        counts.delete(tabId);
+        client.releaseTarget({ channel: "browser", targetId: tabId });
+      },
+    };
+    setStreamHost(host);
+    return () => {
+      counts.clear();
+      client.dispose();
+      setStreamHost((current) => (current === host ? null : current));
+    };
+  }, [hasVisiblePreviews, serverCanFetch, activeServer]);
 
   const [parentMetrics, setParentMetrics] = useState<ParentLayoutMetrics>(EMPTY_PARENT_METRICS);
   const [cardSizes, setCardSizes] = useState<Readonly<Record<string, CardDimensions>>>({});
@@ -863,8 +846,7 @@ export function BrowserTabPreviewCard({
             preview={preview}
             actorLabel={actor.label}
             actorChip={actor.chip}
-            activeServer={activeServer}
-            serverCanFetch={serverCanFetch}
+            streamHost={streamHost}
             index={index}
             total={visiblePreviews.length}
             offsetX={offset.x}

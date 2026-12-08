@@ -577,7 +577,11 @@ async function boot(): Promise<void> {
       if (framed) return framed;
     }
     // 화면 뷰포트 그대로 — clip 없이 받아 스크롤·라이브 에뮬레이션 부작용을 피한다.
-    const shot = await bounded(contents.debugger.sendCommand("Page.captureScreenshot", { format: "jpeg", quality: profile.quality, optimizeForSpeed: true }) as Promise<{ data?: unknown }>, 3_000);
+    const shot = await bounded(contents.debugger.sendCommand("Page.captureScreenshot", {
+      format: "jpeg",
+      quality: profile.quality,
+      ...(profile.quality < 85 ? { optimizeForSpeed: true } : {}),
+    }) as Promise<{ data?: unknown }>, 3_000);
     if (typeof shot?.data === "string" && shot.data.length > 0) {
       const framed = finish(nativeImage.createFromBuffer(Buffer.from(shot.data, "base64")));
       if (framed) return framed;
@@ -683,8 +687,10 @@ async function boot(): Promise<void> {
       });
     },
     onWatch: (viewId, watching) => {
-      remoteShell.setWatched(viewId, watching);
       ownScreenStreamPublisher?.onBrowserWatchChanged(connection.origin, viewId, watching);
+    },
+    onRemoteWatch: (viewId, watching) => {
+      remoteShell.setWatched(viewId, watching);
     },
     onViewClosed: (viewId) => {
       ownScreenStreamPublisher?.onBrowserViewClosed(connection.origin, viewId);

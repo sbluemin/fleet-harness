@@ -50,6 +50,7 @@ export type RemoteStreamPublisherAuthResult =
 
 export interface RemoteStreamTargetDemandSnapshot {
   readonly viewerCount: number;
+  readonly remoteViewerCount?: number;
   readonly mode: RemoteStreamMediaMode;
   readonly quality: RemoteStreamQuality;
 }
