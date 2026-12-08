@@ -2616,9 +2616,6 @@ async function boot(): Promise<void> {
       summonChat: () => {
         companionControllerRef?.summonChat();
       },
-      openAttentionQueue: () => {
-        companionControllerRef?.openAttentionQueue();
-      },
       getPreferences: () =>
         companionControllerRef?.getPreferences()
         ?? desktopState.companion.load().preferences
@@ -2631,7 +2628,6 @@ async function boot(): Promise<void> {
           remoteIndicatorEnabled: true,
           hideOnFullScreen: false,
           stillOnBattery: false,
-          taskforceNotifyEnabled: false,
           commandReactionsEnabled: true,
         },
       setPreferences: (patch: Parameters<CompanionController["setPreferences"]>[0]) => {

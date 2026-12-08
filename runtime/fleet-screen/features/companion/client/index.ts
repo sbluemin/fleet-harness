@@ -38,7 +38,6 @@ export {
   type CompanionRoamRange,
   type CompanionSavedActorPosition,
   type CompanionSnapEdge,
-  type CompanionTaskforceSeenInput,
   type CompanionWorkArea,
 } from "../shared/companion-types.js";
 

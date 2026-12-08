@@ -23,7 +23,6 @@ import {
   type CompanionOverlayMountHandle,
   type CompanionRoamConfig,
   type CompanionSavedActorPosition,
-  type CompanionTaskforceSeenInput,
   type CompanionWorkArea,
 } from "@fleet-console/screen/companion";
 
@@ -50,7 +49,6 @@ export interface CompanionOverlayBootstrapData {
   readonly actorPositions?: Readonly<Record<string, CompanionSavedActorPosition>> | undefined;
   readonly preferences?: CompanionBehaviorPreferences | undefined;
   readonly batteryStillActive?: boolean | undefined;
-  readonly seenTaskforceSeq?: Readonly<Record<string, number>> | undefined;
 }
 
 export interface CompanionStateChangedPayload {
@@ -117,7 +115,6 @@ export interface CompanionOverlayBridgeApi {
     readonly gatherToEdge?: ((args?: Record<string, never>) => Promise<unknown>) | undefined;
     readonly resetPositions?: ((args?: Record<string, never>) => Promise<unknown>) | undefined;
     readonly setPreferences?: ((args: CompanionBehaviorPreferencesPatch) => Promise<unknown>) | undefined;
-    readonly openAttentionQueue?: ((args?: Record<string, never>) => Promise<unknown>) | undefined;
     readonly selectDisplay?: ((args: { readonly displayId: number }) => Promise<unknown>) | undefined;
   };
   readonly on: {
@@ -133,7 +130,6 @@ export interface CompanionOverlayBridgeApi {
     readonly companionLayoutCommand?: ((listener: (payload: CompanionLayoutCommandPayload) => void) => () => void) | undefined;
     readonly companionPreferencesChanged?: ((listener: (payload: { readonly preferences: CompanionBehaviorPreferences; readonly batteryStillActive?: boolean }) => void) => () => void) | undefined;
     readonly companionPowerPaused?: ((listener: (payload: { readonly paused: boolean }) => void) => () => void) | undefined;
-    readonly companionTaskforceSeen?: ((listener: (payload: CompanionTaskforceSeenInput) => void) => () => void) | undefined;
   };
 }
 
@@ -334,7 +330,6 @@ export function mountCompanionOverlayDocument(
       homeConnectionId: bootstrap.homeConnectionId,
       connections: bootstrap.connections,
       displays: bootstrap.displays,
-      platform: bootstrap.platform,
       workArea: normalizeWorkArea(bootstrap.workArea),
       visible: initialVisible,
       paused: bootstrap.paused === true,
@@ -346,7 +341,6 @@ export function mountCompanionOverlayDocument(
       actorPositions: bootstrap.actorPositions,
       behaviorPreferences: bootstrap.preferences ?? DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
       batteryStillActive: bootstrap.batteryStillActive === true,
-      ...(bootstrap.seenTaskforceSeq ? { initialSeenTaskforceSeq: bootstrap.seenTaskforceSeq } : {}),
     },
     {
       transport,
@@ -398,13 +392,6 @@ export function mountCompanionOverlayDocument(
           ? {
               onPreferencesChange(patch) {
                 void bridge.companion.setPreferences?.(patch).catch(() => {});
-              },
-            }
-          : {}),
-        ...(typeof bridge.companion.openAttentionQueue === "function"
-          ? {
-              onOpenAttentionQueue() {
-                void bridge.companion.openAttentionQueue?.({}).catch(() => {});
               },
             }
           : {}),
@@ -568,21 +555,6 @@ export function mountCompanionOverlayDocument(
         mount.update({
           behaviorPreferences: payload.preferences as unknown as CompanionBehaviorPreferences,
           ...(typeof payload.batteryStillActive === "boolean" ? { batteryStillActive: payload.batteryStillActive } : {}),
-        });
-      }),
-    );
-  }
-
-  if (typeof bridge.on.companionTaskforceSeen === "function") {
-    cleanups.push(
-      bridge.on.companionTaskforceSeen((payload) => {
-        if (!isRecord(payload) || typeof payload.taskforceId !== "string" || payload.taskforceId.trim().length === 0) {
-          return;
-        }
-        mount.markTaskforceSeen({
-          taskforceId: payload.taskforceId,
-          ...(typeof payload.connectionId === "string" ? { connectionId: payload.connectionId } : {}),
-          ...(typeof payload.seenSeq === "number" && Number.isFinite(payload.seenSeq) ? { seenSeq: payload.seenSeq } : {}),
         });
       }),
     );

@@ -3,10 +3,8 @@ import type { Display, Screen } from "electron";
 import {
   areWorldCommodoreGiftsEqual,
   DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
-  DEFAULT_COMPANION_QUEUE_SHORTCUT_ACCELERATOR,
   DEFAULT_COMPANION_SHORTCUT_ACCELERATOR,
   formatCompanionActorPositionKey,
-  formatCompanionTaskforceSeenKey,
   isValidCompanionShortcutAccelerator,
   normalizeCompanionBehaviorPreferences,
   sanitizeCompanionConnectionLabel,
@@ -21,7 +19,6 @@ import {
   type CompanionConnectionDescriptor,
   type CompanionDisplayDescriptor,
   type CompanionMainWindowSurface,
-  type CompanionMarkTaskforceSeenInput,
   type CompanionModelsSection,
   type CompanionOpenMainWindowInput,
   type CompanionOverlayBootstrapData,
@@ -203,8 +200,6 @@ export interface CompanionController {
   getShortcut(): CompanionShortcutState;
   getPreferences(): CompanionBehaviorPreferences;
   setPreferences(patch: CompanionBehaviorPreferencesPatch): CompanionStateSnapshot;
-  openAttentionQueue(): { readonly ok: true };
-  markTaskforceSeen(input: CompanionMarkTaskforceSeenInput): { readonly ok: true };
   getOverlayBootstrapData(): CompanionOverlayBootstrapData;
   getChatBootstrapData(): CompanionChatBootstrapData;
   setEnabled(enabled: boolean): CompanionStateSnapshot;
@@ -537,14 +532,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let pinnedDisplayId: number | undefined = prefs.displayId;
   let activeDisplayId: number | undefined = prefs.displayId;
   const actorPositions: Record<string, CompanionSavedActorPosition> = { ...(prefs.actorPositions ?? {}) };
-  const seenTaskforceSeq: Record<string, number> = { ...(prefs.seenTaskforceSeq ?? {}) };
   let shortcutEnabled = prefs.shortcut?.enabled ?? true;
   let shortcutAccelerator =
     prefs.shortcut?.accelerator && isValidCompanionShortcutAccelerator(prefs.shortcut.accelerator)
       ? prefs.shortcut.accelerator
       : DEFAULT_COMPANION_SHORTCUT_ACCELERATOR;
   let registeredShortcutAccelerator: string | null = null;
-  let registeredQueueShortcutAccelerator: string | null = null;
   let shortcutStatus: CompanionShortcutStatus = "disabled";
   let behaviorPreferences: CompanionBehaviorPreferences = normalizeCompanionBehaviorPreferences(
     prefs.preferences,
@@ -552,7 +545,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   );
   const savePrefs = (): void => {
     const hasPositions = Object.keys(actorPositions).length > 0;
-    const hasSeenTaskforceSeq = Object.keys(seenTaskforceSeq).length > 0;
     deps.store.save({
       enabled,
       chatSize: preferredSize,
@@ -560,7 +552,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       preferences: behaviorPreferences,
       ...(pinnedDisplayId !== undefined ? { displayId: pinnedDisplayId } : {}),
       ...(hasPositions ? { actorPositions: { ...actorPositions } } : {}),
-      ...(hasSeenTaskforceSeq ? { seenTaskforceSeq: { ...seenTaskforceSeq } } : {}),
     });
   };
   let locale = deps.initialLocale;
@@ -1311,7 +1302,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   const ensureAndShowChatWindow = (waitForFrontmostCapture: Promise<void> | null = null): void => {
-    if (!sessionActive || quitting || disposed || !chatOpen || (!selectedCommodoreId && selectedOpenMode !== "queue")) return;
+    if (!sessionActive || quitting || disposed || !chatOpen || !selectedCommodoreId) return;
     chatShowGeneration += 1;
     const showGen = chatShowGeneration;
     workArea = resolveActiveWorkArea(false);
@@ -1526,14 +1517,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       }
     }
     registeredShortcutAccelerator = null;
-    if (registeredQueueShortcutAccelerator !== null && deps.globalShortcut) {
-      try {
-        deps.globalShortcut.unregister(registeredQueueShortcutAccelerator);
-      } catch {
-        // 이미 해제된 단축키는 무시한다.
-      }
-    }
-    registeredQueueShortcutAccelerator = null;
   };
 
   const summonChatInternal = (): { readonly ok: true } => {
@@ -1625,50 +1608,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     return { ok: true };
   };
 
-  const openAttentionQueueInternal = (): { readonly ok: true } => {
-    if (!enabled || quitting || disposed) return { ok: true };
-    if (
-      chatOpen
-      && selectedOpenMode === "queue"
-      && chatWindow
-      && !chatWindow.isDestroyed()
-    ) {
-      closeChatInternal(true);
-      return { ok: true };
-    }
-    const hadOpenChat = chatOpen && chatWindow !== null && !chatWindow.isDestroyed() && chatWindow.isVisible();
-    const captureWait = !hadOpenChat && platform === "darwin" ? captureFrontmostBeforeActivate() : null;
-    if (snoozed) {
-      snoozed = false;
-    }
-    if (!sessionActive) {
-      sessionActive = true;
-      try {
-        ensureOverlayWindow();
-        deps.hideMainWindow();
-        mainWindowVisible = false;
-      } catch (error) {
-        sessionActive = false;
-        teardownWindowsForDisableOrQuit(true);
-        deps.log?.(`companion queue enter failed: ${error instanceof Error ? error.message : String(error)}`);
-        return { ok: true };
-      }
-    } else if (!overlayVisible) {
-      ensureOverlayWindow();
-    }
-    clearPendingSummon();
-    chatOpen = true;
-    selectedOpenAsk = false;
-    selectedOpenMode = "queue";
-    if (!selectedCommodoreId && lastSelectedCommodoreId) {
-      selectedCommodoreId = lastSelectedCommodoreId;
-      selectedConnectionId = lastSelectedConnectionId ?? homeConnectionId;
-    }
-    clearOverlayHover();
-    ensureAndShowChatWindow(captureWait);
-    return { ok: true };
-  };
-
   const syncGlobalShortcut = (): void => {
     const shouldRegister = enabled && shortcutEnabled && !quitting && !disposed && deps.globalShortcut !== undefined;
     if (!shouldRegister) {
@@ -1676,11 +1615,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       shortcutStatus = "disabled";
       return;
     }
-    if (
-      registeredShortcutAccelerator === shortcutAccelerator
-      && shortcutStatus === "registered"
-      && (registeredQueueShortcutAccelerator !== null || shortcutAccelerator === DEFAULT_COMPANION_QUEUE_SHORTCUT_ACCELERATOR)
-    ) {
+    if (registeredShortcutAccelerator === shortcutAccelerator && shortcutStatus === "registered") {
       return;
     }
     unregisterGlobalShortcut();
@@ -1700,19 +1635,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       registeredShortcutAccelerator = null;
       shortcutStatus = "conflict";
       deps.log?.(`companion globalShortcut register failed: ${error instanceof Error ? error.message : String(error)}`);
-    }
-    // F1: 바탕화면 통합 결재함 단축키(`Alt+Shift+A`)도 보조 등록한다(충돌 시 summon 상태는 유지).
-    if (shortcutAccelerator !== DEFAULT_COMPANION_QUEUE_SHORTCUT_ACCELERATOR) {
-      try {
-        const queueOk = deps.globalShortcut!.register(DEFAULT_COMPANION_QUEUE_SHORTCUT_ACCELERATOR, () => {
-          openAttentionQueueInternal();
-        });
-        if (queueOk) {
-          registeredQueueShortcutAccelerator = DEFAULT_COMPANION_QUEUE_SHORTCUT_ACCELERATOR;
-        }
-      } catch {
-        // 보조 단축키 등록 실패는 컴패니언 동작을 막지 않는다.
-      }
     }
   };
 
@@ -1749,7 +1671,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         || next.remoteIndicatorEnabled !== behaviorPreferences.remoteIndicatorEnabled
         || next.hideOnFullScreen !== behaviorPreferences.hideOnFullScreen
         || next.stillOnBattery !== behaviorPreferences.stillOnBattery
-        || next.taskforceNotifyEnabled !== behaviorPreferences.taskforceNotifyEnabled
         || next.commandReactionsEnabled !== behaviorPreferences.commandReactionsEnabled;
 
       // P2: 배터리 절전 강제 중 사용자가 직접 차분하게/활발하게를 선택하면 일시 예외를 활성화하고,
@@ -1789,41 +1710,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       return currentState();
     },
 
-    openAttentionQueue(): { readonly ok: true } {
-      return openAttentionQueueInternal();
-    },
-
-    markTaskforceSeen(input: CompanionMarkTaskforceSeenInput): { readonly ok: true } {
-      const targetConnectionId = resolveAllowedConnectionId(input.connectionId);
-      if (
-        typeof input.taskforceId === "string"
-        && input.taskforceId.trim().length > 0
-        && typeof input.seenSeq === "number"
-        && Number.isFinite(input.seenSeq)
-        && input.seenSeq > 0
-        && (input.connectionId === undefined || targetConnectionId !== null)
-      ) {
-        const key = formatCompanionTaskforceSeenKey(targetConnectionId, input.taskforceId);
-        const nextSeq = Math.floor(input.seenSeq);
-        if (nextSeq > (seenTaskforceSeq[key] ?? 0)) {
-          seenTaskforceSeq[key] = nextSeq;
-          const keys = Object.keys(seenTaskforceSeq);
-          if (keys.length > 256) {
-            for (const staleKey of keys.slice(0, keys.length - 256)) {
-              delete seenTaskforceSeq[staleKey];
-            }
-          }
-          savePrefs();
-        }
-      }
-      deps.getBridge()?.emit("companion.taskforceSeen", {
-        taskforceId: input.taskforceId,
-        ...(input.connectionId !== undefined ? { connectionId: input.connectionId } : {}),
-        ...(input.seenSeq !== undefined ? { seenSeq: input.seenSeq } : {}),
-      });
-      return { ok: true };
-    },
-
     getOverlayBootstrapData(): CompanionOverlayBootstrapData {
       const visible = enabled && !snoozed && !quitting && !disposed && (overlayVisible || (overlayWindow !== null && !overlayWindow.isDestroyed()));
       return {
@@ -1848,7 +1734,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         ...(Object.keys(actorPositions).length > 0 ? { actorPositions: { ...actorPositions } } : {}),
         preferences: effectivePreferences(),
         batteryStillActive: isBatteryStillActive(),
-        ...(Object.keys(seenTaskforceSeq).length > 0 ? { seenTaskforceSeq: { ...seenTaskforceSeq } } : {}),
       };
     },
 
@@ -1870,7 +1755,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         displayLabel: selectedDisplayLabel,
         ...(selectedOpenAsk ? { openAsk: true } : {}),
         ...(selectedOpenMode !== undefined ? { openMode: selectedOpenMode } : {}),
-        ...(Object.keys(seenTaskforceSeq).length > 0 ? { seenTaskforceSeq: { ...seenTaskforceSeq } } : {}),
       };
     },
 

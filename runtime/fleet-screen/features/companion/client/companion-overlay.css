@@ -198,31 +198,6 @@
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
 }
 
-.companion-overlay-taskforce-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.42);
-  background: var(--aurora);
-  color: #111113;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-bold);
-  line-height: 1;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.42);
-}
-
-.companion-overlay-stage[data-companion-theme="light"] .companion-overlay-taskforce-badge {
-  border-color: #ffffff;
-  background: var(--aurora-deep);
-  color: #ffffff;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
-}
-
 .companion-overlay-error-badge {
   display: inline-flex;
   align-items: center;
@@ -514,11 +489,6 @@
   cursor: pointer;
 }
 
-.companion-overlay-menu-kbd {
-  font-size: var(--t-2xs);
-  opacity: 0.6;
-}
-
 .companion-overlay-menu-check {
   width: 14px;
   text-align: center;
@@ -585,7 +555,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .companion-overlay-taskforce-badge,
   .companion-overlay-badge-btn,
   .companion-overlay-marker {
     animation: none;

@@ -57,7 +57,7 @@ export type CompanionMotionMode = "calm" | "lively" | "still";
 
 export type CompanionRoamRange = "edge-band" | "free" | "pinned";
 
-export type CompanionChatOpenMode = "chat" | "ask" | "approvals" | "objectives" | "queue" | "taskforce";
+export type CompanionChatOpenMode = "chat" | "ask" | "approvals" | "objectives";
 
 export interface CompanionDisplayDescriptor {
   readonly id: number;
@@ -74,7 +74,6 @@ export interface CompanionBehaviorPreferences {
   readonly remoteIndicatorEnabled: boolean;
   readonly hideOnFullScreen: boolean;
   readonly stillOnBattery: boolean;
-  readonly taskforceNotifyEnabled: boolean;
   readonly commandReactionsEnabled: boolean;
 }
 
@@ -89,19 +88,12 @@ export const DEFAULT_COMPANION_BEHAVIOR_PREFERENCES: CompanionBehaviorPreference
   remoteIndicatorEnabled: true,
   hideOnFullScreen: false,
   stillOnBattery: false,
-  taskforceNotifyEnabled: false,
   commandReactionsEnabled: true,
 };
 
 export type CompanionCommandReactionKind = ActorCommandReactionKind;
 
 export type CompanionCommandReactionEvent = ActorCommandReactionEvent;
-
-export interface CompanionTaskforceSeenInput {
-  readonly connectionId?: string | null | undefined;
-  readonly taskforceId: string;
-  readonly seenSeq?: number | undefined;
-}
 
 export interface CompanionActorSelection {
   readonly commodoreId: string;
@@ -120,7 +112,6 @@ export interface CompanionActorSpec extends WorldCommodoreActorSpec {
   readonly approvalCount?: number | undefined;
   readonly hasObjectiveAttention?: boolean | undefined;
   readonly hasErrorState?: boolean | undefined;
-  readonly hasTaskforceUnread?: boolean | undefined;
   readonly lastCommandReaction?: CompanionCommandReactionEvent | null | undefined;
 }
 
@@ -162,7 +153,6 @@ export interface CompanionOverlayMarker {
   readonly approvalCount?: number | undefined;
   readonly hasObjectiveAttention?: boolean | undefined;
   readonly hasErrorState?: boolean | undefined;
-  readonly hasTaskforceUnread?: boolean | undefined;
   readonly hasHat?: boolean | undefined;
   readonly attentionKind: CompanionAttentionKind | null;
   readonly isHovered: boolean;
@@ -210,7 +200,6 @@ export interface CompanionActorPerfEntry {
   readonly approvalCount?: number | undefined;
   readonly hasObjectiveAttention?: boolean | undefined;
   readonly hasErrorState?: boolean | undefined;
-  readonly hasTaskforceUnread?: boolean | undefined;
   readonly hat?: WorldAdmiralHat | null | undefined;
   readonly dragging: boolean;
   readonly snappedEdge: CompanionSnapEdge | null;
@@ -302,6 +291,5 @@ export interface CompanionOverlayHostCallbacks {
   readonly onGatherToEdge?: (() => void) | undefined;
   readonly onResetPositions?: (() => void) | undefined;
   readonly onPreferencesChange?: ((patch: CompanionBehaviorPreferencesPatch) => void) | undefined;
-  readonly onOpenAttentionQueue?: (() => void) | undefined;
   readonly onSelectDisplay?: ((displayId: number) => void) | undefined;
 }

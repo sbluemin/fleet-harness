@@ -24,7 +24,6 @@ import {
   type CompanionRenderPerfStats,
   type CompanionRoamRange,
   type CompanionSavedActorPosition,
-  type CompanionTaskforceSeenInput,
   type CompanionWorkArea,
 } from "../shared/companion-types.js";
 import {
@@ -38,7 +37,6 @@ import {
   type CompanionCommodoreSource,
 } from "./companion-commodore-source.js";
 import { getCompanionT, resolveCompanionLocale } from "./i18n.js";
-import { usesAppleCommandKey } from "../../../core/client/src/runtime/keyboard-convention.js";
 
 const OVERLAY_MARKER_EDGE_MARGIN_PX = 8;
 const OVERLAY_MARKER_EDGE_ALIGN_ZONE_PX = 76;
@@ -203,7 +201,6 @@ export interface CompanionOverlayStageProps {
   readonly homeConnectionId: string | null;
   readonly connections?: readonly CompanionConnectionDescriptor[] | undefined;
   readonly displays?: readonly CompanionDisplayDescriptor[] | undefined;
-  readonly platform?: "darwin" | "win32" | "unknown" | undefined;
   readonly transport: CompanionHostTransport;
   readonly workArea: CompanionWorkArea;
   readonly visible: boolean;
@@ -216,7 +213,6 @@ export interface CompanionOverlayStageProps {
   readonly actorPositions?: Readonly<Record<string, CompanionSavedActorPosition>> | undefined;
   readonly behaviorPreferences?: CompanionBehaviorPreferences | undefined;
   readonly batteryStillActive?: boolean | undefined;
-  readonly initialSeenTaskforceSeq?: Readonly<Record<string, number>> | undefined;
   readonly callbacks?: CompanionOverlayHostCallbacks | undefined;
   readonly initialRoamDelayMs?: number | undefined;
   readonly roamConfig?: CompanionRoamConfig | undefined;
@@ -228,7 +224,6 @@ export function CompanionOverlayStage({
   homeConnectionId,
   connections,
   displays,
-  platform,
   transport,
   workArea,
   visible,
@@ -241,7 +236,6 @@ export function CompanionOverlayStage({
   actorPositions,
   behaviorPreferences,
   batteryStillActive = false,
-  initialSeenTaskforceSeq,
   callbacks,
   initialRoamDelayMs,
   roamConfig,
@@ -299,7 +293,6 @@ export function CompanionOverlayStage({
     actorPositions,
     behaviorPreferences: effectivePreferences,
     batteryStillActive,
-    initialSeenTaskforceSeq,
     initialRoamDelayMs,
     roamConfig,
   });
@@ -515,7 +508,6 @@ export function CompanionOverlayStage({
       locale: initial.locale,
       visible: initial.visible,
       commodoreGifts: initial.commodoreGifts,
-      initialSeenTaskforceSeq: initial.initialSeenTaskforceSeq,
       onActorsChanged(actors) {
         runtime.syncActors(actors);
       },
@@ -602,8 +594,7 @@ export function CompanionOverlayStage({
         cb?.onSnooze
         || cb?.onGatherToEdge
         || cb?.onResetPositions
-        || cb?.onPreferencesChange
-        || cb?.onOpenAttentionQueue,
+        || cb?.onPreferencesChange,
       );
       if (!hasMenuCallbacks) {
         runtime.handleContextMenu(localX, localY);
@@ -765,9 +756,6 @@ export function CompanionOverlayStage({
   };
 
   const isKo = resolveCompanionLocale(locale) === "ko";
-  const isDarwin = platform === "darwin"
-    || (platform === undefined && usesAppleCommandKey());
-  const queueShortcutLabel = isDarwin ? "⌥⇧A" : "Alt+Shift+A";
   const selectedActorKey = selectedCommodoreId
     ? buildCompanionActorKey(selectedConnectionId ?? homeConnectionId ?? "", selectedCommodoreId)
     : null;
@@ -834,10 +822,6 @@ export function CompanionOverlayStage({
               isRemoteConnection
               && !showNametag
               && effectivePreferences.remoteIndicatorEnabled;
-            // F1: 단체방 오버레이 알림은 기본 무소음이며 taskforceNotifyEnabled가 켜졌을 때만 미세 호흡 배지로 노출.
-            const showTaskforceBadge =
-              effectivePreferences.taskforceNotifyEnabled
-              && marker.hasTaskforceUnread === true;
 
             const askAriaLabel = isKo
               ? `${marker.name}: 질문 답변 열기`
@@ -851,9 +835,6 @@ export function CompanionOverlayStage({
             const errorAriaLabel = isKo
               ? `${marker.name}: 오류 원인·재시도 열기`
               : `${marker.name}: Open error details and retry`;
-            const taskforceAriaLabel = isKo
-              ? `${marker.name}: 단체방 열기`
-              : `${marker.name}: Open taskforce`;
 
             return (
               <div
@@ -879,7 +860,7 @@ export function CompanionOverlayStage({
                     )}
                   </span>
                 )}
-                {(hasAsk || hasToolApproval || hasObjective || hasErrorState || showRemoteIndicator || showTaskforceBadge) && (
+                {(hasAsk || hasToolApproval || hasObjective || hasErrorState || showRemoteIndicator) && (
                   <span className="companion-overlay-badge-row">
                     {showRemoteIndicator && (
                       <span
@@ -890,24 +871,6 @@ export function CompanionOverlayStage({
                       >
                         {marker.connectionKind === "wsl" ? "W" : "R"}
                       </span>
-                    )}
-                    {showTaskforceBadge && (
-                      <button
-                        type="button"
-                        className="companion-overlay-taskforce-badge companion-overlay-badge-btn"
-                        data-companion-taskforce-badge={marker.commodoreId}
-                        data-companion-badge-button="taskforce"
-                        aria-label={taskforceAriaLabel}
-                        title={taskforceAriaLabel}
-                        onPointerEnter={handleBadgePointerEnter}
-                        onPointerLeave={handleBadgePointerLeave}
-                        onPointerDown={(event) => {
-                          if (event.button === 0) event.stopPropagation();
-                        }}
-                        onClick={(event) => handleBadgeClick(event, markerKey, "taskforce")}
-                      >
-                        •
-                      </button>
                     )}
                     {hasAsk && (
                       <button
@@ -1040,22 +1003,6 @@ export function CompanionOverlayStage({
             >
               {t("companion.menu.openChat")}
             </button>
-            {callbacks?.onOpenAttentionQueue && (
-              <button
-                type="button"
-                role="menuitem"
-                className="companion-overlay-menu-item"
-                data-companion-menu-action="open-attention-queue"
-                onMouseEnter={() => setOpenSubmenu(null)}
-                onClick={() => {
-                  closeContextMenu();
-                  callbacks.onOpenAttentionQueue?.();
-                }}
-              >
-                <span>{t("companion.menu.openAttentionQueue")}</span>
-                <span className="companion-overlay-menu-kbd">{queueShortcutLabel}</span>
-              </button>
-            )}
             <div className="companion-overlay-menu-sep" role="separator" />
             <button
               ref={motionTriggerRef}
@@ -1335,19 +1282,6 @@ export function CompanionOverlayStage({
                   {effectivePreferences.remoteIndicatorEnabled ? "✓" : ""}
                 </span>
               </button>
-              <button
-                type="button"
-                role="menuitemcheckbox"
-                aria-checked={effectivePreferences.taskforceNotifyEnabled}
-                className="companion-overlay-menu-item companion-overlay-menu-toggle"
-                data-companion-menu-action="toggle-taskforce-notify"
-                onClick={() => applyPreferencesPatch({ taskforceNotifyEnabled: !effectivePreferences.taskforceNotifyEnabled })}
-              >
-                <span>{t("companion.menu.taskforceNotify")}</span>
-                <span className="companion-overlay-menu-check" aria-hidden="true">
-                  {effectivePreferences.taskforceNotifyEnabled ? "✓" : ""}
-                </span>
-              </button>
               {displays && displays.length > 1 && callbacks?.onSelectDisplay && (
                 <>
                   <div className="companion-overlay-menu-sep" role="separator" />
@@ -1388,7 +1322,6 @@ export interface CompanionOverlayMountState {
   readonly homeConnectionId: string | null;
   readonly connections?: readonly CompanionConnectionDescriptor[] | undefined;
   readonly displays?: readonly CompanionDisplayDescriptor[] | undefined;
-  readonly platform?: "darwin" | "win32" | "unknown" | undefined;
   readonly workArea: CompanionWorkArea;
   readonly visible: boolean;
   readonly paused?: boolean | undefined;
@@ -1400,7 +1333,6 @@ export interface CompanionOverlayMountState {
   readonly actorPositions?: Readonly<Record<string, CompanionSavedActorPosition>> | undefined;
   readonly behaviorPreferences?: CompanionBehaviorPreferences | undefined;
   readonly batteryStillActive?: boolean | undefined;
-  readonly initialSeenTaskforceSeq?: Readonly<Record<string, number>> | undefined;
 }
 
 export interface CompanionOverlayMountOptions {
@@ -1414,7 +1346,6 @@ export interface CompanionOverlayMountOptions {
 export interface CompanionOverlayMountHandle {
   update(patch: Partial<CompanionOverlayMountState>): void;
   invalidateAppearance(kind: CompanionAppearanceInvalidationKind): void;
-  markTaskforceSeen(input: CompanionTaskforceSeenInput): void;
   syncExternalPointer(pointer: { readonly x: number; readonly y: number } | null): void;
   gatherToEdge(): void;
   resetPositions(): void;
@@ -1432,7 +1363,6 @@ export function mountCompanionOverlay(
   let activeSource: CompanionCommodoreSource | null = null;
   let activeRuntime: Companion3dRuntimeHandle | null = null;
   const pendingInvalidations = new Set<CompanionAppearanceInvalidationKind>();
-  const pendingTaskforceSeen: CompanionTaskforceSeenInput[] = [];
   let pendingExternalPointer: { readonly value: { readonly x: number; readonly y: number } | null } | null = null;
   const root: Root = createRoot(container);
 
@@ -1443,12 +1373,6 @@ export function mountCompanionOverlay(
         source.invalidateAppearance(kind);
       }
       pendingInvalidations.clear();
-    }
-    if (source && pendingTaskforceSeen.length > 0) {
-      for (const seen of pendingTaskforceSeen) {
-        source.markTaskforceSeen(seen);
-      }
-      pendingTaskforceSeen.length = 0;
     }
   };
 
@@ -1469,7 +1393,6 @@ export function mountCompanionOverlay(
         homeConnectionId={state.homeConnectionId}
         connections={state.connections}
         displays={state.displays}
-        platform={state.platform}
         transport={options.transport}
         workArea={state.workArea}
         visible={state.visible}
@@ -1482,7 +1405,6 @@ export function mountCompanionOverlay(
         actorPositions={state.actorPositions}
         behaviorPreferences={state.behaviorPreferences}
         batteryStillActive={state.batteryStillActive}
-        initialSeenTaskforceSeq={state.initialSeenTaskforceSeq}
         callbacks={options.callbacks}
         initialRoamDelayMs={options.initialRoamDelayMs}
         roamConfig={options.roamConfig}
@@ -1506,14 +1428,6 @@ export function mountCompanionOverlay(
         activeSource.invalidateAppearance(kind);
       } else {
         pendingInvalidations.add(kind);
-      }
-    },
-    markTaskforceSeen(input) {
-      if (unmounted) return;
-      if (activeSource) {
-        activeSource.markTaskforceSeen(input);
-      } else {
-        pendingTaskforceSeen.push(input);
       }
     },
     syncExternalPointer(pointer) {
@@ -1561,7 +1475,6 @@ export function mountCompanionOverlay(
       activeSource = null;
       activeRuntime = null;
       pendingInvalidations.clear();
-      pendingTaskforceSeen.length = 0;
       pendingExternalPointer = null;
       root.unmount();
     },
