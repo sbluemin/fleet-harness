@@ -284,4 +284,20 @@ describe("the-world engine resource cleanup", () => {
     }
     aura.dispose();
   });
+
+  it("W5: bounds localSpeeches in world-store and clears them on unload and cold re-entry", async () => {
+    const store = await import("../world-store.js");
+    store.unloadTheWorld();
+    store.enterTheWorld({ reducedMotion: true });
+    for (let i = 0; i < 80; i += 1) {
+      store.pushActorSpeech(`actor-${i}`, `msg-${i}`);
+    }
+    const keysAfterPush = Object.keys(store.getWorldStoreSnapshot().localSpeeches);
+    expect(keysAfterPush.length).toBeLessThanOrEqual(64);
+    expect(store.getWorldStoreSnapshot().localSpeeches["actor-79"]?.text).toBe("msg-79");
+    expect(store.getWorldStoreSnapshot().localSpeeches["actor-0"]).toBeUndefined();
+
+    store.unloadTheWorld();
+    expect(Object.keys(store.getWorldStoreSnapshot().localSpeeches)).toHaveLength(0);
+  });
 });
