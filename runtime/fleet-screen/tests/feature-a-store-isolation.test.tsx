@@ -34,15 +34,16 @@ import {
 
 // A-owned stores — importing registers every remaining (다) switch reset handler.
 import { loadModelRoster, readModelRoster } from "../features/ai-gateway/client/model-roster-store.js";
-import { clearComposerInbox, drainComposerInbox, pruneComposerInbox, pushComposerInbox } from "../features/execution/client/agent/chat/composer-inbox.js";
+import { clearComposerInbox, drainComposerInbox, pushComposerInbox } from "../features/execution/client/agent/chat/composer-inbox.js";
 import { demandGroupTimeline, installGroupTimeline, resetGroupTimelineStore, useGroupTimeline } from "../features/execution/client/agent/chat/group-timeline-store.js";
-import { frameCommanderLedger, isCommanderLedgerChosen, pruneCommanderLedgers, setCommanderLedger } from "../features/execution/client/agent/chat/group/commander-ledger.js";
-import { disposeGroupComposerDraft, fillGroupComposerDraft, getGroupComposerDraft, pruneGroupComposerDrafts, readGroupComposerDraftText } from "../features/execution/client/agent/chat/group/group-composer.js";
-import { agentExecution } from "../features/execution/client/agent/index.js";
+import { frameCommanderLedger, isCommanderLedgerChosen, setCommanderLedger } from "../features/execution/client/agent/chat/group/commander-ledger.js";
+import { disposeGroupComposerDraft, fillGroupComposerDraft, getGroupComposerDraft, readGroupComposerDraftText } from "../features/execution/client/agent/chat/group/group-composer.js";
+import { agentExecution, installAgentExecution } from "../features/execution/client/agent/index.js";
+import { OBJECTIVE_PURGED_EVENT } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import { useAttachmentUpload } from "../features/objectives/client/attachments.js";
 import { GroupConversation, type ConversationLogSnapshot } from "../features/execution/client/agent/chat/group/group-conversation.js";
 import { ConversationCommodoreContext } from "../features/execution/client/agent/chat/group/speaker-mark.js";
-import { clearObjectiveReveal, getObjectiveReveal, pruneObjectiveReveals, recordObjectiveReveal } from "../features/execution/client/agent/experiments-api.js";
+import { clearObjectiveReveal, getObjectiveReveal, recordObjectiveReveal } from "../features/execution/client/agent/experiments-api.js";
 import { getAgentState, getSessionStep, hydrateSessions, selectSession } from "../features/execution/client/agent/store.js";
 import { approvalItems, approvalOpen, installApprovals, openApprovalList } from "../features/execution/client/approval/store.js";
 import {
@@ -1259,8 +1260,9 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     }
   });
 
-  it("prunes group composer drafts (revoking blob URLs), composer inbox files, commander ledgers, and reveals when objectives are closed or disappear", async () => {
+  it("preserves group drafts, inbox, ledgers, and reveals across archive and clears them only on purge or closeObjective (M3)", async () => {
     const revokedUrls: string[] = [];
+    const deletePaths: string[] = [];
     let urlSeq = 0;
     vi.stubGlobal("URL", {
       createObjectURL: () => `blob:m3-${++urlSeq}`,
@@ -1268,9 +1270,42 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     });
     const store = createMockServer(
       "srv-m3",
-      () => new Response(JSON.stringify({ id: "att-m3" }), { status: 200 }),
+      (path, init) => {
+        if (init?.method === "DELETE") deletePaths.push(path);
+        return new Response(JSON.stringify({ id: "att-m3" }), { status: 200 });
+      },
     );
     unbindServer = bindActiveServerForTest(store);
+    const channelListeners = new Map<string, Set<(payload: unknown) => void>>();
+    const consoleListeners = new Set<() => void>();
+    let liveRecords: Array<{ readonly id: string }> = [{ id: "obj-dead" }, { id: "obj-live" }];
+    const emitEvent = (channel: string, payload: unknown) => {
+      for (const listener of [...(channelListeners.get(channel) ?? [])]) listener(payload);
+    };
+    const disposeInstall = installAgentExecution({
+      api: { resync: () => Promise.resolve() } as never,
+      consoleEvents: {
+        subscribe: (channel: string, listener: (payload: unknown) => void) => {
+          const set = channelListeners.get(channel) ?? new Set();
+          set.add(listener);
+          channelListeners.set(channel, set);
+          return () => { set.delete(listener); };
+        },
+        onReconnect: () => () => undefined,
+      } as never,
+      consoleState: {
+        getObjectiveRecords: () => liveRecords,
+        getActiveObjectiveId: () => null,
+        subscribe: (listener: () => void) => {
+          consoleListeners.add(listener);
+          return () => { consoleListeners.delete(listener); };
+        },
+      } as never,
+      notifications: { emit: () => undefined, dismiss: () => undefined } as never,
+      conversation: { isActive: () => false, subscribe: () => () => undefined } as never,
+      objectiveRecords: { getObjectiveRecords: () => liveRecords, focus: () => undefined } as never,
+      runtime: { setHydration: () => undefined, setRuntime: () => undefined, clearRuntime: () => undefined } as never,
+    } as never);
     try {
       fillGroupComposerDraft("obj-dead", "unsent group text", store);
       fillGroupComposerDraft("obj-live", "keep me", store);
@@ -1286,15 +1321,22 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
       recordObjectiveReveal({ objectiveId: "obj-dead", reason: "done", at: 1 });
       recordObjectiveReveal({ objectiveId: "obj-live", reason: "active", at: 2 });
 
-      const live = new Set(["obj-live"]);
-      pruneGroupComposerDrafts(live, store);
-      pruneComposerInbox(live, store);
-      pruneCommanderLedgers(live, store);
-      pruneObjectiveReveals(live);
+      // 1) Archive (objective:cluster-changed + leaving live records) must NOT discard group draft/inbox/ledger/reveal or issue DELETE.
+      liveRecords = [{ id: "obj-live" }];
+      emitEvent("objective:cluster-changed", { removedIds: ["obj-dead"] });
+      for (const listener of [...consoleListeners]) listener();
+      expect(readGroupComposerDraftText("obj-dead", store)).toBe("unsent group text");
+      expect(isCommanderLedgerChosen("obj-dead", store)).toBe(true);
+      expect(getObjectiveReveal("obj-dead")).toMatchObject({ objectiveId: "obj-dead" });
+      expect(deletePaths).toEqual([]);
+      expect(revokedUrls).toEqual([]);
 
+      // 2) Permanent purge clears group draft (revoking blob URL locally with 0 remote DELETE), inbox, ledger, and reveal.
+      emitEvent(OBJECTIVE_PURGED_EVENT, { objectiveId: "obj-dead" });
       expect(readGroupComposerDraftText("obj-dead", store)).toBe("");
       expect(readGroupComposerDraftText("obj-live", store)).toBe("keep me");
       expect(revokedUrls).toContain("blob:m3-1");
+      expect(deletePaths).toEqual([]);
       expect(drainComposerInbox("obj-dead", store)).toEqual([]);
       expect(drainComposerInbox("obj-live", store)).toHaveLength(1);
       expect(isCommanderLedgerChosen("obj-dead", store)).toBe(false);
@@ -1302,13 +1344,14 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
       expect(getObjectiveReveal("obj-dead")).toBeNull();
       expect(getObjectiveReveal("obj-live")).toMatchObject({ objectiveId: "obj-live" });
 
-      // Explicit per-objective cleanup helpers also clear live entries.
+      // 3) Explicit per-objective cleanup helpers (used by closeObjective) also clear live entries.
       disposeGroupComposerDraft("obj-live", store);
       clearComposerInbox("obj-live", store);
       clearObjectiveReveal("obj-live");
       expect(readGroupComposerDraftText("obj-live", store)).toBe("");
       expect(getObjectiveReveal("obj-live")).toBeNull();
     } finally {
+      disposeInstall();
       vi.unstubAllGlobals();
     }
   });

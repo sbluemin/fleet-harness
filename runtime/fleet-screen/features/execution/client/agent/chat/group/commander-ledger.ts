@@ -72,21 +72,6 @@ export function setCommanderLedger(rootObjectiveId: string, open: boolean, targe
   notify();
 }
 
-export function pruneCommanderLedgers(liveObjectiveIds: ReadonlySet<string>, targetStore?: ServerStore | null): void {
-  const bucket = getBucket(targetStore);
-  let changed = false;
-  for (const id of bucket.chosen) {
-    if (!liveObjectiveIds.has(id)) { changed = true; break; }
-  }
-  if (!changed) return;
-  const next = new Set<string>();
-  for (const id of bucket.chosen) {
-    if (liveObjectiveIds.has(id)) next.add(id);
-  }
-  bucket.chosen = next;
-  notify();
-}
-
 /** 지휘관 원장을 골랐는가 — 플러그인 능력(`conversation.ledgerObjectiveId`)이 읽는다. */
 export function isCommanderLedgerChosen(rootObjectiveId: string, targetStore?: ServerStore | null): boolean {
   return getBucket(targetStore).chosen.has(rootObjectiveId);
