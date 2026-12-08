@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { bindConsoleAreaElement } from "@fleet-console/ui/console-area";
 import { brookProfile, brookProfileInto } from "./brook-geometry.js";
+import { createProceduralLanternArch } from "./lantern-arch-prop.js";
 import { createLivingWorkflowFx } from "./living-workflow-fx.js";
 import { createPlayerAndCameraController } from "./player-controller.js";
 import { createSkyAndLighting } from "./sky-and-lighting.js";
@@ -407,5 +408,54 @@ describe("the-world engine resource cleanup", () => {
       expect(res.centerZ).toBe(expected.centerZ);
       expect(res.halfWidth).toBe(expected.halfWidth);
     }
+  });
+
+  it("W8: shares theme materials in lantern-arch-prop and plaque canvases/materials in trophy-monument-ornament with ref-counted disposal", () => {
+    const { createdCanvases } = stubCanvasDocument();
+
+    // 1. lantern-arch-prop: 동일 테마 아치 2기는 groundGlowMat 외 7개 머티리얼을 공유하고, 마지막 해제 시 모두 dispose한다.
+    const archA = createProceduralLanternArch({ theme: "sakura", phaseSeed: 1 });
+    const archB = createProceduralLanternArch({ theme: "sakura", phaseSeed: 2 });
+    const collectMats = (root: { traverse(cb: (o: unknown) => void): void }) => {
+      const mats = new Set<{ dispose(): void }>();
+      root.traverse((o) => {
+        if (o instanceof Mesh && o.material && !Array.isArray(o.material)) {
+          mats.add(o.material);
+        }
+      });
+      return mats;
+    };
+    const matsA = collectMats(archA.root);
+    const matsB = collectMats(archB.root);
+    const sharedArchMats = [...matsA].filter((m) => matsB.has(m));
+    const uniqueArchMats = [...matsA].filter((m) => !matsB.has(m));
+    expect(sharedArchMats).toHaveLength(7);
+    expect(uniqueArchMats).toHaveLength(1); // groundGlowMat (phaseSeed별 독립)
+
+    const sharedArchSpies = sharedArchMats.map((m) => vi.spyOn(m, "dispose"));
+    const uniqueArchSpy = vi.spyOn(uniqueArchMats[0]!, "dispose");
+    archA.dispose();
+    expect(uniqueArchSpy).toHaveBeenCalledTimes(1);
+    for (const spy of sharedArchSpies) expect(spy).toHaveBeenCalledTimes(0);
+    archB.dispose();
+    for (const spy of sharedArchSpies) expect(spy).toHaveBeenCalledTimes(1);
+
+    // 2. trophy-monument-ornament: 동일 등급·성과·톤 기념비 2기는 512×288 명판 캔버스 2장과 7개 머티리얼을 100% 공유한다.
+    const canvasBefore = createdCanvases.length;
+    const trA = createTrophyMonumentOrnament({ completedCount: 6, prCount: 2, evidenceCount: 1, toneHex: 0xfbbf24 });
+    const trB = createTrophyMonumentOrnament({ completedCount: 9, prCount: 4, evidenceCount: 1, toneHex: 0xfbbf24 });
+    expect(createdCanvases.length - canvasBefore).toBe(2); // 4장이 아닌 2장만 생성
+    const trMatsA = collectMats(trA.root);
+    const trMatsB = collectMats(trB.root);
+    expect([...trMatsA].every((m) => trMatsB.has(m))).toBe(true);
+    const trMatSpies = [...trMatsA].map((m) => vi.spyOn(m, "dispose"));
+
+    trA.dispose();
+    for (const spy of trMatSpies) expect(spy).toHaveBeenCalledTimes(0);
+    expect(createdCanvases.slice(canvasBefore).every((c) => c.width > 0 && c.height > 0)).toBe(true);
+
+    trB.dispose();
+    for (const spy of trMatSpies) expect(spy).toHaveBeenCalledTimes(1);
+    expect(createdCanvases.slice(canvasBefore).every((c) => c.width === 0 && c.height === 0)).toBe(true);
   });
 });
