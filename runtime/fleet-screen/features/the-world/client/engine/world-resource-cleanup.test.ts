@@ -2,6 +2,7 @@ import { BoxGeometry, DirectionalLight, DynamicDrawUsage, InstancedMesh, Mesh, M
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { bindConsoleAreaElement } from "@fleet-console/ui/console-area";
+import { brookProfile, brookProfileInto } from "./brook-geometry.js";
 import { createLivingWorkflowFx } from "./living-workflow-fx.js";
 import { createPlayerAndCameraController } from "./player-controller.js";
 import { createSkyAndLighting } from "./sky-and-lighting.js";
@@ -395,5 +396,16 @@ describe("the-world engine resource cleanup", () => {
     boxMat.dispose();
     ctrl.dispose();
     unbindArea();
+  });
+
+  it("W7: brookProfileInto matches brookProfile bit-for-bit without allocating", () => {
+    const out = { centerZ: 0, halfWidth: 0 };
+    for (let x = -170; x <= 170; x += 17) {
+      const expected = brookProfile(x);
+      const res = brookProfileInto(x, out);
+      expect(res).toBe(out);
+      expect(res.centerZ).toBe(expected.centerZ);
+      expect(res.halfWidth).toBe(expected.halfWidth);
+    }
   });
 });
