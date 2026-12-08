@@ -15,6 +15,7 @@ import { encodeAccessLink } from "@fleet-console/protocol/remote";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DESKTOP_APP_ORIGIN, createDesktopAppProtocolHandler } from "../src/app-scheme.js";
+import { shellPublishHeaders, type ManagedBrowserConnection } from "../src/browser-connection.js";
 import {
   createConnectionJoinExecutor,
   createExternalAccessLinkCoordinator,
@@ -38,7 +39,9 @@ import {
   extractDownloadFallbackFilename,
   forceAttachmentContentDisposition,
   type HomeRelayLifecycleEvent,
+  type ManagedRelayLifecycleEvent,
 } from "../src/connection-relay.js";
+import { wslConnectionKey } from "../src/wsl-console-manager.js";
 import type { CompanionAppearanceInvalidationKind } from "../bridge/companion.js";
 import { toBridgeConnectionRecords } from "../src/own-screen-controller.js";
 import { createHomeShellRepublisher, type HomeInstanceChangedEvent } from "../src/home-shell-republisher.js";
@@ -2746,6 +2749,383 @@ describe("own-screen home shell republisher (main-process signals)", () => {
     }, { timeout: 2_000 });
 
     relay.cancelRelay("home-sse-3");
+    await reader3.cancel().catch(() => {});
+  });
+
+  it("publishes desktop shell proof to managed WSL Consoles (accessPath=wsl) so relayed Desktop viewers receive native browserPreviews and preview-frame, and republishes across home origin change and WSL relay reconnect", async () => {
+    const ownerId = "desktop-owner-win11";
+    const wslManagedKey = "ubuntu-wsl-1";
+    const wslLookupKey = wslConnectionKey(wslManagedKey);
+    const previewJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+    let wslToken = "wsl-token-v1";
+    let wslManagingShellProven = false;
+    const wslActiveSse = new Set<http.ServerResponse>();
+    const wslShellPuts: Array<{
+      readonly homeOrigin: string | null;
+      readonly authorization: string | undefined;
+      readonly owner: string | undefined;
+      readonly secFetchSite: string | undefined;
+      readonly accepted: boolean;
+    }> = [];
+    const samplePreview = {
+      ownerId: "obj-wsl-1",
+      participantId: "cmdr-wsl-1",
+      actorLabel: "Commander",
+      spaceId: "commodore:cmd-1",
+      tabId: "tab-wsl-1",
+      title: "WSL Docs",
+      url: "https://example.com/",
+      action: "navigating",
+    };
+
+    const encodeSse = (event: string, payload: unknown): string => `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`;
+    const wslExecutionHost = {
+      managed: true,
+      connected: true,
+      status: "connected",
+      hostLabel: "win11-host",
+      platform: "win32",
+      accessPath: "wsl",
+    } as const;
+    const broadcastWslState = (): void => {
+      const surfaceMode = wslManagingShellProven ? "native" : "viewer";
+      const availabilityFrame = encodeSse("browser:availability", {
+        available: true,
+        reason: null,
+        executionHost: wslExecutionHost,
+        surfaceMode,
+      });
+      const useFrame = encodeSse("objective-use:state", {
+        browser: ["obj-wsl-1"],
+        browserCommodores: ["cmd-1"],
+        ...(wslManagingShellProven ? { browserPreviews: [samplePreview] } : {}),
+      });
+      for (const sseRes of wslActiveSse) {
+        if (sseRes.destroyed || sseRes.writableEnded) continue;
+        sseRes.write(availabilityFrame);
+        sseRes.write(useFrame);
+      }
+    };
+
+    const homeServerA = await startHttpTestServer((req, res) => {
+      if (req.url === DESKTOP_SHELL_PATH && req.method === "PUT") {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    const homeServerB = await startHttpTestServer((req, res) => {
+      if (req.url === DESKTOP_SHELL_PATH && req.method === "PUT") {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    const wslServer = await startHttpTestServer((req, res) => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (url.pathname === DESKTOP_SHELL_PATH && req.method === "PUT") {
+        const chunks: Buffer[] = [];
+        req.on("data", (chunk: Buffer) => chunks.push(chunk));
+        req.on("end", () => {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { homeOrigin?: string | null };
+          const authorization = typeof req.headers.authorization === "string" ? req.headers.authorization : undefined;
+          const owner = typeof req.headers[DESKTOP_BROWSER_OWNER_HEADER] === "string" ? req.headers[DESKTOP_BROWSER_OWNER_HEADER] : undefined;
+          const secFetchSite = typeof req.headers["sec-fetch-site"] === "string" ? req.headers["sec-fetch-site"] : undefined;
+          const accepted = authorization === `Bearer ${wslToken}` && owner === ownerId && secFetchSite === undefined;
+          wslShellPuts.push({
+            homeOrigin: typeof parsed.homeOrigin === "string" ? parsed.homeOrigin : null,
+            authorization,
+            owner,
+            secFetchSite,
+            accepted,
+          });
+          if (!accepted) {
+            res.writeHead(401, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "unauthorized" }));
+            return;
+          }
+          const changed = !wslManagingShellProven;
+          wslManagingShellProven = true;
+          if (changed) broadcastWslState();
+          res.writeHead(204);
+          res.end();
+        });
+        return;
+      }
+      if (url.pathname === "/api/v1/objectives/events" && req.method === "GET") {
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache",
+          Connection: "keep-alive",
+        });
+        const surfaceMode = wslManagingShellProven ? "native" : "viewer";
+        res.write(encodeSse("browser:availability", {
+          available: true,
+          reason: null,
+          executionHost: wslExecutionHost,
+          surfaceMode,
+        }));
+        res.write(encodeSse("objective-use:state", {
+          browser: ["obj-wsl-1"],
+          browserCommodores: ["cmd-1"],
+          ...(wslManagingShellProven ? { browserPreviews: [samplePreview] } : {}),
+        }));
+        wslActiveSse.add(res);
+        req.once("close", () => {
+          wslActiveSse.delete(res);
+        });
+        return;
+      }
+      if (url.pathname === "/api/v1/browser" && req.method === "GET") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({
+          available: true,
+          reason: null,
+          executionHost: wslExecutionHost,
+          surfaceMode: wslManagingShellProven ? "native" : "viewer",
+        }));
+        return;
+      }
+      if (url.pathname === "/api/v1/objective-use" && req.method === "GET") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({
+          browser: ["obj-wsl-1"],
+          browserCommodores: ["cmd-1"],
+          ...(wslManagingShellProven ? { browserPreviews: [samplePreview] } : {}),
+        }));
+        return;
+      }
+      if (url.pathname === "/api/v1/browser/objectives/commodore%3Acmd-1/preview-frame" && req.method === "GET") {
+        if (!wslManagingShellProven) {
+          res.writeHead(403, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "browser_viewer_read_only" }));
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "image/jpeg", "Content-Length": String(previewJpeg.length) });
+        res.end(previewJpeg);
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    const remoteServer = await startHttpsTestServer(CERT_A, KEY_A, FP_A, (req, res) => {
+      if (req.url === "/api/v1/objectives/events") {
+        res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8" });
+        res.write("event: ready\ndata: ok\n\n");
+        res.end();
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const registry = createConnectionRegistry();
+    registry.registerHome({ origin: homeServerA.origin });
+    registry.syncManagedTargets([{ managedKey: wslManagedKey, label: "Ubuntu", origin: wslServer.origin }]);
+    const wslRegistered = registry.findByManagedKey(wslManagedKey);
+    if (!wslRegistered) throw new Error("missing WSL managed connection");
+    const remoteRegistered = registry.upsertRemote({
+      origin: remoteServer.origin,
+      hostname: "127.0.0.1",
+      port: remoteServer.port,
+      fingerprint: FP_A,
+      label: "Remote",
+      approved: true,
+    }).connection;
+
+    let currentHomeOrigin = homeServerA.origin;
+    const currentWslConnection = (): ManagedBrowserConnection => ({
+      key: wslLookupKey,
+      origin: wslServer.origin,
+      token: wslToken,
+      ownerId,
+      accessPath: "wsl",
+    });
+
+    const managedEvents: ManagedRelayLifecycleEvent[] = [];
+    let reconciles = 0;
+    const republisher = createHomeShellRepublisher({
+      publishShellHome: async (origin, provenConnection) => {
+        const managed: ManagedBrowserConnection | null = provenConnection && provenConnection.origin === origin
+          ? provenConnection
+          : origin === wslServer.origin
+            ? currentWslConnection()
+            : origin === currentHomeOrigin
+              ? { key: "home", origin, token: "home-token", ownerId, accessPath: "loopback" }
+              : null;
+        const headers = shellPublishHeaders(origin, managed);
+        const res = await fetch(`${origin}${DESKTOP_SHELL_PATH}`, {
+          method: "PUT",
+          headers,
+          body: JSON.stringify({ homeOrigin: currentHomeOrigin }),
+        });
+        await res.arrayBuffer();
+        return { outcome: res.ok ? "accepted" : res.status === 401 ? "unauthorized" : "rejected", token: managed?.token ?? null };
+      },
+      onHomeInstanceChanged: ({ origin }) => {
+        currentHomeOrigin = origin;
+      },
+      reconcileManagedHome: () => {
+        reconciles += 1;
+      },
+      debounceReconcileMs: 15,
+    });
+    cleanups.push(() => republisher.dispose());
+
+    const relay = createConnectionRelay({
+      registry,
+      userAgent: "FleetDesktop Electron/35.0.0",
+      onHomeRelayEvent: (event) => {
+        if (event.kind === "disconnected") republisher.onHomeRelayDisconnected(event.origin);
+        else void republisher.onHomeEventStreamOpened(event.origin);
+      },
+      onManagedRelayEvent: (event) => {
+        managedEvents.push(event);
+        const key = wslConnectionKey(event.managedKey);
+        if (event.kind === "disconnected") republisher.onManagedWslRelayDisconnected(key, event.origin);
+        else void republisher.onManagedWslEventStreamOpened(key, event.origin);
+      },
+    });
+    cleanups.push(() => relay.dispose());
+    const appHandler = createDesktopAppProtocolHandler({ screenDistDir: makeTempDir(), relayHandler: relay.handler });
+
+    // A. Before home boots (activeOrigin=null), relayed viewer sees WSL as viewer-only and preview-frame is 403.
+    const preBrowser = await (await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${wslRegistered.id}/api/v1/browser`))).json();
+    expect(preBrowser).toMatchObject({ executionHost: { accessPath: "wsl" }, surfaceMode: "viewer" });
+    const preUse = await (await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${wslRegistered.id}/api/v1/objective-use`))).json() as Record<string, unknown>;
+    expect("browserPreviews" in preUse).toBe(false);
+    const preFrame = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${wslRegistered.id}/api/v1/browser/objectives/commodore%3Acmd-1/preview-frame`));
+    expect(preFrame.status).toBe(403);
+
+    // Open relayed Desktop viewer SSE stream and observe WSL BEFORE home activeOrigin is ready -> deferred without burning backoff.
+    const sseRes1 = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${wslRegistered.id}/api/v1/objectives/events`, {
+      headers: { Accept: "text/event-stream", [RELAY_REQUEST_ID_HEADER]: "wsl-sse-1" },
+    }));
+    expect(sseRes1.status).toBe(200);
+    const reader1 = sseRes1.body!.getReader();
+    const decoder = new TextDecoder();
+    const sseChunks: string[] = [];
+    const pump1 = (async () => {
+      try {
+        for (;;) {
+          const next = await reader1.read();
+          if (next.done) break;
+          sseChunks.push(decoder.decode(next.value, { stream: true }));
+        }
+      } catch { /* closed on cancel */ }
+    })();
+    await republisher.observeManagedWsl([currentWslConnection()]);
+    expect(wslShellPuts).toHaveLength(0);
+
+    // B. Home boots (noteActiveOrigin) -> tracked WSL Console immediately receives PUT /api/v1/desktop/shell with lock+owner headers and Windows homeOrigin.
+    expect(await republisher.noteActiveOrigin(homeServerA.origin)).toBe("accepted");
+    expect(wslShellPuts).toHaveLength(1);
+    expect(wslShellPuts[0]).toEqual({
+      homeOrigin: homeServerA.origin,
+      authorization: "Bearer wsl-token-v1",
+      owner: ownerId,
+      secFetchSite: undefined,
+      accepted: true,
+    });
+
+    // Already-open relayed Desktop viewer SSE immediately receives native availability + browserPreviews!
+    await vi.waitFor(() => {
+      const joined = sseChunks.join("");
+      expect(joined).toContain(`"surfaceMode":"native"`);
+      expect(joined).toContain(`"accessPath":"wsl"`);
+      expect(joined).toContain(`"browserPreviews"`);
+      expect(joined).toContain(`"tabId":"tab-wsl-1"`);
+    }, { timeout: 2_000 });
+
+    // Relayed browser status, objective-use, and preview-frame now work natively.
+    expect(await (await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${wslRegistered.id}/api/v1/browser`))).json()).toMatchObject({
+      executionHost: { accessPath: "wsl" },
+      surfaceMode: "native",
+    });
+    expect(await (await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${wslRegistered.id}/api/v1/objective-use`))).json()).toMatchObject({
+      browserPreviews: [samplePreview],
+    });
+    const liveFrame = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${wslRegistered.id}/api/v1/browser/objectives/commodore%3Acmd-1/preview-frame`));
+    expect(liveFrame.status).toBe(200);
+    expect(Buffer.from(await liveFrame.arrayBuffer())).toEqual(previewJpeg);
+
+    // C. Deduplication and unverified keepKeys preserve state; absence + re-appearance publishes directly via observeManagedWsl.
+    await republisher.observeManagedWsl([currentWslConnection()]);
+    await republisher.observeManagedWsl([], { keepKeys: new Set([wslLookupKey]) });
+    await republisher.observeManagedWsl([currentWslConnection()]);
+    expect(wslShellPuts).toHaveLength(1);
+    await republisher.observeManagedWsl([]);
+    wslManagingShellProven = false;
+    await republisher.observeManagedWsl([currentWslConnection()]);
+    expect(wslShellPuts).toHaveLength(2);
+
+    // D. Home origin change republishes the updated homeOrigin to tracked WSL Consoles.
+    await republisher.observeManagedHome({ origin: homeServerB.origin, token: "home-token-v2" });
+    expect(wslShellPuts).toHaveLength(3);
+    expect(wslShellPuts[2]?.homeOrigin).toBe(homeServerB.origin);
+
+    // E. Client cancelRelay does NOT emit a false disconnect; remote HTTPS never emits onManagedRelayEvent.
+    expect(relay.cancelRelay("wsl-sse-1")).toBe(true);
+    await reader1.cancel().catch(() => {});
+    await pump1;
+    await new Promise((r) => setTimeout(r, 30));
+    expect(managedEvents.filter((e) => e.kind === "disconnected")).toHaveLength(0);
+
+    const remoteRes = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${remoteRegistered.id}/api/v1/objectives/events`, {
+      headers: { Accept: "text/event-stream" },
+    }));
+    expect(remoteRes.status).toBe(200);
+    await remoteRes.text();
+    expect(managedEvents.some((e) => e.connectionId === remoteRegistered.id)).toBe(false);
+
+    // F. Upstream WSL SSE drop + in-place restart (new token, proof reset) -> reopen republishes with new token and restores preview-frame!
+    const sseRes2 = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${wslRegistered.id}/api/v1/objectives/events`, {
+      headers: { Accept: "text/event-stream", [RELAY_REQUEST_ID_HEADER]: "wsl-sse-2" },
+    }));
+    expect(sseRes2.status).toBe(200);
+    const reader2 = sseRes2.body!.getReader();
+    await reader2.read();
+
+    wslToken = "wsl-token-v2";
+    wslManagingShellProven = false;
+    for (const serverRes of [...wslActiveSse]) {
+      serverRes.end();
+    }
+    while (!(await reader2.read()).done) {
+      // drain until EOF
+    }
+    await vi.waitFor(() => {
+      expect(managedEvents.some((e) => e.kind === "disconnected" && e.managedKey === wslManagedKey)).toBe(true);
+      expect(reconciles).toBeGreaterThanOrEqual(1);
+    }, { timeout: 2_000 });
+
+    const sseRes3 = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${wslRegistered.id}/api/v1/objectives/events`, {
+      headers: { Accept: "text/event-stream", [RELAY_REQUEST_ID_HEADER]: "wsl-sse-3" },
+    }));
+    expect(sseRes3.status).toBe(200);
+    const reader3 = sseRes3.body!.getReader();
+    await reader3.read();
+
+    await vi.waitFor(() => {
+      expect(wslShellPuts).toHaveLength(4);
+      expect(wslShellPuts[3]).toEqual({
+        homeOrigin: homeServerB.origin,
+        authorization: "Bearer wsl-token-v2",
+        owner: ownerId,
+        secFetchSite: undefined,
+        accepted: true,
+      });
+    }, { timeout: 2_000 });
+
+    const recoveredFrame = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${wslRegistered.id}/api/v1/browser/objectives/commodore%3Acmd-1/preview-frame`));
+    expect(recoveredFrame.status).toBe(200);
+    expect(Buffer.from(await recoveredFrame.arrayBuffer())).toEqual(previewJpeg);
+
+    relay.cancelRelay("wsl-sse-3");
     await reader3.cancel().catch(() => {});
   });
 });

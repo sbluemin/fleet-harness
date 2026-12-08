@@ -81,6 +81,10 @@ export type HomeRelayLifecycleEvent =
   | { readonly kind: "disconnected"; readonly origin: string }
   | { readonly kind: "event-stream-opened"; readonly origin: string };
 
+export type ManagedRelayLifecycleEvent =
+  | { readonly kind: "disconnected"; readonly connectionId: string; readonly managedKey: string; readonly origin: string }
+  | { readonly kind: "event-stream-opened"; readonly connectionId: string; readonly managedKey: string; readonly origin: string };
+
 export interface ConnectionRelayDeps {
   readonly registry: ConnectionRegistry;
   /**
@@ -98,6 +102,11 @@ export interface ConnectionRelayDeps {
    * 셸이 시키지 않은 집 Console 재기동 뒤 `publishShellHome` 재게시의 2차 신호로 사용한다.
    */
   readonly onHomeRelayEvent?: (event: HomeRelayLifecycleEvent) => void;
+  /**
+   * 집 서버 외 로컬 관리 루프백 연결(예: WSL 관리 Console) 중계의 상류 단절과 `text/event-stream` 재개를 알린다.
+   * 관리 셸 증명(`PUT /api/v1/desktop/shell`) 게시·재게시의 2차 신호로 사용한다.
+   */
+  readonly onManagedRelayEvent?: (event: ManagedRelayLifecycleEvent) => void;
   /**
    * 집 서버(`home`)에서 컴패니언이 소비하는 솜결(`avatarFuzz`) 또는 사령관 아바타 쓰기가 2xx로 성공했을 때만 알린다.
    * 수정된 값이나 전체 설정은 싣지 않고, 열린 오버레이가 해당 원천만 다시 읽게 하는 좁은 무효화 신호다.
@@ -1034,6 +1043,10 @@ export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRela
     const targetOrigin = connection.origin;
 
     const isRemote = connection.requiresJoin;
+    const managedLoopbackKey =
+      connection.id !== HOME_CONNECTION_ID && !isRemote && connection.managedKey !== null
+        ? connection.managedKey
+        : null;
     if (isRemote) {
       if (!isRemoteConsoleOrigin(connection.origin) || !connection.fingerprint) {
         return createRelayErrorResponse("unapproved");
@@ -1162,13 +1175,21 @@ export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRela
             ? rawContentType
             : ""
       ).trim().toLowerCase();
-      const isHomeEventStream =
-        connection.id === HOME_CONNECTION_ID &&
+      const isEventStream =
         upstream.status >= 200 &&
         upstream.status < 300 &&
         contentType.startsWith("text/event-stream");
+      const isHomeEventStream = connection.id === HOME_CONNECTION_ID && isEventStream;
+      const isManagedLoopbackEventStream = managedLoopbackKey !== null && isEventStream;
       if (isHomeEventStream && !disposed) {
         deps.onHomeRelayEvent?.({ kind: "event-stream-opened", origin: targetOrigin });
+      } else if (isManagedLoopbackEventStream && !disposed) {
+        deps.onManagedRelayEvent?.({
+          kind: "event-stream-opened",
+          connectionId: connection.id,
+          managedKey: managedLoopbackKey,
+          origin: targetOrigin,
+        });
       }
 
       // 401 응답에 사유(reason)가 실려 있으면 값이 무엇이든 메인이 직접 영속 closed를 기록한다.
@@ -1202,8 +1223,16 @@ export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRela
       let streamClosed = false;
       let clientCancelled = false;
       const notifyHomeStreamDisconnected = (): void => {
-        if (isHomeEventStream && !disposed && !clientCancelled && !controller.signal.aborted) {
+        if (disposed || clientCancelled || controller.signal.aborted) return;
+        if (isHomeEventStream) {
           deps.onHomeRelayEvent?.({ kind: "disconnected", origin: targetOrigin });
+        } else if (isManagedLoopbackEventStream) {
+          deps.onManagedRelayEvent?.({
+            kind: "disconnected",
+            connectionId: connection.id,
+            managedKey: managedLoopbackKey,
+            origin: targetOrigin,
+          });
         }
       };
       const bodyStream = new ReadableStream<Uint8Array>({
@@ -1280,8 +1309,17 @@ export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRela
         deps.log?.(`connection-relay pin mismatch id=${connection.id}`);
         return createRelayErrorResponse("pairing-needed");
       }
-      if (connection.id === HOME_CONNECTION_ID && !disposed && !controller.signal.aborted && !isAbortError(error)) {
-        deps.onHomeRelayEvent?.({ kind: "disconnected", origin: targetOrigin });
+      if (!disposed && !controller.signal.aborted && !isAbortError(error)) {
+        if (connection.id === HOME_CONNECTION_ID) {
+          deps.onHomeRelayEvent?.({ kind: "disconnected", origin: targetOrigin });
+        } else if (managedLoopbackKey !== null) {
+          deps.onManagedRelayEvent?.({
+            kind: "disconnected",
+            connectionId: connection.id,
+            managedKey: managedLoopbackKey,
+            origin: targetOrigin,
+          });
+        }
       }
       if (isRemote && !controller.signal.aborted && !isAbortError(error)) {
         noteOsProxyIfConfigured(connection.id, connection.origin);

@@ -1630,6 +1630,10 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       const next = isManagingDesktopProcess(req);
       if (next === managingShellProven) return;
       managingShellProven = next;
+      // 이미 열린 루프백 Desktop SSE 가 이전 viewer 스냅샷에 머물지 않도록 objective-use(browserPreviews 포함)를 즉시 재방송한다.
+      lastObjectiveUseSnapshot.delete("local");
+      lastObjectiveUseSnapshot.delete("native");
+      scheduleObjectiveUseBroadcast();
       browserService.reconcile();
     },
     setShell: (req, snapshot) => {
