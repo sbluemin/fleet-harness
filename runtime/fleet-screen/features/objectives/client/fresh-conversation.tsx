@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { useAvatarAccent } from "../../workspace/client/avatar-accent.js";
 import type { ClientConversationCapability, ConversationSurfaceDescriptor } from "../../workspace/shared/conversation-surfaces.js";
 
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
@@ -98,6 +99,7 @@ const commanderLive = (objectiveId: string): boolean => listedObjectiveSummaries
 function FreshObjectiveBody({ objectiveId, theaterId, language, onClose, composer }: { readonly objectiveId: string; readonly theaterId: string | null; readonly language: "en" | "ko"; readonly onClose: () => void; readonly composer: (() => ReactNode) | undefined }) {
   const t = getT(language);
   const objective = useSyncExternalStore(subscribeObjectiveOrFinished, () => findObjective(objectiveId), () => findObjective(objectiveId));
+  const accent = useAvatarAccent(objectiveRecordAvatarKey(objectiveId));
   const live = useSyncExternalStore(subscribeObjective, () => commanderLive(objectiveId), () => commanderLive(objectiveId));
   const [loadState, setLoadState] = useState({ objectiveId, pending: true, failed: false });
   const [attempt, retry] = useState(0);
@@ -130,7 +132,7 @@ function FreshObjectiveBody({ objectiveId, theaterId, language, onClose, compose
   }
   const met = objective.criteria.filter((criterion) => !!criterion.met).length;
   return (
-    <div className="objectives-fresh-conversation">
+    <div className="objectives-fresh-conversation" style={accent}>
       <MissionDockSplit language={language} renderMissionGraph={(direction, controls) => <MissionDockGraph objective={objective} direction={direction} controls={controls} language={language} />}>
         <div className="objectives-fresh-start">
           <span className="objectives-fresh-label">{objective.done ? t("objectives.graph.state.done") : <><span className="objectives-fresh-ring" aria-hidden="true" />{t("objectives.state.fresh")}</>}</span>

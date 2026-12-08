@@ -37,8 +37,11 @@
   background: color-mix(in srgb, var(--ink-pearl) 6%, var(--surface-round-control));
 }
 
-/* Doctrine: 사령관·지휘관의 전용 패널은 아바타 색을 행동 강조로 쓴다.
-   신호·팝오버·포커스 워시는 바꾸지 않는다. 루트에서 이미 계산된 파생 토큰은 이 경계에서 다시 결합한다. */
+/* Doctrine: 사령관·지휘관의 전용 패널은 아바타 색을 행동 강조로 쓰고, 주인 소유 흐름 화면
+   (목표 오케스트레이션·지휘관 플로우·임무 그래프)은 외곽선·연결선·진행 중 표시(흐르는 선·패킷·노드 빛·aura)와
+   임무 숫자에 주인 아바타 색(--flow-accent*)을 쓴다(다크는 몸색, 라이트는 대비를 지키는 글자 잉크).
+   대기(--aurora)·오류(--coral)·경고(--warn) 상태 신호·팝오버·포커스 워시는 바꾸지 않는다.
+   루트에서 이미 계산된 파생 토큰은 이 경계에서 다시 결합한다. */
 .workspace-avatar-panel {
   --brass: var(--conversation-accent-body);
   --brass-bright: var(--conversation-accent);
