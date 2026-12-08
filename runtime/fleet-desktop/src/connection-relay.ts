@@ -611,13 +611,18 @@ export function executePinnedHttpRequest(options: PinnedHttpRequestOptions): Pro
     req.once("response", (res) => {
       upstreamRes = res;
       if (settled) {
+        options.signal?.removeEventListener("abort", onAbort);
         res.destroy();
         cleanupSingleAgent();
         return;
       }
       settled = true;
-      res.once("close", cleanupSingleAgent);
-      res.once("end", cleanupSingleAgent);
+      const cleanupOnFinish = (): void => {
+        options.signal?.removeEventListener("abort", onAbort);
+        cleanupSingleAgent();
+      };
+      res.once("close", cleanupOnFinish);
+      res.once("end", cleanupOnFinish);
       const rawSetCookies = res.headers["set-cookie"];
       const setCookies = Array.isArray(rawSetCookies)
         ? rawSetCookies.filter((line): line is string => typeof line === "string")
@@ -948,6 +953,9 @@ export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRela
       }
     }
     destroyAgentsForConnection(connectionId);
+    if (!except) {
+      proxyLoggedConnections.delete(connectionId);
+    }
   };
 
   const cancelRelay = (relayId: string): boolean => {

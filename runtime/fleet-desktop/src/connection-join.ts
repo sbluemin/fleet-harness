@@ -241,8 +241,19 @@ export function createConnectionJoinExecutor(deps: ConnectionJoinExecutorDeps): 
     }
   };
 
+  const sweepRefilledJoinBuckets = (currentMs: number): void => {
+    if (budgetSpec.refillPerSecond <= 0) return;
+    for (const [key, entry] of [...joinBuckets.entries()]) {
+      const elapsedSec = Math.max(0, (currentMs - entry.lastRefillMs) / 1_000);
+      if (entry.tokens + elapsedSec * budgetSpec.refillPerSecond >= budgetSpec.capacity) {
+        joinBuckets.delete(key);
+      }
+    }
+  };
+
   const consumeJoinBudget = (serverKey: string): { readonly ok: true } | { readonly ok: false; readonly retryAfterMs: number } => {
     const currentMs = now();
+    sweepRefilledJoinBuckets(currentMs);
     let state = joinBuckets.get(serverKey);
     if (!state) {
       state = { tokens: budgetSpec.capacity, lastRefillMs: currentMs };
