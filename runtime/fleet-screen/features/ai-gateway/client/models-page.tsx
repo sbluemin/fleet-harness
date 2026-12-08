@@ -176,7 +176,7 @@ export function ModelsStage(): ReactNode {
           <ModelsTabs t={t} tab={tab} onTab={setTab} idBase={idBase} />
           <div role="tabpanel" id={`${idBase}-panel-${tab}`} aria-labelledby={`${idBase}-tab-${tab}`} className="models-panel">
             {tab === "pool"
-              ? <ModelsPoolView t={t} ct={ct} showHelp={showHelp} onCloseHelp={() => setShowHelp(false)} onProviders={() => setTab("providers")} />
+              ? <ModelsPoolView t={t} ct={ct} showHelp={showHelp} onCloseHelp={() => setShowHelp(false)} />
               : <AiGatewayProviderList title={t("models.providersHead")} note={`${t("models.providersNote")} ${t("models.providersUsage")}`} />}
           </div>
         </div>
@@ -185,12 +185,11 @@ export function ModelsStage(): ReactNode {
   );
 }
 
-function ModelsPoolView({ t, ct, showHelp, onCloseHelp, onProviders }: {
+function ModelsPoolView({ t, ct, showHelp, onCloseHelp }: {
   readonly t: MT;
   readonly ct: CT;
   readonly showHelp: boolean;
   readonly onCloseHelp: () => void;
-  readonly onProviders: () => void;
 }) {
   const launchRoster = useCommodoreRoster("launch");
   const pool = useRoutingPoolData(launchRoster, ct);
@@ -204,7 +203,7 @@ function ModelsPoolView({ t, ct, showHelp, onCloseHelp, onProviders }: {
   }, []);
   const remove = useCallback((modelId: string) => pool.removeModel(modelId, triggerUndo, ct), [pool, triggerUndo, ct]);
 
-  // 연결된 공급자 — 선택기 로스터에 나오는(로그인했거나 아직 모르는) 공급자. 담기 목록의 「로그인 필요」와 같은 판정이다.
+  // 연결된 공급자 — 선택기 로스터에 나오는(로그인했거나 아직 모르는) 공급자. 담기 목록에 나오는 공급자와 같은 판정이다.
   const connected = useMemo(() => pool.providers.filter((provider) => pool.providerVisible(provider.id)).length, [pool]);
 
   if (pool.loading) return <p className="models-note" role="status">{ct("commodore.pool.loading")}</p>;
@@ -253,7 +252,7 @@ function ModelsPoolView({ t, ct, showHelp, onCloseHelp, onProviders }: {
             </div>
           ) : null}
         </div>
-        <AddModelsCard t={t} ct={ct} pool={pool} onRemove={remove} onProviders={onProviders} />
+        <AddModelsCard t={t} ct={ct} pool={pool} onRemove={remove} />
       </div>
       {undo ? (
         <div className="commodore-pool-toast models-toast" role="status">
@@ -348,12 +347,11 @@ function PoolRow({ t, ct, pool, item, onRemove }: {
   );
 }
 
-function AddModelsCard({ t, ct, pool, onRemove, onProviders }: {
+export function AddModelsCard({ t, ct, pool, onRemove }: {
   readonly t: MT;
   readonly ct: CT;
   readonly pool: RoutingPoolData;
   readonly onRemove: (modelId: string) => void;
-  readonly onProviders: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<AiGatewayProviderId | "all">("all");
@@ -364,7 +362,8 @@ function AddModelsCard({ t, ct, pool, onRemove, onProviders }: {
     return tokens.every((token) => haystack.includes(token));
   };
   const enabled = new Set(pool.entries.map((item) => item.entry.id));
-  const groups = pool.providers.filter((group) => group.models.length > 0);
+  // 선택기 로스터에 나오지 않는 공급자(로그인하지 않음)의 모델은 담을 수 없으니 목록과 필터 칩에서 뺀다.
+  const groups = pool.providers.filter((group) => group.models.length > 0 && pool.providerVisible(group.id));
   const shown = groups.filter((group) => filter === "all" || group.id === filter);
   const anyMatch = shown.some((group) => group.models.some((model) => matches(group.id, model)));
   useEffect(() => {
@@ -397,36 +396,30 @@ function AddModelsCard({ t, ct, pool, onRemove, onProviders }: {
       {!anyMatch && tokens.length > 0 ? <p className="models-note">{ct("commodore.pool.findEmpty", { query: query.trim() })}</p> : null}
       <div className="models-add-groups">
         {shown.map((group) => (
-          <AddGroup key={group.id} t={t} ct={ct} pool={pool} group={group} rows={group.models.filter((model) => matches(group.id, model))} enabled={enabled} onRemove={onRemove} onProviders={onProviders} />
+          <AddGroup key={group.id} ct={ct} pool={pool} group={group} rows={group.models.filter((model) => matches(group.id, model))} enabled={enabled} onRemove={onRemove} />
         ))}
       </div>
     </section>
   );
 }
 
-function AddGroup({ t, ct, pool, group, rows, enabled, onRemove, onProviders }: {
-  readonly t: MT;
+function AddGroup({ ct, pool, group, rows, enabled, onRemove }: {
   readonly ct: CT;
   readonly pool: RoutingPoolData;
   readonly group: AiGatewayCatalogProvider;
   readonly rows: readonly AiGatewayCatalogModel[];
   readonly enabled: ReadonlySet<string>;
   readonly onRemove: (modelId: string) => void;
-  readonly onProviders: () => void;
 }) {
   if (rows.length === 0) return null;
-  // 선택기 로스터에 나오지 않는 공급자(로그인하지 않음)의 모델은 담을 수 없다 — 「로그인 필요」가 공급자 연결로 데려간다.
-  const signedIn = pool.providerVisible(group.id);
   const caption = launchProviderCaption(group.id);
   const inPool = pool.entries.some((item) => item.provider === group.id);
   const priorityIndex = pool.priority.indexOf(group.id);
   return (
-    <div className={`models-add-group${signedIn ? "" : " is-signed-out"}`}>
+    <div className="models-add-group">
       <div className="models-add-group-head">
         <span className="commodore-composer-group-caption">{caption}</span>
-        {!signedIn ? (
-          <span className="models-add-group-hint">{t("models.signInHint")}</span>
-        ) : inPool ? (
+        {inPool ? (
           <button type="button" className="commodore-pool-pin" aria-pressed={priorityIndex >= 0} disabled={pool.saving} title={ct("commodore.pool.pinHint")} onClick={() => pool.togglePriority(group.id)}>
             {priorityIndex >= 0 ? <span className="commodore-pool-pin-n">{priorityIndex + 1}</span> : null}
             {ct("commodore.pool.pin")}
@@ -453,21 +446,15 @@ function AddGroup({ t, ct, pool, group, rows, enabled, onRemove, onProviders }: 
                 <span className="commodore-intel-none models-add-intel">{best.length > 0 ? ct("commodore.intel.addBest", { n: Math.max(...best) }) : ct("commodore.intel.noScore")}</span>
               )
             ) : null}
-            {signedIn || isIn ? (
-              <button
-                type="button"
-                className={`commodore-pool-add-btn${isIn ? " is-in" : ""}`}
-                disabled={pool.saving}
-                aria-label={isIn ? ct("commodore.pool.removeRowAria", { name: model.name }) : ct("commodore.pool.addAria", { name: model.name })}
-                onClick={() => (isIn ? onRemove(model.id) : pool.addModel(group, model))}
-              >
-                {isIn ? ct("commodore.pool.addedBtn") : ct("commodore.pool.addBtn")}
-              </button>
-            ) : (
-              <button type="button" className="commodore-pool-add-btn models-add-signin" aria-label={t("models.signInNeededAria", { provider: caption })} onClick={onProviders}>
-                {t("models.signInNeeded")}
-              </button>
-            )}
+            <button
+              type="button"
+              className={`commodore-pool-add-btn${isIn ? " is-in" : ""}`}
+              disabled={pool.saving}
+              aria-label={isIn ? ct("commodore.pool.removeRowAria", { name: model.name }) : ct("commodore.pool.addAria", { name: model.name })}
+              onClick={() => (isIn ? onRemove(model.id) : pool.addModel(group, model))}
+            >
+              {isIn ? ct("commodore.pool.addedBtn") : ct("commodore.pool.addBtn")}
+            </button>
           </div>
         );
       })}
