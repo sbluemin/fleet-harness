@@ -14165,8 +14165,9 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 /* 좌측 사이드바가 펼쳐진 데스크톱 레이아웃에서는 사령관 목록이 상시 노출되므로
- * 드로어 상단 사령관 전환 스트립을 숨겨 중복을 줄인다. (컴팩트 아이콘 레일에서만 표시) */
-:root:not([data-view-mode="mobile"]) .console-shell:has(.objective-records-side-bar:not(.is-compact)) .the-world-drawer-switch-strip {
+ * 드로어 상단 사령관 전환 스트립을 숨겨 중복을 줄인다. (컴팩트 아이콘 레일에서만 표시)
+ * 루트 `.console-shell:has(...)` 대신 형제 결합자를 사용해 전역 DOM 변경 시 `:has()` 무효화를 차단한다. */
+:root:not([data-view-mode="mobile"]) .console-body.is-conversation > .objective-records-side-bar:not(.is-compact) ~ .the-world-stage-host .the-world-drawer-switch-strip {
   display: none;
 }
 
