@@ -32,24 +32,42 @@ export function useCliStatusProbe(
   scopeKey: string,
   enabled: boolean,
   failure: "missing" | "signedout" | null,
-  readStatus: () => Promise<ChatCliGateStatus>,
+  readStatus: (signal?: AbortSignal) => Promise<ChatCliGateStatus>,
 ) {
   const [status, setStatus] = useState<ChatCliGateStatus | null>(null);
   const [checking, setChecking] = useState(false);
   const generation = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
   const readRef = useRef(readStatus);
   readRef.current = readStatus;
   const check = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
     if (!enabled || !scopeKey) return;
     const current = ++generation.current;
+    const controller = new AbortController();
+    abortRef.current = controller;
     setChecking(true);
-    void readRef.current()
-      .then((next) => { if (generation.current === current) setStatus(next); })
-      .catch(() => { if (generation.current === current) setStatus("ready"); })
-      .finally(() => { if (generation.current === current) setChecking(false); });
+    void readRef.current(controller.signal)
+      .then((next) => { if (generation.current === current && !controller.signal.aborted) setStatus(next); })
+      .catch(() => { if (generation.current === current && !controller.signal.aborted) setStatus("ready"); })
+      .finally(() => {
+        if (abortRef.current === controller) abortRef.current = null;
+        if (generation.current === current) setChecking(false);
+      });
   }, [scopeKey, enabled]);
   // 대상이 바뀌면 이전 판정을 버리고 다시 묻는다 — 남의 상태로 새 대화를 막지 않는다.
-  useEffect(() => { generation.current += 1; setStatus(null); setChecking(false); check(); }, [scopeKey, enabled]); // eslint-disable-line react-hooks/exhaustive-deps -- check는 같은 두 값의 함수다.
+  useEffect(() => {
+    generation.current += 1;
+    setStatus(null);
+    setChecking(false);
+    check();
+    return () => {
+      generation.current += 1;
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, [scopeKey, enabled]); // eslint-disable-line react-hooks/exhaustive-deps -- check는 같은 두 값의 함수다.
   // 최신 실패가 CLI 원인으로 새로 바뀌면 다시 읽는다 — 처음 실패로 화면이 설 때는 위의 첫 읽기가 이미 맡는다.
   const previousFailure = useRef(failure);
   useEffect(() => {
@@ -69,7 +87,7 @@ export function useCliStatusProbe(
 }
 
 export function useCommodoreCliStatus(commodoreId: string, enabled: boolean, failure: "missing" | "signedout" | null = null, model = "") {
-  return useCliStatusProbe(`${commodoreId}:${model}`, enabled && !!commodoreId, failure, () => readCommodoreCliStatus(commodoreId));
+  return useCliStatusProbe(`${commodoreId}:${model}`, enabled && !!commodoreId, failure, (signal) => readCommodoreCliStatus(commodoreId, signal));
 }
 
 /** 막힌 상태의 입력창 — 초안은 쓰되 보내지 못한다. */
