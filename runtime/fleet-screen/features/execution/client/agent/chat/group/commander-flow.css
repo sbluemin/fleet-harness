@@ -240,7 +240,6 @@
 }
 
 .commander-flow-ribbon:hover {
-  border-color: color-mix(in oklab, var(--flow-accent) 54%, var(--hairline-strong));
   background: var(--surface-panel-raised);
 }
 
@@ -525,7 +524,6 @@
 
 .commander-flow-node:hover {
   transform: translateY(-1px);
-  border-color: color-mix(in oklab, var(--flow-accent) 56%, var(--hairline-strong));
   background: var(--surface-panel-raised);
   z-index: 3;
 }
@@ -685,11 +683,11 @@
   font-weight: var(--weight-medium);
   white-space: nowrap;
   cursor: pointer;
-  transition: border-color var(--duration-fast) ease, color var(--duration-fast) ease;
+  transition: background var(--duration-fast) ease, color var(--duration-fast) ease;
 }
 
 .commander-flow-wire-badge:hover {
-  border-color: color-mix(in oklab, var(--flow-accent) 56%, var(--hairline-strong));
+  background: var(--surface-panel-raised);
   color: var(--text-primary);
 }
 
