@@ -96,8 +96,20 @@ function setupMount() {
 }
 
 describe("World Glass & Surface performance contracts", () => {
-  it("G1: keeps hidden chat panel log DOM unmounted when closed, retains during close transition, and preserves draft", () => {
-    vi.useFakeTimers();
+  it("G1: keeps chat log entries mounted across close/reopen so scrolled-up position and jump-latest state stay intact", () => {
+    const rafQueue: FrameRequestCallback[] = [];
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => undefined);
+    const flushRaf = () => {
+      while (rafQueue.length > 0) {
+        const cb = rafQueue.shift();
+        act(() => { cb?.(16); });
+      }
+    };
+
     const { mountNode: host, root: reactRoot } = setupMount();
     const feed = makeChatFeed(12);
     const deps = createStubDeps(feed);
@@ -113,31 +125,29 @@ describe("World Glass & Surface performance contracts", () => {
       );
     });
 
-    // Resting state (chatActive = false): hidden panel log mounts 0 rows.
-    expect(host.querySelectorAll(".the-world-chat-entries .the-world-chat-row")).toHaveLength(0);
+    // Entries stay mounted so scrolled-up state and text selection survive close/reopen while CSS drops hidden backdrop-filter.
+    expect(host.querySelectorAll(".the-world-chat-entries .the-world-chat-row")).toHaveLength(12);
+    expect(host.querySelector(".the-world-chat-shell.is-active")).toBeNull();
 
-    // Opening chat mounts all entries synchronously on frame 0.
     act(() => { activateChat(); });
-    expect(host.querySelectorAll(".the-world-chat-entries .the-world-chat-row")).toHaveLength(12);
+    flushRaf();
+    expect(host.querySelector(".the-world-chat-shell.is-active")).not.toBeNull();
+    const logEl = host.querySelector<HTMLDivElement>(".the-world-chat-log")!;
+    Object.defineProperty(logEl, "scrollHeight", { value: 1200, configurable: true });
+    Object.defineProperty(logEl, "clientHeight", { value: 300, configurable: true });
+    logEl.scrollTop = 240;
+    act(() => { logEl.dispatchEvent(new Event("scroll")); });
+    flushRaf();
+    expect(host.querySelector(".the-world-chat-jump-latest")).not.toBeNull();
 
-    // Type a draft into the composer so we verify close/reopen preserves it.
-    const input = host.querySelector<HTMLInputElement>(".the-world-chat-input")!;
-    act(() => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-      setter?.call(input, "hold course");
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    expect(input.value).toBe("hold course");
-
-    // Closing chat retains log entries throughout the 220ms closing transition...
     act(() => { deactivateChat(); });
-    act(() => { vi.advanceTimersByTime(200); });
     expect(host.querySelectorAll(".the-world-chat-entries .the-world-chat-row")).toHaveLength(12);
+    expect(logEl.scrollTop).toBe(240);
 
-    // ...and unmounts them once the closing transition completes while preserving the composer draft.
-    act(() => { vi.advanceTimersByTime(100); });
-    expect(host.querySelectorAll(".the-world-chat-entries .the-world-chat-row")).toHaveLength(0);
-    expect(host.querySelector<HTMLInputElement>(".the-world-chat-input")!.value).toBe("hold course");
+    act(() => { activateChat(); });
+    flushRaf();
+    expect(logEl.scrollTop).toBe(240);
+    expect(host.querySelector(".the-world-chat-jump-latest")).not.toBeNull();
   });
 
   it("G2: mounts WorldFlightRingGuide hidden via data-visible='false' instead of inline opacity:0", () => {

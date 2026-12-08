@@ -2330,8 +2330,6 @@ export const WorldChatLog = memo(function WorldChatLog({
   const [ambientFaded, setAmbientFaded] = useState(false);
   const [ambientHovered, setAmbientHovered] = useState(false);
   const [ambientActivityNonce, setAmbientActivityNonce] = useState(0);
-  // 닫힌 평시에는 숨겨진 전체 채팅 로그 DOM을 마운트하지 않고, 닫힘 트랜지션(220ms) 동안만 유지한다.
-  const [panelEntriesRetained, setPanelEntriesRetained] = useState(chatActive);
   const [expandedEntryIds, setExpandedEntryIds] = useState<Readonly<Record<string, boolean>>>({});
   const [optimisticEntries, setOptimisticEntries] = useState<readonly WorldChatFeedEntry[]>([]);
   const [resizeDraft, setResizeDraft] = useState<{
@@ -2375,17 +2373,6 @@ export const WorldChatLog = memo(function WorldChatLog({
     resizeCleanupRef.current?.();
     resizeCleanupRef.current = null;
   }, []);
-
-  useEffect(() => {
-    if (chatActive) {
-      setPanelEntriesRetained(true);
-      return undefined;
-    }
-    const timer = window.setTimeout(() => {
-      setPanelEntriesRetained(false);
-    }, 260);
-    return () => window.clearTimeout(timer);
-  }, [chatActive]);
 
   // 채팅창 활성 ↔ 앰비언트 전환 시 입력 포커스·설정 팝오버·스크롤을 동기화한다.
   useEffect(() => {
@@ -3328,7 +3315,7 @@ export const WorldChatLog = memo(function WorldChatLog({
                   onClick={handleLogClick}
                 >
                   <div className="the-world-chat-entries" ref={entriesRef}>
-                    {!(chatActive || panelEntriesRetained) ? null : visibleEntries.length === 0 ? (
+                    {visibleEntries.length === 0 ? (
                       <div className="the-world-chat-empty">
                         {normalizedSearch
                           ? t("theWorld.chat.searchEmpty", { query: searchQuery.trim() })
