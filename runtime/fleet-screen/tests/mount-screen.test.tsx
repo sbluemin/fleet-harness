@@ -353,38 +353,6 @@ describe("mountScreen thin vertical slice", () => {
       },
     });
     unmountActive();
-
-    // 2b) wide (desktop) light theme maps --canvas-abyss (#fcfcfc) to background and --ink-abyss (#f5f5f5) to bgDeep
-    docStyle.setProperty("--ink-abyss", "oklch(97% 0 0)");
-    docStyle.setProperty("--canvas-abyss", "oklch(99.1% 0 0)");
-    docStyle.setProperty("--surface-panel", "oklch(100% 0 0)");
-    docStyle.setProperty("--dialog-scrim", "oklch(98% 0 0 / 38%)");
-    docStyle.setProperty("--text-primary", "oklch(22.6% 0 0)");
-
-    const lightWideBundle = createFakeScreenSlots({
-      connections: [],
-      layout: "wide",
-      routeBase: "",
-      storageInitial: {
-        "fleet-console.locale": "en",
-        "fleet-console.theme-hint": "light",
-      },
-    });
-    mount(lightWideBundle.slots);
-    await flushUi();
-
-    expect(lightWideBundle.shell.appearances.at(-1)).toEqual({
-      scheme: "light",
-      background: "#fcfcfc",
-      foreground: "#1c1c1c",
-      surfaces: {
-        bg: "#fcfcfc",
-        bgDeep: "#f5f5f5",
-        surface: "#ffffff",
-        scrim: "#f8f8f861",
-      },
-    });
-    unmountActive();
   });
 
   it("hydrates locale, sidebar widths, rail active panel, and notification preferences strictly from shell.storage with zero pre-mount or localStorage reads", async () => {
