@@ -5257,7 +5257,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (!rootRef.current?.contains(active)) return;
     if (
       active.closest(
-        ".the-world-hud-top, .the-world-zone-badge, .the-world-quick-bar, .the-world-minimap, .the-world-cinema-pill, .the-world-opflag-hud",
+        ".the-world-hud-top, .the-world-quick-bar, .the-world-minimap, .the-world-cinema-pill, .the-world-opflag-hud",
       )
     ) {
       active.blur();
@@ -6179,8 +6179,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             onToggleControlsGuide={handleToggleControlsGuide}
             controlsGuideOpen={controlsGuideOpen}
             debugPanelVisible={debugPanelVisible}
-            currentZoneLabel={activeDrawerVillage?.label ?? currentZone?.label ?? null}
-            currentZoneTone={activeDrawerVillage?.tone ?? currentZone?.tone ?? null}
           />
           {snapshot.villages.length === 0 && !store.photoMode && !store.cinemaMode && !anyModalOpen && !store.overviewMode && store.interactionMode === "closed" ? (
             <section

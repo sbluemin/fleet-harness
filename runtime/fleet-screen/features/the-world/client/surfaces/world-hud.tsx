@@ -2,7 +2,6 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from "react";
 
-import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { getOptionalScreenStorage } from "../../../../core/client/src/runtime/screen-runtime.js";
 import {
   formatCommodoreStatusLabel,
@@ -61,7 +60,6 @@ import {
   toggleStampBook,
   triggerSkyLanternFestival,
   triggerWorldChoreography,
-  useCurrentZone,
   useWorldStore,
   WORLD_STAMP_IDS,
 } from "../world-store.js";
@@ -70,7 +68,6 @@ import {
   WORLD_AMBIANCE_PRESETS,
   type WorldAmbiancePreset,
 } from "../world-ambiance-presets.js";
-import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
 import { guardDrawerDraft } from "./world-panel-modal.js";
 import type { WorldLandmarkInteractTarget } from "./use-world-shortcuts.js";
@@ -239,14 +236,11 @@ export interface WorldHudProps {
   readonly onOnboardingHintVisibleChange?: ((visible: boolean) => void) | undefined;
   readonly onResetWorldLocalData?: (() => void) | undefined;
   readonly debugPanelVisible?: boolean | undefined;
-  readonly currentZoneLabel?: string | null | undefined;
-  readonly currentZoneTone?: IdentityTone | null | undefined;
 }
 
 /**
  * 고대비 Starlight Glass 미니멀 게임 HUD.
  *
- * - 좌상단: 현재 체류 구역명 배지
  * - 우상단: 핵심 액션(`상황실` · `퀘스트` · `별빛 비행`) + 미확인 우편 배지 + `도구 ▾` + `?` 가이드 + `콘솔`
  * - 모든 HUD 팝오버(`tools` · `weather` · `debug`)는 `world-store.ts` 상태로 통합 관리되어
  *   `Esc` 입력 시 최상위 1겹만 닫고 더 월드 전체를 종료하지 않는다.
@@ -311,14 +305,10 @@ export const WorldHud = memo(function WorldHud({
   onOnboardingHintVisibleChange,
   onResetWorldLocalData,
   debugPanelVisible = false,
-  currentZoneLabel: currentZoneLabelProp,
-  currentZoneTone: currentZoneToneProp,
 }: WorldHudProps) {
   const store = useWorldStore();
-  const currentZone = useCurrentZone();
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(readOnboardingHintDismissed);
-  const zoneAnchorRef = useRef<HTMLDivElement | null>(null);
   const hudTopRef = useRef<HTMLDivElement | null>(null);
   const cinemaPillRef = useRef<HTMLDivElement | null>(null);
 
@@ -396,15 +386,6 @@ export const WorldHud = memo(function WorldHud({
     : t("theWorld.hud.mailboxAria");
   const effectiveVillages = villagesProp ?? snapshot.villages;
   const attentionActor = snapshot.actors.find((a) => a.needsAttention) ?? null;
-  const actorByCommodoreId = useMemo(() => {
-    const map = new Map<string, (typeof snapshot.actors)[number]>();
-    for (const actor of snapshot.actors) {
-      if (actor.role === "commodore" && actor.commodoreId) {
-        map.set(actor.commodoreId, actor);
-      }
-    }
-    return map;
-  }, [snapshot.actors]);
   const villageByCommodoreId = useMemo(() => {
     const map = new Map<string, WorldVillageSpec>();
     for (const village of effectiveVillages) {
@@ -428,25 +409,6 @@ export const WorldHud = memo(function WorldHud({
   const activeWeather = weatherModeProp ?? store.weatherMode;
   const activeTime = timeModeProp ?? store.timeMode;
   const activeWeatherMeta = WEATHER_MODES.find((w) => w.id === activeWeather) ?? WEATHER_MODES[0]!;
-  const plazaLabel = t("theWorld.projection.plazaLabel");
-
-  const resolvedZoneLabel = currentZoneLabelProp ?? currentZone?.label ?? plazaLabel;
-  const resolvedZoneTone = currentZoneToneProp ?? currentZone?.tone ?? "amber";
-  const resolvedZoneActor = useMemo(() => {
-    if (currentZone?.kind === "village" && currentZone.villageId) {
-      const village = effectiveVillages.find((v) => v.id === currentZone.villageId);
-      if (village) {
-        return actorByCommodoreId.get(village.commodoreId) ?? null;
-      }
-    }
-    if (resolvedZoneLabel !== plazaLabel) {
-      const byLabel = effectiveVillages.find((v) => v.label === resolvedZoneLabel);
-      if (byLabel) {
-        return actorByCommodoreId.get(byLabel.commodoreId) ?? null;
-      }
-    }
-    return null;
-  }, [actorByCommodoreId, currentZone?.kind, currentZone?.villageId, effectiveVillages, plazaLabel, resolvedZoneLabel]);
 
   useEffect(() => {
     if (!debugPanelVisible && debugOpen) {
@@ -463,16 +425,13 @@ export const WorldHud = memo(function WorldHud({
   const closeAllPopovers = useCallback(() => {
     closeAllHudPopovers();
     const active = document.activeElement;
-    if (
-      active instanceof HTMLElement
-      && (hudTopRef.current?.contains(active) || zoneAnchorRef.current?.contains(active))
-    ) {
+    if (active instanceof HTMLElement && hudTopRef.current?.contains(active)) {
       active.blur();
     }
   }, []);
 
   const guardDrawerDraftBeforeSwitch = useCallback((): boolean => {
-    const anchor = hudTopRef.current ?? zoneAnchorRef.current;
+    const anchor = hudTopRef.current;
     if (guardDrawerDraft(anchor, onStatusBanner, t)) return true;
     closeAllPopovers();
     return false;
@@ -677,37 +636,6 @@ export const WorldHud = memo(function WorldHud({
 
   return (
     <>
-      {/* 좌상단 현재 체류 구역 표시 배지 */}
-      <div ref={zoneAnchorRef} className="the-world-zone-anchor">
-        {!store.photoMode && !store.cinemaMode ? (
-          <div
-            className="the-world-zone-badge"
-            role="status"
-            aria-label={t("theWorld.hud.zoneAria", { zone: resolvedZoneLabel })}
-          >
-            {resolvedZoneActor ? (
-              <span className="the-world-zone-avatar" aria-hidden="true">
-                <MongleAvatar
-                  base={resolvedZoneActor.baseId}
-                  tone={resolvedZoneActor.tone}
-                  role={resolvedZoneActor.role}
-                  state={resolvedZoneActor.state}
-                  activity={resolvedZoneActor.activity}
-                  size={16}
-                  label={resolvedZoneLabel}
-                  hideBadge
-                  placement="transcript"
-                  decorative
-                />
-              </span>
-            ) : (
-              <span className="the-world-tone-dot" data-tone={resolvedZoneTone} />
-            )}
-            <span className="the-world-zone-badge-name">{resolvedZoneLabel}</span>
-          </div>
-        ) : null}
-      </div>
-
       {toastMessage ? (
         <div
           className={`the-world-toast${toastKind === "celebration" ? " is-celebration" : ""}`}
