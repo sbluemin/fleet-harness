@@ -12072,9 +12072,6 @@ html[data-window-drag="true"] .the-world-root :is(
   opacity: 0;
   pointer-events: none;
   visibility: hidden;
-  transition:
-    opacity var(--duration-fast) var(--ease-soft),
-    visibility 0s linear var(--duration-fast);
 }
 
 /* ── Sprint 26: 포획 카드 닫기 버튼 · 고도 힌트 배지 · 환경 하늘 효과 행 · 메뉴 위치 태그 ── */
@@ -18252,15 +18249,46 @@ html[data-window-drag="true"] .the-world-root :is(
     -webkit-backdrop-filter 0s linear var(--duration-base);
 }
 
-.the-world-root .the-world-chat-shell:is(.is-active, .is-hidden) .the-world-chat-ambient :is(
-  .the-world-chat-bubble,
-  .the-world-chat-ambient-trigger,
-  .the-world-chat-collapse-btn
-),
-.the-world-root :is(.the-world-chat-ambient-lines, .the-world-chat-feed).is-faded .the-world-chat-bubble {
+.the-world-root .the-world-chat-shell:is(.is-active, .is-hidden) .the-world-chat-ambient .the-world-chat-bubble:not(.is-ask),
+.the-world-root :is(.the-world-chat-ambient-lines, .the-world-chat-feed).is-faded .the-world-chat-bubble:not(.is-ask) {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   transition:
+    backdrop-filter 0s linear var(--duration-base),
+    -webkit-backdrop-filter 0s linear var(--duration-base);
+}
+
+.the-world-root .the-world-chat-shell:is(.is-active, .is-hidden) .the-world-chat-ambient .the-world-chat-bubble.is-ask,
+.the-world-root :is(.the-world-chat-ambient-lines, .the-world-chat-feed).is-faded .the-world-chat-bubble.is-ask {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition:
+    background var(--duration-fast) var(--ease-soft),
+    border-color var(--duration-fast) var(--ease-soft),
+    transform var(--duration-fast) var(--ease-soft),
+    backdrop-filter 0s linear var(--duration-base),
+    -webkit-backdrop-filter 0s linear var(--duration-base);
+}
+
+.the-world-root .the-world-chat-shell:is(.is-active, .is-hidden) .the-world-chat-ambient .the-world-chat-ambient-trigger {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition:
+    background var(--duration-fast) var(--ease-soft),
+    border-color var(--duration-fast) var(--ease-soft),
+    color var(--duration-fast) var(--ease-soft),
+    transform var(--duration-fast) var(--ease-soft),
+    backdrop-filter 0s linear var(--duration-base),
+    -webkit-backdrop-filter 0s linear var(--duration-base);
+}
+
+.the-world-root .the-world-chat-shell:is(.is-active, .is-hidden) .the-world-chat-ambient .the-world-chat-collapse-btn {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition:
+    background var(--duration-fast) var(--ease-soft),
+    border-color var(--duration-fast) var(--ease-soft),
+    color var(--duration-fast) var(--ease-soft),
     backdrop-filter 0s linear var(--duration-base),
     -webkit-backdrop-filter 0s linear var(--duration-base);
 }
@@ -21376,13 +21404,24 @@ html[data-window-drag="true"] .the-world-root :is(
     -webkit-backdrop-filter 0s linear var(--duration-fast);
 }
 
-/* 포토·시네마 모드에서 완전히 숨겨진 유리 HUD는 페이드아웃 완료 뒤에만 backdrop-filter 합성을 해제한다. */
-.the-world-root:is(.is-photo-mode, .is-cinema-mode) :is(.the-world-hud-top, .the-world-quick-bar) .the-world-bar {
+/* 포토·시네마 모드에서 완전히 숨겨진 유리 HUD는 기존 transition 목록을 그대로 유지한 채 페이드아웃 완료 뒤에만 backdrop-filter 합성을 해제한다. */
+.the-world-root:is(.is-photo-mode, .is-cinema-mode) .the-world-hud-top .the-world-bar {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   transition:
     background var(--duration-base) var(--ease-soft),
     border-color var(--duration-base) var(--ease-soft),
+    backdrop-filter 0s linear var(--duration-fast),
+    -webkit-backdrop-filter 0s linear var(--duration-fast);
+}
+
+.the-world-root:is(.is-photo-mode, .is-cinema-mode) .the-world-quick-bar .the-world-bar {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition:
+    opacity var(--duration-fast) var(--ease-soft),
+    background var(--duration-fast) var(--ease-soft),
+    border-color var(--duration-fast) var(--ease-soft),
     backdrop-filter 0s linear var(--duration-fast),
     -webkit-backdrop-filter 0s linear var(--duration-fast);
 }
@@ -21399,9 +21438,7 @@ html[data-window-drag="true"] .the-world-root :is(
   .the-world-fishing-hud,
   .the-world-fish-catch-card,
   .the-world-ring-combo-pill,
-  .the-world-ring-guide-arrow,
-  .the-world-onboarding-hint,
-  .the-world-pond-card
+  .the-world-ring-guide-arrow
 ),
 .the-world-root.is-photo-mode :is(
   .the-world-drawer,
@@ -21411,9 +21448,18 @@ html[data-window-drag="true"] .the-world-root :is(
   -webkit-backdrop-filter: none;
   transition:
     opacity var(--duration-fast) var(--ease-soft),
-    visibility 0s linear var(--duration-fast),
+    visibility var(--duration-fast) var(--ease-soft),
     backdrop-filter 0s linear var(--duration-fast),
     -webkit-backdrop-filter 0s linear var(--duration-fast);
+}
+
+/* 온보딩 힌트·연못 카드는 포토·시네마 모드에서 기존에도 트랜지션 없이 즉시 숨김(opacity: 0)이므로 블러도 즉시 해제한다. */
+.the-world-root:is(.is-photo-mode, .is-cinema-mode) :is(
+  .the-world-onboarding-hint,
+  .the-world-pond-card
+) {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 .the-world-root .the-world-ring-guide-chevron {
