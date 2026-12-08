@@ -271,7 +271,7 @@ describe("World Glass & Surface performance contracts", () => {
     void reactRoot;
   });
 
-  it("G5: hides off-screen label anchors with display:none and restores display when visible", () => {
+  it("G5: keeps visibility:hidden on off-screen anchors while clearing transform and flagging data-anchor-hidden", () => {
     const { mountNode: host, root: reactRoot } = setupMount();
     const overlayRef = createRef<WorldLabelsOverlayHandle>();
     const meta: WorldActorLabelMeta = {
@@ -321,8 +321,10 @@ describe("World Glass & Surface performance contracts", () => {
       (el) => el.textContent?.includes(SAMPLE_ACTOR.name),
     )!;
     expect(anchor).not.toBeUndefined();
-    // Newly mounted anchor starts hidden via display:none so off-screen labels hold no compositor layers.
-    expect(anchor.style.display).toBe("none");
+    // Newly mounted anchor keeps visibility:hidden (preserving animations/transitions) while dropping layers via data-anchor-hidden.
+    expect(anchor.style.display).toBe("");
+    expect(anchor.style.visibility).toBe("hidden");
+    expect(anchor.dataset.anchorHidden).toBe("true");
 
     const hiddenPoint = { x: 0, y: 0, visible: false };
     const baseFrame: WorldFrameOverlayPositions = {
@@ -361,7 +363,9 @@ describe("World Glass & Surface performance contracts", () => {
     };
 
     act(() => { overlayRef.current?.applyFramePositions(baseFrame); });
-    expect(anchor.style.display).toBe("");
+    expect(anchor.style.visibility).toBe("visible");
+    expect(anchor.dataset.anchorHidden).toBeUndefined();
+    expect(anchor.style.transform).toContain("translate3d(");
 
     act(() => {
       overlayRef.current?.applyFramePositions({
@@ -369,6 +373,9 @@ describe("World Glass & Surface performance contracts", () => {
         actors: [{ ...baseFrame.actors[0]!, visible: false }],
       });
     });
-    expect(anchor.style.display).toBe("none");
+    expect(anchor.style.display).toBe("");
+    expect(anchor.style.visibility).toBe("hidden");
+    expect(anchor.dataset.anchorHidden).toBe("true");
+    expect(anchor.style.transform).toBe("");
   });
 });

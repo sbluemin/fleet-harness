@@ -26183,3 +26183,37 @@ html[data-window-drag="true"] .the-world-root :is(
   opacity: 1 !important;
   z-index: 60 !important;
 }
+
+/* 화면 밖·디클러터 숨김 라벨 앵커는 visibility:hidden을 유지해 @keyframes 위상·opacity 트랜지션을 보존하면서
+ * 합성 레이어(will-change)와 자식 backdrop-filter만 해제한다. */
+.the-world-root :is(
+  .the-world-actor-anchor,
+  .the-world-district-tooltip,
+  .the-world-trophy-plaque-anchor
+)[data-anchor-hidden="true"] {
+  will-change: auto;
+}
+
+.the-world-root .the-world-district-tooltip[data-anchor-hidden="true"],
+.the-world-root :is(
+  .the-world-actor-anchor,
+  .the-world-trophy-plaque-anchor
+)[data-anchor-hidden="true"] :is(
+  .the-world-nametag,
+  .the-world-speech,
+  .the-world-work-chip,
+  .the-world-work-ticker,
+  .the-world-interact-prompt,
+  .the-world-village-sign,
+  .the-world-guild-sign,
+  .the-world-notice-sign,
+  .the-world-campfire-sign,
+  .the-world-roundtable-sign,
+  .the-world-sky-pin,
+  .the-world-standup-pill,
+  .the-world-standup-card,
+  .the-world-trophy-plaque
+) {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
