@@ -83,17 +83,19 @@ function ChevronUpGlyph({ className }: { readonly className?: string }) {
 }
 
 /**
- * 옛 Command Band 기여(commandBandEntries)의 호환 바닥 칸. 플러그인 요약(sidebarFooterEntries)은 앱 메뉴 위
- * 사이드바 목록 몸통에 떠 있는 칸(SideBarFloatFoot)이 그린다. 남은 호환 기여가 있을 때만 렌더한다.
+ * 기존 호환 바닥 기여(sidebarFooterEntries · commandBandEntries)를 보존한다. 남은 호환 기여가 있을 때만 렌더한다.
  */
 function SidebarFooterEntries({ popoverAnchorRef }: SidebarFooterEntryContext) {
   const registry = useFeatureRegistry();
   const entries = useMemo<readonly SidebarFooterEntryDescriptor[]>(
-    () => registry.commandBandEntries.map((entry) => ({
-      id: entry.id,
-      render: (_context: SidebarFooterEntryContext) => entry.render(),
-    })),
-    [registry.commandBandEntries],
+    () => [
+      ...registry.sidebarFooterEntries,
+      ...registry.commandBandEntries.map((entry) => ({
+        id: entry.id,
+        render: (_context: SidebarFooterEntryContext) => entry.render(),
+      })),
+    ],
+    [registry.sidebarFooterEntries, registry.commandBandEntries],
   );
   if (entries.length === 0) return null;
   return (

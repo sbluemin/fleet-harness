@@ -105,6 +105,7 @@ vi.mock("../core/client/src/integration/feature-registry.js", async (importOrigi
     commandBandEntries: [],
     sidebarTopEntries: [],
     sidebarFooterEntries: [],
+    composerTopEntries: [],
     expandedSurfaces: [],
     objectiveRecordCaptionContributions: [],
     theaterContributions: [],

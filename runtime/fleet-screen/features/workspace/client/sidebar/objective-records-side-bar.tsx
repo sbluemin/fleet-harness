@@ -38,7 +38,6 @@ import { commodoreSidebarBuckets } from "../../../commodore/client/sidebar-secti
 import { setCommodoreAlias } from "../../../../core/client/src/integration/api.js";
 import { consumeSideBarAddTheater, openOnboarding } from "../../../../core/client/src/integration/store.js";
 import { useFeatureRegistry } from "../../../../core/client/src/integration/feature-registry.js";
-import { SideBarFloatFoot } from "./side-bar-float-foot.js";
 import { resolveTheaterInboxLanding, TheaterContributionMenuItems } from "../theater-contributions.js";
 import { openTheaterInbox } from "../theater-inbox/store.js";
 import { resolveObjectiveActivity } from "../../../execution/client/objective-activity.js";
@@ -789,7 +788,6 @@ export function ObjectiveRecordsSideBar({
         {faces.length === 0 && commodoresLoaded ? <SideBarStarter compact={compact} /> : null}
         </>}
       </ol>
-      <SideBarFloatFoot />
       </div>
 
       {bottomAccessory}

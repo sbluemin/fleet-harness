@@ -70,6 +70,8 @@ export interface CommodoreChatPaneProps {
   readonly openUIOpen?: AgentConversationProps["openUIOpen"] | undefined;
   /** 진행 줄을 입력창 위 한 줄로 세운다 — 쓰기 가능한 대화만. */
   readonly inlineWorking?: boolean | undefined;
+  /** 진행 줄과 같은 줄 오른쪽 끝에 호스트 요약(쿼터 링)을 세운다 — 쓰기 가능한 데스크톱 대화만. */
+  readonly composerTopEntries?: boolean | undefined;
   /** 호스트가 직접 주입할 대화·원장 렌더러. 생략 시 `installCommodoreState`가 등록한 렌더러를 쓴다. */
   readonly Conversation?: ReturnType<typeof commodoreConversationRenderer> | undefined;
   readonly Ledger?: ReturnType<typeof commodoreLedgerRenderer> | undefined;
@@ -104,6 +106,7 @@ export function CommodoreChatPane({
   openBoardAction = null,
   openUIOpen,
   inlineWorking = false,
+  composerTopEntries = false,
   Conversation: conversationOverride,
   Ledger: ledgerOverride,
   ledgerOpen: controlledLedgerOpen,
@@ -403,6 +406,7 @@ export function CommodoreChatPane({
                   decision={dock}
                   composer={renderComposer()}
                   inlineWorking={inlineWorking}
+                  composerTopEntries={composerTopEntries}
                   {...(readOnly ? {} : { onOpenUISend: sendOpenUI, onOpenUIDraft: draftOpenUI })}
                 />
               ) : renderComposer()}

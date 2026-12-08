@@ -24,6 +24,7 @@ import { isGroupConversationRoot, useGroupClusters, useGroupConversationStatus, 
 import { frameCommanderLedger, isCommanderLedgerChosen, setCommanderLedger, subscribeCommanderLedger, useCommanderLedgerChosen } from "./commander-ledger.js";
 import { DecisionCard, UseRequestGroupCard } from "./group-cards.js";
 import { fillGroupComposerDraft, GroupComposer } from "./group-composer.js";
+import { ComposerTopEntries } from "../composer-top-entries.js";
 import { CommanderFlowConversation } from "./commander-flow.js";
 import { GroupLedgerFrame } from "./group-conversation.js";
 import { getGroupT } from "./group-chat-i18n.js";
@@ -218,6 +219,7 @@ function RootConversation({ root, language, phone = false, fileLinkError = null 
       snapshot={snapshot}
       actions={actions}
       language={language}
+      topEntries={recordedObjective && !phone ? <ComposerTopEntries /> : null}
       cliFailure={snapshot.cliFailure ?? null}
       onStopOne={stopOne}
     />
@@ -251,7 +253,7 @@ function StandInComposer({ rootId, language }: { readonly rootId: string; readon
   const actions = useGroupConversationActions(rootId);
   const conversation = useGroupClusters().find((cluster) => cluster.conversation?.objectiveId === rootId)?.conversation;
   return <div ref={dockRef} className="group-standin-dock">
-    <GroupComposer rootObjectiveId={rootId} snapshot={snapshot} actions={actions} language={language} onStopOne={stopOne} />
+    <GroupComposer rootObjectiveId={rootId} snapshot={snapshot} actions={actions} language={language} topEntries={conversation?.recordedObjective ? <ComposerTopEntries /> : null} onStopOne={stopOne} />
   </div>;
 }
 

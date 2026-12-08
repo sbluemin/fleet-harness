@@ -70,6 +70,8 @@ export interface GroupComposerProps {
   readonly language: ConsoleLocale | undefined;
   /** 통합 줄에서만 받는 기존 진행 표시. 쉼이면 내용 없이 같은 요약 줄을 유지한다. */
   readonly workingLine?: React.ReactNode;
+  /** 기록된 목표의 요약(쿼터 링) — 진행·제안 칩과 같은 줄의 오른쪽 끝에 선다. */
+  readonly topEntries?: React.ReactNode;
   /** 최신 실패가 CLI 원인이면 그 원인 — 새로 바뀔 때 C1 상태 줄을 다시 읽는다. */
   readonly cliFailure?: "missing" | "signedout" | null;
   /** 한 명만 멈춘다 — 기존 실행 중 중지 경로. */
@@ -195,7 +197,7 @@ export function readGroupComposerDraftText(rootObjectiveId: string, targetStore?
   return getGroupDraftsBucket(targetStore).drafts.get(rootObjectiveId)?.read().text ?? "";
 }
 
-export function GroupComposer({ rootObjectiveId, snapshot, actions, language, workingLine, cliFailure = null, onStopOne }: GroupComposerProps) {
+export function GroupComposer({ rootObjectiveId, snapshot, actions, language, topEntries, workingLine, cliFailure = null, onStopOne }: GroupComposerProps) {
   const activeServer = useOptionalActiveServerStore();
   const phone = useViewMode().effective === "mobile";
   const accent = useAvatarAccent(objectiveRecordAvatarKey(rootObjectiveId));
@@ -738,7 +740,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, wo
         </ComposerMenu>
       ) : null}
       {panel !== null ? <div className="group-composer-panel">{panel}</div> : null}
-      {suggest || workingLine ? (
+      {suggest || topEntries || workingLine ? (
         <div className={`group-composer-top${workingLine ? " is-unified" : ""}`}>
           {workingLine}
           {suggest ? (
@@ -772,6 +774,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, wo
               {showHint ? <span className="group-composer-suggest-hint">{local(board!.hint!)}</span> : null}
             </div>
           ) : null}
+          {topEntries ? <div className="group-composer-top-summary">{topEntries}</div> : null}
         </div>
       ) : null}
       {cli.status ? <CommodoreCliGate t={cliT} status={cli.status} checking={cli.checking} recheck={cli.recheck} subject="commander" /> : null}

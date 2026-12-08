@@ -122,6 +122,8 @@ function takeLaunchAttachmentOrigin(id: string): ServerStore | null {
 export { AgentChatTranscript } from "./chat/chat-transcript.js";
 /** 플러그인 소유 대화의 대화 화면 렌더러 — 코어가 플러그인 install 컨텍스트의 `chat.Conversation` 으로 넘긴다. */
 export { AgentConversation } from "./chat/agent-conversation.js";
+/** 입력창 위 한 줄(왼쪽 진행 줄, 오른쪽 끝 호스트 요약) — 목표 그룹 입력창이 요약 칸으로 쓴다. */
+export { ComposerTopEntries } from "./chat/composer-top-entries.js";
 /** 플러그인이 사람에게 묻는 결정 카드 — 코어가 플러그인 install 컨텍스트의 `chat.DecisionCard` 로 넘긴다. 그룹 대화의 결정 카드와 같은 컴포넌트다. */
 export { AgentDecisionCard } from "./chat/agent-decision-card.js";
 /** 참여자의 원장 — 코어가 플러그인 install 컨텍스트의 `chat.Ledger` 로 넘긴다. 그룹 대화가 지휘관 원장을 여는 그 틀·본문·바닥 줄이다. */
