@@ -506,6 +506,26 @@ describe("Console core design contract", () => {
     expect(layout).toContain("background: SelectedItem;");
   });
 
+  it("keeps the commodore and objective progress line at the left above the composer", () => {
+    // 쿼터 요약이 입력창 위 줄을 떠난 뒤 그 줄에는 진행 줄만 남는다. 오른쪽 정렬이 남으면 진행 줄이 오른쪽 끝에 선다.
+    const components = source("styles/components.css");
+    const rule = components.match(/^\.conversation-composer-top \{[^}]*\}/m)?.[0] ?? "";
+
+    expect(rule).toContain("display: flex;");
+    expect(rule).not.toMatch(/justify-content: (?:flex-end|end|right)/);
+  });
+
+  it("leaves no band behind the row above the group chat composer", () => {
+    // 그 줄은 일하는 이가 없어도 높이를 지킨다. 바탕을 깔면 콘솔·더 월드 드로어 입력창 위에 빈 어두운 띠로 남는다.
+    const css = fs.readFileSync(new URL("../features/execution/client/agent/chat/group/group-chat.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+    const rowRules = [...css.matchAll(/(^[^{}\n][^{}]*)\{([^}]*)\}/gm)]
+      .map(([, selector = "", body = ""]) => [selector, body] as const)
+      .filter(([selector]) => /\.group-chat-dock\s*>?\s*\.(?:conversation-composer-top|group-composer-top|group-chat-working)\b/.test(selector) && !/data-view-mode="mobile"\]\s/.test(selector.replace(/:root:not\(\[data-view-mode="mobile"\]\)/g, "")));
+
+    expect(rowRules.length).toBeGreaterThan(0);
+    for (const [selector, body] of rowRules) expect(body, selector.trim()).not.toMatch(/background(?:-image)?\s*:/);
+  });
+
   it("keeps selected controls stronger than hover and preserves forced-color form state", () => {
     const components = source("styles/components.css");
     const layout = source("styles/layout.css");
