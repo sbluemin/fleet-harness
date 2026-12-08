@@ -1928,21 +1928,28 @@ html[data-viewport-resizing="true"] :is(.conversation-band, .conversation-nav-ba
 :root[data-theme="light"]:not([data-view-mode="mobile"]) .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] {
   color-scheme: dark;
   --conversation-side: transparent;
-  --world-sidebar-glass: linear-gradient(180deg, oklch(17% 0.024 256 / 30%), oklch(13% 0.022 258 / 24%));
-  --world-sidebar-glass-blur: blur(12px) saturate(175%);
-  --world-sidebar-glass-rim: oklch(90% 0.022 246 / 24%);
-  --world-sidebar-glass-highlight: oklch(98% 0.016 244 / 18%);
-  --world-sidebar-glass-shadow: 0 14px 36px oklch(4% 0.022 258 / 30%);
-  --world-sidebar-chip-bg: oklch(98% 0.012 248 / 11%);
+  --world-sidebar-glass: linear-gradient(180deg, oklch(16% 0.024 256 / 44%), oklch(13% 0.022 258 / 38%));
+  --world-sidebar-glass-blur: blur(18px) saturate(160%);
+  --world-sidebar-glass-rim: oklch(90% 0.022 246 / 22%);
+  --world-sidebar-glass-highlight: oklch(98% 0.016 244 / 16%);
+  --world-sidebar-glass-shadow: 4px 0 24px oklch(4% 0.022 258 / 24%);
+  --world-sidebar-chip-bg: oklch(98% 0.012 248 / 12%);
   --world-sidebar-chip-border: oklch(94% 0.018 248 / 22%);
-  --world-sidebar-text-shadow: 0 1px 3px oklch(4% 0.024 258 / 64%), 0 0 1px oklch(4% 0.024 258 / 44%);
-  --world-sidebar-selected-bg: linear-gradient(135deg, oklch(96% 0.016 248 / 15%), oklch(84% 0.024 252 / 9%));
-  --world-sidebar-selected-rim: oklch(96% 0.016 248 / 22%);
-  --world-sidebar-status-chip-base: oklch(96% 0.014 248 / 10%);
+  --world-sidebar-text-shadow: none;
+  --world-sidebar-selected-bg: linear-gradient(135deg, oklch(96% 0.016 248 / 16%), oklch(84% 0.024 252 / 10%));
+  --world-sidebar-selected-rim: oklch(96% 0.016 248 / 24%);
+  --world-sidebar-status-chip-base: oklch(96% 0.014 248 / 11%);
   --world-sidebar-status-chip-rim: oklch(98% 0.012 248 / 22%);
   --world-sidebar-badge-bg: oklch(18% 0.028 232 / 64%);
   --world-sidebar-badge-border: color-mix(in oklch, var(--aurora) 64%, oklch(100% 0 0 / 32%));
   --world-sidebar-badge-ink: oklch(97% 0.022 186);
+  --popover-face: oklch(15% 0.024 258 / 56%);
+  --popover-rim: oklch(92% 0.020 248 / 26%);
+  --popover-ring: inset 0 0 0 0.5px var(--popover-rim);
+  --popover-shadow: 0 18px 42px -10px oklch(4% 0.022 258 / 48%);
+  --popover-surface-shadow: inset 0 0 0 0.5px var(--popover-rim), inset 0 1px 0 oklch(98% 0.014 246 / 20%), var(--popover-shadow);
+  --popover-divider: oklch(92% 0.018 248 / 16%);
+  --popover-icon-ink: oklch(86% 0.012 248);
   --text-primary: oklch(98% 0.006 248);
   --text-secondary: oklch(89% 0.012 248);
   --text-tertiary: oklch(79% 0.014 248);
@@ -1986,33 +1993,41 @@ html[data-viewport-resizing="true"] :is(.conversation-band, .conversation-nav-ba
   --hairline-column: var(--world-sidebar-glass-rim);
   --scrollbar-thumb: oklch(92% 0.014 248 / 28%);
   --scrollbar-thumb-hover: oklch(96% 0.012 248 / 46%);
-  top: 12px;
-  bottom: 12px;
-  left: 12px;
-  border: 1px solid var(--world-sidebar-glass-rim);
-  border-radius: var(--radius-lg, 16px);
-  box-shadow: inset 0 1px 0 var(--world-sidebar-glass-highlight), var(--world-sidebar-glass-shadow);
+  top: 0;
+  bottom: 0;
+  left: 0;
+  border: 0;
+  border-right: 1px solid var(--world-sidebar-glass-rim);
+  border-radius: 0;
+  box-shadow: inset -1px 0 0 var(--world-sidebar-glass-highlight), var(--world-sidebar-glass-shadow);
   color: var(--text-primary);
 }
 
-/* 낮: 밝은 파스텔 초원과 어우러지는 투명 크리스탈 웜-프로스트 리퀴드 글래스 + 고대비 슬레이트 잉크 */
+/* 낮: 밝은 파스텔 초원과 어우러지는 반투명 프로스트 크리스탈 글래스 + 번짐 없는 고대비 슬레이트 잉크 */
 :root[data-the-world-open="true"][data-the-world-sky-phase="day"] .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] {
   color-scheme: light;
-  --world-sidebar-glass: linear-gradient(180deg, oklch(99.5% 0.004 96 / 36%), oklch(97.5% 0.008 102 / 30%));
-  --world-sidebar-glass-blur: blur(12px) saturate(185%);
-  --world-sidebar-glass-rim: oklch(100% 0 0 / 58%);
-  --world-sidebar-glass-highlight: oklch(100% 0 0 / 82%);
-  --world-sidebar-glass-shadow: 0 12px 32px oklch(24% 0.024 220 / 16%);
-  --world-sidebar-chip-bg: oklch(100% 0 0 / 48%);
-  --world-sidebar-chip-border: oklch(100% 0 0 / 72%);
-  --world-sidebar-text-shadow: 0 0.5px 2px oklch(100% 0 0 / 76%), 0 0 1px oklch(100% 0 0 / 54%);
-  --world-sidebar-selected-bg: linear-gradient(135deg, oklch(100% 0 0 / 58%), oklch(99% 0.005 98 / 44%));
-  --world-sidebar-selected-rim: oklch(100% 0 0 / 76%);
-  --world-sidebar-status-chip-base: oklch(100% 0 0 / 54%);
-  --world-sidebar-status-chip-rim: oklch(100% 0 0 / 72%);
-  --world-sidebar-badge-bg: oklch(100% 0 0 / 74%);
+  --world-sidebar-glass: linear-gradient(180deg, oklch(99% 0.005 96 / 62%), oklch(97.5% 0.008 100 / 54%));
+  --world-sidebar-glass-blur: blur(20px) saturate(160%);
+  --world-sidebar-glass-rim: oklch(34% 0.022 145 / 22%);
+  --world-sidebar-glass-highlight: oklch(100% 0 0 / 78%);
+  --world-sidebar-glass-shadow: 4px 0 22px oklch(24% 0.024 220 / 12%);
+  --world-sidebar-chip-bg: oklch(100% 0 0 / 54%);
+  --world-sidebar-chip-border: oklch(34% 0.022 145 / 18%);
+  --world-sidebar-text-shadow: none;
+  --world-sidebar-selected-bg: linear-gradient(135deg, oklch(100% 0 0 / 68%), oklch(99% 0.005 98 / 52%));
+  --world-sidebar-selected-rim: oklch(100% 0 0 / 82%);
+  --world-sidebar-status-chip-base: oklch(100% 0 0 / 60%);
+  --world-sidebar-status-chip-rim: oklch(100% 0 0 / 76%);
+  --world-sidebar-badge-bg: oklch(100% 0 0 / 78%);
   --world-sidebar-badge-border: color-mix(in oklch, var(--aurora-ink) 48%, oklch(100% 0 0 / 76%));
   --world-sidebar-badge-ink: var(--aurora-ink);
+  --popover-face: oklch(98.8% 0.006 96 / 68%);
+  --popover-rim: oklch(32% 0.022 145 / 22%);
+  --popover-ring: inset 0 0 0 0.5px var(--popover-rim);
+  --popover-shadow: 0 14px 36px -8px oklch(24% 0.024 220 / 20%);
+  --popover-surface-shadow: inset 0 0 0 0.5px var(--popover-rim), inset 0 1px 0 oklch(100% 0 0 / 88%), var(--popover-shadow);
+  --popover-divider: oklch(34% 0.018 252 / 14%);
+  --popover-icon-ink: oklch(30% 0.020 252);
   --text-primary: oklch(14% 0.026 252);
   --text-secondary: oklch(25% 0.024 252);
   --text-tertiary: oklch(35% 0.020 252);
@@ -2068,21 +2083,28 @@ html[data-viewport-resizing="true"] :is(.conversation-band, .conversation-nav-ba
 /* 노을: 따뜻한 살구·황혼 기운이 감도는 반투명 스모크 리퀴드 글래스 */
 :root[data-the-world-open="true"][data-the-world-sky-phase="sunset"] .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] {
   color-scheme: dark;
-  --world-sidebar-glass: linear-gradient(180deg, oklch(24% 0.028 42 / 32%), oklch(18% 0.028 34 / 26%));
-  --world-sidebar-glass-blur: blur(12px) saturate(175%);
-  --world-sidebar-glass-rim: oklch(95% 0.028 72 / 28%);
-  --world-sidebar-glass-highlight: oklch(99% 0.022 76 / 22%);
-  --world-sidebar-glass-shadow: 0 14px 36px oklch(12% 0.024 26 / 28%);
-  --world-sidebar-chip-bg: oklch(98% 0.022 72 / 12%);
+  --world-sidebar-glass: linear-gradient(180deg, oklch(22% 0.028 40 / 46%), oklch(17% 0.028 34 / 40%));
+  --world-sidebar-glass-blur: blur(18px) saturate(160%);
+  --world-sidebar-glass-rim: oklch(95% 0.028 72 / 26%);
+  --world-sidebar-glass-highlight: oklch(99% 0.022 76 / 20%);
+  --world-sidebar-glass-shadow: 4px 0 24px oklch(12% 0.024 26 / 24%);
+  --world-sidebar-chip-bg: oklch(98% 0.022 72 / 13%);
   --world-sidebar-chip-border: oklch(96% 0.024 72 / 24%);
-  --world-sidebar-text-shadow: 0 1px 3px oklch(10% 0.026 26 / 64%), 0 0 1px oklch(10% 0.026 26 / 44%);
-  --world-sidebar-selected-bg: linear-gradient(135deg, oklch(98% 0.024 76 / 17%), oklch(94% 0.026 68 / 10%));
-  --world-sidebar-selected-rim: oklch(98% 0.026 76 / 26%);
-  --world-sidebar-status-chip-base: oklch(98% 0.022 72 / 11%);
+  --world-sidebar-text-shadow: none;
+  --world-sidebar-selected-bg: linear-gradient(135deg, oklch(98% 0.024 76 / 18%), oklch(94% 0.026 68 / 11%));
+  --world-sidebar-selected-rim: oklch(98% 0.026 76 / 28%);
+  --world-sidebar-status-chip-base: oklch(98% 0.022 72 / 12%);
   --world-sidebar-status-chip-rim: oklch(98% 0.024 74 / 24%);
   --world-sidebar-badge-bg: oklch(24% 0.028 42 / 64%);
   --world-sidebar-badge-border: color-mix(in oklch, var(--aurora) 62%, oklch(98% 0.022 76 / 34%));
   --world-sidebar-badge-ink: oklch(98% 0.020 184);
+  --popover-face: oklch(20% 0.026 36 / 56%);
+  --popover-rim: oklch(95% 0.026 72 / 26%);
+  --popover-ring: inset 0 0 0 0.5px var(--popover-rim);
+  --popover-shadow: 0 16px 38px -10px oklch(12% 0.024 25 / 44%);
+  --popover-surface-shadow: inset 0 0 0 0.5px var(--popover-rim), inset 0 1px 0 oklch(99% 0.022 76 / 22%), var(--popover-shadow);
+  --popover-divider: oklch(94% 0.024 70 / 17%);
+  --popover-icon-ink: oklch(88% 0.018 70);
   --text-primary: oklch(98% 0.010 80);
   --text-secondary: oklch(91% 0.016 74);
   --text-tertiary: oklch(82% 0.018 68);
@@ -2140,6 +2162,60 @@ html[data-viewport-resizing="true"] :is(.conversation-band, .conversation-nav-ba
   background: none;
 }
 
+/* 더 월드 글래스 사이드바는 반투명 유리 배경이라 ::before/::after 불투명 페이드 대신 목록 자체를
+   위(플러그인 아래 경계)·아래(떠 있는 모델 줄) 양끝 알파 마스크로 부드럽게 페이드한다. */
+.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .side-bar-wide > .objective-records-side-bar-chips {
+  --world-top-fade: var(--conversation-top-fade, 16px);
+  --world-foot-h: 0px;
+  --world-foot-fade: var(--conversation-top-fade, 16px);
+  padding-top: var(--world-top-fade);
+  scroll-padding-top: var(--world-top-fade);
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 var(--world-top-fade),
+    #000 calc(100% - var(--world-foot-h) - var(--world-foot-fade)),
+    transparent calc(100% - var(--world-foot-h)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 var(--world-top-fade),
+    #000 calc(100% - var(--world-foot-h) - var(--world-foot-fade)),
+    transparent calc(100% - var(--world-foot-h)),
+    transparent 100%
+  );
+}
+
+.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .side-bar-wide:has(> .side-bar-float-foot) > .objective-records-side-bar-chips {
+  --world-foot-h: var(--side-bar-float-foot, 0px);
+  --world-foot-fade: min(24px, var(--world-foot-h));
+  padding-bottom: calc(var(--world-foot-h) + var(--world-foot-fade));
+  scroll-padding-bottom: calc(var(--world-foot-h) + var(--space-2, 8px));
+}
+
+.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .side-bar-float-foot .quota-toolbar-summary__ring--elevated {
+  background: var(--world-sidebar-chip-bg);
+  box-shadow: inset 0 0 0 1px var(--world-sidebar-chip-border), inset 0 1px 0 var(--world-sidebar-glass-highlight);
+}
+
+.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .side-bar-float-foot .quota-toolbar-summary__ring--elevated:is(.is-hovered, :hover) {
+  background: var(--control-wash-hover);
+}
+
+.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .side-bar-float-foot .quota-toolbar-summary__track {
+  stroke: color-mix(in oklch, var(--text-primary) 20%, transparent);
+}
+
+.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .side-bar-float-foot .quota-toolbar-summary__pill-lines {
+  text-shadow: var(--world-sidebar-text-shadow);
+}
+
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .side-bar-float-foot .quota-toolbar-summary__pill-lines {
+  text-shadow: none;
+}
+
 .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .conversation-dock {
   background: transparent;
   border-top-color: var(--world-sidebar-glass-rim);
@@ -2154,6 +2230,34 @@ html[data-viewport-resizing="true"] :is(.conversation-band, .conversation-nav-ba
 .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .conversation-dock-avatar:hover .conversation-dock-icon,
 .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .conversation-dock-avatar[aria-expanded="true"] .conversation-dock-icon {
   background: var(--control-wash-hover);
+}
+
+/* 하단 기기 메뉴('설정'·'도움말') 및 도움말 하위 메뉴를 world 문맥 글래스·토큰 대비로 맞춘다.
+   .conversation-dock-menu에 직접 backdrop-filter를 걸면 position: fixed 하위 메뉴(.command-band-system-menu.is-side-submenu)의
+   containing block과 Backdrop Root가 생겨 뷰포트 좌표가 아래로 밀리고 하위 메뉴 블러가 꺼지므로 ::before로 분리한다. */
+.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .conversation-dock-menu {
+  background: transparent;
+  color: var(--text-primary);
+  text-shadow: none;
+}
+
+.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .conversation-dock-menu::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--popover-face);
+  backdrop-filter: blur(14px) saturate(165%);
+  -webkit-backdrop-filter: blur(14px) saturate(165%);
+  pointer-events: none;
+}
+
+.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .command-band-system-menu {
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  color: var(--text-primary);
+  text-shadow: none;
 }
 
 .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] :is(
@@ -2215,10 +2319,10 @@ html[data-viewport-resizing="true"] :is(.conversation-band, .conversation-nav-ba
 }
 
 .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .objective-records-side-bar-resize-handle {
-  top: 12px;
-  bottom: 12px;
+  top: 0;
+  bottom: 0;
   height: auto;
-  border-radius: var(--radius-pill);
+  border-radius: 0;
 }
 
 .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .objective-records-side-bar-resize-handle:hover {

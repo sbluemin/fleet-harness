@@ -163,9 +163,14 @@
   --popover-surface-shadow: inset 0 1px 0 var(--wdc-highlight), var(--wdc-shadow);
   --dialog-face: var(--wdc-glass-strong);
   --context-rail-accent: color-mix(in oklch, var(--drawer-tone, var(--mongle-cerulean)) 82%, var(--wdc-ink-strong));
-  --world-drawer-fly-bg: oklch(15% 0.022 258 / 88%);
+  --world-drawer-fly-bg: oklch(15% 0.024 258 / 58%);
   --world-drawer-dock-fade: oklch(14% 0.022 258 / 72%);
-  --world-drawer-canvas-tint: oklch(14% 0.022 258 / 64%);
+  --world-drawer-canvas-tint: oklch(14% 0.022 258 / 12%);
+  --world-drawer-canvas-head: oklch(18% 0.024 258 / 16%);
+  --world-drawer-card-glass: oklch(20% 0.024 258 / 24%);
+  --world-drawer-card-glass-hover: oklch(26% 0.026 258 / 36%);
+  --world-drawer-rail-chip-bg: oklch(18% 0.024 258 / 28%);
+  --world-drawer-rail-chip-hover: oklch(24% 0.024 258 / 42%);
   --world-drawer-bubble-bg: oklch(94% 0.010 248 / 96%);
   --world-drawer-bubble-ink: oklch(15% 0.022 258);
   --world-drawer-bubble-sub: oklch(34% 0.018 258);
@@ -206,9 +211,14 @@
   --provider-antigravity: var(--wdc-ink-plum);
   --provider-anthropic: var(--wdc-ink-crimson);
   --context-rail-accent: color-mix(in oklch, var(--drawer-tone, var(--mongle-teal)) 74%, oklch(20% 0.024 252));
-  --world-drawer-fly-bg: oklch(98.4% 0.007 98 / 92%);
+  --world-drawer-fly-bg: oklch(98.8% 0.006 98 / 68%);
   --world-drawer-dock-fade: oklch(97.4% 0.008 98 / 82%);
-  --world-drawer-canvas-tint: oklch(96.6% 0.008 98 / 76%);
+  --world-drawer-canvas-tint: oklch(99.2% 0.005 98 / 22%);
+  --world-drawer-canvas-head: oklch(99.5% 0.004 98 / 30%);
+  --world-drawer-card-glass: oklch(99.6% 0.004 98 / 44%);
+  --world-drawer-card-glass-hover: oklch(100% 0 0 / 64%);
+  --world-drawer-rail-chip-bg: oklch(99.2% 0.005 98 / 50%);
+  --world-drawer-rail-chip-hover: oklch(100% 0 0 / 74%);
   --world-drawer-bubble-bg: oklch(20% 0.024 252 / 94%);
   --world-drawer-bubble-ink: oklch(98.5% 0.005 98);
   --world-drawer-bubble-sub: oklch(82% 0.012 248);
@@ -231,9 +241,14 @@
   --id-indigo: color-mix(in oklch, var(--mongle-indigo) 74%, oklch(93% 0.024 72));
   --id-moss: color-mix(in oklch, var(--mongle-moss) 78%, oklch(93% 0.024 72));
   --context-rail-accent: color-mix(in oklch, var(--mongle-amber) 84%, oklch(96% 0.012 78));
-  --world-drawer-fly-bg: color-mix(in oklch, var(--mongle-amber) 11%, oklch(21% 0.024 32 / 90%));
+  --world-drawer-fly-bg: oklch(20% 0.026 36 / 58%);
   --world-drawer-dock-fade: color-mix(in oklch, var(--mongle-amber) 10%, oklch(20% 0.024 32 / 78%));
-  --world-drawer-canvas-tint: color-mix(in oklch, var(--mongle-amber) 9%, oklch(21% 0.024 32 / 68%));
+  --world-drawer-canvas-tint: oklch(20% 0.026 36 / 12%);
+  --world-drawer-canvas-head: oklch(22% 0.026 36 / 16%);
+  --world-drawer-card-glass: oklch(26% 0.026 38 / 24%);
+  --world-drawer-card-glass-hover: oklch(32% 0.026 40 / 36%);
+  --world-drawer-rail-chip-bg: oklch(22% 0.026 36 / 30%);
+  --world-drawer-rail-chip-hover: oklch(27% 0.026 38 / 44%);
   --world-drawer-bubble-bg: oklch(96% 0.016 76 / 96%);
   --world-drawer-bubble-ink: oklch(20% 0.024 32);
   --world-drawer-bubble-sub: oklch(38% 0.022 34);
@@ -286,12 +301,24 @@
   right: calc(var(--space-2) - var(--context-rail-pad, 4px));
 }
 
-.the-world-root .the-world-real-chat-host .context-rail-overlay[data-fade-top]::before {
-  background: linear-gradient(to bottom, var(--world-drawer-dock-fade), transparent);
+.the-world-root .the-world-real-chat-host .context-rail-overlay[data-fade-top]::before,
+.the-world-root .the-world-real-chat-host .context-rail-overlay[data-fade-bottom]::after {
+  background: none;
 }
 
-.the-world-root .the-world-real-chat-host .context-rail-overlay[data-fade-bottom]::after {
-  background: linear-gradient(to top, var(--world-drawer-dock-fade), transparent);
+.the-world-root .the-world-real-chat-host .context-rail-overlay[data-fade-top] .context-rail-stack {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 100%);
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-overlay[data-fade-bottom] .context-rail-stack {
+  -webkit-mask-image: linear-gradient(to top, transparent 0, #000 18px, #000 100%);
+  mask-image: linear-gradient(to top, transparent 0, #000 18px, #000 100%);
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-overlay[data-fade-top][data-fade-bottom] .context-rail-stack {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%);
 }
 
 .the-world-root .the-world-real-chat-host .context-rail-divider {
@@ -301,16 +328,16 @@
 .the-world-root .the-world-real-chat-host .context-rail-chip {
   --context-rail-ink: var(--wdc-ink-strong);
   border-color: var(--wdc-border-subtle);
-  background: var(--wdc-card);
-  backdrop-filter: blur(14px) saturate(130%);
-  -webkit-backdrop-filter: blur(14px) saturate(130%);
+  background: var(--world-drawer-rail-chip-bg);
+  backdrop-filter: blur(16px) saturate(160%);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
   color: var(--wdc-ink-strong);
   box-shadow: inset 0 1px 0 var(--wdc-highlight), var(--wdc-hud-shadow);
 }
 
 .the-world-root .the-world-real-chat-host .context-rail-chip:hover,
 .the-world-root .the-world-real-chat-host .context-rail-chip:focus-visible {
-  background: var(--wdc-card-hover);
+  background: var(--world-drawer-rail-chip-hover);
   border-color: var(--wdc-border);
   box-shadow:
     inset 0 1px 0 var(--wdc-highlight),
@@ -394,15 +421,15 @@
   max-width: calc(100cqi - 82px);
   border: 1px solid var(--wdc-border);
   background: var(--world-drawer-fly-bg);
-  backdrop-filter: blur(20px) saturate(140%);
-  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(155%);
+  -webkit-backdrop-filter: blur(14px) saturate(155%);
 }
 
 .the-world-root .the-world-real-chat-host .context-rail-card {
   border: 1px solid var(--wdc-border);
   background: var(--world-drawer-fly-bg);
-  backdrop-filter: blur(20px) saturate(140%);
-  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(155%);
+  -webkit-backdrop-filter: blur(14px) saturate(155%);
   color: var(--wdc-ink);
   box-shadow: inset 0 1px 0 var(--wdc-highlight);
 }
@@ -555,23 +582,85 @@
   color: var(--wdc-ink);
 }
 
-/* 플로우 도트 그리드 캔버스 — 불투명 박스 대신 반투명 글래스 캔버스 */
+/* 플로우 도트 그리드 캔버스 — 바깥 드로어의 유리를 덮어 불투명하게 만들지 않도록 이중 블러를 빼고 얇은 틴트·점 그리드·테두리만 얹는다. */
 .the-world-root .the-world-real-chat-host .commander-flow-shell {
   border-color: var(--wdc-border);
   background-color: var(--world-drawer-canvas-tint);
   background-image: radial-gradient(
     circle,
-    color-mix(in oklch, var(--wdc-ink-strong) 11%, transparent) 1px,
+    color-mix(in oklch, var(--wdc-ink-strong) 13%, transparent) 1px,
     transparent 1px
   );
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   box-shadow: inset 0 1px 0 var(--wdc-highlight);
 }
 
 .the-world-root .the-world-real-chat-host .commander-flow-head {
   border-bottom-color: var(--wdc-border-subtle);
-  background: var(--wdc-glass-sub);
+  background: var(--world-drawer-canvas-head);
+}
+
+/* 임무 그래프 패널 — 플로우 캔버스와 동일한 얇은 유리 틴트·점 그리드로 통일해 드로어 유리 위에 자연스럽게 얹는다. */
+.the-world-root .the-world-real-chat-host .objectives-mission-dock {
+  border-color: var(--wdc-border);
+  background-color: var(--world-drawer-canvas-tint);
+  background-image: radial-gradient(
+    circle,
+    color-mix(in oklch, var(--wdc-ink-strong) 13%, transparent) 1px,
+    transparent 1px
+  );
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: inset 0 1px 0 var(--wdc-highlight);
+}
+
+.the-world-root .the-world-real-chat-host .objectives-mission-dock-head {
+  border-bottom-color: var(--wdc-border-subtle);
+  background: var(--world-drawer-canvas-head);
+}
+
+.the-world-root .the-world-real-chat-host .objectives-mission-dock-node {
+  border-color: var(--wdc-border-subtle);
+  background: var(--world-drawer-card-glass);
+  color: var(--wdc-ink-strong);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: inset 0 1px 0 var(--wdc-highlight), var(--shadow-soft);
+}
+
+.the-world-root .the-world-real-chat-host .objectives-mission-dock-node.is-running {
+  border-color: color-mix(in oklab, var(--flow-accent, var(--positive)) 66%, var(--wdc-border));
+}
+
+.the-world-root .the-world-real-chat-host .objectives-mission-dock-node.is-awaiting {
+  border-color: color-mix(in oklch, var(--aurora) 54%, var(--wdc-border));
+  background: color-mix(in oklch, var(--aurora) 11%, var(--world-drawer-card-glass));
+}
+
+.the-world-root .the-world-real-chat-host .objectives-mission-dock-node.is-error {
+  border-color: color-mix(in oklch, var(--coral) 56%, var(--wdc-border));
+  background: color-mix(in oklch, var(--coral) 12%, var(--world-drawer-card-glass));
+}
+
+.the-world-root .the-world-real-chat-host .objectives-mission-dock-node.is-ready {
+  border-color: color-mix(in oklch, var(--aurora) 36%, var(--wdc-border));
+}
+
+.the-world-root .the-world-real-chat-host .objectives-mission-dock-node.is-unplaced {
+  border-color: var(--wdc-border);
+}
+
+.the-world-root .the-world-real-chat-host .objectives-mission-dock-node.is-done {
+  border-color: color-mix(in oklab, var(--flow-accent, var(--positive)) 34%, var(--wdc-border));
+}
+
+.the-world-root .the-world-real-chat-host .objectives-mission-dock-node:hover {
+  box-shadow: inset 0 0 0 100vmax var(--wash-hover), inset 0 1px 0 var(--wdc-highlight), var(--shadow-soft);
+}
+
+.the-world-root .the-world-real-chat-host .objectives-mission-dock-node:focus-visible {
+  box-shadow: var(--focus-face);
 }
 
 .the-world-root .the-world-real-chat-host .commander-flow-collapse-btn,
@@ -590,14 +679,14 @@
 
 .the-world-root .the-world-real-chat-host .commander-flow-node {
   border-color: var(--wdc-border-subtle);
-  background: var(--wdc-card);
+  background: var(--world-drawer-card-glass);
   color: var(--wdc-ink-strong);
   box-shadow: inset 0 1px 0 var(--wdc-highlight), var(--shadow-soft);
 }
 
 .the-world-root .the-world-real-chat-host .commander-flow-node:hover {
   border-color: var(--wdc-border);
-  background: var(--wdc-card-hover);
+  background: var(--world-drawer-card-glass-hover);
 }
 
 .the-world-root .the-world-real-chat-host .commander-flow-node.is-error {
@@ -630,7 +719,7 @@
 
 .the-world-root .the-world-real-chat-host .commander-flow-directive {
   border-color: var(--wdc-border-subtle);
-  background: var(--wdc-card);
+  background: var(--world-drawer-card-glass);
   color: var(--wdc-ink-strong);
 }
 
@@ -638,8 +727,60 @@
   color: var(--wdc-ink-strong);
 }
 
+/* 접힌 메시지 본문 끝은 불투명 사각 띠(::after) 대신 알파 마스크로 글래스에 자연스럽게 녹이되, 마지막 줄이 은은히 흐려지며 내용이 이어짐을 드러낸다. */
+.the-world-root .the-world-real-chat-host .commander-flow-stage-body.is-folded {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 calc(100% - 2em),
+    rgb(0 0 0 / 56%) calc(100% - 0.85em),
+    rgb(0 0 0 / 8%) 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 calc(100% - 2em),
+    rgb(0 0 0 / 56%) calc(100% - 0.85em),
+    rgb(0 0 0 / 8%) 100%
+  );
+}
+
 .the-world-root .the-world-real-chat-host .commander-flow-stage-body.is-folded::after {
-  background: linear-gradient(180deg, transparent 0%, var(--world-drawer-dock-fade) 100%);
+  display: none;
+  background: none;
+}
+
+.the-world-root .the-world-real-chat-host .group-chat-bubble.is-clipped::before,
+.the-world-root .the-world-real-chat-host .group-chat-bubble.is-clipped::after {
+  display: none;
+  background: none;
+}
+
+.the-world-root .the-world-real-chat-host .group-chat-bubble.is-clipped:not(.is-at-end) > .group-chat-bubble-body {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 calc(100% - 2em),
+    rgb(0 0 0 / 56%) calc(100% - 0.85em),
+    rgb(0 0 0 / 8%) 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 calc(100% - 2em),
+    rgb(0 0 0 / 56%) calc(100% - 0.85em),
+    rgb(0 0 0 / 8%) 100%
+  );
+}
+
+.the-world-root .the-world-real-chat-host .group-chat-bubble.is-clipped.is-scrolled:not(.is-at-end) > .group-chat-bubble-body {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 22px, #000 calc(100% - 28px), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 22px, #000 calc(100% - 28px), transparent 100%);
+}
+
+.the-world-root .the-world-real-chat-host .group-chat-bubble.is-clipped.is-scrolled.is-at-end > .group-chat-bubble-body {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 22px, #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 22px, #000 100%);
 }
 
 .the-world-root .the-world-real-chat-host .commander-flow-alert {
