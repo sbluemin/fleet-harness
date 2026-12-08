@@ -629,9 +629,38 @@
   box-shadow: inset 0 1px 0 var(--wdc-highlight), var(--shadow-soft);
 }
 
-.the-world-root .the-world-real-chat-host .objectives-mission-dock-node:hover {
+.the-world-root .the-world-real-chat-host .objectives-mission-dock-node.is-running {
+  border-color: color-mix(in oklab, var(--flow-accent, var(--positive)) 66%, var(--wdc-border));
+}
+
+.the-world-root .the-world-real-chat-host .objectives-mission-dock-node.is-awaiting {
+  border-color: color-mix(in oklch, var(--aurora) 54%, var(--wdc-border));
+  background: color-mix(in oklch, var(--aurora) 11%, var(--world-drawer-card-glass));
+}
+
+.the-world-root .the-world-real-chat-host .objectives-mission-dock-node.is-error {
+  border-color: color-mix(in oklch, var(--coral) 56%, var(--wdc-border));
+  background: color-mix(in oklch, var(--coral) 12%, var(--world-drawer-card-glass));
+}
+
+.the-world-root .the-world-real-chat-host .objectives-mission-dock-node.is-ready {
+  border-color: color-mix(in oklch, var(--aurora) 36%, var(--wdc-border));
+}
+
+.the-world-root .the-world-real-chat-host .objectives-mission-dock-node.is-unplaced {
   border-color: var(--wdc-border);
-  background: var(--world-drawer-card-glass-hover);
+}
+
+.the-world-root .the-world-real-chat-host .objectives-mission-dock-node.is-done {
+  border-color: color-mix(in oklab, var(--flow-accent, var(--positive)) 34%, var(--wdc-border));
+}
+
+.the-world-root .the-world-real-chat-host .objectives-mission-dock-node:hover {
+  box-shadow: inset 0 0 0 100vmax var(--wash-hover), inset 0 1px 0 var(--wdc-highlight), var(--shadow-soft);
+}
+
+.the-world-root .the-world-real-chat-host .objectives-mission-dock-node:focus-visible {
+  box-shadow: var(--focus-face);
 }
 
 .the-world-root .the-world-real-chat-host .commander-flow-collapse-btn,
