@@ -458,6 +458,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
 const CAMPAIGN_STARLIGHT_ARC_FRAGMENT = /* glsl */ `
 uniform float uNight;
+uniform float uSnow;
 in vec3 vNormalView;
 in vec3 vViewDir;
 in vec3 vInstColor;
@@ -467,20 +468,23 @@ out vec4 fragColor;
 void main() {
   if (vSegFade <= 0.004) discard;
   float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-  float coreSoft = pow(clamp(ndv, 0.0, 1.0), 1.15);
-  // 낮: 부드러운 은청·진주빛 저채도 / 밤·오로라: 은은한 달빛·별빛 실버-골드 (블룸 과발광 억제)
-  vec3 daySilverBlue = vec3(0.46, 0.58, 0.76);
-  vec3 dayPearl = vec3(0.76, 0.83, 0.92);
-  vec3 dayCol = mix(daySilverBlue, mix(dayPearl, vInstColor * 0.84, 0.45), smoothstep(0.10, 0.85, coreSoft));
+  float nightMix = smoothstep(0.08, 0.55, uNight);
+  float snowDay = clamp(uSnow * (1.0 - uNight * 0.85), 0.0, 1.0);
+  float coreSoft = pow(clamp(ndv, 0.0, 1.0), mix(0.78, 1.15, nightMix));
+  // 낮(설경 포함): 과하지 않은 딥 슬레이트-브론즈 외곽 대비 + 웜 앰버/앤티크 골드 중심으로 시인성 확보
+  // 노을·밤: 기존 차분한 달빛·별빛 실버-골드 톤과 부드럽게 보간 (블룸 과발광 억제)
+  vec3 dayEdge = mix(vec3(0.26, 0.22, 0.17), vec3(0.20, 0.16, 0.11), snowDay);
+  vec3 dayAmberCore = mix(vec3(0.76, 0.56, 0.24), vec3(0.66, 0.45, 0.16), snowDay);
+  vec3 dayCol = mix(dayEdge, mix(dayAmberCore, vInstColor * 0.72, 0.34), smoothstep(0.08, 0.84, coreSoft));
   vec3 nightSilver = vec3(0.78, 0.85, 0.94);
   vec3 nightMoonGold = vec3(0.92, 0.88, 0.74);
   vec3 nightTint = mix(vInstColor, nightMoonGold, 0.44);
   vec3 nightCol = mix(nightSilver, nightTint, 0.50 + coreSoft * 0.32);
-  vec3 col = min(mix(dayCol, nightCol, uNight), vec3(0.92, 0.90, 0.82));
+  vec3 col = min(mix(dayCol, nightCol, nightMix), vec3(0.92, 0.90, 0.82));
 
-  float dayAlpha = smoothstep(0.06, 0.58, coreSoft) * clamp(vSegFade, 0.0, 1.0) * 0.58;
+  float dayAlpha = smoothstep(0.05, 0.50, coreSoft) * clamp(vSegFade, 0.0, 1.0) * mix(0.78, 0.84, snowDay);
   float nightAlpha = coreSoft * clamp(vSegFade, 0.0, 1.0) * 0.68;
-  float alpha = clamp(mix(dayAlpha, nightAlpha, uNight), 0.0, 0.70);
+  float alpha = clamp(mix(dayAlpha, nightAlpha, nightMix), 0.0, 0.86);
   if (alpha < 0.006) discard;
   fragColor = vec4(col, alpha);
 ${GLSL3_TONEMAP_AND_COLORSPACE}
@@ -780,6 +784,62 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 }
 `;
 
+const ATTENTION_FIREFLY_VERTEX = /* glsl */ `
+out vec3 vNormalView;
+out vec3 vViewDir;
+out vec3 vInstColor;
+out float vNearFade;
+
+void main() {
+  #ifdef USE_INSTANCING
+    mat4 mv = modelViewMatrix * instanceMatrix;
+    vec3 centerView = (mv * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+    float camDist = length(centerView);
+    // 근접 카메라(드로어·아침 점호)에서 렌즈 앞 반딧불이 거대 원판으로 얼굴·풍경을 가리지 않도록
+    // 3D 뷰-스페이스 거리 기준 1.4m 미만 완전 컬링, 1.4~3.2m 부드러운 축소·페이드
+    float nearFade = smoothstep(1.4, 3.2, camDist);
+    float nearScale = nearFade * mix(0.58, 1.0, smoothstep(2.2, 5.5, camDist));
+    vec4 mvPos = mv * vec4(position * nearScale, 1.0);
+    vNormalView = normalize(mat3(mv) * normal);
+  #else
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    float camDist = length(mvPos.xyz);
+    float nearFade = smoothstep(1.4, 3.2, camDist);
+    vNormalView = normalize(normalMatrix * normal);
+  #endif
+  vNearFade = nearFade;
+  #ifdef USE_INSTANCING_COLOR
+    vInstColor = instanceColor;
+  #else
+    vInstColor = vec3(0.98, 0.75, 0.14);
+  #endif
+  vViewDir = normalize(-mvPos.xyz);
+  gl_Position = projectionMatrix * mvPos;
+}
+`;
+
+const ATTENTION_FIREFLY_FRAGMENT = /* glsl */ `
+uniform float uNight;
+in vec3 vNormalView;
+in vec3 vViewDir;
+in vec3 vInstColor;
+in float vNearFade;
+out vec4 fragColor;
+
+void main() {
+  if (vNearFade <= 0.004) discard;
+  float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
+  float coreSoft = pow(clamp(ndv, 0.0, 1.0), 0.92);
+  vec3 dayCol = mix(vInstColor * 0.92, vec3(1.0, 0.93, 0.68), coreSoft * 0.24);
+  vec3 nightCol = mix(vInstColor, vec3(1.0, 0.96, 0.78), coreSoft * 0.34);
+  vec3 col = mix(dayCol, nightCol, uNight);
+  float alpha = clamp(vNearFade * (0.28 + coreSoft * 0.72) * mix(0.80, 0.88, uNight), 0.0, 0.88);
+  if (alpha < 0.006) discard;
+  fragColor = vec4(col, alpha);
+${GLSL3_TONEMAP_AND_COLORSPACE}
+}
+`;
+
 const MEMORY_FIREFLY_VERTEX = /* glsl */ `
 in float aFade;
 out vec3 vNormalView;
@@ -788,15 +848,21 @@ out vec3 vInstColor;
 out float vFade;
 
 void main() {
-  vFade = aFade;
   #ifdef USE_INSTANCING
     mat4 mv = modelViewMatrix * instanceMatrix;
-    vec4 mvPos = mv * vec4(position, 1.0);
+    vec3 centerView = (mv * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+    float camDist = length(centerView);
+    float nearFade = smoothstep(1.4, 3.2, camDist);
+    float nearScale = nearFade * mix(0.58, 1.0, smoothstep(2.2, 5.5, camDist));
+    vec4 mvPos = mv * vec4(position * nearScale, 1.0);
     vNormalView = normalize(mat3(mv) * normal);
   #else
     vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    float camDist = length(mvPos.xyz);
+    float nearFade = smoothstep(1.4, 3.2, camDist);
     vNormalView = normalize(normalMatrix * normal);
   #endif
+  vFade = aFade * nearFade;
   #ifdef USE_INSTANCING_COLOR
     vInstColor = instanceColor;
   #else
@@ -838,12 +904,16 @@ out float vFade;
 
 void main() {
   vUv = uv;
-  vFade = aFade;
   #ifdef USE_INSTANCING
-    vec4 mvPos = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+    mat4 mv = modelViewMatrix * instanceMatrix;
+    vec3 centerView = (mv * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+    float nearFade = smoothstep(1.4, 3.2, length(centerView));
+    vec4 mvPos = mv * vec4(position * nearFade, 1.0);
   #else
     vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    float nearFade = smoothstep(1.4, 3.2, length(mvPos.xyz));
   #endif
+  vFade = aFade * nearFade;
   #ifdef USE_INSTANCING_COLOR
     vInstColor = instanceColor;
   #else
@@ -1306,12 +1376,16 @@ export function createLivingWorkflowFx(
   root.add(lanternMistInst);
 
   const attentionFireflyGeo = new SphereGeometry(0.072, 7, 6);
-  const attentionFireflyMat = new MeshBasicMaterial({
-    color: 0xffffff,
+  const attentionFireflyMat = new ShaderMaterial({
+    glslVersion: GLSL3,
     transparent: true,
-    opacity: 0.88,
-    blending: NormalBlending,
     depthWrite: false,
+    blending: NormalBlending,
+    uniforms: {
+      uNight: { value: 0 },
+    },
+    vertexShader: ATTENTION_FIREFLY_VERTEX,
+    fragmentShader: ATTENTION_FIREFLY_FRAGMENT,
   });
   const attentionFireflyInst = new InstancedMesh(
     attentionFireflyGeo,
@@ -1620,6 +1694,7 @@ export function createLivingWorkflowFx(
     blending: NormalBlending,
     uniforms: {
       uNight: { value: 0 },
+      uSnow: { value: 0 },
     },
     vertexShader: STARLIGHT_CURVE_VERTEX,
     fragmentShader: CAMPAIGN_STARLIGHT_ARC_FRAGMENT,
@@ -2792,6 +2867,7 @@ export function createLivingWorkflowFx(
     lanternHaloMat.uniforms["uNight"]!.value = nightFactor;
     lanternMistMat.uniforms["uTime"]!.value = elapsed;
     lanternMistMat.uniforms["uNight"]!.value = nightFactor;
+    attentionFireflyMat.uniforms["uNight"]!.value = nightFactor;
     aerialBeaconMat.uniforms["uTime"]!.value = elapsed;
     aerialBeaconMat.uniforms["uNight"]!.value = nightFactor;
     aerialBeaconMat.uniforms["uSnow"]!.value = snowFactor;
@@ -3453,7 +3529,7 @@ export function createLivingWorkflowFx(
       const reducedMotion = context?.reducedMotion === true;
       campaignArcFadeAge = reducedMotion ? 1.0 : Math.min(1.0, campaignArcFadeAge + safeDt / 0.65);
       const fadeIn = campaignArcFadeAge;
-      const dayWidthFactor = 1.0 + (1.0 - nightFactor) * 0.18;
+      const dayWidthFactor = 1.0 + (1.0 - nightFactor) * 0.18 + snowFactor * (1.0 - nightFactor) * 0.12;
       const pearlsPerArc = currentGraphicsQuality === "eco" ? 1 : CAMPAIGN_ARC_PEARLS_PER_ARC;
       let campSegCount = 0;
       let campPearlCount = 0;
@@ -3495,7 +3571,7 @@ export function createLivingWorkflowFx(
           campaignArcSegInst.setMatrixAt(campSegCount, tmpMat);
 
           tmpColor.setHex(arc.colorHex);
-          tmpColorB.setHex(nightFactor < 0.5 ? 0xe2e8f0 : 0xfef3c7);
+          tmpColorB.setHex(nightFactor < 0.35 ? 0xd97706 : 0xfef3c7);
           const waveTint = reducedMotion
             ? 0.24
             : 0.20 + Math.max(0, Math.sin(uMid * 6.0 - elapsed * 0.95 + arc.phaseOffset * 6.28318)) * 0.22;
@@ -3524,8 +3600,8 @@ export function createLivingWorkflowFx(
           tmpScale.setScalar(pearlScale);
           tmpMat.compose(tmpPos, tmpQuat, tmpScale);
           campaignArcPearlInst.setMatrixAt(campPearlCount, tmpMat);
-          if (nightFactor < 0.5) {
-            tmpColor.setHex(0xcbd5e1).lerp(tmpColorB.setHex(arc.colorHex), 0.45);
+          if (nightFactor < 0.35) {
+            tmpColor.setHex(0xb45309).lerp(tmpColorB.setHex(arc.colorHex), 0.38);
           } else {
             tmpColor.setHex(pi % 2 === 0 ? 0xf3e8c8 : 0xdbeafe);
           }
@@ -3535,6 +3611,7 @@ export function createLivingWorkflowFx(
       }
 
       campaignArcSegMat.uniforms["uNight"]!.value = nightFactor;
+      campaignArcSegMat.uniforms["uSnow"]!.value = snowFactor;
       campaignArcSegInst.count = campSegCount;
       campaignArcSegInst.visible = campSegCount > 0;
       if (campSegCount > 0) {
@@ -3543,7 +3620,7 @@ export function createLivingWorkflowFx(
         campaignArcFadeAttr.needsUpdate = true;
       }
 
-      campaignArcPearlMat.opacity = (0.52 + nightFactor * 0.14) * fadeIn;
+      campaignArcPearlMat.opacity = (0.68 - nightFactor * 0.02) * fadeIn;
       campaignArcPearlInst.count = campPearlCount;
       campaignArcPearlInst.visible = campPearlCount > 0;
       if (campPearlCount > 0) {
@@ -3568,18 +3645,18 @@ export function createLivingWorkflowFx(
           campaignArcNodeInst.setMatrixAt(ni, tmpMat);
           if (node.hasBottleneck) {
             const amberWave = reducedMotion ? 0.5 : 0.5 + 0.5 * Math.sin(elapsed * 2.1 + ni);
-            tmpColor.setHex(nightFactor < 0.5 ? 0xd97706 : 0xeab308).lerp(
+            tmpColor.setHex(nightFactor < 0.35 ? 0xd97706 : 0xeab308).lerp(
               tmpColorB.setHex(0xfde68a),
               0.25 + amberWave * 0.25,
             );
-          } else if (nightFactor < 0.5) {
-            tmpColor.setHex(0x94a3b8).lerp(tmpColorB.setHex(node.colorHex), 0.52);
+          } else if (nightFactor < 0.35) {
+            tmpColor.setHex(0x8a6d3b).lerp(tmpColorB.setHex(node.colorHex), 0.45);
           } else {
             tmpColor.setHex(node.colorHex).lerp(tmpColorB.setHex(0xfef3c7), 0.36);
           }
           campaignArcNodeInst.setColorAt(ni, tmpColor);
         }
-        campaignArcNodeMat.opacity = (0.48 + nightFactor * 0.12) * fadeIn;
+        campaignArcNodeMat.opacity = (0.62 - nightFactor * 0.02) * fadeIn;
         campaignArcNodeInst.count = campaignNodeSlotCount;
         campaignArcNodeInst.visible = true;
         campaignArcNodeInst.instanceMatrix.needsUpdate = true;

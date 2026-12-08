@@ -11,14 +11,19 @@
  */
 
 import {
+  AdditiveBlending,
   BufferAttribute,
   BufferGeometry,
+  CanvasTexture,
   CatmullRomCurve3,
   Color,
   DoubleSide,
   Group,
   Mesh,
+  MeshBasicMaterial,
   MeshStandardMaterial,
+  PlaneGeometry,
+  SRGBColorSpace,
   Vector3,
 } from "three";
 
@@ -79,6 +84,11 @@ function seededRand(seed: number): () => number {
 
 function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+function smoothstep01(v: number): number {
+  const t = clamp01(v);
+  return t * t * (3 - 2 * t);
 }
 
 function lerp(a: number, b: number, t: number): number {
@@ -687,6 +697,37 @@ interface SharedLanternArchGeometries {
   readonly lanternFrameCenterGeo: BufferGeometry;
   readonly lanternGlassCenterGeo: BufferGeometry;
   readonly lanternSnowCenterGeo: BufferGeometry;
+  readonly groundGlowGeo: BufferGeometry;
+  readonly groundGlowTex: CanvasTexture | null;
+  readonly groundGlowCanvas: HTMLCanvasElement | null;
+}
+
+function createArchGroundGlowTexture(): {
+  readonly tex: CanvasTexture | null;
+  readonly canvas: HTMLCanvasElement | null;
+} {
+  if (typeof document === "undefined") {
+    return { tex: null, canvas: null };
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    ctx.clearRect(0, 0, 128, 128);
+    const grad = ctx.createRadialGradient(64, 64, 2, 64, 64, 62);
+    grad.addColorStop(0.0, "rgba(255, 214, 136, 0.94)");
+    grad.addColorStop(0.30, "rgba(255, 186, 92, 0.70)");
+    grad.addColorStop(0.58, "rgba(248, 154, 60, 0.34)");
+    grad.addColorStop(0.82, "rgba(232, 130, 44, 0.11)");
+    grad.addColorStop(1.0, "rgba(220, 118, 38, 0.0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 128, 128);
+  }
+  const tex = new CanvasTexture(canvas);
+  tex.colorSpace = SRGBColorSpace;
+  tex.needsUpdate = true;
+  return { tex, canvas };
 }
 
 let sharedGeometries: SharedLanternArchGeometries | null = null;
@@ -1107,6 +1148,12 @@ function buildSharedLanternArchGeometries(): SharedLanternArchGeometries {
   const outerLantern = buildSingleLanternGeometries(0.145);
   const centerLantern = buildSingleLanternGeometries(0.105);
 
+  // 5. 야간 아치 하부 은은한 호박빛 바닥 라이트 풀 공용 지오메트리·텍스처 (동적 PointLight 미추가)
+  const groundGlowGeo = new PlaneGeometry(3.9, 2.7);
+  groundGlowGeo.rotateX(-Math.PI / 2);
+  markSharedGeometry(groundGlowGeo);
+  const { tex: groundGlowTex, canvas: groundGlowCanvas } = createArchGroundGlowTexture();
+
   return {
     stoneGeo: finalizeGeometry(stoneAcc),
     woodGeo: finalizeGeometry(woodAcc),
@@ -1120,6 +1167,9 @@ function buildSharedLanternArchGeometries(): SharedLanternArchGeometries {
     lanternFrameCenterGeo: centerLantern.frameGeo,
     lanternGlassCenterGeo: centerLantern.glassGeo,
     lanternSnowCenterGeo: centerLantern.snowGeo,
+    groundGlowGeo,
+    groundGlowTex,
+    groundGlowCanvas,
   };
 }
 
@@ -1148,6 +1198,12 @@ function releaseSharedLanternArchGeometries(): void {
     sharedGeometries.lanternFrameCenterGeo.dispose();
     sharedGeometries.lanternGlassCenterGeo.dispose();
     sharedGeometries.lanternSnowCenterGeo.dispose();
+    sharedGeometries.groundGlowGeo.dispose();
+    sharedGeometries.groundGlowTex?.dispose();
+    if (sharedGeometries.groundGlowCanvas) {
+      sharedGeometries.groundGlowCanvas.width = 0;
+      sharedGeometries.groundGlowCanvas.height = 0;
+    }
     sharedGeometries = null;
   }
 }
@@ -1263,6 +1319,8 @@ export function createProceduralLanternArch(
   const stoneMat = markSharedMaterial(
     new MeshStandardMaterial({
       color: 0xffffff,
+      emissive: 0x2d1b0a,
+      emissiveIntensity: 0,
       vertexColors: true,
       roughness: 0.90,
       metalness: 0.03,
@@ -1273,6 +1331,8 @@ export function createProceduralLanternArch(
   const woodMat = markSharedMaterial(
     new MeshStandardMaterial({
       color: 0xffffff,
+      emissive: 0x3b240c,
+      emissiveIntensity: 0,
       vertexColors: true,
       roughness: 0.86,
       metalness: 0.02,
@@ -1337,6 +1397,20 @@ export function createProceduralLanternArch(
     }),
   );
 
+  const groundGlowMat = markSharedMaterial(
+    new MeshBasicMaterial({
+      color: 0xffc066,
+      map: geos.groundGlowTex,
+      transparent: true,
+      opacity: 0,
+      blending: AdditiveBlending,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+  );
+
   const root = new Group();
   root.name = "procedural-lantern-arch";
 
@@ -1370,6 +1444,14 @@ export function createProceduralLanternArch(
   snowDustMesh.receiveShadow = true;
   snowDustMesh.visible = false;
   root.add(snowDustMesh);
+
+  const groundGlowMesh = new Mesh(geos.groundGlowGeo, groundGlowMat);
+  groundGlowMesh.position.y = 0.066;
+  groundGlowMesh.castShadow = false;
+  groundGlowMesh.receiveShadow = false;
+  groundGlowMesh.renderOrder = 2;
+  groundGlowMesh.visible = false;
+  root.add(groundGlowMesh);
 
   // 3구 걸이 등불 피벗 (하단 횡보 곡선 위에 정확히 부착)
   const lanternMounts: readonly { readonly x: number; readonly y: number; readonly center: boolean }[] = [
@@ -1512,9 +1594,13 @@ export function createProceduralLanternArch(
     }
 
     // 5. 3구 걸이 등불 온기: 낮 맑음은 은은한 한지색, 비·노을·밤엔 따뜻한 호박빛 점등 (과노출 금지)
+    const nightGlow = smoothstep01((night - 0.14) / 0.68);
     const lanternWarmth = clamp01(rain * 0.58 + night * 1.0 + effectiveSnow * 0.14);
-    lanternGlassMat.color.copy(COL_LANTERN_DAY).lerp(COL_LANTERN_WARM, lanternWarmth * 0.65);
-    lanternGlassMat.emissiveIntensity = 0.14 + effectiveSnow * 0.08 + rain * 0.58 + night * 1.04;
+    lanternGlassMat.color.copy(COL_LANTERN_DAY).lerp(COL_LANTERN_WARM, lanternWarmth * 0.72);
+    lanternGlassMat.emissiveIntensity = 0.14 + effectiveSnow * 0.08 + rain * 0.58 + night * 1.38;
+    // 등불 아래 목재 아치·석재 주춧돌에 밤에만 은은한 호박빛 반사 온기 (낮·이른 노을 0)
+    woodMat.emissiveIntensity = nightGlow * 0.22;
+    stoneMat.emissiveIntensity = nightGlow * 0.12;
   }
 
   // 초기 기본값 동기화
@@ -1525,6 +1611,15 @@ export function createProceduralLanternArch(
     update(elapsed, nightFactor, snowStrength, rainStrength, weatherMode) {
       if (disposed) return;
       applyPalette(nightFactor, snowStrength, rainStrength, weatherMode);
+      // 야간 아치 하부 은은한 호박빛 바닥 라이트 풀 (노을 후반~밤 자연 점등, 낮 완전 비노출)
+      const nightGlow = smoothstep01((clamp01(nightFactor) - 0.14) / 0.68);
+      const showGroundGlow = nightGlow > 0.02 && geos.groundGlowTex !== null;
+      groundGlowMesh.visible = showGroundGlow;
+      if (showGroundGlow) {
+        groundGlowMat.opacity = Math.min(0.36, nightGlow * (0.34 + Math.sin(elapsed * 2.6 + phaseSeed) * 0.012));
+      } else {
+        groundGlowMat.opacity = 0;
+      }
       // 바람·비·눈에 따라 3구 등불이 미세하게 흔들리는 생활감 (과장 없음)
       const windAmp = 0.022 + rainStrength * 0.018 + snowStrength * 0.008;
       for (let i = 0; i < lanternPivots.length; i += 1) {
@@ -1544,6 +1639,7 @@ export function createProceduralLanternArch(
       leafMat.dispose();
       lanternGlassMat.dispose();
       snowDustMat.dispose();
+      groundGlowMat.dispose();
       releaseSharedLanternArchGeometries();
     },
   };
