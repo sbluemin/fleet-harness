@@ -2215,20 +2215,24 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     });
     await flushUi(140);
 
-    // D1: Commodore settings live in the shared right card stack, not in the composer — no chips or quota row there.
+    // D1: Commodore settings stand in two places on the same values — the chips inside the composer capsule (Commodore model,
+    // Commander model, Theaters; no routing pool chip) and the Settings card in the shared right card stack. No quota row.
     expect(root.querySelector('[data-companion-model-trigger="true"]')).toBeNull();
-    expect(root.querySelector(".commodore-composer-chips-switch")).toBeNull();
-    expect(root.querySelector(".conversation-composer-trailing")).toBeNull();
+    expect(root.querySelector(".objectives-commodore-composer > .conversation-composer-trailing > .commodore-composer-chips-switch")).not.toBeNull();
+    expect(Array.from(root.querySelectorAll<HTMLElement>(".commodore-composer-chip")).map((chip) => chip.dataset.section))
+      .toEqual(["commodore", "commander", "theaters"]);
     expect(root.querySelector(".conversation-composer-top-content")).toBeNull();
-    // The Settings card sits right under the context card and above the network toggle and goals.
+    // The Settings card sits right under Routines, after the network toggle and goals.
     const railStack = Array.from(root.querySelectorAll<HTMLElement>(".context-rail-stack > .context-rail-chip-slot"));
     const slotIndex = (match: (slot: HTMLElement) => boolean) => railStack.findIndex(match);
     const settingsAt = slotIndex((slot) => slot.querySelector('[data-edge-chip="commodore-settings"]') !== null);
     const networkAt = slotIndex((slot) => slot.textContent?.includes("Network") === true);
     const goalsAt = slotIndex((slot) => slot.querySelector('[data-edge-chip="goals"]') !== null);
-    expect(settingsAt).toBe(1);
-    expect(networkAt).toBe(settingsAt + 1);
+    const routinesAt = slotIndex((slot) => slot.querySelector('[data-edge-chip="routines"]') !== null);
+    expect(networkAt).toBe(1);
     expect(goalsAt).toBeGreaterThan(networkAt);
+    expect(routinesAt).toBeGreaterThan(goalsAt);
+    expect(settingsAt).toBe(routinesAt + 1);
     const settingsChip = root.querySelector<HTMLButtonElement>('[data-edge-chip="commodore-settings"]');
     act(() => { settingsChip?.click(); });
     await flushUi(60);

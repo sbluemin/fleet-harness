@@ -33,6 +33,7 @@ import type { CommodoreMessageKey } from "./i18n/index.js";
  * 사령관 대화 우측 카드 스택의 「설정」 카드 본문 — 사령관 모델 · 지휘관 모델 · 작전 구역 · 고급 네 칸이 접이식으로 선다.
  * 처음에는 네 칸의 지금 값만 보이고(모델 목록이 길어 다른 칸을 밀어내지 않게), 한 번에 한 칸만 펼친다. 라우팅 풀은 모든 사령관 공통이라 여기서 고치지 않고 모델 페이지로 보낸다.
  * 메인 사령관 대화·컴패니언·더 월드가 같은 레일 제공자로 이 카드를 싣는다. 목표(지휘관) 대화와 읽기 전용 기록에는 없다.
+ * 같은 대화의 입력창 안 설정 칩(`CommodoreComposerSettings`)이 같은 값을 읽고 쓰며, 칸 본문 부품(모델 목록·지휘관 풀 요약)을 이 파일에서 함께 쓴다.
  */
 
 type T = Translate<CommodoreMessageKey>;
@@ -217,7 +218,7 @@ function PoolLine({ t, pool, onOpenPool }: { readonly t: T; readonly pool: Routi
   );
 }
 
-function launchLabels(t: T) {
+export function launchLabels(t: T) {
   return {
     auto: t("commodore.board.commander.effortAuto"),
     off: t("commodore.board.launch.off"),
@@ -232,7 +233,7 @@ function launchLabels(t: T) {
  * 처음 자리에는 미끄러지지 않고 바로 선다(`placed` 전에는 트랜지션이 없다).
  * 목록 박스 폭은 그대로인데 단추만 넓어질 수 있어, 단추 너비도 함께 본다. 그 변화는 슬라이드 없이 바로 따라가 알약이 단추와 어긋나지 않는다.
  */
-function useSlidingIndicator(listRef: { readonly current: HTMLElement | null }, selector: string | null, key: unknown): { readonly left: number; readonly width: number; readonly placed: boolean } | null {
+export function useSlidingIndicator(listRef: { readonly current: HTMLElement | null }, selector: string | null, key: unknown): { readonly left: number; readonly width: number; readonly placed: boolean } | null {
   const [indicator, setIndicator] = useState<{ readonly left: number; readonly width: number; readonly placed: boolean } | null>(null);
   const measure = useCallback((allowSlide: boolean) => {
     if (!selector) { setIndicator(null); return; }
@@ -262,7 +263,7 @@ function useSlidingIndicator(listRef: { readonly current: HTMLElement | null }, 
  * 원천은 공유 선택기와 같은 로스터·표시 규칙이다: 로스터 밖 저장값은 「꺼짐」(공급자가 사라졌으면 「공급자 제거됨」) 띠에 남고,
  * 로스터가 비면 실행이 서는 폴백 좌표를 「폴백」으로 말한다. 행·강도·Fast 를 누르면 곧 저장한다.
  */
-function CoordinateList({ t, roster, value, fallback, labels, ariaLabel, judgment, judgmentSummary = null, guide = null, autoEffort = false, onPick }: {
+export function CoordinateList({ t, roster, value, fallback, labels, ariaLabel, judgment, judgmentSummary = null, guide = null, autoEffort = false, onPick }: {
   readonly t: T;
   readonly roster: ModelRoster | null;
   readonly value: ModelCoordinateValue;
@@ -513,7 +514,7 @@ function RecommendStrip({ t, guide, roster, activeModel, activeEffort, onPick }:
 }
 
 /** 지휘관 「라우팅」 행 아래 — 지금 풀의 추천 모델(켜 둔 강도 기준, MAX 포함)과 지금 못 쓰는 모델 수. 없어도 경고하지 않는다. */
-function JudgmentPoolSummary({ t, pool, guide, onOpenPool }: {
+export function JudgmentPoolSummary({ t, pool, guide, onOpenPool }: {
   readonly t: T;
   readonly pool: RoutingPoolData;
   readonly guide: RoleGuide;

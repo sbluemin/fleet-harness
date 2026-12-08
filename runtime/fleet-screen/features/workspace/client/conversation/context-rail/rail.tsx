@@ -186,9 +186,6 @@ function ContextRail({ sessions, extras, pinned, control, slot, hidden }: {
     </button>
   ) : null;
 
-  // `beforeControl` 칩은 세션 칩 바로 아래(제공자 control 앞)에, 나머지는 control 뒤에 선다.
-  const leadExtras = extras.filter((item) => item.beforeControl === true);
-  const trailExtras = extras.filter((item) => item.beforeControl !== true);
   const renderExtra = (item: ContextRailExtraItem) => {
     const key = contextRailExtraFlyoutId(item.id);
     return (
@@ -243,11 +240,9 @@ function ContextRail({ sessions, extras, pinned, control, slot, hidden }: {
                 />
               </div>
             )) : null}
-            {showSessions && leadExtras[0]?.separateFromSessions ? <hr className="context-rail-divider" /> : null}
-            {leadExtras.map(renderExtra)}
             {control != null ? <div className="context-rail-chip-slot">{control}</div> : null}
-            {showSessions && leadExtras.length === 0 && trailExtras[0]?.separateFromSessions ? <hr className="context-rail-divider" /> : null}
-            {trailExtras.map(renderExtra)}
+            {showSessions && extras[0]?.separateFromSessions ? <hr className="context-rail-divider" /> : null}
+            {extras.map(renderExtra)}
             {showSessions || extras.length > 0 || control != null ? <hr className="context-rail-divider is-browser" /> : null}
             <div
               className="context-rail-chip-slot"

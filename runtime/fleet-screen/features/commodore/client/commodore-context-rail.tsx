@@ -62,8 +62,9 @@ export interface CommodoreContextRailNavigation {
 export const CommodoreContextRailNavigationContext = createContext<CommodoreContextRailNavigation | null>(null);
 
 /**
- * 사령관 대화의 우측 부유 엣지 스택 제공자. 컨텍스트 창 링 칩 아래에 설정·신경망·목표·루틴 미니 칩을 세로로 적층한다.
- * 「설정」은 컨텍스트 칩 바로 아래(신경망 위)에 서서 이 사령관의 모델·지휘관 모델·작전 구역·고급 옵션을 바꾼다.
+ * 사령관 대화의 우측 부유 엣지 스택 제공자. 컨텍스트 창 링 칩 아래에 신경망·목표·루틴·설정 미니 칩을 세로로 적층한다.
+ * 「설정」은 「루틴」 바로 아래(브라우저 구분선 위)에 서서 이 사령관의 모델·지휘관 모델·작전 구역·고급 옵션을 바꾼다.
+ * 같은 값을 입력창 안 설정 칩(`CommodoreComposerSettings`)도 읽고 쓴다.
  * 사령관의 75% 요약·이어 가기 같은 내부 정책은 호스트가 그대로 쥐고 있고, 여기는 보이는 방식만 통일한다.
  * 사령관 기록을 읽기 전용으로 보는 목표 화면에서는 그리지 않는다.
  */
@@ -121,25 +122,6 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
   const hideCommandBoard = scope.kind === "surface" && scope.params.hideCommandBoard === true;
   const alwaysRenderTasksList = scope.kind === "surface" && scope.params.alwaysRenderTasksList === true;
   const extras: ContextRailExtraItem[] = [];
-  const settingsTitle = t("commodore.settingsCard.title");
-  const settingsSummary = view ? commodoreSettingsSummary(t, view, theaterCount, { agent: agentRoster, launch: launchRoster }) : undefined;
-  extras.push({
-    id: COMMODORE_SETTINGS_EXTRA_ID,
-    label: settingsSummary ? t("commodore.settingsCard.aria", { summary: settingsSummary }) : settingsTitle,
-    icon: <SettingsChipGlyph />,
-    value: settingsTitle,
-    beforeControl: true,
-    bubbleTitle: settingsTitle,
-    ...(settingsSummary ? { bubbleDetail: settingsSummary } : {}),
-    panelTitle: settingsTitle,
-    panelSubtitle: name,
-    panelWide: true,
-    render: () => (
-      <div className="commodore-edge-panel workspace-avatar-panel" style={accent ?? undefined}>
-        {view ? <CommodoreSettingsCard t={t} commodoreId={commodoreId} view={view} /> : <p className="commodore-edge-empty">{t("commodore.board.launch.loading")}</p>}
-      </div>
-    ),
-  });
   if (tasks !== null) {
     extras.push({
       id: "goals",
@@ -213,6 +195,25 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
     render: () => (
       <div className="commodore-edge-panel workspace-avatar-panel" style={accent ?? undefined}>
         <CommodoreRoutines commodoreId={commodoreId} language={language} />
+      </div>
+    ),
+  });
+  // 「설정」은 「루틴」 바로 아래(브라우저 구분선 위)에 선다.
+  const settingsTitle = t("commodore.settingsCard.title");
+  const settingsSummary = view ? commodoreSettingsSummary(t, view, theaterCount, { agent: agentRoster, launch: launchRoster }) : undefined;
+  extras.push({
+    id: COMMODORE_SETTINGS_EXTRA_ID,
+    label: settingsSummary ? t("commodore.settingsCard.aria", { summary: settingsSummary }) : settingsTitle,
+    icon: <SettingsChipGlyph />,
+    value: settingsTitle,
+    bubbleTitle: settingsTitle,
+    ...(settingsSummary ? { bubbleDetail: settingsSummary } : {}),
+    panelTitle: settingsTitle,
+    panelSubtitle: name,
+    panelWide: true,
+    render: () => (
+      <div className="commodore-edge-panel workspace-avatar-panel" style={accent ?? undefined}>
+        {view ? <CommodoreSettingsCard t={t} commodoreId={commodoreId} view={view} /> : <p className="commodore-edge-empty">{t("commodore.board.launch.loading")}</p>}
       </div>
     ),
   });

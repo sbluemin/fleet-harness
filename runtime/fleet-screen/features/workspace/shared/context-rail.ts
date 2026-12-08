@@ -75,8 +75,6 @@ export interface ContextRailExtraItem {
   readonly dot?: boolean;
   /** 첫 보조 칩 앞에서 보이는 세션 묶음과 가로선으로 나눈다. */
   readonly separateFromSessions?: boolean;
-  /** 제공자의 `control`(예: 신경망 전환) 앞, 세션 칩 바로 아래에 선다. 기본은 `control` 뒤다. */
-  readonly beforeControl?: boolean;
   /** 호버·키보드 포커스 시 왼쪽에 뜨는 미리보기 말풍선. */
   readonly bubbleTitle: string;
   readonly bubbleDetail?: string;

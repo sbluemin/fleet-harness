@@ -5234,6 +5234,7 @@ function CompanionCommodoreConversation({
       onFailureChange={setComposerFailure}
       alternateBody={mapScreen}
       inlineWorking
+      composerSettings
       renderFrame={(conversationNode, paneState) => {
         const run = paneState.view?.run;
         const paneOpenAsksCount = (paneState.view?.state.asks ?? []).filter((ask) => ask && !ask.settled).length;

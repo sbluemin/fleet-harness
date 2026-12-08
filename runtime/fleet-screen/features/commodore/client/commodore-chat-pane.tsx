@@ -19,6 +19,7 @@ import {
 } from "./commodore-chat.js";
 import { CommodoreCliFailureCard } from "./commodore-cli-status.js";
 import { commodoreMongleState, commodoreSummary } from "./commodore-header.js";
+import { CommodoreComposerSettings } from "./commodore-composer-settings.js";
 import { CommodoreComposer, fillCommodoreComposerDraft } from "./commodore-inbox-section.js";
 import { readCommodoreList } from "./commodore-list.js";
 import { CommodorePeerLedger, commodoreParticipants } from "./commodore-peer-ledger.js";
@@ -72,6 +73,8 @@ export interface CommodoreChatPaneProps {
   readonly inlineWorking?: boolean | undefined;
   /** 진행 줄과 같은 줄 오른쪽 끝에 호스트 요약(쿼터 링)을 세운다 — 쓰기 가능한 데스크톱 대화만. */
   readonly composerTopEntries?: boolean | undefined;
+  /** 입력 캡슐 안 오른쪽(보내기 단추 왼쪽)에 이 사령관의 설정 칩(사령관 모델·지휘관 모델·작전 구역)을 세운다 — 쓰기 가능한 데스크톱 사령관 대화만. */
+  readonly composerSettings?: boolean | undefined;
   /** 호스트가 직접 주입할 대화·원장 렌더러. 생략 시 `installCommodoreState`가 등록한 렌더러를 쓴다. */
   readonly Conversation?: ReturnType<typeof commodoreConversationRenderer> | undefined;
   readonly Ledger?: ReturnType<typeof commodoreLedgerRenderer> | undefined;
@@ -107,6 +110,7 @@ export function CommodoreChatPane({
   openUIOpen,
   inlineWorking = false,
   composerTopEntries = false,
+  composerSettings = false,
   Conversation: conversationOverride,
   Ledger: ledgerOverride,
   ledgerOpen: controlledLedgerOpen,
@@ -133,11 +137,13 @@ export function CommodoreChatPane({
   const [localLedgerOpen, setLocalLedgerOpen] = useState(false);
   const [peerLedger, setPeerLedger] = useState<ConversationSpeaker | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   useEffect(() => {
     setLocalFailure(null);
     setLocalLedgerOpen(false);
     setPeerLedger(null);
+    setSettingsOpen(false);
   }, [commodoreId]);
 
   const setFailure = useCallback((next: string | null) => {
@@ -299,6 +305,7 @@ export function CommodoreChatPane({
             active={view?.boardReady === true && view.enabled}
             running={turning}
             {...(composerPlaceholder ? { placeholder: composerPlaceholder } : {})}
+            trailing={composerSettings && view ? <CommodoreComposerSettings t={t} commodoreId={commodoreId} view={view} onFail={fail} onClear={clearFailure} onOpenChange={setSettingsOpen} /> : null}
             onFail={fail}
             onClear={clearFailure}
             cliGate
@@ -321,7 +328,7 @@ export function CommodoreChatPane({
   };
 
   const conversationNode = (
-    <div className="objectives-commodore-conversation" data-map-with-rail={alternateBody && !readOnly ? "" : undefined}>
+    <div className="objectives-commodore-conversation" data-map-with-rail={alternateBody && !readOnly ? "" : undefined} data-settings-open={composerSettings && settingsOpen ? "true" : undefined}>
       {(run?.phase === "retrying" || run?.phase === "error") && commodoreCliCause(run.reason) === null ? (
         <div className="objectives-commodore-retry">
           <span>{run.reason ? errorWord(t, run.reason) : t("commodore.meta.error")}</span>
