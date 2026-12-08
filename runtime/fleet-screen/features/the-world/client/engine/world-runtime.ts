@@ -78,9 +78,11 @@ import {
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { PLUSH_VIVID_TONES } from "../../../workspace/shared/mongle-3d-glsl.js";
 import {
-  applyActorConversingOverride,
-  computeActorLift,
+  applyActorConversingOverrideInto,
+  computeActorLiftInto,
   type ActorCommandReactionKind,
+  type MutableActorLiftResult,
+  type MutableActorPoseSurface,
 } from "./actor-presentation-policy.js";
 import { brookProfile, distanceToBrookEdge } from "./brook-geometry.js";
 import { createChoreographyDirector } from "./choreography-director.js";
@@ -1270,6 +1272,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   const warmLightDirScratch = new Vector3(0.5, 0.35, 0.7).normalize();
   const playerPosVec = new Vector3();
   const focusActorPosScratch = { x: 0, z: 0 };
+  const actorLiftScratch: MutableActorLiftResult = { waddleLift: 0, hopLift: 0, totalLift: 0, jumpVel: 0 };
+  const actorFinalPoseScratch: MutableActorPoseSurface = { worldAnim: "idle", expression: "normal", blush: 0 };
 
   const sampleNearestWarmLight = (
     x: number,
@@ -3495,13 +3499,14 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
 
       const gy = Math.max(-0.05, meadow.getGroundHeight(m.x, m.z));
       const roleScale = m.spec.role === "commodore" ? 0.96 : m.spec.role === "commander" ? 0.82 : 0.70;
-      const lift = computeActorLift({
-        moving: m.moving && m.flightAlt < 0.6,
-        hopBoost: m.hopBoost,
-        phaseSec: elapsed,
-        phaseOffset: idx,
-        celebrating: director.celebratingTimer > 0,
-      });
+      const lift = computeActorLiftInto(
+        m.moving && m.flightAlt < 0.6,
+        m.hopBoost,
+        elapsed,
+        idx,
+        director.celebratingTimer > 0,
+        actorLiftScratch,
+      );
       const totalLift = m.flightAlt + m.seatYOffset + lift.totalLift;
       const distPlayer = Math.hypot(p.x - m.x, p.z - m.z);
       const conversingFocus = isSelected && isConversing;
@@ -3610,9 +3615,12 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
           skyLighting.avatarWorldTint.z + actorWarmStrength * 0.01,
         );
 
-        const finalPose = applyActorConversingOverride(
-          { worldAnim: m.worldAnim, expression: m.expression, blush: m.blush },
+        const finalPose = applyActorConversingOverrideInto(
+          m.worldAnim,
+          m.expression,
+          m.blush,
           conversingFocus,
+          actorFinalPoseScratch,
         );
         const effAnim: WorldAnimMode = finalPose.worldAnim;
         const effExpr: WorldExpression = finalPose.expression;

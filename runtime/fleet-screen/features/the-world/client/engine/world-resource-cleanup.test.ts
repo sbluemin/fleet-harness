@@ -1,8 +1,14 @@
-import { BoxGeometry, DirectionalLight, DynamicDrawUsage, InstancedMesh, Mesh, MeshBasicMaterial, PerspectiveCamera, PointLight, Raycaster, Scene } from "three";
+import { BoxGeometry, DirectionalLight, DynamicDrawUsage, InstancedMesh, Mesh, MeshBasicMaterial, PerspectiveCamera, PointLight, Raycaster, Scene, Vector3 } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { bindConsoleAreaElement } from "@fleet-console/ui/console-area";
+import {
+  resolveActorPresentation,
+  resolveActorPresentationInto,
+  type MutableActorPresentation,
+} from "./actor-presentation-policy.js";
 import { brookProfile, brookProfileInto } from "./brook-geometry.js";
+import { createChoreographyDirector } from "./choreography-director.js";
 import { createProceduralLanternArch } from "./lantern-arch-prop.js";
 import { createLivingWorkflowFx } from "./living-workflow-fx.js";
 import { createPlayerAndCameraController } from "./player-controller.js";
@@ -12,6 +18,7 @@ import {
   disposeSharedTrophyOrnamentGeometries,
 } from "./trophy-monument-ornament.js";
 import { createVillageAuraController } from "./village-aura-controller.js";
+import { createWorldNavGrid } from "./world-nav-grid.js";
 
 class FakeCanvas {
   width = 0;
@@ -457,5 +464,79 @@ describe("the-world engine resource cleanup", () => {
     trB.dispose();
     for (const spy of trMatSpies) expect(spy).toHaveBeenCalledTimes(1);
     expect(createdCanvases.slice(canvasBefore).every((c) => c.width === 0 && c.height === 0)).toBe(true);
+  });
+
+  it("W9: dirty-gates huddle slot probing in choreography-director, preserves presentation equivalence, and snaps perimeter cells in nav-grid", () => {
+    // 1. resolveActorPresentationInto와 resolveActorPresentation 결과 완전 일치
+    const out: MutableActorPresentation = {
+      worldAnim: "idle",
+      expression: "normal",
+      blush: 0,
+      animPhase: 0,
+      working: false,
+      attentionBeckon: false,
+    };
+    const samples = [
+      { state: "running" as const, activity: "edit" as const, workStep: "edit", needsAttention: false, focused: false, moving: false },
+      { state: "idle" as const, activity: null, workStep: null, needsAttention: true, focused: false, moving: false, inAttentionRange: true },
+      { state: "idle" as const, activity: null, workStep: null, needsAttention: false, focused: true, conversing: true, moving: false },
+      { state: "idle" as const, activity: null, workStep: null, needsAttention: false, focused: false, moving: false, emoteKind: "cheer" as const, emoteRemainingSec: 1.0, emoteElapsedSec: 0.4 },
+    ];
+    for (const s of samples) {
+      const expected = resolveActorPresentation(s);
+      const actual = resolveActorPresentationInto(s, out);
+      expect(actual).toBe(out);
+      expect(actual).toEqual(expected);
+    }
+
+    // 2. world-nav-grid snapToOpen & findPath 동작 검증
+    const nav = createWorldNavGrid();
+    nav.bake([{ x: 4, z: 4, r: 3.2 }], () => false, () => false, 40);
+    const snapped = nav.snapToOpen(4, 4, true);
+    expect(Math.hypot(snapped.x - 4, snapped.z - 4)).toBeGreaterThan(3.0);
+    const path = nav.findPath(0, 4, 8, 4);
+    expect(path.length).toBeGreaterThan(0);
+
+    // 3. choreography-director 허들 슬롯 계산은 첫 프레임 1회만 수행되고, 입력 불변 프레임에서는 isWalkable을 재호출하지 않는다.
+    const scene = new Scene();
+    const director = createChoreographyDirector(scene);
+    director.setNavGrid(nav);
+    const makeCrew = (id: string, x: number) => ({
+      id,
+      baseId: 1,
+      name: id,
+      subtitle: "",
+      summaryLines: [],
+      role: "member" as const,
+      shape: "egg" as const,
+      tone: "amber" as const,
+      quaker: null,
+      state: "running" as const,
+      activity: "edit" as const,
+      needsAttention: false,
+      zoneId: "outpost:obj-1",
+      objectiveId: "obj-1",
+      rootObjectiveId: "obj-1",
+      homeX: x,
+      homeZ: 12,
+      hat: null,
+    });
+    director.syncActors([makeCrew("m1", 10), makeCrew("m2", 12)]);
+
+    const isWalkableSpy = vi.fn(() => true);
+    const resolveMovement = (_cx: number, _cz: number, nx: number, nz: number) => ({ x: nx, z: nz });
+    const playerPos = new Vector3(0, 0, 0);
+
+    director.update(0.016, 0.016, 0, playerPos, null, isWalkableSpy, resolveMovement);
+    const firstFrameCalls = isWalkableSpy.mock.calls.length;
+    expect(firstFrameCalls).toBeGreaterThan(0);
+
+    isWalkableSpy.mockClear();
+    for (let i = 0; i < 5; i += 1) {
+      director.update(0.016, 0.032 + i * 0.016, 0, playerPos, null, isWalkableSpy, resolveMovement);
+    }
+    expect(isWalkableSpy).not.toHaveBeenCalled();
+
+    director.dispose();
   });
 });

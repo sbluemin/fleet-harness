@@ -374,6 +374,48 @@ export function shouldActorAttentionBeckon(input: ActorAttentionContext): boolea
  *   그 외에는 대화 포즈(`talk` · `happy`)와 최소 볼터치(`0.42`)를 적용한다.
  * - `resolveActorPresentation({ ..., conversing: true })`와 `world-runtime.ts`가 모두 이 함수를 직접 호출한다.
  */
+export interface MutableActorPresentation {
+  worldAnim: WorldAnimMode;
+  expression: WorldExpression;
+  blush: number;
+  animPhase: number;
+  working: boolean;
+  attentionBeckon: boolean;
+}
+
+export interface MutableActorLiftResult {
+  waddleLift: number;
+  hopLift: number;
+  totalLift: number;
+  jumpVel: number;
+}
+
+export interface MutableActorPoseSurface {
+  worldAnim: WorldAnimMode;
+  expression: WorldExpression;
+  blush: number;
+}
+
+export function applyActorConversingOverrideInto(
+  worldAnim: WorldAnimMode,
+  expression: WorldExpression,
+  blush: number,
+  conversing: boolean,
+  out: MutableActorPoseSurface,
+): MutableActorPoseSurface {
+  if (!conversing) {
+    out.worldAnim = worldAnim;
+    out.expression = expression;
+    out.blush = blush;
+    return out;
+  }
+  const keepAnim = CONVERSING_KEEP_ANIMS.has(worldAnim);
+  out.worldAnim = keepAnim ? worldAnim : "talk";
+  out.expression = keepAnim ? expression : "happy";
+  out.blush = Math.max(blush, ACTOR_CONVERSING_BLUSH);
+  return out;
+}
+
 export function applyActorConversingOverride(
   pose: ActorPoseSurface,
   conversing: boolean,
@@ -403,86 +445,105 @@ export function applyActorConversingOverride(
  * 10. 기본 유휴 (`idle` · 포커스 시 `happy`, 평시 `normal`)
  * + `conversing === true`이면 `applyActorConversingOverride`를 동일 규칙으로 적용.
  */
-export function resolveActorPresentation(input: ActorPresentationInput): ActorPresentation {
-  const working = isActorWorking({
-    state: input.state,
-    activity: input.activity,
-    workStep: input.workStep,
-  });
+export function resolveActorPresentationInto(
+  input: ActorPresentationInput,
+  out: MutableActorPresentation,
+): MutableActorPresentation {
+  const working = isActorWorking(input);
   const focused = Boolean(input.focused || input.conversing);
-  const attentionBeckon = shouldActorAttentionBeckon({
-    focused,
-    moving: input.moving,
-    working,
-    needsAttention: input.needsAttention,
-    inAttentionRange: input.inAttentionRange,
-  });
+  const attentionBeckon =
+    !focused
+    && !input.moving
+    && !working
+    && Boolean(input.needsAttention)
+    && (input.inAttentionRange ?? true);
 
   const emoteKind = input.emoteKind ?? null;
   const emoteActive = (input.emoteRemainingSec ?? 0) > 0 && emoteKind !== null;
   const animPhase = emoteActive ? Math.max(0, input.emoteElapsedSec ?? 0) : 0;
 
-  let base: ActorPoseSurface;
+  let worldAnim: WorldAnimMode;
+  let expression: WorldExpression;
+  let blush: number;
   if (input.celebrating || input.photoPose) {
-    base = { worldAnim: "cheer", expression: "happy", blush: 0.88 };
+    worldAnim = "cheer";
+    expression = "happy";
+    blush = 0.88;
   } else if (emoteActive) {
     if (emoteKind === "doze") {
-      base = { worldAnim: "doze", expression: "sleepy", blush: 0.16 };
+      worldAnim = "doze";
+      expression = "sleepy";
+      blush = 0.16;
     } else if (emoteKind === "sit") {
-      base = { worldAnim: "sit", expression: "normal", blush: 0.14 };
+      worldAnim = "sit";
+      expression = "normal";
+      blush = 0.14;
     } else {
-      base = {
-        worldAnim: emoteKind,
-        expression: "happy",
-        blush: emoteKind === "spin" ? 0.92 : emoteKind === "twirl" ? 0.86 : 0.80,
-      };
+      worldAnim = emoteKind;
+      expression = "happy";
+      blush = emoteKind === "spin" ? 0.92 : emoteKind === "twirl" ? 0.86 : 0.80;
     }
   } else if (input.standup && !input.moving) {
-    base = resolveStandupPresentationPose(input.standup);
+    const sp = resolveStandupPresentationPose(input.standup);
+    worldAnim = sp.worldAnim;
+    expression = sp.expression;
+    blush = sp.blush;
   } else if (input.roundtable && !input.moving) {
-    base = resolveRoundtablePresentationPose(input.roundtable);
+    const rp = resolveRoundtablePresentationPose(input.roundtable);
+    worldAnim = rp.worldAnim;
+    expression = rp.expression;
+    blush = rp.blush;
   } else if (input.surprised) {
-    base = { worldAnim: "idle", expression: "surprised", blush: 0.35 };
+    worldAnim = "idle";
+    expression = "surprised";
+    blush = 0.35;
   } else if (input.shaking) {
-    base = { worldAnim: "shake", expression: "surprised", blush: 0.18 };
+    worldAnim = "shake";
+    expression = "surprised";
+    blush = 0.18;
   } else if (input.moving) {
     const sprinting = Boolean(input.sprinting);
-    base = {
-      worldAnim: sprinting ? "sprint" : "walk",
-      expression: sprinting ? "focused" : "normal",
-      blush: 0.08,
-    };
+    worldAnim = sprinting ? "sprint" : "walk";
+    expression = sprinting ? "focused" : "normal";
+    blush = 0.08;
   } else if (attentionBeckon) {
-    base = { worldAnim: "wave", expression: "surprised", blush: 0.44 };
+    worldAnim = "wave";
+    expression = "surprised";
+    blush = 0.44;
   } else if (input.bantering || input.speaking) {
-    base = {
-      worldAnim: "talk",
-      expression: "happy",
-      blush: input.bantering ? 0.52 : 0.35,
-    };
+    worldAnim = "talk";
+    expression = "happy";
+    blush = input.bantering ? 0.52 : 0.35;
   } else if (working) {
-    base = {
-      worldAnim: mapActorWorkToAnim(input.workStep, input.activity),
-      expression: "focused",
-      blush: 0.0,
-    };
+    worldAnim = mapActorWorkToAnim(input.workStep, input.activity);
+    expression = "focused";
+    blush = 0.0;
   } else if (input.sleeping) {
-    base = { worldAnim: "sleep", expression: "sleepy", blush: 0.22 };
+    worldAnim = "sleep";
+    expression = "sleepy";
+    blush = 0.22;
   } else {
-    base = {
-      worldAnim: "idle",
-      expression: focused ? "happy" : "normal",
-      blush: focused ? ACTOR_CONVERSING_BLUSH : 0.0,
-    };
+    worldAnim = "idle";
+    expression = focused ? "happy" : "normal";
+    blush = focused ? ACTOR_CONVERSING_BLUSH : 0.0;
   }
 
-  const finalPose = applyActorConversingOverride(base, Boolean(input.conversing));
-  return {
-    ...finalPose,
-    animPhase,
-    working,
-    attentionBeckon,
-  };
+  applyActorConversingOverrideInto(worldAnim, expression, blush, Boolean(input.conversing), out);
+  out.animPhase = animPhase;
+  out.working = working;
+  out.attentionBeckon = attentionBeckon;
+  return out;
+}
+
+export function resolveActorPresentation(input: ActorPresentationInput): ActorPresentation {
+  return resolveActorPresentationInto(input, {
+    worldAnim: "idle",
+    expression: "normal",
+    blush: 0,
+    animPhase: 0,
+    working: false,
+    attentionBeckon: false,
+  });
 }
 
 export function createActorReactionTimers(): ActorReactionTimers {
@@ -680,19 +741,35 @@ export function advanceActorHopBoost(hopBoost: number, dtSec: number): number {
  *
  * - `moving === false`, `celebrating !== true`, `hopBoost <= 0`이면 모든 출력이 정확히 `0`이다.
  */
-export function computeActorLift(input: ActorLiftInput): ActorLiftResult {
-  const phase = Number.isFinite(input.phaseSec) ? input.phaseSec : 0;
-  const offset = input.phaseOffset ?? 0;
-  const hopBoost = Math.max(0, Number.isFinite(input.hopBoost) ? input.hopBoost : 0);
-  const waddleLift = input.moving ? Math.abs(Math.sin(phase * 11 + offset)) * 0.11 : 0;
+export function computeActorLiftInto(
+  moving: boolean,
+  hopBoostRaw: number,
+  phaseSec: number,
+  phaseOffset: number,
+  celebrating: boolean,
+  out: MutableActorLiftResult,
+): MutableActorLiftResult {
+  const phase = Number.isFinite(phaseSec) ? phaseSec : 0;
+  const hopBoost = Math.max(0, Number.isFinite(hopBoostRaw) ? hopBoostRaw : 0);
+  const waddleLift = moving ? Math.abs(Math.sin(phase * 11 + phaseOffset)) * 0.11 : 0;
   const hopLift =
     (hopBoost > 0 ? hopBoost * Math.abs(Math.sin(phase * 10)) * 0.48 : 0)
-    + (input.celebrating ? Math.abs(Math.sin(phase * 9 + offset)) * 0.40 : 0);
+    + (celebrating ? Math.abs(Math.sin(phase * 9 + phaseOffset)) * 0.40 : 0);
   const jumpVel = hopBoost > 0.2 ? Math.cos(phase * 10) * hopBoost * 2.2 : 0;
-  return {
-    waddleLift,
-    hopLift,
-    totalLift: waddleLift + hopLift,
-    jumpVel,
-  };
+  out.waddleLift = waddleLift;
+  out.hopLift = hopLift;
+  out.totalLift = waddleLift + hopLift;
+  out.jumpVel = jumpVel;
+  return out;
+}
+
+export function computeActorLift(input: ActorLiftInput): ActorLiftResult {
+  return computeActorLiftInto(
+    input.moving,
+    input.hopBoost,
+    input.phaseSec,
+    input.phaseOffset ?? 0,
+    Boolean(input.celebrating),
+    { waddleLift: 0, hopLift: 0, totalLift: 0, jumpVel: 0 },
+  );
 }

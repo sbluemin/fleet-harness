@@ -39,7 +39,7 @@ import {
   isActorWorking,
   resolveActorCommandReactionPreset,
   resolveActorEmotePreset,
-  resolveActorPresentation,
+  resolveActorPresentationInto,
   resolveActorStateTransitionReaction,
   shouldStandupActorFaceViewer,
   triggerActorEmoteTimers,
@@ -47,7 +47,11 @@ import {
   WORLD_ATTENTION_BECKON_RANGE,
   type ActorCommandReactionKind,
   type ActorEmoteKind,
+  type ActorPresentationInput,
   type ActorReactionTimers,
+  type MutableActorPresentation,
+  type RoundtablePresentationPolicyInput,
+  type StandupPresentationPolicyInput,
 } from "./actor-presentation-policy.js";
 import { BROOK_BRIDGES, BROOK_SPAN_HALF_X, brookProfile } from "./brook-geometry.js";
 import { MAILBOX_POS, PARADE_BELL_POS, STARLIGHT_POND_POS } from "./meadow-scene.js";
@@ -564,6 +568,78 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
   const huddleActivityTracker = new Map<string, { activity: string; calloutCooldown: number }>();
   const huddleGroupsScratch = new Map<string, LiveActorMotion[]>();
   const huddleSlotScratch = new Map<string, { x: number; z: number; hubX: number; hubZ: number }>();
+  let huddleSlotsDirty = true;
+  let lastHuddleIsWalkable: ((x: number, z: number) => boolean) | null = null;
+  let lockedFormationFlags = new Uint8Array(32);
+
+  // 프레임당 0-GC 액터 연출 정책 스크래치 객체
+  const workCtxScratch: {
+    state: WorldActorSpec["state"];
+    activity: WorldActorSpec["activity"];
+    workStep: string | null;
+  } = {
+    state: "idle",
+    activity: null,
+    workStep: null,
+  };
+  const standupPolicyScratch: {
+    status: StandupPresentationPolicyInput["status"];
+    isFocused: boolean;
+    isCleared: boolean;
+    attentionCount: number;
+    celebrating: boolean;
+  } = {
+    status: "idle",
+    isFocused: false,
+    isCleared: false,
+    attentionCount: 0,
+    celebrating: false,
+  };
+  const roundtablePolicyScratch: {
+    activity: RoundtablePresentationPolicyInput["activity"];
+    seatKind: RoundtablePresentationPolicyInput["seatKind"];
+    isSpeakingNow: boolean;
+    isReactingNow: boolean;
+    reactionKind: RoundtablePresentationPolicyInput["reactionKind"];
+  } = {
+    activity: "listening",
+    seatKind: "stool",
+    isSpeakingNow: false,
+    isReactingNow: false,
+    reactionKind: undefined,
+  };
+  const presentationInputScratch: {
+    -readonly [K in keyof ActorPresentationInput]: ActorPresentationInput[K];
+  } = {
+    state: "idle",
+    activity: null,
+    workStep: null,
+    needsAttention: false,
+    focused: false,
+    moving: false,
+    sprinting: false,
+    celebrating: false,
+    photoPose: false,
+    emoteKind: null,
+    emoteRemainingSec: 0,
+    emoteElapsedSec: 0,
+    standup: null,
+    roundtable: null,
+    surprised: false,
+    shaking: false,
+    bantering: false,
+    speaking: false,
+    sleeping: false,
+    inAttentionRange: false,
+  };
+  const presentationOutScratch: MutableActorPresentation = {
+    worldAnim: "idle",
+    expression: "normal",
+    blush: 0,
+    animPhase: 0,
+    working: false,
+    attentionBeckon: false,
+  };
   const projectiles: FlyingProjectile[] = [];
   const particles: BurstParticle[] = [];
   const pendingTimers = new Set<number>();
@@ -1159,6 +1235,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   }
 
   function syncVillagePatrols(villages: readonly WorldVillageSpec[], zones?: readonly WorldZoneSpec[]) {
+    huddleSlotsDirty = true;
     villagePatrolPlans.clear();
     if (zones) {
       outpostZoneCenters.clear();
@@ -2707,9 +2784,13 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         }
       }
       motionList = [...motions.values()];
+      huddleSlotsDirty = true;
     },
     syncVillagePatrols,
     setNavGrid(grid) {
+      if (navGrid !== grid) {
+        huddleSlotsDirty = true;
+      }
       navGrid = grid;
       if (!grid) return;
       // 씬 리빌드·초기 베이크 직후 장애물 콜라이더나 좁은 틈 안에 놓인 캐릭터는 가장 가까운 열린 셀로 즉시 구출한다.
@@ -2979,94 +3060,97 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       let nearestDist = 4.6;
 
       // 라이브 Objective 팀 회의 허들 계산:
-      // 사령관 마을 광장에 모든 목표 팀을 몰아넣지 않고, 각 Objective가 소유한 전용 위성 캠프(outpost) 앞 열린 마당에
-      // 팀 인원에 비례한 넉넉한 반경(2.05~3.15m)으로 분산 집결시켜 마을 과밀·끼임을 원천 차단한다.
-      huddleGroupsScratch.clear();
-      huddleSlotScratch.clear();
-      for (let hi = 0; hi < motionList.length; hi += 1) {
-        const hm = motionList[hi]!;
-        if (hm.spec.role === "commodore") continue;
-        const rootId = hm.spec.rootObjectiveId ?? hm.spec.objectiveId;
-        if (!rootId) continue;
-        let grp = huddleGroupsScratch.get(rootId);
-        if (!grp) {
-          grp = [];
-          huddleGroupsScratch.set(rootId, grp);
-        }
-        grp.push(hm);
-      }
-      for (const grp of huddleGroupsScratch.values()) {
-        if (grp.length < 2) continue;
-        let hasActive = false;
-        let hubX = 0;
-        let hubZ = 0;
-        let foundOutpostHub = false;
-        let sumHomeX = 0;
-        let sumHomeZ = 0;
-        for (let gi = 0; gi < grp.length; gi += 1) {
-          const gm = grp[gi]!;
-          sumHomeX += gm.spec.homeX;
-          sumHomeZ += gm.spec.homeZ;
-          if (gm.spec.state === "running" || gm.spec.activity !== null) {
-            hasActive = true;
+      // 입력(motionList·outpostZoneCenters·navGrid·isWalkable)이 불변인 평상시 프레임에서는 재계산을 생략한다.
+      if (huddleSlotsDirty || isWalkable !== lastHuddleIsWalkable) {
+        huddleSlotsDirty = false;
+        lastHuddleIsWalkable = isWalkable;
+        huddleGroupsScratch.clear();
+        huddleSlotScratch.clear();
+        for (let hi = 0; hi < motionList.length; hi += 1) {
+          const hm = motionList[hi]!;
+          if (hm.spec.role === "commodore") continue;
+          const rootId = hm.spec.rootObjectiveId ?? hm.spec.objectiveId;
+          if (!rootId) continue;
+          let grp = huddleGroupsScratch.get(rootId);
+          if (!grp) {
+            grp = [];
+            huddleGroupsScratch.set(rootId, grp);
           }
-          if (!foundOutpostHub) {
-            const outpost = outpostZoneCenters.get(gm.spec.zoneId);
-            if (outpost) {
-              // 캠프 오두막(-2.15,-2.35)·브리핑 테이블(0.55,-0.45)·작업대 바깥의 열린 앞마당 중심
-              hubX = outpost.x + 0.35;
-              hubZ = outpost.z + 1.85;
-              foundOutpostHub = true;
+          grp.push(hm);
+        }
+        for (const grp of huddleGroupsScratch.values()) {
+          if (grp.length < 2) continue;
+          let hasActive = false;
+          let hubX = 0;
+          let hubZ = 0;
+          let foundOutpostHub = false;
+          let sumHomeX = 0;
+          let sumHomeZ = 0;
+          for (let gi = 0; gi < grp.length; gi += 1) {
+            const gm = grp[gi]!;
+            sumHomeX += gm.spec.homeX;
+            sumHomeZ += gm.spec.homeZ;
+            if (gm.spec.state === "running" || gm.spec.activity !== null) {
+              hasActive = true;
+            }
+            if (!foundOutpostHub) {
+              const outpost = outpostZoneCenters.get(gm.spec.zoneId);
+              if (outpost) {
+                // 캠프 오두막(-2.15,-2.35)·브리핑 테이블(0.55,-0.45)·작업대 바깥의 열린 앞마당 중심
+                hubX = outpost.x + 0.35;
+                hubZ = outpost.z + 1.85;
+                foundOutpostHub = true;
+              }
             }
           }
-        }
-        if (!hasActive) continue;
-        if (!foundOutpostHub) {
-          hubX = sumHomeX / grp.length;
-          hubZ = sumHomeZ / grp.length;
-        }
-        const huddleRadius = Math.max(2.05, Math.min(3.15, 1.5 + grp.length * 0.28));
-        const placedHuddleSlots: { x: number; z: number }[] = [];
-        for (let gi = 0; gi < grp.length; gi += 1) {
-          const gm = grp[gi]!;
-          const baseAng = (gi / grp.length) * Math.PI * 2 + 0.35;
-          let pickedX = gm.spec.homeX;
-          let pickedZ = gm.spec.homeZ;
-          let picked = false;
-          for (let probe = 0; probe < 8; probe += 1) {
-            const angOffset = probe === 0 ? 0 : (probe % 2 === 1 ? 1 : -1) * Math.ceil(probe / 2) * 0.32;
-            const rad = huddleRadius + (probe >= 4 ? 0.55 : 0);
-            const rawX = hubX + Math.cos(baseAng + angOffset) * rad;
-            const rawZ = hubZ + Math.sin(baseAng + angOffset) * rad;
-            const snapped = navGrid ? navGrid.snapToOpen(rawX, rawZ, true, crewSnapScratch) : { x: rawX, z: rawZ };
-            if (!isWalkable(snapped.x, snapped.z)) continue;
-            let tooClose = false;
-            for (let pi = 0; pi < placedHuddleSlots.length; pi += 1) {
-              const prev = placedHuddleSlots[pi]!;
-              if (Math.hypot(snapped.x - prev.x, snapped.z - prev.z) < 1.55) {
-                tooClose = true;
+          if (!hasActive) continue;
+          if (!foundOutpostHub) {
+            hubX = sumHomeX / grp.length;
+            hubZ = sumHomeZ / grp.length;
+          }
+          const huddleRadius = Math.max(2.05, Math.min(3.15, 1.5 + grp.length * 0.28));
+          const placedHuddleSlots: { x: number; z: number }[] = [];
+          for (let gi = 0; gi < grp.length; gi += 1) {
+            const gm = grp[gi]!;
+            const baseAng = (gi / grp.length) * Math.PI * 2 + 0.35;
+            let pickedX = gm.spec.homeX;
+            let pickedZ = gm.spec.homeZ;
+            let picked = false;
+            for (let probe = 0; probe < 8; probe += 1) {
+              const angOffset = probe === 0 ? 0 : (probe % 2 === 1 ? 1 : -1) * Math.ceil(probe / 2) * 0.32;
+              const rad = huddleRadius + (probe >= 4 ? 0.55 : 0);
+              const rawX = hubX + Math.cos(baseAng + angOffset) * rad;
+              const rawZ = hubZ + Math.sin(baseAng + angOffset) * rad;
+              const snapped = navGrid ? navGrid.snapToOpen(rawX, rawZ, true, crewSnapScratch) : { x: rawX, z: rawZ };
+              if (!isWalkable(snapped.x, snapped.z)) continue;
+              let tooClose = false;
+              for (let pi = 0; pi < placedHuddleSlots.length; pi += 1) {
+                const prev = placedHuddleSlots[pi]!;
+                if (Math.hypot(snapped.x - prev.x, snapped.z - prev.z) < 1.55) {
+                  tooClose = true;
+                  break;
+                }
+              }
+              if (!tooClose) {
+                pickedX = snapped.x;
+                pickedZ = snapped.z;
+                picked = true;
                 break;
               }
             }
-            if (!tooClose) {
-              pickedX = snapped.x;
-              pickedZ = snapped.z;
-              picked = true;
-              break;
+            if (!picked && navGrid) {
+              const fallback = navGrid.snapToOpen(gm.spec.homeX, gm.spec.homeZ, true, crewSnapScratch);
+              pickedX = fallback.x;
+              pickedZ = fallback.z;
             }
+            placedHuddleSlots.push({ x: pickedX, z: pickedZ });
+            huddleSlotScratch.set(gm.spec.id, {
+              x: pickedX,
+              z: pickedZ,
+              hubX,
+              hubZ,
+            });
           }
-          if (!picked && navGrid) {
-            const fallback = navGrid.snapToOpen(gm.spec.homeX, gm.spec.homeZ, true, crewSnapScratch);
-            pickedX = fallback.x;
-            pickedZ = fallback.z;
-          }
-          placedHuddleSlots.push({ x: pickedX, z: pickedZ });
-          huddleSlotScratch.set(gm.spec.id, {
-            x: pickedX,
-            z: pickedZ,
-            hubX,
-            hubZ,
-          });
         }
       }
 
@@ -3665,33 +3749,32 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
             m.gazeTargetZ = gazeZ;
           }
 
-          const rtPresentation = resolveActorPresentation({
-            state: m.spec.state,
-            activity: m.spec.activity,
-            workStep: m.spec.workStep ?? null,
-            needsAttention: false,
-            focused: false,
-            moving: m.moving,
-            sprinting: m.moveSpeed > WORLD_ACTOR_SPRINT_SPEED,
-            celebrating: director.celebratingTimer > 0,
-            photoPose: anim.photoPoseTimer > 0,
-            emoteKind: anim.emoteKind,
-            emoteRemainingSec: anim.emoteTimer,
-            emoteElapsedSec: anim.emoteElapsed,
-            roundtable: {
-              activity: rtEntry.state.activity,
-              seatKind: rtEntry.state.seat.seatKind,
-              isSpeakingNow: rtEntry.speakTimer > 0,
-              isReactingNow: rtEntry.reactTimer > 0,
-              reactionKind: rtEntry.reactionKind,
-            },
-            surprised: false,
-            shaking: false,
-            bantering: false,
-            speaking: false,
-            sleeping: false,
-            inAttentionRange: false,
-          });
+          roundtablePolicyScratch.activity = rtEntry.state.activity;
+          roundtablePolicyScratch.seatKind = rtEntry.state.seat.seatKind;
+          roundtablePolicyScratch.isSpeakingNow = rtEntry.speakTimer > 0;
+          roundtablePolicyScratch.isReactingNow = rtEntry.reactTimer > 0;
+          roundtablePolicyScratch.reactionKind = rtEntry.reactionKind;
+          presentationInputScratch.state = m.spec.state;
+          presentationInputScratch.activity = m.spec.activity;
+          presentationInputScratch.workStep = m.spec.workStep ?? null;
+          presentationInputScratch.needsAttention = false;
+          presentationInputScratch.focused = false;
+          presentationInputScratch.moving = m.moving;
+          presentationInputScratch.sprinting = m.moveSpeed > WORLD_ACTOR_SPRINT_SPEED;
+          presentationInputScratch.celebrating = director.celebratingTimer > 0;
+          presentationInputScratch.photoPose = anim.photoPoseTimer > 0;
+          presentationInputScratch.emoteKind = anim.emoteKind;
+          presentationInputScratch.emoteRemainingSec = anim.emoteTimer;
+          presentationInputScratch.emoteElapsedSec = anim.emoteElapsed;
+          presentationInputScratch.standup = null;
+          presentationInputScratch.roundtable = roundtablePolicyScratch;
+          presentationInputScratch.surprised = false;
+          presentationInputScratch.shaking = false;
+          presentationInputScratch.bantering = false;
+          presentationInputScratch.speaking = false;
+          presentationInputScratch.sleeping = false;
+          presentationInputScratch.inAttentionRange = false;
+          const rtPresentation = resolveActorPresentationInto(presentationInputScratch, presentationOutScratch);
           m.animPhase = rtPresentation.animPhase;
           m.worldAnim = rtPresentation.worldAnim;
           m.expression = rtPresentation.expression;
@@ -3705,6 +3788,11 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         const patrolPlan = m.spec.role === "commodore" && m.spec.commodoreId
           ? villagePatrolPlans.get(m.spec.commodoreId)
           : undefined;
+        const effectiveWorkStep = patrolPlan?.villageWorkStep ?? m.spec.workStep ?? null;
+        workCtxScratch.state = m.spec.state;
+        workCtxScratch.activity = m.spec.activity;
+        workCtxScratch.workStep = effectiveWorkStep;
+        const actorWorking = isActorWorking(workCtxScratch);
         let moveSpeed = m.carrying ? 4.8 : 2.65;
         let patrolFaceX: number | null = null;
         let patrolFaceZ: number | null = null;
@@ -3714,11 +3802,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           if (ps.greetCooldown > 0) ps.greetCooldown -= dt;
           if (ps.leisureSpeechCooldown > 0) ps.leisureSpeechCooldown -= dt;
           if (ps.workFxCooldown > 0) ps.workFxCooldown -= dt;
-          const isWorking = isActorWorking({
-            state: m.spec.state,
-            activity: m.spec.activity,
-            workStep: patrolPlan.villageWorkStep ?? m.spec.workStep ?? null,
-          });
+          const isWorking = actorWorking;
 
           if (isFocused) {
             // 대화/상호작용 중인 사령관은 제자리에 멈춰 제독을 응대하고 길거리 잡담을 중단한다
@@ -4474,10 +4558,12 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
             const ps = actorPs;
             ps.progressCheckTimer += dt;
             let forceRecover = false;
-            const finalGoal = ps.route.length > 0
-              ? ps.route[ps.route.length - 1]!
-              : { x: m.tx, z: m.tz, faceX: ps.faceX, faceZ: ps.faceZ };
-            const distToFinal = Math.hypot(finalGoal.x - m.x, finalGoal.z - m.z);
+            const lastRouteHop = ps.route.length > 0 ? ps.route[ps.route.length - 1]! : null;
+            const finalGoalX = lastRouteHop ? lastRouteHop.x : m.tx;
+            const finalGoalZ = lastRouteHop ? lastRouteHop.z : m.tz;
+            const finalGoalFaceX = lastRouteHop ? (lastRouteHop.faceX ?? lastRouteHop.x) : (ps.faceX ?? m.tx);
+            const finalGoalFaceZ = lastRouteHop ? (lastRouteHop.faceZ ?? lastRouteHop.z) : (ps.faceZ ?? m.tz);
+            const distToFinal = Math.hypot(finalGoalX - m.x, finalGoalZ - m.z);
 
             if (ps.progressCheckTimer >= 0.95) {
               const netMoved = Math.hypot(m.x - ps.progressCheckX, m.z - ps.progressCheckZ);
@@ -4528,19 +4614,19 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
             }
             if (forceRecover) {
               if (navGrid && ps.replanCount < 2 && distToFinal > 1.35) {
-                const replanned = navGrid.findPath(m.x, m.z, finalGoal.x, finalGoal.z);
+                const replanned = navGrid.findPath(m.x, m.z, finalGoalX, finalGoalZ);
                 if (replanned.length > 0) {
                   const first = replanned.shift()!;
                   m.tx = first.x;
                   m.tz = first.z;
                   ps.route = replanned.map((pt, idx2) => {
                     const isLast = idx2 === replanned.length - 1;
-                    const nextPt = !isLast ? replanned[idx2 + 1]! : finalGoal;
+                    const nextPt = !isLast ? replanned[idx2 + 1]! : null;
                     return {
                       x: pt.x,
                       z: pt.z,
-                      faceX: isLast ? (finalGoal.faceX ?? finalGoal.x) : nextPt.x,
-                      faceZ: isLast ? (finalGoal.faceZ ?? finalGoal.z) : nextPt.z,
+                      faceX: isLast ? finalGoalFaceX : nextPt!.x,
+                      faceZ: isLast ? finalGoalFaceZ : nextPt!.z,
                     };
                   });
                   ps.replanCount += 1;
@@ -4694,13 +4780,6 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           }
         }
 
-        const effectiveWorkStep = patrolPlan?.villageWorkStep ?? m.spec.workStep ?? null;
-        const actorWorking = isActorWorking({
-          state: m.spec.state,
-          activity: m.spec.activity,
-          workStep: effectiveWorkStep,
-        });
-
         // 비 올 때 가끔 부르르 빗물 털어내기(`shake`) + 물방울 스플래시 입자
         if (currentWeather === "rain") {
           if (anim.shakeTimer > 0) {
@@ -4777,15 +4856,15 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         if (standupEntry && standupEntry.celebrateTimer > 0) {
           standupEntry.celebrateTimer = Math.max(0, standupEntry.celebrateTimer - dt);
         }
-        const standupPolicy = standupEntry
-          ? {
-              status: standupEntry.state.status,
-              isFocused: standupEntry.state.isFocused,
-              isCleared: standupEntry.state.isCleared,
-              attentionCount: standupEntry.state.attentionCount,
-              celebrating: standupEntry.celebrateTimer > 0,
-            }
-          : null;
+        let standupPolicy: StandupPresentationPolicyInput | null = null;
+        if (standupEntry) {
+          standupPolicyScratch.status = standupEntry.state.status;
+          standupPolicyScratch.isFocused = standupEntry.state.isFocused;
+          standupPolicyScratch.isCleared = standupEntry.state.isCleared;
+          standupPolicyScratch.attentionCount = standupEntry.state.attentionCount;
+          standupPolicyScratch.celebrating = standupEntry.celebrateTimer > 0;
+          standupPolicy = standupPolicyScratch;
+        }
         const standupFaceViewer = shouldStandupActorFaceViewer(standupPolicy, m.moving);
         let standupTargetX = playerPos.x;
         let standupTargetZ = playerPos.z;
@@ -4802,28 +4881,28 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           m.yaw += dStandupYaw * Math.min(1, dt * 14.0);
         }
 
-        // 최종 애니메이션 모드 · 표정 · 볼터치 · 시선 타깃 결정(단일 캐릭터 연출 정책 호출)
-        const presentation = resolveActorPresentation({
-          state: m.spec.state,
-          activity: m.spec.activity,
-          workStep: effectiveWorkStep,
-          needsAttention: m.spec.needsAttention,
-          focused: isFocused,
-          moving: m.moving,
-          sprinting: actualSpeed > WORLD_ACTOR_SPRINT_SPEED,
-          celebrating: director.celebratingTimer > 0,
-          photoPose: anim.photoPoseTimer > 0,
-          emoteKind: anim.emoteKind,
-          emoteRemainingSec: anim.emoteTimer,
-          emoteElapsedSec: anim.emoteElapsed,
-          standup: standupPolicy,
-          surprised: anim.surprisedTimer > 0,
-          shaking: anim.shakeTimer > 0,
-          bantering: anim.banterTimer > 0,
-          speaking: m.speechTimer > 0.35 && m.speechTimer < 900,
-          sleeping: isSleeping,
-          inAttentionRange: distToPlayer < WORLD_ATTENTION_BECKON_RANGE,
-        });
+        // 최종 애니메이션 모드 · 표정 · 볼터치 · 시선 타깃 결정(단일 캐릭터 연출 정책 호출, 0-GC)
+        presentationInputScratch.state = m.spec.state;
+        presentationInputScratch.activity = m.spec.activity;
+        presentationInputScratch.workStep = effectiveWorkStep;
+        presentationInputScratch.needsAttention = m.spec.needsAttention;
+        presentationInputScratch.focused = isFocused;
+        presentationInputScratch.moving = m.moving;
+        presentationInputScratch.sprinting = actualSpeed > WORLD_ACTOR_SPRINT_SPEED;
+        presentationInputScratch.celebrating = director.celebratingTimer > 0;
+        presentationInputScratch.photoPose = anim.photoPoseTimer > 0;
+        presentationInputScratch.emoteKind = anim.emoteKind;
+        presentationInputScratch.emoteRemainingSec = anim.emoteTimer;
+        presentationInputScratch.emoteElapsedSec = anim.emoteElapsed;
+        presentationInputScratch.standup = standupPolicy;
+        presentationInputScratch.roundtable = null;
+        presentationInputScratch.surprised = anim.surprisedTimer > 0;
+        presentationInputScratch.shaking = anim.shakeTimer > 0;
+        presentationInputScratch.bantering = anim.banterTimer > 0;
+        presentationInputScratch.speaking = m.speechTimer > 0.35 && m.speechTimer < 900;
+        presentationInputScratch.sleeping = isSleeping;
+        presentationInputScratch.inAttentionRange = distToPlayer < WORLD_ATTENTION_BECKON_RANGE;
+        const presentation = resolveActorPresentationInto(presentationInputScratch, presentationOutScratch);
 
         m.gazeTargetX = standupFaceViewer
           ? standupTargetX
@@ -4854,18 +4933,25 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
       const sittingAtCampfire = Boolean(companionCtx?.playerSittingAtCampfire);
       const hasActiveCompanions = companionActorIds.length > 0;
-      const isLockedFormationActor = (actor: LiveActorMotion): boolean => {
+      if (lockedFormationFlags.length < motionList.length) {
+        lockedFormationFlags = new Uint8Array(Math.max(motionList.length, lockedFormationFlags.length * 2));
+      }
+      for (let i = 0; i < motionList.length; i += 1) {
+        const actor = motionList[i]!;
         const actorId = actor.spec.id;
-        return (roundtableActive && roundtableParticipants.has(actorId))
+        lockedFormationFlags[i] =
+          (roundtableActive && roundtableParticipants.has(actorId))
           || (standupActive && standupParticipants.has(actorId) && patrolStates.get(actorId)?.rallyArrived === true)
-          || (sittingAtCampfire && hasActiveCompanions && !actor.moving && companionActorIds.includes(actorId));
-      };
+          || (sittingAtCampfire && hasActiveCompanions && !actor.moving && companionActorIds.includes(actorId))
+            ? 1
+            : 0;
+      }
       for (let i = 0; i < motionList.length; i += 1) {
         const a = motionList[i]!;
-        if (a.flightAlt > 1.2 || isLockedFormationActor(a)) continue;
+        if (a.flightAlt > 1.2 || lockedFormationFlags[i] === 1) continue;
         for (let j = i + 1; j < motionList.length; j += 1) {
           const b = motionList[j]!;
-          if (b.flightAlt > 1.2 || isLockedFormationActor(b)) continue;
+          if (b.flightAlt > 1.2 || lockedFormationFlags[j] === 1) continue;
           const dx = b.x - a.x;
           const dz = b.z - a.z;
           if (dx * dx + dz * dz < 2.6 * 2.6) {
@@ -4877,7 +4963,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
       for (let i = 0; i < motionList.length; i += 1) {
         const a = motionList[i]!;
-        if (a.flightAlt > 1.2 || isLockedFormationActor(a)) continue;
+        if (a.flightAlt > 1.2 || lockedFormationFlags[i] === 1) continue;
 
         // NPC ↔ 제독 통행 양보: 제독이 다가가면 NPC가 자연스럽게 옆으로 비켜서고, 뒤가 벽이면 측면(접선)으로 빠져나와 절대 가두지 않는다.
         const pdx = a.x - playerPos.x;
@@ -4925,7 +5011,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
         for (let j = i + 1; j < motionList.length; j += 1) {
           const b = motionList[j]!;
-          if (b.flightAlt > 1.2 || isLockedFormationActor(b)) continue;
+          if (b.flightAlt > 1.2 || lockedFormationFlags[j] === 1) continue;
           const dx = b.x - a.x;
           const dz = b.z - a.z;
           const d = Math.hypot(dx, dz);
@@ -5128,6 +5214,13 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       huddleActivityTracker.clear();
       huddleGroupsScratch.clear();
       huddleSlotScratch.clear();
+      huddleSlotsDirty = true;
+      lastHuddleIsWalkable = null;
+      motions.clear();
+      motionList = [];
+      outpostZoneCenters.clear();
+      localCrowdCounts.length = 0;
+      navGrid = null;
       companionActorIds.length = 0;
       companionStates.clear();
       welcomeBriefing = null;

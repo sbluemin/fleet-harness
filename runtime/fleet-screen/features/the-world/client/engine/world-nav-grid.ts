@@ -362,8 +362,8 @@ export function createWorldNavGrid(): WorldNavGrid {
       const maxZ = Math.min(GRID_DIM - 2, cz + rad);
       for (let gz = minZ; gz <= maxZ; gz += 1) {
         const rowOff = gz * GRID_DIM;
-        for (let gx = minX; gx <= maxX; gx += 1) {
-          if (gx !== minX && gx !== maxX && gz !== minZ && gz !== maxZ) continue;
+        const stepX = (gz === minZ || gz === maxZ) ? 1 : Math.max(1, maxX - minX);
+        for (let gx = minX; gx <= maxX; gx += stepX) {
           const c = clearance[rowOff + gx]!;
           if (c === 0) continue;
           const wx = gridToWorld(gx);
@@ -415,6 +415,57 @@ export function createWorldNavGrid(): WorldNavGrid {
 
   const snapStartScratch: NavPoint = { x: 0, z: 0 };
   const snapGoalScratch: NavPoint = { x: 0, z: 0 };
+  let heapSize = 0;
+  let astarGoalGx = 0;
+  let astarGoalGz = 0;
+
+  function heapPush(cellIdx: number, fVal: number): void {
+    let i = heapSize;
+    heapSize += 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (heapF[p]! <= fVal) break;
+      heapCells[i] = heapCells[p]!;
+      heapF[i] = heapF[p]!;
+      i = p;
+    }
+    heapCells[i] = cellIdx;
+    heapF[i] = fVal;
+  }
+
+  function heapPop(): number {
+    const top = heapCells[0]!;
+    heapSize -= 1;
+    if (heapSize > 0) {
+      const lastCell = heapCells[heapSize]!;
+      const lastF = heapF[heapSize]!;
+      let i = 0;
+      const half = heapSize >> 1;
+      while (i < half) {
+        let left = (i << 1) + 1;
+        const right = left + 1;
+        if (right < heapSize && heapF[right]! < heapF[left]!) {
+          left = right;
+        }
+        if (lastF <= heapF[left]!) break;
+        heapCells[i] = heapCells[left]!;
+        heapF[i] = heapF[left]!;
+        i = left;
+      }
+      heapCells[i] = lastCell;
+      heapF[i] = lastF;
+    }
+    return top;
+  }
+
+  function octileHeuristic(ax: number, az: number): number {
+    const adx = Math.abs(astarGoalGx - ax);
+    const adz = Math.abs(astarGoalGz - az);
+    const lo = adx < adz ? adx : adz;
+    const hi = adx > adz ? adx : adz;
+    // 최소 셀 비용(10) 기준 허용 휴리스틱
+    return (lo * 14 + (hi - lo) * 10) * 10;
+  }
 
   function findPath(startX: number, startZ: number, goalX: number, goalZ: number): NavPoint[] {
     if (!baked) return [{ x: goalX, z: goalZ }];
@@ -446,55 +497,9 @@ export function createWorldNavGrid(): WorldNavGrid {
     }
 
     const stamp = nextStamp();
-    let heapSize = 0;
-
-    const heapPush = (cellIdx: number, fVal: number): void => {
-      let i = heapSize;
-      heapSize += 1;
-      while (i > 0) {
-        const p = (i - 1) >> 1;
-        if (heapF[p]! <= fVal) break;
-        heapCells[i] = heapCells[p]!;
-        heapF[i] = heapF[p]!;
-        i = p;
-      }
-      heapCells[i] = cellIdx;
-      heapF[i] = fVal;
-    };
-
-    const heapPop = (): number => {
-      const top = heapCells[0]!;
-      heapSize -= 1;
-      if (heapSize > 0) {
-        const lastCell = heapCells[heapSize]!;
-        const lastF = heapF[heapSize]!;
-        let i = 0;
-        const half = heapSize >> 1;
-        while (i < half) {
-          let left = (i << 1) + 1;
-          const right = left + 1;
-          if (right < heapSize && heapF[right]! < heapF[left]!) {
-            left = right;
-          }
-          if (lastF <= heapF[left]!) break;
-          heapCells[i] = heapCells[left]!;
-          heapF[i] = heapF[left]!;
-          i = left;
-        }
-        heapCells[i] = lastCell;
-        heapF[i] = lastF;
-      }
-      return top;
-    };
-
-    const octileHeuristic = (ax: number, az: number): number => {
-      const adx = Math.abs(goalGx - ax);
-      const adz = Math.abs(goalGz - az);
-      const lo = adx < adz ? adx : adz;
-      const hi = adx > adz ? adx : adz;
-      // 최소 셀 비용(10) 기준 허용 휴리스틱
-      return (lo * 14 + (hi - lo) * 10) * 10;
-    };
+    heapSize = 0;
+    astarGoalGx = goalGx;
+    astarGoalGz = goalGz;
 
     visitStamp[startIdx] = stamp;
     gScore[startIdx] = 0;
