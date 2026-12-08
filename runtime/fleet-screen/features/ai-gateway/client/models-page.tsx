@@ -22,7 +22,7 @@ import {
   type RoutingPoolData,
 } from "../../commodore/client/commodore-routing-pool.js";
 import { launchProviderCaption } from "./components/launch-provider-glyphs.js";
-import { AiGatewayProviderList, gatewayLoginKind } from "./gateway-models-card.js";
+import { AiGatewayProviderList } from "./gateway-models-card.js";
 import { getModelsT, type ModelsMessageKey } from "./i18n.js";
 import { ModelsGlyph } from "./models-glyph.js";
 import { getRequestedModelsSection, MODELS_STAGE_ID, openModelsPage, subscribeModelsSection, type ModelsPageSection } from "./models-page-nav.js";
@@ -191,7 +191,6 @@ function ModelsPoolView({ t, ct, showHelp, onCloseHelp, onProviders }: {
 }) {
   const launchRoster = useCommodoreRoster("launch");
   const pool = useRoutingPoolData(launchRoster, ct);
-  const settings = useSystemPromptSettingsStore();
   const [undo, setUndo] = useState<{ readonly text: string; readonly restore: () => void } | null>(null);
   const undoTimer = useRef<number | null>(null);
   useEffect(() => () => { if (undoTimer.current !== null) window.clearTimeout(undoTimer.current); }, []);
@@ -202,11 +201,8 @@ function ModelsPoolView({ t, ct, showHelp, onCloseHelp, onProviders }: {
   }, []);
   const remove = useCallback((modelId: string) => pool.removeModel(modelId, triggerUndo, ct), [pool, triggerUndo, ct]);
 
-  const login = settings.state?.aiGatewayLogin;
-  const connected = useMemo(
-    () => pool.providers.filter((provider) => gatewayLoginKind(provider.id, login?.[provider.id] ?? null) === "in").length,
-    [pool.providers, login],
-  );
+  // 연결된 공급자 — 선택기 로스터에 나오는(로그인했거나 아직 모르는) 공급자. 담기 목록의 「로그인 필요」와 같은 판정이다.
+  const connected = useMemo(() => pool.providers.filter((provider) => pool.providerVisible(provider.id)).length, [pool]);
 
   if (pool.loading) return <p className="models-note" role="status">{ct("commodore.pool.loading")}</p>;
   if (pool.unavailable) return <p className="models-note" role="alert">{ct("commodore.pool.unavailable")}</p>;
@@ -426,9 +422,7 @@ function AddGroup({ t, ct, pool, group, rows, enabled, onRemove, onProviders }: 
       <div className="models-add-group-head">
         <span className="commodore-composer-group-caption">{caption}</span>
         {!signedIn ? (
-          <button type="button" className="models-signin" aria-label={t("models.signInNeededAria", { provider: caption })} title={t("models.signInHint")} onClick={onProviders}>
-            {t("models.signInNeeded")}
-          </button>
+          <span className="models-add-group-hint">{t("models.signInHint")}</span>
         ) : inPool ? (
           <button type="button" className="commodore-pool-pin" aria-pressed={priorityIndex >= 0} disabled={pool.saving} title={ct("commodore.pool.pinHint")} onClick={() => pool.togglePriority(group.id)}>
             {priorityIndex >= 0 ? <span className="commodore-pool-pin-n">{priorityIndex + 1}</span> : null}

@@ -81,7 +81,7 @@
 .models-intel .commodore-pool-intel { background: transparent; padding: 0; }
 
 /* ── 모델 담기 ── */
-.models-find { flex: none; height: 32px; }
+.models-add .models-find { flex: none; height: 32px; }
 .models-filter { display: flex; flex-wrap: wrap; gap: 6px; }
 .models-filter-chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border: 0; border-radius: var(--radius-pill); background: transparent; box-shadow: inset 0 0 0 1px var(--hairline); color: var(--text-secondary); font: var(--weight-medium) var(--t-xs)/1 var(--font-ui); cursor: pointer; }
 .models-filter-chip:hover { background: var(--wash-hover); color: var(--text-primary); }
@@ -97,9 +97,7 @@
 .models-add-name small { margin-left: 6px; color: var(--text-tertiary); font-size: var(--t-xs); }
 .models-add-intel { flex: none; font-size: var(--t-xs); }
 .models-add-group.is-signed-out .models-add-name, .models-add-group.is-signed-out .models-add-intel { color: var(--text-tertiary); }
-.models-signin { margin-left: auto; height: 22px; padding: 0 9px; border: 0; border-radius: var(--radius-pill); background: var(--control-wash); color: var(--text-secondary); font-size: var(--t-xs); font-weight: var(--weight-medium); cursor: pointer; }
-.models-signin:hover { background: var(--wash-hover); color: var(--text-primary); }
-.models-signin:focus-visible { box-shadow: var(--focus-face); }
+.models-add-group-hint { margin-left: auto; color: var(--text-tertiary); font-size: var(--t-xs); }
 .models-add-signin { background: transparent; box-shadow: inset 0 0 0 1px var(--hairline); color: var(--text-secondary); }
 
 .models-help .commodore-pool-view { padding: 0; }

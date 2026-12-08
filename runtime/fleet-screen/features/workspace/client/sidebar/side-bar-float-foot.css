@@ -25,13 +25,14 @@
   padding-bottom: calc(var(--side-bar-float-foot, 0px) + var(--space-1));
   scroll-padding-bottom: var(--side-bar-float-foot, 0px);
 }
-/* 아래 페이드를 떠 있는 칸까지 늘린다 — 칸 뒤는 바탕에 가깝게 가라앉고, 그 위로 원래 페이드 길이만큼 부드럽게 열린다. */
+/* 아래 페이드를 떠 있는 칸까지 늘린다 — 칸 뒤에서는 목록이 바탕에 거의 가라앉아 요약과 겹쳐 읽히지 않고,
+   그 위로 원래 페이드보다 조금 긴 구간에서 부드럽게 열린다. */
 .console-shell.is-objective-records-view .objective-records-side-bar .side-bar-wide:has(> .side-bar-float-foot)::after {
-  height: calc(var(--side-bar-float-foot, 0px) + var(--conversation-top-fade, 16px));
+  height: calc(var(--side-bar-float-foot, 0px) + var(--conversation-top-fade, 16px) * 2);
   background: linear-gradient(
     to top,
-    color-mix(in oklch, var(--conversation-side, var(--canvas-side)) 94%, transparent) 0,
-    color-mix(in oklch, var(--conversation-side, var(--canvas-side)) 82%, transparent) calc(var(--side-bar-float-foot, 0px) * 0.7),
+    color-mix(in oklch, var(--conversation-side, var(--canvas-side)) 97%, transparent) 0,
+    color-mix(in oklch, var(--conversation-side, var(--canvas-side)) 94%, transparent) calc(var(--side-bar-float-foot, 0px) - 4px),
     color-mix(in oklch, var(--conversation-side, var(--canvas-side)) 0%, transparent)
   );
 }

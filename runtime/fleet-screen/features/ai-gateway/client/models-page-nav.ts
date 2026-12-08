@@ -19,13 +19,13 @@ export const MODELS_SETTINGS_SECTION_ID = pluginSettingsSectionId(MODELS_PLUGIN_
  */
 export const OPEN_MODELS_PAGE_EVENT = "fleet:open-models-page";
 
-let requested: ModelsPageSection = "pool";
-let revision = 0;
+/** 마지막 요청 — 바뀔 때만 새 객체를 만든다(구독 스냅숏은 같은 값이면 같은 참조여야 한다). */
+let snapshot: { readonly section: ModelsPageSection; readonly revision: number } = { section: "pool", revision: 0 };
 const listeners = new Set<() => void>();
 
 /** 마지막으로 요청된 구역 — 페이지가 열려 있으면 그 탭으로 옮긴다. */
 export function getRequestedModelsSection(): { readonly section: ModelsPageSection; readonly revision: number } {
-  return { section: requested, revision };
+  return snapshot;
 }
 
 export function subscribeModelsSection(listener: () => void): () => void {
@@ -34,8 +34,7 @@ export function subscribeModelsSection(listener: () => void): () => void {
 }
 
 function request(section: ModelsPageSection): void {
-  requested = section;
-  revision += 1;
+  snapshot = { section, revision: snapshot.revision + 1 };
   for (const listener of listeners) listener();
 }
 

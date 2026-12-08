@@ -54,3 +54,15 @@ describe("openModelsPage", () => {
     expect(getRequestedModelsSection().revision).toBe(revision);
   });
 });
+
+describe("getRequestedModelsSection", () => {
+  it("keeps the same snapshot between requests so a subscribed page does not loop", () => {
+    const first = getRequestedModelsSection();
+    expect(getRequestedModelsSection()).toBe(first);
+    openModelsPage("pool");
+    const next = getRequestedModelsSection();
+    expect(next).not.toBe(first);
+    expect(getRequestedModelsSection()).toBe(next);
+    closeStageView();
+  });
+});
