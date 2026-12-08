@@ -288,7 +288,7 @@ function clickCommodoreRow(root: HTMLElement, commodoreId: string): void {
 /** Settings -> Remote Access -> "Connect to other consoles" rows (slot servers). Opens Settings from the app menu when needed. */
 async function remoteHostRows(root: HTMLElement): Promise<HTMLLIElement[]> {
   if (!document.querySelector(".settings-modal")) {
-    const settings = appMenu(root).querySelector<HTMLButtonElement>(".conversation-dock-settings button");
+    const settings = appMenu(root).querySelector<HTMLButtonElement>(".sidebar-emblem-settings button");
     if (!settings) throw new Error("Settings item is missing from the app menu");
     await act(async () => { settings.click(); await flush(20); });
   }
@@ -316,10 +316,10 @@ async function closeSettings(): Promise<void> {
 }
 
 function appMenu(root: HTMLElement): HTMLElement {
-  const trigger = root.querySelector<HTMLButtonElement>('.conversation-dock button[aria-haspopup="menu"]');
+  const trigger = root.querySelector<HTMLButtonElement>('button.sidebar-emblem[aria-haspopup="menu"]');
   if (!trigger) throw new Error("App menu button is missing");
   if (trigger.getAttribute("aria-expanded") !== "true") act(() => flushSync(() => trigger.click()));
-  return root.querySelector<HTMLElement>('.conversation-dock [role="menu"]')!;
+  return root.querySelector<HTMLElement>('#sidebar-emblem-menu[role="menu"]')!;
 }
 
 function findActiveSidebar(root: HTMLElement, label: string): HTMLElement | null {

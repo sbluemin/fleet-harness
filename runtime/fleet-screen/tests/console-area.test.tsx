@@ -1404,7 +1404,7 @@ describe("Console Area foundation (contract v0.42 6.3 rule 1)", () => {
     const resultWindowZ = resolveZIndex(extractRuleProps(resultWindowCss, ".objectives-result-window").get("z-index"), tokens, ".objectives-result-window");
     const resultWindowMobileZ = resolveZIndex(extractRuleProps(resultWindowCss, ".objectives-result-window.is-mobile").get("z-index"), tokens, ".objectives-result-window.is-mobile");
     const objectivesMobileSheetZ = resolveZIndex(extractRuleProps(objectivesMobileCss, ".objectives-m-sheet-layer").get("z-index"), tokens, ".objectives-m-sheet-layer");
-    const conversationDockMenuZ = resolveZIndex(extractRuleProps(dockCss, ".conversation-dock-menu").get("z-index"), tokens, ".conversation-dock-menu");
+    const conversationDockMenuZ = resolveZIndex(extractRuleProps(dockCss, ".sidebar-emblem-menu").get("z-index"), tokens, ".sidebar-emblem-menu");
     const sideSubmenuZ = resolveZIndex(extractRuleProps(componentsCss, ".command-band-system-menu.is-side-submenu").get("z-index"), tokens, ".command-band-system-menu.is-side-submenu");
     expect(floatingWidgetZ).toBeLessThan(popupRootZ);
     expect(resultWindowZ).toBeLessThan(popupRootZ);

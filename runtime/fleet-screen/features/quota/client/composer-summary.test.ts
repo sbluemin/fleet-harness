@@ -15,40 +15,36 @@ vi.mock("../../settings/client/settings-door.js", () => ({ closeSettingsModal, o
 const { placePopover, QUOTA_PANEL_OPEN_EVENT, requestQuotaPanelOpen } = await import("./toolbar-summary.js");
 const { quotaClient } = await import("./index.js");
 
-function summary(placement: string, visible: boolean): HTMLElement {
+function summary(visible: boolean): HTMLElement {
   const element = document.createElement("div");
   element.className = "quota-toolbar-summary";
-  element.dataset.quotaPlacement = placement;
   element.getClientRects = () => (visible ? [new DOMRect(0, 0, 10, 10)] : []) as unknown as DOMRectList;
   document.body.append(element);
   return element;
 }
 
-describe("sidebar quota summary", () => {
+describe("composer quota summary", () => {
   beforeEach(() => { vi.useFakeTimers(); view.effective = "desktop"; closeSettingsModal.mockReset(); openSettingsSurface.mockReset(); });
   afterEach(() => { vi.useRealTimers(); document.body.replaceChildren(); });
 
-  it("registers in the sidebar footer, not above the chat composer", () => {
-    expect("composerTopEntries" in quotaClient).toBe(false);
-    expect(quotaClient.sidebarFooterEntries?.map((entry) => entry.id)).toEqual(["summary"]);
+  it("registers above the chat composer, not in the sidebar", () => {
+    // 쿼터 링은 사령관·지휘관 대화 입력창 위 줄의 오른쪽 끝에 선다. 사이드바 바닥에는 기여하지 않는다.
+    expect("sidebarFooterEntries" in quotaClient).toBe(false);
+    expect(quotaClient.composerTopEntries?.map((entry) => entry.id)).toEqual(["summary"]);
   });
 
-  it("opens the popover from the sidebar summary after closing the settings modal", () => {
-    const composer = summary("top", true);
-    const sidebar = summary("sidebar", true);
-    const onSidebar = vi.fn();
+  it("opens the popover from the visible composer summary after closing the settings modal", () => {
+    const composer = summary(true);
     const onComposer = vi.fn();
-    sidebar.addEventListener("fleet:quota-toolbar-open", onSidebar);
     composer.addEventListener("fleet:quota-toolbar-open", onComposer);
     requestQuotaPanelOpen();
     expect(closeSettingsModal).toHaveBeenCalledOnce();
     vi.runAllTimers();
-    expect(onSidebar).toHaveBeenCalledOnce();
-    expect(onComposer).not.toHaveBeenCalled();
+    expect(onComposer).toHaveBeenCalledOnce();
   });
 
   it("falls back to the centered sign-in panel when no summary is visible", () => {
-    const hidden = summary("sidebar", false);
+    const hidden = summary(false);
     const onHidden = vi.fn();
     const onPanel = vi.fn();
     hidden.addEventListener("fleet:quota-toolbar-open", onHidden);
@@ -70,10 +66,9 @@ describe("sidebar quota summary", () => {
     expect(closeSettingsModal).not.toHaveBeenCalled();
   });
 
-  it("opens upward from the sidebar's left edge toward the stage", () => {
-    const placed = placePopover({ left: 0, width: 280, top: 760, bottom: 800 }, { width: 1440, height: 900 }, "start");
-    expect(placed.left).toBe(8);
-    expect(placed.width).toBe(364);
+  it("opens upward from the composer row's right edge", () => {
+    const placed = placePopover({ left: 900, width: 300, top: 760, bottom: 796 }, { width: 1440, height: 900 }, "end");
+    expect(placed.left! + placed.width).toBe(1200);
     expect(placed.bottom).toBe(900 - 754);
     expect(placed.top).toBeUndefined();
   });

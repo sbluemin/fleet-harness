@@ -101,7 +101,7 @@ function SettingsModal({ section }: { readonly section: string | null }) {
     return () => {
       const target = returnTo?.isConnected && returnTo.offsetParent !== null
         ? returnTo
-        : screenDoc?.querySelector<HTMLElement>(".conversation-dock-avatar") ?? null;
+        : screenDoc?.querySelector<HTMLElement>(".sidebar-emblem") ?? null;
       if (!target) return;
       target.ownerDocument.defaultView?.focus?.();
       target.focus({ preventScroll: true });

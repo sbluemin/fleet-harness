@@ -11,6 +11,7 @@ import type {
   TheaterContribution,
   CommandBandEntryDescriptor,
   SidebarFooterEntryDescriptor,
+  ComposerTopEntryDescriptor,
   SidebarTopEntryDescriptor,
   StageViewDescriptor,
   PersistentComponentDescriptor,
@@ -63,6 +64,7 @@ export interface FeatureRegistry {
   readonly sidebarTopEntries: readonly SidebarTopEntryDescriptor[];
   readonly stageViews: readonly StageViewDescriptor[];
   readonly sidebarFooterEntries: readonly SidebarFooterEntryDescriptor[];
+  readonly composerTopEntries: readonly ComposerTopEntryDescriptor[];
   readonly expandedSurfaces: readonly ExpandedSurfaceDescriptor[];
   readonly objectiveRecordCaptionContributions: readonly ObjectiveCaptionContribution[];
   /** Theater 머리 표식·머리 아래 줄·동작(우클릭) 메뉴 항목 — id 는 `<pluginId>:<id>` 로 붙어 있다. */
@@ -136,6 +138,7 @@ const UNBOUND_FEATURE_REGISTRY: FeatureRegistry = {
   sidebarTopEntries: [],
   stageViews: [],
   sidebarFooterEntries: [],
+  composerTopEntries: [],
   expandedSurfaces: [],
   objectiveRecordCaptionContributions: [],
   theaterContributions: [],

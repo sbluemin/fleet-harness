@@ -69,7 +69,7 @@ import {
 import { useCommodoreOpenUIPort } from "../../../../features/commodore/client/openui-ports.js";
 import { BrowserActivityLines } from "../../../../features/browser/client/browser-activity.js";
 import { useAllObjectiveUseRequests, type ObjectiveUseRequest } from "../../../../features/computer-use/client/computer-screen-share.js";
-import { agentObjectiveKind } from "../../../../features/execution/client/agent/index.js";
+import { agentObjectiveKind, ComposerTopEntries } from "../../../../features/execution/client/agent/index.js";
 import { OpenUINavigationContext, OpenUIPluginBoundary } from "../../../../features/execution/client/agent/openui-boundary.js";
 import { StreamedMarkdown } from "../../../../features/execution/client/agent/streamed-markdown.js";
 import { pluginRuntimeState } from "../../../../features/execution/client/objective-activity.js";
@@ -1152,6 +1152,7 @@ function WorldCommodoreConversationHost({
                 openBoardAction={openBoardAction}
                 openUIOpen={openUIOpen}
                 inlineWorking
+                composerTopEntries
                 ledgerOpen={ledgerOpen}
                 onLedgerOpenChange={setLedgerOpen}
                 failure={failure}
@@ -1290,6 +1291,7 @@ function WorldObjectiveConversationHost({
   );
   const actions = conversation?.actions ?? null;
   const renderGraph = conversation?.renderMissionGraph;
+  const recordedObjective = conversation?.recordedObjective === true;
   const commander = useMemo(
     () => snapshot.participants.find((participant) => participant.speaker.kind === "commander")?.speaker ?? null,
     [snapshot.participants],
@@ -1391,6 +1393,7 @@ function WorldObjectiveConversationHost({
       snapshot={snapshot}
       actions={actions}
       language={locale}
+      topEntries={recordedObjective ? <ComposerTopEntries /> : null}
       cliFailure={snapshot.cliFailure ?? null}
       onStopOne={stopObjectiveParticipant}
     />

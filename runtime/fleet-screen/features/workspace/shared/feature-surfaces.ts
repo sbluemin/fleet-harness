@@ -10,7 +10,7 @@ import type { ExperimentModelOption } from "@fleet-console/protocol/features/set
 import type { SettingsSectionDescriptor } from "../../settings/shared/types.js";
 import type { LaunchContext, ObjectiveKindDescriptor } from "../../execution/shared/client-contract.js";
 import type { MentionTargetDescriptor } from "../../execution/shared/composer-ports.js";
-import type { CommandBandEntryDescriptor, SidebarFooterEntryDescriptor, SidebarTopEntryDescriptor, StageViewDescriptor, PersistentComponentDescriptor, ObjectiveCaptionContribution, TheaterContribution } from "./surface-contracts.js";
+import type { CommandBandEntryDescriptor, SidebarFooterEntryDescriptor, SidebarTopEntryDescriptor, StageViewDescriptor, ComposerTopEntryDescriptor, PersistentComponentDescriptor, ObjectiveCaptionContribution, TheaterContribution } from "./surface-contracts.js";
 import type { ConversationSurfaceDescriptor } from "./conversation-surfaces.js";
 import type { ArchiveSectionDescriptor } from "../../execution/shared/archive-surfaces.js";
 import type { ObjectiveClusterSource } from "../../objectives/shared/objective-clusters.js";
@@ -44,6 +44,8 @@ export interface ClientFeatureDescriptor {
   readonly stageViews?: readonly StageViewDescriptor[];
   /** 사이드바 맨 아래 아바타 옆의 요약 칸. Command Band 와 독립적으로 등록한다. */
   readonly sidebarFooterEntries?: readonly SidebarFooterEntryDescriptor[];
+  /** 사령관·목표 그룹 대화가 명시적으로 여는 컴포저 위 한 줄 오른쪽의 요약 칸(데스크톱). */
+  readonly composerTopEntries?: readonly ComposerTopEntryDescriptor[];
   /**
    * 캔버스를 덮는 확대 작업면. 슬롯 기하·포커스·주소는 호스트가 소유하고 플러그인은
    * 본문만 그린다. 여러 표면이 세로로 나뉘어 동시에 설 수 있다.

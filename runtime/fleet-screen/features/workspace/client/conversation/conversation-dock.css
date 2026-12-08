@@ -1,410 +1,112 @@
-/* 대화 화면 하단 일체형 앱 메뉴 — 1단 메뉴·활성 행과 같은 좌우 8px 정렬선 위에 24px 앰블럼 타일을 둔다.
-   호버·열림·초점은 중립 워시와 미세 명도 변화만 쓰고, 원격 연결·끊김 점과 기함기 황동 블레이드만 정해진 토큰을 쓴다. */
-.conversation-dock {
+/* 사이드바 맨 위 줄 앰블럼 메뉴 — 검색·+와 같은 30px 원(간격 8px)이 그 왼쪽에 선다. 메뉴는 앰블럼 아래로 펼쳐진다.
+   호버·열림·초점은 중립 워시와 미세 명도 변화만 쓰고, 연결 상태 점과 기함기 황동 블레이드만 정해진 토큰을 쓴다. */
+
+/* 메뉴는 이 줄(검색·+까지)의 오른쪽 끝에 맞춰 선다. 줄은 메뉴·말풍선이 아래로 넘쳐 나오도록 자르지 않는다. */
+.conversation-side-actions:has(> .sidebar-emblem-host) {
   position: relative;
-  container-type: inline-size;
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  padding: 0;
-  min-width: 0;
-  border-top: 1px solid var(--hairline-column);
-  background: var(--canvas-side);
 }
-.conversation-dock-host {
-  position: relative;
-  width: 100%;
-  min-width: 0;
-  padding: 5px 8px;
-}
-.conversation-dock-popover-anchor {
-  position: absolute;
-  top: 0;
-  left: 8px;
-  width: 0;
-  height: 0;
-  pointer-events: none;
+.console-shell.is-objective-records-view .side-bar-top-strip:has(.sidebar-emblem-host) {
+  overflow: visible;
 }
 
-/* 일체형 하단 트리거 행 — 기존 .conversation-dock-avatar 계약(포커스 복원·선택자)을 유지한다. */
-.conversation-dock-avatar {
+.sidebar-emblem-host {
   position: relative;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-width: 0;
-  min-height: 44px;
-  padding: 6px 10px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  background: transparent;
-  box-shadow: none;
-  color: var(--text-primary);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition:
-    background-color var(--duration-fast) var(--ease-soft),
-    transform var(--duration-fast) var(--ease-soft);
-}
-@media (hover: hover) and (pointer: fine) {
-  .conversation-dock-avatar:hover {
-    background-color: var(--wash-hover);
-  }
-  .conversation-dock-avatar:hover .conversation-dock-icon {
-    color: var(--text-primary);
-    background: color-mix(in oklch, var(--canvas-side) 30%, var(--popover-face));
-  }
-  .conversation-dock-avatar:hover .conversation-dock-emblem-mast {
-    fill: var(--text-primary);
-  }
-  .conversation-dock-avatar:hover .conversation-dock-emblem-blade {
-    fill: color-mix(in oklch, var(--role-commodore) 82%, var(--text-primary));
-  }
-  .conversation-dock-avatar:hover .conversation-dock-chevron {
-    color: var(--text-secondary);
-    transform: translateY(-1.5px);
-  }
-}
-.conversation-dock-avatar[aria-expanded="true"] {
-  background-color: var(--wash-selected);
-}
-.conversation-dock-avatar[aria-expanded="true"] .conversation-dock-icon {
-  color: var(--text-primary);
-  background: color-mix(in oklch, var(--canvas-side) 30%, var(--popover-face));
-}
-.conversation-dock-avatar[aria-expanded="true"] .conversation-dock-emblem-mast {
-  fill: var(--text-primary);
-}
-.conversation-dock-avatar[aria-expanded="true"] .conversation-dock-emblem-blade {
-  fill: color-mix(in oklch, var(--role-commodore) 80%, var(--text-primary));
-}
-.conversation-dock-avatar:active {
-  background-color: var(--wash-selected);
-  transform: scale(0.988) translateY(0.5px);
-  transition-duration: 90ms;
-}
-.conversation-dock-avatar:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
-}
-.conversation-dock-avatar.is-pulsing {
-  animation: conversation-dock-pulse 700ms ease;
-}
-@keyframes conversation-dock-pulse {
-  0% { background-color: var(--wash-selected); }
-  100% { background-color: transparent; }
+  display: inline-grid;
+  flex: none;
 }
 
-/* 24px 앰블럼·종류 타일 — 다크는 음각 다크 타일 위 밝은 마스트와 황동 블레이드, 라이트는 밝은 종이 타일 위 먹 잉크와 깊은 황동으로 분화한다. */
-.conversation-dock-icon {
+/* 앰블럼은 검색·+와 같은 원이되, 한 단 깊은 바탕과 안쪽 테두리로 브랜드 표식임을 말한다. */
+.console-shell.is-objective-records-view .side-bar-top-strip .conversation-round.sidebar-emblem {
   position: relative;
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  flex: none;
-  border-radius: 7px;
-  color: var(--text-secondary);
   background: color-mix(in oklch, var(--canvas-side) 58%, var(--popover-face));
-  border: 1px solid color-mix(in oklch, var(--text-primary) 11%, transparent);
-  box-shadow: inset 0 1px 0 color-mix(in oklch, var(--text-primary) 6%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--text-primary) 12%, transparent);
   transition:
     background-color var(--duration-fast) var(--ease-soft),
-    color var(--duration-fast) var(--ease-soft);
+    box-shadow var(--duration-fast) var(--ease-soft);
 }
-.conversation-dock-icon svg {
-  width: 15px;
-  height: 15px;
+.console-shell.is-objective-records-view .side-bar-top-strip .conversation-round.sidebar-emblem:is(:hover, [aria-expanded="true"]) {
+  background: color-mix(in oklch, var(--text-primary) 10%, var(--surface-round-control));
+}
+.console-shell.is-objective-records-view .side-bar-top-strip .conversation-round.sidebar-emblem:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--text-primary) 12%, transparent), var(--focus-face);
+}
+:root[data-theme="light"] .console-shell.is-objective-records-view .side-bar-top-strip .conversation-round.sidebar-emblem {
+  border: 0;
+  background: var(--popover-face);
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--text-primary) 15%, transparent);
+}
+.conversation-round.sidebar-emblem svg.sidebar-emblem-svg {
+  width: 18px;
+  height: 18px;
   display: block;
 }
-.conversation-dock-icon.is-emblem svg.conversation-dock-emblem-svg {
-  width: 17px;
-  height: 17px;
-}
-.conversation-dock-emblem-mast {
-  fill: color-mix(in oklch, var(--text-primary) 86%, transparent);
+.sidebar-emblem-mast {
+  fill: color-mix(in oklch, var(--text-primary) 88%, transparent);
   transition: fill var(--duration-fast) var(--ease-soft);
 }
-.conversation-dock-emblem-blade {
+.sidebar-emblem-blade {
   fill: var(--role-commodore);
   transition: fill var(--duration-fast) var(--ease-soft);
 }
-
-/* 라이트 테마 전용 앰블럼 타일 — 밝은 사이드바 위 알라바스터 종이 타일 + 먹 잉크 마스트 + 깊은 황동 블레이드(favicon.svg 극성). */
-:root[data-theme="light"] .conversation-dock-icon {
-  background: linear-gradient(
-    180deg,
-    var(--popover-face) 0%,
-    color-mix(in oklch, var(--popover-face) 76%, var(--ink-deep)) 100%
-  );
-  border-color: color-mix(in oklch, var(--text-primary) 15%, transparent);
-  /* Doctrine: 무채색 그림자 리터럴(깊이 예외) — 밝은 사이드바 위 24px 타일의 미세한 부양선. */
-  box-shadow:
-    inset 0 1px 0 var(--popover-face),
-    0 1px 2px oklch(20% 0 0 / 7%);
+.sidebar-emblem:is(:hover, [aria-expanded="true"]) .sidebar-emblem-mast {
+  fill: var(--text-primary);
 }
-:root[data-theme="light"] .conversation-dock-emblem-mast {
+:root[data-theme="light"] .sidebar-emblem-mast {
   fill: color-mix(in oklch, var(--text-primary) 92%, transparent);
 }
-:root[data-theme="light"] .conversation-dock-emblem-blade {
+:root[data-theme="light"] .sidebar-emblem-blade {
   fill: var(--role-commodore-ink);
 }
-@media (hover: hover) and (pointer: fine) {
-  :root[data-theme="light"] .conversation-dock-avatar:hover .conversation-dock-icon {
-    background: var(--popover-face);
-  }
-  :root[data-theme="light"] .conversation-dock-avatar:hover .conversation-dock-emblem-blade {
-    fill: color-mix(in oklch, var(--role-commodore) 45%, var(--role-commodore-ink));
-  }
+
+/* 활성 콘솔이 바뀌면 앰블럼 둘레로 중립 고리가 한 번 퍼진다. */
+.sidebar-emblem.is-pulsing {
+  animation: sidebar-emblem-pulse 700ms ease-out;
 }
-:root[data-theme="light"] .conversation-dock-avatar[aria-expanded="true"] .conversation-dock-icon {
-  background: var(--popover-face);
-}
-:root[data-theme="light"] .conversation-dock-avatar[aria-expanded="true"] .conversation-dock-emblem-blade {
-  fill: color-mix(in oklch, var(--role-commodore) 45%, var(--role-commodore-ink));
+@keyframes sidebar-emblem-pulse {
+  0% { box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--text-primary) 12%, transparent), 0 0 0 0 color-mix(in oklch, var(--text-primary) 28%, transparent); }
+  100% { box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--text-primary) 12%, transparent), 0 0 0 10px color-mix(in oklch, var(--text-primary) 0%, transparent); }
 }
 
-.conversation-dock-status {
+/* 연결 상태 점 — 앰블럼 오른쪽 아래. 원격 연결 초록, 재연결 노랑, 끊김·중지 빨강. 로컬·WSL 정상은 점이 없다. */
+.sidebar-emblem-status {
   position: absolute;
-  right: -2px;
-  bottom: -2px;
-  width: 7px;
-  height: 7px;
-  border: 1.5px solid var(--canvas-side);
-  border-radius: 50%;
-  background: var(--warn);
-}
-.conversation-dock-status[data-connection="live"] { background: var(--positive); }
-.conversation-dock-status[data-connection="offline"] { background: var(--coral); }
-
-.conversation-dock-body {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-.conversation-dock-row1 {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-}
-.conversation-dock-name {
-  font-size: var(--t-md);
-  font-weight: var(--weight-medium);
-  line-height: 1.25;
-  letter-spacing: -0.015em;
-  color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.conversation-dock-sub {
-  font-size: var(--t-xs);
-  color: var(--text-tertiary);
-  line-height: 1.25;
-  letter-spacing: -0.005em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.conversation-dock-chevron {
-  flex: none;
-  width: 14px;
-  height: 14px;
-  color: var(--text-tertiary);
-  transition:
-    color var(--duration-fast) var(--ease-soft),
-    transform var(--duration-base) var(--ease-soft);
-}
-.conversation-dock-avatar[aria-expanded="true"] .conversation-dock-chevron {
-  color: var(--text-secondary);
-  transform: rotate(180deg);
-}
-
-/* 좁은 열(72px) — 24px 타일만 중앙에 남기고 본문·화살표는 숨긴다. */
-.console-body.is-conversation .objective-records-side-bar.is-compact .conversation-dock.is-compact,
-.conversation-dock.is-compact {
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: flex-start;
-  gap: 0;
-  padding: 0;
-}
-.conversation-dock.is-compact .conversation-dock-host,
-.objective-records-side-bar.is-compact .conversation-dock-host {
-  padding: 4px 8px;
-}
-.conversation-dock.is-compact .conversation-dock-avatar,
-.objective-records-side-bar.is-compact .conversation-dock-avatar {
-  min-height: 44px;
-  padding: 0;
-  justify-content: center;
-}
-.conversation-dock.is-compact .conversation-dock-body,
-.conversation-dock.is-compact .conversation-dock-chevron,
-.objective-records-side-bar.is-compact .conversation-dock-body,
-.objective-records-side-bar.is-compact .conversation-dock-chevron {
-  display: none;
-}
-
-/* 사령관 목록을 읽지 못했을 때만 선택기 바로 위에 서는 현재 머신 바 — 목록 스크롤 밖에 고정된다.
-   실패라는 상태만 경고 점(signal)이 말하고, 겨눔·초점은 중립 워시로 떠오르며 화살표가 살짝 밀린다. */
-.conversation-dock-failure {
-  padding: 6px 8px 4px;
-  animation: conversation-dock-failure-in var(--duration-base) var(--ease-spring);
-}
-@keyframes conversation-dock-failure-in {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-.conversation-dock-failure-bar {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  width: 100%;
-  min-width: 0;
-  padding: 7px 10px;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: var(--wash-hover);
-  color: var(--text-primary);
-  font: inherit;
-  text-align: left;
-}
-:where(button).conversation-dock-failure-bar {
-  cursor: pointer;
-  transition: background var(--duration-fast) ease, transform var(--duration-fast) var(--ease-spring);
-}
-:where(button).conversation-dock-failure-bar:hover {
-  background: var(--wash-selected);
-  transform: translateY(-1px);
-}
-:where(button).conversation-dock-failure-bar:focus-visible {
-  background: var(--wash-selected);
-}
-.conversation-dock-failure-icon {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  flex: none;
-  color: var(--text-secondary);
-}
-.conversation-dock-failure-icon svg {
-  width: 15px;
-  height: 15px;
-}
-.conversation-dock-failure-dot {
-  position: absolute;
-  right: -2px;
+  right: -1px;
   bottom: -1px;
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
   border: 1.5px solid var(--canvas-side);
   border-radius: 50%;
   background: var(--warn);
 }
-.conversation-dock-failure-body {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
+.sidebar-emblem-status[data-connection="live"] { background: var(--positive); }
+.sidebar-emblem-status[data-connection="offline"] { background: var(--coral); }
+
+/* 접힌 열(72px) — 검색·+가 없으니 앰블럼이 맨 위 가운데에 선다. */
+.console-shell.is-objective-records-view .objective-records-side-bar.is-compact .side-bar-top-strip:has(.sidebar-emblem-host) {
+  padding-block: 12px;
 }
-.conversation-dock-failure-title {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
+.console-shell.is-objective-records-view .objective-records-side-bar.is-compact .side-bar-top-strip .conversation-round.sidebar-emblem {
+  width: 34px;
+  height: 34px;
 }
-.conversation-dock-failure-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--t-sm);
-  font-weight: var(--weight-medium);
-  line-height: 1.25;
-}
-.conversation-dock-failure-kind {
-  flex: none;
-  font-size: var(--t-2xs);
-  color: var(--text-tertiary);
-}
-.conversation-dock-failure-sub {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--t-2xs);
-  line-height: 1.25;
-  color: var(--text-secondary);
-}
-.conversation-dock-failure-next {
-  flex: none;
-  width: 12px;
-  height: 12px;
-  color: var(--text-tertiary);
-  transition: transform var(--duration-fast) var(--ease-spring), color var(--duration-fast) ease;
-}
-.conversation-dock-failure-bar:is(:hover, :focus-visible) .conversation-dock-failure-next {
-  color: var(--text-primary);
-  transform: translateX(2px);
-}
-.conversation-dock.is-compact .conversation-dock-failure,
-.objective-records-side-bar.is-compact .conversation-dock-failure {
-  padding: 4px;
-}
-.conversation-dock.is-compact :is(.conversation-dock-failure-body, .conversation-dock-failure-next),
-.objective-records-side-bar.is-compact :is(.conversation-dock-failure-body, .conversation-dock-failure-next) {
-  display: none;
-}
-.conversation-dock.is-compact .conversation-dock-failure-bar,
-.objective-records-side-bar.is-compact .conversation-dock-failure-bar {
-  justify-content: center;
-  padding: 8px 0;
-}
-@media (prefers-reduced-motion: reduce) {
-  .conversation-dock-failure { animation: none; }
-  .conversation-dock-failure-bar,
-  .conversation-dock-failure-next { transition: none; }
-  .conversation-dock-failure-bar:hover,
-  .conversation-dock-failure-bar:is(:hover, :focus-visible) .conversation-dock-failure-next { transform: none; }
+.objective-records-side-bar.is-compact .conversation-side-actions:has(> .sidebar-emblem-host) {
+  margin-left: 0;
 }
 
-/* 남은 호환 바닥 기여 — 기본 앱에서는 비어 렌더되지 않는다. */
-.sidebar-footer-entries {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 12px 6px;
-  min-width: 0;
-  overflow: hidden;
-}
-.conversation-dock.is-compact .sidebar-footer-entries,
-.objective-records-side-bar.is-compact .sidebar-footer-entries {
-  display: none;
-}
-
-/* 펼친 앱 메뉴 팝오버 */
-.conversation-dock-menu {
+/* 펼친 앰블럼 메뉴 — 앰블럼 아래로, 위에서 아래로 펼쳐진다. 넓은 열은 줄 오른쪽 끝(+)에, 접힌 열은 앰블럼 왼쪽에 맞추고 오른쪽 겹침을 허용한다. */
+.sidebar-emblem-menu {
   position: absolute;
   z-index: 90;
-  left: 8px;
-  bottom: calc(100% + 6px);
-  width: min(263px, calc(100% - 16px));
+  top: calc(100% + 5px);
+  right: 0;
+  width: 224px;
   min-width: var(--popover-min-width);
   max-width: calc(100 * var(--console-vw) - 16px);
   display: flex;
   flex-direction: column;
   gap: 2px;
   padding: var(--popover-pad);
-  /* 공통 팝업 표면(theme.css --popover-*)의 원형이다 — 다른 팝업이 이 판의 값을 토큰으로 받는다. */
   border: 0;
   border-radius: var(--popover-radius);
   background: var(--popover-face);
@@ -412,34 +114,65 @@
   box-shadow: var(--popover-surface-shadow);
   --focus-face: inset 0 0 0 100vmax var(--wash-hover);
 }
-.conversation-dock-menu:not([hidden]) {
-  transform-origin: bottom center;
-  animation: conversation-dock-menu-in var(--duration-base) var(--ease-soft);
+.sidebar-emblem-menu:not([hidden]) {
+  transform-origin: top right;
+  animation: sidebar-emblem-menu-in var(--duration-base) var(--ease-soft);
 }
-@keyframes conversation-dock-menu-in {
+@keyframes sidebar-emblem-menu-in {
   from {
     opacity: 0;
-    transform: translateY(6px) scale(0.985);
+    transform: translateY(-6px) scale(0.97);
   }
   to {
     opacity: 1;
     transform: translateY(0) scale(1);
   }
 }
-.conversation-dock-menu[hidden] { display: none; }
-.conversation-dock.is-compact .conversation-dock-menu,
-.objective-records-side-bar.is-compact .conversation-dock-menu {
-  left: 8px;
-  width: 263px;
+.sidebar-emblem-menu[hidden] { display: none; }
+.objective-records-side-bar.is-compact .sidebar-emblem-menu {
+  right: auto;
+  left: -7px;
+  top: calc(100% + 6px);
+}
+.objective-records-side-bar.is-compact .sidebar-emblem-menu:not([hidden]) {
+  transform-origin: top left;
 }
 
-/* 하단 메뉴의 두 항목 (도움말 · 설정) */
-.conversation-dock-menu > :is(.command-band-system-anchor, .conversation-dock-settings) {
+/* 원격·WSL일 때만 서는 머리 줄 — 연결 상태 점과 종류·기기 이름. */
+.sidebar-emblem-menu-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 8px 8px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--hairline-column);
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+}
+.sidebar-emblem-menu-head-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+.sidebar-emblem-menu-head-dot[data-connection="live"] { background: var(--positive); }
+.sidebar-emblem-menu-head-dot[data-connection="offline"] { background: var(--coral); }
+.sidebar-emblem-menu-head-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 메뉴의 두 항목 (도움말 · 설정) */
+.sidebar-emblem-menu > :is(.command-band-system-anchor, .sidebar-emblem-settings) {
   position: relative;
   display: block;
   width: 100%;
 }
-.conversation-dock-menu > :is(.command-band-system-anchor, .conversation-dock-settings) > button {
+.sidebar-emblem-menu > :is(.command-band-system-anchor, .sidebar-emblem-settings) > button {
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -458,14 +191,18 @@
   min-height: var(--popover-row);
   font-weight: var(--weight-regular);
 }
-.conversation-dock-menu > :is(.command-band-system-anchor, .conversation-dock-settings) > button:hover {
+.sidebar-emblem-menu > :is(.command-band-system-anchor, .sidebar-emblem-settings) > button:hover {
   background: var(--wash-hover);
 }
-.conversation-dock-menu > :is(.command-band-system-anchor, .conversation-dock-settings) > button > svg {
+.sidebar-emblem-menu > :is(.command-band-system-anchor, .sidebar-emblem-settings) > button > svg {
   width: var(--popover-icon);
   height: var(--popover-icon);
   flex: none;
   color: var(--text-secondary);
+}
+.sidebar-emblem-menu :is(button, a):focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
 }
 .conversation-dock-label {
   flex: 1;
@@ -482,67 +219,181 @@
     transform var(--duration-fast) var(--ease-soft);
 }
 @media (hover: hover) and (pointer: fine) {
-  .conversation-dock-menu > :is(.command-band-system-anchor) > button:hover .conversation-dock-next {
+  .sidebar-emblem-menu > .command-band-system-anchor > button:hover .conversation-dock-next {
     color: var(--text-secondary);
     transform: translateX(2px);
   }
 }
-.conversation-dock :is(button, a):focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
-}
 /* 도움말 항목은 옆으로 펼치는 서브메뉴다. 판이 서 있는 동안 항목은 겨눔 워시를 입은 채 남아 어느 줄의 판인지 말한다. */
-.conversation-dock-menu > :is(.command-band-system-anchor) > button[aria-expanded="true"] {
+.sidebar-emblem-menu > .command-band-system-anchor > button[aria-expanded="true"] {
   background: var(--wash-hover);
 }
-.conversation-dock-menu > :is(.command-band-system-anchor) > button[aria-expanded="true"] .conversation-dock-next {
+.sidebar-emblem-menu > .command-band-system-anchor > button[aria-expanded="true"] .conversation-dock-next {
   color: var(--text-secondary);
   transform: translateX(2px);
 }
+
+/* 새 버전 말풍선은 앰블럼 아래에 서서 꼬리로 위의 앰블럼을 가리킨다. 접힌 열에서는 앰블럼 오른쪽에 서서 왼쪽을 가리킨다. */
+.sidebar-emblem-host > .command-band-update-bubble {
+  top: calc(100% + 10px);
+  right: auto;
+  bottom: auto;
+  left: calc(50% - 114px);
+  width: 228px;
+  min-width: 0;
+  max-width: calc(100 * var(--console-vw) - 32px);
+}
+.sidebar-emblem-host > .command-band-update-bubble::before {
+  top: -6px;
+  right: auto;
+  left: calc(50% - 5px);
+}
+.objective-records-side-bar.is-compact .sidebar-emblem-host > .command-band-update-bubble {
+  top: -4px;
+  left: calc(100% + 12px);
+}
+.objective-records-side-bar.is-compact .sidebar-emblem-host > .command-band-update-bubble::before {
+  top: 16px;
+  left: -6px;
+  border-top: 0;
+  border-right: 0;
+  border-bottom: 1px solid var(--popover-rim);
+  border-left: 1px solid var(--popover-rim);
+  transform: rotate(45deg);
+}
+
+/* 사령관 목록을 읽지 못했을 때만 「플러그인」 행 아래에 서는 한 줄(30px) 머신 바.
+   실패라는 상태만 점(signal)이 말하고, 겨눔·초점은 중립 워시로 떠오르며 화살표가 살짝 밀린다. */
+.sidebar-roster-failure {
+  width: 100%;
+  padding-top: 4px;
+  animation: sidebar-roster-failure-in var(--duration-base) var(--ease-spring);
+}
+@keyframes sidebar-roster-failure-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.sidebar-roster-failure-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--wash-hover);
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+}
+:where(button).sidebar-roster-failure-bar {
+  cursor: pointer;
+  transition: background var(--duration-fast) ease;
+}
+:where(button).sidebar-roster-failure-bar:is(:hover, :focus-visible) {
+  background: var(--wash-selected);
+}
+:where(button).sidebar-roster-failure-bar:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+.sidebar-roster-failure-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--text-secondary);
+}
+.sidebar-roster-failure-icon svg {
+  width: 15px;
+  height: 15px;
+}
+.sidebar-roster-failure-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--coral);
+  box-shadow: 0 0 0 1.5px var(--canvas-side);
+}
+.sidebar-roster-failure-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.sidebar-roster-failure-name {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+.sidebar-roster-failure-sub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+}
+.sidebar-roster-failure-next {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--text-tertiary);
+  transition: transform var(--duration-fast) var(--ease-spring), color var(--duration-fast) ease;
+}
+.sidebar-roster-failure-bar:is(:hover, :focus-visible) .sidebar-roster-failure-next {
+  color: var(--text-primary);
+  transform: translateX(2px);
+}
+.objective-records-side-bar.is-compact :is(.sidebar-roster-failure-text, .sidebar-roster-failure-next) {
+  display: none;
+}
+.objective-records-side-bar.is-compact .sidebar-roster-failure-bar {
+  justify-content: center;
+  width: 36px;
+  padding: 0;
+}
+.objective-records-side-bar.is-compact .sidebar-roster-failure {
+  display: flex;
+  justify-content: center;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .conversation-dock-avatar.is-pulsing,
-  .conversation-dock-menu:not([hidden]) {
+  .sidebar-emblem.is-pulsing,
+  .sidebar-emblem-menu:not([hidden]),
+  .sidebar-roster-failure {
     animation: none;
   }
-  .conversation-dock-avatar,
-  .conversation-dock-icon,
-  .conversation-dock-emblem-mast,
-  .conversation-dock-emblem-blade,
-  .conversation-dock-chevron,
-  .conversation-dock-next {
-    transition-property: background-color, color, fill, opacity;
+  .sidebar-emblem-mast,
+  .sidebar-emblem-blade,
+  .conversation-dock-next,
+  .sidebar-roster-failure-next {
+    transition-property: color, fill, opacity;
   }
-  .conversation-dock-avatar:active,
-  .conversation-dock-avatar:hover .conversation-dock-chevron,
-  .conversation-dock-menu > :is(.command-band-system-anchor) > button:hover .conversation-dock-next,
-  .conversation-dock-menu > :is(.command-band-system-anchor) > button[aria-expanded="true"] .conversation-dock-next {
+  .sidebar-emblem-menu > .command-band-system-anchor > button:hover .conversation-dock-next,
+  .sidebar-emblem-menu > .command-band-system-anchor > button[aria-expanded="true"] .conversation-dock-next,
+  .sidebar-roster-failure-bar:is(:hover, :focus-visible) .sidebar-roster-failure-next {
     transform: none;
   }
 }
 
-/* 새 버전 말풍선은 앱 메뉴 버튼 위에 서서 꼬리로 그 버튼을 가리킨다. 독은 화면 아래라 위로 연다. */
-.conversation-dock-host > .command-band-update-bubble {
-  top: auto;
-  right: auto;
-  bottom: calc(100% + 10px);
-  left: 8px;
-  width: 252px;
-  min-width: 0;
-  max-width: calc(100 * var(--console-vw) - 32px);
-}
-.conversation-dock-host > .command-band-update-bubble::before {
-  top: auto;
-  right: auto;
-  bottom: -6px;
-  left: 14px;
-  border-top: 0;
-  border-right: 1px solid var(--popover-rim);
-  border-bottom: 1px solid var(--popover-rim);
-  transform: rotate(45deg);
-}
-
 @media (forced-colors: active) {
-  .conversation-dock :is(button, a):focus-visible {
+  .sidebar-emblem:focus-visible,
+  .sidebar-emblem-menu :is(button, a):focus-visible,
+  .sidebar-roster-failure-bar:focus-visible {
     outline: 2px solid Highlight;
   }
 }

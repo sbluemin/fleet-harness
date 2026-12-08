@@ -38,7 +38,6 @@ import { commodoreSidebarBuckets } from "../../../commodore/client/sidebar-secti
 import { setCommodoreAlias } from "../../../../core/client/src/integration/api.js";
 import { consumeSideBarAddTheater, openOnboarding } from "../../../../core/client/src/integration/store.js";
 import { useFeatureRegistry } from "../../../../core/client/src/integration/feature-registry.js";
-import { SideBarFloatFoot } from "./side-bar-float-foot.js";
 import { resolveTheaterInboxLanding, TheaterContributionMenuItems } from "../theater-contributions.js";
 import { openTheaterInbox } from "../theater-inbox/store.js";
 import { resolveObjectiveActivity } from "../../../execution/client/objective-activity.js";
@@ -93,8 +92,8 @@ interface ObjectiveRecordsSideBarProps {
   readonly widthCap?: number;
   /** 맨 위 줄 오른쪽에 끼우는 단추들(대화 중심 화면의 검색·새로 만들기). */
   readonly topStripTrailing?: ReactNode;
-  /** 사이드바 맨 아래에 서는 셸의 기여(현재 콘솔과 앱 메뉴). */
-  readonly bottomAccessory?: ReactNode;
+  /** 고정 진입 행(「플러그인」) 바로 아래, 사령관 목록 위에 서는 셸의 기여(목록 실패 머신 바). */
+  readonly navTrailing?: ReactNode;
   readonly objectiveRecords: readonly ObjectiveRecord[];
   /** 사령관 별칭 지정 — null 은 해제다. */
   readonly clampAlias: (value: string) => string;
@@ -144,7 +143,7 @@ export function ObjectiveRecordsSideBar({
   onAddTheater,
   widthCap,
   topStripTrailing,
-  bottomAccessory,
+  navTrailing,
 }: ObjectiveRecordsSideBarProps) {
   const t = useT();
   useShortcutOverrides();
@@ -680,6 +679,7 @@ export function ObjectiveRecordsSideBar({
           </div>
         )) : null}
         {lastTopEntries}
+        {navTrailing}
       </div>
 
       <div className="side-bar-wide">
@@ -789,10 +789,8 @@ export function ObjectiveRecordsSideBar({
         {faces.length === 0 && commodoresLoaded ? <SideBarStarter compact={compact} /> : null}
         </>}
       </ol>
-      <SideBarFloatFoot />
       </div>
 
-      {bottomAccessory}
       <SideBarResizeHandle onPointerDown={onResizePointerDown} />
 
       {activeContextMenu && contextMenuFace?.kind === "commodore" ? (

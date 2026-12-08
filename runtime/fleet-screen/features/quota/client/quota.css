@@ -1458,30 +1458,3 @@
   color: var(--coral-ink);
   font-size: var(--t-xs);
 }
-
-/* 사이드바 바닥(앱 메뉴 위)에 떠 있는 요약 — 링 줄을 가운데로 세우고 폭이 모자라면 줄을 바꾼다.
-   구분선·바탕 없이 떠 있고, 접힌 사이드바처럼 좁은 칸에서는 막대 글리프 하나로 접힌다. */
-.quota-toolbar-summary--sidebar {
-  flex-wrap: wrap;
-  justify-content: center;
-  max-width: 100%;
-  height: auto;
-  min-height: 32px;
-  padding: 2px 4px;
-}
-
-@container side-bar-foot (max-width: 160px) {
-  .quota-toolbar-summary--sidebar {
-    padding: 0;
-  }
-
-  .quota-toolbar-summary--sidebar .quota-toolbar-summary__ring {
-    display: none;
-  }
-
-  .quota-toolbar-summary--sidebar .quota-toolbar-summary__compact-glyph {
-    display: grid;
-    width: 32px;
-    height: 32px;
-  }
-}

@@ -14,7 +14,7 @@ import { ConversationCommodoreContext, ConversationSpeakerSection, LedgerTargetC
  * 원장은 플러그인이 `openLedger` 를 줄 때만 선다 — 그때 명부의 발화자(Objective 이 없는 사령관도)가 그룹 대화와 같은 입구(말풍선 이름·
  * 진행 줄 표식과 낱말)로 그 원장을 연다. 플러그인 대화는 턴을 접지 않으므로 진행 칩이 없다.
  */
-export function AgentConversation({ entries, participants, speakerMarks, working, language, commodoreId, speakerSection = null, commodoreActivity = null, loading = false, empty, accessibleNames, older = null, reveal = null, openBoardAction = null, boardActionFlow = false, openLedger = null, cards, overlay = null, decision = null, messageContent, composer, inlineWorking = false, references, onOpenUISend, onOpenUIDraft, openUIOpen }: AgentConversationProps) {
+export function AgentConversation({ entries, participants, speakerMarks, working, language, commodoreId, speakerSection = null, commodoreActivity = null, loading = false, empty, accessibleNames, older = null, reveal = null, openBoardAction = null, boardActionFlow = false, openLedger = null, cards, overlay = null, decision = null, messageContent, composer, inlineWorking = false, composerTopEntries = false, references, onOpenUISend, onOpenUIDraft, openUIOpen }: AgentConversationProps) {
   const snapshot = useLocalizedSnapshot(React.useMemo<ConversationLogSnapshot>(() => ({
     rootObjectiveId: null,
     entries,
@@ -64,6 +64,7 @@ export function AgentConversation({ entries, participants, speakerMarks, working
       decision={decision}
       composer={composer}
       inlineWorking={inlineWorking}
+      composerTopEntries={composerTopEntries}
       {...(speakerMarks !== undefined ? { speakerMarks } : {})}
       {...(boardActionFlow ? { boardActionFlow } : {})}
       {...(reply ? { onOpenUISend: reply } : {})}

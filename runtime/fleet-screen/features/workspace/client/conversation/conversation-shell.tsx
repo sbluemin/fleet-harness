@@ -19,7 +19,8 @@ import { getState, selectNestedBody, setActiveObjective, toggleObjectiveSearch }
 import { useFeatureRegistry, type ResolvedConversationSurface } from "../../../../core/client/src/integration/feature-registry.js";
 import { useHostCapabilities } from "../../../../core/client/src/integration/use-host-capabilities.js";
 import { ObjectiveBodySlot, type ObjectiveBodyConfig } from "../../../../core/client/src/chrome/mobile/objective-body-pool.js";
-export { ConversationSideBarBottom } from "./conversation-dock.js";
+import { SidebarEmblemMenu } from "./conversation-dock.js";
+export { SideBarRosterFailureBar } from "./conversation-dock.js";
 import { MIN_PANEL_WIDTH, RightRail, RailToolIcons, type RailToolContext } from "../../../../core/client/src/chrome/rail/right-rail.js";
 import { ToolbarTipLayer } from "../../../../core/client/src/chrome/toolbar/toolbar-tip.js";
 import { dismissRailPanel, getRailStoreSnapshot, openRailPanel, useRailActivePanelId } from "../../../../core/client/src/chrome/rail/rail-store.js";
@@ -114,8 +115,8 @@ const PlusGlyph = () => (
 );
 
 /**
- * 사이드바 맨 위 줄 오른쪽 — 찾기(⌘K)와 만들기 메뉴. 「+」에서 새 사령관과 새 TaskForce를 고른다.
- * Desktop 셸이 콘솔 추가를 받을 때는 맨 아래에 구분선과 콘솔 추가를 둔다. 좁은 열에는 +가 없다.
+ * 사이드바 맨 위 줄 오른쪽 — 플릿 앰블럼 메뉴(도움말·설정), 찾기(⌘K)와 만들기 메뉴. 「+」에서 새 사령관과 새 TaskForce를 고른다.
+ * Desktop 셸이 콘솔 추가를 받을 때는 맨 아래에 구분선과 콘솔 추가를 둔다. 좁은 열에는 앰블럼만 남는다.
  * 새 Theater는 새 세션 화면의 「Theater 추가…」와 팔레트(⌘K)에 있다.
  */
 export function ConversationSideBarActions() {
@@ -123,10 +124,11 @@ export function ConversationSideBarActions() {
   const compact = useSideBarState().compact;
   const slots = useOptionalScreenSlots();
   const canAddServer = slots?.connections.manage !== null && slots !== null;
-  // 좁은 열은 아바타 열만 남긴다. 찾기(⌘K)와 만들기는 팔레트·단축키로 닿고, 플릿 브라우저는 대화 우측 레일 맨 아래 칩이 연다.
-  if (compact) return null;
+  // 좁은 열은 앰블럼만 남긴다. 찾기(⌘K)와 만들기는 팔레트·단축키로 닿고, 플릿 브라우저는 대화 우측 레일 맨 아래 칩이 연다.
+  if (compact) return <span className="conversation-side-actions"><SidebarEmblemMenu /></span>;
   return (
     <span className="conversation-side-actions">
+      <SidebarEmblemMenu />
       <button type="button" className="conversation-round" onClick={toggleObjectiveSearch} aria-label={t("conversation.side.search")} title={t("conversation.side.search")}>
         <SearchGlyph />
       </button>

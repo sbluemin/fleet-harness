@@ -101,19 +101,6 @@
   display: none;
 }
 
-/* compact의 채우기 항목은 아바타 위에 남고, 옛 내용 폭 기여는 창을 넓히면 돌아온다. */
-.console-body.is-conversation .objective-records-side-bar.is-compact .conversation-dock > :not(.conversation-dock-host, .sidebar-footer-entries.has-fill) {
-  display: none;
-}
-.console-body.is-conversation .objective-records-side-bar.is-compact .sidebar-footer-entries.has-fill > .sidebar-footer-entries { display: none; }
-.console-body.is-conversation .objective-records-side-bar.is-compact .sidebar-footer-entries.has-fill { flex: none; }
-.console-body.is-conversation .objective-records-side-bar.is-compact .conversation-dock {
-  flex-direction: column-reverse;
-  justify-content: center;
-  gap: 16px;
-  padding-inline: 0;
-}
-
 .console-body.is-conversation .objective-records-side-bar.is-compact {
   --compact-layout-zoom: 1;
 }
@@ -2188,60 +2175,16 @@ html[data-viewport-resizing="true"] :is(.conversation-band, .conversation-nav-ba
   );
 }
 
-.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .side-bar-wide:has(> .side-bar-float-foot) > .objective-records-side-bar-chips {
-  --world-foot-h: var(--side-bar-float-foot, 0px);
-  --world-foot-fade: min(24px, var(--world-foot-h));
-  padding-bottom: calc(var(--world-foot-h) + var(--world-foot-fade));
-  scroll-padding-bottom: calc(var(--world-foot-h) + var(--space-2, 8px));
-}
-
-.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .side-bar-float-foot .quota-toolbar-summary__ring--elevated {
-  background: var(--world-sidebar-chip-bg);
-  box-shadow: inset 0 0 0 1px var(--world-sidebar-chip-border), inset 0 1px 0 var(--world-sidebar-glass-highlight);
-}
-
-.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .side-bar-float-foot .quota-toolbar-summary__ring--elevated:is(.is-hovered, :hover) {
-  background: var(--control-wash-hover);
-}
-
-.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .side-bar-float-foot .quota-toolbar-summary__track {
-  stroke: color-mix(in oklch, var(--text-primary) 20%, transparent);
-}
-
-.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .side-bar-float-foot .quota-toolbar-summary__pill-lines {
-  text-shadow: var(--world-sidebar-text-shadow);
-}
-
-:root[data-the-world-open="true"][data-the-world-sky-phase="day"] .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .side-bar-float-foot .quota-toolbar-summary__pill-lines {
-  text-shadow: none;
-}
-
-.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .conversation-dock {
-  background: transparent;
-  border-top-color: var(--world-sidebar-glass-rim);
-}
-
-.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .conversation-dock-icon {
-  background: var(--world-sidebar-chip-bg);
-  border-color: var(--world-sidebar-chip-border);
-  box-shadow: inset 0 1px 0 var(--world-sidebar-glass-highlight);
-}
-
-.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .conversation-dock-avatar:hover .conversation-dock-icon,
-.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .conversation-dock-avatar[aria-expanded="true"] .conversation-dock-icon {
-  background: var(--control-wash-hover);
-}
-
-/* 하단 기기 메뉴('설정'·'도움말') 및 도움말 하위 메뉴를 world 문맥 글래스·토큰 대비로 맞춘다.
-   .conversation-dock-menu에 직접 backdrop-filter를 걸면 position: fixed 하위 메뉴(.command-band-system-menu.is-side-submenu)의
+/* 앰블럼 메뉴('도움말'·'설정')와 도움말 하위 메뉴를 world 문맥 글래스·토큰 대비로 맞춘다.
+   .sidebar-emblem-menu에 직접 backdrop-filter를 걸면 position: fixed 하위 메뉴(.command-band-system-menu.is-side-submenu)의
    containing block과 Backdrop Root가 생겨 뷰포트 좌표가 아래로 밀리고 하위 메뉴 블러가 꺼지므로 ::before로 분리한다. */
-.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .conversation-dock-menu {
+.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .sidebar-emblem-menu {
   background: transparent;
   color: var(--text-primary);
   text-shadow: none;
 }
 
-.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .conversation-dock-menu::before {
+.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .sidebar-emblem-menu::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -2266,8 +2209,7 @@ html[data-viewport-resizing="true"] :is(.conversation-band, .conversation-nav-ba
   .side-bar-cluster-row-title,
   .side-bar-cluster-row-fraction,
   .side-bar-command-board-label,
-  .conversation-dock-name,
-  .conversation-dock-sub
+  .sidebar-roster-failure-text
 ) {
   text-shadow: var(--world-sidebar-text-shadow);
 }
