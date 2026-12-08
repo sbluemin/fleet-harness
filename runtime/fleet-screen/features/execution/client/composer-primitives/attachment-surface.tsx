@@ -227,9 +227,12 @@ export function ComposerAttachmentTray({ store, t, disabled = false }: ComposerA
   const { items } = useComposerAttachmentSnapshot(store);
   const [index, setIndex] = useState<number | null>(null);
   const originRef = useRef<HTMLButtonElement | null>(null);
-  if (items.length === 0) return null;
   const openAt = index !== null && index >= 0 && index < items.length ? index : null;
   const openItem = openAt !== null ? items[openAt] : null;
+  useEffect(() => {
+    if (!openItem) originRef.current = null;
+  }, [openItem]);
+  if (items.length === 0) return null;
   return (
     <div className="fc-composer-attachments" role="group" aria-label={t("composer.attach.list")}>
       {items.map((item, at) => (

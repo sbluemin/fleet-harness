@@ -336,7 +336,9 @@ export function ObjectiveSearch({
     document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = previousOverflow;
-      previousFocusRef.current?.focus();
+      const target = previousFocusRef.current;
+      previousFocusRef.current = null;
+      if (target?.isConnected) target.focus();
     };
   }, [open]);
 

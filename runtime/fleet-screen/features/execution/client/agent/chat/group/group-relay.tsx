@@ -48,6 +48,9 @@ export function useRelayConversation(): { readonly open: RelayOpener; readonly l
   const origin = React.useRef<HTMLElement | null>(null);
   const open = React.useCallback<RelayOpener>((entryId, element) => { origin.current = element; setSelected(entryId); }, []);
   const onDismiss = React.useCallback(() => setSelected(null), []);
+  React.useEffect(() => {
+    if (selected === null) origin.current = null;
+  }, [selected]);
   const layer = React.useMemo(() => ({ selected, origin, onDismiss }), [selected, onDismiss]);
   return { open, layer };
 }
