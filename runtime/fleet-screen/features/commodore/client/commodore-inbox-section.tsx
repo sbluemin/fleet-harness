@@ -83,12 +83,22 @@ const COMPACT_BODY_WIDTH = 500;
 
 /* ── Theater Inbox 섹션 ──────────────────────────────────────────────── */
 
+const MAX_SECTION_STATE_CACHE = 64;
 const sectionStates = new Map<string, TheaterInboxSectionState>();
 function cachedSectionState(state: TheaterInboxSectionState): TheaterInboxSectionState {
   const key = `${state.availability}|${state.scope}|${state.disabledNote ?? ""}`;
   const cached = sectionStates.get(key);
-  if (cached) return cached;
+  if (cached) {
+    sectionStates.delete(key);
+    sectionStates.set(key, cached);
+    return cached;
+  }
   sectionStates.set(key, state);
+  while (sectionStates.size > MAX_SECTION_STATE_CACHE) {
+    const oldest = sectionStates.keys().next().value;
+    if (oldest === undefined) break;
+    sectionStates.delete(oldest);
+  }
   return state;
 }
 
@@ -488,12 +498,14 @@ function turnDuration(t: T, durationMs: number | undefined): string | null {
 interface SheetDraft {
   readonly description: string | null;
 }
-const sheetDrafts = new Map<string, SheetDraft>();
-function sheetDraft(theaterId: string): SheetDraft {
-  return sheetDrafts.get(theaterId) ?? { description: null };
+function sheetDraft(theaterId: string, server?: ServerStore | null): SheetDraft {
+  return resolveDraftsBucket(server).sheetDrafts.get(theaterId) ?? { description: null };
 }
-function rememberSheetDraft(theaterId: string, patch: Partial<SheetDraft>): void {
-  sheetDrafts.set(theaterId, { ...sheetDraft(theaterId), ...patch });
+function rememberSheetDraft(theaterId: string, patch: Partial<SheetDraft>, server?: ServerStore | null): void {
+  const bucket = resolveDraftsBucket(server);
+  const next = { ...sheetDraft(theaterId, server), ...patch };
+  if (next.description === null) bucket.sheetDrafts.delete(theaterId);
+  else bucket.sheetDrafts.set(theaterId, next);
 }
 
 
@@ -599,6 +611,7 @@ type CommodoreDraftStore = ReturnType<typeof createCommodoreDraft>;
 interface CommodoreDraftsBucket {
   readonly server: ServerStore | null;
   readonly drafts: Map<string, CommodoreDraftStore>;
+  readonly sheetDrafts: Map<string, SheetDraft>;
   readonly focusListeners: Map<string, Set<() => void>>;
   readonly pendingFocus: Set<string>;
   readonly inbox: Map<string, File[]>;
@@ -619,6 +632,7 @@ function createCommodoreDraftsBucket(server: ServerStore | null): CommodoreDraft
   return {
     server,
     drafts: new Map(),
+    sheetDrafts: new Map(),
     focusListeners: new Map(),
     pendingFocus: new Set(),
     inbox: new Map(),
@@ -632,6 +646,7 @@ function disposeCommodoreDraftsBucket(bucket: CommodoreDraftsBucket): void {
     draft.attachments.dispose({ remoteDiscard: false });
   }
   bucket.drafts.clear();
+  bucket.sheetDrafts.clear();
   bucket.focusListeners.clear();
   bucket.pendingFocus.clear();
   bucket.inbox.clear();
@@ -657,6 +672,7 @@ export function disposeCommodoreDraft(theaterId: string, server?: ServerStore | 
     draft.attachments.dispose({ remoteDiscard: false });
     bucket.drafts.delete(theaterId);
   }
+  bucket.sheetDrafts.delete(theaterId);
   bucket.focusListeners.delete(theaterId);
   bucket.pendingFocus.delete(theaterId);
   bucket.inbox.delete(theaterId);

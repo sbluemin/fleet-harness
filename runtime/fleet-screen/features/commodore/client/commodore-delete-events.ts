@@ -6,6 +6,7 @@ export interface CommodoreDeletionNotice {
   readonly warning?: string;
   readonly focusId: string | null;
 }
+const MAX_REMOVED_COMMODORES = 512;
 const removed = new Set<string>();
 const flows = new Set<string>();
 const listeners = new Set<(event: CommodoreEvent) => void>();
@@ -16,7 +17,15 @@ export const wasCommodoreRemoved = (id: string) => removed.has(id);
 export const isCommodoreDeletionOpen = (id: string) => flows.has(id);
 export function holdCommodoreDeletion(id: string): () => void { flows.add(id); return () => { flows.delete(id); }; }
 export function publishCommodoreLifecycle(event: CommodoreEvent): void {
-  if (event.op === "removed") removed.add(event.commodoreId);
+  if (event.op === "removed") {
+    removed.delete(event.commodoreId);
+    removed.add(event.commodoreId);
+    while (removed.size > MAX_REMOVED_COMMODORES) {
+      const oldest = removed.values().next().value;
+      if (oldest === undefined) break;
+      removed.delete(oldest);
+    }
+  }
   for (const listener of [...listeners]) listener(event);
 }
 export function subscribeCommodoreLifecycle(listener: (event: CommodoreEvent) => void): () => void { listeners.add(listener); return () => { listeners.delete(listener); }; }

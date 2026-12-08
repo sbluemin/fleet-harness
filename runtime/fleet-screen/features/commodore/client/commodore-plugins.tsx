@@ -301,15 +301,29 @@ function useDetailGeneration(): number {
   );
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
+const MAX_PLUGIN_DETAIL_CACHE = 64;
+
 function loadPluginDetail(pluginId: string): Promise<PluginDetail> {
   const { bucket } = resolveCatalogBucket();
   const generation = bucket.detailGeneration;
   const cached = bucket.detailCache.get(pluginId);
-  if (cached) return Promise.resolve(cached);
+  if (cached) {
+    bucket.detailCache.delete(pluginId);
+    bucket.detailCache.set(pluginId, cached);
+    return Promise.resolve(cached);
+  }
   const pending = bucket.detailInflight.get(pluginId);
   if (pending?.generation === generation) return pending.promise;
   const promise = postCommodorePlugins<{ readonly plugin: PluginDetail }>("/commodore/plugins/detail", { pluginId }).then(({ plugin }) => {
-    if (!bucket.disposed && generation === bucket.detailGeneration) bucket.detailCache.set(pluginId, plugin);
+    if (!bucket.disposed && generation === bucket.detailGeneration) {
+      bucket.detailCache.delete(pluginId);
+      bucket.detailCache.set(pluginId, plugin);
+      while (bucket.detailCache.size > MAX_PLUGIN_DETAIL_CACHE) {
+        const oldest = bucket.detailCache.keys().next().value;
+        if (oldest === undefined) break;
+        bucket.detailCache.delete(oldest);
+      }
+    }
     return plugin;
   }).finally(() => { if (bucket.detailInflight.get(pluginId)?.promise === promise) bucket.detailInflight.delete(pluginId); });
   bucket.detailInflight.set(pluginId, { generation, promise });

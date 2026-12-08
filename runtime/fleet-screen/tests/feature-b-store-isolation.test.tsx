@@ -115,6 +115,7 @@ import {
   useSidebarOrder,
 } from "../features/commodore/client/commodore-list.js";
 import { getT as getCommodoreT } from "../features/commodore/client/i18n/index.js";
+import { publishCommodoreLifecycle, wasCommodoreRemoved } from "../features/commodore/client/commodore-delete-events.js";
 import {
   readCommodoreMapMode,
   readCommodoreMapSelection,
@@ -1860,5 +1861,22 @@ describe("feature-b (다) store multi-server isolation", () => {
     });
     await vi.waitFor(() => expect(getBrowserEngineSnapshot()?.executionHost.hostLabel).toBe("AlphaWatch"));
     expect(alphaHits).toBe(2);
+  });
+
+  it("prunes commodore map-mode on commodore removal and caps removed commodore tombstones", () => {
+    setCommodoreMapMode("comm-m10", "map");
+    setCommodoreMapSelection("comm-m10", "node-1");
+    expect(readCommodoreMapMode("comm-m10")).toBe("map");
+    expect(readCommodoreMapSelection("comm-m10")).toBe("node-1");
+
+    publishCommodoreLifecycle({ op: "removed", commodoreId: "comm-m10", theaterIds: [] });
+    expect(readCommodoreMapMode("comm-m10")).toBe("chat");
+    expect(readCommodoreMapSelection("comm-m10")).toBeNull();
+
+    for (let i = 0; i < 530; i += 1) {
+      publishCommodoreLifecycle({ op: "removed", commodoreId: `comm-m10-tomb-${i}`, theaterIds: [] });
+    }
+    expect(wasCommodoreRemoved("comm-m10-tomb-0")).toBe(false);
+    expect(wasCommodoreRemoved("comm-m10-tomb-529")).toBe(true);
   });
 });
