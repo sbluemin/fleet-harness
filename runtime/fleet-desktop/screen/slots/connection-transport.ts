@@ -1010,13 +1010,19 @@ export function createDesktopConnectionTransport(
     if (kind !== "chat" && kind !== "remote-stream") {
       throw new DesktopSocketOpenError("refused", "unsupported_socket_kind");
     }
+    if (transportDisposed) {
+      throw new DesktopSocketOpenError("unavailable", "transport_disposed");
+    }
+    let closeSocket: (() => void) | null = null;
+    let closedBeforeBind = false;
     const buffered = createBufferedSocketForTransport();
     const opened = await socketTransport.open(record.id, kind, fields, {
       onMessage(data, byteLength) {
         buffered.pushMessage(data, byteLength);
       },
       onClose(code, reason, hadError) {
-        activeSocketCloses.delete(closeSocket);
+        closedBeforeBind = true;
+        if (closeSocket) activeSocketCloses.delete(closeSocket);
         buffered.pushClose(code, reason, hadError);
       },
     });
@@ -1024,9 +1030,14 @@ export function createDesktopConnectionTransport(
     if (!opened.ok) {
       throw new DesktopSocketOpenError(opened.kind, opened.code, opened.message);
     }
+    if (transportDisposed) {
+      opened.handle.close(1001, "transport_disposed");
+      opened.handle.dispose();
+      throw new DesktopSocketOpenError("unavailable", "transport_disposed");
+    }
 
-    const closeSocket = (): void => {
-      activeSocketCloses.delete(closeSocket);
+    closeSocket = (): void => {
+      if (closeSocket) activeSocketCloses.delete(closeSocket);
       buffered.socket.close(1001, "transport_disposed");
       opened.handle.dispose();
     };
@@ -1034,11 +1045,13 @@ export function createDesktopConnectionTransport(
     const trackedHandle: SocketByteTransportHandle = {
       ...opened.handle,
       dispose() {
-        activeSocketCloses.delete(closeSocket);
+        if (closeSocket) activeSocketCloses.delete(closeSocket);
         rawDispose();
       },
     };
-    activeSocketCloses.add(closeSocket);
+    if (!closedBeforeBind) {
+      activeSocketCloses.add(closeSocket);
+    }
     buffered.bindHandle(trackedHandle);
 
     return {
