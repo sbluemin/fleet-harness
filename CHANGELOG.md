@@ -5,6 +5,33 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.336.0] - 2026-12-08
+
+### fleet-console
+
+#### Changed
+- Bring back the Commodore model, commander model, and theater chips (with advanced settings) inside the Commodore chat input on desktop, the same in Companion and The World, and remove the Settings card from the Commodore chat's right rail.
+- Open Help and Settings from the Fleet emblem next to search at the top of the sidebar, which replaces the bottom app menu card and shows connection status and update notices.
+- Move the quota rings back above the commodore and commander chat input, on the right end of the progress line, and take them out of the sidebar.
+- Dock The World's translucent glass sidebar flush to the left edge and unify glass styling across menus, popovers, drawers, and the `Cmd+K` search palette.
+- The Models page's routing pool now lists only models from providers you are signed in to, matching what you can actually add.
+
+#### Fixed
+- Fade scrolled sidebar items smoothly behind the bottom quota row in The World so they no longer overlap it.
+- Show who is working on the left above the chat box again, and stop leaving an empty dark strip above it in Console and The World chat.
+- Switching quickly between Commodores no longer leaves stale status checks queued behind newer requests, and closed or deleted objectives, Commodores, and canceled image uploads no longer leave memory behind in long sessions.
+
+#### Removed
+- Remove the top-left zone indicator badge in The World HUD.
+
+### fleet-desktop
+
+#### Fixed
+- Release remote preview streams, browser surfaces, and connection resources when tabs, connections, or windows close.
+
+#### Removed
+- Remove the Attention Queue drawer (`Alt+Shift+A`), Taskforce drawer and overlay unread indicators, and the duplicate header stop button from Desktop Companion chat; handle approvals inline, stop runs from the composer, and use the Console window for Taskforce rooms.
+
 ## [1.335.0] - 2026-12-08
 
 ### fleet-console
