@@ -74,7 +74,6 @@ import {
   closeGazette,
   closeMailbox,
   closeQuestBoard,
-  closeQuickJump,
   closeRoundtable,
   closeRoundtableMeeting,
   closeSkyQuickMenu,
@@ -132,7 +131,6 @@ import {
   resetPhotoFov,
   setPhotoFov,
   setPhotoMode,
-  setQuickJumpOpen,
   setRoundtableDrawerTab,
   setSittingAtCampfire,
   setStampBookOpen,
@@ -550,8 +548,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const lastRingGuideDistRef = useRef(-1);
   const lastRingGuideAltRef = useRef<"" | "↑" | "↓">("");
   const fishCatchOriginRef = useRef<{ x: number; z: number } | null>(null);
-  const fastTravelOpenRef = useRef(store.quickJumpOpen);
-  fastTravelOpenRef.current = store.quickJumpOpen;
   const pondViewOpenRef = useRef(pondViewOpen);
   pondViewOpenRef.current = pondViewOpen;
   const nearMailboxRef = useRef(nearMailbox);
@@ -865,18 +861,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     setControlsGuideOpen(false);
   }, []);
 
-  const handleToggleFastTravel = useCallback(() => {
-    const next = !getWorldStoreSnapshot().quickJumpOpen;
-    if (next && getWorldStoreSnapshot().fishingPhase !== "idle") {
-      runtimeRef.current?.cancelFishing();
-    }
-    setQuickJumpOpen(next);
-  }, []);
-
-  const handleCloseFastTravel = useCallback(() => {
-    closeQuickJump();
-  }, []);
-
   const handleToggleMinimap = useCallback(() => {
     cycleMinimapMode();
   }, []);
@@ -1042,7 +1026,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (snap.selectedDistrictId !== null) selectDistrict(null);
     if (snap.standupOpen) closeStandup();
     if (options?.closeModals) {
-      closeQuickJump();
       closeDistrictContextMenu();
       closeSkyQuickMenu();
       closeAllWorldModals();
@@ -1303,7 +1286,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, []);
 
   const handleWarpTo = useCallback((x: number, z: number, _label: string, options?: WorldWarpOptions) => {
-    closeQuickJump();
     dismissFishCatch();
     setPondViewOpen(false);
     setControlsGuideOpen(false);
@@ -1330,7 +1312,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const handleWarpToDistrict = useCallback((district: WorldDistrictSpec, _village: WorldVillageSpec) => {
     preferredInteractRef.current = null;
     clearPendingDiveArrival();
-    closeQuickJump();
     dismissFishCatch();
     setPondViewOpen(false);
     setControlsGuideOpen(false);
@@ -1368,7 +1349,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const handleWarpAndChat = useCallback((village: WorldVillageSpec, district?: WorldDistrictSpec) => {
     preferredInteractRef.current = null;
     clearPendingDiveArrival();
-    closeQuickJump();
     dismissFishCatch();
     setPondViewOpen(false);
     setControlsGuideOpen(false);
@@ -1431,7 +1411,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     resetWorldProgressData();
     runtimeRef.current?.syncPondFish([]);
     runtimeRef.current?.setOperationFlag(null);
-    closeQuickJump();
     pushToast(getWorldT(deps.commodore.language())("theWorld.stage.resetLocalToast"));
   }, [deps, pushToast]);
 
@@ -1804,7 +1783,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     || routineBoardOpen
     || store.activeRoundtableTaskforceId !== null
     || store.chatActive
-    || store.quickJumpOpen
     || store.emoteWheelOpen
     || store.toolsMenuOpen
     || store.weatherPopoverOpen
@@ -1854,12 +1832,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       lastRingGuideAltRef.current = "";
     }
   }, [store.overviewMode]);
-
-  useEffect(() => {
-    if (store.quickJumpOpen && getWorldStoreSnapshot().fishingPhase !== "idle") {
-      runtimeRef.current?.cancelFishing();
-    }
-  }, [store.quickJumpOpen]);
 
   useEffect(() => {
     runtimeRef.current?.setCompanionActors(store.companionActorIds);
@@ -2187,13 +2159,18 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     }
 
     const stageEl = rootEl?.closest(".conversation-stage") ?? null;
+    const consoleBodyEl = rootEl?.closest(".console-body") ?? null;
     const stageSiblings = stageEl
       ? Array.from(stageEl.children).filter(
           (child): child is HTMLElement =>
             child instanceof HTMLElement
             && (!rootEl || !child.contains(rootEl)),
         )
-      : [];
+      : consoleBodyEl
+        ? Array.from(
+            consoleBodyEl.querySelectorAll<HTMLElement>(":scope > .conversation-stage, :scope > .conversation-band"),
+          ).filter((el) => !rootEl || !el.contains(rootEl))
+        : [];
     const shellTargets = Array.from(
       shell.querySelectorAll<HTMLElement>(":scope > .console-route-content, :scope > .console-shell-bars"),
     ).filter((el) => !rootEl || !el.contains(rootEl));
@@ -2588,7 +2565,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     );
     clearPendingDiveArrival();
     closeAllWorldModals();
-    closeQuickJump();
     setPondViewOpen(false);
     setControlsGuideOpen(false);
     setApprovalDrawerOpen(false);
@@ -2986,13 +2962,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     enabled: isForeground,
     rootRef,
     controlsGuideOpenRef,
-    fastTravelOpenRef,
     pondViewOpenRef,
     activeInteractTargetRef,
     onToggleControlsGuide: handleToggleControlsGuide,
     onCloseControlsGuide: handleCloseControlsGuide,
-    onToggleFastTravel: handleToggleFastTravel,
-    onCloseFastTravel: handleCloseFastTravel,
     onToggleMinimap: handleToggleMinimap,
     onTogglePondView: handleTogglePondView,
     onClosePondView: handleClosePondView,
@@ -3085,7 +3058,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     clearPendingDiveArrival();
     selectDistrict(null);
     closeStandup();
-    closeQuickJump();
     closeDistrictContextMenu();
     closeSkyQuickMenu();
     closeQuestBoard();
@@ -3581,7 +3553,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const handleWarpToVillage = useCallback((village: WorldVillageSpec) => {
     preferredInteractRef.current = null;
     clearPendingDiveArrival();
-    closeQuickJump();
     dismissFishCatch();
     setPondViewOpen(false);
     closeActorInteraction();
@@ -3660,7 +3631,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
   const handleJumpToOperationFlag = useCallback((flag: WorldOperationFlag) => {
     clearPendingDiveArrival();
-    closeQuickJump();
     dismissFishCatch();
     setPondViewOpen(false);
     closeActorInteraction();
@@ -5119,12 +5089,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     store.warRoomOpen,
   ]);
 
-  useEffect(() => {
-    if (store.quickJumpOpen && (store.photoMode || store.cinemaMode)) {
-      closeQuickJump();
-    }
-  }, [store.cinemaMode, store.photoMode, store.quickJumpOpen]);
-
   // `E` 키 단일 최우선 대상 산출 (`use-world-shortcuts.ts`의 KeyE 우선순위와 1:1 일치, 중복 `[E]` 배지 차단)
   const activeInteractTarget = useMemo<WorldActiveInteractTarget>(() => {
     if (
@@ -5194,7 +5158,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         || store.cinemaMode
         || store.interactionMode !== "closed"
         || store.sittingAtCampfire
-        || store.quickJumpOpen
       )
     ) {
       setPondViewOpen(false);
@@ -5206,7 +5169,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     store.interactionMode,
     store.overviewMode,
     store.photoMode,
-    store.quickJumpOpen,
     store.sittingAtCampfire,
   ]);
 
@@ -5281,7 +5243,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     || panelMode !== null
     || approvalDrawerOpen
     || selectedDistrict !== null
-    || store.quickJumpOpen
     || store.toolsMenuOpen
     || store.weatherPopoverOpen
     || store.debugPopoverOpen
@@ -5330,7 +5291,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     && !approvalCardCollapsed
     && !approvalDrawerOpen
     && !anyModalOpen
-    && !store.quickJumpOpen
     && !store.toolsMenuOpen
     && !store.weatherPopoverOpen
     && !store.debugPopoverOpen
@@ -6170,8 +6130,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             urgentQuestCount={questBoardData.totalUrgentCount}
             attentionItemsCount={attentionItemsCount}
             standupAgendaCount={standupAgendaEntries.length}
-            attentionCommodoreIds={attentionCommodoreIds}
-            pendingApprovals={questBoardData.pendingApprovals}
             pendingApprovalsCount={decisionSummary.approvalsCount}
             approvalCardCollapsed={approvalCardCollapsed}
             activeQuestCount={activeQuestCount}
@@ -6182,9 +6140,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             pendingMailCount={mailboxCounts.pendingDecisions}
             unreadNewsMailCount={mailboxCounts.unreadNews}
             villages={snapshot.villages}
-            onWarpTo={handleWarpTo}
-            onWarpToDistrict={handleWarpToDistrict}
-            onWarpAndChat={handleWarpAndChat}
             onFocusWorkingActor={handleFocusWorkingActor}
             onOnboardingHintVisibleChange={setOnboardingHintVisible}
             onResetWorldLocalData={handleResetWorldLocalData}
@@ -6302,7 +6257,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               || store.standupOpen
               || pondViewOpen
               || store.interactionMode === "radial"
-              || (store.quickJumpOpen && !store.chatActive)
               || (store.sittingAtCampfire && !store.chatActive)
               || (store.fishingPhase !== "idle" && !store.chatActive)
               || (store.overviewMode && !store.chatActive)

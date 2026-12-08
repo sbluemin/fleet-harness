@@ -1908,3 +1908,319 @@ html[data-viewport-resizing="true"] :is(.conversation-band, .conversation-nav-ba
 .side-bar-cluster-row-gauge + .side-bar-cluster-row-fraction { margin-left: -2px; }
 @container (max-width: 300px) { .side-bar-cluster-row-gauge { width: 32px; } }
 @container (max-width: 260px) { .side-bar-cluster-row-gauge { display: none; } }
+
+/* ── 더 월드 풀블리드 호스트 · 단일 world 문맥 글래스 사이드바 ────────────────── */
+.console-body.is-conversation .the-world-stage-host {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.console-body.is-conversation .the-world-stage-host > .the-world-root:not(.is-suspended) {
+  pointer-events: auto;
+}
+
+/* 기본(밤) 리퀴드 글래스 사이드바 — 3D 초원·하늘이 은은히 비치면서도 글자·선택지 대비를 유지한다. */
+.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"],
+:root[data-theme="light"]:not([data-view-mode="mobile"]) .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] {
+  color-scheme: dark;
+  --conversation-side: transparent;
+  --world-sidebar-glass: linear-gradient(180deg, oklch(17% 0.024 256 / 30%), oklch(13% 0.022 258 / 24%));
+  --world-sidebar-glass-blur: blur(12px) saturate(175%);
+  --world-sidebar-glass-rim: oklch(90% 0.022 246 / 24%);
+  --world-sidebar-glass-highlight: oklch(98% 0.016 244 / 18%);
+  --world-sidebar-glass-shadow: 0 14px 36px oklch(4% 0.022 258 / 30%);
+  --world-sidebar-chip-bg: oklch(98% 0.012 248 / 11%);
+  --world-sidebar-chip-border: oklch(94% 0.018 248 / 22%);
+  --world-sidebar-text-shadow: 0 1px 3px oklch(4% 0.024 258 / 64%), 0 0 1px oklch(4% 0.024 258 / 44%);
+  --world-sidebar-selected-bg: linear-gradient(135deg, oklch(96% 0.016 248 / 15%), oklch(84% 0.024 252 / 9%));
+  --world-sidebar-selected-rim: oklch(96% 0.016 248 / 22%);
+  --world-sidebar-status-chip-base: oklch(96% 0.014 248 / 10%);
+  --world-sidebar-status-chip-rim: oklch(98% 0.012 248 / 22%);
+  --world-sidebar-badge-bg: oklch(18% 0.028 232 / 64%);
+  --world-sidebar-badge-border: color-mix(in oklch, var(--aurora) 64%, oklch(100% 0 0 / 32%));
+  --world-sidebar-badge-ink: oklch(97% 0.022 186);
+  --text-primary: oklch(98% 0.006 248);
+  --text-secondary: oklch(89% 0.012 248);
+  --text-tertiary: oklch(79% 0.014 248);
+  --ink-pearl: oklch(98% 0.006 248);
+  --ink-spectral: oklch(90% 0.012 248);
+  --ink-muted: oklch(82% 0.014 248);
+  --ink-fog: oklch(74% 0.014 248);
+  --brass: oklch(97% 0.006 85);
+  --brass-bright: oklch(99% 0.004 85);
+  --brass-ink: color-mix(in oklch, var(--mongle-amber) 76%, oklch(98% 0.008 82));
+  --brass-quiet-ink: oklch(86% 0.014 248);
+  --aurora: color-mix(in oklch, var(--mongle-teal) 72%, oklch(98% 0.006 186));
+  --aurora-ink: var(--aurora);
+  --positive: color-mix(in oklch, var(--mongle-moss) 72%, oklch(98% 0.006 146));
+  --positive-ink: var(--positive);
+  --apex: color-mix(in oklch, var(--mongle-plum) 70%, oklch(98% 0.008 308));
+  --apex-ink: var(--apex);
+  --warn: color-mix(in oklch, var(--mongle-amber) 76%, oklch(98% 0.008 82));
+  --warn-ink: var(--warn);
+  --coral: color-mix(in oklch, var(--mongle-crimson) 74%, oklch(98% 0.006 24));
+  --coral-ink: var(--coral);
+  --crest-ink: var(--warn);
+  --role-commodore-ink: var(--warn);
+  --wash-hover: oklch(98% 0.012 248 / 11%);
+  --wash-selected: oklch(94% 0.016 248 / 13%);
+  --surface-row-selected: var(--wash-selected);
+  --surface-round-control: oklch(98% 0.012 248 / 13%);
+  --focus-wash: oklch(98% 0.012 248 / 14%);
+  --focus-face: inset 0 0 0 100vmax oklch(98% 0.012 248 / 14%);
+  --control-hover-fill: oklch(98% 0.012 248 / 12%);
+  --control-wash: oklch(98% 0.012 248 / 10%);
+  --control-wash-hover: oklch(98% 0.012 248 / 18%);
+  --control-rest: oklch(98% 0.012 248 / 9%);
+  --control-rest-hover: oklch(98% 0.012 248 / 17%);
+  --surface-panel: oklch(20% 0.024 256 / 36%);
+  --surface-panel-raised: oklch(24% 0.024 256 / 46%);
+  --surface-rim: oklch(90% 0.020 248 / 18%);
+  --surface-rim-strong: oklch(92% 0.022 248 / 28%);
+  --hairline: oklch(90% 0.020 248 / 14%);
+  --hairline-strong: oklch(92% 0.022 248 / 24%);
+  --hairline-column: var(--world-sidebar-glass-rim);
+  --scrollbar-thumb: oklch(92% 0.014 248 / 28%);
+  --scrollbar-thumb-hover: oklch(96% 0.012 248 / 46%);
+  top: 12px;
+  bottom: 12px;
+  left: 12px;
+  border: 1px solid var(--world-sidebar-glass-rim);
+  border-radius: var(--radius-lg, 16px);
+  box-shadow: inset 0 1px 0 var(--world-sidebar-glass-highlight), var(--world-sidebar-glass-shadow);
+  color: var(--text-primary);
+}
+
+/* 낮: 밝은 파스텔 초원과 어우러지는 투명 크리스탈 웜-프로스트 리퀴드 글래스 + 고대비 슬레이트 잉크 */
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] {
+  color-scheme: light;
+  --world-sidebar-glass: linear-gradient(180deg, oklch(99.5% 0.004 96 / 36%), oklch(97.5% 0.008 102 / 30%));
+  --world-sidebar-glass-blur: blur(12px) saturate(185%);
+  --world-sidebar-glass-rim: oklch(100% 0 0 / 58%);
+  --world-sidebar-glass-highlight: oklch(100% 0 0 / 82%);
+  --world-sidebar-glass-shadow: 0 12px 32px oklch(24% 0.024 220 / 16%);
+  --world-sidebar-chip-bg: oklch(100% 0 0 / 48%);
+  --world-sidebar-chip-border: oklch(100% 0 0 / 72%);
+  --world-sidebar-text-shadow: 0 0.5px 2px oklch(100% 0 0 / 76%), 0 0 1px oklch(100% 0 0 / 54%);
+  --world-sidebar-selected-bg: linear-gradient(135deg, oklch(100% 0 0 / 58%), oklch(99% 0.005 98 / 44%));
+  --world-sidebar-selected-rim: oklch(100% 0 0 / 76%);
+  --world-sidebar-status-chip-base: oklch(100% 0 0 / 54%);
+  --world-sidebar-status-chip-rim: oklch(100% 0 0 / 72%);
+  --world-sidebar-badge-bg: oklch(100% 0 0 / 74%);
+  --world-sidebar-badge-border: color-mix(in oklch, var(--aurora-ink) 48%, oklch(100% 0 0 / 76%));
+  --world-sidebar-badge-ink: var(--aurora-ink);
+  --text-primary: oklch(14% 0.026 252);
+  --text-secondary: oklch(25% 0.024 252);
+  --text-tertiary: oklch(35% 0.020 252);
+  --ink-pearl: oklch(13% 0.026 252);
+  --ink-spectral: oklch(22% 0.024 252);
+  --ink-muted: oklch(32% 0.020 252);
+  --ink-fog: oklch(40% 0.018 252);
+  --brass: oklch(18% 0.024 252);
+  --brass-bright: oklch(13% 0.026 252);
+  --brass-ink: color-mix(in oklch, var(--mongle-amber) 42%, oklch(15% 0.024 58));
+  --brass-quiet-ink: oklch(32% 0.020 252);
+  --aurora: color-mix(in oklch, var(--mongle-teal) 44%, oklch(15% 0.024 182));
+  --aurora-ink: color-mix(in oklch, var(--mongle-teal) 54%, oklch(18% 0.024 190));
+  --positive: color-mix(in oklch, var(--mongle-moss) 44%, oklch(15% 0.024 142));
+  --positive-ink: color-mix(in oklch, var(--mongle-moss) 54%, oklch(18% 0.024 142));
+  --apex: color-mix(in oklch, var(--mongle-plum) 46%, oklch(15% 0.024 305));
+  --apex-ink: color-mix(in oklch, var(--mongle-plum) 56%, oklch(18% 0.024 305));
+  --warn: color-mix(in oklch, var(--mongle-amber) 42%, oklch(15% 0.024 58));
+  --warn-ink: color-mix(in oklch, var(--mongle-amber) 54%, oklch(18% 0.024 62));
+  --coral: color-mix(in oklch, var(--mongle-crimson) 48%, oklch(15% 0.024 24));
+  --coral-ink: color-mix(in oklch, var(--mongle-crimson) 56%, oklch(18% 0.024 24));
+  --crest-ink: var(--warn-ink);
+  --role-commodore-ink: var(--warn-ink);
+  --id-teal: var(--aurora-ink);
+  --id-amber: var(--warn-ink);
+  --id-plum: var(--apex-ink);
+  --id-moss: var(--positive-ink);
+  --id-cerulean: color-mix(in oklch, var(--mongle-cerulean) 56%, oklch(18% 0.024 240));
+  --id-rose: color-mix(in oklch, var(--mongle-rose) 56%, oklch(18% 0.024 10));
+  --id-indigo: color-mix(in oklch, var(--mongle-indigo) 56%, oklch(18% 0.024 266));
+  --id-crimson: var(--coral-ink);
+  --wash-hover: oklch(100% 0 0 / 42%);
+  --wash-selected: oklch(100% 0 0 / 52%);
+  --surface-row-selected: var(--wash-selected);
+  --surface-round-control: oklch(100% 0 0 / 58%);
+  --focus-wash: oklch(100% 0 0 / 48%);
+  --focus-face: inset 0 0 0 100vmax oklch(100% 0 0 / 44%);
+  --control-hover-fill: oklch(100% 0 0 / 44%);
+  --control-wash: oklch(100% 0 0 / 40%);
+  --control-wash-hover: oklch(100% 0 0 / 58%);
+  --control-rest: oklch(100% 0 0 / 42%);
+  --control-rest-hover: oklch(100% 0 0 / 60%);
+  --surface-panel: oklch(99% 0.006 96 / 44%);
+  --surface-panel-raised: oklch(100% 0.004 96 / 58%);
+  --surface-rim: oklch(34% 0.022 145 / 16%);
+  --surface-rim-strong: oklch(34% 0.022 145 / 26%);
+  --hairline: oklch(32% 0.020 252 / 14%);
+  --hairline-strong: oklch(32% 0.020 252 / 24%);
+  --scrollbar-thumb: oklch(28% 0.022 252 / 24%);
+  --scrollbar-thumb-hover: oklch(24% 0.024 252 / 42%);
+}
+
+/* 노을: 따뜻한 살구·황혼 기운이 감도는 반투명 스모크 리퀴드 글래스 */
+:root[data-the-world-open="true"][data-the-world-sky-phase="sunset"] .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] {
+  color-scheme: dark;
+  --world-sidebar-glass: linear-gradient(180deg, oklch(24% 0.028 42 / 32%), oklch(18% 0.028 34 / 26%));
+  --world-sidebar-glass-blur: blur(12px) saturate(175%);
+  --world-sidebar-glass-rim: oklch(95% 0.028 72 / 28%);
+  --world-sidebar-glass-highlight: oklch(99% 0.022 76 / 22%);
+  --world-sidebar-glass-shadow: 0 14px 36px oklch(12% 0.024 26 / 28%);
+  --world-sidebar-chip-bg: oklch(98% 0.022 72 / 12%);
+  --world-sidebar-chip-border: oklch(96% 0.024 72 / 24%);
+  --world-sidebar-text-shadow: 0 1px 3px oklch(10% 0.026 26 / 64%), 0 0 1px oklch(10% 0.026 26 / 44%);
+  --world-sidebar-selected-bg: linear-gradient(135deg, oklch(98% 0.024 76 / 17%), oklch(94% 0.026 68 / 10%));
+  --world-sidebar-selected-rim: oklch(98% 0.026 76 / 26%);
+  --world-sidebar-status-chip-base: oklch(98% 0.022 72 / 11%);
+  --world-sidebar-status-chip-rim: oklch(98% 0.024 74 / 24%);
+  --world-sidebar-badge-bg: oklch(24% 0.028 42 / 64%);
+  --world-sidebar-badge-border: color-mix(in oklch, var(--aurora) 62%, oklch(98% 0.022 76 / 34%));
+  --world-sidebar-badge-ink: oklch(98% 0.020 184);
+  --text-primary: oklch(98% 0.010 80);
+  --text-secondary: oklch(91% 0.016 74);
+  --text-tertiary: oklch(82% 0.018 68);
+  --ink-pearl: oklch(99% 0.008 80);
+  --ink-spectral: oklch(92% 0.015 74);
+  --ink-muted: oklch(85% 0.017 70);
+  --ink-fog: oklch(78% 0.018 66);
+  --brass: oklch(98% 0.010 80);
+  --brass-bright: oklch(99% 0.008 82);
+  --brass-ink: color-mix(in oklch, var(--mongle-amber) 74%, oklch(98% 0.014 80));
+  --brass-quiet-ink: oklch(88% 0.018 72);
+  --aurora: color-mix(in oklch, var(--mongle-teal) 68%, oklch(97% 0.016 78));
+  --aurora-ink: var(--aurora);
+  --positive: color-mix(in oklch, var(--mongle-moss) 68%, oklch(97% 0.016 78));
+  --positive-ink: var(--positive);
+  --apex: color-mix(in oklch, var(--mongle-plum) 68%, oklch(97% 0.016 72));
+  --apex-ink: var(--apex);
+  --warn: color-mix(in oklch, var(--mongle-amber) 74%, oklch(98% 0.014 80));
+  --warn-ink: var(--warn);
+  --coral: color-mix(in oklch, var(--mongle-crimson) 72%, oklch(97% 0.016 56));
+  --coral-ink: var(--coral);
+  --crest-ink: var(--warn);
+  --role-commodore-ink: var(--warn);
+  --wash-hover: oklch(98% 0.022 72 / 13%);
+  --wash-selected: oklch(98% 0.024 76 / 14%);
+  --surface-row-selected: var(--wash-selected);
+  --surface-round-control: oklch(98% 0.022 72 / 15%);
+  --focus-wash: oklch(98% 0.022 72 / 16%);
+  --focus-face: inset 0 0 0 100vmax oklch(98% 0.022 72 / 15%);
+  --control-hover-fill: oklch(98% 0.022 72 / 14%);
+  --control-wash: oklch(98% 0.022 72 / 11%);
+  --control-wash-hover: oklch(98% 0.022 72 / 19%);
+  --control-rest: oklch(98% 0.022 72 / 10%);
+  --control-rest-hover: oklch(98% 0.022 72 / 18%);
+  --surface-panel: oklch(24% 0.028 38 / 38%);
+  --surface-panel-raised: oklch(28% 0.028 40 / 48%);
+  --surface-rim: oklch(94% 0.026 70 / 22%);
+  --surface-rim-strong: oklch(95% 0.028 72 / 32%);
+  --hairline: oklch(94% 0.024 70 / 16%);
+  --hairline-strong: oklch(95% 0.026 72 / 26%);
+  --scrollbar-thumb: oklch(94% 0.020 72 / 28%);
+  --scrollbar-thumb-hover: oklch(97% 0.018 76 / 48%);
+}
+
+.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"]::before {
+  border-radius: inherit;
+  background: var(--world-sidebar-glass);
+  backdrop-filter: var(--world-sidebar-glass-blur);
+  -webkit-backdrop-filter: var(--world-sidebar-glass-blur);
+}
+
+.console-shell.is-objective-records-view .objective-records-side-bar[data-screen-context="world"] .side-bar-top-strip,
+.console-shell.is-objective-records-view .objective-records-side-bar[data-screen-context="world"] .side-bar-wide::before,
+.console-shell.is-objective-records-view .objective-records-side-bar[data-screen-context="world"] .side-bar-wide::after {
+  background: none;
+}
+
+.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .conversation-dock {
+  background: transparent;
+  border-top-color: var(--world-sidebar-glass-rim);
+}
+
+.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .conversation-dock-icon {
+  background: var(--world-sidebar-chip-bg);
+  border-color: var(--world-sidebar-chip-border);
+  box-shadow: inset 0 1px 0 var(--world-sidebar-glass-highlight);
+}
+
+.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .conversation-dock-avatar:hover .conversation-dock-icon,
+.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .conversation-dock-avatar[aria-expanded="true"] .conversation-dock-icon {
+  background: var(--control-wash-hover);
+}
+
+.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] :is(
+  .side-bar-theater-name,
+  .side-bar-theater-sub,
+  .side-bar-cluster-row-title,
+  .side-bar-cluster-row-fraction,
+  .side-bar-command-board-label,
+  .conversation-dock-name,
+  .conversation-dock-sub
+) {
+  text-shadow: var(--world-sidebar-text-shadow);
+}
+
+/* 글래스 위 칩·배지·선택 행에 탁한 불투명 회색·딱딱한 테두리가 남지 않도록 반투명 유리 질감으로 통일한다. */
+.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] :is(
+  .side-bar-theater-header.is-current,
+  .side-bar-cluster-row--active,
+  .side-bar-command-board-row.is-active,
+  .side-bar-command-board-compact.is-active,
+  .the-world-portal-btn.is-active,
+  .the-world-portal-compact.is-active
+) {
+  background: var(--world-sidebar-selected-bg);
+  box-shadow: inset 0 0 0 1px var(--world-sidebar-selected-rim), inset 0 1px 0 var(--world-sidebar-glass-highlight);
+}
+
+.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .side-bar-cluster-row-status-chip {
+  background: color-mix(in oklch, currentColor 15%, var(--world-sidebar-status-chip-base));
+  box-shadow: inset 0 0 0 0.5px color-mix(in oklch, currentColor 34%, var(--world-sidebar-status-chip-rim)), inset 0 1px 0 var(--world-sidebar-glass-highlight);
+  text-shadow: var(--world-sidebar-text-shadow);
+}
+
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .side-bar-cluster-row-status-chip {
+  text-shadow: none;
+}
+
+.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .objectives-commodore-mark-badge {
+  background: var(--world-sidebar-badge-bg);
+  border-color: var(--world-sidebar-badge-border);
+  color: var(--world-sidebar-badge-ink);
+  backdrop-filter: blur(8px) saturate(160%);
+  -webkit-backdrop-filter: blur(8px) saturate(160%);
+  box-shadow: inset 0 1px 0 var(--world-sidebar-glass-highlight), 0 2px 6px oklch(4% 0.02 258 / 24%);
+  font-weight: var(--weight-bold);
+}
+
+.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] :is(
+  .unified-machine-chip,
+  .side-bar-archive-inline-count
+) {
+  background: var(--world-sidebar-chip-bg);
+  border-color: var(--world-sidebar-chip-border);
+}
+
+.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .side-bar-top-strip .conversation-round {
+  border: 1px solid var(--world-sidebar-chip-border);
+  box-shadow: inset 0 1px 0 var(--world-sidebar-glass-highlight);
+}
+
+.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .objective-records-side-bar-resize-handle {
+  top: 12px;
+  bottom: 12px;
+  height: auto;
+  border-radius: var(--radius-pill);
+}
+
+.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .objective-records-side-bar-resize-handle:hover {
+  background: color-mix(in oklch, var(--mongle-amber) 34%, var(--world-sidebar-glass-highlight));
+}

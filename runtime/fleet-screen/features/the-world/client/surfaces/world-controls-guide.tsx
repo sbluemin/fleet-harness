@@ -58,7 +58,6 @@ const GUIDE_GROUPS: readonly {
     id: "view",
     titleKey: "theWorld.guide.groupView",
     items: [
-      { keys: "G", descKey: "theWorld.controls.fastTravelDesc", icon: "compass", tone: "cerulean" },
       { keys: "M", descKey: "theWorld.controls.minimapDesc", icon: "compass", tone: "teal" },
       { keysKey: "theWorld.controls.drawerSwitchKeys", descKey: "theWorld.controls.drawerSwitchDesc", icon: "crew", tone: "amber" },
       { keys: "P", descKey: "theWorld.controls.photoStudioDesc", icon: "camera", tone: "cerulean" },

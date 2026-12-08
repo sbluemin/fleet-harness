@@ -172,13 +172,10 @@ export interface UseWorldShortcutsOptions {
   readonly enabled?: boolean | undefined;
   readonly rootRef: RefObject<HTMLDivElement | null>;
   readonly controlsGuideOpenRef: RefObject<boolean>;
-  readonly fastTravelOpenRef: RefObject<boolean>;
   readonly pondViewOpenRef: RefObject<boolean>;
   readonly activeInteractTargetRef: RefObject<WorldActiveInteractTarget>;
   readonly onToggleControlsGuide: () => void;
   readonly onCloseControlsGuide: () => void;
-  readonly onToggleFastTravel: () => void;
-  readonly onCloseFastTravel: () => void;
   readonly onToggleMinimap?: (() => void) | undefined;
   readonly onTogglePondView: () => void;
   readonly onClosePondView: () => void;
@@ -239,7 +236,9 @@ function hasExternalConsoleSurface(rootEl: HTMLElement | null, popupDoc: Documen
 export function isHiddenBehindTheWorld(el: HTMLElement, rootEl: HTMLElement | null): boolean {
   if (!rootEl || rootEl.contains(el)) return false;
   if (el.closest(EXTERNAL_CONSOLE_SURFACE_SELECTOR)) return false;
-  const stage = rootEl.closest(".conversation-stage");
+  const stage = rootEl.closest(".conversation-stage")
+    ?? rootEl.closest(".console-body")?.querySelector<HTMLElement>(":scope > .conversation-stage")
+    ?? null;
   if (stage?.contains(el)) return true;
   if (el.classList.contains("fc-composer-input")) return true;
   return false;
@@ -264,13 +263,10 @@ export function useWorldShortcuts({
   enabled = true,
   rootRef,
   controlsGuideOpenRef,
-  fastTravelOpenRef,
   pondViewOpenRef,
   activeInteractTargetRef,
   onToggleControlsGuide,
   onCloseControlsGuide,
-  onToggleFastTravel,
-  onCloseFastTravel,
   onToggleMinimap,
   onTogglePondView,
   onClosePondView,
@@ -468,31 +464,6 @@ export function useWorldShortcuts({
           event.preventDefault();
           playDistrictSelect();
           onToggleMinimap();
-          return;
-        }
-      }
-
-      // G: 빠른 마을 이동 팝오버 토글 (열릴 때 진행 중인 낚시 자동 취소)
-      if (
-        event.code === "KeyG"
-        && !event.isComposing
-        && !event.metaKey
-        && !event.ctrlKey
-        && !event.altKey
-        && !event.shiftKey
-      ) {
-        if (snap.quickJumpOpen || fastTravelOpenRef.current) {
-          event.preventDefault();
-          onCloseFastTravel();
-          return;
-        }
-        if (snap.interactionMode === "closed" && snap.activeRoundtableTaskforceId === null && !anyModalOpen && !snap.chatActive && !snap.photoMode && !snap.cinemaMode) {
-          event.preventDefault();
-          if (snap.fishingPhase !== "idle") {
-            onCancelFishing();
-          }
-          playDistrictSelect();
-          onToggleFastTravel();
           return;
         }
       }
@@ -829,10 +800,8 @@ export function useWorldShortcuts({
     enabled,
     activeInteractTargetRef,
     controlsGuideOpenRef,
-    fastTravelOpenRef,
     onCancelFishing,
     onCloseControlsGuide,
-    onCloseFastTravel,
     onClosePondView,
     onFocusNextUrgentActor,
     onOpenGuildHall,
@@ -847,7 +816,6 @@ export function useWorldShortcuts({
     onToggleCinemaPaused,
     onToggleControlsGuide,
     onToggleDebugPanel,
-    onToggleFastTravel,
     onTogglePondView,
     pondViewOpenRef,
     popupLayer,

@@ -882,7 +882,6 @@ export interface WorldStoreSnapshot {
     readonly prefillText?: string | undefined;
     readonly appendDraft?: boolean | undefined;
   } | null;
-  readonly quickJumpOpen: boolean;
   readonly toolsMenuOpen: boolean;
   readonly weatherPopoverOpen: boolean;
   readonly debugPopoverOpen: boolean;
@@ -972,7 +971,6 @@ export const MIN_PHOTO_FOV = 24;
 export const MAX_PHOTO_FOV = 75;
 
 const CLOSED_HUD_POPOVERS = {
-  quickJumpOpen: false,
   toolsMenuOpen: false,
   weatherPopoverOpen: false,
   debugPopoverOpen: false,
@@ -1424,7 +1422,7 @@ export function setCurrentZone(zone: WorldCurrentZoneInfo | null): void {
 }
 
 export function hasOpenHudPopover(snap: WorldStoreSnapshot = storeRef.state): boolean {
-  return snap.quickJumpOpen || snap.toolsMenuOpen || snap.weatherPopoverOpen || snap.debugPopoverOpen;
+  return snap.toolsMenuOpen || snap.weatherPopoverOpen || snap.debugPopoverOpen;
 }
 
 export function closeAllHudPopovers(): boolean {
@@ -1494,29 +1492,6 @@ export function hasOpenWorldModal(s: WorldStoreSnapshot = storeRef.state): boole
   );
 }
 
-export function setQuickJumpOpen(open: boolean): void {
-  if (open && hasOpenWorldModal(storeRef.state)) {
-    return;
-  }
-  if (storeRef.state.quickJumpOpen === open && (!open || (!storeRef.state.toolsMenuOpen && !storeRef.state.weatherPopoverOpen && !storeRef.state.debugPopoverOpen))) {
-    return;
-  }
-  storeRef.state = {
-    ...storeRef.state,
-    ...(open ? CLOSED_HUD_POPOVERS : {}),
-    quickJumpOpen: open,
-  };
-  emit();
-}
-
-export function toggleQuickJump(): void {
-  setQuickJumpOpen(!storeRef.state.quickJumpOpen);
-}
-
-export function closeQuickJump(): void {
-  setQuickJumpOpen(false);
-}
-
 export function setToolsMenuOpen(open: boolean): void {
   if (open && hasOpenWorldModal(storeRef.state)) {
     return;
@@ -1526,8 +1501,7 @@ export function setToolsMenuOpen(open: boolean): void {
     && (
       !open
       || (
-        !storeRef.state.quickJumpOpen
-        && !storeRef.state.weatherPopoverOpen
+        !storeRef.state.weatherPopoverOpen
         && !storeRef.state.debugPopoverOpen
         && storeRef.state.minimapMode !== "expanded"
         && storeRef.state.selectedDistrictId === null
@@ -1564,8 +1538,7 @@ export function setWeatherPopoverOpen(open: boolean): void {
     && (
       !open
       || (
-        !storeRef.state.quickJumpOpen
-        && !storeRef.state.toolsMenuOpen
+        !storeRef.state.toolsMenuOpen
         && !storeRef.state.debugPopoverOpen
         && storeRef.state.minimapMode !== "expanded"
         && storeRef.state.selectedDistrictId === null
@@ -1602,8 +1575,7 @@ export function setDebugPopoverOpen(open: boolean): void {
     && (
       !open
       || (
-        !storeRef.state.quickJumpOpen
-        && !storeRef.state.toolsMenuOpen
+        !storeRef.state.toolsMenuOpen
         && !storeRef.state.weatherPopoverOpen
         && storeRef.state.minimapMode !== "expanded"
         && storeRef.state.selectedDistrictId === null
@@ -1634,7 +1606,7 @@ export function closeDebugPopover(): void {
 /**
  * 통합 Esc 스택 최상위 1겹 해제 계약.
  *
- * HUD 팝오버(`debug` → `weather` → `tools` → `quickJump`) → 포토/시네마 → 불멍/이모트/퀵메뉴 →
+ * HUD 팝오버(`debug` → `weather` → `tools`) → 포토/시네마 → 불멍/이모트/퀵메뉴 →
  * 각종 모달 → 채팅 → NPC/구역 상호작용 → 별빛 비행 순으로 최상위 레이어 1개만 닫고 `true`를 반환한다.
  * 열려 있는 레이어가 없으면 `false`를 반환하며 더 월드 전체를 닫지 않는다.
  */
@@ -1649,10 +1621,6 @@ export function dismissTopOverlayLayer(): boolean {
   }
   if (storeRef.state.toolsMenuOpen) {
     setToolsMenuOpen(false);
-    return true;
-  }
-  if (storeRef.state.quickJumpOpen) {
-    setQuickJumpOpen(false);
     return true;
   }
   if (storeRef.state.minimapMode === "expanded") {
@@ -3500,8 +3468,7 @@ export function toggleAmbientChatCollapsed(): void {
 export function setMinimapMode(mode: WorldMinimapMode): void {
   const collapsed = mode === "collapsed";
   const hasOpenHudPopover =
-    storeRef.state.quickJumpOpen
-    || storeRef.state.toolsMenuOpen
+    storeRef.state.toolsMenuOpen
     || storeRef.state.weatherPopoverOpen
     || storeRef.state.debugPopoverOpen;
   if (

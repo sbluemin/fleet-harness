@@ -38,7 +38,6 @@ import {
   selectDistrict,
   setFocusTimerOpen,
   setOverviewMode,
-  setQuickJumpOpen,
   setToolsMenuOpen,
   useWorldStore,
 } from "../world-store.js";
@@ -690,13 +689,10 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         useWorldShortcuts({
           rootRef,
           controlsGuideOpenRef: falseRef,
-          fastTravelOpenRef: falseRef,
           pondViewOpenRef: falseRef,
           activeInteractTargetRef: nullTargetRef,
           onToggleControlsGuide: vi.fn(),
           onCloseControlsGuide: vi.fn(),
-          onToggleFastTravel: vi.fn(),
-          onCloseFastTravel: vi.fn(),
           onToggleMinimap,
           onTogglePondView: vi.fn(),
           onClosePondView: vi.fn(),
@@ -734,13 +730,12 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       expect(onEmoteClose).toHaveBeenCalledTimes(1);
     });
 
-    it(`preserves WorldHud fast-travel 2-stage Escape and WorldRadialMenu LIFO + hotkey yield (${mode})`, () => {
-      const { wrap, flushRaf } = setupHost(withProvider);
+    it(`preserves WorldHud tools popover Escape and WorldRadialMenu LIFO + hotkey yield (${mode})`, () => {
+      const { wrap } = setupHost(withProvider);
       const deps = createStubDeps();
 
-      // 1. WorldHud fast-travel: focuses search input, yields to external modal, 1st Escape clears query, 2nd closes popover.
+      // 1. WorldHud tools popover: yields to external modal, then closes on Escape when topmost.
       function HudHarness() {
-        const [fastTravelOpen, setFastTravelOpen] = useState(true);
         const [externalOpen, setExternalOpen] = useState(false);
         return (
           <div className="the-world-root">
@@ -753,33 +748,26 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
               hideBottom
               onCreateCommodore={vi.fn()}
               onStatusBanner={vi.fn()}
-              fastTravelOpen={fastTravelOpen}
-              onToggleFastTravel={() => setFastTravelOpen((prev) => !prev)}
             />
             <ExternalBlockingModal open={externalOpen} onClose={() => setExternalOpen(false)} />
           </div>
         );
       }
 
+      act(() => { setToolsMenuOpen(true); });
       act(() => { root!.render(wrap(<HudHarness />)); });
-      flushRaf();
-      const ftInput = mountNode!.querySelector<HTMLInputElement>(".the-world-fast-travel-search input")!;
-      expect(ftInput).not.toBeNull();
-      expect(document.activeElement).toBe(ftInput);
-      setInputValue(ftInput, "alpha");
+      expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
 
       // Open external modal -> Escape closes ONLY external modal.
       act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-ext")!.click(); });
       expect(document.querySelector(".external-modal-dialog")).not.toBeNull();
       pressKey(document, "Escape");
       expect(document.querySelector(".external-modal-dialog")).toBeNull();
-      expect(mountNode!.querySelector<HTMLInputElement>(".the-world-fast-travel-search input")!.value).toBe("alpha");
+      expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
 
-      // Topmost: 1st Escape clears query, 2nd closes fast-travel popover.
-      pressKey(ftInput, "Escape");
-      expect(mountNode!.querySelector<HTMLInputElement>(".the-world-fast-travel-search input")!.value).toBe("");
+      // Topmost: Escape closes tools popover.
       pressKey(document, "Escape");
-      expect(mountNode!.querySelector(".the-world-fast-travel-search")).toBeNull();
+      expect(mountNode!.querySelector(".the-world-tools-popover")).toBeNull();
 
       // 2. WorldRadialMenu: yields number keys and Escape to external modal, then closes on Escape when topmost.
       act(() => { openActorRadialMenu(SAMPLE_ACTOR.id); });
@@ -830,13 +818,10 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         useWorldShortcuts({
           rootRef,
           controlsGuideOpenRef: falseRef,
-          fastTravelOpenRef: falseRef,
           pondViewOpenRef: falseRef,
           activeInteractTargetRef: nullTargetRef,
           onToggleControlsGuide: vi.fn(),
           onCloseControlsGuide: vi.fn(),
-          onToggleFastTravel: vi.fn(),
-          onCloseFastTravel: vi.fn(),
           onTogglePondView: vi.fn(),
           onClosePondView: vi.fn(),
           onToggleDebugPanel: vi.fn(),
@@ -916,16 +901,9 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       expect(mountNode!.querySelector(".the-world-tools-popover")).toBeNull();
       expect(mountNode!.querySelector(".the-world-drawer")).not.toBeNull();
 
-      // Fast Travel opens on top of drawer without closing it, and unsaved drawer draft blocks surface-switching HUD actions.
+      // Unsaved drawer draft blocks surface-switching HUD actions.
       const draftInput = mountNode!.querySelector<HTMLInputElement>(".stub-drawer-input")!;
       setInputValue(draftInput, "Draft order");
-      const fastTravelBtn = mountNode!.querySelector<HTMLButtonElement>(".the-world-zone-badge")!;
-      act(() => { fastTravelBtn.click(); });
-      expect(mountNode!.querySelector(".the-world-fast-travel-popover")).not.toBeNull();
-      expect(mountNode!.querySelector(".the-world-drawer")).not.toBeNull();
-      pressKey(document, "Escape");
-      expect(mountNode!.querySelector(".the-world-fast-travel-popover")).toBeNull();
-      expect(mountNode!.querySelector(".the-world-drawer")).not.toBeNull();
 
       const overviewBtn = mountNode!.querySelector<HTMLButtonElement>('button[data-hud-entry="flight"]')!;
       onHudStatusBanner.mockClear();
@@ -1140,23 +1118,19 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       act(() => { getController()!.dismissAllLayers(); });
       expect(mountNode!.querySelector(".the-world-mailbox-modal")).toBeNull();
 
-      // 4. WorldHud Fast Travel & Tools popover: single Escape, 2-layer LIFO, overviewMode camera Escape order, dismissAllLayers.
+      // 4. WorldHud Tools popover: single Escape, 2-layer LIFO, overviewMode camera Escape order, dismissAllLayers.
       function HudPopoversHarness() {
         const rootRef = useRef<HTMLDivElement | null>(null);
         const falseRef = useRef(false);
         const nullTargetRef = useRef<null>(null);
-        const [fastTravelOpen, setFastTravelOpen] = useState(true);
         const [externalOpen, setExternalOpen] = useState(false);
         useWorldShortcuts({
           rootRef,
           controlsGuideOpenRef: falseRef,
-          fastTravelOpenRef: falseRef,
           pondViewOpenRef: falseRef,
           activeInteractTargetRef: nullTargetRef,
           onToggleControlsGuide: vi.fn(),
           onCloseControlsGuide: vi.fn(),
-          onToggleFastTravel: () => setFastTravelOpen((prev) => !prev),
-          onCloseFastTravel: () => setFastTravelOpen(false),
           onTogglePondView: vi.fn(),
           onClosePondView: vi.fn(),
           onToggleDebugPanel: vi.fn(),
@@ -1169,7 +1143,6 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         });
         return (
           <div ref={rootRef} className="the-world-root">
-            <button type="button" className="open-ft" onClick={() => setFastTravelOpen(true)}>FT</button>
             <button type="button" className="open-ext" onClick={() => setExternalOpen(true)}>Ext</button>
             <WorldHud
               snapshot={SAMPLE_SNAPSHOT}
@@ -1179,34 +1152,30 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
               hideBottom
               onCreateCommodore={vi.fn()}
               onStatusBanner={vi.fn()}
-              fastTravelOpen={fastTravelOpen}
-              onToggleFastTravel={() => setFastTravelOpen((prev) => !prev)}
             />
             <ExternalBlockingModal open={externalOpen} onClose={() => setExternalOpen(false)} />
           </div>
         );
       }
 
+      act(() => { setToolsMenuOpen(true); });
       act(() => { root!.render(wrap(<HudPopoversHarness />)); });
-      flushRaf();
-      // Fast travel with non-empty query closes immediately on dismissAllLayers().
-      const ftInput = mountNode!.querySelector<HTMLInputElement>(".the-world-fast-travel-search input")!;
-      setInputValue(ftInput, "alpha");
+      expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
       act(() => { getController()!.dismissAllLayers(); });
-      expect(mountNode!.querySelector(".the-world-fast-travel-popover")).toBeNull();
+      expect(mountNode!.querySelector(".the-world-tools-popover")).toBeNull();
 
-      // Fast travel while overviewMode is active: 1st Escape closes fast travel only, 2nd exits overviewMode.
+      // Tools popover while overviewMode is active: 1st Escape closes tools only, 2nd exits overviewMode.
       vi.useFakeTimers();
       try {
         act(() => { enterTheWorld({ reducedMotion: true }); });
         act(() => { vi.advanceTimersByTime(200); });
         act(() => { setOverviewMode(true); });
-        act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-ft")!.click(); });
-        expect(mountNode!.querySelector(".the-world-fast-travel-popover")).not.toBeNull();
+        act(() => { setToolsMenuOpen(true); });
+        expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
         expect(getWorldStoreSnapshot().overviewMode).toBe(true);
 
         pressKey(document, "Escape");
-        expect(mountNode!.querySelector(".the-world-fast-travel-popover")).toBeNull();
+        expect(mountNode!.querySelector(".the-world-tools-popover")).toBeNull();
         expect(getWorldStoreSnapshot().overviewMode).toBe(true);
 
         pressKey(document, "Escape");
@@ -1228,10 +1197,8 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         expect(getWorldStoreSnapshot().standupOpen).toBe(false);
         expect(getWorldStoreSnapshot().standupFocusedCommodoreId).toBeNull();
         act(() => {
-          setQuickJumpOpen(true);
           setToolsMenuOpen(true);
         });
-        expect(getWorldStoreSnapshot().quickJumpOpen).toBe(false);
         expect(getWorldStoreSnapshot().toolsMenuOpen).toBe(false);
         act(() => { closeWarRoom(); });
       } finally {

@@ -222,7 +222,6 @@ export const WorldPanelModal = memo(function WorldPanelModal({
   const hasHudPopoverOpen =
     store.toolsMenuOpen
     || store.weatherPopoverOpen
-    || store.quickJumpOpen
     || store.debugPopoverOpen
     || store.emoteWheelOpen;
 
