@@ -33,9 +33,9 @@ export const CANVAS_FAR_BACKGROUND_COLOR = "#121212";
 export const CONVERSATION_TOP_ROW = 52;
 
 /**
- * Windows 캡션 버튼 스트립의 첫 모습 — Console 이 테마 스냅샷(titleBarOverlay)을 보내기 전까지만 선다. 값은 Console 이
- * 다크 테마에 보내는 대화 중심 화면 오버레이(desktop-contract.ts `DESKTOP_CONVERSATION_OVERLAYS.dark`)와 같아, 스냅샷이
- * 와도 높이·색이 튀지 않는다. 폭 138 DIP(46×3)는 Console 맨 위 줄이 비워 두는 자리다. 폭은 Chromium이 정하므로 여기서 지정하지도, 되읽지도 못한다.
+ * Windows 캡션 버튼 스트립의 첫 모습 — 바탕은 항상 투명(`#00000000`)으로 비워 아래 실제 표면(진입 베일·대화·
+ * 우측 레일·설정/보관함 스크림·목표 보드 구분선·브라우저 크롬 등)의 색이 그대로 비치게 두고, 기호 색과 높이만 맞춘다.
+ * 폭 138 DIP(46×3)는 Console 맨 위 줄이 비워 두는 자리다. 폭은 Chromium이 정하므로 여기서 지정하지도, 되읽지도 못한다.
  *
  * 그 폭을 클라이언트에 알려 주던 길은 WCO 기하 env(titlebar-area-*)였는데, Console이
  * BaseWindow의 내장 webContents가 아니라 자식 WebContentsView로 그려지면서 끊겼다
@@ -43,7 +43,45 @@ export const CONVERSATION_TOP_ROW = 52;
  * 조용히 사라진다 — 그래서 conversation.css가 이 138 DIP를 계약으로 함께 들고 큰 쪽을 쓴다.
  * 여기를 고치면 그쪽도 같이 고친다.
  */
-export const INITIAL_WINDOWS_TITLE_BAR_OVERLAY = { color: "#121212", symbolColor: "#a7a7a7", height: CONVERSATION_TOP_ROW } as const;
+export const TRANSPARENT_TITLE_BAR_OVERLAY_COLOR = "#00000000";
+export const LIGHT_VEIL_SYMBOL_COLOR = "#1c1c1c";
+export const INITIAL_WINDOWS_TITLE_BAR_OVERLAY = {
+  color: TRANSPARENT_TITLE_BAR_OVERLAY_COLOR,
+  symbolColor: "#a7a7a7",
+  height: CONVERSATION_TOP_ROW,
+} as const;
+
+export interface WindowsTitleBarOverlayOptions {
+  readonly symbolColor?: string;
+  readonly height?: number;
+  readonly startupVeil?: {
+    readonly active: boolean;
+    readonly scheme?: "dark" | "light";
+  };
+}
+
+/**
+ * Windows 캡션 버튼 오버레이를 계산한다.
+ * 브라우저 부착 여부·화면 종류·기억된 레거시 스냅샷과 무관하게 바탕은 항상 투명(`#00000000`)으로 유지한다.
+ * 진입 베일이 떠 있는 동안에는 뒤쪽 화면의 `setAppearance`가 베일 극성과 반대인 기호 색을 먼저 덮어쓰지 않도록
+ * 베일 극성에 맞는 기호 색을 유지하고, 베일이 걷힌 뒤 최신 `symbolColor`를 적용한다.
+ */
+export function resolveWindowsTitleBarOverlay(
+  options: WindowsTitleBarOverlayOptions = {},
+): { readonly color: string; readonly symbolColor: string; readonly height: number } {
+  const height = options.height ?? CONVERSATION_TOP_ROW;
+  if (options.startupVeil?.active) {
+    const symbolColor = options.startupVeil.scheme === "light"
+      ? LIGHT_VEIL_SYMBOL_COLOR
+      : INITIAL_WINDOWS_TITLE_BAR_OVERLAY.symbolColor;
+    return { color: TRANSPARENT_TITLE_BAR_OVERLAY_COLOR, symbolColor, height };
+  }
+  return {
+    color: TRANSPARENT_TITLE_BAR_OVERLAY_COLOR,
+    symbolColor: options.symbolColor ?? INITIAL_WINDOWS_TITLE_BAR_OVERLAY.symbolColor,
+    height,
+  };
+}
 
 /**
  * macOS 신호등의 자리는 Console 맨 위 줄과의 합의다 — 대화 중심 화면의 맨 위 줄(`--conversation-top-row: 52px`,

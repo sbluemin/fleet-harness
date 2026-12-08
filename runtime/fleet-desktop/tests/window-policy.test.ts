@@ -2,7 +2,15 @@ import { describe, expect, it, vi } from "vitest";
 import type { HandlerDetails, WindowOpenHandlerResponse } from "electron";
 
 import { DESKTOP_APP_ORIGIN } from "../src/app-scheme.js";
-import { applyOwnScreenWindowPolicy, createSecureShellWindow, INITIAL_WINDOWS_TITLE_BAR_OVERLAY, installDetachedSessionPermissionHandlers } from "../src/window-policy.js";
+import {
+  applyOwnScreenWindowPolicy,
+  createSecureShellWindow,
+  INITIAL_WINDOWS_TITLE_BAR_OVERLAY,
+  installDetachedSessionPermissionHandlers,
+  LIGHT_VEIL_SYMBOL_COLOR,
+  resolveWindowsTitleBarOverlay,
+  TRANSPARENT_TITLE_BAR_OVERLAY_COLOR,
+} from "../src/window-policy.js";
 
 describe("secure window policy", () => {
   it("creates a BaseWindow shell with sandboxed Console view and no Node privilege", () => {
@@ -33,8 +41,26 @@ describe("secure window policy", () => {
       this.webContents = {};
     });
     createSecureShellWindow(baseCtor as never, viewCtor as never, { iconPath: "/assets/icon.png", platform: "win32" });
+    expect(INITIAL_WINDOWS_TITLE_BAR_OVERLAY.color).toBe(TRANSPARENT_TITLE_BAR_OVERLAY_COLOR);
     expect(baseCtor).toHaveBeenCalledWith({ show: false, title: "Fleet Console", icon: "/assets/icon.png", backgroundColor: "#121212", width: 1440, height: 900, minWidth: 900, minHeight: 560, titleBarStyle: "hidden", titleBarOverlay: INITIAL_WINDOWS_TITLE_BAR_OVERLAY });
     expect(viewCtor).toHaveBeenCalledWith({ webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, backgroundThrottling: false } });
+
+    // Transparent Windows caption overlay preserves live symbolColor/height and protects startup veil contrast until dismissed.
+    expect(resolveWindowsTitleBarOverlay({ symbolColor: "#1c1c1c", height: 48 })).toEqual({
+      color: TRANSPARENT_TITLE_BAR_OVERLAY_COLOR,
+      symbolColor: "#1c1c1c",
+      height: 48,
+    });
+    expect(resolveWindowsTitleBarOverlay({ symbolColor: "#1c1c1c", height: 52, startupVeil: { active: true } })).toEqual({
+      color: TRANSPARENT_TITLE_BAR_OVERLAY_COLOR,
+      symbolColor: INITIAL_WINDOWS_TITLE_BAR_OVERLAY.symbolColor,
+      height: 52,
+    });
+    expect(resolveWindowsTitleBarOverlay({ symbolColor: "#f5f5f5", height: 52, startupVeil: { active: true, scheme: "light" } })).toEqual({
+      color: TRANSPARENT_TITLE_BAR_OVERLAY_COLOR,
+      symbolColor: LIGHT_VEIL_SYMBOL_COLOR,
+      height: 52,
+    });
   });
 
   it("confines own-screen navigation, popup window.open, and permissions strictly to fleet-desktop://app", () => {

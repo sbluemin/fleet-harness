@@ -74,8 +74,8 @@ import {
   createSecureCompanionOverlayWindow,
   createSecureShellWindow,
   installDetachedSessionPermissionHandlers,
-  INITIAL_WINDOWS_TITLE_BAR_OVERLAY,
   CONVERSATION_TOP_ROW,
+  resolveWindowsTitleBarOverlay,
   trafficLightPosition,
 } from "./window-policy.js";
 import {
@@ -326,6 +326,7 @@ async function boot(): Promise<void> {
   let homeConsoleExited: () => void = () => {};
   let window: DesktopShellWindow | null = null;
   let startupEntry: WebContentsView | null = null;
+  let onStartupEntryDismissed: (() => void) | null = null;
   const dismissStartupEntry = (): void => {
     const view = startupEntry;
     startupEntry = null;
@@ -333,6 +334,7 @@ async function boot(): Promise<void> {
     if (!view) return;
     try { window?.stack.removeVeil(view); } catch { /* 창이 먼저 닫혔다. */ }
     try { view.webContents.close(); } catch { /* 이미 닫힌 렌더러. */ }
+    onStartupEntryDismissed?.();
     try { window?.consoleContents.focus(); } catch { /* 닫힌 창. */ }
   };
   let localConsoleOrigin: string | null = null;
@@ -1306,14 +1308,28 @@ async function boot(): Promise<void> {
         },
       },
     });
-    // 캡션은 버튼과 기호만 그린다. 브라우저가 그 아래에 있을 때는 화면의 실제
-    // 주소줄/탭 색과 1px 구분선이 비치게 해 줌·배율마다 경계를 다시 맞추지 않는다.
-    let screenOverlay: DesktopTitleBarOverlay = rememberedTheme?.titleBarOverlay ?? INITIAL_WINDOWS_TITLE_BAR_OVERLAY;
+    // 캡션은 버튼과 기호만 그린다. 브라우저 부착 여부·화면 종류와 무관하게 바탕은 항상 투명(#00000000)으로
+    // 비워 아래 실제 표면 색(대화·우측 레일·설정/보관함 스크림·목표 보드 구분선·브라우저 크롬 등)이 그대로 비치게 한다.
+    let screenOverlay: DesktopTitleBarOverlay = resolveWindowsTitleBarOverlay({
+      ...(rememberedTheme?.titleBarOverlay.symbolColor ? { symbolColor: rememberedTheme.titleBarOverlay.symbolColor } : {}),
+      ...(rememberedTheme?.titleBarOverlay.height !== undefined ? { height: rememberedTheme.titleBarOverlay.height } : {}),
+    });
     const detachedOverlays = new Set<TitleBarOverlayRefresher>();
-    const browserOverlay = (): DesktopTitleBarOverlay => ({ color: "#00000000", symbolColor: screenOverlay.symbolColor, height: CONVERSATION_TOP_ROW });
-    const mainOverlay = (): DesktopTitleBarOverlay => ownScreenPageSlots.getBootstrapPages().presentations.some((p) => p.presentation === "attached")
-      ? { ...screenOverlay, color: "#00000000" }
-      : screenOverlay;
+    const browserOverlay = (): DesktopTitleBarOverlay => resolveWindowsTitleBarOverlay({
+      symbolColor: screenOverlay.symbolColor,
+      height: CONVERSATION_TOP_ROW,
+    });
+    const mainOverlay = (): DesktopTitleBarOverlay => resolveWindowsTitleBarOverlay({
+      symbolColor: screenOverlay.symbolColor,
+      height: screenOverlay.height,
+      startupVeil: {
+        active: startupEntry !== null,
+        ...(entryPalette ? { scheme: entryPalette.scheme } : {}),
+      },
+    });
+    onStartupEntryDismissed = () => {
+      overlayRefresher?.applyOverlay(mainOverlay());
+    };
     const ownScreenManagedSurfaceIds = new Map<string, string>();
     const ownScreenPageSlots: PageSlotController<WebContentsView> = createPageSlotController<WebContentsView>({
         popupPools: ownScreenPopupPools,
@@ -2014,14 +2030,19 @@ async function boot(): Promise<void> {
       },
       onBandChanged: (nextBand) => {
         chromeBand = nextBand;
-        refreshNativeChrome();
+        screenOverlay = resolveWindowsTitleBarOverlay({
+          symbolColor: screenOverlay.symbolColor,
+          height: nextBand,
+        });
+        overlayRefresher?.applyOverlay(mainOverlay());
+        placeTrafficLights();
       },
       onLocaleChanged: (nextLocale) => {
         ownScreenRegistry.setLocale(nextLocale);
         ownScreenChrome?.notifyLocaleChanged();
         refreshNativeUpdateActions?.();
       },
-      onAppearanceChanged: (appearance, backdropTransparent) => {
+      onAppearanceChanged: (appearance, _backdropTransparent) => {
         ownScreenAppearanceScheme = appearance.scheme;
         const hex = /^#(?:[\da-f]{6}|[\da-f]{8})$/iu;
         if (!hex.test(appearance.background) || !hex.test(appearance.foreground)) {
@@ -2029,9 +2050,10 @@ async function boot(): Promise<void> {
           return;
         }
         ownScreenAppearanceForeground = appearance.foreground;
-        const color = backdropTransparent ? "#00000000" : appearance.background;
-        const symbolColor = appearance.foreground;
-        screenOverlay = { color, symbolColor, height: ownScreenController.currentBandHeight() };
+        screenOverlay = resolveWindowsTitleBarOverlay({
+          symbolColor: appearance.foreground,
+          height: ownScreenController.currentBandHeight(),
+        });
         overlayRefresher?.applyOverlay(mainOverlay());
         for (const caption of detachedOverlays) caption.applyOverlay(browserOverlay());
       },
@@ -2084,6 +2106,7 @@ async function boot(): Promise<void> {
     let detachOwnScreenCapture: (() => void) | null = null;
     let unbindOwnScreenWindow: (() => void) | null = null;
     ownScreenDisposeHook = (): void => {
+      onStartupEntryDismissed = null;
       ownScreenWslSyncHook = null;
       ownScreenHomeDetailsHook = null;
       ownScreenUpdateEmitHook = null;
@@ -2166,7 +2189,7 @@ async function boot(): Promise<void> {
           platform: process.platform,
           bounds: initialWindow.bounds,
           ...(entryPalette ? { backgroundColor: entryPalette.canvas } : {}),
-          ...(rememberedTheme ? { titleBarOverlay: rememberedTheme.titleBarOverlay } : {}),
+          titleBarOverlay: mainOverlay(),
           ...(chromeBand !== undefined ? { chromeBand } : {}),
           screenPreloadPath: desktopResources.screenPreloadPath,
           screenSession: ownScreenSession,
@@ -2326,6 +2349,7 @@ async function boot(): Promise<void> {
         startupEntry.setBounds(createdWindow.stack.layoutConsole());
         // attached/nonzero 뷰에서 먼저 적재해야 프레임이 멎지 않는다. 최상단 판이 아래 Console로의 입력을 막는다.
         createdWindow.stack.presentVeil(startupEntry);
+        overlayRefresher?.applyOverlay(mainOverlay());
         await startupEntry.webContents.loadFile(desktopResources.entryPagePath);
         startupEntry.webContents.focus();
         return createdWindow;

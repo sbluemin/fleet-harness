@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { readDesktopThemeSnapshot, type DesktopThemeSnapshot } from "./desktop-theme-sync.js";
-import { INITIAL_WINDOWS_TITLE_BAR_OVERLAY } from "./window-policy.js";
+import { CANVAS_FAR_BACKGROUND_COLOR, INITIAL_WINDOWS_TITLE_BAR_OVERLAY } from "./window-policy.js";
 
 interface ThemeMemoryFileSystem {
   readFileSync(path: string, encoding: "utf8"): string;
@@ -81,7 +81,7 @@ export function opaqueTitleBarOverlay(snapshot: DesktopThemeSnapshot): DesktopTh
   if (!isTranslucentHexColor(snapshot.titleBarOverlay.color)) return snapshot.titleBarOverlay;
   return {
     ...snapshot.titleBarOverlay,
-    color: snapshot.entry?.canvas ?? INITIAL_WINDOWS_TITLE_BAR_OVERLAY.color,
+    color: snapshot.entry?.canvas ?? CANVAS_FAR_BACKGROUND_COLOR,
   };
 }
 
