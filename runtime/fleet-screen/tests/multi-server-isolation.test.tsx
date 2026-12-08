@@ -815,57 +815,6 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
     expect(root.querySelector(".fc-composer-attach-notice")).toBeNull();
   });
 
-  it("seats the Commodore settings chips only in the Commodore composer — no routing pool chip, none in the commander composer — and stands the Settings card right under Routines", async () => {
-    const server = makeFakeServer({
-      id: "srv-a",
-      kind: "home",
-      label: "Alpha Chips",
-      commodoreId: ALPHA_COMMODORE_ID,
-      commodoreName: "Alpha Commodore",
-      theaterId: ALPHA_THEATER_ID,
-      objectiveId: ALPHA_OBJECTIVE_ID,
-      objectiveTitle: "Alpha Objective",
-    });
-    const bundle = createFakeScreenSlots({
-      connections: [server.connection],
-      home: server.connection,
-      layout: "wide",
-      routeBase: "",
-      storageInitial: { "fleet-console.locale": "en" },
-    });
-    act(() => { activeHandle = mountScreenForTest(root, bundle.slots); });
-    await flushUi(500);
-
-    // The commander (objective) conversation's composer carries no settings chips.
-    expect(root.querySelector(".group-composer")).not.toBeNull();
-    expect(root.querySelector(".conversation-composer-trailing")).toBeNull();
-    expect(root.querySelector(".commodore-composer-chips-switch")).toBeNull();
-
-    // The Commodore composer seats the chips inside its capsule, just before send: Commodore model, Commander model, Theaters.
-    openCommodoreInUi(ALPHA_COMMODORE_ID);
-    await flushUi(300);
-    const capsule = root.querySelector<HTMLElement>(".objectives-commodore-composer");
-    expect(capsule?.classList.contains("has-trailing")).toBe(true);
-    const trailing = capsule!.querySelector<HTMLElement>(":scope > .conversation-composer-trailing");
-    expect(trailing?.querySelector(".commodore-composer-chips-switch")).not.toBeNull();
-    expect(trailing?.nextElementSibling?.classList.contains("fc-composer-send")).toBe(true);
-    expect(Array.from(trailing!.querySelectorAll<HTMLElement>(".commodore-composer-chip")).map((chip) => chip.dataset.section))
-      .toEqual(["commodore", "commander", "theaters"]);
-    expect(root.querySelector('.commodore-composer-chip[data-section="pool"]')).toBeNull();
-
-    // The Theaters chip opens its popover with the advanced options (system prompt, auto memory, subagents) under the Theater list.
-    act(() => { trailing!.querySelector<HTMLButtonElement>('.commodore-composer-chip[data-section="theaters"]')!.click(); });
-    await flushUi(100);
-    const popover = document.querySelector<HTMLElement>(".commodore-settings-popover");
-    expect(popover?.querySelector(".commodore-composer-panel-theaters")).not.toBeNull();
-    expect(popover?.querySelector(".commodore-composer-panel-advanced .objectives-commodore-advanced.is-inline")).not.toBeNull();
-
-    // Right card stack: … Routines → Settings → divider → Browser.
-    const stack = Array.from(root.querySelectorAll<HTMLElement>(".context-rail-stack > .context-rail-chip-slot, .context-rail-stack > hr"))
-      .map((node) => node.tagName === "HR" ? "hr" : node.querySelector<HTMLElement>("[data-edge-chip]")?.dataset.edgeChip ?? "other");
-    expect(stack.slice(stack.indexOf("routines"))).toEqual(["routines", "commodore-settings", "hr", "browser"]);
-  });
-
   it("preserves same-ID commander expansion child objective row in the sidebar across A -> B -> A", async () => {
     const serverA = makeFakeServer({
       id: "srv-a",

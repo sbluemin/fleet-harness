@@ -5042,7 +5042,7 @@ function CompanionCommodoreConversation({
     [objectiveBoard.objectives],
   );
   const connectionMeta = resolveConnectionMeta(store, connectionMetaById);
-  // 「설정」 카드의 「모델에서 담기」 — 컴패니언 창에는 모델 페이지가 없으므로 메인 창이 이 서버의 모델 페이지를 연다.
+  // 지휘관 모델 칩의 「라우팅 풀 열기」 — 컴패니언 창에는 모델 페이지가 없으므로 메인 창이 이 서버의 모델 페이지를 연다.
   useEffect(() => {
     if (!onOpenMainWindow) return undefined;
     const onOpenModels = (event: Event) => {

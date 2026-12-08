@@ -1621,41 +1621,6 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 .commodore-settings-popover-scope { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-tertiary); font-size: var(--t-xs); }
 .commodore-settings-popover-scope b { color: var(--text-secondary); font-weight: var(--weight-bold); }
 
-/* ── 사령관 대화 우측 「설정」 카드 — 레일 플라이아웃(--popover-*) 안의 접이식 네 칸 ─────────
-   한 칸만 펼친다. 칸 머리는 이름 · 지금 값 · 셰브런 한 줄, 펼친 본문은 기존 모델 행·강도 알약 문법을 그대로 쓴다. */
-.commodore-settings-card { display: flex; flex-direction: column; gap: 2px; container: commodore-settings-pop / inline-size; }
-.commodore-settings-card-scope { margin: 0 0 6px; color: var(--text-tertiary); font-size: var(--t-xs); }
-.commodore-settings-card-failure { margin: 0 0 6px; color: var(--warn-ink); font-size: var(--t-xs); }
-.commodore-settings-card-section + .commodore-settings-card-section { border-top: 1px solid var(--popover-divider); }
-.commodore-settings-card-head {
-  display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: var(--popover-row); padding: 6px var(--popover-row-inline);
-  border: 0; border-radius: var(--popover-row-radius); background: transparent; color: var(--text-primary);
-  font-family: var(--font-ui); font-size: var(--popover-font-size); line-height: var(--popover-line-height); text-align: left; cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-glide);
-}
-.commodore-settings-card-head:hover { background: var(--wash-hover); }
-.commodore-settings-card-head:focus-visible { outline: none; background: var(--wash-hover); }
-.commodore-settings-card-label { flex: none; font-weight: var(--weight-bold); white-space: nowrap; }
-.commodore-settings-card-value { display: inline-flex; align-items: center; justify-content: flex-end; gap: 5px; flex: 1 1 auto; min-width: 0; color: var(--text-secondary); font-size: var(--t-xs); white-space: nowrap; }
-.commodore-settings-card-value > * { flex: none; }
-.commodore-settings-card-value .commodore-settings-card-value-text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.commodore-settings-card-value .is-off { color: var(--text-tertiary); text-decoration: line-through; }
-.commodore-settings-card-value .objective-launch-provider-glyph,
-.commodore-settings-card-value .objectives-commodore-judgment,
-.commodore-settings-card-value .objectives-commodore-judgment svg { width: 14px; height: 14px; }
-.commodore-settings-card-chevron { flex: none; width: 12px; height: 12px; color: var(--text-tertiary); transition: transform var(--duration-base) var(--ease-spring); }
-.commodore-settings-card-section.is-open .commodore-settings-card-chevron { transform: rotate(90deg); }
-.commodore-settings-card-body { display: flex; flex-direction: column; gap: var(--popover-list-gap); padding: 2px 0 10px; }
-.commodore-settings-card-pool {
-  display: flex; align-items: center; gap: 6px; min-width: 0; margin: 0 0 4px; padding: 6px var(--popover-row-inline);
-  border-radius: var(--popover-row-radius); background: var(--control-wash); color: var(--text-secondary); font-size: var(--t-xs);
-}
-.commodore-settings-card-pool-label { flex: none; color: var(--text-primary); font-weight: var(--weight-medium); }
-.commodore-settings-card-pool-count { flex: none; font-variant-numeric: tabular-nums; }
-.commodore-settings-card-pool-warn { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--warn); }
-.commodore-settings-card-pool-link { margin-left: auto; white-space: nowrap; }
-.commodore-settings-card-pool .commodore-pool-stack { --halo: var(--control-wash); }
-
 /* ── 라우팅 풀 칩 글리프 겹침(박스 없는 ProviderMark 순수 마크) · 팝오버 · '?' 모션 ── */
 .commodore-pool-stack { --halo: var(--surface-panel); display: inline-flex; align-items: center; }
 .commodore-pool-st {
@@ -1959,29 +1924,21 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 }
 .commodore-composer-speed .fc-select__trigger:hover { color: var(--text-primary); }
 .commodore-composer-speed .fc-select__trigger:focus-visible { outline: none; box-shadow: var(--focus-face); }
-/* 설정 카드는 레일 플라이아웃 안이라 공용 40으로도 서지만, 다른 오버레이 위에서 열려도 가리지 않게
-   이 호출부의 팝업만 오버레이 사다리 바로 위로 올린다(라이트박스 104 아래). */
+/* 설정 팝오버(z-index --z-overlay) 위에 목록이 떠야 한다 — 공용 40은 이 팝오버에 가린다.
+   공용 토큰은 그대로 두고, 이 호출부의 팝업만 오버레이 사다리 바로 위로 올린다(라이트박스 104 아래). */
 .fc-select__popup.commodore-composer-speed-popup { z-index: calc(var(--z-overlay) + 1); }
 .commodore-composer-check { flex: none; width: 14px; height: 14px; margin-left: auto; fill: none; stroke: var(--text-primary); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; opacity: 0; transform: scale(0.6); transition: opacity var(--duration-fast), transform var(--duration-base) var(--ease-spring); }
 .commodore-composer-check.is-on { opacity: 1; transform: none; }
-.commodore-settings-card-theaters,
 .commodore-composer-panel-theaters { padding: 0 8px 4px; }
-.commodore-settings-card-theaters .objectives-commodore-section-title,
 .commodore-composer-panel-theaters .objectives-commodore-section-title { display: none; }
 .commodore-composer-panel-split { height: 0; margin: 4px 8px 8px; border-top: 1px solid var(--popover-divider); }
-.commodore-settings-card-advanced,
 .commodore-composer-panel-advanced { padding: 0 8px 2px; }
 .objectives-commodore-advanced.is-inline { display: grid; gap: 2px; }
 /* 칸 안의 고급 옵션은 칸 행 크기로 줄인다 — 이름은 행 글자(--t-sm), 설명은 작은 글자, 줄 사이 구분선 없이 숨구멍만. */
-.commodore-settings-card-advanced .commodore-session-setting,
 .commodore-composer-panel-advanced .commodore-session-setting { gap: 0; }
-.commodore-settings-card-advanced .fc-settings-row,
 .commodore-composer-panel-advanced .fc-settings-row { padding-block: 10px; border: 0; }
-.commodore-settings-card-advanced .fc-settings-row__label,
 .commodore-composer-panel-advanced .fc-settings-row__label { margin: 0; color: var(--text-primary); font-family: var(--font-ui); font-size: var(--t-sm); font-weight: var(--weight-medium); }
-.commodore-settings-card-advanced .fc-settings-row__hint,
 .commodore-composer-panel-advanced .fc-settings-row__hint { color: var(--text-tertiary); font-size: var(--t-xs); line-height: 1.5; }
-.commodore-settings-card-advanced .fc-settings-row__copy,
 .commodore-composer-panel-advanced .fc-settings-row__copy { max-width: 60ch; }
 /* 팝오버가 열린 동안 — 위로 읽는 중이어도 칩 줄은 붙잡아 둔다. */
 .objectives-commodore-conversation[data-settings-open="true"] .group-chat[data-reading] .group-chat-dock > .conversation-composer-top { transform: none; opacity: 1; }
@@ -2000,7 +1957,6 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
   .commodore-composer-chip-ind, .commodore-composer-chip-ind.is-placed,
   .commodore-settings-popover.is-placed, .commodore-settings-popover.is-placed .commodore-settings-popover-nub,
   .commodore-settings-popover-title-in,
-  .commodore-settings-card-chevron,
   .commodore-composer-indicator.is-placed, .commodore-composer-check, .commodore-composer-row-line,
   .commodore-pool-st, .commodore-pool-st.is-pop, .commodore-pool-help-btn::after, .commodore-pool-toast,
   .commodore-pool-ex-gate, .commodore-pool-ex-judge, .commodore-pool-ex-card, .commodore-pool-ex-tile,

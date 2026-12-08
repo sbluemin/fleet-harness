@@ -19,8 +19,7 @@ const EMPTY_EXTRAS: readonly ContextRailExtraItem[] = [];
 /** 레일 맨 아래 플릿 브라우저 칩의 말풍선·위치 좌표. 세션 id·보조 칩 키와 겹치지 않는다. */
 const BROWSER_CHIP_KEY = "context-rail:browser";
 const CHILD_MENU_SELECTOR = ".commodore-routines-menu, .commodore-routines-scrim, .objectives-menu, .avatar-editor-popover";
-// 열린 선택 목록(`.fc-select__popup`)은 body 포털이라 카드 밖 누름으로 보이지만, 그 누름·Esc는 목록이 먼저 받는다.
-const NESTED_OVERLAY_SELECTOR = `${CHILD_MENU_SELECTOR}, [role='menu'], [role='dialog'], [data-popup-mode='modal'], .fc-select__popup[data-open='true']`;
+const NESTED_OVERLAY_SELECTOR = `${CHILD_MENU_SELECTOR}, [role='menu'], [role='dialog'], [data-popup-mode='modal']`;
 
 /**
  * 대화 칸 본문 위에 컨텍스트 창과 보조 엣지 칩(목표·루틴 등)을 띄운다. 폭으로 단계를 나누지 않는다 — 어느 폭에서나 같은 칩이
@@ -186,28 +185,6 @@ function ContextRail({ sessions, extras, pinned, control, slot, hidden }: {
     </button>
   ) : null;
 
-  const renderExtra = (item: ContextRailExtraItem) => {
-    const key = contextRailExtraFlyoutId(item.id);
-    return (
-      <div
-        key={key}
-        className="context-rail-chip-slot"
-        ref={(node) => {
-          if (node) chipRefs.current.set(key, node);
-          else chipRefs.current.delete(key);
-        }}
-      >
-        <ContextExtraChip
-          item={item}
-          open={state.flyout === key}
-          onToggle={() => setContextFlyout(state.flyout === key ? null : key)}
-          onHover={(hover) => { overId.current = hover ? key : overId.current === key ? null : overId.current; syncBubble(); }}
-          onFocusChange={(focused) => { focusId.current = focused ? key : focusId.current === key ? null : focusId.current; syncBubble(); }}
-        />
-      </div>
-    );
-  };
-
   return (
     <>
       {slot && toggle ? createPortal(toggle, slot) : null}
@@ -242,7 +219,27 @@ function ContextRail({ sessions, extras, pinned, control, slot, hidden }: {
             )) : null}
             {control != null ? <div className="context-rail-chip-slot">{control}</div> : null}
             {showSessions && extras[0]?.separateFromSessions ? <hr className="context-rail-divider" /> : null}
-            {extras.map(renderExtra)}
+            {extras.map((item) => {
+              const key = contextRailExtraFlyoutId(item.id);
+              return (
+                <div
+                  key={key}
+                  className="context-rail-chip-slot"
+                  ref={(node) => {
+                    if (node) chipRefs.current.set(key, node);
+                    else chipRefs.current.delete(key);
+                  }}
+                >
+                  <ContextExtraChip
+                    item={item}
+                    open={state.flyout === key}
+                    onToggle={() => setContextFlyout(state.flyout === key ? null : key)}
+                    onHover={(hover) => { overId.current = hover ? key : overId.current === key ? null : overId.current; syncBubble(); }}
+                    onFocusChange={(focused) => { focusId.current = focused ? key : focusId.current === key ? null : focusId.current; syncBubble(); }}
+                  />
+                </div>
+              );
+            })}
             {showSessions || extras.length > 0 || control != null ? <hr className="context-rail-divider is-browser" /> : null}
             <div
               className="context-rail-chip-slot"
@@ -282,7 +279,7 @@ function ContextRail({ sessions, extras, pinned, control, slot, hidden }: {
               <ContextCard session={openSession} open forced state={state} t={t} />
             </div>
           ) : openExtra ? (
-            <div className={`context-rail-fly is-panel${openExtra.panelWide ? " is-wide" : ""}`} style={{ top: flyTop, maxHeight: `calc(100% - ${flyTop}px)` }} data-context-rail-keep>
+            <div className="context-rail-fly is-panel" style={{ top: flyTop, maxHeight: `calc(100% - ${flyTop}px)` }} data-context-rail-keep>
               <section className="context-rail-panel" aria-label={openExtra.panelTitle}>
                 <header className="context-rail-panel-head">
                   <div className="context-rail-panel-title-group">
