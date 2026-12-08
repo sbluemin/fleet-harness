@@ -163,6 +163,11 @@ function WorkbenchGutter({ gutter, geometry, layout, onResizingChange }: {
   const t = useT();
   const geometryRef = useRef(geometry);
   geometryRef.current = geometry;
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => {
+    dragCleanupRef.current?.();
+    dragCleanupRef.current = null;
+  }, []);
   const vertical = gutter.kind === "split" || gutter.kind === "columns" || gutter.kind === "below-tiles";
 
   // 이웃한 두 칸(또는 열)의 지금 폭·높이 — 그 둘 사이에서만 주고받는다.
@@ -244,6 +249,8 @@ function WorkbenchGutter({ gutter, geometry, layout, onResizingChange }: {
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     event.preventDefault();
+    dragCleanupRef.current?.();
+    dragCleanupRef.current = null;
     const handle = event.currentTarget;
     const { pointerId } = event;
     const start = vertical ? event.clientX : event.clientY;
@@ -258,15 +265,20 @@ function WorkbenchGutter({ gutter, geometry, layout, onResizingChange }: {
       moved = true;
       apply((vertical ? move.clientX : move.clientY) - start, base, startValue, false);
     };
-    const finish = (end: PointerEvent) => {
-      if (end.pointerId !== pointerId) return;
+    const cleanup = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", finish);
       window.removeEventListener("pointercancel", finish);
       try { if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId); } catch { /* 이미 풀렸다. */ }
-      if (moved) persistWorkbench();
+      if (dragCleanupRef.current === cleanup) dragCleanupRef.current = null;
       onResizingChange(false);
     };
+    const finish = (end: PointerEvent) => {
+      if (end.pointerId !== pointerId) return;
+      cleanup();
+      if (moved) persistWorkbench();
+    };
+    dragCleanupRef.current = cleanup;
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", finish);
     window.addEventListener("pointercancel", finish);
