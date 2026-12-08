@@ -575,4 +575,64 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
     expect(second).toEqual({ skipped: true, migratedKeys: [] });
     expect(backing.has(serverStorageKey("rem-mobile", "fleet.mobile.commodore"))).toBe(false);
   });
+
+  it("evicts locally and remotely closed sockets immediately from ServerStore tracking without waiting for next open", async () => {
+    const closeCalls: string[] = [];
+    const makeTrackedSocket = (tag: string, stayClosingOnLocalClose = false) => {
+      const sock = createFakeSocket();
+      let readyState: 0 | 1 | 2 | 3 = 1;
+      let onclose: typeof sock.onclose = null;
+      return {
+        sock: {
+          send: sock.send.bind(sock),
+          close: () => {
+            closeCalls.push(tag);
+            readyState = stayClosingOnLocalClose ? 2 : 3;
+          },
+          get onmessage() { return sock.onmessage; },
+          set onmessage(fn) { sock.onmessage = fn; },
+          get onclose() { return onclose; },
+          set onclose(fn) { onclose = fn; },
+          get onerror() { return sock.onerror; },
+          set onerror(fn) { sock.onerror = fn; },
+          get readyState() { return readyState; },
+        },
+        triggerRemoteClose() {
+          readyState = 3;
+          onclose?.({ code: 1000, reason: "remote" });
+        },
+      };
+    };
+
+    const s1 = makeTrackedSocket("local-quiet", true);
+    const s2 = makeTrackedSocket("remote-closed", false);
+    const s3 = makeTrackedSocket("still-open", false);
+    const queue = [s1.sock, s2.sock, s3.sock];
+    const conn = createFakeServerConnection({
+      id: "srv-evict",
+      onSocket: () => ({ socket: queue.shift()!, grant: {} }),
+    });
+    const storage = createScreenStorage({ backend: createFakeDeviceStorage() });
+    const store = createServerStore({ connection: conn, screenStorage: storage });
+
+    const opened1 = await store.socket("remote-stream", {});
+    const opened2 = await store.socket("chat", { objectiveId: "o2" });
+    await store.socket("chat", { objectiveId: "o3" });
+
+    // Local quiet close (readyState stays 2 as on Desktop bridge quiet close) evicts s1 immediately.
+    opened1.socket.close();
+    expect(closeCalls).toEqual(["local-quiet"]);
+
+    // Remote close fires user onclose and evicts s2 immediately.
+    let remoteClosed = false;
+    opened2.socket.onclose = () => { remoteClosed = true; };
+    s2.triggerRemoteClose();
+    expect(remoteClosed).toBe(true);
+
+    // Disposing the store must only close s3 (s1 and s2 were already evicted).
+    closeCalls.length = 0;
+    store.dispose();
+    expect(closeCalls).toEqual(["still-open"]);
+    storage.dispose();
+  });
 });
