@@ -156,6 +156,7 @@ export interface ManagedLifecycleBridgeDeps {
   readonly emitWake: (event: ManagedWakeEvent) => void;
   readonly emitManagedTargetsChanged?: (targets: readonly string[]) => void;
   readonly emitManagedDetailsChanged?: (event: { readonly target: string; readonly details: BridgeManagedConsoleDetails | null }) => void;
+  readonly onManagedConnectionRemoved?: (id: string) => void;
   readonly requestPermission?: (kind: BridgeManagedPermissionKind) => boolean;
   readonly openLogsFolder?: (target?: string) => Promise<void> | void;
   readonly confirmUnmanage?: (label: string) => Promise<boolean>;
@@ -415,6 +416,7 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
     for (const oldId of previousManagedIds) {
       if (!activeTargetIds.has(oldId)) {
         emitDetailsIfChanged(oldId, null);
+        deps.onManagedConnectionRemoved?.(oldId);
       }
     }
   };

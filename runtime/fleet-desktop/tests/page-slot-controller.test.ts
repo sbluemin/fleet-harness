@@ -541,4 +541,72 @@ describe("PageSlotController (own-screen page bounds pass-through & detached win
 
     controller.dispose();
   });
+
+  it("evicts all surfaces and closes detached windows for a torn-down connection on closeConnection (M15)", () => {
+    const pools = createPopupLayerPoolRegistry<{ readonly slot: string }>();
+    const closedDocs: string[] = [];
+    const viewports: Array<{ width: number; height: number } | null> = [];
+    const controller = createPageSlotController<{ readonly slot: string }>({
+      popupPools: pools,
+      getMainWindow: () => ({
+        windowId: "main",
+        pageHost: makeStubPageHost("main"),
+        getContentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }),
+        getZoomFactor: () => 1,
+        isDestroyed: () => false,
+      }),
+      createDetachedWindow: ({ windowId }) => ({
+        windowId,
+        window: {
+          isDestroyed: () => false,
+          isMinimized: () => false,
+          isMaximized: () => false,
+          isFullScreen: () => false,
+          minimize: () => {},
+          maximize: () => {},
+          unmaximize: () => {},
+          restore: () => {},
+          show: () => {},
+          focus: () => {},
+          close: () => {},
+        },
+        pageHost: makeStubPageHost(windowId),
+        popupPool: makeFakePool(windowId, { width: 800, height: 600 }).pool,
+        getContentBounds: () => ({ x: 0, y: 0, width: 800, height: 600 }),
+        getZoomFactor: () => 1,
+        detachBridge: () => {},
+        closeDocument: () => { closedDocs.push(windowId); },
+      }),
+      events: {
+        emitViewportChanged: (v) => { viewports.push(v); },
+        emitPresentationChanged: () => {},
+        emitHostRequest: () => {},
+        emitAttachment: () => {},
+      },
+    });
+
+    const mainCaller = { sender: null, role: "main" as const, windowId: "main", surface: null };
+    const surfA1 = { connectionId: "conn-a", surfaceId: "s1" };
+    const surfA2 = { connectionId: "conn-a", surfaceId: "s2" };
+    const surfB = { connectionId: "conn-b", surfaceId: "s1" };
+
+    controller.attach({ ...surfA1, bounds: { x: 0, y: 0, width: 500, height: 500 } }, mainCaller);
+    const detached = controller.openDetachedWindow(surfA2);
+    expect(detached.ok).toBe(true);
+    controller.createBrowserSurfaceHost(surfB);
+    expect(controller.getPresentation(surfA1)).toBe("attached");
+    expect(controller.getPresentation(surfA2)).toBe("detached");
+
+    controller.closeConnection("conn-a");
+    expect(controller.getPresentation(surfA1)).toBe("none");
+    expect(controller.getPresentation(surfA2)).toBe("none");
+    expect(controller.getLastPageForSurface(surfA1)).toBeNull();
+    expect(closedDocs).toEqual([detached.windowId]);
+    expect(viewports.at(-1)).toBeNull();
+    expect(controller.getBootstrapPages().presentations).toEqual([]);
+
+    controller.attach({ ...surfB, bounds: { x: 0, y: 0, width: 400, height: 400 } }, mainCaller);
+    expect(controller.getPresentation(surfB)).toBe("attached");
+    controller.dispose();
+  });
 });

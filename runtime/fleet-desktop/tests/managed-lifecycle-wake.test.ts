@@ -259,6 +259,7 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
     const detailEvents: BridgeManagedDetailsChangedEvent[] = [];
     const permissionCalls: string[] = [];
     const wakes: ManagedWakeEvent[] = [];
+    const removedConnections: string[] = [];
     const takeOverSpy = vi.fn(async (_key: string) => "http://127.0.0.1:5201");
     const updateSpy = vi.fn(async (_key: string) => "http://127.0.0.1:5202");
     const removeSpy = vi.fn(async (_key: string) => true);
@@ -337,6 +338,7 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
       confirmUnmanage: async () => true,
       emitWake: (ev) => wakes.push(ev),
       emitManagedDetailsChanged: (ev) => detailEvents.push(ev),
+      onManagedConnectionRemoved: (id) => removedConnections.push(id),
     });
 
     // Remote targets are refused for details, permission, takeover, update, and remove.
@@ -395,6 +397,7 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
     expect(await lifecycle.remove(targetId)).toEqual({ ok: true });
     expect(removeSpy).toHaveBeenCalledWith("wsl-ubuntu");
     expect(detailEvents.at(-1)).toEqual({ target: targetId, details: null });
+    expect(removedConnections).toEqual([targetId]);
 
     lifecycle.dispose();
   });
