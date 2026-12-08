@@ -344,9 +344,8 @@ function partitionObjectiveRecordsPatch(bucket: ServerConsoleBucket, patch: Part
     parentObjectiveId: parent.id,
   })));
   const members = membersByParent(nested);
-  const membersChanged = !sameMembersByParent(members, bucket.nestedMembersByParent);
   bucket.nestedMembersByParent = members;
-  const derived = membersChanged && !("objectiveRecordRuntime" in patch)
+  const derived = !("objectiveRecordRuntime" in patch)
     ? deriveNestedRuntime(bucket.rawObjectiveRuntime, members, bucket.pendingUseRequestIds, bucket.serverState.objectiveRecordRuntime)
     : null;
   return {
@@ -364,13 +363,6 @@ function membersByParent(nested: readonly ObjectiveRecord[]): ReadonlyMap<string
     if (list) list.push(objectiveRecord.id); else next.set(parentId, [objectiveRecord.id]);
   }
   return next;
-}
-
-function sameMembersByParent(left: ReadonlyMap<string, readonly string[]>, right: ReadonlyMap<string, readonly string[]>): boolean {
-  return left.size === right.size && [...left].every(([parentId, members]) => {
-    const other = right.get(parentId);
-    return other?.length === members.length && members.every((id, index) => id === other[index]);
-  });
 }
 
 export function objectiveRecordsIncludingNested(current: ConsoleState = getState()): readonly ObjectiveRecord[] {
@@ -560,8 +552,56 @@ export function resetConsoleStoreForConnectionSwitch(): void {
   emitBucket(bucket);
 }
 
+function pruneRawRuntimeInBucket(bucket: ServerConsoleBucket, removedIds: Iterable<string>): boolean {
+  let next: Record<string, ObjectiveRuntimeState> | null = null;
+  for (const id of removedIds) {
+    if (id in bucket.rawObjectiveRuntime) {
+      if (next === null) next = { ...bucket.rawObjectiveRuntime };
+      delete next[id];
+    }
+  }
+  if (next === null) return false;
+  bucket.rawObjectiveRuntime = next;
+  return true;
+}
+
+function pruneNestedBodySelection(
+  selection: Readonly<Record<string, string>>,
+  removedIds: ReadonlySet<string>,
+): Readonly<Record<string, string>> {
+  const entries = Object.entries(selection).filter(([parentId, bodyId]) => !removedIds.has(parentId) && !removedIds.has(bodyId));
+  return entries.length === Object.keys(selection).length ? selection : Object.fromEntries(entries);
+}
+
 function hydrateObjectiveRecordsInBucket(bucket: ServerConsoleBucket, objectiveRecords: readonly ObjectiveRecord[]): void {
-  applyPatchToBucket(bucket, { objectiveRecords, objectiveRecordsHydrated: true });
+  let extraPatch: Partial<ConsoleState> = {};
+  if (bucket.serverState.objectiveRecordsHydrated) {
+    const nextIds = new Set<string>();
+    for (const record of objectiveRecords) {
+      nextIds.add(record.id);
+      for (const child of record.sessions ?? []) nextIds.add(child.id);
+    }
+    const disappeared = new Set<string>();
+    for (const prev of bucket.serverState.objectiveRecords) {
+      if (!nextIds.has(prev.id)) disappeared.add(prev.id);
+    }
+    for (const prev of bucket.serverState.nestedObjectiveRecords) {
+      if (!nextIds.has(prev.id)) disappeared.add(prev.id);
+    }
+    if (disappeared.size > 0) {
+      pruneRawRuntimeInBucket(bucket, disappeared);
+      const nestedBodySelection = pruneNestedBodySelection(bucket.serverState.nestedBodySelection, disappeared);
+      let objectiveRecordNotifications = bucket.serverState.objectiveRecordNotifications;
+      for (const id of disappeared) {
+        objectiveRecordNotifications = removeNotificationForObjective(objectiveRecordNotifications, id);
+      }
+      extraPatch = {
+        ...(nestedBodySelection !== bucket.serverState.nestedBodySelection ? { nestedBodySelection } : {}),
+        ...(objectiveRecordNotifications !== bucket.serverState.objectiveRecordNotifications ? { objectiveRecordNotifications } : {}),
+      };
+    }
+  }
+  applyPatchToBucket(bucket, { objectiveRecords, objectiveRecordsHydrated: true, ...extraPatch });
 }
 
 export function hydrateObjectiveRecords(objectiveRecords: readonly ObjectiveRecord[]): void {
@@ -615,13 +655,15 @@ export function applyServerObjectiveUpdate(store: ServerStore, objectiveRecord: 
 
 function applyObjectiveRemovedInBucket(bucket: ServerConsoleBucket, objectiveId: string): void {
   if (!findObjective(objectiveId, readBucketSnapshot(bucket))) return;
+  const removedIds = new Set<string>([objectiveId, ...(bucket.nestedMembersByParent.get(objectiveId) ?? [])]);
+  pruneRawRuntimeInBucket(bucket, removedIds);
   const objectiveRecords = bucket.serverState.objectiveRecords.filter((objectiveRecord) => objectiveRecord.id !== objectiveId);
-  const objectiveRecordNotifications = removeNotificationForObjective(bucket.serverState.objectiveRecordNotifications, objectiveId);
+  let objectiveRecordNotifications = bucket.serverState.objectiveRecordNotifications;
+  for (const id of removedIds) {
+    objectiveRecordNotifications = removeNotificationForObjective(objectiveRecordNotifications, id);
+  }
   const activeObjectiveId = bucket.serverState.activeObjectiveId === objectiveId ? null : bucket.serverState.activeObjectiveId;
-  const selection = Object.entries(bucket.serverState.nestedBodySelection).filter(([parentId, bodyId]) => parentId !== objectiveId && bodyId !== objectiveId);
-  const nestedBodySelection = selection.length === Object.keys(bucket.serverState.nestedBodySelection).length
-    ? bucket.serverState.nestedBodySelection
-    : Object.fromEntries(selection);
+  const nestedBodySelection = pruneNestedBodySelection(bucket.serverState.nestedBodySelection, removedIds);
   applyPatchToBucket(bucket, {
     objectiveRecords,
     objectiveRecordNotifications,
@@ -996,9 +1038,26 @@ export function pruneRemovedCommodoreTheater(commodoreId: string, theaterId: str
   const snapshot = readBucketSnapshot(bucket);
   const objectiveRecordNotifications = pruneNotificationsForTheater(bucket.serverState.objectiveRecordNotifications, theaterId);
   const removedObjectiveIds = new Set(allObjectiveRecords(snapshot).filter((objectiveRecord) => objectiveRecord.commodoreId === commodoreId && objectiveRecord.theaterId === theaterId).map((objectiveRecord) => objectiveRecord.id));
+  const runtimePruned = pruneRawRuntimeInBucket(bucket, removedObjectiveIds);
+  const nestedBodySelection = pruneNestedBodySelection(bucket.serverState.nestedBodySelection, removedObjectiveIds);
   const activeObjectiveId = bucket.serverState.activeObjectiveId && removedObjectiveIds.has(bucket.serverState.activeObjectiveId) ? null : bucket.serverState.activeObjectiveId;
   const activeObjectiveAcknowledged = activeObjectiveId === null ? true : bucket.serverState.activeObjectiveAcknowledged;
-  applyPatchToBucket(bucket, { activeObjectiveId, activeObjectiveAcknowledged, objectiveRecordNotifications });
+  applyPatchToBucket(bucket, {
+    activeObjectiveId,
+    activeObjectiveAcknowledged,
+    objectiveRecordNotifications,
+    ...(nestedBodySelection !== bucket.serverState.nestedBodySelection ? { nestedBodySelection } : {}),
+    ...(runtimePruned
+      ? {
+          objectiveRecordRuntime: deriveNestedRuntime(
+            bucket.rawObjectiveRuntime,
+            bucket.nestedMembersByParent,
+            bucket.pendingUseRequestIds,
+            bucket.serverState.objectiveRecordRuntime,
+          ),
+        }
+      : {}),
+  });
 }
 
 export function dismissNotificationsForObjective(objectiveId: string): void {

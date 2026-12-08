@@ -79,6 +79,13 @@ export function MobileSheetHost({ state }: { readonly state: ConsoleState }) {
     return releaseLayer;
   }, [depth]);
 
+  useEffect(() => () => {
+    if (historyIdRef.current !== null) {
+      releaseOverlayHistory(historyIdRef.current);
+      historyIdRef.current = null;
+    }
+  }, []);
+
   const top = stack.at(-1);
   if (!top) return null;
   if (top.kind === "rename") return <RenameSheet key={top.objectiveId} state={state} objectiveId={top.objectiveId} />;

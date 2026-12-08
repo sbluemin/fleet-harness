@@ -521,8 +521,10 @@ export const WorldLabelsOverlay = memo(
     const lastZoneIdRef = useRef<string>("");
 
     const labelsRootRef = useRef<HTMLDivElement | null>(null);
+    const isSuspended = lifecycle === "suspended" || lifecycle === "closed";
     const sidebarInsetRef = useRef(0);
     useEffect(() => {
+      if (isSuspended) return;
       const hostEl = labelsRootRef.current?.closest<HTMLElement>(".the-world-stage-host") ?? null;
       if (!hostEl) {
         sidebarInsetRef.current = 0;
@@ -537,7 +539,7 @@ export const WorldLabelsOverlay = memo(
       const observer = new MutationObserver(syncInset);
       observer.observe(hostEl, { attributes: true, attributeFilter: ["style"] });
       return () => observer.disconnect();
-    }, []);
+    }, [isSuspended]);
     const ambientChatRectRef = useRef<{
       readonly left: number;
       readonly right: number;
@@ -546,7 +548,7 @@ export const WorldLabelsOverlay = memo(
       readonly hasLines: boolean;
     } | null>(null);
     useEffect(() => {
-      if (standupOpen || chatActive) {
+      if (lifecycle !== "open" || standupOpen || chatActive || suppressAllLabels) {
         ambientChatRectRef.current = null;
         return;
       }
@@ -625,17 +627,14 @@ export const WorldLabelsOverlay = memo(
 
       let pendingRafId = 0;
       const scheduleMeasureAmbientChat = () => {
-        measureAmbientChat();
-        if (pendingRafId !== 0) {
-          window.cancelAnimationFrame(pendingRafId);
-        }
+        if (pendingRafId !== 0) return;
         pendingRafId = window.requestAnimationFrame(() => {
           pendingRafId = 0;
           measureAmbientChat();
         });
       };
 
-      scheduleMeasureAmbientChat();
+      measureAmbientChat();
       const stageRoot = labelsRootRef.current?.closest<HTMLElement>(".the-world-root") ?? null;
       const shellEl = stageRoot?.querySelector<HTMLElement>(".the-world-chat-shell") ?? null;
       const ambientEl = shellEl?.querySelector<HTMLElement>(".the-world-chat-ambient") ?? null;
@@ -652,6 +651,12 @@ export const WorldLabelsOverlay = memo(
         mo = new MutationObserver(scheduleMeasureAmbientChat);
         if (shellEl) {
           mo.observe(shellEl, {
+            attributes: true,
+            attributeFilter: ["class", "style"],
+          });
+        }
+        if (ambientEl) {
+          mo.observe(ambientEl, {
             subtree: true,
             childList: true,
             attributes: true,
@@ -761,7 +766,7 @@ export const WorldLabelsOverlay = memo(
 
     // 60Hz 프레임 루프에서 DOM 쿼리·레이아웃 재계산을 피하기 위해 ResizeObserver로 스테이지 크기를 캐시한다.
     useEffect(() => {
-      if (suppressAllLabels) {
+      if (suppressAllLabels || isSuspended) {
         clearUnusedDeclutterSlots(declutterPoolRef.current, 0);
         return;
       }
@@ -787,7 +792,7 @@ export const WorldLabelsOverlay = memo(
         ro.disconnect();
         clearUnusedDeclutterSlots(declutterPoolRef.current, 0);
       };
-    }, [suppressAllLabels]);
+    }, [isSuspended, suppressAllLabels]);
 
     // Keep priority, role & active-speech actor lookups fresh for 0-GC frame decluttering without adding hook deps.
     selectedActorIdsRef.current.clear();
@@ -838,6 +843,7 @@ export const WorldLabelsOverlay = memo(
           if (el) {
             if (actorAnchorRefs.current.get(actorId) !== el) {
               el.style.visibility = "hidden";
+              el.dataset.anchorHidden = "true";
               actorAnchorRefs.current.set(actorId, el);
               appliedPosCacheRef.current.delete(`actor:${actorId}`);
             }
@@ -859,6 +865,7 @@ export const WorldLabelsOverlay = memo(
           if (el) {
             if (villageAnchorRefs.current.get(villageId) !== el) {
               el.style.visibility = "hidden";
+              el.dataset.anchorHidden = "true";
               villageAnchorRefs.current.set(villageId, el);
               appliedPosCacheRef.current.delete(`village:${villageId}`);
             }
@@ -877,6 +884,7 @@ export const WorldLabelsOverlay = memo(
       if (el) {
         if (playerAnchorRef.current !== el) {
           el.style.visibility = "hidden";
+          el.dataset.anchorHidden = "true";
           playerAnchorRef.current = el;
           appliedPosCacheRef.current.delete("player");
         }
@@ -890,6 +898,7 @@ export const WorldLabelsOverlay = memo(
       if (el) {
         if (districtTooltipRef.current !== el) {
           el.style.visibility = "hidden";
+          el.dataset.anchorHidden = "true";
           districtTooltipRef.current = el;
           appliedPosCacheRef.current.delete("district-tooltip");
         }
@@ -903,6 +912,7 @@ export const WorldLabelsOverlay = memo(
       if (el) {
         if (trophyPlaqueRef.current !== el) {
           el.style.visibility = "hidden";
+          el.dataset.anchorHidden = "true";
           trophyPlaqueRef.current = el;
           appliedPosCacheRef.current.delete("trophy-plaque");
         }
@@ -916,6 +926,7 @@ export const WorldLabelsOverlay = memo(
       if (el) {
         if (noticeBoardAnchorRef.current !== el) {
           el.style.visibility = "hidden";
+          el.dataset.anchorHidden = "true";
           noticeBoardAnchorRef.current = el;
           appliedPosCacheRef.current.delete("notice-board");
         }
@@ -929,6 +940,7 @@ export const WorldLabelsOverlay = memo(
       if (el) {
         if (guildHallAnchorRef.current !== el) {
           el.style.visibility = "hidden";
+          el.dataset.anchorHidden = "true";
           guildHallAnchorRef.current = el;
           appliedPosCacheRef.current.delete("guild-hall");
         }
@@ -942,6 +954,7 @@ export const WorldLabelsOverlay = memo(
       if (el) {
         if (roundtableAnchorRef.current !== el) {
           el.style.visibility = "hidden";
+          el.dataset.anchorHidden = "true";
           roundtableAnchorRef.current = el;
           appliedPosCacheRef.current.delete("roundtable");
         }
@@ -955,6 +968,7 @@ export const WorldLabelsOverlay = memo(
       if (el) {
         if (campfireBenchAnchorRef.current !== el) {
           el.style.visibility = "hidden";
+          el.dataset.anchorHidden = "true";
           campfireBenchAnchorRef.current = el;
           appliedPosCacheRef.current.delete("campfire-bench");
         }
@@ -984,6 +998,8 @@ export const WorldLabelsOverlay = memo(
       if (!visible || opacity <= 0.03) {
         if (!prev) {
           el.style.visibility = "hidden";
+          el.dataset.anchorHidden = "true";
+          el.style.transform = "";
           cache.set(key, {
             x: Number.NaN,
             y: Number.NaN,
@@ -998,6 +1014,11 @@ export const WorldLabelsOverlay = memo(
           });
         } else if (prev.visible) {
           el.style.visibility = "hidden";
+          el.dataset.anchorHidden = "true";
+          el.style.transform = "";
+          prev.x = Number.NaN;
+          prev.y = Number.NaN;
+          prev.scale = 1;
           prev.visible = false;
         }
         return;
@@ -1021,6 +1042,7 @@ export const WorldLabelsOverlay = memo(
 
       if (!prev.visible) {
         el.style.visibility = "visible";
+        delete el.dataset.anchorHidden;
         prev.visible = true;
       }
 

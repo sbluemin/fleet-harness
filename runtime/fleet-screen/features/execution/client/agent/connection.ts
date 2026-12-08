@@ -275,6 +275,10 @@ export function applyRuntime(
   }
 }
 
+export function clearSessionActivity(sessionId: string, targetStore?: ServerStore | null): void {
+  lastActivityBucket.current(targetStore).delete(sessionId);
+}
+
 async function resyncSnapshots(signal: AbortSignal, options: AgentConnectionOptions, targetStore: ServerStore): Promise<void> {
   const [agentClis, sessions] = await Promise.all([
     fetchAgentState(signal, targetStore),
@@ -282,5 +286,10 @@ async function resyncSnapshots(signal: AbortSignal, options: AgentConnectionOpti
   ]);
   hydrateAgentClis(agentClis, targetStore);
   hydrateSessions(sessions, targetStore);
+  const liveIds = new Set(sessions.map((session) => session.sessionId));
+  const activityMap = lastActivityBucket.current(targetStore);
+  for (const existingId of [...activityMap.keys()]) {
+    if (!liveIds.has(existingId)) activityMap.delete(existingId);
+  }
   for (const session of sessions) applyRuntime(options, session.sessionId, sessionRuntime(session), targetStore);
 }

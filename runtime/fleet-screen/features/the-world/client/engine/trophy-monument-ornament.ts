@@ -29,7 +29,7 @@ import {
   SRGBColorSpace,
 } from "three";
 
-import { markSharedGeometry } from "./instanced-buckets.js";
+import { markSharedGeometry, markSharedMaterial } from "./instanced-buckets.js";
 
 export type TrophyMonumentRank = 1 | 2 | 3 | 4 | 5;
 
@@ -106,6 +106,17 @@ interface SharedOrnamentGeos {
 }
 
 let sharedGeos: SharedOrnamentGeos | null = null;
+let sharedGeoRefCount = 0;
+
+function disposeCanvasTexture(tex: CanvasTexture | null | undefined): void {
+  if (!tex) return;
+  const img = tex.image as unknown;
+  if (typeof HTMLCanvasElement !== "undefined" && img instanceof HTMLCanvasElement) {
+    img.width = 0;
+    img.height = 0;
+  }
+  tex.dispose();
+}
 
 function createStarReliefGeometry(): BufferGeometry {
   const shape = new Shape();
@@ -198,7 +209,8 @@ function createUplightSkirtGeometry(): BufferGeometry {
   return markSharedGeometry(geo);
 }
 
-function getSharedGeos(): SharedOrnamentGeos {
+function acquireSharedGeos(): SharedOrnamentGeos {
+  sharedGeoRefCount += 1;
   if (sharedGeos) return sharedGeos;
   const groundPool = new PlaneGeometry(2.55, 2.55);
   groundPool.rotateX(-Math.PI * 0.5);
@@ -221,6 +233,37 @@ function getSharedGeos(): SharedOrnamentGeos {
     uplightSkirt: createUplightSkirtGeometry(),
   };
   return sharedGeos;
+}
+
+function disposeSharedGeosPool(): void {
+  if (!sharedGeos) return;
+  sharedGeos.plaquePlate.dispose();
+  sharedGeos.plaqueBezelTop.dispose();
+  sharedGeos.plaqueBezelSide.dispose();
+  sharedGeos.starRelief.dispose();
+  sharedGeos.crestBar.dispose();
+  sharedGeos.crestGem.dispose();
+  sharedGeos.shoulderLeaf.dispose();
+  sharedGeos.baseFillet.dispose();
+  sharedGeos.puckBody.dispose();
+  sharedGeos.puckLens.dispose();
+  sharedGeos.groundPool.dispose();
+  sharedGeos.uplightSkirt.dispose();
+  sharedGeos = null;
+}
+
+function releaseSharedGeos(): void {
+  if (sharedGeoRefCount > 0) {
+    sharedGeoRefCount -= 1;
+  }
+  if (sharedGeoRefCount === 0) {
+    disposeSharedGeosPool();
+  }
+}
+
+export function disposeSharedTrophyOrnamentGeometries(): void {
+  if (sharedGeoRefCount > 0) return;
+  disposeSharedGeosPool();
 }
 
 function drawLaurelLeaf(
@@ -536,34 +579,266 @@ function createPlaqueTextures(
   return { albedo, bump };
 }
 
+interface SharedTrophyLightMaterials {
+  refCount: number;
+  readonly puckHousingMat: MeshStandardMaterial;
+  readonly puckLensMat: MeshStandardMaterial;
+  readonly groundPoolMat: ShaderMaterial;
+  readonly uplightSkirtMat: ShaderMaterial;
+}
+
+interface SharedPlaqueEntry {
+  refCount: number;
+  readonly albedo: CanvasTexture | null;
+  readonly bump: CanvasTexture | null;
+  readonly mat: MeshStandardMaterial;
+}
+
+interface SharedMaterialEntry {
+  refCount: number;
+  readonly mat: MeshStandardMaterial;
+}
+
+let sharedTrophyLightMats: SharedTrophyLightMaterials | null = null;
+const sharedPlaquePool = new Map<string, SharedPlaqueEntry>();
+const sharedBrassTrimPool = new Map<number, SharedMaterialEntry>();
+const sharedGemPool = new Map<number, SharedMaterialEntry>();
+
+function acquireSharedTrophyLightMats(): SharedTrophyLightMaterials {
+  if (sharedTrophyLightMats) {
+    sharedTrophyLightMats.refCount += 1;
+    return sharedTrophyLightMats;
+  }
+  sharedTrophyLightMats = {
+    refCount: 1,
+    puckHousingMat: markSharedMaterial(
+      new MeshStandardMaterial({
+        color: 0x3b352c,
+        roughness: 0.72,
+        metalness: 0.48,
+      }),
+    ),
+    puckLensMat: markSharedMaterial(
+      new MeshStandardMaterial({
+        color: 0xf4ebd8,
+        roughness: 0.25,
+        metalness: 0.05,
+        emissive: new Color(0xffe9c2),
+        emissiveIntensity: 0,
+      }),
+    ),
+    groundPoolMat: markSharedMaterial(
+      new ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        blending: AdditiveBlending,
+        uniforms: {
+          uOpacity: { value: 0 },
+          uColor: { value: new Color(0xffebd0) },
+        },
+        vertexShader: /* glsl */ `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform float uOpacity;
+          uniform vec3 uColor;
+          varying vec2 vUv;
+          void main() {
+            vec2 p = (vUv - 0.5) * 2.0;
+            float r = length(p);
+            float innerMask = smoothstep(0.36, 0.56, r);
+            float outerFade = pow(max(0.0, 1.0 - smoothstep(0.54, 1.0, r)), 1.9);
+            float ang = atan(p.y, p.x);
+            float scallop = 0.80 + 0.20 * cos(ang * 4.0 + 3.14159265);
+            float alpha = innerMask * outerFade * scallop * uOpacity;
+            if (alpha < 0.002) discard;
+            gl_FragColor = vec4(uColor * alpha, alpha);
+          }
+        `,
+      }),
+    ),
+    uplightSkirtMat: markSharedMaterial(
+      new ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        side: DoubleSide,
+        blending: AdditiveBlending,
+        uniforms: {
+          uOpacity: { value: 0 },
+          uColor: { value: new Color(0xffe9c7) },
+        },
+        vertexShader: /* glsl */ `
+          varying vec2 vUv;
+          varying vec3 vWorldNormal;
+          varying vec3 vWorldPos;
+          void main() {
+            vUv = uv;
+            vec4 wp = modelMatrix * vec4(position, 1.0);
+            vWorldPos = wp.xyz;
+            vWorldNormal = normalize(mat3(modelMatrix) * normal);
+            gl_Position = projectionMatrix * viewMatrix * wp;
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform float uOpacity;
+          uniform vec3 uColor;
+          varying vec2 vUv;
+          varying vec3 vWorldNormal;
+          varying vec3 vWorldPos;
+          void main() {
+            float h = vUv.y;
+            float bottomIn = smoothstep(0.0, 0.14, h);
+            float topOut = pow(max(0.0, 1.0 - h), 2.55);
+            float ang = vUv.x * 6.2831853;
+            float scallop = 0.72 + 0.28 * cos(ang * 4.0 + 3.14159265);
+            vec3 viewDir = normalize(cameraPosition - vWorldPos);
+            float facing = pow(abs(dot(normalize(vWorldNormal), viewDir)), 1.25);
+            float alpha = bottomIn * topOut * scallop * facing * uOpacity;
+            if (alpha < 0.002) discard;
+            gl_FragColor = vec4(uColor * alpha, alpha);
+          }
+        `,
+      }),
+    ),
+  };
+  return sharedTrophyLightMats;
+}
+
+function releaseSharedTrophyLightMats(): void {
+  if (!sharedTrophyLightMats) return;
+  sharedTrophyLightMats.refCount -= 1;
+  if (sharedTrophyLightMats.refCount <= 0) {
+    sharedTrophyLightMats.puckHousingMat.dispose();
+    sharedTrophyLightMats.puckLensMat.dispose();
+    sharedTrophyLightMats.groundPoolMat.dispose();
+    sharedTrophyLightMats.uplightSkirtMat.dispose();
+    sharedTrophyLightMats = null;
+  }
+}
+
+function acquireSharedPlaque(
+  rank: TrophyMonumentRank,
+  prCount: number,
+  completedCount: number,
+): { readonly key: string; readonly entry: SharedPlaqueEntry } {
+  const hasProgress = completedCount > 0 || prCount > 0 ? 1 : 0;
+  const hasPr = prCount > 0 ? 1 : 0;
+  const key = `${rank}:${hasProgress}:${hasPr}`;
+  const existing = sharedPlaquePool.get(key);
+  if (existing) {
+    existing.refCount += 1;
+    return { key, entry: existing };
+  }
+  const textures = createPlaqueTextures(rank, prCount, completedCount);
+  const mat = markSharedMaterial(
+    new MeshStandardMaterial({
+      color: textures ? 0xffffff : 0xb8862b,
+      map: textures?.albedo ?? null,
+      bumpMap: textures?.bump ?? null,
+      bumpScale: 0.018,
+      roughness: rank >= 3 ? 0.34 : 0.42,
+      metalness: rank >= 3 ? 0.72 : 0.62,
+      emissive: new Color(0xffe1aa),
+      emissiveIntensity: 0,
+    }),
+  );
+  const entry: SharedPlaqueEntry = {
+    refCount: 1,
+    albedo: textures?.albedo ?? null,
+    bump: textures?.bump ?? null,
+    mat,
+  };
+  sharedPlaquePool.set(key, entry);
+  return { key, entry };
+}
+
+function releaseSharedPlaque(key: string): void {
+  const entry = sharedPlaquePool.get(key);
+  if (!entry) return;
+  entry.refCount -= 1;
+  if (entry.refCount <= 0) {
+    entry.mat.dispose();
+    disposeCanvasTexture(entry.albedo);
+    disposeCanvasTexture(entry.bump);
+    sharedPlaquePool.delete(key);
+  }
+}
+
+function acquireSharedBrassTrim(rank: TrophyMonumentRank): { readonly key: number; readonly mat: MeshStandardMaterial } {
+  const key = rank >= 3 ? 3 : rank === 2 ? 2 : 1;
+  const existing = sharedBrassTrimPool.get(key);
+  if (existing) {
+    existing.refCount += 1;
+    return { key, mat: existing.mat };
+  }
+  const mat = markSharedMaterial(
+    new MeshStandardMaterial({
+      color: key === 3 ? 0xf5cc62 : key === 2 ? 0xe4b54a : 0xc89a3e,
+      roughness: 0.28,
+      metalness: 0.80,
+      emissive: new Color(0xffdfa0),
+      emissiveIntensity: 0,
+    }),
+  );
+  sharedBrassTrimPool.set(key, { refCount: 1, mat });
+  return { key, mat };
+}
+
+function releaseSharedBrassTrim(key: number): void {
+  const entry = sharedBrassTrimPool.get(key);
+  if (!entry) return;
+  entry.refCount -= 1;
+  if (entry.refCount <= 0) {
+    entry.mat.dispose();
+    sharedBrassTrimPool.delete(key);
+  }
+}
+
+function acquireSharedGemMat(toneHex: number): MeshStandardMaterial {
+  const existing = sharedGemPool.get(toneHex);
+  if (existing) {
+    existing.refCount += 1;
+    return existing.mat;
+  }
+  const enamelCol = new Color(toneHex).lerp(new Color(0xf6d379), 0.36);
+  const mat = markSharedMaterial(
+    new MeshStandardMaterial({
+      color: enamelCol,
+      roughness: 0.24,
+      metalness: 0.32,
+      emissive: enamelCol.clone(),
+      emissiveIntensity: 0.06,
+    }),
+  );
+  sharedGemPool.set(toneHex, { refCount: 1, mat });
+  return mat;
+}
+
+function releaseSharedGemMat(toneHex: number): void {
+  const entry = sharedGemPool.get(toneHex);
+  if (!entry) return;
+  entry.refCount -= 1;
+  if (entry.refCount <= 0) {
+    entry.mat.dispose();
+    sharedGemPool.delete(toneHex);
+  }
+}
+
 export function createTrophyMonumentOrnament(
   options: TrophyMonumentOrnamentOptions,
 ): TrophyMonumentOrnamentHandle {
   const rank = computeTrophyMonumentRank(options);
-  const geos = getSharedGeos();
+  const geos = acquireSharedGeos();
   const root = new Group();
   root.name = `trophy-monument-ornament:rank-${rank}`;
 
-  const ownedMaterials: (MeshStandardMaterial | ShaderMaterial)[] = [];
-  const ownedTextures: CanvasTexture[] = [];
-
-  const textures = createPlaqueTextures(rank, options.prCount, options.completedCount);
-  if (textures) {
-    ownedTextures.push(textures.albedo, textures.bump);
-  }
-
-  // 1. 각인 황동 명판 본체 (기존 무지 황동 사각형 정면에 1.4mm 밀착 안착)
-  const plaqueMat = new MeshStandardMaterial({
-    color: textures ? 0xffffff : 0xb8862b,
-    map: textures?.albedo ?? null,
-    bumpMap: textures?.bump ?? null,
-    bumpScale: 0.018,
-    roughness: rank >= 3 ? 0.34 : 0.42,
-    metalness: rank >= 3 ? 0.72 : 0.62,
-    emissive: new Color(0xffe1aa),
-    emissiveIntensity: 0,
-  });
-  ownedMaterials.push(plaqueMat);
+  // 1. 각인 황동 명판 본체 (동일 등급·성과 플래그 조합은 512×288 캔버스·재질 공유)
+  const plaquePoolHandle = acquireSharedPlaque(rank, options.prCount, options.completedCount);
+  const plaqueMat = plaquePoolHandle.entry.mat;
 
   const plaqueMesh = new Mesh(geos.plaquePlate, plaqueMat);
   plaqueMesh.position.set(PLAQUE_CX, PLAQUE_CY, PLAQUE_FRONT_Z + 0.0018);
@@ -572,14 +847,8 @@ export function createTrophyMonumentOrnament(
   root.add(plaqueMesh);
 
   // 2. 입체 황동 테두리 몰딩 + 3D 양각 별표 릴리프 (1~5성)
-  const brassTrimMat = new MeshStandardMaterial({
-    color: rank >= 3 ? 0xf5cc62 : rank === 2 ? 0xe4b54a : 0xc89a3e,
-    roughness: 0.28,
-    metalness: 0.80,
-    emissive: new Color(0xffdfa0),
-    emissiveIntensity: 0,
-  });
-  ownedMaterials.push(brassTrimMat);
+  const brassPoolHandle = acquireSharedBrassTrim(rank);
+  const brassTrimMat = brassPoolHandle.mat;
 
   const topBezel = new Mesh(geos.plaqueBezelTop, brassTrimMat);
   topBezel.position.set(PLAQUE_CX, PLAQUE_CY + PLAQUE_H * 0.5 + 0.003, PLAQUE_FRONT_Z + 0.003);
@@ -613,6 +882,7 @@ export function createTrophyMonumentOrnament(
 
   // 3. 등급별 차별화 장식 (Rank 2+: 상단 크레스트 바 / Rank 3+: 사령관 톤 법랑 문장 + 기단 숄더 월계 릴리프 / Rank 5: 하단 금테)
   let gemMat: MeshStandardMaterial | null = null;
+  let gemToneKey: number | null = null;
   if (rank >= 2) {
     const crestBar = new Mesh(geos.crestBar, brassTrimMat);
     crestBar.position.set(PLAQUE_CX, PLAQUE_CY + PLAQUE_H * 0.5 + 0.016, PLAQUE_FRONT_Z + 0.001);
@@ -620,15 +890,8 @@ export function createTrophyMonumentOrnament(
     root.add(crestBar);
   }
   if (rank >= 3) {
-    const enamelCol = new Color(options.toneHex).lerp(new Color(0xf6d379), 0.36);
-    gemMat = new MeshStandardMaterial({
-      color: enamelCol,
-      roughness: 0.24,
-      metalness: 0.32,
-      emissive: enamelCol.clone(),
-      emissiveIntensity: 0.06,
-    });
-    ownedMaterials.push(gemMat);
+    gemToneKey = options.toneHex;
+    gemMat = acquireSharedGemMat(gemToneKey);
     const gemMesh = new Mesh(geos.crestGem, gemMat);
     gemMesh.rotation.x = Math.PI * 0.5;
     gemMesh.position.set(PLAQUE_CX, PLAQUE_CY + PLAQUE_H * 0.5 + 0.019, PLAQUE_FRONT_Z + 0.008);
@@ -658,20 +921,9 @@ export function createTrophyMonumentOrnament(
     root.add(baseFilletMesh);
   }
 
-  // 4. 은은한 야간 받침 업라이트 (4모서리 소형 매립 조명 + 부드러운 바닥 온백 링 + 저프로파일 받침 워시)
-  const puckHousingMat = new MeshStandardMaterial({
-    color: 0x3b352c,
-    roughness: 0.72,
-    metalness: 0.48,
-  });
-  const puckLensMat = new MeshStandardMaterial({
-    color: 0xf4ebd8,
-    roughness: 0.25,
-    metalness: 0.05,
-    emissive: new Color(0xffe9c2),
-    emissiveIntensity: 0,
-  });
-  ownedMaterials.push(puckHousingMat, puckLensMat);
+  // 4. 은은한 야간 받침 업라이트 (전 기념비 공통 공유 머티리얼 풀)
+  const lightMats = acquireSharedTrophyLightMats();
+  const { puckHousingMat, puckLensMat, groundPoolMat, uplightSkirtMat } = lightMats;
 
   const puckAngles = [Math.PI * 0.25, Math.PI * 0.75, -Math.PI * 0.25, -Math.PI * 0.75] as const;
   for (let pi = 0; pi < puckAngles.length; pi += 1) {
@@ -685,89 +937,12 @@ export function createTrophyMonumentOrnament(
     root.add(body, lens);
   }
 
-  // 4b. 바닥 온백 은은한 반사 풀 (과노출 금지, 받침 가장자리 r≈0.70m 부근에서 부드럽게 감쇠)
-  const groundPoolMat = new ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    blending: AdditiveBlending,
-    uniforms: {
-      uOpacity: { value: 0 },
-      uColor: { value: new Color(0xffebd0) },
-    },
-    vertexShader: /* glsl */ `
-      varying vec2 vUv;
-      void main() {
-        vUv = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform float uOpacity;
-      uniform vec3 uColor;
-      varying vec2 vUv;
-      void main() {
-        vec2 p = (vUv - 0.5) * 2.0;
-        float r = length(p);
-        float innerMask = smoothstep(0.36, 0.56, r);
-        float outerFade = pow(max(0.0, 1.0 - smoothstep(0.54, 1.0, r)), 1.9);
-        float ang = atan(p.y, p.x);
-        float scallop = 0.80 + 0.20 * cos(ang * 4.0 + 3.14159265);
-        float alpha = innerMask * outerFade * scallop * uOpacity;
-        if (alpha < 0.002) discard;
-        gl_FragColor = vec4(uColor * alpha, alpha);
-      }
-    `,
-  });
-  ownedMaterials.push(groundPoolMat);
   const groundPoolMesh = new Mesh(geos.groundPool, groundPoolMat);
   groundPoolMesh.position.set(PLAQUE_CX, 0.026, 0);
   groundPoolMesh.renderOrder = 2;
   groundPoolMesh.visible = false;
   root.add(groundPoolMesh);
 
-  // 4c. 받침 하단(y=0.03..0.82m)에 밀착해 위로 부드럽게 감싸는 저강도 프레넬 업라이트 워시 (빛기둥 절대 없음)
-  const uplightSkirtMat = new ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    side: DoubleSide,
-    blending: AdditiveBlending,
-    uniforms: {
-      uOpacity: { value: 0 },
-      uColor: { value: new Color(0xffe9c7) },
-    },
-    vertexShader: /* glsl */ `
-      varying vec2 vUv;
-      varying vec3 vWorldNormal;
-      varying vec3 vWorldPos;
-      void main() {
-        vUv = uv;
-        vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWorldPos = wp.xyz;
-        vWorldNormal = normalize(mat3(modelMatrix) * normal);
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform float uOpacity;
-      uniform vec3 uColor;
-      varying vec2 vUv;
-      varying vec3 vWorldNormal;
-      varying vec3 vWorldPos;
-      void main() {
-        float h = vUv.y;
-        float bottomIn = smoothstep(0.0, 0.14, h);
-        float topOut = pow(max(0.0, 1.0 - h), 2.55);
-        float ang = vUv.x * 6.2831853;
-        float scallop = 0.72 + 0.28 * cos(ang * 4.0 + 3.14159265);
-        vec3 viewDir = normalize(cameraPosition - vWorldPos);
-        float facing = pow(abs(dot(normalize(vWorldNormal), viewDir)), 1.25);
-        float alpha = bottomIn * topOut * scallop * facing * uOpacity;
-        if (alpha < 0.002) discard;
-        gl_FragColor = vec4(uColor * alpha, alpha);
-      }
-    `,
-  });
-  ownedMaterials.push(uplightSkirtMat);
   const uplightSkirtMesh = new Mesh(geos.uplightSkirt, uplightSkirtMat);
   uplightSkirtMesh.position.set(PLAQUE_CX, 0, 0);
   uplightSkirtMesh.renderOrder = 3;
@@ -806,14 +981,13 @@ export function createTrophyMonumentOrnament(
       if (disposed) return;
       disposed = true;
       root.removeFromParent();
-      for (const tex of ownedTextures) {
-        tex.dispose();
+      releaseSharedPlaque(plaquePoolHandle.key);
+      releaseSharedBrassTrim(brassPoolHandle.key);
+      if (gemToneKey !== null) {
+        releaseSharedGemMat(gemToneKey);
       }
-      ownedTextures.length = 0;
-      for (const mat of ownedMaterials) {
-        mat.dispose();
-      }
-      ownedMaterials.length = 0;
+      releaseSharedTrophyLightMats();
+      releaseSharedGeos();
     },
   };
 }

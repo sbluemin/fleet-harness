@@ -30,6 +30,11 @@ export function recordObjectiveReveal(event: ObjectiveReveal): void {
   for (const listener of revealListeners) listener();
 }
 
+export function clearObjectiveReveal(objectiveId: string): void {
+  if (!reveals.delete(objectiveId)) return;
+  for (const listener of revealListeners) listener();
+}
+
 export function getObjectiveReveal(objectiveId: string): ObjectiveReveal | null {
   return reveals.get(objectiveId) ?? null;
 }

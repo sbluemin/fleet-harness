@@ -1747,6 +1747,7 @@ export function enterTheWorld(options?: { readonly reducedMotion?: boolean; read
       sharedTheaterArcId: null,
       districtContextMenu: null,
       companionActorIds: [],
+      localSpeeches: {},
       emoteWheelOpen: false,
       skyQuickMenu: null,
       photoSnapshotPreview: null,
@@ -1834,6 +1835,7 @@ function closeWorldBucketImmediate(bucket: WorldBucket, server: ServerStore | nu
     sharedTheaterArcId: null,
     districtContextMenu: null,
     companionActorIds: [],
+    localSpeeches: {},
     emoteWheelOpen: false,
     skyQuickMenu: null,
     photoSnapshotPreview: null,
@@ -1959,6 +1961,7 @@ export function exitTheWorld(options?: { readonly reducedMotion?: boolean; reado
         hoveredDistrictId: null,
         districtContextMenu: null,
         companionActorIds: [],
+        localSpeeches: {},
         emoteWheelOpen: false,
         skyQuickMenu: null,
         photoSnapshotPreview: null,
@@ -3427,6 +3430,37 @@ export function pushActorSpeech(actorId: string, text: string): void {
       ...storeRef.state.localSpeeches,
       [actorId]: { text, nonce: nextNonce() },
     },
+  };
+  emit();
+}
+
+/** 현재 스냅샷에 존재하지 않는 이탈 액터의 `localSpeeches` 항목만 정리한다. */
+export function pruneLocalSpeeches(activeActors: readonly { readonly id: string }[]): void {
+  const prev = storeRef.state.localSpeeches;
+  const prevKeys = Object.keys(prev);
+  if (prevKeys.length === 0) return;
+  const activeIds = new Set<string>();
+  for (let i = 0; i < activeActors.length; i += 1) {
+    activeIds.add(activeActors[i]!.id);
+  }
+  let removed = false;
+  for (let i = 0; i < prevKeys.length; i += 1) {
+    if (!activeIds.has(prevKeys[i]!)) {
+      removed = true;
+      break;
+    }
+  }
+  if (!removed) return;
+  const next: Record<string, { readonly text: string; readonly nonce: number }> = {};
+  for (let i = 0; i < prevKeys.length; i += 1) {
+    const key = prevKeys[i]!;
+    if (activeIds.has(key)) {
+      next[key] = prev[key]!;
+    }
+  }
+  storeRef.state = {
+    ...storeRef.state,
+    localSpeeches: next,
   };
   emit();
 }

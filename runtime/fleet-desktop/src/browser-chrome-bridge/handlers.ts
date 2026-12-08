@@ -82,6 +82,10 @@ export interface ChromeBridgeDispatcherBundle {
   ): Readonly<Record<ChromeBridgeActionName, (args: unknown) => Promise<unknown> | unknown>>;
   /** Validate wire action name + args via `validateChromeBridgeCall`, authorize surface, and invoke handler. */
   dispatch(actionName: string, rawArgs: unknown, caller: ChromeBridgeCaller): Promise<unknown>;
+  /** Abort in-flight suggest requests and drop per-surface queue state when a surface closes. */
+  clearSurface(surface: ChromeSurfaceRef): void;
+  /** Abort in-flight suggest requests and drop per-surface queue state for a torn-down connection. */
+  closeConnection(connectionId: string): void;
   /** Abort in-flight suggest timers and reject pending local attachment promises cleanly. */
   dispose(): void;
 }
@@ -418,7 +422,7 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
       const base = objectiveBasePath(surface);
       if (!query || !base) {
         tracker.abort = null;
-        suggestState.set(key, tracker);
+        suggestState.delete(key);
         return { suggestions: [], settings: surface.getSuggestSettings() };
       }
 
@@ -428,108 +432,117 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(SUGGEST_TIMEOUT_MS)]);
 
       let settings = surface.getSuggestSettings();
-      if (settings === null) {
-        try {
-          const settingsResponse = await surface.fetchConsole("/api/v1/browser/suggestion-settings", {
-            method: "GET",
-            signal,
-          });
-          const body = settingsResponse.ok
-            ? (await settingsResponse.json()) as { enabled?: unknown; prompted?: unknown }
-            : null;
-          if (body && typeof body.enabled === "boolean" && typeof body.prompted === "boolean") {
-            settings = { enabled: body.enabled, prompted: body.prompted, saving: false, failed: false };
-            surface.patchUi({ suggest: settings });
-          } else {
+      try {
+        if (settings === null) {
+          try {
+            const settingsResponse = await surface.fetchConsole("/api/v1/browser/suggestion-settings", {
+              method: "GET",
+              signal,
+            });
+            const body = settingsResponse.ok
+              ? (await settingsResponse.json()) as { enabled?: unknown; prompted?: unknown }
+              : null;
+            if (body && typeof body.enabled === "boolean" && typeof body.prompted === "boolean") {
+              settings = { enabled: body.enabled, prompted: body.prompted, saving: false, failed: false };
+              surface.patchUi({ suggest: settings });
+            } else {
+              surface.patchUi({ suggest: null });
+            }
+          } catch {
             surface.patchUi({ suggest: null });
           }
-        } catch {
-          surface.patchUi({ suggest: null });
         }
-      }
 
-      const history: ChromeSuggestion[] = [];
-      try {
-        const response = await surface.fetchConsole(`${base}/history`, {
-          method: "POST",
-          body: { query },
-          signal,
-        });
-        if (response.ok) {
-          const data = (await response.json()) as { history?: { id?: unknown; url?: unknown; title?: unknown }[] };
-          const items = (Array.isArray(data.history) ? data.history : [])
-            .filter(
-              (item): item is { id: string; url: string; title: string } =>
-                typeof item.id === "string"
-                && HISTORY_ID_RE.test(item.id)
-                && typeof item.url === "string"
-                && HTTP_URL_RE.test(item.url)
-                && typeof item.title === "string",
-            )
-            .slice(0, SUGGEST_LIMIT);
-          const icons = await Promise.all(
-            items.map(async (item) => {
-              try {
-                const icon = await surface.fetchConsole!(`${base}/favicon?historyId=${item.id}`, {
-                  method: "GET",
-                  signal,
-                });
-                if (!icon.ok) return null;
-                const mime = icon.headers.get("content-type") ?? "";
-                if (!FAVICON_MIME_RE.test(mime)) return null;
-                const bytes = Buffer.from(await icon.arrayBuffer());
-                return bytes.length > 0 && bytes.length <= FAVICON_MAX_BYTES
-                  ? `data:${mime};base64,${bytes.toString("base64")}`
-                  : null;
-              } catch {
-                return null;
-              }
-            }),
-          );
-          items.forEach((item, index) => {
-            history.push({
-              value: item.url,
-              title: item.title || item.url,
-              favicon: icons[index] ?? null,
-              history: true,
-            });
-          });
-        }
-      } catch {
-        /* History suggestions are best-effort. */
-      }
-
-      const search: ChromeSuggestion[] = [];
-      if (settings?.enabled === true && !addressLike(query)) {
+        const history: ChromeSuggestion[] = [];
         try {
-          const response = await surface.fetchConsole("/api/v1/browser/suggest", {
+          const response = await surface.fetchConsole(`${base}/history`, {
             method: "POST",
             body: { query },
             signal,
           });
           if (response.ok) {
-            const data = (await response.json()) as { suggestions?: unknown };
-            if (Array.isArray(data.suggestions)) {
-              for (const value of new Set(
-                data.suggestions.filter(
-                  (item): item is string => typeof item === "string" && item.trim().length > 0 && item.length <= 256,
-                ),
-              )) {
-                if (search.length < SUGGEST_LIMIT) {
-                  search.push({ value, title: value, favicon: null, history: false });
+            const data = (await response.json()) as { history?: { id?: unknown; url?: unknown; title?: unknown }[] };
+            const items = (Array.isArray(data.history) ? data.history : [])
+              .filter(
+                (item): item is { id: string; url: string; title: string } =>
+                  typeof item.id === "string"
+                  && HISTORY_ID_RE.test(item.id)
+                  && typeof item.url === "string"
+                  && HTTP_URL_RE.test(item.url)
+                  && typeof item.title === "string",
+              )
+              .slice(0, SUGGEST_LIMIT);
+            const icons = await Promise.all(
+              items.map(async (item) => {
+                try {
+                  const icon = await surface.fetchConsole!(`${base}/favicon?historyId=${item.id}`, {
+                    method: "GET",
+                    signal,
+                  });
+                  if (!icon.ok) return null;
+                  const mime = icon.headers.get("content-type") ?? "";
+                  if (!FAVICON_MIME_RE.test(mime)) return null;
+                  const bytes = Buffer.from(await icon.arrayBuffer());
+                  return bytes.length > 0 && bytes.length <= FAVICON_MAX_BYTES
+                    ? `data:${mime};base64,${bytes.toString("base64")}`
+                    : null;
+                } catch {
+                  return null;
+                }
+              }),
+            );
+            items.forEach((item, index) => {
+              history.push({
+                value: item.url,
+                title: item.title || item.url,
+                favicon: icons[index] ?? null,
+                history: true,
+              });
+            });
+          }
+        } catch {
+          /* History suggestions are best-effort. */
+        }
+
+        const search: ChromeSuggestion[] = [];
+        if (settings?.enabled === true && !addressLike(query)) {
+          try {
+            const response = await surface.fetchConsole("/api/v1/browser/suggest", {
+              method: "POST",
+              body: { query },
+              signal,
+            });
+            if (response.ok) {
+              const data = (await response.json()) as { suggestions?: unknown };
+              if (Array.isArray(data.suggestions)) {
+                for (const value of new Set(
+                  data.suggestions.filter(
+                    (item): item is string => typeof item === "string" && item.trim().length > 0 && item.length <= 256,
+                  ),
+                )) {
+                  if (search.length < SUGGEST_LIMIT) {
+                    search.push({ value, title: value, favicon: null, history: false });
+                  }
                 }
               }
             }
+          } catch {
+            /* External search suggestions are best-effort. */
           }
-        } catch {
-          /* External search suggestions are best-effort. */
+        }
+
+        if (tracker.seq !== currentSeq || signal.aborted) {
+          return { suggestions: [], settings };
+        }
+        return { suggestions: [...history, ...search], settings };
+      } finally {
+        if (tracker.abort === controller) {
+          tracker.abort = null;
+          if (suggestState.get(key) === tracker) {
+            suggestState.delete(key);
+          }
         }
       }
-
-      if (tracker.seq !== currentSeq || signal.aborted) {
-        return { suggestions: [], settings };
-      }
-      return { suggestions: [...history, ...search], settings };
     },
 
     async setSuggestEnabled(args, caller) {
@@ -825,7 +838,13 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
         })
         .catch(() => undefined);
       remoteInputQueues.set(key, next);
-      await next;
+      try {
+        await next;
+      } finally {
+        if (remoteInputQueues.get(key) === next) {
+          remoteInputQueues.delete(key);
+        }
+      }
     },
 
     async answerSelectPopup(args, caller) {
@@ -1012,6 +1031,30 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
     return await fn(validated.args, caller);
   };
 
+  const clearSurface = (surface: ChromeSurfaceRef): void => {
+    const key = surfaceRefKey(surface);
+    const entry = suggestState.get(key);
+    if (entry) {
+      entry.abort?.abort();
+      entry.abort = null;
+      suggestState.delete(key);
+    }
+    remoteInputQueues.delete(key);
+  };
+
+  const closeConnection = (connectionId: string): void => {
+    const prefix = `${connectionId}\0`;
+    for (const [key, entry] of [...suggestState.entries()]) {
+      if (!key.startsWith(prefix)) continue;
+      entry.abort?.abort();
+      entry.abort = null;
+      suggestState.delete(key);
+    }
+    for (const key of [...remoteInputQueues.keys()]) {
+      if (key.startsWith(prefix)) remoteInputQueues.delete(key);
+    }
+  };
+
   const dispose = (): void => {
     for (const entry of suggestState.values()) {
       entry.abort?.abort();
@@ -1028,6 +1071,8 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
     bindCaller,
     bindCallerByActionName,
     dispatch,
+    clearSurface,
+    closeConnection,
     dispose,
   };
 }

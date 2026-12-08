@@ -484,6 +484,11 @@ describe("client store classification table and per-server core isolation (M1-ë‚
     });
     markServerAttentionRead(storeOpen, "commodore:comm-1");
     expect(getServerAttentionSnapshot(storeOpen).unread).toBe(0);
+    // Removed commodore evicts its unread key without waiting for server activation
+    connOpen.emitEvent("/api/v1/objectives/events", "commodore", JSON.stringify({ op: "transcript", commodoreId: "comm-gone", entry: { from: "commodore" } }));
+    expect(getServerAttentionSnapshot(storeOpen).unread).toBe(1);
+    connOpen.emitEvent("/api/v1/objectives/events", "commodore", JSON.stringify({ op: "removed", commodoreId: "comm-gone" }));
+    expect(getServerAttentionSnapshot(storeOpen).unread).toBe(0);
 
     // Legacy 404 server pins rosterStatus = "unsupported" and does not retry
     const stopLegacy = startServerAttention(storeLegacy, { isActive: () => false });

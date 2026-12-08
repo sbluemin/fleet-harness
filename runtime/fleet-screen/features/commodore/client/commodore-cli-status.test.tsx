@@ -137,4 +137,28 @@ describe("commodore CLI status gate", () => {
     expect(seen).toBe("ready");
     expect(reader).toHaveBeenCalledTimes(2);
   });
+
+  it("aborts in-flight cli-status probes on scope change and unmount (M21)", async () => {
+    const signals: Array<AbortSignal | undefined> = [];
+    const reader = vi.fn((signal?: AbortSignal) => {
+      signals.push(signal);
+      return new Promise<"ready">(() => {});
+    });
+    const Probe = ({ scopeKey }: { readonly scopeKey: string }) => {
+      useCliStatusProbe(scopeKey, true, null, reader);
+      return null;
+    };
+    root = mount(createElement(Probe, { scopeKey: "cmd-1" }));
+    expect(signals).toHaveLength(1);
+    expect(signals[0]?.aborted).toBe(false);
+
+    act(() => { root!.render(createElement(Probe, { scopeKey: "cmd-2" })); });
+    expect(signals).toHaveLength(2);
+    expect(signals[0]?.aborted).toBe(true);
+    expect(signals[1]?.aborted).toBe(false);
+
+    act(() => { root!.unmount(); });
+    root = null;
+    expect(signals[1]?.aborted).toBe(true);
+  });
 });

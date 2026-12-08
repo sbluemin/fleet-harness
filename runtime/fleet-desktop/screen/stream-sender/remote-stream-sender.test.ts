@@ -609,4 +609,78 @@ describe("Desktop screen remote stream sender (shared WebCodecs encoder & track 
     expect(createdRecords[0]!.closed).toBe(true);
     expect(rawVf.created.every((f) => f.closed)).toBe(true);
   });
+
+  it("does not retain a dead slot when MediaStreamTrackProcessor throws synchronously during start", async () => {
+    class ThrowingTrackProcessor {
+      constructor() {
+        throw new Error("processor_init_failed");
+      }
+    }
+
+    const fake = createFakeBridge();
+    const fakeTrack = createFakeStreamTrack("track-sync-fail");
+    const sender = createDesktopStreamSender(fake.bridge, {
+      MediaStreamTrackProcessor: ThrowingTrackProcessor as never,
+      probeCapabilities: async () => ({ codecs: [], jpeg: true }),
+      setTimeout: (() => 1) as never,
+      clearTimeout: () => {},
+    });
+    cleanups.push(() => sender.dispose());
+
+    sender.port.syncComputerTargets("home", [
+      { targetId: "screen-sync-fail", stream: fakeTrack.stream, offscreen: false },
+    ]);
+
+    fake.emit({
+      op: "start-jpeg",
+      streamKey: "rs-1-computer-sync-fail",
+      connectionId: "home",
+      channel: "computer-use",
+      targetId: "screen-sync-fail",
+      streamEpoch: 1,
+      quality: "balanced",
+      reason: "webcodecs-unsupported",
+    });
+
+    await vi.waitFor(() => {
+      expect(
+        fake.events.filter(
+          (e) => e.streamKey === "rs-1-computer-sync-fail" && e.event === "capture-unavailable",
+        ),
+      ).toHaveLength(1);
+    });
+
+    // Marking the target offscreen should NOT fire a duplicate capture-unavailable on a leaked dead slot.
+    sender.port.syncComputerTargets("home", [
+      { targetId: "screen-sync-fail", stream: fakeTrack.stream, offscreen: true },
+    ]);
+    await Promise.resolve();
+    expect(
+      fake.events.filter(
+        (e) => e.streamKey === "rs-1-computer-sync-fail" && e.event === "capture-unavailable",
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("evicts lastMetaJsonByConn when computer targets empty without sending duplicate empty syncs (M19)", () => {
+    const fake = createFakeBridge();
+    const sender = createDesktopStreamSender(fake.bridge, {
+      probeCapabilities: async () => ({ codecs: [], jpeg: true }),
+    });
+    cleanups.push(() => sender.dispose());
+
+    // Initial empty sync for an unknown connection is a no-op.
+    sender.port.syncComputerTargets("ephemeral-1", []);
+    expect(fake.synced).toHaveLength(0);
+
+    // Non-empty -> empty sends one non-empty and one empty sync, then further empty syncs are no-ops.
+    const track = createFakeStreamTrack("t1");
+    sender.port.syncComputerTargets("ephemeral-1", [{ targetId: "win-1", stream: track.stream, offscreen: false }]);
+    sender.port.syncComputerTargets("ephemeral-1", []);
+    sender.port.syncComputerTargets("ephemeral-1", []);
+    expect(fake.synced).toEqual([
+      { connectionId: "ephemeral-1", targets: [{ targetId: "win-1", hasTrack: true, offscreen: false }] },
+      { connectionId: "ephemeral-1", targets: [] },
+    ]);
+  });
 });

@@ -593,8 +593,10 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
           onClose={(restoreFocus) => {
             setOpen(false);
             setSpotlightProvider(null);
+            const trigger = lastTriggerRef.current;
+            lastTriggerRef.current = null;
             if (restoreFocus) {
-              const target = lastTriggerRef.current?.isConnected ? lastTriggerRef.current : summaryRef.current;
+              const target = trigger?.isConnected ? trigger : summaryRef.current;
               target?.focus();
             }
           }}

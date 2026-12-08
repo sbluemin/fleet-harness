@@ -1328,6 +1328,54 @@ describe("HTTP/SSE relay security, direct TLS pinning, spoofing strip, streaming
     await new Promise((r) => setTimeout(r, 30));
     expect(resolveCalls).not.toContain(`http://127.0.0.1:${closedHomePort}`);
     expect(logs).toHaveLength(1);
+
+    // 4. cancelConnection evicts proxyLoggedConnections so a torn-down connection does not retain its id (M17).
+    relay.cancelConnection(remoteProxied.id);
+    const resAfterCancel = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${remoteProxied.id}/api/v1/contract`));
+    expect(resAfterCancel.status).toBe(502);
+    await vi.waitFor(() => {
+      expect(logs).toHaveLength(2);
+    }, { timeout: 2_000 });
+  });
+
+  it("detaches AbortSignal listener on normal HTTP completion in executePinnedHttpRequest (M17)", async () => {
+    const srv = await startHttpTestServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "text/plain" });
+      res.end("ok");
+    });
+    const { executePinnedHttpRequest } = await import("../src/connection-relay.js");
+    const controller = new AbortController();
+    let added = 0;
+    let removed = 0;
+    const origAdd = controller.signal.addEventListener.bind(controller.signal);
+    const origRemove = controller.signal.removeEventListener.bind(controller.signal);
+    controller.signal.addEventListener = ((...args: Parameters<typeof origAdd>) => {
+      if (args[0] === "abort") added += 1;
+      return origAdd(...args);
+    }) as typeof controller.signal.addEventListener;
+    controller.signal.removeEventListener = ((...args: Parameters<typeof origRemove>) => {
+      if (args[0] === "abort") removed += 1;
+      return origRemove(...args);
+    }) as typeof controller.signal.removeEventListener;
+
+    const response = await executePinnedHttpRequest({
+      origin: srv.origin,
+      expectedFingerprint: null,
+      method: "GET",
+      pathWithSearch: "/api/v1/ping",
+      headers: {},
+      body: null,
+      signal: controller.signal,
+    });
+    const chunks: Buffer[] = [];
+    for await (const chunk of response.stream) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    expect(Buffer.concat(chunks).toString("utf8")).toBe("ok");
+    await vi.waitFor(() => {
+      expect(added).toBe(1);
+      expect(removed).toBeGreaterThanOrEqual(1);
+    });
   });
 });
 

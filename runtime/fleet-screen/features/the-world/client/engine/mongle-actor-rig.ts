@@ -2753,6 +2753,23 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
   const rig4 = new Vector4(0, 0, 0, 0);
   const rigCurr = createEmptyActorRig();
   const rigPrev = createEmptyActorRig();
+  const animInputsScratch: {
+    isStarlight: boolean;
+    isQuaker: boolean;
+    expression: number;
+    animPhase: number;
+    moveSpeed: number;
+    jumpVel: number;
+    hatBounce: number;
+  } = {
+    isStarlight,
+    isQuaker,
+    expression: 0,
+    animPhase: 0,
+    moveSpeed: 0,
+    jumpVel: 0,
+    hatBounce: 0,
+  };
 
   const mat = new ShaderMaterial({
     glslVersion: GLSL3,
@@ -3045,21 +3062,17 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       const flightRoll = opts.flightRoll ?? 0;
       const flightPitch = opts.flightPitch ?? 0;
       const tAnim = opts.elapsed + phaseVal;
-      const animInputs: ActorAnimInputs = {
-        isStarlight,
-        isQuaker,
-        expression: exprCode,
-        animPhase,
-        moveSpeed,
-        jumpVel,
-        hatBounce,
-      };
-      computeActorAnimRigFor(rigCurr, nextWorldAnimCode, nextStateCode, nextActivityCode, tAnim, animInputs);
+      animInputsScratch.expression = exprCode;
+      animInputsScratch.animPhase = animPhase;
+      animInputsScratch.moveSpeed = moveSpeed;
+      animInputsScratch.jumpVel = jumpVel;
+      animInputsScratch.hatBounce = hatBounce;
+      computeActorAnimRigFor(rigCurr, nextWorldAnimCode, nextStateCode, nextActivityCode, tAnim, animInputsScratch);
       const isBlending =
         animBlend < 0.999
         && (prevWorldAnimCode !== nextWorldAnimCode || prevStateCode !== nextStateCode || prevActivityCode !== nextActivityCode);
       if (isBlending) {
-        computeActorAnimRigFor(rigPrev, prevWorldAnimCode, prevStateCode, prevActivityCode, tAnim, animInputs);
+        computeActorAnimRigFor(rigPrev, prevWorldAnimCode, prevStateCode, prevActivityCode, tAnim, animInputsScratch);
         const k = smoothstepNum(0.0, 1.0, clampNum(animBlend, 0.0, 1.0));
         rigCurr.offX = mixNum(rigPrev.offX, rigCurr.offX, k);
         rigCurr.offY = mixNum(rigPrev.offY, rigCurr.offY, k);

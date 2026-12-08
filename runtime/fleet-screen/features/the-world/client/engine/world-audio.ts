@@ -55,6 +55,14 @@ function initAudioContext(Ctx: typeof AudioContext): AudioContext {
   masterGain.gain.value = MASTER_VOLUME;
   masterGain.connect(ctx.destination);
   ctx.onstatechange = () => {
+    if (audioSuspended) {
+      if (audioCtx && audioCtx.state === "running") {
+        void audioCtx.suspend().catch(() => {
+          // 일시정지 실패는 무해하므로 무시한다.
+        });
+      }
+      return;
+    }
     if (!muted && audioCtx && audioCtx.state === "running") {
       if (rainDesired && !rainSource) startRainAmbienceInternal();
       if (bgmDesired && bgmIntervalId === null) startBgmInternal();
@@ -154,7 +162,7 @@ export function setWorldAudioSuspended(nextSuspended: boolean): void {
     stopRainAmbienceInternal();
     stopBgmInternal();
     stopSpatialAmbienceInternal();
-    if (audioCtx && audioCtx.state === "running") {
+    if (audioCtx && audioCtx.state !== "closed") {
       void audioCtx.suspend().catch(() => {
         // 일시정지 실패는 무해하므로 무시한다.
       });

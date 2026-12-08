@@ -22,6 +22,7 @@ import type {
 import {
   getVillageAuraPalette,
   resolveVillageAuraState,
+  type VillageAuraWorkState,
 } from "../village-aura-state.js";
 
 /**
@@ -253,8 +254,8 @@ export function createVillageAuraController(
 
   const glowTex = createSoftGlowTexture();
 
-  // 1. 마을 등불 글로우 오라 풀 (하드 엣지 없는 가우시안 방사형 빌보드 스프라이트)
-  const lanternGeo = new PlaneGeometry(1, 1);
+  // 1. 마을 등불 & 창문 불빛 공용 방사형 빌보드 단위 평면 (1x1 PlaneGeometry 공유)
+  const billboardGeo = new PlaneGeometry(1, 1);
   const lanternMat = new MeshBasicMaterial({
     color: 0xffffff,
     map: glowTex,
@@ -264,7 +265,7 @@ export function createVillageAuraController(
     depthWrite: false,
     toneMapped: false,
   });
-  const lanternInstanced = new InstancedMesh(lanternGeo, lanternMat, MAX_LANTERN_AURA_INSTANCES);
+  const lanternInstanced = new InstancedMesh(billboardGeo, lanternMat, MAX_LANTERN_AURA_INSTANCES);
   lanternInstanced.instanceMatrix.setUsage(DynamicDrawUsage);
   lanternInstanced.frustumCulled = true;
   lanternInstanced.renderOrder = 4;
@@ -273,7 +274,6 @@ export function createVillageAuraController(
   root.add(lanternInstanced);
 
   // 2. 건물 창문 불빛 오라 풀 (건물 외벽 밀착 부드러운 방사형 광원 헤일로)
-  const windowGeo = new PlaneGeometry(1, 1);
   const windowMat = new MeshBasicMaterial({
     color: 0xffffff,
     map: glowTex,
@@ -283,7 +283,7 @@ export function createVillageAuraController(
     depthWrite: false,
     toneMapped: false,
   });
-  const windowInstanced = new InstancedMesh(windowGeo, windowMat, MAX_WINDOW_AURA_INSTANCES);
+  const windowInstanced = new InstancedMesh(billboardGeo, windowMat, MAX_WINDOW_AURA_INSTANCES);
   windowInstanced.instanceMatrix.setUsage(DynamicDrawUsage);
   windowInstanced.frustumCulled = true;
   windowInstanced.renderOrder = 4;
@@ -315,15 +315,29 @@ export function createVillageAuraController(
   const scratchScale = new Vector3();
   const scratchQuat = new Quaternion();
   const scratchSpinQuat = new Quaternion();
-  const scratchColor = new Color();
+  const scratchColor = new Color(1, 1, 1);
   const zAxis = new Vector3(0, 0, 1);
+
+  // compileAsync 시 USE_INSTANCING_COLOR 셰이더가 선컴파일되도록 instanceColor 버퍼를 선할당한다.
+  for (const inst of [lanternInstanced, windowInstanced, smokeInstanced]) {
+    inst.setColorAt(0, scratchColor);
+    if (inst.instanceColor) {
+      inst.instanceColor.setUsage(DynamicDrawUsage);
+      inst.instanceColor.needsUpdate = true;
+    }
+  }
 
   let graphicsQuality: WorldGraphicsQuality = "auto";
   let frameTick = 0;
-  let lastActiveSmokeCount = 0;
-  let lastActiveAuraVillages = 0;
-  let lastActiveLanternCount = 0;
-  let lastActiveWindowCount = 0;
+  let lastVillagesRef: readonly WorldVillageSpec[] | null = null;
+  let lastActorsRef: readonly WorldActorSpec[] | null = null;
+  const cachedVillageStates: VillageAuraWorkState[] = [];
+  const perfStatsOut = {
+    activeSmokeCount: 0,
+    activeAuraVillages: 0,
+    activeLanternCount: 0,
+    activeWindowCount: 0,
+  };
 
   return {
     setGraphicsQuality(quality) {
@@ -340,6 +354,15 @@ export function createVillageAuraController(
         return;
       }
 
+      if (villages !== lastVillagesRef || actors !== lastActorsRef) {
+        lastVillagesRef = villages;
+        lastActorsRef = actors;
+        cachedVillageStates.length = villages.length;
+        for (let vi = 0; vi < villages.length; vi += 1) {
+          cachedVillageStates[vi] = resolveVillageAuraState(villages[vi]!, actors);
+        }
+      }
+
       let lanternIdx = 0;
       let windowIdx = 0;
       let smokeIdx = 0;
@@ -353,7 +376,7 @@ export function createVillageAuraController(
 
       for (let vi = 0; vi < villages.length; vi += 1) {
         const village = villages[vi]!;
-        const state = resolveVillageAuraState(village, actors);
+        const state = cachedVillageStates[vi]!;
         const palette = getVillageAuraPalette(state);
         const isIdle = state === "idle";
 
@@ -421,19 +444,30 @@ export function createVillageAuraController(
         const maxDistrictsForWindow = isEco ? 1 : isHigh ? districts.length : Math.min(districts.length, 3);
         const maxDistrictsForSmoke = isEco ? 1 : isHigh ? districts.length : Math.min(districts.length, 3);
         const puffsPerChimney = isEco ? palette.smokePuffsPerChimneyEco : palette.smokePuffsPerChimney;
+        const canWindowAny = windowVis > 0.04 && (!isEco || !isIdle) && windowIdx < MAX_WINDOW_AURA_INSTANCES;
+        const canSmokeAny = puffsPerChimney > 0 && smokeIdx < MAX_SMOKE_AURA_INSTANCES;
+        const maxDistricts = Math.min(
+          districts.length,
+          Math.max(canWindowAny ? maxDistrictsForWindow : 0, canSmokeAny ? maxDistrictsForSmoke : 0),
+        );
 
-        for (let di = 0; di < districts.length; di += 1) {
+        for (let di = 0; di < maxDistricts; di += 1) {
           const d = districts[di]!;
+          if (d.tier < 1) continue;
+          const emitWindow =
+            di < maxDistrictsForWindow
+            && windowVis > 0.04
+            && (!isEco || !isIdle)
+            && windowIdx < MAX_WINDOW_AURA_INSTANCES;
+          const emitSmoke =
+            di < maxDistrictsForSmoke
+            && puffsPerChimney > 0
+            && smokeIdx < MAX_SMOKE_AURA_INSTANCES;
+          if (!emitWindow && !emitSmoke) continue;
           const dgy = getGroundHeight(d.x, d.z);
 
           // 창문 불빛 (Tier 1 이상 건물 외벽 전면)
-          if (
-            di < maxDistrictsForWindow
-            && d.tier >= 1
-            && windowVis > 0.04
-            && (!isEco || !isIdle)
-            && windowIdx < MAX_WINDOW_AURA_INSTANCES
-          ) {
+          if (emitWindow) {
             const facadeDist = estimateDistrictFacadeOffset(d.tier);
             const winY = dgy + 1.1 + Math.min(0.85, (d.tier - 1) * 0.22);
             const sinR = Math.sin(d.rotationY);
@@ -462,7 +496,7 @@ export function createVillageAuraController(
           }
 
           // 굴뚝 연기 (Tier 1 이상 건물 지붕 상단)
-          if (di < maxDistrictsForSmoke && d.tier >= 1 && puffsPerChimney > 0) {
+          if (emitSmoke) {
             const roofY = dgy + estimateDistrictRoofHeight(d.tier);
             const chimneyX = d.x + 0.36;
             const chimneyZ = d.z - 0.34;
@@ -530,34 +564,40 @@ export function createVillageAuraController(
         if (smokeInstanced.instanceColor) smokeInstanced.instanceColor.needsUpdate = true;
       }
 
-      lastActiveSmokeCount = smokeIdx;
-      lastActiveAuraVillages = activeAuraVillages;
-      lastActiveLanternCount = lanternIdx;
-      lastActiveWindowCount = windowIdx;
+      perfStatsOut.activeSmokeCount = smokeIdx;
+      perfStatsOut.activeAuraVillages = activeAuraVillages;
+      perfStatsOut.activeLanternCount = lanternIdx;
+      perfStatsOut.activeWindowCount = windowIdx;
     },
 
     getPerfStats() {
-      return {
-        activeSmokeCount: lastActiveSmokeCount,
-        activeAuraVillages: lastActiveAuraVillages,
-        activeLanternCount: lastActiveLanternCount,
-        activeWindowCount: lastActiveWindowCount,
-      };
+      return perfStatsOut;
     },
 
     dispose() {
       scene.remove(root);
+      lastVillagesRef = null;
+      lastActorsRef = null;
+      cachedVillageStates.length = 0;
       lanternInstanced.dispose();
-      lanternGeo.dispose();
       lanternMat.dispose();
       windowInstanced.dispose();
-      windowGeo.dispose();
       windowMat.dispose();
+      billboardGeo.dispose();
       smokeInstanced.dispose();
       smokeGeo.dispose();
       smokeMat.dispose();
-      glowTex?.dispose();
-      smokeTex?.dispose();
+      const releaseCanvasTex = (tex: CanvasTexture | null): void => {
+        if (!tex) return;
+        const img = tex.image as unknown;
+        if (typeof HTMLCanvasElement !== "undefined" && img instanceof HTMLCanvasElement) {
+          img.width = 0;
+          img.height = 0;
+        }
+        tex.dispose();
+      };
+      releaseCanvasTex(glowTex);
+      releaseCanvasTex(smokeTex);
     },
   };
 }

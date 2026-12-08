@@ -1309,38 +1309,30 @@ const SCRATCH_C = new Color();
  * 정제된 회화풍 벚꽃·등불 아치 인스턴스를 생성한다.
  * - 높이는 기존 `lantern-arch` 슬롯 기준(`~3.15m`)과 일치하며 접촉 그림자(`1.55×0.72`)와 정합된다.
  */
-export function createProceduralLanternArch(
-  options: ProceduralLanternArchOptions,
-): ProceduralLanternArchHandle {
-  const geos = acquireSharedLanternArchGeometries();
-  const palette = THEME_PALETTES[options.theme];
-  const phaseSeed = options.phaseSeed ?? 0;
+interface SharedLanternArchThemeMaterials {
+  refCount: number;
+  readonly palette: ThemePalette;
+  readonly stoneMat: MeshStandardMaterial;
+  readonly woodMat: MeshStandardMaterial;
+  readonly blossomMat: MeshStandardMaterial;
+  readonly leafMat: MeshStandardMaterial;
+  readonly lanternGlassMat: MeshStandardMaterial;
+  readonly snowDustMat: MeshStandardMaterial;
+  lastNight: number;
+  lastSnow: number;
+  lastRain: number;
+  lastWeatherKey: string;
+  showSnow: boolean;
+}
 
-  const stoneMat = markSharedMaterial(
-    new MeshStandardMaterial({
-      color: 0xffffff,
-      emissive: 0x2d1b0a,
-      emissiveIntensity: 0,
-      vertexColors: true,
-      roughness: 0.90,
-      metalness: 0.03,
-      envMapIntensity: 0.42,
-    }),
-  );
+let sharedIronMat: MeshStandardMaterial | null = null;
+let sharedIronRefCount = 0;
+const sharedThemeMaterials = new Map<LanternArchTheme, SharedLanternArchThemeMaterials>();
 
-  const woodMat = markSharedMaterial(
-    new MeshStandardMaterial({
-      color: 0xffffff,
-      emissive: 0x3b240c,
-      emissiveIntensity: 0,
-      vertexColors: true,
-      roughness: 0.86,
-      metalness: 0.02,
-      envMapIntensity: 0.36,
-    }),
-  );
-
-  const ironMat = markSharedMaterial(
+function acquireSharedIronMat(): MeshStandardMaterial {
+  sharedIronRefCount += 1;
+  if (sharedIronMat) return sharedIronMat;
+  sharedIronMat = markSharedMaterial(
     new MeshStandardMaterial({
       color: 0xffffff,
       vertexColors: true,
@@ -1349,53 +1341,226 @@ export function createProceduralLanternArch(
       envMapIntensity: 0.52,
     }),
   );
+  return sharedIronMat;
+}
 
-  const blossomMat = markSharedMaterial(
-    new MeshStandardMaterial({
-      color: palette.blossomClearHex,
-      vertexColors: true,
-      roughness: 0.88,
-      metalness: 0.0,
-      envMapIntensity: 0.34,
-      side: DoubleSide,
-    }),
-  );
+function releaseSharedIronMat(): void {
+  if (sharedIronRefCount > 0) sharedIronRefCount -= 1;
+  if (sharedIronRefCount === 0 && sharedIronMat) {
+    sharedIronMat.dispose();
+    sharedIronMat = null;
+  }
+}
 
-  const leafMat = markSharedMaterial(
-    new MeshStandardMaterial({
-      color: palette.leafClearHex,
-      vertexColors: true,
-      roughness: 0.84,
-      metalness: 0.0,
-      envMapIntensity: 0.34,
-      side: DoubleSide,
-    }),
-  );
+function applySharedThemePalette(
+  entry: SharedLanternArchThemeMaterials,
+  nightFactor: number,
+  snowStrength: number,
+  rainStrength: number,
+  weatherMode?: WorldWeatherMode,
+): void {
+  const night = clamp01(nightFactor);
+  const snow = clamp01(snowStrength);
+  const rain = clamp01(rainStrength);
+  const weatherKey = weatherMode ?? "";
 
-  const lanternGlassMat = markSharedMaterial(
-    new MeshStandardMaterial({
-      color: 0xfff1cc,
-      emissive: 0xffb23d,
-      emissiveIntensity: 0.16,
-      vertexColors: true,
-      roughness: 0.32,
-      metalness: 0.02,
-      envMapIntensity: 0.38,
-    }),
-  );
+  if (
+    Math.abs(night - entry.lastNight) < 0.003
+    && Math.abs(snow - entry.lastSnow) < 0.003
+    && Math.abs(rain - entry.lastRain) < 0.003
+    && weatherKey === entry.lastWeatherKey
+  ) {
+    return;
+  }
+  entry.lastNight = night;
+  entry.lastSnow = snow;
+  entry.lastRain = rain;
+  entry.lastWeatherKey = weatherKey;
 
-  const snowDustMat = markSharedMaterial(
-    new MeshStandardMaterial({
-      color: 0xf0f6fc,
-      vertexColors: true,
-      roughness: 0.92,
-      metalness: 0.0,
-      envMapIntensity: 0.38,
-      transparent: true,
-      opacity: 0,
-      depthWrite: true,
-    }),
-  );
+  const { palette, blossomMat, leafMat, woodMat, stoneMat, snowDustMat, lanternGlassMat } = entry;
+  const effectiveSnow = Math.max(snow, palette.baseSnowDust * (1 - rain * 0.7));
+  const isSakuraWeather = weatherMode === "sakura" && snow < 0.1 && rain < 0.1;
+
+  // 1. 꽃송이 팔레트: 맑음(연분홍/테마) → 눈(설화·서리 틴트) → 비(촉촉한 차분 톤) → 밤(달빛 조화)
+  SCRATCH_A.setHex(isSakuraWeather ? 0xf9cddc : palette.blossomClearHex);
+  if (effectiveSnow > 0.003) {
+    SCRATCH_B.setHex(palette.blossomSnowHex);
+    SCRATCH_A.lerp(SCRATCH_B, clamp01(effectiveSnow * 0.94));
+  }
+  if (rain > 0.003) {
+    SCRATCH_B.setHex(palette.blossomRainHex);
+    SCRATCH_A.lerp(SCRATCH_B, rain * 0.78);
+  }
+  if (night > 0.003) {
+    SCRATCH_B.setHex(palette.blossomNightHex);
+    if (effectiveSnow > 0.003) {
+      SCRATCH_C.setHex(palette.blossomSnowNightHex);
+      SCRATCH_B.lerp(SCRATCH_C, effectiveSnow);
+    }
+    SCRATCH_A.lerp(SCRATCH_B, night * 0.86);
+  }
+  blossomMat.color.copy(SCRATCH_A);
+  blossomMat.roughness = 0.88 - rain * 0.14 + effectiveSnow * 0.04;
+
+  // 2. 작은 잎사귀 팔레트
+  SCRATCH_A.setHex(palette.leafClearHex);
+  if (effectiveSnow > 0.003) {
+    SCRATCH_B.setHex(palette.leafSnowHex);
+    SCRATCH_A.lerp(SCRATCH_B, effectiveSnow * 0.92);
+  }
+  if (rain > 0.003) {
+    SCRATCH_B.setHex(palette.leafRainHex);
+    SCRATCH_A.lerp(SCRATCH_B, rain * 0.75);
+  }
+  if (night > 0.003) {
+    SCRATCH_B.setHex(palette.leafNightHex);
+    SCRATCH_A.lerp(SCRATCH_B, night * 0.84);
+  }
+  leafMat.color.copy(SCRATCH_A);
+
+  // 3. 목재·석재 날씨 반응 (비: 젖은 광택, 눈: 서리 차분 톤, 밤: 달빛 감쇠)
+  woodMat.color
+    .copy(COL_WOOD_DAY)
+    .lerp(COL_WOOD_SNOW, effectiveSnow * 0.36)
+    .lerp(COL_WOOD_RAIN, rain * 0.35)
+    .lerp(COL_WOOD_NIGHT, night * 0.56);
+  woodMat.roughness = 0.86 - rain * 0.28 + effectiveSnow * 0.05;
+
+  stoneMat.color
+    .copy(COL_STONE_DAY)
+    .lerp(COL_STONE_SNOW, effectiveSnow * 0.34)
+    .lerp(COL_STONE_RAIN, rain * 0.28)
+    .lerp(COL_STONE_NIGHT, night * 0.52);
+  stoneMat.roughness = 0.90 - rain * 0.26 + effectiveSnow * 0.04;
+
+  // 4. 상단 적설(횡보·주 가지·주춧돌·등불 갓): 눈 날씨·설원 테마에서만 은은히 발현
+  const showSnow = effectiveSnow > 0.02;
+  entry.showSnow = showSnow;
+  if (showSnow) {
+    snowDustMat.opacity = clamp01(effectiveSnow * 0.92);
+    snowDustMat.color.copy(COL_SNOW_DAY).lerp(COL_SNOW_NIGHT, night * 0.82);
+  }
+
+  // 5. 3구 걸이 등불 온기: 낮 맑음은 은은한 한지색, 비·노을·밤엔 따뜻한 호박빛 점등 (과노출 금지)
+  const nightGlow = smoothstep01((night - 0.14) / 0.68);
+  const lanternWarmth = clamp01(rain * 0.58 + night * 1.0 + effectiveSnow * 0.14);
+  lanternGlassMat.color.copy(COL_LANTERN_DAY).lerp(COL_LANTERN_WARM, lanternWarmth * 0.72);
+  lanternGlassMat.emissiveIntensity = 0.14 + effectiveSnow * 0.08 + rain * 0.58 + night * 1.38;
+  // 등불 아래 목재 아치·석재 주춧돌에 밤에만 은은한 호박빛 반사 온기 (낮·이른 노을 0)
+  woodMat.emissiveIntensity = nightGlow * 0.22;
+  stoneMat.emissiveIntensity = nightGlow * 0.12;
+}
+
+function acquireSharedThemeMaterials(theme: LanternArchTheme): SharedLanternArchThemeMaterials {
+  const existing = sharedThemeMaterials.get(theme);
+  if (existing) {
+    existing.refCount += 1;
+    return existing;
+  }
+  const palette = THEME_PALETTES[theme];
+  const entry: SharedLanternArchThemeMaterials = {
+    refCount: 1,
+    palette,
+    stoneMat: markSharedMaterial(
+      new MeshStandardMaterial({
+        color: 0xffffff,
+        emissive: 0x2d1b0a,
+        emissiveIntensity: 0,
+        vertexColors: true,
+        roughness: 0.90,
+        metalness: 0.03,
+        envMapIntensity: 0.42,
+      }),
+    ),
+    woodMat: markSharedMaterial(
+      new MeshStandardMaterial({
+        color: 0xffffff,
+        emissive: 0x3b240c,
+        emissiveIntensity: 0,
+        vertexColors: true,
+        roughness: 0.86,
+        metalness: 0.02,
+        envMapIntensity: 0.36,
+      }),
+    ),
+    blossomMat: markSharedMaterial(
+      new MeshStandardMaterial({
+        color: palette.blossomClearHex,
+        vertexColors: true,
+        roughness: 0.88,
+        metalness: 0.0,
+        envMapIntensity: 0.34,
+        side: DoubleSide,
+      }),
+    ),
+    leafMat: markSharedMaterial(
+      new MeshStandardMaterial({
+        color: palette.leafClearHex,
+        vertexColors: true,
+        roughness: 0.84,
+        metalness: 0.0,
+        envMapIntensity: 0.34,
+        side: DoubleSide,
+      }),
+    ),
+    lanternGlassMat: markSharedMaterial(
+      new MeshStandardMaterial({
+        color: 0xfff1cc,
+        emissive: 0xffb23d,
+        emissiveIntensity: 0.16,
+        vertexColors: true,
+        roughness: 0.32,
+        metalness: 0.02,
+        envMapIntensity: 0.38,
+      }),
+    ),
+    snowDustMat: markSharedMaterial(
+      new MeshStandardMaterial({
+        color: 0xf0f6fc,
+        vertexColors: true,
+        roughness: 0.92,
+        metalness: 0.0,
+        envMapIntensity: 0.38,
+        transparent: true,
+        opacity: 0,
+        depthWrite: true,
+      }),
+    ),
+    lastNight: -1,
+    lastSnow: -1,
+    lastRain: -1,
+    lastWeatherKey: "",
+    showSnow: false,
+  };
+  applySharedThemePalette(entry, 0, 0, 0, "clear");
+  sharedThemeMaterials.set(theme, entry);
+  return entry;
+}
+
+function releaseSharedThemeMaterials(theme: LanternArchTheme): void {
+  const entry = sharedThemeMaterials.get(theme);
+  if (!entry) return;
+  entry.refCount -= 1;
+  if (entry.refCount <= 0) {
+    entry.stoneMat.dispose();
+    entry.woodMat.dispose();
+    entry.blossomMat.dispose();
+    entry.leafMat.dispose();
+    entry.lanternGlassMat.dispose();
+    entry.snowDustMat.dispose();
+    sharedThemeMaterials.delete(theme);
+  }
+}
+
+export function createProceduralLanternArch(
+  options: ProceduralLanternArchOptions,
+): ProceduralLanternArchHandle {
+  const geos = acquireSharedLanternArchGeometries();
+  const theme = options.theme;
+  const themeMats = acquireSharedThemeMaterials(theme);
+  const ironMat = acquireSharedIronMat();
+  const { stoneMat, woodMat, blossomMat, leafMat, lanternGlassMat, snowDustMat } = themeMats;
+  const phaseSeed = options.phaseSeed ?? 0;
 
   const groundGlowMat = markSharedMaterial(
     new MeshBasicMaterial({
@@ -1497,120 +1662,26 @@ export function createProceduralLanternArch(
     lanternSnowMeshes.push(snowCap);
   }
 
-  let lastNight = -1;
-  let lastSnow = -1;
-  let lastRain = -1;
-  let lastWeatherKey = "";
+  let lastAppliedSnow = !themeMats.showSnow;
   let disposed = false;
 
-  function applyPalette(
-    nightFactor: number,
-    snowStrength: number,
-    rainStrength: number,
-    weatherMode?: WorldWeatherMode,
-  ): void {
-    const night = clamp01(nightFactor);
-    const snow = clamp01(snowStrength);
-    const rain = clamp01(rainStrength);
-    const weatherKey = weatherMode ?? "";
-
-    if (
-      Math.abs(night - lastNight) < 0.003
-      && Math.abs(snow - lastSnow) < 0.003
-      && Math.abs(rain - lastRain) < 0.003
-      && weatherKey === lastWeatherKey
-    ) {
-      return;
-    }
-    lastNight = night;
-    lastSnow = snow;
-    lastRain = rain;
-    lastWeatherKey = weatherKey;
-
-    const effectiveSnow = Math.max(snow, palette.baseSnowDust * (1 - rain * 0.7));
-    const isSakuraWeather = weatherMode === "sakura" && snow < 0.1 && rain < 0.1;
-
-    // 1. 꽃송이 팔레트: 맑음(연분홍/테마) → 눈(설화·서리 틴트) → 비(촉촉한 차분 톤) → 밤(달빛 조화)
-    SCRATCH_A.setHex(isSakuraWeather ? 0xf9cddc : palette.blossomClearHex);
-    if (effectiveSnow > 0.003) {
-      SCRATCH_B.setHex(palette.blossomSnowHex);
-      SCRATCH_A.lerp(SCRATCH_B, clamp01(effectiveSnow * 0.94));
-    }
-    if (rain > 0.003) {
-      SCRATCH_B.setHex(palette.blossomRainHex);
-      SCRATCH_A.lerp(SCRATCH_B, rain * 0.78);
-    }
-    if (night > 0.003) {
-      SCRATCH_B.setHex(palette.blossomNightHex);
-      if (effectiveSnow > 0.003) {
-        SCRATCH_C.setHex(palette.blossomSnowNightHex);
-        SCRATCH_B.lerp(SCRATCH_C, effectiveSnow);
-      }
-      SCRATCH_A.lerp(SCRATCH_B, night * 0.86);
-    }
-    blossomMat.color.copy(SCRATCH_A);
-    blossomMat.roughness = 0.88 - rain * 0.14 + effectiveSnow * 0.04;
-
-    // 2. 작은 잎사귀 팔레트
-    SCRATCH_A.setHex(palette.leafClearHex);
-    if (effectiveSnow > 0.003) {
-      SCRATCH_B.setHex(palette.leafSnowHex);
-      SCRATCH_A.lerp(SCRATCH_B, effectiveSnow * 0.92);
-    }
-    if (rain > 0.003) {
-      SCRATCH_B.setHex(palette.leafRainHex);
-      SCRATCH_A.lerp(SCRATCH_B, rain * 0.75);
-    }
-    if (night > 0.003) {
-      SCRATCH_B.setHex(palette.leafNightHex);
-      SCRATCH_A.lerp(SCRATCH_B, night * 0.84);
-    }
-    leafMat.color.copy(SCRATCH_A);
-
-    // 3. 목재·석재 날씨 반응 (비: 젖은 광택, 눈: 서리 차분 톤, 밤: 달빛 감쇠)
-    woodMat.color
-      .copy(COL_WOOD_DAY)
-      .lerp(COL_WOOD_SNOW, effectiveSnow * 0.36)
-      .lerp(COL_WOOD_RAIN, rain * 0.35)
-      .lerp(COL_WOOD_NIGHT, night * 0.56);
-    woodMat.roughness = 0.86 - rain * 0.28 + effectiveSnow * 0.05;
-
-    stoneMat.color
-      .copy(COL_STONE_DAY)
-      .lerp(COL_STONE_SNOW, effectiveSnow * 0.34)
-      .lerp(COL_STONE_RAIN, rain * 0.28)
-      .lerp(COL_STONE_NIGHT, night * 0.52);
-    stoneMat.roughness = 0.90 - rain * 0.26 + effectiveSnow * 0.04;
-
-    // 4. 상단 적설(횡보·주 가지·주춧돌·등불 갓): 눈 날씨·설원 테마에서만 은은히 발현
-    const showSnow = effectiveSnow > 0.02;
+  const syncSnowVisibility = (): void => {
+    const showSnow = themeMats.showSnow;
+    if (showSnow === lastAppliedSnow) return;
+    lastAppliedSnow = showSnow;
     snowDustMesh.visible = showSnow;
     for (let i = 0; i < lanternSnowMeshes.length; i += 1) {
       lanternSnowMeshes[i]!.visible = showSnow;
     }
-    if (showSnow) {
-      snowDustMat.opacity = clamp01(effectiveSnow * 0.92);
-      snowDustMat.color.copy(COL_SNOW_DAY).lerp(COL_SNOW_NIGHT, night * 0.82);
-    }
-
-    // 5. 3구 걸이 등불 온기: 낮 맑음은 은은한 한지색, 비·노을·밤엔 따뜻한 호박빛 점등 (과노출 금지)
-    const nightGlow = smoothstep01((night - 0.14) / 0.68);
-    const lanternWarmth = clamp01(rain * 0.58 + night * 1.0 + effectiveSnow * 0.14);
-    lanternGlassMat.color.copy(COL_LANTERN_DAY).lerp(COL_LANTERN_WARM, lanternWarmth * 0.72);
-    lanternGlassMat.emissiveIntensity = 0.14 + effectiveSnow * 0.08 + rain * 0.58 + night * 1.38;
-    // 등불 아래 목재 아치·석재 주춧돌에 밤에만 은은한 호박빛 반사 온기 (낮·이른 노을 0)
-    woodMat.emissiveIntensity = nightGlow * 0.22;
-    stoneMat.emissiveIntensity = nightGlow * 0.12;
-  }
-
-  // 초기 기본값 동기화
-  applyPalette(0, 0, 0, "clear");
+  };
+  syncSnowVisibility();
 
   return {
     root,
     update(elapsed, nightFactor, snowStrength, rainStrength, weatherMode) {
       if (disposed) return;
-      applyPalette(nightFactor, snowStrength, rainStrength, weatherMode);
+      applySharedThemePalette(themeMats, nightFactor, snowStrength, rainStrength, weatherMode);
+      syncSnowVisibility();
       // 야간 아치 하부 은은한 호박빛 바닥 라이트 풀 (노을 후반~밤 자연 점등, 낮 완전 비노출)
       const nightGlow = smoothstep01((clamp01(nightFactor) - 0.14) / 0.68);
       const showGroundGlow = nightGlow > 0.02 && geos.groundGlowTex !== null;
@@ -1632,14 +1703,9 @@ export function createProceduralLanternArch(
     dispose() {
       if (disposed) return;
       disposed = true;
-      stoneMat.dispose();
-      woodMat.dispose();
-      ironMat.dispose();
-      blossomMat.dispose();
-      leafMat.dispose();
-      lanternGlassMat.dispose();
-      snowDustMat.dispose();
       groundGlowMat.dispose();
+      releaseSharedThemeMaterials(theme);
+      releaseSharedIronMat();
       releaseSharedLanternArchGeometries();
     },
   };

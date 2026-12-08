@@ -342,6 +342,55 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
     }
   };
 
+  const trackSocket = (sock: SocketLike): void => {
+    for (const existing of activeSockets) {
+      if (existing.readyState >= 2) activeSockets.delete(existing);
+    }
+    if (sock.readyState >= 2) return;
+    activeSockets.add(sock);
+    const untrack = (): void => {
+      activeSockets.delete(sock);
+    };
+    const origClose = sock.close;
+    if (typeof origClose === "function") {
+      try {
+        sock.close = (code?: number, reason?: string) => {
+          untrack();
+          origClose.call(sock, code, reason);
+        };
+      } catch {
+        // Read-only socket; pruned on next open or teardown.
+      }
+    }
+    const desc = Object.getOwnPropertyDescriptor(sock, "onclose");
+    if (desc && desc.configurable && desc.get && desc.set) {
+      try {
+        let userHandler: SocketLike["onclose"] = desc.get.call(sock) as SocketLike["onclose"];
+        Object.defineProperty(sock, "onclose", {
+          configurable: true,
+          enumerable: desc.enumerable ?? true,
+          get() {
+            return userHandler;
+          },
+          set(handler: SocketLike["onclose"]) {
+            userHandler = handler;
+            if (handler === null) {
+              desc.set!.call(sock, null);
+              if (sock.readyState >= 2) untrack();
+              return;
+            }
+            desc.set!.call(sock, (event: { readonly code: number; readonly reason: string }) => {
+              untrack();
+              handler(event);
+            });
+          },
+        });
+      } catch {
+        // Non-configurable property; pruned on next open or teardown.
+      }
+    }
+  };
+
   const closeAllStreams = (): void => {
     for (const stream of [...activeStreams]) {
       activeStreams.delete(stream);
@@ -468,10 +517,7 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
         try { opened.socket.close(); } catch { /* ignore */ }
         throw createUnavailableSocketError(afterStatus);
       }
-      for (const existing of activeSockets) {
-        if (existing.readyState === 3) activeSockets.delete(existing);
-      }
-      activeSockets.add(opened.socket);
+      trackSocket(opened.socket);
       return opened;
     },
 

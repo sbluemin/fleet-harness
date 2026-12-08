@@ -210,6 +210,7 @@ import { bindScreenRuntimeHost } from "../runtime/screen-runtime.js";
 import { createScreenStorage } from "../runtime/screen-storage.js";
 import { bindActiveServerController, createActiveServerController } from "../runtime/server-bucket.js";
 import { createServerStoreRegistry, type ServerStore } from "../runtime/server-store.js";
+import { resetUnmigratedStoresForConnectionSwitch } from "../runtime/store-classification.js";
 
 export type CompanionChatTheme = "dark" | "light";
 export type CompanionChatLocale = "en" | "ko";
@@ -468,6 +469,7 @@ interface CompanionApprovalStore {
   fetchFor(store: ServerStore | null): void;
   applySnapshotFor(connectionId: string, payload: unknown): void;
   removeItem(connectionId: string, id: string): void;
+  clearServer(connectionId: string): void;
   dispose(): void;
 }
 
@@ -553,6 +555,10 @@ function createCompanionApprovalStore(): CompanionApprovalStore {
       byServer.set(connectionId, current.filter((item) => item.id !== id));
       emit();
     },
+    clearServer(connectionId) {
+      generations.delete(connectionId);
+      if (byServer.delete(connectionId)) emit();
+    },
     dispose() {
       disposed = true;
       byServer.clear();
@@ -602,6 +608,7 @@ function createCompanionMultiServerRosterStore(): CompanionMultiServerRosterStor
     const status = store.connection.status.get();
     if (status !== "open" && status !== "reconnecting") return;
     const connId = store.id;
+    const gen = generations.get(connId);
     void store
       .request("/api/v1/commodore/state", {
         method: "POST",
@@ -609,9 +616,9 @@ function createCompanionMultiServerRosterStore(): CompanionMultiServerRosterStor
         body: JSON.stringify({ commodoreId }),
       })
       .then(async (response) => {
-        if (disposed || !response.ok) return;
+        if (disposed || !response.ok || generations.get(connId) !== gen) return;
         const payload = (await response.json()) as Partial<CommodoreStateView> | null;
-        if (disposed || !payload || typeof payload !== "object" || !payload.state) return;
+        if (disposed || generations.get(connId) !== gen || !payload || typeof payload !== "object" || !payload.state) return;
         viewsByKey.set(keyOf(connId, commodoreId), payload as CommodoreStateView);
         emit();
       })
@@ -623,6 +630,7 @@ function createCompanionMultiServerRosterStore(): CompanionMultiServerRosterStor
     const status = store.connection.status.get();
     if (status !== "open" && status !== "reconnecting") return;
     const connId = store.id;
+    const gen = generations.get(connId);
     void store
       .request("/api/v1/objectives/state", {
         method: "POST",
@@ -630,9 +638,9 @@ function createCompanionMultiServerRosterStore(): CompanionMultiServerRosterStor
         body: JSON.stringify({ commodoreId }),
       })
       .then(async (response) => {
-        if (disposed || !response.ok) return;
+        if (disposed || !response.ok || generations.get(connId) !== gen) return;
         const payload = (await response.json()) as { readonly objectives?: readonly Objective[] } | null;
-        if (disposed || !payload || !Array.isArray(payload.objectives)) return;
+        if (disposed || generations.get(connId) !== gen || !payload || !Array.isArray(payload.objectives)) return;
         objectivesByKey.set(
           keyOf(connId, commodoreId),
           payload.objectives.filter((obj) => obj && !obj.archived && !obj.removed),
@@ -672,6 +680,14 @@ function createCompanionMultiServerRosterStore(): CompanionMultiServerRosterStor
         if (disposed || generations.get(connId) !== gen) return;
         const rows = Array.isArray(res?.commodores) ? res.commodores : [];
         byServer.set(connId, rows);
+        const liveIds = new Set(rows.map((row) => row.commodoreId));
+        const prefix = `${connId}::`;
+        for (const key of [...viewsByKey.keys()]) {
+          if (key.startsWith(prefix) && !liveIds.has(key.slice(prefix.length))) viewsByKey.delete(key);
+        }
+        for (const key of [...objectivesByKey.keys()]) {
+          if (key.startsWith(prefix) && !liveIds.has(key.slice(prefix.length))) objectivesByKey.delete(key);
+        }
         emit();
         for (const row of rows) {
           fetchCommodoreState(store, row.commodoreId);
@@ -5880,6 +5896,13 @@ export function mountCompanionChat(
   const approvalStore = createCompanionApprovalStore();
   const rosterStore = createCompanionMultiServerRosterStore();
 
+  const switchActiveServer = (nextStore: ServerStore | null): void => {
+    if (activeServerController.active() === nextStore) return;
+    activeServerController.suspendForSwitch();
+    resetUnmigratedStoresForConnectionSwitch();
+    activeServerController.commitSwitch(nextStore);
+  };
+
   const syncActiveServerForConnection = (requestedConnectionId: string | null | undefined): void => {
     const normalized = normalizeConnectionId(requestedConnectionId);
     const targetId = (normalized && serverRegistry.get(normalized) ? normalized : null)
@@ -5893,9 +5916,7 @@ export function mountCompanionChat(
     if (serverRegistry.activeId.get() !== targetId) {
       serverRegistry.select(targetId);
     }
-    if (activeServerController.active() !== nextStore) {
-      activeServerController.commitSwitch(nextStore);
-    }
+    switchActiveServer(nextStore);
   };
 
   syncActiveServerForConnection(options.initialTarget.connectionId);
@@ -5915,10 +5936,7 @@ export function mountCompanionChat(
   // Keep activeServerController synced when serverRegistry falls back on connection removal.
   cleanups.push(
     serverRegistry.activeId.subscribe(() => {
-      const next = serverRegistry.getActive();
-      if (activeServerController.active() !== next) {
-        activeServerController.commitSwitch(next);
-      }
+      switchActiveServer(serverRegistry.getActive());
     }),
   );
 
@@ -6034,6 +6052,7 @@ export function mountCompanionChat(
         off();
         watchedStoreCleanups.delete(id);
         rosterStore.clearServer(id);
+        approvalStore.clearServer(id);
       }
     }
     for (const store of stores) {
@@ -6074,6 +6093,14 @@ export function mountCompanionChat(
     sseHub.subscribe(APPROVAL_NOTICE_CHANNEL, () => {
       const store = activeServerController.active();
       if (store) approvalStore.fetchFor(store);
+    }),
+  );
+  cleanups.push(
+    sseHub.subscribe("commodore", (payload) => {
+      const store = activeServerController.active();
+      if (store && payload && typeof payload === "object" && (payload as { readonly op?: unknown }).op === "removed") {
+        rosterStore.applyCommodoreEvent(store, payload);
+      }
     }),
   );
   cleanups.push(
@@ -6204,10 +6231,17 @@ export function mountCompanionChat(
     string,
     { readonly serverId: string | null; readonly revision: number; readonly value: CommodoreClientSnapshot }
   >();
+  let lastSnapshotServerId: string | null = null;
+  let lastSnapshotRevision = -1;
   const commodoreHost: CommodoreClientHost = {
     read(commodoreId) {
       const serverId = activeServerController.active()?.id ?? null;
       const revision = commodoreRevision();
+      if (serverId !== lastSnapshotServerId || revision !== lastSnapshotRevision) {
+        hostSnapshots.clear();
+        lastSnapshotServerId = serverId;
+        lastSnapshotRevision = revision;
+      }
       const hit = hostSnapshots.get(commodoreId);
       if (hit?.revision === revision && hit.serverId === serverId) return hit.value;
       const view = readCommodore(commodoreId).view;

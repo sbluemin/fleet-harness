@@ -105,11 +105,13 @@ export function hydrateAgentClis(agentClis: readonly AgentCliMetadata[], targetS
 export function hydrateSessions(sessions: readonly SessionInfo[], targetStore?: ServerStore | null): void {
   const bucket = getBucket(targetStore);
   const byId: Record<string, SessionInfo> = {};
+  const byTurnState: Record<string, SessionInfo["turnState"]> = {};
   const nextIds = new Set<string>();
   for (const incoming of sessions) {
     nextIds.add(incoming.sessionId);
     const session = splitSessionStep(bucket, incoming);
     byId[session.sessionId] = session;
+    byTurnState[session.sessionId] = session.turnState;
   }
   for (const existingId of new Set([...bucket.steps.keys(), ...bucket.stepDetails.keys()])) {
     if (!nextIds.has(existingId)) setBucketSessionStep(bucket, existingId, undefined, undefined);
@@ -117,6 +119,7 @@ export function hydrateSessions(sessions: readonly SessionInfo[], targetStore?: 
   setAgentState({
     sessions: byId,
     sessionOrder: [...sessions].sort((a, b) => b.createdAt - a.createdAt).map((session) => session.sessionId),
+    turnState: byTurnState,
   }, targetStore);
 }
 

@@ -236,6 +236,44 @@ export function clearObjectiveStatusDetail(objectiveId: string, targetStore?: Se
   if (detailChanged || activityChanged || timestampChanged) emitStatusDetail();
 }
 
+export function clearObjectiveMarks(objectiveId: string, targetStore?: ServerStore | null): void {
+  clearIdleArrival(objectiveId, targetStore);
+  clearObjectiveStatusDetail(objectiveId, targetStore);
+}
+
+export function pruneObjectiveMarks(liveIds: ReadonlySet<string>, targetStore?: ServerStore | null): void {
+  const bucket = getBucket(targetStore);
+  let idleChanged = false;
+  for (const id of bucket.idleArrivalIds) {
+    if (!liveIds.has(id)) {
+      if (!idleChanged) bucket.idleArrivalIds = new Set(bucket.idleArrivalIds);
+      bucket.idleArrivalIds.delete(id);
+      idleChanged = true;
+    }
+  }
+  let statusChanged = false;
+  for (const id of [...bucket.details.keys()]) {
+    if (!liveIds.has(id)) {
+      bucket.details.delete(id);
+      statusChanged = true;
+    }
+  }
+  for (const id of [...bucket.activities.keys()]) {
+    if (!liveIds.has(id)) {
+      bucket.activities.delete(id);
+      statusChanged = true;
+    }
+  }
+  for (const id of [...bucket.activityChangedAt.keys()]) {
+    if (!liveIds.has(id)) {
+      bucket.activityChangedAt.delete(id);
+      statusChanged = true;
+    }
+  }
+  if (idleChanged) emitIdleArrival();
+  if (statusChanged) emitStatusDetail();
+}
+
 export function recordObjectiveActivityTransition(
   objectiveId: string,
   activity: ObjectiveActivityVisual,

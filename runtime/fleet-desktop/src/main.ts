@@ -1033,6 +1033,7 @@ async function boot(): Promise<void> {
     });
     let ownScreenMainWindowId = "main";
     let ownScreenChrome: OwnScreenChromeController | null = null;
+    let teardownOwnScreenConnectionResources: ((id: string) => void) | null = null;
     const ownScreenMainChromeFramesHandler = (request: Request): Response =>
       ownScreenChrome?.handleChromeFramesRequest(request, { allowedWindowId: ownScreenMainWindowId })
       ?? new Response("Not Found", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
@@ -1156,6 +1157,7 @@ async function boot(): Promise<void> {
         ownScreenRemoteShellPublisher.stopConnection(id);
         ownScreenSocketRelay.closeForConnection(id);
         ownScreenChrome?.closeConnection(id);
+        teardownOwnScreenConnectionResources?.(id);
       },
       onRemoveStoragePrefix: (prefix) => {
         ownScreenDeviceStorage.removePrefix(prefix);
@@ -1209,6 +1211,13 @@ async function boot(): Promise<void> {
         companionControllerRef?.setConnections(
           toCompanionConnections(ownScreenRegistry, ownScreenManagedLifecycle.cachedDetails),
         );
+      },
+      onManagedConnectionRemoved: (id) => {
+        ownScreenRelay.cancelConnection(id);
+        ownScreenRemoteShellPublisher.stopConnection(id);
+        ownScreenSocketRelay.closeForConnection(id);
+        ownScreenChrome?.closeConnection(id);
+        teardownOwnScreenConnectionResources?.(id);
       },
       requestPermission: (kind) => {
         if (process.platform !== "darwin") return false;
@@ -1479,6 +1488,10 @@ async function boot(): Promise<void> {
             },
             closeDocument: () => {
               ownScreenDetachedContents.delete(detachedShell.consoleContents);
+              if (caption) {
+                caption.stop();
+                detachedOverlays.delete(caption);
+              }
               ownScreenDetachedShells.delete(windowId);
               ownScreenPasswordReveal?.clearForWindow(windowId);
               try {
@@ -1639,6 +1652,21 @@ async function boot(): Promise<void> {
       log: (message) => logger.info(message),
     });
     const ownScreenBrowserDisplays = new Map<string, BrowserSurfaceHost>();
+    teardownOwnScreenConnectionResources = (id) => {
+      ownScreenPageSlots.closeConnection(id);
+      ownScreenManagedSurfaceIds.delete(id);
+      if (ownScreenActiveManagedSurface?.connectionId === id) {
+        ownScreenActiveManagedSurface = null;
+        ownScreenActiveManagedDisplay = null;
+      }
+      const prefix = `${id}\0`;
+      for (const [displayKey, host] of [...ownScreenBrowserDisplays.entries()]) {
+        if (displayKey.startsWith(prefix)) {
+          host.dispose?.();
+          ownScreenBrowserDisplays.delete(displayKey);
+        }
+      }
+    };
     ownScreenManagedOriginHook = () => {
       if (ownScreenActiveManagedSurface) {
         const rec = ownScreenRegistry.get(ownScreenActiveManagedSurface.connectionId);

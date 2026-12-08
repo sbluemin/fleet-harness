@@ -164,3 +164,17 @@ it("drops retired entry and surface tiles from saved layouts", () => {
     { id: "live-below", kind: "entry", entryId: "commodore" },
   ]);
 });
+
+it("scopes parked rail panes to ServerStore and evicts forgotten or empty conversations", () => {
+  server();
+  workbench.setWorkbenchParkedPanes(key, [{ paneId: "pane-a", params: { tab: "1" } }]);
+  expect(workbench.getWorkbenchParkedPanes(key)).toEqual([{ paneId: "pane-a", params: { tab: "1" } }]);
+  workbench.setWorkbenchParkedPanes(key, []);
+  expect(workbench.getWorkbenchParkedPanes(key)).toBeUndefined();
+
+  workbench.setWorkbenchParkedPanes(key, [{ paneId: "pane-a", params: {} }]);
+  workbench.forgetWorkbenchConversation(key);
+  expect(workbench.getWorkbenchParkedPanes(key)).toBeUndefined();
+  workbench.setWorkbenchParkedPanes(key, [{ paneId: "pane-b", params: {} }]);
+  expect(workbench.getWorkbenchParkedPanes(key)).toBeUndefined();
+});

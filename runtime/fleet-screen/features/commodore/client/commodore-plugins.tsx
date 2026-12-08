@@ -10,6 +10,7 @@ import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
 import { createServerBucket, getActiveServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import { openStageView, useStageViewOpen } from "../../workspace/client/conversation/stage-view-store.js";
@@ -512,6 +513,9 @@ function dismissGlobalPalette(): void {
   globalTrigger = null;
   for (const listener of globalPaletteListeners) listener();
 }
+registerConnectionSwitchReset("commodore:global-plugins-palette", () => {
+  dismissGlobalPalette();
+});
 function closeGlobalPalette(): void {
   const trigger = globalTrigger;
   globalTrigger = null;

@@ -34,23 +34,27 @@ import {
 
 // A-owned stores — importing registers every remaining (다) switch reset handler.
 import { loadModelRoster, readModelRoster } from "../features/ai-gateway/client/model-roster-store.js";
-import { drainComposerInbox, pushComposerInbox } from "../features/execution/client/agent/chat/composer-inbox.js";
+import { clearComposerInbox, drainComposerInbox, pushComposerInbox } from "../features/execution/client/agent/chat/composer-inbox.js";
 import { demandGroupTimeline, installGroupTimeline, resetGroupTimelineStore, useGroupTimeline } from "../features/execution/client/agent/chat/group-timeline-store.js";
 import { frameCommanderLedger, isCommanderLedgerChosen, setCommanderLedger } from "../features/execution/client/agent/chat/group/commander-ledger.js";
-import { fillGroupComposerDraft, getGroupComposerDraft, readGroupComposerDraftText } from "../features/execution/client/agent/chat/group/group-composer.js";
-import { agentExecution } from "../features/execution/client/agent/index.js";
+import { disposeGroupComposerDraft, fillGroupComposerDraft, getGroupComposerDraft, readGroupComposerDraftText } from "../features/execution/client/agent/chat/group/group-composer.js";
+import { agentExecution, installAgentExecution } from "../features/execution/client/agent/index.js";
+import { OBJECTIVE_PURGED_EVENT } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import { useAttachmentUpload } from "../features/objectives/client/attachments.js";
 import { GroupConversation, type ConversationLogSnapshot } from "../features/execution/client/agent/chat/group/group-conversation.js";
 import { ConversationCommodoreContext } from "../features/execution/client/agent/chat/group/speaker-mark.js";
-import { getObjectiveReveal, recordObjectiveReveal } from "../features/execution/client/agent/experiments-api.js";
+import { clearObjectiveReveal, getObjectiveReveal, recordObjectiveReveal } from "../features/execution/client/agent/experiments-api.js";
 import { getAgentState, getSessionStep, hydrateSessions, selectSession } from "../features/execution/client/agent/store.js";
 import { approvalItems, approvalOpen, installApprovals, openApprovalList } from "../features/execution/client/approval/store.js";
 import {
+  clearObjectiveMarks,
   getDepartureIds,
   getIdleArrivalIds,
   getObjectiveStatusDetailSnapshot,
   markDeparture,
   markIdleArrival,
+  pruneObjectiveMarks,
+  recordObjectiveActivityTransition,
   setObjectiveStatusDetail,
 } from "../features/execution/client/objective-marks.js";
 import {
@@ -58,6 +62,7 @@ import {
   installObjectiveViewState,
 } from "../features/execution/client/objective-view-state.js";
 import {
+  forgetObjectiveFollowups,
   isFollowupOpen,
   readSelection,
   readSelectionRevs,
@@ -1253,5 +1258,168 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
       layout.dispose();
       vi.unstubAllGlobals();
     }
+  });
+
+  it("preserves group drafts, inbox, ledgers, and reveals across archive and clears them only on purge or closeObjective (M3)", async () => {
+    const revokedUrls: string[] = [];
+    const deletePaths: string[] = [];
+    let urlSeq = 0;
+    vi.stubGlobal("URL", {
+      createObjectURL: () => `blob:m3-${++urlSeq}`,
+      revokeObjectURL: (url: string) => { revokedUrls.push(url); },
+    });
+    const store = createMockServer(
+      "srv-m3",
+      (path, init) => {
+        if (init?.method === "DELETE") deletePaths.push(path);
+        return new Response(JSON.stringify({ id: "att-m3" }), { status: 200 });
+      },
+    );
+    unbindServer = bindActiveServerForTest(store);
+    const channelListeners = new Map<string, Set<(payload: unknown) => void>>();
+    const consoleListeners = new Set<() => void>();
+    let liveRecords: Array<{ readonly id: string }> = [{ id: "obj-dead" }, { id: "obj-live" }];
+    const emitEvent = (channel: string, payload: unknown) => {
+      for (const listener of [...(channelListeners.get(channel) ?? [])]) listener(payload);
+    };
+    const disposeInstall = installAgentExecution({
+      api: { resync: () => Promise.resolve() } as never,
+      consoleEvents: {
+        subscribe: (channel: string, listener: (payload: unknown) => void) => {
+          const set = channelListeners.get(channel) ?? new Set();
+          set.add(listener);
+          channelListeners.set(channel, set);
+          return () => { set.delete(listener); };
+        },
+        onReconnect: () => () => undefined,
+      } as never,
+      consoleState: {
+        getObjectiveRecords: () => liveRecords,
+        getActiveObjectiveId: () => null,
+        subscribe: (listener: () => void) => {
+          consoleListeners.add(listener);
+          return () => { consoleListeners.delete(listener); };
+        },
+      } as never,
+      notifications: { emit: () => undefined, dismiss: () => undefined } as never,
+      conversation: { isActive: () => false, subscribe: () => () => undefined } as never,
+      objectiveRecords: { getObjectiveRecords: () => liveRecords, focus: () => undefined } as never,
+      runtime: { setHydration: () => undefined, setRuntime: () => undefined, clearRuntime: () => undefined } as never,
+    } as never);
+    try {
+      fillGroupComposerDraft("obj-dead", "unsent group text", store);
+      fillGroupComposerDraft("obj-live", "keep me", store);
+      const deadDraft = getGroupComposerDraft("obj-dead", store);
+      deadDraft.attachments.add([new File(["img"], "dead.png", { type: "image/png" })]);
+      await Promise.resolve();
+
+      pushComposerInbox("obj-dead", { files: [new File(["img2"], "inbox.png", { type: "image/png" })] }, store);
+      pushComposerInbox("obj-live", { files: [new File(["img3"], "live.png", { type: "image/png" })] }, store);
+
+      setCommanderLedger("obj-dead", true, store);
+      setCommanderLedger("obj-live", true, store);
+      recordObjectiveReveal({ objectiveId: "obj-dead", reason: "done", at: 1 });
+      recordObjectiveReveal({ objectiveId: "obj-live", reason: "active", at: 2 });
+
+      // 1) Archive (objective:cluster-changed + leaving live records) must NOT discard group draft/inbox/ledger/reveal or issue DELETE.
+      liveRecords = [{ id: "obj-live" }];
+      emitEvent("objective:cluster-changed", { removedIds: ["obj-dead"] });
+      for (const listener of [...consoleListeners]) listener();
+      expect(readGroupComposerDraftText("obj-dead", store)).toBe("unsent group text");
+      expect(isCommanderLedgerChosen("obj-dead", store)).toBe(true);
+      expect(getObjectiveReveal("obj-dead")).toMatchObject({ objectiveId: "obj-dead" });
+      expect(deletePaths).toEqual([]);
+      expect(revokedUrls).toEqual([]);
+
+      // 2) Permanent purge clears group draft (revoking blob URL locally with 0 remote DELETE), inbox, ledger, and reveal.
+      emitEvent(OBJECTIVE_PURGED_EVENT, { objectiveId: "obj-dead" });
+      expect(readGroupComposerDraftText("obj-dead", store)).toBe("");
+      expect(readGroupComposerDraftText("obj-live", store)).toBe("keep me");
+      expect(revokedUrls).toContain("blob:m3-1");
+      expect(deletePaths).toEqual([]);
+      expect(drainComposerInbox("obj-dead", store)).toEqual([]);
+      expect(drainComposerInbox("obj-live", store)).toHaveLength(1);
+      expect(isCommanderLedgerChosen("obj-dead", store)).toBe(false);
+      expect(isCommanderLedgerChosen("obj-live", store)).toBe(true);
+      expect(getObjectiveReveal("obj-dead")).toBeNull();
+      expect(getObjectiveReveal("obj-live")).toMatchObject({ objectiveId: "obj-live" });
+
+      // 3) Explicit per-objective cleanup helpers (used by closeObjective) also clear live entries.
+      disposeGroupComposerDraft("obj-live", store);
+      clearComposerInbox("obj-live", store);
+      clearObjectiveReveal("obj-live");
+      expect(readGroupComposerDraftText("obj-live", store)).toBe("");
+      expect(getObjectiveReveal("obj-live")).toBeNull();
+    } finally {
+      disposeInstall();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("removes discarded launch attachment IDs from ownedIds without losing active entries", async () => {
+    let seq = 0;
+    const store = createMockServer(
+      "srv-m4",
+      (path) => {
+        if (path.includes("attachments")) return new Response(JSON.stringify({ id: `att-${++seq}` }), { status: 200 });
+        return new Response(null, { status: 204 });
+      },
+    );
+    unbindServer = bindActiveServerForTest(store);
+    const file = new File(["x"], "x.png", { type: "image/png" });
+    await agentExecution.uploadLaunchAttachment!(file);
+    await agentExecution.uploadLaunchAttachment!(file);
+    const owned = store.getRetained<Set<string>>("execution:launch-attachment-origins");
+    expect(owned).toBeDefined();
+    expect(owned!.size).toBe(2);
+    expect(owned!.has("att-1")).toBe(true);
+    expect(owned!.has("att-2")).toBe(true);
+
+    await agentExecution.discardLaunchAttachment!("att-2");
+    expect(owned!.has("att-2")).toBe(false);
+    expect(owned!.has("att-1")).toBe(true);
+    expect(owned!.size).toBe(1);
+  });
+
+  it("clears per-objective followups state on forgetObjectiveFollowups without affecting other objectives", () => {
+    const store = createMockServer("srv-m9");
+    unbindServer = bindActiveServerForTest(store);
+    toggleFollowupSelection("obj-gone", "cand-1", true, 1, store);
+    setFollowupOpen("obj-gone", true, store);
+    requestFollowupFocus("obj-gone", store);
+
+    toggleFollowupSelection("obj-keep", "cand-2", true, 2, store);
+    setFollowupOpen("obj-keep", true, store);
+
+    forgetObjectiveFollowups("obj-gone", store);
+    expect(readSelection("obj-gone", store).size).toBe(0);
+    expect(readSelectionRevs("obj-gone", store).size).toBe(0);
+    expect(isFollowupOpen("obj-gone", store)).toBe(false);
+    expect(takeFollowupFocus("obj-gone", store)).toBe(false);
+
+    expect(readSelection("obj-keep", store).has("cand-2")).toBe(true);
+    expect(isFollowupOpen("obj-keep", store)).toBe(true);
+  });
+
+  it("prunes and clears objective-marks (idleArrivalIds, details, activities, activityChangedAt) for removed objectives", () => {
+    const store = createMockServer("srv-m13");
+    unbindServer = bindActiveServerForTest(store);
+    markIdleArrival("obj-dead", store);
+    setObjectiveStatusDetail("obj-dead", "Running...", store);
+    recordObjectiveActivityTransition("obj-dead", "running", 1000, store);
+
+    markIdleArrival("obj-live", store);
+    setObjectiveStatusDetail("obj-live", "Still working", store);
+    recordObjectiveActivityTransition("obj-live", "running", 2000, store);
+
+    pruneObjectiveMarks(new Set(["obj-live"]), store);
+    expect(getIdleArrivalIds(store).has("obj-dead")).toBe(false);
+    expect(getObjectiveStatusDetailSnapshot("obj-dead", store)).toEqual({ detail: null, activityChangedAt: null });
+    expect(getIdleArrivalIds(store).has("obj-live")).toBe(true);
+    expect(getObjectiveStatusDetailSnapshot("obj-live", store)).toEqual({ detail: "Still working", activityChangedAt: 2000 });
+
+    clearObjectiveMarks("obj-live", store);
+    expect(getIdleArrivalIds(store).has("obj-live")).toBe(false);
+    expect(getObjectiveStatusDetailSnapshot("obj-live", store)).toEqual({ detail: null, activityChangedAt: null });
   });
 });

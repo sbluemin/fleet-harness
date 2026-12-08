@@ -863,7 +863,7 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMo
 
   setActiveTheme(readServerInjectedTheme() ?? readStoredThemeHint() ?? "dark");
   installMobileAppearance();
-  installModalOpenMarker();
+  cleanups.push(installModalOpenMarker());
   cleanups.push(syncTitleBarToDocument(slots.shell.window?.titleBar ?? null));
   if (slots.shell.companion?.onFocusCommodore) {
     cleanups.push(slots.shell.companion.onFocusCommodore((commodoreId, objectiveId, connectionId, screen) => {

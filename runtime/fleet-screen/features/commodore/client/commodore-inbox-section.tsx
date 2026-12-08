@@ -83,13 +83,19 @@ const COMPACT_BODY_WIDTH = 500;
 
 /* ── Theater Inbox 섹션 ──────────────────────────────────────────────── */
 
-const sectionStates = new Map<string, TheaterInboxSectionState>();
-function cachedSectionState(state: TheaterInboxSectionState): TheaterInboxSectionState {
+const sectionStates = new Map<string, { readonly key: string; readonly state: TheaterInboxSectionState }>();
+function cachedSectionState(slotKey: string, state: TheaterInboxSectionState): TheaterInboxSectionState {
   const key = `${state.availability}|${state.scope}|${state.disabledNote ?? ""}`;
-  const cached = sectionStates.get(key);
-  if (cached) return cached;
-  sectionStates.set(key, state);
+  const hit = sectionStates.get(slotKey);
+  if (hit?.key === key) return hit.state;
+  sectionStates.set(slotKey, { key, state });
   return state;
+}
+function evictSectionStatesFor(theaterId: string): void {
+  const prefix = `${theaterId}|`;
+  for (const slotKey of [...sectionStates.keys()]) {
+    if (slotKey.startsWith(prefix)) sectionStates.delete(slotKey);
+  }
 }
 
 const COMMODORE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -138,12 +144,13 @@ export const commodoreInboxSection: TheaterInboxSectionDescriptor = {
   ],
   read: (theater, language) => {
     const t = getT(language);
+    const slotKey = `${theater.id}|${language}`;
     const experiment = readCommodoreExperiment();
-    if (!experiment.known) return cachedSectionState({ availability: "loading", scope: "" });
-    if (!experiment.enabled) return cachedSectionState({ availability: "disabled", scope: "", disabledNote: t("commodore.inbox.disabled") });
+    if (!experiment.known) return cachedSectionState(slotKey, { availability: "loading", scope: "" });
+    if (!experiment.enabled) return cachedSectionState(slotKey, { availability: "disabled", scope: "", disabledNote: t("commodore.inbox.disabled") });
     const commodoreId = inboxCommodore(theater.id);
-    if (!commodoreId) return cachedSectionState({ availability: "disabled", scope: "", disabledNote: t("commodore.inbox.noCommodore") });
-    return cachedSectionState({ availability: "available", scope: commodoreStatusLine(t, commodoreId) });
+    if (!commodoreId) return cachedSectionState(slotKey, { availability: "disabled", scope: "", disabledNote: t("commodore.inbox.noCommodore") });
+    return cachedSectionState(slotKey, { availability: "available", scope: commodoreStatusLine(t, commodoreId) });
   },
   subscribe: subscribeCommodore,
   render: (context) => <CommodoreInboxSection context={context} />,
@@ -488,12 +495,14 @@ function turnDuration(t: T, durationMs: number | undefined): string | null {
 interface SheetDraft {
   readonly description: string | null;
 }
-const sheetDrafts = new Map<string, SheetDraft>();
-function sheetDraft(theaterId: string): SheetDraft {
-  return sheetDrafts.get(theaterId) ?? { description: null };
+function sheetDraft(theaterId: string, server?: ServerStore | null): SheetDraft {
+  return resolveDraftsBucket(server).sheetDrafts.get(theaterId) ?? { description: null };
 }
-function rememberSheetDraft(theaterId: string, patch: Partial<SheetDraft>): void {
-  sheetDrafts.set(theaterId, { ...sheetDraft(theaterId), ...patch });
+function rememberSheetDraft(theaterId: string, patch: Partial<SheetDraft>, server?: ServerStore | null): void {
+  const bucket = resolveDraftsBucket(server);
+  const next = { ...sheetDraft(theaterId, server), ...patch };
+  if (next.description === null) bucket.sheetDrafts.delete(theaterId);
+  else bucket.sheetDrafts.set(theaterId, next);
 }
 
 
@@ -599,6 +608,7 @@ type CommodoreDraftStore = ReturnType<typeof createCommodoreDraft>;
 interface CommodoreDraftsBucket {
   readonly server: ServerStore | null;
   readonly drafts: Map<string, CommodoreDraftStore>;
+  readonly sheetDrafts: Map<string, SheetDraft>;
   readonly focusListeners: Map<string, Set<() => void>>;
   readonly pendingFocus: Set<string>;
   readonly inbox: Map<string, File[]>;
@@ -619,6 +629,7 @@ function createCommodoreDraftsBucket(server: ServerStore | null): CommodoreDraft
   return {
     server,
     drafts: new Map(),
+    sheetDrafts: new Map(),
     focusListeners: new Map(),
     pendingFocus: new Set(),
     inbox: new Map(),
@@ -632,6 +643,7 @@ function disposeCommodoreDraftsBucket(bucket: CommodoreDraftsBucket): void {
     draft.attachments.dispose({ remoteDiscard: false });
   }
   bucket.drafts.clear();
+  bucket.sheetDrafts.clear();
   bucket.focusListeners.clear();
   bucket.pendingFocus.clear();
   bucket.inbox.clear();
@@ -649,6 +661,7 @@ const draftsBuckets = createServerBucket<CommodoreDraftsBucket>({
 
 /** 삭제·정리된 사령관 또는 TF의 입력 초안과 미리보기 blob URL을 즉시 회수한다. */
 export function disposeCommodoreDraft(theaterId: string, server?: ServerStore | null): void {
+  evictSectionStatesFor(theaterId);
   const resolvedServer = server !== undefined ? server : getActiveServer();
   const bucket = draftsBuckets.peek(resolvedServer);
   if (!bucket) return;
@@ -657,6 +670,7 @@ export function disposeCommodoreDraft(theaterId: string, server?: ServerStore | 
     draft.attachments.dispose({ remoteDiscard: false });
     bucket.drafts.delete(theaterId);
   }
+  bucket.sheetDrafts.delete(theaterId);
   bucket.focusListeners.delete(theaterId);
   bucket.pendingFocus.delete(theaterId);
   bucket.inbox.delete(theaterId);

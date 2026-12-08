@@ -256,6 +256,161 @@ function isInteractiveDialogTarget(target: EventTarget | null): boolean {
   return Boolean(target.closest('[role="dialog"], [role="menu"], [role="listbox"]'));
 }
 
+const CINEMA_FRONT_YAW_OFFSETS = [0, 0.30, -0.30, 0.62, -0.62, 0.96, -0.96] as const;
+const CINEMA_FALLBACK_YAW_OFFSETS = [1.35, -1.35, 1.80, -1.80, 2.35, -2.35, Math.PI] as const;
+const CINEMA_YAW_OFFSETS = [0, 0.42, -0.42, 0.85, -0.85, 1.32, -1.32, 1.85, -1.85, 2.45, -2.45, Math.PI] as const;
+const WARP_CANDIDATES_GATE: ReadonlyArray<readonly [number, number, number]> = [
+  [0, 0, 1.0],
+  [-1.68, 0, 1.0],
+  [0.36, 0.04, 1.0],
+  [-2.04, 0.04, 1.0],
+  [0.74, 0.06, 1.0],
+  [-2.42, 0.06, 1.0],
+  [1.14, 0.06, 1.0],
+  [-1.14, 0.06, 1.0],
+  [1.56, 0.08, 1.0],
+  [-1.56, 0.08, 1.0],
+  [2.10, 0.08, 1.0],
+  [-2.80, 0.08, 1.0],
+  [Math.PI, 0.08, 1.0],
+  [0, 0.16, 1.0],
+  [-1.68, 0.16, 1.0],
+  [0.74, 0.18, 1.0],
+  [-2.42, 0.18, 1.0],
+  [1.56, 0.20, 1.0],
+  [-1.56, 0.20, 1.0],
+  [Math.PI, 0.20, 1.0],
+  [0, 0.12, 0.72],
+  [-1.68, 0.12, 0.72],
+  [0.74, 0.14, 0.72],
+  [-2.42, 0.14, 0.72],
+  [Math.PI, 0.14, 0.72],
+  [0, 0.18, 0.56],
+  [-1.68, 0.18, 0.56],
+];
+const WARP_CANDIDATES_OPEN: ReadonlyArray<readonly [number, number, number]> = [
+  [0, 0, 1.0],
+  [-0.28, 0, 1.0],
+  [0.38, 0.04, 1.0],
+  [-0.66, 0.04, 1.0],
+  [0.82, 0.06, 1.0],
+  [-1.08, 0.06, 1.0],
+  [1.45, 0.08, 1.0],
+  [-1.45, 0.08, 1.0],
+  [2.15, 0.08, 1.0],
+  [-2.15, 0.08, 1.0],
+  [Math.PI, 0.10, 1.0],
+  [0, 0.18, 1.0],
+  [0.82, 0.20, 1.0],
+  [-1.08, 0.20, 1.0],
+  [Math.PI, 0.22, 1.0],
+  [0, 0.14, 0.72],
+  [0.82, 0.14, 0.72],
+  [-1.08, 0.14, 0.72],
+  [0, 0.20, 0.56],
+];
+
+// 0-GC 차폐 시야 클리어런스 측정 (실린더 + 등록된 3D 메시 차폐체 공용, 선택 건물 자체 제외 지원)
+function measureAvatarYawClearance(
+  testYaw: number,
+  testPitch: number,
+  tx: number,
+  ty: number,
+  tz: number,
+  desiredD: number,
+  avatarOccluders: readonly CinemaAvatarOccluder[],
+  avatarOccluderCount: number,
+  isLandmark: boolean,
+): number {
+  if (avatarOccluderCount <= 0) return desiredD;
+  const cp = Math.cos(testPitch);
+  const segDx = Math.sin(testYaw) * cp * desiredD;
+  const segDy = Math.sin(testPitch) * desiredD;
+  const segDz = Math.cos(testYaw) * cp * desiredD;
+  const horizLenSq = segDx * segDx + segDz * segDz;
+  if (horizLenSq <= 1e-4) return desiredD;
+  const tMin = isLandmark ? 0.55 : 0.03;
+  const tMax = 0.98;
+  let best = desiredD;
+  const count = Math.min(avatarOccluderCount, avatarOccluders.length);
+  for (let i = 0; i < count; i += 1) {
+    const av = avatarOccluders[i]!;
+    const ax = av.x - tx;
+    const az = av.z - tz;
+    const t = (ax * segDx + az * segDz) / horizLenSq;
+    if (t <= tMin || t >= tMax) continue;
+    const closestX = tx + segDx * t;
+    const closestZ = tz + segDz * t;
+    const perpX = av.x - closestX;
+    const perpZ = av.z - closestZ;
+    const effR = av.radius + 0.22 + t * 0.35;
+    if (perpX * perpX + perpZ * perpZ >= effR * effR) continue;
+    const rayY = ty + segDy * t;
+    const bandLow = rayY - 0.45 * (1 - t);
+    const bandHigh = rayY + 0.35 * (1 - t);
+    if (bandLow <= av.y + av.height + 0.35 && bandHigh >= av.y - 0.10) {
+      best = Math.min(best, Math.max(1.2, t * desiredD - effR));
+    }
+  }
+  return best;
+}
+
+// 3D 선분(카메라 암)과 수직 실린더(수목 수관·건물·석문)의 정확한 3D 구간 교차 + 카메라 끝점 수관 침범 판정 (0-GC)
+function computeCylinderSegmentClearance(
+  ox: number,
+  ty: number,
+  oz: number,
+  segDx: number,
+  segDz: number,
+  dy: number,
+  desiredD: number,
+  occX: number,
+  occZ: number,
+  padR: number,
+  coreR2: number,
+  occMinY: number,
+  occMaxY: number,
+  minDist: number,
+  pullMargin: number,
+  maxT: number,
+): number {
+  const aQuad = segDx * segDx + segDz * segDz;
+  if (aQuad <= 1e-4) return desiredD;
+  const fx = ox - occX;
+  const fz = oz - occZ;
+  const distSqOrigin = fx * fx + fz * fz;
+  if (distSqOrigin <= coreR2) return desiredD;
+  const cQuad = distSqOrigin - padR * padR;
+  const bQuad = 2 * (fx * segDx + fz * segDz);
+  const disc = bQuad * bQuad - 4 * aQuad * cQuad;
+  if (disc < 0) return desiredD;
+  const sqrtDisc = Math.sqrt(disc);
+  const t0 = (-bQuad - sqrtDisc) / (2 * aQuad);
+  const t1 = (-bQuad + sqrtDisc) / (2 * aQuad);
+  const tEnter = Math.max(0.02, t0);
+  const tExit = Math.min(maxT, t1);
+  if (tEnter > tExit) return desiredD;
+
+  const yBandMin = occMinY - 0.35;
+  const yBandMax = occMaxY;
+  const spanY = dy * desiredD;
+  const yEnter = ty + spanY * tEnter;
+  const yExit = ty + spanY * tExit;
+  if (Math.max(yEnter, yExit) < yBandMin || Math.min(yEnter, yExit) > yBandMax) {
+    return desiredD;
+  }
+
+  let tFirst = tEnter;
+  if (Math.abs(spanY) > 1e-4) {
+    const invSpanY = 1 / spanY;
+    const tyLo = (yBandMin - ty) * invSpanY;
+    const tyHi = (yBandMax - ty) * invSpanY;
+    const tYStart = Math.min(tyLo, tyHi);
+    if (tYStart > tFirst) tFirst = tYStart;
+  }
+  return Math.min(desiredD, Math.max(minDist, tFirst * desiredD - pullMargin));
+}
+
 export function createPlayerAndCameraController(): PlayerAndCameraController {
   const keys = new Set<string>();
   const player: PlayerState = {
@@ -501,6 +656,567 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   let lastSpringArmOccRef: readonly CameraOccluder[] | null = null;
   let lastSpringArmOccLen = -1;
   let lastSpringArmMinAllowed = 0;
+
+  // 드로어/커스터마이저 정지 프레임 3D 레이캐스트 재계산 생략 캐시
+  let lastFocusClearValid = false;
+  let lastFocusClearMode = 0;
+  let lastFocusClearYaw = 0;
+  let lastFocusClearPitch = 0;
+  let lastFocusClearDist = 0;
+  let lastFocusClearMinAllowed = 0;
+  let lastFocusClearResolvedDist = 0;
+  let lastFocusClearSubjX = 0;
+  let lastFocusClearSubjY = 0;
+  let lastFocusClearSubjZ = 0;
+  let lastFocusClearPlayerX = 0;
+  let lastFocusClearPlayerZ = 0;
+  let lastFocusClearOccVersion = -1;
+  let lastFocusClearOccRef: readonly CameraOccluder[] | null = null;
+  let lastFocusClearOccLen = -1;
+
+  // update() 호출 중 호이스팅된 차폐 헬퍼들이 공유하는 현재 프레임 입력 참조 (프레임당 0 클로저 할당)
+  let curUpdateOpts!: Parameters<PlayerAndCameraController["update"]>[0];
+
+  function measureYawClearance(
+    testYaw: number,
+    testPitch: number,
+    tx: number,
+    ty: number,
+    tz: number,
+    desiredD: number,
+    excludeBuilding?: { readonly x: number; readonly z: number; readonly radius: number },
+    includeFoliage = false,
+    avatarOccluders?: readonly CinemaAvatarOccluder[],
+    avatarOccluderCount?: number,
+    isLandmark = false,
+  ): number {
+    const opts = curUpdateOpts;
+    const cp = Math.cos(testPitch);
+    const dx = Math.sin(testYaw) * cp;
+    const dy = Math.sin(testPitch);
+    const dz = Math.cos(testYaw) * cp;
+    const rx = Math.cos(testYaw);
+    const rz = -Math.sin(testYaw);
+    const bcx = tx + dx * desiredD;
+    const bcy = ty + dy * desiredD;
+    const bcz = tz + dz * desiredD;
+    let best = desiredD;
+    const exclCenterR2 = excludeBuilding ? Math.pow(Math.max(1.2, excludeBuilding.radius * 0.55), 2) : 0;
+    const exclHitR2 = excludeBuilding ? Math.pow(excludeBuilding.radius * 0.72 + 0.28, 2) : 0;
+
+    if (opts.queryCameraOccludersInBox || opts.getCameraOccluders) {
+      let occluders: readonly CameraOccluder[];
+      if (opts.queryCameraOccludersInBox) {
+        const qMinX = Math.min(tx, bcx) - 1.6;
+        const qMaxX = Math.max(tx, bcx) + 1.6;
+        const qMinZ = Math.min(tz, bcz) - 1.6;
+        const qMaxZ = Math.max(tz, bcz) + 1.6;
+        opts.queryCameraOccludersInBox(qMinX, qMinZ, qMaxX, qMaxZ, occCylinderQueryScratch);
+        occluders = occCylinderQueryScratch;
+      } else {
+        occluders = opts.getCameraOccluders!();
+      }
+      const topDy = desiredD > 0.001 ? (bcy + 0.34 - ty) / desiredD : dy;
+      for (let i = 0; i < occluders.length; i += 1) {
+        const occ = occluders[i]!;
+        if (!includeFoliage && occ.kind === "foliage") continue;
+        if (excludeBuilding) {
+          const exDx = occ.x - excludeBuilding.x;
+          const exDz = occ.z - excludeBuilding.z;
+          if (exDx * exDx + exDz * exDz <= exclCenterR2) continue;
+        }
+        const occBaseY = occ.baseY ?? opts.getGroundHeight(occ.x, occ.z);
+        const occMinY = occBaseY + (occ.minY ?? 0);
+        const occMaxY = occBaseY + occ.height + 0.42;
+        const isTree = occ.kind === "tree";
+        const isSolidTall =
+          isTree
+          || occ.kind === "building"
+          || occ.kind === "gate"
+          || occ.kind === "wall"
+          || (occ.kind !== "foliage" && occ.height >= 2.2);
+        const coreR2 = occ.radius * occ.radius * 0.68;
+        if (isSolidTall) {
+          const lensPad = occ.radius + (isTree ? 0.92 : 0.78);
+          const camDx = bcx - occ.x;
+          const camDz = bcz - occ.z;
+          if (
+            camDx * camDx + camDz * camDz < lensPad * lensPad
+            && bcy >= occMinY - 0.55
+            && bcy <= occMaxY + 0.45
+          ) {
+            best = Math.min(best, 1.2);
+          }
+        }
+        for (let w = -1; w <= 1; w += 1) {
+          const ox = tx + rx * (w * 0.14);
+          const oz = tz + rz * (w * 0.14);
+          const ex = bcx + rx * (w * 0.60);
+          const ez = bcz + rz * (w * 0.60);
+          const padR = occ.radius + (isTree ? (w === 0 ? 0.62 : 0.42) : (w === 0 ? 0.44 : 0.24));
+          const cleared = computeCylinderSegmentClearance(
+            ox,
+            ty,
+            oz,
+            ex - ox,
+            ez - oz,
+            dy,
+            desiredD,
+            occ.x,
+            occ.z,
+            padR,
+            coreR2,
+            occMinY,
+            occMaxY,
+            1.2,
+            0.42,
+            isTree ? 1.08 : 1.0,
+          );
+          if (cleared < best) best = cleared;
+        }
+        const topCleared = computeCylinderSegmentClearance(
+          tx,
+          ty,
+          tz,
+          bcx - tx,
+          bcz - tz,
+          topDy,
+          desiredD,
+          occ.x,
+          occ.z,
+          occ.radius + (isTree ? 0.56 : 0.42),
+          coreR2,
+          occMinY,
+          occMaxY,
+          1.2,
+          0.42,
+          isTree ? 1.08 : 1.0,
+        );
+        if (topCleared < best) best = topCleared;
+      }
+    }
+
+    if (occSourceObjects.length > 0) {
+      if (occBoundsDirty) rebuildOccluderCache();
+      if (occMeshList.length > 0) {
+        occDesiredCam.set(bcx, bcy, bcz);
+        occSegmentBox.makeEmpty();
+        occSegmentBox.expandByPoint(occDesiredCam);
+        occRayOrigin.set(tx, ty, tz);
+        occSegmentBox.expandByPoint(occRayOrigin);
+        occSegmentBox.expandByScalar(0.85);
+        occCandidates.length = 0;
+        for (let i = 0; i < occMeshList.length; i += 1) {
+          const mesh = occMeshList[i]!;
+          if (!mesh.visible) continue;
+          const box = occMeshBounds[i];
+          if (box && occSegmentBox.intersectsBox(box)) {
+            occCandidates.push(mesh);
+          }
+        }
+        if (occCandidates.length > 0) {
+          for (let p = 0; p < 4; p += 1) {
+            const origLat = p === 1 ? -0.14 : p === 2 ? 0.14 : 0;
+            const endLat = p === 1 ? -0.62 : p === 2 ? 0.62 : 0;
+            const endLiftY = p === 3 ? 0.34 : 0;
+            occRayOrigin.set(tx + rx * origLat, ty, tz + rz * origLat);
+            occRayDir.set(bcx + rx * endLat - occRayOrigin.x, bcy + endLiftY - ty, bcz + rz * endLat - occRayOrigin.z);
+            const probeLen = occRayDir.length();
+            if (probeLen <= 0.3) continue;
+            occRayDir.multiplyScalar(1 / probeLen);
+            occRaycaster.near = 0.25;
+            occRaycaster.far = Math.min(probeLen, best + 0.45);
+            occRaycaster.set(occRayOrigin, occRayDir);
+            occHits.length = 0;
+            occRaycaster.intersectObjects(occCandidates, false, occHits);
+            for (let hi = 0; hi < occHits.length; hi += 1) {
+              const hit = occHits[hi]!;
+              if (excludeBuilding) {
+                const hx = hit.point.x - excludeBuilding.x;
+                const hz = hit.point.z - excludeBuilding.z;
+                if (hx * hx + hz * hz <= exclHitR2) continue;
+              }
+              best = Math.min(best, Math.max(1.2, hit.distance - 0.44));
+              break;
+            }
+          }
+          occHits.length = 0;
+          occCandidates.length = 0;
+        }
+      }
+    }
+    if (avatarOccluders) {
+      const avCount = avatarOccluderCount ?? avatarOccluders.length;
+      if (avCount > 0) {
+        const avClear = measureAvatarYawClearance(
+          testYaw,
+          testPitch,
+          tx,
+          ty,
+          tz,
+          desiredD,
+          avatarOccluders,
+          avCount,
+          isLandmark,
+        );
+        if (avClear < best) best = avClear;
+      }
+    }
+    return best;
+  }
+
+  function pickClearFocusYaw(
+    preferredYaw: number,
+    offsets: readonly number[],
+    tx: number,
+    ty: number,
+    tz: number,
+    desiredD: number,
+    desiredP: number,
+    includeFoliage = false,
+    avatarOccluders?: readonly CinemaAvatarOccluder[],
+    avatarOccluderCount?: number,
+    isLandmark = false,
+  ): number {
+    let bestYaw = preferredYaw;
+    let bestClear = -1;
+    const clearThreshold = desiredD * 0.90;
+    for (let i = 0; i < offsets.length; i += 1) {
+      const candYaw = preferredYaw + offsets[i]!;
+      let clear = measureYawClearance(
+        candYaw,
+        desiredP,
+        tx,
+        ty,
+        tz,
+        desiredD,
+        undefined,
+        includeFoliage,
+        avatarOccluders,
+        avatarOccluderCount,
+        isLandmark,
+      );
+      if (includeFoliage && clear >= clearThreshold) {
+        const faceAxisClear = measureYawClearance(candYaw + 0.20, desiredP, tx, ty, tz, desiredD, undefined, true);
+        clear = Math.min(clear, faceAxisClear);
+      }
+      if (clear >= clearThreshold) return candYaw;
+      if (clear > bestClear) {
+        bestClear = clear;
+        bestYaw = candYaw;
+      }
+    }
+    return bestYaw;
+  }
+
+  function measureBuildingFrustumClearance(
+    candYaw: number,
+    desiredD: number,
+    desiredP: number,
+    tx: number,
+    tz: number,
+  ): number {
+    const opts = curUpdateOpts;
+    if (!opts.queryCameraOccludersInBox && !opts.getCameraOccluders) return desiredD;
+    const horizD = Math.cos(desiredP) * desiredD;
+    const sinY = Math.sin(candYaw);
+    const cosY = Math.cos(candYaw);
+    const camX = tx + sinY * horizD;
+    const camZ = tz + cosY * horizD;
+    const fwdX = -sinY;
+    const fwdZ = -cosY;
+    const rightX = cosY;
+    const rightZ = -sinY;
+    let occluders: readonly CameraOccluder[];
+    if (opts.queryCameraOccludersInBox) {
+      const pad = horizD * 0.56 + 2.4;
+      opts.queryCameraOccludersInBox(
+        Math.min(tx, camX) - pad,
+        Math.min(tz, camZ) - pad,
+        Math.max(tx, camX) + pad,
+        Math.max(tz, camZ) + pad,
+        occCylinderQueryScratch,
+      );
+      occluders = occCylinderQueryScratch;
+    } else {
+      occluders = opts.getCameraOccluders!();
+    }
+    if (occluders.length === 0) return desiredD;
+    let best = desiredD;
+    for (let i = 0; i < occluders.length; i += 1) {
+      const occ = occluders[i]!;
+      if (occ.kind === "foliage" || occ.height < 2.0) continue;
+      const vx = occ.x - camX;
+      const vz = occ.z - camZ;
+      const depth = vx * fwdX + vz * fwdZ;
+      if (depth < -occ.radius - 0.6 || depth > horizD + 1.4) continue;
+      const lat = vx * rightX + vz * rightZ;
+      const halfW = Math.max(1.0, Math.max(0, depth) * 0.52);
+      if (lat + occ.radius > -halfW - 0.65 && lat - occ.radius < halfW * 0.45) {
+        const effectiveDist = Math.max(1.0, depth - occ.radius - 0.5);
+        if (effectiveDist < best) best = effectiveDist;
+      }
+    }
+    return best;
+  }
+
+  function resolveApproachClearYaw(
+    preferredYaw: number,
+    endX: number,
+    endY: number,
+    endZ: number,
+    focusX: number,
+    focusY: number,
+    focusZ: number,
+  ): number {
+    const checkDist = Math.max(camDist, 9.0);
+    const checkPitch = 0.28;
+    const clearThreshold = checkDist * 0.90;
+    const midX = (endX + focusX) * 0.5;
+    const midZ = (endZ + focusZ) * 0.5;
+    const midY = Math.max(-0.05, curUpdateOpts.getGroundHeight(midX, midZ)) + 1.12;
+    const landingY = Math.max(-0.05, endY) + 1.12;
+    let bestYaw = preferredYaw;
+    let bestClear = -1;
+    for (let i = 0; i < FOCUS_YAW_OFFSETS_APPROACH.length; i += 1) {
+      const candYaw = normalizeAngle(preferredYaw + FOCUS_YAW_OFFSETS_APPROACH[i]!);
+      const centerClear = measureYawClearance(candYaw, checkPitch, midX, midY, midZ, checkDist, undefined, true);
+      const leftMidClear = measureYawClearance(normalizeAngle(candYaw - 0.22), checkPitch, midX, midY, midZ, checkDist, undefined, true);
+      const leftEdgeClear = measureYawClearance(normalizeAngle(candYaw - 0.38), checkPitch, midX, midY, midZ, checkDist, undefined, true);
+      const rightMidClear = measureYawClearance(normalizeAngle(candYaw + 0.18), checkPitch, midX, midY, midZ, checkDist, undefined, true);
+      const playerClear = measureYawClearance(candYaw, checkPitch, endX, landingY, endZ, checkDist, undefined, true);
+      const focusClear = measureYawClearance(candYaw, checkPitch, focusX, focusY, focusZ, checkDist, undefined, true);
+      const buildingFrustumClear = measureBuildingFrustumClearance(candYaw, checkDist, checkPitch, midX, midZ);
+      const clear = Math.min(
+        centerClear,
+        leftMidClear,
+        leftEdgeClear,
+        rightMidClear,
+        playerClear,
+        focusClear,
+        buildingFrustumClear,
+      );
+      if (clear >= clearThreshold) return candYaw;
+      if (clear > bestClear) {
+        bestClear = clear;
+        bestYaw = candYaw;
+      }
+    }
+    return bestYaw;
+  }
+
+  function measureDrawerActorClearance(
+    candYaw: number,
+    desiredD: number,
+    desiredP: number,
+    latShift: number,
+    midX: number,
+    midY: number,
+    midZ: number,
+    focusX: number,
+    focusY: number,
+    focusZ: number,
+  ): number {
+    const shiftedTx = midX + Math.cos(candYaw) * latShift;
+    const shiftedTz = midZ - Math.sin(candYaw) * latShift;
+    const targetClear = measureYawClearance(candYaw, desiredP, shiftedTx, midY, shiftedTz, desiredD, undefined, true);
+    const leftFrustumClear = measureYawClearance(
+      normalizeAngle(candYaw - 0.24),
+      desiredP,
+      shiftedTx,
+      midY,
+      shiftedTz,
+      desiredD,
+      undefined,
+      true,
+    );
+    const buildingFrustumClear = measureBuildingFrustumClearance(
+      candYaw,
+      desiredD,
+      desiredP,
+      shiftedTx,
+      shiftedTz,
+    );
+    const cp = Math.cos(desiredP);
+    const camX = shiftedTx + Math.sin(candYaw) * cp * desiredD;
+    const camY = midY + Math.sin(desiredP) * desiredD;
+    const camZ = shiftedTz + Math.cos(candYaw) * cp * desiredD;
+    const adx = camX - focusX;
+    const ady = camY - focusY;
+    const adz = camZ - focusZ;
+    const aDist = Math.hypot(adx, ady, adz);
+    if (aDist <= 0.4) return Math.min(targetClear, leftFrustumClear, buildingFrustumClear);
+    const aYaw = Math.atan2(adx, adz);
+    const aPitch = Math.asin(Math.max(-0.98, Math.min(0.98, ady / aDist)));
+    const actorClear = measureYawClearance(aYaw, aPitch, focusX, focusY, focusZ, aDist, undefined, true);
+    const normalizedActorClear = (actorClear / aDist) * desiredD;
+    return Math.min(targetClear, leftFrustumClear, buildingFrustumClear, normalizedActorClear);
+  }
+
+  function resolveDrawerTwoShotView(
+    midX: number,
+    midY: number,
+    midZ: number,
+    preferredYaw: number,
+    focusX: number,
+    focusY: number,
+    focusZ: number,
+  ): { readonly yaw: number; readonly dist: number; readonly pitch: number } {
+    let bestYaw = preferredYaw;
+    let bestDist = 7.4;
+    let bestPitch = 0.38;
+    let bestScore = -1;
+    for (let pi = 0; pi < DRAWER_VIEW_PASSES.length; pi += 1) {
+      const [passDist, passPitch] = DRAWER_VIEW_PASSES[pi]!;
+      const clearThreshold = passDist * 0.90;
+      const latShift = Math.min(1.85, Math.max(0.95, passDist * 0.195));
+      for (let oi = 0; oi < FOCUS_YAW_OFFSETS_DIALOGUE.length; oi += 1) {
+        const offset = FOCUS_YAW_OFFSETS_DIALOGUE[oi]!;
+        const candYaw = normalizeAngle(preferredYaw + offset);
+        const clear = measureDrawerActorClearance(
+          candYaw,
+          passDist,
+          passPitch,
+          latShift,
+          midX,
+          midY,
+          midZ,
+          focusX,
+          focusY,
+          focusZ,
+        );
+        const behindActorPenalty = Math.abs(offset) > 1.9 ? 0.72 : 1.0;
+        if (clear >= clearThreshold && behindActorPenalty === 1.0) {
+          return { yaw: candYaw, dist: passDist, pitch: passPitch };
+        }
+        const score = Math.min(clear, passDist) * behindActorPenalty;
+        if (score > bestScore) {
+          bestScore = score;
+          bestYaw = candYaw;
+          bestDist = Math.max(5.4, Math.min(passDist, clear));
+          bestPitch = passPitch;
+        }
+      }
+    }
+    return { yaw: bestYaw, dist: bestDist, pitch: bestPitch };
+  }
+
+  function pickCinemaTargetYaw(
+    ct: CinemaCameraTarget,
+    fallbackPreferred: number,
+    avOcc: readonly CinemaAvatarOccluder[] | undefined,
+    avOccCount: number,
+    isLandmark: boolean,
+  ): number {
+    if (!isLandmark && ct.frontYaw !== undefined && Number.isFinite(ct.frontYaw)) {
+      const clearThreshold = ct.dist * 0.90;
+      const frontCand = pickClearFocusYaw(
+        ct.frontYaw,
+        CINEMA_FRONT_YAW_OFFSETS,
+        ct.x,
+        ct.y,
+        ct.z,
+        ct.dist,
+        ct.pitch,
+        false,
+        avOcc,
+        avOccCount,
+        false,
+      );
+      const frontClear = measureYawClearance(
+        frontCand,
+        ct.pitch,
+        ct.x,
+        ct.y,
+        ct.z,
+        ct.dist,
+        undefined,
+        false,
+        avOcc,
+        avOccCount,
+        false,
+      );
+      if (frontClear >= clearThreshold) {
+        return frontCand;
+      }
+      const sideCand = pickClearFocusYaw(
+        ct.frontYaw,
+        CINEMA_FALLBACK_YAW_OFFSETS,
+        ct.x,
+        ct.y,
+        ct.z,
+        ct.dist,
+        ct.pitch,
+        false,
+        avOcc,
+        avOccCount,
+        false,
+      );
+      const sideClear = measureYawClearance(
+        sideCand,
+        ct.pitch,
+        ct.x,
+        ct.y,
+        ct.z,
+        ct.dist,
+        undefined,
+        false,
+        avOcc,
+        avOccCount,
+        false,
+      );
+      return sideClear > frontClear + ct.dist * 0.08 ? sideCand : frontCand;
+    }
+    return pickClearFocusYaw(
+      fallbackPreferred,
+      CINEMA_YAW_OFFSETS,
+      ct.x,
+      ct.y,
+      ct.z,
+      ct.dist,
+      ct.pitch,
+      false,
+      avOcc,
+      avOccCount,
+      isLandmark,
+    );
+  }
+
+  function solveClearWarpCamera(
+    baseYaw: number,
+    basePitch: number,
+    baseDist: number,
+    gateYaw: number | null,
+    tx: number,
+    ty: number,
+    tz: number,
+  ): { readonly yaw: number; readonly pitch: number; readonly dist: number } {
+    const warpCandidates = gateYaw !== null ? WARP_CANDIDATES_GATE : WARP_CANDIDATES_OPEN;
+    let bestYaw = baseYaw;
+    let bestPitch = basePitch;
+    let bestDist = baseDist;
+    let bestScore = -1;
+    for (let ci = 0; ci < warpCandidates.length; ci += 1) {
+      const [dYaw, dPitch, distScale] = warpCandidates[ci]!;
+      const candYaw = normalizeAngle(baseYaw + dYaw);
+      const candPitch = Math.min(0.76, basePitch + dPitch);
+      const candDist = Math.max(6.2, baseDist * distScale);
+      const clearGoal = candDist * 0.90;
+      const inGateCone = gateYaw !== null && Math.abs(normalizeAngle(candYaw - gateYaw)) < 0.65;
+      const clear = measureYawClearance(candYaw, candPitch, tx, ty, tz, candDist, undefined, true);
+      if (!inGateCone && clear >= clearGoal) {
+        return { yaw: candYaw, pitch: candPitch, dist: candDist };
+      }
+      const score = (clear / candDist) * (inGateCone ? 0.45 : 1.0) * (0.85 + 0.15 * distScale);
+      if (score > bestScore) {
+        bestScore = score;
+        bestYaw = candYaw;
+        bestPitch = candPitch;
+        bestDist = candDist;
+      }
+    }
+    return { yaw: bestYaw, pitch: bestPitch, dist: bestDist };
+  }
 
   // 마을 텔레포트·유성 착지 시 석문 기둥 뒤 회피 및 광장 정면 카메라 보정용 힌트 캐시
   let villageHints: readonly LandingVillageHint[] = [];
@@ -1392,6 +2108,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       // 지수 보간(1 - exp(-dt * k))이 음수로 폭주하는 현상을 원천 차단한다.
       const safeDt = Number.isFinite(rawOpts.dt) ? Math.max(0, Math.min(0.1, rawOpts.dt)) : 0;
       const opts = safeDt === rawOpts.dt ? rawOpts : { ...rawOpts, dt: safeDt };
+      curUpdateOpts = opts;
       if (opts.lifecycle === "suspended") {
         keys.clear();
         prevLifecycle = "suspended";
@@ -1903,441 +2620,9 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         : Infinity;
       const drawerFraming = hasFocusActor && focusFraming === "drawer";
 
-      // 0-GC 차폐 시야 클리어런스 측정 (실린더 + 등록된 3D 메시 차폐체 공용, 선택 건물 자체 제외 지원)
-      const measureAvatarYawClearance = (
-        testYaw: number,
-        testPitch: number,
-        tx: number,
-        ty: number,
-        tz: number,
-        desiredD: number,
-        avatarOccluders: readonly CinemaAvatarOccluder[],
-        avatarOccluderCount: number,
-        isLandmark: boolean,
-      ): number => {
-        if (avatarOccluderCount <= 0) return desiredD;
-        const cp = Math.cos(testPitch);
-        const segDx = Math.sin(testYaw) * cp * desiredD;
-        const segDy = Math.sin(testPitch) * desiredD;
-        const segDz = Math.cos(testYaw) * cp * desiredD;
-        const horizLenSq = segDx * segDx + segDz * segDz;
-        if (horizLenSq <= 1e-4) return desiredD;
-        const tMin = isLandmark ? 0.55 : 0.03;
-        const tMax = 0.98;
-        let best = desiredD;
-        const count = Math.min(avatarOccluderCount, avatarOccluders.length);
-        for (let i = 0; i < count; i += 1) {
-          const av = avatarOccluders[i]!;
-          const ax = av.x - tx;
-          const az = av.z - tz;
-          const t = (ax * segDx + az * segDz) / horizLenSq;
-          if (t <= tMin || t >= tMax) continue;
-          const closestX = tx + segDx * t;
-          const closestZ = tz + segDz * t;
-          const perpX = av.x - closestX;
-          const perpZ = av.z - closestZ;
-          const effR = av.radius + 0.22 + t * 0.35;
-          if (perpX * perpX + perpZ * perpZ >= effR * effR) continue;
-          const rayY = ty + segDy * t;
-          const bandLow = rayY - 0.45 * (1 - t);
-          const bandHigh = rayY + 0.35 * (1 - t);
-          if (bandLow <= av.y + av.height + 0.35 && bandHigh >= av.y - 0.10) {
-            best = Math.min(best, Math.max(1.2, t * desiredD - effR));
-          }
-        }
-        return best;
-      };
-
-      // 3D 선분(카메라 암)과 수직 실린더(수목 수관·건물·석문)의 정확한 3D 구간 교차 + 카메라 끝점 수관 침범 판정 (0-GC)
-      const computeCylinderSegmentClearance = (
-        ox: number,
-        ty: number,
-        oz: number,
-        segDx: number,
-        segDz: number,
-        dy: number,
-        desiredD: number,
-        occX: number,
-        occZ: number,
-        padR: number,
-        coreR2: number,
-        occMinY: number,
-        occMaxY: number,
-        minDist: number,
-        pullMargin: number,
-        maxT: number,
-      ): number => {
-        const aQuad = segDx * segDx + segDz * segDz;
-        if (aQuad <= 1e-4) return desiredD;
-        const fx = ox - occX;
-        const fz = oz - occZ;
-        const distSqOrigin = fx * fx + fz * fz;
-        if (distSqOrigin <= coreR2) return desiredD;
-        const cQuad = distSqOrigin - padR * padR;
-        const bQuad = 2 * (fx * segDx + fz * segDz);
-        const disc = bQuad * bQuad - 4 * aQuad * cQuad;
-        if (disc < 0) return desiredD;
-        const sqrtDisc = Math.sqrt(disc);
-        const t0 = (-bQuad - sqrtDisc) / (2 * aQuad);
-        const t1 = (-bQuad + sqrtDisc) / (2 * aQuad);
-        const tEnter = Math.max(0.02, t0);
-        const tExit = Math.min(maxT, t1);
-        if (tEnter > tExit) return desiredD;
-
-        const yBandMin = occMinY - 0.35;
-        const yBandMax = occMaxY;
-        const spanY = dy * desiredD;
-        const yEnter = ty + spanY * tEnter;
-        const yExit = ty + spanY * tExit;
-        if (Math.max(yEnter, yExit) < yBandMin || Math.min(yEnter, yExit) > yBandMax) {
-          return desiredD;
-        }
-
-        let tFirst = tEnter;
-        if (Math.abs(spanY) > 1e-4) {
-          const invSpanY = 1 / spanY;
-          const tyLo = (yBandMin - ty) * invSpanY;
-          const tyHi = (yBandMax - ty) * invSpanY;
-          const tYStart = Math.min(tyLo, tyHi);
-          if (tYStart > tFirst) tFirst = tYStart;
-        }
-        return Math.min(desiredD, Math.max(minDist, tFirst * desiredD - pullMargin));
-      };
-
-      const measureYawClearance = (
-        testYaw: number,
-        testPitch: number,
-        tx: number,
-        ty: number,
-        tz: number,
-        desiredD: number,
-        excludeBuilding?: { readonly x: number; readonly z: number; readonly radius: number },
-        includeFoliage = false,
-        avatarOccluders?: readonly CinemaAvatarOccluder[],
-        avatarOccluderCount?: number,
-        isLandmark = false,
-      ): number => {
-        const cp = Math.cos(testPitch);
-        const dx = Math.sin(testYaw) * cp;
-        const dy = Math.sin(testPitch);
-        const dz = Math.cos(testYaw) * cp;
-        const rx = Math.cos(testYaw);
-        const rz = -Math.sin(testYaw);
-        const bcx = tx + dx * desiredD;
-        const bcy = ty + dy * desiredD;
-        const bcz = tz + dz * desiredD;
-        let best = desiredD;
-        const exclCenterR2 = excludeBuilding ? Math.pow(Math.max(1.2, excludeBuilding.radius * 0.55), 2) : 0;
-        const exclHitR2 = excludeBuilding ? Math.pow(excludeBuilding.radius * 0.72 + 0.28, 2) : 0;
-
-        if (opts.queryCameraOccludersInBox || opts.getCameraOccluders) {
-          let occluders: readonly CameraOccluder[];
-          if (opts.queryCameraOccludersInBox) {
-            const qMinX = Math.min(tx, bcx) - 1.6;
-            const qMaxX = Math.max(tx, bcx) + 1.6;
-            const qMinZ = Math.min(tz, bcz) - 1.6;
-            const qMaxZ = Math.max(tz, bcz) + 1.6;
-            opts.queryCameraOccludersInBox(qMinX, qMinZ, qMaxX, qMaxZ, occCylinderQueryScratch);
-            occluders = occCylinderQueryScratch;
-          } else {
-            occluders = opts.getCameraOccluders!();
-          }
-          const topDy = desiredD > 0.001 ? (bcy + 0.34 - ty) / desiredD : dy;
-          for (let i = 0; i < occluders.length; i += 1) {
-            const occ = occluders[i]!;
-            if (!includeFoliage && occ.kind === "foliage") continue;
-            if (excludeBuilding) {
-              const exDx = occ.x - excludeBuilding.x;
-              const exDz = occ.z - excludeBuilding.z;
-              if (exDx * exDx + exDz * exDz <= exclCenterR2) continue;
-            }
-            const occBaseY = occ.baseY ?? opts.getGroundHeight(occ.x, occ.z);
-            const occMinY = occBaseY + (occ.minY ?? 0);
-            const occMaxY = occBaseY + occ.height + 0.42;
-            const isTree = occ.kind === "tree";
-            const isSolidTall =
-              isTree
-              || occ.kind === "building"
-              || occ.kind === "gate"
-              || occ.kind === "wall"
-              || (occ.kind !== "foliage" && occ.height >= 2.2);
-            const coreR2 = occ.radius * occ.radius * 0.68;
-            // 수목 수관·건물 벽체·석문 내부에 카메라 렌즈 자체가 들어가 뷰포트를 가리는 경우 강하게 감점해 즉시 다른 각도 선택
-            if (isSolidTall) {
-              const lensPad = occ.radius + (isTree ? 0.92 : 0.78);
-              const camDx = bcx - occ.x;
-              const camDz = bcz - occ.z;
-              if (
-                camDx * camDx + camDz * camDz < lensPad * lensPad
-                && bcy >= occMinY - 0.55
-                && bcy <= occMaxY + 0.45
-              ) {
-                best = Math.min(best, 1.2);
-              }
-            }
-            for (let w = -1; w <= 1; w += 1) {
-              const ox = tx + rx * (w * 0.14);
-              const oz = tz + rz * (w * 0.14);
-              const ex = bcx + rx * (w * 0.60);
-              const ez = bcz + rz * (w * 0.60);
-              const padR = occ.radius + (isTree ? (w === 0 ? 0.62 : 0.42) : (w === 0 ? 0.44 : 0.24));
-              const cleared = computeCylinderSegmentClearance(
-                ox,
-                ty,
-                oz,
-                ex - ox,
-                ez - oz,
-                dy,
-                desiredD,
-                occ.x,
-                occ.z,
-                padR,
-                coreR2,
-                occMinY,
-                occMaxY,
-                1.2,
-                0.42,
-                isTree ? 1.08 : 1.0,
-              );
-              if (cleared < best) best = cleared;
-            }
-            // 4번째 상단 위스커(+0.34m, 석문 상인방·수관 돌출부 해석적 검사)
-            const topCleared = computeCylinderSegmentClearance(
-              tx,
-              ty,
-              tz,
-              bcx - tx,
-              bcz - tz,
-              topDy,
-              desiredD,
-              occ.x,
-              occ.z,
-              occ.radius + (isTree ? 0.56 : 0.42),
-              coreR2,
-              occMinY,
-              occMaxY,
-              1.2,
-              0.42,
-              isTree ? 1.08 : 1.0,
-            );
-            if (topCleared < best) best = topCleared;
-          }
-        }
-
-        if (occSourceObjects.length > 0) {
-          if (occBoundsDirty) rebuildOccluderCache();
-          if (occMeshList.length > 0) {
-            occDesiredCam.set(bcx, bcy, bcz);
-            occSegmentBox.makeEmpty();
-            occSegmentBox.expandByPoint(occDesiredCam);
-            occRayOrigin.set(tx, ty, tz);
-            occSegmentBox.expandByPoint(occRayOrigin);
-            occSegmentBox.expandByScalar(0.85);
-            occCandidates.length = 0;
-            for (let i = 0; i < occMeshList.length; i += 1) {
-              const mesh = occMeshList[i]!;
-              if (!mesh.visible) continue;
-              const box = occMeshBounds[i];
-              if (box && occSegmentBox.intersectsBox(box)) {
-                occCandidates.push(mesh);
-              }
-            }
-            if (occCandidates.length > 0) {
-              for (let p = 0; p < 4; p += 1) {
-                const origLat = p === 1 ? -0.14 : p === 2 ? 0.14 : 0;
-                const endLat = p === 1 ? -0.62 : p === 2 ? 0.62 : 0;
-                const endLiftY = p === 3 ? 0.34 : 0;
-                occRayOrigin.set(tx + rx * origLat, ty, tz + rz * origLat);
-                occRayDir.set(bcx + rx * endLat - occRayOrigin.x, bcy + endLiftY - ty, bcz + rz * endLat - occRayOrigin.z);
-                const probeLen = occRayDir.length();
-                if (probeLen <= 0.3) continue;
-                occRayDir.multiplyScalar(1 / probeLen);
-                occRaycaster.near = 0.25;
-                occRaycaster.far = Math.min(probeLen, best + 0.45);
-                occRaycaster.set(occRayOrigin, occRayDir);
-                occHits.length = 0;
-                occRaycaster.intersectObjects(occCandidates, false, occHits);
-                for (let hi = 0; hi < occHits.length; hi += 1) {
-                  const hit = occHits[hi]!;
-                  if (excludeBuilding) {
-                    const hx = hit.point.x - excludeBuilding.x;
-                    const hz = hit.point.z - excludeBuilding.z;
-                    if (hx * hx + hz * hz <= exclHitR2) continue;
-                  }
-                  best = Math.min(best, Math.max(1.2, hit.distance - 0.44));
-                  break;
-                }
-              }
-              occHits.length = 0;
-              occCandidates.length = 0;
-            }
-          }
-        }
-        if (avatarOccluders) {
-          const avCount = avatarOccluderCount ?? avatarOccluders.length;
-          if (avCount > 0) {
-            const avClear = measureAvatarYawClearance(
-              testYaw,
-              testPitch,
-              tx,
-              ty,
-              tz,
-              desiredD,
-              avatarOccluders,
-              avCount,
-              isLandmark,
-            );
-            if (avClear < best) best = avClear;
-          }
-        }
-        return best;
-      };
-
-      const pickClearFocusYaw = (
-        preferredYaw: number,
-        offsets: readonly number[],
-        tx: number,
-        ty: number,
-        tz: number,
-        desiredD: number,
-        desiredP: number,
-        includeFoliage = false,
-        avatarOccluders?: readonly CinemaAvatarOccluder[],
-        avatarOccluderCount?: number,
-        isLandmark = false,
-      ): number => {
-        let bestYaw = preferredYaw;
-        let bestClear = -1;
-        const clearThreshold = desiredD * 0.90;
-        for (let i = 0; i < offsets.length; i += 1) {
-          const candYaw = preferredYaw + offsets[i]!;
-          let clear = measureYawClearance(
-            candYaw,
-            desiredP,
-            tx,
-            ty,
-            tz,
-            desiredD,
-            undefined,
-            includeFoliage,
-            avatarOccluders,
-            avatarOccluderCount,
-            isLandmark,
-          );
-          if (includeFoliage && clear >= clearThreshold) {
-            // 꾸미기 우측 오프셋(+0.82m)으로 인한 실제 제독 얼굴→카메라 시선 축의 전경 부들 가림까지 이중 검사
-            const faceAxisClear = measureYawClearance(candYaw + 0.20, desiredP, tx, ty, tz, desiredD, undefined, true);
-            clear = Math.min(clear, faceAxisClear);
-          }
-          if (clear >= clearThreshold) return candYaw;
-          if (clear > bestClear) {
-            bestClear = clear;
-            bestYaw = candYaw;
-          }
-        }
-        return bestYaw;
-      };
-
       if (opts.getCameraOccluders) {
         cachedCameraOccluders = opts.getCameraOccluders();
       }
-      // 카메라 시야(특히 좌측 1/3 전경)에 가까운 건물 벽·지붕이 크게 걸리지 않도록 정적 건물 실린더 프러스텀 여백을 계산한다.
-      const measureBuildingFrustumClearance = (
-        candYaw: number,
-        desiredD: number,
-        desiredP: number,
-        tx: number,
-        tz: number,
-      ): number => {
-        if (!opts.queryCameraOccludersInBox && !opts.getCameraOccluders) return desiredD;
-        const horizD = Math.cos(desiredP) * desiredD;
-        const sinY = Math.sin(candYaw);
-        const cosY = Math.cos(candYaw);
-        const camX = tx + sinY * horizD;
-        const camZ = tz + cosY * horizD;
-        const fwdX = -sinY;
-        const fwdZ = -cosY;
-        const rightX = cosY;
-        const rightZ = -sinY;
-        let occluders: readonly CameraOccluder[];
-        if (opts.queryCameraOccludersInBox) {
-          const pad = horizD * 0.56 + 2.4;
-          opts.queryCameraOccludersInBox(
-            Math.min(tx, camX) - pad,
-            Math.min(tz, camZ) - pad,
-            Math.max(tx, camX) + pad,
-            Math.max(tz, camZ) + pad,
-            occCylinderQueryScratch,
-          );
-          occluders = occCylinderQueryScratch;
-        } else {
-          occluders = opts.getCameraOccluders!();
-        }
-        if (occluders.length === 0) return desiredD;
-        let best = desiredD;
-        for (let i = 0; i < occluders.length; i += 1) {
-          const occ = occluders[i]!;
-          if (occ.kind === "foliage" || occ.height < 2.0) continue;
-          const vx = occ.x - camX;
-          const vz = occ.z - camZ;
-          const depth = vx * fwdX + vz * fwdZ;
-          if (depth < -occ.radius - 0.6 || depth > horizD + 1.4) continue;
-          const lat = vx * rightX + vz * rightZ;
-          const halfW = Math.max(1.0, Math.max(0, depth) * 0.52);
-          if (lat + occ.radius > -halfW - 0.65 && lat - occ.radius < halfW * 0.45) {
-            const effectiveDist = Math.max(1.0, depth - occ.radius - 0.5);
-            if (effectiveDist < best) best = effectiveDist;
-          }
-        }
-        return best;
-      };
-
-      // 우측 드로어 2샷 프레이밍 전용 시야 검증: 우측 오프셋(latShift) 적용 후의 실제 카메라 좌표에서
-      // 타깃 중심뿐만 아니라 좌측에 서는 대상 사령관(focusActorPos)과 좌측 프러스텀 건물·지붕 처마 차폐까지 측정한다.
-      const resolveApproachClearYaw = (
-        preferredYaw: number,
-        endX: number,
-        endY: number,
-        endZ: number,
-        focusX: number,
-        focusY: number,
-        focusZ: number,
-      ): number => {
-        const checkDist = Math.max(camDist, 9.0);
-        const checkPitch = 0.28;
-        const clearThreshold = checkDist * 0.90;
-        const midX = (endX + focusX) * 0.5;
-        const midZ = (endZ + focusZ) * 0.5;
-        const midY = Math.max(-0.05, opts.getGroundHeight(midX, midZ)) + 1.12;
-        const landingY = Math.max(-0.05, endY) + 1.12;
-        let bestYaw = preferredYaw;
-        let bestClear = -1;
-        for (let i = 0; i < FOCUS_YAW_OFFSETS_APPROACH.length; i += 1) {
-          const candYaw = normalizeAngle(preferredYaw + FOCUS_YAW_OFFSETS_APPROACH[i]!);
-          const centerClear = measureYawClearance(candYaw, checkPitch, midX, midY, midZ, checkDist, undefined, true);
-          const leftMidClear = measureYawClearance(normalizeAngle(candYaw - 0.22), checkPitch, midX, midY, midZ, checkDist, undefined, true);
-          const leftEdgeClear = measureYawClearance(normalizeAngle(candYaw - 0.38), checkPitch, midX, midY, midZ, checkDist, undefined, true);
-          const rightMidClear = measureYawClearance(normalizeAngle(candYaw + 0.18), checkPitch, midX, midY, midZ, checkDist, undefined, true);
-          const playerClear = measureYawClearance(candYaw, checkPitch, endX, landingY, endZ, checkDist, undefined, true);
-          const focusClear = measureYawClearance(candYaw, checkPitch, focusX, focusY, focusZ, checkDist, undefined, true);
-          const buildingFrustumClear = measureBuildingFrustumClearance(candYaw, checkDist, checkPitch, midX, midZ);
-          const clear = Math.min(
-            centerClear,
-            leftMidClear,
-            leftEdgeClear,
-            rightMidClear,
-            playerClear,
-            focusClear,
-            buildingFrustumClear,
-          );
-          if (clear >= clearThreshold) return candYaw;
-          if (clear > bestClear) {
-            bestClear = clear;
-            bestYaw = candYaw;
-          }
-        }
-        return bestYaw;
-      };
 
       if (diveState && diveState.clearCheckTarget && !diveState.clearChecked) {
         diveState.clearChecked = true;
@@ -2370,187 +2655,6 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         }
       }
 
-      const measureDrawerActorClearance = (
-        candYaw: number,
-        desiredD: number,
-        desiredP: number,
-        latShift: number,
-        midX: number,
-        midY: number,
-        midZ: number,
-        focusX: number,
-        focusY: number,
-        focusZ: number,
-      ): number => {
-        const shiftedTx = midX + Math.cos(candYaw) * latShift;
-        const shiftedTz = midZ - Math.sin(candYaw) * latShift;
-        const targetClear = measureYawClearance(candYaw, desiredP, shiftedTx, midY, shiftedTz, desiredD, undefined, true);
-        const leftFrustumClear = measureYawClearance(
-          normalizeAngle(candYaw - 0.24),
-          desiredP,
-          shiftedTx,
-          midY,
-          shiftedTz,
-          desiredD,
-          undefined,
-          true,
-        );
-        const buildingFrustumClear = measureBuildingFrustumClearance(
-          candYaw,
-          desiredD,
-          desiredP,
-          shiftedTx,
-          shiftedTz,
-        );
-        const cp = Math.cos(desiredP);
-        const camX = shiftedTx + Math.sin(candYaw) * cp * desiredD;
-        const camY = midY + Math.sin(desiredP) * desiredD;
-        const camZ = shiftedTz + Math.cos(candYaw) * cp * desiredD;
-        const adx = camX - focusX;
-        const ady = camY - focusY;
-        const adz = camZ - focusZ;
-        const aDist = Math.hypot(adx, ady, adz);
-        if (aDist <= 0.4) return Math.min(targetClear, leftFrustumClear, buildingFrustumClear);
-        const aYaw = Math.atan2(adx, adz);
-        const aPitch = Math.asin(Math.max(-0.98, Math.min(0.98, ady / aDist)));
-        const actorClear = measureYawClearance(aYaw, aPitch, focusX, focusY, focusZ, aDist, undefined, true);
-        const normalizedActorClear = (actorClear / aDist) * desiredD;
-        return Math.min(targetClear, leftFrustumClear, buildingFrustumClear, normalizedActorClear);
-      };
-
-      const resolveDrawerTwoShotView = (
-        midX: number,
-        midY: number,
-        midZ: number,
-        preferredYaw: number,
-        focusX: number,
-        focusY: number,
-        focusZ: number,
-      ): { readonly yaw: number; readonly dist: number; readonly pitch: number } => {
-        let bestYaw = preferredYaw;
-        let bestDist = 7.4;
-        let bestPitch = 0.38;
-        let bestScore = -1;
-        for (let pi = 0; pi < DRAWER_VIEW_PASSES.length; pi += 1) {
-          const [passDist, passPitch] = DRAWER_VIEW_PASSES[pi]!;
-          const clearThreshold = passDist * 0.90;
-          const latShift = Math.min(1.85, Math.max(0.95, passDist * 0.195));
-          for (let oi = 0; oi < FOCUS_YAW_OFFSETS_DIALOGUE.length; oi += 1) {
-            const offset = FOCUS_YAW_OFFSETS_DIALOGUE[oi]!;
-            const candYaw = normalizeAngle(preferredYaw + offset);
-            const clear = measureDrawerActorClearance(
-              candYaw,
-              passDist,
-              passPitch,
-              latShift,
-              midX,
-              midY,
-              midZ,
-              focusX,
-              focusY,
-              focusZ,
-            );
-            const behindActorPenalty = Math.abs(offset) > 1.9 ? 0.72 : 1.0;
-            if (clear >= clearThreshold && behindActorPenalty === 1.0) {
-              return { yaw: candYaw, dist: passDist, pitch: passPitch };
-            }
-            const score = Math.min(clear, passDist) * behindActorPenalty;
-            if (score > bestScore) {
-              bestScore = score;
-              bestYaw = candYaw;
-              bestDist = Math.max(5.4, Math.min(passDist, clear));
-              bestPitch = passPitch;
-            }
-          }
-        }
-        return { yaw: bestYaw, dist: bestDist, pitch: bestPitch };
-      };
-
-      const CINEMA_FRONT_YAW_OFFSETS = [0, 0.30, -0.30, 0.62, -0.62, 0.96, -0.96] as const;
-      const CINEMA_FALLBACK_YAW_OFFSETS = [1.35, -1.35, 1.80, -1.80, 2.35, -2.35, Math.PI] as const;
-      const CINEMA_YAW_OFFSETS = [0, 0.42, -0.42, 0.85, -0.85, 1.32, -1.32, 1.85, -1.85, 2.45, -2.45, Math.PI] as const;
-      const pickCinemaTargetYaw = (
-        ct: CinemaCameraTarget,
-        fallbackPreferred: number,
-        avOcc: readonly CinemaAvatarOccluder[] | undefined,
-        avOccCount: number,
-        isLandmark: boolean,
-      ): number => {
-        if (!isLandmark && ct.frontYaw !== undefined && Number.isFinite(ct.frontYaw)) {
-          const clearThreshold = ct.dist * 0.90;
-          // 1단계: 대상 정면 ±60°(±0.96 rad) 안에서 건물·수목·전경 아바타 비차폐 각도를 최우선 선택
-          const frontCand = pickClearFocusYaw(
-            ct.frontYaw,
-            CINEMA_FRONT_YAW_OFFSETS,
-            ct.x,
-            ct.y,
-            ct.z,
-            ct.dist,
-            ct.pitch,
-            false,
-            avOcc,
-            avOccCount,
-            false,
-          );
-          const frontClear = measureYawClearance(
-            frontCand,
-            ct.pitch,
-            ct.x,
-            ct.y,
-            ct.z,
-            ct.dist,
-            undefined,
-            false,
-            avOcc,
-            avOccCount,
-            false,
-          );
-          if (frontClear >= clearThreshold) {
-            return frontCand;
-          }
-          // 2단계: 정면 ±60°가 모두 막혔을 때만 측면·후면 각도로 폴백
-          const sideCand = pickClearFocusYaw(
-            ct.frontYaw,
-            CINEMA_FALLBACK_YAW_OFFSETS,
-            ct.x,
-            ct.y,
-            ct.z,
-            ct.dist,
-            ct.pitch,
-            false,
-            avOcc,
-            avOccCount,
-            false,
-          );
-          const sideClear = measureYawClearance(
-            sideCand,
-            ct.pitch,
-            ct.x,
-            ct.y,
-            ct.z,
-            ct.dist,
-            undefined,
-            false,
-            avOcc,
-            avOccCount,
-            false,
-          );
-          return sideClear > frontClear + ct.dist * 0.08 ? sideCand : frontCand;
-        }
-        return pickClearFocusYaw(
-          fallbackPreferred,
-          CINEMA_YAW_OFFSETS,
-          ct.x,
-          ct.y,
-          ct.z,
-          ct.dist,
-          ct.pitch,
-          false,
-          avOcc,
-          avOccCount,
-          isLandmark,
-        );
-      };
       if (cinemaFraming && opts.cinemaTarget) {
         const ct = opts.cinemaTarget;
         const avOcc = ct.avatarOccluders;
@@ -2805,95 +2909,6 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           player.yaw += faceDiff * (1 - Math.exp(-opts.dt * 10.5));
         }
       }
-      // 스폰·마을 전환 카메라 360° + 고각 + 근접 회피 탐색: 18마을 어디서나 수목 수관·석문 가림 없는 시야 보장
-      const solveClearWarpCamera = (
-        baseYaw: number,
-        basePitch: number,
-        baseDist: number,
-        gateYaw: number | null,
-        tx: number,
-        ty: number,
-        tz: number,
-      ): { readonly yaw: number; readonly pitch: number; readonly dist: number } => {
-        // [dYaw, dPitch, distScale]
-        const warpCandidates: ReadonlyArray<readonly [number, number, number]> =
-          gateYaw !== null
-            ? [
-                [0, 0, 1.0],
-                [-1.68, 0, 1.0],
-                [0.36, 0.04, 1.0],
-                [-2.04, 0.04, 1.0],
-                [0.74, 0.06, 1.0],
-                [-2.42, 0.06, 1.0],
-                [1.14, 0.06, 1.0],
-                [-1.14, 0.06, 1.0],
-                [1.56, 0.08, 1.0],
-                [-1.56, 0.08, 1.0],
-                [2.10, 0.08, 1.0],
-                [-2.80, 0.08, 1.0],
-                [Math.PI, 0.08, 1.0],
-                [0, 0.16, 1.0],
-                [-1.68, 0.16, 1.0],
-                [0.74, 0.18, 1.0],
-                [-2.42, 0.18, 1.0],
-                [1.56, 0.20, 1.0],
-                [-1.56, 0.20, 1.0],
-                [Math.PI, 0.20, 1.0],
-                [0, 0.12, 0.72],
-                [-1.68, 0.12, 0.72],
-                [0.74, 0.14, 0.72],
-                [-2.42, 0.14, 0.72],
-                [Math.PI, 0.14, 0.72],
-                [0, 0.18, 0.56],
-                [-1.68, 0.18, 0.56],
-              ]
-            : [
-                [0, 0, 1.0],
-                [-0.28, 0, 1.0],
-                [0.38, 0.04, 1.0],
-                [-0.66, 0.04, 1.0],
-                [0.82, 0.06, 1.0],
-                [-1.08, 0.06, 1.0],
-                [1.45, 0.08, 1.0],
-                [-1.45, 0.08, 1.0],
-                [2.15, 0.08, 1.0],
-                [-2.15, 0.08, 1.0],
-                [Math.PI, 0.10, 1.0],
-                [0, 0.18, 1.0],
-                [0.82, 0.20, 1.0],
-                [-1.08, 0.20, 1.0],
-                [Math.PI, 0.22, 1.0],
-                [0, 0.14, 0.72],
-                [0.82, 0.14, 0.72],
-                [-1.08, 0.14, 0.72],
-                [0, 0.20, 0.56],
-              ];
-        let bestYaw = baseYaw;
-        let bestPitch = basePitch;
-        let bestDist = baseDist;
-        let bestScore = -1;
-        for (let ci = 0; ci < warpCandidates.length; ci += 1) {
-          const [dYaw, dPitch, distScale] = warpCandidates[ci]!;
-          const candYaw = normalizeAngle(baseYaw + dYaw);
-          const candPitch = Math.min(0.76, basePitch + dPitch);
-          const candDist = Math.max(6.2, baseDist * distScale);
-          const clearGoal = candDist * 0.90;
-          const inGateCone = gateYaw !== null && Math.abs(normalizeAngle(candYaw - gateYaw)) < 0.65;
-          const clear = measureYawClearance(candYaw, candPitch, tx, ty, tz, candDist, undefined, true);
-          if (!inGateCone && clear >= clearGoal) {
-            return { yaw: candYaw, pitch: candPitch, dist: candDist };
-          }
-          const score = (clear / candDist) * (inGateCone ? 0.45 : 1.0) * (0.85 + 0.15 * distScale);
-          if (score > bestScore) {
-            bestScore = score;
-            bestYaw = candYaw;
-            bestPitch = candPitch;
-            bestDist = candDist;
-          }
-        }
-        return { yaw: bestYaw, pitch: bestPitch, dist: bestDist };
-      };
-
       if (autoDialogueYaw !== null && (drawerFraming || customizerFraming)) {
         const yawDiff = normalizeAngle(autoDialogueYaw - camYaw);
         if (Math.abs(yawDiff) < 0.015 || reduceMotion) {
@@ -3673,110 +3688,136 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           springArmDist += (minAllowedDist - springArmDist) * armLerp;
         }
         finalDist = Math.min(effDist, springArmDist);
-        const customizerFoliageBlocked =
-          customizerFraming
-          && focusManualOrbitTimer <= 0
-          && autoDialogueYaw === null
-          && Math.min(
-            measureYawClearance(
-              effYaw,
-              effPitch,
-              opts.customizerTarget ? opts.customizerTarget.x : player.x,
-              (opts.customizerTarget ? Math.max(-0.05, opts.getGroundHeight(opts.customizerTarget.x, opts.customizerTarget.z)) : player.y) + 0.85,
-              opts.customizerTarget ? opts.customizerTarget.z : player.z,
-              effDist,
-              undefined,
-              true,
-            ),
-            measureYawClearance(
-              effYaw + 0.20,
-              effPitch,
-              opts.customizerTarget ? opts.customizerTarget.x : player.x,
-              (opts.customizerTarget ? Math.max(-0.05, opts.getGroundHeight(opts.customizerTarget.x, opts.customizerTarget.z)) : player.y) + 0.85,
-              opts.customizerTarget ? opts.customizerTarget.z : player.z,
-              effDist,
-              undefined,
-              true,
-            ),
-          ) < effDist * 0.88;
-        const drawerActorBlocked =
-          drawerFraming
-          && opts.focusActorPos !== null
-          && focusManualOrbitTimer <= 0
-          && autoDialogueYaw === null
-          && (() => {
-            const blendT = focusDistToPlayer > 0.25 && focusDistToPlayer < 12.0 ? 0.50 : 1.0;
-            const midX = player.x + (opts.focusActorPos.x - player.x) * blendT;
-            const midZ = player.z + (opts.focusActorPos.z - player.z) * blendT;
-            const midY = Math.max(-0.05, opts.getGroundHeight(midX, midZ)) + 1.05;
-            const focusGy = Math.max(-0.05, opts.getGroundHeight(opts.focusActorPos.x, opts.focusActorPos.z));
-            const drawerLatShift = Math.min(1.85, Math.max(0.95, effDist * 0.195));
-            return measureDrawerActorClearance(
-              effYaw,
-              effDist,
-              effPitch,
-              drawerLatShift,
-              midX,
-              midY,
-              midZ,
-              opts.focusActorPos.x,
-              focusGy + 1.15,
-              opts.focusActorPos.z,
-            ) < effDist * 0.85;
-          })();
-        if (
-          (drawerFraming || customizerFraming)
-          && focusManualOrbitTimer <= 0
-          && autoDialogueYaw === null
-          && (minAllowedDist < effDist * 0.78 || customizerFoliageBlocked || drawerActorBlocked)
-        ) {
-          if (drawerFraming && opts.focusActorPos) {
-            const isNear = focusDistToPlayer > 0.25 && focusDistToPlayer < 12.0;
-            const baseYaw = isNear
-              ? Math.atan2(player.x - opts.focusActorPos.x, player.z - opts.focusActorPos.z) + 0.92
-              : effYaw;
-            const blendT = isNear ? 0.50 : 1.0;
-            const midX = player.x + (opts.focusActorPos.x - player.x) * blendT;
-            const midZ = player.z + (opts.focusActorPos.z - player.z) * blendT;
-            const midY = Math.max(-0.05, opts.getGroundHeight(midX, midZ)) + 1.05;
-            const focusGy = Math.max(-0.05, opts.getGroundHeight(opts.focusActorPos.x, opts.focusActorPos.z));
-            const resolved = resolveDrawerTwoShotView(
-              midX,
-              midY,
-              midZ,
-              baseYaw,
-              opts.focusActorPos.x,
-              focusGy + 1.15,
-              opts.focusActorPos.z,
-            );
-            if (Math.abs(normalizeAngle(resolved.yaw - effYaw)) > 0.12 || Math.abs(resolved.dist - drawerResolvedDist) > 0.4) {
-              autoDialogueYaw = resolved.yaw;
-              drawerResolvedDist = resolved.dist;
-              drawerResolvedPitch = resolved.pitch;
+        const focusClearMode =
+          focusManualOrbitTimer <= 0 && autoDialogueYaw === null
+            ? (drawerFraming && opts.focusActorPos !== null ? 1 : customizerFraming ? 2 : 0)
+            : 0;
+        if (focusClearMode !== 0) {
+          const focusSubjX = focusClearMode === 1
+            ? opts.focusActorPos!.x
+            : (opts.customizerTarget ? opts.customizerTarget.x : player.x);
+          const focusSubjZ = focusClearMode === 1
+            ? opts.focusActorPos!.z
+            : (opts.customizerTarget ? opts.customizerTarget.z : player.z);
+          const focusSubjY = focusClearMode === 1
+            ? 0
+            : (opts.customizerTarget ? Math.max(-0.05, opts.getGroundHeight(opts.customizerTarget.x, opts.customizerTarget.z)) : player.y);
+          const canReuseFocusClear =
+            lastFocusClearValid
+            && !occBoundsDirty
+            && focusClearMode === lastFocusClearMode
+            && occCacheVersion === lastFocusClearOccVersion
+            && curOccRef === lastFocusClearOccRef
+            && curOccLen === lastFocusClearOccLen
+            && Math.abs(effYaw - lastFocusClearYaw) < 1e-4
+            && Math.abs(effPitch - lastFocusClearPitch) < 1e-4
+            && Math.abs(effDist - lastFocusClearDist) < 1e-4
+            && Math.abs(minAllowedDist - lastFocusClearMinAllowed) < 1e-4
+            && Math.abs(drawerResolvedDist - lastFocusClearResolvedDist) < 1e-4
+            && Math.abs(focusSubjX - lastFocusClearSubjX) < 1e-4
+            && Math.abs(focusSubjY - lastFocusClearSubjY) < 1e-4
+            && Math.abs(focusSubjZ - lastFocusClearSubjZ) < 1e-4
+            && Math.abs(player.x - lastFocusClearPlayerX) < 1e-4
+            && Math.abs(player.z - lastFocusClearPlayerZ) < 1e-4;
+          if (!canReuseFocusClear) {
+            let customizerFoliageBlocked = false;
+            if (focusClearMode === 2) {
+              const checkY = focusSubjY + 0.85;
+              customizerFoliageBlocked =
+                Math.min(
+                  measureYawClearance(effYaw, effPitch, focusSubjX, checkY, focusSubjZ, effDist, undefined, true),
+                  measureYawClearance(effYaw + 0.20, effPitch, focusSubjX, checkY, focusSubjZ, effDist, undefined, true),
+                ) < effDist * 0.88;
             }
-          } else {
-            const checkX = opts.customizerTarget ? opts.customizerTarget.x : player.x;
-            const checkY = (opts.customizerTarget ? Math.max(-0.05, opts.getGroundHeight(opts.customizerTarget.x, opts.customizerTarget.z)) : player.y) + 0.85;
-            const checkZ = opts.customizerTarget ? opts.customizerTarget.z : player.z;
-            const fallbackYaw = pickClearFocusYaw(
-              effYaw,
-              FOCUS_YAW_OFFSETS_CUSTOMIZER,
-              checkX,
-              checkY,
-              checkZ,
-              effDist,
-              effPitch,
-              true,
-            );
-            if (Math.abs(normalizeAngle(fallbackYaw - effYaw)) > 0.12) {
-              autoDialogueYaw = fallbackYaw;
-              if (!opts.customizerTarget) {
-                customizerFaceTargetYaw = normalizeAngle(fallbackYaw - 0.14);
+            let drawerActorBlocked = false;
+            if (focusClearMode === 1) {
+              const focusActor = opts.focusActorPos!;
+              const blendT = focusDistToPlayer > 0.25 && focusDistToPlayer < 12.0 ? 0.50 : 1.0;
+              const midX = player.x + (focusActor.x - player.x) * blendT;
+              const midZ = player.z + (focusActor.z - player.z) * blendT;
+              const midY = Math.max(-0.05, opts.getGroundHeight(midX, midZ)) + 1.05;
+              const focusGy = Math.max(-0.05, opts.getGroundHeight(focusActor.x, focusActor.z));
+              const drawerLatShift = Math.min(1.85, Math.max(0.95, effDist * 0.195));
+              drawerActorBlocked = measureDrawerActorClearance(
+                effYaw,
+                effDist,
+                effPitch,
+                drawerLatShift,
+                midX,
+                midY,
+                midZ,
+                focusActor.x,
+                focusGy + 1.15,
+                focusActor.z,
+              ) < effDist * 0.85;
+            }
+            if (minAllowedDist < effDist * 0.78 || customizerFoliageBlocked || drawerActorBlocked) {
+              if (focusClearMode === 1) {
+                const focusActor = opts.focusActorPos!;
+                const isNear = focusDistToPlayer > 0.25 && focusDistToPlayer < 12.0;
+                const baseYaw = isNear
+                  ? Math.atan2(player.x - focusActor.x, player.z - focusActor.z) + 0.92
+                  : effYaw;
+                const blendT = isNear ? 0.50 : 1.0;
+                const midX = player.x + (focusActor.x - player.x) * blendT;
+                const midZ = player.z + (focusActor.z - player.z) * blendT;
+                const midY = Math.max(-0.05, opts.getGroundHeight(midX, midZ)) + 1.05;
+                const focusGy = Math.max(-0.05, opts.getGroundHeight(focusActor.x, focusActor.z));
+                const resolved = resolveDrawerTwoShotView(
+                  midX,
+                  midY,
+                  midZ,
+                  baseYaw,
+                  focusActor.x,
+                  focusGy + 1.15,
+                  focusActor.z,
+                );
+                if (Math.abs(normalizeAngle(resolved.yaw - effYaw)) > 0.12 || Math.abs(resolved.dist - drawerResolvedDist) > 0.4) {
+                  autoDialogueYaw = resolved.yaw;
+                  drawerResolvedDist = resolved.dist;
+                  drawerResolvedPitch = resolved.pitch;
+                }
+              } else {
+                const checkY = focusSubjY + 0.85;
+                const fallbackYaw = pickClearFocusYaw(
+                  effYaw,
+                  FOCUS_YAW_OFFSETS_CUSTOMIZER,
+                  focusSubjX,
+                  checkY,
+                  focusSubjZ,
+                  effDist,
+                  effPitch,
+                  true,
+                );
+                if (Math.abs(normalizeAngle(fallbackYaw - effYaw)) > 0.12) {
+                  autoDialogueYaw = fallbackYaw;
+                  if (!opts.customizerTarget) {
+                    customizerFaceTargetYaw = normalizeAngle(fallbackYaw - 0.14);
+                  }
+                }
               }
             }
+            lastFocusClearValid = autoDialogueYaw === null;
+            lastFocusClearMode = focusClearMode;
+            lastFocusClearYaw = effYaw;
+            lastFocusClearPitch = effPitch;
+            lastFocusClearDist = effDist;
+            lastFocusClearMinAllowed = minAllowedDist;
+            lastFocusClearResolvedDist = drawerResolvedDist;
+            lastFocusClearSubjX = focusSubjX;
+            lastFocusClearSubjY = focusSubjY;
+            lastFocusClearSubjZ = focusSubjZ;
+            lastFocusClearPlayerX = player.x;
+            lastFocusClearPlayerZ = player.z;
+            lastFocusClearOccVersion = occCacheVersion;
+            lastFocusClearOccRef = curOccRef;
+            lastFocusClearOccLen = curOccLen;
           }
+        } else {
+          lastFocusClearValid = false;
         }
       } else {
+        lastFocusClearValid = false;
         springArmDist = effDist;
         if (opts.lifecycle === "open") {
           snapSpringArmOnNextFrame = false;
@@ -3787,7 +3828,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       // 고정 미터 오프셋 대신 실제 finalDist·FOV·뷰포트 폭 비례 오프셋을 적용해 근접/와이드 화면에서도 건물 이탈을 방지한다.
       let targetDistrictLateral = 0;
       if (districtFraming && districtFocus) {
-        const viewportW = getConsoleAreaWidth() || 1280;
+        const viewportW = (typeof window !== "undefined" ? getConsoleAreaWidth() : 1280) || 1280;
         if (viewportW >= 900) {
           const aspect = Math.max(0.75, opts.camera.aspect || 16 / 9);
           const shiftFraction = Math.min(0.20, 184 / viewportW);
@@ -3829,6 +3870,10 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       occMeshBounds.length = 0;
       occCandidates.length = 0;
       occHits.length = 0;
+      occCylinderQueryScratch.length = 0;
+      cachedCameraOccluders = [];
+      lastSpringArmOccRef = null;
+      lastFocusClearOccRef = null;
       villageHints = [];
     },
   };

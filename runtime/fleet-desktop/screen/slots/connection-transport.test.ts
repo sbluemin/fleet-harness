@@ -1084,4 +1084,79 @@ describe("Desktop ConnectionTransport + real createConnection + ConnectionSlot i
       handle.dispose();
     }
   });
+
+  it("handles pre-resolve socketClosed without TDZ error and disposes sockets opened after transport dispose (M18)", async () => {
+    const fake = createMemoryDesktopBridge();
+    let activeMsgListeners = 0;
+    let activeCloseListeners = 0;
+    const closedSocketIds: string[] = [];
+    let resolveOpen!: (res: { ok: true; socketId: string; grant: Record<string, string> }) => void;
+
+    const origOnMsg = fake.bridge.on.socketMessage;
+    const origOnClose = fake.bridge.on.socketClosed;
+    const trackedBridge = {
+      ...fake.bridge,
+      connections: {
+        ...fake.bridge.connections,
+        socketOpen: () => new Promise<{ readonly ok: true; readonly socketId: string; readonly grant: Readonly<Record<string, string>> }>((resolve) => { resolveOpen = resolve; }),
+        socketClose: async (input: { readonly socketId: string }) => {
+          closedSocketIds.push(input.socketId);
+          return { ok: true as const };
+        },
+      },
+      on: {
+        ...fake.bridge.on,
+        socketMessage(cb: Parameters<typeof origOnMsg>[0]) {
+          activeMsgListeners += 1;
+          const unsub = origOnMsg(cb);
+          let removed = false;
+          return () => {
+            if (removed) return;
+            removed = true;
+            activeMsgListeners -= 1;
+            unsub();
+          };
+        },
+        socketClosed(cb: Parameters<typeof origOnClose>[0]) {
+          activeCloseListeners += 1;
+          const unsub = origOnClose(cb);
+          let removed = false;
+          return () => {
+            if (removed) return;
+            removed = true;
+            activeCloseListeners -= 1;
+            unsub();
+          };
+        },
+      },
+    };
+
+    // 1) socketClosed arrives before socketOpen resolves -> no TDZ ReferenceError, listeners = 0, close delivered.
+    const handle1 = createDesktopConnectionTransport(trackedBridge, { id: "home", kind: "home", closed: false });
+    try {
+      const openPromise = handle1.transport.openSocket("chat", {});
+      fake.emitSocketClosed("sock-early-close", 1006, "early_drop");
+      resolveOpen({ ok: true, socketId: "sock-early-close", grant: {} });
+      const opened = await openPromise;
+      expect(activeMsgListeners).toBe(0);
+      expect(activeCloseListeners).toBe(0);
+      let closedCode: number | null = null;
+      opened.socket.onclose = (ev) => { closedCode = ev.code; };
+      expect(closedCode).toBe(1006);
+    } finally {
+      handle1.dispose();
+    }
+
+    // 2) transport.dispose() called while socketOpen is in flight -> closes & disposes socket on resolution, 0 listeners leaked.
+    const handle2 = createDesktopConnectionTransport(trackedBridge, { id: "home", kind: "home", closed: false });
+    const pendingOpen = handle2.transport.openSocket("chat", {});
+    expect(activeMsgListeners).toBe(1);
+    expect(activeCloseListeners).toBe(1);
+    handle2.dispose();
+    resolveOpen({ ok: true, socketId: "sock-late-open", grant: {} });
+    await expect(pendingOpen).rejects.toThrow("transport_disposed");
+    expect(activeMsgListeners).toBe(0);
+    expect(activeCloseListeners).toBe(0);
+    expect(closedSocketIds).toContain("sock-late-open");
+  });
 });

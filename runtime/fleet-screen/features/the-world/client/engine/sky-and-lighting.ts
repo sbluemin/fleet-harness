@@ -1737,17 +1737,25 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
         slot.mat.dispose();
       }
       weatherInstanced.dispose();
+      const releaseCanvasTex = (tex: CanvasTexture): void => {
+        const img = tex.image as unknown;
+        if (typeof HTMLCanvasElement !== "undefined" && img instanceof HTMLCanvasElement) {
+          img.width = 0;
+          img.height = 0;
+        }
+        tex.dispose();
+      };
       rainRippleInst.dispose();
       rainRippleGeo.dispose();
       rainRippleMat.dispose();
-      rainRippleTex.dispose();
+      releaseCanvasTex(rainRippleTex);
       petalWeatherGeo.dispose();
       billboardWeatherGeo.dispose();
       weatherMat.dispose();
-      sakuraTex.dispose();
-      snowTex.dispose();
-      rainTex.dispose();
-      warmGroundGlowTex.dispose();
+      releaseCanvasTex(sakuraTex);
+      releaseCanvasTex(snowTex);
+      releaseCanvasTex(rainTex);
+      releaseCanvasTex(warmGroundGlowTex);
       campfireHaloInst.dispose();
       lampHaloInst.dispose();
       windowHaloInst.dispose();
@@ -1759,6 +1767,22 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
       rainbowMat.dispose();
       auroraGeo.dispose();
       auroraMat.dispose();
+      dirLight.dispose();
+      hemiLight.dispose();
+      campfireLight.dispose();
+      playerLantern.dispose();
+      for (const pl of lampLights) {
+        pl.dispose();
+      }
+      for (const pl of antennaLights) {
+        pl.dispose();
+      }
+      allLampAnchors = [];
+      lampGroundAnchors = [];
+      campfireGroundAnchors = [];
+      if (scene.fog === fog) {
+        scene.fog = null;
+      }
       scene.remove(group);
     },
   };

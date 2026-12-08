@@ -242,6 +242,7 @@ export interface PageSlotController<TView = WebContentsView> {
   getTargetForSurface(surface: BridgePageSurfaceRef): { readonly host: PageHost; readonly page: Rectangle } | null;
   getLastPageForSurface(surface: BridgePageSurfaceRef): { readonly width: number; readonly height: number } | null;
   createBrowserSurfaceHost(surface: BridgePageSurfaceRef): BrowserSurfaceHost;
+  closeConnection(connectionId: string): void;
   dispose(): void;
 }
 
@@ -760,6 +761,23 @@ export function createPageSlotController<TView = WebContentsView>(
           }
         },
       };
+    },
+
+    closeConnection(connectionId) {
+      if (disposed) return;
+      let removed = false;
+      for (const record of [...surfaces.values()]) {
+        if (record.ref.connectionId !== connectionId) continue;
+        if (record.detached) {
+          closeDetachedWindowSilently(record);
+        }
+        if (activeMainSurfaceKey === record.key) {
+          activeMainSurfaceKey = null;
+        }
+        surfaces.delete(record.key);
+        removed = true;
+      }
+      if (removed) syncViewportEvent();
     },
 
     dispose() {

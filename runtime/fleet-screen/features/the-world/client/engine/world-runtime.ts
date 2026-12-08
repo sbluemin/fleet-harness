@@ -78,9 +78,11 @@ import {
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { PLUSH_VIVID_TONES } from "../../../workspace/shared/mongle-3d-glsl.js";
 import {
-  applyActorConversingOverride,
-  computeActorLift,
+  applyActorConversingOverrideInto,
+  computeActorLiftInto,
   type ActorCommandReactionKind,
+  type MutableActorLiftResult,
+  type MutableActorPoseSurface,
 } from "./actor-presentation-policy.js";
 import { brookProfile, distanceToBrookEdge } from "./brook-geometry.js";
 import { createChoreographyDirector } from "./choreography-director.js";
@@ -154,6 +156,7 @@ import {
   playStarTakeoffCharge,
   setBgmEnabled,
   setRainAmbience,
+  setWorldAudioSuspended,
   updateBgmEnvironment,
   updateSpatialAmbience,
   type WorldFootstepSurface,
@@ -1156,6 +1159,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     });
   };
   let currentVillages: readonly WorldVillageSpec[] = [];
+  let cachedVillageSkyPinPrio = new Int32Array(32);
   let currentActors: readonly WorldActorSpec[] = [];
   let currentHoveredDistrict: WorldDistrictSpec | null = null;
   let currentHoveredTrophyVillage: WorldVillageSpec | null = null;
@@ -1269,6 +1273,21 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   const warmLightDirScratch = new Vector3(0.5, 0.35, 0.7).normalize();
   const playerPosVec = new Vector3();
   const focusActorPosScratch = { x: 0, z: 0 };
+  const actorLiftScratch: MutableActorLiftResult = { waddleLift: 0, hopLift: 0, totalLift: 0, jumpVel: 0 };
+  const actorFinalPoseScratch: MutableActorPoseSurface = { worldAnim: "idle", expression: "normal", blush: 0 };
+  const worldPerfStatsScratch = {
+    graphicsQuality: "auto" as WorldGraphicsQuality,
+    drawCalls: 0,
+    triangles: 0,
+    geometries: 0,
+    textures: 0,
+    bloomEnabled: false,
+    activeSmokeCount: 0,
+    activeAuraVillages: 0,
+    activeLanternCount: 0,
+    activeWindowCount: 0,
+    overviewMode: false,
+  };
 
   const sampleNearestWarmLight = (
     x: number,
@@ -2411,6 +2430,39 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     config.onMeteorLanded?.(fromSky);
   };
 
+  const handleMeteorImpact = resolveMeteorImpact;
+  const playerUpdateScratch: {
+    -readonly [K in keyof Parameters<typeof playerCtrl.update>[0]]: Parameters<typeof playerCtrl.update>[0][K];
+  } = {
+    dt: 0,
+    lifecycle: "diving",
+    resumeDive: false,
+    cameraMode: "follow",
+    reducedMotion: false,
+    inputLocked: false,
+    focusActorPos: null,
+    focusFraming: "none",
+    customizerTarget: null,
+    cinemaTarget: null,
+    companionCount: 0,
+    camera,
+    getGroundHeight: meadow.getGroundHeight,
+    resolveMovement: meadow.resolveMovement,
+    getCameraOccluders: getCameraOccludersFn,
+    queryCameraOccludersInBox: meadow.queryCameraOccludersInBox,
+    onDustParticle: director.spawnDust,
+    onOverviewAutoExit: config.onOverviewAutoExit,
+    onJump: resolvePlayerJump,
+    onLand: resolvePlayerLand,
+    onStandUp: config.onCampfireStandUp,
+    onStarTakeoffCharge: resolveStarTakeoffCharge,
+    onStarTakeoffAscend: resolveStarTakeoffAscend,
+    onMeteorDive: resolveMeteorDive,
+    onStarBoost: resolveStarBoost,
+    onBarrelRoll: resolveBarrelRoll,
+    onMeteorImpact: handleMeteorImpact,
+  };
+
   const shouldRunLoop = (): boolean =>
     !disposed
     && !contextLost
@@ -2523,35 +2575,18 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       customizerTargetScratch.yaw = customizerFocusMotion.yaw;
     }
 
-    playerCtrl.update({
-      dt,
-      lifecycle: currentLifecycle,
-      resumeDive: currentResumeDive,
-      cameraMode: currentCameraMode,
-      reducedMotion: config.isReducedMotion(),
-      inputLocked: interacting || customizerOpen || cinemaActiveNow || isFishingActive || pondViewOpen || overlayInputLocked,
-      focusActorPos: focusedMotion ? focusActorPosScratch : null,
-      focusFraming,
-      customizerTarget: customizerFocusMotion ? customizerTargetScratch : null,
-      cinemaTarget: activeCinemaTarget,
-      companionCount: director.getCompanionActorIds().length,
-      camera,
-      getGroundHeight: meadow.getGroundHeight,
-      resolveMovement: meadow.resolveMovement,
-      getCameraOccluders: getCameraOccludersFn,
-      queryCameraOccludersInBox: meadow.queryCameraOccludersInBox,
-      onDustParticle: director.spawnDust,
-      onOverviewAutoExit: config.onOverviewAutoExit,
-      onJump: resolvePlayerJump,
-      onLand: resolvePlayerLand,
-      onStandUp: config.onCampfireStandUp,
-      onStarTakeoffCharge: resolveStarTakeoffCharge,
-      onStarTakeoffAscend: resolveStarTakeoffAscend,
-      onMeteorDive: resolveMeteorDive,
-      onStarBoost: resolveStarBoost,
-      onBarrelRoll: resolveBarrelRoll,
-      onMeteorImpact: resolveMeteorImpact,
-    });
+    playerUpdateScratch.dt = dt;
+    playerUpdateScratch.lifecycle = currentLifecycle;
+    playerUpdateScratch.resumeDive = currentResumeDive;
+    playerUpdateScratch.cameraMode = currentCameraMode;
+    playerUpdateScratch.reducedMotion = config.isReducedMotion();
+    playerUpdateScratch.inputLocked = interacting || customizerOpen || cinemaActiveNow || isFishingActive || pondViewOpen || overlayInputLocked;
+    playerUpdateScratch.focusActorPos = focusedMotion ? focusActorPosScratch : null;
+    playerUpdateScratch.focusFraming = focusFraming;
+    playerUpdateScratch.customizerTarget = customizerFocusMotion ? customizerTargetScratch : null;
+    playerUpdateScratch.cinemaTarget = activeCinemaTarget;
+    playerUpdateScratch.companionCount = director.getCompanionActorIds().length;
+    playerCtrl.update(playerUpdateScratch);
 
     // 합동 작전 원탁 회의 카메라 프레이밍: 우측 드로어(~480px)에 가리지 않도록 타깃을 우측 보정해 정자를 좌측 55~60% 시야 중앙에 배치
     const reduceMotionNow = config.isReducedMotion();
@@ -3494,13 +3529,14 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
 
       const gy = Math.max(-0.05, meadow.getGroundHeight(m.x, m.z));
       const roleScale = m.spec.role === "commodore" ? 0.96 : m.spec.role === "commander" ? 0.82 : 0.70;
-      const lift = computeActorLift({
-        moving: m.moving && m.flightAlt < 0.6,
-        hopBoost: m.hopBoost,
-        phaseSec: elapsed,
-        phaseOffset: idx,
-        celebrating: director.celebratingTimer > 0,
-      });
+      const lift = computeActorLiftInto(
+        m.moving && m.flightAlt < 0.6,
+        m.hopBoost,
+        elapsed,
+        idx,
+        director.celebratingTimer > 0,
+        actorLiftScratch,
+      );
       const totalLift = m.flightAlt + m.seatYOffset + lift.totalLift;
       const distPlayer = Math.hypot(p.x - m.x, p.z - m.z);
       const conversingFocus = isSelected && isConversing;
@@ -3609,9 +3645,12 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
           skyLighting.avatarWorldTint.z + actorWarmStrength * 0.01,
         );
 
-        const finalPose = applyActorConversingOverride(
-          { worldAnim: m.worldAnim, expression: m.expression, blush: m.blush },
+        const finalPose = applyActorConversingOverrideInto(
+          m.worldAnim,
+          m.expression,
+          m.blush,
           conversingFocus,
+          actorFinalPoseScratch,
         );
         const effAnim: WorldAnimMode = finalPose.worldAnim;
         const effExpr: WorldExpression = finalPose.expression;
@@ -3925,7 +3964,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
           slot.y = projTop.y;
           slot.distance = projTop.w;
           const d = projTop.w;
-          const prio = inOverview ? getVillageSkyPinPriority(resolveVillageAuraState(v, currentActors)) : 0;
+          const prio = inOverview ? cachedVillageSkyPinPrio[i]! : 0;
           const lastSlot = signLimit - 1;
           const betterThanLast =
             prio < topVillagePrio[lastSlot]!
@@ -3984,11 +4023,20 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     if (isOpen && currentHoveredTrophyVillage && currentInteractionMode === "closed") {
       const tv = currentHoveredTrophyVillage;
       const mounted = meadow.getVillageTrophyStatuePos(tv.id);
-      const fallback = mounted ?? (() => {
+      let trophyX: number;
+      let trophyY: number;
+      let trophyZ: number;
+      if (mounted) {
+        trophyX = mounted.x;
+        trophyY = mounted.y;
+        trophyZ = mounted.z;
+      } else {
         const p2 = computeVillageTrophyStatuePos(tv);
-        return { x: p2.x, y: meadow.getGroundHeight(p2.x, p2.z), z: p2.z };
-      })();
-      tempPos.set(fallback.x, fallback.y + 2.85, fallback.z);
+        trophyX = p2.x;
+        trophyY = meadow.getGroundHeight(p2.x, p2.z);
+        trophyZ = p2.z;
+      }
+      tempPos.set(trophyX, trophyY + 2.85, trophyZ);
       if (
         projectPointInto(tempPos, viewProj, cssWidth, cssHeight, projTop)
         && projTop.w < (inOverview ? 260 : 96)
@@ -4180,19 +4228,18 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     lastRenderStats.bloomEnabled = useBloom;
 
     const auraPerf = villageAura.getPerfStats();
-    publishWorldPerfStats({
-      graphicsQuality: currentGraphicsQuality,
-      drawCalls: lastRenderStats.calls,
-      triangles: lastRenderStats.triangles,
-      geometries: lastRenderStats.geometries,
-      textures: lastRenderStats.textures,
-      bloomEnabled: useBloom,
-      activeSmokeCount: meadow.getActiveSmokeCount() + auraPerf.activeSmokeCount,
-      activeAuraVillages: auraPerf.activeAuraVillages,
-      activeLanternCount: auraPerf.activeLanternCount,
-      activeWindowCount: auraPerf.activeWindowCount,
-      overviewMode: inOverview,
-    });
+    worldPerfStatsScratch.graphicsQuality = currentGraphicsQuality;
+    worldPerfStatsScratch.drawCalls = lastRenderStats.calls;
+    worldPerfStatsScratch.triangles = lastRenderStats.triangles;
+    worldPerfStatsScratch.geometries = lastRenderStats.geometries;
+    worldPerfStatsScratch.textures = lastRenderStats.textures;
+    worldPerfStatsScratch.bloomEnabled = useBloom;
+    worldPerfStatsScratch.activeSmokeCount = meadow.getActiveSmokeCount() + auraPerf.activeSmokeCount;
+    worldPerfStatsScratch.activeAuraVillages = auraPerf.activeAuraVillages;
+    worldPerfStatsScratch.activeLanternCount = auraPerf.activeLanternCount;
+    worldPerfStatsScratch.activeWindowCount = auraPerf.activeWindowCount;
+    worldPerfStatsScratch.overviewMode = inOverview;
+    publishWorldPerfStats(worldPerfStatsScratch);
 
     config.onFramePositions(framePositions);
     if (shouldRunLoop() && rafId === 0) {
@@ -4366,13 +4413,12 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     event.preventDefault();
     if (disposed || contextLost) return;
     contextLost = true;
-    loopStarted = false;
+    stopLoop();
     bloomPrewarmed = false;
     if (prewarmTimeoutId !== null) {
       window.clearTimeout(prewarmTimeoutId);
       prewarmTimeoutId = null;
     }
-    cancelAnimationFrame(rafId);
     config.onContextLost?.();
   };
   const onContextRestored = () => {
@@ -4394,6 +4440,14 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       currentVillages = snapshot.villages;
       cinemaStopsDirty = true;
       currentActors = snapshot.actors;
+      if (cachedVillageSkyPinPrio.length < snapshot.villages.length) {
+        cachedVillageSkyPinPrio = new Int32Array(Math.max(snapshot.villages.length, cachedVillageSkyPinPrio.length * 2));
+      }
+      for (let i = 0; i < snapshot.villages.length; i += 1) {
+        cachedVillageSkyPinPrio[i] = getVillageSkyPinPriority(
+          resolveVillageAuraState(snapshot.villages[i]!, snapshot.actors),
+        );
+      }
       const zonesRebuilt = meadow.syncZones(snapshot.zones, snapshot.villages);
       if (zonesRebuilt) markShadowDirty(4);
       director.setNavGrid(meadow.getNavGrid());
@@ -4474,6 +4528,15 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         skyLighting.triggerRainbow(10);
       } else if (askCourierAny) {
         playMongleChirp(2);
+      }
+      if (prevVillageDoneCounts.size > snapshot.villages.length) {
+        const validVillageIds = new Set(snapshot.villages.map((v) => v.id));
+        for (const id of [...prevVillageDoneCounts.keys()]) {
+          if (!validVillageIds.has(id)) {
+            prevVillageDoneCounts.delete(id);
+            prevVillageOpenAsks.delete(id);
+          }
+        }
       }
       snapshotPrimed = true;
 
@@ -5736,10 +5799,19 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       }
       actorRigs.clear();
       actorPoseSprings.clear();
+      prevVillageDoneCounts.clear();
+      prevVillageOpenAsks.clear();
+      activeCoFishingIds.clear();
+      currentVillages = [];
+      currentActors = [];
+      latestLabelMetas = [];
+      cachedCinemaStops = [];
+      cachedCinemaStopSummaries = [];
       aoBlobInstanced.dispose();
       aoBlobGeo.dispose();
       aoBlobMat.dispose();
       scene.remove(aoBlobInstanced);
+      farActorProxyInst.dispose();
       farActorProxyGeo.dispose();
       farActorProxyMat.dispose();
       scene.remove(farActorProxyInst);
@@ -5751,6 +5823,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       groundRingGeo.dispose();
       groundRingMat.dispose();
       scene.remove(groundRingMesh);
+      scene.remove(playerRig.group);
       playerRig.dispose();
       fishing.dispose();
       livingWorkflowFx.setLandingPreview(null);
@@ -5763,6 +5836,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       playerCtrl.dispose();
       meadow.dispose();
       skyLighting.dispose();
+      scene.environment = null;
       envRT.dispose();
       pmremGenerator.dispose();
       if (bloomPipeline) {
@@ -5781,6 +5855,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       // 닫힘 시 캔버스가 아직 붙어 있는 경로가 있으면 다음 런타임이 재사용하거나 GC 수거 시 컨텍스트가 풀린다.
       const releaseContextIfDetached = () => {
         if (!config.canvas.isConnected) {
+          setWorldAudioSuspended(true);
           renderer.forceContextLoss();
           config.canvas.width = 0;
           config.canvas.height = 0;

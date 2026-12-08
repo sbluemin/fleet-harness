@@ -54,9 +54,11 @@ import {
   BROOK_BRIDGES,
   BROOK_SPAN_HALF_X,
   brookProfile,
+  brookProfileInto,
   brookSlope,
   distanceToBrookEdge,
   type BrookBridgeSpec,
+  type MutableBrookSample,
 } from "./brook-geometry.js";
 import { PLAZA_LAYOUT } from "./plaza-layout.js";
 import type { WindowGroundGlowAnchor } from "./sky-and-lighting.js";
@@ -1391,10 +1393,20 @@ mat3 twNormalMat3(mat3 m) {
   const dynamicSignTextures: CanvasTexture[] = [];
   const dynamicSignMaterials: MeshStandardMaterial[] = [];
 
+  function disposeCanvasTexture(tex: CanvasTexture | null | undefined): void {
+    if (!tex) return;
+    const img = tex.image as unknown;
+    if (typeof HTMLCanvasElement !== "undefined" && img instanceof HTMLCanvasElement) {
+      img.width = 0;
+      img.height = 0;
+    }
+    tex.dispose();
+  }
+
   function disposeDynamicSignResources(): void {
     for (const mat of dynamicSignMaterials) mat.dispose();
     dynamicSignMaterials.length = 0;
-    for (const tex of dynamicSignTextures) tex.dispose();
+    for (const tex of dynamicSignTextures) disposeCanvasTexture(tex);
     dynamicSignTextures.length = 0;
   }
 
@@ -2000,7 +2012,6 @@ mat3 twNormalMat3(mat3 m) {
   flameCoreInst.renderOrder = 3;
   flameCoreInst.count = 0;
   const flameCoalInst = new InstancedMesh(flameCoalGeo, matFlameCoal, MAX_ANIM_FLAMES);
-  flameCoalInst.instanceMatrix.setUsage(DynamicDrawUsage);
   flameCoalInst.frustumCulled = false;
   flameCoalInst.renderOrder = 1;
   flameCoalInst.count = 0;
@@ -2245,9 +2256,12 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   }));
 
   const holoTableInst = new InstancedMesh(holoTableBaseGeo, matStone, MAX_HOLO_TABLES);
-  holoTableInst.instanceMatrix.setUsage(DynamicDrawUsage);
   holoTableInst.frustumCulled = false;
   holoTableInst.count = 0;
+  let holoTablesVersion = 0;
+  let lastHoloAuraColorVersion = -1;
+  let lastHoloAuraHoveredId: string | undefined;
+  let lastHoloAuraSelectedId: string | undefined;
 
   const holoRingInst = new InstancedMesh(holoRingGeo, matHoloRing, MAX_HOLO_TABLES);
   holoRingInst.instanceMatrix.setUsage(DynamicDrawUsage);
@@ -3994,17 +4008,6 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     return minRoadDistScratch;
   }
 
-  function toBridgeLocal(bridge: BrookBridgeSpec, x: number, z: number): { localX: number; localZ: number } {
-    const dx = x - bridge.x;
-    const dz = z - bridge.z;
-    const c = Math.cos(bridge.yaw);
-    const s = Math.sin(bridge.yaw);
-    return {
-      localX: dx * c - dz * s,
-      localZ: dx * s + dz * c,
-    };
-  }
-
   function fromBridgeLocal(bridge: BrookBridgeSpec, localX: number, localZ: number): { x: number; z: number } {
     const c = Math.cos(bridge.yaw);
     const s = Math.sin(bridge.yaw);
@@ -4015,6 +4018,11 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   }
 
   const BRIDGE_BANK_Y = 0.44;
+  const brookScratchTerrain: MutableBrookSample = { centerZ: 0, halfWidth: 0 };
+  const brookScratchWater: MutableBrookSample = { centerZ: 0, halfWidth: 0 };
+  const brookScratchSurface: MutableBrookSample = { centerZ: 0, halfWidth: 0 };
+  const brookScratchAnimA: MutableBrookSample = { centerZ: 0, halfWidth: 0 };
+  const brookScratchAnimB: MutableBrookSample = { centerZ: 0, halfWidth: 0 };
 
   function getBridgeDeckHeight(x: number, z: number): number | null {
     for (let bi = 0; bi < BRIDGE_CACHE.length; bi += 1) {
@@ -4097,7 +4105,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
     // 시냇물 & 연못 수로 조각 (±BROOK_SPAN_HALF_X 전역, 양단 샘물 바위 안쪽까지 연속 굴착 + 수면 알파 페이드와 1:1 정렬)
     if (Math.abs(x) < BROOK_SPAN_HALF_X + 2.5) {
-      const { centerZ, halfWidth } = brookProfile(x);
+      const bp = brookProfileInto(x, brookScratchTerrain);
+      const centerZ = bp.centerZ;
+      const halfWidth = bp.halfWidth;
       const bd = Math.abs(z - centerZ);
       const bankOuter = halfWidth * 1.48 + 0.35;
       if (bd < bankOuter) {
@@ -4514,7 +4524,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
   function isWaterBlocked(x: number, z: number): boolean {
     if (Math.abs(x) >= BROOK_SPAN_HALF_X + 2.5) return false;
-    const bp = brookProfile(x);
+    const bp = brookProfileInto(x, brookScratchWater);
     if (Math.abs(z - bp.centerZ) >= bp.halfWidth * 1.48 + 0.35) return false;
     if (getBridgeDeckHeight(x, z) !== null) return false;
     return getTerrainBaseHeight(x, z) < -0.02;
@@ -4589,16 +4599,25 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     // 3. 시냇물 침수 방지 (양쪽 목교 난간 슬라이딩 + 강변 슬라이딩)
     if (isWaterBlocked(rx, rz)) {
       let resolvedOnBridge = false;
-      for (const bridge of BRIDGES) {
-        const curBridge = toBridgeLocal(bridge, curX, curZ);
-        if (Math.abs(curBridge.localX) <= bridge.deckHalfWidth && Math.abs(curBridge.localZ) <= bridge.halfSpan + 0.5) {
-          const nextBridge = toBridgeLocal(bridge, rx, rz);
-          const clampedLocalX = Math.max(-bridge.walkHalfWidth, Math.min(bridge.walkHalfWidth, nextBridge.localX));
-          const clampedLocalZ = Math.max(-bridge.halfSpan, Math.min(bridge.halfSpan, nextBridge.localZ));
-          const slid = fromBridgeLocal(bridge, clampedLocalX, clampedLocalZ);
-          if (!isWaterBlocked(slid.x, slid.z)) {
-            rx = slid.x;
-            rz = slid.z;
+      for (let bi = 0; bi < BRIDGE_CACHE.length; bi += 1) {
+        const bc = BRIDGE_CACHE[bi]!;
+        const bridge = bc.spec;
+        const curDx = curX - bridge.x;
+        const curDz = curZ - bridge.z;
+        const curLocalX = curDx * bc.cosYaw - curDz * bc.sinYaw;
+        const curLocalZ = curDx * bc.sinYaw + curDz * bc.cosYaw;
+        if (Math.abs(curLocalX) <= bridge.deckHalfWidth && Math.abs(curLocalZ) <= bridge.halfSpan + 0.5) {
+          const nextDx = rx - bridge.x;
+          const nextDz = rz - bridge.z;
+          const nextLocalX = nextDx * bc.cosYaw - nextDz * bc.sinYaw;
+          const nextLocalZ = nextDx * bc.sinYaw + nextDz * bc.cosYaw;
+          const clampedLocalX = Math.max(-bridge.walkHalfWidth, Math.min(bridge.walkHalfWidth, nextLocalX));
+          const clampedLocalZ = Math.max(-bridge.halfSpan, Math.min(bridge.halfSpan, nextLocalZ));
+          const slidX = bridge.x + clampedLocalX * bc.cosYaw + clampedLocalZ * bc.sinYaw;
+          const slidZ = bridge.z - clampedLocalX * bc.sinYaw + clampedLocalZ * bc.cosYaw;
+          if (!isWaterBlocked(slidX, slidZ)) {
+            rx = slidX;
+            rz = slidZ;
             resolvedOnBridge = true;
             break;
           }
@@ -5769,9 +5788,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         addFramedWindow(b, 0, 2.35, 1.02, 0, 0.76, false);
         b.addCylinder(matTimber, [0, 3.55, 0.96], [0.20, 0.65, 0.20], [Math.PI * 0.5, 0, 0]);
       });
+      parent.add(windmillBlades);
     }
 
-    parent.add(windmillBlades);
     addContactShadow(b, mx, mz, 2.05, 2.05);
     addGrassClearZone(mx, mz, 2.45);
     addCameraOccluder(mx, mz, 1.65, 6.4, 0, "building");
@@ -9539,11 +9558,12 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   }
 
   function stepDynamicLayerAnimations(dt: number): void {
+    if (outpostEntries.size === 0 && villageTrophyEntries.size === 0) return;
     const ENTER_DUR = 0.55;
     const EXIT_DUR = 0.40;
     let removedAny = false;
 
-    for (const [id, entry] of [...outpostEntries.entries()]) {
+    for (const [id, entry] of outpostEntries) {
       if (entry.state === "entering") {
         entry.animT = Math.min(1, entry.animT + dt / ENTER_DUR);
         const t = entry.animT;
@@ -11486,6 +11506,18 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     flameOuterInst.count = animatedFlames.length;
     flameCoreInst.count = animatedFlames.length;
     flameCoalInst.count = animatedFlames.length;
+    flameCoalInst.visible = animatedFlames.length > 0;
+    if (animatedFlames.length > 0) {
+      animQuat.identity();
+      for (let i = 0; i < animatedFlames.length; i += 1) {
+        const fl = animatedFlames[i]!;
+        animPos.set(fl.x, fl.y - 0.075, fl.z);
+        animScale.set(fl.scale, 1, fl.scale);
+        animMat.compose(animPos, animQuat, animScale);
+        flameCoalInst.setMatrixAt(i, animMat);
+      }
+      flameCoalInst.instanceMatrix.needsUpdate = true;
+    }
     flameEmberInst.count = animatedFlames.length * EMBERS_PER_FLAME;
 
     crystalInst.count = animatedCrystals.length;
@@ -11998,6 +12030,19 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     if (statusRingInst.instanceColor) statusRingInst.instanceColor.needsUpdate = true;
 
     holoTableInst.count = nextHoloTables.length;
+    holoTableInst.visible = nextHoloTables.length > 0;
+    if (nextHoloTables.length > 0) {
+      animQuat.identity();
+      animScale.set(1, 1, 1);
+      for (let i = 0; i < nextHoloTables.length; i += 1) {
+        const ht = nextHoloTables[i]!;
+        animPos.set(ht.x, ht.y, ht.z);
+        animMat.compose(animPos, animQuat, animScale);
+        holoTableInst.setMatrixAt(i, animMat);
+      }
+      holoTableInst.instanceMatrix.needsUpdate = true;
+    }
+    holoTablesVersion += 1;
     holoRingInst.count = 0;
     holoRingInst.visible = false;
 
@@ -12326,7 +12371,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     getSurfaceType(x, z) {
       if (getBridgeDeckHeight(x, z) !== null) return "wood";
       if (Math.abs(x) < BROOK_SPAN_HALF_X) {
-        const bp = brookProfile(x);
+        const bp = brookProfileInto(x, brookScratchSurface);
         if (Math.abs(z - bp.centerZ) < bp.halfWidth + 0.25 && getTerrainBaseHeight(x, z) < 0.06) {
           return "water";
         }
@@ -12523,7 +12568,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         matLighthouseBeam.uniforms["uAlpha"]!.value = lhBeamFade * 0.34;
       }
       contactShadowMat.opacity = 0.94 - nightFactor * 0.26;
-      windmillBlades.rotation.z = -elapsed * 0.95;
+      if (windmillBlades.visible) {
+        windmillBlades.rotation.z = -elapsed * 0.95;
+      }
       for (const pivot of customBladePivots) {
         pivot.rotation.z = -elapsed * 0.95;
       }
@@ -12594,11 +12641,6 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           animMat.compose(animPos, animQuat, animScale);
           flameCoreInst.setMatrixAt(i, animMat);
 
-          animPos.set(fl.x, fl.y - 0.075, fl.z);
-          animScale.set(fl.scale, 1, fl.scale);
-          animMat.compose(animPos, animQuat, animScale);
-          flameCoalInst.setMatrixAt(i, animMat);
-
           // 모닥불당 5개 상승 불티(ember) 나선형 부유 (부드러운 방사형 글로우 빌보드)
           for (let e = 0; e < EMBERS_PER_FLAME; e += 1) {
             const seed = fl.phase * 1.7 + e * 1.618;
@@ -12623,7 +12665,6 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         }
         flameOuterInst.instanceMatrix.needsUpdate = true;
         flameCoreInst.instanceMatrix.needsUpdate = true;
-        flameCoalInst.instanceMatrix.needsUpdate = true;
         flameEmberInst.instanceMatrix.needsUpdate = true;
       }
 
@@ -12878,21 +12919,17 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         notePinInst.instanceMatrix.needsUpdate = true;
       }
 
-      // 구역 석조 표지석 & 활성/호버/선택 시에만 피어오르는 은은한 별빛 반딧불 오라 (최대 2 draw calls, 비활성 오라 0)
+      // 구역 석조 표지석(정적 행렬은 syncLiveVillageStates에서 1회 베이크) & 활성/호버/선택 시에만 피어오르는 은은한 별빛 반딧불 오라
       if (activeHoloTables.length > 0) {
-        matHoloRing.uniforms["uTime"]!.value = elapsed;
-        matHoloRing.uniforms["uNight"]!.value = nightFactor;
         const hoveredId = lastHoveredDistrict?.id;
         const selectedId = lastSelectedDistrict?.id;
+        const auraColorsDirty =
+          holoTablesVersion !== lastHoloAuraColorVersion
+          || hoveredId !== lastHoloAuraHoveredId
+          || selectedId !== lastHoloAuraSelectedId;
         let activeAuraCount = 0;
         for (let i = 0; i < activeHoloTables.length; i += 1) {
           const ht = activeHoloTables[i]!;
-          animPos.set(ht.x, ht.y, ht.z);
-          animQuat.identity();
-          animScale.set(1, 1, 1);
-          animMat.compose(animPos, animQuat, animScale);
-          holoTableInst.setMatrixAt(i, animMat);
-
           const showAura = ht.isWorking
             || (ht.districtId !== undefined && (ht.districtId === hoveredId || ht.districtId === selectedId));
           if (showAura) {
@@ -12903,17 +12940,27 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
             animScale.set(1, 1, 1);
             animMat.compose(animPos, animQuat, animScale);
             holoRingInst.setMatrixAt(activeAuraCount, animMat);
-            statusColorScratch.setHex(ht.colorHex);
-            holoRingInst.setColorAt(activeAuraCount, statusColorScratch);
+            if (auraColorsDirty) {
+              statusColorScratch.setHex(ht.colorHex);
+              holoRingInst.setColorAt(activeAuraCount, statusColorScratch);
+            }
             activeAuraCount += 1;
           }
         }
-        holoTableInst.instanceMatrix.needsUpdate = true;
         holoRingInst.count = activeAuraCount;
         holoRingInst.visible = activeAuraCount > 0;
         if (activeAuraCount > 0) {
+          matHoloRing.uniforms["uTime"]!.value = elapsed;
+          matHoloRing.uniforms["uNight"]!.value = nightFactor;
           holoRingInst.instanceMatrix.needsUpdate = true;
-          if (holoRingInst.instanceColor) holoRingInst.instanceColor.needsUpdate = true;
+          if (auraColorsDirty && holoRingInst.instanceColor) {
+            holoRingInst.instanceColor.needsUpdate = true;
+          }
+        }
+        if (auraColorsDirty) {
+          lastHoloAuraColorVersion = holoTablesVersion;
+          lastHoloAuraHoveredId = hoveredId;
+          lastHoloAuraSelectedId = selectedId;
         }
       }
 
@@ -12999,8 +13046,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           const t = elapsed * k.speed + k.phase;
           const kx = k.centerX + Math.sin(t) * k.spanX;
           const dx = Math.cos(t) * k.spanX * k.speed;
-          const bp = brookProfile(kx);
-          const bpNext = brookProfile(kx + (dx >= 0 ? 0.15 : -0.15));
+          const bp = brookProfileInto(kx, brookScratchAnimA);
+          const bpNext = brookProfileInto(kx + (dx >= 0 ? 0.15 : -0.15), brookScratchAnimB);
           const kz = bp.centerZ + k.lateral * bp.halfWidth * 0.56 + Math.sin(t * 2.3) * 0.16;
           const dz = (bpNext.centerZ - bp.centerZ) * (dx >= 0 ? 6.6 : -6.6) * Math.abs(dx);
           const swimWiggle = Math.sin(elapsed * 7.2 + k.phase * 1.9);
@@ -13129,8 +13176,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         const d = duckActors[i]!;
         const dxPos = duckLeadX - duckVelSign * d.lagDist;
         const clampedX = Math.max(-10.5, Math.min(7.2, dxPos));
-        const bp = brookProfile(clampedX);
-        const bpAhead = brookProfile(clampedX + duckVelSign * 0.25);
+        const bp = brookProfileInto(clampedX, brookScratchAnimA);
+        const bpAhead = brookProfileInto(clampedX + duckVelSign * 0.25, brookScratchAnimB);
         const lateralWiggle = Math.sin(elapsed * 1.45 + d.bobPhase) * 0.16;
         const dzPos = bp.centerZ + lateralWiggle;
         const dzDelta = (bpAhead.centerZ - bp.centerZ);
@@ -13475,7 +13522,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       flameCoreGeo.dispose();
       flameCoalGeo.dispose();
       flameEmberGeo.dispose();
-      emberGlowTex.dispose();
+      disposeCanvasTexture(emberGlowTex);
       matFlameOuter.dispose();
       matFlameCore.dispose();
       matFlameCoal.dispose();
@@ -13536,7 +13583,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       birdWingGeo.dispose();
       biomeParticleInst.dispose();
       biomeParticleGeo.dispose();
-      biomePetalTex.dispose();
+      disposeCanvasTexture(biomePetalTex);
       horizonTrunkInst.dispose();
       horizonTrunkGeo.dispose();
       horizonCanopyInst.dispose();
@@ -13547,7 +13594,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       pondWaterMat.dispose();
       smokeInstanced.dispose();
       smokeGeo.dispose();
-      smokePuffTex.dispose();
+      disposeCanvasTexture(smokePuffTex);
       upgradeSparkInst.dispose();
       upgradeSparkGeo.dispose();
       upgradeSparkMat.dispose();

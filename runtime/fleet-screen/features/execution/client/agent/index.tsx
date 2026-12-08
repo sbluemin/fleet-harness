@@ -1,4 +1,5 @@
 import type { ObjectiveKindDescriptor } from "../../shared/client-contract.js";
+import { OBJECTIVE_PURGED_EVENT } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import { AGENT_OBJECTIVE_KIND } from "../../shared/objective-kind.js";
 import type { ExecutionClientDeps } from "../deps.js";
 import { OpenUINavigationContext } from "./openui-boundary.js";
@@ -15,12 +16,13 @@ import { getActiveServer } from "../../../../core/client/src/runtime/server-buck
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { ComputerUseStopButton, useObjectiveComputerOperators, useObjectiveUse } from "../../../computer-use/client/computer-screen-share.js";
 import { disposeObjectiveViewState, installObjectiveViewState } from "../objective-view-state.js";
+import { clearObjectiveMarks, pruneObjectiveMarks } from "../objective-marks.js";
 import "./agent-cli.css";
 import { BROWSER_COMPANION_ID, openBrowserCompanion } from "./browser-companion.js";
 import { useObjectiveLinks } from "./objective-links.js";
 import { MobileSurfaceProvider, mobileObjectiveOf, useMobileSurface } from "./mobile-surface.js";
-import { pushComposerInbox } from "./chat/composer-inbox.js";
-import { OBJECTIVE_REVEAL_EVENT_CHANNEL, getObjectiveReveal, isObjectiveRevealEvent, recordObjectiveReveal, subscribeObjectiveReveals, type ObjectiveReveal } from "./experiments-api.js";
+import { clearComposerInbox, pushComposerInbox } from "./chat/composer-inbox.js";
+import { OBJECTIVE_REVEAL_EVENT_CHANNEL, clearObjectiveReveal, getObjectiveReveal, isObjectiveRevealEvent, recordObjectiveReveal, subscribeObjectiveReveals, type ObjectiveReveal } from "./experiments-api.js";
 import { getT } from "./i18n/index.js";
 
 
@@ -28,8 +30,10 @@ import { aiGatewaySettingsSection as agentSettingsSection } from "../../../ai-ga
 import { discardLaunchAttachment, messageAgentSession, terminateAgentSession, uploadLaunchAttachment } from "./api.js";
 import { AgentChatView } from "./chat/chat-view.js";
 import { installGroupTimeline, useGroupClusters, useGroupConversationStatus } from "./chat/group-timeline-store.js";
+import { setCommanderLedger } from "./chat/group/commander-ledger.js";
+import { disposeGroupComposerDraft } from "./chat/group/group-composer.js";
 import { installGroupConversationSurface, MobileGroupConversation } from "./chat/group/index.js";
-import { startAgentConnection } from "./connection.js";
+import { clearSessionActivity, startAgentConnection } from "./connection.js";
 import { removeSession, useAgentState } from "./store.js";
 
 export const agentObjectiveKind: ObjectiveKindDescriptor = ({
@@ -73,6 +77,12 @@ export const agentExecution: ClientFeatureDescriptor = {
       await terminateAgentSession(objectiveId, undefined, originatingStore);
     } finally {
       disposeObjectiveViewState(objectiveId, originatingStore);
+      disposeGroupComposerDraft(objectiveId, originatingStore);
+      clearComposerInbox(objectiveId, originatingStore);
+      setCommanderLedger(objectiveId, false, originatingStore);
+      clearObjectiveReveal(objectiveId);
+      clearObjectiveMarks(objectiveId, originatingStore);
+      clearSessionActivity(objectiveId, originatingStore);
       removeSession(objectiveId, originatingStore);
     }
   },
@@ -98,6 +108,10 @@ const launchAttachmentOrigins = new Map<string, ServerStore>();
 const LAUNCH_ATTACHMENT_OWNED_IDS_KEY = "execution:launch-attachment-origins";
 
 function rememberLaunchAttachmentOrigin(id: string, store: ServerStore): void {
+  const prevStore = launchAttachmentOrigins.get(id);
+  if (prevStore && prevStore !== store) {
+    prevStore.getRetained<Set<string>>(LAUNCH_ATTACHMENT_OWNED_IDS_KEY)?.delete(id);
+  }
   const ownedIds = store.retain<Set<string>>(
     LAUNCH_ATTACHMENT_OWNED_IDS_KEY,
     () => new Set<string>(),
@@ -114,7 +128,10 @@ function rememberLaunchAttachmentOrigin(id: string, store: ServerStore): void {
 
 function takeLaunchAttachmentOrigin(id: string): ServerStore | null {
   const store = launchAttachmentOrigins.get(id) ?? null;
-  if (store) launchAttachmentOrigins.delete(id);
+  if (store) {
+    launchAttachmentOrigins.delete(id);
+    store.getRetained<Set<string>>(LAUNCH_ATTACHMENT_OWNED_IDS_KEY)?.delete(id);
+  }
   return store;
 }
 
@@ -139,7 +156,9 @@ let installedModels: ClientModelsCapability | undefined;
 export function installAgentExecution(ctx: ExecutionClientDeps): () => void {
   installedNotifications = ctx.notifications;
   installedModels = ctx.models;
-  const disposeViewState = installObjectiveViewState(ctx.consoleState);
+  const disposeViewState = installObjectiveViewState(ctx.consoleState, (liveIds, activeStore) => {
+    pruneObjectiveMarks(liveIds, activeStore);
+  });
   const disposeGroupTimeline = installGroupTimeline(ctx);
   const disposeGroupConversation = installGroupConversationSurface();
   // `objective:reveal` — 에이전트가 "여기를 봐 달라"고 한 Objective 을 앞에 세우고 사유를 캡션 말풍선에 남긴다.
@@ -162,7 +181,23 @@ export function installAgentExecution(ctx: ExecutionClientDeps): () => void {
     if (!Array.isArray(ids)) return;
     for (const id of ids) if (typeof id === "string") {
       disposeObjectiveViewState(id);
+      clearObjectiveMarks(id);
+      clearSessionActivity(id);
       removeSession(id);
+    }
+  });
+  // 영구 삭제된 Objective 은 복원될 수 없으므로 그룹 초안(로컬 blob: URL 만 해제)·수신함·지휘관 원장·리빌 캐시를 정리한다.
+  const disposePurged = ctx.consoleEvents.subscribe(OBJECTIVE_PURGED_EVENT, (payload) => {
+    const record = payload as { readonly objectiveId?: unknown; readonly objectiveIds?: unknown } | null;
+    const ids = [
+      ...(typeof record?.objectiveId === "string" ? [record.objectiveId] : []),
+      ...(Array.isArray(record?.objectiveIds) ? record.objectiveIds.filter((id): id is string => typeof id === "string") : []),
+    ];
+    for (const id of ids) {
+      disposeGroupComposerDraft(id, undefined, { remoteDiscard: false });
+      clearComposerInbox(id);
+      setCommanderLedger(id, false);
+      clearObjectiveReveal(id);
     }
   });
   const disposeConnection = startAgentConnection({
@@ -179,6 +214,7 @@ export function installAgentExecution(ctx: ExecutionClientDeps): () => void {
     disposeGroupConversation();
     disposeGroupTimeline();
     disposeArchive();
+    disposePurged();
     disposeViewState();
   };
 }

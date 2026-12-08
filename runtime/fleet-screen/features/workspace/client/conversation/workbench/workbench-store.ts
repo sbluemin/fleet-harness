@@ -44,12 +44,18 @@ interface SurfaceSnapshot {
   readonly focusedInstanceId: string | null;
 }
 
+export interface WorkbenchParkedPane {
+  readonly paneId: string;
+  readonly params: Readonly<Record<string, string>>;
+}
+
 const EMPTY_SURFACE_SNAPSHOT: SurfaceSnapshot = { instances: [], focusedInstanceId: null };
 const SAVE_DELAY_MS = 400;
 const NON_CONVERSATION_KEY = "console";
 
 interface WorkbenchBucket {
   layouts: Map<string, WorkbenchLayout>;
+  readonly parkedPanes: Map<string, readonly WorkbenchParkedPane[]>;
   readonly forgottenKeys: Set<string>;
   currentKey: string;
   focusedTileId: string | null;
@@ -73,6 +79,7 @@ interface WorkbenchBucket {
 function createWorkbenchBucket(): WorkbenchBucket {
   return {
     layouts: new Map(),
+    parkedPanes: new Map(),
     forgottenKeys: new Set(),
     currentKey: NON_CONVERSATION_KEY,
     focusedTileId: null,
@@ -96,6 +103,7 @@ function resetBucket(bucket: WorkbenchBucket): void {
   bucket.loadGeneration += 1;
   bucket.forgottenKeys.clear();
   bucket.layouts = new Map();
+  bucket.parkedPanes.clear();
   bucket.currentKey = NON_CONVERSATION_KEY;
   bucket.focusedTileId = null;
   bucket.loadState = "idle";
@@ -209,6 +217,7 @@ export function forgetWorkbenchConversation(key: string, targetServer?: ServerSt
   const { bucket, server } = resolveBucket(targetServer);
   bucket.forgottenKeys.add(key);
   bucket.layouts.delete(key);
+  bucket.parkedPanes.delete(key);
   bucket.dirty.delete(key);
   for (let index = bucket.pendingChanges.length - 1; index >= 0; index -= 1) {
     if (bucket.pendingChanges[index]!.key === key) bucket.pendingChanges.splice(index, 1);
@@ -222,6 +231,27 @@ export function forgetWorkbenchConversation(key: string, targetServer?: ServerSt
     bucket.pendingClose = null;
   }
   notifyBucket(bucket, server);
+}
+
+/** 대화를 떠날 때 보이던 레일 페인을 서버 버킷에 보관한다. 빈 목록은 엔트리를 지운다. */
+export function setWorkbenchParkedPanes(
+  key: string,
+  panes: readonly WorkbenchParkedPane[],
+  targetServer?: ServerStore | null,
+): void {
+  const { bucket } = resolveBucket(targetServer);
+  if (panes.length === 0 || bucket.forgottenKeys.has(key)) {
+    bucket.parkedPanes.delete(key);
+    return;
+  }
+  bucket.parkedPanes.set(key, panes);
+}
+
+export function getWorkbenchParkedPanes(
+  key: string,
+  targetServer?: ServerStore | null,
+): readonly WorkbenchParkedPane[] | undefined {
+  return resolveBucket(targetServer).bucket.parkedPanes.get(key);
 }
 
 // ── 저장 ──────────────────────────────────────────────────────────────────

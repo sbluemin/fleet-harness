@@ -7,8 +7,17 @@ import {
   type BoundTestStorage,
 } from "../../core/client/src/runtime/fake-slots.js";
 import { createServerStore } from "../../core/client/src/runtime/server-store.js";
-import { startAgentConnection } from "../../features/execution/client/agent/connection.js";
-import { getAgentState, setAgentState } from "../../features/execution/client/agent/store.js";
+import { applyRuntime, clearSessionActivity, startAgentConnection } from "../../features/execution/client/agent/connection.js";
+import { applySessionUpdate, getAgentState, hydrateSessions, setAgentState } from "../../features/execution/client/agent/store.js";
+import {
+  applyObjectiveRemoved,
+  getState as getConsoleState,
+  hydrateObjectiveRecords,
+  ownObjectiveRuntime,
+  pruneRemovedCommodoreTheater,
+  setActiveObjective,
+  setObjectiveRuntime,
+} from "../../core/client/src/integration/store.js";
 import type { ClientObjectiveRuntimeCapability, ObjectiveRuntimeState } from "../../features/execution/shared/client-contract.js";
 
 let testStorage: BoundTestStorage | null = null;
@@ -267,5 +276,79 @@ describe("startAgentConnection stream lifecycle", () => {
     await vi.waitFor(() => expect(getAgentState().connection).toBe("live"));
 
     dispose();
+  });
+
+  it("prunes objectiveRecordRuntime, nestedBodySelection, agent turnState, and lastActivityBucket when objectives or sessions disappear", () => {
+    const conn = createFakeServerConnection({ id: "srv-m5", kind: "home", status: "open" });
+    const store = createServerStore({ connection: conn, screenStorage: testStorage!.storage });
+    cleanups.push(() => store.dispose());
+    const unbind = bindActiveServerForTest(store);
+    cleanups.push(unbind);
+
+    hydrateObjectiveRecords([
+      {
+        id: "root-1",
+        type: "agent",
+        commodoreId: "cmd-1",
+        theaterId: "th-1",
+        title: "Root 1",
+        ts: { createdAt: 1, updatedAt: 1 },
+        sessions: [{ id: "child-1", type: "agent", ts: { createdAt: 1, updatedAt: 1 } }],
+      },
+      {
+        id: "root-2",
+        type: "agent",
+        commodoreId: "cmd-2",
+        theaterId: "th-2",
+        title: "Root 2",
+        ts: { createdAt: 2, updatedAt: 2 },
+      },
+      {
+        id: "root-3",
+        type: "agent",
+        commodoreId: "cmd-3",
+        theaterId: "th-3",
+        title: "Root 3",
+        ts: { createdAt: 3, updatedAt: 3 },
+      },
+    ]);
+    setObjectiveRuntime("root-1", { lifecycle: "live", activity: "running" });
+    setObjectiveRuntime("child-1", { lifecycle: "live", activity: "running" });
+    setObjectiveRuntime("root-2", { lifecycle: "live", activity: "idle" });
+    setObjectiveRuntime("root-3", { lifecycle: "live", activity: "idle" });
+    setActiveObjective("child-1");
+    expect(getConsoleState().nestedBodySelection["root-1"]).toBe("child-1");
+
+    // 1. Removing root-1 prunes root-1 and child-1 from raw & derived runtime + nestedBodySelection.
+    applyObjectiveRemoved("root-1");
+    expect(ownObjectiveRuntime()["root-1"]).toBeUndefined();
+    expect(ownObjectiveRuntime()["child-1"]).toBeUndefined();
+    expect(getConsoleState().objectiveRecordRuntime["root-1"]).toBeUndefined();
+    expect(getConsoleState().objectiveRecordRuntime["child-1"]).toBeUndefined();
+    expect(getConsoleState().nestedBodySelection["root-1"]).toBeUndefined();
+
+    // 2. Pruning a removed commodore theater clears its objectives from runtime.
+    pruneRemovedCommodoreTheater("cmd-2", "th-2");
+    expect(ownObjectiveRuntime()["root-2"]).toBeUndefined();
+    expect(getConsoleState().objectiveRecordRuntime["root-2"]).toBeUndefined();
+
+    // 3. Re-hydration prunes disappeared objectives while keeping surviving ones.
+    hydrateObjectiveRecords([]);
+    expect(ownObjectiveRuntime()["root-3"]).toBeUndefined();
+    expect(getConsoleState().objectiveRecordRuntime["root-3"]).toBeUndefined();
+
+    // 4. hydrateSessions prunes stale turnState keys and clearSessionActivity clears lastActivityBucket.
+    applySessionUpdate({ sessionId: "stale-sess", cwdLabel: "x", status: "live", turnState: "running", createdAt: 1, resumeAvailable: false }, store);
+    expect(getAgentState(store).turnState["stale-sess"]).toBe("running");
+    hydrateSessions([{ sessionId: "live-sess", cwdLabel: "y", status: "live", turnState: "ended", createdAt: 2, resumeAvailable: false }], store);
+    expect(getAgentState(store).turnState["stale-sess"]).toBeUndefined();
+    expect(getAgentState(store).turnState["live-sess"]).toBe("ended");
+
+    const { runtime } = createRuntimeSpy();
+    const notifications = { emit: vi.fn(), dismiss: vi.fn() };
+    applyRuntime({ objectiveRecords: { getObjectiveRecords: () => [] } as never, notifications, runtime, refreshObjectiveRecords: vi.fn() }, "ephemeral-1", { lifecycle: "live", activity: "running" }, store);
+    expect(store.getRetained<Map<string, unknown>>("execution:agent-connection")?.has("ephemeral-1")).toBe(true);
+    clearSessionActivity("ephemeral-1", store);
+    expect(store.getRetained<Map<string, unknown>>("execution:agent-connection")?.has("ephemeral-1")).toBe(false);
   });
 });

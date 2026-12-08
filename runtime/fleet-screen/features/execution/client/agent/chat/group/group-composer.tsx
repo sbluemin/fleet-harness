@@ -176,6 +176,16 @@ export function getGroupComposerDraft(rootObjectiveId: string, targetStore?: Ser
   if (!draft) { draft = createGroupDraft(store); bucket.drafts.set(rootObjectiveId, draft); }
   return draft;
 }
+export function disposeGroupComposerDraft(
+  rootObjectiveId: string,
+  targetStore?: ServerStore | null,
+  options?: { readonly remoteDiscard?: boolean },
+): void {
+  const bucket = getGroupDraftsBucket(targetStore);
+  bucket.drafts.get(rootObjectiveId)?.dispose(options);
+  bucket.drafts.delete(rootObjectiveId);
+  bucket.focusListeners.delete(rootObjectiveId);
+}
 const groupDraft = getGroupComposerDraft;
 function subscribeGroupDraftFocus(rootObjectiveId: string, listener: () => void, targetStore?: ServerStore | null): () => void {
   const bucket = getGroupDraftsBucket(targetStore);

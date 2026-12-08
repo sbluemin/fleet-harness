@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
+import { subscribeCommodoreLifecycle } from "../commodore-delete-events.js";
+import { subscribeCommodorePruned } from "../commodore-state.js";
 
 /**
  * 사령관 대화의 채팅·지도 전환과 지도 선택 — 사령관(UUID)마다 하나, 기본은 채팅이다.
@@ -38,6 +40,16 @@ function resetCommodoreMapModeForSwitch(): void {
 
 registerConnectionSwitchReset("commodore:map-mode", resetCommodoreMapModeForSwitch);
 
+function dropCommodoreMapUi(commodoreId: string): void {
+  if (!ui.delete(commodoreId)) return;
+  notify();
+}
+
+subscribeCommodorePruned((commodoreId) => { dropCommodoreMapUi(commodoreId); });
+subscribeCommodoreLifecycle((event) => {
+  if (event.op === "removed") dropCommodoreMapUi(event.commodoreId);
+});
+
 function read(commodoreId: string | null | undefined): CommodoreMapUi {
   if (!commodoreId) return DEFAULT_UI;
   return ui.get(commodoreId) ?? DEFAULT_UI;
@@ -46,11 +58,15 @@ function read(commodoreId: string | null | undefined): CommodoreMapUi {
 function write(commodoreId: string, next: CommodoreMapUi): void {
   const current = ui.get(commodoreId);
   if (
-    current?.mode === next.mode
-    && current?.selectedId === next.selectedId
-    && current?.editRequest === next.editRequest
+    (current?.mode ?? DEFAULT_UI.mode) === next.mode
+    && (current?.selectedId ?? DEFAULT_UI.selectedId) === next.selectedId
+    && (current?.editRequest ?? DEFAULT_UI.editRequest) === next.editRequest
   ) return;
-  ui.set(commodoreId, next);
+  if (next.mode === DEFAULT_UI.mode && next.selectedId === DEFAULT_UI.selectedId && next.editRequest === DEFAULT_UI.editRequest) {
+    ui.delete(commodoreId);
+  } else {
+    ui.set(commodoreId, next);
+  }
   notify();
 }
 

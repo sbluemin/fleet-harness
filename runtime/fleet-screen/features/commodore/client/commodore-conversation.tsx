@@ -1,6 +1,8 @@
 import type { BrowserChatPreview } from "@fleet-console/protocol/features/browser/shared/chat-preview";
 import { useCommodoreOpenUIPort } from "./openui-ports.js";
-import { commodoreName, renameCommodore, useCommodoreName } from "./commodore-state.js";
+import { commodoreName, renameCommodore, subscribeCommodorePruned, useCommodoreName } from "./commodore-state.js";
+import { subscribeCommodoreLifecycle } from "./commodore-delete-events.js";
+import { subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -93,6 +95,28 @@ export function CommodoreZoneHost(): null {
  */
 const ledgers = new Set<string>();
 const ledgerListeners = new Set<() => void>();
+
+subscribeCommodorePruned((commodoreId) => {
+  if (ledgers.delete(commodoreId)) {
+    for (const listener of ledgerListeners) listener();
+  }
+});
+subscribeCommodoreLifecycle((event) => {
+  if (event.op !== "removed") return;
+  let changed = ledgers.delete(event.commodoreId);
+  for (const theaterId of event.theaterIds) {
+    if (ledgers.delete(theaterId)) changed = true;
+  }
+  if (changed) {
+    for (const listener of ledgerListeners) listener();
+  }
+});
+subscribeActiveServer((_store, reason) => {
+  if (reason === "switch" && ledgers.size > 0) {
+    ledgers.clear();
+    for (const listener of ledgerListeners) listener();
+  }
+}, { immediate: false });
 
 function setCommodoreLedger(theaterId: string, open: boolean): void {
   if (ledgers.has(theaterId) === open) return;

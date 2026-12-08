@@ -1,12 +1,16 @@
 import { useId, useRef, useSyncExternalStore } from "react";
 import { getOwnerWindow, PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
+import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import { CommodoreDeleteFlow, type CommodoreDeleteFrame } from "./commodore-delete-body.js";
 import { announceCommodoreDeletion } from "./commodore-delete-events.js";
 
 let target: { readonly id: string; readonly opener: HTMLElement | null } | null = null;
 const listeners = new Set<() => void>();
 const emit = () => { for (const listener of [...listeners]) listener(); };
+registerConnectionSwitchReset("commodore:delete-modal", () => {
+  if (target !== null) { target = null; emit(); }
+});
 export function requestCommodoreDelete(id: string, opener?: HTMLElement | null): void {
   target = { id, opener: opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null) }; emit();
 }

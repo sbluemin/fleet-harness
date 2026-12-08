@@ -794,7 +794,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (guideEl) {
       const rg = positions.ringGuide;
       if (rg.visible) {
-        guideEl.style.opacity = "1";
+        if (!lastRingGuideVisibleRef.current) {
+          guideEl.dataset.visible = "true";
+        }
         guideEl.style.transform = `translate3d(${rg.xPx.toFixed(1)}px, ${rg.yPx.toFixed(1)}px, 0) translate(-50%, -50%)`;
         if (ringGuideChevronRef.current) {
           ringGuideChevronRef.current.style.transform = `rotate(${rg.angleRad.toFixed(3)}rad)`;
@@ -812,7 +814,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         }
         lastRingGuideVisibleRef.current = true;
       } else if (lastRingGuideVisibleRef.current) {
-        guideEl.style.opacity = "0";
+        guideEl.dataset.visible = "false";
         lastRingGuideVisibleRef.current = false;
       }
     }
@@ -4267,6 +4269,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const locale = deps.commodore.language();
   const t = getWorldT(locale);
 
+  const handleWarpToPlaza = useCallback(() => {
+    handleWarpTo(0, -1.5, t("theWorld.projection.plazaLabel"));
+  }, [handleWarpTo, t]);
+
   const contextMenuDistrict = useMemo(
     () => findDistrictInVillages(snapshot.villages, store.districtContextMenu?.districtId ?? null)?.district ?? null,
     [snapshot.villages, store.districtContextMenu],
@@ -6311,7 +6317,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             operationFlag={store.operationFlag}
             locale={locale}
             onChangeMode={setMinimapMode}
-            onWarpToPlaza={() => handleWarpTo(0, -1.5, t("theWorld.projection.plazaLabel"))}
+            onWarpToPlaza={handleWarpToPlaza}
             onWarpToVillage={handleWarpFromGazette}
             onWarpToOperationFlag={handleJumpToOperationFlag}
             onClickRoundtable={handleOpenRoundtable}

@@ -2382,7 +2382,13 @@ html[data-window-drag="true"] .the-world-root :is(
   padding: 0;
   overflow: hidden;
   opacity: 0;
+  visibility: hidden;
   transform: translateY(8px);
+  transition:
+    opacity var(--duration-base) var(--ease-soft),
+    max-height var(--duration-base) var(--ease-soft),
+    transform var(--duration-base) var(--ease-soft),
+    visibility 0s linear var(--duration-base);
 }
 
 .the-world-chat-ambient-lines .the-world-chat-row,
@@ -11923,7 +11929,6 @@ html[data-window-drag="true"] .the-world-root :is(
   font-weight: var(--weight-bold);
   white-space: nowrap;
   pointer-events: none;
-  will-change: transform, opacity;
   transition: opacity var(--duration-fast) var(--ease-soft);
 }
 
@@ -12064,6 +12069,7 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root.is-cinema-mode .the-world-pond-card {
   opacity: 0;
   pointer-events: none;
+  visibility: hidden;
 }
 
 /* ── Sprint 26: 포획 카드 닫기 버튼 · 고도 힌트 배지 · 환경 하늘 효과 행 · 메뉴 위치 태그 ── */
@@ -12277,7 +12283,10 @@ html[data-window-drag="true"] .the-world-root :is(
   .the-world-chat-shell,
   .the-world-chat-ambient,
   .the-world-chat-ambient-lines,
+  .the-world-chat-ambient-lines .the-world-chat-bubble,
+  .the-world-chat-ambient-trigger,
   .the-world-chat-panel-wrap,
+  .the-world-chat,
   .the-world-interact-prompt-bob,
   .the-world-interact-prompt,
   .the-world-urgent-beacon,
@@ -14151,8 +14160,9 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 /* 좌측 사이드바가 펼쳐진 데스크톱 레이아웃에서는 사령관 목록이 상시 노출되므로
- * 드로어 상단 사령관 전환 스트립을 숨겨 중복을 줄인다. (컴팩트 아이콘 레일에서만 표시) */
-:root:not([data-view-mode="mobile"]) .console-shell:has(.objective-records-side-bar:not(.is-compact)) .the-world-drawer-switch-strip {
+ * 드로어 상단 사령관 전환 스트립을 숨겨 중복을 줄인다. (컴팩트 아이콘 레일에서만 표시)
+ * 루트 `.console-shell:has(...)` 대신 형제 결합자를 사용해 전역 DOM 변경 시 `:has()` 무효화를 차단한다. */
+:root:not([data-view-mode="mobile"]) .console-body.is-conversation > .objective-records-side-bar:not(.is-compact) ~ .the-world-stage-host .the-world-drawer-switch-strip {
   display: none;
 }
 
@@ -18223,6 +18233,64 @@ html[data-window-drag="true"] .the-world-root :is(
   box-shadow: var(--world-read-shadow), inset 0 1px 0 var(--world-read-highlight);
 }
 
+/* 완전히 숨겨진 채팅 패널·페이드된 앰비언트 말풍선은 닫힘 트랜지션 완료 뒤에만 backdrop-filter 합성을 해제한다. */
+.the-world-root .the-world-chat-shell:is(:not(.is-active), .is-hidden) .the-world-chat {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.the-world-root .the-world-chat-shell:is(:not(.is-active), .is-hidden) .the-world-chat:not(.is-resizing) {
+  transition:
+    height var(--duration-base) var(--ease-spring),
+    background var(--duration-fast) var(--ease-soft),
+    backdrop-filter 0s linear var(--duration-base),
+    -webkit-backdrop-filter 0s linear var(--duration-base);
+}
+
+.the-world-root .the-world-chat-shell:is(.is-active, .is-hidden) .the-world-chat-ambient .the-world-chat-bubble:not(.is-ask),
+.the-world-root :is(.the-world-chat-ambient-lines, .the-world-chat-feed).is-faded .the-world-chat-bubble:not(.is-ask) {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition:
+    backdrop-filter 0s linear var(--duration-base),
+    -webkit-backdrop-filter 0s linear var(--duration-base);
+}
+
+.the-world-root .the-world-chat-shell:is(.is-active, .is-hidden) .the-world-chat-ambient .the-world-chat-bubble.is-ask,
+.the-world-root :is(.the-world-chat-ambient-lines, .the-world-chat-feed).is-faded .the-world-chat-bubble.is-ask {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition:
+    background var(--duration-fast) var(--ease-soft),
+    border-color var(--duration-fast) var(--ease-soft),
+    transform var(--duration-fast) var(--ease-soft),
+    backdrop-filter 0s linear var(--duration-base),
+    -webkit-backdrop-filter 0s linear var(--duration-base);
+}
+
+.the-world-root .the-world-chat-shell:is(.is-active, .is-hidden) .the-world-chat-ambient .the-world-chat-ambient-trigger {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition:
+    background var(--duration-fast) var(--ease-soft),
+    border-color var(--duration-fast) var(--ease-soft),
+    color var(--duration-fast) var(--ease-soft),
+    transform var(--duration-fast) var(--ease-soft),
+    backdrop-filter 0s linear var(--duration-base),
+    -webkit-backdrop-filter 0s linear var(--duration-base);
+}
+
+.the-world-root .the-world-chat-shell:is(.is-active, .is-hidden) .the-world-chat-ambient .the-world-chat-collapse-btn {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition:
+    background var(--duration-fast) var(--ease-soft),
+    border-color var(--duration-fast) var(--ease-soft),
+    color var(--duration-fast) var(--ease-soft),
+    backdrop-filter 0s linear var(--duration-base),
+    -webkit-backdrop-filter 0s linear var(--duration-base);
+}
+
 .the-world-root .the-world-chat-rail {
   border-right-color: var(--world-read-border-subtle);
 }
@@ -21307,6 +21375,83 @@ html[data-window-drag="true"] .the-world-root :is(
   border-color: color-mix(in oklch, var(--mongle-amber) 48%, var(--world-hud-border));
   box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
   color: var(--world-hud-ink-strong);
+}
+
+/* 비가시 비행 링 가이드는 페이드아웃이 끝난 뒤에만 합성 레이어·블러를 해제한다.
+ * 가시 상태에서는 visibility·opacity를 명시하지 않아 조상/포토·시네마 모드의 숨김 상속을 보존한다. */
+.the-world-root .the-world-ring-guide-arrow[data-visible="true"] {
+  will-change: transform, opacity;
+}
+
+.the-world-root .the-world-ring-guide-arrow:not([data-visible="true"]) {
+  opacity: 0;
+  visibility: hidden;
+  will-change: auto;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition:
+    opacity var(--duration-fast) var(--ease-soft),
+    visibility 0s linear var(--duration-fast),
+    backdrop-filter 0s linear var(--duration-fast),
+    -webkit-backdrop-filter 0s linear var(--duration-fast);
+}
+
+/* 포토·시네마 모드에서 완전히 숨겨진 유리 HUD는 기존 transition 목록을 그대로 유지한 채 페이드아웃 완료 뒤에만 backdrop-filter 합성을 해제한다. */
+.the-world-root:is(.is-photo-mode, .is-cinema-mode) .the-world-hud-top .the-world-bar {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition:
+    background var(--duration-base) var(--ease-soft),
+    border-color var(--duration-base) var(--ease-soft),
+    backdrop-filter 0s linear var(--duration-fast),
+    -webkit-backdrop-filter 0s linear var(--duration-fast);
+}
+
+.the-world-root:is(.is-photo-mode, .is-cinema-mode) .the-world-quick-bar .the-world-bar {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition:
+    opacity var(--duration-fast) var(--ease-soft),
+    background var(--duration-fast) var(--ease-soft),
+    border-color var(--duration-fast) var(--ease-soft),
+    backdrop-filter 0s linear var(--duration-fast),
+    -webkit-backdrop-filter 0s linear var(--duration-fast);
+}
+
+.the-world-root:is(.is-photo-mode, .is-cinema-mode) :is(
+  .the-world-empty-welcome,
+  .the-world-district-card,
+  .the-world-overview-banner,
+  .the-world-campfire-banner,
+  .the-world-quick-menu,
+  .the-world-companion-pill,
+  .the-world-sky-hover-card,
+  .the-world-sky-cmd-popover,
+  .the-world-fishing-hud,
+  .the-world-fish-catch-card,
+  .the-world-ring-combo-pill,
+  .the-world-ring-guide-arrow
+),
+.the-world-root.is-photo-mode :is(
+  .the-world-drawer,
+  .the-world-customizer-sheet
+) {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition:
+    opacity var(--duration-fast) var(--ease-soft),
+    visibility var(--duration-fast) var(--ease-soft),
+    backdrop-filter 0s linear var(--duration-fast),
+    -webkit-backdrop-filter 0s linear var(--duration-fast);
+}
+
+/* 온보딩 힌트·연못 카드는 포토·시네마 모드에서 기존에도 트랜지션 없이 즉시 숨김(opacity: 0)이므로 블러도 즉시 해제한다. */
+.the-world-root:is(.is-photo-mode, .is-cinema-mode) :is(
+  .the-world-onboarding-hint,
+  .the-world-pond-card
+) {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 .the-world-root .the-world-ring-guide-chevron {
@@ -26075,4 +26220,38 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root .the-world-actor-anchor.is-crowded-dim:focus-within {
   opacity: 1 !important;
   z-index: 60 !important;
+}
+
+/* 화면 밖·디클러터 숨김 라벨 앵커는 visibility:hidden을 유지해 @keyframes 위상·opacity 트랜지션을 보존하면서
+ * 합성 레이어(will-change)와 자식 backdrop-filter만 해제한다. */
+.the-world-root :is(
+  .the-world-actor-anchor,
+  .the-world-district-tooltip,
+  .the-world-trophy-plaque-anchor
+)[data-anchor-hidden="true"] {
+  will-change: auto;
+}
+
+.the-world-root .the-world-district-tooltip[data-anchor-hidden="true"],
+.the-world-root :is(
+  .the-world-actor-anchor,
+  .the-world-trophy-plaque-anchor
+)[data-anchor-hidden="true"] :is(
+  .the-world-nametag,
+  .the-world-speech,
+  .the-world-work-chip,
+  .the-world-work-ticker,
+  .the-world-interact-prompt,
+  .the-world-village-sign,
+  .the-world-guild-sign,
+  .the-world-notice-sign,
+  .the-world-campfire-sign,
+  .the-world-roundtable-sign,
+  .the-world-sky-pin,
+  .the-world-standup-pill,
+  .the-world-standup-card,
+  .the-world-trophy-plaque
+) {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }

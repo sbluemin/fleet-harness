@@ -226,19 +226,17 @@ export function createAppSchemeRemoteFrameSource(
         resolve();
         return;
       }
+      const onAbort = (): void => {
+        clearRetryTimer();
+        resolve();
+      };
       const handle = schedule(() => {
         if (retryTimer === handle) retryTimer = null;
+        signal.removeEventListener("abort", onAbort);
         resolve();
       }, ms);
       retryTimer = handle;
-      signal.addEventListener(
-        "abort",
-        () => {
-          clearRetryTimer();
-          resolve();
-        },
-        { once: true },
-      );
+      signal.addEventListener("abort", onAbort, { once: true });
     });
 
   const getCapabilities = (): Promise<RemoteStreamCapabilities> => {
@@ -334,6 +332,11 @@ export function createAppSchemeRemoteFrameSource(
         );
 
         const reader = response.body.getReader();
+        const onAbort = (): void => {
+          void reader.cancel().catch(() => undefined);
+        };
+        controller.signal.addEventListener("abort", onAbort, { once: true });
+        if (controller.signal.aborted) onAbort();
         try {
           for (;;) {
             if (!alive()) {
@@ -354,6 +357,7 @@ export function createAppSchemeRemoteFrameSource(
             }
           }
         } finally {
+          controller.signal.removeEventListener("abort", onAbort);
           try {
             reader.releaseLock();
           } catch {

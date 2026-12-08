@@ -165,7 +165,7 @@ export const WorldFlightRingGuide = memo(function WorldFlightRingGuide({
     <div
       ref={containerRef}
       className="the-world-ring-guide-arrow"
-      style={{ opacity: 0 }}
+      data-visible="false"
       aria-hidden="true"
     >
       <span ref={chevronRef} className="the-world-ring-guide-chevron">➤</span>

@@ -215,7 +215,10 @@ export function createComposerAttachments(
           found.uploading = false;
           emit();
         }).catch((error: unknown) => {
-          if (disposed || canceled.delete(key) || !stillThere(key)) return;
+          if (disposed || canceled.delete(key) || !stillThere(key)) {
+            revoke(previewUrl);
+            return;
+          }
           revoke(previewUrl);
           items = items.filter((item) => item.key !== key);
           notice = uploadNotice(error);
@@ -261,7 +264,10 @@ export function createComposerAttachments(
         return draft === null ? [] : [draft];
       });
       for (const item of items) {
-        if (item.uploading) canceled.add(item.key);
+        if (item.uploading) {
+          canceled.add(item.key);
+          if (item.id === null) revoke(item.previewUrl);
+        }
       }
       items = [];
       emit();
@@ -285,6 +291,7 @@ export function createComposerAttachments(
         if (!expired && slotPreviews.has(item.previewUrl)) continue;
         if (item.uploading) {
           canceled.add(item.key);
+          revoke(item.previewUrl);
           continue;
         }
         revoke(item.previewUrl);
@@ -314,6 +321,7 @@ export function createComposerAttachments(
         seen.add(previewUrl);
         if (uploading && key !== null) {
           canceled.add(key);
+          revoke(previewUrl);
           return;
         }
         revoke(previewUrl);
@@ -330,7 +338,7 @@ export function createComposerAttachments(
       for (const item of items) {
         if (!keySet.has(item.key)) continue;
         if (item.uploading) canceled.add(item.key);
-        else revoke(item.previewUrl);
+        revoke(item.previewUrl);
         if (discardIds && item.id !== null) discard(item.id);
       }
       items = items.filter((item) => !keySet.has(item.key));

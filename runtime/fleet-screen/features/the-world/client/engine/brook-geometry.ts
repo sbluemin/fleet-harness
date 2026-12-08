@@ -13,6 +13,14 @@ export interface BrookSample {
   readonly halfWidth: number;
 }
 
+export interface MutableBrookSample {
+  centerZ: number;
+  halfWidth: number;
+}
+
+const brookScratchA: MutableBrookSample = { centerZ: 0, halfWidth: 0 };
+const brookScratchB: MutableBrookSample = { centerZ: 0, halfWidth: 0 };
+
 export interface BrookBridgeSpec {
   readonly id:
     | "east-central"
@@ -36,7 +44,7 @@ export interface BrookBridgeSpec {
  * - 176m 확장 초원(±172m) 전 구간에서 부드러운 S자 곡류(z≈4.1..24.3m)와 완만한 연못 폭을 유지하며
  *   중앙 광장 및 다중 링 사령관 마을 앵커와 여유 간격을 유지한다.
  */
-export function brookProfile(x: number): BrookSample {
+export function brookProfileInto(x: number, out: MutableBrookSample): MutableBrookSample {
   const centerZ = 14.2
     - Math.cos(x * 0.068) * 4.2
     + Math.sin(x * 0.036 + 0.35) * 4.4
@@ -46,14 +54,21 @@ export function brookProfile(x: number): BrookSample {
   const eastPond = Math.exp(-Math.pow((x - 19.5) / 6.2, 2)) * 2.15;
   const westPond = Math.exp(-Math.pow((x + 31.0) / 5.4, 2)) * 1.55;
   const gentleBreath = 0.28 * Math.sin(x * 0.08 + 0.6);
-  const halfWidth = Math.max(1.35, 1.55 + eastPond + westPond + gentleBreath);
-  return { centerZ, halfWidth };
+  out.centerZ = centerZ;
+  out.halfWidth = Math.max(1.35, 1.55 + eastPond + westPond + gentleBreath);
+  return out;
+}
+
+export function brookProfile(x: number): BrookSample {
+  return brookProfileInto(x, { centerZ: 0, halfWidth: 0 });
 }
 
 /** 시냇물 중심선의 수치 접선 기울기 `dz/dx` (목교 수직 정렬용). */
 export function brookSlope(x: number): number {
   const eps = 0.25;
-  return (brookProfile(x + eps).centerZ - brookProfile(x - eps).centerZ) / (eps * 2);
+  brookProfileInto(x + eps, brookScratchA);
+  brookProfileInto(x - eps, brookScratchB);
+  return (brookScratchA.centerZ - brookScratchB.centerZ) / (eps * 2);
 }
 
 function makeBridge(
@@ -91,7 +106,7 @@ export const BROOK_BRIDGES: readonly BrookBridgeSpec[] = [
 /** 좌표에서 시냇물 중심선까지의 근사 최단 거리(공간 음향·배치 클리어존용). */
 export function distanceToBrookEdge(x: number, z: number): number {
   const clampedX = Math.max(-BROOK_SPAN_HALF_X, Math.min(BROOK_SPAN_HALF_X, x));
-  const bp = brookProfile(clampedX);
+  const bp = brookProfileInto(clampedX, brookScratchA);
   const dx = x - clampedX;
   const dz = z - bp.centerZ;
   return Math.max(0, Math.hypot(dx, dz) - bp.halfWidth);
