@@ -1632,4 +1632,36 @@ describe("mountScreen thin vertical slice", () => {
       popupRoot.remove();
     }
   });
+
+  it("disconnects the modal-open MutationObserver on unmount so detached hosts do not keep observing document.body", async () => {
+    const bundle = createFakeScreenSlots({
+      connections: [],
+      home: null,
+      layout: "wide",
+      routeBase: "",
+    });
+    mount(bundle.slots);
+    await flushUi();
+
+    const probe = document.createElement("div");
+    probe.setAttribute("aria-modal", "true");
+    document.body.append(probe);
+    await flushUi();
+    expect(document.documentElement.hasAttribute("data-modal-open")).toBe(true);
+    probe.remove();
+    await flushUi();
+    expect(document.documentElement.hasAttribute("data-modal-open")).toBe(false);
+
+    unmountActive();
+
+    const afterUnmount = document.createElement("div");
+    afterUnmount.setAttribute("aria-modal", "true");
+    document.body.append(afterUnmount);
+    try {
+      await flushUi();
+      expect(document.documentElement.hasAttribute("data-modal-open")).toBe(false);
+    } finally {
+      afterUnmount.remove();
+    }
+  });
 });
