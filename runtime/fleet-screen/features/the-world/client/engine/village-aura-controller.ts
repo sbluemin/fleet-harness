@@ -315,8 +315,17 @@ export function createVillageAuraController(
   const scratchScale = new Vector3();
   const scratchQuat = new Quaternion();
   const scratchSpinQuat = new Quaternion();
-  const scratchColor = new Color();
+  const scratchColor = new Color(1, 1, 1);
   const zAxis = new Vector3(0, 0, 1);
+
+  // compileAsync 시 USE_INSTANCING_COLOR 셰이더가 선컴파일되도록 instanceColor 버퍼를 선할당한다.
+  for (const inst of [lanternInstanced, windowInstanced, smokeInstanced]) {
+    inst.setColorAt(0, scratchColor);
+    if (inst.instanceColor) {
+      inst.instanceColor.setUsage(DynamicDrawUsage);
+      inst.instanceColor.needsUpdate = true;
+    }
+  }
 
   let graphicsQuality: WorldGraphicsQuality = "auto";
   let frameTick = 0;

@@ -2149,6 +2149,41 @@ export function createLivingWorkflowFx(
   memoryWindowGlowInst.renderOrder = 7;
   root.add(memoryWindowGlowInst);
 
+  // compileAsync 선컴파일 시 USE_INSTANCING_COLOR 셰이더 변형이 확정되도록 색상 사용 InstancedMesh의 instanceColor 버퍼를 선할당한다.
+  const initInstColor = new Color(1, 1, 1);
+  const colorDrivenInstMeshes: readonly InstancedMesh[] = [
+    attentionFireflyInst,
+    orbInst,
+    trailInst,
+    crystalOuterInst,
+    crystalCoreInst,
+    skyRingOuterInst,
+    skyRingCoreInst,
+    skyRingRuneInst,
+    archSegInst,
+    sharedArcSegInst,
+    sharedArcNodeInst,
+    sharedArcPearlInst,
+    campaignArcSegInst,
+    campaignArcNodeInst,
+    campaignArcPearlInst,
+    workHoloRingInst,
+    workSparkInst,
+    fwRocketInst,
+    fwSparkInst,
+    opTrajInst,
+    memoryFireflyInst,
+    memoryBookmarkInst,
+  ];
+  for (let i = 0; i < colorDrivenInstMeshes.length; i += 1) {
+    const inst = colorDrivenInstMeshes[i]!;
+    inst.setColorAt(0, initInstColor);
+    if (inst.instanceColor) {
+      inst.instanceColor.setUsage(DynamicDrawUsage);
+      inst.instanceColor.needsUpdate = true;
+    }
+  }
+
   // 모든 동적 FX InstancedMesh에 176m 월드 경계 구체를 부여해 frustumCulled=false 낭비를 제거한다.
   const worldFxBoundSphere = new Sphere(new Vector3(0, 14, 0), 220);
   root.traverse((obj) => {

@@ -1,6 +1,7 @@
-import { DirectionalLight, Mesh, PointLight, Scene } from "three";
+import { DirectionalLight, DynamicDrawUsage, InstancedMesh, Mesh, PointLight, Scene } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { createLivingWorkflowFx } from "./living-workflow-fx.js";
 import { createSkyAndLighting } from "./sky-and-lighting.js";
 import {
   createTrophyMonumentOrnament,
@@ -252,5 +253,35 @@ describe("the-world engine resource cleanup", () => {
 
     audio.setBgmEnabled(false);
     audio.setWorldAudioSuspended(false);
+  });
+
+  it("W4: pre-allocates DynamicDrawUsage instanceColor buffers before compileAsync for living-workflow-fx and village-aura-controller", () => {
+    stubCanvasDocument();
+    const scene = new Scene();
+    const fx = createLivingWorkflowFx(scene, () => 0);
+    const fxMeshesWithColor: InstancedMesh[] = [];
+    scene.traverse((obj) => {
+      if (obj instanceof InstancedMesh && obj.instanceColor !== null) {
+        fxMeshesWithColor.push(obj);
+      }
+    });
+    expect(fxMeshesWithColor).toHaveLength(22);
+    for (const mesh of fxMeshesWithColor) {
+      expect(mesh.instanceColor?.usage).toBe(DynamicDrawUsage);
+    }
+    fx.dispose();
+
+    const auraScene = new Scene();
+    const aura = createVillageAuraController(auraScene, () => 0);
+    const auraMeshes: InstancedMesh[] = [];
+    auraScene.traverse((obj) => {
+      if (obj instanceof InstancedMesh) auraMeshes.push(obj);
+    });
+    expect(auraMeshes).toHaveLength(3);
+    for (const mesh of auraMeshes) {
+      expect(mesh.instanceColor).not.toBeNull();
+      expect(mesh.instanceColor?.usage).toBe(DynamicDrawUsage);
+    }
+    aura.dispose();
   });
 });
