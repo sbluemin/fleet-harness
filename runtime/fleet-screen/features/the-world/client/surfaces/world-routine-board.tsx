@@ -251,9 +251,27 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
     }
   }, [deps, routineCommodoreIdsKey]);
 
+  const subtleNoteTimersRef = useRef<Map<string, number>>(new Map());
+
+  useEffect(() => {
+    const timers = subtleNoteTimersRef.current;
+    return () => {
+      for (const id of timers.values()) {
+        window.clearTimeout(id);
+      }
+      timers.clear();
+    };
+  }, []);
+
   const flashSubtleNote = useCallback((key: string, text: string) => {
     setSubtleNoteByKey((prev) => ({ ...prev, [key]: text }));
-    window.setTimeout(() => {
+    const timers = subtleNoteTimersRef.current;
+    const prevTimer = timers.get(key);
+    if (prevTimer !== undefined) {
+      window.clearTimeout(prevTimer);
+    }
+    const timerId = window.setTimeout(() => {
+      timers.delete(key);
       setSubtleNoteByKey((prev) => {
         if (prev[key] !== text) return prev;
         const next = { ...prev };
@@ -261,6 +279,7 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
         return next;
       });
     }, 3_500);
+    timers.set(key, timerId);
   }, []);
 
   const villageByCommodoreId = useMemo(() => {
