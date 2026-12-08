@@ -6,9 +6,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { PopupLayerProvider } from "@fleet-console/ui/popup-layer";
 import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
 
+import { MemoryRouter } from "react-router-dom";
+import { ObjectiveSearch } from "../core/client/src/chrome/components/objective-search.js";
+import { useConsoleState } from "../core/client/src/hooks/use-store.js";
 import { getRailStoreSnapshot, openRailPanel, resetRailStoreHydration } from "../core/client/src/chrome/rail/rail-store.js";
 import { FeatureRegistryProvider, useFeatureRegistry, type FeatureRegistry } from "../core/client/src/integration/feature-registry.js";
-import { getState } from "../core/client/src/integration/store.js";
+import { closeObjectiveSearch, getState, openObjectiveSearch, setState } from "../core/client/src/integration/store.js";
+import { replaceCommodoreList, setZoneCommodore } from "../features/commodore/client/commodore-list.js";
 import { bindViewModeLayoutPolicy } from "../core/client/src/integration/view-mode-store.js";
 import { bindTestStorage, createFakeScreenSlots, createFakeServerConnection } from "../core/client/src/runtime/fake-slots.js";
 import { bindScreenSlotsForTest } from "../core/client/src/runtime/screen-runtime.js";
@@ -34,6 +38,9 @@ import type { ConversationSurfaceDescriptor } from "../features/workspace/shared
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 if (typeof Range !== "undefined" && typeof Range.prototype.getBoundingClientRect !== "function") {
   Range.prototype.getBoundingClientRect = () => new DOMRect(0, 0, 0, 0);
+}
+if (typeof HTMLElement !== "undefined" && typeof HTMLElement.prototype.scrollIntoView !== "function") {
+  HTMLElement.prototype.scrollIntoView = () => {};
 }
 
 const SURFACE_WITH_RAIL_ID = "test-commodore-with-rail";
@@ -528,5 +535,155 @@ describe("plugin stage shell integration", () => {
     ]);
 
     unloadTheWorld();
+  });
+
+  it("ObjectiveSearch dispatches commodore, commander, and member selections through the screen context dispatcher", () => {
+    const testStorage = bindTestStorage();
+    cleanups.push(() => testStorage.unbind());
+
+    const conn = createFakeServerConnection({
+      id: "srv-palette",
+      kind: "home",
+      status: "open",
+      onRequest: () => Response.json({}),
+    });
+    const fake = createFakeScreenSlots({ connections: [conn], layout: "wide" });
+    cleanups.push(bindScreenSlotsForTest(fake.slots));
+
+    const store = createServerStore({ connection: conn, screenStorage: testStorage.storage });
+    cleanups.push(() => store.dispose());
+    cleanups.push(bindActiveServerForTest(store));
+
+    hydrateGlobalSettings({
+      experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true, commandBoard: true, theWorld: true },
+      shortcuts: {},
+    } as unknown as Parameters<typeof hydrateGlobalSettings>[0], store);
+
+    const now = Date.now();
+    replaceCommodoreList([
+      {
+        commodoreId: "cmd-alpha",
+        label: "Alpha Commodore",
+        alias: "Alpha Commodore",
+        run: { phase: "idle" },
+        theaters: [],
+      } as never,
+      {
+        commodoreId: "cmd-beta",
+        label: "Beta Commodore",
+        alias: "Beta Commodore",
+        run: { phase: "idle" },
+        theaters: [],
+      } as never,
+    ]);
+    setZoneCommodore("cmd-alpha");
+    setState({
+      objectiveRecords: [
+        {
+          id: "obj-beta",
+          commodoreId: "cmd-beta",
+          theaterId: "th-beta",
+          title: "Beta Camp",
+          sessions: [
+            {
+              id: "mem-beta",
+              title: "Beta Scout",
+              ts: { createdAt: now, updatedAt: now },
+            },
+          ],
+          ts: { createdAt: now, updatedAt: now },
+        },
+      ],
+    });
+
+    popupHost = document.createElement("div");
+    document.body.append(popupHost);
+    fake.popups.root.set(popupHost);
+
+    mountNode = document.createElement("div");
+    document.body.append(mountNode);
+    root = createRoot(mountNode);
+
+    const worldActiveRef = { current: true };
+    const focusCommodore = vi.fn();
+    const focusObjective = vi.fn();
+    const openTaskforce = vi.fn();
+
+    function PaletteHarness() {
+      const base = useFeatureRegistry();
+      const state = useConsoleState();
+      const baseTest = createTestRegistry(base, { worldActiveRef, onWorldClose: () => {} });
+      const registry: FeatureRegistry = {
+        ...baseTest,
+        theWorld: {
+          ...baseTest.theWorld,
+          focusCommodore,
+          focusObjective,
+          openTaskforce,
+        },
+      };
+      return (
+        <MemoryRouter initialEntries={["/objectives"]}>
+          <FeatureRegistryProvider value={registry}>
+            <PopupLayerProvider slot={fake.slots.popups} screenRoot={mountNode}>
+              <ObjectiveSearch state={state} railPanels={[]} plugins={[]} theaterSections={[]} />
+            </PopupLayerProvider>
+          </FeatureRegistryProvider>
+        </MemoryRouter>
+      );
+    }
+
+    act(() => {
+      root!.render(<PaletteHarness />);
+    });
+
+    const clickOption = (text: string) => {
+      const options = Array.from(popupHost!.querySelectorAll<HTMLButtonElement>('[role="option"]'));
+      const target = options.find((el) => el.textContent?.includes(text));
+      expect(target, `palette option containing "${text}"`).toBeDefined();
+      act(() => { target!.click(); });
+    };
+
+    // 1. World context: selecting commodore, commander objective, and member routes through theWorld focus ports.
+    act(() => { openObjectiveSearch(); });
+    clickOption("Beta Commodore");
+    expect(focusCommodore).toHaveBeenCalledTimes(1);
+    expect(focusCommodore).toHaveBeenCalledWith("cmd-beta");
+
+    act(() => { openObjectiveSearch(); });
+    clickOption("Beta Camp");
+    expect(focusObjective).toHaveBeenCalledTimes(1);
+    expect(focusObjective).toHaveBeenCalledWith("cmd-beta", "obj-beta");
+    expect(getState().activeObjectiveId).toBe("obj-beta");
+
+    act(() => { openObjectiveSearch("mem-beta"); });
+    clickOption("mem-beta");
+    expect(focusObjective).toHaveBeenCalledTimes(2);
+    expect(focusObjective).toHaveBeenLastCalledWith("cmd-beta", "obj-beta");
+    expect(getState().activeObjectiveId).toBe("obj-beta");
+    expect(getState().nestedBodySelection["obj-beta"]).toBe("mem-beta");
+
+    // 2. Console context: world focus ports must not fire while console selection still works.
+    worldActiveRef.current = false;
+    focusCommodore.mockClear();
+    focusObjective.mockClear();
+    act(() => { setState({ activeObjectiveId: null, nestedBodySelection: {} }); });
+
+    act(() => { openObjectiveSearch(); });
+    clickOption("Alpha Commodore");
+    expect(focusCommodore).not.toHaveBeenCalled();
+
+    act(() => { openObjectiveSearch(); });
+    clickOption("Beta Camp");
+    expect(focusObjective).not.toHaveBeenCalled();
+    expect(getState().activeObjectiveId).toBe("obj-beta");
+
+    act(() => { openObjectiveSearch("mem-beta"); });
+    clickOption("mem-beta");
+    expect(focusObjective).not.toHaveBeenCalled();
+    expect(getState().activeObjectiveId).toBe("obj-beta");
+    expect(getState().nestedBodySelection["obj-beta"]).toBe("mem-beta");
+
+    act(() => { closeObjectiveSearch(); });
   });
 });

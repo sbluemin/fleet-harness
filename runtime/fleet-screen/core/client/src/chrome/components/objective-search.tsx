@@ -75,6 +75,7 @@ import { setMobileDestination, setMobileListTheater } from "../mobile/mobile-sto
 import { presentRailPanel } from "../rail/rail-store.js";
 import { openConsoleArchive, openSettingsSurface } from "../../../../../features/settings/client/settings-door.js";
 import { requestSideBarObjectiveAction, type SideBarObjectiveAction } from "../../../../../features/workspace/client/sidebar/interaction.js";
+import { createSidebarContextNavigator } from "../../../../../features/workspace/client/sidebar/sidebar-context-navigator.js";
 import {
   closeObjectiveSearch,
   focusObjective,
@@ -232,7 +233,7 @@ export function ObjectiveSearch({
   const primaryRows = useMemo<readonly PrimaryRow[]>(
     () => [...commodoreGroups.flatMap((group) => group.rows.map((row): PrimaryRow => {
       if (row.kind === "commodore") return { kind: "commodore", group, context: row.context, key: `commodore:${row.commodoreId}` };
-      if (row.kind === "member") return { kind: "member", record: row.record, key: `member:${row.record.id}` };
+      if (row.kind === "member") return { kind: "member", commodoreId: group.commodoreId, record: row.record, key: `member:${row.record.id}` };
       return { kind: "objective", entry: row.entry, context: row.context, key: objectiveRecordResultKey(row.entry.objectiveId) };
     })), ...taskforceRows.map(({ taskforce, key }): PrimaryRow => ({ kind: "taskforce", taskforce, key }))],
     [commodoreGroups, taskforceRows],
@@ -410,13 +411,46 @@ export function ObjectiveSearch({
 
   if (!state.objectiveRecordSearchOpen) return null;
 
-  const selectEntry = (objectiveId: string) => {
+  // 사령관·지휘관·구성원·TF 이동은 좌측 사이드바와 같은 화면 문맥 디스패처("console" | "world")를 거친다.
+  const contextNav = createSidebarContextNavigator({
+    theWorld: registry.theWorld,
+    openCommodoreInConsole: (commodoreId) => {
+      setZoneCommodore(commodoreId);
+      selectMobileCommodore(commodoreId);
+      // 폰에는 데스크톱 Inbox 호스트가 없다 — 폰 홈이 사령관 행을 여는 길(mobile-home)과 같이 목적지를 바꾼다.
+      if (getViewModeSnapshot().effective === "mobile") {
+        const home = commodores.find((row) => row.commodoreId === commodoreId)?.theaters.find((theater) => theater.status === "available")?.theaterId ?? null;
+        if (home) setMobileListTheater({ commodoreId, theaterId: home });
+        setMobileDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId } });
+        return;
+      }
+      // 입력 가능한 대화로 바로 간다. Inbox 상세 패널이 아니라 컴포저가 포커스를 받는다.
+      openCommodoreConversation(commodoreId, { focusComposer: true });
+      if (!location.pathname.startsWith("/objectives")) navigate("/objectives");
+    },
+    reselectCommodoreInConsole: () => {},
+    syncCommodoreInWorld: (commodoreId) => {
+      setZoneCommodore(commodoreId);
+      selectMobileCommodore(commodoreId);
+      openCommodoreConversation(commodoreId);
+    },
+    openObjectiveInConsole: (_commodoreId, objectiveId) => {
+      // 최대화 해제는 이동 경로(objectiveRecords.tsx의 pendingObjectiveFocus 소비)에 위임한다 — 최대화 중이면 유지·교체.
+      focusObjective(objectiveId);
+      navigate("/objectives");
+    },
+    openTaskforceInConsole: (taskforceId) => {
+      openTaskforce(taskforceId, { focusComposer: true });
+      if (!location.pathname.startsWith("/objectives")) navigate("/objectives");
+    },
+    closeStageView: () => {},
+  });
+
+  const selectEntry = (commodoreId: string, objectiveId: string, worldObjectiveId?: string) => {
     // 선택은 대상 Objective으로 키보드 포커스를 넘기므로 닫힘 cleanup이 이전 UI 포커스를 되찾지 않게 한다.
     // 컴포저(또는 터미널) 포커스는 pendingObjectiveFocus → requestObjectiveKeyboardFocus 계약이 맡는다.
     previousFocusRef.current = null;
-    // 최대화 해제는 이동 경로(objectiveRecords.tsx의 pendingObjectiveFocus 소비)에 위임한다 — 최대화 중이면 유지·교체.
-    focusObjective(objectiveId);
-    navigate("/objectives");
+    contextNav.openObjective(commodoreId, objectiveId, worldObjectiveId);
     closeObjectiveSearch();
   };
 
@@ -463,20 +497,9 @@ export function ObjectiveSearch({
         break;
       }
       case "switch-commodore": {
-        setZoneCommodore(action.commodoreId);
-        selectMobileCommodore(action.commodoreId);
         // 사령관 전환도 대화 화면으로 포커스 문맥을 넘기므로 이전 포커스 복원을 억제한다.
         previousFocusRef.current = null;
-        // 폰에는 데스크톱 Inbox 호스트가 없다 — 폰 홈이 사령관 행을 여는 길(mobile-home)과 같이 목적지를 바꾼다.
-        if (getViewModeSnapshot().effective === "mobile") {
-          const home = commodores.find((row) => row.commodoreId === action.commodoreId)?.theaters.find((theater) => theater.status === "available")?.theaterId ?? null;
-          if (home) setMobileListTheater({ commodoreId: action.commodoreId, theaterId: home });
-          setMobileDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId: action.commodoreId } });
-          break;
-        }
-        // 입력 가능한 대화로 바로 간다. Inbox 상세 패널이 아니라 컴포저가 포커스를 받는다.
-        openCommodoreConversation(action.commodoreId, { focusComposer: true });
-        if (!location.pathname.startsWith("/objectives")) navigate("/objectives");
+        contextNav.openCommodore(action.commodoreId, null, false);
         break;
       }
       case "open-theater-section": {
@@ -586,8 +609,7 @@ export function ObjectiveSearch({
 
   const selectTaskforce = (taskforceId: string) => {
     previousFocusRef.current = null;
-    openTaskforce(taskforceId, { focusComposer: true });
-    if (!location.pathname.startsWith("/objectives")) navigate("/objectives");
+    contextNav.openTaskforce(taskforceId);
     closeObjectiveSearch();
   };
 
@@ -603,7 +625,7 @@ export function ObjectiveSearch({
   // Objective 행의 동작 띠. 정의는 명령 팔레트의 액션과 같다 — 같은 일이 두 자리에 서도 한 경로로 간다.
   const rowActions = (entry: ObjectiveSearchEntry): readonly RowAction[] => {
     const actions: RowAction[] = [
-      { id: "open", label: t("chrome.objectiveRecordSearch.actionOpen"), glyph: "objective-open", run: () => selectEntry(entry.objectiveId) },
+      { id: "open", label: t("chrome.objectiveRecordSearch.actionOpen"), glyph: "objective-open", run: () => selectEntry(entry.commodoreId, entry.objectiveId) },
     ];
     // 이름 변경은 사이드바가 소비하는 요청이다. 모바일 셸에는 사이드바가 없어 요청이 아무 데도
     // 닿지 않고 나중에 데스크톱 사이드바가 서면 뒤늦게 재생되므로, 그 표면에서는 띠에 올리지 않는다.
@@ -627,14 +649,14 @@ export function ObjectiveSearch({
         selectCommodore(row.group.commodoreId);
         return;
       }
-      // 구성원은 부모가 대표하는 Objective — focusObjective이 부모 패널로 가서 그 구성원 본문을 보인다.
+      // 구성원은 부모가 대표하는 Objective — 콘솔은 focusObjective이 부모 패널에서 구성원 본문을 보이고, 더 월드는 부모 캠프로 이동한다.
       if (row.kind === "member") {
-        selectEntry(row.record.id);
+        selectEntry(row.record.commodoreId || row.commodoreId, row.record.id, row.record.parentObjectiveId ?? row.record.id);
         return;
       }
       const selected = row.entry;
       if (actionsFor === selected.objectiveId) rowActions(selected)[actionIndex]?.run();
-      else selectEntry(selected.objectiveId);
+      else selectEntry(selected.commodoreId, selected.objectiveId);
       return;
     }
     if (selectedCommand) {
@@ -889,7 +911,7 @@ export function ObjectiveSearch({
                           role="option"
                           aria-selected={active}
                           data-palette-index={index}
-                          onClick={() => selectEntry(record.id)}
+                          onClick={() => selectEntry(record.commodoreId || group.commodoreId, record.id, record.parentObjectiveId ?? record.id)}
                         >
                           <span className="objective-search-op-mark">
                             <ObjectiveAvatar
@@ -936,7 +958,7 @@ export function ObjectiveSearch({
                           role="option"
                           aria-selected={active}
                           data-palette-index={index}
-                          onClick={() => selectEntry(entry.objectiveId)}
+                          onClick={() => selectEntry(entry.commodoreId, entry.objectiveId)}
                         >
                           {/* 이름 왼쪽 슬롯은 사이드바 칩과 같은 활동 상태 소유다.
                               마크가 항상 서므로 제목 열이 어긋나지 않는다. */}
@@ -1052,7 +1074,7 @@ type PrimaryRow =
   | { readonly kind: "taskforce"; readonly taskforce: TaskforceSummary; readonly key: string }
   | { readonly kind: "commodore"; readonly group: CommodorePaletteGroup; readonly context: boolean; readonly key: string }
   | { readonly kind: "objective"; readonly entry: ObjectiveSearchEntry; readonly context: boolean; readonly key: string }
-  | { readonly kind: "member"; readonly record: ObjectiveRecord; readonly key: string };
+  | { readonly kind: "member"; readonly commodoreId: string; readonly record: ObjectiveRecord; readonly key: string };
 
 interface RowAction {
   readonly id: string;

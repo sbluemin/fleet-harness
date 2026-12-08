@@ -31,7 +31,7 @@ export interface SidebarContextActions {
     wasOverlayOpen: boolean,
   ) => void;
   readonly reselectCommodore: (commodoreId: string) => void;
-  readonly openObjective: (commodoreId: string, objectiveId: string) => void;
+  readonly openObjective: (commodoreId: string, objectiveId: string, worldObjectiveId?: string) => void;
   readonly openTaskforce: (taskforceId: string) => void;
   readonly openConsoleSurface: (openSurface: () => void, toggleInConsole?: () => void) => void;
 }
@@ -70,9 +70,9 @@ export function createSidebarContextNavigator(deps: SidebarContextNavigatorDeps)
       reselectCommodore: (commodoreId) => {
         deps.theWorld.focusCommodore(commodoreId);
       },
-      openObjective: (commodoreId, objectiveId) => {
+      openObjective: (commodoreId, objectiveId, worldObjectiveId) => {
         deps.openObjectiveInConsole(commodoreId, objectiveId);
-        deps.theWorld.focusObjective(commodoreId, objectiveId);
+        deps.theWorld.focusObjective(commodoreId, worldObjectiveId ?? objectiveId);
       },
       openTaskforce: (taskforceId) => {
         deps.closeStageView();
@@ -91,7 +91,8 @@ export function createSidebarContextNavigator(deps: SidebarContextNavigatorDeps)
     openCommodore: (commodoreId, returnFocus, wasOverlayOpen) =>
       resolve().openCommodore(commodoreId, returnFocus, wasOverlayOpen),
     reselectCommodore: (commodoreId) => resolve().reselectCommodore(commodoreId),
-    openObjective: (commodoreId, objectiveId) => resolve().openObjective(commodoreId, objectiveId),
+    openObjective: (commodoreId, objectiveId, worldObjectiveId) =>
+      resolve().openObjective(commodoreId, objectiveId, worldObjectiveId),
     openTaskforce: (taskforceId) => resolve().openTaskforce(taskforceId),
     openConsoleSurface: (openSurface, toggleInConsole) =>
       resolve().openConsoleSurface(openSurface, toggleInConsole),
