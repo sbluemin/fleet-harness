@@ -521,8 +521,10 @@ export const WorldLabelsOverlay = memo(
     const lastZoneIdRef = useRef<string>("");
 
     const labelsRootRef = useRef<HTMLDivElement | null>(null);
+    const isSuspended = lifecycle === "suspended" || lifecycle === "closed";
     const sidebarInsetRef = useRef(0);
     useEffect(() => {
+      if (isSuspended) return;
       const hostEl = labelsRootRef.current?.closest<HTMLElement>(".the-world-stage-host") ?? null;
       if (!hostEl) {
         sidebarInsetRef.current = 0;
@@ -537,7 +539,7 @@ export const WorldLabelsOverlay = memo(
       const observer = new MutationObserver(syncInset);
       observer.observe(hostEl, { attributes: true, attributeFilter: ["style"] });
       return () => observer.disconnect();
-    }, []);
+    }, [isSuspended]);
     const ambientChatRectRef = useRef<{
       readonly left: number;
       readonly right: number;
@@ -546,7 +548,7 @@ export const WorldLabelsOverlay = memo(
       readonly hasLines: boolean;
     } | null>(null);
     useEffect(() => {
-      if (standupOpen || chatActive) {
+      if (lifecycle !== "open" || standupOpen || chatActive || suppressAllLabels) {
         ambientChatRectRef.current = null;
         return;
       }
@@ -625,17 +627,14 @@ export const WorldLabelsOverlay = memo(
 
       let pendingRafId = 0;
       const scheduleMeasureAmbientChat = () => {
-        measureAmbientChat();
-        if (pendingRafId !== 0) {
-          window.cancelAnimationFrame(pendingRafId);
-        }
+        if (pendingRafId !== 0) return;
         pendingRafId = window.requestAnimationFrame(() => {
           pendingRafId = 0;
           measureAmbientChat();
         });
       };
 
-      scheduleMeasureAmbientChat();
+      measureAmbientChat();
       const stageRoot = labelsRootRef.current?.closest<HTMLElement>(".the-world-root") ?? null;
       const shellEl = stageRoot?.querySelector<HTMLElement>(".the-world-chat-shell") ?? null;
       const ambientEl = shellEl?.querySelector<HTMLElement>(".the-world-chat-ambient") ?? null;
@@ -652,6 +651,12 @@ export const WorldLabelsOverlay = memo(
         mo = new MutationObserver(scheduleMeasureAmbientChat);
         if (shellEl) {
           mo.observe(shellEl, {
+            attributes: true,
+            attributeFilter: ["class", "style"],
+          });
+        }
+        if (ambientEl) {
+          mo.observe(ambientEl, {
             subtree: true,
             childList: true,
             attributes: true,
@@ -761,7 +766,7 @@ export const WorldLabelsOverlay = memo(
 
     // 60Hz 프레임 루프에서 DOM 쿼리·레이아웃 재계산을 피하기 위해 ResizeObserver로 스테이지 크기를 캐시한다.
     useEffect(() => {
-      if (suppressAllLabels) {
+      if (suppressAllLabels || isSuspended) {
         clearUnusedDeclutterSlots(declutterPoolRef.current, 0);
         return;
       }
@@ -787,7 +792,7 @@ export const WorldLabelsOverlay = memo(
         ro.disconnect();
         clearUnusedDeclutterSlots(declutterPoolRef.current, 0);
       };
-    }, [suppressAllLabels]);
+    }, [isSuspended, suppressAllLabels]);
 
     // Keep priority, role & active-speech actor lookups fresh for 0-GC frame decluttering without adding hook deps.
     selectedActorIdsRef.current.clear();

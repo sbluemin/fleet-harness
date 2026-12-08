@@ -14,6 +14,7 @@ import {
 } from "../client/world-store.js";
 import { WorldChatLog } from "../client/surfaces/world-chat-log.js";
 import { WorldFlightRingGuide } from "../client/surfaces/world-hud.js";
+import { WorldLabelsOverlay } from "../client/surfaces/world-labels-overlay.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -160,5 +161,101 @@ describe("World Glass & Surface performance contracts", () => {
     expect(el).not.toBeNull();
     expect(el.dataset.visible).toBe("false");
     expect(el.style.opacity).toBe("");
+  });
+
+  it("G3: ignores mutations inside hidden chat panel wrap and coalesces ambient chat layout reads via rAF", async () => {
+    const { mountNode: host, root: reactRoot } = setupMount();
+    const rafCallbacks: FrameRequestCallback[] = [];
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => undefined);
+
+    const chatShell = document.createElement("div");
+    chatShell.className = "the-world-chat-shell is-ambient";
+    const ambient = document.createElement("div");
+    ambient.className = "the-world-chat-ambient";
+    const bar = document.createElement("div");
+    bar.className = "the-world-chat-ambient-bar";
+    ambient.append(bar);
+    const panelWrap = document.createElement("div");
+    panelWrap.className = "the-world-chat-panel-wrap";
+    chatShell.append(ambient, panelWrap);
+    host.append(chatShell);
+
+    const rectSpy = vi.spyOn(bar, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 500, 200, 32));
+    vi.spyOn(host, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1280, 800));
+
+    const overlayMount = document.createElement("div");
+    host.append(overlayMount);
+    const overlayRoot = createRoot(overlayMount);
+    cleanups.push(() => { act(() => { overlayRoot.unmount(); }); });
+
+    const renderOverlay = (lifecycle: "open" | "suspended") => {
+      act(() => {
+        overlayRoot.render(
+          <WorldLabelsOverlay
+            lifecycle={lifecycle}
+            cameraMode="third"
+            interactionMode="closed"
+            anyModalOpen={false}
+            photoMode={false}
+            cinemaMode={false}
+            sittingAtCampfire={false}
+            playerLabelRevealed={false}
+            villages={[]}
+            labelMetas={[]}
+            hoveredDistrict={null}
+            selectedDistrictId={null}
+            dragTargetVillageId={null}
+            totalUrgentCount={0}
+            locale="en"
+            onOpenAdmiralCustomizer={vi.fn()}
+            onVillageSignPointerDown={vi.fn()}
+            onVillageSignClick={vi.fn()}
+            onOpenWarRoom={vi.fn()}
+            onSitAtCampfire={vi.fn()}
+            onOpenQuestBoard={vi.fn()}
+            onInteractActor={vi.fn()}
+          />,
+        );
+      });
+    };
+
+    renderOverlay("open");
+    // Initial mount measures synchronously once.
+    expect(rectSpy).toHaveBeenCalledTimes(1);
+    rectSpy.mockClear();
+
+    // Streaming DOM mutations inside hidden .the-world-chat-panel-wrap must not trigger layout reads.
+    for (let i = 0; i < 5; i += 1) {
+      const row = document.createElement("div");
+      row.textContent = `stream-${i}`;
+      panelWrap.append(row);
+    }
+    await Promise.resolve();
+    expect(rectSpy).toHaveBeenCalledTimes(0);
+    expect(rafCallbacks).toHaveLength(0);
+
+    // Burst mutations inside .the-world-chat-ambient must coalesce into a single rAF read (no sync layout thrashing).
+    for (let i = 0; i < 4; i += 1) {
+      const line = document.createElement("div");
+      ambient.append(line);
+    }
+    await Promise.resolve();
+    expect(rectSpy).toHaveBeenCalledTimes(0);
+    expect(rafCallbacks).toHaveLength(1);
+    act(() => { rafCallbacks.shift()?.(16); });
+    expect(rectSpy).toHaveBeenCalledTimes(1);
+
+    // Suspended world disconnects ambient chat observer completely.
+    rectSpy.mockClear();
+    renderOverlay("suspended");
+    ambient.append(document.createElement("div"));
+    await Promise.resolve();
+    expect(rafCallbacks).toHaveLength(0);
+    expect(rectSpy).toHaveBeenCalledTimes(0);
+    void reactRoot;
   });
 });
