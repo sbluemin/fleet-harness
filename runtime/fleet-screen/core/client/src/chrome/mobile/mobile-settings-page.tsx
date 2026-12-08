@@ -257,7 +257,7 @@ export function MobileSettingsPage({ embedded = false }: {
             <MobileIcon name="down" size={18} className="mobile-group-row-caret" />
           </button>
           <div className="mobile-settings-group">
-            <div className="mobile-group is-flush"><MobileModelsRow /><MobileGlobalPluginsRow /></div>
+            <div className="mobile-group is-flush"><MobileModelsRow onOpen={() => open(MODELS_SETTINGS_SECTION_ID)} /><MobileGlobalPluginsRow /></div>
           </div>
           {listedGroups.map((group) => (
             <div className="mobile-settings-group" key={group.key}>

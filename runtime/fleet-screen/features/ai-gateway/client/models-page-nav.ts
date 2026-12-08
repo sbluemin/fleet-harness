@@ -1,3 +1,4 @@
+import { closeMobileSheets } from "../../../core/client/src/chrome/mobile/mobile-store.js";
 import { getViewModeSnapshot } from "../../../core/client/src/integration/view-mode-store.js";
 import { pluginSettingsSectionId } from "../../settings/client/settings-entry.js";
 import { closeSettingsModal, openSettingsSurface } from "../../settings/client/settings-door.js";
@@ -40,11 +41,13 @@ function request(section: ModelsPageSection): void {
 
 /**
  * 모델 페이지를 연다. 데스크톱은 설정 모달이 열려 있으면 닫고 대화 스테이지에 모델 화면을 세우며,
- * 폰은 설정 › 모델 상세로 간다. `section`을 주면 그 탭에서 시작한다.
+ * 폰은 떠 있는 시트를 걷고 설정 › 모델 상세로 간다. `section`을 주면 그 탭에서 시작한다.
  */
 export function openModelsPage(section?: ModelsPageSection): void {
   request(section ?? "pool");
   if (getViewModeSnapshot().effective === "mobile") {
+    // 시트(설정 시트·사령관 시트 등) 위에서 불러도 모델 화면이 맨 위에 서도록 떠 있는 시트를 걷고 옮긴다.
+    closeMobileSheets();
     openSettingsSurface(MODELS_SETTINGS_SECTION_ID);
     return;
   }

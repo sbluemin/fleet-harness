@@ -12,6 +12,7 @@ vi.mock("../../../core/client/src/integration/view-mode-store.js", async (import
 }));
 vi.mock("../../settings/client/settings-door.js", () => ({ closeSettingsModal, openSettingsSurface }));
 
+const { getMobileSheetStack, pushMobileSheet } = await import("../../../core/client/src/chrome/mobile/mobile-store.js");
 const { getActiveStageViewId, closeStageView } = await import("../../workspace/client/conversation/stage-view-store.js");
 const { getRequestedModelsSection, installModelsPageNav, MODELS_SETTINGS_SECTION_ID, MODELS_STAGE_ID, OPEN_MODELS_PAGE_EVENT, openModelsPage } = await import("./models-page-nav.js");
 
@@ -27,9 +28,12 @@ describe("openModelsPage", () => {
     expect(openSettingsSurface).not.toHaveBeenCalled();
   });
 
-  it("goes to Settings › Models on a phone", () => {
+  it("goes to Settings › Models on a phone, above any open sheet", () => {
     view.effective = "mobile";
+    pushMobileSheet({ kind: "profile" });
+    expect(getMobileSheetStack()).toHaveLength(1);
     openModelsPage();
+    expect(getMobileSheetStack()).toHaveLength(0);
     expect(openSettingsSurface).toHaveBeenCalledWith(MODELS_SETTINGS_SECTION_ID);
     expect(getRequestedModelsSection().section).toBe("pool");
     expect(getActiveStageViewId()).toBeNull();

@@ -91,12 +91,15 @@ export function ModelsSidebarEntry() {
   </>;
 }
 
-/** 폰 설정 목록의 「모델」 행 — 「플러그인」 행과 같은 모양. 누르면 설정 › 모델(모델 화면)로 간다. */
-export function MobileModelsRow() {
+/**
+ * 폰 설정 목록의 「모델」 행 — 「플러그인」 행과 같은 모양. 누르면 설정 › 모델(모델 화면)로 간다.
+ * 목록이 그 행을 여는 방식을 `onOpen`으로 주면 그것을 따른다 — 프로필 시트 안의 목록은 시트를 닫고 돌아올 자리를 남긴다.
+ */
+export function MobileModelsRow({ onOpen }: { readonly onOpen?: () => void } = {}) {
   const t = getModelsT(useConsoleLocale());
   const count = usePoolCount();
   return (
-    <button type="button" className="mobile-group-row" onClick={() => openModelsPage()}>
+    <button type="button" className="mobile-group-row" onClick={() => { if (onOpen) onOpen(); else openModelsPage(); }}>
       <span className="mobile-group-row-icon" aria-hidden="true"><ModelsGlyph /></span>
       <span className="mobile-group-row-copy">{t("models.mobileRow")}</span>
       {count !== null ? <span className="mobile-group-row-value">{count > 0 ? t("models.mobilePoolCount", { n: count }) : t("models.mobilePoolEmpty")}</span> : null}
