@@ -1,7 +1,9 @@
-import { DirectionalLight, DynamicDrawUsage, InstancedMesh, Mesh, PointLight, Scene } from "three";
+import { BoxGeometry, DirectionalLight, DynamicDrawUsage, InstancedMesh, Mesh, MeshBasicMaterial, PerspectiveCamera, PointLight, Raycaster, Scene } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { bindConsoleAreaElement } from "@fleet-console/ui/console-area";
 import { createLivingWorkflowFx } from "./living-workflow-fx.js";
+import { createPlayerAndCameraController } from "./player-controller.js";
 import { createSkyAndLighting } from "./sky-and-lighting.js";
 import {
   createTrophyMonumentOrnament,
@@ -95,13 +97,13 @@ describe("the-world engine resource cleanup", () => {
       completedCount: 6,
       prCount: 2,
       evidenceCount: 1,
-      tone: "amber",
+      toneHex: 0xfbbf24,
     });
     const ornB = createTrophyMonumentOrnament({
       completedCount: 6,
       prCount: 2,
       evidenceCount: 1,
-      tone: "amber",
+      toneHex: 0xfbbf24,
     });
 
     const sharedGeos = new Set<{ dispose(): void }>();
@@ -299,5 +301,99 @@ describe("the-world engine resource cleanup", () => {
 
     store.unloadTheWorld();
     expect(Object.keys(store.getWorldStoreSnapshot().localSpeeches)).toHaveLength(0);
+  });
+
+  it("W6: avoids per-frame getBoundingClientRect in district focus and caches stationary drawer occlusion raycasts", () => {
+    vi.stubGlobal("window", {
+      innerWidth: 1280,
+      innerHeight: 720,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      matchMedia: undefined,
+    });
+    vi.stubGlobal("document", {
+      hidden: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    });
+
+    const getRectSpy = vi.fn(() => ({ left: 0, top: 0, width: 1280, height: 720 }));
+    const fakeArea = {
+      isConnected: true,
+      ownerDocument: null,
+      style: {
+        getPropertyValue: () => "",
+        setProperty: () => {},
+        removeProperty: () => "",
+      },
+      getBoundingClientRect: getRectSpy,
+    } as unknown as HTMLElement;
+    const unbindArea = bindConsoleAreaElement(fakeArea);
+
+    const ctrl = createPlayerAndCameraController();
+    const camera = new PerspectiveCamera(46, 16 / 9, 0.4, 1480);
+    const getGroundHeight = () => 0;
+    const resolveMovement = (_cx: number, _cz: number, nx: number, nz: number) => ({ x: nx, z: nz });
+
+    // 1. 구역 포커스 상태에서 10프레임 연속 update 시 getBoundingClientRect가 추가 호출되지 않는다.
+    ctrl.focusDistrict(10, 10, 4, getGroundHeight);
+    getRectSpy.mockClear();
+    for (let i = 0; i < 10; i += 1) {
+      ctrl.update({
+        dt: 0.016,
+        lifecycle: "open",
+        cameraMode: "follow",
+        reducedMotion: true,
+        inputLocked: false,
+        focusActorPos: null,
+        focusFraming: "none",
+        camera,
+        getGroundHeight,
+        resolveMovement,
+        onDustParticle: () => {},
+      });
+    }
+    expect(getRectSpy).not.toHaveBeenCalled();
+
+    // 2. 드로어 프레이밍 정지 상태에서 메시 차폐 레이캐스트가 안정화 후 0회로 캐시된다.
+    ctrl.clearDistrictFocus();
+    const boxGeo = new BoxGeometry(3, 4, 3);
+    const boxMat = new MeshBasicMaterial();
+    const occMesh = new Mesh(boxGeo, boxMat);
+    occMesh.position.set(3, 2, 3);
+    occMesh.updateMatrixWorld(true);
+    ctrl.setCameraOccluders([occMesh]);
+
+    const intersectSpy = vi.spyOn(Raycaster.prototype, "intersectObjects");
+    const runDrawerFrame = () => {
+      ctrl.update({
+        dt: 0.016,
+        lifecycle: "open",
+        cameraMode: "follow",
+        reducedMotion: true,
+        inputLocked: true,
+        focusActorPos: { x: 2, z: 2 },
+        focusFraming: "drawer",
+        camera,
+        getGroundHeight,
+        resolveMovement,
+        onDustParticle: () => {},
+      });
+    };
+    // 초기 프레임 안정화
+    runDrawerFrame();
+    runDrawerFrame();
+    runDrawerFrame();
+    intersectSpy.mockClear();
+    // 정지 프레임 5회 동안 추가 3D 메시 레이캐스트 0회
+    for (let i = 0; i < 5; i += 1) {
+      runDrawerFrame();
+    }
+    expect(intersectSpy).not.toHaveBeenCalled();
+
+    boxGeo.dispose();
+    boxMat.dispose();
+    ctrl.dispose();
+    unbindArea();
   });
 });
