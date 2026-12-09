@@ -112,6 +112,14 @@ export function localCheck(receipt, expected) {
   return { state: 'success', updatedAt: receipt.completedAt };
 }
 
+function runLocal(command, args, options) {
+  // On Windows pnpm may exist only as pnpm.cmd. Pass only the fixed pnpm
+  // verification commands (or --version) to cmd.exe; no candidate input is shell text.
+  return process.platform === 'win32' && command === 'pnpm'
+    ? execFileSync('cmd.exe', ['/d', '/c', command, ...args], options)
+    : execFileSync(command, args, options);
+}
+
 function localContext(sha) {
   const root = realpathSync(git('rev-parse', '--show-toplevel'));
   if (root !== realpathSync(process.cwd()) || git('branch', '--show-current') !== 'canary' ||
@@ -122,7 +130,7 @@ function localContext(sha) {
   const environment = createHash('sha256').update(JSON.stringify({
     root, host: hostname(), os: process.platform, release: release(), arch: process.arch,
     node: [process.version, realpathSync(process.execPath)],
-    pnpm: execFileSync('pnpm', ['--version'], { encoding: 'utf8' }).trim(),
+    pnpm: runLocal('pnpm', ['--version'], { encoding: 'utf8' }).trim(),
     installedLock: createHash('sha256').update(readFileSync(installedLock)).digest('hex'),
     settings: Object.entries(process.env).filter(([name]) =>
       /^(PATH$|CI$|NODE_|PNPM_|NPM_CONFIG_|npm_config_|UV_THREADPOOL_SIZE$)/.test(name)).sort(),
@@ -153,7 +161,7 @@ function prepareLocal(sha) {
   try {
     rmSync(path, { force: true });
     if (readRefs().canary !== sha) throw new Error('Canary moved before local verification');
-    for (const [command, args] of LOCAL_STEPS) execFileSync(command, args, { stdio: 'inherit' });
+    for (const [command, args] of LOCAL_STEPS) runLocal(command, args, { stdio: 'inherit' });
     if (localContext(sha).environment !== context.environment || readRefs().canary !== sha) {
       throw new Error('Checkout, environment or upstream canary changed during local verification');
     }
