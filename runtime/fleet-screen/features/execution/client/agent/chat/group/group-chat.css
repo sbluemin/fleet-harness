@@ -877,6 +877,11 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
 .conversation-composer-top-end > .conversation-composer-top-content { min-width: 0; overflow-x: auto; }
 @container group-chat (max-width: 600px) {
   .conversation-composer-top.has-start { grid-template-columns: auto minmax(0, 1fr) auto; column-gap: var(--space-2); }
+  .conversation-composer-top-center { container: composer-top-center / inline-size; justify-self: stretch; justify-content: center; }
+}
+/* 가운데 칸이 이름 한두 자밖에 담지 못하면 낱말을 접고 표식만 남긴다 — 표식이 원장 입구를 그대로 진다(GroupWorkingLine 의 inline 규칙). */
+@container composer-top-center (max-width: 96px) {
+  .conversation-composer-top-center :is(.group-chat-working-text, .group-chat-working-tool) { display: none; }
 }
 .conversation-composer-top.is-unified > .conversation-composer-top-content,
 .conversation-composer-top-end > .conversation-composer-top-content,

@@ -1568,6 +1568,8 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 /* Esc로 닫고 칩에 초점이 돌아온 순간의 이름표는 남기지 않는다 — 다음 누름·키 입력부터 다시 선다. */
 .commodore-composer-chips.is-tip-muted .commodore-composer-chip[data-tip]:focus-visible:not(:hover)::after { opacity: 0; }
 @container group-chat (max-width: 600px) {
+  .commodore-composer-chip { padding: 0 6px; }
+  .commodore-composer-chip[data-section="theaters"] { gap: 4px; }
   .commodore-composer-chip .commodore-composer-chip-value { max-width: 110px; }
 }
 
