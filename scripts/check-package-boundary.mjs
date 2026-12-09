@@ -687,7 +687,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     }
   }
 
-  if (!result.ok) {
+  if (result.scannedFiles === 0) {
+    console.error("Package boundary check scanned no runtime source files.");
+  }
+  if (!result.ok || result.scannedFiles === 0) {
     process.exit(1);
   }
   console.log(`Package boundary check passed across ${result.scannedFiles} file(s) (${result.detected.length} allowlisted).`);
