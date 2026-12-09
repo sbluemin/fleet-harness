@@ -781,11 +781,10 @@ describe("AgentChatView session_id_conflict state", () => {
     root = createRoot(container);
     act(() => {
       root!.render(
-        createElement(
-          MobileSurfaceProvider,
-          { mobile: true },
-          createElement(AgentChatView, { context: makeContext("op-mobile-accent") }),
-        ),
+        createElement(MobileSurfaceProvider, {
+          mobile: true,
+          children: createElement(AgentChatView, { context: makeContext("op-mobile-accent") }),
+        }),
       );
     });
     await act(async () => { await Promise.resolve(); });

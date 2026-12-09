@@ -552,11 +552,10 @@ describe("CommanderFlowConversation collapsed fallback note parity (canvas plate
     });
     act(() => {
       mobileRoot.render(
-        React.createElement(
-          MobileSurfaceProvider,
-          { mobile: true },
-          React.createElement(CommanderFlowConversation, { snapshot: snap, language: "ko", variant: "thread" }),
-        ),
+        React.createElement(MobileSurfaceProvider, {
+          mobile: true,
+          children: React.createElement(CommanderFlowConversation, { snapshot: snap, language: "ko", variant: "thread" }),
+        }),
       );
     });
     expect(mobileHost.querySelector(".group-chat-time")).not.toBeNull();
