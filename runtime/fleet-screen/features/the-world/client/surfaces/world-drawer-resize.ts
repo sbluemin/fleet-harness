@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -15,16 +16,56 @@ import { getOptionalScreenStorage } from "../../../../core/client/src/runtime/sc
 const DRAWER_WIDTH_STORAGE_KEY = "fleet.theWorld.drawerWidth.v1";
 const DRAWER_MIN_WIDTH = 360;
 const DRAWER_MAX_WIDTH = 1040;
+/** 드로어 오른쪽 경계와 화면 오른쪽 끝 사이 여백(CSS `--world-drawer-gap`과 같은 값). */
+const DRAWER_EDGE_GAP_PX = 12;
+/** 열린 드로어가 루트에 싣는 오른쪽 경계(px, 루트 좌측 기준) — 토스트·우측 상단 HUD·대화 카메라 프레이밍이 읽는다. */
+export const WORLD_DRAWER_EDGE_VAR = "--world-drawer-edge";
+
+function getDrawerStage(el: HTMLElement | null): HTMLElement | null {
+  return el?.closest<HTMLElement>(".the-world-root") ?? null;
+}
 
 function getDrawerStageWidth(el: HTMLElement | null): number {
-  const stage = el?.closest<HTMLElement>(".the-world-root") ?? null;
+  const stage = getDrawerStage(el);
   if (stage && stage.clientWidth > 0) return stage.clientWidth;
   if (typeof window === "undefined") return 1440;
   return window.innerWidth || 1440;
 }
 
-function clampDrawerWidth(width: number, stageWidth = getDrawerStageWidth(null)): number {
-  const maxAllowed = Math.min(DRAWER_MAX_WIDTH, Math.max(DRAWER_MIN_WIDTH, Math.floor(stageWidth * 0.85)));
+/** 슬라이드-인 transform 영향 없이 루트 좌측 기준 드로어 레이아웃 좌표(left)를 구한다. */
+function measureDrawerLeft(el: HTMLElement, stage: HTMLElement): number {
+  let left = 0;
+  let node: HTMLElement | null = el;
+  while (node && node !== stage) {
+    left += node.offsetLeft;
+    node = node.offsetParent instanceof HTMLElement ? node.offsetParent : null;
+  }
+  if (node === stage) return left;
+  return el.getBoundingClientRect().left - stage.getBoundingClientRect().left;
+}
+
+/**
+ * 좌측 드로어가 오른쪽으로 넓어질 수 있는 최대 폭: 루트 폭에서 드로어 시작선·우측 여백·윈도우 캡션(trailing) 컷아웃을 뺀다.
+ * CSS `--world-drawer-max-width`와 같은 규칙을 포인터/키보드 클램프에도 적용해 저장 폭이 뷰포트 밖으로 넘치지 않게 한다.
+ */
+function getDrawerAvailableWidth(el: HTMLElement | null): number | null {
+  const stage = getDrawerStage(el);
+  if (!el || !stage || stage.clientWidth <= 0) return null;
+  let trailing = 0;
+  try {
+    trailing = Number.parseFloat(window.getComputedStyle(stage).getPropertyValue("--titlebar-trailing-width")) || 0;
+  } catch {
+    trailing = 0;
+  }
+  return stage.clientWidth - measureDrawerLeft(el, stage) - DRAWER_EDGE_GAP_PX - Math.max(0, trailing);
+}
+
+function clampDrawerWidth(width: number, el: HTMLElement | null = null): number {
+  const stageWidth = getDrawerStageWidth(el);
+  const available = getDrawerAvailableWidth(el);
+  const stageCap = Math.floor(stageWidth * 0.85);
+  const viewportCap = available === null ? stageCap : Math.min(stageCap, Math.floor(available));
+  const maxAllowed = Math.min(DRAWER_MAX_WIDTH, Math.max(DRAWER_MIN_WIDTH, viewportCap));
   return Math.round(Math.max(DRAWER_MIN_WIDTH, Math.min(maxAllowed, width)));
 }
 
@@ -63,8 +104,10 @@ export interface WorldDrawerResizeHandle {
 }
 
 /**
- * 더 월드 우측 인월드 플로팅 드로어(사령관 수첩 · 원탁 회의 드로어) 공통 폭 리사이즈 훅.
+ * 더 월드 좌측(사이드바 오른쪽) 인월드 플로팅 드로어(사령관 수첩 · 승인 · 원탁 회의 드로어) 공통 폭 리사이즈 훅.
  * 동일한 영속 키(`fleet.theWorld.drawerWidth.v1`)와 포인터/키보드 클램프 규칙을 공유한다.
+ * 핸들은 드로어 오른쪽(월드 쪽) 경계에 있으므로 오른쪽으로 끌거나 `ArrowRight`를 누르면 넓어진다.
+ * 열린 동안 드로어 오른쪽 경계를 루트의 `--world-drawer-edge`로 실어 토스트·우측 상단 HUD·대화 카메라가 같은 값을 쓰게 한다.
  */
 export function useWorldDrawerResize(
   drawerRef: RefObject<HTMLElement | null>,
@@ -111,7 +154,7 @@ export function useWorldDrawerResize(
       const dx = moveEvent.clientX - startX;
       if (!moved && Math.abs(dx) < 2) return;
       moved = true;
-      latestWidth = clampDrawerWidth(startWidth - dx, getDrawerStageWidth(drawerRef.current));
+      latestWidth = clampDrawerWidth(startWidth + dx, drawerRef.current);
       setResizeWidth(latestWidth);
     };
 
@@ -156,14 +199,48 @@ export function useWorldDrawerResize(
     event.preventDefault();
     event.stopPropagation();
     const step = event.shiftKey ? 64 : 32;
-    const delta = event.key === "ArrowLeft" ? step : -step;
+    const delta = event.key === "ArrowRight" ? step : -step;
     const baseWidth = Math.round(drawerRef.current?.getBoundingClientRect().width || customWidth || 480);
-    const nextWidth = clampDrawerWidth(baseWidth + delta, getDrawerStageWidth(drawerRef.current));
+    const nextWidth = clampDrawerWidth(baseWidth + delta, drawerRef.current);
     setCustomWidth(nextWidth);
     persistDrawerWidth(nextWidth);
   }, [customWidth, drawerRef, resetWidth]);
 
   const effectiveWidth = resizeWidth ?? customWidth;
+
+  // 드로어 오른쪽 경계를 루트에 실측해 싣는다(드로어·루트 크기, 사이드바 인셋·컷아웃 변수 변경 시 재측정).
+  useLayoutEffect(() => {
+    const drawer = drawerRef.current;
+    const stage = getDrawerStage(drawer);
+    if (!drawer || !stage) return;
+    let written: string | null = null;
+    const publish = () => {
+      const edge = Math.max(0, Math.round(measureDrawerLeft(drawer, stage) + drawer.offsetWidth));
+      const next = `${edge}px`;
+      if (next === written) return;
+      written = next;
+      stage.style.setProperty(WORLD_DRAWER_EDGE_VAR, next);
+    };
+    publish();
+    const resizeObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(publish);
+    resizeObserver?.observe(drawer);
+    resizeObserver?.observe(stage);
+    const mutationObserver = typeof MutationObserver === "undefined" ? null : new MutationObserver(publish);
+    const host = stage.closest<HTMLElement>(".the-world-stage-host");
+    if (host) mutationObserver?.observe(host, { attributes: true, attributeFilter: ["style"] });
+    if (typeof document !== "undefined") {
+      mutationObserver?.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
+    }
+    window.addEventListener("resize", publish);
+    return () => {
+      resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
+      window.removeEventListener("resize", publish);
+      if (written !== null && stage.style.getPropertyValue(WORLD_DRAWER_EDGE_VAR) === written) {
+        stage.style.removeProperty(WORLD_DRAWER_EDGE_VAR);
+      }
+    };
+  }, [drawerRef]);
   const drawerStyle = useMemo<CSSProperties | undefined>(() => (
     effectiveWidth !== null
       ? ({ "--world-drawer-width": `${effectiveWidth}px` } as CSSProperties)

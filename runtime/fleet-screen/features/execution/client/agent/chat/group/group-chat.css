@@ -614,12 +614,10 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
 /* 진행 줄과 입력창의 감싸개 — 기록 위에 떠 있는 독이다(기록은 그 뒤까지 흐른다, 위 .group-chat-log). 폰 배치의 바탕·페이드는 아래 「폰 배치」
    구역이 다시 세운다. */
 .group-chat-dock { position: relative; z-index: 1; display: flex; flex: none; flex-direction: column; }
-/* 데스크톱 독은 면도 경계선도 없다 — 캡슐 아래 여백과 캡슐 아래쪽 절반만 바탕색으로 받치고 캡슐 윗변에서 투명해져, 캡슐 옆으로 지나가는
-   본문만 캡슐 높이에서 옅어진다. 캡슐 위로는 띠가 없다. 독의 빈 자리(캡슐 둘레·숨은 줄 자리)는 눌림·휠을 뒤의 기록으로 흘려보내고, 독 안의
-   실제 부품(진행 줄·요약·캡슐·덱·메뉴)만 받는다. 독 바탕은 대화 바탕(--conversation-surface)과 같은 토큰이라 라이트·다크가 함께 맞는다. */
+/* 데스크톱 독은 면도 경계선도 바탕도 없다 — 캡슐 뒤에도 그라데이션 띠를 깔지 않아, 위로 읽는 동안 본문이 캡슐 둘레까지 그대로 보인다
+   (캡슐은 제 면을 가진다). 독의 빈 자리(캡슐 둘레·숨은 줄 자리)는 눌림·휠을 뒤의 기록으로 흘려보내고, 독 안의 실제 부품(진행 줄·요약·결정 줄·
+   캡슐·덱·메뉴)만 받는다. */
 :root:not([data-view-mode="mobile"]) .group-chat-dock {
-  --group-chat-dock-face: var(--conversation-surface, var(--canvas-abyss));
-  background: linear-gradient(to top, var(--group-chat-dock-face) calc(var(--space-4) + 24px), color-mix(in oklch, var(--group-chat-dock-face) 0%, transparent) calc(var(--space-4) + 48px));
   pointer-events: none;
 }
 :root:not([data-view-mode="mobile"]) .group-chat-dock > * { pointer-events: none; }

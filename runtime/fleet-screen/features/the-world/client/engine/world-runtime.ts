@@ -286,6 +286,11 @@ export interface WorldRuntimeConfig {
   readonly getFuzz: () => number;
   readonly isReducedMotion: () => boolean;
   readonly isLowerUnfocusedFrameRate: () => boolean;
+  /**
+   * 열린 좌측 인월드 드로어의 오른쪽 경계(캔버스 좌측 기준 CSS px, 없으면 0).
+   * 대화·원탁 카메라가 드로어 오른쪽 가시 영역 가운데에 대상을 잡는 데 쓴다.
+   */
+  readonly getDrawerEdgePx?: (() => number) | undefined;
   readonly onNearActorChanged: (actorId: string | null) => void;
   /** WASD 입력 등으로 하늘 조망 모드가 자동 해제될 때 스토어와 동기화한다. */
   readonly onOverviewAutoExit?: (() => void) | undefined;
@@ -2011,6 +2016,35 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     return count;
   };
 
+  // 드로어 대화 2샷 전경 가림 검사용 주변 액터 풀(대화 상대 사령관·제독 제외, 0-GC 재사용).
+  const drawerAvatarOccPool: CinemaAvatarOccluder[] = [];
+  const DRAWER_AVATAR_OCC_RANGE = 16;
+  const populateDrawerAvatarOccluders = (focusX: number, focusZ: number, excludeActorId: string): number => {
+    const maxR2 = DRAWER_AVATAR_OCC_RANGE * DRAWER_AVATAR_OCC_RANGE;
+    let count = 0;
+    for (const m of director.motions.values()) {
+      if (m.spec.id === excludeActorId) continue;
+      const dx = m.x - focusX;
+      const dz = m.z - focusZ;
+      if (dx * dx + dz * dz > maxR2) continue;
+      const y = meadow.getGroundHeight(m.x, m.z) + m.flightAlt;
+      const height = m.spec.role === "commodore" ? 1.68 : 1.50;
+      let slot = drawerAvatarOccPool[count];
+      if (!slot) {
+        slot = { x: m.x, y, z: m.z, radius: 0.72, height };
+        drawerAvatarOccPool.push(slot);
+      } else {
+        slot.x = m.x;
+        slot.y = y;
+        slot.z = m.z;
+        slot.radius = 0.72;
+        slot.height = height;
+      }
+      count += 1;
+    }
+    return count;
+  };
+
   const CINEMA_TIER_LABEL_KO: Record<string, string> = {
     meadow: "초원",
     camp: "캠프",
@@ -2436,6 +2470,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     inputLocked: false,
     focusActorPos: null,
     focusFraming: "none",
+    focusScreenCenterX: 0,
+    drawerAvatarOccluders: undefined,
+    drawerAvatarOccluderCount: 0,
     customizerTarget: null,
     cinemaTarget: null,
     companionCount: 0,
@@ -2577,12 +2614,28 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     playerUpdateScratch.inputLocked = interacting || customizerOpen || cinemaActiveNow || isFishingActive || pondViewOpen || overlayInputLocked;
     playerUpdateScratch.focusActorPos = focusedMotion ? focusActorPosScratch : null;
     playerUpdateScratch.focusFraming = focusFraming;
+    // 좌측 드로어 오른쪽 가시 영역 [edge, cssWidth]의 가로 중심 NDC = edge / cssWidth.
+    const drawerEdgePx = focusFraming === "drawer" || roundtableFocusActive || roundtableFocusBlend > 0
+      ? Math.max(0, Math.min(cssWidth, config.getDrawerEdgePx?.() ?? 0))
+      : 0;
+    const drawerScreenCenterNdc = cssWidth > 0 ? drawerEdgePx / cssWidth : 0;
+    playerUpdateScratch.focusScreenCenterX = focusFraming === "drawer" ? drawerScreenCenterNdc : 0;
+    if (focusFraming === "drawer" && focusedMotion) {
+      playerUpdateScratch.drawerAvatarOccluders = drawerAvatarOccPool;
+      playerUpdateScratch.drawerAvatarOccluderCount = populateDrawerAvatarOccluders(
+        focusedMotion.x,
+        focusedMotion.z,
+        focusedMotion.spec.id,
+      );
+    } else {
+      playerUpdateScratch.drawerAvatarOccluderCount = 0;
+    }
     playerUpdateScratch.customizerTarget = customizerFocusMotion ? customizerTargetScratch : null;
     playerUpdateScratch.cinemaTarget = activeCinemaTarget;
     playerUpdateScratch.companionCount = director.getCompanionActorIds().length;
     playerCtrl.update(playerUpdateScratch);
 
-    // 합동 작전 원탁 회의 카메라 프레이밍: 우측 드로어(~480px)에 가리지 않도록 타깃을 우측 보정해 정자를 좌측 55~60% 시야 중앙에 배치
+    // 합동 작전 원탁 회의 카메라 프레이밍: 좌측 원탁 드로어에 가리지 않도록 타깃을 왼쪽으로 보정해 정자를 드로어 오른쪽 가시 영역 가운데에 배치
     const reduceMotionNow = config.isReducedMotion();
     if (roundtableFocusActive) {
       roundtableFocusBlend = reduceMotionNow
@@ -2603,15 +2656,17 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       && !playerCtrl.isOverviewMode()
     ) {
       // 북쪽 열린 초원에서의 3/4 부감 프레이밍(yaw=2.71, pitch=0.34, dist=10.0):
-      // 우측 드로어(~560px) 왼쪽 영역 중앙에 파빌리온·참여 사령관 전원과 말풍선이 대칭으로 들어오고,
+      // 좌측 드로어 오른쪽 가시 영역 중앙에 파빌리온·참여 사령관 전원과 말풍선이 대칭으로 들어오고,
       // 주변 수목·우물(PLAZA_LAYOUT.well)·기둥·크리스털 가림 없이 3명 얼굴이 모두 보이게 배치한다.
       const rtCamYaw = 2.71;
       const rtCamPitch = 0.34;
       const rtCamDist = 10.0;
       const rtGy = Math.max(-0.05, meadow.getGroundHeight(WORLD_ROUNDTABLE_POS.x, WORLD_ROUNDTABLE_POS.z));
-      const drawerFraction = Math.min(0.48, 560 / Math.max(640, cssWidth));
+      // 드로어 실측 경계가 아직 없으면 기본 드로어 폭 비율(~560px)로 가시 영역 중심을 추정한다.
+      const fallbackCenterNdc = Math.min(0.48, 560 / Math.max(640, cssWidth)) * 0.96;
+      const rtCenterNdc = drawerEdgePx > 0 ? drawerScreenCenterNdc : fallbackCenterNdc;
       const halfWidthAtTarget = rtCamDist * Math.tan((camera.fov * Math.PI) / 360) * camera.aspect;
-      const rightShift = halfWidthAtTarget * drawerFraction * 0.96;
+      const rightShift = -halfWidthAtTarget * rtCenterNdc;
       const rightX = Math.cos(rtCamYaw);
       const rightZ = -Math.sin(rtCamYaw);
       roundtableCamTargetScratch.set(
@@ -4982,7 +5037,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         playerCtrl.setCampfireSit(false);
       }
       cancelFishingInternal();
-      // 카메라-원탁 시선을 절대 가리지 않도록 파빌리온 서쪽 외곽(우측 드로어 뒤쪽 영역)으로 제독 배치
+      // 카메라-원탁 시선을 절대 가리지 않도록 파빌리온 서쪽 외곽(원탁 구도에서 정자 오른쪽 화면 가장자리 밖)으로 제독 배치
       const viewerX = WORLD_ROUNDTABLE_POS.x - 4.2;
       const viewerZ = WORLD_ROUNDTABLE_POS.z - 2.6;
       playerCtrl.teleportTo(viewerX, viewerZ, meadow.getGroundHeight, meadow.resolveMovement, {

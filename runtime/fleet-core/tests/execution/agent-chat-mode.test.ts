@@ -336,6 +336,9 @@ describe("agent chat mode routes", () => {
     const result = { type: "result", subtype: "success", is_error: false, duration_ms: 1 };
     await send("Begin the objective");
     await vi.waitFor(() => expect(harness.sends).toHaveLength(1));
+    await expect(harness.consoleControl.request(caller, { kind: "send", objectiveId, text: "Continue after a failure", liveOnly: true },
+      () => harness.consoleControl.observe(objectiveId)?.output.outcome === "failed")).rejects.toThrow("delivery_superseded");
+    expect(harness.sends).toHaveLength(1);
     await send("The consultation reply is ready");
     await vi.waitFor(() => expect(harness.sends).toHaveLength(2));
     const followUp = harness.messageIds[1];

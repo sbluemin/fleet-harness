@@ -7499,6 +7499,22 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         d.tier >= 4 ? 6.2 : d.tier === 3 ? 5.1 : d.tier === 2 ? 3.9 : 2.6,
       );
       addCameraOccluder(d.x, d.z, occBuildingR, occBuildingH, 0, "building");
+    } else if (d.tier === 0) {
+      // Tier 0 청사진 이젤(절차·GLB 공통 로컬 약 (-0.47, -0.19), 높이 ~1.4m)은 사령관 얼굴 높이를 가릴 수 있는 낮은 소품이다.
+      // `foliage` 종류로 등록해 일반 추적 카메라 스프링암·프록시 메시는 무시하고, 대화·드레스업 포커스 구도 검사(includeFoliage)에서만
+      // 사령관 얼굴 앞을 가로막는 카메라 후보를 걸러낸다.
+      const cosR = Math.cos(d.rotationY);
+      const sinR = Math.sin(d.rotationY);
+      const easelLocalX = -0.47;
+      const easelLocalZ = -0.19;
+      addCameraOccluder(
+        d.x + (easelLocalX * cosR + easelLocalZ * sinR) * fitScale,
+        d.z + (-easelLocalX * sinR + easelLocalZ * cosR) * fitScale,
+        0.5 * fitScale,
+        1.4 * fitScale,
+        0,
+        "foliage",
+      );
     }
   }
 

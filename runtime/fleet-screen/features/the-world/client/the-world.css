@@ -174,6 +174,11 @@
   --tw-cursor-pointer: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cdefs%3E%3ClinearGradient id='p' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%23fff6c9'/%3E%3Cstop offset='100%25' stop-color='%23f5b841'/%3E%3C/linearGradient%3E%3C/defs%3E%3Ccircle cx='18.2' cy='6.2' r='4.4' fill='%23ffd86b' fill-opacity='0.34'/%3E%3Cpath d='M3.2 2.2 L16.2 12.1 L10.7 13.0 L8.0 18.8 Z' fill='url(%23p)' stroke='%23161b33' stroke-width='1.55' stroke-linejoin='round'/%3E%3Cpath d='M18.2 2.4 L19.1 5.3 L22.0 6.2 L19.1 7.1 L18.2 10.0 L17.3 7.1 L14.4 6.2 L17.3 5.3 Z' fill='%23fff6d6' stroke='%23161b33' stroke-width='0.9' stroke-linejoin='round'/%3E%3Cpath d='M17.2 15.8 L17.8 17.4 L19.4 18.0 L17.8 18.6 L17.2 20.2 L16.6 18.6 L15.0 18.0 L16.6 17.4 Z' fill='%23ffe28a' stroke='%23161b33' stroke-width='0.8' stroke-linejoin='round'/%3E%3C/svg%3E") 3 2, pointer;
   --tw-cursor-grab: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M8.6 11.2 V6.2 a1.35 1.35 0 0 1 2.7 0 v3.5 V5.2 a1.35 1.35 0 0 1 2.7 0 v4.5 V6.4 a1.35 1.35 0 0 1 2.7 0 v4.2 V8.3 a1.25 1.25 0 0 1 2.5 0 v5.5 c0 3.7-2.4 6.4-6.0 6.4 h-1.7 c-2.5 0-4.3-1.4-5.5-3.9 l-1.9-3.6 a1.35 1.35 0 0 1 2.3-1.4 l2.2 2.3 z' fill='%23fff5dc' stroke='%23161b33' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M13.0 14.3 L13.6 15.8 L15.1 16.4 L13.6 17.0 L13.0 18.5 L12.4 17.0 L10.9 16.4 L12.4 15.8 Z' fill='%23f5b841'/%3E%3C/svg%3E") 12 12, grab;
   --tw-cursor-grabbing: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M8.2 12.0 V9.0 a1.4 1.4 0 0 1 2.8 0 v1.5 V8.2 a1.4 1.4 0 0 1 2.8 0 v2.3 V8.9 a1.4 1.4 0 0 1 2.8 0 v1.8 V10.2 a1.3 1.3 0 0 1 2.6 0 v3.8 c0 3.5-2.3 6.0-5.8 6.0 h-1.9 c-2.5 0-4.3-1.4-5.3-3.7 l-1.4-2.8 a1.35 1.35 0 0 1 2.3-1.3 l1.1 1.4 z' fill='%23ffe699' stroke='%23161b33' stroke-width='1.55' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M12.9 14.2 L13.5 15.7 L15.0 16.3 L13.5 16.9 L12.9 18.4 L12.3 16.9 L10.8 16.3 L12.3 15.7 Z' fill='%23fffaf0'/%3E%3C/svg%3E") 12 12, grabbing;
+  /* 인월드 드로어(사령관 작전 수첩·승인·원탁) 좌측 시작선: 드래그 띠와 같은 max(신호등 컷아웃, 사이드바) 규칙 + 여백.
+     `--world-drawer-edge`(드로어 오른쪽 경계, 루트 좌측 기준 px)는 열린 드로어가 `useWorldDrawerResize`에서 실측해 루트에 싣는다. */
+  --world-drawer-gap: var(--space-3);
+  --world-drawer-start: calc(max(var(--titlebar-leading-width, 0px), var(--world-sidebar-inset, 0px)) + var(--world-drawer-gap));
+  --world-drawer-max-width: calc(100% - var(--world-drawer-start) - var(--world-drawer-gap) - var(--titlebar-trailing-width, 0px));
   --tw-cursor-fly: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='8.2' fill='none' stroke='%23161b33' stroke-width='3.2'/%3E%3Cpath d='M12 1.5 V6.0 M12 18.0 V22.5 M1.5 12 H6.0 M18.0 12 H22.5' stroke='%23161b33' stroke-width='3.2' stroke-linecap='round'/%3E%3Ccircle cx='12' cy='12' r='8.2' fill='none' stroke='%23ffd86b' stroke-width='1.45'/%3E%3Cpath d='M12 1.5 V6.0 M12 18.0 V22.5 M1.5 12 H6.0 M18.0 12 H22.5' stroke='%23ffd86b' stroke-width='1.45' stroke-linecap='round'/%3E%3Cpath d='M12 7.6 L13.1 10.9 L16.4 12 L13.1 13.1 L12 16.4 L10.9 13.1 L7.6 12 L10.9 10.9 Z' fill='%23fff7d6' stroke='%23161b33' stroke-width='0.95' stroke-linejoin='round'/%3E%3C/svg%3E") 12 12, crosshair;
   position: absolute;
   inset: 0;
@@ -1172,15 +1177,21 @@ html[data-window-drag="true"] .the-world-root :is(
   animation: the-world-toast-in var(--duration-base) var(--ease-spring) both;
 }
 
+/* 좌측 드로어가 열린 동안에는 우측 상단 HUD가 두 줄(메뉴/상태)이 될 수 있으므로 토스트를 그 아래로 내린다. */
+.the-world-root.is-drawer-open .the-world-toast {
+  top: 100px;
+}
+
 .the-world-root.is-modal-open .the-world-toast {
   top: auto;
   bottom: 12px;
 }
 
+/* 좌측 드로어가 열리면 토스트를 드로어 오른쪽 가시 월드 영역 가운데로 옮긴다(`--world-drawer-edge` = 드로어 실측 오른쪽 경계). */
 @container (min-width: 820px) {
   .the-world-root.is-drawer-open .the-world-toast {
-    left: calc(var(--world-sidebar-inset, 0px) + (100% - var(--world-sidebar-inset, 0px) - clamp(380px, calc((100% - var(--world-sidebar-inset, 0px)) * 0.44), 540px) - 16px) / 2);
-    max-width: min(420px, calc(100% - var(--world-sidebar-inset, 0px) - clamp(380px, calc((100% - var(--world-sidebar-inset, 0px)) * 0.44), 540px) - 48px));
+    left: calc(var(--world-drawer-edge, 0px) + (100% - var(--world-drawer-edge, 0px)) / 2);
+    max-width: min(420px, calc(100% - var(--world-drawer-edge, 0px) - 32px));
   }
 }
 
@@ -1243,11 +1254,64 @@ html[data-window-drag="true"] .the-world-root :is(
   pointer-events: none;
 }
 
-/* 좌측 하단 제독 감정표현(1~3) · 외형 미니 퀵 바 */
+/* 좌측 드로어가 열려 있으면 우측 상단 HUD는 드로어 오른쪽 경계(+여백) 안에서만 쓴다.
+ * 메뉴와 상태가 한 줄에 들어가지 않으면 상태 묶음을 메뉴 아래 줄로 내린다(wrap-reverse: 첫 줄=상태가 아래, 넘친 메뉴가 위). */
+.the-world-root.is-drawer-open .the-world-hud-top {
+  left: calc(var(--world-drawer-edge, 0px) + var(--space-3));
+  /* 좌우 인셋으로 폭이 정해지므로 크기 컨테인먼트를 걸어도 내용 폭이 0으로 접히지 않는다(닫힌 상태는 shrink-to-fit이라 걸지 않는다). */
+  container: world-hud-top / inline-size;
+}
+
+.the-world-root.is-drawer-open .the-world-hud-cluster {
+  flex-wrap: wrap-reverse;
+  justify-content: flex-end;
+}
+
+/* 우측 상단 HUD 버튼 라벨은 가용 폭이 좁아져도 한 글자씩 세로로 꺾이지 않는다(필 높이 유지). */
+.the-world-hud-top .the-world-btn {
+  white-space: nowrap;
+}
+
+.the-world-hud-top .the-world-bar {
+  max-width: 100%;
+}
+
+.the-world-hud-top .is-command-bar .the-world-btn {
+  flex-shrink: 0;
+}
+
+/* 상태 묶음은 남은 폭 안에서 라벨을 말줄임으로 줄인다(배지·아이콘은 유지). */
+.the-world-hud-top .is-status-bar .the-world-btn {
+  min-width: 0;
+}
+
+.the-world-hud-top .is-status-bar .the-world-btn > span:not([class]) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 드로어가 넓거나(사용자 리사이즈) 윈도우 캡션 컷아웃이 있어 HUD 가용 폭이 명령 묶음 전체 폭(~435px)보다 좁으면
+ * 명령 버튼 텍스트 라벨을 접어 아이콘 전용으로 둔다. 각 버튼의 `aria-label`·`title`은 그대로라 이름과 툴팁이 유지된다. */
+@container world-hud-top (max-width: 460px) {
+  .the-world-hud-top .is-command-bar .the-world-btn > span:not([class]) {
+    display: none;
+  }
+
+  .the-world-hud-top .is-command-bar .the-world-btn {
+    gap: 3px;
+    padding: 0 7px;
+  }
+}
+
+/* 하단 중앙(사이드바 제외 가시 영역 기준) 제독 감정표현(1~3) · 외형 미니 퀵 바.
+   광장 채팅은 좌하단에 고정되고, 채팅 펼침(`chatActive`) 중에는 `world-hud.tsx`에서 퀵 바를 숨긴다.
+   1280×800·사이드바 280px 기준 약 x624~935, 1440 기준 약 x704~1015. */
 .the-world-quick-bar {
   position: absolute;
-  left: calc(var(--world-sidebar-inset, 0px) + var(--space-3));
+  left: calc(50% + var(--world-sidebar-inset, 0px) / 2);
   bottom: var(--space-3);
+  transform: translateX(-50%);
   z-index: 5;
   display: flex;
   align-items: center;
@@ -2269,7 +2333,7 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-ink-amber);
 }
 
-/* ── 가운데 하단 앰비언트/확장 MMORPG 채팅 오버레이 + 「채팅 설정」 창 ───── */
+/* ── 좌하단(사이드바 우측) 앰비언트/확장 MMORPG 채팅 오버레이 + 「채팅 설정」 창 ───── */
 
 .the-world-chat-unread {
   display: inline-flex;
@@ -2286,27 +2350,34 @@ html[data-window-drag="true"] .the-world-root :is(
   font-weight: var(--weight-bold);
 }
 
+/* 좌하단 고정: 사이드바 우측 + 12px에서 시작(1280·1440 모두 x292).
+   접힌(앰비언트) 폭은 하단 중앙 퀵 바(반폭 ~156px)·근접 독(최대 320px, 반폭 160px)의 좌단보다 16px 앞에서 끝나도록
+   우측 경계 ≤ 가시 중앙 - 172px → 폭 ≤ (100% - 사이드바) / 2 - 184px 으로 clamp 한다.
+   1280: (1000 / 2) - 184 = 316px → x292~608 (퀵 바 좌단 ~x624)
+   1440: (1160 / 2) - 184 = 396px → x292~688 (퀵 바 좌단 ~x704) */
 .the-world-chat-shell {
   position: absolute;
-  left: calc(50% + var(--world-sidebar-inset, 0px) / 2);
+  left: calc(var(--world-sidebar-inset, 0px) + var(--space-3));
   bottom: var(--space-3);
-  transform: translateX(-50%);
+  transform: none;
   z-index: 6;
-  width: min(560px, calc(100% - var(--world-sidebar-inset, 0px) - 340px));
-  min-width: min(260px, calc(100% - var(--world-sidebar-inset, 0px) - 24px));
+  width: max(200px, min(560px, calc((100% - var(--world-sidebar-inset, 0px)) / 2 - 184px)));
+  max-width: calc(100% - var(--world-sidebar-inset, 0px) - 24px);
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-start;
   pointer-events: none;
   transition: opacity var(--duration-fast) var(--ease-soft), transform var(--duration-base) var(--ease-spring);
 }
 
+/* 펼친 채팅: 기본 1280 기준 660px(x292~952), 1440 기준 680px(x292~972) — 우하단 미니맵(x1128~ / x1288~) 앞에서 끝난다. */
 .the-world-chat-shell.is-active {
   width: min(var(--world-chat-width, 680px), calc(100% - var(--world-sidebar-inset, 0px) - 340px));
 }
 
+/* 사용자 지정 폭: 좌측 여백 12px + 미니맵 예약(136 + 16 + 12 = 164px)까지만 늘어난다(`clampChatWidth`와 동일 기준). */
 .the-world-chat-shell.is-active.has-custom-width {
-  width: min(var(--world-chat-width, 680px), calc(100% - var(--world-sidebar-inset, 0px) - 32px));
+  width: min(var(--world-chat-width, 680px), calc(100% - var(--world-sidebar-inset, 0px) - 176px));
 }
 
 .the-world-chat-shell.is-resizing {
@@ -2316,45 +2387,35 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-chat-shell.is-hidden {
   opacity: 0;
-  transform: translate(-50%, 10px);
+  transform: translateY(10px);
   visibility: hidden;
   pointer-events: none;
 }
 
-/* U2: 확장 전술 지도(428px + 16px)가 우하단에 열려 있을 때 플로팅 채팅을 좌측으로 비켜 겹침을 해소 */
+/* U2: 확장 전술 지도(428px + 우측 16px)가 우하단에 열려 있으면 좌하단 고정 채팅의 우측 경계를 지도 좌단 12px 앞까지로 제한
+   (좌측 여백 12 + 지도 444 + 간격 12 = 468px). 1280 기준 펼친 채팅 ≤ 532px(x292~824). */
 .the-world-root[data-tactical-map-open="true"] .the-world-chat-shell {
-  left: auto;
-  right: 458px;
-  transform: none;
-  width: min(460px, max(240px, calc(100% - 474px)));
+  max-width: max(240px, calc(100% - var(--world-sidebar-inset, 0px) - 468px));
 }
 
-.the-world-root[data-tactical-map-open="true"] .the-world-chat-shell.is-active {
-  width: min(var(--world-chat-width, 560px), max(260px, calc(100% - 474px)));
+.the-world-root[data-tactical-map-open="true"] .the-world-chat-shell.is-active,
+.the-world-root[data-tactical-map-open="true"] .the-world-chat-shell.is-active.has-custom-width {
+  width: min(var(--world-chat-width, 680px), max(260px, calc(100% - var(--world-sidebar-inset, 0px) - 468px)));
+  max-width: none;
 }
 
-.the-world-root[data-tactical-map-open="true"] .the-world-chat-shell.is-hidden {
-  transform: translateY(10px);
-}
-
-/* 고칠 것 12: 미니맵 위 우측 플로팅 승인 카드(336px + 12px) 오픈 시 앰비언트 채팅 피드를 좌측으로 비켜 우측 정렬 말풍선 겹침 차단 */
+/* 고칠 것 12: 미니맵 위 우측 플로팅 승인 카드(336px + 우측 16px) 오픈 시 앰비언트 채팅 우측 경계를 카드 좌단 12px 앞까지로 제한
+   (좌측 여백 12 + 카드 352 + 간격 12 = 376px). 기본 앰비언트 폭 clamp가 이미 더 좁으므로 좁은 화면 안전망 역할. */
 .the-world-root[data-approval-card-open="true"]:not([data-tactical-map-open="true"]) .the-world-chat-shell:not(.is-active) {
-  left: auto;
-  right: 364px;
-  transform: none;
-  width: min(500px, max(240px, calc(100% - 380px)));
+  max-width: max(200px, calc(100% - var(--world-sidebar-inset, 0px) - 376px));
 }
 
-.the-world-root[data-approval-card-open="true"]:not([data-tactical-map-open="true"]) .the-world-chat-shell.is-hidden:not(.is-active) {
-  transform: translateY(10px);
-}
-
-/* 기본 비활성(앰비언트) 상태: 게임 화면 위 떠 있는 미니 말풍선 + 하단 중앙 Enter 트리거 */
+/* 기본 비활성(앰비언트) 상태: 게임 화면 위 떠 있는 미니 말풍선 + 좌하단 Enter 트리거 */
 .the-world-chat-ambient {
   width: 100%;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-start;
   justify-content: flex-end;
   gap: 6px;
   max-height: min(410px, 52vh);
@@ -2496,7 +2557,7 @@ html[data-window-drag="true"] .the-world-root :is(
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   pointer-events: none;
 }
 
@@ -2542,7 +2603,7 @@ html[data-window-drag="true"] .the-world-root :is(
   width: 100%;
   opacity: 0;
   visibility: hidden;
-  transform-origin: bottom center;
+  transform-origin: bottom left;
   transform: translateY(14px) scale(0.95, 0.84);
   pointer-events: none;
   transition:
@@ -2662,7 +2723,6 @@ html[data-window-drag="true"] .the-world-root :is(
   box-shadow: var(--focus-face);
 }
 
-.the-world-chat-resize-edge.is-left,
 .the-world-chat-resize-edge.is-right {
   top: 18px;
   bottom: 18px;
@@ -2670,15 +2730,10 @@ html[data-window-drag="true"] .the-world-root :is(
   cursor: ew-resize;
 }
 
-.the-world-chat-resize-edge.is-left {
-  left: -5px;
-}
-
 .the-world-chat-resize-edge.is-right {
   right: -5px;
 }
 
-.the-world-chat-resize-edge.is-left::after,
 .the-world-chat-resize-edge.is-right::after {
   content: "";
   position: absolute;
@@ -2693,9 +2748,6 @@ html[data-window-drag="true"] .the-world-root :is(
   transition: background var(--duration-fast) var(--ease-soft), height var(--duration-fast) var(--ease-soft), opacity var(--duration-fast) var(--ease-soft);
 }
 
-.the-world-chat-resize-edge.is-left:hover::after,
-.the-world-chat-resize-edge.is-left:focus-visible::after,
-.the-world-chat-resize-edge.is-left.is-active::after,
 .the-world-chat-resize-edge.is-right:hover::after,
 .the-world-chat-resize-edge.is-right:focus-visible::after,
 .the-world-chat-resize-edge.is-right.is-active::after {
@@ -2709,11 +2761,6 @@ html[data-window-drag="true"] .the-world-root :is(
   width: 16px;
   height: 16px;
   z-index: 5;
-}
-
-.the-world-chat-resize-corner.is-top-left {
-  left: -5px;
-  cursor: nwse-resize;
 }
 
 .the-world-chat-resize-corner.is-top-right {
@@ -2730,10 +2777,6 @@ html[data-window-drag="true"] .the-world-root :is(
   border-radius: 50%;
   background: transparent;
   transition: background var(--duration-fast) var(--ease-soft);
-}
-
-.the-world-chat-resize-corner.is-top-left::after {
-  left: 4px;
 }
 
 .the-world-chat-resize-corner.is-top-right::after {
@@ -2765,21 +2808,22 @@ html[data-window-drag="true"] .the-world-root :is(
   box-shadow: var(--shadow-soft);
 }
 
-@container (max-width: 1080px) and (min-width: 781px) {
+/* 좁은 화면: 중앙 퀵 바 옆에 둘 폭이 없으므로 좌하단 채팅을 퀵 바(28px + 12px) 위로 올리고 가시 폭 전체를 쓴다. */
+@container (max-width: 900px) {
   .the-world-chat-shell.is-ambient {
-    width: min(440px, calc(100% - 340px));
-    min-width: min(220px, calc(100% - 24px));
+    bottom: 52px;
+    width: min(440px, calc(100% - var(--world-sidebar-inset, 0px) - 24px));
   }
 }
 
 @container (max-width: 780px) {
   .the-world-chat-shell,
   .the-world-chat-shell.is-active {
-    width: min(560px, calc(100% - 24px));
+    width: min(560px, calc(100% - var(--world-sidebar-inset, 0px) - 24px));
   }
 
   .the-world-chat-shell.is-active.has-custom-width {
-    width: min(var(--world-chat-width, 560px), calc(100% - 24px));
+    width: min(var(--world-chat-width, 560px), calc(100% - var(--world-sidebar-inset, 0px) - 24px));
   }
 }
 
@@ -4395,9 +4439,23 @@ html[data-window-drag="true"] .the-world-root :is(
   padding-block: 4px;
 }
 
-/* ── Sprint 9: 우측 플로팅 글래스 「사령관 작전 수첩」 드로어 & 실제 콘솔 채팅 호스트 ── */
+/* ── Sprint 9: 좌측(사이드바 오른쪽) 풀하이트 플로팅 글래스 「사령관 작전 수첩」 드로어 & 실제 콘솔 채팅 호스트 ──
+ * macOS 앱·윈도우 앱·브라우저 모두 같은 규칙을 쓴다(환경 분기 없음). 오른쪽 위는 메뉴·상태 HUD와 윈도우 캡션 버튼 자리라
+ * 드로어는 사이드바(또는 접힌 경우 macOS 신호등 컷아웃) 오른쪽에서 위아래 끝까지 쓴다. */
 
 @keyframes the-world-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(-24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* 우측에 남는 외형(드레스업) 시트 전용 슬라이드-인 */
+@keyframes the-world-side-sheet-in {
   from {
     opacity: 0;
     transform: translateX(24px);
@@ -4412,14 +4470,15 @@ html[data-window-drag="true"] .the-world-root :is(
   --drawer-tone: var(--world-ink-cerulean);
   --conversation-surface: transparent;
   position: absolute;
-  top: 56px;
-  right: 16px;
+  top: var(--world-drawer-gap);
+  left: var(--world-drawer-start);
+  right: auto;
   bottom: auto;
   height: auto;
-  max-height: calc(100% - 76px);
+  max-height: calc(100% - var(--world-drawer-gap) * 2);
   z-index: 8;
   width: clamp(380px, calc((100% - var(--world-sidebar-inset, 0px)) * 0.44), 540px);
-  max-width: calc(100% - var(--world-sidebar-inset, 0px) - 24px);
+  max-width: var(--world-drawer-max-width);
   display: flex;
   flex-direction: column;
   border-radius: var(--radius-lg);
@@ -4434,7 +4493,7 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-drawer.is-chat-mode {
-  bottom: 16px;
+  bottom: var(--world-drawer-gap);
   width: clamp(420px, calc((100% - var(--world-sidebar-inset, 0px)) * 0.48), 580px);
   height: auto;
   max-height: none;
@@ -4443,7 +4502,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-drawer.has-custom-width,
 .the-world-drawer.is-chat-mode.has-custom-width {
-  width: min(var(--world-drawer-width, 480px), calc(100% - var(--world-sidebar-inset, 0px) - 24px));
+  width: min(var(--world-drawer-width, 480px), var(--world-drawer-max-width));
 }
 
 .the-world-drawer.is-resizing {
@@ -4455,13 +4514,16 @@ html[data-window-drag="true"] .the-world-root :is(
   overflow: visible;
 }
 
-/* 사령관 작전 수첩 좌측 경계 드래그 리사이즈 핸들 */
+/* 사령관 작전 수첩 우측(월드 쪽) 경계 드래그 리사이즈 핸들.
+ * 드로어가 좌측으로 옮겨 오면서 핸들이 채팅 로그 세로 스크롤바(10px)와 같은 가장자리에 서므로,
+ * 폭을 7px로 줄여 스크롤바 썸의 안쪽 절반은 그대로 잡히게 둔다. */
 .the-world-drawer-resize-handle {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 0;
-  width: 11px;
+  right: 0;
+  left: auto;
+  width: 7px;
   z-index: 6;
   cursor: col-resize;
   touch-action: none;
@@ -4472,7 +4534,8 @@ html[data-window-drag="true"] .the-world-root :is(
   content: "";
   position: absolute;
   top: 50%;
-  left: 3px;
+  right: 2px;
+  left: auto;
   transform: translateY(-50%);
   width: 3px;
   height: 52px;
@@ -4512,7 +4575,8 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-drawer-resize-readout {
   position: absolute;
   top: 12px;
-  left: 16px;
+  right: 16px;
+  left: auto;
   z-index: 7;
   padding: 2px 9px;
   border-radius: var(--radius-pill);
@@ -7267,7 +7331,7 @@ html[data-window-drag="true"] .the-world-root :is(
   box-shadow: var(--shadow-floating), inset 0 1px 0 oklch(100% 0 none / 8%);
   overflow: hidden;
   pointer-events: auto;
-  animation: the-world-drawer-in var(--duration-base) var(--ease-spring) both;
+  animation: the-world-side-sheet-in var(--duration-base) var(--ease-spring) both;
 }
 
 .the-world-customizer-sheet[data-tone="crimson"] { --drawer-tone: var(--world-ink-crimson); }
@@ -8946,6 +9010,18 @@ html[data-window-drag="true"] .the-world-root :is(
   animation: the-world-s17-pill-in var(--duration-base) var(--ease-spring) both;
 }
 
+/* 좌측 드로어가 열려 있으면 상단 중앙(z 12)의 동행 배지가 드로어를 덮지 않도록 드로어 오른쪽 가시 영역 가운데,
+ * 우측 상단 HUD 두 줄(메뉴/상태) 아래로 옮긴다. */
+.the-world-root.is-drawer-open .the-world-companion-shell {
+  top: 100px;
+  left: calc(var(--world-drawer-edge, 0px) + (100% - var(--world-drawer-edge, 0px)) / 2);
+  max-width: calc(100% - var(--world-drawer-edge, 0px) - 24px);
+}
+
+.the-world-root.is-drawer-open .the-world-companion-pill {
+  max-width: 100%;
+}
+
 .the-world-companion-pill {
   display: inline-flex;
   align-items: center;
@@ -10304,16 +10380,18 @@ html[data-window-drag="true"] .the-world-root :is(
   white-space: nowrap;
 }
 
-/* 좌하단 퀵바 상단 근접 액션 칩 도크 (중앙 앰비언트 채팅 피드와 0px 겹침) */
+/* 하단 중앙 퀵 바 바로 위 근접 액션 칩 도크. 최대 320px(반폭 160px)로 묶어 좌하단 앰비언트 채팅
+   우측 경계(가시 중앙 - 172px)와 12px 이상 떨어진다. 채팅 펼침 중에는 `world-stage.tsx`에서 숨긴다. */
 .the-world-proximity-dock {
   position: absolute;
-  left: calc(var(--world-sidebar-inset, 0px) + var(--space-3));
+  left: calc(50% + var(--world-sidebar-inset, 0px) / 2);
   bottom: 56px;
+  transform: translateX(-50%);
   z-index: 9;
-  max-width: min(244px, calc(50 * var(--console-vw) - 268px));
+  max-width: min(320px, calc(100% - var(--world-sidebar-inset, 0px) - 24px));
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
   gap: 6px;
   pointer-events: none;
 }
@@ -10350,8 +10428,11 @@ html[data-window-drag="true"] .the-world-root :is(
 
 @container console-area (max-width: 900px) {
   .the-world-proximity-dock {
+    left: calc(50% + var(--world-sidebar-inset, 0px) / 2);
+    transform: translateX(-50%);
     bottom: 224px;
-    max-width: calc(100 * var(--console-vw) - 24px);
+    max-width: calc(100% - var(--world-sidebar-inset, 0px) - 24px);
+    align-items: center;
   }
 }
 
@@ -19300,7 +19381,7 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-hud-ink-strong);
 }
 
-/* 2-5. 인월드 우측 드로어 3종(사령관·목표·원탁 회의) · 구역 카드 · 외형 시트 · 내부 호스트 */
+/* 2-5. 인월드 좌측 드로어 3종(사령관·승인·원탁 회의) · 구역 카드 · 외형 시트 · 내부 호스트 */
 .the-world-root .the-world-drawer,
 .the-world-root .the-world-drawer.is-chat-mode,
 .the-world-root .the-world-district-card,
@@ -19718,10 +19799,6 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-root .the-world-drawer .commodore-decision-card-title {
   color: var(--world-hud-ink-strong);
-}
-
-.the-world-root .the-world-drawer .group-chat-dock > .commodore-decision-line {
-  background: linear-gradient(to top, var(--world-read-glass-strong) 55%, transparent);
 }
 
 .the-world-root .the-world-drawer .commodore-decision-quick {

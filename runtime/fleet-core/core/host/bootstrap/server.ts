@@ -1454,12 +1454,13 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   };
   patchObjectiveRecord = consoleFeaturePorts.objectiveRecords.patch;
   const createFeatureConsoleControl = (pluginId: string): NonNullable<(ConsoleControlHost | undefined)> => ({
-    request: async (input) => {
+    request: async (input, canDeliver) => {
       consoleAgentOwners.add(pluginId);
-      // 전달이 끝날 때까지 기다린다 — 결과는 남지 않는다. 멈춘 전달이 플러그인을 붙잡지 않게 시한을 둔다(전달 자체는 계속된다).
+      // 전달이 끝날 때까지 기다린다 — 결과는 남지 않는다. 일반 요청은 시한 뒤에도 이어지지만, 조건부 전송은 시한 뒤에 허용하지 않는다.
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const timeout = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error("request_timeout")), 20_000); });
-      try { return await Promise.race([consoleControl.request({ kind: "plugin", pluginId }, input), timeout]); }
+      let expired = false;
+      const timeout = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => { expired = true; reject(new Error("request_timeout")); }, 20_000); });
+      try { return await Promise.race([consoleControl.request({ kind: "plugin", pluginId }, input, canDeliver && (() => !expired && canDeliver())), timeout]); }
       finally { clearTimeout(timer); }
     },
     observe: (objectiveId) => consoleControl.observe(objectiveId),

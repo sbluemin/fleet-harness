@@ -5,6 +5,16 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.336.1] - 2026-12-09
+
+### fleet-console
+
+#### Fixed
+- Restore vivid status chip and provider colors across day, sunset, and night phases in The World and brighten the daytime glass UI.
+
+#### Removed
+- Remove unused joint campaigns, playbooks, and starlight arcs from The World.
+
 ## [1.336.0] - 2026-12-08
 
 ### fleet-console
