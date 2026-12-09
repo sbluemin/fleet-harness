@@ -63,20 +63,12 @@ export async function setGlobalPlugin(pluginId: string, installed: boolean, trus
   revision += 1;
   publish({ view, error: null });
 }
-/** 전역 설치를 목표 세션에도 실을지. 설치 목록은 서버가 그대로 둔다. */
-export async function setGlobalPluginReach(pluginId: string, forObjectives: boolean): Promise<void> {
-  const gen = switchGeneration;
-  const view = await postCommodorePlugins<GlobalPluginsView>("/commodore/plugins/global/set", { pluginId, installed: true, forObjectives });
-  if (gen !== switchGeneration) return;
-  revision += 1;
-  publish({ view, error: null });
-}
 export function installGlobalPlugins(events: ClientConsoleEventsCapability): () => void {
   active = true;
   const refresh = () => { revision += 1; void loadGlobalPlugins(); };
   const off = events.subscribe(COMMODORE_CHANNEL, (payload) => {
     const event = payload as CommodoreEvent | null;
-    if (event?.op === "global-plugins" || event?.op === "state" && event.change === "plugins" || event?.op === "removed") refresh();
+    if (event?.op === "global-plugins") refresh();
   });
   const offReconnect = events.onReconnect?.(refresh);
   refresh();

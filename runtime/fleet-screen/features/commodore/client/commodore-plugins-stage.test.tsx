@@ -57,12 +57,8 @@ function mountStage(inspectGate?: Promise<void>) {
   let globalState: GlobalPluginsView = {
     plugins: ["brief-skill@official"],
     objectiveExcluded: [],
-    installedBy: {
-      "dock-mcp@official": [{ commodoreId: "comm-alpha", alias: "Alpha" }],
-    },
+    installedBy: {},
   };
-  let alphaPlugins = ["dock-mcp@official"];
-  let alphaExcluded: string[] = [];
 
   const catalog: PluginCatalogView = {
     marketplaces: [
@@ -108,17 +104,6 @@ function mountStage(inspectGate?: Promise<void>) {
       const body = typeof init?.body === "string" && init.body ? JSON.parse(init.body) as Record<string, unknown> : {};
       requests.push({ path, body });
 
-      if (path.endsWith("/commodore/list")) {
-        return Response.json({
-          commodores: [{ commodoreId: "comm-alpha", label: "Alpha", alias: "Alpha" }],
-        });
-      }
-      if (path.endsWith("/commodore/state")) {
-        return Response.json({
-          commodoreId: "comm-alpha",
-          state: { plugins: alphaPlugins, objectiveExcluded: alphaExcluded },
-        });
-      }
       if (path.endsWith("/commodore/marketplaces/list")) {
         return Response.json(catalog);
       }
@@ -168,23 +153,9 @@ function mountStage(inspectGate?: Promise<void>) {
           globalState = {
             ...globalState,
             plugins: globalState.plugins.filter((item) => item !== id),
-            objectiveExcluded: globalState.objectiveExcluded.filter((item) => item !== id),
           };
         }
         return Response.json(globalState);
-      }
-      if (path.endsWith("/commodore/plugins/set")) {
-        const id = String(body.pluginId ?? "");
-        const wantInstalled = Boolean(body.installed);
-        if (wantInstalled && !alphaPlugins.includes(id)) alphaPlugins = [...alphaPlugins, id];
-        if (!wantInstalled) {
-          alphaPlugins = alphaPlugins.filter((item) => item !== id);
-          alphaExcluded = alphaExcluded.filter((item) => item !== id);
-        }
-        return Response.json({
-          commodoreId: "comm-alpha",
-          state: { plugins: alphaPlugins, objectiveExcluded: alphaExcluded },
-        });
       }
       return Response.json({});
     },
@@ -291,8 +262,6 @@ describe("GlobalPluginsStage (Option A hub)", () => {
       await Promise.resolve();
     });
 
-    // A reach change during inspection must not strand the install before its trust decision.
-    act(() => { mountNode!.querySelector<HTMLButtonElement>(".commodore-stage-my-row .commodore-plugin-reach")!.click(); });
     await act(async () => { finishInspect(); });
     const trustPanel = guardCard.querySelector<HTMLElement>(".commodore-palette-trust");
     expect(trustPanel).not.toBeNull();
@@ -402,7 +371,7 @@ describe("GlobalPluginsStage (Option A hub)", () => {
         if (path.endsWith("/commodore/marketplaces/list")) return Response.json(catalogFor("ServerB"));
         if (path.endsWith("/commodore/plugins/global/list")) return Response.json({ plugins: [], objectiveExcluded: [], installedBy: {} });
         if (path.endsWith("/commodore/plugins/auth/status")) return Response.json({ checked: true, plugins: [] });
-        if (path.endsWith("/commodore/plugins/global/set") || path.endsWith("/commodore/plugins/set")) {
+        if (path.endsWith("/commodore/plugins/global/set")) {
           serverBMutations.push(String(body.pluginId ?? ""));
         }
         return Response.json({});
