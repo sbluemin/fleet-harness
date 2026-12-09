@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 
-import type { ConsoleActionInput, ConsoleCaller, ConsoleCoordinatesResult, ConsoleObjectiveObservation } from "@fleet-console/protocol/features/execution/shared/control";
+import type { ConsoleActionInput, ConsoleCaller, ConsoleCoordinatesResult, ConsoleObjectiveObservation, ConsoleTurnEnd, ConsoleTurnFailure } from "@fleet-console/protocol/features/execution/shared/control";
 import type { GroupWriteResult } from "@fleet-console/protocol/features/execution/shared/conversation/write-result";
 import { canonicalModelId } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import { messageChannelKnown, readObjectiveLaunch, withObjectiveLaunchPreset } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ObjectivesFeatureDeps } from "./deps.js";
 
-import { commanderRestFacts, restClock } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import { commanderRestFacts, livePersonHold, restClock } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { openUIFeedbackNote } from "@fleet-console/openui/feedback";
 import { commanderFreshTurnNotice, commanderRestTurn, humanWords, interruptedMemberMissionsNotice, memberFreshTurnNotice, memberMessageTurn, memberFailureTurn, memberUnreportedTurn, planTurn, restartTurn, startTurn, steerTurn, type PromptLanguage } from "./prompts.js";
 import { consultationNotice, decisionUpdateNotice, decisionsChangedForConsult } from "../shared/consultations.js";
@@ -14,9 +14,21 @@ import { createModelCatalog } from "./catalog.js";
 import { commanderRoutingPrompt, memberRoutingPrompt, ROUTING_ASSIGN_MAX_ITEMS, ROUTING_ASSIGN_MAX_PROMPT_SUM } from "./routing-prompt.js";
 import { COMMANDER_TOOL_RENAMES, FLEET_COMMANDER_MCP_SERVER, FLEET_MEMBER_MCP_SERVER, MEMBER_TOOL_RENAMES } from "./objective-tools.js";
 import { checkedCriteria, lacksReportTool, ObjectiveStoreError, type ObjectiveInit, type ObjectiveStore } from "./store.js";
-import { describeQuietMission, expectsReport, objectiveUnderway, quietElapsed, quietSince, REPORT_QUIET_MS } from "@fleet-console/protocol/features/objectives/shared/signals";
+import { describeQuietMission, expectsReport, memberFailureReason, objectiveUnderway, quietElapsed, quietSince, REPORT_QUIET_MS } from "@fleet-console/protocol/features/objectives/shared/signals";
 import { COMMANDER_PRESET, heldNextOutcome, missionReady, notAppliedFailure, type MemberLaunch, type MemberNext, type MemberPatchInput, type MemberPreset, type ObjectiveModelSpeed, type ObjectiveActor, type Objective, type ObjectiveMember, type ObjectiveMessageDelivery, type ObjectiveMessageParty, type ObjectiveMemberUnreported, type PlanInput, type MissionAddInput, type MissionPatchInput } from "@fleet-console/protocol/features/objectives/shared/types";
 import { deriveFailedOutcome } from "./views.js";
+
+// Match the CLI's model-error result, not arbitrary assistant text or the Gateway's quota state.
+function transientModelFailure(failure: ConsoleTurnFailure | undefined): boolean {
+  if (!failure || memberFailureReason(failure) === "limit_exhausted") return false;
+  const details = [failure.error_details, failure.last_assistant_message].filter(Boolean).join("\n");
+  const codes = [failure.error, failure.api_error];
+  if (codes.some((code) => code !== undefined && /^(?:404|not_found(?:_error)?|model_not_found|authentication_failed|invalid_request(?:_error)?)$/i.test(code))
+    || /API Error:\s*404\b|\bmodel[_ -]not[_ -]found\b|prompt is too long|context_length_exceeded|compaction failed/i.test(details)) return false;
+  return codes.some((code) => code !== undefined && /^(?:server_error|overloaded(?:_error)?)$/i.test(code))
+    || /(?:^|\n)\s*API Error:\s*(?:500|502|503|504|529)\b/i.test(details)
+    || (memberFailureReason(failure) === "rate_limited" && /not your usage limit/i.test(details));
+}
 
 /**
  * 목표는 레코드로 태어난다. 첫 「개시」·「구상」에서만 같은 id 의 dormant 지휘관 Objective 을 세우고 깨운다.
@@ -382,10 +394,10 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
   };
   // 오류를 보존해야 하는 통지는 이 경로를 직접 쓴다. 전송 상한도 호스트가 판단하며 원문은 그대로 둔다.
   // 지휘관에게 가는 입력은 이 한 곳(과 아래 직접 전송 몇 곳)에서 `withOpenUIFeedback` 으로 되먹임을 싣는다 — 종류별 프롬프트는 고치지 않는다.
-  const requestSend = async (sessionId: string, text: string, display: string, humanInput?: ConsoleActionInput["humanInput"]): Promise<void> => {
+  const requestSend = async (sessionId: string, text: string, display: string, humanInput?: ConsoleActionInput["humanInput"], canDeliver?: () => boolean): Promise<void> => {
     if (!ctx.consoleControl) throw new ObjectiveStoreError("launch_unavailable");
     if (!ctx.objectiveRecords.get(sessionId)) throw new ObjectiveStoreError("unknown_objectiveRecord");
-    await ctx.consoleControl.request({ kind: "send", objectiveId: sessionId, text: withOpenUIFeedback(sessionId, text), display, displayFormat: "markdown", ...(humanInput ? { humanInput } : {}) });
+    await ctx.consoleControl.request({ kind: "send", objectiveId: sessionId, text: withOpenUIFeedback(sessionId, text), display, displayFormat: "markdown", ...(humanInput ? { humanInput } : {}) }, canDeliver);
     touchLive(sessionId);
   };
   /**
@@ -607,10 +619,21 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     console.warn(`[objectives] Objective did not continue on its own: ${code}`);
     for (const listener of resumeFailureListeners) { try { listener(current.commodoreId); } catch { /* 듣는 쪽의 오류는 재개와 무관하다. */ } }
   };
-  /** 재시작 때 이어 갈 목표 — 개시됐고 사람이 멈추지 않았으며, 남은 임무가 있거나 인계만 남았고, 사람·기준을 기다리지 않는다. */
-  const resumable = (current: Objective): boolean => !!current.commenced && !current.done && !current.removed && !current.archived && !current.planning
-    && current.stoppedAt === null && !current.awaitingReview && !current.criteriaProposals.length
+  const stopping = new Set<string>();
+  /** 재시작과 턴 회복 모두 사람의 중지·승인 결정을 앞서지 않는다. */
+  const canAutoContinue = (current: Objective): boolean => !disposed && objectiveUnderway(current) && !current.archived
+    && current.stoppedAt === null && !stopping.has(current.id) && !current.awaitingReview && !current.criteriaProposals.length
+    && !current.personHolds.some((hold) => livePersonHold(current, hold.target));
+  const resumable = (current: Objective): boolean => canAutoContinue(current)
     && (current.missions.some((mission) => !mission.done) || current.awaitingHandoff);
+  const canRestart = (objectiveId: string): boolean => {
+    const current = store.find(objectiveId);
+    const observed = ctx.consoleControl?.observe(objectiveId);
+    // 복원된 채팅에는 이번 Console 에서 열린 턴이 없다. 새 턴(예약 포함)이 이미 이었다면 재시작 통지도 넣지 않는다.
+    return !!current && resumable(current) && !ctx.objectiveRecords.isTransitioning?.(objectiveId)
+      && (!observed || observed.activity === "idle" && observed.attention?.kind !== "input" && observed.attention?.kind !== "permission"
+        && (!observed.output || observed.output.outcome === "unknown"));
+  };
   /** 개시가 세울 구성원 — 임무를 하나라도 맡은 구성원만. 맡은 일이 없는 구성원은 지휘관이 muster 로 부를 때 선다. */
   const assignedMembers = (current: Objective): ReadonlySet<string> => new Set(current.missions.flatMap((mission) => mission.member ? [mission.member] : []));
   /** 세션 좌표의 모델·강도를 그대로 이 값으로 — 강도가 없으면 그 모델의 기본으로 뜨도록 지운다. */
@@ -1134,10 +1157,71 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
   const settledAt = new Map<string, number>();
   const sameTurn = (a: { readonly generation?: string; readonly revision: number } | undefined, b: { readonly generation?: string; readonly revision: number }) =>
     !!a && a.generation === b.generation && a.revision === b.revision;
+  // 종료 이벤트만 회복을 연다. Polling과 재시작 시 읽은 과거 출력은 표시용이다.
+  type CommanderEnd = { generation: string; revision: number; recovery: "clear" | "attempted" | "reported"; delivery?: Promise<void> };
+  const commanderEnds = new Map<string, CommanderEnd>();
+  const recoverCommander = (event: ConsoleTurnEnd, current: Objective) => {
+    const { generation, output: { revision, outcome, failure, report } } = event;
+    const id = current.id;
+    const host = ctx.consoleControl;
+    if (!host || generation === undefined || revision === undefined || host.observe(id)?.generation !== generation) return;
+    const previous = commanderEnds.get(id);
+    if (previous?.generation === generation) {
+      if (revision <= previous.revision) return;
+      // 재기상 전달이 아직 확정되지 않았다면 다음 종료를 기다렸다 판정한다. 앞선 전송보다 먼저 열린 다른 턴의 실패를 재시도 실패로 세지 않는다.
+      if (previous.delivery) {
+        void previous.delivery.then(() => {
+          const latest = store.find(id);
+          if (!disposed && latest) recoverCommander(event, latest);
+        });
+        return;
+      }
+    }
+    const recovery = outcome === "failed" && previous?.generation === generation ? previous.recovery : "clear";
+    const ended: CommanderEnd = { generation, revision, recovery };
+    commanderEnds.set(id, ended);
+    if (outcome !== "failed" || recovery === "reported" || !canAutoContinue(current)) return;
+    if (recovery === "attempted") {
+      ended.recovery = "reported";
+      resumeFailed(current, new ObjectiveStoreError("commander_retry_failed"));
+      return;
+    }
+    if (report?.pendingWork || !transientModelFailure(failure)) return;
+    const coordinates = host.coordinates?.(id);
+    if (!coordinates || coordinates.pending) return;
+    const canDeliver = () => {
+      const board = store.find(id);
+      const observed = host.observe(id);
+      const latest = host.coordinates?.(id);
+      return !!board && canAutoContinue(board) && commanderEnds.get(id) === ended
+        && !pending.has(id) && !ctx.objectiveRecords.isTransitioning?.(id)
+        && observed?.lifecycle === "live" && observed.activity === "idle" && observed.attention.kind === "none"
+        && observed.generation === generation && observed.output.outcome === "failed" && observed.output.revision === revision
+        && !!latest && !latest.pending && latest.model === coordinates.model && latest.effort === coordinates.effort;
+    };
+    // 턴 종료 콜백 뒤에야 host가 활동·예약 좌표를 정산하고 기존 큐를 푼다.
+    const timer = setTimeout(() => {
+      if (!canDeliver()) return;
+      const ko = ctx.objectiveRecords.get(id)?.objectiveLanguage === "ko";
+      const display = ko ? "일시적인 모델 오류로 끊긴 작업을 한 번 이어갑니다." : "Continuing once after a temporary model error.";
+      const text = `${display}\n\n${ko
+        ? "보드와 이미 남긴 결과, 진행 중인 작업을 확인하고 남은 일만 이어가세요. 끝난 작업이나 이미 보낸 발주는 반복하지 마세요."
+        : "Check the board, existing results, and work in progress, then continue only what remains. Do not repeat completed work or dispatches already sent."}`;
+      ended.delivery = host.request({ kind: "send", objectiveId: id, text, display, liveOnly: true }, canDeliver).then(() => {
+        ended.recovery = "attempted";
+      }, (error: unknown) => {
+        if (failureCode(error) === "delivery_superseded" || !canDeliver()) return;
+        ended.recovery = "reported";
+        resumeFailed(current, new ObjectiveStoreError("commander_retry_failed"));
+      }).finally(() => { delete ended.delivery; });
+    }, 0);
+    timer.unref?.();
+  };
   let unsubscribeTurnEnds: (() => void) | null = null;
   const outcomeWatched = new Map<string, string>();
   let outcomeTimer: ReturnType<typeof setTimeout> | null = null;
   const dropOutcome = (sessionId: string) => {
+    commanderEnds.delete(sessionId);
     lastOutcomes.delete(sessionId);
     outcomeWatched.delete(sessionId);
     turnSends.delete(sessionId);
@@ -1295,7 +1379,10 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
         }
       }
       if (syncOutcome(current.id, event.objectiveId, snapshot)) store.refresh(current.id);
-      if (event.objectiveId === current.id) void deliverConsultations(current.id);
+      if (event.objectiveId === current.id) {
+        void deliverConsultations(current.id);
+        recoverCommander(event, current);
+      }
     }) ?? null;
     if (outcomeTimer) return;
     outcomeTimer = setTimeout(() => {
@@ -1768,15 +1855,16 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
           await orderedObjectiveRequest(current.id, async () => {
             // 기다리는 동안 사람이 멈췄거나 끝냈으면 잇지 않는다.
             const latest = objective(current.id);
-            if (!resumable(latest)) return;
+            if (!canRestart(latest.id)) return;
             await accessObjective(latest.id);
             await settleTurn(latest.id, latest.id);
+            if (!canRestart(latest.id)) return;
             const fresh = ctx.consoleControl?.isNextOpenFresh?.(latest.id) === true;
             const lang = ctx.objectiveRecords.get(latest.id)?.objectiveLanguage === "ko" ? "ko" : "en";
             const memberMissionsNotice = fresh ? interruptedMemberMissionsNotice(latest, (id) => ctx.consoleControl?.isNextOpenFresh?.(id) ?? false, lang) : "";
-            await requestSend(latest.id, restartTurn(latest, lang, { fresh, memberMissionsNotice }), "");
+            await requestSend(latest.id, restartTurn(latest, lang, { fresh, memberMissionsNotice }), "", undefined, () => canRestart(latest.id));
           });
-        } catch (error) { resumeFailed(current, error); }
+        } catch (error) { if (failureCode(error) !== "delivery_superseded") resumeFailed(current, error); }
       }
     },
 
@@ -2124,29 +2212,32 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
 
     async stop(objectiveId) {
       let current = objective(objectiveId);
-      if (current.planning) current = store.setPlanning(objectiveId, false);
-      if (current.criteriaOpen) current = store.setCriteriaOpen(objectiveId, false);
-      const ids = [current.id, ...current.members.filter((candidate) => !!ctx.objectiveRecords.get(candidate.id)).map((candidate) => candidate.id)];
-      // 대상마다 따로, 동시에 보낸다 — 한 대상의 느린 확인이 나머지를 늦추거나 요청 시한 뒤로 밀지 않게 한다.
-      const targets = await Promise.all(ids.map(async (sessionId): Promise<StopTarget> => {
-        if (!stoppable(sessionId)) return { objectiveId: sessionId, outcome: "skipped", reason: "not_working" };
-        // background 는 진행 중인 턴 없이 작업만 남은 상태다 — 중단은 턴만 끊으므로 보내지 않는다.
-        if (ctx.consoleControl?.observe(sessionId)?.activity === "background") return { objectiveId: sessionId, outcome: "skipped", reason: "not_in_turn" };
-        try { await control().request({ kind: "interrupt", objectiveId: sessionId }); return { objectiveId: sessionId, outcome: "interrupted" }; }
-        catch (error) {
-          const reason = error instanceof Error ? error.message : String(error);
-          console.warn(`[objectives] Could not interrupt Objective ${sessionId} of objective ${objectiveId}: ${reason}`);
-          return { objectiveId: sessionId, outcome: "failed", reason };
+      stopping.add(objectiveId);
+      try {
+        if (current.planning) current = store.setPlanning(objectiveId, false);
+        if (current.criteriaOpen) current = store.setCriteriaOpen(objectiveId, false);
+        const ids = [current.id, ...current.members.filter((candidate) => !!ctx.objectiveRecords.get(candidate.id)).map((candidate) => candidate.id)];
+        // 대상마다 따로, 동시에 보낸다 — 한 대상의 느린 확인이 나머지를 늦추거나 요청 시한 뒤로 밀지 않게 한다.
+        const targets = await Promise.all(ids.map(async (sessionId): Promise<StopTarget> => {
+          if (!stoppable(sessionId)) return { objectiveId: sessionId, outcome: "skipped", reason: "not_working" };
+          // background 는 진행 중인 턴 없이 작업만 남은 상태다 — 중단은 턴만 끊으므로 보내지 않는다.
+          if (ctx.consoleControl?.observe(sessionId)?.activity === "background") return { objectiveId: sessionId, outcome: "skipped", reason: "not_in_turn" };
+          try { await control().request({ kind: "interrupt", objectiveId: sessionId }); return { objectiveId: sessionId, outcome: "interrupted" }; }
+          catch (error) {
+            const reason = error instanceof Error ? error.message : String(error);
+            console.warn(`[objectives] Could not interrupt Objective ${sessionId} of objective ${objectiveId}: ${reason}`);
+            return { objectiveId: sessionId, outcome: "failed", reason };
+          }
+        }));
+        for (const sessionId of ids) {
+          try { await ctx.consoleControl?.disposeChat?.(sessionId); } catch { /* 정리 실패는 무시 */ }
+          ctx.consoleControl?.markNextOpenFresh?.(sessionId);
         }
-      }));
-      for (const sessionId of ids) {
-        try { await ctx.consoleControl?.disposeChat?.(sessionId); } catch { /* 정리 실패는 무시 */ }
-        ctx.consoleControl?.markNextOpenFresh?.(sessionId);
-      }
-      // 멈춘 사실을 보드에 남긴다 — 재시작 뒤에도 그 뒤로는 보고를 기대하지 않는다(signals.ts expectsReport). 보고 경보는 개시된 목표에만
-      // 걸리므로 개시 전 목표에는 남기지 않는다(기록 없는 목표에 레코드를 만들지 않는다).
-      if (current.commenced) current = store.setStopped(objectiveId, true);
-      return { objective: current, interrupted: targets.filter((target) => target.outcome === "interrupted").length, targets };
+        // 멈춘 사실을 보드에 남긴다 — 재시작 뒤에도 그 뒤로는 보고를 기대하지 않는다(signals.ts expectsReport). 보고 경보는 개시된 목표에만
+        // 걸리므로 개시 전 목표에는 남기지 않는다(기록 없는 목표에 레코드를 만들지 않는다).
+        if (current.commenced) current = store.setStopped(objectiveId, true);
+        return { objective: current, interrupted: targets.filter((target) => target.outcome === "interrupted").length, targets };
+      } finally { stopping.delete(objectiveId); }
     },
 
     async compact(objectiveId) {
