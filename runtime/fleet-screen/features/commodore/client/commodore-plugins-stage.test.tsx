@@ -56,8 +56,6 @@ function mountStage(inspectGate?: Promise<void>) {
   const requests: Array<{ readonly path: string; readonly body: unknown }> = [];
   let globalState: GlobalPluginsView = {
     plugins: ["brief-skill@official"],
-    objectiveExcluded: [],
-    installedBy: {},
   };
 
   const catalog: PluginCatalogView = {
@@ -334,7 +332,7 @@ describe("GlobalPluginsStage (Option A hub)", () => {
         const body = typeof init?.body === "string" && init.body ? JSON.parse(init.body) as Record<string, unknown> : {};
         if (path.endsWith("/commodore/list")) return Response.json({ commodores: [] });
         if (path.endsWith("/commodore/marketplaces/list")) return Response.json(catalogFor("ServerA"));
-        if (path.endsWith("/commodore/plugins/global/list")) return Response.json({ plugins: [], objectiveExcluded: [], installedBy: {} });
+        if (path.endsWith("/commodore/plugins/global/list")) return Response.json({ plugins: [] });
         if (path.endsWith("/commodore/plugins/auth/status")) return Response.json({ checked: true, plugins: [] });
         if (path.endsWith("/commodore/plugins/inspect")) {
           const id = String(body.pluginId ?? "");
@@ -355,7 +353,7 @@ describe("GlobalPluginsStage (Option A hub)", () => {
           if (id === "late-trust@official") {
             return Response.json({ error: "trust_required" }, { status: 409 });
           }
-          return Response.json({ plugins: [id], objectiveExcluded: [], installedBy: {} });
+          return Response.json({ plugins: [id] });
         }
         return Response.json({});
       },
@@ -369,7 +367,7 @@ describe("GlobalPluginsStage (Option A hub)", () => {
         const body = typeof init?.body === "string" && init.body ? JSON.parse(init.body) as Record<string, unknown> : {};
         if (path.endsWith("/commodore/list")) return Response.json({ commodores: [] });
         if (path.endsWith("/commodore/marketplaces/list")) return Response.json(catalogFor("ServerB"));
-        if (path.endsWith("/commodore/plugins/global/list")) return Response.json({ plugins: [], objectiveExcluded: [], installedBy: {} });
+        if (path.endsWith("/commodore/plugins/global/list")) return Response.json({ plugins: [] });
         if (path.endsWith("/commodore/plugins/auth/status")) return Response.json({ checked: true, plugins: [] });
         if (path.endsWith("/commodore/plugins/global/set")) {
           serverBMutations.push(String(body.pluginId ?? ""));

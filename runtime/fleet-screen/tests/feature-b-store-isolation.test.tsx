@@ -431,8 +431,8 @@ describe("feature-b (다) store multi-server isolation", () => {
   });
 
   it("resets global-plugins on A -> B switch, drops late A mutations, and reloads cleanly on B -> A", async () => {
-    const viewA: GlobalPluginsView = { plugins: ["alpha@market"], objectiveExcluded: [], installedBy: {} };
-    const viewB: GlobalPluginsView = { plugins: ["beta@market"], objectiveExcluded: [], installedBy: {} };
+    const viewA: GlobalPluginsView = { plugins: ["alpha@market"] };
+    const viewB: GlobalPluginsView = { plugins: ["beta@market"] };
     const deferredMutateA = createDeferred<Response>();
 
     const storeA = makeServer("srv-a", (path) => {
@@ -484,7 +484,7 @@ describe("feature-b (다) store multi-server isolation", () => {
     expect(probe.current()).toEqual({ view: null, error: null });
 
     // Late A mutation resolves after switch: discarded
-    deferredMutateA.resolve(Response.json({ plugins: ["late-alpha@market"], objectiveExcluded: [], installedBy: {} }));
+    deferredMutateA.resolve(Response.json({ plugins: ["late-alpha@market"] }));
     await act(async () => { await mutatePromise; });
     expect(probe.current()).toEqual({ view: null, error: null });
 
