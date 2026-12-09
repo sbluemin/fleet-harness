@@ -1628,11 +1628,11 @@ function createFakeConsoleRuntime(
   const handlers = new Set<(event: unknown) => void>();
   return {
     dedicatedMcpSession: {
-      getEndpoint: async () => ({ servers: [{ name: "fleet-tools", url: "http://127.0.0.1/fleet-tools" }] }),
+      getEndpoint: async () => ({ servers: [{ name: "fleet-host", url: "http://127.0.0.1/fleet-host" }] }),
       issueSessionToken(request) {
         issuedLabels.push(request.label);
         tokenRequests.push(request);
-        return [{ name: "fleet-tools", token: `token-${request.label}` }];
+        return [{ name: "fleet-host", token: `token-${request.label}` }];
       },
       releaseSessionToken(label) {
         releasedLabels.push(label);

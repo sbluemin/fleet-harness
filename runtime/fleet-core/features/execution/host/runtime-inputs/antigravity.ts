@@ -12,7 +12,7 @@ import { withHidden } from "@fleet-console/process";
 import { staysInside } from "../../../commodore/host/contained-path.js";
 import { COMPONENT_KEYS, pluginMcpServers, pluginNameOf } from "../../../commodore/host/plugins.js";
 import type { AgentToolGroup } from "../../shared/agent.js";
-import { createAntigravityLazyFleetMcp, type AntigravityLazyMcpBinding } from "./antigravity-lazy-mcp.js";
+import { serveToolGroups } from "../admiral-mcp.js";
 
 /**
  * Claude 세션에 넘기던 정책 결과 그대로. 무엇을 싣는지는 여기서 정하지 않는다 — 기존 Claude 정책 코드가 정한 값을 받아
@@ -55,8 +55,6 @@ export interface AntigravityInputDeps {
 export interface AntigravityRuntimeInputs {
   readonly mcp: RuntimeMcpEndpoint[];
   readonly additionalRoots: string[];
-  /** 이 agy 세션에 실제 발급된 Fleet 지연 로딩 대리 서버 바인딩(외부/Claude 경로에는 없다). */
-  readonly lazyMcp?: AntigravityLazyMcpBinding;
   /** HTTP 로 내준 도구 묶음의 토큰·서버와 플러그인 폴더를 거둔다. 세션을 닫은 뒤 부른다. 여러 번 불러도 된다. */
   dispose(): Promise<void>;
 }
@@ -76,8 +74,9 @@ const PLUGIN_SEGMENT = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,126}[A-Za-z0-9_-])?$/;
 /**
  * Claude 세션이 받는 MCP·플러그인·추가 폴더를 agy 세션 입력(`mcp`·`additionalRoots`)으로 바꾼다.
  *
- * - Fleet 소유 서버(`servedMcpServers`·`embeddedToolGroups`)는 등록 출처로 구분해 agy 전용 지연 로딩(`find_tool`/`use_tool`)과
- *   역할별 작은 직접 도구로 제공한다(`createAntigravityLazyFleetMcp`). 원본 스키마·권한·취소·감사·중복 방지를 보존한다.
+ * - Fleet 소유 서버도 다른 MCP 처럼 그대로 넘긴다 — 큰 도구 목록은 agy(1.5.27+)가 스스로 지연 로딩한다(`call_mcp_tool`).
+ *   served MCP 는 이미 HTTP 다 — 이름·주소·헤더를 그대로 옮긴다. 프로세스 안 도구 묶음은 agy 가 받지 못하므로 기존 served
+ *   경로로 세션 토큰을 내 HTTP 로 제공한다(`serveToolGroups`, agy 스키마·호출별 단절 취소). 이름이 겹치면 먼저 실은 Fleet 서버가 남는다.
  * - 외부 MCP(`externalMcpServers`)와 Fleet 플러그인 타사 MCP(`plugins` → `pluginMcpServers`)는 원본 pass-through 경로 그대로
  *   옮기고 `${VAR}`를 채운다(agy 는 펼치지 않는다). sse·ws·`headersHelper`는 agy 에 대응이 없어 싣지 않고 남긴다(#2714 와 같은 처리).
  * - 명시적 Fleet 로컬 플러그인은 agy 자신의 변환기(`agy plugin install`)를 격리된 임시 HOME 에서 원본 경로 그대로 돌려
@@ -99,22 +98,16 @@ export async function buildAntigravityRuntimeInputs(request: ClaudeSessionInputs
       taken.add(endpoint.name);
       mcp.push(endpoint);
     };
-    const reservedExternalNames = new Set<string>(Object.keys(inputs.externalMcpServers ?? {}));
-    let lazyMcp: AntigravityLazyMcpBinding | undefined;
-    if (inputs.servedMcpServers?.length || inputs.embeddedToolGroups?.length) {
-      const lazyFleet = await createAntigravityLazyFleetMcp({
-        transport: deps.transport,
-        ...(inputs.servedMcpServers?.length ? { servedMcpServers: inputs.servedMcpServers } : {}),
-        ...(inputs.embeddedToolGroups?.length ? { embeddedToolGroups: inputs.embeddedToolGroups } : {}),
-        reservedNames: reservedExternalNames,
-        label: deps.label,
-        cwd: deps.cwd,
-        ...(deps.signal ? { signal: deps.signal } : {}),
-        ...(deps.onFailure ? { onFailure: deps.onFailure } : {}),
+    for (const server of inputs.servedMcpServers ?? []) {
+      push({ name: server.name, transport: "http", url: server.url, ...(server.headers?.length ? { headers: Object.fromEntries(server.headers.map(({ name, value }) => [name, value])) } : {}) });
+    }
+    if (inputs.embeddedToolGroups?.length) {
+      const served = await serveToolGroups({
+        transport: deps.transport, groups: inputs.embeddedToolGroups, label: deps.label, cwd: deps.cwd, inputSchema: "antigravity", abortOnCallDisconnect: true,
+        ...(deps.signal ? { signal: deps.signal } : {}), ...(deps.onFailure ? { onFailure: deps.onFailure } : {}),
       });
-      releases.push(lazyFleet.dispose);
-      lazyMcp = lazyFleet.lazyMcp;
-      for (const endpoint of lazyFleet.endpoints) push(endpoint);
+      releases.push(served.dispose);
+      for (const server of served.servers) push({ name: server.name, transport: "http", url: server.url, headers: { ...server.headers } });
     }
     const env = inputs.env ?? {};
     const baseEnv = deps.env ?? process.env;
@@ -137,7 +130,7 @@ export async function buildAntigravityRuntimeInputs(request: ClaudeSessionInputs
         }
       }
     }
-    return { mcp, additionalRoots, ...(lazyMcp ? { lazyMcp } : {}), dispose };
+    return { mcp, additionalRoots, dispose };
   } catch (error) {
     await dispose();
     throw error;

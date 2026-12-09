@@ -43,7 +43,7 @@ const base = { platform: "linux" as const, env: {} as NodeJS.ProcessEnv, locateE
 
 describe("readAntigravityUsage (mock CLI)", () => {
   it("runs --version then exactly one /usage with auto-update disabled and no disable-slash-commands", async () => {
-    const { calls, runCommand } = scripted({ version: { stdout: "agy 1.5.23\n" }, usage: { stdout: USAGE_JSON } });
+    const { calls, runCommand } = scripted({ version: { stdout: "agy 1.5.27\n" }, usage: { stdout: USAGE_JSON } });
     const dto = await readAntigravityUsage({ ...base, runCommand, now: () => 123, latch: new Set() });
     expect(dto.status).toBe("ok");
     expect(dto.fetchedAt).toBe(123);
@@ -55,33 +55,33 @@ describe("readAntigravityUsage (mock CLI)", () => {
     }
   });
 
-  it("blocks versions below 1.1.11 without running /usage", async () => {
-    const { calls, runCommand } = scripted({ version: { stdout: "agy 1.1.10" } });
+  it("blocks versions below 1.5.27 without running /usage", async () => {
+    const { calls, runCommand } = scripted({ version: { stdout: "agy 1.5.26" } });
     const dto = await readAntigravityUsage({ ...base, runCommand, latch: new Set() });
     expect(dto).toEqual({ status: "error", message: "antigravity_unsupported_version" });
     expect(calls).toHaveLength(1);
   });
 
   it("maps login-required output and interactive sign-in aborts to signed_out", async () => {
-    const a = scripted({ version: { stdout: "1.5.23" }, usage: { stdout: "", stderr: "Please sign in to view account usage", exitCode: 1, interactiveSignIn: true } });
+    const a = scripted({ version: { stdout: "1.5.27" }, usage: { stdout: "", stderr: "Please sign in to view account usage", exitCode: 1, interactiveSignIn: true } });
     expect(await readAntigravityUsage({ ...base, runCommand: a.runCommand, latch: new Set() })).toEqual({ status: "signed_out", message: "antigravity_login_required" });
     expect(a.calls[1]!.abortOnInteractiveSignIn).toBe(true);
-    const b = scripted({ version: { stdout: "1.5.23" }, usage: { stdout: JSON.stringify({ status: "auth_error" }), exitCode: 1 } });
+    const b = scripted({ version: { stdout: "1.5.27" }, usage: { stdout: JSON.stringify({ status: "auth_error" }), exitCode: 1 } });
     expect((await readAntigravityUsage({ ...base, runCommand: b.runCommand, latch: new Set() })).status).toBe("signed_out");
   });
 
   it("latches the runtime after a model-turn response and never runs again", async () => {
     const latch = new Set<string>();
     const turn = JSON.stringify({ status: "ok", response: "hello", conversation_id: "c1", num_turns: 1 });
-    const first = scripted({ version: { stdout: "1.5.23" }, usage: { stdout: turn } });
+    const first = scripted({ version: { stdout: "1.5.27" }, usage: { stdout: turn } });
     expect(await readAntigravityUsage({ ...base, runCommand: first.runCommand, latch })).toEqual({ status: "error", message: "antigravity_model_turn_latched" });
-    const second = scripted({ version: { stdout: "1.5.23" }, usage: { stdout: USAGE_JSON } });
+    const second = scripted({ version: { stdout: "1.5.27" }, usage: { stdout: USAGE_JSON } });
     expect(await readAntigravityUsage({ ...base, runCommand: second.runCommand, latch })).toEqual({ status: "error", message: "antigravity_model_turn_latched" });
     expect(second.calls).toHaveLength(0);
   });
 
   it("reports timeouts and spawn failures with fixed codes only", async () => {
-    const t = scripted({ version: { stdout: "1.5.23" }, usage: { timedOut: true, exitCode: null } });
+    const t = scripted({ version: { stdout: "1.5.27" }, usage: { timedOut: true, exitCode: null } });
     expect(await readAntigravityUsage({ ...base, runCommand: t.runCommand, latch: new Set() })).toEqual({ status: "error", message: "antigravity_timeout" });
     const e = scripted({ version: { spawnError: true, spawnErrorCode: "ENOENT", exitCode: null } });
     expect(await readAntigravityUsage({ ...base, runCommand: e.runCommand, latch: new Set() })).toEqual({ status: "error", message: "antigravity_unavailable" });
@@ -102,7 +102,7 @@ describe("readAntigravityUsage (mock CLI)", () => {
 
   it("rejects malformed output and does not retry", async () => {
     for (const stdout of ["not json", "{}", JSON.stringify({ command: { name: "usage", data: { groups: [] } } })]) {
-      const s = scripted({ version: { stdout: "1.5.23" }, usage: { stdout } });
+      const s = scripted({ version: { stdout: "1.5.27" }, usage: { stdout } });
       const dto = await readAntigravityUsage({ ...base, runCommand: s.runCommand, latch: new Set() });
       expect(dto).toEqual({ status: "error", message: "antigravity_invalid_response" });
       expect(s.calls.filter((c) => c.args.includes("/usage"))).toHaveLength(1);
@@ -146,7 +146,7 @@ describe("readAntigravityUsage (real child process via fixture script)", () => {
     fs.writeFileSync(script, `
 const fs = require("node:fs");
 fs.appendFileSync(${JSON.stringify(log)}, process.argv.slice(2).join(" ") + "|" + process.env.AGY_CLI_DISABLE_AUTO_UPDATE + "\\n");
-if (process.argv.includes("--version")) { console.log("1.5.23"); }
+if (process.argv.includes("--version")) { console.log("1.5.27"); }
 else { process.stdout.write(${JSON.stringify(USAGE_JSON)}); }
 `);
     const registry = createOwnedProcessRegistry();

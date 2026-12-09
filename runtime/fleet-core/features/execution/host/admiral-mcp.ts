@@ -210,8 +210,6 @@ export async function serveToolGroups(options: {
     readonly name: string;
     readonly tools: readonly ConsoleMcpTool[];
     readonly instructions?: string;
-    /** true면 도구 자체가 인자 검증을 수행하므로 바깥에서 `z.fromJSONSchema` 선검사를 중복하지 않는다. */
-    readonly rawArguments?: boolean;
   }[];
   readonly label: string;
   readonly cwd: string;
@@ -237,21 +235,17 @@ export async function serveToolGroups(options: {
       const registry = createMcpToolRegistry();
       const snapshotStore = createMcpToolSnapshotStore();
       for (const tool of group.tools) {
-        const schema = group.rawArguments ? null : z.fromJSONSchema(tool.inputSchema as Parameters<typeof z.fromJSONSchema>[0]);
+        const schema = z.fromJSONSchema(tool.inputSchema as Parameters<typeof z.fromJSONSchema>[0]);
         registry.registerAgentTool({
           id: tool.name, tag: tool.name, title: tool.name, description: tool.description,
           promptSnippet: "", whenToUse: [], whenNotToUse: [], usageGuidelines: [], parameters: tool.inputSchema,
           ...(tool.antigravityInputSchema ? { antigravityParameters: tool.antigravityInputSchema } : {}),
           execute: async (args, context) => {
             if (lifetime.aborted) return { content: [{ type: "text", text: "Agent session is unavailable" }], isError: true };
-            let validated: unknown = args;
-            if (schema) {
-              const parsed = schema.safeParse(args);
-              if (!parsed.success) return { content: [{ type: "text", text: JSON.stringify({ error: "Invalid MCP arguments", issues: inputIssues(parsed.error.issues) }) }], isError: true };
-              validated = parsed.data;
-            }
+            const parsed = schema.safeParse(args);
+            if (!parsed.success) return { content: [{ type: "text", text: JSON.stringify({ error: "Invalid MCP arguments", issues: inputIssues(parsed.error.issues) }) }], isError: true };
             const signal = context.signal ? AbortSignal.any([context.signal, lifetime]) : lifetime;
-            return tool.execute(validated, { cwd: options.cwd, signal, ...(context.toolCallId ? { toolCallId: context.toolCallId } : {}) });
+            return tool.execute(parsed.data, { cwd: options.cwd, signal, ...(context.toolCallId ? { toolCallId: context.toolCallId } : {}) });
           },
         });
       }

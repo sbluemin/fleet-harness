@@ -6,6 +6,7 @@ import {
   type RuntimeTurn, type RuntimeTurnResult,
 } from "../canonical/index.js";
 import type { AgyProcess } from "./process.js";
+import { AGY_MIN_VERSION, isSupportedAgyVersion, parseAgyVersion } from "./version.js";
 import { AcpWire, array, count, disconnected, object, text, type Fields, type RpcId } from "./wire.js";
 
 type Event = RuntimeEvent extends infer E ? E extends RuntimeEvent ? Omit<E, "sequence"> : never : never;
@@ -87,6 +88,10 @@ export class AgySession implements RuntimeSession {
       clientInfo: this.clientInfo,
     });
     if (init.protocolVersion !== 1) throw unsupported("The installed agy does not speak ACP protocol version 1.");
+    // agy older than AGY_MIN_VERSION drops tools from a large client tool list. A version agy does not report is let through.
+    const reported = text(object(init.agentInfo).version);
+    const version = reported === undefined ? null : parseAgyVersion(reported);
+    if (version && !isSupportedAgyVersion(version)) throw unsupported(`The installed agy is ${reported}; Fleet needs agy ${AGY_MIN_VERSION} or later.`);
     this.caps = object(init.agentCapabilities);
     const sessionCaps = object(this.caps.sessionCapabilities);
     const promptCaps = object(this.caps.promptCapabilities);
