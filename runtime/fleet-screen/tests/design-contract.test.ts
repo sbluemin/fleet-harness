@@ -515,15 +515,17 @@ describe("Console core design contract", () => {
     expect(rule).not.toMatch(/justify-content: (?:flex-end|end|right)/);
   });
 
-  it("leaves no band behind the row above the group chat composer", () => {
+  it("leaves no band behind the group chat composer, the decision line, or the row above them", () => {
     // 그 줄은 일하는 이가 없어도 높이를 지킨다. 바탕을 깔면 콘솔·더 월드 드로어 입력창 위에 빈 어두운 띠로 남는다.
-    const css = fs.readFileSync(new URL("../features/execution/client/agent/chat/group/group-chat.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
-    const rowRules = [...css.matchAll(/(^[^{}\n][^{}]*)\{([^}]*)\}/gm)]
+    // 데스크톱 독 자체와 독 안의 결정 줄도 바탕이 없다 — 그라데이션을 깔면 캡슐 뒤·결정 줄 뒤에 어두운 띠로 남는다. 폰 배치의 페이드는 그 배치 규칙의 몫이다.
+    const read = (path: string) => fs.readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+    const css = [read("../features/execution/client/agent/chat/group/group-chat.css"), read("../features/commodore/client/commodore.css")].join("\n");
+    const dockRules = [...css.matchAll(/(^[^{}\n][^{}]*)\{([^}]*)\}/gm)]
       .map(([, selector = "", body = ""]) => [selector, body] as const)
-      .filter(([selector]) => /\.group-chat-dock\s*>?\s*\.(?:conversation-composer-top|group-composer-top|group-chat-working)\b/.test(selector) && !/data-view-mode="mobile"\]\s/.test(selector.replace(/:root:not\(\[data-view-mode="mobile"\]\)/g, "")));
+      .filter(([selector]) => /\.group-chat-dock(?:\s*>?\s*\.(?:conversation-composer-top|group-composer-top|group-chat-working|commodore-decision-line)\b|\s*$)/.test(selector) && !/data-view-mode="mobile"\]\s/.test(selector.replace(/:root:not\(\[data-view-mode="mobile"\]\)/g, "")));
 
-    expect(rowRules.length).toBeGreaterThan(0);
-    for (const [selector, body] of rowRules) expect(body, selector.trim()).not.toMatch(/background(?:-image)?\s*:/);
+    expect(dockRules.some(([selector]) => /\.group-chat-dock\s*$/.test(selector))).toBe(true);
+    for (const [selector, body] of dockRules) expect(body, selector.trim()).not.toMatch(/background(?:-image)?\s*:/);
   });
 
   it("keeps selected controls stronger than hover and preserves forced-color form state", () => {

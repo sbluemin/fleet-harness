@@ -240,7 +240,6 @@
   --provider-anthropic: var(--world-night-provider-anthropic, oklch(75% 0.02 310));
   --context-rail-accent: color-mix(in oklab, var(--drawer-tone, var(--aurora)) 82%, var(--wdc-ink-strong));
   --world-drawer-fly-bg: oklch(15% 0.024 258 / 64%);
-  --world-drawer-dock-fade: oklch(14% 0.022 258 / 74%);
   --world-drawer-canvas-tint: oklch(14% 0.022 258 / 12%);
   --world-drawer-canvas-head: oklch(18% 0.024 258 / 16%);
   --world-drawer-card-glass: oklch(20% 0.024 258 / 24%);
@@ -344,7 +343,6 @@
   --gauge-fill-warn: color-mix(in oklab, var(--warn) 100%, var(--ink-veil));
   --context-rail-accent: color-mix(in oklab, var(--drawer-tone, var(--aurora)) 78%, var(--text-primary));
   --world-drawer-fly-bg: oklch(99.6% 0.002 240 / 88%);
-  --world-drawer-dock-fade: oklch(99.4% 0.002 240 / 86%);
   --world-drawer-canvas-tint: oklch(99.6% 0.002 240 / 48%);
   --world-drawer-canvas-head: oklch(100% 0 none / 68%);
   --world-drawer-card-glass: oklch(100% 0 none / 78%);
@@ -406,7 +404,6 @@
   --ink-spectral: oklch(94% 0.016 74);
   --context-rail-accent: color-mix(in oklab, var(--warn) 84%, oklch(96% 0.012 78));
   --world-drawer-fly-bg: oklch(20% 0.026 36 / 64%);
-  --world-drawer-dock-fade: color-mix(in oklab, var(--warn) 10%, oklch(20% 0.024 32 / 78%));
   --world-drawer-canvas-tint: oklch(20% 0.026 36 / 12%);
   --world-drawer-canvas-head: oklch(22% 0.026 36 / 16%);
   --world-drawer-card-glass: oklch(26% 0.026 38 / 24%);
@@ -1048,11 +1045,7 @@
   box-shadow: inset 0 0 0 0.5px var(--wdc-border);
 }
 
-/* GroupComposer · 하단 독 · 팝오버 · 멘션 덱 */
-:root:not([data-view-mode="mobile"]) .the-world-root .the-world-real-chat-host .group-chat-dock {
-  --group-chat-dock-face: var(--world-drawer-dock-fade);
-}
-
+/* GroupComposer · 팝오버 · 멘션 덱 */
 .the-world-root .the-world-real-chat-host .group-composer-wrap {
   padding: 0 var(--space-3) var(--space-3);
 }
