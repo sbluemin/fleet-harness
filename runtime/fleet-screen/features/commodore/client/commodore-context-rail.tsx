@@ -225,10 +225,7 @@ const TaskforceContextRail: ContextRailProvider = ({ scope, children }) => {
   const onOpenCommodore = scope.kind === "surface" && typeof scope.params.onOpenCommodore === "function"
     ? (scope.params.onOpenCommodore as (commodoreId: string) => void)
     : undefined;
-  const onOpenObjective = scope.kind === "surface" && typeof scope.params.onOpenObjective === "function"
-    ? (scope.params.onOpenObjective as (commodoreId: string, objectiveId: string) => void)
-    : undefined;
-  return <>{children(sessions, taskforceRailCards(taskforceId, state.name, language, { onOpenCommodore, onOpenObjective }))}</>;
+  return <>{children(sessions, taskforceRailCards(taskforceId, state.name, language, { onOpenCommodore }))}</>;
 };
 
 let commodoreRevision = 0;

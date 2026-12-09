@@ -275,7 +275,7 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 }
 .objectives-commodore-trail-fresh:focus-visible { box-shadow: var(--focus-face); }
 
-/* 목표별 로그(폰 정보 화면의 「목표 기록」·TaskForce 활동) — 목표마다 한 줄(마지막 행위·시각)이고, 행을 누르면 그 목표의 최근 행위가 펼쳐진다.
+/* 목표별 로그(폰 정보 화면의 「목표 기록」) — 목표마다 한 줄(마지막 행위·시각)이고, 행을 누르면 그 목표의 최근 행위가 펼쳐진다.
    줄 모양은 위 흔적 줄을 그대로 쓴다. 「더 보기」는 상자 높이를 미끄러지듯 바꾸고, 새로 드러난 행은 차례로 떠오른다. */
 .objectives-commodore-trail-box { overflow: hidden; transition: height .32s cubic-bezier(.2, .7, .2, 1); }
 .objectives-commodore-trail-rows { margin: 0; padding: 0; list-style: none; display: grid; gap: 1px; min-width: 0; }
@@ -304,8 +304,6 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 .objectives-commodore-trail-fold { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .28s cubic-bezier(.2, .7, .2, 1); }
 .objectives-commodore-trail-fold.is-open { grid-template-rows: 1fr; }
 .objectives-commodore-trail-fold-body { min-height: 0; overflow: hidden; padding-left: 14px; }
-.objectives-commodore-trail-full-title { margin: 4px 6px 8px; color: var(--text-secondary); font-size: var(--t-xs); overflow-wrap: anywhere; }
-.objectives-commodore-trail-row-open:disabled { cursor: default; }
 .objectives-commodore-trail-fold.is-open .objectives-commodore-trail-fold-body { padding-bottom: 8px; }
 .objectives-commodore-trail-row-open {
   display: inline-block; margin-top: 2px; padding: 3px 6px; border: 0; border-radius: var(--radius-xs); background: transparent; cursor: pointer;

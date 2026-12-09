@@ -23,7 +23,6 @@ interface RoundtableTabSpec {
 const ROUNDTABLE_TABS: readonly RoundtableTabSpec[] = [
   { id: "discussion", icon: "chat", tone: "amber", labelKey: "theWorld.roundtable.drawer.tabDiscussion" },
   { id: "details", icon: "inspect", tone: "cerulean", labelKey: "theWorld.roundtable.drawer.tabDetails" },
-  { id: "actions", icon: "questMap", tone: "moss", labelKey: "theWorld.roundtable.drawer.tabActions" },
 ];
 
 function TrashGlyph() {
@@ -67,7 +66,7 @@ export interface WorldRoundtableDrawerProps {
  *
  * 사령관 작전 수첩과 동일한 `.the-world-drawer` 글래스 셸 · `useWorldDrawerResize` ·
  * `usePopupDismiss`(Esc LIFO)를 재사용하며, 실제 콘솔 `TaskforceBody` · `TaskforceDetails`를
- * 그대로 임베드해 실시간 논의·세부 정보·활동을 월드 안에서 완결한다.
+ * 그대로 임베드해 실시간 논의·세부 정보를 월드 안에서 완결한다.
  */
 export const WorldRoundtableDrawer = memo(function WorldRoundtableDrawer({
   taskforceId,
@@ -270,7 +269,7 @@ export const WorldRoundtableDrawer = memo(function WorldRoundtableDrawer({
         </nav>
       ) : null}
 
-      {/* 탭 3개: 논의 / 세부 정보 / 활동 */}
+      {/* 탭 2개: 논의 / 세부 정보 */}
       {!isUnavailable ? (
         <div
           className="the-world-drawer-tabs"
@@ -296,7 +295,7 @@ export const WorldRoundtableDrawer = memo(function WorldRoundtableDrawer({
         </div>
       ) : null}
 
-      {/* 본문: 논의(TaskforceBody) · 세부 정보/활동(TaskforceDetails) · 오류/삭제 상태 */}
+      {/* 본문: 논의(TaskforceBody) · 세부 정보(TaskforceDetails) · 오류/삭제 상태 */}
       <div className={`the-world-drawer-body${isDiscussionMode ? " is-chat" : ""}`}>
         {isRemoved ? (
           <div className="the-world-roundtable-state" role="status">
@@ -329,19 +328,11 @@ export const WorldRoundtableDrawer = memo(function WorldRoundtableDrawer({
             taskforceId,
             onOpenObjective,
           }) ?? null
-        ) : tab === "details" ? (
+        ) : (
           deps.renderTaskforceDetails?.({
             taskforceId,
             tab: "overview",
             onOpenCommodore: onSelectCommodore,
-            onOpenObjective,
-          }) ?? null
-        ) : (
-          deps.renderTaskforceDetails?.({
-            taskforceId,
-            tab: "actions",
-            onOpenCommodore: onSelectCommodore,
-            onOpenObjective,
           }) ?? null
         )}
       </div>

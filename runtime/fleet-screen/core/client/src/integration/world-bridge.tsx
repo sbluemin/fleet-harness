@@ -1672,9 +1672,8 @@ export function renderTaskforceConversation(props: {
 
 export function renderTaskforceDetails(props: {
   readonly taskforceId: string;
-  readonly tab: "overview" | "actions";
+  readonly tab: "overview";
   readonly onOpenCommodore: (commodoreId: string) => void;
-  readonly onOpenObjective: (commodoreId: string, objectiveId: string) => void;
 }): ReactNode {
   const locale = activeLocale() === "ko" ? "ko" : "en";
   return (
@@ -1685,7 +1684,6 @@ export function renderTaskforceDetails(props: {
         tab={props.tab}
         language={locale}
         onOpenCommodore={props.onOpenCommodore}
-        onOpenObjective={props.onOpenObjective}
       />
     </div>
   );

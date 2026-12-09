@@ -5,7 +5,7 @@ import { createServerBucket, getActiveServer } from "../../../../core/client/src
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import type { CommodoreClientDeps } from "../deps.js";
 import { post } from "../request.js";
-import { MAX_TASKFORCE_LEDGER_PAGE, TASKFORCE_ROUTE_NAMES, type TaskforceEvent, type TaskforceJudgingStatus, type TaskforceLedgerEntry, type TaskforceLedgerPage, type TaskforceState, type TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
+import { TASKFORCE_ROUTE_NAMES, type TaskforceEvent, type TaskforceJudgingStatus, type TaskforceLedgerEntry, type TaskforceLedgerPage, type TaskforceState, type TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 
 export const TASKFORCES_RETAIN_KEY = "commodore:taskforces";
 
@@ -17,12 +17,8 @@ type Snapshot = {
   readonly hasMore: boolean;
   readonly loaded: boolean;
   readonly error: boolean;
-  readonly actionEntries: readonly TaskforceLedgerEntry[];
-  readonly actionsLoaded: boolean;
-  readonly actionsLoading: boolean;
-  readonly actionsError: boolean;
 };
-const EMPTY: Snapshot = { entries: [], judging: [], judgingAt: -1, hasMore: false, loaded: false, error: false, actionEntries: [], actionsLoaded: false, actionsLoading: false, actionsError: false };
+const EMPTY: Snapshot = { entries: [], judging: [], judgingAt: -1, hasMore: false, loaded: false, error: false };
 type ReadResult = TaskforceLedgerPage & { readonly taskforce: TaskforceState; readonly judging: TaskforceJudgingStatus };
 
 interface TaskforcesBucket {
@@ -172,7 +168,7 @@ function rememberEntries(bucket: TaskforcesBucket, id: string, entries: readonly
   if (bucket.removed.has(id)) return;
   const old = readBucketTaskforce(bucket, id);
   const merged = mergeEntries(old.entries, entries);
-  bucket.snapshots.set(id, { ...old, entries: merged, actionEntries: mergeEntries(old.actionEntries, entries.filter((entry) => entry.actions?.length)) });
+  bucket.snapshots.set(id, { ...old, entries: merged });
   const newestSeq = merged.at(-1)?.seq ?? -1;
   const last = merged.findLast((entry) => entry.speaker.kind !== "system" && entry.text.trim())
     ?? merged.find((entry) => entry.speaker.kind === "system" && entry.speaker.code === "created");
@@ -268,31 +264,6 @@ export function loadTaskforce(id: string, older = false, targetServer?: ServerSt
     .finally(() => { if (bucket.flights.get(key) === run) bucket.flights.delete(key); if (!bucket.disposed && installedDeps === owner) emitBucket(bucket, server); });
   bucket.flights.set(key, run);
   return run;
-}
-
-/** 행동 목록만 원장 첫머리까지 읽는다. 피드의 읽은 범위와 스크롤 위치는 바꾸지 않는다. */
-export async function loadTaskforceActions(id: string): Promise<void> {
-  const { bucket, server } = resolveBucket();
-  const previous = readBucketTaskforce(bucket, id);
-  if (bucket.disposed || previous.actionsLoaded || previous.actionsLoading || bucket.removed.has(id)) return;
-  const owner = installedDeps;
-  bucket.snapshots.set(id, { ...previous, actionsLoading: true, actionsError: false });
-  emitBucket(bucket, server);
-  try {
-    let before: number | undefined;
-    for (;;) {
-      const page = await taskforceRequestWithDeps<ReadResult>(owner, "read", { taskforceId: id, limit: MAX_TASKFORCE_LEDGER_PAGE, ...(before !== undefined ? { before } : {}) });
-      if (bucket.disposed || installedDeps !== owner || bucket.removed.has(id)) return;
-      const current = readBucketTaskforce(bucket, id);
-      bucket.snapshots.set(id, { ...current, actionEntries: mergeEntries(current.actionEntries, page.entries.filter((entry) => entry.actions?.length)) });
-      if (!page.hasMore) break;
-      const next = page.entries[0]?.seq;
-      if (next === undefined || next === before) throw new Error("taskforce_invalid_page");
-      before = next;
-    }
-    bucket.snapshots.set(id, { ...readBucketTaskforce(bucket, id), actionsLoaded: true });
-  } catch { if (!bucket.disposed && installedDeps === owner && !bucket.removed.has(id)) bucket.snapshots.set(id, { ...readBucketTaskforce(bucket, id), actionsError: true }); }
-  finally { if (!bucket.disposed && installedDeps === owner && !bucket.removed.has(id)) { bucket.snapshots.set(id, { ...readBucketTaskforce(bucket, id), actionsLoading: false }); emitBucket(bucket, server); } }
 }
 
 export async function mutateTaskforce(route: Exclude<keyof typeof TASKFORCE_ROUTE_NAMES, "list" | "read" | "image">, body: unknown): Promise<TaskforceState | undefined> {

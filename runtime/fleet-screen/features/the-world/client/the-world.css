@@ -16798,7 +16798,7 @@ html[data-window-drag="true"] .the-world-root :is(
   border: 1px solid oklch(100% 0 none / 16%);
 }
 
-/* 실제 콘솔 TaskforceDetails 임베드 호스트 (세부 정보 · 활동) */
+/* 실제 콘솔 TaskforceDetails 임베드 호스트 (세부 정보) */
 .the-world-taskforce-details-host {
   gap: 0;
   min-height: 0;
