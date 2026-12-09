@@ -367,25 +367,21 @@ describe("global settings routes", () => {
     expect(harness.writes.at(-1)?.body).toMatchObject({ state: { archiveRetentionDays: null } });
   });
 
-  it("round-trips the composer chip expansion preference with collapsed as the absent default", async () => {
-    // 입력 캡슐의 칩 줄 표시 선호는 서버 전역 설정 하나다. 없는 화면은 접힘이고, 저장 실패·거절은 이전 값을 지킨다.
+  it("round-trips the commodore chat width with full as the absent default", async () => {
+    // 사령관 대화 폭은 서버 전역 설정의 기기별 표시 값 하나다. 없는 화면은 기본(full)이고, 거절은 이전 값을 지킨다.
     const missing = createRouterHarness({});
     await missing.router({ req: jsonReq("GET"), res: res(), pathname: "/api/v1/settings/global" });
-    expect(missing.writes[0]?.body).toMatchObject({ commodoreComposerChipsExpanded: false });
+    expect(missing.writes[0]?.body).toMatchObject({ commodoreChatWidth: "full" });
 
-    const rejected = createRouterHarness({ general: { commodoreComposerChipsExpanded: true }, body: { commodoreComposerChipsExpanded: "yes" } });
+    const rejected = createRouterHarness({ general: { commodoreChatWidth: "narrow" }, body: { commodoreChatWidth: "wide" } });
     await rejected.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
-    expect(rejected.writes[0]).toEqual({ status: 400, body: { error: "invalid_commodore_composer_chips_expanded" } });
-    expect(rejected.currentGeneral()?.commodoreComposerChipsExpanded).toBe(true);
+    expect(rejected.writes[0]).toEqual({ status: 400, body: { error: "invalid_commodore_chat_width" } });
+    expect(rejected.currentGeneral()?.commodoreChatWidth).toBe("narrow");
 
-    const harness = createRouterHarness({ body: { commodoreComposerChipsExpanded: true } });
+    const harness = createRouterHarness({ body: { commodoreChatWidth: "adaptive" } });
     await harness.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
-    expect(harness.currentGeneral()?.commodoreComposerChipsExpanded).toBe(true);
-    expect(harness.writes[0]?.body).toMatchObject({ state: { commodoreComposerChipsExpanded: true } });
-    harness.setBody({ commodoreComposerChipsExpanded: false });
-    await harness.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
-    expect(harness.currentGeneral()?.commodoreComposerChipsExpanded).toBe(false);
-    expect(harness.writes[1]?.body).toMatchObject({ state: { commodoreComposerChipsExpanded: false } });
+    expect(harness.currentGeneral()?.commodoreChatWidth).toBe("adaptive");
+    expect(harness.writes[0]?.body).toMatchObject({ state: { commodoreChatWidth: "adaptive" } });
   });
 
   it("round-trips avatarFuzz with 1.05 as the absent default and rejects out-of-range inputs", async () => {

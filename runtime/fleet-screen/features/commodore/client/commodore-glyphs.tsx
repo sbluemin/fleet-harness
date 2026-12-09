@@ -41,3 +41,25 @@ export function CommodoreJudgmentGlyph(props: SVGProps<SVGSVGElement>): ReactEle
 export function CommodoreJudgmentMark(): ReactElement {
   return <span className="objectives-commodore-judgment" aria-hidden="true"><CommodoreJudgmentGlyph /></span>;
 }
+
+/**
+ * 역할 표식 — 몽글 3D 아바타의 역할 특징을 공급자 아이콘 귀퉁이에 옮긴 작은 기호다. 사령관은 금 원판에서 별을 뚫어 낸 황동 배지,
+ * 지휘관은 줄기 끝 전구의 안테나다. 「사령관」「지휘관」 글자 대신 역할을 말하며, 금빛은 역할 표식의 독립 톤(`--role-commodore`)이다.
+ * 장식이므로 이름은 감싼 단추의 aria-label 이 진다.
+ */
+export function CommodoreRoleInsignia({ role, className }: { readonly role: "commodore" | "commander"; readonly className?: string }): ReactElement {
+  const name = `commodore-role-insignia is-${role}${className ? ` ${className}` : ""}`;
+  if (role === "commodore") {
+    return (
+      <svg className={name} viewBox="0 0 12 12" aria-hidden="true">
+        <path className="commodore-role-insignia-plate" fillRule="evenodd" d="M6 .8a5.2 5.2 0 1 1 0 10.4A5.2 5.2 0 0 1 6 .8ZM6 2.6 6.86 4.76 9.17 4.9 7.39 6.38 7.96 8.62 6 7.37 4.04 8.62 4.61 6.38 2.83 4.9 5.14 4.76Z" />
+      </svg>
+    );
+  }
+  return (
+    <svg className={name} viewBox="0 0 12 12" aria-hidden="true">
+      <path className="commodore-role-insignia-stalk" d="M6 11.2V5.4" />
+      <circle className="commodore-role-insignia-bulb" cx="6" cy="3.4" r="2.5" />
+    </svg>
+  );
+}

@@ -2216,15 +2216,13 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     });
     await flushUi(140);
 
-    // D1: Commodore settings live in the composer capsule's chips (Commodore model, Commander model, Theaters). No quota row.
+    // D1: Commodore settings live at the left of the row above the composer (Commodore model, Commander model, Theaters). No quota row.
     expect(root.querySelector('[data-companion-model-trigger="true"]')).toBeNull();
     expect(root.querySelector(".conversation-composer-top-content")).toBeNull();
     // Picking another effort from the Commodore model chip's popover saves the Commodore coordinates.
     // The open popover follows its chip every frame, so frames must not run synchronously here.
     vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => window.setTimeout(() => cb(0), 16));
     vi.stubGlobal("cancelAnimationFrame", (id: number) => window.clearTimeout(id));
-    act(() => { root.querySelector<HTMLButtonElement>(".commodore-composer-chips-fold")!.click(); });
-    await flushUi(30);
     act(() => { root.querySelector<HTMLButtonElement>('.commodore-composer-chip[data-section="commodore"]')!.click(); });
     await flushUi(30);
     const highEffort = document.querySelector<HTMLButtonElement>('.commodore-settings-popover .commodore-composer-effort [data-effort="high"]');
@@ -2922,7 +2920,7 @@ function makeGlobalSettingsState(
     sideBarDoubleClickOpen: false,
     lightMotion: false,
     avatarFuzz: 1.05,
-    commodoreComposerChipsExpanded: false,
+    commodoreChatWidth: "full",
     lowerUnfocusedFrameRate: true,
     taskforceBubbleColor: false,
     shortcuts: {},

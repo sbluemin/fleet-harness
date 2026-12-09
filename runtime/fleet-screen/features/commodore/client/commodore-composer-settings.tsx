@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import { getOwnerDocument, getOwnerWindow, PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 
@@ -21,20 +21,21 @@ import {
   type CommodoreComposerSettingsSection,
 } from "./commodore-conversation-nav.js";
 import { commanderByJudgment, commanderCoordinates, commanderValue, commodoreCoordinates, commodoreValue } from "./commodore-controls.js";
-import { CommodoreJudgmentMark } from "./commodore-glyphs.js";
+import { CommodoreJudgmentMark, CommodoreRoleInsignia } from "./commodore-glyphs.js";
 import { CommodoreSessionSettings } from "./commodore-session-settings.js";
 import { ProviderMark, useRoutingPoolData, type RoutingPoolData } from "./commodore-routing-pool.js";
 import { effortWord, qualifying, RankMark, roleGuide, RowIntelligence, rowLadder, rowScores, ScoreReadout, type RoleGuide } from "./commodore-intelligence.js";
 import { setCommodoreCommander, setCommodoreCoordinates, useCommodoreName, useCommodoreRoster, type useCommodore } from "./commodore-state.js";
 import { CommodoreTheaters } from "./commodore-theater-tab.js";
 import { useCommodoreList } from "./commodore-list.js";
-import { isSavingGlobalSettingsField, setGlobalSettingsField, useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
 import { Select } from "../../settings/client/mobile-host.js";
 import type { CommodoreMessageKey } from "./i18n/index.js";
 
 /**
  * 데스크톱 사령관 대화(메인·컴패니언·더 월드)의 설정 칩과 팝오버 — 사령관 모델 · 지휘관 모델 · 작전 구역 3개 칩이
- * 입력 캡슐 안 오른쪽에 서고, 쿼터는 위 줄에 선다. 시스템 지침·자동 메모리·서브에이전트는 작전 구역 칸 아래에 선다. 칩을 누르면 칩에 매달린 팝오버가 입력창 위로 뜬다.
+ * 입력창 위 줄 왼쪽 끝에 서고(진행 줄은 그 줄 가운데, 쿼터는 오른쪽 끝), 시스템 지침·자동 메모리·서브에이전트는 작전 구역 칸 아래에 선다.
+ * 역할은 글자 대신 공급자 아이콘 귀퉁이의 역할 표식(사령관 별 배지·지휘관 안테나)이 말하고, 마우스를 올리거나 초점이 들면
+ * 그 자리에서 모델·강도가 펼쳐진다. 칩을 누르면 칩에 매달린 팝오버가 입력창 위로 쓸 수 있는 높이만큼 뜬다.
  * 열린 동안 칩 줄 자체가 탭 줄이 되어 ←/→ 로 칸을 옮긴다. 라우팅 풀은 모든 사령관 공통이라 칩으로 싣지 않고 좌측 「모델」 페이지에서 다룬다.
  * 지휘관(목표) 대화·폰·TaskForce·Theater Inbox 입력창은 이 부품을 싣지 않는다.
  */
@@ -46,8 +47,6 @@ type Coordinates = { readonly model?: string; readonly effort?: string; readonly
 
 export { requestCommodoreComposerSettings, type CommodoreComposerSettingsSection };
 const SECTIONS: readonly CommodoreComposerSettingsSection[] = ["commodore", "commander", "theaters"];
-/** 칩 줄 표시 선호의 전역 설정 필드 — 서버 전역 설정의 한 boolean이다. */
-const CHIPS_EXPANDED_FIELD = "commodoreComposerChipsExpanded" as const;
 
 /** 대화가 서기까지 기다리는 상한 — 그보다 늦게 선 대화는 옛 요청으로 칸을 열지 않는다. */
 const REQUEST_TTL_MS = 10_000;
@@ -56,8 +55,8 @@ const REQUEST_TTL_MS = 10_000;
 const OPEN_EASE = "cubic-bezier(0.16, 1, 0.3, 1)";
 const CLOSE_EASE = "cubic-bezier(0.4, 0.14, 0.2, 1)";
 const MOTION_MS = { open: 340, openFade: 180, openContent: 360, section: 420, sectionContent: 360, content: 360, close: 200 } as const;
-/** 접힌 요약 ↔ 펼친 줄의 폭 흐름 — 한 상자 안에서 겹쳐 둔 두 모습이 서로 자리를 바꾼다. */
-const CHIPS_MORPH_MS = 240;
+/** 팝오버를 열거나 칸을 바꿀 때 추천 행 이름 위로 금빛이 한 번 훑는 시간(행마다 45ms씩 늦게 시작한다). */
+const RECOMMEND_SHEEN_MS = 1400;
 type HeightChange = "section" | "content";
 
 interface SettingsPopoverPlacement {
@@ -69,7 +68,6 @@ interface SettingsPopoverPlacement {
 }
 
 const POPOVER_MAX_WIDTH = 520;
-const POPOVER_MAX_HEIGHT = 480;
 const POPOVER_GAP = 6;
 const POPOVER_NUB_EDGE = 18;
 const POPOVER_TOP_RESERVE = 52;
@@ -97,7 +95,8 @@ function placeSettingsPopover(chips: HTMLElement, chip: HTMLElement, panel: HTML
   left = Math.max(VIEWPORT_MARGIN, Math.min(left, area.width - width - VIEWPORT_MARGIN));
   const edge = Math.max(VIEWPORT_MARGIN, Math.min((topR.top - origin.y) - POPOVER_GAP, area.height - VIEWPORT_MARGIN));
   const minTop = Math.max(VIEWPORT_MARGIN, convTop + POPOVER_TOP_RESERVE);
-  const maxHeight = Math.min(POPOVER_MAX_HEIGHT, Math.max(120, edge - minTop));
+  // 높이 상한을 두지 않는다 — 공급자가 많아도 입력창 위 줄부터 대화 머리 아래까지 쓸 수 있는 만큼 목록을 한 번에 보인다.
+  const maxHeight = Math.max(120, edge - minTop);
   const nub = Math.max(POPOVER_NUB_EDGE, Math.min(width - POPOVER_NUB_EDGE, cx - left));
   return { left, width, bottom: area.height - edge, maxHeight, nub };
 }
@@ -119,28 +118,14 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
   const [closing, setClosing] = useState(false);
   const [placement, setPlacement] = useState<SettingsPopoverPlacement | null>(null);
   const [popoverSlide, setPopoverSlide] = useState(false);
-  /** 외부 열기 요청이 접힌 줄을 잠깐 펼친 상태 — 저장값은 그대로 두고, 팝오버가 닫히면 다시 접힌다. */
-  const [tempExpanded, setTempExpanded] = useState(false);
   /** Esc로 닫고 칩에 초점이 돌아온 순간의 이름표 말풍선을 한 번만 눌러 둔다. */
   const [tipMuted, setTipMuted] = useState(false);
-  /** 저장이 끝나기 전에 누른 마지막 토글 목표 — 화면은 이 목표를 즉시 따르고, 저장은 직렬로 한 번 더 나간다. */
-  const [chipsIntent, setChipsIntent] = useState<boolean | null>(null);
   const chipsRef = useRef<HTMLDivElement | null>(null);
-  const switchRef = useRef<HTMLDivElement | null>(null);
-  const chipsMorphRef = useRef<Animation | null>(null);
-  const summaryRef = useRef<HTMLButtonElement | null>(null);
-  const unfoldRef = useRef<HTMLButtonElement | null>(null);
-  /** 명시적 접기/펼치기 액션만 초점을 옮긴다 — 마운트·새로고침·창 전환은 건드리지 않는다. */
-  const toggleFocusRef = useRef<"unfold" | "summary" | null>(null);
-  /** 저장 중에 눌린 마지막 목표 — 그 필드의 저장이 끝난 뒤 한 번 더 저장한다. */
-  const pendingChipsExpandedRef = useRef<boolean | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const chipRefs = useRef(new Map<CommodoreComposerSettingsSection, HTMLButtonElement>());
   const layerId = usePopupLayerId();
   const panelId = useId();
   const titleId = useId();
-  const settingsStore = useDeviceDisplaySettingsStore();
-  const chipsExpanded = tempExpanded || (chipsIntent ?? settingsStore.state?.commodoreComposerChipsExpanded === true);
   const name = useCommodoreName(commodoreId, t);
   const theaterCount = useCommodoreList().find((row) => row.commodoreId === commodoreId)?.theaters.length ?? 0;
   const agentRoster = useCommodoreRoster("agent");
@@ -149,51 +134,6 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
   const labels = launchLabels(t);
 
   const chipIndicator = useSlidingIndicator(chipsRef, open !== null && !closing ? `[data-section="${open}"]` : null, `${open ?? ""}:${commodoreDisplayKey(state)}:${theaterCount}`);
-
-  // 접힌 요약과 펼친 줄을 한 상자에 겹쳐 두고 폭만 흐르게 한다 — 조건부 교체 없이 전환해 초점이 DOM에서 사라지지 않는다.
-  useLayoutEffect(() => {
-    const wrapper = switchRef.current;
-    if (!wrapper) return;
-    const active = chipsToggleContent(wrapper, chipsExpanded);
-    if (!active) return;
-    const from = wrapper.getBoundingClientRect().width;
-    const target = active.getBoundingClientRect().width;
-    const running = chipsMorphRef.current;
-    chipsMorphRef.current = null;
-    running?.cancel();
-    wrapper.classList.remove("is-morphing");
-    if (!(target > 0)) return;
-    wrapper.style.width = `${target}px`;
-    if (from <= 0 || prefersReducedMotion() || typeof wrapper.animate !== "function" || Math.abs(from - target) < 1) return;
-    // 폭이 흐르는 동안만 넘치는 쪽을 자른다. 끝나면 overflow를 풀어 말풍선이 클리핑되지 않는다.
-    wrapper.classList.add("is-morphing");
-    const anim = wrapper.animate([{ width: `${from}px` }, { width: `${target}px` }], { duration: CHIPS_MORPH_MS, easing: OPEN_EASE });
-    chipsMorphRef.current = anim;
-    const settle = () => {
-      if (chipsMorphRef.current !== anim) return;
-      chipsMorphRef.current = null;
-      wrapper.classList.remove("is-morphing");
-      const settled = chipsToggleContent(wrapper, chipsExpanded)?.getBoundingClientRect().width ?? 0;
-      if (settled > 0) wrapper.style.width = `${settled}px`;
-    };
-    anim.onfinish = settle;
-    anim.oncancel = settle;
-  }, [chipsExpanded]);
-
-  // 같은 모습 안에서 내용(모델명·구역 수·테마 폭)이 바뀌면 상자 폭도 따라간다 — 흐름 중에는 건드리지 않는다.
-  useLayoutEffect(() => {
-    const wrapper = switchRef.current;
-    if (!wrapper || typeof ResizeObserver === "undefined") return;
-    const active = chipsToggleContent(wrapper, chipsExpanded);
-    if (!active) return;
-    const observer = new ResizeObserver(() => {
-      if (chipsMorphRef.current) return;
-      const width = active.getBoundingClientRect().width;
-      if (width > 0) wrapper.style.width = `${width}px`;
-    });
-    observer.observe(active);
-    return () => observer.disconnect();
-  }, [chipsExpanded]);
 
   useEffect(() => {
     onOpenChange?.(open !== null && !closing);
@@ -257,20 +197,13 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
 
   const close = useCallback((refocus: boolean) => {
     if (open === null || closingRef.current) return;
-    // 잠깐 펼친 줄은 닫히며 다시 접힌다 — 초점은 사라질 칩이 아니라 접힌 단추로 돌려준다.
-    const collapsingTemp = tempExpanded;
-    if (refocus && !collapsingTemp) {
+    if (refocus) {
       const targetChip = chipRefs.current.get(open);
       if (targetChip) {
         getOwnerWindow(targetChip)?.focus?.();
         targetChip.focus({ preventScroll: true });
       }
     }
-    const settleTemp = () => {
-      if (!collapsingTemp) return;
-      setTempExpanded(false);
-      if (refocus) toggleFocusRef.current = "summary";
-    };
     const panel = panelRef.current;
     if (!panel || prefersReducedMotion() || typeof panel.animate !== "function") {
       motion.current.anim?.cancel();
@@ -278,7 +211,6 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
       panel?.classList.remove("is-flowing");
       setPopoverSlide(false);
       setOpen(null);
-      settleTemp();
       return;
     }
     const m = motion.current;
@@ -297,21 +229,8 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
       setClosing(false);
       setPopoverSlide(false);
       setOpen(null);
-      settleTemp();
     };
-  }, [open, tempExpanded]);
-
-  /**
-   * 칩 줄 표시 선호 저장 — 저장 중이면 마지막 목표만 남겨 두고 그 필드의 저장이 끝난 뒤 한 번 더 보낸다.
-   * 화면은 누른 목표를 즉시 따르므로 빠른 연속 토글(펼침→접기, 접기→펼침)도 조용히 버려지지 않는다.
-   */
-  const requestChipsExpanded = (next: boolean) => {
-    setChipsIntent(next);
-    pendingChipsExpandedRef.current = next;
-    if (isSavingGlobalSettingsField(CHIPS_EXPANDED_FIELD)) return;
-    pendingChipsExpandedRef.current = null;
-    void setGlobalSettingsField(CHIPS_EXPANDED_FIELD, next);
-  };
+  }, [open]);
 
   // 닫히는 중에 칩을 다시 누르면 닫힘을 멈추고 지금 보이는 상태에서 그 칸으로 다시 연다.
   const reopen = (section: CommodoreComposerSettingsSection) => {
@@ -341,6 +260,7 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
     if (closingRef.current) return;
     const panel = panelRef.current;
     if (!panel) return;
+    if (change === "open" || change === "section") sweepRecommended(panel);
     if (change === "open") {
       m.natural = panel.getBoundingClientRect().height;
       if (prefersReducedMotion()) return;
@@ -385,7 +305,7 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
     return () => { cancelAnimationFrame(frame); observer.disconnect(); };
   }, [open, flowHeight]);
 
-  // 바깥에서 온 열기 요청(빈 상태 「작전 구역 추가」 등). 접힌 줄이면 저장값을 바꾸지 않고 잠깐 펼쳐 창을 연다.
+  // 바깥에서 온 열기 요청(빈 상태 「작전 구역 추가」 등) — 그 칸을 연다.
   const request = useSyncExternalStore(
     subscribeCommodoreComposerSettingsRequest,
     readCommodoreComposerSettingsRequest,
@@ -395,39 +315,8 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
     if (!request || request.commodoreId !== commodoreId) return;
     consumeCommodoreComposerSettingsRequest(request.nonce);
     if (Date.now() - request.at > REQUEST_TTL_MS) return;
-    // 이미 펼쳐 둔 사람에게는 잠깐 펼침을 얹지 않는다 — 닫을 때 칩 초점 복귀를 가로채지 않게.
-    if (settingsStore.state?.commodoreComposerChipsExpanded !== true) setTempExpanded(true);
-    // 방금 닫혀 접힌 단추로 초점이 돌아온 참이면, 다시 펼칠 때 그 단추가 inert가 되므로 초점을 펼친 줄로 넘긴다.
-    if (document.activeElement === summaryRef.current) toggleFocusRef.current = "unfold";
     reopen(request.section);
   }, [request, commodoreId]); // eslint-disable-line react-hooks/exhaustive-deps -- reopen 은 최신 상태를 읽는다.
-
-  // 명시적 토글·잠깐 펼침의 닫힘에서만 초점을 옮긴다 — 전환으로 사라지는 단추 대신 새로 선 단추로.
-  // 마운트·새로고침·창 전환은 이 플래그를 세우지 않으므로 초점을 뺏지 않는다.
-  useLayoutEffect(() => {
-    const target = toggleFocusRef.current;
-    if (target === null) return;
-    if (target === "unfold" ? !chipsExpanded : chipsExpanded) return;
-    toggleFocusRef.current = null;
-    (target === "unfold" ? unfoldRef.current : summaryRef.current)?.focus({ preventScroll: true });
-  }, [chipsExpanded]);
-
-  // 저장 중 눌린 마지막 목표는 그 필드의 저장이 끝난 뒤 보낸다 — 두 번째 토글이 조용히 버려지지 않는다.
-  useEffect(() => {
-    if (isSavingGlobalSettingsField(CHIPS_EXPANDED_FIELD) || pendingChipsExpandedRef.current === null) return;
-    const next = pendingChipsExpandedRef.current;
-    pendingChipsExpandedRef.current = null;
-    // 그 사이 서버가 같은 값으로 끝났으면(펼침→접기→펼침) 다시 보내지 않는다.
-    if (settingsStore.state?.commodoreComposerChipsExpanded === next) return;
-    void setGlobalSettingsField(CHIPS_EXPANDED_FIELD, next);
-  }, [settingsStore.savingFields]);
-
-  // 저장이 끝나면 화면은 서버가 확정한 값(실패 시 되돌림)을 따른다 — 낙관 목표를 거둔다.
-  useEffect(() => {
-    if (chipsIntent === null) return;
-    if (isSavingGlobalSettingsField(CHIPS_EXPANDED_FIELD) || pendingChipsExpandedRef.current !== null) return;
-    setChipsIntent(null);
-  }, [chipsIntent, settingsStore.savingFields]);
 
   // Esc 뒤 초점이 돌아온 칩의 이름표 말풍선은 다음 누름·키 입력까지 눌러 둔다.
   useEffect(() => {
@@ -474,8 +363,6 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
     setClosing(false);
     setPopoverSlide(false);
     setOpen(null);
-    setTempExpanded(false);
-    toggleFocusRef.current = null;
   };
   useEffect(dismiss, [commodoreId]);
   useEffect(() => { if (disabled) dismiss(); }, [disabled]);
@@ -522,8 +409,9 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
   const judgment = commanderByJudgment(state);
   const commanderDisplay = modelCoordinateDisplay(launchRoster, commanderValue(state), COMMANDER_PRESET, labels);
   const commanderWord = judgment ? t("commodore.settings.commanderJudgment") : commanderDisplay.words.model;
-  // 접힌 단추의 경고 점 — 라우팅 풀을 쓸 수 없거나, 도는 모델이 꺼졌거나 공급자가 사라졌을 때만.
-  const chipsWarning = commodoreDisplay.off || commanderDisplay.off || pool.unavailable || (pool.entries.length > 0 && pool.usableCount === 0);
+  // 칩 표식의 경고 점 — 도는 모델이 꺼졌거나 공급자가 사라졌을 때, 지휘관이 라우팅인데 풀을 쓸 수 없을 때만.
+  const commodoreWarning = commodoreDisplay.off;
+  const commanderWarning = commanderDisplay.off || (judgment && (pool.unavailable || (pool.entries.length > 0 && pool.usableCount === 0)));
   const commodoreGuide = roleGuide("overseer", pool.thresholds);
   const commanderGuide = roleGuide("lead", pool.thresholds);
   // 라우팅 풀은 모든 사령관 공통 — 칩 줄에 칸이 없으므로 「라우팅 풀 열기」는 창을 닫고 「모델」 페이지의 라우팅 풀로 보낸다.
@@ -531,13 +419,13 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
   const tabLabel = (section: CommodoreComposerSettingsSection) => section === "commodore" ? t("commodore.settings.model")
     : section === "commander" ? t("commodore.settings.commander")
       : ct("theaterInbox.theaters.page");
-  const chip = (section: CommodoreComposerSettingsSection, aria: string, tip: string, body: ReactNode) => (
+  const chip = (section: CommodoreComposerSettingsSection, aria: string, tip: string | null, body: ReactNode) => (
     <button
       ref={(element) => { if (element) chipRefs.current.set(section, element); else chipRefs.current.delete(section); }}
       type="button"
       data-section={section}
-      data-tip={tip}
-      className="commodore-composer-chip"
+      data-tip={tip ?? undefined}
+      className={`commodore-composer-chip${section === "theaters" ? "" : " is-role"}`}
       aria-expanded={open === section && !closing}
       aria-controls={open === section ? panelId : undefined}
       aria-label={aria}
@@ -548,65 +436,26 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
   const coordinateTitle = (display: ReturnType<typeof modelCoordinateDisplay>) => display.title;
   return (
     <>
-      <div ref={switchRef} className={`commodore-composer-chips-switch${chipsExpanded ? " is-expanded" : ""}`}>
-        <button
-          ref={summaryRef}
-          type="button"
-          className="commodore-composer-chips-fold"
-          aria-label={t("commodore.composerSettings.expandChipsAria", { commodore: commodoreDisplay.title, commander: judgment ? commanderWord : commanderDisplay.title, theaters: theaterCount })}
-          aria-expanded={chipsExpanded}
-          data-tip={tipMuted ? undefined : t("commodore.composerSettings.expandChips")}
-          disabled={disabled}
-          inert={chipsExpanded}
-          onClick={() => { setTipMuted(false); toggleFocusRef.current = "unfold"; requestChipsExpanded(true); }}
-        >
-          <span className="commodore-composer-chips-duo" aria-hidden="true">
-            <ProviderMark provider={commodoreDisplay.provider} />
-            {judgment ? <CommodoreJudgmentMark /> : <ProviderMark provider={commanderDisplay.provider} />}
-          </span>
-          <svg className="commodore-composer-chip-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h4l1.2 1.4h5.8v6.6h-11z" /></svg>
-          <span className="commodore-composer-chip-count">{theaterCount}</span>
-          <svg className="commodore-composer-chips-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M7.5 2.5 4 6l3.5 3.5" /></svg>
-          {chipsWarning ? <span className="commodore-composer-chips-warn" aria-hidden="true" /> : null}
-        </button>
-        <div className="commodore-composer-chips-expanded" inert={!chipsExpanded}>
-          <button
-            ref={unfoldRef}
-            type="button"
-            className="commodore-composer-chips-unfold"
-            aria-label={t("commodore.composerSettings.collapseChips")}
-            data-tip={tipMuted ? undefined : t("commodore.composerSettings.collapseChips")}
-            disabled={disabled}
-            onClick={() => { setTipMuted(false); toggleFocusRef.current = "summary"; close(false); requestChipsExpanded(false); }}
-          >
-            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2.5 8 6 4.5 9.5" /></svg>
-          </button>
-          <div ref={chipsRef} className={`commodore-composer-chips${open !== null && !closing ? " is-open" : ""}${tipMuted ? " is-tip-muted" : ""}`} role="group" aria-label={t("commodore.composerSettings.region", { name })} onKeyDown={onChipKeyDown}>
-            <span
-              className={`commodore-composer-chip-ind${open !== null && !closing ? " is-open" : ""}${chipIndicator?.placed ? " is-placed" : ""}`}
-              style={chipIndicator ? { left: chipIndicator.left, width: chipIndicator.width } : undefined}
-              aria-hidden="true"
-            />
-            {chip("commodore", `${t("commodore.settings.model")}: ${coordinateTitle(commodoreDisplay)}`, t("commodore.composerSettings.commodoreChip"), (
-              <CoordinateWords display={commodoreDisplay} roleLabel={t("commodore.composerSettings.commodoreShort")} />
-            ))}
-            {chip("commander", `${t("commodore.settings.commander")}: ${judgment ? commanderWord : coordinateTitle(commanderDisplay)}`, t("commodore.composerSettings.commanderChip"), judgment ? (
-              <>
-                <CommodoreJudgmentMark />
-                <span className="commodore-composer-chip-role" aria-hidden="true">{t("commodore.composerSettings.commanderShort")}</span>
-                <span className="commodore-composer-chip-value">{commanderWord}</span>
-              </>
-            ) : (
-              <CoordinateWords display={commanderDisplay} roleLabel={t("commodore.composerSettings.commanderShort")} />
-            ))}
-            {chip("theaters", `${ct("theaterInbox.theaters.page")} ${theaterCount}`, ct("theaterInbox.theaters.page"), (
-              <>
-                <svg className="commodore-composer-chip-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h4l1.2 1.4h5.8v6.6h-11z" /></svg>
-                <span className="commodore-composer-chip-count">{theaterCount}</span>
-              </>
-            ))}
-          </div>
-        </div>
+      <div ref={chipsRef} className={`commodore-composer-chips${open !== null && !closing ? " is-open" : ""}${tipMuted ? " is-tip-muted" : ""}`} role="group" aria-label={t("commodore.composerSettings.region", { name })} onKeyDown={onChipKeyDown}>
+        <span
+          className={`commodore-composer-chip-ind${open !== null && !closing ? " is-open" : ""}${chipIndicator?.placed ? " is-placed" : ""}`}
+          style={chipIndicator ? { left: chipIndicator.left, width: chipIndicator.width } : undefined}
+          aria-hidden="true"
+        />
+        {chip("commodore", `${t("commodore.settings.model")}: ${coordinateTitle(commodoreDisplay)}`, null, (
+          <RoleCoordinate role="commodore" display={commodoreDisplay} warning={commodoreWarning} />
+        ))}
+        {chip("commander", `${t("commodore.settings.commander")}: ${judgment ? commanderWord : coordinateTitle(commanderDisplay)}`, null, judgment ? (
+          <RoleCoordinate role="commander" judgmentWord={commanderWord} warning={commanderWarning} />
+        ) : (
+          <RoleCoordinate role="commander" display={commanderDisplay} warning={commanderWarning} />
+        ))}
+        {chip("theaters", `${ct("theaterInbox.theaters.page")} ${theaterCount}`, ct("theaterInbox.theaters.page"), (
+          <>
+            <svg className="commodore-composer-chip-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h4l1.2 1.4h5.8v6.6h-11z" /></svg>
+            <span className="commodore-composer-chip-count">{theaterCount}</span>
+          </>
+        ))}
       </div>
       <PopupPortal open={open !== null} layerId={layerId} mode="modal">
         {open !== null ? (
@@ -629,7 +478,7 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
             <div className="commodore-settings-popover-head">
               <div className="commodore-settings-popover-title">
                 <span key={open} className="commodore-settings-popover-title-in">
-                  <strong id={titleId}>{tabLabel(open)}</strong>
+                  <strong id={titleId}>{open !== "theaters" ? <CommodoreRoleInsignia role={open} className="commodore-settings-popover-insignia" /> : null}{tabLabel(open)}</strong>
                   <span className="commodore-settings-popover-scope"><b>{name}</b> · {t("commodore.composerSettings.scope")}</span>
                 </span>
               </div>
@@ -701,22 +550,48 @@ function launchLabels(t: T) {
 }
 
 
-/** 칩의 좌표 낱말 — 글리프·모델·강도는 늘 보이고, 좁은 칩 줄에서는 역할 글자가 같은 공급자 글리프들을 구분한다. */
-function CoordinateWords({ display, roleLabel }: { readonly display: ReturnType<typeof modelCoordinateDisplay>; readonly roleLabel: string }) {
+/**
+ * 역할 칩의 몸 — 공급자 아이콘(라우팅이면 라우팅 글리프) 귀퉁이에 역할 표식이 붙고, 오른쪽에 모델·강도가 접혀 있다.
+ * 칩 줄에 마우스를 올리거나 초점이 들면 그 자리에서 낱말이 펼쳐진다(`.commodore-composer-chips:hover`). 역할 글자는 쓰지 않는다.
+ */
+function RoleCoordinate({ role, display, judgmentWord, warning }: {
+  readonly role: "commodore" | "commander";
+  readonly display?: ReturnType<typeof modelCoordinateDisplay>;
+  readonly judgmentWord?: string;
+  readonly warning: boolean;
+}) {
+  const removed = display?.struck && display.removedProvider ? display.removedProvider : null;
   return (
     <>
-      {display.struck && display.removedProvider ? <span className="fc-coord-provider-name">{display.removedProvider}</span> : <ProviderMark provider={display.provider} />}
-      <span className="commodore-composer-chip-role" aria-hidden="true">{roleLabel}</span>
-      <span className={`commodore-composer-chip-value fc-coord-trigger-model${display.struck ? " is-off" : ""}`}>{display.words.model}</span>
-      {display.words.effort ? <><span className="fc-coord-trigger-dot" aria-hidden="true">·</span><span className="fc-coord-trigger-effort">{display.words.effort}</span></> : null}
-      {display.badge ? <span className="fc-coord-trigger-badge">{display.badge}</span> : null}
+      <span className="commodore-composer-chip-mark">
+        {display ? <ProviderMark provider={removed ? null : display.provider} /> : <CommodoreJudgmentMark />}
+        <CommodoreRoleInsignia role={role} className="commodore-composer-chip-insignia" />
+        {warning ? <span className="commodore-composer-chips-warn" aria-hidden="true" /> : null}
+      </span>
+      <span className="commodore-composer-chip-words" aria-hidden="true">
+        <span>
+          {display ? (
+            <>
+              {removed ? <span className="fc-coord-provider-name">{removed}</span> : null}
+              <span className={`commodore-composer-chip-value fc-coord-trigger-model${display.struck ? " is-off" : ""}`}>{display.words.model}</span>
+              {display.words.effort ? <><span className="fc-coord-trigger-dot">·</span><span className="fc-coord-trigger-effort">{display.words.effort}</span></> : null}
+              {display.badge ? <span className="fc-coord-trigger-badge">{display.badge}</span> : null}
+            </>
+          ) : <span className="commodore-composer-chip-value">{judgmentWord}</span>}
+        </span>
+      </span>
     </>
   );
 }
 
-/** 지금 보여야 할 칩 줄 모습 — 접힌 요약 또는 펼친 줄. */
-function chipsToggleContent(wrapper: HTMLElement, expanded: boolean): HTMLElement | null {
-  return wrapper.querySelector<HTMLElement>(expanded ? ".commodore-composer-chips-expanded" : ".commodore-composer-chips-fold");
+/** 팝오버를 열거나 칸을 바꿀 때 추천 행 이름 위로 금빛을 한 번 훑는다 — 움직임 줄이기에서는 정적인 금빛만 남는다. */
+function sweepRecommended(panel: HTMLElement) {
+  if (prefersReducedMotion()) return;
+  panel.classList.remove("is-sweeping");
+  void panel.offsetWidth;
+  panel.classList.add("is-sweeping");
+  const owner = getOwnerWindow(panel) ?? window;
+  owner.setTimeout(() => panel.classList.remove("is-sweeping"), RECOMMEND_SHEEN_MS);
 }
 
 /** 열린 창 안에서 Tab이 도는 조작들 — 보이지 않는(display:none·숨은) 조작은 뺀다. */
@@ -800,13 +675,12 @@ function CoordinateList({ t, roster, value, fallback, labels, ariaLabel, judgmen
     onPick({ model, ...(effort ? { effort } : {}), ...(speedSupported(row) ? { speed: "standard" as const } : {}) });
   };
   const offRow = display.off && value.model ? { model: value.model, label: prettyModelId(value.model) } : null;
+  // 추천 행 — 역할 기준(지능 점수)에 닿는 강도가 있는 모델. 추천 박스 대신 목록 안에서 금빛으로 말하고, 열릴 때 위에서부터 차례로 빛이 훑는다.
+  let recommendOrder = 0;
+  const recommendDelay = (row: ObjectiveLaunchVariantRow): number | null => (guide && qualifying(rowScores(row), rowLadder(row), guide.threshold) ? recommendOrder++ : null);
 
   return (
     <div className="commodore-composer-coord" role="radiogroup" aria-label={ariaLabel}>
-      {guide && roster !== null ? <RecommendStrip t={t} guide={guide} roster={roster} activeModel={activeModel} activeEffort={effortNow} onPick={(row, effort) => {
-        const model = row.launch.model ?? row.id;
-        onPick({ model, effort, ...(speedSupported(row) ? { speed: "standard" as const } : {}) });
-      }} /> : null}
       {judgment ? (
         <button type="button" role="radio" aria-checked={judgmentActive} className={`commodore-composer-row is-extra${judgmentActive ? " is-active" : ""}`} onClick={() => { if (!judgmentActive) judgment.onPick(); }}>
           <CommodoreJudgmentMark />
@@ -831,6 +705,7 @@ function CoordinateList({ t, roster, value, fallback, labels, ariaLabel, judgmen
               const model = row.launch.model ?? row.id;
               const active = activeModel !== null && !display.off && findRosterRow(roster, activeModel) === row;
               const hasTrack = active && (row.chips?.length ?? 0) > 0;
+              const recommended = recommendDelay(row);
               const readout = active && guide ? (
                 <ScoreReadout
                   key={`${row.id}:readout`}
@@ -841,7 +716,11 @@ function CoordinateList({ t, roster, value, fallback, labels, ariaLabel, judgmen
                 />
               ) : null;
               return [
-                <div key={row.id} className={`commodore-composer-row-line${active ? " is-active" : ""}`}>
+                <div
+                  key={row.id}
+                  className={`commodore-composer-row-line${active ? " is-active" : ""}${recommended !== null ? " is-recommended" : ""}`}
+                  style={recommended !== null ? { "--recommend-delay": `${recommended * 45}ms` } as CSSProperties : undefined}
+                >
                   <button type="button" role="radio" aria-checked={active} className={`commodore-composer-row${active ? " is-active" : ""}`} onClick={() => pickRow(row)}>
                     <ProviderMark provider={provider ?? launchProviderFromModelId(model)} />
                     <span className="commodore-composer-row-label">{row.label}</span>
@@ -957,56 +836,6 @@ function EffortSegment({ row, value, auto, ariaLabel, qualifies = null, scoreTit
           onClick={() => choose(option.id)}
         >{option.label}</button>
       ))}
-    </div>
-  );
-}
-
-/**
- * 추천 바로가기 줄 — 역할 기준에 닿는 모델을 그 가장 낮은 강도와 함께 모은다. 그 강도의 점수가 높은 순이고,
- * 같으면 로스터 순서다. 누르면 그 모델·강도로 바로 바뀐다.
- */
-function RecommendStrip({ t, guide, roster, activeModel, activeEffort, onPick }: {
-  readonly t: T;
-  readonly guide: RoleGuide;
-  readonly roster: ModelRoster;
-  readonly activeModel: string | null;
-  readonly activeEffort: string | null;
-  readonly onPick: (row: ObjectiveLaunchVariantRow, effort: string) => void;
-}) {
-  const picks = roster.flatMap((group) => group.rows.flatMap((row) => {
-    const pick = qualifying(rowScores(row), rowLadder(row), guide.threshold);
-    return pick ? [{ row, provider: launchProviderFromGroupId(group.id) ?? launchProviderFromModelId(row.launch.model ?? row.id), ...pick }] : [];
-  })).map((item, index) => ({ ...item, index })).sort((left, right) => right.score - left.score || left.index - right.index);
-  if (picks.length === 0) return null;
-  return (
-    <div className="commodore-intel-rec" role="group" aria-label={t("commodore.intel.recHead")}>
-      <div className="commodore-intel-rec-head">
-        <RankMark role={guide.role} />
-        <span>{t("commodore.intel.recHead")}</span>
-        <small>{t("commodore.intel.recNote", { n: guide.threshold })}</small>
-      </div>
-      <div className="commodore-intel-rec-list">
-        {picks.map((item) => {
-          const model = item.row.launch.model ?? item.row.id;
-          const on = activeModel !== null && findRosterRow(roster, activeModel) === item.row && activeEffort === item.effort;
-          return (
-            <button
-              key={item.row.id}
-              type="button"
-              className={`commodore-intel-rec-chip${on ? " is-on" : ""}`}
-              aria-pressed={on}
-              title={t("commodore.intel.recPickTitle", { model: item.row.label, effort: effortWord(item.effort), n: item.score })}
-              data-model={model}
-              onClick={() => onPick(item.row, item.effort)}
-            >
-              <ProviderMark provider={item.provider} />
-              <span>{item.row.label}</span>
-              <span className="commodore-intel-rec-eff">{effortWord(item.effort)}</span>
-              <span className="commodore-intel-rec-score">{item.score}</span>
-            </button>
-          );
-        })}
-      </div>
     </div>
   );
 }

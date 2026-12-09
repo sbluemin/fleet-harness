@@ -2,6 +2,7 @@ import { DEFAULT_FONTS, readFontSettings } from "@fleet-console/protocol/feature
 import { resolveExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { sanitizeShortcutBindings } from "@fleet-console/protocol/features/settings/shared/shortcuts";
 import { DEFAULT_AVATAR_FUZZ, sanitizeAvatarFuzz } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { sanitizeCommodoreChatWidth } from "@fleet-console/protocol/features/commodore/shared/chat-width";
 import { ApiError } from "../../../core/client/src/integration/api.js";
 import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
@@ -183,8 +184,8 @@ function assertGlobalSettingsState(value: unknown, status: number): GlobalSettin
     // 구서버 응답에는 lightMotion 대신 이전 두 필드만 있다 — 하나라도 켜져 있었으면 켠다.
     lightMotion: payload.lightMotion ?? (payload.reduceMotion === true || payload.calmAvatars === true),
     avatarFuzz: sanitizeAvatarFuzz(payload.avatarFuzz) ?? DEFAULT_AVATAR_FUZZ,
-    // 구서버 응답에는 없다 — 칩 줄의 기본은 접힘이다.
-    commodoreComposerChipsExpanded: payload.commodoreComposerChipsExpanded === true,
+    // 구서버 응답에는 없다 — 대화 폭의 기본은 가운데 칸을 채우는 `full`이다.
+    commodoreChatWidth: sanitizeCommodoreChatWidth(payload.commodoreChatWidth) ?? "full",
     // 키 없음·손상값은 null이다 — "저장된 적 없음"과 명시 저장을 구분한다.
     lowerUnfocusedFrameRate: payload.lowerUnfocusedFrameRate !== false,
     taskforceBubbleColor: payload.taskforceBubbleColor === true,
