@@ -2358,10 +2358,10 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-chat-shell {
   position: absolute;
   left: calc(var(--world-sidebar-inset, 0px) + var(--space-3));
-  bottom: var(--space-3);
+  bottom: 52px;
   transform: none;
   z-index: 6;
-  width: max(200px, min(560px, calc((100% - var(--world-sidebar-inset, 0px)) / 2 - 184px)));
+  width: min(var(--world-chat-width, 420px), calc(100% - var(--world-sidebar-inset, 0px) - 340px));
   max-width: calc(100% - var(--world-sidebar-inset, 0px) - 24px);
   display: flex;
   flex-direction: column;
@@ -2370,14 +2370,9 @@ html[data-window-drag="true"] .the-world-root :is(
   transition: opacity var(--duration-fast) var(--ease-soft), transform var(--duration-base) var(--ease-spring);
 }
 
-/* 펼친 채팅: 기본 1280 기준 660px(x292~952), 1440 기준 680px(x292~972) — 우하단 미니맵(x1128~ / x1288~) 앞에서 끝난다. */
-.the-world-chat-shell.is-active {
-  width: min(var(--world-chat-width, 680px), calc(100% - var(--world-sidebar-inset, 0px) - 340px));
-}
-
 /* 사용자 지정 폭: 좌측 여백 12px + 미니맵 예약(136 + 16 + 12 = 164px)까지만 늘어난다(`clampChatWidth`와 동일 기준). */
-.the-world-chat-shell.is-active.has-custom-width {
-  width: min(var(--world-chat-width, 680px), calc(100% - var(--world-sidebar-inset, 0px) - 176px));
+.the-world-chat-shell.has-custom-width {
+  width: min(var(--world-chat-width, 420px), calc(100% - var(--world-sidebar-inset, 0px) - 176px));
 }
 
 .the-world-chat-shell.is-resizing {
@@ -2393,134 +2388,16 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 /* U2: 확장 전술 지도(428px + 우측 16px)가 우하단에 열려 있으면 좌하단 고정 채팅의 우측 경계를 지도 좌단 12px 앞까지로 제한
-   (좌측 여백 12 + 지도 444 + 간격 12 = 468px). 1280 기준 펼친 채팅 ≤ 532px(x292~824). */
-.the-world-root[data-tactical-map-open="true"] .the-world-chat-shell {
-  max-width: max(240px, calc(100% - var(--world-sidebar-inset, 0px) - 468px));
-}
-
-.the-world-root[data-tactical-map-open="true"] .the-world-chat-shell.is-active,
-.the-world-root[data-tactical-map-open="true"] .the-world-chat-shell.is-active.has-custom-width {
-  width: min(var(--world-chat-width, 680px), max(260px, calc(100% - var(--world-sidebar-inset, 0px) - 468px)));
+   (좌측 여백 12 + 지도 444 + 간격 12 = 468px). */
+.the-world-root[data-tactical-map-open="true"] .the-world-chat-shell,
+.the-world-root[data-tactical-map-open="true"] .the-world-chat-shell.has-custom-width {
+  width: min(var(--world-chat-width, 420px), max(260px, calc(100% - var(--world-sidebar-inset, 0px) - 468px)));
   max-width: none;
 }
 
-/* 고칠 것 12: 미니맵 위 우측 플로팅 승인 카드(336px + 우측 16px) 오픈 시 앰비언트 채팅 우측 경계를 카드 좌단 12px 앞까지로 제한
-   (좌측 여백 12 + 카드 352 + 간격 12 = 376px). 기본 앰비언트 폭 clamp가 이미 더 좁으므로 좁은 화면 안전망 역할. */
+/* 고칠 것 12: 미니맵 위 우측 플로팅 승인 카드(336px + 우측 16px) 오픈 시 비활성 채팅 우측 경계를 카드 좌단 12px 앞까지로 제한 */
 .the-world-root[data-approval-card-open="true"]:not([data-tactical-map-open="true"]) .the-world-chat-shell:not(.is-active) {
   max-width: max(200px, calc(100% - var(--world-sidebar-inset, 0px) - 376px));
-}
-
-/* 기본 비활성(앰비언트) 상태: 게임 화면 위 떠 있는 미니 말풍선 + 좌하단 Enter 트리거 */
-.the-world-chat-ambient {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: flex-end;
-  gap: 6px;
-  max-height: min(410px, 52vh);
-  overflow: visible;
-  opacity: 1;
-  transform: translateY(0);
-  pointer-events: none;
-  transition:
-    opacity var(--duration-fast) var(--ease-soft),
-    transform var(--duration-base) var(--ease-spring);
-}
-
-.the-world-chat-shell.is-active .the-world-chat-ambient {
-  opacity: 0;
-  transform: translateY(6px);
-  visibility: hidden;
-  pointer-events: none;
-}
-
-.the-world-chat-ambient-lines,
-.the-world-chat-feed {
-  width: 100%;
-  max-height: min(360px, 46vh);
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  gap: 6px;
-  padding: 6px 4px 2px;
-  border-radius: 0;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-  color: oklch(96% 0.006 85);
-  overflow: visible;
-  pointer-events: none;
-  opacity: 1;
-  transform: translateY(0);
-  transition:
-    opacity var(--duration-base) var(--ease-soft),
-    max-height var(--duration-base) var(--ease-soft),
-    transform var(--duration-base) var(--ease-soft);
-}
-
-.the-world-chat-ambient-lines.is-faded,
-.the-world-chat-feed.is-faded {
-  max-height: 0;
-  padding: 0;
-  overflow: hidden;
-  opacity: 0;
-  visibility: hidden;
-  transform: translateY(8px);
-  transition:
-    opacity var(--duration-base) var(--ease-soft),
-    max-height var(--duration-base) var(--ease-soft),
-    transform var(--duration-base) var(--ease-soft),
-    visibility 0s linear var(--duration-base);
-}
-
-.the-world-chat-ambient-lines .the-world-chat-row,
-.the-world-chat-feed .the-world-chat-row {
-  flex-shrink: 0;
-  pointer-events: none;
-}
-
-.the-world-chat-ambient-lines .the-world-chat-bubble,
-.the-world-chat-feed .the-world-chat-bubble {
-  backdrop-filter: blur(10px) saturate(125%);
-  box-shadow: 0 3px 12px oklch(0% 0 none / 18%), inset 0 1px 0 oklch(100% 0 none / 14%);
-  text-shadow: 0 1px 2px oklch(0% 0 none / 48%);
-}
-
-.the-world-chat-ambient-lines .the-world-chat-bubble.is-other,
-.the-world-chat-feed .the-world-chat-bubble.is-other {
-  background: oklch(14% 0.016 258 / 68%);
-  border-color: oklch(100% 0 none / 20%);
-  padding: 6px 10px;
-}
-
-.the-world-chat-ambient-head {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  margin-bottom: 2px;
-  max-width: 100%;
-  min-width: 0;
-}
-
-.the-world-chat-ambient-name {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: oklch(98% 0.008 85);
-  font-family: var(--font-ui);
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-bold);
-  line-height: 1.2;
-  white-space: nowrap;
-  flex-shrink: 0;
-  cursor: pointer;
-  pointer-events: auto;
-  text-shadow: 0 1px 2px oklch(0% 0 none / 60%);
-}
-
-.the-world-chat-ambient-name:hover {
-  text-decoration: underline;
 }
 
 .the-world-chat-sender-context {
@@ -2542,85 +2419,17 @@ html[data-window-drag="true"] .the-world-root :is(
   text-shadow: none;
 }
 
-.the-world-chat-ambient-lines .the-world-chat-sender,
-.the-world-chat-feed .the-world-chat-sender {
-  text-shadow: 0 1px 3px oklch(0% 0 none / 92%), 0 0 8px oklch(0% 0 none / 68%);
-}
-
-.the-world-chat-ambient-lines .the-world-chat-actor-link,
-.the-world-chat-ambient-lines .the-world-chat-avatar-btn,
-.the-world-chat-ambient-lines .the-world-chat-bubble.is-ask {
-  pointer-events: auto;
-}
-
-.the-world-chat-ambient-bar {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  pointer-events: none;
-}
-
-.the-world-chat-ambient-trigger {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 12px 0 9px;
-  border: 1px solid oklch(100% 0 none / 16%);
-  border-radius: var(--radius-pill);
-  background: oklch(10% 0.014 255 / 58%);
-  color: oklch(92% 0.006 255);
-  box-shadow: var(--shadow-soft);
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  white-space: nowrap;
-  pointer-events: auto;
-  cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft), transform var(--duration-fast) var(--ease-soft);
-}
-
-.the-world-chat-ambient-trigger:hover {
-  background: oklch(14% 0.014 255 / 86%);
-  border-color: color-mix(in oklab, var(--world-ink-amber) 56%, transparent);
-  color: oklch(99% 0 none);
-  transform: translateY(-1px);
-}
-
-.the-world-chat-ambient-trigger:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
-}
-
-/* 활성 상태: 바닥 기준 GPU 합성(transform + opacity) 부드러운 확장/수축 애니메이션 */
+/* 단일 통합 채팅 패널 래퍼: 평소·활성 모두 동일 위치·크기로 상시 표시하며, 활성 시 외곽 글래스만 부드럽게 전환한다 */
 .the-world-chat-panel-wrap {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  position: relative;
   width: 100%;
-  opacity: 0;
-  visibility: hidden;
-  transform-origin: bottom left;
-  transform: translateY(14px) scale(0.95, 0.84);
+  opacity: 1;
+  visibility: visible;
   pointer-events: none;
-  transition:
-    opacity var(--duration-fast) var(--ease-soft),
-    transform var(--duration-base) var(--ease-spring),
-    visibility 0s linear var(--duration-base);
 }
 
 .the-world-chat-shell.is-active .the-world-chat-panel-wrap {
-  opacity: 1;
-  visibility: visible;
-  transform: translateY(0) scale(1, 1);
   pointer-events: auto;
-  transition:
-    opacity var(--duration-fast) var(--ease-soft),
-    transform var(--duration-base) var(--ease-spring),
-    visibility 0s linear 0s;
 }
 
 .the-world-chat-panel-inner {
@@ -2631,14 +2440,20 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-chat {
   position: relative;
   width: 100%;
-  height: min(360px, calc(100dvh - 110px));
+  height: min(320px, calc(100dvh - 140px));
   display: flex;
   flex-direction: row;
   border-radius: 16px;
   border: 1px solid oklch(100% 0 none / 15%);
   overflow: visible;
   pointer-events: auto;
-  transition: height var(--duration-base) var(--ease-spring), background var(--duration-fast) var(--ease-soft);
+  transition:
+    height var(--duration-base) var(--ease-spring),
+    background 240ms var(--ease-soft),
+    border-color 240ms var(--ease-soft),
+    box-shadow 240ms var(--ease-soft),
+    backdrop-filter 240ms var(--ease-soft),
+    -webkit-backdrop-filter 240ms var(--ease-soft);
 }
 
 .the-world-chat.is-backdrop-ghost {
@@ -2659,11 +2474,11 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-chat.is-expanded {
-  height: min(480px, calc(100dvh - 110px));
+  height: min(480px, calc(100dvh - 140px));
 }
 
 .the-world-chat.has-custom-height {
-  height: min(var(--world-chat-height, 360px), calc(100dvh - 110px));
+  height: min(var(--world-chat-height, 320px), calc(100dvh - 140px));
 }
 
 .the-world-chat.is-resizing {
@@ -2808,22 +2623,14 @@ html[data-window-drag="true"] .the-world-root :is(
   box-shadow: var(--shadow-soft);
 }
 
-/* 좁은 화면: 중앙 퀵 바 옆에 둘 폭이 없으므로 좌하단 채팅을 퀵 바(28px + 12px) 위로 올리고 가시 폭 전체를 쓴다. */
-@container (max-width: 900px) {
-  .the-world-chat-shell.is-ambient {
-    bottom: 52px;
-    width: min(440px, calc(100% - var(--world-sidebar-inset, 0px) - 24px));
-  }
-}
-
+/* 좁은 화면: 가시 폭 안에서 안전하게 맞춘다. */
 @container (max-width: 780px) {
-  .the-world-chat-shell,
-  .the-world-chat-shell.is-active {
-    width: min(560px, calc(100% - var(--world-sidebar-inset, 0px) - 24px));
+  .the-world-chat-shell {
+    width: min(420px, calc(100% - var(--world-sidebar-inset, 0px) - 24px));
   }
 
-  .the-world-chat-shell.is-active.has-custom-width {
-    width: min(var(--world-chat-width, 560px), calc(100% - var(--world-sidebar-inset, 0px) - 24px));
+  .the-world-chat-shell.has-custom-width {
+    width: min(var(--world-chat-width, 420px), calc(100% - var(--world-sidebar-inset, 0px) - 24px));
   }
 }
 
@@ -2837,6 +2644,7 @@ html[data-window-drag="true"] .the-world-root :is(
   gap: var(--space-2);
   padding: var(--space-2) 0;
   border-right: 1px solid var(--world-read-divider);
+  transition: border-color 240ms var(--ease-soft);
 }
 
 .the-world-chat-rail-btn {
@@ -10897,77 +10705,7 @@ html[data-window-drag="true"] .the-world-root :is(
   background: oklch(100% 0 none / 9%);
 }
 
-/* 앰비언트 채팅 2줄 클램프 · 클릭 펼침 · 접기/펼치기 토글 */
-.the-world-chat-ambient-bar {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
 
-.the-world-chat-ambient-lines .the-world-chat-bubble.is-clamped {
-  pointer-events: auto;
-  cursor: pointer;
-}
-
-.the-world-chat-ambient-lines .the-world-chat-bubble.is-clamped .the-world-chat-bubble-body {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.the-world-chat-ambient-lines .the-world-chat-bubble.is-expanded-line {
-  pointer-events: auto;
-  cursor: pointer;
-}
-
-.the-world-chat-collapse-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 28px;
-  padding: 0 9px;
-  border-radius: var(--radius-pill);
-  background: oklch(13% 0.016 258 / 78%);
-  backdrop-filter: blur(12px);
-  border: 1px solid oklch(100% 0 none / 14%);
-  color: oklch(88% 0.01 255);
-  font-family: var(--font-ui);
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-medium);
-  pointer-events: auto;
-  cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft);
-}
-
-.the-world-chat-collapse-btn:hover {
-  background: oklch(20% 0.022 258 / 92%);
-  border-color: color-mix(in oklab, var(--world-ink-amber) 48%, transparent);
-  color: oklch(98% 0.006 85);
-}
-
-.the-world-chat-collapse-btn.is-collapsed {
-  border-color: color-mix(in oklab, var(--world-ink-cerulean) 46%, oklch(100% 0 none / 14%));
-}
-
-.the-world-chat-collapse-btn:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
-}
-
-.the-world-chat-collapse-count {
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--world-ink-amber) 24%, oklch(20% 0.02 258));
-  color: color-mix(in oklab, var(--world-ink-amber) 50%, oklch(96% 0.008 85));
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-bold);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
 
 /* 함대 우체통 모달 (WorldMailbox) */
 .the-world-mailbox-modal {
@@ -12384,12 +12122,11 @@ html[data-window-drag="true"] .the-world-root :is(
 
 @media (prefers-reduced-motion: reduce) {
   .the-world-chat-shell,
-  .the-world-chat-ambient,
-  .the-world-chat-ambient-lines,
-  .the-world-chat-ambient-lines .the-world-chat-bubble,
-  .the-world-chat-ambient-trigger,
   .the-world-chat-panel-wrap,
   .the-world-chat,
+  .the-world-chat-rail,
+  .the-world-chat-head::after,
+  .the-world-chat-composer,
   .the-world-interact-prompt-bob,
   .the-world-interact-prompt,
   .the-world-urgent-beacon,
@@ -12431,9 +12168,7 @@ html[data-window-drag="true"] .the-world-root :is(
   .the-world-tools-popover,
   .the-world-mailbox-modal,
   .the-world-toast,
-  .the-world-fish-pond-btn,
-  .the-world-chat-collapse-btn,
-  .the-world-chat-feed {
+  .the-world-fish-pond-btn {
     animation: none;
     transition: none;
   }
@@ -12459,7 +12194,6 @@ html[data-window-drag="true"] .the-world-root :is(
   .the-world-wr-ghost-btn:focus-visible,
   .the-world-wr-atlas-visit:focus-visible,
   .the-world-wr-atlas-btn:focus-visible,
-  .the-world-chat-collapse-btn:focus-visible,
   .the-world-fish-pond-btn:focus-visible,
   .the-world-fish-release-btn:focus-visible,
   .the-world-fish-catch-close:focus-visible,
@@ -12506,7 +12240,6 @@ html[data-window-drag="true"] .the-world-root :is(
   .the-world-primary-action:focus-visible,
   .the-world-input:focus-visible,
   .the-world-chat-input:focus-visible,
-  .the-world-chat-ambient-trigger:focus-visible,
   .the-world-panel-tab:focus-visible,
   .the-world-district-owner:focus-visible,
   .the-world-district-switch-pill:focus-visible,
@@ -16270,34 +16003,6 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-hud-ink-strong);
 }
 
-.the-world-chat-shell:not(.is-active) .the-world-chat-ambient-trigger,
-.the-world-chat-shell:not(.is-active) .the-world-chat-collapse-btn {
-  background: var(--world-hud-recessed-bg);
-  backdrop-filter: blur(14px) saturate(135%);
-  -webkit-backdrop-filter: blur(14px) saturate(135%);
-  border-color: var(--world-hud-recessed-border);
-  box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
-  color: var(--world-hud-ink);
-  opacity: var(--world-hud-recessed-opacity);
-}
-
-.the-world-chat-shell:not(.is-active) .the-world-chat-ambient-trigger:hover,
-.the-world-chat-shell:not(.is-active) .the-world-chat-ambient-trigger:focus-visible,
-.the-world-chat-shell:not(.is-active) .the-world-chat-collapse-btn:hover,
-.the-world-chat-shell:not(.is-active) .the-world-chat-collapse-btn:focus-visible {
-  opacity: 1;
-  background: var(--world-hud-glass-hover);
-  border-color: color-mix(in oklab, var(--world-ink-amber) 48%, var(--world-hud-border));
-  color: var(--world-hud-ink-strong);
-}
-
-.the-world-chat-shell:not(.is-active) .the-world-chat-ambient-trigger .the-world-keycap {
-  background: var(--world-glass-keycap);
-  border-color: var(--world-glass-keycap-border);
-  box-shadow: var(--world-glass-keycap-shadow);
-  color: var(--world-hud-ink);
-}
-
 /* 몰입형 활동 하단 배너(비행·불멍·낚시·관전) 글래스 톤 통일 */
 .the-world-overview-banner,
 .the-world-fishing-hud,
@@ -18375,46 +18080,16 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-hud-ink-strong);
 }
 
-/* 1-5. 앰비언트 채팅 말풍선 · 입력창 · 빠른 칩 */
-.the-world-root .the-world-chat-ambient-lines,
-.the-world-root .the-world-chat-feed {
-  color: var(--world-hud-ink-strong);
-}
-
-.the-world-root .the-world-chat-ambient-lines .the-world-chat-bubble,
-.the-world-root .the-world-chat-feed .the-world-chat-bubble {
-  backdrop-filter: blur(14px) saturate(140%);
-  -webkit-backdrop-filter: blur(14px) saturate(140%);
-  box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
-  text-shadow: var(--world-read-text-shadow);
-}
-
-.the-world-root .the-world-chat-ambient-lines .the-world-chat-bubble.is-other,
-.the-world-root .the-world-chat-feed .the-world-chat-bubble.is-other {
-  background: var(--world-hud-glass);
-  border-color: var(--world-hud-border);
-  color: var(--world-hud-ink-strong);
-}
-
-.the-world-root .the-world-chat-ambient-name {
-  color: var(--world-hud-ink-strong);
-  text-shadow: var(--world-read-text-shadow);
-}
-
+/* 1-5. 채팅 발신자 컨텍스트 배지 */
 .the-world-root .the-world-chat-sender-context {
   border-color: var(--world-read-border-subtle);
   background: var(--world-read-chip);
   color: var(--world-hud-ink-muted);
 }
 
-.the-world-root[data-sky-phase="day"] .the-world-chat-ambient-lines .the-world-chat-sender,
-.the-world-root[data-sky-phase="day"] .the-world-chat-feed .the-world-chat-sender {
-  text-shadow: 0 1px 2px oklch(100% 0 none / 80%);
-}
-
 /* ── Tier 2 (읽기 단): 같은 색온도·테두리·하이라이트 + 가독성 강화 불투명도 ── */
 
-/* 2-1. 펼친 채팅 로그 본체 · 레일 · 말풍선 · 입력창 · 빠른 칩 · 멘션/설정 팝오버 */
+/* 2-1. 통합 채팅 로그 본체 · 레일 · 말풍선 · 입력창 · 빠른 칩 · 멘션/설정 팝오버 */
 .the-world-root .the-world-chat {
   border-color: var(--world-read-border);
   color: var(--world-hud-ink-strong);
@@ -18441,62 +18116,68 @@ html[data-window-drag="true"] .the-world-root :is(
   box-shadow: var(--world-read-shadow), inset 0 1px 0 var(--world-read-highlight);
 }
 
-/* 완전히 숨겨진 채팅 패널·페이드된 앰비언트 말풍선은 닫힘 트랜지션 완료 뒤에만 backdrop-filter 합성을 해제한다. */
-.the-world-root .the-world-chat-shell:is(:not(.is-active), .is-hidden) .the-world-chat {
+/* 평소(비활성) 및 숨김 상태에서는 외곽 글래스(배경·흐림·테두리·그림자)만 제거하고 동일 패널 구성·크기를 유지한다. */
+.the-world-root .the-world-chat-shell:is(.is-ambient, .is-hidden) .the-world-chat {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
 
-.the-world-root .the-world-chat-shell:is(:not(.is-active), .is-hidden) .the-world-chat:not(.is-resizing) {
-  transition:
-    height var(--duration-base) var(--ease-spring),
-    background var(--duration-fast) var(--ease-soft),
-    backdrop-filter 0s linear var(--duration-base),
-    -webkit-backdrop-filter 0s linear var(--duration-base);
+.the-world-root .the-world-chat-shell.is-ambient .the-world-chat {
+  pointer-events: none;
 }
 
-.the-world-root .the-world-chat-shell:is(.is-active, .is-hidden) .the-world-chat-ambient .the-world-chat-bubble:not(.is-ask),
-.the-world-root :is(.the-world-chat-ambient-lines, .the-world-chat-feed).is-faded .the-world-chat-bubble:not(.is-ask) {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  transition:
-    backdrop-filter 0s linear var(--duration-base),
-    -webkit-backdrop-filter 0s linear var(--duration-base);
+.the-world-root .the-world-chat-shell.is-ambient :is(
+  .the-world-chat-rail,
+  .the-world-chat-head,
+  .the-world-chat-composer-wrap,
+  .the-world-chat-bubble,
+  .the-world-chat-avatar-btn,
+  .the-world-chat-actor-link,
+  .the-world-chat-reply-btn,
+  .the-world-chat-notice-pill,
+  .the-world-chat-resize-edge,
+  .the-world-chat-resize-corner
+) {
+  pointer-events: auto;
 }
 
-.the-world-root .the-world-chat-shell:is(.is-active, .is-hidden) .the-world-chat-ambient .the-world-chat-bubble.is-ask,
-.the-world-root :is(.the-world-chat-ambient-lines, .the-world-chat-feed).is-faded .the-world-chat-bubble.is-ask {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  transition:
-    background var(--duration-fast) var(--ease-soft),
-    border-color var(--duration-fast) var(--ease-soft),
-    transform var(--duration-fast) var(--ease-soft),
-    backdrop-filter 0s linear var(--duration-base),
-    -webkit-backdrop-filter 0s linear var(--duration-base);
+.the-world-root .the-world-chat-shell.is-ambient .the-world-chat-rail {
+  border-right-color: transparent;
 }
 
-.the-world-root .the-world-chat-shell:is(.is-active, .is-hidden) .the-world-chat-ambient .the-world-chat-ambient-trigger {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  transition:
-    background var(--duration-fast) var(--ease-soft),
-    border-color var(--duration-fast) var(--ease-soft),
-    color var(--duration-fast) var(--ease-soft),
-    transform var(--duration-fast) var(--ease-soft),
-    backdrop-filter 0s linear var(--duration-base),
-    -webkit-backdrop-filter 0s linear var(--duration-base);
+.the-world-root .the-world-chat-shell.is-ambient .the-world-chat-head::after {
+  opacity: 0;
 }
 
-.the-world-root .the-world-chat-shell:is(.is-active, .is-hidden) .the-world-chat-ambient .the-world-chat-collapse-btn {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  transition:
-    background var(--duration-fast) var(--ease-soft),
-    border-color var(--duration-fast) var(--ease-soft),
-    color var(--duration-fast) var(--ease-soft),
-    backdrop-filter 0s linear var(--duration-base),
-    -webkit-backdrop-filter 0s linear var(--duration-base);
+.the-world-root .the-world-chat-shell.is-ambient .the-world-chat-composer {
+  border-top-color: transparent;
+}
+
+.the-world-root .the-world-chat-shell.is-ambient .the-world-chat-resize-edge.is-top::after {
+  opacity: 0;
+}
+
+.the-world-root .the-world-chat-shell.is-ambient :is(.the-world-chat-rail-btn, .the-world-chat-icon-btn):not(.is-active) {
+  background: var(--world-read-chip);
+  border-color: var(--world-read-border-subtle);
+  color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-chat-shell.is-ambient .the-world-chat-rail-btn:hover,
+.the-world-root .the-world-chat-shell.is-ambient .the-world-chat-icon-btn:hover {
+  background: var(--world-read-chip-hover);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-chat-head::after {
+  transition: opacity 240ms var(--ease-soft);
+}
+
+.the-world-root .the-world-chat-composer {
+  transition: border-color 240ms var(--ease-soft);
 }
 
 .the-world-root .the-world-chat-rail {
@@ -18631,14 +18312,14 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-hud-ink-strong);
 }
 
-.the-world-root[data-sky-phase="day"] .the-world-chat-actor-link[data-tone="crimson"] { color: var(--world-ink-crimson); }
-.the-world-root[data-sky-phase="day"] .the-world-chat-actor-link[data-tone="amber"] { color: var(--world-ink-amber); }
-.the-world-root[data-sky-phase="day"] .the-world-chat-actor-link[data-tone="moss"] { color: var(--world-ink-moss); }
-.the-world-root[data-sky-phase="day"] .the-world-chat-actor-link[data-tone="teal"] { color: var(--world-ink-teal); }
-.the-world-root[data-sky-phase="day"] .the-world-chat-actor-link[data-tone="cerulean"] { color: var(--world-ink-cerulean); }
-.the-world-root[data-sky-phase="day"] .the-world-chat-actor-link[data-tone="indigo"] { color: var(--world-ink-indigo); }
-.the-world-root[data-sky-phase="day"] .the-world-chat-actor-link[data-tone="plum"] { color: var(--world-ink-plum); }
-.the-world-root[data-sky-phase="day"] .the-world-chat-actor-link[data-tone="rose"] { color: var(--world-ink-rose); }
+.the-world-root .the-world-chat-actor-link[data-tone="crimson"] { color: var(--world-ink-crimson); }
+.the-world-root .the-world-chat-actor-link[data-tone="amber"] { color: var(--world-ink-amber); }
+.the-world-root .the-world-chat-actor-link[data-tone="moss"] { color: var(--world-ink-moss); }
+.the-world-root .the-world-chat-actor-link[data-tone="teal"] { color: var(--world-ink-teal); }
+.the-world-root .the-world-chat-actor-link[data-tone="cerulean"] { color: var(--world-ink-cerulean); }
+.the-world-root .the-world-chat-actor-link[data-tone="indigo"] { color: var(--world-ink-indigo); }
+.the-world-root .the-world-chat-actor-link[data-tone="plum"] { color: var(--world-ink-plum); }
+.the-world-root .the-world-chat-actor-link[data-tone="rose"] { color: var(--world-ink-rose); }
 
 /* 채팅 입력창 · 빠른 칩 · 멘션 · 설정 */
 .the-world-root .the-world-chat-composer {
@@ -19990,12 +19671,7 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-hud-ink-muted);
 }
 
-/* 채팅 보조 컨트롤(검색 바 · 최신 이동 · 원클릭 답장 · 접힘 카운트) */
-.the-world-root .the-world-chat-collapse-count {
-  background: color-mix(in oklab, var(--world-ink-amber) 20%, var(--world-read-card));
-  color: var(--world-ink-amber);
-}
-
+/* 채팅 보조 컨트롤(검색 바 · 최신 이동 · 원클릭 답장) */
 .the-world-root .the-world-chat-search-bar {
   border-color: var(--world-read-border);
   background: var(--world-read-field);
@@ -21677,22 +21353,6 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root .the-world-chat-target-pill {
   border: 1px solid var(--world-read-border-subtle);
   background: var(--world-read-card);
-  color: var(--world-hud-ink-strong);
-}
-
-.the-world-root .the-world-chat-ambient-lines .the-world-chat-target-pill {
-  padding: 2px 8px;
-  border: 1px solid var(--world-hud-border);
-  background: var(--world-hud-glass);
-  backdrop-filter: blur(14px) saturate(145%);
-  -webkit-backdrop-filter: blur(14px) saturate(145%);
-  box-shadow: 0 2px 8px oklch(12% 0.02 240 / 12%), inset 0 1px 0 var(--world-hud-border-highlight);
-  color: var(--world-hud-ink-strong);
-}
-
-.the-world-root .the-world-chat-ambient-lines .the-world-chat-bubble.is-ask {
-  background: var(--world-read-bubble-ask-bg);
-  border-color: var(--world-read-bubble-ask-border);
   color: var(--world-hud-ink-strong);
 }
 
@@ -25471,12 +25131,6 @@ html[data-window-drag="true"] .the-world-root :is(
 
 /* V5: 하단 이모트 바·채팅 도크 고대비 잉크 및 상단 HUD 배지 균형 */
 .the-world-root .the-world-quick-bar .the-world-quick-btn {
-  color: var(--world-hud-ink-strong);
-  font-weight: var(--weight-medium);
-}
-
-.the-world-root .the-world-chat-shell:not(.is-active) .the-world-chat-ambient-trigger,
-.the-world-root .the-world-chat-shell:not(.is-active) .the-world-chat-collapse-btn {
   color: var(--world-hud-ink-strong);
   font-weight: var(--weight-medium);
 }

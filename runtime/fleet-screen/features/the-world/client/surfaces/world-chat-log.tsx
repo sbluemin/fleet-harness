@@ -33,8 +33,6 @@ import {
   openActorDialogue,
   pushActorSpeech,
   requestApproachActor,
-  setAmbientChatCollapsed,
-  useAmbientChatCollapsed,
   useWorldStore,
 } from "../world-store.js";
 import { playSend, playWakeChime } from "../engine/world-audio.js";
@@ -67,8 +65,8 @@ interface StoredChatPrefs {
 
 const PREFS_STORAGE_KEY = "fleet.theWorld.chatPrefs.v3";
 
-const CHAT_DEFAULT_WIDTH = 680;
-const CHAT_DEFAULT_HEIGHT = 360;
+const CHAT_DEFAULT_WIDTH = 420;
+const CHAT_DEFAULT_HEIGHT = 320;
 const CHAT_EXPANDED_HEIGHT = 480;
 const CHAT_MIN_WIDTH = 400;
 const CHAT_MAX_WIDTH = 1120;
@@ -486,10 +484,6 @@ const ChatLogLine = memo(function ChatLogLine({
   onFocusActor,
   onReplyActor,
   grouped = false,
-  ambient = false,
-  clampLines = false,
-  expanded = false,
-  onToggleExpand,
 }: {
   readonly entry: WorldChatFeedEntry;
   readonly actor?: WorldActorSpec | undefined;
@@ -500,32 +494,14 @@ const ChatLogLine = memo(function ChatLogLine({
   readonly onFocusActor: (actorId: string) => void;
   readonly onReplyActor?: ((actorId: string) => void) | undefined;
   readonly grouped?: boolean | undefined;
-  readonly ambient?: boolean | undefined;
-  readonly clampLines?: boolean | undefined;
-  readonly expanded?: boolean | undefined;
-  readonly onToggleExpand?: ((entryId: string) => void) | undefined;
 }) {
   const timeNode = showTime ? (
     <span className="the-world-chat-time">{formatClock(entry.at)}</span>
   ) : null;
-
-  const canExpand = Boolean(clampLines && onToggleExpand);
-  const clampClass = clampLines ? (expanded ? " is-expanded-line" : " is-clamped") : "";
-  const useMarkdown = !ambient || expanded;
-  const formatBody = (raw: string, limit: number) => (expanded ? raw : compactReportSummary(raw, limit));
-  const handleLineClick = canExpand
-    ? (e: ReactMouseEvent<HTMLDivElement>) => {
-      if ((e.target as HTMLElement).closest('button, a, input, select, summary, [data-action="copy-code"], .diagram-block')) return;
-      if (window.getSelection()?.toString()) return;
-      e.stopPropagation();
-      onToggleExpand?.(entry.id);
-    }
-    : undefined;
-  const handleLinePointerDown = canExpand
-    ? (e: ReactPointerEvent<HTMLDivElement>) => {
-      e.stopPropagation();
-    }
-    : undefined;
+  const formatBody = (raw: string, limit: number) => compactReportSummary(raw, limit);
+  const stopPointerDown = (e: ReactPointerEvent<HTMLElement>) => {
+    e.stopPropagation();
+  };
 
   // 시스템·도구 항목은 전용 탭이나 필터 활성화 시에만 간결한 중앙 캡슐 알림으로 표시
   if (
@@ -550,12 +526,8 @@ const ChatLogLine = memo(function ChatLogLine({
       ? formatBody(entry.text, 140)
       : "";
     return (
-      <div
-        className={`the-world-chat-notice${noticeTone}${clampClass}`}
-        onPointerDown={handleLinePointerDown}
-        onClick={handleLineClick}
-      >
-        <span className="the-world-chat-notice-pill">
+      <div className={`the-world-chat-notice${noticeTone}`}>
+        <span className="the-world-chat-notice-pill" onPointerDown={stopPointerDown}>
           <span className="the-world-chat-notice-badge">{noticeLabel}</span>
           <button
             type="button"
@@ -580,11 +552,7 @@ const ChatLogLine = memo(function ChatLogLine({
   // 제독(나)의 메시지: 우측 정렬 따뜻한 말풍선
   if (entry.kind === "player") {
     return (
-      <div
-        className={`the-world-chat-row is-mine${grouped ? " is-grouped" : ""}${ambient ? " is-ambient-row" : ""}`}
-        onPointerDown={handleLinePointerDown}
-        onClick={handleLineClick}
-      >
+      <div className={`the-world-chat-row is-mine${grouped ? " is-grouped" : ""}`}>
         <div className="the-world-chat-col is-mine">
           {!grouped && entry.targetName ? (
             <div className="the-world-chat-sender is-mine">
@@ -593,15 +561,9 @@ const ChatLogLine = memo(function ChatLogLine({
           ) : null}
           <div className="the-world-chat-bubble-line is-mine">
             {timeNode}
-            <div className={`the-world-chat-bubble is-mine${useMarkdown ? " is-markdown" : ""}${clampClass}`}>
+            <div className="the-world-chat-bubble is-mine is-markdown" onPointerDown={stopPointerDown}>
               {entry.badge ? <span className="the-world-chat-inline-badge">{entry.badge}</span> : null}
-              {useMarkdown ? (
-                renderChatMarkdown(entry, locale)
-              ) : (
-                <span className="the-world-chat-bubble-body">
-                  <WorldInlineMarkdown text={formatBody(entry.text, 240)} />
-                </span>
-              )}
+              {renderChatMarkdown(entry, locale)}
             </div>
           </div>
         </div>
@@ -612,7 +574,7 @@ const ChatLogLine = memo(function ChatLogLine({
   // 사령관·지휘관·구성원 메시지: 좌측 정렬 아바타 + 이름 + 말풍선
   const isAsk = entry.kind === "ask";
   const isPeer = entry.kind === "peer";
-  const avatarSize = ambient ? 20 : 26;
+  const avatarSize = 26;
   const isGenericCommanderLabel = entry.actorName === "지휘관" || entry.actorName === "Commander";
   const displayActorName =
     entry.actorRole === "commander" && isGenericCommanderLabel && actor?.name
@@ -629,9 +591,7 @@ const ChatLogLine = memo(function ChatLogLine({
 
   return (
     <div
-      className={`the-world-chat-row is-other${grouped ? " is-grouped" : ""}${ambient ? " is-ambient-row" : ""}${isAsk ? " is-ask" : ""}${isPeer ? " is-peer" : ""}`}
-      onPointerDown={handleLinePointerDown}
-      onClick={handleLineClick}
+      className={`the-world-chat-row is-other${grouped ? " is-grouped" : ""}${isAsk ? " is-ask" : ""}${isPeer ? " is-peer" : ""}`}
     >
       <div className="the-world-chat-avatar-slot">
         {!grouped ? (
@@ -640,6 +600,7 @@ const ChatLogLine = memo(function ChatLogLine({
             className="the-world-chat-avatar-btn"
             data-tone={entry.actorTone}
             aria-label={t("theWorld.chat.openActorAria", { name: displayActorName })}
+            onPointerDown={stopPointerDown}
             onClick={() => onFocusActor(entry.actorId)}
           >
             {actor ? (
@@ -661,12 +622,13 @@ const ChatLogLine = memo(function ChatLogLine({
       </div>
 
       <div className="the-world-chat-col is-other">
-        {!grouped && !ambient ? (
+        {!grouped ? (
           <div className="the-world-chat-sender">
             <button
               type="button"
               className="the-world-chat-actor-link"
               data-tone={entry.actorTone}
+              onPointerDown={stopPointerDown}
               onClick={() => onFocusActor(entry.actorId)}
             >
               {displayActorName}
@@ -689,9 +651,10 @@ const ChatLogLine = memo(function ChatLogLine({
           {isAsk ? (
             <div
               role="button"
-              tabIndex={ambient ? -1 : 0}
-              className={`the-world-chat-bubble is-ask${useMarkdown ? " is-markdown" : ""}${clampClass}`}
+              tabIndex={0}
+              className="the-world-chat-bubble is-ask is-markdown"
               data-tone={entry.actorTone}
+              onPointerDown={stopPointerDown}
               onClick={(e) => {
                 if ((e.target as HTMLElement).closest('a, button, [data-action="copy-code"], .diagram-block')) return;
                 if (window.getSelection()?.toString()) return;
@@ -705,68 +668,26 @@ const ChatLogLine = memo(function ChatLogLine({
                 }
               }}
             >
-              {ambient && !grouped ? (
-                <span className="the-world-chat-ambient-head">
-                  {!actor ? <span className="the-world-tone-dot" data-tone={entry.actorTone} /> : null}
-                  <span className="the-world-chat-ambient-name">{displayActorName}</span>
-                  {senderContextLabel ? (
-                    <span className="the-world-chat-sender-context" title={senderContextLabel}>
-                      {senderContextLabel}
-                    </span>
-                  ) : null}
-                  <span className="the-world-chat-ask-chip">{t("theWorld.chat.tagAsk")}</span>
-                </span>
-              ) : null}
-              {useMarkdown ? (
-                renderChatMarkdown(entry, locale)
-              ) : (
-                <span className="the-world-chat-bubble-body">
-                  <WorldInlineMarkdown text={formatBody(entry.text, 200)} />
-                </span>
-              )}
+              {renderChatMarkdown(entry, locale)}
             </div>
           ) : (
             <div
-              className={`the-world-chat-bubble is-other${isPeer ? " is-peer" : ""}${entry.streaming ? " is-streaming" : ""}${useMarkdown ? " is-markdown" : ""}${clampClass}`}
+              className={`the-world-chat-bubble is-other${isPeer ? " is-peer" : ""}${entry.streaming ? " is-streaming" : ""} is-markdown`}
               data-tone={entry.actorTone}
+              onPointerDown={stopPointerDown}
             >
-              {ambient && !grouped ? (
-                <div className="the-world-chat-ambient-head">
-                  {!actor ? <span className="the-world-tone-dot" data-tone={entry.actorTone} /> : null}
-                  <button
-                    type="button"
-                    className="the-world-chat-ambient-name"
-                    onClick={() => onFocusActor(entry.actorId)}
-                  >
-                    {displayActorName}
-                  </button>
-                  {senderContextLabel ? (
-                    <span className="the-world-chat-sender-context" title={senderContextLabel}>
-                      {senderContextLabel}
-                    </span>
-                  ) : null}
-                  {isPeer && entry.targetName ? (
-                    <span className="the-world-chat-target-pill">→ {entry.targetName}</span>
-                  ) : null}
-                </div>
-              ) : null}
-              {useMarkdown ? (
-                renderChatMarkdown(entry, locale)
-              ) : (
-                <span className="the-world-chat-bubble-body">
-                  <WorldInlineMarkdown text={formatBody(previewWords(entry, t), ambient ? 160 : 260)} />
-                </span>
-              )}
+              {renderChatMarkdown(entry, locale)}
               {entry.streaming ? <span className="the-world-chat-cursor">▌</span> : null}
             </div>
           )}
           {timeNode}
-          {!ambient && actor && onReplyActor ? (
+          {actor && onReplyActor ? (
             <button
               type="button"
               className="the-world-chat-reply-btn"
               aria-label={t("theWorld.chat.replyBtnAria", { name: displayActorName })}
               title={t("theWorld.chat.replyBtnTitle", { name: displayActorName })}
+              onPointerDown={stopPointerDown}
               onClick={(e) => {
                 e.stopPropagation();
                 onReplyActor(actor.id);
@@ -1126,6 +1047,7 @@ interface WorldChatComposerProps {
   readonly recentActorAtById: ReadonlyMap<string, number>;
   readonly nearActor: WorldActorSpec | null;
   readonly chatActive: boolean;
+  readonly hidden?: boolean | undefined;
   readonly pendingChatMention: ReturnType<typeof useWorldStore>["pendingChatMention"];
   readonly deps: TheWorldClientDeps;
   readonly t: Translate<TheWorldMessageKey>;
@@ -1145,6 +1067,7 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
   recentActorAtById,
   nearActor,
   chatActive,
+  hidden = false,
   pendingChatMention,
   deps,
   t,
@@ -2021,14 +1944,20 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
         ))}
       </div>
 
-      <div className="the-world-chat-composer">
+      <div
+        className="the-world-chat-composer"
+        onPointerDown={(e) => e.stopPropagation()}
+      >
         <button
           type="button"
-          tabIndex={chatActive ? 0 : -1}
+          tabIndex={hidden ? -1 : 0}
           className={`the-world-chat-at-btn${mentionOpen ? " is-active" : ""}`}
           aria-label={t("theWorld.chat.mentionTriggerAria")}
           title={t("theWorld.chat.mentionTriggerAria")}
-          onClick={triggerMentionPicker}
+          onClick={() => {
+            if (!chatActive) activateChat();
+            triggerMentionPicker();
+          }}
         >
           @
         </button>
@@ -2107,10 +2036,13 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
           <input
             ref={inputRef}
             type="text"
-            tabIndex={chatActive ? 0 : -1}
+            tabIndex={hidden ? -1 : 0}
             className="the-world-chat-input"
             value={draft}
             placeholder={placeholderText}
+            onFocus={() => {
+              if (!chatActive) activateChat();
+            }}
             onChange={(e) => {
               setDraft(e.target.value);
               setMentionDismissedAt(null);
@@ -2280,7 +2212,7 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
 
         <button
           type="button"
-          tabIndex={chatActive ? 0 : -1}
+          tabIndex={hidden ? -1 : 0}
           className={`the-world-chat-send${broadcastMentionActive ? " is-broadcast" : ""}`}
           disabled={sending || draft.trim().length === 0}
           title={
@@ -2298,11 +2230,11 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
 }));
 
 /**
- * 좌하단(사이드바 우측) MMORPG 스타일 앰비언트/확장 채팅·시스템 오버레이 + `@` 멘션 자동완성 + 「채팅 설정」 창.
+ * 좌하단(사이드바 우측) MMORPG 스타일 상시/활성 통합 채팅·시스템 오버레이 + `@` 멘션 자동완성 + 「채팅 설정」 창.
  *
- * - 기본 비활성(`store.chatActive === false`): 배경·헤더·레일·입력창을 숨기고 최근 5줄의
- *   투명 플로팅 로그(`pointer-events: none`)와 작은 `Enter` 활성화 트리거만 표시한다.
- * - 활성(`Enter` / 클릭 / `@멘션` 지시): 부드러운 확장 애니메이션으로 풀 채팅창을 열고 입력창에 포커스한다.
+ * - 기본 평소(`store.chatActive === false`): 펼친 패널의 디자인·구성·크기(좌측 탭·헤더·대화·입력칸)를 그대로 유지하되
+ *   외곽 글래스(배경·흐림·테두리)만 빼고, 대화가 없을 때는 빈 안내 문구만 숨긴다.
+ * - 활성(`Enter` / 입력칸 포커스 / `@멘션` 지시): 글래스 배경·테두리를 부드럽게 띄우고 입력창에 포커스한다.
  */
 export const WorldChatLog = memo(function WorldChatLog({
   actors,
@@ -2324,7 +2256,6 @@ export const WorldChatLog = memo(function WorldChatLog({
   readonly onExecuteSlashCommand?: ((command: string, arg: string) => boolean) | undefined;
 }) {
   const store = useWorldStore();
-  const ambientCollapsed = useAmbientChatCollapsed();
   const chatActive = store.chatActive && !hidden;
   const subscribedFeed = deps.useWorldChatFeed(actors);
   const feed = feedProp ?? subscribedFeed;
@@ -2342,15 +2273,10 @@ export const WorldChatLog = memo(function WorldChatLog({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [isAtBottom, setIsAtBottom] = useState(true);
-  const [unreadCount, setUnreadCount] = useState(0);
   const [channelAlerts, setChannelAlerts] = useState<{
     readonly system: "none" | "info" | "error";
     readonly action: "none" | "info" | "error";
   }>({ system: "none", action: "none" });
-  const [ambientFaded, setAmbientFaded] = useState(false);
-  const [ambientHovered, setAmbientHovered] = useState(false);
-  const [ambientActivityNonce, setAmbientActivityNonce] = useState(0);
-  const [expandedEntryIds, setExpandedEntryIds] = useState<Readonly<Record<string, boolean>>>({});
   const [optimisticEntries, setOptimisticEntries] = useState<readonly WorldChatFeedEntry[]>([]);
   const [resizeDraft, setResizeDraft] = useState<{
     readonly width: number;
@@ -2359,10 +2285,6 @@ export const WorldChatLog = memo(function WorldChatLog({
   } | null>(null);
   const mountedAtRef = useRef(Date.now());
   const seenRailIdsRef = useRef<Set<string>>(new Set());
-
-  const toggleEntryExpand = useCallback((entryId: string) => {
-    setExpandedEntryIds((prev) => ({ ...prev, [entryId]: !prev[entryId] }));
-  }, []);
 
   const shellRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
@@ -2380,8 +2302,6 @@ export const WorldChatLog = memo(function WorldChatLog({
   searchOpenRef.current = searchOpen;
   const stickToBottomRef = useRef(true);
   const scrollRafRef = useRef<number | null>(null);
-  const lastSeenIdRef = useRef<string | null>(null);
-  const unreadBaselineReadyRef = useRef(false);
   const actorsRef = useRef(actors);
   actorsRef.current = actors;
 
@@ -2556,28 +2476,6 @@ export const WorldChatLog = memo(function WorldChatLog({
       return false;
     });
   }, [filtered, normalizedSearch]);
-  const ambientEntries = useMemo(
-    () => filtered.slice(ambientHovered ? -4 : -2),
-    [ambientHovered, filtered],
-  );
-  const latestAmbientId = ambientEntries.at(-1)?.id ?? null;
-
-  // 입력창 비활성 + 비호버 상태에서 마지막 메시지 후 10초 경과 시 프리뷰 로그를 부드럽게 페이드아웃한다.
-  useEffect(() => {
-    if (chatActive || hidden || ambientEntries.length === 0) {
-      setAmbientFaded(false);
-      return;
-    }
-    if (ambientHovered) {
-      setAmbientFaded(false);
-      return;
-    }
-    setAmbientFaded(false);
-    const timer = window.setTimeout(() => {
-      setAmbientFaded(true);
-    }, 10_000);
-    return () => window.clearTimeout(timer);
-  }, [ambientEntries.length, ambientHovered, ambientActivityNonce, chatActive, hidden, latestAmbientId]);
 
   // 비활성 채널(`system` · `action`)에 마운트 이후 새 이벤트가 도착하면 레일 알림 점을 표시한다.
   useEffect(() => {
@@ -2630,52 +2528,26 @@ export const WorldChatLog = memo(function WorldChatLog({
     }
   }, []);
 
-  // 비활성(앰비언트) 상태에서 마운트 이후 새로 도착한 대화만 미확인 카운터를 올리고, 활성화되면 초기화한다.
+  // 바닥에 붙어 있을 때만 최신 줄로 자동 스크롤한다(평소 상시 표시 포함).
   useEffect(() => {
-    const newestEntry = filtered.at(-1) ?? null;
-    const newest = newestEntry?.id ?? null;
-    if (chatActive) {
-      lastSeenIdRef.current = newest;
-      unreadBaselineReadyRef.current = true;
-      setUnreadCount(0);
-      return;
-    }
-    if (!newest || !newestEntry) return;
-    if (!unreadBaselineReadyRef.current) {
-      unreadBaselineReadyRef.current = true;
-      lastSeenIdRef.current = newest;
-      if (newestEntry.at > mountedAtRef.current) {
-        setUnreadCount((prev) => prev + 1);
-      }
-      return;
-    }
-    if (newest === lastSeenIdRef.current) return;
-    lastSeenIdRef.current = newest;
-    if (newestEntry.at > mountedAtRef.current) {
-      setUnreadCount((prev) => prev + 1);
-    }
-  }, [chatActive, filtered]);
-
-  // 바닥에 붙어 있을 때만 최신 줄로 자동 스크롤한다.
-  useEffect(() => {
-    if (!chatActive || !stickToBottomRef.current) return;
+    if (hidden || !stickToBottomRef.current) return;
     const el = listRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
     setIsAtBottom(true);
-  }, [chatActive, visibleEntries, prefs.expanded]);
+  }, [chatActive, hidden, visibleEntries, prefs.expanded]);
 
   // 스트리밍 카드가 데이터 커밋 뒤에 그려져 높이가 커져도 최신 줄을 따라간다. 위를 읽는 중에는 그대로 둔다.
   useEffect(() => {
     const log = listRef.current;
     const entries = entriesRef.current;
-    if (!chatActive || !log || !entries || typeof ResizeObserver === "undefined") return;
+    if (hidden || !log || !entries || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       if (stickToBottomRef.current) log.scrollTop = log.scrollHeight;
     });
     observer.observe(entries);
     return () => observer.disconnect();
-  }, [chatActive]);
+  }, [hidden]);
 
   const nearActor = useMemo(
     () => (store.nearActorId ? actors.find((a) => a.id === store.nearActorId) ?? null : null),
@@ -2769,7 +2641,6 @@ export const WorldChatLog = memo(function WorldChatLog({
     stickToBottomRef.current = true;
     setIsAtBottom(true);
     setOptimisticEntries((prev) => [...prev, ...entries]);
-    setAmbientActivityNonce((n) => n + 1);
   }, []);
 
   const handleRemoveOptimistic = useCallback((failedIds: ReadonlySet<string>) => {
@@ -2993,91 +2864,8 @@ export const WorldChatLog = memo(function WorldChatLog({
       onPointerDown={chatActive ? (e) => e.stopPropagation() : undefined}
       onWheel={chatActive ? (e) => e.stopPropagation() : undefined}
     >
-      {/* 기본 비활성(앰비언트) 상태: 게임 화면 위 투명 플로팅 최근 5줄(2줄 클램프·클릭 펼침 · 접기/펼치기 지원) + Enter 트리거 */}
-      <div
-        className={`the-world-chat-ambient${ambientFaded ? " is-faded" : ""}${ambientCollapsed ? " is-collapsed" : ""}`}
-        aria-hidden={chatActive || hidden}
-        onMouseEnter={() => setAmbientHovered(true)}
-        onMouseLeave={() => setAmbientHovered(false)}
-      >
-        {!ambientCollapsed && ambientEntries.length > 0 ? (
-          <div
-            className={`the-world-chat-ambient-lines${ambientFaded ? " is-faded" : ""}`}
-            onClick={handleLogClick}
-          >
-            {ambientEntries.map((entry, idx) => (
-              <ChatLogLine
-                key={entry.id}
-                entry={entry}
-                actor={actorsById.get(entry.actorId)}
-                showTime={false}
-                locale={locale}
-                t={t}
-                renderChatMarkdown={deps.renderChatMarkdown}
-                onFocusActor={handleFocusActor}
-                grouped={isGroupedWithPrev(entry, ambientEntries[idx - 1])}
-                ambient
-                clampLines
-                expanded={Boolean(expandedEntryIds[entry.id])}
-                onToggleExpand={toggleEntryExpand}
-              />
-            ))}
-          </div>
-        ) : null}
-        <div className="the-world-chat-ambient-bar">
-          <button
-            type="button"
-            className="the-world-chat-ambient-trigger"
-            tabIndex={chatActive || hidden ? -1 : 0}
-            aria-label={t("theWorld.chat.activateAria")}
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={() => activateChat()}
-          >
-            <WorldIcon name="chat" size={13} tone="amber" />
-            <span className="the-world-keycap">Enter</span>
-            <span>{t("theWorld.chat.enterHint")}</span>
-            {unreadCount > 0 ? <span className="the-world-chat-unread">{unreadCount}</span> : null}
-          </button>
-          {(() => {
-            const ambientHidden = ambientCollapsed || (ambientFaded && ambientEntries.length > 0);
-            const toggleLabel = ambientHidden
-              ? t("theWorld.chat.ambientShow")
-              : t("theWorld.chat.ambientHide");
-            const toggleTitle = ambientHidden
-              ? t("theWorld.chat.ambientShowTitle")
-              : t("theWorld.chat.ambientHideTitle");
-            return (
-              <button
-                type="button"
-                className={`the-world-chat-collapse-btn${ambientHidden ? " is-collapsed" : ""}`}
-                tabIndex={chatActive || hidden ? -1 : 0}
-                aria-label={t("theWorld.chat.toggleAria")}
-                aria-pressed={ambientHidden}
-                title={toggleTitle}
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={() => {
-                  if (ambientHidden) {
-                    setAmbientChatCollapsed(false);
-                    setAmbientFaded(false);
-                    setAmbientActivityNonce((n) => n + 1);
-                  } else {
-                    setAmbientChatCollapsed(true);
-                  }
-                }}
-              >
-                <span aria-hidden="true">{ambientHidden ? "▴" : "▾"}</span>
-                <span>{toggleLabel}</span>
-                {ambientHidden && ambientEntries.length > 0 ? (
-                  <span className="the-world-chat-collapse-count">{ambientEntries.length}</span>
-                ) : null}
-              </button>
-            );
-          })()}
-        </div>
-      </div>
-
-      {/* 활성 상태: 부드러운 확장 애니메이션으로 펼쳐지는 풀 MMORPG 채팅창 */}
-      <div className="the-world-chat-panel-wrap" aria-hidden={!chatActive}>
+      {/* 단일 통합 MMORPG 채팅창: 평소에는 글래스만 뺀 동일 패널을 상시 표시하고, Enter 시 글래스·포커스를 부드럽게 켠다 */}
+      <div className="the-world-chat-panel-wrap" aria-hidden={hidden}>
         <div className="the-world-chat-panel-inner">
           <aside
             ref={panelRef}
@@ -3085,7 +2873,7 @@ export const WorldChatLog = memo(function WorldChatLog({
             className={`the-world-chat is-backdrop-${prefs.backdrop}${prefs.expanded ? " is-expanded" : ""}${hasCustomHeight ? " has-custom-height" : ""}${resizeDraft ? " is-resizing" : ""}`}
             aria-label={t("theWorld.chat.aria")}
           >
-            {/* 상단·좌·우·모서리 드래그 리사이즈 핸들 (더블클릭으로 기본 크기 복원) */}
+            {/* 상단·우·모서리 드래그 리사이즈 핸들 (더블클릭으로 기본 크기 복원) */}
             <div
               role="separator"
               aria-orientation="horizontal"
@@ -3139,7 +2927,12 @@ export const WorldChatLog = memo(function WorldChatLog({
               </div>
             ) : null}
             {/* 좌측 세로 채널 아이콘 레일 */}
-            <nav className="the-world-chat-rail" role="tablist" aria-label={t("theWorld.chat.tabsAria")}>
+            <nav
+              className="the-world-chat-rail"
+              role="tablist"
+              aria-label={t("theWorld.chat.tabsAria")}
+              onPointerDown={(e) => e.stopPropagation()}
+            >
               {CHANNELS.map((ch) => {
                 const active = channel === ch.id;
                 const chLabel = t(ch.labelKey);
@@ -3156,7 +2949,7 @@ export const WorldChatLog = memo(function WorldChatLog({
                     key={ch.id}
                     type="button"
                     role="tab"
-                    tabIndex={chatActive ? 0 : -1}
+                    tabIndex={hidden ? -1 : 0}
                     aria-selected={active}
                     aria-label={ariaLabel}
                     title={ariaLabel}
@@ -3180,17 +2973,21 @@ export const WorldChatLog = memo(function WorldChatLog({
 
             {/* 우측 보더리스 반투명 채팅 본문 */}
             <div className="the-world-chat-main">
-              <header className="the-world-chat-head">
+              <header
+                className="the-world-chat-head"
+                onPointerDown={(e) => e.stopPropagation()}
+              >
                 <span className="the-world-chat-title">{t(activeChannelMeta.labelKey)}</span>
                 <div className="the-world-chat-tools">
                   <button
                     type="button"
-                    tabIndex={chatActive ? 0 : -1}
+                    tabIndex={hidden ? -1 : 0}
                     className={`the-world-chat-icon-btn${searchOpen ? " is-active" : ""}`}
                     aria-label={t("theWorld.chat.searchAria")}
                     aria-pressed={searchOpen}
                     title={t("theWorld.chat.searchAria")}
                     onClick={() => {
+                      if (!chatActive) activateChat();
                       setSearchOpen((prev) => {
                         const next = !prev;
                         if (next) {
@@ -3207,7 +3004,7 @@ export const WorldChatLog = memo(function WorldChatLog({
                   </button>
                   <button
                     type="button"
-                    tabIndex={chatActive ? 0 : -1}
+                    tabIndex={hidden ? -1 : 0}
                     className={`the-world-chat-icon-btn${prefs.expanded ? " is-active" : ""}`}
                     aria-label={prefs.expanded ? t("theWorld.chat.compactHeightAria") : t("theWorld.chat.expandHeightAria")}
                     aria-pressed={prefs.expanded}
@@ -3219,12 +3016,13 @@ export const WorldChatLog = memo(function WorldChatLog({
                   <button
                     ref={settingsToggleRef}
                     type="button"
-                    tabIndex={chatActive ? 0 : -1}
+                    tabIndex={hidden ? -1 : 0}
                     className={`the-world-chat-icon-btn${settingsOpen ? " is-active" : ""}`}
                     aria-label={t("theWorld.chat.settingsAria")}
                     aria-expanded={settingsOpen}
                     title={t("theWorld.chat.settingsAria")}
                     onClick={() => {
+                      if (!chatActive) activateChat();
                       setSettingsTab(channel);
                       setSettingsOpen((prev) => !prev);
                     }}
@@ -3233,7 +3031,7 @@ export const WorldChatLog = memo(function WorldChatLog({
                   </button>
                   <button
                     type="button"
-                    tabIndex={chatActive ? 0 : -1}
+                    tabIndex={hidden ? -1 : 0}
                     className="the-world-chat-icon-btn"
                     aria-label={t("theWorld.chat.collapseAria")}
                     title={t("theWorld.chat.collapseAria")}
@@ -3304,11 +3102,13 @@ export const WorldChatLog = memo(function WorldChatLog({
                 >
                   <div className="the-world-chat-entries" ref={entriesRef}>
                     {visibleEntries.length === 0 ? (
-                      <div className="the-world-chat-empty">
-                        {normalizedSearch
-                          ? t("theWorld.chat.searchEmpty", { query: searchQuery.trim() })
-                          : t("theWorld.chat.emptyLog")}
-                      </div>
+                      chatActive || normalizedSearch ? (
+                        <div className="the-world-chat-empty">
+                          {normalizedSearch
+                            ? t("theWorld.chat.searchEmpty", { query: searchQuery.trim() })
+                            : t("theWorld.chat.emptyLog")}
+                        </div>
+                      ) : null
                     ) : (
                       visibleEntries.map((entry, idx) => (
                         <ChatLogLine
@@ -3348,6 +3148,7 @@ export const WorldChatLog = memo(function WorldChatLog({
                 recentActorAtById={recentActorAtById}
                 nearActor={nearActor}
                 chatActive={chatActive}
+                hidden={hidden}
                 pendingChatMention={store.pendingChatMention}
                 deps={deps}
                 t={t}

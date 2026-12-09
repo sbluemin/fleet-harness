@@ -106,15 +106,14 @@ const ONBOARDING_HINT_CLEARANCE_PX = 104;
 const ONBOARDING_HINT_HARD_HIDE_PX = 82;
 const MINIMAP_CLEARANCE_W_PX = 196;
 const MINIMAP_CLEARANCE_H_PX = 196;
-/** 좌하단 고정 채팅(left: 사이드바 + 12px) 기준 펼친 채팅 기본 폭·접힌 앰비언트 폴백 폭. */
+/** 좌하단 고정 채팅(left: 사이드바 + 12px, bottom: 52px) 기준 통합 패널 기본 크기. */
 const CHAT_SHELL_LEFT_GAP_PX = 12;
-const EXPANDED_CHAT_WIDTH_PX = 680;
-const AMBIENT_CHAT_FALLBACK_WIDTH_PX = 320;
-const EXPANDED_CHAT_HEIGHT_PX = 340;
-const AMBIENT_CHAT_SAFE_PAD_X_PX = 10;
-const AMBIENT_CHAT_SAFE_PAD_Y_PX = 10;
-const AMBIENT_CHAT_MAX_LIFT_PX = 260;
-const AMBIENT_CHAT_MAX_SIDE_SHIFT_PX = 140;
+const EXPANDED_CHAT_WIDTH_PX = 420;
+const AMBIENT_CHAT_FALLBACK_WIDTH_PX = 420;
+const EXPANDED_CHAT_HEIGHT_PX = 372;
+const AMBIENT_CHAT_SAFE_PAD_X_PX = 8;
+const AMBIENT_CHAT_SAFE_PAD_Y_PX = 8;
+const AMBIENT_CHAT_MAX_LIFT_PX = 42;
 const STANDUP_CARD_BOX_WIDTH_PX = 180;
 const STANDUP_CARD_BOX_HEIGHT_PX = 76;
 const STANDUP_PILL_BOX_HEIGHT_PX = 22;
@@ -584,34 +583,28 @@ export const WorldLabelsOverlay = memo(
           if (t < minTop) minTop = t;
           if (b > maxBottom) maxBottom = b;
         };
-        const barEl = shellEl.querySelector<HTMLElement>(".the-world-chat-ambient-bar");
-        if (barEl) {
-          includeRect(barEl.getBoundingClientRect());
-        }
-        const ambientEl = shellEl.querySelector<HTMLElement>(".the-world-chat-ambient");
-        const linesEl = shellEl.querySelector<HTMLElement>(".the-world-chat-ambient-lines");
-        if (
-          ambientEl
-          && !ambientEl.classList.contains("is-collapsed")
-          && linesEl
-          && !linesEl.classList.contains("is-faded")
-        ) {
-          const lineParts = linesEl.querySelectorAll<HTMLElement>(
-            ".the-world-chat-bubble, .the-world-chat-avatar-slot, .the-world-chat-notice",
+        const panelEl = shellEl.querySelector<HTMLElement>(".the-world-chat");
+        const logEl = shellEl.querySelector<HTMLElement>(".the-world-chat-log");
+        if (panelEl) {
+          const chromeParts = panelEl.querySelectorAll<HTMLElement>(
+            ".the-world-chat-rail, .the-world-chat-head, .the-world-chat-composer",
           );
-          if (lineParts.length > 0) {
+          for (const part of chromeParts) {
+            includeRect(part.getBoundingClientRect());
+          }
+          if (logEl) {
+            const logRect = logEl.getBoundingClientRect();
+            const lineParts = logEl.querySelectorAll<HTMLElement>(
+              ".the-world-chat-bubble, .the-world-chat-avatar-slot, .the-world-chat-notice-pill",
+            );
             for (const part of lineParts) {
               const rect = part.getBoundingClientRect();
-              if (rect.width > 0 && rect.height > 0) {
-                includeRect(rect);
+              const clippedTop = Math.max(rect.top, logRect.top);
+              const clippedBottom = Math.min(rect.bottom, logRect.bottom);
+              if (rect.width > 0 && clippedBottom > clippedTop) {
+                includeRect(new DOMRect(rect.left, clippedTop, rect.width, clippedBottom - clippedTop));
                 hasLines = true;
               }
-            }
-          } else {
-            const rect = linesEl.getBoundingClientRect();
-            if (rect.width > 0 && rect.height > 0) {
-              includeRect(rect);
-              hasLines = true;
             }
           }
         }
@@ -640,14 +633,14 @@ export const WorldLabelsOverlay = memo(
       measureAmbientChat();
       const stageRoot = labelsRootRef.current?.closest<HTMLElement>(".the-world-root") ?? null;
       const shellEl = stageRoot?.querySelector<HTMLElement>(".the-world-chat-shell") ?? null;
-      const ambientEl = shellEl?.querySelector<HTMLElement>(".the-world-chat-ambient") ?? null;
-      const linesEl = shellEl?.querySelector<HTMLElement>(".the-world-chat-ambient-lines") ?? null;
+      const panelEl = shellEl?.querySelector<HTMLElement>(".the-world-chat") ?? null;
+      const entriesEl = shellEl?.querySelector<HTMLElement>(".the-world-chat-entries") ?? null;
       let ro: ResizeObserver | null = null;
       if (typeof ResizeObserver !== "undefined") {
         ro = new ResizeObserver(scheduleMeasureAmbientChat);
         if (shellEl) ro.observe(shellEl);
-        if (ambientEl) ro.observe(ambientEl);
-        if (linesEl) ro.observe(linesEl);
+        if (panelEl) ro.observe(panelEl);
+        if (entriesEl) ro.observe(entriesEl);
       }
       let mo: MutationObserver | null = null;
       if (typeof MutationObserver !== "undefined") {
@@ -658,8 +651,8 @@ export const WorldLabelsOverlay = memo(
             attributeFilter: ["class", "style"],
           });
         }
-        if (ambientEl) {
-          mo.observe(ambientEl, {
+        if (panelEl) {
+          mo.observe(panelEl, {
             subtree: true,
             childList: true,
             attributes: true,
@@ -2219,38 +2212,22 @@ export const WorldLabelsOverlay = memo(
                 && !overlapsPriorAt(slot.x, liftedY);
               if (canLift) {
                 slot.y = liftedY;
-              } else {
-                const safeCenterX = (safeLeft + safeRight) * 0.5;
-                const sideCandX = slot.x < safeCenterX
-                  ? safeLeft - halfW - 2
-                  : safeRight + halfW + 2;
-                const canShiftSide =
-                  Math.abs(sideCandX - slot.x) <= AMBIENT_CHAT_MAX_SIDE_SHIFT_PX
-                  && sideCandX >= minSafeX
-                  && sideCandX <= maxSafeX
-                  && !overlapsPriorAt(sideCandX, slot.y);
-                if (canShiftSide) {
-                  slot.x = sideCandX;
-                } else if (slot.hasSpeech && !slot.hideSpeech) {
-                  slot.hideSpeech = true;
-                  slot.hasSpeech = false;
-                  slot.boxWidth = slot.compactBoxWidth;
-                  slot.boxHeight = slot.compactBoxHeight;
-                  const compactHalfW = slot.boxWidth * 0.5;
-                  const compactStillHits =
-                    slot.x + compactHalfW > safeLeft
-                    && slot.x - compactHalfW < safeRight
-                    && slot.y > safeTop
-                    && slot.y - slot.boxHeight < safeBottom;
-                  if (compactStillHits) {
-                    slot.opacity = 0;
-                  }
-                } else if (ambientRect?.hasLines) {
+              } else if (slot.hasSpeech && !slot.hideSpeech) {
+                slot.hideSpeech = true;
+                slot.hasSpeech = false;
+                slot.boxWidth = slot.compactBoxWidth;
+                slot.boxHeight = slot.compactBoxHeight;
+                const compactHalfW = slot.boxWidth * 0.5;
+                const compactStillHits =
+                  slot.x + compactHalfW > safeLeft
+                  && slot.x - compactHalfW < safeRight
+                  && slot.y > safeTop
+                  && slot.y - slot.boxHeight < safeBottom;
+                if (compactStillHits) {
                   slot.opacity = 0;
-                } else {
-                  const chatRatio = Math.max(0, (vh - 72 - (slot.y - 26)) / 26);
-                  slot.opacity *= chatRatio;
                 }
+              } else {
+                slot.opacity = 0;
               }
             }
           }
