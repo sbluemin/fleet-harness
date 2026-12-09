@@ -27,17 +27,49 @@ function child(bin, args, options) {
   return running;
 }
 
-async function command(bin, args, options, capture = false) {
-  const running = child(bin, args, { ...options, stdio: ['ignore', capture ? 'pipe' : 'inherit', 'inherit'] });
-  const output = [];
-  const collected = capture ? (async () => {
-    for await (const chunk of running.proc.stdout) output.push(chunk);
-  })() : null;
-  const [result] = await Promise.all([running.exit, collected]);
-  if (result.error || result.code !== 0) {
-    throw new Error(`${bin} ${args.slice(0, bin === 'git' ? 3 : 1).at(-1)} failed (${result.error?.code ?? result.signal ?? result.code})`);
+async function stopCommandGroup(pid) {
+  if (!pid) return;
+  const send = (signal) => {
+    try { process.kill(-pid, signal); return true; }
+    catch (error) { if (error.code === 'ESRCH') return false; throw error; }
+  };
+  if (!send('SIGTERM')) return;
+  const deadline = performance.now() + 1_000;
+  while (send(0)) {
+    if (performance.now() >= deadline) {
+      send('SIGKILL');
+      return;
+    }
+    await delay(50);
   }
-  return Buffer.concat(output).toString('utf8').trim();
+}
+
+async function command(bin, args, { cwd, env, signal }, capture = false) {
+  signal.throwIfAborted();
+  // These commands can spawn package scripts or Git transport helpers. Give each
+  // command its own process group; never signal the supervisor or Console group.
+  const running = child(bin, args, { cwd, env, detached: true, stdio: ['ignore', capture ? 'pipe' : 'inherit', 'inherit'] });
+  let stopped;
+  const abort = () => {
+    stopped = stopCommandGroup(running.proc.pid).then(() => null, (error) => error);
+  };
+  signal.addEventListener('abort', abort, { once: true });
+  try {
+    const output = [];
+    const collected = capture ? (async () => {
+      for await (const chunk of running.proc.stdout) output.push(chunk);
+    })() : null;
+    const [result] = await Promise.all([running.exit, collected]);
+    signal.throwIfAborted();
+    if (result.error || result.code !== 0) {
+      throw new Error(`${bin} ${args[bin === 'git' ? 2 : 0]} failed (${result.error?.code ?? result.signal ?? result.code})`);
+    }
+    return Buffer.concat(output).toString('utf8').trim();
+  } finally {
+    signal.removeEventListener('abort', abort);
+    const stopError = await stopped;
+    if (stopError) throw stopError;
+  }
 }
 
 // The transport and build have their own HOME and no inherited session, proxy or credential variables.
@@ -69,12 +101,12 @@ function marker({ id }) {
   return `fleet-refresh-${id}.txt`;
 }
 
-async function stage({ git, env, root, sha }) {
+async function stage({ git, env, root, sha, signal }) {
   const release = { sha, id: randomUUID() };
   const cwd = buildPath(root, release);
   await git(['worktree', 'add', '--detach', cwd, sha]);
-  await command('pnpm', ['install', '--frozen-lockfile'], { cwd, env });
-  await command('pnpm', ['--filter', '@dotobokuri/fleet-console...', 'build'], { cwd, env });
+  await command('pnpm', ['install', '--frozen-lockfile'], { cwd, env, signal });
+  await command('pnpm', ['--filter', '@dotobokuri/fleet-console...', 'build'], { cwd, env, signal });
   await readFile(join(cwd, DIST, 'cli.mjs'));
   await readFile(join(cwd, DIST, 'client/index.html'));
   await writeFile(join(cwd, DIST, 'client/assets', marker(release)), `${sha}\n`, { flag: 'wx' });
@@ -162,7 +194,8 @@ function event(kind, release) {
 
 async function watch({ dir, remote, pollMs, runtime, env }) {
   const mirror = join(dir, 'git');
-  const git = (args, capture) => command('git', ['--git-dir', mirror, ...args], { cwd: dir, env }, capture);
+  const { signal } = runtime;
+  const git = (args, capture) => command('git', ['--git-dir', mirror, ...args], { cwd: dir, env, signal }, capture);
   const file = join(dir, 'state.json');
   let state = await loadState(file, remote);
   await mkdir(mirror, { mode: 0o700 }).catch((error) => { if (error.code !== 'EEXIST') throw error; });
@@ -181,8 +214,12 @@ async function watch({ dir, remote, pollMs, runtime, env }) {
         if (state.active?.sha === sha || state.rejected === sha || runtime.signal.aborted) return;
         if (state.active) await git(['merge-base', '--is-ancestor', state.active.sha, sha]);
         event('building', { sha });
-        candidate = await stage({ git, env, root: runtime.root, sha });
+        candidate = await stage({ git, env, root: runtime.root, sha, signal });
       } catch (error) {
+        if (signal.aborted) {
+          if (error.name === 'AbortError') return;
+          throw error;
+        }
         console.error(`[refresh] ${error.message}`);
         if (sha) {
           state = { ...state, rejected: sha };
@@ -286,6 +323,8 @@ async function main() {
       if (await realpath(path) !== path) throw new Error('Refresh storage must not be a symlink');
     }
     await watch({ dir, remote: remote.href, pollMs, runtime, env: buildEnvironment(home, env.PATH) });
+  } catch (error) {
+    if (!controller.signal.aborted || error.name !== 'AbortError') throw error;
   } finally {
     // Do not release supervision ownership if the child has not finished shutting down.
     try {

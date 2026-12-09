@@ -52,7 +52,16 @@ test('canary refresh preserves the active process and slot through failed candid
     `);
     await writeFile(join(bins, 'pnpm'), `#!/bin/sh
       test -z "$ANTHROPIC_API_KEY" || exit 8
-      test "$(/bin/cat kind)" != fail-build || exit 9
+      kind=$(/bin/cat kind)
+      test "$kind" != fail-build || exit 9
+      if [ "$kind" = stall-install ]; then
+        if [ "$1" = install ]; then
+          printf 'install stalled\\n'
+          /bin/sleep 8
+        else
+          printf 'build ran after shutdown\\n'
+        fi
+      fi
       if [ "$1" = --filter ]; then
         dst=runtime/fleet-console/dist
         mkdir -p "$dst/client/assets"
@@ -99,8 +108,22 @@ test('canary refresh preserves the active process and slot through failed candid
     assert.deepEqual(await current(), { pid: (await current()).pid, kind: 'next', slot });
     assert.equal(await readFile(join(slot, 'world-roster.json'), 'utf8'), roster);
     assert.equal(await readFile(join(slot, 'visits.json'), 'utf8'), visits);
+    await revision('stall-install');
+    const until = Date.now() + 6_000;
+    while (!log.includes('install stalled') && proc.exitCode === null && Date.now() < until) await delay(40);
+    assert.ok(log.includes('install stalled'), log);
     proc.kill('SIGTERM');
-    assert.deepEqual(await exited, [0, null], log);
+    const timeout = new AbortController();
+    try {
+      assert.deepEqual(await Promise.race([exited, delay(4_000, 'shutdown stalled', { signal: timeout.signal })]), [0, null], log);
+    } finally {
+      timeout.abort();
+    }
+    assert.doesNotMatch(log, /build ran after shutdown/);
+    await assert.rejects(current());
+    await assert.rejects(readFile(join(root, 'refresh', 'refresh.lock')), { code: 'ENOENT' });
+    const state = JSON.parse(await readFile(join(root, 'refresh', 'state.json'), 'utf8'));
+    assert.equal(state.rejected, null);
   } finally {
     if (proc?.exitCode === null && proc.signalCode === null) {
       proc.kill('SIGTERM');
