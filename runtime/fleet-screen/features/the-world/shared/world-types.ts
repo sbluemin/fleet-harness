@@ -297,7 +297,7 @@ export const WORLD_ROUNDTABLE_POS = {
   outerRing2Radius: 3.72,
 } as const;
 
-export type WorldRoundtableDrawerTab = "discussion" | "details" | "actions";
+export type WorldRoundtableDrawerTab = "discussion" | "details";
 
 export interface WorldTaskforceSummary {
   readonly id: string;

@@ -119,9 +119,8 @@ export interface TheWorldBridgeDeps {
   }) => ReactNode) | undefined;
   readonly renderTaskforceDetails?: ((props: {
     readonly taskforceId: string;
-    readonly tab: "overview" | "actions";
+    readonly tab: "overview";
     readonly onOpenCommodore: (commodoreId: string) => void;
-    readonly onOpenObjective: (commodoreId: string, objectiveId: string) => void;
   }) => ReactNode) | undefined;
   readonly deleteTaskforceInConsole?: ((taskforceId: string) => void) | undefined;
   readonly openTaskforceInConsole?: ((taskforceId: string) => void) | undefined;

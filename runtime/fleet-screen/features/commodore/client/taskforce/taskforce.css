@@ -244,7 +244,6 @@
 .taskforce-recipient-name { color: var(--text-secondary); font-size: var(--t-xs); overflow-wrap: anywhere; }
 .taskforce-action { display: flex; gap: 8px; align-items: center; overflow-wrap: anywhere; }
 .taskforce-action-kind { flex-shrink: 0; color: var(--text-secondary); font-size: var(--t-xs); }
-.taskforce-muted { margin: 0; color: var(--text-tertiary); font-size: var(--t-sm); }
 /* 폰 화면 — 대화가 화면 전체를 쓰고(위로 머리 뒤, 아래로 입력 독 뒤까지) 머리는 위에 떠 있다. 로그·독은 그룹 대화의 폰 규칙(--m-chrome-top, --m-dock-h, --m-safe-bottom)이 그대로 맡는다.
    모바일 층 순서(셸 안): 요청 배너(48)·부유 위젯(60)·결과 창 모바일(70) < 태스크포스 화면(89) < 팝업 뿌리(.console-area-popup-root, 92) < 업데이트 화면(95).
    `.mobile-update-screen`(95)은 canary에서 태스크포스(100)에 가렸으나, 업데이트 중 화면이 위에 서는 쪽이 의도이므로 89로 두어 위에 서게 한다. */
