@@ -134,6 +134,26 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
   const frameRef = useRef<HTMLDivElement>(null);
   const headRef = useRef<HTMLDivElement>(null);
   useChromeHeightProperty(headRef, frameRef, "--m-chrome-top");
+  // The native shell reduces the WebView itself for a docked keyboard. Remember its
+  // height at this width: focusing a hardware-keyboard field must not collapse the header.
+  useEffect(() => {
+    const frame = frameRef.current;
+    if (!frame || typeof ResizeObserver === "undefined") return;
+    let width = frame.clientWidth;
+    let fullHeight = frame.clientHeight;
+    const measure = () => {
+      const height = frame.clientHeight;
+      if (frame.clientWidth !== width) {
+        width = frame.clientWidth;
+        fullHeight = height;
+      }
+      fullHeight = Math.max(height, fullHeight);
+      frame.toggleAttribute("data-short-input-viewport", width > fullHeight && height <= 240 && fullHeight - height >= 100);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(frame);
+    return () => { observer.disconnect(); frame.removeAttribute("data-short-input-viewport"); };
+  }, []);
 
   const openObjective = (objectiveId: string) => {
     setMobileDestination({ kind: "home" });

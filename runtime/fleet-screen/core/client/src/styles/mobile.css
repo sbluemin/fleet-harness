@@ -47,6 +47,21 @@
   background: var(--m-bg);
 }
 
+/* In a short landscape IME viewport, give the transcript the real space between
+   the system bar and the focused dock. The normal full-bleed view returns on dismissal. */
+.mobile-frame[data-short-input-viewport]:has(.group-chat-dock :is(textarea, input, [contenteditable="true"]):focus) {
+  .mobile-frame-head > .mobile-top-bar { display: none; }
+  .mobile-frame-head::before { height: var(--m-safe-top); background: var(--m-bg); }
+  .group-chat-log {
+    flex: 1 1 0;
+    margin-block: var(--m-chrome-top) 0;
+    padding-block: 2px;
+    scroll-padding-block: 2px;
+  }
+  .group-chat-dock::before { display: none; }
+  .group-chat-dock > .conversation-composer-top:empty { display: none; }
+}
+
 /* 엣지투엣지 공통 토큰·규칙 (계약 §3·§5, 미션 2 정의 — 화면 적용은 미션 4·5에서).
    --m-safe-*: 셸 인셋 변수 → env() → 0 순서. 셸이 :root에 --fleet-shell-inset-*를 쓰면
    그것을 쓰고, 없으면(옛 앱·브라우저) env(safe-area-inset-*)로 떨어진다. 모든 모바일 CSS는
