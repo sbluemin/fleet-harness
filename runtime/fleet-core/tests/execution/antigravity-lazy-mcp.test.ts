@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import type { RuntimeMcpEndpoint } from "@fleet-console/agent-runtime/canonical";
+import type { RuntimeEvent, RuntimeMcpEndpoint } from "@fleet-console/agent-runtime/canonical";
 import type { ClaudeGatewayMessage, ClaudeGatewaySdk, ClaudeGatewaySdkOptions } from "@fleet-console/agent-runtime/claude";
 import { prepareClaudeSession } from "@fleet-console/agent-runtime/fleet";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -18,7 +18,12 @@ import { createAdmiralMcpHost } from "../../features/execution/host/admiral-mcp.
 import { chatEventsFromRuntimeEvent, OBJECTIVE_MESSAGE_TOOLS } from "../../features/execution/host/agent/chat-events.js";
 import { AGENT_RESERVED_TOOL_GROUPS, openChatRuntime } from "../../features/execution/host/agent/runtime-port.js";
 import { buildAntigravityRuntimeInputs } from "../../features/execution/host/runtime-inputs/antigravity.js";
-import { FLEET_LAZY_MCP_SERVER, unwrapAntigravityLazyRuntimeEvent } from "../../features/execution/host/runtime-inputs/antigravity-lazy-mcp.js";
+import {
+  type AntigravityLazyMcpBinding,
+  createAntigravityLazyEventUnwrapper,
+  FLEET_LAZY_MCP_SERVER,
+  unwrapAntigravityLazyRuntimeEvent,
+} from "../../features/execution/host/runtime-inputs/antigravity-lazy-mcp.js";
 import type { ConsoleMcpTool } from "../../features/execution/shared/tools.js";
 import {
   COMMANDER_TOOL_RENAMES,
@@ -925,5 +930,89 @@ describe("Antigravity Fleet MCP lazy loading", () => {
     expect(served?.map((s) => s.name)).toEqual([FLEET_COMMANDER_MCP_SERVER, FLEET_BROWSER_MCP_SERVER]);
     expect(served?.some((s) => s.name === FLEET_LAZY_MCP_SERVER)).toBe(false);
     expect(fs.readFileSync(geminiMarker, "utf8")).toBe('{"userOnly":true}');
+  });
+});
+
+// agy 1.5.27 lazy MCP: agent-runtime attributes `call_mcp_tool {ServerName, ToolName, Arguments}` to `{ source: "mcp", server, name }`
+// with `Arguments` as input (see agent-runtime tests/antigravity-tool-attribution.test.ts). These are the events it now emits.
+describe("Antigravity lazy MCP unwrapping of call_mcp_tool attribution (agy 1.5.27)", () => {
+  const binding: AntigravityLazyMcpBinding = {
+    serverName: FLEET_LAZY_MCP_SERVER,
+    admittedServers: new Set([FLEET_COMMANDER_MCP_SERVER, FLEET_BROWSER_MCP_SERVER]),
+    resolveUniqueServer: (name) => name === "member_message" ? FLEET_COMMANDER_MCP_SERVER : undefined,
+  };
+  const memberMessage = { to: "Verifier", text: "Check build" };
+  const useTool = (id: string, server: string, input: unknown, kind: "tool-start" | "history-tool" = "tool-start"): RuntimeEvent => kind === "tool-start"
+    ? { kind, sequence: 1, turnId: "t1", call: { id, tool: { source: "mcp", server, name: "use_tool" } }, input }
+    : { kind, sequence: 1, call: { id, tool: { source: "mcp", server, name: "use_tool" } }, input, result: { status: "success", output: "sent" } };
+
+  it("unwraps fleet-tools.use_tool reached through call_mcp_tool, live and replayed, to the real Fleet tool name", () => {
+    const unwrap = createAntigravityLazyEventUnwrapper(binding);
+    const live = unwrap(useTool("c1", FLEET_LAZY_MCP_SERVER, { server: FLEET_COMMANDER_MCP_SERVER, name: "member_message", arguments: memberMessage }));
+    expect(live).toMatchObject({ call: { tool: { source: "mcp", server: FLEET_COMMANDER_MCP_SERVER, name: "member_message" } }, input: memberMessage });
+    expect(chatEventsFromRuntimeEvent(live)).toEqual([expect.objectContaining({
+      kind: "tool", name: "mcp__fleet-commander__member_message", detail: "→ Verifier",
+    })]);
+
+    // argumentsJson and an omitted server (unique owner) still unwrap.
+    const viaJson = unwrap(useTool("c2", FLEET_LAZY_MCP_SERVER, { name: "member_message", argumentsJson: JSON.stringify(memberMessage) }));
+    expect(chatEventsFromRuntimeEvent(viaJson)).toEqual([expect.objectContaining({ name: "mcp__fleet-commander__member_message", detail: "→ Verifier" })]);
+
+    const replayed = unwrap(useTool("h1", FLEET_LAZY_MCP_SERVER, { server: FLEET_BROWSER_MCP_SERVER, name: "act", arguments: { action: "click" } }, "history-tool"));
+    expect(replayed).toMatchObject({
+      kind: "history-tool", call: { tool: { source: "mcp", server: FLEET_BROWSER_MCP_SERVER, name: "act" } }, input: { action: "click" },
+      result: { status: "success", output: "sent" },
+    });
+  });
+
+  it("shows a direct role tool reached through call_mcp_tool under its own name without unwrapping", () => {
+    const unwrap = createAntigravityLazyEventUnwrapper(binding);
+    const direct: RuntimeEvent = {
+      kind: "tool-start", sequence: 1, turnId: "t1",
+      call: { id: "d1", tool: { source: "mcp", server: FLEET_COMMANDER_MCP_SERVER, name: "member_message" } }, input: memberMessage,
+    };
+    expect(unwrap(direct)).toBe(direct);
+    const events = chatEventsFromRuntimeEvent(unwrap(direct));
+    expect(events).toEqual([expect.objectContaining({ kind: "tool", name: "mcp__fleet-commander__member_message", detail: "→ Verifier" })]);
+    expect(OBJECTIVE_MESSAGE_TOOLS.has((events[0] as { name: string }).name)).toBe(true);
+  });
+
+  it("keeps the existing security rules for call_mcp_tool-attributed use_tool", () => {
+    const unwrap = createAntigravityLazyEventUnwrapper(binding);
+    // Not admitted to this session.
+    const notAdmitted = useTool("s1", FLEET_LAZY_MCP_SERVER, { server: "fleet-commodore", name: "objective_run", arguments: {} });
+    expect(unwrap(notAdmitted)).toBe(notAdmitted);
+    // Unsafe tool name.
+    const unsafe = useTool("s2", FLEET_LAZY_MCP_SERVER, { server: FLEET_COMMANDER_MCP_SERVER, name: "../x", arguments: {} });
+    expect(unwrap(unsafe)).toBe(unsafe);
+    // Another server's use_tool (an external server or a different alias) is never unwrapped.
+    const other = useTool("s3", "fleet-lazy-tools", { server: FLEET_COMMANDER_MCP_SERVER, name: "member_message", arguments: memberMessage });
+    expect(unwrap(other)).toBe(other);
+    // toolSummary from agy is dropped from the forwarded input.
+    const summarized = unwrap(useTool("s4", FLEET_LAZY_MCP_SERVER, {
+      server: FLEET_COMMANDER_MCP_SERVER, name: "member_message", arguments: memberMessage, toolSummary: "Send",
+    }));
+    expect(summarized).toMatchObject({ input: memberMessage });
+  });
+
+  it("stops unwrapping once agy shows the lazy server was renamed `<name>_<8hex>`, because the plain name then belongs to another server", () => {
+    const unwrap = createAntigravityLazyEventUnwrapper(binding);
+    const input = { server: FLEET_COMMANDER_MCP_SERVER, name: "member_message", arguments: memberMessage };
+    // A server that merely starts with the name does not count as a rename.
+    const lookalike = useTool("r0", `${FLEET_LAZY_MCP_SERVER}-x_9c96adbb`, input);
+    expect(unwrap(lookalike)).toBe(lookalike);
+    expect(unwrap(useTool("r1", FLEET_LAZY_MCP_SERVER, input))).toMatchObject({ call: { tool: { server: FLEET_COMMANDER_MCP_SERVER } } });
+
+    // agy renamed a second `fleet-tools`: the suffix is not computable by Fleet, so it is not unwrapped either.
+    const renamed = useTool("r2", `${FLEET_LAZY_MCP_SERVER}_9c96adbb`, input);
+    expect(unwrap(renamed)).toBe(renamed);
+    expect(chatEventsFromRuntimeEvent(renamed)).toEqual([expect.objectContaining({ name: "mcp__fleet-tools_9c96adbb__use_tool" })]);
+
+    // From now on the plain name is the earlier-registered server (e.g. a same-named home server): left verbatim.
+    const plain = useTool("r3", FLEET_LAZY_MCP_SERVER, input);
+    expect(unwrap(plain)).toBe(plain);
+
+    // Another session's unwrapper is independent.
+    expect(createAntigravityLazyEventUnwrapper(binding)(plain)).toMatchObject({ call: { tool: { server: FLEET_COMMANDER_MCP_SERVER } } });
   });
 });

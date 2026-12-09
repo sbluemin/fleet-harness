@@ -24,7 +24,7 @@ import { FLEET_COMPUTER_USE_MCP_SERVER } from "../../../computer-use/host/mcp.js
 import type { AgentToolGroup } from "../../shared/agent.js";
 import type { ConsoleMcpTool } from "../../shared/tools.js";
 import { buildAntigravityRuntimeInputs, type ClaudeSessionInputs } from "../runtime-inputs/antigravity.js";
-import { unwrapAntigravityLazyRuntimeEvent } from "../runtime-inputs/antigravity-lazy-mcp.js";
+import { createAntigravityLazyEventUnwrapper } from "../runtime-inputs/antigravity-lazy-mcp.js";
 import { userClaudeHome } from "../runtime-inputs/claude-user-layer.js";
 import { chatChildEnv, stripConsoleInternalEnv, withCallerSessionId } from "./launch-env.js";
 
@@ -164,14 +164,14 @@ async function openAntigravity(host: AntigravityHost, executable: AgyExecutable,
     throw error;
   }
   let fleetEffort = request.effort;
-  const lazyMcp = built.lazyMcp;
+  const unwrapLazy = built.lazyMcp ? createAntigravityLazyEventUnwrapper(built.lazyMcp) : undefined;
   return delegate(inner, {
     // agy 세션의 좌표는 열릴 때 정해진다 — 그 좌표를 첫 사건으로 알린다.
     // 이 세션에 실제 발급된 지연 로딩 대리 서버의 use_tool 호출만 agy 경계에서 원본 Fleet 도구로 표시한다.
     events: (async function* (): AsyncIterable<RuntimeEvent> {
       yield { kind: "session", session: inner.id, sequence: 0 };
       for await (const event of inner.events) {
-        yield lazyMcp ? unwrapAntigravityLazyRuntimeEvent(event, lazyMcp) : event;
+        yield unwrapLazy ? unwrapLazy(event) : event;
       }
     })(),
     async configure(selection: RuntimeModelSelection) {

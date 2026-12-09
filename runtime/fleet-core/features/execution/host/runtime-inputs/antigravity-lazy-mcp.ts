@@ -116,6 +116,30 @@ export function unwrapAntigravityLazyRuntimeEvent(
 }
 
 /**
+ * 한 agy 세션의 사건 흐름에 `unwrapAntigravityLazyRuntimeEvent`를 적용하는 상태 있는 변환기.
+ *
+ * agy 1.5.27은 같은 이름 서버가 둘 이상 등록되면 먼저 등록된 쪽만 원래 이름을 쓰고, 나중 것에 `<이름>_<8자리 hex>`를 붙인다.
+ * 홈 `mcp_config.json` 서버가 ACP로 넘긴 클라이언트 서버보다 먼저 등록된다(사전 점검 실측: 홈 `blender` + ACP `blender_9c96adbb`).
+ * 그래서 이 세션에서 `<binding.serverName>_<8hex>` 서버가 한 번이라도 보이면, 원래 이름 `binding.serverName`은
+ * 이 세션의 Fleet 대리 서버가 아니라 먼저 등록된 다른 서버(예: 사람 홈의 동명 서버)라는 뜻이다. 그때부터 원래 이름 호출도 풀지 않는다.
+ * 접미사가 붙은 쪽은 Fleet 것일 가능성이 높지만 접미사 값을 Fleet이 계산할 수 없어 확정할 수 없으므로 풀지 않는다.
+ */
+export function createAntigravityLazyEventUnwrapper(binding: AntigravityLazyMcpBinding): (event: RuntimeEvent) => RuntimeEvent {
+  const renamed = new RegExp(`^${escapeRegExp(binding.serverName)}_[0-9a-f]{8}$`);
+  let shadowed = false;
+  return (event) => {
+    if (event.kind !== "tool-start" && event.kind !== "history-tool") return event;
+    const { tool } = event.call;
+    if (tool.source === "mcp" && renamed.test(tool.server)) shadowed = true;
+    return shadowed ? event : unwrapAntigravityLazyRuntimeEvent(event, binding);
+  };
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
  * agy 세션에 이미 허용된 Fleet 소유 MCP 서버(`servedMcpServers` + `embeddedToolGroups`) 전체를
  * `find_tool`/`use_tool` 지연 로딩 대리 서버와 소수의 작은 직접 도구로 감싼다.
  *

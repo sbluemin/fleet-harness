@@ -165,8 +165,9 @@ export class AgySession implements RuntimeSession {
         flush();
         const { row, status } = saved;
         const result = status && { status, ...optional("output", row.rawOutput ?? contentText(array(row.content))) };
-        this.emit({ kind: "history-tool", call: { id, tool: this.tool(row) },
-          ...optional("input", row.rawInput), ...optional("result", result) });
+        const { tool, input } = this.describeTool(row);
+        this.emit({ kind: "history-tool", call: { id, tool },
+          ...optional("input", input), ...optional("result", result) });
         continue;
       }
       const next = update.sessionUpdate === "user_message_chunk" ? "user"
@@ -493,20 +494,40 @@ export class AgySession implements RuntimeSession {
   private toolStart(turn: Turn, callId: string, row: Fields): RuntimeToolCall {
     const seen = turn.calls.get(callId);
     if (seen) return seen.call;
-    const call: RuntimeToolCall = { id: callId, tool: this.tool(row) };
+    const { tool, input } = this.describeTool(row);
+    const call: RuntimeToolCall = { id: callId, tool };
     turn.calls.set(callId, { call, ended: false });
-    this.emit({ kind: "tool-start", turnId: turn.id, call, ...optional("input", row.rawInput), ...optional("title", text(row.title)) });
+    this.emit({ kind: "tool-start", turnId: turn.id, call, ...optional("input", input), ...optional("title", text(row.title)) });
     return call;
   }
 
-  /** agy names MCP tools `mcp_<server>_<tool>`; everything else (including `invoke_subagent`) is its own tool. */
-  private tool(row: Fields): RuntimeTool {
+  /**
+   * The tool a row names and the input to show for it. agy reaches MCP tools two ways:
+   * - lazily, through its own `call_mcp_tool` with `{ ServerName, ToolName, Arguments }`: the call is the wrapped tool
+   *   and its input is `Arguments`. A row of any other shape stays the builtin `call_mcp_tool` with its raw input;
+   * - eagerly, as `mcp_<server>_<tool>`. Everything else (including `invoke_subagent`) is its own tool.
+   * When a second server with the same name is loaded (a home `mcp_config.json` server, or another session in the same
+   * process), agy registers the later one as `<server>_<8 hex>`. That name is kept as the server, so two servers that
+   * share a name never collapse into one.
+   */
+  private describeTool(row: Fields): { tool: RuntimeTool; input: unknown } {
     const name = toolName(row);
+    if (name === LAZY_MCP_TOOL) {
+      const lazy = lazyMcpCall(row.rawInput);
+      if (lazy) return lazy;
+      return { tool: { source: "builtin", name }, input: row.rawInput };
+    }
     for (const server of this.mcpServers) {
       const prefix = `mcp_${server}_`;
-      if (name.startsWith(prefix) && name.length > prefix.length) return { source: "mcp", server, name: name.slice(prefix.length) };
+      if (!name.startsWith(prefix) || name.length === prefix.length) continue;
+      const rest = name.slice(prefix.length);
+      const suffixed = SUFFIXED_TOOL.exec(rest);
+      const tool: RuntimeTool = suffixed
+        ? { source: "mcp", server: `${server}_${suffixed[1]}`, name: suffixed[2]! }
+        : { source: "mcp", server, name: rest };
+      return { tool, input: row.rawInput };
     }
-    return { source: "builtin", name };
+    return { tool: { source: "builtin", name }, input: row.rawInput };
   }
 
   // ── helpers ─────────────────────────────────────────────────────────────
@@ -545,6 +566,19 @@ function wireMcp(endpoint: RuntimeMcpEndpoint): Fields {
 
 function toolOutcome(status: unknown): "success" | "failed" | "cancelled" | undefined {
   return status === "completed" ? "success" : status === "failed" || status === "cancelled" ? status : undefined;
+}
+
+/** agy's lazy MCP entry point (1.5.27+): the model calls a client MCP tool through it. */
+const LAZY_MCP_TOOL = "call_mcp_tool";
+/** The tool part of `mcp_<server>_<8 hex>_<tool>`, where agy renamed a second same-named server. */
+const SUFFIXED_TOOL = /^([0-9a-f]{8})_(.+)$/;
+
+function lazyMcpCall(rawInput: unknown): { tool: RuntimeTool; input: unknown } | undefined {
+  if (!rawInput || typeof rawInput !== "object" || Array.isArray(rawInput)) return undefined;
+  const { ServerName: server, ToolName: name, Arguments: args } = rawInput as Fields;
+  if (typeof server !== "string" || !server || typeof name !== "string" || !name) return undefined;
+  if (args !== undefined && (!args || typeof args !== "object" || Array.isArray(args))) return undefined;
+  return { tool: { source: "mcp", server, name }, input: args ?? {} };
 }
 
 function toolName(row: Fields): string {
