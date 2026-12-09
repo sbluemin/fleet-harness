@@ -1,0 +1,46 @@
+name: Release Candidate Evidence
+
+# Summarize the existing gates on completion; never run the operator's local
+# suite again in CI, dispatch validation, or publish anything.
+on:
+  workflow_run:
+    workflows: [Scripts Tests, Core Boundary, Canary Screen, Workspace Verify]
+    types: [completed]
+    branches: [canary]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: release-candidate-evidence-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: true
+
+jobs:
+  evidence:
+    if: >-
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Use the workflow's default-branch revision, not the triggering run's
+      # checkout, artifacts or cache. Treat the triggering SHA only as data.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Collect exact-SHA evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          evidence=$(node scripts/release-candidate.mjs ci "$CANDIDATE_SHA")
+          printf '%s\n' "$evidence"
+          {
+            printf '%s\n' 'Existing canary CI only; operator-local checks and promotion are not performed here.' '```json'
+            printf '%s\n' "$evidence" '```'
+          } >> "$GITHUB_STEP_SUMMARY"
