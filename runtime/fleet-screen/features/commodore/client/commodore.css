@@ -1357,6 +1357,21 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 .objectives-commodore-foot .commodore-decision-line,
 .objectives-commodore-foot .commodore-decision-detail-in { padding-inline: 0; }
 .objectives-cm-dock .commodore-decision-detail-in { padding-inline: 0; }
+/* 데스크톱 대화 독의 결정 줄은 바탕이 없다 — 위로 읽는 동안(.group-chat[data-reading]) 진행·쿼터 줄과 같이 캡슐 뒤로 내려가 비켜나, 그 뒤로 흐르는
+   본문과 글자가 겹치지 않는다. 맨 아래로 돌아오면 다시 서고, 키보드로 줄의 단추에 들어오면(:focus-within) 숨은 채 초점을 받지 않게 선다.
+   폰 배치는 독의 페이드가 받치므로 그대로 둔다. */
+:root:not([data-view-mode="mobile"]) .group-chat-dock > .commodore-decision-line {
+  transition: transform var(--duration-base) var(--ease-glide), opacity var(--duration-fast) var(--ease-glide);
+}
+:root:not([data-view-mode="mobile"]) .group-chat[data-reading] .group-chat-dock > .commodore-decision-line:not(:focus-within) {
+  transform: translateY(100%);
+  opacity: 0;
+}
+:root:not([data-view-mode="mobile"]) .group-chat[data-reading] .group-chat-dock > .commodore-decision-line:not(:focus-within),
+:root:not([data-view-mode="mobile"]) .group-chat[data-reading] .group-chat-dock > .commodore-decision-line:not(:focus-within) * { pointer-events: none; }
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-view-mode="mobile"]) .group-chat-dock > .commodore-decision-line { transition: none; }
+}
 .commodore-decision-nav { flex: none; display: inline-flex; align-items: center; gap: 2px; color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
 .commodore-decision-nav button { width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--text-secondary); font: inherit; line-height: 1; cursor: pointer; }
 .commodore-decision-nav button:hover:not(:disabled) { background: var(--control-wash-hover); }
