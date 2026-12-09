@@ -13,7 +13,7 @@ Replace each `<placeholder>` before running. Optional inputs may be left blank �
 - `<draft>` — `true` | `false`. Optional. Default `false`.
 - `<scope_hint>` — Optional. Free-form note restricting review-fix scope (e.g., "only Codex P1/P2"). If omitted, default to "every actionable, unresolved review comment on the PR".
 - `<review_poll_interval>` — Optional. Poll cadence for the Phase 3 background wait loop (e.g., `30s`). If omitted, default ~`30s` for the background poll (or `1m` for the cron fallback).
-- `<review_activation_timeout>` — Optional. Bounded wait after an explicit `@codex` review request for an activation signal as [Review wait](review-wait.md) step 1 defines it. Default `60s`. If none appears, treat automated review as unavailable (`codex_activation_timeout`) and continue to the Phase 6 final audit and merge gates; this is not approval.
+- `<review_activation_timeout>` — Optional. Bounded observation window for an automatic review start on routes that wait; see [Review wait](review-wait.md#observe-the-single-automatic-pass). Default `60s` from PR opening. Never applies to a skip route or authorizes a manual request.
 - `<repo>` — `owner/name` slug. Optional. If omitted, infer from `gh repo view --json nameWithOwner` (must be `sbluemin/fleet-harness`).
 - `<merge_method>` — `squash` | `merge` | `rebase`. Optional. Default `squash` (the repo convention — squash-merge titles read `type(scope): summary (#N)`). Used by Phase 6 auto-merge.
 - `<auto_merge>` — `true` | `false`. Optional. Default `true`. When `true`, Phase 6 merges after a valid review-completion or bypass route and all [merge gates](merge-and-cleanup.md) pass. When `false`, stop before merge and report the actual review/bypass state, not approval that was never obtained.

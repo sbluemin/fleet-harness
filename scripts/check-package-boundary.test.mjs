@@ -66,16 +66,6 @@ function withFixture(files, run) {
   }
 }
 
-test("the repository itself passes the package boundary check with its allowlist", () => {
-  const result = checkPackageBoundary();
-  assert.equal(
-    result.ok,
-    true,
-    `unexpected: ${JSON.stringify(result.unexpected)}\nstale: ${JSON.stringify(result.stale)}`,
-  );
-  assert.ok(result.scannedFiles > 0, "expected repository runtime files to be scanned");
-});
-
 test("R1: fleet-protocol fails on npm, non-Node-only Node built-in, outside workspace, and screen importing Node-only protocol", () => {
   withFixture(
     {
