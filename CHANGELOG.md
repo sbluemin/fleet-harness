@@ -5,6 +5,27 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.337.0] - 2026-12-09
+
+### fleet-console
+
+#### Added
+- Commanders continue once after a temporary model error and notify their Commodore if the retry fails.
+- Switch a desktop Commodore chat between Default, Adaptive, and 760 widths from the chat header; each device remembers the choice.
+
+#### Changed
+- Commodore chat settings moved to the left of the row above the input and show each role's model when you hover them, the reply progress sits in the middle, and the model picker grows to the available height and highlights recommended models in the list instead of a separate box.
+- The World's Commodore and commander chat now opens full-height right beside the sidebar on Mac, Windows, and the browser, keeps the menu and status at the top right, and frames both the Admiral and Commodore cleanly to the right of the drawer even in crowded villages.
+- Swap The World's plaza chat to the bottom left beside the sidebar and center the emote and appearance quick bar along with the proximity dock at the bottom center.
+- Antigravity sessions and Antigravity usage now need agy 1.5.27 or later; Fleet tools appear to the agent directly, like any other MCP tool, instead of through a separate tool finder.
+
+#### Fixed
+- TaskForce chats show the quota rings at the right of the row above the input.
+- Antigravity sessions on agy 1.5.27 show the Fleet and MCP tools they call by name again, instead of a generic `call_mcp_tool` step.
+
+#### Removed
+- Remove the TaskForce Activity card and The World roundtable's Activity tab; board actions still appear in the TaskForce conversation.
+
 ## [1.336.1] - 2026-12-09
 
 ### fleet-console
