@@ -5520,7 +5520,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               ) : null}
             </div>
           ) : null}
-          {!store.photoMode && !store.cinemaMode && !store.overviewMode && !store.standupOpen && !worldDrawerOpen && !anyModalOpen && !pondViewOpen && store.interactionMode === "closed"
+          {/* 하단 중앙 도구모음 위 근접 독: 도구모음·단축키와 같이 광장 채팅 펼침(`chatActive`) 중에는 숨겨 좌하단 채팅 패널을 덮지 않는다. */}
+          {!store.photoMode && !store.cinemaMode && !store.overviewMode && !store.standupOpen && !store.chatActive && !worldDrawerOpen && !anyModalOpen && !pondViewOpen && store.interactionMode === "closed"
             && (showNearFieldReviewChip || showDockInteractPrompt) ? (
             <div className="the-world-proximity-dock">
               {showNearFieldReviewChip && nearFieldReviewTarget ? (

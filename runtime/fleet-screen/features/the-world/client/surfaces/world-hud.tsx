@@ -239,7 +239,7 @@ export interface WorldHudProps {
  * - 우상단: 핵심 액션(`상황실` · `퀘스트` · `별빛 비행`) + 미확인 우편 배지 + `도구 ▾` + `?` 가이드 + `콘솔`
  * - 모든 HUD 팝오버(`tools` · `weather` · `debug`)는 `world-store.ts` 상태로 통합 관리되어
  *   `Esc` 입력 시 최상위 1겹만 닫고 더 월드 전체를 종료하지 않는다.
- * - 최초 진입 1회성 경량 조작 힌트(`localStorage` 닫기 기억)와 하단 좌측 이모트(1·2·3)·외형 퀵 바 제공.
+ * - 최초 진입 1회성 경량 조작 힌트(`localStorage` 닫기 기억)와 하단 중앙 이모트(1·2·3)·외형 퀵 바 제공(채팅은 좌하단).
  */
 export const WorldHud = memo(function WorldHud({
   snapshot,
@@ -1846,7 +1846,7 @@ export const WorldHud = memo(function WorldHud({
         );
       })() : null}
 
-      {/* 하단 좌측 미니 액션 필: 이모트(1·2·3) + 제독 외형 꾸미기 */}
+      {/* 하단 중앙 미니 액션 필: 이모트(1·2·3) + 제독 외형 꾸미기 (채팅 펼침 시 숨김) */}
       {!hideBottom && !store.photoMode && !store.cinemaMode && !store.chatActive ? (
         <div
           className="the-world-quick-bar"

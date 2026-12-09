@@ -106,7 +106,10 @@ const ONBOARDING_HINT_CLEARANCE_PX = 104;
 const ONBOARDING_HINT_HARD_HIDE_PX = 82;
 const MINIMAP_CLEARANCE_W_PX = 196;
 const MINIMAP_CLEARANCE_H_PX = 196;
-const EXPANDED_CHAT_HALF_W_PX = 285;
+/** 좌하단 고정 채팅(left: 사이드바 + 12px) 기준 펼친 채팅 기본 폭·접힌 앰비언트 폴백 폭. */
+const CHAT_SHELL_LEFT_GAP_PX = 12;
+const EXPANDED_CHAT_WIDTH_PX = 680;
+const AMBIENT_CHAT_FALLBACK_WIDTH_PX = 320;
 const EXPANDED_CHAT_HEIGHT_PX = 340;
 const AMBIENT_CHAT_SAFE_PAD_X_PX = 10;
 const AMBIENT_CHAT_SAFE_PAD_Y_PX = 10;
@@ -400,7 +403,7 @@ export interface WorldLabelsOverlayProps {
   readonly onboardingHintVisible?: boolean | undefined;
   /** 우하단 원형 레이더 미니맵 펼침 여부(미니맵 뒤 라벨 자동 페이드). */
   readonly minimapVisible?: boolean | undefined;
-  /** 하단 중앙 확장 채팅창 활성 여부(채팅 패널 뒤 라벨 자동 페이드). */
+  /** 좌하단 확장 채팅창 활성 여부(채팅 패널 뒤 라벨 자동 페이드). */
   readonly chatActive?: boolean | undefined;
   /** 광장 아침 점호(Morning Standup) 활성 여부. */
   readonly standupOpen?: boolean | undefined;
@@ -2156,7 +2159,7 @@ export const WorldLabelsOverlay = memo(
             slot.opacity *= topRatio;
           }
 
-          // 하단 중앙 채팅 입력바(또는 확장된 채팅창) 및 아침 점호 브리핑 도크 영역과 겹치는 라벨 회피
+          // 좌하단 채팅 입력바(또는 확장된 채팅창) 및 하단 중앙 아침 점호 브리핑 도크 영역과 겹치는 라벨 회피
           if (isStandup) {
             if (slot.y > vh - STANDUP_DOCK_CLEARANCE_H_PX && Math.abs(slot.x - vw * 0.5) < STANDUP_DOCK_HALF_W_PX + halfW * 0.45) {
               const liftedY = vh - STANDUP_DOCK_CLEARANCE_H_PX - 12;
@@ -2167,13 +2170,20 @@ export const WorldLabelsOverlay = memo(
               }
             }
           } else if (chatActiveRef.current) {
-            if (slot.y > vh - EXPANDED_CHAT_HEIGHT_PX && Math.abs(slot.x - vw * 0.5) < EXPANDED_CHAT_HALF_W_PX + halfW * 0.45) {
+            const chatLeft = sidebarInsetRef.current + CHAT_SHELL_LEFT_GAP_PX;
+            const chatRight = chatLeft + EXPANDED_CHAT_WIDTH_PX;
+            if (
+              slot.y > vh - EXPANDED_CHAT_HEIGHT_PX
+              && slot.x + halfW * 0.45 > chatLeft
+              && slot.x - halfW * 0.45 < chatRight
+            ) {
               slot.opacity = 0;
             }
           } else if (slot.opacity > 0.03) {
             const ambientRect = ambientChatRectRef.current;
-            const safeLeft = (ambientRect ? ambientRect.left : vw * 0.5 - 175) - AMBIENT_CHAT_SAFE_PAD_X_PX;
-            const safeRight = (ambientRect ? ambientRect.right : vw * 0.5 + 175) + AMBIENT_CHAT_SAFE_PAD_X_PX;
+            const fallbackChatLeft = sidebarInsetRef.current + CHAT_SHELL_LEFT_GAP_PX;
+            const safeLeft = (ambientRect ? ambientRect.left : fallbackChatLeft) - AMBIENT_CHAT_SAFE_PAD_X_PX;
+            const safeRight = (ambientRect ? ambientRect.right : fallbackChatLeft + AMBIENT_CHAT_FALLBACK_WIDTH_PX) + AMBIENT_CHAT_SAFE_PAD_X_PX;
             const safeTop = (ambientRect ? ambientRect.top : vh - 72) - AMBIENT_CHAT_SAFE_PAD_Y_PX;
             const safeBottom = ambientRect ? ambientRect.bottom : vh;
             const slotLeft = slot.x - halfW;
