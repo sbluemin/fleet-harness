@@ -1,29 +1,12 @@
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
-import { memo, useMemo, useRef } from "react";
+import { memo, useRef } from "react";
 
-import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
-import type {
-  WorldActorSpec,
-  WorldRoundtableDrawerTab,
-  WorldTaskforceLiveSnapshot,
-} from "../../shared/world-types.js";
+import type { WorldTaskforceLiveSnapshot } from "../../shared/world-types.js";
 import type { TheWorldClientDeps } from "../deps.js";
-import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
-import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
+import { playDistrictSelect } from "../engine/world-audio.js";
+import { getWorldT } from "../i18n/index.js";
 import { useWorldDrawerResize } from "./world-drawer-resize.js";
-import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
-
-interface RoundtableTabSpec {
-  readonly id: WorldRoundtableDrawerTab;
-  readonly icon: WorldIconName;
-  readonly tone: WorldIconTone;
-  readonly labelKey: TheWorldMessageKey;
-}
-
-const ROUNDTABLE_TABS: readonly RoundtableTabSpec[] = [
-  { id: "discussion", icon: "chat", tone: "amber", labelKey: "theWorld.roundtable.drawer.tabDiscussion" },
-  { id: "details", icon: "inspect", tone: "cerulean", labelKey: "theWorld.roundtable.drawer.tabDetails" },
-];
+import { WorldIcon } from "./world-icons.js";
 
 function TrashGlyph() {
   return (
@@ -50,10 +33,7 @@ function TrashGlyph() {
 export interface WorldRoundtableDrawerProps {
   readonly taskforceId: string;
   readonly live: WorldTaskforceLiveSnapshot | null;
-  readonly tab: WorldRoundtableDrawerTab;
-  readonly actors: readonly WorldActorSpec[];
   readonly deps: TheWorldClientDeps;
-  readonly onChangeTab: (tab: WorldRoundtableDrawerTab) => void;
   readonly onSelectCommodore: (commodoreId: string) => void;
   readonly onOpenObjective: (commodoreId: string, objectiveId: string) => void;
   readonly onOpenInConsole?: (() => void) | undefined;
@@ -62,19 +42,16 @@ export interface WorldRoundtableDrawerProps {
 }
 
 /**
- * 더 월드 좌측(사이드바 오른쪽) 풀하이트 인월드 「합동 작전 원탁 회의」 드로어.
+ * 더 월드 좌측(사이드바 오른쪽) 풀하이트 인월드 단체방(TaskForce) 드로어.
  *
- * 사령관 작전 수첩과 동일한 `.the-world-drawer` 글래스 셸 · `useWorldDrawerResize` ·
- * `usePopupDismiss`(Esc LIFO)를 재사용하며, 실제 콘솔 `TaskforceBody` · `TaskforceDetails`를
- * 그대로 임베드해 실시간 논의·세부 정보를 월드 안에서 완결한다.
+ * 사령관·지휘관 드로어(`WorldPanelModal`)와 동일한 `.the-world-drawer` 글래스 셸 ·
+ * 1행 헤더 · `useWorldDrawerResize` · `usePopupDismiss`(Esc LIFO) ·
+ * `the-world-real-chat-host`(+ `ContextRailHost`)를 그대로 재사용해 콘솔 단체방 화면을 임베드한다.
  */
 export const WorldRoundtableDrawer = memo(function WorldRoundtableDrawer({
   taskforceId,
   live,
-  tab,
-  actors,
   deps,
-  onChangeTab,
   onSelectCommodore,
   onOpenObjective,
   onOpenInConsole,
@@ -106,40 +83,33 @@ export const WorldRoundtableDrawer = memo(function WorldRoundtableDrawer({
     },
   });
 
-  const commodoreById = useMemo(() => {
-    const map = new Map<string, WorldActorSpec>();
-    for (const actor of actors) {
-      if (actor.role === "commodore" && actor.commodoreId) {
-        map.set(actor.commodoreId, actor);
-      }
-    }
-    return map;
-  }, [actors]);
-
-  const members = useMemo(() => {
-    const ids = live?.memberCommodoreIds ?? [];
-    return ids
-      .map((cid) => commodoreById.get(cid))
-      .filter((actor): actor is WorldActorSpec => actor !== undefined);
-  }, [commodoreById, live?.memberCommodoreIds]);
-
-  const judgingSet = useMemo(
-    () => new Set(live?.judgingCommodoreIds ?? []),
-    [live?.judgingCommodoreIds],
-  );
-
   const title = live?.name.trim() || t("theWorld.roundtable.label");
   const topic = live?.topic.trim() || "";
   const isRemoved = live?.removed === true;
   const isLoadError = !isRemoved && live?.error === true && !live.loaded;
   const isUnavailable = isRemoved || isLoadError;
-  const isDiscussionMode = tab === "discussion" && !isUnavailable;
+  const isJudging = (live?.judgingCommodoreIds.length ?? 0) > 0;
+  const isPaused = live?.chainPaused === true;
+  const statusKind = isLoadError
+    ? "error"
+    : isJudging
+      ? "working"
+      : isPaused
+        ? "attention"
+        : "idle";
+  const statusLabel = isLoadError
+    ? t("theWorld.state.error")
+    : isJudging
+      ? t("theWorld.state.running")
+      : isPaused
+        ? t("theWorld.state.decision")
+        : t("theWorld.state.idle");
 
   return (
     <aside
       ref={drawerRef}
       style={drawerResize.drawerStyle}
-      className={`the-world-drawer the-world-roundtable-drawer${isDiscussionMode ? " is-chat-mode" : ""}${drawerResize.hasCustomWidth ? " has-custom-width" : ""}${drawerResize.isResizing ? " is-resizing" : ""}`}
+      className={`the-world-drawer the-world-roundtable-drawer${!isUnavailable ? " is-chat-mode" : ""}${drawerResize.hasCustomWidth ? " has-custom-width" : ""}${drawerResize.isResizing ? " is-resizing" : ""}`}
       data-tone="indigo"
       role="dialog"
       aria-label={t("theWorld.roundtable.drawer.aria", { name: title })}
@@ -172,7 +142,7 @@ export const WorldRoundtableDrawer = memo(function WorldRoundtableDrawer({
 
       <div className="the-world-drawer-crest" aria-hidden="true" />
 
-      {/* 헤더: 태스크포스 이름 · 주제 · 보조 액션 · 회의 마무리 */}
+      {/* 사령관 서랍과 동일한 슬림 1행 헤더 */}
       <header className="the-world-drawer-head">
         <div className="the-world-drawer-identity">
           <div className="the-world-drawer-portrait" data-tone="indigo" aria-hidden="true">
@@ -181,6 +151,15 @@ export const WorldRoundtableDrawer = memo(function WorldRoundtableDrawer({
           <div className="the-world-drawer-identity-meta">
             <div className="the-world-drawer-title-row">
               <span className="the-world-drawer-name" title={title}>{title}</span>
+              {!isRemoved ? (
+                <span
+                  className={`the-world-rpg-status is-${statusKind}`}
+                  data-testid="world-roundtable-drawer-status"
+                >
+                  <span className="the-world-rpg-status-dot" aria-hidden="true" />
+                  <span>{statusLabel}</span>
+                </span>
+              ) : null}
             </div>
             {topic ? (
               <span className="the-world-roundtable-drawer-topic" title={topic}>
@@ -228,75 +207,8 @@ export const WorldRoundtableDrawer = memo(function WorldRoundtableDrawer({
         </div>
       </header>
 
-      {/* 참여 사령관 아바타 칩 스트립 (클릭 시 사령관 포커스/개별 드로어 전환, 조율 중 펄스) */}
-      {members.length > 0 && !isRemoved ? (
-        <nav
-          className="the-world-roundtable-member-strip"
-          aria-label={t("theWorld.roundtable.drawer.membersAria")}
-        >
-          {members.map((member) => {
-            const commodoreId = member.commodoreId!;
-            const isJudging = judgingSet.has(commodoreId);
-            return (
-              <button
-                key={member.id}
-                type="button"
-                className={`the-world-roundtable-member-chip${isJudging ? " is-judging" : ""}`}
-                data-tone={member.tone}
-                aria-label={t("theWorld.roundtable.drawer.selectMemberAria", { name: member.name })}
-                onClick={() => {
-                  playDistrictHover();
-                  onSelectCommodore(commodoreId);
-                }}
-              >
-                <MongleAvatar
-                  base={member.baseId}
-                  tone={member.tone}
-                  role={member.role}
-                  state={isJudging ? "running" : member.state}
-                  activity={member.activity}
-                  size={16}
-                  label={member.name}
-                  decorative
-                />
-                <span className="the-world-roundtable-member-name">{member.name}</span>
-                {isJudging ? (
-                  <span className="the-world-roundtable-judging-dot" aria-hidden="true" />
-                ) : null}
-              </button>
-            );
-          })}
-        </nav>
-      ) : null}
-
-      {/* 탭 2개: 논의 / 세부 정보 */}
-      {!isUnavailable ? (
-        <div
-          className="the-world-drawer-tabs"
-          role="tablist"
-          aria-label={t("theWorld.roundtable.drawer.tabsAria")}
-        >
-          {ROUNDTABLE_TABS.map((item) => {
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                className={`the-world-drawer-tab${active ? " is-active" : ""}`}
-                onClick={() => onChangeTab(item.id)}
-              >
-                <WorldIcon name={item.icon} size={13} tone={active ? "inherit" : item.tone} />
-                <span>{t(item.labelKey)}</span>
-              </button>
-            );
-          })}
-        </div>
-      ) : null}
-
-      {/* 본문: 논의(TaskforceBody) · 세부 정보(TaskforceDetails) · 오류/삭제 상태 */}
-      <div className={`the-world-drawer-body${isDiscussionMode ? " is-chat" : ""}`}>
+      {/* 본문: 콘솔 단체방 화면(대화 + 우측 카드 레일) · 오류/삭제 상태 */}
+      <div className={`the-world-drawer-body${!isUnavailable ? " is-chat" : ""}`}>
         {isRemoved ? (
           <div className="the-world-roundtable-state" role="status">
             <p className="the-world-roundtable-state-text">
@@ -323,16 +235,11 @@ export const WorldRoundtableDrawer = memo(function WorldRoundtableDrawer({
               <span>{t("theWorld.roundtable.drawer.wrapUp")}</span>
             </button>
           </div>
-        ) : tab === "discussion" ? (
+        ) : (
           deps.renderTaskforceConversation?.({
             taskforceId,
-            onOpenObjective,
-          }) ?? null
-        ) : (
-          deps.renderTaskforceDetails?.({
-            taskforceId,
-            tab: "overview",
             onOpenCommodore: onSelectCommodore,
+            onOpenObjective,
           }) ?? null
         )}
       </div>

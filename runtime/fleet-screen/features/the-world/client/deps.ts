@@ -115,12 +115,8 @@ export interface TheWorldBridgeDeps {
   readonly useWorldTaskforceLive?: ((taskforceId: string | null) => WorldTaskforceLiveSnapshot | null) | undefined;
   readonly renderTaskforceConversation?: ((props: {
     readonly taskforceId: string;
-    readonly onOpenObjective: (commodoreId: string, objectiveId: string) => void;
-  }) => ReactNode) | undefined;
-  readonly renderTaskforceDetails?: ((props: {
-    readonly taskforceId: string;
-    readonly tab: "overview";
     readonly onOpenCommodore: (commodoreId: string) => void;
+    readonly onOpenObjective: (commodoreId: string, objectiveId: string) => void;
   }) => ReactNode) | undefined;
   readonly deleteTaskforceInConsole?: ((taskforceId: string) => void) | undefined;
   readonly openTaskforceInConsole?: ((taskforceId: string) => void) | undefined;

@@ -4353,28 +4353,6 @@ html[data-window-drag="true"] .the-world-root :is(
   user-select: text;
 }
 
-.the-world-console-host {
-  --text-primary: oklch(97% 0.006 85);
-  --text-secondary: oklch(88% 0.012 255);
-  --text-tertiary: oklch(82% 0.012 255);
-  --surface-panel: oklch(19% 0.022 258 / 92%);
-  --surface-panel-raised: oklch(23% 0.022 258 / 94%);
-  --surface-rim: oklch(100% 0 none / 16%);
-  --surface-rim-strong: oklch(100% 0 none / 26%);
-  --hairline: oklch(100% 0 none / 15%);
-  --hairline-strong: oklch(100% 0 none / 25%);
-  --control-wash: oklch(25% 0.022 258 / 86%);
-  --control-wash-hover: oklch(31% 0.024 258 / 94%);
-  --control-rest: oklch(24% 0.022 258 / 90%);
-  --control-rest-hover: oklch(30% 0.024 258 / 96%);
-  --control-field: oklch(18% 0.022 258 / 94%);
-  --commodore-settings-line: oklch(100% 0 none / 14%);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  color: var(--text-primary);
-}
-
 .the-world-panel-stack {
   display: flex;
   flex-direction: column;
@@ -5066,63 +5044,6 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-hud-ink-strong, oklch(98% 0.006 85));
 }
 
-.the-world-drawer-tabs {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
-  gap: 4px;
-  padding: 6px var(--space-3);
-  border-bottom: 1px solid var(--world-read-divider);
-  background: oklch(13% 0.02 258 / 64%);
-  flex-shrink: 0;
-}
-
-.the-world-drawer-tab {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  height: 30px;
-  padding: 0 8px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: oklch(84% 0.012 255);
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft);
-}
-
-.the-world-drawer-tab:hover {
-  background: oklch(100% 0 none / 10%);
-  color: oklch(98% 0.006 85);
-}
-
-.the-world-drawer-tab.is-active {
-  background: color-mix(in oklab, var(--world-ink-amber) 24%, oklch(22% 0.022 258 / 96%));
-  border-color: color-mix(in oklab, var(--world-ink-amber) 66%, transparent);
-  color: oklch(98% 0.006 85);
-  font-weight: var(--weight-bold);
-  box-shadow: inset 0 1px 0 oklch(98% 0.012 85 / 22%);
-}
-
-.the-world-drawer-tab:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
-}
-
-.the-world-drawer-tab-draft-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: var(--radius-pill);
-  background: var(--world-ink-amber);
-  box-shadow: 0 0 0 2px color-mix(in oklab, var(--world-ink-amber) 24%, transparent);
-  flex-shrink: 0;
-}
-
 .the-world-drawer-subbar {
   display: flex;
   align-items: center;
@@ -5405,64 +5326,8 @@ html[data-window-drag="true"] .the-world-root :is(
   border: 1px solid oklch(100% 0 none / 16%);
 }
 
-/* 사령관 수첩(프로필·기억·루틴·설정) 내부 콘솔 행·드롭다운·Theater 행·제거 버튼 고대비 업그레이드 */
-.the-world-console-host .objectives-commodore-commander-options {
-  margin: 6px 0 12px;
-  padding: 8px 12px;
-  border: 1px solid oklch(100% 0 none / 15%);
-  border-radius: var(--radius-md);
-  background: oklch(18% 0.022 258 / 82%);
-}
-
-.the-world-console-host :is(.objectives-commodore-panel-title, .fc-settings-row__label) {
-  color: oklch(97% 0.006 85);
-  font-weight: var(--weight-bold);
-}
-
-.the-world-console-host :is(.objectives-commodore-hint, .fc-settings-row__hint, .objectives-commodore-panel-meta, .commodore-theaters-missing) {
-  color: oklch(82% 0.012 255);
-}
-
-.the-world-console-host .commodore-theaters-list {
-  gap: 6px;
-}
-
-.the-world-console-host .commodore-theaters-list li {
-  align-items: center;
-  padding: 7px 10px;
-  border-radius: var(--radius-md);
-  background: oklch(18% 0.022 258 / 88%);
-  border: 1px solid oklch(100% 0 none / 14%);
-  color: oklch(94% 0.008 85);
-}
-
-.the-world-console-host .objectives-commodore-text-button {
-  padding: 3px 8px;
-  border-radius: var(--radius-xs);
-  border: 1px solid oklch(100% 0 none / 16%);
-  background: oklch(25% 0.022 258 / 86%);
-  color: oklch(88% 0.012 255);
-  font-weight: var(--weight-medium);
-}
-
-.the-world-console-host .objectives-commodore-text-button:hover:not(:disabled) {
-  border-color: color-mix(in oklab, var(--world-ink-amber) 58%, transparent);
-  background: color-mix(in oklab, var(--world-ink-amber) 18%, oklch(26% 0.022 258 / 94%));
-  color: oklch(98% 0.006 85);
-}
-
-.the-world-console-host :is(.fc-select__trigger, .fc-coord-trigger.is-field, .objectives-commodore-input) {
-  border: 1px solid oklch(100% 0 none / 20%);
-  background: oklch(18% 0.022 258 / 94%);
-  color: oklch(96% 0.006 85);
-}
-
-.the-world-console-host :is(.fc-select__trigger, .fc-coord-trigger.is-field):hover:not(:disabled) {
-  border-color: color-mix(in oklab, var(--world-ink-amber) 54%, oklch(100% 0 none / 24%));
-  background: oklch(24% 0.022 258 / 96%);
-}
-
-.the-world-real-chat-host .objectives-commodore-conversation .objectives-commodore-foot {
+.the-world-real-chat-host .objectives-commodore-conversation .objectives-commodore-foot,
+.the-world-real-chat-host .taskforce-conversation .taskforce-foot {
   padding: 0 var(--space-3) var(--space-3);
 }
 
@@ -12499,7 +12364,6 @@ html[data-window-drag="true"] .the-world-root :is(
   .the-world-interact-prompt:focus-visible,
   .the-world-radial-aperture:focus-visible,
   .the-world-radial-petal:focus-visible,
-  .the-world-drawer-tab:focus-visible,
   .the-world-drawer-back-btn:focus-visible,
   .the-world-drawer-district-chip:focus-visible,
   .the-world-dialogue-chip:focus-visible,
@@ -16541,87 +16405,6 @@ html[data-window-drag="true"] .the-world-root :is(
   color: color-mix(in oklab, var(--world-ink-crimson) 72%, oklch(98% 0.005 85));
 }
 
-.the-world-roundtable-member-strip {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 6px 22px 6px var(--space-3);
-  border-bottom: 1px solid var(--world-read-divider);
-  background: oklch(13% 0.02 258 / 74%);
-  overflow-x: auto;
-  scrollbar-width: none;
-  flex-shrink: 0;
-  mask-image: linear-gradient(to right, oklch(0% 0 none) 0%, oklch(0% 0 none) calc(100% - 20px), transparent 100%);
-  -webkit-mask-image: linear-gradient(to right, oklch(0% 0 none) 0%, oklch(0% 0 none) calc(100% - 20px), transparent 100%);
-}
-
-.the-world-roundtable-member-strip::-webkit-scrollbar {
-  display: none;
-}
-
-.the-world-roundtable-member-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 9px 0 6px;
-  border-radius: var(--radius-pill);
-  border: 1px solid oklch(100% 0 none / 14%);
-  background: oklch(21% 0.02 258 / 86%);
-  color: oklch(88% 0.012 255);
-  font-family: var(--font-ui);
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-medium);
-  white-space: nowrap;
-  flex-shrink: 0;
-  cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft);
-}
-
-.the-world-roundtable-member-chip:hover {
-  background: oklch(27% 0.022 258 / 96%);
-  border-color: oklch(100% 0 none / 28%);
-  color: oklch(98% 0.006 85);
-}
-
-.the-world-roundtable-member-chip:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
-}
-
-.the-world-roundtable-member-chip.is-judging {
-  border-color: color-mix(in oklab, var(--world-ink-amber) 54%, oklch(100% 0 none / 16%));
-  background: color-mix(in oklab, var(--world-ink-amber) 12%, oklch(21% 0.02 258 / 90%));
-  color: oklch(98% 0.006 85);
-}
-
-.the-world-roundtable-member-name {
-  max-width: 96px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-@keyframes the-world-roundtable-judging-pulse {
-  0%, 100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.45;
-    transform: scale(0.82);
-  }
-}
-
-.the-world-roundtable-judging-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  background: var(--world-ink-amber);
-  box-shadow: 0 0 6px color-mix(in oklab, var(--world-ink-amber) 70%, transparent);
-  animation: the-world-roundtable-judging-pulse 1.5s ease-in-out infinite;
-}
-
 .the-world-roundtable-state {
   display: flex;
   flex-direction: column;
@@ -16637,219 +16420,6 @@ html[data-window-drag="true"] .the-world-root :is(
   font-family: var(--font-ui);
   font-size: var(--t-sm);
   color: oklch(88% 0.01 255);
-}
-
-/* 실제 콘솔 TaskforceBody 임베드 호스트 (flex 스크롤 · 컴포저 하단 고정 · 다크/라이트 글래스 대비) */
-.the-world-taskforce-host {
-  --conversation-surface: transparent;
-  --conversation-human-ink: oklch(98% 0.006 85);
-  --conversation-overlay-top: 12px;
-  flex: 1 1 auto;
-  min-height: 0;
-  height: 100%;
-  gap: 0;
-  position: relative;
-}
-
-.the-world-taskforce-host > .taskforce-conversation,
-.the-world-taskforce-host .group-chat {
-  flex: 1 1 auto;
-  min-height: 0;
-  height: 100%;
-  background: transparent;
-}
-
-:root:not([data-view-mode="mobile"]) .the-world-root .the-world-taskforce-host .group-chat-log,
-.the-world-taskforce-host .group-chat-log {
-  padding-inline: var(--space-3);
-  padding-top: 14px;
-}
-
-.the-world-taskforce-host .group-chat-column {
-  padding-top: 4px;
-  color: oklch(97% 0.006 85);
-}
-
-:root[data-theme="light"] .the-world-root .the-world-taskforce-host .group-chat-bubble.is-agent,
-.the-world-root .the-world-taskforce-host .group-chat-bubble.is-agent {
-  background: oklch(23% 0.022 258 / 94%);
-  border: 1px solid oklch(100% 0 none / 16%);
-  color: oklch(97% 0.006 85);
-  box-shadow: 0 4px 14px oklch(5% 0.02 258 / 26%), inset 0 1px 0 oklch(100% 0 none / 8%);
-}
-
-.the-world-root .the-world-taskforce-host .group-chat-bubble.is-human {
-  background: linear-gradient(
-    135deg,
-    color-mix(in oklab, var(--world-ink-indigo) 46%, oklch(24% 0.024 258 / 96%)) 0%,
-    color-mix(in oklab, var(--world-ink-amber) 18%, color-mix(in oklab, var(--world-ink-indigo) 32%, oklch(24% 0.024 258 / 96%))) 100%
-  );
-  border: 1px solid color-mix(in oklab, var(--world-ink-amber) 42%, color-mix(in oklab, var(--world-ink-indigo) 56%, oklch(100% 0 none / 24%)));
-  color: oklch(98% 0.006 85);
-  box-shadow: 0 4px 16px oklch(5% 0.02 258 / 30%), inset 0 1px 0 oklch(98% 0.012 85 / 18%);
-}
-
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .the-world-root .the-world-taskforce-host .group-chat-bubble.is-human.is-pending {
-  opacity: 0.76;
-  border: 1px dashed color-mix(in oklab, var(--world-ink-amber) 54%, oklch(100% 0 none / 28%));
-  background: color-mix(in oklab, var(--world-ink-indigo) 28%, oklch(22% 0.022 258 / 92%));
-  color: oklch(97% 0.006 85);
-}
-
-.the-world-taskforce-host .group-chat-agent-name,
-.the-world-taskforce-host .group-chat-name {
-  color: oklch(96% 0.006 85);
-}
-
-.the-world-taskforce-host .group-chat-time {
-  padding: 2px 10px;
-  border-radius: var(--radius-pill);
-  background: oklch(21% 0.022 258 / 80%);
-  border: 1px solid oklch(100% 0 none / 12%);
-  color: oklch(84% 0.012 255);
-}
-
-.the-world-taskforce-host .group-chat-line {
-  color: oklch(86% 0.012 255);
-}
-
-.the-world-taskforce-host :is(.group-chat-membership, .group-chat-board, .group-chat-line-summary, .group-chat-note) {
-  padding: 4px 11px;
-  border-radius: var(--radius-pill);
-  background: oklch(23% 0.022 258 / 86%);
-  border: 1px solid oklch(100% 0 none / 15%);
-  color: oklch(89% 0.01 255);
-}
-
-.the-world-taskforce-host :is(.group-chat-line-summary:hover, button.group-chat-board:hover) {
-  background: oklch(29% 0.024 258 / 94%);
-  border-color: color-mix(in oklab, var(--world-ink-amber) 48%, oklch(100% 0 none / 20%));
-  color: oklch(97% 0.006 85);
-}
-
-.the-world-taskforce-host .group-chat-line-who {
-  color: oklch(97% 0.006 85);
-  font-weight: var(--weight-bold);
-}
-
-.the-world-taskforce-host :is(.group-chat-line-sep, .group-chat-line-arrow) {
-  color: oklch(78% 0.012 255);
-}
-
-.the-world-taskforce-host .group-chat-line-time {
-  color: oklch(83% 0.012 255);
-}
-
-.the-world-taskforce-host .taskforce-paused {
-  border-color: color-mix(in oklab, var(--world-ink-amber) 44%, oklch(100% 0 none / 14%));
-  background: color-mix(in oklab, var(--world-ink-amber) 12%, oklch(20% 0.022 258 / 94%));
-  color: oklch(97% 0.006 85);
-}
-
-.the-world-taskforce-host .taskforce-foot {
-  padding: 8px var(--space-3) var(--space-3);
-}
-
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .the-world-root .the-world-taskforce-host .fc-composer-capsule,
-.the-world-root .the-world-taskforce-host .fc-composer-capsule {
-  background: oklch(20% 0.022 258 / 95%);
-  border: 1px solid oklch(100% 0 none / 20%);
-  box-shadow: inset 0 1px 0 oklch(100% 0 none / 8%);
-  color: oklch(97% 0.006 85);
-}
-
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .the-world-root .the-world-taskforce-host .fc-composer-capsule:focus-within,
-.the-world-root .the-world-taskforce-host .fc-composer-capsule:focus-within {
-  border-color: color-mix(in oklab, var(--world-ink-amber) 68%, oklch(100% 0 none / 24%));
-  box-shadow: 0 0 0 2px color-mix(in oklab, var(--world-ink-amber) 18%, transparent);
-}
-
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .the-world-root .the-world-taskforce-host .fc-composer-capsule .fc-composer-plus:not(:hover):not(:focus-visible):not([aria-expanded="true"]),
-.the-world-root .the-world-taskforce-host .fc-composer-circle {
-  background: oklch(25% 0.022 258 / 90%);
-  border-color: oklch(100% 0 none / 16%);
-  color: oklch(92% 0.008 85);
-}
-
-.the-world-root .the-world-taskforce-host .fc-composer-circle:hover {
-  background: oklch(31% 0.024 258 / 96%);
-  color: oklch(98% 0.004 85);
-}
-
-.the-world-root .the-world-taskforce-host .fc-composer-input,
-.the-world-root .the-world-taskforce-host .objectives-commodore-ref-input {
-  color: oklch(97% 0.006 85);
-}
-
-.the-world-root .the-world-taskforce-host .fc-composer-input::placeholder,
-.the-world-root .the-world-taskforce-host .objectives-commodore-ref-input.is-empty::before {
-  color: oklch(80% 0.012 255);
-}
-
-.the-world-taskforce-host .fc-composer-send:not(:disabled):not(.is-idle) {
-  background: var(--world-ink-amber);
-  color: var(--text-on-brass);
-  border: 1px solid color-mix(in oklab, var(--world-ink-amber) 72%, oklch(100% 0 none / 35%));
-}
-
-.the-world-taskforce-host .fc-composer-send.is-idle {
-  background: oklch(26% 0.022 258 / 92%);
-  color: oklch(84% 0.012 255);
-  border: 1px solid oklch(100% 0 none / 16%);
-}
-
-/* 실제 콘솔 TaskforceDetails 임베드 호스트 (세부 정보) */
-.the-world-taskforce-details-host {
-  gap: 0;
-  min-height: 0;
-}
-
-.the-world-taskforce-details-host .taskforce-details {
-  color: var(--text-primary);
-}
-
-.the-world-taskforce-details-host .objectives-commodore-description-preview {
-  color: oklch(94% 0.008 85);
-  background: oklch(19% 0.022 258 / 86%);
-  border: 1px solid oklch(100% 0 none / 14%);
-  border-radius: var(--radius-md);
-  padding: 9px 11px;
-}
-
-.the-world-taskforce-details-host .objectives-commodore-description-preview:hover {
-  background: oklch(24% 0.022 258 / 94%);
-  border-color: color-mix(in oklab, var(--world-ink-indigo) 54%, oklch(100% 0 none / 20%));
-}
-
-.the-world-taskforce-details-host .taskforce-member:hover,
-.the-world-taskforce-details-host .taskforce-member:focus-within {
-  background: oklch(25% 0.022 258 / 84%);
-}
-
-.the-world-taskforce-details-host .commodore-theaters-add {
-  color: oklch(90% 0.01 255);
-}
-
-.the-world-taskforce-details-host .commodore-theaters-add:hover:not(:disabled) {
-  background: oklch(25% 0.022 258 / 86%);
-  color: oklch(98% 0.006 85);
-}
-
-.the-world-taskforce-details-host .objectives-btn {
-  border: 1px solid oklch(100% 0 none / 18%);
-  background: oklch(24% 0.022 258 / 90%);
-  color: oklch(96% 0.006 85);
-}
-
-.the-world-taskforce-details-host .objectives-btn:hover:not(:disabled) {
-  background: oklch(30% 0.024 258 / 96%);
-  border-color: color-mix(in oklab, var(--world-ink-amber) 56%, transparent);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .the-world-roundtable-judging-dot {
-    animation: none;
-  }
 }
 
 /* ── H1 A안: 시간대 적응형 글래스 2단(Tier 1 가벼운 단 · Tier 2 읽기 단) 전 표면 통일 ── */
@@ -19422,29 +18992,11 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-hud-ink-muted);
 }
 
-.the-world-root .the-world-drawer-tabs,
 .the-world-root .the-world-drawer-subbar,
 .the-world-root .the-world-drawer-switch-strip,
-.the-world-root .the-world-roundtable-member-strip,
 .the-world-root .the-world-district-switch-strip {
   background: var(--world-read-glass-sub);
   border-bottom-color: var(--world-read-border-subtle);
-}
-
-.the-world-root .the-world-drawer-tab {
-  color: var(--world-hud-ink-muted);
-}
-
-.the-world-root .the-world-drawer-tab:hover {
-  background: var(--world-read-chip-hover);
-  color: var(--world-hud-ink-strong);
-}
-
-.the-world-root .the-world-drawer-tab.is-active {
-  background: var(--world-hud-glass-active);
-  border-color: color-mix(in oklab, var(--world-ink-amber) 58%, transparent);
-  color: var(--world-hud-ink-strong);
-  box-shadow: inset 0 1px 0 var(--world-read-highlight);
 }
 
 .the-world-root .the-world-drawer-body {
@@ -19454,7 +19006,6 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-root .the-world-drawer-back-btn,
 .the-world-root .the-world-drawer-switch-pill,
-.the-world-root .the-world-roundtable-member-chip,
 .the-world-root .the-world-roundtable-wrapup-btn,
 .the-world-root .the-world-objective-review-btn {
   border-color: var(--world-read-border);
@@ -19464,7 +19015,6 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-root .the-world-drawer-back-btn:hover,
 .the-world-root .the-world-drawer-switch-pill:hover,
-.the-world-root .the-world-roundtable-member-chip:hover,
 .the-world-root .the-world-roundtable-wrapup-btn:hover,
 .the-world-root .the-world-objective-review-btn:hover:not(:disabled) {
   background: var(--world-read-card-hover);
@@ -19473,7 +19023,6 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-root .the-world-drawer-switch-pill.is-active,
-.the-world-root .the-world-roundtable-member-chip.is-judging,
 .the-world-root .the-world-objective-review-btn.is-primary {
   background: var(--world-hud-glass-active);
   border-color: color-mix(in oklab, var(--world-ink-amber) 60%, transparent);
@@ -19629,11 +19178,8 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-hud-ink-strong);
 }
 
-/* 임베드 콘솔 호스트(사령관 프로필·목표 본문·사령관 대화·원탁 회의 대화/세부 정보·점호/검토 슬롯) 시간대 동기화 */
-.the-world-root .the-world-console-host,
+/* 임베드 콘솔 호스트(사령관·지휘관·단체방 대화 · 점호/검토 슬롯) 시간대 동기화 */
 .the-world-root .the-world-real-chat-host,
-.the-world-root .the-world-taskforce-host,
-.the-world-root .the-world-taskforce-details-host,
 .the-world-root .the-world-standup-asks-slot,
 .the-world-root .the-world-objective-review-slot {
   --text-primary: var(--world-hud-ink-strong);
@@ -19655,101 +19201,46 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-hud-ink-strong);
 }
 
-.the-world-root .the-world-console-host .objectives-commodore-commander-options,
-.the-world-root .the-world-console-host .commodore-theaters-list li,
-.the-world-root .the-world-taskforce-details-host .objectives-commodore-description-preview {
-  background: var(--world-read-card);
-  border-color: var(--world-read-border-subtle);
+/* 임베드 채팅 호스트(사령관·지휘관·단체방 대화): 전역 light 테마에서도 시간대 토큰이 우선 */
+.the-world-root .the-world-real-chat-host .group-chat-column,
+.the-world-root .the-world-real-chat-host .group-chat-agent-name,
+.the-world-root .the-world-real-chat-host .group-chat-name,
+.the-world-root .the-world-real-chat-host .group-chat-line-who {
   color: var(--world-hud-ink-strong);
 }
 
-.the-world-root .the-world-taskforce-details-host .objectives-commodore-description-preview:hover,
-.the-world-root .the-world-taskforce-details-host .taskforce-member:hover,
-.the-world-root .the-world-taskforce-details-host .taskforce-member:focus-within {
-  background: var(--world-read-card-hover);
-}
-
-.the-world-root .the-world-console-host :is(.objectives-commodore-panel-title, .fc-settings-row__label) {
-  color: var(--world-hud-ink-strong);
-}
-
-.the-world-root .the-world-console-host :is(.objectives-commodore-hint, .fc-settings-row__hint, .objectives-commodore-panel-meta, .commodore-theaters-missing) {
+.the-world-root .the-world-real-chat-host :is(.group-chat-line, .group-chat-line-sep, .group-chat-line-arrow, .group-chat-line-time) {
   color: var(--world-hud-ink-muted);
 }
 
-.the-world-root .the-world-console-host .objectives-commodore-text-button,
-.the-world-root .the-world-taskforce-details-host .objectives-btn {
-  border-color: var(--world-read-border);
-  background: var(--world-read-card);
-  color: var(--world-hud-ink-strong);
-}
-
-.the-world-root .the-world-console-host .objectives-commodore-text-button:hover:not(:disabled),
-.the-world-root .the-world-taskforce-details-host .objectives-btn:hover:not(:disabled) {
-  background: var(--world-read-card-hover);
-  border-color: color-mix(in oklab, var(--world-ink-amber) 54%, transparent);
-  color: var(--world-hud-ink-strong);
-}
-
-.the-world-root .the-world-console-host :is(.fc-select__trigger, .fc-coord-trigger.is-field, .objectives-commodore-input) {
-  border-color: var(--world-read-border);
-  background: var(--world-read-field);
-  color: var(--world-hud-ink-strong);
-}
-
-.the-world-root .the-world-console-host :is(.fc-select__trigger, .fc-coord-trigger.is-field):hover:not(:disabled) {
-  background: var(--world-read-card-hover);
-}
-
-.the-world-root .the-world-taskforce-details-host .commodore-theaters-add {
-  color: var(--world-hud-ink);
-}
-
-.the-world-root .the-world-taskforce-details-host .commodore-theaters-add:hover:not(:disabled) {
-  background: var(--world-read-chip-hover);
-  color: var(--world-hud-ink-strong);
-}
-
-/* 임베드 채팅 호스트(사령관 대화 + 원탁 회의): 전역 light 테마에서도 시간대 토큰이 우선 */
-.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-column,
-.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-agent-name,
-.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-name,
-.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-line-who {
-  color: var(--world-hud-ink-strong);
-}
-
-.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) :is(.group-chat-line, .group-chat-line-sep, .group-chat-line-arrow, .group-chat-line-time) {
-  color: var(--world-hud-ink-muted);
-}
-
-.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-time,
-.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) :is(.group-chat-membership, .group-chat-board, .group-chat-line-summary, .group-chat-note) {
+.the-world-root .the-world-real-chat-host .group-chat-time,
+.the-world-root .the-world-real-chat-host :is(.group-chat-membership, .group-chat-board, .group-chat-line-summary, .group-chat-note) {
   background: var(--world-read-card);
   border-color: var(--world-read-border-subtle);
   color: var(--world-hud-ink);
 }
 
-.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) :is(.group-chat-line-summary:hover, button.group-chat-board:hover) {
+.the-world-root .the-world-real-chat-host :is(.group-chat-line-summary:hover, button.group-chat-board:hover) {
   background: var(--world-read-card-hover);
   color: var(--world-hud-ink-strong);
 }
 
-:root[data-theme="light"] .the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-bubble.is-agent,
-.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-bubble.is-agent {
+:root[data-theme="light"] .the-world-root .the-world-real-chat-host .group-chat-bubble.is-agent,
+.the-world-root .the-world-real-chat-host .group-chat-bubble.is-agent {
   background: var(--world-read-card);
   border-color: var(--world-read-border-subtle);
   color: var(--world-hud-ink-strong);
   box-shadow: 0 3px 12px oklch(12% 0.020 240 / 10%), inset 0 1px 0 var(--world-read-highlight);
 }
 
-.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-bubble.is-human {
+.the-world-root .the-world-real-chat-host .group-chat-bubble.is-human {
   background: var(--world-read-bubble-human-bg);
   border-color: var(--world-read-bubble-human-border);
   color: var(--world-hud-ink-strong);
   box-shadow: 0 3px 14px oklch(12% 0.020 240 / 12%), inset 0 1px 0 var(--world-read-highlight);
 }
 
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-bubble.is-human.is-pending {
+:root[data-theme="light"]:not([data-view-mode="mobile"]) .the-world-root .the-world-real-chat-host .group-chat-bubble.is-human.is-pending {
   background: var(--world-read-bubble-human-bg);
   color: var(--world-hud-ink-strong);
 }
@@ -19760,7 +19251,7 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-hud-ink-strong);
 }
 
-.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-card,
+.the-world-root .the-world-real-chat-host .group-card,
 .the-world-root .the-world-drawer .markdown-body blockquote {
   background: var(--world-read-card);
   border-color: var(--world-read-border-subtle);
@@ -19768,7 +19259,7 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-hud-ink-strong);
 }
 
-.the-world-root .the-world-taskforce-host .taskforce-paused {
+.the-world-root .the-world-real-chat-host .taskforce-paused {
   background: color-mix(in oklab, var(--world-ink-amber) 12%, var(--world-read-card));
   border-color: color-mix(in oklab, var(--world-ink-amber) 40%, var(--world-read-border-subtle));
   color: var(--world-hud-ink-strong);
@@ -19949,42 +19440,42 @@ html[data-window-drag="true"] .the-world-root :is(
 
 /* 중앙 모달(.the-world-panel)도 낮·노을·밤 시간대 시맨틱 토큰을 그대로 상속 (하단 2-8~2-9에서 적응형 글래스 적용) */
 
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .fc-composer-capsule,
-.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .fc-composer-capsule {
+:root[data-theme="light"]:not([data-view-mode="mobile"]) .the-world-root .the-world-real-chat-host .fc-composer-capsule,
+.the-world-root .the-world-real-chat-host .fc-composer-capsule {
   background: var(--world-read-field);
   border-color: var(--world-read-border);
   box-shadow: inset 0 1px 0 var(--world-read-highlight);
   color: var(--world-hud-ink-strong);
 }
 
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .fc-composer-capsule:focus-within,
-.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .fc-composer-capsule:focus-within {
+:root[data-theme="light"]:not([data-view-mode="mobile"]) .the-world-root .the-world-real-chat-host .fc-composer-capsule:focus-within,
+.the-world-root .the-world-real-chat-host .fc-composer-capsule:focus-within {
   border-color: color-mix(in oklab, var(--world-ink-amber) 64%, var(--world-read-border));
 }
 
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .fc-composer-capsule .fc-composer-plus:not(:hover):not(:focus-visible):not([aria-expanded="true"]),
-.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .fc-composer-circle {
+:root[data-theme="light"]:not([data-view-mode="mobile"]) .the-world-root .the-world-real-chat-host .fc-composer-capsule .fc-composer-plus:not(:hover):not(:focus-visible):not([aria-expanded="true"]),
+.the-world-root .the-world-real-chat-host .fc-composer-circle {
   background: var(--world-read-chip);
   border-color: var(--world-read-border-subtle);
   color: var(--world-hud-ink);
 }
 
-.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .fc-composer-circle:hover {
+.the-world-root .the-world-real-chat-host .fc-composer-circle:hover {
   background: var(--world-read-chip-hover);
   color: var(--world-hud-ink-strong);
 }
 
-.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .fc-composer-input,
-.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .objectives-commodore-ref-input {
+.the-world-root .the-world-real-chat-host .fc-composer-input,
+.the-world-root .the-world-real-chat-host .objectives-commodore-ref-input {
   color: var(--world-hud-ink-strong);
 }
 
-.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .fc-composer-input::placeholder,
-.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .objectives-commodore-ref-input.is-empty::before {
+.the-world-root .the-world-real-chat-host .fc-composer-input::placeholder,
+.the-world-root .the-world-real-chat-host .objectives-commodore-ref-input.is-empty::before {
   color: var(--world-hud-ink-muted);
 }
 
-.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .fc-composer-send.is-idle {
+.the-world-root .the-world-real-chat-host .fc-composer-send.is-idle {
   background: var(--world-read-chip);
   border-color: var(--world-read-border-subtle);
   color: var(--world-hud-ink-muted);

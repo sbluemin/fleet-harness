@@ -127,7 +127,6 @@ import {
   resetPhotoFov,
   setPhotoFov,
   setPhotoMode,
-  setRoundtableDrawerTab,
   setSittingAtCampfire,
   setStampBookOpen,
   setStandupFocusedCommodore,
@@ -6404,10 +6403,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             <WorldRoundtableDrawer
               taskforceId={activeRoundtableTaskforceId}
               live={activeRoundtableLive}
-              tab={store.roundtableDrawerTab}
-              actors={snapshot.actors}
               deps={deps}
-              onChangeTab={setRoundtableDrawerTab}
               onSelectCommodore={handleSelectCommodoreFromRoundtable}
               onOpenObjective={handleOpenObjectiveFromRoundtable}
               onOpenInConsole={deps.openTaskforceInConsole ? handleOpenRoundtableInConsole : undefined}

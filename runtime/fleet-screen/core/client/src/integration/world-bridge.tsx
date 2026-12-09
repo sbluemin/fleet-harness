@@ -152,8 +152,8 @@ import {
   openTaskforce,
   requestTaskforceCreate,
   requestTaskforceDelete,
+  TASKFORCE_SURFACE_ID,
   TaskforceBody,
-  TaskforceDetails,
 } from "../../../../features/commodore/client/taskforce/taskforce.js";
 import {
   loadTaskforce,
@@ -1025,6 +1025,36 @@ function WorldCommodoreAsksView({ commodoreId }: { readonly commodoreId: string 
   );
 }
 
+function WorldRealChatHost({
+  role,
+  railScope,
+  railNav,
+  children,
+}: {
+  readonly role: string;
+  readonly railScope: ContextRailScope;
+  readonly railNav?: CommodoreContextRailNavigation | undefined;
+  readonly children: ReactNode;
+}) {
+  const [hostEl, setHostEl] = useState<HTMLDivElement | null>(null);
+  const content = (
+    <ContextRailHost scope={railScope} slot={null}>
+      {children}
+    </ContextRailHost>
+  );
+  return (
+    <div ref={setHostEl} className="the-world-real-chat-host" data-role={role}>
+      <ConversationDockHost.Provider value={hostEl}>
+        {railNav ? (
+          <CommodoreContextRailNavigationContext.Provider value={railNav}>
+            {content}
+          </CommodoreContextRailNavigationContext.Provider>
+        ) : content}
+      </ConversationDockHost.Provider>
+    </div>
+  );
+}
+
 function WorldCommodoreConversationHost({
   commodoreId,
   initialIntent = null,
@@ -1041,7 +1071,6 @@ function WorldCommodoreConversationHost({
   const locale = activeLocale();
   const ct = getCommodoreT(locale);
   const { view } = useCommodore(commodoreId);
-  const [hostEl, setHostEl] = useState<HTMLDivElement | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [ledgerOpen, setLedgerOpen] = useState(false);
   const [mapFailure, setMapFailure] = useState<string | null>(null);
@@ -1127,38 +1156,32 @@ function WorldCommodoreConversationHost({
   ) : null;
 
   return (
-    <div ref={setHostEl} className="the-world-real-chat-host" data-role="commodore">
-      <ConversationDockHost.Provider value={hostEl}>
-        <CommodoreContextRailNavigationContext.Provider value={railNav}>
-          <ContextRailHost scope={railScope} slot={null}>
-            <div className="world-commodore-chat-body">
-              <CommodoreChatPane
-                commodoreId={commodoreId}
-                language={locale}
-                readOnly={false}
-                onBack={onClose}
-                openBoardAction={openBoardAction}
-                openUIOpen={openUIOpen}
-                inlineWorking
-                composerTopEntries
-                composerSettings
-                ledgerOpen={ledgerOpen}
-                onLedgerOpenChange={setLedgerOpen}
-                failure={failure}
-                onFailureChange={setFailure}
-                alternateBody={mapScreen}
-                afterLog={mapMode === "chat" ? (
-                  <>
-                    <CommodoreComputerScreenShare commodoreId={commodoreId} language={locale} />
-                    <CommodoreBrowserTabPreviews commodoreId={commodoreId} language={locale} />
-                  </>
-                ) : null}
-              />
-            </div>
-          </ContextRailHost>
-        </CommodoreContextRailNavigationContext.Provider>
-      </ConversationDockHost.Provider>
-    </div>
+    <WorldRealChatHost role="commodore" railScope={railScope} railNav={railNav}>
+      <div className="world-commodore-chat-body">
+        <CommodoreChatPane
+          commodoreId={commodoreId}
+          language={locale}
+          readOnly={false}
+          onBack={onClose}
+          openBoardAction={openBoardAction}
+          openUIOpen={openUIOpen}
+          inlineWorking
+          composerTopEntries
+          composerSettings
+          ledgerOpen={ledgerOpen}
+          onLedgerOpenChange={setLedgerOpen}
+          failure={failure}
+          onFailureChange={setFailure}
+          alternateBody={mapScreen}
+          afterLog={mapMode === "chat" ? (
+            <>
+              <CommodoreComputerScreenShare commodoreId={commodoreId} language={locale} />
+              <CommodoreBrowserTabPreviews commodoreId={commodoreId} language={locale} />
+            </>
+          ) : null}
+        />
+      </div>
+    </WorldRealChatHost>
   );
 }
 
@@ -1260,7 +1283,6 @@ function WorldObjectiveConversationHost({
   const snapshot = useLocalizedSnapshot(rawSnapshot, locale);
   const clusters = useGroupClusters();
   const useRequests = useWorldGroupUseRequests(rootObjectiveId);
-  const [hostEl, setHostEl] = useState<HTMLDivElement | null>(null);
   const [answered, setAnswered] = useState<readonly string[]>([]);
   const [openLedgerId, setOpenLedgerId] = useState<string | null>(initialLedgerObjectiveId ?? null);
 
@@ -1395,44 +1417,40 @@ function WorldObjectiveConversationHost({
   );
 
   return (
-    <div ref={setHostEl} className="the-world-real-chat-host" data-role={actor.role === "commodore" ? "commander" : actor.role}>
-      <ConversationDockHost.Provider value={hostEl}>
-        <ContextRailHost scope={railScope} slot={null}>
-          <div className="world-objective-flow-body">
-            {openLedgerId && ledgerRecord ? (
-              <MemberLedger
-                root={rootRecord}
-                member={ledgerRecord}
-                language={locale}
-                onBack={handleCloseLedger}
-              >
-                <WorldObjectiveLedgerBody
-                  key={ledgerRecord.id}
-                  objectiveRecord={ledgerRecord}
-                  language={locale}
-                  onClose={onClose}
-                />
-              </MemberLedger>
-            ) : (
-              <OpenUINavigationContext.Provider value={worldOpenUIOpen}>
-                <CommanderFlowConversation
-                  snapshot={snapshot}
-                  language={locale}
-                  variant="canvas"
-                  awaitingCheckpoint={Boolean(decision) || useRequests.length > 0}
-                  onOpenLedger={handleOpenLedger}
-                  cards={cards}
-                  composer={composer}
-                  browserNotice={<BrowserActivityLines objectiveId={rootObjectiveId} />}
-                  {...(renderGraph ? { renderMissionGraph: (direction, controls) => renderGraph(direction, controls, locale) } : {})}
-                  {...(actions ? { onOpenUISend: sendOpenUI, onOpenUIDraft: draftOpenUI } : {})}
-                />
-              </OpenUINavigationContext.Provider>
-            )}
-          </div>
-        </ContextRailHost>
-      </ConversationDockHost.Provider>
-    </div>
+    <WorldRealChatHost role={actor.role === "commodore" ? "commander" : actor.role} railScope={railScope}>
+      <div className="world-objective-flow-body">
+        {openLedgerId && ledgerRecord ? (
+          <MemberLedger
+            root={rootRecord}
+            member={ledgerRecord}
+            language={locale}
+            onBack={handleCloseLedger}
+          >
+            <WorldObjectiveLedgerBody
+              key={ledgerRecord.id}
+              objectiveRecord={ledgerRecord}
+              language={locale}
+              onClose={onClose}
+            />
+          </MemberLedger>
+        ) : (
+          <OpenUINavigationContext.Provider value={worldOpenUIOpen}>
+            <CommanderFlowConversation
+              snapshot={snapshot}
+              language={locale}
+              variant="canvas"
+              awaitingCheckpoint={Boolean(decision) || useRequests.length > 0}
+              onOpenLedger={handleOpenLedger}
+              cards={cards}
+              composer={composer}
+              browserNotice={<BrowserActivityLines objectiveId={rootObjectiveId} />}
+              {...(renderGraph ? { renderMissionGraph: (direction, controls) => renderGraph(direction, controls, locale) } : {})}
+              {...(actions ? { onOpenUISend: sendOpenUI, onOpenUIDraft: draftOpenUI } : {})}
+            />
+          </OpenUINavigationContext.Provider>
+        )}
+      </div>
+    </WorldRealChatHost>
   );
 }
 
@@ -1653,39 +1671,60 @@ export function useWorldTaskforceLive(taskforceId: string | null): WorldTaskforc
   }, [id, snapshot, summaries]);
 }
 
-export function renderTaskforceConversation(props: {
+function WorldTaskforceConversationHost({
+  taskforceId,
+  onOpenCommodore,
+  onOpenObjective,
+}: {
   readonly taskforceId: string;
+  readonly onOpenCommodore: (commodoreId: string) => void;
   readonly onOpenObjective: (commodoreId: string, objectiveId: string) => void;
-}): ReactNode {
+}) {
   const locale = activeLocale() === "ko" ? "ko" : "en";
+
+  useEffect(() => {
+    setContextFlyout(null);
+    return () => {
+      setContextFlyout(null);
+    };
+  }, [taskforceId]);
+
+  const railScope = useMemo<ContextRailScope>(
+    () => ({
+      kind: "surface",
+      surfaceId: TASKFORCE_SURFACE_ID,
+      params: {
+        taskforceId,
+        onOpenCommodore,
+      },
+    }),
+    [taskforceId, onOpenCommodore],
+  );
+
   return (
-    <div className="the-world-console-host the-world-taskforce-host">
+    <WorldRealChatHost role="taskforce" railScope={railScope}>
       <TaskforceBody
-        key={props.taskforceId}
-        id={props.taskforceId}
+        key={taskforceId}
+        id={taskforceId}
         language={locale}
-        onOpenObjective={props.onOpenObjective}
+        onOpenObjective={onOpenObjective}
       />
-    </div>
+    </WorldRealChatHost>
   );
 }
 
-export function renderTaskforceDetails(props: {
+export function renderTaskforceConversation(props: {
   readonly taskforceId: string;
-  readonly tab: "overview";
   readonly onOpenCommodore: (commodoreId: string) => void;
+  readonly onOpenObjective: (commodoreId: string, objectiveId: string) => void;
 }): ReactNode {
-  const locale = activeLocale() === "ko" ? "ko" : "en";
   return (
-    <div className="the-world-console-host the-world-taskforce-details-host">
-      <TaskforceDetails
-        key={`${props.taskforceId}:${props.tab}`}
-        id={props.taskforceId}
-        tab={props.tab}
-        language={locale}
-        onOpenCommodore={props.onOpenCommodore}
-      />
-    </div>
+    <WorldTaskforceConversationHost
+      key={props.taskforceId}
+      taskforceId={props.taskforceId}
+      onOpenCommodore={props.onOpenCommodore}
+      onOpenObjective={props.onOpenObjective}
+    />
   );
 }
 

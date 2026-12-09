@@ -28,7 +28,6 @@ import type {
   WorldLifecycleState,
   WorldPlayerEmote,
   WorldQuestBoardTab,
-  WorldRoundtableDrawerTab,
   WorldTimeMode,
   WorldTrophyHallSection,
   WorldVillageBiome,
@@ -878,7 +877,6 @@ export interface WorldStoreSnapshot {
   readonly mailboxOpen: boolean;
   readonly roundtableOpen: boolean;
   readonly activeRoundtableTaskforceId: string | null;
-  readonly roundtableDrawerTab: WorldRoundtableDrawerTab;
   readonly standupOpen: boolean;
   readonly standupFocusedCommodoreId: string | null;
   readonly focusTimerOpen: boolean;
@@ -972,7 +970,6 @@ const STANDUP_RESET = {
 
 const ROUNDTABLE_MEETING_RESET = {
   activeRoundtableTaskforceId: null,
-  roundtableDrawerTab: "discussion" as WorldRoundtableDrawerTab,
 } as const;
 
 function readDeviceWorldPrefs(store: KeyValueStore | null): DeviceWorldPrefs {
@@ -3557,16 +3554,12 @@ export function closeRoundtable(): void {
   setRoundtableOpen(false);
 }
 
-export function openRoundtableMeeting(
-  taskforceId: string,
-  tab: WorldRoundtableDrawerTab = "discussion",
-): void {
+export function openRoundtableMeeting(taskforceId: string): void {
   if (!taskforceId) return;
   storeRef.state = {
     ...storeRef.state,
     ...CLOSED_HUD_POPOVERS,
     activeRoundtableTaskforceId: taskforceId,
-    roundtableDrawerTab: tab,
     roundtableOpen: false,
     ...STANDUP_RESET,
     selectedActorId: null,
@@ -3587,15 +3580,6 @@ export function openRoundtableMeeting(
     photoMode: false,
     sittingAtCampfire: false,
     overviewMode: false,
-  };
-  emit();
-}
-
-export function setRoundtableDrawerTab(tab: WorldRoundtableDrawerTab): void {
-  if (storeRef.state.roundtableDrawerTab === tab) return;
-  storeRef.state = {
-    ...storeRef.state,
-    roundtableDrawerTab: tab,
   };
   emit();
 }
