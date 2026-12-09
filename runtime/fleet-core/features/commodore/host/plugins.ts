@@ -772,6 +772,11 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     readonly pending: readonly string[];
     readonly attempts: Readonly<Record<string, number>>;
     readonly results: Readonly<Record<string, string>>;
+    /**
+     * 이전 비교 기준선 — id 별로 처음 평가할 때(미리보기 캐시를 새 버전으로 받기 전) 읽은 옛 설치본의 실행 명령. 그 뒤 미리보기
+     * 캐시가 바뀌어도 이것과 비교한다. id 가 pending 에서 빠지면 함께 걷는다.
+     */
+    readonly baselines?: Readonly<Record<string, string>>;
     readonly completedAt?: number;
   }
   const readMigration = (): MigrationRecord | null => {
@@ -779,7 +784,8 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     if (!isRecord(raw) || raw.version !== 1) return null;
     const numbers = isRecord(raw.attempts) ? Object.fromEntries(Object.entries(raw.attempts).filter((entry): entry is [string, number] => typeof entry[1] === "number")) : {};
     const results = isRecord(raw.results) ? Object.fromEntries(Object.entries(raw.results).filter((entry): entry is [string, string] => typeof entry[1] === "string")) : {};
-    return { version: 1, pending: readIdList(raw.pending, MAX_MIGRATION_PLUGINS), attempts: numbers, results, ...(typeof raw.completedAt === "number" ? { completedAt: raw.completedAt } : {}) };
+    const baselines = isRecord(raw.baselines) ? Object.fromEntries(Object.entries(raw.baselines).filter((entry): entry is [string, string] => typeof entry[1] === "string")) : {};
+    return { version: 1, pending: readIdList(raw.pending, MAX_MIGRATION_PLUGINS), attempts: numbers, results, ...(Object.keys(baselines).length ? { baselines } : {}), ...(typeof raw.completedAt === "number" ? { completedAt: raw.completedAt } : {}) };
   };
   const writeMigration = (record: MigrationRecord): void => {
     fs.mkdirSync(options.root, { recursive: true });
@@ -1601,13 +1607,19 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
    * 명령까지 신뢰한 것은 아니다. 실제 홈을 바꾸기 전에 받을 버전의 명령(상대 출처는 번들 폴더, 그 밖은 미리보기 캐시에 받은 것)을
    * 옛 설치본(미리보기 캐시 = 옛 격리 홈의 설치 기록) 명령과 비교해, 다르고 그 버전을 신뢰한 기록도 없으면 `trust_required`.
    * 같으면 그 명령을 돌려줘 `installHome` 이 실제로 받은 것과 한 번 더 맞춰 보게 한다. 이미 홈에 있으면 설치하지 않으므로 보지 않는다.
+   * 옛 명령은 처음 평가 때 한 번만 읽어 `remember` 로 이전 기록에 고정한다 — 후보를 받느라 미리보기 캐시가 새 버전으로 바뀐 뒤의
+   * 기동에서 기준선이 새 명령으로 옮겨 가 확인 없이 설치되지 않게.
    */
-  const reviewMigration = async (id: string): Promise<string | null> => {
+  const reviewMigration = async (id: string, baseline: string | undefined, remember: (runs: string) => void): Promise<string | null> => {
     if (homeDirOf(id)) return null;
     const entry = entryOf(id);
     if (!entry) return null;
-    const oldDir = existingDir(previewRecord(id));
-    const oldRuns = JSON.stringify(oldDir ? describe(id, oldDir).runs ?? [] : []);
+    let oldRuns = baseline;
+    if (oldRuns === undefined) {
+      const oldDir = existingDir(previewRecord(id));
+      oldRuns = JSON.stringify(oldDir ? describe(id, oldDir).runs ?? [] : []);
+      remember(oldRuns);
+    }
     let candidate = bundledDirOf(documentOf(splitPluginId(id).marketplace), entry);
     if (!candidate) {
       const fetched = await runCli([previewRecord(id) ? "update" : "install", id], "preview");
@@ -1919,12 +1931,17 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
         let moved = 0;
         const attempts: Record<string, number> = { ...record.attempts };
         const results: Record<string, string> = { ...record.results };
+        const baselines: Record<string, string> = { ...record.baselines };
         const left: string[] = [];
         let unavailable = false;
         for (const id of record.pending) {
           if (unavailable) { left.push(id); continue; }
           try {
-            const result = await installHome(id, await reviewMigration(id));
+            const result = await installHome(id, await reviewMigration(id, baselines[id], (runs) => {
+              baselines[id] = runs;
+              // 후보를 받기 전에 남긴다 — 이 기동이 중간에 끊겨도 다음 기동이 같은 기준선으로 비교한다.
+              writeMigration({ ...record!, attempts, results, baselines });
+            }));
             results[id] = result.claude;
             setGlobal(id, true, MAX_MIGRATION_PLUGINS);
             moved += 1;
@@ -1946,7 +1963,8 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
             if (attempts[id]! < MAX_MIGRATION_ATTEMPTS) left.push(id);
           }
         }
-        writeMigration({ version: 1, pending: left, attempts, results, ...(left.length ? {} : { completedAt: now() }) });
+        const keptBaselines = Object.fromEntries(Object.entries(baselines).filter(([id]) => left.includes(id)));
+        writeMigration({ version: 1, pending: left, attempts, results, ...(Object.keys(keptBaselines).length ? { baselines: keptBaselines } : {}), ...(left.length ? {} : { completedAt: now() }) });
         if (!left.length) fs.rmSync(legacyLoadedRoot, { recursive: true, force: true });
         return moved;
       });

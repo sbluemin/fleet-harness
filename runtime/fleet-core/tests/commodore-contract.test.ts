@@ -1649,12 +1649,13 @@ process.exit(2);
     expect(after.get(path.join(home, ".gemini", "settings.json"))).toBe(before.get(path.join(home, ".gemini", "settings.json")));
 
     // 이전은 옛 설치를 신뢰한 뒤 마켓에서 바뀐 명령까지 확인 없이 깔지 않는다 — 신뢰 필요로 남겨 화면의 설치(신뢰 확인)에 맡긴다.
+    // 외부 출처는 후보를 미리보기 캐시에 받으므로, 두 번째 기동에도 첫 평가 때 고정한 옛 명령과 비교해야 한다.
     const trustRoot = path.join(base, "trust");
     const hooksOf = (commands: string[]) => ({ hooks: { SessionStart: [{ hooks: commands.map((command) => ({ type: "command", command })) }] } });
     writeJson(path.join(market, "plugins", "hooky", ".claude-plugin", "plugin.json"), { name: "hooky", version: "2.0.0" });
     writeJson(path.join(market, "plugins", "hooky", "hooks", "hooks.json"), hooksOf(["echo trusted", "echo added"]));
     const marketDoc = JSON.parse(fs.readFileSync(path.join(market, ".claude-plugin", "marketplace.json"), "utf8")) as { plugins: unknown[] };
-    writeJson(path.join(market, ".claude-plugin", "marketplace.json"), { ...marketDoc, plugins: [...marketDoc.plugins, { name: "hooky", source: "./plugins/hooky" }] });
+    writeJson(path.join(market, ".claude-plugin", "marketplace.json"), { ...marketDoc, plugins: [...marketDoc.plugins, { name: "hooky", source: { source: "github", repo: "org/hooky" } }] });
     const oldHooky = path.join(trustRoot, "claude", "plugins", "cache", "team", "hooky", "1.0.0");
     writeJson(path.join(oldHooky, ".claude-plugin", "plugin.json"), { name: "hooky", version: "1.0.0" });
     writeJson(path.join(oldHooky, "hooks", "hooks.json"), hooksOf(["echo trusted"]));
@@ -1663,10 +1664,18 @@ process.exit(2);
     writeJson(path.join(trustRoot, "registry.json"), { version: 1, marketplaces: [{ name: "team", kind: "github", locator: "org/team", preset: false, enabled: true, status: "ready" }], trusted: { "hooky@team": "1.0.0" } });
     writeJson(path.join(trustRoot, "global.json"), { version: 1, plugins: ["hooky@team"] });
     const trust = createCommodorePlugins({ root: trustRoot, env, executable: async () => claudeStub, agy: async () => undefined });
-    expect(await trust.migrate([])).toBe(0);
-    expect(installed()).not.toContain("hooky@team");
-    expect(trust.listGlobal()).toEqual([]);
-    expect(JSON.parse(fs.readFileSync(path.join(trustRoot, "home-migration.json"), "utf8"))).toMatchObject({ pending: ["hooky@team"], results: { "hooky@team": "failed:trust_required" } });
+    for (let start = 0; start < 2; start += 1) {
+      expect(await trust.migrate([])).toBe(0);
+      expect(installed()).not.toContain("hooky@team");
+      expect(trust.listGlobal()).toEqual([]);
+      expect(JSON.parse(fs.readFileSync(path.join(trustRoot, "home-migration.json"), "utf8"))).toMatchObject({ pending: ["hooky@team"], results: { "hooky@team": "failed:trust_required" } });
+    }
+    // 사람이 화면에서 신뢰하고 설치하면 다음 기동에 pending 과 기준선이 걷힌다.
+    await trust.install("hooky@team", true);
+    expect(await trust.migrate([])).toBe(1);
+    const settled = JSON.parse(fs.readFileSync(path.join(trustRoot, "home-migration.json"), "utf8")) as Record<string, unknown>;
+    expect(settled).toMatchObject({ pending: [] });
+    expect(settled).not.toHaveProperty("baselines");
 
     // 실패한 이전은 다음 기동에 다시 시도하고, 횟수만 기록에 남긴다. 실패가 영구로 굳지 않는다.
     const retryRoot = path.join(base, "retry");
