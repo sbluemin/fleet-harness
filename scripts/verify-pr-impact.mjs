@@ -5,6 +5,10 @@ import { pathToFileURL } from "node:url";
 
 const shared = /^(?:runtime\/fleet-protocol\/|patches\/)|(?:^|\/)(?:shared|contracts)\/|\.d\.ts$|(?:^|\/)(?:package\.json|pnpm-(?:lock\.yaml|workspace\.yaml)|tsconfig[^/]*\.json|[^/]+\.config\.[^/]+)$/u;
 const docs = /^docs\/[^\n]+\.md$/u;
+// Root-level release fragments go through the separate Changelog Fragment
+// check and release compiler; runtime checks do not consume them.
+const releaseFragment = /^\.changelog\.d\/[a-z0-9]+(?:-[a-z0-9]+)*\.md$/u;
+const isNonRuntimeFile = (file) => docs.test(file) || releaseFragment.test(file);
 const full = (reason) => ({ mode: "all", reason });
 
 // The Console package assembles the Web/Core dist. Core's server and release tests
@@ -20,8 +24,8 @@ export function selectImpact(changes, projects) {
   if (changes.some(([status, file]) => !/^[ADM]$/u.test(status) || !file || file.includes("�"))) {
     return full("unclassified Git change");
   }
-  const files = changes.map(([, file]) => file).filter((file) => !docs.test(file));
-  if (!files.length) return { mode: "docs", reason: "only docs Markdown changed" };
+  const files = changes.map(([, file]) => file).filter((file) => !isNonRuntimeFile(file));
+  if (!files.length) return { mode: "docs", reason: "only docs Markdown or release fragments changed" };
   if (files.some((file) => shared.test(file))) return full("shared contract or workspace configuration");
 
   const affected = new Set();
@@ -80,7 +84,7 @@ function plan(base) {
     if (records.pop() !== "" || records.length % 2 !== 0) return full("incomplete Git diff");
     const changes = [];
     for (let i = 0; i < records.length; i += 2) changes.push(records.slice(i, i + 2));
-    if (changes.length && changes.every(([, file]) => docs.test(file))) return selectImpact(changes, []);
+    if (changes.length && changes.every(([, file]) => isNonRuntimeFile(file))) return selectImpact(changes, []);
     return selectImpact(changes, workspaceProjects());
   } catch (error) {
     console.warn(error.message);
@@ -91,7 +95,7 @@ function plan(base) {
 function run(scope) {
   const pnpm = (...args) => execFileSync("pnpm", args, { stdio: "inherit" });
   if (scope.mode === "docs") {
-    console.log("No workspace checks: only docs Markdown changed.");
+    console.log(`No workspace checks: ${scope.reason}.`);
   } else if (scope.mode === "all") {
     pnpm("typecheck");
     pnpm("test");

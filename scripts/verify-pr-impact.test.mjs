@@ -23,11 +23,20 @@ test("a nested source change reaches manifest consumers and Core's packaged Cons
   assert.deepEqual(impact("runtime/fleet-mobile/app/index.tsx").packages, [mobile]);
 });
 
-test("the gate skips only known docs and runs the full suite for shared or unresolved input", () => {
+test("release fragments do not widen workspace checks", () => {
+  const fragment = ".changelog.d/feat-the-world.md";
+  const source = "runtime/fleet-screen/features/the-world/client/the-world.css";
+  assert.equal(selectImpact([["A", fragment]], []).mode, "docs");
+  assert.deepEqual(selectImpact([["A", fragment], ["M", source]], projects), impact(source));
+});
+
+test("the gate still runs the full suite for shared or unresolved input", () => {
+  const fragment = ".changelog.d/feat-the-world.md";
   assert.equal(impact("docs/ci.md").mode, "docs");
   for (const files of [
-    [], ["runtime/fleet-protocol/lifecycle/index.ts"], ["docs/ci.md", "pnpm-lock.yaml"],
-    ["runtime/fleet-core/features/example/shared/shape.ts"], ["scripts/unknown.mjs"],
+    [], [fragment, "runtime/fleet-protocol/lifecycle/index.ts"], [fragment, "pnpm-lock.yaml"],
+    ["runtime/fleet-core/features/example/shared/shape.ts"], [fragment, "scripts/unknown.mjs"],
+    [".changelog.d/AGENTS.md"], [".changelog.d/nested/note.md"], [".changelog.d/config.json"],
   ]) assert.equal(impact(...files).mode, "all", JSON.stringify(files));
-  assert.equal(selectImpact([["T", "docs/ci.md"]], projects).mode, "all");
+  assert.equal(selectImpact([["T", fragment]], projects).mode, "all");
 });
