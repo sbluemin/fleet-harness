@@ -13,7 +13,7 @@
 
 ### Phase 2 — Fetch and synchronization
 
-1. `git fetch origin canary main --tags --prune`.
+1. `git fetch origin canary main --tags --prune`. Record `REQUESTED_CANARY_HEAD` from the request evidence, or from `origin/canary` at the first observation if the request did not specify it (record that observation time). Keep this SHA across later fetches and synchronization; it is the duplicate-request check, not necessarily the SHA to release.
 2. Fast-forward the canary checkout: `git -C <canary-path> merge --ff-only origin/canary`. If that fails, stop — local canary has diverged from `origin/canary`.
 3. Read `git rev-list --left-right --count origin/main...origin/canary` as `<main_ahead> <canary_ahead>`.
 
@@ -39,7 +39,7 @@ Re-fetch once before concluding. Then:
 - `git diff --stat origin/main...origin/canary`
 - `git diff --name-only origin/main...origin/canary`
 
-**Empty range.** The tips already match. Confirm the tip is a published release (`git describe --tags --exact-match origin/main`, `gh release view` not draft, the latest Console manifest check from [Publish and sync](publish-and-sync.md) Phase 6). Report that there is nothing to ship. Do **not** invent an empty patch, bump versions, or push `main` to retrigger CI.
+**Empty range.** There is nothing new to push. Verify whether the tip is a published release (`git describe --tags --exact-match origin/main`, `gh release view` not draft, the latest Console manifest check from [Publish and sync](publish-and-sync.md) Phase 6). If it is not confirmed, distinguish in-progress, failed and unknown from published. Do **not** invent an empty patch, bump versions, or push `main` to retrigger CI.
 
 **Non-empty range.** Summarize:
 
@@ -50,17 +50,27 @@ Re-fetch once before concluding. Then:
 
 **Release-trigger gate.** Run `node scripts/release-tip-guard.mjs origin/main origin/canary`. Exit `0` / printed `ignorable:` means every path is in Stable Release `paths-ignore` (docs, `.fleet`, `.github`, `.claude`, `**.md`, except release-input prefixes). Pushing `main` then **does not start** Stable Release. Stop and report those paths. Do not add a dummy product file to force a version. Exit `1` / `release-affecting:` is the expected case for a real release — continue.
 
-### Phase 4 — Full local verify
+### Phase 4 — Full local verify and exact-SHA CI evidence
 
-From `<canary-path>`:
+From `<canary-path>`, after synchronization, set `CANDIDATE_SHA` to the full `HEAD` SHA. The release is still gated by the existing Scripts Tests, Core Boundary, Canary Screen, and Workspace Verify, and the separately required operator-local checks.
 
+```sh
+node scripts/release-candidate.mjs assess "$REQUESTED_CANARY_HEAD" "$CANDIDATE_SHA"
 ```
-pnpm build
-pnpm typecheck
-pnpm test
-node scripts/compile-changelog-fragments.mjs --check --allow-empty
+
+- `verified`: the newest applicable canary CI runs and same-checkout local receipt passed for this SHA. Record it as `VERIFIED_CANARY_HEAD`; do not repeat the local commands.
+- `already-in-main`: do not push `main`. Check the matching Stable Release run and publication evidence read-only in Phase 6; a successful hash/ancestry check is not a publication result.
+- `canary-changed`, `refs-changed`, `not-fast-forward`: stop this attempt. Return to Phase 2 and assess the synchronized exact SHA; repeat app preflight for a changed SHA. Do not fall back to the old candidate.
+- `not-verified`: do not promote. Wait for running CI; investigate failure or missing evidence, then use the existing CI retry/same-ref validation path if authorized and check the SHA again. A failed or pending newer run is not hidden by an older green run. For missing, invalid, or mismatched local evidence, run the local preparation below and reassess. A `busy` local receipt is not usable: wait for preparation to finish.
+
+**Preparation ahead of a request:** `Release Candidate Evidence` collects the four existing CI runs as they complete on `canary`. Its result is CI only, not a publication or a local receipt. In the clean *operator's* `canary` checkout at the current upstream canary SHA, the operator can run the same local preparation before a request. Preparation does not publish or authorize a release. Use the operator checkout's existing installed dependencies, not another checkout's or a CI receipt:
+
+```sh
+node scripts/release-candidate.mjs prepare "$CANDIDATE_SHA"
 ```
+
+This runs `pnpm build`, `pnpm typecheck`, `pnpm test`, and `node scripts/compile-changelog-fragments.mjs --check --allow-empty`. It replaces the local Git-metadata receipt only after all four succeed and the clean checkout, environment fingerprint, and upstream canary still match. Do not copy receipts between checkouts or hosts. No time-based TTL: an advanced canary, a mismatched environment, or absent/failed checks invalidate reuse. If interrupted and a lock remains, confirm verification has stopped before removing its lock **and** receipt in that checkout's Git metadata, then rerun all four.
 
 Root `pnpm build` already excludes `@dotobokuri/fleet-desktop`; do not add a desktop package unless the user asked. `workspace-verify.yml` is install + typecheck + test (postinstall builds); the explicit `pnpm build` is the release operator gate. The fragment `--check` is the local gate Stable Release does not run until it compiles notes on `main`; `--allow-empty` matches that compiler flag so a no-fragment range still proceeds.
 
-**On failure:** fix on `canary` immediately — do not wait for a separate authorization. Keep the fix in the failing product; no opportunistic refactors. Commit in English Conventional Commits via HEREDOC (no `--amend`, no `--no-verify`). Push `git -C <canary-path> push origin HEAD:canary`. Re-run the four commands. Repeat until green. Do not push `main` on a red tree.
+**On failure during an authorized release:** fix on `canary` immediately — do not wait for a separate authorization. Keep the fix in the failing product; no opportunistic refactors. Commit in English Conventional Commits via HEREDOC (no `--amend`, no `--no-verify`). Push `git -C <canary-path> push origin HEAD:canary`. Re-run all four local commands for the new SHA through `prepare`. Repeat until green. Do not push `main` on a red tree. When preparing without a release request, report the failure without starting a release or publishing anything.

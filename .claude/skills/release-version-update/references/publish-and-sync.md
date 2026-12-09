@@ -2,15 +2,17 @@
 
 ### Phase 5 — Fast-forward main (this is the release)
 
-Do not enter this phase for a synchronization-only request. Run commands from `<canary-path>`. Record the successfully verified Phase 4 SHA as `VERIFIED_CANARY_HEAD`.
+Enter this phase only for an authorized release, not candidate preparation or synchronization-only requests. Run from `<canary-path>` using the successfully verified Phase 4 SHA `VERIFIED_CANARY_HEAD` and the original `REQUESTED_CANARY_HEAD`.
 
-1. `git fetch origin canary main`.
-2. Confirm `git merge-base --is-ancestor origin/main origin/canary`.
-3. Confirm canary is clean, matches `origin/canary`, and has the exact `VERIFIED_CANARY_HEAD` SHA. If the remote advanced, return to Phase 2 to synchronize and verify the new tip; never include unverified commits in the release.
-4. Record the expected app paths for `VERIFIED_CANARY_HEAD` using the preflight below **before** pushing. Unknown is a valid expectation; this comparison does not change the release gates.
-5. `git push origin origin/canary:main`.
+1. `git fetch origin canary main`. Record the fetched main SHA for this attempt.
+2. Confirm canary is clean, matches `origin/canary`, and has exactly `VERIFIED_CANARY_HEAD`. If canary advanced, return to Phase 2 to synchronize and verify the new tip; never include unverified commits.
+3. Record the expected app paths for `VERIFIED_CANARY_HEAD` using the preflight below **before** pushing. Unknown is a valid expectation; this comparison does not change the release gates.
+4. Immediately before the existing fast-forward, run `node scripts/release-candidate.mjs assess "$REQUESTED_CANARY_HEAD" "$VERIFIED_CANARY_HEAD"`. The gate rechecks ancestry, the live refs and both evidence sets. Proceed only on `verified` and if its `main` matches the SHA recorded before preflight. For `already-in-main`, skip the push and inspect Phase 6 read-only. For any other result, stop; return to the relevant earlier phase to resolve it.
+5. In the existing release path only, push the **literal verified SHA**, not a ref that may advance: `git push --porcelain origin "$VERIFIED_CANARY_HEAD:refs/heads/main"`. If the result is `up to date`, treat it as another path having already advanced main; do not claim a new push or publication.
 
-That push must be a fast-forward. If GitHub rejects it, stop. Never `--force`, never `--force-with-lease` to `main`, never merge on `main`, never push a topic SHA.
+This push must be a fast-forward. The live check and push are not atomic across two refs; pinning the SHA ensures a concurrent canary change never substitutes unverified code. If GitHub rejects the push, stop. Never `--force`, never `--force-with-lease` to `main`, never merge on `main`, never push a topic SHA.
+
+**Cutover and recovery:** Keep the existing human-requested release entry point and Stable Release as the sole publisher. After review/approval, use candidate preparation and its guard in that entry point; do not enable a second scheduler or a publisher. If the CI collector is unavailable, query the four underlying runs through `assess`; the summary is not a gate. If local reuse is unavailable, rerun the full local preparation in Phase 4 for the current SHA. If live refs, checks or receipt cannot be verified, stop rather than bypassing the guard. Roll back the preparation change via the normal reviewed canary PR path if needed; do not repeat or roll back a live release as a test.
 
 Stable Release starts only when the pusher is not `github-actions[bot]` and the changed paths are not all ignored. The first job commit message is the canary tip subject, not `chore(release):`.
 
@@ -50,7 +52,7 @@ Record the candidate SHA, tag/version evidence, relevant paths, and expectation 
 
 ### Phase 6 — Watch Stable Release to completion
 
-1. Resolve the run whose `headSha` is the SHA just pushed to `main`:
+1. Resolve the run whose `headSha` is the SHA just pushed to `main`, or the already-in-main SHA reported by the gate. In the latter case, do not push, redispatch or retry as part of the duplicate request. Report missing/unconfirmed, in progress, or failed separately; report published only from the evidence below.
 
    ```
    gh run list --repo sbluemin/fleet-harness --branch main --workflow "Stable Release" \
