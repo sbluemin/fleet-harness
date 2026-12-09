@@ -3535,10 +3535,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
             })),
           );
         },
-        storageDir: consoleFeaturePorts.paths.consoleDataDir,
-        listOwnedTheaterIds: (commodoreId) =>
-          ownership?.theaterSummaries(commodoreId).filter((theater) => theater.status === "available").map((theater) => theater.theaterId) ?? [],
-        createCampaignObjective: objectives.createDormantObjective,
         http: consoleFeaturePorts.http,
         security: consoleFeaturePorts.security,
       });

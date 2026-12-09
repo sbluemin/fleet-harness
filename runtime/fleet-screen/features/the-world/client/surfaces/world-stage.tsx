@@ -5,7 +5,6 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import "../the-world.css";
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import { hasActivityCitadelAchievement } from "../../shared/world-activity-rank.js";
-import { computeCampaignStarlightArcLayout } from "../../shared/world-campaign-arcs.js";
 import {
   aggregateWorldTheaters,
   type WorldUniqueTheaterEntry,
@@ -69,7 +68,6 @@ import {
   closeActorInteraction,
   closeAllWorldModals,
   closeAdmiralCustomizer,
-  closeCampaignComposer,
   closeDistrictContextMenu,
   closeGazette,
   closeMailbox,
@@ -88,8 +86,6 @@ import {
   openActorPanel,
   openActorRadialMenu,
   openAdmiralCustomizer,
-  openCampaignBoard,
-  openCampaignComposer,
   openDistrictContextMenu,
   openGazette,
   openMailbox,
@@ -139,7 +135,6 @@ import {
   setWeatherMode,
   setWorldTimeMode,
   toggleBgm,
-  toggleCampaignStarlightArcs,
   toggleCinemaMode,
   toggleCinemaPaused,
   cycleMinimapMode,
@@ -168,8 +163,6 @@ import {
 import { WorldAdmiralCustomizer } from "./world-admiral-customizer.js";
 import { WorldApprovalCard } from "./world-approval-card.js";
 import { WorldApprovalDrawer } from "./world-approval-drawer.js";
-import { useWorldCampaigns } from "./use-world-campaigns.js";
-import { WorldCampaignComposerModal } from "./world-campaign-composer.js";
 import { WorldChatLog, WorldSpeechSync } from "./world-chat-log.js";
 import { WorldControlsGuide } from "./world-controls-guide.js";
 import { WorldDistrictInspector, type WorldDistrictLinkedObjective, type WorldDistrictOrderInput } from "./world-district-inspector.js";
@@ -927,16 +920,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     playDistrictSelect();
     setWarRoomInitialTab("memory");
     openWarRoom();
-  }, []);
-
-  const handleOpenCampaignBoardFromHud = useCallback(() => {
-    setPondViewOpen(false);
-    setControlsGuideOpen(false);
-    setApprovalDrawerOpen(false);
-    setRoutineBoardOpen(false);
-    setRoutineBoardCommodoreId(null);
-    playDistrictSelect();
-    openCampaignBoard();
   }, []);
 
   const handleOpenTrophyStatue = useCallback((village?: WorldVillageSpec | null) => {
@@ -4041,52 +4024,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     rt.setSharedTheaterArcs(arcs, nodes);
   }, [activeSharedArcTheater, runtimeRetryNonce]);
 
-  const worldCampaignState = useWorldCampaigns(deps, isForeground);
-
-  const campaignTotalCount = useMemo(
-    () => worldCampaignState.campaigns.filter((c) => c.status !== "archived").length,
-    [worldCampaignState.campaigns],
-  );
-
-  const campaignBottleneckCommodoreIds = useMemo(() => {
-    const activeSlotObjectiveMap = new Map<string, string>();
-    for (const campaign of worldCampaignState.campaigns) {
-      if (campaign.status !== "active") continue;
-      for (const slot of campaign.slots) {
-        if (slot.objectiveId) {
-          activeSlotObjectiveMap.set(slot.objectiveId, slot.commodoreId);
-        }
-      }
-    }
-    const ids = new Set<string>();
-    for (const approval of questBoardData.pendingApprovals) {
-      if (!approval.objectiveId) continue;
-      const cid = activeSlotObjectiveMap.get(approval.objectiveId);
-      if (cid) ids.add(cid);
-    }
-    return ids;
-  }, [worldCampaignState.campaigns, questBoardData.pendingApprovals]);
-
-  const campaignArcLayout = useMemo(
-    () =>
-      computeCampaignStarlightArcLayout(worldCampaignState.campaigns, snapshot.villages, {
-        enabled: store.campaignStarlightArcsEnabled,
-        bottleneckCommodoreIds: campaignBottleneckCommodoreIds,
-      }),
-    [
-      worldCampaignState.campaigns,
-      snapshot.villages,
-      store.campaignStarlightArcsEnabled,
-      campaignBottleneckCommodoreIds,
-    ],
-  );
-
-  useEffect(() => {
-    const rt = runtimeRef.current;
-    if (!rt) return;
-    rt.setCampaignStarlightArcs(campaignArcLayout.arcs, campaignArcLayout.nodes);
-  }, [campaignArcLayout, runtimeRetryNonce]);
-
   const handleToggleSharedArc = useCallback((theaterId: string) => {
     toggleSharedTheaterArcId(theaterId);
   }, []);
@@ -4126,62 +4063,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     closeWarRoom();
     handleOpenCoOwnerRoundtable(sharedTheater);
   }, [handleOpenCoOwnerRoundtable]);
-
-  const handleOpenCampaignComposer = useCallback((options?: {
-    readonly seed?: Parameters<typeof openCampaignComposer>[0] extends infer P
-      ? P extends { readonly seed?: infer S } ? S : never
-      : never;
-    readonly draftId?: string | null;
-  }) => {
-    openCampaignComposer(options);
-  }, []);
-
-  const handleCloseCampaignComposer = useCallback(() => {
-    closeCampaignComposer();
-  }, []);
-
-  const handleToggleCampaignStarlightArcs = useCallback(() => {
-    toggleCampaignStarlightArcs();
-  }, []);
-
-  const handleOpenCampaignBoardFromWarRoom = useCallback(() => {
-    openQuestBoard({ tab: "campaigns" });
-  }, []);
-
-  const handleCampaignDispatched = useCallback(() => {
-    closeCampaignComposer();
-    openQuestBoard({ tab: "campaigns" });
-  }, []);
-
-  const handleBundleDistrictCampaign = useCallback((sharedTheater: WorldUniqueTheaterEntry) => {
-    const isEn = deps.commodore.language() === "en";
-    const defaultTitle = isEn
-      ? `${sharedTheater.label} Joint Sync`
-      : `${sharedTheater.label} 합동 동기화`;
-    openCampaignComposer({
-      seed: {
-        title: defaultTitle,
-        summary: isEn
-          ? `Joint campaign across co-owners of shared theater ${sharedTheater.label}.`
-          : `공유 구역 ${sharedTheater.label} 공동 담당 사령관 합동 캠페인`,
-        sourceKind: "district",
-        sourceId: sharedTheater.theaterId,
-        sourceLabel: sharedTheater.label,
-        executionMode: "parallel",
-        slots: sharedTheater.owners.map((owner, idx) => ({
-          commodoreId: owner.commodoreId,
-          theaterId: sharedTheater.theaterId,
-          theaterLabel: sharedTheater.label,
-          role: isEn ? `Co-owner ${idx + 1}` : `${owner.commodoreName} 구역 담당`,
-          objectiveTitle: `${sharedTheater.label} · ${owner.commodoreName}`.slice(0, 120),
-          briefSummary: isEn
-            ? `Coordinate changes and verify consistency in ${sharedTheater.label}.`
-            : `${sharedTheater.label} 변경 사항을 분담 점검하고 정합성을 확인합니다.`,
-          stage: 1,
-        })),
-      },
-    });
-  }, [deps]);
 
   const districtLinkedObjectives = useMemo<readonly WorldDistrictLinkedObjective[]>(() => {
     if (!selectedDistrict || selectedDistrict.linkedObjectiveIds.length === 0) return [];
@@ -4783,7 +4664,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   );
 
   const anyModalOpen = store.questBoardOpen
-    || store.campaignComposerOpen
     || store.mailboxOpen
     || store.warRoomOpen
     || store.admiralCustomizerOpen
@@ -4828,68 +4708,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const activeRoundtableTaskforceId = store.activeRoundtableTaskforceId;
   const roundtableMeetingOpen = activeRoundtableTaskforceId !== null;
   const activeRoundtableLive = deps.useWorldTaskforceLive?.(activeRoundtableTaskforceId) ?? null;
-
-  const handleBundleRoundtableCampaign = useCallback(() => {
-    if (!activeRoundtableTaskforceId) return;
-    const isEn = deps.commodore.language() === "en";
-    const fallbackTf = taskforces.find((tf) => tf.id === activeRoundtableTaskforceId) ?? null;
-    const memberIds = activeRoundtableLive?.memberCommodoreIds ?? fallbackTf?.memberCommodoreIds ?? [];
-    if (memberIds.length === 0) return;
-    const villageByCommodore = new Map(snapshot.villages.map((v) => [v.commodoreId, v]));
-    const actorByCommodore = new Map(
-      snapshot.actors
-        .filter((a) => a.role === "commodore" && a.commodoreId)
-        .map((a) => [a.commodoreId!, a]),
-    );
-    const theaterCounts = new Map<string, { label: string; count: number }>();
-    for (const cid of memberIds) {
-      const village = villageByCommodore.get(cid);
-      if (!village) continue;
-      const seen = new Set<string>();
-      for (const d of village.districts) {
-        if (!d.theaterId || seen.has(d.theaterId)) continue;
-        seen.add(d.theaterId);
-        const prev = theaterCounts.get(d.theaterId);
-        theaterCounts.set(d.theaterId, { label: d.label || d.theaterId, count: (prev?.count ?? 0) + 1 });
-      }
-    }
-    const commonTheater = [...theaterCounts.entries()]
-      .filter(([, info]) => info.count >= 2)
-      .sort((a, b) => b[1].count - a[1].count)[0];
-    const baseTitle = (activeRoundtableLive?.name ?? fallbackTf?.name ?? "").trim()
-      || (isEn ? "Roundtable Joint Campaign" : "원탁 합의 합동 캠페인");
-    const topicText = (activeRoundtableLive?.topic ?? fallbackTf?.topic ?? "").trim();
-    openCampaignComposer({
-      seed: {
-        title: baseTitle,
-        summary: topicText,
-        sourceKind: "roundtable",
-        sourceId: activeRoundtableTaskforceId,
-        sourceLabel: baseTitle,
-        executionMode: "parallel",
-        slots: memberIds.map((cid, idx) => {
-          const village = villageByCommodore.get(cid);
-          const actor = actorByCommodore.get(cid);
-          const matchedCommon = commonTheater && village?.districts.some((d) => d.theaterId === commonTheater[0])
-            ? commonTheater
-            : undefined;
-          const fallbackDistrict = village?.districts[0];
-          const theaterId = matchedCommon?.[0] ?? fallbackDistrict?.theaterId ?? "";
-          const theaterLabel = matchedCommon?.[1].label ?? fallbackDistrict?.label ?? theaterId;
-          const name = actor?.name ?? cid;
-          return {
-            commodoreId: cid,
-            theaterId,
-            theaterLabel,
-            role: isEn ? `Roundtable Lead ${idx + 1}` : `${name} 원탁 담당`,
-            objectiveTitle: `${baseTitle} · ${name}`.slice(0, 120),
-            briefSummary: topicText || (isEn ? "Execute agreed roundtable scope." : "원탁 합의 역할 분담을 수행합니다."),
-            stage: idx === 0 ? 1 : 2,
-          };
-        }),
-      },
-    });
-  }, [activeRoundtableTaskforceId, activeRoundtableLive, taskforces, deps, snapshot.villages, snapshot.actors]);
 
   const roundtableParticipants = useMemo<readonly RoundtableActorPresentationState[]>(() => {
     if (!activeRoundtableTaskforceId) return [];
@@ -5319,8 +5137,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       data-quality={store.graphicsQuality}
       data-tactical-map-open={tacticalMapOpen ? "true" : undefined}
       data-approval-card-open={approvalCardVisible ? "true" : undefined}
-      data-campaign-arcs-enabled={store.campaignStarlightArcsEnabled ? "1" : "0"}
-      data-campaign-starlight-arcs={campaignArcLayout.arcs.length}
       data-motion-scope="independent"
       aria-hidden={isSuspended || undefined}
       role="region"
@@ -6166,9 +5982,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             onOpenMemoryArchive={handleOpenMemoryArchiveFromHud}
             memoryArchiveOpen={store.warRoomOpen && warRoomInitialTab === "memory"}
             memoryTotalCount={memoryTotalCount}
-            onOpenCampaignBoard={handleOpenCampaignBoardFromHud}
-            campaignBoardOpen={store.questBoardOpen && store.questBoardInitialTab === "campaigns"}
-            campaignTotalCount={campaignTotalCount}
             onOpenGazette={handleOpenGazette}
             onOpenMailbox={handleOpenMailbox}
             onRingParadeBell={handleRingParadeBell}
@@ -6379,11 +6192,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               initialTab={store.questBoardInitialTab}
               initialCommodoreId={store.questBoardInitialCommodoreId}
               initialSection={store.questBoardInitialSection}
-              initialCampaignId={store.questBoardInitialCampaignId}
-              campaignCount={campaignTotalCount}
-              starlightArcsEnabled={store.campaignStarlightArcsEnabled}
-              onToggleStarlightArcs={handleToggleCampaignStarlightArcs}
-              onOpenCampaignComposer={handleOpenCampaignComposer}
               onClose={handleCloseQuestBoard}
               onVisitCommodore={handleVisitQuestCommodore}
               onOpenDialogue={handleOpenDistrictDialogue}
@@ -6418,10 +6226,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
                   ? handleOpenCoOwnerRoundtableFromWarRoom
                   : undefined
               }
-              onBundleDistrictCampaign={handleBundleDistrictCampaign}
-              onOpenCampaignBoard={handleOpenCampaignBoardFromWarRoom}
-              starlightArcsEnabled={store.campaignStarlightArcsEnabled}
-              onToggleStarlightArcs={handleToggleCampaignStarlightArcs}
               onChatVillage={handleChatVillageFromWarRoom}
               onQuoteToCommodore={handleQuoteToCommodore}
               onConsolidationTriggered={handleMemoryConsolidationTriggered}
@@ -6600,20 +6404,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onOpenObjective={handleOpenObjectiveFromRoundtable}
               onOpenInConsole={deps.openTaskforceInConsole ? handleOpenRoundtableInConsole : undefined}
               onDeleteTaskforce={deps.deleteTaskforceInConsole ? handleDeleteRoundtableTaskforce : undefined}
-              onBundleCampaign={handleBundleRoundtableCampaign}
               onClose={handleCloseRoundtableMeeting}
-            />
-          ) : null}
-          {store.campaignComposerOpen ? (
-            <WorldCampaignComposerModal
-              open
-              seed={store.campaignComposerSeed}
-              draftId={store.campaignComposerDraftId}
-              actors={snapshot.actors}
-              villages={snapshot.villages}
-              deps={deps}
-              onClose={handleCloseCampaignComposer}
-              onDispatched={handleCampaignDispatched}
             />
           ) : null}
           {approvalDrawerOpen ? (

@@ -4,7 +4,6 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import type {
   WorldActorSpec,
-  WorldCampaignDraftSeed,
   WorldDistrictSpec,
   WorldQuestApprovalSummary,
   WorldQuestBoardData,
@@ -20,7 +19,6 @@ import { getWorldT } from "../i18n/index.js";
 import { resolveApprovalCommodoreId } from "../standup/standup-status-adapter.js";
 import { suspendTheWorld } from "../world-store.js";
 import { useApprovalClock, WorldApprovalItem } from "./world-approval-card.js";
-import { WorldCampaignBoard } from "./world-campaign-board.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
 import { WorldRoutineHubContent } from "./world-routine-board.js";
 import { WorldTrophyHall } from "./world-trophy-hall.js";
@@ -59,14 +57,6 @@ export interface WorldQuestBoardModalProps {
   readonly initialTab?: WorldQuestBoardTab | null | undefined;
   readonly initialCommodoreId?: string | null | undefined;
   readonly initialSection?: WorldTrophyHallSection | null | undefined;
-  readonly initialCampaignId?: string | null | undefined;
-  readonly campaignCount?: number | undefined;
-  readonly starlightArcsEnabled?: boolean | undefined;
-  readonly onToggleStarlightArcs?: (() => void) | undefined;
-  readonly onOpenCampaignComposer?: ((options?: {
-    readonly seed?: WorldCampaignDraftSeed | null;
-    readonly draftId?: string | null;
-  }) => void) | undefined;
 }
 
 /**
@@ -109,11 +99,6 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
   initialTab,
   initialCommodoreId,
   initialSection,
-  initialCampaignId,
-  campaignCount = 0,
-  starlightArcsEnabled = true,
-  onToggleStarlightArcs,
-  onOpenCampaignComposer,
 }: WorldQuestBoardModalProps) {
   const t = getWorldT(deps.commodore.language());
   const readCmdCounts = deps.useWorldCommandBoardCounts ?? useFallbackCommandBoardCounts;
@@ -151,17 +136,11 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
   const [tab, setTab] = useState<QuestBoardTab>(
     () => initialTab ?? (data.totalUrgentCount > 0 ? "urgent" : "active"),
   );
-  const [activeTrophyCampaignId, setActiveTrophyCampaignId] = useState<string | null>(
-    () => initialCampaignId ?? null,
-  );
   useEffect(() => {
     if (initialTab) {
       setTab(initialTab);
     }
-  }, [initialTab, initialCommodoreId, initialSection, initialCampaignId]);
-  useEffect(() => {
-    setActiveTrophyCampaignId(initialCampaignId ?? null);
-  }, [initialCampaignId]);
+  }, [initialTab, initialCommodoreId, initialSection]);
   const [urgentTypeFilter, setUrgentTypeFilter] = useState<UrgentFilterType>("all");
   const [urgentCommodoreId, setUrgentCommodoreId] = useState<string | null>(null);
   const hasExpiringApproval = tab === "urgent" && data.pendingApprovals.some((item) => item.expiresAt !== undefined);
@@ -368,17 +347,6 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
       tone: "cerulean",
       count: totalOpenOpsCount,
     },
-    ...(onOpenCampaignComposer && onToggleStarlightArcs
-      ? [
-          {
-            id: "campaigns" as const,
-            label: t("theWorld.questBoard.tabCampaigns"),
-            icon: "crew" as const,
-            tone: "indigo" as const,
-            count: campaignCount,
-          },
-        ]
-      : []),
     {
       id: "completed",
       label: t("theWorld.questBoard.tabCompleted"),
@@ -910,29 +878,6 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
                 )}
               </>
             )
-          ) : tab === "campaigns" && onOpenCampaignComposer && onToggleStarlightArcs ? (
-            <WorldCampaignBoard
-              questData={data}
-              actors={actors}
-              deps={deps}
-              starlightArcsEnabled={starlightArcsEnabled}
-              onToggleStarlightArcs={onToggleStarlightArcs}
-              onOpenComposer={onOpenCampaignComposer}
-              onVisitCommodore={onVisitCommodore}
-              onInspectObjective={onInspectObjective}
-              onOpenApprovals={
-                onOpenApprovals
-                  ? () => {
-                      onClose();
-                      onOpenApprovals();
-                    }
-                  : undefined
-              }
-              onOpenTrophyRecap={(campaignId) => {
-                setActiveTrophyCampaignId(campaignId);
-                setTab("completed");
-              }}
-            />
           ) : tab === "active" ? (
             <>
               {totalOpenOpsCount === 0 ? (
@@ -1027,7 +972,6 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
               deps={deps}
               initialCommodoreId={initialCommodoreId}
               initialSection={initialSection}
-              initialCampaignId={activeTrophyCampaignId}
               onVisitCommodore={onVisitCommodore}
               onOpenDialogue={onOpenDialogue}
               onInspectObjective={onInspectObjective}

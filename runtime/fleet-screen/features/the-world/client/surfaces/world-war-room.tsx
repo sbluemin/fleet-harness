@@ -28,7 +28,6 @@ import { getWorldT } from "../i18n/index.js";
 import { countPendingApprovalsByCommodore } from "../standup/standup-status-adapter.js";
 import type { TheWorldClientDeps } from "../deps.js";
 import { usePinnedDestinations } from "../world-store.js";
-import { useWorldCampaigns } from "./use-world-campaigns.js";
 import { WorldIcon } from "./world-icons.js";
 import { WorldMemoryArchiveContent } from "./world-memory-archive.js";
 import { WorldRoutineHubContent } from "./world-routine-board.js";
@@ -47,10 +46,6 @@ export interface WorldWarRoomProps {
   readonly onVisitDistrict?: ((district: WorldDistrictSpec, village: WorldVillageSpec) => void) | undefined;
   readonly onToggleSharedArc?: ((theaterId: string) => void) | undefined;
   readonly onOpenCoOwnerRoundtable?: ((sharedTheater: WorldUniqueTheaterEntry) => void) | undefined;
-  readonly onBundleDistrictCampaign?: ((sharedTheater: WorldUniqueTheaterEntry) => void) | undefined;
-  readonly onOpenCampaignBoard?: (() => void) | undefined;
-  readonly starlightArcsEnabled?: boolean | undefined;
-  readonly onToggleStarlightArcs?: (() => void) | undefined;
   readonly onChatVillage?: ((village: WorldVillageSpec) => void) | undefined;
   readonly onQuoteToCommodore?: ((commodoreId: string) => void) | undefined;
   readonly onConsolidationTriggered?: ((commodoreId: string) => void) | undefined;
@@ -85,7 +80,7 @@ function computeVillageStatusPriority(
 /**
  * 「함대 통합 상황실」 모달.
  *
- * 전 사령관 마을 현황 · 고유 구역 아틀라스 · 합동 캠페인 연동 ·
+ * 전 사령관 마을 현황 · 고유 구역 아틀라스 ·
  * 마을 방문 및 즉시 대화 · 전 사령관 중앙 광장 긴급 소집 · 루틴 관제 · 기억 서고를 한곳에서 제어한다.
  *
  * 보안 불변식: 원시 파일시스템 절대경로(`path`)는 절대 노출하지 않는다.
@@ -104,10 +99,6 @@ export const WorldWarRoom = memo(function WorldWarRoom({
   onVisitDistrict,
   onToggleSharedArc,
   onOpenCoOwnerRoundtable,
-  onBundleDistrictCampaign,
-  onOpenCampaignBoard,
-  starlightArcsEnabled = true,
-  onToggleStarlightArcs,
   onChatVillage,
   onQuoteToCommodore,
   onConsolidationTriggered,
@@ -115,16 +106,6 @@ export const WorldWarRoom = memo(function WorldWarRoom({
   const t = getWorldT(locale);
   const pinnedDestinations = usePinnedDestinations();
   const pinnedSet = useMemo(() => new Set(pinnedDestinations), [pinnedDestinations]);
-  const campaignState = useWorldCampaigns(deps);
-  const campaignCounts = useMemo(() => {
-    let active = 0;
-    let drafts = 0;
-    for (const c of campaignState.campaigns) {
-      if (c.status === "active") active += 1;
-      else if (c.status === "draft") drafts += 1;
-    }
-    return { active, drafts, playbooks: campaignState.playbooks.length };
-  }, [campaignState.campaigns, campaignState.playbooks.length]);
 
   const [topTab, setTopTab] = useState<WarRoomTopTab>(initialTab);
   useEffect(() => {
@@ -529,57 +510,8 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                 </div>
               </div>
 
-              {/* 통합 명령 바: 합동 캠페인 연동(좌) + 전 사령관 긴급 소집(우) */}
+              {/* 전 사령관 긴급 소집 */}
               <div className="the-world-wr-command-bar">
-                {onOpenCampaignBoard ? (
-                  <div className="the-world-wr-campaign-strip" data-testid="world-war-room-campaign-strip">
-                    <div className="the-world-wr-campaign-strip-info">
-                      <WorldIcon name="crew" size={13} tone="indigo" />
-                      <span className="the-world-wr-campaign-strip-title">{t("theWorld.campaign.title")}</span>
-                      <span className="the-world-wr-campaign-strip-meta">
-                        {t("theWorld.campaign.warRoomSummary", {
-                          active: campaignCounts.active,
-                          drafts: campaignCounts.drafts,
-                          playbooks: campaignCounts.playbooks,
-                        })}
-                      </span>
-                    </div>
-                    <div className="the-world-wr-campaign-strip-actions">
-                      {onToggleStarlightArcs ? (
-                        <button
-                          type="button"
-                          className={`the-world-wr-ghost-btn${starlightArcsEnabled ? " is-active" : ""}`}
-                          aria-pressed={starlightArcsEnabled}
-                          data-testid="world-war-room-campaign-arc-toggle"
-                          onClick={() => {
-                            playDistrictSelect();
-                            onToggleStarlightArcs();
-                          }}
-                        >
-                          <WorldIcon name="sparkle" size={11} tone={starlightArcsEnabled ? "amber" : "cerulean"} />
-                          <span>
-                            {starlightArcsEnabled
-                              ? t("theWorld.campaign.arcToggleOn")
-                              : t("theWorld.campaign.arcToggleOff")}
-                          </span>
-                        </button>
-                      ) : null}
-                      <button
-                        type="button"
-                        className="the-world-wr-ghost-btn is-accent"
-                        data-testid="world-war-room-open-campaigns"
-                        onClick={() => {
-                          playDistrictSelect();
-                          onOpenCampaignBoard();
-                        }}
-                      >
-                        <WorldIcon name="questMap" size={11} tone="amber" />
-                        <span>{t("theWorld.campaign.openControlBoard")}</span>
-                      </button>
-                    </div>
-                  </div>
-                ) : null}
-
                 <button
                   type="button"
                   className="the-world-wr-rally-btn"
@@ -907,8 +839,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                             && Boolean(
                               onToggleSharedArc
                               || deps
-                              || (onOpenCoOwnerRoundtable && entry.owners.length >= 2)
-                              || (onBundleDistrictCampaign && entry.owners.length >= 2),
+                              || (onOpenCoOwnerRoundtable && entry.owners.length >= 2),
                             );
                           return (
                             <div
@@ -1096,22 +1027,6 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                                       >
                                         <WorldIcon name="crew" size={11} tone="indigo" />
                                         <span>{t("theWorld.warRoom.districtAtlasRoundtableBtn")}</span>
-                                      </button>
-                                    ) : null}
-                                    {onBundleDistrictCampaign && entry.owners.length >= 2 ? (
-                                      <button
-                                        type="button"
-                                        className="the-world-wr-atlas-btn is-campaign"
-                                        data-testid="world-war-room-atlas-campaign-btn"
-                                        data-theater-id={entry.theaterId}
-                                        aria-label={`${entry.label} — ${t("theWorld.campaign.bundleAction")}`}
-                                        onClick={() => {
-                                          playDistrictSelect();
-                                          onBundleDistrictCampaign(entry);
-                                        }}
-                                      >
-                                        <WorldIcon name="questMap" size={11} tone="amber" />
-                                        <span>{t("theWorld.campaign.bundleAction")}</span>
                                       </button>
                                     ) : null}
                                   </div>

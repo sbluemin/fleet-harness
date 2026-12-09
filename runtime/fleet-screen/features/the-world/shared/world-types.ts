@@ -395,7 +395,7 @@ export interface WorldQuestApprovalSummary {
   readonly replaced?: boolean | undefined;
 }
 
-export type WorldQuestBoardTab = "urgent" | "active" | "campaigns" | "completed" | "routines";
+export type WorldQuestBoardTab = "urgent" | "active" | "completed" | "routines";
 
 export type WorldTrophyHallSection = "all" | "prs" | "evidences" | "followups";
 
@@ -855,71 +855,6 @@ export interface WorldMemoryConsolidationAuraInput {
 }
 
 export type WorldGraphicsQuality = "auto" | "high" | "eco";
-
-export type {
-  WorldCampaign,
-  WorldCampaignCreatedObjective,
-  WorldCampaignDispatchRequest,
-  WorldCampaignDispatchResponse,
-  WorldCampaignDraftSaveRequest,
-  WorldCampaignDraftSaveResponse,
-  WorldCampaignExecutionMode,
-  WorldCampaignPlaybook,
-  WorldCampaignPlaybookSlot,
-  WorldCampaignSlot,
-  WorldCampaignSlotDraftInput,
-  WorldCampaignSourceKind,
-  WorldCampaignsStateResponse,
-  WorldCampaignStatus,
-  WorldCampaignStatusAction,
-  WorldCampaignStatusRequest,
-  WorldCampaignStatusResponse,
-  WorldPlaybookDeleteRequest,
-  WorldPlaybookMutationRequest,
-  WorldPlaybookMutationResponse,
-  WorldPlaybookSaveRequest,
-} from "@fleet-console/protocol/features/the-world/shared/world-campaign-contract";
-
-export interface WorldCampaignDraftSeed {
-  readonly title: string;
-  readonly summary?: string | undefined;
-  readonly sourceKind: "roundtable" | "district" | "playbook" | "manual";
-  readonly sourceId?: string | null | undefined;
-  readonly sourceLabel?: string | null | undefined;
-  readonly executionMode?: "parallel" | "sequential" | undefined;
-  readonly playbookId?: string | null | undefined;
-  readonly slots: readonly {
-    readonly commodoreId: string;
-    readonly theaterId?: string | undefined;
-    readonly theaterLabel?: string | undefined;
-    readonly role?: string | undefined;
-    readonly objectiveTitle?: string | undefined;
-    readonly briefSummary?: string | undefined;
-    readonly stage?: number | undefined;
-  }[];
-}
-
-/** 3D 은은한 별빛 캠페인 연결 호선(arc) 입력 계약(0-GC 엔진 전달용). */
-export interface WorldCampaignArcInput {
-  readonly fromX: number;
-  readonly fromZ: number;
-  readonly toX: number;
-  readonly toZ: number;
-  /** 은은한 별빛 기본 색조(예: 0xdbeafe · 0xfde68a). */
-  readonly colorHex: number;
-  /** 순차 캠페인일 때 현재 활성/선행 단계 강조 여부(과장 없이 은은한 밝기 차이). */
-  readonly sequential?: boolean | undefined;
-  /** 캠페인별 위상 오프셋(0~1)으로 별가루 이동 리듬을 자연스럽게 분산한다. */
-  readonly phaseOffset?: number | undefined;
-}
-
-/** 3D 은은한 별빛 캠페인 연결 노드(마을 중심·관문 상공) 입력 계약. */
-export interface WorldCampaignArcNode {
-  readonly x: number;
-  readonly z: number;
-  readonly colorHex: number;
-  readonly hasBottleneck?: boolean | undefined;
-}
 
 export interface WorldSnapshot {
   readonly zones: readonly WorldZoneSpec[];

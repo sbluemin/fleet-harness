@@ -59,7 +59,6 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "core/client/src/runtime/server-route.ts", category: "per-server", owner: "skeleton", retainKey: "core:route" },
   { path: "core/client/src/integration/console-version.ts", category: "per-server", owner: "skeleton", retainKey: "core:served-version" },
   { path: "core/client/src/integration/world-bridge.tsx", category: "per-server", owner: "skeleton", retainKey: "core:world-metrics" },
-  { path: "core/client/src/integration/world-campaigns-store.ts", category: "per-server", owner: "skeleton", retainKey: "core:world-campaigns" },
   { path: "features/remote-access/client/remote-hosts.ts", category: "per-server", owner: "skeleton", retainKey: "remote-access:hosts" },
 
   // ── (가) 기능 서버 범위 — 이미 ServerStore.retain 분리 완료 ───────────────────────────
