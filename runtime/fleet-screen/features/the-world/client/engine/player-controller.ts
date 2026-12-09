@@ -1192,7 +1192,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     // (lat − Δ) − B·k·depth ≥ r·√(1 + (B·k)²) (좌경계) / ≤ −r·√(1 + (B·k)²) (우경계).
     const kMax = Math.tan((DRAWER_MAX_FIT_FOV * Math.PI) / 360) * drawerAspect;
     // 필요한 최소 k: 모든 (i, j) 쌍에서 (lat_i + r_i·secR) − (lat_j − r_j·secL) ≤ k · (R·depth_i − L·depth_j).
-    // secL/secR은 실제 k가 커질수록 커지므로 보수적 상한(k0..kMax 중간)으로 1차 kReq를 구하고 1회 정제한다.
+    // secL/secR은 실제 k가 커질수록 커지므로 고정점 수렴(Δk ≤ 1e-7, 최대 12회)까지 반복해 kReq를 구한다.
     let kReq = k0;
     let feasible = n === expectedPoints;
     // 세로: 카메라가 바짝 당겨져 가까운 제독이 거대해지면 화면 아래로 잘린다. 몸 위아래 끝이 세로 NDC 안에 오도록 k 하한을 더한다
@@ -1214,7 +1214,8 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         );
       }
     }
-    for (let iter = 0; iter < 3; iter += 1) {
+    for (let iter = 0; iter < 12; iter += 1) {
+      const kPrev = kReq;
       const kEst = Math.min(kMax, kReq);
       const secL = Math.hypot(1, bandL * kEst);
       const secR = Math.hypot(1, bandR * kEst);
@@ -1233,6 +1234,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           if (kNeed > kReq) kReq = kNeed;
         }
       }
+      if (kReq - kPrev <= 1e-7 || kReq > kMax) break;
     }
     if (kReq > kMax) {
       kReq = kMax;
