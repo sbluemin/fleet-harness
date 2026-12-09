@@ -163,7 +163,6 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
         useWorldTaskforces: bridge.useWorldTaskforces,
         useWorldTaskforceLive: bridge.useWorldTaskforceLive,
         renderTaskforceConversation: bridge.renderTaskforceConversation,
-        renderTaskforceDetails: bridge.renderTaskforceDetails,
         deleteTaskforceInConsole: bridge.deleteTaskforceInConsole,
         openTaskforceInConsole: bridge.openTaskforceInConsole,
         openCreateTaskforce: bridge.openCreateTaskforce,
