@@ -106,9 +106,9 @@ const ONBOARDING_HINT_CLEARANCE_PX = 104;
 const ONBOARDING_HINT_HARD_HIDE_PX = 82;
 const MINIMAP_CLEARANCE_W_PX = 196;
 const MINIMAP_CLEARANCE_H_PX = 196;
-/** 좌하단 고정 채팅(left: 사이드바 + 12px, bottom: 52px) 기준 통합 패널 기본 크기. */
+/** 좌하단 고정 채팅(left: 사이드바 + 12px) 기준 활성(680×360)·평소(420×248) 패널 크기. */
 const CHAT_SHELL_LEFT_GAP_PX = 12;
-const EXPANDED_CHAT_WIDTH_PX = 420;
+const EXPANDED_CHAT_WIDTH_PX = 680;
 const AMBIENT_CHAT_FALLBACK_WIDTH_PX = 420;
 const EXPANDED_CHAT_HEIGHT_PX = 372;
 const AMBIENT_CHAT_SAFE_PAD_X_PX = 8;

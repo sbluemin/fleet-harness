@@ -2361,18 +2361,28 @@ html[data-window-drag="true"] .the-world-root :is(
   bottom: 52px;
   transform: none;
   z-index: 6;
-  width: min(var(--world-chat-width, 420px), calc(100% - var(--world-sidebar-inset, 0px) - 340px));
+  width: min(420px, calc(100% - var(--world-sidebar-inset, 0px) - 340px));
   max-width: calc(100% - var(--world-sidebar-inset, 0px) - 24px);
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   pointer-events: none;
-  transition: opacity var(--duration-fast) var(--ease-soft), transform var(--duration-base) var(--ease-spring);
+  transition:
+    width 280ms var(--ease-spring),
+    bottom 280ms var(--ease-spring),
+    opacity var(--duration-fast) var(--ease-soft),
+    transform var(--duration-base) var(--ease-spring);
+}
+
+/* 펼친 채팅(Enter 활성): canary 기존 크기·위치(1280 기준 660×360 bottom 12px, 1440 기준 680×360)를 그대로 유지한다. */
+.the-world-chat-shell.is-active {
+  bottom: var(--space-3);
+  width: min(var(--world-chat-width, 680px), calc(100% - var(--world-sidebar-inset, 0px) - 340px));
 }
 
 /* 사용자 지정 폭: 좌측 여백 12px + 미니맵 예약(136 + 16 + 12 = 164px)까지만 늘어난다(`clampChatWidth`와 동일 기준). */
-.the-world-chat-shell.has-custom-width {
-  width: min(var(--world-chat-width, 420px), calc(100% - var(--world-sidebar-inset, 0px) - 176px));
+.the-world-chat-shell.is-active.has-custom-width {
+  width: min(var(--world-chat-width, 680px), calc(100% - var(--world-sidebar-inset, 0px) - 176px));
 }
 
 .the-world-chat-shell.is-resizing {
@@ -2389,9 +2399,13 @@ html[data-window-drag="true"] .the-world-root :is(
 
 /* U2: 확장 전술 지도(428px + 우측 16px)가 우하단에 열려 있으면 좌하단 고정 채팅의 우측 경계를 지도 좌단 12px 앞까지로 제한
    (좌측 여백 12 + 지도 444 + 간격 12 = 468px). */
-.the-world-root[data-tactical-map-open="true"] .the-world-chat-shell,
-.the-world-root[data-tactical-map-open="true"] .the-world-chat-shell.has-custom-width {
-  width: min(var(--world-chat-width, 420px), max(260px, calc(100% - var(--world-sidebar-inset, 0px) - 468px)));
+.the-world-root[data-tactical-map-open="true"] .the-world-chat-shell {
+  max-width: max(240px, calc(100% - var(--world-sidebar-inset, 0px) - 468px));
+}
+
+.the-world-root[data-tactical-map-open="true"] .the-world-chat-shell.is-active,
+.the-world-root[data-tactical-map-open="true"] .the-world-chat-shell.is-active.has-custom-width {
+  width: min(var(--world-chat-width, 680px), max(260px, calc(100% - var(--world-sidebar-inset, 0px) - 468px)));
   max-width: none;
 }
 
@@ -2440,7 +2454,7 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-chat {
   position: relative;
   width: 100%;
-  height: min(320px, calc(100dvh - 140px));
+  height: min(360px, calc(100dvh - 110px));
   display: flex;
   flex-direction: row;
   border-radius: 16px;
@@ -2448,12 +2462,17 @@ html[data-window-drag="true"] .the-world-root :is(
   overflow: visible;
   pointer-events: auto;
   transition:
-    height var(--duration-base) var(--ease-spring),
+    height 280ms var(--ease-spring),
     background 240ms var(--ease-soft),
     border-color 240ms var(--ease-soft),
     box-shadow 240ms var(--ease-soft),
     backdrop-filter 240ms var(--ease-soft),
     -webkit-backdrop-filter 240ms var(--ease-soft);
+}
+
+/* 평소 상태: 폭 420px·높이 248px(1280 기준 y500~748)로 기본 스폰 제독 하단(y476)과 퀵 바(y754)·근접 독(x722) 모두 비겹침 유지 */
+.the-world-chat-shell.is-ambient .the-world-chat {
+  height: min(248px, calc(100dvh - 200px));
 }
 
 .the-world-chat.is-backdrop-ghost {
@@ -2473,12 +2492,12 @@ html[data-window-drag="true"] .the-world-root :is(
   box-shadow: var(--shadow-floating), inset 0 1px 0 oklch(100% 0 none / 12%);
 }
 
-.the-world-chat.is-expanded {
-  height: min(480px, calc(100dvh - 140px));
+.the-world-chat-shell.is-active .the-world-chat.is-expanded {
+  height: min(480px, calc(100dvh - 110px));
 }
 
-.the-world-chat.has-custom-height {
-  height: min(var(--world-chat-height, 320px), calc(100dvh - 140px));
+.the-world-chat-shell.is-active .the-world-chat.has-custom-height {
+  height: min(var(--world-chat-height, 360px), calc(100dvh - 110px));
 }
 
 .the-world-chat.is-resizing {
@@ -2629,8 +2648,12 @@ html[data-window-drag="true"] .the-world-root :is(
     width: min(420px, calc(100% - var(--world-sidebar-inset, 0px) - 24px));
   }
 
-  .the-world-chat-shell.has-custom-width {
-    width: min(var(--world-chat-width, 420px), calc(100% - var(--world-sidebar-inset, 0px) - 24px));
+  .the-world-chat-shell.is-active {
+    width: min(560px, calc(100% - var(--world-sidebar-inset, 0px) - 24px));
+  }
+
+  .the-world-chat-shell.is-active.has-custom-width {
+    width: min(var(--world-chat-width, 560px), calc(100% - var(--world-sidebar-inset, 0px) - 24px));
   }
 }
 

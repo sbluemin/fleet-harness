@@ -65,8 +65,8 @@ interface StoredChatPrefs {
 
 const PREFS_STORAGE_KEY = "fleet.theWorld.chatPrefs.v3";
 
-const CHAT_DEFAULT_WIDTH = 420;
-const CHAT_DEFAULT_HEIGHT = 320;
+const CHAT_DEFAULT_WIDTH = 680;
+const CHAT_DEFAULT_HEIGHT = 360;
 const CHAT_EXPANDED_HEIGHT = 480;
 const CHAT_MIN_WIDTH = 400;
 const CHAT_MAX_WIDTH = 1120;
