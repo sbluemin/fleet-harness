@@ -46,10 +46,10 @@ export interface CommodoreSessionOptions {
   /** 호스트가 사령관 세션에만 싣는 Gateway 도구 묶음(`fleet-ai-gateway`). 없으면 싣지 않는다. */
   readonly gatewayTools?: AgentToolGroup;
   /**
-   * 세션을 여는 순간의 Fleet 플러그인 키(`${VAR}`) — 세션 프로세스 환경에만 얹는다. 플러그인 자체는 CLI 가 사람의 실제 홈에서
-   * 싣는다(이 세션이 플러그인 경로·MCP 선언을 따로 넘기지 않는다).
+   * 세션을 여는 순간의 Fleet 플러그인 몫 — 키(`${VAR}`)는 세션 프로세스 환경에만 얹고, agy 키 서버는 agy 런타임만 ACP 로 싣는다.
+   * 플러그인 자체는 CLI 가 사람의 실제 홈에서 싣는다.
    */
-  readonly pluginEnv?: () => Readonly<Record<string, string>>;
+  readonly sessionPlugins?: () => import("./plugins.js").FleetPluginSessionLoad;
   /** 이 Theater 의 목표 — 사람에게 묻는 질문이 가리킬 목표를 확인한다. */
   readonly objective?: (objectiveId: string) => { readonly id: string; readonly title: string } | null;
   /** 턴 중 라이브 사건 — 저장하지 않고 방송만 한다. */
@@ -326,7 +326,8 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     const roots = [...new Set((options.theaters?.() ?? []).flatMap(({ root }) => (root ? [root] : [])))];
     const tools = createCommodoreTools({ commodoreId: options.commodoreId, theaterRoot: options.theaterRoot, cwd: options.cwd, store: options.store, now, ...(options.taskforce ? { taskforce: options.taskforce } : {}), ...(options.objective ? { objective: options.objective } : {}), ...(options.proposals ? { proposals: options.proposals } : {}), ...(options.requestMemoryConsolidation ? { requestMemoryConsolidation: options.requestMemoryConsolidation } : {}) });
     // 사용자 설정·훅·스킬·플러그인(Fleet 에서 설치한 것 포함)은 CLI 가 자기 홈에서 직접 읽는다. 키만 자식 환경에 얹는다 — 자식이 `${VAR}`를 펼친다.
-    const env = { ...(options.pluginEnv?.() ?? {}), ...(options.coordinates.speed ? modelSpeedLaunchEnv(process.env, options.coordinates.speed) : {}) };
+    const fleetPlugins = options.sessionPlugins?.();
+    const env = { ...(fleetPlugins?.env ?? {}), ...(options.coordinates.speed ? modelSpeedLaunchEnv(process.env, options.coordinates.speed) : {}) };
     const created = await options.agent.createSession({
       model: options.coordinates.model,
       // 라벨과 UUID 앞부분으로 세션 이름을 만든다. provider 세션 id와는 별개다.
@@ -340,7 +341,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       settlement: "result",
       cwd: options.cwd,
       ...(options.coordinates.compactAt ? { compactAt: options.coordinates.compactAt } : {}),
-      workspace: { additionalDirectories: roots, ...(Object.keys(env).length ? { env } : {}) },
+      workspace: { additionalDirectories: roots, ...(Object.keys(env).length ? { env } : {}), ...(fleetPlugins && Object.keys(fleetPlugins.agyMcpServers).length ? { agyPluginMcpServers: fleetPlugins.agyMcpServers } : {}) },
       tools: {
         builtins: ["WebSearch", "WebFetch", "Read", "Bash", "Glob", "Grep", "Skill"],
         browser: { scopeId: `commodore:${options.commodoreId}` },

@@ -1482,7 +1482,8 @@ describe("commodore theater state", () => {
     const writeLog = path.join(base, "cli-writes.log");
     const writeJson = (file: string, value: unknown) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(value)); };
     writeJson(path.join(market, "plugins", "tool", ".claude-plugin", "plugin.json"), { name: "tool", version: "1.0.0" });
-    writeJson(path.join(market, "plugins", "tool", ".mcp.json"), { mcpServers: { docs: { type: "http", url: "https://mcp.example.test/mcp", headers: { Authorization: "Bearer ${TOOL_KEY}" } } } });
+    // docs 는 키 서버(기본값 없는 `${VAR}`), open 은 키 없는 서버 — agy 홈판에는 open 만 남고 docs 는 세션마다 ACP 로 싣는다.
+    writeJson(path.join(market, "plugins", "tool", ".mcp.json"), { mcpServers: { docs: { type: "http", url: "https://mcp.example.test/mcp", headers: { Authorization: "Bearer ${TOOL_KEY}" } }, open: { type: "http", url: "https://open.example.test/mcp" } } });
     writeJson(path.join(market, "plugins", "keep", ".claude-plugin", "plugin.json"), { name: "keep", version: "1.0.0" });
     fs.mkdirSync(path.join(market, "plugins", "loose", "skills", "s"), { recursive: true });
     fs.writeFileSync(path.join(market, "plugins", "loose", "skills", "s", "SKILL.md"), "# S\n");
@@ -1502,6 +1503,8 @@ describe("commodore theater state", () => {
     writeJson(path.join(claudeHome, "plugins", "installed_plugins.json"), { version: 2, plugins: { "keep@team": [{ scope: "user", installPath: path.join(claudeHome, "plugins", "cache", "team", "keep", "1.0.0"), version: "1.0.0" }] } });
     writeJson(path.join(claudeHome, "settings.json"), { enabledPlugins: { "keep@team": true } });
     writeJson(path.join(home, ".gemini", "settings.json"), { userOnly: true });
+    // 사람이 agy 에 원본 그대로 깔아 둔 tool — 이전이 키 서버를 뺀 판으로 다시 깔아 홈판과 ACP 가 겹치지 않게 맞춘다.
+    fs.cpSync(path.join(market, "plugins", "tool"), path.join(home, ".gemini", "config", "plugins", "tool"), { recursive: true });
 
     // CLI 대역 — 자기 홈에 쓰는 모든 경로를 기록한다. Fleet 프로세스가 홈을 바꾸면 기록에 없는 변화로 드러난다.
     const claudeStub = path.join(base, "claude-stub.mjs");
@@ -1575,12 +1578,20 @@ process.exit(2);
     // agy 에는 Claude 설치 폴더를 하나씩 넘긴다. strict:false 는 건너뛴다. 미리보기로만 받은 것은 옮기지 않는다.
     const agyPlugins = () => fs.readdirSync(path.join(home, ".gemini", "config", "plugins")).sort();
     expect(agyPlugins()).toEqual(["keep", "tool"]);
+    const agyToolServers = () => Object.keys((JSON.parse(fs.readFileSync(path.join(home, ".gemini", "config", "plugins", "tool", ".mcp.json"), "utf8")) as { mcpServers: object }).mcpServers);
+    expect(agyToolServers()).toEqual(["open"]);
+    // 원본 설치본(Claude 홈)은 그대로다 — 뺀 판은 홈 밖 Fleet 임시 사본에서 만들고 지운다.
+    expect(Object.keys((JSON.parse(fs.readFileSync(path.join(claudeHome, "plugins", "cache", "team", "tool", "1.0.0", ".mcp.json"), "utf8")) as { mcpServers: object }).mcpServers)).toEqual(["docs", "open"]);
+    expect(fs.readdirSync(path.join(root, "agy-staging"))).toEqual([]);
     expect(await plugins.migrate([])).toBe(0);
 
     // 키는 홈 설치본의 선언(`plugin:<플러그인>:<서버>`)으로 받고, Fleet 목록 전체 키를 세션 환경으로 넘긴다.
+    // 키가 없으면 agy 키 서버를 싣지 않는다. 키가 생기면 agy 가 홈 플러그인에 붙이는 이름(`<플러그인>_<서버>`)으로 싣는다.
+    expect(plugins.sessionPlugins()).toEqual({ env: {}, agyMcpServers: {} });
     plugins.setKey("tool@team", "TOOL_KEY", "tool-secret");
     expect(plugins.pluginEnv()).toEqual({ TOOL_KEY: "tool-secret" });
-    expect(plugins.authServers(plugins.listGlobal()).map((server) => server.name)).toEqual(["plugin:tool:docs"]);
+    expect(plugins.sessionPlugins()).toEqual({ env: { TOOL_KEY: "tool-secret" }, agyMcpServers: { tool_docs: { type: "http", url: "https://mcp.example.test/mcp", headers: { Authorization: "Bearer ${TOOL_KEY}" } } } });
+    expect(plugins.authServers(plugins.listGlobal()).map((server) => [server.name, server.mode])).toEqual([["plugin:tool:docs", "key"], ["plugin:tool:open", "oauth"]]);
 
     // 삭제는 두 홈에서 CLI 로 지운다 — 터미널에서 먼저 깐 keep 도 홈에서 사라진다. 설치는 같은 경로로 다시 깐다.
     expect(await plugins.uninstall("keep@team")).toEqual({ plugins: ["loose@team", "tool@team"], changed: true });
@@ -1589,6 +1600,7 @@ process.exit(2);
     await plugins.uninstall("tool@team");
     expect(plugins.pluginEnv()).toEqual({});
     expect(await plugins.install("tool@team", false)).toMatchObject({ plugins: ["loose@team", "tool@team"], changed: true, result: { claude: "installed", agy: "installed" } });
+    expect(agyToolServers()).toEqual(["open"]);
     expect(await plugins.install("loose@team", false)).toMatchObject({ changed: false, result: { claude: "present", agy: "skipped-strict" } });
 
     // 홈 경계: 홈의 모든 변화는 CLI 대역이 쓴 경로 안에서만 생겼다. 사람 설정 파일은 그대로다.

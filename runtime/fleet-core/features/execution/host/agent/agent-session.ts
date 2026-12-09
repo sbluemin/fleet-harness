@@ -43,6 +43,11 @@ export interface AgentWorkspace {
    * 선언은 자리표시를 그대로 둔다. 실행 환경을 바꾸는 이름(PATH·CLAUDE_* 등)은 호출자가 걸러서 넘긴다.
    */
   readonly env?: Readonly<Record<string, string>>;
+  /**
+   * agy 세션만 ACP 로 싣는 Fleet 플러그인 키 서버(`FleetPluginSessionLoad.agyMcpServers`). `env` 와 같은 호출에서 받아
+   * 두 런타임의 적용 범위가 같다. Claude 런타임은 이 필드를 읽지 않는다.
+   */
+  readonly agyPluginMcpServers?: Readonly<Record<string, ClaudeGatewayExternalMcpServer>>;
   /** 컨텍스트 창 MCP·스킬 출처 분류용 메타(서버 전용, 브라우저 미전송). */
   readonly contextProvenance?: ContextProvenance;
 }
@@ -354,6 +359,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
           embeddedServers,
           ...(options.workspace?.mcpServers ? { externalMcpServers: options.workspace.mcpServers } : {}),
           ...(options.workspace?.env ? { env: options.workspace.env } : {}),
+          ...(options.workspace?.agyPluginMcpServers && Object.keys(options.workspace.agyPluginMcpServers).length ? { agyPluginMcpServers: options.workspace.agyPluginMcpServers } : {}),
           ...(options.workspace ? { additionalDirectories: [...options.workspace.additionalDirectories] } : {}),
         },
       };

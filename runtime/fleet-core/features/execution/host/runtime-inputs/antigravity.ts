@@ -21,6 +21,11 @@ export interface ClaudeSessionInputs {
    * 플러그인은 여기로 넘기지 않는다 — Fleet 플러그인을 포함해 각 CLI 가 자기 홈(`~/.claude`·`~/.gemini`)에서 직접 싣는다.
    */
   readonly env?: Readonly<Record<string, string>>;
+  /**
+   * Fleet 플러그인 키 서버(`<플러그인>_<서버>`) — agy 홈판에서 뺀 서버를 세션마다 `env` 로 `${VAR}` 를 채워 ACP 로 싣는다.
+   * 키 값이 `session/new` 에 실려 agy 대화 기록에 남는 것은 사람이 받아들인 대가다. Claude 경로에는 이 필드가 없다.
+   */
+  readonly pluginMcpServers?: Readonly<Record<string, ClaudeGatewayExternalMcpServer>>;
   readonly additionalDirectories?: readonly string[];
 }
 
@@ -54,8 +59,9 @@ const PLACEHOLDER = /\$\{([A-Za-z_][A-Za-z0-9_]{0,127})(?::-([^}]*))?\}/g;
  *   경로로 세션 토큰을 내 HTTP 로 제공한다(`serveToolGroups`, agy 스키마·호출별 단절 취소). 이름이 겹치면 먼저 실은 Fleet 서버가 남는다.
  * - 외부 MCP(`externalMcpServers`)는 원본 pass-through 경로 그대로 옮기고 `${VAR}`를 채운다(agy 는 펼치지 않는다).
  *   sse·ws·`headersHelper`는 agy 에 대응이 없어 싣지 않고 남긴다(#2714 와 같은 처리).
- * - 플러그인은 다루지 않는다. Fleet 에서 설치한 플러그인도 agy 가 자기 홈(`~/.gemini`)에서 직접 싣는다 — 그 MCP 를 ACP 로
- *   다시 넘기지 않으므로 같은 서버가 두 번 실리지 않고, 키 값이 ACP 를 거치지 않는다.
+ * - 플러그인은 agy 가 자기 홈(`~/.gemini`)에서 직접 싣는다. 예외는 키 서버(`pluginMcpServers`) 하나다 — agy 는 홈 플러그인의
+ *   `${VAR}` 를 펼치지 못하므로 Fleet 이 그 서버를 뺀 판을 agy 홈에 깔고, 여기서 키를 채워 `<플러그인>_<서버>` 이름으로 싣는다.
+ *   홈판에 그 서버가 없으므로 같은 서버가 두 번 실리지 않는다.
  */
 export async function buildAntigravityRuntimeInputs(request: ClaudeSessionInputs, deps: AntigravityInputDeps): Promise<AntigravityRuntimeInputs> {
   const inputs = request;
@@ -84,6 +90,10 @@ export async function buildAntigravityRuntimeInputs(request: ClaudeSessionInputs
     const env = inputs.env ?? {};
     const baseEnv = deps.env ?? process.env;
     for (const [name, config] of Object.entries(inputs.externalMcpServers ?? {})) {
+      const endpoint = externalEndpoint(name, config, env, baseEnv);
+      if (endpoint) push(endpoint);
+    }
+    for (const [name, config] of Object.entries(inputs.pluginMcpServers ?? {})) {
       const endpoint = externalEndpoint(name, config, env, baseEnv);
       if (endpoint) push(endpoint);
     }

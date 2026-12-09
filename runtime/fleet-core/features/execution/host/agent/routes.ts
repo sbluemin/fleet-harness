@@ -65,10 +65,10 @@ interface AgentRouteDeps {
   /** 직접 만드는 새 지휘관의 정책. 기존·재개 세션에는 읽지 않는다. */
   readonly commodoreAutoMemoryEnabled?: (commodoreId: string) => boolean;
   /**
-   * Fleet 플러그인 MCP 선언의 `${VAR}`에 채울 키 — 새로 여는 모든 채팅 세션(Claude·agy)의 자식 환경에 얹는다.
-   * 플러그인은 각 CLI 가 사람의 실제 홈에서 싣는다.
+   * 새로 여는 모든 채팅 세션(Claude·agy)이 받는 Fleet 플러그인 몫 — 키 env 는 자식 환경에, agy 키 서버는 agy 세션의 ACP 에만
+   * 싣는다. 플러그인은 각 CLI 가 사람의 실제 홈에서 싣는다.
    */
-  readonly fleetPluginEnv?: () => Readonly<Record<string, string>>;
+  readonly fleetPlugins?: () => import("../../../commodore/host/plugins.js").FleetPluginSessionLoad;
   readonly aiGateway?: AiGatewayLaunchBinding;
   readonly readAiGatewaySettings?: () => AiGatewayStoredSettings;
   /** 공급자 로그인 상태. 없으면 미상으로 보아 카탈로그 전체를 고를 수 있다. */
@@ -1519,6 +1519,8 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
       }
     })();
     let freshConsumed = false;
+    /** 이 세션이 마지막으로 받은 Fleet 플러그인 몫 — Claude 정책을 확정할 때 받고, agy 입력이 같은 값을 읽는다. */
+    let fleetPluginLoad: import("../../../commodore/host/plugins.js").FleetPluginSessionLoad | undefined;
     return {
       ok: true,
       seed: {
@@ -1612,6 +1614,8 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
         // 새로 태어나는 세션은 Objective id를 그대로 Claude 세션 id로 못박아, Objective의
         // 좌표와 Claude의 좌표가 태어날 때 하나가 된다. 이어 붙이는 세션은 그 id를 고를 수
         // 없으므로 트랜스크립트가 말하는 id를 그대로 쓴다.
+        // Claude 키 env 를 받은 그 호출의 agy 짝 — 두 런타임이 같은 세션 집합에서 같은 몫을 받는다.
+        resolveAgyPluginMcpServers: () => fleetPluginLoad?.agyMcpServers ?? {},
         resolveClaudeSession: () => {
           const fresh = freshOpenSessions.delete(node.id);
           if (fresh) freshConsumed = true;
@@ -1622,7 +1626,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
             ...(chatBasePromptEnabled ? {} : { claudeCodeSystemPrompt: "off" as const }),
             ...(chatDisableAutoMemory !== undefined ? { disableAutoMemory: chatDisableAutoMemory } : {}),
             ...(node.parentObjectiveId || ctx.isCommanderSession?.(node.id) ? { objectiveMessaging: true as const } : {}),
-            ...(deps.fleetPluginEnv ? { pluginEnv: deps.fleetPluginEnv() } : {}),
+            ...((fleetPluginLoad = deps.fleetPlugins?.()) ? { pluginEnv: fleetPluginLoad.env } : {}),
             origin: fresh
               ? { kind: "new", preferredSessionId: hadSession ? crypto.randomUUID() : node.id }
               : (sessionOrigin.kind === "resume"

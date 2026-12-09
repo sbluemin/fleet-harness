@@ -87,6 +87,16 @@ export interface HomeInstallResult {
 }
 export type AgyMirrorOutcome = "installed" | "present" | "skipped-strict" | "unavailable" | "failed";
 
+/**
+ * 세션 하나가 받는 Fleet 플러그인 몫 — 두 런타임이 같은 세션 집합에서 같은 호출로 받는다.
+ * `env` 는 Console 에 넣은 키(Claude·agy 세션 프로세스 환경). `agyMcpServers` 는 agy 세션만 ACP `session/new` 로 싣는
+ * 키 서버 선언(이름 `<플러그인>_<서버>`, 값의 `${VAR}` 는 `env` 로 채운다) — Claude 경로는 이 필드를 읽지 않는다.
+ */
+export interface FleetPluginSessionLoad {
+  readonly env: Readonly<Record<string, string>>;
+  readonly agyMcpServers: Readonly<Record<string, ClaudeGatewayExternalMcpServer>>;
+}
+
 /** 플러그인 단위 업데이트 결과 — 성공한 CLI 가 알린 이전·새 버전과 바뀐 카탈로그. */
 export interface PluginUpdateResult {
   readonly outcome: "updated" | "up_to_date";
@@ -557,6 +567,8 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
   const previewHome = path.join(options.root, "claude");
   /** 옛 빌드가 strict:false 플러그인의 자립 사본을 두던 곳 — 이전이 끝나면 걷는다. */
   const legacyLoadedRoot = path.join(options.root, "loaded");
+  /** agy 에 넘길 설치 사본을 잠시 세우는 Fleet 소유 자리 — 홈 밖이다. 설치가 끝나면 지운다. */
+  const agyStagingRoot = path.join(options.root, "agy-staging");
   const baseEnv = (): NodeJS.ProcessEnv => options.env?.() ?? process.env;
   /** 사람의 실제 Claude 홈 — 읽기만 한다. 바꾸는 것은 `claude plugin …` 자식이다. */
   const realHome = (): string => realClaudeConfigDir(baseEnv(), options.platform);
@@ -1254,8 +1266,73 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
   const agyNameOf = (id: string, dir: string | null): string | null =>
     dir && fs.existsSync(path.join(dir, ".claude-plugin", "plugin.json")) ? pluginNameOf(dir, splitPluginId(id).plugin) : null;
   /**
-   * Claude 가 실제 홈에 설치한 그 폴더를 `agy plugin install <폴더>` 로 넘긴다. 이미 같은 이름이 있으면 그대로 쓴다.
-   * strict:false 는 agy 가 받지 못해 건너뛴다 — Fleet 이 manifest 를 만들어 주지 않는다. 실패는 로그로만 남긴다.
+   * 키 서버 — 선언(기본값 없는 `${VAR}` 를 쓰는 MCP 서버)만으로 정한다. Console 에 키가 있는지와 무관해서 agy 설치판이
+   * 키 입력에 따라 바뀌지 않는다. agy 는 홈 플러그인의 `${VAR}` 를 펼치지 못하므로 이 서버들은 agy 홈에 두지 않고 세션마다
+   * 키를 채워 ACP 로 싣는다(`agyKeyedServers`).
+   */
+  const keyedServerKeys = (id: string, dir: string): ReadonlySet<string> =>
+    new Set(pluginMcpServers(dir, splitPluginId(id).plugin, manifestFor(id, dir)).filter(({ config }) => placeholdersOf(config).length > 0).map(({ server }) => server));
+
+  /**
+   * agy 에 넘길 설치 원본. 키 서버가 없으면 Claude 설치 폴더 그대로다. 있으면 홈 밖 Fleet 임시 폴더에 링크를 따라가지 않고 사본을 만들고
+   * 그 사본의 MCP 선언(`.mcp.json`, plugin.json `mcpServers` 와 그것이 가리키는 JSON)에서 키 서버만 뺀다 — 원본 설치본과 홈은
+   * 건드리지 않는다. 사본 안 링크는 따라 쓰지 않는다(지우고 새로 쓴다). `release` 로 사본을 거둔다.
+   * strict:false 처럼 plugin.json 이 없는 설치본에 `manifest` 를 세우는 몫도 이 함수가 맡을 수 있게 열어 둔다.
+   */
+  const agyInstallSource = (id: string, dir: string, drop: ReadonlySet<string>, manifest?: Record<string, unknown>): { readonly path: string; release(): void } => {
+    if (!drop.size && !manifest) return { path: dir, release: () => undefined };
+    fs.mkdirSync(agyStagingRoot, { recursive: true, mode: 0o700 });
+    const base = fs.mkdtempSync(path.join(agyStagingRoot, "plugin-"));
+    const copy = path.join(base, path.basename(dir));
+    const release = () => fs.rmSync(base, { recursive: true, force: true });
+    try {
+      fs.cpSync(dir, copy, { recursive: true, dereference: false, verbatimSymlinks: true, filter: (source) => path.basename(source) !== ".in_use" });
+      /** 사본 안 JSON 을 고쳐 쓴다 — 링크면 따라가지 않고 지운 뒤 새 파일로 쓴다. 사본 밖이면 손대지 않는다. */
+      const rewrite = (file: string, change: (value: Record<string, unknown>) => Record<string, unknown>) => {
+        if (!file.startsWith(copy + path.sep)) return;
+        const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+        if (!stat) return;
+        const raw = stat.isSymbolicLink() ? (staysInside(copy, file) ? readJson(file) : undefined) : readJson(file);
+        if (!isRecord(raw)) return;
+        if (stat.isSymbolicLink()) fs.unlinkSync(file);
+        fs.writeFileSync(file, `${JSON.stringify(change(raw), null, 2)}\n`, { mode: 0o600 });
+      };
+      const strip = (value: unknown): unknown => {
+        if (!isRecord(value)) return value;
+        const nested = isRecord(value.mcpServers);
+        const table = nested ? value.mcpServers as Record<string, unknown> : value;
+        const kept = Object.fromEntries(Object.entries(table).filter(([name]) => !drop.has(name)));
+        return nested ? { ...value, mcpServers: kept } : kept;
+      };
+      const metaDir = path.join(copy, ".claude-plugin");
+      if (manifest) {
+        if (fs.lstatSync(metaDir, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(metaDir);
+        fs.mkdirSync(metaDir, { recursive: true });
+        fs.rmSync(path.join(metaDir, "plugin.json"), { force: true });
+        fs.writeFileSync(path.join(metaDir, "plugin.json"), `${JSON.stringify(manifest, null, 2)}\n`, { flag: "wx", mode: 0o600 });
+      }
+      if (drop.size) {
+        const pluginJson = path.join(metaDir, "plugin.json");
+        const declared = (readJson(pluginJson) as Record<string, unknown> | undefined)?.mcpServers;
+        for (const item of Array.isArray(declared) ? declared : [declared]) {
+          const file = typeof item === "string" ? inside(copy, item) : null;
+          if (file) rewrite(file, (value) => strip(value) as Record<string, unknown>);
+        }
+        rewrite(pluginJson, (value) => {
+          if (Array.isArray(value.mcpServers)) return { ...value, mcpServers: value.mcpServers.map((item) => (typeof item === "string" ? item : strip(item))) };
+          return isRecord(value.mcpServers) ? { ...value, mcpServers: strip(value.mcpServers) } : value;
+        });
+        rewrite(path.join(copy, ".mcp.json"), (value) => strip(value) as Record<string, unknown>);
+      }
+      return { path: copy, release };
+    } catch (error) { release(); throw error; }
+  };
+
+  /**
+   * Claude 가 실제 홈에 설치한 그 플러그인을 agy 홈에 맞춘다. 키 서버가 있으면 그것을 뺀 사본을, 없으면 설치 폴더를 그대로
+   * `agy plugin install` 로 넘긴다. 키 서버가 있는 플러그인이 이미 agy 에 있으면(원본 그대로일 수 있다) uninstall 뒤 뺀 판으로
+   * 다시 깐다 — 홈판과 ACP 가 같은 서버를 둘 다 싣지 않게. 키 서버가 없고 이미 있으면 그대로 쓴다.
+   * strict:false 는 agy 가 받지 못해 건너뛴다. 실패는 로그로만 남긴다.
    */
   const mirrorToAgy = async (id: string): Promise<AgyMirrorOutcome> => {
     const dir = homeDirOf(id);
@@ -1266,10 +1343,21 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     }
     const names = await agyNames();
     if (names === "unavailable") return "unavailable";
-    if (names?.has(name)) return "present";
-    const result = await runAgy(["install", dir]);
-    if (!result.ok) { console.warn(`[commodore] plugin ${id}: agy plugin install failed`); return "failed"; }
-    return "installed";
+    const drop = keyedServerKeys(id, dir);
+    if (names?.has(name)) {
+      if (!drop.size) return "present";
+      const removed = await runAgy(["uninstall", name]);
+      if (!removed.ok) { console.warn(`[commodore] plugin ${id}: agy plugin uninstall failed`); return "failed"; }
+    }
+    let source: ReturnType<typeof agyInstallSource>;
+    try { source = agyInstallSource(id, dir, drop); }
+    catch { console.warn(`[commodore] plugin ${id}: agy install copy failed`); return "failed"; }
+    try {
+      const result = await runAgy(["install", source.path]);
+      if (!result.ok) { console.warn(`[commodore] plugin ${id}: agy plugin install failed`); return "failed"; }
+      if (drop.size) console.info(`[commodore] plugin ${id}: installed into agy without ${drop.size} key server(s); sessions load them through ACP`);
+      return "installed";
+    } finally { source.release(); }
   };
   /** agy 홈에서 그 이름을 지운다. 없으면 아무 일도 없다. */
   const removeFromAgy = async (id: string, name: string | null): Promise<void> => {
@@ -1610,6 +1698,27 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     return env;
   };
 
+  /**
+   * agy 세션이 ACP 로 싣는 키 서버 — 실제 홈에 설치된 Fleet 플러그인의 키 서버 중 키가 모두 있는 것만. 이름은 agy 가 홈 플러그인
+   * MCP 에 붙이는 `<플러그인>_<서버>` 와 같다(agy 홈판에는 그 서버가 없으므로 겹치지 않는다). 키가 없으면 싣지 않는다 — 그때 agy 에는
+   * 그 서버가 없다. 값의 `${VAR}` 는 세션 쪽이 `env` 로 채운다.
+   */
+  const agyKeyedServers = (ids: readonly string[]): Record<string, ClaudeGatewayExternalMcpServer> => {
+    const stored = readKeys();
+    const base = baseEnv();
+    const servers: Record<string, ClaudeGatewayExternalMcpServer> = {};
+    for (const { id, name, servers: declared } of loadable(ids)) {
+      for (const { server, config } of declared) {
+        const placeholders = placeholdersOf(config);
+        if (!placeholders.length) continue;
+        if (placeholders.some((key) => (RESERVED_KEY.test(key) ? !base[key] : !stored[id]?.[key] && !base[key]))) continue;
+        const agyName = `${name}_${server}`;
+        if (!(agyName in servers)) servers[agyName] = config;
+      }
+    }
+    return servers;
+  };
+
   /** 설치 전 확인 — 실행 명령이 있고 이 버전을 신뢰한 적이 없으면 trust_required. trusted 면 기록한다. 사람이 본 명령을 돌려준다. */
   const confirmTrust = async (id: string, trusted: boolean): Promise<string> => {
     const entry = await inspectNow(id);
@@ -1789,6 +1898,14 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
      */
     pluginEnv(ids: readonly string[] = readGlobal()): Readonly<Record<string, string>> {
       return envOf(ids);
+    },
+    /**
+     * 세션 하나가 받는 Fleet 플러그인 몫 — 키 env 와 agy 전용 키 서버. Claude 가 키 env 를 받는 세션과 agy 가 키 서버를 받는 세션이
+     * 같은 호출 하나에서 갈라지게 해 두 런타임의 적용 범위를 같게 둔다.
+     */
+    sessionPlugins(): FleetPluginSessionLoad {
+      const ids = readGlobal();
+      return { env: envOf(ids), agyMcpServers: agyKeyedServers(ids) };
     },
     /** 플러그인 키를 넣거나(`value`) 지운다(`null`). 그 플러그인 MCP 선언이 가리키는 이름만 받는다. 값은 돌려주지 않는다. */
     setKey(pluginId: string, key: string, value: string | null): void {

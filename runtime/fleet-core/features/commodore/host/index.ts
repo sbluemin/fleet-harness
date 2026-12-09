@@ -181,7 +181,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       create: (input) => createFromCommodore(commodoreId, input),
       message: (input) => messageFromCommodore(commodoreId, input, turn),
     }),
-    pluginEnv: () => plugins.pluginEnv(),
+    sessionPlugins: () => plugins.sessionPlugins(),
     ...(deps.gatewayTools ? { gatewayTools: deps.gatewayTools } : {}),
     ...(deps.voiceOf ? { voiceOf: deps.voiceOf } : {}),
     emit,
@@ -425,8 +425,11 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     sync: () => { restored = true; supervisor.sync("restart"); },
     /** 응답 말투가 바뀌었다 — 진행 중인 턴은 끊지 않고 다음 턴을 새 세션으로 연다(모델 변경과 같은 경로). */
     replaceSessionNext: (commodoreId: string) => supervisor.replaceSessionNext(commodoreId),
-    /** Fleet 플러그인 MCP 선언의 `${VAR}` 키 — 모든 Claude·agy 세션 프로세스 환경에 얹는다. 세션은 플러그인을 각 CLI 홈에서 싣는다. */
-    pluginEnv: (): Readonly<Record<string, string>> => plugins.pluginEnv(),
+    /**
+     * 세션 하나가 받는 Fleet 플러그인 몫 — 키 env(모든 Claude·agy 세션 프로세스 환경)와 agy 전용 키 서버(ACP). 세션은 플러그인을
+     * 각 CLI 홈에서 싣는다.
+     */
+    sessionPlugins: () => plugins.sessionPlugins(),
     async dispose() {
       if (disposed) return;
       disposed = true;

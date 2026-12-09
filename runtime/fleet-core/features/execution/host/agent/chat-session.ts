@@ -172,6 +172,11 @@ export interface AgentChatSessionSeed {
    * `--session-id`·`--plugin-url`·`--settings`로 받는 것과 같은 값이다.
    */
   readonly resolveClaudeSession?: () => Promise<ClaudeSessionHandle>;
+  /**
+   * agy 세션만 ACP 로 싣는 Fleet 플러그인 키 서버 — `resolveClaudeSession` 이 키 env 를 받은 그 호출의 짝이다. 런타임 입력을
+   * 만들 때(agy 대상일 때만) 읽는다. Claude 세션에는 싣지 않는다.
+   */
+  readonly resolveAgyPluginMcpServers?: () => Readonly<Record<string, import("@fleet-console/agent-runtime/claude").ClaudeGatewayExternalMcpServer>>;
   /** Host tool restrictions read once per new SDK child, not on tool calls. */
   readonly resolveAdditionalDisallowedTools?: () => readonly string[];
   /** Claude 세션/SDK 기동이 실패했을 때 호출되는 콜백. */
@@ -2748,6 +2753,7 @@ class AgentChatSession {
                   return [] as readonly ServedMcpServer[];
                 }),
                 ...(policy.pluginEnv ? { env: policy.pluginEnv } : {}),
+                ...(target.inputSchema === "antigravity" && this.seed.resolveAgyPluginMcpServers ? { agyPluginMcpServers: this.seed.resolveAgyPluginMcpServers() } : {}),
                 ...(this.seed.additionalDirectories === undefined ? {} : { additionalDirectories: this.seed.additionalDirectories }),
               }),
               disallowedTools: this.seed.resolveAdditionalDisallowedTools?.() ?? [],

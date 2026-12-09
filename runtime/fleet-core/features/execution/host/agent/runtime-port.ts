@@ -248,6 +248,8 @@ export interface RuntimeSessionInputs {
   readonly externalMcpServers?: Readonly<Record<string, ClaudeGatewayExternalMcpServer>>;
   /** `${VAR}` 키 — 세션 자식 환경에 얹는다(Fleet 플러그인 키 포함). 플러그인은 각 CLI 가 자기 홈에서 싣는다. */
   readonly env?: Readonly<Record<string, string>>;
+  /** agy 세션만 ACP 로 싣는 Fleet 플러그인 키 서버. Claude 런타임 분기는 읽지 않는다. */
+  readonly agyPluginMcpServers?: Readonly<Record<string, ClaudeGatewayExternalMcpServer>>;
   readonly additionalDirectories?: readonly string[];
 }
 
@@ -317,6 +319,7 @@ export async function openAgentRuntime(baseUrl: string, deps: AgentRuntimeDeps, 
           ],
           ...(inputs.externalMcpServers ? { externalMcpServers: inputs.externalMcpServers } : {}),
           ...(inputs.env ? { env: inputs.env } : {}),
+          ...(inputs.agyPluginMcpServers ? { pluginMcpServers: inputs.agyPluginMcpServers } : {}),
           additionalDirectories: [...(inputs.additionalDirectories ?? []), ...(profile ? [profile.root] : [])],
         },
         label: `agent:${randomUUID()}`,
@@ -616,6 +619,7 @@ async function openAntigravityChat(host: ChatRuntimeHost, request: ChatRuntimeRe
     inputs: {
       ...(inputs.servedMcpServers?.length ? { servedMcpServers: inputs.servedMcpServers } : {}),
       ...(inputs.env ? { env: inputs.env } : {}),
+      ...(inputs.agyPluginMcpServers ? { pluginMcpServers: inputs.agyPluginMcpServers } : {}),
       ...(inputs.additionalDirectories ? { additionalDirectories: inputs.additionalDirectories } : {}),
     },
     label: request.label,

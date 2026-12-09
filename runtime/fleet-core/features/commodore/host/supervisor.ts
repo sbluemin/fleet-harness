@@ -88,8 +88,8 @@ export interface CommodoreSupervisorDeps {
   readonly managementTools?: (commodoreId: string, turn: CommodoreTurnBindings) => readonly ConsoleMcpTool[];
   /** 사령관 세션에만 싣는 Gateway 도구 묶음. */
   readonly gatewayTools?: import("../../execution/shared/agent.js").AgentToolGroup;
-  /** Fleet 플러그인 MCP 선언의 `${VAR}` 키 — 세션을 여는 순간 읽어 세션 프로세스 환경에 얹는다. 플러그인은 CLI 가 홈에서 싣는다. */
-  readonly pluginEnv?: () => Readonly<Record<string, string>>;
+  /** 세션을 여는 순간의 Fleet 플러그인 몫(키 env·agy 키 서버). 플러그인은 CLI 가 홈에서 싣는다. */
+  readonly sessionPlugins?: () => import("./plugins.js").FleetPluginSessionLoad;
   readonly emit: (event: CommodoreEvent) => void;
   readonly now?: () => number;
   readonly isDeleting?: (commodoreId: string) => boolean;
@@ -775,7 +775,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       boardTools: boardTools(runner), now,
       ...(deps.gatewayTools ? { gatewayTools: deps.gatewayTools } : {}),
       onOpenUIFeedback: (note) => { runner.openUIFeedback = note ?? undefined; },
-      ...(deps.pluginEnv ? { pluginEnv: deps.pluginEnv } : {}),
+      ...(deps.sessionPlugins ? { sessionPlugins: deps.sessionPlugins } : {}),
       ...(deps.proposals ? { proposals: deps.proposals(runner.commodoreId) } : {}),
       requestMemoryConsolidation: () => consolidator.requestManual(runner.commodoreId),
       ...(deps.taskforce ? { taskforce: deps.taskforce } : {}),
