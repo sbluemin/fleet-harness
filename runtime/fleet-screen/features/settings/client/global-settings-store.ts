@@ -34,7 +34,7 @@ export const DEVICE_DISPLAY_SETTINGS_FIELDS = [
   "avatarFuzz",
   "taskforceBubbleColor",
   "sideBarDoubleClickOpen",
-  "commodoreComposerChipsExpanded",
+  "commodoreChatWidth",
 ] as const;
 
 export type DeviceDisplaySettingsField = (typeof DEVICE_DISPLAY_SETTINGS_FIELDS)[number];

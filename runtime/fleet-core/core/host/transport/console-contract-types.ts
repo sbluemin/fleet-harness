@@ -3,6 +3,7 @@ import type { ConsoleUpdateFailureReason, ConsoleUpdateFailureStage, ConsoleUpda
 import type { ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
 import type { ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import type { ShortcutBindings } from "@fleet-console/protocol/features/settings/shared/shortcuts";
+import type { CommodoreChatWidth } from "@fleet-console/protocol/features/commodore/shared/chat-width";
 import type { ConsoleThemeId, UiFontSettings } from "../../../features/settings/host/settings-domain.js";
 
 export interface ConsoleLockPayload {
@@ -304,8 +305,8 @@ export interface GlobalSettingsState {
   readonly lightMotion: boolean;
   /** 3D 플러시 아바타 솜결 강도(0–1.5). 기본은 1.05다. */
   readonly avatarFuzz: number;
-  /** 입력 캡슐의 사령관·지휘관 설정 칩 줄을 펼쳐 둘지. 기본은 접힘(false)이다. */
-  readonly commodoreComposerChipsExpanded: boolean;
+  /** 데스크톱 사령관 대화의 폭(기본·적응형·760). 기본은 `full`이다. */
+  readonly commodoreChatWidth: CommodoreChatWidth;
   readonly lowerUnfocusedFrameRate: boolean;
   /** TaskForce 사령관 말풍선 테두리를 이름 색으로 그릴지 — 기본은 꺼짐. */
   readonly taskforceBubbleColor: boolean;

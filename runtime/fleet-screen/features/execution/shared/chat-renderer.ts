@@ -177,6 +177,11 @@ export interface AgentConversationProps {
   readonly inlineWorking?: boolean;
   /** Opt this desktop conversation into the host's plugin summaries (the quota ring) at the right end of the row above the composer. Omitted on read-only records. */
   readonly composerTopEntries?: boolean;
+  /**
+   * Content seated at the left end of the row above the composer (the Commodore conversation's settings). When present, the row
+   * becomes three cells and the working line moves to its center; conversations without it keep the working line on the left.
+   */
+  readonly composerLead?: ReactNode;
   /** How the person's inline references (a message's `references`) open and look. */
   readonly references?: AgentChatReferenceHost;
   /**

@@ -1,6 +1,7 @@
 import { migrateFontSettings, readFontSettings, UI_FONT_SIZE_RANGE, type ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
 import crypto from "node:crypto";
 import type { CommodoreSidebarLayout } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
+import { sanitizeCommodoreChatWidth, type CommodoreChatWidth } from "@fleet-console/protocol/features/commodore/shared/chat-width";
 import { sanitizeCommodoreSidebarLayout } from "../../commodore/host/schemas/sidebar-layout.js";
 import { isUnifiedSidebarLayout, type UnifiedSidebarLayout } from "@fleet-console/protocol/desktop/console-section";
 import fs from "node:fs";
@@ -98,10 +99,10 @@ export interface ConsoleGeneralSettings {
   /** 3D 플러시 아바타 솜결 강도(0–1.5). 부재는 기본값(1.05)이다. */
   readonly avatarFuzz?: number;
   /**
-   * 입력 캡슐의 사령관·지휘관 설정 칩 줄을 펼쳐 둘지. 부재는 접힘(false)이다 — 칩이 기본으로 물러나고,
-   * 한 번 펼친 사람만 그 상태를 이어 받는다. 사령관 대화와 목표 그룹 대화가 이 값 하나를 함께 쓴다.
+   * 데스크톱 사령관 대화의 폭 — 대화 머리 글리프가 기본(full) → 적응형(adaptive) → 760(narrow)으로 돈다. 부재는 기본(full)이다.
+   * 기기마다 따로 기억하고 모든 사령관 대화에 같이 쓴다. 더 월드 서랍·컴패니언·폰은 이 값을 읽지 않는다.
    */
-  readonly commodoreComposerChipsExpanded?: boolean;
+  readonly commodoreChatWidth?: CommodoreChatWidth;
   /** 창이 비포커스일 때만 같은 저프레임 모드를 쓴다. 부재는 기본 켜짐이다. */
   readonly lowerUnfocusedFrameRate?: boolean;
   /** TaskForce 사령관 말풍선 테두리를 이름 색으로 그릴지. 부재는 기본 꺼짐(중립 테두리)이다. */
@@ -370,7 +371,7 @@ function readConsoleGeneralSettings(value: unknown): ConsoleGeneralSettings | nu
   const reduceMotion = typeof value.reduceMotion === "boolean" ? value.reduceMotion : undefined;
   const calmAvatars = typeof value.calmAvatars === "boolean" ? value.calmAvatars : undefined;
   const avatarFuzz = sanitizeAvatarFuzz(value.avatarFuzz);
-  const commodoreComposerChipsExpanded = typeof value.commodoreComposerChipsExpanded === "boolean" ? value.commodoreComposerChipsExpanded : undefined;
+  const commodoreChatWidth = sanitizeCommodoreChatWidth(value.commodoreChatWidth);
   const lowerUnfocusedFrameRate = typeof value.lowerUnfocusedFrameRate === "boolean" ? value.lowerUnfocusedFrameRate : undefined;
   const taskforceBubbleColor = typeof value.taskforceBubbleColor === "boolean" ? value.taskforceBubbleColor : undefined;
   const experiments = value.experiments !== undefined ? resolveExperimentSettings(value.experiments) : undefined;
@@ -390,7 +391,7 @@ function readConsoleGeneralSettings(value: unknown): ConsoleGeneralSettings | nu
     ...(reduceMotion !== undefined ? { reduceMotion } : {}),
     ...(calmAvatars !== undefined ? { calmAvatars } : {}),
     ...(avatarFuzz !== undefined ? { avatarFuzz } : {}),
-    ...(commodoreComposerChipsExpanded !== undefined ? { commodoreComposerChipsExpanded } : {}),
+    ...(commodoreChatWidth !== undefined ? { commodoreChatWidth } : {}),
     ...(lowerUnfocusedFrameRate !== undefined ? { lowerUnfocusedFrameRate } : {}),
     ...(taskforceBubbleColor !== undefined ? { taskforceBubbleColor } : {}),
     ...(uiFont !== undefined ? { uiFont } : {}),
@@ -529,7 +530,7 @@ interface GlobalSettingsBody {
   readonly sideBarDoubleClickOpen?: unknown;
   readonly lightMotion?: unknown;
   readonly avatarFuzz?: unknown;
-  readonly commodoreComposerChipsExpanded?: unknown;
+  readonly commodoreChatWidth?: unknown;
   readonly lowerUnfocusedFrameRate?: unknown;
   readonly taskforceBubbleColor?: unknown;
   readonly uiFont?: unknown;
@@ -645,8 +646,9 @@ async function mutateGlobalSettings(
     deps.writeJson(res, 400, { error: "invalid_avatar_fuzz" });
     return;
   }
-  if (body.commodoreComposerChipsExpanded !== undefined && typeof body.commodoreComposerChipsExpanded !== "boolean") {
-    deps.writeJson(res, 400, { error: "invalid_commodore_composer_chips_expanded" });
+  const commodoreChatWidth = body.commodoreChatWidth === undefined ? undefined : sanitizeCommodoreChatWidth(body.commodoreChatWidth);
+  if (body.commodoreChatWidth !== undefined && commodoreChatWidth === undefined) {
+    deps.writeJson(res, 400, { error: "invalid_commodore_chat_width" });
     return;
   }
   if (body.lowerUnfocusedFrameRate !== undefined && typeof body.lowerUnfocusedFrameRate !== "boolean") {
@@ -725,7 +727,7 @@ async function mutateGlobalSettings(
         ...(typeof body.sideBarDoubleClickOpen === "boolean" ? { sideBarDoubleClickOpen: body.sideBarDoubleClickOpen } : {}),
         ...(typeof body.lightMotion === "boolean" ? { lightMotion: body.lightMotion } : {}),
         ...(avatarFuzz !== undefined ? { avatarFuzz } : {}),
-        ...(typeof body.commodoreComposerChipsExpanded === "boolean" ? { commodoreComposerChipsExpanded: body.commodoreComposerChipsExpanded } : {}),
+        ...(commodoreChatWidth !== undefined ? { commodoreChatWidth } : {}),
         ...(typeof body.lowerUnfocusedFrameRate === "boolean" ? { lowerUnfocusedFrameRate: body.lowerUnfocusedFrameRate } : {}),
         ...(typeof body.taskforceBubbleColor === "boolean" ? { taskforceBubbleColor: body.taskforceBubbleColor } : {}),
         // uiFont는 한 릴리스 읽기 전용으로 남긴다. 새 쓰기는 세 축만 바꾼다.
@@ -810,8 +812,8 @@ function toGlobalSettingsState(data: ConsoleSettingsData): GlobalSettingsState {
     sideBarDoubleClickOpen: general.sideBarDoubleClickOpen ?? false,
     lightMotion: resolveLightMotion(general),
     avatarFuzz: sanitizeAvatarFuzz(general.avatarFuzz) ?? DEFAULT_AVATAR_FUZZ,
-    // 키 없음·손상 값은 접힘이다 — 이 선호를 저장한 적 없는 화면은 칩을 물러 두고 시작한다.
-    commodoreComposerChipsExpanded: general.commodoreComposerChipsExpanded === true,
+    // 키 없음·손상 값은 기본 폭이다 — 이 선호를 저장한 적 없는 화면은 지금처럼 가운데 칸을 채운다.
+    commodoreChatWidth: general.commodoreChatWidth ?? "full",
     // 키 없음·손상 값은 null이다 — 화면은 그룹채팅으로 읽는다.
     lowerUnfocusedFrameRate: general.lowerUnfocusedFrameRate ?? true,
     taskforceBubbleColor: general.taskforceBubbleColor ?? false,

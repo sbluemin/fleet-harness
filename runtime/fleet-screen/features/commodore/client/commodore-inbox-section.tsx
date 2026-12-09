@@ -851,8 +851,6 @@ interface CommodoreComposerProps {
   readonly allowedCommodoreIds?: readonly string[];
   readonly attachmentPort?: ComposerAttachmentPort;
   readonly attachmentLimits?: ComposerAttachmentLimits;
-  /** 캡슐 안 오른쪽(보내기 단추 왼쪽)에 서는 설정 칩 — 데스크톱 사령관 대화만 넘긴다. 폰·TaskForce·Theater Inbox 입력창은 넘기지 않는다. */
-  readonly trailing?: ReactNode;
   /** 입력란의 접근성 이름 — 없으면 사령관에게 보내는 말로 읽힌다(TaskForce처럼 다른 대상에 쓸 때 넘긴다). */
   readonly ariaLabel?: string;
   /**
@@ -880,7 +878,7 @@ export function CommodoreComposer(props: CommodoreComposerProps) {
  * 입력창 위 한 줄 안내. 외형·첨부 문구는 SDK(`Execution composer primitives`)가 한 벌로 가진다. 「+」 메뉴의 둘째 행만 사령관의 것
  * (「지휘관 참조」)이다.
  */
-function CommodoreComposerBody({ server, t, theaterId, active, running = false, phone, decisionDock, placeholder, onFail, onClear, allowedCommodoreIds, attachmentPort, attachmentLimits, sender, ariaLabel, trailing = null, cliGate = false, cliModel, cliFailure = null }: CommodoreComposerProps & { readonly server: ServerStore | null }) {
+function CommodoreComposerBody({ server, t, theaterId, active, running = false, phone, decisionDock, placeholder, onFail, onClear, allowedCommodoreIds, attachmentPort, attachmentLimits, sender, ariaLabel, cliGate = false, cliModel, cliFailure = null }: CommodoreComposerProps & { readonly server: ServerStore | null }) {
   const accent = useAvatarAccent(commodoreAvatarKey(theaterId));
   const ct = composerT(commodoreLanguage());
   const draft = commodoreDraft(theaterId, attachmentPort, attachmentLimits, server);
@@ -1054,7 +1052,7 @@ function CommodoreComposerBody({ server, t, theaterId, active, running = false, 
   };
   const failure = phone?.failure ?? null;
   const capsule = (
-    <div className={`fc-composer-capsule objectives-commodore-composer${active ? "" : " is-inactive"}${phone && !usable ? " is-disabled" : ""}${attachments.length ? " has-attachments" : ""}${trailing ? " has-trailing" : ""}${cliBlocked ? " is-cli-blocked" : ""}`} style={accent} onClick={(event) => { if (event.target === event.currentTarget) inputRef.current?.focus(); }}>
+    <div className={`fc-composer-capsule objectives-commodore-composer${active ? "" : " is-inactive"}${phone && !usable ? " is-disabled" : ""}${attachments.length ? " has-attachments" : ""}${cliBlocked ? " is-cli-blocked" : ""}`} style={accent} onClick={(event) => { if (event.target === event.currentTarget) inputRef.current?.focus(); }}>
       <ComposerQuoteTray store={draft.quotes} t={ct} disabled={sending || clear.busy} onDone={() => inputRef.current?.focus()} />
       <ComposerAttachmentTray store={draft.attachments} t={ct} disabled={sending || clear.busy} />
       <div ref={plusRootRef} className="objectives-commodore-composer-plus-root">
@@ -1088,7 +1086,6 @@ function CommodoreComposerBody({ server, t, theaterId, active, running = false, 
         onKeyUp={clearKey.up}
         onBlur={() => { clearKey.up(); clear.disarm(); }}
       />
-      {trailing ? <span className="conversation-composer-trailing">{trailing}</span> : null}
       {stopMode ? (
         <ComposerSendButton className="is-stop" aria-label={t("commodore.composer.stop")} title={t("commodore.composer.stop")} disabled={stopping || clear.busy || (phone ? !phone.online : false)} onClick={stop}>
           <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5" fill="currentColor" /></svg>

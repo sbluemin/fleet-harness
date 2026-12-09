@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { commodoreCliCause } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
+import type { CommodoreChatWidth } from "@fleet-console/protocol/features/commodore/shared/chat-width";
 import type { AgentConversationProps } from "../../execution/shared/chat-renderer.js";
 import type { ConversationParticipant, ConversationSpeaker } from "../../execution/shared/conversation/types.js";
 import { useConversationDockHeight } from "../../workspace/client/conversation/conversation-dock-height.js";
@@ -73,8 +74,10 @@ export interface CommodoreChatPaneProps {
   readonly inlineWorking?: boolean | undefined;
   /** 진행 줄과 같은 줄 오른쪽 끝에 호스트 요약(쿼터 링)을 세운다 — 쓰기 가능한 데스크톱 대화만. */
   readonly composerTopEntries?: boolean | undefined;
-  /** 입력 캡슐 안 오른쪽(보내기 단추 왼쪽)에 이 사령관의 설정 칩(사령관 모델·지휘관 모델·작전 구역)을 세운다 — 쓰기 가능한 데스크톱 사령관 대화만. */
+  /** 입력창 위 줄 왼쪽 끝에 이 사령관의 설정 칩(사령관 모델·지휘관 모델·작전 구역)을 세운다 — 진행 줄은 그 줄 가운데로 간다. 쓰기 가능한 데스크톱 사령관 대화만. */
   readonly composerSettings?: boolean | undefined;
+  /** 메인 Console 사령관 대화의 폭(대화 머리 글리프). 더 월드 서랍·컴패니언은 주지 않아 제 칸 폭을 그대로 쓴다. */
+  readonly chatWidth?: CommodoreChatWidth | undefined;
   /** 호스트가 직접 주입할 대화·원장 렌더러. 생략 시 `installCommodoreState`가 등록한 렌더러를 쓴다. */
   readonly Conversation?: ReturnType<typeof commodoreConversationRenderer> | undefined;
   readonly Ledger?: ReturnType<typeof commodoreLedgerRenderer> | undefined;
@@ -111,6 +114,7 @@ export function CommodoreChatPane({
   inlineWorking = false,
   composerTopEntries = false,
   composerSettings = false,
+  chatWidth,
   Conversation: conversationOverride,
   Ledger: ledgerOverride,
   ledgerOpen: controlledLedgerOpen,
@@ -305,7 +309,6 @@ export function CommodoreChatPane({
             active={view?.boardReady === true && view.enabled}
             running={turning}
             {...(composerPlaceholder ? { placeholder: composerPlaceholder } : {})}
-            trailing={composerSettings && view ? <CommodoreComposerSettings t={t} commodoreId={commodoreId} view={view} onFail={fail} onClear={clearFailure} onOpenChange={setSettingsOpen} /> : null}
             onFail={fail}
             onClear={clearFailure}
             cliGate
@@ -315,6 +318,10 @@ export function CommodoreChatPane({
         )}
     </footer>
   );
+
+  const settingsChips = composerSettings && !readOnly && view
+    ? <CommodoreComposerSettings t={t} commodoreId={commodoreId} view={view} onFail={fail} onClear={clearFailure} onOpenChange={setSettingsOpen} />
+    : null;
 
   const paneState: CommodoreChatPaneState = {
     view,
@@ -328,7 +335,7 @@ export function CommodoreChatPane({
   };
 
   const conversationNode = (
-    <div className="objectives-commodore-conversation" data-map-with-rail={alternateBody && !readOnly ? "" : undefined} data-settings-open={composerSettings && settingsOpen ? "true" : undefined}>
+    <div className="objectives-commodore-conversation" data-map-with-rail={alternateBody && !readOnly ? "" : undefined} data-settings-open={composerSettings && settingsOpen ? "true" : undefined} data-chat-width={chatWidth}>
       {(run?.phase === "retrying" || run?.phase === "error") && commodoreCliCause(run.reason) === null ? (
         <div className="objectives-commodore-retry">
           <span>{run.reason ? errorWord(t, run.reason) : t("commodore.meta.error")}</span>
@@ -414,6 +421,7 @@ export function CommodoreChatPane({
                   composer={renderComposer()}
                   inlineWorking={inlineWorking}
                   composerTopEntries={composerTopEntries}
+                  composerLead={settingsChips}
                   {...(readOnly ? {} : { onOpenUISend: sendOpenUI, onOpenUIDraft: draftOpenUI })}
                 />
               ) : renderComposer()}

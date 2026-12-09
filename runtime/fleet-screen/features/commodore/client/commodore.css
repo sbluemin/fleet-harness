@@ -690,6 +690,29 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
   padding-right: max(84px, clamp(var(--space-4), 4cqi, 48px));
 }
 
+/* 대화 폭(대화 머리 글리프) — 메인 Console 사령관 대화만 data-chat-width를 단다(더 월드 서랍·컴패니언·폰은 받지 않는다).
+   말풍선 열과 독(입력창 위 줄·캡슐)이 한 상자째 같은 폭으로 가운데에 모이고, 상태 사이를 같은 곡선으로 흐른다.
+   적응형은 대화 영역의 55%를 쓰되 960px(영역이 더 좁으면 영역 전체)보다 좁아지지 않고 1440px보다 넓어지지 않는다. */
+:root:not([data-view-mode="mobile"]) .objectives-commodore-conversation[data-chat-width] .group-chat {
+  inline-size: var(--commodore-chat-width, 100%); max-inline-size: 100%; margin-inline: auto;
+  transition: inline-size 380ms var(--ease-spring);
+}
+.objectives-commodore-conversation[data-chat-width="full"] { --commodore-chat-width: 100%; }
+.objectives-commodore-conversation[data-chat-width="adaptive"] { --commodore-chat-width: clamp(min(100%, 960px), 55%, 1440px); }
+.objectives-commodore-conversation[data-chat-width="narrow"] { --commodore-chat-width: 760px; }
+/* 모인 대화가 오른쪽 엣지 스택(84px)에 닿지 않을 만큼 영역이 넓으면 말풍선 열의 좌우 여백을 같게 되돌린다. */
+@container commodore-conv (min-width: 930px) {
+  :root:not([data-view-mode="mobile"]) .objectives-commodore-conversation[data-chat-width="narrow"] .group-chat-log { padding-right: clamp(var(--space-4), 4cqi, 48px); }
+}
+@container commodore-conv (min-width: 1130px) {
+  :root:not([data-view-mode="mobile"]) .objectives-commodore-conversation[data-chat-width="adaptive"] .group-chat-log { padding-right: clamp(var(--space-4), 4cqi, 48px); }
+}
+/* 폭 글리프 — 바깥 틀은 가운데 칸, 안의 기둥은 대화가 쓰는 폭이다. 적응형은 기둥 둘레에 점선이 선다. */
+.commodore-chat-width-frame { fill: none; stroke: currentColor; stroke-width: 1.4; }
+.commodore-chat-width-rim { fill: none; stroke: currentColor; stroke-width: 1; stroke-dasharray: 1.2 1.4; opacity: 0; transition: opacity var(--duration-fast) var(--ease-glide); }
+.commodore-chat-width[data-width="adaptive"] .commodore-chat-width-rim { opacity: 0.8; }
+.commodore-chat-width-column { fill: currentColor; transition: x 380ms var(--ease-spring), width 380ms var(--ease-spring); }
+
 /* 우측 부유 엣지 스택 플라이아웃 안의 목표·루틴 본문 */
 .commodore-edge-panel {
   display: flex;
@@ -1474,23 +1497,14 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
   .commodore-decision-detail, .commodore-decision-title-chev { transition: none; }
 }
 
-/* ── 데스크톱 사령관 입력창 · 캡슐 안 설정 칩 · 칩 앵커 팝오버 ─────────
-   입력 캡슐은 「+」 · 입력 · 디바이더 · 설정 칩 · 보내기 순서다. 쿼터는 위 줄에 선다.
-   사령관 대화(메인·컴패니언·더 월드)만 싣는다. 지휘관(목표) 대화·폰·Theater Inbox·TaskForce에는 설정 칩을 싣지 않는다. */
-/* 입력 캡슐 안 오른쪽 슬롯(보내기 버튼 왼쪽) — 28px 원과 같은 높이, 왼쪽 머리카락 선으로 입력과 나뉜다. */
-.fc-composer-capsule.has-trailing { container: fc-composer / inline-size; align-items: flex-end; }
-.conversation-composer-trailing { flex: none; display: inline-flex; align-items: center; gap: 4px; height: var(--fc-composer-circle, 28px); }
-.conversation-composer-trailing::before { content: ""; width: 1px; height: 16px; background: var(--hairline); }
-.conversation-composer-trailing:empty { display: none; }
-.objectives-commodore-composer.has-trailing > .objectives-commodore-composer-input { min-width: 96px; }
-.objectives-commodore-composer.has-trailing > .objectives-commodore-ref-input.is-empty { position: relative; overflow: hidden; }
-.objectives-commodore-composer.has-trailing > .objectives-commodore-ref-input.is-empty::before {
-  position: absolute; left: 0; right: 0; top: var(--fc-composer-line-pad, 4px); float: none; height: auto;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.commodore-composer-chips { position: relative; display: flex; align-items: center; gap: 2px; min-width: 0; height: var(--fc-composer-circle, 28px); }
+/* ── 데스크톱 사령관 대화 · 입력창 위 줄 왼쪽 설정 칩 · 칩 앵커 팝오버 ─────────
+   입력창 위 한 줄은 왼쪽 끝 설정 칩, 가운데 진행 줄, 오른쪽 끝 쿼터 링이다(group-chat.css `.has-start`). 입력 캡슐은 「+」 · 입력 · 보내기만 남는다.
+   사령관 대화(메인·컴패니언·더 월드)만 싣는다. 지휘관(목표) 대화·폰·Theater Inbox·TaskForce에는 설정 칩을 싣지 않는다.
+   역할은 글자 대신 공급자 아이콘 귀퉁이의 역할 표식(사령관 별 배지·지휘관 안테나)이 말하고, 칩 줄에 마우스를 올리거나 초점이 들면
+   그 자리에서 모델·강도가 펼쳐진다. 접기·펼치기 단추는 없다. */
+.commodore-composer-chips { position: relative; display: flex; align-items: center; gap: 2px; min-width: 0; height: 28px; }
 .commodore-composer-chip-ind {
-  position: absolute; z-index: 0; top: 0; left: 0; width: 0; height: var(--fc-composer-circle, 28px);
+  position: absolute; z-index: 0; top: 0; left: 0; width: 0; height: 28px;
   border-radius: var(--radius-pill); background: var(--wash-selected); box-shadow: inset 0 0 0 1px var(--surface-rim);
   opacity: 0; pointer-events: none; transition: opacity var(--duration-fast) var(--ease-glide);
 }
@@ -1498,11 +1512,12 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 .commodore-composer-chip-ind.is-placed { transition: opacity var(--duration-fast) var(--ease-glide), left 380ms var(--ease-spring), width 380ms var(--ease-spring); }
 .commodore-composer-chip {
   position: relative; z-index: 1;
-  display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; height: var(--fc-composer-circle, 28px); padding: 0 10px;
+  display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; height: 28px; padding: 0 9px;
   border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--text-secondary);
   font-family: var(--font-ui); font-size: var(--t-sm); line-height: 1.4; white-space: nowrap; cursor: pointer;
   transition: background var(--duration-fast) var(--ease-glide), color var(--duration-fast) var(--ease-glide);
 }
+.commodore-composer-chip.is-role { gap: 0; }
 .commodore-composer-chip:hover:not(:disabled) { background: var(--wash-hover); color: var(--text-primary); }
 .commodore-composer-chips.is-open .commodore-composer-chip[aria-expanded="true"] { background: transparent; color: var(--text-primary); }
 .commodore-composer-chip:not(.commodore-composer-chips.is-open *)[aria-expanded="true"] { background: var(--wash-selected); color: var(--text-primary); }
@@ -1510,70 +1525,36 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 .commodore-composer-chip:disabled { opacity: var(--control-disabled-opacity); cursor: default; }
 .commodore-composer-chip > * { flex: none; }
 .commodore-composer-chip-icon { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-.commodore-composer-chip .objectives-commodore-judgment,
-.commodore-composer-chip .objectives-commodore-judgment svg { width: 14px; height: 14px; }
-.commodore-composer-chip .commodore-composer-chip-value { flex: 0 1 auto; min-width: 0; max-width: 150px; overflow: hidden; text-overflow: ellipsis; color: var(--text-primary); }
-.commodore-composer-chip:first-of-type .commodore-composer-chip-value { flex-shrink: 0.4; }
+/* 공급자 아이콘(라우팅이면 라우팅 글리프) + 오른쪽 위 귀퉁이의 역할 표식. 경고 점은 반대 귀퉁이에 선다. */
+.commodore-composer-chip-mark { position: relative; display: inline-grid; place-items: center; width: 18px; height: 18px; }
+.commodore-composer-chip-mark .objective-launch-provider-glyph,
+.commodore-composer-chip-mark .objectives-commodore-judgment,
+.commodore-composer-chip-mark .objectives-commodore-judgment svg { width: 15px; height: 15px; }
+.commodore-composer-chip-insignia { position: absolute; top: -4px; right: -5px; width: 10px; height: 10px; filter: drop-shadow(0 0 1px oklch(0% 0 0 / 60%)); }
+/* 모델·강도 — 0fr 칸에 접혀 있다가 줄 hover·초점에서 1fr로 흐른다. 마우스를 떼면 0.25초 기다렸다 접혀, 칩 사이를 옮겨 다녀도 깜박이지 않는다. */
+.commodore-composer-chip-words {
+  display: inline-grid; grid-template-columns: 0fr; opacity: 0;
+  transition: grid-template-columns 240ms var(--ease-spring) 250ms, opacity var(--duration-fast) var(--ease-glide) 250ms;
+}
+.commodore-composer-chip-words > span { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; padding-left: 8px; white-space: nowrap; }
+.commodore-composer-chips:is(:hover, :focus-within) .commodore-composer-chip-words { grid-template-columns: 1fr; opacity: 1; transition-delay: 0s; }
+.commodore-composer-chip .commodore-composer-chip-value { min-width: 0; max-width: 150px; overflow: hidden; text-overflow: ellipsis; color: var(--text-primary); }
 .commodore-composer-chip-value.is-off { color: var(--text-tertiary); text-decoration: line-through; }
 .commodore-composer-chip-count {
   display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box;
   border-radius: var(--radius-pill); background: var(--control-wash); color: var(--text-secondary); font-size: var(--t-2xs); font-variant-numeric: tabular-nums;
 }
-/* 접힌 칩 줄 — 사령관·지휘관 공급자 글리프 둘, 작전 구역 수, 펼침 셰브런만 남긴다. 이상 상태는 점으로 알린다. */
-.commodore-composer-chips-fold,
-.commodore-composer-chips-unfold {
-  position: relative; flex: none; display: inline-flex; align-items: center; height: var(--fc-composer-circle, 28px);
-  border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--text-secondary); cursor: pointer;
-  font-family: var(--font-ui); font-size: var(--t-sm); line-height: 1.4; white-space: nowrap;
-  transition: background var(--duration-fast) var(--ease-glide), color var(--duration-fast) var(--ease-glide);
-}
-.commodore-composer-chips-fold { gap: 6px; padding: 0 8px 0 9px; }
-.commodore-composer-chips-unfold { width: 20px; justify-content: center; padding: 0; color: var(--text-tertiary); }
-.commodore-composer-chips-fold:hover:not(:disabled),
-.commodore-composer-chips-unfold:hover:not(:disabled) { background: var(--wash-hover); color: var(--text-primary); }
-.commodore-composer-chips-fold:focus-visible,
-.commodore-composer-chips-unfold:focus-visible { outline: none; box-shadow: var(--focus-face); }
-.commodore-composer-chips-fold:disabled,
-.commodore-composer-chips-unfold:disabled { opacity: var(--control-disabled-opacity); cursor: default; }
-.commodore-composer-chips-fold > * { flex: none; }
-.commodore-composer-chips-duo { display: inline-flex; align-items: center; gap: 3px; }
-.commodore-composer-chips-duo .objective-launch-provider-glyph,
-.commodore-composer-chips-duo .objectives-commodore-judgment,
-.commodore-composer-chips-duo .objectives-commodore-judgment svg { width: 14px; height: 14px; }
-.commodore-composer-chips-fold .commodore-composer-chip-count { min-width: 16px; height: 16px; padding: 0 4px; }
-.commodore-composer-chips-unfold svg,
-.commodore-composer-chips-chev { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.commodore-composer-chips-chev { color: var(--text-tertiary); }
 .commodore-composer-chips-warn {
-  position: absolute; top: 3px; right: 4px; width: 6px; height: 6px; border-radius: 50%;
+  position: absolute; top: -2px; left: -3px; width: 6px; height: 6px; border-radius: 50%;
   background: var(--warn); box-shadow: 0 0 0 1.5px var(--surface-capsule);
 }
-/* 접힌 요약과 펼친 줄을 한 상자에 겹쳐 두고 폭만 흐르게 한다 — 조건부 교체 없이 전환해 초점이 DOM에서 사라지지 않고,
-   전환 중에만 넘치는 쪽을 자른다. 끝나면 overflow를 풀어 칩 위 말풍선이 클리핑되지 않는다. */
-.commodore-composer-chips-switch {
-  position: relative; flex: none; height: var(--fc-composer-circle, 28px); overflow: visible;
-}
-.commodore-composer-chips-switch.is-morphing { overflow: hidden; }
-.commodore-composer-chips-switch > .commodore-composer-chips-fold,
-.commodore-composer-chips-expanded {
-  position: absolute; top: 0; right: 0; display: inline-flex; align-items: center; width: max-content; height: 100%;
-  opacity: 0; visibility: hidden; pointer-events: none;
-  transition: opacity 140ms var(--ease-glide), visibility 0s linear 140ms;
-}
-.commodore-composer-chips-expanded { gap: 4px; }
-.commodore-composer-chips-switch:not(.is-expanded) > .commodore-composer-chips-fold,
-.commodore-composer-chips-switch.is-expanded > .commodore-composer-chips-expanded {
-  opacity: 1; visibility: visible; pointer-events: auto;
-  transition: opacity 140ms var(--ease-glide), visibility 0s;
-}
-/* 사령관·지휘관은 글리프와 모델·강도를 늘 보인다.
-   이름표(「사령관」·「지휘관」)는 흐름에서 빠져 있고 hover·키보드 초점에서 칩 위 말풍선으로만 선다 —
-   펼침이 칩 너비를 바꾸지 않으므로 입력칸이 밀리지 않는다. */
-.commodore-composer-chip-role { display: none; }
-/* 이름표 말풍선 — 칩 너비·이웃 위치를 바꾸지 않고 칩 위에만 겹쳐 선다. */
-.commodore-composer-chip[data-tip]::after,
-.commodore-composer-chips-fold[data-tip]::after,
-.commodore-composer-chips-unfold[data-tip]::after {
+/* 역할 표식 — 몽글 3D 셰이더의 황동 별 배지(금 원판에서 별을 뚫어 낸 모양)와 안테나(줄기 끝 전구)를 옮겼다.
+   금빛은 역할 표식의 독립 톤(--role-commodore)이고, 안테나 줄기는 중립 잉크다. */
+.commodore-role-insignia-plate { fill: var(--role-commodore); }
+.commodore-role-insignia-stalk { fill: none; stroke: var(--text-secondary); stroke-width: 1.8; stroke-linecap: round; }
+.commodore-role-insignia-bulb { fill: var(--role-commodore); }
+/* 이름표 말풍선(작전 구역) — 칩 너비·이웃 위치를 바꾸지 않고 칩 위에만 겹쳐 선다. */
+.commodore-composer-chip[data-tip]::after {
   content: attr(data-tip);
   position: absolute; left: 50%; bottom: calc(100% + 6px); transform: translateX(-50%);
   padding: 3px 8px; border-radius: var(--radius-xs);
@@ -1581,33 +1562,13 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
   font-size: var(--t-xs); line-height: 1.4; white-space: nowrap; pointer-events: none;
   opacity: 0; transition: opacity var(--duration-fast) var(--ease-glide); z-index: 2;
 }
-.commodore-composer-chip[data-tip]:is(:hover, :focus-visible):not([aria-expanded="true"])::after,
-.commodore-composer-chips-fold[data-tip]:is(:hover, :focus-visible)::after,
-.commodore-composer-chips-unfold[data-tip]:is(:hover, :focus-visible)::after { opacity: 1; }
+.commodore-composer-chip[data-tip]:is(:hover, :focus-visible):not([aria-expanded="true"])::after { opacity: 1; }
 /* Esc로 닫고 칩에 초점이 돌아온 순간의 이름표는 남기지 않는다 — 다음 누름·키 입력부터 다시 선다. */
 .commodore-composer-chips.is-tip-muted .commodore-composer-chip[data-tip]:focus-visible:not(:hover)::after { opacity: 0; }
-@container group-chat (max-width: 880px) {
-  .commodore-composer-chip .commodore-composer-chip-value { max-width: 116px; }
-}
-@container group-chat (max-width: 660px) {
-  .commodore-composer-chip[data-section="theaters"] { padding: 0 8px; gap: 4px; }
-  .commodore-composer-chip:is([data-section="commodore"], [data-section="commander"]) {
-    flex: none;
-    width: auto;
-    padding: 0 7px;
-    justify-content: center;
-  }
-  .commodore-composer-chip:is([data-section="commodore"], [data-section="commander"]) :is(.commodore-composer-chip-value, .fc-coord-trigger-dot, .fc-coord-trigger-effort, .fc-coord-trigger-badge, .fc-coord-provider-name) { display: none; }
-  .commodore-composer-chip:is([data-section="commodore"], [data-section="commander"]) > .commodore-composer-chip-role { display: inline; margin-left: 2px; color: var(--text-tertiary); font-size: var(--t-2xs); }
-}
-
-/* 좁은 대화에서 설정을 펼치면 첫 줄은 ＋와 편집칸, 다음 줄은 설정과 보내기·중지가 쓴다. */
-@container group-chat (max-width: 440px) {
-  .objectives-commodore-composer:has(> .conversation-composer-trailing > .commodore-composer-chips-switch.is-expanded) {
-    flex-wrap: wrap;
-    > .objectives-commodore-composer-input { flex-basis: calc(100% - var(--fc-composer-circle, 28px) - var(--space-2)); }
-    > .conversation-composer-trailing { margin-inline-start: auto; }
-  }
+@container group-chat (max-width: 600px) {
+  .commodore-composer-chip { padding: 0 6px; }
+  .commodore-composer-chip[data-section="theaters"] { gap: 4px; }
+  .commodore-composer-chip .commodore-composer-chip-value { max-width: 110px; }
 }
 
 /* 칩에 매달려 위 줄 위로 뜨는 설정 팝오버 — QuotaPopover 와 같은 body 포털 + --popover-* 공통 표면. */
@@ -1629,6 +1590,7 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 @keyframes commodore-settings-title-in { from { opacity: 0; } }
 .commodore-settings-popover-title strong { font-family: var(--font-ui); font-size: var(--t-md); font-weight: var(--weight-bold); color: var(--text-primary); }
 .commodore-settings-popover-scope { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-tertiary); font-size: var(--t-xs); }
+.commodore-settings-popover-insignia { display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -1px; }
 .commodore-settings-popover-scope b { color: var(--text-secondary); font-weight: var(--weight-bold); }
 
 /* ── 라우팅 풀 칩 글리프 겹침(박스 없는 ProviderMark 순수 마크) · 팝오버 · '?' 모션 ── */
@@ -1955,15 +1917,9 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 .objectives-commodore-conversation[data-settings-open="true"] .group-chat[data-reading] .group-chat-dock > .conversation-composer-top,
 .objectives-commodore-conversation[data-settings-open="true"] .group-chat[data-reading] .group-chat-dock > .conversation-composer-top * { pointer-events: auto; }
 @media (prefers-reduced-motion: reduce) {
-  /* 칩 줄의 상태 선택자(0,2,0·0,3,0)와 theme.css의 전역 transition-duration !important를 함께 이겨야 한다.
-     특히 visibility의 140ms 지연이 남으면 초점을 옮기는 순간 대상 단추가 아직 hidden이라 초점이 BODY로 떨어진다. */
-  .commodore-composer-chips-switch > .commodore-composer-chips-fold,
-  .commodore-composer-chips-switch > .commodore-composer-chips-expanded,
-  .commodore-composer-chips-switch:not(.is-expanded) > .commodore-composer-chips-fold,
-  .commodore-composer-chips-switch.is-expanded > .commodore-composer-chips-expanded { transition: none !important; }
+  /* 모델·강도 펼침은 칩 줄의 상태 선택자와 theme.css의 전역 transition-duration !important를 함께 이겨야 바로 바뀐다. */
+  .commodore-composer-chip-words { transition: none !important; }
   .commodore-composer-chip[data-tip]::after,
-  .commodore-composer-chips-fold[data-tip]::after,
-  .commodore-composer-chips-unfold[data-tip]::after,
   .commodore-composer-chip-ind, .commodore-composer-chip-ind.is-placed,
   .commodore-settings-popover.is-placed, .commodore-settings-popover.is-placed .commodore-settings-popover-nub,
   .commodore-settings-popover-title-in,
@@ -1974,8 +1930,8 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
   .commodore-pool-ex-caption, .commodore-pool-ex-steps button .bar.run { transition: none; animation: none; }
 }
 
-/* ── 지능 점수 안내(표시 전용) — 사령관·지휘관 선택기와 라우팅 풀. 추천은 색이 아니라 셰브런과 명도로 말하는 제안이다.
-      기준 아래·후보 없음·점수 없음 어느 것도 경고가 아니므로 warn 신호를 쓰지 않는다. ── */
+/* ── 지능 점수 안내(표시 전용) — 사령관·지휘관 선택기와 라우팅 풀. 추천은 셰브런과 명도로 말하고, 사령관·지휘관 선택기 목록에서만
+      추천 채널(--recommend-*)의 금빛을 더한다(아래 「추천 행」). 기준 아래·후보 없음·점수 없음 어느 것도 경고가 아니므로 warn 신호를 쓰지 않는다. ── */
 .commodore-intel-rank { width: 11px; height: 11px; flex: none; fill: none; stroke: var(--text-primary); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .commodore-intel-meta { display: inline-flex; align-items: center; gap: 10px; flex: none; margin-left: auto; }
 .commodore-intel-from { display: inline-flex; align-items: center; gap: 4px; color: var(--text-secondary); font-size: var(--t-xs); white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -2004,20 +1960,24 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 }
 .commodore-intel-judge-who { display: inline-flex; align-items: center; gap: 4px; vertical-align: bottom; color: var(--text-primary); }
 .commodore-intel-judge-who small, .commodore-intel-judge > small { color: var(--text-tertiary); font-size: var(--t-xs); }
-.commodore-intel-rec { display: grid; gap: 6px; margin: 2px 0 6px; padding: 8px; border-radius: var(--radius-md); background: var(--control-wash); }
-.commodore-intel-rec-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 0 2px; font-size: var(--t-sm); font-weight: var(--weight-bold); color: var(--text-primary); }
-.commodore-intel-rec-head small { color: var(--text-tertiary); font-size: var(--t-xs); font-weight: var(--weight-regular); }
-.commodore-intel-rec-list { display: flex; flex-wrap: wrap; gap: 6px; }
-.commodore-intel-rec-chip {
-  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px 0 7px; border: 0; border-radius: var(--radius-xs);
-  background: var(--popover-face); box-shadow: 0 0 0 1px var(--hairline); color: var(--text-primary);
-  font-family: var(--font-ui); font-size: var(--t-sm); cursor: pointer; transition: background var(--duration-fast) var(--ease-glide);
+/* 추천 행 — 역할 기준에 닿는 모델은 추천 박스 대신 목록 안에서 금빛으로 말한다(승인 시안): 행 왼쪽에서 번지는 엷은 금빛 면,
+   공급자 아이콘의 빛, 「…부터」 셰브런과 기준을 넘은 막대가 금빛이다. 팝오버를 열거나 칸을 바꾸면 이름 위로 빛이 한 번 훑고 지나간다. */
+.commodore-composer-row-line.is-recommended:not(.is-active) { background: linear-gradient(90deg, var(--recommend-wash), transparent 60%); }
+.commodore-composer-row-line.is-recommended .objective-launch-provider-glyph { filter: drop-shadow(0 0 5px var(--recommend-glow)); }
+.commodore-composer-row-line.is-recommended .commodore-intel-from { color: var(--recommend-ink); }
+.commodore-composer-row-line.is-recommended .commodore-intel-rank { stroke: var(--recommend-ink); }
+.commodore-composer-row-line.is-recommended .commodore-intel-bars > i.is-met { background: var(--recommend-ink); }
+.commodore-composer-row-line.is-recommended .commodore-composer-effort button.is-qualified:not([aria-checked="true"]) { color: var(--recommend-ink); }
+.commodore-settings-popover.is-sweeping .commodore-composer-row-line.is-recommended .commodore-composer-row-label {
+  background: linear-gradient(105deg, var(--text-primary) 0 38%, var(--recommend-sheen) 47%, var(--text-primary) 56% 100%);
+  background-size: 260% 100%; background-position: 0 0;
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: commodore-recommend-sheen 950ms var(--ease-glide) var(--recommend-delay, 0ms) both;
 }
-.commodore-intel-rec-chip:hover { background: var(--wash-hover); }
-.commodore-intel-rec-chip:focus-visible { outline: none; box-shadow: var(--focus-face); }
-.commodore-intel-rec-chip.is-on { background: var(--wash-selected); }
-.commodore-intel-rec-eff { color: var(--text-tertiary); font-size: var(--t-2xs); letter-spacing: 0.03em; }
-.commodore-intel-rec-score { color: var(--text-secondary); font-size: var(--t-2xs); font-variant-numeric: tabular-nums; }
+@keyframes commodore-recommend-sheen { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .commodore-settings-popover.is-sweeping .commodore-composer-row-line.is-recommended .commodore-composer-row-label { animation: none; background: none; color: inherit; }
+}
 
 .commodore-pool-pchip-rank { width: 10px; height: 10px; }
 .commodore-pool-opt { display: inline-flex; align-items: center; gap: 5px; }

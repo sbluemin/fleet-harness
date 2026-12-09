@@ -17,6 +17,7 @@ import type { ConversationSurfaceDescriptor } from "../../workspace/shared/conve
 import { actionFailureWord } from "./commodore-chat.js";
 import { CommodoreChatPane } from "./commodore-chat-pane.js";
 import { attachToCommodoreComposer, CommodoreClearButton, CommodoreDescription, fillCommodoreComposerDraft } from "./commodore-inbox-section.js";
+import { CommodoreChatWidthButton, useCommodoreChatWidth } from "./commodore-chat-width.js";
 import { openReferencedObjective, useCommodoreReferenceHost } from "./commodore-reference-input.js";
 import { commodoreMongleState } from "./commodore-header.js";
 import { CommodoreMapScreen } from "./commodore-map/map-view.js";
@@ -505,6 +506,7 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
   }, [commodoreId]);
 
   const { view } = useCommodore(commodoreId);
+  const chatWidth = useCommodoreChatWidth();
   const mapScreen = mapMode === "map" && view ? (
     <CommodoreMapScreen
       t={t}
@@ -537,6 +539,7 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
       inlineWorking={!readOnly}
       composerTopEntries={!readOnly}
       composerSettings={!readOnly}
+      chatWidth={readOnly ? undefined : chatWidth}
       ledgerOpen={ledgerOpen}
       onLedgerOpenChange={setLedgerOpen}
       failure={failure}
@@ -552,17 +555,20 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
   );
 }
 
-/** 머리 pill 안의 기록 비우기 — 사령관 원장은 구성원 턴 접기 없이 서며, 실패는 가운데 본문의 실패 줄이 말한다. */
+/** 머리 pill 안의 기록 비우기와 대화 폭 글리프 — 사령관 원장은 구성원 턴 접기 없이 서며, 실패는 가운데 본문의 실패 줄이 말한다. */
 export function CommodoreConversationActions({ commodoreId, language }: { readonly commodoreId: string; readonly language: "en" | "ko" }) {
   const t = getT(language);
   return (
-    <CommodoreClearButton
-      t={t}
-      theaterId={commodoreId}
-      variant="caption"
-      onFail={(error) => setConversationFailure(commodoreId, actionFailureWord(t, error))}
-      onClear={() => setConversationFailure(commodoreId, null)}
-    />
+    <>
+      <CommodoreClearButton
+        t={t}
+        theaterId={commodoreId}
+        variant="caption"
+        onFail={(error) => setConversationFailure(commodoreId, actionFailureWord(t, error))}
+        onClear={() => setConversationFailure(commodoreId, null)}
+      />
+      <CommodoreChatWidthButton t={t} />
+    </>
   );
 }
 

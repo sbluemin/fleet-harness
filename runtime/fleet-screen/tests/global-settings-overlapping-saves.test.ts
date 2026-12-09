@@ -25,7 +25,7 @@ const BASE: GlobalSettingsState = {
   sideBarDoubleClickOpen: false,
   lightMotion: false,
   avatarFuzz: 1.05,
-  commodoreComposerChipsExpanded: false,
+  commodoreChatWidth: "full",
   lowerUnfocusedFrameRate: true,
   taskforceBubbleColor: false,
   shortcuts: {},
